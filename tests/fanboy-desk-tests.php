@@ -520,6 +520,16 @@ function testFanboyUx(): void
         && str_contains($js, "zs[i].curves = { ...(zs[i].curves || {}), [K]: { points: p.map((x) => [x.t, x.v]) } };")
         && str_contains($js, "if (choose.value === 'own') cv[K] = { points: fourPoints(kept || now) };") && str_contains($js, "else cv[K] = { preset: choose.value, ...(was === 'own' ? { own: now } : kept ? { own: kept } : {}) };")
         && str_contains($js, "curves2[k] = { preset: choice, ...(kept ? { own: round(kept) } : {}) };") && !str_contains($js, "T('curve.kind_follow')"));
+    // 2026-11-29 (a forum user on 1.96.0 dragged a preset's points and typed into its locked fields — «broken»): a preset's
+    // curve is only shown (fan-art.js: no handles, no fields — testFanboyCurvePush), and beside its goal one button makes it
+    // his own: the select's own path («Eigene Kurve», the curve shown or his kept one), its one short line right under it
+    $lk = array_map(fn ($c) => langFile(OFFICE_WEB . "/desks/fanboy/lang/$c.json"), ['en' => 'en', 'de' => 'de', 'it' => 'it', 'fr' => 'fr', 'es' => 'es']);
+    check('fanboy curve preset: only shown — beside its goal «Eigene Kurve anpassen» (with a kept own curve «Zurück zur eigenen Kurve») choosing «Eigene Kurve» through the select\'s own change; the one hint under the goal, none under the chart; the chart kept in place',
+        str_contains($js, "goalRow.appendChild(btn(T(keptOwn ? 'curve.customise_kept' : 'curve.customise'), 'btn plain fb-curve-mine', () => {")
+        && str_contains($js, "      choose.value = 'own';\n      choose.onchange();\n") && str_contains($js, "if (now && top !== null) { const d = now.getBoundingClientRect().top - top; if (Math.abs(d) > 1) window.scrollBy(0, d); }")
+        && str_contains($js, "box.appendChild(para(T(!locked ? 'zones.curve_sub' : kindKept(z, K) ? 'curve.locked_kept' : 'curve.locked'), 'fb-hint-text fb-curve-hint'));")
+        && substr_count($js, "'curve.locked'") === 1 && ($lk['de']['curve.customise'] ?? '') === 'Eigene Kurve anpassen' && ($lk['en']['curve.customise'] ?? '') === 'Customise this curve'
+        && count(array_filter($lk, fn ($l) => ($l['curve.customise'] ?? '') !== '' && ($l['curve.customise_kept'] ?? '') !== '' && mb_strlen((string) ($l['curve.locked'] ?? '')) < 130)) === 5);
     check('fanboy ux r13: what each kind asks for and which one the fans follow comes from the control\'s state (by_kind, leader) — marked for the numbers check, never worked out on the page',
         str_contains($js, "const byKind = (cz && cz.by_kind) || {};") && str_contains($js, "const leadKind = cz && cz.leader && kinds.includes(cz.leader.kind) ? cz.leader.kind : null;")
         && str_contains($js, "follows.dataset.nums = JSON.stringify([{ v: led.c, from: ['control', 'zones', `=\${z.id}`, 'by_kind', leadKind, 'c'] },")
@@ -657,6 +667,14 @@ function testFanboyUx(): void
         && str_contains($art, "line.setAttribute('class', 'fan-curve-line fan-curve-wish');"));
     check('fanboy ux: sentences that take numbers from the state are marked (data-nums) and the picture tool compares each with the demo state it shows',
         substr_count($js, '.dataset.nums = JSON.stringify(') >= 3 && str_contains($tool, "if (want !== x.v) faults.push(") && str_contains($tool, 'is not in its sentence'));
+    check('fanboy ux: a zone without a fan says what is true — none of his found: the step that finds them; some in no zone: how many and «Add a fan…»; all in other zones: move one here (its zone\'s choice) or «Remove», «Save zones» waits',
+        str_contains($js, "const why = !ours.length ? T('zones.no_fan_none', { step: T('step.test') })")
+        && str_contains($js, ": free.length ? T('zones.no_fan_free', { n: free.length, add: T('zones.add_fan') })")
+        && str_contains($js, ": T('zones.no_fan_taken', { zone: z.name || z.id, remove: T('zones.remove'), save: T('zones.save') });")
+        && is_array($de['zones.no_fan_free'] ?? null) && str_contains((string) ($de['zones.no_fan_taken'] ?? ''), 'alle Lüfter sind schon in anderen Zonen'));
+    check('fanboy ux: why «Save zones» waits — in the bar, right above its buttons (nextBar\'s why), no line of its own under the bar',
+        str_contains($js, "box.append(nextBar([mark], [save, undo], held ? save.title : '', 'fb-zones-held'));")
+        && str_contains($js, "side.append(para(why, `fb-hint-text fb-next-why\${whyCls ? ` \${whyCls}` : ''}`), a);") && substr_count($js, 'fb-zones-held') === 1);
     check('fanboy ux: one button size per row — every button of the setup is the office\'s .btn (the fill tells primary from secondary); no «small» beside a full one',
         !preg_match('/btn small/', substr($js, (int) strpos($js, 'function stripMake() {'), (int) strpos($js, '// ------------------------------------------------------------------ the page') - (int) strpos($js, 'function stripMake() {'))));
     check('fanboy ux: five steps — no dry-run step; what he would set right now is asked for by «take over» itself (dry_run reads only) and shown compact before the button; the old route …/setup/dry lands there',
@@ -1421,8 +1439,21 @@ function testFanboyOverview(): void
         str_contains($chart, 'box.append(read, s);') && str_contains($chart, "from: ['@hist', 'zones', zid, q[5], k]") && str_contains($chart, 'if (q[4]) read.dataset.lead = q[4];')
         && str_contains($js, "return x ? T('hist.lead', { where: srcLabel(x), c: degrees(c) }) : T('hist.lead_none', { c: degrees(c) });")
         && str_contains($js, "const leads = h && h.leads && Array.isArray(h.leads[zid]) && h.leads[zid].length === pts.length ? h.leads[zid] : null;"));
-    check('fanboy overview: … no marker: the chart as it is with a line saying how; another period: none marked',
-        str_contains($chart, "read.textContent = t === null ? T('hist.read_hint') : T('hist.read_none', { time: fmt.time(t) });") && str_contains($js, "markAt = null;                // another period: no moment marked"));
+    check('fanboy overview: … no marker: the block says «now» (the control\'s values) or who steers; a moment without a point says so; another period: none marked',
+        str_contains($chart, "if (t === null) { nowBlock(); return; }") && str_contains($chart, "sTime.textContent = T('hist.read_none', { time: fmt.time(t) });")
+        && str_contains($chart, "sTime.textContent = on ? T('curves.now_short') : T(nobody() ? 'curves.line_nobody' : 'curves.line_bios');")
+        && str_contains($js, "markAt = null;                // another period: no moment marked"));
+    // 2026-11-29 (the owner on nostromo: «09:43 · 34 % · 975 U/min · Mainboard-Fühler 3 mit 54 °C · Mainboard 64 °C (führte), RAM …»
+    // ran off to the right and shifted under the pointer; 54 and 64 looked like one value twice): a fixed block — time, level,
+    // rpm, who led; one label per kind in the chart's order with its line's look, the kind that led marked by its border and
+    // a tag; the led kind's value is the leader's of that minute (the bold line), the others' their 5-minute highest (their
+    // thin line), each label's title says which; the kinds no longer in the legend (tools/fanboy/desk.mjs: order, mark, width, 390 px)
+    check('fanboy history block: one label per kind in the chart\'s order and look, the led one marked, the leader\'s minute value there and the 5-minute highest in the others — said in their titles; the legend without the kinds',
+        str_contains($chart, "const chips = (single ? [{ k: null, cls: 'fb-temp-line', cv: null }] : curves.map((cv) => ({ k: cv.k, cls: `fb-curve-line fb-curve-\${cv.i % 8}`, cv }))).map((x) => {")
+        && str_contains($chart, "if (ch.k === lk && num(q[1]) !== null) {") && str_contains($chart, "setChip(ch, sp ? sp[1] : null, false, sp ? T('hist.chip_tip_span', { kind: curveName(ch.k), ...span }) : '');")
+        && str_contains($chart, "if (ch.led) ch.led.classList.toggle('fb-hist-chip-led-off', !led);") && !str_contains($js, "'fb-key fb-key-c'")
+        && !str_contains($js, 'function curvesAt(') && !isset($l['de']['hist.curve_led']) && !isset($l['de']['hist.read_hint'])
+        && str_contains((string) ($l['de']['hist.chip_tip_led'] ?? ''), 'Der höchste {kind}-Wert von {from} bis {to}: {max} °C') && ($l['de']['hist.led'] ?? '') === 'führte');
     // the Dashboard tile's links: the overview's tile «Now»
     $dash = (string) file_get_contents(OFFICE_DIR . '/src/dashboard-fanboy.php');
     check('fanboy overview: the Dashboard tile links «Now», never an old route', substr_count($dash, "\$h(\$url . '/now')") === 2 && !preg_match("~'/(who|fans|today|hottest|hints)'~", $dash));
@@ -2497,6 +2528,14 @@ c = mk(four); c.el.querySelector('.fan-curve-add').fire('click'); out.added = go
 c = mk(four); c.el.querySelector('.fan-curve-add').fire('click'); c.el.querySelector('.fan-curve-add').fire('click'); out.six = got; out.addOff = c.el.querySelector('.fan-curve-add').disabled;
 c.el.querySelector('.fan-curve-add').fire('click'); out.full = say.splice(0);
 c = mk(four); c.el.querySelectorAll('.fan-curve-del')[1].fire('click'); out.removed = got;
+// 2026-11-29 (a forum user dragged a preset's points and typed into its locked fields): a fixed curve is only shown —
+// small plain dots, no handle, no hit area, no fields, no «+»; a double click adds nothing (an own curve's does)
+const byClass = (n, cls) => { const hits = []; const walk = (m) => m.children.forEach((k) => { if (`${k.className || ''} ${k.attrs.class || ''}`.split(' ').includes(cls)) hits.push(k); walk(k); }); walk(n); return hits; };
+const parts = (k) => ['fan-curve-pt', 'fan-curve-hit', 'fan-curve-fix', 'fan-curve-field', 'fan-curve-add', 'fan-curve-del'].map((cls) => byClass(k.el, cls).length);
+const twiceOn = (k) => { got = null; byClass(k.el, 'fan-curve-svg')[0].fire('dblclick', { clientX: 330, clientY: 150, timeStamp: 1000 }); return got ? got.length : null; };
+c = mk(four); out.own = [parts(c), twiceOn(c)];
+c = window.FanArt.curve({ points: four.map(([t, v]) => ({ t, v })), tMin: 20, tMax: 80, fields: true, locked: true, wheel: false, texts, minPoints: 2, maxPoints: 6, onChange: (p) => { got = p.map((q) => [q.t, q.v]); } });
+out.fixed = [parts(c), twiceOn(c)];
 console.log(JSON.stringify(out));
 JS);
     $o = json_decode((string) shell_exec(escapeshellarg($node) . ' ' . escapeshellarg("$tmp/t.js") . ' ' . escapeshellarg(OFFICE_WEB . '/desks/fanboy/fan-art.js') . ' 2>&1'), true);
@@ -2513,5 +2552,9 @@ JS);
     same('fanboy curve points: «×» never below two points (said); «+» adds one in the widest span; at six «+» is off and says the limit; «×» takes one away',
         [null, ['few 2'], 5, 6, true, ['full 6'], [[40, 0], [60, 70], [70, 100]]],
         [$o['few'][0] ?? null, $o['few'][1], count($o['added'] ?? []), count($o['six'] ?? []), $o['addOff'], $o['full'], $o['removed']]);
+    same('fanboy curve points: an own curve has handles (4 points, 4 hit areas), 4 rows of fields, «+», 4 «×» — a double click adds a fifth point',
+        [[4, 4, 0, 4, 1, 4], 5], $o['own'] ?? null);
+    same('fanboy curve points: a fixed curve (a preset) is only shown — 4 small dots, no handle, no hit area, no field, no «+» or «×»; a double click adds nothing',
+        [[0, 0, 4, 0, 0, 0], null], $o['fixed'] ?? null);
     hardeningRm($tmp);
 }

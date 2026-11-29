@@ -341,7 +341,8 @@ if (opt.nums) {
   // 2026-11-17: «Verlauf»'s marker — at fixed pointer positions, each zone's readout equals the history point under it
   // (the part the harness served: a day; 3 days from the action's answer), the source that led its id, every zone at
   // the same moment (within a point's reach)
-  let marks = 0;
+  let marks = 0, blocks = 0;
+  const blockShape = new Map();        // the readout's labels and the chart's place per page and zone: the same at every moment
   const day = JSON.parse(fs.readFileSync(path.join(REPO, 'tests', 'ui', 'demo', 'fanboy-history.json'), 'utf8'));
   const three = JSON.parse(fs.readFileSync(path.join(REPO, 'tests', 'ui', 'demo', 'post', 'fanboy.history.json'), 'utf8')).state;
   for (const state of ['fanboy', 'fanboy-cpu']) {
@@ -351,7 +352,35 @@ if (opt.nums) {
         if (pick) { await page.click(pick); await page.waitForTimeout(1200); }
         for (const share of [0.05, 0.37, 0.62, 0.995]) {
           await markAtShare(page, share, width < 768);
-          const read = await page.evaluate(() => [...document.querySelectorAll('#sso-desk .fb-hist-read')].map((n) => ({ text: n.textContent, nums: n.dataset.nums || '', lead: n.dataset.lead || '', at: Number(n.dataset.at || 0), curves: n.dataset.curves || '' })));
+          const read = await page.evaluate(() => [...document.querySelectorAll('#sso-desk .fb-hist-read')].map((n) => {
+            const card = n.closest('.fb-curve-card');
+            const chips = [...n.querySelectorAll('.fb-hist-chip')];
+            return { text: n.textContent, nums: n.dataset.nums || '', lead: n.dataset.lead || '', at: Number(n.dataset.at || 0), curves: n.dataset.curves || '', zone: n.id.replace(/^fb-read-/, ''),
+              kinds: chips.map((c) => c.dataset.kind), on: chips.filter((c) => c.classList.contains('fb-hist-chip-on')).map((c) => c.dataset.kind),
+              widths: chips.map((c) => Math.round(c.getBoundingClientRect().width)), top: Math.round(card.querySelector('.fb-hist-chart').getBoundingClientRect().top - n.getBoundingClientRect().top),
+              out: [n, ...chips].some((x) => x.getBoundingClientRect().right > card.getBoundingClientRect().right + 1 || x.scrollWidth > x.clientWidth + 1),
+              legendKinds: card.querySelectorAll('.fb-legend .fb-key-c').length,
+              lines: [...card.querySelectorAll('.fb-hist-chart .fb-curve-line')].map((l) => l.dataset.kind) };
+          }));
+          // 2026-11-29 (the owner: one long line ran off to the right and shifted under the pointer): a fixed block — one
+          // label per kind in the chart's order, the kind that led marked (only it), nothing past the card, every label the
+          // same width and the chart in the same place at every moment, no kind twice (no kind keys in the legend)
+          for (const r of read) {
+            if (r.out) faults.push(`${tag} ${share}: ${r.zone}'s readout runs past its card`);
+            if (r.legendKinds) faults.push(`${tag} ${share}: ${r.zone}'s kinds in the legend too (twice)`);
+            const cv = (hist.curves || {})[r.zone];
+            if (cv && r.lines.length && JSON.stringify(r.kinds) !== JSON.stringify(r.lines)) faults.push(`${tag} ${share}: ${r.zone}'s labels ${r.kinds.join(',')} not in the chart's order ${r.lines.join(',')}`);
+            if (r.on.length > 1) faults.push(`${tag} ${share}: ${r.zone}: ${r.on.length} labels marked as led`);
+            if (cv && r.nums && r.lead) {
+              const kind = ((JSON.parse(fs.readFileSync(path.join(REPO, 'tests', 'ui', 'demo', `${state}.json`), 'utf8')).setup || {}).sources || []).find((x) => x.id === r.lead);
+              if (kind && r.kinds.includes(kind.kind) && JSON.stringify(r.on) !== JSON.stringify([kind.kind])) faults.push(`${tag} ${share}: ${r.zone} led by ${kind.kind}, marked ${r.on.join(',') || 'none'}`);
+            }
+            const key = `${tag} ${r.zone}`;
+            const was = blockShape.get(key);
+            if (was && (JSON.stringify(was.widths) !== JSON.stringify(r.widths) || Math.abs(was.top - r.top) > 1)) faults.push(`${tag} ${share}: ${r.zone}'s block moved (labels ${was.widths.join('/')} → ${r.widths.join('/')}, chart ${was.top} → ${r.top} px below it)`);
+            blockShape.set(key, { widths: r.widths, top: r.top });
+            blocks++;
+          }
           const ats = read.filter((r) => r.nums).map((r) => r.at);
           if (!ats.length) faults.push(`${tag} ${share}: the marker shows no point`);
           if (ats.length && Math.max(...ats) - Math.min(...ats) > 900) faults.push(`${tag} ${share}: the zones' readouts are at different moments (${ats.join(', ')})`);
@@ -388,7 +417,7 @@ if (opt.nums) {
       }
     }
   }
-  console.log(`fanboy desk: ${numbers} numbers in marked sentences compared with the state, ${marks} of the history's marker with the history (${faults.filter((f) => f.includes('where the state has') || f.includes('is not in its sentence') || f.includes('where the history has') || f.includes('the marker') || f.includes('the readout')).length} wrong)`);
+  console.log(`fanboy desk: ${blocks} readout blocks looked at, ${numbers} numbers in marked sentences compared with the state, ${marks} of the history's marker with the history (${faults.filter((f) => f.includes('where the state has') || f.includes('is not in its sentence') || f.includes('where the history has') || f.includes('the marker') || f.includes('the readout')).length} wrong)`);
 }
 
 // ------------------------------------------------------------------ the overview's picture as an animated PNG (as look.mjs)

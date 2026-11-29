@@ -1359,31 +1359,16 @@ function histCurves(h, zid) {
 const kindOfSource = (id) => { const x = id ? (setup().sources || []).find((y) => y.id === id) : null; return x ? x.kind : null; };
 /** A curve's name as its card in the setup says it (NVMe, CPU …) */
 const curveName = (k) => T(`kind.${has(`kind.${k}`) ? k : 'other'}`);
-/**
- * The curves at a moment: «NVMe 45 °C (led), CPU 61 °C» — each from the span the moment lies in ([its start, the next one's)); text '' when none.
- * nums: what was said, from where ([kind, °C, the row's index] — tools/fanboy/desk.mjs compares them with the part)
- */
-function curvesAt(curves, t, lead) {
-  const lk = kindOfSource(lead);
-  const said = [], nums = [];
-  curves.forEach((cv) => {
-    const j = Math.floor((t - cv.t0) / cv.every);         // the span the moment lies in: [start, start + every)
-    if (!cv.pts[j]) return;
-    said.push(T(cv.k === lk ? 'hist.curve_led' : 'hist.curve', { kind: curveName(cv.k), c: degrees(cv.pts[j][1]) }));
-    nums.push([cv.k, cv.pts[j][1], j, cv.k === lk]);
-  });
-  return { text: said.join(', '), nums };
-}
 /** The source that led, as the page names it (a source no longer in the setup, or none recorded: «the warmest spot») */
 function leadText(id, c) {
   const x = id ? (setup().sources || []).find((y) => y.id === id) : null;
   return x ? T('hist.lead', { where: srcLabel(x), c: degrees(c) }) : T('hist.lead_none', { c: degrees(c) });
 }
-/** A moment of the history as the marker says it: «14:35 · 31 % · 890 rpm · Disk 2 41 °C» (each part only when recorded) */
-function markWords(p) {
-  let when = fmt.time(p[0]);
-  if (period > 24) { try { when = `${new Intl.DateTimeFormat(Office.locale || Office.lang || 'en', { weekday: 'short' }).format(new Date(p[0] * 1000))} ${when}`; } catch (e) { /* the time alone */ } }
-  return [when, num(p[2]) === null ? '' : T('value', { pct: p[2] }), num(p[3]) === null ? '' : T('pic.rpm', { rpm: fmt.number(p[3]) }), num(p[1]) === null ? '' : leadText(p[4], p[1])].filter(Boolean).join(' · ');
+/** A moment of the history's time as the marker says it: «14:35», over more than a day «Mo 14:35» */
+function markWhen(ts) {
+  const when = fmt.time(ts);
+  if (period > 24) { try { return `${new Intl.DateTimeFormat(Office.locale || Office.lang || 'en', { weekday: 'short' }).format(new Date(ts * 1000))} ${when}`; } catch (e) { /* the time alone */ } }
+  return when;
 }
 // the marker (2026-11-17): one moment for every zone's chart at once — the pointer, a tap or the arrow keys pick it
 let markAt = null;                  // the moment marked (the history's clock), null: none
@@ -1469,10 +1454,66 @@ function historyChart(zid) {
   mark.append(mLine, mT, mL);
   mark.style.display = 'none';
   s.appendChild(mark);
-  // the readout above the chart, never on it: the moment's words, else how to get them
-  const read = el('p', 'fb-hist-read');
+  // the readout above the chart, never on it — a fixed block (2026-11-29, the owner on nostromo: one long line ran off to
+  // the right and shifted under the pointer): the moment's time, level, rpm and the source that led; under it one label per
+  // kind of heat source in the chart's order with its line's look (a zone of one kind: the line of the source that led),
+  // the kind that led marked. Every slot keeps its place and width while the pointer moves. Not pointing: the same block
+  // says «now» (the control's own values) — or who steers when he doesn't.
+  // What each number is: the kind that led shows the leader's value of that minute (the bold line); the other kinds the
+  // highest value of their 5-minute span (their thin line, FANBOY_HISTORY_CURVE) — said in each label's title.
+  const cz = (control().zones || []).find((z) => z.id === zid);
+  const read = el('div', 'fb-hist-read');
   read.id = `fb-read-${zid}`;
   read.setAttribute('aria-live', 'polite');
+  const when = el('div', 'fb-hist-when');
+  const sTime = el('span', 'fb-hist-time'), sLevel = el('span', 'fb-hist-level'), sRpm = el('span', 'fb-hist-rpm'), sWho = el('span', 'fb-hist-who');
+  when.append(sTime, sLevel, sRpm, sWho);
+  const chipRow = el('div', 'fb-hist-chips');
+  const single = !curves.length;
+  const chips = (single ? [{ k: null, cls: 'fb-temp-line', cv: null }] : curves.map((cv) => ({ k: cv.k, cls: `fb-curve-line fb-curve-${cv.i % 8}`, cv }))).map((x) => {
+    const c = el('span', 'fb-hist-chip');
+    c.dataset.kind = x.k || '';
+    const sample = svg('svg', { viewBox: '0 0 18 6', class: 'fb-key-sample', 'aria-hidden': 'true' });
+    sample.appendChild(svg('line', { x1: 0, x2: 18, y1: 3, y2: 3, class: x.cls }));
+    const name = el('span', 'fb-hist-chip-name', x.k ? curveName(x.k) : '');
+    const v = el('span', 'fb-hist-chip-v', '');
+    c.append(sample, name, v);
+    const led = single ? null : el('span', 'fb-hist-chip-led', T('hist.led'));
+    if (led) c.appendChild(led);
+    chipRow.appendChild(c);
+    return { ...x, c, name, v, led };
+  });
+  read.append(when, chipRow);
+  const setChip = (ch, c, led, tip) => {
+    ch.v.textContent = num(c) === null ? '–' : T('temp', { c: degrees(c) });
+    ch.c.classList.toggle('fb-hist-chip-on', !!led);
+    if (ch.led) ch.led.classList.toggle('fb-hist-chip-led-off', !led);
+    ch.c.title = tip || '';
+  };
+  const known = (id) => (id ? (setup().sources || []).find((y) => y.id === id) : null);
+  const nameOf = (id, label) => { const x = known(id); return x ? srcLabel(x) : label || ''; };
+  // a zone of one kind: its label named after that kind, once (the same width at every moment), else «the place that led»
+  if (single) {
+    const zs = ((setup().zones || []).find((z) => z.id === zid) || {}).sources || [];
+    const zk = zs.map((y) => kindOfSource(y.id)).find(Boolean);
+    chips[0].name.textContent = zk ? curveName(zk) : T('curves.key_temp');
+  }
+  const nowBlock = () => {
+    const on = !!(cz && control().running);
+    read.classList.toggle('fb-hist-read-off', !on);
+    sTime.textContent = on ? T('curves.now_short') : T(nobody() ? 'curves.line_nobody' : 'curves.line_bios');
+    sLevel.textContent = on ? levelText(cz) : '';
+    sRpm.textContent = '';
+    const warm = on && cz.warmest && num(cz.warmest.c) !== null ? cz.warmest : null;
+    sWho.textContent = warm ? T('hist.who', { where: nameOf(warm.id, warm.label) }) : '';
+    const byKind = (on && cz.by_kind) || {};
+    const lk = on && cz.leader && cz.leader.kind ? cz.leader.kind : warm ? warm.kind : null;
+    chips.forEach((ch) => {
+      const b = single ? warm : byKind[ch.k] && num(byKind[ch.k].c) !== null ? { id: byKind[ch.k].source, label: byKind[ch.k].label, c: byKind[ch.k].c } : null;
+      setChip(ch, b ? b.c : null, !single && ch.k === lk,
+        b ? T('hist.chip_tip_now', { kind: single ? chips[0].name.textContent : curveName(ch.k), where: nameOf(b.id, b.label), c: degrees(b.c) }) : '');
+    });
+  };
   const nearest = (t) => {
     let best = -1;
     shown.forEach((p, i) => { if (best < 0 || Math.abs(p[0] - t) < Math.abs(shown[best][0] - t)) best = i; });
@@ -1486,10 +1527,14 @@ function historyChart(zid) {
     delete read.dataset.nums;
     delete read.dataset.lead;
     delete read.dataset.at;
+    delete read.dataset.curves;
     if (at < 0) {
       mark.style.display = 'none';
-      read.classList.toggle('fb-hist-read-off', t === null);
-      read.textContent = t === null ? T('hist.read_hint') : T('hist.read_none', { time: fmt.time(t) });
+      if (t === null) { nowBlock(); return; }
+      read.classList.remove('fb-hist-read-off');
+      sTime.textContent = T('hist.read_none', { time: fmt.time(t) });
+      [sLevel, sRpm, sWho].forEach((x) => { x.textContent = ''; });
+      chips.forEach((ch) => setChip(ch, null, false, ''));
       return;
     }
     const q = shown[at];
@@ -1501,10 +1546,35 @@ function historyChart(zid) {
       if (y !== null) { dot.setAttribute('cx', x(q[0]).toFixed(1)); dot.setAttribute('cy', y.toFixed(1)); }
     });
     read.classList.remove('fb-hist-read-off');
-    const cw = curves.length ? curvesAt(curves, q[0], q[4]) : { text: '', nums: [] };
-    read.textContent = cw.text ? `${markWords(q)} · ${cw.text}` : markWords(q);
-    delete read.dataset.curves;
-    if (cw.nums.length) read.dataset.curves = JSON.stringify(cw.nums);
+    const time = markWhen(q[0]);
+    sTime.textContent = time;
+    sLevel.textContent = num(q[2]) === null ? '' : T('value', { pct: q[2] });
+    sRpm.textContent = num(q[3]) === null ? '' : T('pic.rpm', { rpm: fmt.number(q[3]) });
+    const lk = kindOfSource(q[4]);
+    const who = q[4] ? nameOf(q[4], '') : '';
+    let ledShown = false;
+    const nums = [];
+    chips.forEach((ch) => {
+      if (single) {
+        ledShown = num(q[1]) !== null;
+        setChip(ch, q[1], false, who && ledShown ? T('hist.chip_tip_led_only', { where: who, time, c: degrees(q[1]) }) : '');
+        return;
+      }
+      const j = Math.floor((q[0] - ch.cv.t0) / ch.cv.every);       // the span the moment lies in: [start, start + every)
+      const sp = ch.cv.pts[j] || null;
+      const span = { from: fmt.time(ch.cv.t0 + j * ch.cv.every), to: fmt.time(ch.cv.t0 + (j + 1) * ch.cv.every) };
+      if (ch.k === lk && num(q[1]) !== null) {
+        ledShown = true;
+        setChip(ch, q[1], true, sp ? T('hist.chip_tip_led', { where: who, time, c: degrees(q[1]), kind: curveName(ch.k), ...span, max: degrees(sp[1]) })
+          : T('hist.chip_tip_led_only', { where: who, time, c: degrees(q[1]) }));
+        return;
+      }
+      setChip(ch, sp ? sp[1] : null, false, sp ? T('hist.chip_tip_span', { kind: curveName(ch.k), ...span }) : '');
+      if (sp) nums.push([ch.k, sp[1], j, false]);
+    });
+    // the source that led by name; its value here only when no label shows it (a source no longer in the setup)
+    sWho.textContent = ledShown ? (who ? T('hist.who', { where: who }) : '') : num(q[1]) === null ? '' : leadText(q[4], q[1]);
+    if (nums.length) read.dataset.curves = JSON.stringify(nums);
     // the numbers said, each from the history point under the marker (tools/fanboy/desk.mjs compares them with the part)
     read.dataset.at = String(q[0]);
     read.dataset.nums = JSON.stringify([[1, 'c'], [2, 'pct'], [3, 'rpm']].filter(([k]) => num(q[k]) !== null).map(([k]) => ({ v: q[k], from: ['@hist', 'zones', zid, q[5], k] })));
@@ -1586,23 +1656,19 @@ function historySection() {
     const cz = now.get(z.id);
     const card = Office.place(`curve:${z.id}`, el('div', 'fb-curve-card'));
     card.appendChild(el('h3', 'fb-head', z.name || z.id));
-    const warm = cz && cz.warmest && num(cz.warmest.c) !== null ? cz.warmest : null;
-    card.appendChild(el('p', 'fb-hint-text', warm && control().running
-      ? T('curves.line_now', { where: srcLabel(warm), c: fmt.number(warm.c), level: levelText(cz) })
-      : T(nobody() ? 'curves.line_nobody' : 'curves.line_bios')));
+    const chart = historyChart(z.id);
+    // «now» is the chart's block when there is a chart (2026-11-29); without one (no history yet) the line says it
+    if (!chart.querySelector || !chart.querySelector('.fb-hist-read')) {
+      const warm = cz && cz.warmest && num(cz.warmest.c) !== null ? cz.warmest : null;
+      card.appendChild(el('p', 'fb-hint-text', warm && control().running
+        ? T('curves.line_now', { where: srcLabel(warm), c: fmt.number(warm.c), level: levelText(cz) })
+        : T(nobody() ? 'curves.line_nobody' : 'curves.line_bios')));
+    }
     const b = el('figure', 'fb-fig');
-    b.append(historyChart(z.id), el('figcaption', 'fb-legend', ''));
+    // the legend: the leader's line and the level; each kind's line has its label in the block above the chart (its look
+    // and name there, never twice)
+    b.append(chart, el('figcaption', 'fb-legend', ''));
     b.lastChild.append(el('span', 'fb-key fb-key-t', T('curves.key_temp')), el('span', 'fb-key fb-key-l', T('curves.key_level')));
-    // a zone of two or more curves: each curve's line by its name, as on its card (2026-11-20)
-    const h = historyNow();
-    histCurves(h, z.id).forEach((cv) => {
-      const k = el('span', 'fb-key fb-key-c', '');
-      const sample = svg('svg', { viewBox: '0 0 18 6', class: 'fb-key-sample', 'aria-hidden': 'true' });
-      sample.appendChild(svg('line', { x1: 0, x2: 18, y1: 3, y2: 3, class: `fb-curve-line fb-curve-${cv.i % 8}` }));
-      k.append(sample, document.createTextNode(curveName(cv.k)));
-      k.title = T('curves.key_curve_tip', { kind: curveName(cv.k) });
-      b.lastChild.appendChild(k);
-    });
     card.appendChild(b);
     grid.appendChild(card);
   });
@@ -2080,14 +2146,22 @@ function readRow(wheel, name, sub, label, extra) {
   r.title = sub || '';
   return r;
 }
-/** The next bar of a step drawn whole: its line(s) left, its button(s) right — one of them the primary one */
-function nextBar(lines, acts) {
+/**
+ * The next bar of a step drawn whole: its line(s) left, its button(s) right — one of them the primary one. why: what
+ * holds a button back (a disabled «Save»), said right above the buttons and right-aligned, where it reads with the
+ * button it explains (2026-11-29, the owner on nostromo: the line sat far left under the bar); whyCls: its own class
+ */
+function nextBar(lines, acts, why, whyCls) {
   const next = el('div', 'fb-next');
   const text = el('div', 'fb-next-text');
   [].concat(lines).filter(Boolean).forEach((x, i) => text.appendChild(typeof x === 'string' ? el('span', i ? 'fb-next-open' : 'fb-next-count', x) : x));
   const a = el('div', 'fb-next-acts');
   [].concat(acts).filter(Boolean).forEach((b) => a.appendChild(b));
-  next.append(text, a);
+  if (why) {
+    const side = el('div', 'fb-next-side');
+    side.append(para(why, `fb-hint-text fb-next-why${whyCls ? ` ${whyCls}` : ''}`), a);
+    next.append(text, side);
+  } else next.append(text, a);
   return next;
 }
 /*
@@ -3879,8 +3953,7 @@ function zonesStep() {
     const undo = button(T('zones.undo'), T('zones.undo_tip'), () => { zdraft = null; zfans = null; curves.clear(); drawn = ''; redraw(); }, 'btn plain');
     const mark = el('span', 'fb-next-count');
     mark.appendChild(chipOfText('warn', T('zones.unsaved'), T('zones.save_tip')));
-    box.append(nextBar([mark], [save, undo]));
-    if (held) box.appendChild(para(T('zones.save_held', { zone: held.z.name || held.z.id, why: held.why }), 'fb-hint-text fb-zones-held'));
+    box.append(nextBar([mark], [save, undo], held ? save.title : '', 'fb-zones-held'));
   } else box.append(nextBar([zones.length ? T('step.v.zones', { n: zones.length }) : ''], zones.length ? goButton('take', true) : null));
   return box;
 }
@@ -4078,7 +4151,15 @@ function zoneCard(z, i, zones, ours) {
     add.onchange = () => { if (add.value) changeZones((all) => { all[i].fans.push(add.value); }); };
     fl.appendChild(add);
   }
-  if (!(z.fans || []).length) fl.appendChild(para(T('zones.no_fan')));
+  // a zone without a fan (it holds «Save zones»): what is true and the way to a fan (2026-11-29, the owner on nostromo — a
+  // new «Zone 4» said only «no fan yet» while every fan sat in another zone): free ones → «Add a fan…» above; all in other
+  // zones → move one (its zone's select beside the fan) or remove this zone; none found at all → the step that finds them
+  if (!(z.fans || []).length) {
+    const why = !ours.length ? T('zones.no_fan_none', { step: T('step.test') })
+      : free.length ? T('zones.no_fan_free', { n: free.length, add: T('zones.add_fan') })
+        : T('zones.no_fan_taken', { zone: z.name || z.id, remove: T('zones.remove'), save: T('zones.save') });
+    fl.appendChild(para(why, 'fb-hint-text fb-zone-nofan'));
+  }
   card.appendChild(fl);
   // its heat sources: any the server shows (a source may count in several zones), the warmest counts — one block per kind
   card.appendChild(Office.place('zones.sources', el('h4', 'fb-sub', T('zones.sources'))));
@@ -4441,8 +4522,9 @@ let curveNoteKept = null;        // the line under a curve's fields, carried ove
 const kindSel = new Map();      // zone id → the kind whose curve is in front
 /**
  * A zone's curves, ONE chart (round 13, the owner: «eine Grafik pro Zone, eine Kurve pro Art»). 2026-11-20 (the owner:
- * «immer pro Wärmequelle»): the goal is chosen per kind of heat source — Leise, Normal, Kühl (fixed, their points shown
- * but locked) or «Eigene Kurve» (his last own curve for that kind, kept while a preset is in use). The kind picked is in
+ * «immer pro Wärmequelle»): the goal is chosen per kind of heat source — Leise, Normal, Kühl (fixed: their curve only
+ * shown — no handles, no fields — and beside the goal a button «Eigene Kurve anpassen» that does what «Eigene Kurve» in
+ * the select does, 2026-11-29) or «Eigene Kurve» (his last own curve for that kind, kept while a preset is in use). The kind picked is in
  * front with its handles and its goal, the others faded behind it; while he steers, a dot on each curve says where that
  * kind's warmest source stands and what it asks for, and one line says which of them the fans follow right now — all
  * from the control's state (by_kind, leader). No wheel beside the chart (the owner: «lieber Platz für die Grafik»).
@@ -4529,9 +4611,27 @@ function curvePart(z, i) {
     });
     box.appendChild(row);
   }
-  box.appendChild(el('div', 'fb-row-fields'));
-  box.lastChild.append(f2(T('zones.target_kind', { kind: kindWord(K) }), choose), f2(T('zones.unit'), unit));
   const locked = !rpmUnit && choice !== 'own';
+  const goalRow = el('div', 'fb-row-fields fb-curve-goal');
+  goalRow.append(f2(T('zones.target_kind', { kind: kindWord(K) }), choose), f2(T('zones.unit'), unit));
+  // 2026-11-29 (a forum user dragged a preset's points and typed into its locked fields, and thought it broken): a preset
+  // is only shown; the way to change it is this button beside its goal — exactly «Eigene Kurve» in the select (the curve
+  // shown, or his kept own one), the chart staying where it is on the screen while the page draws the editable one
+  if (locked) {
+    const keptOwn = !!kindKept(z, K);
+    goalRow.appendChild(btn(T(keptOwn ? 'curve.customise_kept' : 'curve.customise'), 'btn plain fb-curve-mine', () => {
+      const was = box.querySelector('.fan-curve');
+      const top = was ? was.getBoundingClientRect().top : null;
+      choose.value = 'own';
+      choose.onchange();
+      const card = view ? [...view.querySelectorAll('.fb-curve-part')].find((x) => x.dataset.zone === z.id) : null;
+      const now = card && card.querySelector('.fan-curve');
+      if (now && top !== null) { const d = now.getBoundingClientRect().top - top; if (Math.abs(d) > 1) window.scrollBy(0, d); }
+      const goal = card && card.querySelector('.fb-curve-goal select');
+      if (goal) goal.focus({ preventScroll: true });
+    }));
+  }
+  box.appendChild(goalRow);
   const lead = fans[0] || {};
   const look = fanLook(lead);
   const vMax = rpmUnit ? Math.max(...fans.map((f) => f.max_rpm || 0), 500) : 100;
@@ -4599,7 +4699,7 @@ function curvePart(z, i) {
       minPoints: 2, maxPoints: CURVE_POINTS_MAX,
       fields: true,
       onField: (inp) => { inp.classList.add('input', 'small', 'fb-input'); inp.dataset.fbKeep = '1'; },
-      // his own curve changed (a preset's points are locked): this kind's own — kept on the page until «Save»
+      // his own curve changed (a preset's is only shown, never changed): this kind's own — kept on the page until «Save»
       onChange: (p) => {
         const zs = zonesNow();
         if (!zs[i] || locked) return;
@@ -4627,8 +4727,9 @@ function curvePart(z, i) {
   curveFocus = null;
   curveNoteKept = null;
   cv.c.el.classList.add('fb-curve-edit');
-  // how to shape it, above the chart where it is seen (2026-11-22, the owner missed it below); with several kinds: which steers
-  if (!locked) box.appendChild(para(T('zones.curve_sub'), 'fb-hint-text fb-curve-hint'));
+  // how to shape it, above the chart where it is seen (2026-11-22, the owner missed it below) — a preset: one short line
+  // under its button that it is fixed (2026-11-29); with several kinds: which steers
+  box.appendChild(para(T(!locked ? 'zones.curve_sub' : kindKept(z, K) ? 'curve.locked_kept' : 'curve.locked'), 'fb-hint-text fb-curve-hint'));
   if (multi) box.appendChild(para(T('zones.curve_multi'), 'fb-hint-text'));
   box.appendChild(cv.c.el);
   // this kind's sources give no reading right now (asleep, or none): said, instead of a chart without a «now»
@@ -4636,8 +4737,6 @@ function curvePart(z, i) {
     const srcs = (z.sources || []).filter((x) => srcKind(x.id) === K).map((x) => (setup().sources || []).find((y) => y.id === x.id)).filter(Boolean);
     box.appendChild(para(T(srcs.length && srcs.every((x) => x.asleep) ? 'curve.now_asleep' : 'curve.now_none', { kind: kindWord(K) }), 'fb-hint-text fb-curve-nonow'));
   }
-  // a preset is fixed — said where its fields are locked; his own curve: how to shape it
-  if (locked) box.appendChild(para(T(kindKept(z, K) ? 'curve.locked_kept' : 'curve.locked'), 'fb-hint-text fb-curve-hint'));
   // 2026-11-20 (the owner: «macht jemand eine kurve hintenraus unter 100 % gemäss unserem leise vorschlag, könnte ein kleiner
   // hinweis unten erscheinen»): his own curve still under 100 % where «Leise» reaches it — one calm line with the numbers
   const under = !rpmUnit && choice === 'own' ? underQuiet(pts, K) : null;

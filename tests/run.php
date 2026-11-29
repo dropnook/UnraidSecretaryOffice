@@ -6902,19 +6902,95 @@ function testMenuName(): void
         check('menu name refused: ' . json_encode($bad), !officeMenuNameValid($bad));
     }
     check('menu name: 15 characters (umlauts count once)', officeMenuNameValid('Büroküche Ölmü'));
-    // without a choice the office's word in Unraid's language (1.74.5: «Sekretariat» on English servers before)
-    same('menu default by Unraid\'s language', ['Office', 'Sekretariat', 'Segreteria', 'Secrétariat', 'Secretaría', 'Office'],
-        array_map('officeMenuDefault', ['en', 'de', 'it', 'fr', 'es', 'nl']));
-    check('menu default: every one fit for the menu bar', array_filter(OFFICE_MENU_DEFAULTS, 'officeMenuNameValid') === OFFICE_MENU_DEFAULTS);
+    // 1.96.1 (a forum user: «Office» sounds like Microsoft's): without a choice «USO» in every language; the office's
+    // word in Unraid's language (the label without a choice up to 1.96.0) is one of the dialog's names
+    same('menu default: «USO», whatever language Unraid runs in', ['USO', 'USO'], [officeMenuDefault(), OFFICE_MENU_DEFAULT]);
+    same('menu word by Unraid\'s language (the default up to 1.96.0)', ['Office', 'Sekretariat', 'Segreteria', 'Secrétariat', 'Secretaría', 'Office'],
+        array_map('officeMenuWord', ['en', 'de', 'it', 'fr', 'es', 'nl']));
+    check('menu words and default: every one fit for the menu bar', array_filter(OFFICE_MENU_WORDS, 'officeMenuNameValid') === OFFICE_MENU_WORDS && officeMenuNameValid(OFFICE_MENU_DEFAULT));
     $langs = array_map(fn ($f) => basename($f, '.json'), glob(dirname(__DIR__) . '/public/lang/*.json') ?: []);
-    $words = array_keys(OFFICE_MENU_DEFAULTS);
+    $words = array_keys(OFFICE_MENU_WORDS);
     sort($langs);
     sort($words);
-    same('menu default: one per office language', $langs, $words);
+    same('menu word: one per office language', $langs, $words);
     $cfg = sys_get_temp_dir() . '/office-tests-menu-dyn-' . getmypid() . '.cfg';
     file_put_contents($cfg, "[display]\nlocale=\"fr_FR\"\n");
-    same('menu default: from dynamix.cfg\'s locale', 'Secrétariat', officeMenuDefault(officeUnraidLang($cfg)));
+    same('menu word: from dynamix.cfg\'s locale', 'Secrétariat', officeMenuWord(officeUnraidLang($cfg)));
     @unlink($cfg);
+    // the limit is ONE number: 15 (the owner told forum users «15»; up to 1.96.0 the click test's stand-in said 24) — the
+    // agent's check, the dialog's field and hint (CONFIG.menu_max), the error text ({max}); no text says another number
+    $core = (string) file_get_contents(OFFICE_WEB . '/assets/core.js');
+    $page = (string) file_get_contents(OFFICE_DIR . '/src/page.php');
+    $harness = (string) file_get_contents(OFFICE_DIR . '/tests/ui/harness.mjs');
+    $hints = [];
+    foreach (['en', 'de', 'it', 'fr', 'es'] as $c) {
+        $hints[] = langFile(OFFICE_WEB . "/lang/$c.json")['office.menu_own_hint'] ?? '';
+        $hints[] = langFile(OFFICE_WEB . "/desks/caretaker/lang/$c.json")['errors.menu_name_bad'] ?? '';
+    }
+    same('menu name: the limit is 15', 15, constant('OFFICE_MENU_MAX'));
+    check('menu name: at most 15 characters everywhere — OFFICE_MENU_MAX, the page\'s CONFIG, the field and its hint, the error, the click test\'s stand-in',
+        officeMenuNameValid(str_repeat('a', 15)) && !officeMenuNameValid(str_repeat('a', 16))
+        && str_contains($page, "\$config['menu_max'] = OFFICE_MENU_MAX;") && str_contains($core, 'input.maxLength = CONFIG.menu_max || 15;')
+        && str_contains($core, "t('office.menu_own_hint', { max: CONFIG.menu_max || 15 })") && str_contains($harness, 'menu_max: 15,')
+        && !array_filter($hints, fn ($h) => !str_contains($h, '{max}') || preg_match('/\d/', $h)));
+    check('menu dialog: «USO» first (the default), then the office\'s word in Unraid\'s language and «Office», then a name of his own',
+        str_contains($core, "const presets = [CONFIG.menu_default || 'USO', CONFIG.menu_word, 'Office'].filter((n, i, all) => n && all.indexOf(n) === i);")
+        && str_contains($page, "\$config['menu_word'] = officeMenuWord();"));
+    // without MENU_NAME «USO»; a chosen one as chosen (the .cfg as the plugin's, read by the same helpers)
+    $mt = sys_get_temp_dir() . '/office-tests-menu-cfg-' . getmypid();
+    @mkdir($mt, 0700, true);
+    file_put_contents("$mt/a.cfg", "DATA_DIR=\"/mnt/user/appdata/UnraidSecretaryOffice/data\"\n");
+    file_put_contents("$mt/b.cfg", "DATA_DIR=\"/x\"\nMENU_NAME=\"Mein Büro\"\nMENU_PLACE=\"settings\"\n");
+    same('menu name: a fresh install (no MENU_NAME) says «USO»; a chosen one stays', ['USO', 'Mein Büro', 'menu', 'settings'],
+        [officeMenuName("$mt/a.cfg"), officeMenuName("$mt/b.cfg"), officeMenuPlace("$mt/a.cfg"), officeMenuPlace("$mt/b.cfg")]);
+
+    // the update (agent/lib/migrate.php, step menu-name): an office from before 1.96.1 keeps the word it showed
+    $st = officeMigrateSteps();
+    check('menu migrate: a step of the agent\'s migrations, 1.96.1, the last one, only for the office\'s own data folder',
+        ($st[count($st) - 1]['id'] ?? '') === 'menu-name' && $st[count($st) - 1]['version'] === '1.96.1'
+        && str_contains((string) file_get_contents(OFFICE_DIR . '/agent/lib/migrate.php'), "=> \$dir === DATA_DIR ? officeMigrateMenuName() : 'not the office\\'s data folder — the plugin .cfg left alone'],"));
+    same('menu migrate: a test\'s data folder never reaches the flash\'s .cfg', 'not the office\'s data folder — the plugin .cfg left alone',
+        ($st[count($st) - 1]['run'])("$mt/not-data", '1.96.1'));
+    copy(dirname(__DIR__) . '/plugin/' . OFFICE_MENU_PAGE, "$mt/" . OFFICE_MENU_PAGE);
+    $cfgs = [];
+    foreach (['de' => 'Sekretariat', 'en' => 'Office', 'fr' => 'Secrétariat'] as $lang => $word) {
+        $cfgs[$lang] = "$mt/$lang.cfg";
+        file_put_contents($cfgs[$lang], "DATA_DIR=\"/mnt/user/appdata/UnraidSecretaryOffice/data\"\n# a line of the user's\nSUPPORT_URL=\"x\"\n");
+        $said = officeMigrateMenuName($cfgs[$lang], $lang === 'de' ? $mt : null, $lang);
+        same("menu migrate ($lang): an update without MENU_NAME keeps «{$word}» — written into the .cfg, every other line kept, said",
+            ["DATA_DIR=\"/mnt/user/appdata/UnraidSecretaryOffice/data\"\n# a line of the user's\nSUPPORT_URL=\"x\"\nMENU_NAME=\"$word\"\n", $word, true],
+            [file_get_contents($cfgs[$lang]), officeMenuName($cfgs[$lang]), str_contains($said, "MENU_NAME=\"$word\"")], $said);
+    }
+    same('menu migrate: the page in RAM gets it at once (the .plg put «USO» there before the agent\'s start)', 'Sekretariat',
+        parse_ini_string(explode("\n---\n", (string) file_get_contents("$mt/" . OFFICE_MENU_PAGE))[0])['Name'] ?? null);
+    $once = (string) file_get_contents($cfgs['de']);
+    same('menu migrate: idempotent — the second time it is there and stays', [$once, true],
+        [(officeMigrateMenuName($cfgs['de'], null, 'en') !== '' ? file_get_contents($cfgs['de']) : null), officeMenuName($cfgs['de']) === 'Sekretariat']);
+    $chosen = "DATA_DIR=\"/x\"\nMENU_NAME=\"USO\"\n";
+    file_put_contents("$mt/c.cfg", $chosen);
+    $said = officeMigrateMenuName("$mt/c.cfg", null, 'de');
+    same('menu migrate: a name the user chose is never touched (also «USO» chosen on a German server)', [$chosen, true],
+        [file_get_contents("$mt/c.cfg"), str_contains($said, 'left as it is')], $said);
+    file_put_contents("$mt/d.cfg", "DATA_DIR=\"/x\"\nMENU_NAME=\"\"\n");
+    officeMigrateMenuName("$mt/d.cfg", null, 'it');
+    same('menu migrate: an empty MENU_NAME is no choice — the word instead of it, once', "DATA_DIR=\"/x\"\nMENU_NAME=\"Segreteria\"\n", file_get_contents("$mt/d.cfg"));
+    same('menu migrate: no .cfg — nothing written', ['no plugin .cfg — nothing to change', false], [officeMigrateMenuName("$mt/none.cfg", null, 'de'), file_exists("$mt/none.cfg")]);
+    // fresh vs update, as the migrations tell them apart: a fresh data folder counts every step done (it never runs);
+    // a folder an earlier office left (its marker, its agent.json or its state files) runs it once
+    $ran = [];
+    $steps = [['id' => 'menu-name', 'version' => '1.96.1', 'run' => function (string $d) use (&$ran): string { $ran[] = basename($d); return 'ran'; }]];
+    foreach (['fresh' => [], 'marker' => ['office.json' => '{"version":"1.96.0","since":1,"updated_from":[],"done":["marker"],"pending":[]}'],
+              'agent' => ['agent.json' => '{"version":"1.95.8"}'], 'state' => ['caretaker.json' => '{}']] as $k => $files) {
+        @mkdir("$mt/$k", 0700, true);
+        foreach ($files as $f => $c) {
+            file_put_contents("$mt/$k/$f", $c);
+        }
+        officeMigrateStart("$mt/$k", '1.96.1', $steps, fn () => null);
+        file_put_contents("$mt/$k/agent.json", '{"version":"1.96.1"}');        // what writeInfo() does right after the steps
+        officeMigrateStart("$mt/$k", '1.96.1', $steps, fn () => null);
+    }
+    same('menu migrate: a fresh data folder (a new install) never runs it — «USO»; an earlier office\'s folder (marker, agent.json, state files) once', ['marker', 'agent', 'state'], $ran);
+    exec('rm -rf ' . escapeshellarg($mt));
     $ct = (string) file_get_contents(OFFICE_DIR . '/agent/desks/caretaker.php');
     check('menu name kept as typed, the language\'s default too (review 1.81.0 N13: it would change with Unraid\'s language otherwise)',
         !str_contains($ct, 'if ($name !== officeMenuDefault()) {') && str_contains($ct, "    \$lines[] = 'MENU_NAME=\"' . \$name . '\"';\n    if (\$place !== 'menu') {"));

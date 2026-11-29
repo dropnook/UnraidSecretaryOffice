@@ -98,7 +98,9 @@
                        readout(t, v, rpm) → the line beside the wheel, floor, now },
               onInput(points) while dragging, onChange(points) when a change is done,
               wheel: false — no wheel beside the chart: the readout is a line of text under it (2026-11-20, the owner),
-              locked: true — the points are shown, not moved: no drag, no point added, the typed fields read only,
+              locked: true — a fixed curve, only shown (2026-11-29, a forum user tried to drag a preset's points and type
+                into its locked fields): the line with small plain dots and its labels — no handles, no grab cursor, no
+                fields, no «+»; nothing is dragged, added or taken away (the page offers its own way to make it his),
               minPoints 2, maxPoints 6 — how few and how many points he may have }
      A point is dragged, or typed in the fields under the chart (the keyboard's way): it goes where it is put, and the
      points it would pass are pushed along (2026-11-21, the owner: «wenn ich einen Punkt ziehe, dann will ich das auch!»)
@@ -1082,12 +1084,13 @@
     const othersG = svg('g', { class: 'fan-curve-others' });       // o.others: the other curves of the same chart, faded
     const live = svg('g', { class: 'fan-curve-live' });            // o.marks: where each of them stands right now
     s.append(grid, othersG, area, line, eff, ends, marks, live, cross, labels, dots);
-    // each point typed exactly (o.fields): a row per point under the chart — its degrees and its value as numbers
-    const fieldsBox = o.fields ? el('div', 'fan-curve-fields') : null;
+    // each point typed exactly (o.fields): a row per point under the chart — its degrees and its value as numbers (a fixed
+    // curve has none: nothing there to type, its values are the labels beside its dots)
+    const fieldsBox = o.fields && !locked ? el('div', 'fan-curve-fields') : null;
     if (fieldsBox) root.appendChild(fieldsBox);
     // «+ Punkt» (2026-11-21): a point in the middle of the widest span — the keyboard's way to what a double click does
     const addRow = fieldsBox ? el('div', 'fan-curve-addrow') : null;
-    const addBtn = addRow && !locked ? el('button', 'fan-curve-add', tx.add || '+') : null;
+    const addBtn = addRow ? el('button', 'fan-curve-add', tx.add || '+') : null;
     if (addRow) {
       fieldsBox.appendChild(addRow);
       if (addBtn) {
@@ -1103,7 +1106,7 @@
           if (addAt(t, a.v + (b.v - a.v) * (t - a.t) / (b.t - a.t))) { paint(); setTimeout(() => emit(o.onChange), 0); }
         });
       }
-      if (tx.howto && !locked) addRow.appendChild(el('span', 'fan-curve-howto', tx.howto));
+      if (tx.howto) addRow.appendChild(el('span', 'fan-curve-howto', tx.howto));
     }
     // 2026-11-20 (a typed 40 % shown as 30 without a word): a typed number the curve can't keep as typed — each point lies
     // between its neighbours, the curve only rises — says why in one line under the fields, gone with the next change
@@ -1210,8 +1213,10 @@
       pts.forEach((p, i) => {
         let g = dots.children[i];
         if (!g) {
-          g = svg('g', { class: 'fan-curve-pt', role: 'img' });
-          g.append(svg('circle', { class: 'fan-curve-hit', r: 18 }), svg('circle', { class: 'fan-curve-dot', r: 7 }));
+          // a fixed curve: a small dot that marks the point, nothing to take hold of (no hit area, no handle's ring)
+          g = svg('g', { class: locked ? 'fan-curve-fix' : 'fan-curve-pt', role: 'img' });
+          if (locked) g.append(svg('circle', { class: 'fan-curve-fixdot', r: 3.5 }));
+          else g.append(svg('circle', { class: 'fan-curve-hit', r: 18 }), svg('circle', { class: 'fan-curve-dot', r: 7 }));
           dots.appendChild(g);
         }
         g.dataset.i = i;
@@ -1277,7 +1282,6 @@
             inp.min = which === 't' ? tMin : vMin;
             inp.max = which === 't' ? tMax : vMax;
             inp.dataset.axis = which;
-            if (locked) { inp.readOnly = true; inp.tabIndex = -1; }
             inp.setAttribute('aria-label', which === 't' ? tx.fieldT(i) : tx.fieldV(i));
             inp.addEventListener('focus', () => { const k = +row.dataset.i; if (pts[k]) { shownT = pts[k].t; show(shownT); activate(k); } });
             inp.addEventListener('blur', () => activate(-1));
@@ -1307,12 +1311,10 @@
           };
           row.append(el('span', 'fan-curve-field-name', ''), mk('t'), el('span', 'fan-curve-unit', tx.unitT), mk('v'), el('span', 'fan-curve-unit', tx.unitV));
           // without a pointer (2026-11-21): «×» takes this point away — a double click on it does the same
-          if (!locked) {
-            const del = el('button', 'fan-curve-del', '×');
-            del.type = 'button';
-            del.addEventListener('click', () => { whole(); if (removeAt(+row.dataset.i)) { paint(); setTimeout(() => emit(o.onChange), 0); } });
-            row.appendChild(del);
-          }
+          const del = el('button', 'fan-curve-del', '×');
+          del.type = 'button';
+          del.addEventListener('click', () => { whole(); if (removeAt(+row.dataset.i)) { paint(); setTimeout(() => emit(o.onChange), 0); } });
+          row.appendChild(del);
           fieldsBox.insertBefore(row, addRow);
         }
         row.dataset.i = i;

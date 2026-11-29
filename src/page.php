@@ -61,6 +61,7 @@ function officePageConfig(): array
     $config['array'] = (string) ($var['fsState'] ?? '');     // Started, Stopped, Starting …
     $config['menu_name'] = officeMenuName();
     $config['menu_default'] = officeMenuDefault();
+    $config['menu_word'] = officeMenuWord();
     $config['menu_max'] = OFFICE_MENU_MAX;
     $config['menu_page'] = basename(OFFICE_MENU_PAGE, '.page');
     $config['menu_place'] = officeMenuPlace();

@@ -3964,12 +3964,14 @@ async function saveStaffOrder(ids) {
  * The office's entry in Unraid: where (its own entry in the menu bar, an
  * icon under Settings → User Utilities as before 1.17, or only a button in
  * Unraid's header) and what it is called
- * (a few names to pick or one of the user's own). The caretaker's agent
+ * (a few names to pick — «USO», the default since 1.96.1, first, then the
+ * office's word in Unraid's language and «Office» — or one of the user's own,
+ * at most CONFIG.menu_max = OFFICE_MENU_MAX characters). The caretaker's agent
  * writes it into the plugin's page and its .cfg. Unraid's menu bar on this
  * page gets a new name right away; a move takes the browser to the new place.
  */
 function menuNameDialog() {
-  const presets = [CONFIG.menu_default, 'Office', 'USO'].filter((n, i, all) => all.indexOf(n) === i);
+  const presets = [CONFIG.menu_default || 'USO', CONFIG.menu_word, 'Office'].filter((n, i, all) => n && all.indexOf(n) === i);
   const now = CONFIG.menu_name;
   const box = el('div');
   const group = (name, title) => {

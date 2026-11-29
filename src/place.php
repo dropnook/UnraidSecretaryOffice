@@ -152,14 +152,21 @@ function officeRunDir(): string
  * reload. The user's choice is MENU_NAME and MENU_PLACE in the plugin's .cfg
  * on the flash; the pages in RAM get it again at every install and boot (the
  * .plg) and when it changes (the caretaker's action menu_name). Without a
- * choice the label is the office's word in the language Unraid runs in
- * (1.74.5: «Sekretariat» on every server before).
+ * choice the label is «USO» (1.96.1: «Office» sounded like Microsoft's to
+ * forum users); up to 1.96.0 it was the office's word in the language Unraid
+ * runs in (1.74.5: «Sekretariat» on every server before) — an office updated
+ * from then keeps that word as its choice (agent/lib/migrate.php, step
+ * `menu-name`), a new install says «USO». The dialog still offers the words.
+ * At most 15 characters (OFFICE_MENU_MAX): what the menu bar shows in one
+ * line beside Unraid's own entries — the dialog, its field and the agent all
+ * take this one constant (the owner told forum users «15»).
  */
 require_once __DIR__ . '/words.php';
 const OFFICE_MENU_PAGE     = 'SecretaryOffice.page';
 const OFFICE_BUTTON_PAGE   = 'SecretaryOfficeButton.page';
-const OFFICE_MENU_DEFAULT  = 'Sekretariat';     // the label in the repository's page
-const OFFICE_MENU_DEFAULTS = ['en' => 'Office', 'de' => 'Sekretariat', 'it' => 'Segreteria', 'fr' => 'Secrétariat', 'es' => 'Secretaría'];
+const OFFICE_MENU_DEFAULT  = 'USO';             // the label without a choice (since 1.96.1), also in the repository's page
+// the office's word per language: the label without a choice up to 1.96.0 (kept by the update), now one of the dialog's names
+const OFFICE_MENU_WORDS    = ['en' => 'Office', 'de' => 'Sekretariat', 'it' => 'Segreteria', 'fr' => 'Secrétariat', 'es' => 'Secretaría'];
 const OFFICE_MENU_MAX     = 15;
 const OFFICE_MENU_PLACES  = ['menu' => 'Tasks:85', 'settings' => 'Utilities', 'button' => null];
 
@@ -169,25 +176,31 @@ function officeMenuNameValid(string $name): bool
     return mb_strlen($name) <= OFFICE_MENU_MAX && preg_match('/^[\p{L}\p{N}](?:[\p{L}\p{N} .&+_-]*[\p{L}\p{N}.])?$/uD', $name) === 1;
 }
 
-/** The label without a choice: the office's word in Unraid's language, English for any other */
-function officeMenuDefault(?string $lang = null): string
+/** The office's word in Unraid's language, English for any other — the label without a choice up to 1.96.0 */
+function officeMenuWord(?string $lang = null): string
 {
-    return OFFICE_MENU_DEFAULTS[$lang ?? officeUnraidLang()] ?? OFFICE_MENU_DEFAULTS['en'];
+    return OFFICE_MENU_WORDS[$lang ?? officeUnraidLang()] ?? OFFICE_MENU_WORDS['en'];
 }
 
-/** The label the user chose, else the default */
-function officeMenuName(): string
+/** The label without a choice: «USO» in every language (since 1.96.1) */
+function officeMenuDefault(): string
 {
-    $cfg = @parse_ini_file(OFFICE_PLUGIN_CFG) ?: [];
-    $name = trim((string) ($cfg['MENU_NAME'] ?? ''));
+    return OFFICE_MENU_DEFAULT;
+}
+
+/** The label the user chose (MENU_NAME in the plugin's .cfg; $cfg for the tests), else the default */
+function officeMenuName(string $cfg = OFFICE_PLUGIN_CFG): string
+{
+    $ini = @parse_ini_file($cfg) ?: [];
+    $name = trim((string) ($ini['MENU_NAME'] ?? ''));
     return officeMenuNameValid($name) ? $name : officeMenuDefault();
 }
 
 /** Where the office shows in Unraid: 'menu' (its own entry in the menu bar, the default) or 'settings' */
-function officeMenuPlace(): string
+function officeMenuPlace(string $cfg = OFFICE_PLUGIN_CFG): string
 {
-    $cfg = @parse_ini_file(OFFICE_PLUGIN_CFG) ?: [];
-    $place = (string) ($cfg['MENU_PLACE'] ?? '');
+    $ini = @parse_ini_file($cfg) ?: [];
+    $place = (string) ($ini['MENU_PLACE'] ?? '');
     return array_key_exists($place, OFFICE_MENU_PLACES) ? $place : 'menu';
 }
 
