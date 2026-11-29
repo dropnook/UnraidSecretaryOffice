@@ -4085,7 +4085,15 @@ function zoneCard(z, i, zones, ours) {
     add.onchange = () => { if (add.value) changeZones((all) => { all[i].fans.push(add.value); }); };
     fl.appendChild(add);
   }
-  if (!(z.fans || []).length) fl.appendChild(para(T('zones.no_fan')));
+  // a zone without a fan (it holds «Save zones»): what is true and the way to a fan (2026-11-29, the owner on nostromo — a
+  // new «Zone 4» said only «no fan yet» while every fan sat in another zone): free ones → «Add a fan…» above; all in other
+  // zones → move one (its zone's select beside the fan) or remove this zone; none found at all → the step that finds them
+  if (!(z.fans || []).length) {
+    const why = !ours.length ? T('zones.no_fan_none', { step: T('step.test') })
+      : free.length ? T('zones.no_fan_free', { n: free.length, add: T('zones.add_fan') })
+        : T('zones.no_fan_taken', { zone: z.name || z.id, remove: T('zones.remove'), save: T('zones.save') });
+    fl.appendChild(para(why, 'fb-hint-text fb-zone-nofan'));
+  }
   card.appendChild(fl);
   // its heat sources: any the server shows (a source may count in several zones), the warmest counts — one block per kind
   card.appendChild(Office.place('zones.sources', el('h4', 'fb-sub', T('zones.sources'))));

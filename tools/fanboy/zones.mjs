@@ -241,6 +241,38 @@ try {
     await ctx.close();
     if (h.close) await h.close();
   }
+  // ------------------------------------------- a zone without a fan: what is true and the way to one (2026-11-29, the owner)
+  {
+    const c = { theme: 'black', lang: 'en', width: 1440 };
+    const { h, ctx, page, errors } = await open(c, 'zone3');
+    const line = () => page.evaluate(() => (document.querySelector('#sso .fb-zone .fb-zone-nofan') || {}).textContent || '');
+    const fill = (k, v) => Object.entries(v).reduce((x, [n, w]) => x.replaceAll(`{${n}}`, w), typeof k === 'string' ? k : k.other);
+    const taken = fill(EN['zones.no_fan_taken'], { zone: 'Zone 3', remove: EN['zones.remove'], save: EN['zones.save'] });
+    check('no fan: every fan in another zone — said, how to move one here (its zone\'s choice «Zone 3»), «Remove» if not needed, «Save zones» waits', (await line()) === taken, await line());
+    // the case removed: its two fans are in no zone now — «Zone 3» says two are free and «Add a fan…» brings one
+    await page.click('#sso .fb-zone-side .fb-item[data-row="case"]');
+    await page.waitForTimeout(300);
+    await page.click(`#sso .fb-zone-head .btn.plain:has-text("${EN['zones.remove']}")`);
+    await page.waitForTimeout(400);
+    await page.click('#sso .fb-zone-side .fb-item[data-row="zone3"]');
+    await page.waitForTimeout(300);
+    const free = fill(EN['zones.no_fan_free'], { n: '2', add: EN['zones.add_fan'] });
+    check('no fan: two fans in no zone — «2 fans are in no zone», «Add a fan…» above it', (await line()) === free
+      && await page.evaluate(() => { const l = document.querySelector('#sso .fb-zone .fb-zone-nofan'); const s = l && l.previousElementSibling; return !!s && s.tagName === 'SELECT'; }), await line());
+    // no fan of his found at all: the step says so and leads to «Test and assign» (no zone card to speak of)
+    const none = JSON.parse(JSON.stringify(STATE));
+    none.setup.fans.forEach((f) => { f.found = 'empty'; f.role = null; });
+    none.setup.zones = [];
+    none.time = Math.floor(Date.now() / 1000) + 60;        // newer than what the page has seen
+    h.setState('fanboy', none);
+    await page.goto(`${h.url}?theme=black#/fanboy/setup/zones`, { waitUntil: 'load' });
+    await page.waitForTimeout(800);
+    const step = await page.evaluate(() => [...document.querySelectorAll('#sso .fb-step-body > p')].map((x) => x.textContent).join('|'));
+    check('no fan: none found at all — the step says so and where fans are found', step.includes(EN['zones.no_fans']), step);
+    check('no fan: no error', !errors.length, errors.join(' | '));
+    await ctx.close();
+    if (h.close) await h.close();
+  }
   // ------------------------------------------- the curve card: a goal per kind (2026-11-20, the owner's A, B and his own curve)
   {
     const c = { theme: 'black', lang: 'en', width: 1440 };

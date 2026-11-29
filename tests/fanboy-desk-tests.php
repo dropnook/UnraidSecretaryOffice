@@ -667,6 +667,11 @@ function testFanboyUx(): void
         && str_contains($art, "line.setAttribute('class', 'fan-curve-line fan-curve-wish');"));
     check('fanboy ux: sentences that take numbers from the state are marked (data-nums) and the picture tool compares each with the demo state it shows',
         substr_count($js, '.dataset.nums = JSON.stringify(') >= 3 && str_contains($tool, "if (want !== x.v) faults.push(") && str_contains($tool, 'is not in its sentence'));
+    check('fanboy ux: a zone without a fan says what is true — none of his found: the step that finds them; some in no zone: how many and «Add a fan…»; all in other zones: move one here (its zone\'s choice) or «Remove», «Save zones» waits',
+        str_contains($js, "const why = !ours.length ? T('zones.no_fan_none', { step: T('step.test') })")
+        && str_contains($js, ": free.length ? T('zones.no_fan_free', { n: free.length, add: T('zones.add_fan') })")
+        && str_contains($js, ": T('zones.no_fan_taken', { zone: z.name || z.id, remove: T('zones.remove'), save: T('zones.save') });")
+        && is_array($de['zones.no_fan_free'] ?? null) && str_contains((string) ($de['zones.no_fan_taken'] ?? ''), 'alle Lüfter sind schon in anderen Zonen'));
     check('fanboy ux: why «Save zones» waits — in the bar, right above its buttons (nextBar\'s why), no line of its own under the bar',
         str_contains($js, "box.append(nextBar([mark], [save, undo], held ? save.title : '', 'fb-zones-held'));")
         && str_contains($js, "side.append(para(why, `fb-hint-text fb-next-why\${whyCls ? ` \${whyCls}` : ''}`), a);") && substr_count($js, 'fb-zones-held') === 1);

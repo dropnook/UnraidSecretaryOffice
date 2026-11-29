@@ -593,6 +593,12 @@
   "zones.off_ok_tip": "Arrêt : sous sa vitesse la plus basse, ce ventilateur peut s'arrêter complètement. Par défaut : non — il ne s'arrête jamais",
   "zones.add_fan": "Ajouter un ventilateur…",
   "zones.no_fan": "Pas encore de ventilateur dans cette zone.",
+  "zones.no_fan_free": {
+    "one": "Pas encore de ventilateur dans cette zone — {n} ventilateur n'est dans aucune zone : « {add} » ci-dessus le met ici.",
+    "other": "Pas encore de ventilateur dans cette zone — {n} ventilateurs ne sont dans aucune zone : « {add} » ci-dessus en met un ici."
+  },
+  "zones.no_fan_taken": "Pas encore de ventilateur dans cette zone — tous les ventilateurs sont déjà dans d'autres zones. Pour en déplacer un ici : ouvre sa zone et choisis « {zone} » à côté du ventilateur. Pas besoin de cette zone ? « {remove} » la retire — d'ici là, « {save} » l'attend.",
+  "zones.no_fan_none": "Pas encore de ventilateur trouvé — les ventilateurs se trouvent sous « {step} ».",
   "zones.sources": "Sources de chaleur",
   "zones.sources_sub": "Clique pour en ajouter ou en retirer une. La plus chaude compte ; un disque endormi compte comme endormi, jamais comme froid. Selon les pilotes installés, certaines sondes peuvent apparaître plusieurs fois ou manquer.",
   "zones.src_in": "Prendre dans cette zone",

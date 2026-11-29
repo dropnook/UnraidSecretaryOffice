@@ -593,6 +593,12 @@
   "zones.off_ok_tip": "Spenta: sotto la sua velocità più bassa questa ventola può fermarsi del tutto. Predefinito: no — non si ferma mai",
   "zones.add_fan": "Aggiungi una ventola…",
   "zones.no_fan": "Ancora nessuna ventola in questa zona.",
+  "zones.no_fan_free": {
+    "one": "Ancora nessuna ventola in questa zona — una ventola non è in nessuna zona: «{add}» qui sopra la porta qui.",
+    "other": "Ancora nessuna ventola in questa zona — {n} ventole non sono in nessuna zona: «{add}» qui sopra ne porta una qui."
+  },
+  "zones.no_fan_taken": "Ancora nessuna ventola in questa zona — tutte le ventole sono già in altre zone. Per spostarne una qui: apri la sua zona e scegli «{zone}» accanto alla ventola. Questa zona non ti serve? «{remove}» la toglie — fino ad allora «{save}» la aspetta.",
+  "zones.no_fan_none": "Ancora nessuna ventola trovata — le ventole si trovano in «{step}».",
   "zones.sources": "Fonti di calore",
   "zones.sources_sub": "Clicca per aggiungerne o toglierne una. Conta la più calda; un disco addormentato conta come addormentato, mai come freddo. A seconda dei driver installati, alcuni sensori possono comparire più volte o mancare.",
   "zones.src_in": "Metti in questa zona",

@@ -593,6 +593,12 @@
   "zones.off_ok_tip": "Off: below its lowest speed this fan may stop completely. Default: no — it never stands",
   "zones.add_fan": "Add a fan…",
   "zones.no_fan": "No fan in this zone yet.",
+  "zones.no_fan_free": {
+    "one": "No fan in this zone yet — one fan is in no zone: «{add}» above puts it here.",
+    "other": "No fan in this zone yet — {n} fans are in no zone: «{add}» above puts one here."
+  },
+  "zones.no_fan_taken": "No fan in this zone yet — every fan already sits in another zone. To move one here: open its zone and choose «{zone}» beside the fan. Don't need this zone? «{remove}» takes it away — until then «{save}» waits for it.",
+  "zones.no_fan_none": "No fan found yet — fans are found under «{step}».",
   "zones.sources": "Heat sources",
   "zones.sources_sub": "Click to take one in or out. The warmest counts; a sleeping disk counts as asleep, never as cold. Depending on the drivers installed, some sensors may appear more than once or be missing.",
   "zones.src_in": "Take into this zone",

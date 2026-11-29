@@ -593,6 +593,12 @@
   "zones.off_ok_tip": "Aus: Unter seiner tiefsten Drehzahl darf dieser Lüfter ganz anhalten. Vorgabe: nein — er steht nie",
   "zones.add_fan": "Lüfter dazu…",
   "zones.no_fan": "Noch kein Lüfter in dieser Zone.",
+  "zones.no_fan_free": {
+    "one": "Noch kein Lüfter in dieser Zone — ein Lüfter ist in keiner Zone: «{add}» oben holt ihn hierher.",
+    "other": "Noch kein Lüfter in dieser Zone — {n} Lüfter sind in keiner Zone: «{add}» oben holt einen hierher."
+  },
+  "zones.no_fan_taken": "Noch kein Lüfter in dieser Zone — alle Lüfter sind schon in anderen Zonen. Einen hierher holen: seine Zone öffnen und neben dem Lüfter «{zone}» wählen. Brauchst du diese Zone nicht? «{remove}» nimmt sie weg — bis dahin wartet «{save}» auf sie.",
+  "zones.no_fan_none": "Noch kein Lüfter gefunden — Lüfter findest du unter «{step}».",
   "zones.sources": "Wärmequellen",
   "zones.sources_sub": "Klick, um eine dazu- oder wegzunehmen. Es zählt die wärmste; eine schlafende Disk zählt als schlafend, nie als kalt. Je nach installierten Treibern können gewisse Fühler mehrfach erscheinen oder fehlen.",
   "zones.src_in": "In diese Zone nehmen",

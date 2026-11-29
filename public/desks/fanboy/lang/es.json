@@ -593,6 +593,12 @@
   "zones.off_ok_tip": "Apagado: por debajo de su velocidad más baja este ventilador puede pararse del todo. Por defecto: no — nunca se para",
   "zones.add_fan": "Añadir un ventilador…",
   "zones.no_fan": "Aún ningún ventilador en esta zona.",
+  "zones.no_fan_free": {
+    "one": "Aún ningún ventilador en esta zona — un ventilador no está en ninguna zona: «{add}» arriba lo trae aquí.",
+    "other": "Aún ningún ventilador en esta zona — {n} ventiladores no están en ninguna zona: «{add}» arriba trae uno aquí."
+  },
+  "zones.no_fan_taken": "Aún ningún ventilador en esta zona — todos los ventiladores ya están en otras zonas. Para traer uno aquí: abre su zona y elige «{zone}» junto al ventilador. ¿No necesitas esta zona? «{remove}» la quita — hasta entonces «{save}» la espera.",
+  "zones.no_fan_none": "Aún no se ha encontrado ningún ventilador — los ventiladores se encuentran en «{step}».",
   "zones.sources": "Fuentes de calor",
   "zones.sources_sub": "Haz clic para añadir o quitar una. Cuenta la más caliente; un disco dormido cuenta como dormido, nunca como frío. Según los controladores instalados, algunos sensores pueden aparecer más de una vez o faltar.",
   "zones.src_in": "Meter en esta zona",
