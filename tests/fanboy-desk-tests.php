@@ -1439,8 +1439,21 @@ function testFanboyOverview(): void
         str_contains($chart, 'box.append(read, s);') && str_contains($chart, "from: ['@hist', 'zones', zid, q[5], k]") && str_contains($chart, 'if (q[4]) read.dataset.lead = q[4];')
         && str_contains($js, "return x ? T('hist.lead', { where: srcLabel(x), c: degrees(c) }) : T('hist.lead_none', { c: degrees(c) });")
         && str_contains($js, "const leads = h && h.leads && Array.isArray(h.leads[zid]) && h.leads[zid].length === pts.length ? h.leads[zid] : null;"));
-    check('fanboy overview: … no marker: the chart as it is with a line saying how; another period: none marked',
-        str_contains($chart, "read.textContent = t === null ? T('hist.read_hint') : T('hist.read_none', { time: fmt.time(t) });") && str_contains($js, "markAt = null;                // another period: no moment marked"));
+    check('fanboy overview: … no marker: the block says «now» (the control\'s values) or who steers; a moment without a point says so; another period: none marked',
+        str_contains($chart, "if (t === null) { nowBlock(); return; }") && str_contains($chart, "sTime.textContent = T('hist.read_none', { time: fmt.time(t) });")
+        && str_contains($chart, "sTime.textContent = on ? T('curves.now_short') : T(nobody() ? 'curves.line_nobody' : 'curves.line_bios');")
+        && str_contains($js, "markAt = null;                // another period: no moment marked"));
+    // 2026-11-29 (the owner on nostromo: «09:43 · 34 % · 975 U/min · Mainboard-Fühler 3 mit 54 °C · Mainboard 64 °C (führte), RAM …»
+    // ran off to the right and shifted under the pointer; 54 and 64 looked like one value twice): a fixed block — time, level,
+    // rpm, who led; one label per kind in the chart's order with its line's look, the kind that led marked by its border and
+    // a tag; the led kind's value is the leader's of that minute (the bold line), the others' their 5-minute highest (their
+    // thin line), each label's title says which; the kinds no longer in the legend (tools/fanboy/desk.mjs: order, mark, width, 390 px)
+    check('fanboy history block: one label per kind in the chart\'s order and look, the led one marked, the leader\'s minute value there and the 5-minute highest in the others — said in their titles; the legend without the kinds',
+        str_contains($chart, "const chips = (single ? [{ k: null, cls: 'fb-temp-line', cv: null }] : curves.map((cv) => ({ k: cv.k, cls: `fb-curve-line fb-curve-\${cv.i % 8}`, cv }))).map((x) => {")
+        && str_contains($chart, "if (ch.k === lk && num(q[1]) !== null) {") && str_contains($chart, "setChip(ch, sp ? sp[1] : null, false, sp ? T('hist.chip_tip_span', { kind: curveName(ch.k), ...span }) : '');")
+        && str_contains($chart, "if (ch.led) ch.led.classList.toggle('fb-hist-chip-led-off', !led);") && !str_contains($js, "'fb-key fb-key-c'")
+        && !str_contains($js, 'function curvesAt(') && !isset($l['de']['hist.curve_led']) && !isset($l['de']['hist.read_hint'])
+        && str_contains((string) ($l['de']['hist.chip_tip_led'] ?? ''), 'Der höchste {kind}-Wert von {from} bis {to}: {max} °C') && ($l['de']['hist.led'] ?? '') === 'führte');
     // the Dashboard tile's links: the overview's tile «Now»
     $dash = (string) file_get_contents(OFFICE_DIR . '/src/dashboard-fanboy.php');
     check('fanboy overview: the Dashboard tile links «Now», never an old route', substr_count($dash, "\$h(\$url . '/now')") === 2 && !preg_match("~'/(who|fans|today|hottest|hints)'~", $dash));
