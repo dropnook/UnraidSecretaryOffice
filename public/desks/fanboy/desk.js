@@ -4441,8 +4441,9 @@ let curveNoteKept = null;        // the line under a curve's fields, carried ove
 const kindSel = new Map();      // zone id → the kind whose curve is in front
 /**
  * A zone's curves, ONE chart (round 13, the owner: «eine Grafik pro Zone, eine Kurve pro Art»). 2026-11-20 (the owner:
- * «immer pro Wärmequelle»): the goal is chosen per kind of heat source — Leise, Normal, Kühl (fixed, their points shown
- * but locked) or «Eigene Kurve» (his last own curve for that kind, kept while a preset is in use). The kind picked is in
+ * «immer pro Wärmequelle»): the goal is chosen per kind of heat source — Leise, Normal, Kühl (fixed: their curve only
+ * shown — no handles, no fields — and beside the goal a button «Eigene Kurve anpassen» that does what «Eigene Kurve» in
+ * the select does, 2026-11-29) or «Eigene Kurve» (his last own curve for that kind, kept while a preset is in use). The kind picked is in
  * front with its handles and its goal, the others faded behind it; while he steers, a dot on each curve says where that
  * kind's warmest source stands and what it asks for, and one line says which of them the fans follow right now — all
  * from the control's state (by_kind, leader). No wheel beside the chart (the owner: «lieber Platz für die Grafik»).
@@ -4529,9 +4530,27 @@ function curvePart(z, i) {
     });
     box.appendChild(row);
   }
-  box.appendChild(el('div', 'fb-row-fields'));
-  box.lastChild.append(f2(T('zones.target_kind', { kind: kindWord(K) }), choose), f2(T('zones.unit'), unit));
   const locked = !rpmUnit && choice !== 'own';
+  const goalRow = el('div', 'fb-row-fields fb-curve-goal');
+  goalRow.append(f2(T('zones.target_kind', { kind: kindWord(K) }), choose), f2(T('zones.unit'), unit));
+  // 2026-11-29 (a forum user dragged a preset's points and typed into its locked fields, and thought it broken): a preset
+  // is only shown; the way to change it is this button beside its goal — exactly «Eigene Kurve» in the select (the curve
+  // shown, or his kept own one), the chart staying where it is on the screen while the page draws the editable one
+  if (locked) {
+    const keptOwn = !!kindKept(z, K);
+    goalRow.appendChild(btn(T(keptOwn ? 'curve.customise_kept' : 'curve.customise'), 'btn plain fb-curve-mine', () => {
+      const was = box.querySelector('.fan-curve');
+      const top = was ? was.getBoundingClientRect().top : null;
+      choose.value = 'own';
+      choose.onchange();
+      const card = view ? [...view.querySelectorAll('.fb-curve-part')].find((x) => x.dataset.zone === z.id) : null;
+      const now = card && card.querySelector('.fan-curve');
+      if (now && top !== null) { const d = now.getBoundingClientRect().top - top; if (Math.abs(d) > 1) window.scrollBy(0, d); }
+      const goal = card && card.querySelector('.fb-curve-goal select');
+      if (goal) goal.focus({ preventScroll: true });
+    }));
+  }
+  box.appendChild(goalRow);
   const lead = fans[0] || {};
   const look = fanLook(lead);
   const vMax = rpmUnit ? Math.max(...fans.map((f) => f.max_rpm || 0), 500) : 100;
@@ -4599,7 +4618,7 @@ function curvePart(z, i) {
       minPoints: 2, maxPoints: CURVE_POINTS_MAX,
       fields: true,
       onField: (inp) => { inp.classList.add('input', 'small', 'fb-input'); inp.dataset.fbKeep = '1'; },
-      // his own curve changed (a preset's points are locked): this kind's own — kept on the page until «Save»
+      // his own curve changed (a preset's is only shown, never changed): this kind's own — kept on the page until «Save»
       onChange: (p) => {
         const zs = zonesNow();
         if (!zs[i] || locked) return;
@@ -4627,8 +4646,9 @@ function curvePart(z, i) {
   curveFocus = null;
   curveNoteKept = null;
   cv.c.el.classList.add('fb-curve-edit');
-  // how to shape it, above the chart where it is seen (2026-11-22, the owner missed it below); with several kinds: which steers
-  if (!locked) box.appendChild(para(T('zones.curve_sub'), 'fb-hint-text fb-curve-hint'));
+  // how to shape it, above the chart where it is seen (2026-11-22, the owner missed it below) — a preset: one short line
+  // under its button that it is fixed (2026-11-29); with several kinds: which steers
+  box.appendChild(para(T(!locked ? 'zones.curve_sub' : kindKept(z, K) ? 'curve.locked_kept' : 'curve.locked'), 'fb-hint-text fb-curve-hint'));
   if (multi) box.appendChild(para(T('zones.curve_multi'), 'fb-hint-text'));
   box.appendChild(cv.c.el);
   // this kind's sources give no reading right now (asleep, or none): said, instead of a chart without a «now»
@@ -4636,8 +4656,6 @@ function curvePart(z, i) {
     const srcs = (z.sources || []).filter((x) => srcKind(x.id) === K).map((x) => (setup().sources || []).find((y) => y.id === x.id)).filter(Boolean);
     box.appendChild(para(T(srcs.length && srcs.every((x) => x.asleep) ? 'curve.now_asleep' : 'curve.now_none', { kind: kindWord(K) }), 'fb-hint-text fb-curve-nonow'));
   }
-  // a preset is fixed — said where its fields are locked; his own curve: how to shape it
-  if (locked) box.appendChild(para(T(kindKept(z, K) ? 'curve.locked_kept' : 'curve.locked'), 'fb-hint-text fb-curve-hint'));
   // 2026-11-20 (the owner: «macht jemand eine kurve hintenraus unter 100 % gemäss unserem leise vorschlag, könnte ein kleiner
   // hinweis unten erscheinen»): his own curve still under 100 % where «Leise» reaches it — one calm line with the numbers
   const under = !rpmUnit && choice === 'own' ? underQuiet(pts, K) : null;

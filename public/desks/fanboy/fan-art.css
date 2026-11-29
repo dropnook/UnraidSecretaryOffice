@@ -266,8 +266,9 @@ text.fan-curve-now{stroke:none; fill:var(--ink2)}
 .fan-curve-input{width:calc(3ch + 30px); font-variant-numeric:tabular-nums}      /* three digits (°C, percent) — rpm five */
 .fan-curve-rpm .fan-curve-input[data-axis="v"]{width:calc(5ch + 30px)}
 .fan-curve-pt{cursor:grab; outline:none}
-.fan-curve-locked .fan-curve-pt{cursor:default}
-.fan-curve-locked .fan-curve-input{opacity:.75}
+.fan-curve-locked .fan-curve-svg{touch-action:pan-y; cursor:default}      /* a fixed curve: only shown, the page scrolls over it */
+.fan-curve-fix{pointer-events:none}
+.fan-curve-fixdot{fill:var(--accent); stroke:none}
 .fan-dragging .fan-curve-pt{cursor:grabbing}
 .fan-curve-hit{fill:transparent}
 .fan-curve-dot{fill:var(--surface); stroke:var(--accent); stroke-width:3}

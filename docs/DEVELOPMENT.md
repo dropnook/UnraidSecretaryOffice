@@ -1176,7 +1176,9 @@ the last 60 history lines only for a source the file has none for. **The file
   state's `uncovered` (on an unsaved draft the same rule, `NET_KINDS` = `FANBOY_NET_KINDS`), `take_over` carries
   `uncovered_ok` only after the dialog's yes; the banner says `control.net`. **The curve** (`fan-art.js curve()`): each
   point's exact values as a label and as typed fields (`fields`, `texts.label`), a tick per degree; a given curve is
-  drawn exactly and becomes whole numbers once changed (`whole()`). **One chart per zone, a curve per kind** (round 13):
+  drawn exactly and becomes whole numbers once changed (`whole()`). A preset's curve is only shown (`locked`: small plain dots, no handles, no fields — 1.96.1, a forum
+  user dragged them and thought it broken); beside its goal «Eigene Kurve anpassen» (`curve.customise`) does what «Eigene Kurve»
+  in the select does. **One chart per zone, a curve per kind** (round 13):
   the zone keeps its target; a kind follows it on its own degrees or has its own points (`zone.curves[kind]`, written
   on the first drag); the page's rule is the block «kind curves» in desk.js (`kindCurveOf()` = `fanboyKindCurve()`, a
   test runs both in node and compares); the other kinds' curves are faded (`others`), where each stands and who leads

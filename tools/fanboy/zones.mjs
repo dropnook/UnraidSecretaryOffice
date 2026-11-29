@@ -11,7 +11,8 @@
 //   - with several kinds the line's curve word brings that kind's card in front; a zone without any source is open,
 //     with the line that it needs one, and stays open while the first are chosen;
 //   - «All» / «None» per kind: the draft only, count and curve card follow, a source may be in several zones;
-//   - the curve card: a goal per kind, presets locked, his own curve kept; under 100 % where «Quiet» reaches it: a calm line;
+//   - the curve card: a goal per kind, a preset only shown (no handles, no fields; beside its goal «Customise this curve»,
+//     which makes it his own in place, the chart where it was), his own curve kept; under 100 % where «Quiet» reaches it: a calm line;
 //   - no horizontal scroll at 375 px, no console or page error.
 // Dev-only.
 //
@@ -238,33 +239,51 @@ try {
     const card = () => page.evaluate((sel) => {
       const b = document.querySelector(sel);
       const inputs = [...b.querySelectorAll('.fan-curve-field input')];
-      return { goal: b.querySelector('.fb-row-fields select').value, pts: inputs.map((i) => Number(i.value)), ro: inputs.every((i) => i.readOnly),
+      // a preset has no fields: its points are the labels beside its dots («45 °C · 0 %»)
+      const labels = [...b.querySelectorAll('.fan-curve-label text')].flatMap((t) => (t.textContent.match(/\d+(?:\.\d+)?/g) || []).map(Number));
+      const mine = b.querySelector('.fb-curve-mine');
+      return { goal: b.querySelector('.fb-row-fields select').value, pts: inputs.length ? inputs.map((i) => Number(i.value)) : labels, fields: inputs.length,
+        handles: b.querySelectorAll('.fan-curve-pt').length, dots: b.querySelectorAll('.fan-curve-fix').length, adds: b.querySelectorAll('.fan-curve-add').length,
+        mine: mine ? mine.textContent : '', grab: b.querySelector('.fan-curve-pt') ? getComputedStyle(b.querySelector('.fan-curve-pt')).cursor : '', ro: inputs.some((i) => i.readOnly),
         wheel: !!b.querySelector('.fan-curve .fan-wheel'), read: (b.querySelector('.fan-curve-read') || {}).textContent || '', hint: (b.querySelector('.fb-curve-hint') || {}).textContent || '',
         width: inputs.length ? Math.round(inputs[0].getBoundingClientRect().width) : 0, off: (b.querySelector('.fb-never-off') || {}).textContent || '', under: (b.querySelector('.fb-curve-under') || {}).textContent || '' };
     }, part);
     const goal = async (v) => { await page.selectOption(`${part} .fb-row-fields select >> nth=0`, v); await page.waitForTimeout(300); };
     let k = await card();
-    check('curve card: Normal — the disk\'s own (40 °C 0 %, 50 °C 100 %), its points locked and said so; no wheel, the reading a line; fields three digits wide',
-      k.goal === 'normal' && JSON.stringify(k.pts) === '[40,0,50,100]' && k.ro && !k.wheel && /°C/.test(k.read) && k.hint === EN['curve.locked'] && k.width < 80, JSON.stringify(k));
+    // 2026-11-29 (a forum user on 1.96.0 dragged a preset's points and typed into its locked fields): only shown
+    check('curve card: Normal — the disk\'s own (40 °C 0 %, 50 °C 100 %) only shown: two plain dots, no handle, no field, no «+»; beside the goal «Customise this curve», the fixed line under it; no wheel, the reading a line',
+      k.goal === 'normal' && JSON.stringify(k.pts) === '[40,0,50,100]' && k.dots === 2 && !k.handles && !k.fields && !k.adds && k.mine === EN['curve.customise']
+      && k.hint === EN['curve.locked'] && !k.wheel && /°C/.test(k.read), JSON.stringify(k));
     check('curve card: … a fan that may not stand — «never off despite 0 %» said at the curve', k.off.startsWith(EN['curve.never_off_one'].split(':')[0]), k.off);
     // his sequence: Leise — a drag — Normal — Leise
     await goal('quiet');
     const before = (await card()).pts;
-    const dot = await page.$(`${part} .fan-curve-pt`);
+    const dot = await page.$(`${part} .fan-curve-fix`);
     const bb = dot && await dot.boundingBox();
-    if (bb) { await page.mouse.move(bb.x + bb.width / 2, bb.y + bb.height / 2); await page.mouse.down(); await page.mouse.move(bb.x + 60, bb.y + 40, { steps: 5 }); await page.mouse.up(); }
+    if (bb) {
+      await page.mouse.move(bb.x + bb.width / 2, bb.y + bb.height / 2); await page.mouse.down(); await page.mouse.move(bb.x + 60, bb.y + 40, { steps: 5 }); await page.mouse.up();
+      await page.mouse.dblclick(bb.x + 40, bb.y - 20);
+    }
     await page.waitForTimeout(300);
     k = await card();
-    check('curve card: Leise — 45 °C 0 %, 55 °C 100 %; a point dragged under it does not move (locked)', JSON.stringify(before) === '[45,0,55,100]' && JSON.stringify(k.pts) === JSON.stringify(before) && k.goal === 'quiet', JSON.stringify([before, k]));
+    check('curve card: Leise — 45 °C 0 %, 55 °C 100 %; a drag on its dot and a double click on its line change nothing', !!bb && JSON.stringify(before) === '[45,0,55,100]' && JSON.stringify(k.pts) === JSON.stringify(before) && k.goal === 'quiet' && k.dots === 2, JSON.stringify([before, k]));
     await goal('normal');
     await goal('quiet');
     k = await card();
     check('curve card: … Normal, then Leise again — exactly Leise\'s curve', k.goal === 'quiet' && JSON.stringify(k.pts) === '[45,0,55,100]', JSON.stringify(k));
-    // his own curve: from the curve shown, typed, kept through a preset, back as it was
-    await goal('own');
+    // his own curve: from the curve shown («Customise this curve»), typed, kept through a preset, back as it was (the select)
+    const chartTop = () => page.evaluate((sel) => { const x = document.querySelector(sel + ' .fan-curve'); return x ? Math.round(x.getBoundingClientRect().top) : null; }, part);
+    await (await page.$(`${part} .fb-curve-mine`)).scrollIntoViewIfNeeded();
+    const topBefore = await chartTop();
+    await page.click(`${part} .fb-curve-mine`);
+    await page.waitForTimeout(300);
     k = await card();
-    check('curve card: «Own curve» — four points on the curve shown (Leise: 45, 48, 52, 55 °C), the points free, «Point 1 … 4»', JSON.stringify(k.pts) === '[45,0,48,30,52,70,55,100]' && !k.ro && k.hint === EN['zones.curve_sub']
-      && (await page.$$(`${part} .fan-curve-field`)).length === 4, JSON.stringify(k));
+    const topAfter = await chartTop();
+    check('curve card: «Customise this curve» — «Own curve» chosen, four points on the curve shown (Leise: 45, 48, 52, 55 °C), handles and fields free at once, «Point 1 … 4», the button gone',
+      k.goal === 'own' && JSON.stringify(k.pts) === '[45,0,48,30,52,70,55,100]' && !k.ro && k.fields === 8 && k.handles === 4 && !k.dots && k.adds === 1 && k.grab === 'grab' && !k.mine
+      && k.hint === EN['zones.curve_sub'] && k.width < 80 && (await page.$$(`${part} .fan-curve-field`)).length === 4, JSON.stringify(k));
+    check('curve card: … the chart stays where it was on the screen, the goal\'s select has the focus', topBefore !== null && Math.abs(topAfter - topBefore) <= 2
+      && await page.evaluate((sel) => document.activeElement === document.querySelector(sel + ' .fb-curve-goal select'), part), JSON.stringify([topBefore, topAfter]));
     // 2026-11-20 (the owner: «beim klicken kriegt es einen … rand»): a click on the chart or a point never focuses or frames it
     const plot = await page.$(`${part} .fan-curve svg`);
     const pb = plot && await plot.boundingBox();
@@ -310,7 +329,8 @@ try {
     await page.waitForTimeout(400);
     await goal('cool');
     k = await card();
-    check('curve card: Kühl — 35 °C 0 %, 45 °C 100 %, locked; the line says «Own curve» brings back his last one', JSON.stringify(k.pts) === '[35,0,45,100]' && k.ro && k.hint === EN['curve.locked_kept'], JSON.stringify(k));
+    check('curve card: Kühl — 35 °C 0 %, 45 °C 100 %, only shown; the button «Back to your own curve», the line says his last one is kept',
+      JSON.stringify(k.pts) === '[35,0,45,100]' && !k.fields && !k.handles && k.mine === EN['curve.customise_kept'] && k.hint === EN['curve.locked_kept'], JSON.stringify(k));
     await goal('own');
     k = await card();
     check('curve card: «Own curve» again — exactly his last own curve (47 °C)', JSON.stringify(k.pts) === '[47,0,48,30,52,70,55,100]', JSON.stringify(k));
