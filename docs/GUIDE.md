@@ -508,7 +508,7 @@ You need Unraid **7.3.2 or a newer 7.x**. Nothing else to install.
    ```
    https://github.com/dropnook/UnraidSecretaryOffice/releases/latest/download/unraid-secretary-office.plg
    ```
-2. Open **Office** in Unraid's menu bar. The Team Lead welcomes you and suggests whom to hire.
+2. Open **USO** in Unraid's menu bar. The Team Lead welcomes you and suggests whom to hire.
    The office needs the shares *appdata* and *system*. When they are missing it offers to create them.
 3. For backups: Mr. Backupsy → *Set up…*.
    - First the backup place, a share of its own. One click has Unraid create `UnraidSecretaryOffice`, or choose yours.
@@ -517,7 +517,8 @@ You need Unraid **7.3.2 or a newer 7.x**. Nothing else to install.
 
 **Around the office:**
 
-- *⋯ → Entry in Unraid* renames the menu entry or moves it under *Settings → User Utilities* or to a header button.
+- *⋯ → Entry in Unraid* renames the menu entry (USO, the office's word in Unraid's language, Office, or a name of your own of
+  up to 15 characters) or moves it under *Settings → User Utilities* or to a header button.
 - A tile on Unraid's Dashboard shows the messenger, the Team Lead's open points, the last and next backup.
 - The green dot beside *⋯*: the messenger (the office's agent) checked in within the last 70 seconds.
 

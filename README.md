@@ -82,7 +82,7 @@ Unraid **7.3.2 or a newer 7.x**; snapshots need ZFS or btrfs. In Unraid, find **
 https://github.com/dropnook/UnraidSecretaryOffice/releases/latest/download/unraid-secretary-office.plg
 ```
 
-Then open **Office** in Unraid's menu bar (*Sekretariat*, *Segreteria* … when Unraid speaks another language); the Team
+Then open **USO** in Unraid's menu bar (*⋯ → Entry in Unraid* renames or moves it); the Team
 Lead welcomes you. Updates come through Unraid's plugin manager either way.
 
 ## Support

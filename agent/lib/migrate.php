@@ -92,7 +92,47 @@ function officeMigrateSteps(): array
         // his watchman/wakes.json (merged by wake when both are there), the sampler's memory in RAM follows; the old file
         // kept beside it — a user who had only her keeps the history, and he shows it once hired
         ['id' => 'wakes-watchman', 'version' => '1.95.6', 'run' => fn (string $dir, string $to): string => officeMigrateWakes($dir, $to)],
+        // the menu entry's label without a choice is «USO» since 1.96.1 (src/place.php): an office from before keeps the
+        // word it showed (Office, Sekretariat … by Unraid's language) as its choice, MENU_NAME in the plugin's .cfg; a
+        // fresh data folder never runs it (officeMigrate() counts every step done there) — a new install says «USO».
+        // Only for the office's own data folder: the .cfg is the flash's (a test's folder never reaches it)
+        ['id' => 'menu-name', 'version' => '1.96.1', 'run' => fn (string $dir, string $to): string
+            => $dir === DATA_DIR ? officeMigrateMenuName() : 'not the office\'s data folder — the plugin .cfg left alone'],
     ];
+}
+
+/**
+ * Step `menu-name` (1.96.1): an office that ran here before shows, without a choice, the office's word in Unraid's
+ * language (officeMenuWord(): Office, Sekretariat, Segreteria, Secrétariat, Secretaría); since 1.96.1 the label without
+ * a choice is «USO». So that an update changes nothing the user sees, that word becomes the choice: MENU_NAME="<word>"
+ * in the plugin's .cfg (every other line kept as it is, writeAtomic() — like the caretaker's menu_name), and the page in
+ * RAM gets it at once (the .plg put «USO» there a few seconds before this start; at every boot it reads MENU_NAME).
+ * A name the user chose (MENU_NAME with a value) is never touched; no .cfg (it holds DATA_DIR, the .plg writes it):
+ * nothing. Idempotent: the second time MENU_NAME is there. $cfg, $pages (the folder of the .page files, null: none)
+ * and $lang for the tests.
+ */
+function officeMigrateMenuName(string $cfg = OFFICE_PLUGIN_CFG, ?string $pages = OFFICE_DIR, ?string $lang = null): string
+{
+    clearstatcache(true, $cfg);
+    if (!is_file($cfg) || is_link($cfg)) {
+        return 'no plugin .cfg — nothing to change';
+    }
+    $lines = file($cfg, FILE_IGNORE_NEW_LINES);
+    if ($lines === false) {
+        throw new RuntimeException('the plugin .cfg could not be read');
+    }
+    foreach ($lines as $l) {
+        if (preg_match('/^\s*MENU_NAME\s*=\s*"?\s*(.*?)\s*"?\s*$/', $l, $m) && $m[1] !== '') {
+            return "the menu entry's name is the user's ({$m[1]}) — left as it is";
+        }
+    }
+    $word = officeMenuWord($lang ?? officeUnraidLang());
+    $keep = array_values(array_filter($lines, fn ($l) => !preg_match('/^\s*MENU_NAME\s*=/', $l)));
+    $keep[] = 'MENU_NAME="' . $word . '"';
+    writeAtomic($cfg, implode("\n", $keep) . "\n", 0644, 0, 0);
+    $page = $pages !== null && is_file("$pages/" . OFFICE_MENU_PAGE) ? officeMenuPageApply($pages, $word, officeMenuPlace($cfg)) : null;
+    return "the menu entry keeps its name: MENU_NAME=\"$word\" (the label without a choice is «USO» since 1.96.1)"
+        . ($page === false ? ' — the page in RAM gets it at the next boot or install' : '');
 }
 
 // «Who woke my disks?»: Ms. Protocolli's files up to 1.95 => the Night Watchman's (agent/desks/watchman-diskwakes.php

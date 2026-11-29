@@ -157,8 +157,8 @@ export async function startHarness(opts = {}) {
     staff_order: list.map((d) => d.id), languages: languages(), stamp,
     tip_url: '', support_url: '', sponsor_url: '', report: opts.report ?? !!opts.demo, report_images: ['png', 'jpeg'], issues_url: '', forum_url: '',
     supporter: null, base: BASE, reception_icon: `${BASE}assets/reception.svg?v=${stamp}`, agent: agent(),
-    theme_switch: true, size_switch: true, csrf: 'harness', array: 'Started', menu_name: 'Sekretariat', menu_default: 'Sekretariat',
-    menu_max: 24, menu_page: 'SecretaryOffice', menu_place: 'tasks', unraid_lang: '', unraid_words: {}, lang_seen: null,
+    theme_switch: true, size_switch: true, csrf: 'harness', array: 'Started', menu_name: 'USO', menu_default: 'USO', menu_word: 'Sekretariat',
+    menu_max: 15, menu_page: 'SecretaryOffice', menu_place: 'tasks', unraid_lang: '', unraid_words: {}, lang_seen: null,
   });
   const overrides = new Map();
   const looks = new Map();          // desk[/part] -> how often asked: each look a second newer
