@@ -212,6 +212,16 @@ try {
     }, EN['zones.save']);
     const wantHeld = EN['zones.save_held'].replace('{zone}', 'Zone 3').replace('{why}', EN['zones.hold_no_fan']);
     check('zones held: «Zone 3» without a fan — its row says «no fan yet», «Save» waits and names the zone', JSON.stringify(held) === JSON.stringify([true, wantHeld, EN['zones.hold_no_fan']]), JSON.stringify(held));
+    // 2026-11-29 (the owner on nostromo: the line sat far left under the bar): right above the buttons, right-aligned
+    const place = await page.evaluate((save) => {
+      const w = document.querySelector('#sso .fb-next .fb-next-side .fb-zones-held');
+      const btnS = [...document.querySelectorAll('#sso .fb-next .btn:not(.plain)')].find((b) => b.textContent.includes(save));
+      const acts = btnS && btnS.closest('.fb-next-acts');
+      if (!w || !acts) return null;
+      const [r, a] = [w.getBoundingClientRect(), acts.getBoundingClientRect()];
+      return { above: r.bottom <= a.top + 1, right: Math.abs(r.right - a.right) <= 2, align: getComputedStyle(w).textAlign };
+    }, EN['zones.save']);
+    check('zones held: … the line right above the buttons, in the bar, right-aligned with them', !!place && place.above && place.right && place.align === 'right', JSON.stringify(place));
     // a fan for it: the case's second one moved over (its card's «move» list)
     await page.click('#sso .fb-zone-side .fb-item[data-row="case"]');
     await page.waitForTimeout(300);

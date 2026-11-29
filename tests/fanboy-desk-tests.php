@@ -667,6 +667,9 @@ function testFanboyUx(): void
         && str_contains($art, "line.setAttribute('class', 'fan-curve-line fan-curve-wish');"));
     check('fanboy ux: sentences that take numbers from the state are marked (data-nums) and the picture tool compares each with the demo state it shows',
         substr_count($js, '.dataset.nums = JSON.stringify(') >= 3 && str_contains($tool, "if (want !== x.v) faults.push(") && str_contains($tool, 'is not in its sentence'));
+    check('fanboy ux: why «Save zones» waits — in the bar, right above its buttons (nextBar\'s why), no line of its own under the bar',
+        str_contains($js, "box.append(nextBar([mark], [save, undo], held ? save.title : '', 'fb-zones-held'));")
+        && str_contains($js, "side.append(para(why, `fb-hint-text fb-next-why\${whyCls ? ` \${whyCls}` : ''}`), a);") && substr_count($js, 'fb-zones-held') === 1);
     check('fanboy ux: one button size per row — every button of the setup is the office\'s .btn (the fill tells primary from secondary); no «small» beside a full one',
         !preg_match('/btn small/', substr($js, (int) strpos($js, 'function stripMake() {'), (int) strpos($js, '// ------------------------------------------------------------------ the page') - (int) strpos($js, 'function stripMake() {'))));
     check('fanboy ux: five steps — no dry-run step; what he would set right now is asked for by «take over» itself (dry_run reads only) and shown compact before the button; the old route …/setup/dry lands there',

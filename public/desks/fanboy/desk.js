@@ -2080,14 +2080,22 @@ function readRow(wheel, name, sub, label, extra) {
   r.title = sub || '';
   return r;
 }
-/** The next bar of a step drawn whole: its line(s) left, its button(s) right — one of them the primary one */
-function nextBar(lines, acts) {
+/**
+ * The next bar of a step drawn whole: its line(s) left, its button(s) right — one of them the primary one. why: what
+ * holds a button back (a disabled «Save»), said right above the buttons and right-aligned, where it reads with the
+ * button it explains (2026-11-29, the owner on nostromo: the line sat far left under the bar); whyCls: its own class
+ */
+function nextBar(lines, acts, why, whyCls) {
   const next = el('div', 'fb-next');
   const text = el('div', 'fb-next-text');
   [].concat(lines).filter(Boolean).forEach((x, i) => text.appendChild(typeof x === 'string' ? el('span', i ? 'fb-next-open' : 'fb-next-count', x) : x));
   const a = el('div', 'fb-next-acts');
   [].concat(acts).filter(Boolean).forEach((b) => a.appendChild(b));
-  next.append(text, a);
+  if (why) {
+    const side = el('div', 'fb-next-side');
+    side.append(para(why, `fb-hint-text fb-next-why${whyCls ? ` ${whyCls}` : ''}`), a);
+    next.append(text, side);
+  } else next.append(text, a);
   return next;
 }
 /*
@@ -3879,8 +3887,7 @@ function zonesStep() {
     const undo = button(T('zones.undo'), T('zones.undo_tip'), () => { zdraft = null; zfans = null; curves.clear(); drawn = ''; redraw(); }, 'btn plain');
     const mark = el('span', 'fb-next-count');
     mark.appendChild(chipOfText('warn', T('zones.unsaved'), T('zones.save_tip')));
-    box.append(nextBar([mark], [save, undo]));
-    if (held) box.appendChild(para(T('zones.save_held', { zone: held.z.name || held.z.id, why: held.why }), 'fb-hint-text fb-zones-held'));
+    box.append(nextBar([mark], [save, undo], held ? save.title : '', 'fb-zones-held'));
   } else box.append(nextBar([zones.length ? T('step.v.zones', { n: zones.length }) : ''], zones.length ? goButton('take', true) : null));
   return box;
 }
