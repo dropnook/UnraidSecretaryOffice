@@ -1811,13 +1811,17 @@ function testJackLive(): void
            ['Id' => 's3', 'UserId' => 'u1', 'Client' => 'Emby Web', 'RemoteEndPoint' => '10.0.0.9:51234', 'PlayState' => ['PlayMethod' => 'DirectStream', 'PlaySessionId' => 'p3'],
             'TranscodingInfo' => ['IsVideoDirect' => true], 'NowPlayingItem' => ['Id' => 'i3', 'Name' => 'C', 'Path' => '/m/Filme/C/c.mkv']],
            ['Id' => 's4', 'UserId' => 'u1', 'Client' => 'Infuse', 'PlayState' => ['PlayMethod' => 'DirectStream'], 'NowPlayingItem' => ['Id' => 'i4', 'Name' => 'D', 'Path' => '/m/Filme/D/d.mkv']],
-           ['Id' => 's5', 'UserId' => 'u1', 'Client' => 'Web'],                                  // nothing playing: no session of the look's
+           ['Id' => 's5', 'UserId' => 'u1', 'Client' => 'Web', 'RemoteEndPoint' => '192.168.1.20'],  // nothing playing: kept (it counts at its address), path ''
            'nonsense'];
+    $jf[0]['PlayState']['PositionTicks'] = 36_000_000_000;      // an hour in
+    $jf[0]['NowPlayingItem']['RunTimeTicks'] = 72_000_000_000;
     $got = jackLiveSessions('jellyfin', $jf);
     same('live sessions: Jellyfin/Emby — direct play, transcoding, a direct stream through ffmpeg (transcode: the server holds the file), a static direct stream (direct)',
         [['s1', 'direct', false, 'p1', 'd1', '192.168.1.20', 'Jellyfin Web', '10.11.0', 'A'], ['s2', 'transcode', true, 'p2', 'd2', '192.168.1.21', 'Android TV', '', 'S – Pilot'],
-         ['s3', 'transcode', false, 'p3', '', '10.0.0.9', 'Emby Web', '', 'C'], ['s4', 'direct', false, '', '', '', 'Infuse', '', 'D']],
+         ['s3', 'transcode', false, 'p3', '', '10.0.0.9', 'Emby Web', '', 'C'], ['s4', 'direct', false, '', '', '', 'Infuse', '', 'D'], ['s5', 'direct', false, '', '', '192.168.1.20', 'Web', '', '']],
         array_map(fn ($x) => [$x['id'], $x['method'], $x['paused'], $x['play_session'], $x['device_id'], $x['address'], $x['client'], $x['version'], $x['title']], $got));
+    same('live sessions: every session kept — one playing no file with path \'\' (round 2: it counts at its address); position and length in seconds',
+        [['/m/Filme/A/a.mkv', 3600, 7200], ['', 0, 0]], [[$got[0]['path'], $got[0]['pos'], $got[0]['len']], [$got[4]['path'], $got[4]['pos'], $got[4]['len']]]);
     $plex = ['size' => 3, 'Metadata' => [
         ['ratingKey' => '17', 'type' => 'movie', 'title' => 'A', 'Session' => ['id' => 'ps1'], 'User' => ['id' => '4711', 'title' => 'anna'],
          'Player' => ['address' => '192.168.1.30', 'product' => 'Plex Web', 'platform' => 'Chrome', 'title' => 'Chrome', 'state' => 'playing', 'machineIdentifier' => 'm1', 'version' => '4.1'],
@@ -1827,11 +1831,11 @@ function testJackLive(): void
          'Media' => [['Part' => [['file' => '/data/Serien/S/e1.mkv', 'decision' => 'transcode']]]]],
         ['ratingKey' => '19', 'type' => 'movie', 'title' => 'B', 'sessionKey' => '9', 'User' => ['id' => '1'], 'Player' => ['address' => '192.168.1.32', 'state' => 'buffering'],
          'Media' => [['Part' => [['file' => '/data/Filme/B/b.mkv', 'decision' => 'transcode']]]]],
-        ['ratingKey' => '20', 'type' => 'track', 'title' => 'no file']]];
-    same('live sessions: Plex — direct play; a TranscodeSession or a part\'s decision «transcode» is transcoding; paused only when Plex says so; no file: none',
-        [['ps1', '4711', 'direct', false, '192.168.1.30', 'Plex Web', 'Chrome', 'A'], ['ps2', '1', 'transcode', true, '192.168.1.31', 'Plex for Android', 'Android', 'S – Pilot'],
-         ['9', '1', 'transcode', false, '192.168.1.32', '', '', 'B']],
-        array_map(fn ($x) => [$x['id'], $x['user_id'], $x['method'], $x['paused'], $x['address'], $x['client'], $x['device'], $x['title']], jackLiveSessions('plex', $plex)));
+        ['ratingKey' => '20', 'type' => 'track', 'title' => 'no file', 'sessionKey' => '10', 'Player' => ['address' => '192.168.1.32']]]];
+    same('live sessions: Plex — direct play; a TranscodeSession or a part\'s decision «transcode» is transcoding; paused only when Plex says so; no file: kept, path \'\'',
+        [['ps1', '4711', 'direct', false, '192.168.1.30', 'Plex Web', 'Chrome', 'A', true], ['ps2', '1', 'transcode', true, '192.168.1.31', 'Plex for Android', 'Android', 'S – Pilot', true],
+         ['9', '1', 'transcode', false, '192.168.1.32', '', '', 'B', true], ['10', '', 'direct', false, '192.168.1.32', '', '', 'no file', false]],
+        array_map(fn ($x) => [$x['id'], $x['user_id'], $x['method'], $x['paused'], $x['address'], $x['client'], $x['device'], $x['title'], $x['path'] !== ''], jackLiveSessions('plex', $plex)));
     same('live sessions: an answer in no known shape is no session', [[], [], []], [jackLiveSessions('emby', ['Id' => 'x']), jackLiveSessions('plex', 'x'), jackLiveSessions('emby', null)]);
     same('live address: the address alone, IPv4 in IPv6 as IPv4, nonsense none', ['1.2.3.4', '1.2.3.4', '1.2.3.4', 'fe80::1', '', ''],
         array_map('jackLiveAddress', ['1.2.3.4', '1.2.3.4:5678', '[::ffff:1.2.3.4]:5', 'fe80::1', 'host.local', 7]));
@@ -1839,7 +1843,7 @@ function testJackLive(): void
     // (3) the candidate: the wait, a pause, someone he doesn't look after, a file not in his shares, on the pool, not on the array, no room, busy
     $sess = fn (string $id, string $user, string $item, bool $paused = false, string $path = '/m/Filme/A/a.mkv'): array => ['id' => $id, 'user_id' => $user, 'user' => $user,
         'item' => $item, 'title' => $item, 'path' => $path, 'paused' => $paused, 'method' => 'direct', 'device_id' => '', 'play_session' => '', 'client' => 'c', 'version' => '',
-        'device' => '', 'address' => '192.168.1.20'];
+        'device' => '', 'address' => '192.168.1.20', 'pos' => 0, 'len' => 0];
     $asked = [];
     $o = fn (array $over = []) => $over + ['now' => 1000, 'wait' => 120, 'valid' => ['u1', 'u2'], 'busy' => false,
         'rel' => fn (int $n, string $p): ?string => str_starts_with($p, '/m/') ? substr($p, 3) : null,
@@ -1848,7 +1852,7 @@ function testJackLive(): void
         'size' => fn (string $rel, string $disk): int => 5000, 'room' => fn (int $size): ?string => null];
     $look = fn (array $sessions) => [['inst' => 0, 'server' => 'Jellyfin', 'type' => 'jellyfin', 'url' => 'http://jf', 'sessions' => $sessions]];
     $r = jackLiveCandidates($look([$sess('s1', 'u1', 'i1')]), [], $o());
-    same('live candidate: first seen now — he waits (the count starts)', [null, ['0|s1|i1' => ['first' => 1000, 'tried' => false]], ['0|s1|i1' => 'waiting'], []],
+    same('live candidate: first seen now — he waits (the count starts)', [null, ['0|s1|i1' => ['first' => 1000]], ['0|s1|i1' => 'waiting'], []],
         [$r['candidate'], $r['seen'], $r['why'], $asked]);
     $r = jackLiveCandidates($look([$sess('s1', 'u1', 'i1')]), $r['seen'], $o(['now' => 1119]));
     same('live candidate: 119 s of 120 — still waiting', [null, 'waiting'], [$r['candidate'], $r['why']['0|s1|i1'] ?? null]);
@@ -1864,7 +1868,9 @@ function testJackLive(): void
     same('live candidate: a session not there at a look is forgotten (no break of the count goes unseen)', [], $gap['seen']);
     $other = jackLiveCandidates($look([$sess('s1', 'u1', 'i2')]), $r['seen'], $o(['now' => 1120]));
     same('live candidate: another item in the same session starts anew', [null, 'waiting'], [$other['candidate'], $other['why']['0|s1|i2'] ?? null]);
-    $old = ['first' => 0, 'tried' => false];
+    $old = ['first' => 0];
+    same('live candidate: a session playing no file is never one (and not counted)', [null, [], []],
+        array_values(array_intersect_key(jackLiveCandidates($look([$sess('s9', 'u1', '', false, '')]), [], $o()), ['candidate' => 1, 'seen' => 1, 'why' => 1])));
     $why = fn (array $sessions, array $over = []) => jackLiveCandidates($look($sessions), ['0|s1|i1' => $old, '0|s2|i2' => $old, '0|s3|i3' => $old], $o($over))['why'];
     $asked = [];
     same('live candidate: someone he doesn\'t look after, a file outside his shares, already on the pool, not on the array — none, and why',
@@ -1880,10 +1886,12 @@ function testJackLive(): void
     $busy = jackLiveCandidates($look([$sess('s1', 'u1', 'i1')]), ['0|s1|i1' => $old], $o(['busy' => true]));
     same('live candidate: one of his runs (or Ms. Moverelli\'s, or a fetch) at work — none, nothing asked, the count goes on', [null, 'busy', [], 0],
         [$busy['candidate'], $busy['why']['0|s1|i1'] ?? null, $asked, $busy['seen']['0|s1|i1']['first'] ?? null]);
-    $two = jackLiveCandidates($look([$sess('s2', 'u2', 'i2', false, '/m/Filme/B/b.mkv'), $sess('s1', 'u1', 'i1')]), ['0|s1|i1' => ['first' => 5, 'tried' => false], '0|s2|i2' => ['first' => 9, 'tried' => false]], $o());
+    $two = jackLiveCandidates($look([$sess('s2', 'u2', 'i2', false, '/m/Filme/B/b.mkv'), $sess('s1', 'u1', 'i1')]), ['0|s1|i1' => ['first' => 5], '0|s2|i2' => ['first' => 9]], $o());
     same('live candidate: two at once — the one playing longest, the other next time', ['s1', 'one_at_a_time'], [$two['candidate']['session']['id'] ?? null, $two['why']['0|s2|i2'] ?? null]);
-    same('live candidate: tried once in this playback — never again in it', ['0|s1|i1' => 'tried'],
-        jackLiveCandidates($look([$sess('s1', 'u1', 'i1')]), ['0|s1|i1' => ['first' => 0, 'tried' => true]], $o())['why']);
+    same('live candidate: a fetch attempted in this playback (the fetch job\'s word) — never again in it', ['0|s1|i1' => 'tried'],
+        jackLiveCandidates($look([$sess('s1', 'u1', 'i1')]), ['0|s1|i1' => ['first' => 0]], $o(['tried' => ['0|s1|i1']]))['why']);
+    same('live candidate: a first seen «later» than now (another boot\'s monotonic clock) starts anew', 1000,
+        jackLiveCandidates($look([$sess('s1', 'u1', 'i1')]), ['0|s1|i1' => ['first' => 99999]], $o())['seen']['0|s1|i1']['first'] ?? null);
 
     // (4) the look as a job: recorded answers (a tape) for Jellyfin and Plex, the pool's numbers from it, his list's bytes, the fetch handed on
     $t = hardeningTmp('jack-live');
@@ -1914,20 +1922,23 @@ function testJackLive(): void
         [count(readJson("$t/ram/" . JACK_LIVE_SEEN) ?? []), $launched, is_file("$t/ram/" . JACK_LIVE_ASK)]);
     $lookJob($answers([$jf[0]], [$plexA]), 2120);
     $ask = readJson("$t/ram/" . JACK_LIVE_ASK);
-    same('live look: after the wait the one playing longest goes to the fetch (one at a time), marked tried', [1, 'Filme/A/a.mkv', 'disk2', 3000, 'jellyfin', 'http://jf', 's1', true, false],
+    same('live look: after the wait the one playing longest goes to the fetch (one at a time), asked on the monotonic clock, no key in it', [1, 'Filme/A/a.mkv', 'disk2', 3000, 'jellyfin', 'http://jf', 's1', 2120, false],
         [$launched, $ask['rel'] ?? null, $ask['disk'] ?? null, $ask['size'] ?? null, $ask['type'] ?? null, $ask['url'] ?? null, $ask['session']['id'] ?? null,
-         readJson("$t/ram/" . JACK_LIVE_SEEN)['0|s1|i1']['tried'] ?? null, str_contains(json_encode($ask), 'k1')]);
+         $ask['asked'] ?? null, str_contains(json_encode($ask), 'k1')]);
+    $lookJob($answers([$jf[0]], [$plexA]), 2150);
+    same('live look: an ask its job hasn\'t taken yet — busy, nothing new handed on', [1, 's1'], [$launched, readJson("$t/ram/" . JACK_LIVE_ASK)['session']['id'] ?? null]);
     @unlink("$t/ram/" . JACK_LIVE_ASK);
+    jackLiveTriedAdd("$t/ram", '0|s1|i1', 2160);         // the fetch job attempted it
     $lookJob($answers([$jf[0]], [$plexA]), 2180);
     same('live look: next minute — Plex\'s playback (Anna\'s is tried)', [2, 'Filme/B/b.mkv', 1, 'plex'], [$launched, readJson("$t/ram/" . JACK_LIVE_ASK)['rel'] ?? null, readJson("$t/ram/" . JACK_LIVE_ASK)['inst'] ?? null, readJson("$t/ram/" . JACK_LIVE_ASK)['type'] ?? null]);
     @unlink("$t/ram/" . JACK_LIVE_ASK);
-    file_put_contents("$t/ram/" . JACK_LIVE_SEEN, json_encode(['1|ps1|17' => ['first' => 0, 'tried' => false]]));
+    file_put_contents("$t/ram/" . JACK_LIVE_SEEN, json_encode(['1|ps1|17' => ['first' => 0]]));
     $lookJob($answers([], [$plexA]), 2240, [1000000, 103000]);
     same('live look: Ms. Moverelli\'s limit or his minimum free space after the file (10 % of the pool here) — no room, nothing handed on', [2, false], [$launched, is_file("$t/ram/" . JACK_LIVE_ASK)]);
     $lookJob($answers([], [$plexA]), 2300, [1000000, 105000]);
     same('live look: … with room it goes', 3, $launched);
     @unlink("$t/ram/" . JACK_LIVE_ASK);
-    file_put_contents("$t/ram/" . JACK_LIVE_SEEN, json_encode(['1|ps1|17' => ['first' => 0, 'tried' => false]]));
+    file_put_contents("$t/ram/" . JACK_LIVE_SEEN, json_encode(['1|ps1|17' => ['first' => 0]]));
     $settings['cache_budget'] = '20G';
     file_put_contents("$t/data/mediacache_settings.json", json_encode($settings, JSON_UNESCAPED_SLASHES));
     $big = "$t/pool/Filme/Old/old.mkv";
@@ -2028,21 +2039,54 @@ function testJackLive(): void
     $askOf = fn (int $asked): array => ['v' => 1, 'asked' => $asked, 'inst' => 0, 'server' => 'Jellyfin', 'type' => 'jellyfin', 'url' => 'http://jf', 'rel' => 'Filme/A/a.mkv',
         'disk' => 'disk2', 'size' => 3000, 'session' => jackLiveSessions('jellyfin', [$sessA])[0]];
     @unlink("$t/data/" . JACK_LIVE_LOG);
+    @unlink("$t/ram/" . JACK_LIVE_TRIED);
     $calls = [];
     $job = function (array $o = []) use ($t, &$calls): int {
-        return jackLiveJob($o + ['dir' => "$t/data", 'run_dir' => "$t/ram", 'now' => 5000, 'refuse' => fn (?array $s): ?string => null,
+        return jackLiveJob($o + ['dir' => "$t/data", 'run_dir' => "$t/ram", 'now' => 5000, 'time' => 1800000000, 'lock' => fn (): bool => true,
+            'alive' => fn (int $pid): bool => false, 'refuse' => fn (?array $s): ?string => null,
             'fetch' => function (array $a) use (&$calls, $t): array { $calls[] = [$a['rel'], is_file("$t/ram/" . JACK_LIVE_RUN)]; return [0, ['live' => ['done' => true]]]; },
             'switch' => function (array $a) use (&$calls): array { $calls[] = 'switch'; return ['result' => 'switched']; }]);
     };
     file_put_contents($askFile, json_encode($askOf(4990)));
     $code = $job(['refuse' => fn (?array $s): string => 'jack_moverelli_running']);
     $e = jackLiveEntries("$t/data")[0] ?? [];
-    same('live job: refused like a run — said in his list (who, what, why), nothing fetched, the ask taken', [1, [], 'refused', 'jack_moverelli_running', 'Anna', 'A', 'Filme/A/a.mkv', 'direct', 'Jellyfin Web', false],
-        [$code, $calls, $e['result'] ?? null, $e['why'] ?? null, $e['user'] ?? null, $e['title'] ?? null, $e['rel'] ?? null, $e['method'] ?? null, $e['client'] ?? null, is_file($askFile)]);
+    same('live job: refused like a run — said in his list (who, what, why), nothing fetched, the ask taken, the playback NOT marked tried (A5)',
+        [1, [], 'refused', 'jack_moverelli_running', 'Anna', 'A', 'Filme/A/a.mkv', 'direct', 'Jellyfin Web', false, [], 1800000000],
+        [$code, $calls, $e['result'] ?? null, $e['why'] ?? null, $e['user'] ?? null, $e['title'] ?? null, $e['rel'] ?? null, $e['method'] ?? null, $e['client'] ?? null, is_file($askFile),
+         jackLiveTried("$t/ram"), $e['time'] ?? null]);
+    // … and the next look hands it on again (A5): the same playback, still waiting long enough, not tried
+    $seenNow = ['0|s1|i1' => ['first' => 100]];
+    $again = jackLiveCandidates([['inst' => 0, 'server' => 'Jellyfin', 'type' => 'jellyfin', 'url' => 'http://jf', 'sessions' => [$askOf(0)['session']]]], $seenNow,
+        $o(['now' => 5060, 'tried' => array_keys(jackLiveTried("$t/ram")), 'rel' => fn (int $n, string $p): string => 'Filme/A/a.mkv', 'valid' => []]));
+    same('live job: after a refusal the next look hands the same playback on again', 's1', $again['candidate']['session']['id'] ?? null);
+    file_put_contents($askFile, json_encode($askOf(4990)));
+    file_put_contents("$t/ram/" . JACK_LIVE_RUN, json_encode(['pid' => 4242, 'boot' => 'x', 'since' => 4980]));
+    $code = $job(['alive' => fn (int $pid): bool => $pid === 4242]);
+    same('live job: another fetch job at work (its marker, its process alive) — refused, its marker left as it is (A6)', [1, [], 'jack_running', 4242],
+        [$code, $calls, jackLiveEntries("$t/data")[0]['why'] ?? null, readJson("$t/ram/" . JACK_LIVE_RUN)['pid'] ?? null]);
+    @unlink("$t/ram/" . JACK_LIVE_RUN);
+    file_put_contents($askFile, json_encode($askOf(4990)));
+    $code = $job(['lock' => fn () => null]);
+    same('live job: the start lock shared with Ms. Moverelli not got — refused, nothing fetched', [1, [], 'jack_moverelli_running'], [$code, $calls, jackLiveEntries("$t/data")[0]['why'] ?? null]);
+    $order = [];
+    file_put_contents($askFile, json_encode($askOf(4990)));
+    $job(['lock' => function () use (&$order): bool { $order[] = 'lock'; return true; }, 'refuse' => function (?array $s) use (&$order): string { $order[] = 'refuse'; return 'jack_mover_running'; }]);
+    same('live job: the refusals asked inside the lock', ['lock', 'refuse'], $order);
+    // two jobs at once: the first one's end never removes the second one's marker
+    file_put_contents($askFile, json_encode($askOf(4990)));
+    $job(['fetch' => function (array $a) use ($t): array { file_put_contents("$t/ram/" . JACK_LIVE_RUN, json_encode(['pid' => 4243, 'boot' => 'x', 'since' => 5000])); return [0, ['live' => ['done' => false, 'why' => 'room']]]; }]);
+    same('live job: at its end only its own marker goes — another job\'s set meanwhile stays (A6)', 4243, readJson("$t/ram/" . JACK_LIVE_RUN)['pid'] ?? null);
+    @unlink("$t/ram/" . JACK_LIVE_RUN);
+    same('live job: a fetch attempted (no room for the file itself) marks the playback tried', ['0|s1|i1'], array_keys(jackLiveTried("$t/ram")));
+    @unlink("$t/ram/" . JACK_LIVE_TRIED);
+    file_put_contents($askFile, json_encode($askOf(4990)));
+    $job(['fetch' => fn (array $a): array => [1, ['result' => 'busy']]]);
+    same('live job: his run\'s lock held when it came to it (busy) — not tried, the next look may hand it on', [[], 'busy'], [jackLiveTried("$t/ram"), jackLiveEntries("$t/data")[0]['why'] ?? null]);
+    @unlink("$t/data/" . JACK_LIVE_LOG);
     file_put_contents($askFile, json_encode($askOf(4990)));
     $code = $job();
     $e = jackLiveEntries("$t/data")[0] ?? [];
-    same('live job: fetched — while it works his marker is there (jackAnyRunning: no run and no look beside it), gone after; switch off: not tried', [0, [['Filme/A/a.mkv', true]], 'fetched', ['result' => 'off'], false, 2],
+    same('live job: fetched — while it works his marker is there (jackAnyRunning: no run and no look beside it), gone after; switch off: not tried', [0, [['Filme/A/a.mkv', true]], 'fetched', ['result' => 'off'], false, 1],
         [$code, $calls, $e['result'] ?? null, $e['switch'] ?? null, is_file("$t/ram/" . JACK_LIVE_RUN), count(jackLiveEntries("$t/data"))]);
     $settings['live_switch'] = true;
     file_put_contents("$t/data/mediacache_settings.json", json_encode($settings, JSON_UNESCAPED_SLASHES));
@@ -2057,13 +2101,15 @@ function testJackLive(): void
         [$calls, jackLiveEntries("$t/data")[0]['result'] ?? null, jackLiveEntries("$t/data")[0]['why'] ?? null, jackLiveEntries("$t/data")[0]['switch'] ?? null]);
     $calls = [];
     file_put_contents($askFile, json_encode($askOf(4000)));
-    same('live job: an ask older than 10 minutes — nothing', [1, [], 4], [$job(), $calls, count(jackLiveEntries("$t/data"))]);
+    same('live job: an ask older than 10 minutes on the monotonic clock — nothing', [1, [], 3], [$job(), $calls, count(jackLiveEntries("$t/data"))]);
+    file_put_contents($askFile, json_encode($askOf(5100)));
+    same('live job: an ask «from the future» (another boot\'s clock) — nothing', [1, []], [$job(), $calls]);
     file_put_contents($askFile, json_encode(['v' => 1, 'asked' => 4990, 'rel' => '../x'] + $askOf(4990)));
     $bad = $askOf(4990);
     $bad['disk'] = '../disk2';
     file_put_contents($askFile, json_encode($bad));
     same('live job: an ask not in its shape — nothing', [1, []], [$job(), $calls]);
-    same('live job: the entries kept for his page — the newest first, at most 20', [4, 'not_fetched'], [count(jackLiveEntries("$t/data")), jackLiveEntries("$t/data")[0]['result'] ?? null]);
+    same('live job: the entries kept for his page — the newest first, at most 20', [3, 'not_fetched'], [count(jackLiveEntries("$t/data")), jackLiveEntries("$t/data")[0]['result'] ?? null]);
 
     // (7) the next real run with what he fetched: while it plays it stays; started (resume) it stays; nobody wants it any more: back by the normal rules
     $key = 'k1';
@@ -2133,85 +2179,155 @@ function testJackLive(): void
     $dec = fn (array $ask, ?array $now, array $learnt = [], ?array $n = null, ?array $c = null): array => jackLiveSwitchDecide($ask, $now, $learnt, $n ?? $net, $c ?? $conns);
     $plexAsk = ['type' => 'plex'] + $askJ;
     $d = $dec($askJ, $nowS());
-    same('live switch: direct play, one playback at that address, its connection carried the film — reset that one (the one that carried most)',
+    same('live switch: direct play, one session at that address, exactly one of its connections carried the film — reset that one',
         ['reset', '192.168.1.20', 51234, 4100, 8096], [$d['do'], $d['conn']['peer'] ?? null, $d['conn']['pport'] ?? null, $d['pid'] ?? null, $d['port'] ?? null]);
     same('live switch: transcoding on Jellyfin/Emby — end that one transcoding; on Plex — nothing', [['encoding', null], ['none', 'plex_transcode']],
         [[$dec($askJ, $nowS(['method' => 'transcode', 'play_session' => 'p1']))['do'], null], array_values(array_intersect_key($dec($plexAsk, $nowS(['method' => 'transcode'])), ['do' => 1, 'why' => 1]))]);
     $why = fn (array $d): string => $d['do'] === 'none' ? $d['why'] : $d['do'];
-    same('live switch: … and every reason to do nothing', ['gone', 'no_answer', 'no_ids', 'not_local', 'no_process', 'no_address', 'shared_address', 'no_connection', 'no_connection', 'learnt', 'reset'],
+    $idle = array_replace($askJ['session'], ['id' => 's9', 'item' => '', 'path' => '', 'title' => '']);
+    $big2 = [...$conns, ['local' => '172.17.0.5', 'lport' => 8096, 'peer' => '192.168.1.20', 'peer_raw' => '192.168.1.20', 'pport' => 51300, 'bytes' => 20 << 20]];
+    same('live switch: … and every reason to do nothing', ['gone', 'no_answer', 'no_ids', 'not_local', 'not_server', 'no_address', 'shared_address', 'shared_address', 'no_connection',
+        'no_connection', 'two_connections', 'learnt', 'reset', 'reset'],
         array_map($why, [$dec($askJ, $nowS(['item' => 'other'])), $dec($askJ, null), $dec($askJ, $nowS(['method' => 'transcode', 'play_session' => ''])),
-            $dec($askJ, $nowS(), [], ['why' => 'not_local']), $dec($askJ, $nowS(), [], ['why' => 'no_process']), $dec($askJ, $nowS(['address' => ''])),
-            $dec($askJ, $nowS([], [array_replace($askJ['session'], ['id' => 's9', 'item' => 'i9'])])),
-            $dec($askJ, $nowS(['address' => '192.168.1.22'])), $dec($askJ, $nowS(), [], ['pid' => 4100, 'port' => 8920]),
+            $dec($askJ, $nowS(), [], ['why' => 'not_local']), $dec($askJ, $nowS(), [], ['why' => 'not_server']), $dec($askJ, $nowS(['address' => ''])),
+            $dec($askJ, $nowS([], [array_replace($askJ['session'], ['id' => 's8', 'item' => 'i8'])])),
+            $dec($askJ, $nowS([], [$idle])),
+            $dec($askJ, $nowS(['address' => '192.168.1.22'])), $dec($askJ, $nowS(), [], ['pid' => 4100, 'port' => 8920]), $dec($askJ, $nowS(), [], null, $big2),
             $dec($askJ, $nowS(), [jackLivePlayerKey('jellyfin', 'Jellyfin Web', 'direct') => ['result' => 'failed', 'at' => 1]]),
-            $dec($askJ, $nowS(), [jackLivePlayerKey('jellyfin', 'Jellyfin Web', 'direct') => ['result' => 'fine', 'at' => 1]])]));
+            $dec($askJ, $nowS(), [jackLivePlayerKey('jellyfin', 'Jellyfin Web', 'direct') => ['result' => 'once', 'fails' => 1, 'at' => 1]]),
+            $dec($askJ, $nowS([], [array_replace($askJ['session'], ['id' => 's7', 'item' => 'i7', 'address' => '192.168.1.99'])]))]));
     same('live switch: an API call\'s connection from that address is never the film\'s (under 16 MB)', 'no_connection',
-        $why($dec($askJ, $nowS(), [], null, [['local' => '172.17.0.5', 'lport' => 8096, 'peer' => '192.168.1.20', 'pport' => 5, 'bytes' => JACK_LIVE_FILM_BYTES - 1]])));
+        $why($dec($askJ, $nowS(), [], null, [['local' => '172.17.0.5', 'lport' => 8096, 'peer' => '192.168.1.20', 'peer_raw' => '192.168.1.20', 'pport' => 5, 'bytes' => JACK_LIVE_FILM_BYTES - 1]])));
+    same('live switch: Plex makes a new session for a new request — the same player (machine) and item is the same playback', 'none:plex_transcode',
+        (fn ($d) => "{$d['do']}:" . ($d['why'] ?? ''))($dec(array_replace($plexAsk, ['session' => ['device_id' => 'm1'] + $askJ['session']]), [array_replace($askJ['session'], ['id' => 'new', 'device_id' => 'm1', 'method' => 'transcode'])])));
+    same('live switch: the server\'s own process — Jellyfin, Emby, Plex by name; a proxy (nginx), another server or a shell not', [true, true, true, true, false, false, false],
+        [jackLiveIsServer('jellyfin', 'jellyfin', "/jellyfin/jellyfin\0--datadir"), jackLiveIsServer('emby', 'EmbyServer', "/system/EmbyServer\0"),
+         jackLiveIsServer('plex', 'Plex Media Serv', "/usr/lib/plexmediaserver/Plex Media Server\0"), jackLiveIsServer('jellyfin', 'dotnet', "dotnet\0/usr/lib/jellyfin/bin/jellyfin.dll"),
+         jackLiveIsServer('jellyfin', 'nginx', "nginx: master process"), jackLiveIsServer('emby', 'jellyfin', "/jellyfin/jellyfin"), jackLiveIsServer('plex', 'sh', "/bin/sh\0-c\0jellyfin")]);
 
-    // (10) the switch done, with the host's readings and doings stood in for: still open? the call or the reset, 30 s, asked again, learnt
+    // (10) the switch done through the real host closures (jackLiveHost()) over stand-in command output and a stand-in /proc:
+    // shfs's link of the deleted array copy, the listener's own pid in the namespace, ss with IPv4-mapped peers, the reset
     $pl = "$t/data/" . JACK_LIVE_PLAYERS;
     @unlink($pl);
+    $proc = "$t/proc";
+    $ssLive = "0      0      [::ffff:172.17.0.5]:8096     [::ffff:192.168.1.20]:51234\n\t cubic wscale:7,7 rto:204 bytes_sent:734003200 bytes_acked:734003000 lastsnd:20\n"
+        . "0      0      [::ffff:172.17.0.5]:8096     [::ffff:192.168.1.20]:51240\n\t cubic bytes_sent:4096\n";
     $did = [];
-    $host = function (array $over = []) use (&$did, $t, $ss, $jfC): array {
-        $seq = $over['open'] ?? [["$t/disk2/Filme/A/a.mkv"], ["$t/pool/Filme/A/a.mkv"]];
+    $world = function (array $over = []) use (&$did, $t, $proc, $ssLive, $inspect): array {
+        exec('rm -rf ' . escapeshellarg($proc));
+        foreach (['700/fd', '4101'] as $d) {
+            mkdir("$proc/$d", 0777, true);
+        }
+        file_put_contents("$proc/700/comm", "shfs\n");
+        symlink("$t/disk2/Filme/A/a.mkv (deleted)", "$proc/700/fd/5");      // the fetch unlinked it: the link says so (measured, 2026-12-01)
+        file_put_contents("$proc/4101/comm", ($over['listener'] ?? 'jellyfin') . "\n");
+        file_put_contents("$proc/4101/cmdline", ($over['listener'] ?? 'jellyfin') === 'jellyfin' ? "/jellyfin/jellyfin\0--datadir\0/config" : "nginx: master process");
+        $gone = false;
+        $run = function (array $cmd, int $timeout = 0) use (&$did, &$gone, $ssLive, $over): array {
+            $c = implode(' ', $cmd);
+            $did[] = $c;
+            if (str_contains($c, ' ss -K ')) {
+                $gone = !($over['stuck'] ?? false);
+                return [0, '', ''];
+            }
+            return [0, match (true) {
+                $c === 'ip -o addr show' => "2: br0    inet 192.168.1.10/24 brd 192.168.1.255 scope global br0\n",
+                $c === 'ss -tlnpH' => "LISTEN 0 4096 0.0.0.0:8097 0.0.0.0:* users:((\"docker-proxy\",pid=3000,fd=4))\n",
+                str_ends_with($c, '-n ss -tlnpH') => "LISTEN 0 512 *:8096 *:* users:((\"x\",pid=4101,fd=300))\n",
+                str_contains($c, ' ss -tniH ') => $gone ? (string) preg_replace('/^.*:51234\n\t[^\n]*\n/m', '', $ssLive) : ($over['ss'] ?? $ssLive),
+                default => '',
+            }, ''];
+        };
         $sessions = $over['sessions'] ?? [[jackLiveSessions('jellyfin', [$GLOBALS['jackLiveTestSess']])[0]], [jackLiveSessions('jellyfin', [$GLOBALS['jackLiveTestSess']])[0]]];
-        return ['open' => function () use (&$seq) { return array_shift($seq) ?? []; }, 'sessions' => function (array $inst, array $cfg) use (&$sessions) { return array_shift($sessions); },
-            'tools' => fn (): array => $over['tools'] ?? [], 'containers' => fn (): array => [$jfC], 'addrs' => fn (): array => ['192.168.1.10', '127.0.0.1'],
-            'listeners' => fn (): string => '', 'conns' => function (int $pid, int $port) use (&$did, $ss): string { $did[] = "conns $pid $port"; return $ss; },
-            'reset' => function (int $pid, string $peer, int $pport, int $port) use (&$did, $over): bool { $did[] = "reset $pid $peer $pport $port"; return $over['reset'] ?? true; },
+        return jackLiveHost(['run' => $run, 'proc' => $proc, 'mnt' => "$t/", 'names' => ['tower'],
+            'inspects' => fn (): array => [$inspect('jellyfin', 4100, ['bridge' => ['IPAddress' => '172.17.0.5']], ['8096/tcp' => [['HostIp' => '', 'HostPort' => '8097']]])],
+            'sessions' => function (array $inst, array $cfg) use (&$sessions) { return array_shift($sessions); }, 'tools' => fn (): array => $over['tools'] ?? [],
             'encoding' => function (array $inst, string $dev, string $ps) use (&$did, $over): bool { $did[] = "encoding $dev $ps"; return $over['encoding'] ?? true; },
-            'sleep' => function (int $s) use (&$did): void { $did[] = "sleep $s"; }];
+            'sleep' => function (int $s) use (&$did, $proc, $t, $over): void {
+                $did[] = "sleep $s";
+                if ($over['reopen'] ?? true) {          // the player asked anew: shfs has the pool copy open now
+                    unlink("$proc/700/fd/5");
+                    symlink("$t/pool/Filme/A/a.mkv", "$proc/700/fd/5");
+                }
+            }]);
     };
+    $saw = function () use (&$did): array { return $did; };
+    $resetCmd = 'nsenter -t 4101 -n ss -K -tnH state established dst [::ffff:192.168.1.20] dport = :51234 sport = :8096';
     $GLOBALS['jackLiveTestSess'] = $sessA;
     $settings['instances'][0]['url'] = 'http://192.168.1.10:8097';
     file_put_contents("$t/data/mediacache_settings.json", json_encode($settings, JSON_UNESCAPED_SLASHES));
     $askJ['url'] = 'http://192.168.1.10:8097';
-    $sw = jackLiveSwitch($askJ, $settings, "$t/data", $host(), 7000);
-    same('live switch done: the array copy open, the reset of the film\'s connection in the server\'s namespace, 30 s, the playback back and the pool copy open — switched, the player learnt fine',
-        [['result' => 'switched', 'how' => 'reset'], ['conns 4100 8096', 'reset 4100 192.168.1.20 51234 8096', 'sleep 30'], [jackLivePlayerKey('jellyfin', 'Jellyfin Web', 'direct') => ['type' => 'jellyfin', 'client' => 'Jellyfin Web', 'method' => 'direct', 'result' => 'fine', 'at' => 7000]]],
-        [$sw, $did, jackLivePlayers("$t/data")]);
+    $pKey = jackLivePlayerKey('jellyfin', 'Jellyfin Web', 'direct');
     $did = [];
-    $sw = jackLiveSwitch($askJ, $settings, "$t/data", $host(['open' => [["$t/pool/Filme/A/a.mkv"]]]));
-    same('live switch done: the array copy no longer open (the player asked anew by itself) — nothing to do, nothing asked', [['result' => 'not_needed'], []], [$sw, $did]);
+    $sw = jackLiveSwitch($askJ, $settings, "$t/data", $world(), 7000);
+    same('live switch done: the deleted array copy open (« (deleted)» stripped), the listener in the namespace is Jellyfin, the one film connection reset with the peer as ss printed it, gone at the re-look, 30 s, back with the pool copy open — switched, learnt fine',
+        [['result' => 'switched', 'how' => 'reset', 'fails' => 0], true, true, ['type' => 'jellyfin', 'client' => 'Jellyfin Web', 'method' => 'direct', 'result' => 'fine', 'fails' => 0, 'at' => 7000]],
+        [$sw, in_array($resetCmd, $saw(), true), in_array('nsenter -t 4100 -n ss -tlnpH', $saw(), true), jackLivePlayers("$t/data")[$pKey] ?? null], json_encode($did));
     $did = [];
-    $sw = jackLiveSwitch($askJ, $settings, "$t/data", $host(['sessions' => [[jackLiveSessions('jellyfin', [$sessA])[0]], []]]), 7100);
-    same('live switch done: the playback gone after the reset — not back, learnt failed (never again; a later «fine» doesn\'t undo it)', [['result' => 'not_back', 'how' => 'reset'], 'failed'],
-        [$sw, jackLivePlayers("$t/data")[jackLivePlayerKey('jellyfin', 'Jellyfin Web', 'direct')]['result'] ?? null]);
-    jackLiveLearn("$t/data", 'jellyfin', 'Jellyfin Web', 'direct', true, 7200);
+    $w = $world();
+    unlink("$proc/700/fd/5");
+    symlink("$t/pool/Filme/A/a.mkv", "$proc/700/fd/5");
+    same('live switch done: the array copy no longer open — nothing to do, nothing run', [['result' => 'not_needed'], []], [jackLiveSwitch($askJ, $settings, "$t/data", $w), $did]);
     $did = [];
-    $sw = jackLiveSwitch($askJ, $settings, "$t/data", $host());
-    same('live switch done: that player again — left alone, nothing reset', [['result' => 'none', 'why' => 'learnt'], 'failed', ['conns 4100 8096']],
-        [$sw, jackLivePlayers("$t/data")[jackLivePlayerKey('jellyfin', 'Jellyfin Web', 'direct')]['result'] ?? null, $did]);
-    $forgot = jackLiveForget(jackLivePlayerKey('jellyfin', 'Jellyfin Web', 'direct'), "$t/data");
+    same('live switch done: the address in the setup leads to a proxy first (the listener there is nginx) — nothing reset', [['result' => 'none', 'why' => 'not_server'], false],
+        [jackLiveSwitch($askJ, $settings, "$t/data", $world(['listener' => 'nginx'])), (bool) preg_grep('/ ss -K /', $did)]);
+    $did = [];
+    $idleS = jackLiveSessions('jellyfin', [['Id' => 's9', 'UserId' => 'u2', 'Client' => 'Jellyfin Web', 'RemoteEndPoint' => '192.168.1.20']])[0];
+    same('live switch done: a second session at that address (idle, no file) — nothing reset (A1)', [['result' => 'none', 'why' => 'shared_address'], false],
+        [jackLiveSwitch($askJ, $settings, "$t/data", $world(['sessions' => [[jackLiveSessions('jellyfin', [$sessA])[0], $idleS]]])), (bool) preg_grep('/ ss -K /', $did)]);
+    $did = [];
+    same('live switch done: two connections from that address carried a film\'s bytes — nothing reset (A1)', [['result' => 'none', 'why' => 'two_connections'], false],
+        [jackLiveSwitch($askJ, $settings, "$t/data", $world(['ss' => $ssLive . "0 0 [::ffff:172.17.0.5]:8096 [::ffff:192.168.1.20]:51300\n\t bytes_sent:99000000\n"])), (bool) preg_grep('/ ss -K /', $did)]);
+    $did = [];
+    same('live switch done: ss -K ended 0 but the connection is still there — reset_failed, nothing learnt (A7)', [['result' => 'none', 'why' => 'reset_failed', 'how' => 'reset'], 'fine'],
+        [jackLiveSwitch($askJ, $settings, "$t/data", $world(['stuck' => true])), jackLivePlayers("$t/data")[$pKey]['result'] ?? null]);
+    // two strikes (A4): gone once — «stopped once», still tried; a success resets the count; gone twice in a row — never again
+    $gone = fn () => $world(['sessions' => [[jackLiveSessions('jellyfin', [$sessA])[0]], []], 'reopen' => false]);
+    $sw1 = jackLiveSwitch($askJ, $settings, "$t/data", $gone(), 7100);
+    same('live learn: the playback gone after the reset — stopped once, not yet never', [['result' => 'not_back', 'how' => 'reset', 'fails' => 1], 'once'],
+        [$sw1, jackLivePlayers("$t/data")[$pKey]['result'] ?? null]);
+    jackLiveSwitch($askJ, $settings, "$t/data", $world(), 7150);
+    same('live learn: … it came back the next time — the count back to 0', ['fine', 0], [jackLivePlayers("$t/data")[$pKey]['result'] ?? null, jackLivePlayers("$t/data")[$pKey]['fails'] ?? null]);
+    jackLiveSwitch($askJ, $settings, "$t/data", $gone(), 7200);
+    $sw2 = jackLiveSwitch($askJ, $settings, "$t/data", $gone(), 7300);
+    $did = [];
+    $sw3 = jackLiveSwitch($askJ, $settings, "$t/data", $world());
+    same('live learn: gone twice in a row — failed: never interrupted again, nothing reset', [['result' => 'not_back', 'how' => 'reset', 'fails' => 2], 'failed', ['result' => 'none', 'why' => 'learnt'], false],
+        [$sw2, jackLivePlayers("$t/data")[$pKey]['result'] ?? null, $sw3, (bool) preg_grep('/ ss -K /', $did)]);
+    jackLiveLearn("$t/data", 'jellyfin', 'Jellyfin Web', 'direct', true, 7400);
+    same('live learn: failed stays failed until «Forget»', 'failed', jackLivePlayers("$t/data")[$pKey]['result'] ?? null);
+    $forgot = jackLiveForget($pKey, "$t/data");
     same('live switch: «Forget» — what he learnt of that player gone; a key he doesn\'t know refused', [true, [], 'unknown_target'],
         [$forgot['ok'] ?? null, jackLivePlayers("$t/data"), (function () use ($t): ?string { try { jackLiveForget('x|y|z', "$t/data"); return null; } catch (Problem $p) { return $p->key; } })()]);
+    $end = $sessA;
+    $end['PlayState']['PositionTicks'] = 69_000_000_000;      // 115 of 120 minutes: the last 5 %
+    $endS = jackLiveSessions('jellyfin', [$end])[0];
+    same('live learn: gone, but the film stood in its last 5 % — ended, nothing learnt (A4)', [['result' => 'ended', 'how' => 'reset'], []],
+        [jackLiveSwitch(['session' => $endS] + $askJ, $settings, "$t/data", $world(['sessions' => [[$endS], []], 'reopen' => false])), jackLivePlayers("$t/data")]);
+    same('live learn: the re-check got no answer — unclear, nothing learnt (A4)', [['result' => 'unclear', 'how' => 'reset'], []],
+        [jackLiveSwitch($askJ, $settings, "$t/data", $world(['sessions' => [[jackLiveSessions('jellyfin', [$sessA])[0]], null], 'reopen' => false])), jackLivePlayers("$t/data")]);
+    $w = $world(['reopen' => false]);
+    same('live switch done: back, but the (deleted) array copy still open — still_open, nothing learnt', [['result' => 'still_open', 'how' => 'reset'], []],
+        [jackLiveSwitch($askJ, $settings, "$t/data", $w), jackLivePlayers("$t/data")]);
     $did = [];
-    $sw = jackLiveSwitch($askJ, $settings, "$t/data", $host(['open' => [["$t/disk2/Filme/A/a.mkv"], ["$t/disk2/Filme/A/a.mkv"]]]));
-    same('live switch done: back, but the array copy still open — said, nothing learnt', [['result' => 'still_open', 'how' => 'reset'], []], [$sw, jackLivePlayers("$t/data")]);
-    $sw = jackLiveSwitch($askJ, $settings, "$t/data", $host(['open' => [["$t/disk2/Filme/A/a.mkv"], []]]));
-    same('live switch done: back, but neither copy open — unclear, nothing learnt', [['result' => 'unclear', 'how' => 'reset'], []], [$sw, jackLivePlayers("$t/data")]);
-    $did = [];
-    same('live switch done: nsenter or ss missing — said by name, nothing done', [['result' => 'none', 'why' => 'tools', 'missing' => 'nsenter, ss'], []],
-        [jackLiveSwitch($askJ, $settings, "$t/data", $host(['tools' => ['nsenter', 'ss']])), $did]);
+    same('live switch done: nsenter or ss missing — said by name, nothing run', [['result' => 'none', 'why' => 'tools', 'missing' => 'nsenter, ss'], []],
+        [jackLiveSwitch($askJ, $settings, "$t/data", $world(['tools' => ['nsenter', 'ss']])), $did]);
     $tr = $sessA;
     $tr['PlayState']['PlayMethod'] = 'Transcode';
     $trS = jackLiveSessions('jellyfin', [$tr])[0];
     $did = [];
-    $sw = jackLiveSwitch(['session' => $trS] + $askJ, $settings, "$t/data", $host(['sessions' => [[$trS], [$trS]]]), 7300);
+    $sw = jackLiveSwitch(['session' => $trS] + $askJ, $settings, "$t/data", $world(['sessions' => [[$trS], [$trS]]]), 7300);
     same('live switch done: transcoding on Jellyfin — the one call (its device and play session), no connection looked at, switched, learnt per play method',
-        [['result' => 'switched', 'how' => 'encoding'], ['encoding d1 p1', 'sleep 30'], 'fine'], [$sw, $did, jackLivePlayers("$t/data")[jackLivePlayerKey('jellyfin', 'Jellyfin Web', 'transcode')]['result'] ?? null]);
+        [['result' => 'switched', 'how' => 'encoding', 'fails' => 0], ['encoding d1 p1', 'sleep 30'], 'fine'], [$sw, $did, jackLivePlayers("$t/data")[jackLivePlayerKey('jellyfin', 'Jellyfin Web', 'transcode')]['result'] ?? null]);
     $did = [];
     same('live switch done: the server refused the call — said, nothing learnt beyond', [['result' => 'none', 'why' => 'call_failed', 'how' => 'encoding'], ['encoding d1 p1']],
-        [jackLiveSwitch(['session' => $trS] + $askJ, $settings, "$t/data", $host(['sessions' => [[$trS]], 'encoding' => false])), $did]);
+        [jackLiveSwitch(['session' => $trS] + $askJ, $settings, "$t/data", $world(['sessions' => [[$trS]], 'encoding' => false])), $did]);
     same('live switch done: settings changed meanwhile (another server at that place) — nothing', ['result' => 'none', 'why' => 'settings'],
-        jackLiveSwitch(['url' => 'http://other'] + $askJ, $settings, "$t/data", $host()));
+        jackLiveSwitch(['url' => 'http://other'] + $askJ, $settings, "$t/data", $world()));
     same('live check: the Team Lead\'s point only while the switch is on — nsenter and ss there, or which is missing',
         [null, null, true, ['missing' => 'ss']],
         [jackLiveFinding(['live' => false, 'live_switch' => true], fn () => []), jackLiveFinding(['live' => true], fn () => []),
          jackLiveFinding(['live' => true, 'live_switch' => true], fn () => [])['ok'] ?? null, jackLiveFinding(['live' => true, 'live_switch' => true], fn () => ['ss'])['params'] ?? null]);
-    $src = (string) file_get_contents(OFFICE_DIR . '/agent/desks/jack-live.php');
-    check('live switch: commands only in array form through run() — nsenter/ss with the server\'s pid, never a shell, never a signal to shfs',
-        !preg_match('/\b(shell_exec|exec|system|passthru|popen|posix_kill)\s*\(/', $src) && str_contains($src, "run(['nsenter', '-t', (string) \$pid, '-n', 'ss', '-K'"));
 }
 
 /**

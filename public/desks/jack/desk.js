@@ -1340,7 +1340,7 @@ function historySection() {
  * from the array (who, what, when, the switch and why), then the players he learnt with «Forget». Nothing while «live» was
  * never on and nothing is there (an older agent: no `live`).
  */
-const LIVE_WHYS = ['no_answer', 'gone', 'learnt', 'plex_transcode', 'no_ids', 'not_local', 'no_process', 'no_address', 'shared_address', 'no_connection', 'tools',
+const LIVE_WHYS = ['no_answer', 'gone', 'learnt', 'plex_transcode', 'no_ids', 'not_local', 'no_process', 'not_server', 'no_address', 'shared_address', 'no_connection', 'two_connections', 'tools',
   'call_failed', 'reset_failed', 'settings', 'name', 'source', 'on_pool', 'share_root', 'room', 'budget', 'copy', 'array', 'busy', 'failed', 'jack_running',
   'jack_moverelli_running', 'jack_mover_running', 'jack_backup_running', 'jack_list_lost', 'jack_live_no_list'];
 /** A reason he wrote (a code of his, or a refusal's key: its error text) */
@@ -1351,6 +1351,8 @@ function liveWhy(code, params) {
 function liveSwitchText(sw, after) {
   if (!sw || !sw.result) return '';
   if (sw.result === 'none') return T('live.switch.none', { why: liveWhy(sw.why, { missing: sw.missing || '' }) });
+  // stopped: the first time in a row (fails 1) or the second (from then on left alone); an older entry without the count: the second
+  if (sw.result === 'not_back' && sw.fails === 1) return T('live.switch.not_back_once');
   return T(`live.switch.${sw.result}`, { seconds: after });
 }
 function liveEntryRow(e, after) {
@@ -1374,7 +1376,8 @@ function livePlayerRow(p) {
   const main = el('div', 'row-main');
   main.appendChild(el('div', 'row-name', p.client || T('live.client_unknown')));
   const meta = el('div', 'row-meta');
-  meta.append(chip(T(`live.player.${p.result}`), p.result === 'fine' ? 'ok' : 'warn', T(`live.player.${p.result}_tip`)),
+  const res = ['fine', 'once', 'failed'].includes(p.result) ? p.result : 'failed';
+  meta.append(chip(T(`live.player.${res}`), res === 'fine' ? 'ok' : 'warn', T(`live.player.${res}_tip`)),
     el('span', '', SERVER_NAMES[p.type] || p.type), el('span', '', T(`live.method.${p.method}`)), el('span', '', fmt.date(p.at)));
   main.appendChild(meta);
   row.appendChild(main);

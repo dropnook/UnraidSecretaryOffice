@@ -746,9 +746,14 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   the run's refusals plus his list pending/lost, a RAM marker that `jackAnyRunning()` sees, then `jack-run.php --live`.
   The next run keeps it while it plays (protected) or as «resume», else gives it back as any other file. `live_switch`:
   shfs's open files read (never attached to); Jellyfin/Emby transcoding → `DELETE /Videos/ActiveEncodings`; Plex
-  transcoding → nothing; direct → `nsenter -t <pid> -n ss -K` of the one connection from the player's address that carried
-  the most (≥ 16 MB), only with the server on this machine and one session at that address. After 30 s: back + pool copy
-  open = switched (learnt fine), gone = not_back (learnt failed, never again until «Forget»). His page: under his runs
+  transcoding → nothing; direct → `nsenter -t <pid> -n ss -K` (the peer as ss printed it; success = gone at the re-look) of
+  the ONE connection from the player's address that carried ≥ 16 MB (two: refused), only when the listener in that
+  namespace is the media server itself (comm/cmdline — never a proxy that publishes the address) and exactly one session of
+  that server — idle or file-less ones too — has that address. shfs's link of the unlinked array copy ends « (deleted)».
+  After 30 s: back + pool copy open = switched (fine, count 0), gone = not_back (one more stop in a row; the second in a row
+  = never again until «Forget»), gone in the film's last 5 % = ended, no answer = unclear (nothing learnt). Refusals because
+  something else was at work leave the playback a candidate (`jack-playing-tried.json` only for attempted fetches); the
+  refusals are asked inside the movers' start lock; waits on the monotonic clock. His page: under his runs
   (live.json ≤ 20, live-players.json). No gdb, nothing inside shfs, nothing relying on the page cache. `testJackLive`.
   **«Check the structure…»** (agent/desks/jack-structure.php, under his shares; 2026-11-07): only on the user's click, one job
   `jack-structure` started from his tick, only the media servers' API (never a stat on /mnt, nothing moved or renamed):
