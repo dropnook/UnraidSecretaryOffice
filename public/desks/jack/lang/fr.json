@@ -829,6 +829,8 @@
   "live.switch.still_open": "Interrompu, mais {seconds} secondes plus tard la copie sur l'array était encore ouverte.",
   "live.switch.unclear": "Interrompu ; {seconds} secondes plus tard je n'ai pas pu voir si le lecteur était revenu.",
   "live.switch.none": "Pas basculé : {why}.",
+  "live.line.refused": "Pas maintenant : {why}.",
+  "live.line.not_fetched": "Pas cherché : {why}.",
   "live.why.no_answer": "le serveur multimédia n'a pas répondu",
   "live.why.gone": "la lecture était terminée",
   "live.why.learnt": "ce lecteur s'est arrêté une fois quand je l'ai interrompu, je le laisse donc tranquille",

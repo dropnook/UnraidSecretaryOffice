@@ -1363,7 +1363,8 @@ function liveEntryRow(e, after) {
     el('span', '', [e.user || T('watch.someone'), e.device || e.client].filter(Boolean).join(' · ')), el('span', '', e.server || ''));
   if (e.bytes) meta.appendChild(el('span', '', fmt.size(e.bytes)));
   main.appendChild(meta);
-  const line = e.result === 'fetched' ? liveSwitchText(e.switch, after) : liveWhy(e.why || 'failed');
+  const line = e.result === 'fetched' ? liveSwitchText(e.switch, after)
+    : T(e.result === 'refused' ? 'live.line.refused' : 'live.line.not_fetched', { why: liveWhy(e.why || 'failed') });
   if (line) main.appendChild(el('div', 'row-meta jo-live-line', line));
   row.appendChild(main);
   return row;

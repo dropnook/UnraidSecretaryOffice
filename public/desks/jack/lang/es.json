@@ -829,6 +829,8 @@
   "live.switch.still_open": "Interrumpido, pero {seconds} segundos después la copia del array seguía abierta.",
   "live.switch.unclear": "Interrumpido; {seconds} segundos después no pude ver si el reproductor había vuelto.",
   "live.switch.none": "No cambiado: {why}.",
+  "live.line.refused": "Ahora no: {why}.",
+  "live.line.not_fetched": "No traído: {why}.",
   "live.why.no_answer": "el servidor multimedia no respondió",
   "live.why.gone": "la reproducción había terminado",
   "live.why.learnt": "este reproductor se detuvo una vez cuando lo interrumpí, así que lo dejo en paz",

@@ -829,6 +829,8 @@
   "live.switch.still_open": "Interrotto, ma {seconds} secondi dopo la copia sull'array era ancora aperta.",
   "live.switch.unclear": "Interrotto; {seconds} secondi dopo non ho potuto vedere se il player era tornato.",
   "live.switch.none": "Non cambiato: {why}.",
+  "live.line.refused": "Non adesso: {why}.",
+  "live.line.not_fetched": "Non preso: {why}.",
   "live.why.no_answer": "il media server non ha risposto",
   "live.why.gone": "la riproduzione era finita",
   "live.why.learnt": "questo player si è fermato una volta quando l'ho interrotto, quindi lo lascio stare",

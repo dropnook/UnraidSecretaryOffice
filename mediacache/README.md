@@ -26,6 +26,11 @@
 > * `MEDIACACHE_RESULT`: a JSON file with the result of a run (mode, counts, warnings, errors, `pool`, `give_back`).
 > * `--release` (mode `release`): everything on the exclude list goes back to the array the cleanup's way, nothing is
 >   filled; what is playing stays. Jack runs it once when he is let go and the user ticks «bring the films back».
+> * `--live <rel> --disk <diskN>` (mode `live`, PHP only, 2026-12-02): ONE file that plays right now from the disk it lies on
+>   onto the pool with the fill's copy routine (`copyAll()`: rsync, size check, source deleted; the array stop ends it), under
+>   the run's lock and the fill's checks (share root, free space after it, the budget in total), then onto the exclude list
+>   (the themes' section kept); result `live` {rel, disk, bytes, done, why}. Nothing planned, nothing given back. Started by
+>   Jack Streamer's «live» (`agent/desks/jack-live.php`); `runMode` counts it as a real run.
 > * **A sensible order both ways:** every on-deck file knows, per person, how far ahead it lies (`ahead`); filling goes
 >   round-robin across the persons by rank (`Planner.fill_order`), giving back over the limit the farthest ahead first
 >   (`give_back_order`). `MEDIACACHE_KEEP_BYTES`, `MEDIACACHE_NO_FILL`, `MEDIACACHE_WATCHED_ONLY` serve the night run.

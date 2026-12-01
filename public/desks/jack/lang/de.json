@@ -829,6 +829,8 @@
   "live.switch.still_open": "Unterbrochen, aber {seconds} Sekunden später war die Kopie auf dem Array noch offen.",
   "live.switch.unclear": "Unterbrochen; {seconds} Sekunden später konnte ich nicht sehen, ob der Player zurückkam.",
   "live.switch.none": "Nicht umgestellt: {why}.",
+  "live.line.refused": "Nicht jetzt: {why}.",
+  "live.line.not_fetched": "Nicht geholt: {why}.",
   "live.why.no_answer": "der Medienserver hat nicht geantwortet",
   "live.why.gone": "die Wiedergabe war zu Ende",
   "live.why.learnt": "dieser Player hat einmal aufgehört, als ich ihn unterbrochen habe — ich lasse ihn in Ruhe",

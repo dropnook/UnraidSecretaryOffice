@@ -829,6 +829,8 @@
   "live.switch.still_open": "Interrupted, but {seconds} seconds later the array copy was still open.",
   "live.switch.unclear": "Interrupted; {seconds} seconds later I couldn't see whether the player came back.",
   "live.switch.none": "Not switched: {why}.",
+  "live.line.refused": "Not now: {why}.",
+  "live.line.not_fetched": "Not fetched: {why}.",
   "live.why.no_answer": "the media server didn't answer",
   "live.why.gone": "the playback had ended",
   "live.why.learnt": "this player stopped once when I interrupted it, so I leave it alone",

@@ -737,6 +737,19 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   his let-go's release (`MEDIACACHE_RELEASE_THEMES=1`) or the switch off (the next run gives them back, the state reset)
   brings them back. His page: the pool tile's «n themes on the pool · x MB» (the list's section), the run summary, a row
   in the live panel (phase `themes`).
+  **«live»** (agent/desks/jack-live.php, GitHub #24; 2026-12-02): setup «More» `live`, `live_wait` (1–30 min, 2),
+  `live_switch` — booleans/int checked by `jackLiveSaveCheck()`, all off. His tick starts one look a minute (`job jack-playing`,
+  a child) while on and nothing of his at work: the servers' sessions (play method: Jellyfin/Emby transcode while ffmpeg
+  holds the file, Plex while a TranscodeSession or a part's decision «transcode»), first seen per session+item in RAM; a
+  playback of his people in his shares, unpaused for the whole wait, on the array (`system.LOCATION` only), not on the pool,
+  with room (min free after it, the budget in total) goes to `job embycache live` (hostLaunch; the .plg guard covers it):
+  the run's refusals plus his list pending/lost, a RAM marker that `jackAnyRunning()` sees, then `jack-run.php --live`.
+  The next run keeps it while it plays (protected) or as «resume», else gives it back as any other file. `live_switch`:
+  shfs's open files read (never attached to); Jellyfin/Emby transcoding → `DELETE /Videos/ActiveEncodings`; Plex
+  transcoding → nothing; direct → `nsenter -t <pid> -n ss -K` of the one connection from the player's address that carried
+  the most (≥ 16 MB), only with the server on this machine and one session at that address. After 30 s: back + pool copy
+  open = switched (learnt fine), gone = not_back (learnt failed, never again until «Forget»). His page: under his runs
+  (live.json ≤ 20, live-players.json). No gdb, nothing inside shfs, nothing relying on the page cache. `testJackLive`.
   **«Check the structure…»** (agent/desks/jack-structure.php, under his shares; 2026-11-07): only on the user's click, one job
   `jack-structure` started from his tick, only the media servers' API (never a stat on /mnt, nothing moved or renamed):
   `flat_movie`, `shared_folder` (one finding per folder), `flat_series`, a path no mapping covers `unmapped` (counted, not
