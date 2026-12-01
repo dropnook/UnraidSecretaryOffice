@@ -1768,6 +1768,41 @@ function testJackRun(): void
 }
 
 /**
+ * Jack Streamer «live» (agent/desks/jack-live.php, GitHub #24): the three settings, the look's candidate, the play method of
+ * the three servers, the fetch of one file (MediaCache's run in its mode --live, rsync for real), his list and the next run,
+ * the switch's decisions, the connection lookup from recorded readings, what he learns per player. No server, no network.
+ */
+function testJackLive(): void
+{
+    // (1) the settings: off unless a real true; the wait an int 1–30, else 2; the switch only with «live»
+    same('live settings: off by default, an older file off, only real booleans', [['on' => false, 'wait' => 2, 'switch' => false],
+        ['on' => true, 'wait' => 5, 'switch' => true], ['on' => false, 'wait' => 2, 'switch' => false], ['on' => true, 'wait' => 2, 'switch' => false],
+        ['on' => false, 'wait' => 30, 'switch' => false]],
+        [jackLiveSettings(null), jackLiveSettings(['live' => true, 'live_wait' => 5, 'live_switch' => true]),
+         jackLiveSettings(['live' => 'true', 'live_wait' => '5', 'live_switch' => 1]), jackLiveSettings(['live' => true, 'live_wait' => 31]),
+         jackLiveSettings(['live' => false, 'live_wait' => 30, 'live_switch' => true])]);
+    $refused = function (array $in): ?string {
+        try {
+            jackLiveSaveCheck($in);
+            return null;
+        } catch (Problem $p) {
+            return $p->key;
+        }
+    };
+    same('live settings: the save takes only booleans and a whole number of minutes 1–30 (a key missing keeps what is saved)',
+        [null, null, null, 'bad_request', 'bad_request', 'bad_request', 'bad_request', 'bad_request', 'bad_request', 'bad_request'],
+        array_map($refused, [[], ['live' => true, 'live_wait' => 1, 'live_switch' => false], ['live_wait' => 30], ['live' => 'true'], ['live_switch' => 1],
+            ['live_wait' => 0], ['live_wait' => 31], ['live_wait' => '2'], ['live_wait' => 2.0], ['live' => null]]));
+    check('live settings: his settings the page sends and sees, checked in his save before they are taken',
+        !array_diff(['live', 'live_wait', 'live_switch'], JACK_SETTINGS) && str_contains((string) file_get_contents(OFFICE_DIR . '/agent/desks/jack.php'), "    jackLiveSaveCheck(\$in);\n    foreach (JACK_SETTINGS as \$k) {"));
+    foreach (['en', 'de', 'it', 'fr', 'es'] as $l) {
+        $lang = readJson(OFFICE_WEB . "/desks/jack/lang/$l.json") ?? [];
+        check("live lang $l: the three settings with their hints", !array_diff_key(array_flip(['setup.live', 'setup.live_hint', 'setup.live_wait', 'setup.live_wait_hint',
+            'setup.live_switch', 'setup.live_switch_hint', 'setup.live_wait_bad']), array_filter($lang, 'is_string')));
+    }
+}
+
+/**
  * The rule: no real gather while someone watches Emby. A stand-in Emby (fixture answers shaped
  * like a real server's /Sessions, no network): who watches, down, a bad key or answer; the gate before a
  * real run (from the page: refused; on schedule: waits 15 min at a time up to 2 h with a fake clock,
@@ -73352,7 +73387,7 @@ function testSkipPlaces(): void
     }
 }
 
-$parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlansTolerant', 'testSnapPlanIdNeverReused', 'testSleepingPools', 'testSnapshotNames', 'testJack', 'testJackPlan', 'testJackNoPython', 'testJackRun', 'testJackStructure', 'testJackWatch', 'testJackSizes', 'testJackShareDataset', 'testJackPool', 'testJackImport', 'testJackForeign', 'testOfficeCron', 'testCaretakerCronLook', 'testMenuName', 'testSetupListDiff', 'testNoScriptNames', 'testPhpVarNames', 'testDetailsKept', 'testSetupDiscard', 'testWhereArrayZfs', 'testEstimates', 'testBackupFirstUpload', 'testBackupRough', 'testNotify', 'testNotifyLayout', 'testNotifyCenter', 'testCaretakerAcks', 'testAckContent', 'testCaretakerAckDrift', 'testJackLetGo', 'testJackMover', 'testJackGatherCache', 'testJackRsync', 'testJackTidyDisks', 'testJackUpstream', 'testJackPersons', 'testJackNotInBudget', 'testJackProgress', 'testJackReadyShares',
+$parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlansTolerant', 'testSnapPlanIdNeverReused', 'testSleepingPools', 'testSnapshotNames', 'testJack', 'testJackPlan', 'testJackNoPython', 'testJackRun', 'testJackStructure', 'testJackLive', 'testJackWatch', 'testJackSizes', 'testJackShareDataset', 'testJackPool', 'testJackImport', 'testJackForeign', 'testOfficeCron', 'testCaretakerCronLook', 'testMenuName', 'testSetupListDiff', 'testNoScriptNames', 'testPhpVarNames', 'testDetailsKept', 'testSetupDiscard', 'testWhereArrayZfs', 'testEstimates', 'testBackupFirstUpload', 'testBackupRough', 'testNotify', 'testNotifyLayout', 'testNotifyCenter', 'testCaretakerAcks', 'testAckContent', 'testCaretakerAckDrift', 'testJackLetGo', 'testJackMover', 'testJackGatherCache', 'testJackRsync', 'testJackTidyDisks', 'testJackUpstream', 'testJackPersons', 'testJackNotInBudget', 'testJackProgress', 'testJackReadyShares',
                       'testLogsFlood',
                       'testWatchmanHandMore',
                       'testMoverelliFit', 'testMoverelliIni', 'testMoverelliIniTolerant', 'testMoverelliMoveBin', 'testMoverelliRun', 'testMoverelliGates', 'testMoverelliForeign', 'testMoverelliPage', 'testRefusedRowWords', 'testMoverelliImport', 'testNightPlan', 'testNightRun', 'testJackChaos', 'testNightOrder', 'testNightHerPool', 'testNightPicture', 'testMoverelliRunPicture', 'testNightJackCard', 'testNightJackInHerCard', 'testNightSteps', 'testNightReserve', 'testNightSnaps', 'testPoolJackOutside', 'testPoolNonZfs', 'testMoverelliSharesGone', 'testMoverelliTiles', 'testMoverelliSuggestJack', 'testMoverelliUnraid', 'testMoverelliUnraidProgress', 'testMoverelliStop', 'testMoverelliArrayStop', 'testMoverelliPowerCut', 'testMoverelliNothingMoved', 'testMoverelliCardLag', 'testMoverelliCardFile', 'testMoverelliLeftWhy', 'testMoverelliSyncMoved', 'testMoverelliTwins', 'testMoverelliEta', 'testMoverelliPreferDisks', 'testMoverelliTidy', 'testMoverelliShareRoot', 'testMoverelliTrailingSpace', 'testMoverelliFuture', 'testMoverelliLeftCodesPage', 'testOfficeFmtSize', 'testMoverelliIdleRules', 'testMoverelliPageTruth', 'testMoverJackTruthRest', 'testGreetTruth', 'testMoverelliFill', 'testPoolLevel', 'testPoolBytes', 'testStreamerTab', 'testJackRemoveServer', 'testJackSaveReconnect', 'testJackConnectNoChange', 'testJackByWords', 'testStreamerBudget', 'testStreamerReset', 'testStreamerFix3', 'testDialogSeen', 'testStreamerShares', 'testJackYield',

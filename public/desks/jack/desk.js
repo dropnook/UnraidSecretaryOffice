@@ -1784,6 +1784,10 @@ function initForm() {
       array_source: set.array_source || 'user0',
       parallel_disks: typeof set.parallel_disks === 'boolean' ? set.parallel_disks : true,     // an older agent: on, as it reads it
       themes: set.themes === true,        // theme.mp3 stays on the pool: off unless switched on (an older agent: off)
+      // «live» (agent/desks/jack-live.php): off unless a real true; the wait in minutes 1–30 (else 2)
+      live: set.live === true,
+      live_wait: Number.isInteger(set.live_wait) && set.live_wait >= 1 && set.live_wait <= LIVE_WAIT_MAX ? set.live_wait : LIVE_WAIT,
+      live_switch: set.live_switch === true,
     },
   };
   formStart = formKey();
@@ -1994,7 +1998,11 @@ function setPersonBudget(p, value) {
   if (value) form.budgets[p.ids[0]] = value;
 }
 /** Reading from the array as it comes (MediaCache's default), from every disk at once; the way back is always Unraid's move binary (1.65.0) */
-const MORE_DEFAULTS = { array_source: 'user0', parallel_disks: true, themes: false };
+const MORE_DEFAULTS = { array_source: 'user0', parallel_disks: true, themes: false, live: false, live_wait: 2, live_switch: false };
+/** «live»: the wait's default and bounds in minutes (jack-live.php JACK_LIVE_WAIT, JACK_LIVE_WAIT_MAX) */
+const LIVE_WAIT = 2;
+const LIVE_WAIT_MAX = 30;
+const liveWaitOk = (n) => Number.isInteger(n) && n >= 1 && n <= LIVE_WAIT_MAX;
 
 /**
  * His setup's tiles, pure (no DOM): [{id, key, value, sub: [text], alert}] in the parts' order — the servers (how many,
@@ -2719,6 +2727,7 @@ function setupMore() {
   f5.appendChild(field(T('setup.array_source'), select(v, 'array_source', [['user0', T('setup.source_user0')], ['disk', T('setup.source_disk')]]), T('setup.array_source_hint')));
   f5.appendChild(parallelField(v));
   f5.appendChild(themesField(v));
+  f5.appendChild(liveField(v));
   f5.appendChild(el('p', 'role', T('setup.fixed_paths')));
   s5.appendChild(f5);
   // quiet, at the bottom: from scratch (his settings deleted, no copy; his list emptied — ordinary cache afterwards)
@@ -2756,6 +2765,22 @@ function themesField(v) {
   note.hidden = !!v.themes || !on;
   box.appendChild(check(T('setup.themes'), v.themes, (yes) => { v.themes = yes; note.hidden = yes || !on; }, T('setup.themes_hint')));
   box.appendChild(note);
+  return box;
+}
+/**
+ * «Also fetch what plays right now» (agent/desks/jack-live.php; off by default): the switch with what it does; the wait and
+ * «make the running playback read the pool copy» only while it is on (hidden, not only grey: they do nothing without it)
+ */
+function liveField(v) {
+  const box = el('div', 'jo-live-field');
+  const more = el('div', 'jo-live-more');
+  more.hidden = !v.live;
+  box.appendChild(check(T('setup.live'), v.live, (yes) => { v.live = yes; more.hidden = !yes; }, T('setup.live_hint')));
+  const wait = number(v, 'live_wait', 1, LIVE_WAIT_MAX);
+  wait.step = 1;
+  more.appendChild(field(T('setup.live_wait'), wait, T('setup.live_wait_hint')));
+  more.appendChild(check(T('setup.live_switch'), v.live_switch, (yes) => { v.live_switch = yes; }, T('setup.live_switch_hint')));
+  box.appendChild(more);
   return box;
 }
 /**
@@ -3058,6 +3083,10 @@ async function saveSetup(e) {
   // budget mode always (2026-10-14): the budget in GB is the hard cap, everyone chosen at least MIN_PERSON_GB
   const blocked = setupBlocked();
   if (blocked) { Office.toast(blocked, true); showPart(budgetGb(v.cache_budget) > 0 ? 'users' : 'scope'); return; }
+  // «live»: the wait a whole number of minutes, 1–30 (the agent refuses anything else)
+  // (switched off, the field is hidden: what was typed there goes back to the default)
+  if (!liveWaitOk(v.live_wait) && !v.live) v.live_wait = LIVE_WAIT;
+  if (!liveWaitOk(v.live_wait)) { Office.toast(T('setup.live_wait_bad', { max: LIVE_WAIT_MAX }), true); showPart('more'); return; }
   // a person over all their servers: every id of theirs chosen, their budget once (under their first id)
   const people = chosenPersons();
   // every server connected: only the ids they know (a server removed takes its people along, also one that didn't answer)
@@ -3085,6 +3114,9 @@ async function saveSetup(e) {
     array_source: v.array_source,
     parallel_disks: v.parallel_disks,
     themes: v.themes === true,
+    live: v.live === true,
+    live_wait: v.live_wait,
+    live_switch: v.live_switch === true,
   };
   const j = await act('save', { settings });
   if (!j) return;
