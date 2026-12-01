@@ -143,6 +143,8 @@ desk('jack', [
         // «Check the structure…» (jack-structure.php): only ever on this click; the part «structure» (desk.json) reads its list
         'structure_start' => fn (array $r) => jackStructureAsk(),
         'structure_list'  => fn (array $r) => jackStructureList(),
+        // «live» (jack-live.php): what he learnt of one player forgotten — it may be interrupted again
+        'live_forget'     => fn (array $r) => jackLiveForget(textField($r, 'key')),
     ],
     'jobs'    => [
         // `embycache live` (jack-live.php): the fetch of what plays right now — the plugin-update guard's pattern covers it
@@ -393,6 +395,8 @@ function jackScan(): array
         'list'       => in_array($list, ['pending', 'lost'], true) ? $list : null,
         // «Check the structure…» (jack-structure.php): the counts of the last check, whether one goes; null: never asked
         'structure'  => jackStructureSummary(),
+        // «live» (jack-live.php): his settings for it, a fetch at work, what he fetched while it played, the players he learnt
+        'live'       => jackLiveState($settings),
     ];
     $GLOBALS['jackDocker'] = $state['docker'];      // for his tick (jackDockerBackTick()): no file read every round
     writeAtomic(deskFile('jack'), jsonEncode($state));
@@ -3957,6 +3961,10 @@ function jackChecks(): array
     // «Check the structure…» found something (jack-structure.php): to know, never a must; absent while never checked or clean
     if ($structure = jackStructureFinding(jackStructureSummary())) {
         $out[] = $structure;
+    }
+    // «make the running playback read the pool copy» on (jack-live.php): nsenter and ss there
+    if ($live = jackLiveFinding($settings)) {
+        $out[] = $live;
     }
     $foreign = array_filter(jackForeignSchedules(), fn ($f) => $f['enabled']);
     $out[] = finding('foreign', 'recommended', !$foreign, ['where' => implode(', ', array_column($foreign, 'where'))], 'userscripts');

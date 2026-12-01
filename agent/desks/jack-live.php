@@ -532,3 +532,375 @@ function jackLiveJob(array $o = []): int
         @unlink("$runDir/" . JACK_LIVE_RUN);
     }
 }
+
+// ===================================================================== the switch: the readings (each a pure parser of what the host says)
+
+/** An address with its port as ss prints it («1.2.3.4:5», «[::ffff:1.2.3.4]:5», «[fe80::1%eth0]:5», «*:5»): [address, port] or null */
+function jackLiveSsAddr(string $tok): ?array
+{
+    if (!preg_match('/^(\[[0-9a-fA-F:.%a-z0-9]+\]|[0-9.]+|\*):(\d{1,5})$/D', $tok, $m)) {
+        return null;
+    }
+    $a = trim($m[1], '[]');
+    $a = preg_replace('/%.*$/', '', $a);
+    return [$a === '*' ? '*' : jackLiveAddress($a), (int) $m[2]];
+}
+
+/**
+ * `ss -tniH state established '( sport = :PORT )'` in the server's network namespace: the established connections with
+ * what each has sent — [{local, lport, peer, pport, bytes}]. Each socket is one line and (with -i) an indented line of its
+ * numbers after it; a first column naming the state is passed over.
+ *
+ * @return list<array{local: string, lport: int, peer: string, pport: int, bytes: int}>
+ */
+function jackLiveConnections(string $text): array
+{
+    $out = [];
+    foreach (preg_split('/\r?\n/', $text) ?: [] as $line) {
+        if (trim($line) === '') {
+            continue;
+        }
+        if (preg_match('/^\s/', $line) && $out) {
+            if (preg_match('/\bbytes_sent:(\d+)/', $line, $m)) {
+                $out[count($out) - 1]['bytes'] = (int) $m[1];
+            }
+            continue;
+        }
+        $addrs = array_values(array_filter(array_map('jackLiveSsAddr', preg_split('/\s+/', trim($line)) ?: [])));
+        if (count($addrs) >= 2 && $addrs[0][0] !== '' && $addrs[1][0] !== '') {
+            $out[] = ['local' => $addrs[0][0], 'lport' => $addrs[0][1], 'peer' => $addrs[1][0], 'pport' => $addrs[1][1],
+                      'bytes' => preg_match('/\bbytes_sent:(\d+)/', $line, $m) ? (int) $m[1] : 0];
+        }
+    }
+    return $out;
+}
+
+/** `ss -tlnpH` in the host's namespace: who listens on which port — [{port, pids}] */
+function jackLiveListeners(string $text): array
+{
+    $out = [];
+    foreach (preg_split('/\r?\n/', $text) ?: [] as $line) {
+        $addrs = array_values(array_filter(array_map('jackLiveSsAddr', preg_split('/\s+/', trim($line)) ?: [])));
+        if (!$addrs || !preg_match_all('/pid=(\d+)/', $line, $m)) {
+            continue;
+        }
+        $out[] = ['port' => $addrs[0][1], 'pids' => array_values(array_unique(array_map('intval', $m[1])))];
+    }
+    return $out;
+}
+
+/** `docker inspect` of a running container as the lookup takes it: {name, pid, ips, host (network «host»), ports: host port => container port} */
+function jackLiveContainer(array $inspect): ?array
+{
+    $pid = $inspect['State']['Pid'] ?? null;
+    if (!is_int($pid) || $pid <= 1 || ($inspect['State']['Running'] ?? false) !== true) {
+        return null;
+    }
+    $ips = [];
+    foreach ((array) ($inspect['NetworkSettings']['Networks'] ?? []) as $net) {
+        foreach (['IPAddress', 'GlobalIPv6Address'] as $k) {
+            if (is_array($net) && ($a = jackLiveAddress($net[$k] ?? '')) !== '') {
+                $ips[] = $a;
+            }
+        }
+    }
+    $ports = [];
+    foreach ((array) ($inspect['HostConfig']['PortBindings'] ?? []) as $inner => $binds) {
+        if (preg_match('#^(\d{1,5})/tcp$#D', (string) $inner, $m)) {
+            foreach ((array) $binds as $b) {
+                if (is_array($b) && preg_match('/^\d{1,5}$/D', (string) ($b['HostPort'] ?? ''))) {
+                    $ports[(int) $b['HostPort']] = (int) $m[1];
+                }
+            }
+        }
+    }
+    return ['name' => (string) ($inspect['Name'] ?? ''), 'pid' => $pid, 'ips' => $ips, 'host' => ($inspect['HostConfig']['NetworkMode'] ?? '') === 'host', 'ports' => $ports];
+}
+
+/**
+ * Where the media server of $url listens, only when it runs on THIS server: {pid (whose network namespace), port (the
+ * server's port in it)} — a container at its own address (its port as the URL says), a container that publishes the URL's
+ * port on one of the host's addresses (the container's port), or a process in the host's namespace listening on that port
+ * (a container on the host's network, or no container). Else {why}: not_local (another machine, a reverse proxy's name),
+ * no_process (nothing found listening there).
+ */
+function jackLiveServerNet(string $url, array $containers, array $addrs, array $listeners): array
+{
+    $host = strtolower(trim((string) parse_url($url, PHP_URL_HOST), '[]'));
+    $port = (int) (parse_url($url, PHP_URL_PORT) ?: (strtolower((string) parse_url($url, PHP_URL_SCHEME)) === 'https' ? 443 : 80));
+    $ip = jackLiveAddress($host);
+    foreach ($containers as $c) {
+        if ($ip !== '' && in_array($ip, $c['ips'], true)) {
+            return ['pid' => $c['pid'], 'port' => $port, 'container' => $c['name']];
+        }
+    }
+    if (!in_array($host, $addrs, true) && !in_array($ip, $addrs, true)) {
+        return ['why' => 'not_local'];
+    }
+    foreach ($containers as $c) {
+        if (!$c['host'] && isset($c['ports'][$port])) {
+            return ['pid' => $c['pid'], 'port' => $c['ports'][$port], 'container' => $c['name']];
+        }
+    }
+    foreach ($listeners as $l) {
+        if ($l['port'] === $port && $l['pids']) {
+            return ['pid' => $l['pids'][0], 'port' => $port];
+        }
+    }
+    return ['why' => 'no_process'];
+}
+
+/** What he learnt per player: key «type|client|method» => {type, client, method, result: fine|failed, at} */
+function jackLivePlayers(string $dir = JACK_DATA): array
+{
+    $j = readJson("$dir/" . JACK_LIVE_PLAYERS);
+    return array_filter(($j['v'] ?? null) === 1 && is_array($j['players'] ?? null) ? $j['players'] : [],
+        fn ($p) => is_array($p) && in_array($p['result'] ?? null, ['fine', 'failed'], true) && is_int($p['at'] ?? null));
+}
+
+function jackLivePlayerKey(string $type, string $client, string $method): string
+{
+    return "$type|$client|$method";
+}
+
+/** One player learnt: failed stays failed (a later «fine» of the same key never undoes it — only «Forget» on his page) */
+function jackLiveLearn(string $dir, string $type, string $client, string $method, bool $fine, int $now): void
+{
+    $all = jackLivePlayers($dir);
+    $key = jackLivePlayerKey($type, $client, $method);
+    if (($all[$key]['result'] ?? null) === 'failed') {
+        return;
+    }
+    $all[$key] = ['type' => $type, 'client' => $client, 'method' => $method, 'result' => $fine ? 'fine' : 'failed', 'at' => $now];
+    if (count($all) > JACK_LIVE_PLAYERS_MAX) {
+        uasort($all, fn (array $a, array $b): int => [$b['result'] === 'failed', $b['at']] <=> [$a['result'] === 'failed', $a['at']]);
+        $all = array_slice($all, 0, JACK_LIVE_PLAYERS_MAX, true);
+    }
+    jackDataDir($dir);
+    writeAtomic("$dir/" . JACK_LIVE_PLAYERS, jsonEncode(['v' => 1, 'players' => $all]), 0600, 0, 0);
+}
+
+/** Action live_forget: what he learnt of one player forgotten (the key as his page lists it) */
+function jackLiveForget(string $key, string $dir = JACK_DATA): array
+{
+    $all = jackLivePlayers($dir);
+    if (!isset($all[$key])) {
+        throw new Problem('unknown_target', ['target' => mb_substr($key, 0, 80)]);
+    }
+    unset($all[$key]);
+    writeAtomic("$dir/" . JACK_LIVE_PLAYERS, jsonEncode(['v' => 1, 'players' => (object) $all]), 0600, 0, 0);
+    logLine("Jack Streamer: live — forgot what he learnt of the player $key");
+    return ['ok' => true, 'state' => jackScan()];
+}
+
+// ===================================================================== the switch: the decision
+
+/**
+ * What to do with the playback just fetched, pure. $ask: the look's candidate; $now: the server's sessions now (null: no
+ * answer); $learnt: jackLivePlayers(); $net: jackLiveServerNet() (direct only); $conns: jackLiveConnections() in its
+ * namespace. Answer {do: encoding|reset|none, why?, conn?}:
+ *   gone            the playback is no longer there (or no answer)
+ *   transcoding     Jellyfin/Emby: end that one transcoding (ActiveEncodings) — needs DeviceId and PlaySessionId (no_ids)
+ *                   Plex: none (plex_transcode) — Plex has no call that ends only that one
+ *   direct          reset the film's connection: only with the server on this machine (net's why), exactly one session of
+ *                   that server at that address (shared_address; none known: no_address), at least one connection from it
+ *                   that carried a film's bytes (no_connection) — the one that carried most
+ *   learnt          a player (server type + client + play method) that did not come back once is never interrupted again
+ */
+function jackLiveSwitchDecide(array $ask, ?array $now, array $learnt, ?array $net, array $conns): array
+{
+    $s = null;
+    foreach ($now ?? [] as $x) {
+        if ($x['id'] === $ask['session']['id'] && $x['item'] === $ask['session']['item']) {
+            $s = $x;
+        }
+    }
+    if ($s === null) {
+        return ['do' => 'none', 'why' => $now === null ? 'no_answer' : 'gone'];
+    }
+    if (($learnt[jackLivePlayerKey($ask['type'], $s['client'], $s['method'])]['result'] ?? null) === 'failed') {
+        return ['do' => 'none', 'why' => 'learnt'];
+    }
+    if ($s['method'] === 'transcode') {
+        if ($ask['type'] === 'plex') {
+            return ['do' => 'none', 'why' => 'plex_transcode'];
+        }
+        return $s['device_id'] === '' || $s['play_session'] === '' ? ['do' => 'none', 'why' => 'no_ids'] : ['do' => 'encoding', 'session' => $s];
+    }
+    if ($net === null || isset($net['why'])) {
+        return ['do' => 'none', 'why' => $net['why'] ?? 'no_process'];
+    }
+    if ($s['address'] === '') {
+        return ['do' => 'none', 'why' => 'no_address'];
+    }
+    if (count(array_filter($now, fn (array $x): bool => $x['address'] === $s['address'])) !== 1) {
+        return ['do' => 'none', 'why' => 'shared_address'];
+    }
+    $film = array_values(array_filter($conns, fn (array $c): bool => $c['peer'] === $s['address'] && $c['lport'] === $net['port'] && $c['bytes'] >= JACK_LIVE_FILM_BYTES));
+    if (!$film) {
+        return ['do' => 'none', 'why' => 'no_connection'];
+    }
+    usort($film, fn (array $a, array $b): int => $b['bytes'] <=> $a['bytes']);
+    return ['do' => 'reset', 'session' => $s, 'conn' => $film[0], 'pid' => $net['pid'], 'port' => $net['port']];
+}
+
+// ===================================================================== the switch: doing it
+
+/**
+ * After a fetch that passed its size check (live_switch on): is the array copy still open (shfs's open files, read only)?
+ * No — the player asked anew by itself: nothing to do. Yes — the decision (jackLiveSwitchDecide()), the call or the reset,
+ * then after JACK_LIVE_AFTER s the sessions once more and shfs's open files: the same playback there and the pool copy
+ * open → switched (the player learnt fine); the playback gone → not_back (the player learnt failed: never again); the
+ * array copy still open → still_open; neither open → unclear (nothing learnt). $h: the host's readings and doings
+ * (jackLiveHost(); the tests' stand-ins). Answer: {result: not_needed|none|switched|not_back|still_open|unclear, why?, how?}
+ */
+function jackLiveSwitch(array $ask, ?array $settings, string $dir = JACK_DATA, ?array $h = null, ?int $now = null): array
+{
+    $h ??= jackLiveHost();
+    try {
+        $cfg = jackLiveConfig($dir, array_map('strval', jackRunEnv($settings)));
+    } catch (Throwable) {
+        return ['result' => 'none', 'why' => 'settings'];
+    }
+    $inst = $cfg['instances'][$ask['inst']] ?? null;
+    if (!is_array($inst) || $inst['url'] !== $ask['url'] || $inst['type'] !== $ask['type']) {
+        return ['result' => 'none', 'why' => 'settings'];
+    }
+    $onArray = jackLiveOnDisk($cfg, $ask['disk'], $ask['rel']);
+    $onPool = jpJoin($cfg['cache_path'], $ask['rel']);
+    if (!in_array($onArray, ($h['open'])(), true)) {
+        return ['result' => 'not_needed'];
+    }
+    $sessions = ($h['sessions'])($inst, $cfg);
+    $direct = (bool) array_filter($sessions ?? [], fn (array $x): bool => $x['id'] === $ask['session']['id'] && $x['item'] === $ask['session']['item'] && $x['method'] === 'direct');
+    $net = null;
+    $conns = [];
+    if ($direct) {
+        $missing = ($h['tools'])();
+        if ($missing) {
+            return ['result' => 'none', 'why' => 'tools', 'missing' => implode(', ', $missing)];
+        }
+        $net = jackLiveServerNet($ask['url'], ($h['containers'])(), ($h['addrs'])(), jackLiveListeners(($h['listeners'])()));
+        $conns = isset($net['pid']) ? jackLiveConnections(($h['conns'])($net['pid'], $net['port'])) : [];
+    }
+    $d = jackLiveSwitchDecide($ask, $sessions, jackLivePlayers($dir), $net, $conns);
+    if ($d['do'] === 'none') {
+        return ['result' => 'none', 'why' => $d['why']];
+    }
+    $s = $d['session'];
+    $ok = $d['do'] === 'encoding' ? ($h['encoding'])($inst, $s['device_id'], $s['play_session'])
+        : ($h['reset'])($d['pid'], $d['conn']['peer'], $d['conn']['pport'], $d['port']);
+    if (!$ok) {
+        return ['result' => 'none', 'why' => $d['do'] === 'encoding' ? 'call_failed' : 'reset_failed', 'how' => $d['do']];
+    }
+    logLine("Jack Streamer: live — " . ($d['do'] === 'encoding' ? 'ended the transcoding' : 'reset the connection') . " of {$s['user']}'s playback ({$s['client']}) to switch it to the pool copy");
+    ($h['sleep'])(JACK_LIVE_AFTER);
+    $after = ($h['sessions'])($inst, $cfg);
+    $open = ($h['open'])();
+    $back = false;
+    foreach ($after ?? [] as $x) {
+        $back = $back || ($x['id'] === $s['id'] && $x['item'] === $s['item']);
+    }
+    $result = match (true) {
+        $after === null                 => 'unclear',
+        !$back                          => 'not_back',
+        in_array($onArray, $open, true) => 'still_open',
+        in_array($onPool, $open, true)  => 'switched',
+        default                         => 'unclear',
+    };
+    if (in_array($result, ['switched', 'not_back'], true)) {
+        jackLiveLearn($dir, $ask['type'], $s['client'], $s['method'], $result === 'switched', $now ?? time());
+    }
+    logLine("Jack Streamer: live — the switch of {$s['user']}'s playback: $result");
+    return ['result' => $result, 'how' => $d['do']];
+}
+
+/** The host's readings and doings for the switch: shfs's open files (read only), the sessions, Docker, ss, nsenter, the call */
+function jackLiveHost(): array
+{
+    return [
+        // every open file of every shfs process (the user share's), as /proc shows them: read only — never attached to, never signalled
+        'open' => function (): array {
+            $out = [];
+            foreach (glob('/proc/[0-9]*/comm', GLOB_NOSORT) ?: [] as $comm) {
+                if (trim((string) @file_get_contents($comm, false, null, 0, 32)) !== 'shfs') {
+                    continue;
+                }
+                $fd = dirname($comm) . '/fd';
+                foreach (@scandir($fd) ?: [] as $n) {
+                    $l = ctype_digit($n) ? @readlink("$fd/$n") : false;
+                    if (is_string($l) && str_starts_with($l, '/mnt/')) {
+                        $out[] = $l;
+                    }
+                }
+            }
+            return $out;
+        },
+        'sessions' => fn (array $inst, array $cfg): ?array => jackLiveAsk($inst, $cfg, new JackPlanLive()),
+        'tools' => fn (): array => array_values(array_filter(['nsenter', 'ss'], fn (string $t): bool => !array_filter(['/usr/bin', '/bin', '/usr/sbin', '/sbin'],
+            fn (string $d): bool => is_executable("$d/$t")))),
+        'containers' => function (): array {
+            $out = [];
+            foreach (houseContainers() as $c) {
+                if (!empty($c['running']) && ($c = jackLiveContainer(houseInspect($c['name']) ?? [])) !== null) {
+                    $out[] = $c;
+                }
+            }
+            return $out;
+        },
+        'addrs' => function (): array {
+            [, $text] = run(['ip', '-o', 'addr', 'show'], 10);
+            preg_match_all('#\binet6?\s+([0-9a-fA-F:.]+)/#', (string) $text, $m);
+            return array_values(array_unique(array_merge(['127.0.0.1', '::1', 'localhost', strtolower((string) gethostname()), strtolower(jackHostIp())],
+                array_map('jackLiveAddress', $m[1]))));
+        },
+        'listeners' => fn (): string => (string) run(['ss', '-tlnpH'], 10)[1],
+        'conns' => fn (int $pid, int $port): string => (string) run(['nsenter', '-t', (string) $pid, '-n', 'ss', '-tniH', 'state', 'established', "( sport = :$port )"], 10)[1],
+        // the kernel's SOCK_DESTROY for exactly that connection (ss -K), in the server's namespace
+        'reset' => fn (int $pid, string $peer, int $pport, int $port): bool => run(['nsenter', '-t', (string) $pid, '-n', 'ss', '-K', '-tnH', 'state', 'established',
+            'dst', $peer, 'dport', '=', ":$pport", 'sport', '=', ":$port"], 10)[0] === 0,
+        'encoding' => fn (array $inst, string $device, string $playSession): bool => jackLiveEndEncoding($inst, $device, $playSession),
+        'sleep' => function (int $s): void {
+            sleep($s);
+        },
+    ];
+}
+
+/** Jellyfin/Emby: DELETE /Videos/ActiveEncodings for one device and play session — the key in a header file, never on a command line */
+function jackLiveEndEncoding(array $inst, string $device, string $playSession): bool
+{
+    @mkdir(RUN_DIR, 0700, true);
+    $headers = RUN_DIR . '/jack-headers.' . getmypid();
+    file_put_contents($headers, jackKeyHeader($inst['type'], jpStr($inst['api_key'])) . "\n");
+    chmod($headers, 0600);
+    try {
+        [$exit] = hostNet(['curl', '-s', '-S', '-f', '-m', '15', '-X', 'DELETE', '-H', "@$headers",
+            $inst['url'] . '/Videos/ActiveEncodings?' . http_build_query(['deviceId' => $device, 'playSessionId' => $playSession])], 20);
+    } finally {
+        @unlink($headers);
+    }
+    return $exit === 0;
+}
+
+/** The Team Lead's point, only while «make the running playback read the pool copy» is on: nsenter and ss there */
+function jackLiveFinding(?array $settings, ?callable $tools = null): ?array
+{
+    if (!jackLiveSettings($settings)['switch']) {
+        return null;
+    }
+    $missing = ($tools ?? jackLiveHost()['tools'])();
+    return finding('live_tools', 'recommended', !$missing, ['missing' => implode(', ', $missing)], '#/jack/setup');
+}
+
+// ===================================================================== his page
+
+/** For his state: the three settings, a fetch at work, what he fetched (newest first), the players he learnt (newest first) */
+function jackLiveState(?array $settings, string $dir = JACK_DATA): array
+{
+    $players = [];
+    foreach (jackLivePlayers($dir) as $key => $p) {
+        $players[] = ['key' => (string) $key] + $p;
+    }
+    usort($players, fn (array $a, array $b): int => $b['at'] <=> $a['at']);
+    return jackLiveSettings($settings) + ['running' => jackLiveRunning(), 'entries' => jackLiveEntries($dir), 'players' => $players, 'after' => JACK_LIVE_AFTER];
+}
