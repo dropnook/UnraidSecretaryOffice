@@ -110,6 +110,7 @@ desk('jack', [
     'tick'    => function () {
         jackDockerBackTick();     // his look said Docker was silent and it answers again: that part looked at again at once
         jackStructureTick();      // «Check the structure…» asked or at work (jack-structure.php): else one variable read
+        jackLiveTick();           // «live» (jack-live.php): once a minute his settings read, a look started while on and nothing of his at work
     },
     'actions' => [
         'refresh'      => fn (array $r) => ['ok' => true, 'state' => jackScan()],
@@ -147,6 +148,7 @@ desk('jack', [
         'embycache' => fn (array $args) => jackJob('embycache', $args),
         'gather'    => fn (array $args) => jackJob('gather', $args),
         'jack-structure' => fn (array $args) => jackStructureJob(),   // its part loads after this file on Linux: no constant of it here
+        'jack-playing'   => fn (array $args) => jackLiveLookJob(),     // «live»'s look, a child of his tick (jack-live.php)
     ],
     'checks'  => fn () => jackChecks(),
     'metrics' => fn (): array => jackMetrics(),

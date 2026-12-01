@@ -1800,6 +1800,152 @@ function testJackLive(): void
         check("live lang $l: the three settings with their hints", !array_diff_key(array_flip(['setup.live', 'setup.live_hint', 'setup.live_wait', 'setup.live_wait_hint',
             'setup.live_switch', 'setup.live_switch_hint', 'setup.live_wait_bad']), array_filter($lang, 'is_string')));
     }
+
+    // (2) the play method and the rest of a session, as the three servers answer (shapes from the test VM, 2026-12-01)
+    $jf = [['Id' => 's1', 'UserId' => 'u1', 'UserName' => 'Anna', 'Client' => 'Jellyfin Web', 'ApplicationVersion' => '10.11.0', 'DeviceName' => 'Chrome', 'DeviceId' => 'd1',
+            'RemoteEndPoint' => '192.168.1.20', 'PlayState' => ['IsPaused' => false, 'PlayMethod' => 'DirectPlay', 'PlaySessionId' => 'p1'],
+            'NowPlayingItem' => ['Id' => 'i1', 'Name' => 'A', 'Path' => '/m/Filme/A/a.mkv', 'Type' => 'Movie']],
+           ['Id' => 's2', 'UserId' => 'u2', 'UserName' => 'Leo', 'Client' => 'Android TV', 'DeviceId' => 'd2', 'RemoteEndPoint' => '[::ffff:192.168.1.21]:50000',
+            'PlayState' => ['IsPaused' => true, 'PlayMethod' => 'Transcode', 'PlaySessionId' => 'p2'], 'TranscodingInfo' => ['VideoCodec' => 'h264'],
+            'NowPlayingItem' => ['Id' => 'e1', 'Name' => 'Pilot', 'SeriesName' => 'S', 'Path' => '/m/Serien/S/S01/e1.mkv']],
+           ['Id' => 's3', 'UserId' => 'u1', 'Client' => 'Emby Web', 'RemoteEndPoint' => '10.0.0.9:51234', 'PlayState' => ['PlayMethod' => 'DirectStream', 'PlaySessionId' => 'p3'],
+            'TranscodingInfo' => ['IsVideoDirect' => true], 'NowPlayingItem' => ['Id' => 'i3', 'Name' => 'C', 'Path' => '/m/Filme/C/c.mkv']],
+           ['Id' => 's4', 'UserId' => 'u1', 'Client' => 'Infuse', 'PlayState' => ['PlayMethod' => 'DirectStream'], 'NowPlayingItem' => ['Id' => 'i4', 'Name' => 'D', 'Path' => '/m/Filme/D/d.mkv']],
+           ['Id' => 's5', 'UserId' => 'u1', 'Client' => 'Web'],                                  // nothing playing: no session of the look's
+           'nonsense'];
+    $got = jackLiveSessions('jellyfin', $jf);
+    same('live sessions: Jellyfin/Emby — direct play, transcoding, a direct stream through ffmpeg (transcode: the server holds the file), a static direct stream (direct)',
+        [['s1', 'direct', false, 'p1', 'd1', '192.168.1.20', 'Jellyfin Web', '10.11.0', 'A'], ['s2', 'transcode', true, 'p2', 'd2', '192.168.1.21', 'Android TV', '', 'S – Pilot'],
+         ['s3', 'transcode', false, 'p3', '', '10.0.0.9', 'Emby Web', '', 'C'], ['s4', 'direct', false, '', '', '', 'Infuse', '', 'D']],
+        array_map(fn ($x) => [$x['id'], $x['method'], $x['paused'], $x['play_session'], $x['device_id'], $x['address'], $x['client'], $x['version'], $x['title']], $got));
+    $plex = ['size' => 3, 'Metadata' => [
+        ['ratingKey' => '17', 'type' => 'movie', 'title' => 'A', 'Session' => ['id' => 'ps1'], 'User' => ['id' => '4711', 'title' => 'anna'],
+         'Player' => ['address' => '192.168.1.30', 'product' => 'Plex Web', 'platform' => 'Chrome', 'title' => 'Chrome', 'state' => 'playing', 'machineIdentifier' => 'm1', 'version' => '4.1'],
+         'Media' => [['Part' => [['file' => '/data/Filme/A/a.mkv', 'decision' => 'directplay']]]]],
+        ['ratingKey' => '18', 'type' => 'episode', 'title' => 'Pilot', 'grandparentTitle' => 'S', 'Session' => ['id' => 'ps2'], 'User' => ['id' => '1'],
+         'Player' => ['address' => '192.168.1.31', 'product' => 'Plex for Android', 'platform' => 'Android', 'state' => 'paused'], 'TranscodeSession' => ['videoDecision' => 'transcode'],
+         'Media' => [['Part' => [['file' => '/data/Serien/S/e1.mkv', 'decision' => 'transcode']]]]],
+        ['ratingKey' => '19', 'type' => 'movie', 'title' => 'B', 'sessionKey' => '9', 'User' => ['id' => '1'], 'Player' => ['address' => '192.168.1.32', 'state' => 'buffering'],
+         'Media' => [['Part' => [['file' => '/data/Filme/B/b.mkv', 'decision' => 'transcode']]]]],
+        ['ratingKey' => '20', 'type' => 'track', 'title' => 'no file']]];
+    same('live sessions: Plex — direct play; a TranscodeSession or a part\'s decision «transcode» is transcoding; paused only when Plex says so; no file: none',
+        [['ps1', '4711', 'direct', false, '192.168.1.30', 'Plex Web', 'Chrome', 'A'], ['ps2', '1', 'transcode', true, '192.168.1.31', 'Plex for Android', 'Android', 'S – Pilot'],
+         ['9', '1', 'transcode', false, '192.168.1.32', '', '', 'B']],
+        array_map(fn ($x) => [$x['id'], $x['user_id'], $x['method'], $x['paused'], $x['address'], $x['client'], $x['device'], $x['title']], jackLiveSessions('plex', $plex)));
+    same('live sessions: an answer in no known shape is no session', [[], [], []], [jackLiveSessions('emby', ['Id' => 'x']), jackLiveSessions('plex', 'x'), jackLiveSessions('emby', null)]);
+    same('live address: the address alone, IPv4 in IPv6 as IPv4, nonsense none', ['1.2.3.4', '1.2.3.4', '1.2.3.4', 'fe80::1', '', ''],
+        array_map('jackLiveAddress', ['1.2.3.4', '1.2.3.4:5678', '[::ffff:1.2.3.4]:5', 'fe80::1', 'host.local', 7]));
+
+    // (3) the candidate: the wait, a pause, someone he doesn't look after, a file not in his shares, on the pool, not on the array, no room, busy
+    $sess = fn (string $id, string $user, string $item, bool $paused = false, string $path = '/m/Filme/A/a.mkv'): array => ['id' => $id, 'user_id' => $user, 'user' => $user,
+        'item' => $item, 'title' => $item, 'path' => $path, 'paused' => $paused, 'method' => 'direct', 'device_id' => '', 'play_session' => '', 'client' => 'c', 'version' => '',
+        'device' => '', 'address' => '192.168.1.20'];
+    $asked = [];
+    $o = fn (array $over = []) => $over + ['now' => 1000, 'wait' => 120, 'valid' => ['u1', 'u2'], 'busy' => false,
+        'rel' => fn (int $n, string $p): ?string => str_starts_with($p, '/m/') ? substr($p, 3) : null,
+        'on_pool' => fn (string $rel): bool => $rel === 'Filme/P/p.mkv',
+        'disk' => function (string $rel) use (&$asked): ?string { $asked[] = $rel; return $rel === 'Filme/N/n.mkv' ? null : 'disk2'; },
+        'size' => fn (string $rel, string $disk): ?int => 5000, 'room' => fn (int $size): ?string => null];
+    $look = fn (array $sessions) => [['inst' => 0, 'server' => 'Jellyfin', 'type' => 'jellyfin', 'url' => 'http://jf', 'sessions' => $sessions]];
+    $r = jackLiveCandidates($look([$sess('s1', 'u1', 'i1')]), [], $o());
+    same('live candidate: first seen now — he waits (the count starts)', [null, ['0|s1|i1' => ['first' => 1000, 'tried' => false]], ['0|s1|i1' => 'waiting'], []],
+        [$r['candidate'], $r['seen'], $r['why'], $asked]);
+    $r = jackLiveCandidates($look([$sess('s1', 'u1', 'i1')]), $r['seen'], $o(['now' => 1119]));
+    same('live candidate: 119 s of 120 — still waiting', [null, 'waiting'], [$r['candidate'], $r['why']['0|s1|i1'] ?? null]);
+    $r2 = jackLiveCandidates($look([$sess('s1', 'u1', 'i1')]), $r['seen'], $o(['now' => 1120]));
+    same('live candidate: played the whole wait — the candidate, with its disk and size', ['Filme/A/a.mkv', 'disk2', 5000, 's1', 0, 'Jellyfin', []],
+        [$r2['candidate']['rel'] ?? null, $r2['candidate']['disk'] ?? null, $r2['candidate']['size'] ?? null, $r2['candidate']['session']['id'] ?? null, $r2['candidate']['inst'] ?? null,
+         $r2['candidate']['server'] ?? null, $r2['why']]);
+    $p = jackLiveCandidates($look([$sess('s1', 'u1', 'i1', true)]), $r['seen'], $o(['now' => 1120]));
+    $p2 = jackLiveCandidates($look([$sess('s1', 'u1', 'i1')]), $p['seen'], $o(['now' => 1180]));
+    same('live candidate: a pause starts the count again — paused: nothing; playing again: waiting from then', [null, 'paused', [], null, 'waiting', 1180],
+        [$p['candidate'], $p['why']['0|s1|i1'] ?? null, $p['seen'], $p2['candidate'], $p2['why']['0|s1|i1'] ?? null, $p2['seen']['0|s1|i1']['first'] ?? null]);
+    $gap = jackLiveCandidates($look([]), $r['seen'], $o(['now' => 1120]));
+    same('live candidate: a session not there at a look is forgotten (no break of the count goes unseen)', [], $gap['seen']);
+    $other = jackLiveCandidates($look([$sess('s1', 'u1', 'i2')]), $r['seen'], $o(['now' => 1120]));
+    same('live candidate: another item in the same session starts anew', [null, 'waiting'], [$other['candidate'], $other['why']['0|s1|i2'] ?? null]);
+    $old = ['first' => 0, 'tried' => false];
+    $why = fn (array $sessions, array $over = []) => jackLiveCandidates($look($sessions), ['0|s1|i1' => $old, '0|s2|i2' => $old, '0|s3|i3' => $old], $o($over))['why'];
+    $asked = [];
+    same('live candidate: someone he doesn\'t look after, a file outside his shares, already on the pool, not on the array — none, and why',
+        ['0|s1|i1' => 'not_his', '0|s2|i2' => 'not_his_share', '0|s3|i3' => 'on_pool'],
+        $why([$sess('s1', 'u9', 'i1'), $sess('s2', 'u1', 'i2', false, '/x/Filme/A/a.mkv'), $sess('s3', 'u2', 'i3', false, '/m/Filme/P/p.mkv')]));
+    same('live candidate: … and no disk was asked for any of them', [], $asked);
+    same('live candidate: everyone, when he looks after everyone (none chosen)', 'Filme/A/a.mkv',
+        jackLiveCandidates($look([$sess('s1', 'u9', 'i1')]), ['0|s1|i1' => $old], $o(['valid' => []]))['candidate']['rel'] ?? null);
+    same('live candidate: not on the array (system.LOCATION no «diskN»)', ['0|s1|i1' => 'not_on_array'], $why([$sess('s1', 'u1', 'i1', false, '/m/Filme/N/n.mkv')]));
+    same('live candidate: no room on the pool / over his budget', [['0|s1|i1' => 'room'], ['0|s1|i1' => 'budget']],
+        [$why([$sess('s1', 'u1', 'i1')], ['room' => fn (int $n): ?string => 'room']), $why([$sess('s1', 'u1', 'i1')], ['room' => fn (int $n): ?string => 'budget'])]);
+    $asked = [];
+    $busy = jackLiveCandidates($look([$sess('s1', 'u1', 'i1')]), ['0|s1|i1' => $old], $o(['busy' => true]));
+    same('live candidate: one of his runs (or Ms. Moverelli\'s, or a fetch) at work — none, nothing asked, the count goes on', [null, 'busy', [], 0],
+        [$busy['candidate'], $busy['why']['0|s1|i1'] ?? null, $asked, $busy['seen']['0|s1|i1']['first'] ?? null]);
+    $two = jackLiveCandidates($look([$sess('s2', 'u2', 'i2', false, '/m/Filme/B/b.mkv'), $sess('s1', 'u1', 'i1')]), ['0|s1|i1' => ['first' => 5, 'tried' => false], '0|s2|i2' => ['first' => 9, 'tried' => false]], $o());
+    same('live candidate: two at once — the one playing longest, the other next time', ['s1', 'one_at_a_time'], [$two['candidate']['session']['id'] ?? null, $two['why']['0|s2|i2'] ?? null]);
+    same('live candidate: tried once in this playback — never again in it', ['0|s1|i1' => 'tried'],
+        jackLiveCandidates($look([$sess('s1', 'u1', 'i1')]), ['0|s1|i1' => ['first' => 0, 'tried' => true]], $o())['why']);
+
+    // (4) the look as a job: recorded answers (a tape) for Jellyfin and Plex, the pool's numbers from it, his list's bytes, the fetch handed on
+    $t = hardeningTmp('jack-live');
+    exec('rm -rf ' . escapeshellarg($t) . '/*');
+    foreach (['pool', 'user0', 'user', 'data', 'ram', 'disk2/Filme/A', 'disk2/Filme/B', 'pool/Filme/Old'] as $d) {
+        @mkdir("$t/$d", 0777, true);
+    }
+    file_put_contents("$t/disk2/Filme/A/a.mkv", str_repeat('x', 3000));
+    file_put_contents("$t/disk2/Filme/B/b.mkv", str_repeat('x', 4000));
+    file_put_contents("$t/pool/Filme/Old/old.mkv", str_repeat('x', 500));
+    file_put_contents("$t/data/mediacache_exclude.txt", "$t/pool/Filme/Old/old.mkv\n");
+    $settings = ['cache_path' => "$t/pool", 'array_path' => "$t/user0", 'user_path' => "$t/user", 'array_disks_glob' => "$t/disk[0-9]*", 'cache_budget' => '100G',
+        'min_free_percent' => 10, 'valid_users' => ['u1', '4711'], 'live' => true, 'live_wait' => 2, 'shares_cfg_dir' => "$t/none",
+        'instances' => [['servername' => 'Jellyfin', 'type' => 'jellyfin', 'url' => 'http://jf', 'api_key' => 'k1', 'path_mappings' => ['/m' => "$t/user"]],
+                        ['servername' => 'Plex', 'type' => 'plex', 'url' => 'http://plex', 'api_key' => 'k2', 'path_mappings' => ['/data' => "$t/user"]]]];
+    file_put_contents("$t/data/mediacache_settings.json", json_encode($settings, JSON_UNESCAPED_SLASHES));
+    $launched = 0;
+    $lookJob = function (array $answers, int $now, array $pool = [1000000, 500000]) use ($t, &$launched): int {
+        $tape = jackPlanTestTape("$t/tape.jsonl", $answers, ["$t/pool" => $pool]);
+        return jackLiveLookJob(['dir' => "$t/data", 'run_dir' => "$t/ram", 'host' => $tape, 'busy' => fn (): bool => false, 'env' => ['MEDIACACHE_DIR' => "$t/data"], 'now' => $now,
+            'disk' => fn (string $rel): ?string => 'disk2', 'launch' => function () use (&$launched): void { $launched++; }]);
+    };
+    $answers = fn (array $jfSessions, array $plexMeta) => [['http://jf/Sessions', 'k1', $jfSessions], ['http://plex/status/sessions', 'k2', ['MediaContainer' => ['Metadata' => $plexMeta]]]];
+    $plexA = $plex['Metadata'][0];
+    $plexA['Media'][0]['Part'][0]['file'] = '/data/Filme/B/b.mkv';
+    $lookJob($answers([$jf[0]], [$plexA]), 2000);
+    same('live look: both servers asked, both playbacks seen, nothing handed on before the wait', [2, 0, false],
+        [count(readJson("$t/ram/" . JACK_LIVE_SEEN) ?? []), $launched, is_file("$t/ram/" . JACK_LIVE_ASK)]);
+    $lookJob($answers([$jf[0]], [$plexA]), 2120);
+    $ask = readJson("$t/ram/" . JACK_LIVE_ASK);
+    same('live look: after the wait the one playing longest goes to the fetch (one at a time), marked tried', [1, 'Filme/A/a.mkv', 'disk2', 3000, 'jellyfin', 'http://jf', 's1', true, false],
+        [$launched, $ask['rel'] ?? null, $ask['disk'] ?? null, $ask['size'] ?? null, $ask['type'] ?? null, $ask['url'] ?? null, $ask['session']['id'] ?? null,
+         readJson("$t/ram/" . JACK_LIVE_SEEN)['0|s1|i1']['tried'] ?? null, str_contains(json_encode($ask), 'k1')]);
+    @unlink("$t/ram/" . JACK_LIVE_ASK);
+    $lookJob($answers([$jf[0]], [$plexA]), 2180);
+    same('live look: next minute — Plex\'s playback (Anna\'s is tried)', [2, 'Filme/B/b.mkv', 1, 'plex'], [$launched, readJson("$t/ram/" . JACK_LIVE_ASK)['rel'] ?? null, readJson("$t/ram/" . JACK_LIVE_ASK)['inst'] ?? null, readJson("$t/ram/" . JACK_LIVE_ASK)['type'] ?? null]);
+    @unlink("$t/ram/" . JACK_LIVE_ASK);
+    file_put_contents("$t/ram/" . JACK_LIVE_SEEN, json_encode(['1|ps1|17' => ['first' => 0, 'tried' => false]]));
+    $lookJob($answers([], [$plexA]), 2240, [1000000, 103000]);
+    same('live look: Ms. Moverelli\'s limit or his minimum free space after the file (10 % of the pool here) — no room, nothing handed on', [2, false], [$launched, is_file("$t/ram/" . JACK_LIVE_ASK)]);
+    $lookJob($answers([], [$plexA]), 2300, [1000000, 105000]);
+    same('live look: … with room it goes', 3, $launched);
+    @unlink("$t/ram/" . JACK_LIVE_ASK);
+    file_put_contents("$t/ram/" . JACK_LIVE_SEEN, json_encode(['1|ps1|17' => ['first' => 0, 'tried' => false]]));
+    $settings['cache_budget'] = '20G';
+    file_put_contents("$t/data/mediacache_settings.json", json_encode($settings, JSON_UNESCAPED_SLASHES));
+    $big = "$t/pool/Filme/Old/old.mkv";
+    $fh = fopen($big, 'r+');
+    ftruncate($fh, (20 << 30) - 3000);      // sparse: his list holds his budget nearly to the byte
+    fclose($fh);
+    $lookJob($answers([], [$plexA]), 2360);
+    same('live look: his budget in total (his list\'s files on the pool and this one) — over it, nothing', [3, false], [$launched, is_file("$t/ram/" . JACK_LIVE_ASK)]);
+    file_put_contents($big, str_repeat('x', 500));
+    $settings['cache_budget'] = '100G';
+    $settings['live'] = false;
+    file_put_contents("$t/data/mediacache_settings.json", json_encode($settings, JSON_UNESCAPED_SLASHES));
+    $lookJob($answers([], [$plexA]), 2420);
+    same('live look: switched off — nothing asked, his RAM note gone', [3, false], [$launched, is_file("$t/ram/" . JACK_LIVE_SEEN)]);
+    $settings['live'] = true;
+    file_put_contents("$t/data/mediacache_settings.json", json_encode($settings, JSON_UNESCAPED_SLASHES));
+    $code = $lookJob([['http://plex/status/sessions', 'k2', ['MediaContainer' => ['Metadata' => []]]]], 2480);
+    same('live look: a server that doesn\'t answer — none of its sessions, no error, nothing handed on', [0, [], 3], [$code, readJson("$t/ram/" . JACK_LIVE_SEEN), $launched]);
 }
 
 /**

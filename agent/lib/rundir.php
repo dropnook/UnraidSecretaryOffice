@@ -94,6 +94,8 @@ const RUNDIR_FILES = [
     'jack-import-trial\.[0-9a-f]{8}' => ['max' => 65536, 'bound' => 'one settings file', 'gone' => 'at once; runDirSweep() after 10 min', 'age' => RUNDIR_TMP_AGE],
     'jack-progress\.json|jack-progress-speed\.json|jack-watching\.json|jack-live-status\.(?:json|tmp)|jack-structure-run\.json'
         => ['max' => 1 << 20, 'bound' => 'the queue (JACK_RUN_QUEUE_MAX), ≤ 200 samples, ≤ 20 sessions', 'gone' => 'jackProgressClear() at a run\'s start and end'],
+    // his «live» (jack-live.php): the look's first-seen per session, the candidate handed to the fetch, the fetch at work
+    'jack-playing-(?:seen|ask|run)\.json' => ['max' => 65536, 'bound' => 'at most 50 sessions (JACK_LIVE_SEEN_MAX); one candidate; one marker', 'gone' => 'rewritten at every look; the ask taken by the fetch; the marker at its end'],
     'jack-progress\.json\.(\d+)\.tmp' => ['max' => 1 << 20, 'bound' => 'the progress', 'gone' => 'written by the Python run of 1.95.5 or earlier (os.replace); runDirSweep() once its process is gone', 'pid' => true],
     'jack-shadow'                 => ['max' => 0, 'bound' => 'no longer written: the comparison with Python is gone (1.95.6)', 'gone' => 'runDirSweep() at once', 'legacy' => true],
     // Mr. Restori (restore*.php)
