@@ -66255,7 +66255,10 @@ JS);
         ['setup.themes', 'setup.themes_hint'], false, 'setup.themes_off {"n":7}', true], $j['field'] ?? $err);
     $js = (string) file_get_contents(OFFICE_WEB . '/desks/jack/desk.js');
     check('themes page: the form reads it only as a real true, sends only true or false, «More» counts it as changed off its default',
-        str_contains($js, 'themes: set.themes === true,') && str_contains($js, 'themes: v.themes === true,') && str_contains($js, "const MORE_DEFAULTS = { array_source: 'user0', parallel_disks: true, themes: false };"));
+        str_contains($js, 'themes: set.themes === true,') && str_contains($js, 'themes: v.themes === true,') && str_contains($js, "const MORE_DEFAULTS = { array_source: 'user0', parallel_disks: true, themes: false, "));
+    check('live page: the form reads «live» and the switch only as a real true and sends only booleans and the wait; «More» counts them off their defaults (jack-live.php)',
+        str_contains($js, 'live: set.live === true,') && str_contains($js, 'live_switch: set.live_switch === true,') && str_contains($js, 'live: v.live === true,')
+        && str_contains($js, "live: false, live_wait: 2, live_switch: false };"));
 
     // the texts ×5: every key, the counted ones plurals with {n}
     $keys = ['setup.themes' => [], 'setup.themes_hint' => [], 'setup.themes_off' => ['{n}'], 'pool_tile.themes' => ['{n}', '{size}'], 'count.folders' => ['{n}'],
