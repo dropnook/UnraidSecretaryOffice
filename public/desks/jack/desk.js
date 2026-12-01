@@ -173,7 +173,8 @@ function section(title, sub, ...extra) {
   s.appendChild(Office.sectionHead(title, sub, ...extra));
   return s;
 }
-const running = () => !!(state && (state.jobs.embycache.running || state.jobs.gather.running));
+// one of his runs — or his «live» fetch (agent/desks/jack-live.php; an older agent: no `live`)
+const running = () => !!(state && (state.jobs.embycache.running || state.jobs.gather.running || (state.live && state.live.running)));
 
 /** How a share suits EmbyCache with this pool (same rules as jackShareFit() in the agent) */
 function shareFit(info, pool) {
@@ -1329,7 +1330,85 @@ function historySection() {
   s.appendChild(box);
   dom.runs = box;
   fillRuns(box);
+  const lv = liveBox();
+  if (lv) s.appendChild(lv);
   return s;
+}
+
+/*
+ * «Fetched while playing» (agent/desks/jack-live.php) under his runs: what he fetched onto the pool while someone watched it
+ * from the array (who, what, when, the switch and why), then the players he learnt with «Forget». Nothing while «live» was
+ * never on and nothing is there (an older agent: no `live`).
+ */
+const LIVE_WHYS = ['no_answer', 'gone', 'learnt', 'plex_transcode', 'no_ids', 'not_local', 'no_process', 'no_address', 'shared_address', 'no_connection', 'tools',
+  'call_failed', 'reset_failed', 'settings', 'name', 'source', 'on_pool', 'share_root', 'room', 'budget', 'copy', 'array', 'busy', 'failed', 'jack_running',
+  'jack_moverelli_running', 'jack_mover_running', 'jack_backup_running', 'jack_list_lost', 'jack_live_no_list'];
+/** A reason he wrote (a code of his, or a refusal's key: its error text) */
+function liveWhy(code, params) {
+  return LIVE_WHYS.includes(code) ? T(`live.why.${code}`, params || {}) : Office.errorText({ key: code, params: params || {} }, ID);
+}
+/** What became of the running playback after a fetch, in a sentence */
+function liveSwitchText(sw, after) {
+  if (!sw || !sw.result) return '';
+  if (sw.result === 'none') return T('live.switch.none', { why: liveWhy(sw.why, { missing: sw.missing || '' }) });
+  return T(`live.switch.${sw.result}`, { seconds: after });
+}
+function liveEntryRow(e, after) {
+  const row = el('div', 'row nocheck');
+  const main = el('div', 'row-main');
+  main.appendChild(el('div', 'row-name', e.title || e.rel || '?'));
+  const meta = el('div', 'row-meta');
+  const cls = e.result === 'fetched' ? 'ok' : e.result === 'refused' ? 'quiet' : 'warn';
+  meta.append(chip(T(`live.result.${e.result}`), cls, e.rel || ''), el('span', '', fmt.date(e.time)),
+    el('span', '', [e.user || T('watch.someone'), e.device || e.client].filter(Boolean).join(' · ')), el('span', '', e.server || ''));
+  if (e.bytes) meta.appendChild(el('span', '', fmt.size(e.bytes)));
+  main.appendChild(meta);
+  const line = e.result === 'fetched' ? liveSwitchText(e.switch, after) : liveWhy(e.why || 'failed');
+  if (line) main.appendChild(el('div', 'row-meta jo-live-line', line));
+  row.appendChild(main);
+  return row;
+}
+function livePlayerRow(p) {
+  const row = el('div', 'row nocheck');
+  const main = el('div', 'row-main');
+  main.appendChild(el('div', 'row-name', p.client || T('live.client_unknown')));
+  const meta = el('div', 'row-meta');
+  meta.append(chip(T(`live.player.${p.result}`), p.result === 'fine' ? 'ok' : 'warn', T(`live.player.${p.result}_tip`)),
+    el('span', '', SERVER_NAMES[p.type] || p.type), el('span', '', T(`live.method.${p.method}`)), el('span', '', fmt.date(p.at)));
+  main.appendChild(meta);
+  row.appendChild(main);
+  const forget = button(T('live.forget'), 'small plain', async () => {
+    forget.disabled = true;
+    const j = await act('live_forget', { key: p.key }, T('live.forgotten'));
+    if (!j) forget.disabled = false;
+  });
+  forget.disabled = !Office.agent.running;
+  row.appendChild(forget);
+  return row;
+}
+function liveBox() {
+  const lv = state.live;
+  if (!lv || (!lv.on && !(lv.entries || []).length && !(lv.players || []).length)) return null;
+  const box = el('div', 'jo-live');
+  box.appendChild(el('div', 'jo-live-title', T('live.title')));
+  box.appendChild(el('p', 'jo-live-sub', T(lv.on ? 'live.sub_on' : 'live.sub_off')));
+  if (lv.running) {
+    const p = el('p', 'jo-live-sub running');
+    p.append(el('span', 'spin'), document.createTextNode(' ' + T('live.running')));
+    box.appendChild(p);
+  }
+  const list = el('div', 'box');
+  (lv.entries || []).forEach((e) => list.appendChild(liveEntryRow(e, lv.after || 30)));
+  if (!(lv.entries || []).length) list.appendChild(el('p', 'empty', T('live.none')));
+  box.appendChild(list);
+  if ((lv.players || []).length) {
+    box.appendChild(el('div', 'jo-live-title', T('live.players')));
+    box.appendChild(el('p', 'jo-live-sub', T('live.players_sub')));
+    const pl = el('div', 'box');
+    lv.players.forEach((p) => pl.appendChild(livePlayerRow(p)));
+    box.appendChild(pl);
+  }
+  return box;
 }
 /** A run's words for the filter: the tool, the kind, the result, the date, who started it, what it did */
 /** Who started a run; inside the joint run its record's `from` (Ms. Moverelli's schedule or a page) and «in the joint run» */
