@@ -1845,7 +1845,7 @@ function testJackLive(): void
         'rel' => fn (int $n, string $p): ?string => str_starts_with($p, '/m/') ? substr($p, 3) : null,
         'on_pool' => fn (string $rel): bool => $rel === 'Filme/P/p.mkv',
         'disk' => function (string $rel) use (&$asked): ?string { $asked[] = $rel; return $rel === 'Filme/N/n.mkv' ? null : 'disk2'; },
-        'size' => fn (string $rel, string $disk): ?int => 5000, 'room' => fn (int $size): ?string => null];
+        'size' => fn (string $rel, string $disk): int => 5000, 'room' => fn (int $size): ?string => null];
     $look = fn (array $sessions) => [['inst' => 0, 'server' => 'Jellyfin', 'type' => 'jellyfin', 'url' => 'http://jf', 'sessions' => $sessions]];
     $r = jackLiveCandidates($look([$sess('s1', 'u1', 'i1')]), [], $o());
     same('live candidate: first seen now — he waits (the count starts)', [null, ['0|s1|i1' => ['first' => 1000, 'tried' => false]], ['0|s1|i1' => 'waiting'], []],
@@ -1875,7 +1875,7 @@ function testJackLive(): void
         jackLiveCandidates($look([$sess('s1', 'u9', 'i1')]), ['0|s1|i1' => $old], $o(['valid' => []]))['candidate']['rel'] ?? null);
     same('live candidate: not on the array (system.LOCATION no «diskN»)', ['0|s1|i1' => 'not_on_array'], $why([$sess('s1', 'u1', 'i1', false, '/m/Filme/N/n.mkv')]));
     same('live candidate: no room on the pool / over his budget', [['0|s1|i1' => 'room'], ['0|s1|i1' => 'budget']],
-        [$why([$sess('s1', 'u1', 'i1')], ['room' => fn (int $n): ?string => 'room']), $why([$sess('s1', 'u1', 'i1')], ['room' => fn (int $n): ?string => 'budget'])]);
+        [$why([$sess('s1', 'u1', 'i1')], ['room' => fn (int $n): string => 'room']), $why([$sess('s1', 'u1', 'i1')], ['room' => fn (int $n): string => 'budget'])]);
     $asked = [];
     $busy = jackLiveCandidates($look([$sess('s1', 'u1', 'i1')]), ['0|s1|i1' => $old], $o(['busy' => true]));
     same('live candidate: one of his runs (or Ms. Moverelli\'s, or a fetch) at work — none, nothing asked, the count goes on', [null, 'busy', [], 0],
@@ -1904,7 +1904,7 @@ function testJackLive(): void
     $lookJob = function (array $answers, int $now, array $pool = [1000000, 500000]) use ($t, &$launched): int {
         $tape = jackPlanTestTape("$t/tape.jsonl", $answers, ["$t/pool" => $pool]);
         return jackLiveLookJob(['dir' => "$t/data", 'run_dir' => "$t/ram", 'host' => $tape, 'busy' => fn (): bool => false, 'env' => ['MEDIACACHE_DIR' => "$t/data"], 'now' => $now,
-            'disk' => fn (string $rel): ?string => 'disk2', 'launch' => function () use (&$launched): void { $launched++; }]);
+            'disk' => fn (string $rel): string => 'disk2', 'launch' => function () use (&$launched): void { $launched++; }]);
     };
     $answers = fn (array $jfSessions, array $plexMeta) => [['http://jf/Sessions', 'k1', $jfSessions], ['http://plex/status/sessions', 'k2', ['MediaContainer' => ['Metadata' => $plexMeta]]]];
     $plexA = $plex['Metadata'][0];
@@ -2035,7 +2035,7 @@ function testJackLive(): void
             'switch' => function (array $a) use (&$calls): array { $calls[] = 'switch'; return ['result' => 'switched']; }]);
     };
     file_put_contents($askFile, json_encode($askOf(4990)));
-    $code = $job(['refuse' => fn (?array $s): ?string => 'jack_moverelli_running']);
+    $code = $job(['refuse' => fn (?array $s): string => 'jack_moverelli_running']);
     $e = jackLiveEntries("$t/data")[0] ?? [];
     same('live job: refused like a run — said in his list (who, what, why), nothing fetched, the ask taken', [1, [], 'refused', 'jack_moverelli_running', 'Anna', 'A', 'Filme/A/a.mkv', 'direct', 'Jellyfin Web', false],
         [$code, $calls, $e['result'] ?? null, $e['why'] ?? null, $e['user'] ?? null, $e['title'] ?? null, $e['rel'] ?? null, $e['method'] ?? null, $e['client'] ?? null, is_file($askFile)]);
@@ -34805,8 +34805,8 @@ function testStrings(): void
     $sources['logs'] = array_merge($sources['logs'] ?? [], $sources['logs-flood'] ?? []);
     unset($sources['logs-flood']);
     // Jack Streamer's «Check the structure…» likewise (agent/desks/jack-structure.php)
-    $sources['jack'] = array_merge($sources['jack'] ?? [], $sources['jack-structure'] ?? []);
-    unset($sources['jack-structure']);
+    $sources['jack'] = array_merge($sources['jack'] ?? [], $sources['jack-structure'] ?? [], $sources['jack-live'] ?? []);
+    unset($sources['jack-structure'], $sources['jack-live']);       // … and his «live» (jack-live.php)
     foreach ($sources as $desk => $files) {
         foreach ($files as $file) {
             preg_match_all("/\\bfinding\\(\\s*'([a-z0-9_]+)'/", (string) file_get_contents($file), $m);
