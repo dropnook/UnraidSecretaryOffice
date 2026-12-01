@@ -1559,12 +1559,17 @@ final class JackRunner
     /** the live servers (the theme.mp3 collector, a run without a tape); the tests' stand-in */
     public ?JackPlanHost $live = null;
 
+    /** USO «live» (jack-live.php): the one file a `--live` run fetches, relative to the share level, and the disk it lies on */
+    public string $liveRel = '';
+
+    public string $liveDisk = '';
+
     /** @param ?JackPlanHost $tape the tests' recorded answers (or null: the live servers) */
     public function __construct(public array $cfg, public string $mode, public array $env, public JackRunPaths $paths, public JackRunLog $log,
                                 ?JackPlanHost $tape = null, public ?array $userFilter = null, public bool $showFiles = true,
                                 public string $plexTv = JACK_PLAN_PLEX_TV, public string $varIni = JACK_RUN_VAR_INI, public string $moverPid = JACK_RUN_MOVER_PID)
     {
-        $this->runMode = in_array($mode, ['run', 'release'], true);
+        $this->runMode = in_array($mode, ['run', 'release', 'live'], true);
         $this->result = ['mode' => $mode];
         $this->host = new JackRunHost($tape ?? $this->liveHost(), $env);
         JackPlanServer::$say = $log->say();
@@ -2592,6 +2597,9 @@ final class JackRunner
         if ($this->mode === 'release') {
             return $this->release();
         }
+        if ($this->mode === 'live') {
+            return $this->fetchLive();
+        }
         $noFill = ($this->env['MEDIACACHE_NO_FILL'] ?? '') === '1';
         $d = jackPlanDecide($cfg, $this->env, $this->host, $this->plexTv, $this->say(), $this->mode !== 'report');
         $files = $d['files'];
@@ -2756,6 +2764,88 @@ final class JackRunner
         return $this->stopped ? 3 : 0;
     }
 
+    /**
+     * USO «live» (beyond Python; agent/desks/jack-live.php): the ONE file that plays right now from the array disk it lies on
+     * (its disk known from system.LOCATION — no other disk is looked at) onto the pool, with the run's own copy routine
+     * (copyAll(): rsync to a temporary name, the size check, then the source deleted; the array stop ends it at once), under
+     * the run's lock. The same checks as the fill: the share's root on the pool, the free space after it (Ms. Moverelli's limit
+     * or his minimum), and his budget in total (what his list holds on the pool and this file). Fetched: onto his list (its
+     * files' section; the themes' section as it was). Nothing is planned, nothing given back. Result `live`: {rel, disk, bytes,
+     * done, why?} — why: name, source, on_pool, share_root, room, budget, copy.
+     */
+    private function fetchLive(): int
+    {
+        $cfg = $this->cfg;
+        $rel = $this->liveRel;
+        $disk = $this->liveDisk;
+        $loc = new JackPlanLocations($cfg, $cfg['instances'][0]['_mappings']);
+        $src = jpJoin(jpPyParent(jpNorm($cfg['array_disks_glob'])) . "/$disk", $rel);
+        $dst = $loc->onCache($rel);
+        $this->result['live'] = ['rel' => $rel, 'disk' => $disk, 'bytes' => 0, 'done' => false];
+        $this->result['fill'] = ['planned' => 0, 'done' => 0, 'bytes_planned' => 0, 'bytes_done' => 0];
+        $why = null;
+        clearstatcache();
+        $size = is_file($src) && !is_link($src) ? (int) filesize($src) : null;
+        $this->host->live = true;
+        if ($rel === '' || !mb_check_encoding($rel, 'UTF-8') || in_array('..', explode('/', $rel), true) || !preg_match('/^disk\d{1,3}$/D', $disk)) {
+            $why = 'name';
+        } elseif ($size === null) {
+            $why = 'source';
+        } elseif (file_exists($dst)) {
+            $why = 'on_pool';
+        } else {
+            $share = explode('/', $rel)[0];
+            $roots = [];
+            try {
+                $rootOk = jackRunShareRoot($cfg, $loc->cache, $loc->array, $share, true, $this->log, $roots, $this->env);
+            } catch (JackPlanCrash $e) {
+                throw $e;
+            } catch (RuntimeException $e) {
+                $this->log->error("Share-Wurzel nicht angelegt: {$e->getMessage()}");
+                $rootOk = false;
+            }
+            $held = 0;
+            foreach (jackRunExcludeSections($this->paths->exclude)[0] as $p) {
+                $held += (int) @filesize(jpNorm($p));
+            }
+            $shareRoot = jpJoin($loc->cache, $share);
+            $after = jackPlanFreeAfter($loc->cache, $size, 0, $this->host);
+            if ($rootOk && is_dir($shareRoot)) {
+                $after = min($after, jackPlanFreeAfter($shareRoot, $size, 0, $this->host));
+            }
+            $why = match (true) {
+                !$rootOk => 'share_root',
+                $after < (float) $cfg['min_free_percent'] => 'room',
+                $cfg['cache_budget_bytes'] > 0 && $held + $size > $cfg['cache_budget_bytes'] => 'budget',
+                default => null,
+            };
+        }
+        if ($why !== null) {
+            $this->log->warning("[LIVE: SKIP $why] $rel ($disk)");
+            $this->result['live']['why'] = $why;
+            return 0;
+        }
+        $f = new JackPlanFile($rel, $size, false, null, 'live', jpName($rel), 0, '');
+        $this->result['live']['bytes'] = $size;
+        $this->toCache = $size;
+        $this->fillPlanned = 1;
+        $this->log->info("[LIVE -> CACHE] $rel (" . jpHuman($size) . ", $disk) – läuft gerade");
+        $this->status->phase('Live (Array -> Cache)', 1, $size);
+        $this->copyAll($loc, [[$f, $src, $disk]], 1, 1, true);
+        if ($f->onCache) {
+            [$files, $themes] = jackRunExcludeSections($this->paths->exclude);
+            $files["e$dst"] = $dst;
+            jackRunWriteExclude($this->paths->exclude, array_merge(array_values($files), array_values($themes)), array_values($themes));
+            $this->result['live']['done'] = true;
+            $this->log->info("Live: $rel liegt jetzt auf dem Cache und steht in der Exclude-Liste");
+        } else {
+            $this->result['live']['why'] = $this->arrayStop ? 'array' : 'copy';
+        }
+        $this->result['fill'] = ['planned' => 1, 'done' => $this->copied, 'bytes_planned' => $size, 'bytes_done' => $this->copiedBytes];
+        $this->result['failed'] = $this->failedFiles + ['files' => $this->failedList, 'retried' => $this->retried];
+        return $this->stopped ? 3 : 0;
+    }
+
     /** write_list(): with `themes` every theme.mp3 on the pool in its own section, and what the collector fetched or found */
     private function writeList(array $paths): void
     {
@@ -2839,7 +2929,7 @@ function jackRunMain(array $argv, array $env, ?JackPlanHost $live = null, mixed 
     $opt = [];
     for ($i = 1; $i < count($argv); $i++) {
         $a = (string) $argv[$i];
-        if (in_array($a, ['--tape', '--plan-out', '--user', '--plex-tv'], true) && isset($argv[$i + 1])) {
+        if (in_array($a, ['--tape', '--plan-out', '--user', '--plex-tv', '--live', '--disk'], true) && isset($argv[$i + 1])) {
             $opt[$a] = (string) $argv[++$i];
         } else {
             $flags[$a] = true;
@@ -2853,7 +2943,15 @@ function jackRunMain(array $argv, array $env, ?JackPlanHost $live = null, mixed 
     }
     $mode = strtolower(($env['MEDIACACHE_MODE'] ?? '') ?: 'dry');
     $mode = isset($flags['--release']) ? 'release' : (isset($flags['--run']) ? 'run' : (isset($flags['--show-on-deck']) ? 'report' : $mode));
-    if (!in_array($mode, ['dry', 'report', 'run', 'release'], true)) {
+    // USO «live»: `--live <rel> --disk <diskN>` — one file, nothing else (jack-live.php); never beside another mode
+    if (isset($opt['--live']) || isset($opt['--disk'])) {
+        if (!isset($opt['--live'], $opt['--disk']) || isset($flags['--release']) || isset($flags['--run']) || isset($flags['--show-on-deck'])) {
+            $log->error('--live braucht --disk und keinen anderen Modus');
+            return 2;
+        }
+        $mode = 'live';
+    }
+    if (!in_array($mode, ['dry', 'report', 'run', 'release', 'live'], true)) {
         $log->error("Ungültiger Modus: $mode");
         return 2;
     }
@@ -2895,6 +2993,8 @@ function jackRunMain(array $argv, array $env, ?JackPlanHost $live = null, mixed 
         if ($live !== null) {
             $runner->live = $live;
         }
+        $runner->liveRel = $opt['--live'] ?? '';
+        $runner->liveDisk = $opt['--disk'] ?? '';
         $code = $runner->execute();
         $result = $runner->stopped ? 'stopped' : 'ok';
         return $code;

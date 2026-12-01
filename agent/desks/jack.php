@@ -145,7 +145,8 @@ desk('jack', [
         'structure_list'  => fn (array $r) => jackStructureList(),
     ],
     'jobs'    => [
-        'embycache' => fn (array $args) => jackJob('embycache', $args),
+        // `embycache live` (jack-live.php): the fetch of what plays right now — the plugin-update guard's pattern covers it
+        'embycache' => fn (array $args) => ($args[0] ?? '') === 'live' ? jackLiveJob() : jackJob('embycache', $args),
         'gather'    => fn (array $args) => jackJob('gather', $args),
         'jack-structure' => fn (array $args) => jackStructureJob(),   // its part loads after this file on Linux: no constant of it here
         'jack-playing'   => fn (array $args) => jackLiveLookJob(),     // «live»'s look, a child of his tick (jack-live.php)
@@ -3162,8 +3163,7 @@ function jackRunCheck(string $tool, string $mode): void
             throw new Problem('jack_gather_not_configured');
         }
     }
-    if (jackJobInfo('embycache')['running'] || jackJobInfo('gather')['running']
-        || flockHeld(JACK_DATA . '/mediacache.lock') || flockHeld(GATHER_LOCK)) {
+    if (jackAnyRunning()) {
         throw new Problem('jack_running');
     }
     // never beside a run of Ms. Moverelli's Smart Mover (agent/desks/moverelli.php) — any of hers, any of his
@@ -3176,10 +3176,11 @@ function jackRunCheck(string $tool, string $mode): void
     }
 }
 
+/** One of his runs at work — or his «live» fetch (jack-live.php: its marker; it holds his run's lock while it copies) */
 function jackAnyRunning(): bool
 {
     return jackJobInfo('embycache')['running'] || jackJobInfo('gather')['running']
-        || flockHeld(JACK_DATA . '/mediacache.lock') || flockHeld(GATHER_LOCK);
+        || flockHeld(JACK_DATA . '/mediacache.lock') || flockHeld(GATHER_LOCK) || jackLiveRunning();
 }
 
 function jackToolDir(string $tool): string

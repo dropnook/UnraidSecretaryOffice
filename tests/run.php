@@ -1946,6 +1946,154 @@ function testJackLive(): void
     file_put_contents("$t/data/mediacache_settings.json", json_encode($settings, JSON_UNESCAPED_SLASHES));
     $code = $lookJob([['http://plex/status/sessions', 'k2', ['MediaContainer' => ['Metadata' => []]]]], 2480);
     same('live look: a server that doesn\'t answer — none of its sessions, no error, nothing handed on', [0, [], 3], [$code, readJson("$t/ram/" . JACK_LIVE_SEEN), $launched]);
+
+    // (5) the fetch: MediaCache's run in its mode --live (rsync for real) — the one file from its disk onto the pool, his list, the result
+    $w = "$t/run";
+    $put = function (string $root, array $files): void {
+        foreach ($files as $rel => $n) {
+            @mkdir(dirname("$root/$rel"), 0777, true);
+            file_put_contents("$root/$rel", str_repeat('x', $n));
+        }
+    };
+    $liveWorld = function (array $over = []) use ($w, $put): array {
+        exec('rm -rf ' . escapeshellarg($w));
+        foreach (['pool', 'user0', 'user', 'data', 'side'] as $d) {
+            mkdir("$w/$d", 0777, true);
+        }
+        $put("$w/disk2", $over['disk2'] ?? ['Filme/A/a.mkv' => 3000, 'Filme/A/a.srt' => 10]);
+        $put("$w/pool", $over['pool'] ?? ['Filme/Old/old.mkv' => 500, 'Filme/Old/theme.mp3' => 20]);
+        file_put_contents("$w/data/mediacache_exclude.txt", "$w/pool/Filme/Old/old.mkv\n" . JACK_RUN_THEMES_MARK . "\n$w/pool/Filme/Old/theme.mp3\n");
+        file_put_contents("$w/mounts", "/dev/sdx1 $w/pool xfs rw 0 0\n");
+        file_put_contents("$w/side/var.ini", "fsState=\"Started\"\n");
+        file_put_contents("$w/data/mediacache_settings.json", json_encode(($over['settings'] ?? []) + ['cache_path' => "$w/pool", 'array_path' => "$w/user0", 'user_path' => "$w/user",
+            'array_disks_glob' => "$w/disk[0-9]*", 'min_free_percent' => 1, 'themes' => true, 'shares_cfg_dir' => "$w/none",
+            'instances' => [['servername' => 'Emby', 'type' => 'emby', 'url' => 'http://emby', 'api_key' => 'k1', 'path_mappings' => ['/m' => "$w/user"]]]], JSON_UNESCAPED_SLASHES));
+        return ['MEDIACACHE_DIR' => "$w/data", 'MEDIACACHE_MOUNTS' => "$w/mounts", 'MEDIACACHE_ZFS' => '/nonexistent', 'MEDIACACHE_RESULT' => "$w/side/status.json",
+                'MEDIACACHE_LIVE_STATUS' => "$w/side/live.json", 'JACK_RUN_VAR_INI' => "$w/side/var.ini", 'JACK_RUN_MOVER_PID' => "$w/side/mover.pid", 'MEDIACACHE_PARALLEL_TOTAL' => '1']
+            + ($over['env'] ?? []);
+    };
+    $fetch = function (array $env, array $args) use ($w): array {
+        $out = fopen("$w/side/out.txt", 'w+');
+        @unlink("$w/side/status.json");
+        $exit = jackRunMain(array_merge(['jack-run.php'], $args), $env, null, $out);
+        fclose($out);
+        return [$exit, readJson("$w/side/status.json") ?? [], (string) file_get_contents("$w/data/mediacache_exclude.txt"), (string) file_get_contents("$w/side/out.txt")];
+    };
+    $env = $liveWorld();
+    [$exit, $st, $list, $out] = $fetch($env, ['--live', 'Filme/A/a.mkv', '--disk', 'disk2']);
+    same('live fetch: the one file from its disk onto the pool — the source gone, nothing else moved, its folder on the disk kept for the subtitle', [0, 'ok', 'live',
+        ['rel' => 'Filme/A/a.mkv', 'disk' => 'disk2', 'bytes' => 3000, 'done' => true], ['planned' => 1, 'done' => 1, 'bytes_planned' => 3000, 'bytes_done' => 3000],
+        3000, false, true, 500],
+        [$exit, $st['result'] ?? null, $st['mode'] ?? null, $st['live'] ?? null, $st['fill'] ?? null, @filesize("$w/pool/Filme/A/a.mkv"), is_file("$w/disk2/Filme/A/a.mkv"),
+         is_file("$w/disk2/Filme/A/a.srt"), @filesize("$w/pool/Filme/Old/old.mkv")], $out);
+    same('live fetch: onto his list beside what was there, the themes\' section as it was', "$w/pool/Filme/A/a.mkv\n$w/pool/Filme/Old/old.mkv\n" . JACK_RUN_THEMES_MARK . "\n$w/pool/Filme/Old/theme.mp3\n", $list);
+    check('live fetch: said in MediaCache\'s log', str_contains($out, '[LIVE -> CACHE] Filme/A/a.mkv') && str_contains($out, 'steht in der Exclude-Liste'), $out);
+    [$exit, $st, $list2] = $fetch($env, ['--live', 'Filme/A/a.srt', '--disk', 'disk2']);
+    same('live fetch: the last file of a folder — the empty folder on the disk goes (never the share\'s)', [true, false, true], [$st['live']['done'] ?? null, is_dir("$w/disk2/Filme/A"), is_dir("$w/disk2/Filme")]);
+    [$exit, $st, $list3] = $fetch($env, ['--live', 'Filme/A/a.mkv', '--disk', 'disk2']);
+    same('live fetch: already on the pool (or gone from the disk) — nothing, the list as it was', [0, false, 'source', $list2], [$exit, $st['live']['done'] ?? null, $st['live']['why'] ?? null, $list3]);
+    $env = $liveWorld(['pool' => ['Filme/A/a.mkv' => 3000]]);
+    [, $st] = $fetch($env, ['--live', 'Filme/A/a.mkv', '--disk', 'disk2']);
+    same('live fetch: a copy on the pool already — never over it, the disk\'s stays', ['on_pool', true], [$st['live']['why'] ?? null, is_file("$w/disk2/Filme/A/a.mkv")]);
+    $env = $liveWorld(['settings' => ['min_free_percent' => 100]]);
+    [, $st, $list] = $fetch($env, ['--live', 'Filme/A/a.mkv', '--disk', 'disk2']);
+    same('live fetch: no room after it (the pool\'s minimum free space) — nothing copied, his list as it was', ['room', true, false, "$w/pool/Filme/Old/old.mkv\n" . JACK_RUN_THEMES_MARK . "\n$w/pool/Filme/Old/theme.mp3\n"],
+        [$st['live']['why'] ?? null, is_file("$w/disk2/Filme/A/a.mkv"), is_file("$w/pool/Filme/A/a.mkv"), $list]);
+    $env = $liveWorld(['settings' => ['cache_budget' => '3K']]);
+    [, $st] = $fetch($env, ['--live', 'Filme/A/a.mkv', '--disk', 'disk2']);
+    same('live fetch: his budget in total — 500 bytes held and 3000 more over 3 KB: nothing', ['budget', true], [$st['live']['why'] ?? null, is_file("$w/disk2/Filme/A/a.mkv")]);
+    foreach ([['../x/a.mkv', 'disk2'], ['Filme/A/a.mkv', 'cache'], ['Filme/A/a.mkv', 'disk2/../disk3']] as [$rel, $disk]) {
+        [, $st] = $fetch($liveWorld(), ['--live', $rel, '--disk', $disk]);
+        same("live fetch: a name not taken ($rel, $disk)", 'name', $st['live']['why'] ?? null);
+    }
+    same('live fetch: --live needs --disk and no other mode', [2, 2], [$fetch($liveWorld(), ['--live', 'Filme/A/a.mkv'])[0], $fetch($liveWorld(), ['--run', '--live', 'Filme/A/a.mkv', '--disk', 'disk2'])[0]]);
+    // a copy that comes out short (a stand-in rsync): the size check — the source stays, nothing listed
+    $env = $liveWorld();
+    file_put_contents("$w/rsync", "#!/bin/bash\nfor a; do :; done; dst=\"\$a\"; head -c 100 /dev/zero > \"\$dst\"\n");
+    chmod("$w/rsync", 0755);
+    [$exit, $st, $list, $out] = $fetch($env + ['MEDIACACHE_RSYNC' => "$w/rsync"], ['--live', 'Filme/A/a.mkv', '--disk', 'disk2']);
+    same('live fetch: the sizes don\'t match after rsync — the source stays, not on his list, said (MEDIACACHE_RSYNC)', [false, 'copy', true, 1, "$w/pool/Filme/Old/old.mkv\n" . JACK_RUN_THEMES_MARK . "\n$w/pool/Filme/Old/theme.mp3\n"],
+        [$st['live']['done'] ?? null, $st['live']['why'] ?? null, is_file("$w/disk2/Filme/A/a.mkv"), $st['failed']['fill'] ?? null, $list], $out);
+    $env = $liveWorld();
+    $hold = fopen("$w/data/mediacache.lock", 'c');
+    flock($hold, LOCK_EX);
+    [$exit, $st] = $fetch($env, ['--live', 'Filme/A/a.mkv', '--disk', 'disk2']);
+    flock($hold, LOCK_UN);
+    fclose($hold);
+    same('live fetch: his lock held by a run — busy, nothing touched', [1, 'busy', true], [$exit, $st['result'] ?? null, is_file("$w/disk2/Filme/A/a.mkv")]);
+
+    // (6) the job around it: the ask taken, refused like a run (said in his list of what he fetched), fetched, one at a time
+    $sessA = $jf[0];
+    $askFile = "$t/ram/" . JACK_LIVE_ASK;
+    $askOf = fn (int $asked): array => ['v' => 1, 'asked' => $asked, 'inst' => 0, 'server' => 'Jellyfin', 'type' => 'jellyfin', 'url' => 'http://jf', 'rel' => 'Filme/A/a.mkv',
+        'disk' => 'disk2', 'size' => 3000, 'session' => jackLiveSessions('jellyfin', [$sessA])[0]];
+    @unlink("$t/data/" . JACK_LIVE_LOG);
+    $calls = [];
+    $job = function (array $o = []) use ($t, &$calls): int {
+        return jackLiveJob($o + ['dir' => "$t/data", 'run_dir' => "$t/ram", 'now' => 5000, 'refuse' => fn (?array $s): ?string => null,
+            'fetch' => function (array $a) use (&$calls, $t): array { $calls[] = [$a['rel'], is_file("$t/ram/" . JACK_LIVE_RUN)]; return [0, ['live' => ['done' => true]]]; },
+            'switch' => function (array $a) use (&$calls): array { $calls[] = 'switch'; return ['result' => 'switched']; }]);
+    };
+    file_put_contents($askFile, json_encode($askOf(4990)));
+    $code = $job(['refuse' => fn (?array $s): ?string => 'jack_moverelli_running']);
+    $e = jackLiveEntries("$t/data")[0] ?? [];
+    same('live job: refused like a run — said in his list (who, what, why), nothing fetched, the ask taken', [1, [], 'refused', 'jack_moverelli_running', 'Anna', 'A', 'Filme/A/a.mkv', 'direct', 'Jellyfin Web', false],
+        [$code, $calls, $e['result'] ?? null, $e['why'] ?? null, $e['user'] ?? null, $e['title'] ?? null, $e['rel'] ?? null, $e['method'] ?? null, $e['client'] ?? null, is_file($askFile)]);
+    file_put_contents($askFile, json_encode($askOf(4990)));
+    $code = $job();
+    $e = jackLiveEntries("$t/data")[0] ?? [];
+    same('live job: fetched — while it works his marker is there (jackAnyRunning: no run and no look beside it), gone after; switch off: not tried', [0, [['Filme/A/a.mkv', true]], 'fetched', ['result' => 'off'], false, 2],
+        [$code, $calls, $e['result'] ?? null, $e['switch'] ?? null, is_file("$t/ram/" . JACK_LIVE_RUN), count(jackLiveEntries("$t/data"))]);
+    $settings['live_switch'] = true;
+    file_put_contents("$t/data/mediacache_settings.json", json_encode($settings, JSON_UNESCAPED_SLASHES));
+    $calls = [];
+    file_put_contents($askFile, json_encode($askOf(4990)));
+    $job();
+    same('live job: with the switch on — after the fetch, the switch', [[['Filme/A/a.mkv', true], 'switch'], ['result' => 'switched']], [$calls, jackLiveEntries("$t/data")[0]['switch'] ?? null]);
+    $calls = [];
+    file_put_contents($askFile, json_encode($askOf(4990)));
+    $job(['fetch' => function (array $a) use (&$calls): array { $calls[] = 'fetch'; return [0, ['result' => 'ok', 'live' => ['done' => false, 'why' => 'room']]]; }]);
+    same('live job: not fetched (no room when it came to it) — said, no switch', [['fetch'], 'not_fetched', 'room', null],
+        [$calls, jackLiveEntries("$t/data")[0]['result'] ?? null, jackLiveEntries("$t/data")[0]['why'] ?? null, jackLiveEntries("$t/data")[0]['switch'] ?? null]);
+    $calls = [];
+    file_put_contents($askFile, json_encode($askOf(4000)));
+    same('live job: an ask older than 10 minutes — nothing', [1, [], 4], [$job(), $calls, count(jackLiveEntries("$t/data"))]);
+    file_put_contents($askFile, json_encode(['v' => 1, 'asked' => 4990, 'rel' => '../x'] + $askOf(4990)));
+    $bad = $askOf(4990);
+    $bad['disk'] = '../disk2';
+    file_put_contents($askFile, json_encode($bad));
+    same('live job: an ask not in its shape — nothing', [1, []], [$job(), $calls]);
+    same('live job: the entries kept for his page — the newest first, at most 20', [4, 'not_fetched'], [count(jackLiveEntries("$t/data")), jackLiveEntries("$t/data")[0]['result'] ?? null]);
+
+    // (7) the next real run with what he fetched: while it plays it stays; started (resume) it stays; nobody wants it any more: back by the normal rules
+    $key = 'k1';
+    $emby = 'http://emby';
+    $film = fn (string $id, string $p): array => ['Type' => 'Movie', 'Id' => $id, 'Name' => strtoupper($id), 'Path' => "/m/$p"];
+    $answers = fn (array $sessions, array $resume): array => [["$emby/Sessions", $key, $sessions], ["$emby/Users", $key, [['Id' => 'u1', 'Name' => 'Anna']]],
+        ...jackPlanTestUser($emby, $key, 'u1', $resume, [])];
+    $nextRun = function (array $sessions, array $resume) use ($w, $liveWorld, $fetch, $answers, $put): array {
+        $env = $liveWorld();
+        file_put_contents("$w/move", "#!/bin/bash\nwhile IFS= read -r p; do [ -z \"\$p\" ] && continue; r=\${p#$w/pool/}; d=\"$w/user0/\$r\"; mkdir -p \"\$(dirname \"\$d\")\"; mv \"\$p\" \"\$d\"; done\n");
+        chmod("$w/move", 0755);
+        $cfg = json_decode((string) file_get_contents("$w/data/mediacache_settings.json"), true);
+        file_put_contents("$w/data/mediacache_settings.json", json_encode(['mover_bin' => "$w/move", 'max_favorite_series' => 0, 'use_next_up' => false, 'themes' => false] + $cfg, JSON_UNESCAPED_SLASHES));
+        [$exit, $st] = $fetch($env, ['--live', 'Filme/A/a.mkv', '--disk', 'disk2']);
+        $put("$w/user0", ['Filme/A/a.srt' => 10]);       // the run reads the array through /mnt/user0 (here: the subtitle's view)
+        $tape = jackPlanTestTape("$w/side/tape.jsonl", $answers($sessions, $resume), ["$w/pool" => [1000000, 900000]]);
+        $out = fopen("$w/side/out.txt", 'w+');
+        $exit2 = jackRunMain(['jack-run.php', '--run', '--tape', "$w/side/tape.jsonl"], $env, null, $out);
+        fclose($out);
+        return [$st['live']['done'] ?? null, $exit2, is_file("$w/pool/Filme/A/a.mkv"), str_contains((string) file_get_contents("$w/data/mediacache_exclude.txt"), "$w/pool/Filme/A/a.mkv"),
+                is_file("$w/user0/Filme/A/a.mkv"), (string) file_get_contents("$w/side/out.txt")];
+    };
+    $playing = [['UserName' => 'Anna', 'NowPlayingItem' => ['Path' => '/m/Filme/A/a.mkv']]];
+    $r = $nextRun($playing, []);
+    same('live and the next run: still playing — stays on the pool and on his list (not in the plan, protected as what plays)', [true, 0, true, true, false], array_slice($r, 0, 5), $r[5]);
+    $r = $nextRun([], [$film('a', 'Filme/A/a.mkv')]);
+    same('live and the next run: stopped half way (a started film: «resume» in the plan) — stays, its folder\'s other files come along', [true, 0, true, true, false, true],
+        [...array_slice($r, 0, 5), is_file("$w/pool/Filme/A/a.srt")], $r[5]);
+    $r = $nextRun([], []);
+    same('live and the next run: watched to the end, nobody wants it — back to the array as every other file of his', [true, 0, false, false, true], array_slice($r, 0, 5), $r[5]);
 }
 
 /**
@@ -51321,6 +51469,7 @@ function testPlgGuard(): void
         "/usr/bin/php $dir/agent/agent.php job restore-drill 20261008-011005-57db",
         "/usr/bin/php $dir/agent/agent.php job gather run --office",
         "php $dir/agent/agent.php job embycache",                               // cron (job.sh's exec)
+        "/usr/bin/php $dir/agent/agent.php job embycache live",                 // Jack Streamer's «live» fetch (hostLaunch, jack-live.php)
         "php $dir/agent/agent.php job gather",
         "/usr/bin/php $dir/agent/agent.php job moverelli dry --office",        // Ms. Moverelli's Smart Mover (hostLaunch)
         "php $dir/agent/agent.php job moverelli",                               // cron (job.sh's exec)

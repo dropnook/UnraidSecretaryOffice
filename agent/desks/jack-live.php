@@ -400,3 +400,135 @@ function jackLiveTick(?callable $settings = null, ?callable $busy = null): void
         $GLOBALS['jackLiveLook'] = ['process' => $process, 'since' => $now];
     }
 }
+
+// ===================================================================== the fetch (its own job)
+
+/** The candidate as the look handed it on, only in its shape (a file in RAM, written by the look alone) */
+function jackLiveAskOk(mixed $a): bool
+{
+    $s = is_array($a) ? ($a['session'] ?? null) : null;
+    return is_array($a) && ($a['v'] ?? null) === 1 && is_int($a['asked'] ?? null) && is_int($a['inst'] ?? null) && in_array($a['type'] ?? null, JACK_LIVE_TYPES, true)
+        && is_string($a['url'] ?? null) && is_string($a['server'] ?? null) && is_string($a['rel'] ?? null) && $a['rel'] !== '' && is_int($a['size'] ?? null)
+        && is_string($a['disk'] ?? null) && preg_match('/^disk\d{1,3}$/D', $a['disk']) && is_array($s)
+        && !array_diff(['id', 'user_id', 'user', 'item', 'title', 'path', 'method', 'device_id', 'play_session', 'client', 'version', 'device', 'address'], array_keys($s))
+        && in_array($s['method'], ['direct', 'transcode'], true);
+}
+
+/**
+ * Why a fetch may not go now — the run's refusals (jackRunCheck(): set up, none of his runs, Ms. Moverelli, Unraid's mover
+ * schedule and her list), Unraid's mover at work, a backup's local part, his list lost or not written yet (his first real
+ * run writes it) — or null
+ */
+function jackLiveRefusal(?array $settings, string $dir = JACK_DATA): ?string
+{
+    try {
+        jackRunCheck('embycache', 'run');
+    } catch (Problem $p) {
+        return $p->key;
+    }
+    if (jackMoverRunning()) {
+        return 'jack_mover_running';
+    }
+    if (function_exists('nightOrderHost') && (nightOrderHost()['backup_holds'])()) {
+        return 'jack_backup_running';
+    }
+    return match (jackListEnsure($settings, $dir)) {
+        'lost'    => 'jack_list_lost',
+        'pending' => 'jack_live_no_list',
+        default   => null,
+    };
+}
+
+/** MediaCache's run in its mode --live for the one file (a process of its own, his run's environment): [exit, its result] */
+function jackLiveFetch(array $ask, string $dir, ?array $settings): array
+{
+    $status = "$dir/" . JACK_LIVE_STATUS;
+    @unlink($status);
+    $env = ['PATH' => '/usr/local/sbin:/usr/sbin:/sbin:/usr/local/bin:/usr/bin:/bin', 'HOME' => '/root', 'LANG' => 'C.UTF-8']
+         + jackRunEnv($settings) + ['MEDIACACHE_RESULT' => $status] + jackPoolEnv($settings);
+    $out = @fopen("$dir/live-output.txt", 'w');
+    $pipes = [];
+    $proc = proc_open([PHP_BINARY, __DIR__ . '/jack-run.php', '--live', $ask['rel'], '--disk', $ask['disk']],
+        [0 => ['file', '/dev/null', 'r'], 1 => $out ?: ['file', '/dev/null', 'w'], 2 => $out ?: ['file', '/dev/null', 'w']], $pipes, '/', array_map('strval', $env));
+    $exit = is_resource($proc) ? proc_close($proc) : 127;
+    if ($out) {
+        fclose($out);
+    }
+    return [$exit, readJson($status) ?? []];
+}
+
+/** What he fetched while it played, newest first (his page) — only entries in their shape */
+function jackLiveEntries(string $dir = JACK_DATA): array
+{
+    $j = readJson("$dir/" . JACK_LIVE_LOG);
+    return array_values(array_filter(($j['v'] ?? null) === 1 && is_array($j['entries'] ?? null) ? $j['entries'] : [],
+        fn ($e) => is_array($e) && is_int($e['time'] ?? null) && is_string($e['result'] ?? null)));
+}
+
+function jackLiveRemember(array $entry, string $dir = JACK_DATA): void
+{
+    jackDataDir($dir);
+    $entries = array_slice(array_merge([$entry], jackLiveEntries($dir)), 0, JACK_LIVE_KEEP);
+    writeAtomic("$dir/" . JACK_LIVE_LOG, jsonEncode(['v' => 1, 'entries' => $entries]), 0600, 0, 0);
+}
+
+/**
+ * php agent.php job embycache live: the candidate the look handed on — refused like a run (said in his list of what he
+ * fetched), else MediaCache's run fetches it under his lock; then, with `live_switch`, the switch (jackLiveSwitch()). $o
+ * (the tests): dir, run_dir, refuse (callable settings → ?why), fetch (callable ask → [exit, result]), switch (callable),
+ * now. One at a time: his marker in RAM while it works, set under the start lock he shares with Ms. Moverelli.
+ */
+function jackLiveJob(array $o = []): int
+{
+    $dir = $o['dir'] ?? JACK_DATA;
+    $runDir = $o['run_dir'] ?? RUN_DIR;
+    $ask = readJson("$runDir/" . JACK_LIVE_ASK);
+    @unlink("$runDir/" . JACK_LIVE_ASK);
+    $now = $o['now'] ?? time();
+    if (!jackLiveAskOk($ask) || $now - $ask['asked'] > 600) {
+        fwrite(STDERR, "embycache live: nothing asked\n");
+        return 1;
+    }
+    $settings = jackReadSettings($dir);
+    $live = jackLiveSettings($settings);
+    if (!$live['on']) {
+        return 0;
+    }
+    $s = $ask['session'];
+    $entry = ['time' => $now, 'server' => $ask['server'], 'type' => $ask['type'], 'user' => $s['user'], 'title' => $s['title'], 'rel' => $ask['rel'],
+              'disk' => $ask['disk'], 'bytes' => $ask['size'], 'method' => $s['method'], 'client' => $s['client'], 'device' => $s['device']];
+    $why = ($o['refuse'] ?? fn (?array $set): ?string => jackLiveRefusal($set, $dir))($settings);
+    $movers = null;
+    if ($why === null && !isset($o['refuse'])) {
+        $movers = jackMoversLock();
+        if ($movers === null || (function_exists('moverelliBusy') && moverelliBusy())) {
+            $why = 'jack_moverelli_running';
+        }
+    }
+    if ($why !== null) {
+        jackMoversUnlock($movers);
+        jackLiveRemember($entry + ['finished' => $now, 'result' => 'refused', 'why' => $why], $dir);
+        logLine("Jack Streamer: live — {$ask['rel']} not fetched ($why)");
+        return 1;
+    }
+    writeAtomic("$runDir/" . JACK_LIVE_RUN, jsonEncode(['pid' => getmypid(), 'boot' => jackBootId(), 'since' => $now]), 0600, 0, 0);
+    jackMoversUnlock($movers);
+    try {
+        [$exit, $status] = ($o['fetch'] ?? fn (array $a): array => jackLiveFetch($a, $dir, $settings))($ask);
+        $got = (array) ($status['live'] ?? []);
+        $done = ($got['done'] ?? null) === true;
+        $entry += ['finished' => $o['now'] ?? time(), 'result' => $done ? 'fetched' : 'not_fetched'];
+        if (!$done) {
+            $entry['why'] = is_string($got['why'] ?? null) ? $got['why'] : (($status['result'] ?? '') === 'busy' ? 'busy' : 'failed');
+            logLine("Jack Streamer: live — {$ask['rel']} not fetched ({$entry['why']}, exit $exit)");
+        } else {
+            logLine("Jack Streamer: live — fetched {$ask['rel']} for {$s['user']} onto the pool");
+            jackListNote($dir);
+            $entry['switch'] = $live['switch'] ? ($o['switch'] ?? 'jackLiveSwitch')($ask, $settings, $dir) : ['result' => 'off'];
+        }
+        jackLiveRemember($entry, $dir);
+        return $done ? 0 : 1;
+    } finally {
+        @unlink("$runDir/" . JACK_LIVE_RUN);
+    }
+}
