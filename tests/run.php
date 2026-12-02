@@ -2072,6 +2072,11 @@ function testJackLive(): void
     file_put_contents($askFile, json_encode($askOf(4990)));
     $job(['lock' => function () use (&$order): bool { $order[] = 'lock'; return true; }, 'refuse' => function (?array $s) use (&$order): string { $order[] = 'refuse'; return 'jack_mover_running'; }]);
     same('live job: the refusals asked inside the lock', ['lock', 'refuse'], $order);
+    $n0 = count(jackLiveEntries("$t/data"));
+    file_put_contents($askFile, json_encode($askOf(4990)));
+    $job(['refuse' => fn (?array $s): string => 'jack_mover_running']);
+    same('live job: the same refusal of the same playback again (every look while the mover works) — one entry, counted', [$n0, 2, 'jack_mover_running'],
+        [count(jackLiveEntries("$t/data")), jackLiveEntries("$t/data")[0]['times'] ?? null, jackLiveEntries("$t/data")[0]['why'] ?? null]);
     // two jobs at once: the first one's end never removes the second one's marker
     file_put_contents($askFile, json_encode($askOf(4990)));
     $job(['fetch' => function (array $a) use ($t): array { file_put_contents("$t/ram/" . JACK_LIVE_RUN, json_encode(['pid' => 4243, 'boot' => 'x', 'since' => 5000])); return [0, ['live' => ['done' => false, 'why' => 'room']]]; }]);

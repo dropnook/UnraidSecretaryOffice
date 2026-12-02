@@ -1361,7 +1361,9 @@ function liveEntryRow(e, after) {
   main.appendChild(el('div', 'row-name', e.title || e.rel || '?'));
   const meta = el('div', 'row-meta');
   const cls = e.result === 'fetched' ? 'ok' : e.result === 'refused' ? 'quiet' : 'warn';
-  meta.append(chip(T(`live.result.${e.result}`), cls, e.rel || ''), el('span', '', fmt.date(e.time)),
+  // the same refusal again at every look while something else worked: one entry, counted (`times`)
+  const label = e.result === 'refused' && Number(e.times) > 1 ? T('live.result.refused_times', { n: Number(e.times) }) : T(`live.result.${e.result}`);
+  meta.append(chip(label, cls, e.rel || ''), el('span', '', fmt.date(e.time)),
     el('span', '', [e.user || T('watch.someone'), e.device || e.client].filter(Boolean).join(' · ')), el('span', '', e.server || ''));
   if (e.bytes) meta.appendChild(el('span', '', fmt.size(e.bytes)));
   main.appendChild(meta);

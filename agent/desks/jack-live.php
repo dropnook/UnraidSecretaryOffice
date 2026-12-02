@@ -511,10 +511,18 @@ function jackLiveEntries(string $dir = JACK_DATA): array
         fn ($e) => is_array($e) && is_int($e['time'] ?? null) && is_string($e['result'] ?? null)));
 }
 
+/** One more entry, newest first — the same refusal of the same playback again (every look while the mover works): one entry, counted */
 function jackLiveRemember(array $entry, string $dir = JACK_DATA): void
 {
     jackDataDir($dir);
-    $entries = array_slice(array_merge([$entry], jackLiveEntries($dir)), 0, JACK_LIVE_KEEP);
+    $old = jackLiveEntries($dir);
+    $top = $old[0] ?? null;
+    if (($entry['result'] ?? '') === 'refused' && is_array($top) && ($top['result'] ?? '') === 'refused'
+        && array_intersect_key($top, array_flip(['rel', 'why', 'user', 'server'])) == array_intersect_key($entry, array_flip(['rel', 'why', 'user', 'server']))) {
+        $entry += ['first' => (int) ($top['first'] ?? $top['time']), 'times' => (int) ($top['times'] ?? 1) + 1];
+        array_shift($old);
+    }
+    $entries = array_slice(array_merge([$entry], $old), 0, JACK_LIVE_KEEP);
     writeAtomic("$dir/" . JACK_LIVE_LOG, jsonEncode(['v' => 1, 'entries' => $entries]), 0600, 0, 0);
 }
 
