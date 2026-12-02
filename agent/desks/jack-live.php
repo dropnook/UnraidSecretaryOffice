@@ -958,8 +958,11 @@ function jackLiveEndConverters(array $h, int $server, string $path): array
         $ended++;
     }
     $tidy = [];
-    foreach ($patterns as $p) {
-        $tidy[] = jackLiveSegTidy(($h['root'])($server), $p);
+    foreach ($patterns as $pid => $p) {
+        // Emby's segment muxer: its own list names every finished segment, and one removed is answered 404 for good — the
+        // player never got past it (seen on the VM, 2026-12-02); its short last one stays (a small skip). Jellyfin's HLS
+        // muxer: the missing one is converted anew
+        $tidy[] = in_array('-hls_segment_filename', (array) ($procs[$pid]['args'] ?? []), true) ? jackLiveSegTidy(($h['root'])($server), $p) : 'kept';
     }
     return ['ok' => true, 'ended' => $ended, 'tidy' => $tidy];
 }

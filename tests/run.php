@@ -2396,6 +2396,10 @@ function testJackLive(): void
     @mkdir("$proc/4101/root/cachelink", 0777, true);
     @symlink($segDir, "$proc/4101/root/cachelink/transcodes");
     same('live convert: a folder reached through a symlink — nothing removed', ['unsafe', true], [jackLiveSegTidy("$proc/4101/root", '/cachelink/transcodes/abc%d.ts'), is_file("$segDir/abc101.ts")]);
+    $did = [];
+    $emby = ['/bin/ffmpeg', '-i', $film, '-f', 'segment', '-segment_list', '/cache/transcodes/abc.m3u8', '-segment_write_temp', '1', '/cache/transcodes/abc%d.ts'];
+    same('live convert: Emby\'s segment muxer — the converter ended, its last segment kept (Emby answers 404 for good for one removed: seen on the VM)', [['result' => 'switched', 'how' => 'convert', 'ended' => 1, 'tidy' => 'skipped', 'fails' => 0], true],
+        [jackLiveSwitch(['session' => $trS] + $askJ, $settings, "$t/data", $convWorld(['sessions' => [[$trS], [$trS]], 'reopen' => false, 'args' => $emby]), 7320), is_file("$segDir/abc101.ts")]);
     same('live convert: the pattern from the command line — Jellyfin\'s hls_segment_filename, Emby\'s segment muxer (its last argument), none for a progressive one',
         ['/cache/transcodes/abc%d.ts', '/config/transcoding-temp/DD894B/DD894B_%d.ts', null],
         [jackLiveSegPattern($hls('abc')), jackLiveSegPattern(['/bin/ffmpeg', '-i', '/media/x.mkv', '-f', 'segment', '-segment_list', '/config/transcoding-temp/DD894B/DD894B.m3u8', '-segment_write_temp', '1', '/config/transcoding-temp/DD894B/DD894B_%d.ts']),
