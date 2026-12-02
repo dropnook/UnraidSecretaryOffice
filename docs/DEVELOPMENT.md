@@ -745,8 +745,11 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   with room (min free after it, the budget in total) goes to `job embycache live` (hostLaunch; the .plg guard covers it):
   the run's refusals plus his list pending/lost, a RAM marker that `jackAnyRunning()` sees, then `jack-run.php --live`.
   The next run keeps it while it plays (protected) or as «resume», else gives it back as any other file. `live_switch`:
-  shfs's open files read (never attached to); Jellyfin/Emby transcoding → `DELETE /Videos/ActiveEncodings`; Plex
-  transcoding → nothing; direct → `nsenter -t <pid> -n ss -K` (the peer as ss printed it; success = gone at the re-look) of
+  shfs's open files read (never attached to); Jellyfin/Emby converting (round 3; the `ActiveEncodings` call is out — neither
+  names the play session in `/Sessions`) → SIGTERM (never SIGKILL) to the server's own children whose program is exactly
+  `ffmpeg` and which have exactly this film open, their segment pattern read first (none: not switched); then on Jellyfin
+  (HLS muxer) the highest-numbered segment of exactly that pattern removed (safe absolute pattern, no symlink step), on Emby
+  (segment muxer) kept — a removed one is 404 for good there; a zombie counts as ended; Plex converting → nothing; direct → `nsenter -t <pid> -n ss -K` (the peer as ss printed it; success = gone at the re-look) of
   the ONE connection from the player's address that carried ≥ 16 MB (two: refused), only when the listener in that
   namespace is the media server itself (comm/cmdline — never a proxy that publishes the address) and exactly one session of
   that server — idle or file-less ones too — has that address. shfs's link of the unlinked array copy ends « (deleted)».
