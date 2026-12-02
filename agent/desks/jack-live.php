@@ -794,13 +794,14 @@ function jackLiveFind(array $ask, ?array $sessions): ?array
 
 /**
  * What to do with the playback just fetched, pure. $ask: the look's candidate; $now: the server's sessions now — every one,
- * also those playing no file (null: no answer); $learnt: jackLivePlayers(); $net: where the media server listens (direct
- * only; jackLiveServerNet() with the listener checked to be the server); $conns: jackLiveConnections() in its namespace.
- * Answer {do: encoding|reset|none, why?, session?, conn?, pid?, port?}:
+ * also those playing no file (null: no answer); $learnt: jackLivePlayers(); $net: where the media server's own process is
+ * (jackLiveServerChecked(): the listener in its namespace verified by name); $conns: jackLiveConnections() in its namespace.
+ * Answer {do: convert|reset|none, why?, session?, conn?, pid?, port?}:
  *   gone / no_answer  the playback is no longer there / the server didn't answer
  *   learnt            the player (server type + client + play method) stopped twice in a row when interrupted: never again
- *   transcoding       Jellyfin/Emby: end that one transcoding (ActiveEncodings; no_ids without DeviceId and PlaySessionId);
- *                     Plex: none (plex_transcode)
+ *   converting        Jellyfin/Emby: end the server's own converter of this film (jackLiveConverters(); round 3, measured:
+ *                     the server starts it again from the pool copy when the player reaches the seam); Plex: none
+ *                     (plex_transcode — ending its transcoder ends the whole session)
  *   direct            only with the server's own process found on this machine (net's why), exactly ONE session of that
  *                     server at the player's address — any session, idle or playing no file too (shared_address; none
  *                     known: no_address) — and exactly ONE connection from that address to the server's port that carried a
@@ -815,14 +816,14 @@ function jackLiveSwitchDecide(array $ask, ?array $now, array $learnt, ?array $ne
     if (($learnt[jackLivePlayerKey($ask['type'], $s['client'], $s['method'])]['result'] ?? null) === 'failed') {
         return ['do' => 'none', 'why' => 'learnt'];
     }
-    if ($s['method'] === 'transcode') {
-        if ($ask['type'] === 'plex') {
-            return ['do' => 'none', 'why' => 'plex_transcode'];
-        }
-        return $s['device_id'] === '' || $s['play_session'] === '' ? ['do' => 'none', 'why' => 'no_ids'] : ['do' => 'encoding', 'session' => $s];
+    if ($s['method'] === 'transcode' && $ask['type'] === 'plex') {
+        return ['do' => 'none', 'why' => 'plex_transcode'];
     }
     if ($net === null || isset($net['why'])) {
         return ['do' => 'none', 'why' => $net['why'] ?? 'no_process'];
+    }
+    if ($s['method'] === 'transcode') {
+        return ['do' => 'convert', 'session' => $s, 'pid' => $net['pid']];
     }
     if ($s['address'] === '') {
         return ['do' => 'none', 'why' => 'no_address'];
@@ -835,6 +836,132 @@ function jackLiveSwitchDecide(array $ask, ?array $now, array $learnt, ?array $ne
         return ['do' => 'none', 'why' => $film ? 'two_connections' : 'no_connection'];
     }
     return ['do' => 'reset', 'session' => $s, 'conn' => $film[0], 'pid' => $net['pid'], 'port' => $net['port']];
+}
+
+// ===================================================================== the converter (round 3)
+
+/**
+ * The media server's converters of one film, pure. $procs: pid => {ppid, exe (/proc/<pid>/exe, as the process sees it),
+ * fds (its open files' links), args (its command line)}; $server: the server's own process (verified by name as the
+ * listener in its namespace); $path: the film as the server sees it (the session's path). A converter: a child of exactly
+ * that process, its program called exactly «ffmpeg» (Jellyfin's /usr/lib/jellyfin-ffmpeg/ffmpeg, Emby's /bin/ffmpeg —
+ * seen on the test VM 2026-12-02), and this film open (a whole path, never a part of one). @return list<int>
+ */
+function jackLiveConverters(array $procs, int $server, string $path): array
+{
+    $out = [];
+    foreach ($procs as $pid => $p) {
+        if (($p['ppid'] ?? 0) === $server && basename((string) ($p['exe'] ?? '')) === 'ffmpeg' && in_array($path, (array) ($p['fds'] ?? []), true)) {
+            $out[] = (int) $pid;
+        }
+    }
+    sort($out);
+    return $out;
+}
+
+/**
+ * Where a converter writes its segments, from its command line: Jellyfin's `-hls_segment_filename <pattern>`, Emby's
+ * segment muxer (`-f segment`, the pattern its last argument). Neither (a progressive conversion, not HLS): null — such a
+ * one is never ended. Whether a pattern is safe to tidy after is jackLiveSegSafe()'s.
+ */
+function jackLiveSegPattern(array $args): ?string
+{
+    $pattern = null;
+    $i = array_search('-hls_segment_filename', $args, true);
+    if ($i !== false && isset($args[$i + 1])) {
+        $pattern = (string) $args[$i + 1];
+    } else {
+        foreach ($args as $n => $a) {
+            if ($a === '-f' && ($args[$n + 1] ?? null) === 'segment') {
+                $pattern = (string) end($args);
+                break;
+            }
+        }
+    }
+    return $pattern;
+}
+
+/** A segment pattern safe to look for its last file: absolute, exactly one «%d» in its file name, no other «%», no «..» */
+function jackLiveSegSafe(string $pattern): bool
+{
+    return str_starts_with($pattern, '/') && substr_count($pattern, '%') === 1 && substr_count(basename($pattern), '%d') === 1
+        && !in_array('..', explode('/', $pattern), true) && !str_contains($pattern, "\0");
+}
+
+/**
+ * After the converter ended: its one unfinished last segment removed — in the pattern's folder seen through the server's
+ * root ($root = /proc/<server>/root), the regular file with the HIGHEST number that matches exactly <prefix><digits><suffix>
+ * (the playlist, an init file, «-1», «.tmp», anything else never). Refused — nothing removed — unless the pattern is safe
+ * (jackLiveSegSafe()), and the folder lies inside the root with no symlink on the way. Answer: removed | none | unsafe.
+ */
+function jackLiveSegTidy(string $root, string $pattern): string
+{
+    if (!jackLiveSegSafe($pattern)) {
+        return 'unsafe';
+    }
+    $dir = $root;
+    foreach (array_filter(explode('/', dirname($pattern)), fn (string $x): bool => $x !== '') as $part) {
+        $dir .= "/$part";
+        if (is_link($dir) || !is_dir($dir)) {
+            return 'unsafe';
+        }
+    }
+    [$prefix, $suffix] = explode('%d', basename($pattern), 2);
+    $re = '/^' . preg_quote($prefix, '/') . '(\d{1,9})' . preg_quote($suffix, '/') . '$/D';
+    $best = null;
+    foreach (@scandir($dir) ?: [] as $n) {
+        if (preg_match($re, $n, $m) && ($best === null || (int) $m[1] > $best[0])) {
+            $best = [(int) $m[1], $n];
+        }
+    }
+    if ($best === null) {
+        return 'none';
+    }
+    $f = "$dir/{$best[1]}";
+    if (is_link($f) || !is_file($f)) {
+        return 'unsafe';
+    }
+    return @unlink($f) ? 'removed' : 'unsafe';
+}
+
+/**
+ * The converter switch (round 3): the server's converters of this film (jackLiveConverters()) — none: nothing (the
+ * conversion is done, e.g. a re-pack); one or more (two viewers converting the same film: each) — each one's segment pattern
+ * read first (none: not_hls, nothing ended); SIGTERM to exactly that pid, never a pattern or a group, waited up to 5 s
+ * (still there: not_ended, never SIGKILL); then each one's unfinished last segment removed (jackLiveSegTidy()).
+ * Answer {ok, why?, ended, tidy: [removed|none|unsafe]}.
+ */
+function jackLiveEndConverters(array $h, int $server, string $path): array
+{
+    $procs = ($h['children'])($server);
+    $pids = jackLiveConverters($procs, $server, $path);
+    if (!$pids) {
+        return ['ok' => false, 'why' => 'no_converter', 'ended' => 0, 'tidy' => []];
+    }
+    $patterns = [];
+    foreach ($pids as $pid) {
+        $p = jackLiveSegPattern((array) ($procs[$pid]['args'] ?? []));
+        if ($p === null) {
+            return ['ok' => false, 'why' => 'not_hls', 'ended' => 0, 'tidy' => []];
+        }
+        $patterns[$pid] = $p;
+    }
+    $ended = 0;
+    foreach ($pids as $pid) {
+        ($h['term'])($pid);
+        for ($i = 0; $i < 50 && ($h['alive'])($pid); $i++) {
+            ($h['nap'])(100);
+        }
+        if (($h['alive'])($pid)) {
+            return ['ok' => false, 'why' => 'not_ended', 'ended' => $ended, 'tidy' => []];
+        }
+        $ended++;
+    }
+    $tidy = [];
+    foreach ($patterns as $p) {
+        $tidy[] = jackLiveSegTidy(($h['root'])($server), $p);
+    }
+    return ['ok' => true, 'ended' => $ended, 'tidy' => $tidy];
 }
 
 // ===================================================================== the switch: doing it
@@ -873,12 +1000,14 @@ function jackLiveServerChecked(string $type, string $url, array $h): array
 /**
  * After a fetch that passed its size check (live_switch on): is the array copy still open (shfs's open files, read only;
  * after the fetch the link reads « (deleted)»)? No — the player asked anew by itself or stopped: nothing to do. Yes — the
- * decision (jackLiveSwitchDecide()), the call or the reset (a reset counts only when the connection is gone at a look right
- * after: `ss -K` ends 0 also when nothing matched), then after JACK_LIVE_AFTER s the sessions once more and shfs's open
- * files: the same playback there and the pool copy open → switched (the player learnt fine); the playback gone → not_back
- * (one more stop in a row learnt) — unless it stood in the last 5 % of the film (ended: nothing learnt); the array copy
- * still open → still_open; no answer or neither copy open → unclear (nothing learnt). $h: jackLiveHost() (the tests: its
- * own closures over stand-in command output). Answer: {result, why?, how?, fails?}
+ * decision (jackLiveSwitchDecide()); direct: the reset of the film's connection (counted only when the connection is gone at
+ * a look right after: `ss -K` ends 0 also when nothing matched); converting (Jellyfin, Emby): the server's own converter of
+ * this film ended (jackLiveEndConverters()) — none found while the array copy is no longer open: finished. Then after
+ * JACK_LIVE_AFTER s the sessions once more and shfs's open files: the same playback there and the array copy no longer
+ * open (direct: the pool copy open) → switched (the player learnt fine); the playback gone → not_back (one more stop in a
+ * row learnt) — unless it stood in the last 5 % of the film (ended: nothing learnt); the array copy still open → still_open;
+ * no answer, or (direct) neither copy open → unclear (nothing learnt). $h: jackLiveHost() (the tests: its own closures over
+ * stand-in command output and /proc). Answer: {result, why?, how?, fails?, ended?, tidy?}
  */
 function jackLiveSwitch(array $ask, ?array $settings, string $dir = JACK_DATA, ?array $h = null, ?int $now = null): array
 {
@@ -901,30 +1030,39 @@ function jackLiveSwitch(array $ask, ?array $settings, string $dir = JACK_DATA, ?
     $before = jackLiveFind($ask, $sessions);
     $net = null;
     $conns = [];
-    if (($before['method'] ?? '') === 'direct') {
+    $method = $before['method'] ?? '';
+    if ($method === 'direct' || ($method === 'transcode' && $ask['type'] !== 'plex')) {
         $missing = ($h['tools'])();
         if ($missing) {
             return ['result' => 'none', 'why' => 'tools', 'missing' => implode(', ', $missing)];
         }
         $net = jackLiveServerChecked($ask['type'], $ask['url'], $h);
-        $conns = isset($net['pid']) ? jackLiveConnections(($h['conns'])($net['pid'], $net['port'])) : [];
+        $conns = isset($net['pid']) && $method === 'direct' ? jackLiveConnections(($h['conns'])($net['pid'], $net['port'])) : [];
     }
     $d = jackLiveSwitchDecide($ask, $sessions, jackLivePlayers($dir), $net, $conns);
     if ($d['do'] === 'none') {
         return ['result' => 'none', 'why' => $d['why']];
     }
     $s = $d['session'];
-    if ($d['do'] === 'encoding') {
-        $ok = ($h['encoding'])($inst, $s['device_id'], $s['play_session']);
+    $extra = [];
+    if ($d['do'] === 'convert') {
+        $e = jackLiveEndConverters($h, $d['pid'], $s['path']);
+        if (!$e['ok']) {
+            if ($e['why'] === 'no_converter' && !in_array($onArray, jackLiveOpen($h), true)) {
+                return ['result' => 'finished', 'how' => 'convert'];
+            }
+            return ['result' => 'none', 'why' => $e['why'], 'how' => 'convert'] + ($e['ended'] ? ['ended' => $e['ended']] : []);
+        }
+        $extra = ['ended' => $e['ended'], 'tidy' => in_array('removed', $e['tidy'], true) && !array_diff($e['tidy'], ['removed']) ? 'removed' : 'skipped'];
     } else {
         $c = $d['conn'];
         ($h['reset'])($d['pid'], $c['peer_raw'], $c['pport'], $d['port']);
-        $ok = !array_filter(jackLiveConnections(($h['conns'])($d['pid'], $d['port'])), fn (array $x): bool => $x['peer'] === $c['peer'] && $x['pport'] === $c['pport']);
+        if (array_filter(jackLiveConnections(($h['conns'])($d['pid'], $d['port'])), fn (array $x): bool => $x['peer'] === $c['peer'] && $x['pport'] === $c['pport'])) {
+            return ['result' => 'none', 'why' => 'reset_failed', 'how' => 'reset'];
+        }
     }
-    if (!$ok) {
-        return ['result' => 'none', 'why' => $d['do'] === 'encoding' ? 'call_failed' : 'reset_failed', 'how' => $d['do']];
-    }
-    logLine('Jack Streamer: live — ' . ($d['do'] === 'encoding' ? 'ended the transcoding' : 'reset the connection') . " of {$s['user']}'s playback ({$s['client']}) to switch it to the pool copy");
+    logLine('Jack Streamer: live — ' . ($d['do'] === 'convert' ? "ended the media server's conversion of the film ({$extra['ended']})" : 'reset the connection')
+        . " of {$s['user']}'s playback ({$s['client']}) to switch it to the pool copy");
     ($h['sleep'])(JACK_LIVE_AFTER);
     $after = ($h['sessions'])($inst, $cfg);
     $open = jackLiveOpen($h);
@@ -935,10 +1073,11 @@ function jackLiveSwitch(array $ask, ?array $settings, string $dir = JACK_DATA, ?
         !$back && $ended                => 'ended',
         !$back                          => 'not_back',
         in_array($onArray, $open, true) => 'still_open',
-        in_array($onPool, $open, true)  => 'switched',
+        // converting: the new converter starts only when the player reaches the seam — the array copy closed is the proof
+        $d['do'] === 'convert' || in_array($onPool, $open, true) => 'switched',
         default                         => 'unclear',
     };
-    $out = ['result' => $result, 'how' => $d['do']];
+    $out = ['result' => $result, 'how' => $d['do']] + $extra;
     if (in_array($result, ['switched', 'not_back'], true)) {
         $out['fails'] = jackLiveLearn($dir, $ask['type'], $s['client'], $s['method'], $result === 'switched', $now ?? time());
     }
@@ -947,9 +1086,9 @@ function jackLiveSwitch(array $ask, ?array $settings, string $dir = JACK_DATA, ?
 }
 
 /**
- * The host's readings and doings for the switch: shfs's open files (read only), the sessions, Docker, ss, nsenter, the call.
- * $o (the tests): run (the command runner, run()'s answer), proc (the /proc folder), inspects (callable → docker inspect
- * answers), sessions, tools, encoding, sleep.
+ * The host's readings and doings for the switch: shfs's open files (read only), the sessions, Docker, ss, nsenter, the
+ * server's children (/proc), SIGTERM to one pid. $o (the tests): run (the command runner, run()'s answer), proc (the /proc
+ * folder), mnt, names, inspects (callable → docker inspect answers), sessions, tools, term, alive, nap, sleep.
  */
 function jackLiveHost(array $o = []): array
 {
@@ -976,6 +1115,35 @@ function jackLiveHost(array $o = []): array
         },
         'proc' => fn (int $pid): array => [trim((string) @file_get_contents("$proc/$pid/comm", false, null, 0, 64)),
             (string) @file_get_contents("$proc/$pid/cmdline", false, null, 0, 4096)],
+        // the server's children (round 3): parent, program, open files, command line — read only
+        'children' => function (int $server) use ($proc): array {
+            $out = [];
+            foreach (glob("$proc/[0-9]*/stat", GLOB_NOSORT) ?: [] as $stat) {
+                $st = (string) @file_get_contents($stat, false, null, 0, 1024);
+                // «pid (comm) state ppid …» — the comm may hold spaces and brackets: the fields after its last «)»
+                $rest = preg_split('/\s+/', trim(substr($st, (int) strrpos($st, ')') + 1))) ?: [];
+                if ((int) ($rest[1] ?? 0) !== $server) {
+                    continue;
+                }
+                $d = dirname($stat);
+                $fds = [];
+                foreach (@scandir("$d/fd") ?: [] as $n) {
+                    $l = ctype_digit($n) ? @readlink("$d/fd/$n") : false;
+                    if (is_string($l)) {
+                        $fds[] = $l;
+                    }
+                }
+                $out[(int) basename($d)] = ['ppid' => $server, 'exe' => (string) @readlink("$d/exe"), 'fds' => $fds,
+                    'args' => explode("\0", rtrim((string) @file_get_contents("$d/cmdline", false, null, 0, 65536), "\0"))];
+            }
+            return $out;
+        },
+        'root' => fn (int $server): string => "$proc/$server/root",
+        'term' => $o['term'] ?? fn (int $pid): bool => posix_kill($pid, 15),          // SIGTERM (15: the constant needs pcntl)
+        'alive' => $o['alive'] ?? fn (int $pid): bool => is_dir("$proc/$pid"),
+        'nap' => $o['nap'] ?? function (int $ms): void {
+            usleep($ms * 1000);
+        },
         'sessions' => $o['sessions'] ?? fn (array $inst, array $cfg): ?array => jackLiveAsk($inst, $cfg, new JackPlanLive()),
         'tools' => $o['tools'] ?? fn (): array => array_values(array_filter(['nsenter', 'ss'], fn (string $t): bool => !array_filter(['/usr/bin', '/bin', '/usr/sbin', '/sbin'],
             fn (string $d): bool => is_executable("$d/$t")))),
@@ -1003,27 +1171,10 @@ function jackLiveHost(array $o = []): array
         'reset' => function (int $pid, string $peer, int $pport, int $port) use ($run): void {
             $run(['nsenter', '-t', (string) $pid, '-n', 'ss', '-K', '-tnH', 'state', 'established', 'dst', $peer, 'dport', '=', ":$pport", 'sport', '=', ":$port"], 10);
         },
-        'encoding' => $o['encoding'] ?? fn (array $inst, string $device, string $playSession): bool => jackLiveEndEncoding($inst, $device, $playSession),
         'sleep' => $o['sleep'] ?? function (int $s): void {
             sleep($s);
         },
     ];
-}
-
-/** Jellyfin/Emby: DELETE /Videos/ActiveEncodings for one device and play session — the key in a header file, never on a command line */
-function jackLiveEndEncoding(array $inst, string $device, string $playSession): bool
-{
-    @mkdir(RUN_DIR, 0700, true);
-    $headers = RUN_DIR . '/jack-headers.' . getmypid();
-    file_put_contents($headers, jackKeyHeader($inst['type'], jpStr($inst['api_key'])) . "\n");
-    chmod($headers, 0600);
-    try {
-        [$exit] = hostNet(['curl', '-s', '-S', '-f', '-m', '15', '-X', 'DELETE', '-H', "@$headers",
-            $inst['url'] . '/Videos/ActiveEncodings?' . http_build_query(['deviceId' => $device, 'playSessionId' => $playSession])], 20);
-    } finally {
-        @unlink($headers);
-    }
-    return $exit === 0;
 }
 
 /** The Team Lead's point, only while «make the running playback read the pool copy» is on: nsenter and ss there */

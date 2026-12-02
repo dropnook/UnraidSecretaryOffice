@@ -2186,12 +2186,13 @@ function testJackLive(): void
     $d = $dec($askJ, $nowS());
     same('live switch: direct play, one session at that address, exactly one of its connections carried the film — reset that one',
         ['reset', '192.168.1.20', 51234, 4100, 8096], [$d['do'], $d['conn']['peer'] ?? null, $d['conn']['pport'] ?? null, $d['pid'] ?? null, $d['port'] ?? null]);
-    same('live switch: transcoding on Jellyfin/Emby — end that one transcoding; on Plex — nothing', [['encoding', null], ['none', 'plex_transcode']],
-        [[$dec($askJ, $nowS(['method' => 'transcode', 'play_session' => 'p1']))['do'], null], array_values(array_intersect_key($dec($plexAsk, $nowS(['method' => 'transcode'])), ['do' => 1, 'why' => 1]))]);
+    same('live switch: converting on Jellyfin/Emby — end the server\'s converter (with its process verified); on Plex — nothing; no verified process — nothing', [['convert', 4100], ['none', 'plex_transcode'], ['none', 'not_server']],
+        [[$dec($askJ, $nowS(['method' => 'transcode']))['do'], $dec($askJ, $nowS(['method' => 'transcode']))['pid'] ?? null], array_values(array_intersect_key($dec($plexAsk, $nowS(['method' => 'transcode'])), ['do' => 1, 'why' => 1])),
+         array_values(array_intersect_key($dec($askJ, $nowS(['method' => 'transcode']), [], ['why' => 'not_server']), ['do' => 1, 'why' => 1]))]);
     $why = fn (array $d): string => $d['do'] === 'none' ? $d['why'] : $d['do'];
     $idle = array_replace($askJ['session'], ['id' => 's9', 'item' => '', 'path' => '', 'title' => '']);
     $big2 = [...$conns, ['local' => '172.17.0.5', 'lport' => 8096, 'peer' => '192.168.1.20', 'peer_raw' => '192.168.1.20', 'pport' => 51300, 'bytes' => 20 << 20]];
-    same('live switch: … and every reason to do nothing', ['gone', 'no_answer', 'no_ids', 'not_local', 'not_server', 'no_address', 'shared_address', 'shared_address', 'no_connection',
+    same('live switch: … and every reason to do nothing', ['gone', 'no_answer', 'convert', 'not_local', 'not_server', 'no_address', 'shared_address', 'shared_address', 'no_connection',
         'no_connection', 'two_connections', 'learnt', 'reset', 'reset'],
         array_map($why, [$dec($askJ, $nowS(['item' => 'other'])), $dec($askJ, null), $dec($askJ, $nowS(['method' => 'transcode', 'play_session' => ''])),
             $dec($askJ, $nowS(), [], ['why' => 'not_local']), $dec($askJ, $nowS(), [], ['why' => 'not_server']), $dec($askJ, $nowS(['address' => ''])),
@@ -2317,16 +2318,111 @@ function testJackLive(): void
     $did = [];
     same('live switch done: nsenter or ss missing — said by name, nothing run', [['result' => 'none', 'why' => 'tools', 'missing' => 'nsenter, ss'], []],
         [jackLiveSwitch($askJ, $settings, "$t/data", $world(['tools' => ['nsenter', 'ss']])), $did]);
+    // (11) converting (round 3): the server's own converter of this film ended, its unfinished last segment removed
     $tr = $sessA;
     $tr['PlayState']['PlayMethod'] = 'Transcode';
+    $tr['TranscodingInfo'] = ['VideoCodec' => 'h264'];
     $trS = jackLiveSessions('jellyfin', [$tr])[0];
+    $film = $trS['path'];                       // the film as the server sees it: /m/Filme/A/a.mkv
+    $segDir = "$proc/4101/root/cache/transcodes";
+    // a stand-in process: stat (its parent), exe, open files, command line
+    $mkProc = function (int $pid, int $ppid, string $exe, array $fds, array $args) use ($proc): void {
+        @mkdir("$proc/$pid/fd", 0777, true);
+        file_put_contents("$proc/$pid/stat", "$pid (" . basename($exe) . ") S $ppid 1 1 0 -1");
+        @unlink("$proc/$pid/exe");
+        symlink($exe, "$proc/$pid/exe");
+        foreach ($fds as $n => $f) {
+            symlink($f, "$proc/$pid/fd/" . ($n + 3));
+        }
+        file_put_contents("$proc/$pid/cmdline", implode("\0", $args) . "\0");
+    };
+    $hls = fn (string $hash): array => ['/usr/lib/jellyfin-ffmpeg/ffmpeg', '-i', "file:$film", '-f', 'hls', '-hls_time', '3', '-hls_segment_filename', "/cache/transcodes/$hash%d.ts", "/cache/transcodes/$hash.m3u8"];
+    $convWorld = function (array $over = []) use ($world, $mkProc, $hls, $film, $segDir, $proc, &$did): array {
+        $h = $world(['sessions' => $over['sessions'] ?? null] + $over);
+        $mkProc(5001, 4101, '/usr/lib/jellyfin-ffmpeg/ffmpeg', [$film, '/cache/transcodes/abc9.ts'], $over['args'] ?? $hls('abc'));                // THE converter
+        $mkProc(5002, 4101, '/usr/lib/jellyfin-ffmpeg/ffmpeg', ['/m/Filme/B/b.mkv'], $hls('bbb'));                                              // another film's
+        $mkProc(5003, 9999, '/usr/lib/jellyfin-ffmpeg/ffmpeg', [$film], $hls('ccc'));                                                          // another server's ffmpeg
+        $mkProc(5004, 4101, '/bin/sh', [$film], ['/bin/sh', '-c', 'ffmpeg']);                                                                  // a child that is no converter
+        $mkProc(5006, 4101, '/usr/lib/jellyfin-ffmpeg/ffmpeg-wrapper', [$film], $hls('eee'));                                                  // a name like it, not it
+        if (!empty($over['second'])) {
+            $mkProc(5007, 4101, '/usr/lib/jellyfin-ffmpeg/ffmpeg', [$film], $hls('fff'));                                                     // a second viewer converting the same film
+        }
+        @mkdir($segDir, 0777, true);
+        foreach (['abc9.ts', 'abc10.ts', 'abc101.ts', 'abc.m3u8', 'abc-1.ts', 'abc102.ts.tmp', 'abcx101.ts', 'bbb200.ts', 'fff3.ts', 'fff4.ts'] as $f) {
+            file_put_contents("$segDir/$f", 'x');
+        }
+        $h['term'] = function (int $pid) use (&$did, $proc, $over): bool {
+            $did[] = "term $pid";
+            if (!($over['stuck'] ?? false)) {
+                exec('rm -rf ' . escapeshellarg("$proc/$pid"));
+                @unlink("$proc/700/fd/5");                   // shfs closes the array copy with it
+            }
+            return true;
+        };
+        $h['nap'] = function (int $ms): void {
+        };
+        return $h;
+    };
     $did = [];
-    $sw = jackLiveSwitch(['session' => $trS] + $askJ, $settings, "$t/data", $world(['sessions' => [[$trS], [$trS]]]), 7300);
-    same('live switch done: transcoding on Jellyfin — the one call (its device and play session), no connection looked at, switched, learnt per play method',
-        [['result' => 'switched', 'how' => 'encoding', 'fails' => 0], ['encoding d1 p1', 'sleep 30'], 'fine'], [$sw, $did, jackLivePlayers("$t/data")[jackLivePlayerKey('jellyfin', 'Jellyfin Web', 'transcode')]['result'] ?? null]);
+    $sw = jackLiveSwitch(['session' => $trS] + $askJ, $settings, "$t/data", $convWorld(['sessions' => [[$trS], [$trS]], 'reopen' => false]), 7300);
+    $left = array_values(array_diff(scandir($segDir), ['.', '..']));
+    sort($left);
+    same('live convert: exactly the server\'s converter of this film ended (never another film\'s, another server\'s, a non-converter child, a look-alike), its highest-numbered segment of exactly its pattern removed (101, not 10 or 9), the playlist, -1, .tmp and the others\' files untouched; the array copy closed — switched, learnt per play method',
+        [['result' => 'switched', 'how' => 'convert', 'ended' => 1, 'tidy' => 'removed', 'fails' => 0], ['term 5001'],
+         ['abc-1.ts', 'abc.m3u8', 'abc10.ts', 'abc102.ts.tmp', 'abc9.ts', 'abcx101.ts', 'bbb200.ts', 'fff3.ts', 'fff4.ts'], 'fine', [true, true, true]],
+        [$sw, array_values(preg_grep('/^term /', $did)), $left, jackLivePlayers("$t/data")[jackLivePlayerKey('jellyfin', 'Jellyfin Web', 'transcode')]['result'] ?? null,
+         [is_dir("$proc/5002"), is_dir("$proc/5003"), is_dir("$proc/5004")]], json_encode($did));
     $did = [];
-    same('live switch done: the server refused the call — said, nothing learnt beyond', [['result' => 'none', 'why' => 'call_failed', 'how' => 'encoding'], ['encoding d1 p1']],
-        [jackLiveSwitch(['session' => $trS] + $askJ, $settings, "$t/data", $world(['sessions' => [[$trS]], 'encoding' => false])), $did]);
+    $sw = jackLiveSwitch(['session' => $trS] + $askJ, $settings, "$t/data", $convWorld(['sessions' => [[$trS], [$trS]], 'reopen' => false, 'second' => true]), 7310);
+    same('live convert: two viewers converting the same film — both converters ended, each one\'s last segment removed', [['result' => 'switched', 'how' => 'convert', 'ended' => 2, 'tidy' => 'removed', 'fails' => 0], ['term 5001', 'term 5007'], false, true],
+        [$sw, array_values(preg_grep('/^term /', $did)), is_file("$segDir/fff4.ts"), is_file("$segDir/fff3.ts")]);
+    $did = [];
+    same('live convert: a progressive conversion (no segment pattern) — nothing ended', [['result' => 'none', 'why' => 'not_hls', 'how' => 'convert'], []],
+        [jackLiveSwitch(['session' => $trS] + $askJ, $settings, "$t/data", $convWorld(['sessions' => [[$trS]], 'args' => ['/usr/lib/jellyfin-ffmpeg/ffmpeg', '-i', "file:$film", '-f', 'mp4', 'pipe:1']])),
+         array_values(preg_grep('/^term /', $did))]);
+    $did = [];
+    same('live convert: the converter does not end — not_ended, never SIGKILL, nothing removed, nothing learnt beyond', [['result' => 'none', 'why' => 'not_ended', 'how' => 'convert'], ['term 5001'], true],
+        [jackLiveSwitch(['session' => $trS] + $askJ, $settings, "$t/data", $convWorld(['sessions' => [[$trS]], 'stuck' => true])), array_values(preg_grep('/^term /', $did)), is_file("$segDir/abc101.ts")]);
+    foreach ([['abc..%d.ts', 'tidy'], ['/cache/../etc/abc%d.ts', 'unsafe'], ['/cache/transcodes/abc%d%d.ts', 'unsafe'], ['cache/transcodes/abc%d.ts', 'unsafe'], ['/cache/transcodes/abc%s%d.ts', 'unsafe']] as [$pattern, $want]) {
+        if ($want === 'tidy') {
+            continue;
+        }
+        same("live convert: a pattern that isn't safe ($pattern) — nothing removed", ['unsafe', true], [jackLiveSegTidy("$proc/4101/root", $pattern), is_file("$segDir/abc101.ts")]);
+    }
+    @mkdir("$proc/4101/root/cachelink", 0777, true);
+    @symlink($segDir, "$proc/4101/root/cachelink/transcodes");
+    same('live convert: a folder reached through a symlink — nothing removed', ['unsafe', true], [jackLiveSegTidy("$proc/4101/root", '/cachelink/transcodes/abc%d.ts'), is_file("$segDir/abc101.ts")]);
+    same('live convert: the pattern from the command line — Jellyfin\'s hls_segment_filename, Emby\'s segment muxer (its last argument), none for a progressive one',
+        ['/cache/transcodes/abc%d.ts', '/config/transcoding-temp/DD894B/DD894B_%d.ts', null],
+        [jackLiveSegPattern($hls('abc')), jackLiveSegPattern(['/bin/ffmpeg', '-i', '/media/x.mkv', '-f', 'segment', '-segment_list', '/config/transcoding-temp/DD894B/DD894B.m3u8', '-segment_write_temp', '1', '/config/transcoding-temp/DD894B/DD894B_%d.ts']),
+         jackLiveSegPattern(['/bin/ffmpeg', '-i', '/media/x.mkv', '-f', 'mp4', 'pipe:1'])]);
+    same('live convert: the converters among the server\'s children, pure — the ffmpeg child with exactly this film open, Emby\'s /bin/ffmpeg too; a path that only begins like it not',
+        [[5001], [7], []],
+        [jackLiveConverters([5001 => ['ppid' => 4101, 'exe' => '/usr/lib/jellyfin-ffmpeg/ffmpeg', 'fds' => [$film]], 5009 => ['ppid' => 4101, 'exe' => '/usr/lib/jellyfin-ffmpeg/ffmpeg', 'fds' => ["$film.part"]]], 4101, $film),
+         jackLiveConverters([7 => ['ppid' => 3, 'exe' => '/bin/ffmpeg', 'fds' => ['/media/Filme/Z/z.mkv']]], 3, '/media/Filme/Z/z.mkv'),
+         jackLiveConverters([7 => ['ppid' => 3, 'exe' => '/bin/ffmpeg', 'fds' => ['/media/Filme/Z/z.mkv']]], 3, '/media/Filme/Z')]);
+    $did = [];
+    $cw = $convWorld(['sessions' => [[$trS]]]);
+    exec('rm -rf ' . escapeshellarg("$proc/5001"));
+    unlink("$proc/700/fd/5");
+    symlink("$t/disk2/Filme/A/a.mkv (deleted)", "$proc/700/fd/5");
+    same('live convert: no converter of this film while the array copy is still open — none (no_converter)', ['result' => 'none', 'why' => 'no_converter', 'how' => 'convert'],
+        jackLiveSwitch(['session' => $trS] + $askJ, $settings, "$t/data", $cw));
+    $cw = $convWorld(['sessions' => [[$trS]]]);
+    exec('rm -rf ' . escapeshellarg("$proc/5001"));
+    $calls = 0;
+    $open0 = $cw['open'];
+    $cw['open'] = function () use (&$calls, $open0): array { return $calls++ === 0 ? $open0() : []; };
+    same('live convert: no converter, and the array copy closed meanwhile — finished (a re-pack done), nothing ended', ['result' => 'finished', 'how' => 'convert'],
+        jackLiveSwitch(['session' => $trS] + $askJ, $settings, "$t/data", $cw));
+    @unlink("$t/data/" . JACK_LIVE_PLAYERS);
+    jackLiveSwitch(['session' => $trS] + $askJ, $settings, "$t/data", $convWorld(['sessions' => [[$trS], []], 'reopen' => false]), 7400);
+    jackLiveSwitch(['session' => $trS] + $askJ, $settings, "$t/data", $convWorld(['sessions' => [[$trS], []], 'reopen' => false]), 7500);
+    $did = [];
+    same('live convert: a player that stopped twice in a row after its conversion was ended — never again (learnt per server, player and «converting»)',
+        ['failed', ['result' => 'none', 'why' => 'learnt'], []],
+        [jackLivePlayers("$t/data")[jackLivePlayerKey('jellyfin', 'Jellyfin Web', 'transcode')]['result'] ?? null,
+         jackLiveSwitch(['session' => $trS] + $askJ, $settings, "$t/data", $convWorld(['sessions' => [[$trS]]])), array_values(preg_grep('/^term /', $did))]);
     same('live switch done: settings changed meanwhile (another server at that place) — nothing', ['result' => 'none', 'why' => 'settings'],
         jackLiveSwitch(['url' => 'http://other'] + $askJ, $settings, "$t/data", $world()));
     same('live check: the Team Lead\'s point only while the switch is on — nsenter and ss there, or which is missing',

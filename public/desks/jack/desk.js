@@ -1341,7 +1341,7 @@ function historySection() {
  * never on and nothing is there (an older agent: no `live`).
  */
 const LIVE_WHYS = ['no_answer', 'gone', 'learnt', 'plex_transcode', 'no_ids', 'not_local', 'no_process', 'not_server', 'no_address', 'shared_address', 'no_connection', 'two_connections', 'tools',
-  'call_failed', 'reset_failed', 'settings', 'name', 'source', 'on_pool', 'share_root', 'room', 'budget', 'copy', 'array', 'busy', 'failed', 'jack_running',
+  'call_failed', 'reset_failed', 'settings', 'no_converter', 'not_hls', 'not_ended', 'name', 'source', 'on_pool', 'share_root', 'room', 'budget', 'copy', 'array', 'busy', 'failed', 'jack_running',
   'jack_moverelli_running', 'jack_mover_running', 'jack_backup_running', 'jack_list_lost', 'jack_live_no_list'];
 /** A reason he wrote (a code of his, or a refusal's key: its error text) */
 function liveWhy(code, params) {
@@ -1353,6 +1353,10 @@ function liveSwitchText(sw, after) {
   if (sw.result === 'none') return T('live.switch.none', { why: liveWhy(sw.why, { missing: sw.missing || '' }) });
   // stopped: the first time in a row (fails 1) or the second (from then on left alone); an older entry without the count: the second
   if (sw.result === 'not_back' && sw.fails === 1) return T('live.switch.not_back_once');
+  // the server's conversion ended (round 3): how many, and whether its unfinished last piece could be removed
+  if (sw.result === 'switched' && sw.how === 'convert') {
+    return T('live.switch.converted', { n: Math.max(1, Number(sw.ended) || 1) }) + (sw.tidy === 'skipped' ? ' ' + T('live.switch.tidy_skipped') : '');
+  }
   return T(`live.switch.${sw.result}`, { seconds: after });
 }
 function liveEntryRow(e, after) {
