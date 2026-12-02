@@ -2354,7 +2354,11 @@ function testJackLive(): void
         $h['term'] = function (int $pid) use (&$did, $proc, $over): bool {
             $did[] = "term $pid";
             if (!($over['stuck'] ?? false)) {
-                exec('rm -rf ' . escapeshellarg("$proc/$pid"));
+                if ($pid === 5001) {             // the first one stays a zombie its server has not reaped yet: ended all the same
+                    file_put_contents("$proc/$pid/stat", "$pid (ffmpeg) Z 4101 1 1 0 -1");
+                } else {
+                    exec('rm -rf ' . escapeshellarg("$proc/$pid"));
+                }
                 @unlink("$proc/700/fd/5");                   // shfs closes the array copy with it
             }
             return true;

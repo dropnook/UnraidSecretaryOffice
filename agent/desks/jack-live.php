@@ -1140,7 +1140,11 @@ function jackLiveHost(array $o = []): array
         },
         'root' => fn (int $server): string => "$proc/$server/root",
         'term' => $o['term'] ?? fn (int $pid): bool => posix_kill($pid, 15),          // SIGTERM (15: the constant needs pcntl)
-        'alive' => $o['alive'] ?? fn (int $pid): bool => is_dir("$proc/$pid"),
+        // gone, or a zombie its server has not reaped yet (state Z after its last «)»: it holds no file any more — seen on the VM)
+        'alive' => $o['alive'] ?? function (int $pid) use ($proc): bool {
+            $st = @file_get_contents("$proc/$pid/stat", false, null, 0, 1024);
+            return is_string($st) && !in_array(substr(trim(substr($st, (int) strrpos($st, ')') + 1)), 0, 1), ['Z', 'X'], true);
+        },
         'nap' => $o['nap'] ?? function (int $ms): void {
             usleep($ms * 1000);
         },
