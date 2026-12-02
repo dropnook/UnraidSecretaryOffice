@@ -701,105 +701,113 @@
     "rel": "Familienfilme/Sommerferien am See (2019)/Sommerferien am See.mkv",
     "disk": "disk2",
     "bytes": 4509715660,
-    "method": "direct",
+    "method": "transcode",
     "client": "Emby Web",
     "device": "Chrome",
     "result": "fetched",
     "switch": {
      "result": "switched",
-     "how": "reset"
+     "how": "convert",
+     "ended": 1,
+     "tidy": "skipped"
     }
    },
    {
-    "time": 1791892800,
-    "finished": 1791892850,
-    "server": "FamilienServer",
-    "type": "emby",
+    "time": 1791894600,
+    "finished": 1791894650,
+    "server": "FamilienPlex",
+    "type": "plex",
     "user": "Opa",
     "title": "Familienfest – Teil 2",
     "rel": "Familienserien/Familienfest/Staffel 1/Teil 2.mkv",
     "disk": "disk1",
     "bytes": 1717986918,
     "method": "transcode",
-    "client": "Emby for Android",
+    "client": "Plex for Android",
     "device": "Tablet",
     "result": "fetched",
     "switch": {
-     "result": "switched",
-     "how": "encoding"
+     "result": "none",
+     "why": "plex_transcode"
     }
    },
    {
-    "time": 1791874000,
-    "finished": 1791874050,
+    "time": 1791891200,
+    "finished": 1791891250,
     "server": "FamilienServer",
     "type": "emby",
     "user": "Leo",
-    "title": "Der erste Schultag",
-    "rel": "Familienfilme/Der erste Schultag (2021)/Der erste Schultag.mp4",
-    "disk": "disk3",
-    "bytes": 2469606195,
+    "title": "Skitag in den Bergen",
+    "rel": "Familienfilme/Skitag (2020)/Skitag.mkv",
+    "disk": "disk2",
+    "bytes": 3328599654,
     "method": "direct",
     "client": "Kodi",
     "device": "Wohnzimmer",
     "result": "fetched",
     "switch": {
      "result": "not_back",
-     "how": "reset"
+     "how": "reset",
+     "fails": 1
     }
    },
    {
-    "time": 1791850000,
-    "finished": 1791850000,
+    "time": 1791891000,
+    "finished": 1791891000,
+    "first": 1791890820,
+    "times": 3,
     "server": "FamilienServer",
     "type": "emby",
-    "user": "Mia",
+    "user": "Leo",
     "title": "Skitag in den Bergen",
     "rel": "Familienfilme/Skitag (2020)/Skitag.mkv",
     "disk": "disk2",
     "bytes": 3328599654,
     "method": "direct",
-    "client": "Emby Web",
-    "device": "Chrome",
-    "result": "refused",
-    "why": "jack_moverelli_running"
-   },
-   {
-    "time": 1791810000,
-    "finished": 1791810000,
-    "server": "FamilienServer",
-    "type": "emby",
-    "user": "Leo",
-    "title": "Geburtstag im Garten",
-    "rel": "Familienfilme/Geburtstag (2018)/Geburtstag.mkv",
-    "disk": "disk1",
-    "bytes": 5368709120,
-    "method": "direct",
     "client": "Kodi",
     "device": "Wohnzimmer",
+    "result": "refused",
+    "why": "jack_mover_running"
+   },
+   {
+    "time": 1791874000,
+    "finished": 1791874050,
+    "server": "FamilienServer",
+    "type": "emby",
+    "user": "Mia",
+    "title": "Der erste Schultag",
+    "rel": "Familienfilme/Der erste Schultag (2021)/Der erste Schultag.mp4",
+    "disk": "disk3",
+    "bytes": 2469606195,
+    "method": "direct",
+    "client": "Emby Web",
+    "device": "Chrome",
     "result": "fetched",
     "switch": {
-     "result": "none",
-     "why": "shared_address"
+     "result": "switched",
+     "how": "reset",
+     "fails": 0
     }
    }
   ],
   "players": [
    {
+    "key": "emby|Emby Web|transcode",
+    "type": "emby",
+    "client": "Emby Web",
+    "method": "transcode",
+    "result": "fine",
+    "fails": 0,
+    "at": 1791898250
+   },
+   {
     "key": "emby|Kodi|direct",
     "type": "emby",
     "client": "Kodi",
     "method": "direct",
-    "result": "failed",
-    "at": 1791874050
-   },
-   {
-    "key": "emby|Emby for Android|transcode",
-    "type": "emby",
-    "client": "Emby for Android",
-    "method": "transcode",
-    "result": "fine",
-    "at": 1791892850
+    "result": "once",
+    "fails": 1,
+    "at": 1791891250
    },
    {
     "key": "emby|Emby Web|direct",
@@ -807,7 +815,17 @@
     "client": "Emby Web",
     "method": "direct",
     "result": "fine",
-    "at": 1791898250
+    "fails": 0,
+    "at": 1791874050
+   },
+   {
+    "key": "emby|Infuse|direct",
+    "type": "emby",
+    "client": "Infuse",
+    "method": "direct",
+    "result": "failed",
+    "fails": 2,
+    "at": 1791840000
    }
   ]
  }
