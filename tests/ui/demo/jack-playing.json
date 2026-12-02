@@ -748,7 +748,8 @@
     "switch": {
      "result": "not_back",
      "how": "reset",
-     "fails": 1
+     "stops": 1,
+     "told": true
     }
    },
    {
@@ -796,36 +797,56 @@
     "type": "emby",
     "client": "Emby Web",
     "method": "transcode",
-    "result": "fine",
-    "fails": 0,
-    "at": 1791898250
+    "at": 1791898250,
+    "last": "",
+    "back": 0,
+    "stops": 0,
+    "leave": false,
+    "told": "",
+    "day": "",
+    "day_stops": 0
    },
    {
     "key": "emby|Kodi|direct",
     "type": "emby",
     "client": "Kodi",
     "method": "direct",
-    "result": "once",
-    "fails": 1,
-    "at": 1791891250
+    "at": 1791891250,
+    "last": "stopped",
+    "back": 2,
+    "stops": 1,
+    "leave": false,
+    "told": "2026-12-02",
+    "day": "2026-12-02",
+    "day_stops": 1
    },
    {
     "key": "emby|Emby Web|direct",
     "type": "emby",
     "client": "Emby Web",
     "method": "direct",
-    "result": "fine",
-    "fails": 0,
-    "at": 1791874050
+    "at": 1791874050,
+    "last": "back",
+    "back": 5,
+    "stops": 0,
+    "leave": false,
+    "told": "",
+    "day": "",
+    "day_stops": 0
    },
    {
     "key": "emby|Infuse|direct",
     "type": "emby",
     "client": "Infuse",
     "method": "direct",
-    "result": "failed",
-    "fails": 2,
-    "at": 1791840000
+    "at": 1791840000,
+    "last": "stopped",
+    "back": 0,
+    "stops": 3,
+    "leave": true,
+    "told": "2026-12-01",
+    "day": "2026-12-01",
+    "day_stops": 2
    }
   ]
  }

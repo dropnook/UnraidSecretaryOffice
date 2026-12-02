@@ -11,8 +11,8 @@ declare(strict_types=1);
  * direct stream are one HTTP request of the player = one open file on /mnt/diskN inside shfs, for as long as that request
  * lives — also after a pool copy exists and the array file is gone; every NEW request opens the pool copy. A reset of that
  * one TCP connection (kernel SOCK_DESTROY via `ss -K` in the server's network namespace) makes the player ask again from
- * where it was (Chrome, VLC, an ffmpeg player with reconnect) — or stop (an ffmpeg player without reconnect): learnt per
- * player. Transcoding on Jellyfin/Emby: `DELETE /Videos/ActiveEncodings` ends that one ffmpeg, the next segment request
+ * where it was (Chrome, VLC, an ffmpeg player with reconnect) — or stop (an ffmpeg player without reconnect): counted per
+ * player, a stop told once a day (round 5: no automatic «never again» — the owner sets a player to «don't interrupt»). Transcoding on Jellyfin/Emby: `DELETE /Videos/ActiveEncodings` ends that one ffmpeg, the next segment request
  * starts a new one on the pool copy. Plex has no such call.
  *
  * Three settings in his setup («More»): `live` (off), `live_wait` (minutes a playback must run before he fetches it, 1–30,
@@ -28,7 +28,7 @@ declare(strict_types=1);
  *
  * Files: RAM (RUNDIR_FILES) jack-playing-seen.json (first seen per session and item), jack-playing-ask.json (the candidate
  * handed to the fetch), jack-playing-run.json (the fetch at work); his data folder live.json (what he fetched, ≤ 20),
- * live-players.json (what he learnt per player), live-status.json (the fetch's result as the run wrote it).
+ * live-players.json (the players he met: counts and the owner's setting), live-status.json (the fetch's result as the run wrote it).
  */
 
 const JACK_LIVE_EVERY      = 60;          // s between two looks
@@ -45,7 +45,7 @@ const JACK_LIVE_LOG        = 'live.json';
 const JACK_LIVE_PLAYERS    = 'live-players.json';
 const JACK_LIVE_STATUS     = 'live-status.json';
 const JACK_LIVE_KEEP       = 20;          // fetches kept for his page
-const JACK_LIVE_PLAYERS_MAX = 100;        // players learnt
+const JACK_LIVE_PLAYERS_MAX = 100;        // players kept on his page
 const JACK_LIVE_SEEN_MAX   = 50;          // sessions remembered between two looks
 const JACK_LIVE_FILM_BYTES = 16 << 20;    // a connection that carried this much is a film's, never an API call's
 const JACK_LIVE_AFTER      = 30;          // s after the switch before the sessions are asked once more
@@ -585,6 +585,10 @@ function jackLiveJob(array $o = []): int
         if (!in_array($entry['why'] ?? null, ['busy', 'array'], true)) {
             jackLiveTriedAdd($runDir, jackLiveKey($ask['inst'], $s), $now);
         }
+        if ($done && $live['switch']) {
+            // the player met: on his page from now on with the owner's setting (round 5)
+            jackLiveMeet($dir, $ask['type'], $s['client'], $s['method'], $wall());
+        }
         if ($done) {
             $entry['switch'] = $live['switch'] ? ($o['switch'] ?? 'jackLiveSwitch')($ask, $settings, $dir) : ['result' => 'off'];
         }
@@ -738,12 +742,32 @@ function jackLiveIsServer(string $type, string $comm, string $cmdline): bool
         || ($type === 'jellyfin' && (bool) preg_match('#/jellyfin(\.dll)?(\s|$)#', str_replace("\0", ' ', $cmdline)));
 }
 
-/** What he learnt per player: key «type|client|method» => {type, client, method, result: fine|once|failed, fails, at} */
+/**
+ * The players he met (round 5, the owner 2026-12-02: no automatic «never again» — he tells, the owner decides): key
+ * «type|client|method» => {type, client, method, at (last seen, wall clock), last: back|stopped|'' (what happened the last
+ * time he interrupted it), back, stops (how often it came back / stopped), leave (the OWNER's setting «don't interrupt»;
+ * only his click changes it), told (the day, Y-m-d, he last told about it), day (Y-m-d) and day_stops (its stops that day)}.
+ * Read tolerant: an entry of round 2–4 ({result: fine|once|failed, fails}) becomes its counts — never «leave»: that only the
+ * owner sets.
+ */
 function jackLivePlayers(string $dir = JACK_DATA): array
 {
     $j = readJson("$dir/" . JACK_LIVE_PLAYERS);
-    return array_filter(($j['v'] ?? null) === 1 && is_array($j['players'] ?? null) ? $j['players'] : [],
-        fn ($p) => is_array($p) && in_array($p['result'] ?? null, ['fine', 'once', 'failed'], true) && is_int($p['at'] ?? null));
+    $out = [];
+    foreach (($j['v'] ?? null) === 1 && is_array($j['players'] ?? null) ? $j['players'] : [] as $key => $p) {
+        if (!is_array($p) || !is_int($p['at'] ?? null) || !is_string($p['type'] ?? null) || !is_string($p['client'] ?? null) || !is_string($p['method'] ?? null)) {
+            continue;
+        }
+        $old = $p['result'] ?? null;
+        $last = in_array($p['last'] ?? null, ['back', 'stopped'], true) ? $p['last'] : match ($old) { 'fine' => 'back', 'once', 'failed' => 'stopped', default => '' };
+        $out[(string) $key] = ['type' => $p['type'], 'client' => $p['client'], 'method' => $p['method'], 'at' => $p['at'], 'last' => $last,
+            'back' => is_int($p['back'] ?? null) ? max(0, $p['back']) : ($old === 'fine' ? 1 : 0),
+            'stops' => is_int($p['stops'] ?? null) ? max(0, $p['stops']) : (in_array($old, ['once', 'failed'], true) ? max(1, (int) ($p['fails'] ?? 1)) : 0),
+            'leave' => ($p['leave'] ?? null) === true,
+            'told' => is_string($p['told'] ?? null) ? $p['told'] : '', 'day' => is_string($p['day'] ?? null) ? $p['day'] : '',
+            'day_stops' => is_int($p['day_stops'] ?? null) ? max(0, $p['day_stops']) : 0];
+    }
+    return $out;
 }
 
 function jackLivePlayerKey(string $type, string $client, string $method): string
@@ -751,29 +775,77 @@ function jackLivePlayerKey(string $type, string $client, string $method): string
     return "$type|$client|$method";
 }
 
-/**
- * One player learnt (round 2, A4): it came back — fine, its count of stops back to 0; it did not — one more stop in a row:
- * once, then failed at the second; failed stays failed (only «Forget» on his page undoes it). Answer: the stops in a row.
- */
-function jackLiveLearn(string $dir, string $type, string $client, string $method, bool $fine, int $now): int
+/** The players written back (newest JACK_LIVE_PLAYERS_MAX kept; those the owner set to «don't interrupt» first) */
+function jackLivePlayersWrite(string $dir, array $all): void
 {
-    $all = jackLivePlayers($dir);
-    $key = jackLivePlayerKey($type, $client, $method);
-    if (($all[$key]['result'] ?? null) === 'failed') {
-        return (int) ($all[$key]['fails'] ?? 2);
-    }
-    $fails = $fine ? 0 : (int) ($all[$key]['fails'] ?? 0) + 1;
-    $all[$key] = ['type' => $type, 'client' => $client, 'method' => $method, 'result' => $fine ? 'fine' : ($fails >= 2 ? 'failed' : 'once'), 'fails' => $fails, 'at' => $now];
     if (count($all) > JACK_LIVE_PLAYERS_MAX) {
-        uasort($all, fn (array $a, array $b): int => [$b['result'] === 'failed', $b['at']] <=> [$a['result'] === 'failed', $a['at']]);
+        uasort($all, fn (array $a, array $b): int => [$b['leave'], $b['at']] <=> [$a['leave'], $a['at']]);
         $all = array_slice($all, 0, JACK_LIVE_PLAYERS_MAX, true);
     }
     jackDataDir($dir);
-    writeAtomic("$dir/" . JACK_LIVE_PLAYERS, jsonEncode(['v' => 1, 'players' => $all]), 0600, 0, 0);
-    return $fails;
+    writeAtomic("$dir/" . JACK_LIVE_PLAYERS, jsonEncode(['v' => 1, 'players' => (object) $all]), 0600, 0, 0);
 }
 
-/** Action live_forget: what he learnt of one player forgotten (the key as his page lists it) */
+/** A player met (a fetch of its playback with the switch on): on his page from now on, so the owner can set it — nothing counted */
+function jackLiveMeet(string $dir, string $type, string $client, string $method, int $now): void
+{
+    $all = jackLivePlayers($dir);
+    $key = jackLivePlayerKey($type, $client, $method);
+    $all[$key] = ($all[$key] ?? ['type' => $type, 'client' => $client, 'method' => $method, 'last' => '', 'back' => 0, 'stops' => 0, 'leave' => false,
+                                 'told' => '', 'day' => '', 'day_stops' => 0]) + [];
+    $all[$key]['at'] = $now;
+    jackLivePlayersWrite($dir, $all);
+}
+
+/**
+ * What happened when he interrupted a player (round 5): it came back — counted; it did not — counted, and told once a day
+ * (the first stop of a day: `tell` true, the day noted; further stops that day only counted). He keeps switching it either
+ * way — only the owner's «don't interrupt» stops that. Answer: {stops, tell}.
+ */
+function jackLiveLearn(string $dir, string $type, string $client, string $method, bool $back, int $now): array
+{
+    $all = jackLivePlayers($dir);
+    $key = jackLivePlayerKey($type, $client, $method);
+    $p = $all[$key] ?? ['type' => $type, 'client' => $client, 'method' => $method, 'last' => '', 'back' => 0, 'stops' => 0, 'leave' => false,
+                        'told' => '', 'day' => '', 'day_stops' => 0];
+    $day = date('Y-m-d', $now);
+    $tell = false;
+    if ($back) {
+        $p['back']++;
+        $p['last'] = 'back';
+    } else {
+        $p['stops']++;
+        $p['last'] = 'stopped';
+        $p['day_stops'] = $p['day'] === $day ? $p['day_stops'] + 1 : 1;
+        $p['day'] = $day;
+        if ($p['told'] !== $day) {
+            $p['told'] = $day;
+            $tell = true;
+        }
+    }
+    $p['at'] = $now;
+    $all[$key] = $p;
+    jackLivePlayersWrite($dir, $all);
+    return ['stops' => $p['stops'], 'tell' => $tell];
+}
+
+/** Action live_player: the owner's setting for one player — «switch» (the default) or «leave» (never interrupted) */
+function jackLivePlayerSet(string $key, string $mode, string $dir = JACK_DATA): array
+{
+    if (!in_array($mode, ['switch', 'leave'], true)) {
+        throw new Problem('bad_request');
+    }
+    $all = jackLivePlayers($dir);
+    if (!isset($all[$key])) {
+        throw new Problem('unknown_target', ['target' => mb_substr($key, 0, 80)]);
+    }
+    $all[$key]['leave'] = $mode === 'leave';
+    jackLivePlayersWrite($dir, $all);
+    logLine("Jack Streamer: live — the player $key set to «" . ($mode === 'leave' ? "don't interrupt" : 'switch') . '» on his page');
+    return ['ok' => true, 'state' => jackScan()];
+}
+
+/** Action live_forget: one player taken off his list (met again, it comes back with the default «switch») */
 function jackLiveForget(string $key, string $dir = JACK_DATA): array
 {
     $all = jackLivePlayers($dir);
@@ -781,9 +853,32 @@ function jackLiveForget(string $key, string $dir = JACK_DATA): array
         throw new Problem('unknown_target', ['target' => mb_substr($key, 0, 80)]);
     }
     unset($all[$key]);
-    writeAtomic("$dir/" . JACK_LIVE_PLAYERS, jsonEncode(['v' => 1, 'players' => (object) $all]), 0600, 0, 0);
-    logLine("Jack Streamer: live — forgot what he learnt of the player $key");
+    jackLivePlayersWrite($dir, $all);
+    logLine("Jack Streamer: live — the player $key taken off his list");
     return ['ok' => true, 'state' => jackScan()];
+}
+
+/**
+ * The notification when a player did not come back (round 5): the office's one path (officeNotify(), the Team Lead's gate,
+ * mail when the owner set it up), warning, event live_not_back — which player (name, server, way of playing), whose
+ * playback, which film, when, and where to change it. $send (the tests): the call instead of officeNotify().
+ */
+function jackLiveTell(array $ask, array $s, int $time, ?callable $send = null): bool
+{
+    $lang = officeNotifyLang();
+    $p = ['player' => $s['client'] !== '' ? $s['client'] : officeNotifyText('jack', 'live.client_unknown', [], $lang),
+          'device' => $s['device'] !== '' ? $s['device'] : '-', 'server' => $ask['server'], 'user' => $s['user'] !== '' ? $s['user'] : '-',
+          'title' => $s['title'] !== '' ? $s['title'] : $ask['rel'], 'time' => date('H:i', $time),
+          'method' => officeNotifyText('jack', "live.method.{$s['method']}", [], $lang)];
+    $subject = officeNotifyText('jack', 'notify.live_not_back_subject', $p, $lang);
+    $text = officeNotifyText('jack', 'notify.live_not_back', $p, $lang);
+    try {
+        return $send !== null ? (bool) $send($subject, $text)
+            : officeNotify($subject, $text, 'warning', '', officeNotifyLink('#/jack/runs'), 'jack', 'live_not_back');
+    } catch (Throwable $e) {
+        logLine("Jack Streamer: live — the notification failed: {$e->getMessage()}");
+        return false;
+    }
 }
 
 // ===================================================================== the switch: the decision
@@ -806,7 +901,7 @@ function jackLiveFind(array $ask, ?array $sessions): ?array
  * (jackLiveServerChecked(): the listener in its namespace verified by name); $conns: jackLiveConnections() in its namespace.
  * Answer {do: convert|reset|none, why?, session?, conn?, pid?, port?}:
  *   gone / no_answer  the playback is no longer there / the server didn't answer
- *   learnt            the player (server type + client + play method) stopped twice in a row when interrupted: never again
+ *   leave             the OWNER set this player (server type + client + play method) to «don't interrupt» on the page
  *   converting        Jellyfin/Emby: end the server's own converter of this film (jackLiveConverters(); round 3, measured:
  *                     the server starts it again from the pool copy when the player reaches the seam); Plex: none
  *                     (plex_transcode — ending its transcoder ends the whole session)
@@ -821,8 +916,9 @@ function jackLiveSwitchDecide(array $ask, ?array $now, array $learnt, ?array $ne
     if ($s === null) {
         return ['do' => 'none', 'why' => $now === null ? 'no_answer' : 'gone'];
     }
-    if (($learnt[jackLivePlayerKey($ask['type'], $s['client'], $s['method'])]['result'] ?? null) === 'failed') {
-        return ['do' => 'none', 'why' => 'learnt'];
+    // only the owner's setting stops it (round 5) — never something he learnt by himself
+    if (($learnt[jackLivePlayerKey($ask['type'], $s['client'], $s['method'])]['leave'] ?? null) === true) {
+        return ['do' => 'none', 'why' => 'leave'];
     }
     if ($s['method'] === 'transcode' && $ask['type'] === 'plex') {
         return ['do' => 'none', 'why' => 'plex_transcode'];
@@ -1010,10 +1106,11 @@ function jackLiveServerChecked(string $type, string $url, array $h): array
  * a look right after: `ss -K` ends 0 also when nothing matched); converting (Jellyfin, Emby): the server's own converter of
  * this film ended (jackLiveEndConverters()) — none found while the array copy is no longer open: finished. Then after
  * JACK_LIVE_AFTER s the sessions once more and shfs's open files: the same playback there and the array copy no longer
- * open (direct: the pool copy open) → switched (the player learnt fine); the playback gone → not_back (one more stop in a
- * row learnt) — unless it stood in the last 5 % of the film (ended: nothing learnt); the array copy still open → still_open;
- * no answer, or (direct) neither copy open → unclear (nothing learnt). $h: jackLiveHost() (the tests: its own closures over
- * stand-in command output and /proc). Answer: {result, why?, how?, fails?, ended?, tidy?}
+ * open (direct: the pool copy open) → switched (counted: came back); the playback gone → not_back (counted: a stop, told
+ * once a day per player — jackLiveLearn(), jackLiveTell()) — unless it stood in the last 5 % of the film (ended: nothing
+ * counted); the array copy still open → still_open; no answer, or (direct) neither copy open → unclear (nothing counted).
+ * $h: jackLiveHost() (the tests: its own closures over stand-in command output and /proc). Answer: {result, why?, how?,
+ * stops?, told?, ended?, tidy?}
  */
 function jackLiveSwitch(array $ask, ?array $settings, string $dir = JACK_DATA, ?array $h = null, ?int $now = null): array
 {
@@ -1084,10 +1181,14 @@ function jackLiveSwitch(array $ask, ?array $settings, string $dir = JACK_DATA, ?
         default                         => 'unclear',
     };
     $out = ['result' => $result, 'how' => $d['do']] + $extra;
-    // a conversion never teaches «came back» (round 4: the seam may be minutes away, nothing proves the restart yet); a
-    // playback gone at the re-look is a stop all the same
+    // a conversion never counts «came back» (round 4: the seam may be minutes away, nothing proves the restart yet); a
+    // playback gone at the re-look is a stop all the same — told once a day per player (round 5), he goes on switching it
     if ($result === 'not_back' || ($result === 'switched' && $d['do'] === 'reset')) {
-        $out['fails'] = jackLiveLearn($dir, $ask['type'], $s['client'], $s['method'], $result === 'switched', $now ?? time());
+        $l = jackLiveLearn($dir, $ask['type'], $s['client'], $s['method'], $result === 'switched', $now ?? time());
+        $out['stops'] = $l['stops'];
+        if ($l['tell']) {
+            $out['told'] = ($h['tell'])($ask, $s, $now ?? time());
+        }
     }
     logLine("Jack Streamer: live — the switch of {$s['user']}'s playback: $result");
     return $out;
@@ -1203,6 +1304,8 @@ function jackLiveHost(array $o = []): array
         'sleep' => $o['sleep'] ?? function (int $s): void {
             sleep($s);
         },
+        // a player that did not come back: the office's notification (jackLiveTell()) — the tests: a stand-in
+        'tell' => $o['tell'] ?? fn (array $ask, array $s, int $time): bool => jackLiveTell($ask, $s, $time),
     ];
 }
 
@@ -1218,7 +1321,7 @@ function jackLiveFinding(?array $settings, ?callable $tools = null): ?array
 
 // ===================================================================== his page
 
-/** For his state: the three settings, a fetch at work, what he fetched (newest first), the players he learnt (newest first) */
+/** For his state: the three settings, a fetch at work, what he fetched (newest first), the players he met (newest first) */
 function jackLiveState(?array $settings, string $dir = JACK_DATA): array
 {
     $players = [];

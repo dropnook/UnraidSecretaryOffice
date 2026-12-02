@@ -1340,19 +1340,20 @@ function historySection() {
  * from the array (who, what, when, the switch and why), then the players he learnt with «Forget». Nothing while «live» was
  * never on and nothing is there (an older agent: no `live`).
  */
-const LIVE_WHYS = ['no_answer', 'gone', 'learnt', 'plex_transcode', 'not_local', 'no_process', 'not_server', 'no_address', 'shared_address', 'no_connection', 'two_connections', 'tools',
+const LIVE_WHYS = ['no_answer', 'gone', 'leave', 'plex_transcode', 'not_local', 'no_process', 'not_server', 'no_address', 'shared_address', 'no_connection', 'two_connections', 'tools',
   'reset_failed', 'settings', 'no_converter', 'not_hls', 'not_ended', 'two_conversions', 'converter_gone', 'name', 'source', 'on_pool', 'share_root', 'room', 'budget', 'copy', 'array', 'busy', 'failed', 'jack_running',
   'jack_moverelli_running', 'jack_mover_running', 'jack_backup_running', 'jack_list_lost', 'jack_live_no_list'];
 /** A reason he wrote (a code of his, or a refusal's key: its error text) */
 function liveWhy(code, params) {
+  if (code === 'learnt') code = 'leave';            // an entry of before round 5 (he left a player alone by himself): today only the owner does
   return LIVE_WHYS.includes(code) ? T(`live.why.${code}`, params || {}) : Office.errorText({ key: code, params: params || {} }, ID);
 }
 /** What became of the running playback after a fetch, in a sentence */
 function liveSwitchText(sw, after) {
   if (!sw || !sw.result) return '';
   if (sw.result === 'none') return T('live.switch.none', { why: liveWhy(sw.why, { missing: sw.missing || '' }) });
-  // stopped: the first time in a row (fails 1) or the second (from then on left alone); an older entry without the count: the second
-  if (sw.result === 'not_back' && sw.fails === 1) return T('live.switch.not_back_once');
+  // stopped (round 5): told — a notification went (the first stop of that player that day), or only counted
+  if (sw.result === 'not_back') return T(sw.told === true ? 'live.switch.not_back_told' : sw.told === false ? 'live.switch.not_back_counted' : 'live.switch.not_back');
   // the server's conversion ended (round 3): how many, and whether its unfinished last piece could be removed
   // its last piece: removed (nothing to say), kept on purpose (Emby), none found (or the server had restarted already), not removed
   if (sw.result === 'switched' && sw.how === 'convert') {
@@ -1381,23 +1382,44 @@ function liveEntryRow(e, after) {
   row.appendChild(main);
   return row;
 }
+/**
+ * A player he met (round 5): what happened the last time he interrupted it and how often it came back / stopped, and the
+ * OWNER's setting — «switch» (the default) or «don't interrupt» — that only this choice changes; «Remove» takes it off the list
+ */
 function livePlayerRow(p) {
-  const row = el('div', 'row nocheck');
+  const row = el('div', 'row nocheck jo-live-player');
   const main = el('div', 'row-main');
   main.appendChild(el('div', 'row-name', p.client || T('live.client_unknown')));
   const meta = el('div', 'row-meta');
-  const res = ['fine', 'once', 'failed'].includes(p.result) ? p.result : 'failed';
-  meta.append(chip(T(`live.player.${res}`), res === 'fine' ? 'ok' : 'warn', T(`live.player.${res}_tip`)),
-    el('span', '', SERVER_NAMES[p.type] || p.type), el('span', '', T(`live.method.${p.method}`)), el('span', '', fmt.date(p.at)));
+  const last = ['back', 'stopped'].includes(p.last) ? p.last : 'new';
+  meta.appendChild(chip(T(`live.player.${last}`), last === 'back' ? 'ok' : last === 'stopped' ? 'warn' : 'quiet', T(`live.player.${last}_tip`)));
+  const counts = [];
+  if (Number(p.back) > 0) counts.push(T('live.count.back', { n: Number(p.back) }));
+  if (Number(p.stops) > 0) counts.push(T('live.count.stops', { n: Number(p.stops) }));
+  if (counts.length) meta.appendChild(el('span', '', counts.join(' · ')));
+  meta.append(el('span', '', SERVER_NAMES[p.type] || p.type), el('span', '', T(`live.method.${p.method}`)), el('span', '', fmt.date(p.at)));
   main.appendChild(meta);
   row.appendChild(main);
-  const forget = button(T('live.forget'), 'small plain', async () => {
-    forget.disabled = true;
-    const j = await act('live_forget', { key: p.key }, T('live.forgotten'));
-    if (!j) forget.disabled = false;
+  const tools = el('div', 'jo-live-player-tools');
+  const pick = el('select', 'picker');
+  pick.title = T('live.player.mode_tip');
+  pick.setAttribute('aria-label', T('live.player.mode_tip'));
+  [['switch', T('live.player.mode.switch')], ['leave', T('live.player.mode.leave')]].forEach(([v, text]) => pick.appendChild(new Option(text, v)));
+  pick.value = p.leave ? 'leave' : 'switch';
+  pick.onchange = async () => {
+    pick.disabled = true;
+    const j = await act('live_player', { key: p.key, mode: pick.value }, T('live.player.saved'));
+    if (!j) { pick.value = p.leave ? 'leave' : 'switch'; pick.disabled = false; }
+  };
+  const remove = button(T('live.remove'), 'small plain', async () => {
+    remove.disabled = true;
+    const j = await act('live_forget', { key: p.key }, T('live.removed'));
+    if (!j) remove.disabled = false;
   });
-  forget.disabled = !Office.agent.running;
-  row.appendChild(forget);
+  remove.title = T('live.remove_tip');
+  pick.disabled = remove.disabled = !Office.agent.running;
+  tools.append(pick, remove);
+  row.appendChild(tools);
   return row;
 }
 function liveBox() {
@@ -1405,7 +1427,12 @@ function liveBox() {
   if (!lv || (!lv.on && !(lv.entries || []).length && !(lv.players || []).length)) return null;
   const box = el('div', 'jo-live');
   box.appendChild(el('div', 'jo-live-title', T('live.title')));
-  box.appendChild(el('p', 'jo-live-sub', T(lv.on ? 'live.sub_on' : 'live.sub_off')));
+  const sub = el('p', 'jo-live-sub', T(lv.on ? 'live.sub_on' : 'live.sub_off') + ' ');
+  // the explanation in his setup (round 5: «Was passiert, wenn du das einschaltest»)
+  const what = el('a', 'jo-live-what-link', T('live.what_link'));
+  what.href = '#/jack/setup/more';
+  sub.appendChild(what);
+  box.appendChild(sub);
   if (lv.running) {
     const p = el('p', 'jo-live-sub running');
     p.append(el('span', 'spin'), document.createTextNode(' ' + T('live.running')));
@@ -2874,6 +2901,24 @@ function liveField(v) {
   more.appendChild(field(T('setup.live_wait'), wait, T('setup.live_wait_hint')));
   more.appendChild(check(T('setup.live_switch'), v.live_switch, (yes) => { v.live_switch = yes; }, T('setup.live_switch_hint')));
   box.appendChild(more);
+  box.appendChild(liveWhat());
+  return box;
+}
+/**
+ * «What happens when you switch this on» (round 5, the owner: plainly, in short): what he fetches and how, when not, what
+ * his and Ms. Moverelli's runs do meanwhile and later, the switch, how to stop — each line one of jack-live.php's tested
+ * behaviours (testJackLive). Shown whether «live» is on or not: it is what switching it on does.
+ */
+const LIVE_WHAT = [['fetch', 2], ['not', 2], ['runs', 2], ['switch', 3], ['off', 1]];
+function liveWhat() {
+  const box = el('div', 'jo-live-what');
+  box.appendChild(el('div', 'jo-live-what-title', T('setup.live_what.title')));
+  LIVE_WHAT.forEach(([part, n]) => {
+    box.appendChild(el('div', 'jo-live-what-head', T(`setup.live_what.${part}`)));
+    const ul = el('ul', 'jo-live-what-list');
+    for (let i = 1; i <= n; i++) ul.appendChild(el('li', '', T(`setup.live_what.${part}_${i}`)));
+    box.appendChild(ul);
+  });
   return box;
 }
 /**

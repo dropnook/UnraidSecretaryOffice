@@ -143,7 +143,9 @@ desk('jack', [
         // «Check the structure…» (jack-structure.php): only ever on this click; the part «structure» (desk.json) reads its list
         'structure_start' => fn (array $r) => jackStructureAsk(),
         'structure_list'  => fn (array $r) => jackStructureList(),
-        // «live» (jack-live.php): what he learnt of one player forgotten — it may be interrupted again
+        // «live» (jack-live.php): the owner's setting for one player he met («switch» or «leave» — never interrupted), or the
+        // player taken off his list
+        'live_player'     => fn (array $r) => jackLivePlayerSet(textField($r, 'key'), textField($r, 'mode')),
         'live_forget'     => fn (array $r) => jackLiveForget(textField($r, 'key')),
     ],
     'jobs'    => [

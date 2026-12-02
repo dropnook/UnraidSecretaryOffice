@@ -18,6 +18,16 @@
 .jo-live .box{min-height:0}
 .jo-live .row{align-items:center; gap:10px}
 .jo-live-line{color:var(--ink2); overflow-wrap:anywhere}
+.jo-live-what-link{white-space:nowrap}
+.jo-live-player-tools{display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:8px; flex:0 0 auto}
+.jo-live-player-tools .picker{width:auto; min-width:0}
+@media (max-width:640px){ .jo-live .row.jo-live-player{grid-template-columns:minmax(0,1fr)} .jo-live-player-tools{justify-content:flex-start} }
+/* «What happens when you switch this on» in his setup (round 5): a title, short headings, short lists */
+.jo-live-what{margin:14px 0 4px; padding:10px 14px 4px; border:1px solid var(--line); border-radius:8px; max-width:980px; min-width:0}
+.jo-live-what-title{margin:0 0 6px; font-size:13.5px; font-weight:650; color:var(--ink)}
+.jo-live-what-head{margin:8px 0 2px; font-size:11px; font-weight:650; letter-spacing:.06em; text-transform:uppercase; color:var(--muted)}
+.jo-live-what-list{margin:0 0 6px; padding-left:18px; font-size:13px; line-height:1.5; color:var(--ink2); overflow-wrap:anywhere}
+.jo-live-what-list li{margin:2px 0}
 /* «How I work» over the row: the scope in one line (no section — a hint) */
 .jo-scope{display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 10px; margin:14px 0 8px; font-size:13px; color:var(--ink2); overflow-wrap:anywhere; min-width:0}
 .jo-scope-title{font-size:11px; font-weight:650; letter-spacing:.06em; text-transform:uppercase; color:var(--muted)}
