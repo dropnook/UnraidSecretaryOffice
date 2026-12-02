@@ -834,7 +834,7 @@
   "live.switch.converted": "Basculé : j'ai terminé la conversion de ce film sur le serveur, et la copie de l'array n'est plus ouverte.",
   "live.switch.tidy_skipped": "Je n'ai pas pu retirer le dernier morceau inachevé de la conversion — un petit saut est possible à cet endroit.",
   "live.switch.tidy_kept": "Le dernier morceau de la conversion reste (Emby le sert) — un petit saut est possible à cet endroit.",
-  "live.switch.tidy_none": "Je n'ai trouvé aucun morceau inachevé de la conversion ; rien retiré.",
+  "live.switch.tidy_none": "La conversion n'avait aucun morceau inachevé ouvert, je n'ai donc rien retiré ; son dernier morceau peut être court — un petit saut est possible à cet endroit.",
   "live.why.two_conversions": "deux conversions de ce film sont en cours ; je les laisse",
   "live.why.converter_gone": "la conversion s'était terminée d'elle-même avant que je le lui demande",
   "live.why.no_converter": "je n'ai trouvé aucune conversion du serveur multimédia qui tienne ce film ouvert",

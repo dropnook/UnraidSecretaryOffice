@@ -834,7 +834,7 @@
   "live.switch.converted": "Switched: I ended the server's conversion of this film, and the array copy is no longer open.",
   "live.switch.tidy_skipped": "The conversion's last, unfinished piece I could not remove — a small skip is possible at that point.",
   "live.switch.tidy_kept": "The conversion's last piece stays (Emby serves it) — a small skip is possible at that point.",
-  "live.switch.tidy_none": "I found no unfinished piece of the conversion; nothing removed.",
+  "live.switch.tidy_none": "The conversion had no unfinished piece open, so I removed nothing; its last piece may be short — a small skip is possible at that point.",
   "live.why.two_conversions": "two conversions of this film are running; I leave them",
   "live.why.converter_gone": "the conversion had ended by itself before I asked it to",
   "live.why.no_converter": "I found no conversion of the media server that holds this film",

@@ -834,7 +834,7 @@
   "live.switch.converted": "Umgestellt: Ich habe die Umwandlung dieses Films auf dem Server beendet, und die Kopie auf dem Array ist nicht mehr offen.",
   "live.switch.tidy_skipped": "Das letzte, unfertige Stück der Umwandlung konnte ich nicht entfernen — an dieser Stelle ist ein kleiner Sprung möglich.",
   "live.switch.tidy_kept": "Das letzte Stück der Umwandlung bleibt (Emby liefert es aus) — an dieser Stelle ist ein kleiner Sprung möglich.",
-  "live.switch.tidy_none": "Ich habe kein unfertiges Stück der Umwandlung gefunden; nichts entfernt.",
+  "live.switch.tidy_none": "Die Umwandlung hatte kein unfertiges Stück offen, darum habe ich nichts entfernt; ihr letztes Stück kann kurz sein — an dieser Stelle ist ein kleiner Sprung möglich.",
   "live.why.two_conversions": "zwei Umwandlungen dieses Films laufen; ich lasse sie",
   "live.why.converter_gone": "die Umwandlung war von selbst zu Ende, bevor ich sie darum bat",
   "live.why.no_converter": "ich habe keine Umwandlung des Medienservers gefunden, die diesen Film offen hält",

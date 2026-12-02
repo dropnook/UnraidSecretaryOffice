@@ -1356,6 +1356,7 @@ function liveSwitchText(sw, after) {
   // the server's conversion ended (round 3): how many, and whether its unfinished last piece could be removed
   // its last piece: removed (nothing to say), kept on purpose (Emby), none found (or the server had restarted already), not removed
   if (sw.result === 'switched' && sw.how === 'convert') {
+    // (restarted: the server had started it anew already — nothing removed, the same as none found)
     const tidy = { kept: 'live.switch.tidy_kept', none: 'live.switch.tidy_none', restarted: 'live.switch.tidy_none', failed: 'live.switch.tidy_skipped',
       skipped: 'live.switch.tidy_skipped' }[sw.tidy];
     return T('live.switch.converted') + (tidy ? ' ' + T(tidy) : '');

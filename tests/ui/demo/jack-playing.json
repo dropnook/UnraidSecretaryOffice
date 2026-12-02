@@ -709,7 +709,7 @@
      "result": "switched",
      "how": "convert",
      "ended": 1,
-     "tidy": "skipped"
+     "tidy": "kept"
     }
    },
    {
