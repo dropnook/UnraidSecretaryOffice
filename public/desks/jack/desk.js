@@ -1357,7 +1357,7 @@ const LIVE_WHYS = ['no_answer', 'gone', 'leave', 'plex_transcode', 'not_local', 
   'reset_failed', 'settings', 'no_converter', 'not_hls', 'not_ended', 'two_conversions', 'converter_gone', 'name', 'source', 'on_pool', 'share_root', 'room', 'budget', 'copy', 'array', 'busy', 'failed', 'jack_running',
   'jack_moverelli_running', 'jack_mover_running', 'jack_backup_running', 'jack_backup_next', 'run_next', 'jack_list_lost', 'jack_live_no_list'];
 /** Why the switch inside Unraid (gdb) didn't happen (jack-gdb.php jackGdbSwitch()) */
-const GDB_SWITCH_WHYS = ['no_shfs', 'gdb_missing', 'path', 'pool_missing', 'pool_link', 'pool_not_file', 'size', 'flags', 'timeout', 'gdb', 'not_moved', 'shfs_gone'];
+const GDB_SWITCH_WHYS = ['no_shfs', 'gdb_missing', 'path', 'pool_missing', 'pool_link', 'pool_not_file', 'size', 'flags', 'timeout', 'gdb', 'not_moved', 'shfs_gone', 'mount_gone', 'gdb_runs_not'];
 /** A reason he wrote (a code of his, or a refusal's key: its error text) */
 function liveWhy(code, params) {
   if (code === 'learnt') code = 'leave';            // an entry of before round 5 (he left a player alone by himself): today only the owner does
@@ -1370,7 +1370,7 @@ function liveSwitchText(sw, after) {
   if (sw.result === 'unraid') return T('live.switch.unraid', { ms: Number(sw.ms) || 0 });
   if (sw.gdb && sw.gdb.why) {
     const why = GDB_SWITCH_WHYS.includes(sw.gdb.why) ? T(`live.gdb.why.${sw.gdb.why}`) : T('live.gdb.why.gdb');
-    const cont = sw.gdb.shfs === 'continued' ? ' ' + T('live.gdb.continued') : '';
+    const cont = (sw.gdb.shfs === 'continued' ? ' ' + T('live.gdb.continued') : '') + (sw.gdb.told === true ? ' ' + T('live.gdb.told') : '');
     return T('live.gdb.not', { why }) + cont + ' ' + liveSwitchText({ ...sw, gdb: null }, after);
   }
   if (sw.result === 'none') return T('live.switch.none', { why: liveWhy(sw.why, { missing: sw.missing || '' }) });
@@ -2953,6 +2953,8 @@ function gdbField(v) {
   const note = el('p', 'role jo-live-gdb-state');
   if (saved && st.state === 'fetching') note.append(el('span', 'spin'), document.createTextNode(' ' + T('setup.live_gdb_state.fetching')));
   else if (saved && st.state === 'ready') note.textContent = T('setup.live_gdb_state.ready', { version: st.version || '' });
+  // gdb unpacked but not running here (7.3.x: its glibc too old): said plainly, the old way meanwhile
+  else if (saved && st.state === 'failed' && st.why === 'runs') note.textContent = T('setup.live_gdb_state.no_run');
   else if (saved && st.state === 'failed') note.textContent = T('setup.live_gdb_state.failed', { why: T(`setup.live_gdb_why.${GDB_WHYS.includes(st.why) ? st.why : 'runs'}`) });
   else if (!saved && st.flash) note.textContent = T('setup.live_gdb_state.off_flash', { size: fmt.size(Number(st.bytes) || 0) });
   note.hidden = !note.textContent || v.live_gdb !== saved;

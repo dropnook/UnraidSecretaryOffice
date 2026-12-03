@@ -2510,10 +2510,14 @@ function testJackLive(): void
             'fds' => fn (int $pid, ?array $want = null): array => [['fd' => 5, 'link' => (string) readlink("$proc/700/fd/5"), 'nlink' => 0,
                 'size' => $over['size'] ?? (int) filesize($poolA), 'pos' => 0, 'flags' => 0100000]],
             'ready' => fn (): ?string => $over['ready'] ?? null,
-            'exec' => function (array $argv, int $timeout) use (&$gdbRan, $proc, $poolA): array {
+            'mount' => fn (): bool => $over['mount'] ?? true,
+            'exec' => function (array $argv, int $timeout) use (&$gdbRan, $proc, $poolA, $over): array {
                 $gdbRan[] = $argv;
                 unlink("$proc/700/fd/5");
                 symlink($poolA, "$proc/700/fd/5");
+                if (!empty($over['gone'])) {
+                    unlink("$proc/700/stat");          // shfs gone while gdb was in it
+                }
                 return [0, "\$1 = 9\n\$2 = 5\n\$3 = 0\n", '', 42, false];
             }]);
     };
@@ -2534,6 +2538,39 @@ function testJackLive(): void
     $sw = jackLiveSwitch($askJ, $settingsG, "$t/data", $world() + ['gdb' => $gdbH(['ready' => 'gdb_missing'])]);
     same('live switch, gdb: gdb doesn\'t run — said, the old way', [['result' => 'refused', 'why' => 'gdb_missing', 'fds' => 1], 'switched', []],
         [$sw['gdb'] ?? null, $sw['result'] ?? null, $gdbRan]);
+    $did = [];
+    $sw = jackLiveSwitch($askJ, $settingsG, "$t/data", $world() + ['gdb' => $gdbH(['ready' => 'gdb_runs_not'])]);
+    same('live switch, gdb: gdb doesn\'t run on this Unraid (7.3.x: glibc too old) — said so, the old way, gdb never called',
+        [['result' => 'refused', 'why' => 'gdb_runs_not', 'fds' => 1], 'switched', [], true], [$sw['gdb'] ?? null, $sw['result'] ?? null, $gdbRan, in_array($resetCmd, $saw(), true)]);
+    // shfs gone, or /mnt/user not answering, after gdb: ONE alert besides his page (the stand-in counts), then the old way
+    $fd5 = (string) readlink("$proc/700/fd/5");
+    $alarms = [];
+    $alarmH = function (array $a, array $g) use (&$alarms): bool { $alarms[] = [$a['rel'], $g['why']]; return true; };
+    $did = [];
+    $w = $world();
+    $sw = jackLiveSwitch($askJ, $settingsG, "$t/data", ['gdb' => $gdbH(['gone' => true]), 'alarm' => $alarmH] + $w);
+    same('live switch, gdb: shfs gone after gdb — one alert (which film, why), «told» on his page', [[[$askJ['rel'], 'shfs_gone']], 'failed', 'shfs_gone', true],
+        [$alarms, $sw['gdb']['result'] ?? null, $sw['gdb']['why'] ?? null, $sw['gdb']['told'] ?? null]);
+    unlink("$proc/700/fd/5");
+    symlink($fd5, "$proc/700/fd/5");
+    $alarms = [];
+    $w = $world();
+    $sw = jackLiveSwitch($askJ, $settingsG, "$t/data", ['gdb' => $gdbH(['mount' => false]), 'alarm' => $alarmH] + $w);
+    same('live switch, gdb: shfs there but /mnt/user doesn\'t answer after gdb — one alert (mount_gone), told', [[[$askJ['rel'], 'mount_gone']], 'mount_gone', true],
+        [$alarms, $sw['gdb']['why'] ?? null, $sw['gdb']['told'] ?? null]);
+    unlink("$proc/700/fd/5");
+    symlink($fd5, "$proc/700/fd/5");
+    $alarms = [];
+    $w = $world();
+    $sw = jackLiveSwitch($askJ, $settingsG, "$t/data", ['gdb' => $gdbH(['size' => 2999]), 'alarm' => $alarmH] + $w);
+    same('live switch, gdb: a refusal (size) — no alert', [[], 'size', false], [$alarms, $sw['gdb']['why'] ?? null, isset($sw['gdb']['told'])]);
+    $sent = [];
+    $alarmed = jackGdbAlarm($askJ + ['server' => 'Jelly'], ['why' => 'shfs_gone'], function (string $subj, string $text, string $level) use (&$sent): bool { $sent[] = [$subj, $text, $level]; return true; });
+    check('live gdb alert: level alert, the film and the server named, the shares may be gone, stop and start the array (Unraid\'s words)',
+        $alarmed && count($sent) === 1 && $sent[0][2] === 'alert' && str_contains($sent[0][1], $askJ['rel']) && str_contains($sent[0][1], '/mnt/user')
+        && !str_contains($sent[0][1], '{') && !str_contains($sent[0][1], '⟦'), json_encode($sent));
+    $did = [];
+    $gdbRan = [];
     $sw = jackLiveSwitch($askJ, $settings, "$t/data", $world() + ['gdb' => $gdbH()]);
     same('live switch, gdb: switched off — gdb never asked, the old way as before, nothing about gdb', ['switched', false, []], [$sw['result'] ?? null, isset($sw['gdb']), $gdbRan]);
     $w = $world();
@@ -2955,6 +2992,7 @@ function testJackLiveGdb(): void
                 'nlink' => str_ends_with((string) readlink("$sp/700/fd/$n"), ' (deleted)') ? 0 : 1, 'size' => 1000, 'pos' => 64, 'flags' => 0100000],
                 array_values(array_diff(scandir("$sp/700/fd") ?: [], ['.', '..']))), fn (array $f): bool => $want === null || in_array($f['link'], $want, true))),
             'ready' => fn (): ?string => $o['ready'] ?? null,
+            'mount' => fn (): bool => $o['mount'] ?? true,
             'cont' => function (int $pid) use (&$cont, $sp): bool { $cont[] = $pid; file_put_contents("$sp/700/stat", '700 (shfs) S 1 1 1 0 -1'); return true; },
             'exec' => function (array $argv, int $timeout) use (&$ran, $sp, $onP, $o): array {
                 $ran[] = [$argv, $timeout];
@@ -3006,6 +3044,13 @@ function testJackLiveGdb(): void
     $mk([5 => "$onA (deleted)"]);
     $r = jackGdbSwitch($onA, $onP, $pool, $host(['after' => function () use ($sp): void { unlink("$sp/700/stat"); }]));
     same('gdb switch: shfs gone after gdb — failed, shfs_gone (said exactly)', ['failed', 'shfs_gone', 'gone'], [$r['result'], $r['why'], $r['shfs']]);
+    $mk([5 => "$onA (deleted)"]);
+    $r = jackGdbSwitch($onA, $onP, $pool, $host(['mount' => false]));
+    same('gdb switch: shfs alive but /mnt/user doesn\'t answer afterwards — failed, mount_gone', ['failed', 'mount_gone', 'alive'], [$r['result'], $r['why'], $r['shfs']]);
+    $mk([5 => "$onA (deleted)"]);
+    $ran = [];
+    same('gdb switch: gdb doesn\'t run on this Unraid — refused with that reason (not «missing»), gdb not run', [['result' => 'refused', 'why' => 'gdb_runs_not', 'fds' => 1], []],
+        [jackGdbSwitch($onA, $onP, $pool, $host(['ready' => 'gdb_runs_not'])), $ran]);
 
     // (7) the runner: an argument array, its output, the timeout (SIGTERM, then SIGKILL)
     [$exit, $out, , $ms, $to] = jackGdbExec(['/bin/echo', '$1 = 5'], 5, "$t/none");
@@ -3052,6 +3097,40 @@ function testJackLiveGdb(): void
         [(function () use ($ram, $root): array { file_put_contents("$ram/" . JACK_GDB_STATUS, json_encode(['state' => 'ready', 'version' => '18.1'])); return jackGdbStatus($ram, $root); })(),
          (function () use ($ram, $root): array { @unlink("$ram/" . JACK_GDB_STATUS); @mkdir("$root/usr/bin", 0777, true); touch("$root/usr/bin/gdb"); file_put_contents("$root/" . JACK_GDB_PINS, jackGdbPins() . "\n"); return jackGdbStatus($ram, $root); })()]);
 
+    // (8b) Unraid 7.3.x (not verified there; its glibc is older than gdb 18.1 needs): stand-in packages pinned by their own
+    // size and SHA-256, unpacked by the real tar; `gdb --version` answers as such a gdb does — the status says «runs», the
+    // RAM copy is not taken, the switch is told gdb_runs_not; with a gdb that runs: ready, pinned
+    $src = "$t/pkgsrc";
+    @mkdir("$src/g/usr/bin", 0777, true);
+    @mkdir("$src/g/usr/share/gdb", 0777, true);
+    @mkdir("$src/p/usr/lib64", 0777, true);
+    file_put_contents("$src/g/usr/bin/gdb", "#!/bin/sh\n");
+    file_put_contents("$src/g/usr/share/gdb/x", "x");
+    file_put_contents("$src/p/usr/lib64/libpython3.12.so.1.0", "lib");
+    $f73 = "$t/flash73";
+    @mkdir($f73, 0777, true);
+    run(['tar', '-cJf', "$f73/g.txz", '-C', "$src/g", 'usr'], 60);
+    run(['tar', '-cJf', "$f73/p.txz", '-C', "$src/p", 'usr'], 60);
+    $pk = fn (string $f, string $into, int $strip, array $take): array => ['file' => $f, 'bytes' => (int) filesize("$f73/$f"), 'sha256' => (string) hash_file('sha256', "$f73/$f"),
+        'into' => $into, 'strip' => $strip, 'take' => $take];
+    $pkgs = [$pk('g.txz', '', 0, ['usr/bin/gdb', 'usr/share/gdb']), $pk('p.txz', 'lib', 2, ['usr/lib64/libpython3.12.so.1.0'])];
+    $glibc = fn (array $argv, int $t): array => [1, '', "gdb: /lib64/libc.so.6: version `GLIBC_2.42' not found (required by gdb)\n", 3, false];
+    $runs = fn (array $argv, int $t): array => [0, "GNU gdb (GDB) 18.1\nCopyright (C) 2025 Free Software Foundation, Inc.\n", '', 3, false];
+    $r73 = "$t/root73";
+    $ram73 = "$t/ram73";
+    file_put_contents("$f73/on", "on\n");
+    jackGdbBootJob(['flash' => $f73, 'root' => $r73, 'run_dir' => $ram73, 'pkgs' => $pkgs, 'exec' => $glibc]);
+    same('gdb on Unraid 7.3 (stand-in): unpacked, but gdb --version fails (glibc) — status failed/runs (the page: «doesn\'t run on this Unraid version»), no RAM copy, nothing left beside',
+        [['state' => 'failed', 'why' => 'runs'], false, []],
+        [jackGdbStatus($ram73, $r73), file_exists($r73), array_values(array_filter(scandir($t) ?: [], fn (string $n): bool => str_starts_with($n, 'root73.')))]);
+    same('gdb on Unraid 7.3 (stand-in): before a switch — gdb_runs_not (the switch takes the old way and says why)', 'gdb_runs_not',
+        jackGdbReady(['flash' => $f73, 'root' => $r73, 'pkgs' => $pkgs, 'exec' => $glibc]));
+    same('gdb unpacked where it runs (stand-in): ready — its program and library from exactly the pinned members, pinned', [null, true, true, true],
+        [jackGdbReady(['flash' => $f73, 'root' => $r73, 'pkgs' => $pkgs, 'exec' => $runs]), is_file("$r73/usr/bin/gdb"), is_file("$r73/lib/libpython3.12.so.1.0"), jackGdbPinned($r73, $pkgs)]);
+    $js = (string) file_get_contents(OFFICE_WEB . '/desks/jack/desk.js');
+    check('gdb page: failed because it doesn\'t run here — the plain line (setup.live_gdb_state.no_run), not the general one',
+        str_contains($js, "st.state === 'failed' && st.why === 'runs') note.textContent = T('setup.live_gdb_state.no_run')"));
+
     // (9) the plugin: unpacked at boot only with the marker (never stops the install), removed with the plugin; his jobs; RAM bound
     $plg = (string) file_get_contents(OFFICE_DIR . '/plugin/unraid-secretary-office.plg');
     check('gdb plugin: at boot the RAM job only with the marker, never failing the install; the remove takes the packages and the RAM copy',
@@ -3063,14 +3142,15 @@ function testJackLiveGdb(): void
 
     // (10) the texts: the setting, its states, the line on his page, every reason — five languages
     $keys = ['setup.live_gdb', 'setup.live_gdb_hint', 'setup.live_gdb_state.fetching', 'setup.live_gdb_state.ready', 'setup.live_gdb_state.failed', 'setup.live_gdb_state.off_flash',
-             'live.switch.unraid', 'live.gdb.not', 'live.gdb.continued', 'live.players_gdb'];
+             'live.switch.unraid', 'live.gdb.not', 'live.gdb.continued', 'live.gdb.told', 'live.players_gdb', 'setup.live_gdb_state.no_run',
+             'notify.live_shfs_gone_subject', 'notify.live_shfs_gone', 'notify.live_shfs_gone_what.shfs_gone', 'notify.live_shfs_gone_what.mount_gone'];
     for ($i = 1; $i <= 6; $i++) {
         $keys[] = "setup.live_what.gdb_$i";              // «What happens…»: its part on this mode (desk.js LIVE_WHAT ['gdb', 6])
     }
     foreach (['download', 'checksum', 'flash', 'packages', 'unpack', 'runs', 'start', 'ended'] as $w) {
         $keys[] = "setup.live_gdb_why.$w";
     }
-    foreach (['no_shfs', 'gdb_missing', 'path', 'pool_missing', 'pool_link', 'pool_not_file', 'size', 'flags', 'timeout', 'gdb', 'not_moved', 'shfs_gone'] as $w) {
+    foreach (['no_shfs', 'gdb_missing', 'path', 'pool_missing', 'pool_link', 'pool_not_file', 'size', 'flags', 'timeout', 'gdb', 'not_moved', 'shfs_gone', 'mount_gone', 'gdb_runs_not'] as $w) {
         $keys[] = "live.gdb.why.$w";
     }
     foreach (['en', 'de', 'it', 'fr', 'es'] as $l) {

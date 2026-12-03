@@ -1091,6 +1091,27 @@ function jackLiveTell(array $ask, array $s, int $time, ?callable $send = null): 
     }
 }
 
+/**
+ * After a gdb switch shfs is gone or /mnt/user doesn't answer (round 7): one notification at level alert through the
+ * office's gate — what happened, which film, that the shares may be gone, that the owner stops and starts the array.
+ * $send (the tests): (subject, text, level) → bool.
+ */
+function jackGdbAlarm(array $ask, array $g, ?callable $send = null): bool
+{
+    $lang = officeNotifyLang();
+    $p = ['file' => $ask['rel'], 'server' => $ask['server'], 'what' => officeNotifyText('jack', "notify.live_shfs_gone_what.{$g['why']}", [], $lang)];
+    $subject = officeNotifyText('jack', 'notify.live_shfs_gone_subject', $p, $lang);
+    $text = officeNotifyText('jack', 'notify.live_shfs_gone', $p, $lang);
+    logLine("Jack Streamer: live — ALERT: after gdb {$g['why']} ({$ask['rel']}); the owner must stop and start the array");
+    try {
+        return $send !== null ? (bool) $send($subject, $text, 'alert')
+            : officeNotify($subject, $text, 'alert', '', officeNotifyLink('#/jack/runs'), 'jack', 'live_shfs_gone');
+    } catch (Throwable $e) {
+        logLine("Jack Streamer: live — the notification failed: {$e->getMessage()}");
+        return false;
+    }
+}
+
 // ===================================================================== the switch: the decision
 
 /** The playback asked for among a server's sessions: the same session and item — or (Plex makes a new session for a new request) the same player and item */
@@ -1349,6 +1370,10 @@ function jackLiveSwitch(array $ask, ?array $settings, string $dir = JACK_DATA, ?
             $gdb = array_intersect_key($g, array_flip(['result', 'why', 'fds', 'moved', 'ms', 'shfs']));
             logLine("Jack Streamer: live — not switched inside Unraid ({$g['result']}: {$g['why']}" . (isset($g['moved']) ? ", {$g['moved']} of {$g['fds']} moved, shfs {$g['shfs']}" : '')
                 . '); the old way for this playback');
+            // shfs gone or /mnt/user not answering after gdb: the shares may be gone for everyone — an alert, besides his page
+            if (in_array($g['why'] ?? '', ['shfs_gone', 'mount_gone'], true)) {
+                $gdb['told'] = ($h['alarm'] ?? fn (array $a, array $r): bool => jackGdbAlarm($a, $r))($ask, $g);
+            }
         }
     }
     $out = jackLiveSwitchOld($ask, $dir, $h, $now, $cfg, $inst, $onArray, $onPool);
@@ -1538,6 +1563,8 @@ function jackLiveHost(array $o = []): array
         },
         // a player that did not come back: the office's notification (jackLiveTell()) — the tests: a stand-in
         'tell' => $o['tell'] ?? fn (array $ask, array $s, int $time): bool => jackLiveTell($ask, $s, $time),
+        // shfs gone after a gdb switch: the alert (jackGdbAlarm()) — the tests: a stand-in
+        'alarm' => $o['alarm'] ?? fn (array $ask, array $g): bool => jackGdbAlarm($ask, $g),
     ];
 }
 

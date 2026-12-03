@@ -205,10 +205,10 @@ function jackGdbAnswer(string $out): array
  * Move every fd of shfs (/mnt/user) on the array copy to the pool copy, with gdb. $h: jackGdbHost() (the tests: their own).
  * Answer {result, why?, fds?, moved?, ms?, shfs?}:
  *   nothing    no fd of shfs is on the array copy — nothing to do
- *   refused    why: no_shfs, gdb_missing, path, pool_missing, pool_link, pool_not_file, size, flags — nothing was done
+ *   refused    why: no_shfs, gdb_missing, gdb_runs_not (gdb doesn't run on this Unraid), path, pool_missing, pool_link, pool_not_file, size, flags — nothing was done
  *   switched   every fd now on the pool copy, shfs alive; ms: how long gdb ran (attached for at most that long)
  *   failed     why: timeout (gdb ended after JACK_GDB_TIMEOUT s), gdb (open/dup2 said no, or gdb said nothing), not_moved
- *              (an fd's link isn't the pool copy afterwards), shfs_gone; moved: how many are on the pool copy now; shfs:
+ *              (an fd's link isn't the pool copy afterwards), shfs_gone, mount_gone (/mnt/user doesn't answer); moved: how many are on the pool copy now; shfs:
  *              alive | continued (it was left stopped and got SIGCONT) | gone
  */
 function jackGdbSwitch(string $onArray, string $onPool, string $poolRoot, array $h): array
@@ -231,7 +231,7 @@ function jackGdbSwitch(string $onArray, string $onPool, string $poolRoot, array 
     }
     $missing = ($h['ready'])();
     if ($missing !== null) {
-        return ['result' => 'refused', 'why' => 'gdb_missing', 'fds' => count($found)];
+        return ['result' => 'refused', 'why' => $missing === 'gdb_runs_not' ? 'gdb_runs_not' : 'gdb_missing', 'fds' => count($found)];
     }
     [, $out, , $ms, $timedOut] = ($h['exec'])(jackGdbArgs($h['root'], $pid, $moves), JACK_GDB_TIMEOUT);
     // shfs as it is now: gone, or left stopped (gdb ended while attached — the kernel detaches, a stop may remain): SIGCONT
@@ -252,6 +252,9 @@ function jackGdbSwitch(string $onArray, string $onPool, string $poolRoot, array 
     $base = ['fds' => count($moves), 'moved' => $moved, 'ms' => (int) $ms, 'shfs' => $shfs];
     if ($shfs === 'gone') {
         return ['result' => 'failed', 'why' => 'shfs_gone'] + $base;
+    }
+    if (!($h['mount'])()) {
+        return ['result' => 'failed', 'why' => 'mount_gone'] + $base;       // shfs there, but /mnt/user doesn't answer
     }
     if ($moved === count($moves) && $said && !$timedOut && $shfs === 'alive') {
         return ['result' => 'switched', 'fds' => count($moves), 'ms' => (int) $ms];
@@ -372,7 +375,7 @@ function jackGdbFds(int $pid, string $proc = '/proc', ?array $want = null): arra
     return $out;
 }
 
-/** The host's side for jackGdbSwitch(); $o (the tests): proc, root, ready, exec, cont */
+/** The host's side for jackGdbSwitch(); $o (the tests): proc, root, ready, exec, cont, mount */
 function jackGdbHost(array $o = []): array
 {
     $proc = $o['proc'] ?? '/proc';
@@ -392,15 +395,21 @@ function jackGdbHost(array $o = []): array
         'state' => fn (int $pid): ?string => jackGdbState($pid, $proc),
         'cont'  => $o['cont'] ?? fn (int $pid): bool => posix_kill($pid, 18),        // SIGCONT (the constant needs pcntl)
         'link'  => fn (int $pid, int $fd): ?string => is_string($l = @readlink("$proc/$pid/fd/$fd")) ? $l : null,
+        // /mnt/user still answers: a stat of the mount point itself (shfs's own root — no share folder, no disk); a dead
+        // FUSE mount says «Transport endpoint is not connected»
+        'mount' => $o['mount'] ?? function (): bool {
+            clearstatcache(true, JACK_SHFS_MOUNT);
+            return @stat(JACK_SHFS_MOUNT) !== false;
+        },
     ];
 }
 
 // ===================================================================== gdb on demand: fetched, unpacked, looked at
 
-/** The pins as one line (written into the RAM root: what it was unpacked from) */
-function jackGdbPins(): string
+/** The pins as one line (written into the RAM root: what it was unpacked from); $pkgs: JACK_GDB_PKGS (the tests: their own) */
+function jackGdbPins(?array $pkgs = null): string
 {
-    return implode(' ', array_column(JACK_GDB_PKGS, 'sha256'));
+    return implode(' ', array_column($pkgs ?? JACK_GDB_PKGS, 'sha256'));
 }
 
 /** A package on the flash as pinned: a plain file, its size and its SHA-256 */
@@ -411,9 +420,9 @@ function jackGdbPkgOk(string $file, array $p): bool
 }
 
 /** Are all pinned packages on the flash? */
-function jackGdbOnFlash(string $flash = JACK_GDB_FLASH): bool
+function jackGdbOnFlash(string $flash = JACK_GDB_FLASH, ?array $pkgs = null): bool
 {
-    foreach (JACK_GDB_PKGS as $p) {
+    foreach ($pkgs ?? JACK_GDB_PKGS as $p) {
         if (!jackGdbPkgOk("$flash/{$p['file']}", $p)) {
             return false;
         }
@@ -424,9 +433,9 @@ function jackGdbOnFlash(string $flash = JACK_GDB_FLASH): bool
 /**
  * The pinned packages onto the flash — those not there yet (or not as pinned). Each to «.part» first, its SHA-256 checked,
  * then renamed into place; a wrong one is removed, never used. null: all there; else why: download | checksum | flash.
- * $get (the tests): (url, file) → bool.
+ * $get (the tests): (url, file) → bool; $pkgs: JACK_GDB_PKGS (the tests: their own).
  */
-function jackGdbFetch(string $flash = JACK_GDB_FLASH, ?callable $get = null): ?string
+function jackGdbFetch(string $flash = JACK_GDB_FLASH, ?callable $get = null, ?array $pkgs = null): ?string
 {
     $get ??= function (string $url, string $to): bool {
         [$exit] = hostNet(['curl', '-fsSL', '--proto', '=https', '--max-redirs', '5', '--max-filesize', (string) JACK_GDB_FETCH_MAX, '--retry', '2',
@@ -436,7 +445,7 @@ function jackGdbFetch(string $flash = JACK_GDB_FLASH, ?callable $get = null): ?s
     if (is_link($flash) || (!is_dir($flash) && !@mkdir($flash, 0700, true))) {
         return 'flash';
     }
-    foreach (JACK_GDB_PKGS as $p) {
+    foreach ($pkgs ?? JACK_GDB_PKGS as $p) {
         $file = "$flash/{$p['file']}";
         if (jackGdbPkgOk($file, $p)) {
             continue;
@@ -484,14 +493,16 @@ function jackGdbVersion(string $root = JACK_GDB_ROOT, ?callable $exec = null): ?
 /**
  * The packages from the flash into RAM: unpacked beside (<root>.new-<pid>), only the members named, gdb --version tried
  * there — then the old one aside, the new one in, the old one gone. null: done; else why: packages (not on the flash as
- * pinned) | unpack | runs (unpacked, but gdb doesn't run here: Unraid too old or too new for it). $o: flash, root, run, exec.
+ * pinned) | unpack | runs (unpacked, but gdb doesn't run here: Unraid too old or too new for it — 7.3.x's glibc is older
+ * than gdb 18.1 needs). $o: flash, root, run, exec, pkgs.
  */
 function jackGdbInstall(array $o = []): ?string
 {
     $flash = $o['flash'] ?? JACK_GDB_FLASH;
     $root = $o['root'] ?? JACK_GDB_ROOT;
     $run = $o['run'] ?? 'run';
-    if (!jackGdbOnFlash($flash)) {
+    $pkgs = $o['pkgs'] ?? JACK_GDB_PKGS;
+    if (!jackGdbOnFlash($flash, $pkgs)) {
         return 'packages';
     }
     $parent = dirname($root);
@@ -503,7 +514,7 @@ function jackGdbInstall(array $o = []): ?string
     if (!@mkdir("$new/lib", 0755, true)) {
         return 'unpack';
     }
-    foreach (JACK_GDB_PKGS as $p) {
+    foreach ($pkgs as $p) {
         $cmd = ['tar', '-xJf', "$flash/{$p['file']}", '-C', $p['into'] === '' ? $new : "$new/{$p['into']}", '--no-same-owner'];
         if ($p['strip'] > 0) {
             $cmd[] = "--strip-components={$p['strip']}";
@@ -518,7 +529,7 @@ function jackGdbInstall(array $o = []): ?string
         jackGdbRm($new, $run);
         return 'runs';
     }
-    @file_put_contents("$new/" . JACK_GDB_PINS, jackGdbPins() . "\n");
+    @file_put_contents("$new/" . JACK_GDB_PINS, jackGdbPins($pkgs) . "\n");
     $old = "$root.old-" . getmypid();
     if (file_exists($root) || is_link($root)) {
         if (!@rename($root, $old)) {
@@ -536,24 +547,29 @@ function jackGdbInstall(array $o = []): ?string
 }
 
 /** Is the RAM copy the one of the pins of this version? */
-function jackGdbPinned(string $root = JACK_GDB_ROOT): bool
+function jackGdbPinned(string $root = JACK_GDB_ROOT, ?array $pkgs = null): bool
 {
-    return trim((string) @file_get_contents("$root/" . JACK_GDB_PINS, false, null, 0, 1024)) === jackGdbPins();
+    return trim((string) @file_get_contents("$root/" . JACK_GDB_PINS, false, null, 0, 1024)) === jackGdbPins($pkgs);
 }
 
 /**
  * Before a switch (the brief: before each use): gdb --version runs from the RAM copy of these pins — else unpacked from
  * the flash once more (a reboot whose boot step failed, an office update that pins others) and tried again. null: it
- * runs; else gdb_missing.
+ * runs; gdb_runs_not: unpacked, but gdb doesn't run on this Unraid (7.3.x: its glibc too old for gdb 18.1); else
+ * gdb_missing. Either way the switch takes the old way.
  */
 function jackGdbReady(array $o = []): ?string
 {
     $root = $o['root'] ?? JACK_GDB_ROOT;
     $exec = $o['exec'] ?? fn (array $argv, int $t): array => jackGdbExec($argv, $t, $root);
-    if (jackGdbPinned($root) && jackGdbVersion($root, $exec) !== null) {
+    if (jackGdbPinned($root, $o['pkgs'] ?? null) && jackGdbVersion($root, $exec) !== null) {
         return null;
     }
-    return jackGdbInstall($o) === null && jackGdbVersion($root, $exec) !== null ? null : 'gdb_missing';
+    $why = jackGdbInstall($o);
+    if ($why === 'runs') {
+        return 'gdb_runs_not';
+    }
+    return $why === null && jackGdbVersion($root, $exec) !== null ? null : 'gdb_missing';
 }
 
 /** The fetch / unpack as the page sees it (RAM): {state: fetching|ready|failed, why?, version?, pid?, time} */
@@ -609,7 +625,7 @@ function jackGdbJob(array $o = []): int
     $flash = $o['flash'] ?? JACK_GDB_FLASH;
     $runDir = $o['run_dir'] ?? RUN_DIR;
     jackGdbStatusWrite(['state' => 'fetching', 'pid' => getmypid()], $runDir);
-    $why = jackGdbFetch($flash, $o['get'] ?? null) ?? jackGdbInstall($o);
+    $why = jackGdbFetch($flash, $o['get'] ?? null, $o['pkgs'] ?? null) ?? jackGdbInstall($o);
     if (!is_file("$flash/" . JACK_GDB_ON)) {
         jackGdbRm($o['root'] ?? JACK_GDB_ROOT, $o['run'] ?? null);
         @unlink("$runDir/" . JACK_GDB_STATUS);
