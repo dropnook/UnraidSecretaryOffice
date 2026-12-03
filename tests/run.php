@@ -2308,14 +2308,15 @@ function testJackLive(): void
     $idle = array_replace($askJ['session'], ['id' => 's9', 'item' => '', 'path' => '', 'title' => '']);
     $big2 = [...$conns, ['local' => '172.17.0.5', 'lport' => 8096, 'peer' => '192.168.1.20', 'peer_raw' => '192.168.1.20', 'pport' => 51300, 'bytes' => 20 << 20]];
     same('live switch: … and every reason to do nothing', ['gone', 'no_answer', 'convert', 'not_local', 'not_server', 'no_address', 'shared_address', 'shared_address', 'no_connection',
-        'no_connection', 'two_connections', 'learnt', 'reset', 'reset'],
+        'no_connection', 'two_connections', 'leave', 'reset', 'reset'],
         array_map($why, [$dec($askJ, $nowS(['item' => 'other'])), $dec($askJ, null), $dec($askJ, $nowS(['method' => 'transcode', 'play_session' => ''])),
             $dec($askJ, $nowS(), [], ['why' => 'not_local']), $dec($askJ, $nowS(), [], ['why' => 'not_server']), $dec($askJ, $nowS(['address' => ''])),
             $dec($askJ, $nowS([], [array_replace($askJ['session'], ['id' => 's8', 'item' => 'i8'])])),
             $dec($askJ, $nowS([], [$idle])),
             $dec($askJ, $nowS(['address' => '192.168.1.22'])), $dec($askJ, $nowS(), [], ['pid' => 4100, 'port' => 8920]), $dec($askJ, $nowS(), [], null, $big2),
-            $dec($askJ, $nowS(), [jackLivePlayerKey('jellyfin', 'Jellyfin Web', 'direct') => ['result' => 'failed', 'at' => 1]]),
-            $dec($askJ, $nowS(), [jackLivePlayerKey('jellyfin', 'Jellyfin Web', 'direct') => ['result' => 'once', 'fails' => 1, 'at' => 1]]),
+            // round 5: only the owner's «don't interrupt» stops it — many stops of a player never do
+            $dec($askJ, $nowS(), [jackLivePlayerKey('jellyfin', 'Jellyfin Web', 'direct') => ['leave' => true, 'stops' => 0, 'at' => 1]]),
+            $dec($askJ, $nowS(), [jackLivePlayerKey('jellyfin', 'Jellyfin Web', 'direct') => ['leave' => false, 'stops' => 9, 'day_stops' => 9, 'at' => 1]]),
             $dec($askJ, $nowS([], [array_replace($askJ['session'], ['id' => 's7', 'item' => 'i7', 'address' => '192.168.1.99'])]))]));
     same('live switch: an API call\'s connection from that address is never the film\'s (under 16 MB)', 'no_connection',
         $why($dec($askJ, $nowS(), [], null, [['local' => '172.17.0.5', 'lport' => 8096, 'peer' => '192.168.1.20', 'peer_raw' => '192.168.1.20', 'pport' => 5, 'bytes' => JACK_LIVE_FILM_BYTES - 1]])));
@@ -2334,7 +2335,8 @@ function testJackLive(): void
     $ssLive = "0      0      [::ffff:172.17.0.5]:8096     [::ffff:192.168.1.20]:51234\n\t cubic wscale:7,7 rto:204 bytes_sent:734003200 bytes_acked:734003000 lastsnd:20\n"
         . "0      0      [::ffff:172.17.0.5]:8096     [::ffff:192.168.1.20]:51240\n\t cubic bytes_sent:4096\n";
     $did = [];
-    $world = function (array $over = []) use (&$did, $t, $proc, $ssLive, $inspect): array {
+    $told = [];          // the notifications «did not come back» (round 5): the day each was sent for
+    $world = function (array $over = []) use (&$did, &$told, $t, $proc, $ssLive, $inspect): array {
         exec('rm -rf ' . escapeshellarg($proc));
         foreach (['700/fd', '4101'] as $d) {
             mkdir("$proc/$d", 0777, true);
@@ -2364,6 +2366,7 @@ function testJackLive(): void
             'inspects' => fn (): array => [$inspect('jellyfin', 4100, ['bridge' => ['IPAddress' => '172.17.0.5']], ['8096/tcp' => [['HostIp' => '', 'HostPort' => '8097']]])],
             'sessions' => function (array $inst, array $cfg) use (&$sessions) { return array_shift($sessions); }, 'tools' => fn (): array => $over['tools'] ?? [],
             'encoding' => function (array $inst, string $dev, string $ps) use (&$did, $over): bool { $did[] = "encoding $dev $ps"; return $over['encoding'] ?? true; },
+            'tell' => function (array $ask, array $s, int $time) use (&$told): bool { $told[] = gmdate('Y-m-d', $time) . " {$s['client']}"; return true; },
             'sleep' => function (int $s) use (&$did, $proc, $t, $over): void {
                 $did[] = "sleep $s";
                 if ($over['reopen'] ?? true) {          // the player asked anew: shfs has the pool copy open now
@@ -2381,8 +2384,9 @@ function testJackLive(): void
     $pKey = jackLivePlayerKey('jellyfin', 'Jellyfin Web', 'direct');
     $did = [];
     $sw = jackLiveSwitch($askJ, $settings, "$t/data", $world(), 7000);
-    same('live switch done: the deleted array copy open (« (deleted)» stripped), the listener in the namespace is Jellyfin, the one film connection reset with the peer as ss printed it, gone at the re-look, 30 s, back with the pool copy open — switched, learnt fine',
-        [['result' => 'switched', 'how' => 'reset', 'fails' => 0], true, true, ['type' => 'jellyfin', 'client' => 'Jellyfin Web', 'method' => 'direct', 'result' => 'fine', 'fails' => 0, 'at' => 7000]],
+    same('live switch done: the deleted array copy open (« (deleted)» stripped), the listener in the namespace is Jellyfin, the one film connection reset with the peer as ss printed it, gone at the re-look, 30 s, back with the pool copy open — switched, counted «came back»',
+        [['result' => 'switched', 'how' => 'reset', 'stops' => 0], true, true, ['type' => 'jellyfin', 'client' => 'Jellyfin Web', 'method' => 'direct', 'at' => 7000, 'last' => 'back',
+         'back' => 1, 'stops' => 0, 'leave' => false, 'told' => '', 'day' => '', 'day_stops' => 0]],
         [$sw, in_array($resetCmd, $saw(), true), in_array('nsenter -t 4100 -n ss -tlnpH', $saw(), true), jackLivePlayers("$t/data")[$pKey] ?? null], json_encode($did));
     $did = [];
     $w = $world();
@@ -2400,23 +2404,50 @@ function testJackLive(): void
     same('live switch done: two connections from that address carried a film\'s bytes — nothing reset (A1)', [['result' => 'none', 'why' => 'two_connections'], false],
         [jackLiveSwitch($askJ, $settings, "$t/data", $world(['ss' => $ssLive . "0 0 [::ffff:172.17.0.5]:8096 [::ffff:192.168.1.20]:51300\n\t bytes_sent:99000000\n"])), (bool) preg_grep('/ ss -K /', $did)]);
     $did = [];
-    same('live switch done: ss -K ended 0 but the connection is still there — reset_failed, nothing learnt (A7)', [['result' => 'none', 'why' => 'reset_failed', 'how' => 'reset'], 'fine'],
-        [jackLiveSwitch($askJ, $settings, "$t/data", $world(['stuck' => true])), jackLivePlayers("$t/data")[$pKey]['result'] ?? null]);
-    // two strikes (A4): gone once — «stopped once», still tried; a success resets the count; gone twice in a row — never again
+    same('live switch done: ss -K ended 0 but the connection is still there — reset_failed, nothing counted (A7)', [['result' => 'none', 'why' => 'reset_failed', 'how' => 'reset'], [1, 0]],
+        [jackLiveSwitch($askJ, $settings, "$t/data", $world(['stuck' => true])), [jackLivePlayers("$t/data")[$pKey]['back'] ?? null, jackLivePlayers("$t/data")[$pKey]['stops'] ?? null]]);
+    // round 5 (the owner, 2026-12-02): no automatic «never again». A player gone after the reset: one notification a day, the
+    // further stops that day only counted; he keeps switching it; only the owner's «don't interrupt» stops that
     $gone = fn () => $world(['sessions' => [[jackLiveSessions('jellyfin', [$sessA])[0]], []], 'reopen' => false]);
-    $sw1 = jackLiveSwitch($askJ, $settings, "$t/data", $gone(), 7100);
-    same('live learn: the playback gone after the reset — stopped once, not yet never', [['result' => 'not_back', 'how' => 'reset', 'fails' => 1], 'once'],
-        [$sw1, jackLivePlayers("$t/data")[$pKey]['result'] ?? null]);
-    jackLiveSwitch($askJ, $settings, "$t/data", $world(), 7150);
-    same('live learn: … it came back the next time — the count back to 0', ['fine', 0], [jackLivePlayers("$t/data")[$pKey]['result'] ?? null, jackLivePlayers("$t/data")[$pKey]['fails'] ?? null]);
-    jackLiveSwitch($askJ, $settings, "$t/data", $gone(), 7200);
-    $sw2 = jackLiveSwitch($askJ, $settings, "$t/data", $gone(), 7300);
+    $told = [];
+    $day1 = 86400 * 20000 + 3600;           // 2024-10-04 01:00 UTC
+    $sw1 = jackLiveSwitch($askJ, $settings, "$t/data", $gone(), $day1);
+    $pl1 = jackLivePlayers("$t/data")[$pKey] ?? [];
+    same('live learn: the playback gone after the reset — not_back, one stop counted, the owner told once (warning, «did not come back»)',
+        [['result' => 'not_back', 'how' => 'reset', 'stops' => 1, 'told' => true], ['2024-10-04 Jellyfin Web'], ['stopped', 1, 1, false]],
+        [$sw1, $told, [$pl1['last'] ?? null, $pl1['stops'] ?? null, $pl1['day_stops'] ?? null, $pl1['leave'] ?? null]]);
+    jackLiveSwitch($askJ, $settings, "$t/data", $world(), $day1 + 60);
+    $pl2 = jackLivePlayers("$t/data")[$pKey] ?? [];
+    same('live learn: … it came back the next time — counted «came back», the stops stay counted', ['back', 2, 1], [$pl2['last'] ?? null, $pl2['back'] ?? null, $pl2['stops'] ?? null]);
+    $sw2 = jackLiveSwitch($askJ, $settings, "$t/data", $gone(), $day1 + 120);
+    $sw3 = jackLiveSwitch($askJ, $settings, "$t/data", $gone(), $day1 + 180);
+    $pl3 = jackLivePlayers("$t/data")[$pKey] ?? [];
+    same('live learn: gone again the same day, twice — only counted, no second notification', [['result' => 'not_back', 'how' => 'reset', 'stops' => 2], ['result' => 'not_back', 'how' => 'reset', 'stops' => 3], 1, 3],
+        [$sw2, $sw3, count($told), $pl3['day_stops'] ?? null]);
     $did = [];
-    $sw3 = jackLiveSwitch($askJ, $settings, "$t/data", $world());
-    same('live learn: gone twice in a row — failed: never interrupted again, nothing reset', [['result' => 'not_back', 'how' => 'reset', 'fails' => 2], 'failed', ['result' => 'none', 'why' => 'learnt'], false],
-        [$sw2, jackLivePlayers("$t/data")[$pKey]['result'] ?? null, $sw3, (bool) preg_grep('/ ss -K /', $did)]);
-    jackLiveLearn("$t/data", 'jellyfin', 'Jellyfin Web', 'direct', true, 7400);
-    same('live learn: failed stays failed until «Forget»', 'failed', jackLivePlayers("$t/data")[$pKey]['result'] ?? null);
+    $sw4 = jackLiveSwitch($askJ, $settings, "$t/data", $world(), $day1 + 240);
+    same('live learn: three stops — still switched: never «never again» by himself', [['result' => 'switched', 'how' => 'reset', 'stops' => 3], true],
+        [$sw4, in_array($resetCmd, $saw(), true)]);
+    $sw5 = jackLiveSwitch($askJ, $settings, "$t/data", $gone(), $day1 + 86400);
+    same('live learn: gone on the next day — told again (one notification a player a day), the day\'s count anew', [['result' => 'not_back', 'how' => 'reset', 'stops' => 4, 'told' => true], 2, 1],
+        [$sw5, count($told), (jackLivePlayers("$t/data")[$pKey] ?? [])['day_stops'] ?? null]);
+    $all = jackLivePlayers("$t/data");
+    $all[$pKey]['leave'] = true;                   // the owner's click «Nicht unterbrechen» (jackLivePlayerSet() writes just this)
+    jackLivePlayersWrite("$t/data", $all);
+    $did = [];
+    same('live learn: the owner set it to «don\'t interrupt» — nothing reset, nothing counted', [['result' => 'none', 'why' => 'leave'], false, 4],
+        [jackLiveSwitch($askJ, $settings, "$t/data", $world(), $day1 + 86500), (bool) preg_grep('/ ss -K /', $did), (jackLivePlayers("$t/data")[$pKey] ?? [])['stops'] ?? null]);
+    same('live learn: «leave» stays while he meets and counts the player — only the owner changes it', true,
+        (function () use ($t): ?bool { jackLiveMeet("$t/data", 'jellyfin', 'Jellyfin Web', 'direct', 99); jackLiveLearn("$t/data", 'jellyfin', 'Jellyfin Web', 'direct', false, 100);
+            return jackLivePlayers("$t/data")[jackLivePlayerKey('jellyfin', 'Jellyfin Web', 'direct')]['leave'] ?? null; })());
+    same('live learn: a record of rounds 2–4 («failed») read as its counts — never as «leave»', [false, 'stopped', 2],
+        (function () use ($t): array {
+            $d = "$t/old-players";
+            @mkdir($d, 0777, true);
+            file_put_contents("$d/" . JACK_LIVE_PLAYERS, json_encode(['v' => 1, 'players' => ['a|b|direct' => ['type' => 'a', 'client' => 'b', 'method' => 'direct', 'result' => 'failed', 'fails' => 2, 'at' => 5]]]));
+            $p = jackLivePlayers($d)['a|b|direct'] ?? [];
+            return [$p['leave'] ?? null, $p['last'] ?? null, $p['stops'] ?? null];
+        })());
     $forgot = jackLiveForget($pKey, "$t/data");
     same('live switch: «Forget» — what he learnt of that player gone; a key he doesn\'t know refused', [true, [], 'unknown_target'],
         [$forgot['ok'] ?? null, jackLivePlayers("$t/data"), (function () use ($t): ?string { try { jackLiveForget('x|y|z', "$t/data"); return null; } catch (Problem $p) { return $p->key; } })()]);
@@ -2562,10 +2593,10 @@ function testJackLive(): void
     jackLiveSwitch(['session' => $trS] + $askJ, $settings, "$t/data", $convWorld(['sessions' => [[$trS], [$trS]], 'reopen' => false]), 7450);
     $g2 = jackLiveSwitch(['session' => $trS] + $askJ, $settings, "$t/data", $convWorld(['sessions' => [[$trS], []], 'reopen' => false]), 7500);
     $did = [];
-    same('live convert: a player gone after its conversion was ended is a stop (a switch in between teaches nothing, so it does not reset the count): twice — never again',
-        [1, 2, 'failed', ['result' => 'none', 'why' => 'learnt'], []],
-        [$g1['fails'] ?? null, $g2['fails'] ?? null, jackLivePlayers("$t/data")[$tKey]['result'] ?? null,
-         jackLiveSwitch(['session' => $trS] + $askJ, $settings, "$t/data", $convWorld(['sessions' => [[$trS]]])), $acts()]);
+    same('live convert: a player gone after its conversion was ended is a stop (a switch in between counts nothing): twice — counted, he still converts it',
+        [1, 2, 'stopped', 'switched', true],
+        [$g1['stops'] ?? null, $g2['stops'] ?? null, jackLivePlayers("$t/data")[$tKey]['last'] ?? null,
+         jackLiveSwitch(['session' => $trS] + $askJ, $settings, "$t/data", $convWorld(['sessions' => [[$trS], [$trS]], 'reopen' => false]))['result'] ?? null, in_array('term 5001', $acts(), true)]);
     // the host's unlink: a regular file only, by nsenter inside the server's mount namespace
     $ran = [];
     $hu = jackLiveHost(['proc' => $proc, 'run' => function (array $cmd, int $to = 0) use (&$ran): array { $ran[] = implode(' ', $cmd); return [0, '', '']; }]);
@@ -2592,6 +2623,65 @@ function testJackLive(): void
         [null, null, true, ['missing' => 'ss']],
         [jackLiveFinding(['live' => false, 'live_switch' => true], fn () => []), jackLiveFinding(['live' => true], fn () => []),
          jackLiveFinding(['live' => true, 'live_switch' => true], fn () => [])['ok'] ?? null, jackLiveFinding(['live' => true, 'live_switch' => true], fn () => ['ss'])['params'] ?? null]);
+
+    // (13) round 5, 2b: a run due while a fetch copies waits — never skipped — at most an hour; then the fetch is told to stop
+    // after its current file (the rest stays on the array); half an hour on the run goes ahead regardless. On a stand-in
+    // monotonic clock that the waits move; the fetch «runs» while $until says so.
+    $hr = "$t/hold";
+    @mkdir($hr, 0700, true);
+    $hold = function (string $who, string $wait, callable $running, array $o = []) use ($hr): array {
+        $c = 0;
+        $seen = [];
+        $h = jackLiveHold($who, $wait, $o + ['run_dir' => $hr, 'now' => function () use (&$c) { return $c; }, 'array' => fn (): bool => true,
+            'running' => function () use (&$c, $running) { return $running($c); },
+            'sleep' => function (int $s) use (&$c, &$seen, $hr, $wait) {
+                if ($seen === []) {             // the first look while it waits: what the pages read, who holds, the stop file
+                    $seen = [$wait !== '' ? jackRunWaiting($wait, $hr)['why'] ?? null : null, jackLiveHolder($hr)];
+                }
+                $c += $s;
+            }]);
+        $out = [$h['waited'], $h['stopped'], is_file("$hr/" . JACK_LIVE_STOP) ? (readJson("$hr/" . JACK_LIVE_STOP)['why'] ?? '?') : null, $seen,
+                jackLiveHolder($hr), $wait !== '' ? jackRunWaiting($wait, $hr) : null];
+        jackLiveHoldEnd($h);
+        @unlink("$hr/" . JACK_LIVE_STOP);
+        return $out + [6 => jackLiveHolder($hr), 7 => jackLiveHoldNote($h)];
+    };
+    same('live hold: no fetch at work — no wait, nothing written; the hold taken all the same (no new fetch until the run ends), let go at its end',
+        [0, false, null, [], 'jack', null, null, []], $hold('jack', 'embycache', fn (int $c): bool => false));
+    same('live hold: a fetch for 20 s — his run waits 20 s; meanwhile his page reads «waits, live», the hold is his; the wait\'s record gone at its end; the run\'s record: live_wait',
+        [20, false, null, ['live', 'jack'], 'jack', null, null, ['live_wait' => ['seconds' => 20, 'stopped' => false]]], $hold('jack', 'embycache', fn (int $c): bool => $c < 20));
+    same('live hold: a fetch that ends after its current file once told to stop (60 min) — the stop file written at 60 min, why: the joint run; the wait 61 min',
+        [3660, true, 'moverelli', ['live', 'moverelli'], 'moverelli', null, null, ['live_wait' => ['seconds' => 3660, 'stopped' => true]]],
+        $hold('moverelli', 'moverelli', fn (int $c): bool => $c < 3660));
+    same('live hold: a fetch that never ends — after another 30 min the run goes ahead (never skipped)',
+        [JACK_LIVE_HOLD_MAX + JACK_LIVE_HOLD_STOP, true, 'backup', [null, 'backup'], 'backup', null, null, ['live_wait' => ['seconds' => 5400, 'stopped' => true]]],
+        $hold('backup', '', fn (int $c): bool => true));
+    same('live hold: the array stopped while it waits — the wait ends there, no stop file', [10, false, null],
+        array_slice($hold('jack', 'gather', fn (int $c): bool => true, ['array' => (function () { $n = 0; return function () use (&$n): bool { return $n++ < 2; }; })()]), 0, 3));
+    // a second run of the same kind meanwhile: no second hold (the lock is the first one's)
+    $first = jackLiveHold('jack', '', ['run_dir' => $hr, 'running' => fn (): bool => false]);
+    $second = jackLiveHold('jack', '', ['run_dir' => $hr, 'running' => fn (): bool => false]);
+    same('live hold: one hold of a kind — a second one gets none; the first one\'s end lets go', [true, null, 'jack', null],
+        [is_resource($first['lock']), $second['lock'], jackLiveHolder($hr), (function () use ($first, $hr) { jackLiveHoldEnd($first); return jackLiveHolder($hr); })()]);
+    // while a run holds it (waiting, or the whole run): no new fetch — the fetch job refuses and says who is next
+    $calls = [];
+    foreach (['backup' => 'jack_backup_next', 'moverelli' => 'jack_moverelli_running', 'jack' => 'jack_running'] as $who => $why) {
+        $lk = fopen("$t/ram/jack-live-hold-$who.lock", 'c');
+        flock($lk, LOCK_EX);
+        file_put_contents($askFile, json_encode($askOf(4990)));
+        $code = $job();
+        flock($lk, LOCK_UN);
+        fclose($lk);
+        $e = jackLiveEntries("$t/data")[0] ?? [];
+        same("live hold: held by a waiting run ($who) — no new fetch: refused, «{$why}»", [1, [], 'refused', $why], [$code, $calls, $e['result'] ?? null, $e['why'] ?? null]);
+    }
+    file_put_contents("$t/ram/" . JACK_LIVE_STOP, '{"time":1,"why":"jack"}');
+    file_put_contents($askFile, json_encode($askOf(4990)));
+    $job();
+    same('live hold: a stop file left from before — gone when a new fetch starts (it would stop the new one at once)', [false, 'fetched'], [is_file("$t/ram/" . JACK_LIVE_STOP), jackLiveEntries("$t/data")[0]['result'] ?? null]);
+    // the fetch reads the stop file before each further file (MEDIACACHE_STOP): the run's halt() — the playing file first, then stopped
+    check('live hold: the fetch is handed the stop file (MEDIACACHE_STOP) — jack-run.php\'s halt() reads it before each new file',
+        str_contains((string) file_get_contents(OFFICE_DIR . '/agent/desks/jack-live.php'), 'jackLiveFetch($a, $dir, $settings, $first, "$runDir/" . JACK_LIVE_STOP)'));
 }
 
 /**
@@ -8423,7 +8513,7 @@ SH);
     $st = json_decode((string) @file_get_contents("$st0/new-local.json"), true);
     $ks = json_decode((string) @file_get_contents("$st0/kept-local.json"), true);
     same('kept (2.38): state - new-local.json only the new app\'s folder; kept-local.json the local app\'s two with their rules',
-        [[['appdata', 'newappdir']], [['appdata', 'locnew', ['/locnew/']], ['appdata', 'locold', ['/locold/']]], '2.85'],
+        [[['appdata', 'newappdir']], [['appdata', 'locnew', ['/locnew/']], ['appdata', 'locold', ['/locold/']]], '2.86'],
         [array_map(fn ($f) => [$f['share'], $f['folder']], $st['folders'] ?? []), array_map(fn ($f) => [$f['share'], $f['folder'], $f['rules']], $ks['folders'] ?? []), $ks['version'] ?? null]);
     $notes = (string) @file_get_contents("$tmp/fake/notify.log");
     check('kept (2.38): one notification - only the new app\'s folder', substr_count($notes, "\n") === 1 && str_contains($notes, 'appdata/newappdir') && !str_contains($notes, 'locnew') && !str_contains($notes, 'locold'), $notes);
@@ -10577,9 +10667,9 @@ function testDataTrust(): void
         [$e1, $e2, str_contains($err1, "REFUSED: $tmp/nobody is not root's own"), str_contains($err2, 'REFUSED'),
          array_values(array_diff(scandir("$tmp/nobody"), ['.', '..'])), str_contains((string) @file_get_contents("$tmp/notified"), 'alert')]);
     $ver = fn (string $f) => preg_match('/Version (\d+\.\d+)/', (string) file_get_contents(OFFICE_DIR . "/backup/$f"), $m) ? $m[1] : null;
-    same('data trust: the engine\'s version 2.85 everywhere it is named', ['2.85', '2.85', true, true],
-        [$ver('backup.sh'), $ver('setup.sh'), str_contains((string) file_get_contents($lib), 'UB_VERSION="2.85"'),
-         str_contains((string) file_get_contents(OFFICE_DIR . '/backup/README.md'), '- **2.85** –')]);
+    same('data trust: the engine\'s version 2.86 everywhere it is named', ['2.86', '2.86', true, true],
+        [$ver('backup.sh'), $ver('setup.sh'), str_contains((string) file_get_contents($lib), 'UB_VERSION="2.86"'),
+         str_contains((string) file_get_contents(OFFICE_DIR . '/backup/README.md'), '- **2.86** –')]);
     // 2.81 (B42): a run with settings.ini gone ends with a code the office says in its own words - never the script's name
     $gone = $mk('nosettings', 0700);
     @unlink("$tmp/notified");
@@ -12064,7 +12154,7 @@ SH);
 
     // --- --about keeps interface 1
     $about = json_decode((string) shell_exec('bash -c ' . escapeshellarg("$env; bash " . escapeshellarg(OFFICE_DIR . '/backup/backup.sh') . ' --about')), true) ?: [];
-    same('partner phase: --about - interface 1, version 2.85', [1, '2.85'], [$about['interface'] ?? null, $about['version'] ?? null]);
+    same('partner phase: --about - interface 1, version 2.86', [1, '2.86'], [$about['interface'] ?? null, $about['version'] ?? null]);
 
     // --- setup.sh: the plan lists the partners (from the Team Lead's pairs; never connects) and per unit whether it can travel
     $settings(0);
@@ -12932,7 +13022,7 @@ SH);
         [['UnraidSecretaryOffice' => 'ok:', 'app:c2' => 'skipped:asleep', 'appdata' => 'ok:', 'media' => 'skipped:asleep'], ['share:appdata' => 'skipped:unreachable', 'share:media' => 'skipped:asleep']],
         [$kr, $pr], json_encode($res));
     same('asleep skip 2.80: results.json - v 1, the engine, this run; a good upload\'s good is its time, a skipped one has none yet',
-        [1, '2.85', $s['run'] ?? null, $res['kopia']['appdata']['time'] ?? -1, 0],
+        [1, '2.86', $s['run'] ?? null, $res['kopia']['appdata']['time'] ?? -1, 0],
         [$res['v'] ?? null, $res['engine'] ?? null, $res['run'] ?? null, $res['kopia']['appdata']['good'] ?? null, $res['kopia']['media']['good'] ?? null]);
     check('asleep skip: the log - one line for the pool', str_contains($l, 'ZFS hazel: asleep - left out this run (asleep_pools = skip)') && substr_count($l, 'ZFS hazel: asleep - left out') === 1, $l);
     check('asleep skip: last-run asleep=4, history asleep.units 4', str_contains((string) @file_get_contents("$data/state/last-run"), "asleep=4\n") && ($lastHistory()['asleep']['units'] ?? null) === 4);
@@ -13009,7 +13099,7 @@ SH);
 
     // --- --about keeps interface 1
     $about = json_decode((string) shell_exec('bash -c ' . escapeshellarg("$env; bash " . escapeshellarg(OFFICE_DIR . '/backup/backup.sh') . ' --about')), true) ?: [];
-    same('asleep: --about - interface 1, version 2.85', [1, '2.85'], [$about['interface'] ?? null, $about['version'] ?? null]);
+    same('asleep: --about - interface 1, version 2.86', [1, '2.86'], [$about['interface'] ?? null, $about['version'] ?? null]);
 
     // --- setup.sh: the plan carries the key and what sleeps right now; Apply writes the key
     $setup = fn (string $args) => (string) shell_exec('bash -c ' . escapeshellarg("$env UB_SIZE_TIMEOUT=0 UB_EXPLAIN=0; bash " . escapeshellarg(OFFICE_DIR . '/backup/setup.sh') . " $args </dev/null") . ' 2>&1');
@@ -62835,7 +62925,7 @@ function testMoverelliGates(): void
     same('moverelli mover off: as Unraid\'s form does it — off, what it was', ['ok' => true, 'already' => false, 'was' => '40 3 * * *'], $off(['confirm' => true]));
     unset($GLOBALS['jackMoverHost']);
     $src = (string) file_get_contents(OFFICE_DIR . '/agent/desks/moverelli.php');
-    check('moverelli gate: from the page — the check, Unraid\'s mover, then atd', (bool) preg_match('/moverelliRunCheck\(\$mode, \$h\);\s+if \(\$mode === \'run\' && \(\$h\[\'mover_running\'\]\)\(\)\) \{.*?hostLaunch\(\'moverelli\'/s', $src));
+    check('moverelli gate: from the page — the check, Unraid\'s mover, then atd', (bool) preg_match('/moverelliRunCheck\(\$mode, [^\n]*\);\n.*?if \(\$mode === \'run\' && \(\$h\[\'mover_running\'\]\)\(\)\) \{.*?hostLaunch\(\'moverelli\'/s', $src));
     unset($GLOBALS['moverelliHost']);
     hardeningRm($tmp);
 }
@@ -63406,12 +63496,14 @@ function testNightOrder(): void
     $t0 = mktime(2, 0, 3, 10, 22, 2026);
     file_put_contents("$tmp/engine/settings.ini", "[general]\n");      // set up: without settings nothing waits (engine 2.82)
     // (1) the job before the scheduled backup, on a clock of its own: $busy(s) = her run goes s seconds after its start
-    $job = function (callable $busy, ?callable $array = null) use ($tmp, $t0): array {
+    $job = function (callable $busy, ?callable $array = null, ?array $live = null) use ($tmp, $t0): array {
         $t = $t0;
         $GLOBALS['nightOrderHost'] = ['waitdir' => "$tmp/run", 'backup_data' => "$tmp/engine", 'night_dir' => "$tmp/mov",
             'night_running' => function () use (&$t, $t0, $busy) { return $busy($t - $t0); },
             'array' => function () use (&$t, $t0, $array) { return $array === null || $array($t - $t0); },
-            'now' => function () use (&$t) { return $t; }, 'sleep' => function (int $s) use (&$t) { $t += $s; }];
+            'now' => function () use (&$t) { return $t; }, 'sleep' => function (int $s) use (&$t) { $t += $s; },
+            // a live fetch of Jack Streamer (jackLiveHold(): tested in testJackLive): its answer as given
+            'live_hold' => fn (): array => $live ?? ['waited' => 0, 'stopped' => false, 'lock' => null]];
         ob_start();
         $rc = nightOrderBackupJob();
         $out = (string) ob_get_clean();
@@ -63420,6 +63512,18 @@ function testNightOrder(): void
     };
     same('night order: the scheduled backup — her run not going: starts at once, no word; going for 3 h: waits the whole run (no cap), says so',
         [[0, '', 0], [0, "waited_night:10800\n", 10800]], [$job(fn ($s) => false), $job(fn ($s) => $s < 10800)]);
+    same('night order: a live fetch of Jack Streamer copying (round 5, 2b) — the backup waits for it, never skipped; its word «waited_live»; after her run too: the live wait is the word',
+        [[0, "waited_live:2400\n"], [0, "waited_live:3700\n"], [0, "waited_live:600\n"]],
+        [array_slice($job(fn ($s) => false, null, ['waited' => 2400, 'stopped' => false, 'lock' => null]), 0, 2),
+         array_slice($job(fn ($s) => false, null, ['waited' => 3700, 'stopped' => true, 'lock' => null]), 0, 2),
+         array_slice($job(fn ($s) => $s < 300, null, ['waited' => 600, 'stopped' => false, 'lock' => null]), 0, 2)]);
+    same('night order: … the engine not set up: no wait for a fetch either', [0, ''],
+        (function () use ($job, $tmp): array {
+            rename("$tmp/engine/settings.ini", "$tmp/engine/settings.gone");
+            $r = array_slice($job(fn ($s) => false, null, ['waited' => 50, 'stopped' => false, 'lock' => null]), 0, 2);
+            rename("$tmp/engine/settings.gone", "$tmp/engine/settings.ini");
+            return $r;
+        })());
     same('night order: … the array stopped while it waited: nothing starts (exit 3)', [3, ''], array_slice($job(fn ($s) => true, fn ($s) => $s < 100), 0, 2));
     $held = fopen("$tmp/run/backup-wait.lock", 'c');
     flock($held, LOCK_EX);
@@ -63437,7 +63541,8 @@ function testNightOrder(): void
     $quiet = [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']];
     $proc = proc_open(['bash', '-c', 'exec -a backup.sh sleep 60'], $quiet, $pipes);
     $pid = (int) (proc_get_status($proc)['pid'] ?? 0);
-    for ($i = 0; $i < 60 && !str_contains((string) @file_get_contents("/proc/$pid/cmdline"), 'backup.sh'); $i++) {
+    // its own name once exec ran — bash's «-c exec -a backup.sh …» names it too, before (a race seen 2026-12-03)
+    for ($i = 0; $i < 60 && explode("\0", (string) @file_get_contents("/proc/$pid/cmdline"))[0] !== 'backup.sh'; $i++) {
         usleep(50000);
     }
     $lock = fopen("$eng/state/lock", 'c');
@@ -63508,6 +63613,29 @@ function testNightOrder(): void
     same('night order: the same minute — the engine\'s lock after 20 s: she waits for its local part; never: she goes after 90 s, no word; the backup\'s line at another minute: no tie',
         [[0, 1, ['code' => 'waited_backup', 'seconds' => 305], 305], [0, 1, null, 90], [0, 1, null, 0]],
         [$tie(20), $tie(null), $tie(null, '5 2 * * *')]);
+    // a live fetch of Jack Streamer copying (round 5, 2b): the night waits for it — on schedule and from a page, never refused
+    // or skipped — and night.json says how long; a dry night doesn't wait
+    $GLOBALS['nightHost']['order'] = ['now' => fn () => $t0, 'sleep' => function (int $s) {}, 'array' => fn () => true, 'backup_holds' => fn () => false,
+        'backup_cron' => fn () => null];
+    $liveHolds = 0;
+    $GLOBALS['nightHost']['live_hold'] = function () use (&$liveHolds): array { $liveHolds++; return ['waited' => 1200, 'stopped' => $liveHolds > 1, 'lock' => null]; };
+    $live = [];
+    foreach ([['run', '--office'], ['run'], ['dry', '--office']] as $args) {
+        $herRuns = 0;
+        @unlink("$mdir/night.json");
+        $rc = nightRun($args);
+        $live[] = [$rc, $herRuns, readJson("$mdir/night.json")['live_wait'] ?? null];
+    }
+    same('night order: a live fetch copying — from a page and on schedule the night waits, then runs, night.json says how long (and that the fetch was told to stop); a dry night doesn\'t wait',
+        [[0, 1, ['seconds' => 1200, 'stopped' => false]], [0, 1, ['seconds' => 1200, 'stopped' => true]], [0, 1, null], 2],
+        [...$live, $liveHolds]);
+    $GLOBALS['nightHost']['live_hold'] = fn (): array => ['waited' => 90, 'stopped' => false, 'lock' => null];
+    $GLOBALS['nightHost']['order']['backup_holds'] = fn () => true;
+    nightRun(['run', '--office']);
+    $row = moverelliHistory($mdir)[0] ?? [];
+    same('night order: … refused after the wait (a backup came first): her row says the wait too', ['refused', 'moverelli_backup_running', ['seconds' => 90, 'stopped' => false]],
+        [$row['result'] ?? null, $row['why'] ?? null, $row['live_wait'] ?? null]);
+    unset($GLOBALS['nightHost']['live_hold']);
     unset($GLOBALS['nightHost'], $GLOBALS['moverelliHost']);
 
     // (4) never the same minute: the next 7 days of any two lines; saving refused naming the other's time; the hint
@@ -63542,6 +63670,10 @@ function testNightOrder(): void
                   [['code' => 'waited_night', 'seconds' => 1260], ['code' => 'waited_backup', 'seconds' => 1], ['code' => 'waited_night', 'seconds' => '9']]));
     same('night order: her night\'s short form — {waited_backup} only', [['code' => 'waited_backup', 'seconds' => 300], null],
         [moverelliNightShort(['order' => ['code' => 'waited_backup', 'seconds' => 300]])['order'] ?? null, moverelliNightShort(['order' => ['code' => 'waited_night', 'seconds' => 3]])['order'] ?? null]);
+    same('night order: the backup\'s row — {waited_live} too (engine 2.86); her night\'s live_wait only in its shape', [['code' => 'waited_live', 'seconds' => 700], ['seconds' => 60, 'stopped' => true], null, null],
+        [backupRunFromStatus(['run' => '20261022-0200', 'order' => ['code' => 'waited_live', 'seconds' => 700]])['order'],
+         moverelliNightShort(['live_wait' => ['seconds' => 60, 'stopped' => true, 'x' => 1]])['live_wait'] ?? null,
+         moverelliNightShort(['live_wait' => ['seconds' => '60', 'stopped' => true]])['live_wait'] ?? null, moverelliNightShort(['live_wait' => ['seconds' => 5]])['live_wait'] ?? null]);
 
     // (6) the engine 2.70: UB_ORDER read exactly in its shape → status.json `order`
     $lib = OFFICE_DIR . '/backup/lib/common.sh';
@@ -63550,9 +63682,9 @@ function testNightOrder(): void
             . escapeshellarg('source ' . escapeshellarg($lib) . ' >/dev/null 2>&1; order_load; status_json')), true) ?? [];
         return array_key_exists('order', $j) ? $j['order'] : 'missing';
     };
-    same('night order: engine — «waited_night:1260» → order; anything else none (another code, extra text, a line break, empty)',
-        [['code' => 'waited_night', 'seconds' => 1260], null, null, null, null],
-        [$sh('waited_night:1260'), $sh('waited_mover:1'), $sh('waited_night:12;rm'), $sh("waited_night:0\nx"), $sh('')]);
+    same('night order: engine — «waited_night:1260» and (2.86) «waited_live:700» → order; anything else none (another code, extra text, a line break, empty)',
+        [['code' => 'waited_night', 'seconds' => 1260], ['code' => 'waited_live', 'seconds' => 700], null, null, null, null, null],
+        [$sh('waited_night:1260'), $sh('waited_live:700'), $sh('waited_mover:1'), $sh('waited_night:12;rm'), $sh("waited_night:0\nx"), $sh('waited_live:1234567'), $sh('')]);
 
     // (7) job.sh: the word goes to the engine only in its shape; exit 3 starts nothing; the office failing starts it
     foreach (['scripts', 'agent', 'backup'] as $d) {
@@ -63570,8 +63702,8 @@ function testNightOrder(): void
         return trim((string) @file_get_contents("$tmp/ran")) ?: 'not started';
     };
     same('night order: job.sh — the word handed on; exit 3: nothing; no word, junk or the office failing: the backup as ever',
-        ['ran waited_night:1260', 'not started', 'ran none', 'ran none', 'ran none'],
-        [$js("waited_night:1260\n", 0), $js('', 3), $js('', 0), $js("x y\n", 0), $js('', 255)]);
+        ['ran waited_night:1260', 'ran waited_live:700', 'not started', 'ran none', 'ran none', 'ran none'],
+        [$js("waited_night:1260\n", 0), $js("waited_live:700\n", 0), $js('', 3), $js('', 0), $js("x y\n", 0), $js('', 255)]);
 
     // (8) the pages under node: the quiet line on both schedule rows, the run row's word, her last run's word
     $node = testsNode();
@@ -63598,9 +63730,11 @@ const notes = (n) => (typeof n === 'string' ? [] : [...(n.cls === 'note' ? [n.te
 const out = {};
 const sched = (hint) => ({ script: true, enabled: true, frequency: 'custom', custom: '0 2 * * *', next: 1000, order_hint: hint });
 out.backup = [true, false, 'same'].map((h) => { b.setState({ schedule: sched(h), history: [] }); return notes(b.scheduleSection()); });
-out.order = [b.orderText({ code: 'waited_night', seconds: 1260 }), b.orderText({ code: 'waited_night', seconds: 5 }), b.orderText({ code: 'nope', seconds: 1 }), b.orderText(null)];
+out.order = [b.orderText({ code: 'waited_night', seconds: 1260 }), b.orderText({ code: 'waited_night', seconds: 5 }), b.orderText({ code: 'nope', seconds: 1 }), b.orderText(null),
+  b.orderText({ code: 'waited_live', seconds: 2400 })];
 const night = { jack: true, plan: null, last: { mode: 'run', started: 100, finished: 200, result: 'ok', round: 1, jack: true, order: { code: 'waited_backup', seconds: 400 } } };
-out.last = [m.lastNightText(night.last), m.lastNightText({ ...night.last, order: { code: 'waited_night', seconds: 9 } })];
+out.last = [m.lastNightText(night.last), m.lastNightText({ ...night.last, order: { code: 'waited_night', seconds: 9 } }),
+  m.lastNightText({ ...night.last, order: null, live_wait: { seconds: 3700, stopped: true } }), m.runSummary({ mode: 'run', result: 'refused', why: 'moverelli_backup_running', live_wait: { seconds: 90, stopped: false } })];
 out.mine = [true, false].map((h) => {
   m.setState({ configured: false, unraid: { ok: true }, job: {}, schedule: { enabled: true, frequency: 'custom', custom: '0 2 * * *', order_hint: h }, history: [], shares: [], night, mover: { off: true } });
   return notes(m.scheduleSection());
@@ -63615,8 +63749,10 @@ JS);
         [[['schedule.order_hint'], [], []], [['sched.order_hint'], []]],
         [array_map(fn ($n) => $only($n, 'schedule.order'), $r['backup'] ?? []), array_map(fn ($n) => $only($n, 'sched.order'), $r['mine'] ?? [])]);
     same('night order: the run row\'s word (minutes, at least 1); her last run\'s',
-        [['order.waited_night {"min":21}', 'order.waited_night {"min":1}', '', ''], true, false],
+        [['order.waited_night {"min":21}', 'order.waited_night {"min":1}', '', '', 'order.waited_live {"min":40}'], true, false],
         [$r['order'] ?? $raw, str_ends_with($r['last'][0] ?? '', ' · night.order.waited_backup {"min":7}'), str_contains($r['last'][1] ?? '', 'night.order')]);
+    same('night order: her last night and her row — the wait for a live fetch in minutes, «stopped» when it was told to stop',
+        [true, true], [str_ends_with($r['last'][2] ?? '', ' · live_wait.note_stopped {"min":62}'), str_ends_with($r['last'][3] ?? '', ' · live_wait.note {"min":2}')], $raw);
     hardeningRm($tmp);
 }
 
@@ -69272,7 +69408,7 @@ function testBackupResults(): void
     $local = json_encode([['key' => 'share:appdata', 'result' => 'ok', 'code' => ''], ['key' => 'share:media', 'result' => 'skipped', 'code' => 'asleep']]);
     [$out, $r] = $run($c, $local);
     $pick = fn (?array $e) => $e === null ? null : [$e['result'], $e['code'], $e['time'], $e['good']];
-    same('results 2.80: written - v 1, the engine, the run that wrote it', ['rc=0', 1, '2.85', '20261003-0100', true], [$out, $r['v'] ?? null, $r['engine'] ?? null, $r['run'] ?? null, is_int($r['updated'] ?? null)]);
+    same('results 2.80: written - v 1, the engine, the run that wrote it', ['rc=0', 1, '2.86', '20261003-0100', true], [$out, $r['v'] ?? null, $r['engine'] ?? null, $r['run'] ?? null, is_int($r['updated'] ?? null)]);
     same('results 2.80: none yet - the history folded in first: appdata\'s Kopia failed in B, its newest good copy A\'s; the skipped run nothing',
         [['failed', '', 1990, 990], ['ok', '', 995, 995]], [$pick($r['kopia']['appdata'] ?? null), $pick($r['kopia']['app:Emby'] ?? null)]);
     same('results 2.80: this run - docs uploaded, media skipped asleep, films skipped by the array stop (no why)',

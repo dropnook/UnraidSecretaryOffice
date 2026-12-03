@@ -757,11 +757,20 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   the ONE connection from the player's address that carried ≥ 16 MB (two: refused), only when the listener in that
   namespace is the media server itself (comm/cmdline — never a proxy that publishes the address) and exactly one session of
   that server — idle or file-less ones too — has that address. shfs's link of the unlinked array copy ends « (deleted)».
-  After 30 s: back + pool copy open = switched (fine, count 0), gone = not_back (one more stop in a row; the second in a row
-  = never again until «Forget»), gone in the film's last 5 % = ended, no answer = unclear (nothing learnt). Refusals because
+  After 30 s: back + pool copy open = switched (fine, count 0), gone = not_back (round 5: never an automatic «never again» —
+  one officeNotify warning a player a day, further stops only counted; the owner sets a player to «leave» on the page),
+  gone in the film's last 5 % = ended, no answer = unclear (nothing learnt). Refusals because
   something else was at work leave the playback a candidate (`jack-playing-tried.json` only for attempted fetches); the
   refusals are asked inside the movers' start lock; waits on the monotonic clock. His page: under his runs
-  (live.json ≤ 20, live-players.json). No gdb, nothing inside shfs, nothing relying on the page cache. `testJackLive`.
+  (live.json ≤ 20, live-players.json).
+  **A run due while a fetch copies waits** (round 5, 2b; `jackLiveHold()`): his runs that move files (`jackJob()`), the
+  joint run (`nightRun()`, host key `live_hold`) and a backup — on schedule (`nightOrderBackupJob()`) and by hand
+  (`backupStart()` → `job backup-live` before backup.sh) — wait, never skipped, on the monotonic clock. At 60 min the
+  stop file `jack-playing-stop.json` (MEDIACACHE_STOP: the fetch ends after its current file, the rest stays on the array);
+  at 90 min the run goes ahead regardless. The waiting job holds `jack-live-hold-<who>.lock` (RAM): no new fetch meanwhile
+  (`jackLiveHolder()`). The run's record: `live_wait` {seconds, stopped}; the backup's: engine 2.86 `order` `waited_live`.
+  While it waits the pages show it (`jack-<tool>-wait.json` why `live`; the backup's `live_wait`). The page starts no
+  longer refuse because of a fetch alone (`jackAnyRunning(false)`); a second start while one waits is refused. No gdb, nothing inside shfs, nothing relying on the page cache. `testJackLive`.
   **«Check the structure…»** (agent/desks/jack-structure.php, under his shares; 2026-11-07): only on the user's click, one job
   `jack-structure` started from his tick, only the media servers' API (never a stat on /mnt, nothing moved or renamed):
   `flat_movie`, `shared_folder` (one finding per folder), `flat_series`, a path no mapping covers `unmapped` (counted, not

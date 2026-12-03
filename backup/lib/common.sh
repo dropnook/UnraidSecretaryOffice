@@ -26,7 +26,7 @@
 
 # shellcheck disable=SC2034   # many variables are only used in the scripts
 
-UB_VERSION="2.85"
+UB_VERSION="2.86"
 UB_NAME="unraid-backup"
 UB_USER_SCRIPT="unraid-secretary-office_backup"   # the User Scripts entry setup.sh offers outside the plugin (was unraid-backup)
 # What the office creates in numbers is named uso-... (Unraid Secretary Office); places keep the long
@@ -3448,7 +3448,8 @@ drift_count() { local lvl="$1" n=0 l; for l in "${DRIFT[@]}"; do [[ "${l%%|*}" =
 #   shares were left out), vms, containers, sources, woken, nights; and "kopia.skipped_why": {<source>: "asleep"} for
 #   the skipped sources the array stop didn't skip (a source without an entry there: the array stop, as in 2.24)
 #   since 2.70 "order": {code, seconds} | null - a scheduled run waited before it started (the office says so in
-#   UB_ORDER, order_load): waited_night (for the office's mover run, Ms. Moverelli's, until it was done)
+#   UB_ORDER, order_load): waited_night (for the office's mover run, Ms. Moverelli's, until it was done); since 2.86
+#   waited_live (for a live fetch of the office's Jack Streamer, at most an hour)
 # Writing is never critical: if it fails, the backup carries on.
 UB_INTERFACE=1
 UB_HISTORY_MAX=200
@@ -3481,10 +3482,11 @@ ST_ORDER_CODE=""          # since 2.70: the office's order (order_load) - status
 ST_ORDER_SECONDS=0
 
 # order_load - the office's order (2.70): UB_ORDER "waited_night:<seconds>" exactly in that shape (the office's
-# agent/lib/nightorder.php: the scheduled run waited for Ms. Moverelli's mover run), else nothing
+# agent/lib/nightorder.php: the scheduled run waited for Ms. Moverelli's mover run), since 2.86 "waited_live:<seconds>"
+# (it waited for a live fetch of Jack Streamer), else nothing
 order_load() {
     ST_ORDER_CODE=""; ST_ORDER_SECONDS=0
-    [[ "${UB_ORDER:-}" =~ ^(waited_night):([0-9]{1,6})$ ]] || return 0
+    [[ "${UB_ORDER:-}" =~ ^(waited_night|waited_live):([0-9]{1,6})$ ]] || return 0
     ST_ORDER_CODE="${BASH_REMATCH[1]}"; ST_ORDER_SECONDS=$(( 10#${BASH_REMATCH[2]} ))
 }
 

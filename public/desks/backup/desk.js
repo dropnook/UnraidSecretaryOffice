@@ -478,6 +478,7 @@ function bubbleText(pg) {
   const taken = minuteTaken();
   if (taken) out.push(T('minute.ran_' + taken.mode, { time: fmt.time(taken.started) }));
   if (state.queued) out.push(T('minute.queued', { time: fmt.time(state.queued.at) }));     // 1.60.1: it starts at the next minute
+  if (state.live_wait) out.push(T('live_wait.now'));       // a backup waits for a live fetch of Jack Streamer (at most an hour)
   if (!last) { if (!place) out.push(T('bubble.no_runs')); }        // no place, no backup: the place says it, once
   else {
     const k = last.kopia || [];
@@ -2145,9 +2146,10 @@ function driftSection() {
 }
 
 /** «Schedule» as a section of one row: how often, the next backup and when it should be done — «Change…» opens the dialog */
-/** A scheduled run that waited for Ms. Moverelli's run before it started (engine 2.70 `order`, agent/lib/nightorder.php), pure — '' for none */
+/** A run that waited before it started (engine `order`, agent/lib/nightorder.php): for Ms. Moverelli's run (2.70) or for a
+ *  live fetch of Jack Streamer (2.86), pure — '' for none */
 function orderText(o) {
-  if (!o || o.code !== 'waited_night') return '';
+  if (!o || (o.code !== 'waited_night' && o.code !== 'waited_live')) return '';
   return T('order.' + o.code, { min: Math.max(1, Math.round((Number(o.seconds) || 0) / 60)) });
 }
 
@@ -2471,6 +2473,7 @@ async function startRun(mode) {
   // something took the lock between the agent's look and the start: the engine skipped it and says why
   if (j.skipped) Office.toast(skipText(j.skipped), true);
   else if (j.queued) Office.toast(T('minute.queued', { time: fmt.time(j.queued.at) }));
+  else if (j.waits === 'live') Office.toast(T('live_wait.started'));     // a live fetch of Jack Streamer copies: it waits first
   else Office.toast(j.started ? T('started.' + mode) : T('started_pending'));
   render();
   schedule();

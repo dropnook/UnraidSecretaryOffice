@@ -1166,8 +1166,19 @@ function refusedParams(r) {
   return p;
 }
 
-/** One line about how a run went (her list of runs, the last run); $chipped: its result has a label beside it already */
+/** One line about how a run went (her list of runs, the last run); $chipped: its result has a label beside it already — and
+ *  its wait for a live fetch of Jack Streamer (jackLiveHold()), if any */
 function runSummary(r, chipped = false) {
+  const t = runSummaryBase(r, chipped);
+  const w = liveWaitNote(r.live_wait);
+  return w ? (t ? t + ' · ' + w : w) : t;
+}
+/** A run's wait for a live fetch of Jack Streamer ({seconds, stopped}), pure — '' for none */
+function liveWaitNote(w) {
+  if (!w || typeof w.seconds !== 'number') return '';
+  return T(w.stopped ? 'live_wait.note_stopped' : 'live_wait.note', { min: Math.max(1, Math.round(w.seconds / 60)) });
+}
+function runSummaryBase(r, chipped) {
   if (r.result === 'refused') {
     return T('refused', { why: Office.errorText({ key: r.why, params: refusedParams(r) }, ID) })
       + (Number(r.times) > 1 ? ' · ' + T('refused_times', { n: Number(r.times) }) : '');
@@ -1439,6 +1450,7 @@ function hints() {
   const w = state.waiting;
   if (w && !running() && !nightGoing()) {
     out.push(el('p', 'callout', w.why === 'backup' ? T('wait.backup', { since: fmt.time(w.since) })
+      : w.why === 'live' ? T('live_wait.waiting', { since: fmt.time(w.since) })
       : T('wait.mover', { since: fmt.time(w.since), next: fmt.time(w.next), until: fmt.time(w.until) })));
   }
   const j = jack();
@@ -1616,7 +1628,9 @@ function lastNightText(l) {
     + (l.mode === 'dry' ? ' · ' + T('mode.dry') : '') + (l.jack_out ? ' · ' + jackOutText(l.jack_out) : '')
     // it waited for the backup's local part before it began (night.json `order`, agent/lib/nightorder.php)
     + (l.order && l.order.code === 'waited_backup'
-      ? ' · ' + T('night.order.' + l.order.code, { min: Math.max(1, Math.round((Number(l.order.seconds) || 0) / 60)) }) : '');
+      ? ' · ' + T('night.order.' + l.order.code, { min: Math.max(1, Math.round((Number(l.order.seconds) || 0) / 60)) }) : '')
+    // it waited for a live fetch of Jack Streamer before it began (night.json `live_wait`, jackLiveHold())
+    + (liveWaitNote(l.live_wait) ? ' · ' + liveWaitNote(l.live_wait) : '');
 }
 /**
  * The rules of the shares that move as they really are, pure (the owner, 2026-10-18: the tile said only the global rule

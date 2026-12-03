@@ -1313,7 +1313,12 @@ function moverelliRunCheck(string $mode, array $h, bool $night = false): void
 function moverelliStart(string $mode): array
 {
     $h = moverelliHost();
-    moverelliRunCheck($mode, $h);
+    // a live fetch of Jack Streamer alone never refuses a real run from here: the night waits for it (jackLiveHold())
+    moverelliRunCheck($mode, $mode === 'run' && function_exists('jackLiveRunning') ? ['jack_busy' => fn (): bool => jackAnyRunning(false)] + $h : $h);
+    // a run already waits for that fetch (hers or one of his): one waiting run is enough
+    if ($mode === 'run' && function_exists('jackLiveHolder') && ($held = jackLiveHolder()) !== null) {
+        throw new Problem(['jack' => 'moverelli_jack_running', 'moverelli' => 'moverelli_running', 'backup' => 'moverelli_backup_running'][$held]);
+    }
     if ($mode === 'run' && ($h['mover_running'])()) {
         logLine("Ms. Moverelli: Smart Mover ($mode) not started — Unraid's mover is at work");
         throw new Problem('moverelli_mover_running');
@@ -1920,7 +1925,9 @@ function moverelliNightShort(array $n): array
     return array_intersect_key($n, array_flip(['mode', 'by', 'started', 'finished', 'phase', 'round', 'who', 'jack', 'pool', 'plan', 'steps',
         'result', 'stopped_in', 'stopped_who', 'missed', 'end_pct', 'running', 'waited', 'why', 'picture', 'jack_out', 'jack_failed']))
         // her run waited for the backup's local part before it began (nightorder.php), read back only in its shape
-        + (($o = nightOrderRow($n['order'] ?? null, 'waited_backup')) !== null ? ['order' => $o] : []);
+        + (($o = nightOrderRow($n['order'] ?? null, 'waited_backup')) !== null ? ['order' => $o] : [])
+        // her run waited for a live fetch of Jack Streamer (jack-live.php), read back only in its shape
+        + (function_exists('jackLiveWaitRow') && ($w = jackLiveWaitRow($n['live_wait'] ?? null)) !== null ? ['live_wait' => $w] : []);
 }
 
 /**

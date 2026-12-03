@@ -50,6 +50,11 @@ const JACK_LIVE_SEEN_MAX   = 50;          // sessions remembered between two loo
 const JACK_LIVE_FILM_BYTES = 16 << 20;    // a connection that carried this much is a film's, never an API call's
 const JACK_LIVE_AFTER      = 30;          // s after the switch before the sessions are asked once more
 const JACK_LIVE_TYPES      = ['emby', 'jellyfin', 'plex'];
+const JACK_LIVE_STOP       = 'jack-playing-stop.json';   // RAM: a waiting run asks the fetch to stop after its current file
+const JACK_LIVE_HOLD_MAX   = 3600;        // s a run waits for a live fetch (round 5, the owner: 60 min); then the fetch is told to stop
+const JACK_LIVE_HOLD_STOP  = 1800;        // s more for the file in flight after that; then the run goes ahead all the same
+const JACK_LIVE_HOLD_EVERY = 5;           // s between two looks while a run waits
+const JACK_LIVE_HOLDERS    = ['jack', 'moverelli', 'backup'];
 
 $GLOBALS['jackLiveLook'] = null;         // the look child at work: ['process', 'since'] — null otherwise
 $GLOBALS['jackLiveLast'] = 0;            // when the last look was started (hrtime, s)
@@ -345,7 +350,7 @@ function jackLiveLookJob(array $o = []): int
     $now = $o['now'] ?? jackLiveMono();
     $pending = readJson("$runDir/" . JACK_LIVE_ASK);
     $busy = (is_int($pending['asked'] ?? null) && $now - $pending['asked'] >= 0 && $now - $pending['asked'] < JACK_LIVE_ASK_FRESH)
-        || ($o['busy'] ?? fn (): bool => jackAnyRunning() || jackLiveRunning($runDir) || (function_exists('moverelliBusy') && moverelliBusy()))();
+        || ($o['busy'] ?? fn (): bool => jackAnyRunning() || jackLiveRunning($runDir) || jackLiveHolder($runDir) !== null || (function_exists('moverelliBusy') && moverelliBusy()))();
     try {
         $env = $o['env'] ?? (jackRunEnv($settings) + (jackPoolLook($settings, false)['env'] ?? []));
         $cfg = jackLiveConfig($dir, array_map('strval', $env));
@@ -455,7 +460,7 @@ function jackLiveTick(?callable $settings = null, ?callable $busy = null): void
         return;
     }
     $GLOBALS['jackLiveLast'] = $now;
-    if (!jackLiveSettings(($settings ?? 'jackReadSettings')())['on'] || ($busy ?? fn (): bool => jackAnyRunning() || jackLiveRunning())()) {
+    if (!jackLiveSettings(($settings ?? 'jackReadSettings')())['on'] || ($busy ?? fn (): bool => jackAnyRunning() || jackLiveRunning() || jackLiveHolder() !== null)()) {
         return;
     }
     $pipes = [];
@@ -463,6 +468,116 @@ function jackLiveTick(?callable $settings = null, ?callable $busy = null): void
     if (is_resource($process)) {
         $GLOBALS['jackLiveLook'] = ['process' => $process, 'since' => $now];
     }
+}
+
+// ===================================================================== a run that comes due while a fetch copies (round 5/6, 2b)
+
+/**
+ * A run of his, the joint run with Ms. Moverelli or a backup's local part comes due while a live fetch copies: it waits —
+ * never skipped. At most JACK_LIVE_HOLD_MAX s; then the fetch is told to stop after its current file (MEDIACACHE_STOP: the
+ * rest stays on the array) and the run waits for that file, at most JACK_LIVE_HOLD_STOP s more, then goes ahead. The array
+ * stopping ends the wait (the fetch ends itself then). From the call until jackLiveHoldEnd() no new fetch starts (the hold's
+ * lock in RAM: the look and the fetch job ask jackLiveHolder()). While it really waits, the run shows as waiting
+ * (jack-<$wait>-wait.json, why «live» — jackRunWaiting()); $wait '' writes no such file. $who: jack | moverelli | backup.
+ * $o (the tests): run_dir, running (callable), now (monotonic s), sleep, array (callable: the array started), max, stop_max.
+ *
+ * @return array{waited: int, stopped: bool, lock: mixed}
+ */
+function jackLiveHold(string $who, string $wait = '', array $o = []): array
+{
+    $runDir = $o['run_dir'] ?? RUN_DIR;
+    $running = $o['running'] ?? fn (): bool => jackLiveRunning($runDir);
+    $now = $o['now'] ?? fn (): int => jackLiveMono();
+    $sleep = $o['sleep'] ?? fn (int $s) => sleep($s);
+    $started = $o['array'] ?? fn (): bool => (readCfg('/var/local/emhttp/var.ini')['fsState'] ?? '') === 'Started';
+    $max = (int) ($o['max'] ?? JACK_LIVE_HOLD_MAX);
+    $stopMax = (int) ($o['stop_max'] ?? JACK_LIVE_HOLD_STOP);
+    @mkdir($runDir, 0700, true);
+    $lock = in_array($who, JACK_LIVE_HOLDERS, true) ? @fopen("$runDir/jack-live-hold-$who.lock", 'c') : false;
+    if ($lock && !flock($lock, LOCK_EX | LOCK_NB)) {
+        fclose($lock);
+        $lock = null;          // another job of the same kind holds it already: no new fetch either way
+    }
+    $out = ['waited' => 0, 'stopped' => false, 'lock' => $lock ?: null];
+    if (!$running()) {
+        return $out;
+    }
+    $t0 = $now();
+    $mark = null;
+    if ($wait !== '') {
+        $mark = @fopen("$runDir/jack-$wait-wait.lock", 'c');
+        if ($mark && flock($mark, LOCK_EX | LOCK_NB)) {
+            $wall = time();
+            writeAtomic("$runDir/jack-$wait-wait.json", jsonEncode(['pid' => getmypid(), 'since' => $wall, 'until' => $wall + $max, 'next' => $wall + $max,
+                'looked' => $wall, 'who' => [], 'why' => 'live']), 0600, 0, 0);
+        } elseif ($mark) {
+            fclose($mark);
+            $mark = null;
+        }
+    }
+    logLine("Jack Streamer: live — a fetch copies; the $who run waits for it (at most " . intdiv($max, 60) . ' min)');
+    while ($running()) {
+        if (!$started()) {
+            break;
+        }
+        $el = $now() - $t0;
+        if (!$out['stopped'] && $el >= $max) {
+            writeAtomic("$runDir/" . JACK_LIVE_STOP, jsonEncode(['time' => time(), 'why' => $who]), 0600, 0, 0);
+            $out['stopped'] = true;
+            logLine("Jack Streamer: live — the $who run waited " . intdiv($el, 60) . ' min; the fetch stops after its current file, the rest stays on the array');
+        }
+        if ($out['stopped'] && $el >= $max + $stopMax) {
+            logLine("Jack Streamer: live — the fetch hasn't ended yet; the $who run goes ahead");
+            break;
+        }
+        $sleep(JACK_LIVE_HOLD_EVERY);
+    }
+    $out['waited'] = max(0, $now() - $t0);
+    if ($mark !== null) {
+        jackWaitEnd($mark, $runDir, $wait);
+    }
+    return $out;
+}
+
+/** The hold let go (the run is done, or shows as running by its own marker) */
+function jackLiveHoldEnd(array $hold): void
+{
+    if (is_resource($hold['lock'] ?? null)) {
+        flock($hold['lock'], LOCK_UN);
+        fclose($hold['lock']);
+    }
+}
+
+/** Which run holds back new fetches now (jackLiveHold()): jack | moverelli | backup — or null */
+/** Does a waiting or running job of this kind (jack | moverelli | backup) hold its hold now? */
+function jackLiveHolds(string $who, ?string $runDir = null): bool
+{
+    return in_array($who, JACK_LIVE_HOLDERS, true) && flockHeld(($runDir ?? RUN_DIR) . "/jack-live-hold-$who.lock");
+}
+
+function jackLiveHolder(?string $runDir = null): ?string
+{
+    foreach (JACK_LIVE_HOLDERS as $who) {
+        if (flockHeld(($runDir ?? RUN_DIR) . "/jack-live-hold-$who.lock")) {
+            return $who;
+        }
+    }
+    return null;
+}
+
+/** A run's record of its wait (his run list, her night, the backup's word): {seconds, stopped} — nothing when it didn't wait */
+function jackLiveHoldNote(array $hold): array
+{
+    return $hold['waited'] > 0 || $hold['stopped'] ? ['live_wait' => ['seconds' => (int) $hold['waited'], 'stopped' => (bool) $hold['stopped']]] : [];
+}
+
+/** A run's record of its wait for a live fetch, as the pages read it: {seconds, stopped} or null — only in its shape */
+function jackLiveWaitRow(mixed $w): ?array
+{
+    if (!is_array($w) || !is_int($w['seconds'] ?? null) || $w['seconds'] < 0 || !is_bool($w['stopped'] ?? null)) {
+        return null;
+    }
+    return ['seconds' => $w['seconds'], 'stopped' => $w['stopped']];
 }
 
 // ===================================================================== the fetch (its own job)
@@ -601,10 +716,15 @@ function jackLiveJob(array $o = []): int
     $entry = ['time' => $wall(), 'server' => $ask['server'], 'type' => $ask['type'], 'user' => $s['user'], 'title' => $s['title'], 'rel' => $ask['rel'],
               'disk' => $ask['disk'], 'bytes' => $ask['size'], 'method' => $s['method'], 'client' => $s['client'], 'device' => $s['device']];
     $lock = ($o['lock'] ?? fn () => jackMoversLock())();
+    $held = ($o['held'] ?? fn (): ?string => jackLiveHolder($runDir))();
     $why = $lock === null ? 'jack_moverelli_running'
-        : (jackLiveRunning($runDir, $o['alive'] ?? null) ? 'jack_running' : ($o['refuse'] ?? fn (?array $set): ?string => jackLiveRefusal($set, $dir))($settings));
+        : (jackLiveRunning($runDir, $o['alive'] ?? null) ? 'jack_running'
+        // a run waits for its turn (jackLiveHold()): no new fetch before it
+        : ($held !== null ? ['jack' => 'jack_running', 'moverelli' => 'jack_moverelli_running', 'backup' => 'jack_backup_next'][$held]
+        : ($o['refuse'] ?? fn (?array $set): ?string => jackLiveRefusal($set, $dir))($settings)));
     $me = getmypid();
     if ($why === null) {
+        @unlink("$runDir/" . JACK_LIVE_STOP);
         writeAtomic("$runDir/" . JACK_LIVE_RUN, jsonEncode(['pid' => $me, 'boot' => jackBootId(), 'since' => $now]), 0600, 0, 0);
     }
     jackMoversUnlock($lock);
@@ -628,7 +748,7 @@ function jackLiveJob(array $o = []): int
             jackLiveMeet($dir, $ask['type'], $s['client'], $s['method'], $wall());
             $switched = ($o['switch'] ?? 'jackLiveSwitch')($ask, $settings, $dir);
         };
-        [$exit, $status] = ($o['fetch'] ?? fn (array $a, callable $first): array => jackLiveFetch($a, $dir, $settings, $first))($ask, $onFirst);
+        [$exit, $status] = ($o['fetch'] ?? fn (array $a, callable $first): array => jackLiveFetch($a, $dir, $settings, $first, "$runDir/" . JACK_LIVE_STOP))($ask, $onFirst);
         $got = (array) ($status['live'] ?? []);
         $done = ($got['done'] ?? null) === true;
         $entry += ['finished' => $wall(), 'result' => $done ? 'fetched' : 'not_fetched'];
@@ -665,6 +785,7 @@ function jackLiveJob(array $o = []): int
     } finally {
         if ((int) (readJson("$runDir/" . JACK_LIVE_RUN)['pid'] ?? 0) === $me) {
             @unlink("$runDir/" . JACK_LIVE_RUN);
+            @unlink("$runDir/" . JACK_LIVE_STOP);
         }
     }
 }

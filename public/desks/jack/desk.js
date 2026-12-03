@@ -250,8 +250,18 @@ function showError(box, error) {
   box.scrollIntoView({ block: 'nearest' });     /* reveal */ // the error line inside its dialog
 }
 
-/** One line about how a run went, from the tool's status */
+/** One line about how a run went, from the tool's status — and its wait for a live fetch (jackLiveHold()), if any */
 function runSummary(r) {
+  const t = runSummaryBase(r);
+  const w = liveWaitNote(r.live_wait);
+  return w ? (t ? t + ' · ' + w : w) : t;
+}
+/** A run's wait for a live fetch ({seconds, stopped}), pure — '' for none */
+function liveWaitNote(w) {
+  if (!w || typeof w.seconds !== 'number') return '';
+  return T(w.stopped ? 'live_wait.note_stopped' : 'live_wait.note', { min: Math.max(1, Math.round(w.seconds / 60)) });
+}
+function runSummaryBase(r) {
   const s = r.status || r;
   if (r.result === 'refused') {
     return T('refused', { why: Office.errorText({ key: r.why, params: { detail: r.detail || '', shares: r.shares || '', file: r.file || '', schedule: r.schedule || '', name: r.name || '' } }, ID) }) + whoText(r.who)
@@ -415,10 +425,13 @@ async function moverOffDialog() {
 /** The scheduled joint run waiting (state.waiting.night): for Mr. Backupsy's local part, or for Unraid's mover */
 function nightWaitLine(w) {
   return el('div', 'callout', w.why === 'backup' ? T('night.wait_backup', { since: fmt.time(w.since) })
+    : w.why === 'live' ? T('live_wait.night', { since: fmt.time(w.since) })
     : T('night.wait_mover', { since: fmt.time(w.since), next: fmt.time(w.next), until: fmt.time(w.until) }));
 }
-/** A scheduled run that waits for Unraid's mover to finish (state.waiting / the gather's wait with why «mover») */
+/** A scheduled run that waits for Unraid's mover to finish (state.waiting / the gather's wait with why «mover») — or a run
+ *  that waits for his live fetch (why «live», jackLiveHold()) */
 function moverWaitLine(w) {
+  if (w.why === 'live') return el('div', 'callout', T('live_wait.waiting', { since: fmt.time(w.since) }));
   return el('div', 'callout', T('waiting_mover', { next: fmt.time(w.next), until: fmt.time(w.until) }));
 }
 
@@ -1256,7 +1269,7 @@ function gatherSection() {
     s.appendChild(p);
     return s;
   }
-  if (g.waiting && g.waiting.why === 'mover') {
+  if (g.waiting && (g.waiting.why === 'mover' || g.waiting.why === 'live')) {
     s.appendChild(moverWaitLine(g.waiting));
   } else if (g.waiting) {
     const c = el('div', 'callout');
@@ -1342,7 +1355,7 @@ function historySection() {
  */
 const LIVE_WHYS = ['no_answer', 'gone', 'leave', 'plex_transcode', 'not_local', 'no_process', 'not_server', 'no_address', 'shared_address', 'no_connection', 'two_connections', 'tools',
   'reset_failed', 'settings', 'no_converter', 'not_hls', 'not_ended', 'two_conversions', 'converter_gone', 'name', 'source', 'on_pool', 'share_root', 'room', 'budget', 'copy', 'array', 'busy', 'failed', 'jack_running',
-  'jack_moverelli_running', 'jack_mover_running', 'jack_backup_running', 'jack_list_lost', 'jack_live_no_list'];
+  'jack_moverelli_running', 'jack_mover_running', 'jack_backup_running', 'jack_backup_next', 'jack_list_lost', 'jack_live_no_list'];
 /** A reason he wrote (a code of his, or a refusal's key: its error text) */
 function liveWhy(code, params) {
   if (code === 'learnt') code = 'leave';            // an entry of before round 5 (he left a player alone by himself): today only the owner does
