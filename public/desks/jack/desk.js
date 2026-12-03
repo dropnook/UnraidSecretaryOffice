@@ -2909,7 +2909,7 @@ function liveField(v) {
  * his and Ms. Moverelli's runs do meanwhile and later, the switch, how to stop — each line one of jack-live.php's tested
  * behaviours (testJackLive). Shown whether «live» is on or not: it is what switching it on does.
  */
-const LIVE_WHAT = [['fetch', 2], ['not', 2], ['runs', 2], ['switch', 3], ['off', 1]];
+const LIVE_WHAT = [['fetch', 3], ['not', 3], ['runs', 4], ['switch', 5], ['off', 2]];
 function liveWhat() {
   const box = el('div', 'jo-live-what');
   box.appendChild(el('div', 'jo-live-what-title', T('setup.live_what.title')));
