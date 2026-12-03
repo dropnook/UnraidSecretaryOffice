@@ -19,6 +19,8 @@
 .jo-live .row{align-items:center; gap:10px}
 .jo-live-line{color:var(--ink2); overflow-wrap:anywhere}
 .jo-live-what-link{white-space:nowrap}
+.jo-live-gdb{margin-left:26px; min-width:0}
+.jo-live-gdb-state{margin:-4px 0 10px; padding-left:25px; overflow-wrap:anywhere}
 .jo-live-player-tools{display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:8px; flex:0 0 auto}
 .jo-live-player-tools .picker{width:auto; min-width:0}
 @media (max-width:640px){ .jo-live .row.jo-live-player{grid-template-columns:minmax(0,1fr)} .jo-live-player-tools{justify-content:flex-start} }

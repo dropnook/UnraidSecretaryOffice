@@ -102,7 +102,8 @@
   "mover_debug_level": 0,
   "live": true,
   "live_wait": 2,
-  "live_switch": true
+  "live_switch": true,
+  "live_gdb": true
  },
  "shares": [
   {
@@ -692,6 +693,27 @@
   "after": 30,
   "entries": [
    {
+    "time": 1791899400,
+    "finished": 1791899450,
+    "server": "FamilienServer",
+    "type": "emby",
+    "user": "Opa",
+    "title": "Die Reise nach Rom",
+    "rel": "Familienfilme/Die Reise nach Rom (2018)/Die Reise nach Rom.mkv",
+    "disk": "disk1",
+    "bytes": 5368709120,
+    "method": "direct",
+    "client": "Emby Web",
+    "device": "Firefox",
+    "result": "fetched",
+    "switch": {
+     "result": "unraid",
+     "fds": 1,
+     "ms": 41
+    },
+    "files": 3
+   },
+   {
     "time": 1791898200,
     "finished": 1791898250,
     "server": "FamilienServer",
@@ -709,7 +731,11 @@
      "result": "switched",
      "how": "convert",
      "ended": 1,
-     "tidy": "kept"
+     "tidy": "kept",
+     "gdb": {
+      "result": "refused",
+      "why": "size"
+     }
     },
     "files": 6
    },
@@ -855,6 +881,14 @@
     "day": "2026-12-01",
     "day_stops": 2
    }
-  ]
+  ],
+  "gdb": true,
+  "gdb_status": {
+   "state": "ready",
+   "version": "18.1",
+   "flash": true,
+   "bytes": 30864588,
+   "gdb": "18.1"
+  }
  }
 }
