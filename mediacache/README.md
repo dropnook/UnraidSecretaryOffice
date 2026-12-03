@@ -26,11 +26,16 @@
 > * `MEDIACACHE_RESULT`: a JSON file with the result of a run (mode, counts, warnings, errors, `pool`, `give_back`).
 > * `--release` (mode `release`): everything on the exclude list goes back to the array the cleanup's way, nothing is
 >   filled; what is playing stays. Jack runs it once when he is let go and the user ticks «bring the films back».
-> * `--live <rel> --disk <diskN>` (mode `live`, PHP only, 2026-12-02): ONE file that plays right now from the disk it lies on
+> * `--live <rel> --disk <diskN>` (mode `live`, PHP only, 2026-12-02): the file that plays right now from the disk it lies on
 >   onto the pool with the fill's copy routine (`copyAll()`: rsync, size check, source deleted; the array stop ends it), under
 >   the run's lock and the fill's checks (share root, free space after it, the budget in total), then onto the exclude list
->   (the themes' section kept); result `live` {rel, disk, bytes, done, why}. Nothing planned, nothing given back. Started by
->   Jack Streamer's «live» (`agent/desks/jack-live.php`); `runMode` counts it as a real run.
+>   (the themes' section kept). Since 2026-12-03 (`MEDIACACHE_LIVE_ITEM`, the session's item) also what a run takes for that
+>   item — `JackPlanner::liveGroups()`: files_for_item() and, for an episode, the next episodes as `episodeCap()` says —
+>   only what lies on the array; room and budget for the whole set first (a cap: the whole set or the item's set alone;
+>   «the budget decides»: next episodes while they fit); the playing file first, the result written at once when it is done
+>   (`result: running`, the office switches then), then the rest one by one (MEDIACACHE_STOP: after the current file); every
+>   file onto the list as it lands. Result `live` {rel, disk, bytes, done, why, files, episodes, bytes_all, cut, other_disk}.
+>   Nothing given back. Started by Jack Streamer's «live» (`agent/desks/jack-live.php`); `runMode` counts it as a real run.
 > * **A sensible order both ways:** every on-deck file knows, per person, how far ahead it lies (`ahead`); filling goes
 >   round-robin across the persons by rank (`Planner.fill_order`), giving back over the limit the farthest ahead first
 >   (`give_back_order`). `MEDIACACHE_KEEP_BYTES`, `MEDIACACHE_NO_FILL`, `MEDIACACHE_WATCHED_ONLY` serve the night run.

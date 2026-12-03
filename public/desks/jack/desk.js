@@ -1375,10 +1375,19 @@ function liveEntryRow(e, after) {
   meta.append(chip(label, cls, e.rel || ''), el('span', '', fmt.date(e.time)),
     el('span', '', [e.user || T('watch.someone'), e.device || e.client].filter(Boolean).join(' · ')), el('span', '', e.server || ''));
   if (e.bytes) meta.appendChild(el('span', '', fmt.size(e.bytes)));
+  // what came with it (round 6): the item's other files, the next episodes
+  if (Number(e.files) > 0) meta.appendChild(el('span', '', T('live.more_files', { n: Number(e.files) })));
+  if (Number(e.episodes) > 0) meta.appendChild(el('span', '', T('live.more_episodes', { n: Number(e.episodes) })));
   main.appendChild(meta);
   const line = e.result === 'fetched' ? liveSwitchText(e.switch, after)
     : T(e.result === 'refused' ? 'live.line.refused' : 'live.line.not_fetched', { why: liveWhy(e.why || 'failed') });
   if (line) main.appendChild(el('div', 'row-meta jo-live-line', line));
+  if (e.result === 'fetched' && e.cut === true) main.appendChild(el('div', 'row-meta jo-live-line', T('live.cut')));
+  if (e.result === 'fetched' && e.other_disk === true) {
+    const l = el('div', 'row-meta jo-live-line', T('live.other_disk'));
+    l.append(' ', gatherLink());
+    main.appendChild(l);
+  }
   row.appendChild(main);
   return row;
 }
@@ -2909,17 +2918,29 @@ function liveField(v) {
  * his and Ms. Moverelli's runs do meanwhile and later, the switch, how to stop — each line one of jack-live.php's tested
  * behaviours (testJackLive). Shown whether «live» is on or not: it is what switching it on does.
  */
-const LIVE_WHAT = [['fetch', 3], ['not', 3], ['runs', 4], ['switch', 5], ['off', 2]];
+const LIVE_WHAT = [['fetch', 6], ['not', 3], ['runs', 4], ['switch', 6], ['off', 2]];
+// the lines that end with «put the series on one disk:» — his «Consolidate folders» follows as a link (round 6)
+const LIVE_WHAT_GATHER = 'fetch_6';
 function liveWhat() {
   const box = el('div', 'jo-live-what');
   box.appendChild(el('div', 'jo-live-what-title', T('setup.live_what.title')));
   LIVE_WHAT.forEach(([part, n]) => {
     box.appendChild(el('div', 'jo-live-what-head', T(`setup.live_what.${part}`)));
     const ul = el('ul', 'jo-live-what-list');
-    for (let i = 1; i <= n; i++) ul.appendChild(el('li', '', T(`setup.live_what.${part}_${i}`)));
+    for (let i = 1; i <= n; i++) {
+      const li = el('li', '', T(`setup.live_what.${part}_${i}`));
+      if (`${part}_${i}` === LIVE_WHAT_GATHER) li.append(' ', gatherLink());
+      ul.appendChild(li);
+    }
     box.appendChild(ul);
   });
   return box;
+}
+/** His «Consolidate folders» as a link to its tile (#/jack/gather) */
+function gatherLink() {
+  const a = el('a', 'jo-live-what-link', T('gather'));
+  a.href = '#/jack/gather';
+  return a;
 }
 /**
  * «Set up from scratch …» (the owner: really zero, no copy): what goes and what becomes of the files he placed on the pool

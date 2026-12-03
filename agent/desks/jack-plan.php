@@ -1904,7 +1904,7 @@ final class JackPlanner
     }
 
     /** How many episodes per series at most: count mode number_episodes (0 none), budget mode max_episodes_per_series (null: the budget decides) */
-    private function episodeCap(): ?int
+    public function episodeCap(): ?int
     {
         if ($this->budgetMode) {
             $n = (int) $this->cfg['max_episodes_per_series'];
@@ -1957,6 +1957,24 @@ final class JackPlanner
             $this->say('ERROR', "[$server] Folgen von «" . jpStr($sname) . "» nicht abrufbar: {$e->getMessage()}");
         }
         return $chain;
+    }
+
+    /**
+     * USO «live» (jack-run.php fetchLive(), round 6): what one of the runs takes for this one item — its group (files_for_item():
+     * the film folder, or the files of the same base name and the «<stem>.trickplay» folder; the theme.mp3 rule) and, for an
+     * episode, the next episodes' groups as the runs take them (episodeCap()); the playing item first, then in order. Never a
+     * second copy of those rules. The server not answering for the episodes: the item's group alone.
+     *
+     * @return list<JackPlanGroup>
+     */
+    public function liveGroups(JackPlanServer $api, JackPlanLocations $loc, stdClass $item, mixed $uid, string $server = ''): array
+    {
+        if (jpGet($item, 'Type') === 'Episode') {
+            $sid = jpOr(jpGet($item, 'SeriesId'), 'ep:' . jpStr(jpGet($item, 'Id')));
+            return $this->chainFrom($api, $loc, $item, $uid, 'Live', $sid, jpGet($item, 'SeriesName', '?'), 0, $server);
+        }
+        $g = $this->makeGroup($loc, $item, 'movie', 'movie:' . jpStr(jpGet($item, 'Id')), 'Live', jpGet($item, 'Name', '?'));
+        return $g ? [$g] : [];
     }
 
     /** plan_user() */

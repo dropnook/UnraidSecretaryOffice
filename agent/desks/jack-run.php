@@ -381,6 +381,12 @@ function jackRunRemoveEmptyOnDisk(array $cfg, string $rel, string $disk, JackRun
     jackRunRemoveEmptyParents(jpPyParent(jpJoin($root, $rel)), $root, $log);
 }
 
+/** USO «live»: a file on one disk (Unraid's /mnt/diskN beside the disks' glob) — no other disk asked */
+function jackRunLiveOnDisk(array $cfg, string $disk, string $rel): string
+{
+    return jpJoin(jpPyParent(jpNorm($cfg['array_disks_glob'])) . "/$disk", $rel);
+}
+
 /** Locations.on_disk(): the real disk paths a file lies on (sorted) */
 function jackRunOnDisk(array $cfg, string $rel): array
 {
@@ -2779,8 +2785,10 @@ final class JackRunner
         $rel = $this->liveRel;
         $disk = $this->liveDisk;
         $loc = new JackPlanLocations($cfg, $cfg['instances'][0]['_mappings']);
-        $src = jpJoin(jpPyParent(jpNorm($cfg['array_disks_glob'])) . "/$disk", $rel);
+        $src = jackRunLiveOnDisk($cfg, $disk, $rel);
         $dst = $loc->onCache($rel);
+        $take = [];
+        $sum = fn (array $gs): int => array_sum(array_map(fn (array $g): int => array_sum(array_map(fn (array $j): int => $j[0]->size, $g)), $gs));
         $this->result['live'] = ['rel' => $rel, 'disk' => $disk, 'bytes' => 0, 'done' => false];
         $this->result['fill'] = ['planned' => 0, 'done' => 0, 'bytes_planned' => 0, 'bytes_done' => 0];
         $why = null;
@@ -2809,41 +2817,164 @@ final class JackRunner
                 $held += (int) @filesize(jpNorm($p));
             }
             $shareRoot = jpJoin($loc->cache, $share);
-            $after = jackPlanFreeAfter($loc->cache, $size, 0, $this->host);
-            if ($rootOk && is_dir($shareRoot)) {
-                $after = min($after, jackPlanFreeAfter($shareRoot, $size, 0, $this->host));
-            }
-            $why = match (true) {
-                !$rootOk => 'share_root',
-                $after < (float) $cfg['min_free_percent'] => 'room',
-                $cfg['cache_budget_bytes'] > 0 && $held + $size > $cfg['cache_budget_bytes'] => 'budget',
-                default => null,
+            // room and budget for $bytes more, before the first byte (round 6: for the whole set)
+            $fits = function (int $bytes) use ($loc, $rootOk, $shareRoot, $held, $cfg): ?string {
+                $after = jackPlanFreeAfter($loc->cache, $bytes, 0, $this->host);
+                if ($rootOk && is_dir($shareRoot)) {
+                    $after = min($after, jackPlanFreeAfter($shareRoot, $bytes, 0, $this->host));
+                }
+                return match (true) {
+                    !$rootOk => 'share_root',
+                    $after < (float) $cfg['min_free_percent'] => 'room',
+                    $cfg['cache_budget_bytes'] > 0 && $held + $bytes > $cfg['cache_budget_bytes'] => 'budget',
+                    default => null,
+                };
             };
+            [$groups, $cap] = $this->liveSet($rel, $size, $src, $disk);
+            $why = $fits($sum([$groups[0]]));
+            $take = [$groups[0]];
+            $rest = array_slice($groups, 1);
+            if ($why === null && $rest) {
+                if ($cap !== null) {
+                    // the runs' number of next episodes: the whole set, or the playing item's set alone
+                    if ($fits($sum($groups)) === null) {
+                        $take = $groups;
+                    }
+                } else {
+                    // the runs' «the budget decides»: the next episodes in order, as long as they fit
+                    foreach ($rest as $g) {
+                        if ($fits($sum([...$take, $g])) !== null) {
+                            break;
+                        }
+                        $take[] = $g;
+                    }
+                }
+                $this->result['live']['cut'] = count($take) < count($groups);
+            }
         }
         if ($why !== null) {
             $this->log->warning("[LIVE: SKIP $why] $rel ($disk)");
             $this->result['live']['why'] = $why;
             return 0;
         }
-        $f = new JackPlanFile($rel, $size, false, null, 'live', jpName($rel), 0, '');
+        $jobs = array_merge(...$take);
+        $total = $sum($take);
         $this->result['live']['bytes'] = $size;
-        $this->toCache = $size;
-        $this->fillPlanned = 1;
-        $this->log->info("[LIVE -> CACHE] $rel (" . jpHuman($size) . ", $disk) – läuft gerade");
-        $this->status->phase('Live (Array -> Cache)', 1, $size);
-        $this->copyAll($loc, [[$f, $src, $disk]], 1, 1, true);
-        if ($f->onCache) {
-            [$files, $themes] = jackRunExcludeSections($this->paths->exclude);
-            $files["e$dst"] = $dst;
-            jackRunWriteExclude($this->paths->exclude, array_merge(array_values($files), array_values($themes)), array_values($themes));
-            $this->result['live']['done'] = true;
-            $this->log->info("Live: $rel liegt jetzt auf dem Cache und steht in der Exclude-Liste");
-        } else {
-            $this->result['live']['why'] = $this->arrayStop ? 'array' : 'copy';
+        $this->result['live'] += ['files' => 0, 'episodes' => 0, 'bytes_all' => 0];
+        $this->toCache = $total;
+        $this->fillPlanned = count($jobs);
+        $this->log->info("[LIVE -> CACHE] $rel (" . jpHuman($size) . ", $disk) – läuft gerade" . (count($jobs) > 1
+            ? sprintf(' – mit %d weiteren Dateien, %d Folge(n) danach, zusammen %s', count($take[0]) - 1, count($take) - 1, jpHuman($total)) : ''));
+        $this->status->phase('Live (Array -> Cache)', count($jobs), $total);
+        // the playing file first; as soon as it is on the pool and checked the result says so (the job switches then), then the rest
+        // one by one — a stop asked or the array stopping: nothing new begins, what is done stays done
+        foreach ($take as $gi => $g) {
+            $all = true;
+            foreach ($g as $ji => [$f, $fsrc, $fdisk]) {
+                if (($gi > 0 || $ji > 0) && $this->halt()) {
+                    $all = false;
+                    break 2;
+                }
+                $this->copyAll($loc, [[$f, $fsrc, $fdisk]], 1, 1, true);
+                if (!$f->onCache) {
+                    $all = false;
+                    if ($gi === 0 && $ji === 0) {
+                        $this->result['live']['why'] = $this->arrayStop ? 'array' : 'copy';
+                        break 2;
+                    }
+                    continue;
+                }
+                $fdst = $loc->onCache($f->rel);
+                [$files, $themes] = jackRunExcludeSections($this->paths->exclude);
+                $files["e$fdst"] = $fdst;
+                jackRunWriteExclude($this->paths->exclude, array_merge(array_values($files), array_values($themes)), array_values($themes));
+                $this->result['live']['bytes_all'] += $f->size;
+                if ($fdisk !== $disk) {
+                    $this->result['live']['other_disk'] = true;     // read from another array disk: it woke for this
+                }
+                if ($gi === 0 && $ji === 0) {
+                    $this->result['live']['done'] = true;
+                    $this->log->info("Live: $rel liegt jetzt auf dem Cache und steht in der Exclude-Liste");
+                    jackRunWriteResult($this->paths, $this->log, $this->result + ['result' => 'running']);
+                } elseif ($gi === 0) {
+                    $this->result['live']['files']++;
+                }
+            }
+            if ($gi > 0 && $all) {
+                $this->result['live']['episodes']++;
+            }
         }
-        $this->result['fill'] = ['planned' => 1, 'done' => $this->copied, 'bytes_planned' => $size, 'bytes_done' => $this->copiedBytes];
+        $this->result['fill'] = ['planned' => count($jobs), 'done' => $this->copied, 'bytes_planned' => $total, 'bytes_done' => $this->copiedBytes];
         $this->result['failed'] = $this->failedFiles + ['files' => $this->failedList, 'retried' => $this->retried];
         return $this->stopped ? 3 : 0;
+    }
+
+    /**
+     * The live fetch's set (round 6): what a run takes for the playing item (JackPlanner::liveGroups() — the runs' own rules) as
+     * copy jobs per group, only what still lies on the array; the playing file first, from its disk. MEDIACACHE_LIVE_ITEM (the
+     * job: the session's item — inst, uid, id, kind, path, name, series_id, series, season, episode) missing, not in its shape,
+     * or not this file: the playing file alone. The other files are read like a run with array_source «user0» reads them.
+     *
+     * @return array{list<list<array{JackPlanFile, string, string}>>, ?int} the groups, the runs' cap of next episodes
+     */
+    private function liveSet(string $rel, int $size, string $src, string $disk): array
+    {
+        $first = [new JackPlanFile($rel, $size, false, null, 'live', jpName($rel), 0, ''), $src, $disk];
+        $alone = [[[$first]], 0];
+        $it = json_decode((string) ($this->env['MEDIACACHE_LIVE_ITEM'] ?? ''), true);
+        $inst = is_array($it) && is_int($it['inst'] ?? null) ? ($this->cfg['instances'][$it['inst']] ?? null) : null;
+        if (!is_array($inst) || !is_string($it['path'] ?? null) || !is_string($it['id'] ?? null) || !is_string($it['uid'] ?? null)) {
+            return $alone;
+        }
+        $item = new stdClass();
+        $item->Id = $it['id'];
+        $item->Path = $it['path'];
+        $item->LocationType = 'FileSystem';
+        $item->Name = is_string($it['name'] ?? null) ? $it['name'] : '?';
+        $item->Type = match ($it['kind'] ?? '') { 'movie' => 'Movie', 'episode' => 'Episode', default => 'Video' };
+        if ($item->Type === 'Episode') {
+            $item->SeriesId = is_string($it['series_id'] ?? null) ? $it['series_id'] : '';
+            $item->SeriesName = is_string($it['series'] ?? null) ? $it['series'] : '?';
+            $item->ParentIndexNumber = is_int($it['season'] ?? null) ? $it['season'] : null;
+            $item->IndexNumber = is_int($it['episode'] ?? null) ? $it['episode'] : null;
+        }
+        $planner = new JackPlanner($this->cfg, $this->host, $this->plexTv);
+        $planner->say = $this->say();
+        $loc = new JackPlanLocations($this->cfg, $inst['_mappings'], $inst['_skip']);
+        try {
+            if ($loc->relFromDocker($item->Path) !== $rel) {
+                return $alone;
+            }
+            $api = JackPlanServer::forInstance($inst, $this->cfg['api_timeout'], $this->host, $this->plexTv);
+            $groups = $planner->liveGroups($api, $loc, $item, $it['uid'], jpStr($inst['servername']));
+        } catch (JackPlanCrash | JackPlanApiError | RuntimeException $e) {
+            $this->log->warning("Live: was zum Film gehört, nicht ermittelt ({$e->getMessage()}) – nur die laufende Datei");
+            return $alone;
+        }
+        $rels = $groups ? array_map(fn (JackPlanFile $f): string => $f->rel, $groups[0]->files) : [];
+        if (!in_array($rel, $rels, true)) {
+            return $alone;
+        }
+        $out = [];
+        foreach ($groups as $gi => $g) {
+            $jobs = $gi === 0 ? [$first] : [];
+            foreach ($g->files as $f) {
+                if ($f->onCache || $f->rel === $rel || !mb_check_encoding($f->rel, 'UTF-8')) {
+                    continue;
+                }
+                // the playing file's disk when it lies there too (already awake), else the array view as a run reads it
+                $onDisk = jackRunLiveOnDisk($this->cfg, $disk, $f->rel);
+                $from = is_file($onDisk) ? $onDisk : $loc->onArray($f->rel);
+                if (!is_file($from)) {
+                    continue;
+                }
+                $jobs[] = [new JackPlanFile($f->rel, (int) filesize($from), false, null, 'live', $f->title, $gi, $f->item), $from, is_file($onDisk) ? $disk : '?'];
+            }
+            if ($jobs) {
+                $out[] = $jobs;
+            }
+        }
+        return [$out, $planner->episodeCap()];
     }
 
     /** write_list(): with `themes` every theme.mp3 on the pool in its own section, and what the collector fetched or found */

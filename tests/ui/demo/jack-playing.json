@@ -700,7 +700,7 @@
     "title": "Sommerferien am See",
     "rel": "Familienfilme/Sommerferien am See (2019)/Sommerferien am See.mkv",
     "disk": "disk2",
-    "bytes": 4509715660,
+    "bytes": 4557715660,
     "method": "transcode",
     "client": "Emby Web",
     "device": "Chrome",
@@ -710,7 +710,8 @@
      "how": "convert",
      "ended": 1,
      "tidy": "kept"
-    }
+    },
+    "files": 6
    },
    {
     "time": 1791894600,
@@ -721,7 +722,7 @@
     "title": "Familienfest – Teil 2",
     "rel": "Familienserien/Familienfest/Staffel 1/Teil 2.mkv",
     "disk": "disk1",
-    "bytes": 1717986918,
+    "bytes": 6872067672,
     "method": "transcode",
     "client": "Plex for Android",
     "device": "Tablet",
@@ -729,7 +730,11 @@
     "switch": {
      "result": "none",
      "why": "plex_transcode"
-    }
+    },
+    "files": 1,
+    "episodes": 3,
+    "other_disk": true,
+    "cut": true
    },
    {
     "time": 1791891200,
@@ -750,7 +755,8 @@
      "how": "reset",
      "stops": 1,
      "told": true
-    }
+    },
+    "files": 2
    },
    {
     "time": 1791891000,
@@ -788,7 +794,8 @@
      "result": "switched",
      "how": "reset",
      "fails": 0
-    }
+    },
+    "files": 4
    }
   ],
   "players": [

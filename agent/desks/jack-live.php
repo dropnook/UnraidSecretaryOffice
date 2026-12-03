@@ -131,7 +131,10 @@ function jackLiveSessions(string $type, mixed $raw): array
                 'device_id' => jackLiveText($player['machineIdentifier'] ?? '', 128), 'play_session' => '',
                 'client' => jackLiveText($player['product'] ?? ''), 'version' => jackLiveText($player['version'] ?? '', 40),
                 'device' => jackLiveText(($player['title'] ?? '') ?: ($player['platform'] ?? '')), 'address' => jackLiveAddress($player['address'] ?? ''),
-                'pos' => jackLiveSeconds($m['viewOffset'] ?? 0, 1000), 'len' => jackLiveSeconds($m['duration'] ?? 0, 1000)];
+                'pos' => jackLiveSeconds($m['viewOffset'] ?? 0, 1000), 'len' => jackLiveSeconds($m['duration'] ?? 0, 1000),
+                'kind' => jackLiveKind($m['type'] ?? ''), 'name' => jackLiveText($m['title'] ?? '', 120), 'series' => $show,
+                'series_id' => jackLiveText($m['grandparentRatingKey'] ?? '', 64), 'season' => jackLiveIndex($m['parentIndex'] ?? null),
+                'episode' => jackLiveIndex($m['index'] ?? null)];
         }
         return $out;
     }
@@ -150,9 +153,24 @@ function jackLiveSessions(string $type, mixed $raw): array
             'device_id' => jackLiveText($s['DeviceId'] ?? '', 128), 'play_session' => jackLiveText($ps['PlaySessionId'] ?? ($s['PlaySessionId'] ?? ''), 128),
             'client' => jackLiveText($s['Client'] ?? ''), 'version' => jackLiveText($s['ApplicationVersion'] ?? '', 40),
             'device' => jackLiveText($s['DeviceName'] ?? ''), 'address' => jackLiveAddress($s['RemoteEndPoint'] ?? ''),
-            'pos' => jackLiveSeconds($ps['PositionTicks'] ?? 0, 10_000_000), 'len' => jackLiveSeconds($item['RunTimeTicks'] ?? 0, 10_000_000)];
+            'pos' => jackLiveSeconds($ps['PositionTicks'] ?? 0, 10_000_000), 'len' => jackLiveSeconds($item['RunTimeTicks'] ?? 0, 10_000_000),
+            'kind' => jackLiveKind($item['Type'] ?? ''), 'name' => jackLiveText($item['Name'] ?? '', 120), 'series' => $series,
+            'series_id' => jackLiveText($item['SeriesId'] ?? '', 64), 'season' => jackLiveIndex($item['ParentIndexNumber'] ?? null),
+            'episode' => jackLiveIndex($item['IndexNumber'] ?? null)];
     }
     return $out;
+}
+
+/** What the item is (round 6: a film, an episode — the runs' rules differ): movie|episode|'' */
+function jackLiveKind(mixed $v): string
+{
+    return match (is_string($v) ? strtolower($v) : '') { 'movie' => 'movie', 'episode' => 'episode', default => '' };
+}
+
+/** A season's or an episode's number: an int ≥ 0, else null */
+function jackLiveIndex(mixed $v): ?int
+{
+    return is_int($v) && $v >= 0 ? $v : (is_string($v) && preg_match('/^\d{1,5}$/D', $v) ? (int) $v : null);
 }
 
 /** A position or a length as the servers give it (ticks of 100 ns, milliseconds): whole seconds, 0 when unknown */
@@ -485,18 +503,44 @@ function jackLiveRefusal(?array $settings, string $dir = JACK_DATA): ?string
     };
 }
 
-/** MediaCache's run in its mode --live for the one file (a process of its own, his run's environment): [exit, its result] */
-function jackLiveFetch(array $ask, string $dir, ?array $settings): array
+/**
+ * MediaCache's run in its mode --live (a process of its own, his run's environment): the playing item and what belongs to
+ * it (round 6). $first is called once, as soon as the run says the playing file is on the pool and checked (the switch) —
+ * the run copies the rest meanwhile. $stop: the file that asks the run to stop after the current file (MEDIACACHE_STOP).
+ * Answer: [exit, its result]
+ */
+function jackLiveFetch(array $ask, string $dir, ?array $settings, ?callable $first = null, string $stop = ''): array
 {
     $status = "$dir/" . JACK_LIVE_STATUS;
     @unlink($status);
+    $s = $ask['session'];
+    $item = ['inst' => $ask['inst'], 'uid' => $s['user_id'], 'id' => $s['item'], 'kind' => $s['kind'] ?? '', 'path' => $s['path'], 'name' => $s['name'] ?? '',
+             'series_id' => $s['series_id'] ?? '', 'series' => $s['series'] ?? '', 'season' => $s['season'] ?? null, 'episode' => $s['episode'] ?? null];
     $env = ['PATH' => '/usr/local/sbin:/usr/sbin:/sbin:/usr/local/bin:/usr/bin:/bin', 'HOME' => '/root', 'LANG' => 'C.UTF-8']
-         + jackRunEnv($settings) + ['MEDIACACHE_RESULT' => $status] + jackPoolEnv($settings);
+         + jackRunEnv($settings) + ['MEDIACACHE_RESULT' => $status, 'MEDIACACHE_LIVE_ITEM' => jsonEncode($item)] + ($stop !== '' ? ['MEDIACACHE_STOP' => $stop] : [])
+         + jackPoolEnv($settings);
     $out = @fopen("$dir/live-output.txt", 'w');
     $pipes = [];
     $proc = proc_open([PHP_BINARY, __DIR__ . '/jack-run.php', '--live', $ask['rel'], '--disk', $ask['disk']],
         [0 => ['file', '/dev/null', 'r'], 1 => $out ?: ['file', '/dev/null', 'w'], 2 => $out ?: ['file', '/dev/null', 'w']], $pipes, '/', array_map('strval', $env));
-    $exit = is_resource($proc) ? proc_close($proc) : 127;
+    $exit = 127;
+    if (is_resource($proc)) {
+        $called = $first === null;
+        while (true) {
+            $st = proc_get_status($proc);
+            if (!$st['running']) {
+                $exit = $st['exitcode'];
+                break;
+            }
+            if (!$called && (readJson($status)['live']['done'] ?? null) === true) {
+                $called = true;
+                $first();
+                continue;
+            }
+            usleep(500_000);
+        }
+        proc_close($proc);
+    }
     if ($out) {
         fclose($out);
     }
@@ -570,10 +614,37 @@ function jackLiveJob(array $o = []): int
         return 1;
     }
     try {
-        [$exit, $status] = ($o['fetch'] ?? fn (array $a): array => jackLiveFetch($a, $dir, $settings))($ask);
+        // the switch as soon as the playing file is on the pool and checked — not after the rest (round 6)
+        $switched = null;
+        $onFirst = function () use (&$switched, $live, $dir, $ask, $s, $settings, $wall, $o): void {
+            if ($switched !== null) {
+                return;
+            }
+            if (!$live['switch']) {
+                $switched = ['result' => 'off'];
+                return;
+            }
+            // the player met: on his page from now on with the owner's setting (round 5)
+            jackLiveMeet($dir, $ask['type'], $s['client'], $s['method'], $wall());
+            $switched = ($o['switch'] ?? 'jackLiveSwitch')($ask, $settings, $dir);
+        };
+        [$exit, $status] = ($o['fetch'] ?? fn (array $a, callable $first): array => jackLiveFetch($a, $dir, $settings, $first))($ask, $onFirst);
         $got = (array) ($status['live'] ?? []);
         $done = ($got['done'] ?? null) === true;
         $entry += ['finished' => $wall(), 'result' => $done ? 'fetched' : 'not_fetched'];
+        if ($done) {
+            // what came with it (round 6): the item's other files, the next episodes, all bytes, the set cut for room, another disk read
+            foreach (['files', 'episodes', 'bytes_all'] as $k) {
+                if (is_int($got[$k] ?? null) && $got[$k] > 0) {
+                    $entry[$k === 'bytes_all' ? 'bytes' : $k] = $got[$k];
+                }
+            }
+            foreach (['cut', 'other_disk'] as $k) {
+                if (($got[$k] ?? null) === true) {
+                    $entry[$k] = true;
+                }
+            }
+        }
         if (!$done) {
             $entry['why'] = is_string($got['why'] ?? null) ? $got['why'] : (($status['result'] ?? '') === 'busy' ? 'busy' : 'failed');
             logLine("Jack Streamer: live — {$ask['rel']} not fetched ({$entry['why']}, exit $exit)");
@@ -585,12 +656,9 @@ function jackLiveJob(array $o = []): int
         if (!in_array($entry['why'] ?? null, ['busy', 'array'], true)) {
             jackLiveTriedAdd($runDir, jackLiveKey($ask['inst'], $s), $now);
         }
-        if ($done && $live['switch']) {
-            // the player met: on his page from now on with the owner's setting (round 5)
-            jackLiveMeet($dir, $ask['type'], $s['client'], $s['method'], $wall());
-        }
         if ($done) {
-            $entry['switch'] = $live['switch'] ? ($o['switch'] ?? 'jackLiveSwitch')($ask, $settings, $dir) : ['result' => 'off'];
+            $onFirst();
+            $entry['switch'] = $switched;
         }
         jackLiveRemember($entry, $dir);
         return $done ? 0 : 1;

@@ -1993,7 +1993,7 @@ function testJackLive(): void
     $env = $liveWorld();
     [$exit, $st, $list, $out] = $fetch($env, ['--live', 'Filme/A/a.mkv', '--disk', 'disk2']);
     same('live fetch: the one file from its disk onto the pool — the source gone, nothing else moved, its folder on the disk kept for the subtitle', [0, 'ok', 'live',
-        ['rel' => 'Filme/A/a.mkv', 'disk' => 'disk2', 'bytes' => 3000, 'done' => true], ['planned' => 1, 'done' => 1, 'bytes_planned' => 3000, 'bytes_done' => 3000],
+        ['rel' => 'Filme/A/a.mkv', 'disk' => 'disk2', 'bytes' => 3000, 'done' => true, 'files' => 0, 'episodes' => 0, 'bytes_all' => 3000], ['planned' => 1, 'done' => 1, 'bytes_planned' => 3000, 'bytes_done' => 3000],
         3000, false, true, 500],
         [$exit, $st['result'] ?? null, $st['mode'] ?? null, $st['live'] ?? null, $st['fill'] ?? null, @filesize("$w/pool/Filme/A/a.mkv"), is_file("$w/disk2/Filme/A/a.mkv"),
          is_file("$w/disk2/Filme/A/a.srt"), @filesize("$w/pool/Filme/Old/old.mkv")], $out);
@@ -2032,6 +2032,107 @@ function testJackLive(): void
     flock($hold, LOCK_UN);
     fclose($hold);
     same('live fetch: his lock held by a run — busy, nothing touched', [1, 'busy', true], [$exit, $st['result'] ?? null, is_file("$w/disk2/Filme/A/a.mkv")]);
+
+    // (5b) round 6: what one of his runs takes for that item (the planner's own rules, JackPlanner::liveGroups()) — the playing
+    // file first, then its other files, then the next episodes; room and budget for the whole set before the first byte
+    $mirror = function () use ($w): void {        // /mnt/user0: the array's view of every disk (here: hard links)
+        foreach (['disk2', 'disk3'] as $d) {
+            if (!is_dir("$w/$d")) {
+                continue;
+            }
+            $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator("$w/$d", FilesystemIterator::SKIP_DOTS));
+            foreach ($it as $f) {
+                $rel = substr((string) $f, strlen("$w/$d/"));
+                @mkdir(dirname("$w/user0/$rel"), 0777, true);
+                @link((string) $f, "$w/user0/$rel");
+            }
+        }
+    };
+    $item = fn (array $x): array => ['MEDIACACHE_LIVE_ITEM' => json_encode($x + ['inst' => 0, 'uid' => 'u1', 'name' => 'A'], JSON_UNESCAPED_SLASHES)];
+    $film = ['id' => 'm1', 'kind' => 'movie', 'path' => '/m/Filme/A/a.mkv'];
+    $env = $liveWorld(['disk2' => ['Filme/A/a.mkv' => 3000, 'Filme/A/a.srt' => 10, 'Filme/A/a.nfo' => 5, 'Filme/A/a.trickplay/1.jpg' => 7, 'Filme/A/theme.mp3' => 20,
+                                   'Filme/B/b.mkv' => 50]]);
+    $mirror();
+    [$exit, $st, $list, $out] = $fetch($env + $item($film), ['--live', 'Filme/A/a.mkv', '--disk', 'disk2']);
+    $onPool = fn (string $root): array => array_values(array_filter(array_map(fn ($f): string => substr((string) $f, strlen("$w/$root/")),
+        iterator_to_array(new RecursiveIteratorIterator(new RecursiveDirectoryIterator("$w/$root", FilesystemIterator::SKIP_DOTS)), false)), fn (string $r): bool => true));
+    $sorted = function (array $a): array { sort($a); return $a; };
+    same('live set: a film in movie_mode «folder» — its whole folder (subtitle, nfo, trickplay), never its theme.mp3 (themes) nor another film',
+        [0, true, 3, 0, 3022, ['Filme/A/a.mkv', 'Filme/A/a.nfo', 'Filme/A/a.srt', 'Filme/A/a.trickplay/1.jpg', 'Filme/Old/old.mkv', 'Filme/Old/theme.mp3'],
+         ['Filme/A/theme.mp3', 'Filme/B/b.mkv']],
+        [$exit, $st['live']['done'] ?? null, $st['live']['files'] ?? null, $st['live']['episodes'] ?? null, $st['live']['bytes_all'] ?? null, $sorted($onPool('pool')), $sorted($onPool('disk2'))], $out);
+    same('live set: every fetched file on his list (the themes\' section as it was)', "$w/pool/Filme/A/a.mkv\n$w/pool/Filme/A/a.nfo\n$w/pool/Filme/A/a.srt\n$w/pool/Filme/A/a.trickplay/1.jpg\n"
+        . "$w/pool/Filme/Old/old.mkv\n" . JACK_RUN_THEMES_MARK . "\n$w/pool/Filme/Old/theme.mp3\n", $list);
+    preg_match_all('/Fertig .* (Filme\/A\/\S+)$/m', $out, $m);
+    same('live set: the playing file first, then the rest', 'Filme/A/a.mkv', $m[1][0] ?? null, $out);
+    // the movie_mode «file»: only the files of its base name and its trickplay folder (the same rule as an episode)
+    $env = $liveWorld(['disk2' => ['Filme/A/a.mkv' => 3000, 'Filme/A/a.srt' => 10, 'Filme/A/poster.jpg' => 5, 'Filme/A/a.trickplay/1.jpg' => 7], 'settings' => ['movie_mode' => 'file']]);
+    $mirror();
+    [, $st] = $fetch($env + $item($film), ['--live', 'Filme/A/a.mkv', '--disk', 'disk2']);
+    same('live set: movie_mode «file» — the files of its base name and «<stem>.trickplay», never the folder\'s others', [2, ['Filme/A/poster.jpg']],
+        [$st['live']['files'] ?? null, $onPool('disk2')]);
+    // an item that isn't this file (another path), or none handed on: the playing file alone, as before
+    $env = $liveWorld(['disk2' => ['Filme/A/a.mkv' => 3000, 'Filme/A/a.srt' => 10]]);
+    $mirror();
+    [, $st] = $fetch($env + $item(['path' => '/m/Filme/Z/z.mkv'] + $film), ['--live', 'Filme/A/a.mkv', '--disk', 'disk2']);
+    same('live set: the item handed on is another file — the playing file alone', [true, 0, ['Filme/A/a.srt']], [$st['live']['done'] ?? null, $st['live']['files'] ?? null, $onPool('disk2')]);
+
+    // an episode: its srt and trickplay, then the next episodes as his runs take them (count mode: number_episodes) — one already on
+    // the pool, one the server lists but that is missing, one on another disk; none beyond the number
+    $ep = fn (int $n): array => ['Id' => "e$n", 'Name' => "E$n", 'Type' => 'Episode', 'SeriesId' => 'S1', 'ParentIndexNumber' => 1, 'IndexNumber' => $n,
+        'LocationType' => 'FileSystem', 'Path' => "/m/Serien/S/S01/e$n.mkv"];
+    $tape = function () use ($w, $ep): array {
+        jackPlanTestTape("$w/side/tape.jsonl", array_slice(jackPlanTestUser('http://emby', 'k1', 'u1', [], [], ['S1' => array_map($ep, range(1, 6))]), 2));
+        return ['--tape', "$w/side/tape.jsonl"];
+    };
+    $series = function (array $settings = [], array $pool = []) use ($liveWorld, $put, $w, $mirror): array {
+        $env = $liveWorld(['settings' => $settings, 'pool' => $pool + ['Filme/Old/old.mkv' => 500, 'Filme/Old/theme.mp3' => 20], 'disk2' => ['Serien/S/S01/e1.mkv' => 1000, 'Serien/S/S01/e1.srt' => 10,
+            'Serien/S/S01/e1.trickplay/1.jpg' => 1100, 'Serien/S/S01/e2.mkv' => 1000, 'Serien/S/S01/e2.srt' => 10, 'Serien/S/S01/e6.mkv' => 1000]]);
+        $put("$w/disk3", ['Serien/S/S01/e5.mkv' => 1000]);
+        $mirror();
+        return $env;
+    };
+    $epItem = $item(['id' => 'e1', 'kind' => 'episode', 'path' => '/m/Serien/S/S01/e1.mkv', 'series_id' => 'S1', 'series' => 'S', 'season' => 1, 'episode' => 1]);
+    $env = $series(['number_episodes' => 4], ['Serien/S/S01/e3.mkv' => 1000]);
+    [$exit, $st, $list, $out] = $fetch($env + $epItem, array_merge(['--live', 'Serien/S/S01/e1.mkv', '--disk', 'disk2'], $tape()));
+    same('live set: an episode — its srt and trickplay, then the next ones in order (number_episodes 4: e2 … e5) — e3 already on the pool, e4 missing, e5 from another disk, never e6',
+        [0, true, 2, 2, true, ['Filme/Old/old.mkv', 'Filme/Old/theme.mp3', 'Serien/S/S01/e1.mkv', 'Serien/S/S01/e1.srt', 'Serien/S/S01/e1.trickplay/1.jpg', 'Serien/S/S01/e2.mkv',
+         'Serien/S/S01/e2.srt', 'Serien/S/S01/e3.mkv', 'Serien/S/S01/e5.mkv'], ['Serien/S/S01/e6.mkv'], false],
+        [$exit, $st['live']['done'] ?? null, $st['live']['files'] ?? null, $st['live']['episodes'] ?? null, $st['live']['other_disk'] ?? null, $sorted($onPool('pool')),
+         $onPool('disk2'), is_file("$w/user0/Serien/S/S01/e5.mkv")], $out);
+    check('live set: every fetched episode file on his list', str_contains($list, "$w/pool/Serien/S/S01/e2.srt\n") && str_contains($list, "$w/pool/Serien/S/S01/e5.mkv\n")
+        && !str_contains($list, 'e3.mkv'), $list);
+    $env = $series(['number_episodes' => 0]);
+    [, $st] = $fetch($env + $epItem, array_merge(['--live', 'Serien/S/S01/e1.mkv', '--disk', 'disk2'], $tape()));
+    same('live set: number_episodes 0 — no next episode, the item\'s files still', [2, 0, false], [$st['live']['files'] ?? null, $st['live']['episodes'] ?? null, isset($st['live']['cut'])]);
+    // the whole set doesn't fit (his budget): the playing item's set alone — and not even that: nothing (as today)
+    $env = $series(['cache_budget' => '3K', 'max_episodes_per_series' => 4]);
+    [, $st] = $fetch($env + $epItem, array_merge(['--live', 'Serien/S/S01/e1.mkv', '--disk', 'disk2'], $tape()));
+    same('live set: the whole set over his budget (the runs\' number of next episodes) — the playing item\'s set alone, said', [true, 2, 0, true, true],
+        [$st['live']['done'] ?? null, $st['live']['files'] ?? null, $st['live']['episodes'] ?? null, $st['live']['cut'] ?? null, is_file("$w/disk2/Serien/S/S01/e2.mkv")]);
+    $env = $series(['cache_budget' => '4K', 'max_episodes_per_series' => 0]);
+    [, $st] = $fetch($env + $epItem, array_merge(['--live', 'Serien/S/S01/e1.mkv', '--disk', 'disk2'], $tape()));
+    same('live set: «the budget decides» (his runs\' 0 per series) — the next episodes in order as long as they fit', [1, true, false, true],
+        [$st['live']['episodes'] ?? null, $st['live']['cut'] ?? null, is_file("$w/disk2/Serien/S/S01/e2.mkv"), is_file("$w/disk3/Serien/S/S01/e5.mkv")]);
+    $env = $series(['cache_budget' => '2K', 'max_episodes_per_series' => 4]);
+    [, $st, $list] = $fetch($env + $epItem, array_merge(['--live', 'Serien/S/S01/e1.mkv', '--disk', 'disk2'], $tape()));
+    same('live set: not even the playing item\'s set fits (the file alone would) — nothing, the reason as today, the list as it was', [false, 'budget', true,
+        "$w/pool/Filme/Old/old.mkv\n" . JACK_RUN_THEMES_MARK . "\n$w/pool/Filme/Old/theme.mp3\n"],
+        [$st['live']['done'] ?? null, $st['live']['why'] ?? null, is_file("$w/disk2/Serien/S/S01/e1.mkv"), $list]);
+    // the playing file on the pool and checked: the result says so at once (the job switches then) — before the next file begins;
+    // a stop asked meanwhile (MEDIACACHE_STOP): after the current file nothing new, what is done stays done
+    $env = $series(['number_episodes' => 4]);
+    file_put_contents("$w/rsync", "#!/bin/bash\nfor a; do :; done; dst=\"\$a\"; src=\"\${@: -2:1}\"\n"
+        . "grep -q '\"done\":true' \"$w/side/status.json\" 2>/dev/null && echo \"done \$(basename \"\$src\")\" >> \"$w/side/calls\" || echo \"open \$(basename \"\$src\")\" >> \"$w/side/calls\"\n"
+        . "[ \"\$(basename \"\$src\")\" = e1.srt ] && touch \"$w/side/stop\"\ncp \"\$src\" \"\$dst\"\n");
+    chmod("$w/rsync", 0755);
+    @unlink("$w/side/calls");
+    [$exit, $st, $list, $out] = $fetch($env + $epItem + ['MEDIACACHE_RSYNC' => "$w/rsync", 'MEDIACACHE_STOP' => "$w/side/stop"], array_merge(['--live', 'Serien/S/S01/e1.mkv', '--disk', 'disk2'], $tape()));
+    same('live set: the playing file\'s result said before the next copy begins (the switch comes then, not after the rest)', ['open e1.mkv', 'done e1.srt'],
+        explode("\n", trim((string) @file_get_contents("$w/side/calls"))), $out);
+    same('live set: a stop asked during a file — that one finished and listed, nothing after it; stopped', [3, 'stopped', true, 1, 0, true, true, false],
+        [$exit, $st['result'] ?? null, $st['live']['done'] ?? null, $st['live']['files'] ?? null, $st['live']['episodes'] ?? null, is_file("$w/pool/Serien/S/S01/e1.srt"),
+         str_contains($list, "$w/pool/Serien/S/S01/e1.srt"), is_file("$w/pool/Serien/S/S01/e2.mkv")], $out);
 
     // (6) the job around it: the ask taken, refused like a run (said in his list of what he fetched), fetched, one at a time
     $sessA = $jf[0];
@@ -2099,6 +2200,20 @@ function testJackLive(): void
     file_put_contents($askFile, json_encode($askOf(4990)));
     $job();
     same('live job: with the switch on — after the fetch, the switch', [[['Filme/A/a.mkv', true], 'switch'], ['result' => 'switched']], [$calls, jackLiveEntries("$t/data")[0]['switch'] ?? null]);
+    // round 6: the fetch says the playing file is on the pool (its callback) — the switch then, while the rest still copies
+    $calls = [];
+    file_put_contents($askFile, json_encode($askOf(4990)));
+    $job(['fetch' => function (array $a, callable $first) use (&$calls): array {
+        $calls[] = 'playing file';
+        $first();
+        $calls[] = 'the rest';
+        return [0, ['result' => 'ok', 'live' => ['done' => true, 'files' => 2, 'episodes' => 3, 'bytes_all' => 9000, 'cut' => true, 'other_disk' => true]]];
+    }]);
+    $e = jackLiveEntries("$t/data")[0] ?? [];
+    same('live job: the switch as soon as the playing file is on the pool — not after the rest; once', [['playing file', 'switch', 'the rest'], ['result' => 'switched']],
+        [$calls, $e['switch'] ?? null]);
+    same('live job: what came with it on his page — the item\'s other files, the next episodes, all bytes, the set cut, another disk read', [2, 3, 9000, true, true],
+        [$e['files'] ?? null, $e['episodes'] ?? null, $e['bytes'] ?? null, $e['cut'] ?? null, $e['other_disk'] ?? null]);
     $calls = [];
     file_put_contents($askFile, json_encode($askOf(4990)));
     $job(['fetch' => function (array $a) use (&$calls): array { $calls[] = 'fetch'; return [0, ['result' => 'ok', 'live' => ['done' => false, 'why' => 'room']]]; }]);
@@ -2106,7 +2221,7 @@ function testJackLive(): void
         [$calls, jackLiveEntries("$t/data")[0]['result'] ?? null, jackLiveEntries("$t/data")[0]['why'] ?? null, jackLiveEntries("$t/data")[0]['switch'] ?? null]);
     $calls = [];
     file_put_contents($askFile, json_encode($askOf(4000)));
-    same('live job: an ask older than 10 minutes on the monotonic clock — nothing', [1, [], 3], [$job(), $calls, count(jackLiveEntries("$t/data"))]);
+    same('live job: an ask older than 10 minutes on the monotonic clock — nothing', [1, [], 4], [$job(), $calls, count(jackLiveEntries("$t/data"))]);
     file_put_contents($askFile, json_encode($askOf(5100)));
     same('live job: an ask «from the future» (another boot\'s clock) — nothing', [1, []], [$job(), $calls]);
     file_put_contents($askFile, json_encode(['v' => 1, 'asked' => 4990, 'rel' => '../x'] + $askOf(4990)));
@@ -2114,7 +2229,7 @@ function testJackLive(): void
     $bad['disk'] = '../disk2';
     file_put_contents($askFile, json_encode($bad));
     same('live job: an ask not in its shape — nothing', [1, []], [$job(), $calls]);
-    same('live job: the entries kept for his page — the newest first, at most 20', [3, 'not_fetched'], [count(jackLiveEntries("$t/data")), jackLiveEntries("$t/data")[0]['result'] ?? null]);
+    same('live job: the entries kept for his page — the newest first, at most 20', [4, 'not_fetched'], [count(jackLiveEntries("$t/data")), jackLiveEntries("$t/data")[0]['result'] ?? null]);
 
     // (7) the next real run with what he fetched: while it plays it stays; started (resume) it stays; nobody wants it any more: back by the normal rules
     $key = 'k1';

@@ -743,7 +743,11 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   holds the file, Plex while a TranscodeSession or a part's decision «transcode»), first seen per session+item in RAM; a
   playback of his people in his shares, unpaused for the whole wait, on the array (`system.LOCATION` only), not on the pool,
   with room (min free after it, the budget in total) goes to `job embycache live` (hostLaunch; the .plg guard covers it):
-  the run's refusals plus his list pending/lost, a RAM marker that `jackAnyRunning()` sees, then `jack-run.php --live`.
+  the run's refusals plus his list pending/lost, a RAM marker that `jackAnyRunning()` sees, then `jack-run.php --live`
+  with the session's item: what a run takes for it (round 6: `JackPlanner::liveGroups()` — the film folder or same-stem
+  files + trickplay, the next episodes as `episodeCap()`; never a second copy of those rules), the playing file first, the
+  switch as soon as the run's result says it is done (`jackLiveFetch()` polls), the rest after; a next episode read from
+  another disk is said on the page with «Consolidate folders».
   The next run keeps it while it plays (protected) or as «resume», else gives it back as any other file. `live_switch`:
   shfs's open files read (never attached to); Jellyfin/Emby converting (round 3; the `ActiveEncodings` call is out — neither
   names the play session in `/Sessions`) → SIGTERM (never SIGKILL) to the server's own children whose program is exactly
