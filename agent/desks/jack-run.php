@@ -1522,6 +1522,10 @@ final class JackRunner
     /** beyond Python: the array is being stopped — what is in flight ends at once */
     public bool $arrayStop = false;
 
+    /** the office's «live» fetch (jack-live.php jackLiveHold()): a run waited 90 min — what is in flight ends at once, as at an
+     *  array stop (the MEDIACACHE_STOP file says `"hard": true`) */
+    public bool $hardStop = false;
+
     public JackRunProgress $progress;
 
     public JackRunStatus $status;
@@ -1629,6 +1633,17 @@ final class JackRunner
             return false;
         }
         $this->arrayLooked = $t;
+        // a stop asked hard (the live fetch, jackLiveHold()): ended at once like at an array stop — rsync ended (it removes its
+        // temporary file), the source stays, nothing new begins, nothing half copied on his list
+        if ($this->paths->stop !== '' && (readJson($this->paths->stop)['hard'] ?? null) === true) {
+            $this->arrayStop = $this->stopped = $this->hardStop = true;
+            $this->result['stopped_by'] = 'hard';
+            $this->log->warning('Anhalten sofort verlangt (MEDIACACHE_STOP hard – ein Lauf wartete 90 Minuten): die Kopie endet jetzt, die Quelle bleibt');
+            foreach ($this->procs as $p) {
+                $p->kill();
+            }
+            return true;
+        }
         $ini = @parse_ini_file($this->varIni, false, INI_SCANNER_RAW);
         $fs = is_array($ini) ? trim((string) ($ini['fsState'] ?? ''), '"') : '';
         if (in_array($fs, ['Stopping', 'Stopped'], true)) {
@@ -2879,7 +2894,7 @@ final class JackRunner
                 if (!$f->onCache) {
                     $all = false;
                     if ($gi === 0 && $ji === 0) {
-                        $this->result['live']['why'] = $this->arrayStop ? 'array' : 'copy';
+                        $this->result['live']['why'] = $this->hardStop ? 'run_next' : ($this->arrayStop ? 'array' : 'copy');
                         break 2;
                     }
                     continue;

@@ -259,7 +259,7 @@ function runSummary(r) {
 /** A run's wait for a live fetch ({seconds, stopped}), pure — '' for none */
 function liveWaitNote(w) {
   if (!w || typeof w.seconds !== 'number') return '';
-  return T(w.stopped ? 'live_wait.note_stopped' : 'live_wait.note', { min: Math.max(1, Math.round(w.seconds / 60)) });
+  return T(w.hard ? 'live_wait.note_hard' : w.stopped ? 'live_wait.note_stopped' : 'live_wait.note', { min: Math.max(1, Math.round(w.seconds / 60)) });
 }
 function runSummaryBase(r) {
   const s = r.status || r;
@@ -1355,7 +1355,7 @@ function historySection() {
  */
 const LIVE_WHYS = ['no_answer', 'gone', 'leave', 'plex_transcode', 'not_local', 'no_process', 'not_server', 'no_address', 'shared_address', 'no_connection', 'two_connections', 'tools',
   'reset_failed', 'settings', 'no_converter', 'not_hls', 'not_ended', 'two_conversions', 'converter_gone', 'name', 'source', 'on_pool', 'share_root', 'room', 'budget', 'copy', 'array', 'busy', 'failed', 'jack_running',
-  'jack_moverelli_running', 'jack_mover_running', 'jack_backup_running', 'jack_backup_next', 'jack_list_lost', 'jack_live_no_list'];
+  'jack_moverelli_running', 'jack_mover_running', 'jack_backup_running', 'jack_backup_next', 'run_next', 'jack_list_lost', 'jack_live_no_list'];
 /** A reason he wrote (a code of his, or a refusal's key: its error text) */
 function liveWhy(code, params) {
   if (code === 'learnt') code = 'leave';            // an entry of before round 5 (he left a player alone by himself): today only the owner does

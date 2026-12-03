@@ -2133,6 +2133,23 @@ function testJackLive(): void
     same('live set: a stop asked during a file — that one finished and listed, nothing after it; stopped', [3, 'stopped', true, 1, 0, true, true, false],
         [$exit, $st['result'] ?? null, $st['live']['done'] ?? null, $st['live']['files'] ?? null, $st['live']['episodes'] ?? null, is_file("$w/pool/Serien/S/S01/e1.srt"),
          str_contains($list, "$w/pool/Serien/S/S01/e1.srt"), is_file("$w/pool/Serien/S/S01/e2.mkv")], $out);
+    // a run waited 90 min (jackLiveHold()): the stop file says «hard» — the copy in flight ends at once, as at an array stop: rsync
+    // ended (it removes its temporary file — the stand-in does what rsync does on SIGTERM), the source on the array, nothing listed
+    $env = $liveWorld();
+    @unlink("$w/side/hstop");
+    file_put_contents("$w/rsync", "#!/bin/bash\nfor a; do :; done; dst=\"\$a\"; t=\"\$(dirname \"\$dst\")/.\$(basename \"\$dst\").Xtmp\"\n"
+        . "head -c 10 /dev/zero > \"\$t\"; echo \"\$t\" > \"$w/side/tmpname\"\n"
+        . "echo '{\"time\":1,\"why\":\"jack\",\"hard\":true}' > \"$w/side/hstop\"\n"
+        . "sleep 30 & trap 'kill \$! 2>/dev/null; rm -f \"\$t\"; exit 20' TERM; wait\n");
+    chmod("$w/rsync", 0755);
+    $t0 = hrtime(true);
+    [$exit, $st, $list, $out] = $fetch($env + ['MEDIACACHE_RSYNC' => "$w/rsync", 'MEDIACACHE_STOP' => "$w/side/hstop"], ['--live', 'Filme/A/a.mkv', '--disk', 'disk2']);
+    $secs = (hrtime(true) - $t0) / 1e9;
+    $tmpName = trim((string) @file_get_contents("$w/side/tmpname"));
+    same('live fetch: a stop asked hard while the playing file copies — ended at once (not after the file), why run_next, stopped; the temporary file gone, the source on the array, not on his list',
+        [3, 'stopped', 'hard', false, 'run_next', true, false, false, false, true],
+        [$exit, $st['result'] ?? null, $st['stopped_by'] ?? null, $st['live']['done'] ?? null, $st['live']['why'] ?? null, is_file("$w/disk2/Filme/A/a.mkv"),
+         $tmpName !== '' && is_file($tmpName), is_file("$w/pool/Filme/A/a.mkv"), str_contains($list, 'Filme/A/a.mkv'), $secs < 15], $out . " ($secs s)");
 
     // (6) the job around it: the ask taken, refused like a run (said in his list of what he fetched), fetched, one at a time
     $sessA = $jf[0];
@@ -2653,8 +2670,36 @@ function testJackLive(): void
     same('live hold: a fetch that ends after its current file once told to stop (60 min) — the stop file written at 60 min, why: the joint run; the wait 61 min',
         [3660, true, 'moverelli', ['live', 'moverelli'], 'moverelli', null, null, ['live_wait' => ['seconds' => 3660, 'stopped' => true]]],
         $hold('moverelli', 'moverelli', fn (int $c): bool => $c < 3660));
-    same('live hold: a fetch that never ends — after another 30 min the run goes ahead (never skipped)',
-        [JACK_LIVE_HOLD_MAX + JACK_LIVE_HOLD_STOP, true, 'backup', [null, 'backup'], 'backup', null, null, ['live_wait' => ['seconds' => 5400, 'stopped' => true]]],
+    // its current file still copying after another 30 min: that copy is ended hard (the stop file says so; jack-run.php ends it as
+    // at an array stop — tested above), the run waits for the fetch to end — a few seconds — and starts; never beside it
+    $hardSeen = null;
+    $h90 = $hold('jack', 'embycache', function (int $c) use (&$hardSeen, $hr): bool {
+        if ($c > 5400 && $hardSeen === null) {
+            $hardSeen = readJson("$hr/" . JACK_LIVE_STOP);
+        }
+        return $c < 5403;
+    });
+    same('live hold: still copying at 90 min — the stop file says «hard» (why: his run); the fetch ends 3 s later; the run starts, its record: waited, stopped, hard',
+        [5403, true, ['why' => 'jack', 'hard' => true], ['live_wait' => ['seconds' => 5403, 'stopped' => true, 'hard' => true]]],
+        [$h90[0], $h90[1], array_intersect_key((array) $hardSeen, ['why' => 1, 'hard' => 1]), $h90[7]]);
+    $hs = jackLiveHold('jack', '', ['run_dir' => $hr, 'running' => fn (): bool => true, 'array' => fn (): bool => true, 'now' => (function () { $c = 0; return function () use (&$c) { return $c; }; })(),
+        'sleep' => function (int $s) {}, 'max' => 0, 'stop_max' => 0, 'end_max' => 0]);
+    jackLiveHoldEnd($hs);
+    @unlink("$hr/" . JACK_LIVE_STOP);
+    same('live hold: … a fetch that doesn\'t end even then (stuck in the kernel) — stuck: the caller doesn\'t start its run', [true, true],
+        [$hs['hard'], $hs['stuck']]);
+    $GLOBALS['jackLiveHoldTest'] = ['run_dir' => $hr, 'running' => fn (): bool => true, 'array' => fn (): bool => true, 'sleep' => function (int $s) {},
+        'now' => (function () { $c = 0; return function () use (&$c) { return $c++; }; })(), 'max' => 2, 'stop_max' => 2, 'end_max' => 2];
+    $rcJ = jackJob('embycache', ['run']);
+    unset($GLOBALS['jackLiveHoldTest']);
+    @unlink("$hr/" . JACK_LIVE_STOP);
+    $rowJ = jackHistory()[0] ?? [];
+    same('live hold: … his run then — not started beside the fetch: refused, his list says why and the wait (hard, stuck); the hold let go',
+        [1, 'refused', 'jack_live_stuck', 'schedule', true, true, null], [$rcJ, $rowJ['result'] ?? null, $rowJ['why'] ?? null, $rowJ['by'] ?? null,
+         $rowJ['live_wait']['hard'] ?? null, $rowJ['live_wait']['stuck'] ?? null, jackLiveHolder($hr)]);
+    same('live hold: a fetch that never ends — the run waited 60 + 30 min, the copy ended hard, 60 s for the fetch to end: stuck',
+        [JACK_LIVE_HOLD_MAX + JACK_LIVE_HOLD_STOP + JACK_LIVE_HOLD_END, true, 'backup', [null, 'backup'], 'backup', null, null,
+         ['live_wait' => ['seconds' => 5460, 'stopped' => true, 'hard' => true, 'stuck' => true]]],
         $hold('backup', '', fn (int $c): bool => true));
     same('live hold: the array stopped while it waits — the wait ends there, no stop file', [10, false, null],
         array_slice($hold('jack', 'gather', fn (int $c): bool => true, ['array' => (function () { $n = 0; return function () use (&$n): bool { return $n++ < 2; }; })()]), 0, 3));
@@ -63496,14 +63541,16 @@ function testNightOrder(): void
     $t0 = mktime(2, 0, 3, 10, 22, 2026);
     file_put_contents("$tmp/engine/settings.ini", "[general]\n");      // set up: without settings nothing waits (engine 2.82)
     // (1) the job before the scheduled backup, on a clock of its own: $busy(s) = her run goes s seconds after its start
-    $job = function (callable $busy, ?callable $array = null, ?array $live = null) use ($tmp, $t0): array {
+    $told = 0;
+    $job = function (callable $busy, ?callable $array = null, ?array $live = null) use ($tmp, $t0, &$told): array {
         $t = $t0;
         $GLOBALS['nightOrderHost'] = ['waitdir' => "$tmp/run", 'backup_data' => "$tmp/engine", 'night_dir' => "$tmp/mov",
             'night_running' => function () use (&$t, $t0, $busy) { return $busy($t - $t0); },
             'array' => function () use (&$t, $t0, $array) { return $array === null || $array($t - $t0); },
             'now' => function () use (&$t) { return $t; }, 'sleep' => function (int $s) use (&$t) { $t += $s; },
             // a live fetch of Jack Streamer (jackLiveHold(): tested in testJackLive): its answer as given
-            'live_hold' => fn (): array => $live ?? ['waited' => 0, 'stopped' => false, 'lock' => null]];
+            'live_hold' => fn (): array => $live ?? ['waited' => 0, 'stopped' => false, 'lock' => null],
+            'tell_stuck' => function () use (&$told): bool { $told++; return true; }];
         ob_start();
         $rc = nightOrderBackupJob();
         $out = (string) ob_get_clean();
@@ -63517,6 +63564,8 @@ function testNightOrder(): void
         [array_slice($job(fn ($s) => false, null, ['waited' => 2400, 'stopped' => false, 'lock' => null]), 0, 2),
          array_slice($job(fn ($s) => false, null, ['waited' => 3700, 'stopped' => true, 'lock' => null]), 0, 2),
          array_slice($job(fn ($s) => $s < 300, null, ['waited' => 600, 'stopped' => false, 'lock' => null]), 0, 2)]);
+    same('night order: … the fetch didn\'t end after its copy was ended (stuck) — the backup not started beside it (exit 3), the owner told once',
+        [[3, ''], 1], [array_slice($job(fn ($s) => false, null, ['waited' => 5460, 'stopped' => true, 'hard' => true, 'stuck' => true, 'lock' => null]), 0, 2), $told]);
     same('night order: … the engine not set up: no wait for a fetch either', [0, ''],
         (function () use ($job, $tmp): array {
             rename("$tmp/engine/settings.ini", "$tmp/engine/settings.gone");
@@ -63629,6 +63678,13 @@ function testNightOrder(): void
     same('night order: a live fetch copying — from a page and on schedule the night waits, then runs, night.json says how long (and that the fetch was told to stop); a dry night doesn\'t wait',
         [[0, 1, ['seconds' => 1200, 'stopped' => false]], [0, 1, ['seconds' => 1200, 'stopped' => true]], [0, 1, null], 2],
         [...$live, $liveHolds]);
+    $GLOBALS['nightHost']['live_hold'] = fn (): array => ['waited' => 5460, 'stopped' => true, 'hard' => true, 'stuck' => true, 'lock' => null];
+    $herRuns = 0;
+    $rcStuck = nightRun(['run']);
+    $row = moverelliHistory($mdir)[0] ?? [];
+    same('night order: … the fetch didn\'t end after its copy was ended — the night not started beside it: refused, her row says why and the wait',
+        [1, 0, 'refused', 'moverelli_live_stuck', ['seconds' => 5460, 'stopped' => true, 'hard' => true, 'stuck' => true]],
+        [$rcStuck, $herRuns, $row['result'] ?? null, $row['why'] ?? null, $row['live_wait'] ?? null]);
     $GLOBALS['nightHost']['live_hold'] = fn (): array => ['waited' => 90, 'stopped' => false, 'lock' => null];
     $GLOBALS['nightHost']['order']['backup_holds'] = fn () => true;
     nightRun(['run', '--office']);

@@ -113,7 +113,7 @@ desk('backup', [
                   // the scheduled backup (job.sh, before the engine): waits while Ms. Moverelli's run goes (agent/lib/nightorder.php)
                   'backup-order' => fn (array $args) => nightOrderBackupJob(),
                   // a backup started by hand while a live fetch of Jack Streamer copies: waits for it first (backupStart())
-                  'backup-live'  => function (array $args): int { echo nightOrderLiveWait(); return 0; }],
+                  'backup-live'  => function (array $args): int { $w = nightOrderLiveWait(); echo $w ?? ''; return $w === null ? 3 : 0; }],
     'tick'    => function (): void {
         backupLockTick();             // engine 2.56: Object Lock and Kopia's maintenance, asked a few times a day
         backupWatchTick();            // engine 2.68: the Kopia server's log - does the offsite storage still take writes?
@@ -2585,11 +2585,11 @@ function backupStart(string $mode): array
     if (($wait = backupMinuteTaken($mode, $data)) !== null) {
         return backupQueue($mode, $dir, $wait);
     }
-    // a live fetch of Jack Streamer copies: a backup waits for it, at most an hour (nightOrderLiveWait()) — never skipped
+    // a live fetch of Jack Streamer copies: a backup waits for it (nightOrderLiveWait(): 60 min, then 90 min the copy ended) — never beside it
     if (in_array($mode, ['backup', 'nokopia'], true) && function_exists('jackLiveRunning')
         && (jackLiveRunning() || jackLiveHolds('backup'))) {
         if (!jackLiveHolds('backup')) {          // one waiting start is enough: a second click starts nothing more
-            backupLaunch(['-c', 'o=$("$1" "$2" job backup-live 2>/dev/null); shift 2; '
+            backupLaunch(['-c', 'o=$("$1" "$2" job backup-live 2>/dev/null); [ $? = 3 ] && exit 0; shift 2; '
                 . '[[ "$o" =~ ^waited_live:[0-9]{1,6}$ ]] && export UB_ORDER="$o"; exec /bin/bash "$@"',
                 'backup-live', PHP_BINARY, OFFICE_DIR . '/agent/agent.php', $dir . '/backup.sh', ...BACKUP_MODES[$mode]]);
             logLine("Backup: started backup.sh ($mode) via at — it waits for a live fetch of Jack Streamer first");

@@ -55,7 +55,10 @@ function nightOrderHost(?array $h = null): array
         'every'         => NIGHT_ORDER_EVERY,
         // Jack Streamer's live fetch copying: the backup waits for it (jack-live.php) — {waited, stopped, lock}
         'live_hold'     => fn (): array => function_exists('jackLiveHold') ? jackLiveHold('backup')
-                               : ['waited' => 0, 'stopped' => false, 'lock' => null],
+                               : ['waited' => 0, 'stopped' => false, 'hard' => false, 'stuck' => false, 'lock' => null],
+        // … and the fetch didn't end after its copy was ended: the backup not started — the owner told (a warning)
+        'tell_stuck'    => fn (): bool => officeNotify(officeNotifyText('backup', 'notify.live_stuck.subject', [], officeNotifyLang()),
+                               officeNotifyText('backup', 'notify.live_stuck', [], officeNotifyLang()), 'warning', '', officeNotifyLink('#/backup'), 'backup', 'live_stuck'),
     ];
 }
 
@@ -125,7 +128,11 @@ function nightOrderBackupJob(?array $h = null): int
         }
         logLine('Backup on schedule: waited ' . nightOrderSpan($waited) . " for Ms. Moverelli's run");
     }
-    if (($live = nightOrderLiveWait($h)) !== '') {
+    $live = nightOrderLiveWait($h);
+    if ($live === null) {
+        return 3;                       // never beside a fetch that didn't end (said by nightOrderLiveWait())
+    }
+    if ($live !== '') {
         echo $live;
     } elseif ($waited > 0) {
         echo "waited_night:$waited\n";
@@ -135,16 +142,22 @@ function nightOrderBackupJob(?array $h = null): int
 
 /**
  * A backup — on schedule (above) or started by hand (`job backup-live`, backupStart()) — waits while a live fetch of Jack
- * Streamer copies (jack-live.php), at most an hour; then the fetch stops after its current file. Its local part then
- * refuses any new fetch (jackLiveJob()). The engine's word «waited_live:<seconds>\n», or '' when it didn't wait.
+ * Streamer copies (jack-live.php): after 60 min the fetch stops after its current file, after 90 min that copy ends. Its local part then
+ * refuses any new fetch (jackLiveJob()). The engine's word «waited_live:<seconds>\n», or '' when it didn't wait. null: the
+ * fetch didn't end after its copy was ended (jackLiveHold() `stuck`) — the backup doesn't start beside it; a warning says so.
  */
-function nightOrderLiveWait(?array $h = null): string
+function nightOrderLiveWait(?array $h = null): ?string
 {
     $h = nightOrderHost($h);
     $live = ($h['live_hold'])();
     if (is_resource($live['lock'] ?? null)) {
         flock($live['lock'], LOCK_UN);
         fclose($live['lock']);
+    }
+    if (!empty($live['stuck'])) {
+        logLine('Backup: not started — a live fetch of Jack Streamer did not end after its copy was ended');
+        ($h['tell_stuck'])();
+        return null;
     }
     if ((int) $live['waited'] <= 0) {
         return '';

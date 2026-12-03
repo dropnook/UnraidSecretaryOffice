@@ -326,7 +326,7 @@ function nightHost(?array $h = null): array
         'order'       => $n['order'] ?? null,
         // Jack Streamer's live fetch copying (jack-live.php): the run waits for it, never skipped — {waited, stopped, lock}
         'live_hold'   => $n['live_hold'] ?? fn (): array => function_exists('jackLiveHold') ? jackLiveHold('moverelli', 'moverelli')
-                             : ['waited' => 0, 'stopped' => false, 'lock' => null],
+                             : ['waited' => 0, 'stopped' => false, 'hard' => false, 'stuck' => false, 'lock' => null],
     ];
 }
 
@@ -448,12 +448,14 @@ function nightRun(array $args, ?array $h = null): int
         fwrite(STDERR, "night: not started (not hired)\n");
         return 1;
     }
-    // a live fetch of Jack Streamer copying: a real night waits for it — on schedule and from a page — at most an hour, then
-    // the fetch stops after its current file (jackLiveHold()). No new fetch starts while the night holds this.
-    $live = $mode === 'run' ? ($h['live_hold'])() : ['waited' => 0, 'stopped' => false, 'lock' => null];
+    // a live fetch of Jack Streamer copying: a real night waits for it — on schedule and from a page — after 60 min the
+    // fetch stops after its current file, after 90 min that copy is ended (jackLiveHold()) — never beside it. No new fetch
+    // starts while the night holds this.
+    $live = $mode === 'run' ? ($h['live_hold'])() : ['waited' => 0, 'stopped' => false, 'hard' => false, 'stuck' => false, 'lock' => null];
     try {
         return nightRunHeld($mode, $by, $dir, $h, function_exists('jackLiveHoldNote') ? jackLiveHoldNote($live)
-            : ($live['waited'] > 0 ? ['live_wait' => ['seconds' => (int) $live['waited'], 'stopped' => (bool) $live['stopped']]] : []));
+            : ($live['waited'] > 0 ? ['live_wait' => ['seconds' => (int) $live['waited'], 'stopped' => (bool) $live['stopped']]] : []),
+            !empty($live['stuck']));
     } finally {
         if (is_resource($live['lock'] ?? null)) {
             flock($live['lock'], LOCK_UN);
@@ -463,7 +465,7 @@ function nightRun(array $args, ?array $h = null): int
 }
 
 /** nightRun() after the wait for a live fetch; $live: that wait for the night's record */
-function nightRunHeld(string $mode, string $by, string $dir, array $h, array $live): int
+function nightRunHeld(string $mode, string $by, string $dir, array $h, array $live, bool $stuck = false): int
 {
     $refused = function (string $why, array $params = []) use ($mode, $by, $dir, $h, $live): int {
         moverelliRemember(['mode' => $mode, 'by' => $by, 'night' => true, 'started' => time(), 'finished' => time(), 'result' => 'refused', 'why' => $why]
@@ -472,6 +474,9 @@ function nightRunHeld(string $mode, string $by, string $dir, array $h, array $li
         fwrite(STDERR, "night: not started ($why)\n");
         return 1;
     };
+    if ($stuck) {           // the fetch didn't end after its copy was ended (jackLiveHold()): never beside it
+        return $refused('moverelli_live_stuck');
+    }
     try {
         moverelliRunCheck($mode, $h, true);      // his list pending: the night goes, he first (nightSteps())
     } catch (Problem $p) {

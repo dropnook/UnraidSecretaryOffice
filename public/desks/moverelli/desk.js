@@ -1176,7 +1176,7 @@ function runSummary(r, chipped = false) {
 /** A run's wait for a live fetch of Jack Streamer ({seconds, stopped}), pure — '' for none */
 function liveWaitNote(w) {
   if (!w || typeof w.seconds !== 'number') return '';
-  return T(w.stopped ? 'live_wait.note_stopped' : 'live_wait.note', { min: Math.max(1, Math.round(w.seconds / 60)) });
+  return T(w.hard ? 'live_wait.note_hard' : w.stopped ? 'live_wait.note_stopped' : 'live_wait.note', { min: Math.max(1, Math.round(w.seconds / 60)) });
 }
 function runSummaryBase(r, chipped) {
   if (r.result === 'refused') {

@@ -767,7 +767,10 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   joint run (`nightRun()`, host key `live_hold`) and a backup — on schedule (`nightOrderBackupJob()`) and by hand
   (`backupStart()` → `job backup-live` before backup.sh) — wait, never skipped, on the monotonic clock. At 60 min the
   stop file `jack-playing-stop.json` (MEDIACACHE_STOP: the fetch ends after its current file, the rest stays on the array);
-  at 90 min the run goes ahead regardless. The waiting job holds `jack-live-hold-<who>.lock` (RAM): no new fetch meanwhile
+  at 90 min the copy in flight is ended hard (the stop file says `"hard": true`; jack-run.php ends rsync as at an array stop —
+  its temporary file gone, the source on the array, nothing on his list; the fetch's why `run_next`), then the run waits up
+  to 60 s for the fetch to end and starts. Still there (stuck in the kernel): the run is not started — never beside a copy —
+  his record `jack_live_stuck`, hers `moverelli_live_stuck`, the backup a warning (`notify.live_stuck`). The waiting job holds `jack-live-hold-<who>.lock` (RAM): no new fetch meanwhile
   (`jackLiveHolder()`). The run's record: `live_wait` {seconds, stopped}; the backup's: engine 2.86 `order` `waited_live`.
   While it waits the pages show it (`jack-<tool>-wait.json` why `live`; the backup's `live_wait`). The page starts no
   longer refuse because of a fetch alone (`jackAnyRunning(false)`); a second start while one waits is refused. No gdb, nothing inside shfs, nothing relying on the page cache. `testJackLive`.

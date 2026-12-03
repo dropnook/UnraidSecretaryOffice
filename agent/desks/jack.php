@@ -3238,8 +3238,15 @@ function jackJob(string $tool, array $args): int
     if (!in_array($mode, ['run', 'release', 'measure'], true) || !function_exists('jackLiveHold')) {
         return jackJobRun($tool, $args);
     }
-    $hold = jackLiveHold('jack', $tool);
+    $hold = jackLiveHold('jack', $tool, $GLOBALS['jackLiveHoldTest'] ?? []);       // the tests: a clock and a fetch of their own
     try {
+        if ($hold['stuck']) {           // the fetch didn't end after its copy was ended: never beside it — said in his list
+            $by = in_array('--night', $args, true) ? 'night' : (in_array('--letgo', $args, true) ? 'letgo' : (in_array('--office', $args, true) ? 'office' : 'schedule'));
+            jackRemember(['tool' => $tool, 'mode' => $mode, 'by' => $by, 'started' => time(), 'finished' => time(), 'result' => 'refused',
+                          'why' => 'jack_live_stuck'] + jackLiveHoldNote($hold));
+            fwrite(STDERR, "$tool: not started (jack_live_stuck)\n");
+            return 1;
+        }
         return jackJobRun($tool, $args, jackLiveHoldNote($hold));
     } finally {
         jackLiveHoldEnd($hold);
