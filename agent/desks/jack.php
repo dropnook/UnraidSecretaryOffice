@@ -40,7 +40,7 @@ const JACK_LIST_REBUILD_MAX = 200000;          // files of his shares on the poo
 const JACK_SETTINGS = ['cache_path', 'cache_budget', 'number_episodes', 'movie_share_percent', 'max_episodes_per_series',
                        'max_resume_items', 'max_resume_movies', 'max_resume_series', 'max_favorite_series', 'use_next_up', 'min_free_percent', 'movie_mode',
                        'array_source', 'array_path', 'user_path',
-                       'array_disks_glob', 'mover_debug_level', 'parallel_disks', 'themes', 'live', 'live_wait', 'live_switch'];
+                       'array_disks_glob', 'mover_debug_level', 'parallel_disks', 'themes', 'live', 'live_wait', 'live_switch', 'live_gdb'];
 // (2026-10-14, his setup back on tiles: create_share_root has no field — it stays as his settings have it, EmbyCache's
 // default false; the wizard's give_back_unwatched_days, read by nothing, goes at the next save and with the update)
 // budget mode always (2026-10-14, the owner): the budget in total is the hard cap, every person at least this much
@@ -154,6 +154,11 @@ desk('jack', [
         'gather'    => fn (array $args) => jackJob('gather', $args),
         'jack-structure' => fn (array $args) => jackStructureJob(),   // its part loads after this file on Linux: no constant of it here
         'jack-playing'   => fn (array $args) => jackLiveLookJob(),     // «live»'s look, a child of his tick (jack-live.php)
+        'jack-gdb'       => fn (array $args) => jackGdbJob(),          // «switch without interruption» on: gdb fetched and unpacked (jack-gdb.php)
+    ],
+    // the .plg at boot (no data folder, no network): gdb from the flash into RAM, only while switched on (jack-gdb.php)
+    'ram_jobs' => [
+        'jack-gdb' => fn (array $args): int => jackGdbBootJob(),
     ],
     'checks'  => fn () => jackChecks(),
     'metrics' => fn (): array => jackMetrics(),
@@ -1534,6 +1539,7 @@ function jackSave(mixed $in): array
     if ($gather = jackGatherSettings()) {
         jackWriteGatherIni($gather, $cfg);             // follows the pool
     }
+    jackGdbApply(jackLiveSettings($cfg)['gdb']);       // «switch without interruption» (jack-gdb.php): gdb fetched / its RAM copy gone
     logLine('Jack Streamer: MediaCache settings saved');
     return ['ok' => true, 'state' => jackScan()];
 }
@@ -1664,6 +1670,9 @@ function jackReset(array $o = []): array
         } catch (Throwable $e) {
             logLine("Jack Streamer: set up from scratch — the $job schedule not switched off ({$e->getMessage()})");
         }
+    }
+    if ($dir === JACK_DATA) {
+        jackGdbApply(false);           // «switch without interruption» goes with his settings (jack-gdb.php)
     }
     logLine('Jack Streamer: set up from scratch — settings, gather settings, his list (emptied), origin, runs and schedules gone ('
         . count($gone) . ' files); what lies on the pool stays as ordinary cache');

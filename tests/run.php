@@ -86,6 +86,7 @@ define('TESTS_RUN_DIR', sys_get_temp_dir() . '/office-tests-run-' . getmypid());
 @mkdir(TESTS_RUN_DIR, 0700, true);
 putenv('OFFICE_RUN_DIR=' . TESTS_RUN_DIR);
 putenv('OFFICE_TMP_DIR=' . TESTS_RUN_DIR . '/private-tmp');     // the office's private folder under /tmp: the tests' own too
+putenv('OFFICE_GDB_DIR=' . TESTS_RUN_DIR . '/gdb');            // Jack Streamer's gdb (jack-gdb.php): flash folder and RAM copy, the tests' own
 // Unraid's emcmd (it sends emhttpd a form — Jack Emby's «Switch the mover schedule off…») is never run by a test: any call
 // that names no stand-in of its own finds nothing here and is refused (jack-mover.php)
 putenv('OFFICE_EMCMD_BIN=' . TESTS_RUN_DIR . '/no-emcmd');
@@ -1775,12 +1776,14 @@ function testJackRun(): void
 function testJackLive(): void
 {
     // (1) the settings: off unless a real true; the wait an int 1–30, else 2; the switch only with «live»
-    same('live settings: off by default, an older file off, only real booleans', [['on' => false, 'wait' => 2, 'switch' => false],
-        ['on' => true, 'wait' => 5, 'switch' => true], ['on' => false, 'wait' => 2, 'switch' => false], ['on' => true, 'wait' => 2, 'switch' => false],
-        ['on' => false, 'wait' => 30, 'switch' => false]],
+    same('live settings: off by default, an older file off, only real booleans; gdb (round 7) only with the switch', [['on' => false, 'wait' => 2, 'switch' => false, 'gdb' => false],
+        ['on' => true, 'wait' => 5, 'switch' => true, 'gdb' => false], ['on' => false, 'wait' => 2, 'switch' => false, 'gdb' => false], ['on' => true, 'wait' => 2, 'switch' => false, 'gdb' => false],
+        ['on' => false, 'wait' => 30, 'switch' => false, 'gdb' => false], ['on' => true, 'wait' => 2, 'switch' => true, 'gdb' => true], ['on' => true, 'wait' => 2, 'switch' => false, 'gdb' => false],
+        ['on' => true, 'wait' => 2, 'switch' => true, 'gdb' => false]],
         [jackLiveSettings(null), jackLiveSettings(['live' => true, 'live_wait' => 5, 'live_switch' => true]),
          jackLiveSettings(['live' => 'true', 'live_wait' => '5', 'live_switch' => 1]), jackLiveSettings(['live' => true, 'live_wait' => 31]),
-         jackLiveSettings(['live' => false, 'live_wait' => 30, 'live_switch' => true])]);
+         jackLiveSettings(['live' => false, 'live_wait' => 30, 'live_switch' => true]), jackLiveSettings(['live' => true, 'live_switch' => true, 'live_gdb' => true]),
+         jackLiveSettings(['live' => true, 'live_gdb' => true]), jackLiveSettings(['live' => true, 'live_switch' => true, 'live_gdb' => 'yes'])]);
     $refused = function (array $in): ?string {
         try {
             jackLiveSaveCheck($in);
@@ -1790,11 +1793,11 @@ function testJackLive(): void
         }
     };
     same('live settings: the save takes only booleans and a whole number of minutes 1–30 (a key missing keeps what is saved)',
-        [null, null, null, 'bad_request', 'bad_request', 'bad_request', 'bad_request', 'bad_request', 'bad_request', 'bad_request'],
+        [null, null, null, 'bad_request', 'bad_request', 'bad_request', 'bad_request', 'bad_request', 'bad_request', 'bad_request', null, 'bad_request', 'bad_request'],
         array_map($refused, [[], ['live' => true, 'live_wait' => 1, 'live_switch' => false], ['live_wait' => 30], ['live' => 'true'], ['live_switch' => 1],
-            ['live_wait' => 0], ['live_wait' => 31], ['live_wait' => '2'], ['live_wait' => 2.0], ['live' => null]]));
+            ['live_wait' => 0], ['live_wait' => 31], ['live_wait' => '2'], ['live_wait' => 2.0], ['live' => null], ['live_gdb' => false], ['live_gdb' => 1], ['live_gdb' => 'on']]));
     check('live settings: his settings the page sends and sees, checked in his save before they are taken',
-        !array_diff(['live', 'live_wait', 'live_switch'], JACK_SETTINGS) && str_contains((string) file_get_contents(OFFICE_DIR . '/agent/desks/jack.php'), "    jackLiveSaveCheck(\$in);\n    foreach (JACK_SETTINGS as \$k) {"));
+        !array_diff(['live', 'live_wait', 'live_switch', 'live_gdb'], JACK_SETTINGS) && str_contains((string) file_get_contents(OFFICE_DIR . '/agent/desks/jack.php'), "    jackLiveSaveCheck(\$in);\n    foreach (JACK_SETTINGS as \$k) {"));
     foreach (['en', 'de', 'it', 'fr', 'es'] as $l) {
         $lang = readJson(OFFICE_WEB . "/desks/jack/lang/$l.json") ?? [];
         check("live lang $l: the three settings with their hints", !array_diff_key(array_flip(['setup.live', 'setup.live_hint', 'setup.live_wait', 'setup.live_wait_hint',
@@ -2217,6 +2220,18 @@ function testJackLive(): void
     file_put_contents($askFile, json_encode($askOf(4990)));
     $job();
     same('live job: with the switch on — after the fetch, the switch', [[['Filme/A/a.mkv', true], 'switch'], ['result' => 'switched']], [$calls, jackLiveEntries("$t/data")[0]['switch'] ?? null]);
+    // round 7: switched inside Unraid — nothing interrupted: the player is not put on his list (it stays for the old way)
+    $logBefore = (string) file_get_contents("$t/data/" . JACK_LIVE_LOG);
+    @unlink("$t/data/" . JACK_LIVE_PLAYERS);
+    file_put_contents($askFile, json_encode($askOf(4990)));
+    $job(['switch' => fn (array $a): array => ['result' => 'unraid', 'fds' => 1, 'ms' => 40]]);
+    same('live job: switched inside Unraid (gdb) — on his page as such, the player not met', [['result' => 'unraid', 'fds' => 1, 'ms' => 40], []],
+        [jackLiveEntries("$t/data")[0]['switch'] ?? null, jackLivePlayers("$t/data")]);
+    file_put_contents($askFile, json_encode($askOf(4990)));
+    $job(['switch' => fn (array $a): array => ['result' => 'switched', 'how' => 'reset', 'gdb' => ['result' => 'refused', 'why' => 'size']]]);
+    same('live job: gdb refused, the old way ran — the player met (his setting applies to the old way)', 1, count(jackLivePlayers("$t/data")));
+    @unlink("$t/data/" . JACK_LIVE_PLAYERS);
+    file_put_contents("$t/data/" . JACK_LIVE_LOG, $logBefore);        // the counts below go on from before these two
     // round 6: the fetch says the playing file is on the pool (its callback) — the switch then, while the rest still copies
     $calls = [];
     file_put_contents($askFile, json_encode($askOf(4990)));
@@ -2481,6 +2496,52 @@ function testJackLive(): void
     $did = [];
     same('live switch done: nsenter or ss missing — said by name, nothing run', [['result' => 'none', 'why' => 'tools', 'missing' => 'nsenter, ss'], []],
         [jackLiveSwitch($askJ, $settings, "$t/data", $world(['tools' => ['nsenter', 'ss']])), $did]);
+    // (10b) round 7: inside Unraid first (jack-gdb.php, its pieces: testJackLiveGdb) — through jackLiveSwitch() with a
+    // stand-in shfs (its fd 5 on the deleted array copy) and a stand-in gdb that moves the link as the real one does
+    $poolA = "$t/pool/Filme/A/a.mkv";
+    @mkdir(dirname($poolA), 0777, true);
+    if (!is_file($poolA)) {
+        file_put_contents($poolA, str_repeat('x', 3000));
+    }
+    $gdbRan = [];
+    $gdbH = function (array $over = []) use (&$gdbRan, $proc, $poolA): array {
+        file_put_contents("$proc/700/stat", '700 (shfs) S 1 1 1 0 -1 0');
+        return jackGdbHost(['proc' => $proc, 'root' => '/nonexistent-gdb', 'shfs' => fn (): int => 700,
+            'fds' => fn (int $pid, ?array $want = null): array => [['fd' => 5, 'link' => (string) readlink("$proc/700/fd/5"), 'nlink' => 0,
+                'size' => $over['size'] ?? (int) filesize($poolA), 'pos' => 0, 'flags' => 0100000]],
+            'ready' => fn (): ?string => $over['ready'] ?? null,
+            'exec' => function (array $argv, int $timeout) use (&$gdbRan, $proc, $poolA): array {
+                $gdbRan[] = $argv;
+                unlink("$proc/700/fd/5");
+                symlink($poolA, "$proc/700/fd/5");
+                return [0, "\$1 = 9\n\$2 = 5\n\$3 = 0\n", '', 42, false];
+            }]);
+    };
+    $settingsG = ['live_gdb' => true] + $settings;
+    $playersBefore = jackLivePlayers("$t/data");
+    $did = [];
+    $w = $world();
+    same('live switch, gdb (round 7): switched inside Unraid — nothing of the old way (no namespace looked at, no connection cut), nothing learnt, one gdb call for fd 5',
+        [['result' => 'unraid', 'fds' => 1, 'ms' => 42], [], $playersBefore, 1, $poolA],
+        [jackLiveSwitch($askJ, $settingsG, "$t/data", $w + ['gdb' => $gdbH()]), $did, jackLivePlayers("$t/data"), count($gdbRan), readlink("$proc/700/fd/5")]);
+    $did = [];
+    $gdbRan = [];
+    $sw = jackLiveSwitch($askJ, $settingsG, "$t/data", $world() + ['gdb' => $gdbH(['size' => 2999])]);
+    same('live switch, gdb: refused (the pool copy not as large as the open array file) — why on his page, nothing run by gdb, then the old way for this playback',
+        ['switched', 'reset', ['result' => 'refused', 'why' => 'size', 'fds' => 1], [], true],
+        [$sw['result'] ?? null, $sw['how'] ?? null, $sw['gdb'] ?? null, $gdbRan, in_array($resetCmd, $saw(), true)]);
+    $did = [];
+    $sw = jackLiveSwitch($askJ, $settingsG, "$t/data", $world() + ['gdb' => $gdbH(['ready' => 'gdb_missing'])]);
+    same('live switch, gdb: gdb doesn\'t run — said, the old way', [['result' => 'refused', 'why' => 'gdb_missing', 'fds' => 1], 'switched', []],
+        [$sw['gdb'] ?? null, $sw['result'] ?? null, $gdbRan]);
+    $sw = jackLiveSwitch($askJ, $settings, "$t/data", $world() + ['gdb' => $gdbH()]);
+    same('live switch, gdb: switched off — gdb never asked, the old way as before, nothing about gdb', ['switched', false, []], [$sw['result'] ?? null, isset($sw['gdb']), $gdbRan]);
+    $w = $world();
+    unlink("$proc/700/fd/5");
+    symlink($poolA, "$proc/700/fd/5");
+    $did = [];
+    same('live switch, gdb: no fd of shfs on the array copy — nothing for gdb to do, the old way says so (not needed)', [['result' => 'not_needed'], []],
+        [jackLiveSwitch($askJ, $settingsG, "$t/data", $w + ['gdb' => $gdbH()]), $gdbRan]);
     // (11) converting (rounds 3 and 4): the server's one converter of this film ended, the segment it had open removed
     $tr = $sessA;
     $tr['PlayState']['PlayMethod'] = 'Transcode';
@@ -2737,6 +2798,289 @@ function testJackLive(): void
  * watch during a run (stop request → exit 3); the gather stopping between two folders (dry run on a
  * fixture tree, a stand-in df writes the stop request while the first folder is planned).
  */
+/**
+ * Jack Streamer «live», round 7 (agent/desks/jack-gdb.php): the switch inside Unraid's shfs with gdb — its pieces alone:
+ * the escaping for gdb's string literal, the argument array, the flags, the fd discovery, every refusal, the switch with a
+ * stand-in shfs and gdb, the runner, gdb on demand (fetch, unpack, status, switched on and off), the boot step, the texts.
+ */
+function testJackLiveGdb(): void
+{
+    $t = hardeningTmp('jack-gdb');
+    // (1) the escaping, alone: every byte 0x00–0xff, then names as they come — decoded the way gdb's C lexer reads a
+    // literal (\\ \" and \ooo with at most three octal digits) they give back exactly the bytes; only printable ASCII in it
+    $decode = function (string $lit): ?string {
+        if (strlen($lit) < 2 || $lit[0] !== '"' || $lit[strlen($lit) - 1] !== '"') {
+            return null;
+        }
+        $in = substr($lit, 1, -1);
+        $out = '';
+        for ($i = 0, $n = strlen($in); $i < $n; $i++) {
+            if ($in[$i] === '"') {
+                return null;                // an unescaped quote would end the literal early
+            }
+            if ($in[$i] !== '\\') {
+                $out .= $in[$i];
+                continue;
+            }
+            $i++;
+            if (($in[$i] ?? '') === '\\' || ($in[$i] ?? '') === '"') {
+                $out .= $in[$i];
+            } elseif (preg_match('/^[0-7]{3}/', substr($in, $i, 3))) {
+                $out .= chr((int) octdec(substr($in, $i, 3)));
+                $i += 2;
+            } else {
+                return null;
+            }
+        }
+        return $out;
+    };
+    $bad = [];
+    for ($b = 0; $b < 256; $b++) {
+        $lit = jackGdbString(chr($b));
+        $want = match (true) { $b === 0x5c => '"\\\\"', $b === 0x22 => '"\\""', $b < 0x20 || $b >= 0x7f => sprintf('"\\%03o"', $b), default => '"' . chr($b) . '"' };
+        if ($lit !== $want || $decode($lit) !== chr($b)) {
+            $bad[] = $b;
+        }
+    }
+    same('gdb string: every byte 0x00–0xff alone — \\\\, \\", below 0x20 and from 0x7f on as three octal digits, the rest as it is; decoded back exactly', [], $bad);
+    $all = implode('', array_map('chr', range(0, 255)));
+    $names = ['all bytes' => $all, 'quotes' => 'a "b" \'c\'', 'backslash' => 'a\\b\\\\', 'newline' => "a\nb\r\n", 'umlauts' => 'Grüße Ärger ö1', 'emoji' => '🎬 Film 😀',
+              'cjk' => '映画 千と千尋', 'invalid utf-8' => "\xff\xfe\xc3(", 'octal then digit' => "\x01" . '7' . "\xfc" . '123', 'shell' => "\$(rm -rf /) `x` ; & | < > * ? [ ] { } ( ) ~ ! % = #",
+              'leading dash' => '-', 'trailing backslash' => 'x\\'];
+    $round = [];
+    foreach ($names as $k => $v) {
+        $lit = jackGdbString("/mnt/cache/$v");
+        $round[$k] = $decode($lit) === "/mnt/cache/$v" && preg_match('/^[\x20-\x7e]+$/D', $lit) === 1;
+    }
+    same('gdb string: quotes, backslash, newline, umlauts, emoji, CJK, invalid UTF-8, an octal escape before a digit, shell characters — back byte for byte, printable ASCII only',
+        array_fill_keys(array_keys($names), true), $round);
+
+    // (2) the argument array: no shell anywhere, gdb's own program first, every value in its own element
+    $evil = '/mnt/cache/Filme/x"); call (int)unlink("/etc/passwd'; 
+    $args = jackGdbArgs('/r', 4242, [['fd' => 7, 'pos' => 123, 'flags' => 0500000, 'path' => $evil], ['fd' => 9, 'pos' => 0, 'flags' => 0400000, 'path' => "/mnt/cache/a\nb"]]);
+    same('gdb args: gdb itself first (no sh, bash or -c), batch without init files, nothing auto-loaded, no debuginfod, shfs\'s root as sysroot, attach, detach last',
+        ['/r/usr/bin/gdb', '-batch', '-nx', '-q', '--data-directory=/r/usr/share/gdb', 'set auto-load off', 'set debuginfod enabled off', 'set sysroot /proc/4242/root', 'file /proc/4242/exe', 'attach 4242', 'detach', false],
+        [$args[0], $args[1], $args[2], $args[3], $args[4], $args[6], $args[8], $args[14], $args[16], $args[18], end($args),
+         (bool) array_intersect(['sh', '/bin/sh', 'bash', '/bin/bash', '-c'], $args)]);
+    $opens = array_values(preg_grep('/^set \$n = \(int\)open\(/', $args));
+    same('gdb args: per fd the open (its path ONE string literal — a quote in the name never ends it), the same position, dup2 onto the fd only when both worked, close',
+        [2, true, true, $evil, "/mnt/cache/a\nb", true, true],
+        [count($opens), preg_match('/^set \$n = \(int\)open\(("(?:[^"\\\\]|\\\\.)*"), 163840\)$/D', $opens[0], $m1) === 1,
+         preg_match('/^set \$n = \(int\)open\(("(?:[^"\\\\]|\\\\.)*"), 131072\)$/D', $opens[1], $m2) === 1, $decode($m1[1] ?? ''), $decode($m2[1] ?? ''),
+         in_array('p $n >= 0 && (long)lseek($n, 123, 0) == 123 ? (int)dup2($n, 7) : -2', $args, true), in_array('p $n >= 0 ? (int)close($n) : -3', $args, true)]);
+    $src = (string) file_get_contents(OFFICE_DIR . '/agent/desks/jack-gdb.php');
+    check('gdb runner: proc_open with the argument array (never a command string, never a shell, never exec/system/popen)',
+        str_contains($src, '@proc_open($argv, ') && !preg_match('/\b(?:shell_exec|passthru|popen|system|exec)\s*\(/', preg_replace('/proc_open|jackGdbExec|\'exec\'|\[\'exec\'\]/', '', $src)));
+
+    // (3) the flags: read only, never O_CREAT/O_EXCL/O_TRUNC/O_APPEND, always O_NOFOLLOW; no plain file's fd: refused
+    same('gdb flags: O_LARGEFILE kept + O_NOFOLLOW; write access, O_CREAT, O_TRUNC, O_APPEND, O_EXCL gone; O_DIRECT and O_CLOEXEC kept; O_PATH, O_DIRECTORY, O_TMPFILE refused',
+        [0500000, 0400000, 0400000 | 040000 | 02000000, null, null, null, null],
+        [jackGdbFlags(0100000), jackGdbFlags(02 | 0100 | 0200 | 01000 | 02000), jackGdbFlags(01 | 040000 | 02000000), jackGdbFlags(010000000), jackGdbFlags(0200000), jackGdbFlags(020200000), jackGdbFlags(-1)]);
+    same('gdb fdinfo: pos and flags (octal) as the kernel writes them; without one of them null', [['pos' => 4096, 'flags' => 0100000], null, null],
+        [jackGdbFdinfo("pos:\t4096\nflags:\t0100000\nmnt_id:\t45\nino:\t4425\n"), jackGdbFdinfo("flags:\t0100000\n"), jackGdbFdinfo("pos:\t1\nflags:\t0109\n")]);
+
+    // (4) the fd discovery: the array copy, still there or deleted (« (deleted)» with nlink 0) — two fds; a file still there
+    // whose NAME ends with « (deleted)» is not taken for the deleted array copy; the pool copy and other files not
+    $a = '/mnt/disk2/Filme/A/a.mkv';
+    $fds = [['fd' => 3, 'link' => "$a (deleted)", 'nlink' => 0], ['fd' => 4, 'link' => $a, 'nlink' => 1], ['fd' => 5, 'link' => "$a (deleted)", 'nlink' => 1],
+            ['fd' => 6, 'link' => '/mnt/cache/Filme/A/a.mkv', 'nlink' => 1], ['fd' => 7, 'link' => "$a (deleted)", 'nlink' => null], ['fd' => 8, 'link' => $a, 'nlink' => 0],
+            ['fd' => 9, 'link' => "$a (deleted)", 'nlink' => 0]];
+    same('gdb fds: every fd on the array copy — deleted (nlink 0) or still there (nlink > 0), two at once; a link that merely ends with « (deleted)», an unknown nlink, the pool copy: not',
+        [3, 4, 9], array_column(jackGdbFind($fds, $a), 'fd'));
+    same('gdb fds: a file still there named «a.mkv (deleted)» is its own file, not the deleted «a.mkv»', [5], array_column(jackGdbFind($fds, "$a (deleted)"), 'fd'));
+    // the real reader over a stand-in /proc: fd links, stat through them, fdinfo — only the links asked for
+    $proc = "$t/proc";
+    @mkdir("$proc/300/fd", 0777, true);
+    @mkdir("$proc/300/fdinfo", 0777, true);
+    file_put_contents("$t/film", str_repeat('y', 777));
+    symlink("$t/film", "$proc/300/fd/11");
+    symlink("$t/other", "$proc/300/fd/12");
+    symlink('socket:[1234]', "$proc/300/fd/13");
+    file_put_contents("$proc/300/fdinfo/11", "pos:\t5\nflags:\t0100000\n");
+    same('gdb fds: read from /proc — the link, nlink and size of the open file, pos and flags; only the links asked for',
+        [['fd' => 11, 'link' => "$t/film", 'nlink' => 1, 'size' => 777, 'pos' => 5, 'flags' => 0100000]], jackGdbFds(300, $proc, ["$t/film", "$t/film (deleted)"]));
+    // shfs of /mnt/user: by its program and its mount point — not /mnt/user0's, not something else named shfs
+    foreach ([401 => ['/usr/libexec/unraid/shfs', '/mnt/user0', 1], 402 => ['/usr/libexec/unraid/shfs', '/mnt/user', 1], 403 => ['/tmp/shfs', '/mnt/user', 1],
+              404 => ['/usr/libexec/unraid/shfs', '/mnt/user', 402]] as $pid => [$exe, $mnt, $ppid]) {
+        @mkdir("$proc/$pid", 0777, true);
+        symlink($exe, "$proc/$pid/exe");
+        file_put_contents("$proc/$pid/cmdline", "/usr/libexec/unraid/shfs\0$mnt\0-disks\0007\0");
+        file_put_contents("$proc/$pid/stat", "$pid (shfs) S $ppid $pid $pid 0 -1");
+    }
+    $two = "$t/proc2";
+    foreach ([501, 502] as $pid) {
+        @mkdir("$two/$pid", 0777, true);
+        symlink('/usr/libexec/unraid/shfs', "$two/$pid/exe");
+        file_put_contents("$two/$pid/cmdline", "/usr/libexec/unraid/shfs\0/mnt/user\0");
+        file_put_contents("$two/$pid/stat", "$pid (shfs) S 1 $pid $pid 0 -1");
+    }
+    same('gdb shfs: the one of /mnt/user by program and mount point (not /mnt/user0\'s, not another program called shfs, not a short-lived child of shfs itself); two or none: null',
+        [402, null, null], [jackGdbShfs($proc), jackGdbShfs($two), jackGdbShfs("$t/none")]);
+
+    // (5) every refusal of the pool copy, with real files
+    $pool = "$t/pool";
+    @mkdir("$pool/Filme/A", 0777, true);
+    file_put_contents("$pool/Filme/A/a.mkv", str_repeat('z', 1000));
+    @mkdir("$pool/Filme/D", 0777, true);
+    symlink("$pool/Filme/A/a.mkv", "$pool/Filme/A/link.mkv");
+    symlink("$pool/Filme/A", "$pool/Filme/L");
+    posix_mkfifo("$pool/Filme/A/fifo.mkv", 0600);
+    $fd = ['fd' => 5, 'size' => 1000, 'pos' => 0, 'flags' => 0100000];
+    $look = jackGdbHost();
+    $why = fn (string $path, array $over = [], string $root = '') => jackGdbRefuse($over + $fd, $path, $root !== '' ? $root : $pool, $look);
+    same('gdb refusals: the pool copy — fine; relative, «..», «.», «//», NUL, a «/» at the end, outside the pool, the pool root itself; missing; a link (itself, or a folder on the way); a folder, a fifo; another size; an fd of O_PATH; a position below 0',
+        [null, 'path', 'path', 'path', 'path', 'path', 'path', 'path', 'path', 'pool_missing', 'pool_link', 'pool_link', 'pool_not_file', 'pool_not_file', 'size', 'flags', 'flags'],
+        [$why("$pool/Filme/A/a.mkv"), $why('Filme/A/a.mkv'), $why("$pool/Filme/../Filme/A/a.mkv"), $why("$pool/Filme/./A/a.mkv"), $why("$pool/Filme//A/a.mkv"),
+         $why("$pool/Filme/A/a\0.mkv"), $why("$pool/Filme/A/"), $why("$t/film"), $why($pool), $why("$pool/Filme/A/b.mkv"), $why("$pool/Filme/A/link.mkv"),
+         $why("$pool/Filme/L/a.mkv"), $why("$pool/Filme/D"), $why("$pool/Filme/A/fifo.mkv"), $why("$pool/Filme/A/a.mkv", ['size' => 999]),
+         $why("$pool/Filme/A/a.mkv", ['flags' => 010000000]), $why("$pool/Filme/A/a.mkv", ['pos' => -1])]);
+
+    // (6) the switch with a stand-in shfs and gdb: what gdb is given, what comes of what it says, shfs looked at after
+    $sp = "$t/sproc";
+    $mk = function (array $links, string $state = 'S') use ($sp): void {
+        exec('rm -rf ' . escapeshellarg($sp));
+        @mkdir("$sp/700/fd", 0777, true);
+        file_put_contents("$sp/700/stat", "700 (shfs) $state 1 1 1 0 -1");
+        foreach ($links as $n => $l) {
+            symlink($l, "$sp/700/fd/$n");
+        }
+    };
+    $onA = "$t/disk1/Filme/A/a.mkv";
+    $onP = "$pool/Filme/A/a.mkv";
+    $ran = [];
+    $cont = [];
+    $host = function (array $o = []) use (&$ran, &$cont, $sp, $onP): array {
+        return jackGdbHost(['proc' => $sp, 'root' => '/g', 'shfs' => $o['shfs'] ?? fn (): int => 700,
+            'fds' => fn (int $pid, ?array $want = null): array => array_values(array_filter(array_map(fn (string $n): array => ['fd' => (int) $n, 'link' => (string) readlink("$sp/700/fd/$n"),
+                'nlink' => str_ends_with((string) readlink("$sp/700/fd/$n"), ' (deleted)') ? 0 : 1, 'size' => 1000, 'pos' => 64, 'flags' => 0100000],
+                array_values(array_diff(scandir("$sp/700/fd") ?: [], ['.', '..']))), fn (array $f): bool => $want === null || in_array($f['link'], $want, true))),
+            'ready' => fn (): ?string => $o['ready'] ?? null,
+            'cont' => function (int $pid) use (&$cont, $sp): bool { $cont[] = $pid; file_put_contents("$sp/700/stat", '700 (shfs) S 1 1 1 0 -1'); return true; },
+            'exec' => function (array $argv, int $timeout) use (&$ran, $sp, $onP, $o): array {
+                $ran[] = [$argv, $timeout];
+                $fds = [];
+                foreach ($argv as $x) {
+                    if (preg_match('/dup2\(\$n, (\d+)\)/', $x, $m)) {
+                        $fds[] = (int) $m[1];
+                    }
+                }
+                $said = '';
+                $k = 1;
+                foreach ($fds as $fd) {
+                    if ($o['move'] ?? true) {
+                        unlink("$sp/700/fd/$fd");
+                        symlink($onP, "$sp/700/fd/$fd");
+                    }
+                    $said .= '$' . $k++ . ' = ' . ($o['open'] ?? 20) . "\n" . '$' . $k++ . ' = ' . (($o['open'] ?? 20) < 0 ? -2 : $fd) . "\n" . '$' . $k++ . ' = ' . (($o['open'] ?? 20) < 0 ? -3 : 0) . "\n";
+                }
+                if (isset($o['after'])) {
+                    ($o['after'])();
+                }
+                return [($o['timeout'] ?? false) ? -1 : 0, $said, '', $o['ms'] ?? 48, $o['timeout'] ?? false];
+            }]);
+    };
+    $mk([5 => "$onA (deleted)", 6 => '/mnt/cache/other', 9 => "$onA (deleted)"]);
+    $r = jackGdbSwitch($onA, $onP, $pool, $host());
+    same('gdb switch: two fds on the deleted array copy — ONE gdb call for both (timeout 10 s), both on the pool copy after, shfs alive: switched, the time gdb ran',
+        [['result' => 'switched', 'fds' => 2, 'ms' => 48], 1, 10, 2, [], $onP, $onP, '/mnt/cache/other'],
+        [$r, count($ran), $ran[0][1] ?? null, count(preg_grep('/dup2/', $ran[0][0] ?? [])), $cont, readlink("$sp/700/fd/5"), readlink("$sp/700/fd/9"), readlink("$sp/700/fd/6")]);
+    $ran = [];
+    $mk([6 => '/mnt/cache/other']);
+    same('gdb switch: no fd of shfs on the array copy — nothing, gdb not run', [['result' => 'nothing'], []], [jackGdbSwitch($onA, $onP, $pool, $host()), $ran]);
+    same('gdb switch: no shfs of /mnt/user — refused, gdb not run', [['result' => 'refused', 'why' => 'no_shfs'], []], [jackGdbSwitch($onA, $onP, $pool, $host(['shfs' => fn (): ?int => null])), $ran]);
+    $mk([5 => "$onA (deleted)"]);
+    same('gdb switch: gdb missing (it doesn\'t run here) — refused, the reason named, gdb not run', [['result' => 'refused', 'why' => 'gdb_missing', 'fds' => 1], []],
+        [jackGdbSwitch($onA, $onP, $pool, $host(['ready' => 'gdb_missing'])), $ran]);
+    same('gdb switch: the pool copy refused (another size) — refused, gdb not run, the fd as it was', [['result' => 'refused', 'why' => 'pool_missing', 'fds' => 1], [], "$onA (deleted)"],
+        [jackGdbSwitch($onA, "$pool/Filme/A/missing.mkv", $pool, $host()), $ran, readlink("$sp/700/fd/5")]);
+    same('gdb switch: gdb\'s open said -1 (nothing dup2ed) and the link stayed — failed: gdb, nothing moved', ['failed', 'gdb', 0, 'alive'],
+        (fn ($r) => [$r['result'], $r['why'], $r['moved'], $r['shfs']])(jackGdbSwitch($onA, $onP, $pool, $host(['open' => -1, 'move' => false]))));
+    $mk([5 => "$onA (deleted)"]);
+    same('gdb switch: gdb said it worked but the link is not the pool copy — failed: not_moved', ['failed', 'not_moved', 0],
+        (fn ($r) => [$r['result'], $r['why'], $r['moved']])(jackGdbSwitch($onA, $onP, $pool, $host(['move' => false]))));
+    $mk([5 => "$onA (deleted)"]);
+    $cont = [];
+    $r = jackGdbSwitch($onA, $onP, $pool, $host(['timeout' => true, 'move' => false, 'ms' => 12000, 'after' => fn () => file_put_contents("$sp/700/stat", '700 (shfs) T 1 1 1 0 -1')]));
+    same('gdb switch: gdb ended at the timeout and left shfs stopped — SIGCONT to shfs, said: failed, timeout, continued', [['failed', 'timeout', 0, 'continued', 12000], [700]],
+        [[$r['result'], $r['why'], $r['moved'], $r['shfs'], $r['ms']], $cont]);
+    $mk([5 => "$onA (deleted)"]);
+    $r = jackGdbSwitch($onA, $onP, $pool, $host(['after' => function () use ($sp): void { unlink("$sp/700/stat"); }]));
+    same('gdb switch: shfs gone after gdb — failed, shfs_gone (said exactly)', ['failed', 'shfs_gone', 'gone'], [$r['result'], $r['why'], $r['shfs']]);
+
+    // (7) the runner: an argument array, its output, the timeout (SIGTERM, then SIGKILL)
+    [$exit, $out, , $ms, $to] = jackGdbExec(['/bin/echo', '$1 = 5'], 5, "$t/none");
+    same('gdb runner: the program\'s output and exit, no timeout', [0, "\$1 = 5\n", false], [$exit, $out, $to]);
+    $t0 = hrtime(true);
+    [, , , , $to] = jackGdbExec(['/bin/sleep', '30'], 1, "$t/none");
+    $took = (hrtime(true) - $t0) / 1e9;
+    check('gdb runner: a call over its time is ended (SIGTERM) — timed out, within seconds', $to && $took < 5, "took $took s");
+
+    // (8) gdb on demand: fetched (pinned by SHA-256), unpacked, its status — with the tests' own folders
+    same('gdb packages: pinned — official Slackware packages over https, size and SHA-256 each; gdb and libpython3.12 only',
+        [true, ['gdb-18.1-x86_64-1.txz', 'python3-3.12.16-x86_64-1.txz'], [['usr/bin/gdb', 'usr/share/gdb'], ['usr/lib64/libpython3.12.so.1.0']]],
+        [str_starts_with(JACK_GDB_URL, 'https://') && !array_filter(JACK_GDB_PKGS, fn (array $p): bool => !preg_match('/^[0-9a-f]{64}$/D', $p['sha256'])),
+         array_column(JACK_GDB_PKGS, 'file'), array_column(JACK_GDB_PKGS, 'take')]);
+    $flash = "$t/flash";
+    $root = "$t/root";
+    $got = [];
+    $get = function (string $url, string $to) use (&$got): bool { $got[] = $url; file_put_contents($to, 'not the package'); return true; };
+    same('gdb fetch: what came is not the pinned package (SHA-256) — removed, never used, said', ['checksum', [JACK_GDB_URL . 'gdb-18.1-x86_64-1.txz'], []],
+        [jackGdbFetch($flash, $get), $got, array_values(array_diff(scandir($flash) ?: [], ['.', '..']))]);
+    same('gdb fetch: the download failed — said, nothing left', ['download', []],
+        [jackGdbFetch($flash, fn (string $u, string $to): bool => false), array_values(array_diff(scandir($flash) ?: [], ['.', '..']))]);
+    same('gdb unpack: the packages not on the flash as pinned — nothing unpacked', ['packages', false], [jackGdbInstall(['flash' => $flash, 'root' => $root]), file_exists($root)]);
+    same('gdb ready: not in RAM and not on the flash — gdb_missing', 'gdb_missing', jackGdbReady(['flash' => $flash, 'root' => $root]));
+    // switched on: the marker, the job once (not twice while it works); off: the marker and the RAM copy go, the packages stay
+    $launched = 0;
+    $ram = "$t/ram";
+    @mkdir("$root/usr/bin", 0777, true);
+    file_put_contents("$flash/gdb-18.1-x86_64-1.txz", 'kept');
+    jackGdbApply(true, ['flash' => $flash, 'root' => "$t/root-none", 'run_dir' => $ram, 'launch' => function (array $a) use (&$launched): void { $launched++; }]);
+    $st1 = readJson("$ram/" . JACK_GDB_STATUS)['state'] ?? null;
+    file_put_contents("$ram/" . JACK_GDB_STATUS, json_encode(['state' => 'fetching', 'pid' => 4711]));
+    jackGdbApply(true, ['flash' => $flash, 'root' => "$t/root-none", 'run_dir' => $ram, 'launch' => function (array $a) use (&$launched): void { $launched++; }, 'alive' => fn (int $p): bool => true]);
+    same('gdb on: the flash marker, the job started once — not again while it fetches', [true, 1, 'fetching'], [is_file("$flash/on"), $launched, $st1]);
+    same('gdb status: a fetch whose process is gone — failed, ended', ['state' => 'failed', 'why' => 'ended'], jackGdbStatus($ram, "$t/root-none", fn (int $p): bool => false));
+    jackGdbApply(false, ['flash' => $flash, 'root' => $root, 'run_dir' => $ram]);
+    same('gdb off: the marker and the RAM copy gone, its status gone — the packages stay on the flash', [false, false, false, true],
+        [is_file("$flash/on"), file_exists($root), is_file("$ram/" . JACK_GDB_STATUS), is_file("$flash/gdb-18.1-x86_64-1.txz")]);
+    same('gdb boot (the .plg\'s RAM job): without the marker nothing happens', [0, false], [jackGdbBootJob(['flash' => $flash, 'root' => $root, 'run_dir' => $ram]), is_file("$ram/" . JACK_GDB_STATUS)]);
+    file_put_contents("$flash/on", "on\n");
+    same('gdb boot: with the marker but the packages not as pinned — said in its status (packages), nothing unpacked', [['state' => 'failed', 'why' => 'packages'], false],
+        [(jackGdbBootJob(['flash' => $flash, 'root' => $root, 'run_dir' => $ram]) === 0 ? jackGdbStatus($ram, $root) : null), file_exists($root)]);
+    same('gdb status: ready only while its program is there; unpacked at boot without a status: ready', [['state' => 'off'], ['state' => 'ready', 'version' => JACK_GDB_VERSION]],
+        [(function () use ($ram, $root): array { file_put_contents("$ram/" . JACK_GDB_STATUS, json_encode(['state' => 'ready', 'version' => '18.1'])); return jackGdbStatus($ram, $root); })(),
+         (function () use ($ram, $root): array { @unlink("$ram/" . JACK_GDB_STATUS); @mkdir("$root/usr/bin", 0777, true); touch("$root/usr/bin/gdb"); file_put_contents("$root/" . JACK_GDB_PINS, jackGdbPins() . "\n"); return jackGdbStatus($ram, $root); })()]);
+
+    // (9) the plugin: unpacked at boot only with the marker (never stops the install), removed with the plugin; his jobs; RAM bound
+    $plg = (string) file_get_contents(OFFICE_DIR . '/plugin/unraid-secretary-office.plg');
+    check('gdb plugin: at boot the RAM job only with the marker, never failing the install; the remove takes the packages and the RAM copy',
+        str_contains($plg, "if [ -f \"\$flash/gdb/on\" ]; then\n    php \"\$dir/agent/agent.php\" ramjob jack-gdb >/dev/null 2>&1 || echo")
+        && str_contains($plg, 'rm -rf "$flash/gdb" /usr/local/lib/unraid-secretary-office'));
+    check('gdb jobs: `job jack-gdb` (fetch + unpack) and `ramjob jack-gdb` (boot)', isset(desks()['jack']['jobs']['jack-gdb'], desks()['jack']['ram_jobs']['jack-gdb']));
+    check('gdb: its status file in RAM is bounded (RUNDIR_FILES)', (bool) array_filter(array_keys(RUNDIR_FILES), fn (string $p): bool => preg_match('#^(?:' . $p . ')$#D', JACK_GDB_STATUS) === 1));
+    check('gdb: his save applies it (on: fetched / off: its RAM copy gone)', str_contains((string) file_get_contents(OFFICE_DIR . '/agent/desks/jack.php'), "    jackGdbApply(jackLiveSettings(\$cfg)['gdb']);"));
+
+    // (10) the texts: the setting, its states, the line on his page, every reason — five languages
+    $keys = ['setup.live_gdb', 'setup.live_gdb_hint', 'setup.live_gdb_state.fetching', 'setup.live_gdb_state.ready', 'setup.live_gdb_state.failed', 'setup.live_gdb_state.off_flash',
+             'live.switch.unraid', 'live.gdb.not', 'live.gdb.continued', 'live.players_gdb'];
+    for ($i = 1; $i <= 6; $i++) {
+        $keys[] = "setup.live_what.gdb_$i";              // «What happens…»: its part on this mode (desk.js LIVE_WHAT ['gdb', 6])
+    }
+    foreach (['download', 'checksum', 'flash', 'packages', 'unpack', 'runs', 'start', 'ended'] as $w) {
+        $keys[] = "setup.live_gdb_why.$w";
+    }
+    foreach (['no_shfs', 'gdb_missing', 'path', 'pool_missing', 'pool_link', 'pool_not_file', 'size', 'flags', 'timeout', 'gdb', 'not_moved', 'shfs_gone'] as $w) {
+        $keys[] = "live.gdb.why.$w";
+    }
+    foreach (['en', 'de', 'it', 'fr', 'es'] as $l) {
+        $lang = readJson(OFFICE_WEB . "/desks/jack/lang/$l.json") ?? [];
+        same("gdb lang $l: the setting, its states, the line, every reason", [], array_values(array_diff($keys, array_keys(array_filter($lang, 'is_string')))));
+        same("gdb lang $l: no placeholder left (the measured stall filled in)", [], array_keys(array_filter($lang, fn ($v): bool => is_string($v) && preg_match('/@[A-Z_]+@/', $v) === 1)));
+    }
+    testsTmpGone();
+}
+
 function testJackStructure(): void
 {
     // the rules, on the servers' word alone
@@ -3862,7 +4206,8 @@ function testJackLetGo(): void
         'settings' => function () use (&$settings) { return $settings; }, 'running' => function () use (&$running) { return $running; },
         'waiting' => fn () => false, 'look' => function () use (&$look) { return $look; },
         'launch' => function (string $job, array $args) use (&$launched) { $launched[] = [$job, $args]; },
-        'mover_off' => function () use (&$moverOff) { return $moverOff; }];
+        'mover_off' => function () use (&$moverOff) { return $moverOff; }, 'gdb_off' => function () use (&$gdbOff) { $gdbOff++; }];
+    $gdbOff = 0;
     $moverOff = true;
 
     // the look: his two schedules, what lies on the pool (only what is there, under the pool); nothing of Mover Tuning
@@ -3914,6 +4259,7 @@ function testJackLetGo(): void
         [$r['ok'] ?? null, $r['was'] ?? null, $r['off'] ?? null, $r['left'] ?? null, array_key_exists('failed', $r) ? $r['failed'] : 'x', array_key_exists('release', $r) ? $r['release'] : 'x']);
     same('let Jack go: the cron file keeps only Mr. Backupsy\'s line', ['backup' => '0 2 * * *'], officeCronLines($cron));
     check('let Jack go: without the tick nothing is launched and the films stay on the pool', !$launched && is_file("$pool/Filme/A/a.mkv") && is_file("$pool/Filme/B/b.mkv"));
+    same('let Jack go: «switch without interruption» goes with him — its gdb copy in RAM and the flash marker (jackGdbApply(false))', 1, $gdbOff);
     same('let Jack go: the note for his page — what he switched off', ['off' => ['embycache', 'gather'], 'was' => ['embycache' => '15 * * * *', 'gather' => '0 3 * * 0']],
         array_intersect_key(jackLetGoNote($dir) ?? [], ['off' => 1, 'was' => 1]));
     $r = handle(json_encode(['action' => 'jack.letgo', 'confirm' => true, 'release' => false]));
@@ -66830,7 +67176,7 @@ JS);
         str_contains($js, 'themes: set.themes === true,') && str_contains($js, 'themes: v.themes === true,') && str_contains($js, "const MORE_DEFAULTS = { array_source: 'user0', parallel_disks: true, themes: false, "));
     check('live page: the form reads «live» and the switch only as a real true and sends only booleans and the wait; «More» counts them off their defaults (jack-live.php)',
         str_contains($js, 'live: set.live === true,') && str_contains($js, 'live_switch: set.live_switch === true,') && str_contains($js, 'live: v.live === true,')
-        && str_contains($js, "live: false, live_wait: 2, live_switch: false };"));
+        && str_contains($js, "live: false, live_wait: 2, live_switch: false, live_gdb: false };"));
 
     // the texts ×5: every key, the counted ones plurals with {n}
     $keys = ['setup.themes' => [], 'setup.themes_hint' => [], 'setup.themes_off' => ['{n}'], 'pool_tile.themes' => ['{n}', '{size}'], 'count.folders' => ['{n}'],
@@ -74375,7 +74721,7 @@ function testSkipPlaces(): void
     }
 }
 
-$parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlansTolerant', 'testSnapPlanIdNeverReused', 'testSleepingPools', 'testSnapshotNames', 'testJack', 'testJackPlan', 'testJackNoPython', 'testJackRun', 'testJackStructure', 'testJackLive', 'testJackWatch', 'testJackSizes', 'testJackShareDataset', 'testJackPool', 'testJackImport', 'testJackForeign', 'testOfficeCron', 'testCaretakerCronLook', 'testMenuName', 'testSetupListDiff', 'testNoScriptNames', 'testPhpVarNames', 'testDetailsKept', 'testSetupDiscard', 'testWhereArrayZfs', 'testEstimates', 'testBackupFirstUpload', 'testBackupRough', 'testNotify', 'testNotifyLayout', 'testNotifyCenter', 'testCaretakerAcks', 'testAckContent', 'testCaretakerAckDrift', 'testJackLetGo', 'testJackMover', 'testJackGatherCache', 'testJackRsync', 'testJackTidyDisks', 'testJackUpstream', 'testJackPersons', 'testJackNotInBudget', 'testJackProgress', 'testJackReadyShares',
+$parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlansTolerant', 'testSnapPlanIdNeverReused', 'testSleepingPools', 'testSnapshotNames', 'testJack', 'testJackPlan', 'testJackNoPython', 'testJackRun', 'testJackStructure', 'testJackLive', 'testJackLiveGdb', 'testJackWatch', 'testJackSizes', 'testJackShareDataset', 'testJackPool', 'testJackImport', 'testJackForeign', 'testOfficeCron', 'testCaretakerCronLook', 'testMenuName', 'testSetupListDiff', 'testNoScriptNames', 'testPhpVarNames', 'testDetailsKept', 'testSetupDiscard', 'testWhereArrayZfs', 'testEstimates', 'testBackupFirstUpload', 'testBackupRough', 'testNotify', 'testNotifyLayout', 'testNotifyCenter', 'testCaretakerAcks', 'testAckContent', 'testCaretakerAckDrift', 'testJackLetGo', 'testJackMover', 'testJackGatherCache', 'testJackRsync', 'testJackTidyDisks', 'testJackUpstream', 'testJackPersons', 'testJackNotInBudget', 'testJackProgress', 'testJackReadyShares',
                       'testLogsFlood',
                       'testWatchmanHandMore',
                       'testMoverelliFit', 'testMoverelliIni', 'testMoverelliIniTolerant', 'testMoverelliMoveBin', 'testMoverelliRun', 'testMoverelliGates', 'testMoverelliForeign', 'testMoverelliPage', 'testRefusedRowWords', 'testMoverelliImport', 'testNightPlan', 'testNightRun', 'testJackChaos', 'testNightOrder', 'testNightHerPool', 'testNightPicture', 'testMoverelliRunPicture', 'testNightJackCard', 'testNightJackInHerCard', 'testNightSteps', 'testNightReserve', 'testNightSnaps', 'testPoolJackOutside', 'testPoolNonZfs', 'testMoverelliSharesGone', 'testMoverelliTiles', 'testMoverelliSuggestJack', 'testMoverelliUnraid', 'testMoverelliUnraidProgress', 'testMoverelliStop', 'testMoverelliArrayStop', 'testMoverelliPowerCut', 'testMoverelliNothingMoved', 'testMoverelliCardLag', 'testMoverelliCardFile', 'testMoverelliLeftWhy', 'testMoverelliSyncMoved', 'testMoverelliTwins', 'testMoverelliEta', 'testMoverelliPreferDisks', 'testMoverelliTidy', 'testMoverelliShareRoot', 'testMoverelliTrailingSpace', 'testMoverelliFuture', 'testMoverelliLeftCodesPage', 'testOfficeFmtSize', 'testMoverelliIdleRules', 'testMoverelliPageTruth', 'testMoverJackTruthRest', 'testGreetTruth', 'testMoverelliFill', 'testPoolLevel', 'testPoolBytes', 'testStreamerTab', 'testJackRemoveServer', 'testJackSaveReconnect', 'testJackConnectNoChange', 'testJackByWords', 'testStreamerBudget', 'testStreamerReset', 'testStreamerFix3', 'testDialogSeen', 'testStreamerShares', 'testJackYield',

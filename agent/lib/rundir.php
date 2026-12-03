@@ -97,6 +97,8 @@ const RUNDIR_FILES = [
     // his «live» (jack-live.php): the look's first-seen per session, the candidate handed to the fetch, the fetch at work, a
     // waiting run's request that the fetch stop after its current file (jackLiveHold())
     'jack-playing-(?:seen|ask|run|tried|stop)\.json' => ['max' => 65536, 'bound' => 'at most 50 sessions (JACK_LIVE_SEEN_MAX) each in seen and tried; one candidate; one marker; one stop request', 'gone' => 'rewritten at every look / fetch; the ask taken by the fetch; the marker and the stop request at its end'],
+    // «switch without interruption» (jack-gdb.php): gdb's fetch / unpack as his page reads it
+    'jack-gdb\.json'              => ['max' => 4096, 'bound' => 'one state, its reason, a version, a pid', 'gone' => 'rewritten by the fetch, the unpack at boot; removed when switched off'],
     'jack-progress\.json\.(\d+)\.tmp' => ['max' => 1 << 20, 'bound' => 'the progress', 'gone' => 'written by the Python run of 1.95.5 or earlier (os.replace); runDirSweep() once its process is gone', 'pid' => true],
     'jack-shadow'                 => ['max' => 0, 'bound' => 'no longer written: the comparison with Python is gone (1.95.6)', 'gone' => 'runDirSweep() at once', 'legacy' => true],
     // Mr. Restori (restore*.php)

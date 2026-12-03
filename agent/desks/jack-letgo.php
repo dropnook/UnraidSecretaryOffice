@@ -51,6 +51,8 @@ function jackLetGoHost(): array
         'launch'   => $h['launch'] ?? 'hostLaunch',
         // Unraid's own mover schedule «Disabled»? (jack-mover.php) — it stays so after the let-go, the dialog says
         'mover_off' => $h['mover_off'] ?? fn (): bool => jackMoverScheduleOff(jackMoverOwn(jackMoverHost())),
+        // «switch without interruption» (jack-gdb.php): its copy of gdb in RAM and the flash's marker go with him
+        'gdb_off'  => $h['gdb_off'] ?? fn () => jackGdbApply(false),
     ];
 }
 
@@ -177,6 +179,7 @@ function jackLetGo(array $r): array
     $off = array_values(array_diff($off, $left));
     logLine('Jack Streamer: let go — ' . ($off ? 'schedules switched off: ' . implode(', ', $off) : 'no schedule was on')
         . ($left ? ' — still scheduled: ' . implode(', ', $left) : ''));
+    ($h['gdb_off'])();
     $running = ($h['running'])();
     $rel = null;
     if ($release) {

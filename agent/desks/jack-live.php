@@ -4,8 +4,10 @@ declare(strict_types=1);
 /*
  * Jack Streamer «live» (GitHub issue #24, 2026-12-02): what plays right now from the array is fetched onto the pool, and —
  * when the user switches that on too — the running playback is made to read the pool copy, so the array disk can sleep
- * during the film. Off by default. The owner's limits: no debugger inside Unraid's shfs, nothing that relies on RAM (page
- * cache), no server restart; Plex + transcoding is fetched but never switched.
+ * during the film. Off by default. The owner's limits: nothing that relies on RAM (page cache), no server restart; Plex +
+ * transcoding is fetched but switched only inside Unraid. Round 7 (the owner's decision 2026-12-03, «Weg 2»): when gdb is
+ * switched on too (`live_gdb`), the switch is done inside Unraid's shfs first (jack-gdb.php) — nothing is interrupted;
+ * only when that is off, unavailable or refused the old way below runs.
  *
  * What was measured (the coordinator, test VM with real disks; Jellyfin 12.4, Emby 4.10.1, Plex 1.43.5): direct play and
  * direct stream are one HTTP request of the player = one open file on /mnt/diskN inside shfs, for as long as that request
@@ -15,8 +17,8 @@ declare(strict_types=1);
  * player, a stop told once a day (round 5: no automatic «never again» — the owner sets a player to «don't interrupt»). Transcoding on Jellyfin/Emby: `DELETE /Videos/ActiveEncodings` ends that one ffmpeg, the next segment request
  * starts a new one on the pool copy. Plex has no such call.
  *
- * Three settings in his setup («More»): `live` (off), `live_wait` (minutes a playback must run before he fetches it, 1–30,
- * 2), `live_switch` (off). The parts:
+ * Four settings in his setup («More»): `live` (off), `live_wait` (minutes a playback must run before he fetches it, 1–30,
+ * 2), `live_switch` (off), `live_gdb` (off: «switch without interruption», only with `live_switch`). The parts:
  *
  *   the look     every JACK_LIVE_EVERY s while `live` is on and none of his runs (nor a fetch) goes: his tick starts ONE
  *                child `php agent.php job jack-playing` (jackLiveLookJob()) — the servers' sessions, the candidate
@@ -24,7 +26,8 @@ declare(strict_types=1);
  *   the fetch    `php agent.php job embycache live` (the plugin-update guard's pattern covers it): his run's refusals
  *                (jackRunCheck(), Unraid's mover, a backup's local part, Ms. Moverelli), then MediaCache's run in its
  *                mode `--live` (jack-run.php: the run's own copy routine for this one file, his lock, his list)
- *   the switch   only with `live_switch`, only after a fetch that passed its size check: jackLiveSwitch()
+ *   the switch   only with `live_switch`, only after a fetch that passed its size check: jackLiveSwitch() — with
+ *                `live_gdb` inside shfs first (jackGdbSwitch()), else / refused the old way
  *
  * Files: RAM (RUNDIR_FILES) jack-playing-seen.json (first seen per session and item), jack-playing-ask.json (the candidate
  * handed to the fetch), jack-playing-run.json (the fetch at work); his data folder live.json (what he fetched, ≤ 20),
@@ -62,19 +65,20 @@ $GLOBALS['jackLiveLast'] = 0;            // when the last look was started (hrti
 
 // ===================================================================== the settings
 
-/** The three settings as they are meant: off unless a real true; the wait an int 1–30 (else the default) */
+/** The four settings as they are meant: off unless a real true; the wait an int 1–30 (else the default); gdb only with the switch */
 function jackLiveSettings(?array $s): array
 {
     $wait = $s['live_wait'] ?? null;
     $on = ($s['live'] ?? null) === true;
+    $switch = $on && ($s['live_switch'] ?? null) === true;
     return ['on' => $on, 'wait' => is_int($wait) && $wait >= 1 && $wait <= JACK_LIVE_WAIT_MAX ? $wait : JACK_LIVE_WAIT,
-            'switch' => $on && ($s['live_switch'] ?? null) === true];
+            'switch' => $switch, 'gdb' => $switch && ($s['live_gdb'] ?? null) === true];
 }
 
-/** jackSave()'s strict check of the three (a key missing keeps what is saved): booleans only, the wait an int 1–30 */
+/** jackSave()'s strict check of the four (a key missing keeps what is saved): booleans only, the wait an int 1–30 */
 function jackLiveSaveCheck(array $in): void
 {
-    foreach (['live', 'live_switch'] as $k) {
+    foreach (['live', 'live_switch', 'live_gdb'] as $k) {
         if (array_key_exists($k, $in) && !is_bool($in[$k])) {
             throw new Problem('bad_request');
         }
@@ -758,9 +762,12 @@ function jackLiveJob(array $o = []): int
                 $switched = ['result' => 'off'];
                 return;
             }
-            // the player met: on his page from now on with the owner's setting (round 5)
-            jackLiveMeet($dir, $ask['type'], $s['client'], $s['method'], $wall());
             $switched = ($o['switch'] ?? 'jackLiveSwitch')($ask, $settings, $dir);
+            // the player met: on his page from now on with the owner's setting (round 5) — not when it was switched inside
+            // Unraid (round 7: nothing interrupted, his setting doesn't apply; the list stays for the old way)
+            if (($switched['result'] ?? '') !== 'unraid') {
+                jackLiveMeet($dir, $ask['type'], $s['client'], $s['method'], $wall());
+            }
         };
         [$exit, $status] = ($o['fetch'] ?? fn (array $a, callable $first): array => jackLiveFetch($a, $dir, $settings, $first, "$runDir/" . JACK_LIVE_STOP))($ask, $onFirst);
         $got = (array) ($status['live'] ?? []);
@@ -1329,6 +1336,28 @@ function jackLiveSwitch(array $ask, ?array $settings, string $dir = JACK_DATA, ?
     }
     $onArray = jackLiveOnDisk($cfg, $ask['disk'], $ask['rel']);
     $onPool = jpJoin($cfg['cache_path'], $ask['rel']);
+    // round 7: inside Unraid first (jack-gdb.php) — switched: nothing else (no connection cut, no conversion ended); not
+    // possible or refused: why, then the old way for this playback; nothing of shfs on the array copy: the old way says so
+    $gdb = null;
+    if (jackLiveSettings($settings)['gdb']) {
+        $g = jackGdbSwitch($onArray, $onPool, jpNorm($cfg['cache_path']), $h['gdb'] ?? jackGdbHost());
+        if ($g['result'] === 'switched') {
+            logLine("Jack Streamer: live — switched inside Unraid: shfs reads the pool copy of {$ask['rel']} now ({$g['fds']} open, gdb {$g['ms']} ms)");
+            return ['result' => 'unraid', 'fds' => $g['fds'], 'ms' => $g['ms']];
+        }
+        if ($g['result'] !== 'nothing') {
+            $gdb = array_intersect_key($g, array_flip(['result', 'why', 'fds', 'moved', 'ms', 'shfs']));
+            logLine("Jack Streamer: live — not switched inside Unraid ({$g['result']}: {$g['why']}" . (isset($g['moved']) ? ", {$g['moved']} of {$g['fds']} moved, shfs {$g['shfs']}" : '')
+                . '); the old way for this playback');
+        }
+    }
+    $out = jackLiveSwitchOld($ask, $dir, $h, $now, $cfg, $inst, $onArray, $onPool);
+    return $gdb !== null ? $out + ['gdb' => $gdb] : $out;
+}
+
+/** The old way (rounds 1–6): the player's connection cut, or Jellyfin's/Emby's conversion ended — jackLiveSwitch()'s rest */
+function jackLiveSwitchOld(array $ask, string $dir, array $h, ?int $now, array $cfg, array $inst, string $onArray, string $onPool): array
+{
     if (!in_array($onArray, jackLiveOpen($h), true)) {
         return ['result' => 'not_needed'];
     }
@@ -1524,7 +1553,7 @@ function jackLiveFinding(?array $settings, ?callable $tools = null): ?array
 
 // ===================================================================== his page
 
-/** For his state: the three settings, a fetch at work, what he fetched (newest first), the players he met (newest first) */
+/** For his state: the four settings, a fetch at work, what he fetched (newest first), the players he met (newest first) */
 function jackLiveState(?array $settings, string $dir = JACK_DATA): array
 {
     $players = [];
@@ -1532,5 +1561,6 @@ function jackLiveState(?array $settings, string $dir = JACK_DATA): array
         $players[] = ['key' => (string) $key] + $p;
     }
     usort($players, fn (array $a, array $b): int => $b['at'] <=> $a['at']);
-    return jackLiveSettings($settings) + ['running' => jackLiveRunning(), 'entries' => jackLiveEntries($dir), 'players' => $players, 'after' => JACK_LIVE_AFTER];
+    return jackLiveSettings($settings) + ['running' => jackLiveRunning(), 'entries' => jackLiveEntries($dir), 'players' => $players, 'after' => JACK_LIVE_AFTER,
+        'gdb_status' => jackGdbPage()];
 }
