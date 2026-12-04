@@ -431,7 +431,7 @@
   "live.sleep.why.run": "è in corso un backup o un'altra esecuzione",
   "live.sleep.why.playback": "un'altra riproduzione legge da lì",
   "live.sleep.why.open": "un file su di esso è aperto",
-  "live.sleep.why.io": "negli ultimi 30 secondi è stato ancora letto o scritto",
+  "live.sleep.why.io": "in 3 minuti non è mai rimasto fermo per 30 secondi di fila",
   "live.sleep.why.data_busy": "un disco dati era ancora in uso",
   "live.sleep.why.never": "il suo ritardo di spin-down è ⟦Never⟧",
   "live.sleep.why.emcmd": "Unraid non l'ha messo a dormire",

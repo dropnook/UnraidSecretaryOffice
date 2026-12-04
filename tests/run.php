@@ -2583,7 +2583,7 @@ function testJackLive(): void
         $h = jackLiveSleepHost([
             'disks'    => function () use (&$w): array { return $w['ini']; },
             'var'      => function () use (&$w): array { return $w['var']; },
-            'stat'     => function (string $dev) use (&$w, &$n): array { $n++; return [100 + (in_array($dev, $w['moving'], true) ? $n : 0), 50, 0]; },
+            'stat'     => function (string $dev) use (&$w, &$n): array { $n++; return [100 + (in_array($dev, $w['moving'], true) && $w['clock'] < ($w['until'] ?? PHP_INT_MAX) ? $n : 0), 50, 0]; },
             'open'     => function (array $m) use (&$w): ?array { $w['calls'][] = ['open', array_values($m)]; return $w['open'] === null ? null : $w['open'] + array_fill_keys(array_keys($m), 0); },
             'busy'     => function () use (&$w): ?string { return $w['busy']; },
             'plays'    => function () use (&$w): ?array { return $w['plays']; },
@@ -2594,21 +2594,28 @@ function testJackLive(): void
             'stop'     => function () use (&$w): bool { return !empty($w['stop']); },
         ]);
         $r = jackLiveSleep($w['read'] ?? ['disk2'], $w['parity'] ?? true, $h);
+        $w['asked'] = $r['asked'] ?? [];
+        unset($r['asked']);
         return [$r, array_values(array_filter($w['calls'], fn ($c) => $c[0] === 'emcmd')), $w];
     };
     [$r, $em, $w] = $sl();
     same('live sleep: quiet — its deletes written out, 30 s still, no file open, nobody else plays from it: disk2 then parity spun down as Unraid\'s button does, Unraid shows them asleep',
-        [['result' => 'slept', 'disks' => ['disk2', 'parity']], [['emcmd', 'cmdSpindown=disk2'], ['emcmd', 'cmdSpindown=parity']], [['sync', '/mnt/disk2'], ['open', ['/mnt/disk2']]], true],
+        [['result' => 'slept', 'disks' => ['disk2', 'parity']], [['emcmd', 'cmdSpindown=disk2'], ['emcmd', 'cmdSpindown=parity']], [['sync', '/mnt/disk2'], ['open', ['/mnt/disk2']], ['open', ['/mnt/disk2']]], true],
         [$r, $em, array_values(array_filter($w['calls'], fn ($c) => $c[0] !== 'emcmd')), $w['clock'] >= JACK_LIVE_SLEEP_QUIET]);
     [$r, $em] = $sl(['moving' => ['sdc']]);
     same('live sleep: disk2 still read or written in the window — left (io); parity then too (a data disk in use)', [['result' => 'busy', 'disks' => [], 'why' => 'io',
         'left' => ['disk2' => 'io', 'parity' => 'data_busy']], []], [$r, $em]);
+    [$r, $em, $w] = $sl(['moving' => ['sdc', 'sda'], 'until' => 40]);
+    same('live sleep: the filesystem still writes its log for a while after the delete (XFS: some 3 and 30 s later, measured) — the wait slides on until 30 s were still, then both sleep',
+        [['result' => 'slept', 'disks' => ['disk2', 'parity']], true], [$r, $w['clock'] >= 40 + JACK_LIVE_SLEEP_QUIET && $w['clock'] < JACK_LIVE_SLEEP_MAX]);
+    [$r, $em, $w] = $sl(['moving' => ['sdc']]);
+    same('live sleep: never still — the wait ends after ' . JACK_LIVE_SLEEP_MAX . ' s', [true, 'io'], [$w['clock'] >= JACK_LIVE_SLEEP_MAX && $w['clock'] < JACK_LIVE_SLEEP_MAX + 15, $r['left']['disk2'] ?? null]);
     [$r, $em] = $sl(['moving' => ['sda']]);
     same('live sleep: parity still written (its own counters) — disk2 sleeps, parity left (io)', [['result' => 'partly', 'disks' => ['disk2'], 'why' => 'io', 'left' => ['parity' => 'io']],
         [['emcmd', 'cmdSpindown=disk2']]], [$r, $em]);
-    [$r, $em] = $sl(['plays' => ['disk2']]);
-    same('live sleep: another playback reads a file on disk2 — disk2 left, parity left with it, no emcmd', [['result' => 'busy', 'disks' => [], 'why' => 'playback',
-        'left' => ['disk2' => 'playback', 'parity' => 'data_busy']], []], [$r, $em]);
+    [$r, $em, $w] = $sl(['plays' => ['disk2']]);
+    same('live sleep: another playback reads a file on disk2 — disk2 left, parity left with it, no emcmd, no wait', [['result' => 'busy', 'disks' => [], 'why' => 'playback',
+        'left' => ['disk2' => 'playback', 'parity' => 'data_busy']], [], 0], [$r, $em, $w['clock']]);
     [$r, $em] = $sl(['plays' => ['disk1']]);
     same('live sleep: another playback on a disk the fetch didn\'t read — nothing of it', ['slept', 2], [$r['result'], count($em)]);
     [$r, $em] = $sl(['open' => ['disk2' => 1]]);
@@ -2635,9 +2642,9 @@ function testJackLive(): void
         [$r['left'] ?? null, $em, $w['clock']]);
     [$r, $em, $w] = $sl(['ini' => ['disk2' => ['spundown' => '1'], 'parity' => ['spundown' => '1']]]);
     same('live sleep: disk2 and parity asleep already — nothing, no emcmd, no wait', [['result' => 'slept', 'disks' => []], [], 0], [$r, $em, $w['clock']]);
-    [$r, $em] = $sl(['holds' => false]);
-    same('live sleep: emcmd answered, but Unraid still shows them spinning after its time (a disk that can\'t sleep) — left (emcmd)', [['result' => 'busy', 'disks' => [], 'why' => 'emcmd',
-        'left' => ['disk2' => 'emcmd', 'parity' => 'emcmd']], 2], [$r, count($em)]);
+    [$r, $em, $w] = $sl(['holds' => false]);
+    same('live sleep: emcmd answered, but Unraid still shows them spinning after its time (a disk that can\'t sleep) — left (emcmd), «asked» says Unraid was asked', [['result' => 'busy', 'disks' => [], 'why' => 'emcmd',
+        'left' => ['disk2' => 'emcmd', 'parity' => 'emcmd']], 2, ['disk2', 'parity']], [$r, count($em), $w['asked']]);
     [$r, $em] = $sl(['read' => ['disk2', 'cache', 'flash', '../disk1', 'disk2'], 'parity' => false]);
     same('live sleep: never a pool disk, the flash or a name not in its shape; parity only when the fetch wrote on the array', [['result' => 'slept', 'disks' => ['disk2']], [['emcmd', 'cmdSpindown=disk2']]], [$r, $em]);
     [$r, $em] = $sl(['ini' => ['disk2' => ['rotational' => '0']]]);
@@ -2659,7 +2666,7 @@ function testJackLive(): void
     same('live sleep after: switched by gdb, or nothing to switch — the sleep goes on (here: no disk known to this stand-in, nothing to do)',
         [['result' => 'slept', 'disks' => []], ['result' => 'slept', 'disks' => []]], [$after(['disks' => ['disk2']], ['result' => 'unraid', 'plays' => 'pool']), $after([], ['result' => 'not_needed'])]);
     same('live sleep: the log line says what was done and why not', ['Jack Streamer: live — disk2 and parity put to sleep',
-        'Jack Streamer: live — disk2 put to sleep; parity left awake: it was read or written in the last 30 s',
+        'Jack Streamer: live — disk2 put to sleep; parity left awake: it was not still for 30 s in a row within 180 s',
         'Jack Streamer: live — disk2 and parity left awake: another playback reads it'],
         [jackLiveSleepLog(['result' => 'slept', 'disks' => ['disk2', 'parity']]), jackLiveSleepLog(['result' => 'partly', 'disks' => ['disk2'], 'left' => ['parity' => 'io']]),
          jackLiveSleepLog(['result' => 'busy', 'disks' => [], 'left' => ['disk2' => 'playback', 'parity' => 'playback']])]);

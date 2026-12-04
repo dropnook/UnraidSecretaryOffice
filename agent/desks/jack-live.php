@@ -878,15 +878,18 @@ function jackLiveSwitch(array $ask, ?array $settings, string $dir = JACK_DATA, a
  *   - the array not started, a parity check or rebuild (var.ini mdResync/mdResyncPos), Unraid's mover, a run waiting for the
  *     fetch, any of the office's long jobs (a backup or its setup, a restore or drill, his runs, Ms. Moverelli's) → all left;
  *   - another playback the media servers report reads a file on the disk (its system.LOCATION) → that disk left;
- *   - not quiet: its deletes written out first (`sync -f /mnt/diskN`), then JACK_LIVE_SLEEP_QUIET s in which the disk's
- *     reads and writes (/sys/block/<its sdX>/stat — measured on Unraid 7.4: /sys/block/mdNp1/stat stays all zero) must not
- *     move and nothing may be in flight; a file open under /mnt/diskN (/proc/<pid>/fd, shfs's too; ~4 ms for 3000 fds) →
- *     left. Parity only when its own counters stayed still and every data disk of the set did.
+ *   - a file open under /mnt/diskN (/proc/<pid>/fd, shfs's too; ~4 ms for 3000 fds) → left (asked before and after the wait);
+ *   - not quiet: its deletes written out first (`sync -f /mnt/diskN`), then JACK_LIVE_SLEEP_QUIET s in a row in which the
+ *     disk's reads and writes (/sys/block/<its sdX>/stat — measured on Unraid 7.4: /sys/block/mdNp1/stat stays all zero)
+ *     don't move and nothing is in flight, waited for up to JACK_LIVE_SLEEP_MAX s. Parity only when its own counters stayed
+ *     still and every data disk of the set did.
  * Data disks first, then parity; afterwards disks.ini must say spun down within JACK_LIVE_SLEEP_SETTLE s (else `emcmd`).
- * The answer for live.json: {result: slept|partly|busy|off|never, disks: [the ones put to sleep], why?, left?: {name: why}}.
+ * The answer for live.json: {result: slept|partly|busy|off|never, disks: [the ones put to sleep], why?, left?: {name: why},
+ * asked?: [the ones Unraid was asked to spin down]}.
  */
 const JACK_LIVE_SLEEP_QUIET  = 30;         // s a disk must stay still before it is put to sleep
-const JACK_LIVE_SLEEP_STEP   = 5;          // s between two looks for a stop while waiting
+const JACK_LIVE_SLEEP_STEP   = 5;          // s between two looks at the counters (and for a stop) while waiting
+const JACK_LIVE_SLEEP_MAX    = 180;        // s the wait for that may take in all
 const JACK_LIVE_SLEEP_SETTLE = 15;         // s Unraid gets to show it spun down
 const JACK_LIVE_SLEEP_FDS    = 200000;     // open files looked at, at most (more: «a file is open», nothing put to sleep)
 const JACK_LIVE_SLEEP_WHYS   = ['array_playback', 'array', 'parity_check', 'mover', 'run', 'playback', 'open', 'io', 'data_busy', 'never', 'emcmd'];
@@ -1018,6 +1021,7 @@ function jackLiveSleepHost(array $h = []): array
         'mono'     => fn (): int => jackLiveMono(),
         'mnt'      => '/mnt',
         'quiet'    => JACK_LIVE_SLEEP_QUIET,
+        'max'      => JACK_LIVE_SLEEP_MAX,
         'settle'   => JACK_LIVE_SLEEP_SETTLE,
     ];
 }
@@ -1087,7 +1091,7 @@ function jackLiveSleep(array $read, bool $parity, array $h): array
         $left += array_fill_keys(array_keys($todo), $why);
         $todo = [];
     }
-    $slept = [];
+    $slept = $called = [];
     if ($todo) {
         // the deletes written out now (the filesystem would write them up to half a minute later — into the window)
         foreach (array_keys($todo) as $name) {
@@ -1095,45 +1099,79 @@ function jackLiveSleep(array $read, bool $parity, array $h): array
                 ($h['sync'])("{$h['mnt']}/$name");
             }
         }
-        $before = [];
-        foreach ($awake as $name => $d) {
-            $before[$name] = ($h['stat'])((string) $d['device']);
-        }
+        // another playback on a data disk, a file open on it: that disk left, and parity with it (no wait for them)
+        $holds = function () use (&$todo, &$left, $h): void {
+            $data = array_values(array_filter(array_keys($todo), fn (string $n): bool => str_starts_with($n, 'disk')));
+            $plays = $data ? ($h['plays'])() : [];
+            $mounts = [];
+            foreach ($data as $name) {
+                $mounts[$name] = "{$h['mnt']}/$name";
+            }
+            $open = $mounts ? ($h['open'])($mounts) : [];
+            foreach ($data as $name) {
+                $why = in_array($name, $plays ?? [], true) ? 'playback' : ($open === null || ($open[$name] ?? 0) > 0 ? 'open' : null);
+                if ($why !== null) {
+                    $left[$name] = $why;
+                    unset($todo[$name]);
+                }
+            }
+            if (array_filter($left, fn (string $w, string $n): bool => str_starts_with($n, 'disk') && in_array($w, ['playback', 'open'], true), ARRAY_FILTER_USE_BOTH)) {
+                foreach (array_keys($todo) as $name) {
+                    if (str_starts_with($name, 'parity')) {
+                        $left[$name] = 'data_busy';
+                        unset($todo[$name]);
+                    }
+                }
+            }
+        };
+        $holds();
+        // still for `quiet` s in a row: looked at every JACK_LIVE_SLEEP_STEP s, a counter that moved starts that disk's
+        // count anew — the filesystem still writes its log some 3 and 30 s after a delete (measured: XFS, Unraid 7.4, even
+        // after `sync -f`); at most `max` s in all, then a disk not still is left (io). A run due meanwhile ends the wait.
         $t0 = ($h['mono'])();
+        $last = $since = [];
+        foreach ($awake as $name => $d) {
+            $last[$name] = ($h['stat'])((string) $d['device']);
+            $since[$name] = $t0;
+        }
         $stopped = false;
-        while (($h['mono'])() - $t0 < (int) $h['quiet']) {
+        while ($todo) {
+            $now = ($h['mono'])();
+            if (!array_filter($since, fn (int $s): bool => $now - $s < (int) $h['quiet']) || $now - $t0 >= (int) $h['max']) {
+                break;
+            }
             if (($h['stop'])()) {
                 $stopped = true;
                 break;
             }
-            ($h['sleep'])(min(JACK_LIVE_SLEEP_STEP, max(1, (int) $h['quiet'] - (($h['mono'])() - $t0))));
+            ($h['sleep'])(JACK_LIVE_SLEEP_STEP);
+            $now = ($h['mono'])();
+            foreach ($awake as $name => $d) {
+                $st = ($h['stat'])((string) $d['device']);
+                if ($st === null || $last[$name] === null || $st[0] !== $last[$name][0] || $st[1] !== $last[$name][1] || $st[2] !== 0) {
+                    $since[$name] = $now;
+                }
+                $last[$name] = $st;
+            }
         }
-        $why = $stopped ? 'run' : $global();
+        $end = ($h['mono'])();
+        $still = array_map(fn (int $s): bool => $end - $s >= (int) $h['quiet'], $since);
+        $why = !$todo ? null : ($stopped ? 'run' : $global());
         if ($why !== null) {
             $left += array_fill_keys(array_keys($todo), $why);
             $todo = [];
         }
-        $still = [];
-        foreach ($awake as $name => $d) {
-            $now = ($h['stat'])((string) $d['device']);
-            $still[$name] = $before[$name] !== null && $now !== null && $now[0] === $before[$name][0] && $now[1] === $before[$name][1] && $now[2] === 0;
+        if ($todo) {
+            $holds();               // asked again: a playback may have started meanwhile
         }
-        $data = array_filter(array_keys($todo), fn (string $n): bool => str_starts_with($n, 'disk'));
-        $plays = $data ? ($h['plays'])() : [];
-        $mounts = [];
-        foreach ($data as $name) {
-            $mounts[$name] = "{$h['mnt']}/$name";
-        }
-        $open = $mounts ? ($h['open'])($mounts) : [];
-        foreach ($data as $name) {
-            $why = in_array($name, $plays ?? [], true) ? 'playback' : ($open === null || ($open[$name] ?? 0) > 0 ? 'open' : (!$still[$name] ? 'io' : null));
-            if ($why !== null) {
-                $left[$name] = $why;
+        foreach (array_keys($todo) as $name) {
+            if (str_starts_with($name, 'disk') && !$still[$name]) {
+                $left[$name] = 'io';
                 unset($todo[$name]);
             }
         }
-        // parity: only when it stayed still itself and every data disk of the set did (none read, written or held)
-        $dataBusy = array_filter(array_keys($awake), fn (string $n): bool => str_starts_with($n, 'disk') && (!$still[$n] || in_array($left[$n] ?? '', ['playback', 'open'], true)));
+        // parity: only when it stayed still itself and every data disk of the set did
+        $dataBusy = array_filter(array_keys($awake), fn (string $n): bool => str_starts_with($n, 'disk') && !$still[$n]);
         foreach (array_keys($todo) as $name) {
             if (str_starts_with($name, 'parity')) {
                 $why = !$still[$name] ? 'io' : ($dataBusy ? 'data_busy' : null);
@@ -1145,9 +1183,11 @@ function jackLiveSleep(array $read, bool $parity, array $h): array
         }
         // data disks first, then parity (the order of $todo: the disks read, then parity, parity2)
         $asked = [];
+        $called = [];
         foreach (array_keys($todo) as $name) {
             if (($h['spindown'])($name) === 0) {
                 $asked[] = $name;
+                $called[] = $name;
             } else {
                 $left[$name] = 'emcmd';
             }
@@ -1175,7 +1215,8 @@ function jackLiveSleep(array $read, bool $parity, array $h): array
     usort($slept, fn (string $a, string $b): int => $order[$a] <=> $order[$b]);
     uksort($left, fn (string $a, string $b): int => $order[$a] <=> $order[$b]);
     $result = $slept ? ($left ? 'partly' : 'slept') : ($left && !array_diff($left, ['never']) ? 'never' : ($left ? 'busy' : 'slept'));
-    return ['result' => $result, 'disks' => $slept] + ($left ? ['why' => reset($left), 'left' => $left] : []);
+    // asked: the disks Unraid was asked to spin down (emcmd answered) — whether they slept or not
+    return ['result' => $result, 'disks' => $slept] + ($left ? ['why' => reset($left), 'left' => $left] : []) + ($called ? ['asked' => $called] : []);
 }
 
 /** A disk's name in a log line: disk2, parity, parity2 */
@@ -1190,7 +1231,7 @@ function jackLiveSleepWhyText(string $why): string
     return [
         'array_playback' => 'the playback still reads the array copy', 'array' => 'the array is not started',
         'parity_check' => 'a parity check or rebuild is running', 'mover' => 'Unraid\'s mover is at work', 'run' => 'another run is at work',
-        'playback' => 'another playback reads it', 'open' => 'a file on it is open', 'io' => "it was read or written in the last " . JACK_LIVE_SLEEP_QUIET . ' s',
+        'playback' => 'another playback reads it', 'open' => 'a file on it is open', 'io' => 'it was not still for ' . JACK_LIVE_SLEEP_QUIET . ' s in a row within ' . JACK_LIVE_SLEEP_MAX . ' s',
         'data_busy' => 'a data disk is still in use', 'never' => 'its spin-down delay is Never', 'emcmd' => 'Unraid did not spin it down',
     ][$why] ?? $why;
 }

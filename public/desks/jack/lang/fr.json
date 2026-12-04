@@ -431,7 +431,7 @@
   "live.sleep.why.run": "une sauvegarde ou une autre exécution est en cours",
   "live.sleep.why.playback": "une autre lecture lit dessus",
   "live.sleep.why.open": "un fichier dessus est ouvert",
-  "live.sleep.why.io": "il a encore été lu ou écrit dans les 30 dernières secondes",
+  "live.sleep.why.io": "il n'est jamais resté au repos 30 secondes d'affilée en 3 minutes",
   "live.sleep.why.data_busy": "un disque de données était encore utilisé",
   "live.sleep.why.never": "son délai de mise en veille est ⟦Never⟧",
   "live.sleep.why.emcmd": "Unraid ne l'a pas mis en veille",
