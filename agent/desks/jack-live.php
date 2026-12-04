@@ -1067,14 +1067,21 @@ function jackLiveSleep(array $read, bool $parity, array $h): array
     $left = [];
     $awake = [];
     foreach ($targets as $name => $d) {
-        if (($d['spundown'] ?? '0') === '1') {
-            continue;                                      // asleep already: nothing to do
+        // asleep already: nothing to do — but parity is kept: the fetch's delete wakes it only seconds later (and
+        // disks.ini says so later still: measured on the owner's server, 2026-12-04); asked again right before emcmd
+        if (($d['spundown'] ?? '0') === '1' && !str_starts_with($name, 'parity')) {
+            continue;
         }
         $own = (string) ($d['spindownDelay'] ?? '-1');
         if ((in_array($own, ['-1', ''], true) ? $default : $own) === '0') {
             $left[$name] = 'never';                        // its spin-down delay is «Never»: the owner keeps it spinning
         }
         $awake[$name] = $d;
+    }
+    // a parity kept although asleep counts only beside something really awake: all asleep → nothing to do, no wait
+    if (!array_filter($awake, fn (array $d): bool => ($d['spundown'] ?? '0') !== '1')) {
+        $awake = [];
+        $left = [];
     }
     $todo = array_diff_key($awake, $left);
     $global = function () use ($h): ?string {
@@ -1179,6 +1186,13 @@ function jackLiveSleep(array $read, bool $parity, array $h): array
                     $left[$name] = $why;
                     unset($todo[$name]);
                 }
+            }
+        }
+        // asleep by now (parity the delete never woke, or a disk Unraid spun down meanwhile): nothing to ask
+        $nowIni = jackLiveSleepIni(($h['disks'])());
+        foreach (array_keys($todo) as $name) {
+            if (($nowIni[$name]['spundown'] ?? '0') === '1') {
+                unset($todo[$name]);
             }
         }
         // data disks first, then parity (the order of $todo: the disks read, then parity, parity2)

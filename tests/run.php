@@ -2583,7 +2583,7 @@ function testJackLive(): void
         $h = jackLiveSleepHost([
             'disks'    => function () use (&$w): array { return $w['ini']; },
             'var'      => function () use (&$w): array { return $w['var']; },
-            'stat'     => function (string $dev) use (&$w, &$n): array { $n++; return [100 + (in_array($dev, $w['moving'], true) && $w['clock'] < ($w['until'] ?? PHP_INT_MAX) ? $n : 0), 50, 0]; },
+            'stat'     => function (string $dev) use (&$w, &$n): array { $n++; if (isset($w['wake']) && $w['clock'] >= $w['wake']) { $w['ini']['parity']['spundown'] = '0'; } return [100 + (in_array($dev, $w['moving'], true) && $w['clock'] < ($w['until'] ?? PHP_INT_MAX) ? $n : 0), 50, 0]; },
             'open'     => function (array $m) use (&$w): ?array { $w['calls'][] = ['open', array_values($m)]; return $w['open'] === null ? null : $w['open'] + array_fill_keys(array_keys($m), 0); },
             'busy'     => function () use (&$w): ?string { return $w['busy']; },
             'plays'    => function () use (&$w): ?array { return $w['plays']; },
@@ -2642,6 +2642,11 @@ function testJackLive(): void
         [$r['left'] ?? null, $em, $w['clock']]);
     [$r, $em, $w] = $sl(['ini' => ['disk2' => ['spundown' => '1'], 'parity' => ['spundown' => '1']]]);
     same('live sleep: disk2 and parity asleep already — nothing, no emcmd, no wait', [['result' => 'slept', 'disks' => []], [], 0], [$r, $em, $w['clock']]);
+    [$r, $em] = $sl(['ini' => ['parity' => ['spundown' => '1']], 'wake' => 5]);
+    same('live sleep: parity still asleep when the fetch ends, the delete wakes it seconds later (measured on a real server) — kept, then spun down after disk2',
+        [['result' => 'slept', 'disks' => ['disk2', 'parity']], [['emcmd', 'cmdSpindown=disk2'], ['emcmd', 'cmdSpindown=parity']]], [$r, $em]);
+    [$r, $em] = $sl(['ini' => ['parity' => ['spundown' => '1']]]);
+    same('live sleep: parity asleep and never woken — disk2 sleeps, parity not asked (nothing to do)', [['result' => 'slept', 'disks' => ['disk2']], [['emcmd', 'cmdSpindown=disk2']]], [$r, $em]);
     [$r, $em, $w] = $sl(['holds' => false]);
     same('live sleep: emcmd answered, but Unraid still shows them spinning after its time (a disk that can\'t sleep) — left (emcmd), «asked» says Unraid was asked', [['result' => 'busy', 'disks' => [], 'why' => 'emcmd',
         'left' => ['disk2' => 'emcmd', 'parity' => 'emcmd']], 2, ['disk2', 'parity']], [$r, count($em), $w['asked']]);
