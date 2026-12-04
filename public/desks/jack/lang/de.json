@@ -389,7 +389,7 @@
   "setup.live_what.top_3": "Ohne Umstellen läuft die Wiedergabe vom Array bis zu ihrem Ende. Die Festplatten können so lange nicht einschlafen.",
   "setup.live_what.fetch": "Was ich hole",
   "setup.live_what.fetch_1": "Mit allem, was dazugehört, wie bei meinen Läufen. Zum Beispiel Untertitel und Vorschaubilder.",
-  "setup.live_what.not": "Wann nicht",
+  "setup.live_what.not": "Wann ich trotz deiner Einstellung nichts hole",
   "setup.live_what.not_1": "Zu wenig Platz oder Budget für alles: Ich hole weniger Folgen. Zu wenig sogar für die laufende mit Zubehör: Ich hole nichts.",
   "setup.live_what.not_2": "Die laufende Datei liegt schon auf dem Pool.",
   "setup.live_what.runs": "Meine Läufe, Frau Moverelli und Backups",

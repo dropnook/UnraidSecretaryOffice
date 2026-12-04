@@ -389,7 +389,7 @@
   "setup.live_what.top_3": "Sans bascule, la lecture lit l'array jusqu'à sa fin. Jusque-là, les disques ne peuvent pas s'endormir.",
   "setup.live_what.fetch": "Ce que je cherche",
   "setup.live_what.fetch_1": "Avec tout ce qui va avec, comme mes exécutions. Par exemple les sous-titres et les aperçus.",
-  "setup.live_what.not": "Quand non",
+  "setup.live_what.not": "Quand je ne cherche rien malgré ton réglage",
   "setup.live_what.not_1": "Pas assez de place ou de budget pour tout : je prends moins d'épisodes. Pas assez même pour celui en lecture et ses fichiers : je ne prends rien.",
   "setup.live_what.not_2": "Le fichier en lecture est déjà sur le pool.",
   "setup.live_what.runs": "Mes exécutions, Madame Moverelli et les sauvegardes",
