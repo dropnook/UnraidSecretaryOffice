@@ -396,7 +396,7 @@
   "setup.live_what.runs_1": "Un'esecuzione dovuta aspetta il mio prelievo. Vale per le mie esecuzioni, quelle della signora Moverelli e i backup. Pianificate o avviate a mano.",
   "setup.live_what.runs_2": "Dopo 60 minuti finisco solo il file in corso. Dopo 90 minuti annullo anche quello. Ciò che manca resta sull'array, e partono le esecuzioni in attesa o il Signor Backupsi.",
   "setup.live_what.switch": "Con il cambio",
-  "setup.live_what.switch_1": "Il file in riproduzione è sul pool, controllato. Subito dopo cambio. Il resto lo prendo dopo.",
+  "setup.live_what.switch_1": "Appena il file in riproduzione è sul pool, sposto il puntatore di Unraid dal file sull'array a quello sul pool. Poi prendo il resto, per esempio sottotitoli, anteprime e gli episodi successivi.",
   "setup.live_what.switch_2": "Cambio direttamente in Unraid. Il player legge poi la copia sul pool e non se ne accorge. Testato con Jellyfin, Emby e Plex, anche durante la conversione.",
   "setup.live_what.switch_3": "Per questo carico gdb ({size}) dal rilascio della segreteria sull'unità flash. A ogni avvio va nella RAM.",
   "setup.live_what.off": "Per fermarlo",

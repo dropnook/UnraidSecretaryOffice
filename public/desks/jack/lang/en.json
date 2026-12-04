@@ -396,7 +396,7 @@
   "setup.live_what.runs_1": "A due run waits for my fetch. This holds for my runs, Ms. Moverelli's and backups. Scheduled or started by hand.",
   "setup.live_what.runs_2": "After 60 minutes I only finish the current file. After 90 minutes I cancel that one too. What's missing stays on the array, and the waiting runs or Mr. Backupsy start.",
   "setup.live_what.switch": "With switching",
-  "setup.live_what.switch_1": "The playing file lies checked on the pool. Right then I switch. I fetch the rest after that.",
+  "setup.live_what.switch_1": "As soon as the playing file is on the pool, I switch Unraid's pointer from the file on the array to the one on the pool. Then I fetch the rest, for example subtitles, preview pictures and the next episodes.",
   "setup.live_what.switch_2": "I switch inside Unraid itself. The player then reads the pool copy and notices nothing. Tested with Jellyfin, Emby and Plex, also while converting.",
   "setup.live_what.switch_3": "For this I load gdb ({size}) from the office's release onto the flash. At every start it goes into RAM.",
   "setup.live_what.off": "To stop it",

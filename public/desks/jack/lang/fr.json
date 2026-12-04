@@ -396,7 +396,7 @@
   "setup.live_what.runs_1": "Une exécution due attend ma recherche. Cela vaut pour mes exécutions, celles de Madame Moverelli et les sauvegardes. Planifiées ou lancées à la main.",
   "setup.live_what.runs_2": "Après 60 minutes, je ne fais que terminer le fichier en cours. Après 90 minutes, je l'annule aussi. Ce qui manque reste sur l'array, et les exécutions en attente ou Monsieur Backupsi démarrent.",
   "setup.live_what.switch": "Avec la bascule",
-  "setup.live_what.switch_1": "Le fichier en lecture est sur le pool, vérifié. Je bascule aussitôt. Je cherche le reste ensuite.",
+  "setup.live_what.switch_1": "Dès que le fichier en lecture est sur le pool, je bascule le pointeur d'Unraid du fichier sur l'array vers celui du pool. Ensuite je cherche le reste, par exemple les sous-titres, les aperçus et les épisodes suivants.",
   "setup.live_what.switch_2": "Je bascule dans Unraid même. Le lecteur lit ensuite la copie du pool et ne remarque rien. Testé avec Jellyfin, Emby et Plex, même pendant une conversion.",
   "setup.live_what.switch_3": "Pour cela je charge gdb ({size}) depuis la version publiée du secrétariat sur la flash. À chaque démarrage, il va en RAM.",
   "setup.live_what.off": "Pour l'arrêter",

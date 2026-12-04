@@ -396,7 +396,7 @@
   "setup.live_what.runs_1": "Una ejecución pendiente espera a que traiga la película. Vale para mis ejecuciones, las de la señora Moverelli y las copias. Programadas o iniciadas a mano.",
   "setup.live_what.runs_2": "Tras 60 minutos solo termino el archivo actual. Tras 90 minutos, cancelo también ese. Lo que falta se queda en el array, y arrancan las ejecuciones en espera o el Señor Backupsi.",
   "setup.live_what.switch": "Con el cambio",
-  "setup.live_what.switch_1": "El archivo en reproducción está en el pool, comprobado. Enseguida cambio. El resto lo traigo después.",
+  "setup.live_what.switch_1": "En cuanto el archivo en reproducción está en el pool, cambio el puntero de Unraid del archivo del array al del pool. Después traigo el resto, por ejemplo subtítulos, miniaturas y los episodios siguientes.",
   "setup.live_what.switch_2": "Cambio dentro del propio Unraid. El reproductor lee luego la copia del pool y no nota nada. Probado con Jellyfin, Emby y Plex, también al convertir.",
   "setup.live_what.switch_3": "Para ello cargo gdb ({size}) desde la versión publicada de la secretaría en el flash. En cada arranque pasa a la RAM.",
   "setup.live_what.off": "Para pararlo",

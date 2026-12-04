@@ -396,7 +396,7 @@
   "setup.live_what.runs_1": "Ein fälliger Lauf wartet auf mein Holen. Das gilt für meine Läufe, die von Frau Moverelli und für Backups. Nach Zeitplan und von Hand gestartet.",
   "setup.live_what.runs_2": "Nach 60 Minuten hole ich nur noch die aktuelle Datei fertig. Nach 90 Minuten breche ich auch sie ab. Was fehlt, bleibt auf dem Array, und die wartenden Läufe oder Herr Backupsi starten.",
   "setup.live_what.switch": "Mit dem Umstellen",
-  "setup.live_what.switch_1": "Die laufende Datei liegt geprüft auf dem Pool. Gleich dann stelle ich um. Den Rest hole ich danach.",
+  "setup.live_what.switch_1": "Sobald die laufende Datei auf dem Pool liegt, stelle ich Unraids Zeiger von der Datei auf dem Array auf die im Pool um. Danach hole ich den Rest, zum Beispiel Untertitel, Vorschaubilder und die nächsten Folgen.",
   "setup.live_what.switch_2": "Ich stelle in Unraid selbst um. Der Player liest dann die Kopie im Pool und merkt nichts. Getestet mit Jellyfin, Emby und Plex, auch beim Umwandeln.",
   "setup.live_what.switch_3": "Dafür lade ich gdb ({size}) aus dem Release des Sekretariats auf den Flash. Bei jedem Start kommt es ins RAM.",
   "setup.live_what.off": "Ausschalten",
