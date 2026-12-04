@@ -405,7 +405,7 @@
   "setup.live_what.not_3": "Something else is at work: my run, Ms. Moverelli, Unraid's mover or a backup's local part. I try again every minute, until the film ends.",
   "setup.live_what.runs_3": "The run notes its waiting time.",
   "setup.live_what.runs_4": "A started film stays on the pool afterwards. A film watched to the end goes back to the array by the usual rules.",
-  "setup.live_what.switch_4": "gdb holds Unraid's shares for a moment: measured mostly under 0.1 s, at most 0.4 s.",
+  "setup.live_what.switch_4": "gdb pauses Unraid's shares briefly, usually for less than a second. That can affect other programs. If it causes problems, switch off «Switch the running playback in Unraid».",
   "setup.live_what.switch_5": "First I check the pool copy: a plain file, no link, the same size. If something doesn't fit, I don't switch and say why.",
   "setup.live_what.off_2": "Fetched films stay on the pool. My next run treats them like all others.",
   "setup.live_what.fetch_3": "The film must play for the minutes set above, without a pause. Only for the people in my setup.",

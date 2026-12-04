@@ -405,7 +405,7 @@
   "setup.live_what.not_3": "Lavora qualcos'altro: una mia esecuzione, la signora Moverelli, il mover di Unraid o la parte locale di un backup. Riprovo ogni minuto, fino alla fine del film.",
   "setup.live_what.runs_3": "L'esecuzione annota il tempo di attesa.",
   "setup.live_what.runs_4": "Un film iniziato poi resta sul pool. Un film visto fino alla fine torna sull'array secondo le regole solite.",
-  "setup.live_what.switch_4": "gdb ferma per un attimo le condivisioni di Unraid: misurato per lo più sotto 0,1 s, al massimo 0,4 s.",
+  "setup.live_what.switch_4": "gdb ferma brevemente le condivisioni di Unraid, di solito per meno di un secondo. Questo può influire su altri programmi. Se ne nascono problemi, disattiva «Cambia la riproduzione in corso in Unraid».",
   "setup.live_what.switch_5": "Prima controllo la copia sul pool: file normale, nessun link, stessa dimensione. Se qualcosa non va, non cambio e dico perché.",
   "setup.live_what.off_2": "I film presi restano sul pool. La mia prossima esecuzione li tratta come tutti gli altri.",
   "setup.live_what.fetch_3": "Il film deve essere riprodotto senza pause per i minuti impostati sopra. Solo per le persone della mia configurazione.",
