@@ -2824,6 +2824,67 @@ function testJackLiveGdb(): void
         [$badFetch, array_values(array_diff(scandir($fl3) ?: [], ['.', '..'])), $badInstall, file_exists($root3)]);
     same('gdb fetch: the download failed — said, nothing left', ['download', []],
         [jackGdbFetch($flash, fn (string $u, string $to): bool => false), array_values(array_diff(scandir($flash) ?: [], ['.', '..']))]);
+    // (8a) round 10: the flash's room first — too little free (a faked value): nothing fetched, nothing written, how much is
+    // free and needed in the status; enough, or not readable: fetched as before
+    $pk2 = [$sp('g1.txz'), $sp('g2.txz')];
+    $need2 = 5000 + 7000 + JACK_GDB_FLASH_SPARE;
+    $calls = 0;
+    $copy = function (string $url, string $to) use (&$calls, $www): bool { $calls++; return copy("$www/" . basename($url), $to); };
+    $fs1 = "$t/flash-space";
+    @mkdir($fs1, 0777, true);
+    file_put_contents("$fs1/g1.txz.part", 'cut off');
+    $room = null;
+    same('gdb fetch, too little room on the flash (free faked: 5 MB) — space, free and needed said, nothing downloaded, nothing left on the flash (not even an old .part)',
+        ['space', ['free' => 5 << 20, 'need' => $need2], 0, []],
+        [jackGdbFetch($fs1, $copy, $pk2, fn (string $d) => 5 << 20, $room), $room, $calls, array_values(array_diff(scandir($fs1) ?: [], ['.', '..']))]);
+    $fs2 = "$t/flash-space-ok";
+    $fs3 = "$t/flash-space-unread";
+    same('gdb fetch, enough room (exactly what is needed) — fetched; free space not readable — not a refusal, fetched (the download would say it)',
+        [null, ['g1.txz', 'g2.txz'], null, ['g1.txz', 'g2.txz']],
+        [jackGdbFetch($fs2, $copy, $pk2, fn (string $d) => $need2), array_values(array_diff(scandir($fs2) ?: [], ['.', '..'])),
+         jackGdbFetch($fs3, $copy, $pk2, fn (string $d) => false), array_values(array_diff(scandir($fs3) ?: [], ['.', '..']))]);
+    $calls = 0;
+    same('gdb fetch: all there already — no look at the room needed, nothing fetched', [null, 0], [jackGdbFetch($fs2, $copy, $pk2, fn (string $d) => 0), $calls]);
+    $fs4 = "$t/flash-space-job";
+    $ram4 = "$t/ram-space";
+    @mkdir($fs4, 0777, true);
+    file_put_contents("$fs4/on", "on\n");
+    $job4 = jackGdbJob(['flash' => $fs4, 'root' => "$t/root-space", 'run_dir' => $ram4, 'pkgs' => $pk2, 'get' => $copy, 'free' => fn (string $d) => 3 << 20]);
+    same('gdb job, too little room: failed (space) with free and needed for the page, nothing unpacked',
+        [1, ['state' => 'failed', 'why' => 'space', 'free' => 3 << 20, 'need' => $need2], false],
+        [$job4, jackGdbStatus($ram4, "$t/root-space"), file_exists("$t/root-space")]);
+    $js10 = (string) file_get_contents(OFFICE_WEB . '/desks/jack/desk.js');
+    check('gdb page: too little room — its own line with free and needed (setup.live_gdb_state.space)', str_contains($js10, "T('setup.live_gdb_state.space', { free: fmt.size("));
+
+    // (8a') round 10: «Remove gdb from the flash» — refused while the switch is on; off: only our packages (and a .part, a
+    // stale marker) go, the folder too when empty, the RAM copy and its status; anything else in the folder stays
+    $fr = "$t/flash-remove";
+    $rr = "$t/root-remove";
+    $ramr = "$t/ram-remove";
+    @mkdir($fr, 0777, true);
+    @mkdir("$rr/usr/bin", 0777, true);
+    @mkdir($ramr, 0777, true);
+    foreach (['g1.txz', 'g2.txz.part', 'on', 'mine.txt'] as $f) {
+        file_put_contents("$fr/$f", 'x');
+    }
+    file_put_contents("$ramr/" . JACK_GDB_STATUS, '{"state":"ready"}');
+    $refused = null;
+    try {
+        jackGdbRemove(['flash' => $fr, 'root' => $rr, 'run_dir' => $ramr, 'pkgs' => $pk2, 'on' => true]);
+    } catch (Problem $e) {
+        $refused = $e->key;
+    }
+    same('gdb remove: refused while «switch the running playback» is on (jack_gdb_on) — nothing touched', ['jack_gdb_on', ['g1.txz', 'g2.txz.part', 'mine.txt', 'on'], true],
+        [$refused, array_values(array_diff(scandir($fr) ?: [], ['.', '..'])), is_dir($rr)]);
+    $rem = jackGdbRemove(['flash' => $fr, 'root' => $rr, 'run_dir' => $ramr, 'pkgs' => $pk2, 'on' => false]);
+    same('gdb remove (switch off): our packages, the .part and the marker gone, a file not ours kept (and with it the folder), the RAM copy and its status gone',
+        [2, ['mine.txt'], false, false], [$rem['removed'], array_values(array_diff(scandir($fr) ?: [], ['.', '..'])), file_exists($rr), is_file("$ramr/" . JACK_GDB_STATUS)]);
+    unlink("$fr/mine.txt");
+    file_put_contents("$fr/g2.txz", 'x');
+    jackGdbRemove(['flash' => $fr, 'root' => $rr, 'run_dir' => $ramr, 'pkgs' => $pk2, 'on' => false]);
+    same('gdb remove: nothing else in the folder — the folder goes too', false, file_exists($fr));
+    check('gdb remove: his action, refused by the agent itself while on (not only greyed on the page)',
+        isset(desks()['jack']['actions']['gdb_remove']) && str_contains((string) file_get_contents(OFFICE_DIR . '/agent/desks/jack-gdb.php'), "if (\$o['on'] ?? jackLiveSettings(jackReadSettings())['switch']) {\n        throw new Problem('jack_gdb_on');"));
     same('gdb unpack: the packages not on the flash as pinned — nothing unpacked', ['packages', false], [jackGdbInstall(['flash' => $flash, 'root' => $root]), file_exists($root)]);
     same('gdb ready: not in RAM and not on the flash — gdb_missing', 'gdb_missing', jackGdbReady(['flash' => $flash, 'root' => $root]));
     // switched on: the marker, the job once (not twice while it works); off: the marker and the RAM copy go, the packages stay
@@ -2895,10 +2956,12 @@ function testJackLiveGdb(): void
     $keys = ['setup.live_switch', 'setup.live_switch_hint', 'setup.live_gdb_state.fetching', 'setup.live_gdb_state.ready', 'setup.live_gdb_state.failed', 'setup.live_gdb_state.off_flash',
              'live.switch.unraid', 'live.switch.none', 'live.switch.off', 'live.switch.not_needed', 'live.plays.array', 'live.plays.pool', 'live.gdb.continued', 'live.gdb.told',
              'setup.live_gdb_state.no_run', 'notify.live_shfs_gone_subject', 'notify.live_shfs_gone', 'notify.live_shfs_gone_what.shfs_gone', 'notify.live_shfs_gone_what.mount_gone'];
-    for ($i = 1; $i <= 6; $i++) {
-        $keys[] = "setup.live_what.switch_$i";           // «What happens…»: its part on switching (desk.js LIVE_WHAT ['switch', 6])
+    for ($i = 1; $i <= 5; $i++) {
+        $keys[] = "setup.live_what.switch_$i";           // «What happens…»: its part on switching (desk.js LIVE_WHAT ['switch', 5]; round 9: the sixth is a top point)
     }
-    foreach (['download', 'checksum', 'flash', 'packages', 'unpack', 'runs', 'start', 'ended'] as $w) {
+    array_push($keys, 'setup.live_what.top_1', 'setup.live_what.top_2', 'setup.live_what.top_3', 'setup.more_about', 'setup.live_switch_more',
+        'setup.live_gdb_state.space', 'setup.live_gdb_remove', 'setup.live_gdb_removed', 'errors.jack_gdb_on');
+    foreach (['space', 'download', 'checksum', 'flash', 'packages', 'unpack', 'runs', 'start', 'ended'] as $w) {
         $keys[] = "setup.live_gdb_why.$w";
     }
     foreach (['no_shfs', 'gdb_missing', 'path', 'pool_missing', 'pool_link', 'pool_not_file', 'size', 'flags', 'timeout', 'gdb', 'not_moved', 'shfs_gone', 'mount_gone', 'gdb_runs_not'] as $w) {

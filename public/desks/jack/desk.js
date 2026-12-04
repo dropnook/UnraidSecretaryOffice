@@ -2899,21 +2899,23 @@ function liveField(v) {
   more.appendChild(field(T('setup.live_wait'), wait, T('setup.live_wait_hint')));
   more.appendChild(switchField(v));
   box.appendChild(more);
+  box.appendChild(gdbFlashLine());
   box.appendChild(liveWhat());
   return box;
 }
 /** gdb's packages by their size (jack-gdb.php JACK_GDB_PKGS, as his state says) */
 const gdbSize = () => fmt.size(Number((((state && state.live) || {}).gdb_status || {}).bytes) || 0);
 /**
- * «Switch the running playback in Unraid (loads gdb)» (round 8: the one switch, jack-gdb.php; off by default): the setting,
- * and what the saved one has come to — gdb being fetched (the wave), ready with its version, not ready and why (nothing is
- * switched until then); switched off with the packages still on the flash: said so. Nothing about the state while the
- * form differs from it.
+ * «Switch the running playback in Unraid (loads the helper program gdb, its size, onto the flash)» (round 8: the one
+ * switch, jack-gdb.php; off by default; round 10: what it loads in the label — ticking it and «Save» is the consent, no
+ * dialog): the setting, and what the saved one has come to — gdb being fetched (the wave), ready with its version, not
+ * ready and why (nothing is switched until then; too little room on the flash: how much is free and needed). Nothing
+ * about the state while the form differs from it. «More about this»: what gdb is and where it comes from.
  */
 function switchField(v) {
-  const box = el('div', 'jo-live-gdb');
-  box.appendChild(check(T('setup.live_switch'), v.live_switch, (yes) => { v.live_switch = yes; note.hidden = !note.textContent || yes !== saved; },
-    T('setup.live_switch_hint', { size: gdbSize() })));
+  const box = el('div', 'jo-set jo-live-gdb');
+  box.appendChild(check(T('setup.live_switch', { size: gdbSize() }), v.live_switch, (yes) => { v.live_switch = yes; note.hidden = !note.textContent || yes !== saved; },
+    T('setup.live_switch_hint')));
   const lv = (state && state.live) || {};
   const st = lv.gdb_status || {};
   const saved = lv.switch === true;
@@ -2922,13 +2924,38 @@ function switchField(v) {
   else if (saved && st.state === 'ready') note.textContent = T('setup.live_gdb_state.ready', { version: st.version || '' });
   // gdb unpacked but not running here (its glibc too old): said plainly — nothing is switched
   else if (saved && st.state === 'failed' && st.why === 'runs') note.textContent = T('setup.live_gdb_state.no_run');
+  // too little room on the flash (round 10, jackGdbFetch()): nothing fetched — how much is free, how much it needs
+  else if (saved && st.state === 'failed' && st.why === 'space' && Number(st.need) > 0) note.textContent = T('setup.live_gdb_state.space', { free: fmt.size(Number(st.free) || 0), need: fmt.size(Number(st.need)) });
   else if (saved && st.state === 'failed') note.textContent = T('setup.live_gdb_state.failed', { why: T(`setup.live_gdb_why.${GDB_WHYS.includes(st.why) ? st.why : 'runs'}`) });
-  else if (!saved && st.flash) note.textContent = T('setup.live_gdb_state.off_flash', { size: gdbSize() });
   note.hidden = !note.textContent || v.live_switch !== saved;
   box.appendChild(note);
+  box.appendChild(moreFold('gdb', T('setup.live_switch_more')));
   return box;
 }
-const GDB_WHYS = ['download', 'checksum', 'flash', 'packages', 'unpack', 'runs', 'start', 'ended'];
+/**
+ * gdb's packages on the flash while the switch is off as saved (round 10): said, with «Remove gdb from the flash»
+ * (jack.gdb_remove — the agent refuses while it is on). Shown whether «live» is ticked or not: they lie there either way.
+ * Removed: this line goes, the form stays as it is.
+ */
+function gdbFlashLine() {
+  const lv = (state && state.live) || {};
+  const st = lv.gdb_status || {};
+  const box = el('div', 'jo-gdb-flash');
+  const bytes = Number(st.flash_bytes) || 0;
+  if (lv.switch === true || bytes <= 0) { box.hidden = true; return box; }
+  box.appendChild(el('span', 'role', T('setup.live_gdb_state.off_flash', { size: fmt.size(bytes) })));
+  const b = button(T('setup.live_gdb_remove'), 'small plain', async () => {
+    if (!(await Office.freshState(ID))) return;
+    b.disabled = true;
+    const j = await act('gdb_remove', {}, T('setup.live_gdb_removed'));
+    b.disabled = !Office.agent.running;
+    if (j && box.isConnected) box.replaceWith(gdbFlashLine());
+  });
+  b.disabled = !Office.agent.running;
+  box.appendChild(b);
+  return box;
+}
+const GDB_WHYS = ['space', 'download', 'checksum', 'flash', 'packages', 'unpack', 'runs', 'start', 'ended'];
 /**
  * «What happens when you switch this on» (round 5, the owner: plainly, in short; round 9: shorter still): visible only the
  * three that matter — what he fetches, what the switch in Unraid (gdb) does, what happens without it; under «More about

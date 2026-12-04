@@ -24,7 +24,10 @@ declare(strict_types=1);
  *                 /usr/bin — at boot (the .plg's `ramjob jack-gdb`, only with the flash's «on» marker), when switched on
  *                 (the job `jack-gdb`, which fetches first), and before a switch when it isn't there (jackGdbReady()).
  *   off           the RAM copy and the marker go; nothing of it runs. The packages stay on the flash (switched on again,
- *                 nothing is fetched); the plugin's remove takes them too.
+ *                 nothing is fetched); the plugin's remove takes them too, and so does «Remove gdb from the flash» on his
+ *                 page while switched off (round 10, jackGdbRemove()).
+ *   the room      before a fetch the flash's free space is looked at (round 10): what is missing plus JACK_GDB_FLASH_SPARE,
+ *                 else nothing is fetched and the page says how much is free and how much it needs (why `space`).
  *
  * Unraid 7.3.x: gdb 18.1 needs glibc ≥ 2.42 and GLIBCXX_3.4.31. Unraid 7.3.4 (USOPartner, glibc 2.44) runs this very set,
  * measured 2026-12-04: gdb --version 18.1, 300 switches through a share with 5 readers checking every byte, 0 errors
@@ -59,6 +62,7 @@ const JACK_GDB_PINS      = '.pins';              // in the RAM root: the SHA-256
 const JACK_GDB_STATUS    = 'jack-gdb.json';      // RAM: the fetch / unpack — {state: fetching|ready|failed, why, version, pid, time}
 const JACK_GDB_TIMEOUT   = 10;                   // s for the whole gdb call
 const JACK_GDB_FETCH_MAX = 64 << 20;
+const JACK_GDB_FLASH_SPARE = 10 << 20;           // kept free on the flash beyond the packages (round 10): Unraid's own writes there
 
 const JACK_SHFS_EXE      = '/usr/libexec/unraid/shfs';
 const JACK_SHFS_MOUNT    = '/mnt/user';          // the user shares' shfs — never /mnt/user0's
@@ -458,11 +462,14 @@ function jackGdbOnFlash(string $flash = JACK_GDB_FLASH, ?array $pkgs = null): bo
 }
 
 /**
- * The pinned packages onto the flash — those not there yet (or not as pinned). Each to «.part» first, its SHA-256 checked,
- * then renamed into place; a wrong one is removed, never used. null: all there; else why: download | checksum | flash.
- * $get (the tests): (url, file) → bool; $pkgs: JACK_GDB_PKGS (the tests: their own).
+ * The pinned packages onto the flash — those not there yet (or not as pinned). First the room (round 10): the flash's free
+ * space at least what is missing plus JACK_GDB_FLASH_SPARE, else nothing is fetched (why `space`, $room {free, need} in
+ * bytes; a free space that can't be read is not a refusal — the download itself then says it). Each to «.part» beside it
+ * on the flash first, its size and SHA-256 checked, then renamed into place; a wrong one is removed, never used. null:
+ * all there; else why: space | download | checksum | flash. $get (the tests): (url, file) → bool; $pkgs: JACK_GDB_PKGS
+ * (the tests: their own); $free (the tests): (folder) → bytes free | false.
  */
-function jackGdbFetch(string $flash = JACK_GDB_FLASH, ?callable $get = null, ?array $pkgs = null): ?string
+function jackGdbFetch(string $flash = JACK_GDB_FLASH, ?callable $get = null, ?array $pkgs = null, ?callable $free = null, ?array &$room = null): ?string
 {
     $get ??= function (string $url, string $to): bool {
         // https only (GitHub hands the asset on to its storage: a redirect, https too) — plain http only for the tests' stand-in
@@ -474,11 +481,23 @@ function jackGdbFetch(string $flash = JACK_GDB_FLASH, ?callable $get = null, ?ar
     if (is_link($flash) || (!is_dir($flash) && !@mkdir($flash, 0700, true))) {
         return 'flash';
     }
-    foreach ($pkgs ?? JACK_GDB_PKGS as $p) {
-        $file = "$flash/{$p['file']}";
-        if (jackGdbPkgOk($file, $p)) {
-            continue;
+    $missing = array_values(array_filter($pkgs ?? JACK_GDB_PKGS, fn (array $p): bool => !jackGdbPkgOk("$flash/{$p['file']}", $p)));
+    foreach ($missing as $p) {
+        @unlink("$flash/{$p['file']}.part");            // an earlier one cut off: its room counts as free
+    }
+    if ($missing) {
+        $need = array_sum(array_column($missing, 'bytes')) + JACK_GDB_FLASH_SPARE;
+        $have = ($free ?? fn (string $d) => @disk_free_space($d))($flash);
+        if (is_int($have) || is_float($have)) {
+            if ($have < $need) {
+                $room = ['free' => (int) $have, 'need' => $need];
+                logLine('Jack Streamer: gdb — not fetched: too little room on the flash (free ' . round($have / 1048576) . ' MB, needs ' . round($need / 1048576) . ' MB)');
+                return 'space';
+            }
         }
+    }
+    foreach ($missing as $p) {
+        $file = "$flash/{$p['file']}";
         $part = "$file.part";
         @unlink($part);
         if (!$get(jackGdbUrl() . $p['file'], $part) || !is_file($part) || is_link($part)) {
@@ -654,14 +673,15 @@ function jackGdbJob(array $o = []): int
     $flash = $o['flash'] ?? JACK_GDB_FLASH;
     $runDir = $o['run_dir'] ?? RUN_DIR;
     jackGdbStatusWrite(['state' => 'fetching', 'pid' => getmypid()], $runDir);
-    $why = jackGdbFetch($flash, $o['get'] ?? null, $o['pkgs'] ?? null) ?? jackGdbInstall($o);
+    $room = null;
+    $why = jackGdbFetch($flash, $o['get'] ?? null, $o['pkgs'] ?? null, $o['free'] ?? null, $room) ?? jackGdbInstall($o);
     if (!is_file("$flash/" . JACK_GDB_ON)) {
         jackGdbRm($o['root'] ?? JACK_GDB_ROOT, $o['run'] ?? null);
         @unlink("$runDir/" . JACK_GDB_STATUS);
         return 0;
     }
     $version = $why === null ? jackGdbVersion($o['root'] ?? JACK_GDB_ROOT, $o['exec'] ?? null) : null;
-    jackGdbStatusWrite($version !== null ? ['state' => 'ready', 'version' => $version] : ['state' => 'failed', 'why' => $why ?? 'runs'], $runDir);
+    jackGdbStatusWrite($version !== null ? ['state' => 'ready', 'version' => $version] : ['state' => 'failed', 'why' => $why ?? 'runs'] + ($why === 'space' ? (array) $room : []), $runDir);
     logLine('Jack Streamer: gdb — ' . ($version !== null ? "gdb $version ready in RAM (from the flash)" : 'not ready: ' . ($why ?? 'runs')));
     return $version !== null ? 0 : 1;
 }
@@ -699,19 +719,68 @@ function jackGdbStatus(string $runDir = RUN_DIR, string $root = JACK_GDB_ROOT, ?
     if ($state === 'off' && is_file("$root/usr/bin/gdb") && jackGdbPinned($root)) {
         $state = 'ready';            // unpacked at boot before any status of this agent (or the status gone): there
     }
-    return ['state' => $state] + ($state === 'failed' ? ['why' => is_string($s['why'] ?? null) ? $s['why'] : 'runs'] : [])
+    $why = is_string($s['why'] ?? null) ? $s['why'] : 'runs';
+    return ['state' => $state] + ($state === 'failed' ? ['why' => $why] : [])
+        + ($state === 'failed' && $why === 'space' && is_int($s['free'] ?? null) && is_int($s['need'] ?? null) ? ['free' => $s['free'], 'need' => $s['need']] : [])
         + ($state === 'ready' && is_string($s['version'] ?? null) ? ['version' => $s['version']] : ($state === 'ready' ? ['version' => JACK_GDB_VERSION] : []));
 }
 
-/** The status with what stays on the flash (his page; the flash only looked at by size, never hashed here) */
+/**
+ * The status with what stays on the flash (his page; the flash only looked at by size, never hashed here): flash — all
+ * packages there; flash_bytes — what of ours lies there now (a package, a «.part»: «Remove gdb from the flash» offered)
+ */
 function jackGdbPage(string $flash = JACK_GDB_FLASH): array
 {
     $bytes = 0;
     $there = true;
+    $on = 0;
     foreach (JACK_GDB_PKGS as $p) {
         $f = "$flash/{$p['file']}";
         $there = $there && is_file($f) && @filesize($f) === $p['bytes'];
         $bytes += $p['bytes'];
+        foreach ([$f, "$f.part"] as $x) {
+            $on += is_file($x) && !is_link($x) ? (int) @filesize($x) : 0;
+        }
     }
-    return jackGdbStatus() + ['flash' => $there, 'bytes' => $bytes, 'gdb' => JACK_GDB_VERSION];
+    return jackGdbStatus() + ['flash' => $there, 'flash_bytes' => $on, 'bytes' => $bytes, 'gdb' => JACK_GDB_VERSION];
+}
+
+/**
+ * «Remove gdb from the flash» (round 10, jack.gdb_remove): only while the switch is off (his saved setting; refused
+ * otherwise — jack_gdb_on). Our pinned packages (and a «.part» left over) out of the flash's folder, a stale «on» marker
+ * with them, the folder itself when nothing else is in it; the RAM copy and its status if still there. Never through a
+ * link. One log line. $o (the tests): flash, root, run_dir, run, pkgs, on (the switch as saved).
+ */
+function jackGdbRemove(array $o = []): array
+{
+    if ($o['on'] ?? jackLiveSettings(jackReadSettings())['switch']) {
+        throw new Problem('jack_gdb_on');
+    }
+    $flash = $o['flash'] ?? JACK_GDB_FLASH;
+    $root = $o['root'] ?? JACK_GDB_ROOT;
+    $runDir = $o['run_dir'] ?? RUN_DIR;
+    $files = 0;
+    $bytes = 0;
+    if (is_dir($flash) && !is_link($flash)) {
+        foreach ($o['pkgs'] ?? JACK_GDB_PKGS as $p) {
+            foreach (["$flash/{$p['file']}", "$flash/{$p['file']}.part"] as $f) {
+                clearstatcache(true, $f);
+                $size = is_file($f) && !is_link($f) ? (int) @filesize($f) : 0;
+                if ((is_file($f) || is_link($f)) && @unlink($f)) {
+                    $files++;
+                    $bytes += $size;
+                }
+            }
+        }
+        @unlink("$flash/" . JACK_GDB_ON);
+        if (array_diff(scandir($flash) ?: ['?'], ['.', '..']) === []) {
+            @rmdir($flash);
+        }
+    }
+    $had = file_exists($root) || is_link($root);
+    jackGdbRm($root, $o['run'] ?? null);
+    @unlink("$runDir/" . JACK_GDB_STATUS);
+    logLine("Jack Streamer: gdb — removed from the flash on the user's click (files: $files, " . round($bytes / 1048576) . ' MB'
+        . ($had ? '; its RAM copy too)' : ')') . (file_exists($flash) ? '; the folder kept: something else is in it' : ''));
+    return ['ok' => true, 'removed' => $files];
 }

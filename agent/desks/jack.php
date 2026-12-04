@@ -143,6 +143,8 @@ desk('jack', [
         // «Check the structure…» (jack-structure.php): only ever on this click; the part «structure» (desk.json) reads its list
         'structure_start' => fn (array $r) => jackStructureAsk(),
         'structure_list'  => fn (array $r) => jackStructureList(),
+        // «Remove gdb from the flash» (jack-gdb.php): only while «switch the running playback» is off
+        'gdb_remove'      => fn (array $r) => jackGdbRemove() + ['state' => jackScan()],
     ],
     'jobs'    => [
         // `embycache live` (jack-live.php): the fetch of what plays right now — the plugin-update guard's pattern covers it
