@@ -50366,6 +50366,165 @@ function testWatchmanWakes(): void
 }
 
 /*
+ * Expected wakes (agent/desks/watchman-diskwakes.php, the owner 2026-12-04: what is wanted isn't reported): a wake inside
+ * a run of the office's own moving — Jack Streamer's live fetch (its RAM marker, then live.json), his EmbyCache or gather
+ * run, Ms. Moverelli's Smart Mover or joint run (their records, as the data flow reads them) — or up to
+ * WATCH_WAKE_LIVE_TAIL s after it ended is kept with `expected`: not counted (totals, the warning light), no notification,
+ * its code on his page; before the run (the playback's own wake), after the tail, a dry run, a refused fetch, a run whose
+ * process is gone, Unraid's own mover: a wake like any other. The file names are Jack Streamer's own.
+ */
+function testWatchmanWakeExpected(): void
+{
+    $tmp = hardeningTmp('watchwakeexp');
+    $keep = [$GLOBALS['disksIni'] ?? null, $GLOBALS['agentStaffFile'] ?? null];
+    $envBefore = getenv('OFFICE_NOTIFY_BIN');
+    $GLOBALS['watchmanWakesFile'] = "$tmp/wakes.json";
+    $GLOBALS['watchmanWakeMemFile'] = "$tmp/mem.json";
+    $GLOBALS['watchmanWakeNamesFile'] = "$tmp/names.json";
+    $GLOBALS['watchmanWakeVarIni'] = "$tmp/var.ini";
+    $GLOBALS['watchmanWakeNoJob'] = true;
+    $GLOBALS['watchmanWakeSharesIni'] = "$tmp/shares.ini";
+    $GLOBALS['watchmanWakeSys'] = "$tmp/sys";
+    $GLOBALS['watchmanWakeLiveRun'] = "$tmp/run/jack-playing-run.json";
+    $GLOBALS['watchmanWakeLiveLog'] = "$tmp/mediacache/live.json";
+    $proc = "$tmp/proc";
+    $GLOBALS['watchmanWakeProc'] = $proc;
+    $runs = ['embycache' => "$tmp/mediacache/office-run.json", 'gather' => "$tmp/gather/office-run.json",
+             'smartmover' => "$tmp/moverelli/office-run.json", 'night' => "$tmp/moverelli/night.json"];
+    $GLOBALS['watchmanWakeRunPaths'] = ['office_runs' => $runs, 'mover_pid' => "$tmp/mover.pid", 'proc' => $proc];
+    $GLOBALS['disksIni'] = "$tmp/disks.ini";
+    $GLOBALS['agentStaffFile'] = "$tmp/staff.json";
+    foreach (['run', 'mediacache', 'gather', 'moverelli', "proc/sys/kernel/random", 'proc/4242', 'proc/5151'] as $d) {
+        @mkdir("$tmp/$d", 0700, true);
+    }
+    file_put_contents("$tmp/notify", "#!/bin/sh\necho \"\$@\" >> " . escapeshellarg("$tmp/notified") . "\n");
+    chmod("$tmp/notify", 0700);
+    putenv("OFFICE_NOTIFY_BIN=$tmp/notify");
+    file_put_contents("$proc/sys/kernel/random/boot_id", "boot-a\n");
+    file_put_contents("$proc/4242/cmdline", "php\0/usr/local/emhttp/plugins/unraid-secretary-office/agent/agent.php\0job\0embycache\0live\0");
+    file_put_contents("$proc/5151/cmdline", "php\0agent.php\0job\0moverelli\0run\0");
+    file_put_contents("$proc/diskstats", '');
+    file_put_contents("$tmp/staff.json", '{"hired":{"watchman":{}}}');
+    file_put_contents("$tmp/var.ini", "fsState=\"Started\"\n");
+    $ini = function (array $sleep) use ($tmp): void {
+        $d = fn (string $name, string $dev, string $type, bool $asleep): string =>
+            "[\"$name\"]\nname=\"$name\"\ndevice=\"$dev\"\ntype=\"$type\"\nrotational=\"1\"\nspundown=\"" . ($asleep ? 1 : 0) . "\"\n";
+        file_put_contents("$tmp/disks.ini", $d('parity', 'sdc', 'Parity', in_array('parity', $sleep, true)) . $d('disk1', 'sdb', 'Data', in_array('disk1', $sleep, true))
+            . $d('disk2', 'sdd', 'Data', in_array('disk2', $sleep, true)));
+    };
+    $mono = 1000.0;
+    $GLOBALS['watchmanWakeMonoNow'] = &$mono;
+    // one wake of these disks: asleep at one look of disks.ini, awake at the next
+    $wake = function (array $disks) use (&$mono, $ini): ?array {
+        $ini($disks);
+        $mono += WATCH_WAKE_INI;
+        watchmanWakeTick();
+        $ini([]);
+        $mono += WATCH_WAKE_INI;
+        watchmanWakeTick();
+        $all = watchmanWakesRead()['wakes'];
+        return end($all) ?: null;
+    };
+    $marker = fn (int $pid, string $boot = 'boot-a', int $age = 40) => writeAtomic($GLOBALS['watchmanWakeLiveRun'],
+        jsonEncode(['pid' => $pid, 'boot' => $boot, 'since' => intdiv(hrtime(true), 1_000_000_000) - $age]), 0600, 0, 0);
+    try {
+        same('expected wakes: the names are Jack Streamer\'s own (his marker in RAM, what he fetched), the runs those the data flow reads',
+            [WATCH_WAKE_LIVE_RUN, DATA_DIR . '/' . WATCH_WAKE_LIVE_LOG, array_keys(WATCH_WAKE_RUN_CODE)],
+            [JACK_LIVE_RUN, JACK_DATA . '/' . JACK_LIVE_LOG, array_keys(watchmanPaths()['office_runs'])]);
+        unset($GLOBALS['watchmanWake']);
+        $ini([]);
+        watchmanWakeTick();
+        // no run: a wake like any other, counted
+        $w = $wake(['parity']);
+        same('expected wakes: no run at work — a wake, counted', [null, ['parity' => 1]], [$w['expected'] ?? null, watchmanWakesRead()['totals']]);
+        // the live fetch at work (its marker, this boot, an agent job): parity and its disk woken — expected, not counted
+        $marker(4242);
+        $w = $wake(['parity', 'disk1']);
+        $mem = watchmanWakeMem()['live'];
+        same('expected wakes: Jack Streamer\'s live fetch at work — parity and its disk: expected (jack_live), not counted; his memory since when it began',
+            ['jack_live', ['parity' => 1], 4242, true], [$w['expected'] ?? null, watchmanWakesRead()['totals'], $mem['pid'] ?? null,
+            ($mem['from'] ?? 0) <= time() - 39 && ($mem['from'] ?? 0) >= time() - 45]);
+        same('expected wakes: his memory of it is kept in RAM for a restarted agent', 4242, readJson("$tmp/mem.json")['live']['pid'] ?? null);
+        // the marker gone: the tail (its delete's parity write, XFS's log) still expected
+        unlink($GLOBALS['watchmanWakeLiveRun']);
+        same('expected wakes: the fetch ended a moment ago — the tail: expected', 'jack_live', $wake(['parity'])['expected'] ?? null);
+        // a marker of another boot, a process that isn't an agent job: none
+        $GLOBALS['watchmanWake']['live'] = null;
+        $marker(4242, 'boot-b');
+        $w1 = $wake(['parity']);
+        $marker(777);
+        $w2 = $wake(['parity']);
+        unlink($GLOBALS['watchmanWakeLiveRun']);
+        same('expected wakes: a marker of another boot or without its agent job is no fetch at work', [null, null], [$w1['expected'] ?? null, $w2['expected'] ?? null]);
+        $now = time();
+        // after the tail, before the fetch (the playback's own wake): a wake
+        $GLOBALS['watchmanWake']['live'] = ['pid' => 4242, 'from' => $now - 600, 'to' => $now - WATCH_WAKE_LIVE_TAIL - 30];
+        same('expected wakes: past the tail — a wake; the playback\'s wake before the fetch began — a wake; inside — expected',
+            [null, null, 'jack_live'], [watchmanWakeExpected($now, $now), watchmanWakeExpected($now - 700, $now), watchmanWakeExpected($now - 300, $now)]);
+        $GLOBALS['watchmanWake']['live'] = null;
+        // live.json (a restarted agent's memory is gone): fetched, until finished + the tail; refused: nothing read
+        writeAtomic("$tmp/mediacache/live.json", jsonEncode(['v' => 1, 'entries' => [
+            ['time' => $now - 200, 'finished' => $now - 40, 'result' => 'fetched', 'disk' => 'disk1'],
+            ['time' => $now - 5000, 'finished' => $now - 4990, 'result' => 'refused', 'disk' => 'disk2']]]), 0600, 0, 0);
+        same('expected wakes: live.json — inside a fetch and its tail expected; before it or after the tail, or a refused one: a wake',
+            ['jack_live', 'jack_live', null, null, null], [watchmanWakeExpected($now - 100, $now), watchmanWakeExpected($now, $now),
+            watchmanWakeExpected($now - 300, $now), watchmanWakeExpected($now - 40 + WATCH_WAKE_LIVE_TAIL + 5, $now + 100), watchmanWakeExpected($now - 4995, $now)]);
+        unlink("$tmp/mediacache/live.json");
+        // Jack Streamer's real runs and Ms. Moverelli's, from their records: at work (process there) or ended within the tail
+        writeAtomic($runs['embycache'], jsonEncode(['tool' => 'embycache', 'mode' => 'run', 'started' => $now - 300, 'pid' => 4242]), 0600, 0, 0);
+        same('expected wakes: Jack Streamer\'s EmbyCache run at work — expected (jack_run); before it began a wake',
+            ['jack_run', null], [watchmanWakeExpected($now, $now), watchmanWakeExpected($now - 400, $now)]);
+        writeAtomic($runs['embycache'], jsonEncode(['tool' => 'embycache', 'mode' => 'run', 'started' => $now - 300, 'pid' => 999999]), 0600, 0, 0);
+        same('expected wakes: a run without an end whose process is gone — a wake', null, watchmanWakeExpected($now, $now));
+        writeAtomic($runs['embycache'], jsonEncode(['tool' => 'embycache', 'mode' => 'dry', 'started' => $now - 300, 'pid' => 4242]), 0600, 0, 0);
+        same('expected wakes: a dry run moves nothing — a wake', null, watchmanWakeExpected($now, $now));
+        unlink($runs['embycache']);
+        writeAtomic($runs['gather'], jsonEncode(['tool' => 'gather', 'mode' => 'run', 'started' => $now - 900, 'finished' => $now - 60, 'pid' => 1]), 0600, 0, 0);
+        same('expected wakes: the gather ended a minute ago — its tail: expected (jack_run); later a wake',
+            ['jack_run', null], [watchmanWakeExpected($now, $now), watchmanWakeExpected($now + 60, $now + 60)]);
+        unlink($runs['gather']);
+        writeAtomic($runs['smartmover'], jsonEncode(['mode' => 'run', 'started' => $now - 120, 'pid' => 5151]), 0600, 0, 0);
+        same('expected wakes: Ms. Moverelli\'s Smart Mover at work — expected (moverelli_run)', 'moverelli_run', watchmanWakeExpected($now, $now));
+        unlink($runs['smartmover']);
+        writeAtomic($runs['night'], jsonEncode(['v' => 1, 'mode' => 'run', 'started' => $now - 3000, 'finished' => $now - 10]), 0600, 0, 0);
+        same('expected wakes: the joint run just ended — expected (moverelli_run)', 'moverelli_run', watchmanWakeExpected($now, $now));
+        unlink($runs['night']);
+        file_put_contents("$tmp/mover.pid", "5151\n");
+        same('expected wakes: Unraid\'s own mover isn\'t the office\'s — a wake', null, watchmanWakeExpected($now, $now));
+        unlink("$tmp/mover.pid");
+        // through the sampler with a run at work: kept, not counted
+        writeAtomic($runs['smartmover'], jsonEncode(['mode' => 'run', 'started' => time() - 10, 'pid' => 5151]), 0600, 0, 0);
+        $w = $wake(['disk2', 'parity']);
+        unlink($runs['smartmover']);
+        same('expected wakes: a wake while Ms. Moverelli works — kept as expected (moverelli_run), not counted (parity: the three plain wakes)', ['moverelli_run', ['parity' => 3]],
+            [$w['expected'] ?? null, watchmanWakesRead()['totals']]);
+        // the page: the code in exactly its shape; an unknown code is none; the warning light never counts them
+        $all = watchmanWakesRead();
+        $all['wakes'][] = ['id' => 'odd', 'time' => time(), 'disks' => ['disk2'], 'how' => 'noticed', 'who' => [], 'expected' => 'somebody'];
+        watchmanWakesWrite($all);
+        $page = watchmanWakesForPage();
+        same('expected wakes: the page gets the code (an unknown one is none)', [null, 'jack_live', 'jack_live', null, null, 'moverelli_run', null],
+            array_column($page['wakes'], 'expected'));
+        same('expected wakes: the warning light counts only the others (parity three times, disk2 once)', 3, watchmanWakesMost($page, [], time()));
+        same('expected wakes: never a notification', false, is_file("$tmp/notified"));
+    } finally {
+        putenv($envBefore === false ? 'OFFICE_NOTIFY_BIN' : "OFFICE_NOTIFY_BIN=$envBefore");
+        $GLOBALS['watchmanWakeMonoNow'] = null;
+        unset($GLOBALS['watchmanWakesFile'], $GLOBALS['watchmanWakeMemFile'], $GLOBALS['watchmanWakeNamesFile'], $GLOBALS['watchmanWakeVarIni'],
+            $GLOBALS['watchmanWakeNoJob'], $GLOBALS['watchmanWakeProc'], $GLOBALS['watchmanWake'], $GLOBALS['watchmanWakeSharesIni'], $GLOBALS['watchmanWakeSys'],
+            $GLOBALS['watchmanWakeLiveRun'], $GLOBALS['watchmanWakeLiveLog'], $GLOBALS['watchmanWakeRunPaths'], $GLOBALS['watchmanWakeMonoNow']);
+        [$GLOBALS['disksIni'], $GLOBALS['agentStaffFile']] = $keep;
+        if ($keep[0] === null) {
+            unset($GLOBALS['disksIni']);
+        }
+        if ($keep[1] === null) {
+            unset($GLOBALS['agentStaffFile']);
+        }
+        hardeningRm($tmp);
+    }
+}
+
+/*
  * The trail of a wake (agent/desks/watchman-diskwakes.php, 2026-11-08: a script wrote a clip through /mnt/user and left
  * within seconds — nobody caught): the tick notes since when a disk sleeps and its btrfs generation (from /sys, RAM);
  * the naming job names what was written on the woken disk — btrfs by `find-new` after that generation (every writable
@@ -74869,7 +75028,7 @@ $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlan
                       'testLogsFlood',
                       'testWatchmanHandMore',
                       'testMoverelliFit', 'testMoverelliIni', 'testMoverelliIniTolerant', 'testMoverelliMoveBin', 'testMoverelliRun', 'testMoverelliGates', 'testMoverelliForeign', 'testMoverelliPage', 'testRefusedRowWords', 'testMoverelliImport', 'testNightPlan', 'testNightRun', 'testJackChaos', 'testNightOrder', 'testNightHerPool', 'testNightPicture', 'testMoverelliRunPicture', 'testNightJackCard', 'testNightJackInHerCard', 'testNightSteps', 'testNightReserve', 'testNightSnaps', 'testPoolJackOutside', 'testPoolNonZfs', 'testMoverelliSharesGone', 'testMoverelliTiles', 'testMoverelliSuggestJack', 'testMoverelliUnraid', 'testMoverelliUnraidProgress', 'testMoverelliStop', 'testMoverelliArrayStop', 'testMoverelliPowerCut', 'testMoverelliNothingMoved', 'testMoverelliCardLag', 'testMoverelliCardFile', 'testMoverelliLeftWhy', 'testMoverelliSyncMoved', 'testMoverelliTwins', 'testMoverelliEta', 'testMoverelliPreferDisks', 'testMoverelliTidy', 'testMoverelliShareRoot', 'testMoverelliTrailingSpace', 'testMoverelliFuture', 'testMoverelliLeftCodesPage', 'testOfficeFmtSize', 'testMoverelliIdleRules', 'testMoverelliPageTruth', 'testMoverJackTruthRest', 'testGreetTruth', 'testMoverelliFill', 'testPoolLevel', 'testPoolBytes', 'testStreamerTab', 'testJackRemoveServer', 'testJackSaveReconnect', 'testJackConnectNoChange', 'testJackByWords', 'testStreamerBudget', 'testStreamerReset', 'testStreamerFix3', 'testDialogSeen', 'testStreamerShares', 'testJackYield',
-                      'testBackupPackages', 'testBackupKopiaItems', 'testBackupKopiaSplitTags', 'testBackupKopiaWord', 'testBackupNewLocal', 'testBackupNewLocalOffice', 'testBackupPlace', 'testSetupUnfold', 'testSetupFilter', 'testSetupTiles', 'testSetupFirstPlace', 'testBackupPlaceOffer', 'testSetupAsleepKept', 'testSetupGoneApp', 'testSetupStoppedKept', 'testSetupNoDocker', 'testSetupBom', 'testSetupDupKey', 'testSetupUntrusted', 'testSetupKopiaGone', 'testSetupDockerOffKeeps', 'testSetupOldUserScript', 'testSetupPoolGone', 'testBackupPresets', 'testBackupSkip', 'testBackupVmOrder', 'testBackupVmWarn', 'testBackupBtrfsBrake', 'testPartnerAtOnce', 'testBackupArrayStop', 'testBackupPruneOwn', 'testBackupKopiaAutostart', 'testBackupKopiaOrder', 'testAgentBackupHooks', 'testBackupRecoverNotes', 'testDataTrust', 'testBackupScheduledUnset', 'testBackupNotifyLang', 'testBackupNotifyItems', 'testNotifyPlain', 'testJackStreamerName', 'testRetentionPartner', 'testOfficeHome', 'testBackupEpipe', 'testBackupPartnerPhase', 'testBackupInside', 'testBackupPartnerOffice', 'testBackupReview172', 'testBackupFlashNever', 'testPartnerEnded', 'testBackupAnewChoice', 'testPartnerStaleName', 'testBackupAsleep', 'testBackupAsleepOffice', 'testIcons', 'testIconSquare', 'testRestore', 'testRestoreJobs', 'testRestoreRunCard', 'testJobStale', 'testJobSilentRuns', 'testNoWallWaits', 'testRestoreVmFit', 'testRestoreVmForeign', 'testRestoreStack', 'testSetupMakeDataset', 'testSetupMakeFolder', 'testRestoreShares', 'testRestoreSnapsHold', 'testRestorePaths', 'testRestoreBrowse', 'testRestoreNextcloud', 'testRestoreFindings', 'testRestoreDatabases', 'testRestoreDbStopped', 'testRestoreNames', 'testRestoreInUse', 'testRestoreSettled', 'testRestoreUnfinished', 'testRestoreArrayStopWhy', 'testRestoreMeasuring', 'testRestorePutbackDb', 'testRestoreConfigNoTemplate', 'testRestoreDrill', 'testDrillSqliteAppIndex', 'testDrillShareFile', 'testDrillImageData', 'testSnapRead', 'testDrillSnapRead', 'testRenameFree', 'testRestorePartner', 'testRestoreMoveGuide', 'testPartnerTicket', 'testPartnerDoorDocs', 'testPartnerRepair', 'testPartnerStart', 'testWatchmanTicket', 'testPartnerSendBack', 'testWatchmanPartner', 'testWatchmanNet', 'testWatchmanNetIpsFamilies', 'testWatchmanNetMikrotik', 'testSnapshotPartner', 'testSnapshotBusy', 'testVmOrphans', 'testCleanupPartner', 'testLogsPartner', 'testAdvisor', 'testAdvisorDockerOff', 'testAdvisorInstall', 'testAdvisorOldTemplate', 'testAdvisorRecord', 'testAdvisorObjectLock', 'testAdvisorPartnerGuide', 'testLogsTour', 'testTruthLogsWatch', 'testLogsRules', 'testLogsPlugins', 'testLogsMine', 'testLogsFilters', 'testLogsFiltersPage', 'testWatchWakesPage', 'testWatchmanWakes', 'testWatchmanWakeTrail', 'testMetrics', 'testWatchmanCats', 'testWatchmanTiles', 'testWatchmanScope', 'testWatchmanGreet', 'testWatchmanRules', 'testWatchmanKnown', 'testWatchmanSettings', 'testWatchmanRules6a', 'testWatchmanRules6b', 'testWatchmanRules6c', 'testWatchmanRules6d', 'testWatchmanRules6e', 'testWatchmanRules6f', 'testWatchmanRules6g', 'testWatchmanFrom195', 'testWatchmanRelearn', 'testWatchmanStandRender', 'testWatchmanPageBars', 'testWatchmanRulesNew', 'testWatchmanJournal', 'testWatchmanBookMore', 'testWatchmanVuln', 'testWatchmanVulnRanges', 'testWatchmanVulnPhp', 'testWatchmanVulnNvd', 'testWatchmanVulnBackoff', 'testWatchmanVulnRouters', 'testWatchmanVulnSoftware', 'testWatchmanVulnHonest', 'testWatchmanVulnLetters', 'testWatchmanVulnLook', 'testWatchmanVulnHome', 'testWatchmanVulnAdvisories', 'testWatchmanVulnAdvisoryLines', 'testWatchmanVulnPacing', 'testWatchmanVulnCredits', 'testWatchmanHot', 'testLogsigns', 'testWatchmanSigns', 'testWatchmanHw', 'testWatchmanCpuFaults', 'testWatchmanWear', 'testWatchmanHwBookMore', 'testWatchman', 'testWatchmanGone', 'testWatchmanSerious', 'testWatchmanTeamLeadOne', 'testWatchmanSeriousUndo', 'testWatchmanAtUserScript', 'testWatchmanSched', 'testWatchmanOffice', 'testWatchmanOwnCron', 'testWatchmanFlow', 'testWatchmanFlowPull', 'testWatchmanFlowGone', 'testWatchmanFlowFiles', 'testWatchmanPosture', 'testWatchmanPrivilegedStopped', 'testWatchmanSnaps', 'testWatchmanHost', 'testWatchmanStartFiles', 'testWatchmanGateway', 'testWatchmanNight', 'testWatchmanBoot', 'testNightUi', 'testJobGuard', 'testComposeBuilds', 'testUnraidPath', 'testExclusive', 'testWatchmanGoLines', 'testWatchmanFlowSources', 'testWatchmanNetMikrotikBook', 'testAdvisorMikrotikGuide', 'testDashboardJobs', 'testBackupKopiaOrphans', 'testBackupOldSourcesPage', 'testKopiaEmptied', 'testKopiaEmptiedCache', 'testBackupFutureFiles', 'testKopiaLockGuard', 'testBackup74Polish', 'testBackupAppShare', 'testSetupLeftUnsaved', 'testTipNeverKept', 'testSilentControlsMore', 'testBackupAsleepNoMust', 'testSetupUnknownKey', 'testBackupVolumeCache', 'testBackupGonePackage', 'testBackupMovedPackage', 'testSetupApplyHonest', 'testSetupViaShare', 'testSetupTravelPicture', 'testBackupTruthProtection', 'testBackupTruthShares', 'testBackupResults', 'testRestoreTruthChips', 'testSetupOwnDatasetApply', 'testBackupNcOpen', 'testBackupPausedStopped', 'testSetupSearch', 'testBackupPlaceVerdict', 'testWatchmanFlowGuess', 'testWatchmanGuessMore', 'testBackupLastRunEnded', 'testOffsiteReach', 'testDockerSilent', 'testKopiaHang', 'testKopiaWatch', 'testWatchmanHold', 'testBackupBatchH', 'testBackupRetention',
+                      'testBackupPackages', 'testBackupKopiaItems', 'testBackupKopiaSplitTags', 'testBackupKopiaWord', 'testBackupNewLocal', 'testBackupNewLocalOffice', 'testBackupPlace', 'testSetupUnfold', 'testSetupFilter', 'testSetupTiles', 'testSetupFirstPlace', 'testBackupPlaceOffer', 'testSetupAsleepKept', 'testSetupGoneApp', 'testSetupStoppedKept', 'testSetupNoDocker', 'testSetupBom', 'testSetupDupKey', 'testSetupUntrusted', 'testSetupKopiaGone', 'testSetupDockerOffKeeps', 'testSetupOldUserScript', 'testSetupPoolGone', 'testBackupPresets', 'testBackupSkip', 'testBackupVmOrder', 'testBackupVmWarn', 'testBackupBtrfsBrake', 'testPartnerAtOnce', 'testBackupArrayStop', 'testBackupPruneOwn', 'testBackupKopiaAutostart', 'testBackupKopiaOrder', 'testAgentBackupHooks', 'testBackupRecoverNotes', 'testDataTrust', 'testBackupScheduledUnset', 'testBackupNotifyLang', 'testBackupNotifyItems', 'testNotifyPlain', 'testJackStreamerName', 'testRetentionPartner', 'testOfficeHome', 'testBackupEpipe', 'testBackupPartnerPhase', 'testBackupInside', 'testBackupPartnerOffice', 'testBackupReview172', 'testBackupFlashNever', 'testPartnerEnded', 'testBackupAnewChoice', 'testPartnerStaleName', 'testBackupAsleep', 'testBackupAsleepOffice', 'testIcons', 'testIconSquare', 'testRestore', 'testRestoreJobs', 'testRestoreRunCard', 'testJobStale', 'testJobSilentRuns', 'testNoWallWaits', 'testRestoreVmFit', 'testRestoreVmForeign', 'testRestoreStack', 'testSetupMakeDataset', 'testSetupMakeFolder', 'testRestoreShares', 'testRestoreSnapsHold', 'testRestorePaths', 'testRestoreBrowse', 'testRestoreNextcloud', 'testRestoreFindings', 'testRestoreDatabases', 'testRestoreDbStopped', 'testRestoreNames', 'testRestoreInUse', 'testRestoreSettled', 'testRestoreUnfinished', 'testRestoreArrayStopWhy', 'testRestoreMeasuring', 'testRestorePutbackDb', 'testRestoreConfigNoTemplate', 'testRestoreDrill', 'testDrillSqliteAppIndex', 'testDrillShareFile', 'testDrillImageData', 'testSnapRead', 'testDrillSnapRead', 'testRenameFree', 'testRestorePartner', 'testRestoreMoveGuide', 'testPartnerTicket', 'testPartnerDoorDocs', 'testPartnerRepair', 'testPartnerStart', 'testWatchmanTicket', 'testPartnerSendBack', 'testWatchmanPartner', 'testWatchmanNet', 'testWatchmanNetIpsFamilies', 'testWatchmanNetMikrotik', 'testSnapshotPartner', 'testSnapshotBusy', 'testVmOrphans', 'testCleanupPartner', 'testLogsPartner', 'testAdvisor', 'testAdvisorDockerOff', 'testAdvisorInstall', 'testAdvisorOldTemplate', 'testAdvisorRecord', 'testAdvisorObjectLock', 'testAdvisorPartnerGuide', 'testLogsTour', 'testTruthLogsWatch', 'testLogsRules', 'testLogsPlugins', 'testLogsMine', 'testLogsFilters', 'testLogsFiltersPage', 'testWatchWakesPage', 'testWatchmanWakes', 'testWatchmanWakeExpected', 'testWatchmanWakeTrail', 'testMetrics', 'testWatchmanCats', 'testWatchmanTiles', 'testWatchmanScope', 'testWatchmanGreet', 'testWatchmanRules', 'testWatchmanKnown', 'testWatchmanSettings', 'testWatchmanRules6a', 'testWatchmanRules6b', 'testWatchmanRules6c', 'testWatchmanRules6d', 'testWatchmanRules6e', 'testWatchmanRules6f', 'testWatchmanRules6g', 'testWatchmanFrom195', 'testWatchmanRelearn', 'testWatchmanStandRender', 'testWatchmanPageBars', 'testWatchmanRulesNew', 'testWatchmanJournal', 'testWatchmanBookMore', 'testWatchmanVuln', 'testWatchmanVulnRanges', 'testWatchmanVulnPhp', 'testWatchmanVulnNvd', 'testWatchmanVulnBackoff', 'testWatchmanVulnRouters', 'testWatchmanVulnSoftware', 'testWatchmanVulnHonest', 'testWatchmanVulnLetters', 'testWatchmanVulnLook', 'testWatchmanVulnHome', 'testWatchmanVulnAdvisories', 'testWatchmanVulnAdvisoryLines', 'testWatchmanVulnPacing', 'testWatchmanVulnCredits', 'testWatchmanHot', 'testLogsigns', 'testWatchmanSigns', 'testWatchmanHw', 'testWatchmanCpuFaults', 'testWatchmanWear', 'testWatchmanHwBookMore', 'testWatchman', 'testWatchmanGone', 'testWatchmanSerious', 'testWatchmanTeamLeadOne', 'testWatchmanSeriousUndo', 'testWatchmanAtUserScript', 'testWatchmanSched', 'testWatchmanOffice', 'testWatchmanOwnCron', 'testWatchmanFlow', 'testWatchmanFlowPull', 'testWatchmanFlowGone', 'testWatchmanFlowFiles', 'testWatchmanPosture', 'testWatchmanPrivilegedStopped', 'testWatchmanSnaps', 'testWatchmanHost', 'testWatchmanStartFiles', 'testWatchmanGateway', 'testWatchmanNight', 'testWatchmanBoot', 'testNightUi', 'testJobGuard', 'testComposeBuilds', 'testUnraidPath', 'testExclusive', 'testWatchmanGoLines', 'testWatchmanFlowSources', 'testWatchmanNetMikrotikBook', 'testAdvisorMikrotikGuide', 'testDashboardJobs', 'testBackupKopiaOrphans', 'testBackupOldSourcesPage', 'testKopiaEmptied', 'testKopiaEmptiedCache', 'testBackupFutureFiles', 'testKopiaLockGuard', 'testBackup74Polish', 'testBackupAppShare', 'testSetupLeftUnsaved', 'testTipNeverKept', 'testSilentControlsMore', 'testBackupAsleepNoMust', 'testSetupUnknownKey', 'testBackupVolumeCache', 'testBackupGonePackage', 'testBackupMovedPackage', 'testSetupApplyHonest', 'testSetupViaShare', 'testSetupTravelPicture', 'testBackupTruthProtection', 'testBackupTruthShares', 'testBackupResults', 'testRestoreTruthChips', 'testSetupOwnDatasetApply', 'testBackupNcOpen', 'testBackupPausedStopped', 'testSetupSearch', 'testBackupPlaceVerdict', 'testWatchmanFlowGuess', 'testWatchmanGuessMore', 'testBackupLastRunEnded', 'testOffsiteReach', 'testDockerSilent', 'testKopiaHang', 'testKopiaWatch', 'testWatchmanHold', 'testBackupBatchH', 'testBackupRetention',
                       'testWhereAfterWatchman', 'testWhereVmStop', 'testWhereVmMigratable', 'testWhereTunables', 'testBackupSparse', 'testWhereTakeOver', 'testWhereDesk', 'testWhereProtectionTruth', 'testWhereCronTruth', 'testWhereMoverAdvice', 'testSpace', 'testWhereMap', 'testCleanupSizesUnknown', 'testArrayStoppedDataDir', 'testWhereBuilding', 'testCleanupTick', 'testCleanupJobCap', 'testCleanupJobSameResult', 'testStaffMerged', 'testStaffOrder', 'testHireWith', 'testHireNeeds', 'testMovedDesk', 'testMigrateJackId', 'testMigrateMediaCache', 'testMigrateWakes', 'testSupporter', 'testLeftovers', 'testOfficeLanguage', 'testThemeSwitch', 'testSizeSwitch', 'testApiLook', 'testLookPage', 'testLookOldRun', 'testUpdateNotice', 'testReportDialog', 'testSearchPlaces', 'testSearchItems', 'testSearchGuides', 'testApiGzip', 'testFlashDownload', 'testWatchmanApiDoor', 'testCaretakerApi', 'testCaretakerNetworks', 'testSetupMessages', 'testDriftCodes', 'testIconStacks', 'testPartnerPairing', 'testPartnerUsonetSimple', 'testPartnerAddress', 'testPartnerWatch', 'testPartnerGone', 'testPartnerRelease', 'testPartnerUnits', 'testPartnerTolerant', 'testMigrate', 'testBackupReplan', 'testBackupPairsReplan', 'testUnraidTested', 'testCronBack', 'testPlgGuard', 'testCleanEnv', 'testPlgInstall', 'testWatchmanRoundWait', 'testPlgRemove', 'testBackupLetGo', 'testBackupAbortAsked', 'testJackSetupFresh', 'testApiGetOffline', 'testSupporterList', 'testReportDialogImages', 'testReportDialogDiagnostics', 'testReportDialogOwnWords', 'testReportDialogDesk',
                       'testRestoreReviewPaths', 'testRestoreSharesTick', 'testBackupSharesTick', 'testBackupRunEnded', 'testRestoreGapsPage', 'testRestoreGapsAgent', 'testRestoreGapsSwap', 'testRestoreShareUnlisted', 'testRestoreGapsLibvirt', 'testRestoreReviewJob', 'testRestoreReviewForeign', 'testRestoreReviewPeek',
                       'testFlockShfs', 'testBackupOneMinute', 'testStrictSettings', 'testRestoreClientEcho', 'testWatchBookView', 'testWatchFilter', 'testWatchBookNoteSome', 'testWatchmanAtPlugin', 'testWatchmanAtLeft', 'testWatchmanBootNoise', 'testWatchmanAtOnce', 'testWatchmanAtTold', 'testParityWhy', 'testCleanupVolumes', 'testHiddenStoreroom', 'testFilterWords', 'testFilterBar', 'testOfficeJobScheduleNext', 'testBackupTiles', 'testBackupPartnerEta', 'testJackLastRunDuringRun', 'testJackListLost', 'testJackPoolTileBudget', 'testJackThemes', 'testSnapPoolSplit', 'testTruthRestPages', 'testSnapArrayDisks', 'testTilesMediaPages', 'testCleanupInUseLocked', 'testCleanupOrphanDatasets', 'testPlaceReadersNoSettings', 'testCleanupSnapOnly', 'testCleanupSnapKept', 'testCleanupDrillCopies', 'testStaleShares', 'testSkipPlaces', 'testCleanupSkipGreeting', 'testCleanupTiles', 'testRestoreTiles', 'testTilesConvention', 'testSections', 'testLights', 'testDeskPages', 'testScheduleTile', 'testTourSchedules', 'testUsoNetPin', 'testUsoNetRule', 'testUsoNetStatus', 'testFanboyLook'],

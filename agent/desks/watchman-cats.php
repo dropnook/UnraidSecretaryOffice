@@ -375,16 +375,16 @@ function watchmanWakeCauseKey(array $c): string
 }
 
 /**
- * The most wakes of one disk in the last day — leaving out a disk you don't count and a wake all of whose causes you
- * expect (a wake with no cause named always counts)
+ * The most wakes of one disk in the last day — leaving out a disk you don't count, a wake all of whose causes you
+ * expect (a wake with no cause named always counts) and one the office's own moving made (`expected`)
  */
 function watchmanWakesMost(array $w, array $rules, int $now): int
 {
     $known = watchmanHoldKnown($rules);
     $per = [];
     foreach ((array) ($w['wakes'] ?? []) as $x) {
-        if (!is_array($x) || (int) ($x['time'] ?? 0) < $now - 86400) {
-            continue;
+        if (!is_array($x) || (int) ($x['time'] ?? 0) < $now - 86400 || !empty($x['expected'])) {
+            continue;           // (expected: Jack Streamer's or Ms. Moverelli's run woke it — never counted, watchman-diskwakes.php)
         }
         $who = (array) ($x['who'] ?? []);
         if ($who && !array_filter($who, fn ($c) => is_array($c) && !isset($known['cause'][watchmanWakeCauseKey($c)]))) {

@@ -101,6 +101,28 @@ const WATCH_WAKE_TRAIL_WALK  = 300;        // changed folders a walk looks into,
 const WATCH_WAKE_TRAIL_TREES = 16;         // btrfs subvolumes asked, at most
 const WATCH_WAKE_TRAIL_GENS  = 4;          // btrfs without the generation from before the sleep: the last this many transactions
 
+/*
+ * Expected wakes (owner, 2026-12-04): the office's own moving wakes disks on purpose — Jack Streamer's Live-Switch moves the
+ * film playing from an array disk onto the pool (deleting the array copy writes the disk and parity, XFS flushes its log
+ * seconds later), his real runs (EmbyCache, the gather) and Ms. Moverelli's (Smart Mover, the joint run) move files
+ * between the pool and the array. The watchman doesn't report what is wanted: a wake whose time falls inside such a run —
+ * from its start until WATCH_WAKE_LIVE_TAIL s after it ended — is kept with `expected` (a code of WATCH_WAKE_EXPECTED, the
+ * desk it names; additive: an older office reads it as a wake). Not counted (totals, the warning light, the tile), never
+ * told; on his page one quiet line «expected: <desk>». A disk the playback wakes before Jack Streamer starts stays a wake.
+ * The runs the way the data flow already knows them (watchmanFlowOfficeRuns(): the runs' own records office-run.json and
+ * night.json, a real run only, its process still there while it has no end — dry runs and reports aren't moving); the
+ * live fetch, which keeps no such record, by its own files (desks know each other only through shared libraries, so by
+ * their paths): its marker in RAM while it works {pid, boot, since: monotonic s} (his memory keeps when it began and was last
+ * seen — its sleep step included) and what it fetched (data folder: {time, finished, result}). Unraid's own mover isn't
+ * the office's: not expected. testWatchmanWakeExpected compares the names with jack-live.php's.
+ */
+const WATCH_WAKE_LIVE_TAIL = 90;           // s after a run ended: the delete's parity write, XFS's log flushes
+const WATCH_WAKE_LIVE_RUN  = 'jack-playing-run.json';      // below RUN_DIR: the live fetch at work (jack-live.php JACK_LIVE_RUN)
+const WATCH_WAKE_LIVE_LOG  = 'mediacache/live.json';       // below DATA_DIR: what it fetched (JACK_DATA . '/' . JACK_LIVE_LOG)
+// code => the desk whose run it was; the runs of watchmanFlowOfficeRuns() by their `what`
+const WATCH_WAKE_EXPECTED  = ['jack_live' => 'jack', 'jack_run' => 'jack', 'moverelli_run' => 'moverelli'];
+const WATCH_WAKE_RUN_CODE  = ['embycache' => 'jack_run', 'gather' => 'jack_run', 'smartmover' => 'moverelli_run', 'night' => 'moverelli_run'];
+
 require_once __DIR__ . '/../lib/watchnet.php';        // watchnetBases(): which disks and pools a user share lies on
 require_once __DIR__ . '/../lib/procwho.php';         // who a process is (shared with «What holds the array?»)
 
@@ -112,6 +134,16 @@ function watchmanWakesFile(): string
 function watchmanWakeMemFile(): string
 {
     return $GLOBALS['watchmanWakeMemFile'] ?? RUN_DIR . '/' . WATCH_WAKE_MEM;
+}
+
+function watchmanWakeLiveRunFile(): string
+{
+    return $GLOBALS['watchmanWakeLiveRun'] ?? RUN_DIR . '/' . WATCH_WAKE_LIVE_RUN;
+}
+
+function watchmanWakeLiveLogFile(): string
+{
+    return $GLOBALS['watchmanWakeLiveLog'] ?? DATA_DIR . '/' . WATCH_WAKE_LIVE_LOG;
 }
 
 /** /proc (tests: a tree of their own) */
@@ -196,7 +228,8 @@ function &watchmanWakeMem(): array
         $GLOBALS['watchmanWake'] = ['next' => -INF, 'ini_next' => -INF,
             'disks' => is_array($m['disks'] ?? null) ? $m['disks'] : null, 'look' => is_int($m['look'] ?? null) ? $m['look'] : null,
             'stats' => [], 'caught' => [], 'again' => [], 'job' => null, 'on' => watchmanWakesRead()['watch'],
-            'hold' => [], 'hold_next' => -INF, 'hold_pos' => 0, 'window' => watchmanWakeWindow(), 'retry' => null];
+            'hold' => [], 'hold_next' => -INF, 'hold_pos' => 0, 'window' => watchmanWakeWindow(), 'retry' => null,
+            'live' => watchmanWakeLiveShaped($m['live'] ?? null)];
     }
     return $GLOBALS['watchmanWake'];
 }
@@ -256,6 +289,8 @@ function watchmanWakeIniLook(float $mono): void
             watchmanWakesWrite(watchmanWakesRead());
         }
     }
+    $liveWas = $m['live'];
+    watchmanWakeLiveSeen($now);         // Jack Streamer's live fetch at work: its window, before a wake is judged
     $before = $m['disks'];
     $woke = [];
     foreach ($disks as $name => $d) {
@@ -288,10 +323,10 @@ function watchmanWakeIniLook(float $mono): void
         }
     }
     // in RAM: only when something changed — or now and then, so a restarted agent knows how old its memory is
-    if ($changed || $woke || $now - (int) ($m['saved'] ?? 0) >= 300) {
+    if ($changed || $woke || ($m['live']['pid'] ?? null) !== ($liveWas['pid'] ?? null) || $now - (int) ($m['saved'] ?? 0) >= 300) {
         $m['saved'] = $now;
         @mkdir(dirname(watchmanWakeMemFile()), 0700, true);
-        writeAtomic(watchmanWakeMemFile(), jsonEncode(['disks' => $m['disks'], 'look' => $now]), 0600, 0, 0);
+        writeAtomic(watchmanWakeMemFile(), jsonEncode(['disks' => $m['disks'], 'look' => $now] + ($m['live'] ? ['live' => $m['live']] : [])), 0600, 0, 0);
     }
 }
 
@@ -783,15 +818,91 @@ function watchmanWakeRecord(array $woke, int $from, int $to, array $disks, array
             $wake['asleep'][$name] = ['since' => $slept[$name]['since'], 'gen' => is_int($slept[$name]['gen'] ?? null) ? $slept[$name]['gen'] : null];
         }
     }
+    // inside a run of Jack Streamer's or Ms. Moverelli's: expected — kept and shown quietly, never counted
+    $expected = watchmanWakeExpected($time, $to);
+    if ($expected !== null) {
+        $wake['expected'] = $expected;
+    }
     $all = watchmanWakesRead();
     $all['wakes'][] = $wake;
-    foreach ($woke as $name) {
+    foreach ($expected === null ? $woke : [] as $name) {
         $all['totals'][$name] = (int) ($all['totals'][$name] ?? 0) + 1;
     }
     watchmanWakesWrite($all);
     $first = $wake['who'][0] ?? null;
-    logLine(sprintf('Night watchman: %s woke up — %s', implode(' + ', $woke), $first ? $first['kind'] . ' (' . $first['sure'] . ')' : 'not found out'));
+    logLine(sprintf('Night watchman: %s woke up — %s', implode(' + ', $woke), $expected !== null ? "expected ($expected)"
+        : ($first ? $first['kind'] . ' (' . $first['sure'] . ')' : 'not found out')));
     watchmanWakeNameStart();
+}
+
+// ===================================================================== expected: the office's own moving (Jack Streamer, Ms. Moverelli)
+
+/** His memory of the live fetch — exactly its shape, else none: {pid, from, to} (wall clock: when it began, last seen at work) */
+function watchmanWakeLiveShaped(mixed $l): ?array
+{
+    return is_array($l) && is_int($l['pid'] ?? null) && is_int($l['from'] ?? null) && is_int($l['to'] ?? null) && $l['from'] <= $l['to']
+        ? ['pid' => $l['pid'], 'from' => $l['from'], 'to' => $l['to']] : null;
+}
+
+/**
+ * At every look at disks.ini: is Jack Streamer's live fetch at work (his marker in RAM, of this boot, its process an
+ * agent job still there — as jack-live.php's jackLiveRunning())? Then his memory says since when (the marker's monotonic
+ * `since` taken to the wall clock once) and that it was seen now; a fetch that ended keeps its last sighting (the tail).
+ */
+function watchmanWakeLiveSeen(int $now): void
+{
+    $m = &watchmanWakeMem();
+    $file = watchmanWakeLiveRunFile();
+    $mk = is_file($file) ? readJson($file) : null;
+    $pid = (int) ($mk['pid'] ?? 0);
+    $proc = watchmanWakeProc();
+    $alive = $pid > 1 && is_int($mk['since'] ?? null) && is_string($mk['boot'] ?? null) && $mk['boot'] !== ''
+        && $mk['boot'] === trim((string) @file_get_contents("$proc/sys/kernel/random/boot_id", false, null, 0, 64))
+        && str_contains((string) @file_get_contents("$proc/$pid/cmdline", false, null, 0, 4096), 'agent.php');
+    if (!$alive) {
+        return;
+    }
+    $live = $m['live'];
+    if ($live !== null && $live['pid'] === $pid && $now - $live['to'] <= WATCH_WAKE_LIVE_TAIL) {
+        $m['live']['to'] = max($live['to'], $now);
+        return;
+    }
+    // its start on the wall clock: the marker's age on the monotonic clock (jackLiveMono(): whole seconds of hrtime)
+    $age = intdiv(hrtime(true), 1_000_000_000) - (int) $mk['since'];
+    $m['live'] = ['pid' => $pid, 'from' => $now - min(max($age, 0), 86400), 'to' => $now];
+}
+
+/**
+ * Is this wake one the office's own moving made — its code (WATCH_WAKE_EXPECTED) — or a wake like any other (null)? Its
+ * time inside a run's window, from the run's start until WATCH_WAKE_LIVE_TAIL s after it ended (still at work: until now):
+ * the live fetch first (his memory of its marker, then its entries — a restarted agent's memory is gone), then the real
+ * runs of Jack Streamer and Ms. Moverelli (watchmanFlowOfficeRuns(); its paths in the tests: $GLOBALS['watchmanWakeRunPaths']).
+ * A refused fetch read nothing.
+ */
+function watchmanWakeExpected(int $time, int $now): ?string
+{
+    $in = fn (int $from, ?int $to): bool => $time >= $from && $time <= ($to ?? $now) + WATCH_WAKE_LIVE_TAIL;
+    $live = watchmanWakeMem()['live'];
+    if ($live !== null && $in($live['from'], $live['to'])) {
+        return 'jack_live';
+    }
+    $j = readJson(watchmanWakeLiveLogFile());
+    foreach (($j['v'] ?? null) === 1 && is_array($j['entries'] ?? null) ? $j['entries'] : [] as $e) {
+        if (is_array($e) && is_int($e['time'] ?? null) && in_array($e['result'] ?? null, ['fetched', 'not_fetched'], true)
+            && $in($e['time'], is_int($e['finished'] ?? null) ? $e['finished'] : null)) {
+            return 'jack_live';
+        }
+    }
+    $paths = $GLOBALS['watchmanWakeRunPaths'] ?? (function_exists('watchmanPaths') ? watchmanPaths() : null);
+    if (!is_array($paths) || !function_exists('watchmanFlowOfficeRuns')) {
+        return null;
+    }
+    foreach (watchmanFlowOfficeRuns($paths) as $r) {
+        if (isset(WATCH_WAKE_RUN_CODE[$r['what']]) && $in($r['started'], $r['finished'])) {
+            return WATCH_WAKE_RUN_CODE[$r['what']];
+        }
+    }
+    return null;
 }
 
 /**
@@ -962,7 +1073,8 @@ function watchmanWakeShaped(mixed $w): ?array
     return ['id' => $w['id'], 'time' => $w['time'], 'from' => is_int($w['from'] ?? null) ? $w['from'] : $w['time'],
             'disks' => array_values(array_filter($w['disks'], 'is_string')), 'how' => $w['how'], 'who' => $who,
             'cut' => !empty($w['cut']), 'named' => !empty($w['named']), 'cron' => $strings('cron'), 'started' => $strings('started'),
-            'smart' => is_int($w['smart'] ?? null) ? $w['smart'] : null, 'unraid' => $unraid, 'trail' => watchmanWakeTrailShaped($w['trail'] ?? null)];
+            'smart' => is_int($w['smart'] ?? null) ? $w['smart'] : null, 'unraid' => $unraid, 'trail' => watchmanWakeTrailShaped($w['trail'] ?? null),
+            'expected' => is_string($w['expected'] ?? null) && isset(WATCH_WAKE_EXPECTED[$w['expected']]) ? $w['expected'] : null];
 }
 
 /** For his state: the rotating disks there are (no tile without one), since when he watches, the wakes */
