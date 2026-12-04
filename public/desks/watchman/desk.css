@@ -142,6 +142,8 @@
 .row.wm-wake-on{background:var(--accent-soft)}
 .row.wm-wake-on .row-name{color:var(--accent-ink)}
 .wm-wake-who{font-weight:600; overflow-wrap:anywhere}
+.wm-wake-expected-line{color:var(--muted); overflow-wrap:anywhere}      /* the office's own run woke it: quiet, never a cause */
+.row.wm-wake-expected .row-name{color:var(--ink2)}
 .wm-wake-cause{margin:2px 0 8px}
 .wm-wake-cause-head{display:flex; flex-wrap:wrap; align-items:center; gap:4px 6px; font-size:13px}
 & pre.wm-wake-files{white-space:pre-wrap; word-break:break-word; font-size:12px; margin:4px 0 0; max-height:10em; overflow:auto}

@@ -4354,6 +4354,22 @@
   "look": 4,
   "wakes": [
    {
+    "id": "demo0030",
+    "time": 1791505760,
+    "from": 1791505752,
+    "disks": ["parity"],
+    "how": "caught",
+    "who": [{"kind": "office", "prog": "php", "sure": "maybe", "name": "", "desk": "jack", "cmd": "", "by": "", "byname": "", "files": []}],
+    "cut": false,
+    "named": true,
+    "cron": [],
+    "started": [],
+    "smart": null,
+    "unraid": false,
+    "trail": null,
+    "expected": "jack_live"
+   },
+   {
     "id": "demo0020",
     "from": 1791505696,
     "disks": [

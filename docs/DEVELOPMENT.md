@@ -933,6 +933,13 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   changed; read-only snapshots and `.btrfs-snap` left out); XFS/ZFS: `find -xdev` over the disk's own mounts for folders
   changed since it slept (`.zfs` pruned), then their files — bounded (`WATCH_WAKE_TRAIL_*`), `cut` said. The office's data
   folder is left out. Folders only on his page.
+  **Expected wakes** (2026-12-04, the owner: what is wanted isn't reported): a wake whose time falls inside a run of the
+  office's own moving — Jack Streamer's live fetch (its RAM marker `jack-playing-run.json`, kept in his memory with when
+  it began and was last seen; then `mediacache/live.json`), his EmbyCache or gather run, Ms. Moverelli's Smart Mover or
+  joint run (`watchmanFlowOfficeRuns()`, the data flow's records: real runs only, process still there) — or up to
+  `WATCH_WAKE_LIVE_TAIL` s after it is kept with `expected` (`jack_live`, `jack_run`, `moverelli_run`; additive): not in
+  `totals` (the metric), the warning light or the tile, never told; in «Every wake» one quiet line «expected: <desk>».
+  Unraid's own mover and a wake before the run (the playback's own) stay wakes. `testWatchmanWakeExpected`.
   **His page (1.96 «einfacher», Fable's nw196-einfacher.md):** 12 tiles over the 19 areas (`WATCH_TILES`,
   `WATCH_TILE_KINDS` in watchman-cats.php; page state `tiles`, each entry/tip/rule/answer its `tile`) + «Watch book»
   (everything done, «Only incidents») + «Schedule». One meaning per colour (`WATCH_TILE_WHY`: red/yellow what waits,

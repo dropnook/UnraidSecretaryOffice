@@ -276,13 +276,14 @@ async function run() {
 
   // the stub's wakes: every one in the list, a disk's row shows only its wakes (the note line says so)
   const all = base.wakes.wakes;
+  const counted = all.filter((w) => !w.expected);        // (the stub's Live-Switch wake is expected: never counted)
   const full = await visit(base.wakes, 'wakes');
-  same('the stub: his tile counts the wakes in 7 days', full.tile[0], T('tile.wakes_n', { n: all.length }));
+  same('the stub: his tile counts the wakes in 7 days', full.tile[0], T('tile.wakes_n', { n: counted.length }));
   same('the stub: every wake a row, the switch there', [full.rows, full.switch], [all.length, true]);
   // a disk's row unfolds its wakes right beneath it (2026-11-23, like Mr. Backupsy's rows); a second click folds them; the
   // long list «Every wake» stays whole (no disk filter); «unfold all» unfolds every disk
   const disk = 'disk2';
-  const mine = all.filter((w) => w.disks.includes(disk));
+  const mine = counted.filter((w) => w.disks.includes(disk));
   let folds = [];
   const once = await visit(base.wakes, 'wakes', async (r) => {
     const row = sectionOf(r, 'wakes.title').querySelectorAll('.wm-wake-disk').find((x) => tx(x.querySelector('.row-name')) === disk);
@@ -304,7 +305,25 @@ async function run() {
     await tick();
     unfolded = sec.querySelectorAll('.wm-wake-disk-fold').length;
   });
-  same('«unfold all» unfolds every disk of «By disk»', unfolded, new Set(all.flatMap((w) => w.disks)).size);
+  same('«unfold all» unfolds every disk of «By disk»', unfolded, new Set(counted.flatMap((w) => w.disks)).size);
+
+  // expected wakes (2026-12-04): a run of Jack Streamer's or Ms. Moverelli's woke it — never counted (the tile, «By disk»),
+  // in «Every wake» with one quiet line naming the desk instead of a cause; an unknown code reads as a wake
+  const exp = { ...base.wakes, wakes: [...all,
+    { id: 'x1', time: now - 30, from: now - 40, disks: ['parity'], how: 'caught', who: [{ kind: 'office', prog: 'php', sure: 'maybe', name: '', desk: 'jack', cmd: '', by: '', byname: '', files: [] }], expected: 'jack_live' },
+    { id: 'x2', time: now - 20, from: now - 30, disks: ['disk9', 'parity'], how: 'noticed', who: [], expected: 'moverelli_run' }] };
+  let lines = [];
+  let disks = [];
+  const shown = await visit(exp, 'wakes', async (r) => {
+    const sec = sectionOf(r, 'wakes.title');
+    lines = sec.querySelectorAll('.wm-wake-expected-line').map(tx);
+    disks = sec.querySelectorAll('.wm-wake-disk').map((x) => tx(x.querySelector('.row-name')));
+  });
+  same('expected wakes: the tile counts only the others, every wake still a row', [shown.tile[0], shown.rows], [T('tile.wakes_n', { n: counted.length }), all.length + 2]);
+  same('expected wakes: one quiet line each, naming the desk (newest first); «By disk» leaves them out', [lines, disks.includes('disk9')],
+    [[T('wakes.expected_moverelli'), T('wakes.expected_jack'), T('wakes.expected_jack')], false]);
+  const odd = await visit({ ...base.wakes, wakes: [{ id: 'x3', time: now - 20, from: now - 30, disks: ['disk9'], how: 'noticed', who: [], expected: 'somebody' }] }, 'wakes');
+  same('expected wakes: an unknown code reads as a wake (counted)', odd.tile[0], T('tile.wakes_n', { n: 1 }));
 }
 
 // ------------------------------------------------------------------ exceptions on his page (1.96 step 4)

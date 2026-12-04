@@ -3234,6 +3234,14 @@ const WAKE_DISK_PAGE = 10;       // a disk unfolded shows this many of its wakes
 let shownWakes = [];            // what «unfold all» unfolds: the disks of «By disk», {open(), set(open)}
 const unfoldedWakes = new Set(); // wakes unfolded on this visit
 const wakesOf = () => (state && state.wakes && Array.isArray(state.wakes.wakes) ? state.wakes.wakes : []);
+/*
+ * Expected wakes (2026-12-04, the owner: what is wanted isn't reported): a run of Jack Streamer's (the Live-Switch, EmbyCache,
+ * the gather) or Ms. Moverelli's (Smart Mover, the joint run) woke it — `expected` names the run (watchman-diskwakes.php
+ * WATCH_WAKE_EXPECTED). Never counted (the tile, «By disk»); in «Every wake» with one quiet line instead of a cause.
+ */
+const WAKE_EXPECTED = { jack_live: 'jack', jack_run: 'jack', moverelli_run: 'moverelli' };
+const wakeExpected = (w) => (w && WAKE_EXPECTED[w.expected]) || null;
+const wakesCounted = (list) => list.filter((w) => !wakeExpected(w));
 /** No rotating disk there (the state says so) and no wake kept from before: nothing to watch — an older messenger's
     state says nothing (no `hdds`), the tile shows as it always did */
 const wakesNoHdd = () => !!(state && state.wakes && Array.isArray(state.wakes.hdds) && !state.wakes.hdds.length && !wakesOf().length);
@@ -3278,7 +3286,7 @@ function starterName(c) {
 
 /** The tile (a number, like «What holds the array?»): the wakes in 7 days and today's — or why there is no number */
 function wakesTile(a) {
-  const all = wakesOf();
+  const all = wakesCounted(wakesOf());
   const w = state && state.wakes;
   let value = '–';
   let sub = [];
@@ -3361,14 +3369,15 @@ function wakesView() {
   // by disk: a row each; a click unfolds its wakes right beneath it (like Mr. Backupsy's rows), a second click folds them
   const disks = el('div', 'box wm-wake-disks');
   disks.appendChild(wakeHead(T('wakes.by_disk')));
-  for (const [disk, x] of wakesByDisk(all)) disks.appendChild(wakeDiskRow(disk, x, all.filter((w) => w.disks.includes(disk)), look));
-  if (all.length) box.appendChild(disks);
+  const counted = wakesCounted(all);
+  for (const [disk, x] of wakesByDisk(counted)) disks.appendChild(wakeDiskRow(disk, x, counted.filter((w) => w.disks.includes(disk)), look));
+  if (counted.length) box.appendChild(disks);
   // every wake, newest first (the whole page's list): the bar's words over disks, causes, files, commands; the time by the wake's
   const bar = wakesBarGet();
   box.appendChild(bar.el);
   const f = bar.read();
   const fits = all.filter((w) => Office.fits(f.words, [w.disks.join(' '), ...w.who.map((c) => [causeName(c), T('wakes.sure.' + c.sure), c.prog, c.cmd, ...(c.files || [])].join(' ')), ...(w.cron || []), ...(w.started || []),
-      w.who.length ? '' : T('wakes.cause.none'), ...trailDirs(w).map((d) => trailName(w, d))]));
+      w.who.length ? '' : T('wakes.cause.none'), wakeExpected(w) ? T('wakes.expected_' + wakeExpected(w)) : '', ...trailDirs(w).map((d) => trailName(w, d))]));
   const list = el('div', 'box');
   list.appendChild(wakeHead(T('wakes.every')));
   for (const w of fits) list.appendChild(wakeRow(w, look));
@@ -3497,7 +3506,13 @@ function wakeRow(w, look) {
   name.title = T('details');
   const meta = el('div', 'row-meta');
   const first = w.who[0];
-  if (first && trailLeads(w)) {
+  if (wakeExpected(w)) {
+    // the office's own run woke it: one quiet line, no cause, no label (what he caught stays in the details)
+    r.classList.add('wm-wake-expected');
+    const v = el('span', 'wm-wake-expected-line', T('wakes.expected_' + wakeExpected(w)));
+    v.title = T('wakes.expected_run_title');
+    meta.appendChild(v);
+  } else if (first && trailLeads(w)) {
     // only a «maybe» caught (waiting, no file of it on the disk): what was written then says more — it leads, the maybe follows
     const v = el('span', 'wm-wake-trail-verdict', T('wakes.trail_verdict_maybe', { dir: trailName(w, trailDirs(w)[0]) }));
     v.title = T('wakes.trail_verdict_maybe_title');
@@ -3513,7 +3528,7 @@ function wakeRow(w, look) {
     v.title = T('wakes.trail_verdict_title');
     meta.appendChild(v);
   } else meta.appendChild(chip(T('wakes.cause.none'), 'quiet', T('wakes.cause.none_title')));
-  if (w.cut) meta.appendChild(chip(T('wakes.cut'), 'warn', T('wakes.cut_title')));
+  if (w.cut && !wakeExpected(w)) meta.appendChild(chip(T('wakes.cut'), 'warn', T('wakes.cut_title')));
   main.append(name, meta);
   r.appendChild(main);
   let box = null;
@@ -3526,10 +3541,10 @@ function wakeRow(w, look) {
       w.who.forEach((c, i) => {
         const one = el('div', 'wm-wake-cause');
         const head = el('div', 'wm-wake-cause-head');
-        if (i > 0 || lead) head.append(el('b', '', causeName(c)), ' ', sureChip(c));
+        if (i > 0 || lead || wakeExpected(w)) head.append(el('b', '', causeName(c)), ' ', sureChip(c));     // (expected: its head line names no cause)
         if (c.kind !== 'program' && c.prog) head.append(i > 0 ? ' ' : '', el('span', 'role', T('wakes.prog', { name: c.prog })));
         if (head.childNodes.length) one.appendChild(head);
-        if (!sideKnown('cause', causeKey(c)) && (c.name || c.desk || c.prog)) one.appendChild(sideButton('wakes', 'cause', causeKey(c).slice(c.kind.length + 1), c.kind));
+        if (!wakeExpected(w) && !sideKnown('cause', causeKey(c)) && (c.name || c.desk || c.prog)) one.appendChild(sideButton('wakes', 'cause', causeKey(c).slice(c.kind.length + 1), c.kind));
         if (c.files && c.files.length) one.appendChild(el('pre', 'code wm-wake-files', c.files.join('\n')));
         else if (c.cmd) one.appendChild(el('pre', 'code wm-wake-files', c.cmd));
         box.appendChild(one);
