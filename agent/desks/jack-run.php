@@ -34,6 +34,9 @@ if (!interface_exists('JackPlanHost', false)) {        // on its own (the run's 
     }
     require_once __DIR__ . '/jack-plan.php';
 }
+if (!function_exists('diskAsleep')) {
+    require_once dirname(__DIR__) . '/lib/mounts.php';     // diskAsleep(): the one rule for a sleeping disk
+}
 
 const JACK_RUN_SOURCE = '7.4.0 (2026-10-15)';   // the MediaCache this was ported from (its __version__)
 const JACK_RUN_THEME = 'theme.mp3';
@@ -41,6 +44,7 @@ const JACK_RUN_THEMES_MARK = '# USO themes: theme.mp3 kept on the pool for good 
 const JACK_RUN_MOVERS = ['/usr/libexec/unraid/move', '/usr/local/sbin/move', '/usr/local/bin/move'];
 const JACK_RUN_MOVER_PID = '/var/run/mover.pid';
 const JACK_RUN_VAR_INI = '/var/local/emhttp/var.ini';
+const JACK_RUN_DISKS_INI = '/var/local/emhttp/disks.ini';     // the theme collector's safety net: which disks spin anyway
 const JACK_RUN_KILL_GRACE = 10;                 // s: rsync after SIGTERM (it removes its temporary file and ends), and any child after SIGKILL
 const JACK_RUN_MOVE_FINISH = 1800;              // s: Unraid's move binary after SIGTERM — it brings the file in work to its end, then stops
 const JACK_RUN_LOG_MAX = 10 * 1024 * 1024;       // RotatingFileHandler: 10 MB x 20
@@ -1197,7 +1201,7 @@ final class JackRunThemes
     private static function entry(mixed $v): ?array
     {
         return is_array($v) && array_is_list($v) && count($v) === 5 && is_string($v[0]) && is_string($v[1]) && is_string($v[2])
-            && in_array($v[2], ['pool', 'none', 'flat', 'wait'], true) && is_int($v[3]) && is_int($v[4]) ? $v : null;
+            && in_array($v[2], ['pool', 'none', 'flat', 'wait', 'miss'], true) && is_int($v[3]) && is_int($v[4]) ? $v : null;
     }
 
     /** _folder(): [path rel, folder rel, flat] of an item — null: not mapped (or deliberately not cached). $look false: no disk looked at */
@@ -1221,15 +1225,59 @@ final class JackRunThemes
         return [$rel, $folder, $folder !== $rel && $loc->isLibraryRoot($folder)];
     }
 
-    private static function due(string $rel, ?int $dc, JackPlanLocations $loc, ?array $prev): bool
+    /**
+     * What becomes of an item this run, from the state and the server's word `$has` (the item's `Theme`: true, false, null — it
+     * can't say). `due`: its folder is looked at (the pool first, then the array) and a theme there fetched; `none`: «no theme»
+     * without a look at any disk; `keep`: the entry stays; `net`: looked at only on a disk spinning anyway (the safety net).
+     *  - not known, another path, waiting: due — unless the server says it has none
+     *  - on the pool (still there): keep, whatever the server says; gone from the pool: as not known
+     *  - none, miss (the server named one, none lay where it is looked for): the server says one → due (a «none» from before),
+     *    a «miss» only when the title is newer than its look, else net; says none → none; can't say → newer: due, else net
+     *  - flat (in the library's root, never looked at): keep — newer: due
+     */
+    private static function decide(string $rel, ?int $dc, JackPlanLocations $loc, ?array $prev, ?bool $has): string
     {
-        if ($prev === null || $prev[0] !== $rel || $prev[2] === 'wait') {
-            return true;
+        $newer = $prev !== null && $dc !== null && $dc > $prev[3];
+        if ($prev === null || $prev[0] !== $rel || $prev[2] === 'wait'
+                || ($prev[2] === 'pool' && !is_file($loc->onCache(jpJoin($prev[1], JACK_RUN_THEME))))) {
+            return $has === false ? 'none' : 'due';
         }
-        if ($dc !== null && $dc > $prev[3]) {
-            return true;
+        return match ($prev[2]) {
+            'pool' => 'keep',
+            'flat' => $newer && $has !== false ? 'due' : 'keep',
+            default => match (true) {
+                $has === false => 'none',
+                $has === true && $prev[2] === 'none', $newer => 'due',
+                default => 'net',
+            },
+        };
+    }
+
+    /** @var ?list<string> the array disks' paths spinning right now (Unraid's disks.ini, no disk asked); read once a run */
+    private ?array $spinning = null;
+
+    /**
+     * The safety net, only where the server can't say: is the theme.mp3 on an array disk that spins anyway right now? Only those
+     * disks are asked (never one asleep, never through /mnt/user0); disks.ini unreadable: none spins.
+     */
+    private function onSpinningDisk(string $trel): bool
+    {
+        if ($this->spinning === null) {
+            $awake = [];
+            foreach (readCfg(($this->r->env['JACK_RUN_DISKS_INI'] ?? '') ?: JACK_RUN_DISKS_INI, true) as $section => $v) {
+                if (is_array($v) && !diskAsleep($v)) {
+                    $awake[(string) ($v['name'] ?? $section)] = true;
+                }
+            }
+            $this->spinning = array_values(array_filter(glob(jpNorm($this->r->cfg['array_disks_glob'])) ?: [],
+                fn (string $d): bool => isset($awake[basename($d)]) && is_dir($d)));
         }
-        return $prev[2] === 'pool' && !is_file($loc->onCache(jpJoin($prev[1], JACK_RUN_THEME)));
+        foreach ($this->spinning as $d) {
+            if (is_file(jpJoin($d, $trel))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** scan(): the items of every server (their database only) — what must be looked at; what stays as it is into the state at once */
@@ -1261,11 +1309,15 @@ final class JackRunThemes
                 $seen[$key] = true;
                 $prev = self::entry($this->items[$key] ?? null);
                 $dc = jackRunThemeTime($item['DateCreated'] ?? null);
+                $has = is_bool($item['Theme'] ?? null) ? $item['Theme'] : null;
                 if (!jpTrue($item['Path'] ?? '') && ($item['Type'] ?? null) === 'Series') {
                     // Plex: a series' folder only when it is needed (one question per series)
-                    if ($prev !== null && $prev[2] !== 'wait' && !($dc !== null && $dc > $prev[3])
-                            && ($prev[2] !== 'pool' || is_file($loc->onCache(jpJoin($prev[1], JACK_RUN_THEME))))) {
-                        $keep[$key] = $prev;
+                    $what = $prev !== null ? self::decide($prev[0], $dc, $loc, $prev, $has) : 'due';
+                    if ($what !== 'due') {
+                        $keep[$key] = $what === 'none' ? [$prev[0], $prev[1], 'none', $prev[2] === 'none' ? $prev[3] : time(), 0] : $prev;
+                        if ($what === 'net') {
+                            $due[] = [$key, $loc, $item + ['Path' => ''], $prev[0], $prev, $dc, true];
+                        }
                         continue;
                     }
                     try {
@@ -1284,10 +1336,16 @@ final class JackRunThemes
                     $keep[$key] = $prev !== null && $prev[0] === $rel ? $prev : [$rel, $got[1], 'flat', time(), 0];
                     continue;
                 }
-                if (self::due($rel, $dc, $loc, $prev)) {
-                    $due[] = [$key, $loc, $item, $rel, $prev, $dc];
+                $what = self::decide($rel, $dc, $loc, $prev, $has);
+                if ($what === 'due') {
+                    $due[] = [$key, $loc, $item, $rel, $prev, $dc, false];
+                } elseif ($what === 'none') {           // the server says it has none: no disk looked at, however long ago
+                    $keep[$key] = $prev !== null && $prev[0] === $rel && $prev[2] === 'none' ? $prev : [$rel, $got[1], 'none', time(), 0];
                 } else {
                     $keep[$key] = $prev;
+                    if ($what === 'net') {              // looked at in the real run, and only on a disk spinning anyway
+                        $due[] = [$key, $loc, $item, $rel, $prev, $dc, true];
+                    }
                 }
             }
         }
@@ -1295,17 +1353,54 @@ final class JackRunThemes
         return [$due, $failed];
     }
 
-    /** plan(): what the next real run would look at (dry run, report) — no disk, no state written */
+    /**
+     * [theme.mp3 the server named that aren't on the pool, the other folders due, the shares of each] — each folder once (two
+     * servers on one library), by its path without a look; the safety net's not counted
+     */
+    private function tally(array $due): array
+    {
+        $named = $other = $nShares = $oShares = [];
+        foreach ($due as [, $loc, $item, $rel, , , $net]) {
+            if ($net) {
+                continue;
+            }
+            $folder = $this->folder($loc, $item, false)[1] ?? $rel;
+            if (($item['Theme'] ?? null) === true) {
+                if (!is_file($loc->onCache(jpJoin($folder, JACK_RUN_THEME)))) {
+                    $named[$folder] = true;
+                    $nShares[explode('/', $rel)[0]] = true;
+                }
+            } elseif (!isset($other[$folder])) {
+                $other[$folder] = true;
+                $oShares[explode('/', $rel)[0]] = true;
+            }
+        }
+        $sorted = fn (array $a): array => jpSorted(array_map('strval', array_keys($a)));
+        return [count($named), count(array_diff_key($other, $named)), $sorted($oShares), $sorted($nShares)];
+    }
+
+    /**
+     * plan(): what the next real run would look at (dry run, report) — no disk, no state written. `to_look` the titles due,
+     * `named` of them the ones the server says have a theme (their theme.mp3 is fetched: that reads the disk it lies on);
+     * the others' folders are read (`first`: every title's — a server that can't say).
+     */
     public function plan(array $due): void
     {
-        $shares = [];
-        foreach ($due as $d) {
-            $shares[explode('/', $d[3])[0]] = true;
+        [$named, $other, $shares, $nShares] = $this->tally($due);
+        $this->result += ['first' => $this->first, 'to_look' => $other, 'shares' => $shares, 'named' => $named, 'named_shares' => $nShares,
+                          'on_pool' => $this->state['on_pool'] ?? ['files' => 0, 'bytes' => 0]];
+        $this->said($named, $other, $shares, $nShares, 'der nächste scharfe Lauf');
+    }
+
+    /** The run's plain words (the log) on what it looks at: the named ones fetched, the others' folders read */
+    private function said(int $named, int $other, array $shares, array $nShares, string $who): void
+    {
+        if ($named) {
+            $this->r->log->info("theme.mp3: der Medienserver nennt $named theme.mp3, die noch nicht auf dem Pool liegen (" . implode(', ', $nShares)
+                . ") – $who holt sie, das weckt jede Disk, auf der eines davon liegt, einmal");
         }
-        $shares = jpSorted(array_map('strval', array_keys($shares)));
-        $this->result += ['first' => $this->first, 'to_look' => count($due), 'shares' => $shares, 'on_pool' => $this->state['on_pool'] ?? ['files' => 0, 'bytes' => 0]];
-        if ($due) {
-            $this->r->log->info('theme.mp3: der nächste scharfe Lauf schaut ' . count($due) . ' Titel an'
+        if ($other) {
+            $this->r->log->info("theme.mp3: $who schaut in die Ordner von $other Titeln, zu denen der Medienserver nichts sagt"
                 . ($this->first ? ' – zum ersten Mal: jeder Ordner wird einmal gelesen (weckt jede Disk dieser Shares einmal)' : '') . ' (' . implode(', ', $shares) . ')');
         }
     }
@@ -1317,15 +1412,23 @@ final class JackRunThemes
         $now = time();
         $looks = $fetch = $keys = [];
         $looked = $stopped = 0;
+        // the safety net first: a title the server can't speak for, looked at only on a disk spinning anyway — not there: as it was
+        $due = array_values(array_filter($due, fn (array $d): bool => !($d[6] ?? false) || $this->onSpinningDisk(jpJoin($d[4][1], JACK_RUN_THEME))));
+        [$named, $other, $shares, $nShares] = $this->tally($due);
+        $netFound = count(array_filter($due, fn (array $d): bool => $d[6]));
+        $this->said($named, $other, $shares, $nShares, 'dieser Lauf');
+        if ($netFound) {
+            $r->log->info("theme.mp3: $netFound theme.mp3 auf einer Disk gefunden, die ohnehin läuft (der Medienserver sagt dazu nichts)");
+        }
         $r->progress->planThemes(count($due));
         $r->status->phase('theme.mp3 (Array -> Cache)', count($due), 0);
         usort($due, fn (array $a, array $b): int => jpCmp($a[3], $b[3]));
-        foreach ($due as [$key, $loc, $item]) {
+        foreach ($due as [$key, $loc, $item, , $prev, , $net]) {
             if ($r->halt()) {
                 $stopped = count($due) - $looked;
                 break;
             }
-            [$rel, $folder, $flat] = $this->folder($loc, $item, true);
+            [$rel, $folder, $flat] = $net ? [$prev[0], $prev[1], false] : $this->folder($loc, $item, true);
             $looked++;
             if ($flat) {
                 $this->items[$key] = [$rel, $folder, 'flat', $now, 0];
@@ -1351,7 +1454,9 @@ final class JackRunThemes
                 $r->progress->themeLooked();
             }
             [$t, $size] = $looks["t$trel"];
-            $this->items[$key] = [$rel, $folder, $t, $now, $size];
+            // the server named one, but none lies where it is looked for (a theme-music folder …): «miss» — not looked at again
+            // every run (only when the title is newer, or on a disk spinning anyway)
+            $this->items[$key] = [$rel, $folder, $t === 'none' && ($item['Theme'] ?? null) === true ? 'miss' : $t, $now, $size];
             $keys["t$trel"][] = $key;
         }
         $r->progress->write();

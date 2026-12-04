@@ -291,7 +291,9 @@ function jackStructureItems(string $type, callable $api, array $chosen): array
             }
         }
     }
-    $list = fn (string $types) => jackStructurePages(fn (int $start, int $n) => (array) ($api("/Items?Recursive=true&IncludeItemTypes=$types&Fields=Path&EnableImages=false&EnableUserData=false&EnableTotalRecordCount=false&StartIndex=$start&Limit=$n")['Items'] ?? []), $deadline);
+    // CollapseBoxSetItems=false: Jellyfin gives a collection in place of its films otherwise (nostromo 2026-12-04, 1211 films
+    // unseen) — a film in a collection is checked like any other
+    $list = fn (string $types) => jackStructurePages(fn (int $start, int $n) => (array) ($api("/Items?Recursive=true&IncludeItemTypes=$types&Fields=Path&EnableImages=false&EnableUserData=false&EnableTotalRecordCount=false&CollapseBoxSetItems=false&StartIndex=$start&Limit=$n")['Items'] ?? []), $deadline);
     $items = jackStructureEmbyItems($list('Movie,Series'));
     array_push($items, ...array_values(jackStructureFlatEpisodes($list('Episode'), $locations)));
     return ['libs' => $libs, 'items' => $items];

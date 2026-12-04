@@ -300,17 +300,19 @@ function runSummaryBase(r) {
 /**
  * theme.mp3 (MediaCache's `themes`, USO 2026-10-29; an older status or the switch off: nothing said), pure. A real run:
  * «12 themes fetched, 3 disks read», what waits for room, what couldn't be fetched. «What's next» and a dry run say before
- * it happens what the next real run reads: the first time every title's folder once («… wakes every disk of Filme, Serien
- * once; how many hold a theme.mp3 I can't know without reading them»), later only the new ones. '' when nothing to say.
+ * it happens what the next real run does: the theme.mp3 the media server names and that aren't on the pool yet are fetched
+ * (`named`, 2026-12-04: each wakes the disk it lies on once); the folders of titles the server can't speak for are read — the
+ * first time every one («… wakes every disk of Filme, Serien once»), later only the new ones. '' when nothing to say.
  */
 function themesNote(s) {
   const t = s && s.themes;
   if (!t || typeof t !== 'object' || t.on !== true) return '';
   const n = (v) => (Number.isInteger(v) && v > 0 ? v : 0);
   if (!('looked' in t)) {
-    if (!n(t.to_look)) return '';
-    const shares = (Array.isArray(t.shares) ? t.shares : []).filter((x) => typeof x === 'string').join(', ');
-    return ' · ' + T(t.first ? 'themes.first' : 'themes.new', { folders: nOf('folders', n(t.to_look)), shares });
+    const list = (a) => (Array.isArray(a) ? a : []).filter((x) => typeof x === 'string').join(', ');
+    const said = [n(t.named) ? T('themes.named', { n: n(t.named), shares: list(t.named_shares) }) : '',
+      n(t.to_look) ? T(t.first ? 'themes.first' : 'themes.new', { folders: nOf('folders', n(t.to_look)), shares: list(t.shares) }) : ''].filter(Boolean);
+    return said.length ? ' · ' + said.join(' · ') : '';
   }
   const disks = Array.isArray(t.disks) ? t.disks.length : 0;
   const parts = [n(t.fetched) ? (disks ? T('themes.run', { fetched: nOf('themes_fetched', n(t.fetched)), disks: nOf('disks_read', disks) })
