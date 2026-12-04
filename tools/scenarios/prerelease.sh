@@ -132,6 +132,19 @@ split_list() {
         }'
 }
 
+# real_io <alias>: the host's real disks (array data disks that rotate and aren't QEMU's - lib.sh _real_hdd) as
+# «<dev> <reads> <writes>» from /sys/block/<dev>/stat, one a line (test3: its two 16 TB disks, which sleep only
+# through nostromo - a scenario must never reach them)
+real_io() {
+    ssh -o BatchMode=yes -o ConnectTimeout=10 "$1" bash -s <<'EOF' 2>/dev/null
+for dev in $(awk -F'"' 'function out(){if (r=="1" && t=="Data" && d!="") print d} /^\[/{out(); d=t=r=""} /^device=/{d=$2}
+    /^type=/{t=$2} /^rotational=/{r=$2} END{out()}' /var/local/emhttp/disks.ini); do
+    grep -qi qemu "/sys/block/$dev/device/model" 2>/dev/null && continue
+    awk -v d="$dev" '{print d, $1, $5}' "/sys/block/$dev/stat"
+done
+EOF
+}
+
 # sum_line <file…>: run-local.sh's summary lines («N scenarios: r red, p pending, s skipped, g green.») added up
 sum_line() {
     local f
@@ -351,6 +364,7 @@ mkdir -p "$ldir" || { say "no folder $ldir for the live output"; exit 2; }
 hosts=(tower "$h2")
 for h in "${hosts[@]}"; do : > "$ldir/$h.out"; rm -f "$ldir/$h.rc" "$ldir/$h.took"; done
 say "side by side - live: tail -f $ldir/tower.out $ldir/$h2.out"
+io0=$(real_io "$host2")
 pids=()
 for h in "${hosts[@]}"; do
     names=$(awk -F'\t' -v h="$h" '$1 == h {print $2}' <<<"$split" | paste -sd, -)
@@ -372,6 +386,7 @@ while :; do
     sleep 5
 done
 wait "${pids[@]}" 2>/dev/null
+io1=$(real_io "$host2")
 tower_drop; lock_drop "$lock2"; lock2=''
 rc=0 times=()
 for h in "${hosts[@]}"; do
@@ -383,6 +398,13 @@ for h in "${hosts[@]}"; do
     c=$(code_of "$r")
     # the second host gone at its start (4): its scenarios ran nowhere - red, not «Tower not reachable»
     [[ $h != tower && $c == 4 ]] && { say "$h: not reachable at its start - its scenarios did not run"; c=1; }
+    # the second host's real disks: any I/O on them while its scenarios ran is said loudly (not a red of the release -
+    # a media server's own scan reads them too - but never meant)
+    if [[ $h != tower && -n $io0 ]]; then
+        io=$(join <(sort <<<"$io0") <(sort <<<"$io1") | awk '{r = $4 - $2; w = $5 - $3; if (r || w) printf "%s +%d reads +%d writes; ", $1, r, w}')
+        if [[ -z $io ]]; then say "$h's real disks ($(cut -d' ' -f1 <<<"$io0" | paste -sd' ' -)): no I/O while its scenarios ran"
+        else say "!!! $h's real disks had I/O while its scenarios ran: ${io%; } - which scenario reached them? (their reports above)"; fi
+    fi
     case $c in 1) rc=1 ;; 2) ((rc == 1)) || rc=2 ;; 4) ((rc == 0)) && rc=4 ;; esac
 done
 echo
