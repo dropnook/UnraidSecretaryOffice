@@ -392,7 +392,7 @@
   "setup.live_what.not": "Quando non prendo nulla nonostante la tua impostazione",
   "setup.live_what.not_1": "Poco spazio o budget per tutto: prendo meno episodi. Poco anche per quello in corso con i suoi file: non prendo niente.",
   "setup.live_what.not_2": "Il file in riproduzione è già sul pool.",
-  "setup.live_what.runs": "Le mie esecuzioni, la signora Moverelli e i backup",
+  "setup.live_what.runs": "Regole con altre esecuzioni e lavori attivi",
   "setup.live_what.runs_1": "Un'esecuzione dovuta aspetta il mio prelievo. Vale per le mie esecuzioni, quelle della signora Moverelli e i backup. Pianificate o avviate a mano.",
   "setup.live_what.runs_2": "Dopo 60 minuti mi fermo dopo il file in corso. Dopo 90 minuti annullo anche quello. Il resto resta sull'array. Poi parte l'esecuzione o il backup.",
   "setup.live_what.switch": "Con il cambio",

@@ -392,7 +392,7 @@
   "setup.live_what.not": "Cuándo no traigo nada pese a tu ajuste",
   "setup.live_what.not_1": "Poco espacio o presupuesto para todo: traigo menos episodios. Poco incluso para el actual con sus archivos: no traigo nada.",
   "setup.live_what.not_2": "El archivo en reproducción ya está en el pool.",
-  "setup.live_what.runs": "Mis ejecuciones, la señora Moverelli y las copias",
+  "setup.live_what.runs": "Reglas con otras ejecuciones y trabajos activos",
   "setup.live_what.runs_1": "Una ejecución pendiente espera a que traiga la película. Vale para mis ejecuciones, las de la señora Moverelli y las copias. Programadas o iniciadas a mano.",
   "setup.live_what.runs_2": "Tras 60 minutos, paro después del archivo actual. Tras 90 minutos, cancelo también ese. El resto se queda en el array. Luego arranca la ejecución o la copia de seguridad.",
   "setup.live_what.switch": "Con el cambio",

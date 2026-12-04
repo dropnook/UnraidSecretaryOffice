@@ -392,7 +392,7 @@
   "setup.live_what.not": "Quand je ne cherche rien malgré ton réglage",
   "setup.live_what.not_1": "Pas assez de place ou de budget pour tout : je prends moins d'épisodes. Pas assez même pour celui en lecture et ses fichiers : je ne prends rien.",
   "setup.live_what.not_2": "Le fichier en lecture est déjà sur le pool.",
-  "setup.live_what.runs": "Mes exécutions, Madame Moverelli et les sauvegardes",
+  "setup.live_what.runs": "Règles avec d'autres exécutions et tâches actives",
   "setup.live_what.runs_1": "Une exécution due attend ma recherche. Cela vaut pour mes exécutions, celles de Madame Moverelli et les sauvegardes. Planifiées ou lancées à la main.",
   "setup.live_what.runs_2": "Après 60 minutes, je m'arrête après le fichier en cours. Après 90 minutes, j'annule aussi celui-ci. Le reste reste sur l'array. Puis l'exécution ou la sauvegarde démarre.",
   "setup.live_what.switch": "Avec la bascule",

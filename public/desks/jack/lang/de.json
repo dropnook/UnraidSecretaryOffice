@@ -392,7 +392,7 @@
   "setup.live_what.not": "Wann ich trotz deiner Einstellung nichts hole",
   "setup.live_what.not_1": "Zu wenig Platz oder Budget für alles: Ich hole weniger Folgen. Zu wenig sogar für die laufende mit Zubehör: Ich hole nichts.",
   "setup.live_what.not_2": "Die laufende Datei liegt schon auf dem Pool.",
-  "setup.live_what.runs": "Meine Läufe, Frau Moverelli und Backups",
+  "setup.live_what.runs": "Regeln mit anderen Läufen und aktiven Jobs",
   "setup.live_what.runs_1": "Ein fälliger Lauf wartet auf mein Holen. Das gilt für meine Läufe, die von Frau Moverelli und für Backups. Nach Zeitplan und von Hand gestartet.",
   "setup.live_what.runs_2": "Nach 60 Minuten höre ich nach der aktuellen Datei auf. Nach 90 Minuten breche ich auch diese ab. Der Rest bleibt auf dem Array. Dann startet der Lauf oder das Backup.",
   "setup.live_what.switch": "Mit dem Umstellen",
