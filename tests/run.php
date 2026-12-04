@@ -24335,7 +24335,7 @@ function testWatchmanVulnCredits(): void
     same('vuln credits: THIRD-PARTY-DATA.md — the CVE terms, MITRE\'s designation, NVD\'s notice, the MIT licence, CC BY 4.0, CC0, why not Unraid\'s servers', [],
         array_values(array_filter($need, fn ($x) => !str_contains((string) preg_replace('/\s*\n>?\s*/', ' ', $tp), $x))));
     same('vuln credits: the package carries it beside the licence; the README names it', [true, true],
-        [str_contains((string) file_get_contents(OFFICE_DIR . '/plugin/build.sh'), 'cp plugin/*.page LICENSE THIRD-PARTY-DATA.md "$pkg/"'),
+        [str_contains((string) file_get_contents(OFFICE_DIR . '/plugin/build.sh'), 'cp plugin/*.page LICENSE THIRD-PARTY-DATA.md THIRD-PARTY.md "$pkg/"'),
          str_contains((string) file_get_contents(OFFICE_DIR . '/README.md'), '[THIRD-PARTY-DATA.md](THIRD-PARTY-DATA.md)')]);
     // endoflife.date: only release lines are kept — never a product's description (Wikipedia's words, CC BY-SA)
     $tmp = hardeningTmp('vuln-credits');
@@ -73391,6 +73391,10 @@ SH);
     $rel = (string) file_get_contents(OFFICE_DIR . '/tools/release.sh');
     check('release gdb: release.sh attaches them after the release is made (step 9) and checks them dry (step 11)',
         substr_count($rel, 'rl_gdb_attach ') >= 2 && str_contains($rel, 'gdb_assets_dir'));
+    $tp = (string) @file_get_contents(OFFICE_DIR . '/THIRD-PARTY.md');
+    same('release gdb: THIRD-PARTY.md names every asset with its size and SHA-256 and the licences; the package carries it, the README links it', [[], true, true],
+        [array_values(array_filter([...JACK_GDB_PKGS, ...JACK_GDB_SOURCES], fn (array $p): bool => !str_contains($tp, "`{$p['file']}` | {$p['bytes']} | `{$p['sha256']}`"))),
+         str_contains($tp, 'GPL-3.0-or-later') && str_contains($tp, 'PSF-2.0'), str_contains((string) file_get_contents(OFFICE_DIR . '/README.md'), '[THIRD-PARTY.md](THIRD-PARTY.md)')]);
 }
 
 /**
