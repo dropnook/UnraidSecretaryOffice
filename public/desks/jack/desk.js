@@ -2985,7 +2985,7 @@ const GDB_WHYS = ['space', 'download', 'checksum', 'flash', 'packages', 'unpack'
  * not: it is what switching it on does.
  */
 const LIVE_WHAT_TOP = 3;
-const LIVE_WHAT = [['fetch', 5], ['not', 3], ['runs', 4], ['switch', 5], ['off', 3]];
+const LIVE_WHAT = [['fetch', 5], ['not', 3], ['runs', 4], ['switch', 4], ['off', 3]];
 // the lines that end with «put the series on one disk:» — his «Consolidate folders» follows as a link (round 6)
 const LIVE_WHAT_GATHER = 'fetch_5';
 function liveWhat() {

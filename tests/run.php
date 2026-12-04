@@ -2956,8 +2956,8 @@ function testJackLiveGdb(): void
     $keys = ['setup.live_switch', 'setup.live_switch_hint', 'setup.live_gdb_state.fetching', 'setup.live_gdb_state.ready', 'setup.live_gdb_state.failed', 'setup.live_gdb_state.off_flash',
              'live.switch.unraid', 'live.switch.none', 'live.switch.off', 'live.switch.not_needed', 'live.plays.array', 'live.plays.pool', 'live.gdb.continued', 'live.gdb.told',
              'setup.live_gdb_state.no_run', 'notify.live_shfs_gone_subject', 'notify.live_shfs_gone', 'notify.live_shfs_gone_what.shfs_gone', 'notify.live_shfs_gone_what.mount_gone'];
-    for ($i = 1; $i <= 5; $i++) {
-        $keys[] = "setup.live_what.switch_$i";           // «What happens…»: its part on switching (desk.js LIVE_WHAT ['switch', 5]; round 9: the sixth is a top point)
+    for ($i = 1; $i <= 4; $i++) {
+        $keys[] = "setup.live_what.switch_$i";           // «What happens…»: its part on switching (desk.js LIVE_WHAT ['switch', 4]; round 9: the sixth is a top point; round 12: the check's line off the page, the check stays)
     }
     array_push($keys, 'setup.live_what.top_1', 'setup.live_what.top_2', 'setup.live_what.top_3', 'setup.more_about', 'setup.live_switch_more',
         'setup.live_gdb_state.space', 'setup.live_gdb_remove', 'setup.live_gdb_removed', 'errors.jack_gdb_on');

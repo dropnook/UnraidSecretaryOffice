@@ -406,7 +406,6 @@
   "setup.live_what.runs_3": "La ejecución anota su tiempo de espera.",
   "setup.live_what.runs_4": "Una película empezada se queda después en el pool. Una película vista hasta el final vuelve al array según las reglas de siempre.",
   "setup.live_what.switch_4": "gdb detiene brevemente los recursos compartidos de Unraid, normalmente menos de un segundo. Eso puede afectar a otros programas. Si causa problemas, desactiva «Cambiar la reproducción en curso en Unraid».",
-  "setup.live_what.switch_5": "Antes compruebo la copia del pool: un archivo normal, sin enlace, del mismo tamaño. Si algo no encaja, no cambio y digo por qué.",
   "setup.live_what.off_2": "Las películas traídas se quedan en el pool. Mi próxima ejecución las trata como a todas las demás.",
   "setup.live_what.fetch_3": "La película debe reproducirse sin pausa los minutos ajustados arriba. Solo para las personas de mi configuración.",
   "setup.live_what.fetch_4": "Primero va el archivo en reproducción. Después el resto, archivo por archivo. Todo va a mi lista.",

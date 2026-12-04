@@ -406,7 +406,6 @@
   "setup.live_what.runs_3": "L'exécution note son temps d'attente.",
   "setup.live_what.runs_4": "Un film commencé reste ensuite sur le pool. Un film regardé jusqu'au bout retourne sur l'array selon les règles habituelles.",
   "setup.live_what.switch_4": "gdb suspend brièvement les partages d'Unraid, en général moins d'une seconde. Cela peut gêner d'autres programmes. Si cela pose des problèmes, désactive « Basculer la lecture en cours dans Unraid ».",
-  "setup.live_what.switch_5": "D'abord je vérifie la copie du pool : un fichier normal, pas de lien, la même taille. Si quelque chose ne va pas, je ne bascule pas et je dis pourquoi.",
   "setup.live_what.off_2": "Les films cherchés restent sur le pool. Ma prochaine exécution les traite comme tous les autres.",
   "setup.live_what.fetch_3": "Le film doit être lu sans pause pendant les minutes réglées ci-dessus. Seulement pour les personnes de ma configuration.",
   "setup.live_what.fetch_4": "Le fichier en lecture vient d'abord. Puis le reste, fichier par fichier. Tout va sur ma liste.",
