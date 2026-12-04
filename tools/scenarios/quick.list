@@ -54,7 +54,9 @@ moverelli-sh-yes-nested-tidy                    moverelli                       
 moverelli-sh-open-file-run                      moverelli                       24
 moverelli-sh-storeroom-run                      moverelli,cleanup               24
 moverelli-sh-yes-root-dataset                   moverelli                       24
-moverelli-mo-x-zero-run-sched                   moverelli                       132
+# tower: her run moves the cache's files to the array - on test3 that is the real disk3 (2026-12-04: Fotos Ärger and
+# uso-yes landed there, the next base reset set them aside there, two scenarios after it red on the shares' locations)
+moverelli-mo-x-zero-run-sched                   moverelli                       132  tower
 moverelli-rn-two-runs-run                       moverelli                       54
 moverelli-mo-two-files-progress-run             moverelli                       38
 moverelli-sh-yes-run-picture                    moverelli                       82
