@@ -357,6 +357,7 @@
   "setup.themes_hint": "Traigo cada theme.mp3 una vez — eso despierta discos una vez. Después Emby y Jellyfin lo reproducen desde el pool.",
   "setup.themes_more": "Emby y Jellyfin reproducen el theme.mp3 de un título en cuanto alguien se detiene en él en la biblioteca — desde el array eso despierta su disco. Activado: mis ejecuciones reales llevan al pool el theme.mp3 de cada película y de cada serie, donde se queda para siempre (fuera de todo presupuesto). Emby y Jellyfin me dicen qué títulos tienen uno: solo llevo esos, lo que despierta una vez los discos donde están; uno añadido después llega con la ejecución que sigue al escaneo del servidor, y en un título sin él no miro en ningún disco. Plex solo nombra una parte: allí la primera de esas ejecuciones lee una vez la carpeta de cada otro título — eso despierta una vez cada disco de esas bibliotecas; después solo los títulos nuevos, los demás solo en un disco que ya está girando. Espacio: un archivo pequeño por título, normalmente unos pocos MB.",
   "setup.themes_off": {"one": "Desactivado, {n} theme.mp3 se queda en el pool hasta que mi próxima ejecución lo devuelva al array.", "other": "Desactivado, los {n} theme.mp3 se quedan en el pool hasta que mi próxima ejecución los devuelva al array."},
+  "setup.live_title": "Live-Switch",
   "setup.live": "Traer también lo que se está reproduciendo ahora",
   "setup.live_hint": "Traigo al pool una película o un episodio que se reproduce desde el array.",
   "setup.live_wait": "Reproduciéndose al menos (minutos)",

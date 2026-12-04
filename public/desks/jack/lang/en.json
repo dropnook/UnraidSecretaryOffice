@@ -357,6 +357,7 @@
   "setup.themes_hint": "I fetch each theme.mp3 once — that wakes disks once. Afterwards Emby and Jellyfin play it from the pool.",
   "setup.themes_more": "Emby and Jellyfin play a title's theme.mp3 as soon as someone lingers on it in the library — from the array that wakes its disk. On: my real runs fetch every film's and every series' theme.mp3 onto the pool, where it stays for good (outside every budget). Emby and Jellyfin tell me which titles have one: I fetch only those, which wakes the disks they lie on once; one added later comes with the next run after the server has scanned it, and a title without one is never looked at on a disk. Plex names only some: there the first such run reads every other title's folder once — that wakes every disk of those libraries once; after that only new titles, and the others only on a disk that is spinning anyway. Space: one small file per title, usually a few MB.",
   "setup.themes_off": {"one": "Switched off, the {n} theme.mp3 on the pool stays there until my next run brings it back to the array.", "other": "Switched off, the {n} theme.mp3 files on the pool stay there until my next run brings them back to the array."},
+  "setup.live_title": "Live-Switch",
   "setup.live": "Also fetch what plays right now",
   "setup.live_hint": "I fetch a playing film or episode from the array onto the pool.",
   "setup.live_wait": "Playing for at least (minutes)",

@@ -357,6 +357,7 @@
   "setup.themes_hint": "Ich hole jedes theme.mp3 einmal — das weckt Disks einmal. Danach spielen Emby und Jellyfin es vom Pool.",
   "setup.themes_more": "Emby und Jellyfin spielen das theme.mp3 eines Titels, sobald jemand in der Bibliothek darauf verweilt — vom Array weckt das seine Disk. Ein: Meine echten Läufe holen das theme.mp3 jedes Films und jeder Serie auf den Pool, wo es für immer bleibt (ausserhalb jedes Budgets). Emby und Jellyfin sagen mir, welche Titel eines haben: Ich hole nur diese, das weckt die Disks, auf denen sie liegen, einmal; ein später dazugekommenes kommt mit dem nächsten Lauf, nachdem der Server es eingelesen hat, und bei einem Titel ohne schaue ich auf keiner Disk nach. Plex nennt nur einen Teil: Dort liest der erste solche Lauf den Ordner jedes anderen Titels einmal — das weckt jede Disk dieser Bibliotheken einmal; danach nur neue Titel, die übrigen nur auf einer Disk, die ohnehin läuft. Platz: eine kleine Datei pro Titel, meist ein paar MB.",
   "setup.themes_off": {"one": "Ausgeschaltet bleibt {n} theme.mp3 auf dem Pool, bis mein nächster Lauf es zurück aufs Array bringt.", "other": "Ausgeschaltet bleiben die {n} theme.mp3 auf dem Pool, bis mein nächster Lauf sie zurück aufs Array bringt."},
+  "setup.live_title": "Live-Switch",
   "setup.live": "Auch holen, was gerade läuft",
   "setup.live_hint": "Ich hole einen laufenden Film oder eine Folge vom Array auf den Pool.",
   "setup.live_wait": "Läuft mindestens (Minuten)",

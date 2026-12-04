@@ -2891,6 +2891,8 @@ function themesField(v) {
  */
 function liveField(v) {
   const box = el('div', 'jo-set jo-live-field');
+  // «Live-Switch» (round 12, the owner's name for it, the same in every language): groups the setting, what hangs on it, the box
+  box.appendChild(el('div', 'jo-live-title', T('setup.live_title')));
   const more = el('div', 'jo-live-more');
   more.hidden = !v.live;
   box.appendChild(check(T('setup.live'), v.live, (yes) => { v.live = yes; more.hidden = !yes; }, T('setup.live_hint')));
