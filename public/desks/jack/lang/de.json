@@ -392,7 +392,7 @@
   "setup.live_what.title": "Was passiert, wenn du das einschaltest",
   "setup.live_what.top_1": "Ich hole, was gerade ab dem Array läuft — mit Zubehör und bei einer Serie mit den nächsten Folgen.",
   "setup.live_what.top_2": "Mit dem Umstellen (gdb) liest der Player danach die Kopie im Pool und nicht mehr vom Array – die Festplatten können schlafen. Der Player spielt ohne Unterbruch weiter.",
-  "setup.live_what.top_3": "Ohne Umstellen läuft die Wiedergabe vom Array bis zu ihrem Ende. Die Festplatten können so lange nicht einschlafen.",
+  "setup.live_what.top_3": "Ohne «Laufende Wiedergabe umstellen» liest der Player bis zum Ende vom Array. Erst die nächste Wiedergabe liest vom Pool. So lange können die Festplatten nicht einschlafen.",
   "setup.live_what.fetch": "Was ich hole",
   "setup.live_what.fetch_1": "Mit allem, was dazugehört, wie bei meinen Läufen. Zum Beispiel Untertitel und Vorschaubilder.",
   "setup.live_what.not": "Wann ich trotz deiner Einstellung nichts hole",

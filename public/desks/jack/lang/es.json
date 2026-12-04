@@ -392,7 +392,7 @@
   "setup.live_what.title": "Qué pasa cuando lo activas",
   "setup.live_what.top_1": "Traigo lo que se reproduce ahora desde el array — con lo que le pertenece y, en una serie, los episodios siguientes.",
   "setup.live_what.top_2": "Con el cambio (gdb), el reproductor lee luego la copia del pool y ya no el array – los discos pueden dormir. El reproductor sigue sin interrupción.",
-  "setup.live_what.top_3": "Sin cambio, la reproducción lee el array hasta su final. Hasta entonces los discos no pueden dormirse.",
+  "setup.live_what.top_3": "Sin «Cambiar la reproducción en curso», el reproductor lee el array hasta el final. Solo la siguiente reproducción lee el pool. Hasta entonces los discos no pueden dormirse.",
   "setup.live_what.fetch": "Qué traigo",
   "setup.live_what.fetch_1": "Con todo lo que le pertenece, como en mis ejecuciones. Por ejemplo subtítulos y miniaturas.",
   "setup.live_what.not": "Cuándo no traigo nada pese a tu ajuste",

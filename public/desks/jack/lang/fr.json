@@ -392,7 +392,7 @@
   "setup.live_what.title": "Ce qui se passe quand tu l'actives",
   "setup.live_what.top_1": "Je cherche ce qui est lu depuis l'array en ce moment — avec ce qui va avec et, pour une série, les épisodes suivants.",
   "setup.live_what.top_2": "Avec la bascule (gdb), le lecteur lit ensuite la copie du pool et plus l'array – les disques peuvent dormir. Le lecteur continue sans interruption.",
-  "setup.live_what.top_3": "Sans bascule, la lecture lit l'array jusqu'à sa fin. Jusque-là, les disques ne peuvent pas s'endormir.",
+  "setup.live_what.top_3": "Sans «Basculer la lecture en cours», le lecteur lit l'array jusqu'à la fin. Seule la lecture suivante lit le pool. Jusque-là, les disques ne peuvent pas s'endormir.",
   "setup.live_what.fetch": "Ce que je cherche",
   "setup.live_what.fetch_1": "Avec tout ce qui va avec, comme mes exécutions. Par exemple les sous-titres et les aperçus.",
   "setup.live_what.not": "Quand je ne cherche rien malgré ton réglage",

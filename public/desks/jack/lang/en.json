@@ -392,7 +392,7 @@
   "setup.live_what.title": "What happens when you switch this on",
   "setup.live_what.top_1": "I fetch what plays from the array right now — with what belongs to it, and for a series the next episodes.",
   "setup.live_what.top_2": "With switching (gdb), the player then reads the pool copy and no longer the array – the disks can sleep. The player plays on without a break.",
-  "setup.live_what.top_3": "Without switching, the playback reads the array to its end. Until then the disks can't go to sleep.",
+  "setup.live_what.top_3": "Without «Switch the running playback», the player reads the array to the end. Only the next playback reads the pool. Until then the disks can't go to sleep.",
   "setup.live_what.fetch": "What I fetch",
   "setup.live_what.fetch_1": "With everything that belongs to it, as in my runs. Subtitles and preview pictures, for example.",
   "setup.live_what.not": "When I fetch nothing despite your setting",

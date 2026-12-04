@@ -392,7 +392,7 @@
   "setup.live_what.title": "Cosa succede quando lo attivi",
   "setup.live_what.top_1": "Porto ciò che è in riproduzione dall'array adesso — con ciò che ne fa parte e, per una serie, gli episodi successivi.",
   "setup.live_what.top_2": "Con il cambio (gdb) il player legge poi la copia sul pool e non più dall'array – i dischi possono dormire. Il player continua senza interruzione.",
-  "setup.live_what.top_3": "Senza il cambio la riproduzione legge dall'array fino alla fine. Fino ad allora i dischi non possono addormentarsi.",
+  "setup.live_what.top_3": "Senza «Cambia la riproduzione in corso», il player legge dall'array fino alla fine. Solo la riproduzione successiva legge dal pool. Fino ad allora i dischi non possono addormentarsi.",
   "setup.live_what.fetch": "Cosa prendo",
   "setup.live_what.fetch_1": "Con tutto ciò che gli appartiene, come nelle mie esecuzioni. Per esempio sottotitoli e anteprime.",
   "setup.live_what.not": "Quando non prendo nulla nonostante la tua impostazione",
