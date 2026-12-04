@@ -233,6 +233,10 @@ He looks after helmi1987's MediaCache for Emby, Jellyfin and Plex, several serve
   - *Switch the running playback in Unraid* loads the helper program gdb (the GNU debugger, GPL) from the office's own
     release onto the flash. The player then reads the pool copy and no longer the array – the disks can sleep; it plays
     on without a break. Without it the playback reads the array to its end, and until then the disks can't sleep.
+  - *Afterwards put the disk and parity to sleep* (under the switch, on by default): once everything is fetched and the
+    playback reads the pool, he spins down the disks he read from and parity, as Unraid's spin-down button does – only
+    when they stayed still for 30 seconds, no file on them is open, no other playback reads them, nothing else runs (a
+    backup, a run, the mover, a parity check) and their spin-down delay isn't *Never*. His list says what he did.
   - Before the download he checks the flash's free space. *Remove gdb from the flash* takes it off again while the
     switch is off.
 - *Check the structure…* lists films and series that don't lie in a folder of their own. It moves nothing.

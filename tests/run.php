@@ -1857,14 +1857,19 @@ function testJackLive(): void
 {
     // (1) the settings: off unless a real true; the wait an int 1–30, else 2; the switch only with «live»
     same('live settings: off by default, an older file off, only real booleans; the switch (round 8: inside Unraid, gdb) only with «live»; round 7\'s live_gdb read by nothing',
-        [['on' => false, 'wait' => 2, 'switch' => false],
-        ['on' => true, 'wait' => 5, 'switch' => true], ['on' => false, 'wait' => 2, 'switch' => false], ['on' => true, 'wait' => 2, 'switch' => false],
-        ['on' => false, 'wait' => 30, 'switch' => false], ['on' => true, 'wait' => 2, 'switch' => true], ['on' => true, 'wait' => 2, 'switch' => false],
-        ['on' => true, 'wait' => 2, 'switch' => true]],
+        [['on' => false, 'wait' => 2, 'switch' => false, 'sleep' => false],
+        ['on' => true, 'wait' => 5, 'switch' => true, 'sleep' => true], ['on' => false, 'wait' => 2, 'switch' => false, 'sleep' => false], ['on' => true, 'wait' => 2, 'switch' => false, 'sleep' => false],
+        ['on' => false, 'wait' => 30, 'switch' => false, 'sleep' => false], ['on' => true, 'wait' => 2, 'switch' => true, 'sleep' => true], ['on' => true, 'wait' => 2, 'switch' => false, 'sleep' => false],
+        ['on' => true, 'wait' => 2, 'switch' => true, 'sleep' => true]],
         [jackLiveSettings(null), jackLiveSettings(['live' => true, 'live_wait' => 5, 'live_switch' => true]),
          jackLiveSettings(['live' => 'true', 'live_wait' => '5', 'live_switch' => 1]), jackLiveSettings(['live' => true, 'live_wait' => 31]),
          jackLiveSettings(['live' => false, 'live_wait' => 30, 'live_switch' => true]), jackLiveSettings(['live' => true, 'live_switch' => true, 'live_gdb' => true]),
          jackLiveSettings(['live' => true, 'live_gdb' => true]), jackLiveSettings(['live' => true, 'live_switch' => true, 'live_gdb' => 'yes'])]);
+    same('live settings (round 13): «afterwards put the disk and parity to sleep» on by default — only a real false turns it off; only with the switch',
+        [true, false, true, true, false, false],
+        array_column([jackLiveSettings(['live' => true, 'live_switch' => true]), jackLiveSettings(['live' => true, 'live_switch' => true, 'live_sleep' => false]),
+            jackLiveSettings(['live' => true, 'live_switch' => true, 'live_sleep' => 'false']), jackLiveSettings(['live' => true, 'live_switch' => true, 'live_sleep' => 0]),
+            jackLiveSettings(['live' => true, 'live_sleep' => true]), jackLiveSettings(['live_switch' => true, 'live_sleep' => true])], 'sleep'));
     $refused = function (array $in): ?string {
         try {
             jackLiveSaveCheck($in);
@@ -1874,16 +1879,17 @@ function testJackLive(): void
         }
     };
     same('live settings: the save takes only booleans and a whole number of minutes 1–30 (a key missing keeps what is saved)',
-        [null, null, null, 'bad_request', 'bad_request', 'bad_request', 'bad_request', 'bad_request', 'bad_request', 'bad_request', null, null, null],
+        [null, null, null, 'bad_request', 'bad_request', 'bad_request', 'bad_request', 'bad_request', 'bad_request', 'bad_request', null, null, null, null, 'bad_request', 'bad_request'],
         array_map($refused, [[], ['live' => true, 'live_wait' => 1, 'live_switch' => false], ['live_wait' => 30], ['live' => 'true'], ['live_switch' => 1],
-            ['live_wait' => 0], ['live_wait' => 31], ['live_wait' => '2'], ['live_wait' => 2.0], ['live' => null], ['live_gdb' => false], ['live_gdb' => 1], ['live_gdb' => 'on']]));
+            ['live_wait' => 0], ['live_wait' => 31], ['live_wait' => '2'], ['live_wait' => 2.0], ['live' => null], ['live_gdb' => false], ['live_gdb' => 1], ['live_gdb' => 'on'],
+            ['live_sleep' => false], ['live_sleep' => 'false'], ['live_sleep' => null]]));
     check('live settings: his settings the page sends and sees, checked in his save before they are taken',
-        !array_diff(['live', 'live_wait', 'live_switch'], JACK_SETTINGS) && !str_contains(str_replace("    unset(\$cfg['live_gdb']);", '', (string) file_get_contents(OFFICE_DIR . '/agent/desks/jack.php')), "'live_gdb'")
+        !array_diff(['live', 'live_wait', 'live_switch', 'live_sleep'], JACK_SETTINGS) && !str_contains(str_replace("    unset(\$cfg['live_gdb']);", '', (string) file_get_contents(OFFICE_DIR . '/agent/desks/jack.php')), "'live_gdb'")
         && str_contains((string) file_get_contents(OFFICE_DIR . '/agent/desks/jack.php'), "    unset(\$cfg['live_gdb']);") && str_contains((string) file_get_contents(OFFICE_DIR . '/agent/desks/jack.php'), "    jackLiveSaveCheck(\$in);\n    foreach (JACK_SETTINGS as \$k) {"));
     foreach (['en', 'de', 'it', 'fr', 'es'] as $l) {
         $lang = readJson(OFFICE_WEB . "/desks/jack/lang/$l.json") ?? [];
         check("live lang $l: the three settings with their hints", !array_diff_key(array_flip(['setup.live', 'setup.live_hint', 'setup.live_wait', 'setup.live_wait_hint',
-            'setup.live_switch', 'setup.live_switch_hint', 'setup.live_wait_bad']), array_filter($lang, 'is_string')));
+            'setup.live_switch', 'setup.live_switch_hint', 'setup.live_wait_bad', 'setup.live_sleep', 'setup.live_sleep_hint']), array_filter($lang, 'is_string')));
     }
 
     // (2) the play method and the rest of a session, as the three servers answer (shapes from the test VM, 2026-12-01)
@@ -2076,7 +2082,7 @@ function testJackLive(): void
     $env = $liveWorld();
     [$exit, $st, $list, $out] = $fetch($env, ['--live', 'Filme/A/a.mkv', '--disk', 'disk2']);
     same('live fetch: the one file from its disk onto the pool — the source gone, nothing else moved, its folder on the disk kept for the subtitle', [0, 'ok', 'live',
-        ['rel' => 'Filme/A/a.mkv', 'disk' => 'disk2', 'bytes' => 3000, 'done' => true, 'files' => 0, 'episodes' => 0, 'bytes_all' => 3000], ['planned' => 1, 'done' => 1, 'bytes_planned' => 3000, 'bytes_done' => 3000],
+        ['rel' => 'Filme/A/a.mkv', 'disk' => 'disk2', 'bytes' => 3000, 'done' => true, 'files' => 0, 'episodes' => 0, 'bytes_all' => 3000, 'disks' => ['disk2']], ['planned' => 1, 'done' => 1, 'bytes_planned' => 3000, 'bytes_done' => 3000],
         3000, false, true, 500],
         [$exit, $st['result'] ?? null, $st['mode'] ?? null, $st['live'] ?? null, $st['fill'] ?? null, @filesize("$w/pool/Filme/A/a.mkv"), is_file("$w/disk2/Filme/A/a.mkv"),
          is_file("$w/disk2/Filme/A/a.srt"), @filesize("$w/pool/Filme/Old/old.mkv")], $out);
@@ -2183,6 +2189,8 @@ function testJackLive(): void
          'Serien/S/S01/e2.srt', 'Serien/S/S01/e3.mkv', 'Serien/S/S01/e5.mkv'], ['Serien/S/S01/e6.mkv'], false],
         [$exit, $st['live']['done'] ?? null, $st['live']['files'] ?? null, $st['live']['episodes'] ?? null, $st['live']['other_disk'] ?? null, $sorted($onPool('pool')),
          $onPool('disk2'), is_file("$w/user0/Serien/S/S01/e5.mkv")], $out);
+    same('live set (round 13): the disks read from, for the sleep afterwards — the playing file\'s; e5 read through the array view, its disk not known here (system.LOCATION needs Unraid\'s shfs): said',
+        [['disk2'], true], [$st['live']['disks'] ?? null, $st['live']['disk_unknown'] ?? null]);
     check('live set: every fetched episode file on his list', str_contains($list, "$w/pool/Serien/S/S01/e2.srt\n") && str_contains($list, "$w/pool/Serien/S/S01/e5.mkv\n")
         && !str_contains($list, 'e3.mkv'), $list);
     $env = $series(['number_episodes' => 0]);
@@ -2246,7 +2254,12 @@ function testJackLive(): void
         return jackLiveJob($o + ['dir' => "$t/data", 'run_dir' => "$t/ram", 'now' => 5000, 'time' => 1800000000, 'lock' => fn (): bool => true,
             'alive' => fn (int $pid): bool => false, 'refuse' => fn (?array $s): ?string => null,
             'fetch' => function (array $a) use (&$calls, $t): array { $calls[] = [$a['rel'], is_file("$t/ram/" . JACK_LIVE_RUN)]; return [0, ['live' => ['done' => true]]]; },
-            'switch' => function (array $a) use (&$calls): array { $calls[] = 'switch'; return ['result' => 'unraid', 'fds' => 1, 'ms' => 40, 'plays' => 'pool']; }]);
+            'switch' => function (array $a) use (&$calls): array { $calls[] = 'switch'; return ['result' => 'unraid', 'fds' => 1, 'ms' => 40, 'plays' => 'pool']; },
+            // round 13: the sleep afterwards — its pieces below (14); here only that it comes, once, after the fetch
+            'sleep' => function (array $a, array $g, array $sw, array $lv) use (&$calls, $t): array {
+                $calls[] = ['sleep', $sw['result'] ?? null, $lv['sleep'], is_file("$t/ram/" . JACK_LIVE_RUN)];
+                return ['result' => 'slept', 'disks' => ['disk2', 'parity']];
+            }]);
     };
     file_put_contents($askFile, json_encode($askOf(4990)));
     $code = $job(['refuse' => fn (?array $s): string => 'jack_moverelli_running']);
@@ -2293,15 +2306,16 @@ function testJackLive(): void
     $code = $job();
     $e = jackLiveEntries("$t/data")[0] ?? [];
     same('live job: fetched — while it works his marker is there (jackAnyRunning: no run and no look beside it), gone after; switch off: not tried, the playback reads the array copy to its end',
-        [0, [['Filme/A/a.mkv', true]], 'fetched', ['result' => 'off', 'plays' => 'array'], false, 1],
+        [0, [['Filme/A/a.mkv', true], ['sleep', 'off', false, true]], 'fetched', ['result' => 'off', 'plays' => 'array'], false, 1],
         [$code, $calls, $e['result'] ?? null, $e['switch'] ?? null, is_file("$t/ram/" . JACK_LIVE_RUN), count(jackLiveEntries("$t/data"))]);
     $settings['live_switch'] = true;
     file_put_contents("$t/data/mediacache_settings.json", json_encode($settings, JSON_UNESCAPED_SLASHES));
     $calls = [];
     file_put_contents($askFile, json_encode($askOf(4990)));
     $job();
-    same('live job: with the switch on — after the fetch, the switch (inside Unraid), on his page as it came', [[['Filme/A/a.mkv', true], 'switch'], ['result' => 'unraid', 'fds' => 1, 'ms' => 40, 'plays' => 'pool']],
-        [$calls, jackLiveEntries("$t/data")[0]['switch'] ?? null]);
+    same('live job: with the switch on — after the fetch, the switch (inside Unraid), on his page as it came; then (round 13) the sleep, his marker still there, its outcome on the same entry',
+        [[['Filme/A/a.mkv', true], 'switch', ['sleep', 'unraid', true, true]], ['result' => 'unraid', 'fds' => 1, 'ms' => 40, 'plays' => 'pool'], ['result' => 'slept', 'disks' => ['disk2', 'parity']], false],
+        [$calls, jackLiveEntries("$t/data")[0]['switch'] ?? null, jackLiveEntries("$t/data")[0]['sleep'] ?? null, is_file("$t/ram/" . JACK_LIVE_RUN)]);
     check('live job: no players list any more (round 8) — nothing written beside live.json', !is_file("$t/data/live-players.json"));
     // round 6: the fetch says the playing file is on the pool (its callback) — the switch then, while the rest still copies
     $calls = [];
@@ -2313,7 +2327,7 @@ function testJackLive(): void
         return [0, ['result' => 'ok', 'live' => ['done' => true, 'files' => 2, 'episodes' => 3, 'bytes_all' => 9000, 'cut' => true, 'other_disk' => true]]];
     }]);
     $e = jackLiveEntries("$t/data")[0] ?? [];
-    same('live job: the switch as soon as the playing file is on the pool — not after the rest; once', [['playing file', 'switch', 'the rest'], ['result' => 'unraid', 'fds' => 1, 'ms' => 40, 'plays' => 'pool']],
+    same('live job: the switch as soon as the playing file is on the pool — not after the rest; once; the sleep only after the rest', [['playing file', 'switch', 'the rest', ['sleep', 'unraid', true, true]], ['result' => 'unraid', 'fds' => 1, 'ms' => 40, 'plays' => 'pool']],
         [$calls, $e['switch'] ?? null]);
     same('live job: what came with it on his page — the item\'s other files, the next episodes, all bytes, the set cut, another disk read', [2, 3, 9000, true, true],
         [$e['files'] ?? null, $e['episodes'] ?? null, $e['bytes'] ?? null, $e['cut'] ?? null, $e['other_disk'] ?? null]);
@@ -2543,6 +2557,159 @@ function testJackLive(): void
     // the fetch reads the stop file before each further file (MEDIACACHE_STOP): the run's halt() — the playing file first, then stopped
     check('live hold: the fetch is handed the stop file (MEDIACACHE_STOP) — jack-run.php\'s halt() reads it before each new file',
         str_contains((string) file_get_contents(OFFICE_DIR . '/agent/desks/jack-live.php'), 'jackLiveFetch($a, $dir, $settings, $first, "$runDir/" . JACK_LIVE_STOP)'));
+
+    // (14) round 13: afterwards the disk(s) and parity to sleep (jackLiveSleep()) — a stand-in Unraid: disks.ini, var.ini, the
+    // devices' counters, open files, other playbacks, the office's jobs, emcmd (which sets spundown as Unraid does), the clock
+    $sl = function (array $over = []): array {
+        $w = ['ini' => [
+                'parity' => ['name' => 'parity', 'device' => 'sda', 'type' => 'Parity', 'status' => 'DISK_OK', 'rotational' => '1', 'spundown' => '0', 'spindownDelay' => '-1'],
+                'disk1'  => ['name' => 'disk1', 'device' => 'sdb', 'type' => 'Data', 'status' => 'DISK_OK', 'rotational' => '1', 'spundown' => '0', 'spindownDelay' => '-1'],
+                'disk2'  => ['name' => 'disk2', 'device' => 'sdc', 'type' => 'Data', 'status' => 'DISK_OK', 'rotational' => '1', 'spundown' => '0', 'spindownDelay' => '-1'],
+                'parity2' => ['name' => 'parity2', 'device' => '', 'type' => 'Parity', 'status' => 'DISK_NP_DSBL', 'rotational' => '', 'spundown' => '0', 'spindownDelay' => '-1'],
+                'cache'  => ['name' => 'cache', 'device' => 'nvme0n1', 'type' => 'Cache', 'status' => 'DISK_OK', 'rotational' => '0', 'spundown' => '0'],
+                'flash'  => ['name' => 'flash', 'device' => 'sdd', 'type' => 'Flash', 'status' => 'DISK_OK', 'rotational' => '1', 'spundown' => '0']],
+              'var' => ['mdState' => 'STARTED', 'spindownDelay' => '15', 'mdResync' => '0', 'mdResyncPos' => '0'],
+              'moving' => [], 'open' => [], 'plays' => [], 'busy' => null, 'calls' => [], 'clock' => 0, 'holds' => true];
+        foreach ($over as $k => $v) {
+            if ($k === 'ini') {
+                foreach ($v as $n => $vals) {
+                    $w['ini'][$n] = $vals + $w['ini'][$n];
+                }
+            } else {
+                $w[$k] = $v;
+            }
+        }
+        $n = 0;
+        $h = jackLiveSleepHost([
+            'disks'    => function () use (&$w): array { return $w['ini']; },
+            'var'      => function () use (&$w): array { return $w['var']; },
+            'stat'     => function (string $dev) use (&$w, &$n): array { $n++; return [100 + (in_array($dev, $w['moving'], true) ? $n : 0), 50, 0]; },
+            'open'     => function (array $m) use (&$w): ?array { $w['calls'][] = ['open', array_values($m)]; return $w['open'] === null ? null : $w['open'] + array_fill_keys(array_keys($m), 0); },
+            'busy'     => function () use (&$w): ?string { return $w['busy']; },
+            'plays'    => function () use (&$w): ?array { return $w['plays']; },
+            'sync'     => function (string $m) use (&$w): int { $w['calls'][] = ['sync', $m]; return 0; },
+            'spindown' => function (string $name) use (&$w): int { $w['calls'][] = ['emcmd', "cmdSpindown=$name"]; if ($w['holds']) { $w['ini'][$name]['spundown'] = '1'; } return 0; },
+            'sleep'    => function (int $s) use (&$w): void { $w['clock'] += $s; },
+            'mono'     => function () use (&$w): int { return $w['clock']; },
+            'stop'     => function () use (&$w): bool { return !empty($w['stop']); },
+        ]);
+        $r = jackLiveSleep($w['read'] ?? ['disk2'], $w['parity'] ?? true, $h);
+        return [$r, array_values(array_filter($w['calls'], fn ($c) => $c[0] === 'emcmd')), $w];
+    };
+    [$r, $em, $w] = $sl();
+    same('live sleep: quiet — its deletes written out, 30 s still, no file open, nobody else plays from it: disk2 then parity spun down as Unraid\'s button does, Unraid shows them asleep',
+        [['result' => 'slept', 'disks' => ['disk2', 'parity']], [['emcmd', 'cmdSpindown=disk2'], ['emcmd', 'cmdSpindown=parity']], [['sync', '/mnt/disk2'], ['open', ['/mnt/disk2']]], true],
+        [$r, $em, array_values(array_filter($w['calls'], fn ($c) => $c[0] !== 'emcmd')), $w['clock'] >= JACK_LIVE_SLEEP_QUIET]);
+    [$r, $em] = $sl(['moving' => ['sdc']]);
+    same('live sleep: disk2 still read or written in the window — left (io); parity then too (a data disk in use)', [['result' => 'busy', 'disks' => [], 'why' => 'io',
+        'left' => ['disk2' => 'io', 'parity' => 'data_busy']], []], [$r, $em]);
+    [$r, $em] = $sl(['moving' => ['sda']]);
+    same('live sleep: parity still written (its own counters) — disk2 sleeps, parity left (io)', [['result' => 'partly', 'disks' => ['disk2'], 'why' => 'io', 'left' => ['parity' => 'io']],
+        [['emcmd', 'cmdSpindown=disk2']]], [$r, $em]);
+    [$r, $em] = $sl(['plays' => ['disk2']]);
+    same('live sleep: another playback reads a file on disk2 — disk2 left, parity left with it, no emcmd', [['result' => 'busy', 'disks' => [], 'why' => 'playback',
+        'left' => ['disk2' => 'playback', 'parity' => 'data_busy']], []], [$r, $em]);
+    [$r, $em] = $sl(['plays' => ['disk1']]);
+    same('live sleep: another playback on a disk the fetch didn\'t read — nothing of it', ['slept', 2], [$r['result'], count($em)]);
+    [$r, $em] = $sl(['open' => ['disk2' => 1]]);
+    same('live sleep: a file open under /mnt/disk2 (shfs or anyone) — left (open)', [['disk2' => 'open', 'parity' => 'data_busy'], []], [$r['left'] ?? null, $em]);
+    [$r, $em] = $sl(['open' => null]);
+    same('live sleep: the open files not looked at to the end (too many) — left as open', ['open', []], [$r['left']['disk2'] ?? null, $em]);
+    [$r, $em] = $sl(['ini' => ['disk2' => ['spindownDelay' => '0']]]);
+    same('live sleep: disk2\'s own spin-down delay «Never» — disk2 left (never), parity still sleeps (disk2 stayed still)', [['result' => 'partly', 'disks' => ['parity'], 'why' => 'never',
+        'left' => ['disk2' => 'never']], [['emcmd', 'cmdSpindown=parity']]], [$r, $em]);
+    [$r, $em] = $sl(['var' => ['spindownDelay' => '0', 'mdState' => 'STARTED']]);
+    same('live sleep: the default spin-down delay «Never» (disks on «use default») — nothing put to sleep, never', [['result' => 'never', 'disks' => [], 'why' => 'never',
+        'left' => ['disk2' => 'never', 'parity' => 'never']], []], [$r, $em]);
+    [$r, $em] = $sl(['var' => ['spindownDelay' => '0', 'mdState' => 'STARTED'], 'ini' => ['disk2' => ['spindownDelay' => '30']]]);
+    same('live sleep: «Never» by default, but disk2 has a delay of its own — disk2 sleeps, parity left', [['disk2'], ['parity' => 'never']], [$r['disks'], $r['left'] ?? null]);
+    [$r, $em, $w] = $sl(['var' => ['mdState' => 'STARTED', 'spindownDelay' => '15', 'mdResync' => '0', 'mdResyncPos' => '12345']]);
+    same('live sleep: a parity check (or rebuild) going — nothing, not even the wait', [['result' => 'busy', 'disks' => [], 'why' => 'parity_check',
+        'left' => ['disk2' => 'parity_check', 'parity' => 'parity_check']], [], 0], [$r, $em, $w['clock']]);
+    [$r, $em] = $sl(['busy' => 'mover']);
+    same('live sleep: Unraid\'s mover at work — left (mover)', [['disk2' => 'mover', 'parity' => 'mover'], []], [$r['left'] ?? null, $em]);
+    [$r, $em] = $sl(['busy' => 'run']);
+    same('live sleep: a backup, a run or another job of the office at work — left (run)', [['disk2' => 'run', 'parity' => 'run'], []], [$r['left'] ?? null, $em]);
+    [$r, $em, $w] = $sl(['stop' => true]);
+    same('live sleep: a run comes due meanwhile (it waits for the fetch) — the window ends at once, nothing put to sleep', [['disk2' => 'run', 'parity' => 'run'], [], 0],
+        [$r['left'] ?? null, $em, $w['clock']]);
+    [$r, $em, $w] = $sl(['ini' => ['disk2' => ['spundown' => '1'], 'parity' => ['spundown' => '1']]]);
+    same('live sleep: disk2 and parity asleep already — nothing, no emcmd, no wait', [['result' => 'slept', 'disks' => []], [], 0], [$r, $em, $w['clock']]);
+    [$r, $em] = $sl(['holds' => false]);
+    same('live sleep: emcmd answered, but Unraid still shows them spinning after its time (a disk that can\'t sleep) — left (emcmd)', [['result' => 'busy', 'disks' => [], 'why' => 'emcmd',
+        'left' => ['disk2' => 'emcmd', 'parity' => 'emcmd']], 2], [$r, count($em)]);
+    [$r, $em] = $sl(['read' => ['disk2', 'cache', 'flash', '../disk1', 'disk2'], 'parity' => false]);
+    same('live sleep: never a pool disk, the flash or a name not in its shape; parity only when the fetch wrote on the array', [['result' => 'slept', 'disks' => ['disk2']], [['emcmd', 'cmdSpindown=disk2']]], [$r, $em]);
+    [$r, $em] = $sl(['ini' => ['disk2' => ['rotational' => '0']]]);
+    same('live sleep: an SSD in the array — never put to sleep (nothing to spare), parity still', [['parity'], [['emcmd', 'cmdSpindown=parity']]], [$r['disks'], $em]);
+    [$r, $em] = $sl(['read' => ['disk1', 'disk2'], 'ini' => ['parity2' => ['device' => 'sde', 'status' => 'DISK_OK', 'rotational' => '1']]]);
+    same('live sleep: two disks read and a second parity — data disks first, then parity and parity2', [['disk1', 'disk2', 'parity', 'parity2'],
+        ['cmdSpindown=disk1', 'cmdSpindown=disk2', 'cmdSpindown=parity', 'cmdSpindown=parity2']], [$r['disks'], array_column($em, 1)]);
+    [$r] = $sl(['var' => ['mdState' => 'STOPPED', 'spindownDelay' => '15']]);
+    same('live sleep: the array not started — nothing', 'array', $r['why'] ?? null);
+    // jackLiveSleepAfter(): the setting off, the playback still on the array copy — nothing looked at
+    $never = ['disks' => function (): array { throw new RuntimeException('looked'); }];
+    same('live sleep after: the setting off (or the switch off) — off; the playback still reads the array copy — busy (array_playback), nothing looked at',
+        [['result' => 'off', 'disks' => []], ['result' => 'busy', 'disks' => [], 'why' => 'array_playback'], ['result' => 'busy', 'disks' => [], 'why' => 'array_playback']],
+        [jackLiveSleepAfter($askJ, ['done' => true], ['result' => 'unraid', 'plays' => 'pool'], ['sleep' => false], $settings, "$t/data", "$t/ram", $never),
+         jackLiveSleepAfter($askJ, ['done' => true], ['result' => 'none', 'why' => 'gdb_missing', 'plays' => 'array'], ['sleep' => true], $settings, "$t/data", "$t/ram", $never),
+         jackLiveSleepAfter($askJ, ['done' => true], ['result' => 'failed', 'why' => 'gdb', 'plays' => 'array'], ['sleep' => true], $settings, "$t/data", "$t/ram", $never)]);
+    $after = fn (array $got, array $sw) => jackLiveSleepAfter($askJ, $got, $sw, ['sleep' => true], $settings, "$t/data", "$t/ram", [
+        'disks' => fn (): array => [], 'var' => fn (): array => ['mdState' => 'STARTED']]);
+    same('live sleep after: switched by gdb, or nothing to switch — the sleep goes on (here: no disk known to this stand-in, nothing to do)',
+        [['result' => 'slept', 'disks' => []], ['result' => 'slept', 'disks' => []]], [$after(['disks' => ['disk2']], ['result' => 'unraid', 'plays' => 'pool']), $after([], ['result' => 'not_needed'])]);
+    same('live sleep: the log line says what was done and why not', ['Jack Streamer: live — disk2 and parity put to sleep',
+        'Jack Streamer: live — disk2 put to sleep; parity left awake: it was read or written in the last 30 s',
+        'Jack Streamer: live — disk2 and parity left awake: another playback reads it'],
+        [jackLiveSleepLog(['result' => 'slept', 'disks' => ['disk2', 'parity']]), jackLiveSleepLog(['result' => 'partly', 'disks' => ['disk2'], 'left' => ['parity' => 'io']]),
+         jackLiveSleepLog(['result' => 'busy', 'disks' => [], 'left' => ['disk2' => 'playback', 'parity' => 'playback']])]);
+    // the pieces that read the host: a device's counters, the open files, the office's jobs — in a stand-in /sys and /proc
+    @mkdir("$t/sys/sdc", 0777, true);
+    file_put_contents("$t/sys/sdc/stat", "    3803    20778   204272     1690     6331    24566   244368     1532        0     2156     4066        0        0        0        0      351      843\n");
+    same('live sleep: a device\'s counters — reads, writes, in flight; a name not in its shape or no file: null', [[3803, 6331, 0], null, null],
+        [jackLiveDevStat('sdc', "$t/sys"), jackLiveDevStat('../sdc', "$t/sys"), jackLiveDevStat('sdz', "$t/sys")]);
+    exec('rm -rf ' . escapeshellarg("$t/sproc"));
+    foreach (['10/fd', '11/fd', '12/fd'] as $d) {
+        @mkdir("$t/sproc/$d", 0777, true);
+    }
+    symlink('/mnt/disk2/Filme/A/a.mkv', "$t/sproc/10/fd/5");
+    symlink('/mnt/disk20/x', "$t/sproc/10/fd/6");
+    symlink('/mnt/disk2', "$t/sproc/11/fd/3");
+    symlink('socket:[123]', "$t/sproc/12/fd/1");
+    same('live sleep: open files under each mount — a file on disk2 counts, disk20 is not disk2, the mount itself and a socket don\'t; more fds than allowed: null',
+        [['disk2' => 1, 'disk1' => 0], null], [jackLiveOpenUnder(['disk2' => '/mnt/disk2', 'disk1' => '/mnt/disk1'], "$t/sproc"), jackLiveOpenUnder(['disk2' => '/mnt/disk2'], "$t/sproc", 2)]);
+    $cmd = fn (int $pid, string $c) => file_put_contents("$t/sproc/$pid/cmdline", str_replace(' ', "\0", $c) . "\0");
+    $cmd(10, '/usr/bin/php /usr/local/emhttp/plugins/unraid-secretary-office/agent/agent.php job embycache live');
+    $cmd(11, 'nice -n 10 /usr/bin/php /usr/local/emhttp/plugins/unraid-secretary-office/agent/agent.php job jack-playing');
+    $cmd(12, 'sshd: root@pts/0');
+    $quiet = jackLiveOfficeJob("$t/sproc", 99);
+    $cmd(12, '/usr/bin/php /usr/local/emhttp/plugins/unraid-secretary-office/agent/agent.php job restore x');
+    $restore = jackLiveOfficeJob("$t/sproc", 99);
+    $cmd(12, '/bin/bash /usr/local/emhttp/plugins/unraid-secretary-office/backup/backup.sh --scheduled');
+    $backup = jackLiveOfficeJob("$t/sproc", 99);
+    same('live sleep: the office\'s long jobs — a live fetch and the look are none; a restore, a backup run are', [false, true, true], [$quiet, $restore, $backup]);
+    // the page: the setting under the switch, the lines on his list, the texts ×5
+    $js = (string) file_get_contents(OFFICE_WEB . '/desks/jack/desk.js');
+    check('live sleep page: the setting under the switch (shown only while it is ticked), a line per outcome on his list',
+        str_contains($js, "const sleep = check(T('setup.live_sleep'), v.live_sleep !== false,") && str_contains($js, 'sleep.hidden = !v.live_switch;')
+        && str_contains($js, "if (e.result === 'fetched') liveSleepLines(e.sleep)"));
+    preg_match("/const SLEEP_WHYS = (\[[^\]]*\]);/", $js, $m);
+    same('live sleep page: the reasons the page knows are the agent\'s', JACK_LIVE_SLEEP_WHYS, json_decode(str_replace("'", '"', $m[1] ?? 'null'), true));
+    foreach (['en', 'de', 'it', 'fr', 'es'] as $l) {
+        $lang = readJson(OFFICE_WEB . "/desks/jack/lang/$l.json") ?? [];
+        $want = ['live.sleep.slept' => ['{disks}'], 'live.sleep.left' => ['{disks}', '{why}'], 'live.sleep.left_all' => ['{why}'], 'live.sleep.parity' => [], 'live.sleep.parity2' => []];
+        foreach (JACK_LIVE_SLEEP_WHYS as $why) {
+            $want["live.sleep.why.$why"] = [];
+        }
+        $bad = [];
+        foreach ($want as $k => $ph) {
+            $v = $lang[$k] ?? null;
+            if (!is_string($v) || array_filter($ph, fn ($p) => !str_contains($v, $p))) {
+                $bad[] = $k;
+            }
+        }
+        same("live sleep lang $l: every line and reason with its placeholders", [], $bad);
+    }
 }
 
 /**
@@ -67079,7 +67246,8 @@ JS);
         str_contains($js, 'themes: set.themes === true,') && str_contains($js, 'themes: v.themes === true,') && str_contains($js, "const MORE_DEFAULTS = { array_source: 'user0', parallel_disks: true, themes: false, "));
     check('live page: the form reads «live» and the switch only as a real true and sends only booleans and the wait; «More» counts them off their defaults (jack-live.php)',
         str_contains($js, 'live: set.live === true,') && str_contains($js, 'live_switch: set.live_switch === true,') && str_contains($js, 'live: v.live === true,')
-        && str_contains($js, "live: false, live_wait: 2, live_switch: false };"));
+        && str_contains($js, "live: false, live_wait: 2, live_switch: false, live_sleep: true };")
+        && str_contains($js, 'live_sleep: set.live_sleep !== false,') && str_contains($js, 'live_sleep: v.live_sleep !== false,'));
 
     // the texts ×5: every key, the counted ones plurals with {n}
     $keys = ['setup.themes' => [], 'setup.themes_hint' => [], 'setup.themes_off' => ['{n}'], 'pool_tile.themes' => ['{n}', '{size}'], 'count.folders' => ['{n}'],

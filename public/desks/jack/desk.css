@@ -21,6 +21,7 @@
 .jo-live-what-link{white-space:nowrap}
 .jo-live-gdb{min-width:0}
 .jo-live-gdb-state{margin:-4px 0 10px; padding-left:25px; overflow-wrap:anywhere}
+.jo-live-gdb > .jo-live-sleep{margin-left:25px}
 /* «What happens when you switch this on» in his setup (round 5): a title, short headings, short lists */
 .jo-live-what{margin:14px 0 4px; padding:10px 14px 4px; border:1px solid var(--line); border-radius:8px; max-width:980px; min-width:0}
 .jo-live-what-title{margin:0 0 6px; font-size:13.5px; font-weight:650; color:var(--ink)}

@@ -391,6 +391,17 @@ function jackRunLiveOnDisk(array $cfg, string $disk, string $rel): string
     return jpJoin(jpPyParent(jpNorm($cfg['array_disks_glob'])) . "/$disk", $rel);
 }
 
+/**
+ * USO «live» (round 13): the array disk a file of the fetch's set lies on — Unraid's system.LOCATION through /mnt/user, no
+ * other disk asked; null unless one «diskN»
+ */
+function jackRunLiveDiskOf(array $cfg, string $rel): ?string
+{
+    [$exit, $out] = run(['getfattr', '--only-values', '-n', 'system.LOCATION', jpJoin(jpNorm($cfg['user_path']), $rel)], 10);
+    $name = trim((string) $out, "\0 \n");
+    return $exit === 0 && preg_match('/^disk\d{1,3}$/D', $name) ? $name : null;
+}
+
 /** Locations.on_disk(): the real disk paths a file lies on (sorted) */
 function jackRunOnDisk(array $cfg, string $rel): array
 {
@@ -2897,7 +2908,8 @@ final class JackRunner
      * the run's lock. The same checks as the fill: the share's root on the pool, the free space after it (Ms. Moverelli's limit
      * or his minimum), and his budget in total (what his list holds on the pool and this file). Fetched: onto his list (its
      * files' section; the themes' section as it was). Nothing is planned, nothing given back. Result `live`: {rel, disk, bytes,
-     * done, why?} — why: name, source, on_pool, share_root, room, budget, copy.
+     * done, why?, disks?, disk_unknown?} — why: name, source, on_pool, share_root, room, budget, copy; disks: the array disks
+     * the moved files were read from (round 13), disk_unknown: one of them not known.
      */
     private function fetchLive(): int
     {
@@ -2988,6 +3000,7 @@ final class JackRunner
         $this->status->phase('Live (Array -> Cache)', count($jobs), $total);
         // the playing file first; as soon as it is on the pool and checked the result says so (the job switches then), then the rest
         // one by one — a stop asked or the array stopping: nothing new begins, what is done stays done
+        $readFrom = [];          // the array disks read from (round 13: the job puts them to sleep afterwards)
         foreach ($take as $gi => $g) {
             $all = true;
             foreach ($g as $ji => [$f, $fsrc, $fdisk]) {
@@ -2995,6 +3008,8 @@ final class JackRunner
                     $all = false;
                     break 2;
                 }
+                // a file read through the array view: its disk asked before the copy (afterwards it lies on the pool)
+                $from = $fdisk !== '?' ? $fdisk : jackRunLiveDiskOf($cfg, $f->rel);
                 $this->copyAll($loc, [[$f, $fsrc, $fdisk]], 1, 1, true);
                 if (!$f->onCache) {
                     $all = false;
@@ -3009,6 +3024,12 @@ final class JackRunner
                 $files["e$fdst"] = $fdst;
                 jackRunWriteExclude($this->paths->exclude, array_merge(array_values($files), array_values($themes)), array_values($themes));
                 $this->result['live']['bytes_all'] += $f->size;
+                if ($from !== null) {
+                    $readFrom[$from] = true;
+                    $this->result['live']['disks'] = array_keys($readFrom);
+                } else {
+                    $this->result['live']['disk_unknown'] = true;      // its disk not known: not put to sleep afterwards
+                }
                 if ($fdisk !== $disk) {
                     $this->result['live']['other_disk'] = true;     // read from another array disk: it woke for this
                 }

@@ -709,7 +709,14 @@
      "fds": 1,
      "ms": 41
     },
-    "files": 3
+    "files": 3,
+    "sleep": {
+     "result": "slept",
+     "disks": [
+      "disk2",
+      "parity"
+     ]
+    }
    },
    {
     "time": 1791898200,
@@ -731,7 +738,17 @@
      "ms": 63,
      "plays": "pool"
     },
-    "files": 6
+    "files": 6,
+    "sleep": {
+     "result": "partly",
+     "disks": [
+      "disk3"
+     ],
+     "why": "data_busy",
+     "left": {
+      "parity": "data_busy"
+     }
+    }
    },
    {
     "time": 1791894600,
@@ -756,7 +773,12 @@
     "files": 1,
     "episodes": 3,
     "other_disk": true,
-    "cut": true
+    "cut": true,
+    "sleep": {
+     "result": "busy",
+     "disks": [],
+     "why": "array_playback"
+    }
    },
    {
     "time": 1791891200,
@@ -775,7 +797,16 @@
     "switch": {
      "result": "not_needed"
     },
-    "files": 2
+    "files": 2,
+    "sleep": {
+     "result": "busy",
+     "disks": [],
+     "why": "playback",
+     "left": {
+      "disk1": "playback",
+      "parity": "data_busy"
+     }
+    }
    },
    {
     "time": 1791891000,

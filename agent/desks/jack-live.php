@@ -12,8 +12,9 @@ declare(strict_types=1);
  * ways of rounds 1–6 (cutting the player's connection, ending the server's conversion, the players he met, «don't
  * interrupt», the notification about a player) are gone.
  *
- * Three settings in his setup («More»): `live` (off), `live_wait` (minutes a playback must run before he fetches it, 1–30,
- * 2), `live_switch` (off: «switch the running playback inside Unraid (loads gdb)»). The parts:
+ * Four settings in his setup («More»): `live` (off), `live_wait` (minutes a playback must run before he fetches it, 1–30,
+ * 2), `live_switch` (off: «switch the running playback inside Unraid (loads gdb)»), `live_sleep` (on, under the switch:
+ * «afterwards put the disk and parity to sleep» — round 13, the owner 2026-12-04). The parts:
  *
  *   the look     every JACK_LIVE_EVERY s while `live` is on and none of his runs (nor a fetch) goes: his tick starts ONE
  *                child `php agent.php job jack-playing` (jackLiveLookJob()) — the servers' sessions, the candidate
@@ -22,6 +23,8 @@ declare(strict_types=1);
  *                (jackRunCheck(), Unraid's mover, a backup's local part, Ms. Moverelli), then MediaCache's run in its
  *                mode `--live` (jack-run.php: the run's own copy routine for this one file, his lock, his list)
  *   the switch   only with `live_switch`, only after a fetch that passed its size check: jackLiveSwitch() → jackGdbSwitch()
+ *   the sleep    with `live_sleep`, once the whole set is fetched and the playback no longer reads the array: the disks
+ *                read from and parity spun down as Unraid's button does, when nothing else needs them (jackLiveSleep())
  *
  * Files: RAM (RUNDIR_FILES) jack-playing-seen.json (first seen per session and item), jack-playing-ask.json (the candidate
  * handed to the fetch), jack-playing-run.json (the fetch at work); his data folder live.json (what he fetched, ≤ 20),
@@ -56,21 +59,24 @@ $GLOBALS['jackLiveLast'] = 0;            // when the last look was started (hrti
 // ===================================================================== the settings
 
 /**
- * The three settings as they are meant: off unless a real true; the wait an int 1–30 (else the default); the switch
- * (inside Unraid with gdb — round 8: the only way) only with «live». A `live_gdb` of round 7 is read by nothing.
+ * The settings as they are meant: off unless a real true; the wait an int 1–30 (else the default); the switch
+ * (inside Unraid with gdb — round 8: the only way) only with «live». A `live_gdb` of round 7 is read by nothing. Round 13:
+ * `live_sleep` («afterwards put the disk and parity to sleep», ON by default — only a real false turns it off) only with
+ * the switch (without it the playback reads the array copy to its end).
  */
 function jackLiveSettings(?array $s): array
 {
     $wait = $s['live_wait'] ?? null;
     $on = ($s['live'] ?? null) === true;
+    $switch = $on && ($s['live_switch'] ?? null) === true;
     return ['on' => $on, 'wait' => is_int($wait) && $wait >= 1 && $wait <= JACK_LIVE_WAIT_MAX ? $wait : JACK_LIVE_WAIT,
-            'switch' => $on && ($s['live_switch'] ?? null) === true];
+            'switch' => $switch, 'sleep' => $switch && ($s['live_sleep'] ?? null) !== false];
 }
 
-/** jackSave()'s strict check of the three (a key missing keeps what is saved): booleans only, the wait an int 1–30 */
+/** jackSave()'s strict check of the four (a key missing keeps what is saved): booleans only, the wait an int 1–30 */
 function jackLiveSaveCheck(array $in): void
 {
-    foreach (['live', 'live_switch'] as $k) {
+    foreach (['live', 'live_switch', 'live_sleep'] as $k) {
         if (array_key_exists($k, $in) && !is_bool($in[$k])) {
             throw new Problem('bad_request');
         }
@@ -668,6 +674,19 @@ function jackLiveRemember(array $entry, string $dir = JACK_DATA): void
     writeAtomic("$dir/" . JACK_LIVE_LOG, jsonEncode(['v' => 1, 'entries' => $entries]), 0600, 0, 0);
 }
 
+/** One entry of his list given more keys afterwards (the sleep's outcome) — found by its time and file; gone meanwhile: nothing */
+function jackLiveEntrySet(array $entry, array $more, string $dir = JACK_DATA): void
+{
+    $entries = jackLiveEntries($dir);
+    foreach ($entries as $i => $e) {
+        if ($e['time'] === $entry['time'] && ($e['rel'] ?? null) === ($entry['rel'] ?? null) && ($e['result'] ?? null) === ($entry['result'] ?? null)) {
+            $entries[$i] = $more + $e;
+            writeAtomic("$dir/" . JACK_LIVE_LOG, jsonEncode(['v' => 1, 'entries' => $entries]), 0600, 0, 0);
+            return;
+        }
+    }
+}
+
 /**
  * php agent.php job embycache live: the candidate the look handed on — refused like a run (said in his list of what he
  * fetched), else MediaCache's run fetches it under his lock; then, with `live_switch`, the switch (jackLiveSwitch()). One
@@ -759,6 +778,13 @@ function jackLiveJob(array $o = []): int
             $entry['switch'] = $switched;
         }
         jackLiveRemember($entry, $dir);
+        if ($done) {
+            // round 13: the whole set fetched — the disks read from and parity put to sleep when nothing else needs them
+            // (his marker stays meanwhile: no new fetch, a run due waits; the entry gets the outcome afterwards)
+            $sleep = ($o['sleep'] ?? fn (array $a, array $g, array $sw, array $lv): array => jackLiveSleepAfter($a, $g, $sw, $lv, $settings, $dir, $runDir))(
+                $ask, $got, is_array($switched) ? $switched : [], $live);
+            jackLiveEntrySet($entry, ['sleep' => $sleep], $dir);
+        }
         return $done ? 0 : 1;
     } finally {
         if ((int) (readJson("$runDir/" . JACK_LIVE_RUN)['pid'] ?? 0) === $me) {
@@ -837,6 +863,378 @@ function jackLiveSwitch(array $ask, ?array $settings, string $dir = JACK_DATA, a
         $out['told'] = ($o['alarm'] ?? fn (array $a, array $r): bool => jackGdbAlarm($a, $r))($ask, $g);
     }
     return $out;
+}
+
+// ===================================================================== afterwards: the disks and parity to sleep (round 13)
+
+/*
+ * The owner, 2026-12-04: «wenn die Umschaltung inkl. nachholen vom Rest im Ordner fertig ist, soll Jack die Festplatte(n)
+ * spin down machen — auch parity». A live fetch MOVES: the source disk is awake from the playback and the copy, parity from
+ * the deletes. Once the whole set is on the pool and the playback reads it there (switched by gdb, or Unraid held nothing on
+ * the array copy), each disk read from and parity (parity2 too) is spun down exactly as Unraid's own button does
+ * (`emcmd cmdSpindown=<name>`) — never a pool disk, never the flash, never an SSD — unless something still needs it:
+ *   - already asleep (disks.ini `spundown`) → nothing; its spin-down delay ⟦Never⟧ (the disk's own, else ⟦Default spin down
+ *     delay⟧ — disks.ini `spindownDelay` -1 = the default in var.ini, 0 = never) → left (`never`);
+ *   - the array not started, a parity check or rebuild (var.ini mdResync/mdResyncPos), Unraid's mover, a run waiting for the
+ *     fetch, any of the office's long jobs (a backup or its setup, a restore or drill, his runs, Ms. Moverelli's) → all left;
+ *   - another playback the media servers report reads a file on the disk (its system.LOCATION) → that disk left;
+ *   - not quiet: its deletes written out first (`sync -f /mnt/diskN`), then JACK_LIVE_SLEEP_QUIET s in which the disk's
+ *     reads and writes (/sys/block/<its sdX>/stat — measured on Unraid 7.4: /sys/block/mdNp1/stat stays all zero) must not
+ *     move and nothing may be in flight; a file open under /mnt/diskN (/proc/<pid>/fd, shfs's too; ~4 ms for 3000 fds) →
+ *     left. Parity only when its own counters stayed still and every data disk of the set did.
+ * Data disks first, then parity; afterwards disks.ini must say spun down within JACK_LIVE_SLEEP_SETTLE s (else `emcmd`).
+ * The answer for live.json: {result: slept|partly|busy|off|never, disks: [the ones put to sleep], why?, left?: {name: why}}.
+ */
+const JACK_LIVE_SLEEP_QUIET  = 30;         // s a disk must stay still before it is put to sleep
+const JACK_LIVE_SLEEP_STEP   = 5;          // s between two looks for a stop while waiting
+const JACK_LIVE_SLEEP_SETTLE = 15;         // s Unraid gets to show it spun down
+const JACK_LIVE_SLEEP_FDS    = 200000;     // open files looked at, at most (more: «a file is open», nothing put to sleep)
+const JACK_LIVE_SLEEP_WHYS   = ['array_playback', 'array', 'parity_check', 'mover', 'run', 'playback', 'open', 'io', 'data_busy', 'never', 'emcmd'];
+// the office's long jobs (the plugin-update guard's pattern, plugin/unraid-secretary-office.plg) — the live fetch itself left out
+const JACK_LIVE_SLEEP_JOBS   = '#^(?:(?:/usr)?(?:/bin/)?bash \S*/backup/(?:backup|setup)\.sh|(?:\S*/)?php \S*/agent/agent\.php job (?:restore|restore-drill|embycache|gather|moverelli)(?: |$))#';
+
+/** One block device's counters: [reads, writes, in flight] from /sys/block/<dev>/stat — null when not there */
+function jackLiveDevStat(string $dev, string $sys = '/sys/block'): ?array
+{
+    if (!preg_match('/^[a-z][a-z0-9]{1,15}$/D', $dev)) {
+        return null;
+    }
+    $f = preg_split('/\s+/', trim((string) @file_get_contents("$sys/$dev/stat", false, null, 0, 512)));
+    return is_array($f) && count($f) >= 9 && ctype_digit($f[0]) ? [(int) $f[0], (int) $f[4], (int) $f[8]] : null;
+}
+
+/**
+ * Open files under each mount (name => mount): name => count, from every process's fds (shfs holds the real file under
+ * /mnt/diskN for whatever a program opened through /mnt/user). Null: more than $max fds — not looked at to the end.
+ */
+function jackLiveOpenUnder(array $mounts, string $proc = '/proc', int $max = JACK_LIVE_SLEEP_FDS): ?array
+{
+    $count = array_fill_keys(array_keys($mounts), 0);
+    $seen = 0;
+    foreach (@scandir($proc) ?: [] as $pid) {
+        if (!ctype_digit($pid)) {
+            continue;
+        }
+        foreach (@scandir("$proc/$pid/fd") ?: [] as $fd) {
+            if ($fd[0] === '.') {
+                continue;
+            }
+            if (++$seen > $max) {
+                return null;
+            }
+            $l = @readlink("$proc/$pid/fd/$fd");
+            if (!is_string($l) || !str_starts_with($l, '/')) {
+                continue;
+            }
+            foreach ($mounts as $name => $m) {
+                if (str_starts_with($l, rtrim($m, '/') . '/')) {
+                    $count[$name]++;
+                }
+            }
+        }
+    }
+    return $count;
+}
+
+/** One of the office's long jobs at work besides this fetch (their command lines; this process and its parents left out) */
+function jackLiveOfficeJob(string $proc = '/proc', ?int $self = null): bool
+{
+    $self ??= getmypid();
+    foreach (@scandir($proc) ?: [] as $pid) {
+        if (!ctype_digit($pid) || (int) $pid === $self) {
+            continue;
+        }
+        $cmd = str_replace("\0", ' ', (string) @file_get_contents("$proc/$pid/cmdline", false, null, 0, 4096));
+        if (preg_match(JACK_LIVE_SLEEP_JOBS, $cmd) && !preg_match('# job embycache live(?: |$)#', $cmd) && !jackProcUnder($self, (int) $pid, $proc)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/** What else is at work that needs the array now: mover | run — or null (the tests stand in for it) */
+function jackLiveSleepBusy(): ?string
+{
+    if (jackMoverRunning()) {
+        return 'mover';
+    }
+    $backup = function_exists('backupLockHolder') && backupLockHolder() !== null;
+    $her = function_exists('moverelliBusy') && moverelliBusy();
+    return jackLiveHolder() !== null || jackAnyRunning(false) || $backup || $her || jackLiveOfficeJob() ? 'run' : null;
+}
+
+/**
+ * The array disks other playbacks read right now: every session the media servers report with a file in his shares, its disk
+ * by system.LOCATION (a file on the pool is none). Null: a server didn't answer.
+ *
+ * @return list<string>|null
+ */
+function jackLiveSleepPlays(?array $settings, string $dir): ?array
+{
+    try {
+        $env = array_map('strval', jackRunEnv($settings));
+        $cfg = jackLiveConfig($dir, $env);
+    } catch (Throwable) {
+        return null;
+    }
+    $host = new JackPlanLive($env);
+    $disks = [];
+    $all = true;
+    foreach ($cfg['instances'] as $inst) {
+        $sessions = jackLiveAsk($inst, $cfg, $host);
+        if ($sessions === null) {
+            $all = false;
+            continue;
+        }
+        $loc = new JackPlanLocations($cfg, $inst['_mappings'], $inst['_skip']);
+        foreach ($sessions as $s) {
+            $rel = $s['path'] === '' ? null : $loc->relFromDocker($s['path']);
+            if ($rel === null || $rel === '' || !mb_check_encoding($rel, 'UTF-8') || in_array('..', explode('/', $rel), true)) {
+                continue;
+            }
+            $d = jackLiveDisk($cfg, $rel);
+            if ($d !== null) {
+                $disks[$d] = true;
+            }
+        }
+    }
+    return $all ? array_keys($disks) : null;
+}
+
+/** Where jackLiveSleep() looks and acts — every piece a stand-in for the tests */
+function jackLiveSleepHost(array $h = []): array
+{
+    return $h + [
+        'disks'    => fn (): array => readCfg(disksIniFile(), true),
+        'var'      => fn (): array => readCfg($GLOBALS['jackLiveVarIni'] ?? '/var/local/emhttp/var.ini'),
+        'stat'     => fn (string $dev): ?array => jackLiveDevStat($dev),
+        'open'     => fn (array $mounts): ?array => jackLiveOpenUnder($mounts),
+        'busy'     => fn (): ?string => jackLiveSleepBusy(),
+        'plays'    => fn (): ?array => null,
+        'sync'     => fn (string $mount): int => run(['sync', '-f', $mount], 120)[0],
+        'spindown' => fn (string $name): int => run([getenv('OFFICE_EMCMD_BIN') ?: JACK_EMCMD, "cmdSpindown=$name"], 60)[0],
+        'sleep'    => fn (int $s) => sleep($s),
+        'stop'     => fn (): bool => false,
+        'mono'     => fn (): int => jackLiveMono(),
+        'mnt'      => '/mnt',
+        'quiet'    => JACK_LIVE_SLEEP_QUIET,
+        'settle'   => JACK_LIVE_SLEEP_SETTLE,
+    ];
+}
+
+/** disks.ini by disk name (sections are quoted names; `name` wins) */
+function jackLiveSleepIni(array $ini): array
+{
+    $out = [];
+    foreach ($ini as $section => $v) {
+        if (is_array($v)) {
+            $out[(string) ($v['name'] ?? trim((string) $section, '"'))] = $v;
+        }
+    }
+    return $out;
+}
+
+/**
+ * Put the disks read from (data disks first) and — $parity: the fetch deleted on the array — parity to sleep, unless
+ * something needs them (see above). $h: jackLiveSleepHost(). Answer {result, disks, why?, left?}.
+ *
+ * @param list<string> $read
+ */
+function jackLiveSleep(array $read, bool $parity, array $h): array
+{
+    $ini = jackLiveSleepIni(($h['disks'])());
+    $var = ($h['var'])();
+    $default = (string) ($var['spindownDelay'] ?? '0');
+    $targets = [];
+    foreach (array_unique($read) as $name) {
+        $d = $ini[$name] ?? null;
+        // only an array data disk that is there and rotates (an SSD sleeps for nothing; a pool disk or the flash never)
+        if (preg_match('/^disk\d{1,3}$/D', $name) && is_array($d) && ($d['type'] ?? '') === 'Data' && ($d['device'] ?? '') !== '' && ($d['rotational'] ?? '1') !== '0') {
+            $targets[$name] = $d;
+        }
+    }
+    foreach ($parity ? ['parity', 'parity2'] : [] as $name) {
+        $d = $ini[$name] ?? null;
+        if (is_array($d) && ($d['type'] ?? '') === 'Parity' && ($d['device'] ?? '') !== '' && !str_starts_with((string) ($d['status'] ?? ''), 'DISK_NP')
+            && ($d['rotational'] ?? '1') !== '0') {
+            $targets[$name] = $d;
+        }
+    }
+    $left = [];
+    $awake = [];
+    foreach ($targets as $name => $d) {
+        if (($d['spundown'] ?? '0') === '1') {
+            continue;                                      // asleep already: nothing to do
+        }
+        $own = (string) ($d['spindownDelay'] ?? '-1');
+        if ((in_array($own, ['-1', ''], true) ? $default : $own) === '0') {
+            $left[$name] = 'never';                        // its spin-down delay is «Never»: the owner keeps it spinning
+        }
+        $awake[$name] = $d;
+    }
+    $todo = array_diff_key($awake, $left);
+    $global = function () use ($h): ?string {
+        $v = ($h['var'])();
+        if (($v['mdState'] ?? '') !== 'STARTED') {
+            return 'array';
+        }
+        if ((int) ($v['mdResyncPos'] ?? 0) > 0 || (int) ($v['mdResync'] ?? 0) > 0) {
+            return 'parity_check';
+        }
+        return ($h['busy'])();
+    };
+    if ($todo && ($why = $global()) !== null) {
+        $left += array_fill_keys(array_keys($todo), $why);
+        $todo = [];
+    }
+    $slept = [];
+    if ($todo) {
+        // the deletes written out now (the filesystem would write them up to half a minute later — into the window)
+        foreach (array_keys($todo) as $name) {
+            if (str_starts_with($name, 'disk')) {
+                ($h['sync'])("{$h['mnt']}/$name");
+            }
+        }
+        $before = [];
+        foreach ($awake as $name => $d) {
+            $before[$name] = ($h['stat'])((string) $d['device']);
+        }
+        $t0 = ($h['mono'])();
+        $stopped = false;
+        while (($h['mono'])() - $t0 < (int) $h['quiet']) {
+            if (($h['stop'])()) {
+                $stopped = true;
+                break;
+            }
+            ($h['sleep'])(min(JACK_LIVE_SLEEP_STEP, max(1, (int) $h['quiet'] - (($h['mono'])() - $t0))));
+        }
+        $why = $stopped ? 'run' : $global();
+        if ($why !== null) {
+            $left += array_fill_keys(array_keys($todo), $why);
+            $todo = [];
+        }
+        $still = [];
+        foreach ($awake as $name => $d) {
+            $now = ($h['stat'])((string) $d['device']);
+            $still[$name] = $before[$name] !== null && $now !== null && $now[0] === $before[$name][0] && $now[1] === $before[$name][1] && $now[2] === 0;
+        }
+        $data = array_filter(array_keys($todo), fn (string $n): bool => str_starts_with($n, 'disk'));
+        $plays = $data ? ($h['plays'])() : [];
+        $mounts = [];
+        foreach ($data as $name) {
+            $mounts[$name] = "{$h['mnt']}/$name";
+        }
+        $open = $mounts ? ($h['open'])($mounts) : [];
+        foreach ($data as $name) {
+            $why = in_array($name, $plays ?? [], true) ? 'playback' : ($open === null || ($open[$name] ?? 0) > 0 ? 'open' : (!$still[$name] ? 'io' : null));
+            if ($why !== null) {
+                $left[$name] = $why;
+                unset($todo[$name]);
+            }
+        }
+        // parity: only when it stayed still itself and every data disk of the set did (none read, written or held)
+        $dataBusy = array_filter(array_keys($awake), fn (string $n): bool => str_starts_with($n, 'disk') && (!$still[$n] || in_array($left[$n] ?? '', ['playback', 'open'], true)));
+        foreach (array_keys($todo) as $name) {
+            if (str_starts_with($name, 'parity')) {
+                $why = !$still[$name] ? 'io' : ($dataBusy ? 'data_busy' : null);
+                if ($why !== null) {
+                    $left[$name] = $why;
+                    unset($todo[$name]);
+                }
+            }
+        }
+        // data disks first, then parity (the order of $todo: the disks read, then parity, parity2)
+        $asked = [];
+        foreach (array_keys($todo) as $name) {
+            if (($h['spindown'])($name) === 0) {
+                $asked[] = $name;
+            } else {
+                $left[$name] = 'emcmd';
+            }
+        }
+        // what Unraid says afterwards: spun down — or not (it didn't, or the disk can't)
+        $t1 = ($h['mono'])();
+        while ($asked) {
+            $ini = jackLiveSleepIni(($h['disks'])());
+            foreach ($asked as $i => $name) {
+                if (($ini[$name]['spundown'] ?? '0') === '1') {
+                    $slept[] = $name;
+                    unset($asked[$i]);
+                }
+            }
+            if (!$asked || ($h['mono'])() - $t1 >= (int) $h['settle']) {
+                break;
+            }
+            ($h['sleep'])(1);
+        }
+        foreach ($asked as $name) {
+            $left[$name] = 'emcmd';
+        }
+    }
+    $order = array_flip(array_keys($targets));
+    usort($slept, fn (string $a, string $b): int => $order[$a] <=> $order[$b]);
+    uksort($left, fn (string $a, string $b): int => $order[$a] <=> $order[$b]);
+    $result = $slept ? ($left ? 'partly' : 'slept') : ($left && !array_diff($left, ['never']) ? 'never' : ($left ? 'busy' : 'slept'));
+    return ['result' => $result, 'disks' => $slept] + ($left ? ['why' => reset($left), 'left' => $left] : []);
+}
+
+/** A disk's name in a log line: disk2, parity, parity2 */
+function jackLiveSleepNames(array $names): string
+{
+    return count($names) > 1 ? implode(', ', array_slice($names, 0, -1)) . ' and ' . end($names) : (string) ($names[0] ?? '');
+}
+
+/** The log's words for why a disk stays awake */
+function jackLiveSleepWhyText(string $why): string
+{
+    return [
+        'array_playback' => 'the playback still reads the array copy', 'array' => 'the array is not started',
+        'parity_check' => 'a parity check or rebuild is running', 'mover' => 'Unraid\'s mover is at work', 'run' => 'another run is at work',
+        'playback' => 'another playback reads it', 'open' => 'a file on it is open', 'io' => "it was read or written in the last " . JACK_LIVE_SLEEP_QUIET . ' s',
+        'data_busy' => 'a data disk is still in use', 'never' => 'its spin-down delay is Never', 'emcmd' => 'Unraid did not spin it down',
+    ][$why] ?? $why;
+}
+
+/** The outcome in one log line */
+function jackLiveSleepLog(array $r): string
+{
+    $parts = [];
+    if ($r['disks']) {
+        $parts[] = jackLiveSleepNames($r['disks']) . ' put to sleep';
+    }
+    $by = [];
+    foreach ($r['left'] ?? [] as $name => $why) {
+        $by[$why][] = $name;
+    }
+    foreach ($by as $why => $names) {
+        $parts[] = jackLiveSleepNames($names) . ' left awake: ' . jackLiveSleepWhyText($why);
+    }
+    return 'Jack Streamer: live — ' . ($parts ? implode('; ', $parts) : 'disk and parity asleep already');
+}
+
+/**
+ * After a fetch that is done (the playing file and the rest): `live_sleep` off (or the switch off) → off; the playback
+ * still reading the array copy → busy (array_playback), nothing looked at; else jackLiveSleep() for the disks read from
+ * (the fetch's `disks`, else the playing file's) and parity — logged in one line. $h: jackLiveSleepHost()'s stand-ins.
+ */
+function jackLiveSleepAfter(array $ask, array $got, array $switched, array $live, ?array $settings, string $dir, string $runDir, array $h = []): array
+{
+    if (empty($live['sleep'])) {
+        return ['result' => 'off', 'disks' => []];
+    }
+    if (($switched['plays'] ?? null) !== 'pool' && ($switched['result'] ?? null) !== 'not_needed') {
+        $r = ['result' => 'busy', 'disks' => [], 'why' => 'array_playback'];
+        logLine('Jack Streamer: live — disk and parity left awake: ' . jackLiveSleepWhyText('array_playback'));
+        return $r;
+    }
+    $read = is_array($got['disks'] ?? null) && $got['disks'] ? array_values(array_filter($got['disks'], 'is_string')) : [$ask['disk']];
+    $r = jackLiveSleep($read, true, jackLiveSleepHost($h + [
+        'plays' => fn (): ?array => jackLiveSleepPlays($settings, $dir),
+        // a run waits for the fetch (its hold), or asked it to stop: the window ends at once, nothing is put to sleep
+        'stop'  => fn (): bool => is_file("$runDir/" . JACK_LIVE_STOP) || jackLiveHolder($runDir) !== null,
+    ]));
+    logLine(jackLiveSleepLog($r));
+    return $r;
 }
 
 // ===================================================================== his page

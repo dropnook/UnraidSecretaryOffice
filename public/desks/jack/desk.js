@@ -1380,6 +1380,27 @@ function liveSwitchText(sw) {
   } else return '';
   return text + ' ' + T(sw.plays === 'pool' ? 'live.plays.pool' : 'live.plays.array');
 }
+/** Why a disk stays awake after a fetch (jack-live.php JACK_LIVE_SLEEP_WHYS) */
+const SLEEP_WHYS = ['array_playback', 'array', 'parity_check', 'mover', 'run', 'playback', 'open', 'io', 'data_busy', 'never', 'emcmd'];
+/** A disk's name as the line says it: disk2 as Unraid names it, parity and parity2 in words */
+const sleepName = (n) => (n === 'parity' || n === 'parity2' ? T(`live.sleep.${n}`) : String(n));
+/**
+ * What became of the disks after a fetch (round 13, jackLiveSleep()): «Put to sleep: disk2, parity» and/or «Keeps running:
+ * disk3 — why», one line per reason; off, or nothing to do (all asleep already): nothing. An entry of an older agent: nothing.
+ */
+function liveSleepLines(sl) {
+  if (!sl || typeof sl !== 'object' || !['slept', 'partly', 'busy', 'never'].includes(sl.result)) return [];
+  const out = [];
+  const slept = Array.isArray(sl.disks) ? sl.disks.filter((d) => typeof d === 'string') : [];
+  if (slept.length) out.push(T('live.sleep.slept', { disks: slept.map(sleepName).join(', ') }));
+  const by = {};
+  Object.entries(sl.left && typeof sl.left === 'object' ? sl.left : {}).forEach(([n, why]) => { (by[why] = by[why] || []).push(n); });
+  // the playback still reads the array copy: no disk was looked at — one line without names
+  if (!Object.keys(by).length && sl.why === 'array_playback') out.push(T('live.sleep.left_all', { why: T('live.sleep.why.array_playback') }));
+  Object.entries(by).forEach(([why, names]) => out.push(T('live.sleep.left', { disks: names.map(sleepName).join(', '),
+    why: T(`live.sleep.why.${SLEEP_WHYS.includes(why) ? why : 'io'}`) })));
+  return out;
+}
 function liveEntryRow(e) {
   const row = el('div', 'row nocheck');
   const main = el('div', 'row-main');
@@ -1398,6 +1419,8 @@ function liveEntryRow(e) {
   const line = e.result === 'fetched' ? liveSwitchText(e.switch)
     : T(e.result === 'refused' ? 'live.line.refused' : 'live.line.not_fetched', { why: liveWhy(e.why || 'failed') });
   if (line) main.appendChild(el('div', 'row-meta jo-live-line', line));
+  // round 13: the disk(s) and parity put to sleep afterwards — or which stay awake and why (nothing while it was off)
+  if (e.result === 'fetched') liveSleepLines(e.sleep).forEach((l) => main.appendChild(el('div', 'row-meta jo-live-line', l)));
   if (e.result === 'fetched' && e.cut === true) main.appendChild(el('div', 'row-meta jo-live-line', T('live.cut')));
   if (e.result === 'fetched' && e.other_disk === true) {
     const l = el('div', 'row-meta jo-live-line', T('live.other_disk'));
@@ -1886,6 +1909,7 @@ function initForm() {
       live: set.live === true,
       live_wait: Number.isInteger(set.live_wait) && set.live_wait >= 1 && set.live_wait <= LIVE_WAIT_MAX ? set.live_wait : LIVE_WAIT,
       live_switch: set.live_switch === true,     // round 8: the switch inside Unraid with gdb (jack-gdb.php) — the only one
+      live_sleep: set.live_sleep !== false,      // round 13: afterwards the disk and parity to sleep — on unless a real false
     },
   };
   formStart = formKey();
@@ -2096,7 +2120,7 @@ function setPersonBudget(p, value) {
   if (value) form.budgets[p.ids[0]] = value;
 }
 /** Reading from the array as it comes (MediaCache's default), from every disk at once; the way back is always Unraid's move binary (1.65.0) */
-const MORE_DEFAULTS = { array_source: 'user0', parallel_disks: true, themes: false, live: false, live_wait: 2, live_switch: false };
+const MORE_DEFAULTS = { array_source: 'user0', parallel_disks: true, themes: false, live: false, live_wait: 2, live_switch: false, live_sleep: true };
 /** «live»: the wait's default and bounds in minutes (jack-live.php JACK_LIVE_WAIT, JACK_LIVE_WAIT_MAX) */
 const LIVE_WAIT = 2;
 const LIVE_WAIT_MAX = 30;
@@ -2929,8 +2953,13 @@ const gdbSize = () => fmt.size(Number((((state && state.live) || {}).gdb_status 
  */
 function switchField(v) {
   const box = el('div', 'jo-set jo-live-gdb');
-  box.appendChild(check(T('setup.live_switch', { size: gdbSize() }), v.live_switch, (yes) => { v.live_switch = yes; note.hidden = !note.textContent || yes !== saved; },
+  box.appendChild(check(T('setup.live_switch', { size: gdbSize() }), v.live_switch, (yes) => { v.live_switch = yes; note.hidden = !note.textContent || yes !== saved; sleep.hidden = !yes; },
     T('setup.live_switch_hint')));
+  // round 13 (the owner): afterwards the disk(s) and parity to sleep — on by default, indented under the switch, shown only
+  // while it is ticked (without it the playback reads the array copy to its end: nothing to put to sleep)
+  const sleep = check(T('setup.live_sleep'), v.live_sleep !== false, (yes) => { v.live_sleep = yes; }, T('setup.live_sleep_hint'));
+  sleep.classList.add('jo-live-sleep');
+  sleep.hidden = !v.live_switch;
   const lv = (state && state.live) || {};
   const st = lv.gdb_status || {};
   const saved = lv.switch === true;
@@ -2945,6 +2974,7 @@ function switchField(v) {
   note.hidden = !note.textContent || v.live_switch !== saved;
   box.appendChild(note);
   box.appendChild(moreFold('gdb', T('setup.live_switch_more')));
+  box.appendChild(sleep);
   return box;
 }
 /**
@@ -3363,6 +3393,7 @@ async function saveSetup(e) {
     live: v.live === true,
     live_wait: v.live_wait,
     live_switch: v.live_switch === true,
+    live_sleep: v.live_sleep !== false,
   };
   const j = await act('save', { settings });
   if (!j) return;
