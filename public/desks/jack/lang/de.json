@@ -394,7 +394,7 @@
   "setup.live_what.not_2": "Die laufende Datei liegt schon auf dem Pool.",
   "setup.live_what.runs": "Regeln mit anderen Läufen und aktiven Jobs",
   "setup.live_what.runs_1": "Ein fälliger Lauf wartet auf mein Holen. Das gilt für meine Läufe, die von Frau Moverelli und für Backups. Nach Zeitplan und von Hand gestartet.",
-  "setup.live_what.runs_2": "Nach 60 Minuten höre ich nach der aktuellen Datei auf. Nach 90 Minuten breche ich auch diese ab. Der Rest bleibt auf dem Array. Dann startet der Lauf oder das Backup.",
+  "setup.live_what.runs_2": "Nach 60 Minuten hole ich nur noch die aktuelle Datei fertig. Nach 90 Minuten breche ich auch sie ab. Was fehlt, bleibt auf dem Array, und die wartenden Läufe oder Herr Backupsi starten.",
   "setup.live_what.switch": "Mit dem Umstellen",
   "setup.live_what.switch_1": "Die laufende Datei liegt geprüft auf dem Pool. Gleich dann stelle ich um. Den Rest hole ich danach.",
   "setup.live_what.switch_2": "Ich stelle in Unraid selbst um. Der Player liest dann die Kopie im Pool und merkt nichts. Getestet mit Jellyfin, Emby und Plex, auch beim Umwandeln.",

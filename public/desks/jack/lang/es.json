@@ -394,7 +394,7 @@
   "setup.live_what.not_2": "El archivo en reproducción ya está en el pool.",
   "setup.live_what.runs": "Reglas con otras ejecuciones y trabajos activos",
   "setup.live_what.runs_1": "Una ejecución pendiente espera a que traiga la película. Vale para mis ejecuciones, las de la señora Moverelli y las copias. Programadas o iniciadas a mano.",
-  "setup.live_what.runs_2": "Tras 60 minutos, paro después del archivo actual. Tras 90 minutos, cancelo también ese. El resto se queda en el array. Luego arranca la ejecución o la copia de seguridad.",
+  "setup.live_what.runs_2": "Tras 60 minutos solo termino el archivo actual. Tras 90 minutos, cancelo también ese. Lo que falta se queda en el array, y arrancan las ejecuciones en espera o el Señor Backupsi.",
   "setup.live_what.switch": "Con el cambio",
   "setup.live_what.switch_1": "El archivo en reproducción está en el pool, comprobado. Enseguida cambio. El resto lo traigo después.",
   "setup.live_what.switch_2": "Cambio dentro del propio Unraid. El reproductor lee luego la copia del pool y no nota nada. Probado con Jellyfin, Emby y Plex, también al convertir.",

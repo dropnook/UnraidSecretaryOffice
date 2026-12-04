@@ -394,7 +394,7 @@
   "setup.live_what.not_2": "The playing file is on the pool already.",
   "setup.live_what.runs": "Rules with other runs and active jobs",
   "setup.live_what.runs_1": "A due run waits for my fetch. This holds for my runs, Ms. Moverelli's and backups. Scheduled or started by hand.",
-  "setup.live_what.runs_2": "After 60 minutes I stop after the current file. After 90 minutes I cancel that one too. The rest stays on the array. Then the run or the backup starts.",
+  "setup.live_what.runs_2": "After 60 minutes I only finish the current file. After 90 minutes I cancel that one too. What's missing stays on the array, and the waiting runs or Mr. Backupsy start.",
   "setup.live_what.switch": "With switching",
   "setup.live_what.switch_1": "The playing file lies checked on the pool. Right then I switch. I fetch the rest after that.",
   "setup.live_what.switch_2": "I switch inside Unraid itself. The player then reads the pool copy and notices nothing. Tested with Jellyfin, Emby and Plex, also while converting.",
