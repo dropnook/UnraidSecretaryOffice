@@ -57,6 +57,7 @@ async function load(fresh) {
 function took(j) {
   if (j.ok && j.state) stateIn(j.state);
   if (view && page === 'main') render();
+  else if (view && page === 'setup') gdbNoteAgain();
   scheduleProgress();
 }
 
@@ -2942,24 +2943,12 @@ function liveField(v) {
   box.appendChild(liveWhat());
   return box;
 }
-/** gdb's packages by their size (jack-gdb.php JACK_GDB_PKGS, as his state says) */
-const gdbSize = () => fmt.size(Number((((state && state.live) || {}).gdb_status || {}).bytes) || 0);
 /**
- * «Switch the running playback in Unraid (loads the helper program gdb, its size, onto the flash)» (round 8: the one
- * switch, jack-gdb.php; off by default; round 10: what it loads in the label — ticking it and «Save» is the consent, no
- * dialog): the setting, and what the saved one has come to — gdb being fetched (the wave), ready with its version, not
- * ready and why (nothing is switched until then; too little room on the flash: how much is free and needed). Nothing
- * about the state while the form differs from it. «More about this»: what gdb is and where it comes from.
+ * The line under the switch: what the saved switch has come to (switchField()). While gdb is fetched the setup page
+ * looks again every 3 s (gdbFollow(), gdbNoteAgain()) and only this line is drawn anew — the wave goes once gdb is
+ * ready or failed, and nothing typed in the form is touched (1.97.1, the owner: «when it is done the wave goes»).
  */
-function switchField(v) {
-  const box = el('div', 'jo-set jo-live-gdb');
-  box.appendChild(check(T('setup.live_switch', { size: gdbSize() }), v.live_switch, (yes) => { v.live_switch = yes; note.hidden = !note.textContent || yes !== saved; sleep.hidden = !yes; },
-    T('setup.live_switch_hint')));
-  // round 13 (the owner): afterwards the disk(s) and parity to sleep — on by default, indented under the switch, shown only
-  // while it is ticked (without it the playback reads the array copy to its end: nothing to put to sleep)
-  const sleep = check(T('setup.live_sleep'), v.live_sleep !== false, (yes) => { v.live_sleep = yes; }, T('setup.live_sleep_hint'));
-  sleep.classList.add('jo-live-sleep');
-  sleep.hidden = !v.live_switch;
+function gdbNote(v) {
   const lv = (state && state.live) || {};
   const st = lv.gdb_status || {};
   const saved = lv.switch === true;
@@ -2973,7 +2962,44 @@ function switchField(v) {
   else if (saved && st.state === 'failed' && st.why === 'space' && Number(st.need) > 0) note.textContent = T('setup.live_gdb_state.space', { free: fmt.size(Number(st.free) || 0), need: fmt.size(Number(st.need)) });
   else if (saved && st.state === 'failed') note.textContent = T('setup.live_gdb_state.failed', { why: T(`setup.live_gdb_why.${GDB_WHYS.includes(st.why) ? st.why : 'runs'}`) });
   note.hidden = !note.textContent || v.live_switch !== saved;
-  box.appendChild(note);
+  return note;
+}
+/** gdb being fetched for the saved switch (gdbNote()): the setup page keeps looking until it is ready or failed */
+const gdbFetching = () => { const lv = (state && state.live) || {}; return lv.switch === true && (lv.gdb_status || {}).state === 'fetching'; };
+/** His state looked at again on the setup page: the gdb line drawn anew in its place (the form as it is) */
+function gdbNoteAgain() {
+  const old = view && form && view.querySelector('.jo-live-gdb-state');
+  if (old) old.replaceWith(gdbNote(form.values));
+  gdbFollow();
+}
+/** While gdb is fetched on the setup page: his state asked for again every 3 s (the office's own look is once a minute) */
+let gdbTimer = null;
+function gdbFollow() {
+  clearTimeout(gdbTimer);
+  gdbTimer = null;
+  if (view && page === 'setup' && gdbFetching()) gdbTimer = setTimeout(() => { gdbTimer = null; if (view && page === 'setup') load(false); }, POLL);
+}
+/** gdb's packages by their size (jack-gdb.php JACK_GDB_PKGS, as his state says) */
+const gdbSize = () => fmt.size(Number((((state && state.live) || {}).gdb_status || {}).bytes) || 0);
+/**
+ * «Switch the running playback in Unraid (loads the helper program gdb, its size, onto the flash)» (round 8: the one
+ * switch, jack-gdb.php; off by default; round 10: what it loads in the label — ticking it and «Save» is the consent, no
+ * dialog): the setting, and what the saved one has come to — gdb being fetched (the wave), ready with its version, not
+ * ready and why (nothing is switched until then; too little room on the flash: how much is free and needed). Nothing
+ * about the state while the form differs from it. «More about this»: what gdb is and where it comes from.
+ */
+function switchField(v) {
+  const box = el('div', 'jo-set jo-live-gdb');
+  box.appendChild(check(T('setup.live_switch', { size: gdbSize() }), v.live_switch, (yes) => { v.live_switch = yes; const n = box.querySelector('.jo-live-gdb-state'); if (n) n.hidden = !n.textContent || yes !== saved; sleep.hidden = !yes; },
+    T('setup.live_switch_hint')));
+  // round 13 (the owner): afterwards the disk(s) and parity to sleep — on by default, indented under the switch, shown only
+  // while it is ticked (without it the playback reads the array copy to its end: nothing to put to sleep)
+  const sleep = check(T('setup.live_sleep'), v.live_sleep !== false, (yes) => { v.live_sleep = yes; }, T('setup.live_sleep_hint'));
+  sleep.classList.add('jo-live-sleep');
+  sleep.hidden = !v.live_switch;
+  const saved = ((state && state.live) || {}).switch === true;
+  box.appendChild(gdbNote(v));      // the line looked up again on a tick: gdbNoteAgain() may have put a new one in its place
+  gdbFollow();
   box.appendChild(moreFold('gdb', T('setup.live_switch_more')));
   box.appendChild(sleep);
   return box;
@@ -3617,7 +3643,7 @@ Office.desk({
     await load(false);
     if (whole && view === root && state && sw.active()) sw.pick('', 'route');
   },
-  unmount() { if (page === 'setup' && formChanged()) Office.toast(T('setup.left_unsaved')); view = null; saveGate = null; clearTimeout(outTimer); clearTimeout(progTimer); progTimer = null; progBox = null; startKicks = 0; letGoNote = null; },
+  unmount() { if (page === 'setup' && formChanged()) Office.toast(T('setup.left_unsaved')); view = null; clearTimeout(gdbTimer); gdbTimer = null; saveGate = null; clearTimeout(outTimer); clearTimeout(progTimer); progTimer = null; progBox = null; startKicks = 0; letGoNote = null; },
   letGo: letGoPart,
   poll() { if (page === 'main') { load(false); peekRun(); } },
   greetOk,
