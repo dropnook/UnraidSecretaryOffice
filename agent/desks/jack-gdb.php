@@ -26,9 +26,10 @@ declare(strict_types=1);
  *   off           the RAM copy and the marker go; nothing of it runs. The packages stay on the flash (switched on again,
  *                 nothing is fetched); the plugin's remove takes them too.
  *
- * Unraid 7.3.x: gdb 18.1 needs glibc ≥ 2.42 and GLIBCXX_3.4.31. Unraid 7.3.4 (USOPartner, glibc 2.44): see the round-8
- * measurement in docs/DEVELOPMENT.md. A version whose glibc is older can't run it — gdb --version fails, the page says
- * so, and nothing is switched (the playback reads the array copy to its end).
+ * Unraid 7.3.x: gdb 18.1 needs glibc ≥ 2.42 and GLIBCXX_3.4.31. Unraid 7.3.4 (USOPartner, glibc 2.44) runs this very set,
+ * measured 2026-12-04: gdb --version 18.1, 300 switches through a share with 5 readers checking every byte, 0 errors
+ * (docs/DEVELOPMENT.md). A version whose glibc is older (not verified which 7.3.x that would be) can't run it — gdb
+ * --version fails, the page says so, and nothing is switched (the playback reads the array copy to its end).
  */
 
 const JACK_GDB_RELEASES = 'https://github.com/dropnook/UnraidSecretaryOffice/releases/download/';   // + v<version>/<file>

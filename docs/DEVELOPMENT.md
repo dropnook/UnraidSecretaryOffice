@@ -748,21 +748,36 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   files + trickplay, the next episodes as `episodeCap()`; never a second copy of those rules), the playing file first, the
   switch as soon as the run's result says it is done (`jackLiveFetch()` polls), the rest after; a next episode read from
   another disk is said on the page with «Consolidate folders».
-  The next run keeps it while it plays (protected) or as «resume», else gives it back as any other file. `live_switch`:
-  shfs's open files read (never attached to); Jellyfin/Emby converting (round 3; the `ActiveEncodings` call is out — neither
-  names the play session in `/Sessions`) → SIGTERM (never SIGKILL) to the server's own children whose program is exactly
-  `ffmpeg` and which have exactly this film open, their segment pattern read first (none: not switched); then on Jellyfin
-  (HLS muxer) the highest-numbered segment of exactly that pattern removed (safe absolute pattern, no symlink step), on Emby
-  (segment muxer) kept — a removed one is 404 for good there; a zombie counts as ended; Plex converting → nothing; direct → `nsenter -t <pid> -n ss -K` (the peer as ss printed it; success = gone at the re-look) of
-  the ONE connection from the player's address that carried ≥ 16 MB (two: refused), only when the listener in that
-  namespace is the media server itself (comm/cmdline — never a proxy that publishes the address) and exactly one session of
-  that server — idle or file-less ones too — has that address. shfs's link of the unlinked array copy ends « (deleted)».
-  After 30 s: back + pool copy open = switched (fine, count 0), gone = not_back (round 5: never an automatic «never again» —
-  one officeNotify warning a player a day, further stops only counted; the owner sets a player to «leave» on the page),
-  gone in the film's last 5 % = ended, no answer = unclear (nothing learnt). Refusals because
-  something else was at work leave the playback a candidate (`jack-playing-tried.json` only for attempted fetches); the
-  refusals are asked inside the movers' start lock; waits on the monotonic clock. His page: under his runs
-  (live.json ≤ 20, live-players.json).
+  The next run keeps it while it plays (protected) or as «resume», else gives it back as any other file.
+  **The switch (round 8, the owner 2026-12-04: gdb only)** — `live_switch` (shown only with `live`; round 7's `live_gdb`
+  is read by nothing): after a fetch whose size check passed, `jackLiveSwitch()` → `jackGdbSwitch()` (agent/desks/jack-gdb.php):
+  gdb attaches to Unraid's shfs of /mnt/user and moves every fd it holds on the unlinked array copy (« (deleted)») onto the
+  pool copy (open O_RDONLY, lseek to the old position, dup2, close — never O_CREAT; argv through proc_open, no shell) —
+  nothing interrupted, every player, every server, direct play and conversion alike. Results in live.json: `unraid`
+  (switched; `plays` pool), `not_needed` (shfs holds nothing on the array copy), `none` (why: settings or a refusal —
+  size, gdb_missing, gdb_runs_not, no_shfs, …), `failed` (after gdb ran: timeout | gdb | not_moved | shfs_gone |
+  mount_gone; the last two one alert `live_shfs_gone`, «stop and start the array»), `off` (switch off). Without the switch
+  nothing else is tried: the running playback reads the array copy to its end, the next one reads the pool (`plays` array,
+  said on his page). Round 7's ways are gone for good: no connection cut (`ss -K`), no conversion ended (SIGTERM ffmpeg), no
+  segment removed, no player list / «don't interrupt» / player notifications (live-players.json is left as it is, read by nothing).
+  **gdb, our own copy** (decision «a», 2026-12-04): the official Slackware packages gdb-18.1 and python3-3.12.16 (only
+  `libpython3.12.so.1.0` is unpacked) are assets of every USO GitHub release, the source tarballs and SlackBuilds beside
+  them (THIRD-PARTY.md); `JACK_GDB_PKGS` / `JACK_GDB_SOURCES` pin size + sha256, one asset per line (tools/release-lib.sh
+  `rl_gdb_assets()` reads exactly these lines). The plugin downloads from
+  `https://github.com/dropnook/UnraidSecretaryOffice/releases/download/v<version>/<file>` (`jackGdbUrl()`; https only, redirects
+  https only; `OFFICE_GDB_URL` the tests' stand-in) — Slackware is never contacted. Flash `gdb/` + marker `on`, RAM
+  `/usr/local/lib/unraid-secretary-office/gdb`; the .plg unpacks at install while `on`. tools/release.sh attaches the six
+  assets in step 9 (`rl_gdb_attach`: name + size compared, `--clobber`, a second run uploads nothing; cache
+  `gdb_assets_dir`, else the pinned source URL, else an earlier release) and checks them in step 11.
+  **Unraid 7.3** (glibc): gdb-18.1 needs glibc ≥ 2.42 and GLIBCXX_3.4.31.
+  Measured 2026-12-04 on 7.3.4 (USOPartner, glibc 2.44): the same set downloads, unpacks and runs (`gdb --version` 18.1),
+  300 switches through a share with 5 readers checking every byte and share load: 0 errors, 0 wrong bytes, gdb median 39 ms,
+  max 81 ms — so no «7.3» caveat and no second set. A 7.3.x with an older glibc (not verified which, if any): `gdb --version`
+  fails → `gdb_runs_not`, the page says gdb doesn't run on this Unraid, nothing is switched. Round 8 also measured: Tower 7.4.0
+  2100 switches (0 errors, median 38 / p95 80 / max 141 ms), test3 7.4.0 Jellyfin/Emby/Plex direct + conversion each switched
+  (63–330 ms), the players ran on, the array disk read 0 MB afterwards.
+  Refusals because something else was at work leave the playback a candidate (`jack-playing-tried.json` only for attempted
+  fetches); the refusals are asked inside the movers' start lock; waits on the monotonic clock. His page: under his runs (live.json ≤ 20).
   **A run due while a fetch copies waits** (round 5, 2b; `jackLiveHold()`): his runs that move files (`jackJob()`), the
   joint run (`nightRun()`, host key `live_hold`) and a backup — on schedule (`nightOrderBackupJob()`) and by hand
   (`backupStart()` → `job backup-live` before backup.sh) — wait, never skipped, on the monotonic clock. At 60 min the
@@ -773,7 +788,7 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   his record `jack_live_stuck`, hers `moverelli_live_stuck`, the backup a warning (`notify.live_stuck`). The waiting job holds `jack-live-hold-<who>.lock` (RAM): no new fetch meanwhile
   (`jackLiveHolder()`). The run's record: `live_wait` {seconds, stopped}; the backup's: engine 2.86 `order` `waited_live`.
   While it waits the pages show it (`jack-<tool>-wait.json` why `live`; the backup's `live_wait`). The page starts no
-  longer refuse because of a fetch alone (`jackAnyRunning(false)`); a second start while one waits is refused. No gdb, nothing inside shfs, nothing relying on the page cache. `testJackLive`.
+  longer refuse because of a fetch alone (`jackAnyRunning(false)`); a second start while one waits is refused. Nothing relies on the page cache. `testJackLive`, `testJackLiveGdb`.
   **«Check the structure…»** (agent/desks/jack-structure.php, under his shares; 2026-11-07): only on the user's click, one job
   `jack-structure` started from his tick, only the media servers' API (never a stat on /mnt, nothing moved or renamed):
   `flat_movie`, `shared_folder` (one finding per folder), `flat_series`, a path no mapping covers `unmapped` (counted, not

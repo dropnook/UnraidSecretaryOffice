@@ -1521,6 +1521,7 @@ function jackSave(mixed $in): array
     }
     $cfg = jackTools($cfg);                       // a fill_tool/cleanup_tool the request carries is ignored: MediaCache's own
     unset($cfg['give_back_unwatched_days']);           // the wizard's, read by nothing (create_share_root: as it was)
+    unset($cfg['live_gdb']);                           // round 7's second live switch, read by nothing since round 8
     $cfg['cache_budget'] = strtoupper(str_replace(' ', '', is_string($cfg['cache_budget'] ?? null) ? $cfg['cache_budget'] : ''));
     jackBudgetCheck($cfg['cache_budget'], $persons, jackPoolSizes()[rtrim((string) ($cfg['cache_path'] ?? ''), '/')] ?? null);
     if (!in_array($cfg['cache_path'] ?? '', jackPools(), true)) {

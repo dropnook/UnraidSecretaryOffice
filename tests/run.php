@@ -1798,7 +1798,8 @@ function testJackLive(): void
         array_map($refused, [[], ['live' => true, 'live_wait' => 1, 'live_switch' => false], ['live_wait' => 30], ['live' => 'true'], ['live_switch' => 1],
             ['live_wait' => 0], ['live_wait' => 31], ['live_wait' => '2'], ['live_wait' => 2.0], ['live' => null], ['live_gdb' => false], ['live_gdb' => 1], ['live_gdb' => 'on']]));
     check('live settings: his settings the page sends and sees, checked in his save before they are taken',
-        !array_diff(['live', 'live_wait', 'live_switch'], JACK_SETTINGS) && !str_contains((string) file_get_contents(OFFICE_DIR . '/agent/desks/jack.php'), "'live_gdb'") && str_contains((string) file_get_contents(OFFICE_DIR . '/agent/desks/jack.php'), "    jackLiveSaveCheck(\$in);\n    foreach (JACK_SETTINGS as \$k) {"));
+        !array_diff(['live', 'live_wait', 'live_switch'], JACK_SETTINGS) && !str_contains(str_replace("    unset(\$cfg['live_gdb']);", '', (string) file_get_contents(OFFICE_DIR . '/agent/desks/jack.php')), "'live_gdb'")
+        && str_contains((string) file_get_contents(OFFICE_DIR . '/agent/desks/jack.php'), "    unset(\$cfg['live_gdb']);") && str_contains((string) file_get_contents(OFFICE_DIR . '/agent/desks/jack.php'), "    jackLiveSaveCheck(\$in);\n    foreach (JACK_SETTINGS as \$k) {"));
     foreach (['en', 'de', 'it', 'fr', 'es'] as $l) {
         $lang = readJson(OFFICE_WEB . "/desks/jack/lang/$l.json") ?? [];
         check("live lang $l: the three settings with their hints", !array_diff_key(array_flip(['setup.live', 'setup.live_hint', 'setup.live_wait', 'setup.live_wait_hint',
