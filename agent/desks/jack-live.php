@@ -1236,7 +1236,7 @@ function jackLiveSleepWhyText(string $why): string
     ][$why] ?? $why;
 }
 
-/** The outcome in one log line */
+/** The outcome in one log line (after «Jack Streamer: ») */
 function jackLiveSleepLog(array $r): string
 {
     $parts = [];
@@ -1250,7 +1250,7 @@ function jackLiveSleepLog(array $r): string
     foreach ($by as $why => $names) {
         $parts[] = jackLiveSleepNames($names) . ' left awake: ' . jackLiveSleepWhyText($why);
     }
-    return 'Jack Streamer: live — ' . ($parts ? implode('; ', $parts) : 'disk and parity asleep already');
+    return 'live — ' . ($parts ? implode('; ', $parts) : 'disk and parity asleep already');
 }
 
 /**
@@ -1274,7 +1274,7 @@ function jackLiveSleepAfter(array $ask, array $got, array $switched, array $live
         // a run waits for the fetch (its hold), or asked it to stop: the window ends at once, nothing is put to sleep
         'stop'  => fn (): bool => is_file("$runDir/" . JACK_LIVE_STOP) || jackLiveHolder($runDir) !== null,
     ]));
-    logLine(jackLiveSleepLog($r));
+    logLine('Jack Streamer: ' . jackLiveSleepLog($r));
     return $r;
 }
 

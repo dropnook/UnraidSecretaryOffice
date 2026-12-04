@@ -2665,9 +2665,9 @@ function testJackLive(): void
         'disks' => fn (): array => [], 'var' => fn (): array => ['mdState' => 'STARTED']]);
     same('live sleep after: switched by gdb, or nothing to switch — the sleep goes on (here: no disk known to this stand-in, nothing to do)',
         [['result' => 'slept', 'disks' => []], ['result' => 'slept', 'disks' => []]], [$after(['disks' => ['disk2']], ['result' => 'unraid', 'plays' => 'pool']), $after([], ['result' => 'not_needed'])]);
-    same('live sleep: the log line says what was done and why not', ['Jack Streamer: live — disk2 and parity put to sleep',
-        'Jack Streamer: live — disk2 put to sleep; parity left awake: it was not still for 30 s in a row within 180 s',
-        'Jack Streamer: live — disk2 and parity left awake: another playback reads it'],
+    same('live sleep: the log line says what was done and why not', ['live — disk2 and parity put to sleep',
+        'live — disk2 put to sleep; parity left awake: it was not still for 30 s in a row within 180 s',
+        'live — disk2 and parity left awake: another playback reads it'],
         [jackLiveSleepLog(['result' => 'slept', 'disks' => ['disk2', 'parity']]), jackLiveSleepLog(['result' => 'partly', 'disks' => ['disk2'], 'left' => ['parity' => 'io']]),
          jackLiveSleepLog(['result' => 'busy', 'disks' => [], 'left' => ['disk2' => 'playback', 'parity' => 'playback']])]);
     // the pieces that read the host: a device's counters, the open files, the office's jobs — in a stand-in /sys and /proc
