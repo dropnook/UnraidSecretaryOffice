@@ -1592,11 +1592,18 @@ function testJackRun(): void
     same('run: --release with RELEASE_THEMES (his let-go) — the theme.mp3 back too, the list empty, the themes state reset', [0, [], '', [], false],
         [$exit, $pool, $list, readJson("$t/data/mediacache_themes.json")['items'] ?? null, $st['themes']['kept'] ?? null]);
 
-    // (7) theme.mp3 stays on the pool: looked at, fetched the fill's way, in its own section; the next run looks at nothing again
+    // (7) theme.mp3 stays on the pool: looked at, fetched the fill's way, in its own section; the next run looks at nothing again.
+    // The server's library: films inside collections too (CollapseBoxSetItems=false), then which have a theme song (HasThemeSong=true;
+    // every title named: the other half asked, one item, to tell «all have one» from «the filter ignored»)
+    $libUrl = fn (string $what, int $limit = 2000): string => "$emby/Items?Recursive=true&IncludeItemTypes=Movie%2CSeries&CollapseBoxSetItems=false&{$what}EnableImages=false&EnableUserData=false&StartIndex=0&Limit=$limit";
+    $libAsk = function (array $items, array $has, ?array $hasNo = null) use ($libUrl, $key): array {
+        $pick = fn (array $ids): array => ['Items' => array_values(array_filter($items, fn (array $i): bool => in_array($i['Id'], $ids, true)))];
+        return [[$libUrl('Fields=Path%2CDateCreated&'), $key, ['Items' => $items]], ...($items ? [[$libUrl('HasThemeSong=true&'), $key, $pick($has)]] : []),
+                ...($hasNo !== null ? [[$libUrl('HasThemeSong=false&', 1), $key, $pick($hasNo)]] : [])];
+    };
     [$t, $env, $tape] = $world(['array' => $files + ['Filme/A/theme.mp3' => 30, 'Filme/C/theme.mp3' => 40, 'Filme/C/c.mkv' => 50, 'Serien/S/theme.mp3' => 20], 'settings' => ['themes' => true]]);
-    $lib = fn (): JackPlanTape => jackPlanTestTape("$t/side/lib.jsonl", [["$emby/Items?Recursive=true&IncludeItemTypes=Movie%2CSeries&Fields=Path%2CDateCreated&EnableImages=false&EnableUserData=false&StartIndex=0&Limit=2000", $key,
-        ['Items' => [['Id' => 'a', 'Type' => 'Movie', 'Path' => '/m/Filme/A/a.mkv', 'DateCreated' => '2026-01-01T00:00:00.000Z'], ['Id' => 'c', 'Type' => 'Movie', 'Path' => '/m/Filme/C/c.mkv'],
-                   ['Id' => 's', 'Type' => 'Series', 'Path' => '/m/Serien/S'], ['Id' => 'f', 'Type' => 'Movie', 'Path' => '/m/Filme/flach.mkv']]]]]);
+    $lib = fn (): JackPlanTape => jackPlanTestTape("$t/side/lib.jsonl", $libAsk([['Id' => 'a', 'Type' => 'Movie', 'Path' => '/m/Filme/A/a.mkv', 'DateCreated' => '2026-01-01T00:00:00.000Z'],
+        ['Id' => 'c', 'Type' => 'Movie', 'Path' => '/m/Filme/C/c.mkv'], ['Id' => 's', 'Type' => 'Series', 'Path' => '/m/Serien/S'], ['Id' => 'f', 'Type' => 'Movie', 'Path' => '/m/Filme/flach.mkv']], ['a', 'c', 's']));
     [$exit, $st, $pr, $list, $out, $pool, $array] = $run($t, $env, $tape, ['--run'], $lib());
     same('run: themes — every theme.mp3 of the libraries to the pool (also one whose film isn\'t on the plan), none in a person\'s budget, in its own section of the list',
         [0, 30 + 40 + 20, ['Filme/C/c.mkv' => 50], 3, 3, 3],
@@ -1607,8 +1614,82 @@ function testJackRun(): void
         [[$state['items']['Emby|a'][2] ?? null, $state['items']['Emby|c'][2] ?? null, $state['items']['Emby|s'][2] ?? null, $state['items']['Emby|f'][2] ?? null], $state['done'] ?? null,
          $run($t, $env, jackPlanTestTape("$t/side/tape.jsonl", $answers(), ["$t/pool" => [1000000, 900000]]), ['--run'], $lib())[1]['themes']['to_look'] ?? null]);
     [, $st] = $run($t, $env, jackPlanTestTape("$t/side/tape.jsonl", $answers(), ["$t/pool" => [1000000, 900000]]), ['--run'],
-        jackPlanTestTape("$t/side/lib.jsonl", [["$emby/Items?Recursive=true&IncludeItemTypes=Movie%2CSeries&Fields=Path%2CDateCreated&EnableImages=false&EnableUserData=false&StartIndex=0&Limit=2000", $key, 500]]));
+        jackPlanTestTape("$t/side/lib.jsonl", [[$libUrl('Fields=Path%2CDateCreated&'), $key, 500]]));
     same('run: themes — a server that doesn\'t answer keeps its state, never an error of the run', ['ok', ['Emby'], 'pool'], [$st['result'] ?? null, $st['themes']['servers_failed'] ?? null, readJson("$t/data/mediacache_themes.json")['items']['Emby|a'][2] ?? null]);
+
+    // (7b) the server says which titles have a theme (2026-12-04, nostromo: 1211 films in collections never seen, 468 themes added
+    // later never fetched): films inside a collection are asked for; «has one» → its folder looked at and fetched; «has none» →
+    // no disk looked at (a theme.mp3 lying there stays where it is); one added later → fetched once the server names it
+    $mkSrv = fn (array $answers): JackPlanServer => JackPlanServer::forInstance(['type' => 'jellyfin', 'url' => $emby, 'api_key' => $key], 10,
+        jackPlanTestTape("$tmp/srv.jsonl", $answers));
+    $box = [['Id' => 'a', 'Type' => 'Movie', 'Path' => '/m/Filme/A/a.mkv'], ['Id' => 'b', 'Type' => 'Movie', 'Path' => '/m/Filme/B/b.mkv'],
+            ['Id' => 'k', 'Type' => 'BoxSet', 'Path' => '/config/collections/K'], ['Id' => 's', 'Type' => 'Series', 'Path' => '/m/Serien/S']];
+    same('themes server: the films inside a collection asked for (CollapseBoxSetItems=false), a collection itself left out; each with the server\'s word',
+        [['a', true], ['b', false], ['s', true]], array_map(fn (array $i): array => [$i['Id'], $i['Theme']], $mkSrv($libAsk($box, ['a', 's', 'k']))->libraryItems()));
+    same('themes server: the filter ignored (every title named, the other half names them too) — it can\'t say: null',
+        [null, null, null], array_column($mkSrv($libAsk($box, ['a', 'b', 's'], ['a']))->libraryItems(), 'Theme'));
+    same('themes server: every title has one (the other half empty) — true for all', [true, true, true], array_column($mkSrv($libAsk($box, ['a', 'b', 's'], []))->libraryItems(), 'Theme'));
+    same('themes server: an empty library — no second question', [], $mkSrv($libAsk([], []))->libraryItems());
+    $plexKey = 'plexkey123';
+    $px = JackPlanServer::forInstance(['type' => 'plex', 'url' => 'http://plex', 'api_key' => $plexKey, 'days_to_monitor' => 7], 10, jackPlanTestTape("$tmp/px.jsonl", [
+        ['http://plex/library/sections', $plexKey, ['MediaContainer' => ['Directory' => [['key' => '1', 'type' => 'movie']]]]],
+        ['http://plex/library/sections/1/all', $plexKey, ['MediaContainer' => ['Metadata' => [
+            ['ratingKey' => '5', 'type' => 'movie', 'theme' => '/library/metadata/5/theme/1796375563', 'Media' => [['Part' => [['file' => '/m/Filme/A/a.mkv']]]]],
+            ['ratingKey' => '6', 'type' => 'movie', 'Media' => [['Part' => [['file' => '/m/Filme/B/b.mkv']]]]]]]]]]));
+    same('themes server: Plex — `theme` there: true; none: it can\'t say (a theme.mp3 added later shows only after the item\'s refresh)',
+        [['5', true], ['6', null]], array_map(fn (array $i): array => [$i['Id'], $i['Theme']], $px->libraryItems()));
+
+    $said = ['Filme/A/theme.mp3' => 30, 'Filme/N/n.mkv' => 5, 'Filme/N/theme.mp3' => 31, 'Filme/L/l.mkv' => 6, 'Filme/M/m.mkv' => 7];
+    [$t, $env, $tape] = $world(['array' => $files + $said, 'settings' => ['themes' => true]]);
+    $items = [['Id' => 'a', 'Type' => 'Movie', 'Path' => '/m/Filme/A/a.mkv'], ['Id' => 'n', 'Type' => 'Movie', 'Path' => '/m/Filme/N/n.mkv'],
+              ['Id' => 'l', 'Type' => 'Movie', 'Path' => '/m/Filme/L/l.mkv'], ['Id' => 'm', 'Type' => 'Movie', 'Path' => '/m/Filme/M/m.mkv']];
+    $again = fn (array $has): array => $run($t, $env, jackPlanTestTape("$t/side/tape.jsonl", $answers(), ["$t/pool" => [1000000, 900000]]), ['--run'],
+        jackPlanTestTape("$t/side/lib.jsonl", $libAsk($items, $has)));
+    $states = function () use (&$t): array {
+        $s = array_map(fn (array $v): string => $v[2], readJson("$t/data/mediacache_themes.json")['items'] ?? []);
+        ksort($s);
+        return $s;
+    };
+    [$exit, $st, $pr, , $out, $pool, $array] = $run($t, $env, $tape, ['--run'], jackPlanTestTape("$t/side/lib.jsonl", $libAsk($items, ['a', 'm'])));
+    same('themes said: «has one» fetched, «has none» never looked at (its theme.mp3 stays on the array, never counted), «has one» but none there: miss',
+        [0, 30, 31, 1, 2, ['Emby|a' => 'pool', 'Emby|l' => 'none', 'Emby|m' => 'miss', 'Emby|n' => 'none']],
+        [$exit, $pool['Filme/A/theme.mp3'] ?? null, $array['Filme/N/theme.mp3'] ?? null, $st['themes']['fetched'] ?? null, $pr['themes']['titles'] ?? null, $states()], $out);
+    check('themes said: the log says what the run fetches and that it wakes the disks they lie on', str_contains($out, 'theme.mp3: der Medienserver nennt 2 theme.mp3, die noch nicht auf dem Pool liegen (Filme) – dieser Lauf holt sie'));
+    $put("$t/user0", ['Filme/L/theme.mp3' => 32]);
+    [, $st, $pr, , $out, $pool, $array] = $again(['a', 'm']);
+    same('themes said: a theme.mp3 added later, the server not scanned yet — not looked at; the miss not again; nothing looked at at all', [0, 32, null],
+        [$pr['themes']['titles'] ?? 0, $array['Filme/L/theme.mp3'] ?? null, $pool['Filme/L/theme.mp3'] ?? null], $out);
+    [, $st, $pr, , $out, $pool, $array] = $again(['a', 'm', 'l']);
+    same('themes said: … the server named it after its scan — fetched with the next run, only it looked at', [1, 1, 32, null, 'pool'],
+        [$st['themes']['fetched'] ?? null, $pr['themes']['titles'] ?? null, $pool['Filme/L/theme.mp3'] ?? null, $array['Filme/L/theme.mp3'] ?? null, $states()['Emby|l'] ?? null], $out);
+    file_put_contents("$t/pool/Filme/A/theme.mp3", str_repeat('y', 99));      // the owner's tools rewrite it (loudness)
+    [$exit, $st, $pr, , $out, $pool] = $again(['a', 'm', 'l']);
+    same('themes said: its size on the pool changed — no error, not looked at, still on the pool (the state keeps the size when fetched)', [0, 0, 0, 99, 'pool', 30],
+        [$exit, $st['errors'] ?? null, $pr['themes']['titles'] ?? 0, $pool['Filme/A/theme.mp3'] ?? null, $states()['Emby|a'] ?? null,
+         readJson("$t/data/mediacache_themes.json")['items']['Emby|a'][4] ?? null], $out);
+    [, $st, , , , $pool] = $again(['m', 'l']);
+    same('themes said: on the pool, and the server says none now — it stays there and in the list', [99, 'pool'],
+        [($pool['Filme/A/theme.mp3'] ?? 0), $states()['Emby|a'] ?? null]);
+
+    // (7c) the safety net, only where the server can't say (the filter ignored): a «none» looked at only on a disk spinning anyway
+    // (Unraid's disks.ini) — on a sleeping one it stays; never through the array's /mnt/user0
+    $net = ['Filme/X/x.mkv' => 5, 'Filme/X/theme.mp3' => 40, 'Filme/Y/y.mkv' => 6, 'Filme/Y/theme.mp3' => 41];
+    [$t, $env, $tape] = $world(['array' => $files + $net, 'settings' => ['themes' => true],
+        'disks' => ['disk1' => ['Filme/X/x.mkv' => 5, 'Filme/X/theme.mp3' => 40], 'disk2' => ['Filme/Y/y.mkv' => 6, 'Filme/Y/theme.mp3' => 41]],
+        'env' => ['JACK_RUN_DISKS_INI' => "$tmp/w-disks.ini"]]);
+    file_put_contents("$tmp/w-disks.ini", "[\"disk1\"]\nname=\"disk1\"\nspundown=\"1\"\nrotational=\"1\"\n[\"disk2\"]\nname=\"disk2\"\nspundown=\"0\"\nrotational=\"1\"\n");
+    file_put_contents("$t/data/mediacache_themes.json", json_encode(['v' => 1, 'done' => true, 'items' => ['Emby|x' => ['Filme/X/x.mkv', 'Filme/X', 'none', 1700000000, 0],
+        'Emby|y' => ['Filme/Y/y.mkv', 'Filme/Y', 'none', 1700000000, 0]]]));
+    $xy = [['Id' => 'x', 'Type' => 'Movie', 'Path' => '/m/Filme/X/x.mkv'], ['Id' => 'y', 'Type' => 'Movie', 'Path' => '/m/Filme/Y/y.mkv']];
+    [$exit, $st, $pr, , $out, $pool, $array] = $run($t, $env, $tape, ['--run'], jackPlanTestTape("$t/side/lib.jsonl", $libAsk($xy, ['x', 'y'], ['x'])));
+    same('themes net: the server can\'t say — the theme on the spinning disk fetched, the one on the sleeping disk left where it is, its «none» kept',
+        [0, 41, 40, 1, 1, 'none', 'pool'], [$exit, $pool['Filme/Y/theme.mp3'] ?? null, $array['Filme/X/theme.mp3'] ?? null, $st['themes']['fetched'] ?? null,
+         $pr['themes']['titles'] ?? null, readJson("$t/data/mediacache_themes.json")['items']['Emby|x'][2] ?? null, readJson("$t/data/mediacache_themes.json")['items']['Emby|y'][2] ?? null], $out);
+    file_put_contents("$tmp/w-disks.ini", "[\"disk1\"]\nname=\"disk1\"\nspundown=\"1\"\n[\"disk2\"]\nname=\"disk2\"\nspundown=\"1\"\n");
+    [, , $pr, , $out] = $run($t, $env, jackPlanTestTape("$t/side/tape.jsonl", $answers(), ["$t/pool" => [1000000, 900000]]), ['--run'],
+        jackPlanTestTape("$t/side/lib.jsonl", $libAsk($xy, ['x', 'y'], ['x'])));
+    same('themes net: every disk asleep — nothing looked at', 0, $pr['themes']['titles'] ?? 0, $out);
+    @unlink("$tmp/w-disks.ini");
 
     // (8) rsync: a copy whose temporary file vanished is tried once more; three errors in a row end the fill; a size that differs keeps the source
     [$t, $env, $tape] = $world(['array' => ['Filme/A/a.mkv' => 1000], 'answers' => [["$emby/Sessions", $key, []], ["$emby/Users", $key, [['Id' => 'u1', 'Name' => 'Anna']]], ...jackPlanTestUser($emby, $key, 'u1', [$film('a', 'Filme/A/a.mkv')], [])]]);
@@ -1670,8 +1751,7 @@ function testJackRun(): void
     // (9d) … during a theme.mp3 fetch (real rsync): it stays on the array, waiting for the next run; a warning, no error
     [$t, $env, $tape] = $world(['array' => ['Filme/A/theme.mp3' => 30 << 20], 'settings' => ['themes' => true], 'answers' => [["$emby/Sessions", $key, []], ["$emby/Users", $key, [['Id' => 'u1', 'Name' => 'Anna']]], ...jackPlanTestUser($emby, $key, 'u1', [], [])]]);
     $fakeRsync($t, "(sleep 1; printf 'fsState=\"Stopping\"\\n' > $t/side/var.ini) & exec /usr/bin/rsync --bwlimit=1000 \"\$@\"");
-    $libT = jackPlanTestTape("$t/side/lib.jsonl", [["$emby/Sessions", $key, []], ["$emby/Items?Recursive=true&IncludeItemTypes=Movie%2CSeries&Fields=Path%2CDateCreated&EnableImages=false&EnableUserData=false&StartIndex=0&Limit=2000", $key,
-        ['Items' => [['Id' => 'a', 'Type' => 'Movie', 'Path' => '/m/Filme/A/a.mkv']]]]]);
+    $libT = jackPlanTestTape("$t/side/lib.jsonl", [["$emby/Sessions", $key, []], ...$libAsk([['Id' => 'a', 'Type' => 'Movie', 'Path' => '/m/Filme/A/a.mkv']], ['a'], [])]);
     [$exit, $st, , , $out, $pool, $array] = $run($t, $env, $tape, ['--run'], $libT);
     same('run: the array stops during a theme.mp3 fetch — it stays on the array, waiting; stopped, no error', [3, ['Filme/A/theme.mp3' => 30 << 20], [], 1, 0],
         [$exit, $array, $pool, $st['themes']['waiting'] ?? null, $st['errors'] ?? null], $out);
@@ -1839,6 +1919,7 @@ function testJackStructure(): void
     same('structure: Emby in pages until a short one, with Path; episodes too', [JACK_STRUCTURE_PAGE + 3 + 1, 4],
         [count($got['items']), count($asked)]);
     check('structure: the list asks for films and series with their paths', str_contains($asked[1], 'Recursive=true&IncludeItemTypes=Movie,Series&Fields=Path'));
+    check('structure: … films inside a collection too (Jellyfin gives the collection in their place otherwise)', str_contains($asked[1], '&CollapseBoxSetItems=false&'));
     same('structure: the chosen libraries, the media server\'s own folders left out', [['/data/Filme'], ['/data/Serien'], ['/data/Andere'], []],
         array_column($got['libs'], 'locations'));
     same('structure: only what the setup chose (no list chosen: all)', [[true, true, false, false], [true, true, true, true]],
@@ -65771,7 +65852,9 @@ out.run = [run({ on: true, looked: 840, fetched: 12, disks: ['disk1', 'disk2', '
   run({ on: true, looked: 2, fetched: 1, disks: [], waiting: 2, failed: 1 }), run({ on: true, looked: 0, fetched: 0 }), run({ on: false }), run(undefined)];
 const plan = (mode, themes) => e.runSummary({ tool: 'embycache', mode, result: 'ok', status: { mode, result: 'ok', on_deck: { files: 2, bytes: 5 }, cleanup: {}, fill: { planned: 0 }, themes } });
 out.plan = [plan('report', { on: true, first: true, to_look: 840, shares: ['Filme', 'Serien'] }), plan('dry', { on: true, first: false, to_look: 3, shares: ['Filme'] }),
-  plan('report', { on: true, first: false, to_look: 0, shares: [] })];
+  plan('report', { on: true, first: false, to_look: 0, shares: [] }),
+  plan('report', { on: true, first: true, to_look: 0, shares: [], named: 1680, named_shares: ['Filme', 'Serien'] }),
+  plan('report', { on: true, first: false, to_look: 4, shares: ['Serien'], named: 2, named_shares: ['Filme'] })];
 e.setProgress({ phase: 'themes', speed: null, current: null, back: null, users: [], total: { files: 0, bytes: 0, done_files: 0, done_bytes: 0, eta: 0, running: 30 },
   themes: { titles: 840, looked: 120, files: 2, bytes: 600, done_files: 0, done_bytes: 0, ended: false, in_flight: [{ phase: 'themes', rel: 'Serien/S/theme.mp3', size: 300, done: 0 }] } });
 const p = e.progressPanel();
@@ -65797,7 +65880,10 @@ JS);
     same('themes page: «What\'s next» / a dry run say beforehand what the next real run reads — the first time every folder, then the new ones; none: nothing', [
         'report_summary {"n":2,"size":"5 B"} · themes.first {"folders":"count.folders {\"n\":840}","shares":"Filme, Serien"}',
         'dry_summary {"back":0,"back_planned":"count.files {\"n\":0}","fill":0,"fill_planned":"count.files {\"n\":0}","fill_size":"0 B"} · themes.new {"folders":"count.folders {\"n\":3}","shares":"Filme"}',
-        'report_summary {"n":2,"size":"5 B"}'], $j['plan'] ?? $err);
+        'report_summary {"n":2,"size":"5 B"}',
+        'report_summary {"n":2,"size":"5 B"} · themes.named {"n":1680,"shares":"Filme, Serien"}',
+        'report_summary {"n":2,"size":"5 B"} · themes.named {"n":2,"shares":"Filme"} · themes.new {"folders":"count.folders {\"n\":4}","shares":"Serien"}'], $j['plan'] ?? $err);
+    // (2026-12-04) the media server says which titles have a theme: the ones it names fetched (each wakes the disk it lies on once)
     same('themes page: the panel while it collects — no «nothing to do», its own row: titles looked at, the theme in work under it', [false, [[
         'progress.themes', 'progress.themes_looked {"looked":120,"n":840} · progress.files {"done":0,"n":2} · progress.bytes {"done":"0 B","size":"600 B"}',
         'Serien/S/theme.mp3', 'progress.bytes {"done":"0 B","size":"300 B"}']]], $j['panel'] ?? $err);
@@ -65813,7 +65899,7 @@ JS);
     $keys = ['setup.themes' => [], 'setup.themes_hint' => [], 'setup.themes_off' => ['{n}'], 'pool_tile.themes' => ['{n}', '{size}'], 'count.folders' => ['{n}'],
              'count.themes_fetched' => ['{n}'], 'count.disks_read' => ['{n}'], 'themes.first' => ['{folders}', '{shares}'], 'themes.new' => ['{folders}', '{shares}'],
              'themes.run' => ['{fetched}', '{disks}'], 'themes.waiting' => ['{n}'], 'themes.failed' => ['{n}'], 'progress.themes' => [], 'progress.themes_looked' => ['{looked}', '{n}'],
-             'letgo.themes' => ['{n}']];
+             'letgo.themes' => ['{n}'], 'themes.named' => ['{n}', '{shares}']];
     foreach (['en', 'de', 'it', 'fr', 'es'] as $l) {
         $lang = readJson(OFFICE_WEB . "/desks/jack/lang/$l.json") ?? [];
         $bad = [];
@@ -65821,7 +65907,7 @@ JS);
             $v = $lang[$k] ?? null;
             $forms = is_array($v) ? [$v['one'] ?? null, $v['other'] ?? null] : [$v];
             $plural = in_array('{n}', $ph, true);
-            if ($plural !== is_array($v) || in_array(null, $forms, true) || array_filter($forms, fn ($f) => array_filter($ph, fn ($p) => !str_contains((string) $f, $p)))) {
+            if ($plural !== is_array($v) || in_array(null, $forms, true) || array_filter($forms, fn ($f): bool => (bool) array_filter($ph, fn ($p) => !str_contains((string) $f, $p)))) {
                 $bad[] = $k;
             }
         }

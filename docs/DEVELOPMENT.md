@@ -724,14 +724,25 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   **«theme.mp3 stays on the pool»** (setup `themes`, a real boolean, off by default; 2026-10-29): MediaCache's collector
   (`Themes` in jack-run.php) works only in a real run's fetch step (never a dry run, «What's next», `--release` or
   the joint run's `--nofill` step, never after a stop, never when the list won't be written). It reads the media servers'
-  databases (Emby/Jellyfin `/Items` Movie,Series in pages; Plex's sections, a series' folder only when needed) and, for
-  every item due, the item's folder: the pool first (there: the array is never looked at), else the array (`/mnt/user0`);
-  a theme on the array is moved the fill's way (rsync, size check, source gone, free space, share root, `MEDIACACHE_STOP`),
-  its disk from `system.LOCATION`. Due: not in `mediacache_themes.json` (per server item `[path, folder, pool|none|flat|
-  wait, looked at, bytes]`), another path, `DateCreated` after its look, waiting, or no longer on the pool — the first
-  collection reads every folder once (said beforehand by «What's next»), later ones only what is new; a flat film (in the
-  library's root) has no theme of its own; a server that doesn't answer keeps its state, an item it no longer names
-  drops out. The themes stand in their own section of his list (after `# USO themes…`; comments are no entries for Smart
+  databases (Emby/Jellyfin `/Items` Movie,Series in pages with `CollapseBoxSetItems=false` — else Jellyfin gives a
+  collection in place of its films —, then the same with `HasThemeSong=true`; Plex's sections, whose films in collections
+  are listed anyway, its `theme`; a Plex series' folder only when needed). **The server says which titles have a theme
+  (2026-12-04):** `Theme` true/false/null per item — Emby/Jellyfin true or false (null when the filter is ignored: every
+  title named and the `HasThemeSong=false` half names one too), Plex true or null (a theme.mp3 added later shows there only
+  after the item's metadata refresh, not after a scan). For every item due, the item's folder: the pool first (there: the
+  array is never looked at), else the array (`/mnt/user0`); a theme on the array is moved the fill's way (rsync, size
+  check, source gone, free space, share root, `MEDIACACHE_STOP`), its disk from `system.LOCATION`. State
+  `mediacache_themes.json` (per server item `[path, folder, pool|none|flat|wait|miss, looked at, bytes when fetched]` —
+  the size is never compared with the pool's again; the owner's tools rewrite theme.mp3 there). Due (`decide()`): not
+  known, another path, waiting, or no longer on the pool — unless the server says it has none; a «none» the server now
+  names; a «miss» (named, but none in the folder: a theme-music folder …) or a «none» the server can't speak for only when
+  `DateCreated` is newer than its look. «Has none» = never a disk look, however long ago. The **safety net**, only for
+  «none»/«miss» the server can't speak for: the folder looked at on the array disks spinning right now (disks.ini via
+  `diskAsleep()`, `/mnt/diskN` directly — never one asleep, never through `/mnt/user0`; `JACK_RUN_DISKS_INI` for the
+  tests). «What's next» and a dry run say it beforehand: `named` (theme.mp3 the server names that aren't on the pool,
+  fetched: each wakes the disk it lies on once), `to_look` (folders read for titles it can't speak for; the first time
+  every one). A flat film (in the library's root) has no theme of its own; a server that doesn't answer keeps its state,
+  an item it no longer names drops out. The themes stand in their own section of his list (after `# USO themes…`; comments are no entries for Smart
   Mover, the gather, `jackListRead()`), never given back by the cleanup, the budget or `--release`, never in a person's
   budget (theme.mp3 no longer travels with its film); the rebuild from the pool and the import keep the section; only
   his let-go's release (`MEDIACACHE_RELEASE_THEMES=1`) or the switch off (the next run gives them back, the state reset)
