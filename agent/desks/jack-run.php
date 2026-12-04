@@ -34,6 +34,9 @@ if (!interface_exists('JackPlanHost', false)) {        // on its own (the run's 
     }
     require_once __DIR__ . '/jack-plan.php';
 }
+if (!function_exists('diskAsleep')) {
+    require_once dirname(__DIR__) . '/lib/mounts.php';     // diskAsleep(): the one rule for a sleeping disk
+}
 
 const JACK_RUN_SOURCE = '7.4.0 (2026-10-15)';   // the MediaCache this was ported from (its __version__)
 const JACK_RUN_THEME = 'theme.mp3';
@@ -41,6 +44,7 @@ const JACK_RUN_THEMES_MARK = '# USO themes: theme.mp3 kept on the pool for good 
 const JACK_RUN_MOVERS = ['/usr/libexec/unraid/move', '/usr/local/sbin/move', '/usr/local/bin/move'];
 const JACK_RUN_MOVER_PID = '/var/run/mover.pid';
 const JACK_RUN_VAR_INI = '/var/local/emhttp/var.ini';
+const JACK_RUN_DISKS_INI = '/var/local/emhttp/disks.ini';     // the theme collector's safety net: which disks spin anyway
 const JACK_RUN_KILL_GRACE = 10;                 // s: rsync after SIGTERM (it removes its temporary file and ends), and any child after SIGKILL
 const JACK_RUN_MOVE_FINISH = 1800;              // s: Unraid's move binary after SIGTERM — it brings the file in work to its end, then stops
 const JACK_RUN_LOG_MAX = 10 * 1024 * 1024;       // RotatingFileHandler: 10 MB x 20
@@ -379,6 +383,12 @@ function jackRunRemoveEmptyOnDisk(array $cfg, string $rel, string $disk, JackRun
     }
     $root = jpJoin(jpPyParent(jpNorm($cfg['array_disks_glob'])), $disk);
     jackRunRemoveEmptyParents(jpPyParent(jpJoin($root, $rel)), $root, $log);
+}
+
+/** USO «live»: a file on one disk (Unraid's /mnt/diskN beside the disks' glob) — no other disk asked */
+function jackRunLiveOnDisk(array $cfg, string $disk, string $rel): string
+{
+    return jpJoin(jpPyParent(jpNorm($cfg['array_disks_glob'])) . "/$disk", $rel);
 }
 
 /** Locations.on_disk(): the real disk paths a file lies on (sorted) */
@@ -1191,7 +1201,7 @@ final class JackRunThemes
     private static function entry(mixed $v): ?array
     {
         return is_array($v) && array_is_list($v) && count($v) === 5 && is_string($v[0]) && is_string($v[1]) && is_string($v[2])
-            && in_array($v[2], ['pool', 'none', 'flat', 'wait'], true) && is_int($v[3]) && is_int($v[4]) ? $v : null;
+            && in_array($v[2], ['pool', 'none', 'flat', 'wait', 'miss'], true) && is_int($v[3]) && is_int($v[4]) ? $v : null;
     }
 
     /** _folder(): [path rel, folder rel, flat] of an item — null: not mapped (or deliberately not cached). $look false: no disk looked at */
@@ -1215,15 +1225,59 @@ final class JackRunThemes
         return [$rel, $folder, $folder !== $rel && $loc->isLibraryRoot($folder)];
     }
 
-    private static function due(string $rel, ?int $dc, JackPlanLocations $loc, ?array $prev): bool
+    /**
+     * What becomes of an item this run, from the state and the server's word `$has` (the item's `Theme`: true, false, null — it
+     * can't say). `due`: its folder is looked at (the pool first, then the array) and a theme there fetched; `none`: «no theme»
+     * without a look at any disk; `keep`: the entry stays; `net`: looked at only on a disk spinning anyway (the safety net).
+     *  - not known, another path, waiting: due — unless the server says it has none
+     *  - on the pool (still there): keep, whatever the server says; gone from the pool: as not known
+     *  - none, miss (the server named one, none lay where it is looked for): the server says one → due (a «none» from before),
+     *    a «miss» only when the title is newer than its look, else net; says none → none; can't say → newer: due, else net
+     *  - flat (in the library's root, never looked at): keep — newer: due
+     */
+    private static function decide(string $rel, ?int $dc, JackPlanLocations $loc, ?array $prev, ?bool $has): string
     {
-        if ($prev === null || $prev[0] !== $rel || $prev[2] === 'wait') {
-            return true;
+        $newer = $prev !== null && $dc !== null && $dc > $prev[3];
+        if ($prev === null || $prev[0] !== $rel || $prev[2] === 'wait'
+                || ($prev[2] === 'pool' && !is_file($loc->onCache(jpJoin($prev[1], JACK_RUN_THEME))))) {
+            return $has === false ? 'none' : 'due';
         }
-        if ($dc !== null && $dc > $prev[3]) {
-            return true;
+        return match ($prev[2]) {
+            'pool' => 'keep',
+            'flat' => $newer && $has !== false ? 'due' : 'keep',
+            default => match (true) {
+                $has === false => 'none',
+                $has === true && $prev[2] === 'none', $newer => 'due',
+                default => 'net',
+            },
+        };
+    }
+
+    /** @var ?list<string> the array disks' paths spinning right now (Unraid's disks.ini, no disk asked); read once a run */
+    private ?array $spinning = null;
+
+    /**
+     * The safety net, only where the server can't say: is the theme.mp3 on an array disk that spins anyway right now? Only those
+     * disks are asked (never one asleep, never through /mnt/user0); disks.ini unreadable: none spins.
+     */
+    private function onSpinningDisk(string $trel): bool
+    {
+        if ($this->spinning === null) {
+            $awake = [];
+            foreach (readCfg(($this->r->env['JACK_RUN_DISKS_INI'] ?? '') ?: JACK_RUN_DISKS_INI, true) as $section => $v) {
+                if (is_array($v) && !diskAsleep($v)) {
+                    $awake[(string) ($v['name'] ?? $section)] = true;
+                }
+            }
+            $this->spinning = array_values(array_filter(glob(jpNorm($this->r->cfg['array_disks_glob'])) ?: [],
+                fn (string $d): bool => isset($awake[basename($d)]) && is_dir($d)));
         }
-        return $prev[2] === 'pool' && !is_file($loc->onCache(jpJoin($prev[1], JACK_RUN_THEME)));
+        foreach ($this->spinning as $d) {
+            if (is_file(jpJoin($d, $trel))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** scan(): the items of every server (their database only) — what must be looked at; what stays as it is into the state at once */
@@ -1255,11 +1309,15 @@ final class JackRunThemes
                 $seen[$key] = true;
                 $prev = self::entry($this->items[$key] ?? null);
                 $dc = jackRunThemeTime($item['DateCreated'] ?? null);
+                $has = is_bool($item['Theme'] ?? null) ? $item['Theme'] : null;
                 if (!jpTrue($item['Path'] ?? '') && ($item['Type'] ?? null) === 'Series') {
                     // Plex: a series' folder only when it is needed (one question per series)
-                    if ($prev !== null && $prev[2] !== 'wait' && !($dc !== null && $dc > $prev[3])
-                            && ($prev[2] !== 'pool' || is_file($loc->onCache(jpJoin($prev[1], JACK_RUN_THEME))))) {
-                        $keep[$key] = $prev;
+                    $what = $prev !== null ? self::decide($prev[0], $dc, $loc, $prev, $has) : 'due';
+                    if ($what !== 'due') {
+                        $keep[$key] = $what === 'none' ? [$prev[0], $prev[1], 'none', $prev[2] === 'none' ? $prev[3] : time(), 0] : $prev;
+                        if ($what === 'net') {
+                            $due[] = [$key, $loc, $item + ['Path' => ''], $prev[0], $prev, $dc, true];
+                        }
                         continue;
                     }
                     try {
@@ -1278,10 +1336,16 @@ final class JackRunThemes
                     $keep[$key] = $prev !== null && $prev[0] === $rel ? $prev : [$rel, $got[1], 'flat', time(), 0];
                     continue;
                 }
-                if (self::due($rel, $dc, $loc, $prev)) {
-                    $due[] = [$key, $loc, $item, $rel, $prev, $dc];
+                $what = self::decide($rel, $dc, $loc, $prev, $has);
+                if ($what === 'due') {
+                    $due[] = [$key, $loc, $item, $rel, $prev, $dc, false];
+                } elseif ($what === 'none') {           // the server says it has none: no disk looked at, however long ago
+                    $keep[$key] = $prev !== null && $prev[0] === $rel && $prev[2] === 'none' ? $prev : [$rel, $got[1], 'none', time(), 0];
                 } else {
                     $keep[$key] = $prev;
+                    if ($what === 'net') {              // looked at in the real run, and only on a disk spinning anyway
+                        $due[] = [$key, $loc, $item, $rel, $prev, $dc, true];
+                    }
                 }
             }
         }
@@ -1289,17 +1353,54 @@ final class JackRunThemes
         return [$due, $failed];
     }
 
-    /** plan(): what the next real run would look at (dry run, report) — no disk, no state written */
+    /**
+     * [theme.mp3 the server named that aren't on the pool, the other folders due, the shares of each] — each folder once (two
+     * servers on one library), by its path without a look; the safety net's not counted
+     */
+    private function tally(array $due): array
+    {
+        $named = $other = $nShares = $oShares = [];
+        foreach ($due as [, $loc, $item, $rel, , , $net]) {
+            if ($net) {
+                continue;
+            }
+            $folder = $this->folder($loc, $item, false)[1] ?? $rel;
+            if (($item['Theme'] ?? null) === true) {
+                if (!is_file($loc->onCache(jpJoin($folder, JACK_RUN_THEME)))) {
+                    $named[$folder] = true;
+                    $nShares[explode('/', $rel)[0]] = true;
+                }
+            } elseif (!isset($other[$folder])) {
+                $other[$folder] = true;
+                $oShares[explode('/', $rel)[0]] = true;
+            }
+        }
+        $sorted = fn (array $a): array => jpSorted(array_map('strval', array_keys($a)));
+        return [count($named), count(array_diff_key($other, $named)), $sorted($oShares), $sorted($nShares)];
+    }
+
+    /**
+     * plan(): what the next real run would look at (dry run, report) — no disk, no state written. `to_look` the titles due,
+     * `named` of them the ones the server says have a theme (their theme.mp3 is fetched: that reads the disk it lies on);
+     * the others' folders are read (`first`: every title's — a server that can't say).
+     */
     public function plan(array $due): void
     {
-        $shares = [];
-        foreach ($due as $d) {
-            $shares[explode('/', $d[3])[0]] = true;
+        [$named, $other, $shares, $nShares] = $this->tally($due);
+        $this->result += ['first' => $this->first, 'to_look' => $other, 'shares' => $shares, 'named' => $named, 'named_shares' => $nShares,
+                          'on_pool' => $this->state['on_pool'] ?? ['files' => 0, 'bytes' => 0]];
+        $this->said($named, $other, $shares, $nShares, 'der nächste scharfe Lauf');
+    }
+
+    /** The run's plain words (the log) on what it looks at: the named ones fetched, the others' folders read */
+    private function said(int $named, int $other, array $shares, array $nShares, string $who): void
+    {
+        if ($named) {
+            $this->r->log->info("theme.mp3: der Medienserver nennt $named theme.mp3, die noch nicht auf dem Pool liegen (" . implode(', ', $nShares)
+                . ") – $who holt sie, das weckt jede Disk, auf der eines davon liegt, einmal");
         }
-        $shares = jpSorted(array_map('strval', array_keys($shares)));
-        $this->result += ['first' => $this->first, 'to_look' => count($due), 'shares' => $shares, 'on_pool' => $this->state['on_pool'] ?? ['files' => 0, 'bytes' => 0]];
-        if ($due) {
-            $this->r->log->info('theme.mp3: der nächste scharfe Lauf schaut ' . count($due) . ' Titel an'
+        if ($other) {
+            $this->r->log->info("theme.mp3: $who schaut in die Ordner von $other Titeln, zu denen der Medienserver nichts sagt"
                 . ($this->first ? ' – zum ersten Mal: jeder Ordner wird einmal gelesen (weckt jede Disk dieser Shares einmal)' : '') . ' (' . implode(', ', $shares) . ')');
         }
     }
@@ -1311,15 +1412,23 @@ final class JackRunThemes
         $now = time();
         $looks = $fetch = $keys = [];
         $looked = $stopped = 0;
+        // the safety net first: a title the server can't speak for, looked at only on a disk spinning anyway — not there: as it was
+        $due = array_values(array_filter($due, fn (array $d): bool => !($d[6] ?? false) || $this->onSpinningDisk(jpJoin($d[4][1], JACK_RUN_THEME))));
+        [$named, $other, $shares, $nShares] = $this->tally($due);
+        $netFound = count(array_filter($due, fn (array $d): bool => $d[6]));
+        $this->said($named, $other, $shares, $nShares, 'dieser Lauf');
+        if ($netFound) {
+            $r->log->info("theme.mp3: $netFound theme.mp3 auf einer Disk gefunden, die ohnehin läuft (der Medienserver sagt dazu nichts)");
+        }
         $r->progress->planThemes(count($due));
         $r->status->phase('theme.mp3 (Array -> Cache)', count($due), 0);
         usort($due, fn (array $a, array $b): int => jpCmp($a[3], $b[3]));
-        foreach ($due as [$key, $loc, $item]) {
+        foreach ($due as [$key, $loc, $item, , $prev, , $net]) {
             if ($r->halt()) {
                 $stopped = count($due) - $looked;
                 break;
             }
-            [$rel, $folder, $flat] = $this->folder($loc, $item, true);
+            [$rel, $folder, $flat] = $net ? [$prev[0], $prev[1], false] : $this->folder($loc, $item, true);
             $looked++;
             if ($flat) {
                 $this->items[$key] = [$rel, $folder, 'flat', $now, 0];
@@ -1345,7 +1454,9 @@ final class JackRunThemes
                 $r->progress->themeLooked();
             }
             [$t, $size] = $looks["t$trel"];
-            $this->items[$key] = [$rel, $folder, $t, $now, $size];
+            // the server named one, but none lies where it is looked for (a theme-music folder …): «miss» — not looked at again
+            // every run (only when the title is newer, or on a disk spinning anyway)
+            $this->items[$key] = [$rel, $folder, $t === 'none' && ($item['Theme'] ?? null) === true ? 'miss' : $t, $now, $size];
             $keys["t$trel"][] = $key;
         }
         $r->progress->write();
@@ -1516,6 +1627,10 @@ final class JackRunner
     /** beyond Python: the array is being stopped — what is in flight ends at once */
     public bool $arrayStop = false;
 
+    /** the office's «live» fetch (jack-live.php jackLiveHold()): a run waited 90 min — what is in flight ends at once, as at an
+     *  array stop (the MEDIACACHE_STOP file says `"hard": true`) */
+    public bool $hardStop = false;
+
     public JackRunProgress $progress;
 
     public JackRunStatus $status;
@@ -1559,12 +1674,17 @@ final class JackRunner
     /** the live servers (the theme.mp3 collector, a run without a tape); the tests' stand-in */
     public ?JackPlanHost $live = null;
 
+    /** USO «live» (jack-live.php): the one file a `--live` run fetches, relative to the share level, and the disk it lies on */
+    public string $liveRel = '';
+
+    public string $liveDisk = '';
+
     /** @param ?JackPlanHost $tape the tests' recorded answers (or null: the live servers) */
     public function __construct(public array $cfg, public string $mode, public array $env, public JackRunPaths $paths, public JackRunLog $log,
                                 ?JackPlanHost $tape = null, public ?array $userFilter = null, public bool $showFiles = true,
                                 public string $plexTv = JACK_PLAN_PLEX_TV, public string $varIni = JACK_RUN_VAR_INI, public string $moverPid = JACK_RUN_MOVER_PID)
     {
-        $this->runMode = in_array($mode, ['run', 'release'], true);
+        $this->runMode = in_array($mode, ['run', 'release', 'live'], true);
         $this->result = ['mode' => $mode];
         $this->host = new JackRunHost($tape ?? $this->liveHost(), $env);
         JackPlanServer::$say = $log->say();
@@ -1618,6 +1738,17 @@ final class JackRunner
             return false;
         }
         $this->arrayLooked = $t;
+        // a stop asked hard (the live fetch, jackLiveHold()): ended at once like at an array stop — rsync ended (it removes its
+        // temporary file), the source stays, nothing new begins, nothing half copied on his list
+        if ($this->paths->stop !== '' && (readJson($this->paths->stop)['hard'] ?? null) === true) {
+            $this->arrayStop = $this->stopped = $this->hardStop = true;
+            $this->result['stopped_by'] = 'hard';
+            $this->log->warning('Anhalten sofort verlangt (MEDIACACHE_STOP hard – ein Lauf wartete 90 Minuten): die Kopie endet jetzt, die Quelle bleibt');
+            foreach ($this->procs as $p) {
+                $p->kill();
+            }
+            return true;
+        }
         $ini = @parse_ini_file($this->varIni, false, INI_SCANNER_RAW);
         $fs = is_array($ini) ? trim((string) ($ini['fsState'] ?? ''), '"') : '';
         if (in_array($fs, ['Stopping', 'Stopped'], true)) {
@@ -2592,6 +2723,9 @@ final class JackRunner
         if ($this->mode === 'release') {
             return $this->release();
         }
+        if ($this->mode === 'live') {
+            return $this->fetchLive();
+        }
         $noFill = ($this->env['MEDIACACHE_NO_FILL'] ?? '') === '1';
         $d = jackPlanDecide($cfg, $this->env, $this->host, $this->plexTv, $this->say(), $this->mode !== 'report');
         $files = $d['files'];
@@ -2756,6 +2890,213 @@ final class JackRunner
         return $this->stopped ? 3 : 0;
     }
 
+    /**
+     * USO «live» (beyond Python; agent/desks/jack-live.php): the ONE file that plays right now from the array disk it lies on
+     * (its disk known from system.LOCATION — no other disk is looked at) onto the pool, with the run's own copy routine
+     * (copyAll(): rsync to a temporary name, the size check, then the source deleted; the array stop ends it at once), under
+     * the run's lock. The same checks as the fill: the share's root on the pool, the free space after it (Ms. Moverelli's limit
+     * or his minimum), and his budget in total (what his list holds on the pool and this file). Fetched: onto his list (its
+     * files' section; the themes' section as it was). Nothing is planned, nothing given back. Result `live`: {rel, disk, bytes,
+     * done, why?} — why: name, source, on_pool, share_root, room, budget, copy.
+     */
+    private function fetchLive(): int
+    {
+        $cfg = $this->cfg;
+        $rel = $this->liveRel;
+        $disk = $this->liveDisk;
+        $loc = new JackPlanLocations($cfg, $cfg['instances'][0]['_mappings']);
+        $src = jackRunLiveOnDisk($cfg, $disk, $rel);
+        $dst = $loc->onCache($rel);
+        $take = [];
+        $sum = fn (array $gs): int => array_sum(array_map(fn (array $g): int => array_sum(array_map(fn (array $j): int => $j[0]->size, $g)), $gs));
+        $this->result['live'] = ['rel' => $rel, 'disk' => $disk, 'bytes' => 0, 'done' => false];
+        $this->result['fill'] = ['planned' => 0, 'done' => 0, 'bytes_planned' => 0, 'bytes_done' => 0];
+        $why = null;
+        clearstatcache();
+        $size = is_file($src) && !is_link($src) ? (int) filesize($src) : null;
+        $this->host->live = true;
+        if ($rel === '' || !mb_check_encoding($rel, 'UTF-8') || in_array('..', explode('/', $rel), true) || !preg_match('/^disk\d{1,3}$/D', $disk)) {
+            $why = 'name';
+        } elseif ($size === null) {
+            $why = 'source';
+        } elseif (file_exists($dst)) {
+            $why = 'on_pool';
+        } else {
+            $share = explode('/', $rel)[0];
+            $roots = [];
+            try {
+                $rootOk = jackRunShareRoot($cfg, $loc->cache, $loc->array, $share, true, $this->log, $roots, $this->env);
+            } catch (JackPlanCrash $e) {
+                throw $e;
+            } catch (RuntimeException $e) {
+                $this->log->error("Share-Wurzel nicht angelegt: {$e->getMessage()}");
+                $rootOk = false;
+            }
+            $held = 0;
+            foreach (jackRunExcludeSections($this->paths->exclude)[0] as $p) {
+                $held += (int) @filesize(jpNorm($p));
+            }
+            $shareRoot = jpJoin($loc->cache, $share);
+            // room and budget for $bytes more, before the first byte (round 6: for the whole set)
+            $fits = function (int $bytes) use ($loc, $rootOk, $shareRoot, $held, $cfg): ?string {
+                $after = jackPlanFreeAfter($loc->cache, $bytes, 0, $this->host);
+                if ($rootOk && is_dir($shareRoot)) {
+                    $after = min($after, jackPlanFreeAfter($shareRoot, $bytes, 0, $this->host));
+                }
+                return match (true) {
+                    !$rootOk => 'share_root',
+                    $after < (float) $cfg['min_free_percent'] => 'room',
+                    $cfg['cache_budget_bytes'] > 0 && $held + $bytes > $cfg['cache_budget_bytes'] => 'budget',
+                    default => null,
+                };
+            };
+            [$groups, $cap] = $this->liveSet($rel, $size, $src, $disk);
+            $why = $fits($sum([$groups[0]]));
+            $take = [$groups[0]];
+            $rest = array_slice($groups, 1);
+            if ($why === null && $rest) {
+                if ($cap !== null) {
+                    // the runs' number of next episodes: the whole set, or the playing item's set alone
+                    if ($fits($sum($groups)) === null) {
+                        $take = $groups;
+                    }
+                } else {
+                    // the runs' «the budget decides»: the next episodes in order, as long as they fit
+                    foreach ($rest as $g) {
+                        if ($fits($sum([...$take, $g])) !== null) {
+                            break;
+                        }
+                        $take[] = $g;
+                    }
+                }
+                $this->result['live']['cut'] = count($take) < count($groups);
+            }
+        }
+        if ($why !== null) {
+            $this->log->warning("[LIVE: SKIP $why] $rel ($disk)");
+            $this->result['live']['why'] = $why;
+            return 0;
+        }
+        $jobs = array_merge(...$take);
+        $total = $sum($take);
+        $this->result['live']['bytes'] = $size;
+        $this->result['live'] += ['files' => 0, 'episodes' => 0, 'bytes_all' => 0];
+        $this->toCache = $total;
+        $this->fillPlanned = count($jobs);
+        $this->log->info("[LIVE -> CACHE] $rel (" . jpHuman($size) . ", $disk) – läuft gerade" . (count($jobs) > 1
+            ? sprintf(' – mit %d weiteren Dateien, %d Folge(n) danach, zusammen %s', count($take[0]) - 1, count($take) - 1, jpHuman($total)) : ''));
+        $this->status->phase('Live (Array -> Cache)', count($jobs), $total);
+        // the playing file first; as soon as it is on the pool and checked the result says so (the job switches then), then the rest
+        // one by one — a stop asked or the array stopping: nothing new begins, what is done stays done
+        foreach ($take as $gi => $g) {
+            $all = true;
+            foreach ($g as $ji => [$f, $fsrc, $fdisk]) {
+                if (($gi > 0 || $ji > 0) && $this->halt()) {
+                    $all = false;
+                    break 2;
+                }
+                $this->copyAll($loc, [[$f, $fsrc, $fdisk]], 1, 1, true);
+                if (!$f->onCache) {
+                    $all = false;
+                    if ($gi === 0 && $ji === 0) {
+                        $this->result['live']['why'] = $this->hardStop ? 'run_next' : ($this->arrayStop ? 'array' : 'copy');
+                        break 2;
+                    }
+                    continue;
+                }
+                $fdst = $loc->onCache($f->rel);
+                [$files, $themes] = jackRunExcludeSections($this->paths->exclude);
+                $files["e$fdst"] = $fdst;
+                jackRunWriteExclude($this->paths->exclude, array_merge(array_values($files), array_values($themes)), array_values($themes));
+                $this->result['live']['bytes_all'] += $f->size;
+                if ($fdisk !== $disk) {
+                    $this->result['live']['other_disk'] = true;     // read from another array disk: it woke for this
+                }
+                if ($gi === 0 && $ji === 0) {
+                    $this->result['live']['done'] = true;
+                    $this->log->info("Live: $rel liegt jetzt auf dem Cache und steht in der Exclude-Liste");
+                    jackRunWriteResult($this->paths, $this->log, $this->result + ['result' => 'running']);
+                } elseif ($gi === 0) {
+                    $this->result['live']['files']++;
+                }
+            }
+            if ($gi > 0 && $all) {
+                $this->result['live']['episodes']++;
+            }
+        }
+        $this->result['fill'] = ['planned' => count($jobs), 'done' => $this->copied, 'bytes_planned' => $total, 'bytes_done' => $this->copiedBytes];
+        $this->result['failed'] = $this->failedFiles + ['files' => $this->failedList, 'retried' => $this->retried];
+        return $this->stopped ? 3 : 0;
+    }
+
+    /**
+     * The live fetch's set (round 6): what a run takes for the playing item (JackPlanner::liveGroups() — the runs' own rules) as
+     * copy jobs per group, only what still lies on the array; the playing file first, from its disk. MEDIACACHE_LIVE_ITEM (the
+     * job: the session's item — inst, uid, id, kind, path, name, series_id, series, season, episode) missing, not in its shape,
+     * or not this file: the playing file alone. The other files are read like a run with array_source «user0» reads them.
+     *
+     * @return array{list<list<array{JackPlanFile, string, string}>>, ?int} the groups, the runs' cap of next episodes
+     */
+    private function liveSet(string $rel, int $size, string $src, string $disk): array
+    {
+        $first = [new JackPlanFile($rel, $size, false, null, 'live', jpName($rel), 0, ''), $src, $disk];
+        $alone = [[[$first]], 0];
+        $it = json_decode((string) ($this->env['MEDIACACHE_LIVE_ITEM'] ?? ''), true);
+        $inst = is_array($it) && is_int($it['inst'] ?? null) ? ($this->cfg['instances'][$it['inst']] ?? null) : null;
+        if (!is_array($inst) || !is_string($it['path'] ?? null) || !is_string($it['id'] ?? null) || !is_string($it['uid'] ?? null)) {
+            return $alone;
+        }
+        $item = new stdClass();
+        $item->Id = $it['id'];
+        $item->Path = $it['path'];
+        $item->LocationType = 'FileSystem';
+        $item->Name = is_string($it['name'] ?? null) ? $it['name'] : '?';
+        $item->Type = match ($it['kind'] ?? '') { 'movie' => 'Movie', 'episode' => 'Episode', default => 'Video' };
+        if ($item->Type === 'Episode') {
+            $item->SeriesId = is_string($it['series_id'] ?? null) ? $it['series_id'] : '';
+            $item->SeriesName = is_string($it['series'] ?? null) ? $it['series'] : '?';
+            $item->ParentIndexNumber = is_int($it['season'] ?? null) ? $it['season'] : null;
+            $item->IndexNumber = is_int($it['episode'] ?? null) ? $it['episode'] : null;
+        }
+        $planner = new JackPlanner($this->cfg, $this->host, $this->plexTv);
+        $planner->say = $this->say();
+        $loc = new JackPlanLocations($this->cfg, $inst['_mappings'], $inst['_skip']);
+        try {
+            if ($loc->relFromDocker($item->Path) !== $rel) {
+                return $alone;
+            }
+            $api = JackPlanServer::forInstance($inst, $this->cfg['api_timeout'], $this->host, $this->plexTv);
+            $groups = $planner->liveGroups($api, $loc, $item, $it['uid'], jpStr($inst['servername']));
+        } catch (JackPlanCrash | JackPlanApiError | RuntimeException $e) {
+            $this->log->warning("Live: was zum Film gehört, nicht ermittelt ({$e->getMessage()}) – nur die laufende Datei");
+            return $alone;
+        }
+        $rels = $groups ? array_map(fn (JackPlanFile $f): string => $f->rel, $groups[0]->files) : [];
+        if (!in_array($rel, $rels, true)) {
+            return $alone;
+        }
+        $out = [];
+        foreach ($groups as $gi => $g) {
+            $jobs = $gi === 0 ? [$first] : [];
+            foreach ($g->files as $f) {
+                if ($f->onCache || $f->rel === $rel || !mb_check_encoding($f->rel, 'UTF-8')) {
+                    continue;
+                }
+                // the playing file's disk when it lies there too (already awake), else the array view as a run reads it
+                $onDisk = jackRunLiveOnDisk($this->cfg, $disk, $f->rel);
+                $from = is_file($onDisk) ? $onDisk : $loc->onArray($f->rel);
+                if (!is_file($from)) {
+                    continue;
+                }
+                $jobs[] = [new JackPlanFile($f->rel, (int) filesize($from), false, null, 'live', $f->title, $gi, $f->item), $from, is_file($onDisk) ? $disk : '?'];
+            }
+            if ($jobs) {
+                $out[] = $jobs;
+            }
+        }
+        return [$out, $planner->episodeCap()];
+    }
+
     /** write_list(): with `themes` every theme.mp3 on the pool in its own section, and what the collector fetched or found */
     private function writeList(array $paths): void
     {
@@ -2839,7 +3180,7 @@ function jackRunMain(array $argv, array $env, ?JackPlanHost $live = null, mixed 
     $opt = [];
     for ($i = 1; $i < count($argv); $i++) {
         $a = (string) $argv[$i];
-        if (in_array($a, ['--tape', '--plan-out', '--user', '--plex-tv'], true) && isset($argv[$i + 1])) {
+        if (in_array($a, ['--tape', '--plan-out', '--user', '--plex-tv', '--live', '--disk'], true) && isset($argv[$i + 1])) {
             $opt[$a] = (string) $argv[++$i];
         } else {
             $flags[$a] = true;
@@ -2853,7 +3194,15 @@ function jackRunMain(array $argv, array $env, ?JackPlanHost $live = null, mixed 
     }
     $mode = strtolower(($env['MEDIACACHE_MODE'] ?? '') ?: 'dry');
     $mode = isset($flags['--release']) ? 'release' : (isset($flags['--run']) ? 'run' : (isset($flags['--show-on-deck']) ? 'report' : $mode));
-    if (!in_array($mode, ['dry', 'report', 'run', 'release'], true)) {
+    // USO «live»: `--live <rel> --disk <diskN>` — one file, nothing else (jack-live.php); never beside another mode
+    if (isset($opt['--live']) || isset($opt['--disk'])) {
+        if (!isset($opt['--live'], $opt['--disk']) || isset($flags['--release']) || isset($flags['--run']) || isset($flags['--show-on-deck'])) {
+            $log->error('--live braucht --disk und keinen anderen Modus');
+            return 2;
+        }
+        $mode = 'live';
+    }
+    if (!in_array($mode, ['dry', 'report', 'run', 'release', 'live'], true)) {
         $log->error("Ungültiger Modus: $mode");
         return 2;
     }
@@ -2895,6 +3244,8 @@ function jackRunMain(array $argv, array $env, ?JackPlanHost $live = null, mixed 
         if ($live !== null) {
             $runner->live = $live;
         }
+        $runner->liveRel = $opt['--live'] ?? '';
+        $runner->liveDisk = $opt['--disk'] ?? '';
         $code = $runner->execute();
         $result = $runner->stopped ? 'stopped' : 'ok';
         return $code;

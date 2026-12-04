@@ -26,6 +26,16 @@
 > * `MEDIACACHE_RESULT`: a JSON file with the result of a run (mode, counts, warnings, errors, `pool`, `give_back`).
 > * `--release` (mode `release`): everything on the exclude list goes back to the array the cleanup's way, nothing is
 >   filled; what is playing stays. Jack runs it once when he is let go and the user ticks «bring the films back».
+> * `--live <rel> --disk <diskN>` (mode `live`, PHP only, 2026-12-02): the file that plays right now from the disk it lies on
+>   onto the pool with the fill's copy routine (`copyAll()`: rsync, size check, source deleted; the array stop ends it), under
+>   the run's lock and the fill's checks (share root, free space after it, the budget in total), then onto the exclude list
+>   (the themes' section kept). Since 2026-12-03 (`MEDIACACHE_LIVE_ITEM`, the session's item) also what a run takes for that
+>   item — `JackPlanner::liveGroups()`: files_for_item() and, for an episode, the next episodes as `episodeCap()` says —
+>   only what lies on the array; room and budget for the whole set first (a cap: the whole set or the item's set alone;
+>   «the budget decides»: next episodes while they fit); the playing file first, the result written at once when it is done
+>   (`result: running`, the office switches then), then the rest one by one (MEDIACACHE_STOP: after the current file); every
+>   file onto the list as it lands. Result `live` {rel, disk, bytes, done, why, files, episodes, bytes_all, cut, other_disk}.
+>   Nothing given back. Started by Jack Streamer's «live» (`agent/desks/jack-live.php`); `runMode` counts it as a real run.
 > * **A sensible order both ways:** every on-deck file knows, per person, how far ahead it lies (`ahead`); filling goes
 >   round-robin across the persons by rank (`Planner.fill_order`), giving back over the limit the farthest ahead first
 >   (`give_back_order`). `MEDIACACHE_KEEP_BYTES`, `MEDIACACHE_NO_FILL`, `MEDIACACHE_WATCHED_ONLY` serve the night run.
@@ -60,15 +70,18 @@
 > * **theme.mp3 stays on the pool** (`themes`, only a real `true`; 2026-10-29, `Themes`): Emby and Jellyfin play a title's
   theme.mp3 when someone lingers on it in the library — from the array that wakes its disk. A real run (never a dry run,
   report, `--release`, `MEDIACACHE_NO_FILL`) asks every server for its films and series (`library_items()`: Emby/Jellyfin
-  `/Items` in pages, Plex's sections; `theme_folder()` a Plex series' folder when needed), looks at each due item's folder
-  (the cache first — there the array is not looked at) and moves a theme on the array to the cache the fill's way, as its
-  own progress phase `themes` (`titles`, `looked`, then files/bytes). The state `mediacache_themes.json` (per «server|Id»:
-  path, folder, pool/none/flat/wait, when, bytes) makes the next run look only at what is new (not known, another path,
-  `DateCreated` after its look), waits or left the cache. The themes stand in their own section of the exclude list (after
+  `/Items` in pages with `CollapseBoxSetItems=false` — films inside collections too — and which of them have a theme song,
+  `HasThemeSong=true`; Plex's sections and their `theme`; `theme_folder()` a Plex series' folder when needed), looks at each
+  due item's folder (the cache first — there the array is not looked at) and moves a theme on the array to the cache the
+  fill's way, as its own progress phase `themes` (`titles`, `looked`, then files/bytes). The state `mediacache_themes.json`
+  (per «server|Id»: path, folder, pool/none/flat/wait/miss, when, bytes when fetched) makes the next run look only at what
+  is new or what the server now names (2026-12-04): a title the server says has none is never looked at on a disk; one it
+  can't speak for (Plex without `theme`) is looked at again only when newer, or on an array disk spinning anyway. The themes stand in their own section of the exclude list (after
   `THEMES_MARK`, a `#` comment — every reader skips comments), never given back by the cleanup or `--release` and not in
   any budget (with `themes` the item's theme.mp3 no longer travels with its files); `MEDIACACHE_RELEASE_THEMES=1` (the
   office: Jack's let-go) or the switch off brings them back (the state reset). Dry run and report say in the result's
-  `themes` how many folders the next real run reads (`first`: every one). Tests: testJackRun «themes», testJackPlan.
+  `themes` how many theme.mp3 the next real run fetches because the server names them (`named`) and how many folders it
+  reads (`to_look`, `first`: every one). Tests: testJackRun «themes», testJackPlan.
 * **With a progress or a stop file, Unraid's move binary gets one file per call** (the cleanup): so the progress names
 >   the file in work and «stop after this file» holds exactly. Standalone: one call for all, as before. (The target of a
 >   file the binary moves is unknown until it is done — the progress gives it empty, the panel shows no part inside it.)

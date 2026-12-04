@@ -111,7 +111,9 @@ desk('backup', [
     ],
     'jobs'    => ['backup-letgo' => fn (array $args) => backupLetGoJob($args),
                   // the scheduled backup (job.sh, before the engine): waits while Ms. Moverelli's run goes (agent/lib/nightorder.php)
-                  'backup-order' => fn (array $args) => nightOrderBackupJob()],
+                  'backup-order' => fn (array $args) => nightOrderBackupJob(),
+                  // a backup started by hand while a live fetch of Jack Streamer copies: waits for it first (backupStart())
+                  'backup-live'  => function (array $args): int { $w = nightOrderLiveWait(); echo $w ?? ''; return $w === null ? 3 : 0; }],
     'tick'    => function (): void {
         backupLockTick();             // engine 2.56: Object Lock and Kopia's maintenance, asked a few times a day
         backupWatchTick();            // engine 2.68: the Kopia server's log - does the offsite storage still take writes?
@@ -403,6 +405,8 @@ function backupScan(): array
         'left'       => !$running && ($status['result'] ?? '') === 'aborted' && ($status['message'] ?? '') === 'array_stopping' ? backupPaused($data) : null,
         'history'    => $history,
         'skips'      => $skips,
+        // a backup waits for a live fetch of Jack Streamer (jack-live.php: the backup's hold is held only while it waits)
+        'live_wait'  => function_exists('jackLiveHolds') && jackLiveHolds('backup'),
         'queued'     => backupQueued(),         // 1.60.1: a backup asked for within a taken minute - it starts at {at}                  // backup runs skipped because the lock was busy, newest first
         'skipped'    => backupSkipRow(readJson("$data/state/skipped.json")),   // the last attempt of any mode
         'estimates'  => backupEstimates($history),
@@ -1334,7 +1338,7 @@ function backupRunFromStatus(array $j): array
         'kopia_interrupted' => is_string($j['kopia']['interrupted'] ?? null) && $j['kopia']['interrupted'] !== '' ? $j['kopia']['interrupted'] : null,
         'kopia_first' => null,
         // engine 2.70: the scheduled run waited for Ms. Moverelli's run before it started (agent/lib/nightorder.php)
-        'order'      => nightOrderRow($j['order'] ?? null, 'waited_night'),
+        'order'      => nightOrderRow($j['order'] ?? null, 'waited_night') ?? nightOrderRow($j['order'] ?? null, 'waited_live'),
         // engine 2.27: the partner phase per partner (null: the run sent to no partner)
         'partner'    => backupPartnerRun($j['partner'] ?? null),
         // engine 2.63: per btrfs disk or pool what holds after the retention and the emergency brake (null: not looked)
@@ -2580,6 +2584,17 @@ function backupStart(string $mode): array
     // queued through atd (backupQueue()), cancellable; the engine refuses a second one in a minute all the same
     if (($wait = backupMinuteTaken($mode, $data)) !== null) {
         return backupQueue($mode, $dir, $wait);
+    }
+    // a live fetch of Jack Streamer copies: a backup waits for it (nightOrderLiveWait(): 60 min, then 90 min the copy ended) — never beside it
+    if (in_array($mode, ['backup', 'nokopia'], true) && function_exists('jackLiveRunning')
+        && (jackLiveRunning() || jackLiveHolds('backup'))) {
+        if (!jackLiveHolds('backup')) {          // one waiting start is enough: a second click starts nothing more
+            backupLaunch(['-c', 'o=$("$1" "$2" job backup-live 2>/dev/null); [ $? = 3 ] && exit 0; shift 2; '
+                . '[[ "$o" =~ ^waited_live:[0-9]{1,6}$ ]] && export UB_ORDER="$o"; exec /bin/bash "$@"',
+                'backup-live', PHP_BINARY, OFFICE_DIR . '/agent/agent.php', $dir . '/backup.sh', ...BACKUP_MODES[$mode]]);
+            logLine("Backup: started backup.sh ($mode) via at — it waits for a live fetch of Jack Streamer first");
+        }
+        return ['ok' => true, 'started' => false, 'waits' => 'live', 'state' => backupScan()];
     }
     $before = (int) (readJson("$data/state/status.json")['started'] ?? 0);
     $skipBefore = readJson("$data/state/skipped.json");

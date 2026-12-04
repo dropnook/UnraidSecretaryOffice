@@ -16,6 +16,8 @@
 #                                   skips («… 0 failed, N skipped»; none since 1.95.6 - python3 was the one reason) then
 #                                   run alone on suite_host once the scenarios are done - both together must be 0 failed
 #   servers=(<host>=<Label> …)      step 12's order: the first is the canary, the last the main server
+#   gdb_assets_dir=<folder>         optional: where Jack Streamer's gdb assets are kept between releases (default
+#                                   <notes_dir>/gdb-assets) - see steps 9 and 11
 #
 # Its steps:
 #
@@ -64,10 +66,15 @@
 #    8 commit     «Version x.y.z» , push main, origin/main is that commit
 #    9 release    gh release create v<x.y.z> --target <that commit> --title «Version x.y» (x.y.z for a fix) - step 11
 #                 retitles it to the plugin's date version (2026.10.18e) and puts «Unraid Secretary Office x.y.z» atop the notes
-#                 --notes-file <notes>; the tag points to the commit
+#                 --notes-file <notes>; the tag points to the commit; then Jack Streamer's gdb assets attached (below)
 #   10 action     the Action plugin.yml for v<x.y.z> finished green (polled, at most 10 min)
 #   11 assets     the release has the .plg and the .txz; its .plg names office x.y.z; the public «latest» address
-#                 serves that .plg (what `plugin check` reads)
+#                 serves that .plg (what `plugin check` reads); and Jack Streamer's gdb assets (tools/release-lib.sh
+#                 rl_gdb_attach): the packages the plugin fetches from v<x.y.z> (agent/desks/jack-gdb.php JACK_GDB_PKGS,
+#                 pinned by SHA-256) and their sources (JACK_GDB_SOURCES) - each one there with its size is left, a
+#                 missing one is taken from <gdb_assets_dir> (or fetched from its pinned source, checked) and uploaded.
+#                 Idempotent: a run that finds them all uploads nothing (so a resume with --servers-only completes them).
+#                 Step 9 attaches them right after the release is made, so the plugin finds them as soon as it can be had
 #   12 servers    the servers in their order (the main one, the last, unless --no-main), each:
 #                 reachable; no long job running (the .plg's own guard pattern: backup run/setup, restore, drill,
 #                 Jack Emby's runs) - refused, never waited for; plugin check names the new .plg version;
@@ -134,7 +141,7 @@ cd "$repo" || exit 2
 # who holds Tower (the Mac's lock, no run-local.sh there): the suite on suite_host takes it like the scenarios do
 # shellcheck source=tools/scenarios/tower-lock.sh
 . "$repo/tools/scenarios/tower-lock.sh"
-notes_dir='' suite_host='' suite_host2='' servers=()
+notes_dir='' suite_host='' suite_host2='' servers=() gdb_assets_dir=''
 # shellcheck source=/dev/null
 [[ -r "$conf" ]] && source "$conf"
 if [[ -z "$notes_dir" || -z "$suite_host" ]] || (( ${#servers[@]} == 0 )); then
@@ -142,6 +149,8 @@ if [[ -z "$notes_dir" || -z "$suite_host" ]] || (( ${#servers[@]} == 0 )); then
     exit 2
 fi
 mkdir -p "$notes_dir/releases" || { echo "release: cannot create $notes_dir/releases" >&2; exit 2; }
+gdb_dir=${gdb_assets_dir:-$notes_dir/gdb-assets}
+gdb_src=agent/desks/jack-gdb.php
 log="$notes_dir/releases/$ver.log"
 state="$notes_dir/releases/$ver.state"
 notes="$notes_dir/release-$ver-notes.md"
@@ -611,6 +620,12 @@ else
     tag_sha=$(git ls-remote origin "refs/tags/v$ver" | cut -f1)
     [[ "$tag_sha" == "$sha" ]] || red "tag v$ver points to '${tag_sha:0:7}', not ${sha:0:7}"
     ok "v$ver released ('$title') on ${sha:0:7}"
+    # Jack Streamer's gdb: the plugin of this version fetches its packages from exactly this release - attached at once
+    echo "   \$ rl_gdb_attach v$ver $gdb_dir $gdb_src   (gdb's packages and their sources, pinned in $gdb_src)"
+    gdb_out=$(rl_gdb_attach "v$ver" "$gdb_dir" "$gdb_src" 2>&1); gdb_rc=$?
+    sed 's/^/      /' <<<"$gdb_out"
+    (( gdb_rc == 0 )) && ok "gdb assets on v$ver" \
+        || red "gdb assets not all on v$ver (above) - fix, then tools/release.sh $ver --servers-only (step 11 attaches what is missing)"
 fi
 fi  # not --servers-only
 
@@ -680,6 +695,12 @@ else
         else red "$latest_url answers version '${latest:-nothing}', not $plg_ver (after 60 s)"; fi
     fi
 fi
+# Jack Streamer's gdb assets on the release (step 9 attached them; a resume completes what is missing - nothing twice)
+echo "   \$ rl_gdb_attach v$rel $gdb_dir $gdb_src$( ((dry)) && echo ' dry')"
+gdb_out=$(rl_gdb_attach "v$rel" "$gdb_dir" "$gdb_src" "$( ((dry)) && echo dry)" 2>&1); gdb_rc=$?
+sed 's/^/      /' <<<"$gdb_out"
+if (( gdb_rc == 0 )); then ok "gdb assets: $(grep -c '^ok ' <<<"$gdb_out") there, $(grep -c '^up ' <<<"$gdb_out") $( ((dry)) && echo 'would be uploaded' || echo 'uploaded')"
+else red "gdb assets not all on v$rel (above) - the plugin's «switch inside Unraid» can't fetch gdb from this release"; fi
 
 # ---------------------------------------------------------------------------------------------------------------------
 # One definition of «a long job runs»: the .plg's own guard (jobs="…" in its install and remove sections)

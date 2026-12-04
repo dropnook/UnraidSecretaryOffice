@@ -724,19 +724,82 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   **«theme.mp3 stays on the pool»** (setup `themes`, a real boolean, off by default; 2026-10-29): MediaCache's collector
   (`Themes` in jack-run.php) works only in a real run's fetch step (never a dry run, «What's next», `--release` or
   the joint run's `--nofill` step, never after a stop, never when the list won't be written). It reads the media servers'
-  databases (Emby/Jellyfin `/Items` Movie,Series in pages; Plex's sections, a series' folder only when needed) and, for
-  every item due, the item's folder: the pool first (there: the array is never looked at), else the array (`/mnt/user0`);
-  a theme on the array is moved the fill's way (rsync, size check, source gone, free space, share root, `MEDIACACHE_STOP`),
-  its disk from `system.LOCATION`. Due: not in `mediacache_themes.json` (per server item `[path, folder, pool|none|flat|
-  wait, looked at, bytes]`), another path, `DateCreated` after its look, waiting, or no longer on the pool — the first
-  collection reads every folder once (said beforehand by «What's next»), later ones only what is new; a flat film (in the
-  library's root) has no theme of its own; a server that doesn't answer keeps its state, an item it no longer names
-  drops out. The themes stand in their own section of his list (after `# USO themes…`; comments are no entries for Smart
+  databases (Emby/Jellyfin `/Items` Movie,Series in pages with `CollapseBoxSetItems=false` — else Jellyfin gives a
+  collection in place of its films —, then the same with `HasThemeSong=true`; Plex's sections, whose films in collections
+  are listed anyway, its `theme`; a Plex series' folder only when needed). **The server says which titles have a theme
+  (2026-12-04):** `Theme` true/false/null per item — Emby/Jellyfin true or false (null when the filter is ignored: every
+  title named and the `HasThemeSong=false` half names one too), Plex true or null (a theme.mp3 added later shows there only
+  after the item's metadata refresh, not after a scan). For every item due, the item's folder: the pool first (there: the
+  array is never looked at), else the array (`/mnt/user0`); a theme on the array is moved the fill's way (rsync, size
+  check, source gone, free space, share root, `MEDIACACHE_STOP`), its disk from `system.LOCATION`. State
+  `mediacache_themes.json` (per server item `[path, folder, pool|none|flat|wait|miss, looked at, bytes when fetched]` —
+  the size is never compared with the pool's again; the owner's tools rewrite theme.mp3 there). Due (`decide()`): not
+  known, another path, waiting, or no longer on the pool — unless the server says it has none; a «none» the server now
+  names; a «miss» (named, but none in the folder: a theme-music folder …) or a «none» the server can't speak for only when
+  `DateCreated` is newer than its look. «Has none» = never a disk look, however long ago. The **safety net**, only for
+  «none»/«miss» the server can't speak for: the folder looked at on the array disks spinning right now (disks.ini via
+  `diskAsleep()`, `/mnt/diskN` directly — never one asleep, never through `/mnt/user0`; `JACK_RUN_DISKS_INI` for the
+  tests). «What's next» and a dry run say it beforehand: `named` (theme.mp3 the server names that aren't on the pool,
+  fetched: each wakes the disk it lies on once), `to_look` (folders read for titles it can't speak for; the first time
+  every one). A flat film (in the library's root) has no theme of its own; a server that doesn't answer keeps its state,
+  an item it no longer names drops out. The themes stand in their own section of his list (after `# USO themes…`; comments are no entries for Smart
   Mover, the gather, `jackListRead()`), never given back by the cleanup, the budget or `--release`, never in a person's
   budget (theme.mp3 no longer travels with its film); the rebuild from the pool and the import keep the section; only
   his let-go's release (`MEDIACACHE_RELEASE_THEMES=1`) or the switch off (the next run gives them back, the state reset)
   brings them back. His page: the pool tile's «n themes on the pool · x MB» (the list's section), the run summary, a row
   in the live panel (phase `themes`).
+  **«live»** (agent/desks/jack-live.php, GitHub #24; 2026-12-02): setup «More» `live`, `live_wait` (1–30 min, 2),
+  `live_switch` — booleans/int checked by `jackLiveSaveCheck()`, all off. His tick starts one look a minute (`job jack-playing`,
+  a child) while on and nothing of his at work: the servers' sessions (play method: Jellyfin/Emby transcode while ffmpeg
+  holds the file, Plex while a TranscodeSession or a part's decision «transcode»), first seen per session+item in RAM; a
+  playback of his people in his shares, unpaused for the whole wait, on the array (`system.LOCATION` only), not on the pool,
+  with room (min free after it, the budget in total) goes to `job embycache live` (hostLaunch; the .plg guard covers it):
+  the run's refusals plus his list pending/lost, a RAM marker that `jackAnyRunning()` sees, then `jack-run.php --live`
+  with the session's item: what a run takes for it (round 6: `JackPlanner::liveGroups()` — the film folder or same-stem
+  files + trickplay, the next episodes as `episodeCap()`; never a second copy of those rules), the playing file first, the
+  switch as soon as the run's result says it is done (`jackLiveFetch()` polls), the rest after; a next episode read from
+  another disk is said on the page with «Consolidate folders».
+  The next run keeps it while it plays (protected) or as «resume», else gives it back as any other file.
+  **The switch (round 8, the owner 2026-12-04: gdb only)** — `live_switch` (shown only with `live`; round 7's `live_gdb`
+  is read by nothing): after a fetch whose size check passed, `jackLiveSwitch()` → `jackGdbSwitch()` (agent/desks/jack-gdb.php):
+  gdb attaches to Unraid's shfs of /mnt/user and moves every fd it holds on the unlinked array copy (« (deleted)») onto the
+  pool copy (open O_RDONLY, lseek to the old position, dup2, close — never O_CREAT; argv through proc_open, no shell) —
+  nothing interrupted, every player, every server, direct play and conversion alike. Results in live.json: `unraid`
+  (switched; `plays` pool), `not_needed` (shfs holds nothing on the array copy), `none` (why: settings or a refusal —
+  size, gdb_missing, gdb_runs_not, no_shfs, …), `failed` (after gdb ran: timeout | gdb | not_moved | shfs_gone |
+  mount_gone; the last two one alert `live_shfs_gone`, «stop and start the array»), `off` (switch off). Without the switch
+  nothing else is tried: the running playback reads the array copy to its end, the next one reads the pool (`plays` array,
+  said on his page). Round 7's ways are gone for good: no connection cut (`ss -K`), no conversion ended (SIGTERM ffmpeg), no
+  segment removed, no player list / «don't interrupt» / player notifications (live-players.json is left as it is, read by nothing).
+  **gdb, our own copy** (decision «a», 2026-12-04): the official Slackware packages gdb-18.1 and python3-3.12.16 (only
+  `libpython3.12.so.1.0` is unpacked) are assets of every USO GitHub release, the source tarballs and SlackBuilds beside
+  them (THIRD-PARTY.md); `JACK_GDB_PKGS` / `JACK_GDB_SOURCES` pin size + sha256, one asset per line (tools/release-lib.sh
+  `rl_gdb_assets()` reads exactly these lines). The plugin downloads from
+  `https://github.com/dropnook/UnraidSecretaryOffice/releases/download/v<version>/<file>` (`jackGdbUrl()`; https only, redirects
+  https only; `OFFICE_GDB_URL` the tests' stand-in) — Slackware is never contacted. Flash `gdb/` + marker `on`, RAM
+  `/usr/local/lib/unraid-secretary-office/gdb`; the .plg unpacks at install while `on`. tools/release.sh attaches the six
+  assets in step 9 (`rl_gdb_attach`: name + size compared, `--clobber`, a second run uploads nothing; cache
+  `gdb_assets_dir`, else the pinned source URL, else an earlier release) and checks them in step 11.
+  **Unraid 7.3** (glibc): gdb-18.1 needs glibc ≥ 2.42 and GLIBCXX_3.4.31.
+  Measured 2026-12-04 on 7.3.4 (USOPartner, glibc 2.44): the same set downloads, unpacks and runs (`gdb --version` 18.1),
+  300 switches through a share with 5 readers checking every byte and share load: 0 errors, 0 wrong bytes, gdb median 39 ms,
+  max 81 ms — so no «7.3» caveat and no second set. A 7.3.x with an older glibc (not verified which, if any): `gdb --version`
+  fails → `gdb_runs_not`, the page says gdb doesn't run on this Unraid, nothing is switched. Round 8 also measured: Tower 7.4.0
+  2100 switches (0 errors, median 38 / p95 80 / max 141 ms), test3 7.4.0 Jellyfin/Emby/Plex direct + conversion each switched
+  (63–330 ms), the players ran on, the array disk read 0 MB afterwards.
+  Refusals because something else was at work leave the playback a candidate (`jack-playing-tried.json` only for attempted
+  fetches); the refusals are asked inside the movers' start lock; waits on the monotonic clock. His page: under his runs (live.json ≤ 20).
+  **A run due while a fetch copies waits** (round 5, 2b; `jackLiveHold()`): his runs that move files (`jackJob()`), the
+  joint run (`nightRun()`, host key `live_hold`) and a backup — on schedule (`nightOrderBackupJob()`) and by hand
+  (`backupStart()` → `job backup-live` before backup.sh) — wait, never skipped, on the monotonic clock. At 60 min the
+  stop file `jack-playing-stop.json` (MEDIACACHE_STOP: the fetch ends after its current file, the rest stays on the array);
+  at 90 min the copy in flight is ended hard (the stop file says `"hard": true`; jack-run.php ends rsync as at an array stop —
+  its temporary file gone, the source on the array, nothing on his list; the fetch's why `run_next`), then the run waits up
+  to 60 s for the fetch to end and starts. Still there (stuck in the kernel): the run is not started — never beside a copy —
+  his record `jack_live_stuck`, hers `moverelli_live_stuck`, the backup a warning (`notify.live_stuck`). The waiting job holds `jack-live-hold-<who>.lock` (RAM): no new fetch meanwhile
+  (`jackLiveHolder()`). The run's record: `live_wait` {seconds, stopped}; the backup's: engine 2.86 `order` `waited_live`.
+  While it waits the pages show it (`jack-<tool>-wait.json` why `live`; the backup's `live_wait`). The page starts no
+  longer refuse because of a fetch alone (`jackAnyRunning(false)`); a second start while one waits is refused. Nothing relies on the page cache. `testJackLive`, `testJackLiveGdb`.
   **«Check the structure…»** (agent/desks/jack-structure.php, under his shares; 2026-11-07): only on the user's click, one job
   `jack-structure` started from his tick, only the media servers' API (never a stat on /mnt, nothing moved or renamed):
   `flat_movie`, `shared_folder` (one finding per folder), `flat_series`, a path no mapping covers `unmapped` (counted, not
@@ -1376,6 +1439,7 @@ The same thing has the same word on every desk and text; grammar follows the wor
 | Mr. Backupsy's setup · `preset_new` · scope | the setup · «Set up…» · Apply · the default · Apply to everything now / Only to what is new — my settings stay | die Einrichtung · «Einrichten…» · Übernehmen · die Vorgabe · Auf alles anwenden / Nur auf Neues — meine Einstellungen bleiben | la configurazione · «Configura…» · Applica · l'impostazione predefinita · Applica a tutto adesso / Solo a ciò che è nuovo — le mie impostazioni restano | la configuration · «Configurer…» · Appliquer · le réglage par défaut · Appliquer à tout maintenant / Seulement à ce qui est nouveau — mes réglages restent | la configuración · «Configurar…» · Aplicar · el ajuste predeterminado · Aplicar a todo ahora / Solo a lo nuevo — mis ajustes se quedan |
 | a restore · drill · button · what a drill writes · what it practises on | restore, bring back · drill · Practise now… · certificate · throwaway (container) | die Rückholung, zurückholen (dump: zurückspielen) · die Übung · Jetzt üben… · das Zeugnis · der Wegwerf-Container | il ripristino · l'esercitazione · Esercitati ora… · il certificato · il contenitore usa e getta | la restauration · l'exercice · S'exercer maintenant… · l'attestation · le conteneur jetable | la restauración · el simulacro · Practicar ahora… · el certificado · el contenedor desechable |
 | Jack Streamer's run · Ms. Snapshotini's plan · its run | run · real run · dry run · schedule · run | der Lauf · echter Lauf · Probelauf · der Zeitplan · der Lauf | l'esecuzione · esecuzione vera · prova a secco · la pianificazione · l'esecuzione | l'exécution · exécution réelle · essai à blanc · la planification · l'exécution | la ejecución · ejecución real · simulación · la programación · la ejecución |
+| a media server's conversion of a film for a player (the servers' «transcoding»; Jack Streamer's «live») | convert · conversion | umwandeln · die Umwandlung (not transkodieren) | convertire · la conversione | convertir · la conversion | convertir · la conversión |
 | a ZFS hold | Hold · held · Release hold | Schützen · geschützt · Schutz aufheben | Proteggi · protetto · Togli la protezione | Protéger · protégé · Lever la protection | Proteger · protegida · Quitar la protección |
 | a small coloured mark on a row or card (the UI's «chip»; never the word chip in a text) | label | das Schildchen | l'etichetta | l'étiquette | la etiqueta |
 | the Night Watchman's area · its light · «always okay» · a threshold or switch · his second page · his history | area · light · exception · setting · Setup · history | der Bereich · die Ampel · die Ausnahme · die Einstellung · die Einrichtung · der Verlauf | l'area · il semaforo · l'eccezione · l'impostazione · Impostazioni · la cronologia | la zone · le feu · l'exception · le réglage · Réglages · l'historique | el área · el semáforo · la excepción · el ajuste · Ajustes · el historial |

@@ -849,12 +849,6 @@ parameters:
 			path: tests/run.php
 
 		-
-			message: '#^Parameter \#2 \$callback of function array_filter expects \(callable\(mixed\)\: bool\)\|null, Closure\(mixed\)\: \(array\{\}\|array\{0\?\: ''\{fetched\}'', 1\?\: ''\{disks\}''\}\|array\{0\?\: ''\{folders\}'', 1\?\: ''\{shares\}''\}\|array\{0\?\: ''\{looked\}'', 1\?\: ''\{n\}''\}\|array\{0\?\: ''\{n\}'', 1\?\: ''\{size\}''\}\) given\.$#'
-			identifier: argument.type
-			count: 1
-			path: tests/run.php
-
-		-
 			message: '#^Parameter \#2 \$callback of function array_filter expects \(callable\(string\)\: bool\)\|null, ''strlen'' given\.$#'
 			identifier: argument.type
 			count: 1

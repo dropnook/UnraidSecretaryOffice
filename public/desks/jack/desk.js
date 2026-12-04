@@ -173,7 +173,8 @@ function section(title, sub, ...extra) {
   s.appendChild(Office.sectionHead(title, sub, ...extra));
   return s;
 }
-const running = () => !!(state && (state.jobs.embycache.running || state.jobs.gather.running));
+// one of his runs — or his «live» fetch (agent/desks/jack-live.php; an older agent: no `live`)
+const running = () => !!(state && (state.jobs.embycache.running || state.jobs.gather.running || (state.live && state.live.running)));
 
 /** How a share suits EmbyCache with this pool (same rules as jackShareFit() in the agent) */
 function shareFit(info, pool) {
@@ -249,8 +250,18 @@ function showError(box, error) {
   box.scrollIntoView({ block: 'nearest' });     /* reveal */ // the error line inside its dialog
 }
 
-/** One line about how a run went, from the tool's status */
+/** One line about how a run went, from the tool's status — and its wait for a live fetch (jackLiveHold()), if any */
 function runSummary(r) {
+  const t = runSummaryBase(r);
+  const w = liveWaitNote(r.live_wait);
+  return w ? (t ? t + ' · ' + w : w) : t;
+}
+/** A run's wait for a live fetch ({seconds, stopped}), pure — '' for none */
+function liveWaitNote(w) {
+  if (!w || typeof w.seconds !== 'number') return '';
+  return T(w.hard ? 'live_wait.note_hard' : w.stopped ? 'live_wait.note_stopped' : 'live_wait.note', { min: Math.max(1, Math.round(w.seconds / 60)) });
+}
+function runSummaryBase(r) {
   const s = r.status || r;
   if (r.result === 'refused') {
     return T('refused', { why: Office.errorText({ key: r.why, params: { detail: r.detail || '', shares: r.shares || '', file: r.file || '', schedule: r.schedule || '', name: r.name || '' } }, ID) }) + whoText(r.who)
@@ -289,17 +300,19 @@ function runSummary(r) {
 /**
  * theme.mp3 (MediaCache's `themes`, USO 2026-10-29; an older status or the switch off: nothing said), pure. A real run:
  * «12 themes fetched, 3 disks read», what waits for room, what couldn't be fetched. «What's next» and a dry run say before
- * it happens what the next real run reads: the first time every title's folder once («… wakes every disk of Filme, Serien
- * once; how many hold a theme.mp3 I can't know without reading them»), later only the new ones. '' when nothing to say.
+ * it happens what the next real run does: the theme.mp3 the media server names and that aren't on the pool yet are fetched
+ * (`named`, 2026-12-04: each wakes the disk it lies on once); the folders of titles the server can't speak for are read — the
+ * first time every one («… wakes every disk of Filme, Serien once»), later only the new ones. '' when nothing to say.
  */
 function themesNote(s) {
   const t = s && s.themes;
   if (!t || typeof t !== 'object' || t.on !== true) return '';
   const n = (v) => (Number.isInteger(v) && v > 0 ? v : 0);
   if (!('looked' in t)) {
-    if (!n(t.to_look)) return '';
-    const shares = (Array.isArray(t.shares) ? t.shares : []).filter((x) => typeof x === 'string').join(', ');
-    return ' · ' + T(t.first ? 'themes.first' : 'themes.new', { folders: nOf('folders', n(t.to_look)), shares });
+    const list = (a) => (Array.isArray(a) ? a : []).filter((x) => typeof x === 'string').join(', ');
+    const said = [n(t.named) ? T('themes.named', { n: n(t.named), shares: list(t.named_shares) }) : '',
+      n(t.to_look) ? T(t.first ? 'themes.first' : 'themes.new', { folders: nOf('folders', n(t.to_look)), shares: list(t.shares) }) : ''].filter(Boolean);
+    return said.length ? ' · ' + said.join(' · ') : '';
   }
   const disks = Array.isArray(t.disks) ? t.disks.length : 0;
   const parts = [n(t.fetched) ? (disks ? T('themes.run', { fetched: nOf('themes_fetched', n(t.fetched)), disks: nOf('disks_read', disks) })
@@ -414,10 +427,13 @@ async function moverOffDialog() {
 /** The scheduled joint run waiting (state.waiting.night): for Mr. Backupsy's local part, or for Unraid's mover */
 function nightWaitLine(w) {
   return el('div', 'callout', w.why === 'backup' ? T('night.wait_backup', { since: fmt.time(w.since) })
+    : w.why === 'live' ? T('live_wait.night', { since: fmt.time(w.since) })
     : T('night.wait_mover', { since: fmt.time(w.since), next: fmt.time(w.next), until: fmt.time(w.until) }));
 }
-/** A scheduled run that waits for Unraid's mover to finish (state.waiting / the gather's wait with why «mover») */
+/** A scheduled run that waits for Unraid's mover to finish (state.waiting / the gather's wait with why «mover») — or a run
+ *  that waits for his live fetch (why «live», jackLiveHold()) */
 function moverWaitLine(w) {
+  if (w.why === 'live') return el('div', 'callout', T('live_wait.waiting', { since: fmt.time(w.since) }));
   return el('div', 'callout', T('waiting_mover', { next: fmt.time(w.next), until: fmt.time(w.until) }));
 }
 
@@ -1255,7 +1271,7 @@ function gatherSection() {
     s.appendChild(p);
     return s;
   }
-  if (g.waiting && g.waiting.why === 'mover') {
+  if (g.waiting && (g.waiting.why === 'mover' || g.waiting.why === 'live')) {
     s.appendChild(moverWaitLine(g.waiting));
   } else if (g.waiting) {
     const c = el('div', 'callout');
@@ -1329,7 +1345,89 @@ function historySection() {
   s.appendChild(box);
   dom.runs = box;
   fillRuns(box);
+  const lv = liveBox();
+  if (lv) s.appendChild(lv);
   return s;
+}
+
+/*
+ * «Fetched while playing» (agent/desks/jack-live.php) under his runs: what he fetched onto the pool while someone watched it
+ * from the array (who, what, when, the switch inside Unraid and why not). Nothing while «live» was never on and nothing
+ * is there (an older agent: no `live`).
+ */
+const LIVE_WHYS = ['settings', 'name', 'source', 'on_pool', 'share_root', 'room', 'budget', 'copy', 'array', 'busy', 'failed', 'jack_running',
+  'jack_moverelli_running', 'jack_mover_running', 'jack_backup_running', 'jack_backup_next', 'run_next', 'jack_list_lost', 'jack_live_no_list'];
+/** Why the switch inside Unraid (gdb) didn't happen (jack-gdb.php jackGdbSwitch()) */
+const GDB_SWITCH_WHYS = ['no_shfs', 'gdb_missing', 'path', 'pool_missing', 'pool_link', 'pool_not_file', 'size', 'flags', 'timeout', 'gdb', 'not_moved', 'shfs_gone', 'mount_gone', 'gdb_runs_not'];
+/** A reason he wrote (a code of his, or a refusal's key: its error text) */
+function liveWhy(code, params) {
+  return LIVE_WHYS.includes(code) ? T(`live.why.${code}`, params || {}) : Office.errorText({ key: code, params: params || {} }, ID);
+}
+/**
+ * What became of the running playback after a fetch, in a sentence (round 8: inside Unraid with gdb, or not at all) — and,
+ * when not, what it reads now (`plays`): the array copy to its end, the next one the pool. A result of the ways before
+ * round 8 (only ever on a test branch): nothing said.
+ */
+function liveSwitchText(sw) {
+  if (!sw || !sw.result) return '';
+  if (sw.result === 'unraid') return T('live.switch.unraid', { ms: Number(sw.ms) || 0 });
+  if (sw.result === 'not_needed') return T('live.switch.not_needed');
+  let text;
+  if (sw.result === 'off') text = T('live.switch.off');
+  else if (sw.result === 'none' || sw.result === 'failed') {
+    const why = sw.why === 'settings' ? liveWhy('settings') : T(`live.gdb.why.${GDB_SWITCH_WHYS.includes(sw.why) ? sw.why : 'gdb'}`);
+    text = T('live.switch.none', { why }) + (sw.shfs === 'continued' ? ' ' + T('live.gdb.continued') : '') + (sw.told === true ? ' ' + T('live.gdb.told') : '');
+  } else return '';
+  return text + ' ' + T(sw.plays === 'pool' ? 'live.plays.pool' : 'live.plays.array');
+}
+function liveEntryRow(e) {
+  const row = el('div', 'row nocheck');
+  const main = el('div', 'row-main');
+  main.appendChild(el('div', 'row-name', e.title || e.rel || '?'));
+  const meta = el('div', 'row-meta');
+  const cls = e.result === 'fetched' ? 'ok' : e.result === 'refused' ? 'quiet' : 'warn';
+  // the same refusal again at every look while something else worked: one entry, counted (`times`)
+  const label = e.result === 'refused' && Number(e.times) > 1 ? T('live.result.refused_times', { n: Number(e.times) }) : T(`live.result.${e.result}`);
+  meta.append(chip(label, cls, e.rel || ''), el('span', '', fmt.date(e.time)),
+    el('span', '', [e.user || T('watch.someone'), e.device || e.client].filter(Boolean).join(' · ')), el('span', '', e.server || ''));
+  if (e.bytes) meta.appendChild(el('span', '', fmt.size(e.bytes)));
+  // what came with it (round 6): the item's other files, the next episodes
+  if (Number(e.files) > 0) meta.appendChild(el('span', '', T('live.more_files', { n: Number(e.files) })));
+  if (Number(e.episodes) > 0) meta.appendChild(el('span', '', T('live.more_episodes', { n: Number(e.episodes) })));
+  main.appendChild(meta);
+  const line = e.result === 'fetched' ? liveSwitchText(e.switch)
+    : T(e.result === 'refused' ? 'live.line.refused' : 'live.line.not_fetched', { why: liveWhy(e.why || 'failed') });
+  if (line) main.appendChild(el('div', 'row-meta jo-live-line', line));
+  if (e.result === 'fetched' && e.cut === true) main.appendChild(el('div', 'row-meta jo-live-line', T('live.cut')));
+  if (e.result === 'fetched' && e.other_disk === true) {
+    const l = el('div', 'row-meta jo-live-line', T('live.other_disk'));
+    l.append(' ', gatherLink());
+    main.appendChild(l);
+  }
+  row.appendChild(main);
+  return row;
+}
+function liveBox() {
+  const lv = state.live;
+  if (!lv || (!lv.on && !(lv.entries || []).length)) return null;
+  const box = el('div', 'jo-live');
+  box.appendChild(el('div', 'jo-live-title', T('live.title')));
+  const sub = el('p', 'jo-live-sub', T(lv.on ? 'live.sub_on' : 'live.sub_off') + ' ');
+  // the explanation in his setup (round 5: «Was passiert, wenn du das einschaltest»)
+  const what = el('a', 'jo-live-what-link', T('live.what_link'));
+  what.href = '#/jack/setup/more';
+  sub.appendChild(what);
+  box.appendChild(sub);
+  if (lv.running) {
+    const p = el('p', 'jo-live-sub running');
+    p.append(el('span', 'spin'), document.createTextNode(' ' + T('live.running')));
+    box.appendChild(p);
+  }
+  const list = el('div', 'box');
+  (lv.entries || []).forEach((e) => list.appendChild(liveEntryRow(e)));
+  if (!(lv.entries || []).length) list.appendChild(el('p', 'empty', T('live.none')));
+  box.appendChild(list);
+  return box;
 }
 /** A run's words for the filter: the tool, the kind, the result, the date, who started it, what it did */
 /** Who started a run; inside the joint run its record's `from` (Ms. Moverelli's schedule or a page) and «in the joint run» */
@@ -1784,6 +1882,10 @@ function initForm() {
       array_source: set.array_source || 'user0',
       parallel_disks: typeof set.parallel_disks === 'boolean' ? set.parallel_disks : true,     // an older agent: on, as it reads it
       themes: set.themes === true,        // theme.mp3 stays on the pool: off unless switched on (an older agent: off)
+      // «live» (agent/desks/jack-live.php): off unless a real true; the wait in minutes 1–30 (else 2)
+      live: set.live === true,
+      live_wait: Number.isInteger(set.live_wait) && set.live_wait >= 1 && set.live_wait <= LIVE_WAIT_MAX ? set.live_wait : LIVE_WAIT,
+      live_switch: set.live_switch === true,     // round 8: the switch inside Unraid with gdb (jack-gdb.php) — the only one
     },
   };
   formStart = formKey();
@@ -1994,7 +2096,11 @@ function setPersonBudget(p, value) {
   if (value) form.budgets[p.ids[0]] = value;
 }
 /** Reading from the array as it comes (MediaCache's default), from every disk at once; the way back is always Unraid's move binary (1.65.0) */
-const MORE_DEFAULTS = { array_source: 'user0', parallel_disks: true, themes: false };
+const MORE_DEFAULTS = { array_source: 'user0', parallel_disks: true, themes: false, live: false, live_wait: 2, live_switch: false };
+/** «live»: the wait's default and bounds in minutes (jack-live.php JACK_LIVE_WAIT, JACK_LIVE_WAIT_MAX) */
+const LIVE_WAIT = 2;
+const LIVE_WAIT_MAX = 30;
+const liveWaitOk = (n) => Number.isInteger(n) && n >= 1 && n <= LIVE_WAIT_MAX;
 
 /**
  * His setup's tiles, pure (no DOM): [{id, key, value, sub: [text], alert}] in the parts' order — the servers (how many,
@@ -2712,13 +2818,30 @@ function keepFold(det, key, open) {
   });
   return det;
 }
+/**
+ * «More about this» under a setting (round 9, the owner: the hints far too long — one short line visible, the rest folded):
+ * the page's own <details> (keepFold: open as the user left it while the page lives), its text in paragraphs
+ */
+function moreFold(key, ...texts) {
+  const det = keepFold(el('details', 'jo-more-fold'), `more:${key}`, false);
+  det.appendChild(el('summary', '', T('setup.more_about')));
+  texts.forEach((x) => det.appendChild(typeof x === 'string' ? el('p', '', x) : x));
+  return det;
+}
+/**
+ * One calm column (round 9): each setting its label or tick, one short line under it, «More about this» folded beneath;
+ * what only works with «Also fetch what plays right now» indented under it
+ */
 function setupMore() {
   const v = form.values;
   const s5 = el('div', 'jo-part-body');
-  const f5 = el('div', 'jo-form');
-  f5.appendChild(field(T('setup.array_source'), select(v, 'array_source', [['user0', T('setup.source_user0')], ['disk', T('setup.source_disk')]]), T('setup.array_source_hint')));
+  const f5 = el('div', 'jo-form jo-calm');
+  const src = field(T('setup.array_source'), select(v, 'array_source', [['user0', T('setup.source_user0')], ['disk', T('setup.source_disk')]]), T('setup.array_source_hint'));
+  src.appendChild(moreFold('array_source', T('setup.array_source_more')));
+  f5.appendChild(src);
   f5.appendChild(parallelField(v));
   f5.appendChild(themesField(v));
+  f5.appendChild(liveField(v));
   f5.appendChild(el('p', 'role', T('setup.fixed_paths')));
   s5.appendChild(f5);
   // quiet, at the bottom: from scratch (his settings deleted, no copy; his list emptied — ordinary cache afterwards)
@@ -2741,8 +2864,11 @@ function parallelField(v) {
   const p = state.parallel || {};
   const disks = Math.max(1, Number(p.disks) || 1);
   const total = Math.max(1, Math.min(Number(p.total_max) || 8, disks));
-  return check(T('setup.parallel_disks'), v.parallel_disks, (on) => { v.parallel_disks = on; },
-    T('setup.parallel_disks_hint', { disks: nOf('array_disks', disks), total: nOf('copies', total) }));
+  const box = el('div', 'jo-set');
+  box.appendChild(check(T('setup.parallel_disks'), v.parallel_disks, (on) => { v.parallel_disks = on; },
+    T('setup.parallel_disks_hint', { disks: nOf('array_disks', disks), total: nOf('copies', total) })));
+  box.appendChild(moreFold('parallel', T('setup.parallel_disks_more')));
+  return box;
 }
 /**
  * «theme.mp3 stays on the pool» (2026-10-29, the owner; off by default): what it does, what the first collection costs
@@ -2750,13 +2876,143 @@ function parallelField(v) {
  * brings them back
  */
 function themesField(v) {
-  const box = el('div', 'jo-themes-field');
+  const box = el('div', 'jo-set jo-themes-field');
   const on = (state.themes && state.themes.files) || ((state.cache || {}).themes || {}).files || 0;
   const note = el('p', 'role jo-themes-off', on ? T('setup.themes_off', { n: on }) : '');
   note.hidden = !!v.themes || !on;
   box.appendChild(check(T('setup.themes'), v.themes, (yes) => { v.themes = yes; note.hidden = yes || !on; }, T('setup.themes_hint')));
   box.appendChild(note);
+  box.appendChild(moreFold('themes', T('setup.themes_more')));
   return box;
+}
+/**
+ * «Also fetch what plays right now» (agent/desks/jack-live.php; off by default): the switch with what it does; the wait and
+ * «switch the running playback in Unraid (loads gdb)» only while it is on (hidden, not only grey: they do nothing without it)
+ */
+function liveField(v) {
+  const box = el('div', 'jo-set jo-live-field');
+  const more = el('div', 'jo-live-more');
+  more.hidden = !v.live;
+  box.appendChild(check(T('setup.live'), v.live, (yes) => { v.live = yes; more.hidden = !yes; }, T('setup.live_hint')));
+  const wait = number(v, 'live_wait', 1, LIVE_WAIT_MAX);
+  wait.step = 1;
+  more.appendChild(field(T('setup.live_wait'), wait, T('setup.live_wait_hint')));
+  more.appendChild(switchField(v));
+  box.appendChild(more);
+  box.appendChild(gdbFlashLine());
+  box.appendChild(liveWhat());
+  return box;
+}
+/** gdb's packages by their size (jack-gdb.php JACK_GDB_PKGS, as his state says) */
+const gdbSize = () => fmt.size(Number((((state && state.live) || {}).gdb_status || {}).bytes) || 0);
+/**
+ * «Switch the running playback in Unraid (loads the helper program gdb, its size, onto the flash)» (round 8: the one
+ * switch, jack-gdb.php; off by default; round 10: what it loads in the label — ticking it and «Save» is the consent, no
+ * dialog): the setting, and what the saved one has come to — gdb being fetched (the wave), ready with its version, not
+ * ready and why (nothing is switched until then; too little room on the flash: how much is free and needed). Nothing
+ * about the state while the form differs from it. «More about this»: what gdb is and where it comes from.
+ */
+function switchField(v) {
+  const box = el('div', 'jo-set jo-live-gdb');
+  box.appendChild(check(T('setup.live_switch', { size: gdbSize() }), v.live_switch, (yes) => { v.live_switch = yes; note.hidden = !note.textContent || yes !== saved; },
+    T('setup.live_switch_hint')));
+  const lv = (state && state.live) || {};
+  const st = lv.gdb_status || {};
+  const saved = lv.switch === true;
+  const note = el('p', 'role jo-live-gdb-state');
+  if (saved && st.state === 'fetching') note.append(el('span', 'spin'), document.createTextNode(' ' + T('setup.live_gdb_state.fetching')));
+  else if (saved && st.state === 'ready') note.textContent = T('setup.live_gdb_state.ready', { version: st.version || '' });
+  // gdb unpacked but not running here (its glibc too old): said plainly — nothing is switched
+  else if (saved && st.state === 'failed' && st.why === 'runs') note.textContent = T('setup.live_gdb_state.no_run');
+  // too little room on the flash (round 10, jackGdbFetch()): nothing fetched — how much is free, how much it needs
+  else if (saved && st.state === 'failed' && st.why === 'space' && Number(st.need) > 0) note.textContent = T('setup.live_gdb_state.space', { free: fmt.size(Number(st.free) || 0), need: fmt.size(Number(st.need)) });
+  else if (saved && st.state === 'failed') note.textContent = T('setup.live_gdb_state.failed', { why: T(`setup.live_gdb_why.${GDB_WHYS.includes(st.why) ? st.why : 'runs'}`) });
+  note.hidden = !note.textContent || v.live_switch !== saved;
+  box.appendChild(note);
+  box.appendChild(moreFold('gdb', T('setup.live_switch_more')));
+  return box;
+}
+/**
+ * gdb's packages on the flash while the switch is off as saved (round 10): said, with «Remove gdb from the flash»
+ * (jack.gdb_remove — the agent refuses while it is on). Shown whether «live» is ticked or not: they lie there either way.
+ * Round 11 (a real server: the files went, the line stayed until a reload — the page's own look had drawn the setup anew
+ * meanwhile, so the line clicked was no longer the one shown): the answer's state taken, and the line on the page NOW
+ * replaced — removed: «gdb is removed from the flash.» in its place; refused: the line stays with the reason under it.
+ * `after`: 'done', or the refusal's error.
+ */
+function gdbFlashLine(after) {
+  const lv = (state && state.live) || {};
+  const st = lv.gdb_status || {};
+  const box = el('div', 'jo-gdb-flash');
+  const bytes = Number(st.flash_bytes) || 0;
+  if (lv.switch === true || bytes <= 0) {
+    if (after === 'done') box.appendChild(el('span', 'role', T('setup.live_gdb_removed')));
+    else box.hidden = true;
+    return box;
+  }
+  box.appendChild(el('span', 'role', T('setup.live_gdb_state.off_flash', { size: fmt.size(bytes) })));
+  const b = button(T('setup.live_gdb_remove'), 'small plain', async () => {
+    if (!(await Office.freshState(ID))) return;
+    b.disabled = true;
+    let j;
+    try {
+      j = await Office.api.post(`${ID}.gdb_remove`, {});
+    } catch (e) {
+      j = { ok: false, error: { key: 'internal', params: { detail: String((e && e.message) || e) } } };
+    }
+    if (j.state) stateIn(j.state);
+    const now = gdbFlashLine(j.ok ? 'done' : j.error || { key: 'internal' });
+    const shown = (view && view.querySelector('.jo-gdb-flash')) || (box.isConnected ? box : null);
+    if (shown) shown.replaceWith(now);
+    else b.disabled = !Office.agent.running;
+    if (j.ok) Office.toast(T('setup.live_gdb_removed'));
+  });
+  b.disabled = !Office.agent.running;
+  box.appendChild(b);
+  if (after && after !== 'done') {
+    const err = errorLine();
+    box.appendChild(err);
+    showError(err, after);
+  }
+  return box;
+}
+const GDB_WHYS = ['space', 'download', 'checksum', 'flash', 'packages', 'unpack', 'runs', 'start', 'ended'];
+/**
+ * «What happens when you switch this on» (round 5, the owner: plainly, in short; round 9: shorter still): visible only the
+ * three that matter — what he fetches, what the switch in Unraid (gdb) does, what happens without it; under «More about
+ * this» the rest: what he fetches and how, when not, what his and Ms. Moverelli's runs do meanwhile and later, the
+ * switch, how to stop — each line one of jack-live.php's tested behaviours (testJackLive). Shown whether «live» is on or
+ * not: it is what switching it on does.
+ */
+const LIVE_WHAT_TOP = 3;
+const LIVE_WHAT = [['fetch', 5], ['not', 3], ['runs', 4], ['switch', 5], ['off', 3]];
+// the lines that end with «put the series on one disk:» — his «Consolidate folders» follows as a link (round 6)
+const LIVE_WHAT_GATHER = 'fetch_5';
+function liveWhat() {
+  const box = el('div', 'jo-live-what');
+  box.appendChild(el('div', 'jo-live-what-title', T('setup.live_what.title')));
+  const top = el('ul', 'jo-live-what-list');
+  for (let i = 1; i <= LIVE_WHAT_TOP; i++) top.appendChild(el('li', '', T(`setup.live_what.top_${i}`)));
+  box.appendChild(top);
+  const rest = [];
+  LIVE_WHAT.forEach(([part, n]) => {
+    rest.push(el('div', 'jo-live-what-head', T(`setup.live_what.${part}`)));
+    const ul = el('ul', 'jo-live-what-list');
+    for (let i = 1; i <= n; i++) {
+      const li = el('li', '', T(`setup.live_what.${part}_${i}`, { size: gdbSize() }));
+      if (`${part}_${i}` === LIVE_WHAT_GATHER) li.append(' ', gatherLink());
+      ul.appendChild(li);
+    }
+    rest.push(ul);
+  });
+  box.appendChild(moreFold('live_what', ...rest));
+  return box;
+}
+/** His «Consolidate folders» as a link to its tile (#/jack/gather) */
+function gatherLink() {
+  const a = el('a', 'jo-live-what-link', T('gather'));
+  a.href = '#/jack/gather';
+  return a;
 }
 /**
  * «Set up from scratch …» (the owner: really zero, no copy): what goes and what becomes of the files he placed on the pool
@@ -3058,6 +3314,10 @@ async function saveSetup(e) {
   // budget mode always (2026-10-14): the budget in GB is the hard cap, everyone chosen at least MIN_PERSON_GB
   const blocked = setupBlocked();
   if (blocked) { Office.toast(blocked, true); showPart(budgetGb(v.cache_budget) > 0 ? 'users' : 'scope'); return; }
+  // «live»: the wait a whole number of minutes, 1–30 (the agent refuses anything else)
+  // (switched off, the field is hidden: what was typed there goes back to the default)
+  if (!liveWaitOk(v.live_wait) && !v.live) v.live_wait = LIVE_WAIT;
+  if (!liveWaitOk(v.live_wait)) { Office.toast(T('setup.live_wait_bad', { max: LIVE_WAIT_MAX }), true); showPart('more'); return; }
   // a person over all their servers: every id of theirs chosen, their budget once (under their first id)
   const people = chosenPersons();
   // every server connected: only the ids they know (a server removed takes its people along, also one that didn't answer)
@@ -3085,6 +3345,9 @@ async function saveSetup(e) {
     array_source: v.array_source,
     parallel_disks: v.parallel_disks,
     themes: v.themes === true,
+    live: v.live === true,
+    live_wait: v.live_wait,
+    live_switch: v.live_switch === true,
   };
   const j = await act('save', { settings });
   if (!j) return;

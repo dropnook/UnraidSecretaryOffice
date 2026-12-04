@@ -324,6 +324,9 @@ function nightHost(?array $h = null): array
         'disks_ini'   => $n['disks_ini'] ?? disksIniFile(),
         // the order with the scheduled backup (nightorder.php's host; null: its own — the tests: stand-ins)
         'order'       => $n['order'] ?? null,
+        // Jack Streamer's live fetch copying (jack-live.php): the run waits for it, never skipped — {waited, stopped, lock}
+        'live_hold'   => $n['live_hold'] ?? fn (): array => function_exists('jackLiveHold') ? jackLiveHold('moverelli', 'moverelli')
+                             : ['waited' => 0, 'stopped' => false, 'hard' => false, 'stuck' => false, 'lock' => null],
     ];
 }
 
@@ -445,13 +448,35 @@ function nightRun(array $args, ?array $h = null): int
         fwrite(STDERR, "night: not started (not hired)\n");
         return 1;
     }
-    $refused = function (string $why, array $params = []) use ($mode, $by, $dir, $h): int {
+    // a live fetch of Jack Streamer copying: a real night waits for it — on schedule and from a page — after 60 min the
+    // fetch stops after its current file, after 90 min that copy is ended (jackLiveHold()) — never beside it. No new fetch
+    // starts while the night holds this.
+    $live = $mode === 'run' ? ($h['live_hold'])() : ['waited' => 0, 'stopped' => false, 'hard' => false, 'stuck' => false, 'lock' => null];
+    try {
+        return nightRunHeld($mode, $by, $dir, $h, function_exists('jackLiveHoldNote') ? jackLiveHoldNote($live)
+            : ($live['waited'] > 0 ? ['live_wait' => ['seconds' => (int) $live['waited'], 'stopped' => (bool) $live['stopped']]] : []),
+            !empty($live['stuck']));
+    } finally {
+        if (is_resource($live['lock'] ?? null)) {
+            flock($live['lock'], LOCK_UN);
+            fclose($live['lock']);
+        }
+    }
+}
+
+/** nightRun() after the wait for a live fetch; $live: that wait for the night's record */
+function nightRunHeld(string $mode, string $by, string $dir, array $h, array $live, bool $stuck = false): int
+{
+    $refused = function (string $why, array $params = []) use ($mode, $by, $dir, $h, $live): int {
         moverelliRemember(['mode' => $mode, 'by' => $by, 'night' => true, 'started' => time(), 'finished' => time(), 'result' => 'refused', 'why' => $why]
-            + (($h['jack_on'])() ? [] : ['jack' => false]) + moverelliRefusedParams($params), $dir);
+            + (($h['jack_on'])() ? [] : ['jack' => false]) + moverelliRefusedParams($params) + $live, $dir);
         logLine("Night run ($mode) not started ($why)");
         fwrite(STDERR, "night: not started ($why)\n");
         return 1;
     };
+    if ($stuck) {           // the fetch didn't end after its copy was ended (jackLiveHold()): never beside it
+        return $refused('moverelli_live_stuck');
+    }
     try {
         moverelliRunCheck($mode, $h, true);      // his list pending: the night goes, he first (nightSteps())
     } catch (Problem $p) {
@@ -497,7 +522,7 @@ function nightRun(array $args, ?array $h = null): int
         if (!$gate['go']) {
             if (in_array($gate['result'], ['refused', 'skipped'], true)) {
                 moverelliRemember(['mode' => $mode, 'by' => $by, 'night' => true, 'started' => time(), 'finished' => time(), 'result' => $gate['result'],
-                                   'why' => 'moverelli_mover_running'] + ($gate['waited'] > 0 ? ['waited' => $gate['waited']] : []), $dir);
+                                   'why' => 'moverelli_mover_running'] + ($gate['waited'] > 0 ? ['waited' => $gate['waited']] : []) + $live, $dir);
                 logLine('Night run ' . ($gate['result'] === 'skipped' ? 'skipped' : 'not started') . " — Unraid's mover is at work");
                 return $gate['result'] === 'skipped' ? 0 : 1;
             }
@@ -526,7 +551,7 @@ function nightRun(array $args, ?array $h = null): int
     nightInside(true);
     @unlink("$dir/night-stop.json");
     try {
-        return nightSteps($mode, $by, $waited, $h, $order);
+        return nightSteps($mode, $by, $waited, $h, $order, $live);
     } finally {
         nightInside(false);
         @unlink("$dir/night-stop.json");
@@ -549,7 +574,7 @@ function nightDryFetch(array $h): int
 }
 
 /** The steps of a night (inside its lock) — see nightRun() */
-function nightSteps(string $mode, string $by, int $waited, array $h, ?array $order = null): int
+function nightSteps(string $mode, string $by, int $waited, array $h, ?array $order = null, array $live = []): int
 {
     $dir = $h['dir'];
     $real = $mode === 'run';
@@ -559,7 +584,7 @@ function nightSteps(string $mode, string $by, int $waited, array $h, ?array $ord
     // «Measure» on the card while the pool is measured (it may wake the pool: seconds): the night as it begins, the plan
     // and the picture follow once measured (2026-10-15 — the step highlight sits where the work is)
     nightWrite($dir, ['v' => 1, 'mode' => $mode, 'by' => $by, 'pid' => getmypid(), 'started' => $started, 'phase' => 'check', 'round' => 1, 'who' => null,
-                      'jack' => $jack, 'steps' => [], 'result' => null] + ($waited > 0 ? ['waited' => $waited] : []) + ($order !== null ? ['order' => $order] : []));
+                      'jack' => $jack, 'steps' => [], 'result' => null] + ($waited > 0 ? ['waited' => $waited] : []) + ($order !== null ? ['order' => $order] : []) + $live);
     writeAtomic("$dir/" . NIGHT_OUTPUT, '', 0600, 0, 0);     // this night's steps, from the first
     // the pool measured: Jack Emby's while he takes part, else the pool of her shares (her picture on every night)
     $level = ($h['level'])($g, $h, $real && $jack);
@@ -574,7 +599,7 @@ function nightSteps(string $mode, string $by, int $waited, array $h, ?array $ord
                      // a btrfs/xfs pool: its numbers estimated (poolLevelPlain()) — the picture says so
                      + (!empty($level['estimated']) ? ['estimated' => true] : []) + [
                         'phases' => ['check' => $pic($plan)], 'files' => []],
-          'steps' => [], 'result' => null] + ($waited > 0 ? ['waited' => $waited] : []) + ($order !== null ? ['order' => $order] : []);
+          'steps' => [], 'result' => null] + ($waited > 0 ? ['waited' => $waited] : []) + ($order !== null ? ['order' => $order] : []) + $live;
     nightWrite($dir, $n);
     logLine("Night run ($mode): " . ($jack ? 'Jack Streamer and Ms. Moverelli' : 'Ms. Moverelli alone') . ($plan['measured']
         ? " — pool $pool at {$plan['used_pct']} %, X {$plan['x']} %: " . ($jack ? 'Jack Streamer gives back what was watched, the others about ' : 'about ')
@@ -751,7 +776,7 @@ function nightSteps(string $mode, string $by, int $waited, array $h, ?array $ord
     $n['result'] ??= 'ok';
     // his steps lost files (not copied to the pool, not brought back): said with the night, never «done» alone — `errors`
     // (an older page reads it as done; night.json `jack_failed` the count)
-    $jackFailed = array_sum(array_map(fn ($x): int => ($x['who'] ?? '') === 'jack' ? (int) ($x['failed'] ?? 0) : 0, $n['steps']));
+    $jackFailed = array_sum(array_map(fn ($x): int => $x['who'] === 'jack' ? (int) ($x['failed'] ?? 0) : 0, $n['steps']));
     if ($jackFailed > 0) {
         $n['jack_failed'] = $jackFailed;
         if ($n['result'] === 'ok') {

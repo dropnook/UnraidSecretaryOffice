@@ -11,6 +11,40 @@
 .jo-plans, .jo-facts{min-height:0}
 .jo-plans > .row:first-child, .jo-facts > .row:first-child{border-top:0}
 .jo-runs-tools{margin:8px 0 0}
+/* «Fetched while playing» under his runs (jack-live.php): a small title, its line, the rows; the players with «Forget» */
+.jo-live{margin:18px 0 0; min-width:0}
+.jo-live-title{margin:14px 0 2px; font-size:11px; font-weight:650; letter-spacing:.06em; text-transform:uppercase; color:var(--muted)}
+.jo-live-sub{margin:0 0 8px; font-size:13px; color:var(--ink2); overflow-wrap:anywhere}
+.jo-live .box{min-height:0}
+.jo-live .row{align-items:center; gap:10px}
+.jo-live-line{color:var(--ink2); overflow-wrap:anywhere}
+.jo-live-what-link{white-space:nowrap}
+.jo-live-gdb{min-width:0}
+.jo-live-gdb-state{margin:-4px 0 10px; padding-left:25px; overflow-wrap:anywhere}
+/* «What happens when you switch this on» in his setup (round 5): a title, short headings, short lists */
+.jo-live-what{margin:14px 0 4px; padding:10px 14px 4px; border:1px solid var(--line); border-radius:8px; max-width:980px; min-width:0}
+.jo-live-what-title{margin:0 0 6px; font-size:13.5px; font-weight:650; color:var(--ink)}
+.jo-live-what-head{margin:8px 0 2px; font-size:11px; font-weight:650; letter-spacing:.06em; text-transform:uppercase; color:var(--muted)}
+.jo-live-what-list{margin:0 0 6px; padding-left:18px; font-size:13px; line-height:1.5; color:var(--ink2); overflow-wrap:anywhere}
+.jo-live-what-list li{margin:2px 0}
+/* «More» of his setup (round 9): one calm column — a setting, its short line, «More about this» folded under it; what
+   only works with «Also fetch what plays right now» indented beneath it */
+.jo-form.jo-calm{display:flex; flex-direction:column; align-items:stretch; max-width:760px}
+.jo-calm .picker{max-width:420px}
+.jo-calm input[type=number]{max-width:120px}
+.jo-set{min-width:0; margin:0 0 6px}
+.jo-more-fold{margin:0; font-size:12.5px; color:var(--ink2); min-width:0}
+.jo-set > .jo-more-fold{margin:-5px 0 10px 25px}
+.jo-more-fold > summary{cursor:pointer; color:var(--accent); font-size:12.5px; width:max-content; max-width:100%}
+.jo-more-fold > p{margin:4px 0 2px; line-height:1.5; overflow-wrap:anywhere}
+.jo-live-what .jo-more-fold{margin:2px 0 8px}
+.jo-live-field > .jo-live-more, .jo-live-field > .jo-live-what{margin-left:25px}
+.jo-live-field > .jo-live-what{margin-top:4px; margin-bottom:10px}
+.jo-themes-field > .jo-themes-off{margin:-5px 0 8px 25px}
+/* gdb's packages left on the flash with the switch off (round 10): the line and «Remove gdb from the flash» */
+.jo-gdb-flash{display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; margin:0 0 10px 25px; min-width:0}
+.jo-gdb-flash > .role{overflow-wrap:anywhere}
+.jo-gdb-flash > .callout{flex:1 1 100%; margin:2px 0 0}
 /* «How I work» over the row: the scope in one line (no section — a hint) */
 .jo-scope{display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 10px; margin:14px 0 8px; font-size:13px; color:var(--ink2); overflow-wrap:anywhere; min-width:0}
 .jo-scope-title{font-size:11px; font-weight:650; letter-spacing:.06em; text-transform:uppercase; color:var(--muted)}

@@ -226,7 +226,15 @@ He looks after helmi1987's MediaCache for Emby, Jellyfin and Plex, several serve
 - *Stop after this file* ends a run gently.
 - **Gather** (optional): one disk per film folder, so fewer disks wake.
 - **theme.mp3 stays on the pool** (*More*, off by default): a title's theme music then never wakes an array disk.
-  The first such run reads every title's folder once.
+  Emby and Jellyfin say which titles have one: only those are fetched. Plex names only some; there the first such run
+  reads every other title's folder once.
+- **Also fetch what plays right now** (*More*, off by default): a film or episode playing from the array is copied to
+  the pool, with what belongs to it and, for a series, the next episodes. Runs and backups that are due wait for it.
+  - *Switch the running playback in Unraid* loads the helper program gdb (the GNU debugger, GPL) from the office's own
+    release onto the flash. The player then reads the pool copy and notices nothing; the array disk can sleep. Without
+    it the playback reads the array to its end, the next one reads the pool.
+  - Before the download he checks the flash's free space. *Remove gdb from the flash* takes it off again while the
+    switch is off.
 - *Check the structure…* lists films and series that don't lie in a folder of their own. It moves nothing.
 
 **Under Ms. Moverelli's eye:** he is an intern.

@@ -15,6 +15,18 @@
 #                                       lines). The command: USO_UI_CLICKS (default «bash tools/ui-clicks.sh»).
 #                                       USO_RELEASE_FLAKY=<route> forces one page of <route> red in the first run only
 #                                       (green on the retry: the flaky path); <route>:twice in both (red twice).
+#   rl_gdb_assets <jack-gdb.php>        Jack Streamer's gdb: the files every release carries - one line each, «<file>
+#                                       <bytes> <sha256> <from>», read from JACK_GDB_PKGS (the packages the plugin fetches
+#                                       from the release) and JACK_GDB_SOURCES (their sources) - the pins live there only
+#   rl_gdb_get <dir> <file> <bytes> <sha256> <from>   that file in <dir> exactly as pinned: there already (size and
+#                                       SHA-256), else fetched - from <from> (https), else from an earlier release that has
+#                                       it (gh release download) - into <file>.part, checked, renamed; a wrong one removed.
+#                                       Exit 0: there; 1: not (why on stderr)
+#   rl_gdb_attach <tag> <dir> <jack-gdb.php> [dry]   every one on the release <tag>: there with its size - left as it
+#                                       is (idempotent: a second run uploads nothing); missing or of another size - got
+#                                       (rl_gdb_get), then `gh release upload <tag> <file> --clobber` (dry: said, not
+#                                       uploaded). One line each: «ok», «up» or «RED»; exit 1 when one is not there afterwards
+#                                       (dry: when one can't be got)
 #
 # The state file (tools/release.sh: <notes_dir>/releases/<x.y.z>.state, beside the log), one line a step:
 #   <step><TAB><inputs hash><TAB><YYYY-MM-DD HH:MM:SS><TAB>green|red<TAB><what it said>
@@ -109,3 +121,73 @@ rl_clicks() {
     echo "$rc" > "$d/rc"
     return "$rc"
 }
+
+# ----------------------------------------------------------------------------------------- Jack Streamer's gdb assets
+rl_sha256() {
+    if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1"; else sha256sum "$1"; fi | cut -d' ' -f1
+}
+
+rl_gdb_assets() {
+    sed -nE "s/^ *\['file' => '([A-Za-z0-9._+-]+)', 'bytes' => ([0-9]+), 'sha256' => '([0-9a-f]{64})', 'from' => '(https:[^' ]+)'.*/\1 \2 \3 \4/p" "$1"
+}
+
+# rl_gdb_ok <path> <bytes> <sha256>: a plain file of exactly that size and SHA-256
+rl_gdb_ok() {
+    [[ -f $1 && ! -L $1 ]] && [[ "$(wc -c < "$1" | tr -d ' ')" == "$2" ]] && [[ "$(rl_sha256 "$1")" == "$3" ]]
+}
+
+rl_gdb_get() {
+    local dir=$1 file=$2 bytes=$3 sha=$4 from=$5 part tag
+    mkdir -p "$dir" || { echo "rl_gdb_get: cannot create $dir" >&2; return 1; }
+    rl_gdb_ok "$dir/$file" "$bytes" "$sha" && return 0
+    part="$dir/$file.part"
+    rm -f "$part"
+    if curl -fsSL --proto '=https' --max-redirs 5 --retry 2 --connect-timeout 20 -o "$part" "$from" && rl_gdb_ok "$part" "$bytes" "$sha"; then
+        mv -f "$part" "$dir/$file"
+        return 0
+    fi
+    [[ -f $part ]] && echo "rl_gdb_get: $file from $from is not the pinned one (size/SHA-256) - removed" >&2
+    rm -f "$part"
+    # gone from Slackware's tree (a newer gdb there): an earlier release of ours has it
+    for tag in $(gh release list --limit 30 --json tagName --jq '.[].tagName' 2>/dev/null); do
+        if gh release download "$tag" -p "$file" -O "$part" >/dev/null 2>&1 && rl_gdb_ok "$part" "$bytes" "$sha"; then
+            mv -f "$part" "$dir/$file"
+            echo "rl_gdb_get: $file taken from the release $tag (not at $from any more)" >&2
+            return 0
+        fi
+        rm -f "$part"
+    done
+    echo "rl_gdb_get: $file not got as pinned - neither from $from nor from an earlier release" >&2
+    return 1
+}
+
+rl_gdb_attach() {
+    local tag=$1 dir=$2 src=$3 dry=${4:-} have line file bytes sha from bad=0 n=0
+    line=$(rl_gdb_assets "$src")
+    [[ -n $line ]] || { echo "RED no gdb asset lines in $src"; return 1; }
+    have=$(gh release view "$tag" --json assets --jq '.assets[] | "\(.name) \(.size)"' 2>/dev/null)
+    while read -r file bytes sha from; do
+        n=$((n + 1))
+        if grep -qxF "$file $bytes" <<<"$have"; then
+            echo "ok $file ($bytes bytes) on $tag"
+            continue
+        fi
+        if ! rl_gdb_get "$dir" "$file" "$bytes" "$sha" "$from"; then
+            echo "RED $file: not got as pinned (SHA-256 $sha) - not attached"
+            bad=1
+            continue
+        fi
+        if [[ -n $dry ]]; then
+            echo "up $file ($bytes bytes): would be uploaded to $tag (dry: not done)"
+        elif gh release upload "$tag" "$dir/$file" --clobber >/dev/null 2>&1 \
+            && gh release view "$tag" --json assets --jq '.assets[] | "\(.name) \(.size)"' 2>/dev/null | grep -qxF "$file $bytes"; then
+            echo "up $file ($bytes bytes) uploaded to $tag"
+        else
+            echo "RED $file: gh release upload $tag failed (or the asset has another size afterwards)"
+            bad=1
+        fi
+    done <<<"$line"
+    (( n > 0 )) || { echo "RED no gdb assets read from $src"; return 1; }
+    return $bad
+}
+

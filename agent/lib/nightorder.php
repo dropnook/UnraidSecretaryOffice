@@ -53,6 +53,12 @@ function nightOrderHost(?array $h = null): array
         'sleep'         => fn (int $s) => sleep($s),
         'now'           => fn (): int => time(),
         'every'         => NIGHT_ORDER_EVERY,
+        // Jack Streamer's live fetch copying: the backup waits for it (jack-live.php) — {waited, stopped, lock}
+        'live_hold'     => fn (): array => function_exists('jackLiveHold') ? jackLiveHold('backup')
+                               : ['waited' => 0, 'stopped' => false, 'hard' => false, 'stuck' => false, 'lock' => null],
+        // … and the fetch didn't end after its copy was ended: the backup not started — the owner told (a warning)
+        'tell_stuck'    => fn (): bool => officeNotify(officeNotifyText('backup', 'notify.live_stuck.subject', [], officeNotifyLang()),
+                               officeNotifyText('backup', 'notify.live_stuck', [], officeNotifyLang()), 'warning', '', officeNotifyLink('#/backup'), 'backup', 'live_stuck'),
     ];
 }
 
@@ -101,26 +107,64 @@ function nightOrderTie(array $h): int
 function nightOrderBackupJob(?array $h = null): int
 {
     $h = nightOrderHost($h);
-    if (!($h['settings'])() || !($h['night_running'])()) {
+    if (!($h['settings'])()) {
         return 0;
     }
-    @mkdir($h['waitdir'], 0700, true);
-    $lock = @fopen($h['waitdir'] . '/backup-wait.lock', 'c');
-    if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
-        logLine("Backup on schedule: not started — another scheduled start waits already for Ms. Moverelli's run");
-        return 3;
+    $waited = 0;
+    if (($h['night_running'])()) {
+        @mkdir($h['waitdir'], 0700, true);
+        $lock = @fopen($h['waitdir'] . '/backup-wait.lock', 'c');
+        if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
+            logLine("Backup on schedule: not started — another scheduled start waits already for Ms. Moverelli's run");
+            return 3;
+        }
+        logLine("Backup on schedule: Ms. Moverelli's run goes — waiting until it is done");
+        $waited = nightOrderWait($h, $h['night_running']);
+        flock($lock, LOCK_UN);
+        fclose($lock);
+        if ($waited === null) {
+            logLine('Backup on schedule: not started — the array stopped while it waited');
+            return 3;
+        }
+        logLine('Backup on schedule: waited ' . nightOrderSpan($waited) . " for Ms. Moverelli's run");
     }
-    logLine("Backup on schedule: Ms. Moverelli's run goes — waiting until it is done");
-    $waited = nightOrderWait($h, $h['night_running']);
-    flock($lock, LOCK_UN);
-    fclose($lock);
-    if ($waited === null) {
-        logLine('Backup on schedule: not started — the array stopped while it waited');
-        return 3;
+    $live = nightOrderLiveWait($h);
+    if ($live === null) {
+        return 3;                       // never beside a fetch that didn't end (said by nightOrderLiveWait())
     }
-    logLine('Backup on schedule: waited ' . nightOrderSpan($waited) . " for Ms. Moverelli's run");
-    echo "waited_night:$waited\n";
+    if ($live !== '') {
+        echo $live;
+    } elseif ($waited > 0) {
+        echo "waited_night:$waited\n";
+    }
     return 0;
+}
+
+/**
+ * A backup — on schedule (above) or started by hand (`job backup-live`, backupStart()) — waits while a live fetch of Jack
+ * Streamer copies (jack-live.php): after 60 min the fetch stops after its current file, after 90 min that copy ends. Its local part then
+ * refuses any new fetch (jackLiveJob()). The engine's word «waited_live:<seconds>\n», or '' when it didn't wait. null: the
+ * fetch didn't end after its copy was ended (jackLiveHold() `stuck`) — the backup doesn't start beside it; a warning says so.
+ */
+function nightOrderLiveWait(?array $h = null): ?string
+{
+    $h = nightOrderHost($h);
+    $live = ($h['live_hold'])();
+    if (is_resource($live['lock'] ?? null)) {
+        flock($live['lock'], LOCK_UN);
+        fclose($live['lock']);
+    }
+    if (!empty($live['stuck'])) {
+        logLine('Backup: not started — a live fetch of Jack Streamer did not end after its copy was ended');
+        ($h['tell_stuck'])();
+        return null;
+    }
+    if ((int) $live['waited'] <= 0) {
+        return '';
+    }
+    logLine('Backup: waited ' . nightOrderSpan((int) $live['waited']) . ' for a live fetch of Jack Streamer'
+        . ($live['stopped'] ? ' — it was told to stop after its current file' : ''));
+    return 'waited_live:' . (int) $live['waited'] . "\n";
 }
 
 /**

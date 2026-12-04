@@ -40,7 +40,7 @@ const JACK_LIST_REBUILD_MAX = 200000;          // files of his shares on the poo
 const JACK_SETTINGS = ['cache_path', 'cache_budget', 'number_episodes', 'movie_share_percent', 'max_episodes_per_series',
                        'max_resume_items', 'max_resume_movies', 'max_resume_series', 'max_favorite_series', 'use_next_up', 'min_free_percent', 'movie_mode',
                        'array_source', 'array_path', 'user_path',
-                       'array_disks_glob', 'mover_debug_level', 'parallel_disks', 'themes'];
+                       'array_disks_glob', 'mover_debug_level', 'parallel_disks', 'themes', 'live', 'live_wait', 'live_switch'];
 // (2026-10-14, his setup back on tiles: create_share_root has no field — it stays as his settings have it, EmbyCache's
 // default false; the wizard's give_back_unwatched_days, read by nothing, goes at the next save and with the update)
 // budget mode always (2026-10-14, the owner): the budget in total is the hard cap, every person at least this much
@@ -110,6 +110,7 @@ desk('jack', [
     'tick'    => function () {
         jackDockerBackTick();     // his look said Docker was silent and it answers again: that part looked at again at once
         jackStructureTick();      // «Check the structure…» asked or at work (jack-structure.php): else one variable read
+        jackLiveTick();           // «live» (jack-live.php): once a minute his settings read, a look started while on and nothing of his at work
     },
     'actions' => [
         'refresh'      => fn (array $r) => ['ok' => true, 'state' => jackScan()],
@@ -142,11 +143,20 @@ desk('jack', [
         // «Check the structure…» (jack-structure.php): only ever on this click; the part «structure» (desk.json) reads its list
         'structure_start' => fn (array $r) => jackStructureAsk(),
         'structure_list'  => fn (array $r) => jackStructureList(),
+        // «Remove gdb from the flash» (jack-gdb.php): only while «switch the running playback» is off
+        'gdb_remove'      => fn (array $r) => jackGdbRemove() + ['state' => jackScan()],
     ],
     'jobs'    => [
-        'embycache' => fn (array $args) => jackJob('embycache', $args),
+        // `embycache live` (jack-live.php): the fetch of what plays right now — the plugin-update guard's pattern covers it
+        'embycache' => fn (array $args) => ($args[0] ?? '') === 'live' ? jackLiveJob() : jackJob('embycache', $args),
         'gather'    => fn (array $args) => jackJob('gather', $args),
         'jack-structure' => fn (array $args) => jackStructureJob(),   // its part loads after this file on Linux: no constant of it here
+        'jack-playing'   => fn (array $args) => jackLiveLookJob(),     // «live»'s look, a child of his tick (jack-live.php)
+        'jack-gdb'       => fn (array $args) => jackGdbJob(),          // «live» switch on: gdb fetched and unpacked (jack-gdb.php)
+    ],
+    // the .plg at boot (no data folder, no network): gdb from the flash into RAM, only while switched on (jack-gdb.php)
+    'ram_jobs' => [
+        'jack-gdb' => fn (array $args): int => jackGdbBootJob(),
     ],
     'checks'  => fn () => jackChecks(),
     'metrics' => fn (): array => jackMetrics(),
@@ -390,6 +400,8 @@ function jackScan(): array
         'list'       => in_array($list, ['pending', 'lost'], true) ? $list : null,
         // «Check the structure…» (jack-structure.php): the counts of the last check, whether one goes; null: never asked
         'structure'  => jackStructureSummary(),
+        // «live» (jack-live.php): his settings for it, a fetch at work, what he fetched while it played, gdb's state
+        'live'       => jackLiveState($settings),
     ];
     $GLOBALS['jackDocker'] = $state['docker'];      // for his tick (jackDockerBackTick()): no file read every round
     writeAtomic(deskFile('jack'), jsonEncode($state));
@@ -1502,6 +1514,8 @@ function jackSave(mixed $in): array
     if (array_key_exists('themes', $in) && !is_bool($in['themes'])) {
         throw new Problem('bad_request');
     }
+    // «live» (jack-live.php): two booleans and the wait in minutes, 1–30 — never a value turned into one
+    jackLiveSaveCheck($in);
     foreach (JACK_SETTINGS as $k) {
         if (array_key_exists($k, $in)) {
             $cfg[$k] = $in[$k];
@@ -1509,6 +1523,7 @@ function jackSave(mixed $in): array
     }
     $cfg = jackTools($cfg);                       // a fill_tool/cleanup_tool the request carries is ignored: MediaCache's own
     unset($cfg['give_back_unwatched_days']);           // the wizard's, read by nothing (create_share_root: as it was)
+    unset($cfg['live_gdb']);                           // round 7's second live switch, read by nothing since round 8
     $cfg['cache_budget'] = strtoupper(str_replace(' ', '', is_string($cfg['cache_budget'] ?? null) ? $cfg['cache_budget'] : ''));
     jackBudgetCheck($cfg['cache_budget'], $persons, jackPoolSizes()[rtrim((string) ($cfg['cache_path'] ?? ''), '/')] ?? null);
     if (!in_array($cfg['cache_path'] ?? '', jackPools(), true)) {
@@ -1523,6 +1538,7 @@ function jackSave(mixed $in): array
     if ($gather = jackGatherSettings()) {
         jackWriteGatherIni($gather, $cfg);             // follows the pool
     }
+    jackGdbApply(jackLiveSettings($cfg)['switch']);    // «switch the running playback inside Unraid» (jack-gdb.php): gdb fetched / its RAM copy gone
     logLine('Jack Streamer: MediaCache settings saved');
     return ['ok' => true, 'state' => jackScan()];
 }
@@ -1653,6 +1669,9 @@ function jackReset(array $o = []): array
         } catch (Throwable $e) {
             logLine("Jack Streamer: set up from scratch — the $job schedule not switched off ({$e->getMessage()})");
         }
+    }
+    if ($dir === JACK_DATA) {
+        jackGdbApply(false);           // the switch inside Unraid goes with his settings (jack-gdb.php)
     }
     logLine('Jack Streamer: set up from scratch — settings, gather settings, his list (emptied), origin, runs and schedules gone ('
         . count($gone) . ' files); what lies on the pool stays as ordinary cache');
@@ -2986,14 +3005,15 @@ function jackGatherWaiting(string $waitDir = RUN_DIR): ?array
     return jackRunWaiting('gather', $waitDir);
 }
 
-/** A scheduled run of $tool that waits (why: watching | mover | backup — the joint run for Mr. Backupsy's local part), or null */
+/** A scheduled run of $tool that waits (why: watching | mover | backup — the joint run for Mr. Backupsy's local part | live — a
+ *  live fetch copies, jackLiveHold()), or null */
 function jackRunWaiting(string $tool, string $waitDir = RUN_DIR): ?array
 {
     $w = readJson("$waitDir/jack-$tool-wait.json");
     if (!$w || !flockHeld("$waitDir/jack-$tool-wait.lock")) {
         return null;                       // a wait whose job is gone (reboot, killed) is no wait
     }
-    $why = in_array($w['why'] ?? '', ['mover', 'backup'], true) ? $w['why'] : 'watching';
+    $why = in_array($w['why'] ?? '', ['mover', 'backup', 'live'], true) ? $w['why'] : 'watching';
     return array_intersect_key($w, ['since' => 1, 'until' => 1, 'next' => 1, 'looked' => 1, 'who' => 1]) + ['why' => $why];
 }
 
@@ -3103,7 +3123,13 @@ function jackStart(string $tool, string $mode): array
     if ($mode === 'release') {
         throw new Problem('unknown_target', ['target' => $mode]);      // only his let-go brings everything back (jack.letgo)
     }
-    jackRunCheck($tool, $mode);
+    // a live fetch alone never refuses a start from here: the job waits for it (jackLiveHold(), round 5/6)
+    jackRunCheck($tool, $mode, false);
+    // a run already waits for that fetch: one waiting run is enough
+    $held = function_exists('jackLiveHolder') ? jackLiveHolder() : null;
+    if ($held !== null && in_array($mode, ['run', 'measure'], true)) {
+        throw new Problem(['jack' => 'jack_running', 'moverelli' => 'jack_moverelli_running', 'backup' => 'jack_backup_running'][$held]);
+    }
     if ($mode === 'run' && jackMoverRunning()) {
         logLine("Jack Streamer: $tool (run) not started — Unraid's mover is at work");
         throw new Problem('jack_mover_running');
@@ -3135,8 +3161,8 @@ function jackStart(string $tool, string $mode): array
     return ['ok' => true, 'state' => jackScan()];
 }
 
-/** May this run start now? (also asked again by the job itself) */
-function jackRunCheck(string $tool, string $mode): void
+/** May this run start now? (also asked again by the job itself) — $live false: a live fetch at work doesn't count (the job waits for it) */
+function jackRunCheck(string $tool, string $mode, bool $live = true): void
 {
     if ($tool === 'embycache') {
         if (!isset(JACK_MODES[$mode])) {
@@ -3158,8 +3184,7 @@ function jackRunCheck(string $tool, string $mode): void
             throw new Problem('jack_gather_not_configured');
         }
     }
-    if (jackJobInfo('embycache')['running'] || jackJobInfo('gather')['running']
-        || flockHeld(JACK_DATA . '/mediacache.lock') || flockHeld(GATHER_LOCK)) {
+    if (jackAnyRunning($live)) {
         throw new Problem('jack_running');
     }
     // never beside a run of Ms. Moverelli's Smart Mover (agent/desks/moverelli.php) — any of hers, any of his
@@ -3172,10 +3197,13 @@ function jackRunCheck(string $tool, string $mode): void
     }
 }
 
-function jackAnyRunning(): bool
+/** One of his runs at work — or his «live» fetch (jack-live.php: its marker; it holds his run's lock while it copies). $live
+ *  false: the live fetch (and the run's lock it holds) left out — a run that will wait for it (jackLiveHold()) */
+function jackAnyRunning(bool $live = true): bool
 {
-    return jackJobInfo('embycache')['running'] || jackJobInfo('gather')['running']
-        || flockHeld(JACK_DATA . '/mediacache.lock') || flockHeld(GATHER_LOCK);
+    $fetch = jackLiveRunning();
+    return jackJobInfo('embycache')['running'] || jackJobInfo('gather')['running'] || flockHeld(GATHER_LOCK)
+        || ($fetch ? $live : flockHeld(JACK_DATA . '/mediacache.lock'));
 }
 
 function jackToolDir(string $tool): string
@@ -3212,6 +3240,30 @@ function jackJobInfo(string $tool): array
  */
 function jackJob(string $tool, array $args): int
 {
+    // a live fetch copying (jack-live.php): a run that moves files waits for it — never skipped — and no new fetch starts
+    // until it is done. A dry run or a list doesn't wait.
+    $mode = array_values(array_filter($args, fn ($a) => !str_starts_with($a, '--')))[0] ?? 'run';
+    if (!in_array($mode, ['run', 'release', 'measure'], true) || !function_exists('jackLiveHold')) {
+        return jackJobRun($tool, $args);
+    }
+    $hold = jackLiveHold('jack', $tool, $GLOBALS['jackLiveHoldTest'] ?? []);       // the tests: a clock and a fetch of their own
+    try {
+        if ($hold['stuck']) {           // the fetch didn't end after its copy was ended: never beside it — said in his list
+            $by = in_array('--night', $args, true) ? 'night' : (in_array('--letgo', $args, true) ? 'letgo' : (in_array('--office', $args, true) ? 'office' : 'schedule'));
+            jackRemember(['tool' => $tool, 'mode' => $mode, 'by' => $by, 'started' => time(), 'finished' => time(), 'result' => 'refused',
+                          'why' => 'jack_live_stuck'] + jackLiveHoldNote($hold));
+            fwrite(STDERR, "$tool: not started (jack_live_stuck)\n");
+            return 1;
+        }
+        return jackJobRun($tool, $args, jackLiveHoldNote($hold));
+    } finally {
+        jackLiveHoldEnd($hold);
+    }
+}
+
+/** jackJob() after the wait for a live fetch; $live: that wait for the run's record (jackLiveHoldNote()) */
+function jackJobRun(string $tool, array $args, array $live = []): int
+{
     $by = in_array('--night', $args, true) ? 'night' : (in_array('--letgo', $args, true) ? 'letgo' : (in_array('--office', $args, true) ? 'office' : 'schedule'));
     $noFill = in_array('--nofill', $args, true);       // inside the night run: only free (give back, cleanup), fetch nothing
     // inside the joint run: who started it (Ms. Moverelli's schedule or her page) — his run list says that, never «at night»
@@ -3225,7 +3277,7 @@ function jackJob(string $tool, array $args): int
     } catch (Problem $p) {
         if (!in_array($p->key, ['jack_not_configured', 'jack_gather_not_configured', 'jack_measure_none'], true)) {
             jackRemember(['tool' => $tool, 'mode' => $mode, 'by' => $by, 'from' => $from, 'started' => time(), 'finished' => time(), 'result' => 'refused', 'why' => $p->key]
-                + jackRefusedParams($p->params));
+                + jackRefusedParams($p->params) + $live);
             if (str_starts_with($p->key, 'jack_mover_')) {
                 logLine("Jack Streamer: $tool ($mode) not started — the mover could take MediaCache's files ($p->key); only dry runs go");
             }
@@ -3239,14 +3291,14 @@ function jackJob(string $tool, array $args): int
     // a real run: never while Unraid's mover is at work; a real gather never while someone watches Emby (the rule above) —
     // asked before any lock is taken
     $wait = null;
-    $note = [];
+    $note = $live;
     $real = ($tool === 'gather' && $mode === 'run') || ($tool === 'embycache' && in_array($mode, ['run', 'release'], true));
     if ($real) {
         $asked = time();
         $gate = jackRunGate($tool, $by);
         $look = $gate['look'];
         if (!$gate['go']) {
-            return jackGateRefused($gate, $tool, $mode, $by, $asked);
+            return jackGateRefused($gate, $tool, $mode, $by, $asked, $live);
         }
         $wait = $gate['lock'];
         if ($gate['waited'] > 0) {
@@ -3275,7 +3327,7 @@ function jackJob(string $tool, array $args): int
             logLine('Jack Streamer: measuring not started — ' . ($look['state'] === 'watching' ? 'someone watches Emby: ' . jackWatchersLine($look['who'])
                 : "Emby's answer: " . ($look['why'] ?? '') . ' ' . ($look['detail'] ?? '')));
             jackRemember(['tool' => $tool, 'mode' => $mode, 'by' => $by, 'from' => $from, 'started' => time(), 'finished' => time(), 'result' => 'refused', 'why' => $p->key]
-                + ($p->key === 'jack_watching' ? ['who' => $look['who']] : ['detail' => (string) ($look['detail'] ?? '')]));
+                + ($p->key === 'jack_watching' ? ['who' => $look['who']] : ['detail' => (string) ($look['detail'] ?? '')]) + $live);
             return 1;
         }
     }
@@ -3286,7 +3338,7 @@ function jackJob(string $tool, array $args): int
             logLine('Jack Streamer: the films are not brought back — ' . ($look['state'] === 'watching' ? 'someone watches Emby: ' . jackWatchersLine($look['who'])
                 : "Emby's answer: " . ($look['why'] ?? '') . ' ' . ($look['detail'] ?? '')));
             jackRemember(['tool' => $tool, 'mode' => $mode, 'by' => $by, 'from' => $from, 'started' => time(), 'finished' => time(), 'result' => 'refused', 'why' => $p->key]
-                + ($look['state'] === 'watching' ? ['who' => $look['who']] : ['detail' => (string) ($look['detail'] ?? '')]));
+                + ($look['state'] === 'watching' ? ['who' => $look['who']] : ['detail' => (string) ($look['detail'] ?? '')]) + $live);
             jackReleaseRefusedTell($p->key);
             return 1;
         }
@@ -3297,7 +3349,7 @@ function jackJob(string $tool, array $args): int
         $hold = @fopen($tool === 'gather' ? JACK_DATA . '/mediacache.lock' : GATHER_LOCK, 'c');
         if (!$hold || !flock($hold, LOCK_EX | LOCK_NB)) {
             jackWaitEnd($wait, RUN_DIR, $tool);
-            jackRemember(['tool' => $tool, 'mode' => $mode, 'by' => $by, 'from' => $from, 'started' => time(), 'finished' => time(), 'result' => 'refused', 'why' => 'jack_running']);
+            jackRemember(['tool' => $tool, 'mode' => $mode, 'by' => $by, 'from' => $from, 'started' => time(), 'finished' => time(), 'result' => 'refused', 'why' => 'jack_running'] + $note);
             if ($mode === 'release') {
                 jackReleaseRefusedTell('jack_running');
             }
@@ -3314,7 +3366,7 @@ function jackJob(string $tool, array $args): int
             flock($hold, LOCK_UN);
             fclose($hold);
         }
-        jackRemember(['tool' => $tool, 'mode' => $mode, 'by' => $by, 'from' => $from, 'started' => time(), 'finished' => time(), 'result' => 'refused', 'why' => 'jack_list_lost']);
+        jackRemember(['tool' => $tool, 'mode' => $mode, 'by' => $by, 'from' => $from, 'started' => time(), 'finished' => time(), 'result' => 'refused', 'why' => 'jack_list_lost'] + $note);
         if ($mode === 'release') {
             jackReleaseRefusedTell('jack_list_lost');
         }
@@ -3329,7 +3381,7 @@ function jackJob(string $tool, array $args): int
             flock($hold, LOCK_UN);
             fclose($hold);
         }
-        jackRemember(['tool' => $tool, 'mode' => $mode, 'by' => $by, 'from' => $from, 'started' => time(), 'finished' => time(), 'result' => 'refused', 'why' => 'jack_moverelli_running']);
+        jackRemember(['tool' => $tool, 'mode' => $mode, 'by' => $by, 'from' => $from, 'started' => time(), 'finished' => time(), 'result' => 'refused', 'why' => 'jack_moverelli_running'] + $note);
         if ($mode === 'release') {
             jackReleaseRefusedTell('jack_moverelli_running');
         }
@@ -3456,7 +3508,7 @@ function jackJob(string $tool, array $args): int
  * schedule switched off). Logged; refused and skipped also in Jack's list of runs, with who watched — the page says it
  * was skipped and why; a refused release (his let-go) is told to Unraid's notifications too.
  */
-function jackGateRefused(array $gate, string $tool, string $mode, string $by, int $asked): int
+function jackGateRefused(array $gate, string $tool, string $mode, string $by, int $asked, array $live = []): int
 {
     $look = $gate['look'];
     $who = $look['who'] ?? [];
@@ -3480,7 +3532,7 @@ function jackGateRefused(array $gate, string $tool, string $mode, string $by, in
                 . ($who ? ' (' . jackWatchersLine($who) . ')' : ''));
             fwrite(STDERR, "$tool: skipped ({$gate['why']})\n");
             jackRemember(['tool' => $tool, 'mode' => $mode, 'by' => $by, 'started' => $asked, 'finished' => time(), 'result' => 'skipped',
-                          'why' => $gate['why'], 'who' => $who, 'waited' => $gate['waited']]);
+                          'why' => $gate['why'], 'who' => $who, 'waited' => $gate['waited']] + $live);
             return 0;
     }
     $why = (string) ($gate['why'] ?? 'jack_watching');
@@ -3492,7 +3544,7 @@ function jackGateRefused(array $gate, string $tool, string $mode, string $by, in
     fwrite(STDERR, "$tool: not started ($why)\n");
     jackRemember(['tool' => $tool, 'mode' => $mode, 'by' => $by, 'started' => $asked, 'finished' => time(), 'result' => 'refused', 'why' => $why]
         + ($why === 'jack_watching' ? ['who' => $who] : ($why === 'jack_mover_running' ? [] : ['detail' => (string) ($look['detail'] ?? '')]))
-        + ($gate['waited'] > 0 ? ['waited' => $gate['waited']] : []));
+        + ($gate['waited'] > 0 ? ['waited' => $gate['waited']] : []) + $live);
     if ($mode === 'release') {
         jackReleaseRefusedTell($why);
     }

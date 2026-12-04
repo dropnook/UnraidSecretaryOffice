@@ -1,6 +1,8 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - backup.sh                       Version 2.85 - 2026-10-31
+# unraid-backup - backup.sh                       Version 2.86 - 2026-12-03
+#   2.86 A run that waited for a live fetch of the office's Jack Streamer says so (UB_ORDER "waited_live:<seconds>",
+#        lib/common.sh order_load): status.json and history "order" {code: waited_live, seconds}, one log line.
 #   2.85 A stop by signal ends the future-files find and removes the run's files in /tmp (lib/common.sh tmp_files_stop in
 #        cleanup; what a hard kill left is swept at the next start, tmp_files_sweep). A run's warning is keyed on its item
 #        codes (lib/common.sh ub_items_codes, notifygate.sh ung_key): another set of causes within 20 h is mailed, not counted.
@@ -4336,9 +4338,13 @@ recover_interrupted_run
 [[ "$DRY" == "1" ]] && log "DRY RUN - nothing is changed."
 # 2.70: the scheduled run waited for the office's mover run before it started (status.json "order")
 order_load
-if [[ "$ST_ORDER_CODE" == "waited_night" ]]; then
+if [[ -n "$ST_ORDER_CODE" ]]; then
     span="$(( (ST_ORDER_SECONDS + 30) / 60 )) min"; (( ST_ORDER_SECONDS < 60 )) && span="$ST_ORDER_SECONDS s"
-    log "Waited $span for the office's mover run (Ms. Moverelli) until it was done"
+    if [[ "$ST_ORDER_CODE" == "waited_live" ]]; then
+        log "Waited $span for a live fetch of the office's Jack Streamer (2.86)"
+    else
+        log "Waited $span for the office's mover run (Ms. Moverelli) until it was done"
+    fi
     status_write
 fi
 

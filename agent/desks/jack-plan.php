@@ -916,23 +916,68 @@ class JackPlanServer
         return jpIter(jpOr($this->get('/Sessions'), []));
     }
 
-    /** Every film and series of the server, in pages; for the client's look at its paging (library_items()) */
+    /**
+     * Every film and series of the server, in pages (library_items()), each with `Theme`: does the server know a theme song of
+     * it — true, false, or null (it can't say). Films inside a collection count: without `CollapseBoxSetItems=false` Jellyfin
+     * gives a collection (BoxSet) in place of its films (nostromo 2026-12-04: 737 collections for 1211 films). Emby lists them
+     * either way (test3, Emby 4.10). The server's word on theme songs: the list again with `HasThemeSong=true` (its database
+     * only — no disk; Jellyfin 12.4 and Emby 4.10 on test3, 2026-12-04: exactly the titles with a theme.mp3, one added later
+     * as soon as the library was scanned). A server that ignores the filter gives the whole list: then it can't say (null).
+     */
     public function libraryItems(): array
+    {
+        $base = ['Recursive' => 'true', 'IncludeItemTypes' => 'Movie,Series', 'CollapseBoxSetItems' => 'false'];
+        $out = [];
+        foreach ($this->libraryPages($base + ['Fields' => 'Path,DateCreated']) as $i) {
+            $out[] = ['Id' => jpStr(jpOr($i->Id ?? null, '')), 'Type' => $i->Type, 'Path' => jpOr($i->Path ?? null, ''),
+                      'DateCreated' => $i->DateCreated ?? null, 'LocationType' => $i->LocationType ?? null, 'Theme' => null];
+        }
+        if (!$out) {
+            return $out;
+        }
+        $has = $this->libraryIds($base + ['HasThemeSong' => 'true']);
+        $all = array_fill_keys(array_column($out, 'Id'), true);
+        $named = count(array_intersect_key($has, $all));
+        // every title named: either all have one, or the filter was ignored — the other half tells (empty when it works)
+        if ($named === count($all) && array_intersect_key($this->libraryIds($base + ['HasThemeSong' => 'false'], 1), $all)) {
+            return $out;
+        }
+        foreach ($out as &$item) {
+            $item['Theme'] = isset($has[$item['Id']]);
+        }
+        unset($item);
+        return $out;
+    }
+
+    /** /Items in pages: the films and series only (a collection, a folder: left out) */
+    private function libraryPages(array $params, int $limit = PHP_INT_MAX): array
     {
         $out = [];
         for ($start = 0; ; $start += count($page)) {
-            $page = $this->items('/Items', ['Recursive' => 'true', 'IncludeItemTypes' => 'Movie,Series', 'Fields' => 'Path,DateCreated',
-                'EnableImages' => 'false', 'EnableUserData' => 'false', 'StartIndex' => $start, 'Limit' => JACK_PLAN_THEME_PAGE]);
+            $page = $this->items('/Items', $params + ['EnableImages' => 'false', 'EnableUserData' => 'false', 'StartIndex' => $start,
+                'Limit' => min(JACK_PLAN_THEME_PAGE, $limit)]);
             foreach ($page as $i) {
                 if ($i instanceof stdClass && in_array($i->Type ?? null, ['Movie', 'Series'], true)) {
-                    $out[] = ['Id' => jpStr(jpOr($i->Id ?? null, '')), 'Type' => $i->Type, 'Path' => jpOr($i->Path ?? null, ''),
-                              'DateCreated' => $i->DateCreated ?? null, 'LocationType' => $i->LocationType ?? null];
+                    $out[] = $i;
                 }
             }
-            if (count($page) < JACK_PLAN_THEME_PAGE) {
+            if (count($page) < JACK_PLAN_THEME_PAGE || count($out) >= $limit) {
                 return $out;
             }
         }
+    }
+
+    /** The ids of a listing: [id => true] */
+    private function libraryIds(array $params, int $limit = PHP_INT_MAX): array
+    {
+        $ids = [];
+        foreach ($this->libraryPages($params, $limit) as $i) {
+            $id = jpStr(jpOr($i->Id ?? null, ''));
+            if ($id !== '') {
+                $ids[$id] = true;
+            }
+        }
+        return $ids;
     }
 
     /** theme_folder(): the folder (a Docker path) a theme.mp3 of an item would lie in — Emby and Jellyfin know it from its Path */
@@ -1148,6 +1193,8 @@ final class JackPlanPlex extends JackPlanServer
         return $out;
     }
 
+    /** Every film and series of the movie and show sections — a film inside a collection is listed too, whatever the section's
+     *  «Collections» setting (test3, all three modes, 2026-12-04) */
     public function libraryItems(): array
     {
         $out = [];
@@ -1171,7 +1218,11 @@ final class JackPlanPlex extends JackPlanServer
                         }
                     }
                 }
-                $out[] = ['Id' => jpStr($m->ratingKey), 'Type' => $kind, 'Path' => jpOr($path, ''), 'DateCreated' => $m->addedAt ?? null];
+                // `theme`: Plex knows a theme of it (a local theme.mp3 of a film: test3, Plex 1.43, 2026-12-04; a series' may be Plex's
+                // own theme music). None is no proof: a theme.mp3 added later shows only after the item's metadata is refreshed —
+                // a library scan alone doesn't (test3). So: true or «can't say»
+                $out[] = ['Id' => jpStr($m->ratingKey), 'Type' => $kind, 'Path' => jpOr($path, ''), 'DateCreated' => $m->addedAt ?? null,
+                          'Theme' => jpTrue(jpGet($m, 'theme')) ? true : null];
             }
         }
         return $out;
@@ -1904,7 +1955,7 @@ final class JackPlanner
     }
 
     /** How many episodes per series at most: count mode number_episodes (0 none), budget mode max_episodes_per_series (null: the budget decides) */
-    private function episodeCap(): ?int
+    public function episodeCap(): ?int
     {
         if ($this->budgetMode) {
             $n = (int) $this->cfg['max_episodes_per_series'];
@@ -1957,6 +2008,24 @@ final class JackPlanner
             $this->say('ERROR', "[$server] Folgen von «" . jpStr($sname) . "» nicht abrufbar: {$e->getMessage()}");
         }
         return $chain;
+    }
+
+    /**
+     * USO «live» (jack-run.php fetchLive(), round 6): what one of the runs takes for this one item — its group (files_for_item():
+     * the film folder, or the files of the same base name and the «<stem>.trickplay» folder; the theme.mp3 rule) and, for an
+     * episode, the next episodes' groups as the runs take them (episodeCap()); the playing item first, then in order. Never a
+     * second copy of those rules. The server not answering for the episodes: the item's group alone.
+     *
+     * @return list<JackPlanGroup>
+     */
+    public function liveGroups(JackPlanServer $api, JackPlanLocations $loc, stdClass $item, mixed $uid, string $server = ''): array
+    {
+        if (jpGet($item, 'Type') === 'Episode') {
+            $sid = jpOr(jpGet($item, 'SeriesId'), 'ep:' . jpStr(jpGet($item, 'Id')));
+            return $this->chainFrom($api, $loc, $item, $uid, 'Live', $sid, jpGet($item, 'SeriesName', '?'), 0, $server);
+        }
+        $g = $this->makeGroup($loc, $item, 'movie', 'movie:' . jpStr(jpGet($item, 'Id')), 'Live', jpGet($item, 'Name', '?'));
+        return $g ? [$g] : [];
     }
 
     /** plan_user() */
