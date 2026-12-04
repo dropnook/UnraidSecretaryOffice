@@ -32,6 +32,8 @@ Jack Streamer puts what you watch next in Emby, Jellyfin or Plex on the fast poo
 disks can sleep.
 Ms. Moverelli, with helmi1987's Smart Mover, takes the oldest files to the array only when the pool is above your limit.
 Both work in one joint run on your schedule, live to watch.
+With the Live-Switch, Jack Streamer also fetches what is playing from the array right now: the player reads the copy
+from the pool without a break, and the hard drive and parity go back to sleep right away.
 
 <a name="moverelli-live"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/dropnook/UnraidSecretaryOffice/main/docs/screenshots/moverelli-live-dark.png"><img src="https://raw.githubusercontent.com/dropnook/UnraidSecretaryOffice/main/docs/screenshots/moverelli-live-light.png" alt="The pool before and after the joint run"></picture></a>
 
@@ -100,7 +102,7 @@ Jack Streamer's tools [MediaCache](https://github.com/helmi1987/mediacache-for-u
 **[helmi1987](https://github.com/helmi1987)**, GPL-3.0-or-later; they ship in `mediacache/`, `gather/` and `smartmover/`,
 with our changes listed in their READMEs. Thank you — a share of the tips goes to him.
 
-Jack Streamer's «live» switch loads [GDB](https://www.gnu.org/software/gdb/) (GPL-3.0-or-later) and Python's library
+Jack Streamer's Live-Switch loads [GDB](https://www.gnu.org/software/gdb/) (GPL-3.0-or-later) and Python's library
 (PSF-2.0), unchanged Slackware packages attached to each release with their sources: [THIRD-PARTY.md](THIRD-PARTY.md).
 
 The syslog rules of Ms. Protocolli come from [Enhanced Log](https://github.com/dkaser/unraid-enhancedlog) by
