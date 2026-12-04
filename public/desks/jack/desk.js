@@ -2964,7 +2964,8 @@ function switchField(v) {
   const st = lv.gdb_status || {};
   const saved = lv.switch === true;
   const note = el('p', 'role jo-live-gdb-state');
-  if (saved && st.state === 'fetching') note.append(el('span', 'spin'), document.createTextNode(' ' + T('setup.live_gdb_state.fetching')));
+  // the wave shows only under .running (office.css) — without it the line said «Loading gdb …» with no wave (1.97.0)
+  if (saved && st.state === 'fetching') { note.classList.add('running'); note.append(el('span', 'spin'), document.createTextNode(' ' + T('setup.live_gdb_state.fetching'))); }
   else if (saved && st.state === 'ready') note.textContent = T('setup.live_gdb_state.ready', { version: st.version || '' });
   // gdb unpacked but not running here (its glibc too old): said plainly — nothing is switched
   else if (saved && st.state === 'failed' && st.why === 'runs') note.textContent = T('setup.live_gdb_state.no_run');
