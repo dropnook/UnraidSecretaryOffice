@@ -56,10 +56,14 @@ _ck_share_pool() { awk -v s="[\"$1\"]" '$0==s{f=1; next} /^\[/{f=0} f && /^cache
 bubble_facts() {
     local bk_run=false bk_mode='' hist=0 last='' sched=false setup_run=false waiting=0 asleep_last=false
     local st=$UB/state/status.json
-    # a run of the engine's: its lock held and its status running (a restore or the setup hold the same lock)
-    if lock_held "$UB/state/lock" && [[ $(jq -r '.result // ""' "$st" 2>/dev/null) == running ]]; then
+    # a run of the engine's: its lock held and backup.sh at work (a restore or the setup hold the same lock; backup.sh
+    # --recover after an array start is no run) - as the office counts it (backupLockHolder()): a run's last seconds
+    # too, its result written while it still holds the lock and tidies up (1.97.0's release on Tower: the page said
+    # «running», the facts didn't - status.json was no longer «running»). Its mode from its holder note, else status.json
+    if lock_held "$UB/state/lock" && pgrep -af "$P/backup/backup\.sh" 2>/dev/null | grep -qv -- '--recover'; then
         bk_run=true
-        bk_mode=$(jq -r '.mode // ""' "$st" 2>/dev/null)
+        bk_mode=$(jq -r 'if ((.pid // 0) | type) == "number" and .pid > 1 then (.mode // "") else "" end' "$UB/state/lock-holder.json" 2>/dev/null)
+        [[ -n $bk_mode ]] || bk_mode=$(jq -r '.mode // ""' "$st" 2>/dev/null)
     fi
     [[ -f $UB/state/history.jsonl ]] && hist=$(grep -c . "$UB/state/history.jsonl")
     last=$(tail -1 "$UB/state/history.jsonl" 2>/dev/null | jq -r '.result // ""' 2>/dev/null)
@@ -200,23 +204,29 @@ bubble_look() {
     dir=$KEEP/looks/$(printf %02d "$n")-$label
     mkdir -p "$dir/states/post"
     # the page's fresh look first (opening a desk asks <desk>.refresh) — straight through ask.php, not the scenario's ask.
-    # The facts «at work» are taken before it and after it, either counts: a job of a second or two (a partner pull, a
-    # short run of hers) seen by the refresh can end before the facts are read (R19 2026-10-22: «I'm restoring», right
-    # when the state was written; batch F's M10)
-    local facts0
+    # The facts are read three times: before it, after it and after the state files are copied - a rule's line may show
+    # when its condition held at any of them: a job that starts or ends within the look (a partner pull, a short run of
+    # hers, a backup run's last seconds) may be in the copied state either way (R19 2026-10-22: «I'm restoring», right
+    # when the state was written; batch F's M10; 2026-12-04 on test3: the run at work before the refresh, ended after
+    # it). facts.json: the second read with «at work» from either of the first two (its mode with it)
+    local facts0 facts2
     facts0=$(bubble_facts)
     for d in "${desks[@]}"; do
         [[ $d == caretaker ]] && continue
         php "$SC_DIR/ask.php" --wait 120 "$d.refresh" '{}' >/dev/null 2>&1
     done
     facts=$(bubble_facts)
-    facts=$(jq -c --argjson a "$facts0" '.backup.running = (.backup.running or ($a.backup.running // false))
+    facts=$(jq -c --argjson a "$facts0" '(if (.backup.running | not) and ($a.backup.running // false) then .backup.mode = $a.backup.mode else . end)
+        | .backup.running = (.backup.running or ($a.backup.running // false))
         | .moverelli.running = (.moverelli.running or ($a.moverelli.running // false))
         | .restore.running = (.restore.running or ($a.restore.running // false))
         | .restore.drill_running = (.restore.drill_running or ($a.restore.drill_running // false))' <<<"$facts" 2>/dev/null || printf '%s' "$facts")
     printf '%s\n' "$facts" >"$dir/facts.json"
     find "$D" -maxdepth 1 -type f -name '*.json' -exec cp -p {} "$dir/states/" \;
     [[ -d $SC_POST ]] && find "$SC_POST" -maxdepth 1 -type f -name '*.json' -exec cp -p {} "$dir/states/post/" \;
+    facts2=$(bubble_facts)
+    jq -cn --argjson a "$facts0" --argjson b "$facts" --argjson c "$facts2" '[$a, $b, $c]' >"$dir/facts-reads.json" 2>/dev/null \
+        || printf '[%s]\n' "$facts" >"$dir/facts-reads.json"
     say "bubble_look $n ($label): ${desks[*]} — $(jq -c '{bk: .backup.running, mv: .moverelli.running, to_pool: .moverelli.to_pool, nopic: .cleanup.without_picture}' <<<"$facts")"
     # her run at work: the card's live answer saved for the page (the harness serves it as the part «progress»), and
     # the card's lines judged against the disks now (INV-PAGE: its percent, the file's way)
@@ -227,7 +237,8 @@ bubble_look() {
         notkeys=()
         while IFS=$'\t' read -r rule key cond why; do
             [[ -z $rule || $rule == '#'* || $rule != "$d" ]] && continue
-            ok=$(jq -r "try ($cond) catch \"error\"" <<<"$facts" 2>/dev/null)
+            # true at any of the look's reads (facts-reads.json); «error» only when it evaluates at none
+            ok=$(jq -r "[.[] | try ($cond) catch \"error\"] | if any(. == true) then true elif all(. == \"error\") then \"error\" else false end" "$dir/facts-reads.json" 2>/dev/null)
             if [[ $ok == error || -z $ok ]]; then
                 printf '%s\t%s\t%s\n' "$label" "$d.$key" "rule condition does not evaluate: $cond" >>"$KEEP/.bubble-red"
                 continue

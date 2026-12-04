@@ -4,15 +4,20 @@
 # plus ≈ 50 s of Mac-side checks after each (≈ 75 min in all - 88 min in 1.96.1's release; 2026-11-04: before page.mjs's
 # pattern fix they took 3 h), the base reset on top.
 #
-# One a line, in the order they run:   <name>   <desk>[,<desk>…]   <seconds on Tower>
+# One a line, in the order they run:   <name>   <desk>[,<desk>…]   <seconds on Tower>   [tower]
 # The desks are the ones whose changes call the scenario (prerelease.sh maps the release's changed files to desks); the
 # seconds (the median «green in N s» of the releases 1.96.0 and 1.96.1, 2026-12-04) are for the estimate --dry prints and
 # for sharing them out between Tower and a second host (prerelease.sh --host2: longest first). A scenario that installs another release (office-in-*) stays last: its
 # undo puts the released plugin back, the code under test is gone for whatever would run after it.
+# A 4th word «tower»: never on the second host (prerelease.sh --host2) though its needs would let it - why in a comment
+# above the line (a red there that is the host's, not the release's).
 # `prerelease.sh --self-test` checks this file: every name a scenario here, none nightly or in reboot halves, the total.
 
 office-smoke-refresh                            office                          12
-office-sv-docker-off-bubbles                    office                          40
+# tower: on test3 (2026-12-04) the Consultant's page with Docker off says «… or I do it for you» for the plugins it lacks
+# (Fix Common Problems, the files viewer - Tower has them), which bubble-rules.tsv forbids while Docker is off: a question
+# between the rule and advisor/desk.js bubbleText(), not the release's
+office-sv-docker-off-bubbles                    office                          40  tower
 office-sv-array-stopped-nightshift              office,watchman                 100
 
 backup-sh-office-share-exists-first-setup       backup                          18
@@ -24,14 +29,16 @@ backup-rn-agent-restart-midrequest-apply        backup                          
 backup-in-takeover-first-setup                  backup                          20
 backup-ct-stopped-nc-replan-apply               backup                          42
 backup-kp-container-stopped-replan-apply-run    backup                          66
-backup-sv-docker-off-first-setup-run            backup                          110
+# tower: as office-sv-docker-off-bubbles (the Consultant's Docker-off line on test3)
+backup-sv-docker-off-first-setup-run            backup                          110  tower
 backup-sv-notify-off-run                        backup                          90
 backup-sv-log-full-run                          backup                          76
 backup-ct-app-is-dataset-run                    backup                          74
 backup-st-renamed-run                           backup                          98
 backup-vm-ct-paused-shutoff-run                 backup                          104
 
-restore-sv-docker-off-scan-drill                restore                         72
+# tower: as office-sv-docker-off-bubbles (the Consultant's Docker-off line on test3)
+restore-sv-docker-off-scan-drill                restore                         72  tower
 restore-rn-changes-between-putback              restore,backup                  58
 restore-ct-image-gone-drill                     restore                         72
 restore-ct-stopped-db-db                        restore                         66

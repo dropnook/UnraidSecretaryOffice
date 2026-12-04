@@ -105,6 +105,13 @@ toy scenario: the three desks' fresh looks, standard checks.
   `--dry` lists the desks, the scenarios and the estimate without Tower (`USO_RELEASE_DIFF=<file>`: an invented diff);
   `--no-scenarios` skips it with a loud line; the step's time stands in the release's last lines.
   By hand: `bash tools/scenarios/prerelease.sh --dry` (or `--only <name>` for a real run of the step).
+  **Two hosts** (2026-12-04; release.sh's conf `scen_host2=uso-test3`, by hand `--host2 uso-test3`): the second host is
+  asked which of the scenarios it can run (each one's `needs` through lib.sh there - test3, the plain server, takes only
+  `needs any`/`docker`/…; `needs tower` = an apps server, Tower or test4), quick.list's 4th word `tower` keeps one on
+  Tower anyway; those are shared out by their seconds, both run.sh at once (a Mac lock each: `.test3.lock` beside
+  `.tower.lock`), a block a host in the log, one summary over both. Not reachable, held or nothing to take: all on Tower.
+  test3's base knows Jack Streamer's live fixtures (kino on its two real 16 TB disks, jacklive): its plan leaves kino
+  off, so no scenario there reads the real disks. `release.sh --dry-scenarios`: a dry run whose step 6b runs for real.
 * **The weekly full run** (`nightly.sh` - the name stays; launchd `uso-scenarios-nightly.plist`, **Saturday 20:00** —
   written, installed only by the coordinator with the owner's OK; the install lines are in the plist): every scenario
   (171 in about 11 h on 2026-11-14, the reds' rerun about 1 h more), so once a week, not every night; origin/main in its own detached worktree
@@ -112,7 +119,7 @@ toy scenario: the three desks' fresh looks, standard checks.
   then green = **flaky**, listed apart), `scenarios/<date>/nightly.md` + `nightly.tsv` with the diff to the run before
   (new reds, fixed, flaky flips, new and gone scenarios). `--dry` says what it would do. By hand:
   `bash tools/scenarios/nightly.sh` (it writes into `scenarios/<date>/nightly.log`, not the terminal).
-* **Who has Tower** (`tower-lock.sh`): the Mac's lock `scenarios/.tower.lock` (its owner's pid; a dead owner's is taken
+* **Who has Tower** (`tower-lock.sh`; test3 the same with `scenarios/.test3.lock`): the Mac's lock `scenarios/.tower.lock` (its owner's pid; a dead owner's is taken
   over) and no `run-local.sh` of another run on Tower (three looks) — a release waits 30 min for it, the nightly 2 h,
   then each gives up (exit 4). A worker's run.sh takes no Mac lock; the look on Tower sees it.
 * **Self-test:** `bash tools/scenarios/prerelease.sh --self-test` (the mapping on invented file lists, quick.list, release.sh's

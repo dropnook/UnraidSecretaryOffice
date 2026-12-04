@@ -75,15 +75,16 @@ desks_of() {
     done | sort -u
 }
 
-# quick_names <desk …|all>: the pre-release scenarios for these desks, in quick.list's order (name<TAB>seconds)
+# quick_names <desk …|all>: the pre-release scenarios for these desks, in quick.list's order
+# (name<TAB>seconds<TAB>tower when the line's 4th word says it stays on Tower)
 quick_names() {
-    local want=" $* " name desks secs d hit
-    while read -r name desks secs; do
+    local want=" $* " name desks secs only d hit
+    while read -r name desks secs only; do
         [[ -z $name || $name == \#* ]] && continue
         hit=0
         if [[ $want == *" all "* ]]; then hit=1
         else for d in ${desks//,/ }; do [[ $want == *" $d "* ]] && hit=1; done; fi
-        ((hit)) && printf '%s\t%s\n' "$name" "${secs:-0}"
+        ((hit)) && printf '%s\t%s\t%s\n' "$name" "${secs:-0}" "${only:-}"
     done < "$QUICK"
 }
 
@@ -111,14 +112,14 @@ needs_met() {
       done; } | ssh -o BatchMode=yes -o ConnectTimeout=10 "$alias" bash -s 2>/dev/null
 }
 
-# split_list <host2> <names it can run, one a line>: $list (name<TAB>seconds, quick.list's order) as
-# <host><TAB>name<TAB>seconds, the order kept - the ones only Tower can run on Tower, the others longest first onto the
+# split_list <host2> <names it can run, one a line>: $list (name<TAB>seconds[<TAB>tower], quick.list's order) as
+# <host><TAB>name<TAB>seconds, the order kept - the ones only Tower can run (or quick.list keeps there) on Tower, the others longest first onto the
 # host with less to do (each counted as its seconds + 50 s of Mac-side checks; a tie stays on Tower)
 split_list() {
     awk -F'\t' -v h2="$1" -v ok="$(tr '\n' ',' <<<"$2")" '
         BEGIN { m = split(ok, a, ","); for (i = 1; i <= m; i++) if (a[i] != "") can[a[i]] = 1 }
         NF { n++; name[n] = $1; secs[n] = $2 + 0; w[n] = secs[n] + 50; host[n] = "tower"
-             if ($1 in can) flex[n] = 1; else load1 += w[n] }
+             if (($1 in can) && $3 != "tower") flex[n] = 1; else load1 += w[n] }
         END {
             while (1) {
                 best = 0
@@ -187,7 +188,7 @@ self_test() {
         && echo "ok   the split of quick.list (test3's needs): every scenario once, test3 only what it can run (tower ≈ $(cut -d' ' -f2 <<<"$got") min, test3 ≈ $(cut -d' ' -f3 <<<"$got") min)" \
         || { echo "FAIL the split of quick.list: $sp"; fails=$((fails + 1)); }
     # quick.list: every name a single scenario file, not nightly, desks real, the office-in-* last, the total
-    while read -r n desks secs; do
+    while read -r n desks secs only; do
         [[ -z $n || $n == \#* ]] && continue
         f=$sc/$n.sh
         if [[ ! -f $f ]]; then echo "FAIL quick.list: no scenario $n.sh (reboot halves or gone)"; fails=$((fails + 1)); continue; fi
@@ -196,6 +197,7 @@ self_test() {
             [[ " $(desk_ids | tr '\n' ' ') office " == *" $d "* ]] || { echo "FAIL quick.list: $n names desk «$d»"; fails=$((fails + 1)); }
         done
         [[ $secs =~ ^[0-9]+$ ]] || { echo "FAIL quick.list: $n has no seconds"; fails=$((fails + 1)); secs=0; }
+        [[ -z $only || $only == tower ]] || { echo "FAIL quick.list: $n's 4th word «$only» (only «tower»)"; fails=$((fails + 1)); }
         total=$((total + secs))
     done < "$QUICK"
     got=$(grep -v '^#' "$QUICK" | awk 'NF {print $1}' | tail -2 | tr '\n' ' ')
