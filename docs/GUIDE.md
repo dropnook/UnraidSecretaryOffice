@@ -231,8 +231,8 @@ He looks after helmi1987's MediaCache for Emby, Jellyfin and Plex, several serve
 - **Also fetch what plays right now** (*More*, off by default): a film or episode playing from the array is copied to
   the pool, with what belongs to it and, for a series, the next episodes. Runs and backups that are due wait for it.
   - *Switch the running playback in Unraid* loads the helper program gdb (the GNU debugger, GPL) from the office's own
-    release onto the flash. The player then reads the pool copy and notices nothing; the array disk can sleep. Without
-    it the playback reads the array to its end, the next one reads the pool.
+    release onto the flash. The player then reads the pool copy and no longer the array – the disks can sleep; it plays
+    on without a break. Without it the playback reads the array to its end, and until then the disks can't sleep.
   - Before the download he checks the flash's free space. *Remove gdb from the flash* takes it off again while the
     switch is off.
 - *Check the structure…* lists films and series that don't lie in a folder of their own. It moves nothing.
