@@ -10,3 +10,8 @@ photos
 # the owner's own test shares (2026-10-19, by hand) - kept as they are
 Benj_Test
 USO-Test-Share
+# Jack Streamer's live-mode fixtures (2026-12-01, the owner's): kino on the two real 16 TB disks (disk3/disk4 - they
+# sleep only through nostromo, never wake them for a scenario), jacklive on disk1. Mr. Backupsy's plan leaves kino off
+# (xfs, no snapshots) and takes jacklive as a snapshot share - no run reads the real disks
+kino
+jacklive

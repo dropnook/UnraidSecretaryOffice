@@ -28,7 +28,7 @@ _tl_mac() {         # the Mac's lock: taken (0) or held by a live process (1)
         _tl_mac "$1"
         return
     fi
-    TOWER_WHY="the Mac's Tower lock: $(_tl_owner | sed -n 's/^what=//p') (pid $pid, since $(_tl_owner | sed -n 's/^since=//p'))"
+    TOWER_WHY="the Mac's lock $(basename "$TOWER_LOCK"): $(_tl_owner | sed -n 's/^what=//p') (pid $pid, since $(_tl_owner | sed -n 's/^since=//p'))"
     return 1
 }
 
@@ -63,3 +63,13 @@ tower_take() {
 }
 
 tower_drop() { [[ $(_tl_pid) == "$$" ]] && rm -rf "$TOWER_LOCK"; return 0; }
+
+# The same for another test VM (prerelease.sh's second host): a lock folder of its own beside Tower's - .<name>.lock for
+# uso-<name> (uso-test3 → .test3.lock) - and the same look for a run-local.sh there. TOWER_LOCK is the lock the two
+# functions above use; a local of that name here is what they see (bash's dynamic scope), Tower's own stays as it is.
+#   host_lock <alias>                         the lock folder for that host (Tower's for uso-test)
+#   lock_take <lock> <what> <alias> <wait s>  as tower_take, on that lock
+#   lock_drop <lock>                          as tower_drop, on that lock
+host_lock() { if [[ $1 == uso-test ]]; then echo "$TOWER_LOCK"; else echo "$(dirname "$TOWER_LOCK")/.${1#uso-}.lock"; fi; }
+lock_take() { local TOWER_LOCK=$1; shift; tower_take "$@"; }
+lock_drop() { local TOWER_LOCK=$1; tower_drop; }

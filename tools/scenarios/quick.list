@@ -1,59 +1,60 @@
 # The pre-release set: what tools/release.sh step 6b runs (through tools/scenarios/prerelease.sh) for the desks a release
 # touches. Short scenarios that were green on their last runs on Tower - no reboot half, no clock change, no let-go, nothing
-# marked nightly - all of them together ≈ 37 min on Tower (2026-10-30: six of wave 3 added, each run green on main that day),
-# plus ≈ 50 s of Mac-side checks after each (≈ 75 min in all; 2026-11-04: before page.mjs's pattern fix they took 3 h),
-# the base reset on top.
+# marked nightly - all of them together ≈ 38 min on Tower (2026-10-30: six of wave 3 added, each run green on main that day),
+# plus ≈ 50 s of Mac-side checks after each (≈ 75 min in all - 88 min in 1.96.1's release; 2026-11-04: before page.mjs's
+# pattern fix they took 3 h), the base reset on top.
 #
 # One a line, in the order they run:   <name>   <desk>[,<desk>…]   <seconds on Tower>
 # The desks are the ones whose changes call the scenario (prerelease.sh maps the release's changed files to desks); the
-# seconds are only for the estimate --dry prints. A scenario that installs another release (office-in-*) stays last: its
+# seconds (the median «green in N s» of the releases 1.96.0 and 1.96.1, 2026-12-04) are for the estimate --dry prints and
+# for sharing them out between Tower and a second host (prerelease.sh --host2: longest first). A scenario that installs another release (office-in-*) stays last: its
 # undo puts the released plugin back, the code under test is gone for whatever would run after it.
 # `prerelease.sh --self-test` checks this file: every name a scenario here, none nightly or in reboot halves, the total.
 
-office-smoke-refresh                            office                          15
-office-sv-docker-off-bubbles                    office                          35
+office-smoke-refresh                            office                          12
+office-sv-docker-off-bubbles                    office                          40
 office-sv-array-stopped-nightshift              office,watchman                 100
 
-backup-sh-office-share-exists-first-setup       backup                          15
-backup-sh-office-share-missing-first-setup-gate backup                          30
-backup-kp-orphans-delete                        backup                          15
-backup-in-handedit-crlf-replan-apply            backup                          15
-backup-in-handedit-perms-replan-apply           backup                          15
-backup-rn-agent-restart-midrequest-apply        backup                          25
-backup-in-takeover-first-setup                  backup                          30
-backup-ct-stopped-nc-replan-apply               backup                          45
-backup-kp-container-stopped-replan-apply-run    backup                          50
-backup-sv-docker-off-first-setup-run            backup                          60
-backup-sv-notify-off-run                        backup                          75
-backup-sv-log-full-run                          backup                          85
-backup-ct-app-is-dataset-run                    backup                          75
-backup-st-renamed-run                           backup                          110
-backup-vm-ct-paused-shutoff-run                 backup                          110
+backup-sh-office-share-exists-first-setup       backup                          18
+backup-sh-office-share-missing-first-setup-gate backup                          24
+backup-kp-orphans-delete                        backup                          20
+backup-in-handedit-crlf-replan-apply            backup                          18
+backup-in-handedit-perms-replan-apply           backup                          8
+backup-rn-agent-restart-midrequest-apply        backup                          38
+backup-in-takeover-first-setup                  backup                          20
+backup-ct-stopped-nc-replan-apply               backup                          42
+backup-kp-container-stopped-replan-apply-run    backup                          66
+backup-sv-docker-off-first-setup-run            backup                          110
+backup-sv-notify-off-run                        backup                          90
+backup-sv-log-full-run                          backup                          76
+backup-ct-app-is-dataset-run                    backup                          74
+backup-st-renamed-run                           backup                          98
+backup-vm-ct-paused-shutoff-run                 backup                          104
 
-restore-sv-docker-off-scan-drill                restore                         90
-restore-rn-changes-between-putback              restore,backup                  55
-restore-ct-image-gone-drill                     restore                         65
-restore-ct-stopped-db-db                        restore                         110
-restore-sh-renamed-files                        restore                         135
-restore-st-stack-config-drill                   restore                         155
+restore-sv-docker-off-scan-drill                restore                         72
+restore-rn-changes-between-putback              restore,backup                  58
+restore-ct-image-gone-drill                     restore                         72
+restore-ct-stopped-db-db                        restore                         66
+restore-sh-renamed-files                        restore                         142
+restore-st-stack-config-drill                   restore                         158
 
-moverelli-in-moverelli-ini-handedit-resave      moverelli                       10
-moverelli-sh-prefer-array-files-run             moverelli                       15
-moverelli-mo-own-rules-gone-setup               moverelli                       15
-moverelli-mo-own-rules-idle-setup               moverelli                       15
-moverelli-in-takeover-import                    moverelli                       15
-moverelli-sh-yes-nested-tidy                    moverelli                       20
-moverelli-sh-open-file-run                      moverelli                       20
-moverelli-sh-storeroom-run                      moverelli,cleanup               20
-moverelli-sh-yes-root-dataset                   moverelli                       20
-moverelli-mo-x-zero-run-sched                   moverelli                       25
-moverelli-rn-two-runs-run                       moverelli                       30
-moverelli-mo-two-files-progress-run             moverelli                       35
-moverelli-sh-yes-run-picture                    moverelli                       65
-moverelli-jk-list-missing-norun-run             jack,moverelli                  20
-moverelli-jk-list-pending-run                   jack,moverelli                  25
-moverelli-jk-hired-list-run                     jack,moverelli                  150
-jack-jk-trial-then-real-list                    jack                            45
+moverelli-in-moverelli-ini-handedit-resave      moverelli                       16
+moverelli-sh-prefer-array-files-run             moverelli                       24
+moverelli-mo-own-rules-gone-setup               moverelli                       16
+moverelli-mo-own-rules-idle-setup               moverelli                       18
+moverelli-in-takeover-import                    moverelli                       12
+moverelli-sh-yes-nested-tidy                    moverelli                       28
+moverelli-sh-open-file-run                      moverelli                       24
+moverelli-sh-storeroom-run                      moverelli,cleanup               24
+moverelli-sh-yes-root-dataset                   moverelli                       24
+moverelli-mo-x-zero-run-sched                   moverelli                       132
+moverelli-rn-two-runs-run                       moverelli                       54
+moverelli-mo-two-files-progress-run             moverelli                       38
+moverelli-sh-yes-run-picture                    moverelli                       82
+moverelli-jk-list-missing-norun-run             jack,moverelli                  16
+moverelli-jk-list-pending-run                   jack,moverelli                  16
+moverelli-jk-hired-list-run                     jack,moverelli                  58
+jack-jk-trial-then-real-list                    jack                            42
 
-office-in-downgrade-replan                      office,backup                   35
-office-in-update-prev-replan                    office,backup                   110
+office-in-downgrade-replan                      office,backup                   36
+office-in-update-prev-replan                    office,backup                   106

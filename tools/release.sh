@@ -1,7 +1,7 @@
 #!/bin/bash
 # Unraid Secretary Office - the mechanical part of a release (for the coordinator, on the Mac).
 #
-#   tools/release.sh <x.y.z> [--dry] [--fresh] [--no-main] [--servers-only] [--no-scenarios] [--no-inbox-check]
+#   tools/release.sh <x.y.z> [--dry] [--dry-scenarios] [--fresh] [--no-main] [--servers-only] [--no-scenarios] [--no-inbox-check]
 #
 # Run it from the clone on the Mac. What must be done and checked BEFORE it (suite, browser smoke, update test from
 # the previous version) and the rules around it (order of the servers, the quiet day after a release) are in the
@@ -15,6 +15,11 @@
 #   suite_host2=<ssh host>          optional: the suite runs there instead, beside the scenarios (test4); tests it
 #                                   skips («… 0 failed, N skipped»; none since 1.95.6 - python3 was the one reason) then
 #                                   run alone on suite_host once the scenarios are done - both together must be 0 failed
+#   scen_host2=<ssh host>           optional: a second test VM for step 6b (uso-test3, 2026-12-04): the scenarios split
+#                                   between Tower and it, both at once (tools/scenarios/prerelease.sh --host2). Never
+#                                   USOPartner or nostromo (prerelease.sh refuses any but uso-test3/uso-test4), never
+#                                   suite_host2 (the suite runs there meanwhile - then ignored, said). Missing, not
+#                                   reachable, held by another run or none of the scenarios can run there: all on Tower
 #   servers=(<host>=<Label> …)      step 12's order: the first is the canary, the last the main server
 #   gdb_assets_dir=<folder>         optional: where Jack Streamer's gdb assets are kept between releases (default
 #                                   <notes_dir>/gdb-assets) - see steps 9 and 11
@@ -30,7 +35,7 @@
 #                 both set to x.y.z
 #    5 build      bash plugin/build.sh <x.y.z> passes on the Mac (what the Action runs: versions, the .plg's max)
 #   6, 6b and 7 run side by side (each in the background, its output into a file of its own - `tail -f` named at the
-#   start): the click test on this Mac, the scenarios on Tower, the suite on suite_host2 (without it: on suite_host
+#   start): the click test on this Mac, the scenarios on Tower (+ scen_host2), the suite on suite_host2 (without it: on suite_host
 #   after the scenarios). A red one doesn't stop the others: when all three ended, each step gets its block in the log
 #   (6, 6b, 7 - never interleaved) and every red is said; then the run stops (the version lines put back only then).
 #    6 ui clicks  bash tools/ui-clicks.sh on this Mac: every desk page built from this clone's files in a headless
@@ -46,7 +51,11 @@
 #                 scenarios of the pre-release set on Tower with the code under test: tools/scenarios/prerelease.sh
 #                 (its head: which file calls which desk, tools/scenarios/quick.list: the set, ≈ 40 min at most). Red
 #                 stops the release like the suite; it waits at most 30 min for Tower held by another run (the nightly,
-#                 a worker), then stops. No desk touched: nothing runs. Its time stands in the last lines
+#                 a worker), then stops. No desk touched: nothing runs. Its time stands in the last lines. With
+#                 scen_host2: the scenarios that host can run (their `needs` asked there) shared out by their seconds
+#                 (quick.list), Tower and it at once - each host's live output in a file of its own (named at the
+#                 start), its block in the log one after the other, one summary over both, each host's time in the
+#                 last lines (2026-12-04: 88 min on Tower alone)
 #    7 suite      rsync to <suite_host>:/tmp/uso-main/, php tests/run.php there ends «… passed, 0 failed»
 #                 (suite_host2: there, then the tests it skipped on <suite_host> - see the conf above). On
 #                 <suite_host> under the Tower lock like the scenarios (tools/scenarios/tower-lock.sh): never beside
@@ -89,10 +98,14 @@
 #                   build with the CURRENT version (into dist/, ignored by git), the click test, the scenarios step's
 #                   list (the desks, the scenarios, the estimate - Tower not contacted; USO_RELEASE_DIFF=<file> takes
 #                   the changed files from <file>, one a line: an invented diff), the suite on a copy of
-#                   its own (<suite_host>:/tmp/uso-release-dry/), steps 10-11 against the CURRENT release, and on every
+#                   its own (<suite_host>:/tmp/uso-release-dry/) - with scen_host2 the split too (that host asked
+#                   read-only which scenarios it can run), steps 10-11 against the CURRENT release, and on every
 #                   server but the main one `plugin check` plus the checks against what is installed. Nothing is bumped,
 #                   committed, pushed, released or updated; the main server is not contacted at all. A red step does not stop a dry
 #                   run: every red step is listed at the end (exit 1 if any).
+#   --dry-scenarios --dry, but step 6b runs the scenarios for real on the test VMs (Tower, scen_host2) with this tree -
+#                   the rehearsal of the step (nothing of the release changes; the code under test into the test VMs'
+#                   plugin as in a release)
 #   --fresh         steps 5-7 run even when the state file has them green with the same inputs
 #   --no-main       stop before the main server - it later, when no run is active: `tools/release.sh <x.y.z> --servers-only`
 #   --servers-only  the release is out already: only steps 1, 10, 11, 12 (resume after a red server step)
@@ -117,10 +130,11 @@ canary_watch=300   # s: the canary's agent log without error/fatal before the ne
 
 usage() { sed -n '4p' "${BASH_SOURCE[0]}" | sed 's/^# *//' >&2; exit 2; }
 
-ver='' dry=0 no_main=0 servers_only=0 no_scenarios=0 no_inbox_check=0 fresh=0
+ver='' dry=0 dry_scen=0 no_main=0 servers_only=0 no_scenarios=0 no_inbox_check=0 fresh=0
 for a in "$@"; do
     case $a in
         --dry) dry=1 ;;
+        --dry-scenarios) dry=1; dry_scen=1 ;;
         --fresh) fresh=1 ;;
         --no-scenarios) no_scenarios=1 ;;
         --no-inbox-check) no_inbox_check=1 ;;
@@ -141,7 +155,7 @@ cd "$repo" || exit 2
 # who holds Tower (the Mac's lock, no run-local.sh there): the suite on suite_host takes it like the scenarios do
 # shellcheck source=tools/scenarios/tower-lock.sh
 . "$repo/tools/scenarios/tower-lock.sh"
-notes_dir='' suite_host='' suite_host2='' servers=() gdb_assets_dir=''
+notes_dir='' suite_host='' suite_host2='' scen_host2='' servers=() gdb_assets_dir=''
 # shellcheck source=/dev/null
 [[ -r "$conf" ]] && source "$conf"
 if [[ -z "$notes_dir" || -z "$suite_host" ]] || (( ${#servers[@]} == 0 )); then
@@ -244,7 +258,7 @@ const_of() { sed -n "s/^const $1 *= *'\([^']*\)';.*/\1/p" "$2" | head -n 1; }
 plg_entity() { sed -n "s/.*ENTITY $1 *\"\([^\"]*\)\".*/\1/p" | head -n 1; }
 
 echo
-echo "=== $(date '+%Y-%m-%d %H:%M:%S') tools/release.sh $ver$( ((dry)) && echo ' --dry')$( ((no_main)) && echo ' --no-main')$( ((servers_only)) && echo ' --servers-only')$( ((no_scenarios)) && echo ' --no-scenarios')  ($(git -C "$repo" rev-parse --short HEAD 2>/dev/null) in $repo)"
+echo "=== $(date '+%Y-%m-%d %H:%M:%S') tools/release.sh $ver$( ((dry)) && echo ' --dry')$( ((dry_scen)) && echo ' --dry-scenarios')$( ((no_main)) && echo ' --no-main')$( ((servers_only)) && echo ' --servers-only')$( ((no_scenarios)) && echo ' --no-scenarios')  ($(git -C "$repo" rev-parse --short HEAD 2>/dev/null) in $repo)"
 (( dry )) && echo "DRY RUN: nothing is bumped, committed, pushed, released or updated; $(label "$main") is not contacted."
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -357,7 +371,7 @@ run_ver=$ver; (( dry )) && run_ver=$cur_office
 last_tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD 2>/dev/null)
 diff_word=''; [[ -n ${USO_RELEASE_DIFF:-} ]] && diff_word="diff $(rl_sha < "$USO_RELEASE_DIFF" 2>/dev/null)"
 h_clicks=$(inputs clicks "$run_ver")
-h_scen=$(inputs scenarios "$run_ver" "since ${last_tag:-none}" "dry $dry" "$diff_word")
+h_scen=$(inputs scenarios "$run_ver" "since ${last_tag:-none}" "dry $dry $dry_scen" "$diff_word")
 h_suite=$(inputs suite "$run_ver")
 suite_dir=/tmp/uso-main
 (( dry )) && suite_dir=/tmp/uso-release-dry
@@ -459,16 +473,29 @@ suite_job() {
 }
 
 echo
-echo "== [6 6b 7] side by side: the click test (this Mac), the scenarios (Tower), the suite (${suite_host2:-$suite_host after the scenarios}) - each step's block below when all are done"
+# the scenarios' second host (scen_host2): never the suite's own (it runs there meanwhile) nor Tower again
+if [[ -n $scen_host2 && ( $scen_host2 == "$suite_host2" || $scen_host2 == "$suite_host" ) ]]; then
+    echo "   note: scen_host2=$scen_host2 is the suite's host - the scenarios all on Tower"; scen_host2=''
+fi
+scen2=${scen_host2#uso-}
+echo "== [6 6b 7] side by side: the click test (this Mac), the scenarios (Tower${scen_host2:+ + $scen2}), the suite (${suite_host2:-$suite_host after the scenarios}) - each step's block below when all are done"
 sc_args=(--since "$last_tag")
-(( dry )) && sc_args+=(--dry)
+(( dry && ! dry_scen )) && sc_args+=(--dry)
+[[ -n $scen_host2 ]] && sc_args+=(--host2 "$scen_host2" --live "$par/scen")
 clicks_bg=0 scen_bg=0 suite_bg=0 par_pids=()
 step_no=6 step_name='ui clicks'
 if taken_quiet clicks "$h_clicks" && [[ -z ${USO_RELEASE_FLAKY:-} ]]; then echo "   6  ui clicks   taken from the run of $taken_when"
 else clicks_job & par_pids+=($!); clicks_bg=1; echo "   6  ui clicks   running on this Mac        (live: tail -f $par/clicks/out)"; fi
 if (( no_scenarios )); then echo "   6b scenarios   skipped (--no-scenarios)"
 elif taken_quiet scenarios "$h_scen"; then echo "   6b scenarios   taken from the run of $taken_when"
-else scen_job & par_pids+=($!); scen_bg=1; echo "   6b scenarios   running$( (( dry )) && echo ' (dry: the list only)' || echo ' on Tower')            (live: tail -f $par/scen/out)"; fi
+else
+    scen_job & par_pids+=($!); scen_bg=1
+    if (( dry && ! dry_scen )); then echo "   6b scenarios   running (dry: the list only)            (live: tail -f $par/scen/out)"
+    elif [[ -n $scen_host2 ]]; then
+        : > "$par/scen/tower.out"; : > "$par/scen/$scen2.out"
+        echo "   6b scenarios   running on Tower + $scen2$( (( dry )) && echo ' (--dry-scenarios: for real)')   (live: tail -f $par/scen/out $par/scen/tower.out $par/scen/$scen2.out)"
+    else echo "   6b scenarios   running on Tower$( (( dry )) && echo ' (--dry-scenarios: for real)')            (live: tail -f $par/scen/out)"; fi
+fi
 if taken_quiet suite "$h_suite"; then echo "   7  suite       taken from the run of $taken_when"
 else suite_job & par_pids+=($!); suite_bg=1; echo "   7  suite       running on ${suite_host2:-$suite_host}$( [[ -z "$suite_host2" ]] && (( scen_bg )) && echo ' after the scenarios')   (live: tail -f $par/suite/out)"; fi
 # waiting: a line when one ends (not their output - that comes in the blocks)
@@ -531,10 +558,13 @@ else
     est=$(sed -n 's/^prerelease: \([0-9]* scenario(s), ≈ [0-9]* min\).*/\1/p' "$sc_out" | head -n 1)
     note3=$(grep -m1 -E 'no desk touched|nothing to run' "$sc_out" | sed 's/^prerelease: //')
     note4=$(grep -m1 'Tower not free' "$sc_out" | sed 's/^prerelease: //')
+    # two hosts: the split (dry) and each host's time (a real run)
+    split=$(sed -n 's/^prerelease: split: \(.*\) ([a-z0-9]* takes only.*/\1/p' "$sc_out" | tail -n 1)
+    sbs=$(sed -n 's/^prerelease: side by side: \([a-z0-9]* [0-9]* min, .*\)$/\1/p' "$sc_out" | tail -n 1)
     echo "   $(( took / 60 )) min $(( took % 60 )) s, exit $rc"
     case $rc in
-        0) if (( dry )); then scen_note="6b scenarios (dry): ${est:-see above} would run since $last_tag"
-           else scen_note="6b scenarios: ${sum:-green} in $(( took / 60 )) min"; fi
+        0) if (( dry && ! dry_scen )); then scen_note="6b scenarios (dry): ${est:-see above} would run since $last_tag${split:+ - $split}"
+           else scen_note="6b scenarios: ${sum:-green} in $(( took / 60 )) min${sbs:+ ($sbs)}"; fi
            remember scenarios "$h_scen" green "${scen_note#6b scenarios: }"
            ok "$scen_note" ;;
         3) scen_note="6b scenarios: none to run ($note3)"
@@ -542,7 +572,7 @@ else
            ok "$scen_note" ;;
         4) scen_note="6b scenarios: not run - ${note4:-Tower not reachable}"
            pred "Tower was not free or not reachable (above) - later again, or --no-scenarios with a reason" ;;
-        *) scen_note="6b scenarios: RED after $(( took / 60 )) min (${sum:-no summary})"
+        *) scen_note="6b scenarios: RED after $(( took / 60 )) min (${sum:-no summary}${sbs:+; $sbs})"
            remember scenarios "$h_scen" red "${sum:-no summary}"
            # the verdict is run.sh's exit code: exit 1 with no red cell means not every scenario ran (the line to
            # Tower dropped, a base reset failed) - say that, not «not green»
