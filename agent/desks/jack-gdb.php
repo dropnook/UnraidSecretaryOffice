@@ -11,29 +11,44 @@ declare(strict_types=1);
  * «-» silently made an empty file and the player got 0 bytes) — so here: an argument array (no shell), every byte of the
  * path escaped for gdb's string literal, never O_CREAT, and the checks below first.
  *
- * gdb on demand: the setting `live_gdb` («Ohne Unterbruch umstellen (lädt gdb)», under the switch, off by default).
- *   the packages  JACK_GDB_PKGS: official Slackware packages pinned by SHA-256, fetched once onto the flash (JACK_GDB_FLASH).
- *                 gdb itself and the one library Unraid 7.4 lacks: libpython3.12 (Slackware's gdb is linked with Python;
- *                 without Python's own library folder gdb runs all the same and says so on stderr). Measured on Unraid
- *                 7.4.0 (Tower, with a plugin's Python 3.11) and 7.4.1 (test4, no Python): every other library is there.
+ * gdb on demand: the setting `live_switch` («Laufende Wiedergabe in Unraid umstellen (lädt gdb)», off by default; round 8:
+ * the one switch — `live_gdb` of round 7 is gone).
+ *   the packages  JACK_GDB_PKGS: official Slackware packages, unchanged, pinned by SHA-256 — fetched once onto the flash
+ *                 (JACK_GDB_FLASH) from OUR copy (round 8, the owner's decision 2026-12-04): assets of this version's
+ *                 USO release on GitHub (jackGdbUrl()), never Slackware's mirror. tools/release.sh attaches them — and
+ *                 their sources, JACK_GDB_SOURCES (gdb is GPL-3.0-or-later) — to every release; THIRD-PARTY.md says where
+ *                 each comes from. gdb itself and the one library Unraid lacks: libpython3.12 (Slackware's gdb is linked
+ *                 with Python; without Python's own library folder gdb runs all the same and says so on stderr). Measured
+ *                 on Unraid 7.4.0 (Tower, with a plugin's Python 3.11) and 7.4.1 (test4, no Python): every other library is there.
  *   in RAM        unpacked into JACK_GDB_ROOT — never installpkg: nothing of Unraid's own is replaced, nothing lands in
  *                 /usr/bin — at boot (the .plg's `ramjob jack-gdb`, only with the flash's «on» marker), when switched on
  *                 (the job `jack-gdb`, which fetches first), and before a switch when it isn't there (jackGdbReady()).
  *   off           the RAM copy and the marker go; nothing of it runs. The packages stay on the flash (switched on again,
  *                 nothing is fetched); the plugin's remove takes them too.
  *
- * Unraid 7.3.x: not verified (no 7.3 test server with this branch). gdb 18.1 needs glibc ≥ 2.42 and GLIBCXX_3.4.31; a 7.3
- * with an older glibc can't run it — gdb --version fails, the page says so and the switch goes the old way.
+ * Unraid 7.3.x: gdb 18.1 needs glibc ≥ 2.42 and GLIBCXX_3.4.31. Unraid 7.3.4 (USOPartner, glibc 2.44): see the round-8
+ * measurement in docs/DEVELOPMENT.md. A version whose glibc is older can't run it — gdb --version fails, the page says
+ * so, and nothing is switched (the playback reads the array copy to its end).
  */
 
-const JACK_GDB_URL     = 'https://slackware.uk/cumulative/slackware64-current/slackware64/d/';   // keeps every package ever published
+const JACK_GDB_RELEASES = 'https://github.com/dropnook/UnraidSecretaryOffice/releases/download/';   // + v<version>/<file>
 const JACK_GDB_VERSION = '18.1';
-// 'into': the folder under the RAM root; 'strip': path parts tar drops; 'take': the members — nothing else is unpacked
+// The packages the plugin fetches — one line each, the shape tools/release.sh reads ('from': where release.sh takes it,
+// Slackware's tree; the plugin never goes there). 'into': the folder under the RAM root; 'strip': path parts tar drops;
+// 'take': the members — nothing else is unpacked.
 const JACK_GDB_PKGS = [
-    ['file' => 'gdb-18.1-x86_64-1.txz', 'bytes' => 4897492, 'sha256' => '001b34ee5577980520defd2516f6a3881b748262b43309d4b1737a05053e481f',
+    ['file' => 'gdb-18.1-x86_64-1.txz', 'bytes' => 4897492, 'sha256' => '001b34ee5577980520defd2516f6a3881b748262b43309d4b1737a05053e481f', 'from' => 'https://slackware.uk/cumulative/slackware64-current/slackware64/d/gdb-18.1-x86_64-1.txz',
      'into' => '', 'strip' => 0, 'take' => ['usr/bin/gdb', 'usr/share/gdb']],
-    ['file' => 'python3-3.12.16-x86_64-1.txz', 'bytes' => 25967096, 'sha256' => '0edd821a23ad15fb6352b10d4cdb81b699bdd01dd0656f4c91321e0af012c1ba',
+    ['file' => 'python3-3.12.16-x86_64-1.txz', 'bytes' => 25967096, 'sha256' => '0edd821a23ad15fb6352b10d4cdb81b699bdd01dd0656f4c91321e0af012c1ba', 'from' => 'https://slackware.uk/cumulative/slackware64-current/slackware64/d/python3-3.12.16-x86_64-1.txz',
      'into' => 'lib', 'strip' => 2, 'take' => ['usr/lib64/libpython3.12.so.1.0']],
+];
+// Their sources, beside them on every release (never fetched by the plugin): the tarballs and Slackware's build scripts
+// as Slackware's source tree has them for exactly these builds (BUILD=1). One line each, the same shape.
+const JACK_GDB_SOURCES = [
+    ['file' => 'gdb-18.1.tar.xz', 'bytes' => 22158720, 'sha256' => 'cd9fc3fe2b47743840e42c1592d3d87f8302eb18639c0b8b4ba0898002e2348f', 'from' => 'https://slackware.uk/slackware/slackware64-current/source/d/gdb/gdb-18.1.tar.xz'],
+    ['file' => 'gdb.SlackBuild', 'bytes' => 4586, 'sha256' => 'c7134e325fc34825d669dcf3849319d674f121ab65a27776071ebe7b4a731d15', 'from' => 'https://slackware.uk/slackware/slackware64-current/source/d/gdb/gdb.SlackBuild'],
+    ['file' => 'Python-3.12.16.tar.xz', 'bytes' => 20839652, 'sha256' => 'b5796915dc45ff745cfb4e990a7e7c93d6f546328a102ce31448d69ebc37575c', 'from' => 'https://slackware.uk/slackware/slackware64-current/source/d/python3/Python-3.12.16.tar.xz'],
+    ['file' => 'python3.SlackBuild', 'bytes' => 6022, 'sha256' => '2896e8f66b6f0bdfaf0600818736fca9f96e36b965ada55361e4fc44f1d2165f', 'from' => 'https://slackware.uk/slackware/slackware64-current/source/d/python3/python3.SlackBuild'],
 ];
 // the flash's folder and the RAM copy — the tests: their own (OFFICE_GDB_DIR), never the server's
 define('JACK_GDB_FLASH', getenv('OFFICE_GDB_DIR') ? getenv('OFFICE_GDB_DIR') . '/flash' : '/boot/config/plugins/unraid-secretary-office/gdb');
@@ -43,6 +58,7 @@ const JACK_GDB_PINS      = '.pins';              // in the RAM root: the SHA-256
 const JACK_GDB_STATUS    = 'jack-gdb.json';      // RAM: the fetch / unpack — {state: fetching|ready|failed, why, version, pid, time}
 const JACK_GDB_TIMEOUT   = 10;                   // s for the whole gdb call
 const JACK_GDB_FETCH_MAX = 64 << 20;
+
 const JACK_SHFS_EXE      = '/usr/libexec/unraid/shfs';
 const JACK_SHFS_MOUNT    = '/mnt/user';          // the user shares' shfs — never /mnt/user0's
 // open(2) flags (x86_64): what is taken away from the fd's own flags, and what refuses the switch
@@ -406,6 +422,16 @@ function jackGdbHost(array $o = []): array
 
 // ===================================================================== gdb on demand: fetched, unpacked, looked at
 
+/**
+ * Where the packages are fetched: this version's USO release (its assets, tools/release.sh) — `OFFICE_GDB_URL` instead
+ * (the tests' stand-in, a local HTTP server, until a release has them). Always ending in «/».
+ */
+function jackGdbUrl(): string
+{
+    $over = getenv('OFFICE_GDB_URL');
+    return is_string($over) && $over !== '' ? rtrim($over, '/') . '/' : JACK_GDB_RELEASES . 'v' . AGENT_VERSION . '/';
+}
+
 /** The pins as one line (written into the RAM root: what it was unpacked from); $pkgs: JACK_GDB_PKGS (the tests: their own) */
 function jackGdbPins(?array $pkgs = null): string
 {
@@ -438,8 +464,10 @@ function jackGdbOnFlash(string $flash = JACK_GDB_FLASH, ?array $pkgs = null): bo
 function jackGdbFetch(string $flash = JACK_GDB_FLASH, ?callable $get = null, ?array $pkgs = null): ?string
 {
     $get ??= function (string $url, string $to): bool {
-        [$exit] = hostNet(['curl', '-fsSL', '--proto', '=https', '--max-redirs', '5', '--max-filesize', (string) JACK_GDB_FETCH_MAX, '--retry', '2',
-            '--connect-timeout', '20', '-o', $to, $url], 900);
+        // https only (GitHub hands the asset on to its storage: a redirect, https too) — plain http only for the tests' stand-in
+        $proto = str_starts_with($url, 'https://') ? '=https' : '=http,https';
+        [$exit] = hostNet(['curl', '-fsSL', '--proto', $proto, '--proto-redir', '=https', '--max-redirs', '5', '--max-filesize', (string) JACK_GDB_FETCH_MAX,
+            '--retry', '2', '--connect-timeout', '20', '-o', $to, $url], 900);
         return $exit === 0;
     };
     if (is_link($flash) || (!is_dir($flash) && !@mkdir($flash, 0700, true))) {
@@ -452,7 +480,7 @@ function jackGdbFetch(string $flash = JACK_GDB_FLASH, ?callable $get = null, ?ar
         }
         $part = "$file.part";
         @unlink($part);
-        if (!$get(JACK_GDB_URL . $p['file'], $part) || !is_file($part) || is_link($part)) {
+        if (!$get(jackGdbUrl() . $p['file'], $part) || !is_file($part) || is_link($part)) {
             @unlink($part);
             return 'download';
         }
@@ -493,8 +521,8 @@ function jackGdbVersion(string $root = JACK_GDB_ROOT, ?callable $exec = null): ?
 /**
  * The packages from the flash into RAM: unpacked beside (<root>.new-<pid>), only the members named, gdb --version tried
  * there — then the old one aside, the new one in, the old one gone. null: done; else why: packages (not on the flash as
- * pinned) | unpack | runs (unpacked, but gdb doesn't run here: Unraid too old or too new for it — 7.3.x's glibc is older
- * than gdb 18.1 needs). $o: flash, root, run, exec, pkgs.
+ * pinned) | unpack | runs (unpacked, but gdb doesn't run here: an Unraid whose glibc is older than gdb 18.1 needs).
+ * $o: flash, root, run, exec, pkgs.
  */
 function jackGdbInstall(array $o = []): ?string
 {
@@ -555,8 +583,8 @@ function jackGdbPinned(string $root = JACK_GDB_ROOT, ?array $pkgs = null): bool
 /**
  * Before a switch (the brief: before each use): gdb --version runs from the RAM copy of these pins — else unpacked from
  * the flash once more (a reboot whose boot step failed, an office update that pins others) and tried again. null: it
- * runs; gdb_runs_not: unpacked, but gdb doesn't run on this Unraid (7.3.x: its glibc too old for gdb 18.1); else
- * gdb_missing. Either way the switch takes the old way.
+ * runs; gdb_runs_not: unpacked, but gdb doesn't run on this Unraid (its glibc too old for gdb 18.1); else
+ * gdb_missing. Either way nothing is switched: the playback reads the array copy to its end.
  */
 function jackGdbReady(array $o = []): ?string
 {

@@ -102,8 +102,7 @@
   "mover_debug_level": 0,
   "live": true,
   "live_wait": 2,
-  "live_switch": true,
-  "live_gdb": true
+  "live_switch": true
  },
  "shares": [
   {
@@ -690,7 +689,6 @@
   "wait": 2,
   "switch": true,
   "running": false,
-  "after": 30,
   "entries": [
    {
     "time": 1791899400,
@@ -728,14 +726,10 @@
     "device": "Chrome",
     "result": "fetched",
     "switch": {
-     "result": "switched",
-     "how": "convert",
-     "ended": 1,
-     "tidy": "kept",
-     "gdb": {
-      "result": "refused",
-      "why": "size"
-     }
+     "result": "unraid",
+     "fds": 1,
+     "ms": 63,
+     "plays": "pool"
     },
     "files": 6
    },
@@ -755,7 +749,9 @@
     "result": "fetched",
     "switch": {
      "result": "none",
-     "why": "plex_transcode"
+     "why": "size",
+     "fds": 1,
+     "plays": "array"
     },
     "files": 1,
     "episodes": 3,
@@ -777,10 +773,7 @@
     "device": "Wohnzimmer",
     "result": "fetched",
     "switch": {
-     "result": "not_back",
-     "how": "reset",
-     "stops": 1,
-     "told": true
+     "result": "not_needed"
     },
     "files": 2
    },
@@ -817,72 +810,14 @@
     "device": "Chrome",
     "result": "fetched",
     "switch": {
-     "result": "switched",
-     "how": "reset",
-     "fails": 0
+     "result": "unraid",
+     "fds": 2,
+     "ms": 88,
+     "plays": "pool"
     },
     "files": 4
    }
   ],
-  "players": [
-   {
-    "key": "emby|Emby Web|transcode",
-    "type": "emby",
-    "client": "Emby Web",
-    "method": "transcode",
-    "at": 1791898250,
-    "last": "",
-    "back": 0,
-    "stops": 0,
-    "leave": false,
-    "told": "",
-    "day": "",
-    "day_stops": 0
-   },
-   {
-    "key": "emby|Kodi|direct",
-    "type": "emby",
-    "client": "Kodi",
-    "method": "direct",
-    "at": 1791891250,
-    "last": "stopped",
-    "back": 2,
-    "stops": 1,
-    "leave": false,
-    "told": "2026-12-02",
-    "day": "2026-12-02",
-    "day_stops": 1
-   },
-   {
-    "key": "emby|Emby Web|direct",
-    "type": "emby",
-    "client": "Emby Web",
-    "method": "direct",
-    "at": 1791874050,
-    "last": "back",
-    "back": 5,
-    "stops": 0,
-    "leave": false,
-    "told": "",
-    "day": "",
-    "day_stops": 0
-   },
-   {
-    "key": "emby|Infuse|direct",
-    "type": "emby",
-    "client": "Infuse",
-    "method": "direct",
-    "at": 1791840000,
-    "last": "stopped",
-    "back": 0,
-    "stops": 3,
-    "leave": true,
-    "told": "2026-12-01",
-    "day": "2026-12-01",
-    "day_stops": 2
-   }
-  ],
-  "gdb": true,
   "gdb_status": {
    "state": "ready",
    "version": "18.1",

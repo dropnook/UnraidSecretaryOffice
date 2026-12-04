@@ -40,7 +40,7 @@ const JACK_LIST_REBUILD_MAX = 200000;          // files of his shares on the poo
 const JACK_SETTINGS = ['cache_path', 'cache_budget', 'number_episodes', 'movie_share_percent', 'max_episodes_per_series',
                        'max_resume_items', 'max_resume_movies', 'max_resume_series', 'max_favorite_series', 'use_next_up', 'min_free_percent', 'movie_mode',
                        'array_source', 'array_path', 'user_path',
-                       'array_disks_glob', 'mover_debug_level', 'parallel_disks', 'themes', 'live', 'live_wait', 'live_switch', 'live_gdb'];
+                       'array_disks_glob', 'mover_debug_level', 'parallel_disks', 'themes', 'live', 'live_wait', 'live_switch'];
 // (2026-10-14, his setup back on tiles: create_share_root has no field — it stays as his settings have it, EmbyCache's
 // default false; the wizard's give_back_unwatched_days, read by nothing, goes at the next save and with the update)
 // budget mode always (2026-10-14, the owner): the budget in total is the hard cap, every person at least this much
@@ -143,10 +143,6 @@ desk('jack', [
         // «Check the structure…» (jack-structure.php): only ever on this click; the part «structure» (desk.json) reads its list
         'structure_start' => fn (array $r) => jackStructureAsk(),
         'structure_list'  => fn (array $r) => jackStructureList(),
-        // «live» (jack-live.php): the owner's setting for one player he met («switch» or «leave» — never interrupted), or the
-        // player taken off his list
-        'live_player'     => fn (array $r) => jackLivePlayerSet(textField($r, 'key'), textField($r, 'mode')),
-        'live_forget'     => fn (array $r) => jackLiveForget(textField($r, 'key')),
     ],
     'jobs'    => [
         // `embycache live` (jack-live.php): the fetch of what plays right now — the plugin-update guard's pattern covers it
@@ -154,7 +150,7 @@ desk('jack', [
         'gather'    => fn (array $args) => jackJob('gather', $args),
         'jack-structure' => fn (array $args) => jackStructureJob(),   // its part loads after this file on Linux: no constant of it here
         'jack-playing'   => fn (array $args) => jackLiveLookJob(),     // «live»'s look, a child of his tick (jack-live.php)
-        'jack-gdb'       => fn (array $args) => jackGdbJob(),          // «switch without interruption» on: gdb fetched and unpacked (jack-gdb.php)
+        'jack-gdb'       => fn (array $args) => jackGdbJob(),          // «live» switch on: gdb fetched and unpacked (jack-gdb.php)
     ],
     // the .plg at boot (no data folder, no network): gdb from the flash into RAM, only while switched on (jack-gdb.php)
     'ram_jobs' => [
@@ -402,7 +398,7 @@ function jackScan(): array
         'list'       => in_array($list, ['pending', 'lost'], true) ? $list : null,
         // «Check the structure…» (jack-structure.php): the counts of the last check, whether one goes; null: never asked
         'structure'  => jackStructureSummary(),
-        // «live» (jack-live.php): his settings for it, a fetch at work, what he fetched while it played, the players he learnt
+        // «live» (jack-live.php): his settings for it, a fetch at work, what he fetched while it played, gdb's state
         'live'       => jackLiveState($settings),
     ];
     $GLOBALS['jackDocker'] = $state['docker'];      // for his tick (jackDockerBackTick()): no file read every round
@@ -1539,7 +1535,7 @@ function jackSave(mixed $in): array
     if ($gather = jackGatherSettings()) {
         jackWriteGatherIni($gather, $cfg);             // follows the pool
     }
-    jackGdbApply(jackLiveSettings($cfg)['gdb']);       // «switch without interruption» (jack-gdb.php): gdb fetched / its RAM copy gone
+    jackGdbApply(jackLiveSettings($cfg)['switch']);    // «switch the running playback inside Unraid» (jack-gdb.php): gdb fetched / its RAM copy gone
     logLine('Jack Streamer: MediaCache settings saved');
     return ['ok' => true, 'state' => jackScan()];
 }
@@ -1672,7 +1668,7 @@ function jackReset(array $o = []): array
         }
     }
     if ($dir === JACK_DATA) {
-        jackGdbApply(false);           // «switch without interruption» goes with his settings (jack-gdb.php)
+        jackGdbApply(false);           // the switch inside Unraid goes with his settings (jack-gdb.php)
     }
     logLine('Jack Streamer: set up from scratch — settings, gather settings, his list (emptied), origin, runs and schedules gone ('
         . count($gone) . ' files); what lies on the pool stays as ordinary cache');
@@ -4005,10 +4001,6 @@ function jackChecks(): array
     // «Check the structure…» found something (jack-structure.php): to know, never a must; absent while never checked or clean
     if ($structure = jackStructureFinding(jackStructureSummary())) {
         $out[] = $structure;
-    }
-    // «make the running playback read the pool copy» on (jack-live.php): nsenter and ss there
-    if ($live = jackLiveFinding($settings)) {
-        $out[] = $live;
     }
     $foreign = array_filter(jackForeignSchedules(), fn ($f) => $f['enabled']);
     $out[] = finding('foreign', 'recommended', !$foreign, ['where' => implode(', ', array_column($foreign, 'where'))], 'userscripts');
