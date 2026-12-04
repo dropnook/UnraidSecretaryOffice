@@ -2818,11 +2818,27 @@ function keepFold(det, key, open) {
   });
   return det;
 }
+/**
+ * «More about this» under a setting (round 9, the owner: the hints far too long — one short line visible, the rest folded):
+ * the page's own <details> (keepFold: open as the user left it while the page lives), its text in paragraphs
+ */
+function moreFold(key, ...texts) {
+  const det = keepFold(el('details', 'jo-more-fold'), `more:${key}`, false);
+  det.appendChild(el('summary', '', T('setup.more_about')));
+  texts.forEach((x) => det.appendChild(typeof x === 'string' ? el('p', '', x) : x));
+  return det;
+}
+/**
+ * One calm column (round 9): each setting its label or tick, one short line under it, «More about this» folded beneath;
+ * what only works with «Also fetch what plays right now» indented under it
+ */
 function setupMore() {
   const v = form.values;
   const s5 = el('div', 'jo-part-body');
-  const f5 = el('div', 'jo-form');
-  f5.appendChild(field(T('setup.array_source'), select(v, 'array_source', [['user0', T('setup.source_user0')], ['disk', T('setup.source_disk')]]), T('setup.array_source_hint')));
+  const f5 = el('div', 'jo-form jo-calm');
+  const src = field(T('setup.array_source'), select(v, 'array_source', [['user0', T('setup.source_user0')], ['disk', T('setup.source_disk')]]), T('setup.array_source_hint'));
+  src.appendChild(moreFold('array_source', T('setup.array_source_more')));
+  f5.appendChild(src);
   f5.appendChild(parallelField(v));
   f5.appendChild(themesField(v));
   f5.appendChild(liveField(v));
@@ -2848,8 +2864,11 @@ function parallelField(v) {
   const p = state.parallel || {};
   const disks = Math.max(1, Number(p.disks) || 1);
   const total = Math.max(1, Math.min(Number(p.total_max) || 8, disks));
-  return check(T('setup.parallel_disks'), v.parallel_disks, (on) => { v.parallel_disks = on; },
-    T('setup.parallel_disks_hint', { disks: nOf('array_disks', disks), total: nOf('copies', total) }));
+  const box = el('div', 'jo-set');
+  box.appendChild(check(T('setup.parallel_disks'), v.parallel_disks, (on) => { v.parallel_disks = on; },
+    T('setup.parallel_disks_hint', { disks: nOf('array_disks', disks), total: nOf('copies', total) })));
+  box.appendChild(moreFold('parallel', T('setup.parallel_disks_more')));
+  return box;
 }
 /**
  * «theme.mp3 stays on the pool» (2026-10-29, the owner; off by default): what it does, what the first collection costs
@@ -2857,12 +2876,13 @@ function parallelField(v) {
  * brings them back
  */
 function themesField(v) {
-  const box = el('div', 'jo-themes-field');
+  const box = el('div', 'jo-set jo-themes-field');
   const on = (state.themes && state.themes.files) || ((state.cache || {}).themes || {}).files || 0;
   const note = el('p', 'role jo-themes-off', on ? T('setup.themes_off', { n: on }) : '');
   note.hidden = !!v.themes || !on;
   box.appendChild(check(T('setup.themes'), v.themes, (yes) => { v.themes = yes; note.hidden = yes || !on; }, T('setup.themes_hint')));
   box.appendChild(note);
+  box.appendChild(moreFold('themes', T('setup.themes_more')));
   return box;
 }
 /**
@@ -2870,7 +2890,7 @@ function themesField(v) {
  * «switch the running playback in Unraid (loads gdb)» only while it is on (hidden, not only grey: they do nothing without it)
  */
 function liveField(v) {
-  const box = el('div', 'jo-live-field');
+  const box = el('div', 'jo-set jo-live-field');
   const more = el('div', 'jo-live-more');
   more.hidden = !v.live;
   box.appendChild(check(T('setup.live'), v.live, (yes) => { v.live = yes; more.hidden = !yes; }, T('setup.live_hint')));
@@ -2910,26 +2930,34 @@ function switchField(v) {
 }
 const GDB_WHYS = ['download', 'checksum', 'flash', 'packages', 'unpack', 'runs', 'start', 'ended'];
 /**
- * «What happens when you switch this on» (round 5, the owner: plainly, in short): what he fetches and how, when not, what
- * his and Ms. Moverelli's runs do meanwhile and later, the switch, how to stop — each line one of jack-live.php's tested
- * behaviours (testJackLive). Shown whether «live» is on or not: it is what switching it on does.
+ * «What happens when you switch this on» (round 5, the owner: plainly, in short; round 9: shorter still): visible only the
+ * three that matter — what he fetches, what the switch in Unraid (gdb) does, what happens without it; under «More about
+ * this» the rest: what he fetches and how, when not, what his and Ms. Moverelli's runs do meanwhile and later, the
+ * switch, how to stop — each line one of jack-live.php's tested behaviours (testJackLive). Shown whether «live» is on or
+ * not: it is what switching it on does.
  */
-const LIVE_WHAT = [['fetch', 6], ['not', 3], ['runs', 4], ['switch', 6], ['off', 3]];
+const LIVE_WHAT_TOP = 3;
+const LIVE_WHAT = [['fetch', 5], ['not', 3], ['runs', 4], ['switch', 5], ['off', 3]];
 // the lines that end with «put the series on one disk:» — his «Consolidate folders» follows as a link (round 6)
-const LIVE_WHAT_GATHER = 'fetch_6';
+const LIVE_WHAT_GATHER = 'fetch_5';
 function liveWhat() {
   const box = el('div', 'jo-live-what');
   box.appendChild(el('div', 'jo-live-what-title', T('setup.live_what.title')));
+  const top = el('ul', 'jo-live-what-list');
+  for (let i = 1; i <= LIVE_WHAT_TOP; i++) top.appendChild(el('li', '', T(`setup.live_what.top_${i}`)));
+  box.appendChild(top);
+  const rest = [];
   LIVE_WHAT.forEach(([part, n]) => {
-    box.appendChild(el('div', 'jo-live-what-head', T(`setup.live_what.${part}`)));
+    rest.push(el('div', 'jo-live-what-head', T(`setup.live_what.${part}`)));
     const ul = el('ul', 'jo-live-what-list');
     for (let i = 1; i <= n; i++) {
       const li = el('li', '', T(`setup.live_what.${part}_${i}`, { size: gdbSize() }));
       if (`${part}_${i}` === LIVE_WHAT_GATHER) li.append(' ', gatherLink());
       ul.appendChild(li);
     }
-    box.appendChild(ul);
+    rest.push(ul);
   });
+  box.appendChild(moreFold('live_what', ...rest));
   return box;
 }
 /** His «Consolidate folders» as a link to its tile (#/jack/gather) */
