@@ -44,6 +44,7 @@
 /* gdb's packages left on the flash with the switch off (round 10): the line and «Remove gdb from the flash» */
 .jo-gdb-flash{display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; margin:0 0 10px 25px; min-width:0}
 .jo-gdb-flash > .role{overflow-wrap:anywhere}
+.jo-gdb-flash > .callout{flex:1 1 100%; margin:2px 0 0}
 /* «How I work» over the row: the scope in one line (no section — a hint) */
 .jo-scope{display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 10px; margin:14px 0 8px; font-size:13px; color:var(--ink2); overflow-wrap:anywhere; min-width:0}
 .jo-scope-title{font-size:11px; font-weight:650; letter-spacing:.06em; text-transform:uppercase; color:var(--muted)}

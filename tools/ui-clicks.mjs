@@ -585,6 +585,64 @@ async function jackStructure(browser) {
   return res;
 }
 
+/**
+ * Jack Streamer's «Remove gdb from the flash» (round 11, a bug on a real server: the files went, the line stayed until a
+ * reload): with the switch off and gdb's packages on the flash the line and its button are there; the click sends exactly
+ * one jack.gdb_remove; the agent's answer (nothing of ours on the flash) takes the line away without a reload and says
+ * it is done; a refusal (jack_gdb_on) keeps the line and says why. The page's own look (show first, then look) before the
+ * click, as on a real server. At 1440 and 375 px.
+ */
+async function jackGdbFlash(browser) {
+  const res = { route: 'jack gdb flash', theme: 'dark', width: 1440, tested: 0, skipped: 0, capped: 0, hidden: 0, sections: 0, fails: [], ms: 0 };
+  const t0 = Date.now();
+  const fail = (what) => { if (res.fails.length < 40 && !res.fails.includes(what)) res.fails.push(what); };
+  const h = await startHarness({});
+  const stub = JSON.parse(fs.readFileSync(path.join(REPO, 'tests', 'ui', 'states', 'jack.json'), 'utf8'));
+  const gdb = (bytes) => ({ state: 'off', flash: bytes > 0, flash_bytes: bytes, bytes: 30864588, gdb: '18.1' });
+  const withGdb = (bytes) => ({ ...stub, jobs: { embycache: { ...stub.jobs.embycache, running: false }, gather: stub.jobs.gather }, night: { ...stub.night, now: null },
+    settings: { ...stub.settings, live: true, live_wait: 2, live_switch: false },
+    live: { on: true, wait: 2, switch: false, running: false, entries: [], gdb_status: gdb(bytes) } });
+  const line = '#sso-desk .jo-gdb-flash';
+  for (const width of [1440, 375]) {
+    const ctx = await browser.newContext({ viewport: { width, height: 900 }, locale: 'en-US' });
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(String(e.message).slice(0, 160)));
+    try {
+      h.setState('jack', withGdb(30864588));
+      await page.goto(`${h.url}#/jack/setup/more`, { waitUntil: 'load' });
+      await page.waitForSelector(`${line} .btn`, { state: 'visible', timeout: 8000 });
+      res.tested++;
+      if (!(await page.locator(line).textContent()).includes('stay on the flash')) fail(`${width}: the line doesn't say the packages stay on the flash`);
+      // refused (switched on elsewhere meanwhile): the line stays, the reason is said
+      h.setPost('jack.gdb_remove', () => ({ ok: false, error: { key: 'jack_gdb_on' } }));
+      await page.locator(`${line} .btn`).click();
+      await page.waitForFunction(() => document.body.textContent.includes('switch it off and save first'), null, { timeout: 4000 }).catch(() => fail(`${width}: a refusal isn't said`));
+      res.tested++;
+      if (!(await page.locator(`${line} .btn`).isVisible())) fail(`${width}: refused, but the button went`);
+      // done: the agent's state has nothing of ours on the flash — the line goes at once, no reload, and it says so
+      h.setState('jack', withGdb(0));
+      h.setPost('jack.gdb_remove', () => ({ state: withGdb(0) }));
+      const before = h.posts.filter((x) => x.action === 'jack.gdb_remove').length;
+      await page.locator(`${line} .btn`).click();
+      await page.waitForFunction((sel) => ![...document.querySelectorAll(`${sel} .btn`)].some((n) => n.offsetParent !== null), line, { timeout: 4000 })
+        .catch(() => fail(`${width}: removed, but the button stays until a reload`));
+      res.tested++;
+      if (h.posts.filter((x) => x.action === 'jack.gdb_remove').length !== before + 1) fail(`${width}: not exactly one gdb_remove`);
+      const after = await page.locator(line).allTextContents();
+      if (after.length !== 1 || after[0] !== 'gdb is removed from the flash.') fail(`${width}: done, but its line doesn't say so in place: ${JSON.stringify(after)}`);
+      if (after.join(' ').includes('stay on the flash')) fail(`${width}: removed, but the line still says the packages stay on the flash`);
+    } catch (e) {
+      fail(`${width}: broke off: ${String(e.message).split('\n').slice(0, 3).join(' ').slice(0, 240)}`);
+    }
+    errors.forEach((e) => fail(`${width}: page error: ${e}`));
+    await ctx.close();
+  }
+  await h.close();
+  res.ms = Date.now() - t0;
+  return res;
+}
+
 async function cleanupMap(browser) {
   const res = { route: 'cleanup map', theme: 'dark', width: 1440, tested: 0, skipped: 0, capped: 0, hidden: 0, sections: 0, fails: [], ms: 0 };
   const t0 = Date.now();
@@ -2320,6 +2378,7 @@ results.push(...await Promise.all(walks.map((d) => routeWalk(browser, harness, d
 if (!opt.states && (!opt.only || routes.includes('cleanup/where'))) results.push(await cleanupMap(browser));
 if (!opt.states && (!opt.only || routes.includes('jack/setup'))) results.push(await dialogStack(browser, harness));
 if (!opt.states && (!opt.only || routes.includes('jack'))) results.push(await jackStructure(browser));
+if (!opt.states && (!opt.only || routes.includes('jack/setup'))) results.push(await jackGdbFlash(browser));
 if (!opt.states && (!opt.only || routes.includes('caretaker'))) results.push(await firstHome(browser));
 if (!opt.states && (!opt.only || routes.includes('caretaker'))) results.push(await netBusy(browser));
 if (!opt.states && (!opt.only || routes.includes('caretaker'))) results.push(await pairAddress(browser));
@@ -2336,7 +2395,7 @@ await harness.close();
 // ------------------------------------------------------------------ a forced red (tools/release.sh's retry, tested)
 // UC_FORCE_FAIL=<route>: one page of that route (the first in the table's order) gets a failure of its own - how
 // tools/release.sh shows its retry of a red page (USO_RELEASE_FLAKY there). Never set in a real run.
-const ONLY_OF = { 'cleanup map': 'cleanup/where', 'dialog stack': 'jack/setup', 'jack structure': 'jack', 'first start': 'caretaker',
+const ONLY_OF = { 'cleanup map': 'cleanup/where', 'dialog stack': 'jack/setup', 'jack structure': 'jack', 'jack gdb flash': 'jack/setup', 'first start': 'caretaker',
   'USO network card': 'caretaker', 'pair address': 'caretaker', 'partner streams': 'backup', 'busy mark': 'snapshot', 'report desk': 'fanboy' };
 // the --only route that runs a result's page again (a route walk, a special check: its desk's route)
 const onlyOf = (r) => ONLY_OF[r.route] || (r.route.endsWith(' routes') ? r.route.slice(0, -' routes'.length) : r.route);

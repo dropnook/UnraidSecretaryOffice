@@ -2935,24 +2935,45 @@ function switchField(v) {
 /**
  * gdb's packages on the flash while the switch is off as saved (round 10): said, with «Remove gdb from the flash»
  * (jack.gdb_remove — the agent refuses while it is on). Shown whether «live» is ticked or not: they lie there either way.
- * Removed: this line goes, the form stays as it is.
+ * Round 11 (a real server: the files went, the line stayed until a reload — the page's own look had drawn the setup anew
+ * meanwhile, so the line clicked was no longer the one shown): the answer's state taken, and the line on the page NOW
+ * replaced — removed: «gdb is removed from the flash.» in its place; refused: the line stays with the reason under it.
+ * `after`: 'done', or the refusal's error.
  */
-function gdbFlashLine() {
+function gdbFlashLine(after) {
   const lv = (state && state.live) || {};
   const st = lv.gdb_status || {};
   const box = el('div', 'jo-gdb-flash');
   const bytes = Number(st.flash_bytes) || 0;
-  if (lv.switch === true || bytes <= 0) { box.hidden = true; return box; }
+  if (lv.switch === true || bytes <= 0) {
+    if (after === 'done') box.appendChild(el('span', 'role', T('setup.live_gdb_removed')));
+    else box.hidden = true;
+    return box;
+  }
   box.appendChild(el('span', 'role', T('setup.live_gdb_state.off_flash', { size: fmt.size(bytes) })));
   const b = button(T('setup.live_gdb_remove'), 'small plain', async () => {
     if (!(await Office.freshState(ID))) return;
     b.disabled = true;
-    const j = await act('gdb_remove', {}, T('setup.live_gdb_removed'));
-    b.disabled = !Office.agent.running;
-    if (j && box.isConnected) box.replaceWith(gdbFlashLine());
+    let j;
+    try {
+      j = await Office.api.post(`${ID}.gdb_remove`, {});
+    } catch (e) {
+      j = { ok: false, error: { key: 'internal', params: { detail: String((e && e.message) || e) } } };
+    }
+    if (j.state) stateIn(j.state);
+    const now = gdbFlashLine(j.ok ? 'done' : j.error || { key: 'internal' });
+    const shown = (view && view.querySelector('.jo-gdb-flash')) || (box.isConnected ? box : null);
+    if (shown) shown.replaceWith(now);
+    else b.disabled = !Office.agent.running;
+    if (j.ok) Office.toast(T('setup.live_gdb_removed'));
   });
   b.disabled = !Office.agent.running;
   box.appendChild(b);
+  if (after && after !== 'done') {
+    const err = errorLine();
+    box.appendChild(err);
+    showError(err, after);
+  }
   return box;
 }
 const GDB_WHYS = ['space', 'download', 'checksum', 'flash', 'packages', 'unpack', 'runs', 'start', 'ended'];
