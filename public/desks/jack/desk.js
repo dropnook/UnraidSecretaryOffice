@@ -2103,6 +2103,20 @@ const LIVE_WAIT_MAX = 30;
 const liveWaitOk = (n) => Number.isInteger(n) && n >= 1 && n <= LIVE_WAIT_MAX;
 
 /**
+ * «Moving & Live-Switch»'s tile (round 12, the owner): «Live-Switch on/off» from the SAVED setting; a second line only
+ * when another saved setting of that part is not its default — each named (reading directly from the disk, one file after
+ * another, theme.mp3 on the pool). As saved, read as initForm() reads them.
+ */
+function moreTile() {
+  const set = state.settings || {};
+  const other = [
+    (set.array_source || 'user0') !== MORE_DEFAULTS.array_source ? T('setup.tile.read_disk') : '',
+    (typeof set.parallel_disks === 'boolean' ? set.parallel_disks : true) !== MORE_DEFAULTS.parallel_disks ? T('setup.tile.one_by_one') : '',
+    (set.themes === true) !== MORE_DEFAULTS.themes ? T('setup.tile.themes') : '',
+  ].filter(Boolean);
+  return { value: T(set.live === true ? 'setup.tile.live_on' : 'setup.tile.live_off'), sub: other.length ? [other.join(' · ')] : [], alert: false };
+}
+/**
  * His setup's tiles, pure (no DOM): [{id, key, value, sub: [text], alert}] in the parts' order — the servers (how many,
  * how many connected), the libraries (chosen of all, their folders on the pool; red while a chosen one's share isn't set
  * up right), the amount (the budget; red without one), the people (chosen of all; red while someone would get under
@@ -2130,8 +2144,7 @@ function setupTileData() {
   const sp = on ? budgetState() : null;
   out.push({ id: 'users', key: 'setup.users', value: !chosen ? T('setup.tile.everyone') : on ? T('setup.tile.of', { n: chosen, total: people.length }) : String(chosen),
     sub: [on ? '' : T('setup.tile.saved'), sp && sp.total > 0 && sp.bad ? T('setup.tile.too_little', { min: gbSize(MIN_PERSON_GB) }) : ''], alert: !!(sp && sp.total > 0 && sp.bad) });
-  const changed = Object.keys(MORE_DEFAULTS).some((k) => v[k] !== MORE_DEFAULTS[k]);
-  out.push({ id: 'more', key: 'setup.more', value: T(changed ? 'setup.tile.changed' : 'setup.tile.default'), sub: [], alert: false });
+  out.push({ id: 'more', key: 'setup.more', ...moreTile() });
   if (state.configured) out.push({ id: 'import', key: 'import.title', value: T('setup.tile.optional'), sub: [], alert: false });
   return out;
 }

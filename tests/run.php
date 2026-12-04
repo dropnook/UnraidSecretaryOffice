@@ -15168,8 +15168,11 @@ function testSetupTiles(): void
         && str_contains($em, "...SETUP_TILES.map(([id, key]) => ({ kind: 'step', key, ...SETUP, route: `#/\${ID}/setup/\${id}` })),"));
     check('setup tiles: Jack\'s setup keeps the focus through a drawing (the control clicked gets it back)',
         str_contains($em, "const spot = focusSpot();") && str_contains($em, "  fillSaveSlot(sw.active());\n  sw.render();\n  focusBack(spot);\n}"));
+    check('setup tiles: Jack\'s «Moving & Live-Switch» tile says Live-Switch on/off, a second line only for other settings off their default',
+        str_contains($em, "out.push({ id: 'more', key: 'setup.more', ...moreTile() });") && str_contains($em, "value: T(set.live === true ? 'setup.tile.live_on' : 'setup.tile.live_off'), sub: other.length ? [other.join(' · ')] : []"));
     foreach (['backup' => ['setup.tile.local', 'setup.tile.offsite', 'setup.tile.no_place', 'setup.tile.on', 'setup.tile.new', 'setup.tile.u_d', 'setup.tile.u_w',
-        'setup.tile.u_m', 'setup.tile.u_y', 'setup.tile.ret_offsite', 'setup.tile.changed', 'setup.tile.unchanged', 'setup.tile.settings']] as $desk => $want) {
+        'setup.tile.u_m', 'setup.tile.u_y', 'setup.tile.ret_offsite', 'setup.tile.changed', 'setup.tile.unchanged', 'setup.tile.settings'],
+        'jack' => ['setup.more', 'setup.tile.live_on', 'setup.tile.live_off', 'setup.tile.read_disk', 'setup.tile.one_by_one', 'setup.tile.themes']] as $desk => $want) {
         foreach (['en', 'de', 'it', 'fr', 'es'] as $code) {
             $l = json_decode((string) file_get_contents(OFFICE_WEB . "/desks/$desk/lang/$code.json"), true);
             same("setup tiles: $desk's tile words in $code", [], array_values(array_filter($want, fn ($k) => !isset($l[$k]))));
