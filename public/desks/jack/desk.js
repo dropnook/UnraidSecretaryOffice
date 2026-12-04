@@ -2972,12 +2972,16 @@ function gdbNoteAgain() {
   if (old) old.replaceWith(gdbNote(form.values));
   gdbFollow();
 }
-/** While gdb is fetched on the setup page: his state asked for again every 3 s (the office's own look is once a minute) */
+/**
+ * While gdb is fetched on the setup page: his state asked for again every 3 s (the office's own look is once a minute) —
+ * a FRESH look (about 0.1 s on a real server): the kept one is answered as it is for up to 5 min (refresh_after), so in
+ * 1.97.1 the wave stayed that long although gdb was ready after a few seconds (nostromo, 2026-12-04)
+ */
 let gdbTimer = null;
 function gdbFollow() {
   clearTimeout(gdbTimer);
   gdbTimer = null;
-  if (view && page === 'setup' && gdbFetching()) gdbTimer = setTimeout(() => { gdbTimer = null; if (view && page === 'setup') load(false); }, POLL);
+  if (view && page === 'setup' && gdbFetching()) gdbTimer = setTimeout(() => { gdbTimer = null; if (view && page === 'setup') load(true); }, POLL);
 }
 /** gdb's packages by their size (jack-gdb.php JACK_GDB_PKGS, as his state says) */
 const gdbSize = () => fmt.size(Number((((state && state.live) || {}).gdb_status || {}).bytes) || 0);
