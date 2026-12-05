@@ -39,8 +39,17 @@
 .jo-more-fold > summary{cursor:pointer; color:var(--accent); font-size:12.5px; width:max-content; max-width:100%}
 .jo-more-fold > p{margin:4px 0 2px; line-height:1.5; overflow-wrap:anywhere}
 .jo-live-what .jo-more-fold{margin:2px 0 8px}
-.jo-live-field > .jo-live-more, .jo-live-field > .jo-live-what{margin-left:25px}
 .jo-live-field > .jo-live-what{margin-top:4px; margin-bottom:10px}
+/* the two framed groups of «More» (2026-12-05, the owner): his runs, scheduled or by hand, and the Live-Switch — framed like
+   the other desks' cards; the title as the tiles' labels, the live switch beside its title, its line under them */
+.jo-group{min-width:0; margin:4px 0 14px; padding:10px 14px 4px; border:1px solid var(--line); border-radius:var(--radius); background:var(--surface)}
+.jo-group-head{display:flex; flex-wrap:wrap; align-items:center; gap:4px 16px; margin:0 0 10px; min-width:0}
+.jo-group-title{font-size:11px; font-weight:650; letter-spacing:.06em; text-transform:uppercase; color:var(--muted)}
+.jo-live-head{margin-bottom:2px}
+.jo-live-head > .check{margin:0; color:var(--ink); font-weight:600; min-width:0; overflow-wrap:anywhere}
+.jo-group-hint{margin:0 0 10px; font-size:12px; color:var(--muted); overflow-wrap:anywhere}
+.jo-live-field > .jo-gdb-flash{margin-left:0}
+@media (max-width:600px){ .jo-group{padding:10px 10px 4px} }
 .jo-themes-field > .jo-themes-off{margin:-5px 0 8px 25px}
 /* «Room in the budget for playback» under «live» (1.97.4): the percent and the size it means beside it */
 .jo-live-reserve-row{display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; min-width:0}

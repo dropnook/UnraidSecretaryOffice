@@ -3118,7 +3118,7 @@ JS);
     $js = (string) file_get_contents(OFFICE_WEB . '/desks/jack/desk.js');
     check('page: the reserve under «live» (only while it is on), its size from the budget beside it; no budget: the line; run_sleep beside the other run options; both sent and kept',
         str_contains($js, "more.appendChild(reserveField(v));") && str_contains($js, "T('setup.live_reserve_size', { pct, size: gbSize(Math.floor(gb * pct) / 100) })")
-        && str_contains($js, "f5.appendChild(runSleepField(v));") && str_contains($js, "live_reserve: v.live_reserve,") && str_contains($js, "run_sleep: v.run_sleep !== false,")
+        && str_contains($js, "runs.appendChild(runSleepField(v));") && str_contains($js, "live_reserve: v.live_reserve,") && str_contains($js, "run_sleep: v.run_sleep !== false,")
         && str_contains($js, "live_reserve: 10, run_sleep: true };") && str_contains($js, "const LIVE_RESERVE_MIN = 5;") && str_contains($js, "const LIVE_RESERVE_MAX = 50;"));
     $want = ['de' => ['live.title' => 'Während der Wiedergabe', 'live.empty' => null, 'setup.run_sleep' => 'Nach jedem Lauf Disks und Parität wieder schlafen legen',
         'setup.live_reserve_hint' => 'So viel vom Budget lässt jeder Lauf frei, geplant oder von Hand gestartet, für Filme, die gerade laufen.', 'run_sleep.slept' => 'danach schlafen gelegt: {disks}']];

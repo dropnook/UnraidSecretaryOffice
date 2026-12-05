@@ -2914,19 +2914,26 @@ function moreFold(key, ...texts) {
   return det;
 }
 /**
- * One calm column (round 9): each setting its label or tick, one short line under it, «More about this» folded beneath;
- * what only works with «Also fetch what plays right now» indented under it
+ * One calm column (round 9): each setting its label or tick, one short line under it, «More about this» folded beneath.
+ * Two framed groups (2026-12-05, the owner: the run options and the live ones ran together as one list): his runs,
+ * scheduled or started by hand — where he reads from the array too, which only they use (the live fetch reads the playing
+ * file from its disk and the rest through /mnt/user0, whatever is set: jack-run.php liveSet()) — and the Live-Switch
  */
 function setupMore() {
   const v = form.values;
   const s5 = el('div', 'jo-part-body');
   const f5 = el('div', 'jo-form jo-calm');
+  const runs = el('div', 'jo-group jo-runs-group');
+  const runsHead = el('div', 'jo-group-head');
+  runsHead.appendChild(el('span', 'jo-group-title', T('setup.runs_title')));
+  runs.appendChild(runsHead);
   const src = field(T('setup.array_source'), select(v, 'array_source', [['user0', T('setup.source_user0')], ['disk', T('setup.source_disk')]]), T('setup.array_source_hint'));
   src.appendChild(moreFold('array_source', T('setup.array_source_more')));
-  f5.appendChild(src);
-  f5.appendChild(parallelField(v));
-  f5.appendChild(themesField(v));
-  f5.appendChild(runSleepField(v));
+  runs.appendChild(src);
+  runs.appendChild(parallelField(v));
+  runs.appendChild(themesField(v));
+  runs.appendChild(runSleepField(v));
+  f5.appendChild(runs);
   f5.appendChild(liveField(v));
   f5.appendChild(el('p', 'role', T('setup.fixed_paths')));
   s5.appendChild(f5);
@@ -2972,12 +2979,14 @@ function themesField(v) {
  * «switch the running playback in Unraid (loads gdb)» only while it is on (hidden, not only grey: they do nothing without it)
  */
 function liveField(v) {
-  const box = el('div', 'jo-set jo-live-field');
-  // «Live-Switch» (round 12, the owner's name for it, the same in every language): groups the setting, what hangs on it, the box
-  box.appendChild(el('div', 'jo-live-title', T('setup.live_title')));
+  const box = el('div', 'jo-group jo-live-field');
+  // «Live-Switch» (round 12, the owner's name for it, the same in every language): a framed group — the setting, what hangs
+  // on it, the box; its switch in the title row beside the name, its line under them (2026-12-05, the owner)
   const more = el('div', 'jo-live-more');
   more.hidden = !v.live;
-  box.appendChild(check(T('setup.live'), v.live, (yes) => { v.live = yes; more.hidden = !yes; }, T('setup.live_hint')));
+  const head = el('div', 'jo-group-head jo-live-head');
+  head.append(el('span', 'jo-group-title', T('setup.live_title')), check(T('setup.live'), v.live, (yes) => { v.live = yes; more.hidden = !yes; }));
+  box.append(head, el('p', 'jo-group-hint', T('setup.live_hint')));
   const wait = number(v, 'live_wait', 1, LIVE_WAIT_MAX);
   wait.step = 1;
   more.appendChild(field(T('setup.live_wait'), wait, T('setup.live_wait_hint')));
