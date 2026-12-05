@@ -169,11 +169,22 @@ fetch() {           # fetch <path on VM> <local path>: a file, or a folder's con
         vm "cat '$1'" > "$2"
     fi
 }
+# fetch_c <path on VM> <local path>: as fetch, once per mac_check for each path ($work/fc - a scenario's ~17 checks read
+# the same states folder, ~4 MB, ~3 s over the VPN each time); a lock folder per path for the checks running at once
+fetch_c() {
+    local c=$work/fc/$(printf '%s' "$1" | md5 -q 2>/dev/null || printf '%s' "$1" | md5sum | cut -c1-32)
+    mkdir -p "$work/fc" "$(dirname "$2")"
+    until mkdir "$c.lock" 2>/dev/null; do sleep 0.2; done
+    [[ -e $c ]] || fetch "$1" "$c"
+    rmdir "$c.lock"
+    if [[ -d $c ]]; then mkdir -p "$2" && cp -Rp "$c/." "$2/"; else cp -p "$c" "$2"; fi
+}
+MAC_JOBS=${USO_MAC_JOBS:-6}   # the Mac-side checks of one scenario at once (node + a headless page each)
 # mac_check <name>.pending: its Mac-side checks, done once (mac=done in the result). Run right after each scenario —
 # its state files are on the VM then: a reboot cell later in the same call empties /tmp/uso-keep (2026-10-21's full
 # run: every scenario before the last reboot «did not draw», 96 red), and a base reset doesn't touch them
 mac_check() {
-    local pf=$1 n rf work macred i ptree keep inv kind f popts ltree a b c d e ok detail got code keys want ini args macs pend red
+    local pf=$1 n rf work macred i j ptree keep inv kind f popts ltree a b c d e ok detail got code keys want ini args macs pend red
     [[ -s $pf ]] || return 0
     n=$(basename "$pf" .pending)
     rf=$local_dir/$n.result
@@ -206,18 +217,22 @@ mac_check() {
         [[ -n $ltree ]] && popts+=(--tree "$ltree")
         a=${f[0]:-} b=${f[1]:-} c=${f[2]:-} d=${f[3]:-} e=${f[*]:4}
         i=$((i + 1)) ok=0 detail=''
+        # the checks of one scenario side by side (each its own subshell, its line in $work/<i>.res; written in order
+        # below): one after another they took ~2 min a scenario, the scenarios' host waiting (release 6b, 2026-12-05)
+        while (( $(jobs -rp | wc -l) >= MAC_JOBS )); do sleep 0.2; done
+        (
         case $kind in
             plan_changes)
-                fetch "$a" "$work/$i/plan.json"
+                fetch_c "$a" "$work/$i/plan.json"
                 ini=''
-                [[ $b != - && -n $b ]] && { fetch "$b" "$work/$i/settings.ini"; ini=$work/$i/settings.ini; }
+                [[ $b != - && -n $b ]] && { fetch_c "$b" "$work/$i/settings.ini"; ini=$work/$i/settings.ini; }
                 got=$(node "$here/plan-changes.mjs" "$work/$i/plan.json" $ini 2>&1)
                 keys=$(jq -c '[.[].key] | sort' <<<"$got" 2>/dev/null)
                 want=$(jq -c 'sort' <<<"${c:-[]}" 2>/dev/null)
                 if [[ -n $keys && $keys == "$want" ]]; then ok=1; detail="changes $keys as expected"
                 else detail="changes ${keys:-$got}, expected ${want:-$c}"; fi ;;
             page_text)
-                fetch "$b" "$work/$i/states"
+                fetch_c "$b" "$work/$i/states"
                 args=''
                 for k in $e; do args="$args --$d $k"; done
                 got=$(node "$here/page.mjs" --states "$work/$i/states" "$a" --lang "$c" $args ${popts[@]+"${popts[@]}"} 2>&1 >/dev/null)
@@ -227,7 +242,7 @@ mac_check() {
                 ((ok)) && detail="page $a ($c) $d $e: ok" ;;
             page_clean)
                 # INV-PAGE: the page from these state files says nothing a page never says (page.mjs --clean)
-                fetch "$b" "$work/$i/states"
+                fetch_c "$b" "$work/$i/states"
                 got=$(node "$here/page.mjs" --states "$work/$i/states" "$a" --lang "$c" --clean ${popts[@]+"${popts[@]}"} 2>&1 >/dev/null)
                 code=$?
                 ((code == 0)) && ok=1
@@ -236,10 +251,10 @@ mac_check() {
             page_value)
                 # a value read off the drawn page against the server's number (page.mjs --value), with d a readings
                 # file (or -): replayed as the desk's live part, judged reading by reading
-                fetch "$b" "$work/$i/states"
+                fetch_c "$b" "$work/$i/states"
                 args=''
                 for k in $e; do args="$args --value $k"; done
-                if [[ $d != - && -n $d ]]; then fetch "$d" "$work/$i/replay.jsonl"; args="$args --replay $work/$i/replay.jsonl"; fi
+                if [[ $d != - && -n $d ]]; then fetch_c "$d" "$work/$i/replay.jsonl"; args="$args --replay $work/$i/replay.jsonl"; fi
                 got=$(node "$here/page.mjs" --states "$work/$i/states" "$a" --lang "$c" $args ${popts[@]+"${popts[@]}"} 2>&1 >/dev/null)
                 code=$?
                 ((code == 0)) && ok=1
@@ -247,7 +262,7 @@ mac_check() {
                 detail="page $a ($c): $(grep -E '(ok  |FAIL) value|did not draw|error|no tag' <<<"$got" | tail -2 | sed 's/^page [^ ]* //' | tr '\n' ';') ($n.value-$i.txt)" ;;
             page_truth)
                 # INV-TRUTH: the look's pages against the server's truth read at the same look (truth.mjs)
-                fetch "$a" "$work/$i/look"
+                fetch_c "$a" "$work/$i/look"
                 got=$(node "$here/truth.mjs" --look "$work/$i/look" --lang "${b:-en}" ${ltree:+--tree "$ltree"} 2>&1)
                 code=$?
                 ((code == 0)) && ok=1
@@ -256,9 +271,17 @@ mac_check() {
                 else detail="$(grep -E '^FAIL|did not draw|truth:' <<<"$got" | head -6 | tr '\n' ';' | cut -c1-900) ($n.truth-$i.txt)"; fi ;;
             *) detail="unknown check «$kind»" ;;
         esac
+        detail=${detail//$'\n'/ }
+        printf '%s\t%s\t%s\t%s\n' "$inv" "$kind" "$ok" "${detail//$'\t'/ }" > "$work/$i.res"
+        ) </dev/null &
+    done 3< "$pf"
+    wait
+    for ((j = 1; j <= i; j++)); do
+        IFS=$'\t' read -r inv kind ok detail < "$work/$j.res" 2>/dev/null \
+            || { inv=$(sed -n "${j}p" "$pf" | cut -f1) kind=$(sed -n "${j}p" "$pf" | cut -f2) ok=0 detail="the check did not end"; }
         echo "- $inv $kind: $( ((ok)) && echo green || echo '**red**') - $detail" >> "$local_dir/$n.md"
         ((ok)) || macred="${macred:+$macred,}$inv"
-    done 3< "$pf"
+    done
     rm -rf "$work"
     # the result: mac done, the Mac's invariants out of «pending», a red one into «red» (a green verdict turns red)
     macs=$(cut -f1 "$pf" | sort -u)

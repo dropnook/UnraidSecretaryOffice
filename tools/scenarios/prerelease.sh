@@ -33,7 +33,7 @@
 # With --host2 (release.sh: scen_host2 in its conf): which scenarios the second host can run is asked there - each
 # scenario's `needs` line through lib.sh's own needs() on that host, what run-local.sh would skip there stays on Tower
 # (test3, the plain server: only `needs any`/`docker`/… - `needs tower` means an apps server, Tower or test4). The ones it
-# can run are shared out longest first onto the host with less to do (quick.list's seconds + ≈ 50 s of Mac-side checks
+# can run are shared out longest first onto the host with less to do (quick.list's seconds + ≈ 30 s of Mac-side checks
 # each; Tower starts with the ones only it can run); each host keeps quick.list's order (the office-in-* installers last
 # on each). Its lock (tower-lock.sh lock_take: a Mac lock of its own, .<name>.lock, and no run-local.sh there) is taken
 # without waiting - held: all on Tower. Both run.sh at once (USO_RUN_TAG=prerelease on each: reports in
@@ -112,13 +112,17 @@ needs_met() {
       done; } | ssh -o BatchMode=yes -o ConnectTimeout=10 "$alias" bash -s 2>/dev/null
 }
 
+# The Mac-side checks after each scenario (run.sh mac_check: ~17 page drawings + the truth look, side by side since
+# 2026-12-05 - one after another they took ~2 min a scenario: Tower 92 min for 33 in that day's rehearsal): ≈ 30 s
+MAC_S=${USO_MAC_S:-30}
+
 # split_list <host2> <names it can run, one a line>: $list (name<TAB>seconds[<TAB>tower], quick.list's order) as
 # <host><TAB>name<TAB>seconds, the order kept - the ones only Tower can run (or quick.list keeps there) on Tower, the others longest first onto the
-# host with less to do (each counted as its seconds + 50 s of Mac-side checks; a tie stays on Tower)
+# host with less to do (each counted as its seconds + $MAC_S of Mac-side checks; a tie stays on Tower)
 split_list() {
-    awk -F'\t' -v h2="$1" -v ok="$(tr '\n' ',' <<<"$2")" '
+    awk -F'\t' -v h2="$1" -v mac="$MAC_S" -v ok="$(tr '\n' ',' <<<"$2")" '
         BEGIN { m = split(ok, a, ","); for (i = 1; i <= m; i++) if (a[i] != "") can[a[i]] = 1 }
-        NF { n++; name[n] = $1; secs[n] = $2 + 0; w[n] = secs[n] + 50; host[n] = "tower"
+        NF { n++; name[n] = $1; secs[n] = $2 + 0; w[n] = secs[n] + mac; host[n] = "tower"
              if (($1 in can) && $3 != "tower") flex[n] = 1; else load1 += w[n] }
         END {
             while (1) {
@@ -196,7 +200,7 @@ self_test() {
     lst=$(quick_names all)
     can=$(grep -l -E '^needs (any|docker|zfs)( docker| zfs)* *$' $(cut -f1 <<<"$lst" | sed "s|^|$sc/|; s|$|.sh|") | xargs -n1 basename | sed 's/\.sh$//')
     sp=$(split_list test3 "$can" <<<"$lst")
-    got=$(awk -F'\t' '{w[$1] += $3 + 50} END {print "x", int(w["tower"] / 60), int(w["test3"] / 60)}' <<<"$sp")
+    got=$(awk -F'\t' -v mac="$MAC_S" '{w[$1] += $3 + mac} END {print "x", int(w["tower"] / 60), int(w["test3"] / 60)}' <<<"$sp")
     [[ $(grep -c . <<<"$sp") == $(grep -c . <<<"$lst") ]] && [[ $(awk -F'\t' '$1 == "test3"' <<<"$sp" | cut -f2 | grep -cvxF "$can") == 0 ]] \
         && echo "ok   the split of quick.list (test3's needs): every scenario once, test3 only what it can run (tower ≈ $(cut -d' ' -f2 <<<"$got") min, test3 ≈ $(cut -d' ' -f3 <<<"$got") min)" \
         || { echo "FAIL the split of quick.list: $sp"; fails=$((fails + 1)); }
@@ -315,16 +319,15 @@ fi
 split=''
 [[ -n $h2 ]] && split=$(split_list "$h2" "$can" <<<"$list")
 [[ -n $h2 ]] && ! grep -q "^$h2	" <<<"$split" && { say "second host $h2: the split gives it nothing - all on Tower"; h2=''; split=''; }
-# the estimate: each scenario's own seconds plus ≈ 50 s of Mac-side checks after it (15 page drawings and the truth
-# look, 2026-11-04's measure: 3 s a drawing) — the base reset(s) on top
-est=$(printf '%s\n' "$list" | awk -F'\t' '{s += $2 + 50} END {print int((s + 59) / 60)}')
+# the estimate: each scenario's own seconds plus ≈ $MAC_S s of Mac-side checks after it — the base reset(s) on top
+est=$(printf '%s\n' "$list" | awk -F'\t' -v mac="$MAC_S" '{s += $2 + mac} END {print int((s + 59) / 60)}')
 if [[ -z $h2 ]]; then
     say "$(printf '%s\n' "$list" | wc -l | tr -d ' ') scenario(s)$( [[ -z $only ]] && echo ", ≈ $est min on Tower with the Mac-side checks (+ the base reset)"):"
     printf '%s\n' "$list" | awk -F'\t' '{printf "   %-48s %s\n", $1, ($2 > 0 ? "≈ " $2 " s" : "")}'
 else
     say "$(printf '%s\n' "$list" | wc -l | tr -d ' ') scenario(s)$( [[ -z $only ]] && echo ", ≈ $est min one after another with the Mac-side checks (+ the base resets)") - on Tower and $h2 side by side:"
     printf '%s\n' "$split" | awk -F'\t' '{printf "   %-48s %-6s %s\n", $2, $1, ($3 > 0 ? "≈ " $3 " s" : "")}'
-    say "split: $(printf '%s\n' "$split" | awk -F'\t' -v h2="$h2" '{n[$1]++; s[$1] += $3 + 50}
+    say "split: $(printf '%s\n' "$split" | awk -F'\t' -v h2="$h2" -v mac="$MAC_S" '{n[$1]++; s[$1] += $3 + mac}
         END {printf "tower %d scenario(s) ≈ %d min, %s %d scenario(s) ≈ %d min", n["tower"], int((s["tower"] + 59) / 60), h2, n[h2], int((s[h2] + 59) / 60)}') ($h2 takes only what its needs allow)"
 fi
 if ((dry)); then
