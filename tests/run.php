@@ -67961,7 +67961,7 @@ JS);
         str_contains($js, 'themes: set.themes === true,') && str_contains($js, 'themes: v.themes === true,') && str_contains($js, "const MORE_DEFAULTS = { array_source: 'user0', parallel_disks: true, themes: false, "));
     check('live page: the form reads «live» and the switch only as a real true and sends only booleans and the wait; «More» counts them off their defaults (jack-live.php)',
         str_contains($js, 'live: set.live === true,') && str_contains($js, 'live_switch: set.live_switch === true,') && str_contains($js, 'live: v.live === true,')
-        && str_contains($js, "live: false, live_wait: 2, live_switch: false, live_sleep: true };")
+        && str_contains($js, "live: false, live_wait: 2, live_switch: false, live_sleep: true,\n  live_reserve: 10, run_sleep: true };")
         && str_contains($js, 'live_sleep: set.live_sleep !== false,') && str_contains($js, 'live_sleep: v.live_sleep !== false,'));
 
     // the texts ×5: every key, the counted ones plurals with {n}

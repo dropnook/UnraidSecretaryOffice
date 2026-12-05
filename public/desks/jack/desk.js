@@ -3018,7 +3018,7 @@ function reserveField(v) {
   input.addEventListener('input', draw);
   // the budget lies in another part of the form: looked at again whenever anything is typed (one listener for the page)
   reserveDraw = () => { if (box.isConnected) draw(); };
-  if (!reserveListens) {
+  if (!reserveListens && typeof document !== 'undefined') {           // the page tests draw the form without a document
     reserveListens = true;
     document.addEventListener('input', () => reserveDraw());
   }
