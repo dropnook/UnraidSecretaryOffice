@@ -1376,9 +1376,10 @@ function jackRunSleepOn(?array $settings): bool
 }
 
 /**
- * What a run leaves for the sleep, pure: a real run (`run`, exit 0, result ok) that moved something (laid out, gave back,
- * fetched theme.mp3) — {disks: the array disks it read from or wrote to (Unraid's «diskN»), parity: it changed the array,
- * unknown: a disk not known}; else null (a dry run, a stop, a failure, nothing moved)
+ * What a run leaves for the sleep, pure: a real run (`run`, exit 0, result ok) — {disks: the array disks it read from or wrote
+ * to (Unraid's «diskN»), parity: it changed the array, unknown: a disk not known}; else null (a dry run, a stop, a failure).
+ * A run that moved nothing leaves one too (owner 2026-12-05: its lookups woke four disks): no disks, no parity — the disks it
+ * woke (`asleep`, jackRunSleep()) go to sleep; nothing woken: no sleep step at all.
  */
 function jackRunSleepDue(string $mode, int $exit, array $status): ?array
 {
@@ -1387,7 +1388,7 @@ function jackRunSleepDue(string $mode, int $exit, array $status): ?array
     }
     $n = fn (string $k, string $f): int => is_array($status[$k] ?? null) && is_int($status[$k][$f] ?? null) ? max(0, $status[$k][$f]) : 0;
     if ($n('fill', 'done') + $n('cleanup', 'done') + $n('themes', 'fetched') === 0) {
-        return null;
+        return ['disks' => [], 'parity' => false, 'unknown' => false];
     }
     $a = is_array($status['array'] ?? null) ? $status['array'] : [];
     $disks = array_values(array_unique(array_filter(is_array($a['disks'] ?? null) ? $a['disks'] : [], fn ($d): bool => is_string($d) && preg_match('/^disk\d{1,3}$/D', $d) === 1)));
@@ -1440,6 +1441,10 @@ function jackRunSleepAsleep(?callable $disks = null): ?array
  */
 function jackRunSleep(array $due, ?array $settings, string $dir = JACK_DATA, string $runDir = RUN_DIR, array $h = []): array
 {
+    // nothing used, nothing to look at for woken disks, parity not due: no sleep step (`none`, kept off his run's entry)
+    if ($due['disks'] === [] && !$due['parity'] && !is_array($due['asleep'] ?? null)) {
+        return ['result' => 'none', 'disks' => []];
+    }
     if (!jackRunSleepOn($settings)) {
         return ['result' => 'off', 'disks' => []];
     }
@@ -1455,6 +1460,9 @@ function jackRunSleep(array $due, ?array $settings, string $dir = JACK_DATA, str
         && preg_match('/^disk\d{1,3}$/D', $n) === 1 && is_array($now[$n] ?? null) && ($now[$n]['spundown'] ?? '0') !== '1'));
     $read = array_values(array_unique([...$due['disks'], ...$woke]));
     natsort($read);
+    if ($read === [] && !$due['parity']) {
+        return ['result' => 'none', 'disks' => []];     // a run that used no disk and woke none: no sleep step
+    }
     $r = jackLiveSleep(array_values($read), $due['parity'], $host);
     logLine('Jack Streamer: ' . jackLiveSleepLog($r, 'after his run'));
     return $r;
@@ -1579,6 +1587,9 @@ function jackRunSleepNow(array $due, array $o = []): void
     try {
         $settings = array_key_exists('settings', $o) ? $o['settings'] : jackReadSettings($dir);
         $r = ($o['sleep'] ?? fn (array $d, ?array $s): array => jackRunSleep($d, $s, $dir, $o['run_dir'] ?? RUN_DIR, $o['host'] ?? []))($due['due'], $settings);
+        if (($r['result'] ?? null) === 'none') {
+            return;                 // no sleep step: nothing used, nothing woken — his run's entry as it was
+        }
         $e = $due['entry'];
         jackRememberSet($e['tool'], $e['mode'], $e['started'], ['sleep' => $r + ($due['due']['unknown'] ? ['unknown' => true] : [])], $dir);
     } catch (Throwable $e) {

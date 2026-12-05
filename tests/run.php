@@ -2940,10 +2940,12 @@ function testJackReserveSleep(): void
         'array' => ['disks' => ['disk2', 'disk3'], 'changed' => true, 'unknown' => false]];
     same('run sleep: a real run that moved something — its disks, parity (the array changed)', ['disks' => ['disk2', 'disk3'], 'parity' => true, 'unknown' => false],
         jackRunSleepDue('run', 0, $st()));
-    same('run sleep: never after a dry run, What\'s next, a stop, a failure, a run that moved nothing; only Unraid\'s «diskN» names taken',
+    same('run sleep: a real run that moved nothing — no disks, no parity (only the disks it woke go to sleep: G7)', ['disks' => [], 'parity' => false, 'unknown' => false],
+        jackRunSleepDue('run', 0, $st(['fill' => ['done' => 0], 'cleanup' => ['done' => 0]])));
+    same('run sleep: never after a dry run, What\'s next, a stop, a failure, a run not ok; only Unraid\'s «diskN» names taken',
         [null, null, null, null, null, null, ['disk2']],
         [jackRunSleepDue('dry', 0, $st()), jackRunSleepDue('report', 0, $st()), jackRunSleepDue('run', 3, $st(['result' => 'stopped'])), jackRunSleepDue('run', 1, $st(['result' => 'failed'])),
-         jackRunSleepDue('run', 0, $st(['fill' => ['done' => 0], 'cleanup' => ['done' => 0]])), jackRunSleepDue('run', 0, $st(['result' => 'busy'])),
+         jackRunSleepDue('run', 0, $st(['result' => 'busy'])), jackRunSleepDue('run', 0, $st(['result' => 'busy'])),
          jackRunSleepDue('run', 0, $st(['array' => ['disks' => ['disk2', 'cache', '../disk9', 7], 'changed' => true]]))['disks'] ?? null]);
     // (G3) after the job: on its own at once, onto his run's entry; inside the joint run only once it has finished (not stopped)
     mkdir("$t/data", 0700, true);
@@ -3121,6 +3123,44 @@ function testJackReserveSleep(): void
     check('run sleep, woken: the joint run looks once a live fetch it waited for is done, before its steps; his own run before jackJobRun(), not inside the joint run',
         preg_match('/\$live = \$mode === \'run\' \? \(\$h\[\'live_hold\'\]\)\(\).*?\n    if \(\$mode === \'run\'\) \{\n        \(\$h\[\'jack_sleep_start\'\]\)\(\);.*?\$exit = nightRunHeld\(/s', $night) === 1
         && preg_match('/\$asleep = \$tool === \'embycache\' && \$mode === \'run\' && !in_array\(\'--night\', \$args, true\).*?\$exit = jackJobRun\(.*?jackRunSleepAfterJob\(in_array\(\'--night\', \$args, true\), \$GLOBALS\[\'jackRunSleepTest\'\] \?\? \[\], \$asleep \?\? null\);/s', $job) === 1);
+
+    // (G7) a joint run that moved nothing (owner's server 2026-12-05 21:16): its lookups woke disk1, disk3, disk4, disk5 and no
+    // sleep step came. Now a real run that moved nothing still puts the disks it woke to sleep (parity only when the array
+    // changed); one that woke none has no sleep step at all — nothing on his run's entry
+    jackRemember(['tool' => 'embycache', 'mode' => 'run', 'by' => 'office', 'started' => 2000, 'finished' => 2100, 'exit' => 0, 'result' => 'ok'], "$t/data");
+    $nothing = jackRunSleepDue('run', 0, $st(['fill' => ['done' => 0], 'cleanup' => ['done' => 0], 'array' => ['disks' => [], 'changed' => false, 'unknown' => false]]));
+    foreach (['disk1', 'disk2', 'disk4', 'parity'] as $d) {
+        $w['ini'][$d]['spundown'] = '1';
+        $w['ini'][$d]['spindownDelay'] = '-1';
+    }
+    $w['ini']['disk4']['spundown'] = '0';           // woken by the run's lookups; disk1, disk2 and parity still asleep
+    $w['calls'] = [];
+    $o7 = ['dir' => "$t/data", 'settings' => [], 'run_dir' => "$t/ram", 'host' => $host()];
+    $GLOBALS['jackRunSleepDue'] = ['due' => $nothing, 'entry' => ['tool' => 'embycache', 'mode' => 'run', 'started' => 2000]];
+    jackRunSleepAfterJob(false, $o7, ['disk1', 'disk2', 'disk4']);
+    same('run sleep, nothing moved: disk4 woken by it — asked to sleep; parity not (the array unchanged); on his run\'s entry',
+        [['disk4'], ['result' => 'slept', 'disks' => ['disk4'], 'asked' => ['disk4']]], [$w['calls'], jackHistory("$t/data")[0]['sleep'] ?? null]);
+    jackRemember(['tool' => 'embycache', 'mode' => 'run', 'by' => 'office', 'started' => 3000, 'finished' => 3100, 'exit' => 0, 'result' => 'ok'], "$t/data");
+    $w['calls'] = [];
+    $GLOBALS['jackRunSleepDue'] = ['due' => $nothing, 'entry' => ['tool' => 'embycache', 'mode' => 'run', 'started' => 3000]];
+    jackRunSleepAfterJob(false, $o7, ['disk1', 'disk2', 'disk4']);
+    same('run sleep, nothing moved, nothing woken: no sleep step — nothing asked, nothing on his run\'s entry', [[], false, 'none'],
+        [$w['calls'], array_key_exists('sleep', jackHistory("$t/data")[0] ?? []), jackRunSleep($nothing + ['asleep' => ['disk1']], [], "$t/data", "$t/ram", $host())['result']]);
+    same('run sleep, nothing moved, no start state (disks.ini unreadable then): no sleep step', 'none', jackRunSleep($nothing, [], "$t/data", "$t/ram", $host())['result']);
+    $w['calls'] = [];
+    jackRunSleepNightStart(fn (): array => ['disk4' => ['name' => 'disk4', 'type' => 'Data', 'spundown' => '1'], 'disk1' => ['name' => 'disk1', 'type' => 'Data', 'spundown' => '1']]);
+    $GLOBALS['jackRunSleepDue'] = ['due' => $nothing, 'entry' => ['tool' => 'embycache', 'mode' => 'run', 'started' => 3000]];
+    jackRunSleepAfterJob(true, $o7);
+    jackRunSleepHer(['names' => [], 'from' => [], 'cut' => false], '/mnt/user', $her);
+    $w['ini']['disk4']['spundown'] = '0';
+    jackRunSleepNight('ok', $o7);
+    same('run sleep, nothing moved in the joint run: disk4 woken — asked to sleep', ['disk4'], $w['calls']);
+    $w['calls'] = [];
+    $GLOBALS['jackRunSleepDue'] = null;
+    jackRunSleepAfterJob(false, $o7, ['disk4']);
+    $GLOBALS['jackRunSleepDue'] = ['due' => null, 'entry' => ['tool' => 'embycache', 'mode' => 'run', 'started' => 3000]];
+    jackRunSleepAfterJob(false, $o7, ['disk4']);
+    same('run sleep: a dry run, a stop, a failure (no due) — still nothing, woken or not', [], $w['calls']);
 
     // the night asks right after each of her real steps while he takes part; her job gives the Smart Mover the list
     check('run sleep, joint run: nightrun.php asks after her real step while he takes part; moverelliJob() hands the Smart Mover CUSTOMMOVER_MOVED on a real run',
