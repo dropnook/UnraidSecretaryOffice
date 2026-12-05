@@ -154,12 +154,24 @@ needs() {
     scenario_end
 }
 
+# The test VM's real disks (base/<host>/base.env REAL_DISKS: test3's two 16 TB disks, asleep only through nostromo -
+# the guest never sees them asleep): left out of bases(), so no scenario or base step looks at them
+real_disks() {
+    local h
+    for h in tower test3 test4; do
+        host_is "$h" && sed -n 's/^REAL_DISKS="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$SC_DIR/base/$h/base.env" 2>/dev/null && return 0
+    done
+    return 0
+}
+REAL_DISKS=${REAL_DISKS-$(real_disks)}
+
 # The disks and pools mounted under /mnt (disks.ini Data/Cache sections whose /mnt/<name> is a mount — never a look
-# at the disk itself)
+# at the disk itself), without the real disks (REAL_DISKS above)
 bases() {
     awk -F'"' '/^\[/{n=""} /^name=/{n=$2} /^type=/{if ($2=="Data"||$2=="Cache") print n}' "$DISKS_INI" 2>/dev/null |
         while read -r b; do
-            [[ -n $b ]] && awk -v m="/mnt/$b" '$2==m{f=1} END{exit !f}' /proc/mounts && echo "$b"
+            [[ -n $b && " $REAL_DISKS " != *" $b "* ]] || continue
+            awk -v m="/mnt/$b" '$2==m{f=1} END{exit !f}' /proc/mounts && echo "$b"
         done
 }
 

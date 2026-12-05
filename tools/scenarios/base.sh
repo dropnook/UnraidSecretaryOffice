@@ -280,6 +280,16 @@ shares_step() {
             [[ -n $s ]] || continue
             if [[ -f /boot/config/shares/$s.cfg ]]; then log "test share $s there"
             else act "make the test share $s ($use${pool:+, $pool})" share_make "$s" "$use" $([[ $pool != - ]] && echo "$pool") || continue; fi
+            # a base with real disks (base.env REAL_DISKS, test3): the test share kept off them - Unraid's own mover
+            # (a «yes» share at night) or the high-water allocator (a «no» share) would put its files there
+            if [[ -n ${REAL_DISKS:-} && $use != only ]]; then
+                local want have
+                want=$(echo $REAL_DISKS | tr ' ' ',')
+                have=$(tr -d '\r' < "/boot/config/shares/$s.cfg" 2>/dev/null | sed -n 's/^shareExclude="\(.*\)"$/\1/p')
+                if [[ $have == "$want" ]]; then log "test share $s: off the real disks ($want)"
+                elif real_fn share_apply; then act "test share $s: off the real disks (shareExclude=$want)" share_apply "$s" "shareExclude=$want"
+                else warn "test share $s: may use the real disks $want (no share_apply)"; fi
+            fi
             prim=$(share_primary "$s")
             if test_files_there "$s" "$prim" "$n"; then
                 log "test share $s: its files there"
