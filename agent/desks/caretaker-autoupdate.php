@@ -90,7 +90,8 @@ function caretakerAutoUpdatePublic(): array
     $res = readJson(caretakerAutoUpdateResultFile()) ?? [];
     $last = null;
     $skip = is_array($state['skipped'] ?? null) ? $state['skipped'] : null;
-    if (is_string($res['result'] ?? null)) {
+    // «running» only while the job holds its lock (a job cut off — a reboot in the middle — says nothing)
+    if (is_string($res['result'] ?? null) && ($res['result'] !== 'running' || caretakerAutoUpdateLockHeld(caretakerAutoUpdateLock()))) {
         $last = array_intersect_key($res, array_flip(['time', 'result', 'why', 'detail', 'from', 'to']));
     }
     // a skip later than the last result: that one is the last word

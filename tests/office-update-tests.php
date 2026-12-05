@@ -355,6 +355,18 @@ function testOfficeAutoUpdate(): void
         same('auto update: the launch fails — a failure, told', ['launch', 'failed'],
             [caretakerAutoUpdateTick($day + 20 * 86400 + 4 * 3600, ['launch' => function () { throw new Problem('atd_off'); }] + $h), caretakerAutoUpdateTell($day)]);
 
+        // a job cut off in the middle (a reboot): «running» without its lock says nothing on the page; with it, «running»
+        file_put_contents(caretakerAutoUpdateStateFile(), '{}');
+        file_put_contents(caretakerAutoUpdateResultFile(), json_encode(['time' => $day, 'result' => 'running', 'from' => '1.0.0', 'done' => false]));
+        $real = caretakerAutoUpdateLock();
+        @mkdir(dirname($real), 0700, true);
+        $fh = fopen($real, 'c');
+        flock($fh, LOCK_EX);
+        $held = caretakerAutoUpdatePublic()['last']['result'] ?? null;
+        flock($fh, LOCK_UN);
+        fclose($fh);
+        same('auto update: «running» on the page only while the job holds its lock', ['running', null], [$held, caretakerAutoUpdatePublic()['last']]);
+
         // the wiring: his minute, his job, his action, the page
         $src = fn (string $f) => (string) file_get_contents(OFFICE_DIR . "/$f");
         check('auto update: wired — the tick, the at job, the action, the page\'s row', str_contains($src('agent/desks/caretaker.php'), 'caretakerAutoUpdateTick($now);')
