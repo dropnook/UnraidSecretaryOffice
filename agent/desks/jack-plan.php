@@ -12,6 +12,15 @@ declare(strict_types=1);
  * the settings and the list, asks the media servers, looks with stat, and returns a plan: an array in one stable shape
  * (jackPlanDry()).
  *
+ * THE PLAN READS NO ARRAY DISK (USO, 2026-12-05; the owner's server 2026-12-05: a joint run that gave back nothing and fetched nothing
+ * woke four sleeping disks — the plan had looked at every On Deck item through /mnt/user0). An item on the pool is read there (its
+ * files, their sizes). An item not on the pool is planned by the size its media server knows (Emby/Jellyfin MediaSources[].Size,
+ * Plex Media[].Part[].size: jackPlanServerSize()) as ONE pending file (JackPlanFile::$pending); its accompanying files are found only
+ * when a fill really copies it (jackPlanExpand(), through the array view, as before). No size from the server: planned without one
+ * (0 bytes in the budget), said once in the log. Which disk a file lies on: Unraid's system.LOCATION (JackPlanHost::location(),
+ * shfs answers, no disk read) — never a look at every disk. Every look at the array goes through JackPlanArray::saw() (the tests
+ * count them per disk).
+ *
  * The port keeps Python's shape on purpose, function by function, so a later fix can be carried across and a difference
  * can be looked up. Where Python's data types decide what happens (an odd answer from a server), the helpers jp*() do what Python
  * does: JSON objects stay stdClass, lists stay arrays ({} is no empty list); a `.get` on something that is no dict ends the plan as
@@ -28,7 +37,9 @@ const JACK_PLAN_SOURCE = '7.4.0 (2026-10-15)';      // the MediaCache this was p
 const JACK_PLAN_TAPE_V = 1;                         // the recorded answers' version (JackPlanTape)
 const JACK_PLAN_THEME  = 'theme.mp3';
 const JACK_PLAN_TYPES  = ['emby', 'jellyfin', 'plex'];
-const JACK_PLAN_FIELDS = 'Path,SeriesId,ParentIndexNumber,IndexNumber,LocationType';
+// MediaSources (USO, 2026-12-05): the size the server knows of an item's file — what is not on the pool is planned by it, no disk read
+const JACK_PLAN_FIELDS = 'Path,SeriesId,ParentIndexNumber,IndexNumber,LocationType,MediaSources';
+const JACK_PLAN_EPISODE_FIELDS = 'Path,ParentIndexNumber,IndexNumber,LocationType,MediaSources';
 const JACK_PLAN_PLEX_TV = 'https://plex.tv';
 const JACK_PLAN_THEME_PAGE = 2000;                  // library_items(): MediaServerApi.THEME_PAGE
 const JACK_PLAN_UNITS = ['' => 1, 'B' => 1, 'K' => 1024, 'KB' => 1024, 'M' => 1048576, 'MB' => 1048576, 'G' => 1073741824, 'GB' => 1073741824,
@@ -39,6 +50,12 @@ const JACK_PLAN_REDIRECTS = [301, 302, 303, 307, 308];
 const JACK_PLAN_RESERVE     = 10;
 const JACK_PLAN_RESERVE_MIN = 5;
 const JACK_PLAN_RESERVE_MAX = 50;
+/**
+ * USO (2026-12-05): the items on the pool whose other files may still lie on the array (a fill or a «live» fetch took only part of
+ * them): {"v": 1, "items": [<the item's Path, relative to the share level>, …]} in MEDIACACHE_DIR. The plan never reads the array for
+ * an item on the pool; for these the next fill looks (jackPlanExpand()) when it reaches them. jack-run.php writes it.
+ */
+const JACK_PLAN_LOOK = 'mediacache_look.json';
 const JACK_PLAN_SOURCE_CODES = ['Weiterschauen' => 'resume', 'Als Nächstes' => 'next_up', 'Nächste Folge' => 'next_episode', 'Favorit' => 'favorite'];
 
 /** Where Python ends in a traceback (AttributeError, TypeError, ValueError …): the whole plan ends, outcome «crash» */
@@ -66,6 +83,67 @@ interface JackPlanHost
 
     /** @return array{int, int} total and free bytes (pool_usage()) */
     public function poolUsage(string $path): array;
+
+    /**
+     * Unraid's system.LOCATION of a path below the user shares (/mnt/user/…): «disk3», a pool's name — shfs answers from what it
+     * knows, no disk is read. null: not known (no such file, no shfs, getfattr failed)
+     */
+    public function location(string $userPath): ?string;
+}
+
+/**
+ * Every look at the array (/mnt/user0, /mnt/diskN) the plan and the run make for a file goes through here — only to be counted: the
+ * tests set $saw and see which disk each look would have woken. Nothing else.
+ */
+final class JackPlanArray
+{
+    /** @var ?Closure fn (string $path): void */
+    public static ?Closure $saw = null;
+
+    public static function saw(string $path): void
+    {
+        if (self::$saw !== null) {
+            (self::$saw)($path);
+        }
+    }
+}
+
+/** getfattr -n system.LOCATION through the user shares: the disk (or pool) a file lies on, null when not known */
+function jackPlanLocation(string $userPath, ?callable $run = null): ?string
+{
+    [$exit, $out] = ($run ?? 'run')(['getfattr', '--only-values', '-n', 'system.LOCATION', $userPath], 10);
+    $name = trim((string) $out, "\0 \n");
+    return $exit === 0 && preg_match('/^[a-z][a-z0-9_-]{0,31}$/D', $name) ? $name : null;
+}
+
+/**
+ * The size the media server knows of an item's file (USO, 2026-12-05): Emby/Jellyfin MediaSources[].Size of the source whose Path is
+ * the item's (else the first one with a size); Plex's Part size (JackPlanPlex::convert() puts it there). null: none given — never
+ * guessed. An odd answer here never ends the plan (no Python had this): it is no size.
+ */
+function jackPlanServerSize(stdClass $item): ?int
+{
+    $sources = $item->MediaSources ?? null;
+    if (!is_array($sources)) {
+        return null;
+    }
+    $path = $item->Path ?? null;
+    $first = null;
+    foreach ($sources as $s) {
+        if (!$s instanceof stdClass) {
+            continue;
+        }
+        $size = $s->Size ?? null;
+        $size = is_int($size) ? $size : (is_float($size) && $size == floor($size) && $size < 9.0e18 ? (int) $size : null);
+        if ($size === null || $size <= 0) {
+            continue;
+        }
+        if (is_string($path) && ($s->Path ?? null) === $path) {
+            return $size;
+        }
+        $first ??= $size;
+    }
+    return $first;
 }
 
 // ===================================================================== what Python's types do
@@ -1142,14 +1220,20 @@ final class JackPlanPlex extends JackPlanServer
 
     private static function path(stdClass $meta): mixed
     {
+        return self::part($meta)?->file ?? '';
+    }
+
+    /** The first Part with a file: its `file` is the item's Path, its `size` (bytes) the size Plex knows of it */
+    private static function part(stdClass $meta): ?stdClass
+    {
         foreach (jpIter(jpOr(jpGet($meta, 'Media'), [])) as $media) {
             foreach (jpIter(jpOr(jpGet($media, 'Part'), [])) as $part) {
                 if (jpTrue(jpGet($part, 'file'))) {
-                    return jpGet($part, 'file');
+                    return $part;
                 }
             }
         }
-        return '';
+        return null;
     }
 
     private function convert(stdClass $meta): stdClass
@@ -1159,6 +1243,13 @@ final class JackPlanPlex extends JackPlanServer
         $item->Id = jpStr(jpGet($meta, 'ratingKey', ''));
         $item->Name = jpGet($meta, 'title', '?');
         $item->Path = self::path($meta);
+        $part = self::part($meta);
+        if ($part !== null && property_exists($part, 'size')) {      // USO (2026-12-05): its size in Emby's shape (jackPlanServerSize())
+            $source = new stdClass();
+            $source->Path = $item->Path;
+            $source->Size = $part->size;
+            $item->MediaSources = [$source];
+        }
         $item->UserData = new stdClass();
         $item->UserData->Played = jpTrue(jpGet($meta, 'viewCount'));
         if ($typ === 'movie') {
@@ -1376,6 +1467,11 @@ final class JackPlanLive implements JackPlanHost
     {
         return jackPlanPoolUsage($path, $this->env);
     }
+
+    public function location(string $userPath): ?string
+    {
+        return jackPlanLocation($userPath);
+    }
 }
 
 /** urljoin(), enough for a redirect's Location */
@@ -1406,6 +1502,12 @@ final class JackPlanTape implements JackPlanHost
     private array $queues = [];
 
     private array $pool = [];
+
+    /** @var array<string, string> «l<path>» => what system.LOCATION says of it (lines {"loc": path, "at": name}); not there: null */
+    private array $locs = [];
+
+    /** @var array<string, int> the paths asked for their location: path => how often */
+    public array $located = [];
 
     private float $clock = 0.0;
 
@@ -1443,6 +1545,8 @@ final class JackPlanTape implements JackPlanHost
                 $first = false;
             } elseif (isset($r['pool'])) {
                 $t->pool['p' . $r['pool']] = $r;
+            } elseif (isset($r['loc'])) {
+                $t->locs['l' . $r['loc']] = (string) ($r['at'] ?? '');
             } else {
                 $t->queues[$r['token'] . ' ' . $r['url']][] = $r;
             }
@@ -1497,6 +1601,13 @@ final class JackPlanTape implements JackPlanHost
             jpCrash('the pool could not be read');
         }
         return [(int) $r['total'], (int) $r['free']];
+    }
+
+    public function location(string $userPath): ?string
+    {
+        $this->located[$userPath] = ($this->located[$userPath] ?? 0) + 1;
+        $at = $this->locs["l$userPath"] ?? '';
+        return $at !== '' ? $at : null;
     }
 }
 
@@ -1741,12 +1852,18 @@ final class JackPlanLocations
         return $rel === '' || !str_contains($rel, '/') || isset($this->libraryRoots["r$rel"]);
     }
 
-    /** Files under a folder: the union of the array view and the pool, sorted as Paths */
-    public function listFiles(string $relDir, bool $recursive): array
+    /**
+     * Files under a folder: the union of the array view and the pool, sorted as Paths. $array: the array's root to look in (null: the
+     * pool alone — the plan reads no array disk, USO 2026-12-05)
+     */
+    public function listFiles(string $relDir, bool $recursive, ?string $array = null): array
     {
         $found = [];
-        foreach ([$this->array, $this->cache] as $root) {
+        foreach ($array === null ? [$this->cache] : [$array, $this->cache] as $root) {
             $base = jpJoin($root, $relDir);
+            if ($root !== $this->cache) {
+                JackPlanArray::saw($base);
+            }
             if (!is_dir($base)) {
                 continue;
             }
@@ -1757,6 +1874,55 @@ final class JackPlanLocations
             }
         }
         return jpSortPaths(array_map('strval', array_keys($found)));
+    }
+
+    /**
+     * files_for_item()'s rules for one item's Path (relative): a folder (DVD/BluRay) is itself, never its parent; a film with movie_mode
+     * folder its folder (not a library's root); else the files of the same base name (mkv, srt, nfo …) and Jellyfin's
+     * «<stem>.trickplay» folder; with `themes` the theme.mp3 in that folder stays out (the collector's). Looked for on the pool and,
+     * with $array, in the array view (USO 2026-12-05: only when a fill copies the item, jackPlanExpand()). null: the Path is in neither.
+     */
+    public function itemFiles(array $cfg, string $rel, mixed $type, ?string $array = null): ?array
+    {
+        $roots = $array === null ? [$this->cache] : [$array, $this->cache];
+        foreach ($roots as $root) {
+            if ($root !== $this->cache) {
+                JackPlanArray::saw(jpJoin($root, $rel));
+            }
+        }
+        $existsDir = $existsFile = false;
+        foreach ($roots as $root) {
+            $existsDir = $existsDir || is_dir(jpJoin($root, $rel));
+        }
+        foreach ($roots as $root) {
+            $existsFile = $existsFile || is_file(jpJoin($root, $rel));
+        }
+        if (!$existsDir && !$existsFile) {
+            return null;
+        }
+        return $this->itemListing($cfg, $rel, $type, $existsDir, $array);
+    }
+
+    /** What of a Path not on the pool already lies there by the same rules (a fill stopped midway): the plan keeps it (no array read) */
+    public function poolCompanions(array $cfg, string $rel, mixed $type): array
+    {
+        return $this->itemListing($cfg, $rel, $type, false, null);
+    }
+
+    private function itemListing(array $cfg, string $rel, mixed $type, bool $isDir, ?string $array): array
+    {
+        $withoutTheme = fn (array $files, string $folder): array => array_values(array_filter($files,
+            fn (string $f): bool => !($cfg['themes'] === true && jpName($f) === JACK_PLAN_THEME && jpParent($f) === $folder)));
+        if ($isDir) {
+            return $withoutTheme($this->listFiles($rel, true, $array), $rel);
+        }
+        $parent = jpParent($rel);
+        if ($type === 'Movie' && $cfg['movie_mode'] === 'folder' && !$this->isLibraryRoot($parent)) {
+            return $withoutTheme($this->listFiles($parent, true, $array), $parent);
+        }
+        $stem = jpStem(jpName($rel));
+        $same = array_values(array_filter($this->listFiles($parent, false, $array), fn (string $f): bool => str_starts_with(jpName($f), $stem)));
+        return array_merge($same, $this->listFiles(jpJoin($parent, "$stem.trickplay"), true, $array));
     }
 
     /** iterdir(); an unreadable folder raises in Python only here, a walk passes over it */
@@ -1800,6 +1966,19 @@ final class JackPlanLocations
 final class JackPlanFile
 {
     public array $ranks;
+
+    /**
+     * USO (2026-12-05): an item not on the pool, planned by its media server's size ($size; 0: the server gave none) — its files are
+     * found only when a fill copies it (jackPlanExpand()). $kind: the item's Type (movie_mode folder takes a film's folder)
+     */
+    public bool $pending = false;
+
+    public mixed $kind = null;
+
+    /** USO (2026-12-05): the item's Path (relative) this file belongs to; $look: on the pool, but more of it may lie on the array (JACK_PLAN_LOOK) */
+    public string $itemRel = '';
+
+    public bool $look = false;
 
     public function __construct(public string $rel, public int $size, public bool $onCache, public ?string $user, public string $source, public mixed $title, int $ahead, public string $item)
     {
@@ -1907,12 +2086,17 @@ final class JackPlanner
         }
     }
 
-    /** files_for_item() */
-    private function filesForItem(JackPlanLocations $loc, stdClass $item): array
+    /**
+     * files_for_item() on the pool only (USO 2026-12-05: the plan reads no array disk): [the item's Path relative, whether it lies on
+     * the pool, the files of it there]; null: not mapped (or deliberately not cached)
+     *
+     * @return ?array{string, bool, list<string>}
+     */
+    private function filesForItem(JackPlanLocations $loc, stdClass $item): ?array
     {
         $raw = jpOr(jpGet($item, 'Path'), '');
         if (!jpTrue($raw) || jpGet($item, 'LocationType') === 'Virtual') {
-            return [];
+            return null;
         }
         if (!is_string($raw)) {
             jpCrash('a Path that is no text');
@@ -1924,50 +2108,77 @@ final class JackPlanner
             } else {
                 $this->say('WARNING', "Kein Path-Mapping für $raw – Item übersprungen (Mapping in der Config prüfen)");
             }
-            return [];     // deliberately not cached (empty host path), or no mapping: skipped
+            return null;     // deliberately not cached (empty host path), or no mapping: skipped
         }
-        $existsDir = is_dir($loc->onArray($rel)) || is_dir($loc->onCache($rel));
-        $existsFile = is_file($loc->onArray($rel)) || is_file($loc->onCache($rel));
-        if (!$existsDir && !$existsFile) {
-            $this->say('WARNING', "Datei nicht gefunden: $rel (Mapping oder array_path/cache_path prüfen)");
-            return [];
-        }
-        // with `themes` the theme.mp3 in the item's folder doesn't travel with the item: it belongs to the collector
-        $withoutTheme = fn (array $files, string $folder): array => array_values(array_filter($files,
-            fn (string $f): bool => !($this->cfg['themes'] === true && jpName($f) === JACK_PLAN_THEME && jpParent($f) === $folder)));
-        if ($existsDir) {
-            return $withoutTheme($loc->listFiles($rel, true), $rel);    // a DVD/BluRay folder: itself, never its parent
-        }
-        $parent = jpParent($rel);
-        if (jpGet($item, 'Type') === 'Movie' && $this->cfg['movie_mode'] === 'folder' && !$loc->isLibraryRoot($parent)) {
-            return $withoutTheme($loc->listFiles($parent, true), $parent);
-        }
-        // episodes, flat films, movie_mode=file: only files of the same base name (mkv, srt, nfo …), Jellyfin's trickplay folder
-        $stem = jpStem(jpName($rel));
-        $same = array_values(array_filter($loc->listFiles($parent, false), fn (string $f): bool => str_starts_with(jpName($f), $stem)));
-        return array_merge($same, $loc->listFiles(jpJoin($parent, "$stem.trickplay"), true));
+        $type = jpGet($item, 'Type');
+        $files = $loc->itemFiles($this->cfg, $rel, $type);
+        return $files !== null ? [$rel, true, $files] : [$rel, false, $loc->poolCompanions($this->cfg, $rel, $type)];
     }
 
-    /** make_group(); $ahead: 0 started, 1 next up, n the n-th ahead */
+    /** @var array<string, true> «r<rel>» of the items planned without a size (said once) */
+    private array $unsized = [];
+
+    /** @var array<string, string> «r<rel>» => rel: the items on the pool the fill looks at again on the array (JACK_PLAN_LOOK) */
+    public array $look = [];
+
+    /**
+     * make_group(); $ahead: 0 started, 1 next up, n the n-th ahead. On the pool: its files there with their sizes. Not on the pool
+     * (USO 2026-12-05): ONE pending file, the item's Path with the size its server knows (0 when none: said once in the log),
+     * beside what of it already lies on the pool — no look at the array
+     */
     private function makeGroup(JackPlanLocations $loc, stdClass $item, string $category, string $chain, string $source, mixed $title, mixed $series = null, int $ahead = 0): ?JackPlanGroup
     {
         if (jpTrue($series) && !is_string($series)) {
             jpCrash("series + ' – ' of no text");
         }
         $what = jpTrue($series) ? jpStr($series) . ' – ' . jpStr($title) : $title;
+        $found = $this->filesForItem($loc, $item);
+        if ($found === null) {
+            return null;
+        }
+        [$rel, $onPool, $rels] = $found;
+        $itemId = jpStr(jpGet($item, 'Id')) . '|' . jpStr(jpGet($item, 'Path'));
         $files = [];
-        foreach ($this->filesForItem($loc, $item) as $rel) {
-            $cacheP = $loc->onCache($rel);
-            $on = file_exists($cacheP);
-            $size = @filesize($on ? $cacheP : $loc->onArray($rel));
-            if ($size === false) {
-                $this->say('WARNING', 'Datei nicht lesbar, übersprungen: ' . ($on ? $cacheP : $loc->onArray($rel)));
+        foreach ($rels as $r) {
+            if (!$onPool && $r === $rel) {
                 continue;
             }
-            $files[] = new JackPlanFile($rel, $size, $on, $this->planning, JACK_PLAN_SOURCE_CODES[$source] ?? 'other', $what, $ahead,
-                jpStr(jpGet($item, 'Id')) . '|' . jpStr(jpGet($item, 'Path')));
+            $cacheP = $loc->onCache($r);
+            $size = @filesize($cacheP);
+            if ($size === false) {
+                $this->say('WARNING', "Datei nicht lesbar, übersprungen: $cacheP");
+                continue;
+            }
+            $files[] = new JackPlanFile($r, $size, true, $this->planning, JACK_PLAN_SOURCE_CODES[$source] ?? 'other', $what, $ahead, $itemId);
+        }
+        if ($onPool && $files && isset($this->look["r$rel"])) {
+            $main = array_values(array_filter($files, fn (JackPlanFile $x): bool => $x->rel === $rel))[0] ?? $files[0];
+            $main->look = true;           // more of it may lie on the array: the fill looks there when it reaches it
+            $main->kind = jpGet($item, 'Type');
+        }
+        if (!$onPool) {
+            $size = jackPlanServerSize($item);
+            if ($size === null && !isset($this->unsized["r$rel"])) {
+                $this->unsized["r$rel"] = true;
+                $this->say('INFO', "Grösse unbekannt (der Medienserver nennt keine) – ohne Grösse geplant, gezählt wird beim Holen: $rel");
+            }
+            $f = new JackPlanFile($rel, $size ?? 0, false, $this->planning, JACK_PLAN_SOURCE_CODES[$source] ?? 'other', $what, $ahead, $itemId);
+            $f->pending = true;
+            $f->kind = jpGet($item, 'Type');
+            $files[] = $f;
+        }
+        foreach ($files as $x) {
+            $x->itemRel = $rel;
+            $at = array_flip(jpSortPaths(array_map(fn (JackPlanFile $x): string => $x->rel, $files)));
+            usort($files, fn (JackPlanFile $a, JackPlanFile $b): int => $at[$a->rel] <=> $at[$b->rel]);
         }
         return $files ? new JackPlanGroup($files, $category, $chain, $source, $series, $title) : null;
+    }
+
+    /** How many items were planned without a size (their server gave none) */
+    public function unsized(): int
+    {
+        return count($this->unsized);
     }
 
     /** @return array{mixed, mixed} */
@@ -1990,7 +2201,7 @@ final class JackPlanner
     private function seriesEpisodes(JackPlanServer $api, mixed $uid, mixed $seriesId): array
     {
         $eps = $api->userItems($uid, ['ParentId' => $seriesId, 'Recursive' => 'true', 'IncludeItemTypes' => 'Episode', 'SortBy' => 'ParentIndexNumber,IndexNumber',
-            'SortOrder' => 'Ascending', 'Fields' => 'Path,ParentIndexNumber,IndexNumber,LocationType']);
+            'SortOrder' => 'Ascending', 'Fields' => JACK_PLAN_EPISODE_FIELDS]);
         $eps = array_values(array_filter($eps, fn (mixed $e): bool => jpTrue(jpGet($e, 'Path')) && jpGet($e, 'LocationType') !== 'Virtual'));
         usort($eps, fn (mixed $a, mixed $b): int => jpCmpTuple(self::epKey($a), self::epKey($b)));
         return $eps;
@@ -2589,6 +2800,21 @@ function jackPlanGiveBackOrder(array $kept): array
     return $out;
 }
 
+/** JACK_PLAN_LOOK read: «r<rel>» => rel, only in exactly its shape (else none) */
+function jackPlanReadLook(string $file): array
+{
+    $j = json_decode((string) @file_get_contents($file), true);
+    $out = [];
+    if (is_array($j) && ($j['v'] ?? null) === 1 && is_array($j['items'] ?? null) && array_is_list($j['items'])) {
+        foreach ($j['items'] as $rel) {
+            if (is_string($rel) && $rel !== '') {
+                $out["r$rel"] = $rel;
+            }
+        }
+    }
+    return $out;
+}
+
 /** _exclude_sections(): every entry of his list, comments out; read_text() of no UTF-8 raises */
 function jackPlanReadList(string $file): array
 {
@@ -2750,6 +2976,7 @@ function jackPlanDecide(array $cfg, array $env, JackPlanHost $host, string $plex
 
     $planner = new JackPlanner($cfg, $host, $plexTv);
     $planner->say = $say;
+    $planner->look = jackPlanReadLook(jpJoin(($env['MEDIACACHE_DIR'] ?? '') ?: '.', JACK_PLAN_LOOK));
     $files = $planner->run();
     $notInBudget = $planner->notInBudget();
     if ($say) {
@@ -2872,6 +3099,54 @@ function jackPlanDecide(array $cfg, array $env, JackPlanHost $host, string $plex
             'list' => $list, 'protected' => $protected, 'cleanup' => $cleanup, 'cleanup_sizes' => $sizes, 'to_array' => $toArray];
 }
 
+/**
+ * USO (2026-12-05): a pending file (an item planned by its server's size) as the files a fill copies — the item's files by
+ * files_for_item()'s rules, looked for in the array view ($array, else array_path: /mnt/user0, as the runs always read it) and on the
+ * pool; only what lies on the array, each with its size there, the plan's ranks and names. Called only when a fill really copies
+ * the item: the one place the plan's items are read on the array. null: the item's Path is on neither (its source is gone).
+ *
+ * @return ?list<JackPlanFile>
+ */
+function jackPlanExpand(array $cfg, JackPlanLocations $loc, JackPlanFile $f, ?string $array = null, ?Closure $say = null): ?array
+{
+    $array ??= $loc->array;
+    $rels = $loc->itemFiles($cfg, $f->itemRel !== '' ? $f->itemRel : $f->rel, $f->kind, $array);
+    if ($rels === null) {
+        return null;
+    }
+    $out = [];
+    foreach ($rels as $r) {
+        if (file_exists($loc->onCache($r))) {
+            continue;
+        }
+        $p = jpJoin($array, $r);
+        JackPlanArray::saw($p);
+        $size = @filesize($p);
+        if ($size === false) {
+            $say && $say('WARNING', "Datei nicht lesbar, übersprungen: $p");
+            continue;
+        }
+        $x = new JackPlanFile($r, $size, false, $f->user, $f->source, $f->title, 0, $f->item);
+        $x->ranks = $f->ranks;
+        $x->itemRel = $f->itemRel !== '' ? $f->itemRel : $f->rel;
+        $out[] = $x;
+    }
+    return $out;
+}
+
+/** The disk a file of the array lies on (system.LOCATION, no disk read): «diskN», else null */
+function jackPlanDiskOf(array $cfg, string $rel, JackPlanHost $host): ?string
+{
+    $at = $host->location(jpJoin(jpNorm($cfg['user_path']), $rel));
+    return $at !== null && preg_match('/^disk\d{1,3}$/D', $at) ? $at : null;
+}
+
+/** A file on one array disk: /mnt/diskN/<rel> (beside the disks' glob) */
+function jackPlanOnDisk(array $cfg, string $disk, string $rel): string
+{
+    return jpJoin(jpParent(jpNorm($cfg['array_disks_glob'])) . "/$disk", $rel);
+}
+
 /** f"{v:g}" for the free space's percent */
 function jpFloatG(float $v): string
 {
@@ -2931,19 +3206,17 @@ function jackPlanDryFill(array $d, JackPlanHost $host, ?Closure $say = null, ?Cl
             $dropped[] = $f->rel;
             continue;
         }
+        // USO (2026-12-05): the dry plan reads no array disk — Unraid names the disk (system.LOCATION); only a file it can't name is
+        // looked for in the array view (its source gone, or no shfs)
         $src = $loc->onArray($f->rel);
-        $disks = [];
-        // Locations.on_disk(): a silent plan looks at no disk unless the copy reads from one (array_source disk); the run's dry mode as MediaCache's
-        foreach ($cfg['array_source'] === 'disk' || $say !== null ? glob(jpJoin(jpNorm($cfg['array_disks_glob']), $f->rel)) ?: [] : [] as $disk) {
-            if (file_exists($disk)) {
-                $disks[] = $disk;
-            }
+        $disk = jackPlanDiskOf($cfg, $f->rel, $host);
+        if ($disk !== null && $cfg['array_source'] === 'disk') {
+            $src = jackPlanOnDisk($cfg, $disk, $f->rel);
         }
-        $disks = jpSorted($disks);
-        if ($cfg['array_source'] === 'disk') {
-            $src = $disks[0] ?? $src;
+        if ($disk === null) {
+            JackPlanArray::saw($src);
         }
-        if (!is_file($src)) {
+        if ($disk === null && !($f->pending ? file_exists($src) : is_file($src))) {
             $say && $say('WARNING', "Quelle nicht gefunden: $src");
             $dropped[] = $f->rel;
             continue;
@@ -2958,7 +3231,7 @@ function jackPlanDryFill(array $d, JackPlanHost $host, ?Closure $say = null, ?Cl
                 $say('INFO', "[PLAN: -> CACHE] $key   (" . jpStr($f->title) . ')');
                 $lastGroup = $key;
             }
-            $say('INFO', sprintf('      %10s  %-7s %s', jpHuman($f->size), $disks ? jackPlanDiskName($disks[0], $cfg) : '?', $f->rel));
+            $say('INFO', sprintf('      %10s  %-7s %s', jpHuman($f->size), $disk ?? '?', $f->rel));
         }
     }
     return ['rels' => $fill, 'dropped' => $dropped, 'bytes' => $toCache, 'waiting' => $waiting, 'waiting_bytes' => $waitingBytes, 'held' => $held, 'sim_delta' => $simDelta];

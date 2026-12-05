@@ -198,6 +198,11 @@ final class JackRunHost implements JackPlanHost
     {
         return $this->live ? jackPlanPoolUsage($path, $this->env) : $this->plan->poolUsage($path);
     }
+
+    public function location(string $userPath): ?string
+    {
+        return $this->plan->location($userPath);
+    }
 }
 
 // ===================================================================== what the run touches (the lib's doing half)
@@ -212,6 +217,9 @@ final class JackRunPaths
     public string $exclude;
 
     public string $themes;
+
+    /** USO (2026-12-05): the items on the pool whose rest the next fill looks for on the array (JACK_PLAN_LOOK) */
+    public string $look;
 
     public string $lock;
 
@@ -231,6 +239,7 @@ final class JackRunPaths
         $this->config = ($env['MEDIACACHE_CONFIG'] ?? '') !== '' ? $env['MEDIACACHE_CONFIG'] : "$this->base/mediacache_settings.json";
         $this->exclude = "$this->base/mediacache_exclude.txt";
         $this->themes = "$this->base/mediacache_themes.json";
+        $this->look = "$this->base/" . JACK_PLAN_LOOK;
         $this->lock = "$this->base/mediacache.lock";
         $this->status = ($env['MEDIACACHE_LIVE_STATUS'] ?? '') !== '' ? $env['MEDIACACHE_LIVE_STATUS'] : "$this->base/mediacache_status.json";
         $this->logDir = "$this->base/logs";
@@ -413,16 +422,23 @@ function jackRunLiveDiskOf(array $cfg, string $rel): ?string
     return $exit === 0 && preg_match('/^disk\d{1,3}$/D', $name) ? $name : null;
 }
 
-/** Locations.on_disk(): the real disk paths a file lies on (sorted) */
-function jackRunOnDisk(array $cfg, string $rel): array
+/**
+ * USO (2026-12-05): the array disks spinning right now (Unraid's disks.ini through diskAsleep(), no disk asked): their paths beside the
+ * disks' glob. Locations.on_disk() looked at every disk (every /mnt/diskN/<rel>), waking the sleeping ones — gone: a file's disk is
+ * what Unraid names (system.LOCATION, jackPlanDiskOf()), and where a disk can't be named only the spinning ones are looked at.
+ * disks.ini unreadable: none.
+ *
+ * @return list<string>
+ */
+function jackRunAwakeDisks(array $cfg, array $env): array
 {
-    $out = [];
-    foreach (glob(jpJoin(jpNorm($cfg['array_disks_glob']), $rel)) ?: [] as $p) {
-        if (file_exists($p)) {
-            $out[] = $p;
+    $awake = [];
+    foreach (readCfg(($env['JACK_RUN_DISKS_INI'] ?? '') ?: JACK_RUN_DISKS_INI, true) as $section => $v) {
+        if (is_array($v) && !diskAsleep($v)) {
+            $awake[(string) ($v['name'] ?? $section)] = true;
         }
     }
-    return jpSorted($out);
+    return array_values(array_filter(glob(jpNorm($cfg['array_disks_glob'])) ?: [], fn (string $d): bool => isset($awake[basename($d)]) && is_dir($d)));
 }
 
 /** _disk_root(): /mnt/disk3/Filme/X/x.mkv -> /mnt/disk3; through /mnt/user0 the array path */
@@ -943,6 +959,53 @@ final class JackRunProgress
         $this->write();
     }
 
+    /**
+     * USO (2026-12-05): a pending item (planned by its server's size) turned into the files the fill found for it — they take its place:
+     * its count and bytes become theirs; its place in the queue the biggest one's, with all their bytes (the others have no place of
+     * their own: counted when done, as any file without one)
+     *
+     * @param list<JackPlanFile> $members
+     */
+    public function expand(JackPlanFile $f, array $members): void
+    {
+        if (!$members) {
+            $this->drop($f, false);
+            return;
+        }
+        $bytes = array_sum(array_map(fn (JackPlanFile $x): int => $x->size, $members));
+        foreach ($this->entries($f) as $path) {
+            $e = &$this->entry($path);
+            $e['files'] += count($members) - 1;
+            $e['bytes'] = max($e['done_bytes'], $e['bytes'] + $bytes - $f->size);
+            unset($e);
+        }
+        $i = $this->qidx[spl_object_id($f)] ?? null;
+        if ($i !== null) {
+            $big = $members[0];
+            foreach ($members as $x) {
+                $big = $x->size > $big->size ? $x : $big;
+            }
+            unset($this->qidx[spl_object_id($f)]);
+            $this->qidx[spl_object_id($big)] = $i;
+            if ($this->data['queue'] !== null && !isset($this->passed[$i])) {
+                $this->data['queue'][$i][1] = $bytes;
+            }
+        }
+    }
+
+    /** USO (2026-12-05): files the fill found beyond the plan (the rest of an item on the pool, JACK_PLAN_LOOK): planned from now on */
+    public function more(array $members): void
+    {
+        foreach ($members as $x) {
+            foreach ($this->entries($x) as $path) {
+                $e = &$this->entry($path);
+                $e['files']++;
+                $e['bytes'] += $x->size;
+                unset($e);
+            }
+        }
+    }
+
     /** A planned file drops out (skipped or failed): no longer planned */
     public function drop(JackPlanFile $f, bool $write = true): void
     {
@@ -1183,16 +1246,10 @@ function jackRunSuffix(string $rel): string
     return $i !== false && $i > 0 && $i < strlen($name) - 1 ? substr($name, $i) : '';
 }
 
-/** theme_disk(): the disk a theme.mp3 lies on — Unraid's system.LOCATION through /mnt/user (no other disk asked), else the disk paths */
-function jackRunThemeDisk(array $cfg, string $user, string $rel): string
+/** theme_disk(): the disk a theme.mp3 lies on — Unraid's system.LOCATION through /mnt/user (no other disk asked); not named: '?' (USO 2026-12-05: no look at every disk) */
+function jackRunThemeDisk(array $cfg, JackPlanHost $host, string $rel): string
 {
-    [$exit, $out] = run(['getfattr', '--only-values', '-n', 'system.LOCATION', jpJoin($user, $rel)], 10);
-    $name = trim((string) $out, "\0 \n");
-    if ($exit === 0 && preg_match('/^disk\d+$/D', $name)) {
-        return $name;
-    }
-    $disks = jackRunOnDisk($cfg, $rel);
-    return $disks ? jackPlanDiskName($disks[0], $cfg) : '?';
+    return jackPlanDiskOf($cfg, $rel, $host) ?? '?';
 }
 
 final class JackRunThemes
@@ -1284,16 +1341,7 @@ final class JackRunThemes
      */
     private function onSpinningDisk(string $trel): bool
     {
-        if ($this->spinning === null) {
-            $awake = [];
-            foreach (readCfg(($this->r->env['JACK_RUN_DISKS_INI'] ?? '') ?: JACK_RUN_DISKS_INI, true) as $section => $v) {
-                if (is_array($v) && !diskAsleep($v)) {
-                    $awake[(string) ($v['name'] ?? $section)] = true;
-                }
-            }
-            $this->spinning = array_values(array_filter(glob(jpNorm($this->r->cfg['array_disks_glob'])) ?: [],
-                fn (string $d): bool => isset($awake[basename($d)]) && is_dir($d)));
-        }
+        $this->spinning ??= jackRunAwakeDisks($this->r->cfg, $this->r->env);
         foreach ($this->spinning as $d) {
             if (is_file(jpJoin($d, $trel))) {
                 return true;
@@ -1605,7 +1653,7 @@ final class JackRunThemes
             $r->progress->themeDone($trel, $size, false);
             return [null, 'floor'];
         }
-        $disk = jackRunThemeDisk($r->cfg, $loc->user, $trel);
+        $disk = jackRunThemeDisk($r->cfg, $r->host, $trel);
         try {
             jackRunMkdirLike(jpPyParent($dst), jpPyParent($src), $r->log);
         } catch (RuntimeException $e) {
@@ -1706,6 +1754,15 @@ final class JackRunner
 
     /** @var list<string> what went back to the array (its disk asked afterwards: arrayBackDisks()) */
     private array $backRels = [];
+
+    /** @var list<JackPlanFile> USO (2026-12-05): the files the fill found for the pending items it copies (jackPlanExpand()) — the list holds them */
+    public array $expanded = [];
+
+    /** @var array<string, string> «r<item rel>» => item rel: the items whose files the fill looked for on the array this run */
+    private array $lookedAt = [];
+
+    /** USO (2026-12-05): the live fetch knew the playing item's whole set (liveSet()), not only the playing file */
+    private bool $liveKnown = false;
 
     public array $result;
 
@@ -2207,8 +2264,10 @@ final class JackRunner
             return;
         }
         $this->status->phase('Cleanup (Cache -> Array, move-Binary)', count($candidates), $toArray);
+        // where the file in work arrives (its progress): only on the disks spinning now — the one written to is one of them; never a
+        // look at every disk every 2 s (USO 2026-12-05: Locations.on_disk() woke them all)
         $tracked = array_map(fn (string $p): array => [$p, (string) jpRelative($p, $loc->cache), (int) ($sizes["c$p"] ?? 0),
-            fn (string $rel): array => jackRunOnDisk($this->cfg, $rel)], $candidates);
+            fn (string $rel): array => array_map(fn (string $d): string => jpJoin($d, $rel), jackRunAwakeDisks($this->cfg, $this->env))], $candidates);
         // with a progress or a stop file (the office) one file per call: the progress names the file in work, «stop after this file» holds
         $perFile = $this->paths->progress !== '' || $this->paths->stop !== '';
         $batches = $perFile ? array_map(fn (array $t): array => [$t], $tracked) : [$tracked];
@@ -2306,47 +2365,61 @@ final class JackRunner
         $minFree = (float) $cfg['min_free_percent'];
         $useMover = $cfg['fill_tool'] === 'mover';
         $label = $useMover ? 'MOVE' : 'COPY';
-        $jobs = $rels = $dropped = [];
+        $jobs = $rels = $dropped = $seen = [];
         $pending = 0;
         $lastGroup = null;
         $roots = [];
-        foreach ($files as $f) {
-            if ($f->onCache) {
-                continue;
-            }
-            if (!mb_check_encoding($f->rel, 'UTF-8')) {
-                // beyond Python (which ends its run on such a name): it stays on the array, so no list ever holds what Python can't read
-                $this->log->warning('[SKIP: Dateiname kein UTF-8] ' . mb_scrub($f->rel, 'UTF-8') . ' – bleibt auf dem Array');
-                $dropped[] = $f->rel;
-                $this->progress->drop($f);
-                continue;
-            }
-            if ($playing($f->rel)) {
-                $this->log->info("[SKIP: läuft gerade] $f->rel");
-                $dropped[] = $f->rel;
-                $this->progress->drop($f);
-                continue;
-            }
-            $share = explode('/', $f->rel)[0];
-            $shareRoot = jpJoin($loc->cache, $share);
+        $rootOk = function (string $share) use ($cfg, $loc, &$roots): bool {
             try {
-                $rootOk = jackRunShareRoot($cfg, $loc->cache, $loc->array, $share, true, $this->log, $roots, $this->env);
+                return jackRunShareRoot($cfg, $loc->cache, $loc->array, $share, true, $this->log, $roots, $this->env);
             } catch (JackPlanCrash $e) {
                 throw $e;                   // where Python's run ends in a traceback, this one ends too
             } catch (RuntimeException $e) {
                 $this->log->error("Share-Wurzel nicht angelegt: {$e->getMessage()}");
-                $rootOk = $roots["s$share"] = false;
+                return $roots["s$share"] = false;
             }
-            if (!$rootOk) {
+        };
+        $freeAfter = function (string $share, int $size) use ($loc, &$pending): float {
+            $after = jackPlanFreeAfter($loc->cache, $size, -$pending, $this->host);
+            $shareRoot = jpJoin($loc->cache, $share);
+            return is_dir($shareRoot) ? min($after, jackPlanFreeAfter($shareRoot, $size, -$pending, $this->host)) : $after;
+        };
+        foreach ($files as $f) {
+            if ($f->onCache && $f->look && !isset($this->lookedAt["r$f->itemRel"])) {
+                // on the pool, but a fill or a «live» fetch took only part of it (JACK_PLAN_LOOK): the rest looked for on the array now —
+                // only with room on the pool at all (none: no array read, the mark stays)
+                if ($freeAfter(explode('/', $f->rel)[0], 0) < $minFree) {
+                    continue;
+                }
+                $this->lookedAt["r$f->itemRel"] = $f->itemRel;
+                $members = array_values(array_filter(jackPlanExpand($cfg, $loc, $f, null, $this->say()) ?? [], fn (JackPlanFile $x): bool => !isset($seen["r$x->rel"])));
+                usort($members, fn (JackPlanFile $a, JackPlanFile $b): int => jpCmp($a->rel, $b->rel));
+                $this->progress->more($members);
+                foreach ($members as $x) {
+                    $seen["r$x->rel"] = true;
+                    $this->expanded[] = $x;
+                    $this->runFillOne($loc, $x, $playing, $rootOk, $freeAfter, $fromDisk, $minFree, $jobs, $rels, $dropped, $pending, $lastGroup, $label);
+                }
+                continue;
+            }
+            if ($f->onCache || isset($seen["r$f->rel"])) {
+                continue;
+            }
+            if (!$f->pending) {
+                $seen["r$f->rel"] = true;
+                $this->runFillOne($loc, $f, $playing, $rootOk, $freeAfter, $fromDisk, $minFree, $jobs, $rels, $dropped, $pending, $lastGroup, $label);
+                continue;
+            }
+            // USO (2026-12-05): an item planned by its server's size — read on the array only now that the fill takes it: first what
+            // needs no array (its share's root on the pool, the free space for the size its server knows), then its files there
+            $share = explode('/', $f->rel)[0];
+            if (!$rootOk($share)) {
                 $this->log->warning("[SKIP: Share-Wurzel] $f->rel");
                 $dropped[] = $f->rel;
                 $this->progress->drop($f);
                 continue;
             }
-            $after = jackPlanFreeAfter($loc->cache, $f->size, -$pending, $this->host);
-            if (is_dir($shareRoot)) {
-                $after = min($after, jackPlanFreeAfter($shareRoot, $f->size, -$pending, $this->host));
-            }
+            $after = $freeAfter($share, $f->size);
             if ($after < $minFree) {
                 $this->log->warning(sprintf('[SKIP: Freiplatz] %s (%s) – danach nur %.1f %% frei, Minimum %s %% (geplante Kopien eingerechnet)',
                     $f->rel, jpHuman($f->size), $after, jpFloatG($minFree)));
@@ -2356,30 +2429,22 @@ final class JackRunner
                 $this->progress->drop($f);
                 continue;
             }
-            $disks = jackRunOnDisk($cfg, $f->rel);
-            if (count($disks) > 1) {
-                $this->log->warning('Datei liegt auf mehreren Disks (Duplikat im Array!): ' . implode(', ', $disks) . ' – nehme die erste');
-            }
-            $src = $fromDisk && $disks ? $disks[0] : $loc->onArray($f->rel);
-            if (!is_file($src)) {
-                $this->log->warning("Quelle nicht gefunden: $src");
+            $this->lookedAt["r$f->itemRel"] = $f->itemRel;
+            $members = jackPlanExpand($cfg, $loc, $f, null, $this->say());
+            if ($members === null) {
+                $this->log->warning('Quelle nicht gefunden: ' . $loc->onArray($f->rel));
                 $dropped[] = $f->rel;
                 $this->progress->drop($f);
                 continue;
             }
-            $disk = $disks ? jackPlanDiskName($disks[0], $cfg) : '?';
-            $this->toCache += $f->size;
-            $this->fillPlanned++;
-            $this->held += $f->size;
-            $key = jackPlanGroupKey($f->rel);
-            if ($key !== $lastGroup) {
-                $this->log->info("[$label -> CACHE] $key   (" . jpStr($f->title) . ')');
-                $lastGroup = $key;
+            $members = array_values(array_filter($members, fn (JackPlanFile $x): bool => !isset($seen["r$x->rel"])));
+            usort($members, fn (JackPlanFile $a, JackPlanFile $b): int => jpCmp($a->rel, $b->rel));
+            $this->progress->expand($f, $members);
+            foreach ($members as $x) {
+                $seen["r$x->rel"] = true;
+                $this->expanded[] = $x;
+                $this->runFillOne($loc, $x, $playing, $rootOk, $freeAfter, $fromDisk, $minFree, $jobs, $rels, $dropped, $pending, $lastGroup, $label);
             }
-            $this->log->info(sprintf('      %10s  %-7s %s', jpHuman($f->size), $disk, $f->rel));
-            $pending += $f->size;
-            $rels[] = $f->rel;
-            $jobs[] = [$f, $src, $disk];
         }
         $planned = ['rels' => $rels, 'dropped' => $dropped];
         $perDisk = (int) $cfg['parallel_per_disk'];
@@ -2402,6 +2467,69 @@ final class JackRunner
         $this->copyAll($loc, $jobs, $perDisk, $total, $perDisk === 1 && $total === 1);
         $this->log->info($this->status->summary());
         return $planned;
+    }
+
+    /**
+     * One file of the fill as MediaCache planned it: what plays stays, its share's root, the free space with every planned copy, its
+     * source; then a copy job. Its disk is the one Unraid names (system.LOCATION) — USO 2026-12-05: no look at every disk
+     * (Locations.on_disk() looked for every /mnt/diskN/<rel>, waking the sleeping ones; a duplicate on two disks is no longer said).
+     */
+    private function runFillOne(JackPlanLocations $loc, JackPlanFile $f, callable $playing, Closure $rootOk, Closure $freeAfter, bool $fromDisk, float $minFree,
+                                array &$jobs, array &$rels, array &$dropped, int &$pending, ?string &$lastGroup, string $label): void
+    {
+        $cfg = $this->cfg;
+        if (!mb_check_encoding($f->rel, 'UTF-8')) {
+            // beyond Python (which ends its run on such a name): it stays on the array, so no list ever holds what Python can't read
+            $this->log->warning('[SKIP: Dateiname kein UTF-8] ' . mb_scrub($f->rel, 'UTF-8') . ' – bleibt auf dem Array');
+            $dropped[] = $f->rel;
+            $this->progress->drop($f);
+            return;
+        }
+        if ($playing($f->rel)) {
+            $this->log->info("[SKIP: läuft gerade] $f->rel");
+            $dropped[] = $f->rel;
+            $this->progress->drop($f);
+            return;
+        }
+        $share = explode('/', $f->rel)[0];
+        if (!$rootOk($share)) {
+            $this->log->warning("[SKIP: Share-Wurzel] $f->rel");
+            $dropped[] = $f->rel;
+            $this->progress->drop($f);
+            return;
+        }
+        $after = $freeAfter($share, $f->size);
+        if ($after < $minFree) {
+            $this->log->warning(sprintf('[SKIP: Freiplatz] %s (%s) – danach nur %.1f %% frei, Minimum %s %% (geplante Kopien eingerechnet)',
+                $f->rel, jpHuman($f->size), $after, jpFloatG($minFree)));
+            $this->waiting++;
+            $this->waitingBytes += $f->size;
+            $dropped[] = $f->rel;
+            $this->progress->drop($f);
+            return;
+        }
+        $disk = jackPlanDiskOf($cfg, $f->rel, $this->host);
+        $src = $fromDisk && $disk !== null ? jackPlanOnDisk($cfg, $disk, $f->rel) : $loc->onArray($f->rel);
+        JackPlanArray::saw($src);
+        if (!is_file($src)) {
+            $this->log->warning("Quelle nicht gefunden: $src");
+            $dropped[] = $f->rel;
+            $this->progress->drop($f);
+            return;
+        }
+        $disk ??= '?';
+        $this->toCache += $f->size;
+        $this->fillPlanned++;
+        $this->held += $f->size;
+        $key = jackPlanGroupKey($f->rel);
+        if ($key !== $lastGroup) {
+            $this->log->info("[$label -> CACHE] $key   (" . jpStr($f->title) . ')');
+            $lastGroup = $key;
+        }
+        $this->log->info(sprintf('      %10s  %-7s %s', jpHuman($f->size), $disk, $f->rel));
+        $pending += $f->size;
+        $rels[] = $f->rel;
+        $jobs[] = [$f, $src, $disk];
     }
 
     /**
@@ -2605,10 +2733,9 @@ final class JackRunner
         $this->status->phase('Befüllen (Array -> Cache, move-Binary)', count($jobs), $bytes);
         $tracked = array_map(fn (array $j): array => [$j[1], $j[0]->rel, $j[0]->size, fn (string $rel): array => [$loc->onCache($rel)]], $jobs);
         $onDisk = [];
-        foreach ($jobs as [$f, $src]) {
+        foreach ($jobs as [$f, $src, $disk]) {
             if ($src === $loc->onArray($f->rel)) {
-                $d = jackRunOnDisk($this->cfg, $f->rel);
-                $onDisk["f$f->rel"] = $d ? jackPlanDiskName($d[0], $this->cfg) : '?';
+                $onDisk["f$f->rel"] = $disk;           // the disk Unraid named in the fill (system.LOCATION)
             }
         }
         $this->runMover($mover, array_map(fn (array $j): string => $j[1], $jobs), $tracked, '-> CACHE');
@@ -2908,7 +3035,7 @@ final class JackRunner
             $this->progress->phase('done');
             clearstatcache();
             $onCache = [];
-            foreach ($files as $f) {
+            foreach (array_merge($files, $this->expanded) as $f) {         // with what the fill found for the pending items it took
                 if (file_exists($loc->onCache($f->rel))) {
                     $onCache[] = $loc->onCache($f->rel);
                 }
@@ -2918,6 +3045,9 @@ final class JackRunner
                 $this->log->warning('Planung unvollständig und noch keine Exclude-Liste – sie wird nicht angelegt; der nächste vollständige Lauf schreibt sie');
             } else {
                 $this->writeList(array_merge($onCache, array_values($protected)));
+            }
+            if (!$noFill) {
+                $this->writeLook($d['planner']->look, $files, $loc, $incomplete);
             }
             $this->planDoc = jackPlanClean(['fill' => ['rels' => $fill['rels'], 'dropped' => $fill['dropped'], 'bytes' => $this->toCache, 'waiting' => $this->waiting,
                 'waiting_bytes' => $this->waitingBytes], 'sim_delta' => $simDelta - $this->toCache]) + $decided;
@@ -2932,6 +3062,63 @@ final class JackRunner
             $this->log->info('Angehalten nach der aktuellen Datei (MEDIACACHE_STOP) – der nächste Lauf macht weiter');
         }
         return $this->stopped ? 3 : 0;
+    }
+
+    /**
+     * USO (2026-12-05): JACK_PLAN_LOOK anew after a fill — the items of this plan the fill took only part of (a file of it on the pool,
+     * another still on the array: stopped, no room, playing …), and those marked before that it didn't look at; an item no longer
+     * planned drops out (an incomplete plan keeps every mark). Written only when it changed.
+     *
+     * @param array<string, string> $before
+     */
+    private function writeLook(array $before, array $files, JackPlanLocations $loc, bool $incomplete): void
+    {
+        $planned = [];
+        foreach ($files as $f) {
+            if ($f->itemRel !== '') {
+                $planned["r$f->itemRel"] = true;
+            }
+        }
+        $marks = [];
+        foreach ($before as $k => $rel) {
+            if (!isset($this->lookedAt[$k]) && ($incomplete || isset($planned[$k]))) {
+                $marks[$k] = $rel;
+            }
+        }
+        $there = $left = [];
+        clearstatcache();
+        foreach ($this->expanded as $x) {
+            if (file_exists($loc->onCache($x->rel))) {
+                $there["r$x->itemRel"] = true;
+            } else {
+                $left["r$x->itemRel"] = $x->itemRel;
+            }
+        }
+        foreach ($left as $k => $rel) {
+            if (isset($there[$k]) || isset($before[$k])) {
+                $marks[$k] = $rel;
+            }
+        }
+        $this->saveLook($before, $marks);
+    }
+
+    /** JACK_PLAN_LOOK written when the marks changed (none: the file goes) */
+    private function saveLook(array $before, array $marks): void
+    {
+        ksort($before, SORT_STRING);
+        ksort($marks, SORT_STRING);
+        if ($marks === $before) {
+            return;
+        }
+        try {
+            if (!$marks) {
+                @unlink($this->paths->look);
+                return;
+            }
+            writeAtomic($this->paths->look, jackRunJson(['v' => 1, 'items' => array_values($marks)]) . "\n", 0600, 0, 0);
+        } catch (Throwable $e) {
+            $this->log->warning("Merkliste (was noch auf dem Array liegt) nicht geschrieben: {$e->getMessage()}");
+        }
     }
 
     /** USO (1.97.4): an array disk the run read from or wrote to — '?' (not known) and anything but «diskN» count as not known */
@@ -3176,6 +3363,31 @@ final class JackRunner
                 $this->result['live']['episodes']++;
             }
         }
+        // USO (2026-12-05): an item it fetched only part of (the playing file alone — its other files unknown here —, a stop, a copy
+        // that failed): the next fill looks for the rest on the array (JACK_PLAN_LOOK); the plan itself reads no array for it
+        $there = $left = [];
+        foreach ($take as $g) {
+            foreach ($g as [$f]) {
+                if ($f->onCache) {
+                    $there["r$f->itemRel"] = true;
+                } else {
+                    $left["r$f->itemRel"] = $f->itemRel;
+                }
+            }
+        }
+        if (!$this->liveKnown) {
+            $left["r$rel"] = $rel;
+        }
+        $before = jackPlanReadLook($this->paths->look);
+        $marks = $before;
+        foreach ($there as $k => $_) {
+            if (isset($left[$k])) {
+                $marks[$k] = $left[$k];
+            } else {
+                unset($marks[$k]);
+            }
+        }
+        $this->saveLook($before, $marks);
         $this->result['fill'] = ['planned' => count($jobs), 'done' => $this->copied, 'bytes_planned' => $total, 'bytes_done' => $this->copiedBytes];
         $this->result['failed'] = $this->failedFiles + ['files' => $this->failedList, 'retried' => $this->retried];
         return $this->stopped ? 3 : 0;
@@ -3192,6 +3404,7 @@ final class JackRunner
     private function liveSet(string $rel, int $size, string $src, string $disk): array
     {
         $first = [new JackPlanFile($rel, $size, false, null, 'live', jpName($rel), 0, ''), $src, $disk];
+        $first[0]->itemRel = $rel;
         $alone = [[[$first]], 0];
         $it = json_decode((string) ($this->env['MEDIACACHE_LIVE_ITEM'] ?? ''), true);
         $inst = is_array($it) && is_int($it['inst'] ?? null) ? ($this->cfg['instances'][$it['inst']] ?? null) : null;
@@ -3228,9 +3441,17 @@ final class JackRunner
             return $alone;
         }
         $out = [];
+        $this->liveKnown = true;
         foreach ($groups as $gi => $g) {
             $jobs = $gi === 0 ? [$first] : [];
+            // an item not on the pool is planned without its files (USO 2026-12-05): found here, in the array view, as before
+            $found = [];
             foreach ($g->files as $f) {
+                foreach ($f->pending ? jackPlanExpand($this->cfg, $loc, $f) ?? [] : [$f] as $x) {
+                    $found[] = $x;
+                }
+            }
+            foreach ($found as $f) {
                 if ($f->onCache || $f->rel === $rel || !mb_check_encoding($f->rel, 'UTF-8')) {
                     continue;
                 }
@@ -3240,7 +3461,9 @@ final class JackRunner
                 if (!is_file($from)) {
                     continue;
                 }
-                $jobs[] = [new JackPlanFile($f->rel, (int) filesize($from), false, null, 'live', $f->title, $gi, $f->item), $from, is_file($onDisk) ? $disk : '?'];
+                $job = new JackPlanFile($f->rel, (int) filesize($from), false, null, 'live', $f->title, $gi, $f->item);
+                $job->itemRel = $f->itemRel;
+                $jobs[] = [$job, $from, is_file($onDisk) ? $disk : '?'];
             }
             if ($jobs) {
                 $out[] = $jobs;
