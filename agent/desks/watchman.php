@@ -5394,8 +5394,8 @@ const WATCH_AT_UNRAID = '#^sleep [0-9]{1,3}; /usr/local/emhttp/webGui/scripts/re
  * Unraid Connect's flash backup (2026-12-05, a user's server on Unraid 7.4.1: a new line every hour; the source read on
  * Tower, 7.4.0): /etc/rc.d/rc.flash_backup queues `echo "$TASKACTION &>/dev/null" | at -q f -M now +1 minute` with
  * TASKACTION «/usr/local/emhttp/plugins/dynamix.my.servers/scripts/UpdateFlashBackup update» (its flush: «… update_nolimit»,
- * `now`) — in its own queue «f» (the job file f…, =… while atd runs it), as root. Part of the OS since 7.x; on 6.12 it came
- * with the Unraid Connect plugin — not checked there. Exactly this command, nothing chained, other arguments stay news.
+ * `now`) — in its own queue «f» (the job file f…, =… while atd runs it), as root. Part of the OS since 7.x, seen on 7.4.0.
+ * Exactly this command, nothing chained, other arguments stay news.
  */
 const WATCH_AT_UNRAID_FLASH = '#^/usr/local/emhttp/plugins/dynamix\.my\.servers/scripts/UpdateFlashBackup update(?:_nolimit)? &>/dev/null$#D';
 
