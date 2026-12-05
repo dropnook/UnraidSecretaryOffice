@@ -2032,6 +2032,24 @@ function testJackLive(): void
     same('live candidate: two at once — the one playing longest, the other next time', ['s1', 'one_at_a_time'], [$two['candidate']['session']['id'] ?? null, $two['why']['0|s2|i2'] ?? null]);
     same('live candidate: a fetch attempted in this playback (the fetch job\'s word) — never again in it', ['0|s1|i1' => 'tried'],
         jackLiveCandidates($look([$sess('s1', 'u1', 'i1')]), ['0|s1|i1' => ['first' => 0]], $o(['tried' => ['0|s1|i1']]))['why']);
+    // 1.97.4: what the look passed over that the owner can act on or should know — his budget, the pool's room, a viewer not
+    // his (past the wait only), already on the pool; never what passes by itself
+    $sk = fn (array $sessions, array $seen, array $over = []) => jackLiveCandidates($look($sessions), $seen, $o($over))['skipped'];
+    same('live skipped: budget and room (with the size), on the pool, a viewer not his after the wait — each with its playback\'s server and session',
+        [['budget', 5000, 'Jellyfin', 'u1'], ['room', 5000, 'Jellyfin', 'u1'], ['on_pool', null, 'Jellyfin', 'u2'], ['not_his', null, 'Jellyfin', 'u9']],
+        [array_map(fn ($k) => [$k['why'], $k['size'] ?? null, $k['server'], $k['session']['user']], array_values($sk([$sess('s1', 'u1', 'i1')], ['0|s1|i1' => $old], ['room' => fn (int $n): string => 'budget'])))[0] ?? null,
+         array_map(fn ($k) => [$k['why'], $k['size'] ?? null, $k['server'], $k['session']['user']], array_values($sk([$sess('s1', 'u1', 'i1')], ['0|s1|i1' => $old], ['room' => fn (int $n): string => 'room'])))[0] ?? null,
+         array_map(fn ($k) => [$k['why'], $k['size'] ?? null, $k['server'], $k['session']['user']], array_values($sk([$sess('s3', 'u2', 'i3', false, '/m/Filme/P/p.mkv')], ['0|s3|i3' => $old])))[0] ?? null,
+         array_map(fn ($k) => [$k['why'], $k['size'] ?? null, $k['server'], $k['session']['user']], array_values($sk([$sess('s1', 'u9', 'i1')], ['0|s1|i1' => $old])))[0] ?? null]);
+    same('live skipped: never what passes by itself — waiting, paused, tried, busy, one at a time; a viewer not his before the wait; outside his shares, not on the array',
+        array_fill(0, 8, []),
+        [$sk([$sess('s1', 'u1', 'i1')], []), $sk([$sess('s1', 'u1', 'i1', true)], ['0|s1|i1' => $old]),
+         $sk([$sess('s1', 'u1', 'i1')], ['0|s1|i1' => $old], ['tried' => ['0|s1|i1']]), $sk([$sess('s1', 'u1', 'i1')], ['0|s1|i1' => $old], ['busy' => true]),
+         $sk([$sess('s2', 'u2', 'i2', false, '/m/Filme/B/b.mkv'), $sess('s1', 'u1', 'i1')], ['0|s1|i1' => ['first' => 5], '0|s2|i2' => ['first' => 9]]),
+         $sk([$sess('s1', 'u9', 'i1')], []), $sk([$sess('s2', 'u1', 'i2', false, '/x/Filme/A/a.mkv')], ['0|s2|i2' => $old]),
+         $sk([$sess('s1', 'u1', 'i1', false, '/m/Filme/N/n.mkv')], ['0|s1|i1' => $old])]);
+    same('live skipped: the seen file keeps what was said for a playback (`skip`)', 'budget',
+        jackLiveCandidates($look([$sess('s1', 'u1', 'i1')]), ['0|s1|i1' => ['first' => 0, 'skip' => 'budget']], $o())['seen']['0|s1|i1']['skip'] ?? null);
     same('live candidate: a first seen «later» than now (another boot\'s monotonic clock) starts anew', 1000,
         jackLiveCandidates($look([$sess('s1', 'u1', 'i1')]), ['0|s1|i1' => ['first' => 99999]], $o())['seen']['0|s1|i1']['first'] ?? null);
 
@@ -2099,6 +2117,49 @@ function testJackLive(): void
     file_put_contents("$t/data/mediacache_settings.json", json_encode($settings, JSON_UNESCAPED_SLASHES));
     $code = $lookJob([['http://plex/status/sessions', 'k2', ['MediaContainer' => ['Metadata' => []]]]], 2480);
     same('live look: a server that doesn\'t answer — none of its sessions, no error, nothing handed on', [0, [], 3], [$code, readJson("$t/ram/" . JACK_LIVE_SEEN), $launched]);
+    // 1.97.4: what the looks above passed over, in his list — the pool too full (2240), his budget (2360); waiting, one at a
+    // time and tried said nothing. Once per playback and reason: the next looks, a lost seen file (a restart), add nothing
+    $skipped = fn () => array_map(fn ($e) => [$e['result'], $e['why'], $e['rel'] ?? null, $e['user'] ?? null, $e['server'] ?? null, $e['bytes'] ?? null],
+        array_values(array_filter(jackLiveEntries("$t/data"), fn ($e) => $e['result'] === 'skipped')));
+    same('live look: passed over — his budget full, the pool too full: one entry each, with who, where and how big',
+        [['skipped', 'budget', 'Filme/B/b.mkv', 'anna', 'Plex', 4000], ['skipped', 'room', 'Filme/B/b.mkv', 'anna', 'Plex', 4000]], $skipped());
+    $n0 = count(jackLiveEntries("$t/data"));
+    $settings['cache_budget'] = '20G';
+    file_put_contents("$t/data/mediacache_settings.json", json_encode($settings, JSON_UNESCAPED_SLASHES));
+    $fh = fopen($big, 'r+');
+    ftruncate($fh, (20 << 30) - 3000);
+    fclose($fh);
+    file_put_contents("$t/ram/" . JACK_LIVE_SEEN, json_encode(['1|ps1|17' => ['first' => 0]]));
+    foreach ([2540, 2600, 2660] as $i => $at) {
+        if ($i === 2) {
+            @unlink("$t/ram/" . JACK_LIVE_SEEN);       // the agent restarted: his RAM note gone, the playback seen anew …
+            $lookJob($answers([], [$plexA]), 2600);
+            $seenNow = readJson("$t/ram/" . JACK_LIVE_SEEN);
+            file_put_contents("$t/ram/" . JACK_LIVE_SEEN, json_encode(['1|ps1|17' => ['first' => 0]] + (is_array($seenNow) ? $seenNow : [])));
+        }
+        $lookJob($answers([], [$plexA]), $at);
+    }
+    same('live look: the budget still full a minute later, three minutes later, after a restart — no second entry', [$n0, 'budget'],
+        [count(jackLiveEntries("$t/data")), readJson("$t/ram/" . JACK_LIVE_SEEN)['1|ps1|17']['skip'] ?? null]);
+    file_put_contents($big, str_repeat('x', 500));
+    $settings['cache_budget'] = '100G';
+    file_put_contents("$t/data/mediacache_settings.json", json_encode($settings, JSON_UNESCAPED_SLASHES));
+    // on the pool already, and a viewer not among his people (after the wait)
+    $plexOld = $plexA;
+    $plexOld['Media'][0]['Part'][0]['file'] = '/data/Filme/Old/old.mkv';
+    $plexOld['ratingKey'] = '21';
+    $plexU = $plexA;
+    $plexU['User'] = ['id' => '999', 'title' => 'gast'];
+    $plexU['Session']['id'] = 'ps9';
+    file_put_contents("$t/ram/" . JACK_LIVE_SEEN, json_encode(['1|ps1|21' => ['first' => 0], '1|ps9|17' => ['first' => 0]]));
+    $lookJob($answers([], [$plexOld, $plexU]), 2720);
+    $lookJob($answers([], [$plexOld, $plexU]), 2780);
+    $top = array_slice(jackLiveEntries("$t/data"), 0, 2);
+    same('live look: already on the pool (nothing needed) and a viewer not his — one entry each, the viewer named; nothing fetched',
+        [[['skipped', 'on_pool', 'Filme/Old/old.mkv', 'anna'], ['skipped', 'not_his', null, 'gast']], $n0 + 2, 3],
+        [array_map(fn ($e) => [$e['result'], $e['why'], $e['rel'] ?? null, $e['user']], $top), count(jackLiveEntries("$t/data")), $launched]);
+    check('live look: a playback\'s ids never in his data folder (`play` is a hash)',
+        !str_contains((string) file_get_contents("$t/data/" . JACK_LIVE_LOG), 'ps9') && preg_match('/^[0-9a-f]{16}$/D', (string) ($top[1]['play'] ?? '')) === 1);
 
     // (5) the fetch: MediaCache's run in its mode --live (rsync for real) — the one file from its disk onto the pool, his list, the result
     $w = "$t/run";

@@ -1414,14 +1414,19 @@ function liveSleepLines(sl) {
     why: T(`live.sleep.why.${SLEEP_WHYS.includes(why) ? why : 'io'}`) })));
   return out;
 }
+const LIVE_SKIPS = ['budget', 'room', 'not_his', 'on_pool'];      // agent: JACK_LIVE_SKIP_TOLD
 function liveEntryRow(e) {
   const row = el('div', 'row nocheck');
   const main = el('div', 'row-main');
   main.appendChild(el('div', 'row-name', e.title || e.rel || '?'));
   const meta = el('div', 'row-meta');
-  const cls = e.result === 'fetched' ? 'ok' : e.result === 'refused' ? 'quiet' : 'warn';
+  // a playback the look passed over (1.97.4: his budget full, the pool too full, a viewer not his, already on the pool —
+  // agent: jackLiveSkipEntry()), said once per playback
+  const skip = e.result === 'skipped' && LIVE_SKIPS.includes(e.why) ? e.why : null;
+  const cls = e.result === 'fetched' ? 'ok' : e.result === 'refused' || e.result === 'skipped' ? 'quiet' : 'warn';
   // the same refusal again at every look while something else worked: one entry, counted (`times`)
-  const label = e.result === 'refused' && Number(e.times) > 1 ? T('live.result.refused_times', { n: Number(e.times) }) : T(`live.result.${e.result}`);
+  const label = e.result === 'refused' && Number(e.times) > 1 ? T('live.result.refused_times', { n: Number(e.times) })
+    : skip === 'on_pool' ? T('live.result.on_pool') : T(`live.result.${e.result === 'skipped' ? 'skipped' : e.result}`);
   meta.append(chip(label, cls, e.rel || ''), el('span', '', fmt.date(e.time)),
     el('span', '', [e.user || T('watch.someone'), e.device || e.client].filter(Boolean).join(' · ')), el('span', '', e.server || ''));
   if (e.bytes) meta.appendChild(el('span', '', fmt.size(e.bytes)));
@@ -1430,6 +1435,7 @@ function liveEntryRow(e) {
   if (Number(e.episodes) > 0) meta.appendChild(el('span', '', T('live.more_episodes', { n: Number(e.episodes) })));
   main.appendChild(meta);
   const line = e.result === 'fetched' ? liveSwitchText(e.switch)
+    : skip ? T(`live.skip.${skip}`, { user: e.user || T('watch.someone') })
     : T(e.result === 'refused' ? 'live.line.refused' : 'live.line.not_fetched', { why: liveWhy(e.why || 'failed') });
   if (line) main.appendChild(el('div', 'row-meta jo-live-line', line));
   // round 13: the disk(s) and parity put to sleep afterwards — or which stay awake and why (nothing while it was off)

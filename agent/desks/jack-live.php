@@ -52,6 +52,10 @@ const JACK_LIVE_HOLD_STOP  = 1800;        // s more for the file in flight after
 const JACK_LIVE_HOLD_END   = 60;          // s for the fetch to end after that; still there: the run doesn't start (never beside a copy)
 const JACK_LIVE_HOLD_EVERY = 5;           // s between two looks while a run waits
 const JACK_LIVE_HOLDERS    = ['jack', 'moverelli', 'backup'];
+// a playback the look passed over, said in his list once per playback (1.97.4, a user: «live» on, his budget full from the
+// night run, and his page said only «nothing fetched yet»): what the owner can act on or should know. Never what passes by
+// itself (waiting, paused, tried, busy, one at a time: an entry a minute), nor not_his_share / not_on_array (as before)
+const JACK_LIVE_SKIP_TOLD  = ['budget', 'room', 'not_his', 'on_pool'];
 
 $GLOBALS['jackLiveLook'] = null;         // the look child at work: ['process', 'since'] — null otherwise
 $GLOBALS['jackLiveLast'] = 0;            // when the last look was started (hrtime, s)
@@ -195,12 +199,14 @@ function jackLiveKey(int $inst, array $s): string
  * lookups, asked in this order and only as far as needed: rel(inst, path) → his share's relative path or null; on_pool(rel);
  * disk(rel) → «diskN» (system.LOCATION) or null; size(rel, disk) → bytes or null; room(size) → null (fits) or why not.
  * Among those that pass, the one playing longest. Answer: {candidate: ?{inst, server, type, url, session, rel, disk, size},
- * seen, why: key => why not}.
+ * seen, why: key => why not, skipped: key => {why, inst, server, type, session, rel?, size?} — a reason of JACK_LIVE_SKIP_TOLD,
+ * only for a playback past the wait (a viewer not his too: a short look in is no news)}. `seen` keeps a playback's `skip`
+ * (the reason already said in his list: jackLiveLookJob()).
  */
 function jackLiveCandidates(array $looked, array $seen, array $o): array
 {
     $now = (int) $o['now'];
-    $new = $why = $pass = [];
+    $new = $why = $pass = $skip = [];
     foreach ($looked as $l) {
         foreach ($l['sessions'] ?? [] as $s) {
             if ($s['path'] === '') {
@@ -212,9 +218,14 @@ function jackLiveCandidates(array $looked, array $seen, array $o): array
                 continue;
             }
             $was = $seen[$key] ?? null;
-            $new[$key] = ['first' => is_int($was['first'] ?? null) && $was['first'] <= $now ? $was['first'] : $now];
+            $new[$key] = ['first' => is_int($was['first'] ?? null) && $was['first'] <= $now ? $was['first'] : $now]
+                       + (is_string($was['skip'] ?? null) ? ['skip' => $was['skip']] : []);
+            $told = ['inst' => (int) $l['inst'], 'server' => (string) $l['server'], 'type' => (string) $l['type'], 'session' => $s];
             if ($o['valid'] && !in_array($s['user_id'], $o['valid'], true)) {
                 $why[$key] = 'not_his';
+                if ($now - $new[$key]['first'] >= (int) $o['wait']) {
+                    $skip[$key] = ['why' => 'not_his'] + $told;
+                }
                 continue;
             }
             $rel = ($o['rel'])((int) $l['inst'], $s['path']);
@@ -244,8 +255,10 @@ function jackLiveCandidates(array $looked, array $seen, array $o): array
             $why[$key] = 'one_at_a_time';
             continue;
         }
+        $told = ['inst' => (int) $l['inst'], 'server' => (string) $l['server'], 'type' => (string) $l['type'], 'session' => $s, 'rel' => $rel];
         if (($o['on_pool'])($rel)) {
             $why[$key] = 'on_pool';
+            $skip[$key] = ['why' => 'on_pool'] + $told;
             continue;
         }
         $disk = ($o['disk'])($rel);
@@ -257,6 +270,9 @@ function jackLiveCandidates(array $looked, array $seen, array $o): array
         $room = ($o['room'])($size);
         if ($room !== null) {
             $why[$key] = $room;
+            if (in_array($room, JACK_LIVE_SKIP_TOLD, true)) {
+                $skip[$key] = ['why' => $room, 'size' => $size] + $told;
+            }
             continue;
         }
         $candidate = ['inst' => (int) $l['inst'], 'server' => (string) $l['server'], 'type' => (string) $l['type'], 'url' => (string) $l['url'],
@@ -266,7 +282,7 @@ function jackLiveCandidates(array $looked, array $seen, array $o): array
         uasort($new, fn (array $a, array $b): int => $b['first'] <=> $a['first']);
         $new = array_slice($new, 0, JACK_LIVE_SEEN_MAX, true);
     }
-    return ['candidate' => $candidate, 'seen' => $new, 'why' => $why];
+    return ['candidate' => $candidate, 'seen' => $new, 'why' => $why, 'skipped' => $skip];
 }
 
 /** Room on the pool for one more file: Ms. Moverelli's limit (or his own minimum free space) after it, and his budget in total */
@@ -358,6 +374,14 @@ function jackLiveLookJob(array $o = []): int
         'room' => fn (int $size): ?string => jackLiveRoom($cfg, $host, $size, jackLiveHeld($list)),
     ]);
     $c = $r['candidate'];
+    // what it passed over, said once per playback (and reason): his list, `skip` in the seen file — never once a minute
+    foreach ($r['skipped'] as $key => $k) {
+        if (!isset($r['seen'][$key]) || ($r['seen'][$key]['skip'] ?? null) === $k['why']) {
+            continue;
+        }
+        $r['seen'][$key]['skip'] = $k['why'];
+        jackLiveRemember(jackLiveSkipEntry((string) $key, $k, (int) ($o['time'] ?? time())), $dir);
+    }
     writeAtomic("$runDir/" . JACK_LIVE_SEEN, jsonEncode($r['seen']), 0600, 0, 0);
     if ($c === null) {
         return 0;
@@ -372,6 +396,19 @@ function jackLiveLookJob(array $o = []): int
         return 1;
     }
     return 0;
+}
+
+/**
+ * A playback the look passed over, as an entry of his list (the fields of jackLiveJob()'s, as far as known): `result`
+ * skipped, `why`, `play` — the playback (jackLiveKey(), hashed: a session's ids stay out of his data folder)
+ */
+function jackLiveSkipEntry(string $key, array $k, int $time): array
+{
+    $s = $k['session'];
+    return ['time' => $time, 'server' => $k['server'], 'type' => $k['type'], 'user' => $s['user'], 'title' => $s['title']]
+        + (isset($k['rel']) ? ['rel' => $k['rel']] : []) + (is_int($k['size'] ?? null) ? ['bytes' => $k['size']] : [])
+        + ['method' => $s['method'], 'client' => $s['client'], 'device' => $s['device'], 'result' => 'skipped', 'why' => $k['why'],
+           'play' => substr(hash('sha256', 'uso-jack-live:' . $key), 0, 16)];
 }
 
 // ===================================================================== the agent's side: his tick
@@ -659,11 +696,20 @@ function jackLiveEntries(string $dir = JACK_DATA): array
         fn ($e) => is_array($e) && is_int($e['time'] ?? null) && is_string($e['result'] ?? null)));
 }
 
-/** One more entry, newest first — the same refusal of the same playback again (every look while the mover works): one entry, counted */
+/**
+ * One more entry, newest first — the same refusal of the same playback again (every look while the mover works): one entry,
+ * counted. A playback passed over (`skipped`) is said once: the same playback and reason (`play`, and rel/why/user/server
+ * as for a refusal) anywhere in the list — after a pause, an agent's restart (the look's `skip` lives in RAM) — adds nothing.
+ */
 function jackLiveRemember(array $entry, string $dir = JACK_DATA): void
 {
     jackDataDir($dir);
     $old = jackLiveEntries($dir);
+    $same = array_flip(['rel', 'why', 'user', 'server', 'play']);
+    if (($entry['result'] ?? '') === 'skipped'
+        && array_filter($old, fn (array $e): bool => ($e['result'] ?? '') === 'skipped' && array_intersect_key($e, $same) == array_intersect_key($entry, $same))) {
+        return;
+    }
     $top = $old[0] ?? null;
     if (($entry['result'] ?? '') === 'refused' && is_array($top) && ($top['result'] ?? '') === 'refused'
         && array_intersect_key($top, array_flip(['rel', 'why', 'user', 'server'])) == array_intersect_key($entry, array_flip(['rel', 'why', 'user', 'server']))) {
