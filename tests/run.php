@@ -3011,6 +3011,79 @@ function testJackReserveSleep(): void
     $live = (string) file_get_contents(OFFICE_DIR . '/agent/desks/jack-live.php');
     check('run sleep: no second copy — jackRunSleep() hands over to jackLiveSleep(), emcmd only in jackLiveSleepHost()',
         str_contains($live, "\$r = jackLiveSleep(\$due['disks'], \$due['parity'], jackLiveSleepHost(") && substr_count($live, '"cmdSpindown=$name"') === 1);
+
+    // (G5) the joint run (seen on the owner's server, 2026-12-05): Ms. Moverelli's Smart Mover gave back 34 files to disk1,
+    // disk2 and disk4, his step only knew disk2 — only disk2 and parity went to sleep. Her moves are in her moved list
+    // (CUSTOMMOVER_MOVED, every file: `recent` keeps 50), each asked where it lies now (jackLiveDisk(): system.LOCATION)
+    mkdir("$t/her", 0700, true);
+    $lines = [];
+    foreach (range(1, 34) as $i) {
+        $lines[] = json_encode(['to' => 'array', 'name' => sprintf('Filme/F%02d/f.mkv', $i)]);
+    }
+    file_put_contents("$t/her/" . MOVERELLI_MOVED, implode("\n", $lines) . "\n");
+    $where = fn (string $name): string => ($i = (int) substr($name, 7, 2)) <= 16 ? 'disk1' : ($i <= 26 ? 'disk2' : 'disk4');
+    $asked = [];
+    $getfattr = function (array $cmd) use (&$asked, $where): array { $asked[] = $cmd; return [0, $where(substr(end($cmd), strlen('/mnt/user/'))) . "\0"]; };
+    $her = ['settings' => [], 'run' => $getfattr];
+    $moved = moverelliMoved("$t/her");
+    same('run sleep, joint run: her moved list read whole — 34 files to the array', [34, [], false], [count($moved['names']), $moved['from'], $moved['cut']]);
+    $calls = [];
+    $GLOBALS['jackRunSleepNight'] = null;
+    $GLOBALS['jackRunSleepDue'] = ['due' => ['disks' => ['disk2'], 'parity' => true, 'unknown' => false], 'entry' => ['tool' => 'embycache', 'mode' => 'run', 'started' => 1000]];
+    jackRunSleepAfterJob(true, $o);
+    jackRunSleepHer($moved, '/mnt/user', $her);
+    jackRunSleepNight('ok', $o);
+    same('run sleep, joint run: his disk2 and her disk1, disk2, disk4 — all three and parity, once; each of her files asked through /mnt/user by system.LOCATION',
+        [[['disks' => ['disk1', 'disk2', 'disk4'], 'parity' => true, 'unknown' => false]], 34, ['getfattr', '--only-values', '-n', 'system.LOCATION', '/mnt/user/Filme/F01/f.mkv']],
+        [$calls, count($asked), $asked[0] ?? null]);
+    // … and through the shared helper: all three and parity asked of Unraid (the stand-in Unraid of (G4), disk1 and disk4 added)
+    $w['ini']['disk1'] = ['name' => 'disk1', 'device' => 'sdb', 'type' => 'Data', 'status' => 'DISK_OK', 'rotational' => '1', 'spundown' => '0', 'spindownDelay' => '-1'];
+    $w['ini']['disk4'] = ['name' => 'disk4', 'device' => 'sdd', 'type' => 'Data', 'status' => 'DISK_OK', 'rotational' => '1', 'spundown' => '0', 'spindownDelay' => '-1'];
+    $w['ini']['disk2']['spindownDelay'] = '-1';
+    $w['ini']['disk2']['spundown'] = $w['ini']['parity']['spundown'] = '0';
+    $w['calls'] = [];
+    $merged = array_shift($calls);
+    $r = jackRunSleep(is_array($merged) ? $merged : [], [], "$t/data", "$t/ram", $host());
+    same('run sleep, joint run: disk1, disk2, disk4 and parity spun down', ['slept', ['disk1', 'disk2', 'disk4', 'parity']], [$r['result'], $w['calls']]);
+    // his step moved nothing, hers did: the sleep still comes (onto his step's entry); the disks she moved from too
+    $calls = $asked = [];
+    $GLOBALS['jackRunSleepDue'] = ['due' => null, 'entry' => ['tool' => 'embycache', 'mode' => 'run', 'started' => 1000]];
+    jackRunSleepAfterJob(true, $o);
+    jackRunSleepHer(['names' => ['Filme/F30/f.mkv'], 'from' => ['disk3', 'cache'], 'cut' => false], '/mnt/user', $her);
+    jackRunSleepNight('ok', $o);
+    same('run sleep, joint run: his step moved nothing — her disk4 (moved to) and disk3 (moved from), parity', [['disks' => ['disk3', 'disk4'], 'parity' => true, 'unknown' => false]], $calls);
+    // a file not answered, a list cut short: the rest still put to sleep, said as «not all known»
+    $calls = [];
+    $GLOBALS['jackRunSleepDue'] = ['due' => null, 'entry' => ['tool' => 'embycache', 'mode' => 'run', 'started' => 1000]];
+    jackRunSleepAfterJob(true, $o);
+    jackRunSleepHer(['names' => ['Filme/F01/f.mkv', 'Filme/gone.mkv'], 'from' => [], 'cut' => false], '/mnt/user',
+        ['run' => fn (array $c): array => str_contains(end($c), 'gone') ? [1, ''] : [0, "disk1\0"]] + $her);
+    jackRunSleepNight('ok', $o);
+    same('run sleep, joint run: one of her files not answered — disk1 and parity, «not all known»', [['disks' => ['disk1'], 'parity' => true, 'unknown' => true]], $calls);
+    // no real step of his in the night (he refused, or her part alone): her moves are not his option — nothing
+    $calls = $asked = [];
+    $GLOBALS['jackRunSleepNight'] = $GLOBALS['jackRunSleepDue'] = null;
+    jackRunSleepHer($moved, '/mnt/user', $her);
+    jackRunSleepNight('ok', $o);
+    same('run sleep, joint run: no step of his — her moves alone put nothing to sleep', [], $calls);
+    // run_sleep off: her files never asked; the joint run stopped: nothing
+    $asked = [];
+    jackRunSleepHer($moved, '/mnt/user', ['settings' => ['run_sleep' => false]] + $her);
+    same('run sleep, joint run: switched off — none of her files asked', [[], null], [$asked, $GLOBALS['jackRunSleepNight'] ?? null]);
+    $GLOBALS['jackRunSleepDue'] = ['due' => null, 'entry' => ['tool' => 'embycache', 'mode' => 'run', 'started' => 1000]];
+    jackRunSleepAfterJob(true, $o);
+    jackRunSleepHer($moved, '/mnt/user', $her);
+    jackRunSleepNight('stopped', $o);
+    same('run sleep, joint run: stopped — not called', [], $calls);
+    // her moved list: a line not in its shape, a last line cut short — «not all known», never taken
+    file_put_contents("$t/her/" . MOVERELLI_MOVED, "{\"to\":\"array\",\"name\":\"A/a.mkv\"}\n{\"to\":\"array\",\"name\":\"../etc/x\"}\n{\"from\":\"disk2\"}\n{\"from\":\"cache\"}\n{\"to\":\"array\",\"na");
+    same('run sleep, joint run: her list with a «..» name, a pool and a last line cut short — those left out, «not all known»',
+        ['names' => ['A/a.mkv'], 'from' => ['disk2'], 'cut' => true], moverelliMoved("$t/her"));
+    same('run sleep, joint run: no list (a dry run, an older Smart Mover) — nothing', ['names' => [], 'from' => [], 'cut' => false], moverelliMoved("$t/nothing"));
+    // the night asks right after each of her real steps while he takes part; her job gives the Smart Mover the list
+    check('run sleep, joint run: nightrun.php asks after her real step while he takes part; moverelliJob() hands the Smart Mover CUSTOMMOVER_MOVED on a real run',
+        preg_match('/\$recent = \(readJson\("\$dir\/status\.json"\) \?\? \[\]\)\[\'recent\'\] \?\? \[\];\n.*?if \(\$mode === \'run\' && \$jack && !isset\(\$n\[\'jack_out\'\]\)\) \{\n\s+\(\$h\[\'jack_sleep_her\'\]\)\(\);/s', $night) === 1
+        && str_contains((string) file_get_contents(OFFICE_DIR . '/agent/desks/moverelli.php'), "'CUSTOMMOVER_MOVED' => \"\$dir/\" . MOVERELLI_MOVED"));
     $GLOBALS['jackRunSleepDue'] = $GLOBALS['jackRunSleepNight'] = null;
 
     // (page) the run's summary line, the live box's title, the setup's fields
@@ -59686,7 +59759,9 @@ function testMoverelliFill(): void
 
     // 1. only X (2026-10-14): the age first (z), then the oldest of the rest (y) until below X; x, w stay, the excluded e never
     [$t, $env] = $tree($files, $ini, 500, true, ['Docs'], true);
+    $env['CUSTOMMOVER_MOVED'] = "$t/moved.jsonl";
     $st = $run($env, false);
+    check('fill dry: CUSTOMMOVER_MOVED — a dry run writes no list', !file_exists("$t/moved.jsonl"));
     same('fill dry: the age step (z), then the oldest of the rest (y) until the estimate is below X (80 %)',
         [['z', 'y'], ['state' => 'dry', 'files' => 2, 'moved' => 0, 'pool' => 'cache', 'until' => '80', 'pool_used' => '80', 'pool_now' => '60', 'fill' => true, 'reached' => true]],
         [$dryList($t), $sh($st)]);
@@ -59700,6 +59775,8 @@ function testMoverelliFill(): void
     $recent = $st['recent'] ?? null;
     same('fill run: the status names the files done (recent) — the age step\'s and the fill\'s, from the pool to the array',
         [['Docs/z', 100, 'cache', 'array'], ['Docs/y', 100, 'cache', 'array']], array_map(fn ($r) => [$r['name'] ?? null, $r['bytes'] ?? null, $r['from'] ?? null, $r['to'] ?? null], (array) $recent));
+    same('fill run: CUSTOMMOVER_MOVED — every file moved to the array by its name, the age step\'s and the fill\'s (Jack Streamer\'s sleep after the joint run)',
+        ['{"to":"array","name":"Docs/z"}', '{"to":"array","name":"Docs/y"}'], file("$t/moved.jsonl", FILE_IGNORE_NEW_LINES) ?: null);
 
     // 2. oldest first ACROSS the pool, by the younger of birth (else ctime) and mtime: made a, b, c, d (Filme, Docs mixed),
     // a written again last (touched lately = new) — b, c go, d and a stay; per share it would have been Docs first
@@ -62235,7 +62312,8 @@ SH);
     chmod("$t/bin/move", 0755);
     $env = ['CUSTOMMOVER_INI' => "$t/ini", 'CUSTOMMOVER_SHARES_DIR' => "$t/shares", 'CUSTOMMOVER_MNT' => "$t/mnt", 'CUSTOMMOVER_LOG' => "$t/log",
             'CUSTOMMOVER_LOCK' => "$t/lock", 'CUSTOMMOVER_STATUS' => "$t/st.json", 'CUSTOMMOVER_ZFS' => '/nonexistent-zfs', 'CUSTOMMOVER_MOVER_BIN' => "$t/bin/move",
-            'CUSTOMMOVER_STOP' => "$t/stop", 'CUSTOMMOVER_IGNORE_MOVER' => '1', 'MOVE_ROOT' => "$t/mnt", 'MOVE_LOG' => "$t/moved", 'MOVE_CALLS' => "$t/calls"];
+            'CUSTOMMOVER_STOP' => "$t/stop", 'CUSTOMMOVER_IGNORE_MOVER' => '1', 'MOVE_ROOT' => "$t/mnt", 'MOVE_LOG' => "$t/moved", 'MOVE_CALLS' => "$t/calls",
+            'CUSTOMMOVER_MOVED' => "$t/office-moved.jsonl"];
     $sm = OFFICE_DIR . '/smartmover/custommover_run.sh';
     $handed = fn () => file_exists("$t/moved") ? file("$t/moved", FILE_IGNORE_NEW_LINES) : [];
     $calls = fn () => file_exists("$t/calls") ? count(file("$t/calls")) : 0;
@@ -62274,6 +62352,13 @@ SH);
     $recent = array_column($st['recent'] ?? [], 'name');
     check('prefer per disk: the last files done named by share and the path below the disk', in_array('Pics/a/40.jpg', $recent, true) && in_array('Docs/d.txt', $recent, true),
         json_encode($recent));
+    // CUSTOMMOVER_MOVED (Jack Streamer's sleep after the joint run): the file moved to the array by its name, each array disk
+    // moved from once — all of them (recent keeps 50); read back by moverelliMoved()
+    $moved = file("$t/office-moved.jsonl", FILE_IGNORE_NEW_LINES) ?: [];
+    same('prefer per disk: CUSTOMMOVER_MOVED — Docs/d.txt to the array; disk1 and disk2 moved from, each once; nothing else',
+        [['{"to":"array","name":"Docs/d.txt"}'], ['{"from":"disk1"}', '{"from":"disk2"}'], 3],
+        [array_values(array_filter($moved, fn ($l) => str_contains($l, '"to"'))), array_values(array_filter($moved, fn ($l) => str_contains($l, '"from"'))), count($moved)]);
+    same('prefer per disk: … moverelliMoved() reads it whole', ['names' => ['Docs/d.txt'], 'from' => ['disk1', 'disk2'], 'cut' => false], moverelliMoved($t));
 
     // stop after this file: asked while the 3rd file of Pics moves (Docs before it, alphabetically) — 3 moved, the 38 others never
     // handed over (left)

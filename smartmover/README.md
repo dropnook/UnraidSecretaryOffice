@@ -59,6 +59,9 @@
 >   call, the pool re-read after each; a dry run estimates the same from the sizes. The age rule itself stays per
 >   share (`age_stat`). The status (and the live status) carry `recent`: the last 50 files done
 >   `[{name: <share>/<rel>, bytes, from: <pool>, to: array|<pool>}]` (the office's night picture).
+> * `CUSTOMMOVER_MOVED` (2026-12-05, Jack Streamer's sleep after the joint run): a real run makes this file anew and adds a
+>   JSON line for every file it moved to the array (`{"to":"array","name":<share>/<rel>}`) and one for every array disk it
+>   moved from (`{"from":"diskN"}`) — all of them, unlike `recent`. The office asks each name's disk afterwards.
 > * `CUSTOMMOVER_FILL_MAX_BYTES` (+ optional `CUSTOMMOVER_FILL_MAX_POOL`, 2026-10-13, the office's night run with Jack Streamer):
 >   the fill moves at most this many bytes in this run, on that pool (empty: every pool); `0` = no fill there. With it the
 >   fill starts at/above the *target* (the office already decided that something must go, and how much); a file that would

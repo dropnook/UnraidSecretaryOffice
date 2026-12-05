@@ -305,6 +305,9 @@ function nightHost(?array $h = null): array
         'jack_job'    => $n['jack_job'] ?? fn (array $args): int => jackJob('embycache', $args),
         // Jack Streamer's «afterwards put the disks to sleep» (1.97.4, jack-live.php): once the joint run has finished
         'jack_sleep'  => $n['jack_sleep'] ?? fn (?string $result) => function_exists('jackRunSleepNight') ? jackRunSleepNight($result) : null,
+        // … and the array disks her real step used while he takes part (every file she moved to the array: moverelliMoved())
+        'jack_sleep_her' => $n['jack_sleep_her'] ?? fn () => function_exists('jackRunSleepHer')
+            ? jackRunSleepHer(moverelliMoved($h['dir']), rtrim((string) ($h['mnt'] ?? '/mnt'), '/') . '/user') : null,
         'her_job'     => $n['her_job'] ?? fn (array $args, array $hh): int => moverelliJob($args, $hh),
         'jack_status' => $n['jack_status'] ?? fn (): array => (array) (readJson(JACK_DATA . '/status.json') ?? []),
         // each step's own output (the tools write it anew each run): the night keeps all of them (night-output.txt)
@@ -665,6 +668,11 @@ function nightSteps(string $mode, string $by, int $waited, array $h, ?array $ord
             $exit = ($h['her_job'])(array_merge([$mode, '--night'], $from, $jack && !isset($n['jack_out']) ? [] : $out, $extra), $h);
             $last = moverelliHistory($dir)[0] ?? [];
             $recent = (readJson("$dir/status.json") ?? [])['recent'] ?? [];
+            // Jack Streamer's sleep after the joint run (1.97.4 `run_sleep`): the array disks her real step used, asked now
+            // (before his fill could take a file back) — only while he takes part; his own steps' disks come from his run
+            if ($mode === 'run' && $jack && !isset($n['jack_out'])) {
+                ($h['jack_sleep_her'])();
+            }
             nightOutputAdd($dir, "Ms. Moverelli · $phase · round {$n['round']}", ($h['her_output'])());
         }
         $n['picture']['files'] = array_slice(array_merge($n['picture']['files'], nightFiles($recent, $who)), -NIGHT_FILES_MAX);

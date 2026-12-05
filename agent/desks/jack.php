@@ -3503,7 +3503,10 @@ function jackJobRun(string $tool, array $args, array $live = []): int
     jackRemember(['tool' => $tool, 'mode' => $mode, 'by' => $by, 'from' => $from, 'started' => $started, 'finished' => time(),
                   'exit' => $exit, 'result' => $result, 'status' => jackStatusShort($status)] + $note);
     // 1.97.4 `run_sleep`: a real run that moved something leaves its disks for the sleep after it (jackJob(), jack-live.php)
-    if ($tool === 'embycache' && function_exists('jackRunSleepDue') && ($due = jackRunSleepDue($mode, $exit, $status)) !== null) {
+    // — inside the joint run a real step that ended ok though it moved nothing too: Ms. Moverelli's moves of the night go to
+    // sleep after it (jackRunSleepHer())
+    if ($tool === 'embycache' && function_exists('jackRunSleepDue') && (($due = jackRunSleepDue($mode, $exit, $status)) !== null
+            || ($by === 'night' && $mode === 'run' && $exit === 0 && ($status['result'] ?? null) === 'ok'))) {
         $GLOBALS['jackRunSleepDue'] = ['due' => $due, 'entry' => ['tool' => $tool, 'mode' => $mode, 'started' => $started]];
     }
     try {

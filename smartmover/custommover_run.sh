@@ -58,6 +58,10 @@
 #   CUSTOMMOVER_FILL_UNTIL_BYTES  USO (2026-10-14, the office's night run): on that pool (CUSTOMMOVER_FILL_UNTIL_POOL, empty:
 #                             every pool) the fill goes — all its shares with a trigger, oldest first — while the pool uses
 #                             more than this many bytes (below X: the room Jack Emby fetches into afterwards), not by percent
+#   CUSTOMMOVER_MOVED         USO (2026-12-05, Jack Streamer's sleep after the joint run): a file a real run makes anew and
+#                             adds one JSON line to for each file it moved to the array ({"to":"array","name":<share>/<rel>})
+#                             and once for each array disk it moved from ({"from":"diskN"}) — every one, uncapped (the
+#                             status's `recent` keeps only the last 50)
 #   CUSTOMMOVER_SETTLE        USO (2026-10-15): seconds a real fill waits for the pool's reading to catch up once the bytes
 #                             it moved cover what the pool was over (default 30; tests 0) — see «moved enough» in fill_pool
 # Upstream (helmi1987/custom-mover-for-unraid) this copy matches: 3bee448, with
@@ -142,6 +146,18 @@ FILL_UNTIL_B="${CUSTOMMOVER_FILL_UNTIL_BYTES:-}"   # USO: the night's room for J
 FILL_UNTIL_POOL="${CUSTOMMOVER_FILL_UNTIL_POOL:-}"
 SETTLE_S="${CUSTOMMOVER_SETTLE:-30}"              # USO: the fill's wait for the pool's reading (seconds)
 [[ "$SETTLE_S" =~ ^[0-9]{1,4}$ ]] || SETTLE_S=30
+MOVED_FILE="${CUSTOMMOVER_MOVED:-}"               # USO: every file moved to the array, every array disk moved from (JSON lines)
+declare -A MOVED_FROM=()
+moved_add() {  # name to src-file — USO «moved»: a file moved to the array by its name; an array disk moved from once
+    [[ -n "$MOVED_FILE" && "$DRY_RUN" == false ]] || return 0
+    local d
+    [[ "$2" == array ]] && printf '{"to":"array","name":%s}\n' "$(json_str "$1")" >> "$MOVED_FILE" 2>/dev/null
+    if [[ "$3" == "$MNT"/disk[0-9]*/* ]]; then
+        d=${3#"$MNT/"}; d=${d%%/*}
+        [[ "$d" =~ ^disk[0-9]{1,3}$ && -z "${MOVED_FROM[$d]:-}" ]] && { MOVED_FROM[$d]=1; printf '{"from":"%s"}\n' "$d" >> "$MOVED_FILE" 2>/dev/null; }
+    fi
+    return 0
+}
 
 usage() {  # prints the header comment block above
     awk 'NR > 2 && /^# =====/ { exit } NR > 2 { sub(/^# ?/, ""); print }' "$0"
@@ -1160,6 +1176,7 @@ move_batch() {  # share src dest
     fi
     rm -f "$mover_out"
     for f in "${MOVED[@]:$(( ${#MOVED[@]} > 50 ? ${#MOVED[@]} - 50 : 0 ))}"; do rel_of "$f" "$src"; recent_add "$name/$REL" "${SIZE_OF[$f]:-0}" "$CUR_FROM" "$dest"; done
+    if [[ -n "$MOVED_FILE" ]]; then for f in "${MOVED[@]}"; do rel_of "$f" "$src"; moved_add "$name/$REL" "$dest" "$f"; done; fi
     # USO «per disk», «empty folders»: the source's empty folders as Unraid's mover leaves them (its second pass, one
     # move binary for all); after a stop only the empty parents of what moved, at once
     if [[ "$STOPPED" == false ]]; then
@@ -1342,6 +1359,7 @@ fill_pool() {  # pool
                 F_GONE[$own]+="$f"$'\n'
                 ends_ws "$f" || office_sync_moved "$f" "$own" "${FS_SRC[$own]}" "${FS_DEST[$own]}"
                 recent_add "$own/${f#"${FS_SRC[$own]}/"}" "$sz" "$pool" "${FS_DEST[$own]}"
+                moved_add "$own/${f#"${FS_SRC[$own]}/"}" "${FS_DEST[$own]}" "$f"
             fi
             pool_used_pct "$pool"
             [[ -n "$POOL_USED" ]] && pct=$POOL_USED
@@ -1584,6 +1602,8 @@ if [[ "$LIST_ONLY" == false ]]; then
     fi
     if [[ "$DRY_RUN" == false ]]; then
         [[ -n "$MOVER_BIN" && -x "$MOVER_BIN" ]] || die "move binary not found or not executable: '${MOVER_BIN:-<empty>}' (set mover_bin in $INI_FILE)"
+        # USO «moved»: this run's list, made anew (inside the lock: never another run's)
+        [[ -n "$MOVED_FILE" ]] && { : > "$MOVED_FILE"; } 2>/dev/null
     fi
 else
     echo "Shares discovered in $SHARES_DIR (mode yes/prefer only):"

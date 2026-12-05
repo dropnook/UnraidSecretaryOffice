@@ -36,6 +36,8 @@ const MOVERELLI_SHARE     = '/^[\w.\- ]{1,64}$/uD';     // a share name she writ
 const MOVERELLI_KEPT_NAME = '#^[A-Za-z0-9][\w.:-]{0,254}/[\w.\- ]{1,64}$#uD';   // a share's dataset a run left standing: <pool>/<share>
 const MOVERELLI_KEPT_DAYS = 30;             // … remembered from her runs of this many days
 const MOVERELLI_LEFT_CODES = ['ws', 'copy', 'said', 'busy', 'stopped'];   // Smart Mover's reasons a file stayed (status `left_codes`)
+const MOVERELLI_MOVED     = 'office-moved.jsonl';    // a real run's every file moved to the array, every array disk moved from (CUSTOMMOVER_MOVED)
+const MOVERELLI_MOVED_MAX = 16 << 20;                 // … read at most this much (beyond: «not all known»)
 // (2026-10-14: only X — move_until_used_below, the offset and jack_min_percent are gone; officeMigratePoolX() takes them out)
 // which date counts (2026-10-14): always the younger of created (birth, else ctime) and modified — Smart Mover's office
 // value age_stat=newest, written by the office for all, never a setting
@@ -1616,6 +1618,7 @@ function moverelliJob(array $args, ?array $h = null): int
     jackWaitEnd($wait, $h['waitdir'], 'moverelli');
     @unlink("$dir/status.json");
     @unlink("$dir/office-stop.json");
+    @unlink("$dir/" . MOVERELLI_MOVED);
     // inside the night: «Stop after this file» asked while this job started (the night named her the tool at work, then
     // the line above took her stop file away) — asked again, so the run stops after its first file instead of at its end
     if ($by === 'night' && is_file("$dir/night-stop.json")) {
@@ -1626,7 +1629,8 @@ function moverelliJob(array $args, ?array $h = null): int
             'CUSTOMMOVER_STATUS' => "$dir/status.json", 'CUSTOMMOVER_STOP' => "$dir/office-stop.json",
             'CUSTOMMOVER_SHARES_DIR' => $h['shares_dir'], 'CUSTOMMOVER_MNT' => $h['mnt'], 'OFFICE_RUN_DIR' => RUN_DIR]
          // a real run: a list that is gone skips its share; a share whose array disks sleep says it wakes them (her log)
-         + ($real ? ['CUSTOMMOVER_EXCLUDES_REQUIRED' => '1', 'CUSTOMMOVER_DISKS_INI' => disksIniFile()] : [])
+         // … and every file it moves to the array, every array disk it moves from (Jack Streamer's sleep after the joint run)
+         + ($real ? ['CUSTOMMOVER_EXCLUDES_REQUIRED' => '1', 'CUSTOMMOVER_DISKS_INI' => disksIniFile(), 'CUSTOMMOVER_MOVED' => "$dir/" . MOVERELLI_MOVED] : [])
          // the night run: Jack Emby's GB first — her fill makes room for his fetch below X (only on his pool)
          + ($room !== null && $roomPool !== null ? ['CUSTOMMOVER_FILL_UNTIL_BYTES' => $room, 'CUSTOMMOVER_FILL_UNTIL_POOL' => $roomPool] : [])
          + $h['env']
@@ -1683,6 +1687,34 @@ function moverelliJob(array $args, ?array $h = null): int
         fwrite(STDERR, "moverelli: notification failed: {$e->getMessage()}\n");
     }
     return $exit;
+}
+
+/**
+ * What her last real run moved on the array (CUSTOMMOVER_MOVED, every file — the status's `recent` keeps only the last 50):
+ * {names: the files moved to the array (<share>/<rel>, as under /mnt/user), from: the array disks moved from («diskN»),
+ * cut: the file was larger than MOVERELLI_MOVED_MAX or a line not in exactly its shape}
+ */
+function moverelliMoved(string $dir = MOVERELLI_DATA): array
+{
+    $text = (string) @file_get_contents("$dir/" . MOVERELLI_MOVED, false, null, 0, MOVERELLI_MOVED_MAX + 1);
+    $cut = strlen($text) > MOVERELLI_MOVED_MAX;
+    $lines = explode("\n", substr($text, 0, MOVERELLI_MOVED_MAX));
+    if (($cut || !str_ends_with($text, "\n")) && array_pop($lines) !== '') {
+        $cut = true;                    // the last line cut short: never taken, the list not whole
+    }
+    $names = $from = [];
+    foreach ($lines as $line) {
+        $l = json_decode($line, true);
+        if (is_array($l) && ($l['to'] ?? null) === 'array' && is_string($l['name'] ?? null) && $l['name'] !== ''
+            && !in_array('..', explode('/', $l['name']), true) && !str_starts_with($l['name'], '/') && count($l) === 2) {
+            $names[] = $l['name'];
+        } elseif (is_array($l) && is_string($l['from'] ?? null) && preg_match('/^disk\d{1,3}$/D', $l['from']) && count($l) === 1) {
+            $from[$l['from']] = true;
+        } elseif ($line !== '') {
+            $cut = true;
+        }
+    }
+    return ['names' => $names, 'from' => array_keys($from), 'cut' => $cut];
 }
 
 /** A run's status for her list of runs: the totals, per share only what it did and its counts */

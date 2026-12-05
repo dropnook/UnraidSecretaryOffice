@@ -1367,6 +1367,8 @@ function jackLiveSleepAfter(array $ask, array $got, array $switched, array $live
  * (`sleep`, the live entries' shape). Never holds the run open or turns it red: it runs after the run is recorded.
  */
 
+const JACK_RUN_SLEEP_HER_LOOK = 2000;    // files Ms. Moverelli moved to the array in one step of the joint run whose disk is asked, at most
+
 /** `run_sleep`: ON unless a real false (an older settings file: on) */
 function jackRunSleepOn(?array $settings): bool
 {
@@ -1398,7 +1400,9 @@ function jackRunSleepMerge(?array $a, ?array $b): ?array
     if ($a === null || $b === null) {
         return $a ?? $b;
     }
-    return ['disks' => array_values(array_unique([...$a['disks'], ...$b['disks']])), 'parity' => $a['parity'] || $b['parity'], 'unknown' => $a['unknown'] || $b['unknown']];
+    $disks = array_values(array_unique([...$a['disks'], ...$b['disks']]));
+    natsort($disks);
+    return ['disks' => array_values($disks), 'parity' => $a['parity'] || $b['parity'], 'unknown' => $a['unknown'] || $b['unknown']];
 }
 
 /**
@@ -1456,15 +1460,68 @@ function jackRunSleepAfterJob(bool $night, array $o = []): void
         $GLOBALS['jackRunSleepNight'] = ['due' => jackRunSleepMerge($GLOBALS['jackRunSleepNight']['due'] ?? null, $due['due']), 'entry' => $due['entry']];
         return;
     }
-    jackRunSleepNow($due, $o);
+    if (is_array($due['due'])) {
+        jackRunSleepNow($due, $o);
+    }
 }
 
-/** The joint run has finished (nightrun.php, after its lock): his steps' due — only when it ended ok or with errors (never stopped) */
+/**
+ * Ms. Moverelli's part of the joint run (nightrun.php, right after each of her real steps while he takes part — before his
+ * fill could take a file back to the pool): the array disks her moves used, added to the joint run's due
+ * (jackRunSleepMerge()). Each file she moved to the array is asked where it lies now (jackLiveDisk(): system.LOCATION through
+ * /mnt/user, at most JACK_RUN_SLEEP_HER_LOOK; beyond, or one not answered: not known), the array disks she moved from are
+ * taken as named; parity with them (she changed the array). $moved: moverelliMoved(). `run_sleep` off: nothing asked.
+ * The sleep itself only once the joint run has finished, onto his step's entry — a night without a real step of his: none.
+ * Never throws. $o (the tests): settings, run (getfattr's stand-in).
+ */
+function jackRunSleepHer(array $moved, string $userPath, array $o = []): void
+{
+    try {
+        $names = is_array($moved['names'] ?? null) ? $moved['names'] : [];
+        $from = is_array($moved['from'] ?? null) ? $moved['from'] : [];
+        $unknown = ($moved['cut'] ?? false) === true;
+        if ($names === [] && $from === [] && !$unknown) {
+            return;
+        }
+        if (!jackRunSleepOn(array_key_exists('settings', $o) ? $o['settings'] : jackReadSettings())) {
+            return;
+        }
+        $disks = [];
+        foreach (array_values($from) as $d) {
+            if (is_string($d) && preg_match('/^disk\d{1,3}$/D', $d)) {
+                $disks[$d] = true;
+            }
+        }
+        foreach (array_values($names) as $i => $name) {
+            if ($i >= JACK_RUN_SLEEP_HER_LOOK) {
+                $unknown = true;
+                break;
+            }
+            $d = is_string($name) ? jackLiveDisk(['user_path' => $userPath], $name, $o['run'] ?? null) : null;
+            if ($d === null) {
+                $unknown = true;
+            } else {
+                $disks[$d] = true;
+            }
+        }
+        $disks = array_map('strval', array_keys($disks));
+        natsort($disks);
+        $GLOBALS['jackRunSleepNight'] = ['due' => jackRunSleepMerge($GLOBALS['jackRunSleepNight']['due'] ?? null,
+            ['disks' => array_values($disks), 'parity' => true, 'unknown' => $unknown]), 'entry' => $GLOBALS['jackRunSleepNight']['entry'] ?? null];
+    } catch (Throwable $e) {
+        logLine("Jack Streamer: Ms. Moverelli's disks of the joint run not known ({$e->getMessage()})");
+    }
+}
+
+/**
+ * The joint run has finished (nightrun.php, after its lock): its due (his steps' and Ms. Moverelli's, jackRunSleepHer()) onto
+ * his last real step's entry — only when it ended ok or with errors (never stopped), and only with a real step of his
+ */
 function jackRunSleepNight(?string $result, array $o = []): void
 {
     $due = $GLOBALS['jackRunSleepNight'] ?? null;
     $GLOBALS['jackRunSleepNight'] = null;
-    if (is_array($due) && in_array($result, ['ok', 'errors', 'missed'], true)) {
+    if (is_array($due) && is_array($due['due'] ?? null) && is_array($due['entry'] ?? null) && in_array($result, ['ok', 'errors', 'missed'], true)) {
         jackRunSleepNow($due, $o);
     }
 }
