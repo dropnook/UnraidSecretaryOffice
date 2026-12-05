@@ -200,7 +200,7 @@ function caretakerTick(): void
     try {
         caretakerAutoUpdateTick($now);      // «Update automatically»: told what finished; at its hour, today's one try
     } catch (Throwable $e) {
-        logLine('Team Lead: automatic update: ' . $e->getMessage());
+        logLine('Caretaker: automatic update: ' . $e->getMessage());
     }
     if ($now - (int) ($GLOBALS['started'] ?? 0) >= CARETAKER_TOUR_AFTER && $now - (int) ($GLOBALS['ctLastScan'] ?? 0) >= CARETAKER_TOUR_EVERY) {
         $GLOBALS['ctLastScan'] = $now;          // a tour that fails isn't tried again every minute

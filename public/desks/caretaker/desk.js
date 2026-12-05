@@ -1026,6 +1026,19 @@ function officeSection() {
   return s;
 }
 
+// a fold the user opened or closed stays so while the page lives (every render builds the section anew; partner.js has its own)
+const folds = new Map();
+function keepFold(det, key, open) {
+  det.open = folds.has(key) ? folds.get(key) : open;
+  let shown = det.open;
+  det.addEventListener('toggle', () => {
+    if (det.open === shown) return;
+    shown = det.open;
+    folds.set(key, det.open);
+  });
+  return det;
+}
+
 /**
  * «Update automatically» (agent: caretaker-autoupdate.php): off by default; the hour (default 04:00) and «Tell me after an
  * update» (off by default) beside it; what the last day brought under it. Each change is saved at once.
@@ -1094,8 +1107,7 @@ function officeAutoRow(a) {
 function officeNotes(list) {
   const notes = (Array.isArray(list) ? list : []).filter((r) => r && typeof r.version === 'string' && Array.isArray(r.sections));
   if (!notes.length) return null;
-  const det = el('details', 'ct-notes');
-  det.open = Office.store('caretaker.notes_open') === '1';
+  const det = keepFold(el('details', 'ct-notes'), 'office-notes', Office.store('caretaker.notes_open') === '1');
   det.addEventListener('toggle', () => Office.store('caretaker.notes_open', det.open ? '1' : null));
   det.appendChild(el('summary', '', T('office_notes', { n: notes.length })));
   if (Office.lang !== 'en') det.appendChild(el('p', 'role ct-notes-lang', T('office_notes_english')));

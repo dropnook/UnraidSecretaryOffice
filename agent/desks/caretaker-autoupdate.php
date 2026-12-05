@@ -79,7 +79,7 @@ function caretakerAutoUpdateSet(array $r): array
     $was = readJson(caretakerAutoUpdateFile()) ?? [];
     @mkdir(DATA_DIR . '/caretaker', 0700, true);
     writeAtomic(caretakerAutoUpdateFile(), jsonEncode(['on' => $on, 'hour' => $hour, 'tell' => $tell] + $was));
-    logLine(sprintf('Team Lead: update automatically %s (daily at %02d:00, tell afterwards: %s)', $on ? 'on' : 'off', $hour, $tell ? 'yes' : 'no'));
+    logLine(sprintf('Caretaker: update automatically %s (daily at %02d:00, tell afterwards: %s)', $on ? 'on' : 'off', $hour, $tell ? 'yes' : 'no'));
     return ['ok' => true, 'state' => caretakerScan()];
 }
 
@@ -199,7 +199,7 @@ function caretakerAutoUpdateTick(int $now, array $h = []): ?string
         // the hour went by while the office wasn't at work (the array stopped, the agent away): said once, tomorrow again
         if ((int) ($h['started'] ?? $GLOBALS['started'] ?? 0) > $at && ($state['missed'] ?? null) !== $today) {
             writeAtomic(caretakerAutoUpdateStateFile(), jsonEncode(['missed' => $today, 'skipped' => ['time' => $now, 'why' => 'away']] + $state));
-            logLine(sprintf('Team Lead: no automatic update today — the office wasn\'t at work at %02d:00 (array stopped or agent away); next try tomorrow', $set['hour']));
+            logLine(sprintf('Caretaker: no automatic update today — the office wasn\'t at work at %02d:00 (array stopped or agent away); next try tomorrow', $set['hour']));
             return 'away';
         }
         return null;
@@ -210,7 +210,7 @@ function caretakerAutoUpdateTick(int $now, array $h = []): ?string
     if ($busy !== null) {
         $state['skipped'] = ['time' => $now, 'why' => $busy];
         writeAtomic(caretakerAutoUpdateStateFile(), jsonEncode($state));
-        logLine(sprintf('Team Lead: automatic update skipped today — %s; next try tomorrow at %02d:00', CT_AU_WHY_LOG[$busy] ?? $busy, $set['hour']));
+        logLine(sprintf('Caretaker: automatic update skipped today — %s; next try tomorrow at %02d:00', CT_AU_WHY_LOG[$busy] ?? $busy, $set['hour']));
         return $busy;
     }
     writeAtomic(caretakerAutoUpdateStateFile(), jsonEncode($state));
@@ -219,10 +219,10 @@ function caretakerAutoUpdateTick(int $now, array $h = []): ?string
     } catch (Throwable $e) {
         $why = $e->getMessage();
         caretakerAutoUpdateResult(['time' => $now, 'result' => 'failed', 'why' => 'launch', 'detail' => mb_substr($why, 0, CT_AU_DETAIL), 'from' => AGENT_VERSION, 'done' => true]);
-        logLine('Team Lead: the automatic update could not be started: ' . $why);
+        logLine('Caretaker: the automatic update could not be started: ' . $why);
         return 'launch';
     }
-    logLine('Team Lead: automatic update: looking for a newer release (Unraid\'s plugin check, through atd)');
+    logLine('Caretaker: automatic update: looking for a newer release (Unraid\'s plugin check, through atd)');
     return 'launched';
 }
 
@@ -259,7 +259,7 @@ function caretakerAutoUpdateJob(array $h = []): int
     @mkdir(dirname($lock), 0700, true);
     $fh = is_link($lock) ? false : @fopen($lock, 'c');
     if ($fh === false || !flock($fh, LOCK_EX | LOCK_NB)) {
-        logLine('Team Lead: automatic update: already running — this start ends here');
+        logLine('Caretaker: automatic update: already running — this start ends here');
         return 0;
     }
     try {
@@ -267,7 +267,7 @@ function caretakerAutoUpdateJob(array $h = []): int
         if ($busy !== null) {
             $state = readJson(caretakerAutoUpdateStateFile()) ?? [];
             writeAtomic(caretakerAutoUpdateStateFile(), jsonEncode(['skipped' => ['time' => $now(), 'why' => $busy]] + $state));
-            logLine('Team Lead: automatic update skipped today — ' . (CT_AU_WHY_LOG[$busy] ?? $busy) . '; next try tomorrow');
+            logLine('Caretaker: automatic update skipped today — ' . (CT_AU_WHY_LOG[$busy] ?? $busy) . '; next try tomorrow');
             return 0;
         }
         $bin = $h['plugin'] ?? CT_AU_PLUGIN_BIN;
@@ -278,27 +278,27 @@ function caretakerAutoUpdateJob(array $h = []): int
         if ($exit !== 0 || !preg_match('/^\d{4}\.\d{2}\.\d{2}[a-z]?\z/', $latest)) {
             $detail = caretakerAutoUpdateLine($out . "\n" . $err) ?: "exit $exit";
             caretakerAutoUpdateResult(['time' => $now(), 'result' => 'failed', 'why' => 'check', 'detail' => $detail, 'from' => AGENT_VERSION, 'done' => true]);
-            logLine("Team Lead: automatic update: Unraid's plugin check failed (exit $exit): $detail");
+            logLine("Caretaker: automatic update: Unraid's plugin check failed (exit $exit): $detail");
             return 1;
         }
         if ($installed !== '' && strcmp($latest, $installed) <= 0) {
             caretakerAutoUpdateResult(['time' => $now(), 'result' => 'current', 'from' => AGENT_VERSION, 'done' => true, 'told' => true]);
-            logLine("Team Lead: automatic update: nothing newer ($installed is the newest)");
+            logLine("Caretaker: automatic update: nothing newer ($installed is the newest)");
             return 0;
         }
         caretakerAutoUpdateResult(['time' => $now(), 'result' => 'running', 'from' => AGENT_VERSION, 'plugin_from' => $installed, 'plugin_to' => $latest, 'done' => false]);
-        logLine("Team Lead: automatic update: $installed → $latest (Unraid's plugin update)");
+        logLine("Caretaker: automatic update: $installed → $latest (Unraid's plugin update)");
         [$exit, $out, $err] = run([$bin, 'update', $plg], CT_AU_UPDATE_WAIT);
         $line = caretakerAutoUpdateLine($out . "\n" . $err);
         // `plugin update` ends 0 only after the new version installed and its .plg is on the flash
         $res = ['time' => $now(), 'from' => AGENT_VERSION, 'plugin_from' => $installed, 'plugin_to' => $latest, 'done' => true];
         if ($exit === 0) {
             caretakerAutoUpdateResult($res + ['result' => 'updated']);
-            logLine("Team Lead: automatic update done: $line");
+            logLine("Caretaker: automatic update done: $line");
             return 0;
         }
         caretakerAutoUpdateResult($res + ['result' => 'failed', 'why' => 'update', 'detail' => $line ?: "exit $exit"]);
-        logLine("Team Lead: automatic update failed (exit $exit): $line");
+        logLine("Caretaker: automatic update failed (exit $exit): $line");
         return 1;
     } finally {
         flock($fh, LOCK_UN);
@@ -348,7 +348,11 @@ function caretakerAutoUpdateTell(int $now): ?string
             officeNotifyLink('#/caretaker/office'), 'caretaker', 'office_updated');
         return 'updated';
     }
-    $why = officeNotifyText('caretaker', 'office_auto_fail.' . (string) ($res['why'] ?? 'update'), [], $lang);
+    $why = match ((string) ($res['why'] ?? '')) {
+        'check'  => officeNotifyText('caretaker', 'office_auto_fail.check', [], $lang),
+        'launch' => officeNotifyText('caretaker', 'office_auto_fail.launch', [], $lang),
+        default  => officeNotifyText('caretaker', 'office_auto_fail.update', [], $lang),
+    };
     $detail = (string) ($res['detail'] ?? '');
     $p = ['from' => $from, 'to' => (string) ($res['plugin_to'] ?? '') ?: '?', 'why' => $why . ($detail !== '' ? " ($detail)" : ''),
           'time' => sprintf('%02d:00', $set['hour'])];
