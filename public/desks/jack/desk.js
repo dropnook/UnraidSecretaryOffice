@@ -254,8 +254,26 @@ function showError(box, error) {
 /** One line about how a run went, from the tool's status — and its wait for a live fetch (jackLiveHold()), if any */
 function runSummary(r) {
   const t = runSummaryBase(r);
-  const w = liveWaitNote(r.live_wait);
+  const w = [liveWaitNote(r.live_wait), ...runSleepNotes(r.sleep)].filter(Boolean).join(' · ');
   return w ? (t ? t + ' · ' + w : w) : t;
+}
+/**
+ * After a regular run (1.97.4 `run_sleep`, jack-live.php jackRunSleep()): «afterwards put to sleep: disk2, parity» and/or
+ * «not put to sleep (disk3): why» — the live entries' shape (liveSleepLines()); off, nothing to do or an older entry: nothing
+ */
+function runSleepNotes(sl) {
+  if (!sl || typeof sl !== 'object' || !['slept', 'partly', 'busy', 'never'].includes(sl.result)) return [];
+  const out = [];
+  const slept = Array.isArray(sl.disks) ? sl.disks.filter((d) => typeof d === 'string') : [];
+  if (slept.length) out.push(T('run_sleep.slept', { disks: slept.map(sleepName).join(', ') }));
+  const by = {};
+  Object.entries(sl.left && typeof sl.left === 'object' ? sl.left : {}).forEach(([n, why]) => { (by[why] = by[why] || []).push(n); });
+  const reasons = Object.entries(by);
+  const whyText = (why) => T(`live.sleep.why.${SLEEP_WHYS.includes(why) ? why : 'io'}`);
+  // nothing slept, one reason for all: the reason alone («not put to sleep: a file on it is open»)
+  if (!slept.length && reasons.length === 1) out.push(T('run_sleep.left_all', { why: whyText(reasons[0][0]) }));
+  else reasons.forEach(([why, names]) => out.push(T('run_sleep.left', { disks: names.map(sleepName).join(', '), why: whyText(why) })));
+  return out;
 }
 /** A run's wait for a live fetch ({seconds, stopped}), pure — '' for none */
 function liveWaitNote(w) {
@@ -664,7 +682,9 @@ function resultBox() {
   const box = el('div', 'box jo-results');
   // why it stopped lies in his list of runs (the run's own entry: the newest EmbyCache run that started)
   const h = (state.history || []).find((r) => r.tool === 'embycache' && !['refused', 'skipped'].includes(r.result));
-  box.appendChild(el('div', '', runSummary({ tool: 'embycache', mode: st.mode, status: st, result: st.result, why: h && h.result === st.result ? h.why : null })));
+  const same = h && h.result === st.result;
+  box.appendChild(el('div', '', runSummary({ tool: 'embycache', mode: st.mode, status: st, result: st.result, why: same ? h.why : null,
+    sleep: same && h.mode === st.mode ? h.sleep : null })));
   if (st.incomplete) box.appendChild(el('div', 'warn-text', T('incomplete')));
   // a trial (What's next, a dry run) writes nothing, his list neither — it comes from a real run (2026-10-29)
   if (['report', 'dry'].includes(st.mode)) box.appendChild(el('div', 'role', T('trial_no_list')));
@@ -1929,6 +1949,8 @@ function initForm() {
       live_wait: Number.isInteger(set.live_wait) && set.live_wait >= 1 && set.live_wait <= LIVE_WAIT_MAX ? set.live_wait : LIVE_WAIT,
       live_switch: set.live_switch === true,     // round 8: the switch inside Unraid with gdb (jack-gdb.php) — the only one
       live_sleep: set.live_sleep !== false,      // round 13: afterwards the disk and parity to sleep — on unless a real false
+      live_reserve: liveReserveOk(set.live_reserve) ? set.live_reserve : LIVE_RESERVE,     // 1.97.4: room for live in the budget, 5–50 %
+      run_sleep: set.run_sleep !== false,        // 1.97.4: after the run the disks and parity to sleep — on unless a real false
     },
   };
   formStart = formKey();
@@ -2139,7 +2161,13 @@ function setPersonBudget(p, value) {
   if (value) form.budgets[p.ids[0]] = value;
 }
 /** Reading from the array as it comes (MediaCache's default), from every disk at once; the way back is always Unraid's move binary (1.65.0) */
-const MORE_DEFAULTS = { array_source: 'user0', parallel_disks: true, themes: false, live: false, live_wait: 2, live_switch: false, live_sleep: true };
+const MORE_DEFAULTS = { array_source: 'user0', parallel_disks: true, themes: false, live: false, live_wait: 2, live_switch: false, live_sleep: true,
+  live_reserve: 10, run_sleep: true };
+/** «live»'s room in the budget in percent (jack-plan.php JACK_PLAN_RESERVE, _MIN, _MAX) */
+const LIVE_RESERVE = 10;
+const LIVE_RESERVE_MIN = 5;
+const LIVE_RESERVE_MAX = 50;
+const liveReserveOk = (n) => Number.isInteger(n) && n >= LIVE_RESERVE_MIN && n <= LIVE_RESERVE_MAX;
 /** «live»: the wait's default and bounds in minutes (jack-live.php JACK_LIVE_WAIT, JACK_LIVE_WAIT_MAX) */
 const LIVE_WAIT = 2;
 const LIVE_WAIT_MAX = 30;
@@ -2156,6 +2184,7 @@ function moreTile() {
     (set.array_source || 'user0') !== MORE_DEFAULTS.array_source ? T('setup.tile.read_disk') : '',
     (typeof set.parallel_disks === 'boolean' ? set.parallel_disks : true) !== MORE_DEFAULTS.parallel_disks ? T('setup.tile.one_by_one') : '',
     (set.themes === true) !== MORE_DEFAULTS.themes ? T('setup.tile.themes') : '',
+    set.run_sleep === false ? T('setup.tile.no_run_sleep') : '',
   ].filter(Boolean);
   return { value: T(set.live === true ? 'setup.tile.live_on' : 'setup.tile.live_off'), sub: other.length ? [other.join(' · ')] : [], alert: false };
 }
@@ -2897,6 +2926,7 @@ function setupMore() {
   f5.appendChild(src);
   f5.appendChild(parallelField(v));
   f5.appendChild(themesField(v));
+  f5.appendChild(runSleepField(v));
   f5.appendChild(liveField(v));
   f5.appendChild(el('p', 'role', T('setup.fixed_paths')));
   s5.appendChild(f5);
@@ -2955,10 +2985,54 @@ function liveField(v) {
   const wait = number(v, 'live_wait', 1, LIVE_WAIT_MAX);
   wait.step = 1;
   more.appendChild(field(T('setup.live_wait'), wait, T('setup.live_wait_hint')));
+  more.appendChild(reserveField(v));
   more.appendChild(switchField(v));
   box.appendChild(more);
   box.appendChild(gdbFlashLine());
   box.appendChild(liveWhat());
+  return box;
+}
+/**
+ * «Room in the budget for playback» (1.97.4, the owner 2026-12-05; under «live», shown only while it is on): a whole percent
+ * 5–50 (10), the size it means beside it, from the budget in the form — «10 % · 200 GB», drawn anew while he types (and
+ * when the budget changes in its part). No budget: no field, one line — nothing is held back.
+ */
+let reserveDraw = () => {};
+let reserveListens = false;
+function reserveField(v) {
+  const box = el('div', 'jo-set jo-live-reserve');
+  const none = el('p', 'role jo-live-reserve-none', T('setup.live_reserve_none'));
+  const input = number(v, 'live_reserve', LIVE_RESERVE_MIN, LIVE_RESERVE_MAX);
+  input.step = 1;
+  const size = el('span', 'jo-live-reserve-size');
+  const row = el('div', 'jo-live-reserve-row');
+  row.append(input, size);
+  const f = field(T('setup.live_reserve'), row, T('setup.live_reserve_hint'));
+  const draw = () => {
+    const gb = budgetGb(v.cache_budget);
+    f.hidden = !(gb > 0);
+    none.hidden = gb > 0;
+    const pct = Number(v.live_reserve);
+    size.textContent = liveReserveOk(pct) ? T('setup.live_reserve_size', { pct, size: gbSize(Math.floor(gb * pct) / 100) }) : '';
+  };
+  input.addEventListener('input', draw);
+  // the budget lies in another part of the form: looked at again whenever anything is typed (one listener for the page)
+  reserveDraw = () => { if (box.isConnected) draw(); };
+  if (!reserveListens) {
+    reserveListens = true;
+    document.addEventListener('input', () => reserveDraw());
+  }
+  draw();
+  box.append(f, none);
+  return box;
+}
+/**
+ * «After the run, put the disks and parity back to sleep» (1.97.4 `run_sleep`, the owner 2026-12-05; on by default): after
+ * a real run that moved something, the disks it read from or wrote to and parity — as the live switch's `live_sleep` does
+ */
+function runSleepField(v) {
+  const box = el('div', 'jo-set jo-run-sleep');
+  box.appendChild(check(T('setup.run_sleep'), v.run_sleep !== false, (yes) => { v.run_sleep = yes; }, T('setup.run_sleep_hint')));
   return box;
 }
 /**
@@ -3412,6 +3486,11 @@ async function saveSetup(e) {
   // (switched off, the field is hidden: what was typed there goes back to the default)
   if (!liveWaitOk(v.live_wait) && !v.live) v.live_wait = LIVE_WAIT;
   if (!liveWaitOk(v.live_wait)) { Office.toast(T('setup.live_wait_bad', { max: LIVE_WAIT_MAX }), true); showPart('more'); return; }
+  // its room in the budget: a whole percent 5–50 (the agent refuses anything else); hidden (live off, no budget): the saved one
+  if (!liveReserveOk(v.live_reserve) && (!v.live || !(budgetGb(v.cache_budget) > 0))) v.live_reserve = liveReserveOk((state.settings || {}).live_reserve) ? state.settings.live_reserve : LIVE_RESERVE;
+  if (!liveReserveOk(v.live_reserve)) {
+    Office.toast(T('setup.live_reserve_bad', { min: LIVE_RESERVE_MIN, max: LIVE_RESERVE_MAX }), true); showPart('more'); return;
+  }
   // a person over all their servers: every id of theirs chosen, their budget once (under their first id)
   const people = chosenPersons();
   // every server connected: only the ids they know (a server removed takes its people along, also one that didn't answer)
@@ -3443,6 +3522,8 @@ async function saveSetup(e) {
     live_wait: v.live_wait,
     live_switch: v.live_switch === true,
     live_sleep: v.live_sleep !== false,
+    live_reserve: v.live_reserve,
+    run_sleep: v.run_sleep !== false,
   };
   const j = await act('save', { settings });
   if (!j) return;
@@ -3747,6 +3828,7 @@ if (globalThis.OFFICE_DESK_TESTS) {
     setupServers, mediaPick, newInstance, removeServerDialog, removeServer, noServer, persons, libraryList, setView: (v, p) => { view = v; page = p; }, setupLibraries, setupUsers, setupScope, setupMore, saveSetup, saveBar, formKey, formChanged, formChangeCount, changedParts, setupBar, derivedPool, poolsOfChoice, cacheable,
     letGoPart, letGoView, letGoDoneLines, letGoNotice, runSummary, moverNotice, moverOk, moverOffDialog, gatherSettingsDialog, gatherRunDialog, gatherCacheWords,
     nightWaitLine, noLimitText, progressPanel, setProgress: (p, why) => { progress = p; stopping = why || null; }, etaText, tookText, nightPanel, livePanel, chooseRun, headActions,
-    setNight: (n) => { nightNow = n; }, nightGoing, themesNote, themesLine, themesRow, themesField, poolShort };
+    setNight: (n) => { nightNow = n; }, nightGoing, themesNote, themesLine, themesRow, themesField, poolShort,
+    runSleepNotes, reserveField, runSleepField };
 }
 })();

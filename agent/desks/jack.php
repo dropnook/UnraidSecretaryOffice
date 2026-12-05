@@ -40,7 +40,8 @@ const JACK_LIST_REBUILD_MAX = 200000;          // files of his shares on the poo
 const JACK_SETTINGS = ['cache_path', 'cache_budget', 'number_episodes', 'movie_share_percent', 'max_episodes_per_series',
                        'max_resume_items', 'max_resume_movies', 'max_resume_series', 'max_favorite_series', 'use_next_up', 'min_free_percent', 'movie_mode',
                        'array_source', 'array_path', 'user_path',
-                       'array_disks_glob', 'mover_debug_level', 'parallel_disks', 'themes', 'live', 'live_wait', 'live_switch', 'live_sleep'];
+                       'array_disks_glob', 'mover_debug_level', 'parallel_disks', 'themes', 'live', 'live_wait', 'live_switch', 'live_sleep',
+                       'live_reserve', 'run_sleep'];
 // (2026-10-14, his setup back on tiles: create_share_root has no field — it stays as his settings have it, EmbyCache's
 // default false; the wizard's give_back_unwatched_days, read by nothing, goes at the next save and with the update)
 // budget mode always (2026-10-14, the owner): the budget in total is the hard cap, every person at least this much
@@ -3250,6 +3251,7 @@ function jackJob(string $tool, array $args): int
         return jackJobRun($tool, $args);
     }
     $hold = jackLiveHold('jack', $tool, $GLOBALS['jackLiveHoldTest'] ?? []);       // the tests: a clock and a fetch of their own
+    $GLOBALS['jackRunSleepDue'] = null;
     try {
         if ($hold['stuck']) {           // the fetch didn't end after its copy was ended: never beside it — said in his list
             $by = in_array('--night', $args, true) ? 'night' : (in_array('--letgo', $args, true) ? 'letgo' : (in_array('--office', $args, true) ? 'office' : 'schedule'));
@@ -3258,10 +3260,14 @@ function jackJob(string $tool, array $args): int
             fwrite(STDERR, "$tool: not started (jack_live_stuck)\n");
             return 1;
         }
-        return jackJobRun($tool, $args, jackLiveHoldNote($hold));
+        $exit = jackJobRun($tool, $args, jackLiveHoldNote($hold));
     } finally {
         jackLiveHoldEnd($hold);
     }
+    // 1.97.4 `run_sleep`: the run is recorded and his hold let go — the disks it used to sleep now (inside the joint run: once
+    // that has finished, jackRunSleepNight())
+    jackRunSleepAfterJob(in_array('--night', $args, true), $GLOBALS['jackRunSleepTest'] ?? []);
+    return $exit;
 }
 
 /** jackJob() after the wait for a live fetch; $live: that wait for the run's record (jackLiveHoldNote()) */
@@ -3496,6 +3502,10 @@ function jackJobRun(string $tool, array $args, array $live = []): int
     }
     jackRemember(['tool' => $tool, 'mode' => $mode, 'by' => $by, 'from' => $from, 'started' => $started, 'finished' => time(),
                   'exit' => $exit, 'result' => $result, 'status' => jackStatusShort($status)] + $note);
+    // 1.97.4 `run_sleep`: a real run that moved something leaves its disks for the sleep after it (jackJob(), jack-live.php)
+    if ($tool === 'embycache' && function_exists('jackRunSleepDue') && ($due = jackRunSleepDue($mode, $exit, $status)) !== null) {
+        $GLOBALS['jackRunSleepDue'] = ['due' => $due, 'entry' => ['tool' => $tool, 'mode' => $mode, 'started' => $started]];
+    }
     try {
         jackNotify($tool, $mode, $result, $status, $exit, $note['why'] ?? null);
         jackThemesFloorTell($tool, $mode, $status, $dir);

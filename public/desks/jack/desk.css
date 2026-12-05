@@ -42,6 +42,10 @@
 .jo-live-field > .jo-live-more, .jo-live-field > .jo-live-what{margin-left:25px}
 .jo-live-field > .jo-live-what{margin-top:4px; margin-bottom:10px}
 .jo-themes-field > .jo-themes-off{margin:-5px 0 8px 25px}
+/* «Room in the budget for playback» under «live» (1.97.4): the percent and the size it means beside it */
+.jo-live-reserve-row{display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; min-width:0}
+.jo-live-reserve-size{font-size:13px; color:var(--ink2); white-space:nowrap}
+.jo-live-reserve-none{margin:0 0 10px}
 /* gdb's packages left on the flash with the switch off (round 10): the line and «Remove gdb from the flash» */
 .jo-gdb-flash{display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; margin:0 0 10px 25px; min-width:0}
 .jo-gdb-flash > .role{overflow-wrap:anywhere}

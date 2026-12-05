@@ -54,7 +54,8 @@ const JACK_RUN_THEME_FLOOR = 10.0;
 const JACK_RUN_MOVERS = ['/usr/libexec/unraid/move', '/usr/local/sbin/move', '/usr/local/bin/move'];
 const JACK_RUN_MOVER_PID = '/var/run/mover.pid';
 const JACK_RUN_VAR_INI = '/var/local/emhttp/var.ini';
-const JACK_RUN_DISKS_INI = '/var/local/emhttp/disks.ini';     // the theme collector's safety net: which disks spin anyway
+const JACK_RUN_DISKS_INI = '/var/local/emhttp/disks.ini';
+const JACK_RUN_BACK_LOOK = 500;     // USO (1.97.4): files given back whose disk is asked afterwards (system.LOCATION), at most     // the theme collector's safety net: which disks spin anyway
 const JACK_RUN_KILL_GRACE = 10;                 // s: rsync after SIGTERM (it removes its temporary file and ends), and any child after SIGKILL
 const JACK_RUN_MOVE_FINISH = 1800;              // s: Unraid's move binary after SIGTERM — it brings the file in work to its end, then stops
 const JACK_RUN_LOG_MAX = 10 * 1024 * 1024;       // RotatingFileHandler: 10 MB x 20
@@ -1696,6 +1697,16 @@ final class JackRunner
 
     public int $movedBack = 0;
 
+    /** USO (1.97.4, `run_sleep`): the array disks the run read from or wrote to (Unraid's names), a disk not known, the array changed */
+    public array $arrayDisks = [];
+
+    public bool $arrayUnknown = false;
+
+    public bool $arrayChanged = false;
+
+    /** @var list<string> what went back to the array (its disk asked afterwards: arrayBackDisks()) */
+    private array $backRels = [];
+
     public array $result;
 
     public bool $stopped = false;
@@ -2135,6 +2146,7 @@ final class JackRunner
             $this->status->jobEnd($key, true);
             $this->movedBack++;
             $this->movedBackBytes += $size;
+            $this->backRels[] = $rel;
             $this->progress->done($size);
             jackRunRemoveEmptyParents(jpPyParent($p), $loc->cache, $this->log);
         }
@@ -2248,6 +2260,7 @@ final class JackRunner
             } else {
                 $this->movedBack++;
                 $this->movedBackBytes += (int) ($sizes["c$p"] ?? 0);
+                $this->backRels[] = (string) jpRelative($p, $loc->cache);
                 if (!$perFile) {
                     $this->progress->done((int) ($sizes["c$p"] ?? 0));
                 }
@@ -2560,6 +2573,7 @@ final class JackRunner
                 $this->copiedBytes += $f->size;
                 $f->onCache = true;
                 $ok = true;
+                $this->arrayUsed($c['disk']);          // USO: read there, the source deleted on the array
                 if ($src === $loc->onArray($f->rel)) {     // through /mnt/user0: on the disk it lay on too
                     jackRunRemoveEmptyOnDisk($this->cfg, $f->rel, $c['disk'], $this->log);
                 }
@@ -2599,13 +2613,14 @@ final class JackRunner
         }
         $this->runMover($mover, array_map(fn (array $j): string => $j[1], $jobs), $tracked, '-> CACHE');
         clearstatcache();
-        foreach ($jobs as [$f, $src]) {
+        foreach ($jobs as [$f, $src, $disk]) {
             $dst = $loc->onCache($f->rel);
             if (file_exists($dst) && !file_exists($src)) {
                 $this->copied++;
                 $this->copiedBytes += $f->size;
                 $this->progress->done($f->size, $f);
                 $f->onCache = true;
+                $this->arrayUsed($disk);
                 if (isset($onDisk["f$f->rel"])) {
                     jackRunRemoveEmptyOnDisk($this->cfg, $f->rel, $onDisk["f$f->rel"], $this->log);
                 }
@@ -2728,7 +2743,10 @@ final class JackRunner
         $this->log->print("\n" . ($wanted ? 'Auswahl' : 'Gesamt') . ': ' . count($files) . ' Dateien – auf dem Cache ' . jpHuman($onC) . ', noch auf dem Array ' . jpHuman($onA)
             . ', zusammen ' . jpHuman($onC + $onA));
         if (!$wanted && $planner->budgetMode) {
-            $this->log->print('Budget: ' . jpHuman((int) $this->cfg['cache_budget_bytes']) . ' für ' . count(array_filter($planner->users, fn (JackPlanUser $u): bool => $u->hasCandidates()))
+            if (($reserve = jackPlanReserveSaid($this->cfg)) !== '') {
+                $this->log->print($reserve);              // USO: the room «live» keeps, once (1.97.4)
+            }
+            $this->log->print('Budget: ' . jpHuman(jackPlanRunBudget($this->cfg)) . ' für ' . count(array_filter($planner->users, fn (JackPlanUser $u): bool => $u->hasCandidates()))
                 . ' aktive Benutzer');
         }
         $this->log->print('Exclude-Liste: ' . $this->paths->exclude . ' (' . count(jackRunReadExclude($this->paths->exclude)) . " Einträge)\n");
@@ -2916,6 +2934,47 @@ final class JackRunner
         return $this->stopped ? 3 : 0;
     }
 
+    /** USO (1.97.4): an array disk the run read from or wrote to — '?' (not known) and anything but «diskN» count as not known */
+    private function arrayUsed(?string $disk): void
+    {
+        $this->arrayChanged = true;
+        if (is_string($disk) && preg_match('/^disk\d{1,3}$/D', $disk)) {
+            $this->arrayDisks[$disk] = true;
+        } else {
+            $this->arrayUnknown = true;
+        }
+    }
+
+    /**
+     * USO (1.97.4): the disks what went back now lies on — Unraid's system.LOCATION through /mnt/user (no other disk asked),
+     * at most JACK_RUN_BACK_LOOK files; beyond that, or one not answered: not known
+     */
+    private function arrayBackDisks(): void
+    {
+        foreach ($this->backRels as $i => $rel) {
+            $this->arrayUsed($i < JACK_RUN_BACK_LOOK ? jackRunLiveDiskOf($this->cfg, $rel) : null);
+            if ($i >= JACK_RUN_BACK_LOOK) {
+                break;
+            }
+        }
+        $this->backRels = [];
+    }
+
+    /** USO (1.97.4): the run's `array` — {disks, changed, unknown} (`run_sleep`: jackRunSleepDue()) */
+    private function arrayResult(): array
+    {
+        $this->arrayBackDisks();
+        $t = $this->themes->result;
+        if ((int) ($t['fetched'] ?? 0) > 0) {
+            foreach (is_array($t['disks'] ?? null) && $t['disks'] ? $t['disks'] : [null] as $d) {
+                $this->arrayUsed(is_string($d) ? $d : null);
+            }
+        }
+        $disks = array_keys($this->arrayDisks);
+        natsort($disks);
+        return ['disks' => array_values(array_map('strval', $disks)), 'changed' => $this->arrayChanged, 'unknown' => $this->arrayUnknown];
+    }
+
     private function resultEnd(array $protected, bool $incomplete): void
     {
         $this->result['cleanup'] = ['planned' => $this->cleanupPlanned, 'done' => $this->movedBack, 'bytes_planned' => $this->toArray, 'bytes_done' => $this->movedBackBytes];
@@ -2924,6 +2983,9 @@ final class JackRunner
         $this->result['incomplete'] = $incomplete;
         $this->result['failed'] = $this->failedFiles + ['files' => $this->failedList, 'retried' => $this->retried];
         $this->result['themes'] = $this->themes->result;
+        if ($this->runMode) {
+            $this->result['array'] = $this->arrayResult();
+        }
         if ($this->officePool) {
             $this->result['pool'] = ['keep' => $this->keep, 'held' => $this->held, 'waiting' => $this->waiting, 'waiting_bytes' => $this->waitingBytes];
             $this->result['give_back'] = ['files' => $this->givenBack, 'bytes' => $this->givenBackBytes, 'items' => $this->givenList];
@@ -3017,7 +3079,8 @@ final class JackRunner
                 $held += (int) @filesize(jpNorm($p));
             }
             $shareRoot = jpJoin($loc->cache, $share);
-            // room and budget for $bytes more, before the first byte (round 6: for the whole set)
+            // room and budget for $bytes more, before the first byte (round 6: for the whole set) — the WHOLE budget (1.97.4: the
+            // room `live_reserve` keeps is what the regular run leaves free for this, jackPlanRunBudget())
             $fits = function (int $bytes) use ($loc, $rootOk, $shareRoot, $held, $cfg): ?string {
                 $after = jackPlanFreeAfter($loc->cache, $bytes, 0, $this->host);
                 if ($rootOk && is_dir($shareRoot)) {

@@ -26,6 +26,13 @@ declare(strict_types=1);
  *   the sleep    with `live_sleep`, once the whole set is fetched and the playback no longer reads the array: the disks
  *                read from and parity spun down as Unraid's button does, when nothing else needs them (jackLiveSleep())
  *
+ * 1.97.4 (the owner, 2026-12-05): `live_reserve` (5–50 %, 10; shown under the switch while «live» is on) — the regular run
+ * plans to (100 − it) % of the budget (jack-plan.php jackPlanRunBudget()), the fetch still to the whole budget, so the
+ * room is there when the kids press play. What a fetch put on his list counts there (jackLiveHeld()) until the next real
+ * run: it keeps it while it plays or when the plan wants it (resume — then inside the run's share), else gives it back;
+ * so one fetch never fills the reserve for good. And `run_sleep` (on): after a regular run the disks it used and parity
+ * through jackLiveSleep() (jackRunSleep(), below).
+ *
  * Files: RAM (RUNDIR_FILES) jack-playing-seen.json (first seen per session and item), jack-playing-ask.json (the candidate
  * handed to the fetch), jack-playing-run.json (the fetch at work); his data folder live.json (what he fetched, ≤ 20),
  * live-status.json (the fetch's result as the run wrote it). A live-players.json of rounds 5–7 is read by nothing.
@@ -77,10 +84,16 @@ function jackLiveSettings(?array $s): array
             'switch' => $switch, 'sleep' => $switch && ($s['live_sleep'] ?? null) !== false];
 }
 
-/** jackSave()'s strict check of the four (a key missing keeps what is saved): booleans only, the wait an int 1–30 */
+/**
+ * jackSave()'s strict check of the four (a key missing keeps what is saved): booleans only, the wait an int 1–30; 1.97.4:
+ * the room for live in the budget `live_reserve` an int 5–50 (jackPlanReservePercent()), `run_sleep` a boolean
+ */
 function jackLiveSaveCheck(array $in): void
 {
-    foreach (['live', 'live_switch', 'live_sleep'] as $k) {
+    if (array_key_exists('live_reserve', $in) && (!is_int($in['live_reserve']) || $in['live_reserve'] < JACK_PLAN_RESERVE_MIN || $in['live_reserve'] > JACK_PLAN_RESERVE_MAX)) {
+        throw new Problem('bad_request');
+    }
+    foreach (['live', 'live_switch', 'live_sleep', 'run_sleep'] as $k) {
         if (array_key_exists($k, $in) && !is_bool($in[$k])) {
             throw new Problem('bad_request');
         }
@@ -285,7 +298,10 @@ function jackLiveCandidates(array $looked, array $seen, array $o): array
     return ['candidate' => $candidate, 'seen' => $new, 'why' => $why, 'skipped' => $skip];
 }
 
-/** Room on the pool for one more file: Ms. Moverelli's limit (or his own minimum free space) after it, and his budget in total */
+/**
+ * Room on the pool for one more file: Ms. Moverelli's limit (or his own minimum free space) after it, and his budget in total
+ * — the WHOLE budget (1.97.4): the room `live_reserve` keeps is left free by the regular run only (jackPlanRunBudget())
+ */
 function jackLiveRoom(array $cfg, JackPlanHost $host, int $size, int $held): ?string
 {
     if (jackPlanFreeAfter($cfg['cache_path'], $size, 0, $host) < (float) $cfg['min_free_percent']) {
@@ -1296,8 +1312,8 @@ function jackLiveSleepWhyText(string $why): string
     ][$why] ?? $why;
 }
 
-/** The outcome in one log line (after «Jack Streamer: ») */
-function jackLiveSleepLog(array $r): string
+/** The outcome in one log line (after «Jack Streamer: »); $what: whose (the live fetch, or «run» after a regular run) */
+function jackLiveSleepLog(array $r, string $what = 'live'): string
 {
     $parts = [];
     if ($r['disks']) {
@@ -1310,7 +1326,7 @@ function jackLiveSleepLog(array $r): string
     foreach ($by as $why => $names) {
         $parts[] = jackLiveSleepNames($names) . ' left awake: ' . jackLiveSleepWhyText($why);
     }
-    return 'live — ' . ($parts ? implode('; ', $parts) : 'disk and parity asleep already');
+    return "$what — " . ($parts ? implode('; ', $parts) : 'disk and parity asleep already');
 }
 
 /**
@@ -1336,6 +1352,135 @@ function jackLiveSleepAfter(array $ask, array $got, array $switched, array $live
     ]));
     logLine('Jack Streamer: ' . jackLiveSleepLog($r));
     return $r;
+}
+
+// ===================================================================== after a regular run: the disks to sleep (1.97.4)
+
+/*
+ * «Afterwards put the disks to sleep» after a regular run (`run_sleep`, the owner 2026-12-05 — like the live switch's
+ * `live_sleep`, ON unless a real false): once a real run that moved something has finished (his run list says so first;
+ * the joint run: once the whole joint run has), the array disks it read from or wrote to, and parity when it changed the
+ * array, go to sleep through jackLiveSleep() — every guard of the live fetch's (already asleep, the spin-down delay «Never»,
+ * a file open, another playback, a mover or another run at work, the window of JACK_LIVE_SLEEP_QUIET s; only array data
+ * disks and parity, never a pool, the flash or an SSD). Not after a dry run, a stop, a failure. A live fetch beginning
+ * meanwhile, or a run waiting for its turn, ends the wait at once (nothing put to sleep). The outcome on his run's entry
+ * (`sleep`, the live entries' shape). Never holds the run open or turns it red: it runs after the run is recorded.
+ */
+
+/** `run_sleep`: ON unless a real false (an older settings file: on) */
+function jackRunSleepOn(?array $settings): bool
+{
+    return ($settings['run_sleep'] ?? null) !== false;
+}
+
+/**
+ * What a run leaves for the sleep, pure: a real run (`run`, exit 0, result ok) that moved something (laid out, gave back,
+ * fetched theme.mp3) — {disks: the array disks it read from or wrote to (Unraid's «diskN»), parity: it changed the array,
+ * unknown: a disk not known}; else null (a dry run, a stop, a failure, nothing moved)
+ */
+function jackRunSleepDue(string $mode, int $exit, array $status): ?array
+{
+    if ($mode !== 'run' || $exit !== 0 || ($status['result'] ?? null) !== 'ok') {
+        return null;
+    }
+    $n = fn (string $k, string $f): int => is_array($status[$k] ?? null) && is_int($status[$k][$f] ?? null) ? max(0, $status[$k][$f]) : 0;
+    if ($n('fill', 'done') + $n('cleanup', 'done') + $n('themes', 'fetched') === 0) {
+        return null;
+    }
+    $a = is_array($status['array'] ?? null) ? $status['array'] : [];
+    $disks = array_values(array_unique(array_filter(is_array($a['disks'] ?? null) ? $a['disks'] : [], fn ($d): bool => is_string($d) && preg_match('/^disk\d{1,3}$/D', $d) === 1)));
+    return ['disks' => $disks, 'parity' => ($a['changed'] ?? null) === true, 'unknown' => ($a['unknown'] ?? null) === true];
+}
+
+/** Two dues together (the joint run: his give-back step and his fill step) */
+function jackRunSleepMerge(?array $a, ?array $b): ?array
+{
+    if ($a === null || $b === null) {
+        return $a ?? $b;
+    }
+    return ['disks' => array_values(array_unique([...$a['disks'], ...$b['disks']])), 'parity' => $a['parity'] || $b['parity'], 'unknown' => $a['unknown'] || $b['unknown']];
+}
+
+/**
+ * The sleep after a regular run: `run_sleep` off → off; else jackLiveSleep() for the due's disks and parity — the same
+ * guards, plus: a live fetch at work counts as another run (it reads the array), and one beginning meanwhile or a run waiting
+ * for its turn ends the window. Logged in one line. $h: jackLiveSleepHost()'s stand-ins (and `fetch`: is a live fetch at work).
+ */
+function jackRunSleep(array $due, ?array $settings, string $dir = JACK_DATA, string $runDir = RUN_DIR, array $h = []): array
+{
+    if (!jackRunSleepOn($settings)) {
+        return ['result' => 'off', 'disks' => []];
+    }
+    $fetch = $h['fetch'] ?? fn (): bool => jackLiveRunning($runDir) || jackLiveHolder($runDir) !== null;
+    unset($h['fetch']);
+    $busy = $h['busy'] ?? fn (): ?string => jackLiveSleepBusy();
+    $r = jackLiveSleep($due['disks'], $due['parity'], jackLiveSleepHost(['busy' => fn (): ?string => $fetch() ? 'run' : $busy(),
+        'stop' => $h['stop'] ?? $fetch, 'plays' => $h['plays'] ?? fn (): ?array => jackLiveSleepPlays($settings, $dir)] + $h));
+    logLine('Jack Streamer: ' . jackLiveSleepLog($r, 'after his run'));
+    return $r;
+}
+
+/** The outcome onto his run's entry (tool, mode, started) — under his history's lock; an entry gone meanwhile: nothing */
+function jackRememberSet(string $tool, string $mode, int $started, array $more, string $dir = JACK_DATA): void
+{
+    $lock = @fopen("$dir/office-history.lock", 'c');
+    if (!$lock) {
+        return;
+    }
+    flock($lock, LOCK_EX);
+    $runs = jackHistory($dir);
+    foreach ($runs as $i => $r) {
+        if (is_array($r) && ($r['tool'] ?? null) === $tool && ($r['mode'] ?? null) === $mode && ($r['started'] ?? null) === $started) {
+            $runs[$i] = $more + $r;
+            writeAtomic("$dir/office-history.json", jsonEncode(['runs' => $runs]), 0600, 0, 0);
+            break;
+        }
+    }
+    flock($lock, LOCK_UN);
+    fclose($lock);
+}
+
+/**
+ * After a run of his: the due kept by jackJobRun() — on its own at once (the run is recorded and his hold let go); inside
+ * the joint run (`$night`) added up until the joint run has finished (jackRunSleepNight()). Never throws: the run's exit
+ * stands whatever happens here.
+ */
+function jackRunSleepAfterJob(bool $night, array $o = []): void
+{
+    $due = $GLOBALS['jackRunSleepDue'] ?? null;
+    $GLOBALS['jackRunSleepDue'] = null;
+    if (!is_array($due)) {
+        return;
+    }
+    if ($night) {
+        $GLOBALS['jackRunSleepNight'] = ['due' => jackRunSleepMerge($GLOBALS['jackRunSleepNight']['due'] ?? null, $due['due']), 'entry' => $due['entry']];
+        return;
+    }
+    jackRunSleepNow($due, $o);
+}
+
+/** The joint run has finished (nightrun.php, after its lock): his steps' due — only when it ended ok or with errors (never stopped) */
+function jackRunSleepNight(?string $result, array $o = []): void
+{
+    $due = $GLOBALS['jackRunSleepNight'] ?? null;
+    $GLOBALS['jackRunSleepNight'] = null;
+    if (is_array($due) && in_array($result, ['ok', 'errors', 'missed'], true)) {
+        jackRunSleepNow($due, $o);
+    }
+}
+
+/** The sleep for a due {due, entry: {tool, mode, started}} and its outcome on the run's entry; $o (the tests): settings, dir, run_dir, host, sleep */
+function jackRunSleepNow(array $due, array $o = []): void
+{
+    $dir = $o['dir'] ?? JACK_DATA;
+    try {
+        $settings = array_key_exists('settings', $o) ? $o['settings'] : jackReadSettings($dir);
+        $r = ($o['sleep'] ?? fn (array $d, ?array $s): array => jackRunSleep($d, $s, $dir, $o['run_dir'] ?? RUN_DIR, $o['host'] ?? []))($due['due'], $settings);
+        $e = $due['entry'];
+        jackRememberSet($e['tool'], $e['mode'], $e['started'], ['sleep' => $r + ($due['due']['unknown'] ? ['unknown' => true] : [])], $dir);
+    } catch (Throwable $e) {
+        logLine("Jack Streamer: after his run — the disks not put to sleep ({$e->getMessage()})");
+    }
 }
 
 // ===================================================================== his page

@@ -796,6 +796,18 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   fails → `gdb_runs_not`, the page says gdb doesn't run on this Unraid, nothing is switched. Round 8 also measured: Tower 7.4.0
   2100 switches (0 errors, median 38 / p95 80 / max 141 ms), test3 7.4.0 Jellyfin/Emby/Plex direct + conversion each switched
   (63–330 ms), the players ran on, the array disk read 0 MB afterwards.
+  **Room for live in the budget** (1.97.4, the owner 2026-12-05): `live_reserve`, a whole percent 5–50 (10), checked as
+  `live_wait` is; shown under the switch only while «live» is on, with the size it means («10 % · 200 GB»; no budget: a line,
+  nothing held back). With «live» on the regular run plans to (100 − it) % of `cache_budget` and of a person's own budget —
+  `jackPlanRunBudget()` the one place (the planner's applyBudget(), its log, the report's «Budget: … für N aktive Benutzer»);
+  the fetch checks the whole budget (`jackLiveRoom()`, the run's `fetchLive()`). The joint run keeps making room for the
+  whole budget (the reserve needs pool room too). A fetched film counts on his list until the next real run keeps it (it
+  plays, or the plan wants it — inside the run's share then) or gives it back: the reserve never fills for good.
+  **After the run, the disks back to sleep** (`run_sleep`, on unless a real false; 1.97.4): after a real run (exit 0, result
+  ok) that moved something, the disks it read from or wrote to (the run's result `array`) and parity go through
+  `jackLiveSleep()` with every guard of the live sleep, plus a live fetch at work or starting (`jackRunSleep()`); his own run
+  after its record and his hold, the joint run after it has finished and let its locks go (nightrun.php `jack_sleep`; not
+  stopped). The outcome on his run's entry (`sleep`); a failing sleep never turns the run red. `testJackReserveSleep`.
   Refusals because something else was at work leave the playback a candidate (`jack-playing-tried.json` only for attempted
   fetches); the refusals are asked inside the movers' start lock; waits on the monotonic clock. His page: under his runs (live.json ≤ 20).
   **A run due while a fetch copies waits** (round 5, 2b; `jackLiveHold()`): his runs that move files (`jackJob()`), the

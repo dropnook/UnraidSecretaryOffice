@@ -42,6 +42,13 @@
 > * `not_in_budget` in the result (2026-10-16): what the persons' budgets leave out — {items, films, episodes, bytes}, each
 >   entry once; Jack's run summary says «budget full» with it. `persons` (2026-10-29): the same per person — an entry two
 >   persons want counts at each.
+> * **Room for «live» in the budget** (USO 1.97.4): with `live` on, a real or dry run plans to at most (100 − `live_reserve`) %
+>   of `cache_budget` (`live_reserve` a whole percent 5–50, else 10; a person's own budget the same) — `jackPlanRunBudget()`,
+>   the one place; the log says «Budget …, davon … (n %) frei für die Wiedergabe» once. The `--live` fetch checks the whole
+>   budget. No budget: nothing changes.
+> * `array` in a real run's result (USO 1.97.4): {disks (the array disks read from or written to: the fill's source disk,
+>   the theme.mp3's, a given-back file's by `system.LOCATION`, at most 500 asked), changed, unknown} — Jack Streamer's
+>   «after the run, put the disks and parity back to sleep» (`run_sleep`) reads it.
 > * **A file several persons have on deck counts at each** (2026-10-29): their rank (`ranks`), their planned and done in
 >   the progress (`owners()`; `fill` counts the fill once, `shared` names the others at its place in the queue, a file
 >   in flight its `users`) — copied once.

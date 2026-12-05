@@ -34,6 +34,11 @@ const JACK_PLAN_THEME_PAGE = 2000;                  // library_items(): MediaSer
 const JACK_PLAN_UNITS = ['' => 1, 'B' => 1, 'K' => 1024, 'KB' => 1024, 'M' => 1048576, 'MB' => 1048576, 'G' => 1073741824, 'GB' => 1073741824,
                          'T' => 1099511627776, 'TB' => 1099511627776, 'P' => 1125899906842624, 'PB' => 1125899906842624];
 const JACK_PLAN_REDIRECTS = [301, 302, 303, 307, 308];
+// room for «live» in the budget (USO 1.97.4, the owner 2026-12-05): with `live` on, the regular run plans to at most
+// (100 − live_reserve) % of the budget; `live_reserve` a whole percent 5–50, else the default (jackPlanReservePercent())
+const JACK_PLAN_RESERVE     = 10;
+const JACK_PLAN_RESERVE_MIN = 5;
+const JACK_PLAN_RESERVE_MAX = 50;
 const JACK_PLAN_SOURCE_CODES = ['Weiterschauen' => 'resume', 'Als Nächstes' => 'next_up', 'Nächste Folge' => 'next_episode', 'Favorit' => 'favorite'];
 
 /** Where Python ends in a traceback (AttributeError, TypeError, ValueError …): the whole plan ends, outcome «crash» */
@@ -762,6 +767,43 @@ function jackPlanConfig(string $file, array $env, bool $requirePaths = true): ar
         throw new JackPlanConfigError('rsync_args darf nicht leer sein (Original: ["-aAX", "--numeric-ids"])');
     }
     return $cfg;
+}
+
+/**
+ * USO: the room «live» keeps in the budget, in percent (1.97.4, the owner 2026-12-05) — with `live` on (a real true in his
+ * settings) and a budget: `live_reserve`, a whole percent 5–50, else 10; live off or no budget (only free space): 0. Only
+ * the regular run plans with it (jackPlanRunBudget()); the live fetch checks the whole budget (jackLiveRoom(), the run's
+ * fetchLive()), so his list never holds more than the budget in total.
+ */
+function jackPlanReservePercent(array $cfg): int
+{
+    if (($cfg['live'] ?? null) !== true || (int) ($cfg['cache_budget_bytes'] ?? 0) <= 0) {
+        return 0;
+    }
+    $p = $cfg['live_reserve'] ?? null;
+    return is_int($p) && $p >= JACK_PLAN_RESERVE_MIN && $p <= JACK_PLAN_RESERVE_MAX ? $p : JACK_PLAN_RESERVE;
+}
+
+/** USO: the room «live» keeps, in bytes (jackPlanReservePercent() of the budget, rounded down) */
+function jackPlanReserveBytes(array $cfg): int
+{
+    return intdiv((int) ($cfg['cache_budget_bytes'] ?? 0) * jackPlanReservePercent($cfg), 100);
+}
+
+/**
+ * USO: the budget the regular run plans to — the ONE place the planner and the run take it from: the budget less the room
+ * «live» keeps (jackPlanReserveBytes()); live off or no budget: the budget as it is
+ */
+function jackPlanRunBudget(array $cfg): int
+{
+    return (int) ($cfg['cache_budget_bytes'] ?? 0) - jackPlanReserveBytes($cfg);
+}
+
+/** USO: the reserve in the run's log and the dry run's, once, as a size — '' without one */
+function jackPlanReserveSaid(array $cfg): string
+{
+    $p = jackPlanReservePercent($cfg);
+    return $p > 0 ? 'Budget ' . jpHuman((int) $cfg['cache_budget_bytes']) . ', davon ' . jpHuman(jackPlanReserveBytes($cfg)) . " ($p %) frei für die Wiedergabe" : '';
 }
 
 /** dict(x): a dict, or a list of pairs (an empty list too: that is how PHP's save writes no mappings); else Python's traceback */
@@ -2263,15 +2305,16 @@ final class JackPlanner
     /** apply_budget(): fixed budgets first, the rest evenly; what one doesn't need flows to the others */
     public function applyBudget(): void
     {
-        $total = (int) $this->cfg['cache_budget_bytes'];
+        $total = jackPlanRunBudget($this->cfg);      // USO: the room «live» keeps left out (1.97.4)
         $share = (float) $this->cfg['movie_share_percent'] / 100.0;
         $budgets = $this->cfg['user_budgets'];
+        $keep = 100 - jackPlanReservePercent($this->cfg);      // USO: a person's own budget keeps the same room for «live»
         $active = array_values(array_filter($this->users, fn (JackPlanUser $u): bool => $u->hasCandidates()));
         $explicit = [];
         foreach ($active as $u) {
             foreach ($u->uids as $i) {
                 if (is_string($i) && array_key_exists($i, $budgets)) {
-                    $explicit[$u->key] = $budgets[$i];
+                    $explicit[$u->key] = intdiv($budgets[$i] * $keep, 100);
                     break;
                 }
             }
@@ -2375,8 +2418,11 @@ final class JackPlanner
             }
         }
         if ($this->budgetMode && $this->say !== null) {
+            if (($reserve = jackPlanReserveSaid($this->cfg)) !== '') {
+                $this->say('INFO', $reserve);             // USO: the room «live» keeps, once (1.97.4)
+            }
             $this->say('INFO', 'Budget gesamt: ' . jpHuman(array_sum(array_map(fn (JackPlanFile $f): int => $f->size, $this->files))) . ' von '
-                . jpHuman((int) $this->cfg['cache_budget_bytes']) . ' für ' . count(array_filter($this->users, fn (JackPlanUser $u): bool => $u->hasCandidates())) . ' aktive Benutzer');
+                . jpHuman(jackPlanRunBudget($this->cfg)) . ' für ' . count(array_filter($this->users, fn (JackPlanUser $u): bool => $u->hasCandidates())) . ' aktive Benutzer');
         }
         return $this->fillOrder();
     }

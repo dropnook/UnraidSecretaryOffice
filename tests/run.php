@@ -1517,10 +1517,11 @@ function testJackRun(): void
     same('run: the plan it acted on (--plan-out), in the plan\'s shape — the dry plan of the same answers, as decided before anything moved',
         ['ok', 6, ["$t/pool/Filme/Old/old.mkv"], $compared['cleanup']['paths'] ?? null, $compared['fill']['rels'] ?? null],
         [$plan['outcome'] ?? null, count($plan['fill']['rels'] ?? []), $plan['cleanup']['paths'] ?? null, $plan['cleanup']['paths'] ?? null, $plan['fill']['rels'] ?? null]);
-    // the shapes MediaCache's Python run wrote (fixtures from Tower, 2026-11-09): the readers stay as they were
+    // the shapes MediaCache's Python run wrote (fixtures from Tower, 2026-11-09): the readers stay as they were — beside them
+    // only the office's own (`engine`; `array` since 1.97.4: the disks the run used, for `run_sleep`)
     $shape = function (mixed $v) use (&$shape): mixed {
         return match (true) {
-            is_array($v) && $v !== [] && !array_is_list($v) => array_map($shape, array_diff_key($v, ['engine' => 1])),
+            is_array($v) && $v !== [] && !array_is_list($v) => array_map($shape, array_diff_key($v, ['engine' => 1, 'array' => 1])),
             is_array($v) => $v === [] ? [] : [$shape($v[0])],
             default => get_debug_type($v),
         };
@@ -2489,8 +2490,13 @@ function testJackLive(): void
     $r = $nextRun([], [$film('a', 'Filme/A/a.mkv')]);
     same('live and the next run: stopped half way (a started film: «resume» in the plan) — stays, its folder\'s other files come along', [true, 0, true, true, false, true],
         [...array_slice($r, 0, 5), is_file("$w/pool/Filme/A/a.srt")], $r[5]);
+    same('live and the next run (1.97.4 `run_sleep`): the run\'s `array` — the subtitle read from disk2, the array changed; old.mkv went back (its disk: no answer here, not known)',
+        ['disks' => ['disk2'], 'changed' => true, 'unknown' => true],
+        (readJson("$w/side/status.json") ?? [])['array'] ?? null);
     $r = $nextRun([], []);
     same('live and the next run: watched to the end, nobody wants it — back to the array as every other file of his', [true, 0, false, false, true], array_slice($r, 0, 5), $r[5]);
+    same('live and the next run (1.97.4 `run_sleep`): the run\'s `array` — it changed the array; the disk a file went back to asked by Unraid\'s system.LOCATION only (here none answers: not known)',
+        ['disks' => [], 'changed' => true, 'unknown' => true], (readJson("$w/side/status.json") ?? [])['array'] ?? null);
 
     // (8) the switch (round 8: gdb only, jack-gdb.php; its pieces: testJackLiveGdb) — through jackLiveSwitch() with a stand-in
     // shfs (its fd 5 on the deleted array copy) and a stand-in gdb that moves the link as the real one does. Nothing else is
@@ -2851,6 +2857,211 @@ function testJackLive(): void
  * the escaping for gdb's string literal, the argument array, the flags, the fd discovery, every refusal, the switch with a
  * stand-in shfs and gdb, the runner, gdb on demand (fetch, unpack, status, switched on and off), the boot step, the texts.
  */
+/**
+ * 1.97.4 (the owner, 2026-12-05): F — room for «live» in the budget (`live_reserve`, 5–50 %, 10): with live on the regular run
+ * plans to (100 − reserve) % of the budget, live itself still to the whole; G — «after the run, put the disks and parity back
+ * to sleep» (`run_sleep`, on): after a real run that moved something, through the live fetch's jackLiveSleep() and its guards.
+ */
+function testJackReserveSleep(): void
+{
+    $t = hardeningTmp('jack-reserve');
+    $G = 1 << 30;
+    // (F1) the planner: one person, twenty films of 50 GB, a budget of 1000 GB
+    $film = fn (int $i): JackPlanGroup => new JackPlanGroup([new JackPlanFile("Filme/F$i/f.mkv", 50 * $G, false, 'p:anna', 'resume', "F$i", 0, "id|$i")],
+        'movie', "movie:$i", 'Weiterschauen', null, "F$i");
+    $plan = function (array $cfg, ?array &$said = null) use ($film, $G): int {
+        $said = [];
+        $p = new JackPlanner($cfg + ['cache_budget_bytes' => 1000 * $G, 'valid_users' => [], 'instances' => [], 'themes' => false, 'movie_mode' => 'folder',
+            'user_budgets' => [], 'movie_share_percent' => 50], new JackPlanLive([]));
+        $p->say = function (string $level, string $m) use (&$said): void { $said[] = $m; };
+        $u = new JackPlanUser('p:anna', 'Anna');
+        $u->movies = array_map($film, range(1, 20));
+        $p->users = ['p:anna' => $u];
+        return intdiv(array_sum(array_map(fn (JackPlanFile $f): int => $f->size, $p->run())), $G);
+    };
+    same('reserve: live on — the plan stops at 90 % by default, at 75 % with live_reserve 25; live off — 100 %; a reserve out of its range — 10 %',
+        [900, 750, 1000, 1000, 900, 900, 900], [$plan(['live' => true]), $plan(['live' => true, 'live_reserve' => 25]), $plan(['live' => false, 'live_reserve' => 25]),
+            $plan(['live' => 'true']), $plan(['live' => true, 'live_reserve' => 51]), $plan(['live' => true, 'live_reserve' => 10.5]), $plan(['live' => true, 'live_reserve' => '25'])]);
+    $plan(['live' => true, 'live_reserve' => 20], $said);
+    same('reserve: the run\'s log names it once, as a size — and the total it plans to',
+        ['Budget 1000.00 GB, davon 200.00 GB (20 %) frei für die Wiedergabe', 1],
+        [array_values(array_filter($said, fn ($m) => str_contains($m, 'frei für die Wiedergabe')))[0] ?? null, count(array_filter($said, fn ($m) => str_contains($m, 'Wiedergabe')))]);
+    check('reserve: «Budget gesamt» against what the run plans to', in_array('Budget gesamt: 800.00 GB von 800.00 GB für 1 aktive Benutzer', $said, true), implode("\n", $said));
+    $plan(['live' => false], $said);
+    check('reserve: live off — not named', !array_filter($said, fn ($m) => str_contains($m, 'Wiedergabe')));
+    same('reserve: no budget (only free space) — no reserve, nothing changes', [0, 0, 0, 1000 * $G],
+        [jackPlanReservePercent(['live' => true, 'cache_budget_bytes' => 0]), jackPlanReserveBytes(['live' => true, 'cache_budget_bytes' => 0]),
+         jackPlanRunBudget(['live' => true, 'cache_budget_bytes' => 0]), jackPlanRunBudget(['live' => false, 'cache_budget_bytes' => 1000 * $G, 'live_reserve' => 30])]);
+    $p0 = new JackPlanner(['cache_budget_bytes' => 0, 'live' => true, 'valid_users' => [], 'instances' => [], 'themes' => false, 'movie_mode' => 'folder', 'user_budgets' => [],
+        'movie_share_percent' => 50], new JackPlanLive([]));
+    $u0 = new JackPlanUser('p:anna', 'Anna');
+    $u0->movies = array_map($film, range(1, 20));
+    $p0->users = ['p:anna' => $u0];
+    same('reserve: budget 0 — everything planned as before (no budget mode)', 20, count($p0->run()));
+    // a person's own budget keeps the same room
+    $own = new JackPlanner(['cache_budget_bytes' => 1000 * $G, 'live' => true, 'valid_users' => [], 'instances' => [], 'themes' => false, 'movie_mode' => 'folder',
+        'user_budgets' => ['u1' => 500 * $G], 'movie_share_percent' => 50], new JackPlanLive([]));
+    $uo = new JackPlanUser('p:anna', 'Anna');
+    $uo->uids = ['u1'];
+    $uo->movies = array_map($film, range(1, 20));
+    $own->users = ['p:anna' => $uo];
+    same('reserve: a person\'s own budget of 500 GB — 450 GB planned', 450, intdiv(array_sum(array_map(fn (JackPlanFile $f): int => $f->size, $own->run())), $G));
+    // (F2) live itself: still up to the whole budget (his list 900 GB, a film of 100 GB fits; 950 + 100 doesn't)
+    $tape = jackPlanTestTape("$t/t.jsonl", [], ["$t/pool" => [100000 * $G, 50000 * $G]]);
+    $cfg = ['cache_path' => "$t/pool", 'min_free_percent' => 1.0, 'cache_budget_bytes' => 1000 * $G, 'live' => true, 'live_reserve' => 10];
+    same('reserve: live itself checks the whole budget — 900 + 100 GB fits, 950 + 100 GB doesn\'t', [null, 'budget'],
+        [jackLiveRoom($cfg, $tape, 100 * $G, 900 * $G), jackLiveRoom($cfg, $tape, 100 * $G, 950 * $G)]);
+    $src = (string) file_get_contents(OFFICE_DIR . '/agent/desks/jack-run.php');
+    check('reserve: the run\'s live fetch checks the whole budget too; the report names the reserve and plans with jackPlanRunBudget()',
+        str_contains($src, "\$cfg['cache_budget_bytes'] > 0 && \$held + \$bytes > \$cfg['cache_budget_bytes'] => 'budget'")
+        && str_contains($src, "\$this->log->print('Budget: ' . jpHuman(jackPlanRunBudget(\$this->cfg))") && str_contains($src, '$this->log->print($reserve);'));
+    // (F3) the save: an int 5–50, anything else refused (what is saved stays); a key missing keeps what is saved
+    $refused = function (array $in): ?string {
+        try {
+            jackLiveSaveCheck($in);
+            return null;
+        } catch (Problem $p) {
+            return $p->key;
+        }
+    };
+    same('reserve: the save takes a whole number 5–50 only — 4, 51, 10.5, "x", "10" refused; 5, 50 and none taken',
+        ['bad_request', 'bad_request', 'bad_request', 'bad_request', 'bad_request', null, null, null],
+        array_map($refused, [['live_reserve' => 4], ['live_reserve' => 51], ['live_reserve' => 10.5], ['live_reserve' => 'x'], ['live_reserve' => '10'],
+            ['live_reserve' => 5], ['live_reserve' => 50], []]));
+    check('reserve: and run_sleep are his settings (saved, given to the page)', (bool) preg_match("/const JACK_SETTINGS = \\[[^\\]]*'live_reserve', 'run_sleep'/", (string) file_get_contents(OFFICE_DIR . '/agent/desks/jack.php')));
+
+    // (G1) run_sleep: on unless a real false; the save takes booleans only
+    same('run sleep: on by default, an older file on, only a real false turns it off', [true, true, false, true, true],
+        [jackRunSleepOn(null), jackRunSleepOn([]), jackRunSleepOn(['run_sleep' => false]), jackRunSleepOn(['run_sleep' => 'false']), jackRunSleepOn(['run_sleep' => 0])]);
+    same('run sleep: the save takes only true or false', [null, null, 'bad_request', 'bad_request'],
+        array_map($refused, [['run_sleep' => true], ['run_sleep' => false], ['run_sleep' => 'yes'], ['run_sleep' => 1]]));
+    // (G2) what a run leaves for it
+    $st = fn (array $x = []): array => $x + ['result' => 'ok', 'fill' => ['done' => 2], 'cleanup' => ['done' => 1], 'themes' => ['on' => false],
+        'array' => ['disks' => ['disk2', 'disk3'], 'changed' => true, 'unknown' => false]];
+    same('run sleep: a real run that moved something — its disks, parity (the array changed)', ['disks' => ['disk2', 'disk3'], 'parity' => true, 'unknown' => false],
+        jackRunSleepDue('run', 0, $st()));
+    same('run sleep: never after a dry run, What\'s next, a stop, a failure, a run that moved nothing; only Unraid\'s «diskN» names taken',
+        [null, null, null, null, null, null, ['disk2']],
+        [jackRunSleepDue('dry', 0, $st()), jackRunSleepDue('report', 0, $st()), jackRunSleepDue('run', 3, $st(['result' => 'stopped'])), jackRunSleepDue('run', 1, $st(['result' => 'failed'])),
+         jackRunSleepDue('run', 0, $st(['fill' => ['done' => 0], 'cleanup' => ['done' => 0]])), jackRunSleepDue('run', 0, $st(['result' => 'busy'])),
+         jackRunSleepDue('run', 0, $st(['array' => ['disks' => ['disk2', 'cache', '../disk9', 7], 'changed' => true]]))['disks'] ?? null]);
+    // (G3) after the job: on its own at once, onto his run's entry; inside the joint run only once it has finished (not stopped)
+    mkdir("$t/data", 0700, true);
+    jackRemember(['tool' => 'embycache', 'mode' => 'run', 'by' => 'office', 'started' => 1000, 'finished' => 1100, 'exit' => 0, 'result' => 'ok'], "$t/data");
+    $calls = [];
+    $o = ['dir' => "$t/data", 'settings' => [], 'sleep' => function (array $due, ?array $s) use (&$calls): array { $calls[] = $due; return ['result' => 'slept', 'disks' => ['disk2', 'parity']]; }];
+    $GLOBALS['jackRunSleepDue'] = ['due' => ['disks' => ['disk2'], 'parity' => true, 'unknown' => false], 'entry' => ['tool' => 'embycache', 'mode' => 'run', 'started' => 1000]];
+    jackRunSleepAfterJob(false, $o);
+    same('run sleep: after a real run — called once with its disks, the outcome on its entry in his run list', [[['disks' => ['disk2'], 'parity' => true, 'unknown' => false]],
+        ['result' => 'slept', 'disks' => ['disk2', 'parity']], 'ok'], [$calls, jackHistory("$t/data")[0]['sleep'] ?? null, jackHistory("$t/data")[0]['result'] ?? null]);
+    $calls = [];
+    jackRunSleepAfterJob(false, $o);
+    same('run sleep: nothing left for it (a dry run, a stop, a failure left none) — not called', [], $calls);
+    $GLOBALS['jackRunSleepDue'] = ['due' => ['disks' => ['disk1'], 'parity' => false, 'unknown' => false], 'entry' => ['tool' => 'embycache', 'mode' => 'run', 'started' => 1000]];
+    jackRunSleepAfterJob(true, $o);
+    $GLOBALS['jackRunSleepDue'] = ['due' => ['disks' => ['disk2'], 'parity' => true, 'unknown' => false], 'entry' => ['tool' => 'embycache', 'mode' => 'run', 'started' => 1000]];
+    jackRunSleepAfterJob(true, $o);
+    same('run sleep: inside the joint run — not yet (its give-back and fill added up)', [], $calls);
+    jackRunSleepNight('stopped', $o);
+    same('run sleep: the joint run stopped — not called, nothing kept for the next', [[], null], [$calls, $GLOBALS['jackRunSleepNight'] ?? null]);
+    $GLOBALS['jackRunSleepDue'] = ['due' => ['disks' => ['disk1'], 'parity' => false, 'unknown' => false], 'entry' => ['tool' => 'embycache', 'mode' => 'run', 'started' => 1000]];
+    jackRunSleepAfterJob(true, $o);
+    $GLOBALS['jackRunSleepDue'] = ['due' => ['disks' => ['disk2'], 'parity' => true, 'unknown' => false], 'entry' => ['tool' => 'embycache', 'mode' => 'run', 'started' => 1000]];
+    jackRunSleepAfterJob(true, $o);
+    jackRunSleepNight('ok', $o);
+    same('run sleep: the joint run finished — once, with the disks of both his steps and parity', [['disks' => ['disk1', 'disk2'], 'parity' => true, 'unknown' => false]], $calls);
+    $calls = [];
+    $GLOBALS['jackRunSleepDue'] = ['due' => ['disks' => ['disk2'], 'parity' => true, 'unknown' => false], 'entry' => ['tool' => 'embycache', 'mode' => 'run', 'started' => 1000]];
+    jackRunSleepAfterJob(false, ['sleep' => function (): array { throw new RuntimeException('emcmd gone'); }] + $o);
+    same('run sleep: a sleep that fails never turns the run red (its entry as it was, nothing thrown)', 'ok', jackHistory("$t/data")[0]['result'] ?? null);
+    $night = (string) file_get_contents(OFFICE_DIR . '/agent/lib/nightrun.php');
+    check('run sleep: the joint run calls it after its lock and the live hold are let go, with its result',
+        preg_match('/\} finally \{\n        if \(is_resource\(\$live\[\'lock\'\] \?\? null\)\) \{.*?\}\n    \}\n.*?\(\$h\[\'jack_sleep\'\]\)\(/s', $night) === 1);
+    $job = (string) file_get_contents(OFFICE_DIR . '/agent/desks/jack.php');
+    check('run sleep: his job — after jackJobRun() recorded the run and his hold is let go',
+        preg_match('/\$exit = jackJobRun\(\$tool, \$args, jackLiveHoldNote\(\$hold\)\);\n    \} finally \{\n        jackLiveHoldEnd\(\$hold\);\n    \}\n.*jackRunSleepAfterJob\(/s', $job) === 1);
+    // (G4) the guards come from the shared helper: jackLiveSleep() with its host — the same stand-in Unraid as testJackLive (14)
+    $w = ['ini' => [
+        'parity' => ['name' => 'parity', 'device' => 'sda', 'type' => 'Parity', 'status' => 'DISK_OK', 'rotational' => '1', 'spundown' => '0', 'spindownDelay' => '-1'],
+        'disk2'  => ['name' => 'disk2', 'device' => 'sdc', 'type' => 'Data', 'status' => 'DISK_OK', 'rotational' => '1', 'spundown' => '0', 'spindownDelay' => '-1'],
+        'disk3'  => ['name' => 'disk3', 'device' => 'sde', 'type' => 'Data', 'status' => 'DISK_OK', 'rotational' => '0', 'spundown' => '0', 'spindownDelay' => '-1'],
+        'cache'  => ['name' => 'cache', 'device' => 'sdf', 'type' => 'Cache', 'status' => 'DISK_OK', 'rotational' => '1', 'spundown' => '0']],
+        'var' => ['mdState' => 'STARTED', 'spindownDelay' => '15', 'mdResync' => '0', 'mdResyncPos' => '0'], 'calls' => [], 'clock' => 0, 'open' => [], 'busy' => null];
+    $host = function (array $over = []) use (&$w): array {
+        return $over + ['disks' => function () use (&$w): array { return $w['ini']; }, 'var' => fn (): array => $w['var'],
+            'stat' => fn (string $d): array => [1, 1, 0], 'open' => function (array $m) use (&$w): array { return $w['open'] + array_fill_keys(array_keys($m), 0); },
+            'busy' => function () use (&$w): ?string { return $w['busy']; }, 'plays' => fn (): array => [], 'sync' => fn (string $m): int => 0,
+            'spindown' => function (string $n) use (&$w): int { $w['calls'][] = $n; $w['ini'][$n]['spundown'] = '1'; return 0; },
+            'sleep' => function (int $s) use (&$w): void { $w['clock'] += $s; }, 'mono' => function () use (&$w): int { return $w['clock']; }, 'fetch' => fn (): bool => false];
+    };
+    $r = jackRunSleep(['disks' => ['disk2', 'disk3', 'cache'], 'parity' => true, 'unknown' => false], [], "$t/data", "$t/ram", $host());
+    same('run sleep: the disk it read from and parity spun down; an SSD, a pool never', [['result' => 'slept', 'disks' => ['disk2', 'parity'], 'asked' => ['disk2', 'parity']], ['disk2', 'parity']], [$r, $w['calls']]);
+    $w['ini']['disk2']['spundown'] = $w['ini']['parity']['spundown'] = '0';
+    $w['calls'] = [];
+    $w['open'] = ['disk2' => 1];
+    $r = jackRunSleep(['disks' => ['disk2'], 'parity' => true, 'unknown' => false], [], "$t/data", "$t/ram", $host());
+    same('run sleep: a file open on it — left, and parity with it; nothing asked of Unraid', ['busy', ['disk2' => 'open', 'parity' => 'data_busy'], []], [$r['result'], $r['left'] ?? null, $w['calls']]);
+    $w['open'] = [];
+    $r = jackRunSleep(['disks' => ['disk2'], 'parity' => true, 'unknown' => false], [], "$t/data", "$t/ram", $host(['fetch' => fn (): bool => true]));
+    same('run sleep: a live fetch at work — another run: nothing put to sleep', ['busy', ['disk2' => 'run', 'parity' => 'run'], []], [$r['result'], $r['left'] ?? null, $w['calls']]);
+    $w['ini']['disk2']['spindownDelay'] = '0';
+    $r = jackRunSleep(['disks' => ['disk2'], 'parity' => false, 'unknown' => false], [], "$t/data", "$t/ram", $host());
+    same('run sleep: its spin-down delay «Never» — left as the owner keeps it', ['never', ['disk2' => 'never']], [$r['result'], $r['left'] ?? null]);
+    same('run sleep: switched off — nothing looked at', ['result' => 'off', 'disks' => []], jackRunSleep(['disks' => ['disk2'], 'parity' => true, 'unknown' => false], ['run_sleep' => false], "$t/data", "$t/ram", $host()));
+    $live = (string) file_get_contents(OFFICE_DIR . '/agent/desks/jack-live.php');
+    check('run sleep: no second copy — jackRunSleep() hands over to jackLiveSleep(), emcmd only in jackLiveSleepHost()',
+        str_contains($live, "\$r = jackLiveSleep(\$due['disks'], \$due['parity'], jackLiveSleepHost(") && substr_count($live, '"cmdSpindown=$name"') === 1);
+    $GLOBALS['jackRunSleepDue'] = $GLOBALS['jackRunSleepNight'] = null;
+
+    // (page) the run's summary line, the live box's title, the setup's fields
+    $node = testsNode();
+    if ($node !== '') {
+        file_put_contents("$t/t.js", <<<'JS'
+const fs = require('fs');
+globalThis.OFFICE_DESK_TESTS = {};
+const T = (k, p) => k + (p ? '(' + Object.entries(p).map(([a, v]) => a + '=' + v).join(', ') + ')' : '');
+const mk = (tag, cls, text) => ({ tag, cls, text, textContent: text == null ? '' : String(text), children: [], style: {}, dataset: {},
+  append(...c) { this.children.push(...c); }, appendChild(c) { this.children.push(c); return c; }, setAttribute() {} });
+globalThis.document = { createTextNode: (t) => t };
+globalThis.Office = { sections: (o) => ({ spec: o, el: {}, active: () => '', note: () => ({ tile: '' }), places: () => [], mount: () => false, pick() {}, render() {}, clear() {} }), scope: () => T, t: T, el: mk, fmt: { size: (b) => b + ' B', time: (t) => 'T' + t, date: (t) => 'D' + t }, desk: () => {}, places: () => {},
+  placesFrom: () => {}, store: () => null, agent: { running: true }, place: (k, n) => n, go: () => {}, errorText: (e) => 'err:' + e.key };
+(0, eval)(fs.readFileSync(process.argv[2], 'utf8'));
+const e = OFFICE_DESK_TESTS.jack;
+console.log(JSON.stringify([
+  e.runSleepNotes({ result: 'slept', disks: ['disk2', 'parity'] }),
+  e.runSleepNotes({ result: 'busy', disks: [], why: 'open', left: { disk2: 'open', parity: 'data_busy' } }),
+  e.runSleepNotes({ result: 'busy', disks: [], why: 'open', left: { disk2: 'open' } }),
+  e.runSleepNotes({ result: 'partly', disks: ['disk2'], why: 'io', left: { parity: 'io' } }),
+  e.runSleepNotes({ result: 'off', disks: [] }), e.runSleepNotes(null),
+]));
+JS);
+        [, $out, $err] = run([$node, "$t/t.js", OFFICE_WEB . '/desks/jack/desk.js'], 30);
+        same('run sleep (page): «afterwards put to sleep: disk2, parity»; nothing slept for one reason — the reason alone; else per reason with the disks; off or none — nothing',
+            [['run_sleep.slept(disks=disk2, live.sleep.parity)'],
+             ['run_sleep.left(disks=disk2, why=live.sleep.why.open)', 'run_sleep.left(disks=live.sleep.parity, why=live.sleep.why.data_busy)'],
+             ['run_sleep.left_all(why=live.sleep.why.open)'],
+             ['run_sleep.slept(disks=disk2)', 'run_sleep.left(disks=live.sleep.parity, why=live.sleep.why.io)'], [], []], json_decode(trim((string) $out), true), $out . $err);
+    }
+    $js = (string) file_get_contents(OFFICE_WEB . '/desks/jack/desk.js');
+    check('page: the reserve under «live» (only while it is on), its size from the budget beside it; no budget: the line; run_sleep beside the other run options; both sent and kept',
+        str_contains($js, "more.appendChild(reserveField(v));") && str_contains($js, "T('setup.live_reserve_size', { pct, size: gbSize(Math.floor(gb * pct) / 100) })")
+        && str_contains($js, "f5.appendChild(runSleepField(v));") && str_contains($js, "live_reserve: v.live_reserve,") && str_contains($js, "run_sleep: v.run_sleep !== false,")
+        && str_contains($js, "live_reserve: 10, run_sleep: true };") && str_contains($js, "const LIVE_RESERVE_MIN = 5;") && str_contains($js, "const LIVE_RESERVE_MAX = 50;"));
+    $want = ['de' => ['live.title' => 'Während der Wiedergabe', 'live.empty' => null, 'setup.run_sleep' => 'Nach dem Lauf Disks und Parität wieder schlafen legen',
+        'setup.live_reserve_hint' => 'So viel vom Budget lässt der Lauf frei für Filme, die gerade laufen.', 'run_sleep.slept' => 'danach schlafen gelegt: {disks}']];
+    $de = readJson(OFFICE_WEB . '/desks/jack/lang/de.json') ?? [];
+    same('words (de): the live box\'s title, the run option, the reserve\'s line, the run list', [$want['de']['live.title'], $want['de']['setup.run_sleep'], $want['de']['setup.live_reserve_hint'], $want['de']['run_sleep.slept']],
+        [$de['live.title'] ?? null, $de['setup.run_sleep'] ?? null, $de['setup.live_reserve_hint'] ?? null, $de['run_sleep.slept'] ?? null]);
+    foreach (['en', 'de', 'it', 'fr', 'es'] as $l) {
+        $lang = readJson(OFFICE_WEB . "/desks/jack/lang/$l.json") ?? [];
+        check("words ($l): the reserve says its percent and size, its bounds; the sleep's lines name the disks and why",
+            ($lang['setup.live_reserve_size'] ?? '') === '{pct} % · {size}' && str_contains((string) ($lang['setup.live_reserve_bad'] ?? ''), '{min}')
+            && str_contains((string) ($lang['setup.live_reserve_bad'] ?? ''), '{max}') && str_contains((string) ($lang['run_sleep.left'] ?? ''), '{disks}')
+            && str_contains((string) ($lang['run_sleep.left'] ?? ''), '{why}') && str_contains((string) ($lang['run_sleep.left_all'] ?? ''), '{why}'));
+    }
+    hardeningRm($t);
+}
+
 function testJackLiveGdb(): void
 {
     $t = hardeningTmp('jack-gdb');
@@ -75357,7 +75568,7 @@ function testSkipPlaces(): void
     }
 }
 
-$parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlansTolerant', 'testSnapPlanIdNeverReused', 'testSleepingPools', 'testSnapshotNames', 'testJack', 'testJackPlan', 'testJackNoPython', 'testJackRun', 'testJackStructure', 'testJackLive', 'testJackLiveGdb', 'testJackWatch', 'testJackSizes', 'testJackShareDataset', 'testJackPool', 'testJackImport', 'testJackForeign', 'testOfficeCron', 'testCaretakerCronLook', 'testMenuName', 'testSetupListDiff', 'testNoScriptNames', 'testPhpVarNames', 'testDetailsKept', 'testSetupDiscard', 'testWhereArrayZfs', 'testEstimates', 'testBackupFirstUpload', 'testBackupRough', 'testNotify', 'testNotifyLayout', 'testNotifyCenter', 'testCaretakerAcks', 'testAckContent', 'testCaretakerAckDrift', 'testJackLetGo', 'testJackMover', 'testJackGatherCache', 'testJackRsync', 'testJackTidyDisks', 'testJackUpstream', 'testJackPersons', 'testJackNotInBudget', 'testJackProgress', 'testJackReadyShares',
+$parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlansTolerant', 'testSnapPlanIdNeverReused', 'testSleepingPools', 'testSnapshotNames', 'testJack', 'testJackPlan', 'testJackNoPython', 'testJackRun', 'testJackStructure', 'testJackLive', 'testJackReserveSleep', 'testJackLiveGdb', 'testJackWatch', 'testJackSizes', 'testJackShareDataset', 'testJackPool', 'testJackImport', 'testJackForeign', 'testOfficeCron', 'testCaretakerCronLook', 'testMenuName', 'testSetupListDiff', 'testNoScriptNames', 'testPhpVarNames', 'testDetailsKept', 'testSetupDiscard', 'testWhereArrayZfs', 'testEstimates', 'testBackupFirstUpload', 'testBackupRough', 'testNotify', 'testNotifyLayout', 'testNotifyCenter', 'testCaretakerAcks', 'testAckContent', 'testCaretakerAckDrift', 'testJackLetGo', 'testJackMover', 'testJackGatherCache', 'testJackRsync', 'testJackTidyDisks', 'testJackUpstream', 'testJackPersons', 'testJackNotInBudget', 'testJackProgress', 'testJackReadyShares',
                       'testLogsFlood',
                       'testWatchmanHandMore',
                       'testMoverelliFit', 'testMoverelliIni', 'testMoverelliIniTolerant', 'testMoverelliMoveBin', 'testMoverelliRun', 'testMoverelliGates', 'testMoverelliForeign', 'testMoverelliPage', 'testRefusedRowWords', 'testMoverelliImport', 'testNightPlan', 'testNightRun', 'testJackChaos', 'testNightOrder', 'testNightHerPool', 'testNightPicture', 'testMoverelliRunPicture', 'testNightJackCard', 'testNightJackInHerCard', 'testNightSteps', 'testNightReserve', 'testNightSnaps', 'testPoolJackOutside', 'testPoolNonZfs', 'testMoverelliSharesGone', 'testMoverelliTiles', 'testMoverelliSuggestJack', 'testMoverelliUnraid', 'testMoverelliUnraidProgress', 'testMoverelliStop', 'testMoverelliArrayStop', 'testMoverelliPowerCut', 'testMoverelliNothingMoved', 'testMoverelliCardLag', 'testMoverelliCardFile', 'testMoverelliLeftWhy', 'testMoverelliSyncMoved', 'testMoverelliTwins', 'testMoverelliEta', 'testMoverelliPreferDisks', 'testMoverelliTidy', 'testMoverelliShareRoot', 'testMoverelliTrailingSpace', 'testMoverelliFuture', 'testMoverelliLeftCodesPage', 'testOfficeFmtSize', 'testMoverelliIdleRules', 'testMoverelliPageTruth', 'testMoverJackTruthRest', 'testGreetTruth', 'testMoverelliFill', 'testPoolLevel', 'testPoolBytes', 'testStreamerTab', 'testJackRemoveServer', 'testJackSaveReconnect', 'testJackConnectNoChange', 'testJackByWords', 'testStreamerBudget', 'testStreamerReset', 'testStreamerFix3', 'testDialogSeen', 'testStreamerShares', 'testJackYield',

@@ -303,6 +303,8 @@ function nightHost(?array $h = null): array
         // Jack Emby takes part: hired and set up
         'jack_on'     => $n['jack_on'] ?? fn (): bool => function_exists('jackReadSettings') && ($h['jack_desk'])() !== null && (!function_exists('jackConfigured') || jackConfigured(jackReadSettings())) && jackReadSettings() !== null,
         'jack_job'    => $n['jack_job'] ?? fn (array $args): int => jackJob('embycache', $args),
+        // Jack Streamer's «afterwards put the disks to sleep» (1.97.4, jack-live.php): once the joint run has finished
+        'jack_sleep'  => $n['jack_sleep'] ?? fn (?string $result) => function_exists('jackRunSleepNight') ? jackRunSleepNight($result) : null,
         'her_job'     => $n['her_job'] ?? fn (array $args, array $hh): int => moverelliJob($args, $hh),
         'jack_status' => $n['jack_status'] ?? fn (): array => (array) (readJson(JACK_DATA . '/status.json') ?? []),
         // each step's own output (the tools write it anew each run): the night keeps all of them (night-output.txt)
@@ -457,7 +459,7 @@ function nightRun(array $args, ?array $h = null): int
     // starts while the night holds this.
     $live = $mode === 'run' ? ($h['live_hold'])() : ['waited' => 0, 'stopped' => false, 'hard' => false, 'stuck' => false, 'lock' => null];
     try {
-        return nightRunHeld($mode, $by, $dir, $h, function_exists('jackLiveHoldNote') ? jackLiveHoldNote($live)
+        $exit = nightRunHeld($mode, $by, $dir, $h, function_exists('jackLiveHoldNote') ? jackLiveHoldNote($live)
             : ($live['waited'] > 0 ? ['live_wait' => ['seconds' => (int) $live['waited'], 'stopped' => (bool) $live['stopped']]] : []),
             !empty($live['stuck']));
     } finally {
@@ -466,6 +468,12 @@ function nightRun(array $args, ?array $h = null): int
             fclose($live['lock']);
         }
     }
+    // the joint run has finished (night.json, its lock and the live hold let go): Jack Streamer's disks to sleep, when his
+    // steps moved something and the night wasn't stopped (1.97.4 `run_sleep`; a night of another process: nothing kept)
+    if ($mode === 'run') {
+        ($h['jack_sleep'])((string) ((nightState($dir) ?? [])['result'] ?? ''));
+    }
+    return $exit;
 }
 
 /** nightRun() after the wait for a live fetch; $live: that wait for the night's record */
