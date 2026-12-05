@@ -107,6 +107,8 @@ desk('caretaker', [
 function caretakerScan(bool $checkUpdate = false): array
 {
     $office = officeUpdateInfo($checkUpdate);
+    // the running release's day and the last releases' notes, from the .plg on the flash (never GitHub)
+    ['day' => $office['day'], 'notes' => $office['notes']] = officeReleaseInfo();
     $t0 = microtime(true);
     $checks = [];
     $staff = [];

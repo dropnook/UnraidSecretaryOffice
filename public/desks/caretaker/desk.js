@@ -989,9 +989,14 @@ function officeSection() {
   const box = el('div', 'box');
   const row = el('div', 'row nocheck');
   const main = el('div', 'row-main');
-  main.appendChild(el('div', 'row-name text', `🗂️ Unraid Secretary Office ${o.version || ''}`));
+  // the running release's day from the plugin's own version (the .plg on the flash: also offline), the newer one's from GitHub
+  const day = typeof o.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(o.day) ? o.day : null;
+  main.appendChild(el('div', 'row-name text', `🗂️ Unraid Secretary Office ${o.version || ''}${day ? ' · ' + T('office_from', { day: fmt.day(day) }) : ''}`));
   const meta = el('div', 'row-meta');
-  if (o.newer) meta.appendChild(el('span', 'chip warn', T('office_newer', { version: o.latest })));
+  if (o.newer) {
+    meta.appendChild(el('span', 'chip warn', Number(o.published) > 0
+      ? T('office_newer_from', { version: o.latest, day: fmt.day(fmt.dayKey(Number(o.published))) }) : T('office_newer', { version: o.latest })));
+  }
   else if (o.latest) meta.appendChild(el('span', 'chip ok', T('office_current')));
   else if (o.error) meta.appendChild(el('span', 'chip quiet', T('office_error.' + o.error)));
   if (o.checked) meta.appendChild(el('span', '', T('office_checked_at', { when: fmt.relative(o.checked) })));
@@ -1013,8 +1018,52 @@ function officeSection() {
   }
   row.appendChild(right);
   box.appendChild(row);
+  const notes = officeNotes(o.notes);
+  if (notes) box.appendChild(notes);
   s.appendChild(box);
   return s;
+}
+
+/**
+ * The last releases' notes (agent: officeReleaseInfo(), from the .plg on the flash), folded under the version: each
+ * release its head (version · day), its parts («New», «Fixed» …) and their lines — all text nodes, never HTML. English
+ * only: in another language one line says so. The fold stays as the user left it (per browser).
+ */
+function officeNotes(list) {
+  const notes = (Array.isArray(list) ? list : []).filter((r) => r && typeof r.version === 'string' && Array.isArray(r.sections));
+  if (!notes.length) return null;
+  const det = el('details', 'ct-notes');
+  det.open = Office.store('caretaker.notes_open') === '1';
+  det.addEventListener('toggle', () => Office.store('caretaker.notes_open', det.open ? '1' : null));
+  det.appendChild(el('summary', '', T('office_notes', { n: notes.length })));
+  if (Office.lang !== 'en') det.appendChild(el('p', 'role ct-notes-lang', T('office_notes_english')));
+  for (const r of notes) {
+    const one = el('div', 'ct-notes-release');
+    const day = typeof r.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.day) ? r.day : null;
+    one.appendChild(el('div', 'ct-notes-head', day ? `${r.version} · ${fmt.day(day)}` : r.version));
+    for (const sec of r.sections) {
+      if (!sec || !Array.isArray(sec.lines)) continue;
+      if (sec.title) one.appendChild(el('div', 'ct-notes-part', String(sec.title)));
+      let ul = null;
+      let sub = null;
+      for (const l of sec.lines) {
+        if (!l || typeof l.text !== 'string') continue;
+        if (l.kind === 'text') { one.appendChild(el('p', 'ct-notes-text', l.text)); ul = sub = null; continue; }
+        if (!ul) { ul = el('ul', 'ct-notes-list'); one.appendChild(ul); }
+        if (l.kind === 'sub' && ul.lastChild) {
+          if (!sub || sub.parentNode !== ul.lastChild) { sub = el('ul', 'ct-notes-list'); ul.lastChild.appendChild(sub); }
+          sub.appendChild(el('li', '', l.text));
+        } else {
+          ul.appendChild(el('li', '', l.text));
+          sub = null;
+        }
+      }
+    }
+    det.appendChild(one);
+  }
+  const r = el('div', 'row nocheck ct-notes-row');
+  r.appendChild(det);
+  return r;
 }
 
 // ------------------------------------------------------------------ the team

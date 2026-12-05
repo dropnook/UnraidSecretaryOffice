@@ -1,0 +1,126 @@
+<?xml version="1.0" standalone="yes"?>
+<!DOCTYPE PLUGIN [
+<!ENTITY name      "unraid-secretary-office">
+<!ENTITY author    "dropnook">
+<!ENTITY version   "2026.12.05a">
+<!ENTITY office    "1.98.0">
+<!ENTITY github    "dropnook/UnraidSecretaryOffice">
+<!ENTITY pluginURL "https://github.com/&github;/releases/latest/download/&name;.plg">
+<!ENTITY package   "&name;-&version;.txz">
+<!ENTITY packageURL "https://github.com/&github;/releases/download/v&office;/&package;">
+<!ENTITY sha256    "bddcbd4cda1a272f69f6079d0b67e65469d7e4976dd159cb488fca67b9650c03">
+<!ENTITY launch    "SecretaryOffice">
+<!ENTITY dir       "/usr/local/emhttp/plugins/&name;">
+<!ENTITY flash     "/boot/config/plugins/&name;">
+]>
+<!--
+  Unraid Secretary Office - an office for your Unraid server.
+  https://github.com/dropnook/UnraidSecretaryOffice (GPL-3.0-or-later)
+
+  This is the template: plugin/build.sh (run by a GitHub Action when a release
+  is published) fills in version, office version, SHA256 and changes.
+  Unraid 7.3 or newer; Unraid 8 is not supported for now (max).
+-->
+<PLUGIN name="&name;" author="&author;" version="&version;" launch="&launch;"
+        pluginURL="&pluginURL;" support="https://forums.unraid.net/topic/201085-plugin-unraid-secretary-office-uso-backups-restore-snapshots-media-cache-for-embyjellyfinplex-smart-mover-security-watch-and-more/"
+        icon="unraid-secretary-office.png" min="7.3.2" max="7.99.99">
+
+<CHANGES>
+### 1.98.0 (2026.12.05a)
+
+## New
+- Jack Streamer: after every real run, scheduled or started by hand, the disks it used or woke and parity go back to sleep once quiet for 30 s (on by default).
+- Jack Streamer: with Live-Switch on, each run leaves 5–50 % of the budget free for what is playing (default 10 %, shown in GB).
+
+## Fixed
+- Night Watchman: an atd job reads «days past its time» only when it is, says who queued it and when it left the queue; Unraid Connect's hourly flash backup is no longer news.
+- Night Watchman: «sent more than usual» names the containers.
+
+Update from Unraid's Plugins page. While a run is going, the update waits.
+
+
+### 1.97.3 (2026.12.05)
+
+Unraid Secretary Office 1.97.3
+
+## Fixed
+- theme.mp3 now go to the pool before the episodes and no longer wait for the pool's limit (Ms. Moverelli's or Jack Streamer's) — only when the pool would drop below 10 % free. Then Jack Streamer warns once.
+
+Update from Unraid's Plugins page. While a run is going, the update waits.
+
+### 1.97.2 (2026.12.04b)
+
+Unraid Secretary Office 1.97.2
+
+## Fixed
+- Live-Switch: the setup page now notices within a few seconds that gdb is ready, and the wave goes away. In 1.97.1 this could take up to 5 minutes.
+
+Update from Unraid's Plugins page. While a run is going, the update waits.
+
+### 1.97.1 (2026.12.04a)
+
+Unraid Secretary Office 1.97.1
+
+## Fixed
+- Live-Switch: while gdb is being fetched, the setup page now shows the Unraid wave beside «Loading gdb …». Once gdb is ready, the line changes to «gdb … is ready.» by itself, without reloading the page.
+
+Update from Unraid's Plugins page. While a run is going, the update waits.
+
+### 1.97.0 (2026.12.04)
+
+Unraid Secretary Office 1.97.0
+
+## New
+- Live-Switch: Jack Streamer can fetch what is playing right now (off by default). If a film or episode plays from the array for a few minutes, he copies it to the pool. Its extras and the next episodes come along.
+- With «Switch the running playback in Unraid», the player then reads the pool copy right away, and the array disk can sleep again.
+- «Afterwards put the disk and parity to sleep»: once the fetch is done and nothing else reads them, he spins the array disk and parity down again.
+- For this switch he loads the helper program gdb (the GNU debugger, GPL, 29 MB) onto the flash. It comes from this plugin's own release. A button removes it again.
+- Night Watchman: a disk woken by Jack Streamer's or Ms. Moverelli's own runs shows as «expected» and no longer counts in his wake numbers.
+- Tested with Jellyfin, Emby and Plex on Unraid 7.3.4 and 7.4.
+
+## Fixed
+- theme.mp3: films inside collections were missed, and a theme.mp3 added later was never fetched. Both work now. The first run after the update fetches the missing ones once and wakes their disks once.
+
+Update from Unraid's Plugins page. While a run is going, the update waits.
+
+### 1.96.1 (2026.11.29)
+
+Unraid Secretary Office 1.96.1
+
+## Changed
+- Fanboy: Quiet, Normal and Cool are fixed curves, so they no longer show handles or number fields that look editable. A button «Customise this curve» beside them turns the curve you see into your own, ready to drag and type.
+- Fanboy's history: while you point at a chart, a fixed row of labels shows each kind of sensor (CPU, NVMe, Mainboard …) with its value and marks the one that led. It stays in place instead of a long line that shifted.
+- Fanboy's zones: why «Save the zones» waits stands right above the button, and a zone without a fan says where a fan can come from.
+- The office's entry in Unraid is called «USO» on new installs. If you never chose a name, an update keeps the one you see today. You can change it any time under ⋯ → «Entry in Unraid (…)…»; at most 15 characters.
+
+### 1.96.0 (2026.11.28)
+
+Unraid Secretary Office 1.96.0
+
+## New
+- Night Watchman, simpler: his page has 12 areas, each with a light that says why it is yellow or red. Every finding takes one of three answers: «All right, remember this», «Something like this is always all right …» or «That was an incident …». Each answer can be taken back, and an area can be switched off or re-learnt.
+- Night Watchman watches more:
+  - hardware errors (machine checks, ECC, PCIe), throttling, known CPU faults such as Intel's Vmin Shift microcode, SSD wear, and disks that stay too warm for hours;
+  - signs in the log: out of memory, crashes, I/O errors, floods;
+  - what runs at boot, and a router or DNS that suddenly changes.
+- Known vulnerabilities (off until you switch it on): once a day he checks what runs here against public lists. That covers Unraid, plugins, the software in your containers and the versions that Synology, MikroTik and UniFi devices report. His sources are CISA's actively exploited vulnerabilities, CVE, NVD, endoflife.date and the projects' own security advisories. Nothing from your server is sent. Where he can't tell for sure, he says so.
+- «Who woke my disks?»: a disk's wakes open right beneath it.
+- Fanboy: «Ignore» per heat source. Fanboy still reads and shows it, but it never speeds up a fan.
+
+## Fixed
+- Fanboy judges an NVMe drive by its own main temperature («Composite»), not by a second sensor that can read far hotter than the drive.
+- Fanboy: one slow sensor no longer slows down every round.
+- «Who woke my disks?» no longer blames Fanboy's fan control.
+
+Update from Unraid's Plugins page. While a run is going, the update waits.
+
+### 1.95.8 (2026.11.25)
+
+Unraid Secretary Office 1.95.8
+
+## Fixed
+- Fanboy no longer gives a fan back with «someone else changed …» because of one wrong reading. On some mainboards the firmware reads the fan chip too, and a single reading can come back wrong; he now looks again and only lets go when the change is still there a few seconds later. A real change by another program is still caught within seconds.
+
+Update from Unraid's Plugins page. While a run is going, the update waits.
+</CHANGES>
+</PLUGIN>

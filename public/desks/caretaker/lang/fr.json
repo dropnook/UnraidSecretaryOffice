@@ -210,6 +210,13 @@
   "office_error.offline": "GitHub inaccessible",
   "office_error.github": "GitHub a répondu de façon inattendue",
   "office_whats_new": "Quoi de neuf ?",
+  "office_from": "du {day}",
+  "office_newer_from": "La version {version} du {day} est sortie",
+  "office_notes": {
+    "one": "Notes de version : {n} dernière version",
+    "other": "Notes de version des {n} dernières versions"
+  },
+  "office_notes_english": "Les notes de version n'existent qu'en anglais.",
   "check.office_update": "Le secrétariat est à jour ({version})",
   "check.office_update_how": "La version {latest} est sortie — le chef d'équipe montre comment mettre à jour sous « Le secrétariat ».",
   "errors.menu_name_bad": "Ce nom ne convient pas : au plus {max} caractères — lettres, chiffres, espaces et . & + _ -, commençant par une lettre ou un chiffre.",

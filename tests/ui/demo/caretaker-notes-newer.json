@@ -1,0 +1,871 @@
+{
+ "time": 1791561874,
+ "duration_ms": 34,
+ "checks": {
+  "advisor": [
+   {
+    "id": "fcp",
+    "level": "recommended",
+    "ok": true,
+    "params": [],
+    "link": "apps",
+    "sig": "advisor:fcp:355972d5d6eaed31"
+   },
+   {
+    "id": "filesviewer",
+    "level": "recommended",
+    "ok": true,
+    "params": [],
+    "link": "apps",
+    "sig": "advisor:filesviewer:0eae8650f74cc4cd"
+   },
+   {
+    "id": "streamviewer",
+    "level": "recommended",
+    "ok": false,
+    "params": {
+     "media": "Emby"
+    },
+    "link": "apps",
+    "sig": "advisor:streamviewer:1705f89e98ffddf5"
+   }
+  ],
+  "backup": [
+   {
+    "id": "setup",
+    "level": "required",
+    "ok": true,
+    "params": {
+     "path": "/usr/local/emhttp/plugins/unraid-secretary-office/backup/setup.sh"
+    },
+    "link": "#/backup/setup",
+    "sig": "backup:setup:ef070bc92f409fba"
+   },
+   {
+    "id": "schedule",
+    "level": "required",
+    "ok": true,
+    "params": [],
+    "link": "#/backup/schedule",
+    "sig": "backup:schedule:331d0a734519449d"
+   },
+   {
+    "id": "kopia",
+    "level": "recommended",
+    "ok": true,
+    "params": {
+     "name": "kopia"
+    },
+    "link": "apps",
+    "sig": "backup:kopia:2e1a046743b8ca14"
+   },
+   {
+    "id": "kopia_running",
+    "level": "recommended",
+    "ok": true,
+    "params": {
+     "name": "kopia"
+    },
+    "link": "docker",
+    "sig": "backup:kopia_running:58e3c1e9a2731be2"
+   },
+   {
+    "id": "kopia_root",
+    "level": "recommended",
+    "ok": true,
+    "params": {
+     "name": "kopia",
+     "puid": "0"
+    },
+    "link": "docker",
+    "sig": "backup:kopia_root:bd5fe119247e5351"
+   },
+   {
+    "id": "kopia_mapping",
+    "level": "recommended",
+    "ok": true,
+    "params": {
+     "name": "kopia",
+     "path": "/mnt/addons/UnraidSecretaryOffice/snapshots",
+     "now": "ro,slave"
+    },
+    "link": "docker",
+    "sig": "backup:kopia_mapping:ccd252546c9577c5"
+   },
+   {
+    "id": "drift",
+    "level": "recommended",
+    "ok": false,
+    "params": {
+     "n": 1
+    },
+    "link": "#/backup/setup",
+    "sig": "backup:drift:abeb2a62cfeb65d5"
+   },
+   {
+    "id": "dumps_share",
+    "level": "required",
+    "ok": true,
+    "params": {
+     "share": "UnraidSecretaryOffice"
+    },
+    "link": "#/backup/setup",
+    "sig": "backup:dumps_share:670ea59e3da19c13"
+   },
+   {
+    "id": "mnt_folders",
+    "level": "recommended",
+    "ok": true,
+    "params": {
+     "folders": "/mnt/addons/UnraidSecretaryOffice/snapshots",
+     "path": "/mnt/addons/UnraidSecretaryOffice/snapshots",
+     "name": "kopia"
+    },
+    "link": "#/backup/setup",
+    "sig": "backup:mnt_folders:a329b70fd9663dd0"
+   },
+   {
+    "id": "nextcloud_datadir",
+    "level": "required",
+    "ok": true,
+    "params": {
+     "name": "Nextcloud",
+     "path": "/mnt/user/Dokumente",
+     "mode": "750"
+    },
+    "link": "userscripts",
+    "sig": "backup:nextcloud_datadir:e45e92221e1da67a"
+   }
+  ],
+  "caretaker": [
+   {
+    "id": "unraid",
+    "level": "required",
+    "ok": true,
+    "params": {
+     "version": "7.3.3",
+     "min": "6.12"
+    },
+    "link": null,
+    "sig": "caretaker:unraid:6a9cb05881e544a3"
+   },
+   {
+    "id": "unraid_tested",
+    "level": "recommended",
+    "ok": true,
+    "params": {
+     "version": "7.3.3",
+     "tested": "7.3",
+     "next": "8"
+    },
+    "link": "plugins",
+    "sig": "caretaker:unraid_tested:721718580887e768"
+   },
+   {
+    "id": "office_update",
+    "level": "recommended",
+    "ok": true,
+    "params": {
+     "version": "1.55.1",
+     "latest": "1.55.1"
+    },
+    "link": "#/caretaker",
+    "sig": "caretaker:office_update:b50ca51764f3ef8a"
+   },
+   {
+    "id": "community_apps",
+    "level": "recommended",
+    "ok": true,
+    "params": [],
+    "link": "plugins",
+    "sig": "caretaker:community_apps:fff56b450c279c9c"
+   },
+   {
+    "id": "notifications",
+    "level": "recommended",
+    "ok": true,
+    "params": [],
+    "link": "notifications",
+    "sig": "caretaker:notifications:cbb075e51149a666"
+   },
+   {
+    "id": "api_down",
+    "level": "recommended",
+    "ok": true,
+    "params": [],
+    "link": "management",
+    "sig": "caretaker:api_down:959abf413a1596dc"
+   },
+   {
+    "id": "metrics_written",
+    "level": "recommended",
+    "ok": true,
+    "params": {
+     "dir": "/mnt/addons/UnraidSecretaryOffice/metrics"
+    },
+    "link": null,
+    "sig": "caretaker:metrics_written:8fce8814f4ba6acd"
+   },
+   {
+    "id": "metrics_textfile",
+    "level": "recommended",
+    "ok": true,
+    "params": {
+     "name": "Node-Exporter",
+     "dir": "/mnt/addons/UnraidSecretaryOffice/metrics"
+    },
+    "link": "#/advisor",
+    "sig": "caretaker:metrics_textfile:10805019d54c7e02"
+   },
+   {
+    "id": "metrics_prometheus",
+    "level": "recommended",
+    "ok": true,
+    "params": {
+     "name": "prometheus"
+    },
+    "link": "docker",
+    "sig": "caretaker:metrics_prometheus:96280ce647443f48"
+   },
+   {
+    "id": "partner_silent",
+    "level": "recommended",
+    "ok": true,
+    "params": {
+     "name": "Grosseltern",
+     "pair": "2ec7accd"
+    },
+    "link": "#/caretaker",
+    "sig": "caretaker:partner_silent:349ef76fd79f64c7"
+   },
+   {
+    "id": "syslog_share_sleeps",
+    "level": "recommended",
+    "ok": true,
+    "params": {
+     "share": "syslog",
+     "disks": "–",
+     "pools": "daten, cache"
+    },
+    "link": "#/advisor",
+    "sig": "caretaker:syslog_share_sleeps:ce630edd6188e52e"
+   },
+   {
+    "id": "syslog_no_rotation",
+    "level": "required",
+    "ok": true,
+    "params": {
+     "share": "syslog",
+     "size": "50 MB",
+     "files": 4
+    },
+    "link": "#/advisor",
+    "sig": "caretaker:syslog_no_rotation:d34889bc26ac71e5"
+   },
+   {
+    "id": "syslog_share_public",
+    "level": "recommended",
+    "ok": true,
+    "params": {
+     "share": "syslog",
+     "proto": "–"
+    },
+    "link": "#/advisor",
+    "sig": "caretaker:syslog_share_public:3c93f19edc74e8b3"
+   },
+   {
+    "id": "syslog_port_taken",
+    "level": "recommended",
+    "ok": true,
+    "params": {
+     "port": 514,
+     "names": "–"
+    },
+    "link": "#/advisor",
+    "sig": "caretaker:syslog_port_taken:902464dd5b26c18a"
+   },
+   {
+    "id": "fix_common_problems",
+    "level": "recommended",
+    "ok": false,
+    "params": [],
+    "link": "apps",
+    "sig": "caretaker:fix_common_problems:8d2f4a61c07e93b5",
+    "acked": true
+   }
+  ],
+  "cleanup": [
+   {
+    "id": "docker",
+    "level": "required",
+    "ok": true,
+    "params": [],
+    "link": "docker",
+    "sig": "cleanup:docker:5a9ed51afb24d563"
+   },
+   {
+    "id": "trash_old",
+    "level": "recommended",
+    "ok": true,
+    "params": {
+     "n": 0,
+     "days": 0,
+     "size": ""
+    },
+    "link": "#/cleanup/tidy",
+    "sig": "cleanup:trash_old:6119a57a6e9472d4"
+   }
+  ],
+  "logs": [
+   {
+    "id": "varlog",
+    "level": "required",
+    "ok": true,
+    "params": {
+     "pct": 1,
+     "used": "1.6 MB",
+     "total": "128 MB"
+    },
+    "link": "#/logs",
+    "sig": "logs:varlog:26998b5cc2db61d1"
+   }
+  ],
+  "restore": [
+   {
+    "id": "drill_failed",
+    "level": "recommended",
+    "ok": true,
+    "params": {
+     "items": ""
+    },
+    "link": "#/restore/drill",
+    "sig": "restore:drill_failed:af057c538bafb746"
+   }
+  ],
+  "snapshot": [],
+  "watchman": [
+   {
+    "id": "login_new_ip",
+    "level": "recommended",
+    "ok": false,
+    "params": {
+     "n": 1,
+     "ip": "192.168.178.34",
+     "user": "root",
+     "service": "WebGUI"
+    },
+    "link": "#/watchman",
+    "sig": "watchman:login_new_ip:0655f7efea2060b1"
+   },
+   {
+    "id": "net_new_device",
+    "level": "recommended",
+    "ok": false,
+    "params": {
+     "n": 1,
+     "name": "Handy-Tochter",
+     "mac": "02:00:00:00:00:04",
+     "ip": "192.168.178.57",
+     "router": "Router"
+    },
+    "link": "#/watchman",
+    "sig": "watchman:net_new_device:b4e0e9ab3f29d2ba"
+   },
+   {
+    "id": "posture",
+    "level": "hint",
+    "ok": false,
+    "params": {
+     "n": 2
+    },
+    "link": "#/watchman/posture",
+    "sig": "watchman:posture:5c1e0a7d93b24f60"
+   }
+  ]
+ },
+ "staff": {
+  "fanboy": {
+   "hired": true,
+   "ok": true,
+   "why": "yes",
+   "params": []
+  },
+  "advisor": {
+   "hired": true,
+   "ok": true,
+   "why": "yes",
+   "params": []
+  },
+  "backup": {
+   "hired": true,
+   "ok": true,
+   "why": "yes",
+   "params": {
+    "kopia": "kopia"
+   }
+  },
+  "cleanup": {
+   "hired": true,
+   "ok": true,
+   "why": "yes",
+   "params": []
+  },
+  "jack": {
+   "hired": true,
+   "ok": true,
+   "why": "yes",
+   "params": {
+    "name": "EmbyServer"
+   }
+  },
+  "moverelli": {
+   "hired": true,
+   "ok": true,
+   "why": "yes",
+   "params": {
+    "version": "7.3.3"
+   }
+  },
+  "logs": {
+   "hired": true,
+   "ok": true,
+   "why": "yes",
+   "params": []
+  },
+  "restore": {
+   "hired": true,
+   "ok": true,
+   "why": "packages",
+   "params": {
+    "n": 8
+   }
+  },
+  "snapshot": {
+   "hired": true,
+   "ok": true,
+   "why": "yes",
+   "params": {
+    "places": "disk2, daten, cache, disk1"
+   }
+  },
+  "watchman": {
+   "hired": true,
+   "ok": true,
+   "why": "yes",
+   "params": []
+  }
+ },
+ "office": {
+  "checked": 1791561814,
+  "latest": "1.98.0",
+  "name": "2026.12.05a",
+  "url": "https://github.com/dropnook/UnraidSecretaryOffice/releases/tag/v1.98.0",
+  "published": 1791475474,
+  "version": "1.97.3",
+  "newer": true,
+  "day": "2026-12-05",
+  "notes": [
+   {
+    "version": "1.97.3",
+    "plugin": "2026.12.05",
+    "day": "2026-12-05",
+    "sections": [
+     {
+      "title": "Fixed",
+      "lines": [
+       {
+        "kind": "item",
+        "text": "theme.mp3 now go to the pool before the episodes and no longer wait for the pool's limit (Ms. Moverelli's or Jack Streamer's) — only when the pool would drop below 10 % free. Then Jack Streamer warns once."
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "version": "1.97.2",
+    "plugin": "2026.12.04b",
+    "day": "2026-12-04",
+    "sections": [
+     {
+      "title": "Fixed",
+      "lines": [
+       {
+        "kind": "item",
+        "text": "Live-Switch: the setup page now notices within a few seconds that gdb is ready, and the wave goes away. In 1.97.1 this could take up to 5 minutes."
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "version": "1.97.1",
+    "plugin": "2026.12.04a",
+    "day": "2026-12-04",
+    "sections": [
+     {
+      "title": "Fixed",
+      "lines": [
+       {
+        "kind": "item",
+        "text": "Live-Switch: while gdb is being fetched, the setup page now shows the Unraid wave beside «Loading gdb …». Once gdb is ready, the line changes to «gdb … is ready.» by itself, without reloading the page."
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "version": "1.97.0",
+    "plugin": "2026.12.04",
+    "day": "2026-12-04",
+    "sections": [
+     {
+      "title": "New",
+      "lines": [
+       {
+        "kind": "item",
+        "text": "Live-Switch: Jack Streamer can fetch what is playing right now (off by default). If a film or episode plays from the array for a few minutes, he copies it to the pool. Its extras and the next episodes come along."
+       },
+       {
+        "kind": "item",
+        "text": "With «Switch the running playback in Unraid», the player then reads the pool copy right away, and the array disk can sleep again."
+       },
+       {
+        "kind": "item",
+        "text": "«Afterwards put the disk and parity to sleep»: once the fetch is done and nothing else reads them, he spins the array disk and parity down again."
+       },
+       {
+        "kind": "item",
+        "text": "For this switch he loads the helper program gdb (the GNU debugger, GPL, 29 MB) onto the flash. It comes from this plugin's own release. A button removes it again."
+       },
+       {
+        "kind": "item",
+        "text": "Night Watchman: a disk woken by Jack Streamer's or Ms. Moverelli's own runs shows as «expected» and no longer counts in his wake numbers."
+       },
+       {
+        "kind": "item",
+        "text": "Tested with Jellyfin, Emby and Plex on Unraid 7.3.4 and 7.4."
+       }
+      ]
+     },
+     {
+      "title": "Fixed",
+      "lines": [
+       {
+        "kind": "item",
+        "text": "theme.mp3: films inside collections were missed, and a theme.mp3 added later was never fetched. Both work now. The first run after the update fetches the missing ones once and wakes their disks once."
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "version": "1.96.1",
+    "plugin": "2026.11.29",
+    "day": "2026-11-29",
+    "sections": [
+     {
+      "title": "Changed",
+      "lines": [
+       {
+        "kind": "item",
+        "text": "Fanboy: Quiet, Normal and Cool are fixed curves, so they no longer show handles or number fields that look editable. A button «Customise this curve» beside them turns the curve you see into your own, ready to drag and type."
+       },
+       {
+        "kind": "item",
+        "text": "Fanboy's history: while you point at a chart, a fixed row of labels shows each kind of sensor (CPU, NVMe, Mainboard …) with its value and marks the one that led. It stays in place instead of a long line that shifted."
+       },
+       {
+        "kind": "item",
+        "text": "Fanboy's zones: why «Save the zones» waits stands right above the button, and a zone without a fan says where a fan can come from."
+       },
+       {
+        "kind": "item",
+        "text": "The office's entry in Unraid is called «USO» on new installs. If you never chose a name, an update keeps the one you see today. You can change it any time under ⋯ → «Entry in Unraid (…)…»; at most 15 characters."
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "version": "1.96.0",
+    "plugin": "2026.11.28",
+    "day": "2026-11-28",
+    "sections": [
+     {
+      "title": "New",
+      "lines": [
+       {
+        "kind": "item",
+        "text": "Night Watchman, simpler: his page has 12 areas, each with a light that says why it is yellow or red. Every finding takes one of three answers: «All right, remember this», «Something like this is always all right …» or «That was an incident …». Each answer can be taken back, and an area can be switched off or re-learnt."
+       },
+       {
+        "kind": "item",
+        "text": "Night Watchman watches more:"
+       },
+       {
+        "kind": "sub",
+        "text": "hardware errors (machine checks, ECC, PCIe), throttling, known CPU faults such as Intel's Vmin Shift microcode, SSD wear, and disks that stay too warm for hours;"
+       },
+       {
+        "kind": "sub",
+        "text": "signs in the log: out of memory, crashes, I/O errors, floods;"
+       },
+       {
+        "kind": "sub",
+        "text": "what runs at boot, and a router or DNS that suddenly changes."
+       },
+       {
+        "kind": "item",
+        "text": "Known vulnerabilities (off until you switch it on): once a day he checks what runs here against public lists. That covers Unraid, plugins, the software in your containers and the versions that Synology, MikroTik and UniFi devices report. His sources are CISA's actively exploited vulnerabilities, CVE, NVD, endoflife.date and the projects' own security advisories. Nothing from your server is sent. Where he can't tell for sure, he says so."
+       },
+       {
+        "kind": "item",
+        "text": "«Who woke my disks?»: a disk's wakes open right beneath it."
+       },
+       {
+        "kind": "item",
+        "text": "Fanboy: «Ignore» per heat source. Fanboy still reads and shows it, but it never speeds up a fan."
+       }
+      ]
+     },
+     {
+      "title": "Fixed",
+      "lines": [
+       {
+        "kind": "item",
+        "text": "Fanboy judges an NVMe drive by its own main temperature («Composite»), not by a second sensor that can read far hotter than the drive."
+       },
+       {
+        "kind": "item",
+        "text": "Fanboy: one slow sensor no longer slows down every round."
+       },
+       {
+        "kind": "item",
+        "text": "«Who woke my disks?» no longer blames Fanboy's fan control."
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "version": "1.95.8",
+    "plugin": "2026.11.25",
+    "day": "2026-11-25",
+    "sections": [
+     {
+      "title": "Fixed",
+      "lines": [
+       {
+        "kind": "item",
+        "text": "Fanboy no longer gives a fan back with «someone else changed …» because of one wrong reading. On some mainboards the firmware reads the fan chip too, and a single reading can come back wrong; he now looks again and only lets go when the change is still there a few seconds later. A real change by another program is still caught within seconds."
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "hired": [
+  "snapshot",
+  "logs",
+  "watchman",
+  "cleanup",
+  "advisor",
+  "backup",
+  "restore",
+  "caretaker",
+  "jack"
+ ],
+ "notify": {
+  "on": true,
+  "available": true,
+  "waiting": 0,
+  "last": {
+   "time": 1791312692,
+   "sent": true,
+   "items": [
+    {
+     "desk": "backup",
+     "id": "schedule",
+     "params": []
+    }
+   ]
+  },
+  "center": {
+   "last": {
+    "time": 1791558874,
+    "sent": true,
+    "subject": "Summary: 3 notifications"
+   },
+   "waiting": 4,
+   "collecting": 1791560374,
+   "collected": 3,
+   "silent_until": 0,
+   "summaries": 2,
+   "day": {
+    "sent": 3,
+    "held": 6,
+    "failed": 0
+   }
+  }
+ },
+ "partners": {
+  "pairs": [
+   {
+    "id": "2ec7accd",
+    "name": "Grosseltern",
+    "address": "100.84.12.7",
+    "port": 22,
+    "public": false,
+    "trust": "mine",
+    "paired": 1791411224,
+    "last_heard": 1791561334,
+    "last_try": 1791561334,
+    "reachable": true,
+    "why": null,
+    "array": "started",
+    "night": false,
+    "version": "1.55.1",
+    "silent": false,
+    "tailnet": null,
+    "sends": true,
+    "send_units": [
+     "place",
+     "share:Familienfotos",
+     "share:Dokumente"
+    ],
+    "offer": {
+     "time": 1791444993,
+     "ok": true,
+     "why": null,
+     "pending": []
+    },
+    "status_time": 1791561334,
+    "receive": {
+     "pool": "daten",
+     "quota_gb": 50,
+     "retention": "7 4 6",
+     "wake": true
+    },
+    "door": "open",
+    "they_keep": {
+     "name": "Grosseltern",
+     "array": "started",
+     "version": "1.55.1",
+     "lead": {
+      "must": 0,
+      "recommended": 3
+     },
+     "last_run": {
+      "run": "20261009-0300",
+      "result": "ok",
+      "time": 1791473780
+     },
+     "pool": {
+      "free_bytes": 1529260032000,
+      "asleep": false
+     },
+     "quota": {
+      "bytes": 107374182400,
+      "used_bytes": 44759370752
+     },
+     "units": {
+      "place": {
+       "snaps": 7,
+       "newest": "uso-backup-20261009-0430",
+       "used_bytes": 735956992
+      },
+      "share:Familienfotos": {
+       "snaps": 7,
+       "newest": "uso-backup-20261009-0430",
+       "used_bytes": 41875931136
+      },
+      "share:Dokumente": {
+       "snaps": 7,
+       "newest": "uso-backup-20261009-0430",
+       "used_bytes": 2147483648
+      }
+     },
+     "agreed": [
+      "place",
+      "share:Familienfotos",
+      "share:Dokumente"
+     ],
+     "wish": [],
+     "takes_all": true
+    },
+    "i_keep": {
+     "pair": "2ec7accd",
+     "units": {
+      "place": {
+       "snap": "uso-backup-20261008-1701",
+       "bytes": 3153920,
+       "seconds": 0,
+       "time": 1791471681,
+       "snaps": 7,
+       "first": 1791011681
+      },
+      "share:Fotos-Grosseltern": {
+       "snap": "uso-backup-20261008-1701",
+       "bytes": 52428800,
+       "seconds": 0,
+       "time": 1791471681,
+       "snaps": 7,
+       "first": 1791011681
+      },
+      "vm:Pi-hole": {
+       "snap": "uso-backup-20261010-0430",
+       "bytes": 83886080,
+       "seconds": 6,
+       "time": 1791557734,
+       "snaps": 1,
+       "first": 1791557734
+      }
+     },
+     "used_bytes": 18790481920,
+     "time": 1791471681
+    },
+    "last_transfer": {
+     "bytes": 412090368,
+     "mbit": 48.6
+    },
+    "tickets": [],
+    "older": false,
+    "named": null,
+    "i_keep_units": [
+     {
+      "unit": "place",
+      "snap": "uso-backup-20261008-1701",
+      "snaps": 7,
+      "time": 1791471681,
+      "first": 1791011681,
+      "new": true,
+      "stale": false
+     },
+     {
+      "unit": "share:Fotos-Grosseltern",
+      "snap": "uso-backup-20261008-1701",
+      "snaps": 7,
+      "time": 1791471681,
+      "first": 1791011681,
+      "new": true,
+      "stale": false
+     },
+     {
+      "unit": "vm:Pi-hole",
+      "snap": "uso-backup-20261010-0430",
+      "snaps": 1,
+      "time": 1791557734,
+      "first": 1791557734,
+      "new": true,
+      "stale": false
+     }
+    ]
+   }
+  ],
+  "pending": [],
+  "silent_after": 21600,
+  "ticket_pairs": [],
+  "ticket_requests": []
+ }
+}

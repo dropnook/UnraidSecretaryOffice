@@ -210,6 +210,13 @@
   "office_error.offline": "GitHub not reachable",
   "office_error.github": "GitHub answered unexpectedly",
   "office_whats_new": "What's new?",
+  "office_from": "from {day}",
+  "office_newer_from": "Version {version} from {day} is out",
+  "office_notes": {
+    "one": "Release notes of the last release",
+    "other": "Release notes of the last {n} releases"
+  },
+  "office_notes_english": "The release notes are in English only.",
   "check.office_update": "The office is up to date ({version})",
   "check.office_update_how": "Version {latest} is out — the team lead shows how to update under \"The office\".",
   "errors.menu_name_bad": "That name doesn't fit: at most {max} characters — letters, digits, spaces and . & + _ -, starting with a letter or digit.",
