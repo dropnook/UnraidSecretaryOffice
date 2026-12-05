@@ -5167,7 +5167,7 @@ function watchmanAtJobs(array $paths, ?array $prev): ?array
     }
     $pst = isset($paths['plugins']) ? @stat($paths['plugins']) : false;
     $pm = $pst ? (int) $pst['mtime'] : null;
-    if (is_array($prev) && ($prev['m'] ?? null) === (int) $st['mtime'] && ($prev['pm'] ?? null) === $pm && ($prev['v'] ?? null) === 6
+    if (is_array($prev) && ($prev['m'] ?? null) === (int) $st['mtime'] && ($prev['pm'] ?? null) === $pm && ($prev['v'] ?? null) === 7
         && is_array($prev['jobs'] ?? null)) {
         // a job in a plugin's shape and the file it runs can change without the folder: looked at again (a few small files) —
         // the job's file another: all of the queue read again
@@ -5198,7 +5198,7 @@ function watchmanAtJobs(array $paths, ?array $prev): ?array
         $ours = str_contains($text, "\n" . HOST_LAUNCH_MARK . "\n");
         $jobs[$f] = ['ours' => $ours, 'when' => hexdec($m[1]) * 60, 'uid' => preg_match('/^# atrun uid=(\d+)/m', $text, $u) ? (int) $u[1] : null,
                      'cmd' => $ours ? '' : watchmanAtCommand($text), 'us' => $ours ? null : watchmanAtUserScript($text, $paths['userscripts'] ?? null)]
-                   + (!$ours && watchmanAtUnraid($text) ? ['unraid' => true] : []);
+                   + (!$ours && watchmanAtUnraid($text, $f) ? ['unraid' => true] : []);
         if (!$ours) {
             // what it is, in the book's words: queued when (the file's time), running since (atd renames it to =…: its change
             // time), whose (the user), and the program it starts with and its file's owner (null: no such file)
@@ -5214,7 +5214,7 @@ function watchmanAtJobs(array $paths, ?array $prev): ?array
             // the one clean command's fingerprint (v 6, 1.96: an exception «exactly this command»); none: an odd environment or more
             $one = watchmanAtOnlyCommand($text);
             if ($one !== null) {
-                $jobs[$f]['one'] = substr(hash('sha256', 'uso-watchman-at:' . $one), 0, 16);
+                $jobs[$f]['one'] = watchmanAtOneHash($one);
             }
             $own = watchmanAtPluginProgram($text, $paths);
             if ($own !== null) {
@@ -5233,7 +5233,8 @@ function watchmanAtJobs(array $paths, ?array $prev): ?array
     }
     ksort($jobs);
     // helper: the installed plugin whose copy the Plugin-Update-Helper is
-    return ['v' => 6, 'm' => (int) $st['mtime'], 'pm' => $pm, 'jobs' => $jobs, 'helper' => $helper];
+    // v 7 (1.97.4): Unraid Connect's flash backup is Unraid's own (watchmanAtUnraid()) — a queue looked at by an older version is read again
+    return ['v' => 7, 'm' => (int) $st['mtime'], 'pm' => $pm, 'jobs' => $jobs, 'helper' => $helper];
 }
 
 /**
@@ -5389,10 +5390,32 @@ function watchmanAtUserScript(string $text, ?string $dir): ?string
  */
 const WATCH_AT_UNRAID = '#^sleep [0-9]{1,3}; /usr/local/emhttp/webGui/scripts/reload_services$#D';
 
-function watchmanAtUnraid(string $text): bool
+/**
+ * Unraid Connect's flash backup (2026-12-05, a user's server on Unraid 7.4.1: a new line every hour; the source read on
+ * Tower, 7.4.0): /etc/rc.d/rc.flash_backup queues `echo "$TASKACTION &>/dev/null" | at -q f -M now +1 minute` with
+ * TASKACTION «/usr/local/emhttp/plugins/dynamix.my.servers/scripts/UpdateFlashBackup update» (its flush: «… update_nolimit»,
+ * `now`) — in its own queue «f» (the job file f…, =… while atd runs it), as root. Part of the OS since 7.x; on 6.12 it came
+ * with the Unraid Connect plugin — not checked there. Exactly this command, nothing chained, other arguments stay news.
+ */
+const WATCH_AT_UNRAID_FLASH = '#^/usr/local/emhttp/plugins/dynamix\.my\.servers/scripts/UpdateFlashBackup update(?:_nolimit)? &>/dev/null$#D';
+
+/**
+ * Unraid's own at job ($job: its file name, the queue letter first): reload_services, or Unraid Connect's flash backup
+ * in its queue «f» — exactly that one command, as root, with an environment that runs nothing else (watchmanAtOnlyCommand())
+ */
+function watchmanAtUnraid(string $text, string $job = ''): bool
 {
     $cmd = watchmanAtOnlyCommand($text);
-    return $cmd !== null && preg_match(WATCH_AT_UNRAID, $cmd) === 1 && preg_match('/^# atrun uid=0 /m', $text) === 1;
+    if ($cmd === null || preg_match('/^# atrun uid=0 /m', $text) !== 1) {
+        return false;
+    }
+    return preg_match(WATCH_AT_UNRAID, $cmd) === 1 || (preg_match(WATCH_AT_UNRAID_FLASH, $cmd) === 1 && in_array($job[0] ?? '', ['f', '='], true));
+}
+
+/** An at job's one clean command as a fingerprint (watchmanAtOnlyCommand(); the entry's `_one`) */
+function watchmanAtOneHash(string $one): string
+{
+    return substr(hash('sha256', 'uso-watchman-at:' . $one), 0, 16);
 }
 
 /**
@@ -5670,6 +5693,8 @@ function watchmanSchedCompare(?array &$known, ?array $seen, array $installed, ar
         }
         // only while the job is in the queue (a reboot empties it)
         $queue = array_flip(array_map(fn ($f) => watchmanAtNum((string) $f), array_keys((array) $at['jobs'])));
+        // a job he has a line about that left the queue: its line says so (the jobs he saw last round: the baseline's at)
+        watchmanAtGone($book, $queue, array_flip(array_map(fn ($f) => watchmanAtNum((string) $f), array_keys((array) ($known['at'] ?? [])))), $now);
         $known['at_plugin'] = array_intersect_key($mine, $queue);
         if (!$known['at_plugin']) {
             unset($known['at_plugin']);
@@ -5790,6 +5815,11 @@ function watchmanAtSet(array &$book, string $f, array $j, int $now, bool $change
         // its one clean command's fingerprint (watchmanAtOnlyCommand()): what an exception «exactly this command» matches (1.96)
         + (is_string($j['one'] ?? null) ? ['_one' => $j['one']] : []);
     $late = !$run && $now - (int) $j['when'] >= $atLate;    // WATCH_AT_LATE, or his setting (1.96)
+    if ($late) {
+        // what the page says «days past its time» by (1.97.4: it went by `tell`, true for every at_job since 1.82.0 — a job
+        // due a minute later read so); `important` stays too, a late job's line may have it for an older reason
+        $p['late'] = true;
+    }
     if ($changed) {
         $p['_changed'] = true;      // a plugin's job not as he knew it: never the plugin's quiet line later (watchmanAtNote())
     }
@@ -5859,14 +5889,47 @@ function watchmanAtOnce(array &$book): void
     }
 }
 
-/** Entries up to 1.30 that were only Unraid's own reload_services job: closed, noted by himself (`by` unraid) */
+/**
+ * Entries up to 1.30 that were only Unraid's own reload_services job — and up to 1.97.3 Unraid Connect's flash backup
+ * (WATCH_AT_UNRAID_FLASH; a user's server had one open line an hour): closed, noted by himself (`by` unraid). The flash
+ * backup's only when the line proves it was exactly that job: root, its queue «f» (or running), and the fingerprint of its
+ * one clean command (`_one`, since 1.96) the command it names — a job with more in it (a second line, an odd environment)
+ * has none or another and stays open. Its line learns which (`p.unraid` flash: the page's note says so).
+ */
 function watchmanAtUnraidClose(array &$book, int $now): void
 {
     foreach ($book as $i => $e) {
-        if (($e['kind'] ?? '') === 'at_job' && watchmanOpen($e) && preg_match(WATCH_AT_UNRAID, (string) ($e['p']['cmd'] ?? '')) && ($e['p']['uid'] ?? null) === 0) {
+        if (($e['kind'] ?? '') !== 'at_job' || !watchmanOpen($e) || ($e['p']['uid'] ?? null) !== 0) {
+            continue;
+        }
+        $cmd = (string) ($e['p']['cmd'] ?? '');
+        $flash = preg_match(WATCH_AT_UNRAID_FLASH, $cmd) === 1 && in_array(((string) ($e['p']['job'] ?? ''))[0] ?? '', ['f', '='], true)
+            && ($e['p']['_one'] ?? null) === watchmanAtOneHash($cmd);
+        if ($flash || preg_match(WATCH_AT_UNRAID, $cmd)) {
             $book[$i]['noted'] = $now;
             $book[$i]['by'] = 'unraid';
+            if ($flash) {
+                $book[$i]['p']['unraid'] = 'flash';
+            }
         }
+    }
+}
+
+/**
+ * Lines about at jobs he doesn't know whose job left atd's queue ($queue: the numbers in it now; $was: the jobs he saw
+ * last round): `gone` — the round that saw it so (1.97.4, a user: «and did it finish?»). atd takes a job out when it has
+ * run it — or someone removed it (atrm), or the server restarted (the queue lives in RAM): which, and how it ended, he
+ * can't see. An open line learns it whenever (one gone before this version: the first round after the update); a noted
+ * one only the round after he last saw the job, else its time would be a guess.
+ */
+function watchmanAtGone(array &$book, array $queue, array $was, int $now): void
+{
+    foreach ($book as $i => $e) {
+        $num = ($e['kind'] ?? '') === 'at_job' ? watchmanAtOf($e) : null;
+        if ($num === null || isset($queue[$num]) || isset($e['p']['gone']) || !(watchmanOpen($e) || isset($was[$num]))) {
+            continue;
+        }
+        $book[$i]['p']['gone'] = $now;
     }
 }
 
@@ -10161,6 +10224,7 @@ function watchmanText(array $e, ?string $lang = null): array
         'at_job'         => ['cmd' => (string) ($p['cmd'] ?? '') ?: '?', 'when' => date('Y-m-d H:i', (int) ($p['when'] ?? 0)),
                              'queued' => is_int($p['queued'] ?? null) ? date('Y-m-d H:i', $p['queued']) : '?',
                              'since' => date('Y-m-d H:i', is_int($p['since'] ?? null) ? $p['since'] : (int) ($p['when'] ?? 0)),
+                             'gone' => is_int($p['gone'] ?? null) ? date('Y-m-d H:i', $p['gone']) : '?',     // left the queue (watchmanAtGone())
                              'user' => (string) ($p['user'] ?? '') ?: (isset($p['uid']) ? (string) $p['uid'] : '?'),
                              'prog' => (string) ($p['prog'] ?? '') ?: '?', 'owner' => (string) ($p['owner'] ?? '') ?: '–',
                              'num' => preg_match('/^[a-zA-Z=]([0-9a-f]{5})/', (string) ($p['job'] ?? ''), $jm) ? (int) hexdec($jm[1]) : '?'],     // as atq shows it

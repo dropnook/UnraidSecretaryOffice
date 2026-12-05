@@ -303,7 +303,9 @@ When you hire him he learns what is normal. Then he walks his round every five m
 - A container with special rights, a new plugin, a change on the flash, a new cron line, a share open to guests.
 - Far more pulled or written than usual, many files deleted at once, snapshots gone that the office didn't remove.
 - A job queued for atd that he doesn't know: one line for its lifetime.
-  It goes to the notifications once, when it appears.
+  It goes to the notifications once, when it appears. The line says who queued it, and once the job has left the queue
+  it says that too — how it ended atd doesn't tell. «Days past its time» only once it waits past his setting.
+  Unraid's own jobs (reload_services after an array start, Unraid Connect's flash backup) are no news.
   A plugin's own job he notes himself. Removed while its job still waits or runs, the plugin leaves that job behind:
   he notes that too, as long as the job is unchanged. It ends with the next reboot.
 - The hardware, from what the kernel and Unraid already count (no tool, no disk woken): machine checks, memory errors

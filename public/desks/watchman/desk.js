@@ -1186,6 +1186,7 @@ function render() {
     [T('help.flash'), T('help.flash_text')],
     [T('help.shares'), T('help.shares_text')],
     [T('help.sched'), T('help.sched_text')],
+    [T('help.at'), T('help.at_text')],
     [T('help.flow'), T('help.flow_text', flowLimits())],
     [T('help.flow_gone'), T('help.flow_gone_text', goneLimits())],
     [T('help.flow_not'), T('help.flow_not_text')],
@@ -1668,8 +1669,22 @@ function entryHay(e) {
 /** An area's name for the select (the take-over lines have no group chip: «His watch») */
 const areaName = (a) => (a === 'watch' ? T('book.area_watch') : T('group.' + a));
 
-/** The text of a row that folds several entries: «8 devices never seen on the LAN» — or «{n} × <area>» for a kind without one */
+/**
+ * The text of a row that folds several entries: «8 devices never seen on the LAN» — or «{n} × <area>» for a kind without
+ * one. A container's data flow names them (1.97.4, a user: «which container, then?»): «Plex sent 2 × more than usual»,
+ * «Plex and Jellyfin sent …», «Plex, Jellyfin and 2 more …» — the most frequent first
+ */
 function foldName(r) {
+  if (r.kind === 'flow_container') {
+    const tally = new Map();
+    r.members.forEach((e) => { const name = String((e.p && e.p.name) || ''); tally.set(name, (tally.get(name) || 0) + 1); });
+    const names = [...tally.entries()].sort((x, y) => y[1] - x[1]).map(([name]) => name);      // a stable sort: the newest first among equals
+    if (!tally.has('')) {       // every one named (else the count alone)
+      if (names.length === 1) return T('foldname.flow_container_one', { name: names[0], n: r.members.length });
+      if (names.length === 2) return T('foldname.flow_container_two', { a: names[0], b: names[1] });
+      return T('foldname.flow_container_more', { a: names[0], b: names[1], n: names.length - 2 });
+    }
+  }
   return Office.has(`${ID}.fold.${r.kind}`) ? T('fold.' + r.kind, { n: r.members.length })
     : T('fold.any', { n: r.members.length, area: areaName(r.area) });
 }
@@ -2304,11 +2319,16 @@ function entryName(e) {
   return T('entry.' + (e.v || atVariant(e) || e.kind), entryParams(e));     // e.v: the shape a network entry has now (agent: watchnetEntryVariant())
 }
 
-/** An at job he doesn't know: running (=…) says since when, one still waiting days past its time says so (agent: watchmanAtSet()); a plugin's running */
+/**
+ * An at job he doesn't know: gone from the queue says so (agent: watchmanAtGone() — since when it ran, when he saw it
+ * running), running (=…) says since when, one still waiting past his limit says so (`p.late`, agent: watchmanAtSet() —
+ * up to 1.97.3 `tell`, true for every at_job: a job due a minute later read «days past its time»); a plugin's running
+ */
 function atVariant(e) {
   if (e.kind === 'at_plugin' && e.p && String(e.p.job || '').startsWith('=')) return 'at_plugin_run';      // atd runs it (=…)
   if (e.kind !== 'at_job' || !e.p) return null;
-  return e.p.run ? 'at_job_run' : e.tell ? 'at_job_late' : null;
+  if (e.p.gone) return e.p.since ? 'at_job_gone_run' : 'at_job_gone';
+  return e.p.run ? 'at_job_run' : e.p.late ? 'at_job_late' : null;
 }
 
 /** Kinds whose words say how many already (failed logins, a port's link losses, outages, restarts a day) */
@@ -2428,6 +2448,7 @@ function entryParams(e) {
   if (e.kind === 'net_firewall_change') t.area = T('net_area.' + (['firewall', 'nat', 'port_forward', 'policy'].includes(p.area) ? p.area : 'firewall'));
   if (e.kind === 'parity_check') t.why = parityWhy(p);
   if (e.kind.startsWith('at_') && p.when) Object.assign(t, { when: fmt.date(p.when), since: fmt.date(p.since || p.when) });     // the browser's own way, like its details
+  if (e.kind === 'at_job' && p.gone) t.gone = fmt.date(p.gone);
   if (e.group !== 'flow') return t;
   const n = flowShape(e) === 'hour' ? p.hour : p.bytes !== undefined ? p.bytes : p.files;      // what its sentence says (agent: watchmanFlowSaid())
   if (p.bytes !== undefined) t.size = fmt.size(n);
@@ -2839,8 +2860,11 @@ function details(e) {
       add(T('detail.when'), fmt.date(p.when));
       if (p.run && p.since) add(T('detail.running_since'), fmt.date(p.since));
       add(T('detail.command'), p.cmd || '?', true);
-      if (p.user || (p.uid !== null && p.uid !== undefined)) add(T('detail.uid'), p.user || String(p.uid));
+      // whose: at writes the user who queued it into the job (and runs it as that user) — which program called at, it doesn't say
+      if (p.user || (p.uid !== null && p.uid !== undefined)) add(T('detail.queued_by'), p.user || String(p.uid));
       if (p.prog) add(T('detail.file_owner'), `${p.prog}: ${p.owner || '–'}`, true);
+      // what became of it: out of the queue — never «done» or «worked», atd says nothing of how it ended (agent: watchmanAtGone())
+      if (p.gone) add(T('detail.at_fate'), T(p.since ? 'detail.at_gone_run' : 'detail.at_gone', { gone: fmt.date(p.gone), since: fmt.date(p.since || p.when) }));
     }
     if (e.kind === 'at_userscript') {
       add(T('detail.script'), p.name);
@@ -2867,6 +2891,7 @@ function details(e) {
   if (e.open) notes.push(T('adopt.' + (e.v === 'net_ips_server_list' || e.v === 'login_new_user' ? e.v : e.kind)));     // a block list: its own words (the whole list)
   const by = e.by === 'office' && e.kind === 'partner_paired' ? 'office_partner' : e.by === 'office' && e.kind === 'drill_throwaway' ? 'office_drill' : e.by;
   if (e.noted && by === 'plugin' && e.kind === 'at_plugin' && p.left) notes.push(T('noted.plugin_left', { when: fmt.date(p.left) }));     // agent: watchmanAtLeftNote()
+  else if (e.noted && by === 'unraid' && p.unraid === 'flash') notes.push(T('noted.unraid_flash', { when: fmt.date(e.noted) }));     // agent: watchmanAtUnraidClose()
   else if (e.noted) notes.push(T('noted.' + (NOTED_BY.includes(by) ? by : 'page'),
     { when: fmt.date(e.noted), at: fmt.date(Number(e.p && e.p.known_at) || e.noted) }));
   // you knew it — as it was then: something has changed since (1.96, the answer's fingerprint differs)
@@ -4478,7 +4503,7 @@ Office.placesFrom(ID, (s) => {
 });
 
 if (globalThis.OFFICE_DESK_TESTS) {
-  globalThis.OFFICE_DESK_TESTS.watchman = { setState: (s) => { state = s; }, greetOk, bookView, entryArea, foldKind, plainWords, entryHay, foldName,
+  globalThis.OFFICE_DESK_TESTS.watchman = { setState: (s) => { state = s; }, greetOk, bookView, entryArea, foldKind, plainWords, entryHay, foldName, entryName,
     groupFit, fitTally, groupOpen, knownFolds, srcFrom, srcNone, wakesTile, wakesView, causeName, catLevel, holdWaiting, holdTile, tileWaits, tileLevel, entryTile, TILES, TILE_PARTS, TILE_ROUTE, tileSection, handNote, handNames, ipPublic };
 }
 })();

@@ -275,4 +275,30 @@ same('hand names: a list, a cause of a kind (a container\'s: its causes and the 
   [W.handNames('container'), W.handNames('cause', 'container'), W.handNames('cause', 'program'), W.handNames('cause', 'vm'), W.handNames('cause', 'smb'), W.handNames('share'), W.handNames('tunnel')],
   [['plex', 'sonarr'], ['fotosync', 'plex', 'sonarr'], ['rsync'], ['Lab', 'Win11'], [], [], []]);
 
+// 1.97.4, a user's server: every new at job read «… — days past its time» (the page went by `tell`, true for every at_job);
+// «days past» only with the agent's `late`; a job that left the queue says so (`gone`), one seen running since when
+dict = JSON.parse(fs.readFileSync(path.join(path.dirname(file), 'lang/en.json'), 'utf8'));
+Office.fmt.date = (s) => new Date(s * 1000).toISOString().slice(0, 16).replace('T', ' ');
+const atLine = (p, extra) => W.entryName(entry('at_job', at(5, 16, 50), { tell: true, t: { cmd: '/root/x.sh', user: 'root' }, p: { cmd: '/root/x.sh', ...p }, ...extra }));
+const due = at(5, 16, 51);
+same('at line (A): due in a minute, told — not «days past its time»', atLine({ when: due }),
+  "A job in atd's queue he doesn't know, queued by root, due 2026-10-05 16:51: /root/x.sh");
+same('at line (A): past his limit (the agent\'s late) — «days past its time»', atLine({ when: due, late: true }),
+  "A job queued by root still waiting in atd's queue, due 2026-10-05 16:51 — days past its time: /root/x.sh");
+same('at line: running — since when', atLine({ when: due, run: true, since: due + 5 }),
+  "A job of atd's he doesn't know, queued by root, running since 2026-10-05 16:51: /root/x.sh");
+same('at line (C): left the queue — when he saw it so; seen running — since when it ran; never «done»',
+  [atLine({ when: due, gone: due + 249 }), atLine({ when: due, since: due + 5, gone: due + 249 }), atLine({ when: due, late: true, gone: due + 249 })],
+  ["A job of atd's he doesn't know, queued by root, due 2026-10-05 16:51 — no longer in the queue at his check on 2026-10-05 16:55: /root/x.sh",
+    "A job of atd's he doesn't know, queued by root, ran from 2026-10-05 16:51 — no longer in the queue at his check on 2026-10-05 16:55: /root/x.sh",
+    "A job of atd's he doesn't know, queued by root, due 2026-10-05 16:51 — no longer in the queue at his check on 2026-10-05 16:55: /root/x.sh"]);
+// (D) a container's data flow folded: its names in the row's text, the most frequent first
+const flowRow = (...names) => ({ kind: 'flow_container', area: 'flow', members: names.map((name) => entry('flow_container', at(5, 12, 0), { p: { name } })) });
+same('fold text (D): the containers named — one twice, two, three and more; one without a name: the count alone',
+  [fold(flowRow('plex', 'plex')), fold(flowRow('plex', 'jellyfin')), fold(flowRow('jellyfin', 'plex', 'plex')), fold(flowRow('plex', 'jellyfin', 'sonarr')),
+    fold(flowRow('plex', 'jellyfin', 'sonarr', 'radarr', 'plex')), fold(flowRow('plex', ''))],
+  ['plex sent 2 × more than usual', 'plex and jellyfin sent more than usual', 'plex and jellyfin sent more than usual',
+    'plex, jellyfin and 1 other container sent more than usual', 'plex, jellyfin and 2 other containers sent more than usual', '2 × a container sent more than usual']);
+dict = null;
+
 console.log(JSON.stringify(out));
