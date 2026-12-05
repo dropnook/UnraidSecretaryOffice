@@ -131,6 +131,8 @@
   "refused": "nicht gestartet: {why}",
   "report_summary": {"one": "{n} Datei ({size}) steht als Nächstes an.", "other": "{n} Dateien ({size}) stehen als Nächstes an."},
   "dry_summary": "Würde {back_planned} zurückbringen und {fill_planned} ({fill_size}) auf den Pool legen.",
+  "dry_unmeasured": {"one": "Bei {n} Titel zählt nur die Hauptdatei — Untertitel und andere Dateien werden beim Holen gezählt.", "other": "Bei {n} Titeln zählt nur die Hauptdatei — Untertitel und andere Dateien werden beim Holen gezählt."},
+  "dry_unsized": {"one": "Für {n} Titel nennt der Medienserver noch keine Grösse: ein echter Lauf misst ihn beim Holen.", "other": "Für {n} Titel nennt der Medienserver noch keine Grösse: ein echter Lauf misst sie beim Holen."},
   "run_summary": "Zurück: {back} von {back_planned} · auf den Pool: {fill} von {fill_planned}",
   "themes.first": "theme.mp3: Der nächste echte Lauf liest zum ersten Mal {folders} ({shares}) — das weckt jede Disk dieser Shares einmal; wie viele ein theme.mp3 haben, weiss ich erst nach dem Lesen",
   "themes.new": "theme.mp3: Der nächste echte Lauf schaut in {folders}, neu seit dem letzten Mal ({shares})",

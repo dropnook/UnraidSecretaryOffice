@@ -131,6 +131,8 @@
   "refused": "not started: {why}",
   "report_summary": {"one": "{n} file ({size}) is up next.", "other": "{n} files ({size}) are up next."},
   "dry_summary": "Would bring {back_planned} back and put {fill_planned} ({fill_size}) on the pool.",
+  "dry_unmeasured": {"one": "For {n} title only its main file is counted — its subtitles and other files are counted when it is fetched.", "other": "For {n} titles only the main file is counted — their subtitles and other files are counted when they are fetched."},
+  "dry_unsized": {"one": "{n} title has no size from the media server yet: a real run measures it when it fetches it.", "other": "{n} titles have no size from the media server yet: a real run measures them when it fetches them."},
   "run_summary": "Back: {back} of {back_planned} · onto the pool: {fill} of {fill_planned}",
   "themes.first": "theme.mp3: the next real run reads {folders} for the first time ({shares}) — that wakes every disk of these shares once; how many hold a theme.mp3 I can't know before reading them",
   "themes.new": "theme.mp3: the next real run looks into {folders} new since the last time ({shares})",

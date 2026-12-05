@@ -49,14 +49,19 @@
 > * `array` in a real run's result (USO 1.97.4): {disks (the array disks read from or written to: the fill's source disk,
 >   the theme.mp3's, a given-back file's by `system.LOCATION`, at most 500 asked), changed, unknown} — Jack Streamer's
 >   «after the run, put the disks and parity back to sleep» (`run_sleep`) reads it.
-> * **The plan reads no array disk** (USO, 2026-12-05): an item not on the pool is planned by the size its server knows
->   (Emby/Jellyfin `MediaSources[].Size` — `MediaSources` joins the `Fields` asked for; Plex: the Part's `size`), one line
->   per item; an item without one is planned without a size and named once in the log. `files_for_item()`'s rules (folder,
->   companions, theme.mp3) run only when a fill copies the item (`jackPlanExpand()`, through the array's view); room is checked
->   with the server's size first. A file's disk is Unraid's `system.LOCATION` only (fill, theme.mp3, dry plan), never a look
->   at every disk; the give-back's origin lookup looks at awake disks only. An item partly on the pool (a live fetch, a stopped
->   fill) is remembered in `mediacache_look.json` ({"v":1,"items":[rel…]}): the next fill looks for its rest, a free step never.
->   Not warned any more: one file on two disks (the warning needed the look at every disk).
+> * **The plan reads no array disk** (USO, 2026-12-05): an item not on the pool is planned by what the last fill that copied
+>   it found it holds (`mediacache_sizes.json`, {"v":1,"items":{item:{file:bytes}}}; the main file by the server's size when it
+>   gives one), else by its server's size alone (Emby/Jellyfin `MediaSources[].Size` — `MediaSources` joins the `Fields` asked for;
+>   Plex: the Part's `size`; the Probelauf says its other files are counted when fetched). An item no size is known of is never
+>   planned at 0 B: a dry plan and a free step leave it out (said once), a real fill takes it after the budget's choice. So an item
+>   counts the same on the array and on the pool — it never flips between fetched and given back at the budget's edge.
+>   `files_for_item()`'s rules (folder, companions, theme.mp3) run only when a fill copies the item (`jackPlanExpand()`, through the
+>   array's view) — first the room for its smallest file and the budget for its planned size, then the budget again with what it
+>   really holds. A file's disk is Unraid's `system.LOCATION` only (fill, theme.mp3, dry plan, a new share root's owner), never a look
+>   at every disk; the give-back's origin lookup looks at awake disks only. An item partly on the pool (a live fetch, a stopped fill,
+>   a give-back by rank) is marked in `mediacache_look.json` ({"v":1,"items":[rel…],"seeded":true}): the next fill looks for its rest,
+>   a free step never; the first fill after the update marks every item on the pool once (`seeded`). «Set up from scratch» deletes
+>   both files. Not warned any more: one file on two disks (the warning needed the look at every disk).
 > * **A file several persons have on deck counts at each** (2026-10-29): their rank (`ranks`), their planned and done in
 >   the progress (`owners()`; `fill` counts the fill once, `shared` names the others at its place in the queue, a file
 >   in flight its `users`) — copied once.

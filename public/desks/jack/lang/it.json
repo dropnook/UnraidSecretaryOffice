@@ -131,6 +131,8 @@
   "refused": "non avviato: {why}",
   "report_summary": {"one": "{n} file ({size}) è il prossimo.", "other": "{n} file ({size}) sono i prossimi."},
   "dry_summary": "Riporterebbe indietro {back_planned} e metterebbe {fill_planned} ({fill_size}) sul pool.",
+  "dry_unmeasured": {"one": "Per {n} titolo conta solo il file principale — sottotitoli e altri file si contano quando viene preso.", "other": "Per {n} titoli conta solo il file principale — sottotitoli e altri file si contano quando vengono presi."},
+  "dry_unsized": {"one": "Per {n} titolo il media server non indica ancora la dimensione: un'esecuzione vera la misura quando lo prende.", "other": "Per {n} titoli il media server non indica ancora la dimensione: un'esecuzione vera la misura quando li prende."},
   "run_summary": "Indietro: {back} di {back_planned} · sul pool: {fill} di {fill_planned}",
   "themes.first": "theme.mp3: la prossima esecuzione vera legge per la prima volta {folders} ({shares}) — questo sveglia una volta ogni disco di queste condivisioni; quante abbiano un theme.mp3 lo so solo dopo averle lette",
   "themes.new": "theme.mp3: la prossima esecuzione vera guarda {folders}, nuovi dall'ultima volta ({shares})",

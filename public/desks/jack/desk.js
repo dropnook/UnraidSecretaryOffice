@@ -313,8 +313,12 @@ function runSummaryBase(r) {
   const key = (s.mode || r.mode) === 'run' ? 'run_summary' : 'dry_summary';
   const files = (n) => (key === 'dry_summary' ? nOf('files', n) : n || 0);     // «would bring 1 file back»; the run's «1 of 3» stays a number
   const lost = failedText(s);
+  // the Probelauf (USO 2026-12-05): titles nothing is remembered of count their main file only; titles without any size wait for a real run
+  const count = (v) => (Number.isInteger(v) && v > 0 ? v : 0);
+  const dryNotes = key === 'dry_summary'
+    ? ['unmeasured', 'unsized'].filter((k) => count(f[k]) > 0).map((k) => ' ' + T('dry_' + k, { n: count(f[k]) })).join('') : '';
   return stopped + T(key, { back: c.done || 0, back_planned: files(c.planned),
-    fill: f.done || 0, fill_planned: files(f.planned), fill_size: fmt.size(f.bytes_planned || 0) }) + (lost ? ' · ' + lost : '') + budgetNote(s) + themesNote(s);
+    fill: f.done || 0, fill_planned: files(f.planned), fill_size: fmt.size(f.bytes_planned || 0) }) + dryNotes + (lost ? ' · ' + lost : '') + budgetNote(s) + themesNote(s);
 }
 /**
  * theme.mp3 (MediaCache's `themes`, USO 2026-10-29; an older status or the switch off: nothing said), pure. A real run:

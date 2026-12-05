@@ -1041,6 +1041,23 @@ function jackPlanTestTape(string $file, array $answers, array $pool = [], float 
     return $t;
 }
 
+/** The test worlds' items as an earlier fill remembers them (JACK_PLAN_SIZES): each .mkv with the files of its stem beside it */
+function jackRunTestItems(array $files): array
+{
+    $items = [];
+    foreach ($files as $rel => $n) {
+        if (str_ends_with((string) $rel, '.mkv')) {
+            $stem = substr((string) $rel, 0, -4);
+            foreach ($files as $r => $m) {
+                if (dirname((string) $r) === dirname((string) $rel) && str_starts_with(basename((string) $r), basename($stem)) && !str_ends_with(basename((string) $r), 'theme.mp3')) {
+                    $items[$rel][$r] = $m;
+                }
+            }
+        }
+    }
+    return $items;
+}
+
 /** An item as Emby gives it with its file's size (MediaSources[].Size, 2026-12-05): $sizes «rel» => bytes, its Path «/m/<rel>»; not there: no size */
 function jackPlanTestSized(array $item, array $sizes): array
 {
@@ -1137,9 +1154,11 @@ function testJackPlan(): void
         [array_map(fn ($x) => $x->title, $up->selected), array_map(fn ($x) => $x->title, $up->skipped)]);
 
     // persons over two servers (testJackPersons): one share, one budget under any of their ids, an item two servers name once
-    $write(['Filme/A/a.mkv' => 100, 'Filme/B/b.mkv' => 200, 'Serien/S/S01/e1.mkv' => 10, 'Serien/S/S01/e2.mkv' => 10], 'user0');
-    $film = fn (string $id, string $p): array => ['Type' => 'Movie', 'Id' => $id, 'Name' => strtoupper($id), 'Path' => $p];
-    $ep = fn (int $i): array => ['Type' => 'Episode', 'Id' => "e$i", 'Name' => "E$i", 'SeriesId' => 's', 'SeriesName' => 'S', 'ParentIndexNumber' => 1, 'IndexNumber' => $i, 'Path' => "/m/Serien/S/S01/e$i.mkv"];
+    $known = ['Filme/A/a.mkv' => 100, 'Filme/B/b.mkv' => 200, 'Serien/S/S01/e1.mkv' => 10, 'Serien/S/S01/e2.mkv' => 10, 'Filme/Neu/n.mkv' => 11, 'Filme/Thema/t.mkv' => 20];
+    $write(array_slice($known, 0, 4, true), 'user0');
+    // the server's items with their file's size (MediaSources): an item no size is known of is left out of a dry plan (2026-12-05)
+    $film = fn (string $id, string $p): array => jackPlanTestSized(['Type' => 'Movie', 'Id' => $id, 'Name' => strtoupper($id), 'Path' => $p], $known);
+    $ep = fn (int $i): array => jackPlanTestSized(['Type' => 'Episode', 'Id' => "e$i", 'Name' => "E$i", 'SeriesId' => 's', 'SeriesName' => 'S', 'ParentIndexNumber' => 1, 'IndexNumber' => $i, 'Path' => "/m/Serien/S/S01/e$i.mkv"], $known);
     $A = $film('a', '/m/Filme/A/a.mkv');
     $B = $film('b', '/m/Filme/B/b.mkv');
     $emby = 'http://emby';
@@ -1245,11 +1264,11 @@ function testJackPlan(): void
         ["$plex/library/onDeck", 'pk', $deck([$mv('n', '/m/Filme/Neu/n.mkv', $now - 86400), $mv('o', '/m/Filme/Alt2/o.mkv', $now - 40 * 86400), $mv('x', '/m/Filme/Offen/x.mkv', null), ['type' => 'episode', 'title' => 'e', 'grandparentTitle' => 's']])], ["$plex/library/onDeck", 'pk', $deck([['type' => 'episode', 'ratingKey' => 'e', 'title' => 'e']])],
         ["$plex/library/onDeck", 'tape:' . jackPlanTokenId('ft'), $deck([$mv('f', '/m/Filme/Freund/f.mkv', $now - 100)])], ["$plex/library/onDeck", 'tape:' . jackPlanTokenId('ft'), $deck([])]], $pool, (float) $now);
     $r = jackPlanRun($env, $tape);
-    same('plan Plex: admin and friend, the friend by his own token, a user without a token left out; on deck only within days_to_monitor; a never viewed entry always; complete',
-        [['p:chef', 'p:freund'], ['Filme/Neu/n.mkv', 'Filme/Freund/f.mkv', 'Filme/Offen/x.mkv'], false, [], []],
+    same('plan Plex: admin and friend, the friend by his own token, a user without a token left out; on deck only within days_to_monitor; a never viewed entry always (x: no size known — left out of the dry plan); complete',
+        [['p:chef', 'p:freund'], ['Filme/Neu/n.mkv', 'Filme/Freund/f.mkv'], false, [], []],
         [array_column($r['persons'] ?? [], 'key'), array_column($r['on_deck'] ?? [], 'rel'), $r['incomplete'] ?? null, $tape->missing, $tape->left()], (string) ($r['detail'] ?? ''));
-    same('plan Plex: an item on the array planned by its Part\'s size (no disk read); a Part without one: planned without a size (0)',
-        [11, 14, 0], array_column($r['on_deck'] ?? [], 'size'));
+    same('plan Plex: an item on the array planned by its Part\'s size (no disk read); a Part without one never at 0 B',
+        [11, 14], array_column($r['on_deck'] ?? [], 'size'));
 
     // theme.mp3 (as MediaCache's test_themes.py had it): with `themes` it no longer travels with its film and goes back with nothing
     $write(['Filme/Thema/t.mkv' => 20, 'Filme/Thema/theme.mp3' => 5, 'Filme/Thema/Extras/theme.mp3' => 6], 'user0');
@@ -1437,34 +1456,168 @@ function testJackNoPython(): void
 }
 
 /**
- * MediaCache's run in PHP (agent/desks/jack-run.php, 2026-11-09; the only one since 1.95.6): every doing behaviour on a stand-in world (no
- * server: the plan from a tape, a stand-in move binary, rsync for real — GNU rsync, as on Unraid —, a stand-in rsync where a failure is
- * needed). Until 1.95.6 its end states were compared with Python's real runs on a test server; the shapes of status.json and the progress
- * file still against fixtures MediaCache's Python run wrote (tests/fixtures/jack-run/), the readers stay as they were.
+ * Every look at the file system from PHP, through a stand-in for PHP's own `file` wrapper (review 2026-12-05): a stat, an is_file, an
+ * opendir, an fopen of a path the pattern names is noted — whatever function asks, not only the run's own JackPlanArray::saw(). Each
+ * call goes on through PHP's real wrapper. glob() and realpath() pass it by (no wrapper sees them).
  */
+final class JackFileSpy
+{
+    public static string $watch = '';
+
+    /** @var list<string> */
+    public static array $seen = [];
+
+    /** @var resource|null */
+    public $context;
+
+    /** @var resource|null */
+    private $h = null;
+
+    public static function on(string $watch): void
+    {
+        self::$watch = $watch;
+        self::$seen = [];
+        stream_wrapper_unregister('file');
+        stream_wrapper_register('file', self::class);
+    }
+
+    public static function off(): void
+    {
+        @stream_wrapper_restore('file');
+    }
+
+    private static function native(Closure $fn): mixed
+    {
+        self::off();
+        try {
+            return $fn();
+        } finally {
+            stream_wrapper_unregister('file');
+            stream_wrapper_register('file', self::class);
+        }
+    }
+
+    private static function note(string $path): string
+    {
+        $path = str_starts_with($path, 'file://') ? substr($path, 7) : $path;
+        if (self::$watch !== '' && preg_match(self::$watch, $path)) {
+            self::$seen[] = $path;
+        }
+        return $path;
+    }
+
+    public function stream_open(string $path, string $mode, int $options, ?string &$opened): bool
+    {
+        $p = self::note($path);
+        $h = self::native(fn () => ($options & STREAM_REPORT_ERRORS) ? fopen($p, $mode, (bool) ($options & STREAM_USE_PATH)) : @fopen($p, $mode, (bool) ($options & STREAM_USE_PATH)));
+        if ($h === false) {
+            return false;
+        }
+        $this->h = $h;
+        $opened = $p;
+        return true;
+    }
+
+    public function stream_read(int $n): string|false { return fread($this->h, $n); }
+    public function stream_write(string $d): int { return (int) fwrite($this->h, $d); }
+    public function stream_eof(): bool { return feof($this->h); }
+    public function stream_seek(int $o, int $w = SEEK_SET): bool { return fseek($this->h, $o, $w) === 0; }
+    public function stream_tell(): int { return (int) ftell($this->h); }
+    public function stream_stat(): array|false { return fstat($this->h); }
+    public function stream_flush(): bool { return fflush($this->h); }
+    public function stream_lock(int $op): bool { return $op === 0 ? false : flock($this->h, $op); }
+    public function stream_truncate(int $n): bool { return ftruncate($this->h, $n); }
+    public function stream_set_option(int $o, int $a, ?int $b): bool { return false; }
+    public function stream_close(): void { fclose($this->h); }
+
+    /** @return resource|false */
+    public function stream_cast(int $as) { return $this->h ?? false; }
+
+    public function url_stat(string $path, int $flags): array|false
+    {
+        $p = self::note($path);
+        return self::native(fn () => ($flags & STREAM_URL_STAT_LINK) ? @lstat($p) : @stat($p));
+    }
+
+    public function dir_opendir(string $path, int $options): bool
+    {
+        $p = self::note($path);
+        $h = self::native(fn () => @opendir($p));
+        if ($h === false) {
+            return false;
+        }
+        $this->h = $h;
+        return true;
+    }
+
+    public function dir_readdir(): string|false { return readdir($this->h); }
+    public function dir_rewinddir(): bool { rewinddir($this->h); return true; }
+    public function dir_closedir(): bool { closedir($this->h); return true; }
+
+    public function mkdir(string $path, int $mode, int $options): bool
+    {
+        $p = self::note($path);
+        return self::native(fn () => @mkdir($p, $mode, (bool) ($options & STREAM_MKDIR_RECURSIVE)));
+    }
+
+    public function rmdir(string $path, int $options): bool
+    {
+        $p = self::note($path);
+        return self::native(fn () => @rmdir($p));
+    }
+
+    public function unlink(string $path): bool
+    {
+        $p = self::note($path);
+        return self::native(fn () => @unlink($p));
+    }
+
+    public function rename(string $from, string $to): bool
+    {
+        $a = self::note($from);
+        $b = self::note($to);
+        return self::native(fn () => @rename($a, $b));
+    }
+
+    public function stream_metadata(string $path, int $option, mixed $value): bool
+    {
+        $p = self::note($path);
+        return self::native(fn () => match ($option) {
+            STREAM_META_TOUCH => @touch($p, ...($value ?: [])),
+            STREAM_META_OWNER_NAME, STREAM_META_OWNER => @chown($p, $value),
+            STREAM_META_GROUP_NAME, STREAM_META_GROUP => @chgrp($p, $value),
+            STREAM_META_ACCESS => @chmod($p, $value),
+            default => false,
+        });
+    }
+}
+
 /**
- * Jack Streamer's run wakes no disk for nothing (2026-12-05): the plan sizes what lies on the array by its media server's answer
- * (MediaSources / Plex Part size) and names a file's disk by Unraid's system.LOCATION — no read of /mnt/user0 or /mnt/diskN. A
- * stub world counts every look at the array (JackPlanArray::saw()) per disk: a free step (MEDIACACHE_NO_FILL) reads none, a fill
- * only the disks of the items it copies, and the dry plan's totals are 1.98.0's on the same data.
+ * Jack Streamer's run wakes no disk for nothing (2026-12-05; the review's points the same day): the plan sizes what lies on the array
+ * by what a fill found it holds (JACK_PLAN_SIZES) or its media server's answer (MediaSources / Plex Part size) and names a file's disk
+ * by Unraid's system.LOCATION — no read of /mnt/user0 or /mnt/diskN. Every look at the array from PHP is counted (JackFileSpy: any
+ * stat, opendir, fopen) per disk: a free step (MEDIACACHE_NO_FILL) reads none, a fill only the disks of the items it copies, the dry
+ * plan's totals are 1.98.0's on the same data. An item with extras at the budget's edge stays put night after night; an item no size
+ * is known of is never planned at 0 B; the first fill after the update looks once at what an older version left half fetched.
  */
 function testJackNoWake(): void
 {
     $tmp = hardeningTmp('jack-no-wake');
     $emby = 'http://emby';
     $key = 'k1';
-    // four disks: A and D's film on disk1 … D's alone on disk4 (out of the budget: never read)
+    // four disks: A on disk1, B on disk2, the series on disk3, D's film alone on disk4 (out of the budget: never read)
     $disks = ['disk1' => ['Filme/A/a.mkv' => 1000], 'disk2' => ['Filme/B/b.mkv' => 2000],
               'disk3' => ['Serien/S/S01/e1.mkv' => 300, 'Serien/S/S01/e2.mkv' => 310, 'Serien/S/S01/e3.mkv' => 320], 'disk4' => ['Filme/D/d.mkv' => 700]];
     $array = array_merge(...array_values($disks));
     $pool = ['Filme/C/c.mkv' => 1500, 'Filme/Old/old.mkv' => 500];
     $sizes = $array + $pool;
-    $film = fn (string $id, string $p): array => jackPlanTestSized(['Type' => 'Movie', 'Id' => $id, 'Name' => strtoupper($id), 'Path' => "/m/$p"], $sizes);
+    $film = fn (string $id, string $p, array $known = []): array => jackPlanTestSized(['Type' => 'Movie', 'Id' => $id, 'Name' => strtoupper($id), 'Path' => "/m/$p"], $known ?: $sizes);
     $ep = fn (int $i): array => jackPlanTestSized(['Type' => 'Episode', 'Id' => "e$i", 'Name' => "E$i", 'SeriesId' => 's', 'SeriesName' => 'S', 'ParentIndexNumber' => 1,
         'IndexNumber' => $i, 'Path' => "/m/Serien/S/S01/e$i.mkv"], $sizes);
-    $answers = [["$emby/Sessions", $key, []], ["$emby/Users", $key, [['Id' => 'u1', 'Name' => 'Anna'], ['Id' => 'u2', 'Name' => 'Leo']]],
-        ...jackPlanTestUser($emby, $key, 'u1', [$film('a', 'Filme/A/a.mkv')], [$ep(1)], ['s' => [$ep(1), $ep(2), $ep(3)]]),
-        ...jackPlanTestUser($emby, $key, 'u2', [$film('b', 'Filme/B/b.mkv'), $film('c', 'Filme/C/c.mkv'), $film('d', 'Filme/D/d.mkv')], [])];
+    // Anna: A and the series (started at E1), Leo: B, C, D — or only what a case names ($series false: no series)
+    $answers = fn (?array $anna = null, ?array $leo = null, bool $series = true): array => [["$emby/Sessions", $key, []], ["$emby/Users", $key, [['Id' => 'u1', 'Name' => 'Anna'], ['Id' => 'u2', 'Name' => 'Leo']]],
+        ...jackPlanTestUser($emby, $key, 'u1', $anna ?? [$film('a', 'Filme/A/a.mkv')], $series ? [$ep(1)] : [], $series ? ['s' => [$ep(1), $ep(2), $ep(3)]] : []),
+        ...jackPlanTestUser($emby, $key, 'u2', $leo ?? [$film('b', 'Filme/B/b.mkv'), $film('c', 'Filme/C/c.mkv'), $film('d', 'Filme/D/d.mkv')], [])];
     $put = function (string $root, array $files): void {
         foreach ($files as $rel => $n) {
             @mkdir(dirname("$root/$rel"), 0777, true);
@@ -1482,138 +1635,197 @@ function testJackNoWake(): void
         return $out;
     };
     // the world: the disks, the array's view (/mnt/user0) of them all, the pool with C (on deck) and old.mkv (on the list: goes back)
-    $world = function (array $settings = [], ?array $locs = null) use ($tmp, $put, $disks, $array, $pool, $answers): array {
+    $world = function (array $o = []) use ($tmp, $put, $disks, $pool, $answers): array {
         $t = "$tmp/w";
         exec('rm -rf ' . escapeshellarg($t));
         foreach (['pool', 'user0', 'user', 'data', 'side'] as $d) {
             mkdir("$t/$d", 0777, true);
         }
         $loc = [];
-        foreach ($disks as $disk => $files) {
+        foreach ($o['disks'] ?? $disks as $disk => $files) {
             $put("$t/$disk", $files);
+            $put("$t/user0", $files);
             foreach ($files as $rel => $_) {
                 $loc["$t/user/$rel"] = $disk;
             }
         }
-        $put("$t/user0", $array);
-        $put("$t/pool", $pool);
-        file_put_contents("$t/data/mediacache_exclude.txt", "$t/pool/Filme/Old/old.mkv\n");
+        $put("$t/pool", $o['pool'] ?? $pool);
+        file_put_contents("$t/data/mediacache_exclude.txt", implode('', array_map(fn (string $r): string => "$t/pool/$r\n", $o['list'] ?? ['Filme/Old/old.mkv'])));
+        if (isset($o['remember'])) {
+            file_put_contents("$t/data/mediacache_sizes.json", json_encode(['v' => 1, 'items' => $o['remember']], JSON_UNESCAPED_SLASHES));
+        }
+        if (($o['seeded'] ?? true) === true) {
+            file_put_contents("$t/data/mediacache_look.json", json_encode(['v' => 1, 'items' => [], 'seeded' => true]));
+        }
         file_put_contents("$t/mounts", "/dev/sdx1 $t/pool xfs rw 0 0\n");
         file_put_contents("$t/side/var.ini", "fsState=\"Started\"\n");
         file_put_contents("$t/move", "#!/bin/bash\nwhile IFS= read -r p; do [ -z \"\$p\" ] && continue; r=\${p#$t/pool/}; d=\"$t/user0/\$r\"; mkdir -p \"\$(dirname \"\$d\")\"; mv \"\$p\" \"\$d\"; done\n");
         chmod("$t/move", 0755);
-        file_put_contents("$t/data/mediacache_settings.json", json_encode($settings + ['cache_path' => "$t/pool", 'array_path' => "$t/user0", 'user_path' => "$t/user",
+        file_put_contents("$t/data/mediacache_settings.json", json_encode(($o['settings'] ?? []) + ['cache_path' => "$t/pool", 'array_path' => "$t/user0", 'user_path' => "$t/user",
             'array_disks_glob' => "$t/disk[0-9]*", 'max_favorite_series' => 0, 'use_next_up' => false, 'number_episodes' => 2, 'min_free_percent' => 20, 'cache_budget' => 4000,
-            'mover_bin' => "$t/move", 'shares_cfg_dir' => "$t/none", 'instances' => [['servername' => 'Emby', 'type' => 'emby', 'url' => $emby = 'http://emby', 'api_key' => 'k1', 'path_mappings' => ['/m' => "$t/user"]]]], JSON_UNESCAPED_SLASHES));
-        jackPlanTestTape("$t/side/tape.jsonl", $answers, ["$t/pool" => [20000, 6000]], 1800000000.0, $locs ?? $loc);
+            'mover_bin' => "$t/move", 'shares_cfg_dir' => "$t/none", 'instances' => [['servername' => 'Emby', 'type' => 'emby', 'url' => 'http://emby', 'api_key' => 'k1', 'path_mappings' => ['/m' => "$t/user"]]]], JSON_UNESCAPED_SLASHES));
+        jackPlanTestTape("$t/side/tape.jsonl", $o['answers'] ?? $answers(), ["$t/pool" => [20000, 6000]], 1800000000.0, $o['locs'] ?? $loc);
         $env = ['MEDIACACHE_DIR' => "$t/data", 'MEDIACACHE_MOUNTS' => "$t/mounts", 'MEDIACACHE_ZFS' => '/nonexistent', 'MEDIACACHE_RESULT' => "$t/side/status.json",
                 'MEDIACACHE_PROGRESS' => "$t/side/progress.json", 'MEDIACACHE_STOP' => "$t/side/stop.json", 'MEDIACACHE_LIVE_STATUS' => "$t/side/live.json",
                 'JACK_RUN_VAR_INI' => "$t/side/var.ini", 'JACK_RUN_MOVER_PID' => "$t/side/mover.pid", 'JACK_RUN_DISKS_INI' => "$t/side/disks.ini", 'MEDIACACHE_PARALLEL_TOTAL' => '1'];
         return [$t, $env];
     };
-    // every look at the array, per disk: a path on a disk counts for it; one in the array's view for each disk holding something there
-    $reads = [];
-    $count = function (string $t) use (&$reads, $disks): Closure {
+    // a run in this process, every look at the array's view or a disk noted (JackFileSpy) — and per disk: a path on a disk counts for it,
+    // one in the array's view for each disk holding something there
+    $run = function (string $t, array $env, array $args, array $layout = []) use ($tree, $disks): array {
+        $out = fopen("$t/side/out.txt", 'w+');
+        @unlink("$t/side/status.json");
+        JackFileSpy::on('#^' . preg_quote($t, '#') . '/(user0|disk\d+)(/|$)#');
+        try {
+            $exit = jackRunMain(array_merge(['jack-run.php'], $args, ['--tape', "$t/side/tape.jsonl", '--plan-out', "$t/side/plan.json"]), $env, null, $out);
+        } finally {
+            JackFileSpy::off();
+        }
+        fclose($out);
         $reads = [];
-        return function (string $path) use (&$reads, $t, $disks): void {
+        foreach (JackFileSpy::$seen as $path) {
             $hit = [];
             if (preg_match('#^' . preg_quote($t, '#') . '/(disk\d+)(/|$)#', $path, $m)) {
                 $hit[$m[1]] = true;
-            } elseif (str_starts_with($path, "$t/user0")) {
-                $rel = ltrim(substr($path, strlen("$t/user0")), '/');
-                foreach ($disks as $disk => $files) {
-                    foreach ($files as $f => $_) {
-                        if ($rel === '' || $f === $rel || str_starts_with($f, "$rel/")) {
-                            $hit[$disk] = true;
+            } elseif (rtrim($path, '/') === "$t/user0") {
+                continue;       // the view's own root (the settings' «array_path exists», as MediaCache checks it): the mount, no disk
+            } else {
+                // in the view: the disks holding it — a path that isn't there, the disks holding the nearest folder above it (shfs looks
+                // it up on each of them)
+                for ($rel = ltrim(substr($path, strlen("$t/user0")), '/'); $rel !== '' && !$hit; $rel = str_contains($rel, '/') ? dirname($rel) : '') {
+                    foreach ($layout ?: $disks as $disk => $files) {
+                        foreach ($files as $f => $_) {
+                            if ($f === $rel || str_starts_with($f, "$rel/")) {
+                                $hit[$disk] = true;
+                            }
                         }
                     }
                 }
-            } else {
-                $hit['?' . $path] = true;
+                $hit = $hit ?: ['?' . $path => true];
             }
             foreach (array_keys($hit) as $d) {
                 $reads[$d] = ($reads[$d] ?? 0) + 1;
             }
-        };
-    };
-    $run = function (string $t, array $env, array $args) use ($tree): array {
-        $out = fopen("$t/side/out.txt", 'w+');
-        @unlink("$t/side/status.json");
-        $exit = jackRunMain(array_merge(['jack-run.php'], $args, ['--tape', "$t/side/tape.jsonl", '--plan-out', "$t/side/plan.json"]), $env, null, $out);
-        fclose($out);
-        return [$exit, readJson("$t/side/status.json") ?? [], (string) file_get_contents("$t/side/out.txt"), $tree("$t/pool"), readJson("$t/side/plan.json") ?? []];
-    };
-    $saved = JackPlanArray::$saw;
-    try {
-        // (1) the free step: On Deck items on the array, nothing fetched — no disk read; the same answer with the array nowhere at all
-        [$t, $env] = $world();
-        JackPlanArray::$saw = $count($t);
-        [$exit, $st, $out, $onPool] = $run($t, $env + ['MEDIACACHE_NO_FILL' => '1'], ['--run']);
-        $waits = 'Nur freigeben (MEDIACACHE_NO_FILL): nichts geholt – 5 Dateien (3.84 KB) warten auf dem Array';
-        same('no wake: the free step — nothing fetched, old.mkv given back, what waits counted by the server\'s sizes, no array disk read',
-            [0, ['Filme/C/c.mkv' => 1500], true, []], [$exit, $onPool, str_contains($out, $waits), $reads], $out);
-        $want = [$st['on_deck'] ?? null, $st['cleanup'] ?? null];
-        @mkdir("$tmp/nowhere", 0777, true);          // an empty view: nothing of the array to see
-        [$t, $env] = $world(['array_path' => "$tmp/nowhere", 'array_disks_glob' => "$tmp/nowhere[0-9]*"]);
-        JackPlanArray::$saw = $count($t);
-        [$exit, $st, $out] = $run($t, $env + ['MEDIACACHE_NO_FILL' => '1'], ['--run']);
-        same('no wake: the free step with the array\'s view and its disks pointing nowhere — the same plan (it never looked there)',
-            [0, $want, true, []], [$exit, [$st['on_deck'] ?? null, $st['cleanup'] ?? null], str_contains($out, $waits), $reads], $out);
-
-        // (2) the fill: only the disks of the items it copies (D, out of the budget, lies alone on disk4: never read); by the array's view
-        // and by the disk Unraid names (array_source «disk»: straight from /mnt/diskN)
-        foreach (['user0' => [], 'disk' => ['array_source' => 'disk']] as $how => $settings) {
-            [$t, $env] = $world($settings);
-            JackPlanArray::$saw = $count($t);
-            [$exit, $st, $out, $onPool] = $run($t, $env, ['--run']);
-            $copied = [];
-            foreach ($disks as $disk => $files) {
-                if (array_intersect_key($files, $onPool) !== []) {
-                    $copied[] = $disk;
-                }
-            }
-            $read = array_keys($reads);
-            sort($read);
-            same("no wake: the fill ($how) — A, B and the series copied, D waits out of the budget; only their disks read, disk4 never",
-                [0, ['disk1', 'disk2', 'disk3'], ['disk1', 'disk2', 'disk3'], 5], [$exit, $copied, $read, $st['fill']['done'] ?? null], $out);
         }
+        ksort($reads);
+        return [$exit, readJson("$t/side/status.json") ?? [], (string) file_get_contents("$t/side/out.txt"), $tree("$t/pool"), readJson("$t/side/plan.json") ?? [], $reads];
+    };
 
-        // (3) the dry plan: its totals as 1.98.0's planner gave them on the same data (measured on Tower, 2026-12-05), no disk read
-        [$t, $env] = $world();
-        JackPlanArray::$saw = $count($t);
-        [$exit, $st, $out, , $plan] = $run($t, $env, []);
-        same('no wake: the dry plan — on deck, fill and give-back as 1.98.0 planned them (sizes from the server, not the disk); no disk read',
-            [0, 'dry', ['files' => 5, 'bytes' => 3930, 'on_cache' => 0], ['planned' => 5, 'done' => 0, 'bytes_planned' => 3930, 'bytes_done' => 0],
-             ['planned' => 1, 'done' => 0, 'bytes_planned' => 500, 'bytes_done' => 0],
-             ['Filme/A/a.mkv', 'Filme/B/b.mkv', 'Serien/S/S01/e1.mkv', 'Serien/S/S01/e2.mkv', 'Serien/S/S01/e3.mkv'], []],
-            [$exit, $st['mode'] ?? null, $st['on_deck'] ?? null, $st['fill'] ?? null, $st['cleanup'] ?? null, $plan['fill']['rels'] ?? null, $reads], $out);
-        check('no wake: the dry plan names each file\'s disk as Unraid does (system.LOCATION)', str_contains($out, 'disk1   Filme/A/a.mkv') && str_contains($out, 'disk3   Serien/S/S01/e2.mkv'), $out);
+    // (1) the free step: On Deck items on the array, nothing fetched — not a single look at the array from PHP (any function: the spy);
+    // the same answer with the array's view empty and its disks nowhere. Its share roots never looked at (jackRunShareRoot: the fill's only)
+    [$t, $env] = $world();
+    [$exit, $st, $out, $onPool, , $reads] = $run($t, $env + ['MEDIACACHE_NO_FILL' => '1'], ['--run']);
+    $waits = 'Nur freigeben (MEDIACACHE_NO_FILL): nichts geholt – 5 Dateien (3.84 KB) warten auf dem Array';
+    same('no wake: the free step — nothing fetched, old.mkv given back, what waits counted by the server\'s sizes, no look at the array at all',
+        [0, ['Filme/C/c.mkv' => 1500], true, []], [$exit, $onPool, str_contains($out, $waits), $reads], $out);
+    $want = [$st['on_deck'] ?? null, $st['cleanup'] ?? null];
+    @mkdir("$tmp/nowhere", 0777, true);          // an empty view: nothing of the array to see
+    [$t, $env] = $world(['settings' => ['array_path' => "$tmp/nowhere", 'array_disks_glob' => "$tmp/nowhere[0-9]*"]]);
+    [$exit, $st, $out, , , $reads] = $run($t, $env + ['MEDIACACHE_NO_FILL' => '1'], ['--run']);
+    same('no wake: the free step with the array\'s view and its disks pointing nowhere — the same plan (it never looked there)',
+        [0, $want, true, []], [$exit, [$st['on_deck'] ?? null, $st['cleanup'] ?? null], str_contains($out, $waits), $reads], $out);
 
-        // (4) a file Unraid can't name (no shfs answer): the dry plan looks in the array's view for it, that path only
-        [$t, $env] = $world([], []);
-        JackPlanArray::$saw = $count($t);
-        [$exit, $st] = $run($t, $env, []);
-        same('no wake: no disk named — the dry plan looks for each planned file in the array\'s view, nothing else', [0, 5, ['disk1' => 1, 'disk2' => 1, 'disk3' => 3]],
-            [$exit, $st['fill']['planned'] ?? null, $reads]);
-
-        // (5) an item whose size its server doesn't know: planned without one, said once; copied with its real size
-        $noSize = $answers;
-        foreach ($noSize as &$a) {
-            if (str_contains($a[0], 'u1/Items/Resume') && str_contains($a[0], 'Movie')) {
-                $a[2] = ['Items' => [['Type' => 'Movie', 'Id' => 'a', 'Name' => 'A', 'Path' => '/m/Filme/A/a.mkv']]];
+    // (2) the fill: only the disks of the items it copies (D, out of the budget, lies alone on disk4: never read); by the array's view
+    // and by the disk Unraid names (array_source «disk»: straight from /mnt/diskN); the new share root on the pool made like the
+    // series' folder on its own disk (disk3), never through the array's view
+    foreach (['user0' => [], 'disk' => ['array_source' => 'disk']] as $how => $settings) {
+        [$t, $env] = $world(['settings' => $settings]);
+        [$exit, $st, $out, $onPool, , $reads] = $run($t, $env, ['--run']);
+        $copied = [];
+        foreach ($disks as $disk => $files) {
+            if (array_intersect_key($files, $onPool) !== []) {
+                $copied[] = $disk;
             }
         }
-        unset($a);
-        [$t, $env] = $world();
-        jackPlanTestTape("$t/side/tape.jsonl", $noSize, ["$t/pool" => [20000, 6000]], 1800000000.0, ["$t/user/Filme/A/a.mkv" => 'disk1']);
-        [$exit, $st, $out, $onPool] = $run($t, $env, ['--run']);
-        same('no wake: no size from the server — planned without one (0 B), said once in the log, fetched with its real size',
-            [0, 1, 1000], [$exit, substr_count($out, 'Grösse unbekannt (der Medienserver nennt keine) – ohne Grösse geplant, gezählt wird beim Holen: Filme/A/a.mkv'), $onPool['Filme/A/a.mkv'] ?? null], $out);
-    } finally {
-        JackPlanArray::$saw = $saved;
+        same("no wake: the fill ($how) — A, B and the series copied, D waits out of the budget; only their disks looked at, disk4 never",
+            [0, ['disk1', 'disk2', 'disk3'], ['disk1', 'disk2', 'disk3'], 5], [$exit, $copied, array_keys($reads), $st['fill']['done'] ?? null], $out);
+        $sz = readJson("$t/data/mediacache_sizes.json") ?? [];
+        same("no wake: the fill ($how) — what each copied item holds remembered (JACK_PLAN_SIZES), D not (never read)",
+            [['Filme/A/a.mkv' => ['Filme/A/a.mkv' => 1000], 'Filme/B/b.mkv' => ['Filme/B/b.mkv' => 2000], 'Serien/S/S01/e1.mkv' => ['Serien/S/S01/e1.mkv' => 300],
+              'Serien/S/S01/e2.mkv' => ['Serien/S/S01/e2.mkv' => 310], 'Serien/S/S01/e3.mkv' => ['Serien/S/S01/e3.mkv' => 320]], true],
+            [$sz['items'] ?? null, (readJson("$t/data/mediacache_look.json") ?? [])['seeded'] ?? null]);
     }
 
-    // (6) the code: no disk glob left in the run; the plan's sizes come from the server
+    // (3) the dry plan: its totals as 1.98.0's planner gave them on the same data (measured on Tower, 2026-12-05), no look at the array;
+    // nothing remembered: each line says its other files are counted when fetched, the result counts them for the Probelauf's line
+    [$t, $env] = $world();
+    [$exit, $st, $out, , $plan, $reads] = $run($t, $env, []);
+    same('no wake: the dry plan — on deck, fill and give-back as 1.98.0 planned them (sizes from the server, not the disk); no look at the array',
+        [0, 'dry', ['files' => 5, 'bytes' => 3930, 'on_cache' => 0], ['planned' => 5, 'done' => 0, 'bytes_planned' => 3930, 'bytes_done' => 0, 'unmeasured' => 5, 'unsized' => 0],
+         ['planned' => 1, 'done' => 0, 'bytes_planned' => 500, 'bytes_done' => 0],
+         ['Filme/A/a.mkv', 'Filme/B/b.mkv', 'Serien/S/S01/e1.mkv', 'Serien/S/S01/e2.mkv', 'Serien/S/S01/e3.mkv'], []],
+        [$exit, $st['mode'] ?? null, $st['on_deck'] ?? null, $st['fill'] ?? null, $st['cleanup'] ?? null, $plan['fill']['rels'] ?? null, $reads], $out);
+    check('no wake: the dry plan names each file\'s disk as Unraid does (system.LOCATION), and that its other files come when fetched',
+        str_contains($out, 'disk1   Filme/A/a.mkv   (Begleitdateien werden beim Holen gezählt)') && str_contains($out, 'disk3   Serien/S/S01/e2.mkv'), $out);
+    // … what an earlier fill found A holds (a subtitle beside it): planned so, file by file — the numbers a look at the array gave before
+    [$t, $env] = $world(['disks' => ['disk1' => ['Filme/A/a.mkv' => 1000, 'Filme/A/a.srt' => 10]] + $disks, 'remember' => ['Filme/A/a.mkv' => ['Filme/A/a.mkv' => 1000, 'Filme/A/a.srt' => 10]]]);
+    [$exit, $st, $out, , $plan, $reads] = $run($t, $env, []);
+    same('no wake: the dry plan with A remembered — its subtitle planned too (6 files, 3940 B as 1.98.0 counted), no look at the array',
+        [0, ['files' => 6, 'bytes' => 3940, 'on_cache' => 0], 4, 6, true, []],
+        [$exit, $st['on_deck'] ?? null, $st['fill']['unmeasured'] ?? null, count($plan['fill']['rels'] ?? []), in_array('Filme/A/a.srt', $plan['fill']['rels'] ?? [], true), $reads], $out);
+
+    // (4) a file Unraid can't name (no shfs answer): the dry plan looks in the array's view for it, that path only
+    [$t, $env] = $world(['locs' => []]);
+    [$exit, $st, , , , $reads] = $run($t, $env, []);
+    same('no wake: no disk named — the dry plan looks for each planned file in the array\'s view, nothing else', [0, 5, ['disk1' => 1, 'disk2' => 1, 'disk3' => 3]],
+        [$exit, $st['fill']['planned'] ?? null, $reads]);
+
+    // (5) an item no size is known of (no server size, nothing remembered): never planned at 0 B — the free step and the dry plan leave it
+    // out (said once; D, out of the budget before, gets its room); a fill takes it after the budget's choice, measured on its disk only
+    // then, the budget checked with what it holds
+    $noSize = $answers([['Type' => 'Movie', 'Id' => 'a', 'Name' => 'A', 'Path' => '/m/Filme/A/a.mkv']]);
+    [$t, $env] = $world(['answers' => $noSize]);
+    [$exit, $st, $out, , , $reads] = $run($t, $env + ['MEDIACACHE_NO_FILL' => '1'], ['--run']);
+    same('no wake: no size — the free step leaves it out (waits: B, the series, D), said once, no look at the array',
+        [0, 1, true, []], [$exit, substr_count($out, 'Grösse unbekannt (der Medienserver nennt keine) – ausgelassen, gemessen wird erst beim Holen: Filme/A/a.mkv'),
+         str_contains($out, 'nichts geholt – 5 Dateien (3.54 KB) warten'), $reads], $out);
+    [$t, $env] = $world(['answers' => $noSize]);
+    [$exit, $st, $out, , $plan] = $run($t, $env, []);
+    same('no wake: no size — the dry plan leaves it out, the Probelauf says so', [0, 5, 1, false], [$exit, $st['fill']['planned'] ?? null, $st['fill']['unsized'] ?? null,
+        in_array('Filme/A/a.mkv', $plan['fill']['rels'] ?? [], true)], $out);
+    [$t, $env] = $world(['answers' => $noSize, 'settings' => ['cache_budget' => 7000]]);
+    [$exit, $st, $out, $onPool, , $reads] = $run($t, $env, ['--run']);
+    same('no wake: no size — the fill takes it after the budget\'s choice (1870 B left), measured on disk1 then, fetched with its real size, remembered',
+        [0, 1, 1000, ['disk1', 'disk2', 'disk3', 'disk4'], ['Filme/A/a.mkv' => 1000]],
+        [$exit, substr_count($out, 'Grösse unbekannt (der Medienserver nennt keine) – nach dem Budget geplant, gemessen wird beim Holen: Filme/A/a.mkv'),
+         $onPool['Filme/A/a.mkv'] ?? null, array_keys($reads), (readJson("$t/data/mediacache_sizes.json") ?? [])['items']['Filme/A/a.mkv'] ?? null], $out);
+    // … too big for what the budget leaves (370 B): measured, not fetched, remembered — the next plan counts it (no read again)
+    [$t, $env] = $world(['answers' => $noSize]);
+    [$exit, $st, $out, $onPool] = $run($t, $env, ['--run']);
+    same('no wake: no size, the budget too small for it — measured, said, not fetched; what it holds remembered for the next plan',
+        [0, null, true, ['Filme/A/a.mkv' => 1000]],
+        [$exit, $onPool['Filme/A/a.mkv'] ?? null, str_contains($out, '[SKIP: Budget] Filme/A/a.mkv (1000.00 B gemessen, geplant 0.00 B)'), (readJson("$t/data/mediacache_sizes.json") ?? [])['items']['Filme/A/a.mkv'] ?? null], $out);
+
+    // (6) the flip-flop the review found: a film with extras at the budget's edge — planned by its main file's size it fit, fetched whole
+    // it no longer did, went back, came again … Now: three nights, it stays where it is — over the edge on the array (one look, the
+    // first night), under it on the pool; nothing moves after the first night, no disk looked at on the second and the third
+    $x = ['Filme/X/x.mkv' => 1000, 'Filme/X/x.de.srt' => 150, 'Filme/X/Extras/making-of.mkv' => 250];
+    foreach (['over the edge' => [1300, null], 'within it' => [1500, ['Filme/X/Extras/making-of.mkv' => 250, 'Filme/X/x.de.srt' => 150, 'Filme/X/x.mkv' => 1000]]] as $case => [$budget, $want]) {
+        [$t, $env] = $world(['disks' => ['disk5' => $x], 'pool' => [], 'list' => [], 'answers' => $answers([$film('x', 'Filme/X/x.mkv', $x)], [], false),
+            'settings' => ['cache_budget' => $budget]]);
+        $nights = [];
+        for ($n = 1; $n <= 3; $n++) {
+            [$exit, $st, $out, $onPool, , $reads] = $run($t, $env, ['--run'], ['disk5' => $x]);
+            $nights[] = [$exit, array_intersect_key($onPool, $x) ?: null, $reads === [] ? 0 : array_sum($reads) > 0, ($st['cleanup']['done'] ?? 0)];
+        }
+        same("no wake: the flip-flop — a film with extras $case of the budget stays put three nights (night 1: one look at its disk; then none, nothing back)",
+            [[0, $want, true, 0], [0, $want, 0, 0], [0, $want, 0, 0]], $nights, $out);
+    }
+
+    // (7) the first fill after the update: an item an older version left half on the pool (no mark, nothing remembered) gets its rest —
+    // every item on the pool looked at once (one read of its disk), `seeded` said in the file; the next fill looks at nothing
+    $half = ['disk1' => ['Filme/A/a.mkv' => 1000, 'Filme/A/a.srt' => 10]];
+    $onP = ['Filme/A/a.mkv' => 1000];
+    [$t, $env] = $world(['disks' => $half, 'pool' => $onP, 'list' => ['Filme/A/a.mkv'], 'seeded' => false, 'answers' => $answers(null, [], false)]);
+    [$exit, $st, $out, $onPool, , $reads] = $run($t, $env, ['--run'], $half);
+    same('no wake: the first fill after the update — A\'s subtitle fetched (its disk read once), `seeded` written, what A holds remembered',
+        [0, ['Filme/A/a.mkv' => 1000, 'Filme/A/a.srt' => 10], ['disk1'], [], true, ['Filme/A/a.mkv' => 1000, 'Filme/A/a.srt' => 10]],
+        [$exit, $onPool, array_keys($reads), (readJson("$t/data/mediacache_look.json") ?? [])['items'] ?? null, (readJson("$t/data/mediacache_look.json") ?? [])['seeded'] ?? null,
+         (readJson("$t/data/mediacache_sizes.json") ?? [])['items']['Filme/A/a.mkv'] ?? null], $out);
+    [$exit, $st, $out, $onPool, , $reads] = $run($t, $env, ['--run'], $half);
+    same('no wake: … the next fill — nothing looked at again', [0, []], [$exit, $reads], $out);
+
+    // (8) the code: no disk glob left in the run; the plan's sizes come from the server
     $src = (string) file_get_contents(OFFICE_DIR . '/agent/desks/jack-run.php');
     check('no wake: the run never globs the array\'s disks for a file (jackRunOnDisk gone); the disks it looks at are awake ones', !str_contains($src, 'function jackRunOnDisk(')
         && substr_count($src, "glob(jpNorm(\$cfg['array_disks_glob'])") === 1 && str_contains($src, 'function jackRunAwakeDisks('));
@@ -1621,8 +1833,21 @@ function testJackNoWake(): void
         [700, 5, null, null, null], [jackPlanServerSize((object) ['Path' => '/x', 'MediaSources' => [(object) ['Path' => '/y', 'Size' => 5], (object) ['Path' => '/x', 'Size' => 700]]]),
          jackPlanServerSize((object) ['Path' => '/x', 'MediaSources' => [(object) ['Path' => '/y', 'Size' => 5]]]), jackPlanServerSize((object) ['Path' => '/x']),
          jackPlanServerSize((object) ['MediaSources' => [(object) ['Size' => '9'], (object) ['Size' => -1], 'x']]), jackPlanServerSize((object) ['MediaSources' => 'x'])]);
+    $f = "$tmp/sizes.json";
+    file_put_contents($f, json_encode(['v' => 1, 'items' => ['A/a.mkv' => ['A/a.mkv' => 5, 'A/a.srt' => 1], 'bad' => ['/abs' => 1], 'neg' => ['n' => -1], 'list' => [1, 2], 'B/b.mkv' => ['B/b.mkv' => 7]]]));
+    same('no wake: what is remembered read only in its exact shape (an absolute path, a negative size, a list: that item left out)',
+        ['rA/a.mkv' => ['A/a.mkv' => 5, 'A/a.srt' => 1], 'rB/b.mkv' => ['B/b.mkv' => 7]], jackPlanReadSizes($f));
+    file_put_contents($f, json_encode(['v' => 2, 'items' => ['A/a.mkv' => ['A/a.mkv' => 5]]]));
+    same('no wake: … another version: nothing', [], jackPlanReadSizes($f));
+    hardeningRm($tmp);
 }
 
+/**
+ * MediaCache's run in PHP (agent/desks/jack-run.php, 2026-11-09; the only one since 1.95.6): every doing behaviour on a stand-in world (no
+ * server: the plan from a tape, a stand-in move binary, rsync for real — GNU rsync, as on Unraid —, a stand-in rsync where a failure is
+ * needed). Until 1.95.6 its end states were compared with Python's real runs on a test server; the shapes of status.json and the progress
+ * file still against fixtures MediaCache's Python run wrote (tests/fixtures/jack-run/), the readers stay as they were.
+ */
 function testJackRun(): void
 {
     $tmp = hardeningTmp('jack-run');
@@ -1671,6 +1896,12 @@ function testJackRun(): void
         if (isset($over['list'])) {
             file_put_contents("$t/data/mediacache_exclude.txt", $over['list'] === '' ? '' : implode("\n", array_map(fn (string $p): string => "$t/pool/$p", $over['list'])) . "\n");
         }
+        // what an earlier fill found each item holds (JACK_PLAN_SIZES, 2026-12-05): the plan counts its subtitle too; the pool's items
+        // looked at once already (`seeded`) — 'remember' false: nothing known yet, as on the first day
+        if (($over['remember'] ?? true) !== false) {
+            file_put_contents("$t/data/mediacache_sizes.json", json_encode(['v' => 1, 'items' => jackRunTestItems(($over['array'] ?? $files) + ($over['pool'] ?? []))], JSON_UNESCAPED_SLASHES));
+            file_put_contents("$t/data/mediacache_look.json", json_encode(['v' => 1, 'items' => [], 'seeded' => true]));
+        }
         file_put_contents("$t/mounts", "/dev/sdx1 $t/pool xfs rw 0 0\n");
         file_put_contents("$t/side/var.ini", "fsState=\"Started\"\n");
         file_put_contents("$t/move", "#!/bin/bash\nwhile IFS= read -r p; do [ -z \"\$p\" ] && continue; r=\${p#$t/pool/}; d=\"$t/user0/\$r\"; "
@@ -1715,7 +1946,7 @@ function testJackRun(): void
         ['Filme/A/a.mkv', 'Filme/A/a.srt', 'Filme/B/b.mkv', 'Serien/S/S01/e1.mkv', 'Serien/S/S01/e2.mkv', 'Serien/S/S01/e3.mkv'])) . "\n", $list);
     // On deck: what the plan knows without the array (2026-12-05) — the five items by their server's size; the subtitle beside
     // a.mkv is found when the fill takes the film, and counted there
-    same('run: the result — counts, the run\'s own words, ok', ['run', ['files' => 5, 'bytes' => 3930, 'on_cache' => 0], ['planned' => 1, 'done' => 1, 'bytes_planned' => 500, 'bytes_done' => 500],
+    same('run: the result — counts, the run\'s own words, ok', ['run', ['files' => 6, 'bytes' => 3940, 'on_cache' => 0], ['planned' => 1, 'done' => 1, 'bytes_planned' => 500, 'bytes_done' => 500],
         ['planned' => 6, 'done' => 6, 'bytes_planned' => 3940, 'bytes_done' => 3940], 0, false, 'ok', 'php'],
         [$st['mode'] ?? null, $st['on_deck'] ?? null, $st['cleanup'] ?? null, $st['fill'] ?? null, $st['protected'] ?? null, $st['incomplete'] ?? null, $st['result'] ?? null, $st['engine'] ?? null]);
     same('run: the fill\'s order round robin over the persons by rank (Anna\'s film, Leo\'s film, then her series); a file both want counted at both, copied once',
@@ -1730,8 +1961,7 @@ function testJackRun(): void
     $plan = readJson("$t/side/plan.json");
     same('run: the plan it acted on (--plan-out), in the plan\'s shape — the dry plan of the same answers, as decided before anything moved',
         ['ok', 6, ["$t/pool/Filme/Old/old.mkv"], $compared['cleanup']['paths'] ?? null, $compared['fill']['rels'] ?? null],
-        [$plan['outcome'] ?? null, count($plan['fill']['rels'] ?? []), $plan['cleanup']['paths'] ?? null, $plan['cleanup']['paths'] ?? null,
-         array_values(array_diff($plan['fill']['rels'] ?? [], ['Filme/A/a.srt']))]);       // the dry plan reads no array: the items, not their subtitle
+        [$plan['outcome'] ?? null, count($plan['fill']['rels'] ?? []), $plan['cleanup']['paths'] ?? null, $plan['cleanup']['paths'] ?? null, $plan['fill']['rels'] ?? null]);
     // the shapes MediaCache's Python run wrote (fixtures from Tower, 2026-11-09): the readers stay as they were — beside them
     // only the office's own (`engine`; `array` since 1.97.4: the disks the run used, for `run_sleep`)
     $shape = function (mixed $v) use (&$shape): mixed {
@@ -1788,7 +2018,7 @@ function testJackRun(): void
     // (5) MEDIACACHE_NO_FILL: nothing fetched, what waits counted; an incomplete plan without a list: none made, nothing given back
     [$t, $env, $tape] = $world(['env' => ['MEDIACACHE_NO_FILL' => '1', 'MEDIACACHE_GIVE_BACK_FREE' => '1']]);
     [$exit, $st, $pr, $list, , $pool] = $run($t, $env, $tape);
-    same('run: no fill (the joint run\'s first step) — nothing to the pool, what waits counted (by the server\'s sizes: no array read), no fill in the progress', [0, [], 5, 3930, null, "", ''],
+    same('run: no fill (the joint run\'s first step) — nothing to the pool, what waits counted (as remembered: no array read), no fill in the progress', [0, [], 6, 3940, null, "", ''],
         [$exit, $pool, $st['pool']['waiting'] ?? null, $st['pool']['waiting_bytes'] ?? null, $pr['fill'] ?? null, (string) $list, '']);
     [$t, $env, $tape] = $world(['pool' => ['Filme/Old/old.mkv' => 500], 'answers' => [["$emby/Sessions", $key, 503], ...array_slice($answers(), 1)]]);
     [$exit, $st, , $list, $out, $pool] = $run($t, $env, $tape);
@@ -2089,7 +2319,7 @@ function testJackRun(): void
             $starts[] = "$m[1] $m[2]";
         }
     }
-    same('run: parallel — one copy per disk at once (two disks: two before the first ends), every file copied, the disks named (Unraid\'s system.LOCATION), the queue passed (a place per item)', [0, 6, ['Start disk1', 'Start disk2'], 5, true],
+    same('run: parallel — one copy per disk at once (two disks: two before the first ends), every file copied, the disks named (Unraid\'s system.LOCATION), the queue passed', [0, 6, ['Start disk1', 'Start disk2'], 6, true],
         [$exit, count($pool), array_slice($starts, 0, 2), $pr['pos'] ?? null, str_contains($out, 'Parallel: 1 pro Disk, höchstens 2 gesamt – 2 Quell-Disk(s), also bis 2 Kopien gleichzeitig')], $out);
 
     // (11) the cleanup by rsync (cleanup_tool): into the array's view, the source only after the check; a target already there: stays on the pool
@@ -2103,8 +2333,14 @@ function testJackRun(): void
     $before = [$tree("$t/pool"), $tree("$t/user0"), file_get_contents("$t/data/mediacache_exclude.txt")];
     [$exit, $st, , $list, $out, $pool, $array] = $run($t, $env, $tape, []);
     [$exitR, $stR, , , $outR] = $run($t, $env, jackPlanTestTape("$t/side/tape.jsonl", $answers(), ["$t/pool" => [1000000, 900000]]), ['--show-on-deck', '--compact']);
-    same('run: dry run and report — nothing moved, the list as it was; the plan said (the items: no array read for their subtitle)', [0, 0, 'dry', 5, 'report', true, true, $before],
+    same('run: dry run and report — nothing moved, the list as it was; the plan said (the subtitle as remembered: no array read)', [0, 0, 'dry', 6, 'report', true, true, $before],
         [$exit, $exitR, $st['mode'] ?? null, $st['fill']['planned'] ?? null, $stR['mode'] ?? null, str_contains($out, 'Dry-Run: 1 Dateien'), str_contains($outR, '=== Anna @ Emby ==='), [$pool, $array, $list]], $outR);
+    // nothing remembered yet (the first day, review 2026-12-05): the film by its server's size alone, its subtitle counted when fetched — said
+    [$t, $env, $tape] = $world(['remember' => false]);
+    [$exit, $st, , , $out] = $run($t, $env, $tape, []);
+    same('run: the dry run with nothing remembered — each item by its server\'s size, the film\'s subtitle counted when fetched (said in the line and the result)',
+        [0, ['planned' => 5, 'done' => 0, 'bytes_planned' => 3930, 'bytes_done' => 0, 'unmeasured' => 5, 'unsized' => 0], true],
+        [$exit, $st['fill'] ?? null, str_contains($out, 'Filme/A/a.mkv   (Begleitdateien werden beim Holen gezählt)')], $out);
 
     // (13) the code: no shell, nothing of the agent's at load time; the job: always PHP
     $src = (string) file_get_contents(OFFICE_DIR . '/agent/desks/jack-run.php');
@@ -60840,7 +61076,8 @@ function testStreamerReset(): void
     $jobs = [];
     $o = ['dir' => $dir, 'gather' => $gdir, 'running' => fn (): bool => false, 'schedule' => function (string $job) use (&$jobs) { $jobs[] = $job; }];
     $his = ['mediacache_settings.json', 'mediacache_origin.json', 'office-history.json', 'office-run.json', 'office-output.txt', 'office-stop.json',
-            'jack-progress.json', 'status.json', 'mediacache_settings.json.before-import-20261001'];
+            'jack-progress.json', 'status.json', 'mediacache_settings.json.before-import-20261001',
+            'mediacache_look.json', 'mediacache_sizes.json'];         // what the plan remembers of the items (2026-12-05)
     foreach ($his as $f) {
         file_put_contents("$dir/$f", '{}');
     }
@@ -60853,7 +61090,7 @@ function testStreamerReset(): void
     same('reset: refused while a run of his goes — nothing touched', ['jack_running', true, 25],
         [$refused(fn () => jackReset(['running' => fn (): bool => true] + $o)), is_file("$dir/mediacache_settings.json"), filesize("$dir/mediacache_exclude.txt")]);
     same('reset: done', 'ok', $refused(fn () => jackReset($o)));
-    same('reset: his settings, origin, runs, progress, status and import copies gone — no copy', [], array_values(array_filter($his, fn ($f) => file_exists("$dir/$f"))));
+    same('reset: his settings, origin, runs, progress, status, import copies and what he remembers of the items gone — no copy', [], array_values(array_filter($his, fn ($f) => file_exists("$dir/$f"))));
     same('reset: … no .bak of anything', [], glob("$dir/*bak*") ?: []);
     same('reset: his list emptied, the file kept (her ini names it)', [true, 0], [is_file("$dir/mediacache_exclude.txt"), filesize("$dir/mediacache_exclude.txt")]);
     same('reset: the gather\'s settings and state gone', ['consolidate.log'], array_map('basename', glob("$gdir/*") ?: []));

@@ -131,6 +131,8 @@
   "refused": "no iniciado: {why}",
   "report_summary": {"one": "{n} archivo ({size}) viene a continuación.", "other": "{n} archivos ({size}) vienen a continuación."},
   "dry_summary": "Devolvería {back_planned} y pondría {fill_planned} ({fill_size}) en el pool.",
+  "dry_unmeasured": {"one": "De {n} título solo cuenta el archivo principal — los subtítulos y otros archivos se cuentan al traerlo.", "other": "De {n} títulos solo cuenta el archivo principal — los subtítulos y otros archivos se cuentan al traerlos."},
+  "dry_unsized": {"one": "De {n} título el servidor multimedia aún no da el tamaño: una ejecución real lo mide al traerlo.", "other": "De {n} títulos el servidor multimedia aún no da el tamaño: una ejecución real los mide al traerlos."},
   "run_summary": "De vuelta: {back} de {back_planned} · al pool: {fill} de {fill_planned}",
   "themes.first": "theme.mp3: la próxima ejecución real lee por primera vez {folders} ({shares}) — eso despierta una vez cada disco de estos recursos compartidos; cuántas tienen un theme.mp3 no lo sé hasta leerlas",
   "themes.new": "theme.mp3: la próxima ejecución real mira {folders}, nuevos desde la última vez ({shares})",

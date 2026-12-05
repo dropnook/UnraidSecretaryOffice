@@ -56,6 +56,14 @@ const JACK_PLAN_RESERVE_MAX = 50;
  * an item on the pool; for these the next fill looks (jackPlanExpand()) when it reaches them. jack-run.php writes it.
  */
 const JACK_PLAN_LOOK = 'mediacache_look.json';
+/**
+ * USO (2026-12-05, review): what an item really holds — every file of it with its size, as the last fill (or «live» fetch) that copied
+ * it found them: {"v": 1, "items": {<the item's Path>: {<file>: <bytes>, …}, …}} in MEDIACACHE_DIR. The plan sizes an item not on the
+ * pool by it (its main file by the server's size when it gives one), so an item counts the same on the array and on the pool and never
+ * flips between fetched and given back at the budget's edge. jack-run.php writes it; «Set up from scratch» deletes it.
+ */
+const JACK_PLAN_SIZES = 'mediacache_sizes.json';
+const JACK_PLAN_SIZES_MAX = 20000;                  // items remembered at most (the plan's items first)
 const JACK_PLAN_SOURCE_CODES = ['Weiterschauen' => 'resume', 'Als Nächstes' => 'next_up', 'Nächste Folge' => 'next_episode', 'Favorit' => 'favorite'];
 
 /** Where Python ends in a traceback (AttributeError, TypeError, ValueError …): the whole plan ends, outcome «crash» */
@@ -1980,6 +1988,15 @@ final class JackPlanFile
 
     public bool $look = false;
 
+    /**
+     * USO (2026-12-05, review): $unmeasured: planned by the server's size of its main file alone — its other files (subtitles …) are
+     * counted when the fill copies it (nothing remembered of it yet, JACK_PLAN_SIZES); $unsized: no size known at all — only in a real
+     * fill, after everything the budget took, measured on the array when it is next to copy
+     */
+    public bool $unmeasured = false;
+
+    public bool $unsized = false;
+
     public function __construct(public string $rel, public int $size, public bool $onCache, public ?string $user, public string $source, public mixed $title, int $ahead, public string $item)
     {
         $this->ranks = $user === null ? [] : [$user => $ahead];
@@ -1995,6 +2012,9 @@ final class JackPlanFile
 final class JackPlanGroup
 {
     public int $size;
+
+    /** USO (2026-12-05, review): an item no size is known of — never in the budget's choice (jackPlanner::run() puts it after it) */
+    public bool $unsized = false;
 
     /** @param list<JackPlanFile> $files */
     public function __construct(public array $files, public string $category, public string $chain, public string $source, public mixed $series, public mixed $title)
@@ -2115,16 +2135,33 @@ final class JackPlanner
         return $files !== null ? [$rel, true, $files] : [$rel, false, $loc->poolCompanions($this->cfg, $rel, $type)];
     }
 
-    /** @var array<string, true> «r<rel>» of the items planned without a size (said once) */
+    /** @var array<string, true> «r<rel>» of the items no size is known of (said once) */
     private array $unsized = [];
 
     /** @var array<string, string> «r<rel>» => rel: the items on the pool the fill looks at again on the array (JACK_PLAN_LOOK) */
     public array $look = [];
 
+    /** @var array<string, array<string, int>> «r<item>» => [file => bytes]: what each item really holds (JACK_PLAN_SIZES) */
+    public array $sizes = [];
+
+    /** A real fill follows: an item no size is known of is planned after the budget's choice (else left out, said once) */
+    public bool $sizeAtFill = false;
+
+    /**
+     * The first fill after the update (USO 2026-12-05, review): every item on the pool nothing is remembered of is marked once for a
+     * look at the array (JACK_PLAN_LOOK) — what an older version left half fetched gets its rest, one read of its disk each, once
+     */
+    public bool $seed = false;
+
+    /** @var array<string, string> «r<item>» => item: every item this plan made (what JACK_PLAN_SIZES keeps) */
+    public array $items = [];
+
     /**
      * make_group(); $ahead: 0 started, 1 next up, n the n-th ahead. On the pool: its files there with their sizes. Not on the pool
-     * (USO 2026-12-05): ONE pending file, the item's Path with the size its server knows (0 when none: said once in the log),
-     * beside what of it already lies on the pool — no look at the array
+     * (USO 2026-12-05): no look at the array — its files as remembered (JACK_PLAN_SIZES: what the last fill that copied it found; the
+     * main file by its server's size when it gives one), else ONE pending file, the item's Path with the size its server knows (its
+     * other files counted when a fill copies it); no size at all: after the budget in a real fill, else left out (said once). What of it
+     * lies on the pool already stays planned.
      */
     private function makeGroup(JackPlanLocations $loc, stdClass $item, string $category, string $chain, string $source, mixed $title, mixed $series = null, int $ahead = 0): ?JackPlanGroup
     {
@@ -2137,8 +2174,11 @@ final class JackPlanner
             return null;
         }
         [$rel, $onPool, $rels] = $found;
+        $this->items["r$rel"] = $rel;
+        $type = jpGet($item, 'Type');
+        $code = JACK_PLAN_SOURCE_CODES[$source] ?? 'other';
         $itemId = jpStr(jpGet($item, 'Id')) . '|' . jpStr(jpGet($item, 'Path'));
-        $files = [];
+        $files = $have = [];
         foreach ($rels as $r) {
             if (!$onPool && $r === $rel) {
                 continue;
@@ -2149,33 +2189,66 @@ final class JackPlanner
                 $this->say('WARNING', "Datei nicht lesbar, übersprungen: $cacheP");
                 continue;
             }
-            $files[] = new JackPlanFile($r, $size, true, $this->planning, JACK_PLAN_SOURCE_CODES[$source] ?? 'other', $what, $ahead, $itemId);
+            $files[] = new JackPlanFile($r, $size, true, $this->planning, $code, $what, $ahead, $itemId);
+            $have["r$r"] = true;
         }
-        if ($onPool && $files && isset($this->look["r$rel"])) {
+        $known = $this->sizes["r$rel"] ?? null;
+        if ($onPool && $files && $known === null && ($this->seed || isset($this->look["r$rel"]))) {
+            $this->look["r$rel"] = $rel;  // more of it may lie on the array: the fill looks there when it reaches it
             $main = array_values(array_filter($files, fn (JackPlanFile $x): bool => $x->rel === $rel))[0] ?? $files[0];
-            $main->look = true;           // more of it may lie on the array: the fill looks there when it reaches it
-            $main->kind = jpGet($item, 'Type');
+            $main->look = true;
+            $main->kind = $type;
+        }
+        $add = [];                         // file => bytes (null: not known) of what lies on the array
+        $unmeasured = false;
+        if ($known !== null) {
+            foreach ($known as $r => $size) {
+                if (!isset($have["r$r"])) {
+                    $add[$r] = $size;
+                }
+            }
         }
         if (!$onPool) {
-            $size = jackPlanServerSize($item);
-            if ($size === null && !isset($this->unsized["r$rel"])) {
-                $this->unsized["r$rel"] = true;
-                $this->say('INFO', "Grösse unbekannt (der Medienserver nennt keine) – ohne Grösse geplant, gezählt wird beim Holen: $rel");
+            $server = jackPlanServerSize($item);
+            if ($server !== null || !array_key_exists($rel, $add)) {
+                $add[$rel] = $server;      // the main file as its server knows it now (a new version of it)
             }
-            $f = new JackPlanFile($rel, $size ?? 0, false, $this->planning, JACK_PLAN_SOURCE_CODES[$source] ?? 'other', $what, $ahead, $itemId);
+            $unmeasured = $known === null;
+        }
+        $unsized = false;
+        foreach ($add as $r => $size) {
+            if ($size === null) {
+                $unsized = true;
+                if (!isset($this->unsized["r$rel"])) {
+                    $this->unsized["r$rel"] = true;
+                    $this->say('INFO', 'Grösse unbekannt (der Medienserver nennt keine) – ' . ($this->sizeAtFill
+                        ? 'nach dem Budget geplant, gemessen wird beim Holen' : 'ausgelassen, gemessen wird erst beim Holen') . ": $rel");
+                }
+                if (!$this->sizeAtFill) {
+                    continue;
+                }
+            }
+            $f = new JackPlanFile((string) $r, $size ?? 0, false, $this->planning, $code, $what, $ahead, $itemId);
             $f->pending = true;
-            $f->kind = jpGet($item, 'Type');
+            $f->kind = $type;
+            $f->unmeasured = $unmeasured && $r === $rel;
+            $f->unsized = $size === null;
             $files[] = $f;
+        }
+        if (!$files) {
+            return null;
         }
         foreach ($files as $x) {
             $x->itemRel = $rel;
-            $at = array_flip(jpSortPaths(array_map(fn (JackPlanFile $x): string => $x->rel, $files)));
-            usort($files, fn (JackPlanFile $a, JackPlanFile $b): int => $at[$a->rel] <=> $at[$b->rel]);
         }
-        return $files ? new JackPlanGroup($files, $category, $chain, $source, $series, $title) : null;
+        $at = array_flip(jpSortPaths(array_map(fn (JackPlanFile $x): string => $x->rel, $files)));
+        usort($files, fn (JackPlanFile $a, JackPlanFile $b): int => $at[$a->rel] <=> $at[$b->rel]);
+        $g = new JackPlanGroup($files, $category, $chain, $source, $series, $title);
+        $g->unsized = $unsized && $this->sizeAtFill;
+        return $g;
     }
 
-    /** How many items were planned without a size (their server gave none) */
+    /** How many items no size is known of (their server gave none, nothing remembered) */
     public function unsized(): int
     {
         return count($this->unsized);
@@ -2607,6 +2680,22 @@ final class JackPlanner
             }
             $this->planInstance($inst, $uids);
         }
+        // USO (2026-12-05, review): an item no size is known of never takes part in the budget's choice (never planned at 0 B) — a real
+        // fill takes it after everything the budget chose, measured on the array when it is next (jack-run.php checks room and budget)
+        $late = [];
+        foreach ($this->users as $u) {
+            foreach (['movies', 'series'] as $q) {
+                $keep = [];
+                foreach ($u->$q as $g) {
+                    if ($g->unsized) {
+                        $late[] = $g;
+                    } else {
+                        $keep[] = $g;
+                    }
+                }
+                $u->$q = $keep;
+            }
+        }
         if ($this->budgetMode) {
             $this->applyBudget();
         } else {
@@ -2628,11 +2717,24 @@ final class JackPlanner
                 }
             }
         }
+        $budgeted = $this->files;
+        foreach ($late as $g) {
+            foreach ($g->files as $f) {
+                $first = $this->files["f$f->rel"] ?? null;
+                if ($first === null) {
+                    $this->files["f$f->rel"] = $f;
+                } elseif ($first !== $f) {
+                    foreach ($f->ranks as $k => $a) {
+                        $first->ranks[$k] = min($a, $first->ranks[$k] ?? $a);
+                    }
+                }
+            }
+        }
         if ($this->budgetMode && $this->say !== null) {
             if (($reserve = jackPlanReserveSaid($this->cfg)) !== '') {
                 $this->say('INFO', $reserve);             // USO: the room «live» keeps, once (1.97.4)
             }
-            $this->say('INFO', 'Budget gesamt: ' . jpHuman(array_sum(array_map(fn (JackPlanFile $f): int => $f->size, $this->files))) . ' von '
+            $this->say('INFO', 'Budget gesamt: ' . jpHuman(array_sum(array_map(fn (JackPlanFile $f): int => $f->size, $budgeted))) . ' von '
                 . jpHuman(jackPlanRunBudget($this->cfg)) . ' für ' . count(array_filter($this->users, fn (JackPlanUser $u): bool => $u->hasCandidates())) . ' aktive Benutzer');
         }
         return $this->fillOrder();
@@ -2795,6 +2897,40 @@ function jackPlanGiveBackOrder(array $kept): array
                     $prepared[$k] = ($prepared[$k] ?? 0) - $f->size;
                 }
             }
+        }
+    }
+    return $out;
+}
+
+/** JACK_PLAN_LOOK: whether the first fill after the update marked the pool's items once (`seeded`, USO 2026-12-05) */
+function jackPlanLookSeeded(string $file): bool
+{
+    $j = json_decode((string) @file_get_contents($file), true);
+    return is_array($j) && ($j['v'] ?? null) === 1 && ($j['seeded'] ?? null) === true;
+}
+
+/** JACK_PLAN_SIZES read: «r<item>» => [file => bytes], only items in exactly their shape (a file a relative text, bytes ≥ 0) */
+function jackPlanReadSizes(string $file): array
+{
+    $j = json_decode((string) @file_get_contents($file), true);
+    $out = [];
+    if (!is_array($j) || ($j['v'] ?? null) !== 1 || !is_array($j['items'] ?? null) || array_is_list($j['items']) && $j['items'] !== []) {
+        return [];
+    }
+    foreach ($j['items'] as $item => $files) {
+        if (!is_string($item) || $item === '' || !is_array($files) || $files === [] || array_is_list($files)) {
+            continue;
+        }
+        $ok = [];
+        foreach ($files as $r => $n) {
+            if (!is_string($r) || $r === '' || str_starts_with($r, '/') || !is_int($n) || $n < 0) {
+                $ok = null;
+                break;
+            }
+            $ok[$r] = $n;
+        }
+        if ($ok) {
+            $out["r$item"] = $ok;
         }
     }
     return $out;
@@ -2966,7 +3102,7 @@ function jackPlanCleanup(array $cfg, JackPlanLocations $loc, array $list, array 
  *
  * @param array<string, string> $env what Python would find in its environment
  */
-function jackPlanDecide(array $cfg, array $env, JackPlanHost $host, string $plexTv = JACK_PLAN_PLEX_TV, ?Closure $say = null, bool $selection = true): array
+function jackPlanDecide(array $cfg, array $env, JackPlanHost $host, string $plexTv = JACK_PLAN_PLEX_TV, ?Closure $say = null, bool $selection = true, bool $fill = false): array
 {
     clearstatcache(true);
     $listFile = jpJoin(($env['MEDIACACHE_DIR'] ?? '') ?: '.', 'mediacache_exclude.txt');
@@ -2976,7 +3112,11 @@ function jackPlanDecide(array $cfg, array $env, JackPlanHost $host, string $plex
 
     $planner = new JackPlanner($cfg, $host, $plexTv);
     $planner->say = $say;
-    $planner->look = jackPlanReadLook(jpJoin(($env['MEDIACACHE_DIR'] ?? '') ?: '.', JACK_PLAN_LOOK));
+    $dir = ($env['MEDIACACHE_DIR'] ?? '') ?: '.';
+    $planner->look = jackPlanReadLook(jpJoin($dir, JACK_PLAN_LOOK));
+    $planner->sizes = jackPlanReadSizes(jpJoin($dir, JACK_PLAN_SIZES));
+    $planner->sizeAtFill = $fill;           // $fill: a real fill follows this plan (not a dry one, not a free step)
+    $planner->seed = $fill && !jackPlanLookSeeded(jpJoin($dir, JACK_PLAN_LOOK));
     $files = $planner->run();
     $notInBudget = $planner->notInBudget();
     if ($say) {
@@ -3103,13 +3243,16 @@ function jackPlanDecide(array $cfg, array $env, JackPlanHost $host, string $plex
  * USO (2026-12-05): a pending file (an item planned by its server's size) as the files a fill copies — the item's files by
  * files_for_item()'s rules, looked for in the array view ($array, else array_path: /mnt/user0, as the runs always read it) and on the
  * pool; only what lies on the array, each with its size there, the plan's ranks and names. Called only when a fill really copies
- * the item: the one place the plan's items are read on the array. null: the item's Path is on neither (its source is gone).
+ * the item: the one place the plan's items are read on the array. null: the item's Path is on neither (its source is gone). $all:
+ * every file of the item with its size, on the pool or the array (what JACK_PLAN_SIZES remembers of it).
  *
+ * @param-out array<int> $all
  * @return ?list<JackPlanFile>
  */
-function jackPlanExpand(array $cfg, JackPlanLocations $loc, JackPlanFile $f, ?string $array = null, ?Closure $say = null): ?array
+function jackPlanExpand(array $cfg, JackPlanLocations $loc, JackPlanFile $f, ?string $array = null, ?Closure $say = null, ?array &$all = null): ?array
 {
     $array ??= $loc->array;
+    $all = [];
     $rels = $loc->itemFiles($cfg, $f->itemRel !== '' ? $f->itemRel : $f->rel, $f->kind, $array);
     if ($rels === null) {
         return null;
@@ -3117,6 +3260,10 @@ function jackPlanExpand(array $cfg, JackPlanLocations $loc, JackPlanFile $f, ?st
     $out = [];
     foreach ($rels as $r) {
         if (file_exists($loc->onCache($r))) {
+            $size = @filesize($loc->onCache($r));
+            if ($size !== false) {
+                $all[$r] = $size;
+            }
             continue;
         }
         $p = jpJoin($array, $r);
@@ -3126,6 +3273,7 @@ function jackPlanExpand(array $cfg, JackPlanLocations $loc, JackPlanFile $f, ?st
             $say && $say('WARNING', "Datei nicht lesbar, übersprungen: $p");
             continue;
         }
+        $all[$r] = $size;
         $x = new JackPlanFile($r, $size, false, $f->user, $f->source, $f->title, 0, $f->item);
         $x->ranks = $f->ranks;
         $x->itemRel = $f->itemRel !== '' ? $f->itemRel : $f->rel;
@@ -3168,7 +3316,7 @@ function jackPlanDryFill(array $d, JackPlanHost $host, ?Closure $say = null, ?Cl
     $simDelta = $d['cleanup'] ? $d['to_array'] : 0;
     $held = $d['held'];
     $roots = $fill = $dropped = [];
-    $toCache = $waiting = $waitingBytes = 0;
+    $toCache = $waiting = $waitingBytes = $unmeasured = 0;
     $noFill = ($env['MEDIACACHE_NO_FILL'] ?? '') === '1';
     $shareRoot ??= fn (string $share, array &$roots): bool => jackPlanShareRoot($cfg, $loc->cache, $share, $env, $roots);
     foreach ($noFill ? $d['files'] : [] as $f) {
@@ -3225,16 +3373,19 @@ function jackPlanDryFill(array $d, JackPlanHost $host, ?Closure $say = null, ?Cl
         $held += $f->size;
         $fill[] = $f->rel;
         $simDelta -= $f->size;
+        $unmeasured += $f->unmeasured ? 1 : 0;
         if ($say) {
             $key = jackPlanGroupKey($f->rel);
             if ($key !== $lastGroup) {
                 $say('INFO', "[PLAN: -> CACHE] $key   (" . jpStr($f->title) . ')');
                 $lastGroup = $key;
             }
-            $say('INFO', sprintf('      %10s  %-7s %s', jpHuman($f->size), $disk ?? '?', $f->rel));
+            // USO (2026-12-05, review): nothing remembered of the item yet — its other files are counted when the fill copies it
+            $say('INFO', sprintf('      %10s  %-7s %s', jpHuman($f->size), $disk ?? '?', $f->rel) . ($f->unmeasured ? '   (Begleitdateien werden beim Holen gezählt)' : ''));
         }
     }
-    return ['rels' => $fill, 'dropped' => $dropped, 'bytes' => $toCache, 'waiting' => $waiting, 'waiting_bytes' => $waitingBytes, 'held' => $held, 'sim_delta' => $simDelta];
+    return ['rels' => $fill, 'dropped' => $dropped, 'bytes' => $toCache, 'waiting' => $waiting, 'waiting_bytes' => $waitingBytes, 'held' => $held, 'sim_delta' => $simDelta,
+            'unmeasured' => $unmeasured];
 }
 
 /** group_key(): share/top folder (the series or the film's folder), else the share */

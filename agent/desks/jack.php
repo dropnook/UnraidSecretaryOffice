@@ -1632,7 +1632,7 @@ function jackNotConfigured(?array $settings = null): Problem
  */
 const JACK_RESET_GONE   = ['mediacache_settings.json', '.mediacache_settings.trial.json', 'mediacache_origin.json', 'office-history.json', JACK_LIST_NOTE,
                            'office-run.json', 'office-output.txt', 'office-stop.json', 'jack-progress.json', 'jack-progress-speed.json', 'status.json',
-                           JACK_THEMES_STATE, 'structure.json'];
+                           JACK_THEMES_STATE, 'structure.json', 'mediacache_look.json', 'mediacache_sizes.json'];   // the last two: jack-plan.php's
 const GATHER_RESET_GONE = ['gather.json', 'consolidate.ini', 'measure.ini', 'last-real.json', 'sizes.json', 'status.json', 'office-history.json',
                            'office-run.json', 'office-output.txt', 'office-stop.json'];
 

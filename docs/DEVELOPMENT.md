@@ -846,8 +846,9 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   names jack-run.php as Jack Streamer's run. The tests feed both recorded answers (`--tape`, JackPlanTape) and read the plan acted on
   (`--plan-out`): `testJackPlan`, `testJackRun` (rsync for real: GNU rsync, as on Unraid — macOS's openrsync lacks `-A`).
   **No disk woken for nothing** (2026-12-05): the plan never reads /mnt/user0 or /mnt/diskN — what is not on the pool is sized by
-  its server (MediaSources / Plex Part size), its files listed only when the fill copies it (`jackPlanExpand()`), a disk named only by
-  `system.LOCATION`; every look at the array goes through `JackPlanArray::saw()`, which `testJackNoWake` counts per disk.
+  what a fill found it holds (`mediacache_sizes.json`) or its server (MediaSources / Plex Part size; none: never at 0 B), its files
+  listed only when the fill copies it (`jackPlanExpand()`, the budget checked again with their real sizes), a disk named only by
+  `system.LOCATION`. `testJackNoWake` counts every look PHP makes at the array per disk (`JackFileSpy`, a stand-in `file` wrapper).
   **Until 1.95.6** (1.92.0–1.95.5): the comparison planned each real run twice, Python dry beside PHP (jack-shadow.php, the flag files
   `JACK_DATA/shadow.json` or `php.json`, results in `JACK_DATA/shadow/`, a tile «The plan in PHP»), and `JACK_DATA/python.json` let
   Python act again. Users' servers may still hold these files: nothing reads them any more — left where they are (never deleted:
