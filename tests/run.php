@@ -3047,8 +3047,8 @@ JS);
         str_contains($js, "more.appendChild(reserveField(v));") && str_contains($js, "T('setup.live_reserve_size', { pct, size: gbSize(Math.floor(gb * pct) / 100) })")
         && str_contains($js, "f5.appendChild(runSleepField(v));") && str_contains($js, "live_reserve: v.live_reserve,") && str_contains($js, "run_sleep: v.run_sleep !== false,")
         && str_contains($js, "live_reserve: 10, run_sleep: true };") && str_contains($js, "const LIVE_RESERVE_MIN = 5;") && str_contains($js, "const LIVE_RESERVE_MAX = 50;"));
-    $want = ['de' => ['live.title' => 'Während der Wiedergabe', 'live.empty' => null, 'setup.run_sleep' => 'Nach dem Lauf Disks und Parität wieder schlafen legen',
-        'setup.live_reserve_hint' => 'So viel vom Budget lässt der Lauf frei für Filme, die gerade laufen.', 'run_sleep.slept' => 'danach schlafen gelegt: {disks}']];
+    $want = ['de' => ['live.title' => 'Während der Wiedergabe', 'live.empty' => null, 'setup.run_sleep' => 'Nach jedem Lauf Disks und Parität wieder schlafen legen',
+        'setup.live_reserve_hint' => 'So viel vom Budget lässt jeder Lauf frei, geplant oder von Hand gestartet, für Filme, die gerade laufen.', 'run_sleep.slept' => 'danach schlafen gelegt: {disks}']];
     $de = readJson(OFFICE_WEB . '/desks/jack/lang/de.json') ?? [];
     same('words (de): the live box\'s title, the run option, the reserve\'s line, the run list', [$want['de']['live.title'], $want['de']['setup.run_sleep'], $want['de']['setup.live_reserve_hint'], $want['de']['run_sleep.slept']],
         [$de['live.title'] ?? null, $de['setup.run_sleep'] ?? null, $de['setup.live_reserve_hint'] ?? null, $de['run_sleep.slept'] ?? null]);
@@ -5524,9 +5524,9 @@ function testJackRsync(): void
         "if (array_key_exists('parallel_disks', \$in) && !is_bool(\$in['parallel_disks'])) {\n        throw new Problem('bad_request');"));
     foreach (['en', 'de', 'it', 'fr', 'es'] as $l) {
         $lang = readJson(OFFICE_WEB . "/desks/jack/lang/$l.json") ?? [];
-        check("tools lang $l: the switch and its hint (disks, copies; the way back one at a time), no 1–4 field's keys left",
-            is_string($lang['setup.parallel_disks'] ?? null) && str_contains((string) ($lang['setup.parallel_disks_hint'] ?? ''), '{disks}')
-            && str_contains((string) ($lang['setup.parallel_disks_hint'] ?? ''), '{total}') && !isset($lang['setup.parallel']) && !isset($lang['setup.parallel_hint']));
+        check("tools lang $l: the switch and its hint (owner's wording 2026-12-05, no counts), no 1–4 field's keys left",
+            is_string($lang['setup.parallel_disks'] ?? null) && is_string($lang['setup.parallel_disks_hint'] ?? null)
+            && !str_contains((string) $lang['setup.parallel_disks_hint'], '{') && !isset($lang['setup.parallel']) && !isset($lang['setup.parallel_hint']));
     }
     @mkdir("$tmp/emby", 0700, true);
     @mkdir("$tmp/pool", 0700, true);

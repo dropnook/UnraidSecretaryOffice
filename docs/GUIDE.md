@@ -222,7 +222,7 @@ He looks after helmi1987's MediaCache for Emby, Jellyfin and Plex, several serve
 - **Budget:** his *Set up* takes a budget in GB, the hard cap for everything he lays out. At least 20 GB per person.
 - **Never while someone watches:** he never gathers files then.
 - **Live:** a bar per person shows what is coming and when it will be there. Below it, who is watching what.
-- **Copy from every disk at once** (on by default): one copy from each array disk at the same time.
+- **Move from every disk at once** (on by default): files move to the pool from every array disk at the same time, one after another per disk.
 - *Stop after this file* ends a run gently.
 - **Gather** (optional): one disk per film folder, so fewer disks wake.
 - **theme.mp3 stays on the pool** (*Moving & Live-Switch*, off by default): a title's theme music then never wakes an array disk.

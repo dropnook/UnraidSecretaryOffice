@@ -2942,17 +2942,13 @@ function setupMore() {
   return s5;
 }
 /**
- * «Copy from every disk at once» (2026-10-29, the owner: two copies from the same disk make no sense): on — one copy per
- * array disk at the same time (the total the disks, at most the agent's cap), off — one after another; the hint says what
- * that makes here and that the way back stays one at a time
+ * «Move from every disk at once» (2026-10-29, the owner: two copies from the same disk make no sense; wording 2026-12-05):
+ * on — every array disk at the same time, one file after another per disk; off — one disk at a time
  */
 function parallelField(v) {
-  const p = state.parallel || {};
-  const disks = Math.max(1, Number(p.disks) || 1);
-  const total = Math.max(1, Math.min(Number(p.total_max) || 8, disks));
   const box = el('div', 'jo-set');
   box.appendChild(check(T('setup.parallel_disks'), v.parallel_disks, (on) => { v.parallel_disks = on; },
-    T('setup.parallel_disks_hint', { disks: nOf('array_disks', disks), total: nOf('copies', total) })));
+    T('setup.parallel_disks_hint')));
   box.appendChild(moreFold('parallel', T('setup.parallel_disks_more')));
   return box;
 }
@@ -3027,7 +3023,7 @@ function reserveField(v) {
   return box;
 }
 /**
- * «After the run, put the disks and parity back to sleep» (1.97.4 `run_sleep`, the owner 2026-12-05; on by default): after
+ * «After every run, put the disks and parity back to sleep» (1.97.4 `run_sleep`, the owner 2026-12-05; on by default): after
  * a real run that moved something, the disks it read from or wrote to and parity — as the live switch's `live_sleep` does
  */
 function runSleepField(v) {
