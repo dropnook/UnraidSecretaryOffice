@@ -1220,7 +1220,7 @@ final class JackPlanPlex extends JackPlanServer
 
     private static function path(stdClass $meta): mixed
     {
-        return self::part($meta)?->file ?? '';
+        return self::part($meta)->file ?? '';
     }
 
     /** The first Part with a file: its `file` is the item's Path, its `size` (bytes) the size Plex knows of it */

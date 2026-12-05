@@ -1231,7 +1231,9 @@ function testJackPlan(): void
     $deck = function (array $meta): array {
         return ['MediaContainer' => ['Metadata' => $meta]];
     };
-    $mv = fn (string $key, string $p, ?int $seen): array => ['type' => 'movie', 'ratingKey' => $key, 'title' => $key, 'Media' => [['Part' => [['file' => $p]]]]] + ($seen !== null ? ['lastViewedAt' => $seen] : []);
+    // a Part carries its file's size (Plex: `size`, python-plexapi MediaPart.size) — the plan takes it as Emby's MediaSources (2026-12-05)
+    $partSize = ['n' => 11, 'f' => 14];
+    $mv = fn (string $key, string $p, ?int $seen): array => ['type' => 'movie', 'ratingKey' => $key, 'title' => $key, 'Media' => [['Part' => [['file' => $p] + (isset($partSize[$key]) ? ['size' => $partSize[$key]] : [])]]]] + ($seen !== null ? ['lastViewedAt' => $seen] : []);
     $now = 1800000000;
     foreach (['none' => false, 'ok' => true] as $state => $incomplete) {
         $r = jackPlanRun($env, jackPlanTestTape("$tmp/t.jsonl", [["$plex/status/sessions", 'pk', $none], ["$tv/api/v2/user", 'pk', 401], ["$plex/", 'pk', $root($state)], ["$plex/library/onDeck", 'pk', $deck([])], ["$plex/library/onDeck", 'pk', $deck([])]], [], (float) $now));
@@ -1246,6 +1248,8 @@ function testJackPlan(): void
     same('plan Plex: admin and friend, the friend by his own token, a user without a token left out; on deck only within days_to_monitor; a never viewed entry always; complete',
         [['p:chef', 'p:freund'], ['Filme/Neu/n.mkv', 'Filme/Freund/f.mkv', 'Filme/Offen/x.mkv'], false, [], []],
         [array_column($r['persons'] ?? [], 'key'), array_column($r['on_deck'] ?? [], 'rel'), $r['incomplete'] ?? null, $tape->missing, $tape->left()], (string) ($r['detail'] ?? ''));
+    same('plan Plex: an item on the array planned by its Part\'s size (no disk read); a Part without one: planned without a size (0)',
+        [11, 14, 0], array_column($r['on_deck'] ?? [], 'size'));
 
     // theme.mp3 (as MediaCache's test_themes.py had it): with `themes` it no longer travels with its film and goes back with nothing
     $write(['Filme/Thema/t.mkv' => 20, 'Filme/Thema/theme.mp3' => 5, 'Filme/Thema/Extras/theme.mp3' => 6], 'user0');
@@ -1438,6 +1442,187 @@ function testJackNoPython(): void
  * needed). Until 1.95.6 its end states were compared with Python's real runs on a test server; the shapes of status.json and the progress
  * file still against fixtures MediaCache's Python run wrote (tests/fixtures/jack-run/), the readers stay as they were.
  */
+/**
+ * Jack Streamer's run wakes no disk for nothing (2026-12-05): the plan sizes what lies on the array by its media server's answer
+ * (MediaSources / Plex Part size) and names a file's disk by Unraid's system.LOCATION — no read of /mnt/user0 or /mnt/diskN. A
+ * stub world counts every look at the array (JackPlanArray::saw()) per disk: a free step (MEDIACACHE_NO_FILL) reads none, a fill
+ * only the disks of the items it copies, and the dry plan's totals are 1.98.0's on the same data.
+ */
+function testJackNoWake(): void
+{
+    $tmp = hardeningTmp('jack-no-wake');
+    $emby = 'http://emby';
+    $key = 'k1';
+    // four disks: A and D's film on disk1 … D's alone on disk4 (out of the budget: never read)
+    $disks = ['disk1' => ['Filme/A/a.mkv' => 1000], 'disk2' => ['Filme/B/b.mkv' => 2000],
+              'disk3' => ['Serien/S/S01/e1.mkv' => 300, 'Serien/S/S01/e2.mkv' => 310, 'Serien/S/S01/e3.mkv' => 320], 'disk4' => ['Filme/D/d.mkv' => 700]];
+    $array = array_merge(...array_values($disks));
+    $pool = ['Filme/C/c.mkv' => 1500, 'Filme/Old/old.mkv' => 500];
+    $sizes = $array + $pool;
+    $film = fn (string $id, string $p): array => jackPlanTestSized(['Type' => 'Movie', 'Id' => $id, 'Name' => strtoupper($id), 'Path' => "/m/$p"], $sizes);
+    $ep = fn (int $i): array => jackPlanTestSized(['Type' => 'Episode', 'Id' => "e$i", 'Name' => "E$i", 'SeriesId' => 's', 'SeriesName' => 'S', 'ParentIndexNumber' => 1,
+        'IndexNumber' => $i, 'Path' => "/m/Serien/S/S01/e$i.mkv"], $sizes);
+    $answers = [["$emby/Sessions", $key, []], ["$emby/Users", $key, [['Id' => 'u1', 'Name' => 'Anna'], ['Id' => 'u2', 'Name' => 'Leo']]],
+        ...jackPlanTestUser($emby, $key, 'u1', [$film('a', 'Filme/A/a.mkv')], [$ep(1)], ['s' => [$ep(1), $ep(2), $ep(3)]]),
+        ...jackPlanTestUser($emby, $key, 'u2', [$film('b', 'Filme/B/b.mkv'), $film('c', 'Filme/C/c.mkv'), $film('d', 'Filme/D/d.mkv')], [])];
+    $put = function (string $root, array $files): void {
+        foreach ($files as $rel => $n) {
+            @mkdir(dirname("$root/$rel"), 0777, true);
+            file_put_contents("$root/$rel", str_repeat('x', $n));
+        }
+    };
+    $tree = function (string $root): array {
+        $out = [];
+        if (is_dir($root)) {
+            foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS)) as $f) {
+                $out[substr((string) $f, strlen($root) + 1)] = $f->getSize();
+            }
+        }
+        ksort($out);
+        return $out;
+    };
+    // the world: the disks, the array's view (/mnt/user0) of them all, the pool with C (on deck) and old.mkv (on the list: goes back)
+    $world = function (array $settings = [], ?array $locs = null) use ($tmp, $put, $disks, $array, $pool, $answers): array {
+        $t = "$tmp/w";
+        exec('rm -rf ' . escapeshellarg($t));
+        foreach (['pool', 'user0', 'user', 'data', 'side'] as $d) {
+            mkdir("$t/$d", 0777, true);
+        }
+        $loc = [];
+        foreach ($disks as $disk => $files) {
+            $put("$t/$disk", $files);
+            foreach ($files as $rel => $_) {
+                $loc["$t/user/$rel"] = $disk;
+            }
+        }
+        $put("$t/user0", $array);
+        $put("$t/pool", $pool);
+        file_put_contents("$t/data/mediacache_exclude.txt", "$t/pool/Filme/Old/old.mkv\n");
+        file_put_contents("$t/mounts", "/dev/sdx1 $t/pool xfs rw 0 0\n");
+        file_put_contents("$t/side/var.ini", "fsState=\"Started\"\n");
+        file_put_contents("$t/move", "#!/bin/bash\nwhile IFS= read -r p; do [ -z \"\$p\" ] && continue; r=\${p#$t/pool/}; d=\"$t/user0/\$r\"; mkdir -p \"\$(dirname \"\$d\")\"; mv \"\$p\" \"\$d\"; done\n");
+        chmod("$t/move", 0755);
+        file_put_contents("$t/data/mediacache_settings.json", json_encode($settings + ['cache_path' => "$t/pool", 'array_path' => "$t/user0", 'user_path' => "$t/user",
+            'array_disks_glob' => "$t/disk[0-9]*", 'max_favorite_series' => 0, 'use_next_up' => false, 'number_episodes' => 2, 'min_free_percent' => 20, 'cache_budget' => 4000,
+            'mover_bin' => "$t/move", 'shares_cfg_dir' => "$t/none", 'instances' => [['servername' => 'Emby', 'type' => 'emby', 'url' => $emby = 'http://emby', 'api_key' => 'k1', 'path_mappings' => ['/m' => "$t/user"]]]], JSON_UNESCAPED_SLASHES));
+        jackPlanTestTape("$t/side/tape.jsonl", $answers, ["$t/pool" => [20000, 6000]], 1800000000.0, $locs ?? $loc);
+        $env = ['MEDIACACHE_DIR' => "$t/data", 'MEDIACACHE_MOUNTS' => "$t/mounts", 'MEDIACACHE_ZFS' => '/nonexistent', 'MEDIACACHE_RESULT' => "$t/side/status.json",
+                'MEDIACACHE_PROGRESS' => "$t/side/progress.json", 'MEDIACACHE_STOP' => "$t/side/stop.json", 'MEDIACACHE_LIVE_STATUS' => "$t/side/live.json",
+                'JACK_RUN_VAR_INI' => "$t/side/var.ini", 'JACK_RUN_MOVER_PID' => "$t/side/mover.pid", 'JACK_RUN_DISKS_INI' => "$t/side/disks.ini", 'MEDIACACHE_PARALLEL_TOTAL' => '1'];
+        return [$t, $env];
+    };
+    // every look at the array, per disk: a path on a disk counts for it; one in the array's view for each disk holding something there
+    $reads = [];
+    $count = function (string $t) use (&$reads, $disks): Closure {
+        $reads = [];
+        return function (string $path) use (&$reads, $t, $disks): void {
+            $hit = [];
+            if (preg_match('#^' . preg_quote($t, '#') . '/(disk\d+)(/|$)#', $path, $m)) {
+                $hit[$m[1]] = true;
+            } elseif (str_starts_with($path, "$t/user0")) {
+                $rel = ltrim(substr($path, strlen("$t/user0")), '/');
+                foreach ($disks as $disk => $files) {
+                    foreach ($files as $f => $_) {
+                        if ($rel === '' || $f === $rel || str_starts_with($f, "$rel/")) {
+                            $hit[$disk] = true;
+                        }
+                    }
+                }
+            } else {
+                $hit['?' . $path] = true;
+            }
+            foreach (array_keys($hit) as $d) {
+                $reads[$d] = ($reads[$d] ?? 0) + 1;
+            }
+        };
+    };
+    $run = function (string $t, array $env, array $args) use ($tree): array {
+        $out = fopen("$t/side/out.txt", 'w+');
+        @unlink("$t/side/status.json");
+        $exit = jackRunMain(array_merge(['jack-run.php'], $args, ['--tape', "$t/side/tape.jsonl", '--plan-out', "$t/side/plan.json"]), $env, null, $out);
+        fclose($out);
+        return [$exit, readJson("$t/side/status.json") ?? [], (string) file_get_contents("$t/side/out.txt"), $tree("$t/pool"), readJson("$t/side/plan.json") ?? []];
+    };
+    $saved = JackPlanArray::$saw;
+    try {
+        // (1) the free step: On Deck items on the array, nothing fetched — no disk read; the same answer with the array nowhere at all
+        [$t, $env] = $world();
+        JackPlanArray::$saw = $count($t);
+        [$exit, $st, $out, $onPool] = $run($t, $env + ['MEDIACACHE_NO_FILL' => '1'], ['--run']);
+        $waits = 'Nur freigeben (MEDIACACHE_NO_FILL): nichts geholt – 5 Dateien (3.84 KB) warten auf dem Array';
+        same('no wake: the free step — nothing fetched, old.mkv given back, what waits counted by the server\'s sizes, no array disk read',
+            [0, ['Filme/C/c.mkv' => 1500], true, []], [$exit, $onPool, str_contains($out, $waits), $reads], $out);
+        $want = [$st['on_deck'] ?? null, $st['cleanup'] ?? null];
+        @mkdir("$tmp/nowhere", 0777, true);          // an empty view: nothing of the array to see
+        [$t, $env] = $world(['array_path' => "$tmp/nowhere", 'array_disks_glob' => "$tmp/nowhere[0-9]*"]);
+        JackPlanArray::$saw = $count($t);
+        [$exit, $st, $out] = $run($t, $env + ['MEDIACACHE_NO_FILL' => '1'], ['--run']);
+        same('no wake: the free step with the array\'s view and its disks pointing nowhere — the same plan (it never looked there)',
+            [0, $want, true, []], [$exit, [$st['on_deck'] ?? null, $st['cleanup'] ?? null], str_contains($out, $waits), $reads], $out);
+
+        // (2) the fill: only the disks of the items it copies (D, out of the budget, lies alone on disk4: never read); by the array's view
+        // and by the disk Unraid names (array_source «disk»: straight from /mnt/diskN)
+        foreach (['user0' => [], 'disk' => ['array_source' => 'disk']] as $how => $settings) {
+            [$t, $env] = $world($settings);
+            JackPlanArray::$saw = $count($t);
+            [$exit, $st, $out, $onPool] = $run($t, $env, ['--run']);
+            $copied = [];
+            foreach ($disks as $disk => $files) {
+                if (array_intersect_key($files, $onPool) !== []) {
+                    $copied[] = $disk;
+                }
+            }
+            $read = array_keys($reads);
+            sort($read);
+            same("no wake: the fill ($how) — A, B and the series copied, D waits out of the budget; only their disks read, disk4 never",
+                [0, ['disk1', 'disk2', 'disk3'], ['disk1', 'disk2', 'disk3'], 5], [$exit, $copied, $read, $st['fill']['done'] ?? null], $out);
+        }
+
+        // (3) the dry plan: its totals as 1.98.0's planner gave them on the same data (measured on Tower, 2026-12-05), no disk read
+        [$t, $env] = $world();
+        JackPlanArray::$saw = $count($t);
+        [$exit, $st, $out, , $plan] = $run($t, $env, []);
+        same('no wake: the dry plan — on deck, fill and give-back as 1.98.0 planned them (sizes from the server, not the disk); no disk read',
+            [0, 'dry', ['files' => 5, 'bytes' => 3930, 'on_cache' => 0], ['planned' => 5, 'done' => 0, 'bytes_planned' => 3930, 'bytes_done' => 0],
+             ['planned' => 1, 'done' => 0, 'bytes_planned' => 500, 'bytes_done' => 0],
+             ['Filme/A/a.mkv', 'Filme/B/b.mkv', 'Serien/S/S01/e1.mkv', 'Serien/S/S01/e2.mkv', 'Serien/S/S01/e3.mkv'], []],
+            [$exit, $st['mode'] ?? null, $st['on_deck'] ?? null, $st['fill'] ?? null, $st['cleanup'] ?? null, $plan['fill']['rels'] ?? null, $reads], $out);
+        check('no wake: the dry plan names each file\'s disk as Unraid does (system.LOCATION)', str_contains($out, 'disk1   Filme/A/a.mkv') && str_contains($out, 'disk3   Serien/S/S01/e2.mkv'), $out);
+
+        // (4) a file Unraid can't name (no shfs answer): the dry plan looks in the array's view for it, that path only
+        [$t, $env] = $world([], []);
+        JackPlanArray::$saw = $count($t);
+        [$exit, $st] = $run($t, $env, []);
+        same('no wake: no disk named — the dry plan looks for each planned file in the array\'s view, nothing else', [0, 5, ['disk1' => 1, 'disk2' => 1, 'disk3' => 3]],
+            [$exit, $st['fill']['planned'] ?? null, $reads]);
+
+        // (5) an item whose size its server doesn't know: planned without one, said once; copied with its real size
+        $noSize = $answers;
+        foreach ($noSize as &$a) {
+            if (str_contains($a[0], 'u1/Items/Resume') && str_contains($a[0], 'Movie')) {
+                $a[2] = ['Items' => [['Type' => 'Movie', 'Id' => 'a', 'Name' => 'A', 'Path' => '/m/Filme/A/a.mkv']]];
+            }
+        }
+        unset($a);
+        [$t, $env] = $world();
+        jackPlanTestTape("$t/side/tape.jsonl", $noSize, ["$t/pool" => [20000, 6000]], 1800000000.0, ["$t/user/Filme/A/a.mkv" => 'disk1']);
+        [$exit, $st, $out, $onPool] = $run($t, $env, ['--run']);
+        same('no wake: no size from the server — planned without one (0 B), said once in the log, fetched with its real size',
+            [0, 1, 1000], [$exit, substr_count($out, 'Grösse unbekannt (der Medienserver nennt keine) – ohne Grösse geplant, gezählt wird beim Holen: Filme/A/a.mkv'), $onPool['Filme/A/a.mkv'] ?? null], $out);
+    } finally {
+        JackPlanArray::$saw = $saved;
+    }
+
+    // (6) the code: no disk glob left in the run; the plan's sizes come from the server
+    $src = (string) file_get_contents(OFFICE_DIR . '/agent/desks/jack-run.php');
+    check('no wake: the run never globs the array\'s disks for a file (jackRunOnDisk gone); the disks it looks at are awake ones', !str_contains($src, 'function jackRunOnDisk(')
+        && substr_count($src, "glob(jpNorm(\$cfg['array_disks_glob'])") === 1 && str_contains($src, 'function jackRunAwakeDisks('));
+    same('no wake: the server\'s size — the source of the item\'s path, else the first with a size; nothing usable: none',
+        [700, 5, null, null, null], [jackPlanServerSize((object) ['Path' => '/x', 'MediaSources' => [(object) ['Path' => '/y', 'Size' => 5], (object) ['Path' => '/x', 'Size' => 700]]]),
+         jackPlanServerSize((object) ['Path' => '/x', 'MediaSources' => [(object) ['Path' => '/y', 'Size' => 5]]]), jackPlanServerSize((object) ['Path' => '/x']),
+         jackPlanServerSize((object) ['MediaSources' => [(object) ['Size' => '9'], (object) ['Size' => -1], 'x']]), jackPlanServerSize((object) ['MediaSources' => 'x'])]);
+}
+
 function testJackRun(): void
 {
     $tmp = hardeningTmp('jack-run');
@@ -75766,7 +75951,7 @@ function testSkipPlaces(): void
     }
 }
 
-$parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlansTolerant', 'testSnapPlanIdNeverReused', 'testSleepingPools', 'testSnapshotNames', 'testJack', 'testJackPlan', 'testJackNoPython', 'testJackRun', 'testJackStructure', 'testJackLive', 'testJackReserveSleep', 'testJackLiveGdb', 'testJackWatch', 'testJackSizes', 'testJackShareDataset', 'testJackPool', 'testJackImport', 'testJackForeign', 'testOfficeCron', 'testCaretakerCronLook', 'testMenuName', 'testSetupListDiff', 'testNoScriptNames', 'testPhpVarNames', 'testDetailsKept', 'testSetupDiscard', 'testWhereArrayZfs', 'testEstimates', 'testBackupFirstUpload', 'testBackupRough', 'testNotify', 'testNotifyLayout', 'testNotifyCenter', 'testCaretakerAcks', 'testAckContent', 'testCaretakerAckDrift', 'testJackLetGo', 'testJackMover', 'testJackGatherCache', 'testJackRsync', 'testJackTidyDisks', 'testJackUpstream', 'testJackPersons', 'testJackNotInBudget', 'testJackProgress', 'testJackReadyShares',
+$parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlansTolerant', 'testSnapPlanIdNeverReused', 'testSleepingPools', 'testSnapshotNames', 'testJack', 'testJackPlan', 'testJackNoPython', 'testJackRun', 'testJackNoWake', 'testJackStructure', 'testJackLive', 'testJackReserveSleep', 'testJackLiveGdb', 'testJackWatch', 'testJackSizes', 'testJackShareDataset', 'testJackPool', 'testJackImport', 'testJackForeign', 'testOfficeCron', 'testCaretakerCronLook', 'testMenuName', 'testSetupListDiff', 'testNoScriptNames', 'testPhpVarNames', 'testDetailsKept', 'testSetupDiscard', 'testWhereArrayZfs', 'testEstimates', 'testBackupFirstUpload', 'testBackupRough', 'testNotify', 'testNotifyLayout', 'testNotifyCenter', 'testCaretakerAcks', 'testAckContent', 'testCaretakerAckDrift', 'testJackLetGo', 'testJackMover', 'testJackGatherCache', 'testJackRsync', 'testJackTidyDisks', 'testJackUpstream', 'testJackPersons', 'testJackNotInBudget', 'testJackProgress', 'testJackReadyShares',
                       'testLogsFlood',
                       'testWatchmanHandMore',
                       'testMoverelliFit', 'testMoverelliIni', 'testMoverelliIniTolerant', 'testMoverelliMoveBin', 'testMoverelliRun', 'testMoverelliGates', 'testMoverelliForeign', 'testMoverelliPage', 'testRefusedRowWords', 'testMoverelliImport', 'testNightPlan', 'testNightRun', 'testJackChaos', 'testNightOrder', 'testNightHerPool', 'testNightPicture', 'testMoverelliRunPicture', 'testNightJackCard', 'testNightJackInHerCard', 'testNightSteps', 'testNightReserve', 'testNightSnaps', 'testPoolJackOutside', 'testPoolNonZfs', 'testMoverelliSharesGone', 'testMoverelliTiles', 'testMoverelliSuggestJack', 'testMoverelliUnraid', 'testMoverelliUnraidProgress', 'testMoverelliStop', 'testMoverelliArrayStop', 'testMoverelliPowerCut', 'testMoverelliNothingMoved', 'testMoverelliCardLag', 'testMoverelliCardFile', 'testMoverelliLeftWhy', 'testMoverelliSyncMoved', 'testMoverelliTwins', 'testMoverelliEta', 'testMoverelliPreferDisks', 'testMoverelliTidy', 'testMoverelliShareRoot', 'testMoverelliTrailingSpace', 'testMoverelliFuture', 'testMoverelliLeftCodesPage', 'testOfficeFmtSize', 'testMoverelliIdleRules', 'testMoverelliPageTruth', 'testMoverJackTruthRest', 'testGreetTruth', 'testMoverelliFill', 'testPoolLevel', 'testPoolBytes', 'testStreamerTab', 'testJackRemoveServer', 'testJackSaveReconnect', 'testJackConnectNoChange', 'testJackByWords', 'testStreamerBudget', 'testStreamerReset', 'testStreamerFix3', 'testDialogSeen', 'testStreamerShares', 'testJackYield',

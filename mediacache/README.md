@@ -49,6 +49,14 @@
 > * `array` in a real run's result (USO 1.97.4): {disks (the array disks read from or written to: the fill's source disk,
 >   the theme.mp3's, a given-back file's by `system.LOCATION`, at most 500 asked), changed, unknown} — Jack Streamer's
 >   «after the run, put the disks and parity back to sleep» (`run_sleep`) reads it.
+> * **The plan reads no array disk** (USO, 2026-12-05): an item not on the pool is planned by the size its server knows
+>   (Emby/Jellyfin `MediaSources[].Size` — `MediaSources` joins the `Fields` asked for; Plex: the Part's `size`), one line
+>   per item; an item without one is planned without a size and named once in the log. `files_for_item()`'s rules (folder,
+>   companions, theme.mp3) run only when a fill copies the item (`jackPlanExpand()`, through the array's view); room is checked
+>   with the server's size first. A file's disk is Unraid's `system.LOCATION` only (fill, theme.mp3, dry plan), never a look
+>   at every disk; the give-back's origin lookup looks at awake disks only. An item partly on the pool (a live fetch, a stopped
+>   fill) is remembered in `mediacache_look.json` ({"v":1,"items":[rel…]}): the next fill looks for its rest, a free step never.
+>   Not warned any more: one file on two disks (the warning needed the look at every disk).
 > * **A file several persons have on deck counts at each** (2026-10-29): their rank (`ranks`), their planned and done in
 >   the progress (`owners()`; `fill` counts the fill once, `shared` names the others at its place in the queue, a file
 >   in flight its `users`) — copied once.
