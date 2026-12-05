@@ -55,6 +55,7 @@ const RUNDIR_FILES = [
     'ramjob-[a-z0-9-]+\.log(?:\.1)?|ramjob-fold\.json' => ['max' => 131072, 'bound' => 'a job without the data folder: its log RAMJOB_LOG_MAX 64 KB and a line, then one file .1; how far the agent took each', 'gone' => 'put aside at its bound (.1 replaced); taken into the agent\'s log (ramLogFold())'],
     // schedules and jobs through atd
     'at-requeue\.sh|at-requeued\.json' => ['max' => 65536, 'bound' => 'one at job\'s script (≤ 64 KB read); the jobs queued anew', 'gone' => 'right after at; entries leave with their job'],
+    'office-update\.lock'         => ['max' => 0, 'bound' => 'the automatic update\'s lock (caretaker-autoupdate.php): empty', 'gone' => 'stays (a lock)'],
     '[a-z-]+\.sh'                 => ['max' => 16384, 'bound' => 'one job\'s script (hostLaunch(): a fixed set of names)', 'gone' => 'overwritten at its next launch'],
     // notifications (lib/house.php, lib/notifycenter.php, backup/lib/notifygate.sh)
     'notify\.second|notify\.lang|notify\.cfg|notify\.lock|notify-held\.json' => ['max' => 262144, 'bound' => 'a stamp, a language, the settings (≤ 16 KB), the held queue', 'gone' => 'rewritten'],

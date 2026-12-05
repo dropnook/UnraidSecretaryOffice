@@ -1018,10 +1018,72 @@ function officeSection() {
   }
   row.appendChild(right);
   box.appendChild(row);
+  const auto = officeAutoRow(o.auto);
+  if (auto) box.appendChild(auto);
   const notes = officeNotes(o.notes);
   if (notes) box.appendChild(notes);
   s.appendChild(box);
   return s;
+}
+
+/**
+ * «Update automatically» (agent: caretaker-autoupdate.php): off by default; the hour (default 04:00) and «Tell me after an
+ * update» (off by default) beside it; what the last day brought under it. Each change is saved at once.
+ */
+function officeAutoRow(a) {
+  if (!a || typeof a !== 'object') return null;
+  const set = { on: a.on === true, hour: Number.isInteger(a.hour) && a.hour >= 0 && a.hour <= 23 ? a.hour : 4, tell: a.tell === true };
+  const r = el('div', 'row nocheck ct-auto');
+  const main = el('div', 'row-main');
+  const save = async (input, change) => {
+    input.disabled = true;
+    const j = await Office.api.post(`${ID}.autoupdate_set`, { ...set, ...change });
+    if (!j.ok) { Office.toast(Office.errorText(j.error, ID), true); input.disabled = false; return; }
+    state = j.state;
+    Office.keepInPlace(null, render);
+    Office.toast(T('office_auto_saved'));
+  };
+  const lab = el('label', 'check');
+  const cb = el('input');
+  cb.type = 'checkbox';
+  cb.checked = set.on;
+  cb.disabled = !Office.agent.running;
+  cb.onchange = () => save(cb, { on: cb.checked });
+  lab.append(cb, el('strong', '', T('office_auto')));
+  const hour = el('select', 'input small');
+  hour.setAttribute('aria-label', T('office_auto_hour_label'));
+  for (let h = 0; h < 24; h++) {
+    const opt = el('option', '', `${String(h).padStart(2, '0')}:00`);
+    opt.value = String(h);
+    hour.appendChild(opt);
+  }
+  hour.value = String(set.hour);
+  hour.disabled = !Office.agent.running || !set.on;
+  hour.onchange = () => save(hour, { hour: Number(hour.value) });
+  const line = el('div', 'ct-auto-line');
+  line.append(lab, el('span', 'ct-auto-word', T('office_auto_at')), hour);
+  const tl = el('label', 'check ct-auto-tell');
+  const tc = el('input');
+  tc.type = 'checkbox';
+  tc.checked = set.tell;
+  tc.disabled = !Office.agent.running || !set.on;
+  tc.onchange = () => save(tc, { tell: tc.checked });
+  tl.append(tc, el('span', '', T('office_auto_tell')));
+  main.append(line, tl, el('div', 'row-detail', T('office_auto_hint')));
+  const last = a.last && typeof a.last === 'object' ? a.last : null;
+  if (last && typeof last.result === 'string' && Office.has(`${ID}.office_auto_last.${last.result}`)) {
+    const why = last.result === 'skipped' ? `office_auto_why.${last.why}` : last.result === 'failed' ? `office_auto_fail.${last.why}` : '';
+    const words = T(`office_auto_last.${last.result}`, { when: fmt.relative(Number(last.time) || 0), from: String(last.from || '?'),
+      why: why && Office.has(`${ID}.${why}`) ? T(why) : String(last.why || '?') });
+    const d = el('div', 'row-meta');
+    const sp = el('span', last.result === 'failed' ? 'chip warn' : '', words);
+    if (Number(last.time) > 0) sp.title = fmt.date(Number(last.time));
+    if (typeof last.detail === 'string' && last.detail) sp.title = `${sp.title ? sp.title + ' · ' : ''}${last.detail}`;
+    d.appendChild(sp);
+    main.appendChild(d);
+  }
+  r.appendChild(main);
+  return r;
 }
 
 /**

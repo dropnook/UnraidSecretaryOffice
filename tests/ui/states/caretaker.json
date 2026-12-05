@@ -639,7 +639,13 @@
   "url": "https://github.com/dropnook/UnraidSecretaryOffice/releases/tag/v1.44.0",
   "published": 1791472741,
   "version": "1.52.0",
-  "newer": false
+  "newer": false,
+  "auto": {
+   "on": false,
+   "hour": 4,
+   "tell": false,
+   "last": null
+  }
  },
  "hired": [
   "snapshot",

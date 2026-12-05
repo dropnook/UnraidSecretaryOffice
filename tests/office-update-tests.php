@@ -112,3 +112,258 @@ function testOfficeReleaseNotes(): void
     check('notes: the page builds them as text (no innerHTML, no markup)', str_contains($fn, "el('li', '', l.text)") && !preg_match('/innerHTML|insertAdjacentHTML|outerHTML/', $fn));
     check('notes: never a call to GitHub for them', !str_contains(substr($src('agent/lib/officeupdate.php'), (int) strpos($src('agent/lib/officeupdate.php'), 'function officeReleaseNotesParse')), 'hostNet('));
 }
+
+/** The automatic update's three files in the data folder put aside for a test, its stand-ins around it; back afterwards */
+function autoUpdateT(string $name): array
+{
+    $tmp = hardeningTmp("autoupdate-$name");
+    $aside = [];
+    foreach ([caretakerAutoUpdateFile(), caretakerAutoUpdateStateFile(), caretakerAutoUpdateResultFile()] as $f) {
+        $aside[$f] = is_file($f) ? (string) file_get_contents($f) : null;
+        @unlink($f);
+    }
+    @mkdir(DATA_DIR . '/caretaker', 0700, true);
+    // the notify stand-in (its calls in <tmp>/notify.log) behind the centre's gate in a folder of the test's own
+    file_put_contents("$tmp/notify", "#!/bin/bash\nprintf '%s\\n' \"\$*\" >> " . escapeshellarg("$tmp/notify.log") . "\n");
+    chmod("$tmp/notify", 0755);
+    @mkdir("$tmp/home", 0700, true);
+    touch("$tmp/home/agent.json");
+    $env = [];
+    foreach (['OFFICE_NOTIFY_BIN' => "$tmp/notify", 'OFFICE_NOTIFY_STAMP' => "$tmp/notify.second", 'OFFICE_NOTIFY_HOME' => "$tmp/home"] as $k => $v) {
+        $env[$k] = getenv($k);
+        putenv("$k=$v");
+    }
+    officeNotifyCfgKeep(officeNotifySettings([]), "$tmp/home", null);
+    // Unraid's `plugin` stand-in: `check` answers what <tmp>/latest says, `update` ends with <tmp>/update-exit; each call logged
+    file_put_contents("$tmp/plugin", "#!/bin/bash\nprintf '%s\\n' \"\$*\" >> " . escapeshellarg("$tmp/plugin.log") . "\n"
+        . "case \"\$1\" in\n  check) echo \"plugin: checking: \$2 ...\"; cat " . escapeshellarg("$tmp/latest") . "; exit \$(cat " . escapeshellarg("$tmp/check-exit") . ");;\n"
+        . "  update) echo \"plugin: updating: \$2\"; cat " . escapeshellarg("$tmp/update-out") . "; exit \$(cat " . escapeshellarg("$tmp/update-exit") . ");;\nesac\n");
+    chmod("$tmp/plugin", 0755);
+    file_put_contents("$tmp/latest", "2026.12.07\n");
+    file_put_contents("$tmp/check-exit", "0");
+    file_put_contents("$tmp/update-out", "plugin: unraid-secretary-office.plg updated\n");
+    file_put_contents("$tmp/update-exit", "0");
+    return ['tmp' => $tmp, 'aside' => $aside, 'env' => $env];
+}
+
+function autoUpdateTEnd(array $t): void
+{
+    foreach ($t['aside'] as $f => $text) {
+        @unlink($f);
+        if ($text !== null) {
+            file_put_contents($f, $text);
+        }
+    }
+    foreach ($t['env'] as $k => $v) {
+        putenv($v === false ? $k : "$k=$v");
+    }
+}
+
+/** What the notify stand-in was asked, one line per notification */
+function autoUpdateTNotified(array $t): array
+{
+    return array_values(array_filter(explode("\n", (string) @file_get_contents("{$t['tmp']}/notify.log"))));
+}
+
+/** A fake /proc: pid => its arguments */
+function autoUpdateTProc(string $dir, array $procs): string
+{
+    exec('rm -rf ' . escapeshellarg($dir));
+    foreach ($procs as $pid => $args) {
+        @mkdir("$dir/$pid", 0700, true);
+        file_put_contents("$dir/$pid/cmdline", implode("\0", $args) . "\0");
+    }
+    @mkdir($dir, 0700, true);
+    return $dir;
+}
+
+/**
+ * 2026-12-06 (the owner: «Automatisch aktualisieren», off by default, once a day at an hour, default 04:00; not while a
+ * run, the mover, a parity check/sync, a rebuild, a stopped array or another plugin install; the success message its own
+ * choice, off by default; a failure always told, once): the settings, the «not while» looks, one try a day on a stand-in
+ * clock, the job with a stand-in `plugin` (nothing newer, an update, a failure, already running), and what is told
+ */
+function testOfficeAutoUpdate(): void
+{
+    $t = autoUpdateT('tick');
+    try {
+        // ---- the settings: off by default, 04:00, no success message; wrong types never «on»
+        same('auto update: off by default, at 04:00, no message after an update', ['on' => false, 'hour' => 4, 'tell' => false], caretakerAutoUpdateSettings());
+        same('auto update: wrong types are the defaults', ['on' => false, 'hour' => 4, 'tell' => false],
+            caretakerAutoUpdateSettings(['on' => 'yes', 'hour' => 25, 'tell' => 1]));
+        $refused = [];
+        foreach ([['on' => 'true', 'tell' => false], ['on' => true], ['on' => true, 'tell' => false, 'hour' => 24], ['on' => true, 'tell' => false, 'hour' => '4']] as $r) {
+            try {
+                caretakerAutoUpdateSet($r);
+                $refused[] = false;
+            } catch (Problem $e) {
+                $refused[] = $e->key === 'bad_request';
+            }
+        }
+        same('auto update: a request that isn\'t exactly its shape is refused, nothing saved', [[true, true, true, true], false],
+            [$refused, is_file(caretakerAutoUpdateFile())]);
+
+        // ---- the «not while» looks
+        $tmp = $t['tmp'];
+        $plg = OFFICE_DIR . '/plugin/unraid-secretary-office.plg';
+        $dir = '/usr/local/emhttp/plugins/' . OFFICE_PLUGIN;
+        $var = fn (string $more = '') => file_put_contents("$tmp/var.ini", "fsState=\"Started\"\n$more") ? "$tmp/var.ini" : '';
+        $busy = fn (array $procs = [], string $more = '', bool $mover = false, string $lock = '') => caretakerAutoUpdateBusy(['var' => $var($more),
+            'proc' => autoUpdateTProc("$tmp/proc", $procs), 'plg' => $plg, 'mover' => fn (): bool => $mover, 'lock' => $lock ?: "$tmp/none.lock", 'self' => 1]);
+        same('auto update: nothing in the way', null, $busy([100 => ['/usr/bin/php', "$dir/agent/agent.php", 'run'], 101 => ['bash', "$dir/scripts/agent.sh", 'supervise']]));
+        file_put_contents("$tmp/stopped.ini", "fsState=\"Stopped\"\n");
+        same('auto update: the array not started', 'array', caretakerAutoUpdateBusy(['var' => "$tmp/stopped.ini", 'proc' => "$tmp/proc", 'plg' => $plg]));
+        same('auto update: a parity check, a paused one, a parity sync, a data disk rebuilt, a new disk cleared',
+            ['parity', 'parity', 'parity', 'rebuild', 'rebuild'],
+            [$busy([], "mdResyncPos=\"1000\"\nmdResyncAction=\"check P\"\n"), $busy([], "mdResyncPos=\"5\"\nmdResync=\"0\"\nmdResyncAction=\"check P Q\"\n"),
+             $busy([], "mdResyncPos=\"1000\"\nmdResyncAction=\"recon P\"\n"), $busy([], "mdResyncPos=\"1000\"\nmdResyncAction=\"recon D5\"\n"),
+             $busy([], "mdResyncPos=\"10\"\nmdResyncAction=\"clear\"\n")]);
+        same('auto update: no resync going (position 0)', null, $busy([], "mdResyncPos=\"0\"\nmdResyncAction=\"check P\"\n"));
+        same('auto update: Unraid\'s mover', 'mover', $busy([], '', true));
+        // the .plg's own update guard: every job it holds an update up for, and only those
+        $runs = [["/bin/bash", "$dir/backup/backup.sh", '--check'], ['/usr/bin/php', "$dir/agent/agent.php", 'job', 'restore', '20261008-125107-32f9'],
+                 ['php', "$dir/agent/agent.php", 'job', 'embycache'], ['/usr/bin/php', "$dir/agent/agent.php", 'job', 'moverelli', 'dry', '--office'],
+                 ['/bin/bash', "$dir/backup/setup.sh", '--plan'], ['php', "$dir/agent/agent.php", 'job', 'gather']];
+        same('auto update: a run of the office\'s — the .plg\'s own guard (backup, setup, restore, Jack Streamer\'s, Ms. Moverelli\'s)',
+            array_fill(0, count($runs), 'run'), array_map(fn ($a) => $busy([200 => $a]), $runs));
+        same('auto update: … the update\'s own job is not one of them (the guard would hold it up itself)', null,
+            $busy([200 => ['/usr/bin/php', "$dir/agent/agent.php", 'job', CT_AU_JOB]]));
+        check('auto update: … the guard read from the installed .plg, the same line the update checks',
+            str_contains(caretakerAutoUpdateJobsPattern($plg), "php $dir/agent/agent\\.php job (restore|") && caretakerAutoUpdateJobsPattern("$tmp/none.plg") === caretakerAutoUpdateJobsPattern($plg));
+        same('auto update: another plugin being installed or updated, Unraid\'s own check, from the web page too',
+            ['plugin', 'plugin', 'plugin', null],
+            [$busy([300 => ['/usr/bin/php', '-q', '/usr/local/sbin/plugin', 'install', 'https://example.com/x.plg']]),
+             $busy([300 => ['/usr/bin/php', '-q', '/usr/local/sbin/plugin', 'check', 'unraid-secretary-office.plg']]),
+             $busy([300 => ['/usr/local/emhttp/plugins/dynamix.plugin.manager/scripts/plugin', 'update', 'ca.plg', 'nchan']]),
+             $busy([300 => ['grep', 'plugin']])]);
+        $fh = fopen("$tmp/held.lock", 'c');
+        flock($fh, LOCK_EX);
+        same('auto update: the update already running (its lock held)', 'running', $busy([], '', false, "$tmp/held.lock"));
+        flock($fh, LOCK_UN);
+        same('auto update: … its lock free again', null, $busy([], '', false, "$tmp/held.lock"));
+
+        // ---- the tick on a stand-in clock: once a day, at the hour, never twice
+        $day = mktime(0, 0, 0, 12, 7, 2026);
+        $launched = 0;
+        $why = null;
+        $h = ['started' => $day - 86400, 'launch' => function () use (&$launched) { $launched++; }, 'busy' => function () use (&$why) { return $why; }];
+        same('auto update: off — nothing at the hour', [null, 0], [caretakerAutoUpdateTick($day + 4 * 3600, $h), $launched]);
+        file_put_contents(caretakerAutoUpdateFile(), json_encode(['on' => true, 'hour' => 4, 'tell' => false, 'later' => 'kept']));
+        same('auto update: on — before the hour nothing', [null, 0], [caretakerAutoUpdateTick($day + 3 * 3600 + 3540, $h), $launched]);
+        same('auto update: at 04:00 the job through atd', ['launched', 1], [caretakerAutoUpdateTick($day + 4 * 3600 + 30, $h), $launched]);
+        same('auto update: the next minutes, a restart within the hour, the new agent after the update — never a second try', [[null, null, null], 1],
+            [[caretakerAutoUpdateTick($day + 4 * 3600 + 90, $h), caretakerAutoUpdateTick($day + 4 * 3600 + 1800, ['started' => $day + 4 * 3600 + 1700] + $h),
+              caretakerAutoUpdateTick($day + 4 * 3600 + 3500, $h)], $launched]);
+        same('auto update: the next day at 04:00 again', ['launched', 2], [caretakerAutoUpdateTick($day + 86400 + 4 * 3600 + 10, $h), $launched]);
+
+        // each «not while»: that day skipped, logged with why, nothing started; the next day tried again
+        $skips = [];
+        foreach (['array', 'parity', 'rebuild', 'mover', 'run', 'plugin', 'running'] as $i => $w) {
+            $why = $w;
+            $at = $day + (2 + $i) * 86400 + 4 * 3600 + 5;
+            $skips[] = [caretakerAutoUpdateTick($at, $h), caretakerAutoUpdateTick($at + 600, $h), (readJson(caretakerAutoUpdateStateFile()) ?? [])['skipped'] ?? null];
+        }
+        same('auto update: each «not while» skips that day once (no second try within the hour), says why',
+            array_map(fn ($w, $i) => [$w, null, ['time' => $day + (2 + $i) * 86400 + 4 * 3600 + 5, 'why' => $w]], ['array', 'parity', 'rebuild', 'mover', 'run', 'plugin', 'running'], range(0, 6)),
+            $skips);
+        same('auto update: … nothing started on those days', 2, $launched);
+        $pub = caretakerAutoUpdatePublic();
+        same('auto update: the page: the settings and the last day\'s skip', [true, 4, false, 'skipped', 'running'],
+            [$pub['on'], $pub['hour'], $pub['tell'], $pub['last']['result'] ?? null, $pub['last']['why'] ?? null]);
+        $why = null;
+        same('auto update: the day after a skip tried again', ['launched', 3], [caretakerAutoUpdateTick($day + 9 * 86400 + 4 * 3600 + 5, $h), $launched]);
+        // the hour went by while the office wasn't at work: said once, nothing started
+        $late = $day + 10 * 86400 + 9 * 3600;
+        same('auto update: the hour passed while the office was away — said once, nothing started, tomorrow again', [['away', null], 3],
+            [[caretakerAutoUpdateTick($late, ['started' => $late - 60] + $h), caretakerAutoUpdateTick($late + 60, ['started' => $late - 60] + $h)], $launched]);
+        same('auto update: … switched on after the hour with the office at work: nothing said, nothing started', [null, 3],
+            [caretakerAutoUpdateTick($day + 11 * 86400 + 9 * 3600, $h), $launched]);
+        same('auto update: the settings file keeps what it doesn\'t know', 'kept', (readJson(caretakerAutoUpdateFile()) ?? [])['later'] ?? null);
+        same('auto update: no notification for any of that', [], autoUpdateTNotified($t));
+
+        // ---- the job with a stand-in `plugin`
+        $hj = ['plugin' => "$tmp/plugin", 'now' => $day + 4 * 3600, 'busy' => fn (): ?string => null, 'installed' => fn (): string => '2026.12.05a',
+               'lock' => "$tmp/job.lock"];
+        file_put_contents("$tmp/latest", "2026.12.05a\n");
+        same('auto update job: nothing newer — only Unraid\'s check, nothing installed, nothing to tell', [0, ['check unraid-secretary-office.plg'], 'current'],
+            [caretakerAutoUpdateJob($hj), file("$tmp/plugin.log", FILE_IGNORE_NEW_LINES), readJson(caretakerAutoUpdateResultFile())['result'] ?? null]);
+        same('auto update: … nothing told', [null, []], [caretakerAutoUpdateTell($day), autoUpdateTNotified($t)]);
+        unlink("$tmp/plugin.log");
+        file_put_contents("$tmp/latest", "2026.12.07\n");
+        same('auto update job: a newer release — check, then update; the result written', [0, ['check unraid-secretary-office.plg', 'update unraid-secretary-office.plg'],
+            [AGENT_VERSION, '2026.12.05a', '2026.12.07', true, 'updated']],
+            [caretakerAutoUpdateJob($hj), file("$tmp/plugin.log", FILE_IGNORE_NEW_LINES),
+             array_values(array_intersect_key(readJson(caretakerAutoUpdateResultFile()) ?? [], array_flip(['result', 'from', 'plugin_from', 'plugin_to', 'done'])))]);
+        // the success message: off by default — the update shows only in the panel
+        same('auto update: «tell me» off — no message after an update, noted as dealt with', [null, [], true],
+            [caretakerAutoUpdateTell($day), autoUpdateTNotified($t), (readJson(caretakerAutoUpdateResultFile()) ?? [])['told'] ?? null]);
+        // … on: one message «Updated from x to y», with the release's notes and the link to «The office»
+        file_put_contents(caretakerAutoUpdateFile(), json_encode(['on' => true, 'hour' => 4, 'tell' => true]));
+        $res = readJson(caretakerAutoUpdateResultFile());
+        $res['from'] = '0.9.0';
+        unset($res['told']);
+        file_put_contents(caretakerAutoUpdateResultFile(), json_encode($res));
+        $was = $GLOBALS['officePlgFile'] ?? null;
+        file_put_contents("$tmp/new.plg", "<!ENTITY version \"2026.12.07\">\n<!ENTITY office \"" . AGENT_VERSION . "\">\n<CHANGES>\n### " . AGENT_VERSION
+            . " (2026.12.07)\n\n## New\n- the new thing\n\n### 0.9.0 (2026.12.05a)\n- the old thing\n</CHANGES>\n");
+        $GLOBALS['officePlgFile'] = "$tmp/new.plg";
+        try {
+            $told = [caretakerAutoUpdateTell($day), caretakerAutoUpdateTell($day + 60)];
+        } finally {
+            if ($was === null) {
+                unset($GLOBALS['officePlgFile']);
+            } else {
+                $GLOBALS['officePlgFile'] = $was;
+            }
+        }
+        $sent = autoUpdateTNotified($t);
+        same('auto update: «tell me» on — one message, once', [['updated', null], 1], [$told, count($sent)]);
+        check('auto update: … «Updated from 0.9.0 to ' . AGENT_VERSION . '», normal, the notes of the new release (not the old one), the link to «The office»',
+            str_contains($sent[0] ?? '', 'Updated from 0.9.0 to ' . AGENT_VERSION) && str_contains($sent[0] ?? '', ' -i normal')
+            && str_contains($sent[0] ?? '', 'the new thing') && !str_contains($sent[0] ?? '', 'the old thing') && str_contains($sent[0] ?? '', '#/caretaker/office'), $sent[0] ?? '');
+
+        // a failure: always told (whatever «tell me» says), once, with Unraid's reason; no second try that day
+        file_put_contents(caretakerAutoUpdateFile(), json_encode(['on' => true, 'hour' => 4, 'tell' => false]));
+        file_put_contents("$tmp/update-out", "plugin: The office is busy right now: a backup run, a restore or restore drill.\n");
+        file_put_contents("$tmp/update-exit", "1");
+        same('auto update job: Unraid\'s update fails — the reason kept', [1, 'failed', 'update', 'plugin: The office is busy right now: a backup run, a restore or restore drill.'],
+            [caretakerAutoUpdateJob($hj), ...array_values(array_intersect_key(readJson(caretakerAutoUpdateResultFile()) ?? [], array_flip(['result', 'why', 'detail'])))]);
+        $told = [caretakerAutoUpdateTell($day), caretakerAutoUpdateTell($day + 60)];
+        $sent = autoUpdateTNotified($t);
+        same('auto update: the failure told once, as a warning', [['failed', null], 2, true], [$told, count($sent), str_contains($sent[1] ?? '', ' -i warning')]);
+        check('auto update: … with the reason and when it tries again', str_contains($sent[1] ?? '', 'Automatic update failed')
+            && str_contains($sent[1] ?? '', 'The office is busy right now') && str_contains($sent[1] ?? '', 'tomorrow at 04:00'), $sent[1] ?? '');
+        // Unraid's check fails (no network): told too, nothing installed
+        unlink("$tmp/plugin.log");
+        file_put_contents("$tmp/latest", "plugin: wget: https://github.com/... download failure: Network failure\n");
+        file_put_contents("$tmp/check-exit", "1");
+        same('auto update job: Unraid\'s check fails — no update tried, the reason kept', [1, ['check unraid-secretary-office.plg'], 'check'],
+            [caretakerAutoUpdateJob($hj), file("$tmp/plugin.log", FILE_IGNORE_NEW_LINES), readJson(caretakerAutoUpdateResultFile())['why'] ?? null]);
+        same('auto update: … told', 'failed', caretakerAutoUpdateTell($day));
+        // already running (its lock held): this start ends at once, `plugin` never asked
+        unlink("$tmp/plugin.log");
+        $fh = fopen("$tmp/job.lock", 'c');
+        flock($fh, LOCK_EX);
+        same('auto update job: already running — ends at once, Unraid not asked', [0, false], [caretakerAutoUpdateJob($hj), is_file("$tmp/plugin.log")]);
+        flock($fh, LOCK_UN);
+        fclose($fh);
+        // the looks again at the job's start (seconds after the tick): skipped, nothing asked
+        same('auto update job: something in the way at its start — skipped, Unraid not asked', [0, false, 'mover'],
+            [caretakerAutoUpdateJob(['busy' => fn (): ?string => 'mover'] + $hj), is_file("$tmp/plugin.log"), (readJson(caretakerAutoUpdateStateFile()) ?? [])['skipped']['why'] ?? null]);
+        // atd not there: the launch fails — a failure, told
+        file_put_contents(caretakerAutoUpdateStateFile(), '{}');
+        same('auto update: the launch fails — a failure, told', ['launch', 'failed'],
+            [caretakerAutoUpdateTick($day + 20 * 86400 + 4 * 3600, ['launch' => function () { throw new Problem('atd_off'); }] + $h), caretakerAutoUpdateTell($day)]);
+
+        // the wiring: his minute, his job, his action, the page
+        $src = fn (string $f) => (string) file_get_contents(OFFICE_DIR . "/$f");
+        check('auto update: wired — the tick, the at job, the action, the page\'s row', str_contains($src('agent/desks/caretaker.php'), 'caretakerAutoUpdateTick($now);')
+            && str_contains($src('agent/desks/caretaker.php'), 'CT_AU_JOB      => fn (array $args) => caretakerAutoUpdateJob()')
+            && str_contains($src('agent/desks/caretaker.php'), "'autoupdate_set' => fn (array \$r) => caretakerAutoUpdateSet(\$r)")
+            && str_contains($src('public/desks/caretaker/desk.js'), "Office.api.post(`\${ID}.autoupdate_set`"));
+        check('auto update: Unraid\'s own command, started outside the agent (atd)', str_contains($src('agent/desks/caretaker-autoupdate.php'), "hostLaunch(CT_AU_JOB, [PHP_BINARY")
+            && str_contains($src('agent/desks/caretaker-autoupdate.php'), "run([\$bin, 'update', \$plg], CT_AU_UPDATE_WAIT)"));
+    } finally {
+        autoUpdateTEnd($t);
+    }
+}

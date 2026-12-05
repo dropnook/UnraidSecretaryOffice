@@ -5,6 +5,11 @@
 .ct-candidate .row-name{color:var(--ink2)}
 @media (max-width:600px){ .row.ct-person{grid-template-columns:auto minmax(0,1fr)} .row.ct-person > .btn{grid-column:2; justify-self:start} }
 .ct-office-actions{display:flex; gap:8px; align-items:center; flex-wrap:wrap; justify-content:flex-end}
+/* «The office»: «Update automatically», its hour and «tell me» */
+.ct-auto-line{display:flex; flex-wrap:wrap; gap:6px 10px; align-items:center}
+.ct-auto-word{color:var(--ink2)}
+.ct-auto-line select{flex:0 0 auto; width:auto; min-width:0}
+.ct-auto-tell{margin-top:6px}
 /* «The office»: the last releases' notes, folded under the version (text only, built from the agent's structure) */
 .ct-notes-row{display:block}
 .ct-notes{min-width:0}
