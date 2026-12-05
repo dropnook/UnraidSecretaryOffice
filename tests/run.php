@@ -3010,7 +3010,8 @@ function testJackReserveSleep(): void
     same('run sleep: switched off — nothing looked at', ['result' => 'off', 'disks' => []], jackRunSleep(['disks' => ['disk2'], 'parity' => true, 'unknown' => false], ['run_sleep' => false], "$t/data", "$t/ram", $host()));
     $live = (string) file_get_contents(OFFICE_DIR . '/agent/desks/jack-live.php');
     check('run sleep: no second copy — jackRunSleep() hands over to jackLiveSleep(), emcmd only in jackLiveSleepHost()',
-        str_contains($live, "\$r = jackLiveSleep(\$due['disks'], \$due['parity'], jackLiveSleepHost(") && substr_count($live, '"cmdSpindown=$name"') === 1);
+        str_contains($live, "\$host = jackLiveSleepHost(['busy' => fn (): ?string => \$fetch() ? 'run' : \$busy(),")
+        && str_contains($live, "\$r = jackLiveSleep(array_values(\$read), \$due['parity'], \$host);") && substr_count($live, '"cmdSpindown=$name"') === 1);
 
     // (G5) the joint run (seen on the owner's server, 2026-12-05): Ms. Moverelli's Smart Mover gave back 34 files to disk1,
     // disk2 and disk4, his step only knew disk2 — only disk2 and parity went to sleep. Her moves are in her moved list
@@ -3080,6 +3081,47 @@ function testJackReserveSleep(): void
     same('run sleep, joint run: her list with a «..» name, a pool and a last line cut short — those left out, «not all known»',
         ['names' => ['A/a.mkv'], 'from' => ['disk2'], 'cut' => true], moverelliMoved("$t/her"));
     same('run sleep, joint run: no list (a dry run, an older Smart Mover) — nothing', ['names' => [], 'from' => [], 'cut' => false], moverelliMoved("$t/nothing"));
+    // (G6) a second joint run on the owner's server (2026-12-05 20:39): disk1 asleep before, woken by one of his lookups (not a
+    // disk he moved to or from), left awake. Rule: a data disk asleep at the run's start and awake at its end goes to sleep
+    // too; one awake before and not used stays as it is
+    $ini0 = ['parity' => ['name' => 'parity', 'type' => 'Parity', 'spundown' => '1'], 'disk1' => ['name' => 'disk1', 'type' => 'Data', 'spundown' => '1'],
+        'disk2' => ['name' => 'disk2', 'type' => 'Data', 'spundown' => '1'], 'disk4' => ['name' => 'disk4', 'type' => 'Data', 'spundown' => '0'],
+        'cache' => ['name' => 'cache', 'type' => 'Cache', 'spundown' => '1']];
+    same('run sleep, woken: the start\'s look — only array data disks asleep (disks.ini spundown), never parity or a pool; no disks.ini — none',
+        [['disk1', 'disk2'], null], [jackRunSleepAsleep(fn (): array => $ini0), jackRunSleepAsleep(fn (): array => [])]);
+    foreach (['disk1', 'disk2', 'disk4', 'parity'] as $d) {
+        $w['ini'][$d]['spundown'] = '0';            // at the end: all four awake (disk4 was awake before)
+        $w['ini'][$d]['spindownDelay'] = '-1';
+    }
+    $w['calls'] = [];
+    $r = jackRunSleep(['disks' => ['disk2'], 'parity' => true, 'unknown' => false, 'asleep' => ['disk1', 'disk2']], [], "$t/data", "$t/ram", $host());
+    same('run sleep, woken: disk1 asleep at the start, awake now, unused — put to sleep with disk2 and parity; disk4 awake before and unused — left alone',
+        ['slept', ['disk1', 'disk2', 'parity']], [$r['result'], $w['calls']]);
+    $w['calls'] = [];
+    $w['ini']['disk1']['spundown'] = $w['ini']['disk2']['spundown'] = $w['ini']['parity']['spundown'] = '0';
+    $w['ini']['disk1']['spindownDelay'] = '0';
+    $r = jackRunSleep(['disks' => ['disk2'], 'parity' => true, 'unknown' => false, 'asleep' => ['disk1']], [], "$t/data", "$t/ram", $host());
+    same('run sleep, woken: the guards hold for it too — its spin-down delay «Never»: left', ['never', ['disk2', 'parity']], [$r['left']['disk1'] ?? null, $w['calls']]);
+    $w['ini']['disk1']['spindownDelay'] = '-1';
+    // the start's look reaches the sleep: his own run (jackJob() hands it over), the joint run (its start)
+    $calls = [];
+    $GLOBALS['jackRunSleepDue'] = ['due' => ['disks' => ['disk2'], 'parity' => true, 'unknown' => false], 'entry' => ['tool' => 'embycache', 'mode' => 'run', 'started' => 1000]];
+    jackRunSleepAfterJob(false, $o, ['disk1', 'disk2']);
+    same('run sleep, woken: his own run — the disks asleep at its start go along', [['disks' => ['disk2'], 'parity' => true, 'unknown' => false, 'asleep' => ['disk1', 'disk2']]], $calls);
+    $calls = [];
+    jackRunSleepNightStart(fn (): array => $ini0);
+    $GLOBALS['jackRunSleepDue'] = ['due' => ['disks' => ['disk2'], 'parity' => true, 'unknown' => false], 'entry' => ['tool' => 'embycache', 'mode' => 'run', 'started' => 1000]];
+    jackRunSleepAfterJob(true, $o);
+    jackRunSleepHer(['names' => [], 'from' => [], 'cut' => false], '/mnt/user', $her);
+    jackRunSleepNight('ok', $o);
+    same('run sleep, woken: the joint run — the disks asleep at its start go along, once; nothing kept for the next',
+        [[['disks' => ['disk2'], 'parity' => true, 'unknown' => false, 'asleep' => ['disk1', 'disk2']]], null], [$calls, $GLOBALS['jackRunSleepNightAsleep'] ?? null]);
+    $night = (string) file_get_contents(OFFICE_DIR . '/agent/lib/nightrun.php');
+    $job = (string) file_get_contents(OFFICE_DIR . '/agent/desks/jack.php');
+    check('run sleep, woken: the joint run looks once a live fetch it waited for is done, before its steps; his own run before jackJobRun(), not inside the joint run',
+        preg_match('/\$live = \$mode === \'run\' \? \(\$h\[\'live_hold\'\]\)\(\).*?\n    if \(\$mode === \'run\'\) \{\n        \(\$h\[\'jack_sleep_start\'\]\)\(\);.*?\$exit = nightRunHeld\(/s', $night) === 1
+        && preg_match('/\$asleep = \$tool === \'embycache\' && \$mode === \'run\' && !in_array\(\'--night\', \$args, true\).*?\$exit = jackJobRun\(.*?jackRunSleepAfterJob\(in_array\(\'--night\', \$args, true\), \$GLOBALS\[\'jackRunSleepTest\'\] \?\? \[\], \$asleep \?\? null\);/s', $job) === 1);
+
     // the night asks right after each of her real steps while he takes part; her job gives the Smart Mover the list
     check('run sleep, joint run: nightrun.php asks after her real step while he takes part; moverelliJob() hands the Smart Mover CUSTOMMOVER_MOVED on a real run',
         preg_match('/\$recent = \(readJson\("\$dir\/status\.json"\) \?\? \[\]\)\[\'recent\'\] \?\? \[\];\n.*?if \(\$mode === \'run\' && \$jack && !isset\(\$n\[\'jack_out\'\]\)\) \{\n\s+\(\$h\[\'jack_sleep_her\'\]\)\(\);/s', $night) === 1

@@ -305,6 +305,8 @@ function nightHost(?array $h = null): array
         'jack_job'    => $n['jack_job'] ?? fn (array $args): int => jackJob('embycache', $args),
         // Jack Streamer's «afterwards put the disks to sleep» (1.97.4, jack-live.php): once the joint run has finished
         'jack_sleep'  => $n['jack_sleep'] ?? fn (?string $result) => function_exists('jackRunSleepNight') ? jackRunSleepNight($result) : null,
+        // … the array disks asleep as it begins (a disk asleep then and awake at its end was woken by it)
+        'jack_sleep_start' => $n['jack_sleep_start'] ?? fn () => function_exists('jackRunSleepNightStart') ? jackRunSleepNightStart() : null,
         // … and the array disks her real step used while he takes part (every file she moved to the array: moverelliMoved())
         'jack_sleep_her' => $n['jack_sleep_her'] ?? fn () => function_exists('jackRunSleepHer')
             ? jackRunSleepHer(moverelliMoved($h['dir']), rtrim((string) ($h['mnt'] ?? '/mnt'), '/') . '/user') : null,
@@ -461,6 +463,9 @@ function nightRun(array $args, ?array $h = null): int
     // fetch stops after its current file, after 90 min that copy is ended (jackLiveHold()) — never beside it. No new fetch
     // starts while the night holds this.
     $live = $mode === 'run' ? ($h['live_hold'])() : ['waited' => 0, 'stopped' => false, 'hard' => false, 'stuck' => false, 'lock' => null];
+    if ($mode === 'run') {
+        ($h['jack_sleep_start'])();     // Jack Streamer's sleep afterwards: the disks asleep as the joint run begins
+    }
     try {
         $exit = nightRunHeld($mode, $by, $dir, $h, function_exists('jackLiveHoldNote') ? jackLiveHoldNote($live)
             : ($live['waited'] > 0 ? ['live_wait' => ['seconds' => (int) $live['waited'], 'stopped' => (bool) $live['stopped']]] : []),

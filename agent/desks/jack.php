@@ -3260,13 +3260,16 @@ function jackJob(string $tool, array $args): int
             fwrite(STDERR, "$tool: not started (jack_live_stuck)\n");
             return 1;
         }
+        // `run_sleep`: the disks asleep as his own run begins (inside the joint run: its start counts, jackRunSleepNightStart())
+        $asleep = $tool === 'embycache' && $mode === 'run' && !in_array('--night', $args, true) && function_exists('jackRunSleepAsleep')
+            ? jackRunSleepAsleep($GLOBALS['jackRunSleepTest']['asleep_disks'] ?? null) : null;
         $exit = jackJobRun($tool, $args, jackLiveHoldNote($hold));
     } finally {
         jackLiveHoldEnd($hold);
     }
-    // 1.97.4 `run_sleep`: the run is recorded and his hold let go — the disks it used to sleep now (inside the joint run: once
-    // that has finished, jackRunSleepNight())
-    jackRunSleepAfterJob(in_array('--night', $args, true), $GLOBALS['jackRunSleepTest'] ?? []);
+    // 1.97.4 `run_sleep`: the run is recorded and his hold let go — the disks it used (and those it woke) to sleep now (inside
+    // the joint run: once that has finished, jackRunSleepNight())
+    jackRunSleepAfterJob(in_array('--night', $args, true), $GLOBALS['jackRunSleepTest'] ?? [], $asleep ?? null);
     return $exit;
 }
 

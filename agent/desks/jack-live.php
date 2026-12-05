@@ -1406,6 +1406,34 @@ function jackRunSleepMerge(?array $a, ?array $b): ?array
 }
 
 /**
+ * The array data disks asleep right now — Unraid's disks.ini `spundown` (no disk asked): taken at the run's start (his own
+ * run: once his hold is his; the joint run: its start, jackRunSleepNightStart()). A disk asleep then and awake when the sleep
+ * step comes was woken by the run, whatever read it (owner 2026-12-05: no lookup path ever missed) — jackRunSleep() adds it.
+ * null: disks.ini not readable (nothing added).
+ *
+ * @return ?list<string>
+ */
+function jackRunSleepAsleep(?callable $disks = null): ?array
+{
+    try {
+        $ini = jackLiveSleepIni(($disks ?? fn (): array => is_readable(disksIniFile()) ? readCfg(disksIniFile(), true) : [])());
+    } catch (Throwable) {
+        return null;
+    }
+    if ($ini === []) {
+        return null;
+    }
+    $out = [];
+    foreach ($ini as $name => $d) {
+        if (preg_match('/^disk\d{1,3}$/D', (string) $name) && ($d['type'] ?? '') === 'Data' && ($d['spundown'] ?? '0') === '1') {
+            $out[] = (string) $name;
+        }
+    }
+    natsort($out);
+    return array_values($out);
+}
+
+/**
  * The sleep after a regular run: `run_sleep` off → off; else jackLiveSleep() for the due's disks and parity — the same
  * guards, plus: a live fetch at work counts as another run (it reads the array), and one beginning meanwhile or a run waiting
  * for its turn ends the window. Logged in one line. $h: jackLiveSleepHost()'s stand-ins (and `fetch`: is a live fetch at work).
@@ -1418,8 +1446,16 @@ function jackRunSleep(array $due, ?array $settings, string $dir = JACK_DATA, str
     $fetch = $h['fetch'] ?? fn (): bool => jackLiveRunning($runDir) || jackLiveHolder($runDir) !== null;
     unset($h['fetch']);
     $busy = $h['busy'] ?? fn (): ?string => jackLiveSleepBusy();
-    $r = jackLiveSleep($due['disks'], $due['parity'], jackLiveSleepHost(['busy' => fn (): ?string => $fetch() ? 'run' : $busy(),
-        'stop' => $h['stop'] ?? $fetch, 'plays' => $h['plays'] ?? fn (): ?array => jackLiveSleepPlays($settings, $dir)] + $h));
+    $host = jackLiveSleepHost(['busy' => fn (): ?string => $fetch() ? 'run' : $busy(),
+        'stop' => $h['stop'] ?? $fetch, 'plays' => $h['plays'] ?? fn (): ?array => jackLiveSleepPlays($settings, $dir)] + $h);
+    // `asleep` (the run's start, jackRunSleepAsleep()): a data disk asleep then and awake now — woken by the run, whatever read
+    // it — goes with the disks it used; one awake before and not used stays as it is (something else woke it)
+    $now = is_array($due['asleep'] ?? null) ? jackLiveSleepIni(($host['disks'])()) : [];
+    $woke = array_values(array_filter(is_array($due['asleep'] ?? null) ? $due['asleep'] : [], fn ($n): bool => is_string($n)
+        && preg_match('/^disk\d{1,3}$/D', $n) === 1 && is_array($now[$n] ?? null) && ($now[$n]['spundown'] ?? '0') !== '1'));
+    $read = array_values(array_unique([...$due['disks'], ...$woke]));
+    natsort($read);
+    $r = jackLiveSleep(array_values($read), $due['parity'], $host);
     logLine('Jack Streamer: ' . jackLiveSleepLog($r, 'after his run'));
     return $r;
 }
@@ -1449,7 +1485,7 @@ function jackRememberSet(string $tool, string $mode, int $started, array $more, 
  * the joint run (`$night`) added up until the joint run has finished (jackRunSleepNight()). Never throws: the run's exit
  * stands whatever happens here.
  */
-function jackRunSleepAfterJob(bool $night, array $o = []): void
+function jackRunSleepAfterJob(bool $night, array $o = [], ?array $asleep = null): void
 {
     $due = $GLOBALS['jackRunSleepDue'] ?? null;
     $GLOBALS['jackRunSleepDue'] = null;
@@ -1461,8 +1497,16 @@ function jackRunSleepAfterJob(bool $night, array $o = []): void
         return;
     }
     if (is_array($due['due'])) {
-        jackRunSleepNow($due, $o);
+        // his own run: the disks asleep at its start (jackJob()) — one the run woke goes to sleep with the rest
+        jackRunSleepNow($asleep !== null ? ['due' => $due['due'] + ['asleep' => $asleep]] + $due : $due, $o);
     }
+}
+
+/** The joint run begins (nightrun.php, once a live fetch it waited for is done): the disks asleep now (jackRunSleepAsleep()) */
+function jackRunSleepNightStart(?callable $disks = null): void
+{
+    $GLOBALS['jackRunSleepNight'] = null;
+    $GLOBALS['jackRunSleepNightAsleep'] = jackRunSleepAsleep($disks);
 }
 
 /**
@@ -1520,9 +1564,11 @@ function jackRunSleepHer(array $moved, string $userPath, array $o = []): void
 function jackRunSleepNight(?string $result, array $o = []): void
 {
     $due = $GLOBALS['jackRunSleepNight'] ?? null;
-    $GLOBALS['jackRunSleepNight'] = null;
+    $asleep = $GLOBALS['jackRunSleepNightAsleep'] ?? null;
+    $GLOBALS['jackRunSleepNight'] = $GLOBALS['jackRunSleepNightAsleep'] = null;
     if (is_array($due) && is_array($due['due'] ?? null) && is_array($due['entry'] ?? null) && in_array($result, ['ok', 'errors', 'missed'], true)) {
-        jackRunSleepNow($due, $o);
+        // the disks asleep at the joint run's start (jackRunSleepNightStart()): one it woke goes to sleep with the rest
+        jackRunSleepNow(is_array($asleep) ? ['due' => $due['due'] + ['asleep' => $asleep]] + $due : $due, $o);
     }
 }
 
