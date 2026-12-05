@@ -916,7 +916,7 @@ finding (`resilienz/wave4/findings.md` for test3's).
 | O5 | `office-os-73-install-noicon` | skipped: needs OS-73 (USOTest4 7.3.3) | — | pre-release |
 | F3b | `moverelli-jk-list-missing-norun-run` | green (T 30.10.) | 16 s | quick.list |
 | F4b | `jack-jk-trial-then-real-list` | green (T 30.10.) | 46 s | quick.list |
-| J-themes | `jack-jk-themes-collect-run` (theme.mp3 collected for real, kept by Ms. Moverelli, back with the let-go) | green (3 30.10.) | 52 s | nightly, needs test3 |
+| J-themes | `jack-jk-themes-collect-run` (theme.mp3 collected for real — also beyond his minimum free space, before the fill —, kept by Ms. Moverelli, the 10 % emergency floor for real with a fallocate filler — also a pool below it before any look —, told once, back with the let-go) | green (3 05.12.) | 90 s | nightly, needs test3 |
 
 **The `needs test3` scenarios on the repaired base (2026-10-30):**
 

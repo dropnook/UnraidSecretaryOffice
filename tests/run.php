@@ -1610,6 +1610,9 @@ function testJackRun(): void
         [0, 30 + 40 + 20, ['Filme/C/c.mkv' => 50], 3, 3, 3],
         [$exit, ($pool['Filme/A/theme.mp3'] ?? 0) + ($pool['Filme/C/theme.mp3'] ?? 0) + ($pool['Serien/S/theme.mp3'] ?? 0), $array, $st['themes']['fetched'] ?? null, substr_count((string) strstr((string) $list, JACK_RUN_THEMES_MARK), "\n") - 1,
          $pr['themes']['looked'] ?? null], $out);
+    $at = [strpos($out, '[theme.mp3 -> CACHE]'), strpos($out, '[COPY -> CACHE]')];
+    check('run: themes before the fill (2026-12-05: after it, a pool held at the limit left them only crumbs) — the theme.mp3 fetched first, then the films and episodes',
+        $at[0] !== false && $at[1] !== false && $at[0] < $at[1] && ($pr['themes']['ended'] ?? PHP_INT_MAX) <= ($pr['fill']['started'] ?? 0), $out);
     $state = readJson("$t/data/mediacache_themes.json");
     same('run: themes — the state per server item, the flat film «flat», done; the next run looks at nothing again', [['pool', 'pool', 'pool', 'flat'], true, 0],
         [[$state['items']['Emby|a'][2] ?? null, $state['items']['Emby|c'][2] ?? null, $state['items']['Emby|s'][2] ?? null, $state['items']['Emby|f'][2] ?? null], $state['done'] ?? null,
@@ -1691,6 +1694,56 @@ function testJackRun(): void
         jackPlanTestTape("$t/side/lib.jsonl", $libAsk($xy, ['x', 'y'], ['x'])));
     same('themes net: every disk asleep — nothing looked at', 0, $pr['themes']['titles'] ?? 0, $out);
     @unlink("$tmp/w-disks.ini");
+
+    // (7d) the pool's free space (2026-12-05: a pool held at the limit by the joint run left the theme.mp3 only crumbs — 1053, 177,
+    // 34 fetched, 2154 waiting): his minimum (here 20 %) is the fill's, never theirs; they wait only below the emergency floor
+    // (JACK_RUN_THEME_FLOOR, 10 %; never stricter than his minimum) — and with the pool below it before any look, no disk is read
+    $floorWorld = function (string $usedAvail, array $over = []) use ($world, $answers): array {
+        [$t, $env, $tape] = $world(['array' => ['Filme/A/a.mkv' => 1000, 'Filme/A/theme.mp3' => 30, 'Filme/C/c.mkv' => 50, 'Filme/C/theme.mp3' => 200], 'settings' => ['themes' => true],
+            'answers' => $answers()] + $over);
+        file_put_contents("$t/mounts", "tank $t/pool zfs rw 0 0\n");
+        file_put_contents("$t/zfs-ua", $usedAvail);
+        file_put_contents("$t/zfs", "#!/bin/bash\nn=\${@: -1}; case \"\$*\" in *used,avail*) [ \"\$n\" = tank ] && cat " . escapeshellarg("$t/zfs-ua") . " && exit 0; exit 1;; *) exit 1;; esac\n");
+        chmod("$t/zfs", 0755);
+        mkdir("$t/pool/Filme");
+        mkdir("$t/pool/Serien");
+        return [$t, ['MEDIACACHE_ZFS' => "$t/zfs", 'MEDIACACHE_MIN_FREE_PERCENT' => '20'] + $env, $tape];
+    };
+    $ac = [['Id' => 'a', 'Type' => 'Movie', 'Path' => '/m/Filme/A/a.mkv'], ['Id' => 'c', 'Type' => 'Movie', 'Path' => '/m/Filme/C/c.mkv']];
+    // 11.9 % free: below his 20 %, above the floor — the small one fetched, the big one would leave 9.9 %: it waits at the floor
+    // (the stand-in zfs says the same numbers all run long)
+    [$t, $env, $tape] = $floorWorld("8810\t1190\n");
+    [$exit, $st, , $list, $out, $pool, $array] = $run($t, $env, $tape, ['--run'], jackPlanTestTape("$t/side/lib.jsonl", $libAsk($ac, ['a', 'c'], [])));
+    same('themes floor: under his minimum free space, above the floor — fetched (the fill waits); one that would go below the floor waits there, counted apart',
+        [0, 30, 200, 1, 1, 1, 10.0, ['Emby|a' => 'pool', 'Emby|c' => 'wait'], null],
+        [$exit, $pool['Filme/A/theme.mp3'] ?? null, $array['Filme/C/theme.mp3'] ?? null, $st['themes']['fetched'] ?? null, $st['themes']['waiting'] ?? null,
+         $st['themes']['floor'] ?? null, $st['themes']['floor_percent'] ?? null, array_map(fn (array $v): string => $v[2], readJson("$t/data/mediacache_themes.json")['items'] ?? []),
+         $pool['Filme/A/a.mkv'] ?? null], $out);
+    check('themes floor: said in the log — the pool almost full, the floor, not his minimum', str_contains($out, '[theme.mp3 WARTET: Pool fast voll] Filme/C/theme.mp3 – danach nur 9.9 % frei, Notreserve 10 %')
+        && !str_contains($out, '[theme.mp3 WARTET: Freiplatz]'), $out);
+    // 4 % free before any look: the one waiting keeps waiting, nothing read on the array (its theme.mp3 gone there meanwhile — a
+    // look would say «miss»), the new title not looked at (no state: the next run with room looks); nothing fetched, the fill neither
+    file_put_contents("$t/zfs-ua", "9600\t400\n");
+    @unlink("$t/user0/Filme/C/theme.mp3");
+    $put("$t/user0", ['Filme/D/d.mkv' => 5, 'Filme/D/theme.mp3' => 20]);
+    [$exit, $st, $pr, , $out, $pool, $array] = $run($t, $env, jackPlanTestTape("$t/side/tape.jsonl", $answers(), ["$t/pool" => [1000000, 900000]]), ['--run'],
+        jackPlanTestTape("$t/side/lib.jsonl", $libAsk([...$ac, ['Id' => 'd', 'Type' => 'Movie', 'Path' => '/m/Filme/D/d.mkv']], ['a', 'c', 'd'], [])));
+    $items = readJson("$t/data/mediacache_themes.json")['items'] ?? [];
+    // the new one counted too: the media server names it and it isn't on the pool (test3, 2026-12-05: a pool that full from the start
+    // told nothing) — still no disk read for it
+    same('themes floor: the pool below it before any look — no disk read: the waiting one keeps «wait», the new one no state, nothing fetched; both counted at the floor',
+        [0, 'wait', false, 20, 0, 2, 2, 0, 2, 'pool'],
+        [$exit, $items['Emby|c'][2] ?? null, isset($items['Emby|d']), $array['Filme/D/theme.mp3'] ?? null, $st['themes']['fetched'] ?? null, $st['themes']['waiting'] ?? null,
+         $st['themes']['floor'] ?? null, $pr['themes']['looked'] ?? null, $pr['themes']['titles'] ?? null, $items['Emby|a'][2] ?? null], $out);
+    check('themes floor: … said — no disk looked at', str_contains($out, 'theme.mp3: der Pool hat nur noch 4.0 % frei (Notreserve 10 %) – keine Disk angeschaut, 2 theme.mp3 warten weiter auf Platz')
+        && !str_contains($out, 'dieser Lauf holt sie'), $out);
+    // his own minimum under the floor (3 %): never stricter than it — at 4 % free the theme.mp3 come
+    file_put_contents("$t/zfs-ua", "9600\t400\n");
+    $put("$t/user0", ['Filme/C/theme.mp3' => 2]);
+    [, $st, , , $out, $pool] = $run($t, ['MEDIACACHE_MIN_FREE_PERCENT' => '3'] + $env, jackPlanTestTape("$t/side/tape.jsonl", $answers(), ["$t/pool" => [1000000, 900000]]), ['--run'],
+        jackPlanTestTape("$t/side/lib.jsonl", $libAsk([...$ac, ['Id' => 'd', 'Type' => 'Movie', 'Path' => '/m/Filme/D/d.mkv']], ['a', 'c', 'd'], [])));
+    same('themes floor: his minimum below it (3 %) — the floor is his then: fetched at 4 % free', [2, 0, 3.0, 2, 20], [$st['themes']['fetched'] ?? null, $st['themes']['floor'] ?? null,
+        $st['themes']['floor_percent'] ?? null, $pool['Filme/C/theme.mp3'] ?? null, $pool['Filme/D/theme.mp3'] ?? null], $out);
 
     // (8) rsync: a copy whose temporary file vanished is tried once more; three errors in a row end the fill; a size that differs keeps the source
     [$t, $env, $tape] = $world(['array' => ['Filme/A/a.mkv' => 1000], 'answers' => [["$emby/Sessions", $key, []], ["$emby/Users", $key, [['Id' => 'u1', 'Name' => 'Anna']]], ...jackPlanTestUser($emby, $key, 'u1', [$film('a', 'Filme/A/a.mkv')], [])]]);
@@ -60358,6 +60411,12 @@ function testPoolBytes(): void
     $blocks = (int) stat("$t/mnt/cache/Filme/sparse.mkv")['blocks'] * 512;
     same('pool bytes: Jack Streamer\'s list — [what it takes on the pool, its sizes]', [100 + min(1 << 20, $blocks), 100 + (1 << 20)],
         poolLevelJackBytes("$t/list.txt", 'cache', "$t/mnt"));
+    // 2026-12-05: his theme.mp3 (the list's themes section) apart — the joint run leaves them out of its over-X verdict
+    file_put_contents("$t/mnt/cache/Filme/theme.mp3", str_repeat('t', 300));
+    file_put_contents("$t/list.txt", "$t/mnt/cache/Filme/full.mkv\n" . JACK_RUN_THEMES_MARK . "\n$t/mnt/cache/Filme/theme.mp3\n");
+    $tb = poolLevelFileBytes(300, (int) stat("$t/mnt/cache/Filme/theme.mp3")['blocks']);
+    same('pool bytes: … with the movable datasets asked — a fourth value, the bytes of his theme.mp3 on the pool', [100 + $tb, 400, 100 + $tb, $tb],
+        poolLevelJackBytes("$t/list.txt", 'cache', "$t/mnt", ['Filme']));
     // nightPlan: 1000 G pool, X 80; what never moves 300, his 100 G on the pool are 200 G of files (2×), others 100;
     // 300 G of files wait — on the pool 150 G: room for all of it below X (800 − 300 − 100 − 150 = 250 for the others)
     $G = 1 << 30;
@@ -64416,9 +64475,11 @@ function testNightRun(): void
     $calls = [];
     $notified = [];
     $inside = [];
-    $level = function () use (&$p, $G): array {
+    // his theme.mp3 (2026-12-05): [G on the pool (inside j), G his next fill step fetches first, beyond X if need be]
+    $th = [0, 0];
+    $level = function () use (&$p, &$th, $G): array {
         $used = $p['nm'] + $p['j'] + $p['d'];
-        return poolLevelMath(1000 * $G, $used * $G, ($p['j'] + $p['d']) * $G, 80, $p['j'] * $G) + ['pool' => 'cache'];
+        return poolLevelMath(1000 * $G, $used * $G, ($p['j'] + $p['d']) * $G, 80, $p['j'] * $G) + ['pool' => 'cache', 'jack_themes' => $th[0] * $G];
     };
     $runs = [];
     // where night.json says the work is at every measure and every tool's call (the card's highlight, 2026-10-15)
@@ -64450,7 +64511,7 @@ function testNightRun(): void
         'jack_output' => function () use (&$calls) { return 'his output after: ' . end($calls) . "\n"; },
         'her_output' => function () use (&$calls) { return 'her output after: ' . end($calls) . "\n"; },
         'notify' => function (string $s, string $b) use (&$notified) { $notified[] = $b; return true; },
-        'jack_job' => function (array $args) use (&$p, &$calls, &$runs, &$inside, $dir, $at) {
+        'jack_job' => function (array $args) use (&$p, &$th, &$calls, &$runs, &$inside, $dir, $at) {
             $at('jack');
             $calls[] = 'jack ' . implode(' ', $args);
             $p['st_failed'] = array_shift($p['failed_q']);    // one per step of his, in order
@@ -64461,6 +64522,8 @@ function testNightRun(): void
                 $p['j'] -= $p['w'];
                 $p['w'] = 0;
             } elseif ($exit === 0 && $args[0] === 'run') {
+                $p['j'] += $th[1];                          // his theme.mp3 first, beyond X if need be (2026-12-05)
+                $th = [$th[0] + $th[1], 0];
                 $fetch = max(0, min($p['wait'], 800 - ($p['nm'] + $p['j'] + $p['d'])));     // up to X, never past it
                 $p['j'] += $fetch;
                 $p['wait'] -= $fetch;
@@ -64597,6 +64660,31 @@ function testNightRun(): void
         [$p['j'], $p['d'], $calls, $n['result'] ?? null, $n['why'] ?? null, $n['missed'] ?? null, count($notified), $n['end_pct'] ?? null]);
     check('night run unwatched: … the warning says only Jack Emby\'s unwatched is over it (his budget too big)', str_contains($notified[0] ?? '', "Only what Jack Streamer hasn't watched yet is over it"),
         json_encode($notified));
+
+    // (2a) 2026-12-05: his theme.mp3 go beyond X (only an emergency floor holds them): the pool at X, he fetches 3 G of them
+    // first — over X by them alone is no miss, nothing told; over X by more than them (his unwatched): missed, as before
+    $calls = [];
+    $notified = [];
+    $p = $fresh(['j' => 400, 'd' => 100]);
+    $th = [2, 3];
+    nightRun(['run']);
+    $n = $night();
+    same('night run themes: over X only by his theme.mp3 (803 of 800, 5 G of them) — done, not missed, nothing told', [803, 'ok', null, null, []],
+        [$p['nm'] + $p['j'] + $p['d'], $n['result'] ?? null, $n['why'] ?? null, $n['missed'] ?? null, $notified]);
+    $p = $fresh(['j' => 520, 'd' => 100]);
+    $th = [2, 3];
+    nightRun(['run']);
+    $n = $night();
+    same('night run themes: over X by more than them (his 520 unwatched) — missed, told once', ['missed', 'jack', 1], [$n['result'] ?? null, $n['why'] ?? null, count($notified)]);
+    same('night run themes: how far over X without them — never below 0; an older reader without them: all of it', [6, 0, 7, 0],
+        [nightOverX(['need' => 10, 'jack_themes' => 4]), nightOverX(['need' => 3, 'jack_themes' => 5]), nightOverX(['need' => 7]), nightOverX([])]);
+    $lvT = ['size' => 1000 * $G, 'used' => 803 * $G, 'nm' => 300 * $G, 'others' => 0, 'jack' => 503 * $G, 'x' => 80, 'used_pct' => 80.3, 'need' => 3 * $G, 'never' => false];
+    $planT = nightPlan($lvT + ['jack_themes' => 5 * $G], 10 * $G, 0);
+    $planNo = nightPlan($lvT, 10 * $G, 0);
+    same('night plan themes: his 5 G of theme.mp3 left out of the verdicts (not over, no «jack»), the targets as before (nothing to fetch, X the same)',
+        [false, null, true, 'jack', 0, 0, 800 * $G, 800 * $G], [$planT['over'], $planT['why'], $planNo['over'], $planNo['why'], $planT['jack_fetch'], $planNo['jack_fetch'], $planT['until'], $planNo['until']]);
+    $notified = [];
+    $th = [0, 0];
 
     // (2b) R2 2026-10-15: snapshots keep what she moves — her fill says `fill_held` (moved what was over, the pool as full):
     // no second and third round moving as much again for nothing
@@ -65815,7 +65903,8 @@ function testPoolNonZfs(): void
         [false, false, false, false, 0, [], false, 100000, 60000, 7000, 2000, true],
         [isset($z[0]['estimated']), isset($z[0]['fs']), isset($z[0]['measured_at']), is_file("$tmp/asked"), $duAsked(), $launched, is_file($store),
          $z[0]['size'], $z[0]['used'], $z[0]['movable'], $z[0]['snapshots'], $z[0] === $z[1]]);
-    same('pool non-zfs: a ZFS pool\'s keys as in 1.64.0', ['pool', 'shares', 'folders', 'snapshots', 'snap_all', 'jack_logical', 'snap_pct', 'size', 'used', 'movable', 'nm', 'x', 'xb', 'jack',
+    // + jack_themes (2026-12-05: the theme.mp3 part of Jack Streamer's bytes, which the night run's verdicts leave out)
+    same('pool non-zfs: a ZFS pool\'s keys as in 1.64.0 (+ jack_themes)', ['pool', 'shares', 'folders', 'snapshots', 'snap_all', 'jack_logical', 'jack_themes', 'snap_pct', 'size', 'used', 'movable', 'nm', 'x', 'xb', 'jack',
         'jack_out', 'others', 'need', 'used_pct', 'nm_pct', 'never', 'jack_over', 'free', 'y', 'k', 'room', 'half', 'half_d', 'back', 'goes', 'downloads'], array_keys($z[0]));
     hardeningRm($tmp);
 }
@@ -67340,6 +67429,40 @@ function testJackThemes(): void
     jackWriteSettings(['themes' => true] + jackReadSettings($dir), $dir, "$t/run2");
     same('themes setting: saved on — MediaCache reads it on', [true, true], [$themesOn(), readJson("$dir/mediacache_settings.json")['themes'] ?? null]);
 
+    // 2026-12-05: theme.mp3 waiting at the pool's emergency floor — ONE warning, remembered in his data folder; not again while
+    // they keep waiting; the mark gone once a run that collected has none waiting there, so a later case is told again
+    $bin = "$t/notify";
+    file_put_contents($bin, "#!/bin/bash\nprintf '%s\\n' \"\$@\" >> " . escapeshellarg("$t/notified") . "\n");
+    chmod($bin, 0755);
+    $envBefore = [getenv('OFFICE_NOTIFY_BIN'), getenv('OFFICE_NOTIFY_STAMP')];
+    putenv("OFFICE_NOTIFY_BIN=$bin");
+    putenv("OFFICE_NOTIFY_STAMP=$t/stamp");
+    $floorSt = fn (?int $floor, array $more = []): array => ['result' => 'ok', 'themes' => $more + ['on' => true, 'looked' => 3, 'fetched' => 0, 'waiting' => (int) $floor, 'floor' => $floor, 'floor_percent' => 5.0]];
+    $told = function (string $mode, array $status) use ($t, $dir): array {
+        @unlink("$t/notified");
+        $r = jackThemesFloorTell('embycache', $mode, $status, $dir);
+        return [$r, is_file("$dir/" . JACK_THEMES_FLOOR), substr_count((string) @file_get_contents("$t/notified"), "-i\nwarning")];
+    };
+    $first = $told('run', $floorSt(2154));
+    $sent = (string) @file_get_contents("$t/notified");
+    same('themes floor told: waiting at the floor — one warning, remembered', [true, true, 1], $first);
+    check('themes floor told: … the pool almost full, how many wait, the floor, a link to his page', str_contains($sent, 'The pool is almost full — 2154 theme.mp3 files wait on the array')
+        && str_contains($sent, 'less than 5 % free') && str_contains($sent, '#/jack'), $sent);
+    same('themes floor told: still waiting on the next runs — not told again', [[false, true, 0], [false, true, 0]], [$told('run', $floorSt(2000)), $told('run', $floorSt(1))]);
+    same('themes floor told: a run that learned nothing (the joint run\'s give-back, no collection, an error, stopped early, a dry run, an older result) — the mark stays',
+        [null, null, null, null, null, null, true], [$told('run', ['themes' => ['on' => true]])[0], $told('run', $floorSt(0, ['error' => true]))[0],
+         $told('run', $floorSt(0, ['stopped' => true]))[0], $told('dry', $floorSt(5))[0], $told('run', ['result' => 'ok'])[0],
+         $told('run', ['themes' => ['on' => true, 'looked' => 3, 'waiting' => 0]])[0], is_file("$dir/" . JACK_THEMES_FLOOR)]);
+    same('themes floor told: none waiting there any more — the mark goes, nothing sent', [false, false, 0], $told('run', $floorSt(0)));
+    same('themes floor told: … a new case later — told again', [true, true, 1], $told('run', $floorSt(3)));
+    same('themes floor told: switched off — the mark goes', [false, false, 0], $told('run', ['themes' => ['on' => false]]));
+    same('themes floor told: the share root\'s waits are no floor — nothing', [false, false, 0], $told('run', $floorSt(0, ['waiting' => 4])));
+    putenv($envBefore[0] === false ? 'OFFICE_NOTIFY_BIN' : "OFFICE_NOTIFY_BIN=$envBefore[0]");
+    putenv($envBefore[1] === false ? 'OFFICE_NOTIFY_STAMP' : "OFFICE_NOTIFY_STAMP=$envBefore[1]");
+    $jsrc = (string) file_get_contents(OFFICE_DIR . '/agent/desks/jack.php');
+    check('themes floor told: from his job, after every run (his schedule, his page, the joint run all go through it)',
+        str_contains($jsrc, "        jackNotify(\$tool, \$mode, \$result, \$status, \$exit, \$note['why'] ?? null);\n        jackThemesFloorTell(\$tool, \$mode, \$status, \$dir);"));
+
     // the page under node
     $node = testsNode();
     if ($node === '') {
@@ -67381,6 +67504,15 @@ e.setProgress({ phase: 'themes', speed: null, current: null, back: null, users: 
 const p = e.progressPanel();
 const rows = p.children.find((c) => c.cls === 'jo-prog-rows');
 out.panel = [texts(p).includes('progress.nothing'), rows ? rows.children.map((r) => texts(r)) : null];
+e.setProgress({ phase: 'themes', speed: null, current: null, back: { files: 1, bytes: 5, done_files: 1, done_bytes: 5, ended: true, in_flight: [] },
+  users: [{ name: 'Anna', server: 'Emby', files: 2, bytes: 9, done_files: 0, done_bytes: 0, in_flight: [] }], total: { files: 3, bytes: 14, done_files: 1, done_bytes: 5, eta: null, running: 30 },
+  themes: { titles: 3, looked: 3, files: 1, bytes: 300, done_files: 0, done_bytes: 0, ended: false, in_flight: [{ phase: 'themes', rel: 'Serien/S/theme.mp3', size: 300, done: 0 }] },
+  files: [{ phase: 'themes', rel: 'Serien/S/theme.mp3', size: 300, done: 0 }] });
+const p2 = e.progressPanel();
+const rows2 = p2.children.find((c) => c.cls === 'jo-prog-rows');
+out.order = [rows2 ? rows2.children.map((r) => texts(r)[0]) : null, texts(p2).filter((x) => x === 'Serien/S/theme.mp3').length];
+const pl = { total: 1000, free: 150, free_percent: 15, min_free: 20 };
+out.short = [e.poolShort(pl, { bytes: 60 }), e.poolShort(pl, { bytes: 40 }), e.poolShort(pl, undefined), e.poolShort({ free_percent: 15, min_free: 20 }, { bytes: 60 }), e.poolShort(null), e.poolShort({ ...pl, min_free: null })];
 const look = { ok: true, schedules: {}, running: null, waiting: false, pool: { files: 15, bytes: 900, pool: '/mnt/cache', themes: 12 }, release: { ok: true, why: null, params: {} }, mover_off: false };
 out.letgo = [e.letGoView(look).hint, e.letGoView({ ...look, pool: { files: 3, bytes: 900, pool: '/mnt/cache' } }).hint];
 e.setState({ configured: true, settings: {}, cache: { themes: { files: 7, bytes: 9 } }, themes: { on: false, files: 7 }, pool });
@@ -67408,6 +67540,10 @@ JS);
     same('themes page: the panel while it collects — no «nothing to do», its own row: titles looked at, the theme in work under it', [false, [[
         'progress.themes', 'progress.themes_looked {"looked":120,"n":840} · progress.files {"done":0,"n":2} · progress.bytes {"done":"0 B","size":"600 B"}',
         'Serien/S/theme.mp3', 'progress.bytes {"done":"0 B","size":"300 B"}']]], $j['panel'] ?? $err);
+    same('themes page: the panel in the run\'s order (2026-12-05: theme.mp3 before the fill) — back, theme.mp3, the persons; the theme in work once, under its bar',
+        [['progress.back', 'progress.themes', 'Anna'], 1], $j['order'] ?? $err);
+    same('themes page: the pool tile\'s alert — his theme.mp3 not counted against what he keeps free (they may lie beyond it); an older agent without the total: as before',
+        [false, true, true, true, false, false], $j['short'] ?? $err);
     same('themes page: the let-go\'s tick says the themes go back with it (an older agent: not said)', [
         'letgo.tick_hint {"files":"count.files {\"n\":15}","size":"900 B"} letgo.themes {"n":12}', 'letgo.tick_hint {"files":"count.files {\"n\":3}","size":"900 B"}'], $j['letgo'] ?? $err);
     same('themes page: the setup\'s switch and its hint; switched off with themes on the pool — they stay until the next run', [

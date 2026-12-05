@@ -81,7 +81,10 @@
   any budget (with `themes` the item's theme.mp3 no longer travels with its files); `MEDIACACHE_RELEASE_THEMES=1` (the
   office: Jack's let-go) or the switch off brings them back (the state reset). Dry run and report say in the result's
   `themes` how many theme.mp3 the next real run fetches because the server names them (`named`) and how many folders it
-  reads (`to_look`, `first`: every one). Tests: testJackRun «themes», testJackPlan.
+  reads (`to_look`, `first`: every one). Since 2026-12-05 a real run collects them before the fill (the small files get
+  the room first), and `min_free_percent` is not theirs: a theme.mp3 waits only when the pool would drop below
+  `min(min_free_percent, JACK_RUN_THEME_FLOOR)` (10 %) free; already below it before any look, no disk is read for them.
+  The result's `themes.floor` counts what waits at that floor. Tests: testJackRun «themes», testJackPlan.
 * **With a progress or a stop file, Unraid's move binary gets one file per call** (the cleanup): so the progress names
 >   the file in work and «stop after this file» holds exactly. Standalone: one call for all, as before. (The target of a
 >   file the binary moves is unknown until it is done — the progress gives it empty, the panel shows no part inside it.)

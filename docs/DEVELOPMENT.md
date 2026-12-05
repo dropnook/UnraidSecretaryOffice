@@ -748,6 +748,15 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   his let-go's release (`MEDIACACHE_RELEASE_THEMES=1`) or the switch off (the next run gives them back, the state reset)
   brings them back. His page: the pool tile's «n themes on the pool · x MB» (the list's section), the run summary, a row
   in the live panel (phase `themes`).
+  **Room first, beyond the limit** (2026-12-05: a pool held at X by the joint run had left them crumbs — 1053, 177, 34
+  fetched, 2154 waiting): a real run collects them after the give-back and before the fill (phases plan, back, themes,
+  fill, done); `min_free_percent` / X is the fill's — a theme.mp3 waits only below `min(min_free_percent,
+  JACK_RUN_THEME_FLOOR)` (10 %) free after it. Below that floor before any look: no disk read (a «wait» stays «wait»,
+  anything else as it was). The result's `themes.floor` counts the ones waiting there (not the share root's): his job tells
+  it ONCE (`jackThemesFloorTell()`, warning `themes_floor`, mark `themes-floor.json` in his data folder, gone once a
+  collecting run has none waiting there). The joint run's verdicts (`nightOverX()`, nightPlan's `over`/`why`) leave his
+  theme.mp3 out (`poolLevel()`'s `jack_themes`, the physical bytes of the list's theme.mp3); its targets still count them;
+  his pool tile's alert too (`poolShort()`).
   **«live»** (agent/desks/jack-live.php, GitHub #24; 2026-12-02): setup «More» `live`, `live_wait` (1–30 min, 2),
   `live_switch` — booleans/int checked by `jackLiveSaveCheck()`, all off. His tick starts one look a minute (`job jack-playing`,
   a child) while on and nothing of his at work: the servers' sessions (play method: Jellyfin/Emby transcode while ffmpeg

@@ -41,6 +41,16 @@ if (!function_exists('diskAsleep')) {
 const JACK_RUN_SOURCE = '7.4.0 (2026-10-15)';   // the MediaCache this was ported from (its __version__)
 const JACK_RUN_THEME = 'theme.mp3';
 const JACK_RUN_THEMES_MARK = '# USO themes: theme.mp3 kept on the pool for good (Unraid Secretary Office, Jack Streamer)';
+/**
+ * theme.mp3 and the pool's free space (2026-12-05): the pool's limit X / his minimum free space (min_free_percent) is for the
+ * fill, not for the theme.mp3 — a few MB each, a few GB all together, kept for good outside every budget. A pool held at the
+ * limit by the joint run left them only crumbs (1053, 177, 34 fetched, 2154 still waiting, each run reading the array for
+ * them). They wait only below this emergency floor (% free after the copy), so the pool never runs full — never stricter than
+ * his own minimum: min(min_free_percent, JACK_RUN_THEME_FLOOR). 10 %, not 5 (test3, 2026-12-05): Unraid gives a share made on a
+ * pool a minimum free space of about 10 % of it — below that nobody may make a new file in appdata, the office's mailbox and
+ * status files included; the theme.mp3 must never push the pool there.
+ */
+const JACK_RUN_THEME_FLOOR = 10.0;
 const JACK_RUN_MOVERS = ['/usr/libexec/unraid/move', '/usr/local/sbin/move', '/usr/local/bin/move'];
 const JACK_RUN_MOVER_PID = '/var/run/mover.pid';
 const JACK_RUN_VAR_INI = '/var/local/emhttp/var.ini';
@@ -1423,18 +1433,31 @@ final class JackRunThemes
         $now = time();
         $looks = $fetch = $keys = [];
         $looked = $stopped = 0;
+        $minFree = (float) $r->cfg['min_free_percent'];
+        $floor = min($minFree, JACK_RUN_THEME_FLOOR);
+        // the pool below the emergency floor already, before any look (2026-12-05): whatever the array holds would only wait —
+        // no disk is read for it (the titles waiting were looked at again every run, reading the array for nothing)
+        $freeNow = jackPlanFreeAfter(jpNorm($r->cfg['cache_path']), 0, 0, $r->host);
+        $full = $freeNow < $floor;
         // the safety net first: a title the server can't speak for, looked at only on a disk spinning anyway — not there: as it was
-        $due = array_values(array_filter($due, fn (array $d): bool => !($d[6] ?? false) || $this->onSpinningDisk(jpJoin($d[4][1], JACK_RUN_THEME))));
-        [$named, $other, $shares, $nShares] = $this->tally($due);
-        $netFound = count(array_filter($due, fn (array $d): bool => $d[6]));
-        $this->said($named, $other, $shares, $nShares, 'dieser Lauf');
-        if ($netFound) {
-            $r->log->info("theme.mp3: $netFound theme.mp3 auf einer Disk gefunden, die ohnehin läuft (der Medienserver sagt dazu nichts)");
+        $due = array_values(array_filter($due, fn (array $d): bool => !($d[6] ?? false) || (!$full && $this->onSpinningDisk(jpJoin($d[4][1], JACK_RUN_THEME)))));
+        $held = 0;
+        if ($full) {
+            $held = $this->holdWhileFull($due, $now);
+            $r->log->warning(sprintf('theme.mp3: der Pool hat nur noch %.1f %% frei (Notreserve %s %%) – keine Disk angeschaut, %d theme.mp3 warten weiter auf Platz',
+                $freeNow, jpFloatG($floor), $held));
+        } else {
+            [$named, $other, $shares, $nShares] = $this->tally($due);
+            $netFound = count(array_filter($due, fn (array $d): bool => $d[6]));
+            $this->said($named, $other, $shares, $nShares, 'dieser Lauf');
+            if ($netFound) {
+                $r->log->info("theme.mp3: $netFound theme.mp3 auf einer Disk gefunden, die ohnehin läuft (der Medienserver sagt dazu nichts)");
+            }
         }
         $r->progress->planThemes(count($due));
         $r->status->phase('theme.mp3 (Array -> Cache)', count($due), 0);
         usort($due, fn (array $a, array $b): int => jpCmp($a[3], $b[3]));
-        foreach ($due as [$key, $loc, $item, , $prev, , $net]) {
+        foreach ($full ? [] : $due as [$key, $loc, $item, , $prev, , $net]) {
             if ($r->halt()) {
                 $stopped = count($due) - $looked;
                 break;
@@ -1471,9 +1494,8 @@ final class JackRunThemes
             $keys["t$trel"][] = $key;
         }
         $r->progress->write();
-        $fetched = $fetchedBytes = $failedN = $waiting = 0;
+        $fetched = $fetchedBytes = $failedN = $waiting = $atFloor = 0;
         $disks = $roots = [];
-        $minFree = (float) $r->cfg['min_free_percent'];
         uksort($fetch, fn (string $a, string $b): int => jpCmp($a, $b));
         foreach ($fetch as $k => [$loc, $size]) {
             $trel = substr($k, 1);
@@ -1488,7 +1510,7 @@ final class JackRunThemes
                 $waiting++;
                 continue;
             }
-            [$ok, $disk] = $this->fetchOne($loc, $trel, $size, $roots, $minFree);
+            [$ok, $disk] = $this->fetchOne($loc, $trel, $size, $roots, $floor);
             if ($ok === true) {
                 $fetched++;
                 $fetchedBytes += $size;
@@ -1500,26 +1522,69 @@ final class JackRunThemes
                 }
             } elseif ($ok === null) {
                 $waiting++;
+                $atFloor += $disk === 'floor' ? 1 : 0;
             } else {
                 $failedN++;
             }
         }
         $r->progress->themesEnd();
-        $done = !$stopped && !$r->stopped;
+        // nothing looked at while the pool is that full: the first collection isn't done by it
+        $done = !$stopped && !$r->stopped && !$full;
         $onPool = $this->onPool();
         $state = ['v' => 1, 'first' => jpTrue($this->state['first'] ?? null) ? $this->state['first'] : $now, 'done' => !empty($this->state['done']) || ($done && !$failed),
                   'collected' => $done ? $now : ($this->state['collected'] ?? null), 'items' => (object) $this->items, 'on_pool' => $onPool];
         jackRunWriteThemes($r->paths->themes, $state);
         $disks = jpSorted(array_map('strval', array_keys($disks)));
+        // `floor`: the theme.mp3 that wait because the pool is at the emergency floor (2026-12-05: Jack Streamer's job tells it
+        // once, jackThemesFloorTell()) — the share root's waits and a stop's are in `waiting` only
         $this->result = array_merge($this->result, ['first' => $this->first, 'to_look' => count($due), 'looked' => $looked, 'fetched' => $fetched,
-            'fetched_bytes' => $fetchedBytes, 'disks' => $disks, 'waiting' => $waiting, 'failed' => $failedN, 'servers_failed' => $failed, 'on_pool' => $onPool,
-            'stopped' => (bool) ($stopped || $r->stopped)]);
+            'fetched_bytes' => $fetchedBytes, 'disks' => $disks, 'waiting' => $waiting + $held, 'failed' => $failedN, 'servers_failed' => $failed, 'on_pool' => $onPool,
+            'stopped' => (bool) ($stopped || $r->stopped), 'floor' => $atFloor + $held, 'floor_percent' => $floor]);
         $r->log->info("theme.mp3: $looked von " . count($due) . " Titeln angeschaut, $fetched geholt (" . jpHuman($fetchedBytes) . ')'
             . ($disks ? ' von ' . count($disks) . ' Disk(s): ' . implode(', ', $disks) : '') . " – auf dem Cache: {$onPool['files']} (" . jpHuman($onPool['bytes']) . ')');
     }
 
-    /** fetch_one(): a theme.mp3 Array -> Cache the fill's way — [true, disk] fetched, [null] waits (free space, share root), [false] an error */
-    private function fetchOne(JackPlanLocations $loc, string $trel, int $size, array &$roots, float $minFree): array
+    /**
+     * The pool below the floor before any look (2026-12-05): no disk read. A title known to wait keeps its «wait» (the pool looked
+     * at, nothing else: its theme.mp3 there meanwhile is «pool»), so the next run with room fetches it; any other title due stays as
+     * it was (one not known, or gone from the pool: left out — the next run looks at it). Returns how many theme.mp3 wait (each once):
+     * the known waiting ones and those the media server names (`Theme` true) that aren't on the pool — no disk read for them either
+     * (test3, 2026-12-05: the switch turned on with the pool already that full counted none, so nothing was told).
+     */
+    private function holdWhileFull(array $due, int $now): int
+    {
+        $waiting = [];
+        foreach ($due as [$key, $loc, $item, $rel, $prev]) {
+            if ($prev !== null && $prev[0] === $rel && $prev[2] === 'wait') {
+                $cacheP = $loc->onCache(jpJoin($prev[1], JACK_RUN_THEME));
+                if (is_file($cacheP)) {
+                    $this->items[$key] = [$rel, $prev[1], 'pool', $now, (int) @filesize($cacheP)];
+                    $this->paths[$cacheP] = true;
+                } else {
+                    $this->items[$key] = $prev;
+                    $waiting[$cacheP] = true;
+                }
+                continue;
+            }
+            if ($prev !== null && $prev[2] !== 'pool') {
+                $this->items[$key] = $prev;
+            }
+            if (($item['Theme'] ?? null) === true && ($folder = $this->folder($loc, $item, false)) !== null && !$folder[2]) {
+                $cacheP = $loc->onCache(jpJoin($folder[1], JACK_RUN_THEME));
+                if (!is_file($cacheP)) {
+                    $waiting[$cacheP] = true;
+                }
+            }
+        }
+        return count($waiting);
+    }
+
+    /**
+     * fetch_one(): a theme.mp3 Array -> Cache the fill's way — [true, disk] fetched, [null, 'floor'] waits (the pool at the
+     * emergency floor), [null, null] waits (the share root, the array stopping), [false] an error. $floor: the free space (%) it
+     * leaves at least — min(min_free_percent, JACK_RUN_THEME_FLOOR), never the pool's limit X (2026-12-05)
+     */
+    private function fetchOne(JackPlanLocations $loc, string $trel, int $size, array &$roots, float $floor): array
     {
         $r = $this->r;
         $src = $loc->onArray($trel);
@@ -1534,10 +1599,10 @@ final class JackRunThemes
         if (is_dir(jpJoin($loc->cache, $share))) {
             $after = min($after, jackPlanFreeAfter(jpJoin($loc->cache, $share), $size, 0, $r->host));
         }
-        if ($after < $minFree) {
-            $r->log->warning(sprintf('[theme.mp3 WARTET: Freiplatz] %s – danach nur %.1f %% frei, Minimum %s %%', $trel, $after, jpFloatG($minFree)));
+        if ($after < $floor) {
+            $r->log->warning(sprintf('[theme.mp3 WARTET: Pool fast voll] %s – danach nur %.1f %% frei, Notreserve %s %%', $trel, $after, jpFloatG($floor)));
             $r->progress->themeDone($trel, $size, false);
-            return [null, null];
+            return [null, 'floor'];
         }
         $disk = jackRunThemeDisk($r->cfg, $loc->user, $trel);
         try {
@@ -2795,6 +2860,11 @@ final class JackRunner
             if (!$incomplete) {
                 $this->cleanup($loc, $cleanup, array_sum(array_map(fn (string $p): int => (int) @filesize($p), $cleanup)), $d['cleanup_sizes'], $protected, $d['back_why']);
             }
+            // theme.mp3 before the fill (2026-12-05: after it, a pool held at the limit by the joint run left them only crumbs —
+            // 1053, 177, 34 fetched, 2154 waiting): the small files get the room first, the fill measures the pool after them.
+            // Only when the list is written afterwards (else a fetched theme.mp3 would stand in no list) — known here already:
+            // nothing but the `finally` below writes it
+            $this->collectThemes(!($incomplete && !file_exists($this->paths->exclude)));
             if ($noFill) {
                 clearstatcache();
                 foreach ($files as $f) {
@@ -2808,8 +2878,6 @@ final class JackRunner
                 $this->progress->phase('fill');
                 $fill = $this->fill($loc, $files, $playing);
             }
-            // theme.mp3: after the fill — only when the list is written afterwards (else a fetched theme.mp3 would stand in no list)
-            $this->collectThemes(!($incomplete && !file_exists($this->paths->exclude)));
         } catch (Throwable $e) {
             // beyond Python (whose list then holds only what it got to): an error midway keeps every entry still on the pool listed
             foreach ($d['list'] as $p) {

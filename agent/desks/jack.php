@@ -63,6 +63,9 @@ const JACK_THEME        = 'theme.mp3';
 const JACK_THEMES_MARK  = '# USO themes';
 const JACK_THEMES_LINE  = '# USO themes: theme.mp3 kept on the pool for good (Unraid Secretary Office, Jack Streamer)';
 const JACK_THEMES_STATE = 'mediacache_themes.json';
+// theme.mp3 waiting at the pool's emergency floor, told once (2026-12-05, jackThemesFloorTell()): {"told": time, "n": count} —
+// his own file beside MediaCache's state (that one MediaCache writes whole each run, in exactly its shape)
+const JACK_THEMES_FLOOR = 'themes-floor.json';
 // rsync's options are the office's too (EmbyCache's defaults): never what a settings file names - rsync runs as root, and
 // an option like --log-file writes wherever it says (review 2026-10-15)
 const JACK_RSYNC_ARGS  = '-aAX --numeric-ids';
@@ -3495,10 +3498,56 @@ function jackJobRun(string $tool, array $args, array $live = []): int
                   'exit' => $exit, 'result' => $result, 'status' => jackStatusShort($status)] + $note);
     try {
         jackNotify($tool, $mode, $result, $status, $exit, $note['why'] ?? null);
+        jackThemesFloorTell($tool, $mode, $status, $dir);
     } catch (Throwable $e) {
         fwrite(STDERR, "$tool: notification failed: {$e->getMessage()}\n");
     }
     return $exit;
+}
+
+/**
+ * theme.mp3 waiting because the pool is almost full (2026-12-05): since they go beyond his minimum free space and the pool's
+ * limit X, they wait only at the emergency floor (jack-run.php JACK_RUN_THEME_FLOOR) — a real alarm. Told ONCE to Unraid's
+ * notifications (a warning), from his real run's result (`themes.floor`; the share root's waits are not in it), whoever started
+ * the run (his schedule, his page, the joint run — all through this job). Remembered in JACK_THEMES_FLOOR in his data folder:
+ * not told again while they keep waiting; gone as soon as a run that collected has none waiting there (or the switch is off),
+ * so a later case is told again. A run that learned nothing (no collection: the joint run's give-back, a stop before it, an
+ * error, an older result) leaves it as it is. Only once sent is it remembered (the gate holding it back: asked again next run).
+ * Returns true when told, false when not, null when the run said nothing about it.
+ */
+function jackThemesFloorTell(string $tool, string $mode, array $status, string $dir): ?bool
+{
+    $t = $status['themes'] ?? null;
+    if ($tool !== 'embycache' || $mode !== 'run' || !is_array($t)) {
+        return null;
+    }
+    $file = "$dir/" . JACK_THEMES_FLOOR;
+    $on = ($t['on'] ?? null) === true;
+    $n = is_int($t['floor'] ?? null) ? max(0, $t['floor']) : 0;
+    if ($on && (!array_key_exists('looked', $t) || !empty($t['error']) || (!empty($t['stopped']) && $n === 0) || !is_int($t['floor'] ?? null))) {
+        return null;                    // nothing collected, or not to the end without a wait: nothing learned
+    }
+    $told = is_file($file);
+    if (!$on || $n === 0) {
+        if ($told) {
+            @unlink($file);
+            logLine('Jack Streamer: no theme.mp3 waits at the pool\'s emergency floor any more — a new case is told again');
+        }
+        return false;
+    }
+    if ($told) {
+        return false;
+    }
+    $lang = officeNotifyLang();
+    $floor = is_int($t['floor_percent'] ?? null) || is_float($t['floor_percent'] ?? null) ? (float) $t['floor_percent'] : 10.0;
+    $sent = officeNotify(officeNotifyText('jack', 'notify.themes_floor_subject', [], $lang),
+        officeNotifyText('jack', 'notify.themes_floor', ['n' => $n, 'floor' => rtrim(rtrim(number_format($floor, 1, '.', ''), '0'), '.')], $lang),
+        'warning', '', officeNotifyLink('#/jack'), 'jack', 'themes_floor');
+    if ($sent) {
+        writeAtomic($file, jsonEncode(['told' => time(), 'n' => $n]), 0600, 0, 0);
+        logLine("Jack Streamer: told Unraid's notifications — $n theme.mp3 wait, the pool is almost full");
+    }
+    return $sent;
 }
 
 /**

@@ -15,9 +15,9 @@ declare(strict_types=1);
  *             at most NIGHT_ROUNDS_MAX rounds; nothing of the others' left → stop
  *   fill      Jack Emby fetches what waits, by his list, only up to X (EMBYCACHE_MIN_FREE_PERCENT = 100 − X) and his
  *             GB budget (always last)
- *   tell      the pool still over X: «target missed» at once — with why (what never moves, or Jack Emby's
- *             unwatched alone keeps it over X); at X but his budget crowds the others out, or appdata & co. and what he
- *             keeps leave him nothing new: a warning too (nightRoomTell())
+ *   tell      the pool still over X (his theme.mp3 left out: nightOverX(), 2026-12-05): «target missed» at once — with
+ *             why (what never moves, or Jack Emby's unwatched alone keeps it over X); at X but his budget crowds the
+ *             others out, or appdata & co. and what he keeps leave him nothing new: a warning too (nightRoomTell())
  *
  * Helmi's tools are called unchanged otherwise; each keeps its own status, history and live panel. One lock: the
  * night's (night.lock in her data folder) — while it is held neither desk starts a run of its own; the runs inside
@@ -144,20 +144,24 @@ function nightPlan(?array $level, int $waiting = 0, ?int $jackBack = null): arra
     // the ratio of what he keeps there (2026-10-15; nothing of his there yet, or no logical count: 1)
     $logical = (int) ($level['jack_logical'] ?? 0);
     $ratio = $logical > 0 && (int) $level['jack'] > 0 ? max(0.1, min(1.0, (int) $level['jack'] / $logical)) : 1.0;
+    // his theme.mp3 (inside what he keeps — they never go back): the limit X isn't theirs (2026-12-05, jack-run.php
+    // JACK_RUN_THEME_FLOOR) — the targets still count them (his fetch stops at X, the pool measured with them), only the
+    // verdicts (over, why) leave them out: a night is never «over X» or told only for their few GB
+    $themes = min($kept, max(0, (int) ($level['jack_themes'] ?? 0)));
     $needPool = (int) ceil($waiting * $ratio);
     $fetch = $xb > 0 ? min($needPool, max(0, $xb - $fixed - $kept)) : $needPool;
     $waitLeft = $needPool > 0 ? $waiting - min($waiting, (int) floor($fetch / $ratio)) : 0;
     $room = $xb > 0 ? $xb - $fixed - $kept - $fetch : null;
     $othersBack = $xb > 0 ? max(0, $others - max(0, $room)) : 0;
     $after = $fixed + $kept + $others - $othersBack + $fetch;
-    $over = $xb > 0 && $after > $xb;
+    $over = $xb > 0 && $after - $themes > $xb;
     $why = match (true) {
-        $xb <= 0                                => null,
-        (bool) $level['never']                  => 'never',
-        $fixed + $kept > $xb                    => 'jack',
-        $fixed + $kept >= $xb && $waiting > 0   => 'full',
-        $room <= 0 && $fetch > 0 && $others > 0 => 'crowded',
-        default                                 => null,
+        $xb <= 0                                           => null,
+        (bool) $level['never']                             => 'never',
+        $fixed + $kept - $themes > $xb                     => 'jack',
+        $fixed + $kept - $themes >= $xb && $waiting > 0    => 'full',
+        $room + $themes <= 0 && $fetch > 0 && $others > 0  => 'crowded',
+        default                                            => null,
     };
     $before = nightPicture($level, $jackBack === null ? null : $back);
     // after the run nothing watched is left on the pool (all of it goes back) — once that is known
@@ -749,7 +753,7 @@ function nightSteps(string $mode, string $by, int $waited, array $h, ?array $ord
                 break;
             }
             if ($again['others_back'] <= 0) {
-                $n['missed'] = $again['need'] > 0;      // nothing of the others' left to move
+                $n['missed'] = nightOverX($again) > 0;      // nothing of the others' left to move
                 logLine('Night run: nothing of the others\' left to move' . ($again['why'] !== null ? " ({$again['why']})" : ''));
                 break;
             }
@@ -788,8 +792,8 @@ function nightSteps(string $mode, string $by, int $waited, array $h, ?array $ord
         $n['result'] = 'errors';
     }
     $with = $jack && !isset($n['jack_out']);
-    // over X (Jack Emby fills up to X exactly — at X is no miss)
-    if ($go && $with && $end !== null && $end['x'] > 0 && $end['need'] > 0) {
+    // over X (Jack Emby fills up to X exactly — at X is no miss; his theme.mp3 may lie beyond it: nightOverX())
+    if ($go && $with && $end !== null && $end['x'] > 0 && nightOverX($end) > 0) {
         $n['result'] = 'missed';
         $n['why'] = $end['never'] ? 'never' : ($end['jack_over'] ? 'jack' : null);
         nightMissedTell($end, $h);
@@ -804,6 +808,19 @@ function nightSteps(string $mode, string $by, int $waited, array $h, ?array $ord
     nightWrite($dir, $n);
     logLine("Night run ($mode): {$n['result']}" . ($jackFailed > 0 ? " (Jack Streamer: $jackFailed files not copied or brought back)" : '') . (isset($n['jack_out']) ? " (without Jack Streamer: {$n['jack_out']})" : '') . (isset($n['stopped_in']) ? " (in {$n['stopped_in']})" : '') . ($n['round'] > 1 ? ", {$n['round']} rounds" : ''));
     return match ($n['result']) { 'stopped' => 3, 'refused' => 1, default => 0 };
+}
+
+/**
+ * How far a measured pool (poolLevel()) is over X, leaving out Jack Streamer's theme.mp3 (2026-12-05): they are fetched before
+ * his fill and only wait below an emergency floor (jack-run.php JACK_RUN_THEME_FLOOR), so they may lie beyond X by their few
+ * GB — never a «target missed» for them. Over X by more than they take: missed, as before. Their bytes are the pool's own
+ * (allocated, as `need`), from his list's themes section (poolLevelJackBytes()); an older reader without them: 0.
+ * Why here and not in poolLevelMath(): X stays what the pages show and what both fill to; only the verdict tolerates them.
+ */
+function nightOverX(array $level): int
+{
+    $need = max(0, (int) ($level['need'] ?? 0));
+    return $need - min($need, max(0, (int) ($level['jack_themes'] ?? 0)));
 }
 
 /** The steps of a night that went wrong: any result but ok, and but stopped, refused or skipped (said apart) */

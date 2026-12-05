@@ -804,7 +804,18 @@ function poolTile(a) {
   // never a break between a number and its unit («671 GB» stays on one line)
   const nb = (t) => String(t).replace(/(\d) /g, '$1\u00a0');
   return Office.stat({ label: T('tile.pool'), value: c.files ? T('pool_tile.value', { files: nb(nOf('files', c.files)), size: nb(fmt.size(c.bytes)) }) : T('pool_tile.none'),
-    sub: themesLine() ? [sub, themesLine()].filter(Boolean) : sub, tip, alert: !!(pool && pool.min_free != null && pool.free_percent < pool.min_free), ...a });
+    sub: themesLine() ? [sub, themesLine()].filter(Boolean) : sub, tip, alert: poolShort(pool, c.themes), ...a });
+}
+
+/**
+ * The pool tile's alert: less free than he keeps free — the theme.mp3 he keeps for good not counted (2026-12-05: they may lie
+ * beyond his minimum, down to an emergency floor; MediaCache's JACK_RUN_THEME_FLOOR), pure. No total (an older agent): as before
+ */
+function poolShort(pool, themes) {
+  if (!pool || pool.min_free == null) return false;
+  const extra = themes && Number(themes.bytes) > 0 ? Number(themes.bytes) : 0;
+  const total = Number(pool.total) || 0;
+  return total > 0 && Number.isFinite(Number(pool.free)) ? (Number(pool.free) + extra) * 100 / total < pool.min_free : pool.free_percent < pool.min_free;
 }
 
 /**
@@ -914,12 +925,13 @@ function progressRows(box, p = progress, o = {}) {
     if (p.total && p.total.files) box.appendChild(progRow(T('progress.total'), p.total, p, true));
     const rows = el('div', 'jo-prog-rows');
     if (p.back) rows.appendChild(progRow(T('progress.back'), p.back, p, false));
+    // theme.mp3 in the run's order (2026-12-05): after «back», before the fill's bars
+    if (p.themes) rows.appendChild(themesRow(p.themes, p));
     const servers = new Set((p.users || []).map((u) => u.server));
     (p.users || []).forEach((u) => rows.appendChild(progRow(servers.size > 1 ? T('progress.server', { name: u.name, server: u.server }) : u.name, u, p, false)));
-    if (p.themes) rows.appendChild(themesRow(p.themes, p));
     box.appendChild(rows);
-    // a file in flight no bar holds (an older agent: the one `current` no bar is marked for)
-    const held = [p.back, ...(p.users || [])].filter(Boolean);
+    // a file in flight no bar holds (an older agent: the one `current` no bar is marked for) — the theme in work is under its own bar
+    const held = [p.back, p.themes, ...(p.users || [])].filter(Boolean);
     const placed = new Set(held.flatMap((c) => inFlight(c, p)));
     const loose = Array.isArray(p.files) ? p.files.filter((f) => !held.some((c) => (c.in_flight || []).some((g) => g.rel === f.rel && g.phase === f.phase)))
       : p.current && !placed.size ? [p.current] : [];
@@ -1033,7 +1045,7 @@ function progRow(label, c, p, total) {
 }
 
 /**
- * theme.mp3 (2026-10-29): its bar under the others — first the titles looked at («120 of 840 titles looked at»), then the
+ * theme.mp3 (2026-10-29): its bar after «back» (2026-12-05: fetched before the fill) — first the titles looked at («120 of 840 titles looked at»), then the
  * themes found on the array fetched (files, bytes), the one in work under it like the fill's
  */
 function themesRow(t, p) {
@@ -3729,6 +3741,6 @@ if (globalThis.OFFICE_DESK_TESTS) {
     setupServers, mediaPick, newInstance, removeServerDialog, removeServer, noServer, persons, libraryList, setView: (v, p) => { view = v; page = p; }, setupLibraries, setupUsers, setupScope, setupMore, saveSetup, saveBar, formKey, formChanged, formChangeCount, changedParts, setupBar, derivedPool, poolsOfChoice, cacheable,
     letGoPart, letGoView, letGoDoneLines, letGoNotice, runSummary, moverNotice, moverOk, moverOffDialog, gatherSettingsDialog, gatherRunDialog, gatherCacheWords,
     nightWaitLine, noLimitText, progressPanel, setProgress: (p, why) => { progress = p; stopping = why || null; }, etaText, tookText, nightPanel, livePanel, chooseRun, headActions,
-    setNight: (n) => { nightNow = n; }, nightGoing, themesNote, themesLine, themesRow, themesField };
+    setNight: (n) => { nightNow = n; }, nightGoing, themesNote, themesLine, themesRow, themesField, poolShort };
 }
 })();

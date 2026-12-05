@@ -41,9 +41,11 @@ declare(strict_types=1);
  * paused and since when it saw it play (its first look that saw it) in a third RAM file (`RUN_DIR/jack-watching.json`).
  * Never a session touched. The panel lists it per person; nobody watching (or no answer): nothing.
  *
- * theme.mp3 stays on the pool (2026-10-29, his setup's switch): after the fill MediaCache's phase `themes` — first the
- * titles looked at (`themes` {titles, looked}), then the theme.mp3 found on the array fetched (files, bytes, done, like the
- * fill; the one in work a file in flight of phase `themes`). Its own bar under the others, never in the bracket's count.
+ * theme.mp3 stays on the pool (2026-10-29, his setup's switch): MediaCache's phase `themes` — first the titles looked at
+ * (`themes` {titles, looked}), then the theme.mp3 found on the array fetched (files, bytes, done, like the fill; the one in
+ * work a file in flight of phase `themes`). Since 2026-12-05 between «back» and the fill (the small files get the room
+ * first): plan, back, themes, fill, done. Its own bar after «back», never in the bracket's count; no samples while it goes
+ * (the speed is the copies' of back and fill).
  *
  * His page asks the part `progress` (desk.json; the agent's action `progress`, three RAM reads, nothing written) every
  * 10 s while a real EmbyCache run goes, never otherwise. The RAM files go when the run ends.

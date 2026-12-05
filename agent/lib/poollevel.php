@@ -36,6 +36,7 @@ const POOL_DU_AGE    = 3600;   // s a btrfs/xfs pool's stored du counts as fresh
 const POOL_DU_EVERY  = 3600;   // s between two background jobs for the same pool
 const POOL_DU_TIME   = 60;     // s the background job's du of a pool's movable share folders may take (longer: not stored)
 const POOL_DU_NIGHT  = 600;    // s the night run's du may take
+const POOL_THEME     = 'theme.mp3';   // Jack Streamer's theme.mp3 on his list (jack-run.php JACK_RUN_THEME): the limit X isn't theirs
 
 /**
  * The numbers (pure). x: % of the whole pool (0: no limit); jack: Jack Emby's bytes inside the movable shares' datasets
@@ -376,11 +377,13 @@ function poolLevelDuJob(string $pool, array $o): int
  * J: what the entries of EmbyCache's list that lie on this pool take there (a file that is gone: 0) — in the pool's own
  * bytes (2026-10-15: allocated, st_blocks — ZFS counts them after compression, like `refer`; never above the size), and
  * their sizes (logical): [physical, logical]. The ratio converts what waits on the array into pool bytes (nightPlan()).
- * $inside (the shares whose dataset is counted as movable): a third value, the physical bytes of the entries in them.
+ * $inside (the shares whose dataset is counted as movable): a third value, the physical bytes of the entries in them, and a
+ * fourth, the physical bytes of his theme.mp3 (POOL_THEME — the list's themes section, kept for good; 2026-12-05: the joint
+ * run's over-X reckoning leaves them out, nightrun.php nightOverX()).
  */
 function poolLevelJackBytes(?string $list, string $pool, string $mnt = '/mnt', ?array $inside = null): array
 {
-    $none = $inside === null ? [0, 0] : [0, 0, 0];
+    $none = $inside === null ? [0, 0] : [0, 0, 0, 0];
     if ($list === null || !is_file($list)) {
         return $none;
     }
@@ -390,7 +393,7 @@ function poolLevelJackBytes(?string $list, string $pool, string $mnt = '/mnt', ?
     }
     $pre = rtrim($mnt, '/') . "/$pool/";
     $in = array_fill_keys(array_map('strval', $inside ?? []), true);
-    $sum = $logical = $sumIn = 0;
+    $sum = $logical = $sumIn = $themes = 0;
     for ($i = 0; $i < POOL_LIST_MAX && ($line = fgets($fh)) !== false; $i++) {
         $p = rtrim($line, "\r\n");
         if (str_starts_with($p, $pre) && !str_contains($p, '/../')) {
@@ -403,11 +406,14 @@ function poolLevelJackBytes(?string $list, string $pool, string $mnt = '/mnt', ?
                 if (isset($in[strstr(substr($p, strlen($pre)), '/', true) ?: ''])) {
                     $sumIn += $bytes;
                 }
+                if (basename($p) === POOL_THEME) {
+                    $themes += $bytes;
+                }
             }
         }
     }
     fclose($fh);
-    return $inside === null ? [$sum, $logical] : [$sum, $logical, $sumIn];
+    return $inside === null ? [$sum, $logical] : [$sum, $logical, $sumIn, $themes];
 }
 
 /** A file's bytes on its pool: its allocated blocks (512 each; ZFS after compression), never more than its size */
@@ -435,12 +441,14 @@ function poolLevel(string $pool, array $o): ?array
         return null;
     }
     // his bytes inside the movable datasets (in M) and the rest of them (outside: in what never moves until taken out)
-    [$jack, $jackLogical, $jackIn] = poolLevelJackBytes($o['jack_list'] ?? null, $pool, $o['mnt'] ?? '/mnt', $look['datasets']);
+    [$jack, $jackLogical, $jackIn, $jackThemes] = poolLevelJackBytes($o['jack_list'] ?? null, $pool, $o['mnt'] ?? '/mnt', $look['datasets']);
     // a movable share whose folder on the pool is no dataset of its own (a plain folder in the pool's dataset): its bytes
     // count as never moving — her page says so (inbox #14)
     $root = rtrim($o['mnt'] ?? '/mnt', '/') . "/$pool/";
     $folders = array_values(array_filter(array_diff($shares, $look['datasets']), fn ($s) => is_dir($root . $s) && !is_link($root . $s)));
     return (isset($look['estimated']) ? ['estimated' => true, 'fs' => $look['fs'], 'measured_at' => $look['measured_at']] : []) + ['pool' => $pool, 'shares' => $shares, 'folders' => $folders, 'snapshots' => $look['snapshots'], 'snap_all' => $look['snap_all'], 'jack_logical' => $jackLogical,
+            // his theme.mp3 (inside `jack`): the pool's limit X isn't theirs (2026-12-05) — the joint run's verdicts leave them out
+            'jack_themes' => $jackThemes,
             'snap_pct' => $look['size'] > 0 ? round($look['snapshots'] * 100 / $look['size'], 1) : 0.0]
          + poolLevelMath($look['size'], $look['used'], $look['movable'], (int) $o['x'], $jackIn, $jack - $jackIn);
 }
