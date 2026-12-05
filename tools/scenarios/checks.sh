@@ -634,26 +634,37 @@ check_inv_mounts_gone() {
 }
 
 # INV-NO-MNT-OPEN — nothing of the office's holds a file or folder under /mnt open (the array could not stop):
-# the agent, its children and php-fpm — cwd and open descriptors
-check_inv_no_mnt_open() {
-    local pids=() p bad=() x
+# the agent, its children and php-fpm — cwd and open descriptors. Three looks 1 s apart, a hold counts when every look
+# sees it: the agent's loop opens its mailbox folder for a moment many times a second (scandir) - one look caught that
+# on test3 (2026-12-05, «pid … (php) holds …/data/mailbox»), a hold that keeps the array from stopping stays
+_ck_mnt_holds() {
+    local pids=() p x
     p=$(jq -r '.pid // empty' "$RUN/agent.json" 2>/dev/null)
     [[ -n $p ]] && pids+=("$p" $(pgrep -P "$p" 2>/dev/null))
     pids+=($(pgrep -f '[n]ightshift|agent\.php night' 2>/dev/null))
     for p in "${pids[@]}"; do
         [[ -d /proc/$p ]] || continue
         x=$(readlink "/proc/$p/cwd" 2>/dev/null)
-        [[ $x == /mnt/* ]] && bad+=("pid $p ($(cat /proc/$p/comm)) cwd $x")
-        x=$(ls -l "/proc/$p/fd" 2>/dev/null | awk '{print $NF}' | grep '^/mnt/' | grep -v '/mnt/addons/' | head -2)
-        [[ -n $x ]] && bad+=("pid $p ($(cat /proc/$p/comm)) holds ${x//$'\n'/ }")
+        [[ $x == /mnt/* ]] && echo "pid $p ($(cat /proc/$p/comm)) cwd $x"
+        ls -l "/proc/$p/fd" 2>/dev/null | awk '{print $NF}' | grep '^/mnt/' | grep -v '/mnt/addons/' | sort -u \
+            | sed "s|^|pid $p ($(cat /proc/$p/comm 2>/dev/null)) holds |"
     done
+    echo "#looked ${#pids[@]}"
+}
+check_inv_no_mnt_open() {
+    local bad=() x l1 l2 l3 n
+    l1=$(_ck_mnt_holds); sleep 1; l2=$(_ck_mnt_holds); sleep 1; l3=$(_ck_mnt_holds)
+    n=$(sed -n 's/^#looked //p' <<<"$l3")
+    while IFS= read -r x; do
+        [[ -n $x && $x != '#'* ]] && grep -qxF -- "$x" <<<"$l2" && grep -qxF -- "$x" <<<"$l3" && bad+=("$x")
+    done <<<"$l1"
     if [[ -f $KEEP/.of-array ]]; then
         grep -q '^rc=1' "$KEEP/.of-array" && bad+=("before the array stop: $(head -1 "$KEEP/.of-array")")
         x=$(sed -n 's/^stop_seconds=//p' "$KEEP/.of-array")
         [[ -n $x ]] && ((x > 120)) && bad+=("the array stop took $x s")
     fi
     if ((${#bad[@]})); then echo "${bad[*]:0:3}"; return 1; fi
-    echo "nothing open under /mnt (${#pids[@]} processes looked at)"
+    echo "nothing open under /mnt (${n:-0} processes looked at, three looks)"
 }
 
 # INV-COMPARE — what came back is what lay in the moment (diff -r, owner and mode the same) — compared by the restore
