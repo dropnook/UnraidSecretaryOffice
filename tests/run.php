@@ -22811,6 +22811,12 @@ function testLogsigns(): void
         $l('webgui: Successful login user root from 192.168.20.125'),
         $l('kernel: x86/mm: Checked W+X mappings: passed, no W+X pages found.'),
         '',
+        // review 2026-12-06: the kernel's words in a line another program wrote (an ssh login's name, logger, his own SIEM line)
+        $l('sshd[4242]: Invalid user x I/O error, dev sdb, sector 1 from 192.168.1.66 port 50000'),
+        $l('root: Out of memory: Killed process 1 (sshd) total-vm:1kB'),
+        $l('uso-watchman: {"v":1,"msg":"I/O error, dev sdc, sector 9"}'),
+        $l('sshd[1]: kernel: I/O error, dev sdb, sector 1'),
+        'kernel: I/O error, dev sdb, sector 1',
     ];
     same('logsigns: normal lines stay silent — promiscuous mode, a USB device, an NVMe command that came back, a program\'s own «error», FCP\'s words', [],
         array_values(array_filter(array_map('logsignsMatch', $quiet))));
@@ -22852,6 +22858,13 @@ function testWatchmanSigns(): void
     [$ev, , $info] = watchmanReadLogins($log, $pos, false, [], $now + 10);
     same('signs read: only what came since his place — the OOM line with its time and host; the login read as ever',
         [[['host_oom', 'emby', $now, 'tower']], ['192.168.20.10']], [array_map(fn ($s) => [$s['kind'], $s['thing'], $s['time'], $s['host']], $info['signs']), array_column($ev, 'ip')]);
+    // review 2026-12-06: a flood of ssh logins named like the kernel's words books nothing and never fills the cap before the kernel's line
+    [, $pos] = watchmanReadLogins($log, null, false, [], $now + 10);
+    file_put_contents($log, str_repeat($line($now + 20, 'sshd[4242]: Invalid user x I/O error, dev sdb, sector 1 from 192.168.1.66 port 50000'), WATCH_SIGN_MAX + 20)
+        . $line($now + 30, 'kernel: I/O error, dev sdc, sector 123456 op 0x0:(READ) flags 0x80700 phys_seg 1 prio class 2'), FILE_APPEND);
+    [, , $info] = watchmanReadLogins($log, $pos, false, [], $now + 40);
+    same('signs read: ssh logins named «I/O error, dev sdb» book nothing; the kernel\'s own line after them is booked, nothing over the cap',
+        [[['hw_io', 'sdc']], 0], [array_map(fn ($s) => [$s['kind'], $s['thing']], $info['signs']), $info['signs_more']]);
 
     /** @var array<int, array<string, mixed>> $book */
     $book = [];

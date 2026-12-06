@@ -58,6 +58,13 @@ const LOGSIGNS = [
     'hw_error'     => ['re' => '/\[Hardware Error\]/', 'kind' => 'hw_mce', 'src' => 'arch/x86/kernel/cpu/mce/core.c'],
 ];
 
+/**
+ * Every sign is the kernel's wording: only a line the kernel wrote counts — its syslog tag «kernel:» right after the time
+ * and host (review 2026-12-06: an ssh login named «x I/O error, dev sdb, sector 1» is logged by sshd with that name in it,
+ * a `logger` call likewise, the watchman's own SIEM lines too — none of them is the kernel)
+ */
+const LOGSIGNS_KERNEL = '/^(?:[A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d|\d{4}-\d\d-\d\dT[0-9:.+-]{8,40}) \S{1,253} kernel: /';
+
 /** A line worth matching at all: one cheap test before the patterns (most of a syslog is none of these) */
 const LOGSIGNS_MAYBE = '/Killed process|segfault at|general protection|error, dev |metadata I\/O error|BTRFS|EXT4-fs error|timeout, |SYN flooding|table full|Oops|BUG|LOCKUP|stall|Hardware Error/';
 
@@ -66,10 +73,11 @@ const LOGSIGNS_LINE_MAX = 200;      // characters of a line kept as evidence
 /**
  * One syslog line → the sign it shows, or null: ['sign' => id, 'kind' => …, 'thing' => what it is about (a program, a
  * device, a port; '' when nothing), 'line' => the line as evidence (logsignsClean())]. The first sign that matches wins.
+ * Only a line the kernel wrote (LOGSIGNS_KERNEL).
  */
 function logsignsMatch(string $line): ?array
 {
-    if ($line === '' || !preg_match(LOGSIGNS_MAYBE, $line)) {
+    if ($line === '' || !preg_match(LOGSIGNS_MAYBE, $line) || !preg_match(LOGSIGNS_KERNEL, $line)) {
         return null;
     }
     foreach (LOGSIGNS as $id => $s) {
