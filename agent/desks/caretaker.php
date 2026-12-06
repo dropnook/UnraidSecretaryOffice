@@ -169,6 +169,29 @@ function caretakerScan(bool $checkUpdate = false): array
 }
 
 /**
+ * The office panel's day and notes come from the .plg on the flash. An update writes it a few seconds after it
+ * restarted the agent, so the start's look read the old one; once a minute the stamp is compared with the one the
+ * last look read, and a changed .plg means a look anew now (not at the next tour, up to 30 minutes later).
+ *
+ * @param ?callable $scan  tests: instead of caretakerScan()
+ */
+function caretakerPlgFollow(?callable $scan = null): bool
+{
+    $seen = $GLOBALS['officePlgSeen'] ?? null;
+    if ($seen === null || officePlgStamp() === $seen) {
+        return false;
+    }
+    $GLOBALS['ctLastScan'] = time();
+    try {
+        ($scan ?? 'caretakerScan')();
+    } catch (Throwable $e) {
+        $GLOBALS['officePlgSeen'] = officePlgStamp();          // not again every minute
+        logLine('Caretaker: the office panel anew after a new .plg failed: ' . $e->getMessage());
+    }
+    return true;
+}
+
+/**
  * Every ~150 ms — so nearly always just a comparison. Once a minute it looks
  * whether a tour is due: when nobody had the page open for 30 minutes (the
  * page asks for one every 5 minutes), he walks through the house himself.
@@ -197,6 +220,7 @@ function caretakerTick(): void
     caretakerPartnerTick($now);
     caretakerReportTick($now);
     usonetTick($now);           // the USO network: a newer pinned helper fetched when usonet.sh asks for it
+    caretakerPlgFollow();       // a new .plg on the flash (an update writes it after the agent's restart): his panel anew
     try {
         caretakerAutoUpdateTick($now);      // «Update automatically»: told what finished; at its hour, today's one try
     } catch (Throwable $e) {

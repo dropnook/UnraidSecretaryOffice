@@ -89,6 +89,19 @@ function testOfficeReleaseNotes(): void
         file_put_contents("$tmp/empty.plg", "<!ENTITY version \"2026.12.06b\">\n<!ENTITY office \"" . AGENT_VERSION . "\">\n<CHANGES>\n### 9.9.9\n- y\n</CHANGES>\n");
         touch("$tmp/empty.plg", time() + 5);
         same('notes: a changed .plg read anew', ['2026-12-06', ['9.9.9']], [officeReleaseInfo()['day'], array_column(officeReleaseInfo()['notes'], 'version')]);
+        // the Team Lead follows a new .plg: the agent restarts before Unraid writes it (1.99.0 on nostromo)
+        $scans = 0;
+        $scan = function () use (&$scans) { $scans++; officeReleaseInfo(); };
+        unset($GLOBALS['officePlgSeen']);
+        same('notes: no look yet: nothing to follow', [false, 0], [caretakerPlgFollow($scan), $scans]);
+        officeReleaseInfo();
+        same('notes: the same .plg: no look anew', [false, 0], [caretakerPlgFollow($scan), $scans]);
+        file_put_contents("$tmp/empty.plg", "<!ENTITY version \"2026.12.07\">\n<!ENTITY office \"" . AGENT_VERSION . "\">\n<CHANGES>\n### 9.9.10\n- z\n</CHANGES>\n");
+        touch("$tmp/empty.plg", time() + 7);
+        same('notes: a new .plg: one look anew, then quiet', [true, 1, false, 1], [caretakerPlgFollow($scan), $scans, caretakerPlgFollow($scan), $scans]);
+        same('notes: … and it shows the new one', ['2026-12-07', '9.9.10'], [officeReleaseInfo()['day'], officeReleaseInfo()['notes'][0]['version']]);
+        $tick = (string) file_get_contents(OFFICE_DIR . '/agent/desks/caretaker.php');
+        check('notes: the minute tick follows the .plg', (bool) preg_match('/function caretakerTick\(\).*?caretakerPlgFollow\(\);.*?\n}/s', $tick));
         chmod("$tmp/empty.plg", 0);
         if (@file_get_contents("$tmp/empty.plg") === false) {           // root reads it anyway
             touch("$tmp/empty.plg", time() + 10);

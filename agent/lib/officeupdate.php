@@ -83,6 +83,19 @@ function officePlgFile(): string
     return $GLOBALS['officePlgFile'] ?? HOUSE_PLUGINS . '/unraid-secretary-office.plg';
 }
 
+/**
+ * Which .plg is on the flash now: path, mtime, size and inode, '' when there is none. On an update Unraid's plugin
+ * script starts the new agent (the install's restart) a few seconds BEFORE it writes the new .plg to the flash, so
+ * the agent's first look still reads the old one (1.99.0 on nostromo, 2026-12-06: no day, the notes from 1.98.0 on).
+ */
+function officePlgStamp(): string
+{
+    $file = officePlgFile();
+    clearstatcache(true, $file);
+    $st = @stat($file);
+    return $st ? "$file|{$st['mtime']}|{$st['size']}|{$st['ino']}" : '';
+}
+
 /** The day a plugin version names: '2026.12.05' or '2026.12.05a' → '2026-12-05'; anything else null */
 function officePluginDay(string $plugin): ?string
 {
@@ -182,12 +195,11 @@ function officeReleaseInfo(): array
 {
     static $cache = [];
     $file = officePlgFile();
-    clearstatcache(true, $file);
-    $st = @stat($file);
-    if (!$st || !is_file($file)) {
+    $key = officePlgStamp();
+    $GLOBALS['officePlgSeen'] = $key;           // the .plg this answer was read from (caretakerPlgFollow())
+    if ($key === '' || !is_file($file)) {
         return ['day' => null, 'notes' => []];
     }
-    $key = "$file|{$st['mtime']}|{$st['size']}|{$st['ino']}";
     if (!isset($cache[$key])) {
         $text = @file_get_contents($file, false, null, 0, OFFICE_NOTES_BYTES);
         $p = is_string($text) ? officeReleaseNotesParse($text) : ['plugin' => null, 'office' => null, 'notes' => []];
