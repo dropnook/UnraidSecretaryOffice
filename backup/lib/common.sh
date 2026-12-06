@@ -4857,7 +4857,7 @@ new_policy_align() {
 new_local_run() {
     local s n b cpath bytes first rules now k l fresh="" nfresh=0 main=1 main_s
     local -a fresh_l=() pend=() shown=() carry=()
-    local -A looked=() names=() scanned=() newnow=()
+    local -A looked=() names=() scanned=() newnow=() aligned=() have=()
     local -a keep=( "${NEW_LIST[@]}" )
     now="$(date +%s)"
     new_main_runs || main=0
@@ -4877,7 +4877,7 @@ new_local_run() {
                     pend+=( "$s"$'\x1f'"${k#*|}"$'\x1f'"${NEW_SEEN_BYTES[$k]:-}"$'\x1f'"${NEW_SEEN[$k]}"$'\x1f'"${NEW_SEEN_RULES[$k]//$'\n'/$'\x1e'}" )
                 done
             else
-                looked[$s]=1      # (2.38) its kept folders' rules went too
+                looked[$s]=1; aligned[$s]=1      # (2.38) its kept folders' rules went too
             fi
             continue
         fi
@@ -4935,6 +4935,8 @@ new_local_run() {
             # 2.67: Kopia not answering (kopia_silent): the shares after it aren't asked again - each would wait as long
             if kopia_silent; then SKIP_KOPIA[$s]="Kopia did not answer - its new folders could not be left out of its policy"
             else SKIP_KOPIA[$s]="its new folders could not be left out of its policy"; fi
+        else
+            aligned[$s]=1
         fi
     done
     # what this run didn't look at (a share skipped or not mounted) stays as it was, while undecided
@@ -4950,6 +4952,18 @@ new_local_run() {
     kept_local_state_write
     shown=( "${NEW_LIST[@]}" )
     if (( main )); then
+        # (2.88) a watched share «main»'s policy was not aligned for tonight (skipped, not mounted, a refusal): a folder
+        # noted there and decided since still has its rule in the policy - noted on (state file only, like pend), or
+        # nothing would ever take the rule away and the folder would stay out of Kopia unseen
+        for l in "${NEW_LIST[@]}" "${pend[@]}"; do
+            IFS=$'\x1f' read -r s n _ <<<"$l"
+            have[$s|$n]=1
+        done
+        for k in "${!NEW_SEEN[@]}"; do
+            s="${k%%|*}"
+            [[ -z "${aligned[$s]:-}" && -z "${have[$k]:-}" && -n "${NEW_SEEN_RULES[$k]:-}" ]] && share_watched "$s" || continue
+            pend+=( "$s"$'\x1f'"${k#*|}"$'\x1f'"${NEW_SEEN_BYTES[$k]:-}"$'\x1f'"${NEW_SEEN[$k]}"$'\x1f'"${NEW_SEEN_RULES[$k]//$'\n'/$'\x1e'}" )
+        done
         NEW_LIST+=( "${pend[@]}" )
     else
         # (2.87) «main» did not run: every folder noted before stays noted with the rules «main»'s policy has for it,

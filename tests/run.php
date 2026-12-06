@@ -77392,6 +77392,19 @@ SH);
     same('targets (B1): the next run of «main» - the rule is taken off its policy, and only then forgotten',
         [0, 1, []], [$code, count(preg_grep('#^main policy set root@kopia:/uso/appdata --remove-ignore /olddecided/$#', $calls())), $noted()], $out . $log());
 
+    // --- 2.88 (there since 2.86): a run of «main» that could not align the share's policy (Kopia refuses it - the share is skipped) must
+    // keep the note of a decided folder whose rule still waits in the policy; the next run takes the rule away
+    file_put_contents($nl, json_encode(['interface' => 1, 'folders' => [['share' => 'appdata', 'folder' => 'olddecided', 'bytes' => null, 'first_seen' => 1000, 'rules' => ['/olddecided/']]]]));
+    $knob('fail-policy-main', "root@kopia:/uso/appdata\n");
+    [$code, $out] = $run();
+    same('new folders (2.88): «main» runs but the share\'s policy could not be set (the share skipped) - the decided folder\'s waiting rule stays noted, not shown as new',
+        [[['olddecided', ['/olddecided/']]], [], false],
+        [$noted(), $status()['new_local'] ?? null, in_array('kopia main /uso/appdata', $uploads(), true)], $out . $log());
+    $knob('fail-policy-main', null);
+    [$code, $out] = $run();
+    same('new folders (2.88): … the next run of «main» takes the rule off its policy, and only then forgets it',
+        [0, 1, []], [$code, count(preg_grep('#^main policy set root@kopia:/uso/appdata --remove-ignore /olddecided/$#', $calls())), $noted()], $out . $log());
+
     // ================= engine 2.88: the USB disk in Kopia mode (release 2.0.0, piece 2) =================
     $uid = '5e5e0001';
     $tgtRoot = "$mnt/addons/UnraidSecretaryOffice/targets";
