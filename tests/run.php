@@ -27657,6 +27657,21 @@ function testWatchmanJournal(): void
         [true, $mo, 100, true, 30 * 86400 - 129, false, false, true],
         [$r['months'][0]['month'] >= $r['months'][count($r['months']) - 1]['month'], $r['month'], count($r['entries']), $r['more'], $now - $r['entries'][0]['last'],
          $r2['more'], str_contains(json_encode($r), '"_h"'), count($r2['entries']) >= 30]);
+    // review 2026-12-06: the other months counted line by line (the same count as reading them whole), each kept while its file
+    // stays the same — a past month isn't read again at every look at the page
+    $other = watchmanJournalRead($tmp, date('Y-m', $now), 0, $st3);
+    $byMonth = array_column($other['months'], 'lines', 'month');
+    $past = "$tmp/journal/$mo.jsonl";
+    $whole = count(watchmanJournalLines($past));
+    $sameSize = str_repeat('x', (int) filesize($past) - 1) . "\n";
+    $mt = (int) filemtime($past);
+    $hp = fopen($past, 'r+');
+    fwrite($hp, $sameSize);
+    fclose($hp);
+    touch($past, $mt);
+    clearstatcache();
+    same('journal: the months not asked for — counted as read whole (the bad lines left out); unchanged, not read again',
+        [$whole, true, $whole, true], [$byMonth[$mo] ?? null, count(watchmanJournalLines($past)) === 0, array_column(watchmanJournalRead($tmp, date('Y-m', $now), 0, $st3)['months'], 'lines', 'month')[$mo] ?? null, $whole >= 130]);
     same('journal: the action — a month not in its shape refused', 'bad_request',
         (function () use ($tmp) { try { watchmanJournalAction('2026/11', 0, $tmp); return null; } catch (Problem $p) { return $p->key; } })());
     hardeningRm($tmp);

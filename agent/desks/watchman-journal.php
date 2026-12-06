@@ -185,15 +185,16 @@ function watchmanJournalRead(string $dir, ?string $month, int $offset = 0, ?arra
     krsort($months);
     $list = [];
     $lines = [];
+    // review 2026-12-06: only the month asked for is read whole; the others are counted line by line (one decoded at a
+    // time, the count kept while the file stays the same — watchmanJournalCount()), never every month in the agent's loop
     foreach (array_keys($months) as $mo) {
-        $all = watchmanJournalLines("$folder/$mo.jsonl");
-        $list[] = ['month' => (string) $mo, 'lines' => count($all), 'cut' => (int) ($cut[$mo] ?? 0)];
-        if ($month === null && $list[0]['month'] === $mo) {
+        if ($month === null) {
             $month = (string) $mo;
         }
         if ($mo === $month) {
-            $lines = $all;
+            $lines = watchmanJournalLines("$folder/$mo.jsonl");
         }
+        $list[] = ['month' => (string) $mo, 'lines' => $mo === $month ? count($lines) : watchmanJournalCount("$folder/$mo.jsonl"), 'cut' => (int) ($cut[$mo] ?? 0)];
     }
     if ($month !== null && !isset($months[$month])) {
         $month = null;
@@ -214,13 +215,54 @@ function watchmanJournalLines(string $file): array
     }
     $out = [];
     foreach (explode("\n", (string) @file_get_contents($file, false, null, 0, WATCH_JOURNAL_MAX + 65536)) as $l) {
-        $e = $l !== '' ? json_decode($l, true) : null;
-        if (is_array($e) && is_string($e['id'] ?? null) && preg_match(WATCH_ID, $e['id']) && isset(WATCH_KINDS[$e['kind'] ?? ''])
-            && is_int($e['time'] ?? null) && is_int($e['last'] ?? null)) {
-            $out[] = $e + ['count' => 1, 'p' => [], 'by' => null, 'noted' => null];
+        $e = watchmanJournalLine($l);
+        if ($e !== null) {
+            $out[] = $e;
         }
     }
     return $out;
+}
+
+/** One line of a month's file, in exactly an entry's shape — else null */
+function watchmanJournalLine(string $l): ?array
+{
+    $e = $l !== '' ? json_decode($l, true) : null;
+    if (is_array($e) && is_string($e['id'] ?? null) && preg_match(WATCH_ID, $e['id']) && isset(WATCH_KINDS[$e['kind'] ?? ''])
+        && is_int($e['time'] ?? null) && is_int($e['last'] ?? null)) {
+        return $e + ['count' => 1, 'p' => [], 'by' => null, 'noted' => null];
+    }
+    return null;
+}
+
+/**
+ * How many lines a month's file holds (as watchmanJournalLines() counts them), read line by line — one decoded at a time —
+ * and kept in the agent's memory while the file stays the same (its inode, size and time): a past month is counted once
+ */
+function watchmanJournalCount(string $file): int
+{
+    static $known = [];
+    $st = @lstat($file);
+    if (!$st || ($st['mode'] & 0170000) !== 0100000) {
+        return 0;
+    }
+    $sig = "{$st['ino']}|{$st['size']}|{$st['mtime']}";
+    if (($known[$file][0] ?? null) === $sig) {
+        return $known[$file][1];
+    }
+    $n = $read = 0;
+    $h = @fopen($file, 'rb');
+    while ($h && $read < WATCH_JOURNAL_MAX + 65536 && ($l = fgets($h)) !== false) {
+        $read += strlen($l);
+        $n += watchmanJournalLine(rtrim($l, "\n")) !== null ? 1 : 0;
+    }
+    if ($h) {
+        fclose($h);
+    }
+    if (count($known) > 32) {
+        $known = [];
+    }
+    $known[$file] = [$sig, $n];
+    return $n;
 }
 
 /** A history line as his page reads a book entry (never an internal value) */
