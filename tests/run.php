@@ -71621,7 +71621,7 @@ function testBackupResults(): void
     $dry = json_decode((string) @file_get_contents("$data/state/results.json"), true);
     same('results 2.80: a run of another mode adds nothing of its own (the history alone)', [false, '20261001-0100'], [isset($dry['run']) && $dry['run'] === 'x', array_key_exists('appdata', $dry['kopia'] ?? []) ? '20261001-0100' : null]);
     $src = (string) file_get_contents(OFFICE_DIR . '/backup/lib/common.sh');
-    check('results 2.80: written by status_finish of a real backup run only, a new file + mv', (bool) preg_match('/\[\[ "\$ST_MODE" == "backup" \]\] \|\| return 0.*history_append.*results_write/s', $src)
+    check('results 2.80: written by status_finish of a real backup run only, a new file + mv', (bool) preg_match('/\[\[ "\$ST_MODE" == "backup" \]\] \|\| return 0.*?history_append.*?results_write/s', $src)     // lazy: greedy ran out of PCRE's backtrack limit once the library grew (2.88)
         && str_contains($src, 'mv -f "$tmp" "$f"'));
 
     // ---- the office's reader: tolerant, only entries in exactly their shape; none = null (history.jsonl as before)
