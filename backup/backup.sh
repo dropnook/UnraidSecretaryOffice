@@ -4377,6 +4377,7 @@ CLEANUP_ARMED="yes"
 log "===================== $UB_NAME $UB_VERSION - $UB_MODE $TS ====================="
 array_stop_check "at its start"      # before anything - also before an earlier run's containers are started again
 recover_interrupted_run
+targets_stale_release                # 2.88: a backup target's disk an earlier run left mounted (nobody holding it)
 [[ "$DRY" == "1" ]] && log "DRY RUN - nothing is changed."
 # 2.70: the scheduled run waited for the office's mover run before it started (status.json "order")
 order_load
@@ -5007,10 +5008,10 @@ target_kopia_phase() {
         else
             kopia_sizes_load
             mapfile -t order < <(target_kopia_order)
-            local failed0 gave_up=""
+            local failed0 done0 gave_up=""
             for ko in "${order[@]}"; do
                 IFS='|' read -r _ ko_kind ko_item ko_folder _ <<<"$ko"
-                failed0="$KOPIA_FAILED"
+                failed0="$KOPIA_FAILED"; done0="$KOPIA_DONE"
                 case "$ko_kind" in
                     flash) kopia_flash_one ;;
                     app|vm) kopia_item_one "$ko_kind" "$ko_item" "$ko_folder" ;;
@@ -5019,8 +5020,11 @@ target_kopia_phase() {
                 # 2.88, a USB disk: a source failed because the disk is full or was unplugged - the rest isn't tried
                 # against it (each would fail the same way)
                 if (( KOPIA_FAILED > failed0 )) && target_usb "$id"; then
-                    if ! target_usb_dev "$id" >/dev/null; then gave_up="yanked"; break; fi
+                    # gone: also a disk that came back under another name - its mount here is dead (target_disk_gone)
+                    if target_disk_gone "$id"; then gave_up="yanked"; break; fi
                     if target_full_now "$id"; then gave_up="full"; break; fi
+                elif (( KOPIA_DONE > done0 )) && target_usb "$id"; then
+                    TGT_DISK[$id|last_ok]="$(date +%s)"        # the disk proved fine until now (target_expected_write)
                 fi
             done
             if (( KOPIA_FAILED == 0 )); then TGT_RESULT[$id]="ok"

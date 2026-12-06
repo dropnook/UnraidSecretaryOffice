@@ -393,6 +393,7 @@
   "errors.ad_target_busy": "Questa destinazione è in uso in questo momento — un backup ci scrive, o un ripristino la legge. Riprova quando ha finito.",
   "errors.ad_target_foreign": "Questo disco USB appartiene a un'altra destinazione o a un altro server ({server}) — non ci è stato scritto niente.",
   "errors.ad_target_not_empty": "Un nuovo repository va solo su un disco USB vuoto — su questo ci sono già file o un repository. Non è stato cambiato niente. Connettiti al repository che c'è, oppure svuota prima il disco.",
+  "errors.ad_target_no_marker": "Questo disco USB non porta il contrassegno della segreteria, quindi la segreteria non può sapere che il repository che contiene appartiene a questa destinazione — non è stato cambiato niente. Un repository creato dalla segreteria su un disco porta il contrassegno; prendere in carico un disco da altrove è un passo a sé.",
   "errors.ad_kopia_failed": "Kopia dice di no: {output}",
   "errors.ad_kopia_field": "Controlla «{field}».",
   "errors.ad_secret_missing": "Le chiavi non sono arrivate (inviate due volte, o troppo tardi?). Non è cambiato niente — riprova.",

@@ -76861,7 +76861,9 @@ case "$1" in
   compose) exit 1 ;;
   top)
     if [[ "$4" == pid,uid,args ]]; then printf 'PID UID COMMAND\n7 0 /app/kopia server start\n'; exit 0; fi
-    echo 'PID COMMAND'; echo '7 /app/kopia server start'; cat "$FAKE/kopia.top" 2>/dev/null; exit 0 ;;
+    echo 'PID COMMAND'; echo '7 /app/kopia server start'; cat "$FAKE/kopia.top" 2>/dev/null
+    for f in "$FAKE"/top.d/*; do [[ -f "$f" ]] && read -r p _ <"$f" && kill -0 "$p" 2>/dev/null && ! grep -q '^State:[[:space:]]*Z' "/proc/$p/status" 2>/dev/null && cat "$f"; done
+    exit 0 ;;
   inspect)
     shift
     if [[ "$1" == -f ]]; then
@@ -77009,7 +77011,7 @@ SH);
         file_put_contents("$fake/mounts", $mounts0 . (string) @file_get_contents("$fake/mounts-more"));      // mounts-more: what else is mounted tonight
         file_put_contents("$fake/snaps.txt", "maple/appdata@uso-backup-20200101-0100\n");
         file_put_contents("$fake/var.ini", "mdState=\"STARTED\"\nfsState=\"Started\"\nflashGUID=\"0000-0000-0000-000000000000\"\nregGUID=\"1234-5678-abcd-0123456789AB\"\n");
-        file_put_contents("$fake/disks.ini", "[\"maple\"]\nname=\"maple\"\nspundown=\"0\"\n");
+        file_put_contents("$fake/disks.ini", "[\"maple\"]\nname=\"maple\"\nspundown=\"0\"\n" . (string) @file_get_contents("$fake/disks-more"));
     };
     $run = function (string $args = '') use ($env, $clock, $night): array {
         $night();
@@ -77472,10 +77474,10 @@ SH);
         [1, true, false, true, 'sdx1', 'usb-Maker_Enclosure_0001-0:0', true, 0, []],
         [$d['v'] ?? null, $d['present'] ?? null, $d['mounted'] ?? null, $d['safe_to_unplug'] ?? null, $d['dev'] ?? null, $d['device'] ?? null, ($d['last_copy'] ?? 0) > 0,
          $d['absent_since'] ?? null, $d['told'] ?? null]);
-    same('usb target: target-expected.json - the window the office had the disk open, its device, not pulled (the Night Watchman reads it)',
-        [1, $uid, 'sdx', 'sdx1', 'usb-Maker_Enclosure_0001-0:0', "$tgtRoot/$uid", false, true],
+    same('usb target: target-expected.json - the window the office had the disk open, its device, not pulled, when it last proved fine (the Night Watchman reads it)',
+        [1, $uid, 'sdx', 'sdx1', 'usb-Maker_Enclosure_0001-0:0', "$tgtRoot/$uid", false, true, true],
         [count($ex), $ex[0]['id'] ?? null, $ex[0]['dev'] ?? null, $ex[0]['part'] ?? null, $ex[0]['device'] ?? null, $ex[0]['mount'] ?? null, $ex[0]['yanked'] ?? null,
-         ($ex[0]['to'] ?? 0) >= ($ex[0]['from'] ?? 1)]);
+         ($ex[0]['to'] ?? 0) >= ($ex[0]['from'] ?? 1), is_int($ex[0]['last_ok'] ?? null) && $ex[0]['last_ok'] >= $ex[0]['from'] && $ex[0]['last_ok'] <= $ex[0]['to']]);
     check('usb target: every Kopia call of its step through its own config file, the repository asked only once the disk was mounted',
         $calls('main') === ['main repository status --json'] && (bool) preg_grep("/^uso-$uid repository status/", $calls()), json_encode($calls()));
 
@@ -77515,6 +77517,13 @@ SH);
         ['full', [], 'WD Elements', '18', 'umount target'],
         [$usbT($s)['state'] ?? null, array_values(preg_grep('/snapshot create/', $calls("uso-$uid"))), $items($s)['target_full']['name'] ?? null, $items($s)['target_full']['free'] ?? null,
          $evs()[count($evs()) - 1] ?? null], $out . $log());
+    // review piece 2, S6: 5 % of a big disk is hundreds of GB - never more than 50 GB wanted
+    $knob('df', "16000000000000 800000000000\n");
+    [$code, $out] = $run();
+    $big = $usbT($status())['result'] ?? null;
+    $knob('df', "16000000000000 40000000000\n");
+    [$code, $out] = $run();
+    same('usb target (S6): a 16 TB disk with 800 GB free is not full (its step runs); with 40 GB free it is', ['ok', 'full'], [$big, $usbT($status())['state'] ?? null], $out . $log());
     $knob('df', null);
     // --- no room in the step (Kopia fails the snapshot): the rest not tried, failed + target_full, no maintenance; what is there stays
     $knob("fail-create-uso-$uid", "/uso/appdata\n/uso/UnraidSecretaryOffice\n");
@@ -77537,6 +77546,29 @@ SH);
         [$usbT($s)['state'] ?? null, $usbT($s)['result'] ?? null, count(preg_grep("/kopia failed uso-$uid/", $evs())), $items($s)['target_yanked']['id'] ?? null,
          $evs()[count($evs()) - 1] ?? null, $ex[count($ex) - 1]['yanked'] ?? null, $disk()['present'] ?? null,
          array_values(preg_grep('/maintenance run/', $calls("uso-$uid")))], $out . $log());
+    // review piece 2, S1: the disk fell off the bus and came back under another name (sdx1 -> sdy1) - the UUID is there again, the mount
+    // here is dead: pulled all the same (the rest not tried, nothing counted or maintained against a dead filesystem)
+    touch("$fake/dev/sdy1");
+    $plug(true);
+    file_put_contents("$fake/on-fail", "#!/bin/bash\nln -sfn \"\$FAKE/dev/sdy1\" \"\$FAKE/by-uuid/aaaa-bbbb\"\n");
+    [$code, $out] = $run();
+    $s = $status();
+    $ex = $expected();
+    same('usb target (S1): its disk back under another device name in its step - yanked/failed, the rest not tried, target_yanked, detached, no maintenance; the note says yanked',
+        ['yanked', 'failed', 1, $uid, 'umount -l target', true, []],
+        [$usbT($s)['state'] ?? null, $usbT($s)['result'] ?? null, count(preg_grep("/kopia failed uso-$uid/", $evs())), $items($s)['target_yanked']['id'] ?? null,
+         $evs()[count($evs()) - 1] ?? null, $ex[count($ex) - 1]['yanked'] ?? null, array_values(preg_grep('/maintenance run/', $calls("uso-$uid")))], $out . $log());
+    $plug(true);
+    // review piece 2, S2: someone mounts the disk elsewhere during its step (Unassigned Devices' «Mount») - the office's unmount works, the
+    // filesystem is still live: never «may be unplugged»
+    $knob("fail-create-uso-$uid", "/uso/appdata\n");
+    file_put_contents("$fake/on-fail", "#!/bin/bash\necho \"\$FAKE/dev/sdx1 /mnt/disks/WD xfs rw 0 0\" >>\"\$FAKE/mounts\"\n");
+    [$code, $out] = $run();
+    $s = $status();
+    same('usb target (S2): mounted elsewhere too when its step ends - unmounted here, but not «may be unplugged» (safe_to_unplug false), said as target_mounted_elsewhere',
+        ['warnings', 'umount target', false, false, $uid, false],
+        [$usbT($s)['result'] ?? null, $evs()[count($evs()) - 1] ?? null, $disk()['safe_to_unplug'] ?? null, $disk()['mounted'] ?? null,
+         $items($s)['target_mounted_elsewhere']['id'] ?? null, str_contains($log(), 'may be unplugged')], $out . $log());
     @unlink("$fake/on-fail");
     $knob("fail-create-uso-$uid", null);
 
@@ -77573,6 +77605,25 @@ SH);
     $d = $disk();
     same('usb target: plugged in again - its step runs, the absent clock is over', [0, 'ok', 0, [], true],
         [$code, $usbT($status())['result'] ?? null, $d['absent_since'] ?? null, $d['told'] ?? null, $d['safe_to_unplug'] ?? null], $out . $log());
+    // review piece 2, S5: the absent stretch also ends when the disk is plugged in but its step never opens (the mapping missing)
+    $plug(false);
+    [$code, $out] = $run();                       // away: said at once
+    testsClockNight($clock);
+    $plug(true);
+    $knob('map-targets', null);
+    [$code, $out] = $run();                       // plugged in, the container doesn't map the folder: no step
+    $d = $disk();
+    $plug(false);
+    testsClockNight($clock);
+    testsClockNight($clock);
+    [$code, $out] = $run();                       // away again, two nights later
+    same('usb target absent (S5): plugged in without its step opening - the absent clock is over all the same; pulled again, the message starts anew (never «for 3 days»)',
+        ['absent', true, 0, [], 1, false],
+        [$usbT($status())['state'] ?? null, $d['present'] ?? null, $d['absent_since'] ?? null, $d['told'] ?? null,
+         count($tellsOf()), (bool) preg_match('/for \d+ days/', implode(' ', $tellsOf()))], $out . $log());
+    $knob('map-targets', "true rslave\n");
+    $plug(true);
+    [$code, $out] = $run();
 
     // --- the array stop in its step: stopped (never failed), the disk detached at once (umount -l), the target let go
     $knob("slow-uso-$uid", 'array');
@@ -77582,8 +77633,53 @@ SH);
     same('usb target: the array stop during its upload - the run stopped (array_stopping), the upload ended, the disk detached lazily, never waited for',
         [true, 'aborted', 'array_stopping', 'aborted', 'umount -l target', false],
         [$ended, $s['result'] ?? null, $s['message'] ?? null, $usbT($s)['result'] ?? null, $evs()[count($evs()) - 1] ?? null, $disk()['mounted'] ?? null], $out . $log());
+    // review piece 2, B1: after a detach the mount folder stays, empty
+    same('usb target (B1): after the detach its mount folder is still there, and empty', [true, []], [is_dir("$tgtRoot/$uid"), array_values(array_diff(@scandir("$tgtRoot/$uid") ?: ['?'], ['.', '..']))]);
+    $run('--recover');
+    // review piece 2, B1: a Kopia process of this target still in the container when the step ends (its client gone - kopia_stop
+    // does not know it): ended BEFORE the disk is detached, never detached under it (Kopia would make its folders anew in RAM)
+    @mkdir("$fake/top.d", 0700, true);
+    $orphan = proc_open(['perl', '-e', '($f, $id) = @ARGV; $SIG{INT} = $SIG{TERM} = sub { open(my $h, ">>", "$f/events"); print $h "0 kopia orphan uso-$id ended\n"; close($h); exit 0; };'
+        . ' for (1 .. 1200) { select(undef, undef, undef, 0.1); }', $fake, $uid], [['file', '/dev/null', 'r'], ['file', '/dev/null', 'w'], ['file', '/dev/null', 'w']], $pp);
+    $opid = proc_get_status($orphan)['pid'];
+    file_put_contents("$fake/top.d/orphan", "$opid kopia --no-progress --config-file=/config/uso-$uid.config maintenance run\n");
+    // ... and one of ANOTHER repository there: never touched
+    $other = proc_open(['sleep', '120'], [['file', '/dev/null', 'r'], ['file', '/dev/null', 'w'], ['file', '/dev/null', 'w']], $pp2);
+    $otherPid = proc_get_status($other)['pid'];
+    file_put_contents("$fake/top.d/other", "$otherPid kopia --no-progress --config-file=/config/uso-$uid.config2 snapshot create /x\n");
+    [$ended, $out] = $runWhile('', function (): void {
+    });
+    $e = $evs();
+    same('usb target (B1): the array stop with another Kopia process of this target still in the container - that one ended first, only then the disk detached; another repository\'s process untouched',
+        [true, ["kopia orphan uso-$uid ended", 'umount -l target'], false, true],
+        [$ended, array_slice($e, -2), proc_get_status($orphan)['running'],
+         $otherPid > 0 && proc_get_status($other)['running']], $out . $log());
+    foreach ([$orphan, $other] as $pr) {
+        proc_terminate($pr, SIGKILL);
+        proc_close($pr);
+    }
+    exec('rm -rf ' . escapeshellarg("$fake/top.d"));
     $knob("slow-uso-$uid", null);
     $run('--recover');
+    // ... and target_kopia_end itself: one that can't be ended in its time - 1 (the caller then leaves the disk mounted); ended - 0; Docker
+    // not answering - the host's processes are looked at (none of this target: 0)
+    $sleeper = proc_open(['sleep', '120'], [['file', '/dev/null', 'r'], ['file', '/dev/null', 'w'], ['file', '/dev/null', 'w']], $pp3);
+    $spid = proc_get_status($sleeper)['pid'];
+    @mkdir("$fake/kend", 0700, true);
+    file_put_contents("$fake/kend/docker", "#!/bin/bash\n[[ \"\$1\" == top && ! -e '$fake/kend/silent' ]] || exit 1\nprintf 'PID COMMAND\\n'\n"
+        . "kill -0 $spid 2>/dev/null && ! grep -q '^State:[[:space:]]*Z' /proc/$spid/status && echo '$spid kopia --config-file=/config/uso-$uid.config snapshot create /x'\nexit 0\n");
+    chmod("$fake/kend/docker", 0755);
+    $kend = fn (string $pre) => trim((string) shell_exec('bash -c ' . escapeshellarg('source ' . escapeshellarg(OFFICE_DIR . '/backup/lib/common.sh') . " >/dev/null 2>&1; log() { :; }\n"
+        . "PATH=$fake/kend:\$PATH; TGT_CONTAINER=kopia; TGT[$uid|config]=/config/uso-$uid.config; TGT[$uid|name]=WD\n$pre target_kopia_end $uid; echo \$?") . ' 2>&1'));
+    touch("$fake/kend/silent");
+    $silent = $kend('');
+    unlink("$fake/kend/silent");
+    same('usb target (B1): a Kopia process of the target that can\'t be ended in the time given - 1 (the caller leaves the disk mounted), the process untouched; '
+        . 'Docker not answering - the host\'s list (none of this target: 0); given its time - ended, 0',
+        ['1', true, '0', '0', false],
+        [$kend('UB_TGT_KOPIA_END=0;'), proc_get_status($sleeper)['running'], $silent, $kend(''), proc_get_status($sleeper)['running']]);
+    proc_terminate($sleeper, SIGKILL);
+    proc_close($sleeper);
     // --- a mount that fails: said, nothing asked of Kopia
     $knob('mount-fails', '1');
     [$code, $out] = $run();
@@ -77607,10 +77703,44 @@ SH);
     @mkdir("$tgtRoot/$uid", 0700, true);
     file_put_contents("$tgtRoot/$uid/stray", 'x');
     [$code, $out] = $run();
-    same('usb target: files in its mount folder with nothing mounted (RAM) - never mounted over, left out (mount), the file untouched',
-        ['mount', [], true], [$usbT($status())['state'] ?? null, $evs(), is_file("$tgtRoot/$uid/stray")], $out . $log());
+    $s = $status();
+    same('usb target (B1): files in its mount folder with nothing mounted (RAM) - never mounted over, left out and said in the office\'s words (target_ram_files: name, the place), an error, the file untouched',
+        ['ram_files', [], true, ['id' => $uid, 'name' => 'WD Elements', 'path' => "$tgtRoot/$uid"], true],
+        [$usbT($s)['state'] ?? null, $evs(), is_file("$tgtRoot/$uid/stray"), $items($s)['target_ram_files'] ?? null, ($s['errors'] ?? 0) > 0], $out . $log());
     unlink("$tgtRoot/$uid/stray");
+    [$code, $out] = $run();
+    same('usb target (B1): the files gone - the next run mounts and copies again', [0, 'ok'], [$code, $usbT($status())['result'] ?? null], $out . $log());
     @rmdir("$tgtRoot/$uid");
+    // review piece 2, S7: at a run's start every mount under the targets' folder nobody holds is let go (a target no longer in
+    // targets.ini, a killed run's); one someone holds (its busy lock) is left alone
+    foreach (['0ddba11a', 'feedf00d'] as $x) {
+        @mkdir("$tgtRoot/$x", 0700, true);
+        @mkdir("$data/state/target-$x", 0700, true);
+    }
+    touch("$data/state/target-feedf00d/busy");
+    $holder = proc_open(['flock', "$data/state/target-feedf00d/busy", 'sleep', '300'], [['file', '/dev/null', 'r'], ['file', '/dev/null', 'w'], ['file', '/dev/null', 'w']], $pp4);
+    for ($i = 0; $i < 50 && trim((string) shell_exec('flock -n ' . escapeshellarg("$data/state/target-feedf00d/busy") . ' true; echo $?')) === '0'; $i++) {
+        usleep(100000);
+    }
+    file_put_contents("$fake/mounts-more", "$fake/dev/old1 $tgtRoot/0ddba11a xfs rw 0 0\n$fake/dev/old2 $tgtRoot/feedf00d xfs rw 0 0\n");
+    [$code, $out] = $run();
+    $left = (string) @file_get_contents("$fake/mounts");
+    same('usb target (S7): stale mounts at the run\'s start - the one nobody holds unmounted first (its folder gone), the held one left alone; the run as ever',
+        [0, 'umount target', false, false, true, true, 'ok'],
+        [$code, $evs()[0] ?? null, str_contains($left, "$tgtRoot/0ddba11a "), is_dir("$tgtRoot/0ddba11a"), str_contains($left, "$tgtRoot/feedf00d "),
+         str_contains($log(), "$tgtRoot/feedf00d and someone holds the target - left alone"), $usbT($status())['result'] ?? null], $out . $log());
+    proc_terminate($holder, SIGKILL);
+    proc_close($holder);
+    exec('pkill -f ' . escapeshellarg("^sleep 300$") . ' 2>/dev/null');
+    unlink("$fake/mounts-more");
+    exec('rm -rf ' . escapeshellarg("$tgtRoot/feedf00d") . ' ' . escapeshellarg("$data/state/target-feedf00d") . ' ' . escapeshellarg("$data/state/target-0ddba11a"));
+    // review piece 2 (nit): its filesystem's UUID names a disk Unraid has assigned - said, never mounted
+    $knob('disks-more', "[\"disk9\"]\ndevice=\"sdx\"\n");
+    [$code, $out] = $run();
+    $s = $status();
+    same('usb target: its UUID names a disk Unraid has assigned - left out (unraid_disk), an error, nothing mounted, Kopia not asked',
+        ['unraid_disk', [], [], true], [$usbT($s)['state'] ?? null, $evs(), $calls("uso-$uid"), ($s['errors'] ?? 0) > 0], $out . $log());
+    $knob('disks-more', null);
     same('targets: every date call one the tests\' clock knows', '', testsClockUnsupported($clock));
 
     // --- «main» in a folder (2.88, the empty-folder trap): its storage counts as not there only when the folder on the
@@ -77766,6 +77896,23 @@ function testTargetDisk(): void
     same('target disk: this server\'s id for the markers - the engine\'s own formula (sha256 of "uso-target:" + the registered GUID in capitals, 16 hex); none without a GUID',
         [substr(hash('sha256', 'uso-target:1234-5678-ABCD-0123456789AB'), 0, 16), null],
         [targetServerId($ctx), targetServerId(['var_ini' => "$tmp/none.ini"])]);
+    // review piece 2: the engine and the agent compute the SAME id from the same var.ini - quoted, unquoted, no registered GUID (the
+    // flash's then), none at all (no id on either side)
+    $lib = escapeshellarg(OFFICE_DIR . '/backup/lib/common.sh');
+    $bad = [];
+    foreach (['quoted' => "regGUID=\"1234-5678-abcd-0123456789AB\"\nflashGUID=\"0000-0000-0000-000000000000\"\n",
+              'unquoted' => "flashGUID=0000-0000-0000-000000000000\nregGUID=1234-5678-abcd-0123456789AB\n",
+              'not registered' => "regGUID=\"\"\nflashGUID=\"0bda-9210-0000-0123456789AB\"\n",
+              'lower case' => "regGUID=\"abcd-ef01-abcd-0123456789ab\"\n",
+              'no GUID' => "mdState=\"STARTED\"\nregGUID=\"\"\nflashGUID=\"\"\n"] as $what => $ini) {
+        file_put_contents("$tmp/parity.ini", $ini);
+        $engine = trim((string) shell_exec('bash -c ' . escapeshellarg("source $lib >/dev/null 2>&1; UB_VAR_INI=" . escapeshellarg("$tmp/parity.ini") . '; target_server_id || echo none') . ' 2>/dev/null'));
+        $agent = targetServerId(['var_ini' => "$tmp/parity.ini"]) ?? 'none';
+        if ($engine !== $agent || !preg_match('/^([0-9a-f]{16}|none)$/D', $agent) || ($agent === 'none') !== ($what === 'no GUID')) {
+            $bad[] = "$what: engine $engine, agent $agent";
+        }
+    }
+    same('target disk: the engine and the agent name this server by the same id from the same var.ini (quoted, unquoted, the flash\'s GUID when none is registered, none)', [], $bad);
     // --- the disks offered
     $lsblk = json_encode(['blockdevices' => [
         ['name' => 'sda', 'path' => '/dev/sda', 'type' => 'disk', 'tran' => 'usb', 'size' => 32000000000, 'rm' => true, 'model' => 'Stick', 'serial' => 'S1',
@@ -77789,6 +77936,13 @@ function testTargetDisk(): void
         [null, true, true, false, false],
         [targetMapping($insp(null), $ctx), targetMapping($insp($m(true, 'rslave')), $ctx)['ok'], targetMapping($insp($m(true, 'slave')), $ctx)['ok'],
          targetMapping($insp($m(false, 'rslave')), $ctx)['ok'], targetMapping($insp($m(true, 'rprivate')), $ctx)['ok']]);
+    // review piece 2: a folder above the targets' folder mapped Read/Write - Slave counts as well (the engine's rule) - never «/»
+    $up = fn (string $src, string $dst) => ['Type' => 'bind', 'Source' => $src, 'Destination' => $dst, 'RW' => true, 'Propagation' => 'rslave'];
+    same('target disk: the mapping of a folder above the targets\' folder - ok, and where the targets appear inside; the deepest mapping wins; «/» or a sibling never',
+        [[true, '/host/root'], [false, '/uso-targets'], null, null],
+        [[targetMapping($insp($up($tmp, '/host')), $ctx)['ok'] ?? null, targetMapping($insp($up($tmp, '/host')), $ctx)['target'] ?? null],
+         (fn ($x) => [$x['ok'] ?? null, $x['target'] ?? null])(targetMapping(['Mounts' => [$up($tmp, '/host'), $m(false, 'rslave')]], $ctx)),
+         targetMapping($insp($up('/', '/hostroot')), $ctx), targetMapping($insp($up("$tmp/roo", '/x')), $ctx)]);
     // --- the marker
     $sid = (string) targetServerId($ctx);
     $mk = ['v' => 1, 'id' => '5e5e0001', 'mode' => 'kopia', 'server_id' => $sid, 'server_name' => 'Test', 'created' => '2026-12-06T14:02'];
@@ -77808,6 +77962,43 @@ function testTargetDisk(): void
          (function () use ($tmp, $ctx) { @mkdir("$tmp/state/target-5e5e0001", 0700, true); file_put_contents("$tmp/state/target-5e5e0001/disk.json", '{"v":1,"id":"aaaaaaaa","present":true}'); return targetDiskState('5e5e0001', $ctx); })(),
          (function () use ($tmp, $ctx) { file_put_contents("$tmp/state/target-5e5e0001/disk.json", '{"v":1,"id":"5e5e0001","present":true,"mounted":false,"safe_to_unplug":true,"dev":"sdx1"}');
              $d = targetDiskState('5e5e0001', $ctx); return [$d['present'], $d['mounted'], $d['safe_to_unplug'], $d['dev']]; })()]);
+    // --- review piece 2, B1: agent.sh at the array stop - never lets a disk go under whoever uses it
+    $rel = "$tmp/rel";
+    $rroot = "$rel/targets";
+    $rub = "$rel/data/unraid-backup";
+    foreach (["$rel/bin", "$rroot/aaaa0001", "$rroot/aaaa0002", "$rroot/aaaa0003", "$rroot/aaaa0004", "$rub/state/target-aaaa0001", "$rub/state/target-aaaa0002"] as $d) {
+        @mkdir($d, 0700, true);
+    }
+    // umount: aaaa0003 and aaaa0004 are busy (only -l lets them go); pgrep: a Kopia works through aaaa0004's config file
+    file_put_contents("$rel/bin/umount", "#!/bin/bash\nt=\"\${@: -1}\"\nif [[ \"\$t\" == */aaaa000[34] && \"\$1\" != -l ]]; then echo \"busy \${t##*/}\" >>'$rel/calls'; exit 32; fi\n"
+        . "echo \"umount \$([[ \"\$1\" == -l ]] && echo '-l ')\${t##*/}\" >>'$rel/calls'\n");
+    file_put_contents("$rel/bin/pgrep", "#!/bin/bash\necho \"pgrep \${@: -1}\" >>'$rel/calls'\n[[ \"\${@: -1}\" == *uso-aaaa0004* ]]\n");
+    file_put_contents("$rel/bin/timeout", "#!/bin/bash\nwhile [[ \"\$1\" == -* ]]; do shift 2; done; shift; exec \"\$@\"\n");
+    foreach (['umount', 'pgrep', 'timeout'] as $b) {
+        chmod("$rel/bin/$b", 0755);
+    }
+    file_put_contents("$rub/targets.ini", "[target \"aaaa0003\"]\nkind = usb\nconfig = /config/uso-aaaa0003.config\n[target \"aaaa0004\"]\nkind = usb\nconfig = /config/uso-aaaa0004.config\n");
+    file_put_contents("$rel/mounts", implode('', array_map(fn ($i) => "/dev/sdx$i $rroot/aaaa000$i xfs rw 0 0\n", [1, 2, 3, 4])) . "/dev/sdz1 /elsewhere xfs rw 0 0\n");
+    touch("$rub/state/target-aaaa0001/busy");
+    touch("$rub/state/target-aaaa0002/busy");
+    $holder = proc_open(['flock', "$rub/state/target-aaaa0001/busy", 'sleep', '297'], [['file', '/dev/null', 'r'], ['file', '/dev/null', 'w'], ['file', '/dev/null', 'w']], $hp);
+    for ($i = 0; $i < 50 && trim((string) shell_exec('flock -n ' . escapeshellarg("$rub/state/target-aaaa0001/busy") . ' true; echo $?')) === '0'; $i++) {
+        usleep(100000);
+    }
+    $out = trim((string) shell_exec('USO_TARGETS_ROOT=' . escapeshellarg($rroot) . ' bash -c ' . escapeshellarg('source ' . escapeshellarg(OFFICE_DIR . '/plugin/scripts/agent.sh')
+        . '; LOG=' . escapeshellarg("$rel/agent.log") . '; PROC_MOUNTS=' . escapeshellarg("$rel/mounts") . '; PATH=' . escapeshellarg("$rel/bin") . ':$PATH; data_dir() { echo '
+        . escapeshellarg("$rel/data") . '; }; targets_release; echo "rc=$?"') . ' 2>&1'));
+    proc_terminate($holder, SIGKILL);
+    proc_close($holder);
+    exec('pkill -f ' . escapeshellarg('^sleep 297$') . ' 2>/dev/null');
+    $rlog = (string) @file_get_contents("$rel/agent.log");
+    same('agent.sh targets_release (B1): a target someone holds (its busy lock) is left alone - no umount at all; a free one unmounted, its folder gone; a busy one detached '
+        . 'only when no Kopia works through its config file, its folder kept; one with a Kopia still at work stays mounted; nothing elsewhere touched',
+        ['rc=0', ['umount aaaa0002', 'busy aaaa0003', 'pgrep --config-file=/config/uso-aaaa0003\\.config( |$)', 'umount -l aaaa0003', 'busy aaaa0004', 'pgrep --config-file=/config/uso-aaaa0004\\.config( |$)'],
+         [true, false, true, true], true, true, true],
+        [$out, @file("$rel/calls", FILE_IGNORE_NEW_LINES) ?: [], array_map(fn ($i) => is_dir("$rroot/aaaa000$i"), [1, 2, 3, 4]),
+         str_contains($rlog, 'the backup target aaaa0001 is in use'), str_contains($rlog, 'a Kopia process still works on the backup target aaaa0004'),
+         str_contains($rlog, "2 backup target disk(s) let go ($rroot)")], $rlog);
     if (posix_getuid() !== 0) {
         check('target disk: the Consultant\'s repository on it (the secrets\' inbox is root\'s) — not run here', true);
         exec('rm -rf ' . escapeshellarg($tmp));
@@ -77818,7 +78009,9 @@ function testTargetDisk(): void
     $tid = '5e5e0001';
     file_put_contents("$tmp/bin/mount", "#!/bin/bash\necho \"mount \$*\" >> '$tmp/ev'\n[ -f '$tmp/mount-fails' ] && exit 32\ndev=\"\${@: -2:1}\"; mp=\"\${@: -1}\"\n"
         . "cp -a '$tmp/disk/.' \"\$mp/\"\necho \"\$dev \$mp xfs rw 0 0\" >> '$tmp/mounts'\n");
-    file_put_contents("$tmp/bin/umount", "#!/bin/bash\necho \"umount \$*\" >> '$tmp/ev'\nmp=\"\${@: -1}\"\nrm -rf '$tmp/disk'; mkdir '$tmp/disk'; cp -a \"\$mp/.\" '$tmp/disk/'\n"
+    file_put_contents("$tmp/bin/umount", "#!/bin/bash\necho \"umount \$*\" >> '$tmp/ev'\nmp=\"\${@: -1}\"\n"
+        . "if [ -f '$tmp/umount-busy' ]; then [ \"\$1\" = -l ] || exit 32; grep -v \" \$mp xfs \" '$tmp/mounts' > '$tmp/mounts.new'; mv '$tmp/mounts.new' '$tmp/mounts'; exit 0; fi\n"
+        . "rm -rf '$tmp/disk'; mkdir '$tmp/disk'; cp -a \"\$mp/.\" '$tmp/disk/'\n"
         . "find \"\$mp\" -mindepth 1 -delete\ngrep -v \" \$mp xfs \" '$tmp/mounts' > '$tmp/mounts.new'; mv '$tmp/mounts.new' '$tmp/mounts'\n");
     file_put_contents("$tmp/bin/sync", "#!/bin/sh\nexit 0\n");
     file_put_contents("$tmp/bin/docker", "#!/bin/bash\ncase \"\$1\" in version) echo 27.0; exit 0;; restart) echo restart >> '$tmp/ev'; exit 0;;\n"
@@ -77893,7 +78086,29 @@ function testTargetDisk(): void
     same('consultant usb: a new repository only onto a disk with nothing on it - refused, no marker written, unmounted again, Kopia not asked',
         ['ad_target_not_empty', false, ['mount', 'umount'], [], false],
         [$a['error'] ?? null, is_file("$tmp/disk/.uso-target.json"), $ev(), $calls(), $mounted()]);
+    // review piece 2: connect to a disk without the office's marker - its own words (not «only onto an empty disk»)
+    $a = $try(['mode' => 'connect'] + $create, $map);
+    same('consultant usb: connect to a disk that carries no marker - refused in its own words, nothing written, unmounted, Kopia not asked',
+        ['ad_target_no_marker', false, [], false], [$a['error'] ?? null, is_file("$tmp/disk/.uso-target.json"), $calls(), $mounted()]);
     unlink("$tmp/disk/holiday.jpg");
+    // review piece 2, B1: files in the RAM folder underneath the mount point - never mounted over, said as what it is, the files untouched
+    @mkdir("$tmp/root/$tid/kopia", 0700, true);
+    file_put_contents("$tmp/root/$tid/kopia/p0", 'x');
+    $a = $try($create, $map);
+    same('consultant usb: files in the mount folder with nothing mounted (RAM) - refused as target_ram_files with the place, nothing mounted, the files untouched',
+        ['target_ram_files', "$tmp/root/$tid", [], true], [$a['error'] ?? null, $a['params']['path'] ?? null, $ev(), is_file("$tmp/root/$tid/kopia/p0")]);
+    exec('rm -rf ' . escapeshellarg("$tmp/root/$tid"));
+    // ... and a disk only detached (busy): the mount folder stays - never removed after a lazy detach
+    @mkdir("$tmp/root/$tid", 0700, true);
+    file_put_contents("$tmp/mounts", "$tmp/sdx1 $tmp/root/$tid xfs rw 0 0\n", FILE_APPEND);
+    touch("$tmp/umount-busy");
+    @unlink("$tmp/ev");
+    same('target disk: a busy disk is only detached (not «unmounted»), and its mount folder stays; unmounted for real, the folder goes',
+        [false, ['umount', 'umount'], true, true, false],
+        [targetUnmount($tid, $ctx), $ev(), is_dir("$tmp/root/$tid"),
+         (function () use ($tmp, $tid, $ctx) { unlink("$tmp/umount-busy"); file_put_contents("$tmp/mounts", "$tmp/sdx1 $tmp/root/$tid xfs rw 0 0\n", FILE_APPEND); return targetUnmount($tid, $ctx); })(),
+         is_dir("$tmp/root/$tid")]);
+    file_put_contents("$tmp/mounts", "rootfs / rootfs rw 0 0\n");
     // another server's disk
     file_put_contents("$tmp/disk/.uso-target.json", json_encode(['server_id' => str_repeat('f', 16), 'server_name' => 'Elsewhere'] + $mk));
     $before = (string) file_get_contents("$tmp/disk/.uso-target.json");
@@ -77965,7 +78180,7 @@ function testWatchmanTargetExpected(): void
         $run('sdz', $now - 40 * 86400, $now - 40 * 86400 + 5, true), 'junk', ['dev' => 'sdw', 'from' => 'x', 'to' => 1, 'yanked' => true]]]));
     $exp = watchmanTargetExpected($tmp, $now);
     same('watchman expected: only steps in which the disk was pulled, in exactly the engine\'s shape, of the last 30 days; no file, no note',
-        [[['dev' => 'sdx', 'from' => $now - 500, 'to' => $now - 400]], [], []], [$exp, watchmanTargetExpected("$tmp/none", $now), watchmanTargetExpected(null, $now)]);
+        [[['dev' => 'sdx', 'from' => $now - 560, 'to' => $now - 400]], [], []], [$exp, watchmanTargetExpected("$tmp/none", $now), watchmanTargetExpected(null, $now)]);
     $sign = fn (int $t, string $dev) => ['kind' => 'hw_io', 'sign' => 'io', 'thing' => $dev, 'line' => "kernel: I/O error, dev $dev, sector 1", 'time' => $t, 'host' => 'tower'];
     $disks = ['disk1' => ['device' => 'sdb']];
     $booked = function (array $signs, array $expected) use ($disks, $now): array {
@@ -77981,6 +78196,15 @@ function testWatchmanTargetExpected(): void
          $booked([$sign($now - 450, 'sdy')], $exp), $booked([$sign($now - 450, 'sdx')], [])]);
     same('watchman expected: a disk Unraid has assigned is never excused, whatever the note says', ["hw_io:sdb:$day"],
         $booked([$sign($now - 450, 'sdb')], [['dev' => 'sdb', 'from' => $now - 500, 'to' => $now - 400]]));
+    // review piece 2, S3: the excuse starts where the disk last proved fine in its step (last_ok) - a disk that threw errors for
+    // hours before it fell off the bus is failing: those are booked, only the ones after its last good source are the unplugging's
+    file_put_contents("$tmp/state/target-expected.json", json_encode(['interface' => 1, 'runs' => [
+        $run('sdx', $now - 9000, $now - 400, true) + ['last_ok' => $now - 1000], $run('sdv', $now - 9000, $now - 400, true) + ['last_ok' => $now - 99999]]]));
+    $exp = watchmanTargetExpected($tmp, $now);
+    $dayOld = date('Y-m-d', $now - 5000);
+    same('watchman expected (S3): errors of the pulled disk before its last good source are booked, the ones after it not; a last_ok outside the step: the mount counts',
+        [[['dev' => 'sdx', 'from' => $now - 1000, 'to' => $now - 400], ['dev' => 'sdv', 'from' => $now - 9060, 'to' => $now - 400]], ["hw_io:sdx:$dayOld"], []],
+        [$exp, $booked([$sign($now - 5000, 'sdx')], $exp), $booked([$sign($now - 900, 'sdx'), $sign($now - 300, 'sdx')], $exp)]);
     exec('rm -rf ' . escapeshellarg($tmp));
 }
 

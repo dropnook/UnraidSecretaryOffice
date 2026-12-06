@@ -393,6 +393,7 @@
   "errors.ad_target_busy": "Este destino está en uso ahora mismo — una copia escribe en él, o una restauración lo lee. Inténtalo de nuevo cuando termine.",
   "errors.ad_target_foreign": "Este disco USB pertenece a otro destino o a otro servidor ({server}) — no se escribió nada en él.",
   "errors.ad_target_not_empty": "Un repositorio nuevo solo va a un disco USB vacío — en este ya hay archivos o un repositorio. No se cambió nada. Conéctate al repositorio que hay, o vacía antes el disco.",
+  "errors.ad_target_no_marker": "Este disco USB no lleva la marca de la secretaría, así que la secretaría no puede saber que el repositorio que contiene pertenece a este destino — no se cambió nada. Un repositorio creado por la secretaría en un disco lleva la marca; hacerse cargo de un disco de otro lugar es un paso aparte.",
   "errors.ad_kopia_failed": "Kopia dice que no: {output}",
   "errors.ad_kopia_field": "Revisa «{field}».",
   "errors.ad_secret_missing": "Las claves no llegaron (¿enviadas dos veces, o demasiado tarde?). No se cambió nada — vuelve a intentarlo.",

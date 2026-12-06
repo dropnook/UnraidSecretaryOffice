@@ -153,6 +153,7 @@
   "errors.target_absent": "The USB disk of this backup target is not plugged in. Plug it in and try again.",
   "errors.target_mounted_elsewhere": "The USB disk is mounted somewhere else ({path}) — by Unassigned Devices, or by hand. Unmount it there and leave its automount off: the office mounts it itself.",
   "errors.target_mount_failed": "The USB disk could not be mounted at {path}. The office's log says what the server answered.",
+  "errors.target_ram_files": "Files lie in the server's memory at {path}, the place where the office mounts this USB disk – written there while the disk was not mounted. Nothing is mounted over them. They are not on the disk: delete what lies in {path}, or restart the server, then try again.",
   "errors.target_not_mounted": "The USB disk is not mounted right now — nothing was written.",
   "errors.target_no_server_id": "This server's identity could not be read (Unraid's registration), so the office cannot tell whose disk this is — nothing was written. Try again once the array is started.",
   "errors.internal": "Internal error at the messenger's: {detail}",

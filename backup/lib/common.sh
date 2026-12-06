@@ -5768,6 +5768,7 @@ UB_TGT_MARKER=".uso-target.json"
 UB_TGT_REPO_DIR="kopia"                                    # the repository's folder on the disk
 UB_TGT_MOUNT_TIMEOUT="${UB_TGT_MOUNT_TIMEOUT:-60}"         # a mount, an unmount, a sync may take so long (s) - then left
 UB_TGT_MIN_FREE_PCT="${UB_TGT_MIN_FREE_PCT:-5}"            # less room than this (or [general] min_free_gb): nothing goes there
+UB_TGT_MIN_FREE_CAP_GB="${UB_TGT_MIN_FREE_CAP_GB:-50}"     # ... but never more than this wanted: 5 % of 16 TB is 800 GB
 UB_TGT_ABSENT_EVERY="${UB_TGT_ABSENT_EVERY:-604800}"       # a disk not plugged in: said at once, then every 7 days
 UB_TGT_EXPECTED_RUNS="${UB_TGT_EXPECTED_RUNS:-60}"
 declare -gA TGT_DISK=()         # <id>|<key> -> this run's facts of a USB target's disk (dev, device, opened, lazy, yanked)
@@ -5809,6 +5810,14 @@ target_usb_device() {
 # target_mount_src <mount point> -> what is mounted there (the mounts file's last word on it), "" when nothing
 target_mount_src() {
     awk -v t="$1" '{ m = $2; gsub(/\\040/, " ", m); if (m == t) s = $1 } END { if (s != "") print s }' "$UB_MOUNTS_FILE" 2>/dev/null
+}
+# target_disk_gone <id> - (its disk mounted by this step) the disk under the mount is gone: its filesystem's UUID is no
+# longer there, or names another partition than the one mounted - a bridge that fell off the bus and came back under
+# another name (sdb1 -> sdc1) leaves a dead mount behind, the UUID is there again (review piece 2, S1)
+target_disk_gone() {
+    local dev
+    dev="$(target_usb_dev "$1")" || return 0
+    [[ "$(target_mount_src "$(target_mount_point "$1")")" != "$dev" ]]
 }
 # target_mounted_elsewhere <partition> <its own mount point> -> where else it is mounted (Unassigned Devices, by hand)
 target_mounted_elsewhere() {
@@ -5883,6 +5892,16 @@ target_absent_note() {
     return 0
 }
 
+# target_unraid_disk <partition> - the partition belongs to a disk Unraid has assigned (disks.ini: array, pools, the boot
+# device) or is the one mounted at /boot. The kernel (md holds an array disk) and the marker would stop a write there
+# anyway - said here in so many words (the agent's targetUsbDisks() has the same rule)
+target_unraid_disk() {
+    local p="$1" b disk
+    b="${p##*/}"; disk="${b%%[0-9]*}"; [[ "$b" =~ ^(nvme[0-9]+n[0-9]+)p[0-9]+$ ]] && disk="${BASH_REMATCH[1]}"
+    [[ -n "$disk" ]] || return 1
+    [[ "$(target_mounted_elsewhere "$p" "")" == "${UB_BOOT:-/boot}" ]] && return 0
+    [[ -f "$UB_DISKS_INI" ]] && grep -qE "^device=\"?$disk\"?[[:space:]]*\$" "$UB_DISKS_INI" 2>/dev/null
+}
 # target_storage_ready <id> - what the plan can see of the target's storage without touching it (S3: nothing - Kopia
 # says so, target_repo_look). A USB disk: plugged in (its filesystem's UUID is there) and mounted nowhere else.
 # TGT_OK says why not
@@ -5896,6 +5915,13 @@ target_storage_ready() {
                 return 1
             fi
             TGT_DISK[$id|dev]="$dev"; TGT_DISK[$id|device]="$(target_usb_device "$dev")"
+            # plugged in: the absent stretch is over, whether or not its step opens tonight (the mapping missing, mounted
+            # elsewhere) - a disk plugged in for a week and pulled again was not «away for 23 days» (a real run only)
+            target_disk_note "$id" present=yes "seen=$(date +%s)" absent=0 told=0
+            if target_unraid_disk "$dev"; then
+                TGT_OK[$id]="unraid_disk"; TGT_WHY[$id]="its filesystem's UUID names a disk Unraid has assigned, or the boot device ($dev) - never written to"
+                return 1
+            fi
             else_at="$(target_mounted_elsewhere "$dev" "$(target_mount_point "$id")")"
             if [[ -n "$else_at" ]]; then
                 TGT_OK[$id]="mounted_elsewhere"; TGT_WHY[$id]="its disk is mounted at $else_at (Unassigned Devices, or by hand) - the office mounts it itself"
@@ -5923,27 +5949,73 @@ target_marker_check() {
     if [[ "$msid" != "$mine" ]]; then TGT_OK[$id]="other_server"; return 1; fi
     return 0
 }
-# target_unmount <mount point> [lazy] - 0 = unmounted for real, 2 = only detached (umount -l: busy, the limit, the array
-# stop - never waited for), 1 = still mounted. Never blocks: every call has its limit
+# target_unmount <mount point> [lazy|plain] - 0 = unmounted for real, 2 = only detached (umount -l: busy, the limit,
+# the array stop - never waited for), 1 = still mounted. plain: never detached, busy stays mounted. Never blocks: every
+# call has its limit. The caller made sure no Kopia of this target is left in the container (target_kopia_end): a
+# detach under a running upload lets Kopia make its folders anew in the RAM folder underneath and write there. After
+# a detach the mount folder stays (review piece 2, B1): removing it would tear the mount away wherever else it is
+# still seen, and gains nothing - the next step finds it empty and mounts there.
 target_unmount() {
     local mp="$1"
     [[ -n "$(target_mount_src "$mp")" ]] || mountpoint -q "$mp" 2>/dev/null || { rmdir "$mp" 2>/dev/null; return 0; }
     if [[ "${2:-}" != "lazy" ]]; then
         timeout -k 5 "$UB_TGT_MOUNT_TIMEOUT" sync -f "$mp" 2>/dev/null
         if timeout -k 5 "$UB_TGT_MOUNT_TIMEOUT" umount "$mp" 2>/dev/null; then rmdir "$mp" 2>/dev/null; return 0; fi
+        [[ "${2:-}" == "plain" ]] && return 1
     fi
-    if timeout -k 5 20 umount -l "$mp" 2>/dev/null; then rmdir "$mp" 2>/dev/null; return 2; fi
+    timeout -k 5 20 umount -l "$mp" 2>/dev/null && return 2
     return 1
 }
+# target_kopia_pids <config file> -> the Kopia processes in the extra targets' container that work through this config
+# file (host PIDs, one a line) - by that argument, never another repository's. Docker not answering (it is being
+# stopped): the same processes found on the host, their command line beginning with kopia (the client's with docker)
+target_kopia_pids() {
+    local cfg="$1" out pid args re='^(/[^ ]*/)?kopia '
+    [[ -n "$cfg" ]] || return 0
+    if [[ -n "${TGT_CONTAINER:-}" ]] && out="$(timeout 20 docker top "$TGT_CONTAINER" -eo pid,args 2>/dev/null)"; then
+        while read -r pid args; do
+            [[ "$pid" =~ ^[0-9]+$ && " $args " == *" --config-file=$cfg "* ]] && printf '%s\n' "$pid"
+        done <<<"$(tail -n +2 <<<"$out")"
+        return 0
+    fi
+    for pid in $(pgrep -f -- "--config-file=" 2>/dev/null); do
+        args="$(tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null)"
+        [[ "$args" =~ $re && " $args " == *" --config-file=$cfg "* ]] && printf '%s\n' "$pid"
+    done
+    return 0
+}
+# target_kopia_end <id> - before its disk is let go: no Kopia process of this target is left in the container. One
+# still there (its client ended without it - kopia_stop found none, an orphan of a killed run) is ended: SIGINT (Kopia
+# saves a checkpoint), after 10 s SIGTERM, after 15 s SIGKILL - UB_TGT_KOPIA_END s in all. 1 = one is still there:
+# the disk is then NOT detached under it (review piece 2, B1)
+UB_TGT_KOPIA_END="${UB_TGT_KOPIA_END:-25}"
+target_kopia_end() {
+    local id="$1" cfg="${TGT[$1|config]:-}" pids t0=$SECONDS said=""
+    [[ -n "$cfg" ]] || return 0
+    while :; do
+        pids="$(target_kopia_pids "$cfg")"
+        [[ -n "$pids" ]] || return 0
+        (( SECONDS - t0 >= UB_TGT_KOPIA_END )) && return 1
+        [[ -n "$said" ]] || { said=1; log "  Target '${TGT[$id|name]:-$id}': a Kopia process of its is still at work in the container - ended before its disk is let go"; }
+        # shellcheck disable=SC2086
+        if (( SECONDS - t0 >= 15 )); then kill -KILL $pids 2>/dev/null
+        elif (( SECONDS - t0 >= 10 )); then kill -TERM $pids 2>/dev/null
+        else kill -INT $pids 2>/dev/null; fi
+        sleep 1
+    done
+}
 # target_free_low <mount point> -> 0 when the filesystem has less room than the engine wants before it writes there
-# (UB_TGT_MIN_FREE_PCT of its size, or [general] min_free_gb); TGT_FREE_GB = what is free
+# (UB_TGT_MIN_FREE_PCT of its size - at most UB_TGT_MIN_FREE_CAP_GB: a big disk is not «full» with hundreds of GB
+# left -, or [general] min_free_gb); TGT_FREE_GB = what is free
 TGT_FREE_GB=0
 target_free_low() {
-    local size avail
+    local size avail want
     read -r size avail <<<"$(df -P -B1 -- "$1" 2>/dev/null | awk 'NR == 2 { print $2, $4 }')"
     is_uint "$size" && is_uint "$avail" && (( size > 0 )) || return 1         # not to be had: never «full»
     TGT_FREE_GB=$(( avail / 1073741824 ))
-    (( avail * 100 < size * UB_TGT_MIN_FREE_PCT )) && return 0
+    want=$(( size / 100 * UB_TGT_MIN_FREE_PCT ))
+    (( want > UB_TGT_MIN_FREE_CAP_GB * 1073741824 )) && want=$(( UB_TGT_MIN_FREE_CAP_GB * 1073741824 ))
+    (( avail < want )) && return 0
     is_uint "${MIN_FREE_GB:-}" && (( avail < MIN_FREE_GB * 1073741824 )) && return 0
     return 1
 }
@@ -5970,14 +6042,25 @@ target_storage_open() {
     # whoever reads the target holds its busy lock (the engine has it now)
     if [[ -n "$(target_mount_src "$mp")" ]]; then
         log "  Target '$name': a mount an earlier run left at $mp - released first"
+        if ! target_kopia_end "$id"; then
+            TGT_OK[$id]="mount"; err "Target '$name': a Kopia process an earlier run left still works on its disk and could not be ended - nothing goes there"; return 1
+        fi
         target_unmount "$mp"; (( $? == 1 )) && { TGT_OK[$id]="mount"; return 1; }
     fi
     if [[ -e "$mp" && ( -L "$mp" || ! -d "$mp" ) ]] || ! mkdir -p -m 0700 "$mp" 2>/dev/null; then TGT_OK[$id]="mount"; return 1; fi
     if [[ -n "$(ls -A -- "$mp" 2>/dev/null)" ]]; then
-        # files in the RAM folder underneath (someone wrote there while nothing was mounted): never mounted over
-        TGT_OK[$id]="mount"; err "Target '$name': its mount folder $mp is not empty (files in RAM) - nothing is mounted over them"; return 1
+        # files in the RAM folder underneath (written while nothing was mounted - Kopia after its disk was detached under
+        # it, say): never mounted over, never deleted from here - said in the office's words with the way out, night
+        # after night until they are gone (review piece 2, B1)
+        TGT_OK[$id]="ram_files"
+        err_code target_ram_files "Target '$name': its mount folder $mp is not empty - files lie there in the server's memory (written while its disk was not mounted). Nothing is mounted over them, nothing goes to the disk. Delete what lies in $mp (it is not on the disk), or restart the server" \
+            id="$id" name="$name" path="$mp"
+        return 1
     fi
     TGT_DISK[$id|opened]="$(date +%s)"
+    # read/write from the start, also before the marker is read: a mount made read-only and remounted read/write stays
+    # read-only inside the Kopia container - a remount does not reach a slave mount (seen on Unraid 7.4.0, 2026-12-06:
+    # every blob write «read-only file system»). The office itself writes nothing before the marker is checked.
     if ! timeout -k 5 "$UB_TGT_MOUNT_TIMEOUT" mount -t xfs -o noatime,nodev,nosuid,noexec "$dev" "$mp" >>"${LOG_FILE:-/dev/null}" 2>&1; then
         TGT_OK[$id]="mount"; rmdir "$mp" 2>/dev/null
         err "Target '$name': its disk ($dev) could not be mounted (see $LOG_FILE) - nothing goes there"; return 1
@@ -6003,34 +6086,49 @@ target_storage_open() {
     return 0
 }
 target_storage_close() {
-    local id="$1" name="${TGT[$1|name]:-$1}" mp rc how="" yanked="no" now
+    local id="$1" name="${TGT[$1|name]:-$1}" mp rc how="" yanked="no" now else_at=""
     target_usb "$id" || return 0
     [[ -n "${TGT_DISK[$id|opened]:-}" ]] || return 0
     mp="$(target_mount_point "$id")"
     now="$(date +%s)"
-    if [[ -n "${TGT_DISK[$id|mounted]:-}" ]] && ! target_usb_dev "$id" >/dev/null; then
-        # mounted by this step and gone now: pulled (or its bridge fell off the bus) while it was open
+    if [[ -n "${TGT_DISK[$id|mounted]:-}" ]] && target_disk_gone "$id"; then
+        # mounted by this step and gone now: pulled, or its bridge fell off the bus (and maybe came back under another
+        # name) while it was open
         yanked="yes"
-        warn_code target_yanked "The USB disk '$name' was unplugged while the office had it open - its copy of this run is not complete. Plug it in again; the next run goes on (Kopia keeps what arrived)" id="$id" name="$name"
+        warn_code target_yanked "The USB disk '$name' was unplugged, or lost its connection, while the office had it open - its copy of this run is not complete. Plug it in again; the next run goes on (Kopia keeps what arrived)" id="$id" name="$name"
     fi
     [[ "${ARRAY_STOP:-no}" == "yes" || "$yanked" == "yes" ]] && how="lazy"
     [[ -z "$how" ]] && declare -F array_stopping >/dev/null && array_stopping && how="lazy"
-    target_unmount "$mp" "$how"; rc=$?
+    # never let go under a Kopia still writing there (review piece 2, B1): a detached storage path is made anew by
+    # Kopia - in the RAM folder underneath. One that can't be ended: the disk stays mounted, said
+    if target_kopia_end "$id"; then
+        target_unmount "$mp" "$how"; rc=$?
+    else
+        rc=4
+        warn "Target '$name': a Kopia process still works on its disk and could not be ended - the disk stays mounted (the next run lets it go); don't unplug it"
+    fi
+    # unmounted here, but mounted somewhere else meanwhile (Unassigned Devices' «Mount», by hand): the filesystem is
+    # still live - never «may be unplugged» (review piece 2, S2)
+    if (( rc == 0 )) && [[ "$yanked" != "yes" && -n "${TGT_DISK[$id|dev]:-}" ]] && else_at="$(target_mounted_elsewhere "${TGT_DISK[$id|dev]}" "$mp")" && [[ -n "$else_at" ]]; then
+        rc=3
+        warn_code target_mounted_elsewhere "Target '$name': its disk is mounted at $else_at as well (Unassigned Devices, or by hand) - don't unplug it before it is unmounted there; the office mounts it itself" id="$id" name="$name"
+    fi
     case "$rc" in
         0) [[ -n "${TGT_DISK[$id|mounted]:-}" ]] && log "  Target '$name': unmounted - the disk may be unplugged" ;;
         2) [[ "$yanked" == "yes" || "$how" == "lazy" ]] || warn "Target '$name': its disk was busy - only detached (it lets go once nobody uses it); wait before unplugging"
            [[ "$how" == "lazy" ]] && log "  Target '$name': detached (umount -l)" ;;
+        3|4) ;;
         *) warn "Target '$name': its disk could not be unmounted ($mp) - don't unplug it" ;;
     esac
-    target_expected_write "$id" "${TGT_DISK[$id|opened]}" "$now" "$yanked"
+    target_expected_write "$id" "${TGT_DISK[$id|opened]}" "$now" "$yanked" "${TGT_DISK[$id|last_ok]:-}"
     if [[ "$yanked" == "yes" ]]; then
         target_disk_note "$id" present=no mounted=no safe=yes
     elif [[ "${TGT_RESULT[$id]:-}" =~ ^(ok|warnings)$ ]]; then
         target_disk_note "$id" present=yes mounted=no "safe=$( (( rc == 0 )) && echo yes || echo no)" "copy=$now" "seen=$now"
     else
-        target_disk_note "$id" present=yes "mounted=$( (( rc == 1 )) && echo yes || echo no)" "safe=$( (( rc == 0 )) && echo yes || echo no)" "seen=$now"
+        target_disk_note "$id" present=yes "mounted=$( (( rc == 1 || rc == 4 )) && echo yes || echo no)" "safe=$( (( rc == 0 )) && echo yes || echo no)" "seen=$now"
     fi
-    TGT_DISK[$id|opened]=""; TGT_DISK[$id|mounted]=""
+    TGT_DISK[$id|opened]=""; TGT_DISK[$id|mounted]=""; TGT_DISK[$id|last_ok]=""
     return 0
 }
 # target_storage_there <id> - the empty-folder guard: the storage the repository lies in is really there. S3: nothing to
@@ -6067,15 +6165,46 @@ target_full_now() {
     (( avail < ${UB_TGT_FULL_BYTES:-67108864} ))
 }
 
-# target_expected_write <id> <from> <to> <yanked yes|no> - state/target-expected.json: what whoever watches the server
+# targets_stale_release - at a real run's start, under the engine's lock (review piece 2, S7; spec 8.12): every mount
+# under the targets' folder that nobody holds is let go - a run killed with its disk mounted and the disk absent since,
+# a target taken out of targets.ini, a step that never opens (the mapping broken). A target someone holds (its busy
+# lock: Mr. Restori reading it) is left alone. A target the engine knows: its Kopia ended first, then unmounted
+# (detached when busy); one it doesn't know: unmounted only when nothing uses it
+targets_stale_release() {
+    local mp id rc
+    [[ "${UB_MODE:-}" == "backup" && "${DRY:-0}" != "1" ]] || return 0
+    while IFS= read -r mp; do
+        [[ -n "$mp" ]] || continue
+        id="${mp#"$UB_TGT_ROOT"/}"
+        [[ "$id" =~ ^[0-9a-f]{8}$ ]] || continue
+        target_busy "$id" && { log "A backup target's disk is mounted at $mp and someone holds the target - left alone"; continue; }
+        if [[ -n "${TGT[$id|config]:-}" ]]; then
+            target_kopia_end "$id" || { warn "A Kopia process an earlier run left still works on the backup target's disk at $mp and could not be ended - left mounted"; continue; }
+            target_unmount "$mp"; rc=$?
+        else
+            target_unmount "$mp" plain; rc=$?
+        fi
+        if (( rc == 1 )); then warn "A backup target's disk an earlier run left mounted at $mp could not be unmounted"
+        else
+            log "A backup target's disk an earlier run left mounted at $mp: $( (( rc == 0 )) && echo "unmounted" || echo "detached (it was busy)")"
+            [[ -f "$UB_STATE/target-$id/disk.json" ]] && target_disk_note "$id" mounted=no "safe=$( (( rc == 0 )) && echo yes || echo no)"
+        fi
+    done <<<"$(awk -v r="$UB_TGT_ROOT/" '{ m = $2; gsub(/\\040/, " ", m); if (index(m, r) == 1) print m }' "$UB_MOUNTS_FILE" 2>/dev/null)"
+    return 0
+}
+
+# target_expected_write <id> <from> <to> <yanked yes|no> [<last_ok>] - state/target-expected.json: what whoever watches the server
 # (the Night Watchman) may expect of a USB target's disk - the office mounted it, wrote to it and let it go in this
 # window; pulled meanwhile, its I/O errors in the log are that unplugging (Mr. Backupsy says target_yanked), no failing
 # hardware. {interface, version, updated, runs: [{run, id, name, dev (sdX), part (sdX1), device (by-id), mount, from,
-# to, yanked}]}, the newest UB_TGT_EXPECTED_RUNS of 30 days. A new file + mv.
+# to, yanked, last_ok}]}, the newest UB_TGT_EXPECTED_RUNS of 30 days. A new file + mv. last_ok (review piece 2, S3):
+# when the disk last proved fine in this step - its last source that ended well, else its mount (from): errors before
+# that are no part of the unplugging (a disk that throws I/O errors for hours and then falls off the bus is failing).
 target_expected_write() {
-    local id="$1" from="$2" to="$3" yanked="$4" f="$UB_STATE/target-expected.json" tmp="$UB_STATE/.target-expected.json.$$" old='{}' part disk
+    local id="$1" from="$2" to="$3" yanked="$4" ok="${5:-}" f="$UB_STATE/target-expected.json" tmp="$UB_STATE/.target-expected.json.$$" old='{}' part disk
     [[ "${UB_MODE:-}" == "backup" && "${DRY:-0}" != "1" ]] || return 0
     is_uint "$from" && is_uint "$to" || return 0
+    is_uint "$ok" && (( ok >= from && ok <= to )) || ok="$from"
     if [[ -s "$f" && ! -L "$f" ]]; then
         old="$(jq -c 'if type == "object" and (.runs | type) == "array" then . else {} end' "$f" 2>/dev/null)" || old='{}'
         [[ -n "$old" ]] || old='{}'
@@ -6083,10 +6212,10 @@ target_expected_write() {
     part="${TGT_DISK[$id|dev]:-}"; part="${part##*/}"
     disk="${part%%[0-9]*}"; [[ "$part" =~ ^(nvme[0-9]+n[0-9]+)p[0-9]+$ ]] && disk="${BASH_REMATCH[1]}"
     if jq -nc --argjson old "$old" --arg run "${TS:-}" --arg id "$id" --arg name "${TGT[$id|name]:-$id}" --arg dev "$disk" --arg part "$part" \
-            --arg device "${TGT_DISK[$id|device]:-}" --arg mount "$(target_mount_point "$id")" --argjson from "$from" --argjson to "$to" \
+            --arg device "${TGT_DISK[$id|device]:-}" --arg mount "$(target_mount_point "$id")" --argjson from "$from" --argjson to "$to" --argjson ok "$ok" \
             --arg yanked "$yanked" --argjson interface "$UB_INTERFACE" --arg version "$UB_VERSION" --argjson keep "$UB_TGT_EXPECTED_RUNS" '
         ([($old.runs // [])[] | select(type == "object" and ((.to // 0) | type) == "number" and .to >= $to - 30 * 86400)]
-         + [{run: $run, id: $id, name: $name, dev: $dev, part: $part, device: $device, mount: $mount, from: $from, to: $to, yanked: ($yanked == "yes")}])
+         + [{run: $run, id: $id, name: $name, dev: $dev, part: $part, device: $device, mount: $mount, from: $from, to: $to, yanked: ($yanked == "yes"), last_ok: $ok}])
         | .[-$keep:] | {interface: $interface, version: $version, updated: $to, runs: .}' >"$tmp" 2>/dev/null && [[ -s "$tmp" ]]; then
         mv -f "$tmp" "$f" 2>/dev/null
     fi
@@ -6234,6 +6363,7 @@ target_check() {
         log "  Target '$name': ${TGT_WHY[$id]:-not ready} - left out"
         case "${TGT_OK[$id]}" in
             absent)            target_absent_note "$id" ;;
+            unraid_disk)       err "Target '$name': ${TGT_WHY[$id]}" ;;
             mounted_elsewhere) warn_code target_mounted_elsewhere "Target '$name': ${TGT_WHY[$id]} - nothing goes there in this run" id="$id" name="$name" ;;
         esac
         return 1

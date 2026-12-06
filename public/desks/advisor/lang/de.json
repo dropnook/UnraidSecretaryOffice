@@ -393,6 +393,7 @@
   "errors.ad_target_busy": "Dieses Backup-Ziel ist gerade in Gebrauch — ein Backup schreibt darauf, oder eine Wiederherstellung liest davon. Versuch es noch einmal, wenn das fertig ist.",
   "errors.ad_target_foreign": "Diese USB-Disk gehört zu einem anderen Backup-Ziel oder einem anderen Server ({server}) — es wurde nichts darauf geschrieben.",
   "errors.ad_target_not_empty": "Ein neues Repository kommt nur auf eine USB-Disk, auf der nichts liegt — auf dieser liegen schon Dateien oder ein Repository. Es wurde nichts geändert. Verbinde dich mit dem Repository, das da ist, oder leere die Disk zuerst.",
+  "errors.ad_target_no_marker": "Diese USB-Disk trägt die Markierung des Sekretariats nicht, deshalb kann das Sekretariat nicht erkennen, dass das Repository darauf zu diesem Backup-Ziel gehört — es wurde nichts geändert. Ein Repository, das das Sekretariat auf einer Disk angelegt hat, trägt die Markierung; eine Disk von anderswo zu übernehmen ist ein eigener Schritt.",
   "errors.ad_kopia_failed": "Kopia sagt nein: {output}",
   "errors.ad_kopia_field": "Bitte «{field}» prüfen.",
   "errors.ad_secret_missing": "Die Schlüssel sind nicht angekommen (doppelt geschickt, oder zu spät?). Nichts wurde geändert — versuch es noch einmal.",

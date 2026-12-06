@@ -393,6 +393,7 @@
   "errors.ad_target_busy": "Cette destination est utilisée en ce moment — une sauvegarde y écrit, ou une restauration la lit. Réessaie quand c'est terminé.",
   "errors.ad_target_foreign": "Ce disque USB appartient à une autre destination ou à un autre serveur ({server}) — rien n'y a été écrit.",
   "errors.ad_target_not_empty": "Un nouveau dépôt ne va que sur un disque USB vide — celui-ci contient déjà des fichiers ou un dépôt. Rien n'a été changé. Connecte-toi au dépôt qui s'y trouve, ou vide d'abord le disque.",
+  "errors.ad_target_no_marker": "Ce disque USB ne porte pas la marque du secrétariat, le secrétariat ne peut donc pas savoir que le dépôt qui s'y trouve appartient à cette destination — rien n'a été changé. Un dépôt créé par le secrétariat sur un disque porte la marque ; reprendre un disque venu d'ailleurs est une étape à part.",
   "errors.ad_kopia_failed": "Kopia dit non : {output}",
   "errors.ad_kopia_field": "Vérifie « {field} ».",
   "errors.ad_secret_missing": "Les clés ne sont pas arrivées (envoyées deux fois, ou trop tard ?). Rien n'a été changé — réessaie.",

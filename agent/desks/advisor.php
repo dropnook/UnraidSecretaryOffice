@@ -1597,11 +1597,12 @@ function advisorKopiaRepo(array $r, ?string $inbox = null, ?array $target = null
  * while a backup writes there or Mr. Restori reads it), the container's mapping of the targets' folder Read/Write -
  * Slave (ad_target_mapping: his advice says what to add; nothing of a running container is ever changed from here),
  * the disk plugged in and mounted by the office itself, its marker - this target's and this server's; a new
- * repository's disk without one gets it, but only a disk with nothing on it (ad_target_not_empty) -, and the RAM
+ * repository's disk without one gets it, but only a disk with nothing on it (ad_target_not_empty; connect to a disk
+ * without a marker: ad_target_no_marker) -, and the RAM
  * guard: the marker seen from INSIDE the container (ad_target_not_visible) - else Kopia would create the repository in
  * the RAM folder underneath. Whatever refuses lets the disk go again. $k['usb_ctx']: the tests' own places.
  *
- * @return array{lock: mixed, mount: string, label: string, fs_uuid: string, ctx: array}
+ * @return array{lock: mixed, mount: string, mounted: bool, label: string, fs_uuid: string, ctx: array}
  */
 function advisorKopiaUsbOpen(string $tid, array $k, string $mode, array $r): array
 {
@@ -1624,7 +1625,10 @@ function advisorKopiaUsbOpen(string $tid, array $k, string $mode, array $r): arr
         }
         if ($whose === 'none') {
             // connect: a disk that carries the office's repository carries its marker. create: only onto an empty disk
-            if ($mode !== 'create' || count(@scandir($mount) ?: []) > 2) {
+            if ($mode !== 'create') {
+                throw new Problem('ad_target_no_marker');
+            }
+            if (count(@scandir($mount) ?: []) > 2) {
                 throw new Problem('ad_target_not_empty');
             }
             targetMarkerWrite($tid, $mount, null, $ctx);

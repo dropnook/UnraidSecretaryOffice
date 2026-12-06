@@ -153,6 +153,7 @@
   "errors.target_absent": "Le disque USB de cette destination n'est pas branché. Branche-le et réessaie.",
   "errors.target_mounted_elsewhere": "Le disque USB est monté ailleurs ({path}) — par Unassigned Devices ou à la main. Démonte-le là-bas et laisse son montage automatique éteint : le secrétariat le monte lui-même.",
   "errors.target_mount_failed": "Le disque USB n'a pas pu être monté sous {path}. Le journal du secrétariat dit ce que le serveur a répondu.",
+  "errors.target_ram_files": "Des fichiers se trouvent dans la mémoire du serveur sous {path} – l'endroit où le secrétariat monte ce disque USB. Ils y ont été écrits alors que le disque n'était pas monté. Rien n'est monté par-dessus. Ils ne sont pas sur le disque : supprime ce qui se trouve sous {path}, ou redémarre le serveur, puis réessaie.",
   "errors.target_not_mounted": "Le disque USB n'est pas monté en ce moment — rien n'a été écrit.",
   "errors.target_no_server_id": "L'identité de ce serveur n'a pas pu être lue (l'enregistrement d'Unraid) ; le secrétariat ne peut donc pas dire à qui est ce disque — rien n'a été écrit. Réessaie une fois l'array démarré.",
   "errors.internal": "Erreur interne chez le coursier : {detail}",

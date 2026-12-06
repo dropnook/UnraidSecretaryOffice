@@ -190,8 +190,8 @@ function targetBusyFree(mixed $h): void
 /**
  * Mounts a target's disk at its mount point (XFS; read-only for a reader). The caller holds the target's lock. Refuses
  * (Problem): not plugged in (target_absent), mounted elsewhere (target_mounted_elsewhere: path), something else at its
- * mount point or files in the RAM folder underneath (target_mount_failed). Already mounted from that partition: left
- * as it is. Returns the mount point.
+ * mount point (target_mount_failed), files in the RAM folder underneath (target_ram_files: never mounted over, never
+ * deleted from here). Already mounted from that partition: left as it is. Returns the mount point.
  */
 function targetMount(string $id, string $fsUuid, bool $readOnly = false, array $ctx = []): string
 {
@@ -205,9 +205,11 @@ function targetMount(string $id, string $fsUuid, bool $readOnly = false, array $
     if ($src === $dev) {
         return $mount;
     }
-    if ($src !== null || is_link($mount) || (file_exists($mount) && !is_dir($mount)) || (!is_dir($mount) && !@mkdir($mount, 0700, true))
-        || count(@scandir($mount) ?: []) > 2) {
+    if ($src !== null || is_link($mount) || (file_exists($mount) && !is_dir($mount)) || (!is_dir($mount) && !@mkdir($mount, 0700, true))) {
         throw new Problem('target_mount_failed', ['path' => $mount]);
+    }
+    if (count(@scandir($mount) ?: []) > 2) {
+        throw new Problem('target_ram_files', ['path' => $mount]);
     }
     [$exit, , $err] = run(['mount', '-t', 'xfs', '-o', 'noatime,nodev,nosuid,noexec' . ($readOnly ? ',ro' : ''), $dev, $mount], TARGET_MOUNT_WAIT);
     if ($exit !== 0 || targetMountSource($mount, $ctx) !== $dev) {
@@ -220,7 +222,10 @@ function targetMount(string $id, string $fsUuid, bool $readOnly = false, array $
 
 /**
  * Unmounts a target's disk: synced and unmounted, each with its limit; busy or over the limit: detached lazily, never
- * waited for. true = unmounted for real («may be unplugged»), false = only detached, or still there.
+ * waited for. true = unmounted for real («may be unplugged»), false = only detached, or still there. The caller's
+ * Kopia calls have ended (they are synchronous) - a disk is never detached under a Kopia still writing there, it
+ * would make its folders anew in the RAM folder underneath. After a detach the mount folder stays (the engine's
+ * target_unmount: the same rule).
  */
 function targetUnmount(string $id, array $ctx = []): bool
 {
@@ -233,7 +238,6 @@ function targetUnmount(string $id, array $ctx = []): bool
     [$exit] = run(['umount', $mount], TARGET_MOUNT_WAIT);
     if ($exit !== 0) {
         run(['umount', '-l', $mount], 20);
-        @rmdir($mount);
         logLine("Target $id: its disk was busy - detached lazily ($mount)");
         return false;
     }
@@ -244,20 +248,26 @@ function targetUnmount(string $id, array $ctx = []): bool
 /**
  * The Kopia container's mapping of the folder the targets are mounted in, from its inspect: null when it maps none;
  * 'ok' only read/write and as a slave (or shared) — a disk mounted after the container started reaches it only then.
+ * A folder above it mapped (never «/») counts as well, the deepest one — the engine's rule (target_mapping_ok, k_map):
+ * `target` is then where the targets' folder appears inside.
  *
  * @return array{host: string, target: string, rw: bool, slave: bool, ok: bool}|null
  */
 function targetMapping(array $inspect, array $ctx = []): ?array
 {
     $root = $ctx['root'] ?? TARGET_ROOT;
+    $best = null;
+    $len = -1;
     foreach ((array) ($inspect['Mounts'] ?? []) as $m) {
-        if (is_array($m) && ($m['Type'] ?? 'bind') === 'bind' && rtrim((string) ($m['Source'] ?? ''), '/') === $root) {
+        $src = is_array($m) && ($m['Type'] ?? 'bind') === 'bind' ? rtrim((string) ($m['Source'] ?? ''), '/') : '';
+        if ($src !== '' && ($src === $root || str_starts_with($root, "$src/")) && strlen($src) > $len) {
             $rw = !empty($m['RW']);
             $slave = in_array((string) ($m['Propagation'] ?? ''), ['slave', 'rslave', 'shared', 'rshared'], true);
-            return ['host' => $root, 'target' => rtrim((string) ($m['Destination'] ?? ''), '/') ?: '/', 'rw' => $rw, 'slave' => $slave, 'ok' => $rw && $slave];
+            $len = strlen($src);
+            $best = ['host' => $root, 'target' => rtrim((string) ($m['Destination'] ?? ''), '/') . substr($root, $len) ?: '/', 'rw' => $rw, 'slave' => $slave, 'ok' => $rw && $slave];
         }
     }
-    return null;
+    return $best;
 }
 
 /**

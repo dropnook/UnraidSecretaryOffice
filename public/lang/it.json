@@ -153,6 +153,7 @@
   "errors.target_absent": "Il disco USB di questa destinazione non è collegato. Collegalo e riprova.",
   "errors.target_mounted_elsewhere": "Il disco USB è montato altrove ({path}) — da Unassigned Devices o a mano. Smontalo lì e lascia spento il suo automount: la segreteria lo monta da sé.",
   "errors.target_mount_failed": "Non è stato possibile montare il disco USB in {path}. Il registro della segreteria dice che cosa ha risposto il server.",
+  "errors.target_ram_files": "In {path} ci sono file nella memoria del server – il punto in cui la segreteria monta questo disco USB. Sono stati scritti mentre il disco non era montato. Sopra di essi non viene montato niente. Non sono sul disco: elimina ciò che si trova in {path}, oppure riavvia il server, poi riprova.",
   "errors.target_not_mounted": "Il disco USB non è montato in questo momento — non è stato scritto niente.",
   "errors.target_no_server_id": "Non è stato possibile leggere l'identità di questo server (la registrazione di Unraid), quindi la segreteria non sa dire di chi è questo disco — non è stato scritto niente. Riprova quando l'array è avviato.",
   "errors.internal": "Errore interno del fattorino: {detail}",

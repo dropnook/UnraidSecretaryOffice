@@ -74,9 +74,11 @@ const WATCH_SIGN_YANK_GRACE = 600;
  * step with the disk mounted - its device then, from, to, and whether it was pulled in the step). Only entries in
  * exactly the engine's shape count; only the pulled ones matter here: a disk unplugged while the office wrote to it
  * leaves read/write errors of that device in the log - Mr. Backupsy says it (target_yanked), it is no failing disk.
- * A step that ended in order excuses nothing: errors of a disk that stayed plugged in are real.
+ * A step that ended in order excuses nothing: errors of a disk that stayed plugged in are real. And the excuse starts
+ * where the disk last proved fine in that step (`last_ok`: its last source that ended well; none: a minute before
+ * its mount) - a disk that throws errors for hours and then falls off the bus is failing, and its errors are booked.
  *
- * @return list<array{dev: string, from: int, to: int}>
+ * @return list<array{dev: string, from: int, to: int}>  from: errors from then on are the unplugging's
  */
 function watchmanTargetExpected(?string $engineDir, int $now): array
 {
@@ -86,7 +88,8 @@ function watchmanTargetExpected(?string $engineDir, int $now): array
     foreach (is_array($j['runs'] ?? null) ? $j['runs'] : [] as $r) {
         if (is_array($r) && ($r['yanked'] ?? null) === true && is_string($r['dev'] ?? null) && preg_match('/^[a-z][a-z0-9]{1,15}$/D', $r['dev'])
             && is_int($r['from'] ?? null) && is_int($r['to'] ?? null) && $r['from'] <= $r['to'] && $r['to'] <= $now + 300 && $r['to'] > $now - 30 * 86400) {
-            $out[] = ['dev' => $r['dev'], 'from' => $r['from'], 'to' => $r['to']];
+            $ok = is_int($r['last_ok'] ?? null) && $r['last_ok'] > $r['from'] && $r['last_ok'] <= $r['to'] ? $r['last_ok'] : null;
+            $out[] = ['dev' => $r['dev'], 'from' => $ok ?? $r['from'] - 60, 'to' => $r['to']];
         }
     }
     return $out;
@@ -145,7 +148,7 @@ function watchmanSignsCompare(array &$book, array &$st, array $signs, string $ho
                 break;
             case 'hw_io':
                 $d = watchmanSignDisk($thing, $disks);
-                if ($d['disk'] === null && array_filter($expected, fn ($x) => $x['dev'] === $d['dev'] && $t >= $x['from'] - 60 && $t <= $x['to'] + WATCH_SIGN_YANK_GRACE)) {
+                if ($d['disk'] === null && array_filter($expected, fn ($x) => $x['dev'] === $d['dev'] && $t >= $x['from'] && $t <= $x['to'] + WATCH_SIGN_YANK_GRACE)) {
                     break;                  // a backup target's USB disk, pulled in its step: said by Mr. Backupsy, no failing disk
                 }
                 $new = watchmanSignBump($book, 'hw_io', "hw_io:{$d['dev']}:$day", $t, 1, $d, $line);

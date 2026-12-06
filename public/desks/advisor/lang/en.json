@@ -393,6 +393,7 @@
   "errors.ad_target_busy": "This backup target is in use right now — a backup writes to it, or a restore reads from it. Try again when that is done.",
   "errors.ad_target_foreign": "This USB disk belongs to another backup target or another server ({server}) — nothing was written to it.",
   "errors.ad_target_not_empty": "A new repository goes only onto a USB disk with nothing on it — this one holds files or a repository already. Nothing was changed. Connect to the repository that is there, or empty the disk first.",
+  "errors.ad_target_no_marker": "This USB disk does not carry the office's mark, so the office cannot tell that the repository on it belongs to this backup target — nothing was changed. A repository the office created on a disk carries the mark; taking over a disk from elsewhere is a step of its own.",
   "errors.ad_kopia_failed": "Kopia said no: {output}",
   "errors.ad_kopia_field": "Please check «{field}».",
   "errors.ad_secret_missing": "The keys didn't arrive (sent twice, or too late?). Nothing was changed — try again.",

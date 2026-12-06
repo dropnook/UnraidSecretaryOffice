@@ -526,17 +526,47 @@ restored_release() {
 
 # Array stopping: a backup target's USB disk the office mounted itself under its targets/ folder in /mnt/addons (the
 # backup engine for a target's step, Mr. Restori reading one; engine 2.88) - let go now, after the jobs that use it were
-# told to end: unmounted (5 s at most - emhttp waits for this script), else detached lazily; never waited for. A live
-# backup run does the same for its own on its way out. Nothing mounted there - nothing done (one read of /proc/mounts).
+# told to end. NEVER under whoever still uses it (review piece 2, B1): a Kopia upload goes on for up to a minute after
+# the stop began (the engine looks every few seconds, then gives Kopia time for its checkpoint) - with its disk
+# detached under it Kopia makes its folders anew in the RAM folder underneath and writes there, and every later run
+# finds «files in RAM» at the mount folder. So:
+#   - a target someone holds (state/target-<id>/busy, flock - the engine's step, a reader): left alone - its holder
+#     lets the disk go itself once its Kopia has ended (the engine: target_storage_close);
+#   - nobody holds it: unmounted (5 s at most - emhttp waits for this script);
+#   - busy all the same: detached lazily only when no Kopia process works through that target's config file (an
+#     orphan of a killed run) - else left mounted too. The mount folder stays after a detach.
+# A disk left mounted here keeps nothing of the array busy (a USB disk under /mnt/addons, RAM); the engine's next run
+# lets it go (targets_stale_release). Nothing mounted there - nothing done (one read of /proc/mounts).
 targets_release() {
-    local root=$TARGETS_ROOT mnt n=0
+    local root=$TARGETS_ROOT mnt id ub busy cfg pat n=0
     [[ "$root" == /?* && "$root" != *[[:space:]]* && "$root" != */ ]] || return 0
     while IFS= read -r mnt; do
         mnt=${mnt//\\040/ }
         [[ "$mnt" == "$root"/* ]] || continue
-        timeout -k 1 5 umount "$mnt" 2>/dev/null || umount -l "$mnt" 2>/dev/null
-        rmdir "$mnt" 2>/dev/null
-        n=$((n + 1))
+        [[ -n "${ub:-}" ]] || ub="$(data_dir)/unraid-backup"
+        id=${mnt#"$root"/}
+        busy="$ub/state/target-$id/busy"
+        if [[ "$id" =~ ^[0-9a-f]{8}$ && -f "$busy" && ! -L "$busy" ]] && ! flock -n "$busy" true 2>/dev/null; then
+            echo "$(date '+%F %T') array stopping: the backup target $id is in use (its lock is held) - whoever uses its disk lets it go itself ($mnt)" >>"$LOG"
+            continue
+        fi
+        if timeout -k 1 5 umount "$mnt" 2>/dev/null; then
+            rmdir "$mnt" 2>/dev/null
+            n=$((n + 1))
+            continue
+        fi
+        # busy, and nobody holds the target: a Kopia still writing there (its client gone) must never lose its disk
+        cfg=""
+        if [[ "$id" =~ ^[0-9a-f]{8}$ && -f "$ub/targets.ini" ]]; then
+            cfg=$(awk -v id="$id" '/^[[:space:]]*\[/ { g = ($0 ~ ("^[[:space:]]*\\[target \"" id "\"\\][[:space:]]*$")); next }
+                                   g && /^[[:space:]]*config[[:space:]]*=/ { v = substr($0, index($0, "=") + 1); gsub(/^[[:space:]]+|[[:space:]]+$/, "", v); print v; exit }' "$ub/targets.ini" 2>/dev/null)
+        fi
+        if [[ "$cfg" =~ ^/[A-Za-z0-9._/-]+$ ]]; then pat="--config-file=${cfg//./\\.}( |\$)"; else pat="--config-file=[^ ]*$id"; fi
+        if pgrep -f -- "$pat" >/dev/null 2>&1; then
+            echo "$(date '+%F %T') array stopping: a Kopia process still works on the backup target $id - its disk stays mounted ($mnt)" >>"$LOG"
+            continue
+        fi
+        umount -l "$mnt" 2>/dev/null && n=$((n + 1))
     done < <(awk -v r="$root/" 'index($2, r) == 1 { print $2 }' "${PROC_MOUNTS:-/proc/mounts}" 2>/dev/null)
     (( n )) && echo "$(date '+%F %T') array stopping: $n backup target disk(s) let go ($root)" >>"$LOG"
     return 0
