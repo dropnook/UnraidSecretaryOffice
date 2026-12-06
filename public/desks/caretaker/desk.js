@@ -989,9 +989,14 @@ function officeSection() {
   const box = el('div', 'box');
   const row = el('div', 'row nocheck');
   const main = el('div', 'row-main');
-  main.appendChild(el('div', 'row-name text', `🗂️ Unraid Secretary Office ${o.version || ''}`));
+  // the running release's day from the plugin's own version (the .plg on the flash: also offline), the newer one's from GitHub
+  const day = typeof o.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(o.day) ? o.day : null;
+  main.appendChild(el('div', 'row-name text', `🗂️ Unraid Secretary Office ${o.version || ''}${day ? ' · ' + T('office_from', { day: fmt.day(day) }) : ''}`));
   const meta = el('div', 'row-meta');
-  if (o.newer) meta.appendChild(el('span', 'chip warn', T('office_newer', { version: o.latest })));
+  if (o.newer) {
+    meta.appendChild(el('span', 'chip warn', Number(o.published) > 0
+      ? T('office_newer_from', { version: o.latest, day: fmt.day(fmt.dayKey(Number(o.published))) }) : T('office_newer', { version: o.latest })));
+  }
   else if (o.latest) meta.appendChild(el('span', 'chip ok', T('office_current')));
   else if (o.error) meta.appendChild(el('span', 'chip quiet', T('office_error.' + o.error)));
   if (o.checked) meta.appendChild(el('span', '', T('office_checked_at', { when: fmt.relative(o.checked) })));
@@ -1013,8 +1018,126 @@ function officeSection() {
   }
   row.appendChild(right);
   box.appendChild(row);
+  const auto = officeAutoRow(o.auto);
+  if (auto) box.appendChild(auto);
+  const notes = officeNotes(o.notes);
+  if (notes) box.appendChild(notes);
   s.appendChild(box);
   return s;
+}
+
+// a fold the user opened or closed stays so while the page lives (every render builds the section anew; partner.js has its own)
+const folds = new Map();
+function keepFold(det, key, open) {
+  det.open = folds.has(key) ? folds.get(key) : open;
+  let shown = det.open;
+  det.addEventListener('toggle', () => {
+    if (det.open === shown) return;
+    shown = det.open;
+    folds.set(key, det.open);
+  });
+  return det;
+}
+
+/**
+ * «Update automatically» (agent: caretaker-autoupdate.php): off by default; the hour (default 04:00) and «Tell me after an
+ * update» (off by default) beside it; what the last day brought under it. Each change is saved at once.
+ */
+function officeAutoRow(a) {
+  if (!a || typeof a !== 'object') return null;
+  const set = { on: a.on === true, hour: Number.isInteger(a.hour) && a.hour >= 0 && a.hour <= 23 ? a.hour : 4, tell: a.tell === true };
+  const r = el('div', 'row nocheck ct-auto');
+  const main = el('div', 'row-main');
+  const save = async (input, change) => {
+    input.disabled = true;
+    const j = await Office.api.post(`${ID}.autoupdate_set`, { ...set, ...change });
+    if (!j.ok) { Office.toast(Office.errorText(j.error, ID), true); input.disabled = false; return; }
+    state = j.state;
+    Office.keepInPlace(null, render);
+    Office.toast(T('office_auto_saved'));
+  };
+  const lab = el('label', 'check');
+  const cb = el('input');
+  cb.type = 'checkbox';
+  cb.checked = set.on;
+  cb.disabled = !Office.agent.running;
+  cb.onchange = () => save(cb, { on: cb.checked });
+  lab.append(cb, el('strong', '', T('office_auto')));
+  const hour = el('select', 'input small');
+  hour.setAttribute('aria-label', T('office_auto_hour_label'));
+  for (let h = 0; h < 24; h++) {
+    const opt = el('option', '', `${String(h).padStart(2, '0')}:00`);
+    opt.value = String(h);
+    hour.appendChild(opt);
+  }
+  hour.value = String(set.hour);
+  hour.disabled = !Office.agent.running || !set.on;
+  hour.onchange = () => save(hour, { hour: Number(hour.value) });
+  const line = el('div', 'ct-auto-line');
+  line.append(lab, el('span', 'ct-auto-word', T('office_auto_at')), hour);
+  const tl = el('label', 'check ct-auto-tell');
+  const tc = el('input');
+  tc.type = 'checkbox';
+  tc.checked = set.tell;
+  tc.disabled = !Office.agent.running || !set.on;
+  tc.onchange = () => save(tc, { tell: tc.checked });
+  tl.append(tc, el('span', '', T('office_auto_tell')));
+  main.append(line, tl, el('div', 'row-detail', T('office_auto_hint')));
+  const last = a.last && typeof a.last === 'object' ? a.last : null;
+  if (last && typeof last.result === 'string' && Office.has(`${ID}.office_auto_last.${last.result}`)) {
+    const why = last.result === 'skipped' ? `office_auto_why.${last.why}` : last.result === 'failed' ? `office_auto_fail.${last.why}` : '';
+    const words = T(`office_auto_last.${last.result}`, { when: fmt.relative(Number(last.time) || 0), from: String(last.from || '?'),
+      why: why && Office.has(`${ID}.${why}`) ? T(why) : String(last.why || '?') });
+    const d = el('div', 'row-meta');
+    const sp = el('span', last.result === 'failed' ? 'chip warn' : '', words);
+    if (Number(last.time) > 0) sp.title = fmt.date(Number(last.time));
+    if (typeof last.detail === 'string' && last.detail) sp.title = `${sp.title ? sp.title + ' · ' : ''}${last.detail}`;
+    d.appendChild(sp);
+    main.appendChild(d);
+  }
+  r.appendChild(main);
+  return r;
+}
+
+/**
+ * The last releases' notes (agent: officeReleaseInfo(), from the .plg on the flash), folded under the version: each
+ * release its head (version · day), its parts («New», «Fixed» …) and their lines — all text nodes, never HTML. English
+ * only: in another language one line says so. The fold stays as the user left it (per browser).
+ */
+function officeNotes(list) {
+  const notes = (Array.isArray(list) ? list : []).filter((r) => r && typeof r.version === 'string' && Array.isArray(r.sections));
+  if (!notes.length) return null;
+  const det = keepFold(el('details', 'ct-notes'), 'office-notes', Office.store('caretaker.notes_open') === '1');
+  det.addEventListener('toggle', () => Office.store('caretaker.notes_open', det.open ? '1' : null));
+  det.appendChild(el('summary', '', T('office_notes', { n: notes.length })));
+  if (Office.lang !== 'en') det.appendChild(el('p', 'role ct-notes-lang', T('office_notes_english')));
+  for (const r of notes) {
+    const one = el('div', 'ct-notes-release');
+    const day = typeof r.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.day) ? r.day : null;
+    one.appendChild(el('div', 'ct-notes-head', day ? `${r.version} · ${fmt.day(day)}` : r.version));
+    for (const sec of r.sections) {
+      if (!sec || !Array.isArray(sec.lines)) continue;
+      if (sec.title) one.appendChild(el('div', 'ct-notes-part', String(sec.title)));
+      let ul = null;
+      let sub = null;
+      for (const l of sec.lines) {
+        if (!l || typeof l.text !== 'string') continue;
+        if (l.kind === 'text') { one.appendChild(el('p', 'ct-notes-text', l.text)); ul = sub = null; continue; }
+        if (!ul) { ul = el('ul', 'ct-notes-list'); one.appendChild(ul); }
+        if (l.kind === 'sub' && ul.lastChild) {
+          if (!sub || sub.parentNode !== ul.lastChild) { sub = el('ul', 'ct-notes-list'); ul.lastChild.appendChild(sub); }
+          sub.appendChild(el('li', '', l.text));
+        } else {
+          ul.appendChild(el('li', '', l.text));
+          sub = null;
+        }
+      }
+    }
+    det.appendChild(one);
+  }
+  const r = el('div', 'row nocheck ct-notes-row');
+  r.appendChild(det);
+  return r;
 }
 
 // ------------------------------------------------------------------ the team

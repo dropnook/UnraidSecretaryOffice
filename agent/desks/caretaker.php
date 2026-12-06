@@ -47,6 +47,7 @@ const CARETAKER_API_QUERY     = '{"query":"{ isSSOEnabled }"}';    // a question
 
 // partner offices (agent/lib/partner.php): pairing, cards, the mutual watch — the door is agent/partner-door.php
 require_once dirname(__DIR__) . '/lib/partner.php';
+require_once __DIR__ . '/caretaker-autoupdate.php';      // «Update automatically» (its constants used below)
 
 desk('caretaker', [
     'start'   => function () { caretakerNewcomersStart(); caretakerScan(); },
@@ -54,6 +55,8 @@ desk('caretaker', [
     'actions' => [
         'refresh'       => fn (array $r) => ['ok' => true, 'state' => caretakerScan()],
         'office_check'  => fn (array $r) => ['ok' => true, 'state' => caretakerScan(true)],
+        // «Update automatically» (caretaker-autoupdate.php): the switch, its hour, «tell me afterwards»
+        'autoupdate_set' => fn (array $r) => caretakerAutoUpdateSet($r),
         'menu_name'     => fn (array $r) => caretakerMenuName(is_string($r['name'] ?? null) ? $r['name'] : '', textField($r, 'place')),
         'notify_set'    => fn (array $r) => caretakerNotifySet($r['on'] ?? null),
         // the notification centre (lib/notifycenter.php): its part of his page, the settings, «Still bis …», a test
@@ -99,7 +102,9 @@ desk('caretaker', [
                   'usonet-leave' => fn (array $args) => usonetLeaveJob(),
                   'usonet-fetch' => fn (array $args) => usonetFetchJob(),
                   // the office's reports: where they stand, asked in the background, news told (lib/report.php, 2026-11-22)
-                  'report-watch' => fn (array $args) => reportWatchJob()],
+                  'report-watch' => fn (array $args) => reportWatchJob(),
+                  // «Update automatically»: Unraid's plugin check + update, through atd (caretaker-autoupdate.php)
+                  CT_AU_JOB      => fn (array $args) => caretakerAutoUpdateJob()],
     'checks'  => fn () => caretakerChecks(),
     'metrics' => fn (): array => caretakerMetrics(readJson(deskFile('caretaker')), staffHired()),
 ]);
@@ -107,6 +112,9 @@ desk('caretaker', [
 function caretakerScan(bool $checkUpdate = false): array
 {
     $office = officeUpdateInfo($checkUpdate);
+    // the running release's day and the last releases' notes, from the .plg on the flash (never GitHub)
+    ['day' => $office['day'], 'notes' => $office['notes']] = officeReleaseInfo();
+    $office['auto'] = caretakerAutoUpdatePublic();
     $t0 = microtime(true);
     $checks = [];
     $staff = [];
@@ -189,6 +197,11 @@ function caretakerTick(): void
     caretakerPartnerTick($now);
     caretakerReportTick($now);
     usonetTick($now);           // the USO network: a newer pinned helper fetched when usonet.sh asks for it
+    try {
+        caretakerAutoUpdateTick($now);      // «Update automatically»: told what finished; at its hour, today's one try
+    } catch (Throwable $e) {
+        logLine('Caretaker: automatic update: ' . $e->getMessage());
+    }
     if ($now - (int) ($GLOBALS['started'] ?? 0) >= CARETAKER_TOUR_AFTER && $now - (int) ($GLOBALS['ctLastScan'] ?? 0) >= CARETAKER_TOUR_EVERY) {
         $GLOBALS['ctLastScan'] = $now;          // a tour that fails isn't tried again every minute
         caretakerScan();

@@ -1419,6 +1419,12 @@ the last 60 history lines only for a source the file has none for. **The file
   **never musts**; his notification history (`notify-log.json`) shows a counted decision's `times` and, for a run's very same
   failure, the 20 h fold (the gate above); params that grow on their own must be named `days`/`size`. **He only pairs partners**; what is sent is Mr.
   Backupsy's level.
+  **«The office»** shows the running release's day and the last releases' notes from the installed .plg on the flash
+  (`officeReleaseInfo()`: its `<CHANGES>`, never GitHub, text nodes only). **«Update automatically»** (caretaker-autoupdate.php)
+  is off by default: once a day at its hour (default 04:00) Unraid's own `plugin check` + `plugin update` through atd — never
+  while the .plg's own update guard would hold it up (its `jobs=` line read from the installed .plg), the mover, a parity
+  check/sync, a rebuild, a stopped array or anyone's `plugin` process runs (the day skipped and logged); one try a day, its
+  lock in RAM; «Updated from x to y» only when ticked (off by default), a failure always, once.
 * **Partner offices** (agent/lib/partner.php; docs/DEVELOPMENT.md «Partner offices inside»): two offices keep each other's
   engine snapshots (ZFS datasets only) — never a master, never automatic failover. `pairs.json` read only in exactly its shape;
   its door always wakes the pool (`wake` written true, never asked); other desks read partner files read-only.
