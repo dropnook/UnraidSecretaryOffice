@@ -51699,6 +51699,21 @@ function testWatchmanNet(): void
     $n = $net();
     same('net round 1: the files of this server\'s own addresses (the loop: Remote syslog server pointing at itself; 127.0.0.1; the ::ffff: form) never read',
         [['127.0.0.1', '192.0.2.20'], ['192.0.2.1']], [(function ($x) { sort($x); return $x; })($n['look']['own'] ?? []), array_keys($n['pos'] ?? [])]);
+    // review 2026-12-06: «Re-learn: the network» clicked while a round is between its look and its lock (here: inside the
+    // round's docker image question, on a copy) — the round leaves the router files' positions as the re-learn set them
+    // (read from the start, learning), never the look's older ones
+    $copy = "$tmp/data-relearn";
+    exec('cp -a ' . escapeshellarg($data) . ' ' . escapeshellarg($copy));
+    $cst = readJson("$copy/state.json") ?? [];
+    $cst['vuln_on'] = true;
+    writeAtomic("$copy/state.json", jsonEncode($cst), 0600);
+    file_put_contents("$src/unraid-version", "version=\"7.4.1\"\n");
+    $between = $paths + ['unraid_version' => "$src/unraid-version", 'kernel' => '6.12.54-Unraid', 'php' => '8.4.28',
+        'vuln_inspect' => function () use ($copy, $now): array { watchmanRelearn(['lan'], false, false, $copy, $now + 290, false); return [1, '']; }];
+    watchmanRound($between, $copy, 1000, $now + 300, fn () => ['web' => ['image' => 'php:8.4', 'tokens' => []]], false, $acks);
+    same('net re-learn between a round\'s look and its lock: the positions stay reset (the next round learns), the devices stay forgotten',
+        [[], []], [readJson("$copy/net.json")['pos'] ?? null, array_keys(watchmanLoad($copy)['baseline']['net']['devices'] ?? [])]);
+    exec('rm -rf ' . escapeshellarg($copy));
     same('net round 1: lines read, his position at the file\'s end', [7, filesize($gw)], [(int) ($n['senders']['192.0.2.1']['lines'] ?? 0), (int) ($n['pos']['192.0.2.1']['size'] ?? 0)]);
 
     // ---- what the documentation says the gateway sends (and lines of our own) — every kind

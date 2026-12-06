@@ -1602,10 +1602,12 @@ function watchmanRound(array $paths, string $dir, int $hired, ?int $now = null, 
     // with the containers' main processes (whose programs run where)
     $host = watchmanHost($paths, $containers, is_array($prevSeen['host'] ?? null) ? $prevSeen['host'] : null);
     // the network (agent/lib/watchnet.php): the router files read here, judged in the lock — never in the night shift (no rsyslog_cfg)
-    $netServer = $netLook = null;
+    $netServer = $netLook = $netPosAt = null;
     if (isset($paths['rsyslog_cfg'])) {
         $netServer = watchnetServer($paths, $containers);
-        $netLook = watchnetLook($paths, $fresh ? null : readJson("$dir/net.json"), $netServer, $now);
+        $netWas = $fresh ? null : readJson("$dir/net.json");
+        $netPosAt = $netWas['pos'] ?? null;         // where this look began (checked again in the lock)
+        $netLook = watchnetLook($paths, $netWas, $netServer, $now);
     }
     if (is_array($containers)) {
         if (isset($paths['docker_autostart'])) {
@@ -1683,7 +1685,7 @@ function watchmanRound(array $paths, string $dir, int $hired, ?int $now = null, 
     $hwLook = isset($paths['hw']) ? watchmanHwLook((array) $paths['hw']) + ['wear' => isset($paths['hw_file']) ? watchmanHwWearLook($paths) : null] : null;
 
     return watchmanLocked($dir, function () use ($dir, $hired, $now, $fresh, $events, $pos, $read, $seen, $notify, $acks, $t0, $look, $facts, $snapKnown, $snapRes,
-                                               $office, $paths, $boot, $btime, $netLook, $netServer, $parity, $kopiaLook, $netContainers, $automounts,
+                                               $office, $paths, $boot, $btime, $netLook, $netPosAt, $netServer, $parity, $kopiaLook, $netContainers, $automounts,
                                                $hotLook, $hotSet, $signHost, $signDisks, $hwLook,
                                                $vuln, $vulnImagesCache, $vulnFilesCache, $vulnSkip, $relearnEvents): array {
         $old = watchmanLoad($dir);
@@ -1766,6 +1768,11 @@ function watchmanRound(array $paths, string $dir, int $hired, ?int $now = null, 
             $st['flow'] = watchmanFlowTotals($flow);
         }
         $net = null;
+        // review 2026-12-06: the router files' positions changed since the look (a re-learn of the router or the network
+        // between: read from the start, learning) — this look is dropped, the positions stay as they are now
+        if ($netLook !== null && !$fresh && ((readJson("$dir/net.json") ?? [])['pos'] ?? null) !== $netPosAt) {
+            $netLook = null;
+        }
         if ($netLook !== null) {
             // the network: what the router said since the last round (taken over anew, or a router seen for the first time: learned)
             $net = $fresh ? [] : (readJson("$dir/net.json") ?? []);
