@@ -455,8 +455,10 @@ function watchmanVulnItemJudge(array $item, string $have, bool $letters = false)
         if ($x === null) {
             // 2026-11-25: NVD's range «after X, before Y» (versionStartExcluding, kept as `start_excluding` beside its
             // lessThan): its start isn't said, its exclusive end is — at or past that end it holds this version no more
-            // (a range holding nothing, its end kept for «fixed from»); below it, as before: can't be said
-            $end = is_array($r) && isset($r['start_excluding']) && is_string($r['lessThan'] ?? null) ? watchmanVulnParse($r['lessThan'], $letters) : null;
+            // (a range holding nothing, its end kept for «fixed from»); below it, as before: can't be said. The same for a
+            // range that needs another system than Linux (`other_os`, review 2026-12-06)
+            $end = is_array($r) && (isset($r['start_excluding']) || !empty($r['other_os'])) && is_string($r['lessThan'] ?? null)
+                ? watchmanVulnParse($r['lessThan'], $letters) : null;
             if ($end !== null && watchmanVulnCmp($h, $end) >= 0) {
                 $ranges[] = ['status' => (string) ($r['status'] ?? 'affected'), 'start' => $end, 'end' => $end, 'incl' => false, 'branch' => null, 'exact' => false];
             } else {
@@ -579,8 +581,9 @@ function watchmanVulnText1(array $v): string
  * excluding, every version without a bound, a negated node) is kept as a range that can't be compared — the item stays
  * «maybe». null: not NVD's answer for this CVE.
  * Review 2026-12-06: a configuration that needs another operating system than Linux (an AND whose platform node, not
- * vulnerable itself, names one: «Tomcat … AND Windows»), or a match whose target_sw names one, is such a range too — the
- * flaw may need that system; a configuration that runs on Linux or names no system is judged as ever (watchmanVulnNvdOsOk()).
+ * vulnerable itself, names one: «Tomcat … AND Windows»), or a match whose target_sw names one, is such a range too
+ * (`other_os`, its exclusive end kept: past it, not affected) — the flaw may need that system; a configuration that runs
+ * on Linux or names no system is judged as ever (watchmanVulnNvdOsOk()).
  *
  * @return array{id: string, affected: list<array>, published?: string}|null
  */
@@ -617,7 +620,9 @@ function watchmanVulnNvdReduce(array $j, string $cve): ?array
                 $items[$key] ??= ['vendor' => $c[3], 'product' => $c[4], 'defaultStatus' => 'unaffected', 'versions' => []];
                 $r = null;
                 if (!$osOk || !watchmanVulnNvdOsOk($m['criteria'], true)) {
-                    $r = ['version' => 'n/a', 'status' => 'affected'];      // needs another system: can't be said for this one
+                    // needs another system: inside its range can't be said for this one; an exclusive end kept (past it, no)
+                    $r = ['version' => 'n/a', 'status' => 'affected', 'other_os' => true]
+                        + (isset($m['versionEndExcluding']) ? ['lessThan' => (string) $m['versionEndExcluding']] : []);
                 } elseif (!empty($node['negate'])) {
                     $r = ['version' => 'n/a', 'status' => 'affected'];
                 } elseif (isset($m['versionStartExcluding'])) {
@@ -955,7 +960,8 @@ function watchmanVulnGet(string $url, int $max, ?string $since, array $ctx = [])
 /** curl's arguments for one fetch (a test reads them: nothing of this server in them) */
 function watchmanVulnCurl(string $url, int $max, ?string $since): array
 {
-    $args = ['curl', '-s', '-S', '-m', (string) WATCH_VULN_TIMEOUT, '--proto', '=https', '--max-redirs', '0', '--max-filesize', (string) $max,
+    // -q first: root's ~/.curlrc (a -k, a proxy, a token) never applies (review 2026-12-06)
+    $args = ['curl', '-q', '-s', '-S', '-m', (string) WATCH_VULN_TIMEOUT, '--proto', '=https', '--max-redirs', '0', '--max-filesize', (string) $max,
              '--compressed', '-A', WATCH_VULN_UA, '-H', 'Accept: application/json',
              '-w', '\n%{http_code}\n%header{last-modified}'];
     if ($since !== null && preg_match('/^[A-Za-z]{3}, \d{2} [A-Za-z]{3} \d{4} \d{2}:\d{2}:\d{2} GMT$/D', $since)) {

@@ -141,7 +141,8 @@ function watchmanVulnGhsaAnswer(string $out): array
 /** curl's arguments for one page (a test reads them: nothing of this server in them) */
 function watchmanVulnGhsaCurl(string $url, ?string $since): array
 {
-    $args = ['curl', '-s', '-S', '-m', (string) WATCH_VULN_TIMEOUT, '--proto', '=https', '--max-redirs', '0', '--max-filesize', (string) WATCH_VULN_GHSA_MAX,
+    // -q first: root's ~/.curlrc (a -k, a proxy, a token) never applies (review 2026-12-06)
+    $args = ['curl', '-q', '-s', '-S', '-m', (string) WATCH_VULN_TIMEOUT, '--proto', '=https', '--max-redirs', '0', '--max-filesize', (string) WATCH_VULN_GHSA_MAX,
              '--compressed', '-A', WATCH_VULN_UA, '-H', 'Accept: application/vnd.github+json', '-H', 'X-GitHub-Api-Version: 2022-11-28',
              '-w', '\n%{http_code}\n%header{last-modified}\n%header{link}\n%header{x-ratelimit-remaining}'];
     if ($since !== null && preg_match('/^[A-Za-z]{3}, \d{2} [A-Za-z]{3} \d{4} \d{2}:\d{2}:\d{2} GMT$/D', $since)) {
