@@ -2472,12 +2472,15 @@ function drillKopiaListFailed(string $err, array &$env): array
     return ['state' => 'failed', 'code' => 'kopia_list_failed', 'detail' => drillCut($err)];
 }
 
-/** A kopia command inside its container as the server's user, with a fresh cache and log folder of the drill's own */
-function drillKopiaCmd(string $container, int $uid, string $id, array $args): array
+/**
+ * A kopia command inside its container as the server's user, with a fresh cache and log folder of the drill's own.
+ * $cfg: an extra target's config argument (engine 2.87, ['--config-file=/config/uso-<id>.config']) - «main»: none
+ */
+function drillKopiaCmd(string $container, int $uid, string $id, array $args, array $cfg = []): array
 {
     $tmp = "/tmp/uso-drill-$id";
     return ['docker', 'exec', '-u', (string) $uid, '-e', "KOPIA_CACHE_DIRECTORY=$tmp/cache", '-e', "KOPIA_LOG_DIR=$tmp/logs",
-            ...($uid !== 0 ? ['-e', 'HOME=/tmp'] : []), $container, 'kopia', ...$args, '--log-dir', "$tmp/logs", '--disable-content-log'];
+            ...($uid !== 0 ? ['-e', 'HOME=/tmp'] : []), $container, 'kopia', ...$cfg, ...$args, '--log-dir', "$tmp/logs", '--disable-content-log'];
 }
 
 /**

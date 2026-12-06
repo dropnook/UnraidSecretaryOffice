@@ -409,6 +409,187 @@ function backupSetting(array $settings, string $section, string $key, ?string $d
     return $values ? end($values) : $default;
 }
 
+/** Engine 2.87: the keys of a target in targets.ini (the engine's UB_TARGET_KEYS) and how many it takes at most */
+const BACKUP_TARGET_KEYS = ['kind', 'mode', 'name', 'created', 'config', 'repo', 'fs_uuid', 'pool_guid', 'disk_hint', 'keep', 'path_host'];
+const BACKUP_TARGETS_MAX = 16;
+
+/** targets.ini beside settings.ini (engine 2.87) */
+function backupTargetsFile(): string
+{
+    return BACKUP_DATA_DIR . '/targets.ini';
+}
+
+/**
+ * Engine 2.87: the extra backup targets - targets.ini beside settings.ini, never a section of settings.ini (an older
+ * engine refuses unknown sections; an older office's backupReadSettings() would only keep it). The engine's rules
+ * (lib/common.sh targets_load, target_validate): [target "<8 hex>"] with the known keys, a value's « ; comment» cut
+ * off; other sections and keys left alone; at most BACKUP_TARGETS_MAX. A target that isn't whole has 'ok' false and
+ * its 'problem': invalid | no_repo | duplicate (an id twice, or a repository another target names before it).
+ * No file (or a link): none.
+ *
+ * @return array<string, array<string, mixed>>  id => the keys (strings; 'mode' and 'name' with their defaults) + ok, problem
+ */
+function backupReadTargets(?string $file = null): array
+{
+    $file ??= backupTargetsFile();
+    clearstatcache(true, $file);
+    if (!is_file($file) || is_link($file)) {
+        return [];
+    }
+    $out = $dup = [];
+    $sec = null;
+    foreach (@file($file, FILE_IGNORE_NEW_LINES) ?: [] as $line) {
+        $line = rtrim($line, "\r");
+        if (preg_match('/^\s*([;#].*)?$/D', $line)) {
+            continue;
+        }
+        if (preg_match('/^\s*\[(.*)\]\s*$/D', $line, $m)) {
+            $sec = null;
+            if (!preg_match('/^target\s+"([0-9a-f]{8})"$/D', $m[1], $mm)) {
+                continue;
+            }
+            if (isset($out[$mm[1]])) {
+                $dup[$mm[1]] = true;
+                continue;
+            }
+            if (count($out) >= BACKUP_TARGETS_MAX) {
+                continue;
+            }
+            $out[$mm[1]] = [];
+            $sec = $mm[1];
+            continue;
+        }
+        if ($sec === null || !preg_match('/^\s*([a-z_]+)\s*=\s*(.*)$/D', $line, $m) || !in_array($m[1], BACKUP_TARGET_KEYS, true)) {
+            continue;
+        }
+        $v = (string) preg_replace('/[\x00-\x1f\x7f]/', '', rtrim((string) preg_replace('/\s+[;#].*$/D', '', $m[2])));
+        if (preg_match('/^"(.*)"$/D', $v, $q)) {
+            $v = $q[1];
+        }
+        $out[$sec][$m[1]] = $v;
+    }
+    $repos = [];
+    foreach ($out as $id => $t) {
+        $problem = isset($dup[$id]) ? 'duplicate' : backupTargetProblem((string) $id, $t);
+        $kind = $t['kind'] ?? '';
+        if (in_array($kind, ['folder', 's3'], true) && ($t['mode'] ?? '') === '') {
+            $t['mode'] = 'kopia';
+        }
+        $t['name'] = ($t['name'] ?? '') !== '' ? $t['name'] : (string) $id;
+        if ($problem === null && ($t['mode'] ?? '') === 'kopia') {
+            if (isset($repos[$t['repo']])) {
+                $problem = 'duplicate';
+            }
+            $repos[$t['repo']] = true;
+        }
+        $out[$id] = $t + ['ok' => $problem === null, 'problem' => $problem];
+    }
+    return $out;
+}
+
+/** Why a target of targets.ini isn't whole (the engine's target_validate), null when it is */
+function backupTargetProblem(string $id, array $t): ?string
+{
+    $kind = $t['kind'] ?? '';
+    $mode = $t['mode'] ?? '';
+    if ($kind === 'usb') {
+        if (!in_array($mode, ['kopia', 'files'], true)) {
+            return 'invalid';
+        }
+    } elseif (in_array($kind, ['folder', 's3'], true)) {
+        if ($mode !== '' && $mode !== 'kopia') {
+            return 'invalid';
+        }
+        $mode = 'kopia';
+    } else {
+        return 'invalid';
+    }
+    if ($mode === 'kopia') {
+        // its own config file, by name: never the container's default one («main»'s), never a way out (..)
+        if (!preg_match('#^(/[A-Za-z0-9_][A-Za-z0-9._-]*)*/uso-' . $id . '\.config$#D', $t['config'] ?? '')) {
+            return 'invalid';
+        }
+        if (($t['repo'] ?? '') === '') {
+            return 'no_repo';
+        }
+        if (!preg_match('/^[0-9a-f]{16,128}$/D', $t['repo'])) {
+            return 'invalid';
+        }
+    }
+    $ok = match ("$kind:$mode") {
+        'usb:kopia' => (bool) preg_match('/^[0-9A-Fa-f-]{4,64}$/D', $t['fs_uuid'] ?? ''),
+        'usb:files' => (bool) preg_match('/^[0-9]{1,24}$/D', $t['pool_guid'] ?? ''),
+        'folder:kopia' => (bool) preg_match('#^/mnt/[^/]#', $t['path_host'] ?? '') && !in_array('..', explode('/', (string) $t['path_host']), true),
+        default => true,
+    };
+    return $ok ? null : 'invalid';
+}
+
+/**
+ * Engine 2.87: sets keys of one target in targets.ini (a new file + rename), the section added when it isn't there;
+ * every other line - comments, other sections, keys it doesn't know - stays as it is. A key the engine doesn't know, a
+ * value with a control character, « ;» or « #» (the reader would cut it there) or spaces around it: nothing written.
+ */
+function backupTargetSet(string $id, array $keys, ?string $file = null): bool
+{
+    $file ??= backupTargetsFile();
+    if (!preg_match('/^[0-9a-f]{8}$/D', $id) || !$keys || is_link($file)) {
+        return false;
+    }
+    foreach ($keys as $k => $v) {
+        $v = (string) $v;
+        if (!in_array($k, BACKUP_TARGET_KEYS, true) || preg_match('/[\x00-\x1f\x7f]|\s[;#]/', $v) || trim($v) !== $v) {
+            return false;
+        }
+    }
+    clearstatcache(true, $file);
+    $lines = is_file($file) ? (@file($file, FILE_IGNORE_NEW_LINES) ?: []) : [];
+    $start = null;
+    $end = count($lines);
+    foreach ($lines as $i => $l) {
+        if (preg_match('/^\s*\[(.*)\]\s*$/D', $l, $m)) {
+            if ($start !== null) {
+                $end = $i;
+                break;
+            }
+            if (preg_match('/^target\s+"' . $id . '"$/D', $m[1])) {
+                $start = $i;
+            }
+        }
+    }
+    if ($start === null) {
+        if ($lines && trim((string) end($lines)) !== '') {
+            $lines[] = '';
+        }
+        $lines[] = "[target \"$id\"]";
+        $start = count($lines) - 1;
+        $end = count($lines);
+    }
+    foreach ($keys as $k => $v) {
+        $set = false;
+        for ($i = $start + 1; $i < $end; $i++) {
+            if (preg_match('/^\s*' . $k . '\s*=/', $lines[$i])) {
+                $lines[$i] = "$k = $v";
+                $set = true;
+            }
+        }
+        if (!$set) {
+            $at = $end;
+            while ($at - 1 > $start && trim($lines[$at - 1]) === '') {
+                $at--;
+            }
+            array_splice($lines, $at, 0, ["$k = $v"]);
+            $end++;
+        }
+    }
+    try {
+        writeAtomic($file, implode("\n", $lines) . "\n", 0600);
+    } catch (RuntimeException) {
+        return false;
+    }
+    return true;
+}
+
 /**
  * Engine 2.37: the app/VM shares - the shares Unraid names as the place for app configs (docker.cfg
  * DOCKER_APP_CONFIG_PATH) and for VMs (domain.cfg DOMAINDIR), only when that path is the share itself

@@ -5737,10 +5737,13 @@ function rsKopiaUid(string $container): int
     return $exit === 0 && ctype_digit(trim($out)) ? (int) trim($out) : 0;
 }
 
-/** docker exec of a kopia command as that user */
-function rsKopiaCmd(string $container, int $uid, array $args): array
+/**
+ * docker exec of a kopia command as that user. $cfg: an extra target's config argument (engine 2.87,
+ * ['--config-file=/config/uso-<id>.config']) - «main» (the container's own repository): none
+ */
+function rsKopiaCmd(string $container, int $uid, array $args, array $cfg = []): array
 {
-    return array_merge(['docker', 'exec', '-u', (string) $uid], $uid !== 0 ? ['-e', 'HOME=/tmp'] : [], [$container, 'kopia'], $args);
+    return array_merge(['docker', 'exec', '-u', (string) $uid], $uid !== 0 ? ['-e', 'HOME=/tmp'] : [], [$container, 'kopia', ...$cfg], $args);
 }
 
 /** The Kopia sources Mr. Restori offers: shares that go to Kopia, apps and VMs with a source of their own (relative to the root) */

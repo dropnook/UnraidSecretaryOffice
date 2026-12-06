@@ -137,9 +137,9 @@ function rsKopiaRel(mixed $v): string
 }
 
 /** A Kopia call of a page's request or a plan (in the agent's round): through houseDocker() — tests name a stand-in */
-function rsKopiaRun(array $k, int $uid, array $args, int $wait = 120): array
+function rsKopiaRun(array $k, int $uid, array $args, int $wait = 120, array $cfg = []): array
 {
-    $cmd = rsKopiaCmd((string) $k['container'], $uid, $args);
+    $cmd = rsKopiaCmd((string) $k['container'], $uid, $args, $cfg);       // $cfg: an extra target's --config-file (2.87)
     [$exit, $out, $err] = houseDocker(array_slice($cmd, 1), $wait, $GLOBALS['rs']['docker'] ?? 'docker');
     if ($exit === 124 && houseDockerSilent()) {
         throw new Problem('docker_silent');
