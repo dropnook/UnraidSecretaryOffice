@@ -507,26 +507,31 @@ function ruleHandDialog(tid, b) {
   tr.append(el('span', '', T('setup.add_type_label')), type);
   const vr = el('label', 'wm-hand-row');
   vr.append(valueName, value);
-  body.append(tr, vr, unknown, note, amountRow, userRow, netNot, names, names2);
+  // review 2026-12-06: a refusal (the page's own check or the agent's) is said here, the dialog stays open with what was typed
+  const refused = el('p', 'callout warn wm-hand-refused');
+  refused.hidden = true;
+  refused.setAttribute('role', 'alert');
+  const refuse = (text) => { refused.textContent = text; refused.hidden = false; return false; };
+  body.append(tr, vr, unknown, note, amountRow, userRow, netNot, names, names2, refused);
   sync();
   said();
   Office.dialog({ title: T('setup.add'), body, buttons: [
-    { text: T('rule.add'), kind: 'primary', act: () => {
-      (async () => {
-        b.disabled = true;
-        const n = Number(amount.value);
-        if (handAmount(typeOf()) && !(Number.isInteger(n) && n >= 1)) { b.disabled = false; Office.toast(T('errors.watch_amount_bad'), true); return; }
-        // the second field as the agent takes it: typed, or the choice's value (smb/nfs, a cause's kind)
-        const two = !second() ? '' : choice() ? pick.value : user.value.trim();
-        const j = await Office.api.post(`${ID}.rule_hand`, { cat: catOfType(), type: typeOf(), value: value.value.trim(), user: two,
-          ...(handAmount(typeOf()) ? { amount: n } : {}) });      // no `sure` (1.96): the note said what it means
-        b.disabled = false;
-        if (!j.ok) { Office.toast(Office.errorText(j.error, ID), true); return; }
-        if (j.state) state = j.state;
-        if (j.rule) justMade.add(j.rule);
-        renderAt('.wm-setup');
-        Office.toast(T('rule.added'));
-      })();
+    { text: T('rule.add'), kind: 'primary', act: async () => {
+      refused.hidden = true;
+      const n = Number(amount.value);
+      if (handAmount(typeOf()) && !(Number.isInteger(n) && n >= 1)) return refuse(T('errors.watch_amount_bad'));
+      // the second field as the agent takes it: typed, or the choice's value (smb/nfs, a cause's kind)
+      const two = !second() ? '' : choice() ? pick.value : user.value.trim();
+      b.disabled = true;
+      const j = await Office.api.post(`${ID}.rule_hand`, { cat: catOfType(), type: typeOf(), value: value.value.trim(), user: two,
+        ...(handAmount(typeOf()) ? { amount: n } : {}) });      // no `sure` (1.96): the note said what it means
+      b.disabled = false;
+      if (!j.ok) return refuse(Office.errorText(j.error, ID));
+      if (j.state) state = j.state;
+      if (j.rule) justMade.add(j.rule);
+      renderAt('.wm-setup');
+      Office.toast(T('rule.added'));
+      return true;
     } },
     { text: Office.t('common.cancel') },
   ] });
@@ -961,17 +966,26 @@ function undoLine(text, undo) {
   undoNode = n;
   setTimeout(() => { if (undoNode === n) { n.remove(); undoNode = null; } }, 15000);
 }
-/** «Undo» on «In order …»: each entry open again, what it made known taken out */
+/**
+ * «Undo» on «In order …»: each entry open again, what it made known taken out. One it can't reopen (closed meanwhile —
+ * review 2026-12-06: «All n» sends the page's whole list) never stops the others; the toast says how many stayed as they were.
+ */
 async function ackUndo(ids) {
-  let j = null;
+  let last = null;
+  let firstErr = null;
+  let failed = 0;
   for (const id of ids) {
-    j = await Office.api.post(`${ID}.ack_undo`, { id });
-    if (!j.ok) { Office.toast(Office.errorText(j.error, ID), true); break; }
+    const j = await Office.api.post(`${ID}.ack_undo`, { id });
+    if (j.state) last = j;
+    if (!j.ok) { failed++; firstErr = firstErr || j.error; }
   }
-  if (j && j.state) state = j.state;
+  if (last) state = last.state;
   mood();
   if (view) Office.keepInPlace(null, render);
-  if (j && j.ok) Office.toast(T('undo.done'));
+  if (!ids.length) return;
+  if (failed === ids.length) Office.toast(Office.errorText(firstErr, ID), true);
+  else if (failed) Office.toast(T('undo.done_some', { n: failed }), true);
+  else Office.toast(T('undo.done'));
 }
 
 /**
@@ -4504,6 +4518,6 @@ Office.placesFrom(ID, (s) => {
 
 if (globalThis.OFFICE_DESK_TESTS) {
   globalThis.OFFICE_DESK_TESTS.watchman = { setState: (s) => { state = s; }, greetOk, bookView, entryArea, foldKind, plainWords, entryHay, foldName, entryName,
-    groupFit, fitTally, groupOpen, knownFolds, srcFrom, srcNone, wakesTile, wakesView, causeName, catLevel, holdWaiting, holdTile, tileWaits, tileLevel, entryTile, TILES, TILE_PARTS, TILE_ROUTE, tileSection, handNote, handNames, ipPublic };
+    groupFit, fitTally, groupOpen, knownFolds, srcFrom, srcNone, wakesTile, wakesView, causeName, catLevel, holdWaiting, holdTile, tileWaits, tileLevel, entryTile, TILES, TILE_PARTS, TILE_ROUTE, tileSection, handNote, handNames, ipPublic, ackUndo };
 }
 })();

@@ -204,7 +204,9 @@ O.api = { get: async () => ({ ok: true }), post: async (a, d) => { posts.push([a
 const dialogs = [];
 O.dialog = (d) => { dialogs.push(d); return { buttons: [], close() {} }; };
 O.menu = () => {};
-O.toast = () => {};
+const toasts = [];
+O.toast = (text, bad) => { toasts.push([text, !!bad]); };
+globalThis.OFFICE_DESK_TESTS = globalThis.OFFICE_DESK_TESTS || {};
 (0, eval)(fs.readFileSync(deskFile, 'utf8'));
 const wm = O.desks.get('watchman');
 
@@ -432,7 +434,35 @@ async function handDialog() {
   const sent = posts.slice(n).find((x) => x[0] === 'watchman.rule_hand');
   same('hand dialog: guests writing — SMB or NFS a choice, its value sent as the second field', [proto.options.map((o) => [o.val, o.text]), sent && sent[1]],
     [[['smb', 'SMB'], ['nfs', 'NFS']], { cat: 'share', type: 'guest_write', value: 'media', user: 'nfs' }]);
+  // review 2026-12-06: the messenger's refusal (here: away) — the dialog waits for it, stays open with what was typed, says it inside
+  const refusedNow = () => d.body.querySelectorAll('p.callout.warn').filter((x) => !x.hidden).map(tx);
+  const t0 = toasts.length;
+  const kept = await d.buttons[0].act();
+  same('hand dialog: a refusal keeps it open (act → false), said inside it, no toast; what was typed still there',
+    [kept, refusedNow(), toasts.length - t0, v2.value], [false, [O.errorText({ key: 'agent_away' }, 'watchman')], 0, 'media']);
   wm.unmount();
+}
+
+// ------------------------------------------------------------------ «Undo» after «All n: I know, thanks»
+/*
+ * Review 2026-12-06: an entry it can't open again (closed meanwhile: watch_gone) never stops the others; the toast says
+ * how many stayed as they were. All refused: the messenger's own words.
+ */
+async function undoAll() {
+  const W = globalThis.OFFICE_DESK_TESTS.watchman;
+  const post = O.api.post;
+  const asked = [];
+  O.api.post = async (a, dd) => { asked.push(dd.id); return dd.id === 'e1' ? { ok: false, error: { key: 'watch_gone' } } : { ok: true, state: JSON.parse(JSON.stringify(base)) }; };
+  let t0 = toasts.length;
+  await W.ackUndo(['e1', 'e2', 'e3']);
+  const some = toasts.slice(t0);
+  O.api.post = async (a, dd) => { asked.push(dd.id); return { ok: false, error: { key: 'watch_gone' } }; };
+  t0 = toasts.length;
+  await W.ackUndo(['e4', 'e5']);
+  const none = toasts.slice(t0);
+  O.api.post = post;
+  same('undo all: one it can\'t open again never stops the rest — each asked, the toast says how many stayed; all refused: the reason',
+    [asked, some, none], [['e1', 'e2', 'e3', 'e4', 'e5'], [[T('undo.done_some', { n: 1 }), true]], [[O.errorText({ key: 'watch_gone' }, 'watchman'), true]]]);
 }
 
 // ------------------------------------------------------------------ «Known vulnerabilities»: what he looked at, one filter over all
@@ -584,5 +614,5 @@ async function stand() {
   wm.unmount();
 }
 
-(process.argv[5] === 'stand' ? stand() : run().then(rules).then(handDialog).then(vulnPage)).then(() => { console.log(JSON.stringify(out)); process.exit(0); },
+(process.argv[5] === 'stand' ? stand() : run().then(rules).then(handDialog).then(undoAll).then(vulnPage)).then(() => { console.log(JSON.stringify(out)); process.exit(0); },
   (e) => { out.fail.push(['ran', String(e && e.stack || e).slice(0, 600), 'no error']); console.log(JSON.stringify(out)); process.exit(0); });

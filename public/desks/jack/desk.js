@@ -3130,19 +3130,27 @@ function gdbFlashLine(after) {
   box.appendChild(el('span', 'role', T('setup.live_gdb_state.off_flash', { size: fmt.size(bytes) })));
   const b = button(T('setup.live_gdb_remove'), 'small plain', async () => {
     if (!(await Office.freshState(ID))) return;
-    b.disabled = true;
-    let j;
-    try {
-      j = await Office.api.post(`${ID}.gdb_remove`, {});
-    } catch (e) {
-      j = { ok: false, error: { key: 'internal', params: { detail: String((e && e.message) || e) } } };
-    }
-    if (j.state) stateIn(j.state);
-    const now = gdbFlashLine(j.ok ? 'done' : j.error || { key: 'internal' });
-    const shown = (view && view.querySelector('.jo-gdb-flash')) || (box.isConnected ? box : null);
-    if (shown) shown.replaceWith(now);
-    else b.disabled = !Office.agent.running;
-    if (j.ok) Office.toast(T('setup.live_gdb_removed'));
+    // review 2026-12-06: files deleted on the boot stick — asked first, as every delete on the flash (its size from the fresh look)
+    const size = fmt.size(Number((((state && state.live) || {}).gdb_status || {}).flash_bytes) || bytes);
+    Office.dialog({ title: T('setup.live_gdb_remove_title'), body: el('p', '', T('setup.live_gdb_remove_text', { size })), buttons: [
+      { text: Office.t('common.cancel') },
+      { text: T('setup.live_gdb_remove'), kind: 'danger', act: async () => {
+        b.disabled = true;
+        let j;
+        try {
+          j = await Office.api.post(`${ID}.gdb_remove`, {});
+        } catch (e) {
+          j = { ok: false, error: { key: 'internal', params: { detail: String((e && e.message) || e) } } };
+        }
+        if (j.state) stateIn(j.state);
+        const now = gdbFlashLine(j.ok ? 'done' : j.error || { key: 'internal' });
+        const shown = (view && view.querySelector('.jo-gdb-flash')) || (box.isConnected ? box : null);
+        if (shown) shown.replaceWith(now);
+        else b.disabled = !Office.agent.running;
+        if (j.ok) Office.toast(T('setup.live_gdb_removed'));
+        return true;
+      } },
+    ] });
   });
   b.disabled = !Office.agent.running;
   box.appendChild(b);

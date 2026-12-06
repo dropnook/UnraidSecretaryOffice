@@ -1251,7 +1251,24 @@ async function asideAsk(id, on, b) {
   if (on && !known) { Office.toast(Office.errorText({ key: 'fanboy_aside_gone', params: { source: id } }, ID), true); return; }
   const name = known ? srcLabel(known) : id;
   const zs = on ? zonesWith(id) : [];
-  if (!zs.length) { await act('aside', { source: id, on }, b); return; }
+  // review 2026-12-06: one in no zone is the net's (the agent's FANBOY_NET_KINDS, never a drive's further sensor) — asked
+  // first too, and said so when the net holds the fans up for it right now (control().net: it ends at once, fanboyNet())
+  const netOwn = on && !zs.length && !!known && NET_KINDS.includes(known.kind) && known.further !== true;
+  if (!zs.length && !netOwn) { await act('aside', { source: id, on }, b); return; }
+  if (!zs.length) {
+    const c = control();
+    const held = c.running && c.net && c.net.source && c.net.source.id === id && num(c.net.level) !== null ? c.net : null;
+    Office.dialog({
+      title: T('sensors.aside_confirm_title', { source: name }),
+      body: held ? T('sensors.aside_net_held', { source: name, level: held.level, c: num(held.source.c) === null ? '–' : fmt.number(Math.round(held.source.c)) })
+        : T('sensors.aside_net', { source: name }),
+      buttons: [{ text: t('common.cancel') }, { text: T('sensors.aside_go'), kind: 'danger', act: async () => {
+        await act('aside', { source: id, on: true }, b);
+        return true;
+      } }],
+    });
+    return;
+  }
   const last = zs.find((z) => (z.sources || []).length <= 1);
   if (last) { Office.toast(T('sensors.aside_last', { source: name, zone: last.name || last.id }), true); return; }
   Office.dialog({
@@ -3933,8 +3950,9 @@ function zonesStep() {
       // 2026-11-27: … or «Nicht beachten» — at once (an action, not the draft); only for one in none of the saved zones
       const saved = new Set((setup().zones || []).flatMap((z) => (z.sources || []).map((y) => y.id)));
       const free = loose.filter((x) => !saved.has(x.id));
-      if (free.length) ubox.appendChild(bar(el('span', 'fb-what-label', T('zones.uncovered_aside')),
-        ...free.map((x) => button(srcLabel(x), T('zones.uncovered_aside_tip'), (b2) => asideAsk(x.id, true, b2), 'btn plain'))));
+      // (review 2026-12-06: worded and drawn apart from the «into the zone» buttons above — «Ignore disk3», a red outline)
+      if (free.length) ubox.appendChild(bar(...free.map((x) => button(T('zones.uncovered_aside_one', { source: srcLabel(x) }), T('zones.uncovered_aside_tip'),
+        (b2) => asideAsk(x.id, true, b2), 'btn danger plain'))));
       box.appendChild(ubox);
     }
     two.append(side, slot);

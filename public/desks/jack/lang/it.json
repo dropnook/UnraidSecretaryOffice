@@ -387,6 +387,8 @@
   "setup.live_gdb_state.failed": "gdb non è pronto: {why}. Fino ad allora non cambio.",
   "setup.live_gdb_state.off_flash": "Spento: gdb non gira. I suoi pacchetti ({size}) restano sull'unità flash.",
   "setup.live_gdb_remove": "Rimuovi gdb dall'unità flash",
+  "setup.live_gdb_remove_title": "Rimuovere gdb dall'unità flash?",
+  "setup.live_gdb_remove_text": "I suoi pacchetti ({size}) vengono cancellati dall'unità flash. Se più avanti riattivi il Live-Switch, Jack Streamer li ricarica sull'unità flash.",
   "setup.live_gdb_removed": "gdb è stato rimosso dall'unità flash.",
   "setup.live_gdb_state.no_run": "gdb non funziona su questa versione di Unraid. Non cambio.",
   "setup.live_gdb_state.space": "Sull'unità flash c'è troppo poco spazio: liberi {free}, necessari {need}. Non ho scaricato nulla e non cambio.",

@@ -2440,5 +2440,6 @@
   "undo.ack_all": {"one": "Erledigt. Er meldet es nicht mehr, ausser es ändert sich.", "other": "{n} erledigt. Er meldet sie nicht mehr, ausser es ändert sich."},
   "undo.rule": "Gemerkt: So etwas meldet er nicht mehr.",
   "undo.serious": "Als Vorfall festgehalten. Kommt dasselbe wieder, meldet er es sofort.",
-  "undo.done": "Rückgängig gemacht — es wartet wieder auf deine Antwort."
+  "undo.done": "Rückgängig gemacht — es wartet wieder auf deine Antwort.",
+  "undo.done_some": {"one": "Rückgängig gemacht — aber ein Eintrag liess sich nicht wieder öffnen; er bleibt, wie er war.", "other": "Rückgängig gemacht — aber {n} Einträge liessen sich nicht wieder öffnen; sie bleiben, wie sie waren."}
 }

@@ -455,8 +455,10 @@ function watchmanVulnItemJudge(array $item, string $have, bool $letters = false)
         if ($x === null) {
             // 2026-11-25: NVD's range «after X, before Y» (versionStartExcluding, kept as `start_excluding` beside its
             // lessThan): its start isn't said, its exclusive end is — at or past that end it holds this version no more
-            // (a range holding nothing, its end kept for «fixed from»); below it, as before: can't be said
-            $end = is_array($r) && isset($r['start_excluding']) && is_string($r['lessThan'] ?? null) ? watchmanVulnParse($r['lessThan'], $letters) : null;
+            // (a range holding nothing, its end kept for «fixed from»); below it, as before: can't be said. The same for a
+            // range that needs another system than Linux (`other_os`, review 2026-12-06)
+            $end = is_array($r) && (isset($r['start_excluding']) || !empty($r['other_os'])) && is_string($r['lessThan'] ?? null)
+                ? watchmanVulnParse($r['lessThan'], $letters) : null;
             if ($end !== null && watchmanVulnCmp($h, $end) >= 0) {
                 $ranges[] = ['status' => (string) ($r['status'] ?? 'affected'), 'start' => $end, 'end' => $end, 'incl' => false, 'branch' => null, 'exact' => false];
             } else {
@@ -578,6 +580,10 @@ function watchmanVulnText1(array $v): string
  * A pre-release (an update field: «6.8:rc1») never runs here and is left out; what can't be said cleanly (a start
  * excluding, every version without a bound, a negated node) is kept as a range that can't be compared — the item stays
  * «maybe». null: not NVD's answer for this CVE.
+ * Review 2026-12-06: a configuration that needs another operating system than Linux (an AND whose platform node, not
+ * vulnerable itself, names one: «Tomcat … AND Windows»), or a match whose target_sw names one, is such a range too
+ * (`other_os`, its exclusive end kept: past it, not affected) — the flaw may need that system; a configuration that runs
+ * on Linux or names no system is judged as ever (watchmanVulnNvdOsOk()).
  *
  * @return array{id: string, affected: list<array>, published?: string}|null
  */
@@ -589,6 +595,15 @@ function watchmanVulnNvdReduce(array $j, string $cve): ?array
     }
     $items = [];
     foreach ((array) ($v['configurations'] ?? []) as $conf) {
+        // an AND's platform: every match in it that isn't vulnerable itself must leave Linux possible
+        $osOk = true;
+        foreach (is_array($conf) && ($conf['operator'] ?? null) === 'AND' ? (array) ($conf['nodes'] ?? []) : [] as $node) {
+            foreach (is_array($node) ? (array) ($node['cpeMatch'] ?? []) : [] as $m) {
+                if (is_array($m) && ($m['vulnerable'] ?? null) === false && !watchmanVulnNvdOsOk((string) ($m['criteria'] ?? ''), false)) {
+                    $osOk = false;
+                }
+            }
+        }
         foreach (is_array($conf) ? (array) ($conf['nodes'] ?? []) : [] as $node) {
             if (!is_array($node)) {
                 continue;
@@ -604,7 +619,11 @@ function watchmanVulnNvdReduce(array $j, string $cve): ?array
                 $key = "{$c[3]}|{$c[4]}";
                 $items[$key] ??= ['vendor' => $c[3], 'product' => $c[4], 'defaultStatus' => 'unaffected', 'versions' => []];
                 $r = null;
-                if (!empty($node['negate'])) {
+                if (!$osOk || !watchmanVulnNvdOsOk($m['criteria'], true)) {
+                    // needs another system: inside its range can't be said for this one; an exclusive end kept (past it, no)
+                    $r = ['version' => 'n/a', 'status' => 'affected', 'other_os' => true]
+                        + (isset($m['versionEndExcluding']) ? ['lessThan' => (string) $m['versionEndExcluding']] : []);
+                } elseif (!empty($node['negate'])) {
                     $r = ['version' => 'n/a', 'status' => 'affected'];
                 } elseif (isset($m['versionStartExcluding'])) {
                     // a start excluding can't be said; an exclusive end kept beside it (watchmanVulnItemJudge(): past that end, no)
@@ -631,6 +650,26 @@ function watchmanVulnNvdReduce(array $j, string $cve): ?array
     }
     $pub = substr((string) ($v['published'] ?? ''), 0, 10);
     return ['id' => $cve, 'affected' => array_slice(array_values($items), 0, 50)] + (preg_match('/^\d{4}-\d\d-\d\d$/D', $pub) ? ['published' => $pub] : []);
+}
+
+/**
+ * Does a CPE leave Linux possible? $target: the vulnerable match's own target_sw (field 10) — none, or one that isn't an
+ * operating system other than Linux («node.js», «wordpress» are where it runs, not a system). Else: the platform match of
+ * an AND — an operating system (part «o») only when it is Linux (vendor linux, a product with «linux» in its name: a
+ * distribution) or any (*); an application or hardware platform says nothing about the system.
+ */
+function watchmanVulnNvdOsOk(string $criteria, bool $target): bool
+{
+    $c = explode(':', $criteria);
+    if (count($c) < 5 || $c[0] !== 'cpe') {
+        return true;
+    }
+    if ($target) {
+        $sw = strtolower($c[10] ?? '*');
+        return in_array($sw, ['*', '-', ''], true) || str_contains($sw, 'linux')
+            || !preg_match('/^(?:microsoft_)?windows|^mac_?os|^macos|^iphone_os|^ios$|^ipados|^android|^freebsd|^openbsd|^netbsd|^solaris|^aix|^hp-?ux|^z\/os/', $sw);
+    }
+    return $c[2] !== 'o' || $c[3] === 'linux' || $c[4] === '*' || str_contains(strtolower($c[4]), 'linux');
 }
 
 /**
@@ -921,7 +960,8 @@ function watchmanVulnGet(string $url, int $max, ?string $since, array $ctx = [])
 /** curl's arguments for one fetch (a test reads them: nothing of this server in them) */
 function watchmanVulnCurl(string $url, int $max, ?string $since): array
 {
-    $args = ['curl', '-s', '-S', '-m', (string) WATCH_VULN_TIMEOUT, '--proto', '=https', '--max-redirs', '0', '--max-filesize', (string) $max,
+    // -q first: root's ~/.curlrc (a -k, a proxy, a token) never applies (review 2026-12-06)
+    $args = ['curl', '-q', '-s', '-S', '-m', (string) WATCH_VULN_TIMEOUT, '--proto', '=https', '--max-redirs', '0', '--max-filesize', (string) $max,
              '--compressed', '-A', WATCH_VULN_UA, '-H', 'Accept: application/json',
              '-w', '\n%{http_code}\n%header{last-modified}'];
     if ($since !== null && preg_match('/^[A-Za-z]{3}, \d{2} [A-Za-z]{3} \d{4} \d{2}:\d{2}:\d{2} GMT$/D', $since)) {
@@ -1787,10 +1827,15 @@ function watchmanVulnUnraidCheck(?string $path): ?array
  * `vuln_maybe` line an older office wrote is closed quietly at once (noted by himself, never told); its vulnerability
  * stands in the page's list «can't be checked for sure».
  *
+ * $unread (review 2026-12-06): the places not looked at this round — containers whose image docker didn't answer in time
+ * (watchmanVulnImages()) or whose file couldn't be read; null: Docker didn't answer at all, no container looked at. Their
+ * lines stay open and their keys known: not seen is not fixed (else told again as new the round they are seen).
+ *
  * @return list<string>  the kinds booked new
  */
-function watchmanVulnCompare(array &$book, array $found, int $now, array &$seen = [], bool $fresh = false, array $pending = []): array
+function watchmanVulnCompare(array &$book, array $found, int $now, array &$seen = [], bool $fresh = false, array $pending = [], ?array $unread = []): array
 {
+    $looked = fn (string $where): bool => $where === WATCH_VULN_HOST || ($unread !== null && !in_array($where, $unread, true));
     $added = [];
     $foundNow = [];
     watchmanVulnMaybeClose($book, $now);
@@ -1836,14 +1881,14 @@ function watchmanVulnCompare(array &$book, array $found, int $now, array &$seen 
         foreach ($book as $i => $e) {
             $k = (string) ($e['key'] ?? '');
             if (in_array($e['kind'] ?? '', ['vuln_known', 'vuln_maybe'], true) && watchmanOpen($e) && !isset($foundNow[$k])
-                && !isset($wait[(string) ($e['p']['cve'] ?? '')])) {
+                && !isset($wait[(string) ($e['p']['cve'] ?? '')]) && $looked((string) ($e['p']['where'] ?? WATCH_VULN_HOST))) {
                 $book[$i]['noted'] = $now;
                 $book[$i]['by'] = 'auto';
                 $book[$i]['p']['resolved'] = $now;
             }
         }
         foreach (array_keys($seen) as $k) {
-            if (!isset($foundNow[$k]) && !isset($wait[explode(':', (string) $k)[1] ?? ''])) {
+            if (!isset($foundNow[$k]) && !isset($wait[explode(':', (string) $k)[1] ?? '']) && $looked(explode(':', (string) $k, 4)[3] ?? WATCH_VULN_HOST)) {
                 unset($seen[$k]);   // gone: should it come back, it is news again
             }
         }
@@ -2124,14 +2169,17 @@ function watchmanVulnShownClean(string $product, string $raw): ?string
  * the images changed — one `docker image inspect` for all (the environment), one more for the images a product's `oci`
  * names (the label), WATCH_VULN_IMAGES_MAX at most; an image docker didn't answer is «version unknown» until the next ask
  * (watchmanVulnImagesAsk()). $cache: the last answer (state.json vuln_images). $inspect: the tests' stand-in for docker
- * (refs, format, timeout) → [exit, stdout].
+ * (refs, format, timeout) → [exit, stdout]. Review 2026-12-06: an image docker didn't answer (a timeout, Docker busy) is
+ * never kept in the cache — asked again next round — and its containers are the third value, «not looked at»
+ * (watchmanVulnCompare() keeps their lines open); Docker silent: null.
  *
- * @return array{0: array<string, array<string, string>>, 1: ?array}  container => [name => value], the cache to keep
+ * @return array{0: array<string, array<string, string>>, 1: ?array, 2: ?list<string>}  container => [name => value], the cache
+ *         to keep, the containers not looked at this round
  */
 function watchmanVulnImages(?array $containers, ?array $cache, int $now, ?callable $inspect = null): array
 {
     if ($containers === null) {
-        return [[], $cache];          // Docker didn't answer: nothing judged in containers this round
+        return [[], $cache, null];    // Docker didn't answer: nothing judged in containers this round
     }
     $images = [];
     foreach ($containers as $name => $c) {
@@ -2146,6 +2194,7 @@ function watchmanVulnImages(?array $containers, ?array $cache, int $now, ?callab
     // `v` 2 (2026-11-26): the labels per product («OCI:<product>») — an older office's answer is asked anew once
     $fresh = $byImage !== null && ($cache['v'] ?? 1) === 2 && is_int($cache['time'] ?? null) && $now - $cache['time'] < WATCH_VULN_IMAGES_EVERY
         && $now >= $cache['time'] && array_keys($byImage) === $refs;
+    $silent = [];
     if (!$fresh) {
         $byImage = [];
         if ($refs) {
@@ -2155,17 +2204,22 @@ function watchmanVulnImages(?array $containers, ?array $cache, int $now, ?callab
             $oci = array_values(array_filter($refs, fn ($r) => watchmanVulnOciProducts($r) !== []));
             $labels = watchmanVulnImagesAsk($oci, watchmanVulnImagesLabelFormat(), $docker);
             $byImage = watchmanVulnImagesParse($env, $labels, $refs);
+            // the environment's format works for every image there is: no line is no answer (a timeout, gone meanwhile)
+            $silent = array_flip(array_diff($refs, array_keys($env)));
         }
         ksort($byImage);
-        $cache = ['v' => 2, 'time' => $now, 'images' => $byImage];
+        $cache = ['v' => 2, 'time' => $now, 'images' => array_diff_key($byImage, $silent)];
     }
-    $byContainer = [];
+    $byContainer = $unread = [];
     foreach ($images as $name => $img) {
         if (isset($byImage[$img])) {
             $byContainer[$name] = $byImage[$img];
         }
+        if (isset($silent[$img])) {
+            $unread[] = (string) $name;
+        }
     }
-    return [$byContainer, $cache];
+    return [$byContainer, $cache, $unread];
 }
 
 /**

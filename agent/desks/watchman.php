@@ -1602,10 +1602,12 @@ function watchmanRound(array $paths, string $dir, int $hired, ?int $now = null, 
     // with the containers' main processes (whose programs run where)
     $host = watchmanHost($paths, $containers, is_array($prevSeen['host'] ?? null) ? $prevSeen['host'] : null);
     // the network (agent/lib/watchnet.php): the router files read here, judged in the lock — never in the night shift (no rsyslog_cfg)
-    $netServer = $netLook = null;
+    $netServer = $netLook = $netPosAt = null;
     if (isset($paths['rsyslog_cfg'])) {
         $netServer = watchnetServer($paths, $containers);
-        $netLook = watchnetLook($paths, $fresh ? null : readJson("$dir/net.json"), $netServer, $now);
+        $netWas = $fresh ? null : readJson("$dir/net.json");
+        $netPosAt = $netWas['pos'] ?? null;         // where this look began (checked again in the lock)
+        $netLook = watchnetLook($paths, $netWas, $netServer, $now);
     }
     if (is_array($containers)) {
         if (isset($paths['docker_autostart'])) {
@@ -1637,9 +1639,10 @@ function watchmanRound(array $paths, string $dir, int $hired, ?int $now = null, 
     // known vulnerabilities: switched on, the day's rounds (the night has no lists) — the lists against what is here
     $vulnOn = ($snap['state']['vuln_on'] ?? false) === true && isset($paths['unraid_version']);
     // step 16: the containers' software by their images' own ENV (at most hourly; the tests hand in docker's answer)
-    [$vulnImages, $vulnImagesCache] = $vulnOn ? watchmanVulnImages(is_array($containers) ? $containers : null,
+    // (its third: the containers whose image didn't answer — review 2026-12-06: their lines stay open, null: Docker silent)
+    [$vulnImages, $vulnImagesCache, $vulnUnread] = $vulnOn ? watchmanVulnImages(is_array($containers) ? $containers : null,
         is_array($snap['state']['vuln_images'] ?? null) ? $snap['state']['vuln_images'] : null, $now,
-        isset($paths['vuln_inspect']) && is_callable($paths['vuln_inspect']) ? $paths['vuln_inspect'] : null) : [[], null];
+        isset($paths['vuln_inspect']) && is_callable($paths['vuln_inspect']) ? $paths['vuln_inspect'] : null) : [[], null, []];
     // 2026-11-26: a version a file names (Synology DSM in virtual-dsm: its storage's dsm.ver) — never waking a disk; one not
     // readable now and never read is «couldn't read this time» (not in the images' answer)
     [$vulnFiles, $vulnLater, $vulnFilesCache] = $vulnOn ? watchmanVulnFiles(is_array($netContainers) ? $netContainers : null, $paths,
@@ -1652,6 +1655,8 @@ function watchmanRound(array $paths, string $dir, int $hired, ?int $now = null, 
             unset($vulnImages[$ct]);
         }
     }
+    // the containers not looked at this round (an image docker didn't answer, a file not readable now; null: Docker silent)
+    $vulnSkip = $vulnUnread === null ? null : array_merge($vulnUnread, $vulnLater);
     // the routers by what their own log said (watchnet.php's net.json: never asked of the router)
     $vulnRouters = $vulnOn ? watchmanVulnRouters(readJson("$dir/net.json")) : [];
     $vuln = $vulnOn ? watchmanVulnJudge($dir, watchmanVulnInventory($paths + ['vuln_images' => $vulnImages, 'vuln_routers' => $vulnRouters]), $now,
@@ -1680,9 +1685,9 @@ function watchmanRound(array $paths, string $dir, int $hired, ?int $now = null, 
     $hwLook = isset($paths['hw']) ? watchmanHwLook((array) $paths['hw']) + ['wear' => isset($paths['hw_file']) ? watchmanHwWearLook($paths) : null] : null;
 
     return watchmanLocked($dir, function () use ($dir, $hired, $now, $fresh, $events, $pos, $read, $seen, $notify, $acks, $t0, $look, $facts, $snapKnown, $snapRes,
-                                               $office, $paths, $boot, $btime, $netLook, $netServer, $parity, $kopiaLook, $netContainers, $automounts,
+                                               $office, $paths, $boot, $btime, $netLook, $netPosAt, $netServer, $parity, $kopiaLook, $netContainers, $automounts,
                                                $hotLook, $hotSet, $signHost, $signDisks, $hwLook,
-                                               $vuln, $vulnImagesCache, $vulnFilesCache, $relearnEvents): array {
+                                               $vuln, $vulnImagesCache, $vulnFilesCache, $vulnSkip, $relearnEvents): array {
         $old = watchmanLoad($dir);
         $set = watchmanSettings(watchmanRulesRaw($dir));        // his settings (1.96 step 5: the defaults are what he did up to 1.95)
         $old['seen'] = readJson("$dir/seen.json");
@@ -1763,6 +1768,11 @@ function watchmanRound(array $paths, string $dir, int $hired, ?int $now = null, 
             $st['flow'] = watchmanFlowTotals($flow);
         }
         $net = null;
+        // review 2026-12-06: the router files' positions changed since the look (a re-learn of the router or the network
+        // between: read from the start, learning) — this look is dropped, the positions stay as they are now
+        if ($netLook !== null && !$fresh && ((readJson("$dir/net.json") ?? [])['pos'] ?? null) !== $netPosAt) {
+            $netLook = null;
+        }
         if ($netLook !== null) {
             // the network: what the router said since the last round (taken over anew, or a router seen for the first time: learned)
             $net = $fresh ? [] : (readJson("$dir/net.json") ?? []);
@@ -1817,7 +1827,8 @@ function watchmanRound(array $paths, string $dir, int $hired, ?int $now = null, 
         // known vulnerabilities: the verdicts into his book (taken over anew too: an affected one is never «normal»); what the page says
         if ($vuln !== null) {
             $vulnSeen = is_array($st['vuln_seen'] ?? null) ? $st['vuln_seen'] : [];
-            $added = array_merge($added, watchmanVulnCompare($book, $vuln['found'], $now, $vulnSeen, $vuln['fresh'], $vuln['pending']));
+            $added = array_merge($added, watchmanVulnCompare($book, $vuln['found'], $now, $vulnSeen, $vuln['fresh'], $vuln['pending'],
+                $vulnSkip));
             $st['vuln_seen'] = $vulnSeen;           // what he found and still finds, by key (not by the book: gap 3)
             $st['vuln_look'] = ['time' => $now, 'kev' => $vuln['kev'], 'fresh' => $vuln['fresh'], 'checked' => $vuln['checked'], 'found' => array_map(
                 fn ($x) => ['verdict' => $x['verdict']], $vuln['found']), 'software' => $vuln['software'], 'unknown' => $vuln['unknown'],
@@ -4776,6 +4787,13 @@ const WATCH_US_TMP        = '/tmp/user.scripts/tmpScripts/';
 const WATCH_AT_ENV_BAD    = '/^(?:LD_\w*|BASH_ENV|ENV|BASH_FUNC_.*|PHPRC|PHP_INI_SCAN_DIR|PHP_\w*|PERL5OPT|PERL5LIB|PERLLIB|PYTHON\w*|RUBYOPT|RUBYLIB|NODE_OPTIONS|GCONV_PATH|GLIBC_TUNABLES|IFS|PS4|SHELLOPTS|BASHOPTS|PROMPT_COMMAND|CDPATH|GLOBIGNORE)$/D';
 const WATCH_AT_PATH       = ['/usr/local/sbin', '/usr/local/bin', '/usr/sbin', '/usr/bin', '/sbin', '/bin'];
 const WATCH_AT_SHELLS     = ['/bin/sh', '/bin/bash', '/usr/bin/sh', '/usr/bin/bash'];
+// at's own head lines, exactly as it writes them (at 3.2.5, seen on Tower 2026-12-06): an environment value keeps letters,
+// digits and %/{}[]=@+#,.:_- as they are and puts a backslash before every other character; the folder in `cd` keeps only
+// letters, digits and «/»; the block after it is at's own two lines. An unescaped `;`, `$`, `(`, `|` or a space means a
+// command was written in by hand
+const WATCH_AT_ENV_LINE   = '/^([A-Za-z_][A-Za-z0-9_]*)=((?:[A-Za-z0-9%\/{}\[\]=@+#,.:_-]|\\\\.)*); export \1$/D';
+const WATCH_AT_CD_LINE    = '/^cd ((?:[A-Za-z0-9\/]|\\\\.)+) \|\| \{$/D';
+const WATCH_AT_CD_BLOCK   = ["\t echo 'Execution directory inaccessible' >&2", "\t exit 1", '}'];
 // Unraid's PHP (webGui/include/local_prepend.php, every php incl. the plugin installer) puts «.» first in PATH and works in
 // /usr/local/emhttp: a job queued from there (a plugin's install script, at boot too) carries both — «.» only with that folder
 const WATCH_AT_PHP_CWD    = '/usr/local/emhttp';
@@ -5435,8 +5453,8 @@ function watchmanAtOnlyCommand(string $text): ?string
         if ($l === '' || $l[0] === '#' || preg_match('/^umask [0-7]+$/D', $l)) {
             continue;
         }
-        if (!preg_match('/^([A-Za-z_][A-Za-z0-9_]*)=(.*); export \1$/D', $l, $m) || preg_match(WATCH_AT_ENV_BAD, $m[1])) {
-            return null;            // anything else (a value over several lines too)
+        if (!preg_match(WATCH_AT_ENV_LINE, $l, $m) || preg_match(WATCH_AT_ENV_BAD, $m[1])) {
+            return null;            // anything else: a value over several lines, an unescaped `;` `$` `(` … (a command hidden in it)
         }
         $value = stripslashes($m[2]);
         $odd = $m[1] === 'PATH' ? array_values(array_diff(explode(':', $value), WATCH_AT_PATH)) : [];
@@ -5446,12 +5464,14 @@ function watchmanAtOnlyCommand(string $text): ?string
             return null;
         }
     }
-    if ($dot && !(preg_match('/^cd (\S+) \|\| \{$/D', $lines[$i] ?? '', $m) && stripslashes($m[1]) === WATCH_AT_PHP_CWD)) {
+    // the "cd … || { echo …; exit 1; }" at puts in front: exactly at's own lines, the folder escaped as at writes it
+    if (!preg_match(WATCH_AT_CD_LINE, $lines[$i] ?? '', $m) || array_slice($lines, $i + 1, 3) !== WATCH_AT_CD_BLOCK) {
         return null;
     }
-    for ($i++; $i < $n && trim($lines[$i]) !== '}'; $i++) {
-        // the "cd … || { echo …; exit 1; }" at puts in front
+    if ($dot && stripslashes($m[1]) !== WATCH_AT_PHP_CWD) {
+        return null;
     }
+    $i += 3;
     $cmds = [];
     $delim = null;
     for ($i++; $i < $n; $i++) {

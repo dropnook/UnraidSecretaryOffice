@@ -2440,5 +2440,6 @@
   "undo.ack_all": {"one": "Sbrigato. Non lo segnala più, a meno che cambi.", "other": "{n} sbrigati. Non li segnala più, a meno che cambino."},
   "undo.rule": "Ricordato: una cosa così non la segnala più.",
   "undo.serious": "Registrato come incidente. Se torna lo stesso, lo segnala subito.",
-  "undo.done": "Annullato — aspetta di nuovo la tua risposta."
+  "undo.done": "Annullato — aspetta di nuovo la tua risposta.",
+  "undo.done_some": {"one": "Annullato — ma una voce non si è potuta riaprire; resta com'era.", "other": "Annullato — ma {n} voci non si sono potute riaprire; restano com'erano."}
 }
