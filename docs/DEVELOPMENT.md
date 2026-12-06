@@ -1582,7 +1582,17 @@ The same thing has the same word on every desk and text; grammar follows the wor
   greps for any without it); its state in `state/target-<id>/`; the **uniqueIDHex guard** (engine `target_check`, Consultant
   `advisorKopiaGuard()`) before anything is written. «main» stays `[kopia]` with its old files and calls; no `targets.ini` =
   the run of 2.86 (`testBackupTargets`). The mount phase runs when «main» or any target runs; the backup place goes to every
-  extra target.
+  extra target (tagged `uso-place:1` there). **Around a target's step:** `targets_check` (plan; also check mode and dry runs)
+  only looks; `target_begin <id>` right before the step takes `state/target-<id>/busy` (flock, fd 8, held for the step),
+  opens the storage (`target_storage_open` — the seam for USB disks and folders; never called from the plan) and repeats the
+  guard; `target_end <id>` gives both back, also from `targets_finish` on a stop. **Storage not ready = held back, never
+  «emptied»** (`target_storage_there` before any «gone»/«emptied» word). A target speaks in its own codes (`target_held`,
+  `target_gone`, `target_maint_owner`, `target_maint_stale`), never «main»'s `kopia_held`. «main»'s repository id is asked
+  from Kopia itself when «main» doesn't run (`target_main_repo_load`; the Consultant's one call without `...$cfg`, marked
+  `kopia-main`). **Maintenance** is the engine's (`target_maintenance`): owner checked, taken when there is none, run only
+  as owner, never `--safety=none`; the Consultant's `advisorKopiaMaintOwner()` reports and, asked (`own_maintenance`),
+  takes it. **«main» not running** (`new_main_runs`): `new_local_run` carries «main»'s notes and pending rules over
+  unchanged and still gives the targets their rules.
 * **Bash under pipefail:** a reader that stops early (`grep -q`, `break`) never reads a line-writing helper through a pipe or
   `< <( )` (SIGPIPE) — use `$( )` (`testBackupEpipe`); a `while … | jq … || fallback` loop never ends on `[[ … ]] && cmd`
   (use `if`).
