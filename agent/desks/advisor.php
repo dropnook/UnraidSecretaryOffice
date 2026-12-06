@@ -1539,6 +1539,8 @@ function advisorKopiaRepo(array $r, ?string $inbox = null, ?array $target = null
             logLine("Consultant: Kopia extends the object locks at its full maintenance - exit $x");
         }
         $lock = advisorKopiaLock($docker, $k['name'], $extend, $cfg);
+        // an extra target has no Kopia server: the engine maintains its repository, and only as the owner Kopia names
+        $maint = $tid !== null ? advisorKopiaMaintOwner($docker, $k['name'], $cfg, optBool($r, 'own_maintenance')) : null;
         [$version] = array_pad(preg_split('/\s+/', trim(houseDocker(['exec', $k['name'], 'kopia', ...$cfg, '--version'], 30, $docker)[1])) ?: [], 1, '');
         // the Kopia server serves «main» alone: a restart for it only (an extra target's config is the engine's, no server's)
         $restarted = $tid === null ? houseDocker(['restart', '-t', '30', $k['name']], 90, $docker)[0] : null;
@@ -1551,7 +1553,7 @@ function advisorKopiaRepo(array $r, ?string $inbox = null, ?array $target = null
             'path' => $spec['path'], 'path_host' => $spec['path_host'], 'config' => $k['info']['config'],
             'sources' => $k['info']['sources'], 'restore' => $k['info']['restore'], 'client' => $repo['client'] ?? $spec['client'],
             'webui' => $k['webui'], 'restarted' => $restarted === 0, 'lock' => $lock,
-        ] + ($tid !== null ? ['target' => $tid, 'repo' => $repoId] : []);
+        ] + ($tid !== null ? ['target' => $tid, 'repo' => $repoId, 'maintenance' => $maint] : []);
         return ['ok' => true, 'facts' => $facts, 'state' => $target === null ? advisorScan() : null];
     } finally {
         unset($secret, $spec, $s3);    // as far as PHP lets go of them
@@ -1581,7 +1583,7 @@ function advisorKopiaTargetId(array $r): ?string
  * Engine 2.87, the uniqueIDHex guard (review A4): right after an extra target's create or connect - before set-client,
  * maintenance or the lock are touched - Kopia is asked through the target's own config file which repository it opened.
  * It must be the one recorded for the target (none yet: recorded now in targets.ini), never «main»'s (as the engine's
- * last count names it) nor another target's. Another one: that connection undone (disconnect - the target's config
+ * last count names it, and as Kopia names it now through the container's own config) nor another target's. Another one: that connection undone (disconnect - the target's config
  * file only), Problem ad_kopia_wrong_repo. $k['targets_file'], $k['main_count']: the tests' stand-ins.
  *
  * @return string the repository's uniqueIDHex
@@ -1596,8 +1598,13 @@ function advisorKopiaGuard(string $docker, array $k, array $cfg): string
     $targets = backupReadTargets($file);
     $want = (string) ($targets[$tid]['repo'] ?? '');
     $main = (string) (readJson($k['main_count'] ?? BACKUP_DATA_DIR . '/state/kopia-count.json')['repo'] ?? '');
+    // ... and as Kopia itself names it (review piece 1, S2): the engine's count only exists after «main»'s first counted
+    // run. The container's own config - no config argument on purpose -, read only; not connected: no answer, no «main»
+    [$mx, $mout] = houseDocker(['exec', $k['name'], 'kopia', 'repository', 'status', '--json'], 30, $docker);      // kopia-main: the one call without ...$cfg
+    $mj = $mx === 0 ? json_decode(substr($mout, (int) strpos($mout, '{')), true) : null;
+    $mainNow = is_array($mj) && is_string($mj['uniqueIDHex'] ?? null) ? $mj['uniqueIDHex'] : '';
     $others = array_values(array_filter(array_map(fn ($t) => (string) ($t['repo'] ?? ''), array_diff_key($targets, [$tid => true]))));
-    $bad = !preg_match('/^[0-9a-f]{16,128}$/D', $id) || ($want !== '' && $id !== $want) || $id === $main || in_array($id, $others, true);
+    $bad = !preg_match('/^[0-9a-f]{16,128}$/D', $id) || ($want !== '' && $id !== $want) || $id === $main || $id === $mainNow || in_array($id, $others, true);
     $written = $bad || $want !== '' || backupTargetSet($tid, ['repo' => $id], $file);
     if ($bad || !$written) {
         houseDocker(['exec', $k['name'], 'kopia', ...$cfg, 'repository', 'disconnect'], 60, $docker);
@@ -1607,6 +1614,40 @@ function advisorKopiaGuard(string $docker, array $k, array $cfg): string
     }
     logLine("Consultant: target $tid - repository $id" . ($want === '' ? ' recorded' : ' as recorded'));
     return $id;
+}
+
+/**
+ * Engine 2.87 (review piece 1, S1): who maintains an extra target's repository. No Kopia server runs for it - the
+ * engine runs Kopia's maintenance after its uploads, and only as the owner Kopia names (lib/common.sh
+ * target_maintenance). A repository made here is this identity's; one made elsewhere and connected keeps its owner:
+ * said here ('mine' false - the engine then warns target_maint_owner every run: nobody tidies it up, with Object Lock
+ * the locks run out) and taken over only on the user's word ($take, the request's own_maintenance:
+ * `maintenance set --owner=<this identity>` - from Kopia's source, not checked on 0.23). Never --safety=none anywhere.
+ *
+ * @return array{owner: ?string, identity: ?string, mine: ?bool, taken: bool}  null: Kopia didn't say
+ */
+function advisorKopiaMaintOwner(string $docker, string $name, array $cfg, bool $take): array
+{
+    $ask = function (array $args) use ($docker, $name, $cfg): ?array {
+        [$x, $out] = houseDocker(['exec', $name, 'kopia', ...$cfg, ...$args], 30, $docker);
+        $j = $x === 0 ? json_decode(substr($out, (int) strpos($out, '{')), true) : null;
+        return is_array($j) ? $j : null;
+    };
+    $c = $ask(['repository', 'status', '--json'])['clientOptions'] ?? null;
+    $identity = is_array($c) && is_string($c['username'] ?? null) && is_string($c['hostname'] ?? null) ? $c['username'] . '@' . $c['hostname'] : '';
+    $identity = preg_match('/^[A-Za-z0-9._-]{1,64}@[A-Za-z0-9._-]{1,64}$/D', $identity) ? $identity : null;
+    $info = $ask(['maintenance', 'info', '--json']);
+    $owner = is_array($info) && is_string($info['owner'] ?? null) && preg_match('/^[^\x00-\x1f]{0,200}$/uD', $info['owner']) ? $info['owner'] : null;
+    $taken = false;
+    if ($take && $identity !== null && $owner !== null && $owner !== $identity) {
+        [$x] = houseDocker(['exec', $name, 'kopia', ...$cfg, 'maintenance', 'set', "--owner=$identity"], 60, $docker);
+        logLine("Consultant: the repository's maintenance taken over from '" . ($owner !== '' ? $owner : 'nobody') . "' by $identity - exit $x");
+        if ($x === 0) {
+            $owner = $identity;
+            $taken = true;
+        }
+    }
+    return ['owner' => $owner, 'identity' => $identity, 'mine' => $owner === null || $identity === null ? null : $owner === $identity, 'taken' => $taken];
 }
 
 /**

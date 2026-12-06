@@ -377,7 +377,7 @@
   "errors.ad_kopia_stopped": "Il container di Kopia {name} non gira — prima avvialo nella pagina Docker.",
   "errors.ad_kopia_connected": "Kopia ({name}) è già collegato a un repository — la segreteria non cambia mai una connessione esistente. Per cambiare, prima scollegalo nella KopiaUI.",
   "errors.ad_kopia_target_unknown": "Questa destinazione di backup non è nell'elenco delle destinazioni, o non è una destinazione Kopia — configurala di nuovo.",
-  "errors.ad_kopia_target_connected": "Questa destinazione di backup ha già una propria connessione Kopia — l'ufficio non modifica mai una connessione esistente.",
+  "errors.ad_kopia_target_connected": "Questa destinazione di backup ha già una propria connessione Kopia — la segreteria non modifica mai una connessione esistente.",
   "errors.ad_kopia_wrong_repo": "Kopia ha aperto un repository diverso da quello di questa destinazione — non è stato tenuto nulla, la connessione è stata annullata.",
   "errors.ad_backup_busy": "In questo momento gira un backup o un ripristino, e Kopia ne fa parte. Riprova quando ha finito.",
   "errors.ad_kopia_failed": "Kopia dice di no: {output}",
