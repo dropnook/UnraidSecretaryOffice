@@ -1491,7 +1491,10 @@ function advisorKopiaRepo(array $r, ?string $inbox = null, ?array $target = null
     $secret = advisorSecretTake($r['secret_ref'] ?? null, $inbox ?? officeInboxDir());
     $spec = $s3 = null;
     try {
-        $k = $target ?? advisorKopiaTarget();      // the tests bring a stand-in
+        $k = $target ?? advisorKopiaTarget(advisorKopiaTargetId($r));      // the tests bring a stand-in
+        // engine 2.87: an extra backup target's own repository - its own config file, never the container's default one
+        $tid = $k['target'] ?? null;
+        $cfg = $tid !== null ? ['--config-file=' . advisorKopiaTargetConfig($tid)] : [];
         if (($r['step'] ?? null) === 'probe') {
             // before the preview: does the bucket keep Object Lock? (only the keys travel, nothing is created)
             $s3 = advisorKopiaS3($r, $secret);
@@ -1500,6 +1503,9 @@ function advisorKopiaRepo(array $r, ?string $inbox = null, ?array $target = null
             return ['ok' => true, 'lock' => $lock + ['range' => [ADVISOR_LOCK_DAYS, ADVISOR_LOCK_MIN, ADVISOR_LOCK_MAX]]];
         }
         $spec = advisorKopiaSpec($r, $secret, $k);
+        if ($tid !== null && $spec['mode'] === 'create' && ($k['tinfo']['repo'] ?? '') !== '') {
+            throw new Problem('ad_kopia_wrong_repo');          // the target has its repository: a new one is never put in its place
+        }
         if ($spec['lock'] !== null) {
             // asked again, a fresh look: a retention on a bucket without Object Lock would fail — or, worse, be ignored
             $again = advisorObjectLock($spec['s3'], $http);
@@ -1519,21 +1525,25 @@ function advisorKopiaRepo(array $r, ?string $inbox = null, ?array $target = null
         if ($exit !== 0) {
             throw new Problem('ad_kopia_failed', ['output' => advisorTail($said, 1500)]);
         }
+        // the uniqueIDHex guard (A4): before set-client, maintenance or the lock are touched
+        $repoId = $tid !== null ? advisorKopiaGuard($docker, $k, $cfg) : null;
         if ($spec['client'] !== null) {
             [$u, $h] = explode('@', $spec['client'], 2);
-            houseDocker(['exec', $k['name'], 'kopia', 'repository', 'set-client', "--username=$u", "--hostname=$h"], 60, $docker);
+            houseDocker(['exec', $k['name'], 'kopia', ...$cfg, 'repository', 'set-client', "--username=$u", "--hostname=$h"], 60, $docker);
         }
         $extend = null;
         if ($spec['lock'] !== null) {
             // what Kopia still needs keeps its lock: extended at every full maintenance (daily; the period is a week at least)
-            [$x] = houseDocker(['exec', $k['name'], 'kopia', 'maintenance', 'set', '--extend-object-locks=true'], 60, $docker);
+            [$x] = houseDocker(['exec', $k['name'], 'kopia', ...$cfg, 'maintenance', 'set', '--extend-object-locks=true'], 60, $docker);
             $extend = $x === 0;
             logLine("Consultant: Kopia extends the object locks at its full maintenance - exit $x");
         }
-        $lock = advisorKopiaLock($docker, $k['name'], $extend);
-        [$version] = array_pad(preg_split('/\s+/', trim(houseDocker(['exec', $k['name'], 'kopia', '--version'], 30, $docker)[1])) ?: [], 1, '');
-        [$restarted] = houseDocker(['restart', '-t', '30', $k['name']], 90, $docker);
-        $repo = $k['info']['config'] !== null ? advisorKopiaRepoFacts($k['info']['config'] . '/repository.config') : ['connected' => true];
+        $lock = advisorKopiaLock($docker, $k['name'], $extend, $cfg);
+        [$version] = array_pad(preg_split('/\s+/', trim(houseDocker(['exec', $k['name'], 'kopia', ...$cfg, '--version'], 30, $docker)[1])) ?: [], 1, '');
+        // the Kopia server serves «main» alone: a restart for it only (an extra target's config is the engine's, no server's)
+        $restarted = $tid === null ? houseDocker(['restart', '-t', '30', $k['name']], 90, $docker)[0] : null;
+        $repo = $k['info']['config'] !== null
+            ? advisorKopiaRepoFacts($k['info']['config'] . '/' . ($tid !== null ? "uso-$tid.config" : 'repository.config')) : ['connected' => true];
         $facts = [
             'server' => hostname(), 'time' => time(), 'container' => $k['name'], 'image' => $k['image'], 'version' => $version,
             'mode' => $spec['mode'], 'storage' => $spec['storage'], 'provider' => $spec['provider'],
@@ -1541,15 +1551,69 @@ function advisorKopiaRepo(array $r, ?string $inbox = null, ?array $target = null
             'path' => $spec['path'], 'path_host' => $spec['path_host'], 'config' => $k['info']['config'],
             'sources' => $k['info']['sources'], 'restore' => $k['info']['restore'], 'client' => $repo['client'] ?? $spec['client'],
             'webui' => $k['webui'], 'restarted' => $restarted === 0, 'lock' => $lock,
-        ];
+        ] + ($tid !== null ? ['target' => $tid, 'repo' => $repoId] : []);
         return ['ok' => true, 'facts' => $facts, 'state' => $target === null ? advisorScan() : null];
     } finally {
         unset($secret, $spec, $s3);    // as far as PHP lets go of them
     }
 }
 
-/** The Kopia container to set up: there, running, not connected yet, the engine's lock free */
-function advisorKopiaTarget(): array
+/** Engine 2.87: an extra backup target's config file inside the Kopia container (its cache: /cache/uso-<id>) */
+function advisorKopiaTargetConfig(string $tid): string
+{
+    return "/config/uso-$tid.config";
+}
+
+/** The request's backup target: none («main», the container's own repository), or an id of targets.ini */
+function advisorKopiaTargetId(array $r): ?string
+{
+    $t = $r['target'] ?? null;
+    if ($t === null || $t === '' || $t === 'main') {
+        return null;
+    }
+    if (!is_string($t) || !preg_match('/^[0-9a-f]{8}$/D', $t)) {
+        throw new Problem('ad_kopia_field', ['field' => 'target']);
+    }
+    return $t;
+}
+
+/**
+ * Engine 2.87, the uniqueIDHex guard (review A4): right after an extra target's create or connect - before set-client,
+ * maintenance or the lock are touched - Kopia is asked through the target's own config file which repository it opened.
+ * It must be the one recorded for the target (none yet: recorded now in targets.ini), never «main»'s (as the engine's
+ * last count names it) nor another target's. Another one: that connection undone (disconnect - the target's config
+ * file only), Problem ad_kopia_wrong_repo. $k['targets_file'], $k['main_count']: the tests' stand-ins.
+ *
+ * @return string the repository's uniqueIDHex
+ */
+function advisorKopiaGuard(string $docker, array $k, array $cfg): string
+{
+    $tid = (string) $k['target'];
+    $file = $k['targets_file'] ?? null;
+    [$exit, $out] = houseDocker(['exec', $k['name'], 'kopia', ...$cfg, 'repository', 'status', '--json'], 30, $docker);
+    $j = $exit === 0 ? json_decode(substr($out, (int) strpos($out, '{')), true) : null;
+    $id = is_array($j) && is_string($j['uniqueIDHex'] ?? null) ? $j['uniqueIDHex'] : '';
+    $targets = backupReadTargets($file);
+    $want = (string) ($targets[$tid]['repo'] ?? '');
+    $main = (string) (readJson($k['main_count'] ?? BACKUP_DATA_DIR . '/state/kopia-count.json')['repo'] ?? '');
+    $others = array_values(array_filter(array_map(fn ($t) => (string) ($t['repo'] ?? ''), array_diff_key($targets, [$tid => true]))));
+    $bad = !preg_match('/^[0-9a-f]{16,128}$/D', $id) || ($want !== '' && $id !== $want) || $id === $main || in_array($id, $others, true);
+    $written = $bad || $want !== '' || backupTargetSet($tid, ['repo' => $id], $file);
+    if ($bad || !$written) {
+        houseDocker(['exec', $k['name'], 'kopia', ...$cfg, 'repository', 'disconnect'], 60, $docker);
+        logLine("Consultant: target $tid - Kopia opened " . ($id !== '' ? "repository $id" : 'no repository it could name')
+            . ($bad ? ($want !== '' ? ", recorded $want" : ', «main»\'s or another target\'s') : ', targets.ini not written') . ' - disconnected');
+        throw $bad ? new Problem('ad_kopia_wrong_repo') : new Problem('ad_write', ['path' => 'targets.ini']);
+    }
+    logLine("Consultant: target $tid - repository $id" . ($want === '' ? ' recorded' : ' as recorded'));
+    return $id;
+}
+
+/**
+ * The Kopia container to set up: there, running, the engine's lock free; «main» ($tid null) not connected yet - an extra
+ * backup target (engine 2.87) in targets.ini as a Kopia target with its config file in /config, which isn't there yet
+ */
+function advisorKopiaTarget(?string $tid = null, ?string $file = null): array
 {
     $found = advisorFindContainer(ADVISOR_EXTERNALS['kopia'], houseContainers());
     if ($found === null) {
@@ -1563,13 +1627,27 @@ function advisorKopiaTarget(): array
         throw new Problem('ad_kopia_missing');
     }
     $info = advisorKopiaInfo($found, $inspect);
-    if (($info['repo']['connected'] ?? true) !== false) {        // connected, or can't tell: hands off
-        throw new Problem('ad_kopia_connected', ['name' => $found['name']]);
+    $t = null;
+    if ($tid === null) {
+        if (($info['repo']['connected'] ?? true) !== false) {        // connected, or can't tell: hands off
+            throw new Problem('ad_kopia_connected', ['name' => $found['name']]);
+        }
+    } else {
+        $t = backupReadTargets($file)[$tid] ?? null;
+        if ($t === null || ($t['mode'] ?? '') !== 'kopia' || !in_array($t['problem'], [null, 'no_repo'], true)
+            || ($t['config'] ?? '') !== advisorKopiaTargetConfig($tid) || $info['config'] === null) {
+            throw new Problem('ad_kopia_target_unknown');
+        }
+        clearstatcache(true, $info['config'] . "/uso-$tid.config");
+        if (file_exists($info['config'] . "/uso-$tid.config") || is_link($info['config'] . "/uso-$tid.config")) {
+            throw new Problem('ad_kopia_target_connected');       // its own connection already: never changed
+        }
     }
     if (backupLockHolder() !== null) {
         throw new Problem('ad_backup_busy');
     }
-    return ['name' => $found['name'], 'image' => $found['image'], 'info' => $info, 'webui' => advisorWebUi($inspect, advisorServerIp())];
+    return ['name' => $found['name'], 'image' => $found['image'], 'info' => $info, 'webui' => advisorWebUi($inspect, advisorServerIp()),
+            'target' => $tid, 'tinfo' => $t];
 }
 
 /**
@@ -1633,6 +1711,11 @@ function advisorKopiaSpec(array $r, array $secret, array $k): array
         throw new Problem('ad_kopia_field', ['field' => 'lock_days']);      // Object Lock is S3's
     }
     $args[] = '--persist-credentials';        // the nightly run connects without anybody typing the password
+    if (($k['target'] ?? null) !== null) {
+        // engine 2.87: an extra backup target - its own config file and cache, the container's default left alone
+        $args[] = '--config-file=' . advisorKopiaTargetConfig($k['target']);
+        $args[] = '--cache-directory=/cache/uso-' . $k['target'];
+    }
     if ($mode === 'connect') {
         $client = $field('client', '/^[A-Za-z0-9._-]{1,64}@[A-Za-z0-9._-]{1,64}$/D', true);
         $out['client'] = $client ?: null;
@@ -1877,9 +1960,9 @@ function advisorHttps(string $url, array $headers, int $timeout = 15): array
  *
  * @return array{mode: ?string, days?: int, extend?: ?bool}|null
  */
-function advisorKopiaLock(string $docker, string $name, ?bool $extend): ?array
+function advisorKopiaLock(string $docker, string $name, ?bool $extend, array $cfg = []): ?array
 {
-    [$exit, $out] = houseDocker(['exec', $name, 'kopia', 'repository', 'status', '--json'], 30, $docker);
+    [$exit, $out] = houseDocker(['exec', $name, 'kopia', ...$cfg, 'repository', 'status', '--json'], 30, $docker);
     $j = $exit === 0 ? json_decode(substr($out, (int) strpos($out, '{')), true) : null;
     if (!is_array($j)) {
         return null;
@@ -1890,7 +1973,7 @@ function advisorKopiaLock(string $docker, string $name, ?bool $extend): ?array
         return ['mode' => null];
     }
     if ($extend === null) {
-        [$x, $info] = houseDocker(['exec', $name, 'kopia', 'maintenance', 'info', '--json'], 20, $docker);
+        [$x, $info] = houseDocker(['exec', $name, 'kopia', ...$cfg, 'maintenance', 'info', '--json'], 20, $docker);
         $i = $x === 0 ? json_decode(substr($info, (int) strpos($info, '{')), true) : null;
         $extend = is_array($i) && is_bool($i['extendObjectLocks'] ?? null) ? $i['extendObjectLocks'] : null;
     }
