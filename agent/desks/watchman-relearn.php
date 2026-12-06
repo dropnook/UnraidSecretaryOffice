@@ -179,14 +179,28 @@ function watchmanRelearn(array $cats, bool $rules, bool $settings, ?string $dir 
                 @copy("$dir/hw.json", "$aside/hw.json");
             }
         }
-        // known vulnerabilities: what he found forgotten; the lists fetched again at the next tick
+        // known vulnerabilities: what he found forgotten; the lists fetched again at the next tick — the job's day (`run`,
+        // watchmanVulnDue()) and KEV's back-off forgotten (review 2026-12-06: `kev.try` alone was never read while `run` is
+        // there), only under the job's own lock: a fetch running now writes status.json itself (and fetches anyway)
         if (in_array('vuln', $cats, true)) {
             $keep['state']['vuln_seen'] = $st['vuln_seen'] ?? null;
             unset($st['vuln_seen']);
-            $status = readJson(watchmanVulnDir($dir) . '/status.json');
-            if (is_array($status) && is_array($status['kev'] ?? null)) {
-                $status['kev']['try'] = 0;
-                writeAtomic(watchmanVulnDir($dir) . '/status.json', jsonEncode($status), 0600, 0, 0);
+            @mkdir(RUN_DIR, 0700, true);
+            $lock = @fopen(RUN_DIR . '/watchman-feeds.lock', 'c');
+            if ($lock && flock($lock, LOCK_EX | LOCK_NB)) {
+                $status = readJson(watchmanVulnDir($dir) . '/status.json');
+                if (is_array($status)) {
+                    unset($status['run']);
+                    if (is_array($status['kev'] ?? null)) {
+                        $status['kev']['try'] = 0;
+                        unset($status['kev']['next']);
+                    }
+                    writeAtomic(watchmanVulnDir($dir) . '/status.json', jsonEncode($status), 0600, 0, 0);
+                }
+                flock($lock, LOCK_UN);
+            }
+            if ($lock) {
+                fclose($lock);
             }
         }
         // the logins: failed logins followed so far start anew

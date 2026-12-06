@@ -28101,6 +28101,24 @@ function testWatchmanRelearn(): void
          $net['pos'], $net['other'] ?? null]);
     same('hardware: its history copied aside, the round takes its look as at a take-over', [true, true, true],
         [is_file("$data/aside/{$rr['aside']}/hw.json"), is_file("$data/hw.json"), isset(watchmanLoad($data)['state']['relearn_pending']['hw'])]);
+    // review 2026-12-06: «Re-learn: known vulnerabilities» — the lists due at the next tick (the job's day and KEV's back-off
+    // forgotten), never while the job runs (its lock held: status.json is the job's then)
+    $vdir = watchmanVulnDir($data);
+    @mkdir($vdir, 0700, true);
+    $vstatus = ['run' => $now + 300, 'kev' => ['try' => $now + 300, 'ok' => $now + 300, 'next' => $now + 86700], 'cve' => ['try' => $now + 300]];
+    writeAtomic("$vdir/status.json", jsonEncode($vstatus), 0600, 0, 0);
+    @mkdir(RUN_DIR, 0700, true);
+    $held = fopen(RUN_DIR . '/watchman-feeds.lock', 'c');
+    flock($held, LOCK_EX);
+    watchmanRelearn(['vuln'], false, false, $data, $now + 400, false);
+    $whileJob = readJson("$vdir/status.json");
+    flock($held, LOCK_UN);
+    fclose($held);
+    watchmanRelearn(['vuln'], false, false, $data, $now + 500, false);
+    $after = readJson("$vdir/status.json");
+    same('vuln re-learned: the lists due at the next tick (the day and KEV\'s back-off forgotten, the rest kept); while the job runs, its file untouched',
+        [$vstatus, true, true, ['try' => 0, 'ok' => $now + 300], ['try' => $now + 300]],
+        [$whileJob, watchmanVulnDue(['vuln_on' => true], $after, $now + 501), watchmanVulnSourceDue($after, 'kev', $now + 501), $after['kev'] ?? null, $after['cve'] ?? null]);
     hardeningRm($tmp);
 }
 
