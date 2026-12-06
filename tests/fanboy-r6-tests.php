@@ -2930,6 +2930,17 @@ function testFanboyAside(): void
         same('fanboy aside: the page — a fresh look first, the yes for a source in a zone, the action with from_zones; the rows know who is set aside',
             [true, true, true], [str_contains($js, "async function asideAsk(id, on, b) {\n  if (!(await Office.freshState(ID))) return;"),
              str_contains($js, "await act('aside', { source: id, on: true, from_zones: true }, b);"), str_contains($js, 'aside: !!sid && aside.has(sid)')]);
+        // review 2026-12-06: one in no zone is the net's — asked first too (said so when the net holds the fans up for it now),
+        // never one click from the «into the zone» buttons; those «Ignore disk3» buttons drawn apart (small, red outline)
+        $ask = substr($js, (int) strpos($js, 'async function asideAsk('), 2200);
+        same('fanboy aside: the page — a source the net watches asked first (the net holding it said), the «Ignore» buttons worded and drawn apart',
+            [false, true, true, true, true, false],
+            [str_contains($ask, "if (!zs.length) { await act('aside', { source: id, on }, b); return; }"),
+             str_contains($ask, "const netOwn = on && !zs.length && !!known && NET_KINDS.includes(known.kind) && known.further !== true;"),
+             str_contains($ask, "c.net.source.id === id") && str_contains($ask, "T('sensors.aside_net_held', { source: name, level: held.level"),
+             str_contains($ask, "T('sensors.aside_net', { source: name })"),
+             str_contains($js, "button(T('zones.uncovered_aside_one', { source: srcLabel(x) }), T('zones.uncovered_aside_tip'),\n        (b2) => asideAsk(x.id, true, b2), 'btn small danger plain')"),
+             str_contains($js, "T('zones.uncovered_aside')")]);
     } finally {
         fanboyR12CpuTemp($t, 28);
         fanboyTEnd();
