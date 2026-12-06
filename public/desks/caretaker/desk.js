@@ -1046,7 +1046,7 @@ function keepFold(det, key, open) {
 function officeAutoRow(a) {
   if (!a || typeof a !== 'object') return null;
   const set = { on: a.on === true, hour: Number.isInteger(a.hour) && a.hour >= 0 && a.hour <= 23 ? a.hour : 4, tell: a.tell === true };
-  const r = el('div', 'row nocheck ct-auto');
+  const r = Office.place('office_auto', el('div', 'row nocheck ct-auto'));
   const main = el('div', 'row-main');
   const save = async (input, change) => {
     input.disabled = true;
@@ -1075,7 +1075,7 @@ function officeAutoRow(a) {
   hour.onchange = () => save(hour, { hour: Number(hour.value) });
   const line = el('div', 'ct-auto-line');
   line.append(lab, el('span', 'ct-auto-word', T('office_auto_at')), hour);
-  const tl = el('label', 'check ct-auto-tell');
+  const tl = Office.place('office_auto_tell', el('label', 'check ct-auto-tell'));
   const tc = el('input');
   tc.type = 'checkbox';
   tc.checked = set.tell;
@@ -1107,7 +1107,7 @@ function officeAutoRow(a) {
 function officeNotes(list) {
   const notes = (Array.isArray(list) ? list : []).filter((r) => r && typeof r.version === 'string' && Array.isArray(r.sections));
   if (!notes.length) return null;
-  const det = keepFold(el('details', 'ct-notes'), 'office-notes', Office.store('caretaker.notes_open') === '1');
+  const det = keepFold(Office.place('office_notes', el('details', 'ct-notes')), 'office-notes', Office.store('caretaker.notes_open') === '1');
   det.addEventListener('toggle', () => Office.store('caretaker.notes_open', det.open ? '1' : null));
   det.appendChild(el('summary', '', T('office_notes', { n: notes.length })));
   if (Office.lang !== 'en') det.appendChild(el('p', 'role ct-notes-lang', T('office_notes_english')));
@@ -1388,6 +1388,12 @@ Office.places(ID, [
   ...[['team', 'team'], ['office', 'office'], ['todo_count', 'todo'], ['notify_title', 'notify'], ['partner.title', 'partner'], ['done', 'done']]
     .map(([key, tile]) => ({ kind: 'section', key, route: `#/caretaker/${tile}` })),
   { kind: 'section', key: 'noted', route: '#/caretaker/done', shown: () => !state || groups().noted.length > 0 },     // drawn only with something put aside
+  // «The office» (2026-12-06, search catch-up): «Update automatically» and its «Tell me …», the last releases' notes (folded)
+  // — drawn only when his state has them (an older agent: none)
+  ...[['office_auto', 'office_auto_hint'], ['office_auto_tell', null]].map(([key, text]) => ({
+    kind: 'setting', key, text, route: '#/caretaker/office', part: 'office', shown: () => !state || !!(state.office || {}).auto })),
+  { kind: 'section', key: 'office_notes', route: '#/caretaker/office', part: 'office',
+    shown: () => !state || ((state.office || {}).notes || []).length > 0 },
   ...['nc.who', 'nc.common'].map((key) => ({ kind: 'section', key, route: '#/caretaker/notify' })),
   { kind: 'section', key: 'nc.wait_head', route: '#/caretaker/notify_wait' },
   { kind: 'section', key: 'nc.log_title', route: '#/caretaker/notify_log' },

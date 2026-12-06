@@ -17,6 +17,9 @@
     "noted_term",
     "notify_title",
     "office",
+    "office_auto",
+    "office_auto_tell",
+    "office_notes",
     "partner.title",
     "supporter_term",
     "team",
@@ -47,6 +50,7 @@
     "help.team",
     "help.todo",
     "help.unknown",
+    "office_auto_hint",
     "partner.help"
   ]
 }

@@ -1476,7 +1476,7 @@ function liveEntryRow(e) {
 function liveBox() {
   const lv = state.live;
   if (!lv || (!lv.on && !(lv.entries || []).length)) return null;
-  const box = el('div', 'jo-live');
+  const box = Office.place('live.title', el('div', 'jo-live'));
   box.appendChild(el('div', 'jo-live-title', T('live.title')));
   const sub = el('p', 'jo-live-sub', T(lv.on ? 'live.sub_on' : 'live.sub_off') + ' ');
   // the explanation in his setup (round 5: «Was passiert, wenn du das einschaltest»)
@@ -2927,13 +2927,13 @@ function setupMore() {
   const v = form.values;
   const s5 = el('div', 'jo-part-body');
   const f5 = el('div', 'jo-form jo-calm');
-  const runs = el('div', 'jo-group jo-runs-group');
+  const runs = Office.place('setup.runs_title', el('div', 'jo-group jo-runs-group'));
   const runsHead = el('div', 'jo-group-head');
   runsHead.appendChild(el('span', 'jo-group-title', T('setup.runs_title')));
   runs.appendChild(runsHead);
   const src = field(T('setup.array_source'), select(v, 'array_source', [['user0', T('setup.source_user0')], ['disk', T('setup.source_disk')]]), T('setup.array_source_hint'));
   src.appendChild(moreFold('array_source', T('setup.array_source_more')));
-  runs.appendChild(src);
+  runs.appendChild(Office.place('setup.array_source', src));
   runs.appendChild(parallelField(v));
   runs.appendChild(themesField(v));
   runs.appendChild(runSleepField(v));
@@ -2957,7 +2957,7 @@ function setupMore() {
  * on — every array disk at the same time, one file after another per disk; off — one disk at a time
  */
 function parallelField(v) {
-  const box = el('div', 'jo-set');
+  const box = Office.place('setup.parallel_disks', el('div', 'jo-set'));
   box.appendChild(check(T('setup.parallel_disks'), v.parallel_disks, (on) => { v.parallel_disks = on; },
     T('setup.parallel_disks_hint')));
   box.appendChild(moreFold('parallel', T('setup.parallel_disks_more')));
@@ -2969,7 +2969,7 @@ function parallelField(v) {
  * brings them back
  */
 function themesField(v) {
-  const box = el('div', 'jo-set jo-themes-field');
+  const box = Office.place('setup.themes', el('div', 'jo-set jo-themes-field'));
   const on = (state.themes && state.themes.files) || ((state.cache || {}).themes || {}).files || 0;
   const note = el('p', 'role jo-themes-off', on ? T('setup.themes_off', { n: on }) : '');
   note.hidden = !!v.themes || !on;
@@ -2983,17 +2983,17 @@ function themesField(v) {
  * «switch the running playback in Unraid (loads gdb)» only while it is on (hidden, not only grey: they do nothing without it)
  */
 function liveField(v) {
-  const box = el('div', 'jo-group jo-live-field');
+  const box = Office.place('setup.live_title', el('div', 'jo-group jo-live-field'));
   // «Live-Switch» (round 12, the owner's name for it, the same in every language): a framed group — the setting, what hangs
   // on it, the box; its switch in the title row beside the name, its line under them (2026-12-05, the owner)
   const more = el('div', 'jo-live-more');
   more.hidden = !v.live;
   const head = el('div', 'jo-group-head jo-live-head');
-  head.append(el('span', 'jo-group-title', T('setup.live_title')), check(T('setup.live'), v.live, (yes) => { v.live = yes; more.hidden = !yes; }));
+  head.append(el('span', 'jo-group-title', T('setup.live_title')), Office.place('setup.live', check(T('setup.live'), v.live, (yes) => { v.live = yes; more.hidden = !yes; })));
   box.append(head, el('p', 'jo-group-hint', T('setup.live_hint')));
   const wait = number(v, 'live_wait', 1, LIVE_WAIT_MAX);
   wait.step = 1;
-  more.appendChild(field(T('setup.live_wait'), wait, T('setup.live_wait_hint')));
+  more.appendChild(Office.place('setup.live_wait', field(T('setup.live_wait'), wait, T('setup.live_wait_hint'))));
   more.appendChild(reserveField(v));
   more.appendChild(switchField(v));
   box.appendChild(more);
@@ -3009,7 +3009,7 @@ function liveField(v) {
 let reserveDraw = () => {};
 let reserveListens = false;
 function reserveField(v) {
-  const box = el('div', 'jo-set jo-live-reserve');
+  const box = Office.place('setup.live_reserve', el('div', 'jo-set jo-live-reserve'));
   const none = el('p', 'role jo-live-reserve-none', T('setup.live_reserve_none'));
   const input = number(v, 'live_reserve', LIVE_RESERVE_MIN, LIVE_RESERVE_MAX);
   input.step = 1;
@@ -3040,7 +3040,7 @@ function reserveField(v) {
  * a real run that moved something, the disks it read from or wrote to and parity — as the live switch's `live_sleep` does
  */
 function runSleepField(v) {
-  const box = el('div', 'jo-set jo-run-sleep');
+  const box = Office.place('setup.run_sleep', el('div', 'jo-set jo-run-sleep'));
   box.appendChild(check(T('setup.run_sleep'), v.run_sleep !== false, (yes) => { v.run_sleep = yes; }, T('setup.run_sleep_hint')));
   return box;
 }
@@ -3094,12 +3094,12 @@ const gdbSize = () => fmt.size(Number((((state && state.live) || {}).gdb_status 
  * about the state while the form differs from it. «More about this»: what gdb is and where it comes from.
  */
 function switchField(v) {
-  const box = el('div', 'jo-set jo-live-gdb');
+  const box = Office.place('setup.live_switch', el('div', 'jo-set jo-live-gdb'));
   box.appendChild(check(T('setup.live_switch', { size: gdbSize() }), v.live_switch, (yes) => { v.live_switch = yes; const n = box.querySelector('.jo-live-gdb-state'); if (n) n.hidden = !n.textContent || yes !== saved; sleep.hidden = !yes; },
     T('setup.live_switch_hint')));
   // round 13 (the owner): afterwards the disk(s) and parity to sleep — on by default, indented under the switch, shown only
   // while it is ticked (without it the playback reads the array copy to its end: nothing to put to sleep)
-  const sleep = check(T('setup.live_sleep'), v.live_sleep !== false, (yes) => { v.live_sleep = yes; }, T('setup.live_sleep_hint'));
+  const sleep = Office.place('setup.live_sleep', check(T('setup.live_sleep'), v.live_sleep !== false, (yes) => { v.live_sleep = yes; }, T('setup.live_sleep_hint')));
   sleep.classList.add('jo-live-sleep');
   sleep.hidden = !v.live_switch;
   const saved = ((state && state.live) || {}).switch === true;
@@ -3153,7 +3153,7 @@ function gdbFlashLine(after) {
     ] });
   });
   b.disabled = !Office.agent.running;
-  box.appendChild(b);
+  box.appendChild(Office.place('setup.live_gdb_remove', b));
   if (after && after !== 'done') {
     const err = errorLine();
     box.appendChild(err);
@@ -3174,7 +3174,7 @@ const LIVE_WHAT = [['fetch', 5], ['not', 3], ['runs', 4], ['switch', 4], ['off',
 // the lines that end with «put the series on one disk:» — his «Consolidate folders» follows as a link (round 6)
 const LIVE_WHAT_GATHER = 'fetch_5';
 function liveWhat() {
-  const box = el('div', 'jo-live-what');
+  const box = Office.place('setup.live_what.title', el('div', 'jo-live-what'));
   box.appendChild(el('div', 'jo-live-what-title', T('setup.live_what.title')));
   const top = el('ul', 'jo-live-what-list');
   for (let i = 1; i <= LIVE_WHAT_TOP; i++) top.appendChild(el('li', '', T(`setup.live_what.top_${i}`)));
@@ -3815,6 +3815,28 @@ Office.placesFrom(ID, (s, part) => {
 // his places for the search (core.js «places and the search»; places.json beside desk.json lists the same keys): the
 // main page, then the setup's (#/jack/setup)
 const SETUP = { route: '#/jack/setup', crumb: 'setup_open' };
+// the settings of «Moving & Live-Switch» as places: [kind, key, text, when it is drawn] — as the form holds them on the setup
+// page, else as saved (what hangs on «live» or the switch is hidden without it; gdb's line only while its packages wait)
+const moreSet = (k) => (form ? form.values[k] === true : ((state && state.settings) || {})[k] === true);
+const MORE_PLACES = [
+  ['section', 'setup.runs_title', null, null],
+  ['setting', 'setup.array_source', 'setup.array_source_hint', null],
+  ['setting', 'setup.parallel_disks', 'setup.parallel_disks_hint', null],
+  ['setting', 'setup.themes', 'setup.themes_hint', null],
+  ['setting', 'setup.run_sleep', 'setup.run_sleep_hint', null],
+  ['section', 'setup.live_title', 'setup.live_hint', null],
+  ['setting', 'setup.live', null, null],
+  ['setting', 'setup.live_wait', 'setup.live_wait_hint', () => moreSet('live')],
+  ['setting', 'setup.live_reserve', 'setup.live_reserve_hint', () => moreSet('live')],
+  ['setting', 'setup.live_switch', 'setup.live_switch_more', () => moreSet('live')],
+  ['setting', 'setup.live_sleep', 'setup.live_sleep_hint', () => moreSet('live') && moreSet('live_switch')],
+  ['setting', 'setup.live_gdb_remove', 'setup.live_gdb_remove_text', () => gdbOnFlash()],
+  ['section', 'setup.live_what.title', 'setup.live_what.top_1', null],
+];
+/** gdb's packages wait on the flash with the switch off as saved (gdbFlashLine() draws its line) */
+const gdbOnFlash = () => { const lv = (state && state.live) || {}; return lv.switch !== true && (Number((lv.gdb_status || {}).flash_bytes) || 0) > 0; };
+/** «During playback» is drawn (liveBox()) */
+const liveShown = () => !!state.live && (!!state.live.on || ((state.live.entries || []).length > 0));
 // (the line «How I work», the shares and what lies on the pool only once he is set up — core.js shown; not known yet:
 // listed); each section by the route of its tile (a section stands under the row only while its tile is chosen)
 Office.places(ID, [
@@ -3826,9 +3848,14 @@ Office.places(ID, [
   // his tiles (CLAUDE.md «Tiles», the switcher's places): each sets its choice as a click would
   ...sw.places().map((p) => (['tile.pool', 'tile.shares'].includes(p.anchor) ? { ...p, shown: configured } : p)),
   { kind: 'section', key: 'tools' },
+  // «During playback» under his runs (the Live-Switch's list): drawn while it is on or holds something
+  { kind: 'section', key: 'live.title', route: '#/jack/runs', part: 'history', shown: () => !state || liveShown() },
   // his setup's parts by their route (#/jack/setup/<tile> picks it; its section head is the place) and their tiles
   ...SETUP_TILES.map(([id, key]) => ({ kind: 'step', key, ...SETUP, route: `#/${ID}/setup/${id}` })),
   ...SETUP_TILES.map(([id, key]) => ({ kind: 'tile', key, anchor: `setup.tile.${id}`, ...SETUP, route: `#/${ID}/setup/${id}` })),
+  // «Moving & Live-Switch» by its settings (2026-12-06, search catch-up: Live-Switch, gdb, theme.mp3, the sleep after a run …)
+  ...MORE_PLACES.map(([kind, key, text, when]) => ({ kind, key, ...(text ? { text } : {}), ...SETUP, route: `#/${ID}/setup/more`, part: 'setup.more',
+    ...(when ? { shown: () => !state || when() } : {}) })),
   ...[['report', 'help.report'], ['mode.dry', 'help.dry'], ['mode.run', 'help.run'], ['gather', 'help.gather_text']]
     .map(([key, text]) => ({ kind: 'help', key, text })),
   ...['what', 'tools', 'progress', 'watch', 'shares', 'structure', 'sizes', 'pool', 'schedule', 'letgo'].map((x) => ({ kind: 'help', key: `help.${x}`, text: `help.${x}_text` })),

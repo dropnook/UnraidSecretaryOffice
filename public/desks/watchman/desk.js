@@ -126,6 +126,14 @@ const setupAreas = () => CATS.filter(catShown);
 /** A tile's settings: per area its keys shown here, [[area, {key: setting}], …] */
 // settings his rules file keeps but his setup no longer shows: «maybe affected» is never told (2026-11-23)
 const SETTING_GONE = new Set(['vuln.maybe']);
+// his settings as places of the search (2026-12-06): <area>.<key> as his rules file names them (watchman-rules.php), each
+// found by its words on its tile of his setup — the same keys in places.json. Those people look for; not the second half
+// of a pair («… within this many seconds»: the first one's place lands on the same box) nor the rarest — the search's
+// words stay within their budget (testSearchPlaces: < 30 000 bytes compressed)
+const SETTING_PLACES = ['login.burst', 'login.new_user', 'login.smb_hour', 'container.ports', 'container.plain', 'plugin.versions',
+  'sched.scripts', 'sched.at_late', 'pull.factor', 'data.factor', 'snap.offsite', 'flash.go_blank', 'share.secure_ok', 'partner.burst',
+  'router.flaps', 'router.outage_short', 'lan.dns', 'array.scheduled', 'wakes.warn_at', 'hw.hot_nvme_c', 'hw.hot_disk_c', 'hw.hot_cpu_min',
+  'hw.ecc_day', 'hw.aer_hour', 'hw.throttle_min', 'hw.worn', 'host.crashes', 'host.oom', 'host.flood'];
 function settingsFor(tid) {
   const out = [];
   Object.entries((state && state.settings) || {}).forEach(([cat, keys]) => {
@@ -233,7 +241,7 @@ function settingsBox(id, set) {
   const box = el('div', 'box wm-settings');
   const fields = {};
   Object.entries(set).forEach(([k, v]) => {
-    const row = el('div', 'row nocheck wm-setting');
+    const row = Office.place(`setting:${id}.${k}`, el('div', 'row nocheck wm-setting'));
     let inp;
     if (typeof v.def === 'boolean') {
       inp = el('input');
@@ -770,7 +778,7 @@ const relearnOf = (id) => (TILE_PARTS[id] ? tileParts(id).map((c) => relearnOne(
 const relearnFlow = (cats) => cats.some((c) => c === 'pull' || c === 'data');
 function relearnAllBar() {
   const bar = el('div', 'wm-setup-acts wm-relearn-all');
-  const b = el('button', 'btn small plain', T('setup.relearn_all'));
+  const b = Office.place('setup.relearn_all', el('button', 'btn small plain', T('setup.relearn_all')));
   b.type = 'button';
   b.title = T('setup.relearn_title');
   b.disabled = !Office.agent.running || !hired() || !state.on_watch;
@@ -1510,7 +1518,7 @@ function notifySwitch() {
 
 /** For a SIEM: also write each new entry to Unraid's syslog (its remote syslog sends it on) — off by default */
 function syslogSwitch() {
-  const label = el('label', 'switch');
+  const label = Office.place('syslog_switch', el('label', 'switch'));
   const cb = el('input');
   cb.type = 'checkbox';
   cb.checked = !!(state.syslog && state.syslog.on);
@@ -1849,7 +1857,7 @@ const NOTED_BY = ['teamlead', 'baseline', 'auto', 'office', 'office_partner', 'o
 function journalBox() {
   const j = state.journal || {};
   if (!j.has && !Number(j.cut)) return null;
-  const wrap = el('div', 'wm-journal');
+  const wrap = Office.place('journal.title', el('div', 'wm-journal'));
   const head = el('button', 'btn small plain wm-known-head', `${journal.open ? '▾' : '▸'} ${T('journal.title')}`);
   head.type = 'button';
   head.title = T('journal.title_title');
@@ -3342,7 +3350,7 @@ function wakesTile(a) {
 
 /** His switch in the section's head: on unless switched off, kept on the server (never in the browser) */
 function wakesSwitch() {
-  const label = el('label', 'switch');
+  const label = Office.place('wakes.switch', el('label', 'switch'));
   const cb = el('input');
   cb.type = 'checkbox';
   cb.checked = state.wakes.on !== false;
@@ -4032,7 +4040,7 @@ function vulnLookFold(box, v, items, forced) {
   head.setAttribute('aria-expanded', open ? 'true' : 'false');
   head.disabled = forced;
   head.onclick = () => { if (open) knownOpen.delete(key); else knownOpen.add(key); Office.keepInPlace(head, () => sw.render()); };
-  box.appendChild(head);
+  box.appendChild(Office.place('vuln.look_title', head));
   if (!open) return;
   const body = el('div', 'wm-vuln-look');
   body.appendChild(el('p', 'role', T('vuln.look_sub')));
@@ -4235,7 +4243,7 @@ function vulnButton() {
 
 /** The «Whole LAN» switch: per device on the LAN how often it connected and how many detections named it — counts, off by default */
 function lanSwitch() {
-  const label = el('label', 'switch wm-net-lan');
+  const label = Office.place('watch.net_lan_switch', el('label', 'switch wm-net-lan'));
   const cb = el('input');
   cb.type = 'checkbox';
   cb.checked = !!state.net_lan;
@@ -4482,6 +4490,23 @@ Office.places(ID, [
   { kind: 'help', key: 'help.read_areas', text: 'help.read_areas_more' },     // each area in a line (helpAreas())
   // each area's «What he checks» in the help (2026-11-23): found by its words, the fold opened
   ...TILES.map((id) => ({ kind: 'section', key: `scope.${id}.help`, text: `scope.${id}.look_1`, anchor: `scope.${id}` })),
+  // 2026-12-06 (search catch-up): what 1.96 «einfacher» brought — «Serious incidents» (the book showing them), his history
+  // under the book, «What he checked» of the known vulnerabilities; his setup's tiles, its switches and every setting by its words
+  { kind: 'section', key: 'tile.incidents', route: `#/${ID}/incidents`, anchor: null, text: 'help.serious_text', shown: () => !state || (state.incidents || []).length > 0 },
+  { kind: 'section', key: 'journal.title', route: `#/${ID}/book`, part: 'book.title', text: 'journal.title_title',
+    shown: () => !state || !!((state.journal || {}).has || Number((state.journal || {}).cut)) },
+  { kind: 'section', key: 'vuln.look_title', route: `#/${ID}/vuln`, text: 'vuln.look_sub', shown: () => !state || !!(state.vuln && Array.isArray(state.vuln.host)) },
+  ...setupSw.places().map((p) => ({ ...p, crumb: 'page.setup' })),
+  ...[['syslog_switch', 'syslog_title', ''], ['setup.relearn_all', 'setup.relearn_all_ask', ''], ['watch.net_lan_switch', 'watch.net_lan_title', 'net'],
+    ['wakes.switch', 'wakes.switch_title', 'wakes']].map(([key, text, tile]) => ({ kind: 'setting', key, text, route: `#/${ID}/setup${tile ? '/' + tile : ''}`,
+    crumb: 'page.setup', ...(tile ? { part: `setup.${tile}` } : {}), ...(key === 'wakes.switch' ? { shown: () => !state || !!state.wakes } : {}) })),
+  { kind: 'setting', key: 'setup.only_changed', route: `#/${ID}/setup/changed`, anchor: null, text: 'setup.only_changed_hint', crumb: 'page.setup' },
+  ...SETTING_PLACES.map((x) => {
+    const [cat, k] = x.split('.');
+    const tile = SETTING_TILE[x] || tileOfCat(cat);
+    return { kind: 'setting', key: `setting.${x}`, route: `#/${ID}/setup/${tile}`, anchor: `setting:${x}`, crumb: 'page.setup', part: `setup.${tile}`,
+      shown: () => !state || !!(state.settings && state.settings[cat] && state.settings[cat][k]) };
+  }),
 ]);
 
 // what his state holds for the search (core.js «items»): the entries of his book not noted yet (in his words, never a

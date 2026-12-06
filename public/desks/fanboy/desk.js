@@ -1796,20 +1796,20 @@ function hintsBlock() {
   }
   const drivers = driversBlock();
   if (drivers) body.append(Office.place('drivers.title', hintHead(T('drivers.title'))), drivers);
-  body.appendChild(hintHead(T('hints.why_title')));
+  body.appendChild(Office.place('hints.why_title', hintHead(T('hints.why_title'))));
   const why = el('ol', 'fb-hint-list');
   for (let i = 1; has(`hints.why.${i}`); i++) why.appendChild(el('li', '', T(`hints.why.${i}`)));
   body.appendChild(why);
-  body.appendChild(hintHead(T('hints.bios_title')));
+  body.appendChild(Office.place('hints.bios_title', hintHead(T('hints.bios_title'))));
   // 2026-11-22: the BIOS checklist for everyone (the owner's research), the menus' names by maker as examples
   const check = el('ol', 'fb-hint-list fb-bios-check');
   for (let i = 1; has(`hints.bios_check.${i}`); i++) check.appendChild(el('li', '', T(`hints.bios_check.${i}`)));
   body.append(check, el('p', 'fb-hint-text', T('hints.bios_where')), el('p', 'fb-hint-text', T('hints.bios.2')));
-  body.appendChild(hintHead(T('hints.hub_title')));
+  body.appendChild(Office.place('hints.hub_title', hintHead(T('hints.hub_title'))));
   hintParas(body, 'hints.hub');
-  body.appendChild(hintHead(T('hints.clash_title')));
+  body.appendChild(Office.place('hints.clash_title', hintHead(T('hints.clash_title'))));
   hintParas(body, 'hints.clash');
-  body.appendChild(hintHead(T('hints.ipmi_title')));
+  body.appendChild(Office.place('hints.ipmi_title', hintHead(T('hints.ipmi_title'))));
   hintParas(body, 'hints.ipmi');
   const bar = el('div', 'toolbar');
   bar.appendChild(reportButton(true));
@@ -2187,8 +2187,10 @@ function nextBar(lines, acts, why, whyCls) {
  * DDR5's SPD write lock, Intel VMD, the kernel locked down, an output in DC mode whose test wasn't clean. AMD's Tctl/Tdie
  * is said in the zones' source list instead. Nothing when he sees nothing.
  */
+/** The signs his «What Fanboy sees …» names (AMD's Tctl in the zones, a BMC inside the IPMI banner) */
+const doctorSigns = () => (S().doctor || []).filter((x) => x && x.code !== 'tctl' && !(x.code === 'bmc' && situation() === 'ipmi'));
 function doctorPart() {
-  const signs = (S().doctor || []).filter((x) => x && x.code !== 'tctl' && !(x.code === 'bmc' && situation() === 'ipmi'));
+  const signs = doctorSigns();
   const say = (x) => {
     switch (x.code) {
       case 'acpi_conflict': return T(x.ite ? 'doctor.acpi_conflict_ite' : 'doctor.acpi_conflict');
@@ -2202,7 +2204,7 @@ function doctorPart() {
   const lines = signs.map((x) => [x.code, say(x)]).filter(([, text]) => text);
   if (!lines.length) return null;
   const box = el('div', 'fb-doctor');
-  box.append(el('h3', 'fb-head', T('doctor.title')), el('p', 'fb-hint-text', T('doctor.sub')));
+  box.append(Office.place('doctor.title', el('h3', 'fb-head', T('doctor.title'))), el('p', 'fb-hint-text', T('doctor.sub')));
   lines.forEach(([code, text]) => { const p = el('p', 'fb-hint-text fb-doctor-sign', text); p.dataset.doctor = code; box.appendChild(p); });
   return box;
 }
@@ -3176,7 +3178,7 @@ function panelMake(id, benchRun, benchUpdate, benchSelect) {
     document.addEventListener('fanart-gap', gapNow);
     const rows = el('div', 'fb-look-rows');
     rows.append(rowOf(T('look.frame'), frame.el), rowOf(T('look.wheel'), wheel.el), rowOf(T('look.style'), kinds), rowOf(T('look.blades'), count), revRow);
-    rows.append(rowOf(T('gap.label'), gapSeg));        // the air: one switch for every fan picture, after this fan's own rows
+    rows.append(Office.place('gap.label', rowOf(T('gap.label'), gapSeg)));        // the air: one switch for every fan picture, after this fan's own rows
     lookBody.append(el('p', 'fb-hint-text', T('look.text')), top, says, rows);
     let off = false;
     function paint() {
@@ -4383,7 +4385,7 @@ function downWords(kind, react) {
  */
 function reactPart(z, i) {
   const box = el('div', 'fb-react');
-  box.appendChild(el('h4', 'fb-sub', T('react.title')));
+  box.appendChild(Office.place('react.title', el('h4', 'fb-sub', T('react.title'))));      // every zone's: the search lands on the first
   const seg = el('div', 'seg');
   seg.setAttribute('role', 'group');
   seg.setAttribute('aria-label', T('react.title'));
@@ -4637,7 +4639,7 @@ function curvePart(z, i) {
   // shown, or his kept own one), the chart staying where it is on the screen while the page draws the editable one
   if (locked) {
     const keptOwn = !!kindKept(z, K);
-    goalRow.appendChild(btn(T(keptOwn ? 'curve.customise_kept' : 'curve.customise'), 'btn plain fb-curve-mine', () => {
+    goalRow.appendChild(Office.place('curve.customise', btn(T(keptOwn ? 'curve.customise_kept' : 'curve.customise'), 'btn plain fb-curve-mine', () => {
       const was = box.querySelector('.fan-curve');
       const top = was ? was.getBoundingClientRect().top : null;
       choose.value = 'own';
@@ -4647,7 +4649,7 @@ function curvePart(z, i) {
       if (now && top !== null) { const d = now.getBoundingClientRect().top - top; if (Math.abs(d) > 1) window.scrollBy(0, d); }
       const goal = card && card.querySelector('.fb-curve-goal select');
       if (goal) goal.focus({ preventScroll: true });
-    }));
+    })));
   }
   box.appendChild(goalRow);
   const lead = fans[0] || {};
@@ -5061,6 +5063,15 @@ Office.places(ID, [
   { kind: 'setting', key: 'fields.place', route: `#/${ID}/setup/test`, crumb: 'page.setup' },
   { kind: 'setting', key: 'quiet.setting', route: `#/${ID}/setup/test`, crumb: 'page.setup' },
   { kind: 'help', key: 'help.later', text: 'help.later_text', ...SETUP_ROUTE },
+  // 2026-12-06 (search catch-up): «Ignore» per heat source (in a sensor's unfolded row: his sensors), a preset's «Customise
+  // this curve» and «How he reacts» (each zone's card), the air between the blades (a fan's looks in step 2), what he sees
+  // in the kernel and his hints' parts (step 1)
+  { kind: 'setting', key: 'sensors.aside_go', route: `#/${ID}/sensors`, anchor: null, text: 'sensors.aside_go_tip' },
+  ...[['curve.customise', null], ['react.title', null]].map(([key, text]) => ({ kind: 'setting', key, ...(text ? { text } : {}), ...SETUP_ROUTE, route: `#/${ID}/setup/zones`, part: 'step.zones' })),
+  { kind: 'setting', key: 'gap.label', text: 'gap.tip', ...SETUP_ROUTE, route: `#/${ID}/setup/test`, part: 'step.test' },
+  { kind: 'section', key: 'doctor.title', text: 'doctor.sub', ...SETUP_ROUTE, route: `#/${ID}/setup/detect`, shown: () => !state || doctorSigns().length > 0 },
+  ...['hints.why_title', 'hints.bios_title', 'hints.hub_title', 'hints.clash_title', 'hints.ipmi_title']
+    .map((key) => ({ kind: 'section', key, ...SETUP_ROUTE, route: `#/${ID}/setup/detect`, part: 'hints.title' })),
   ...STEPS.map((k) => ({ kind: 'step', key: `step.${k}`, ...SETUP_ROUTE, route: `#/${ID}/setup/${k}` })),
   ...STEPS.map((k) => ({ kind: 'tile', key: `step.${k}`, anchor: `setup.tile.${k}`, ...SETUP_ROUTE, route: `#/${ID}/setup/${k}` })),
   { kind: 'tile', key: 'settings.title', anchor: 'setup.tile.settings', ...SETUP_ROUTE, route: `#/${ID}/setup/settings` },

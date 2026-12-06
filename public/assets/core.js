@@ -4178,7 +4178,7 @@ function footer() {
  * The desk's places.json (beside desk.json) lists the same keys ("keys") and the texts and paragraphs ("texts",
  * a guide's as '<paras>.*'): api.php?a=places sends the keys' words in every language, asked once on the first open —
  * never with the first paint, never per keystroke; until it answers, the office's own language finds them. The texts
- * are bigger (≈ 166 KB gzip in five languages, the words ≈ 14): the office's language has them already (the strings),
+ * are bigger (≈ 166 KB gzip in five languages, the words ≈ 29 — 2026-12-06): the office's language has them already (the strings),
  * English comes right after the words (api.php?a=places&part=text, ≈ 31 KB gzip) when the office speaks another one.
  * tests/run.php testSearchPlaces / testSearchGuides keep both lists, the anchors and the sections in step.
  */

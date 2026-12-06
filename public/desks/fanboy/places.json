@@ -1,11 +1,14 @@
 {
   "keys": [
     "chip.title",
+    "curve.customise",
     "curves.title",
     "dash.setting",
+    "doctor.title",
     "drivers.title",
     "fans.title",
     "fields.place",
+    "gap.label",
     "help.chip",
     "help.curves",
     "help.dash",
@@ -21,10 +24,17 @@
     "help.setup",
     "help.show",
     "help.who",
+    "hints.bios_title",
+    "hints.clash_title",
+    "hints.hub_title",
+    "hints.ipmi_title",
     "hints.title",
+    "hints.why_title",
     "notes.title",
     "now.title",
     "quiet.setting",
+    "react.title",
+    "sensors.aside_go",
     "sensors.title",
     "settings.title",
     "step.detect",
@@ -39,6 +49,8 @@
     "zones.sources"
   ],
   "texts": [
+    "doctor.sub",
+    "gap.tip",
     "help.chip_text",
     "help.curves_text",
     "help.dash_text",
@@ -53,6 +65,7 @@
     "help.sensors_text",
     "help.setup_text",
     "help.show_text",
-    "help.who_text"
+    "help.who_text",
+    "sensors.aside_go_tip"
   ]
 }
