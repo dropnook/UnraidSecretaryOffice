@@ -587,8 +587,8 @@ async function jackStructure(browser) {
 
 /**
  * Jack Streamer's «Remove gdb from the flash» (round 11, a bug on a real server: the files went, the line stayed until a
- * reload): with the switch off and gdb's packages on the flash the line and its button are there; the click sends exactly
- * one jack.gdb_remove; the agent's answer (nothing of ours on the flash) takes the line away without a reload and says
+ * reload): with the switch off and gdb's packages on the flash the line and its button are there; the click asks first
+ * (a dialog, nothing sent), its «Remove» sends exactly one jack.gdb_remove; the agent's answer (nothing of ours on the flash) takes the line away without a reload and says
  * it is done; a refusal (jack_gdb_on) keeps the line and says why. The page's own look (show first, then look) before the
  * click, as on a real server. At 1440 and 375 px.
  */
@@ -616,7 +616,12 @@ async function jackGdbFlash(browser) {
       if (!(await page.locator(line).textContent()).includes('stay on the flash')) fail(`${width}: the line doesn't say the packages stay on the flash`);
       // refused (switched on elsewhere meanwhile): the line stays, the reason is said
       h.setPost('jack.gdb_remove', () => ({ ok: false, error: { key: 'jack_gdb_on' } }));
+      // review 2026-12-06: the button asks first (a delete on the flash); nothing is sent before the dialog's own button
+      const asked = h.posts.filter((x) => x.action === 'jack.gdb_remove').length;
       await page.locator(`${line} .btn`).click();
+      await page.waitForSelector('#sso-dialog-foot .btn', { state: 'visible', timeout: 4000 }).catch(() => fail(`${width}: the button doesn't ask first`));
+      if (h.posts.filter((x) => x.action === 'jack.gdb_remove').length !== asked) fail(`${width}: sent before the dialog was confirmed`);
+      await page.locator('#sso-dialog-foot .btn', { hasText: 'Remove gdb from the flash' }).click();
       await page.waitForFunction(() => document.body.textContent.includes('switch it off and save first'), null, { timeout: 4000 }).catch(() => fail(`${width}: a refusal isn't said`));
       res.tested++;
       if (!(await page.locator(`${line} .btn`).isVisible())) fail(`${width}: refused, but the button went`);
@@ -625,6 +630,7 @@ async function jackGdbFlash(browser) {
       h.setPost('jack.gdb_remove', () => ({ state: withGdb(0) }));
       const before = h.posts.filter((x) => x.action === 'jack.gdb_remove').length;
       await page.locator(`${line} .btn`).click();
+      await page.locator('#sso-dialog-foot .btn', { hasText: 'Remove gdb from the flash' }).click();
       await page.waitForFunction((sel) => ![...document.querySelectorAll(`${sel} .btn`)].some((n) => n.offsetParent !== null), line, { timeout: 4000 })
         .catch(() => fail(`${width}: removed, but the button stays until a reload`));
       res.tested++;
