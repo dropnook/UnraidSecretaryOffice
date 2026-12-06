@@ -239,12 +239,38 @@ function caretakerAutoUpdateResult(array $res): void
     writeAtomic(caretakerAutoUpdateResultFile(), jsonEncode($res));
 }
 
-/** Unraid's answer as one short line: the last line that says something */
+/**
+ * Unraid's answer as one short line (seen on Tower, 7.4, 2026-12-06): `plugin` writes «Executing hook script: …» after
+ * its own last word (the plugin manager's post-hooks, on success and failure alike) and runs a download's progress into
+ * one line («… ...plugin: x.plg download failure: Network failure»). So: the hooks' lines left out, the last line of
+ * `plugin`'s own («plugin: …», from its last «plugin: ») — else the last line that says something.
+ */
 function caretakerAutoUpdateLine(string $out): string
 {
-    $lines = array_values(array_filter(array_map('trim', preg_split('/\R/', $out) ?: []), fn ($l) => $l !== ''));
-    $line = (string) preg_replace('/[\x00-\x1F\x7F]/', '', (string) end($lines));
+    $lines = array_values(array_filter(array_map('trim', preg_split('/\R/', $out) ?: []),
+        fn ($l) => $l !== '' && !str_starts_with($l, 'Executing hook script:')));
+    $line = '';
+    for ($i = count($lines) - 1; $i >= 0; $i--) {
+        if (($at = strrpos($lines[$i], 'plugin: ')) !== false) {
+            // a script of the .plg that said why before `plugin` ended it («run failed: /bin/bash retval: 1»): that too
+            $why = $i > 0 && !str_contains($lines[$i - 1], 'plugin: ') && str_contains($lines[$i], 'run failed') ? $lines[$i - 1] . ' — ' : '';
+            $line = $why . substr($lines[$i], $at);
+            break;
+        }
+    }
+    $line = (string) preg_replace('/[\x00-\x1F\x7F]/', '', $line !== '' ? $line : (string) end($lines));
     return mb_strlen($line) > CT_AU_DETAIL ? mb_substr($line, 0, CT_AU_DETAIL - 1) . '…' : $line;
+}
+
+/** The version `plugin check` found: the last line that is a plugin version alone (the hooks write after it) — or '' */
+function caretakerAutoUpdateVersion(string $out): string
+{
+    foreach (array_reverse(preg_split('/\R/', $out) ?: []) as $l) {
+        if (preg_match('/^\d{4}\.\d{2}\.\d{2}[a-z]?\z/', trim($l))) {
+            return trim($l);
+        }
+    }
+    return '';
 }
 
 /**
@@ -274,8 +300,8 @@ function caretakerAutoUpdateJob(array $h = []): int
         $plg = OFFICE_PLUGIN . '.plg';
         $installed = ($h['installed'] ?? fn (): string => (string) (housePlugins(true)[OFFICE_PLUGIN]['version'] ?? ''))();
         [$exit, $out, $err] = run([$bin, 'check', $plg], CT_AU_CHECK_WAIT);
-        $latest = caretakerAutoUpdateLine($out);
-        if ($exit !== 0 || !preg_match('/^\d{4}\.\d{2}\.\d{2}[a-z]?\z/', $latest)) {
+        $latest = caretakerAutoUpdateVersion($out);
+        if ($exit !== 0 || $latest === '') {
             $detail = caretakerAutoUpdateLine($out . "\n" . $err) ?: "exit $exit";
             caretakerAutoUpdateResult(['time' => $now(), 'result' => 'failed', 'why' => 'check', 'detail' => $detail, 'from' => AGENT_VERSION, 'done' => true]);
             logLine("Caretaker: automatic update: Unraid's plugin check failed (exit $exit): $detail");

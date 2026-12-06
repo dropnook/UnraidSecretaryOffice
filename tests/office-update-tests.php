@@ -136,10 +136,10 @@ function autoUpdateT(string $name): array
     officeNotifyCfgKeep(officeNotifySettings([]), "$tmp/home", null);
     // Unraid's `plugin` stand-in: `check` answers what <tmp>/latest says, `update` ends with <tmp>/update-exit; each call logged
     file_put_contents("$tmp/plugin", "#!/bin/bash\nprintf '%s\\n' \"\$*\" >> " . escapeshellarg("$tmp/plugin.log") . "\n"
-        . "case \"\$1\" in\n  check) echo \"plugin: checking: \$2 ...\"; cat " . escapeshellarg("$tmp/latest") . "; exit \$(cat " . escapeshellarg("$tmp/check-exit") . ");;\n"
-        . "  update) echo \"plugin: updating: \$2\"; cat " . escapeshellarg("$tmp/update-out") . "; exit \$(cat " . escapeshellarg("$tmp/update-exit") . ");;\nesac\n");
+        . "case \"\$1\" in\n  check) echo \"plugin: checking: \$2 ...\"; cat " . escapeshellarg("$tmp/latest") . "; echo 'Executing hook script: post_plugin_checks'; exit \$(cat " . escapeshellarg("$tmp/check-exit") . ");;\n"
+        . "  update) echo \"plugin: updating: \$2\"; cat " . escapeshellarg("$tmp/update-out") . "; echo 'Executing hook script: post_plugin_checks'; exit \$(cat " . escapeshellarg("$tmp/update-exit") . ");;\nesac\n");
     chmod("$tmp/plugin", 0755);
-    file_put_contents("$tmp/latest", "2026.12.07\n");
+    file_put_contents("$tmp/latest", "Executing hook script: pre_plugin_checks\nValidating unraid-secretary-office.plg update\n2026.12.07\n");
     file_put_contents("$tmp/check-exit", "0");
     file_put_contents("$tmp/update-out", "plugin: unraid-secretary-office.plg updated\n");
     file_put_contents("$tmp/update-exit", "0");
@@ -324,21 +324,24 @@ function testOfficeAutoUpdate(): void
 
         // a failure: always told (whatever «tell me» says), once, with Unraid's reason; no second try that day
         file_put_contents(caretakerAutoUpdateFile(), json_encode(['on' => true, 'hour' => 4, 'tell' => false]));
-        file_put_contents("$tmp/update-out", "plugin: The office is busy right now: a backup run, a restore or restore drill.\n");
+        file_put_contents("$tmp/update-out", "The office is busy right now: a backup run, a restore or restore drill.\nUpdate the plugin once it is done.\nplugin: run failed: /bin/bash retval: 1\n");
         file_put_contents("$tmp/update-exit", "1");
-        same('auto update job: Unraid\'s update fails — the reason kept', [1, 'failed', 'update', 'plugin: The office is busy right now: a backup run, a restore or restore drill.'],
+        same('auto update job: Unraid\'s update fails — the reason kept (the .plg\'s last word and Unraid\'s, never a hook\'s line)', [1, 'failed', 'update',
+            'Update the plugin once it is done. — plugin: run failed: /bin/bash retval: 1'],
             [caretakerAutoUpdateJob($hj), ...array_values(array_intersect_key(readJson(caretakerAutoUpdateResultFile()) ?? [], array_flip(['result', 'why', 'detail'])))]);
         $told = [caretakerAutoUpdateTell($day), caretakerAutoUpdateTell($day + 60)];
         $sent = autoUpdateTNotified($t);
         same('auto update: the failure told once, as a warning', [['failed', null], 2, true], [$told, count($sent), str_contains($sent[1] ?? '', ' -i warning')]);
         check('auto update: … with the reason and when it tries again', str_contains($sent[1] ?? '', 'Automatic update failed')
-            && str_contains($sent[1] ?? '', 'The office is busy right now') && str_contains($sent[1] ?? '', 'tomorrow at 04:00'), $sent[1] ?? '');
+            && str_contains($sent[1] ?? '', 'plugin: run failed: /bin/bash retval: 1') && str_contains($sent[1] ?? '', 'tomorrow at 04:00'), $sent[1] ?? '');
         // Unraid's check fails (no network): told too, nothing installed
         unlink("$tmp/plugin.log");
-        file_put_contents("$tmp/latest", "plugin: wget: https://github.com/... download failure: Network failure\n");
+        file_put_contents("$tmp/latest", "plugin: downloading: unraid-secretary-office.plg ...plugin: unraid-secretary-office.plg download failure: Network failure\n");
         file_put_contents("$tmp/check-exit", "1");
-        same('auto update job: Unraid\'s check fails — no update tried, the reason kept', [1, ['check unraid-secretary-office.plg'], 'check'],
-            [caretakerAutoUpdateJob($hj), file("$tmp/plugin.log", FILE_IGNORE_NEW_LINES), readJson(caretakerAutoUpdateResultFile())['why'] ?? null]);
+        same('auto update job: Unraid\'s check fails (as on Tower without github.com) — no update tried, Unraid\'s reason kept, not the hook\'s line',
+            [1, ['check unraid-secretary-office.plg'], 'check', 'plugin: unraid-secretary-office.plg download failure: Network failure'],
+            [caretakerAutoUpdateJob($hj), file("$tmp/plugin.log", FILE_IGNORE_NEW_LINES), readJson(caretakerAutoUpdateResultFile())['why'] ?? null,
+             readJson(caretakerAutoUpdateResultFile())['detail'] ?? null]);
         same('auto update: … told', 'failed', caretakerAutoUpdateTell($day));
         // already running (its lock held): this start ends at once, `plugin` never asked
         unlink("$tmp/plugin.log");
