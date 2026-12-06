@@ -1,6 +1,7 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - setup.sh                        Version 2.86 - 2026-12-03
+# unraid-backup - setup.sh                      Version 2.86.1 - 2026-12-06
+#   2.86.1 No change here (backup.sh: a decided folder's note is kept until its rule is off the Kopia policy)
 #   2.86 No change here (backup.sh: a run that waited for a live fetch of the office's Jack Streamer says so)
 #   2.85 No change here (backup.sh: a stop ends the future-files find and removes the run's files in /tmp; a run's warning keyed on its item codes)
 #   2.84 The flash's Kopia policy carries what never leaves the flash (lib/common.sh FLASH_NEVER, kopia_want_ignores flash)

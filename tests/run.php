@@ -10054,7 +10054,7 @@ SH);
     $st = json_decode((string) @file_get_contents("$st0/new-local.json"), true);
     $ks = json_decode((string) @file_get_contents("$st0/kept-local.json"), true);
     same('kept (2.38): state - new-local.json only the new app\'s folder; kept-local.json the local app\'s two with their rules',
-        [[['appdata', 'newappdir']], [['appdata', 'locnew', ['/locnew/']], ['appdata', 'locold', ['/locold/']]], '2.86'],
+        [[['appdata', 'newappdir']], [['appdata', 'locnew', ['/locnew/']], ['appdata', 'locold', ['/locold/']]], '2.86.1'],
         [array_map(fn ($f) => [$f['share'], $f['folder']], $st['folders'] ?? []), array_map(fn ($f) => [$f['share'], $f['folder'], $f['rules']], $ks['folders'] ?? []), $ks['version'] ?? null]);
     $notes = (string) @file_get_contents("$tmp/fake/notify.log");
     check('kept (2.38): one notification - only the new app\'s folder', substr_count($notes, "\n") === 1 && str_contains($notes, 'appdata/newappdir') && !str_contains($notes, 'locnew') && !str_contains($notes, 'locold'), $notes);
@@ -10090,6 +10090,90 @@ SH);
     same('kept (2.38): the app goes offsite - its folder\'s rule goes, nothing kept, nothing waits for it',
         ['exec -u 0 kopia kopia --no-progress policy set root@kopia:/uso/appdata --remove-ignore /locold/', [], ['newappdir']],
         [$dl, $ks['folders'] ?? null, array_column($st['folders'] ?? [], 'folder')]);
+
+    // --- engine 2.86.1: a run that could not align the share's policy keeps the note of a folder decided since - its rule
+    // still waits in the policy, and only the note lets a later run take it away (b: recorded in kopia_known by now)
+    foreach (['b', 'cache2'] as $d) {
+        @mkdir("$root/appdata/$d", 0700, true);
+    }
+    $pol = fn (array $ignore) => file_put_contents("$tmp/kp.json", json_encode([['target' => ['path' => '/uso/appdata', 'userName' => 'root', 'host' => 'kopia'],
+        'files' => ['ignore' => $ignore]]]));
+    $noted = function (string $file) use ($st0): array {
+        $j = json_decode((string) @file_get_contents("$st0/$file"), true);
+        return array_map(fn ($f) => [$f['folder'], $f['rules']], $j['folders'] ?? []);
+    };
+    $waits = fn () => array_column(json_decode((string) @file_get_contents("$st0/status.json"), true)['new_local'] ?? [], 'folder');
+    $calls = function () use ($tmp): string {
+        $l = trim((string) @file_get_contents("$tmp/fake/docker.log"));
+        @unlink("$tmp/fake/docker.log");
+        return $l;
+    };
+    $seed = function () use ($st0): void {
+        file_put_contents("$st0/new-local.json", json_encode(['interface' => 1, 'folders' => [
+            ['share' => 'appdata', 'folder' => 'b', 'bytes' => null, 'first_seen' => 1000, 'rules' => ['/b/']],
+            ['share' => 'appdata', 'folder' => 'newappdir', 'bytes' => null, 'first_seen' => 1000, 'rules' => ['/newappdir/']]]]));
+        file_put_contents("$st0/kept-local.json", json_encode(['interface' => 1, 'folders' => [['share' => 'appdata', 'folder' => 'locold', 'rules' => ['/locold/']]]]));
+    };
+    // the share counts as looked through already: these runs show the notes alone, not the healing below
+    file_put_contents("$st0/new-healed.json", json_encode(['interface' => 1, 'shares' => ['appdata']]));
+    $pol(['/kopia/', '/b/', '/newappdir/', '/locold/']);
+    $fail = 'FAKE_POLICY_FAIL=1; export FAKE_POLICY_FAIL;';
+    $calls();
+    foreach (['Kopia refuses the rules' => ["$fail $runK", 'its new folders could not be left out of its policy'],
+              'the share skipped' => ["$runK SKIP_KOPIA[appdata]=asleep;", 'asleep'],
+              'the share not mounted' => ["$runK SHARE_MOUNTED=();", '']] as $what => [$how, $skip]) {
+        $seed();
+        $out = $sh("$how drift_check_new_local; new_local_run >/dev/null 2>&1; printf '%s' \"\${SKIP_KOPIA[appdata]:-}\"");
+        same("new folders (2.86.1): the policy not aligned ($what) - the decided folder's waiting rule stays noted, not shown as new; the kept folder's too",
+            [$skip, [['newappdir', ['/newappdir/']], ['b', ['/b/']]], ['newappdir'], [['locold', ['/locold/']]]],
+            [$out, $noted('new-local.json'), $waits(), $noted('kept-local.json')]);
+        $calls();
+    }
+    $sh("$runK drift_check_new_local; new_local_run");
+    same('new folders (2.86.1): … the next run takes the rule off the policy, and only then forgets it',
+        ['exec -u 0 kopia kopia --no-progress policy set root@kopia:/uso/appdata --remove-ignore /b/', [['newappdir', ['/newappdir/']]]],
+        [$calls(), $noted('new-local.json')]);
+    // the twin (2.38's kept folders): the app goes to Kopia on a night Kopia refuses the policy - the share was looked at,
+    // the folder is no longer kept, its rule still in the policy
+    $seed();
+    $pol(['/kopia/', '/newappdir/', '/locold/']);
+    file_put_contents("$st0/new-local.json", json_encode(['interface' => 1, 'folders' => [
+        ['share' => 'appdata', 'folder' => 'newappdir', 'bytes' => null, 'first_seen' => 1000, 'rules' => ['/newappdir/']]]]));
+    $sh("$fail $runK CFG[app|loc|kopia]=yes; drift_check_new_local; new_local_run");
+    same('kept folders (2.86.1): its app goes to Kopia, Kopia refuses the policy - the rule stays noted in kept-local.json', [['locold', ['/locold/']]], $noted('kept-local.json'));
+    $calls();
+    $sh("$runK CFG[app|loc|kopia]=yes; drift_check_new_local; new_local_run");
+    same('kept folders (2.86.1): … the next run takes the rule off the policy, and only then forgets it',
+        ['exec -u 0 kopia kopia --no-progress policy set root@kopia:/uso/appdata --remove-ignore /locold/', []], [$calls(), $noted('kept-local.json')]);
+    // healing a server an engine up to 2.86 hit: the notes are gone, the rules still in the policy. Once per share the run
+    // that aligns the policy takes away the rules of its own shape on folders the settings send to Kopia (b: recorded,
+    // locold: its app goes offsite) - never a rule the policy wants (newappdir: new), one on a folder left out anyway
+    // (cache2: the share's /cache*/), a deeper one or one of no folder there
+    @unlink("$st0/new-healed.json");
+    @unlink("$tmp/run.log");
+    file_put_contents("$st0/new-local.json", json_encode(['interface' => 1, 'folders' => [
+        ['share' => 'appdata', 'folder' => 'newappdir', 'bytes' => null, 'first_seen' => 1000, 'rules' => ['/newappdir/']]]]));
+    file_put_contents("$st0/kept-local.json", json_encode(['interface' => 1, 'folders' => []]));
+    $pol(['/kopia/', '/newappdir/', '/b/', '/locold/', '/cache2/', '/a/deep/', '/nothere/']);
+    $sh("$fail $runK CFG[app|loc|kopia]=yes; drift_check_new_local; new_local_run");
+    $calls();
+    same('healing (2.86.1): Kopia refuses the policy - the share is not noted as done', false, is_file("$st0/new-healed.json"));
+    $sh("$runK KP_JSON='[]'; FAKE_POLICY_FAIL=; CFG[app|loc|kopia]=yes; drift_check_new_local; new_local_run");
+    $calls();
+    same('healing (2.86.1): Kopia\'s list without the share\'s policy (no list this time) - nothing seen, the share is not noted as done', false, is_file("$st0/new-healed.json"));
+    $sh("$runK CFG[app|loc|kopia]=yes; drift_check_new_local; new_local_run");
+    $hj = json_decode((string) @file_get_contents("$st0/new-healed.json"), true);
+    same('healing (2.86.1): the rules an earlier run left behind on folders that go to Kopia are taken away - only those; the share noted, the log says which',
+        ['exec -u 0 kopia kopia --no-progress policy set root@kopia:/uso/appdata --remove-ignore /b/ --remove-ignore /locold/', ['appdata'], '2.86.1', 1],
+        [$calls(), $hj['shares'] ?? null, $hj['version'] ?? null,
+         preg_match('#an earlier run left behind.*: /b/ /locold/$#m', (string) @file_get_contents("$tmp/run.log"))], (string) @file_get_contents("$tmp/run.log"));
+    $sh("$runK CFG[app|loc|kopia]=yes; drift_check_new_local; new_local_run");
+    same('healing (2.86.1): once per share - a rule in Kopia on such a folder afterwards (set by hand) is left alone, a difference as ever', '', $calls());
+    @unlink("$st0/new-healed.json");
+    $pol(['/kopia/', '/newappdir/']);
+    $sh("$runK CFG[app|loc|kopia]=yes; drift_check_new_local; new_local_run");
+    same('healing (2.86.1): nothing left behind - no policy change, the share noted', ['', ['appdata']],
+        [$calls(), json_decode((string) @file_get_contents("$st0/new-healed.json"), true)['shares'] ?? null]);
     exec('rm -rf ' . escapeshellarg("$root/appdata"));
 
     // --- what the retention removed: state/pruned.json, run by run (the last runs within the days, capped)
@@ -12207,10 +12291,10 @@ function testDataTrust(): void
         [4, 4, true, true, ['settings.ini'], true],
         [$e1, $e2, str_contains($err1, "REFUSED: $tmp/nobody is not root's own"), str_contains($err2, 'REFUSED'),
          array_values(array_diff(scandir("$tmp/nobody"), ['.', '..'])), str_contains((string) @file_get_contents("$tmp/notified"), 'alert')]);
-    $ver = fn (string $f) => preg_match('/Version (\d+\.\d+)/', (string) file_get_contents(OFFICE_DIR . "/backup/$f"), $m) ? $m[1] : null;
-    same('data trust: the engine\'s version 2.86 everywhere it is named', ['2.86', '2.86', true, true],
-        [$ver('backup.sh'), $ver('setup.sh'), str_contains((string) file_get_contents($lib), 'UB_VERSION="2.86"'),
-         str_contains((string) file_get_contents(OFFICE_DIR . '/backup/README.md'), '- **2.86** –')]);
+    $ver = fn (string $f) => preg_match('/Version (\d+(?:\.\d+)+)/', (string) file_get_contents(OFFICE_DIR . "/backup/$f"), $m) ? $m[1] : null;
+    same('data trust: the engine\'s version 2.86.1 everywhere it is named', ['2.86.1', '2.86.1', true, true],
+        [$ver('backup.sh'), $ver('setup.sh'), str_contains((string) file_get_contents($lib), 'UB_VERSION="2.86.1"'),
+         str_contains((string) file_get_contents(OFFICE_DIR . '/backup/README.md'), '- **2.86.1** –')]);
     // 2.81 (B42): a run with settings.ini gone ends with a code the office says in its own words - never the script's name
     $gone = $mk('nosettings', 0700);
     @unlink("$tmp/notified");
@@ -13695,7 +13779,7 @@ SH);
 
     // --- --about keeps interface 1
     $about = json_decode((string) shell_exec('bash -c ' . escapeshellarg("$env; bash " . escapeshellarg(OFFICE_DIR . '/backup/backup.sh') . ' --about')), true) ?: [];
-    same('partner phase: --about - interface 1, version 2.86', [1, '2.86'], [$about['interface'] ?? null, $about['version'] ?? null]);
+    same('partner phase: --about - interface 1, version 2.86.1', [1, '2.86.1'], [$about['interface'] ?? null, $about['version'] ?? null]);
 
     // --- setup.sh: the plan lists the partners (from the Team Lead's pairs; never connects) and per unit whether it can travel
     $settings(0);
@@ -14563,7 +14647,7 @@ SH);
         [['UnraidSecretaryOffice' => 'ok:', 'app:c2' => 'skipped:asleep', 'appdata' => 'ok:', 'media' => 'skipped:asleep'], ['share:appdata' => 'skipped:unreachable', 'share:media' => 'skipped:asleep']],
         [$kr, $pr], json_encode($res));
     same('asleep skip 2.80: results.json - v 1, the engine, this run; a good upload\'s good is its time, a skipped one has none yet',
-        [1, '2.86', $s['run'] ?? null, $res['kopia']['appdata']['time'] ?? -1, 0],
+        [1, '2.86.1', $s['run'] ?? null, $res['kopia']['appdata']['time'] ?? -1, 0],
         [$res['v'] ?? null, $res['engine'] ?? null, $res['run'] ?? null, $res['kopia']['appdata']['good'] ?? null, $res['kopia']['media']['good'] ?? null]);
     check('asleep skip: the log - one line for the pool', str_contains($l, 'ZFS hazel: asleep - left out this run (asleep_pools = skip)') && substr_count($l, 'ZFS hazel: asleep - left out') === 1, $l);
     check('asleep skip: last-run asleep=4, history asleep.units 4', str_contains((string) @file_get_contents("$data/state/last-run"), "asleep=4\n") && ($lastHistory()['asleep']['units'] ?? null) === 4);
@@ -14640,7 +14724,7 @@ SH);
 
     // --- --about keeps interface 1
     $about = json_decode((string) shell_exec('bash -c ' . escapeshellarg("$env; bash " . escapeshellarg(OFFICE_DIR . '/backup/backup.sh') . ' --about')), true) ?: [];
-    same('asleep: --about - interface 1, version 2.86', [1, '2.86'], [$about['interface'] ?? null, $about['version'] ?? null]);
+    same('asleep: --about - interface 1, version 2.86.1', [1, '2.86.1'], [$about['interface'] ?? null, $about['version'] ?? null]);
 
     // --- setup.sh: the plan carries the key and what sleeps right now; Apply writes the key
     $setup = fn (string $args) => (string) shell_exec('bash -c ' . escapeshellarg("$env UB_SIZE_TIMEOUT=0 UB_EXPLAIN=0; bash " . escapeshellarg(OFFICE_DIR . '/backup/setup.sh') . " $args </dev/null") . ' 2>&1');
@@ -71513,7 +71597,7 @@ function testBackupResults(): void
     $local = json_encode([['key' => 'share:appdata', 'result' => 'ok', 'code' => ''], ['key' => 'share:media', 'result' => 'skipped', 'code' => 'asleep']]);
     [$out, $r] = $run($c, $local);
     $pick = fn (?array $e) => $e === null ? null : [$e['result'], $e['code'], $e['time'], $e['good']];
-    same('results 2.80: written - v 1, the engine, the run that wrote it', ['rc=0', 1, '2.86', '20261003-0100', true], [$out, $r['v'] ?? null, $r['engine'] ?? null, $r['run'] ?? null, is_int($r['updated'] ?? null)]);
+    same('results 2.80: written - v 1, the engine, the run that wrote it', ['rc=0', 1, '2.86.1', '20261003-0100', true], [$out, $r['v'] ?? null, $r['engine'] ?? null, $r['run'] ?? null, is_int($r['updated'] ?? null)]);
     same('results 2.80: none yet - the history folded in first: appdata\'s Kopia failed in B, its newest good copy A\'s; the skipped run nothing',
         [['failed', '', 1990, 990], ['ok', '', 995, 995]], [$pick($r['kopia']['appdata'] ?? null), $pick($r['kopia']['app:Emby'] ?? null)]);
     same('results 2.80: this run - docs uploaded, media skipped asleep, films skipped by the array stop (no why)',

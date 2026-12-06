@@ -1,6 +1,10 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - backup.sh                       Version 2.86 - 2026-12-03
+# unraid-backup - backup.sh                     Version 2.86.1 - 2026-12-06
+#   2.86.1 Fixed (new folders, lib/common.sh new_local_run): a run that could not align a share's Kopia policy (the share
+#        skipped, not mounted, Kopia refusing the rules) forgot the note of a folder decided since - new-local.json's and,
+#        after a refusal, kept-local.json's - so its ignore rule stayed in the policy for good. The notes stay until a run
+#        has aligned the policy; once per share a run takes away what an earlier one left behind (state/new-healed.json).
 #   2.86 A run that waited for a live fetch of the office's Jack Streamer says so (UB_ORDER "waited_live:<seconds>",
 #        lib/common.sh order_load): status.json and history "order" {code: waited_live, seconds}, one log line.
 #   2.85 A stop by signal ends the future-files find and removes the run's files in /tmp (lib/common.sh tmp_files_stop in

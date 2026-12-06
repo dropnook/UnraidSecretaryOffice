@@ -26,7 +26,7 @@
 
 # shellcheck disable=SC2034   # many variables are only used in the scripts
 
-UB_VERSION="2.86"
+UB_VERSION="2.86.1"
 UB_NAME="unraid-backup"
 UB_USER_SCRIPT="unraid-secretary-office_backup"   # the User Scripts entry setup.sh offers outside the plugin (was unraid-backup)
 # What the office creates in numbers is named uso-... (Unraid Secretary Office); places keep the long
@@ -4314,6 +4314,7 @@ declare -gA NEW_GOING=()       # (2.37) share -> rules a run set for folders no 
 declare -gA KEPT_RULES=()      # (2.38) share -> ignore rules for the folders of existing apps/VMs set only local: part of its
                                # wanted policy, like NEW_RULES - but nothing waits
 declare -gA KEPT_SEEN_RULES=() # (2.38) "share|folder" -> the rules a run set for it, from state/kept-local.json
+declare -gA NEW_HEALED=()      # (2.86.1) share -> 1: a run has taken a forgotten rule off its policy once, from state/new-healed.json
 declare -ga KEPT_LIST=()       # (2.38) such folders: "share<US>folder<US>rules joined by <RS>"
 
 # ub_path_share_part <path>  -> "share|folder": the share and the top-level folder a path lies in
@@ -4695,12 +4696,58 @@ kept_local_state_write() {
     return 0
 }
 
-# new_policy_align <share> <container path>  -> the share's policy leaves out its new folders (NEW_RULES) and (2.38)
-# the folders of existing apps/VMs set only local (KEPT_RULES), and no longer leaves out those a run left out before
-# and nobody wants left out now (decided or gone). Only these rules - everything else in the policy is the setup's.
-# 1 when Kopia refused.
+# (2.86.1) Healing, once per watched share: up to 2.86 a run of a night on which the share's policy could not be aligned
+# (the share skipped, not mounted, Kopia refusing the rules) forgot the note of a folder decided since - its rule stayed
+# in the policy with nothing left to take it away, the folder out of Kopia unseen. The first run that aligns the share's
+# policy also takes away the rule of exactly the run's own shape (new_rules_for) of every top-level folder that goes to
+# Kopia by the settings (new_goes_offsite) and that the wanted policy does not name; state/new-healed.json notes the
+# share, so a rule set by hand in Kopia later is only a difference again, as ever. A share whose policy Kopia's list
+# doesn't have (none yet, or no list) is looked through by a later run.
+# new_healed_load  -> NEW_HEALED from state/new-healed.json (trusted only in its own shape)
+new_healed_load() {
+    local s
+    NEW_HEALED=()
+    [[ -s "$UB_STATE/new-healed.json" ]] || return 0
+    while IFS= read -r s; do
+        [[ -n "$s" ]] && share_name_ok "$s" && NEW_HEALED[$s]=1
+    done < <(jq -r '.shares[]? | select(type == "string") | select(test("[\u0000-\u001f]") | not)' "$UB_STATE/new-healed.json" 2>/dev/null)
+    return 0
+}
+
+# new_healed_write  -> NEW_HEALED as state/new-healed.json
+new_healed_write() {
+    local tmp="$UB_STATE/.new-healed.json.$$"
+    if printf '%s\n' "${!NEW_HEALED[@]}" | LC_ALL=C sort | jq -R 'select(length > 0)' \
+          | jq -sc --argjson interface "$UB_INTERFACE" --arg version "$UB_VERSION" --arg run "${TS:-}" \
+            --argjson time "$(date +%s)" '{interface: $interface, version: $version, run: $run, time: $time, shares: .}' \
+            >"$tmp" 2>/dev/null && [[ -s "$tmp" ]]; then
+        mv -f "$tmp" "$UB_STATE/new-healed.json" 2>/dev/null
+    fi
+    rm -f "$tmp"
+    return 0
+}
+
+# new_goes_offsite <share> <folder>  -> 0 when the settings send the top-level folder to Kopia with its share
+# (new_decided_load <share> first): recorded in kopia_known or its app/VM goes offsite, and no rule of the share's
+# or the global ones leaves it out
+new_goes_offsite() {
+    [[ -n "${ND_KNOWN[/$2/]:-}" ]] || top_owner_offsite "$1" "$2" || return 1
+    ! share_rules_hide "$1" "$2"
+}
+
+# new_policy_listed <container path>  -> 0 when Kopia's list of policies (KP_JSON) has this source's own policy - only then
+# has a run seen its rules (a list Kopia didn't give is empty: nothing seen, nothing healed, the share not noted)
+new_policy_listed() {
+    jq -e --arg p "$1" --arg u "$KOPIA_USER" --arg h "$KOPIA_HOST" \
+        'any(.[]; .target.path==$p and .target.userName==$u and .target.host==$h)' >/dev/null 2>&1 <<<"$KP_JSON"
+}
+
+# new_policy_align <share> <container path> [rules to heal]  -> the share's policy leaves out its new folders (NEW_RULES)
+# and (2.38) the folders of existing apps/VMs set only local (KEPT_RULES), and no longer leaves out those a run left out
+# before and nobody wants left out now (decided or gone), nor (2.86.1) the rules to heal that nobody wants. Only these
+# rules - everything else in the policy is the setup's. 1 when Kopia refused.
 new_policy_align() {
-    local s="$1" cpath="$2" cur want r k
+    local s="$1" cpath="$2" heal="${3:-}" healed="" cur want r k
     local -a args=()
     local -A seen=()
     cur="$(jq -r --arg p "$cpath" --arg u "$KOPIA_USER" --arg h "$KOPIA_HOST" \
@@ -4720,9 +4767,15 @@ new_policy_align() {
             grep -Fxq -- "$r" <<<"$cur" && ! grep -Fxq -- "$r" <<<"$want" && args+=( --remove-ignore "$r" )
         done <<<"${NEW_SEEN_RULES[$k]:-}"$'\n'"${KEPT_SEEN_RULES[$k]:-}"
     done < <(printf '%s\n' "${!NEW_SEEN_RULES[@]}" "${!KEPT_SEEN_RULES[@]}" | sed '/^$/d' | LC_ALL=C sort -u)
+    while IFS= read -r r; do
+        [[ -n "$r" && -z "${seen[$r]:-}" ]] || continue
+        seen[$r]=1
+        grep -Fxq -- "$r" <<<"$cur" && ! grep -Fxq -- "$r" <<<"$want" && { args+=( --remove-ignore "$r" ); healed+="${healed:+ }$r"; }
+    done <<<"$heal"
     (( ${#args[@]} )) || return 0
     kopia_x policy set "$KOPIA_ID:$cpath" "${args[@]}" >>"${LOG_FILE:-/dev/null}" 2>&1 || return 1
     log "  Kopia policy of '$s': ${args[*]}"
+    [[ -z "$healed" ]] || log "  '$s': a rule an earlier run left behind kept out of Kopia what the settings send there - taken away, it goes along from now on: $healed"
     return 0
 }
 
@@ -4733,12 +4786,13 @@ new_policy_align() {
 # set only local is left out the same way, noted only in state/kept-local.json - silently. backup.sh: Kopia phase,
 # after drift_check_new_local; uses SHARE_MOUNTED and SKIP_KOPIA of the run.
 new_local_run() {
-    local s n b cpath bytes first rules now k l fresh="" nfresh=0
+    local s n b cpath bytes first rules now k l fresh="" nfresh=0 heal heal_on healed_new=""
     local -a fresh_l=() pend=() shown=()
-    local -A looked=() names=()
+    local -A looked=() names=() aligned=() have=() khave=()
     local -a keep=( "${NEW_LIST[@]}" )
     now="$(date +%s)"
     NEW_LIST=(); KEPT_LIST=()
+    new_healed_load
     for s in "${PLAN_KOPIA[@]}"; do
         if ! share_watched "$s"; then
             # (2.37) a data share (or a collection, or not recorded yet): every folder goes with it - the rules a
@@ -4754,7 +4808,7 @@ new_local_run() {
                     pend+=( "$s"$'\x1f'"${k#*|}"$'\x1f'"${NEW_SEEN_BYTES[$k]:-}"$'\x1f'"${NEW_SEEN[$k]}"$'\x1f'"${NEW_SEEN_RULES[$k]//$'\n'/$'\x1e'}" )
                 done
             else
-                looked[$s]=1      # (2.38) its kept folders' rules went too
+                looked[$s]=1; aligned[$s]=1      # (2.38) its kept folders' rules went too
             fi
             continue
         fi
@@ -4771,10 +4825,15 @@ new_local_run() {
         else
             while IFS= read -r n; do [[ -n "$n" ]] && names[$n]=1; done < <(top_dirs "$MOUNT_ROOT/$s")
         fi
-        NEW_RULES[$s]=""; KEPT_RULES[$s]=""
+        NEW_RULES[$s]=""; KEPT_RULES[$s]=""; heal=""; heal_on=""
+        [[ -n "${NEW_HEALED[$s]:-}" ]] || ! new_policy_listed "$cpath" || heal_on=1
         while IFS= read -r n; do
             [[ -n "$n" ]] || continue
-            new_decided "$s" "$n" && continue
+            if new_decided "$s" "$n"; then
+                # (2.86.1) once per share: a rule of the run's shape still on a folder that goes to Kopia is taken away
+                [[ -z "$heal_on" ]] || ! new_goes_offsite "$s" "$n" || heal+="$(new_rules_for "$s" "$n")"$'\n'
+                continue
+            fi
             if top_owner_kept_local "$s" "$n"; then
                 # (2.38) an existing app's or VM's set only local: it stays local with it - left out, nobody told
                 rules="$(new_rules_for "$s" "$n")"
@@ -4796,24 +4855,47 @@ new_local_run() {
             NEW_LIST+=( "$s"$'\x1f'"$n"$'\x1f'"$bytes"$'\x1f'"$first"$'\x1f'"${rules//$'\n'/$'\x1e'}" )
             log "  New folder '$s/$n'${bytes:+ ($(human "$bytes"))} stays local: Kopia leaves it out until you decide (Set up...)"
         done < <(printf '%s\n' "${!names[@]}" | sed '/^$/d' | LC_ALL=C sort)
-        if ! new_policy_align "$s" "$cpath"; then
+        if ! new_policy_align "$s" "$cpath" "$heal"; then
             # 2.67: Kopia not answering (kopia_silent): the shares after it aren't asked again - each would wait as long
             if kopia_silent; then SKIP_KOPIA[$s]="Kopia did not answer - its new folders could not be left out of its policy"
             else SKIP_KOPIA[$s]="its new folders could not be left out of its policy"; fi
+        else
+            aligned[$s]=1
+            [[ -z "$heal_on" ]] || { NEW_HEALED[$s]=1; healed_new=1; }
         fi
     done
+    [[ -z "$healed_new" ]] || new_healed_write
     # what this run didn't look at (a share skipped or not mounted) stays as it was, while undecided
     for l in "${keep[@]}"; do
         s="${l%%$'\x1f'*}"
         [[ -n "${looked[$s]:-}" ]] || NEW_LIST+=( "$l" )
     done
-    # (2.38) the kept folders' rules of a share not looked at (skipped, not mounted, a refusal) stay noted as they were
+    # (2.38) the kept folders' rules of a share whose policy was not aligned (skipped, not mounted, a refusal) stay noted
+    # as they were - (2.86.1) also after a refusal, where the share was looked at: a folder no longer kept (its app or VM
+    # goes to Kopia now) still has its rule in the policy, and nothing else would ever take it away
+    for l in "${KEPT_LIST[@]}"; do
+        IFS=$'\x1f' read -r s n _ <<<"$l"
+        khave[$s|$n]=1
+    done
     for k in "${!KEPT_SEEN_RULES[@]}"; do
         s="${k%%|*}"
-        [[ -n "${looked[$s]:-}" ]] || KEPT_LIST+=( "$s"$'\x1f'"${k#*|}"$'\x1f'"${KEPT_SEEN_RULES[$k]//$'\n'/$'\x1e'}" )
+        [[ -z "${aligned[$s]:-}" && -z "${khave[$k]:-}" ]] || continue
+        KEPT_LIST+=( "$s"$'\x1f'"${k#*|}"$'\x1f'"${KEPT_SEEN_RULES[$k]//$'\n'/$'\x1e'}" )
     done
     kept_local_state_write
     shown=( "${NEW_LIST[@]}" )
+    # (2.86.1) a watched share whose policy was not aligned tonight (skipped, not mounted, a refusal): a folder
+    # noted there and decided since still has its rule in the policy - noted on (state file only, like pend), or
+    # nothing would ever take the rule away and the folder would stay out of Kopia unseen
+    for l in "${NEW_LIST[@]}" "${pend[@]}"; do
+        IFS=$'\x1f' read -r s n _ <<<"$l"
+        have[$s|$n]=1
+    done
+    for k in "${!NEW_SEEN[@]}"; do
+        s="${k%%|*}"
+        [[ -z "${aligned[$s]:-}" && -z "${have[$k]:-}" && -n "${NEW_SEEN_RULES[$k]:-}" ]] && share_watched "$s" || continue
+        pend+=( "$s"$'\x1f'"${k#*|}"$'\x1f'"${NEW_SEEN_BYTES[$k]:-}"$'\x1f'"${NEW_SEEN[$k]}"$'\x1f'"${NEW_SEEN_RULES[$k]//$'\n'/$'\x1e'}" )
+    done
     NEW_LIST+=( "${pend[@]}" )
     new_local_state_write
     NEW_LIST=( "${shown[@]}" )
