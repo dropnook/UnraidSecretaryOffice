@@ -1617,6 +1617,37 @@ The same thing has the same word on every desk and text; grammar follows the wor
   `state/target-expected.json` (`watchmanTargetExpected()`: a pulled disk's I/O errors aren't booked — only from `last_ok` on, the
   last source that ended well; a disk that stayed plugged in is never excused). The recovery sheet names the target, the disk's label and the repository
   (`facts.target_name`, `target_kind`, `disk`). `testBackupTargets`, `testTargetDisk`, `testWatchmanTargetExpected`.
+* **Each target its own Kopia cache — by the exec's environment** (engine 2.88, `KOPIA_ENV_ARGS`; agent `targetKopiaEnv()`,
+  `agent/lib/targetkopia.php`). The imagegenius image sets `KOPIA_CACHE_DIRECTORY=/cache` for the whole container and
+  Kopia 0.23 lets that variable win over the cache folder written in a config file and over `--cache-directory` (seen live
+  on 0.23.1). Without the override every repository worked in `/cache`: the second one read the first one's cached format
+  blob («invalid repository password» for «main»), and a failed create/connect or a disconnect removed the whole folder.
+  So every `docker exec` for a target carries `-e KOPIA_CACHE_DIRECTORY=/cache/uso-<id>` (restore-only connections:
+  `/cache/uso-ro-<id>`), right before the container's name; «main» is called without it. Tests grep both sides
+  (`testTargetsKopiaCalls`: a config argument never without the cache).
+* **Mr. Restori and the targets** (2.0.0 piece 3; `agent/desks/restore-targets.php`, `agent/lib/targetkopia.php`):
+  **what a target holds is asked of the target** — `kopia snapshot list --all --json` through the target's config file,
+  one row per `user@host:/path` (`rstSourcesParse()`: `<root>/.apps/<id>` an app's source, `.vms/<id>` a VM's, the one
+  tagged `uso-place` the backup place, `_flash` the flash, else a share); a request names a source by `target` (`<id>`
+  this server's, `ro-<id>` connected for restore) and `origin` exactly as listed (`rsKopiaAsk()`), «main» keeps `source`.
+  A target's «last copy» is its own result file (`rstLastCopy()`: `state/target-<id>/result.json` + `disk.json`), never
+  history.jsonl's «main». **«Connect for restore» is read-only and his alone:** `repository connect filesystem
+  --readonly --persist-credentials` (Kopia 0.23.1: `clientOptions.readonly`, writes refused «storage is read-only»)
+  into `/config/uso-ro-<id>.config`, the disk mounted `ro` by the office for as long as it is read, remembered in
+  `data/restore/targets.json` (`{v: 1, connections, found, looked}`, exact shape) — **never in targets.ini, so no backup
+  run sees it**. The password: `apiSecretStash()` → RAM → Kopia's stdin (`TARGET_KOPIA_SH`); kept only by Kopia beside
+  its config file. **Before anything is believed** (`rstOpen()`): the target's lock shared (`targetBusyShare()` — readers
+  together, never beside the engine's exclusive hold; the engine's `flock -n` sees them), the marker with this id at the
+  mount and from inside the container, and the uniqueIDHex guard through this very config file (the recorded repository,
+  read-only for `ro-`, at the disk's path). The last reader unmounts what a reader mounted read-only. **The new-server
+  path:** connect → «Fetch the backup place…» (the tagged source restored to `<restore folder>/<id>-place-<time>`) →
+  `rsTargetPlaces()` makes it his backup place (`rsPlacePulled()`'s second provider; treated as another server's word,
+  `rsForeignPath()`) → packages, `server/settings.ini` and «Onto a new server» work as from a partner's pull; shares
+  come back per source. No place in the repository: the enumeration alone, said on the page (`tg.no_place`). **«Take
+  over…» is another step** (`targetAdopt()`): the tick + the password, the lock exclusive, a read/write connect into the
+  engine's `uso-<id>.config`, the guard, `maintenance set --owner`, targets.ini, and only then the marker rewritten with
+  this server's id — the old server's runs refuse the disk from then on (marker ≠ its id). Tests never see the test
+  server's own disks (`OFFICE_LSBLK`). `testRestoreTargets`.
 * **Bash under pipefail:** a reader that stops early (`grep -q`, `break`) never reads a line-writing helper through a pipe or
   `< <( )` (SIGPIPE) — use `$( )` (`testBackupEpipe`); a `while … | jq … || fallback` loop never ends on `[[ … ]] && cmd`
   (use `if`).

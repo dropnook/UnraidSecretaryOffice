@@ -154,6 +154,10 @@ When a server is gone or replaced, Mr. Restori's *Onto a new server* lists the s
      restore ticket. Mr. Restori pulls the backup place first.
    - From offsite: install Kopia with the same *Container Path*, connect it to the same repository (its password from
      your password manager), restore the backup place's share, then install the office.
+   - From a backup disk (USB): install the office and Kopia (the Consultant's template maps the disks' folder), plug the
+     disk in, Mr. Restori's *Offsite (Kopia)* → *Backup targets* → *Look for backup disks* → *Connect for restore…* with the
+     password from the disk's recovery sheet. The disk is only read. *Fetch the backup place…* first, then the shares.
+     *Take over…* is a separate step for when this server shall write to the disk from now on.
 4. **Then the normal way.** Everything else comes back through Mr. Restori's rows.
 5. **What does not come back:** a share or VM with only local snapshots comes back empty. The section names them.
 
