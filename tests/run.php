@@ -24588,6 +24588,18 @@ function testWatchmanVulnHome(): void
         ['vulnerable' => true, 'criteria' => 'cpe:2.3:o:synology:diskstation_manager:*:*:*:*:*:*:*:*', 'versionStartIncluding' => '7.2.2', 'versionEndExcluding' => '7.2.2-72806-1']]]]]]]]]], 'CVE-2024-10441');
     same('vuln home, DSM: NVD\'s CPE ranges judged the same way', [['no', '7.2.2-72806-1'], ['maybe', null, 'lower', '69057']],
         [watchmanVulnBuildVerdict($nvd, $sc, '90080'), watchmanVulnBuildVerdict($nvd, $sc, '69057')]);
+    // review 2026-12-06: NVD's platform — a range «AND Windows» (or a target_sw of another system) can't be said for this
+    // server (maybe, never told); «AND Linux», no platform, a target_sw that is where it runs (node.js): judged as ever
+    $tc = fn (array $conf) => watchmanVulnVerdict(watchmanVulnNvdReduce(['vulnerabilities' => [['cve' => ['id' => 'CVE-2019-0232', 'configurations' => [$conf]]]]],
+        'CVE-2019-0232'), WATCH_VULN_PRODUCTS['tomcat']['cna'], '9.0.10')[0];
+    $tomcat = fn (string $sw = '*') => ['vulnerable' => true, 'criteria' => "cpe:2.3:a:apache:tomcat:*:*:*:*:*:$sw:*:*", 'versionStartIncluding' => '9.0.0', 'versionEndIncluding' => '9.0.17'];
+    $on = fn (string $os) => ['operator' => 'AND', 'nodes' => [['operator' => 'OR', 'negate' => false, 'cpeMatch' => [$tomcat()]],
+        ['operator' => 'OR', 'negate' => false, 'cpeMatch' => [['vulnerable' => false, 'criteria' => "cpe:2.3:o:$os:-:*:*:*:*:*:*:*"]]]]];
+    same('vuln nvd platform: AND Windows, a target_sw Windows — maybe; AND Linux, AND Debian, no platform, target_sw node.js — affected',
+        ['maybe', 'maybe', 'yes', 'yes', 'yes', 'yes'],
+        [$tc($on('microsoft:windows')), $tc(['nodes' => [['operator' => 'OR', 'negate' => false, 'cpeMatch' => [$tomcat('windows')]]]]), $tc($on('linux:linux_kernel')),
+         $tc($on('debian:debian_linux')), $tc(['nodes' => [['operator' => 'OR', 'negate' => false, 'cpeMatch' => [$tomcat()]]]]),
+         $tc(['nodes' => [['operator' => 'OR', 'negate' => false, 'cpeMatch' => [$tomcat('node.js')]]]])]);
     same('vuln home: KEV\'s names', ['synology', 'plex', 'mongodb', 'n8n', 'roundcube', 'roundcube', 'zabbix', 'jenkins', 'httpd', 'tomcat'],
         array_map(fn ($x) => watchmanVulnKevProduct(...$x), [['Synology', 'DiskStation Manager (DSM)'], ['Plex', 'Media Server'], ['MongoDB', 'MongoDB and MongoDB Server'],
             ['n8n', 'n8n'], ['Roundcube', 'Roundcube Webmail'], ['Roundcube', 'Webmail'], ['Zabbix', 'Frontend'], ['Jenkins', 'Jenkins'], ['Apache', 'HTTP Server'], ['Apache', 'Tomcat']]));

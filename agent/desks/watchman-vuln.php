@@ -578,6 +578,9 @@ function watchmanVulnText1(array $v): string
  * A pre-release (an update field: «6.8:rc1») never runs here and is left out; what can't be said cleanly (a start
  * excluding, every version without a bound, a negated node) is kept as a range that can't be compared — the item stays
  * «maybe». null: not NVD's answer for this CVE.
+ * Review 2026-12-06: a configuration that needs another operating system than Linux (an AND whose platform node, not
+ * vulnerable itself, names one: «Tomcat … AND Windows»), or a match whose target_sw names one, is such a range too — the
+ * flaw may need that system; a configuration that runs on Linux or names no system is judged as ever (watchmanVulnNvdOsOk()).
  *
  * @return array{id: string, affected: list<array>, published?: string}|null
  */
@@ -589,6 +592,15 @@ function watchmanVulnNvdReduce(array $j, string $cve): ?array
     }
     $items = [];
     foreach ((array) ($v['configurations'] ?? []) as $conf) {
+        // an AND's platform: every match in it that isn't vulnerable itself must leave Linux possible
+        $osOk = true;
+        foreach (is_array($conf) && ($conf['operator'] ?? null) === 'AND' ? (array) ($conf['nodes'] ?? []) : [] as $node) {
+            foreach (is_array($node) ? (array) ($node['cpeMatch'] ?? []) : [] as $m) {
+                if (is_array($m) && ($m['vulnerable'] ?? null) === false && !watchmanVulnNvdOsOk((string) ($m['criteria'] ?? ''), false)) {
+                    $osOk = false;
+                }
+            }
+        }
         foreach (is_array($conf) ? (array) ($conf['nodes'] ?? []) : [] as $node) {
             if (!is_array($node)) {
                 continue;
@@ -604,7 +616,9 @@ function watchmanVulnNvdReduce(array $j, string $cve): ?array
                 $key = "{$c[3]}|{$c[4]}";
                 $items[$key] ??= ['vendor' => $c[3], 'product' => $c[4], 'defaultStatus' => 'unaffected', 'versions' => []];
                 $r = null;
-                if (!empty($node['negate'])) {
+                if (!$osOk || !watchmanVulnNvdOsOk($m['criteria'], true)) {
+                    $r = ['version' => 'n/a', 'status' => 'affected'];      // needs another system: can't be said for this one
+                } elseif (!empty($node['negate'])) {
                     $r = ['version' => 'n/a', 'status' => 'affected'];
                 } elseif (isset($m['versionStartExcluding'])) {
                     // a start excluding can't be said; an exclusive end kept beside it (watchmanVulnItemJudge(): past that end, no)
@@ -631,6 +645,26 @@ function watchmanVulnNvdReduce(array $j, string $cve): ?array
     }
     $pub = substr((string) ($v['published'] ?? ''), 0, 10);
     return ['id' => $cve, 'affected' => array_slice(array_values($items), 0, 50)] + (preg_match('/^\d{4}-\d\d-\d\d$/D', $pub) ? ['published' => $pub] : []);
+}
+
+/**
+ * Does a CPE leave Linux possible? $target: the vulnerable match's own target_sw (field 10) — none, or one that isn't an
+ * operating system other than Linux («node.js», «wordpress» are where it runs, not a system). Else: the platform match of
+ * an AND — an operating system (part «o») only when it is Linux (vendor linux, a product with «linux» in its name: a
+ * distribution) or any (*); an application or hardware platform says nothing about the system.
+ */
+function watchmanVulnNvdOsOk(string $criteria, bool $target): bool
+{
+    $c = explode(':', $criteria);
+    if (count($c) < 5 || $c[0] !== 'cpe') {
+        return true;
+    }
+    if ($target) {
+        $sw = strtolower($c[10] ?? '*');
+        return in_array($sw, ['*', '-', ''], true) || str_contains($sw, 'linux')
+            || !preg_match('/^(?:microsoft_)?windows|^mac_?os|^macos|^iphone_os|^ios$|^ipados|^android|^freebsd|^openbsd|^netbsd|^solaris|^aix|^hp-?ux|^z\/os/', $sw);
+    }
+    return $c[2] !== 'o' || $c[3] === 'linux' || $c[4] === '*' || str_contains(strtolower($c[4]), 'linux');
 }
 
 /**
