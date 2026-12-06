@@ -1787,10 +1787,15 @@ function watchmanVulnUnraidCheck(?string $path): ?array
  * `vuln_maybe` line an older office wrote is closed quietly at once (noted by himself, never told); its vulnerability
  * stands in the page's list «can't be checked for sure».
  *
+ * $unread (review 2026-12-06): the places not looked at this round — containers whose image docker didn't answer in time
+ * (watchmanVulnImages()) or whose file couldn't be read; null: Docker didn't answer at all, no container looked at. Their
+ * lines stay open and their keys known: not seen is not fixed (else told again as new the round they are seen).
+ *
  * @return list<string>  the kinds booked new
  */
-function watchmanVulnCompare(array &$book, array $found, int $now, array &$seen = [], bool $fresh = false, array $pending = []): array
+function watchmanVulnCompare(array &$book, array $found, int $now, array &$seen = [], bool $fresh = false, array $pending = [], ?array $unread = []): array
 {
+    $looked = fn (string $where): bool => $where === WATCH_VULN_HOST || ($unread !== null && !in_array($where, $unread, true));
     $added = [];
     $foundNow = [];
     watchmanVulnMaybeClose($book, $now);
@@ -1836,14 +1841,14 @@ function watchmanVulnCompare(array &$book, array $found, int $now, array &$seen 
         foreach ($book as $i => $e) {
             $k = (string) ($e['key'] ?? '');
             if (in_array($e['kind'] ?? '', ['vuln_known', 'vuln_maybe'], true) && watchmanOpen($e) && !isset($foundNow[$k])
-                && !isset($wait[(string) ($e['p']['cve'] ?? '')])) {
+                && !isset($wait[(string) ($e['p']['cve'] ?? '')]) && $looked((string) ($e['p']['where'] ?? WATCH_VULN_HOST))) {
                 $book[$i]['noted'] = $now;
                 $book[$i]['by'] = 'auto';
                 $book[$i]['p']['resolved'] = $now;
             }
         }
         foreach (array_keys($seen) as $k) {
-            if (!isset($foundNow[$k]) && !isset($wait[explode(':', (string) $k)[1] ?? ''])) {
+            if (!isset($foundNow[$k]) && !isset($wait[explode(':', (string) $k)[1] ?? '']) && $looked(explode(':', (string) $k, 4)[3] ?? WATCH_VULN_HOST)) {
                 unset($seen[$k]);   // gone: should it come back, it is news again
             }
         }
@@ -2124,14 +2129,17 @@ function watchmanVulnShownClean(string $product, string $raw): ?string
  * the images changed — one `docker image inspect` for all (the environment), one more for the images a product's `oci`
  * names (the label), WATCH_VULN_IMAGES_MAX at most; an image docker didn't answer is «version unknown» until the next ask
  * (watchmanVulnImagesAsk()). $cache: the last answer (state.json vuln_images). $inspect: the tests' stand-in for docker
- * (refs, format, timeout) → [exit, stdout].
+ * (refs, format, timeout) → [exit, stdout]. Review 2026-12-06: an image docker didn't answer (a timeout, Docker busy) is
+ * never kept in the cache — asked again next round — and its containers are the third value, «not looked at»
+ * (watchmanVulnCompare() keeps their lines open); Docker silent: null.
  *
- * @return array{0: array<string, array<string, string>>, 1: ?array}  container => [name => value], the cache to keep
+ * @return array{0: array<string, array<string, string>>, 1: ?array, 2: ?list<string>}  container => [name => value], the cache
+ *         to keep, the containers not looked at this round
  */
 function watchmanVulnImages(?array $containers, ?array $cache, int $now, ?callable $inspect = null): array
 {
     if ($containers === null) {
-        return [[], $cache];          // Docker didn't answer: nothing judged in containers this round
+        return [[], $cache, null];    // Docker didn't answer: nothing judged in containers this round
     }
     $images = [];
     foreach ($containers as $name => $c) {
@@ -2146,6 +2154,7 @@ function watchmanVulnImages(?array $containers, ?array $cache, int $now, ?callab
     // `v` 2 (2026-11-26): the labels per product («OCI:<product>») — an older office's answer is asked anew once
     $fresh = $byImage !== null && ($cache['v'] ?? 1) === 2 && is_int($cache['time'] ?? null) && $now - $cache['time'] < WATCH_VULN_IMAGES_EVERY
         && $now >= $cache['time'] && array_keys($byImage) === $refs;
+    $silent = [];
     if (!$fresh) {
         $byImage = [];
         if ($refs) {
@@ -2155,17 +2164,22 @@ function watchmanVulnImages(?array $containers, ?array $cache, int $now, ?callab
             $oci = array_values(array_filter($refs, fn ($r) => watchmanVulnOciProducts($r) !== []));
             $labels = watchmanVulnImagesAsk($oci, watchmanVulnImagesLabelFormat(), $docker);
             $byImage = watchmanVulnImagesParse($env, $labels, $refs);
+            // the environment's format works for every image there is: no line is no answer (a timeout, gone meanwhile)
+            $silent = array_flip(array_diff($refs, array_keys($env)));
         }
         ksort($byImage);
-        $cache = ['v' => 2, 'time' => $now, 'images' => $byImage];
+        $cache = ['v' => 2, 'time' => $now, 'images' => array_diff_key($byImage, $silent)];
     }
-    $byContainer = [];
+    $byContainer = $unread = [];
     foreach ($images as $name => $img) {
         if (isset($byImage[$img])) {
             $byContainer[$name] = $byImage[$img];
         }
+        if (isset($silent[$img])) {
+            $unread[] = (string) $name;
+        }
     }
-    return [$byContainer, $cache];
+    return [$byContainer, $cache, $unread];
 }
 
 /**

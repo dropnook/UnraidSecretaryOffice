@@ -1637,9 +1637,10 @@ function watchmanRound(array $paths, string $dir, int $hired, ?int $now = null, 
     // known vulnerabilities: switched on, the day's rounds (the night has no lists) — the lists against what is here
     $vulnOn = ($snap['state']['vuln_on'] ?? false) === true && isset($paths['unraid_version']);
     // step 16: the containers' software by their images' own ENV (at most hourly; the tests hand in docker's answer)
-    [$vulnImages, $vulnImagesCache] = $vulnOn ? watchmanVulnImages(is_array($containers) ? $containers : null,
+    // (its third: the containers whose image didn't answer — review 2026-12-06: their lines stay open, null: Docker silent)
+    [$vulnImages, $vulnImagesCache, $vulnUnread] = $vulnOn ? watchmanVulnImages(is_array($containers) ? $containers : null,
         is_array($snap['state']['vuln_images'] ?? null) ? $snap['state']['vuln_images'] : null, $now,
-        isset($paths['vuln_inspect']) && is_callable($paths['vuln_inspect']) ? $paths['vuln_inspect'] : null) : [[], null];
+        isset($paths['vuln_inspect']) && is_callable($paths['vuln_inspect']) ? $paths['vuln_inspect'] : null) : [[], null, []];
     // 2026-11-26: a version a file names (Synology DSM in virtual-dsm: its storage's dsm.ver) — never waking a disk; one not
     // readable now and never read is «couldn't read this time» (not in the images' answer)
     [$vulnFiles, $vulnLater, $vulnFilesCache] = $vulnOn ? watchmanVulnFiles(is_array($netContainers) ? $netContainers : null, $paths,
@@ -1652,6 +1653,8 @@ function watchmanRound(array $paths, string $dir, int $hired, ?int $now = null, 
             unset($vulnImages[$ct]);
         }
     }
+    // the containers not looked at this round (an image docker didn't answer, a file not readable now; null: Docker silent)
+    $vulnSkip = $vulnUnread === null ? null : array_merge($vulnUnread, $vulnLater);
     // the routers by what their own log said (watchnet.php's net.json: never asked of the router)
     $vulnRouters = $vulnOn ? watchmanVulnRouters(readJson("$dir/net.json")) : [];
     $vuln = $vulnOn ? watchmanVulnJudge($dir, watchmanVulnInventory($paths + ['vuln_images' => $vulnImages, 'vuln_routers' => $vulnRouters]), $now,
@@ -1682,7 +1685,7 @@ function watchmanRound(array $paths, string $dir, int $hired, ?int $now = null, 
     return watchmanLocked($dir, function () use ($dir, $hired, $now, $fresh, $events, $pos, $read, $seen, $notify, $acks, $t0, $look, $facts, $snapKnown, $snapRes,
                                                $office, $paths, $boot, $btime, $netLook, $netServer, $parity, $kopiaLook, $netContainers, $automounts,
                                                $hotLook, $hotSet, $signHost, $signDisks, $hwLook,
-                                               $vuln, $vulnImagesCache, $vulnFilesCache, $relearnEvents): array {
+                                               $vuln, $vulnImagesCache, $vulnFilesCache, $vulnSkip, $relearnEvents): array {
         $old = watchmanLoad($dir);
         $set = watchmanSettings(watchmanRulesRaw($dir));        // his settings (1.96 step 5: the defaults are what he did up to 1.95)
         $old['seen'] = readJson("$dir/seen.json");
@@ -1817,7 +1820,8 @@ function watchmanRound(array $paths, string $dir, int $hired, ?int $now = null, 
         // known vulnerabilities: the verdicts into his book (taken over anew too: an affected one is never «normal»); what the page says
         if ($vuln !== null) {
             $vulnSeen = is_array($st['vuln_seen'] ?? null) ? $st['vuln_seen'] : [];
-            $added = array_merge($added, watchmanVulnCompare($book, $vuln['found'], $now, $vulnSeen, $vuln['fresh'], $vuln['pending']));
+            $added = array_merge($added, watchmanVulnCompare($book, $vuln['found'], $now, $vulnSeen, $vuln['fresh'], $vuln['pending'],
+                $vulnSkip));
             $st['vuln_seen'] = $vulnSeen;           // what he found and still finds, by key (not by the book: gap 3)
             $st['vuln_look'] = ['time' => $now, 'kev' => $vuln['kev'], 'fresh' => $vuln['fresh'], 'checked' => $vuln['checked'], 'found' => array_map(
                 fn ($x) => ['verdict' => $x['verdict']], $vuln['found']), 'software' => $vuln['software'], 'unknown' => $vuln['unknown'],

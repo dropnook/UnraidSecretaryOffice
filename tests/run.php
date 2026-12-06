@@ -23818,6 +23818,20 @@ function testWatchmanVuln(): void
     watchmanVulnCompare($vb3, [], $t0 + 700, $vs, true);
     same('vuln book: gone — closed (by himself, resolved); found again later — news again', [false, 'auto', ['vuln_known']],
         [watchmanOpen($vb3[0]), $vb3[0]['by'], watchmanVulnCompare($vb3, [$found[0]], $t0 + 800, $vs, true)]);
+    // review 2026-12-06: Docker silent, or an image docker didn't answer in time — its container's line stays open, its key known
+    $ctLine = fn () => watchmanEntry('vuln_known', 'vuln_known:CVE-2025-0001:n8n:automation', $t0, ['cve' => 'CVE-2025-0001', 'product' => 'n8n', 'where' => 'automation']);
+    $vb4 = [$ctLine(), watchmanEntry('vuln_known', 'vuln_known:CVE-2024-1086:kernel:host', $t0, ['cve' => 'CVE-2024-1086', 'where' => 'host'])];
+    $vs4 = ['vuln_known:CVE-2025-0001:n8n:automation' => $t0, 'vuln_known:CVE-2024-1086:kernel:host' => $t0];
+    watchmanVulnCompare($vb4, [], $t0 + 300, $vs4, true, [], null);
+    $vb5 = [$ctLine()];
+    $vs5 = ['vuln_known:CVE-2025-0001:n8n:automation' => $t0];
+    watchmanVulnCompare($vb5, [], $t0 + 300, $vs5, true, [], ['automation']);
+    $vb6 = [$ctLine()];
+    $vs6 = ['vuln_known:CVE-2025-0001:n8n:automation' => $t0];
+    watchmanVulnCompare($vb6, [], $t0 + 300, $vs6, true, [], ['other']);
+    same('vuln book: Docker silent or the image unanswered — the container\'s line open, its key known (the host\'s closes); looked at and gone — closed',
+        [[true, false], ['vuln_known:CVE-2025-0001:n8n:automation'], true, ['vuln_known:CVE-2025-0001:n8n:automation'], false, []],
+        [[watchmanOpen($vb4[0]), watchmanOpen($vb4[1])], array_keys($vs4), watchmanOpen($vb5[0]), array_keys($vs5), watchmanOpen($vb6[0]), array_keys($vs6)]);
     same('vuln book: its words — the fixed version; the area', ['entry.vuln_known_fixed', ['cve' => 'CVE-2024-1086', 'product' => 'Linux kernel', 'have' => '6.12.24-Unraid',
         'fixed' => '6.12.48', 'name' => 'Linux Kernel Use-After-Free Vulnerability', 'where' => ''], 'vuln'], [watchmanEntryKey($book[0]), watchmanText($book[0]), watchmanCatOf('vuln_known')]);
     // an older office's open «maybe» lines (39 kernel CVEs on nostromo, 2026-11-23): closed quietly at the next round —
@@ -24021,7 +24035,7 @@ function testWatchmanVulnSoftware(): void
     // (2026-11-26: each ask is two calls — the environment, and the label of linuxserver/plex, Plex's own place for its version)
     same('vuln images: per container; asked once, again only for other images or after an hour; Docker silent — nothing',
         [['nextcloud' => ['PHP_VERSION' => '8.1.31'], 'web' => ['PHP_VERSION' => '8.3.4'], 'plex' => [], 'db' => ['PG_VERSION' => '17.12-1.pgdg12+1']], 6, [[], null]],
-        [$by, $calls, watchmanVulnImages(null, null, $t0, $inspect)]);
+        [$by, $calls, array_slice(watchmanVulnImages(null, null, $t0, $inspect), 0, 2)]);
     check('vuln images: no other value of an environment kept', !str_contains(json_encode([$cache, $cache5]), 'hunter2') && !str_contains(json_encode($by), 'PASSWORD'));
 
     // Docker 29 (2026-11-25): an image without labels has no «Labels» key — the label's template fails for it; docker
@@ -24087,6 +24101,19 @@ function testWatchmanVulnSoftware(): void
     };
     same('vuln images: Docker silent — no line, every image unknown, not a call for each', [['a' => [], 'b' => []], 1],
         [watchmanVulnImages(['a' => ['image' => 'x:1'], 'b' => ['image' => 'y:1']], null, $t0, $silent)[0], $n]);
+    // review 2026-12-06: an answer that didn't come (a timeout) is never kept for the hour; its containers «not looked at»
+    $n = 0;
+    $late = function (array $refs) use (&$n): array {
+        $n++;
+        return count($refs) > 1 ? [1, "sha256:111 PHP_VERSION=8.1.1\n"] : ($refs[0] === 'x:1' ? [0, "sha256:111 PHP_VERSION=8.1.1\n"] : [124, '']);
+    };
+    $ctsLate = ['a' => ['image' => 'x:1'], 'b' => ['image' => 'y:1'], 'b2' => ['image' => 'y:1']];
+    [$byLate, $cacheLate, $unreadLate] = watchmanVulnImages($ctsLate, null, $t0, $late);
+    [, , $unreadAgain] = watchmanVulnImages($ctsLate, $cacheLate, $t0 + 300, $late);
+    same('vuln images: an image that timed out — unknown now, not cached (asked again next round), its containers not looked at; Docker silent: null',
+        [['a' => ['PHP_VERSION' => '8.1.1'], 'b' => [], 'b2' => []], ['x:1'], ['b', 'b2'], ['b', 'b2'], 6, null, []],
+        [$byLate, array_keys($cacheLate['images'] ?? []), $unreadLate, $unreadAgain, $n, watchmanVulnImages(null, null, $t0, $late)[2],
+         watchmanVulnImages($ctsLate, null, $t0, $inspect)[2]]);
 
     // the lists: endoflife.date's fixed slugs with the others; the containers' lines
     $dir = "$tmp/data";
