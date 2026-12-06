@@ -120,6 +120,8 @@ function rsPlanLibvirt(array $r, string $stamp): array
     $server = $place['found'] ? (rsPackages($place['base'])['server'] ?? null) : null;
     // a backup place pulled from a partner (rsPlacePulled()): its archive is the partner's word — foreign (review 1.81.0, M2)
     $partner = $place['found'] && is_string($place['partner']['name'] ?? null) ? (string) $place['partner']['name'] : null;
+    // ... or fetched from a backup target (2.0.0): another server's word just the same
+    $partner ??= $place['found'] && is_string($place['target']['name'] ?? null) ? (string) $place['target']['name'] : null;
     return rsPlanLibvirtFor(is_array($server) ? $server : [], rsLvImage(), $stamp, $ctx, $partner);
 }
 

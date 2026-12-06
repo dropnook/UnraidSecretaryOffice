@@ -322,6 +322,8 @@ function targetUsbDisks(array $ctx = []): array
 {
     if (isset($ctx['lsblk'])) {
         $raw = (string) $ctx['lsblk'];
+    } elseif (is_string($file = getenv('OFFICE_LSBLK')) && $file !== '') {
+        $raw = (string) @file_get_contents($file);          // tests: never this server's real disks (a missing file = none)
     } else {
         [$exit, $raw] = run(['lsblk', '-J', '-b', '-o', 'NAME,PATH,TYPE,TRAN,SIZE,RM,MODEL,SERIAL,FSTYPE,LABEL,UUID,MOUNTPOINT'], 20);
         if ($exit !== 0) {

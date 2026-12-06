@@ -139,7 +139,8 @@ function rsKopiaRel(mixed $v): string
 /** A Kopia call of a page's request or a plan (in the agent's round): through houseDocker() — tests name a stand-in */
 function rsKopiaRun(array $k, int $uid, array $args, int $wait = 120, array $cfg = []): array
 {
-    $cmd = rsKopiaCmd((string) $k['container'], $uid, $args, $cfg);       // $cfg: an extra target's --config-file (2.87)
+    // a backup target's context carries its --config-file and its own cache directory (rstCtx(); «main»: neither)
+    $cmd = rsKopiaCmd((string) $k['container'], $uid, $args, $cfg ?: (array) ($k['cfg'] ?? []), (array) ($k['env'] ?? []));
     [$exit, $out, $err] = houseDocker(array_slice($cmd, 1), $wait, $GLOBALS['rs']['docker'] ?? 'docker');
     if ($exit === 124 && houseDockerSilent()) {
         throw new Problem('docker_silent');
@@ -164,7 +165,7 @@ function rsKopiaSnap(array $k, int $uid, string $source, string $snapshot): arra
     if (!preg_match('/^[0-9a-f]{16,64}$/D', $snapshot)) {
         throw new Problem('unknown_target', ['target' => $snapshot]);
     }
-    [$exit, $out, $err] = rsKopiaRun($k, $uid, ['--no-progress', 'snapshot', 'list', "{$k['root']}/$source", '--json'], 180);
+    [$exit, $out, $err] = rsKopiaRun($k, $uid, ['--no-progress', 'snapshot', 'list', rsKopiaSrc($k, $source), '--json'], 180);
     if ($exit !== 0) {
         throw new Problem('restore_kopia_list', ['detail' => mb_substr(trim($err), 0, 300)]);
     }
@@ -296,16 +297,18 @@ function rsKopiaLive(string $source, string $rel, bool $split, array $settings, 
  */
 function rsKopiaLs(array $r): array
 {
-    $source = textField($r, 'source');
     $snapshot = textField($r, 'snapshot');
     $rel = rsKopiaRel($r['path'] ?? '');
     $state = $GLOBALS['rs']['state'] ?? rsScan();
-    if (!in_array($source, rsKopiaSources($state), true)) {
-        throw new Problem('unknown_target', ['target' => $source]);
-    }
-    $k = $state['kopia'];
+    [$k, $source] = rsKopiaAsk($state, $r);
+    return rstWith($k, fn () => rsKopiaLsIn($state, $k, $source, $snapshot, $rel));
+}
+
+/** rsKopiaLs() with whom to ask settled ($k: «main», or a backup target held open for the look) */
+function rsKopiaLsIn(array $state, array $k, string $source, string $snapshot, string $rel): array
+{
     rsKopiaReady($k);
-    $uid = rsKopiaUid($k['container']);
+    $uid = rsKopiaUid($k['container'], $k['cfg_file'] ?? null);
     $snap = rsKopiaSnap($k, $uid, $source, $snapshot);
     $entries = rsKopiaDir($k, $uid, (string) $snap['obj'], $rel);
     if ($entries === null) {
@@ -333,18 +336,19 @@ function rsKopiaLs(array $r): array
  * as <name>.aside-<time> and the copy takes its place) — or it stays there («stage»: what is only staged, a package).
  * Never on a sleeping disk unasked: the path goes through /mnt/user, which may touch every part of its share.
  */
-function rsPlanKopiaPath(array $r, string $stamp, array $state, string $source, string $snapshot, string $rel): array
+function rsPlanKopiaPath(array $r, string $stamp, array $state, string $source, string $snapshot, string $rel, ?array $k = null): array
 {
-    $k = $state['kopia'];
+    $k ??= $state['kopia'];
+    $of = rstPlanTarget($k);
     $mode = in_array($r['mode'] ?? '', ['copy', 'swap', 'stage'], true) ? (string) $r['mode'] : '';
     $wake = array_key_exists('wake', $r) && boolField($r, 'wake');        // read, never cast: "false" never wakes a disk
-    $plan = rsPlanBase('kopia', ltrim($source, '.') . '/' . $rel, ['source' => $source, 'snapshot' => $snapshot, 'path' => $rel, 'mode' => $mode, 'wake' => $wake, 'live' => null]);
+    $plan = rsPlanBase('kopia', ltrim($source, '.') . '/' . $rel, ['source' => $source, 'snapshot' => $snapshot, 'path' => $rel, 'mode' => $mode, 'wake' => $wake, 'live' => null] + $of);
     if (!$k['restore']) {
         $plan['blockers'][] = ['key' => 'restore_kopia_no_mapping', 'params' => ['name' => (string) $k['container']]];
         return $plan;
     }
     rsKopiaReady($k);
-    $uid = rsKopiaUid($k['container']);
+    $uid = rsKopiaUid($k['container'], $k['cfg_file'] ?? null);
     if (houseDockerSilent()) {
         throw new Problem('docker_silent');            // never a plan as root because Docker didn't say Kopia's user
     }
@@ -389,7 +393,7 @@ function rsPlanKopiaPath(array $r, string $stamp, array $state, string $source, 
         $plan['blockers'][] = ['key' => 'restore_no_space', 'params' => ['need' => $bytes, 'free' => $stageFree]];
     }
     $steps = [['do' => 'kopia', 'container' => $k['container'], 'uid' => $uid, 'snapshot' => $snapshot, 'from' => "{$snap['obj']}/$rel",
-               'dest' => "$dirDest/$leaf", 'host' => $host, 'make' => $dirHost, 'source' => "{$k['root']}/$source", 'path' => $rel] + ($file ? ['file' => true] : [])];
+               'dest' => "$dirDest/$leaf", 'host' => $host, 'make' => $dirHost, 'source' => "{$k['root']}/$source", 'path' => $rel] + ($file ? ['file' => true] : []) + rstStepTarget($k)];
     $plan['sizes'] = ['need' => $bytes ?: null, 'free' => $stageFree, 'measuring' => false, 'what' => 'kopia'];
     $plan['notes'][] = ['key' => 'note.kopia_path', 'params' => ['path' => $rel, 'when' => $snap['time']]];
     $plan['options'] = ['way' => $live === null ? ['stage'] : ($guess ? ['copy', 'stage'] : ['copy', 'swap', 'stage']), 'live' => $live, 'kind' => $file ? 'file' : 'dir',

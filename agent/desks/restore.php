@@ -82,6 +82,7 @@ require_once __DIR__ . '/restore-paths.php';        // 1.72: every share, one pa
 require_once __DIR__ . '/restore-browse.php';       // files and folders at any depth of a moment, local or kept for a partner (matrix gap 4)
 require_once __DIR__ . '/restore-libvirt.php';      // all of libvirt.img back from its archive, the VM service off (matrix gap 7)
 require_once __DIR__ . '/restore-mounts.php';       // a ZFS snapshot read through a mount of the office's own, never .zfs (the 7.4.0 panic)
+require_once __DIR__ . '/restore-targets.php';      // 2.0.0: the backup targets read from themselves, connect for restore only, take over
 
 function rsSizesFile(): string
 {
@@ -154,7 +155,14 @@ desk('restore', [
         'preview'    => fn (array $r) => ['ok' => true, 'preview' => rsPlan($r)],
         'start'      => fn (array $r) => rsStart($r),
         'journal'    => fn (array $r) => rsJournalGet(textField($r, 'id')),
-        'kopia_list' => fn (array $r) => rsKopiaList(textField($r, 'source')),
+        'kopia_list' => fn (array $r) => rsKopiaList($r),
+        // 2.0.0: the backup targets themselves - what is on them (whatever this server's settings say), a USB disk of
+        // another server connected for restore only (read-only, his own state - never targets.ini), and taking one over
+        'targets_look'      => fn (array $r) => rstLook() + ['state' => rsScan()],
+        'target_sources'    => fn (array $r) => rstSources(textField($r, 'target')),
+        'target_connect'    => fn (array $r) => rstConnect($r) + ['state' => rsScan()],
+        'target_disconnect' => fn (array $r) => rstDisconnect(textField($r, 'target')) + ['state' => rsScan()],
+        'target_adopt'      => fn (array $r) => rstAdopt($r) + ['state' => rsScan()],
         'kopia_ls'   => fn (array $r) => rsKopiaLs($r),
         'browse'     => fn (array $r) => rsBrowse($r),
         'versions_kopia' => fn (array $r) => rsVersionsKopia(textField($r, 'kind'), textField($r, 'id')),
@@ -1089,7 +1097,14 @@ function rsPlacePulled(array $out): array
     if ($out['found'] || $out['asleep']) {
         return $out;
     }
+    // ... or fetched from a backup target (2.0.0, rsTargetPlaces(): a USB disk, Kopia): the newer of the two
     $pulled = rspPlaceSnaps()[0] ?? null;
+    $fetched = rsTargetPlaces()[0] ?? null;
+    if ($fetched !== null && ($pulled === null || $fetched['time'] >= $pulled['time'])) {
+        return ['share' => $out['share'], 'base' => $fetched['path'], 'asleep' => false, 'found' => true, 'places' => [],
+                'target' => ['id' => $fetched['target'], 'name' => $fetched['name'], 'time' => $fetched['time'], 'top' => $fetched['top']],
+                'safety' => rsData() . '/safety', 'from' => $out['from'] ?? 'settings'];
+    }
     if ($pulled === null) {
         return $out;
     }
@@ -1159,9 +1174,13 @@ function rsKopia(array $engine, array $settings): array
     $out['container'] = $name;
     $out['running'] = !empty($all[$name]['running']);
     $inspect = houseInspect($name);
+    $out['targets'] = is_array($inspect) ? targetMapping($inspect) : null;     // the USB targets' folder as the container sees it (2.88)
     foreach ((array) ($inspect['Mounts'] ?? []) as $m) {
         $src = rtrim((string) ($m['Source'] ?? ''), '/');
         $dst = rtrim((string) ($m['Destination'] ?? ''), '/');
+        if ($dst === '/config' && ($m['Type'] ?? '') === 'bind') {
+            $out['config'] = $src;                   // Kopia's config folder on the host: where a backup target's config file lies
+        }
         if ($src === rtrim($engine['mount_root'], '/')) {
             $out['root'] ??= $dst;
         } elseif (!empty($m['RW']) && ($m['Type'] ?? '') === 'bind' && str_starts_with($src, '/mnt/')
@@ -1681,6 +1700,7 @@ function rsScan(): array
         'host'     => hostname(),
         'engine'   => $engine,
         'place'    => ['share' => $place['share'], 'base' => $place['base'], 'asleep' => $place['asleep'], 'found' => $place['found'], 'partner' => $place['partner'] ?? null,
+                       'target' => isset($place['target']) ? array_diff_key($place['target'], ['top' => true]) : null,      // fetched from a backup target (2.0.0)
                        'from' => $place['from'] ?? 'settings',      // B42: not «settings» — the settings are gone, the place as the last runs had it
                        'snaps' => array_sum(array_map(fn ($p) => count($p['snaps']), $place['places']))],
         'kopia'    => rsKopia($engine, $settings),
@@ -1705,6 +1725,7 @@ function rsScan(): array
         'compose_here' => rspComposeHere(),    // 1.60.1: «Create the stack now» on a restore whose stack waited for the Compose Manager
         'flash_backup' => rsFlashBackup($engine),  // how the flash is kept (2026-10-25: its tile, a user couldn't find the archive)
     ];
+    $state['targets'] = rstState($state['kopia'], $engine, $settings);     // the backup targets, each from its own files (2.0.0)
     if ($place['asleep']) {
         // the backup place's disk sleeps: what was read before
         foreach (['apps', 'vms', 'server', 'flash', 'run', 'run_time', 'shares', 'shares_back'] as $k) {
@@ -3758,7 +3779,7 @@ function rsPlanConfigFor(array $app, array $pkg, ?array $version, array $items, 
     $same = [];
     // a package Kopia brought back (its folder: the Kopia container's restore folder) or pulled from a partner is another
     // place's word: a compose file it names goes back only into a share, by a compose file's name (review 1.72.0, H3)
-    $foreign = !empty($version['kopia']) || str_starts_with((string) $pkg['path'], rspMountRoot() . '/');
+    $foreign = !empty($version['kopia']) || rsForeignPath((string) $pkg['path']);
     foreach ($items as $it) {
         if ($it['now'] === 'same') {
             $same[] = $it['to'];
@@ -5471,7 +5492,7 @@ function rsDoCopy(array &$j, int $i): array
     // a partner's content (a kept moment's pick, `foreign`; anything from a pull's mount): its nosuid,nodev mount keeps
     // device nodes and set-uid files harmless — rsync as root would make them again in the share (review 1.81.0, N1):
     // no devices or specials, the s bits dropped
-    $foreign = !empty($s['foreign']) || array_filter($sources, fn ($x) => str_starts_with($x, rspMountRoot() . '/'));
+    $foreign = !empty($s['foreign']) || array_filter($sources, fn ($x) => rsForeignPath((string) $x));
     $p = proc_open(array_merge(['rsync', '-aHX', '--sparse', '--numeric-ids', '--info=progress2', '--no-inc-recursive'], $foreign ? ['--no-D', '--chmod=ug-s'] : [], $skip, $args),
         [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['file', $log, 'a']], $pipes, '/', rsEnv());
     if (!is_resource($p)) {
@@ -5643,7 +5664,7 @@ function rsDoDefine(array &$j, array $s): array
     $name = (string) $s['name'];
     $xml = (string) $s['xml'];
     $adapted = [];
-    if (str_starts_with($xml, rspMountRoot() . '/') || !empty($s['foreign'])) {
+    if (rsForeignPath($xml) || !empty($s['foreign'])) {
         // a package of a backup place pulled from a partner: its XML is the partner's word (rspXmlForeign()); one Kopia
         // brought back (`foreign`) lay where the Kopia container writes
         $text = (string) @file_get_contents($xml, false, null, 0, 1 << 22);
@@ -5691,7 +5712,32 @@ function rsDoKopia(array &$j, int $i): array
         @chown($s['make'], (int) ($s['uid'] ?? 0));
     }
     $log = rsDir($j['id']) . '/log.txt';
-    $cmd = rsKopiaCmd((string) $s['container'], (int) ($s['uid'] ?? 0), ['snapshot', 'restore', (string) ($s['from'] ?? $s['snapshot']), (string) $s['dest']]);
+    // a backup target's snapshot (2.0.0): its own config file and cache, the target held open (shared with other
+    // readers, never beside a backup writing there; a USB disk mounted read-only) and its repository asked for its id
+    // again - for as long as Kopia reads
+    $k = null;
+    if (is_string($s['target'] ?? null)) {
+        try {
+            $k = rstCtx($s['target']);
+            rstOpen($k);
+        } catch (Problem $e) {
+            return rsFail('target_not_ready', ['name' => (string) ($s['target_name'] ?? $s['target'])], $e->key);
+        }
+    }
+    try {
+        return rsDoKopiaRun($j, $i, $s, $log, $k);
+    } finally {
+        if ($k !== null) {
+            rstClose($k);
+        }
+    }
+}
+
+/** ... the restore itself, with whom to ask settled ($k: null = «main») */
+function rsDoKopiaRun(array &$j, int $i, array $s, string $log, ?array $k): array
+{
+    $cmd = rsKopiaCmd((string) $s['container'], (int) ($s['uid'] ?? 0), ['snapshot', 'restore', (string) ($s['from'] ?? $s['snapshot']), (string) $s['dest']],
+        $k['cfg'] ?? [], $k['env'] ?? []);
     $cmd[0] = $GLOBALS['rs']['docker'] ?? 'docker';           // tests: a stand-in
     $p = proc_open($cmd,
         [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, '/', rsEnv());
@@ -5724,9 +5770,15 @@ function rsDoKopia(array &$j, int $i): array
  * Kopia inside its container always as the user its server runs as (like the engine's kopia_x): a call as
  * root next to a server of another user leaves root-owned cache folders the server can't open any more.
  */
-function rsKopiaUid(string $container): int
+function rsKopiaUid(string $container, ?string $cfgFile = null): int
 {
     $docker = $GLOBALS['rs']['docker'] ?? 'docker';                                    // tests: a stand-in
+    // a backup target's own config file (2.0.0): whose that file is - the engine's rule (kopia_detect_uid), and never
+    // «main»'s config asked for another repository. No Kopia server works with it.
+    if ($cfgFile !== null && preg_match('#^/[A-Za-z0-9._/-]{1,200}$#D', $cfgFile)) {
+        [$exit, $out] = houseDocker(['exec', $container, 'stat', '-c', '%u', $cfgFile], HOUSE_DOCKER_WAIT, $docker);
+        return $exit === 0 && ctype_digit(trim($out)) ? (int) trim($out) : 0;
+    }
     [$exit, $out] = houseDocker(['top', $container, '-eo', 'pid,uid,args'], HOUSE_DOCKER_WAIT, $docker);     // a plan's look, in the agent's round (B15)
     foreach ($exit === 0 ? explode("\n", $out) : [] as $line) {
         if (preg_match('#^\s*\d+\s+(\d+)\s+(?:\S*/)?kopia\s+server\b#', $line, $m)) {
@@ -5738,12 +5790,13 @@ function rsKopiaUid(string $container): int
 }
 
 /**
- * docker exec of a kopia command as that user. $cfg: an extra target's config argument (engine 2.87,
- * ['--config-file=/config/uso-<id>.config']) - «main» (the container's own repository): none
+ * docker exec of a kopia command as that user. $cfg: a backup target's config argument (engine 2.87,
+ * ['--config-file=/config/uso-<id>.config']) - «main» (the container's own repository): none; $env: its own cache
+ * directory with it (targetKopiaEnv() - the container's KOPIA_CACHE_DIRECTORY would win over the config file's)
  */
-function rsKopiaCmd(string $container, int $uid, array $args, array $cfg = []): array
+function rsKopiaCmd(string $container, int $uid, array $args, array $cfg = [], array $env = []): array
 {
-    return array_merge(['docker', 'exec', '-u', (string) $uid], $uid !== 0 ? ['-e', 'HOME=/tmp'] : [], [$container, 'kopia', ...$cfg], $args);
+    return array_merge(['docker', 'exec', '-u', (string) $uid], $uid !== 0 ? ['-e', 'HOME=/tmp'] : [], $env, [$container, 'kopia', ...$cfg], $args);
 }
 
 /** The Kopia sources Mr. Restori offers: shares that go to Kopia, apps and VMs with a source of their own (relative to the root) */
@@ -5810,24 +5863,49 @@ function rsKopiaSnapshots(array $k, string $source): array
         throw new Problem('restore_kopia_root');
     }
     // a page's request: Kopia may take its time — only once Docker answers (houseDocker()'s short look first; B15)
-    $uid = rsKopiaUid($k['container']);
-    [$exit, $out, $err] = houseDocker(array_slice(rsKopiaCmd($k['container'], $uid, ['--no-progress', 'snapshot', 'list', "{$k['root']}/$source", '--json']), 1), 180);
-    if ($exit === 124 && houseDockerSilent()) {
-        throw new Problem('docker_silent');
-    }
+    $uid = rsKopiaUid($k['container'], $k['cfg_file'] ?? null);
+    [$exit, $out, $err] = rsKopiaRun($k, $uid, ['--no-progress', 'snapshot', 'list', rsKopiaSrc($k, $source), '--json'], 180);
     if ($exit !== 0) {
         throw new Problem('restore_kopia_list', ['detail' => mb_substr(trim($err), 0, 300)]);
     }
     return rsKopiaParse($out);
 }
 
-function rsKopiaList(string $source): array
+/** The snapshots of one source: «main»'s by its name, a backup target's by the request's `target` and `origin` (rsKopiaAsk()) */
+function rsKopiaList(string|array $r): array
 {
     $state = $GLOBALS['rs']['state'] ?? rsScan();
-    if (!in_array($source, rsKopiaSources($state), true)) {
-        throw new Problem('unknown_target', ['target' => $source]);
+    [$k, $source] = rsKopiaAsk($state, is_array($r) ? $r : ['source' => $r]);
+    return rstWith($k, fn () => ['ok' => true, 'source' => $source, 'snapshots' => array_slice(rsKopiaSnapshots($k, $source), 0, 200)]);
+}
+
+/**
+ * Whom a Kopia request asks, and for which source. No `target`: «main» - the container's own repository, the source one
+ * of this server's settings (rsKopiaSources()). A backup target (`target`: its id, or ro-<id> for one connected for
+ * restore only): its own config file and cache, and the source by its `origin` exactly as the target itself lists it
+ * (user@host:/path - restore-targets.php), whatever this server's settings say: its root and identity come from there.
+ *
+ * @return array{0: array, 1: string}  the Kopia context ($k) and the source's name under its root
+ */
+function rsKopiaAsk(array $state, array $r): array
+{
+    $target = $r['target'] ?? null;
+    if ($target === null || $target === '' || $target === 'main') {
+        $source = textField($r, 'source');
+        if (!in_array($source, rsKopiaSources($state), true)) {
+            throw new Problem('unknown_target', ['target' => $source]);
+        }
+        return [$state['kopia'], $source];
     }
-    return ['ok' => true, 'source' => $source, 'snapshots' => array_slice(rsKopiaSnapshots($state['kopia'], $source), 0, 200)];
+    $k = rstCtx(is_string($target) ? $target : '');
+    $row = rstSource($k, textField($r, 'origin'));
+    return [['root' => $row['root'], 'ident' => $row['from'], 'origin' => $row['origin'], 'row' => $row] + $k, $row['source']];
+}
+
+/** A source as Kopia is asked for it: <root>/<source>, for a backup target with the identity that made it */
+function rsKopiaSrc(array $k, string $source): string
+{
+    return (isset($k['ident']) ? $k['ident'] . ':' : '') . "{$k['root']}/$source";
 }
 
 /**
@@ -5838,18 +5916,25 @@ function rsKopiaList(string $source): array
  */
 function rsPlanKopia(array $r, string $stamp): array
 {
-    $source = textField($r, 'source');
     $snapshot = textField($r, 'snapshot');
     $rel = rsKopiaRel($r['path'] ?? '');
     $state = rsScan();
-    if (!in_array($source, rsKopiaSources($state), true) || !preg_match('/^[0-9a-f]{16,64}$/D', $snapshot)) {
-        throw new Problem('unknown_target', ['target' => "$source $snapshot"]);
+    if (!preg_match('/^[0-9a-f]{16,64}$/D', $snapshot)) {
+        throw new Problem('unknown_target', ['target' => $snapshot]);
     }
+    [$k, $source] = rsKopiaAsk($state, $r);
+    return rstWith($k, fn () => rsPlanKopiaIn($r, $stamp, $state, $k, $source, $snapshot, $rel));
+}
+
+/** rsPlanKopia() with whom to ask settled ($k: «main», or a backup target held open for the plan) */
+function rsPlanKopiaIn(array $r, string $stamp, array $state, array $k, string $source, string $snapshot, string $rel): array
+{
     if ($rel !== '') {
-        return rsPlanKopiaPath($r, $stamp, $state, $source, $snapshot, $rel);     // one file or folder of it (1.72)
+        return rsPlanKopiaPath($r, $stamp, $state, $source, $snapshot, $rel, $k);     // one file or folder of it (1.72)
     }
-    $k = $state['kopia'];
-    $plan = rsPlanBase('kopia', ltrim($source, '.'), ['source' => $source, 'snapshot' => $snapshot]);
+    $of = rstPlanTarget($k);          // a backup target's: which one, and from whom (nothing for «main»)
+    $place = ($k['row']['kind'] ?? '') === 'place';
+    $plan = rsPlanBase('kopia', ltrim($source, '.'), ['source' => $source, 'snapshot' => $snapshot] + $of + ($place ? ['place' => true] : []));
     if (!$k['restore']) {
         $plan['blockers'][] = ['key' => 'restore_kopia_no_mapping', 'params' => ['name' => (string) $k['container']]];
         return $plan;
@@ -5860,10 +5945,20 @@ function rsPlanKopia(array $r, string $stamp): array
         throw new Problem('unknown_target', ['target' => $snapshot]);
     }
     $name = trim((string) preg_replace('/[^A-Za-z0-9_.-]+/', '_', ltrim($source, '.')), '_.') ?: 'restore';
+    if ($place) {
+        $name = $k['tid'] . '-place';          // a target's backup place: <id>-place-<time>, taken for his packages afterwards (rsTargetPlaces())
+    }
     $host = rtrim($k['restore']['source'], '/') . "/$name-$stamp";
     $dest = rtrim($k['restore']['dest'], '/') . "/$name-$stamp";
     if (!rsCleanPath($host) || !rsCleanPath($dest)) {
         throw new Problem('unknown_target', ['target' => $host]);
+    }
+    if ($place) {
+        $plan['target']['host'] = $host;
+        $plan['target']['time'] = $snap['time'];
+        if ($snap['incomplete'] !== '') {
+            $plan['blockers'][] = ['key' => 'restore_target_place_incomplete', 'params' => []];
+        }
     }
     if (file_exists($host)) {
         $plan['blockers'][] = ['key' => 'restore_exists', 'params' => ['path' => $host]];
@@ -5874,14 +5969,14 @@ function rsPlanKopia(array $r, string $stamp): array
         $plan['blockers'][] = ['key' => 'restore_no_space', 'params' => ['need' => $snap['bytes'], 'free' => (int) $free]];
     }
     $plan['source'] = ['path' => "{$k['root']}/$source", 'time' => $snap['time'], 'bytes' => $snap['bytes'], 'files' => $snap['files']];
-    $uid = rsKopiaUid($k['container']);
+    $uid = rsKopiaUid($k['container'], $k['cfg_file'] ?? null);
     if (houseDockerSilent()) {
         throw new Problem('docker_silent');            // never a plan as root because Docker didn't say Kopia's user
     }
     $plan['steps'] = [['do' => 'kopia', 'container' => $k['container'], 'uid' => $uid, 'snapshot' => $snapshot, 'dest' => $dest, 'host' => $host,
-                       'source' => "{$k['root']}/$source"]];
-    $plan['notes'][] = ['key' => 'note.kopia', 'params' => []];
-    $plan['after'][] = ['key' => 'after.kopia', 'params' => ['path' => $host]];
+                       'source' => "{$k['root']}/$source"] + rstStepTarget($k)];
+    $plan['notes'][] = $of ? ['key' => 'note.kopia_target', 'params' => ['name' => $of['target_name'], 'from' => $of['from']]] : ['key' => 'note.kopia', 'params' => []];
+    $plan['after'][] = ['key' => $place ? 'after.kopia_place' : 'after.kopia', 'params' => ['path' => $host]];
     return $plan;
 }
 
@@ -6026,6 +6121,10 @@ function rsFit(?array $state = null, ?array $lastRun = null, ?array $settings = 
     $keptUnits = array_sum(array_map(fn ($k) => count($k['units']), rspKept()));
     if ($keptUnits > 0) {
         return fit(true, 'partner_kept', ['n' => $keptUnits]);
+    }
+    // a backup disk: one connected for restore, or a USB disk with the office's label plugged in (a new server) — he reads it
+    if (rstRead()['connections'] || rstPlugged()) {
+        return fit(true, 'backup_disk', ['n' => $n]);
     }
     // Mr. Backupsy not set up yet: nothing to bring back — but where he can work, the two come together
     $fs ??= houseSnapshotFilesystems();
