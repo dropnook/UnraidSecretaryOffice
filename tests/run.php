@@ -76604,7 +76604,7 @@ function testTargetsIni(): void
     same('kopia context: «main» without a config argument and its files in state/; a target with its own --config-file right after --no-progress, its files in '
         . 'state/target-<id>/ (0700); its facts kept apart and given back; a silent target never silences «main»; an unknown target is refused',
         ['exec -u 0 kopia kopia --no-progress snapshot list --json', "main:$st/kopia-count.json", 't:||kopia|Kopia → Cloud B',
-         'exec -u 0 kopia kopia --no-progress --config-file=/config/uso-1a2b3c4d.config snapshot list --json',
+         'exec -u 0 -e KOPIA_CACHE_DIRECTORY=/cache/uso-1a2b3c4d kopia kopia --no-progress --config-file=/config/uso-1a2b3c4d.config snapshot list --json',
          "t:$st/target-1a2b3c4d/kopia-count.json|$st/target-1a2b3c4d/kopia-held.json", 't:silent',
          "main:root@main|aaaa000011112222|$st/kopia-count.json", 'main:not silent', 'exec -u 0 kopia kopia --no-progress maintenance info --json',
          't again:root@kopia', 't:still silent', 'rc=0', 'rc=1', '700'],
@@ -76713,6 +76713,8 @@ function testTargetsKopiaCalls(): void
         ['restore-drill.php', 'rsLog($j[\'id\'], "  kopia show '],
         // the Consultant's stdin script: the config argument comes among "$@" (checked below)
         ['advisor.php', '. \'exec kopia repository "$@"\';'],
+        // ... and the same for a target's connect by anyone else (agent/lib/targetkopia.php): the argument is among "$@" (its callers below)
+        ['targetkopia.php', "const TARGET_KOPIA_SH = "],
         // S2: the one question to «main» itself (read only): which repository does the container's own config hold?
         ['advisor.php', '// kopia-main: the one call without ...$cfg'],
     ];
@@ -77782,7 +77784,8 @@ function testAdvisorTarget(): void
     }
     $inbox = "$tmp/inbox";
     file_put_contents("$tmp/bin/docker", "#!/bin/sh\ncase \"\$1\" in restart) echo restart >> '$tmp/restart.txt'; exit 0;; "
-        . "exec) shift; [ \"\$1\" = -i ] && shift; shift; PATH=\"$tmp/bin:\$PATH\" exec \"\$@\";; esac\nexit 1\n");
+        // exec: -i, and a target's own cache directory (-e KOPIA_CACHE_DIRECTORY=…, noted in env.txt), before the container's name
+        . "exec) shift; while :; do case \"\$1\" in -i) shift;; -e) echo \"\$2\" >> '$tmp/env.txt'; shift 2;; *) break;; esac; done; shift; PATH=\"$tmp/bin:\$PATH\" exec \"\$@\";; esac\nexit 1\n");
     file_put_contents("$tmp/bin/kopia", "#!/bin/sh\nprintf '%s\\n' \"\$*\" >> '$tmp/calls.txt'\n"
         // a Kopia that knows two connections: the target's (--config-file: $tmp/uid) and the container's own («main»: $tmp/main-uid, none = not
         // connected); the repository's maintenance owner in $tmp/owner
@@ -78015,7 +78018,7 @@ function testTargetDisk(): void
         . "find \"\$mp\" -mindepth 1 -delete\ngrep -v \" \$mp xfs \" '$tmp/mounts' > '$tmp/mounts.new'; mv '$tmp/mounts.new' '$tmp/mounts'\n");
     file_put_contents("$tmp/bin/sync", "#!/bin/sh\nexit 0\n");
     file_put_contents("$tmp/bin/docker", "#!/bin/bash\ncase \"\$1\" in version) echo 27.0; exit 0;; restart) echo restart >> '$tmp/ev'; exit 0;;\n"
-        . "exec) shift; [ \"\$1\" = -i ] && shift; shift\n"
+        . "exec) shift; while :; do case \"\$1\" in -i) shift;; -e) echo \"\$2\" >> '$tmp/env.txt'; shift 2;; *) break;; esac; done; shift\n"
         . "  if [ \"\$1\" = cat ]; then [ -f '$tmp/blind' ] && exit 1; f=\"\${2/#\\/uso-targets/$tmp/root}\"; exec cat \"\$f\"; fi\n"
         . "  PATH=\"$tmp/bin:\$PATH\" exec \"\$@\";; esac\nexit 1\n");
     file_put_contents("$tmp/bin/kopia", "#!/bin/sh\nprintf '%s\\n' \"\$*\" >> '$tmp/calls.txt'\n"

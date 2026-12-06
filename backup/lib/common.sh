@@ -104,6 +104,12 @@ UB_TARGETS="${UB_TARGETS:-${UB_SETTINGS%/*}/targets.ini}"
 KOPIA_TGT="main"
 KOPIA_STATE=""
 KOPIA_CFG_ARGS=()
+# ... and its own cache directory, as an environment variable of every exec (KOPIA_ENV_ARGS, right before the container's
+# name): the imagegenius image sets KOPIA_CACHE_DIRECTORY=/cache for the whole container, and Kopia 0.23 takes that
+# variable over the cache directory written in a config file - without ours an extra target's calls would share «main»'s
+# cache (its cached format blob: «invalid repository password» for the other one), and a failed connect or a disconnect
+# would empty it (seen on 0.23.1, 2026-12-07). "main": none - the container's own.
+KOPIA_ENV_ARGS=()
 KOPIA_CFG_PATH=""
 KOPIA_LABEL="Kopia"
 UB_LOGS="$UB_DATA/logs"
@@ -1856,7 +1862,7 @@ kopia_x() {
         log_file "  Kopia not asked (it did not answer before): kopia $1 ..."
         return 124
     fi
-    UB_EXEC_LIMIT="$t" docker exec -u "$KOPIA_RUN_UID" "${e[@]}" "$KOPIA_CONTAINER" kopia --no-progress "${KOPIA_CFG_ARGS[@]}" "$@"; rc=$?
+    UB_EXEC_LIMIT="$t" docker exec -u "$KOPIA_RUN_UID" "${e[@]}" "${KOPIA_ENV_ARGS[@]}" "$KOPIA_CONTAINER" kopia --no-progress "${KOPIA_CFG_ARGS[@]}" "$@"; rc=$?
     [[ -n "$UB_EXEC_TIMED_OUT" && "${UB_DOCKER_LONG:-0}" != "1" ]] && kopia_silent_mark "$UB_EXEC_TIMED_OUT" "$1"
     return "$rc"
 }
@@ -2000,7 +2006,7 @@ kopia_sizes_load() {
     [[ "$KOPIA_RUN_UID" != "0" ]] && e=( -e HOME=/tmp )
     while IFS=$'\t' read -r p b; do
         [[ -n "$p" ]] && is_uint "$b" && KSIZE[$p]="$b"
-    done < <(timeout "${UB_KOPIA_LIST_TIMEOUT:-60}" docker exec -u "$KOPIA_RUN_UID" "${e[@]}" "$KOPIA_CONTAINER" \
+    done < <(timeout "${UB_KOPIA_LIST_TIMEOUT:-60}" docker exec -u "$KOPIA_RUN_UID" "${e[@]}" "${KOPIA_ENV_ARGS[@]}" "$KOPIA_CONTAINER" \
                  kopia --no-progress "${KOPIA_CFG_ARGS[@]}" snapshot list --all --json 2>/dev/null \
              | jq -r --arg u "$KOPIA_USER" --arg h "$KOPIA_HOST" '
                  def size: (.stats.totalSize // .rootEntry.summ.size // null) | if type == "number" then floor else null end;
@@ -2034,7 +2040,7 @@ kopia_count_load() {
     [[ "$KOPIA_RUN_UID" != "0" ]] && e=( -e HOME=/tmp )
     KOPIA_LIST_TMP="$(mktemp "${TMPDIR:-/tmp}/.uso-kopia-list.XXXXXX" 2>/dev/null)" || KOPIA_LIST_TMP=""
     err="${KOPIA_LIST_TMP:-/dev/null}"
-    if ! js="$(timeout "${UB_KOPIA_LIST_TIMEOUT:-60}" docker exec -u "$KOPIA_RUN_UID" "${e[@]}" "$KOPIA_CONTAINER" \
+    if ! js="$(timeout "${UB_KOPIA_LIST_TIMEOUT:-60}" docker exec -u "$KOPIA_RUN_UID" "${e[@]}" "${KOPIA_ENV_ARGS[@]}" "$KOPIA_CONTAINER" \
               kopia --no-progress "${KOPIA_CFG_ARGS[@]}" snapshot list --all --json 2>"$err")"; then
         [[ "$err" != /dev/null ]] && grep -q 'BLOB not found' "$err" 2>/dev/null && KC_BLOB_GONE="yes"
         [[ "$err" != /dev/null ]] && rm -f "$err"; KOPIA_LIST_TMP=""
@@ -2385,7 +2391,7 @@ kopia_lock_json() {
     local e=() info
     [[ "$KOPIA_CONNECTED" == "yes" ]] || return 1
     [[ "$KOPIA_RUN_UID" != "0" ]] && e=( -e HOME=/tmp )
-    info="$(timeout "${UB_KOPIA_LIST_TIMEOUT:-60}" docker exec -u "$KOPIA_RUN_UID" "${e[@]}" "$KOPIA_CONTAINER" \
+    info="$(timeout "${UB_KOPIA_LIST_TIMEOUT:-60}" docker exec -u "$KOPIA_RUN_UID" "${e[@]}" "${KOPIA_ENV_ARGS[@]}" "$KOPIA_CONTAINER" \
                 kopia --no-progress "${KOPIA_CFG_ARGS[@]}" maintenance info --json 2>/dev/null)" || return 1
     jq -c --arg repo "$KOPIA_REPO_ID" --arg identity "$KOPIA_ID" --arg mode "$KOPIA_LOCK_MODE" --argjson period "${KOPIA_LOCK_PERIOD:-0}" \
           --argjson time "$(date +%s)" '
@@ -5720,12 +5726,13 @@ kopia_target_use() {
         KOPIA_STALL_AT=0; KOPIA_DONE=0; KOPIA_FAILED=0; KOPIA_LAST_OK=0
     fi
     if [[ "$to" == "main" ]]; then
-        KOPIA_STATE=""; KOPIA_CFG_ARGS=(); KOPIA_CFG_PATH=""; KOPIA_LABEL="Kopia"
+        KOPIA_STATE=""; KOPIA_CFG_ARGS=(); KOPIA_ENV_ARGS=(); KOPIA_CFG_PATH=""; KOPIA_LABEL="Kopia"
     else
         KOPIA_STATE="$UB_STATE/target-$to"
         [[ -d "$KOPIA_STATE" ]] || mkdir -p -m 0700 "$KOPIA_STATE" 2>/dev/null
         KOPIA_CFG_PATH="${TGT[$to|config]}"
         KOPIA_CFG_ARGS=( "--config-file=$KOPIA_CFG_PATH" )
+        KOPIA_ENV_ARGS=( -e "KOPIA_CACHE_DIRECTORY=/cache/uso-$to" )
         KOPIA_LABEL="Kopia → ${TGT[$to|name]}"
     fi
     KC_FILE="${KOPIA_STATE:-$UB_STATE}/kopia-count.json"; KR_FILE="${KOPIA_STATE:-$UB_STATE}/kopia-reach.json"

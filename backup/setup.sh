@@ -2810,7 +2810,7 @@ sources_old_unit() {
     if (( SOURCES_COUNTED < 30 )); then
         SOURCES_COUNTED=$((SOURCES_COUNTED + 1))
         [[ "$KOPIA_RUN_UID" != "0" ]] && e=( -e HOME=/tmp )
-        js="$(timeout "${UB_KOPIA_LIST_TIMEOUT:-60}" docker exec -u "$KOPIA_RUN_UID" "${e[@]}" "$KOPIA_CONTAINER" \
+        js="$(timeout "${UB_KOPIA_LIST_TIMEOUT:-60}" docker exec -u "$KOPIA_RUN_UID" "${e[@]}" "${KOPIA_ENV_ARGS[@]}" "$KOPIA_CONTAINER" \
                   kopia --no-progress "${KOPIA_CFG_ARGS[@]}" snapshot list "$src" --json 2>>"$LOG_FILE")"
         if jq -e 'type == "array"' >/dev/null 2>&1 <<<"$js"; then
             IFS=$'\t' read -r n t <<<"$(jq -r --arg p "$p" --arg u "$KOPIA_USER" --arg h "$KOPIA_HOST" '[.[]? | select(.source.path == $p
@@ -3479,7 +3479,7 @@ orphans_scan() {
     say "Units that are there: ${#ORPH_SHARE[@]} share(s) (Unraid's list: $ORPH_SHARES_OK), ${#ORPH_APPF[@]} app(s) (Docker: $ORPH_APPS_OK), ${#ORPH_VMF[@]} VM(s) (libvirt: $ORPH_VMS_OK)"
     local e=() js lines p n b t kn kk kname kwhy
     [[ "$KOPIA_RUN_UID" != "0" ]] && e=( -e HOME=/tmp )
-    js="$(timeout "${UB_KOPIA_LIST_TIMEOUT:-60}" docker exec -u "$KOPIA_RUN_UID" "${e[@]}" "$KOPIA_CONTAINER" \
+    js="$(timeout "${UB_KOPIA_LIST_TIMEOUT:-60}" docker exec -u "$KOPIA_RUN_UID" "${e[@]}" "${KOPIA_ENV_ARGS[@]}" "$KOPIA_CONTAINER" \
               kopia --no-progress "${KOPIA_CFG_ARGS[@]}" snapshot list --all --json 2>>"$LOG_FILE")"
     jq -e 'type == "array"' >/dev/null 2>&1 <<<"$js" || { ORPH_CODE="list_failed"; bad "Kopia did not list its snapshots"; return 1; }
     lines=""

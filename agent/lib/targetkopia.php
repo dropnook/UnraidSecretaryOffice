@@ -1,0 +1,402 @@
+<?php
+declare(strict_types=1);
+
+/*
+ * A backup target's Kopia repository, as every desk asks it (release 2.0.0; the engine's side: backup/lib/common.sh
+ * kopia_target_use). One Kopia container, one config file per repository:
+ *
+ *   «main»              the container's own config - no argument, its own cache
+ *   an extra target     --config-file=/config/uso-<id>.config, cache /cache/uso-<id>          (targets.ini, the engine writes)
+ *   a restore-only one  --config-file=/config/uso-ro-<id>.config, cache /cache/uso-ro-<id>    (Mr. Restori's own state,
+ *                       connected --readonly; never in targets.ini, so no run ever sees it)
+ *
+ * The cache directory travels as an environment variable of EVERY exec (targetKopiaEnv()), never only as an argument of
+ * the connect: the imagegenius image sets KOPIA_CACHE_DIRECTORY=/cache for the whole container, and Kopia 0.23 takes
+ * that variable over the cache directory written in a config file (seen on 0.23.1, 2026-12-07). Without it an extra
+ * target's calls used «main»'s cache: its cached format blob (kopia.repository) answered for the other repository -
+ * «invalid repository password» for whoever asked second - and a failed connect or a disconnect removed the whole
+ * cache directory, «main»'s with it.
+ *
+ * Whoever reads a target shares its lock (targetBusyShare(): several readers at once, never beside the engine's or the
+ * Consultant's exclusive hold); the last reader unmounts what a reader mounted (read-only).
+ */
+
+/** Where the office looks at a USB disk it does not know yet (RAM; read-only, no log replay - nothing on it changes) */
+const TARGET_LOOK_ROOT = '/mnt/addons/' . BACKUP_OFFICE_SHARE . '/target-look';
+/** The label the office gives a target's filesystem (USO-<first 4 of its id>) */
+const TARGET_LABEL_RE = '/^USO-[0-9a-f]{4}$/D';
+/** Kopia gets a repository's password on stdin only — never on a command line (ps), never in a file of the office's */
+const TARGET_KOPIA_SH = 'IFS= read -r KOPIA_PASSWORD || exit 64; export KOPIA_PASSWORD; exec kopia repository "$@"';
+
+/** A target's config file inside the Kopia container: the engine's own, or the restore-only one */
+function targetKopiaConfig(string $id, bool $readOnly = false): string
+{
+    if (!preg_match(TARGET_ID_RE, $id)) {
+        throw new Problem('target_unknown');
+    }
+    return '/config/uso-' . ($readOnly ? 'ro-' : '') . "$id.config";
+}
+
+/**
+ * The docker exec arguments that give a target's Kopia call its own cache directory (before the container's name).
+ * «main» ($id null): none — the container's own.
+ *
+ * @return list<string>
+ */
+function targetKopiaEnv(?string $id, bool $readOnly = false): array
+{
+    if ($id === null) {
+        return [];
+    }
+    if (!preg_match(TARGET_ID_RE, $id)) {
+        throw new Problem('target_unknown');
+    }
+    return ['-e', 'KOPIA_CACHE_DIRECTORY=/cache/uso-' . ($readOnly ? 'ro-' : '') . $id];
+}
+
+/**
+ * Reads a target for as long as the handle lives: the engine's lock (state/target-<id>/busy) shared — several readers
+ * at once, never while the engine or the Consultant holds it (they take it alone). Never waited for; null: in use.
+ *
+ * @return resource|null
+ */
+function targetBusyShare(string $id, array $ctx = [])
+{
+    if (!preg_match(TARGET_ID_RE, $id)) {
+        return null;
+    }
+    $dir = ($ctx['state'] ?? BACKUP_DATA_DIR . '/state') . "/target-$id";
+    if ((!is_dir($dir) && !@mkdir($dir, 0700, true)) || is_link($dir) || is_link("$dir/busy")) {
+        return null;
+    }
+    $h = @fopen("$dir/busy", 'c');
+    if ($h === false) {
+        return null;
+    }
+    if (!flock($h, LOCK_SH | LOCK_NB)) {
+        fclose($h);
+        return null;
+    }
+    return $h;
+}
+
+/**
+ * A reader lets a target go: when it was the last one (its shared hold turns into the only one), a disk mounted
+ * read-only — a reader's mount, never the engine's — is unmounted. true: unmounted here.
+ */
+function targetBusyShareFree(mixed $h, string $id, array $ctx = []): bool
+{
+    if (!is_resource($h)) {
+        return false;
+    }
+    $done = false;
+    if (flock($h, LOCK_EX | LOCK_NB)) {
+        $mount = targetMountPoint($id, $ctx);
+        if (targetMountSource($mount, $ctx) !== null && targetMountReadOnly($mount, $ctx)) {
+            $done = targetUnmount($id, $ctx);
+        }
+    }
+    flock($h, LOCK_UN);
+    fclose($h);
+    return $done;
+}
+
+/** Whether what is mounted at a path is mounted read-only (/proc/mounts' last word on it) */
+function targetMountReadOnly(string $mount, array $ctx = []): bool
+{
+    $ro = false;
+    foreach (@file($ctx['mounts'] ?? '/proc/mounts', FILE_IGNORE_NEW_LINES) ?: [] as $line) {
+        $f = explode(' ', $line);
+        if (count($f) >= 4 && str_replace('\040', ' ', $f[1]) === $mount) {
+            $ro = in_array('ro', explode(',', $f[3]), true);
+        }
+    }
+    return $ro;
+}
+
+/**
+ * The USB disks that carry the office's mark, whoever's they are: every XFS partition labelled USO-xxxx on a USB disk
+ * (targetUsbDisks(): never the boot stick, nothing Unraid has assigned), its marker read. A partition mounted
+ * somewhere is read there; one that isn't is mounted read-only without a log replay (norecovery) under
+ * TARGET_LOOK_ROOT for the look and let go at once — nothing on the disk changes. Asked by a click, never in the tick.
+ * $ctx['markers'] (tests): fs uuid => the marker's folder.
+ *
+ * @return list<array{fs_uuid: string, dev: string, label: string, size: int, model: string, marker: ?array, whose: string, mounted: ?string}>
+ */
+function targetLookDisks(array $ctx = []): array
+{
+    $out = [];
+    foreach (targetUsbDisks($ctx) as $d) {
+        foreach ($d['parts'] as $p) {
+            if ($p['fstype'] !== 'xfs' || !preg_match(TARGET_LABEL_RE, $p['label']) || !preg_match('/^[0-9A-Fa-f-]{4,64}$/D', $p['uuid'])) {
+                continue;
+            }
+            $marker = null;
+            if (isset($ctx['markers'])) {
+                $marker = isset($ctx['markers'][$p['uuid']]) ? targetMarkerRead((string) $ctx['markers'][$p['uuid']]) : null;
+            } elseif ($p['mount'] !== null) {
+                $marker = targetMarkerRead($p['mount']);
+            } else {
+                $marker = targetLookMarker($p['dev'], $p['uuid'], $ctx);
+            }
+            $out[] = ['fs_uuid' => $p['uuid'], 'dev' => $p['dev'], 'label' => $p['label'], 'size' => $d['size'], 'model' => $d['model'], 'marker' => $marker,
+                      'whose' => $marker === null ? 'none' : targetMarkerWhose($marker, $marker['id'], $ctx), 'mounted' => $p['mount']];
+        }
+    }
+    return $out;
+}
+
+/** One partition's marker through a look mount of the office's own (read-only, norecovery), let go again */
+function targetLookMarker(string $dev, string $uuid, array $ctx = []): ?array
+{
+    $root = $ctx['look_root'] ?? TARGET_LOOK_ROOT;
+    $at = "$root/" . preg_replace('/[^0-9A-Fa-f-]/', '', $uuid);
+    if (!preg_match('#^/dev/[A-Za-z0-9/_-]{1,64}$#D', $dev) || is_link($root) || is_link($at) || (!is_dir($at) && !@mkdir($at, 0700, true))) {
+        return null;
+    }
+    if (targetMountSource($at, $ctx) !== null) {
+        run(['umount', '-l', $at], 20);                // a look an agent before left
+    }
+    if (count(@scandir($at) ?: []) > 2) {
+        return null;                                   // never mounted over files
+    }
+    [$exit] = run(['mount', '-t', 'xfs', '-o', 'ro,norecovery,noatime,nodev,nosuid,noexec', $dev, $at], TARGET_MOUNT_WAIT);
+    if ($exit !== 0) {
+        @rmdir($at);
+        return null;
+    }
+    try {
+        return targetMarkerRead($at);
+    } finally {
+        [$u] = run(['umount', $at], TARGET_MOUNT_WAIT);
+        if ($u !== 0) {
+            run(['umount', '-l', $at], 20);
+        } else {
+            @rmdir($at);
+        }
+    }
+}
+
+/**
+ * A secret typed for a target (the repository's password): the RAM file the web side wrote (src/api.php
+ * apiSecretStash()), read once and removed at once — a root-only folder, a plain root-only file, one name.
+ *
+ * @return array<string, string>
+ */
+function targetSecretTake(mixed $ref, string $dir): array
+{
+    if (!is_string($ref) || !preg_match('/^[0-9a-f]{32}$/D', $ref)) {
+        throw new Problem('target_secret_missing');
+    }
+    $file = "$dir/$ref.secret";
+    clearstatcache();
+    $d = @lstat($dir);
+    $st = @lstat($file);
+    $ok = $d && ($d['mode'] & 0170000) === 0040000 && $d['uid'] === 0 && ($d['mode'] & 0077) === 0
+        && $st && ($st['mode'] & 0170000) === 0100000 && $st['uid'] === 0 && ($st['mode'] & 0077) === 0 && $st['nlink'] === 1
+        && $st['size'] <= 16384;
+    $raw = $ok ? @file_get_contents($file, false, null, 0, 16384) : false;
+    if ($st) {
+        @unlink($file);
+    }
+    $data = is_string($raw) ? json_decode($raw, true) : null;
+    unset($raw);
+    if (!is_array($data)) {
+        throw new Problem('target_secret_missing');
+    }
+    return array_map(fn ($v) => is_string($v) ? $v : '', array_filter($data, 'is_string', ARRAY_FILTER_USE_KEY));
+}
+
+/**
+ * `kopia repository connect filesystem …` for a target, the password on stdin (TARGET_KOPIA_SH). $args: what follows
+ * `repository` — without a secret. Answers [exit, what Kopia said with the password taken out].
+ *
+ * @param list<string> $env  targetKopiaEnv()
+ * @param list<string> $args
+ * @return array{0: int, 1: string}
+ */
+function targetKopiaConnect(string $docker, string $container, array $env, array $args, string $password, int $wait = 300): array
+{
+    $pipes = [];
+    $p = @proc_open([$docker, 'exec', '-i', ...$env, $container, 'sh', '-c', TARGET_KOPIA_SH, 'sh', ...$args],
+        [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, '/',
+        ['PATH' => '/usr/local/sbin:/usr/sbin:/sbin:/usr/local/bin:/usr/bin:/bin', 'LC_ALL' => 'C', 'HOME' => '/root']);
+    if (!is_resource($p)) {
+        return [127, 'could not start docker'];
+    }
+    @fwrite($pipes[0], "$password\n");
+    fclose($pipes[0]);
+    stream_set_blocking($pipes[1], false);
+    stream_set_blocking($pipes[2], false);
+    $buf = '';
+    $deadline = hrtime(true) / 1e9 + $wait;
+    $killed = false;
+    while (!feof($pipes[1]) || !feof($pipes[2])) {
+        $read = array_values(array_filter([$pipes[1], $pipes[2]], fn ($s) => !feof($s)));
+        $w = $e = null;
+        @stream_select($read, $w, $e, 0, 200000);
+        foreach ([1, 2] as $fd) {
+            $chunk = feof($pipes[$fd]) ? false : fread($pipes[$fd], 65536);
+            if (is_string($chunk) && strlen($buf) < 1 << 20) {
+                $buf .= $chunk;
+            }
+        }
+        if (hrtime(true) / 1e9 > $deadline) {
+            proc_terminate($p, 9);
+            $killed = true;
+            break;
+        }
+    }
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    $code = proc_close($p);
+    $said = (string) preg_replace('/[\x00-\x08\x0b-\x1f\x7f]/', '', $buf);
+    if (strlen($password) >= 3) {
+        $said = str_replace($password, '•••', $said);
+    }
+    return [$killed ? 124 : $code, trim($said)];
+}
+
+/**
+ * What Kopia says of the repository a config file opens (`repository status --json`): its id (uniqueIDHex — the guard
+ * every desk asks before it believes a config file), whether the connection is read-only, the client identity, the
+ * folder it lies in. null: Kopia didn't say (not connected, the storage away).
+ *
+ * @param list<string> $cfg  ['--config-file=…'] («main»: none)
+ * @param list<string> $env  targetKopiaEnv()
+ * @return array{repo: string, readonly: bool, client: ?string, path: ?string}|null
+ */
+function targetKopiaStatus(string $docker, string $container, array $cfg, array $env, int $uid = 0): ?array
+{
+    [$exit, $out] = houseDocker(['exec', '-u', (string) $uid, ...($uid !== 0 ? ['-e', 'HOME=/tmp'] : []), ...$env, $container, 'kopia', ...$cfg, 'repository', 'status', '--json'], 60, $docker);
+    $j = $exit === 0 ? json_decode(substr($out, (int) strpos($out, '{')), true) : null;
+    if (!is_array($j) || !is_string($j['uniqueIDHex'] ?? null) || !preg_match('/^[0-9a-f]{16,128}$/D', $j['uniqueIDHex'])) {
+        return null;
+    }
+    $c = is_array($j['clientOptions'] ?? null) ? $j['clientOptions'] : [];
+    $client = is_string($c['username'] ?? null) && is_string($c['hostname'] ?? null) ? $c['username'] . '@' . $c['hostname'] : '';
+    $path = ($j['storage']['type'] ?? '') === 'filesystem' && is_string($j['storage']['config']['path'] ?? null) ? $j['storage']['config']['path'] : null;
+    return ['repo' => $j['uniqueIDHex'], 'readonly' => ($c['readonly'] ?? false) === true,
+            'client' => preg_match('/^[A-Za-z0-9._-]{1,64}@[A-Za-z0-9._-]{1,64}$/D', $client) ? $client : null, 'path' => $path];
+}
+
+/**
+ * «Take this disk over»: a USB disk in Kopia mode that carries the office's marker of another server (or of this one,
+ * its targets.ini gone) becomes a backup target of THIS server - only on the user's explicit word (the caller's
+ * confirmation). In this order, so that whatever fails leaves the disk as it was:
+ *
+ *   1. the target taken alone (its busy lock - never beside a backup or a reader), the disk mounted read/write by the
+ *      office, the marker seen from INSIDE the container (the RAM guard);
+ *   2. Kopia connected through the target's own config file and cache (/config/uso-<id>.config, the password on stdin,
+ *      kept by Kopia in its config folder - nowhere in the office); a wrong password: nothing changed;
+ *   3. the uniqueIDHex guard: the repository the marker names, never «main»'s nor another target's - else disconnected;
+ *   4. Kopia's maintenance owner set to this identity (the engine maintains an extra target's repository, and only as
+ *      the owner); never --safety=none;
+ *   5. the target written to targets.ini (the engine sees it from its next run), then the marker rewritten with this
+ *      server's id - from then on the old server's run finds «another server's» and writes nothing.
+ *
+ * $disk: one of targetLookDisks(). $k: the Kopia container ({container, config (host folder of /config), targets (its
+ * mapping), main_repo?}). $ctx: the tests' places (+ docker, targets_file). Problems: target_adopt_* / target_*.
+ *
+ * @return array{id: string, name: string, repo: string, client: ?string, from: string, owner_set: bool}
+ */
+function targetAdopt(array $disk, string $password, string $name, array $k, array $ctx = []): array
+{
+    $marker = $disk['marker'] ?? null;
+    if (!is_array($marker) || ($marker['mode'] ?? '') !== 'kopia') {
+        throw new Problem('target_adopt_no_marker');
+    }
+    $id = (string) $marker['id'];
+    $uuid = (string) $disk['fs_uuid'];
+    $docker = (string) ($ctx['docker'] ?? 'docker');
+    $file = $ctx['targets_file'] ?? null;
+    if (targetServerId($ctx) === null) {
+        throw new Problem('target_no_server_id');
+    }
+    $targets = backupReadTargets($file);
+    $have = $targets[$id] ?? null;
+    if ($have !== null && (($have['kind'] ?? '') !== 'usb' || ($have['fs_uuid'] ?? '') !== $uuid)) {
+        throw new Problem('target_adopt_id_taken');             // this id names another target here: never two under one id
+    }
+    if ($have === null && count($targets) >= BACKUP_TARGETS_MAX) {
+        throw new Problem('target_adopt_too_many', ['n' => BACKUP_TARGETS_MAX]);
+    }
+    $map = $k['targets'] ?? null;
+    if (!is_array($map) || !$map['ok']) {
+        throw new Problem('target_adopt_mapping', ['host' => $ctx['root'] ?? TARGET_ROOT, 'target' => TARGET_INSIDE]);
+    }
+    if (!is_string($k['config'] ?? null) || !preg_match('/^[^\x00-\x1f\x7f]{1,60}$/uD', $name) || preg_match('/\s[;#]|^\s|\s$|"/', $name)) {
+        throw new Problem($name === '' || !is_string($k['config'] ?? null) ? 'target_adopt_no_config' : 'target_adopt_name');
+    }
+    $cfgFile = targetKopiaConfig($id);
+    $cfg = ['--config-file=' . $cfgFile];
+    $env = targetKopiaEnv($id);
+    $container = (string) $k['container'];
+    $lock = targetBusyTake($id, $ctx) ?? throw new Problem('target_adopt_busy');
+    $mounted = false;
+    try {
+        $mp = targetMountPoint($id, $ctx);
+        if (targetMountSource($mp, $ctx) !== null && targetMountReadOnly($mp, $ctx)) {
+            targetUnmount($id, $ctx);                           // a reader's mount nobody holds any more: read/write anew
+        }
+        $was = targetMountSource($mp, $ctx) !== null;
+        $mount = targetMount($id, $uuid, false, $ctx);
+        $mounted = !$was;
+        $now = targetMarkerRead($mount);
+        if ($now === null || $now['id'] !== $id || $now['mode'] !== 'kopia') {
+            throw new Problem('target_adopt_no_marker');        // not the disk that was looked at
+        }
+        clearstatcache(true, "$mount/" . TARGET_REPO_DIR);
+        if (!is_dir("$mount/" . TARGET_REPO_DIR) || is_link("$mount/" . TARGET_REPO_DIR)) {
+            throw new Problem('target_adopt_no_repo');
+        }
+        if (!targetSeenInside($container, $id, $map['target'], $docker)) {
+            throw new Problem('target_adopt_not_visible', ['host' => $ctx['root'] ?? TARGET_ROOT, 'target' => $map['target']]);
+        }
+        $host = rtrim((string) $k['config'], '/') . "/uso-$id.config";
+        clearstatcache(true, $host);
+        $there = is_file($host) && !is_link($host);
+        $st = $there ? targetKopiaStatus($docker, $container, $cfg, $env) : null;
+        if ($st === null) {
+            if ($there) {
+                houseDocker(['exec', ...$env, $container, 'kopia', ...$cfg, 'repository', 'disconnect'], 60, $docker);      // a connection an earlier try left that opens nothing
+            }
+            [$exit, $said] = targetKopiaConnect($docker, $container, $env, ['connect', 'filesystem', '--path=' . $map['target'] . "/$id/" . TARGET_REPO_DIR,
+                '--persist-credentials', $cfg[0], "--cache-directory=/cache/uso-$id"], $password);
+            logLine("Target $id: Kopia connected for taking the disk over - exit $exit");
+            if ($exit !== 0) {
+                throw new Problem('target_adopt_connect', ['output' => mb_substr($said, -600)]);
+            }
+            $st = targetKopiaStatus($docker, $container, $cfg, $env);
+        }
+        $others = array_values(array_filter(array_map(fn ($t) => (string) ($t['repo'] ?? ''), array_diff_key($targets, [$id => true]))));
+        $main = array_filter([(string) ($k['main_repo'] ?? ''), (string) (readJson(($ctx['state'] ?? BACKUP_DATA_DIR . '/state') . '/kopia-count.json')['repo'] ?? '')]);
+        $want = $now['repo'] ?? ($have['repo'] ?? null);
+        $bad = $st === null || $st['readonly'] || ($want !== null && $want !== '' && $st['repo'] !== $want) || in_array($st['repo'], $others, true) || in_array($st['repo'], $main, true)
+            || $st['path'] !== $map['target'] . "/$id/" . TARGET_REPO_DIR;
+        if ($bad) {
+            houseDocker(['exec', ...$env, $container, 'kopia', ...$cfg, 'repository', 'disconnect'], 60, $docker);
+            logLine("Target $id: Kopia opened " . ($st !== null ? "repository {$st['repo']}" : 'no repository it could name') . ' - not the one this disk names; disconnected, nothing taken over');
+            throw new Problem('target_adopt_wrong_repo');
+        }
+        $ownerSet = false;
+        if ($st['client'] !== null) {
+            [$x] = houseDocker(['exec', ...$env, $container, 'kopia', ...$cfg, 'maintenance', 'set', '--owner=' . $st['client']], 60, $docker);
+            $ownerSet = $x === 0;
+        }
+        $keys = ['kind' => 'usb', 'mode' => 'kopia', 'name' => $name, 'config' => $cfgFile, 'repo' => $st['repo'], 'fs_uuid' => $uuid]
+            + ($have === null ? ['created' => date('Y-m-d\TH:i')] : []);
+        if (!backupTargetSet($id, $keys, $file)) {
+            throw new Problem('target_adopt_write', ['path' => 'targets.ini']);
+        }
+        targetMarkerWrite($id, $mount, $st['repo'], $ctx);
+        logLine("Target $id: taken over from '" . ($marker['server_name'] !== '' ? $marker['server_name'] : '?') . "' - repository {$st['repo']}, in targets.ini, the marker names this server now"
+            . ($ownerSet ? ", maintenance owner {$st['client']}" : ', maintenance owner NOT set'));
+        return ['id' => $id, 'name' => $name, 'repo' => $st['repo'], 'client' => $st['client'], 'from' => (string) $marker['server_name'], 'owner_set' => $ownerSet];
+    } finally {
+        if ($mounted) {
+            targetUnmount($id, $ctx);
+        }
+        targetBusyFree($lock);
+    }
+}

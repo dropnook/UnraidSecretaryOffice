@@ -1503,6 +1503,9 @@ function advisorKopiaRepo(array $r, ?string $inbox = null, ?array $target = null
         // engine 2.87: an extra backup target's own repository - its own config file, never the container's default one
         $tid = $k['target'] ?? null;
         $cfg = $tid !== null ? ['--config-file=' . advisorKopiaTargetConfig($tid)] : [];
+        // ... and its own cache directory on every exec: the container's KOPIA_CACHE_DIRECTORY would win over the config
+        // file's, and a target's call would use - and, failing, empty - «main»'s cache (agent/lib/targetkopia.php)
+        $env = targetKopiaEnv($tid);
         $usb = $tid !== null && ($k['tinfo']['kind'] ?? '') === 'usb';
         if ($usb) {
             // a USB disk in Kopia mode: always a folder repository in the disk's folder kopia/, as the container sees it
@@ -1542,7 +1545,7 @@ function advisorKopiaRepo(array $r, ?string $inbox = null, ?array $target = null
         if (houseDocker(['version', '--format', '{{.Server.Version}}'], HOUSE_DOCKER_WAIT, $docker)[0] === 124) {
             throw new Problem('docker_silent');
         }
-        [$exit, $out, $err] = advisorRunStdin([$docker, 'exec', '-i', $k['name'], 'sh', '-c', ADVISOR_KOPIA_SH, 'sh', ...$spec['args']],
+        [$exit, $out, $err] = advisorRunStdin([$docker, 'exec', '-i', ...$env, $k['name'], 'sh', '-c', ADVISOR_KOPIA_SH, 'sh', ...$spec['args']],
             $spec['stdin'], 300);
         $said = advisorScrub(trim($out . "\n" . $err), $secret);
         logLine("Consultant: Kopia repository {$spec['mode']} ({$spec['storage']}) in {$k['name']} - exit $exit");
@@ -1556,19 +1559,19 @@ function advisorKopiaRepo(array $r, ?string $inbox = null, ?array $target = null
         }
         if ($spec['client'] !== null) {
             [$u, $h] = explode('@', $spec['client'], 2);
-            houseDocker(['exec', $k['name'], 'kopia', ...$cfg, 'repository', 'set-client', "--username=$u", "--hostname=$h"], 60, $docker);
+            houseDocker(['exec', ...$env, $k['name'], 'kopia', ...$cfg, 'repository', 'set-client', "--username=$u", "--hostname=$h"], 60, $docker);
         }
         $extend = null;
         if ($spec['lock'] !== null) {
             // what Kopia still needs keeps its lock: extended at every full maintenance (daily; the period is a week at least)
-            [$x] = houseDocker(['exec', $k['name'], 'kopia', ...$cfg, 'maintenance', 'set', '--extend-object-locks=true'], 60, $docker);
+            [$x] = houseDocker(['exec', ...$env, $k['name'], 'kopia', ...$cfg, 'maintenance', 'set', '--extend-object-locks=true'], 60, $docker);
             $extend = $x === 0;
             logLine("Consultant: Kopia extends the object locks at its full maintenance - exit $x");
         }
-        $lock = advisorKopiaLock($docker, $k['name'], $extend, $cfg);
+        $lock = advisorKopiaLock($docker, $k['name'], $extend, $cfg, $env);
         // an extra target has no Kopia server: the engine maintains its repository, and only as the owner Kopia names
-        $maint = $tid !== null ? advisorKopiaMaintOwner($docker, $k['name'], $cfg, optBool($r, 'own_maintenance')) : null;
-        [$version] = array_pad(preg_split('/\s+/', trim(houseDocker(['exec', $k['name'], 'kopia', ...$cfg, '--version'], 30, $docker)[1])) ?: [], 1, '');
+        $maint = $tid !== null ? advisorKopiaMaintOwner($docker, $k['name'], $cfg, optBool($r, 'own_maintenance'), $env) : null;
+        [$version] = array_pad(preg_split('/\s+/', trim(houseDocker(['exec', ...$env, $k['name'], 'kopia', ...$cfg, '--version'], 30, $docker)[1])) ?: [], 1, '');
         // the Kopia server serves «main» alone: a restart for it only (an extra target's config is the engine's, no server's)
         $restarted = $tid === null ? houseDocker(['restart', '-t', '30', $k['name']], 90, $docker)[0] : null;
         $repo = $k['info']['config'] !== null
@@ -1700,7 +1703,8 @@ function advisorKopiaGuard(string $docker, array $k, array $cfg): string
 {
     $tid = (string) $k['target'];
     $file = $k['targets_file'] ?? null;
-    [$exit, $out] = houseDocker(['exec', $k['name'], 'kopia', ...$cfg, 'repository', 'status', '--json'], 30, $docker);
+    $env = targetKopiaEnv($tid);
+    [$exit, $out] = houseDocker(['exec', ...$env, $k['name'], 'kopia', ...$cfg, 'repository', 'status', '--json'], 30, $docker);
     $j = $exit === 0 ? json_decode(substr($out, (int) strpos($out, '{')), true) : null;
     $id = is_array($j) && is_string($j['uniqueIDHex'] ?? null) ? $j['uniqueIDHex'] : '';
     $targets = backupReadTargets($file);
@@ -1715,7 +1719,7 @@ function advisorKopiaGuard(string $docker, array $k, array $cfg): string
     $bad = !preg_match('/^[0-9a-f]{16,128}$/D', $id) || ($want !== '' && $id !== $want) || $id === $main || $id === $mainNow || in_array($id, $others, true);
     $written = $bad || $want !== '' || backupTargetSet($tid, ['repo' => $id], $file);
     if ($bad || !$written) {
-        houseDocker(['exec', $k['name'], 'kopia', ...$cfg, 'repository', 'disconnect'], 60, $docker);
+        houseDocker(['exec', ...$env, $k['name'], 'kopia', ...$cfg, 'repository', 'disconnect'], 60, $docker);
         logLine("Consultant: target $tid - Kopia opened " . ($id !== '' ? "repository $id" : 'no repository it could name')
             . ($bad ? ($want !== '' ? ", recorded $want" : ', «main»\'s or another target\'s') : ', targets.ini not written') . ' - disconnected');
         throw $bad ? new Problem('ad_kopia_wrong_repo') : new Problem('ad_write', ['path' => 'targets.ini']);
@@ -1736,10 +1740,10 @@ function advisorKopiaGuard(string $docker, array $k, array $cfg): string
  *
  * @return array{owner: ?string, identity: ?string, mine: ?bool, taken: bool}  null: Kopia didn't say
  */
-function advisorKopiaMaintOwner(string $docker, string $name, array $cfg, bool $take): array
+function advisorKopiaMaintOwner(string $docker, string $name, array $cfg, bool $take, array $env = []): array
 {
-    $ask = function (array $args) use ($docker, $name, $cfg): ?array {
-        [$x, $out] = houseDocker(['exec', $name, 'kopia', ...$cfg, ...$args], 30, $docker);
+    $ask = function (array $args) use ($docker, $name, $cfg, $env): ?array {
+        [$x, $out] = houseDocker(['exec', ...$env, $name, 'kopia', ...$cfg, ...$args], 30, $docker);
         $j = $x === 0 ? json_decode(substr($out, (int) strpos($out, '{')), true) : null;
         return is_array($j) ? $j : null;
     };
@@ -1750,7 +1754,7 @@ function advisorKopiaMaintOwner(string $docker, string $name, array $cfg, bool $
     $owner = is_array($info) && is_string($info['owner'] ?? null) && preg_match('/^[^\x00-\x1f]{0,200}$/uD', $info['owner']) ? $info['owner'] : null;
     $taken = false;
     if ($take && $identity !== null && $owner !== null && $owner !== $identity) {
-        [$x] = houseDocker(['exec', $name, 'kopia', ...$cfg, 'maintenance', 'set', "--owner=$identity"], 60, $docker);
+        [$x] = houseDocker(['exec', ...$env, $name, 'kopia', ...$cfg, 'maintenance', 'set', "--owner=$identity"], 60, $docker);
         logLine("Consultant: the repository's maintenance taken over from '" . ($owner !== '' ? $owner : 'nobody') . "' by $identity - exit $x");
         if ($x === 0) {
             $owner = $identity;
@@ -2111,9 +2115,9 @@ function advisorHttps(string $url, array $headers, int $timeout = 15): array
  *
  * @return array{mode: ?string, days?: int, extend?: ?bool}|null
  */
-function advisorKopiaLock(string $docker, string $name, ?bool $extend, array $cfg = []): ?array
+function advisorKopiaLock(string $docker, string $name, ?bool $extend, array $cfg = [], array $env = []): ?array
 {
-    [$exit, $out] = houseDocker(['exec', $name, 'kopia', ...$cfg, 'repository', 'status', '--json'], 30, $docker);
+    [$exit, $out] = houseDocker(['exec', ...$env, $name, 'kopia', ...$cfg, 'repository', 'status', '--json'], 30, $docker);
     $j = $exit === 0 ? json_decode(substr($out, (int) strpos($out, '{')), true) : null;
     if (!is_array($j)) {
         return null;
@@ -2124,7 +2128,7 @@ function advisorKopiaLock(string $docker, string $name, ?bool $extend, array $cf
         return ['mode' => null];
     }
     if ($extend === null) {
-        [$x, $info] = houseDocker(['exec', $name, 'kopia', ...$cfg, 'maintenance', 'info', '--json'], 20, $docker);
+        [$x, $info] = houseDocker(['exec', ...$env, $name, 'kopia', ...$cfg, 'maintenance', 'info', '--json'], 20, $docker);
         $i = $x === 0 ? json_decode(substr($info, (int) strpos($info, '{')), true) : null;
         $extend = is_array($i) && is_bool($i['extendObjectLocks'] ?? null) ? $i['extendObjectLocks'] : null;
     }
