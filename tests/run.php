@@ -10054,7 +10054,7 @@ SH);
     $st = json_decode((string) @file_get_contents("$st0/new-local.json"), true);
     $ks = json_decode((string) @file_get_contents("$st0/kept-local.json"), true);
     same('kept (2.38): state - new-local.json only the new app\'s folder; kept-local.json the local app\'s two with their rules',
-        [[['appdata', 'newappdir']], [['appdata', 'locnew', ['/locnew/']], ['appdata', 'locold', ['/locold/']]], '2.86'],
+        [[['appdata', 'newappdir']], [['appdata', 'locnew', ['/locnew/']], ['appdata', 'locold', ['/locold/']]], '2.87'],
         [array_map(fn ($f) => [$f['share'], $f['folder']], $st['folders'] ?? []), array_map(fn ($f) => [$f['share'], $f['folder'], $f['rules']], $ks['folders'] ?? []), $ks['version'] ?? null]);
     $notes = (string) @file_get_contents("$tmp/fake/notify.log");
     check('kept (2.38): one notification - only the new app\'s folder', substr_count($notes, "\n") === 1 && str_contains($notes, 'appdata/newappdir') && !str_contains($notes, 'locnew') && !str_contains($notes, 'locold'), $notes);
@@ -12208,9 +12208,9 @@ function testDataTrust(): void
         [$e1, $e2, str_contains($err1, "REFUSED: $tmp/nobody is not root's own"), str_contains($err2, 'REFUSED'),
          array_values(array_diff(scandir("$tmp/nobody"), ['.', '..'])), str_contains((string) @file_get_contents("$tmp/notified"), 'alert')]);
     $ver = fn (string $f) => preg_match('/Version (\d+\.\d+)/', (string) file_get_contents(OFFICE_DIR . "/backup/$f"), $m) ? $m[1] : null;
-    same('data trust: the engine\'s version 2.86 everywhere it is named', ['2.86', '2.86', true, true],
-        [$ver('backup.sh'), $ver('setup.sh'), str_contains((string) file_get_contents($lib), 'UB_VERSION="2.86"'),
-         str_contains((string) file_get_contents(OFFICE_DIR . '/backup/README.md'), '- **2.86** –')]);
+    same('data trust: the engine\'s version 2.87 everywhere it is named', ['2.87', '2.87', true, true],
+        [$ver('backup.sh'), $ver('setup.sh'), str_contains((string) file_get_contents($lib), 'UB_VERSION="2.87"'),
+         str_contains((string) file_get_contents(OFFICE_DIR . '/backup/README.md'), '- **2.87** –')]);
     // 2.81 (B42): a run with settings.ini gone ends with a code the office says in its own words - never the script's name
     $gone = $mk('nosettings', 0700);
     @unlink("$tmp/notified");
@@ -13695,7 +13695,7 @@ SH);
 
     // --- --about keeps interface 1
     $about = json_decode((string) shell_exec('bash -c ' . escapeshellarg("$env; bash " . escapeshellarg(OFFICE_DIR . '/backup/backup.sh') . ' --about')), true) ?: [];
-    same('partner phase: --about - interface 1, version 2.86', [1, '2.86'], [$about['interface'] ?? null, $about['version'] ?? null]);
+    same('partner phase: --about - interface 1, version 2.87', [1, '2.87'], [$about['interface'] ?? null, $about['version'] ?? null]);
 
     // --- setup.sh: the plan lists the partners (from the Team Lead's pairs; never connects) and per unit whether it can travel
     $settings(0);
@@ -14563,7 +14563,7 @@ SH);
         [['UnraidSecretaryOffice' => 'ok:', 'app:c2' => 'skipped:asleep', 'appdata' => 'ok:', 'media' => 'skipped:asleep'], ['share:appdata' => 'skipped:unreachable', 'share:media' => 'skipped:asleep']],
         [$kr, $pr], json_encode($res));
     same('asleep skip 2.80: results.json - v 1, the engine, this run; a good upload\'s good is its time, a skipped one has none yet',
-        [1, '2.86', $s['run'] ?? null, $res['kopia']['appdata']['time'] ?? -1, 0],
+        [1, '2.87', $s['run'] ?? null, $res['kopia']['appdata']['time'] ?? -1, 0],
         [$res['v'] ?? null, $res['engine'] ?? null, $res['run'] ?? null, $res['kopia']['appdata']['good'] ?? null, $res['kopia']['media']['good'] ?? null]);
     check('asleep skip: the log - one line for the pool', str_contains($l, 'ZFS hazel: asleep - left out this run (asleep_pools = skip)') && substr_count($l, 'ZFS hazel: asleep - left out') === 1, $l);
     check('asleep skip: last-run asleep=4, history asleep.units 4', str_contains((string) @file_get_contents("$data/state/last-run"), "asleep=4\n") && ($lastHistory()['asleep']['units'] ?? null) === 4);
@@ -14640,7 +14640,7 @@ SH);
 
     // --- --about keeps interface 1
     $about = json_decode((string) shell_exec('bash -c ' . escapeshellarg("$env; bash " . escapeshellarg(OFFICE_DIR . '/backup/backup.sh') . ' --about')), true) ?: [];
-    same('asleep: --about - interface 1, version 2.86', [1, '2.86'], [$about['interface'] ?? null, $about['version'] ?? null]);
+    same('asleep: --about - interface 1, version 2.87', [1, '2.87'], [$about['interface'] ?? null, $about['version'] ?? null]);
 
     // --- setup.sh: the plan carries the key and what sleeps right now; Apply writes the key
     $setup = fn (string $args) => (string) shell_exec('bash -c ' . escapeshellarg("$env UB_SIZE_TIMEOUT=0 UB_EXPLAIN=0; bash " . escapeshellarg(OFFICE_DIR . '/backup/setup.sh') . " $args </dev/null") . ' 2>&1');
@@ -14819,7 +14819,7 @@ function testKopiaEmptied(): void
     same('kopia held: the run holds Kopia\'s step (KOPIA_OK held: no mounts, no upload, no count), the local part goes on', [1, 1, 1],
         [substr_count((string) file_get_contents(OFFICE_DIR . '/backup/backup.sh'), '[[ "$KOPIA_HELD" == "yes" ]] && KOPIA_OK="held"'),
          substr_count((string) file_get_contents(OFFICE_DIR . '/backup/backup.sh'), 'elif [[ "$KOPIA_OK" == "held" ]]; then'),
-         substr_count((string) file_get_contents(OFFICE_DIR . '/backup/backup.sh'), "\n        kopia_lock_save ")]);
+         substr_count((string) file_get_contents(OFFICE_DIR . '/backup/backup.sh'), "\n            kopia_lock_save ")]);
     @unlink("$tmp/data/state/kopia-held.json");
     // the office's own deleting counts anew (setup.sh --orphans-delete calls kopia_count_save orphans)
     $sh('kopia_count_save orphans');
@@ -14828,7 +14828,7 @@ function testKopiaEmptied(): void
     same('kopia emptied: setup.sh counts anew after deleting, backup.sh before its upload and after its Kopia phase', [1, 1, 1],
         [substr_count((string) file_get_contents(OFFICE_DIR . '/backup/setup.sh'), 'kopia_count_save orphans'),
          substr_count((string) file_get_contents(OFFICE_DIR . '/backup/backup.sh'), "\n    kopia_emptied_check "),
-         substr_count((string) file_get_contents(OFFICE_DIR . '/backup/backup.sh'), "\n        kopia_count_save run ")]);
+         substr_count((string) file_get_contents(OFFICE_DIR . '/backup/backup.sh'), "\n            kopia_count_save run ")]);
 
     // backup.sh --kopia-count: the interface, read only
     file_put_contents("$tmp/data/settings.ini", "[general]\nserver = t\n[kopia]\nenabled = yes\ncontainer = kopia\n");
@@ -15118,10 +15118,11 @@ function testBackupFutureFiles(): void
         && !preg_match('/^\s+(tmp|pid|err)="\$\(mktemp "\$\{TMPDIR:-\/tmp\}\/\.uso-(future|kopia-list)/m', $cm0));
     same('future files: every date call one the tests\' clock knows', '', testsClockUnsupported($clock));
     $bk = (string) file_get_contents(OFFICE_DIR . '/backup/backup.sh');
-    same('future files: looked for only right after Kopia read the source well (a share; an app\'s or VM\'s own source) - never before, never the flash', [1, 1, 2, 1],
-        [substr_count($bk, "    kopia_one \"\$s\" \"\$cp\" \"\${KT_ARGS[@]}\"\n    if (( KOPIA_LAST_OK )); then future_look \"\$s\" \"\$hp\"; fi"),
-         substr_count($bk, "    kopia_one \"\$key\" \"\$cp\" \"\${KT_ARGS[@]}\"\n    if (( KOPIA_LAST_OK )); then future_look \"\$n\" \"\$(item_hostpath \"\$t\" \"\$f\")\"; fi"),
-         substr_count($bk, 'then future_look '), substr_count($bk, 'KOPIA_DONE=$((KOPIA_DONE+1)); KOPIA_LAST_OK=1;')]);
+    same('future files: looked for only right after Kopia read the source well (a share; an app\'s or VM\'s own source) - never before, never the flash; once per source a run (2.87: main and the extra targets read it alike)', [1, 1, 2, 1, 1, 1],
+        [substr_count($bk, "    kopia_one \"\$s\" \"\$cp\" \"\${KT_ARGS[@]}\"\n    if (( KOPIA_LAST_OK )); then future_once \"\$s\" \"\$hp\"; fi"),
+         substr_count($bk, "    kopia_one \"\$key\" \"\$cp\" \"\${KT_ARGS[@]}\"\n    if (( KOPIA_LAST_OK )); then future_once \"\$n\" \"\$(item_hostpath \"\$t\" \"\$f\")\"; fi"),
+         substr_count($bk, 'then future_once '), substr_count($bk, 'KOPIA_DONE=$((KOPIA_DONE+1)); KOPIA_LAST_OK=1;'),
+         substr_count($bk, 'future_look "'), substr_count($bk, 'FUTURE_LOOKED[$1]=1; future_look "$1" "$2"; }')]);
     foreach (['en', 'de', 'it', 'fr', 'es'] as $l) {
         $t = langFile(OFFICE_WEB . "/desks/backup/lang/$l.json")['warn_code.future_files'] ?? null;
         check("future files: the office's words in $l — a plain sentence (the page hands it strings) with {name} {n} {path} {when}",
@@ -71513,7 +71514,7 @@ function testBackupResults(): void
     $local = json_encode([['key' => 'share:appdata', 'result' => 'ok', 'code' => ''], ['key' => 'share:media', 'result' => 'skipped', 'code' => 'asleep']]);
     [$out, $r] = $run($c, $local);
     $pick = fn (?array $e) => $e === null ? null : [$e['result'], $e['code'], $e['time'], $e['good']];
-    same('results 2.80: written - v 1, the engine, the run that wrote it', ['rc=0', 1, '2.86', '20261003-0100', true], [$out, $r['v'] ?? null, $r['engine'] ?? null, $r['run'] ?? null, is_int($r['updated'] ?? null)]);
+    same('results 2.80: written - v 1, the engine, the run that wrote it', ['rc=0', 1, '2.87', '20261003-0100', true], [$out, $r['v'] ?? null, $r['engine'] ?? null, $r['run'] ?? null, is_int($r['updated'] ?? null)]);
     same('results 2.80: none yet - the history folded in first: appdata\'s Kopia failed in B, its newest good copy A\'s; the skipped run nothing',
         [['failed', '', 1990, 990], ['ok', '', 995, 995]], [$pick($r['kopia']['appdata'] ?? null), $pick($r['kopia']['app:Emby'] ?? null)]);
     same('results 2.80: this run - docs uploaded, media skipped asleep, films skipped by the array stop (no why)',
@@ -76486,11 +76487,544 @@ function testSkipPlaces(): void
     }
 }
 
+/**
+ * Engine 2.87: targets.ini - the engine's reader and the office's (the same rules, the same verdicts), the office's writer,
+ * settings.ini's check never seeing it, the reserved prefix, the Kopia context (config argument, state files, the
+ * silent mark per target) and the order of the Kopia phase
+ */
+function testTargetsIni(): void
+{
+    $tmp = sys_get_temp_dir() . '/office-tests-targets-ini-' . getmypid();
+    exec('rm -rf ' . escapeshellarg($tmp));
+    @mkdir("$tmp/bin", 0700, true);
+    @mkdir("$tmp/data/state", 0700, true);
+    file_put_contents("$tmp/settings.ini", "[general]\ndumps_share = UnraidSecretaryOffice\nmount_root = /mnt/addons/UnraidSecretaryOffice/snapshots\n[kopia]\nenabled = yes\ncontainer = kopia\n");
+    file_put_contents("$tmp/targets.ini", "; the extra targets\n[general]\nfoo = bar\n"
+        . "[target \"1a2b3c4d\"]\nkind = s3\nname = Cloud B   ; the user's word\ncreated = 2026-12-06T14:02\nconfig = /config/uso-1a2b3c4d.config\n"
+        . "repo = 5e0c111122223333\ncolor = blue\n"
+        . "[target \"2b3c4d5e\"]\nkind = usb\nmode = kopia\nconfig = /config/uso-2b3c4d5e.config\nrepo = 6e0c111122223333\n"
+        . "[target \"3c4d5e6f\"]\nkind = s3\nconfig = /config/uso-3c4d5e6f.config\n"
+        . "[target \"4d5e6f70\"]\nkind = s3\nconfig = /config/uso-4d5e6f70.config\nrepo = 5e0c111122223333\n"
+        . "[target \"5e6f7081\"]\nkind = s3\nconfig = /config/repository.config\nrepo = 7e0c111122223333\n"
+        . "[target \"XYZ\"]\nkind = s3\n"
+        . "[target \"6f708192\"]\nkind = s3\nconfig = /config/uso-6f708192.config\nrepo = 8e0c111122223333\n[target \"6f708192\"]\nkind = s3\n"
+        . "[target \"708192a3\"]\nkind = usb\nmode = files\npool_guid = 123456789\n"
+        . "[target \"8192a3b4\"]\nkind = folder\npath_host = /mnt/disks/wd/kopia\nconfig = /config/uso-8192a3b4.config\nrepo = 9e0c111122223333\n"
+        . "[target \"92a3b4c5\"]\nkind = s3\nconfig = /config/../uso-92a3b4c5.config\nrepo = 9f0c111122223333\n");
+    // a stand-in docker: says what it was asked; docker top: the server runs as root
+    file_put_contents("$tmp/bin/docker", "#!/bin/bash\n[[ \"\$1\" == top ]] && { printf 'PID UID COMMAND\\n7 0 /app/kopia server start\\n'; exit 0; }\nprintf '%s\\n' \"\$*\"\n");
+    chmod("$tmp/bin/docker", 0755);
+    $lib = escapeshellarg(OFFICE_DIR . '/backup/lib/common.sh');
+    $sh = function (string $script) use ($lib, $tmp): string {
+        $pre = "PATH=$tmp/bin:\$PATH UB_DATA=$tmp/data UB_SETTINGS=$tmp/settings.ini; source $lib >/dev/null 2>&1; LOG_FILE=''; cfg_load $tmp/settings.ini; apply_settings;";
+        return trim((string) shell_exec('bash -c ' . escapeshellarg("$pre $script") . ' 2>&1'));
+    };
+    $verdicts = '1a2b3c4d=ok 2b3c4d5e=invalid 3c4d5e6f=no_repo 4d5e6f70=duplicate 5e6f7081=invalid 6f708192=duplicate 708192a3=ok 8192a3b4=ok 92a3b4c5=invalid';
+    same('targets.ini: the engine reads it beside settings.ini (UB_TARGETS); [target "<8 hex>"] only, in its order; a target not whole is said why '
+        . '(no fs_uuid, no repository, a repository twice, «main»\'s config file, an id twice, a way out of /config); two whole Kopia targets',
+        [$verdicts, '2', "$tmp/targets.ini", "Cloud B|2b3c4d5e|kopia|", '|'],
+        array_map('rtrim', explode("\n", $sh('targets_load; '
+            . 'for id in "${TGT_IDS[@]}"; do printf "%s=%s " "$id" "${TGT_PROBLEM[$id]:-ok}"; done; echo; echo "$TGT_KOPIA_N"; echo "$UB_TARGETS";'
+            . ' echo "${TGT[1a2b3c4d|name]}|${TGT[2b3c4d5e|name]}|${TGT[8192a3b4|mode]}|${TGT[1a2b3c4d|color]:-}"; echo "${TGT[XYZ|kind]:-}|"'))));
+    $php = backupReadTargets("$tmp/targets.ini");
+    same('targets.ini: the office reads the same - the same targets, the same verdicts, the user\'s word without its comment, unknown keys left out',
+        [$verdicts, 'Cloud B', '2026-12-06T14:02', false, '2b3c4d5e', 'kopia'],
+        [implode(' ', array_map(fn ($id, $t) => "$id=" . ($t['problem'] ?? 'ok'), array_keys($php), $php)), $php['1a2b3c4d']['name'] ?? null,
+         $php['1a2b3c4d']['created'] ?? null, isset($php['1a2b3c4d']['color']), $php['2b3c4d5e']['name'] ?? null, $php['8192a3b4']['mode'] ?? null]);
+    same('targets.ini: none there - none (engine and office)', ['0|0', []], [$sh("targets_load $tmp/none.ini; echo \"\${#TGT_IDS[@]}|\$TGT_KOPIA_N\""), backupReadTargets("$tmp/none.ini")]);
+
+    // an older engine: it never reads targets.ini - its settings check (cfg_validate) sees only settings.ini; a [target] in settings.ini would stop it
+    same('targets.ini: settings.ini\'s check never sees it (an older engine keeps running «main»); the same section in settings.ini is refused',
+        ['0', 'Unknown section [target]'],
+        [$sh('targets_load; cfg_validate; echo "${#CFG_ERRORS[@]}"'),
+         $sh("cp $tmp/settings.ini $tmp/s2.ini; printf '[target \"1a2b3c4d\"]\\nkind = s3\\n' >>$tmp/s2.ini; CFG_ERRORS=(); cfg_load $tmp/s2.ini; cfg_validate; printf '%s' \"\${CFG_ERRORS[0]:-}\"")]);
+    same('reserved: snap_prefix uso-usb- is refused like uso-plan- (engine check, snap_prefix_ok, the setup page\'s field)',
+        ['1', 'no', 'yes', true],
+        [$sh("cp $tmp/settings.ini $tmp/s3.ini; sed -i '2a snap_prefix = uso-usb-x-' $tmp/s3.ini; CFG_ERRORS=(); cfg_load $tmp/s3.ini; cfg_validate;"
+             . ' printf "%s" "$(printf "%s\n" "${CFG_ERRORS[@]}" | grep -c "uso-usb- belongs")"'),
+         $sh('snap_prefix_ok uso-usb-x- && echo yes || echo no'), $sh('snap_prefix_ok uso-usb2- && echo yes || echo no'),
+         str_contains((string) file_get_contents(OFFICE_DIR . '/public/desks/backup/desk.js'), '(?!uso-plan-|uso-usb-|auto-)')]);
+
+    // the Kopia context: «main» as ever, a target its own config file, state folder and silent mark
+    $ctx = $sh('targets_load; KOPIA_RUN_UID=0; KOPIA_CONTAINER=kopia; KOPIA_ID=root@main; KOPIA_REPO_ID=aaaa000011112222; TGT_CONTAINER=kopia;'
+        . ' kopia_x snapshot list --json; echo "main:$KC_FILE";'
+        . ' kopia_target_use 1a2b3c4d; echo "t:$KOPIA_ID|$KOPIA_REPO_ID|$KOPIA_CONTAINER|$KOPIA_LABEL"; kopia_x snapshot list --json; echo "t:$KC_FILE|$KH_FILE";'
+        . ' KOPIA_ID=root@kopia; kopia_silent_mark 5 snapshot; kopia_silent && echo "t:silent";'
+        . ' kopia_target_use main; echo "main:$KOPIA_ID|$KOPIA_REPO_ID|$KC_FILE"; kopia_silent || echo "main:not silent"; kopia_x maintenance info --json;'
+        . ' kopia_target_use 1a2b3c4d; echo "t again:$KOPIA_ID"; kopia_silent && echo "t:still silent"; kopia_target_use 2b3c4d5e; echo "rc=$?";'
+        . ' kopia_target_use nope; echo "rc=$?"; stat -c %a ' . escapeshellarg("$tmp/data/state/target-1a2b3c4d"));
+    $st = "$tmp/data/state";
+    same('kopia context: «main» without a config argument and its files in state/; a target with its own --config-file right after --no-progress, its files in '
+        . 'state/target-<id>/ (0700); its facts kept apart and given back; a silent target never silences «main»; an unknown target is refused',
+        ['exec -u 0 kopia kopia --no-progress snapshot list --json', "main:$st/kopia-count.json", 't:||kopia|Kopia → Cloud B',
+         'exec -u 0 kopia kopia --no-progress --config-file=/config/uso-1a2b3c4d.config snapshot list --json',
+         "t:$st/target-1a2b3c4d/kopia-count.json|$st/target-1a2b3c4d/kopia-held.json", 't:silent',
+         "main:root@main|aaaa000011112222|$st/kopia-count.json", 'main:not silent', 'exec -u 0 kopia kopia --no-progress maintenance info --json',
+         't again:root@kopia', 't:still silent', 'rc=0', 'rc=1', '700'],
+        array_values(array_filter(explode("\n", $ctx), fn ($l) => !str_contains($l, 'did not answer'))));
+
+    // the order: copies done every night first - USB unencrypted, USB Kopia (a folder on a disk of the server's own), «main», other clouds; a first copy last
+    file_put_contents("$tmp/t2.ini", "[target \"aaaa0001\"]\nkind = s3\nconfig = /config/uso-aaaa0001.config\nrepo = 1000000000000001\n"
+        . "[target \"aaaa0002\"]\nkind = usb\nmode = files\npool_guid = 42\n[target \"aaaa0003\"]\nkind = s3\nconfig = /config/uso-aaaa0003.config\nrepo = 1000000000000003\n"
+        . "[target \"aaaa0004\"]\nkind = usb\nmode = kopia\nfs_uuid = 6f1c-aa\nconfig = /config/uso-aaaa0004.config\nrepo = 1000000000000004\n"
+        . "[target \"aaaa0005\"]\nkind = folder\npath_host = /mnt/disks/wd\nconfig = /config/uso-aaaa0005.config\nrepo = 1000000000000005\n"
+        . "[target \"aaaa0006\"]\nkind = usb\nmode = kopia\nfs_uuid = 7f1c-bb\nconfig = /config/uso-aaaa0006.config\nrepo = 1000000000000006\n");
+    foreach (['aaaa0001', 'aaaa0002', 'aaaa0004', 'aaaa0005'] as $id) {
+        @mkdir("$st/target-$id", 0700, true);
+        file_put_contents("$st/target-$id/result.json", '{"v":1,"first_done":true}');
+    }
+    same('kopia order: USB unencrypted, USB Kopia and a folder on the server\'s own disk, «main», other clouds - each by targets.ini\'s order; '
+        . 'a target still on its first copy last (never «USB first» starving the cloud); no targets: «main» alone',
+        ['aaaa0002 aaaa0004 aaaa0005 main aaaa0001 aaaa0006 aaaa0003', 'main'],
+        [$sh("targets_load $tmp/t2.ini; TGT_FIRST=(); for id in \"\${TGT_IDS[@]}\"; do target_first_done \"\$id\" || TGT_FIRST[\$id]=1; done; targets_order; echo \"\${TGT_ORDER[*]}\""),
+         $sh("targets_load $tmp/none.ini; targets_order; echo \"\${TGT_ORDER[*]}\"")]);
+
+    // the office's writer: the repository recorded, every other line kept; a new section added; odd values refused
+    $f = "$tmp/w.ini";
+    file_put_contents($f, "; mine\n[target \"1a2b3c4d\"]\nkind = s3\ncolor = blue\nconfig = /config/uso-1a2b3c4d.config\n\n[other]\nx = 1\n");
+    $ok1 = backupTargetSet('1a2b3c4d', ['repo' => '5e0c111122223333'], $f);
+    $ok2 = backupTargetSet('2b3c4d5e', ['kind' => 's3', 'name' => 'Zweite Cloud'], $f);
+    same('targets.ini writer: a key set in its section (the comment, an unknown key, another section kept), a new section at the end; read back whole',
+        [true, true, "; mine\n[target \"1a2b3c4d\"]\nkind = s3\ncolor = blue\nconfig = /config/uso-1a2b3c4d.config\nrepo = 5e0c111122223333\n\n[other]\nx = 1\n\n[target \"2b3c4d5e\"]\nkind = s3\nname = Zweite Cloud\n",
+         '5e0c111122223333', 0600],
+        [$ok1, $ok2, (string) file_get_contents($f), backupReadTargets($f)['1a2b3c4d']['repo'] ?? null, fileperms($f) & 0777]);
+    same('targets.ini writer: an unknown key, a newline, « ;» or a bad id - nothing written',
+        [false, false, false, false],
+        [backupTargetSet('1a2b3c4d', ['secret' => 'x'], $f), backupTargetSet('1a2b3c4d', ['name' => "a\nb"], $f),
+         backupTargetSet('1a2b3c4d', ['name' => 'a ;b'], $f), backupTargetSet('1A2B3C4D', ['name' => 'x'], $f)]);
+}
+
+/**
+ * Engine 2.87 (review A4): every Kopia call that could reach an extra target's repository carries its config argument -
+ * a call without it would silently change «main». The engine: every `kopia --no-progress` is followed by
+ * "${KOPIA_CFG_ARGS[@]}" (empty for «main»); the office: every kopia exec array of the Consultant and Mr. Restori is
+ * followed by ...$cfg (an empty list for «main»). ADVISOR_KOPIA_SH takes its config argument among "$@" (its args).
+ */
+function testTargetsKopiaCalls(): void
+{
+    $bad = [];
+    $n = 0;
+    foreach (array_merge(glob(OFFICE_DIR . '/backup/*.sh') ?: [], glob(OFFICE_DIR . '/backup/lib/*.sh') ?: []) as $f) {
+        foreach (file($f, FILE_IGNORE_NEW_LINES) ?: [] as $i => $l) {
+            if (preg_match('/^\s*#/', $l)) {
+                continue;
+            }
+            if (preg_match('/\bkopia --no-progress\b(?! "\$\{KOPIA_CFG_ARGS\[@\]\}")/', $l)
+                || preg_match('/KOPIA_CONTAINER\}?"?\s+kopia\b(?! --no-progress "\$\{KOPIA_CFG_ARGS\[@\]\}")/', $l)) {
+                $bad[] = basename($f) . ':' . ($i + 1);
+            }
+            $n += substr_count($l, 'kopia --no-progress "${KOPIA_CFG_ARGS[@]}"');
+        }
+    }
+    same('kopia calls (engine): none without the context\'s config argument; kopia_x, the three direct lists/infos and setup.sh\'s two found', [[], true], [$bad, $n >= 6],
+        "found $n");
+    $bad = [];
+    $n = 0;
+    $files = array_merge([OFFICE_DIR . '/agent/desks/advisor.php'], glob(OFFICE_DIR . '/agent/desks/restore*.php') ?: [], glob(OFFICE_DIR . '/agent/lib/*.php') ?: []);
+    foreach ($files as $f) {
+        foreach (file($f, FILE_IGNORE_NEW_LINES) ?: [] as $i => $l) {
+            if (preg_match('/^\s*(\/\/|\*)/', $l)
+                || !preg_match_all('/((?:\(string\) )?\$\w+(?:\[\'\w+\'\])*)\s*,\s*\'kopia\'(?!\s*=>)(\s*,\s*\.\.\.\$cfg\b)?/', $l, $mm, PREG_SET_ORDER)) {
+                continue;
+            }
+            foreach ($mm as $m) {
+                if (!preg_match('/name|container/i', $m[1])) {
+                    continue;          // backupSetting($s, 'kopia', ...) and the like: no exec
+                }
+                if (($m[2] ?? '') === '') {
+                    $bad[] = basename($f) . ':' . ($i + 1);
+                } else {
+                    $n++;
+                }
+            }
+        }
+    }
+    same('kopia calls (office): every exec of the Consultant and Mr. Restori carries ...$cfg', [[], true], [$bad, $n >= 9], "found $n");
+    $adv = (string) file_get_contents(OFFICE_DIR . '/agent/desks/advisor.php');
+    check('kopia calls (office): the Consultant\'s stdin script takes the config argument among its arguments (advisorKopiaSpec)',
+        str_contains($adv, "'exec kopia repository \"\$@\"'") && str_contains($adv, "\$args[] = '--config-file=' . advisorKopiaTargetConfig(\$k['target']);"));
+}
+
+/**
+ * Engine 2.87: whole runs with extra targets (root only: the fixture's stand-ins for docker, zfs, mount, virsh): no
+ * targets.ini (or one without a target) = the run of 2.86 to the byte of its Kopia calls; one S3 target after «main»,
+ * the backup place to it, its own config argument on every call; the uniqueIDHex guard; a target down never stops
+ * «main» and «main» down never stops a target; «main» switched off still mounts; --target
+ */
+function testBackupTargets(): void
+{
+    if (posix_getuid() !== 0) {
+        check('targets: backup.sh runs as root only — not run here', true);
+        return;
+    }
+    $tmp = sys_get_temp_dir() . '/office-tests-targets-' . getmypid();
+    exec('rm -rf ' . escapeshellarg($tmp));
+    $mnt = "$tmp/mnt";
+    $m = "$mnt/maple";
+    $fake = "$tmp/fake";
+    $data = "$tmp/data/unraid-backup";
+    $root = "$mnt/addons/UnraidSecretaryOffice/snapshots";
+    foreach (["$tmp/bin", "$fake/ct", "$data/state", "$tmp/boot/config/shares", "$mnt/user", "$m/appdata/c1", "$m/appdata/kopia", "$m/films/a",
+              "$m/UnraidSecretaryOffice/backup", "$tmp/stage"] as $d) {
+        @mkdir($d, 0700, true);
+    }
+    foreach (['appdata', 'films', 'UnraidSecretaryOffice'] as $n) {
+        touch("$tmp/boot/config/shares/$n.cfg");
+    }
+    $mounts0 = $zfs = '';
+    foreach (['maple' => $m, 'maple/appdata' => "$m/appdata", 'maple/films' => "$m/films", 'maple/UnraidSecretaryOffice' => "$m/UnraidSecretaryOffice"] as $n => $mp) {
+        $mounts0 .= "$n $mp zfs rw 0 0\n";
+        $zfs .= "$n\t$mp\ton\t" . crc32($n) . "\t1000\t-\n";
+    }
+    $mounts0 .= "shfs $mnt/user fuse.shfs rw 0 0\n";
+    file_put_contents("$fake/zfs.txt", $zfs);
+    $ct = fn ($name, $img, $binds) => ['Name' => "/$name", 'Id' => "id-$name", 'Config' => ['Image' => $img, 'Env' => [], 'Labels' => new stdClass()],
+        'State' => ['Running' => true], 'HostConfig' => ['NetworkMode' => 'bridge'],
+        'Mounts' => array_map(fn ($b) => ['Type' => 'bind', 'Source' => $b[0], 'Destination' => $b[1], 'RW' => true], $binds)];
+    file_put_contents("$fake/inspect.json", json_encode([$ct('c1', 'nginx', [["$mnt/user/appdata/c1", '/config']]),
+        $ct('kopia', 'imagegenius/kopia', [["$mnt/user/appdata/kopia", '/config'], [$root, '/uso']])]));
+    $repo = fn (string $cfg, string $id) => json_encode(['configFile' => $cfg, 'storage' => ['type' => 's3'], 'uniqueIDHex' => $id,
+        'clientOptions' => ['username' => 'root', 'hostname' => 'kopia']]);
+    // docker: a Kopia that knows its config files (repo-<context>.json; none: «not connected»), noting every call with its context
+    file_put_contents("$tmp/bin/docker", <<<'SH'
+#!/bin/bash
+ev() { echo "$(date +%s) $*" >>"$FAKE/events"; }
+st() { cat "$FAKE/ct/$1" 2>/dev/null || echo running; }
+case "$1" in
+  info|version) exit 0 ;;
+  ps) printf 'id-c1\nid-kopia\n'; exit 0 ;;
+  compose) exit 1 ;;
+  top)
+    if [[ "$4" == pid,uid,args ]]; then printf 'PID UID COMMAND\n7 0 /app/kopia server start\n'; exit 0; fi
+    echo 'PID COMMAND'; echo '7 /app/kopia server start'; exit 0 ;;
+  inspect)
+    shift
+    if [[ "$1" == -f ]]; then
+      case "$2" in
+        *Mounts*) printf '%s\x1e/uso\x1efalse\x1erslave\n' "$FAKE_ROOT" ;;
+        *Health*) [[ "$(st "$3")" == running ]] && echo "true " || echo "false " ;;
+        *State.Running*) [[ "$(st "$3")" == running ]] && echo true || echo false ;;
+      esac
+      exit 0
+    fi
+    [[ "$1" == --format ]] && { echo "/c1  nginx  sha256:1"; exit 0; }
+    cat "$FAKE/inspect.json"; exit 0 ;;
+  stop) shift; while [[ "$1" == -* ]]; do shift 2; done
+        for c in "$@"; do echo stopped >"$FAKE/ct/$c"; ev "docker stop $c"; done; exit 0 ;;
+  start) shift; for c in "$@"; do echo running >"$FAKE/ct/$c"; ev "docker start $c"; done; exit 0 ;;
+  exec)
+    shift
+    while [[ "$1" == -* ]]; do case "$1" in -u|-e) shift 2 ;; *) shift ;; esac; done
+    c="$1"; shift
+    [[ "$c" == kopia ]] || exit 1
+    case "$1" in
+      cat) [[ "$2" == /proc/self/mountinfo ]] || exit 1
+           while read -r s t f o r; do [[ "$t" == "$FAKE_ROOT"/* ]] && echo "36 25 0:50 / /uso${t#"$FAKE_ROOT"} ro,relatime - $f $s ro"; done <"$FAKE/mounts"; exit 0 ;;
+      kopia)
+        shift; [[ "$1" == --no-progress ]] && shift
+        ctx=main
+        if [[ "$1" == --config-file=* ]]; then ctx="${1#--config-file=/config/}"; ctx="${ctx%.config}"; shift; fi
+        printf '%s %s\n' "$ctx" "$*" >>"$FAKE/kopia.log"
+        case "$1 ${2:-}" in
+          "repository status") [[ -f "$FAKE/repo-$ctx.json" ]] || { echo "ERROR: repository not connected" >&2; exit 1; }; cat "$FAKE/repo-$ctx.json" ;;
+          "policy list") echo '[]' ;;
+          "snapshot list") echo '[]' ;;
+          "snapshot create") ev "kopia $ctx $3" ;;
+          "maintenance info") echo '{}' ;;
+          --version*) echo "0.23.0 build" ;;
+        esac
+        exit 0 ;;
+    esac
+    exit 1 ;;
+esac
+exit 1
+SH);
+    file_put_contents("$tmp/bin/virsh", "#!/bin/bash\nexit 0\n");
+    file_put_contents("$tmp/bin/zfs", <<<'SH'
+#!/bin/bash
+ev() { echo "$(date +%s) $*" >>"$FAKE/events"; }
+case "$1" in
+  list) if [[ "$*" == *'-t snapshot'* ]]; then
+          if [[ "$*" == *'-d 1'* ]]; then grep "^${@: -1}@" "$FAKE/snaps.txt"
+          elif [[ "$*" == *' -r '* ]]; then grep "^${@: -1}[/@]" "$FAKE/snaps.txt"
+          else cat "$FAKE/snaps.txt"; fi
+        elif [[ "$*" == *'-t filesystem'* ]]; then cat "$FAKE/zfs.txt"; fi
+        exit 0 ;;
+  snapshot) shift; printf '%s\n' "$@" >>"$FAKE/snaps.txt"; ev "zfs snapshot $*"; exit 0 ;;
+  destroy) grep -vxF -- "$2" "$FAKE/snaps.txt" >"$FAKE/snaps.new"; mv "$FAKE/snaps.new" "$FAKE/snaps.txt"; exit 0 ;;
+esac
+exit 0
+SH);
+    file_put_contents("$tmp/bin/mount", <<<'SH'
+#!/bin/bash
+case "$*" in *--make-private*|*remount*) exit 0 ;; esac
+t="${@: -1}"; s="${@: -2:1}"; mkdir -p "$t"
+echo "$(date +%s) mount $s" >>"$FAKE/events"
+[[ "$*" == *--bind* ]] && exit 0
+echo "$s $t fake ro 0 0" >>"$FAKE/mounts"
+SH);
+    file_put_contents("$tmp/bin/umount", <<<'SH'
+#!/bin/bash
+t="${@: -1}"
+awk -v t="$t" '$2 != t' "$FAKE/mounts" >"$FAKE/mounts.new" && mv "$FAKE/mounts.new" "$FAKE/mounts"
+SH);
+    foreach (['zpool', 'btrfs', 'ssh'] as $b) {
+        file_put_contents("$tmp/bin/$b", "#!/bin/bash\nexit 0\n");
+    }
+    file_put_contents("$tmp/bin/mountpoint", "#!/bin/bash\n[[ \"\${@: -1}\" == */user ]]\n");
+    file_put_contents("$tmp/bin/notify", "#!/bin/bash\na=\"\$*\"; printf '%s\\n' \"\${a//\$'\\n'/ | }\" >>\"\$FAKE/notify.log\"\n");
+    foreach (glob("$tmp/bin/*") as $f) {
+        chmod($f, 0755);
+    }
+    $clock = "$fake/clock";
+    testsClock("$tmp/bin", $clock);
+    $env = "export PATH=$tmp/bin:\$PATH UB_DATA=$data UB_MNT=$mnt UB_BOOT=$tmp/boot UB_SHARES_CFG=$tmp/boot/config/shares UB_STAGE=$tmp/stage"
+         . " UB_DISKS_INI=$fake/disks.ini UB_MOUNTS_FILE=$fake/mounts UB_NOTIFY_BIN=$tmp/bin/notify UB_NOTIFY_STAMP=$tmp/notify.stamp UB_VAR_INI=$fake/var.ini"
+         . " FAKE=$fake FAKE_ROOT=$root MNT=$mnt UB_ARRAY_LOOK=1 UB_PARTNER_DIR=$tmp/partners";
+    $tid = '1a2b3c4d';
+    $settings = function (string $enabled) use ($data, $root, $mnt): void {
+        file_put_contents("$data/settings.ini", "[general]\nserver = Test\nmount_root = $root\nview_root = $mnt/addons/UnraidSecretaryOffice/btrfs-snap\n"
+            . "snap_prefix = uso-backup-\ndumps_share = UnraidSecretaryOffice\nmin_free_gb = 0\n"
+            . "[zfs]\nretention = 1 0 0\n[docker]\nstop = all\nknown = c1\nknown = kopia\n[flash]\nmode = off\n[libvirt]\nmode = off\n"
+            . "[kopia]\nenabled = $enabled\ncontainer = kopia\nidentity = root@kopia\n"
+            . "[share \"appdata\"]\nmode = kopia\n[share \"films\"]\nmode = snapshot\n[share \"UnraidSecretaryOffice\"]\nmode = snapshot\n");
+    };
+    $targets = function (?string $text) use ($data): void {
+        $text === null ? @unlink("$data/targets.ini") : file_put_contents("$data/targets.ini", $text);
+    };
+    $one = "; one cloud of its own\n[target \"$tid\"]\nkind = s3\nname = Cloud B\nconfig = /config/uso-$tid.config\nrepo = bbbb000011112222\n";
+    $repos = function (?string $main, ?string $t) use ($fake, $repo, $tid): void {
+        $main === null ? @unlink("$fake/repo-main.json") : file_put_contents("$fake/repo-main.json", $repo('/config/repository.config', $main));
+        $t === null ? @unlink("$fake/repo-uso-$tid.json") : file_put_contents("$fake/repo-uso-$tid.json", $repo("/config/uso-$tid.config", $t));
+    };
+    $night = function () use ($fake, $data, $mounts0): void {
+        exec('rm -rf ' . escapeshellarg("$fake/ct"));
+        foreach (['events', 'notify.log', 'kopia.log'] as $f) {
+            @unlink("$fake/$f");
+        }
+        foreach (['status.json', 'stopped', 'maintenance', 'vms'] as $f) {
+            @unlink("$data/state/$f");
+        }
+        @mkdir("$fake/ct", 0700, true);
+        file_put_contents("$fake/mounts", $mounts0);
+        file_put_contents("$fake/snaps.txt", "maple/appdata@uso-backup-20200101-0100\n");
+        file_put_contents("$fake/var.ini", "mdState=\"STARTED\"\nfsState=\"Started\"\n");
+        file_put_contents("$fake/disks.ini", "[\"maple\"]\nname=\"maple\"\nspundown=\"0\"\n");
+    };
+    $run = function (string $args = '') use ($env, $clock, $night): array {
+        $night();
+        testsClockRun($clock);
+        $out = testsClockRan('targets', (string) shell_exec('bash -c ' . escapeshellarg("$env; bash " . escapeshellarg(OFFICE_DIR . '/backup/backup.sh') . " $args </dev/null; echo \"exit=\$?\"") . ' 2>&1'));
+        preg_match('/exit=(\d+)\s*$/', $out, $mm);
+        return [(int) ($mm[1] ?? -1), $out];
+    };
+    // the Kopia calls in their order, the run's stamp taken out (its snapshots' description)
+    $calls = fn (?string $ctx = null) => array_values(array_filter(array_map(fn ($l) => (string) preg_replace('/\d{8}-\d{4}/', 'TS', $l),
+        @file("$fake/kopia.log", FILE_IGNORE_NEW_LINES) ?: []), fn ($l) => $ctx === null || str_starts_with($l, "$ctx ")));
+    $uploads = fn () => array_values(array_map(fn ($l) => explode(' ', $l, 2)[1], preg_grep('/^\d+ kopia /', @file("$fake/events", FILE_IGNORE_NEW_LINES) ?: [])));
+    $status = fn () => json_decode((string) @file_get_contents("$data/state/status.json"), true) ?: [];
+    $log = fn () => (string) @file_get_contents("$data/logs/latest.log");
+    $tgt = fn (array $s) => $s['targets'][0] ?? [];
+    $sorted = function (array $a): array {
+        sort($a);
+        return $a;
+    };
+
+    // --- no targets.ini: the run of 2.86
+    $settings('yes');
+    $repos('aaaa000011112222', 'bbbb000011112222');
+    $targets(null);
+    [$codeA, $outA] = $run();
+    $sA = $status();
+    $callsA = $calls();
+    same('targets: none - the run goes as before (exit 0, appdata to «main», no "targets" in status.json, nothing in state/target-*)',
+        [0, ['kopia main /uso/appdata'], false, []],
+        [$codeA, $uploads(), array_key_exists('targets', $sA), glob("$data/state/target-*") ?: []], $outA . $log());
+    check('targets: none - every Kopia call «main»\'s, none with a config argument', $callsA !== [] && !preg_grep('/--config-file/', $callsA)
+        && count($calls('main')) === count($callsA), json_encode($callsA));
+    // --- a targets.ini without a target: exactly the same
+    $targets("; nothing yet\n[general]\nx = 1\n");
+    [$codeB, $outB] = $run();
+    $sB = $status();
+    same('targets: a targets.ini without a target - the same Kopia calls in the same order, the same status.json keys, the same result',
+        [$codeA, $callsA, array_keys($sA), $sA['result'] ?? null, $sA['kopia']['state'] ?? null],
+        [$codeB, $calls(), array_keys($sB), $sB['result'] ?? null, $sB['kopia']['state'] ?? null], $outB);
+
+    // --- one S3 target: after «main» (its first copy), the backup place with it, its own config argument on every call
+    $targets($one);
+    [$code, $out] = $run();
+    $s = $status();
+    $up = $uploads();
+    $l = $log();
+    same('targets: one S3 target - exit 0, «main» first, then the target: appdata and the backup place (mode snapshot: «main» doesn\'t take it, every target does)',
+        [0, 'kopia main /uso/appdata', ['kopia uso-1a2b3c4d /uso/UnraidSecretaryOffice', 'kopia uso-1a2b3c4d /uso/appdata']],
+        [$code, $up[0] ?? null, $sorted(array_slice($up, 1))], $out . $l);
+    same('targets: «main»\'s Kopia calls exactly those of the run without targets - nothing of the target reached it', $callsA, $calls('main'));
+    $tc = $calls('uso-1a2b3c4d');
+    check('targets: the target\'s calls all through its own config file (status, policies, uploads, count, lock)',
+        count($tc) + count($calls('main')) === count($calls()) && (bool) preg_grep('/^uso-1a2b3c4d repository status/', $tc)
+        && (bool) preg_grep('/^uso-1a2b3c4d policy set root@kopia:\/uso /', $tc) && (bool) preg_grep('/^uso-1a2b3c4d maintenance info/', $tc), json_encode($tc));
+    $t = $tgt($s);
+    same('targets: status.json targets - the target, ok, its first copy, both sources done, its time; «main»\'s kopia block as ever',
+        [$tid, 's3', 'kopia', 'Cloud B', 'yes', 'ok', null, true, ['UnraidSecretaryOffice', 'appdata'], true, 'yes', ['appdata']],
+        [$t['id'] ?? null, $t['kind'] ?? null, $t['mode'] ?? null, $t['name'] ?? null, $t['state'] ?? null, $t['result'] ?? null, array_key_exists('why', $t) ? $t['why'] : 'x',
+         $t['first_copy'] ?? null, $sorted(array_column($t['done'] ?? [], 'name')), ($t['finished'] ?? 0) >= ($t['started'] ?? 1),
+         $s['kopia']['state'] ?? null, array_column($s['kopia']['done'] ?? [], 'name')]);
+    $res = json_decode((string) @file_get_contents("$data/state/target-$tid/result.json"), true) ?: [];
+    same('targets: state/target-<id>/ - result.json (its first copy done), its own count of its repository; «main»\'s count of its own',
+        [1, 'ok', true, 2, 'bbbb000011112222', 'aaaa000011112222'],
+        [$res['v'] ?? null, $res['result'] ?? null, $res['first_done'] ?? null, $res['done'] ?? null,
+         json_decode((string) @file_get_contents("$data/state/target-$tid/kopia-count.json"), true)['repo'] ?? null,
+         json_decode((string) @file_get_contents("$data/state/kopia-count.json"), true)['repo'] ?? null]);
+    check('targets: targets.ini goes into the backup place (server/targets.ini)', (bool) array_filter(explode("\n", (string) shell_exec('find ' . escapeshellarg($mnt) . ' -name targets.ini -path "*server*"'))));
+    [, $out] = $run();
+    same('targets: the next night its first copy is done', [false, 'ok'], [$tgt($status())['first_copy'] ?? null, $tgt($status())['result'] ?? null], $out);
+
+    // --- the uniqueIDHex guard: its config file opens another repository - nothing written there, «main» as ever
+    $repos('aaaa000011112222', 'cccc000011112222');
+    [$code, $out] = $run();
+    $s = $status();
+    same('targets: wrong repository - no upload to it, «main» uploads; the target skipped (wrong_repo), an error said',
+        [['kopia main /uso/appdata'], 'wrong_repo', 'skipped', true, true],
+        [$uploads(), $tgt($s)['state'] ?? null, $tgt($s)['result'] ?? null, ($s['errors'] ?? 0) > 0, str_contains($log(), 'opens another repository (cccc000011112222)')], $out);
+    check('targets: wrong repository - the target asked only its status (nothing written)', $calls('uso-1a2b3c4d') !== []
+        && !preg_grep('/^uso-1a2b3c4d (policy set|snapshot create)/', $calls('uso-1a2b3c4d')), json_encode($calls('uso-1a2b3c4d')));
+    $repos('aaaa000011112222', 'aaaa000011112222');
+    $targets(str_replace('bbbb000011112222', 'aaaa000011112222', $one));
+    [, $out] = $run();
+    same('targets: «main»\'s own repository as a target - never written to (same_as_main)', [['kopia main /uso/appdata'], 'same_as_main'],
+        [$uploads(), $tgt($status())['state'] ?? null], $out);
+    $targets($one);
+
+    // --- a target down never stops «main» ...
+    $repos('aaaa000011112222', null);
+    [$code, $out] = $run();
+    same('targets: the target not connected - «main» uploads as ever, the target left out (not_connected)', [0, ['kopia main /uso/appdata'], 'not_connected', 'skipped'],
+        [$code, $uploads(), $tgt($status())['state'] ?? null, $tgt($status())['result'] ?? null], $out);
+    // ... and «main» down never stops a target (review A2: the mount phase is no longer «main»'s alone)
+    $repos(null, 'bbbb000011112222');
+    [$code, $out] = $run();
+    $up = $uploads();
+    sort($up);
+    same('targets: «main» not connected - the shares mounted all the same, the target uploads', ['no', ['kopia uso-1a2b3c4d /uso/UnraidSecretaryOffice', 'kopia uso-1a2b3c4d /uso/appdata'], 'ok'],
+        [$status()['kopia']['state'] ?? null, $up, $tgt($status())['result'] ?? null], $out . $log());
+    $repos('aaaa000011112222', 'bbbb000011112222');
+    $settings('no');
+    [$code, $out] = $run();
+    $up = $uploads();
+    sort($up);
+    same('targets: «main» switched off - its kopia block says off, the shares mounted for the target, which uploads them and the place',
+        [0, 'off', ['kopia uso-1a2b3c4d /uso/UnraidSecretaryOffice', 'kopia uso-1a2b3c4d /uso/appdata'], [], true],
+        [$code, $status()['kopia']['state'] ?? null, $up, $calls('main'), (bool) preg_grep('/ mount maple\/appdata@uso-backup-/', @file("$fake/events", FILE_IGNORE_NEW_LINES) ?: [])],
+        $out . $log());
+
+    // --- --target: one target only (the local part as ever); an unknown one starts nothing
+    $settings('yes');
+    [$code, $out] = $run("--target=$tid");
+    $up = $uploads();
+    sort($up);
+    same('targets: --target=<id> - only that target uploads, «main» left out (skip), nothing asked of «main»',
+        [0, ['kopia uso-1a2b3c4d /uso/UnraidSecretaryOffice', 'kopia uso-1a2b3c4d /uso/appdata'], 'skip', []],
+        [$code, $up, $status()['kopia']['state'] ?? null, array_values(preg_grep('/ (snapshot create|policy set) /', $calls('main')))], $out);
+    [$code, $out] = $run('--target=main');
+    same('targets: --target=main - «main» alone, the target left out (other_target)', [0, ['kopia main /uso/appdata'], 'other_target'],
+        [$code, $uploads(), $tgt($status())['state'] ?? null], $out);
+    [$code] = $run('--target=deadbeef');
+    [$code2] = $run('--target=Nope');
+    same('targets: --target=<an id not in targets.ini> or no id at all - exit 2, nothing run', [2, 2, []], [$code, $code2, $uploads()]);
+}
+
+/**
+ * Engine 2.87: the Consultant's second repository - an extra target's own config file in the same container, no restart
+ * of the Kopia server, the uniqueIDHex guard right after create/connect (review A4), the repository recorded in
+ * targets.ini (root only: the secrets' inbox is root's)
+ */
+function testAdvisorTarget(): void
+{
+    same('consultant target: the request\'s target - none or main: «main»; 8 hex: that one; anything else refused',
+        [null, null, '1a2b3c4d', 'ad_kopia_field'],
+        [advisorKopiaTargetId([]), advisorKopiaTargetId(['target' => 'main']), advisorKopiaTargetId(['target' => '1a2b3c4d']),
+         (function () { try { advisorKopiaTargetId(['target' => '../x']); return null; } catch (Problem $p) { return $p->key; } })()]);
+    if (posix_getuid() !== 0) {
+        check('consultant target: the secrets\' inbox is root\'s — not run here', true);
+        return;
+    }
+    $tmp = sys_get_temp_dir() . '/office-tests-advtarget-' . getmypid();
+    exec('rm -rf ' . escapeshellarg($tmp));
+    foreach (["$tmp/bin", "$tmp/config", "$tmp/inbox"] as $d) {
+        @mkdir($d, 0700, true);
+    }
+    $inbox = "$tmp/inbox";
+    file_put_contents("$tmp/bin/docker", "#!/bin/sh\ncase \"\$1\" in restart) echo restart >> '$tmp/restart.txt'; exit 0;; "
+        . "exec) shift; [ \"\$1\" = -i ] && shift; shift; PATH=\"$tmp/bin:\$PATH\" exec \"\$@\";; esac\nexit 1\n");
+    file_put_contents("$tmp/bin/kopia", "#!/bin/sh\nprintf '%s\\n' \"\$*\" >> '$tmp/calls.txt'\n"
+        . "case \" \$* \" in *' repository status '*) printf '{\"uniqueIDHex\":\"%s\"}\\n' \"\$(cat '$tmp/uid')\"; exit 0;; "
+        . "*' --version '*) echo '0.99.0 build: stand-in'; exit 0;; esac\nexit 0\n");
+    chmod("$tmp/bin/docker", 0755);
+    chmod("$tmp/bin/kopia", 0755);
+    putenv("OFFICE_ADVISOR_DOCKER=$tmp/bin/docker");
+    $tf = "$tmp/targets.ini";
+    $tid = '1a2b3c4d';
+    file_put_contents("$tmp/kc.json", '{"v":1,"repo":"aaaa000011112222"}');
+    $secrets = ['password' => 'Corr3ct-Horse-' . bin2hex(random_bytes(4)), 'access_key' => 'AKIATEST' . strtoupper(bin2hex(random_bytes(4))),
+                'secret_key' => 'sk/' . bin2hex(random_bytes(12)) . '+x'];
+    $stash = function () use ($inbox, $secrets): string {
+        $ref = bin2hex(random_bytes(16));
+        file_put_contents("$inbox/$ref.secret", json_encode($secrets));
+        chmod("$inbox/$ref.secret", 0600);
+        return $ref;
+    };
+    $k = fn () => ['name' => 'kopia-standin', 'image' => 'ghcr.io/imagegenius/kopia', 'webui' => 'http://192.0.2.10:51515',
+                   'info' => ['config' => "$tmp/config", 'sources' => ['host' => ADVISOR_SNAPSHOTS, 'target' => '/uso'], 'restore' => null, 'folders' => []],
+                   'target' => $tid, 'tinfo' => backupReadTargets($tf)[$tid] ?? null, 'targets_file' => $tf, 'main_count' => "$tmp/kc.json"];
+    $request = ['mode' => 'create', 'storage' => 's3', 'provider' => 'mega', 'endpoint' => 's3.example.test', 'bucket' => 'b2', 'prefix' => 'unraid/', 'target' => $tid];
+    $try = function (array $r) use ($inbox, $k, $stash): array {
+        try {
+            return advisorKopiaRepo($r + ['secret_ref' => $stash()], $inbox, $k());
+        } catch (Problem $p) {
+            return ['ok' => false, 'error' => $p->key];
+        }
+    };
+    $calls = fn () => array_values(array_filter(explode("\n", (string) @file_get_contents("$tmp/calls.txt"))));
+    $cfg = "--config-file=/config/uso-$tid.config";
+
+    file_put_contents($tf, "; the wizard wrote it\n[target \"$tid\"]\nkind = s3\nname = Cloud B\nconfig = /config/uso-$tid.config\ncolor = blue\n");
+    file_put_contents("$tmp/uid", 'bbbb000011112222');
+    $a = $try($request);
+    $c = $calls();
+    same('consultant target: created in its own config file and cache - the guard asked right after, through the same file; no restart of the Kopia server',
+        [true, "repository create s3 --bucket=b2 --endpoint=s3.example.test --prefix=unraid/ --persist-credentials $cfg --cache-directory=/cache/uso-$tid",
+         "$cfg repository status --json", false, $tid, 'bbbb000011112222', false],
+        [$a['ok'] ?? null, $c[0] ?? null, $c[1] ?? null, is_file("$tmp/restart.txt"), $a['facts']['target'] ?? null, $a['facts']['repo'] ?? null, $a['facts']['restarted'] ?? null]);
+    check('consultant target: every Kopia call carried the target\'s config file', $c !== [] && count(array_filter($c, fn ($l) => str_contains($l, $cfg))) === count($c), json_encode($c));
+    same('consultant target: the repository recorded in targets.ini, the wizard\'s lines kept', [true, 'bbbb000011112222', true],
+        [str_contains((string) file_get_contents($tf), "color = blue\n"), backupReadTargets($tf)[$tid]['repo'] ?? null, backupReadTargets($tf)[$tid]['ok'] ?? null]);
+
+    // connected again (its config file gone, say): Kopia opens another repository than the recorded one - undone
+    @unlink("$tmp/calls.txt");
+    file_put_contents("$tmp/uid", 'cccc000011112222');
+    $before = (string) file_get_contents($tf);
+    $a = $try(['mode' => 'connect'] + $request);
+    same('consultant target: another repository than the recorded one - refused, disconnected (its own config file only), targets.ini as it was',
+        ['ad_kopia_wrong_repo', "$cfg repository disconnect", $before],
+        [$a['error'] ?? null, array_values(preg_grep('/repository disconnect/', $calls()))[0] ?? null, (string) file_get_contents($tf)]);
+    @unlink("$tmp/calls.txt");
+    $a = $try($request);
+    same('consultant target: a new repository for a target that has one - refused before Kopia is asked', ['ad_kopia_wrong_repo', []], [$a['error'] ?? null, $calls()]);
+    // «main»'s repository (as the engine's last count names it) never becomes a target
+    file_put_contents($tf, "[target \"$tid\"]\nkind = s3\nconfig = /config/uso-$tid.config\n");
+    file_put_contents("$tmp/uid", 'aaaa000011112222');
+    $a = $try(['mode' => 'connect'] + $request);
+    same('consultant target: «main»\'s repository - refused and disconnected, nothing recorded', ['ad_kopia_wrong_repo', 1, ''],
+        [$a['error'] ?? null, count(preg_grep('/repository disconnect/', $calls())), (string) (backupReadTargets($tf)[$tid]['repo'] ?? '')]);
+    putenv('OFFICE_ADVISOR_DOCKER');
+}
+
 $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlansTolerant', 'testSnapPlanIdNeverReused', 'testSleepingPools', 'testSnapshotNames', 'testJack', 'testJackPlan', 'testJackNoPython', 'testJackRun', 'testJackNoWake', 'testJackStructure', 'testJackLive', 'testJackReserveSleep', 'testJackLiveGdb', 'testJackWatch', 'testJackSizes', 'testJackShareDataset', 'testJackPool', 'testJackImport', 'testJackForeign', 'testOfficeCron', 'testCaretakerCronLook', 'testMenuName', 'testSetupListDiff', 'testNoScriptNames', 'testPhpVarNames', 'testDetailsKept', 'testSetupDiscard', 'testWhereArrayZfs', 'testEstimates', 'testBackupFirstUpload', 'testBackupRough', 'testNotify', 'testNotifyLayout', 'testNotifyCenter', 'testCaretakerAcks', 'testAckContent', 'testCaretakerAckDrift', 'testJackLetGo', 'testJackMover', 'testJackGatherCache', 'testJackRsync', 'testJackTidyDisks', 'testJackUpstream', 'testJackPersons', 'testJackNotInBudget', 'testJackProgress', 'testJackReadyShares',
                       'testLogsFlood',
                       'testWatchmanHandMore',
                       'testMoverelliFit', 'testMoverelliIni', 'testMoverelliIniTolerant', 'testMoverelliMoveBin', 'testMoverelliRun', 'testMoverelliGates', 'testMoverelliForeign', 'testMoverelliPage', 'testRefusedRowWords', 'testMoverelliImport', 'testNightPlan', 'testNightRun', 'testJackChaos', 'testNightOrder', 'testNightHerPool', 'testNightPicture', 'testMoverelliRunPicture', 'testNightJackCard', 'testNightJackInHerCard', 'testNightSteps', 'testNightReserve', 'testNightSnaps', 'testPoolJackOutside', 'testPoolNonZfs', 'testMoverelliSharesGone', 'testMoverelliTiles', 'testMoverelliSuggestJack', 'testMoverelliUnraid', 'testMoverelliUnraidProgress', 'testMoverelliStop', 'testMoverelliArrayStop', 'testMoverelliPowerCut', 'testMoverelliNothingMoved', 'testMoverelliCardLag', 'testMoverelliCardFile', 'testMoverelliLeftWhy', 'testMoverelliSyncMoved', 'testMoverelliTwins', 'testMoverelliEta', 'testMoverelliPreferDisks', 'testMoverelliTidy', 'testMoverelliShareRoot', 'testMoverelliTrailingSpace', 'testMoverelliFuture', 'testMoverelliLeftCodesPage', 'testOfficeFmtSize', 'testMoverelliIdleRules', 'testMoverelliPageTruth', 'testMoverJackTruthRest', 'testGreetTruth', 'testMoverelliFill', 'testPoolLevel', 'testPoolBytes', 'testStreamerTab', 'testJackRemoveServer', 'testJackSaveReconnect', 'testJackConnectNoChange', 'testJackByWords', 'testStreamerBudget', 'testStreamerReset', 'testStreamerFix3', 'testDialogSeen', 'testStreamerShares', 'testJackYield',
-                      'testBackupPackages', 'testBackupKopiaItems', 'testBackupKopiaSplitTags', 'testBackupKopiaWord', 'testBackupNewLocal', 'testBackupNewLocalOffice', 'testBackupPlace', 'testSetupUnfold', 'testSetupFilter', 'testSetupTiles', 'testSetupFirstPlace', 'testBackupPlaceOffer', 'testSetupAsleepKept', 'testSetupGoneApp', 'testSetupStoppedKept', 'testSetupNoDocker', 'testSetupBom', 'testSetupDupKey', 'testSetupUntrusted', 'testSetupKopiaGone', 'testSetupDockerOffKeeps', 'testSetupOldUserScript', 'testSetupPoolGone', 'testBackupPresets', 'testBackupSkip', 'testBackupVmOrder', 'testBackupVmWarn', 'testBackupBtrfsBrake', 'testPartnerAtOnce', 'testBackupArrayStop', 'testBackupPruneOwn', 'testBackupKopiaAutostart', 'testBackupKopiaOrder', 'testAgentBackupHooks', 'testBackupRecoverNotes', 'testDataTrust', 'testBackupScheduledUnset', 'testBackupNotifyLang', 'testBackupNotifyItems', 'testNotifyPlain', 'testJackStreamerName', 'testRetentionPartner', 'testOfficeHome', 'testBackupEpipe', 'testBackupPartnerPhase', 'testBackupInside', 'testBackupPartnerOffice', 'testBackupReview172', 'testBackupFlashNever', 'testPartnerEnded', 'testBackupAnewChoice', 'testPartnerStaleName', 'testBackupAsleep', 'testBackupAsleepOffice', 'testIcons', 'testIconSquare', 'testRestore', 'testRestoreJobs', 'testRestoreRunCard', 'testJobStale', 'testJobSilentRuns', 'testNoWallWaits', 'testRestoreVmFit', 'testRestoreVmForeign', 'testRestoreStack', 'testSetupMakeDataset', 'testSetupMakeFolder', 'testRestoreShares', 'testRestoreSnapsHold', 'testRestorePaths', 'testRestoreBrowse', 'testRestoreNextcloud', 'testRestoreFindings', 'testRestoreDatabases', 'testRestoreDbStopped', 'testRestoreNames', 'testRestoreInUse', 'testRestoreSettled', 'testRestoreUnfinished', 'testRestoreArrayStopWhy', 'testRestoreMeasuring', 'testRestorePutbackDb', 'testRestoreConfigNoTemplate', 'testRestoreDrill', 'testDrillSqliteAppIndex', 'testDrillShareFile', 'testDrillImageData', 'testSnapRead', 'testDrillSnapRead', 'testRenameFree', 'testRestorePartner', 'testRestoreMoveGuide', 'testPartnerTicket', 'testPartnerDoorDocs', 'testPartnerRepair', 'testPartnerStart', 'testWatchmanTicket', 'testPartnerSendBack', 'testWatchmanPartner', 'testWatchmanNet', 'testWatchmanNetIpsFamilies', 'testWatchmanNetMikrotik', 'testSnapshotPartner', 'testSnapshotBusy', 'testVmOrphans', 'testCleanupPartner', 'testLogsPartner', 'testAdvisor', 'testAdvisorDockerOff', 'testAdvisorInstall', 'testAdvisorOldTemplate', 'testAdvisorRecord', 'testAdvisorObjectLock', 'testAdvisorPartnerGuide', 'testLogsTour', 'testTruthLogsWatch', 'testLogsRules', 'testLogsPlugins', 'testLogsMine', 'testLogsFilters', 'testLogsFiltersPage', 'testWatchWakesPage', 'testWatchmanWakes', 'testWatchmanWakeExpected', 'testWatchmanWakeTrail', 'testMetrics', 'testWatchmanCats', 'testWatchmanTiles', 'testWatchmanScope', 'testWatchmanGreet', 'testWatchmanRules', 'testWatchmanKnown', 'testWatchmanSettings', 'testWatchmanRules6a', 'testWatchmanRules6b', 'testWatchmanRules6c', 'testWatchmanRules6d', 'testWatchmanRules6e', 'testWatchmanRules6f', 'testWatchmanRules6g', 'testWatchmanFrom195', 'testWatchmanRelearn', 'testWatchmanStandRender', 'testWatchmanPageBars', 'testWatchmanRulesNew', 'testWatchmanJournal', 'testWatchmanBookMore', 'testWatchmanVuln', 'testWatchmanVulnRanges', 'testWatchmanVulnPhp', 'testWatchmanVulnNvd', 'testWatchmanVulnBackoff', 'testWatchmanVulnRouters', 'testWatchmanVulnSoftware', 'testWatchmanVulnHonest', 'testWatchmanVulnLetters', 'testWatchmanVulnLook', 'testWatchmanVulnHome', 'testWatchmanVulnAdvisories', 'testWatchmanVulnAdvisoryLines', 'testWatchmanVulnPacing', 'testWatchmanVulnCredits', 'testWatchmanHot', 'testLogsigns', 'testWatchmanSigns', 'testWatchmanHw', 'testWatchmanCpuFaults', 'testWatchmanWear', 'testWatchmanHwBookMore', 'testWatchman', 'testWatchmanGone', 'testWatchmanSerious', 'testWatchmanTeamLeadOne', 'testWatchmanSeriousUndo', 'testWatchmanAtUserScript', 'testWatchmanSched', 'testWatchmanOffice', 'testWatchmanOwnCron', 'testWatchmanFlow', 'testWatchmanFlowPull', 'testWatchmanFlowGone', 'testWatchmanFlowFiles', 'testWatchmanPosture', 'testWatchmanPrivilegedStopped', 'testWatchmanSnaps', 'testWatchmanHost', 'testWatchmanStartFiles', 'testWatchmanGateway', 'testWatchmanNight', 'testWatchmanBoot', 'testNightUi', 'testJobGuard', 'testComposeBuilds', 'testUnraidPath', 'testExclusive', 'testWatchmanGoLines', 'testWatchmanFlowSources', 'testWatchmanNetMikrotikBook', 'testAdvisorMikrotikGuide', 'testDashboardJobs', 'testBackupKopiaOrphans', 'testBackupOldSourcesPage', 'testKopiaEmptied', 'testKopiaEmptiedCache', 'testBackupFutureFiles', 'testKopiaLockGuard', 'testBackup74Polish', 'testBackupAppShare', 'testSetupLeftUnsaved', 'testTipNeverKept', 'testSilentControlsMore', 'testBackupAsleepNoMust', 'testSetupUnknownKey', 'testBackupVolumeCache', 'testBackupGonePackage', 'testBackupMovedPackage', 'testSetupApplyHonest', 'testSetupViaShare', 'testSetupTravelPicture', 'testBackupTruthProtection', 'testBackupTruthShares', 'testBackupResults', 'testRestoreTruthChips', 'testSetupOwnDatasetApply', 'testBackupNcOpen', 'testBackupPausedStopped', 'testSetupSearch', 'testBackupPlaceVerdict', 'testWatchmanFlowGuess', 'testWatchmanGuessMore', 'testBackupLastRunEnded', 'testOffsiteReach', 'testDockerSilent', 'testKopiaHang', 'testKopiaWatch', 'testWatchmanHold', 'testBackupBatchH', 'testBackupRetention',
+                      'testBackupPackages', 'testBackupKopiaItems', 'testBackupKopiaSplitTags', 'testBackupKopiaWord', 'testBackupNewLocal', 'testBackupNewLocalOffice', 'testBackupPlace', 'testSetupUnfold', 'testSetupFilter', 'testSetupTiles', 'testSetupFirstPlace', 'testBackupPlaceOffer', 'testSetupAsleepKept', 'testSetupGoneApp', 'testSetupStoppedKept', 'testSetupNoDocker', 'testSetupBom', 'testSetupDupKey', 'testSetupUntrusted', 'testSetupKopiaGone', 'testSetupDockerOffKeeps', 'testSetupOldUserScript', 'testSetupPoolGone', 'testBackupPresets', 'testBackupSkip', 'testBackupVmOrder', 'testBackupVmWarn', 'testBackupBtrfsBrake', 'testPartnerAtOnce', 'testBackupArrayStop', 'testBackupPruneOwn', 'testBackupKopiaAutostart', 'testBackupKopiaOrder', 'testTargetsIni', 'testTargetsKopiaCalls', 'testBackupTargets', 'testAdvisorTarget', 'testAgentBackupHooks', 'testBackupRecoverNotes', 'testDataTrust', 'testBackupScheduledUnset', 'testBackupNotifyLang', 'testBackupNotifyItems', 'testNotifyPlain', 'testJackStreamerName', 'testRetentionPartner', 'testOfficeHome', 'testBackupEpipe', 'testBackupPartnerPhase', 'testBackupInside', 'testBackupPartnerOffice', 'testBackupReview172', 'testBackupFlashNever', 'testPartnerEnded', 'testBackupAnewChoice', 'testPartnerStaleName', 'testBackupAsleep', 'testBackupAsleepOffice', 'testIcons', 'testIconSquare', 'testRestore', 'testRestoreJobs', 'testRestoreRunCard', 'testJobStale', 'testJobSilentRuns', 'testNoWallWaits', 'testRestoreVmFit', 'testRestoreVmForeign', 'testRestoreStack', 'testSetupMakeDataset', 'testSetupMakeFolder', 'testRestoreShares', 'testRestoreSnapsHold', 'testRestorePaths', 'testRestoreBrowse', 'testRestoreNextcloud', 'testRestoreFindings', 'testRestoreDatabases', 'testRestoreDbStopped', 'testRestoreNames', 'testRestoreInUse', 'testRestoreSettled', 'testRestoreUnfinished', 'testRestoreArrayStopWhy', 'testRestoreMeasuring', 'testRestorePutbackDb', 'testRestoreConfigNoTemplate', 'testRestoreDrill', 'testDrillSqliteAppIndex', 'testDrillShareFile', 'testDrillImageData', 'testSnapRead', 'testDrillSnapRead', 'testRenameFree', 'testRestorePartner', 'testRestoreMoveGuide', 'testPartnerTicket', 'testPartnerDoorDocs', 'testPartnerRepair', 'testPartnerStart', 'testWatchmanTicket', 'testPartnerSendBack', 'testWatchmanPartner', 'testWatchmanNet', 'testWatchmanNetIpsFamilies', 'testWatchmanNetMikrotik', 'testSnapshotPartner', 'testSnapshotBusy', 'testVmOrphans', 'testCleanupPartner', 'testLogsPartner', 'testAdvisor', 'testAdvisorDockerOff', 'testAdvisorInstall', 'testAdvisorOldTemplate', 'testAdvisorRecord', 'testAdvisorObjectLock', 'testAdvisorPartnerGuide', 'testLogsTour', 'testTruthLogsWatch', 'testLogsRules', 'testLogsPlugins', 'testLogsMine', 'testLogsFilters', 'testLogsFiltersPage', 'testWatchWakesPage', 'testWatchmanWakes', 'testWatchmanWakeExpected', 'testWatchmanWakeTrail', 'testMetrics', 'testWatchmanCats', 'testWatchmanTiles', 'testWatchmanScope', 'testWatchmanGreet', 'testWatchmanRules', 'testWatchmanKnown', 'testWatchmanSettings', 'testWatchmanRules6a', 'testWatchmanRules6b', 'testWatchmanRules6c', 'testWatchmanRules6d', 'testWatchmanRules6e', 'testWatchmanRules6f', 'testWatchmanRules6g', 'testWatchmanFrom195', 'testWatchmanRelearn', 'testWatchmanStandRender', 'testWatchmanPageBars', 'testWatchmanRulesNew', 'testWatchmanJournal', 'testWatchmanBookMore', 'testWatchmanVuln', 'testWatchmanVulnRanges', 'testWatchmanVulnPhp', 'testWatchmanVulnNvd', 'testWatchmanVulnBackoff', 'testWatchmanVulnRouters', 'testWatchmanVulnSoftware', 'testWatchmanVulnHonest', 'testWatchmanVulnLetters', 'testWatchmanVulnLook', 'testWatchmanVulnHome', 'testWatchmanVulnAdvisories', 'testWatchmanVulnAdvisoryLines', 'testWatchmanVulnPacing', 'testWatchmanVulnCredits', 'testWatchmanHot', 'testLogsigns', 'testWatchmanSigns', 'testWatchmanHw', 'testWatchmanCpuFaults', 'testWatchmanWear', 'testWatchmanHwBookMore', 'testWatchman', 'testWatchmanGone', 'testWatchmanSerious', 'testWatchmanTeamLeadOne', 'testWatchmanSeriousUndo', 'testWatchmanAtUserScript', 'testWatchmanSched', 'testWatchmanOffice', 'testWatchmanOwnCron', 'testWatchmanFlow', 'testWatchmanFlowPull', 'testWatchmanFlowGone', 'testWatchmanFlowFiles', 'testWatchmanPosture', 'testWatchmanPrivilegedStopped', 'testWatchmanSnaps', 'testWatchmanHost', 'testWatchmanStartFiles', 'testWatchmanGateway', 'testWatchmanNight', 'testWatchmanBoot', 'testNightUi', 'testJobGuard', 'testComposeBuilds', 'testUnraidPath', 'testExclusive', 'testWatchmanGoLines', 'testWatchmanFlowSources', 'testWatchmanNetMikrotikBook', 'testAdvisorMikrotikGuide', 'testDashboardJobs', 'testBackupKopiaOrphans', 'testBackupOldSourcesPage', 'testKopiaEmptied', 'testKopiaEmptiedCache', 'testBackupFutureFiles', 'testKopiaLockGuard', 'testBackup74Polish', 'testBackupAppShare', 'testSetupLeftUnsaved', 'testTipNeverKept', 'testSilentControlsMore', 'testBackupAsleepNoMust', 'testSetupUnknownKey', 'testBackupVolumeCache', 'testBackupGonePackage', 'testBackupMovedPackage', 'testSetupApplyHonest', 'testSetupViaShare', 'testSetupTravelPicture', 'testBackupTruthProtection', 'testBackupTruthShares', 'testBackupResults', 'testRestoreTruthChips', 'testSetupOwnDatasetApply', 'testBackupNcOpen', 'testBackupPausedStopped', 'testSetupSearch', 'testBackupPlaceVerdict', 'testWatchmanFlowGuess', 'testWatchmanGuessMore', 'testBackupLastRunEnded', 'testOffsiteReach', 'testDockerSilent', 'testKopiaHang', 'testKopiaWatch', 'testWatchmanHold', 'testBackupBatchH', 'testBackupRetention',
                       'testWhereAfterWatchman', 'testWhereVmStop', 'testWhereVmMigratable', 'testWhereTunables', 'testBackupSparse', 'testWhereTakeOver', 'testWhereDesk', 'testWhereProtectionTruth', 'testWhereCronTruth', 'testWhereMoverAdvice', 'testSpace', 'testWhereMap', 'testCleanupSizesUnknown', 'testArrayStoppedDataDir', 'testWhereBuilding', 'testCleanupTick', 'testCleanupJobCap', 'testCleanupJobSameResult', 'testStaffMerged', 'testStaffOrder', 'testHireWith', 'testHireNeeds', 'testMovedDesk', 'testMigrateJackId', 'testMigrateMediaCache', 'testMigrateWakes', 'testSupporter', 'testLeftovers', 'testOfficeLanguage', 'testThemeSwitch', 'testSizeSwitch', 'testApiLook', 'testLookPage', 'testLookOldRun', 'testUpdateNotice', 'testReportDialog', 'testSearchPlaces', 'testSearchItems', 'testSearchGuides', 'testApiGzip', 'testFlashDownload', 'testWatchmanApiDoor', 'testCaretakerApi', 'testCaretakerNetworks', 'testSetupMessages', 'testDriftCodes', 'testIconStacks', 'testPartnerPairing', 'testPartnerUsonetSimple', 'testPartnerAddress', 'testPartnerWatch', 'testPartnerGone', 'testPartnerRelease', 'testPartnerUnits', 'testPartnerTolerant', 'testMigrate', 'testBackupReplan', 'testBackupPairsReplan', 'testUnraidTested', 'testCronBack', 'testPlgGuard', 'testCleanEnv', 'testPlgInstall', 'testWatchmanRoundWait', 'testPlgRemove', 'testBackupLetGo', 'testBackupAbortAsked', 'testJackSetupFresh', 'testApiGetOffline', 'testSupporterList', 'testReportDialogImages', 'testReportDialogDiagnostics', 'testReportDialogOwnWords', 'testReportDialogDesk',
                       'testRestoreReviewPaths', 'testRestoreSharesTick', 'testBackupSharesTick', 'testBackupRunEnded', 'testRestoreGapsPage', 'testRestoreGapsAgent', 'testRestoreGapsSwap', 'testRestoreShareUnlisted', 'testRestoreGapsLibvirt', 'testRestoreReviewJob', 'testRestoreReviewForeign', 'testRestoreReviewPeek',
                       'testFlockShfs', 'testBackupOneMinute', 'testStrictSettings', 'testRestoreClientEcho', 'testWatchBookView', 'testWatchFilter', 'testWatchBookNoteSome', 'testWatchmanAtPlugin', 'testWatchmanAtLeft', 'testWatchmanBootNoise', 'testWatchmanAtOnce', 'testWatchmanAtTold', 'testWatchmanAtWhat', 'testParityWhy', 'testCleanupVolumes', 'testHiddenStoreroom', 'testFilterWords', 'testFilterBar', 'testOfficeJobScheduleNext', 'testBackupTiles', 'testBackupPartnerEta', 'testJackLastRunDuringRun', 'testJackListLost', 'testJackPoolTileBudget', 'testJackThemes', 'testSnapPoolSplit', 'testTruthRestPages', 'testSnapArrayDisks', 'testTilesMediaPages', 'testCleanupInUseLocked', 'testCleanupOrphanDatasets', 'testPlaceReadersNoSettings', 'testCleanupSnapOnly', 'testCleanupSnapKept', 'testCleanupDrillCopies', 'testStaleShares', 'testSkipPlaces', 'testCleanupSkipGreeting', 'testCleanupTiles', 'testRestoreTiles', 'testTilesConvention', 'testSections', 'testLights', 'testDeskPages', 'testScheduleTile', 'testTourSchedules', 'testUsoNetPin', 'testUsoNetRule', 'testUsoNetStatus', 'testFanboyLook'],
