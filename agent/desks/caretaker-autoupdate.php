@@ -119,8 +119,9 @@ function caretakerAutoUpdateJobsPattern(?string $plg = null): string
  *
  * @param array{var?: string, proc?: string, plg?: string, mover?: callable, lock?: string, self?: int} $h stand-ins (tests)
  */
-function caretakerAutoUpdateBusy(array $h = []): ?string
+function caretakerAutoUpdateBusy(array $h = [], ?string &$what = null): ?string
 {
+    $what = null;
     $varIni = $h['var'] ?? OFFICE_VAR_INI;
     if (!arrayRunning($varIni)) {
         return 'array';
@@ -148,11 +149,13 @@ function caretakerAutoUpdateBusy(array $h = []): ?string
         }
         $args = explode("\0", rtrim((string) @file_get_contents("$proc/$pid/cmdline", false, null, 0, 4096), "\0"));
         if (@preg_match($jobs, implode(' ', $args))) {
+            $what = mb_substr(implode(' ', $args), 0, 160);
             return 'run';
         }
         foreach ($args as $i => $a) {
             if (basename($a) === 'plugin' && in_array($args[$i + 1] ?? '', CT_AU_PLUGIN_METHODS, true)) {
                 $plugin = true;
+                $what = mb_substr(implode(' ', $args), 0, 160);
             }
         }
     }
@@ -196,6 +199,14 @@ function caretakerAutoUpdateTick(int $now, array $h = []): ?string
         return null;
     }
     if ($now >= $at + 3600) {
+        // in the way the whole hour (looked at every minute): that day skipped, said once, tomorrow again
+        if (($state['waiting'] ?? null) === $today) {
+            $why = (string) ($state['wait_why'] ?? 'run');
+            unset($state['waiting'], $state['wait_why']);
+            writeAtomic(caretakerAutoUpdateStateFile(), jsonEncode(['tried' => $today, 'skipped' => ['time' => $now, 'why' => $why]] + $state));
+            logLine(sprintf('Caretaker: automatic update skipped today — %s the whole hour from %02d:00; next try tomorrow', CT_AU_WHY_LOG[$why] ?? $why, $set['hour']));
+            return $why;
+        }
         // the hour went by while the office wasn't at work (the array stopped, the agent away): said once, tomorrow again
         if ((int) ($h['started'] ?? $GLOBALS['started'] ?? 0) > $at && ($state['missed'] ?? null) !== $today) {
             writeAtomic(caretakerAutoUpdateStateFile(), jsonEncode(['missed' => $today, 'skipped' => ['time' => $now, 'why' => 'away']] + $state));
@@ -204,15 +215,23 @@ function caretakerAutoUpdateTick(int $now, array $h = []): ?string
         }
         return null;
     }
-    // the day noted before anything starts: whatever follows, one try a day
-    $state['tried'] = $today;
-    $busy = ($h['busy'] ?? fn (): ?string => caretakerAutoUpdateBusy())();
+    // something in the way: looked at again every minute of the hour (Tower, 2026-12-06: Mr. Backupsy's Kopia watch —
+    // backup.sh --kopia-watch through atd every 10 min, a few seconds, the .plg's own guard holds an update up for it —
+    // started with the agent and took the whole day); a run, a parity check, a rebuild still there at the hour's end
+    // skips the day (above)
+    $what = null;
+    $busy = ($h['busy'] ?? function () use (&$what): ?string { return caretakerAutoUpdateBusy([], $what); })();
     if ($busy !== null) {
-        $state['skipped'] = ['time' => $now, 'why' => $busy];
-        writeAtomic(caretakerAutoUpdateStateFile(), jsonEncode($state));
-        logLine(sprintf('Caretaker: automatic update skipped today — %s; next try tomorrow at %02d:00', CT_AU_WHY_LOG[$busy] ?? $busy, $set['hour']));
+        if (($state['waiting'] ?? null) !== $today) {
+            logLine(sprintf('Caretaker: automatic update waits — %s%s; looking again every minute until %02d:59', CT_AU_WHY_LOG[$busy] ?? $busy,
+                $what !== null ? " ($what)" : '', $set['hour']));
+        }
+        writeAtomic(caretakerAutoUpdateStateFile(), jsonEncode(['waiting' => $today, 'wait_why' => $busy] + $state));
         return $busy;
     }
+    // the day noted before anything starts: whatever follows, one try a day
+    $state['tried'] = $today;
+    unset($state['waiting'], $state['wait_why']);
     writeAtomic(caretakerAutoUpdateStateFile(), jsonEncode($state));
     try {
         ($h['launch'] ?? fn () => hostLaunch(CT_AU_JOB, [PHP_BINARY, OFFICE_DIR . '/agent/agent.php', 'job', CT_AU_JOB]))();
@@ -291,9 +310,11 @@ function caretakerAutoUpdateJob(array $h = []): int
     try {
         $busy = ($h['busy'] ?? fn (): ?string => caretakerAutoUpdateBusy(['lock' => '']))();
         if ($busy !== null) {
+            // back to the tick: it looks again next minute, within the hour (the lock still keeps it to one at a time)
             $state = readJson(caretakerAutoUpdateStateFile()) ?? [];
-            writeAtomic(caretakerAutoUpdateStateFile(), jsonEncode(['skipped' => ['time' => $now(), 'why' => $busy]] + $state));
-            logLine('Caretaker: automatic update skipped today — ' . (CT_AU_WHY_LOG[$busy] ?? $busy) . '; next try tomorrow');
+            unset($state['tried']);
+            writeAtomic(caretakerAutoUpdateStateFile(), jsonEncode(['waiting' => date('Y-m-d', $now()), 'wait_why' => $busy] + $state));
+            logLine('Caretaker: automatic update waits — ' . (CT_AU_WHY_LOG[$busy] ?? $busy) . ' at its start; the next minute looks again');
             return 0;
         }
         $bin = $h['plugin'] ?? CT_AU_PLUGIN_BIN;

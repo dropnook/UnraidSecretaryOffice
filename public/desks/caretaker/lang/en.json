@@ -221,7 +221,7 @@
   "office_auto_at": "every day at",
   "office_auto_hour_label": "Hour of the automatic update",
   "office_auto_tell": "Tell me after an update",
-  "office_auto_hint": "Once a day at that hour Unraid installs the newest release itself, as under ⟦Plugins⟧. Not while a run of the office's, the mover, a parity check or sync or a disk rebuild is going, not while another plugin is being installed or updated, and not while the array is stopped: then that day is skipped and the next day tried again. If an update fails, you get a message.",
+  "office_auto_hint": "Once a day at that hour Unraid installs the newest release itself, as under ⟦Plugins⟧. Not while a run of the office's, the mover, a parity check or sync or a disk rebuild is going, not while another plugin is being installed or updated, and not while the array is stopped: then it looks again every minute of that hour, and if it stays in the way, that day is skipped. If an update fails, you get a message.",
   "office_auto_saved": "Saved",
   "office_auto_last.updated": "Updated {when} (before: {from})",
   "office_auto_last.current": "Last look {when}: nothing newer",

@@ -256,15 +256,19 @@ function testOfficeAutoUpdate(): void
               caretakerAutoUpdateTick($day + 4 * 3600 + 3500, $h)], $launched]);
         same('auto update: the next day at 04:00 again', ['launched', 2], [caretakerAutoUpdateTick($day + 86400 + 4 * 3600 + 10, $h), $launched]);
 
-        // each «not while»: that day skipped, logged with why, nothing started; the next day tried again
+        // each «not while»: looked at again every minute of the hour; still in the way at its end — that day skipped, said
+        // once with why, nothing started; the next day tried again
         $skips = [];
         foreach (['array', 'parity', 'rebuild', 'mover', 'run', 'plugin', 'running'] as $i => $w) {
             $why = $w;
             $at = $day + (2 + $i) * 86400 + 4 * 3600 + 5;
-            $skips[] = [caretakerAutoUpdateTick($at, $h), caretakerAutoUpdateTick($at + 600, $h), (readJson(caretakerAutoUpdateStateFile()) ?? [])['skipped'] ?? null];
+            $skips[] = [caretakerAutoUpdateTick($at, $h), caretakerAutoUpdateTick($at + 600, $h), caretakerAutoUpdateTick($at + 3540, $h),
+                ((readJson(caretakerAutoUpdateStateFile()) ?? [])['skipped']['time'] ?? null) === $at + 3600,
+                caretakerAutoUpdateTick($at + 3600, $h), caretakerAutoUpdateTick($at + 3660, $h), (readJson(caretakerAutoUpdateStateFile()) ?? [])['skipped'] ?? null];
         }
-        same('auto update: each «not while» skips that day once (no second try within the hour), says why',
-            array_map(fn ($w, $i) => [$w, null, ['time' => $day + (2 + $i) * 86400 + 4 * 3600 + 5, 'why' => $w]], ['array', 'parity', 'rebuild', 'mover', 'run', 'plugin', 'running'], range(0, 6)),
+        same('auto update: each «not while» — looked at again within the hour, the day skipped only at its end, once, says why',
+            array_map(fn ($w, $i) => [$w, $w, $w, false, $w, null, ['time' => $day + (2 + $i) * 86400 + 4 * 3600 + 5 + 3600, 'why' => $w]],
+                ['array', 'parity', 'rebuild', 'mover', 'run', 'plugin', 'running'], range(0, 6)),
             $skips);
         same('auto update: … nothing started on those days', 2, $launched);
         $pub = caretakerAutoUpdatePublic();
@@ -272,11 +276,19 @@ function testOfficeAutoUpdate(): void
             [$pub['on'], $pub['hour'], $pub['tell'], $pub['last']['result'] ?? null, $pub['last']['why'] ?? null]);
         $why = null;
         same('auto update: the day after a skip tried again', ['launched', 3], [caretakerAutoUpdateTick($day + 9 * 86400 + 4 * 3600 + 5, $h), $launched]);
+        // a short thing in the way (Tower, 2026-12-06: Mr. Backupsy's Kopia watch, a few seconds, started with the agent): the
+        // next minute it goes — the same day, later in the hour
+        $why = 'run';
+        $short = $day + 12 * 86400 + 4 * 3600 + 3;
+        $first = caretakerAutoUpdateTick($short, $h);
+        $why = null;
+        same('auto update: something short in the way at 04:00 — the update starts the next minute, the same day', [['run', 'launched'], 4],
+            [[$first, caretakerAutoUpdateTick($short + 60, $h)], $launched]);
         // the hour went by while the office wasn't at work: said once, nothing started
         $late = $day + 10 * 86400 + 9 * 3600;
-        same('auto update: the hour passed while the office was away — said once, nothing started, tomorrow again', [['away', null], 3],
+        same('auto update: the hour passed while the office was away — said once, nothing started, tomorrow again', [['away', null], 4],
             [[caretakerAutoUpdateTick($late, ['started' => $late - 60] + $h), caretakerAutoUpdateTick($late + 60, ['started' => $late - 60] + $h)], $launched]);
-        same('auto update: … switched on after the hour with the office at work: nothing said, nothing started', [null, 3],
+        same('auto update: … switched on after the hour with the office at work: nothing said, nothing started', [null, 4],
             [caretakerAutoUpdateTick($day + 11 * 86400 + 9 * 3600, $h), $launched]);
         same('auto update: the settings file keeps what it doesn\'t know', 'kept', (readJson(caretakerAutoUpdateFile()) ?? [])['later'] ?? null);
         same('auto update: no notification for any of that', [], autoUpdateTNotified($t));
@@ -351,8 +363,11 @@ function testOfficeAutoUpdate(): void
         flock($fh, LOCK_UN);
         fclose($fh);
         // the looks again at the job's start (seconds after the tick): skipped, nothing asked
-        same('auto update job: something in the way at its start — skipped, Unraid not asked', [0, false, 'mover'],
-            [caretakerAutoUpdateJob(['busy' => fn (): ?string => 'mover'] + $hj), is_file("$tmp/plugin.log"), (readJson(caretakerAutoUpdateStateFile()) ?? [])['skipped']['why'] ?? null]);
+        file_put_contents(caretakerAutoUpdateStateFile(), json_encode(['tried' => date('Y-m-d', $hj['now'])]));
+        $ran = caretakerAutoUpdateJob(['busy' => fn (): ?string => 'mover'] + $hj);
+        $st = readJson(caretakerAutoUpdateStateFile()) ?? [];
+        same('auto update job: something in the way at its start — Unraid not asked, back to the tick (it looks again next minute)',
+            [0, false, null, date('Y-m-d', $hj['now']), 'mover'], [$ran, is_file("$tmp/plugin.log"), $st['tried'] ?? null, $st['waiting'] ?? null, $st['wait_why'] ?? null]);
         // atd not there: the launch fails — a failure, told
         file_put_contents(caretakerAutoUpdateStateFile(), '{}');
         same('auto update: the launch fails — a failure, told', ['launch', 'failed'],
