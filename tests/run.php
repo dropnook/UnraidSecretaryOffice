@@ -76639,13 +76639,53 @@ function testTargetsIni(): void
         [false, false, false, false],
         [backupTargetSet('1a2b3c4d', ['secret' => 'x'], $f), backupTargetSet('1a2b3c4d', ['name' => "a\nb"], $f),
          backupTargetSet('1a2b3c4d', ['name' => 'a ;b'], $f), backupTargetSet('1A2B3C4D', ['name' => 'x'], $f)]);
+
+    // review piece 1, S6: the empty-folder guard's seam - a target whose storage is a folder of this server (a USB disk, a folder) and
+    // isn't there is «absent» (left out), never «gone/emptied»: Kopia's «format blob not found» is believed only where the storage is there
+    $look = 'targets_load; kopia_status_load() { KOPIA_RUNNING=yes; KOPIA_FORMAT_GONE=yes; return 1; }; kopia_emptied_check() { echo EMPTIED-ASKED; }; LOG_FILE=/dev/null;';
+    same('storage seam: Kopia finds no repository in the folder - an S3 target: gone (an error); a folder or a USB disk that is not there: absent (a warning), '
+        . 'never taken for emptied',
+        ['gone e=1 w=0', 'absent e=0 w=1', 'absent e=0 w=1'],
+        [$sh("$look target_repo_look 1a2b3c4d >/dev/null; echo \"\${TGT_OK[1a2b3c4d]} e=\$ERRORS w=\$WARNINGS\""),
+         $sh("$look target_repo_look 8192a3b4 >/dev/null; echo \"\${TGT_OK[8192a3b4]} e=\$ERRORS w=\$WARNINGS\""),
+         $sh("$look TGT[1a2b3c4d|kind]=usb; target_repo_look 1a2b3c4d >/dev/null; echo \"\${TGT_OK[1a2b3c4d]} e=\$ERRORS w=\$WARNINGS\"")]);
+    same('storage seam: target_begin - a folder target is opened, found not there and left out before Kopia is asked anything (absent), then closed and let go; '
+        . 'the plan\'s look (target_storage_ready) never opens a storage',
+        ['rc=1 absent open= asked=0 opened=1 closed=1', 'rc=0 opened=0'],
+        [$sh("$look target_storage_ready() { return 0; }; target_storage_open() { echo x >>$tmp/opened; }; target_storage_close() { echo x >>$tmp/closed; };"
+            . " target_repo_look() { echo x >>$tmp/asked; }; TGT_CONTAINER=kopia; touch $tmp/opened $tmp/closed $tmp/asked $tmp/opened2;"
+            . " kopia_target_use 8192a3b4; target_begin 8192a3b4 >/dev/null; rc=\$?; target_end 8192a3b4;"
+            . " echo \"rc=\$rc \${TGT_OK[8192a3b4]} open=\$TGT_OPEN asked=\$(grep -c x $tmp/asked) opened=\$(grep -c x $tmp/opened) closed=\$(grep -c x $tmp/closed)\""),
+         $sh("$look target_storage_open() { echo x >>$tmp/opened2; }; target_storage_ready 1a2b3c4d; echo \"rc=\$? opened=\$(grep -c x $tmp/opened2)\"")]);
+    // S5: the engine holds the target for its step - whoever looks sees it; let go at its end
+    same('busy: target_busy_take holds state/target-<id>/busy (a second taker is refused, the plan\'s look sees it), target_busy_free lets go',
+        'took held refused free',
+        $sh("targets_load; mkdir -p $tmp/data/state; target_busy_take 1a2b3c4d && printf 'took '; ( target_busy 1a2b3c4d ) && printf 'held ';"
+            . " ( flock -n $tmp/data/state/target-1a2b3c4d/busy true ) 2>/dev/null || printf 'refused '; target_busy_free; target_busy 1a2b3c4d || printf 'free'"));
+    // S7: the place's own tag, on an extra target only; the nit: more than 16 targets are said once
+    same('tags: the backup place says «I am the place» on an extra target (uso-place:1 beside its layout) - not another share, not on «main»',
+        ['--tags uso-layout:single', '--tags uso-layout:single --tags uso-place:1', '--tags uso-layout:single'],
+        [$sh('targets_load; KOPIA_VERSION=0.23.0; kopia_share_tags UnraidSecretaryOffice single; echo "${KT_ARGS[*]}"'),
+         $sh('targets_load; TGT_CONTAINER=kopia; kopia_target_use 1a2b3c4d; KOPIA_VERSION=0.23.0; kopia_share_tags UnraidSecretaryOffice single; echo "${KT_ARGS[*]}"'),
+         $sh('targets_load; TGT_CONTAINER=kopia; kopia_target_use 1a2b3c4d; KOPIA_VERSION=0.23.0; kopia_share_tags films single; echo "${KT_ARGS[*]}"')]);
+    $many = '';
+    for ($i = 0; $i < 19; $i++) {
+        $many .= sprintf("[target \"%08x\"]\nkind = s3\nconfig = /config/uso-%08x.config\nrepo = %016x\n", 0xabc00000 + $i, 0xabc00000 + $i, 0x1000 + $i);
+    }
+    file_put_contents("$tmp/many.ini", $many);
+    same('targets.ini: more than 16 targets - the first 16 taken, the rest counted (said once when the run looks at them)', '16|3',
+        $sh("targets_load $tmp/many.ini; echo \"\${#TGT_IDS[@]}|\$TGT_OVER\""));
 }
 
 /**
- * Engine 2.87 (review A4): every Kopia call that could reach an extra target's repository carries its config argument -
- * a call without it would silently change «main». The engine: every `kopia --no-progress` is followed by
- * "${KOPIA_CFG_ARGS[@]}" (empty for «main»); the office: every kopia exec array of the Consultant and Mr. Restori is
- * followed by ...$cfg (an empty list for «main»). ADVISOR_KOPIA_SH takes its config argument among "$@" (its args).
+ * Engine 2.87 (review A4, S8): every Kopia call that could reach an extra target's repository carries its config argument -
+ * a call without it would silently change «main». Three nets:
+ * 1. the engine: every `kopia --no-progress` is followed by "${KOPIA_CFG_ARGS[@]}" (empty for «main»);
+ * 2. the office: every kopia exec array is followed by ...$cfg (an empty list for «main»);
+ * 3. the wide one, over backup/, plugin/scripts/, plugin/event/ and ALL of agent/: any line that is no comment and has
+ *    the word kopia followed by a subcommand - whatever the container variable, also inside sh -c '…' or on a
+ *    continuation line - must carry the argument. What may stay is named in $allow (file + a piece of the line), each
+ *    with its reason; a new call to «main» alone needs a line there, on purpose.
  */
 function testTargetsKopiaCalls(): void
 {
@@ -76665,31 +76705,109 @@ function testTargetsKopiaCalls(): void
     }
     same('kopia calls (engine): none without the context\'s config argument; kopia_x, the three direct lists/infos and setup.sh\'s two found', [[], true], [$bad, $n >= 6],
         "found $n");
-    $bad = [];
-    $n = 0;
-    $files = array_merge([OFFICE_DIR . '/agent/desks/advisor.php'], glob(OFFICE_DIR . '/agent/desks/restore*.php') ?: [], glob(OFFICE_DIR . '/agent/lib/*.php') ?: []);
-    foreach ($files as $f) {
-        foreach (file($f, FILE_IGNORE_NEW_LINES) ?: [] as $i => $l) {
-            if (preg_match('/^\s*(\/\/|\*)/', $l)
-                || !preg_match_all('/((?:\(string\) )?\$\w+(?:\[\'\w+\'\])*)\s*,\s*\'kopia\'(?!\s*=>)(\s*,\s*\.\.\.\$cfg\b)?/', $l, $mm, PREG_SET_ORDER)) {
-                continue;
+
+    $allow = [
+        // texts for the person, no call
+        ['setup.sh', 'hint_as more "Set it in the KopiaUI or: docker exec $c kopia repository set-client'],
+        ['setup.sh', 'say "  kopia snapshot delete --all-snapshots-for-source'],
+        ['restore-drill.php', 'rsLog($j[\'id\'], "  kopia show '],
+        // the Consultant's stdin script: the config argument comes among "$@" (checked below)
+        ['advisor.php', '. \'exec kopia repository "$@"\';'],
+        // S2: the one question to «main» itself (read only): which repository does the container's own config hold?
+        ['advisor.php', '// kopia-main: the one call without ...$cfg'],
+    ];
+    $allowed = function (string $f, string $l) use ($allow): bool {
+        foreach ($allow as [$file, $piece]) {
+            if (basename($f) === $file && str_contains($l, $piece)) {
+                return true;
             }
-            foreach ($mm as $m) {
-                if (!preg_match('/name|container/i', $m[1])) {
-                    continue;          // backupSetting($s, 'kopia', ...) and the like: no exec
+        }
+        return false;
+    };
+    $sub = 'repository|snapshot|policy|maintenance|blob|content|cache|index|manifest|server|restore|mount|show|diff|list|ls|--version';
+    $scan = function (array $files) use ($sub, $allowed): array {
+        $bad = [];
+        $seen = 0;
+        foreach ($files as $f) {
+            $php = str_ends_with($f, '.php');
+            foreach (file($f, FILE_IGNORE_NEW_LINES) ?: [] as $i => $l) {
+                if (preg_match($php ? '/^\s*(\/\/|\*|\/\*)/' : '/^\s*#/', $l)) {
+                    continue;
                 }
-                if (($m[2] ?? '') === '') {
+                $hit = false;
+                // a command line: the word kopia, flags, then a subcommand
+                if (preg_match_all('/(?<![\w.\/$-])kopia(?![\w.-])((?:\s+(?:--[a-z-]+(?:=\S+)?|"\$\{KOPIA_CFG_ARGS\[@\]\}"|"\$@"))*)\s+(?:' . $sub . ')(?![\w-])/', $l, $mm, PREG_SET_ORDER)) {
+                    foreach ($mm as $m) {
+                        $seen++;
+                        $hit = $hit || !str_contains($m[1], '"${KOPIA_CFG_ARGS[@]}"');
+                    }
+                }
+                // an exec array: …, 'kopia', then ...$cfg - a subcommand, a flag or another spread there is a call without it
+                // (and so is anything else after 'kopia' in a list that has 'exec'); backupSetting($s, 'kopia', …) is none
+                if ($php && preg_match_all('/,\s*\'kopia\'\s*,\s*(\.\.\.\$\w+|\$\w+|\'[^\']*\')/', $l, $mm, PREG_SET_ORDER)) {
+                    foreach ($mm as $m) {
+                        $x = $m[1];
+                        $call = str_starts_with($x, '...') || str_contains($l, "'exec'")
+                            || (bool) preg_match('/^\'(?:' . $sub . '|--[^\']*)\'$/', $x);
+                        if ($call) {
+                            $seen++;
+                            $hit = $hit || $x !== '...$cfg';
+                        }
+                    }
+                }
+                if ($hit && !$allowed($f, $l)) {
                     $bad[] = basename($f) . ':' . ($i + 1);
-                } else {
-                    $n++;
                 }
             }
         }
+        return [$bad, $seen];
+    };
+    $agent = [];
+    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator(OFFICE_DIR . '/agent', FilesystemIterator::SKIP_DOTS)) as $f) {
+        if (str_ends_with((string) $f, '.php')) {
+            $agent[] = (string) $f;
+        }
     }
-    same('kopia calls (office): every exec of the Consultant and Mr. Restori carries ...$cfg', [[], true], [$bad, $n >= 9], "found $n");
+    sort($agent);
+    $shell = array_merge(glob(OFFICE_DIR . '/backup/*.sh') ?: [], glob(OFFICE_DIR . '/backup/lib/*.sh') ?: [],
+        glob(OFFICE_DIR . '/plugin/scripts/*') ?: [], glob(OFFICE_DIR . '/plugin/event/*') ?: []);
+    [$bad, $seen] = $scan($shell);
+    same('kopia calls (engine, wide): no line with kopia + a subcommand lacks the config argument (backup/, plugin scripts and events)', [[], true], [$bad, $seen >= 5],
+        "found $seen");
+    [$bad, $seen] = $scan($agent);
+    same('kopia calls (office, wide): every exec in all of agent/ carries ...$cfg; what may stay is on the allow-list', [[], true], [$bad, $seen >= 9], "found $seen");
+
+    // the net itself: it catches what the old one missed
+    $tmp = sys_get_temp_dir() . '/office-tests-kopiacalls-' . getmypid();
+    exec('rm -rf ' . escapeshellarg($tmp));
+    @mkdir($tmp, 0700, true);
+    file_put_contents("$tmp/x.sh", implode("\n", [
+        '# docker exec "$c" kopia snapshot list',                                                    // 1 a comment
+        'docker exec "$TGT_CONTAINER" kopia snapshot list --json',                                   // 2 another container variable
+        '    kopia --json maintenance info \\',                                                      // 3 a continuation line
+        'docker exec "$c" sh -c \'kopia repository status\'',                                        // 4 inside sh -c
+        'docker exec "$c" kopia --no-progress "${KOPIA_CFG_ARGS[@]}" snapshot list',                 // 5 fine
+        'log "the kopia container is away"; x=$(kopia_x policy show --global)',                      // 6 fine: kopia_x
+    ]) . "\n");
+    file_put_contents("$tmp/y.php", implode("\n", [
+        '<?php',
+        '// houseDocker([\'exec\', $name, \'kopia\', \'snapshot\']);',                               // 2 a comment
+        '$a = run([\'docker\', \'exec\', $c, \'kopia\', \'blob\', \'list\']);',                      // 3 no ...$cfg
+        '$b = run([\'docker\', \'exec\', $c, \'kopia\', ...$other, \'policy\', \'show\']);',         // 4 another spread
+        '$d = run([\'docker\', \'exec\', $c, \'kopia\', ...$cfg, \'policy\', \'show\']);',           // 5 fine
+        '$e = finding(\'kopia\', $level, true, [\'name\' => \'kopia\'], \'apps\');',                 // 6 fine: no exec
+        '$g = run([\'sh\', \'-c\', "docker exec $c kopia cache clear"]);',                           // 7 a shell string
+    ]) . "\n");
+    same('kopia calls: the wide net catches another container variable, a continuation line, sh -c and a PHP file anywhere - and leaves comments, kopia_x and other uses of the word alone',
+        [['x.sh:2', 'x.sh:3', 'x.sh:4'], ['y.php:3', 'y.php:4', 'y.php:7']], [$scan(["$tmp/x.sh"])[0], $scan(["$tmp/y.php"])[0]]);
+    exec('rm -rf ' . escapeshellarg($tmp));
+
     $adv = (string) file_get_contents(OFFICE_DIR . '/agent/desks/advisor.php');
     check('kopia calls (office): the Consultant\'s stdin script takes the config argument among its arguments (advisorKopiaSpec)',
         str_contains($adv, "'exec kopia repository \"\$@\"'") && str_contains($adv, "\$args[] = '--config-file=' . advisorKopiaTargetConfig(\$k['target']);"));
+    check('kopia calls (office): the one call to «main» alone is the read-only status question (advisorKopiaGuard)',
+        substr_count($adv, '// kopia-main:') === 1
+        && (bool) preg_match('/\'kopia\', \'repository\', \'status\', \'--json\'\][^\n]*\/\/ kopia-main:/', $adv));
 }
 
 /**
@@ -76743,7 +76861,7 @@ case "$1" in
   compose) exit 1 ;;
   top)
     if [[ "$4" == pid,uid,args ]]; then printf 'PID UID COMMAND\n7 0 /app/kopia server start\n'; exit 0; fi
-    echo 'PID COMMAND'; echo '7 /app/kopia server start'; exit 0 ;;
+    echo 'PID COMMAND'; echo '7 /app/kopia server start'; cat "$FAKE/kopia.top" 2>/dev/null; exit 0 ;;
   inspect)
     shift
     if [[ "$1" == -f ]]; then
@@ -76774,10 +76892,28 @@ case "$1" in
         printf '%s %s\n' "$ctx" "$*" >>"$FAKE/kopia.log"
         case "$1 ${2:-}" in
           "repository status") [[ -f "$FAKE/repo-$ctx.json" ]] || { echo "ERROR: repository not connected" >&2; exit 1; }; cat "$FAKE/repo-$ctx.json" ;;
-          "policy list") echo '[]' ;;
-          "snapshot list") echo '[]' ;;
-          "snapshot create") ev "kopia $ctx $3" ;;
-          "maintenance info") echo '{}' ;;
+          "policy list") cat "$FAKE/policies-$ctx.json" 2>/dev/null || echo '[]' ;;
+          "policy set") grep -qxF -- "$3" "$FAKE/fail-policy-$ctx" 2>/dev/null && exit 1 ;;
+          "snapshot list") cat "$FAKE/snaps-$ctx.json" 2>/dev/null || echo '[]' ;;
+          "snapshot create")
+            grep -qxF -- "$3" "$FAKE/fail-create-$ctx" 2>/dev/null && { ev "kopia failed $ctx $3"; exit 1; }
+            if [[ -e "$FAKE/slow-$ctx" ]]; then
+              # an upload that takes its time: until SIGINT (kopia_stop), until the file it names is there, or 30 s;
+              # "array": Unraid begins to stop the array once it has started
+              how="$(cat "$FAKE/slow-$ctx")"
+              echo "$$ kopia --no-progress $([[ "$ctx" == main ]] || echo "--config-file=/config/$ctx.config ")snapshot create $3 --description x" >"$FAKE/kopia.top"
+              ev "kopia start $ctx $3"
+              [[ "$how" == array ]] && echo 'fsState="Stopping"' >"$FAKE/var.ini"
+              exec perl -e '($f, $ctx, $cp, $how) = @ARGV;
+                sub ev { my $t = qx(date +%s); chomp $t; open(my $h, ">>", "$f/events"); print $h "$t $_[0]\n"; close($h); }
+                $SIG{INT} = sub { ev("kopia interrupted $ctx $cp"); unlink("$f/kopia.top"); exit 1; };
+                for (1 .. 300) { last if $how =~ m{^/} && -e $how; select(undef, undef, undef, 0.1); }
+                unlink("$f/kopia.top"); ev("kopia $ctx $cp"); exit 0;' "$FAKE" "$ctx" "$3" "$how"
+            fi
+            ev "kopia $ctx $3" ;;
+          "maintenance info") cat "$FAKE/maint-$ctx.json" 2>/dev/null || echo '{}' ;;
+          "maintenance set") for a in "$@"; do [[ "$a" == --owner=* ]] && printf '{"owner":"%s"}\n' "${a#--owner=}" >"$FAKE/maint-$ctx.json"; done ;;
+          "maintenance run") [[ -e "$FAKE/fail-maint-$ctx" ]] && exit 1 ;;
           --version*) echo "0.23.0 build" ;;
         esac
         exit 0 ;;
@@ -76846,7 +76982,7 @@ SH);
     };
     $night = function () use ($fake, $data, $mounts0): void {
         exec('rm -rf ' . escapeshellarg("$fake/ct"));
-        foreach (['events', 'notify.log', 'kopia.log'] as $f) {
+        foreach (['events', 'notify.log', 'kopia.log', 'kopia.top'] as $f) {
             @unlink("$fake/$f");
         }
         foreach (['status.json', 'stopped', 'maintenance', 'vms'] as $f) {
@@ -76923,9 +77059,24 @@ SH);
         [$res['v'] ?? null, $res['result'] ?? null, $res['first_done'] ?? null, $res['done'] ?? null,
          json_decode((string) @file_get_contents("$data/state/target-$tid/kopia-count.json"), true)['repo'] ?? null,
          json_decode((string) @file_get_contents("$data/state/kopia-count.json"), true)['repo'] ?? null]);
+    // review piece 1, S1: an extra repository has no Kopia server - the engine owns its maintenance (nobody owned it: this
+    // identity takes it; a full one the first time; Kopia's own safety, never --safety=none); «main»'s is its server's
+    $maint = json_decode((string) @file_get_contents("$data/state/target-$tid/maintenance.json"), true) ?: [];
+    same('targets maintenance: the repository had no owner - this identity takes it and runs the full maintenance, through the target\'s config file; '
+        . 'noted in state/target-<id>/maintenance.json and status.json; never --safety=none, never for «main»',
+        [['uso-1a2b3c4d maintenance set --owner=root@kopia', 'uso-1a2b3c4d maintenance run --full'], [], 'ok', 'ok', 'root@kopia', 'bbbb000011112222', true],
+        [array_values(preg_grep('/ maintenance (set|run)/', $tc)), array_values(preg_grep('/safety|^main maintenance (set|run)/', $calls())), $t['maintenance'] ?? null,
+         $maint['state'] ?? null, $maint['owner'] ?? null, $maint['repo'] ?? null, ($maint['last_full'] ?? 0) > 0 && ($maint['last_full'] ?? 0) === ($maint['last_quick'] ?? 1)]);
+    // review piece 1, S7: on an extra target the backup place's snapshots say «I am the place» (the share's name is a setting inside it)
+    same('targets: the backup place tagged uso-place:1 on the target (beside its layout); no other source, nothing of «main»\'s',
+        [1, 1, 0],
+        [count(preg_grep('#^uso-1a2b3c4d snapshot create /uso/UnraidSecretaryOffice .*--tags uso-layout:single --tags uso-place:1$#', $tc)),
+         count(preg_grep('/uso-place/', $tc)), count(preg_grep('/uso-place/', $calls('main')))], json_encode($tc));
     check('targets: targets.ini goes into the backup place (server/targets.ini)', (bool) array_filter(explode("\n", (string) shell_exec('find ' . escapeshellarg($mnt) . ' -name targets.ini -path "*server*"'))));
     [, $out] = $run();
     same('targets: the next night its first copy is done', [false, 'ok'], [$tgt($status())['first_copy'] ?? null, $tgt($status())['result'] ?? null], $out);
+    same('targets maintenance: the next run - a quick one (the full one was a moment ago), the owner not set again',
+        ['uso-1a2b3c4d maintenance run'], array_values(preg_grep('/ maintenance (set|run)/', $calls('uso-1a2b3c4d'))));
 
     // --- the uniqueIDHex guard: its config file opens another repository - nothing written there, «main» as ever
     $repos('aaaa000011112222', 'cccc000011112222');
@@ -76960,8 +77111,9 @@ SH);
     [$code, $out] = $run();
     $up = $uploads();
     sort($up);
-    same('targets: «main» switched off - its kopia block says off, the shares mounted for the target, which uploads them and the place',
-        [0, 'off', ['kopia uso-1a2b3c4d /uso/UnraidSecretaryOffice', 'kopia uso-1a2b3c4d /uso/appdata'], [], true],
+    same('targets: «main» switched off - its kopia block says off, the shares mounted for the target, which uploads them and the place; the container\'s '
+        . 'own config only asked which repository it opens (the guard against «main»\'s, read only)',
+        [0, 'off', ['kopia uso-1a2b3c4d /uso/UnraidSecretaryOffice', 'kopia uso-1a2b3c4d /uso/appdata'], ['main repository status --json'], true],
         [$code, $status()['kopia']['state'] ?? null, $up, $calls('main'), (bool) preg_grep('/ mount maple\/appdata@uso-backup-/', @file("$fake/events", FILE_IGNORE_NEW_LINES) ?: [])],
         $out . $log());
 
@@ -76979,6 +77131,250 @@ SH);
     [$code] = $run('--target=deadbeef');
     [$code2] = $run('--target=Nope');
     same('targets: --target=<an id not in targets.ini> or no id at all - exit 2, nothing run', [2, 2, []], [$code, $code2, $uploads()]);
+
+    // ================= review piece 1 (2026-12-06): what was missing =================
+    $tstate = "$data/state/target-$tid";
+    $items = fn (array $s) => array_column($s['warning_items'] ?? [], 'params', 'code');
+    $knob = function (string $name, ?string $text) use ($fake): void {
+        $text === null ? @unlink("$fake/$name") : file_put_contents("$fake/$name", $text);
+    };
+    $result = fn (string $id) => json_decode((string) @file_get_contents("$data/state/target-$id/result.json"), true) ?: [];
+    // a run in the background, something done while an upload hangs, then its end: [exit, output]
+    $runWhile = function (string $args, callable $while) use ($env, $clock, $night, $fake): array {
+        $night();
+        testsClockRun($clock);
+        $o = "$fake/run.out";
+        @unlink($o);
+        $pid = (int) shell_exec('bash -c ' . escapeshellarg("$env; bash " . escapeshellarg(OFFICE_DIR . '/backup/backup.sh') . " $args </dev/null >$o 2>&1 & echo \$!"));
+        for ($i = 0; $i < 600 && !is_file("$fake/kopia.top"); $i++) {
+            usleep(100000);
+        }
+        $while($pid, is_file("$fake/kopia.top"));
+        for ($i = 0; $i < 900 && posix_kill($pid, 0); $i++) {
+            usleep(100000);
+        }
+        return [!posix_kill($pid, 0), testsClockRan('targets', (string) @file_get_contents($o))];
+    };
+
+    // --- S2: the guard against «main»'s repository also when «main» is not checked in this run (--target=<id>): Kopia itself is asked
+    $repos('aaaa000011112222', 'aaaa000011112222');
+    $targets(str_replace('bbbb000011112222', 'aaaa000011112222', $one));
+    @rename("$data/state/kopia-count.json", "$data/state/kopia-count.json.aside");       // a fresh server: «main» never counted
+    [, $out] = $run("--target=$tid");
+    same('targets (S2): --target=<id> with «main»\'s own repository recorded - «main» was not checked in this run, Kopia itself says which one it has: never written to',
+        [[], 'same_as_main', ['main repository status --json']],
+        [$uploads(), $tgt($status())['state'] ?? null, array_values(array_unique($calls('main')))], $out . $log());
+    @rename("$data/state/kopia-count.json.aside", "$data/state/kopia-count.json");
+    $targets($one);
+    $repos('aaaa000011112222', 'bbbb000011112222');
+
+    // --- S1: another owner maintains the repository (adopted from elsewhere) - nothing run, nothing taken, said by its code
+    $knob("maint-uso-$tid.json", json_encode(['owner' => 'root@elsewhere']));
+    [$code, $out] = $run();
+    $s = $status();
+    same('targets maintenance (S1): another owner - no maintenance run, the owner not changed, the coded warning target_maint_owner (id, name, owner); the uploads fine',
+        [[], ['id' => $tid, 'name' => 'Cloud B', 'owner' => 'root@elsewhere'], 'other_owner', 'ok', 2],
+        [array_values(preg_grep('/ maintenance (set|run)/', $calls())), $items($s)['target_maint_owner'] ?? null, $tgt($s)['maintenance'] ?? null,
+         $tgt($s)['result'] ?? null, count($uploads()) - 1], $out);
+    // ... and one that fails for a week: said by its code (the repository only grows, the locks run out)
+    $knob("maint-uso-$tid.json", json_encode(['owner' => 'root@kopia']));
+    $knob("fail-maint-uso-$tid", '1');
+    $old = testsClockNow($clock) - 8 * 86400;
+    file_put_contents("$tstate/maintenance.json", json_encode(['v' => 1, 'repo' => 'bbbb000011112222', 'since' => $old - 86400, 'last_quick' => $old, 'last_full' => $old]));
+    [, $out] = $run();
+    $s = $status();
+    $mj = json_decode((string) @file_get_contents("$tstate/maintenance.json"), true) ?: [];
+    same('targets maintenance (S1): the full maintenance due and failing, none through for 8 days - target_maint_stale (days), the state failed, the last good one kept',
+        [['uso-1a2b3c4d maintenance run --full'], 8, 'failed', $old, 'failed'],
+        [array_values(preg_grep('/ maintenance (set|run)/', $calls())), (int) ($items($s)['target_maint_stale']['days'] ?? 0), $tgt($s)['maintenance'] ?? null,
+         $mj['last_full'] ?? null, $mj['state'] ?? null], $out);
+    $knob("fail-maint-uso-$tid", null);
+    [, $out] = $run();
+    same('targets maintenance (S1): it runs through again - no warning left', [false, false, 'ok'],
+        [isset($items($status())['target_maint_stale']), isset($items($status())['target_maint_owner']), $tgt($status())['maintenance'] ?? null], $out);
+
+    // --- S9: an upload to the target fails -> warnings; the place failing -> «place missing»; root policy refused -> policy, nothing uploaded
+    $knob("fail-create-uso-$tid", "/uso/appdata\n");
+    [$code, $out] = $run();
+    $s = $status();
+    same('targets (S9): one upload to the target fails - its result warnings (the other source done), «main» as ever',
+        ['warnings', ['UnraidSecretaryOffice', 'appdata'], ['appdata'], [true], 'yes'],
+        [$tgt($s)['result'] ?? null, array_keys(array_filter(array_column($tgt($s)['done'] ?? [], 'ok', 'name'))) + [1 => array_search(false, array_column($tgt($s)['done'] ?? [], 'ok', 'name'), true)],
+         array_column($s['kopia']['done'] ?? [], 'name'), array_column($s['kopia']['done'] ?? [], 'ok'), $s['kopia']['state'] ?? null], $out);
+    $knob("fail-create-uso-$tid", "/uso/UnraidSecretaryOffice\n");
+    [, $out] = $run();
+    same('targets (S9): the backup place fails on the target - warnings, and said: a new server could not be set up from it',
+        ['warnings', true], [$tgt($status())['result'] ?? null, str_contains($log(), "The backup place 'UnraidSecretaryOffice' did not go to Cloud B tonight")], $out);
+    $knob("fail-create-uso-$tid", null);
+    $knob("fail-policy-uso-$tid", "root@kopia:/uso\n");
+    [, $out] = $run();
+    $s = $status();
+    same('targets (S9): Kopia refuses the root policy on the target - policy, failed, nothing uploaded there; «main» uploads',
+        ['policy', 'failed', ['kopia main /uso/appdata']], [$tgt($s)['state'] ?? null, $tgt($s)['result'] ?? null, $uploads()], $out);
+    $knob("fail-policy-uso-$tid", null);
+
+    // --- S9: two targets, one down; a first copy that is not whole never counts as done
+    $tid2 = '2b3c4d5e';
+    $two = $one . "[target \"$tid2\"]\nkind = s3\nname = Cloud C\nconfig = /config/uso-$tid2.config\nrepo = dddd000011112222\n";
+    $targets($two);
+    file_put_contents("$fake/repo-uso-$tid2.json", $repo("/config/uso-$tid2.config", 'dddd000011112222'));
+    $knob("fail-create-uso-$tid2", "/uso/UnraidSecretaryOffice\n");
+    [$code, $out] = $run();
+    $s = $status();
+    same('targets (S9): two targets - the old one first, the one on its first copy last; its first copy without the place is not done (first_done false)',
+        [[$tid, $tid2], ['ok', 'warnings'], false, 'warnings', true],
+        [array_column($s['targets'] ?? [], 'id'), array_column($s['targets'] ?? [], 'result'), $result($tid2)['first_done'] ?? null,
+         $result($tid2)['result'] ?? null, array_search("kopia uso-$tid /uso/appdata", $uploads(), true) < array_search("kopia uso-$tid2 /uso/appdata", $uploads(), true)], $out . $log());
+    $knob("fail-create-uso-$tid2", null);
+    @unlink("$fake/repo-uso-$tid2.json");
+    [$code, $out] = $run();
+    $s = $status();
+    same('targets (S9): two targets, one down (not connected) - the other and «main» upload, the run goes on; still no first copy for the one down',
+        [0, ['ok', 'skipped'], [null, 'not_connected'], 3, false],
+        [$code, array_column($s['targets'] ?? [], 'result'), array_column($s['targets'] ?? [], 'why'), count($uploads()), $result($tid2)['first_done'] ?? null], $out);
+    file_put_contents("$fake/repo-uso-$tid2.json", $repo("/config/uso-$tid2.config", 'dddd000011112222'));
+    [, $out] = $run();
+    same('targets (S9): its first whole copy - done from then on', [true, 'ok', true], [$result($tid2)['first_done'] ?? null, $result($tid2)['result'] ?? null, ($status()['targets'][1]['first_copy'] ?? null)], $out);
+    $targets($one);
+
+    // --- S4: a target's repository suddenly empty - held in its own words (target_held: id, name), its own notification; «main» not held
+    file_put_contents("$tstate/kopia-count.json", json_encode(['v' => 1, 'repo' => 'bbbb000011112222', 'identity' => 'root@kopia', 'storage' => 's3',
+        'time' => testsClockNow($clock) - 86400, 'snapshots' => 40, 'sources' => 2, 'by' => 'run']));
+    [$code, $out] = $run();
+    $s = $status();
+    $notes = (string) @file_get_contents("$fake/notify.log");
+    same('targets (S4): the target\'s repository suddenly empty - its step held (failed, nothing written there), said as target_held with its id and name, '
+        . 'never as «main»\'s kopia_held; «main» uploads; the hold noted in the target\'s folder only',
+        ['held', 'failed', ['kopia main /uso/appdata'], $tid, 'Cloud B', false, true, false, null],
+        [$tgt($s)['state'] ?? null, $tgt($s)['result'] ?? null, $uploads(), $items($s)['target_held']['id'] ?? null, $items($s)['target_held']['name'] ?? null,
+         isset($items($s)['kopia_held']), is_file("$tstate/kopia-held.json"), is_file("$data/state/kopia-held.json"), $s['kopia']['interrupted'] ?? null], $out . $log());
+    check('targets (S4): its own notification (the target by its name), not «main»\'s «the offsite copy is suddenly empty»',
+        (bool) preg_match('/The backup target Cloud B is suddenly empty.* -i alert/', $notes) && !str_contains($notes, 'The offsite copy is suddenly empty'), $notes);
+    [, $out] = $run();
+    same('targets (S4): held the next run too - nothing written there, told only once', ['held', ['kopia main /uso/appdata'], false],
+        [$tgt($status())['state'] ?? null, $uploads(), str_contains((string) @file_get_contents("$fake/notify.log"), 'The backup target Cloud B is suddenly empty')], $out . @file_get_contents("$fake/notify.log"));
+    // --- S9: «yes, this repository is new» for the target - only the target's files change
+    $mainCount = (string) @file_get_contents("$data/state/kopia-count.json");
+    $acc = json_decode((string) shell_exec('bash -c ' . escapeshellarg("$env; bash " . escapeshellarg(OFFICE_DIR . '/backup/backup.sh') . ' --kopia-accept=bbbb000011112222 </dev/null') . ' 2>/dev/null'), true);
+    $tc = json_decode((string) @file_get_contents("$tstate/kopia-count.json"), true) ?: [];
+    same('targets (S9): --kopia-accept=<the target\'s repository> - its hold ends, its count taken as it is (by accepted); «main»\'s count and state untouched',
+        [true, false, 'accepted', 0, $mainCount, false],
+        [$acc['ok'] ?? null, is_file("$tstate/kopia-held.json"), $tc['by'] ?? null, $tc['snapshots'] ?? null, (string) @file_get_contents("$data/state/kopia-count.json"),
+         is_file("$data/state/kopia-held.json")]);
+    [, $out] = $run();
+    same('targets (S9): after that it uploads again', ['yes', 'ok', 3], [$tgt($status())['state'] ?? null, $tgt($status())['result'] ?? null, count($uploads())], $out);
+
+    // --- S9: Docker switched off with a target - left out (docker_off), no error of the target's
+    file_put_contents("$tmp/boot/config/docker.cfg", "DOCKER_ENABLED=\"no\"\n");
+    [$code, $out] = $run();
+    $s = $status();
+    same('targets (S9): Docker switched off - the target left out (docker_off, skipped) like «main», no error, nothing asked of Kopia',
+        [0, 'docker_off', 'docker_off', 'skipped', 0, []],
+        [$code, $s['kopia']['state'] ?? null, $tgt($s)['state'] ?? null, $tgt($s)['result'] ?? null, $s['errors'] ?? null, $calls()], $out . $log());
+    @unlink("$tmp/boot/config/docker.cfg");
+
+    // --- S5: someone holds the target (Mr. Restori reading it) when the run is planned - left out; the engine holds it during its step
+    // (the test itself holds it, as a reader would: its own open file, its own flock)
+    $hold = function () use ($tstate) {
+        $h = fopen("$tstate/busy", 'c');
+        flock($h, LOCK_EX | LOCK_NB);
+        return $h;
+    };
+    $let = function ($h): void {
+        flock($h, LOCK_UN);
+        fclose($h);
+    };
+    $free = fn () => trim((string) shell_exec('flock -n ' . escapeshellarg("$tstate/busy") . ' true 2>/dev/null && echo free || echo held'));
+    $hp = $hold();
+    [$code, $out] = $run();
+    $s = $status();
+    $let($hp);
+    same('targets (S5): the target held by a reader (flock on state/target-<id>/busy) - busy, skipped, nothing asked of its repository; «main» uploads',
+        [0, 'busy', 'skipped', ['kopia main /uso/appdata'], []], [$code, $tgt($s)['state'] ?? null, $tgt($s)['result'] ?? null, $uploads(), $calls("uso-$tid")], $out);
+
+    // --- S5/S6: the look right before the target's step, not only when the run is planned (a first copy runs hours later):
+    // while «main» uploads, a reader takes the target -> busy at its step; its config file opens another repository -> wrong_repo
+    $knob('slow-main', "$fake/go");
+    @unlink("$fake/go");
+    $hp = null;
+    [$ended, $out] = $runWhile('', function () use ($hold, &$hp, $fake): void {
+        $hp = $hold();
+        touch("$fake/go");
+    });
+    $s = $status();
+    $let($hp);
+    same('targets (S5/S6): free when planned, taken by a reader while «main» uploads - busy at its step: left out, nothing written there',
+        [true, 'warnings', 'busy', 'skipped', [], true],
+        [$ended, $s['result'] ?? null, $tgt($s)['state'] ?? null, $tgt($s)['result'] ?? null, array_values(preg_grep('/ (policy set|snapshot create|maintenance run)/', $calls("uso-$tid"))),
+         str_contains($log(), '(1a2b3c4d, s3 kopia): planned')], $out . $log());
+    @unlink("$fake/go");
+    [$ended, $out] = $runWhile('', function () use ($repos, $fake): void {
+        $repos('aaaa000011112222', 'cccc000011112222');
+        touch("$fake/go");
+    });
+    $s = $status();
+    same('targets (S6): the right repository when planned, another one behind its config file at its step - the guard asked again: wrong_repo, nothing written there',
+        [true, 'wrong_repo', 'skipped', [], 'skipped', 'wrong_repo'],
+        [$ended, $tgt($s)['state'] ?? null, $tgt($s)['result'] ?? null, array_values(preg_grep('/ (policy set|snapshot create|maintenance run)/', $calls("uso-$tid"))),
+         $result($tid)['result'] ?? null, $result($tid)['why'] ?? null], $out . $log());
+    $repos('aaaa000011112222', 'bbbb000011112222');
+    $knob('slow-main', null);
+    @unlink("$fake/go");
+
+    // --- S9: a stop by hand (SIGTERM) during the target's upload - aborted, result.json, «main»'s part intact; the engine held the target meanwhile
+    $knob("slow-uso-$tid", 'hold');
+    $held = '';
+    [$ended, $out] = $runWhile('', function (int $pid, bool $up) use ($free, &$held): void {
+        $held = $free();
+        posix_kill($pid, SIGTERM);
+    });
+    $s = $status();
+    $ev = (string) @file_get_contents("$fake/events");
+    same('targets (S9): SIGTERM during the target\'s upload - the upload ended inside the container, the run aborted, the target aborted (result.json too), '
+        . '«main»\'s done and count as they were; the engine held the target during its step (S5) and let it go',
+        [true, 'held', 'aborted', 'aborted', 'aborted', true, ['appdata'], 'yes', null, 'aaaa000011112222', 'free', true],
+        [$ended, $held, $s['result'] ?? null, $tgt($s)['result'] ?? null, $result($tid)['result'] ?? null, $result($tid)['first_done'] ?? null,
+         array_column($s['kopia']['done'] ?? [], 'name'), $s['kopia']['state'] ?? null, $s['kopia']['current'] ?? null,
+         json_decode((string) @file_get_contents("$data/state/kopia-count.json"), true)['repo'] ?? null, $free(), (bool) preg_match("/kopia interrupted uso-$tid /", $ev)], $out . $log());
+    // --- S9: the array stop during the target's upload - stopped (aborted, array_stopping), never failed
+    $knob("slow-uso-$tid", 'array');
+    [$ended, $out] = $runWhile('', function (): void {
+    });
+    $s = $status();
+    same('targets (S9): the array stop during the target\'s upload - the run stopped (aborted, array_stopping), the target aborted, «main»\'s part done and not «interrupted», the target free',
+        [true, 'aborted', 'array_stopping', 'aborted', 'aborted', ['appdata'], null, 'free'],
+        [$ended, $s['result'] ?? null, $s['message'] ?? null, $tgt($s)['result'] ?? null, $result($tid)['result'] ?? null, array_column($s['kopia']['done'] ?? [], 'name'),
+         $s['kopia']['interrupted'] ?? null, $free()], $out . $log());
+    $knob("slow-uso-$tid", null);
+    [$code, $out] = $run('--recover');
+    [$code, $out] = $run();
+    same('targets (S9): the run after the stops - everything uploads again', [0, 'ok', 3], [$code, $tgt($status())['result'] ?? null, count($uploads())], $out . $log());
+
+    // --- B1 on whole runs: a folder decided for Kopia (its rule waits to be taken off «main»'s policy); a run for the target only, then a
+    // run with «main» held - the note stays; the next run of «main» takes the rule away
+    file_put_contents("$tmp/boot/config/docker.cfg", "DOCKER_ENABLED=\"yes\"\nDOCKER_APP_CONFIG_PATH=\"/mnt/user/appdata/\"\n");
+    $settings('yes');
+    file_put_contents("$data/settings.ini", str_replace("[share \"appdata\"]\nmode = kopia\n",
+        "[share \"appdata\"]\nmode = kopia\nkopia_known = /c1/\nkopia_known = /kopia/\nkopia_known = /olddecided/\n", (string) file_get_contents("$data/settings.ini")));
+    $nl = "$data/state/new-local.json";
+    file_put_contents($nl, json_encode(['interface' => 1, 'folders' => [['share' => 'appdata', 'folder' => 'olddecided', 'bytes' => null, 'first_seen' => 1000, 'rules' => ['/olddecided/']]]]));
+    $knob('policies-main.json', json_encode([['target' => ['path' => '/uso/appdata', 'userName' => 'root', 'host' => 'kopia'], 'files' => ['ignore' => ['/olddecided/']]]]));
+    $noted = fn () => array_map(fn ($f) => [$f['folder'], $f['rules']], json_decode((string) @file_get_contents($nl), true)['folders'] ?? []);
+    [$code, $out] = $run("--target=$tid");
+    same('targets (B1): a run for the target only - «main»\'s waiting rule stays noted, nothing set on «main»\'s policy; the target uploads',
+        [0, [['olddecided', ['/olddecided/']]], [], 2], [$code, $noted(), array_values(preg_grep('/^main policy set .*olddecided/', $calls())), count($uploads())], $out . $log());
+    file_put_contents("$data/state/kopia-count.json", json_encode(['v' => 1, 'repo' => 'aaaa000011112222', 'identity' => 'root@kopia', 'storage' => 's3',
+        'time' => testsClockNow($clock) - 86400, 'snapshots' => 40, 'sources' => 2, 'by' => 'run']));
+    [$code, $out] = $run();
+    $s = $status();
+    same('targets (B1/S9): «main» held (its repository suddenly empty), the target runs - «main»\'s note still there, the target uploads, kopia_held is «main»\'s',
+        ['held', 'ok', [['olddecided', ['/olddecided/']]], ["kopia uso-$tid /uso/UnraidSecretaryOffice", "kopia uso-$tid /uso/appdata"], true, false],
+        [$s['kopia']['state'] ?? null, $tgt($s)['result'] ?? null, $noted(), $sorted($uploads()), isset($items($s)['kopia_held']), isset($items($s)['target_held'])], $out . $log());
+    shell_exec('bash -c ' . escapeshellarg("$env; bash " . escapeshellarg(OFFICE_DIR . '/backup/backup.sh') . ' --kopia-accept=aaaa000011112222 </dev/null') . ' 2>/dev/null');
+    [$code, $out] = $run();
+    same('targets (B1): the next run of «main» - the rule is taken off its policy, and only then forgotten',
+        [0, 1, []], [$code, count(preg_grep('#^main policy set root@kopia:/uso/appdata --remove-ignore /olddecided/$#', $calls())), $noted()], $out . $log());
+    same('targets: every date call one the tests\' clock knows', '', testsClockUnsupported($clock));
 }
 
 /**
@@ -77005,8 +77401,14 @@ function testAdvisorTarget(): void
     file_put_contents("$tmp/bin/docker", "#!/bin/sh\ncase \"\$1\" in restart) echo restart >> '$tmp/restart.txt'; exit 0;; "
         . "exec) shift; [ \"\$1\" = -i ] && shift; shift; PATH=\"$tmp/bin:\$PATH\" exec \"\$@\";; esac\nexit 1\n");
     file_put_contents("$tmp/bin/kopia", "#!/bin/sh\nprintf '%s\\n' \"\$*\" >> '$tmp/calls.txt'\n"
-        . "case \" \$* \" in *' repository status '*) printf '{\"uniqueIDHex\":\"%s\"}\\n' \"\$(cat '$tmp/uid')\"; exit 0;; "
+        // a Kopia that knows two connections: the target's (--config-file: $tmp/uid) and the container's own («main»: $tmp/main-uid, none = not
+        // connected); the repository's maintenance owner in $tmp/owner
+        . "case \" \$* \" in *' repository status '*) f=main-uid; case \" \$* \" in *' --config-file='*) f=uid;; esac; [ -f '$tmp/'\$f ] || exit 1; "
+        . "printf '{\"uniqueIDHex\":\"%s\",\"clientOptions\":{\"username\":\"root\",\"hostname\":\"kopia\"}}\\n' \"\$(cat '$tmp/'\$f)\"; exit 0;; "
+        . "*' maintenance info '*) printf '{\"owner\":\"%s\"}\\n' \"\$(cat '$tmp/owner')\"; exit 0;; "
+        . "*' maintenance set '*) for a in \"\$@\"; do case \"\$a\" in --owner=*) printf '%s' \"\${a#--owner=}\" > '$tmp/owner';; esac; done; exit 0;; "
         . "*' --version '*) echo '0.99.0 build: stand-in'; exit 0;; esac\nexit 0\n");
+    file_put_contents("$tmp/owner", 'root@kopia');
     chmod("$tmp/bin/docker", 0755);
     chmod("$tmp/bin/kopia", 0755);
     putenv("OFFICE_ADVISOR_DOCKER=$tmp/bin/docker");
@@ -77043,7 +77445,10 @@ function testAdvisorTarget(): void
         [true, "repository create s3 --bucket=b2 --endpoint=s3.example.test --prefix=unraid/ --persist-credentials $cfg --cache-directory=/cache/uso-$tid",
          "$cfg repository status --json", false, $tid, 'bbbb000011112222', false],
         [$a['ok'] ?? null, $c[0] ?? null, $c[1] ?? null, is_file("$tmp/restart.txt"), $a['facts']['target'] ?? null, $a['facts']['repo'] ?? null, $a['facts']['restarted'] ?? null]);
-    check('consultant target: every Kopia call carried the target\'s config file', $c !== [] && count(array_filter($c, fn ($l) => str_contains($l, $cfg))) === count($c), json_encode($c));
+    same('consultant target: every Kopia call carried the target\'s config file - but the one that asks the container\'s own config which repository «main» has (read only)',
+        ['repository status --json'], array_values(array_filter($c, fn ($l) => !str_contains($l, $cfg))), json_encode($c));
+    same('consultant target: a repository made here is this identity\'s to maintain - said in the facts, nothing to take over',
+        ['owner' => 'root@kopia', 'identity' => 'root@kopia', 'mine' => true, 'taken' => false], $a['facts']['maintenance'] ?? null);
     same('consultant target: the repository recorded in targets.ini, the wizard\'s lines kept', [true, 'bbbb000011112222', true],
         [str_contains((string) file_get_contents($tf), "color = blue\n"), backupReadTargets($tf)[$tid]['repo'] ?? null, backupReadTargets($tf)[$tid]['ok'] ?? null]);
 
@@ -77064,6 +77469,29 @@ function testAdvisorTarget(): void
     $a = $try(['mode' => 'connect'] + $request);
     same('consultant target: «main»\'s repository - refused and disconnected, nothing recorded', ['ad_kopia_wrong_repo', 1, ''],
         [$a['error'] ?? null, count(preg_grep('/repository disconnect/', $calls())), (string) (backupReadTargets($tf)[$tid]['repo'] ?? '')]);
+    // review piece 1, S2: a fresh server - the engine never counted «main», Kopia itself says which repository the container's own config opens
+    @unlink("$tmp/kc.json");
+    file_put_contents("$tmp/main-uid", 'eeee000011112222');
+    file_put_contents("$tmp/uid", 'eeee000011112222');
+    @unlink("$tmp/calls.txt");
+    $a = $try(['mode' => 'connect'] + $request);
+    same('consultant target (S2): «main» never counted by the engine - Kopia asked through the container\'s own config: its repository refused, disconnected, nothing recorded',
+        ['ad_kopia_wrong_repo', 1, ''],
+        [$a['error'] ?? null, count(preg_grep('/repository disconnect/', $calls())), (string) (backupReadTargets($tf)[$tid]['repo'] ?? '')]);
+    // review piece 1, S1: a repository made elsewhere keeps its maintenance owner - said, and taken over only on the user's word
+    file_put_contents("$tmp/uid", 'dddd000011112222');
+    file_put_contents("$tmp/owner", 'root@elsewhere');
+    @unlink("$tmp/calls.txt");
+    $a = $try(['mode' => 'connect'] + $request);
+    same('consultant target (S1): connected to a repository another client maintains - said (mine false), the owner left alone',
+        [true, ['owner' => 'root@elsewhere', 'identity' => 'root@kopia', 'mine' => false, 'taken' => false], [], 'root@elsewhere'],
+        [$a['ok'] ?? null, $a['facts']['maintenance'] ?? null, array_values(preg_grep('/maintenance set --owner/', $calls())), (string) file_get_contents("$tmp/owner")]);
+    @unlink("$tmp/calls.txt");
+    $a = $try(['mode' => 'connect', 'own_maintenance' => true] + $request);
+    same('consultant target (S1): … with the user\'s word (own_maintenance) this identity takes the maintenance, through the target\'s config file; never --safety',
+        [true, ['owner' => 'root@kopia', 'identity' => 'root@kopia', 'mine' => true, 'taken' => true], ["$cfg maintenance set --owner=root@kopia"], []],
+        [$a['ok'] ?? null, $a['facts']['maintenance'] ?? null, array_values(preg_grep('/maintenance set --owner/', $calls())), array_values(preg_grep('/safety/', $calls()))]);
+    same('consultant target (S1): own_maintenance is a switch - anything else refused', 'bad_request', $try(['mode' => 'connect', 'own_maintenance' => 'yes'] + $request)['error'] ?? null);
     putenv('OFFICE_ADVISOR_DOCKER');
 }
 
