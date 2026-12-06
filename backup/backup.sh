@@ -1,6 +1,12 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - backup.sh                       Version 2.86 - 2026-12-03
+# unraid-backup - backup.sh                       Version 2.87 - 2026-12-06
+#   2.87 Extra backup targets (lib/common.sh section 14): targets.ini beside settings.ini (an older engine never reads it),
+#        each Kopia target its own config file in the one container (--config-file on every call, kopia_target_use) and
+#        its own state (state/target-<id>/); the uniqueIDHex guard before anything is written there (wrong_repo). The
+#        mount phase runs when «main» or any extra target runs (TGT_OK); the Kopia phase in targets_order (a first copy
+#        last); the backup place always goes to every extra target; --target=<id|main>; status.json "targets" (only when
+#        targets.ini has some). No targets.ini: the run of 2.86. The snapshot prefix uso-usb- is reserved.
 #   2.86 A run that waited for a live fetch of the office's Jack Streamer says so (UB_ORDER "waited_live:<seconds>",
 #        lib/common.sh order_load): status.json and history "order" {code: waited_live, seconds}, one log line.
 #   2.85 A stop by signal ends the future-files find and removes the run's files in /tmp (lib/common.sh tmp_files_stop in
@@ -475,7 +481,10 @@
 #                     --kopia-count the offsite repository's snapshots and sources now, as JSON (read only, 2.53)
 #                     --kopia-lock  Object Lock and Kopia's maintenance now -> state/kopia-lock.json (2.56; Kopia read only)
 #                     --kopia-watch does the offsite storage still take writes? -> state/kopia-watch.json (2.68; Kopia's server log only)
-#                     --kopia-accept=<repo>  «yes, this repository is new»: the hold of the Kopia step ends (2.56)
+#                     --kopia-accept=<repo>  «yes, this repository is new»: the hold of the Kopia step ends (2.56;
+#                                  since 2.87 also an extra target's, by its recorded repository)
+#                     --target=<id|main>  a normal run for that target only (2.87): the local part and the partners as
+#                                  ever, Kopia only to that one (main = [kopia] of settings.ini, an id one of targets.ini)
 #   UB_DATA=/path                  another data folder (default <office>/data/unraid-backup)
 #   UB_SETTINGS=/path/settings.ini another settings file
 #   Example: UB_DRY_RUN=1 bash /usr/local/emhttp/plugins/unraid-secretary-office/backup/backup.sh
@@ -515,6 +524,7 @@ for a in "$@"; do
         --dry-run)  UB_DRY_RUN=1 ;;
         --no-kopia) UB_SKIP_KOPIA=1 ;;
         --scheduled) UB_SCHEDULED=1 ;;
+        --target=*) TGT_ONLY="${a#--target=}" ;;
         --about)    jq -nc --arg n "$UB_NAME" --arg v "$UB_VERSION" --argjson i "$UB_INTERFACE" --arg c "$UB_DIR" --arg d "$UB_DATA" \
                         '{name: $n, version: $v, interface: $i, code: $c, data: $d}'; exit 0 ;;
         -h|--help)  usage; exit 0 ;;
@@ -526,6 +536,14 @@ DRY="${UB_DRY_RUN:-0}"
 UB_SCHEDULED="${UB_SCHEDULED:-0}"      # 2.82: started by the plugin's cron (job.sh) - skip_unset
 SKIPK="${UB_SKIP_KOPIA:-0}"
 case "$UB_MODE" in backup|check|unmount|recover|kopia_count|kopia_lock|kopia_watch|kopia_accept) ;; *) echo "UB_MODE=$UB_MODE is unknown"; exit 2 ;; esac
+# 2.87: --target=<id|main> - an id of targets.ini (whatever state it is in tonight), or main; anything else starts nothing
+if [[ -n "$TGT_ONLY" ]]; then
+    [[ "$TGT_ONLY" =~ ^([0-9a-f]{8}|main)$ ]] || { echo "--target=$TGT_ONLY: an 8-hex id of targets.ini or main"; exit 2; }
+    if [[ "$TGT_ONLY" != "main" ]]; then
+        targets_load
+        in_list "$TGT_ONLY" "${TGT_IDS[@]}" || { echo "--target=$TGT_ONLY: no such target in $UB_TARGETS"; exit 2; }
+    fi
+fi
 
 [[ $EUID -eq 0 ]] || { echo "Please run as root."; exit 1; }
 # --recover (2.25): no note of an interrupted run - nothing to do, nothing written; the array being
@@ -590,6 +608,11 @@ if [[ "$UB_MODE" == "kopia_accept" ]]; then
     ub_data_dirs || { echo "Cannot create folders in $UB_DATA"; exit 1; }
     exec 9>>"$UB_STATE/lock"
     flock -n 9 || { jq -nc '{ok: false, why: "busy"}'; exit 0; }
+    # 2.87: the repository recorded for an extra target - its own hold (state/target-<id>/), never «main»'s
+    targets_load
+    for ka_id in "${TGT_IDS[@]}"; do
+        [[ -z "${TGT_PROBLEM[$ka_id]:-}" && "${TGT[$ka_id|repo]:-}" == "$KA_REPO" ]] && { kopia_target_use "$ka_id"; break; }
+    done
     kopia_accept "$KA_REPO"
     exit 0
 fi
@@ -2092,6 +2115,7 @@ pkg_server() {
     # --mounted: what the kernel knows - no raw reads of every device (a busy or sleeping disk held this up for minutes)
     command -v btrfs >/dev/null && timeout 30 btrfs filesystem show --mounted >"$S/btrfs-show.txt" 2>&1
     cp -a "$UB_SETTINGS" "$S/settings.ini" 2>/dev/null
+    [[ -f "$UB_TARGETS" ]] && cp -a "$UB_TARGETS" "$S/targets.ini" 2>/dev/null     # 2.87: the extra targets (no secret in it)
     drift_text >"$S/drift.txt"
     cp -a "$UB_BOOT"/config/shares/*.cfg "$S/shares/" 2>/dev/null
     # templates no container uses any more (Unraid's "Previous Apps") and compose projects
@@ -4310,6 +4334,7 @@ fi
 
 SETTINGS_OK="yes"
 load_settings || { SETTINGS_OK="no"; apply_settings; }
+targets_load                           # 2.87: the extra targets (targets.ini - never part of settings.ini)
 
 if [[ "$UB_MODE" == "unmount" ]]; then
     # Must also work with a missing or broken settings.ini. UB_ARRAY_STOP=1 (the plugin's array-stop hook, 2.25):
@@ -4383,7 +4408,12 @@ drift_check_containers
 drift_check_vms
 drift_check_items
 drift_check_new_local                # what the last run left out as new and is still undecided (section 11)
-if [[ "$SKIPK" != "1" ]]; then drift_check_kopia; else KOPIA_OK="skip"; fi
+if [[ "$SKIPK" != "1" ]]; then
+    # 2.87: a run for one extra target only (--target=<id>) leaves «main» out, as --no-kopia would
+    if [[ -n "$TGT_ONLY" && "$TGT_ONLY" != "main" ]]; then KOPIA_OK="skip"; log "Kopia «main» left out - this run is for target ${TGT[$TGT_ONLY|name]:-$TGT_ONLY} only"
+    else drift_check_kopia; fi
+else KOPIA_OK="skip"; fi
+targets_check                        # 2.87: the extra targets (TGT_OK), each in its own Kopia context; none: nothing at all
 # 2.75: Docker switched off by the user - nothing goes offsite (Kopia runs in a container); a warning, never an error:
 # the user chose it in Unraid's settings (2.54: a server of shares and VMs), the local part and the partners go as usual
 if [[ "$KOPIA_OK" == "docker_off" ]]; then
@@ -4448,6 +4478,15 @@ esac
 # --- Sleeping pools (2.28): left out before anything is planned around them -
 asleep_plan
 
+# --- Extra targets (2.87): the backup place goes to every one of them, whatever its share's mode (its pool is never left
+# out asleep); «main» keeps its rule (the place only with mode = kopia, else the drift place_not_kopia)
+PLAN_TGT_PLACE=""
+if targets_any_ok && [[ -n "$DUMPS_SHARE" && -z "$DUMPS_PROBLEM" ]] && ! in_list "$DUMPS_SHARE" "${PLAN_KOPIA[@]}"; then
+    PLAN_TGT_PLACE="$DUMPS_SHARE"
+    in_list "$DUMPS_SHARE" "${PLAN_MOUNT[@]}" || PLAN_MOUNT+=( "$DUMPS_SHARE" )
+fi
+targets_order
+
 # --- Showing the plan -----------------------------------------------------
 build_stop_tiers
 pool_room_check                      # 2.69: before anything stops - the pools with almost no room holding their data
@@ -4502,6 +4541,11 @@ for it in "${PLAN_KITEMS[@]}"; do
     log "  Kopia:            $it_t '$it_n' (a source of its own)  $hp -> $cp${SKIP_KOPIA[$it_t:$it_n]:+  (SKIPPED: ${SKIP_KOPIA[$it_t:$it_n]})}"
     while IFS='|' read -r it_s it_r; do log "                      $it_s/$it_r"; done < <(kopia_item_parts "$it_t" "$it_n" "$(item_pkg "$it_t" "$it_n")")
 done
+
+for tg in "${TGT_IDS[@]}"; do
+    log "  Target:           ${TGT[$tg|name]} ($tg, ${TGT[$tg|kind]} ${TGT[$tg|mode]}): $([[ "${TGT_OK[$tg]}" == "yes" ]] && echo "planned" || echo "left out (${TGT_OK[$tg]})")$([[ -n "${TGT_FIRST[$tg]:-}" ]] && echo ", first copy")"
+done
+(( ${#TGT_IDS[@]} )) && log "  Kopia order:      ${TGT_ORDER[*]}${PLAN_TGT_PLACE:+ (the backup place '$PLAN_TGT_PLACE' to the extra targets)}"
 
 KOPIA_ORDER=()              # the Kopia phase's sources in their order (2.25, kopia_order): "name|kind|item|folder|bytes|from"
 if [[ "$KOPIA_OK" == "yes" && "$SKIPK" != "1" ]]; then
@@ -4663,8 +4707,8 @@ asleep_nights "${ST_ASLEEP_SHARES[@]}"
 # --- Partners (2.27): this run's snapshots to the partner offices, before Kopia's long upload ---
 (( ${#ST_PARTNER_PLAN[@]} )) && partner_phase
 
-# --- Mounting (only when Kopia really runs this time) -----------------------
-if [[ "$KOPIA_OK" == "yes" && "$SKIPK" != "1" ]]; then
+# --- Mounting (only when Kopia really runs this time: «main» or, 2.87, an extra target) ---
+if [[ "$SKIPK" != "1" ]] && { [[ "$KOPIA_OK" == "yes" ]] || targets_any_ok; }; then
     next_phase "mounting"
     log "Mounting snapshots under $MOUNT_ROOT ..."
     mkdir -p "$MOUNT_ROOT"
@@ -4674,6 +4718,7 @@ if [[ "$KOPIA_OK" == "yes" && "$SKIPK" != "1" ]]; then
     for s in "${PLAN_MOUNT[@]}"; do
         if mount_share "$s"; then log "  $s (${SHARE_MOUNTED[$s]})"
         elif in_list "$s" "${PLAN_KOPIA[@]}"; then err "Share '$s' could not be mounted - it is not backed up"
+        elif [[ "$s" == "$PLAN_TGT_PLACE" ]]; then err "The backup place '$s' could not be mounted - it does not go to the extra targets"
         else warn "Share '$s' could not be mounted - the apps' and VMs' parts in it are left out"; fi
     done
     for it in "${PLAN_KITEMS[@]}"; do
@@ -4700,11 +4745,11 @@ kopia_one() { # kopia_one <name> <container path> [<snapshot create's tags: --ta
     KOPIA_LAST_OK=0
     t0="$(date +%s)"
     if [[ -n "$KOPIA_STALLED" ]]; then           # 2.68: the storage takes nothing - each upload would only wait as long
-        log "Kopia: $name skipped - the offsite storage took nothing since $(date -d "@$KOPIA_STALL_AT" '+%H:%M')"
+        log "$KOPIA_LABEL: $name skipped - the offsite storage took nothing since $(date -d "@$KOPIA_STALL_AT" '+%H:%M')"
         kopia_skip "$name"; return 0
     fi
-    log "Kopia: $name  ($cp)"
-    ST_KOPIA_CUR="$name"; ST_KOPIA_CUR_T="$t0"; status_write
+    log "$KOPIA_LABEL: $name  ($cp)"
+    kopia_cur_set "$name" "$t0"; status_write          # 2.87: «main»'s in the kopia block, an extra target's in targets
     # In the background + wait: a signal (abort) interrupts wait at once,
     # while bash waits for a foreground command until it ends -
     # with Kopia that can be hours. kopia_stop then ends it.
@@ -4739,7 +4784,10 @@ kopia_one() { # kopia_one <name> <container path> [<snapshot create's tags: --ta
     kill "$w" 2>/dev/null; wait "$w" 2>/dev/null
     KOPIA_PID=""; KOPIA_CP=""
     # it ended badly just as the array stop began (Docker going): interrupted by the stop, not failed
-    if (( rc != 0 )) && array_stopping; then ST_KOPIA_INTERRUPTED="$name"; array_stop_check "Kopia ended with exit code $rc"; fi
+    if (( rc != 0 )) && array_stopping; then
+        [[ "$KOPIA_TGT" == "main" ]] && ST_KOPIA_INTERRUPTED="$name"
+        array_stop_check "Kopia ended with exit code $rc"
+    fi
     secs=$(( $(date +%s) - t0 ))
     if (( stalled )); then
         # 2.68: not an error of this server - a warning in the office's words; the later uploads and Kopia steps don't wait
@@ -4749,22 +4797,26 @@ kopia_one() { # kopia_one <name> <container path> [<snapshot create's tags: --ta
         warn_code kopia_stalled "Kopia took nothing for $(( UB_KOPIA_STALL / 60 )) min - the upload of '$name' was ended; nothing more goes offsite in this run (the offsite storage takes no writes since $(date -d "@$KS_AT" '+%Y-%m-%d %H:%M'))" \
             name="$name" minutes="$(( UB_KOPIA_STALL / 60 ))" since="$(date -d "@$KS_AT" '+%Y-%m-%d %H:%M')"
     elif [[ $rc -eq 0 ]]; then KOPIA_DONE=$((KOPIA_DONE+1)); KOPIA_LAST_OK=1; log "  ok ($secs s)"; kopia_watch_run ok
-    else KOPIA_FAILED=$((KOPIA_FAILED+1)); err "Kopia snapshot of '$name' failed (exit code $rc)"; fi
-    ST_KOPIA_DONE+=( "$name|$([[ $rc -eq 0 ]] && echo 1 || echo 0)|$secs|$(date +%s)" )
-    ST_KOPIA_CUR=""; status_write
+    else KOPIA_FAILED=$((KOPIA_FAILED+1)); err "$KOPIA_LABEL snapshot of '$name' failed (exit code $rc)"; fi
+    kopia_done_add "$name|$([[ $rc -eq 0 ]] && echo 1 || echo 0)|$secs|$(date +%s)"
+    kopia_cur_set "" 0; status_write
 }
 
 kopia_skip() { # source not backed up, without Kopia having run
     KOPIA_FAILED=$((KOPIA_FAILED+1))
-    ST_KOPIA_DONE+=( "$1|0|0|$(date +%s)" ); status_write
+    kopia_done_add "$1|0|0|$(date +%s)"; status_write
 }
+
+# 2.87: files dated in the future are looked for once per source and run, after its first good upload (any target)
+declare -A FUTURE_LOOKED=()
+future_once() { [[ -n "${FUTURE_LOOKED[$1]:-}" ]] && return 0; FUTURE_LOOKED[$1]=1; future_look "$1" "$2"; }
 
 # kopia_item_one <kind> <name> <folder>  - an app's or a VM's own source
 kopia_item_one() {
     local t="$1" n="$2" f="$3" key="$1:$2" cp mp c_mp missing sh split=""
     array_stop_check "before Kopia: $key"
-    if [[ -n "${SKIP_KOPIA[$key]:-}" ]]; then err "Kopia: $t '$n' skipped - ${SKIP_KOPIA[$key]}"; kopia_skip "$key"; return 0; fi
-    cp="$(k_path "$(item_hostpath "$t" "$f")")" || { err "Kopia: $t '$n' is not mapped into the container"; kopia_skip "$key"; return 0; }
+    if [[ -n "${SKIP_KOPIA[$key]:-}" ]]; then err "$KOPIA_LABEL: $t '$n' skipped - ${SKIP_KOPIA[$key]}"; kopia_skip "$key"; return 0; fi
+    cp="$(k_path "$(item_hostpath "$t" "$f")")" || { err "$KOPIA_LABEL: $t '$n' is not mapped into the container"; kopia_skip "$key"; return 0; }
     [[ -n "${ITEM_MPS[$key]:-}" ]] || { kopia_skip "$key"; return 0; }
     # never an empty folder: every part must be visible inside the container
     missing=""
@@ -4782,16 +4834,16 @@ kopia_item_one() {
         < <(kopia_item_parts "$t" "$n" "$(item_pkg "$t" "$n")")
     kopia_item_tags "$split"
     kopia_one "$key" "$cp" "${KT_ARGS[@]}"
-    if (( KOPIA_LAST_OK )); then future_look "$n" "$(item_hostpath "$t" "$f")"; fi     # 2.79: files dated in the future
+    if (( KOPIA_LAST_OK )); then future_once "$n" "$(item_hostpath "$t" "$f")"; fi     # 2.79: files dated in the future
 }
 
 # kopia_share_one <share>
 kopia_share_one() {
     local s="$1" hp cp mp c_mp missing
     array_stop_check "before Kopia: $s"
-    if [[ -n "${SKIP_KOPIA[$s]:-}" ]]; then err "Kopia: '$s' skipped - ${SKIP_KOPIA[$s]}"; kopia_skip "$s"; return 0; fi
+    if [[ -n "${SKIP_KOPIA[$s]:-}" ]]; then err "$KOPIA_LABEL: '$s' skipped - ${SKIP_KOPIA[$s]}"; kopia_skip "$s"; return 0; fi
     hp="$(share_kopia_hostpath "$s")"
-    cp="$(k_path "$hp")" || { err "Kopia: '$s' is not mapped into the container"; kopia_skip "$s"; return 0; }
+    cp="$(k_path "$hp")" || { err "$KOPIA_LABEL: '$s' is not mapped into the container"; kopia_skip "$s"; return 0; }
     if [[ -z "${SHARE_MOUNTED[$s]:-}" ]]; then kopia_skip "$s"; return 0; fi
     # Never back up an empty folder: the mount must be there inside the container
     missing=""
@@ -4807,7 +4859,7 @@ kopia_share_one() {
     [[ "${SHARE_MOUNTED[$s]}" == "live" ]] && log "  (live: '$s' is read without a snapshot)"
     kopia_share_tags "$s" "${SHARE_MOUNTED[$s]}"           # 2.80: how it was put together (Mr. Restori needn't guess)
     kopia_one "$s" "$cp" "${KT_ARGS[@]}"
-    if (( KOPIA_LAST_OK )); then future_look "$s" "$hp"; fi                               # 2.79: files dated in the future
+    if (( KOPIA_LAST_OK )); then future_once "$s" "$hp"; fi                               # 2.79: files dated in the future
 }
 
 # kopia_flash_one  - the flash's ZFS snapshot (only when /boot is on ZFS); its snapshot or mount failed: not backed up
@@ -4830,34 +4882,151 @@ kopia_flash_one() {
     kopia_one "flash" "$cp"
 }
 
+# «main»'s Kopia step - as up to 2.86
+kopia_main_phase() {
+    if [[ "$KOPIA_OK" == "off" ]]; then
+        log "Kopia switched off - local snapshots and dumps are done."
+    elif [[ "$KOPIA_OK" == "docker_off" ]]; then
+        log "Kopia skipped - Docker is switched off (see the warning above): nothing went offsite; local snapshots, packages and partners are done."
+    elif [[ "$KOPIA_OK" == "held" ]]; then
+        log "Kopia held - the repository is suddenly empty (see above): nothing went offsite; local snapshots, packages and partners are done."
+    elif [[ "$KOPIA_OK" == "skip" ]]; then
+        log "Kopia «main» left out - this run is for one target only (--target)."
+    elif [[ "$KOPIA_OK" == "yes" ]]; then
+        # in the plan's order (kopia_order, 2.25): the flash, the apps, then the shares and VMs, the smallest first
+        for ko in "${KOPIA_ORDER[@]}"; do
+            IFS='|' read -r _ ko_kind ko_item ko_folder _ <<<"$ko"
+            case "$ko_kind" in
+                flash) kopia_flash_one ;;
+                app|vm) kopia_item_one "$ko_kind" "$ko_item" "$ko_folder" ;;
+                share) kopia_share_one "$ko_item" ;;
+            esac
+        done
+        if [[ -z "$KOPIA_STALLED" ]]; then   # 2.68: a storage that takes nothing - Kopia not asked again in this run
+            kopia_count_save run             # 2.53: what the next run (and the Night Watchman) compares with
+            kopia_lock_save                  # 2.56: Object Lock and Kopia's maintenance (Mr. Backupsy's checks judge it)
+        fi
+        [[ $KOPIA_FAILED -gt 0 ]] && ub_tell kopia_incomplete warning "Log: $LOG_FILE" "Not everything went offsite" \
+            "$KOPIA_FAILED source(s) not backed up offsite, $KOPIA_DONE done. Mr. Backupsy's page shows the details." "n=$KOPIA_FAILED" "done=$KOPIA_DONE"
+    fi
+}
+
+# 2.87: the backup place didn't go to this target tonight - a new server is set up from it (Mr. Restori)
+target_place_missing() { # <id>
+    local l
+    [[ -n "$DUMPS_SHARE" ]] || return 1
+    while IFS= read -r l; do [[ "${l%%|*}" == "$DUMPS_SHARE" && "$(cut -d'|' -f2 <<<"$l")" == "1" ]] && return 1; done <<<"${TGT_DONE_L[$1]:-}"
+    return 0
+}
+# target_kopia_order - the extra target's sources in kopia_order's order, the backup place among the shares
+target_kopia_order() {
+    local -a pk=( "${PLAN_KOPIA[@]}" )
+    [[ -n "$PLAN_TGT_PLACE" ]] && pk+=( "$PLAN_TGT_PLACE" )
+    local -a PLAN_KOPIA=( "${pk[@]}" )
+    kopia_order
+}
+# target_policies_align - an extra target's policies made as settings.ini wants them (the same rules as «main»'s, with
+# the new folders' of this run - no setup step for an extra target): the root's refused = nothing goes there (1); a
+# source whose own ignore rules are refused is left out for this target
+target_policies_align() {
+    local kind hpath share cpath key line
+    local -a lines=()
+    kopia_policies_load
+    mapfile -t lines < <(kopia_targets)
+    for line in "${lines[@]}"; do
+        IFS='|' read -r kind hpath share <<<"$line"
+        [[ -n "$kind" ]] || continue
+        cpath="$(k_path "$hpath")" || continue
+        if kopia_policy_eval "$cpath" "$kind" "$(kopia_want_ignores "$kind" "$share")" "$(kopia_want_retention "$kind" "$share")" \
+                "$([[ "$kind" == "share" ]] && printf '%s' "${NEW_GOING[$share]:-}")"; then
+            [[ "$kind" == "flash" ]] && FLASH_NEVER_OK="yes"
+            continue
+        fi
+        if kopia_x policy set "$KOPIA_ID:$cpath" "${KP_ARGS[@]}" >>"${LOG_FILE:-/dev/null}" 2>&1; then
+            log "  $KOPIA_LABEL policy $cpath: ${KP_ARGS[*]}"
+            [[ "$kind" == "flash" ]] && FLASH_NEVER_OK="yes"
+            continue
+        fi
+        if [[ "$kind" == "root" ]]; then
+            err "$KOPIA_LABEL: the policy for $cpath could not be set (schedule, child datasets, compression, the ignore rules for all) - nothing goes there (see $LOG_FILE)"
+            return 1
+        fi
+        key="$share"; [[ "$kind" == "app" || "$kind" == "vm" ]] && key="$kind:$share"
+        if [[ "$kind" != "flash" && -n "$KP_MISSING" ]]; then
+            SKIP_KOPIA[$key]="its policy there would not take its ignore rules"
+        else
+            warn "$KOPIA_LABEL: the policy for $cpath could not be set as settings.ini wants it (see $LOG_FILE)"
+        fi
+    done
+    return 0
+}
+# target_kopia_phase <id> - one extra target's Kopia step in its own context (kopia_target_use): its hold, its policies,
+# the sources in their order and the backup place, its count and lock record; the result in status.json targets and
+# state/target-<id>/result.json. «main»'s SKIP_KOPIA reasons (its policies) are not this target's
+target_kopia_phase() {
+    local id="$1" name="${TGT[$1|name]}" ko ko_kind ko_item ko_folder l
+    local -a order=()
+    local -A skip_main=()
+    if [[ "${TGT_OK[$id]:-}" != "yes" ]]; then
+        [[ "${TGT_OK[$id]:-}" =~ ^(other_target|skip)$ ]] || log "Kopia → $name: left out (${TGT_OK[$id]:-?})"
+        return 0
+    fi
+    array_stop_check "before Kopia → $name"
+    for l in "${!SKIP_KOPIA[@]}"; do skip_main[$l]="${SKIP_KOPIA[$l]}"; done
+    SKIP_KOPIA=()
+    kopia_target_use "$id"
+    TGT_RESULT[$id]="running"; TGT_STARTED[$id]="$(date +%s)"; status_write
+    log "$KOPIA_LABEL: $KOPIA_ID, repository $KOPIA_REPO_ID$([[ -n "${TGT_FIRST[$id]:-}" ]] && echo " - its first copy")"
+    kopia_emptied_check
+    if [[ "$KOPIA_HELD" == "yes" ]]; then
+        TGT_OK[$id]="held"; TGT_RESULT[$id]="failed"
+        log "$KOPIA_LABEL held - the repository is suddenly empty (see above): nothing went there"
+    elif ! target_policies_align; then
+        TGT_OK[$id]="policy"; TGT_RESULT[$id]="failed"
+    else
+        kopia_sizes_load
+        mapfile -t order < <(target_kopia_order)
+        for ko in "${order[@]}"; do
+            IFS='|' read -r _ ko_kind ko_item ko_folder _ <<<"$ko"
+            case "$ko_kind" in
+                flash) kopia_flash_one ;;
+                app|vm) kopia_item_one "$ko_kind" "$ko_item" "$ko_folder" ;;
+                share) kopia_share_one "$ko_item" ;;
+            esac
+        done
+        if [[ -z "$KOPIA_STALLED" ]]; then kopia_count_save run; kopia_lock_save; fi
+        if (( KOPIA_FAILED == 0 )); then TGT_RESULT[$id]="ok"
+        elif (( KOPIA_DONE > 0 )); then TGT_RESULT[$id]="warnings"
+        else TGT_RESULT[$id]="failed"; fi
+        if target_place_missing "$id"; then
+            warn "The backup place '$DUMPS_SHARE' did not go to $name tonight - a new server could not be set up from it"
+            [[ "${TGT_RESULT[$id]}" == "ok" ]] && TGT_RESULT[$id]="warnings"
+        fi
+        log "$KOPIA_LABEL: $KOPIA_DONE source(s) done, $KOPIA_FAILED not"
+    fi
+    TGT_FINISHED[$id]="$(date +%s)"
+    kopia_silent && rm -f "$(kopia_silent_file)"
+    kopia_cur_set "" 0
+    target_result_write "$id"
+    kopia_target_use main
+    SKIP_KOPIA=()
+    for l in "${!skip_main[@]}"; do SKIP_KOPIA[$l]="${skip_main[$l]}"; done
+    status_write
+}
+
 if [[ "$SKIPK" == "1" ]]; then
     log "Kopia skipped (UB_SKIP_KOPIA=1)."
-elif [[ "$KOPIA_OK" == "off" ]]; then
-    log "Kopia switched off - local snapshots and dumps are done."
-elif [[ "$KOPIA_OK" == "docker_off" ]]; then
-    log "Kopia skipped - Docker is switched off (see the warning above): nothing went offsite; local snapshots, packages and partners are done."
-elif [[ "$KOPIA_OK" == "held" ]]; then
-    log "Kopia held - the repository is suddenly empty (see above): nothing went offsite; local snapshots, packages and partners are done."
-elif [[ "$KOPIA_OK" == "yes" ]]; then
-    next_phase "kopia"
-    kopia_mountinfo_load
-    # new folders of the shares going to Kopia stay local until the user decided (section 11)
-    new_local_run
-    # in the plan's order (kopia_order, 2.25): the flash, the apps, then the shares and VMs, the smallest first
-    for ko in "${KOPIA_ORDER[@]}"; do
-        IFS='|' read -r _ ko_kind ko_item ko_folder _ <<<"$ko"
-        case "$ko_kind" in
-            flash) kopia_flash_one ;;
-            app|vm) kopia_item_one "$ko_kind" "$ko_item" "$ko_folder" ;;
-            share) kopia_share_one "$ko_item" ;;
-        esac
-    done
-    if [[ -z "$KOPIA_STALLED" ]]; then   # 2.68: a storage that takes nothing - Kopia not asked again in this run
-        kopia_count_save run             # 2.53: what the next run (and the Night Watchman) compares with
-        kopia_lock_save                  # 2.56: Object Lock and Kopia's maintenance (Mr. Backupsy's checks judge it)
+else
+    if [[ "$KOPIA_OK" == "yes" ]] || targets_any_ok; then
+        next_phase "kopia"
+        if [[ "$KOPIA_OK" == "yes" ]]; then kopia_mountinfo_load; else kopia_mountinfo_load "$TGT_CONTAINER"; fi
+        # new folders of the shares going to Kopia stay local until the user decided (section 11)
+        new_local_run
     fi
-    [[ $KOPIA_FAILED -gt 0 ]] && ub_tell kopia_incomplete warning "Log: $LOG_FILE" "Not everything went offsite" \
-        "$KOPIA_FAILED source(s) not backed up offsite, $KOPIA_DONE done. Mr. Backupsy's page shows the details." "n=$KOPIA_FAILED" "done=$KOPIA_DONE"
+    # 2.87: «main» and the extra targets in their order (targets_order; no targets.ini: «main» alone, as ever)
+    for tg in "${TGT_ORDER[@]}"; do
+        if [[ "$tg" == "main" ]]; then kopia_main_phase; else target_kopia_phase "$tg"; fi
+    done
 fi
 
 # --- Unmounting and cleaning up --------------------------------------------
@@ -4916,6 +5085,9 @@ RUN_SIZE="$(human "$ST_DUMP_BYTES")"
 } >"$UB_STATE/last-run"
 
 if is_yes "$KOPIA_ENABLED"; then KSUM="Kopia ${KOPIA_DONE} ok/${KOPIA_FAILED} failed"; else KSUM="Kopia off"; fi
+for tg in "${TGT_IDS[@]}"; do      # 2.87: the extra targets that ran, by their names
+    [[ "${TGT_RESULT[$tg]:-}" =~ ^(ok|warnings|failed)$ ]] && KSUM+=", ${TGT[$tg|name]} ${TGT_RESULT[$tg]}"
+done
 # The notification's long text (mail-layout, 2026-10-09): a headline - the result and the times that matter -, errors
 # and warnings under it, then a section per part of the run (an UPPERCASE title, one item per line, indented); Kopia's
 # list trimmed to every failed source and the 4 longest (the full list stays in the log); word lists wrapped

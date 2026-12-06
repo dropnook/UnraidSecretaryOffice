@@ -6596,8 +6596,8 @@ function setupGeneral(plan) {
   const box = el('div', 'bk-form');
   const zfs = plan.bases.some((b) => b.fs === 'zfs');
   const btrfs = plan.bases.some((b) => b.fs === 'btrfs');
-  // like the engine's snap_prefix_ok(): words joined by -, ends with -; never Ms. Snapshotini's uso-plan- / auto-
-  if (zfs) box.appendChild(Office.place('setup.g_prefix', field(T('setup.g_prefix'), textInput('general|snap_prefix', /^(?!uso-plan-|auto-)[a-z0-9_]+(?:-[a-z0-9_]+)*-$/), T('setup.g_prefix_hint'))));
+  // like the engine's snap_prefix_ok(): words joined by -, ends with -; never Ms. Snapshotini's uso-plan- / auto-, never the USB targets' uso-usb-
+  if (zfs) box.appendChild(Office.place('setup.g_prefix', field(T('setup.g_prefix'), textInput('general|snap_prefix', /^(?!uso-plan-|uso-usb-|auto-)[a-z0-9_]+(?:-[a-z0-9_]+)*-$/), T('setup.g_prefix_hint'))));
   if (btrfs) {
     box.appendChild(Office.place('setup.g_btrfs_free', field(T('setup.g_btrfs_free'), textInput('btrfs|min_free_gb', /^\d+$/), T('setup.g_btrfs_free_hint'))));
     // a snapshot needs the disk awake: with every disk, those that sleep at night are woken for it (2026-10-07)

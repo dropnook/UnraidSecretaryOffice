@@ -26,7 +26,7 @@
 
 # shellcheck disable=SC2034   # many variables are only used in the scripts
 
-UB_VERSION="2.86"
+UB_VERSION="2.87"
 UB_NAME="unraid-backup"
 UB_USER_SCRIPT="unraid-secretary-office_backup"   # the User Scripts entry setup.sh offers outside the plugin (was unraid-backup)
 # What the office creates in numbers is named uso-... (Unraid Secretary Office); places keep the long
@@ -95,6 +95,17 @@ fi
 UB_DATA="${UB_DATA:-$(cd "$UB_DIR/.." && pwd -P)/data/$UB_NAME}"
 UB_SETTINGS="${UB_SETTINGS:-$UB_DATA/settings.ini}"
 UB_STATE="$UB_DATA/state"
+# 2.87: extra backup targets live in targets.ini beside settings.ini - a file of its own, so an older engine (its
+# cfg_validate refuses unknown sections) never sees them; only targets_load reads it, never cfg_load
+UB_TARGETS="${UB_TARGETS:-${UB_SETTINGS%/*}/targets.ini}"
+# The Kopia context every Kopia call works in (2.87, kopia_target_use): "main" = the container's own repository - no
+# --config-file, its state in state/ as ever; an extra target = its own config file (KOPIA_CFG_ARGS, put right after
+# --no-progress in every call) and its own state folder state/target-<id>/ (KOPIA_STATE; empty = UB_STATE)
+KOPIA_TGT="main"
+KOPIA_STATE=""
+KOPIA_CFG_ARGS=()
+KOPIA_CFG_PATH=""
+KOPIA_LABEL="Kopia"
 UB_LOGS="$UB_DATA/logs"
 UB_DUMPS="$UB_DATA/dumps"      # the backup place - set from [general] dumps_share (apply_settings)
 # Private staging area for mounts Kopia should not see (ZFS layers)
@@ -657,6 +668,8 @@ cfg_validate() {
     _val "general|snap_prefix"   '^[a-z0-9_]+(-[a-z0-9_]+)*-$' "lower-case letters/digits, words joined by -, ends with -"
     # Ms. Snapshotini's schedules name theirs uso-plan-<plan>-...: never the engine's prefix (its retention would take them)
     [[ "$(cfg "general|snap_prefix")" == uso-plan-* ]] && CFG_ERRORS+=( "general|snap_prefix = '$(cfg "general|snap_prefix")' is invalid (uso-plan- belongs to Ms. Snapshotini's schedules)" )
+    # 2.87: uso-usb- names the snapshots on an unencrypted USB target (its own retention takes only those)
+    [[ "$(cfg "general|snap_prefix")" == uso-usb-* ]] && CFG_ERRORS+=( "general|snap_prefix = '$(cfg "general|snap_prefix")' is invalid (uso-usb- belongs to the USB targets' copies)" )
     _val "general|mount_root"    "^$UB_MNT/([^/]+|addons/[^/]+/[^/]+)$" "directly under $UB_MNT or $UB_MNT/addons/<name>/"
     _val "general|view_root"     "^$UB_MNT/([^/]+|addons/[^/]+/[^/]+)$" "directly under $UB_MNT or $UB_MNT/addons/<name>/"
     _val "zfs|retention"         '^[0-9]+ [0-9]+ [0-9]+$'   "three numbers: daily weekly monthly"
@@ -1664,8 +1677,8 @@ plan_build() {
         [[ "$meth" == "none" ]] && continue
         # 2.69: deleted in Unraid, only its snapshots keep the dataset - no new snapshot, no Kopia (said by the drift)
         share_deleted_left "$s" && { PLAN_DELETED+=( "$s" ); continue; }
-        # mode=kopia with Kopia switched off = local snapshot only
-        [[ "$mode" == "kopia" ]] && is_yes "$KOPIA_ENABLED" && PLAN_KOPIA+=( "$s" )
+        # mode=kopia with Kopia switched off = local snapshot only (2.87: kopia = to every target - "main" or an extra one)
+        [[ "$mode" == "kopia" ]] && kopia_any && PLAN_KOPIA+=( "$s" )
         [[ "$meth" == "snap" ]] || continue
         PLAN_SNAP+=( "$s" )
         ret="$(share_retention "$s")"
@@ -1843,19 +1856,20 @@ kopia_x() {
         log_file "  Kopia not asked (it did not answer before): kopia $1 ..."
         return 124
     fi
-    UB_EXEC_LIMIT="$t" docker exec -u "$KOPIA_RUN_UID" "${e[@]}" "$KOPIA_CONTAINER" kopia --no-progress "$@"; rc=$?
+    UB_EXEC_LIMIT="$t" docker exec -u "$KOPIA_RUN_UID" "${e[@]}" "$KOPIA_CONTAINER" kopia --no-progress "${KOPIA_CFG_ARGS[@]}" "$@"; rc=$?
     [[ -n "$UB_EXEC_TIMED_OUT" && "${UB_DOCKER_LONG:-0}" != "1" ]] && kopia_silent_mark "$UB_EXEC_TIMED_OUT" "$1"
     return "$rc"
 }
 # The mark lives in state/ (the scripts call Kopia in subshells too), for this process alone: its pid in the name, a
 # token of this start inside - a mark an earlier process of the same pid left is never taken for this one's
 UB_KOPIA_SILENT_ID="$$.$(date +%s).$RANDOM"
-kopia_silent_file() { printf '%s/.kopia-silent.%s' "$UB_STATE" "$$"; }
+# 2.87: per Kopia context (KOPIA_STATE) - a repository that doesn't answer never silences another one
+kopia_silent_file() { printf '%s/.kopia-silent.%s' "${KOPIA_STATE:-$UB_STATE}" "$$"; }
 kopia_silent() { local m; m="$(cat "$(kopia_silent_file)" 2>/dev/null)" && [[ "${m%% *}" == "$UB_KOPIA_SILENT_ID" ]]; }
 kopia_silent_seconds() { local m; m="$(cat "$(kopia_silent_file)" 2>/dev/null)"; m="${m#* }"; printf '%s' "${m%% *}"; }
 kopia_silent_mark() { # <seconds> <what Kopia was asked>
     kopia_silent && return 0
-    find "$UB_STATE" -maxdepth 1 -name '.kopia-silent.*' -mmin +1440 -delete 2>/dev/null     # older processes' marks
+    find "${KOPIA_STATE:-$UB_STATE}" -maxdepth 1 -name '.kopia-silent.*' -mmin +1440 -delete 2>/dev/null     # older processes' marks
     printf '%s %s %s\n' "$UB_KOPIA_SILENT_ID" "$1" "$2" >"$(kopia_silent_file)" 2>/dev/null
     log_file "  Kopia did not answer within $1 s (kopia $2 ...) - no further Kopia step waits for it"
 }
@@ -1865,7 +1879,9 @@ kopia_detect_uid() {
     local u cfgp
     u="$(docker top "$KOPIA_CONTAINER" -eo pid,uid,args 2>/dev/null \
          | awk '($3 ~ /(^|\/)kopia$/) && $4 == "server" {print $2; exit}')"
-    if [[ -z "$u" ]]; then
+    if [[ -z "$u" && -n "$KOPIA_CFG_PATH" ]]; then
+        u="$(docker exec "$KOPIA_CONTAINER" stat -c %u "$KOPIA_CFG_PATH" 2>/dev/null)"    # 2.87: an extra target's own file
+    elif [[ -z "$u" ]]; then
         cfgp="$(docker exec "$KOPIA_CONTAINER" sh -c 'printf %s "${KOPIA_CONFIG_PATH:-$HOME/.config/kopia/repository.config}"' 2>/dev/null)"
         u="$(docker exec "$KOPIA_CONTAINER" stat -c %u "$cfgp" 2>/dev/null)"
     fi
@@ -1982,7 +1998,7 @@ kopia_sizes_load() {
     while IFS=$'\t' read -r p b; do
         [[ -n "$p" ]] && is_uint "$b" && KSIZE[$p]="$b"
     done < <(timeout "${UB_KOPIA_LIST_TIMEOUT:-60}" docker exec -u "$KOPIA_RUN_UID" "${e[@]}" "$KOPIA_CONTAINER" \
-                 kopia --no-progress snapshot list --all --json 2>/dev/null \
+                 kopia --no-progress "${KOPIA_CFG_ARGS[@]}" snapshot list --all --json 2>/dev/null \
              | jq -r --arg u "$KOPIA_USER" --arg h "$KOPIA_HOST" '
                  def size: (.stats.totalSize // .rootEntry.summ.size // null) | if type == "number" then floor else null end;
                  [.[]? | select(.source.userName == $u and .source.host == $h)]
@@ -2016,7 +2032,7 @@ kopia_count_load() {
     KOPIA_LIST_TMP="$(mktemp "${TMPDIR:-/tmp}/.uso-kopia-list.XXXXXX" 2>/dev/null)" || KOPIA_LIST_TMP=""
     err="${KOPIA_LIST_TMP:-/dev/null}"
     if ! js="$(timeout "${UB_KOPIA_LIST_TIMEOUT:-60}" docker exec -u "$KOPIA_RUN_UID" "${e[@]}" "$KOPIA_CONTAINER" \
-              kopia --no-progress snapshot list --all --json 2>"$err")"; then
+              kopia --no-progress "${KOPIA_CFG_ARGS[@]}" snapshot list --all --json 2>"$err")"; then
         [[ "$err" != /dev/null ]] && grep -q 'BLOB not found' "$err" 2>/dev/null && KC_BLOB_GONE="yes"
         [[ "$err" != /dev/null ]] && rm -f "$err"; KOPIA_LIST_TMP=""
         return 1
@@ -2037,7 +2053,7 @@ kopia_count_json() {
 # kopia_count_save <by> - counted anew and kept (a new file + mv); Kopia not answering leaves the last record as it is
 kopia_count_save() {
     kopia_count_load || { log "  Kopia's snapshots not counted (it didn't answer) - the last count stays"; return 0; }
-    local tmp="$UB_STATE/.kopia-count.json.$$"
+    local tmp="${KOPIA_STATE:-$UB_STATE}/.kopia-count.json.$$"
     if kopia_count_json "$1" >"$tmp" 2>/dev/null; then chmod 600 "$tmp"; mv -f "$tmp" "$KC_FILE"; else rm -f "$tmp"; fi
     return 0
 }
@@ -2052,7 +2068,7 @@ kopia_reach_save() { # kopia_reach_save unreachable|ok
         if [[ -e "$KR_FILE" || -L "$KR_FILE" ]]; then rm -f "$KR_FILE"; log "  Kopia reaches its repository again - no longer «offsite unreachable»"; fi
         return 0
     fi
-    local now old since="" run="" tmp="$UB_STATE/.kopia-reach.json.$$"
+    local now old since="" run="" tmp="${KOPIA_STATE:-$UB_STATE}/.kopia-reach.json.$$"
     now="$(date +%s)"
     if [[ -f "$KR_FILE" && ! -L "$KR_FILE" ]]; then
         old="$(jq -r 'select(.v == 1 and (.since | type == "number") and (.run | type == "string")) | "\(.since)\u001f\(.run)"' "$KR_FILE" 2>/dev/null)"
@@ -2152,7 +2168,7 @@ kopia_held_load() {
 }
 # kopia_held_write <repo> <identity> <before> <now> <sources before> <sources now> <when> <gone yes|no> - a new file + mv
 kopia_held_write() {
-    local tmp="$UB_STATE/.kopia-held.json.$$"
+    local tmp="${KOPIA_STATE:-$UB_STATE}/.kopia-held.json.$$"
     if jq -nc --arg repo "$1" --arg identity "$2" --argjson before "$3" --argjson now "$4" --argjson sb "${5:-0}" --argjson sn "${6:-0}" \
             --argjson when "$7" --argjson time "$(date +%s)" --arg storage "${KOPIA_STORAGE:-}" --arg gone "$8" \
             '{v: 1, repo: $repo, identity: $identity, storage: $storage, before: $before, now: $now, sources_before: $sb,
@@ -2173,7 +2189,7 @@ kopia_held_end() {
 # asked now), and once: the record then says 0 (by gone); the hold (2.56) keeps the page saying it
 kopia_gone_check() {
     [[ "${KOPIA_FORMAT_GONE:-no}" == "yes" && -f "$KC_FILE" && ! -L "$KC_FILE" ]] || return 0
-    local j was ws wt when tmp="$UB_STATE/.kopia-count.json.$$"
+    local j was ws wt when tmp="${KOPIA_STATE:-$UB_STATE}/.kopia-count.json.$$"
     j="$(jq -c 'select(.v == 1 and (.repo | type == "string") and (.identity | type == "string") and (.snapshots | type == "number")
         and (.time | type == "number"))' "$KC_FILE" 2>/dev/null)"
     read -r was wt ws <<<"$(jq -r '"\(.snapshots | floor) \(.time | floor) \(.sources // 0 | floor)"' <<<"$j" 2>/dev/null)"
@@ -2266,7 +2282,7 @@ kopia_emptied_check() {
 # ends, the count is taken as it was when held (kopia-count.json by accepted, before/when kept): what the next run and the
 # Night Watchman compare with. Prints the answer as JSON; behind the engine's lock (taken by the caller)
 kopia_accept() {
-    local tmp="$UB_STATE/.kopia-count.json.$$"
+    local tmp="${KOPIA_STATE:-$UB_STATE}/.kopia-count.json.$$"
     kopia_held_load || { jq -nc '{ok: false, why: "none"}'; return 0; }
     [[ "$(jq -r '.repo' <<<"$KH_JSON")" == "$1" ]] || { jq -nc '{ok: false, why: "other"}'; return 0; }
     if jq -c --argjson time "$(date +%s)" '{v: 1, repo, identity, storage: (.storage // ""), time: $time, snapshots: (.now | floor),
@@ -2294,7 +2310,7 @@ kopia_lock_json() {
     [[ "$KOPIA_CONNECTED" == "yes" ]] || return 1
     [[ "$KOPIA_RUN_UID" != "0" ]] && e=( -e HOME=/tmp )
     info="$(timeout "${UB_KOPIA_LIST_TIMEOUT:-60}" docker exec -u "$KOPIA_RUN_UID" "${e[@]}" "$KOPIA_CONTAINER" \
-                kopia --no-progress maintenance info --json 2>/dev/null)" || return 1
+                kopia --no-progress "${KOPIA_CFG_ARGS[@]}" maintenance info --json 2>/dev/null)" || return 1
     jq -c --arg repo "$KOPIA_REPO_ID" --arg identity "$KOPIA_ID" --arg mode "$KOPIA_LOCK_MODE" --argjson period "${KOPIA_LOCK_PERIOD:-0}" \
           --argjson time "$(date +%s)" '
         def starts($names): [(.schedule.runs // {}) | to_entries[] | select(.key as $k | $names | index($k)) | .value[]?
@@ -2311,7 +2327,7 @@ kopia_lock_json() {
 # kopia_lock_save [why] - asked anew and kept (a new file + mv); Kopia not answering: {ok: false, why, time, last} - last
 # the facts it gave the last time (the locks run out by them all the same: nothing extended them since that anyone saw)
 kopia_lock_save() {
-    local tmp="$UB_STATE/.kopia-lock.json.$$" last="null"
+    local tmp="${KOPIA_STATE:-$UB_STATE}/.kopia-lock.json.$$" last="null"
     if ! { [[ -z "${1:-}" ]] && kopia_lock_json >"$tmp"; } || [[ ! -s "$tmp" ]]; then
         [[ -f "$KL_FILE" && ! -L "$KL_FILE" ]] && last="$(jq -c 'if .ok == true then . elif (.last | type) == "object" then .last else null end' "$KL_FILE" 2>/dev/null)"
         jq -nc --arg why "${1:-no_answer}" --argjson time "$(date +%s)" --argjson last "${last:-null}" \
@@ -2449,6 +2465,7 @@ kopia_watch() {
 # run says it in its own warnings and notification: told) or an upload went through (whatever the record said is over)
 kopia_watch_run() {
     local prev rec
+    [[ "${KOPIA_TGT:-main}" == "main" ]] || return 0     # 2.87: the watch is «main»'s Kopia server's (an extra target: the stall watchdog only)
     prev="$(kopia_watch_prev)"
     if [[ "$1" == "stuck" ]]; then
         [[ "$(jq -r '.state // ""' <<<"$prev")" == "stuck" ]] && return 0
@@ -2644,9 +2661,12 @@ kopia_policy_eval() {
 #   lines "kind|host path|name"   kind: root | share | app | vm | flash  (name: the share, app or VM)
 kopia_targets() {
     local s t n f
-    is_yes "$KOPIA_ENABLED" || return 0
+    # 2.87: an extra target's context lists its own (kopia_target_use) - "main" only when it is switched on
+    [[ "$KOPIA_TGT" != "main" ]] || is_yes "$KOPIA_ENABLED" || return 0
     printf 'root|%s|\n' "$MOUNT_ROOT"
     for s in "${PLAN_KOPIA[@]}"; do printf 'share|%s|%s\n' "$(share_kopia_hostpath "$s")" "$s"; done
+    # 2.87: the backup place goes to every extra target, whatever its share's mode (PLAN_TGT_PLACE: not in PLAN_KOPIA)
+    [[ "$KOPIA_TGT" != "main" && -n "${PLAN_TGT_PLACE:-}" ]] && printf 'share|%s|%s\n' "$(share_kopia_hostpath "$PLAN_TGT_PLACE")" "$PLAN_TGT_PLACE"
     while IFS='|' read -r t n f; do
         [[ -n "$t" ]] && printf '%s|%s|%s\n' "$t" "$(item_hostpath "$t" "$f")" "$n"
     done < <(kopia_items)
@@ -2662,13 +2682,13 @@ kopia_sources() {
 
 # Mountinfo inside the container -> KMI[path]=options
 declare -gA KMI=()
-kopia_mountinfo_load() {
+kopia_mountinfo_load() { # [container] (2.87: the extra targets' when «main» doesn't run)
     KMI=()
     local mp opts
     while IFS=$'\t' read -r mp opts; do
         [[ "$mp" == *\\* ]] && mp="$(printf '%b' "$mp")"
         KMI[$mp]="$opts"
-    done < <(docker exec "$KOPIA_CONTAINER" cat /proc/self/mountinfo 2>/dev/null | awk '{print $5 "\t" $6}')
+    done < <(docker exec "${1:-$KOPIA_CONTAINER}" cat /proc/self/mountinfo 2>/dev/null | awk '{print $5 "\t" $6}')
 }
 
 # Test: does the running container see a mount that appears on the host now?
@@ -3202,7 +3222,7 @@ drift_check_containers() {
 #   of them goes offsite with Kopia (read live, without a snapshot); 1 when one of them doesn't (2.65)
 vm_live_kopia() {
     local target src b fs ds share out=""
-    [[ "${KOPIA_ENABLED,,}" =~ ^(yes|ja|1|true)$ ]] || return 1
+    [[ "${KOPIA_ENABLED,,}" =~ ^(yes|ja|1|true)$ ]] || (( ${TGT_KOPIA_N:-0} > 0 )) || return 1
     while IFS='|' read -r target src b fs ds share; do
         [[ -z "$target" || "$fs" == zfs || "$fs" == btrfs ]] && continue
         [[ -n "$share" && "$(share_mode "$share")" == kopia ]] || return 1
@@ -3447,6 +3467,9 @@ drift_count() { local lvl="$1" n=0 l; for l in "${DRIFT[@]}"; do [[ "${l%%|*}" =
 #   since 2.28 "asleep" (section 13; null unless [general] asleep_pools = skip): mode, pools, shares, units (how many
 #   shares were left out), vms, containers, sources, woken, nights; and "kopia.skipped_why": {<source>: "asleep"} for
 #   the skipped sources the array stop didn't skip (a source without an entry there: the array stop, as in 2.24)
+#   since 2.87 "targets" (section 14; only when targets.ini has targets - otherwise no such key): [{id, kind, mode, name,
+#   state (yes or why not), result (planned|running|ok|warnings|failed|skipped|aborted), why, done [{name, ok, seconds,
+#   finished}], skipped, bytes, started, finished, first_copy, current, current_since}]; "kopia" stays «main»'s
 #   since 2.70 "order": {code, seconds} | null - a scheduled run waited before it started (the office says so in
 #   UB_ORDER, order_load): waited_night (for the office's mover run, Ms. Moverelli's, until it was done); since 2.86
 #   waited_live (for a live fetch of the office's Jack Streamer, at most an hour)
@@ -3529,6 +3552,8 @@ status_json() {
                     held: (.[10] == "1")} end' | jq -sc .)" || btrfs="null"
         [[ -n "$btrfs" ]] || btrfs="null"
     fi
+    local targets="null"
+    (( ${#TGT_IDS[@]} )) && { targets="$(targets_status_json)" || targets="null"; [[ -n "$targets" ]] || targets="null"; }
     jq -nc \
         --arg name "$UB_NAME" --arg version "$UB_VERSION" --argjson interface "$UB_INTERFACE" \
         --arg mode "$ST_MODE" --arg run "${TS:-}" --argjson pid "$$" \
@@ -3545,7 +3570,7 @@ status_json() {
         --argjson partner "${partner:-null}" --argjson p_ok "${#ST_PARTNER_DONE[@]}" --argjson p_failed "${#ST_PARTNER_FAILED[@]}" \
         --argjson p_skipped "${#ST_PARTNER_SKIPPED[@]}" --argjson asleep "${asleep:-null}" --argjson skipped_why "$why" \
         --arg skipk "${SKIPK:-0}" --argjson btrfs "$btrfs" --argjson message_params "$mparams" \
-        --arg order "$ST_ORDER_CODE" --argjson order_s "${ST_ORDER_SECONDS:-0}" \
+        --arg order "$ST_ORDER_CODE" --argjson order_s "${ST_ORDER_SECONDS:-0}" --argjson targets "$targets" \
         '{interface: $interface, name: $name, version: $version, mode: $mode, run: $run, pid: $pid, skip_kopia: ($skipk == "1"),
           started: $started, updated: $updated, finished: $finished, phase: $phase, result: $result,
           message: $message, message_params: $message_params, errors: $errors, warnings: $warnings, warning_items: $warning_items, downtime_s: $downtime,
@@ -3557,7 +3582,8 @@ status_json() {
                   planned: $planned, current: (if $current == "" then null else $current end),
                   current_since: (if $current == "" then null else $current_since end), done: $done,
                   skipped: $skipped, skipped_why: $skipped_why,
-                  interrupted: (if $interrupted == "" then null else $interrupted end)}}'
+                  interrupted: (if $interrupted == "" then null else $interrupted end)}}
+         + (if $targets == null then {} else {targets: $targets} end)'
 }
 
 status_write() {
@@ -3576,6 +3602,7 @@ status_finish() { # status_finish <result> [message]
     [[ "$ST_RESULT" == "running" ]] || return 0      # already finished
     ST_RESULT="$1"; ST_MESSAGE="${2:-$ST_MESSAGE}"; ST_FINISHED="$(date +%s)"
     ST_PHASE="done"; ST_KOPIA_CUR=""; ST_PARTNER_CUR=""; ST_PARTNER_STREAMS=()
+    (( ${#TGT_IDS[@]} )) && targets_finish "$1"        # 2.87: a target the run didn't reach is aborted
     status_write
     [[ "$ST_MODE" == "backup" ]] || return 0
     cp -f "$UB_STATE/status.json" "$UB_STATE/.last-run.json.$$" 2>/dev/null \
@@ -3960,7 +3987,7 @@ dumps_rel() { if [[ "$DUMPS_SHARE" == "$UB_OFFICE_SHARE" ]]; then printf '%s' "$
 # kopia_items  -> lines "kind|name|folder" of the apps (first) and VMs with a Kopia source of their own;
 # folder: the name made safe (pkg_folder) - the second of two that come out the same gets a suffix
 kopia_items() {
-    is_yes "${KOPIA_ENABLED:-no}" || return 0
+    kopia_any || return 0
     local t n f
     local -A taken=()
     for t in app vm; do
@@ -4166,7 +4193,7 @@ snap_filter_not() {
 # snap_prefix_ok <prefix>  -> 0 when it will do as [general] snap_prefix (the same rule as cfg_validate);
 # a new one also never begins with auto- (Ms. Snapshotini's schedules before 2.20)
 snap_prefix_ok() {
-    [[ "$1" =~ ^[a-z0-9_]+(-[a-z0-9_]+)*-$ && "$1" != uso-plan-* && "$1" != auto-* ]]
+    [[ "$1" =~ ^[a-z0-9_]+(-[a-z0-9_]+)*-$ && "$1" != uso-plan-* && "$1" != uso-usb-* && "$1" != auto-* ]]
 }
 
 # zfs_prune_select <"d w m">  -> of one dataset's snapshots on stdin (dataset@name, oldest first, as
@@ -4428,7 +4455,7 @@ top_owner_kept_local() {
 # share_watched <share>  -> 0 when the share's new folders stay local: an app/VM share (2.37 - in a data share every
 # folder goes with its share) that goes to Kopia and whose folders are recorded (not "*", a collection)
 share_watched() {
-    is_yes "${KOPIA_ENABLED:-no}" && [[ "$(share_mode "$1")" == "kopia" && -n "${CFG[share|$1|kopia_known]+x}" \
+    kopia_any && [[ "$(share_mode "$1")" == "kopia" && -n "${CFG[share|$1|kopia_known]+x}" \
         && $'\n'"${CFG[share|$1|kopia_known]}"$'\n' != *$'\n*\n'* ]] && share_app "$1"
 }
 
@@ -4701,6 +4728,9 @@ kept_local_state_write() {
 # 1 when Kopia refused.
 new_policy_align() {
     local s="$1" cpath="$2" cur want r k
+    # 2.87: «main» not running tonight (switched off, only extra targets): nothing to set on it - the extra targets
+    # take the same rules (NEW_RULES, KEPT_RULES) with their own policies (target_policies_align)
+    [[ -z "${KOPIA_OK:-}" || "$KOPIA_OK" == "yes" ]] || return 0
     local -a args=()
     local -A seen=()
     cur="$(jq -r --arg p "$cpath" --arg u "$KOPIA_USER" --arg h "$KOPIA_HOST" \
@@ -5415,4 +5445,341 @@ asleep_nights() {
     elif printf '%s\n' "$new" >"$tmp" 2>/dev/null; then mv -f "$tmp" "$f"; fi
     rm -f "$tmp"
     return 0
+}
+
+##############################################################################
+# 14. Extra backup targets (since 2.87)
+##############################################################################
+# «main» = [kopia] in settings.ini, the container's own repository, as ever. Extra targets live in targets.ini
+# (UB_TARGETS, beside settings.ini; copied into the backup place as server/targets.ini, no secret in it):
+#   [target "<8 hex>"]   one section per target, the id never reused
+#   kind       usb | folder | s3
+#   mode       kopia | files (usb only - folder and s3 are always kopia)
+#   name       the user's word for it
+#   created    when it was made
+#   config     kopia: its config file inside the container, /config/uso-<id>.config (its cache: /cache/uso-<id>)
+#   repo       kopia: the repository's uniqueIDHex, recorded when it was made or adopted - the guard (target_check)
+#   fs_uuid    usb kopia: the XFS partition's UUID       pool_guid  usb files: the pool's guid
+#   disk_hint  a hint for the page, never identity       keep       files mode: retention "d w m"
+#   path_host  folder: the folder on the server
+# Only targets_load reads it - never cfg_load/cfg_validate: an older engine (which refuses unknown sections) never sees
+# it and runs «main» as before. Other sections and unknown keys are left alone (a newer office may write more); a target
+# that isn't whole is said and left out - never a reason to stop the run. No targets.ini = exactly the run of 2.86.
+# Reserved names: the snapshot prefix uso-usb- (cfg_validate, snap_prefix_ok), pool names uso-<8 hex>, config files
+# uso-*.config.
+# Every Kopia call of an extra target carries its --config-file (KOPIA_CFG_ARGS, kopia_target_use): a call without it
+# would reach «main». Its state lives in state/target-<id>/ (kopia-*.json as «main»'s in state/, result.json, busy).
+UB_TARGETS_MAX=16
+UB_TARGET_KEYS="kind mode name created config repo fs_uuid pool_guid disk_hint keep path_host"
+declare -ga TGT_IDS=()          # the targets in targets.ini's order
+declare -gA TGT=()              # TGT[<id>|<key>] = value
+declare -gA TGT_PROBLEM=()      # <id> -> invalid | no_repo | duplicate: not whole, left out
+declare -gA TGT_OK=()           # <id> -> yes, or why it doesn't run tonight (target_check)
+declare -gA TGT_WHY=()          # <id> -> the same in words (the log's)
+declare -gA TGT_RESULT=()       # <id> -> planned | running | ok | warnings | failed | skipped | aborted
+declare -gA TGT_STARTED=() TGT_FINISHED=() TGT_FIRST=() TGT_DONE_L=()
+declare -ga TGT_ORDER=( main )  # the Kopia phase's order, «main» among them (targets_order)
+TGT_KOPIA_N=0                   # whole Kopia targets: their units are planned (kopia_any)
+TGT_ONLY=""                     # backup.sh --target=<id|main>: this run is for that target only
+TGT_CONTAINER=""                # the Kopia container the extra targets use (one container, a config file each)
+PLAN_TGT_PLACE=""               # the backup place's share when it goes to the extra targets only (not in PLAN_KOPIA)
+ST_TGT_ID=""; ST_TGT_CUR=""; ST_TGT_CUR_T=0
+
+# kopia_any - something goes to Kopia: «main» switched on, or a whole Kopia target (2.87; setup.sh never loads targets)
+kopia_any() { is_yes "${KOPIA_ENABLED:-no}" || (( ${TGT_KOPIA_N:-0} > 0 )); }
+
+# targets_load [file] -> TGT_IDS, TGT, TGT_PROBLEM, TGT_KOPIA_N. Never fails: no file = no targets.
+targets_load() {
+    local f="${1:-$UB_TARGETS}" line sec="" k v id n=0
+    local -A dup=()
+    TGT_IDS=(); TGT=(); TGT_PROBLEM=(); TGT_KOPIA_N=0
+    [[ -f "$f" && -r "$f" && ! -L "$f" ]] || return 0
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        line="${line%$'\r'}"
+        [[ "$line" =~ ^[[:space:]]*([\;#].*)?$ ]] && continue
+        if [[ "$line" =~ ^[[:space:]]*\[(.*)\][[:space:]]*$ ]]; then
+            sec=""
+            [[ "${BASH_REMATCH[1]}" =~ ^target[[:space:]]+\"([0-9a-f]{8})\"$ ]] || continue
+            id="${BASH_REMATCH[1]}"
+            if [[ -n "${dup[$id]:-}" ]]; then TGT_PROBLEM[$id]="duplicate"; continue; fi    # the same id twice: neither runs
+            (( n < UB_TARGETS_MAX )) || continue
+            dup[$id]=1; TGT_IDS+=( "$id" ); n=$((n+1)); sec="$id"
+            continue
+        fi
+        [[ -n "$sec" ]] || continue
+        [[ "$line" =~ ^[[:space:]]*([a-z_]+)[[:space:]]*=[[:space:]]*(.*)$ ]] || continue
+        k="${BASH_REMATCH[1]}"; v="${BASH_REMATCH[2]}"
+        [[ " $UB_TARGET_KEYS " == *" $k "* ]] || continue
+        v="$(printf '%s' "$v" | sed -E 's/[[:space:]]+[;#].*$//; s/[[:space:]]+$//' | tr -d '\000-\037\177')"
+        [[ "$v" =~ ^\"(.*)\"$ ]] && v="${BASH_REMATCH[1]}"
+        TGT[$sec|$k]="$v"
+    done <"$f"
+    local -A repos=()
+    for id in "${TGT_IDS[@]}"; do
+        target_validate "$id"
+        [[ -z "${TGT_PROBLEM[$id]:-}" && "${TGT[$id|mode]}" == "kopia" ]] || continue
+        if [[ -n "${repos[${TGT[$id|repo]}]:-}" ]]; then TGT_PROBLEM[$id]="duplicate"; continue; fi   # one repository, two targets
+        repos[${TGT[$id|repo]}]=1
+        TGT_KOPIA_N=$((TGT_KOPIA_N+1))
+    done
+    return 0
+}
+
+# target_validate <id> -> TGT_PROBLEM[<id>] when it isn't whole; fills the defaults (mode, name)
+target_validate() {
+    local id="$1" kind mode cfgp
+    kind="${TGT[$id|kind]:-}"; mode="${TGT[$id|mode]:-}"
+    [[ -n "${TGT[$id|name]:-}" ]] || TGT[$id|name]="$id"
+    [[ -n "${TGT_PROBLEM[$id]:-}" ]] && return 1
+    case "$kind" in
+        usb)       [[ "$mode" =~ ^(kopia|files)$ ]] || { TGT_PROBLEM[$id]="invalid"; return 1; } ;;
+        folder|s3) [[ -z "$mode" || "$mode" == "kopia" ]] || { TGT_PROBLEM[$id]="invalid"; return 1; }; TGT[$id|mode]="kopia" ;;
+        *)         TGT_PROBLEM[$id]="invalid"; return 1 ;;
+    esac
+    mode="${TGT[$id|mode]}"
+    if [[ "$mode" == "kopia" ]]; then
+        cfgp="${TGT[$id|config]:-}"
+        # its own config file, by name: never the container's default one (that is «main»'s), never a way out (..)
+        [[ "$cfgp" =~ ^(/[A-Za-z0-9_][A-Za-z0-9._-]*)*/uso-${id}\.config$ ]] || { TGT_PROBLEM[$id]="invalid"; return 1; }
+        if [[ -z "${TGT[$id|repo]:-}" ]]; then TGT_PROBLEM[$id]="no_repo"; return 1; fi
+        [[ "${TGT[$id|repo]}" =~ ^[0-9a-f]{16,128}$ ]] || { TGT_PROBLEM[$id]="invalid"; return 1; }
+    fi
+    case "$kind:$mode" in
+        usb:kopia) [[ "${TGT[$id|fs_uuid]:-}" =~ ^[0-9A-Fa-f-]{4,64}$ ]] || { TGT_PROBLEM[$id]="invalid"; return 1; } ;;
+        usb:files) [[ "${TGT[$id|pool_guid]:-}" =~ ^[0-9]{1,24}$ ]] || { TGT_PROBLEM[$id]="invalid"; return 1; } ;;
+        folder:*)  [[ "${TGT[$id|path_host]:-}" =~ ^$UB_MNT/[^/] && "/${TGT[$id|path_host]}/" != */../* ]] \
+                       || { TGT_PROBLEM[$id]="invalid"; return 1; } ;;
+    esac
+    return 0
+}
+
+# --- The Kopia context: kopia_target_use main|<id> -----------------------------------------------------------------
+# What a context keeps (saved when left, given back when entered): the container's and the repository's facts
+# (kopia_status_load), the policies, the hold, the count and the upload's counters. A fresh target context starts
+# empty, with the extra targets' container.
+KCTX_VARS=( KOPIA_CONTAINER KOPIA_RUNNING KOPIA_CONNECTED KOPIA_ID KOPIA_USER KOPIA_HOST KOPIA_VERSION KOPIA_CONFIG_FILE
+            KOPIA_STORAGE KOPIA_REPO_ID KOPIA_FORMAT_GONE KOPIA_UNREACHABLE KOPIA_REACH_WHY KOPIA_LOCK_MODE KOPIA_LOCK_PERIOD
+            KOPIA_SERVER_UID KOPIA_RUN_UID KP_JSON KOPIA_HELD KH_JSON KC_SNAPS KC_SOURCES KC_BLOB_GONE KOPIA_STALLED
+            KOPIA_STALL_AT KOPIA_DONE KOPIA_FAILED KOPIA_LAST_OK FLASH_NEVER_OK )
+declare -gA KCTX=()
+kopia_target_use() {
+    local to="$1" v
+    [[ "$to" == "${KOPIA_TGT:-main}" ]] && return 0
+    [[ "$to" == "main" || -n "${TGT[$to|kind]+x}" ]] || return 1
+    for v in "${KCTX_VARS[@]}"; do KCTX[$KOPIA_TGT|$v]="${!v-}"; done
+    KCTX[$KOPIA_TGT|_saved]=1
+    KOPIA_TGT="$to"
+    if [[ -n "${KCTX[$to|_saved]:-}" ]]; then
+        for v in "${KCTX_VARS[@]}"; do printf -v "$v" '%s' "${KCTX[$to|$v]}"; done
+    else
+        for v in "${KCTX_VARS[@]}"; do printf -v "$v" '%s' ""; done
+        KOPIA_CONTAINER="$TGT_CONTAINER"; KOPIA_RUNNING="no"; KOPIA_CONNECTED="no"; KOPIA_FORMAT_GONE="no"
+        KOPIA_UNREACHABLE="no"; KOPIA_LOCK_PERIOD=0; KOPIA_RUN_UID="0"; KP_JSON="[]"; KOPIA_HELD="no"; KC_BLOB_GONE="no"
+        KOPIA_STALL_AT=0; KOPIA_DONE=0; KOPIA_FAILED=0; KOPIA_LAST_OK=0
+    fi
+    if [[ "$to" == "main" ]]; then
+        KOPIA_STATE=""; KOPIA_CFG_ARGS=(); KOPIA_CFG_PATH=""; KOPIA_LABEL="Kopia"
+    else
+        KOPIA_STATE="$UB_STATE/target-$to"
+        [[ -d "$KOPIA_STATE" ]] || mkdir -p -m 0700 "$KOPIA_STATE" 2>/dev/null
+        KOPIA_CFG_PATH="${TGT[$to|config]}"
+        KOPIA_CFG_ARGS=( "--config-file=$KOPIA_CFG_PATH" )
+        KOPIA_LABEL="Kopia → ${TGT[$to|name]}"
+    fi
+    KC_FILE="${KOPIA_STATE:-$UB_STATE}/kopia-count.json"; KR_FILE="${KOPIA_STATE:-$UB_STATE}/kopia-reach.json"
+    KH_FILE="${KOPIA_STATE:-$UB_STATE}/kopia-held.json"; KL_FILE="${KOPIA_STATE:-$UB_STATE}/kopia-lock.json"
+    return 0
+}
+
+# target_storage_ready <id> - the target's storage can be written tonight (S3: Kopia says so - target_check). The seam
+# for the USB disks (mounted, the marker, the RAM guard) and the folders: TGT_OK says why not
+target_storage_ready() {
+    local id="$1"
+    case "${TGT[$id|kind]}:${TGT[$id|mode]}" in
+        s3:kopia) return 0 ;;
+        *)        TGT_OK[$id]="unsupported"; TGT_WHY[$id]="this engine does not write to ${TGT[$id|kind]} targets yet"; return 1 ;;
+    esac
+}
+
+# target_busy <id> - someone holds the target (state/target-<id>/busy, flock - Mr. Restori reading it, say)
+target_busy() {
+    local f="$UB_STATE/target-$1/busy"
+    [[ -f "$f" ]] || return 1
+    command -v flock >/dev/null 2>&1 || return 1
+    ! flock -n "$f" true 2>/dev/null
+}
+
+# target_first_done <id> - its first complete copy was made (state/target-<id>/result.json first_done)
+target_first_done() {
+    [[ "$(jq -r '.first_done == true' "$UB_STATE/target-$1/result.json" 2>/dev/null)" == "true" ]]
+}
+
+# target_check <id> -> TGT_OK[<id>] = yes, or the code why it doesn't run tonight; said in the log (a warning or an
+# error where something is wrong). Needs the inventory (docker_load) and «main»'s check done (drift_check_kopia).
+target_check() {
+    local id="$1" name="${TGT[$1|name]:-$1}" rc=0 main_repo
+    TGT_WHY[$id]=""
+    if [[ -n "${TGT_PROBLEM[$id]:-}" ]]; then
+        TGT_OK[$id]="${TGT_PROBLEM[$id]}"
+        case "${TGT_PROBLEM[$id]}" in
+            no_repo)   warn "Target '$name' ($id) has no repository recorded in targets.ini - nothing goes there until it is set up again" ;;
+            duplicate) warn "Target '$name' ($id) is in targets.ini twice, or its repository is another target's too - nothing goes there" ;;
+            *)         warn "Target '$name' ($id) in targets.ini is not complete or not valid - nothing goes there" ;;
+        esac
+        return 1
+    fi
+    if [[ -n "$TGT_ONLY" && "$TGT_ONLY" != "$id" ]]; then TGT_OK[$id]="other_target"; return 1; fi
+    if [[ "${SKIPK:-0}" == "1" ]]; then TGT_OK[$id]="skip"; return 1; fi
+    if ! target_storage_ready "$id"; then log "  Target '$name': ${TGT_WHY[$id]:-not ready} - left out"; return 1; fi
+    if target_busy "$id"; then TGT_OK[$id]="busy"; warn "Target '$name' is busy (someone reads it right now) - nothing goes there in this run"; return 1; fi
+    if [[ "${DOCKER_SERVICE:-yes}" == "no" ]]; then TGT_OK[$id]="docker_off"; log "  Target '$name': Docker is switched off - left out"; return 1; fi
+    if [[ -z "$TGT_CONTAINER" ]]; then TGT_OK[$id]="no_container"; err "Target '$name': no Kopia container - nothing goes there"; return 1; fi
+    if ! in_list "$TGT_CONTAINER" "${CT_NAMES[@]}"; then
+        TGT_OK[$id]="container_gone"; err "Target '$name': the Kopia container '$TGT_CONTAINER' does not exist - nothing goes there"; return 1
+    fi
+    main_repo="$( [[ "${KOPIA_TGT:-main}" == "main" && "${KOPIA_CONNECTED:-no}" == "yes" ]] && printf '%s' "$KOPIA_REPO_ID" )"
+    kopia_target_use "$id"
+    kopia_mounts_load
+    if ! k_map "$MOUNT_ROOT"; then
+        TGT_OK[$id]="mapping"; err "$KOPIA_LABEL: the Kopia container does not map $MOUNT_ROOT - nothing goes there"; rc=1
+    elif [[ ! "${KM_PROP[$KMAP_IDX]}" =~ ^r?(slave|shared)$ ]]; then
+        TGT_OK[$id]="mapping"; err "$KOPIA_LABEL: the mapping ${KM_SRC[$KMAP_IDX]} is not 'Read Only - Slave' - nothing goes there"; rc=1
+    elif ! kopia_status_load; then
+        if [[ "$KOPIA_RUNNING" != "yes" ]]; then TGT_OK[$id]="not_running"; warn "$KOPIA_LABEL: the Kopia container is not running - nothing goes there"
+        elif [[ "$KOPIA_FORMAT_GONE" == "yes" ]]; then TGT_OK[$id]="gone"; err "$KOPIA_LABEL: the repository's own description is gone from the storage (emptied?) - nothing goes there"
+        elif [[ "$KOPIA_UNREACHABLE" == "yes" ]]; then
+            TGT_OK[$id]="unreachable"; log_file "  Kopia: $KOPIA_REACH_WHY"
+            warn "$KOPIA_LABEL: Kopia cannot reach the repository - nothing goes there"; kopia_reach_save unreachable
+        else TGT_OK[$id]="not_connected"; warn "$KOPIA_LABEL: its config file is not connected to a repository - nothing goes there"; fi
+        rc=1
+    elif [[ "$KOPIA_REPO_ID" != "${TGT[$id|repo]}" ]]; then
+        # the uniqueIDHex guard: its config file opens another repository than the one recorded - never written to
+        TGT_OK[$id]="wrong_repo"
+        err "$KOPIA_LABEL: its config file opens another repository (${KOPIA_REPO_ID:-unknown}) than the one recorded (${TGT[$id|repo]}) - nothing is written there"
+        rc=1
+    elif [[ -n "$main_repo" && "$KOPIA_REPO_ID" == "$main_repo" ]]; then
+        TGT_OK[$id]="same_as_main"; err "$KOPIA_LABEL: this is «main»'s repository - an extra target never writes there"; rc=1
+    elif [[ "$KOPIA_SERVER_UID" != "0" ]]; then
+        TGT_OK[$id]="uid"; err "$KOPIA_LABEL: the Kopia server runs as UID $KOPIA_SERVER_UID - snapshots need root (PUID=0)"; rc=1
+    else
+        kopia_reach_save ok
+        TGT_OK[$id]="yes"
+        log "  Target '$name': $KOPIA_ID, repository $KOPIA_REPO_ID ($KOPIA_STORAGE)"
+    fi
+    kopia_target_use main
+    return "$rc"
+}
+
+# targets_check - every target: TGT_OK, TGT_RESULT (planned or skipped), TGT_FIRST (its first copy still to make)
+targets_check() {
+    local id
+    TGT_OK=(); TGT_WHY=(); TGT_RESULT=(); TGT_FIRST=(); TGT_DONE_L=(); TGT_STARTED=(); TGT_FINISHED=()
+    (( ${#TGT_IDS[@]} )) || return 0
+    TGT_CONTAINER="${KCTX[main|KOPIA_CONTAINER]:-$KOPIA_CONTAINER}"
+    [[ -n "$TGT_CONTAINER" ]] || TGT_CONTAINER="$(kopia_find_container)"
+    log "Extra targets (targets.ini):"
+    for id in "${TGT_IDS[@]}"; do
+        target_first_done "$id" || TGT_FIRST[$id]=1
+        target_check "$id"
+        if [[ "${TGT_OK[$id]}" == "yes" ]]; then TGT_RESULT[$id]="planned"; else TGT_RESULT[$id]="skipped"; fi
+    done
+    return 0
+}
+
+# targets_any_ok - an extra target runs tonight
+targets_any_ok() { local id; for id in "${TGT_IDS[@]}"; do [[ "${TGT_OK[$id]:-}" == "yes" ]] && return 0; done; return 1; }
+
+# targets_order -> TGT_ORDER: the order of the Kopia phase, «main» among them. Copies that are done every night first,
+# the near ones first: USB unencrypted, USB Kopia (and a folder on a disk of the server's own), «main», the other
+# clouds; a target still on its first copy (hours per TB) last - it never starves the others. Stable: targets.ini's order.
+targets_order() {
+    local id r i=0
+    TGT_ORDER=( main )
+    (( ${#TGT_IDS[@]} )) || return 0
+    mapfile -t TGT_ORDER < <({
+        printf '%d\t%d\tmain\n' 2 0
+        for id in "${TGT_IDS[@]}"; do
+            i=$((i+1))
+            case "${TGT[$id|kind]}:${TGT[$id|mode]}" in
+                (usb:files) r=0 ;;
+                (usb:kopia) r=1 ;;
+                (folder:*)  if [[ "${TGT[$id|path_host]:-}" == "$UB_MNT/disks/"* ]]; then r=1; else r=3; fi ;;
+                (*)         r=3 ;;
+            esac
+            [[ -n "${TGT_FIRST[$id]:-}" ]] && r=$((r+10))
+            printf '%d\t%d\t%s\n' "$r" "$i" "$id"
+        done; } | LC_ALL=C sort -t $'\t' -k1,1n -k2,2n | cut -f3)
+    return 0
+}
+
+# Where an upload's progress goes: «main»'s keeps the kopia block of status.json as ever (older offices read it), an
+# extra target's its entry in targets
+kopia_cur_set() { # kopia_cur_set <name|""> <since>
+    if [[ "${KOPIA_TGT:-main}" == "main" ]]; then ST_KOPIA_CUR="$1"; ST_KOPIA_CUR_T="$2"
+    else ST_TGT_ID="$KOPIA_TGT"; ST_TGT_CUR="$1"; ST_TGT_CUR_T="$2"; fi
+}
+kopia_done_add() { # kopia_done_add "<name>|<ok 1/0>|<seconds>|<end>"
+    if [[ "${KOPIA_TGT:-main}" == "main" ]]; then ST_KOPIA_DONE+=( "$1" )
+    else TGT_DONE_L[$KOPIA_TGT]+="$1"$'\n'; fi
+}
+
+# target_result_write <id> - state/target-<id>/result.json {v: 1, id, run, result, why, started, finished, done, failed,
+# first_done} (a real run only); first_done stays once set - its first complete copy was made
+target_result_write() {
+    local id="$1" d="$UB_STATE/target-$1" first="false" nd=0 nf=0 l tmp
+    [[ "${UB_MODE:-}" == "backup" && "${DRY:-0}" != "1" ]] || return 0
+    mkdir -p -m 0700 "$d" 2>/dev/null || return 0
+    target_first_done "$id" && first="true"
+    while IFS='|' read -r _ l _; do [[ -n "$l" ]] || continue; if [[ "$l" == "1" ]]; then nd=$((nd+1)); else nf=$((nf+1)); fi; done <<<"${TGT_DONE_L[$id]:-}"
+    [[ "${TGT_RESULT[$id]}" == "ok" ]] && (( nd > 0 && nf == 0 )) && first="true"
+    tmp="$d/.result.json.$$"
+    if jq -nc --arg id "$id" --arg run "${TS:-}" --arg result "${TGT_RESULT[$id]}" --arg why "${TGT_OK[$id]:-}" \
+            --argjson started "${TGT_STARTED[$id]:-0}" --argjson finished "${TGT_FINISHED[$id]:-0}" \
+            --argjson done "$nd" --argjson failed "$nf" --argjson first "$first" \
+            '{v: 1, id: $id, run: $run, result: $result, why: (if $why == "yes" then null else $why end), started: $started,
+              finished: $finished, done: $done, failed: $failed, first_done: $first}' >"$tmp" 2>/dev/null; then
+        mv -f "$tmp" "$d/result.json"
+    else
+        rm -f "$tmp"
+    fi
+    return 0
+}
+
+# targets_finish <run result> - status_finish: a target still running when the run ends is aborted, one still planned
+# when the run failed or was aborted too
+targets_finish() {
+    local id
+    if [[ "${KOPIA_TGT:-main}" != "main" ]]; then                   # ended inside a target's step: back to «main»
+        kopia_silent && rm -f "$(kopia_silent_file)"
+        kopia_target_use main
+    fi
+    for id in "${TGT_IDS[@]}"; do
+        case "${TGT_RESULT[$id]:-}" in
+            running) TGT_RESULT[$id]="aborted"; TGT_FINISHED[$id]="$(date +%s)"; target_result_write "$id" ;;
+            planned) [[ "$1" =~ ^(failed|aborted)$ ]] && TGT_RESULT[$id]="aborted" ;;      # a check or a dry run: stays planned
+        esac
+    done
+    ST_TGT_ID=""; ST_TGT_CUR=""
+    return 0
+}
+
+# targets_status_json -> status.json "targets": [{id, kind, mode, name, state, result, why, done, skipped, bytes, started,
+# finished, first_copy, current, current_since}]; null without targets (status.json then carries no "targets" at all)
+targets_status_json() {
+    (( ${#TGT_IDS[@]} )) || { printf 'null'; return 0; }
+    local id cur
+    for id in "${TGT_IDS[@]}"; do
+        cur=""; [[ "$ST_TGT_ID" == "$id" ]] && cur="$ST_TGT_CUR"
+        printf '%s' "${TGT_DONE_L[$id]:-}" | jq -R 'select(length > 0) | split("|")
+            | {name: .[0], ok: (.[1] == "1"), seconds: (.[2] | tonumber), finished: (.[3] | tonumber)}' | jq -sc \
+            --arg id "$id" --arg kind "${TGT[$id|kind]:-}" --arg mode "${TGT[$id|mode]:-}" --arg name "${TGT[$id|name]:-$id}" \
+            --arg state "${TGT_OK[$id]:-}" --arg result "${TGT_RESULT[$id]:-}" \
+            --argjson started "${TGT_STARTED[$id]:-0}" --argjson finished "${TGT_FINISHED[$id]:-0}" \
+            --arg first "${TGT_FIRST[$id]:-}" --arg cur "$cur" --argjson since "${ST_TGT_CUR_T:-0}" \
+            '{id: $id, kind: $kind, mode: $mode, name: $name, state: $state, result: (if $result == "" then null else $result end),
+              why: (if $state == "yes" or $state == "" then null else $state end), done: ., skipped: [], bytes: null,
+              started: (if $started > 0 then $started else null end), finished: (if $finished > 0 then $finished else null end),
+              first_copy: ($first == "1"), current: (if $cur == "" then null else $cur end),
+              current_since: (if $cur == "" then null else $since end)}'
+    done | jq -sc . 2>/dev/null || printf 'null'
 }

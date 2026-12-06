@@ -1575,6 +1575,14 @@ The same thing has the same word on every desk and text; grammar follows the wor
   storeroom** (`ub_prune_own`). **Partner phase:** one dataset per unit, `partner_ssh_cmd()` the one place for ssh options,
   never `zfs send -s`; several units of a partner at once only while that moves more (`UB_PARTNER_STREAMS`); what a partner
   didn't get is a warning in that run (`testPartnerAtOnce`). Fixtures run on the tests' clock (checklist 3).
+* **Extra targets** (engine 2.87, `lib/common.sh` section 14): `targets.ini` beside `settings.ini` — never a section of
+  `settings.ini` (an older engine refuses unknown sections); read only by `targets_load` / `backupReadTargets()`, written by
+  `backupTargetSet()` (tolerant). One Kopia container, a config file per extra target: **every Kopia call carries the
+  context's config argument** (`KOPIA_CFG_ARGS` after `--no-progress`; PHP `...$cfg` after `'kopia'`; `testTargetsKopiaCalls`
+  greps for any without it); its state in `state/target-<id>/`; the **uniqueIDHex guard** (engine `target_check`, Consultant
+  `advisorKopiaGuard()`) before anything is written. «main» stays `[kopia]` with its old files and calls; no `targets.ini` =
+  the run of 2.86 (`testBackupTargets`). The mount phase runs when «main» or any target runs; the backup place goes to every
+  extra target.
 * **Bash under pipefail:** a reader that stops early (`grep -q`, `break`) never reads a line-writing helper through a pipe or
   `< <( )` (SIGPIPE) — use `$( )` (`testBackupEpipe`); a `while … | jq … || fallback` loop never ends on `[[ … ]] && cmd`
   (use `if`).

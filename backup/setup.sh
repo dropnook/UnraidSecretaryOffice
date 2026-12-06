@@ -1,6 +1,8 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - setup.sh                        Version 2.86 - 2026-12-03
+# unraid-backup - setup.sh                        Version 2.87 - 2026-12-06
+#   2.87 Kopia's direct snapshot lists carry the context's config argument (lib/common.sh KOPIA_CFG_ARGS - «main»: none);
+#        snap_prefix uso-usb- is refused (the USB targets' copies). The extra targets (targets.ini) are the run's alone
 #   2.86 No change here (backup.sh: a run that waited for a live fetch of the office's Jack Streamer says so)
 #   2.85 No change here (backup.sh: a stop ends the future-files find and removes the run's files in /tmp; a run's warning keyed on its item codes)
 #   2.84 The flash's Kopia policy carries what never leaves the flash (lib/common.sh FLASH_NEVER, kopia_want_ignores flash)
@@ -2808,7 +2810,7 @@ sources_old_unit() {
         SOURCES_COUNTED=$((SOURCES_COUNTED + 1))
         [[ "$KOPIA_RUN_UID" != "0" ]] && e=( -e HOME=/tmp )
         js="$(timeout "${UB_KOPIA_LIST_TIMEOUT:-60}" docker exec -u "$KOPIA_RUN_UID" "${e[@]}" "$KOPIA_CONTAINER" \
-                  kopia --no-progress snapshot list "$src" --json 2>>"$LOG_FILE")"
+                  kopia --no-progress "${KOPIA_CFG_ARGS[@]}" snapshot list "$src" --json 2>>"$LOG_FILE")"
         if jq -e 'type == "array"' >/dev/null 2>&1 <<<"$js"; then
             IFS=$'\t' read -r n t <<<"$(jq -r --arg p "$p" --arg u "$KOPIA_USER" --arg h "$KOPIA_HOST" '[.[]? | select(.source.path == $p
                 and .source.userName == $u and .source.host == $h)] | [length, (map(.startTime // "") | max // "")] | @tsv' <<<"$js" 2>/dev/null)"
@@ -3477,7 +3479,7 @@ orphans_scan() {
     local e=() js lines p n b t kn kk kname kwhy
     [[ "$KOPIA_RUN_UID" != "0" ]] && e=( -e HOME=/tmp )
     js="$(timeout "${UB_KOPIA_LIST_TIMEOUT:-60}" docker exec -u "$KOPIA_RUN_UID" "${e[@]}" "$KOPIA_CONTAINER" \
-              kopia --no-progress snapshot list --all --json 2>>"$LOG_FILE")"
+              kopia --no-progress "${KOPIA_CFG_ARGS[@]}" snapshot list --all --json 2>>"$LOG_FILE")"
     jq -e 'type == "array"' >/dev/null 2>&1 <<<"$js" || { ORPH_CODE="list_failed"; bad "Kopia did not list its snapshots"; return 1; }
     lines=""
     # per path of this identity (none with a control character or a backslash): snapshots, the newest complete one's size, the newest start
