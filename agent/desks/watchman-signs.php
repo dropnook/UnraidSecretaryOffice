@@ -66,14 +66,41 @@ function watchmanSignBump(array &$book, string $kind, string $key, int $time, in
     return true;
 }
 
+/** How long after a backup target's disk was pulled its last read and write errors may still come (s) */
+const WATCH_SIGN_YANK_GRACE = 600;
+
+/**
+ * What the backup engine says to expect of its targets' USB disks (engine 2.88, state/target-expected.json: one entry a
+ * step with the disk mounted - its device then, from, to, and whether it was pulled in the step). Only entries in
+ * exactly the engine's shape count; only the pulled ones matter here: a disk unplugged while the office wrote to it
+ * leaves read/write errors of that device in the log - Mr. Backupsy says it (target_yanked), it is no failing disk.
+ * A step that ended in order excuses nothing: errors of a disk that stayed plugged in are real.
+ *
+ * @return list<array{dev: string, from: int, to: int}>
+ */
+function watchmanTargetExpected(?string $engineDir, int $now): array
+{
+    $file = $engineDir === null ? null : "$engineDir/state/target-expected.json";
+    $j = $file === null || is_link($file) ? null : readJson($file);
+    $out = [];
+    foreach (is_array($j['runs'] ?? null) ? $j['runs'] : [] as $r) {
+        if (is_array($r) && ($r['yanked'] ?? null) === true && is_string($r['dev'] ?? null) && preg_match('/^[a-z][a-z0-9]{1,15}$/D', $r['dev'])
+            && is_int($r['from'] ?? null) && is_int($r['to'] ?? null) && $r['from'] <= $r['to'] && $r['to'] <= $now + 300 && $r['to'] > $now - 30 * 86400) {
+            $out[] = ['dev' => $r['dev'], 'from' => $r['from'], 'to' => $r['to']];
+        }
+    }
+    return $out;
+}
+
 /**
  * This round's signs ($signs: watchmanReadFile()'s, in the log's order) into his book. $host: this server's name (lower
  * case; '' — not known: every line counts). $disks: disks.ini's sections (a device's name). $st['signs']: the services'
- * recent crashes (for the hour's rule) and the hardware step's evidence.
+ * recent crashes (for the hour's rule) and the hardware step's evidence. $expected: watchmanTargetExpected() - a backup
+ * target's disk pulled in its step: that device's errors of then are not booked (never a disk Unraid has assigned).
  *
  * @return list<string>  the kinds booked new
  */
-function watchmanSignsCompare(array &$book, array &$st, array $signs, string $host, array $disks, int $now, int $crashes = WATCH_SIGN_CRASHES): array
+function watchmanSignsCompare(array &$book, array &$st, array $signs, string $host, array $disks, int $now, int $crashes = WATCH_SIGN_CRASHES, array $expected = []): array
 {
     $mine = is_array($st['signs'] ?? null) ? $st['signs'] : [];
     $crash = [];
@@ -118,6 +145,9 @@ function watchmanSignsCompare(array &$book, array &$st, array $signs, string $ho
                 break;
             case 'hw_io':
                 $d = watchmanSignDisk($thing, $disks);
+                if ($d['disk'] === null && array_filter($expected, fn ($x) => $x['dev'] === $d['dev'] && $t >= $x['from'] - 60 && $t <= $x['to'] + WATCH_SIGN_YANK_GRACE)) {
+                    break;                  // a backup target's USB disk, pulled in its step: said by Mr. Backupsy, no failing disk
+                }
                 $new = watchmanSignBump($book, 'hw_io', "hw_io:{$d['dev']}:$day", $t, 1, $d, $line);
                 break;
             case 'host_flood':

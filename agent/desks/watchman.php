@@ -1820,7 +1820,7 @@ function watchmanRound(array $paths, string $dir, int $hired, ?int $now = null, 
         // signs in the log: what this round read (taken over anew: the log's history, none of it booked)
         if (!$fresh) {
             $added = array_merge($added, watchmanSignsCompare($book, $st, (array) ($read['signs'] ?? []), $signHost, $signDisks, $now,
-                $set['host']['crashes']));
+                $set['host']['crashes'], watchmanTargetExpected($paths['engine'] ?? null, $now)));
         }
         // too warm for hours: the minutes over per sensor; taken over anew, only counted
         $added = array_merge($added, watchmanHotCompare($book, $st, $hotLook, $hotSet, $now, $fresh));
