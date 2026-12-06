@@ -940,18 +940,40 @@ function watchmanRuleSay(string $what, array $rule): void
 /**
  * The night shift's copy: what applies (no notes), {v, rules, off} — in RAM after every change and when it differs, on
  * the flash only when it changed (a reboot's night). Never in the way: a failure is logged.
+ * Review 2026-12-06: your answers in it only the newest that fit WATCH_RULES_COPY_KNOWN bytes (the copy stays in its RAM
+ * bound; an older answer missing makes the night louder, never quieter), and on the flash a change of answers alone at
+ * most once an hour like the mirror (WATCH_MIRROR_EVERY) — rules, areas off and settings at once.
  */
-function watchmanRulesCopy(string $dir, string $ram = WATCH_RULES_RAM, ?string $flash = WATCH_RULES_FLASH): void
+const WATCH_RULES_COPY_KNOWN = 160000;
+
+function watchmanRulesCopy(string $dir, string $ram = WATCH_RULES_RAM, ?string $flash = WATCH_RULES_FLASH, ?int $now = null): void
 {
     try {
         $r = watchmanRules(watchmanRulesRaw($dir));
         $raw = watchmanRulesRaw($dir);
-        $copy = jsonEncode(['v' => 1, 'rules' => array_map(fn ($x) => array_diff_key($x, ['note' => 1]), $r['rules']), 'off' => $r['off'] ?: new stdClass(),
-            'set' => is_array($raw['set'] ?? null) && $raw['set'] ? $raw['set'] : new stdClass(),           // his settings (step 5)
-            // your answers as short fingerprints (4b): the night tells nothing you already know
-            'known' => array_map(fn ($k) => array_intersect_key($k, ['id' => 1, 'kind' => 1, 'key' => 1, 'sig' => 1, 'at' => 1]), $r['known'])]);
+        // your answers as short fingerprints (4b): the night tells nothing you already know — the newest first, within the budget
+        $known = array_map(fn ($k) => array_intersect_key($k, ['id' => 1, 'kind' => 1, 'key' => 1, 'sig' => 1, 'at' => 1]), $r['known']);
+        usort($known, fn ($a, $b) => $b['at'] <=> $a['at']);
+        $kept = [];
+        $bytes = 0;
+        foreach ($known as $k) {
+            $bytes += strlen(jsonEncode($k)) + 1;
+            if ($bytes > WATCH_RULES_COPY_KNOWN) {
+                break;
+            }
+            $kept[] = $k;
+        }
+        $parts = ['v' => 1, 'rules' => array_map(fn ($x) => array_diff_key($x, ['note' => 1]), $r['rules']), 'off' => $r['off'] ?: new stdClass(),
+            'set' => is_array($raw['set'] ?? null) && $raw['set'] ? $raw['set'] : new stdClass()];           // his settings (step 5)
+        $copy = jsonEncode($parts + ['known' => $kept]);
+        $rulesOf = fn (string $json): ?string => is_array($j = json_decode($json, true)) ? jsonEncode(array_diff_key($j, ['known' => 1])) : null;
         foreach ([$ram, $flash] as $f) {
-            if ($f === null || !is_dir(dirname($f)) || @file_get_contents($f) === $copy) {
+            if ($f === null || !is_dir(dirname($f)) || ($was = @file_get_contents($f)) === $copy) {
+                continue;
+            }
+            // the flash: only the answers changed, and written within the hour — the first round after the hour writes them
+            if ($f === $flash && is_string($was) && $rulesOf($was) === $rulesOf($copy) && is_int($m = @filemtime($f))
+                && ($now ?? time()) - $m < WATCH_MIRROR_EVERY && ($now ?? time()) >= $m) {
                 continue;
             }
             writeAtomic($f, $copy, 0600, 0, 0);

@@ -26271,6 +26271,33 @@ function testWatchmanRules(): void
     file_put_contents("$tmp/ram-rules.json", json_encode(['v' => 2, 'rules' => []]));
     watchmanRulesNight("$tmp/night", "$tmp/ram-rules.json", null);
     same('night: a copy of another shape — no rules at all (louder, never quieter)', false, is_file("$tmp/night/rules.json"));
+    // review 2026-12-06: 1000 answers with long keys — the copy keeps the newest within its budget (inside the RAM bound);
+    // on the flash a change of answers alone waits for the hour, a rule's change is written at once
+    $rawK = watchmanRulesRaw($data);
+    $rawK['known'] = array_map(fn ($i) => ['id' => sprintf('k%010x', $i), 'kind' => 'plugin_new', 'key' => 'plugin_new:' . str_repeat('x', 280) . $i, 'sig' => '',
+        'at' => $t0 + $i], range(1, 1000));
+    writeAtomic("$data/" . WATCH_RULES_FILE, jsonEncode($rawK), 0600);
+    @mkdir("$tmp/flash2", 0700, true);
+    $fl = "$tmp/flash2/rules.json";
+    watchmanRulesCopy($data, "$tmp/ram-rules.json", $fl, $t0 + 3000);
+    $ramCopy = (string) file_get_contents("$tmp/ram-rules.json");
+    $kk = array_column(json_decode($ramCopy, true)['known'] ?? [], 'at');
+    touch($fl, $t0 + 3000);
+    $flashBefore = (string) file_get_contents($fl);
+    $rawK['known'][] = ['id' => 'k00000fffff', 'kind' => 'plugin_new', 'key' => 'plugin_new:late', 'sig' => '', 'at' => $t0 + 5000];
+    writeAtomic("$data/" . WATCH_RULES_FILE, jsonEncode($rawK), 0600);
+    watchmanRulesCopy($data, "$tmp/ram-rules.json", $fl, $t0 + 3600);
+    $answerOnly = [(string) file_get_contents($fl) === $flashBefore, str_contains((string) file_get_contents("$tmp/ram-rules.json"), 'plugin_new:late')];
+    watchmanRulesCopy($data, "$tmp/ram-rules.json", $fl, $t0 + 3000 + WATCH_MIRROR_EVERY + 1);
+    $afterHour = str_contains((string) file_get_contents($fl), 'plugin_new:late');
+    touch($fl, $t0 + 7000);
+    array_pop($rawK['rules']);
+    writeAtomic("$data/" . WATCH_RULES_FILE, jsonEncode($rawK), 0600);
+    watchmanRulesCopy($data, "$tmp/ram-rules.json", $fl, $t0 + 7010);
+    same('night copy: 1000 long answers — the newest kept within the RAM bound; the flash: answers alone wait the hour (RAM at once), a rule\'s change at once',
+        [true, true, $t0 + 1000, [true, true], true, 1],
+        [strlen($ramCopy) <= RUNDIR_FILES['watchman-rules\\.json']['max'], count($kk) < 1000, max($kk), $answerOnly, $afterHour,
+         count(json_decode((string) file_get_contents($fl), true)['rules'] ?? [])]);
 
     putenv($envBefore === false ? 'OFFICE_NOTIFY_BIN' : "OFFICE_NOTIFY_BIN=$envBefore");
     hardeningRm($tmp);
