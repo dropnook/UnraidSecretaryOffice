@@ -10027,6 +10027,48 @@ SH);
     same('run: a share not mounted this run keeps its notes', 'appdata/c appdata/still appdata/we ird[1]',
         $sh("$run SHARE_MOUNTED=(); drift_check_new_local; new_local_run >/dev/null; for l in \"\${NEW_LIST[@]}\"; do IFS=\$'\\x1f' read -r s n _ <<<\"\$l\"; printf '%s/%s ' \"\$s\" \"\$n\"; done"));
 
+    // --- engine 2.87 (review piece 1, B1): a night «main» does not run but an extra target does (--target=<id>, «main»
+    // held or unreachable) - the folders are looked up for the target, nothing is asked of «main», and what the state
+    // files say of «main»'s policy is carried over as it is: a rule waiting to be taken away is still there the next
+    // night «main» runs, and goes then
+    $stB = "$tmp/data/unraid-backup/state";
+    file_put_contents("$stB/new-local.json", json_encode(['interface' => 1, 'folders' => [
+        ['share' => 'appdata', 'folder' => 'still', 'bytes' => null, 'first_seen' => 1000, 'rules' => ['/still/']],
+        ['share' => 'appdata', 'folder' => 'decided', 'bytes' => null, 'first_seen' => 1000, 'rules' => ['/decided/']],
+        ['share' => 'appdata', 'folder' => 'vanished', 'bytes' => 7, 'first_seen' => 1000, 'rules' => ['/vanished/']]]]));
+    file_put_contents("$stB/kept-local.json", json_encode(['interface' => 1, 'folders' => [['share' => 'appdata', 'folder' => 'keptx', 'rules' => ['/keptx/']]]]));
+    file_put_contents("$tmp/kp.json", json_encode([['target' => ['path' => '/uso/appdata', 'userName' => 'root', 'host' => 'kopia'],
+        'files' => ['ignore' => ['/kopia/', '/still/', '/decided/', '/vanished/', '/keptx/']]]]));
+    @unlink("$tmp/fake/docker.log");
+    @unlink("$tmp/fake/notify.log");
+    $tnight = 'KOPIA_OK=skip; KP_JSON="[]"; TGT_IDS=(1a2b3c4d); TGT_OK[1a2b3c4d]=yes;';
+    same('target night (B1): new_policy_align says «not done» (2), never success, and asks Kopia nothing', ['2', ''],
+        [$sh("$run $tnight NEW_RULES[appdata]=/zz/; new_policy_align appdata /uso/appdata; printf '%s' \$?"), trim((string) @file_get_contents("$tmp/fake/docker.log"))]);
+    $out = $sh("$run $tnight drift_check_new_local; new_local_run >/dev/null; printf '%s' \"\${NEW_RULES[appdata]}\" | sed '/^\$/d' | tr '\n' ' '");
+    same('target night (B1): the rules for the target - the folders new now (the decided and the vanished one go to it)', '/c/ /still/ /we ird?1?/', trim($out));
+    $st = json_decode((string) @file_get_contents("$stB/new-local.json"), true);
+    same('target night (B1): state/new-local.json - every folder noted before stays with its rules («main»\'s policy still has them: the decided and the '
+        . 'vanished one too), the folders seen first tonight noted without rules; nothing asked of «main»',
+        [[['appdata', 'c', []], ['appdata', 'decided', ['/decided/']], ['appdata', 'still', ['/still/']], ['appdata', 'vanished', ['/vanished/']], ['appdata', 'we ird[1]', []]], 1000, ''],
+        [array_map(fn ($f) => [$f['share'], $f['folder'], $f['rules']], $st['folders'] ?? []), $st['folders'][2]['first_seen'] ?? null, trim((string) @file_get_contents("$tmp/fake/docker.log"))]);
+    same('target night (B1): state/kept-local.json carried over to the entry', [['appdata', 'keptx', ['/keptx/']]],
+        array_map(fn ($f) => [$f['share'], $f['folder'], $f['rules']], json_decode((string) @file_get_contents("$stB/kept-local.json"), true)['folders'] ?? []));
+    same('target night (B1): the folders seen for the first time are told, once', 1, substr_count((string) @file_get_contents("$tmp/fake/notify.log"), "\n"));
+    // a second target night changes nothing more; then «main» runs: the waiting rules go, the new folders' are set
+    $sh("$run $tnight drift_check_new_local; new_local_run");
+    same('target night (B1): a second one - the same notes, no second notification, still nothing asked of «main»',
+        [array_map(fn ($f) => [$f['share'], $f['folder'], $f['rules']], $st['folders'] ?? []), 1, ''],
+        [array_map(fn ($f) => [$f['share'], $f['folder'], $f['rules']], json_decode((string) @file_get_contents("$stB/new-local.json"), true)['folders'] ?? []),
+         substr_count((string) @file_get_contents("$tmp/fake/notify.log"), "\n"), trim((string) @file_get_contents("$tmp/fake/docker.log"))]);
+    $sh("$run drift_check_new_local; new_local_run");
+    $dl = (string) @file_get_contents("$tmp/fake/docker.log");
+    check('target night (B1): the next night «main» runs - the decided and the vanished folder\'s rules are taken away, the new folders\' set (a pending rule survived the target nights)',
+        str_contains($dl, 'policy set root@kopia:/uso/appdata --add-ignore /c/ --add-ignore /we ird?1?/ --remove-ignore /decided/ --remove-ignore /keptx/ --remove-ignore /vanished/'), $dl);
+    same('target night (B1): … and the notes are «main»\'s again - what waits, with the rules set; nobody told twice',
+        [[['appdata', 'c', ['/c/']], ['appdata', 'still', ['/still/']], ['appdata', 'we ird[1]', ['/we ird?1?/']]], 1],
+        [array_map(fn ($f) => [$f['share'], $f['folder'], $f['rules']], json_decode((string) @file_get_contents("$stB/new-local.json"), true)['folders'] ?? []),
+         substr_count((string) @file_get_contents("$tmp/fake/notify.log"), "\n")]);
+
     // --- engine 2.38: the new folder of an app set up before and only local stays local, silently - left out of the upload
     exec('rm -rf ' . escapeshellarg("$root/appdata") . ' ' . escapeshellarg("$root/UnraidSecretaryOffice"));
     foreach (['a', 'locnew', 'locold', 'newappdir', 'nc-extra'] as $d) {

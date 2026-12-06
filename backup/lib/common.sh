@@ -4725,12 +4725,15 @@ kept_local_state_write() {
 # new_policy_align <share> <container path>  -> the share's policy leaves out its new folders (NEW_RULES) and (2.38)
 # the folders of existing apps/VMs set only local (KEPT_RULES), and no longer leaves out those a run left out before
 # and nobody wants left out now (decided or gone). Only these rules - everything else in the policy is the setup's.
-# 1 when Kopia refused.
+# 1 when Kopia refused; 2 (2.87) when «main» does not run tonight - not done: nothing was asked of Kopia, the caller
+# keeps what it noted of this share (state/new-local.json, kept-local.json) as it is, never as if aligned.
+new_main_runs() { [[ -z "${KOPIA_OK:-}" || "$KOPIA_OK" == "yes" ]]; }
 new_policy_align() {
     local s="$1" cpath="$2" cur want r k
-    # 2.87: «main» not running tonight (switched off, only extra targets): nothing to set on it - the extra targets
-    # take the same rules (NEW_RULES, KEPT_RULES) with their own policies (target_policies_align)
-    [[ -z "${KOPIA_OK:-}" || "$KOPIA_OK" == "yes" ]] || return 0
+    # 2.87: «main» not running tonight (switched off, held, unreachable, a run for one extra target): its policy is not
+    # touched and not known - the extra targets take the same rules (NEW_RULES, KEPT_RULES) with their own policies
+    # (target_policies_align)
+    new_main_runs || return 2
     local -a args=()
     local -A seen=()
     cur="$(jq -r --arg p "$cpath" --arg u "$KOPIA_USER" --arg h "$KOPIA_HOST" \
@@ -4762,12 +4765,19 @@ new_policy_align() {
 # noted in state/new-local.json, status.json and drift.json, and told once. (2.38) A folder of an existing app/VM
 # set only local is left out the same way, noted only in state/kept-local.json - silently. backup.sh: Kopia phase,
 # after drift_check_new_local; uses SHARE_MOUNTED and SKIP_KOPIA of the run.
+# 2.87: a night «main» does not run (new_main_runs: switched off, held, unreachable, a run for one extra target) but an
+# extra target does: the folders are looked up all the same - NEW_RULES/KEPT_RULES are the targets' too
+# (target_policies_align) -, but nothing is asked of «main» and what the state files say of its policy is CARRIED OVER
+# as it is: every folder noted with rules stays noted with them (decided or gone meanwhile too - the next run of «main»
+# takes its rule away and only then forgets it), kept-local.json stays to the entry. A folder seen for the first time
+# such a night is noted without rules («main» has none for it yet; told once, as ever).
 new_local_run() {
-    local s n b cpath bytes first rules now k l fresh="" nfresh=0
-    local -a fresh_l=() pend=() shown=()
-    local -A looked=() names=()
+    local s n b cpath bytes first rules now k l fresh="" nfresh=0 main=1 main_s
+    local -a fresh_l=() pend=() shown=() carry=()
+    local -A looked=() names=() scanned=() newnow=()
     local -a keep=( "${NEW_LIST[@]}" )
     now="$(date +%s)"
+    new_main_runs || main=0
     NEW_LIST=(); KEPT_LIST=()
     for s in "${PLAN_KOPIA[@]}"; do
         if ! share_watched "$s"; then
@@ -4788,9 +4798,13 @@ new_local_run() {
             fi
             continue
         fi
-        [[ -z "${SKIP_KOPIA[$s]:-}" && -n "${SHARE_MOUNTED[$s]:-}" ]] || continue
+        [[ -n "${SHARE_MOUNTED[$s]:-}" ]] || continue
+        # main_s: «main» takes this share tonight. Not (2.87: «main» not running, or the share skipped for a reason of
+        # «main»'s own - SKIP_KOPIA): looked up for the extra targets alone, when one runs - else as up to 2.86
+        main_s=1; { (( main )) && [[ -z "${SKIP_KOPIA[$s]:-}" ]]; } || main_s=0
+        (( main_s )) || targets_any_ok || continue
         cpath="$(k_path "$(share_kopia_hostpath "$s")")" || continue
-        looked[$s]=1
+        if (( main_s )); then looked[$s]=1; else scanned[$s]=1; fi
         new_decided_load "$s"
         names=()
         if [[ "$(share_layout "$s")" == "split" ]]; then
@@ -4809,23 +4823,31 @@ new_local_run() {
                 # (2.38) an existing app's or VM's set only local: it stays local with it - left out, nobody told
                 rules="$(new_rules_for "$s" "$n")"
                 KEPT_RULES[$s]+="$rules"$'\n'
-                KEPT_LIST+=( "$s"$'\x1f'"$n"$'\x1f'"${rules//$'\n'/$'\x1e'}" )
+                # (2.87) not «main»'s tonight: kept-local.json keeps what it said (the loop below)
+                (( main_s )) && KEPT_LIST+=( "$s"$'\x1f'"$n"$'\x1f'"${rules//$'\n'/$'\x1e'}" )
                 log "  Folder '$s/$n' stays local like its app or VM: Kopia leaves it out"
                 continue
             fi
             k="$s|$n"
+            rules="$(new_rules_for "$s" "$n")"
+            NEW_RULES[$s]+="$rules"$'\n'
+            # (2.87) a share skipped for «main» in a run of «main»: its notes stay as they were (keep, below) - only
+            # the rules are the targets'; the next run of «main» that takes it finds and tells its new folders
+            (( ! main_s && main )) && continue
             bytes="$(new_folder_bytes "$s" "$n")"
             first="${NEW_SEEN[$k]:-}"
             if [[ -z "$first" ]]; then
                 first="$now"; nfresh=$((nfresh+1))
                 fresh+="${fresh:+, }$s/$n${bytes:+ ($(human "$bytes"))}"
                 fresh_l+=( "$s/$n${bytes:+   $(human_sp "$bytes")}" )
+                # (2.87) «main» not running: noted without rules - «main»'s policy has none for it yet
+                (( main )) || carry+=( "$s"$'\x1f'"$n"$'\x1f'"$bytes"$'\x1f'"$first"$'\x1f' )
             fi
-            rules="$(new_rules_for "$s" "$n")"
-            NEW_RULES[$s]+="$rules"$'\n'
+            newnow[$k]=1
             NEW_LIST+=( "$s"$'\x1f'"$n"$'\x1f'"$bytes"$'\x1f'"$first"$'\x1f'"${rules//$'\n'/$'\x1e'}" )
             log "  New folder '$s/$n'${bytes:+ ($(human "$bytes"))} stays local: Kopia leaves it out until you decide (Set up...)"
         done < <(printf '%s\n' "${!names[@]}" | sed '/^$/d' | LC_ALL=C sort)
+        (( main_s )) || continue
         if ! new_policy_align "$s" "$cpath"; then
             # 2.67: Kopia not answering (kopia_silent): the shares after it aren't asked again - each would wait as long
             if kopia_silent; then SKIP_KOPIA[$s]="Kopia did not answer - its new folders could not be left out of its policy"
@@ -4835,7 +4857,7 @@ new_local_run() {
     # what this run didn't look at (a share skipped or not mounted) stays as it was, while undecided
     for l in "${keep[@]}"; do
         s="${l%%$'\x1f'*}"
-        [[ -n "${looked[$s]:-}" ]] || NEW_LIST+=( "$l" )
+        [[ -n "${looked[$s]:-}" ]] || { (( ! main )) && [[ -n "${scanned[$s]:-}" ]]; } || NEW_LIST+=( "$l" )
     done
     # (2.38) the kept folders' rules of a share not looked at (skipped, not mounted, a refusal) stay noted as they were
     for k in "${!KEPT_SEEN_RULES[@]}"; do
@@ -4844,7 +4866,18 @@ new_local_run() {
     done
     kept_local_state_write
     shown=( "${NEW_LIST[@]}" )
-    NEW_LIST+=( "${pend[@]}" )
+    if (( main )); then
+        NEW_LIST+=( "${pend[@]}" )
+    else
+        # (2.87) «main» did not run: every folder noted before stays noted with the rules «main»'s policy has for it,
+        # whatever became of it - only one noted without rules (first seen such a night) and no longer new goes
+        for k in "${!NEW_SEEN[@]}"; do
+            s="${k%%|*}"
+            [[ -z "${NEW_SEEN_RULES[$k]:-}" && -n "${scanned[$s]:-}" && -z "${newnow[$k]:-}" ]] && continue
+            carry+=( "$s"$'\x1f'"${k#*|}"$'\x1f'"${NEW_SEEN_BYTES[$k]:-}"$'\x1f'"${NEW_SEEN[$k]}"$'\x1f'"${NEW_SEEN_RULES[$k]//$'\n'/$'\x1e'}" )
+        done
+        mapfile -t NEW_LIST < <(printf '%s\n' "${carry[@]}" | sed '/^$/d' | LC_ALL=C sort)
+    fi
     new_local_state_write
     NEW_LIST=( "${shown[@]}" )
     ST_NEW_LOCAL="$(new_local_json | jq -c 'map(del(.rules))' 2>/dev/null)" || ST_NEW_LOCAL="[]"

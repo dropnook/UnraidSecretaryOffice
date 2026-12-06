@@ -4937,8 +4937,9 @@ target_policies_align() {
         IFS='|' read -r kind hpath share <<<"$line"
         [[ -n "$kind" ]] || continue
         cpath="$(k_path "$hpath")" || continue
-        if kopia_policy_eval "$cpath" "$kind" "$(kopia_want_ignores "$kind" "$share")" "$(kopia_want_retention "$kind" "$share")" \
-                "$([[ "$kind" == "share" ]] && printf '%s' "${NEW_GOING[$share]:-}")"; then
+        # no rule tolerated on top (NEW_GOING is «main»'s wait for new_local_run): a folder decided today goes to the
+        # extra target tonight, as to «main»
+        if kopia_policy_eval "$cpath" "$kind" "$(kopia_want_ignores "$kind" "$share")" "$(kopia_want_retention "$kind" "$share")"; then
             [[ "$kind" == "flash" ]] && FLASH_NEVER_OK="yes"
             continue
         fi
