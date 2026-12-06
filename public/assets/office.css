@@ -84,7 +84,9 @@
 /* ---------------------------------------------------------------- base */
   font:14px/1.55 var(--font);
   color:var(--ink);
-  &.with-selbar{padding-bottom:calc(84px + var(--under) + env(safe-area-inset-bottom))}
+  /* room at the foot so the fixed selection bar never hides the last content; --selbar-h is the bar's real height
+     (Office.selbar keeps it true — it wraps taller on a narrow screen), + 30px = its 16px lift off the foot and a gap */
+  &.with-selbar{padding-bottom:calc(var(--selbar-h, 54px) + 30px + var(--under) + env(safe-area-inset-bottom))}
 
 /* Unraid's azure and gray themes write in a mid grey-blue (#606e7f) on light and on dark alike: mixed with it a chip's
    red and orange stay pale on azure and dark on gray (3.6 and 3.2:1) — there they mix with black and with white (the
@@ -743,7 +745,7 @@
 
 /* ---------------------------------------------------------------- toasts */
 .toasts{position:fixed; left:50%; transform:translateX(-50%); bottom:calc(20px + var(--under)); z-index:10040; display:flex; flex-direction:column; gap:8px; align-items:center; pointer-events:none; width:min(520px, calc(100% - 32px)); transition:bottom .18s}
-&.with-selbar .toasts{bottom:calc(96px + var(--under) + env(safe-area-inset-bottom))}
+&.with-selbar .toasts{bottom:calc(var(--selbar-h, 54px) + 42px + var(--under) + env(safe-area-inset-bottom))}
 .toast{background:var(--ink); color:var(--bg); font-size:13.5px; padding:10px 15px; border-radius:6px; box-shadow:0 10px 30px -12px rgba(0,0,0,.6); animation:up .18s ease-out; transition:opacity .25s}
 .toast.warn{background:var(--danger-fill); color:var(--on-fill)}
 @media (prefers-reduced-motion:reduce){& *{animation:none !important; transition:none !important}}

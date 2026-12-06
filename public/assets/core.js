@@ -1189,16 +1189,26 @@ Office.menuOpen = () => !$('#sso-menu').hidden;
 
 // ------------------------------------------------------------------ selection bar
 let selbar = null;
+let selbarObs = null;
+/** The page's foot leaves exactly the bar's room: --selbar-h is its real height, which grows when it wraps on a
+ *  narrow screen (office.css .with-selbar). Measured here, not guessed — else a wrapped bar hides the last content. */
+function selbarMeasure() { if (selbar) ROOT.style.setProperty('--selbar-h', selbar.offsetHeight + 'px'); }
 /** Office.selbar({title, sub, buttons:[{text, kind, act}]}) or Office.selbar(null) */
 Office.selbar = function setSelbar(spec) {
   if (!spec) {
+    if (selbarObs) selbarObs.disconnect();
     if (selbar) { selbar.remove(); selbar = null; }
     ROOT.classList.remove('with-selbar');
+    ROOT.style.removeProperty('--selbar-h');
     return null;
   }
   if (!selbar) {
     selbar = el('div', 'selbar');
     ROOT.appendChild(selbar);
+    if (typeof ResizeObserver === 'function') {    // it rewraps when the window narrows — keep the reserved room true
+      if (!selbarObs) selbarObs = new ResizeObserver(selbarMeasure);
+      selbarObs.observe(selbar);
+    }
   }
   selbar.innerHTML = '';
   const text = el('div', 'selbar-text');
@@ -1215,6 +1225,7 @@ Office.selbar = function setSelbar(spec) {
   });
   selbar.append(text, buttons);
   ROOT.classList.add('with-selbar');
+  selbarMeasure();
   return { sub };
 };
 
