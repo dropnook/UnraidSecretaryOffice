@@ -4857,7 +4857,7 @@ new_policy_align() {
 new_local_run() {
     local s n b cpath bytes first rules now k l fresh="" nfresh=0 main=1 main_s
     local -a fresh_l=() pend=() shown=() carry=()
-    local -A looked=() names=() scanned=() newnow=() aligned=() have=()
+    local -A looked=() names=() scanned=() newnow=() aligned=() have=() khave=()
     local -a keep=( "${NEW_LIST[@]}" )
     now="$(date +%s)"
     new_main_runs || main=0
@@ -4944,10 +4944,17 @@ new_local_run() {
         s="${l%%$'\x1f'*}"
         [[ -n "${looked[$s]:-}" ]] || { (( ! main )) && [[ -n "${scanned[$s]:-}" ]]; } || NEW_LIST+=( "$l" )
     done
-    # (2.38) the kept folders' rules of a share not looked at (skipped, not mounted, a refusal) stay noted as they were
+    # (2.38) the kept folders' rules of a share «main»'s policy was not aligned for tonight (skipped, not mounted, a
+    # refusal) stay noted as they were. (2.88) Also a folder no longer kept (its app sent to Kopia since) on a night
+    # Kopia refused the policy: its rule is still in the policy - forgotten here, nothing would ever take it away
+    for l in "${KEPT_LIST[@]}"; do
+        IFS=$'\x1f' read -r s n _ <<<"$l"
+        khave[$s|$n]=1
+    done
     for k in "${!KEPT_SEEN_RULES[@]}"; do
         s="${k%%|*}"
-        [[ -n "${looked[$s]:-}" ]] || KEPT_LIST+=( "$s"$'\x1f'"${k#*|}"$'\x1f'"${KEPT_SEEN_RULES[$k]//$'\n'/$'\x1e'}" )
+        [[ -z "${aligned[$s]:-}" && -z "${khave[$k]:-}" ]] || continue
+        KEPT_LIST+=( "$s"$'\x1f'"${k#*|}"$'\x1f'"${KEPT_SEEN_RULES[$k]//$'\n'/$'\x1e'}" )
     done
     kept_local_state_write
     shown=( "${NEW_LIST[@]}" )

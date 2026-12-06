@@ -77405,6 +77405,22 @@ SH);
     same('new folders (2.88): … the next run of «main» takes the rule off its policy, and only then forgets it',
         [0, 1, []], [$code, count(preg_grep('#^main policy set root@kopia:/uso/appdata --remove-ignore /olddecided/$#', $calls())), $noted()], $out . $log());
 
+    // --- 2.88, its twin (there since 2.38): a folder kept local with its app, the app sent to Kopia since - on a night Kopia refuses
+    // the share's policy its rule is still there: kept-local.json must not forget it, the next run takes it away
+    $kl = "$data/state/kept-local.json";
+    $keptNoted = fn () => array_map(fn ($f) => [$f['folder'], $f['rules']], json_decode((string) @file_get_contents($kl), true)['folders'] ?? []);
+    file_put_contents($kl, json_encode(['interface' => 1, 'folders' => [['share' => 'appdata', 'folder' => 'keptgone', 'rules' => ['/keptgone/']]]]));
+    $knob('policies-main.json', json_encode([['target' => ['path' => '/uso/appdata', 'userName' => 'root', 'host' => 'kopia'], 'files' => ['ignore' => ['/keptgone/']]]]));
+    $knob('fail-policy-main', "root@kopia:/uso/appdata\n");
+    [$code, $out] = $run();
+    same('kept folders (2.88): «main» runs but the share\'s policy could not be set - the rule of a folder no longer kept local stays noted in kept-local.json',
+        [[['keptgone', ['/keptgone/']]], false], [$keptNoted(), in_array('kopia main /uso/appdata', $uploads(), true)], $out . $log());
+    $knob('fail-policy-main', null);
+    [$code, $out] = $run();
+    same('kept folders (2.88): … the next run of «main» takes the rule off its policy, and only then forgets it',
+        [0, 1, []], [$code, count(preg_grep('#^main policy set root@kopia:/uso/appdata --remove-ignore /keptgone/$#', $calls())), $keptNoted()], $out . $log());
+    $knob('policies-main.json', null);
+
     // ================= engine 2.88: the USB disk in Kopia mode (release 2.0.0, piece 2) =================
     $uid = '5e5e0001';
     $tgtRoot = "$mnt/addons/UnraidSecretaryOffice/targets";
