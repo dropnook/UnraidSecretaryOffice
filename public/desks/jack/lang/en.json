@@ -937,6 +937,7 @@
   "live.gdb.why.timeout": "gdb took too long and was ended",
   "live.gdb.why.gdb": "gdb couldn't open the pool copy",
   "live.gdb.why.not_moved": "afterwards Unraid still read the file on the array",
+  "live.gdb.why.changed": "Unraid had closed the file on the array just before, so I left it as it was",
   "live.gdb.why.shfs_gone": "Unraid's process for /mnt/user wasn't running afterwards. Check your shares",
   "live.gdb.why.mount_gone": "afterwards /mnt/user didn't answer any more. Check your shares",
   "live.gdb.why.gdb_runs_not": "gdb doesn't run on this Unraid version",

@@ -937,6 +937,7 @@
   "live.gdb.why.timeout": "gdb a pris trop de temps et a été arrêté",
   "live.gdb.why.gdb": "gdb n'a pas pu ouvrir la copie du pool",
   "live.gdb.why.not_moved": "ensuite Unraid lisait toujours le fichier de l'array",
+  "live.gdb.why.changed": "Unraid venait de fermer le fichier de l'array, je l'ai donc laissé tel quel",
   "live.gdb.why.shfs_gone": "ensuite le processus d'Unraid pour /mnt/user ne tournait plus. Vérifie tes partages",
   "live.gdb.why.mount_gone": "ensuite /mnt/user ne répondait plus. Vérifie tes partages",
   "live.gdb.why.gdb_runs_not": "gdb ne fonctionne pas sur cette version d'Unraid",

@@ -888,13 +888,18 @@ function jackGdbAlarm(array $ask, array $g, ?callable $send = null): bool
  * fds?, moved?, ms?, shfs?, told?, plays?}:
  *   unraid      switched: shfs reads the pool copy now (plays pool)
  *   not_needed  shfs holds nothing on the array copy (the player asked anew by itself, or stopped)
- *   none        why: settings (changed meanwhile) or a refusal of jackGdbSwitch() — nothing was done (plays array)
- *   failed      why: timeout | gdb | not_moved | shfs_gone | mount_gone — after gdb ran; shfs gone or /mnt/user not
+ *   none        why: settings (changed meanwhile: another server there, or the switch turned off) or a refusal of
+ *               jackGdbSwitch() — nothing was done (plays array)
+ *   failed      why: timeout | gdb | changed | not_moved | shfs_gone | mount_gone — after gdb ran; shfs gone or /mnt/user not
  *               answering: an alert (told). plays pool only when every fd was moved all the same
- * $o (the tests): gdb (jackGdbHost()'s stand-in), alarm (callable ask, result → bool).
+ * $o (the tests): gdb (jackGdbHost()'s stand-in), alarm (callable ask, result → bool), saved (callable → his settings now).
  */
 function jackLiveSwitch(array $ask, ?array $settings, string $dir = JACK_DATA, array $o = []): array
 {
+    // the switch as saved NOW (review 2026-12-06): turned off while the fetch copied — gdb is neither unpacked nor run
+    if (!jackLiveSettings(($o['saved'] ?? fn (): ?array => jackReadSettings($dir))())['switch']) {
+        return ['result' => 'none', 'why' => 'settings', 'plays' => 'array'];
+    }
     try {
         $cfg = jackLiveConfig($dir, array_map('strval', jackRunEnv($settings)));
     } catch (Throwable) {
@@ -939,7 +944,8 @@ function jackLiveSwitch(array $ask, ?array $settings, string $dir = JACK_DATA, a
  *     delay⟧ — disks.ini `spindownDelay` -1 = the default in var.ini, 0 = never) → left (`never`);
  *   - the array not started, a parity check or rebuild (var.ini mdResync/mdResyncPos), Unraid's mover, a run waiting for the
  *     fetch, any of the office's long jobs (a backup or its setup, a restore or drill, his runs, Ms. Moverelli's) → all left;
- *   - another playback the media servers report reads a file on the disk (its system.LOCATION) → that disk left;
+ *   - another playback the media servers report reads a file on the disk (its system.LOCATION) → that disk left; a server
+ *     that doesn't answer → every data disk of the set left (`playback`: it may be playing from any of them);
  *   - a file open under /mnt/diskN (/proc/<pid>/fd, shfs's too; ~4 ms for 3000 fds) → left (asked before and after the wait);
  *   - not quiet: its deletes written out first (`sync -f /mnt/diskN`), then JACK_LIVE_SLEEP_QUIET s in a row in which the
  *     disk's reads and writes (/sys/block/<its sdX>/stat — measured on Unraid 7.4: /sys/block/mdNp1/stat stays all zero)
@@ -1075,7 +1081,7 @@ function jackLiveSleepHost(array $h = []): array
         'stat'     => fn (string $dev): ?array => jackLiveDevStat($dev),
         'open'     => fn (array $mounts): ?array => jackLiveOpenUnder($mounts),
         'busy'     => fn (): ?string => jackLiveSleepBusy(),
-        'plays'    => fn (): ?array => null,
+        'plays'    => fn (): array => [],           // the callers ask the servers (jackLiveSleepPlays()); null: one didn't answer
         'sync'     => fn (string $mount): int => run(['sync', '-f', $mount], 120)[0],
         'spindown' => fn (string $name): int => run([getenv('OFFICE_EMCMD_BIN') ?: JACK_EMCMD, "cmdSpindown=$name"], 60)[0],
         'sleep'    => fn (int $s) => sleep($s),
@@ -1178,7 +1184,8 @@ function jackLiveSleep(array $read, bool $parity, array $h): array
             }
             $open = $mounts ? ($h['open'])($mounts) : [];
             foreach ($data as $name) {
-                $why = in_array($name, $plays ?? [], true) ? 'playback' : ($open === null || ($open[$name] ?? 0) > 0 ? 'open' : null);
+                // a server that didn't answer (null) may be playing from any of them: every data disk left (review 2026-12-06)
+                $why = $plays === null || in_array($name, $plays, true) ? 'playback' : ($open === null || ($open[$name] ?? 0) > 0 ? 'open' : null);
                 if ($why !== null) {
                     $left[$name] = $why;
                     unset($todo[$name]);
