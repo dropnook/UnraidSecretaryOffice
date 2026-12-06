@@ -71,6 +71,7 @@ BACKUP_STAGE=/run/unraid-backup-stage   # the backup engine's private staging ar
 # name a folder of their own (USO_RESTORED_ROOT) - live it is always this one
 RESTORED_ROOT="${USO_RESTORED_ROOT:-/mnt/addons/UnraidSecretaryOffice/restored}"
 SNAPREAD_ROOT="${USO_SNAPREAD_ROOT:-/mnt/addons/UnraidSecretaryOffice/snapread}"
+TARGETS_ROOT="${USO_TARGETS_ROOT:-/mnt/addons/UnraidSecretaryOffice/targets}"
 VAR_INI=/var/local/emhttp/var.ini
 # The array runs: "Started" - and Unraid's "Started, formatting/clearing" (fsState Formatting, Clearing: a new
 # disk is formatted or cleared for hours while the array runs). One definition: agent.php's ARRAY_RUNNING says the
@@ -523,6 +524,24 @@ restored_release() {
     return 0
 }
 
+# Array stopping: a backup target's USB disk the office mounted itself under its targets/ folder in /mnt/addons (the
+# backup engine for a target's step, Mr. Restori reading one; engine 2.88) - let go now, after the jobs that use it were
+# told to end: unmounted (5 s at most - emhttp waits for this script), else detached lazily; never waited for. A live
+# backup run does the same for its own on its way out. Nothing mounted there - nothing done (one read of /proc/mounts).
+targets_release() {
+    local root=$TARGETS_ROOT mnt n=0
+    [[ "$root" == /?* && "$root" != *[[:space:]]* && "$root" != */ ]] || return 0
+    while IFS= read -r mnt; do
+        mnt=${mnt//\\040/ }
+        [[ "$mnt" == "$root"/* ]] || continue
+        timeout -k 1 5 umount "$mnt" 2>/dev/null || umount -l "$mnt" 2>/dev/null
+        rmdir "$mnt" 2>/dev/null
+        n=$((n + 1))
+    done < <(awk -v r="$root/" 'index($2, r) == 1 { print $2 }' "${PROC_MOUNTS:-/proc/mounts}" 2>/dev/null)
+    (( n )) && echo "$(date '+%F %T') array stopping: $n backup target disk(s) let go ($root)" >>"$LOG"
+    return 0
+}
+
 # Array stopping: what Mr. Restori or his drill read out of a ZFS snapshot is mounted read-only under the office's
 # snapread/ folder in /mnt/addons (agent/desks/restore-mounts.php - never through .zfs/snapshot: its automount
 # panicked Unraid 7.4.0) - unmounted now (lazily when busy) and the folders removed, else the pool can't go; after
@@ -569,7 +588,7 @@ drill_release() {
 # What the office holds on the server, let go - at the array stop and by the .plg's remove before the code goes (these
 # scripts go with it, so nothing would release them later): the agent and whatever it started, Mr. Restori's drill or
 # restore, a partner's transfer through the door (and the door's records in RAM), the backup engine's mounts kept
-# between runs, what Mr. Restori pulled from a partner.
+# between runs, what Mr. Restori pulled from a partner, a backup target's USB disk the office mounted.
 release() {
     stop                # the agent and whatever it started: nothing may keep a pool busy
     drill_release       # Mr. Restori's drill or restore (atd jobs): ended, the drill's throwaways gone
@@ -577,6 +596,7 @@ release() {
     partner_release     # a partner's transfer coming in through the door - nor that
     backup_release      # the backup engine's mounts left between runs (keep_mounts) - nor those
     restored_release    # what Mr. Restori pulled from a partner, mounted read-only - nor that
+    targets_release     # a backup target's USB disk the office mounted - let go, never waited for
 }
 
 # array stopping|started (the event scripts): a line for the night watchman's book (RAM, the newest 50), then the shift change

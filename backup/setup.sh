@@ -1,6 +1,7 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - setup.sh                        Version 2.87 - 2026-12-06
+# unraid-backup - setup.sh                        Version 2.88 - 2026-12-06
+#   2.88 No change here (backup.sh: a USB disk as an extra target in Kopia mode)
 #   2.87 Kopia's direct snapshot lists carry the context's config argument (lib/common.sh KOPIA_CFG_ARGS - «main»: none);
 #        snap_prefix uso-usb- is refused (the USB targets' copies). The extra targets (targets.ini) are the run's alone
 #   2.86 No change here (backup.sh: a run that waited for a live fetch of the office's Jack Streamer says so)

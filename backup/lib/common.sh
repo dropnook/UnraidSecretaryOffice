@@ -26,7 +26,7 @@
 
 # shellcheck disable=SC2034   # many variables are only used in the scripts
 
-UB_VERSION="2.87"
+UB_VERSION="2.88"
 UB_NAME="unraid-backup"
 UB_USER_SCRIPT="unraid-secretary-office_backup"   # the User Scripts entry setup.sh offers outside the plugin (was unraid-backup)
 # What the office creates in numbers is named uso-... (Unraid Secretary Office); places keep the long
@@ -1951,7 +1951,10 @@ kopia_status_load() {
         # 2.53: the storage answers, but the repository's own format blob is gone - all of it was deleted (an attacker with
         # the bucket's key; Kopia's cache of it expired) - never said for an error of the way there (unreachable, forbidden)
         e="$(kopia_x repository status --json 2>&1 >/dev/null)"
-        if [[ "$e" == *"kopia.repository blob: BLOB not found"* ]]; then KOPIA_FORMAT_GONE="yes"
+        if [[ "$e" == *"kopia.repository blob: BLOB not found"* ]] && [[ "${KOPIA_TGT:-main}" == "main" ]] && kopia_storage_absent; then
+            # 2.88: the folder is empty because its disk isn't mounted - the way there, never «emptied»
+            KOPIA_UNREACHABLE="yes"; KOPIA_REACH_WHY="the repository's folder is not there - its disk is not mounted (an empty mount folder)"
+        elif [[ "$e" == *"kopia.repository blob: BLOB not found"* ]]; then KOPIA_FORMAT_GONE="yes"
         # 2.66 (B16): connected (a repository.config), but Kopia can't open the repository - the way there (unreachable,
         # forbidden, a server down); «not connected» only when Kopia says so
         elif [[ -n "$e" && "$e" != *"not connected"* ]]; then KOPIA_UNREACHABLE="yes"; KOPIA_REACH_WHY="$(printf '%s' "$e" | tr -s '\n\t' '  ' | cut -c1-300)"; fi
@@ -2190,11 +2193,38 @@ kopia_held_end() {
     [[ "${DRY:-0}" == "1" || "${UB_MODE:-backup}" != "backup" ]] || rm -f "$KH_FILE"
     KH_JSON=""
 }
+# kopia_storage_absent (2.88, the empty-folder trap) - the repository lies in a folder of this server and that folder's
+# storage isn't there right now: a disk unplugged or not mounted leaves its mount folder empty, and Kopia, finding no
+# kopia.repository there, would call the repository emptied (kopia_gone, the hold). Then nothing Kopia says about
+# «gone» or «far fewer» is believed. An extra target: target_storage_there (the mount, the marker seen inside the
+# container). «main»: its repository.config names a filesystem folder whose folder on the server (through the
+# container's mappings) lies in RAM - under /mnt that is a mount folder with nothing mounted (rootfs)
+kopia_storage_absent() {
+    if [[ "${KOPIA_TGT:-main}" != "main" ]]; then
+        target_storage_fs "$KOPIA_TGT" && ! target_storage_there "$KOPIA_TGT"
+        return
+    fi
+    local cfgp sp i host="" bl=-1 d fst
+    cfgp="$(docker exec "$KOPIA_CONTAINER" sh -c 'printf %s "${KOPIA_CONFIG_PATH:-$HOME/.config/kopia/repository.config}"' 2>/dev/null)"
+    [[ "$cfgp" == /* ]] || return 1
+    sp="$(docker exec "$KOPIA_CONTAINER" cat "$cfgp" 2>/dev/null | head -c 65536 | jq -r 'select(.storage.type == "filesystem") | .storage.config.path // "" | strings' 2>/dev/null)"
+    [[ "$sp" == /* ]] || return 1
+    kopia_mounts_load
+    for i in "${!KM_DST[@]}"; do
+        d="${KM_DST[$i]}"
+        if [[ "$sp" == "$d" || "$sp" == "$d/"* ]] && (( ${#d} > bl )); then bl=${#d}; host="${KM_SRC[$i]}${sp#"$d"}"; fi
+    done
+    [[ "$host" == "$UB_MNT"/* ]] || return 1
+    while [[ ! -e "$host" && "$host" == "$UB_MNT"/*/* ]]; do host="${host%/*}"; done
+    fst="$(stat -f -c %T -- "$host" 2>/dev/null)"
+    [[ "$fst" =~ ^(rootfs|ramfs|tmpfs)$ ]]
+}
 # kopia_gone_check - Kopia can't open the repository because its format blob is gone (kopia_status_load): emptied down
 # to its description - said like kopia_emptied (now 0) against the last record, whatever repository it was (none can be
 # asked now), and once: the record then says 0 (by gone); the hold (2.56) keeps the page saying it
 kopia_gone_check() {
     [[ "${KOPIA_FORMAT_GONE:-no}" == "yes" && -f "$KC_FILE" && ! -L "$KC_FILE" ]] || return 0
+    kopia_storage_absent && return 0      # 2.88: a disk not there is never a repository emptied
     local j was ws wt when tmp="${KOPIA_STATE:-$UB_STATE}/.kopia-count.json.$$"
     j="$(jq -c 'select(.v == 1 and (.repo | type == "string") and (.identity | type == "string") and (.snapshots | type == "number")
         and (.time | type == "number"))' "$KC_FILE" 2>/dev/null)"
@@ -2237,6 +2267,7 @@ kopia_gone_check() {
 # didn't answer (never «gone» for an error of the way there). Read only.
 kopia_format_gone_look() {
     local out
+    kopia_storage_absent && return 1      # 2.88: an empty mount folder says nothing about the repository
     out="$(kopia_x blob list --prefix=kopia.repository 2>/dev/null)" || return 1
     ! grep -q '^kopia\.repository' <<<"$out"
 }
@@ -2249,6 +2280,10 @@ kopia_format_gone_look() {
 # fetch every index again
 kopia_emptied_check() {
     KOPIA_HELD="no"
+    if [[ "${KOPIA_TGT:-main}" != "main" ]] && kopia_storage_absent; then      # 2.88: nothing is compared with a folder whose disk isn't there
+        log "  $KOPIA_LABEL: its storage is not there right now - its snapshots not compared"
+        return 0
+    fi
     local was="" wt="" ws="" when hrepo="" hid="" hb="" hw="" hs="" before="" since="" sb=""
     if kopia_held_load; then
         IFS=$'\t' read -r hrepo hid hb hw hs <<<"$(jq -r '[.repo, .identity, (.before | floor), (.when | floor), (.sources_before // 0 | floor)] | @tsv' <<<"$KH_JSON")"
@@ -2734,8 +2769,10 @@ kopia_mountinfo_load() { # [container] (2.87: the extra targets' when «main» d
 
 # Test: does the running container see a mount that appears on the host now?
 #   0 = yes, 1 = no, 2 = test not possible
+# kopia_probe_propagation [host folder] (2.88): below that folder - the snapshots' root by default (/uso), or the folder
+# the USB targets are mounted in (UB_TGT_ROOT, /uso-targets); the container's path comes from its mappings (k_path)
 kopia_probe_propagation() {
-    local probe="$MOUNT_ROOT/.ub-probe" cp res
+    local probe="${1:-$MOUNT_ROOT}/.ub-probe" cp res
     mkdir -p "$probe" 2>/dev/null || return 2
     mountpoint -q "$probe" && umount "$probe" 2>/dev/null
     mount -t tmpfs -o size=64k,mode=0755 ub-probe "$probe" 2>/dev/null || { rmdir "$probe" 2>/dev/null; return 2; }
@@ -5682,12 +5719,168 @@ kopia_target_use() {
 # empty-folder guard (target_storage_there) and the uniqueIDHex guard asked anew; target_end closes it (also from
 # targets_finish when a run ends inside the step). A target whose storage isn't there is left out as «absent» - never
 # taken for emptied: Kopia's «format blob not found» is believed only where target_storage_there passed (spec 3.4).
+#
+# The USB disk in Kopia mode (2.88; kind usb, mode kopia): plain XFS, one partition, known by its filesystem's UUID
+# (fs_uuid) plus the marker on it - never by a device name, a serial or devs.ini. The engine mounts it itself at
+# <UB_TGT_ROOT>/<id> (RAM, /mnt/addons - nothing directly in /mnt, not Unassigned Devices' /mnt/disks) for its step only
+# and unmounts it afterwards («may be unplugged»). The Kopia container sees UB_TGT_ROOT through ONE mapping, Read/Write -
+# Slave (the Consultant's template: /uso-targets): a mount made after the container started appears inside only then.
+# The repository lies in the folder kopia/ on the disk, never at its top: with the disk gone the mount folder is empty,
+# Kopia finds no such folder («cannot access storage path») and can neither take the repository for emptied nor write
+# into RAM (seen on Kopia 0.23.1).
+#   the marker  <mount>/.uso-target.json {v: 1, id, mode: "kopia", server_id, server_name, created, repo?} - no secret.
+#               Written by the office when the disk is set up or adopted, only read here. server_id =
+#               sha256("uso-target:" + upper(GUID))[0:16], the GUID the licence is registered to, else the flash's
+#               (var.ini) - computed each time, never kept: a restored data folder never makes a new server the old one.
+#   the guards  before anything is written (target_storage_open, target_storage_there): the partition there and mounted
+#               nowhere else; mounted here and the mount's source that partition; the marker's id this target's and its
+#               server_id this server's; seen from INSIDE the container (docker exec cat <container path>/.uso-target.json
+#               - the RAM guard: propagation works, Kopia doesn't look at the RAM folder underneath); room left.
+#   state/target-<id>/disk.json {v: 1, id, present, mounted, safe_to_unplug, dev, device, last_seen, last_copy,
+#               absent_since, told: [<unix>...], time} - for the page («being written - don't unplug», «may be
+#               unplugged», «not plugged in since ...») and the absent clock (target_absent_note).
+#   state/target-expected.json - what the Night Watchman may expect of the disk (target_expected_write).
+UB_TGT_ROOT="${UB_TGT_ROOT:-$UB_MNT/addons/$UB_OFFICE_SHARE/targets}"
+UB_TGT_UUID_DIR="${UB_TGT_UUID_DIR:-/dev/disk/by-uuid}"
+UB_TGT_ID_DIR="${UB_TGT_ID_DIR:-/dev/disk/by-id}"
+UB_TGT_MARKER=".uso-target.json"
+UB_TGT_REPO_DIR="kopia"                                    # the repository's folder on the disk
+UB_TGT_MOUNT_TIMEOUT="${UB_TGT_MOUNT_TIMEOUT:-60}"         # a mount, an unmount, a sync may take so long (s) - then left
+UB_TGT_MIN_FREE_PCT="${UB_TGT_MIN_FREE_PCT:-5}"            # less room than this (or [general] min_free_gb): nothing goes there
+UB_TGT_ABSENT_EVERY="${UB_TGT_ABSENT_EVERY:-604800}"       # a disk not plugged in: said at once, then every 7 days
+UB_TGT_EXPECTED_RUNS="${UB_TGT_EXPECTED_RUNS:-60}"
+declare -gA TGT_DISK=()         # <id>|<key> -> this run's facts of a USB target's disk (dev, device, opened, lazy, yanked)
+
+# target_usb <id> - a USB disk in Kopia mode
+target_usb() { [[ "${TGT[$1|kind]:-}:${TGT[$1|mode]:-}" == "usb:kopia" ]]; }
+# target_mount_point <id> -> where the engine mounts the target's disk
+target_mount_point() { printf '%s/%s' "$UB_TGT_ROOT" "$1"; }
+# target_server_id -> this server's id for the markers (see above); 1 = var.ini names no GUID
+target_server_id() {
+    local k g
+    for k in regGUID flashGUID; do
+        g="$(sed -n "s/^$k=\"\{0,1\}\([^\"]*\)\"\{0,1\}[[:space:]]*\$/\1/p" "$UB_VAR_INI" 2>/dev/null | tail -n 1)"
+        [[ "$g" =~ ^[A-Za-z0-9][A-Za-z0-9-]{2,62}[A-Za-z0-9]$ ]] || continue
+        printf 'uso-target:%s' "${g^^}" | sha256sum | cut -c1-16
+        return 0
+    done
+    return 1
+}
+# target_usb_dev <id> -> the partition (/dev/sdX1) its filesystem's UUID names right now; 1 = not plugged in
+target_usb_dev() {
+    local l="$UB_TGT_UUID_DIR/${TGT[$1|fs_uuid]:-}" d
+    [[ -n "${TGT[$1|fs_uuid]:-}" && -e "$l" ]] || return 1
+    d="$(readlink -f -- "$l" 2>/dev/null)" && [[ -n "$d" && -e "$d" ]] || return 1
+    printf '%s' "$d"
+}
+# target_usb_device <partition> -> the disk's name in /dev/disk/by-id (usb-... first), "" when none: a hint for whoever
+# reads the notes (the Night Watchman, the page) - never identity
+target_usb_device() {
+    local p="$1" b disk l best=""
+    b="${p##*/}"; disk="${p%/*}/${b%%[0-9]*}"; [[ "$b" =~ ^(nvme[0-9]+n[0-9]+)p[0-9]+$ ]] && disk="${p%/*}/${BASH_REMATCH[1]}"
+    for l in "$UB_TGT_ID_DIR"/*; do
+        [[ -L "$l" && "$(readlink -f -- "$l" 2>/dev/null)" == "$disk" ]] || continue
+        [[ "${l##*/}" == usb-* ]] && { best="${l##*/}"; break; }
+        [[ -n "$best" ]] || best="${l##*/}"
+    done
+    printf '%s' "$best"
+}
+# target_mount_src <mount point> -> what is mounted there (the mounts file's last word on it), "" when nothing
+target_mount_src() {
+    awk -v t="$1" '{ m = $2; gsub(/\\040/, " ", m); if (m == t) s = $1 } END { if (s != "") print s }' "$UB_MOUNTS_FILE" 2>/dev/null
+}
+# target_mounted_elsewhere <partition> <its own mount point> -> where else it is mounted (Unassigned Devices, by hand)
+target_mounted_elsewhere() {
+    awk -v d="$1" -v t="$2" '$1 == d { m = $2; gsub(/\\040/, " ", m); if (m != t) { print m; exit } }' "$UB_MOUNTS_FILE" 2>/dev/null
+}
+
+# target_disk_note <id> [key=value ...] - state/target-<id>/disk.json rewritten with these facts (a real run only; the
+# keys it doesn't name stay): present, mounted, safe (booleans), dev, device, seen, copy, absent, told (unix; told: the
+# list emptied by told=0, a time added by told=<unix>)
+target_disk_note() {
+    local id="$1" d="$UB_STATE/target-$1" old='{}' tmp kv
+    shift
+    [[ "${UB_MODE:-}" == "backup" && "${DRY:-0}" != "1" ]] || return 0
+    mkdir -p -m 0700 "$d" 2>/dev/null || return 0
+    [[ -f "$d/disk.json" && ! -L "$d/disk.json" ]] && old="$(jq -c 'select(type == "object" and .v == 1)' "$d/disk.json" 2>/dev/null)"
+    [[ -n "$old" ]] || old='{}'
+    local -a a=()
+    for kv in "$@"; do a+=( --arg "${kv%%=*}" "${kv#*=}" ); done
+    tmp="$d/.disk.json.$$"
+    if jq -nc --argjson old "$old" --arg id "$id" --argjson time "$(date +%s)" "${a[@]}" '
+            def b($k; $name): if $ARGS.named[$k] == null then . else .[$name] = ($ARGS.named[$k] == "yes") end;
+            def n($k; $name): if $ARGS.named[$k] == null then . else .[$name] = ($ARGS.named[$k] | tonumber) end;
+            def s($k; $name): if $ARGS.named[$k] == null then . else .[$name] = $ARGS.named[$k] end;
+            {present: false, mounted: false, safe_to_unplug: false, dev: "", device: "", last_seen: 0, last_copy: 0, absent_since: 0, told: []}
+            + $old + {v: 1, id: $id, time: $time}
+            | b("present"; "present") | b("mounted"; "mounted") | b("safe"; "safe_to_unplug") | s("dev"; "dev") | s("device"; "device")
+            | n("seen"; "last_seen") | n("copy"; "last_copy") | n("absent"; "absent_since")
+            | if $ARGS.named.told == null then . elif $ARGS.named.told == "0" then .told = []
+              else .told = (((.told // []) | map(select(type == "number"))) + [($ARGS.named.told | tonumber)])[-20:] end' >"$tmp" 2>/dev/null; then
+        chmod 600 "$tmp"; mv -f "$tmp" "$d/disk.json"
+    else
+        rm -f "$tmp"
+    fi
+    return 0
+}
+
+# target_absent_note <id> - the plan found the disk not plugged in (a real run): its units are left out, the run is
+# never failed for it and carries no warning of it night after night - the user hears it at once (the first run without
+# the disk), again after 7 days, then every 7 days (disk.json absent_since, told); a plugged disk ends the stretch
+# (target_storage_ready). The page reads disk.json and the last copy's time.
+target_absent_note() {
+    local id="$1" name="${TGT[$1|name]:-$1}" f="$UB_STATE/target-$1/disk.json" now since=0 last=0 copy=0 days when
+    [[ "${UB_MODE:-}" == "backup" && "${DRY:-0}" != "1" ]] || return 0
+    now="$(date +%s)"
+    if [[ -f "$f" && ! -L "$f" ]]; then
+        read -r since last copy <<<"$(jq -r 'select(.v == 1) | "\(.absent_since // 0 | floor) \((.told // []) | map(select(type == "number")) | max // 0 | floor) \(.last_copy // 0 | floor)"' "$f" 2>/dev/null)"
+    fi
+    is_uint "$since" && (( since > 0 && since <= now )) || { since="$now"; last=0; }
+    is_uint "$last" || last=0
+    is_uint "$copy" || copy=0
+    if (( copy == 0 )); then copy="$(jq -r 'select(.v == 1 and (.result == "ok" or .result == "warnings")) | .finished // 0 | floor' "$UB_STATE/target-$id/result.json" 2>/dev/null)"; is_uint "$copy" || copy=0; fi
+    # an hour's grace: the run of the 7th day starts a few seconds earlier or later than the first
+    if (( last == 0 || last > now || now - last >= UB_TGT_ABSENT_EVERY - 3600 )); then
+        days=$(( (now - since + 3600) / 86400 ))
+        if (( copy > 0 )); then when="$(date -d "@$copy" '+%Y-%m-%d %H:%M')"; else when=""; fi
+        if (( days < 1 )); then
+            UB_TELL_TEXT="$( (( copy > 0 )) && echo notify.target_absent || echo notify.target_absent_never)" \
+                ub_tell target_absent warning "Log: $LOG_FILE" "A backup disk is not plugged in" \
+                "The USB disk $name is not plugged in - nothing went there in this run${when:+ (its last copy: $when)}. Plug it in; the next run copies to it again." \
+                "name=$name" "when=$when"
+        else
+            UB_TELL_TEXT="$( (( copy > 0 )) && echo notify.target_absent_days || echo notify.target_absent_days_never)" \
+                ub_tell target_absent warning "Log: $LOG_FILE" "A backup disk is not plugged in" \
+                "The USB disk $name has not been plugged in for $days days${when:+ - its last copy is of $when}. Plug it in; the next run copies to it again." \
+                "name=$name" "when=$when" "days=$days" "n=$days"
+        fi
+        target_disk_note "$id" present=no mounted=no safe=yes "absent=$since" "told=$now"
+        log "  Target '$name': not plugged in since $(date -d "@$since" '+%Y-%m-%d %H:%M') - said"
+    else
+        target_disk_note "$id" present=no mounted=no safe=yes "absent=$since"
+    fi
+    return 0
+}
+
 # target_storage_ready <id> - what the plan can see of the target's storage without touching it (S3: nothing - Kopia
-# says so, target_repo_look). The seam for the USB disks (plugged in) and the folders: TGT_OK says why not
+# says so, target_repo_look). A USB disk: plugged in (its filesystem's UUID is there) and mounted nowhere else.
+# TGT_OK says why not
 target_storage_ready() {
-    local id="$1"
+    local id="$1" dev else_at
     case "${TGT[$id|kind]}:${TGT[$id|mode]}" in
         s3:kopia) return 0 ;;
+        usb:kopia)
+            if ! dev="$(target_usb_dev "$id")"; then
+                TGT_OK[$id]="absent"; TGT_WHY[$id]="its disk is not plugged in"
+                return 1
+            fi
+            TGT_DISK[$id|dev]="$dev"; TGT_DISK[$id|device]="$(target_usb_device "$dev")"
+            else_at="$(target_mounted_elsewhere "$dev" "$(target_mount_point "$id")")"
+            if [[ -n "$else_at" ]]; then
+                TGT_OK[$id]="mounted_elsewhere"; TGT_WHY[$id]="its disk is mounted at $else_at (Unassigned Devices, or by hand) - the office mounts it itself"
+                return 1
+            fi
+            return 0 ;;
         *)        TGT_OK[$id]="unsupported"; TGT_WHY[$id]="this engine does not write to ${TGT[$id|kind]} targets yet"; return 1 ;;
     esac
 }
@@ -5695,18 +5888,189 @@ target_storage_ready() {
 # target_storage_fs <id> - its repository is a folder in a filesystem of this server (a USB disk, a folder): a disk not
 # plugged in or not mounted leaves an empty folder there
 target_storage_fs() { [[ "${TGT[$1|kind]:-}" =~ ^(usb|folder)$ ]]; }
+
+# target_marker_check <id> <mount point> - the marker on the disk: this target's, this server's. 1: TGT_OK says why
+# (no_marker, wrong_disk, other_server, no_server_id) - nothing is written there
+target_marker_check() {
+    local id="$1" f="$2/$UB_TGT_MARKER" mid msid mine
+    if [[ ! -f "$f" || -L "$f" ]] || ! read -r mid msid <<<"$(head -c 4096 -- "$f" 2>/dev/null | jq -r 'select(type == "object" and .v == 1 and (.id | type == "string") and (.server_id | type == "string")) | "\(.id) \(.server_id)"' 2>/dev/null)" \
+       || [[ ! "$mid" =~ ^[0-9a-f]{8}$ || ! "$msid" =~ ^[0-9a-f]{16}$ ]]; then
+        TGT_OK[$id]="no_marker"; return 1
+    fi
+    if [[ "$mid" != "$id" ]]; then TGT_OK[$id]="wrong_disk"; return 1; fi
+    if ! mine="$(target_server_id)"; then TGT_OK[$id]="no_server_id"; return 1; fi
+    if [[ "$msid" != "$mine" ]]; then TGT_OK[$id]="other_server"; return 1; fi
+    return 0
+}
+# target_unmount <mount point> [lazy] - 0 = unmounted for real, 2 = only detached (umount -l: busy, the limit, the array
+# stop - never waited for), 1 = still mounted. Never blocks: every call has its limit
+target_unmount() {
+    local mp="$1"
+    [[ -n "$(target_mount_src "$mp")" ]] || mountpoint -q "$mp" 2>/dev/null || { rmdir "$mp" 2>/dev/null; return 0; }
+    if [[ "${2:-}" != "lazy" ]]; then
+        timeout -k 5 "$UB_TGT_MOUNT_TIMEOUT" sync -f "$mp" 2>/dev/null
+        if timeout -k 5 "$UB_TGT_MOUNT_TIMEOUT" umount "$mp" 2>/dev/null; then rmdir "$mp" 2>/dev/null; return 0; fi
+    fi
+    if timeout -k 5 20 umount -l "$mp" 2>/dev/null; then rmdir "$mp" 2>/dev/null; return 2; fi
+    return 1
+}
+# target_free_low <mount point> -> 0 when the filesystem has less room than the engine wants before it writes there
+# (UB_TGT_MIN_FREE_PCT of its size, or [general] min_free_gb); TGT_FREE_GB = what is free
+TGT_FREE_GB=0
+target_free_low() {
+    local size avail
+    read -r size avail <<<"$(df -P -B1 -- "$1" 2>/dev/null | awk 'NR == 2 { print $2, $4 }')"
+    is_uint "$size" && is_uint "$avail" && (( size > 0 )) || return 1         # not to be had: never «full»
+    TGT_FREE_GB=$(( avail / 1073741824 ))
+    (( avail * 100 < size * UB_TGT_MIN_FREE_PCT )) && return 0
+    is_uint "${MIN_FREE_GB:-}" && (( avail < MIN_FREE_GB * 1073741824 )) && return 0
+    return 1
+}
+# target_full_say <id> - the disk is full (before the step: nothing goes there; in it: Kopia's snapshot failed). Kopia's
+# maintenance frees no room quickly and the office never shortens a retention on its own: said, with the ways out
+target_full_say() {
+    local id="$1" name="${TGT[$1|name]:-$1}"
+    [[ -n "${TGT_DISK[$id|full_said]:-}" ]] && return 0
+    TGT_DISK[$id|full_said]=1
+    warn_code target_full "The USB disk '$name' is full ($TGT_FREE_GB GB free) - nothing more goes there. What is on it stays readable (Mr. Restori). A bigger disk, or a shorter retention in Kopia (the office never shortens it on its own)" \
+        id="$id" name="$name" free="$TGT_FREE_GB"
+}
+
 # target_storage_open <id> / target_storage_close <id> - the storage made ready for its step and let go after it (a real
-# run only, between target_begin and target_end). S3: nothing to do. The seam where a USB disk is mounted and unmounted.
-target_storage_open() { return 0; }
-target_storage_close() { return 0; }
-# target_storage_there <id> - the empty-folder guard: the storage the repository lies in is really there (the folder a
-# mount point, the target's marker seen inside the container). S3: nothing to look at. A filesystem target: not yet
-# (this engine writes to none) - so never believed there, whatever Kopia says about the folder.
+# run only, between target_begin and target_end - the engine holds the target's busy lock). S3: nothing to do. A USB
+# disk: mounted, its marker read, room looked at (open); synced and unmounted, «may be unplugged» (close)
+target_storage_open() {
+    local id="$1" name="${TGT[$1|name]:-$1}" mp dev src
+    target_usb "$id" || return 0
+    mp="$(target_mount_point "$id")"
+    dev="$(target_usb_dev "$id")" || { TGT_OK[$id]="absent"; return 1; }
+    TGT_DISK[$id|dev]="$dev"; TGT_DISK[$id|device]="$(target_usb_device "$dev")"
+    # what an earlier run left there (killed, the disk pulled under it): let go first - nobody else mounts here, and
+    # whoever reads the target holds its busy lock (the engine has it now)
+    if [[ -n "$(target_mount_src "$mp")" ]]; then
+        log "  Target '$name': a mount an earlier run left at $mp - released first"
+        target_unmount "$mp"; (( $? == 1 )) && { TGT_OK[$id]="mount"; return 1; }
+    fi
+    if [[ -e "$mp" && ( -L "$mp" || ! -d "$mp" ) ]] || ! mkdir -p -m 0700 "$mp" 2>/dev/null; then TGT_OK[$id]="mount"; return 1; fi
+    if [[ -n "$(ls -A -- "$mp" 2>/dev/null)" ]]; then
+        # files in the RAM folder underneath (someone wrote there while nothing was mounted): never mounted over
+        TGT_OK[$id]="mount"; err "Target '$name': its mount folder $mp is not empty (files in RAM) - nothing is mounted over them"; return 1
+    fi
+    TGT_DISK[$id|opened]="$(date +%s)"
+    if ! timeout -k 5 "$UB_TGT_MOUNT_TIMEOUT" mount -t xfs -o noatime,nodev,nosuid,noexec "$dev" "$mp" >>"${LOG_FILE:-/dev/null}" 2>&1; then
+        TGT_OK[$id]="mount"; rmdir "$mp" 2>/dev/null
+        err "Target '$name': its disk ($dev) could not be mounted (see $LOG_FILE) - nothing goes there"; return 1
+    fi
+    src="$(target_mount_src "$mp")"
+    if ! mountpoint -q "$mp" 2>/dev/null || [[ "$src" != "$dev" ]]; then
+        TGT_OK[$id]="mount"; err "Target '$name': $mp is not the mount of its disk ($dev${src:+, there: $src}) - nothing goes there"; return 1
+    fi
+    TGT_DISK[$id|mounted]=1
+    target_disk_note "$id" present=yes mounted=yes safe=no "dev=${dev##*/}" "device=${TGT_DISK[$id|device]}" "seen=$(date +%s)" absent=0 told=0
+    if ! target_marker_check "$id" "$mp"; then
+        case "${TGT_OK[$id]}" in
+            other_server) warn_code target_other_server "Target '$name': the disk belongs to another server (its marker) - nothing is written there. Mr. Restori reads it; taking it over is your word" id="$id" name="$name" ;;
+            wrong_disk)   err "Target '$name': the disk's marker names another target - nothing is written there" ;;
+            no_server_id) err "Target '$name': this server's id can't be told (Unraid's var.ini names no GUID) - nothing is written there" ;;
+            *)            err "Target '$name': the disk carries no marker of the office (.uso-target.json) - nothing is written there" ;;
+        esac
+        return 1
+    fi
+    if target_free_low "$mp"; then
+        TGT_OK[$id]="full"; target_full_say "$id"; return 1
+    fi
+    return 0
+}
+target_storage_close() {
+    local id="$1" name="${TGT[$1|name]:-$1}" mp rc how="" yanked="no" now
+    target_usb "$id" || return 0
+    [[ -n "${TGT_DISK[$id|opened]:-}" ]] || return 0
+    mp="$(target_mount_point "$id")"
+    now="$(date +%s)"
+    if [[ -n "${TGT_DISK[$id|mounted]:-}" ]] && ! target_usb_dev "$id" >/dev/null; then
+        # mounted by this step and gone now: pulled (or its bridge fell off the bus) while it was open
+        yanked="yes"
+        warn_code target_yanked "The USB disk '$name' was unplugged while the office had it open - its copy of this run is not complete. Plug it in again; the next run goes on (Kopia keeps what arrived)" id="$id" name="$name"
+    fi
+    [[ "${ARRAY_STOP:-no}" == "yes" || "$yanked" == "yes" ]] && how="lazy"
+    [[ -z "$how" ]] && declare -F array_stopping >/dev/null && array_stopping && how="lazy"
+    target_unmount "$mp" "$how"; rc=$?
+    case "$rc" in
+        0) [[ -n "${TGT_DISK[$id|mounted]:-}" ]] && log "  Target '$name': unmounted - the disk may be unplugged" ;;
+        2) [[ "$yanked" == "yes" || "$how" == "lazy" ]] || warn "Target '$name': its disk was busy - only detached (it lets go once nobody uses it); wait before unplugging"
+           [[ "$how" == "lazy" ]] && log "  Target '$name': detached (umount -l)" ;;
+        *) warn "Target '$name': its disk could not be unmounted ($mp) - don't unplug it" ;;
+    esac
+    target_expected_write "$id" "${TGT_DISK[$id|opened]}" "$now" "$yanked"
+    if [[ "$yanked" == "yes" ]]; then
+        target_disk_note "$id" present=no mounted=no safe=yes
+    elif [[ "${TGT_RESULT[$id]:-}" =~ ^(ok|warnings)$ ]]; then
+        target_disk_note "$id" present=yes mounted=no "safe=$( (( rc == 0 )) && echo yes || echo no)" "copy=$now" "seen=$now"
+    else
+        target_disk_note "$id" present=yes "mounted=$( (( rc == 1 )) && echo yes || echo no)" "safe=$( (( rc == 0 )) && echo yes || echo no)" "seen=$now"
+    fi
+    TGT_DISK[$id|opened]=""; TGT_DISK[$id|mounted]=""
+    return 0
+}
+# target_storage_there <id> - the empty-folder guard: the storage the repository lies in is really there. S3: nothing to
+# look at. A USB disk: its folder a mount point of its partition here AND its marker, with this id, seen from inside the
+# Kopia container (the RAM guard: without it Kopia would look at - and write into - the RAM folder underneath)
 target_storage_there() {
-    case "${TGT[$1|kind]:-}:${TGT[$1|mode]:-}" in
+    local id="$1" mp dev cp got
+    case "${TGT[$id|kind]:-}:${TGT[$id|mode]:-}" in
         s3:kopia) return 0 ;;
+        usb:kopia)
+            mp="$(target_mount_point "$id")"
+            dev="$(target_usb_dev "$id")" || return 1
+            mountpoint -q "$mp" 2>/dev/null && [[ "$(target_mount_src "$mp")" == "$dev" ]] || return 1
+            kopia_mounts_load
+            cp="$(k_path "$mp")" || return 1
+            got="$(UB_EXEC_LIMIT=30 docker exec "$KOPIA_CONTAINER" cat "$cp/$UB_TGT_MARKER" 2>/dev/null | head -c 4096 | jq -r 'select(type == "object") | .id // "" | strings' 2>/dev/null)"
+            [[ "$got" == "$id" ]] ;;
         *)        return 1 ;;
     esac
+}
+# target_mapping_ok <id> - (in the target's context, kopia_mounts_load done) the Kopia container maps the folder the
+# disks are mounted in, read/write and as a slave: a mount made after its start reaches it only then
+target_mapping_ok() {
+    target_usb "$1" || return 0
+    k_map "$UB_TGT_ROOT" && [[ "${KM_SRC[$KMAP_IDX]}" != "/" && "${KM_RW[$KMAP_IDX]}" == "true" && "${KM_PROP[$KMAP_IDX]}" =~ ^r?(slave|shared)$ ]]
+}
+# target_full_now <id> - in its step, after a source failed: the disk has (next to) no room left
+target_full_now() {
+    local size avail
+    target_usb "$1" || return 1
+    read -r size avail <<<"$(df -P -B1 -- "$(target_mount_point "$1")" 2>/dev/null | awk 'NR == 2 { print $2, $4 }')"
+    is_uint "$size" && is_uint "$avail" && (( size > 0 )) || return 1
+    TGT_FREE_GB=$(( avail / 1073741824 ))
+    (( avail < ${UB_TGT_FULL_BYTES:-67108864} ))
+}
+
+# target_expected_write <id> <from> <to> <yanked yes|no> - state/target-expected.json: what whoever watches the server
+# (the Night Watchman) may expect of a USB target's disk - the office mounted it, wrote to it and let it go in this
+# window; pulled meanwhile, its I/O errors in the log are that unplugging (Mr. Backupsy says target_yanked), no failing
+# hardware. {interface, version, updated, runs: [{run, id, name, dev (sdX), part (sdX1), device (by-id), mount, from,
+# to, yanked}]}, the newest UB_TGT_EXPECTED_RUNS of 30 days. A new file + mv.
+target_expected_write() {
+    local id="$1" from="$2" to="$3" yanked="$4" f="$UB_STATE/target-expected.json" tmp="$UB_STATE/.target-expected.json.$$" old='{}' part disk
+    [[ "${UB_MODE:-}" == "backup" && "${DRY:-0}" != "1" ]] || return 0
+    is_uint "$from" && is_uint "$to" || return 0
+    if [[ -s "$f" && ! -L "$f" ]]; then
+        old="$(jq -c 'if type == "object" and (.runs | type) == "array" then . else {} end' "$f" 2>/dev/null)" || old='{}'
+        [[ -n "$old" ]] || old='{}'
+    fi
+    part="${TGT_DISK[$id|dev]:-}"; part="${part##*/}"
+    disk="${part%%[0-9]*}"; [[ "$part" =~ ^(nvme[0-9]+n[0-9]+)p[0-9]+$ ]] && disk="${BASH_REMATCH[1]}"
+    if jq -nc --argjson old "$old" --arg run "${TS:-}" --arg id "$id" --arg name "${TGT[$id|name]:-$id}" --arg dev "$disk" --arg part "$part" \
+            --arg device "${TGT_DISK[$id|device]:-}" --arg mount "$(target_mount_point "$id")" --argjson from "$from" --argjson to "$to" \
+            --arg yanked "$yanked" --argjson interface "$UB_INTERFACE" --arg version "$UB_VERSION" --argjson keep "$UB_TGT_EXPECTED_RUNS" '
+        ([($old.runs // [])[] | select(type == "object" and ((.to // 0) | type) == "number" and .to >= $to - 30 * 86400)]
+         + [{run: $run, id: $id, name: $name, dev: $dev, part: $part, device: $device, mount: $mount, from: $from, to: $to, yanked: ($yanked == "yes")}])
+        | .[-$keep:] | {interface: $interface, version: $version, updated: $to, runs: .}' >"$tmp" 2>/dev/null && [[ -s "$tmp" ]]; then
+        mv -f "$tmp" "$f" 2>/dev/null
+    fi
+    rm -f "$tmp"
+    return 0
 }
 
 # target_busy <id> - someone holds the target (state/target-<id>/busy, flock - Mr. Restori reading it, say)
@@ -5794,12 +6158,21 @@ target_begin() {
         TGT_OK[$id]="busy"; warn "Target '$name' is busy (someone reads it right now) - nothing goes there in this run"; return 1
     fi
     TGT_OPEN="$id"
-    if ! target_storage_ready "$id"; then log "  Target '$name': ${TGT_WHY[$id]:-not ready} - left out"; return 1; fi
+    if ! target_storage_ready "$id"; then warn "Target '$name': ${TGT_WHY[$id]:-not ready} - nothing goes there in this run"; return 1; fi
     if ! target_storage_open "$id"; then
+        # said where it failed (target_storage_open); pulled between the plan and its step: absent, in a word
         [[ "${TGT_OK[$id]}" == "yes" ]] && TGT_OK[$id]="absent"
-        warn "Target '$name': its storage could not be made ready - nothing goes there in this run"; return 1
+        [[ "${TGT_OK[$id]}" == "absent" ]] && warn "Target '$name': its disk is no longer plugged in - nothing goes there in this run"
+        return 1
     fi
     if target_storage_fs "$id" && ! target_storage_there "$id"; then
+        if target_usb "$id" && target_usb_dev "$id" >/dev/null; then
+            # mounted on the server, not seen inside the container (the RAM guard): never written to
+            TGT_OK[$id]="not_visible"
+            warn_code target_not_visible "Target '$name': its disk is mounted, but the Kopia container does not see it (the mapping of $UB_TGT_ROOT must be 'Read/Write - Slave', and the container started with it) - nothing goes there in this run" \
+                id="$id" name="$name" path="$UB_TGT_ROOT"
+            return 1
+        fi
         TGT_OK[$id]="absent"; warn "Target '$name': its storage is not there (not plugged in, or not mounted) - nothing goes there in this run"; return 1
     fi
     target_repo_look "$id"
@@ -5836,7 +6209,14 @@ target_check() {
     fi
     if [[ -n "$TGT_ONLY" && "$TGT_ONLY" != "$id" ]]; then TGT_OK[$id]="other_target"; return 1; fi
     if [[ "${SKIPK:-0}" == "1" ]]; then TGT_OK[$id]="skip"; return 1; fi
-    if ! target_storage_ready "$id"; then log "  Target '$name': ${TGT_WHY[$id]:-not ready} - left out"; return 1; fi
+    if ! target_storage_ready "$id"; then
+        log "  Target '$name': ${TGT_WHY[$id]:-not ready} - left out"
+        case "${TGT_OK[$id]}" in
+            absent)            target_absent_note "$id" ;;
+            mounted_elsewhere) warn_code target_mounted_elsewhere "Target '$name': ${TGT_WHY[$id]} - nothing goes there in this run" id="$id" name="$name" ;;
+        esac
+        return 1
+    fi
     if target_busy "$id"; then TGT_OK[$id]="busy"; warn "Target '$name' is busy (someone reads it right now) - nothing goes there in this run"; return 1; fi
     if [[ "${DOCKER_SERVICE:-yes}" == "no" ]]; then TGT_OK[$id]="docker_off"; log "  Target '$name': Docker is switched off - left out"; return 1; fi
     if [[ -z "$TGT_CONTAINER" ]]; then TGT_OK[$id]="no_container"; err "Target '$name': no Kopia container - nothing goes there"; return 1; fi
@@ -5849,6 +6229,17 @@ target_check() {
         TGT_OK[$id]="mapping"; err "$KOPIA_LABEL: the Kopia container does not map $MOUNT_ROOT - nothing goes there"; rc=1
     elif [[ ! "${KM_PROP[$KMAP_IDX]}" =~ ^r?(slave|shared)$ ]]; then
         TGT_OK[$id]="mapping"; err "$KOPIA_LABEL: the mapping ${KM_SRC[$KMAP_IDX]} is not 'Read Only - Slave' - nothing goes there"; rc=1
+    elif ! target_mapping_ok "$id"; then
+        # a USB disk is mounted after the container started: it reaches Kopia only through a Read/Write - Slave mapping
+        TGT_OK[$id]="mapping_targets"; rc=1
+        warn_code target_mapping "$KOPIA_LABEL: the Kopia container does not map $UB_TGT_ROOT as 'Read/Write - Slave' (the Consultant prepares it) - nothing goes there" \
+            id="$id" name="$name" path="$UB_TGT_ROOT"
+    elif target_usb "$id" && [[ "$(docker inspect -f '{{.State.Running}}' "$KOPIA_CONTAINER" 2>/dev/null)" != "true" ]]; then
+        TGT_OK[$id]="not_running"; rc=1; warn "$KOPIA_LABEL: the Kopia container is not running - nothing goes there"
+    elif target_usb "$id"; then
+        # its disk is mounted for its step only: the repository is asked then (target_begin) - the plan mounts nothing
+        TGT_OK[$id]="yes"
+        log "  Target '$name': its disk is plugged in (${TGT_DISK[$id|dev]:-?}) - mounted for its step"
     elif ! target_repo_look "$id"; then
         rc=1
     else
@@ -6041,7 +6432,7 @@ target_maintenance() {
         log "  $KOPIA_LABEL: Kopia did not say who maintains the repository - no maintenance in this run"
     else
         if [[ -z "$owner" ]]; then
-            # nobody maintains it: this identity takes it (not checked on 0.23: --owner=<user@host>)
+            # nobody maintains it: this identity takes it (--owner=<user@host>: seen on Kopia 0.23.1, 2026-12-06)
             if kopia_x maintenance set "--owner=$KOPIA_ID" >>"${LOG_FILE:-/dev/null}" 2>&1; then
                 owner="$KOPIA_ID"; log "  $KOPIA_LABEL: its repository had no maintenance owner - $KOPIA_ID takes it"
             fi

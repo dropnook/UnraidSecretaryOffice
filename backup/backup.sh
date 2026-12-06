@@ -1,6 +1,16 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - backup.sh                       Version 2.87 - 2026-12-06
+# unraid-backup - backup.sh                       Version 2.88 - 2026-12-06
+#   2.88 A USB disk as an extra target in Kopia mode (lib/common.sh section 14, the storage seam): the engine mounts the
+#        disk itself (plain XFS, by its filesystem's UUID) at /mnt/addons/<office>/targets/<id> for the target's step and
+#        unmounts it afterwards; identity = fs_uuid + the marker .uso-target.json (target id + this server's id, computed
+#        from Unraid's GUID each time); the repository in the disk's folder kopia/. Before anything is asked of Kopia:
+#        the container maps the targets' folder Read/Write - Slave (target_mapping) and sees the marker from INSIDE
+#        (the RAM guard, target_not_visible). A disk not plugged in: left out, the run stays fine - said at once and
+#        every 7 days (target_absent_note), never «emptied» or «gone» (kopia_storage_absent, also for «main» in a
+#        folder that isn't mounted). Full (target_full: before the step under 5 %, in the step after a failed source)
+#        and pulled (target_yanked) end the step at once and keep what is there; an array stop detaches the disk
+#        lazily. state/target-<id>/disk.json (for the pages) and state/target-expected.json (for the Night Watchman).
 #   2.87 Extra backup targets (lib/common.sh section 14): targets.ini beside settings.ini (an older engine never reads it),
 #        each Kopia target its own config file in the one container (--config-file on every call, kopia_target_use) and
 #        its own state (state/target-<id>/); the uniqueIDHex guard before anything is written there (wrong_repo). The
@@ -4997,24 +5007,38 @@ target_kopia_phase() {
         else
             kopia_sizes_load
             mapfile -t order < <(target_kopia_order)
+            local failed0 gave_up=""
             for ko in "${order[@]}"; do
                 IFS='|' read -r _ ko_kind ko_item ko_folder _ <<<"$ko"
+                failed0="$KOPIA_FAILED"
                 case "$ko_kind" in
                     flash) kopia_flash_one ;;
                     app|vm) kopia_item_one "$ko_kind" "$ko_item" "$ko_folder" ;;
                     share) kopia_share_one "$ko_item" ;;
                 esac
+                # 2.88, a USB disk: a source failed because the disk is full or was unplugged - the rest isn't tried
+                # against it (each would fail the same way)
+                if (( KOPIA_FAILED > failed0 )) && target_usb "$id"; then
+                    if ! target_usb_dev "$id" >/dev/null; then gave_up="yanked"; break; fi
+                    if target_full_now "$id"; then gave_up="full"; break; fi
+                fi
             done
             if (( KOPIA_FAILED == 0 )); then TGT_RESULT[$id]="ok"
             elif (( KOPIA_DONE > 0 )); then TGT_RESULT[$id]="warnings"
             else TGT_RESULT[$id]="failed"; fi
+            case "$gave_up" in
+                full)   # Kopia failed the snapshot for want of room: what was there before stays readable, said with the ways out
+                        TGT_OK[$id]="full"; TGT_RESULT[$id]="failed"; target_full_say "$id" ;;
+                yanked) TGT_OK[$id]="yanked"; TGT_RESULT[$id]="failed" ;;   # said by target_storage_close
+            esac
             if target_place_missing "$id"; then
                 warn "The backup place '$DUMPS_SHARE' did not go to $name tonight - a new server could not be set up from it"
                 [[ "${TGT_RESULT[$id]}" == "ok" ]] && TGT_RESULT[$id]="warnings"
             fi
             log "$KOPIA_LABEL: $KOPIA_DONE source(s) done, $KOPIA_FAILED not"
             # its count, its lock record - and its maintenance: an extra repository has no Kopia server to do it
-            if [[ -z "$KOPIA_STALLED" ]]; then kopia_count_save run; kopia_lock_save; target_maintenance "$id"; fi
+            # (a full disk: counted, not maintained - Kopia's maintenance writes before it frees, and frees nothing quickly)
+            if [[ -z "$KOPIA_STALLED" && "$gave_up" != "yanked" ]]; then kopia_count_save run; kopia_lock_save; [[ "$gave_up" == "full" ]] || target_maintenance "$id"; fi
         fi
     fi
     TGT_FINISHED[$id]="$(date +%s)"
