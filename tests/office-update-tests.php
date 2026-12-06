@@ -385,6 +385,37 @@ function testOfficeAutoUpdate(): void
         fclose($fh);
         same('auto update: «running» on the page only while the job holds its lock', ['running', null], [$held, caretakerAutoUpdatePublic()['last']]);
 
+        // the job dies in the middle of `plugin update` (killed, a crash) without its LOCK_UN, while what `plugin` started lives
+        // on — on Tower (2026-12-06) the agent the .plg restarts kept the job's lock open: no child inherits it, it goes with
+        // the job, and the next day's try still runs
+        file_put_contents(caretakerAutoUpdateFile(), json_encode(['on' => true, 'hour' => 4, 'tell' => false]));
+        file_put_contents(caretakerAutoUpdateStateFile(), '{}');
+        @unlink(caretakerAutoUpdateResultFile());
+        file_put_contents("$tmp/plugin-dies", "#!/bin/bash\ncase \"\$1\" in\n  check) echo 2026.12.07;;\n"
+            . "  update) sleep 60 </dev/null >/dev/null 2>&1 & echo \$! > " . escapeshellarg("$tmp/heir.pid") . "; kill -9 \$PPID; sleep 1;;\nesac\n");
+        chmod("$tmp/plugin-dies", 0755);
+        $code = 'define("AGENT_LIBRARY_ONLY", 1); define("OFFICE_WEB", ' . var_export(OFFICE_WEB, true) . '); require ' . var_export(OFFICE_DIR . '/agent/agent.php', true)
+            . '; exit(caretakerAutoUpdateJob(["plugin" => ' . var_export("$tmp/plugin-dies", true) . ', "busy" => fn () => null, "installed" => fn () => "2026.12.05a"]));';
+        $heir = 0;
+        try {
+            $p = proc_open([PHP_BINARY, '-r', $code], [0 => ['file', '/dev/null', 'r'], 1 => ['file', "$tmp/die.out", 'a'], 2 => ['file', "$tmp/die.out", 'a']], $pipes, '/',
+                ['OFFICE_DATA_DIR' => DATA_DIR, 'OFFICE_RUN_DIR' => TESTS_RUN_DIR, 'PATH' => (string) getenv('PATH'), 'TZ' => 'UTC']);
+            $exit = is_resource($p) ? proc_close($p) : -2;
+            $heir = (int) @file_get_contents("$tmp/heir.pid");
+            $res = readJson(caretakerAutoUpdateResultFile()) ?? [];
+            same('auto update job: killed in the middle of the update — no LOCK_UN, what `plugin` started still there', [true, 'running', false],
+                [$exit !== 0 && $heir > 0 && posix_kill($heir, 0), $res['result'] ?? null, $res['done'] ?? null], (string) @file_get_contents("$tmp/die.out"));
+            same('auto update: … its lock went with it (nothing it started holds it), the page says nothing is running', [false, null],
+                [caretakerAutoUpdateLockHeld(caretakerAutoUpdateLock()), caretakerAutoUpdatePublic()['last']]);
+            $before = $launched;
+            same('auto update: … the next day at the hour the job starts again', ['launched', 1],
+                [caretakerAutoUpdateTick($day + 30 * 86400 + 4 * 3600 + 30, ['busy' => fn (): ?string => $busy([], '', false, caretakerAutoUpdateLock())] + $h), $launched - $before]);
+        } finally {
+            if ($heir > 0) {
+                posix_kill($heir, 9);
+            }
+        }
+
         // the wiring: his minute, his job, his action, the page
         $src = fn (string $f) => (string) file_get_contents(OFFICE_DIR . "/$f");
         check('auto update: wired — the tick, the at job, the action, the page\'s row', str_contains($src('agent/desks/caretaker.php'), 'caretakerAutoUpdateTick($now);')

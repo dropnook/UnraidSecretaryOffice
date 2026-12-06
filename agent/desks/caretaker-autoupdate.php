@@ -168,7 +168,7 @@ function caretakerAutoUpdateLockHeld(string $lock): bool
     if (!is_file($lock) || is_link($lock)) {
         return false;
     }
-    $fh = @fopen($lock, 'r');
+    $fh = @fopen($lock, 're');
     if ($fh === false) {
         return false;
     }
@@ -302,7 +302,9 @@ function caretakerAutoUpdateJob(array $h = []): int
     $now = fn (): int => $h['now'] ?? time();
     $lock = $h['lock'] ?? caretakerAutoUpdateLock();
     @mkdir(dirname($lock), 0700, true);
-    $fh = is_link($lock) ? false : @fopen($lock, 'c');
+    // close-on-exec ('e'): `plugin`, the .plg's scripts and the agent they restart never inherit the lock — on Tower
+    // (2026-12-06) the restarted agent kept it open; had this job died before its LOCK_UN, no later update would have run
+    $fh = is_link($lock) ? false : @fopen($lock, 'ce');
     if ($fh === false || !flock($fh, LOCK_EX | LOCK_NB)) {
         logLine('Caretaker: automatic update: already running — this start ends here');
         return 0;
