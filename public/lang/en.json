@@ -498,5 +498,16 @@
   "notifycenter.level.warning": "warning",
   "notifycenter.level.alert": "alert",
   "notifycenter.where": "Whether and when this reaches Unraid's notifications is set in the Team Lead's notification centre.",
-  "notifycenter.where_link": "Open the notification centre"
+  "notifycenter.where_link": "Open the notification centre",
+  "errors.target_secret_missing": "The password did not arrive (it travels through the server's memory and is used once). Type it again.",
+  "errors.target_adopt_busy": "This disk is in use right now — a backup run or a restore. Try again afterwards.",
+  "errors.target_adopt_connect": "Kopia could not connect to the repository on this disk — most often the password. Nothing was taken over. Kopia said: {output}",
+  "errors.target_adopt_id_taken": "Another backup target of this server already uses this disk's id — nothing was taken over.",
+  "errors.target_adopt_mapping": "The Kopia container does not see the USB disks yet. ⟦Docker⟧ → ⟦Edit⟧ → «⟦Add another Path, Port, Variable, Label or Device⟧»: ⟦Container Path⟧ {target}, ⟦Host Path⟧ {host}, ⟦Access Mode⟧ «⟦Read/Write - Slave⟧» → ⟦Apply⟧. Then try again.",
+  "errors.target_adopt_no_marker": "This disk does not carry the mark of an office (any more), or not the one that was looked at — nothing was taken over.",
+  "errors.target_adopt_no_repo": "There is no Kopia repository on this disk — nothing to take over.",
+  "errors.target_adopt_not_visible": "The USB disk is mounted on the server, but the Kopia container does not see it at {target} — nothing was taken over. Check the container's path {target}: ⟦Host Path⟧ {host}, ⟦Access Mode⟧ «⟦Read/Write - Slave⟧»; after a change the container starts anew, then try again.",
+  "errors.target_adopt_too_many": "This server already has {n} backup targets — remove one first.",
+  "errors.target_adopt_write": "The backup target could not be written down ({path}) — nothing was taken over; the disk's mark is unchanged.",
+  "errors.target_adopt_wrong_repo": "Kopia opened another repository than the one this disk names — disconnected again, nothing was taken over."
 }

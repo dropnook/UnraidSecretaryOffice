@@ -420,6 +420,7 @@ function notices() {
   else if (!state.place.found) callout(T('notice.no_packages', { path: state.place.base }), false);
   // B42: Mr. Backupsy's settings are gone — the place as his last runs had it (agent: rsPlaceShare())
   if (e.found && state.place.base && state.place.from && state.place.from !== 'settings') callout(T('notice.settings_gone', { path: state.place.base }), true);
+  if (state.place.target) callout(T('notice.place_target', { name: state.place.target.name, when: date(state.place.target.time), path: state.place.base }), false);
   if (state.place.partner) callout(T('notice.place_partner', { name: state.place.partner.name, when: date(state.place.partner.time), path: state.place.base }), false);
   // a restore going on: no banner — its run card stands in the row's place (placeRunCard())
   if (!runningJob() && otherHolder()) callout(T('notice.busy_' + otherHolder()), true);
@@ -1841,7 +1842,9 @@ function kopiaSection() {
   const s = sectionBox(T('kopia'), T('kopia_sub'), { place: 'kopia' });
   if (!k.enabled) {
     s.appendChild(el('p', 'callout', T('kg.off')));
-    s.appendChild(adviserLink());
+    const link = adviserLink();
+    if (link) s.appendChild(link);
+    targetsBlock(s);
     return s;
   }
   const box = el('div', 'box rs-guide');
@@ -1902,7 +1905,213 @@ function kopiaSection() {
   }
   s.appendChild(el('div', 'section-sub', T('kg.sources')));
   s.appendChild(src);
+  targetsBlock(s);
   return s;
+}
+
+// ------------------------------------------------------------------ backup targets (2.0.0)
+const targets = () => (state && state.targets) || { rows: [], found: [], unknown: 0, kopia: null };
+
+/**
+ * «Backup targets» under «Offsite»: this server's Kopia targets and the disks connected for restore only, each listed
+ * from the target itself on a click; the USB disks his last look found («Connect for restore…», «Take over…»)
+ */
+function targetsBlock(s) {
+  const tg = targets();
+  s.appendChild(el('div', 'section-sub', T('tg.title')));
+  const box = el('div', 'box rs-sources');
+  box.appendChild(el('p', 'role', T('tg.sub')));
+  const k = tg.kopia;
+  if (k) {
+    if (!k.container) box.appendChild(el('p', 'callout warn', T(k.docker === 'off' || k.docker === 'silent' ? 'tg.docker_down' : 'tg.no_container')));
+    else if (!k.running) box.appendChild(el('p', 'callout warn', T('tg.container_stopped', { name: k.container })));
+    else if (!k.mapping || !k.mapping.slave) box.appendChild(el('p', 'callout warn', T('tg.mapping', { name: k.container, host: k.want.host, target: k.want.target })));
+    else if (!k.restore) box.appendChild(el('p', 'callout warn', T('kr.none')));
+  }
+  const ready = !!(k && k.container && k.running);
+  const line = (name, metas, buttons) => {
+    const r = el('div', 'row nocheck');
+    const main = el('div', 'row-main');
+    main.appendChild(el('div', 'row-name text', name));
+    const meta = el('div', 'row-meta');
+    metas.filter(Boolean).forEach((m) => meta.appendChild(m));
+    main.appendChild(meta);
+    r.appendChild(main);
+    const right = el('div', 'rs-right');
+    buttons.filter(Boolean).forEach((b) => right.appendChild(b));
+    r.appendChild(right);
+    box.appendChild(r);
+  };
+  const act = (text, kind, fn, on = true) => { const b = button(text, kind, fn); b.disabled = !Office.agent.running || !on; return b; };
+  tg.rows.forEach((x) => {
+    const last = x.own ? x.last && x.last.time : x.newest;
+    line(x.name || x.id, [
+      x.own ? null : chip(T('tg.readonly'), 'quiet', T('tg.readonly_hint')),
+      !x.own && x.server ? el('span', '', T('tg.of_server', { name: x.server })) : null,
+      last ? chip(T('tg.last', { when: fmt.relative(last) }), 'ok', fmt.date(last)) : x.own ? chip(T('tg.never'), 'warn', T('tg.never_hint')) : null,
+      x.present === false ? chip(T('tg.unplugged'), 'warn', T('tg.unplugged_hint')) : null,
+    ], [
+      act(T('tg.show'), 'small', () => targetDialog(x.key), ready && x.present !== false),
+      x.own ? null : act(T('tg.adopt'), 'small plain', () => adoptDialog({ fs_uuid: x.fs_uuid, label: x.label || x.name, server_name: x.server, mode: 'kopia' }), ready && x.present !== false),
+      x.own ? null : act(T('tg.disconnect'), 'small plain', () => targetDisconnect(x)),
+    ]);
+  });
+  tg.found.forEach((f) => {
+    const whose = f.whose === 'other_server' ? T('tg.whose.other_server', { name: f.server_name || '?' }) : T('tg.whose.' + f.whose);
+    line(f.label, [
+      el('span', '', [f.model, f.size ? fmt.size(f.size) : ''].filter(Boolean).join(' · ')),
+      el('span', '', whose),
+      f.mode === 'files' ? chip(T('tg.files_mode'), 'quiet', T('tg.files_mode_hint')) : null,
+    ], [
+      f.id && f.mode === 'kopia' ? act(T('tg.connect'), 'small', () => connectDialog(f), ready) : null,
+      f.id && f.mode === 'kopia' ? act(T('tg.adopt'), 'small plain', () => adoptDialog(f), ready) : null,
+    ]);
+  });
+  if (!tg.rows.length && !tg.found.length) box.appendChild(el('p', 'empty', T('tg.none')));
+  if (tg.unknown) box.appendChild(el('p', 'callout', T('tg.unknown', { n: tg.unknown })));
+  const foot = el('p', 'role');
+  const look = act(T('tg.look'), 'small plain', async () => {
+    look.disabled = true;
+    const j = await Office.api.post(`${ID}.targets_look`, {});
+    if (!j.ok) Office.toast(Office.errorText(j.error, ID), true);
+    else Office.toast(T('tg.looked', { n: j.found }));
+    await load(true);
+  });
+  foot.appendChild(look);
+  if (tg.looked) foot.append(' ', T('tg.looked_at', { when: date(tg.looked) }));
+  box.appendChild(foot);
+  s.appendChild(box);
+}
+
+/** What a target holds, asked of the target itself: its sources by who made them, each with «Restore…» */
+async function targetDialog(key) {
+  const body = el('div', 'rs-kb');
+  const wait = el('p', 'role running');
+  wait.append(el('span', 'spin'), ' ', T('tg.loading'));
+  body.appendChild(wait);
+  const row = targets().rows.find((x) => x.key === key);
+  const d = Office.dialog({ title: T('tg.dialog', { name: (row && row.name) || key }), body, wide: true, buttons: [{ text: Office.t('common.close') }] });
+  const j = await Office.api.post(`${ID}.target_sources`, { target: key });
+  if (!Office.dialogOpen()) return;
+  body.innerHTML = '';
+  if (!j.ok) { body.appendChild(el('p', 'callout warn', Office.errorText(j.error, ID))); return; }
+  if (!j.sources.length) { body.appendChild(el('p', 'empty', T('tg.empty'))); return; }
+  if (!j.restore) body.appendChild(el('p', 'callout warn', T('kr.none')));
+  body.appendChild(el('p', 'callout', T(j.place ? 'tg.place_hint' : 'tg.no_place')));
+  let from = null;
+  let box = null;
+  j.sources.forEach((x) => {
+    if (x.from !== from) {
+      from = x.from;
+      body.appendChild(el('div', 'rs-subhead', T('tg.from', { from })));
+      box = el('div', 'box');
+      body.appendChild(box);
+    }
+    const r = el('div', 'row nocheck');
+    const main = el('div', 'row-main');
+    main.appendChild(el('div', 'row-name', x.path));
+    const meta = el('div', 'row-meta');
+    meta.append(el('span', '', T('tg.kind.' + x.kind)), el('span', '', T('tg.snaps', { n: x.snaps })));
+    if (x.bytes !== null && x.bytes !== undefined) meta.appendChild(el('span', '', fmt.size(x.bytes)));
+    main.appendChild(meta);
+    r.appendChild(main);
+    const right = el('div', 'rs-right');
+    right.appendChild(x.last ? chip(T('tg.last', { when: fmt.relative(x.last) }), 'ok', fmt.date(x.last)) : chip(T('tg.incomplete'), 'warn', T('tg.incomplete_hint')));
+    if (j.restore && x.kind !== 'flash') {
+      const b = button(T(x.kind === 'place' ? 'tg.fetch_place' : 'kr.button'), x.kind === 'place' ? 'small' : 'small plain',
+        () => { d.close(); kopiaDialog(x.source, x.path, { target: key, origin: x.origin }); });
+      b.disabled = !canRestore();
+      right.appendChild(b);
+    }
+    r.appendChild(right);
+    box.appendChild(r);
+  });
+  if (j.more) body.appendChild(el('p', 'role', T('kb.more', { n: j.more })));
+}
+
+/** A password typed for one request: it leaves the page in `secret` only (the web side hands it on through RAM) */
+function passwordField(label, hint) {
+  const f = el('div', 'field');
+  f.appendChild(el('label', '', label));
+  const i = el('input', 'input mono');
+  i.type = 'password';
+  i.autocomplete = 'off';
+  i.spellcheck = false;
+  f.appendChild(i);
+  if (hint) f.appendChild(el('small', '', hint));
+  return [f, i];
+}
+
+/** «Connect for restore…»: read-only, with the password of the disk's recovery sheet */
+function connectDialog(f) {
+  const body = el('div');
+  body.appendChild(el('p', '', T('tg.connect_text', { label: f.label, name: f.server_name || '?' })));
+  const [field, pw] = passwordField(T('tg.password'), T('tg.password_hint'));
+  body.appendChild(field);
+  Office.dialog({
+    title: T('tg.connect_title', { label: f.label }),
+    body,
+    buttons: [
+      { text: Office.t('common.cancel') },
+      { text: T('tg.connect_go'), kind: '', act: async () => {
+        if (!pw.value) { pw.focus(); return false; }
+        const j = await Office.api.post(`${ID}.target_connect`, { disk: f.fs_uuid, secret: { password: pw.value } });
+        pw.value = '';
+        if (!j.ok) { Office.toast(Office.errorText(j.error, ID), true); return false; }
+        Office.toast(T('tg.connected', { label: f.label }));
+        await load(true);
+        setTimeout(() => targetDialog(j.target), 0);
+        return true;
+      } },
+    ],
+  });
+}
+
+/** «Take over…»: this server writes to the disk from now on — only with the tick and the password */
+function adoptDialog(f) {
+  const body = el('div');
+  body.appendChild(el('p', '', T('tg.adopt_text', { label: f.label, name: f.server_name || '?' })));
+  body.appendChild(el('p', 'callout warn', T('tg.adopt_warn', { name: f.server_name || '?' })));
+  const [field, pw] = passwordField(T('tg.password'), T('tg.password_hint'));
+  body.appendChild(field);
+  const lab = el('label', 'rs-ok');
+  const ok = el('input');
+  ok.type = 'checkbox';
+  lab.append(ok, ' ', T('tg.adopt_confirm'));
+  body.appendChild(lab);
+  Office.dialog({
+    title: T('tg.adopt_title', { label: f.label }),
+    body,
+    buttons: [
+      { text: Office.t('common.cancel') },
+      { text: T('tg.adopt_go'), kind: 'danger', act: async () => {
+        if (!ok.checked) { ok.focus(); return false; }
+        if (!pw.value) { pw.focus(); return false; }
+        const j = await Office.api.post(`${ID}.target_adopt`, { disk: f.fs_uuid, confirm: true, secret: { password: pw.value } });
+        pw.value = '';
+        if (!j.ok) { Office.toast(Office.errorText(j.error, ID), true); return false; }
+        Office.toast(T('tg.adopted', { name: j.name }));
+        await load(true);
+        return true;
+      } },
+    ],
+  });
+}
+
+function targetDisconnect(x) {
+  Office.dialog({
+    title: T('tg.disconnect_title', { name: x.name }),
+    body: el('p', '', T('tg.disconnect_text')),
+    buttons: [
+      { text: Office.t('common.cancel') },
+      { text: T('tg.disconnect'), kind: '', act: async () => {
+        const j = await Office.api.post(`${ID}.target_disconnect`, { target: x.key });
+        if (!j.ok) Office.toast(Office.errorText(j.error, ID), true);
+        await load(true);
+        return true;
+      } },
+    ],
+  });
 }
 
 function adviserLink() {
@@ -2346,7 +2555,8 @@ function moveSection() {
     state.place.partner ? role('move.s3_partner_done', { name: state.place.partner.name, when: date(state.place.partner.time) })
       : role(placeAt.length ? 'move.s3_partner' : 'move.s3_partner_none', { names: andList(placeAt) }),
     role(f.kopia ? 'move.s3_kopia' : 'move.s3_nokopia', { root: kopiaRoot(), place: (state.server && state.server.set && state.server.set.place) || state.place.share || 'UnraidSecretaryOffice' }),
-    f.kopia ? kopiaRootNote() : null, f.kopia ? adviserLink() : null);
+    f.kopia ? kopiaRootNote() : null, f.kopia ? adviserLink() : null,
+    state.place.target ? role('move.s3_target_done', { name: state.place.target.name, when: date(state.place.target.time) }) : role('move.s3_target'));
   partners().filter((p) => p.kind === 'ticket').forEach((p) => ticketBlock(box, p));
   step(T('move.s4'), T('move.s4_text'));
   const lost = f.lostShares.length || f.lostVms.length;
@@ -2884,14 +3094,14 @@ function sizesDone(sizes, sizeMap) {
  * Step 6: which Kopia snapshot of a source — Kopia is asked first (seconds) —, then all of it into the restore folder
  * («This one…»), or «Browse…» it (1.72): one folder at a time, each file and folder with «Restore…» of its own
  */
-async function kopiaDialog(source, path) {
+async function kopiaDialog(source, path, of = {}) {
   const body = el('div', 'rs-kb');
   body.appendChild(el('p', 'role', T('kr.loading', { source: path })));
   const d = Office.dialog({ title: T('rd.title.kopia', { what: path }), body, wide: true, buttons: [{ text: Office.t('common.cancel') }] });
-  const j = await Office.api.post(`${ID}.kopia_list`, { source });
+  const j = await Office.api.post(`${ID}.kopia_list`, { source, ...of });
   if (!Office.dialogOpen()) return;
   let seq = 0;
-  const pickWhole = (s) => { d.close(); restoreDialog({ kind: 'kopia', source, snapshot: s.id }, T('rd.title.kopia', { what: path })); };
+  const pickWhole = (s) => { d.close(); restoreDialog({ kind: 'kopia', source, snapshot: s.id, ...of }, T('rd.title.kopia', { what: path })); };
   const list = () => {
     seq++;
     body.innerHTML = '';
@@ -2925,7 +3135,7 @@ async function kopiaDialog(source, path) {
     const wait = el('p', 'role running');
     wait.append(el('span', 'spin'), ' ', T('kb.loading', { path: rel || '/' }));
     body.appendChild(wait);
-    const ls = await Office.api.post(`${ID}.kopia_ls`, { source, snapshot: s.id, path: rel });
+    const ls = await Office.api.post(`${ID}.kopia_ls`, { source, snapshot: s.id, path: rel, ...of });
     if (mine !== seq || !Office.dialogOpen()) return;
     body.innerHTML = '';
     const crumbs = el('div', 'rs-kb-crumbs');
@@ -2961,7 +3171,7 @@ async function kopiaDialog(source, path) {
       const right = el('div', 'rs-right');
       const go = button(T('kb.restore'), 'small', () => {
         d.close();
-        restoreDialog({ kind: 'kopia', source, snapshot: s.id, path: sub }, T('rd.title.kopia_path', { what: sub, when: date(s.time) }));
+        restoreDialog({ kind: 'kopia', source, snapshot: s.id, path: sub, ...of }, T('rd.title.kopia_path', { what: sub, when: date(s.time) }));
       });
       go.disabled = !canRestore();
       right.appendChild(go);

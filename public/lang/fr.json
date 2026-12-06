@@ -504,5 +504,16 @@
   "notifycenter.level.warning": "avertissement",
   "notifycenter.level.alert": "alerte",
   "notifycenter.where": "Si et quand cela arrive aux notifications d'Unraid se règle dans le centre de notifications du chef d'équipe.",
-  "notifycenter.where_link": "Vers le centre de notifications"
+  "notifycenter.where_link": "Vers le centre de notifications",
+  "errors.target_secret_missing": "Le mot de passe n'est pas arrivé (il passe par la mémoire du serveur et sert une fois). Saisis-le à nouveau.",
+  "errors.target_adopt_busy": "Ce disque est utilisé en ce moment — par une sauvegarde ou une restauration. Réessaie ensuite.",
+  "errors.target_adopt_connect": "Kopia n'a pas pu se connecter au dépôt de ce disque — le plus souvent le mot de passe. Rien n'a été repris. Kopia a dit : {output}",
+  "errors.target_adopt_id_taken": "Une autre destination de ce serveur utilise déjà l'identifiant de ce disque — rien n'a été repris.",
+  "errors.target_adopt_mapping": "Le conteneur Kopia ne voit pas encore les disques USB. ⟦Docker⟧ → ⟦Edit⟧ → «⟦Add another Path, Port, Variable, Label or Device⟧»: ⟦Container Path⟧ {target}, ⟦Host Path⟧ {host}, ⟦Access Mode⟧ «⟦Read/Write - Slave⟧» → ⟦Apply⟧. Puis réessaie.",
+  "errors.target_adopt_no_marker": "Ce disque ne porte pas (ou plus) la marque d'un secrétariat, ou pas celle qui avait été regardée — rien n'a été repris.",
+  "errors.target_adopt_no_repo": "Il n'y a pas de dépôt Kopia sur ce disque — rien à reprendre.",
+  "errors.target_adopt_not_visible": "Le disque USB est monté sur le serveur, mais le conteneur Kopia ne le voit pas sous {target} — rien n'a été repris. Vérifie le chemin {target} du conteneur : ⟦Host Path⟧ {host}, ⟦Access Mode⟧ «⟦Read/Write - Slave⟧» ; après un changement le conteneur redémarre, puis réessaie.",
+  "errors.target_adopt_too_many": "Ce serveur a déjà {n} destinations — retires-en une d'abord.",
+  "errors.target_adopt_write": "La destination n'a pas pu être inscrite ({path}) — rien n'a été repris ; la marque du disque est inchangée.",
+  "errors.target_adopt_wrong_repo": "Kopia a ouvert un autre dépôt que celui que nomme ce disque — déconnecté à nouveau, rien n'a été repris."
 }

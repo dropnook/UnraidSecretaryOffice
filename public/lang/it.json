@@ -504,5 +504,16 @@
   "notifycenter.level.warning": "avvertimento",
   "notifycenter.level.alert": "allarme",
   "notifycenter.where": "Se e quando arriva alle notifiche di Unraid lo imposti nel centro notifiche del capoufficio.",
-  "notifycenter.where_link": "Al centro notifiche"
+  "notifycenter.where_link": "Al centro notifiche",
+  "errors.target_secret_missing": "La password non è arrivata (viaggia nella memoria del server e si usa una volta). Inseriscila di nuovo.",
+  "errors.target_adopt_busy": "Questo disco è in uso in questo momento — da un'esecuzione del backup o da un ripristino. Riprova dopo.",
+  "errors.target_adopt_connect": "Kopia non è riuscito a collegarsi al repository su questo disco — di solito è la password. Nulla è stato preso in carico. Kopia ha detto: {output}",
+  "errors.target_adopt_id_taken": "Un'altra destinazione di questo server usa già l'identificativo di questo disco — nulla è stato preso in carico.",
+  "errors.target_adopt_mapping": "Il contenitore di Kopia non vede ancora i dischi USB. ⟦Docker⟧ → ⟦Edit⟧ → «⟦Add another Path, Port, Variable, Label or Device⟧»: ⟦Container Path⟧ {target}, ⟦Host Path⟧ {host}, ⟦Access Mode⟧ «⟦Read/Write - Slave⟧» → ⟦Apply⟧. Poi riprova.",
+  "errors.target_adopt_no_marker": "Questo disco non porta (più) il segno di una segreteria, o non quello che era stato guardato — nulla è stato preso in carico.",
+  "errors.target_adopt_no_repo": "Su questo disco non c'è nessun repository Kopia — nulla da prendere in carico.",
+  "errors.target_adopt_not_visible": "Il disco USB è montato sul server, ma il contenitore di Kopia non lo vede in {target} — nulla è stato preso in carico. Controlla il percorso {target} del contenitore: ⟦Host Path⟧ {host}, ⟦Access Mode⟧ «⟦Read/Write - Slave⟧»; dopo una modifica il contenitore riparte, poi riprova.",
+  "errors.target_adopt_too_many": "Questo server ha già {n} destinazioni — rimuovine prima una.",
+  "errors.target_adopt_write": "Non è stato possibile registrare la destinazione ({path}) — nulla è stato preso in carico; il segno del disco è invariato.",
+  "errors.target_adopt_wrong_repo": "Kopia ha aperto un repository diverso da quello indicato da questo disco — scollegato di nuovo, nulla è stato preso in carico."
 }

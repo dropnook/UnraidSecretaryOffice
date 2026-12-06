@@ -498,5 +498,16 @@
   "notifycenter.level.warning": "Warnung",
   "notifycenter.level.alert": "Alarm",
   "notifycenter.where": "Ob und wann das an Unraids Benachrichtigungen geht, stellst du in der Mitteilungszentrale des Teamchefs ein.",
-  "notifycenter.where_link": "Zur Mitteilungszentrale"
+  "notifycenter.where_link": "Zur Mitteilungszentrale",
+  "errors.target_secret_missing": "Das Passwort ist nicht angekommen (es reist durch den Arbeitsspeicher des Servers und wird einmal verwendet). Gib es noch einmal ein.",
+  "errors.target_adopt_busy": "Diese Disk wird gerade benutzt — von einem Backup-Lauf oder einem Zurückholen. Versuch es danach noch einmal.",
+  "errors.target_adopt_connect": "Kopia konnte sich nicht mit dem Repository auf dieser Disk verbinden — meist liegt es am Passwort. Nichts wurde übernommen. Kopia sagte: {output}",
+  "errors.target_adopt_id_taken": "Ein anderes Backup-Ziel dieses Servers verwendet die Kennung dieser Disk schon — nichts wurde übernommen.",
+  "errors.target_adopt_mapping": "Der Kopia-Container sieht die USB-Disks noch nicht. ⟦Docker⟧ → ⟦Edit⟧ → «⟦Add another Path, Port, Variable, Label or Device⟧»: ⟦Container Path⟧ {target}, ⟦Host Path⟧ {host}, ⟦Access Mode⟧ «⟦Read/Write - Slave⟧» → ⟦Apply⟧. Versuch es danach noch einmal.",
+  "errors.target_adopt_no_marker": "Diese Disk trägt das Zeichen eines Sekretariats nicht (mehr), oder nicht das angesehene — nichts wurde übernommen.",
+  "errors.target_adopt_no_repo": "Auf dieser Disk gibt es kein Kopia-Repository — nichts zu übernehmen.",
+  "errors.target_adopt_not_visible": "Die USB-Disk ist am Server eingehängt, aber der Kopia-Container sieht sie unter {target} nicht — nichts wurde übernommen. Prüf den Pfad {target} des Containers: ⟦Host Path⟧ {host}, ⟦Access Mode⟧ «⟦Read/Write - Slave⟧»; nach einer Änderung startet der Container neu, versuch es dann noch einmal.",
+  "errors.target_adopt_too_many": "Dieser Server hat schon {n} Backup-Ziele — entferne zuerst eines.",
+  "errors.target_adopt_write": "Das Backup-Ziel liess sich nicht eintragen ({path}) — nichts wurde übernommen; das Zeichen der Disk ist unverändert.",
+  "errors.target_adopt_wrong_repo": "Kopia hat ein anderes Repository geöffnet, als diese Disk nennt — wieder getrennt, nichts wurde übernommen."
 }

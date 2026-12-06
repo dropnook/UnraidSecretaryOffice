@@ -1979,5 +1979,71 @@
    ],
    "missed": []
   }
+ },
+ "targets": {
+  "rows": [
+   {
+    "key": "3c1d9a70",
+    "id": "3c1d9a70",
+    "name": "USB USO-3c1d",
+    "kind": "usb",
+    "own": true,
+    "ok": true,
+    "present": true,
+    "server": null,
+    "connected": null,
+    "last": {
+     "time": 1791464674,
+     "result": "ok",
+     "finished": 1791464674,
+     "first_done": true
+    },
+    "newest": null
+   },
+   {
+    "key": "ro-8b40e2f1",
+    "id": "8b40e2f1",
+    "name": "USO-8b40",
+    "kind": "usb",
+    "own": false,
+    "ok": true,
+    "present": true,
+    "server": "Altserver",
+    "connected": 1791547474,
+    "last": null,
+    "newest": 1790946274,
+    "label": "USO-8b40",
+    "fs_uuid": "0f3a6c1e-52b7-4d19-9a3e-7c1b2d4e5f60"
+   }
+  ],
+  "found": [
+   {
+    "fs_uuid": "6d2e8f10-1a2b-4c3d-8e9f-0a1b2c3d4e5f",
+    "label": "USO-51aa",
+    "model": "Portable SSD",
+    "size": 1000204886016,
+    "id": "51aa07c2",
+    "mode": "kopia",
+    "server_name": "Keller",
+    "created": "2026-11-02",
+    "whose": "other_server"
+   }
+  ],
+  "unknown": 1,
+  "looked": 1791550474,
+  "kopia": {
+   "container": "kopia",
+   "running": true,
+   "docker": null,
+   "restore": true,
+   "mapping": {
+    "slave": true,
+    "ok": true
+   },
+   "want": {
+    "host": "/mnt/addons/UnraidSecretaryOffice/targets",
+    "target": "/uso-targets"
+   }
+  }
  }
 }

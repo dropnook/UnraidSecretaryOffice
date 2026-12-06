@@ -1,0 +1,54 @@
+{
+ "ok": true,
+ "target": "ro-8b40e2f1",
+ "newest": 1790946274,
+ "place": true,
+ "restore": true,
+ "more": 0,
+ "sources": [
+  {
+   "origin": "root@altserver:/uso/UnraidSecretaryOffice",
+   "from": "root@altserver",
+   "path": "/uso/UnraidSecretaryOffice",
+   "root": "/uso",
+   "source": "UnraidSecretaryOffice",
+   "kind": "place",
+   "snaps": 12,
+   "last": 1790946274,
+   "bytes": 21474836480
+  },
+  {
+   "origin": "root@altserver:/uso/Familienfilme",
+   "from": "root@altserver",
+   "path": "/uso/Familienfilme",
+   "root": "/uso",
+   "source": "Familienfilme",
+   "kind": "share",
+   "snaps": 12,
+   "last": 1790946274,
+   "bytes": 322122547200
+  },
+  {
+   "origin": "root@altserver:/uso/.apps/nextcloud",
+   "from": "root@altserver",
+   "path": "/uso/.apps/nextcloud",
+   "root": "/uso",
+   "source": ".apps/nextcloud",
+   "kind": "app",
+   "snaps": 9,
+   "last": 1790946274,
+   "bytes": 5368709120
+  },
+  {
+   "origin": "root@altserver:/uso/.vms/Buero",
+   "from": "root@altserver",
+   "path": "/uso/.vms/Buero",
+   "root": "/uso",
+   "source": ".vms/Buero",
+   "kind": "vm",
+   "snaps": 3,
+   "last": null,
+   "bytes": null
+  }
+ ]
+}

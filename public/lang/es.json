@@ -504,5 +504,16 @@
   "notifycenter.level.warning": "advertencia",
   "notifycenter.level.alert": "alerta",
   "notifycenter.where": "Si y cuándo llega a las notificaciones de Unraid se ajusta en el centro de notificaciones del jefe de equipo.",
-  "notifycenter.where_link": "Al centro de notificaciones"
+  "notifycenter.where_link": "Al centro de notificaciones",
+  "errors.target_secret_missing": "La contraseña no llegó (viaja por la memoria del servidor y se usa una vez). Escríbela de nuevo.",
+  "errors.target_adopt_busy": "Este disco está en uso ahora mismo — por una ejecución de la copia o una restauración. Inténtalo después.",
+  "errors.target_adopt_connect": "Kopia no pudo conectarse al repositorio de este disco — casi siempre es la contraseña. No se hizo cargo de nada. Kopia dijo: {output}",
+  "errors.target_adopt_id_taken": "Otro destino de este servidor ya usa el identificador de este disco — no se hizo cargo de nada.",
+  "errors.target_adopt_mapping": "El contenedor de Kopia aún no ve los discos USB. ⟦Docker⟧ → ⟦Edit⟧ → «⟦Add another Path, Port, Variable, Label or Device⟧»: ⟦Container Path⟧ {target}, ⟦Host Path⟧ {host}, ⟦Access Mode⟧ «⟦Read/Write - Slave⟧» → ⟦Apply⟧. Después inténtalo de nuevo.",
+  "errors.target_adopt_no_marker": "Este disco no lleva (ya) la marca de una secretaría, o no la que se había mirado — no se hizo cargo de nada.",
+  "errors.target_adopt_no_repo": "En este disco no hay ningún repositorio de Kopia — nada de lo que hacerse cargo.",
+  "errors.target_adopt_not_visible": "El disco USB está montado en el servidor, pero el contenedor de Kopia no lo ve en {target} — no se hizo cargo de nada. Revisa la ruta {target} del contenedor: ⟦Host Path⟧ {host}, ⟦Access Mode⟧ «⟦Read/Write - Slave⟧»; tras un cambio el contenedor arranca de nuevo, después inténtalo otra vez.",
+  "errors.target_adopt_too_many": "Este servidor ya tiene {n} destinos — quita uno primero.",
+  "errors.target_adopt_write": "No se pudo anotar el destino ({path}) — no se hizo cargo de nada; la marca del disco no ha cambiado.",
+  "errors.target_adopt_wrong_repo": "Kopia abrió otro repositorio que el que nombra este disco — desconectado de nuevo, no se hizo cargo de nada."
 }
