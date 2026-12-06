@@ -4219,8 +4219,10 @@ Office.place = (anchor, node) => {
 const foldText = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
   .replace(/ß/g, 'ss').replace(/æ/g, 'ae').replace(/œ/g, 'oe').replace(/ø/g, 'o').replace(/ł/g, 'l')
   .replace(/\{\w+\}/g, ' ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-/** A text as a result shows it: placeholders it can't fill out, no trailing … or : */
-const placeLabel = (s) => String(s ?? '').replace(/\{\w+\}/g, '').replace(/\s+/g, ' ').replace(/^[\s·:,–—-]+|[\s·:,–—…-]+$/g, '').trim();
+/** A text as a result shows it: placeholders it can't fill out — with the brackets and commas they leave empty («Its
+ *  packages () …», «gdb, , onto …», 2026-12-06) —, no trailing … or : */
+const placeLabel = (s) => String(s ?? '').replace(/\{\w+\}/g, '').replace(/\s*\(\s*\)/g, '').replace(/,\s*(?=[,)])/g, '')
+  .replace(/\s+/g, ' ').replace(/^[\s·:,–—-]+|[\s·:,–—…-]+$/g, '').trim();
 /** The words of a lang value: every form of a plural, Unraid's ⟦labels⟧ in English and in Unraid's words */
 const placeWordsOf = (v) => {
   const s = v && typeof v === 'object' ? Object.values(v).filter((x) => typeof x === 'string').join(' ') : String(v ?? '');
