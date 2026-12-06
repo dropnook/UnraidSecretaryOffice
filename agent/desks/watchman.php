@@ -4776,6 +4776,13 @@ const WATCH_US_TMP        = '/tmp/user.scripts/tmpScripts/';
 const WATCH_AT_ENV_BAD    = '/^(?:LD_\w*|BASH_ENV|ENV|BASH_FUNC_.*|PHPRC|PHP_INI_SCAN_DIR|PHP_\w*|PERL5OPT|PERL5LIB|PERLLIB|PYTHON\w*|RUBYOPT|RUBYLIB|NODE_OPTIONS|GCONV_PATH|GLIBC_TUNABLES|IFS|PS4|SHELLOPTS|BASHOPTS|PROMPT_COMMAND|CDPATH|GLOBIGNORE)$/D';
 const WATCH_AT_PATH       = ['/usr/local/sbin', '/usr/local/bin', '/usr/sbin', '/usr/bin', '/sbin', '/bin'];
 const WATCH_AT_SHELLS     = ['/bin/sh', '/bin/bash', '/usr/bin/sh', '/usr/bin/bash'];
+// at's own head lines, exactly as it writes them (at 3.2.5, seen on Tower 2026-12-06): an environment value keeps letters,
+// digits and %/{}[]=@+#,.:_- as they are and puts a backslash before every other character; the folder in `cd` keeps only
+// letters, digits and «/»; the block after it is at's own two lines. An unescaped `;`, `$`, `(`, `|` or a space means a
+// command was written in by hand
+const WATCH_AT_ENV_LINE   = '/^([A-Za-z_][A-Za-z0-9_]*)=((?:[A-Za-z0-9%\/{}\[\]=@+#,.:_-]|\\\\.)*); export \1$/D';
+const WATCH_AT_CD_LINE    = '/^cd ((?:[A-Za-z0-9\/]|\\\\.)+) \|\| \{$/D';
+const WATCH_AT_CD_BLOCK   = ["\t echo 'Execution directory inaccessible' >&2", "\t exit 1", '}'];
 // Unraid's PHP (webGui/include/local_prepend.php, every php incl. the plugin installer) puts «.» first in PATH and works in
 // /usr/local/emhttp: a job queued from there (a plugin's install script, at boot too) carries both — «.» only with that folder
 const WATCH_AT_PHP_CWD    = '/usr/local/emhttp';
@@ -5435,8 +5442,8 @@ function watchmanAtOnlyCommand(string $text): ?string
         if ($l === '' || $l[0] === '#' || preg_match('/^umask [0-7]+$/D', $l)) {
             continue;
         }
-        if (!preg_match('/^([A-Za-z_][A-Za-z0-9_]*)=(.*); export \1$/D', $l, $m) || preg_match(WATCH_AT_ENV_BAD, $m[1])) {
-            return null;            // anything else (a value over several lines too)
+        if (!preg_match(WATCH_AT_ENV_LINE, $l, $m) || preg_match(WATCH_AT_ENV_BAD, $m[1])) {
+            return null;            // anything else: a value over several lines, an unescaped `;` `$` `(` … (a command hidden in it)
         }
         $value = stripslashes($m[2]);
         $odd = $m[1] === 'PATH' ? array_values(array_diff(explode(':', $value), WATCH_AT_PATH)) : [];
@@ -5446,12 +5453,14 @@ function watchmanAtOnlyCommand(string $text): ?string
             return null;
         }
     }
-    if ($dot && !(preg_match('/^cd (\S+) \|\| \{$/D', $lines[$i] ?? '', $m) && stripslashes($m[1]) === WATCH_AT_PHP_CWD)) {
+    // the "cd … || { echo …; exit 1; }" at puts in front: exactly at's own lines, the folder escaped as at writes it
+    if (!preg_match(WATCH_AT_CD_LINE, $lines[$i] ?? '', $m) || array_slice($lines, $i + 1, 3) !== WATCH_AT_CD_BLOCK) {
         return null;
     }
-    for ($i++; $i < $n && trim($lines[$i]) !== '}'; $i++) {
-        // the "cd … || { echo …; exit 1; }" at puts in front
+    if ($dot && stripslashes($m[1]) !== WATCH_AT_PHP_CWD) {
+        return null;
     }
+    $i += 3;
     $cmds = [];
     $delim = null;
     for ($i++; $i < $n; $i++) {
