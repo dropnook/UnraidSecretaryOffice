@@ -2440,5 +2440,6 @@
   "undo.ack_all": {"one": "Resuelto. Ya no lo avisa, salvo que cambie.", "other": "{n} resueltos. Ya no los avisa, salvo que cambien."},
   "undo.rule": "Recordado: algo así ya no lo avisa.",
   "undo.serious": "Registrado como incidente. Si vuelve lo mismo, lo avisa enseguida.",
-  "undo.done": "Deshecho — vuelve a esperar tu respuesta."
+  "undo.done": "Deshecho — vuelve a esperar tu respuesta.",
+  "undo.done_some": {"one": "Deshecho — pero una entrada no se pudo volver a abrir; sigue como estaba.", "other": "Deshecho — pero {n} entradas no se pudieron volver a abrir; siguen como estaban."}
 }

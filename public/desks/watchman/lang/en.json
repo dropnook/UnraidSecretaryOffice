@@ -2440,5 +2440,6 @@
   "undo.ack_all": {"one": "Done. He no longer tells it, unless it changes.", "other": "{n} done. He no longer tells them, unless they change."},
   "undo.rule": "Remembered: he no longer tells such a thing.",
   "undo.serious": "Recorded as an incident. If the same comes again, he tells it at once.",
-  "undo.done": "Undone — it waits for your answer again."
+  "undo.done": "Undone — it waits for your answer again.",
+  "undo.done_some": {"one": "Undone — but one entry couldn't be opened again; it stays as it was.", "other": "Undone — but {n} entries couldn't be opened again; they stay as they were."}
 }

@@ -2440,5 +2440,6 @@
   "undo.ack_all": {"one": "{n} réglé. Il ne le signale plus, sauf si cela change.", "other": "{n} réglés. Il ne les signale plus, sauf s'ils changent."},
   "undo.rule": "Retenu : il ne signale plus ce genre de chose.",
   "undo.serious": "Consigné comme incident. Si la même chose revient, il la signale aussitôt.",
-  "undo.done": "Annulé — cela attend de nouveau ta réponse."
+  "undo.done": "Annulé — cela attend de nouveau ta réponse.",
+  "undo.done_some": {"one": "Annulé — mais {n} entrée n'a pas pu être rouverte ; elle reste telle quelle.", "other": "Annulé — mais {n} entrées n'ont pas pu être rouvertes ; elles restent telles quelles."}
 }
