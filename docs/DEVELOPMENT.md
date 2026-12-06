@@ -1607,9 +1607,15 @@ The same thing has the same word on every desk and text; grammar follows the wor
   `targetSeenInside()`). **Storage not there is never «gone» or «emptied»** (`kopia_storage_absent`, also for «main» in a
   folder on something unmounted). Not plugged in: `absent`, no warning, a message at once and every 7 days
   (`target_absent_note`, `notify.target_absent*`). Full and pulled end the step and keep what is there (`target_full`,
-  `target_yanked`); the array stop detaches lazily. Notes: `state/target-<id>/disk.json` (`targetDiskState()`),
-  `state/target-expected.json` (`watchmanTargetExpected()`: a pulled disk's I/O errors aren't booked — a disk that stayed
-  plugged in is never excused). The recovery sheet names the target, the disk's label and the repository
+  `target_yanked` — gone = the UUID no longer names the partition that is mounted); mounted elsewhere when the step
+  ends is never «may be unplugged». **A disk is never let go under a Kopia still writing there** (Kopia makes a missing
+  storage folder anew — in RAM): the engine ends every Kopia process with the target's config argument first
+  (`target_kopia_end`; one that stays: the disk stays mounted), `agent.sh` `targets_release` leaves a target alone whose
+  busy lock is held and detaches a busy one only when no such process runs; after a detach the mount folder is never
+  removed; files found in the mount folder with nothing mounted are never mounted over or deleted (`target_ram_files`,
+  PHP `Problem('target_ram_files')`); a real run's start lets go what nobody holds (`targets_stale_release`). Notes: `state/target-<id>/disk.json` (`targetDiskState()`),
+  `state/target-expected.json` (`watchmanTargetExpected()`: a pulled disk's I/O errors aren't booked — only from `last_ok` on, the
+  last source that ended well; a disk that stayed plugged in is never excused). The recovery sheet names the target, the disk's label and the repository
   (`facts.target_name`, `target_kind`, `disk`). `testBackupTargets`, `testTargetDisk`, `testWatchmanTargetExpected`.
 * **Bash under pipefail:** a reader that stops early (`grep -q`, `break`) never reads a line-writing helper through a pipe or
   `< <( )` (SIGPIPE) — use `$( )` (`testBackupEpipe`); a `while … | jq … || fallback` loop never ends on `[[ … ]] && cmd`
