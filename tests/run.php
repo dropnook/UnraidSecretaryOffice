@@ -3601,6 +3601,11 @@ function testJackLiveGdb(): void
     $js = (string) file_get_contents(OFFICE_WEB . '/desks/jack/desk.js');
     check('gdb page: failed because it doesn\'t run here — the plain line (setup.live_gdb_state.no_run), not the general one',
         str_contains($js, "st.state === 'failed' && st.why === 'runs') note.textContent = T('setup.live_gdb_state.no_run')"));
+    // review 2026-12-06: files deleted on the flash — asked first (a dialog with its size, Cancel and the red «Remove»), the post only on yes
+    $rm = substr($js, (int) strpos($js, "const b = button(T('setup.live_gdb_remove'), 'small plain', async () => {"), 1400);
+    check('gdb page: «Remove gdb from the flash» asks first — its size in the dialog, the request only behind the red button',
+        preg_match("/Office\\.dialog\\(\\{ title: T\\('setup\\.live_gdb_remove_title'\\), body: el\\('p', '', T\\('setup\\.live_gdb_remove_text', \\{ size \\}\\)\\).*"
+            . "\\{ text: Office\\.t\\('common\\.cancel'\\) \\},\\s*\\{ text: T\\('setup\\.live_gdb_remove'\\), kind: 'danger', act: async \\(\\) => \\{.*Office\\.api\\.post\\(`\\$\\{ID\\}\\.gdb_remove`/s", $rm) === 1);
 
     // (9) the plugin: unpacked at boot only with the marker (never stops the install), removed with the plugin; his jobs; RAM bound
     $plg = (string) file_get_contents(OFFICE_DIR . '/plugin/unraid-secretary-office.plg');
@@ -3619,7 +3624,7 @@ function testJackLiveGdb(): void
         $keys[] = "setup.live_what.switch_$i";           // «What happens…»: its part on switching (desk.js LIVE_WHAT ['switch', 4]; round 9: the sixth is a top point; round 12: the check's line off the page, the check stays)
     }
     array_push($keys, 'setup.live_what.top_1', 'setup.live_what.top_2', 'setup.live_what.top_3', 'setup.more_about', 'setup.live_switch_more',
-        'setup.live_gdb_state.space', 'setup.live_gdb_remove', 'setup.live_gdb_removed', 'errors.jack_gdb_on');
+        'setup.live_gdb_state.space', 'setup.live_gdb_remove', 'setup.live_gdb_removed', 'errors.jack_gdb_on', 'setup.live_gdb_remove_title', 'setup.live_gdb_remove_text');
     foreach (['space', 'download', 'checksum', 'flash', 'packages', 'unpack', 'runs', 'start', 'ended'] as $w) {
         $keys[] = "setup.live_gdb_why.$w";
     }
