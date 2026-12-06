@@ -15115,6 +15115,11 @@ function testBackupFutureFiles(): void
     same('future files: none ahead (nothing, the folder alone, two hours) — nothing said', 'w=0',
         $sh("rm -f $tmp/src/Familienfilme/2026/Geburtstag.mp4 $tmp/src/Familienfilme/2026/Ausflug.mp4; future_look Familienfotos $tmp/src >/dev/null; echo \"w=\$WARNINGS\""));
     same('future files: a source that isn\'t there — nothing', 'w=0', $sh("future_look x $tmp/none >/dev/null; echo \"w=\$WARNINGS\""));
+    // engine 2.87 (review piece 1, S3): once per source and run, keyed on the host path - a share and an app of the same name are two sources
+    same('future files: looked for once per source and run (several targets read it) - a share and an app of the same name each once',
+        "plex /mnt/user/plex\nplex /mnt/user/appdata/plex\nfilms /mnt/user/films",
+        $sh('future_look() { echo "$1 $2"; }; future_once plex /mnt/user/plex; future_once plex /mnt/user/appdata/plex; future_once plex /mnt/user/plex;'
+            . ' future_once films /mnt/user/films; future_once plex /mnt/user/appdata/plex'));
     $at('Familienfilme/2026/Ausflug.mp4', $now + 86400 * 2);
     same('future files: UB_FUTURE_SLACK — two days ahead counts with a day, not with three', ['w=1', 'w=0'],
         [$sh("future_look a $tmp/src >/dev/null; echo \"w=\$WARNINGS\""), $sh("UB_FUTURE_SLACK=259200; future_look a $tmp/src >/dev/null; echo \"w=\$WARNINGS\"")]);
@@ -15164,7 +15169,7 @@ function testBackupFutureFiles(): void
         [substr_count($bk, "    kopia_one \"\$s\" \"\$cp\" \"\${KT_ARGS[@]}\"\n    if (( KOPIA_LAST_OK )); then future_once \"\$s\" \"\$hp\"; fi"),
          substr_count($bk, "    kopia_one \"\$key\" \"\$cp\" \"\${KT_ARGS[@]}\"\n    if (( KOPIA_LAST_OK )); then future_once \"\$n\" \"\$(item_hostpath \"\$t\" \"\$f\")\"; fi"),
          substr_count($bk, 'then future_once '), substr_count($bk, 'KOPIA_DONE=$((KOPIA_DONE+1)); KOPIA_LAST_OK=1;'),
-         substr_count($bk, 'future_look "'), substr_count($bk, 'FUTURE_LOOKED[$1]=1; future_look "$1" "$2"; }')]);
+         substr_count($bk . $cm0, 'future_look "$1" "$2"'), substr_count($cm0, 'FUTURE_LOOKED[$2]=1; future_look "$1" "$2"; }')]);
     foreach (['en', 'de', 'it', 'fr', 'es'] as $l) {
         $t = langFile(OFFICE_WEB . "/desks/backup/lang/$l.json")['warn_code.future_files'] ?? null;
         check("future files: the office's words in $l — a plain sentence (the page hands it strings) with {name} {n} {path} {when}",

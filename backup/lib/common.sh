@@ -2122,6 +2122,12 @@ future_look() { # future_look <name> <host path>
         name="$name" n="$n" path="$ex" when="$when"
 }
 
+# future_once <name> <host path> (2.87) - future_look once per source and run, after its first good upload (several
+# targets read the same source). Keyed on the host path, never the bare name: a share and an app or VM of the same name
+# are two sources, each looked over (review piece 1, S3)
+declare -gA FUTURE_LOOKED=()
+future_once() { [[ -n "${FUTURE_LOOKED[$2]:-}" ]] && return 0; FUTURE_LOOKED[$2]=1; future_look "$1" "$2"; }
+
 # tmp_files_stop (2.85) - the run's own files in /tmp and the find behind them ended: on a stop by signal (backup.sh
 # cleanup), the array stop inside future_look. Only its own names (mktemp's .uso-future.XXXXXX / .uso-kopia-list.XXXXXX)
 tmp_files_stop() {

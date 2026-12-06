@@ -4807,10 +4807,6 @@ kopia_skip() { # source not backed up, without Kopia having run
     kopia_done_add "$1|0|0|$(date +%s)"; status_write
 }
 
-# 2.87: files dated in the future are looked for once per source and run, after its first good upload (any target)
-declare -A FUTURE_LOOKED=()
-future_once() { [[ -n "${FUTURE_LOOKED[$1]:-}" ]] && return 0; FUTURE_LOOKED[$1]=1; future_look "$1" "$2"; }
-
 # kopia_item_one <kind> <name> <folder>  - an app's or a VM's own source
 kopia_item_one() {
     local t="$1" n="$2" f="$3" key="$1:$2" cp mp c_mp missing sh split=""
