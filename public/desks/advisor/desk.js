@@ -276,6 +276,12 @@ function external(id, x) {
       : T('repo_no_tip');
     meta.appendChild(chip);
   }
+  const usbMap = x.kopia && x.kopia.usb > 0 && !(x.kopia.targets && x.kopia.targets.ok) ? x.kopia.targets_want : null;
+  if (usbMap) {                                          // a USB backup target waits: the container doesn't see the targets' folder (Read/Write - Slave)
+    const chip = el('span', 'chip warn', T('usb_map_no'));
+    chip.title = T('errors.ad_target_mapping', usbMap);
+    meta.appendChild(chip);
+  }
   const prov = x.grafana;
   if (prov && prov.done !== null && prov.done !== undefined) {   // Grafana: does it get the office's data source and dashboard?
     const chip = el('span', 'chip ' + (prov.done && prov.points ? 'ok' : 'warn'), T(prov.done && prov.points ? 'prov_yes' : 'prov_no'));
@@ -1314,7 +1320,10 @@ function sheetInto(w, form, f) {
     return n;
   };
   const date = new Date((f.time || Date.now() / 1000) * 1000).toLocaleString(Office.locale);
-  d.title = `${T('sheet.title')} — ${f.server}`;
+  // an extra backup target's sheet (engine 2.87/2.88): one sheet per Kopia target, named after it
+  const usb = f.target_kind === 'usb' && f.disk ? f.disk : null;
+  const named = f.target ? ` — ${f.target_name || f.target}` : '';
+  d.title = `${T('sheet.title')} — ${f.server}${named}`;
   const style = mk('style');
   style.textContent = SHEET_CSS;
   d.head.appendChild(style);
@@ -1325,9 +1334,13 @@ function sheetInto(w, form, f) {
   print.onclick = () => w.print();
   bar.appendChild(print);
   main.appendChild(bar);
-  main.appendChild(mk('h1', '', T('sheet.title')));
+  main.appendChild(mk('h1', '', T('sheet.title') + named));
   main.appendChild(mk('p', 'meta', `${T('sheet.server')}: ${f.server} · ${T('sheet.date')}: ${date}`));
   main.appendChild(mk('p', 'keep', T('sheet.keep')));
+  if (usb) {
+    main.appendChild(mk('p', 'keep', T('sheet.usb_worthless')));
+    main.appendChild(mk('p', '', T('sheet.usb_appdata')));
+  }
   const section = (title, rows) => {
     main.appendChild(mk('h2', '', title));
     const dl = mk('dl');
@@ -1340,6 +1353,9 @@ function sheetInto(w, form, f) {
   const s3 = f.storage === 's3';
   const bare = (key) => T(key).replace(/\s*\([^)]*\)\s*$/, '');      // the form's "(optional)" means nothing on the sheet
   section(T('sheet.repo'), [
+    f.target && [T('sheet.target'), f.target_name || f.target],
+    usb && [T('sheet.disk'), T('sheet.disk_usb', { label: usb.label || '—', folder: usb.folder || 'kopia' })],
+    f.target && [T('sheet.repo_id'), f.repo],
     [T('sheet.storage'), s3 ? T('kr.storage_s3') : T('kr.storage_fs')],
     s3 && [T('kr.provider'), f.provider === 's3' || !f.provider ? T('kr.provider_other') : PROVIDER_NAMES[f.provider]],
     s3 && [T('kr.endpoint'), f.endpoint], s3 && [bare('kr.region'), f.region], s3 && [T('kr.bucket'), f.bucket], s3 && [bare('kr.prefix'), f.prefix],
@@ -1361,7 +1377,7 @@ function sheetInto(w, form, f) {
   const target = (f.sources && f.sources.target) || '/uso';
   const hostPath = (f.sources && f.sources.host) || '/mnt/addons/UnraidSecretaryOffice/snapshots';
   [T('sheet.step1', { image: f.image || 'ghcr.io/imagegenius/kopia' }), T('sheet.step2', { target, host: hostPath }),
-   !s3 && T('sheet.step_fs', { path: f.path, host: f.path_host }),
+   !s3 && (usb ? T('sheet.step_usb', { label: usb.label || '—', path: f.path, folder: usb.folder || 'kopia' }) : T('sheet.step_fs', { path: f.path, host: f.path_host })),
    T('sheet.step3', { client: f.client || 'root@kopia' }), T('sheet.step4'),
    s3 && f.lock && f.lock.mode && T('sheet.step_lock', { days: f.lock.days, n: Number(f.lock.days) })].filter(Boolean).forEach((x) => ol.appendChild(mk('li', '', x)));
   main.appendChild(ol);

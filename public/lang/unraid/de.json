@@ -89,6 +89,7 @@
   "Read Only - Slave": "Nur Lesen - sekundär",
   "read/modify/write": "read/modify/write",
   "Read/Write": "Lesen/Schreiben",
+  "Read/Write - Slave": "Lesen/Schreiben - sekundär",
   "reconstruct write": "Rekonstruktives Schreiben",
   "Registration": "Lizenz",
   "Remote syslog server": "Entfernter Systemprotokoll-Server",

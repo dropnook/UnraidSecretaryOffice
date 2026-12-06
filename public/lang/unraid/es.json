@@ -89,6 +89,7 @@
   "Read Only - Slave": "Solo lectura - Esclavo",
   "read/modify/write": "read/modify/write",
   "Read/Write": "Lectura/Escritura",
+  "Read/Write - Slave": "Lectura/Escritura - Esclavo",
   "reconstruct write": "reconstruir escritura",
   "Registration": "Licencia",
   "Remote syslog server": "Servidor de registro syslog remoto",

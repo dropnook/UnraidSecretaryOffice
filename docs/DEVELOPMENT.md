@@ -1593,6 +1593,24 @@ The same thing has the same word on every desk and text; grammar follows the wor
   as owner, never `--safety=none`; the Consultant's `advisorKopiaMaintOwner()` reports and, asked (`own_maintenance`),
   takes it. **«main» not running** (`new_main_runs`): `new_local_run` carries «main»'s notes and pending rules over
   unchanged and still gives the targets their rules.
+* **A USB disk as a target, Kopia mode** (engine 2.88; agent `agent/lib/targetdisk.php` — the same rules on both sides):
+  the office mounts the disk itself (plain XFS, by `fs_uuid`) at `/mnt/addons/UnraidSecretaryOffice/targets/<id>` for as
+  long as it is used — the engine in `target_storage_open`/`_close` under the step's busy lock, the agent after
+  `targetBusyTake()` — never Unassigned Devices' mount (mounted elsewhere = refused). **Identity = `fs_uuid` + the marker**
+  `.uso-target.json` (target id + `server_id`, computed from Unraid's GUID each time, never kept in a file); device names,
+  serials, by-id and `devs.ini` are hints only; «USB» = `TRAN=usb` (never HOTPLUG), no size-0 media, never the boot stick
+  (`targetUsbDisks()`). The repository lies in the disk's folder `kopia/` — an unmounted disk is «cannot access storage
+  path», never an empty repository. **The container's mapping** `/uso-targets` ← the targets' folder, Read/Write - Slave:
+  the Consultant's template carries it; for a running container he only says what to add (`ad_target_mapping`,
+  chip `usb_map_no`) — nothing of a running container is changed from here. **The RAM guard** before a repository is
+  created and before every step: the marker with this id read from INSIDE the container (`target_storage_there`,
+  `targetSeenInside()`). **Storage not there is never «gone» or «emptied»** (`kopia_storage_absent`, also for «main» in a
+  folder on something unmounted). Not plugged in: `absent`, no warning, a message at once and every 7 days
+  (`target_absent_note`, `notify.target_absent*`). Full and pulled end the step and keep what is there (`target_full`,
+  `target_yanked`); the array stop detaches lazily. Notes: `state/target-<id>/disk.json` (`targetDiskState()`),
+  `state/target-expected.json` (`watchmanTargetExpected()`: a pulled disk's I/O errors aren't booked — a disk that stayed
+  plugged in is never excused). The recovery sheet names the target, the disk's label and the repository
+  (`facts.target_name`, `target_kind`, `disk`). `testBackupTargets`, `testTargetDisk`, `testWatchmanTargetExpected`.
 * **Bash under pipefail:** a reader that stops early (`grep -q`, `break`) never reads a line-writing helper through a pipe or
   `< <( )` (SIGPIPE) — use `$( )` (`testBackupEpipe`); a `while … | jq … || fallback` loop never ends on `[[ … ]] && cmd`
   (use `if`).

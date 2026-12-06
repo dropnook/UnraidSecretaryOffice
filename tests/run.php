@@ -77719,11 +77719,211 @@ function testAdvisorTarget(): void
     putenv('OFFICE_ADVISOR_DOCKER');
 }
 
+/**
+ * Engine 2.88: a backup target's USB disk on the agent's side (agent/lib/targetdisk.php) and the Consultant's repository
+ * on it - the same server id as the engine's, the disks offered (TRAN = usb, never the boot stick or an empty slot),
+ * the mapping, the marker, and create/connect only with the disk mounted, this server's and seen from INSIDE the container
+ */
+function testTargetDisk(): void
+{
+    $tmp = sys_get_temp_dir() . '/office-tests-targetdisk-' . getmypid();
+    exec('rm -rf ' . escapeshellarg($tmp));
+    foreach (["$tmp/bin", "$tmp/config", "$tmp/inbox", "$tmp/root", "$tmp/uuid", "$tmp/disk", "$tmp/state"] as $d) {
+        @mkdir($d, 0700, true);
+    }
+    file_put_contents("$tmp/var.ini", "regGUID=\"1234-5678-abcd-0123456789AB\"\nflashGUID=\"0000-0000-0000-000000000000\"\n");
+    file_put_contents("$tmp/mounts", "rootfs / rootfs rw 0 0\n");
+    $ctx = ['root' => "$tmp/root", 'uuid_dir' => "$tmp/uuid", 'mounts' => "$tmp/mounts", 'var_ini' => "$tmp/var.ini", 'state' => "$tmp/state", 'label' => 'USO-5e5e'];
+    same('target disk: this server\'s id for the markers - the engine\'s own formula (sha256 of "uso-target:" + the registered GUID in capitals, 16 hex); none without a GUID',
+        [substr(hash('sha256', 'uso-target:1234-5678-ABCD-0123456789AB'), 0, 16), null],
+        [targetServerId($ctx), targetServerId(['var_ini' => "$tmp/none.ini"])]);
+    // --- the disks offered
+    $lsblk = json_encode(['blockdevices' => [
+        ['name' => 'sda', 'path' => '/dev/sda', 'type' => 'disk', 'tran' => 'usb', 'size' => 32000000000, 'rm' => true, 'model' => 'Stick', 'serial' => 'S1',
+         'children' => [['name' => 'sda1', 'path' => '/dev/sda1', 'type' => 'part', 'fstype' => 'vfat', 'label' => 'UNRAID', 'uuid' => 'AAAA-0001', 'mountpoint' => '/boot']]],
+        ['name' => 'sdb', 'path' => '/dev/sdb', 'type' => 'disk', 'tran' => 'sata', 'size' => 4000000000000, 'rm' => false, 'model' => 'Array disk'],
+        ['name' => 'sdc', 'path' => '/dev/sdc', 'type' => 'disk', 'tran' => 'usb', 'size' => 0, 'rm' => true, 'model' => 'Card Reader'],
+        ['name' => 'sdd', 'path' => '/dev/sdd', 'type' => 'disk', 'tran' => 'usb', 'size' => 4000000000000, 'rm' => false, 'model' => 'Elements 25A3', 'serial' => '0123456789ABCDEF',
+         'children' => [['name' => 'sdd1', 'path' => '/dev/sdd1', 'type' => 'part', 'fstype' => 'xfs', 'label' => 'USO-5e5e', 'uuid' => 'aaaa-bbbb', 'mountpoint' => null]]],
+        ['name' => 'sde', 'path' => '/dev/sde', 'type' => 'disk', 'tran' => 'usb', 'size' => 8000000000000, 'rm' => false, 'model' => 'Assigned'],
+        ['name' => 'sdf', 'path' => '/dev/sdf', 'type' => 'disk', 'tran' => 'usb', 'size' => 16000000000, 'rm' => true, 'model' => 'Small stick'],
+    ]]);
+    file_put_contents("$tmp/disks.ini", "[\"disk1\"]\ndevice=\"sde\"\n");
+    $disks = targetUsbDisks(['lsblk' => $lsblk, 'disks_ini' => "$tmp/disks.ini"]);
+    same('target disk: offered - only USB (TRAN), with a medium, not the boot stick, nothing Unraid has assigned; a small stick listed but not fitting',
+        [['sdd', true, 'xfs', 'aaaa-bbbb'], ['sdf', false, null, null]],
+        array_map(fn ($d) => [$d['name'], $d['fits'], $d['parts'][0]['fstype'] ?? null, $d['parts'][0]['uuid'] ?? null], $disks));
+    // --- the mapping
+    $insp = fn (?array $m) => ['Mounts' => array_filter([['Type' => 'bind', 'Source' => '/mnt/user/appdata/kopia', 'Destination' => '/config', 'RW' => true, 'Propagation' => 'rprivate'], $m])];
+    $m = fn (bool $rw, string $p) => ['Type' => 'bind', 'Source' => "$tmp/root", 'Destination' => '/uso-targets', 'RW' => $rw, 'Propagation' => $p];
+    same('target disk: the container\'s mapping of the targets\' folder - none; Read/Write - Slave ok; read only or private not',
+        [null, true, true, false, false],
+        [targetMapping($insp(null), $ctx), targetMapping($insp($m(true, 'rslave')), $ctx)['ok'], targetMapping($insp($m(true, 'slave')), $ctx)['ok'],
+         targetMapping($insp($m(false, 'rslave')), $ctx)['ok'], targetMapping($insp($m(true, 'rprivate')), $ctx)['ok']]);
+    // --- the marker
+    $sid = (string) targetServerId($ctx);
+    $mk = ['v' => 1, 'id' => '5e5e0001', 'mode' => 'kopia', 'server_id' => $sid, 'server_name' => 'Test', 'created' => '2026-12-06T14:02'];
+    $whose = function (?array $j) use ($tmp, $ctx): string {
+        @mkdir("$tmp/m");
+        $j === null ? @unlink("$tmp/m/.uso-target.json") : file_put_contents("$tmp/m/.uso-target.json", json_encode($j));
+        return targetMarkerWhose(targetMarkerRead("$tmp/m"), '5e5e0001', $ctx);
+    };
+    same('target disk: whose a marker is - mine; this server\'s other target; another server\'s; none (also another shape, a newer v)',
+        ['mine', 'other_target', 'other_server', 'none', 'none', 'none'],
+        [$whose($mk), $whose(['id' => 'aaaaaaaa'] + $mk), $whose(['server_id' => str_repeat('f', 16)] + $mk), $whose(null), $whose(['v' => 2] + $mk), $whose(['id' => '../x'] + $mk)]);
+    same('target disk: a marker is written only onto a mounted disk - never into the folder underneath', 'target_not_mounted',
+        (function () use ($tmp, $ctx) { try { targetMarkerWrite('5e5e0001', "$tmp/m", null, $ctx); return null; } catch (Problem $p) { return $p->key; } })());
+    same('target disk: the engine\'s note of a disk (disk.json) - only in exactly its shape, of this id',
+        [null, null, [true, false, true, 'sdx1']],
+        [targetDiskState('5e5e0001', $ctx),
+         (function () use ($tmp, $ctx) { @mkdir("$tmp/state/target-5e5e0001", 0700, true); file_put_contents("$tmp/state/target-5e5e0001/disk.json", '{"v":1,"id":"aaaaaaaa","present":true}'); return targetDiskState('5e5e0001', $ctx); })(),
+         (function () use ($tmp, $ctx) { file_put_contents("$tmp/state/target-5e5e0001/disk.json", '{"v":1,"id":"5e5e0001","present":true,"mounted":false,"safe_to_unplug":true,"dev":"sdx1"}');
+             $d = targetDiskState('5e5e0001', $ctx); return [$d['present'], $d['mounted'], $d['safe_to_unplug'], $d['dev']]; })()]);
+    if (posix_getuid() !== 0) {
+        check('target disk: the Consultant\'s repository on it (the secrets\' inbox is root\'s) — not run here', true);
+        exec('rm -rf ' . escapeshellarg($tmp));
+        return;
+    }
+
+    // --- the Consultant: a repository on the disk. Stand-ins: mount (what is "on the disk" appears in the mount folder), umount (and back), docker, kopia
+    $tid = '5e5e0001';
+    file_put_contents("$tmp/bin/mount", "#!/bin/bash\necho \"mount \$*\" >> '$tmp/ev'\n[ -f '$tmp/mount-fails' ] && exit 32\ndev=\"\${@: -2:1}\"; mp=\"\${@: -1}\"\n"
+        . "cp -a '$tmp/disk/.' \"\$mp/\"\necho \"\$dev \$mp xfs rw 0 0\" >> '$tmp/mounts'\n");
+    file_put_contents("$tmp/bin/umount", "#!/bin/bash\necho \"umount \$*\" >> '$tmp/ev'\nmp=\"\${@: -1}\"\nrm -rf '$tmp/disk'; mkdir '$tmp/disk'; cp -a \"\$mp/.\" '$tmp/disk/'\n"
+        . "find \"\$mp\" -mindepth 1 -delete\ngrep -v \" \$mp xfs \" '$tmp/mounts' > '$tmp/mounts.new'; mv '$tmp/mounts.new' '$tmp/mounts'\n");
+    file_put_contents("$tmp/bin/sync", "#!/bin/sh\nexit 0\n");
+    file_put_contents("$tmp/bin/docker", "#!/bin/bash\ncase \"\$1\" in version) echo 27.0; exit 0;; restart) echo restart >> '$tmp/ev'; exit 0;;\n"
+        . "exec) shift; [ \"\$1\" = -i ] && shift; shift\n"
+        . "  if [ \"\$1\" = cat ]; then [ -f '$tmp/blind' ] && exit 1; f=\"\${2/#\\/uso-targets/$tmp/root}\"; exec cat \"\$f\"; fi\n"
+        . "  PATH=\"$tmp/bin:\$PATH\" exec \"\$@\";; esac\nexit 1\n");
+    file_put_contents("$tmp/bin/kopia", "#!/bin/sh\nprintf '%s\\n' \"\$*\" >> '$tmp/calls.txt'\n"
+        . "case \" \$* \" in *' repository create '*) mkdir -p '$tmp/root/$tid/kopia' && echo format > '$tmp/root/$tid/kopia/kopia.repository.f'; "
+        . "echo '{\"storage\":{\"type\":\"filesystem\",\"config\":{\"path\":\"/uso-targets/$tid/kopia\"}},\"hostname\":\"kopia\",\"username\":\"root\"}' > '$tmp/config/uso-$tid.config'; exit 0;; "
+        . "*' repository status '*) f=main-uid; case \" \$* \" in *' --config-file='*) f=uid;; esac; [ -f '$tmp/'\$f ] || exit 1; "
+        . "printf '{\"uniqueIDHex\":\"%s\",\"clientOptions\":{\"username\":\"root\",\"hostname\":\"kopia\"}}\\n' \"\$(cat '$tmp/'\$f)\"; exit 0;; "
+        . "*' maintenance info '*) echo '{\"owner\":\"root@kopia\"}'; exit 0;; *' --version '*) echo '0.99.0 build: stand-in'; exit 0;; esac\nexit 0\n");
+    foreach (['mount', 'umount', 'sync', 'docker', 'kopia'] as $b) {
+        chmod("$tmp/bin/$b", 0755);
+    }
+    $path = (string) getenv('PATH');
+    putenv("PATH=$tmp/bin:$path");
+    putenv("OFFICE_ADVISOR_DOCKER=$tmp/bin/docker");
+    touch("$tmp/sdx1");
+    $plug = function (bool $in) use ($tmp): void {
+        @unlink("$tmp/uuid/aaaa-bbbb");
+        $in && symlink("$tmp/sdx1", "$tmp/uuid/aaaa-bbbb");
+    };
+    $tf = "$tmp/targets.ini";
+    $ini = "[target \"$tid\"]\nkind = usb\nmode = kopia\nname = WD Elements\nconfig = /config/uso-$tid.config\nfs_uuid = aaaa-bbbb\n";
+    file_put_contents($tf, $ini);
+    file_put_contents("$tmp/uid", 'cccc000011112222');
+    $pw = 'Corr3ct-Horse-' . bin2hex(random_bytes(4));
+    $map = ['host' => "$tmp/root", 'target' => '/uso-targets', 'rw' => true, 'slave' => true, 'ok' => true];
+    $try = function (array $r, ?array $mapping) use ($tmp, $tid, $tf, $pw, $ctx): array {
+        $ref = bin2hex(random_bytes(16));
+        file_put_contents("$tmp/inbox/$ref.secret", json_encode(['password' => $pw]));
+        chmod("$tmp/inbox/$ref.secret", 0600);
+        @unlink("$tmp/calls.txt");
+        @unlink("$tmp/ev");
+        $k = ['name' => 'kopia-standin', 'image' => 'ghcr.io/imagegenius/kopia', 'webui' => null,
+              'info' => ['config' => "$tmp/config", 'sources' => null, 'restore' => null, 'folders' => [], 'targets' => $mapping],
+              'target' => $tid, 'tinfo' => backupReadTargets($tf)[$tid] ?? null, 'targets_file' => $tf, 'main_count' => "$tmp/kc.json", 'usb_ctx' => $ctx];
+        try {
+            return advisorKopiaRepo($r + ['target' => $tid, 'secret_ref' => $ref], "$tmp/inbox", $k);
+        } catch (Problem $p) {
+            return ['ok' => false, 'error' => $p->key, 'params' => $p->params];
+        }
+    };
+    $calls = fn () => array_values(array_filter(explode("\n", (string) @file_get_contents("$tmp/calls.txt"))));
+    $ev = fn () => array_values(array_map(fn ($l) => explode(' ', $l)[0], @file("$tmp/ev", FILE_IGNORE_NEW_LINES) ?: []));
+    $mounted = fn () => str_contains((string) file_get_contents("$tmp/mounts"), "$tmp/root/$tid ");
+    $create = ['mode' => 'create', 'storage' => 's3', 'bucket' => 'ignored'];       // whatever the page says: a USB target is a folder repository on its disk
+
+    $plug(true);
+    $a = $try($create, null);
+    $b = $try($create, ['rw' => false, 'ok' => false] + $map);
+    same('consultant usb: the container doesn\'t map the targets\' folder (or read only) - refused with what to add, nothing mounted, Kopia not asked',
+        ['ad_target_mapping', TARGET_ROOT, TARGET_INSIDE, 'ad_target_mapping', [], []],
+        [$a['error'] ?? null, $a['params']['host'] ?? null, $a['params']['target'] ?? null, $b['error'] ?? null, $ev(), $calls()]);
+    $plug(false);
+    $a = $try($create, $map);
+    same('consultant usb: the disk not plugged in - said so, nothing mounted, Kopia not asked', ['target_absent', [], []], [$a['error'] ?? null, $ev(), $calls()]);
+    $plug(true);
+    file_put_contents("$tmp/mounts", "$tmp/sdx1 /mnt/disks/WD xfs rw 0 0\n", FILE_APPEND);
+    $a = $try($create, $map);
+    same('consultant usb: mounted elsewhere (Unassigned Devices) - refused with the place, never mounted a second time',
+        ['target_mounted_elsewhere', '/mnt/disks/WD', []], [$a['error'] ?? null, $a['params']['path'] ?? null, $ev()]);
+    file_put_contents("$tmp/mounts", "rootfs / rootfs rw 0 0\n");
+    $h = targetBusyTake($tid, $ctx);
+    $a = $try($create, $map);
+    targetBusyFree($h);
+    same('consultant usb: the target in use (a backup writes there) - refused at once, nothing mounted', ['ad_target_busy', []], [$a['error'] ?? null, $ev()]);
+    // files on the disk, no marker: never a new repository over someone's data
+    file_put_contents("$tmp/disk/holiday.jpg", 'x');
+    $a = $try($create, $map);
+    same('consultant usb: a new repository only onto a disk with nothing on it - refused, no marker written, unmounted again, Kopia not asked',
+        ['ad_target_not_empty', false, ['mount', 'umount'], [], false],
+        [$a['error'] ?? null, is_file("$tmp/disk/.uso-target.json"), $ev(), $calls(), $mounted()]);
+    unlink("$tmp/disk/holiday.jpg");
+    // another server's disk
+    file_put_contents("$tmp/disk/.uso-target.json", json_encode(['server_id' => str_repeat('f', 16), 'server_name' => 'Elsewhere'] + $mk));
+    $before = (string) file_get_contents("$tmp/disk/.uso-target.json");
+    $a = $try(['mode' => 'connect'] + $create, $map);
+    same('consultant usb: another server\'s disk - refused by its name, the marker untouched, Kopia not asked, unmounted',
+        ['ad_target_foreign', 'Elsewhere', $before, [], false],
+        [$a['error'] ?? null, $a['params']['server'] ?? null, (string) file_get_contents("$tmp/disk/.uso-target.json"), $calls(), $mounted()]);
+    unlink("$tmp/disk/.uso-target.json");
+    // the RAM guard
+    touch("$tmp/blind");
+    $a = $try($create, $map);
+    same('consultant usb (RAM guard): the marker not seen from inside the container - no repository created (it would land in RAM), unmounted, nothing recorded',
+        ['ad_target_not_visible', [], false, ''],
+        [$a['error'] ?? null, $calls(), $mounted(), (string) (backupReadTargets($tf)[$tid]['repo'] ?? '')]);
+    unlink("$tmp/blind");
+    exec('rm -rf ' . escapeshellarg("$tmp/disk") . '; mkdir ' . escapeshellarg("$tmp/disk"));       // the guard's try left the marker and the empty folder: this server's, fine
+    touch("$tmp/mount-fails");
+    $a = $try($create, $map);
+    same('consultant usb: the mount fails - said with the place, Kopia not asked, the mount folder gone', ['target_mount_failed', [], false],
+        [$a['error'] ?? null, $calls(), is_dir("$tmp/root/$tid")]);
+    unlink("$tmp/mount-fails");
+    // --- and for real
+    $a = $try($create, $map);
+    $c = $calls();
+    $marker = json_decode((string) @file_get_contents("$tmp/disk/.uso-target.json"), true) ?: [];
+    same('consultant usb: created - a folder repository in the disk\'s folder kopia/ as the container sees it, through the target\'s own config file; no restart; the disk unmounted afterwards',
+        [true, "repository create filesystem --path=/uso-targets/$tid/kopia --persist-credentials --config-file=/config/uso-$tid.config --cache-directory=/cache/uso-$tid",
+         ['mount', 'umount'], false, false],
+        [$a['ok'] ?? null, $c[0] ?? null, $ev(), $mounted(), is_dir("$tmp/root/$tid")], json_encode([$a, $c]));
+    same('consultant usb: the marker on the disk - this target, this server (its id never from a file), Kopia mode, its repository; the repository itself on the disk',
+        [1, $tid, 'kopia', $sid, 'cccc000011112222', true],
+        [$marker['v'] ?? null, $marker['id'] ?? null, $marker['mode'] ?? null, $marker['server_id'] ?? null, $marker['repo'] ?? null, is_file("$tmp/disk/kopia/kopia.repository.f")]);
+    same('consultant usb: the facts for the recovery sheet - the target\'s name and kind, the disk\'s label, its repository, user@host, Kopia\'s version; recorded in targets.ini',
+        ['WD Elements', 'usb', ['label' => 'USO-5e5e', 'fs_uuid' => 'aaaa-bbbb', 'folder' => 'kopia'], 'cccc000011112222', 'root@kopia', '0.99.0', 'filesystem', 'cccc000011112222'],
+        [$a['facts']['target_name'] ?? null, $a['facts']['target_kind'] ?? null, $a['facts']['disk'] ?? null, $a['facts']['repo'] ?? null, $a['facts']['client'] ?? null,
+         $a['facts']['version'] ?? null, $a['facts']['storage'] ?? null, backupReadTargets($tf)[$tid]['repo'] ?? null]);
+    check('consultant usb: the password never in the facts, the calls or the marker',
+        !str_contains(json_encode([$a, $c, $marker]), $pw));
+    // a second new repository over it: refused before anything is mounted
+    $a = $try($create, $map);
+    same('consultant usb: the target has its repository - a new one refused before the disk is touched', ['ad_kopia_wrong_repo', []], [$a['error'] ?? null, $ev()]);
+    // connect again (its config file lost): the marker is this server's - fine; the repository must be the recorded one
+    $a = $try(['mode' => 'connect'] + $create, $map);
+    same('consultant usb: connected again - the disk mounted, the recorded repository, unmounted', [true, ['mount', 'umount'], 'cccc000011112222'],
+        [$a['ok'] ?? null, $ev(), $a['facts']['repo'] ?? null], json_encode($a));
+    // a fresh target (no repository recorded) on a disk that holds one: create refused, connect is the way
+    file_put_contents($tf, $ini);
+    $a = $try($create, $map);
+    same('consultant usb: a disk that holds a repository already - never a new one over it', ['ad_target_not_empty', []], [$a['error'] ?? null, $calls()]);
+    putenv("PATH=$path");
+    putenv('OFFICE_ADVISOR_DOCKER');
+    exec('rm -rf ' . escapeshellarg($tmp));
+}
+
 $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlansTolerant', 'testSnapPlanIdNeverReused', 'testSleepingPools', 'testSnapshotNames', 'testJack', 'testJackPlan', 'testJackNoPython', 'testJackRun', 'testJackNoWake', 'testJackStructure', 'testJackLive', 'testJackReserveSleep', 'testJackLiveGdb', 'testJackWatch', 'testJackSizes', 'testJackShareDataset', 'testJackPool', 'testJackImport', 'testJackForeign', 'testOfficeCron', 'testCaretakerCronLook', 'testMenuName', 'testSetupListDiff', 'testNoScriptNames', 'testPhpVarNames', 'testDetailsKept', 'testSetupDiscard', 'testWhereArrayZfs', 'testEstimates', 'testBackupFirstUpload', 'testBackupRough', 'testNotify', 'testNotifyLayout', 'testNotifyCenter', 'testCaretakerAcks', 'testAckContent', 'testCaretakerAckDrift', 'testJackLetGo', 'testJackMover', 'testJackGatherCache', 'testJackRsync', 'testJackTidyDisks', 'testJackUpstream', 'testJackPersons', 'testJackNotInBudget', 'testJackProgress', 'testJackReadyShares',
                       'testLogsFlood',
                       'testWatchmanHandMore',
                       'testMoverelliFit', 'testMoverelliIni', 'testMoverelliIniTolerant', 'testMoverelliMoveBin', 'testMoverelliRun', 'testMoverelliGates', 'testMoverelliForeign', 'testMoverelliPage', 'testRefusedRowWords', 'testMoverelliImport', 'testNightPlan', 'testNightRun', 'testJackChaos', 'testNightOrder', 'testNightHerPool', 'testNightPicture', 'testMoverelliRunPicture', 'testNightJackCard', 'testNightJackInHerCard', 'testNightSteps', 'testNightReserve', 'testNightSnaps', 'testPoolJackOutside', 'testPoolNonZfs', 'testMoverelliSharesGone', 'testMoverelliTiles', 'testMoverelliSuggestJack', 'testMoverelliUnraid', 'testMoverelliUnraidProgress', 'testMoverelliStop', 'testMoverelliArrayStop', 'testMoverelliPowerCut', 'testMoverelliNothingMoved', 'testMoverelliCardLag', 'testMoverelliCardFile', 'testMoverelliLeftWhy', 'testMoverelliSyncMoved', 'testMoverelliTwins', 'testMoverelliEta', 'testMoverelliPreferDisks', 'testMoverelliTidy', 'testMoverelliShareRoot', 'testMoverelliTrailingSpace', 'testMoverelliFuture', 'testMoverelliLeftCodesPage', 'testOfficeFmtSize', 'testMoverelliIdleRules', 'testMoverelliPageTruth', 'testMoverJackTruthRest', 'testGreetTruth', 'testMoverelliFill', 'testPoolLevel', 'testPoolBytes', 'testStreamerTab', 'testJackRemoveServer', 'testJackSaveReconnect', 'testJackConnectNoChange', 'testJackByWords', 'testStreamerBudget', 'testStreamerReset', 'testStreamerFix3', 'testDialogSeen', 'testStreamerShares', 'testJackYield',
-                      'testBackupPackages', 'testBackupKopiaItems', 'testBackupKopiaSplitTags', 'testBackupKopiaWord', 'testBackupNewLocal', 'testBackupNewLocalOffice', 'testBackupPlace', 'testSetupUnfold', 'testSetupFilter', 'testSetupTiles', 'testSetupFirstPlace', 'testBackupPlaceOffer', 'testSetupAsleepKept', 'testSetupGoneApp', 'testSetupStoppedKept', 'testSetupNoDocker', 'testSetupBom', 'testSetupDupKey', 'testSetupUntrusted', 'testSetupKopiaGone', 'testSetupDockerOffKeeps', 'testSetupOldUserScript', 'testSetupPoolGone', 'testBackupPresets', 'testBackupSkip', 'testBackupVmOrder', 'testBackupVmWarn', 'testBackupBtrfsBrake', 'testPartnerAtOnce', 'testBackupArrayStop', 'testBackupPruneOwn', 'testBackupKopiaAutostart', 'testBackupKopiaOrder', 'testTargetsIni', 'testTargetsKopiaCalls', 'testBackupTargets', 'testAdvisorTarget', 'testAgentBackupHooks', 'testBackupRecoverNotes', 'testDataTrust', 'testBackupScheduledUnset', 'testBackupNotifyLang', 'testBackupNotifyItems', 'testNotifyPlain', 'testJackStreamerName', 'testRetentionPartner', 'testOfficeHome', 'testBackupEpipe', 'testBackupPartnerPhase', 'testBackupInside', 'testBackupPartnerOffice', 'testBackupReview172', 'testBackupFlashNever', 'testPartnerEnded', 'testBackupAnewChoice', 'testPartnerStaleName', 'testBackupAsleep', 'testBackupAsleepOffice', 'testIcons', 'testIconSquare', 'testRestore', 'testRestoreJobs', 'testRestoreRunCard', 'testJobStale', 'testJobSilentRuns', 'testNoWallWaits', 'testRestoreVmFit', 'testRestoreVmForeign', 'testRestoreStack', 'testSetupMakeDataset', 'testSetupMakeFolder', 'testRestoreShares', 'testRestoreSnapsHold', 'testRestorePaths', 'testRestoreBrowse', 'testRestoreNextcloud', 'testRestoreFindings', 'testRestoreDatabases', 'testRestoreDbStopped', 'testRestoreNames', 'testRestoreInUse', 'testRestoreSettled', 'testRestoreUnfinished', 'testRestoreArrayStopWhy', 'testRestoreMeasuring', 'testRestorePutbackDb', 'testRestoreConfigNoTemplate', 'testRestoreDrill', 'testDrillSqliteAppIndex', 'testDrillShareFile', 'testDrillImageData', 'testSnapRead', 'testDrillSnapRead', 'testRenameFree', 'testRestorePartner', 'testRestoreMoveGuide', 'testPartnerTicket', 'testPartnerDoorDocs', 'testPartnerRepair', 'testPartnerStart', 'testWatchmanTicket', 'testPartnerSendBack', 'testWatchmanPartner', 'testWatchmanNet', 'testWatchmanNetIpsFamilies', 'testWatchmanNetMikrotik', 'testSnapshotPartner', 'testSnapshotBusy', 'testVmOrphans', 'testCleanupPartner', 'testLogsPartner', 'testAdvisor', 'testAdvisorDockerOff', 'testAdvisorInstall', 'testAdvisorOldTemplate', 'testAdvisorRecord', 'testAdvisorObjectLock', 'testAdvisorPartnerGuide', 'testLogsTour', 'testTruthLogsWatch', 'testLogsRules', 'testLogsPlugins', 'testLogsMine', 'testLogsFilters', 'testLogsFiltersPage', 'testWatchWakesPage', 'testWatchmanWakes', 'testWatchmanWakeExpected', 'testWatchmanWakeTrail', 'testMetrics', 'testWatchmanCats', 'testWatchmanTiles', 'testWatchmanScope', 'testWatchmanGreet', 'testWatchmanRules', 'testWatchmanKnown', 'testWatchmanSettings', 'testWatchmanRules6a', 'testWatchmanRules6b', 'testWatchmanRules6c', 'testWatchmanRules6d', 'testWatchmanRules6e', 'testWatchmanRules6f', 'testWatchmanRules6g', 'testWatchmanFrom195', 'testWatchmanRelearn', 'testWatchmanStandRender', 'testWatchmanPageBars', 'testWatchmanRulesNew', 'testWatchmanJournal', 'testWatchmanBookMore', 'testWatchmanVuln', 'testWatchmanVulnRanges', 'testWatchmanVulnPhp', 'testWatchmanVulnNvd', 'testWatchmanVulnBackoff', 'testWatchmanVulnRouters', 'testWatchmanVulnSoftware', 'testWatchmanVulnHonest', 'testWatchmanVulnLetters', 'testWatchmanVulnLook', 'testWatchmanVulnHome', 'testWatchmanVulnAdvisories', 'testWatchmanVulnAdvisoryLines', 'testWatchmanVulnPacing', 'testWatchmanVulnCredits', 'testWatchmanHot', 'testLogsigns', 'testWatchmanSigns', 'testWatchmanHw', 'testWatchmanCpuFaults', 'testWatchmanWear', 'testWatchmanHwBookMore', 'testWatchman', 'testWatchmanGone', 'testWatchmanSerious', 'testWatchmanTeamLeadOne', 'testWatchmanSeriousUndo', 'testWatchmanAtUserScript', 'testWatchmanSched', 'testWatchmanOffice', 'testWatchmanOwnCron', 'testWatchmanFlow', 'testWatchmanFlowPull', 'testWatchmanFlowGone', 'testWatchmanFlowFiles', 'testWatchmanPosture', 'testWatchmanPrivilegedStopped', 'testWatchmanSnaps', 'testWatchmanHost', 'testWatchmanStartFiles', 'testWatchmanGateway', 'testWatchmanNight', 'testWatchmanBoot', 'testNightUi', 'testJobGuard', 'testComposeBuilds', 'testUnraidPath', 'testExclusive', 'testWatchmanGoLines', 'testWatchmanFlowSources', 'testWatchmanNetMikrotikBook', 'testAdvisorMikrotikGuide', 'testDashboardJobs', 'testBackupKopiaOrphans', 'testBackupOldSourcesPage', 'testKopiaEmptied', 'testKopiaEmptiedCache', 'testBackupFutureFiles', 'testKopiaLockGuard', 'testBackup74Polish', 'testBackupAppShare', 'testSetupLeftUnsaved', 'testTipNeverKept', 'testSilentControlsMore', 'testBackupAsleepNoMust', 'testSetupUnknownKey', 'testBackupVolumeCache', 'testBackupGonePackage', 'testBackupMovedPackage', 'testSetupApplyHonest', 'testSetupViaShare', 'testSetupTravelPicture', 'testBackupTruthProtection', 'testBackupTruthShares', 'testBackupResults', 'testRestoreTruthChips', 'testSetupOwnDatasetApply', 'testBackupNcOpen', 'testBackupPausedStopped', 'testSetupSearch', 'testBackupPlaceVerdict', 'testWatchmanFlowGuess', 'testWatchmanGuessMore', 'testBackupLastRunEnded', 'testOffsiteReach', 'testDockerSilent', 'testKopiaHang', 'testKopiaWatch', 'testWatchmanHold', 'testBackupBatchH', 'testBackupRetention',
+                      'testBackupPackages', 'testBackupKopiaItems', 'testBackupKopiaSplitTags', 'testBackupKopiaWord', 'testBackupNewLocal', 'testBackupNewLocalOffice', 'testBackupPlace', 'testSetupUnfold', 'testSetupFilter', 'testSetupTiles', 'testSetupFirstPlace', 'testBackupPlaceOffer', 'testSetupAsleepKept', 'testSetupGoneApp', 'testSetupStoppedKept', 'testSetupNoDocker', 'testSetupBom', 'testSetupDupKey', 'testSetupUntrusted', 'testSetupKopiaGone', 'testSetupDockerOffKeeps', 'testSetupOldUserScript', 'testSetupPoolGone', 'testBackupPresets', 'testBackupSkip', 'testBackupVmOrder', 'testBackupVmWarn', 'testBackupBtrfsBrake', 'testPartnerAtOnce', 'testBackupArrayStop', 'testBackupPruneOwn', 'testBackupKopiaAutostart', 'testBackupKopiaOrder', 'testTargetsIni', 'testTargetsKopiaCalls', 'testBackupTargets', 'testAdvisorTarget', 'testTargetDisk', 'testAgentBackupHooks', 'testBackupRecoverNotes', 'testDataTrust', 'testBackupScheduledUnset', 'testBackupNotifyLang', 'testBackupNotifyItems', 'testNotifyPlain', 'testJackStreamerName', 'testRetentionPartner', 'testOfficeHome', 'testBackupEpipe', 'testBackupPartnerPhase', 'testBackupInside', 'testBackupPartnerOffice', 'testBackupReview172', 'testBackupFlashNever', 'testPartnerEnded', 'testBackupAnewChoice', 'testPartnerStaleName', 'testBackupAsleep', 'testBackupAsleepOffice', 'testIcons', 'testIconSquare', 'testRestore', 'testRestoreJobs', 'testRestoreRunCard', 'testJobStale', 'testJobSilentRuns', 'testNoWallWaits', 'testRestoreVmFit', 'testRestoreVmForeign', 'testRestoreStack', 'testSetupMakeDataset', 'testSetupMakeFolder', 'testRestoreShares', 'testRestoreSnapsHold', 'testRestorePaths', 'testRestoreBrowse', 'testRestoreNextcloud', 'testRestoreFindings', 'testRestoreDatabases', 'testRestoreDbStopped', 'testRestoreNames', 'testRestoreInUse', 'testRestoreSettled', 'testRestoreUnfinished', 'testRestoreArrayStopWhy', 'testRestoreMeasuring', 'testRestorePutbackDb', 'testRestoreConfigNoTemplate', 'testRestoreDrill', 'testDrillSqliteAppIndex', 'testDrillShareFile', 'testDrillImageData', 'testSnapRead', 'testDrillSnapRead', 'testRenameFree', 'testRestorePartner', 'testRestoreMoveGuide', 'testPartnerTicket', 'testPartnerDoorDocs', 'testPartnerRepair', 'testPartnerStart', 'testWatchmanTicket', 'testPartnerSendBack', 'testWatchmanPartner', 'testWatchmanNet', 'testWatchmanNetIpsFamilies', 'testWatchmanNetMikrotik', 'testSnapshotPartner', 'testSnapshotBusy', 'testVmOrphans', 'testCleanupPartner', 'testLogsPartner', 'testAdvisor', 'testAdvisorDockerOff', 'testAdvisorInstall', 'testAdvisorOldTemplate', 'testAdvisorRecord', 'testAdvisorObjectLock', 'testAdvisorPartnerGuide', 'testLogsTour', 'testTruthLogsWatch', 'testLogsRules', 'testLogsPlugins', 'testLogsMine', 'testLogsFilters', 'testLogsFiltersPage', 'testWatchWakesPage', 'testWatchmanWakes', 'testWatchmanWakeExpected', 'testWatchmanWakeTrail', 'testMetrics', 'testWatchmanCats', 'testWatchmanTiles', 'testWatchmanScope', 'testWatchmanGreet', 'testWatchmanRules', 'testWatchmanKnown', 'testWatchmanSettings', 'testWatchmanRules6a', 'testWatchmanRules6b', 'testWatchmanRules6c', 'testWatchmanRules6d', 'testWatchmanRules6e', 'testWatchmanRules6f', 'testWatchmanRules6g', 'testWatchmanFrom195', 'testWatchmanRelearn', 'testWatchmanStandRender', 'testWatchmanPageBars', 'testWatchmanRulesNew', 'testWatchmanJournal', 'testWatchmanBookMore', 'testWatchmanVuln', 'testWatchmanVulnRanges', 'testWatchmanVulnPhp', 'testWatchmanVulnNvd', 'testWatchmanVulnBackoff', 'testWatchmanVulnRouters', 'testWatchmanVulnSoftware', 'testWatchmanVulnHonest', 'testWatchmanVulnLetters', 'testWatchmanVulnLook', 'testWatchmanVulnHome', 'testWatchmanVulnAdvisories', 'testWatchmanVulnAdvisoryLines', 'testWatchmanVulnPacing', 'testWatchmanVulnCredits', 'testWatchmanHot', 'testLogsigns', 'testWatchmanSigns', 'testWatchmanHw', 'testWatchmanCpuFaults', 'testWatchmanWear', 'testWatchmanHwBookMore', 'testWatchman', 'testWatchmanGone', 'testWatchmanSerious', 'testWatchmanTeamLeadOne', 'testWatchmanSeriousUndo', 'testWatchmanAtUserScript', 'testWatchmanSched', 'testWatchmanOffice', 'testWatchmanOwnCron', 'testWatchmanFlow', 'testWatchmanFlowPull', 'testWatchmanFlowGone', 'testWatchmanFlowFiles', 'testWatchmanPosture', 'testWatchmanPrivilegedStopped', 'testWatchmanSnaps', 'testWatchmanHost', 'testWatchmanStartFiles', 'testWatchmanGateway', 'testWatchmanNight', 'testWatchmanBoot', 'testNightUi', 'testJobGuard', 'testComposeBuilds', 'testUnraidPath', 'testExclusive', 'testWatchmanGoLines', 'testWatchmanFlowSources', 'testWatchmanNetMikrotikBook', 'testAdvisorMikrotikGuide', 'testDashboardJobs', 'testBackupKopiaOrphans', 'testBackupOldSourcesPage', 'testKopiaEmptied', 'testKopiaEmptiedCache', 'testBackupFutureFiles', 'testKopiaLockGuard', 'testBackup74Polish', 'testBackupAppShare', 'testSetupLeftUnsaved', 'testTipNeverKept', 'testSilentControlsMore', 'testBackupAsleepNoMust', 'testSetupUnknownKey', 'testBackupVolumeCache', 'testBackupGonePackage', 'testBackupMovedPackage', 'testSetupApplyHonest', 'testSetupViaShare', 'testSetupTravelPicture', 'testBackupTruthProtection', 'testBackupTruthShares', 'testBackupResults', 'testRestoreTruthChips', 'testSetupOwnDatasetApply', 'testBackupNcOpen', 'testBackupPausedStopped', 'testSetupSearch', 'testBackupPlaceVerdict', 'testWatchmanFlowGuess', 'testWatchmanGuessMore', 'testBackupLastRunEnded', 'testOffsiteReach', 'testDockerSilent', 'testKopiaHang', 'testKopiaWatch', 'testWatchmanHold', 'testBackupBatchH', 'testBackupRetention',
                       'testWhereAfterWatchman', 'testWhereVmStop', 'testWhereVmMigratable', 'testWhereTunables', 'testBackupSparse', 'testWhereTakeOver', 'testWhereDesk', 'testWhereProtectionTruth', 'testWhereCronTruth', 'testWhereMoverAdvice', 'testSpace', 'testWhereMap', 'testCleanupSizesUnknown', 'testArrayStoppedDataDir', 'testWhereBuilding', 'testCleanupTick', 'testCleanupJobCap', 'testCleanupJobSameResult', 'testStaffMerged', 'testStaffOrder', 'testHireWith', 'testHireNeeds', 'testMovedDesk', 'testMigrateJackId', 'testMigrateMediaCache', 'testMigrateWakes', 'testSupporter', 'testLeftovers', 'testOfficeLanguage', 'testThemeSwitch', 'testSizeSwitch', 'testApiLook', 'testLookPage', 'testLookOldRun', 'testUpdateNotice', 'testReportDialog', 'testSearchPlaces', 'testSearchItems', 'testSearchGuides', 'testApiGzip', 'testFlashDownload', 'testWatchmanApiDoor', 'testCaretakerApi', 'testCaretakerNetworks', 'testSetupMessages', 'testDriftCodes', 'testIconStacks', 'testPartnerPairing', 'testPartnerUsonetSimple', 'testPartnerAddress', 'testPartnerWatch', 'testPartnerGone', 'testPartnerRelease', 'testPartnerUnits', 'testPartnerTolerant', 'testMigrate', 'testBackupReplan', 'testBackupPairsReplan', 'testUnraidTested', 'testCronBack', 'testPlgGuard', 'testCleanEnv', 'testPlgInstall', 'testWatchmanRoundWait', 'testPlgRemove', 'testBackupLetGo', 'testBackupAbortAsked', 'testJackSetupFresh', 'testApiGetOffline', 'testSupporterList', 'testReportDialogImages', 'testReportDialogDiagnostics', 'testReportDialogOwnWords', 'testReportDialogDesk',
                       'testRestoreReviewPaths', 'testRestoreSharesTick', 'testBackupSharesTick', 'testBackupRunEnded', 'testRestoreGapsPage', 'testRestoreGapsAgent', 'testRestoreGapsSwap', 'testRestoreShareUnlisted', 'testRestoreGapsLibvirt', 'testRestoreReviewJob', 'testRestoreReviewForeign', 'testRestoreReviewPeek',
                       'testFlockShfs', 'testBackupOneMinute', 'testStrictSettings', 'testRestoreClientEcho', 'testWatchBookView', 'testWatchFilter', 'testWatchBookNoteSome', 'testWatchmanAtPlugin', 'testWatchmanAtLeft', 'testWatchmanBootNoise', 'testWatchmanAtOnce', 'testWatchmanAtTold', 'testWatchmanAtWhat', 'testParityWhy', 'testCleanupVolumes', 'testHiddenStoreroom', 'testFilterWords', 'testFilterBar', 'testOfficeJobScheduleNext', 'testBackupTiles', 'testBackupPartnerEta', 'testJackLastRunDuringRun', 'testJackListLost', 'testJackPoolTileBudget', 'testJackThemes', 'testSnapPoolSplit', 'testTruthRestPages', 'testSnapArrayDisks', 'testTilesMediaPages', 'testCleanupInUseLocked', 'testCleanupOrphanDatasets', 'testPlaceReadersNoSettings', 'testCleanupSnapOnly', 'testCleanupSnapKept', 'testCleanupDrillCopies', 'testStaleShares', 'testSkipPlaces', 'testCleanupSkipGreeting', 'testCleanupTiles', 'testRestoreTiles', 'testTilesConvention', 'testSections', 'testLights', 'testDeskPages', 'testScheduleTile', 'testTourSchedules', 'testUsoNetPin', 'testUsoNetRule', 'testUsoNetStatus', 'testFanboyLook'],

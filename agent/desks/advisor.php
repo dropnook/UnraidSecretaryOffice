@@ -758,6 +758,8 @@ function advisorKopiaInfo(array $found, array $inspect): array
     foreach ($mounts as [$host, $target, $rw]) {
         if ($target === '/config') {
             $config = $host;
+        } elseif ($host === TARGET_ROOT) {
+            continue;                 // the USB targets' folder: the office's own (targets below), never a folder to choose
         } elseif ($host === ADVISOR_SNAPSHOTS) {
             $sources = ['host' => $host, 'target' => $target, 'rw' => $rw];
         } elseif ($rw && str_starts_with($host, '/mnt/') && (stripos($target, 'restore') !== false || stripos(basename($host), 'restore') !== false)) {
@@ -772,6 +774,11 @@ function advisorKopiaInfo(array $found, array $inspect): array
         'sources' => $sources,
         'restore' => $restore,
         'folders' => $folders,
+        // engine 2.88: the mapping the backup targets' USB disks need (Read/Write - Slave) - null: not there; and how many
+        // USB targets in Kopia mode targets.ini names (his advice only speaks when one waits for it)
+        'targets' => targetMapping($inspect),
+        'targets_want' => ['host' => TARGET_ROOT, 'target' => TARGET_INSIDE],
+        'usb'     => count(array_filter(backupReadTargets(), fn ($t) => ($t['kind'] ?? '') === 'usb' && ($t['mode'] ?? '') === 'kopia')),
         'root'    => ($env['PUID'] ?? '0') === '0',
         'repo'    => $found['running'] && $config !== null ? advisorKopiaRepoFacts("$config/repository.config") : null,
     ];
@@ -892,6 +899,7 @@ function advisorEnv(?array $containers = null, ?bool $dockerUp = null): array
         'dashboard'      => ADVISOR_DASHBOARD_FILE,
         'snapshots'      => ADVISOR_SNAPSHOTS,
         'restore'        => ADVISOR_RESTORE,
+        'targets'        => TARGET_ROOT,           // where the office mounts the backup targets' USB disks (lib/targetdisk.php)
         'storeroom'      => CL_FLASH . '/' . CL_TRASH,
         'metrics'        => ADVISOR_METRICS_DIR,
         'uid'            => FILE_UID,
@@ -915,7 +923,7 @@ function advisorTemplate(string $id, array $env, array $opts = []): array
         throw new Problem('ad_no_template', ['id' => $id]);
     }
     $values = ['APPDATA' => $env['appdata'], 'IP' => (string) ($env['ip'] ?? ''), 'SNAPSHOTS' => $env['snapshots'],
-               'RESTORE' => $env['restore'], 'METRICS' => $env['metrics'], 'ANON' => !empty($opts['anon']) ? 'true' : 'false'];
+               'RESTORE' => $env['restore'], 'TARGETS' => $env['targets'] ?? TARGET_ROOT, 'METRICS' => $env['metrics'], 'ANON' => !empty($opts['anon']) ? 'true' : 'false'];
     $xml = (string) preg_replace('/<!--.*?-->\s*/s', '', $raw);
     $xml = (string) preg_replace_callback('/\{\{([A-Z]+)\}\}/',
         fn ($m) => array_key_exists($m[1], $values) ? htmlspecialchars($values[$m[1]], ENT_XML1 | ENT_QUOTES, 'UTF-8') : $m[0], $xml);
@@ -1489,12 +1497,26 @@ function advisorPluginManagerBusy(): bool
 function advisorKopiaRepo(array $r, ?string $inbox = null, ?array $target = null, ?callable $http = null): array
 {
     $secret = advisorSecretTake($r['secret_ref'] ?? null, $inbox ?? officeInboxDir());
-    $spec = $s3 = null;
+    $spec = $s3 = $tid = $disk = null;
     try {
         $k = $target ?? advisorKopiaTarget(advisorKopiaTargetId($r));      // the tests bring a stand-in
         // engine 2.87: an extra backup target's own repository - its own config file, never the container's default one
         $tid = $k['target'] ?? null;
         $cfg = $tid !== null ? ['--config-file=' . advisorKopiaTargetConfig($tid)] : [];
+        $usb = $tid !== null && ($k['tinfo']['kind'] ?? '') === 'usb';
+        if ($usb) {
+            // a USB disk in Kopia mode: always a folder repository in the disk's folder kopia/, as the container sees it
+            $map = $k['info']['targets'] ?? null;
+            if ($map === null || !$map['ok']) {
+                throw new Problem('ad_target_mapping', ['host' => TARGET_ROOT, 'target' => TARGET_INSIDE]);
+            }
+            $r = ['storage' => 'filesystem', 'path' => $map['target'] . "/$tid/" . TARGET_REPO_DIR] + $r;
+            $k['info']['folders'][] = ['host' => $map['host'], 'target' => $map['target']];      // the one folder this repository may lie in
+            unset($r['lock_days']);
+            if (($r['step'] ?? null) === 'probe') {
+                throw new Problem('ad_kopia_field', ['field' => 'storage']);
+            }
+        }
         if (($r['step'] ?? null) === 'probe') {
             // before the preview: does the bucket keep Object Lock? (only the keys travel, nothing is created)
             $s3 = advisorKopiaS3($r, $secret);
@@ -1506,6 +1528,8 @@ function advisorKopiaRepo(array $r, ?string $inbox = null, ?array $target = null
         if ($tid !== null && $spec['mode'] === 'create' && ($k['tinfo']['repo'] ?? '') !== '') {
             throw new Problem('ad_kopia_wrong_repo');          // the target has its repository: a new one is never put in its place
         }
+        // engine 2.88: the disk taken, mounted, its marker and the RAM guard looked at - before Kopia is asked for anything
+        $disk = $usb ? advisorKopiaUsbOpen($tid, $k, $spec['mode'], $r) : null;
         if ($spec['lock'] !== null) {
             // asked again, a fresh look: a retention on a bucket without Object Lock would fail — or, worse, be ignored
             $again = advisorObjectLock($spec['s3'], $http);
@@ -1527,6 +1551,9 @@ function advisorKopiaRepo(array $r, ?string $inbox = null, ?array $target = null
         }
         // the uniqueIDHex guard (A4): before set-client, maintenance or the lock are touched
         $repoId = $tid !== null ? advisorKopiaGuard($docker, $k, $cfg) : null;
+        if ($disk !== null && $repoId !== null) {
+            targetMarkerWrite($tid, $disk['mount'], $repoId, $disk['ctx']);       // the marker names its repository from now on
+        }
         if ($spec['client'] !== null) {
             [$u, $h] = explode('@', $spec['client'], 2);
             houseDocker(['exec', $k['name'], 'kopia', ...$cfg, 'repository', 'set-client', "--username=$u", "--hostname=$h"], 60, $docker);
@@ -1553,11 +1580,88 @@ function advisorKopiaRepo(array $r, ?string $inbox = null, ?array $target = null
             'path' => $spec['path'], 'path_host' => $spec['path_host'], 'config' => $k['info']['config'],
             'sources' => $k['info']['sources'], 'restore' => $k['info']['restore'], 'client' => $repo['client'] ?? $spec['client'],
             'webui' => $k['webui'], 'restarted' => $restarted === 0, 'lock' => $lock,
-        ] + ($tid !== null ? ['target' => $tid, 'repo' => $repoId, 'maintenance' => $maint] : []);
+        ] + ($tid !== null ? ['target' => $tid, 'repo' => $repoId, 'maintenance' => $maint, 'target_name' => (string) ($k['tinfo']['name'] ?? $tid),
+                              'target_kind' => (string) ($k['tinfo']['kind'] ?? '')] : [])
+          + ($disk !== null ? ['disk' => ['label' => $disk['label'], 'fs_uuid' => $disk['fs_uuid'], 'folder' => TARGET_REPO_DIR]] : []);
         return ['ok' => true, 'facts' => $facts, 'state' => $target === null ? advisorScan() : null];
     } finally {
+        if ($disk !== null && $tid !== null) {
+            advisorKopiaUsbClose($tid, $disk);
+        }
         unset($secret, $spec, $s3);    // as far as PHP lets go of them
     }
+}
+
+/**
+ * Engine 2.88, a USB target's disk made ready for Kopia's create or connect: the target taken (its busy lock - never
+ * while a backup writes there or Mr. Restori reads it), the container's mapping of the targets' folder Read/Write -
+ * Slave (ad_target_mapping: his advice says what to add; nothing of a running container is ever changed from here),
+ * the disk plugged in and mounted by the office itself, its marker - this target's and this server's; a new
+ * repository's disk without one gets it, but only a disk with nothing on it (ad_target_not_empty) -, and the RAM
+ * guard: the marker seen from INSIDE the container (ad_target_not_visible) - else Kopia would create the repository in
+ * the RAM folder underneath. Whatever refuses lets the disk go again. $k['usb_ctx']: the tests' own places.
+ *
+ * @return array{lock: mixed, mount: string, label: string, fs_uuid: string, ctx: array}
+ */
+function advisorKopiaUsbOpen(string $tid, array $k, string $mode, array $r): array
+{
+    $ctx = (array) ($k['usb_ctx'] ?? []);
+    $uuid = (string) ($k['tinfo']['fs_uuid'] ?? '');
+    $map = $k['info']['targets'];
+    $lock = targetBusyTake($tid, $ctx) ?? throw new Problem('ad_target_busy');
+    $mounted = false;
+    try {
+        $was = targetMountSource(targetMountPoint($tid, $ctx), $ctx) !== null;
+        $mount = targetMount($tid, $uuid, false, $ctx);       // not plugged in, mounted elsewhere, not mountable: its own Problem
+        $mounted = !$was;
+        $marker = targetMarkerRead($mount);
+        $whose = targetMarkerWhose($marker, $tid, $ctx);
+        if ($whose === 'unknown') {
+            throw new Problem('target_no_server_id');
+        }
+        if ($whose === 'other_server' || $whose === 'other_target') {
+            throw new Problem('ad_target_foreign', ['server' => $marker['server_name'] !== '' ? $marker['server_name'] : '?']);
+        }
+        if ($whose === 'none') {
+            // connect: a disk that carries the office's repository carries its marker. create: only onto an empty disk
+            if ($mode !== 'create' || count(@scandir($mount) ?: []) > 2) {
+                throw new Problem('ad_target_not_empty');
+            }
+            targetMarkerWrite($tid, $mount, null, $ctx);
+            logLine("Consultant: target $tid - the office's marker written onto its disk");
+        }
+        $repoDir = "$mount/" . TARGET_REPO_DIR;
+        clearstatcache(true, $repoDir);
+        if ($mode === 'create' && (is_link($repoDir) || (file_exists($repoDir) && count(@scandir($repoDir) ?: []) > 2))) {
+            throw new Problem('ad_target_not_empty');           // a repository is there already: connect, never a new one over it
+        }
+        if ($mode === 'create' && !is_dir($repoDir) && !@mkdir($repoDir, 0700)) {
+            throw new Problem('ad_write', ['path' => $repoDir]);
+        }
+        if (!targetSeenInside($k['name'], $tid, $map['target'], advisorDocker())) {
+            throw new Problem('ad_target_not_visible', ['host' => $ctx['root'] ?? TARGET_ROOT, 'target' => $map['target']]);
+        }
+        $label = isset($ctx['label']) ? (string) $ctx['label']
+            : trim(run(['blkid', '-s', 'LABEL', '-o', 'value', (string) targetPartition($uuid, $ctx)], 20)[1]);
+        return ['lock' => $lock, 'mount' => $mount, 'mounted' => $mounted, 'fs_uuid' => $uuid, 'ctx' => $ctx,
+                'label' => preg_match('/^[A-Za-z0-9._ -]{1,32}$/D', $label) ? $label : ''];
+    } catch (Throwable $e) {
+        if ($mounted) {
+            targetUnmount($tid, $ctx);
+        }
+        targetBusyFree($lock);
+        throw $e;
+    }
+}
+
+/** ... and let go again: unmounted (when he mounted it), the target free */
+function advisorKopiaUsbClose(string $tid, array $disk): void
+{
+    if ($disk['mounted'] ?? false) {
+        $clean = targetUnmount($tid, $disk['ctx']);
+        logLine("Consultant: target $tid - its disk " . ($clean ? 'unmounted' : 'detached (it was busy)'));
+    }
+    targetBusyFree($disk['lock']);
 }
 
 /** Engine 2.87: an extra backup target's config file inside the Kopia container (its cache: /cache/uso-<id>) */
@@ -1622,7 +1726,9 @@ function advisorKopiaGuard(string $docker, array $k, array $cfg): string
  * target_maintenance). A repository made here is this identity's; one made elsewhere and connected keeps its owner:
  * said here ('mine' false - the engine then warns target_maint_owner every run: nobody tidies it up, with Object Lock
  * the locks run out) and taken over only on the user's word ($take, the request's own_maintenance:
- * `maintenance set --owner=<this identity>` - from Kopia's source, not checked on 0.23). Never --safety=none anywhere.
+ * `maintenance set --owner=<this identity>` - seen on Kopia 0.23.1, 2026-12-06: a client that isn't the owner is
+ * refused by `maintenance run` and runs none after its snapshots; the owner's CLI runs what is due after every
+ * `snapshot create` by itself). Never --safety=none anywhere.
  *
  * @return array{owner: ?string, identity: ?string, mine: ?bool, taken: bool}  null: Kopia didn't say
  */
