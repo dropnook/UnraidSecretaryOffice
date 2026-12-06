@@ -247,7 +247,12 @@ mac_check() {
                 code=$?
                 ((code == 0)) && ok=1
                 if ((ok)); then detail="page $a ($c) clean"
-                else detail="page $a ($c): $(grep -E 'FAIL|did not draw|error|no tag' <<<"$got" | head -4 | sed 's/^page [^ ]* //' | tr '\n' ';')"; fi ;;
+                else
+                    why=$(grep -E 'FAIL|did not draw|error|no tag' <<<"$got" | head -4 | sed 's/^page [^ ]* //' | tr '\n' ';')
+                    # 2026-12-06: twice red with an empty reason under load (page.mjs ended otherwise): its last lines and exit code
+                    [[ -n $why ]] || why="exit $code: $(tail -3 <<<"$got" | tr '\n' ';' | cut -c1-400)"
+                    detail="page $a ($c): $why"
+                fi ;;
             page_value)
                 # a value read off the drawn page against the server's number (page.mjs --value), with d a readings
                 # file (or -): replayed as the desk's live part, judged reading by reading
