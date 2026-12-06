@@ -7,6 +7,12 @@
 #        mount phase runs when «main» or any extra target runs (TGT_OK); the Kopia phase in targets_order (a first copy
 #        last); the backup place always goes to every extra target; --target=<id|main>; status.json "targets" (only when
 #        targets.ini has some). No targets.ini: the run of 2.86. The snapshot prefix uso-usb- is reserved.
+#        Around a target's step: target_begin (its busy lock on fd 8 for the whole step, storage, the guard again) and
+#        target_end (also from targets_finish); storage not ready = held back, never «emptied»; «main»'s repository is
+#        asked from Kopia itself when «main» does not run (target_main_repo_load); a target's own codes target_held,
+#        target_gone; its maintenance owned and checked (target_maintenance: target_maint_owner, target_maint_stale,
+#        never --safety=none). «main» not running: its new-folder notes are carried over unchanged (new_main_runs).
+#        The backup place on an extra target is tagged uso-place:1.
 #   2.86 A run that waited for a live fetch of the office's Jack Streamer says so (UB_ORDER "waited_live:<seconds>",
 #        lib/common.sh order_load): status.json and history "order" {code: waited_live, seconds}, one log line.
 #   2.85 A stop by signal ends the future-files find and removes the run's files in /tmp (lib/common.sh tmp_files_stop in
@@ -3290,6 +3296,7 @@ cleanup() {
         status_phase "aborting"
     fi
     kopia_stop
+    target_maint_stop                  # 2.87: an extra target's maintenance going on
     partner_stop
     tmp_files_stop                     # 2.85: the future-files find and the run's files in /tmp
     [[ -n "$PARTNER_TMP" ]] && rm -rf "$PARTNER_TMP"
@@ -4972,39 +4979,49 @@ target_kopia_phase() {
     for l in "${!SKIP_KOPIA[@]}"; do skip_main[$l]="${SKIP_KOPIA[$l]}"; done
     SKIP_KOPIA=()
     kopia_target_use "$id"
-    TGT_RESULT[$id]="running"; TGT_STARTED[$id]="$(date +%s)"; status_write
-    log "$KOPIA_LABEL: $KOPIA_ID, repository $KOPIA_REPO_ID$([[ -n "${TGT_FIRST[$id]:-}" ]] && echo " - its first copy")"
-    kopia_emptied_check
-    if [[ "$KOPIA_HELD" == "yes" ]]; then
-        TGT_OK[$id]="held"; TGT_RESULT[$id]="failed"
-        log "$KOPIA_LABEL held - the repository is suddenly empty (see above): nothing went there"
-    elif ! target_policies_align; then
-        TGT_OK[$id]="policy"; TGT_RESULT[$id]="failed"
+    TGT_STARTED[$id]="$(date +%s)"
+    # right before its step (the plan's look may be hours old - a first copy runs last): the target taken, its storage
+    # and its repository looked at again (lib/common.sh target_begin). Not there, busy, another repository: left out
+    if ! target_begin "$id"; then
+        TGT_RESULT[$id]="skipped"
+        log "$KOPIA_LABEL: left out (${TGT_OK[$id]})"
     else
-        kopia_sizes_load
-        mapfile -t order < <(target_kopia_order)
-        for ko in "${order[@]}"; do
-            IFS='|' read -r _ ko_kind ko_item ko_folder _ <<<"$ko"
-            case "$ko_kind" in
-                flash) kopia_flash_one ;;
-                app|vm) kopia_item_one "$ko_kind" "$ko_item" "$ko_folder" ;;
-                share) kopia_share_one "$ko_item" ;;
-            esac
-        done
-        if [[ -z "$KOPIA_STALLED" ]]; then kopia_count_save run; kopia_lock_save; fi
-        if (( KOPIA_FAILED == 0 )); then TGT_RESULT[$id]="ok"
-        elif (( KOPIA_DONE > 0 )); then TGT_RESULT[$id]="warnings"
-        else TGT_RESULT[$id]="failed"; fi
-        if target_place_missing "$id"; then
-            warn "The backup place '$DUMPS_SHARE' did not go to $name tonight - a new server could not be set up from it"
-            [[ "${TGT_RESULT[$id]}" == "ok" ]] && TGT_RESULT[$id]="warnings"
+        TGT_RESULT[$id]="running"; status_write
+        log "$KOPIA_LABEL: $KOPIA_ID, repository $KOPIA_REPO_ID$([[ -n "${TGT_FIRST[$id]:-}" ]] && echo " - its first copy")"
+        kopia_emptied_check
+        if [[ "$KOPIA_HELD" == "yes" ]]; then
+            TGT_OK[$id]="held"; TGT_RESULT[$id]="failed"
+            log "$KOPIA_LABEL held - the repository is suddenly empty (see above): nothing went there"
+        elif ! target_policies_align; then
+            TGT_OK[$id]="policy"; TGT_RESULT[$id]="failed"
+        else
+            kopia_sizes_load
+            mapfile -t order < <(target_kopia_order)
+            for ko in "${order[@]}"; do
+                IFS='|' read -r _ ko_kind ko_item ko_folder _ <<<"$ko"
+                case "$ko_kind" in
+                    flash) kopia_flash_one ;;
+                    app|vm) kopia_item_one "$ko_kind" "$ko_item" "$ko_folder" ;;
+                    share) kopia_share_one "$ko_item" ;;
+                esac
+            done
+            if (( KOPIA_FAILED == 0 )); then TGT_RESULT[$id]="ok"
+            elif (( KOPIA_DONE > 0 )); then TGT_RESULT[$id]="warnings"
+            else TGT_RESULT[$id]="failed"; fi
+            if target_place_missing "$id"; then
+                warn "The backup place '$DUMPS_SHARE' did not go to $name tonight - a new server could not be set up from it"
+                [[ "${TGT_RESULT[$id]}" == "ok" ]] && TGT_RESULT[$id]="warnings"
+            fi
+            log "$KOPIA_LABEL: $KOPIA_DONE source(s) done, $KOPIA_FAILED not"
+            # its count, its lock record - and its maintenance: an extra repository has no Kopia server to do it
+            if [[ -z "$KOPIA_STALLED" ]]; then kopia_count_save run; kopia_lock_save; target_maintenance "$id"; fi
         fi
-        log "$KOPIA_LABEL: $KOPIA_DONE source(s) done, $KOPIA_FAILED not"
     fi
     TGT_FINISHED[$id]="$(date +%s)"
     kopia_silent && rm -f "$(kopia_silent_file)"
     kopia_cur_set "" 0
     target_result_write "$id"
+    target_end "$id"
     kopia_target_use main
     SKIP_KOPIA=()
     for l in "${!skip_main[@]}"; do SKIP_KOPIA[$l]="${skip_main[$l]}"; done

@@ -2201,6 +2201,23 @@ kopia_gone_check() {
     read -r was wt ws <<<"$(jq -r '"\(.snapshots | floor) \(.time | floor) \(.sources // 0 | floor)"' <<<"$j" 2>/dev/null)"
     is_uint "$was" && is_uint "$wt" && (( was > 0 )) || return 0
     when="$(date -d "@$wt" '+%Y-%m-%d %H:%M')"
+    if [[ "${KOPIA_TGT:-main}" != "main" ]]; then
+        # 2.87: an extra target's own words, code and notification - never «main»'s (the office reads kopia_gone as «main»'s)
+        local tname="${TGT[$KOPIA_TGT|name]:-$KOPIA_TGT}"
+        warn_code target_gone "The repository of the target '$tname' was emptied - Kopia can't open it any more, its own description is gone too ($was snapshots on $when) - not by the office. If that wasn't you: delete nothing. Nothing went there in this run." \
+            id="$KOPIA_TGT" name="$tname" before="$was" when="$when"
+        [[ "${DRY:-0}" == "1" || "${UB_MODE:-backup}" != "backup" ]] && return 0
+        ub_tell target_gone alert "Log: $LOG_FILE" "A backup target was emptied" \
+            "Kopia can't open the repository of $tname any more - its own description is gone too (snapshots on $when: $was); not deleted by the office. If that wasn't you: delete nothing." \
+            "name=$tname" "before=$was" "when=$when"
+        kopia_held_write "$(jq -r '.repo' <<<"$j")" "$(jq -r '.identity' <<<"$j")" "$was" 0 "${ws:-0}" 0 "$wt" yes
+        if jq -c --argjson time "$(date +%s)" '.snapshots = 0 | .sources = 0 | .time = $time | .by = "gone"' <<<"$j" >"$tmp" 2>/dev/null; then
+            chmod 600 "$tmp"; mv -f "$tmp" "$KC_FILE"
+        else
+            rm -f "$tmp"
+        fi
+        return 0
+    fi
     warn_code kopia_gone "The offsite repository was emptied - Kopia can't open it any more, its own description is gone too ($was snapshots on $when) - not by the office. If that wasn't you: delete nothing, Object Lock may still hold the data (the Consultant's Object Lock guide shows how to get it back). Nothing went offsite in this run." \
         before="$was" when="$when"
     [[ "${DRY:-0}" == "1" || "${UB_MODE:-backup}" != "backup" ]] && return 0
@@ -2246,6 +2263,10 @@ kopia_emptied_check() {
                 kopia_gone_check
                 if (( ${#WARN_ITEMS[@]} > said )); then
                     KOPIA_HELD="yes"
+                    if [[ "${KOPIA_TGT:-main}" != "main" ]]; then
+                        err "$KOPIA_LABEL: its step is held - the repository was emptied, Kopia only still has its cache of it (see the warning above): nothing goes there in this run"
+                        return 0
+                    fi
                     err "Kopia's step held - the offsite repository was emptied, Kopia only still has its cache of it (see the warning above): nothing goes offsite in this run"
                 else
                     log "  (no count kept of this repository to compare with - not held)"
@@ -2274,6 +2295,20 @@ kopia_emptied_check() {
     fi
     KOPIA_HELD="yes"
     when="$(date -d "@$since" '+%Y-%m-%d %H:%M')"
+    if [[ "${KOPIA_TGT:-main}" != "main" ]]; then
+        # 2.87: an extra target's hold in its own words, code (target_held: id, name) and notification - the office reads
+        # kopia_held as «main»'s hold, and «main»'s alert shares no key with a target's
+        local tname="${TGT[$KOPIA_TGT|name]:-$KOPIA_TGT}"
+        err_code target_held "The repository of the target '$tname' is suddenly empty: $before snapshots on $when, $KC_SNAPS now - not deleted by the office. A possible attack or the wrong repository: its step is held, nothing goes there («main» and the other targets go on). If that wasn't you: delete nothing. A repository that is really new: backup.sh --kopia-accept=$KOPIA_REPO_ID" \
+            id="$KOPIA_TGT" name="$tname" before="$before" now="$KC_SNAPS" when="$when"
+        [[ "${DRY:-0}" == "1" || "${UB_MODE:-backup}" != "backup" ]] && return 0
+        [[ -n "$KH_JSON" ]] && return 0                     # held before: said when the hold began
+        kopia_held_write "$KOPIA_REPO_ID" "$KOPIA_ID" "$before" "$KC_SNAPS" "${sb:-0}" "${KC_SOURCES:-0}" "$since" no
+        ub_tell target_held alert "Log: $LOG_FILE" "A backup target is suddenly empty" \
+            "Snapshots of $tname on $when: $before, now: $KC_SNAPS - not deleted by the office. Possibly an attack or the wrong repository: nothing goes there until you decide; the other targets go on. If that wasn't you: delete nothing." \
+            "name=$tname" "before=$before" "now=$KC_SNAPS" "when=$when"
+        return 0
+    fi
     err_code kopia_held "The offsite repository is suddenly empty: $before snapshots on $when, $KC_SNAPS now - not deleted by the office. A possible attack or the wrong repository: Kopia's step is held, nothing goes offsite (the local snapshots, packages and partners go on). If that wasn't you: delete nothing, Object Lock may still hold the data (the Consultant's Object Lock guide shows how to get it back). A repository that is really new: say so on Mr. Backupsy's page." \
         before="$before" now="$KC_SNAPS" when="$when"
     [[ "${DRY:-0}" == "1" || "${UB_MODE:-backup}" != "backup" ]] && return 0
@@ -3475,7 +3510,8 @@ drift_count() { local lvl="$1" n=0 l; for l in "${DRIFT[@]}"; do [[ "${l%%|*}" =
 #   the skipped sources the array stop didn't skip (a source without an entry there: the array stop, as in 2.24)
 #   since 2.87 "targets" (section 14; only when targets.ini has targets - otherwise no such key): [{id, kind, mode, name,
 #   state (yes or why not), result (planned|running|ok|warnings|failed|skipped|aborted), why, done [{name, ok, seconds,
-#   finished}], skipped, bytes, started, finished, first_copy, current, current_since}]; "kopia" stays «main»'s
+#   finished}], skipped, bytes, maintenance (ok|other_owner|failed|unknown, null: not looked), started, finished,
+#   first_copy, current, current_since}]; "kopia" stays «main»'s
 #   since 2.70 "order": {code, seconds} | null - a scheduled run waited before it started (the office says so in
 #   UB_ORDER, order_load): waited_night (for the office's mover run, Ms. Moverelli's, until it was done); since 2.86
 #   waited_live (for a live fetch of the office's Jack Streamer, at most an hour)
@@ -4046,6 +4082,10 @@ kopia_share_tags() { # kopia_share_tags <share> <how it is mounted: single|overl
     KT_ARGS=()
     kopia_tags_ok && [[ "$how" =~ ^(single|overlay|split|live)$ ]] || return 0
     KT_ARGS=( --tags "uso-layout:$how" )
+    # 2.87 (review piece 1, S7): on an extra target the backup place says «I am the place» - on a new server the share's
+    # name is a setting that lies inside it; from its first copy on (a snapshot can't be tagged afterwards). «main»'s
+    # calls stay as they were.
+    [[ "${KOPIA_TGT:-main}" != "main" && -n "${DUMPS_SHARE:-}" && "$s" == "$DUMPS_SHARE" ]] && KT_ARGS+=( --tags "uso-place:1" )
     [[ "$how" == split ]] || return 0
     while IFS='|' read -r b _; do [[ -n "$b" ]] && parts+="${parts:+|}$b"; done <<<"${INV_LOCS[$s]:-}"
     [[ -n "$parts" ]] && KT_ARGS+=( --tags "uso-parts:$parts" )
@@ -5523,6 +5563,11 @@ TGT_ONLY=""                     # backup.sh --target=<id|main>: this run is for 
 TGT_CONTAINER=""                # the Kopia container the extra targets use (one container, a config file each)
 PLAN_TGT_PLACE=""               # the backup place's share when it goes to the extra targets only (not in PLAN_KOPIA)
 ST_TGT_ID=""; ST_TGT_CUR=""; ST_TGT_CUR_T=0
+TGT_OVER=0                      # sections of targets.ini beyond UB_TARGETS_MAX: left out, said once (targets_check)
+TGT_MAIN_REPO=""                # «main»'s repository (uniqueIDHex) as Kopia itself names it (target_main_repo_load)
+TGT_OPEN=""                     # the target whose step is going on (target_begin ... target_end)
+declare -gA TGT_MAINT=()        # <id> -> its repository's maintenance in this run: ok | other_owner | failed | unknown
+TGT_MAINT_PID=""; TGT_MAINT_ARG=""; TGT_MAINT_CT=""   # a maintenance going on (target_maint_run; ended by target_maint_stop)
 
 # kopia_any - something goes to Kopia: «main» switched on, or a whole Kopia target (2.87; setup.sh never loads targets)
 kopia_any() { is_yes "${KOPIA_ENABLED:-no}" || (( ${TGT_KOPIA_N:-0} > 0 )); }
@@ -5531,7 +5576,7 @@ kopia_any() { is_yes "${KOPIA_ENABLED:-no}" || (( ${TGT_KOPIA_N:-0} > 0 )); }
 targets_load() {
     local f="${1:-$UB_TARGETS}" line sec="" k v id n=0
     local -A dup=()
-    TGT_IDS=(); TGT=(); TGT_PROBLEM=(); TGT_KOPIA_N=0
+    TGT_IDS=(); TGT=(); TGT_PROBLEM=(); TGT_KOPIA_N=0; TGT_OVER=0
     [[ -f "$f" && -r "$f" && ! -L "$f" ]] || return 0
     while IFS= read -r line || [[ -n "$line" ]]; do
         line="${line%$'\r'}"
@@ -5541,7 +5586,7 @@ targets_load() {
             [[ "${BASH_REMATCH[1]}" =~ ^target[[:space:]]+\"([0-9a-f]{8})\"$ ]] || continue
             id="${BASH_REMATCH[1]}"
             if [[ -n "${dup[$id]:-}" ]]; then TGT_PROBLEM[$id]="duplicate"; continue; fi    # the same id twice: neither runs
-            (( n < UB_TARGETS_MAX )) || continue
+            (( n < UB_TARGETS_MAX )) || { [[ -n "${dup[$id]:-}" ]] || TGT_OVER=$((TGT_OVER+1)); dup[$id]=1; continue; }
             dup[$id]=1; TGT_IDS+=( "$id" ); n=$((n+1)); sec="$id"
             continue
         fi
@@ -5630,13 +5675,37 @@ kopia_target_use() {
     return 0
 }
 
-# target_storage_ready <id> - the target's storage can be written tonight (S3: Kopia says so - target_check). The seam
-# for the USB disks (mounted, the marker, the RAM guard) and the folders: TGT_OK says why not
+# --- An extra target's storage: looked at when the run is planned, opened right before its step ------------------------
+# The plan (target_check: check mode and dry runs too) only LOOKS - target_storage_ready: nothing is mounted, nothing
+# written. Its step (target_kopia_phase, a real run, hours later for a first copy) begins with target_begin: the target
+# taken (busy), the storage looked at again and opened (target_storage_open - where a USB disk is mounted), the
+# empty-folder guard (target_storage_there) and the uniqueIDHex guard asked anew; target_end closes it (also from
+# targets_finish when a run ends inside the step). A target whose storage isn't there is left out as «absent» - never
+# taken for emptied: Kopia's «format blob not found» is believed only where target_storage_there passed (spec 3.4).
+# target_storage_ready <id> - what the plan can see of the target's storage without touching it (S3: nothing - Kopia
+# says so, target_repo_look). The seam for the USB disks (plugged in) and the folders: TGT_OK says why not
 target_storage_ready() {
     local id="$1"
     case "${TGT[$id|kind]}:${TGT[$id|mode]}" in
         s3:kopia) return 0 ;;
         *)        TGT_OK[$id]="unsupported"; TGT_WHY[$id]="this engine does not write to ${TGT[$id|kind]} targets yet"; return 1 ;;
+    esac
+}
+
+# target_storage_fs <id> - its repository is a folder in a filesystem of this server (a USB disk, a folder): a disk not
+# plugged in or not mounted leaves an empty folder there
+target_storage_fs() { [[ "${TGT[$1|kind]:-}" =~ ^(usb|folder)$ ]]; }
+# target_storage_open <id> / target_storage_close <id> - the storage made ready for its step and let go after it (a real
+# run only, between target_begin and target_end). S3: nothing to do. The seam where a USB disk is mounted and unmounted.
+target_storage_open() { return 0; }
+target_storage_close() { return 0; }
+# target_storage_there <id> - the empty-folder guard: the storage the repository lies in is really there (the folder a
+# mount point, the target's marker seen inside the container). S3: nothing to look at. A filesystem target: not yet
+# (this engine writes to none) - so never believed there, whatever Kopia says about the folder.
+target_storage_there() {
+    case "${TGT[$1|kind]:-}:${TGT[$1|mode]:-}" in
+        s3:kopia) return 0 ;;
+        *)        return 1 ;;
     esac
 }
 
@@ -5647,6 +5716,102 @@ target_busy() {
     command -v flock >/dev/null 2>&1 || return 1
     ! flock -n "$f" true 2>/dev/null
 }
+# target_busy_take <id> - the engine holds the target for its step (the same flock, on fd 8, never waited for): 1 when
+# someone else has it. Whoever looks at state/target-<id>/busy sees the engine at work there. target_busy_free lets go.
+target_busy_take() {
+    local f="$UB_STATE/target-$1/busy"
+    command -v flock >/dev/null 2>&1 || return 0
+    mkdir -p -m 0700 "${f%/*}" 2>/dev/null
+    : >>"$f" 2>/dev/null || return 0           # no file to hold: nobody can hold it either
+    exec 8>>"$f"
+    flock -n 8 && return 0
+    exec 8>&-
+    return 1
+}
+target_busy_free() { { exec 8>&-; } 2>/dev/null; return 0; }
+
+# target_main_repo_load -> TGT_MAIN_REPO: «main»'s repository, so that an extra target never becomes a second way into
+# it (same_as_main). «main» checked and connected in this run: its id. Not checked (--target=<id>, switched off): Kopia
+# itself is asked through the container's own config (no config argument, read only). Not to be had (not connected,
+# unreachable, the container down): the last count's (state/kopia-count.json), else none.
+target_main_repo_load() {
+    local js=""
+    TGT_MAIN_REPO=""
+    if [[ "${KOPIA_TGT:-main}" == "main" && "${KOPIA_CONNECTED:-no}" == "yes" ]]; then TGT_MAIN_REPO="${KOPIA_REPO_ID:-}"; return 0; fi
+    if [[ "${KOPIA_OK:-}" =~ ^(skip|off)$ && "${DOCKER_SERVICE:-yes}" != "no" && -n "$TGT_CONTAINER" ]] && in_list "$TGT_CONTAINER" "${CT_NAMES[@]}" \
+       && [[ "$(docker inspect -f '{{.State.Running}}' "$TGT_CONTAINER" 2>/dev/null)" == "true" ]]; then
+        js="$( KOPIA_CONTAINER="$TGT_CONTAINER"; kopia_detect_uid >/dev/null 2>&1; kopia_x repository status --json 2>/dev/null )" || js=""
+        TGT_MAIN_REPO="$(jq -r '.uniqueIDHex // "" | strings' <<<"$js" 2>/dev/null)"
+    fi
+    if [[ -z "$TGT_MAIN_REPO" && -f "$UB_STATE/kopia-count.json" && ! -L "$UB_STATE/kopia-count.json" ]]; then
+        TGT_MAIN_REPO="$(jq -r 'select(.v == 1) | .repo // "" | strings' "$UB_STATE/kopia-count.json" 2>/dev/null)"
+    fi
+    [[ "$TGT_MAIN_REPO" =~ ^[0-9a-f]{16,128}$ ]] || TGT_MAIN_REPO=""
+    return 0
+}
+
+# target_repo_look <id> - in the target's context: Kopia asked through its config file which repository it opens ->
+# TGT_OK[<id>] = yes, or why nothing is written there (said in the log). The uniqueIDHex guard: the repository recorded
+# in targets.ini, never «main»'s. Asked when the run is planned (target_check) and again right before its step
+# (target_begin).
+target_repo_look() {
+    local id="$1"
+    if ! kopia_status_load; then
+        if [[ "$KOPIA_RUNNING" != "yes" ]]; then TGT_OK[$id]="not_running"; warn "$KOPIA_LABEL: the Kopia container is not running - nothing goes there"
+        elif [[ "$KOPIA_FORMAT_GONE" == "yes" ]] && ! target_storage_there "$id"; then
+            # the empty-folder guard: a folder without its repository because the disk isn't there - held, never «emptied»
+            TGT_OK[$id]="absent"; warn "$KOPIA_LABEL: its storage is not there (not plugged in, or not mounted) - nothing goes there in this run"
+        elif [[ "$KOPIA_FORMAT_GONE" == "yes" ]]; then TGT_OK[$id]="gone"; err "$KOPIA_LABEL: the repository's own description is gone from the storage (emptied?) - nothing goes there"
+        elif [[ "$KOPIA_UNREACHABLE" == "yes" ]]; then
+            TGT_OK[$id]="unreachable"; log_file "  Kopia: $KOPIA_REACH_WHY"
+            warn "$KOPIA_LABEL: Kopia cannot reach the repository - nothing goes there"; kopia_reach_save unreachable
+        else TGT_OK[$id]="not_connected"; warn "$KOPIA_LABEL: its config file is not connected to a repository - nothing goes there"; fi
+        return 1
+    fi
+    if [[ "$KOPIA_REPO_ID" != "${TGT[$id|repo]}" ]]; then
+        # the uniqueIDHex guard: its config file opens another repository than the one recorded - never written to
+        TGT_OK[$id]="wrong_repo"
+        err "$KOPIA_LABEL: its config file opens another repository (${KOPIA_REPO_ID:-unknown}) than the one recorded (${TGT[$id|repo]}) - nothing is written there"
+        return 1
+    fi
+    if [[ -n "$TGT_MAIN_REPO" && "$KOPIA_REPO_ID" == "$TGT_MAIN_REPO" ]]; then
+        TGT_OK[$id]="same_as_main"; err "$KOPIA_LABEL: this is «main»'s repository - an extra target never writes there"; return 1
+    fi
+    if [[ "$KOPIA_SERVER_UID" != "0" ]]; then
+        TGT_OK[$id]="uid"; err "$KOPIA_LABEL: the Kopia server runs as UID $KOPIA_SERVER_UID - snapshots need root (PUID=0)"; return 1
+    fi
+    kopia_reach_save ok
+    TGT_OK[$id]="yes"
+    return 0
+}
+
+# target_begin <id> - right before the target's step, in its context (a real run): the target taken (1: busy - someone
+# reads it), its storage looked at again, opened and really there, the repository asked anew. 1 = nothing is written
+# there in this run (TGT_OK says why: busy, absent, wrong_repo ...) - left out, never failed, never «emptied».
+target_begin() {
+    local id="$1" name="${TGT[$1|name]:-$1}"
+    if ! target_busy_take "$id"; then
+        TGT_OK[$id]="busy"; warn "Target '$name' is busy (someone reads it right now) - nothing goes there in this run"; return 1
+    fi
+    TGT_OPEN="$id"
+    if ! target_storage_ready "$id"; then log "  Target '$name': ${TGT_WHY[$id]:-not ready} - left out"; return 1; fi
+    if ! target_storage_open "$id"; then
+        [[ "${TGT_OK[$id]}" == "yes" ]] && TGT_OK[$id]="absent"
+        warn "Target '$name': its storage could not be made ready - nothing goes there in this run"; return 1
+    fi
+    if target_storage_fs "$id" && ! target_storage_there "$id"; then
+        TGT_OK[$id]="absent"; warn "Target '$name': its storage is not there (not plugged in, or not mounted) - nothing goes there in this run"; return 1
+    fi
+    target_repo_look "$id"
+}
+# target_end <id> - its step is over (or the run ended inside it): the storage closed, the target let go
+target_end() {
+    [[ -n "$TGT_OPEN" && "$TGT_OPEN" == "$1" ]] || return 0
+    target_storage_close "$1"
+    target_busy_free
+    TGT_OPEN=""
+    return 0
+}
 
 # target_first_done <id> - its first complete copy was made (state/target-<id>/result.json first_done)
 target_first_done() {
@@ -5655,8 +5820,10 @@ target_first_done() {
 
 # target_check <id> -> TGT_OK[<id>] = yes, or the code why it doesn't run tonight; said in the log (a warning or an
 # error where something is wrong). Needs the inventory (docker_load) and «main»'s check done (drift_check_kopia).
+# The plan's look: nothing mounted, nothing written to the target (a check and a dry run come here too). A files-mode
+# target (piece 5) needs no Docker: the Docker checks then move behind its kind.
 target_check() {
-    local id="$1" name="${TGT[$1|name]:-$1}" rc=0 main_repo
+    local id="$1" name="${TGT[$1|name]:-$1}" rc=0
     TGT_WHY[$id]=""
     if [[ -n "${TGT_PROBLEM[$id]:-}" ]]; then
         TGT_OK[$id]="${TGT_PROBLEM[$id]}"
@@ -5676,33 +5843,15 @@ target_check() {
     if ! in_list "$TGT_CONTAINER" "${CT_NAMES[@]}"; then
         TGT_OK[$id]="container_gone"; err "Target '$name': the Kopia container '$TGT_CONTAINER' does not exist - nothing goes there"; return 1
     fi
-    main_repo="$( [[ "${KOPIA_TGT:-main}" == "main" && "${KOPIA_CONNECTED:-no}" == "yes" ]] && printf '%s' "$KOPIA_REPO_ID" )"
     kopia_target_use "$id"
     kopia_mounts_load
     if ! k_map "$MOUNT_ROOT"; then
         TGT_OK[$id]="mapping"; err "$KOPIA_LABEL: the Kopia container does not map $MOUNT_ROOT - nothing goes there"; rc=1
     elif [[ ! "${KM_PROP[$KMAP_IDX]}" =~ ^r?(slave|shared)$ ]]; then
         TGT_OK[$id]="mapping"; err "$KOPIA_LABEL: the mapping ${KM_SRC[$KMAP_IDX]} is not 'Read Only - Slave' - nothing goes there"; rc=1
-    elif ! kopia_status_load; then
-        if [[ "$KOPIA_RUNNING" != "yes" ]]; then TGT_OK[$id]="not_running"; warn "$KOPIA_LABEL: the Kopia container is not running - nothing goes there"
-        elif [[ "$KOPIA_FORMAT_GONE" == "yes" ]]; then TGT_OK[$id]="gone"; err "$KOPIA_LABEL: the repository's own description is gone from the storage (emptied?) - nothing goes there"
-        elif [[ "$KOPIA_UNREACHABLE" == "yes" ]]; then
-            TGT_OK[$id]="unreachable"; log_file "  Kopia: $KOPIA_REACH_WHY"
-            warn "$KOPIA_LABEL: Kopia cannot reach the repository - nothing goes there"; kopia_reach_save unreachable
-        else TGT_OK[$id]="not_connected"; warn "$KOPIA_LABEL: its config file is not connected to a repository - nothing goes there"; fi
+    elif ! target_repo_look "$id"; then
         rc=1
-    elif [[ "$KOPIA_REPO_ID" != "${TGT[$id|repo]}" ]]; then
-        # the uniqueIDHex guard: its config file opens another repository than the one recorded - never written to
-        TGT_OK[$id]="wrong_repo"
-        err "$KOPIA_LABEL: its config file opens another repository (${KOPIA_REPO_ID:-unknown}) than the one recorded (${TGT[$id|repo]}) - nothing is written there"
-        rc=1
-    elif [[ -n "$main_repo" && "$KOPIA_REPO_ID" == "$main_repo" ]]; then
-        TGT_OK[$id]="same_as_main"; err "$KOPIA_LABEL: this is «main»'s repository - an extra target never writes there"; rc=1
-    elif [[ "$KOPIA_SERVER_UID" != "0" ]]; then
-        TGT_OK[$id]="uid"; err "$KOPIA_LABEL: the Kopia server runs as UID $KOPIA_SERVER_UID - snapshots need root (PUID=0)"; rc=1
     else
-        kopia_reach_save ok
-        TGT_OK[$id]="yes"
         log "  Target '$name': $KOPIA_ID, repository $KOPIA_REPO_ID ($KOPIA_STORAGE)"
     fi
     kopia_target_use main
@@ -5712,11 +5861,13 @@ target_check() {
 # targets_check - every target: TGT_OK, TGT_RESULT (planned or skipped), TGT_FIRST (its first copy still to make)
 targets_check() {
     local id
-    TGT_OK=(); TGT_WHY=(); TGT_RESULT=(); TGT_FIRST=(); TGT_DONE_L=(); TGT_STARTED=(); TGT_FINISHED=()
+    TGT_OK=(); TGT_WHY=(); TGT_RESULT=(); TGT_FIRST=(); TGT_DONE_L=(); TGT_STARTED=(); TGT_FINISHED=(); TGT_MAINT=()
     (( ${#TGT_IDS[@]} )) || return 0
     TGT_CONTAINER="${KCTX[main|KOPIA_CONTAINER]:-$KOPIA_CONTAINER}"
     [[ -n "$TGT_CONTAINER" ]] || TGT_CONTAINER="$(kopia_find_container)"
     log "Extra targets (targets.ini):"
+    (( TGT_OVER > 0 )) && warn "targets.ini names more than $UB_TARGETS_MAX targets - the $TGT_OVER after them are left out"
+    target_main_repo_load
     for id in "${TGT_IDS[@]}"; do
         target_first_done "$id" || TGT_FIRST[$id]=1
         target_check "$id"
@@ -5763,14 +5914,16 @@ kopia_done_add() { # kopia_done_add "<name>|<ok 1/0>|<seconds>|<end>"
 }
 
 # target_result_write <id> - state/target-<id>/result.json {v: 1, id, run, result, why, started, finished, done, failed,
-# first_done} (a real run only); first_done stays once set - its first complete copy was made
+# first_done} (a real run only); first_done stays once set - its first complete copy was made (never by a partial run:
+# a source failed or left out asleep, the place missing, held, stopped)
 target_result_write() {
     local id="$1" d="$UB_STATE/target-$1" first="false" nd=0 nf=0 l tmp
     [[ "${UB_MODE:-}" == "backup" && "${DRY:-0}" != "1" ]] || return 0
     mkdir -p -m 0700 "$d" 2>/dev/null || return 0
     target_first_done "$id" && first="true"
     while IFS='|' read -r _ l _; do [[ -n "$l" ]] || continue; if [[ "$l" == "1" ]]; then nd=$((nd+1)); else nf=$((nf+1)); fi; done <<<"${TGT_DONE_L[$id]:-}"
-    [[ "${TGT_RESULT[$id]}" == "ok" ]] && (( nd > 0 && nf == 0 )) && first="true"
+    # a whole copy only: every source done, the place among them (target_kopia_phase: else warnings), none left out asleep
+    [[ "${TGT_RESULT[$id]}" == "ok" ]] && (( nd > 0 && nf == 0 && ${#ST_ASLEEP_SRC[@]} == 0 )) && first="true"
     tmp="$d/.result.json.$$"
     if jq -nc --arg id "$id" --arg run "${TS:-}" --arg result "${TGT_RESULT[$id]}" --arg why "${TGT_OK[$id]:-}" \
             --argjson started "${TGT_STARTED[$id]:-0}" --argjson finished "${TGT_FINISHED[$id]:-0}" \
@@ -5792,18 +5945,143 @@ targets_finish() {
         kopia_silent && rm -f "$(kopia_silent_file)"
         kopia_target_use main
     fi
+    [[ -n "$TGT_OPEN" ]] && target_end "$TGT_OPEN"                  # ... its storage closed, the target let go
     for id in "${TGT_IDS[@]}"; do
         case "${TGT_RESULT[$id]:-}" in
             running) TGT_RESULT[$id]="aborted"; TGT_FINISHED[$id]="$(date +%s)"; target_result_write "$id" ;;
-            planned) [[ "$1" =~ ^(failed|aborted)$ ]] && TGT_RESULT[$id]="aborted" ;;      # a check or a dry run: stays planned
+            # a check or a dry run: stays planned. A run that ended well reached every planned target (target_kopia_phase)
+            # - so only failed|aborted can leave one planned
+            planned) [[ "$1" =~ ^(failed|aborted)$ ]] && TGT_RESULT[$id]="aborted" ;;
         esac
     done
     ST_TGT_ID=""; ST_TGT_CUR=""
     return 0
 }
 
-# targets_status_json -> status.json "targets": [{id, kind, mode, name, state, result, why, done, skipped, bytes, started,
-# finished, first_copy, current, current_since}]; null without targets (status.json then carries no "targets" at all)
+# --- Maintenance of an extra target's repository (review piece 1 S1; spec 2.6) -------------------------------------
+# «main» has the Kopia server: it runs the maintenance. An extra target has no server - without maintenance its
+# repository only grows and, with Object Lock, the locks are never extended (Kopia does that at its full maintenance)
+# and run out. So the engine owns it: after a target's uploads (target_maintenance) Kopia's maintenance owner is read
+# (state/target-<id>/kopia-lock.json, written right before by kopia_lock_save: `maintenance info --json`) -
+#   - this client's identity: `kopia maintenance run` (quick), with --full once UB_TARGET_MAINT_EVERY s after the last
+#     full one this engine saw through - Kopia's own safety (full), NEVER --safety=none (CLAUDE.md «Server facts»);
+#   - nobody: this identity takes it (`maintenance set --owner=<identity>`), then as above;
+#   - another user@host (a repository made elsewhere and adopted): nothing is run and nothing taken - the warning
+#     target_maint_owner; taking it over is the user's word (the Consultant: own_maintenance);
+#   - no full maintenance seen through for UB_TARGET_MAINT_STALE s (since the engine first looked): target_maint_stale.
+# Not checked on Kopia 0.23 (from Kopia's source, never run here): whether the CLI already runs due maintenance after
+# `snapshot create` for the owner (then the run below finds little to do), `maintenance set --owner=<user@host>`, and
+# `maintenance run [--full]` refusing anyone but the owner. The conservative variant: explicit, owner only, default safety.
+# state/target-<id>/maintenance.json {v: 1, repo, identity, owner, state (ok|other_owner|failed|unknown), since (first
+# look), last_quick, last_full (this engine's runs that ended well), time}; status.json targets[].maintenance = state.
+UB_TARGET_MAINT_QUICK="${UB_TARGET_MAINT_QUICK:-1800}"     # a quick maintenance may take so long (s) ...
+UB_TARGET_MAINT_FULL="${UB_TARGET_MAINT_FULL:-14400}"      # ... a full one so long; ended then, tried again the next run
+UB_TARGET_MAINT_EVERY="${UB_TARGET_MAINT_EVERY:-82800}"    # a full one once this long after the last (Kopia's interval: 24 h)
+UB_TARGET_MAINT_STALE="${UB_TARGET_MAINT_STALE:-604800}"   # no full one seen through for so long: said (7 days)
+# target_maint_run <quick|full> - in the target's context, in the background and waited for in steps (an array stop or a
+# stop by hand ends it: target_maint_stop from cleanup); its limit ends the process inside the container too (docker,
+# ub_exec_end). 0 = it ran through
+target_maint_run() {
+    local mode="$1" lim="$UB_TARGET_MAINT_QUICK" rc=0 w got
+    local -a args=( maintenance run )
+    [[ "$mode" == "full" ]] && { args+=( --full ); lim="$UB_TARGET_MAINT_FULL"; }
+    log "$KOPIA_LABEL: $mode maintenance of its repository ..."
+    TGT_MAINT_ARG="${KOPIA_CFG_ARGS[*]} maintenance run"; TGT_MAINT_CT="$KOPIA_CONTAINER"
+    UB_KOPIA_TIMEOUT="$lim" kopia_x "${args[@]}" >>"${LOG_FILE:-/dev/null}" 2>&1 &
+    TGT_MAINT_PID=$!
+    while :; do
+        declare -F array_stop_check >/dev/null && array_stop_check "Kopia was maintaining the repository of an extra target"
+        sleep "${UB_ARRAY_LOOK:-5}" 9>&- 8>&- &
+        w=$!; got=""
+        wait -n -p got "$TGT_MAINT_PID" "$w"; rc=$?
+        [[ "$got" == "$TGT_MAINT_PID" ]] && break
+        if [[ "$got" != "$w" ]]; then                    # neither (a bash without wait -p): the sleep's time
+            wait "$w" 2>/dev/null
+            kill -0 "$TGT_MAINT_PID" 2>/dev/null || { wait "$TGT_MAINT_PID"; rc=$?; break; }
+        fi
+    done
+    kill "$w" 2>/dev/null; wait "$w" 2>/dev/null
+    TGT_MAINT_PID=""
+    return "$rc"
+}
+# target_maint_stop - a maintenance going on when the run ends early: its process inside the container (by its config
+# file and `maintenance run` - never another repository's) and the client here ended. Kopia's maintenance may be
+# interrupted (safety full): the next one goes on.
+target_maint_stop() {
+    [[ -n "$TGT_MAINT_PID" ]] || return 0
+    local pid args
+    log "Ending the maintenance of the extra target's repository ..."
+    while read -r pid args; do
+        [[ "$pid" =~ ^[0-9]+$ && -n "$TGT_MAINT_ARG" && "$args" == *"$TGT_MAINT_ARG"* ]] && kill -TERM "$pid" 2>/dev/null
+    done <<<"$(timeout 20 docker top "$TGT_MAINT_CT" -eo pid,args 2>/dev/null | tail -n +2)"
+    pkill -TERM -P "$TGT_MAINT_PID" 2>/dev/null; kill -TERM "$TGT_MAINT_PID" 2>/dev/null
+    wait "$TGT_MAINT_PID" 2>/dev/null
+    TGT_MAINT_PID=""
+    return 0
+}
+# target_maintenance <id> - after the target's uploads, in its context (a real run): see above. Never fails the target.
+target_maintenance() {
+    local id="$1" name="${TGT[$1|name]:-$1}" f="$KOPIA_STATE/maintenance.json" tmp="$KOPIA_STATE/.maintenance.json.$$"
+    local owner="" known="" since="" lq="" lf="" now mode state="ok" ref
+    now="$(date +%s)"
+    if [[ -f "$f" && ! -L "$f" ]]; then
+        read -r since lq lf <<<"$(jq -r --arg r "$KOPIA_REPO_ID" 'select(.v == 1 and .repo == $r)
+            | "\(.since // 0 | floor) \(.last_quick // 0 | floor) \(.last_full // 0 | floor)"' "$f" 2>/dev/null)"
+    fi
+    is_uint "$since" && (( since > 0 )) || since="$now"
+    is_uint "$lq" || lq=0
+    is_uint "$lf" || lf=0
+    if [[ -f "$KL_FILE" && ! -L "$KL_FILE" ]]; then
+        # only what Kopia said in this step (kopia_lock_save right before) - never an older night's owner
+        IFS=$'\t' read -r known owner <<<"$(jq -r --arg r "$KOPIA_REPO_ID" --argjson t0 "${TGT_STARTED[$id]:-0}" \
+            'select(.v == 1 and .ok == true and .repo == $r and .time >= $t0) | ["yes", (.maintenance.owner // "" | tostring)] | @tsv' "$KL_FILE" 2>/dev/null)"
+    fi
+    if [[ "$known" != "yes" ]]; then
+        state="unknown"
+        log "  $KOPIA_LABEL: Kopia did not say who maintains the repository - no maintenance in this run"
+    else
+        if [[ -z "$owner" ]]; then
+            # nobody maintains it: this identity takes it (not checked on 0.23: --owner=<user@host>)
+            if kopia_x maintenance set "--owner=$KOPIA_ID" >>"${LOG_FILE:-/dev/null}" 2>&1; then
+                owner="$KOPIA_ID"; log "  $KOPIA_LABEL: its repository had no maintenance owner - $KOPIA_ID takes it"
+            fi
+        fi
+        if [[ "$owner" != "$KOPIA_ID" ]]; then
+            state="other_owner"
+            warn_code target_maint_owner "$KOPIA_LABEL: its repository is maintained by '${owner:-nobody}', not by this server ($KOPIA_ID) - nobody tidies it up from here: it only grows, and with Object Lock the locks are no longer extended. Take the maintenance over (the Consultant) or let '$owner' run it" \
+                id="$id" name="$name" owner="${owner:-?}"
+        else
+            mode="quick"; (( now - lf >= UB_TARGET_MAINT_EVERY )) && mode="full"
+            if target_maint_run "$mode"; then
+                lq="$(date +%s)"; [[ "$mode" == "full" ]] && lf="$lq"
+                log "  ok"
+                kopia_lock_save                # what Kopia says of it now (Object Lock: its locks extended)
+            else
+                state="failed"
+                warn "$KOPIA_LABEL: the $mode maintenance of its repository did not run through (see $LOG_FILE) - the next run tries again"
+            fi
+        fi
+    fi
+    ref="$lf"; (( ref > 0 )) || ref="$since"
+    if [[ "$state" != "other_owner" ]] && (( now - ref > UB_TARGET_MAINT_STALE )); then
+        warn_code target_maint_stale "$KOPIA_LABEL: no full maintenance of its repository ran through for $(( (now - ref) / 86400 )) days - it only grows, and with Object Lock the locks are no longer extended" \
+            id="$id" name="$name" days="$(( (now - ref) / 86400 ))"
+    fi
+    TGT_MAINT[$id]="$state"
+    if jq -nc --arg repo "$KOPIA_REPO_ID" --arg identity "$KOPIA_ID" --arg owner "$owner" --arg state "$state" --argjson since "$since" \
+            --argjson lq "$lq" --argjson lf "$lf" --argjson time "$now" \
+            '{v: 1, repo: $repo, identity: $identity, owner: $owner, state: $state, since: $since, last_quick: $lq, last_full: $lf, time: $time}' \
+            >"$tmp" 2>/dev/null; then
+        chmod 600 "$tmp"; mv -f "$tmp" "$f"
+    else
+        rm -f "$tmp"
+    fi
+    return 0
+}
+
+# targets_status_json -> status.json "targets": [{id, kind, mode, name, state, result, why, done, skipped, bytes,
+# maintenance, started, finished, first_copy, current, current_since}]; null without targets (status.json then carries
+# no "targets" at all). skipped and bytes are not filled yet ([] and null); maintenance: target_maintenance's verdict
 targets_status_json() {
     (( ${#TGT_IDS[@]} )) || { printf 'null'; return 0; }
     local id cur
@@ -5814,9 +6092,10 @@ targets_status_json() {
             --arg id "$id" --arg kind "${TGT[$id|kind]:-}" --arg mode "${TGT[$id|mode]:-}" --arg name "${TGT[$id|name]:-$id}" \
             --arg state "${TGT_OK[$id]:-}" --arg result "${TGT_RESULT[$id]:-}" \
             --argjson started "${TGT_STARTED[$id]:-0}" --argjson finished "${TGT_FINISHED[$id]:-0}" \
-            --arg first "${TGT_FIRST[$id]:-}" --arg cur "$cur" --argjson since "${ST_TGT_CUR_T:-0}" \
+            --arg first "${TGT_FIRST[$id]:-}" --arg cur "$cur" --argjson since "${ST_TGT_CUR_T:-0}" --arg maint "${TGT_MAINT[$id]:-}" \
             '{id: $id, kind: $kind, mode: $mode, name: $name, state: $state, result: (if $result == "" then null else $result end),
               why: (if $state == "yes" or $state == "" then null else $state end), done: ., skipped: [], bytes: null,
+              maintenance: (if $maint == "" then null else $maint end),
               started: (if $started > 0 then $started else null end), finished: (if $finished > 0 then $finished else null end),
               first_copy: ($first == "1"), current: (if $cur == "" then null else $cur end),
               current_since: (if $cur == "" then null else $since end)}'
