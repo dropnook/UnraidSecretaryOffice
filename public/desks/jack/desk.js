@@ -1476,7 +1476,8 @@ function liveEntryRow(e) {
 function liveBox() {
   const lv = state.live;
   if (!lv || (!lv.on && !(lv.entries || []).length)) return null;
-  const box = Office.place('live.title', el('div', 'jo-live'));
+  const box = el('div', 'jo-live');
+  Office.place('live.title', box);
   box.appendChild(el('div', 'jo-live-title', T('live.title')));
   const sub = el('p', 'jo-live-sub', T(lv.on ? 'live.sub_on' : 'live.sub_off') + ' ');
   // the explanation in his setup (round 5: «Was passiert, wenn du das einschaltest»)
@@ -2927,13 +2928,15 @@ function setupMore() {
   const v = form.values;
   const s5 = el('div', 'jo-part-body');
   const f5 = el('div', 'jo-form jo-calm');
-  const runs = Office.place('setup.runs_title', el('div', 'jo-group jo-runs-group'));
+  const runs = el('div', 'jo-group jo-runs-group');
+  Office.place('setup.runs_title', runs);
   const runsHead = el('div', 'jo-group-head');
   runsHead.appendChild(el('span', 'jo-group-title', T('setup.runs_title')));
   runs.appendChild(runsHead);
   const src = field(T('setup.array_source'), select(v, 'array_source', [['user0', T('setup.source_user0')], ['disk', T('setup.source_disk')]]), T('setup.array_source_hint'));
   src.appendChild(moreFold('array_source', T('setup.array_source_more')));
-  runs.appendChild(Office.place('setup.array_source', src));
+  Office.place('setup.array_source', src);
+  runs.appendChild(src);
   runs.appendChild(parallelField(v));
   runs.appendChild(themesField(v));
   runs.appendChild(runSleepField(v));
@@ -2957,7 +2960,8 @@ function setupMore() {
  * on — every array disk at the same time, one file after another per disk; off — one disk at a time
  */
 function parallelField(v) {
-  const box = Office.place('setup.parallel_disks', el('div', 'jo-set'));
+  const box = el('div', 'jo-set');
+  Office.place('setup.parallel_disks', box);
   box.appendChild(check(T('setup.parallel_disks'), v.parallel_disks, (on) => { v.parallel_disks = on; },
     T('setup.parallel_disks_hint')));
   box.appendChild(moreFold('parallel', T('setup.parallel_disks_more')));
@@ -2969,7 +2973,8 @@ function parallelField(v) {
  * brings them back
  */
 function themesField(v) {
-  const box = Office.place('setup.themes', el('div', 'jo-set jo-themes-field'));
+  const box = el('div', 'jo-set jo-themes-field');
+  Office.place('setup.themes', box);
   const on = (state.themes && state.themes.files) || ((state.cache || {}).themes || {}).files || 0;
   const note = el('p', 'role jo-themes-off', on ? T('setup.themes_off', { n: on }) : '');
   note.hidden = !!v.themes || !on;
@@ -2983,17 +2988,22 @@ function themesField(v) {
  * «switch the running playback in Unraid (loads gdb)» only while it is on (hidden, not only grey: they do nothing without it)
  */
 function liveField(v) {
-  const box = Office.place('setup.live_title', el('div', 'jo-group jo-live-field'));
+  const box = el('div', 'jo-group jo-live-field');
+  Office.place('setup.live_title', box);
   // «Live-Switch» (round 12, the owner's name for it, the same in every language): a framed group — the setting, what hangs
   // on it, the box; its switch in the title row beside the name, its line under them (2026-12-05, the owner)
   const more = el('div', 'jo-live-more');
   more.hidden = !v.live;
   const head = el('div', 'jo-group-head jo-live-head');
-  head.append(el('span', 'jo-group-title', T('setup.live_title')), Office.place('setup.live', check(T('setup.live'), v.live, (yes) => { v.live = yes; more.hidden = !yes; })));
+  const live = check(T('setup.live'), v.live, (yes) => { v.live = yes; more.hidden = !yes; });
+  Office.place('setup.live', live);
+  head.append(el('span', 'jo-group-title', T('setup.live_title')), live);
   box.append(head, el('p', 'jo-group-hint', T('setup.live_hint')));
   const wait = number(v, 'live_wait', 1, LIVE_WAIT_MAX);
   wait.step = 1;
-  more.appendChild(Office.place('setup.live_wait', field(T('setup.live_wait'), wait, T('setup.live_wait_hint'))));
+  const waitField = field(T('setup.live_wait'), wait, T('setup.live_wait_hint'));
+  Office.place('setup.live_wait', waitField);
+  more.appendChild(waitField);
   more.appendChild(reserveField(v));
   more.appendChild(switchField(v));
   box.appendChild(more);
@@ -3009,7 +3019,8 @@ function liveField(v) {
 let reserveDraw = () => {};
 let reserveListens = false;
 function reserveField(v) {
-  const box = Office.place('setup.live_reserve', el('div', 'jo-set jo-live-reserve'));
+  const box = el('div', 'jo-set jo-live-reserve');
+  Office.place('setup.live_reserve', box);
   const none = el('p', 'role jo-live-reserve-none', T('setup.live_reserve_none'));
   const input = number(v, 'live_reserve', LIVE_RESERVE_MIN, LIVE_RESERVE_MAX);
   input.step = 1;
@@ -3040,7 +3051,8 @@ function reserveField(v) {
  * a real run that moved something, the disks it read from or wrote to and parity — as the live switch's `live_sleep` does
  */
 function runSleepField(v) {
-  const box = Office.place('setup.run_sleep', el('div', 'jo-set jo-run-sleep'));
+  const box = el('div', 'jo-set jo-run-sleep');
+  Office.place('setup.run_sleep', box);
   box.appendChild(check(T('setup.run_sleep'), v.run_sleep !== false, (yes) => { v.run_sleep = yes; }, T('setup.run_sleep_hint')));
   return box;
 }
@@ -3094,12 +3106,14 @@ const gdbSize = () => fmt.size(Number((((state && state.live) || {}).gdb_status 
  * about the state while the form differs from it. «More about this»: what gdb is and where it comes from.
  */
 function switchField(v) {
-  const box = Office.place('setup.live_switch', el('div', 'jo-set jo-live-gdb'));
+  const box = el('div', 'jo-set jo-live-gdb');
+  Office.place('setup.live_switch', box);
   box.appendChild(check(T('setup.live_switch', { size: gdbSize() }), v.live_switch, (yes) => { v.live_switch = yes; const n = box.querySelector('.jo-live-gdb-state'); if (n) n.hidden = !n.textContent || yes !== saved; sleep.hidden = !yes; },
     T('setup.live_switch_hint')));
   // round 13 (the owner): afterwards the disk(s) and parity to sleep — on by default, indented under the switch, shown only
   // while it is ticked (without it the playback reads the array copy to its end: nothing to put to sleep)
-  const sleep = Office.place('setup.live_sleep', check(T('setup.live_sleep'), v.live_sleep !== false, (yes) => { v.live_sleep = yes; }, T('setup.live_sleep_hint')));
+  const sleep = check(T('setup.live_sleep'), v.live_sleep !== false, (yes) => { v.live_sleep = yes; }, T('setup.live_sleep_hint'));
+  Office.place('setup.live_sleep', sleep);
   sleep.classList.add('jo-live-sleep');
   sleep.hidden = !v.live_switch;
   const saved = ((state && state.live) || {}).switch === true;
@@ -3153,7 +3167,8 @@ function gdbFlashLine(after) {
     ] });
   });
   b.disabled = !Office.agent.running;
-  box.appendChild(Office.place('setup.live_gdb_remove', b));
+  Office.place('setup.live_gdb_remove', b);
+  box.appendChild(b);
   if (after && after !== 'done') {
     const err = errorLine();
     box.appendChild(err);
@@ -3174,7 +3189,8 @@ const LIVE_WHAT = [['fetch', 5], ['not', 3], ['runs', 4], ['switch', 4], ['off',
 // the lines that end with «put the series on one disk:» — his «Consolidate folders» follows as a link (round 6)
 const LIVE_WHAT_GATHER = 'fetch_5';
 function liveWhat() {
-  const box = Office.place('setup.live_what.title', el('div', 'jo-live-what'));
+  const box = el('div', 'jo-live-what');
+  Office.place('setup.live_what.title', box);
   box.appendChild(el('div', 'jo-live-what-title', T('setup.live_what.title')));
   const top = el('ul', 'jo-live-what-list');
   for (let i = 1; i <= LIVE_WHAT_TOP; i++) top.appendChild(el('li', '', T(`setup.live_what.top_${i}`)));

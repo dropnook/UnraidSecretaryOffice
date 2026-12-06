@@ -1046,7 +1046,8 @@ function keepFold(det, key, open) {
 function officeAutoRow(a) {
   if (!a || typeof a !== 'object') return null;
   const set = { on: a.on === true, hour: Number.isInteger(a.hour) && a.hour >= 0 && a.hour <= 23 ? a.hour : 4, tell: a.tell === true };
-  const r = Office.place('office_auto', el('div', 'row nocheck ct-auto'));
+  const r = el('div', 'row nocheck ct-auto');
+  Office.place('office_auto', r);
   const main = el('div', 'row-main');
   const save = async (input, change) => {
     input.disabled = true;
@@ -1075,7 +1076,8 @@ function officeAutoRow(a) {
   hour.onchange = () => save(hour, { hour: Number(hour.value) });
   const line = el('div', 'ct-auto-line');
   line.append(lab, el('span', 'ct-auto-word', T('office_auto_at')), hour);
-  const tl = Office.place('office_auto_tell', el('label', 'check ct-auto-tell'));
+  const tl = el('label', 'check ct-auto-tell');
+  Office.place('office_auto_tell', tl);
   const tc = el('input');
   tc.type = 'checkbox';
   tc.checked = set.tell;
@@ -1107,7 +1109,8 @@ function officeAutoRow(a) {
 function officeNotes(list) {
   const notes = (Array.isArray(list) ? list : []).filter((r) => r && typeof r.version === 'string' && Array.isArray(r.sections));
   if (!notes.length) return null;
-  const det = keepFold(Office.place('office_notes', el('details', 'ct-notes')), 'office-notes', Office.store('caretaker.notes_open') === '1');
+  const det = keepFold(el('details', 'ct-notes'), 'office-notes', Office.store('caretaker.notes_open') === '1');
+  Office.place('office_notes', det);
   det.addEventListener('toggle', () => Office.store('caretaker.notes_open', det.open ? '1' : null));
   det.appendChild(el('summary', '', T('office_notes', { n: notes.length })));
   if (Office.lang !== 'en') det.appendChild(el('p', 'role ct-notes-lang', T('office_notes_english')));
