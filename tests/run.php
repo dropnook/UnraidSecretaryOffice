@@ -43821,7 +43821,7 @@ const fs = require('fs');
 const [core, desksDir, configFile, stringsFile, fixturesFile, outFile] = process.argv.slice(2);
 const CONFIG = JSON.parse(fs.readFileSync(configFile, 'utf8'));
 const FX = JSON.parse(fs.readFileSync(fixturesFile, 'utf8'));
-const mk = () => ({ style: {}, dataset: {}, hidden: true, textContent: '', offsetHeight: 0, children: [],
+const mk = () => ({ style: { setProperty() {}, removeProperty() {} }, dataset: {}, hidden: true, textContent: '', offsetHeight: 0, children: [],
   classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
   appendChild(c) { this.children.push(c); return c; }, get lastChild() { return this.children[this.children.length - 1] || null; }, append(...c) { this.children.push(...c); }, remove() {}, prepend() {}, replaceChildren() {},
   setAttribute() {}, removeAttribute() {}, getAttribute: () => null, hasAttribute: () => false, addEventListener() {},
@@ -69822,7 +69822,7 @@ const fs = require('fs');
 const [core, desk, fxFile] = process.argv.slice(2);
 const FX = JSON.parse(fs.readFileSync(fxFile, 'utf8'));
 const CONFIG = { desks: [{ id: 'cleanup', hired: true, order: 1, refresh_after: 600 }], languages: [{ code: 'en' }], base: '', staff_order: [], stamp: 1, version: 'test', host: 'Tower' };
-const mk = () => ({ nodeType: 1, style: {}, dataset: {}, hidden: true, textContent: '', offsetHeight: 0, children: [], value: '',
+const mk = () => ({ nodeType: 1, style: { setProperty() {}, removeProperty() {} }, dataset: {}, hidden: true, textContent: '', offsetHeight: 0, children: [], value: '',
   classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
   appendChild(c) { this.children.push(c); return c; }, get lastChild() { return this.children[this.children.length - 1] || null; }, append(...c) { this.children.push(...c); }, remove() {}, prepend() {}, after() {}, before() {},
   insertBefore(c) { this.children.push(c); return c; }, replaceChildren(...c) { this.children = c; },
