@@ -3950,9 +3950,9 @@ function zonesStep() {
       // 2026-11-27: … or «Nicht beachten» — at once (an action, not the draft); only for one in none of the saved zones
       const saved = new Set((setup().zones || []).flatMap((z) => (z.sources || []).map((y) => y.id)));
       const free = loose.filter((x) => !saved.has(x.id));
-      // (review 2026-12-06: worded and drawn apart from the «into the zone» buttons above — «Ignore disk3», small, red outline)
+      // (review 2026-12-06: worded and drawn apart from the «into the zone» buttons above — «Ignore disk3», a red outline)
       if (free.length) ubox.appendChild(bar(...free.map((x) => button(T('zones.uncovered_aside_one', { source: srcLabel(x) }), T('zones.uncovered_aside_tip'),
-        (b2) => asideAsk(x.id, true, b2), 'btn small danger plain'))));
+        (b2) => asideAsk(x.id, true, b2), 'btn danger plain'))));
       box.appendChild(ubox);
     }
     two.append(side, slot);
