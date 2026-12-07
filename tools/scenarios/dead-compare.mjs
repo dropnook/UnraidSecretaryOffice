@@ -115,10 +115,10 @@ for (const [kind, list] of [['app', offer.apps], ['vm', offer.vms]]) {
     if (skipped.has(u)) { red++; rows.push([u, '-', 'yes', named(u) ? 'yes' : 'no', '-', '-', 'RED  excluded on the old server, offered on the new one']); } else notes.push(`${u} is offered without a claim of its own (its package came with the place)`);
   }
 }
-// hand steps: the own sources' data needs the old settings.ini back first - one more step a person has to do
+// hand steps: a new office can't look into Kopia before Mr. Backupsy is set up, so the own sources' data is fetched in Kopia itself
 const hand = text(opt.offer, 'hand.tsv').split('\n').filter(Boolean).map((l) => l.split('\t'));
 const gap = want.filter((u) => offered(u) && !((u.startsWith('app:') ? offer.apps : offer.vms).find((x) => `${u.split(':')[0]}:${x.name}` === u)?.kopia || []).some((s) => s.own));
-if (gap.length) hand.push(['known gap', `the old settings.ini put back, so that the data of ${gap.join(' and ')} can be listed offsite`]);
+if (gap.length) hand.push([move.includes('What lies offsite comes back in Kopia itself') ? 'kg.unset' : 'known gap', `the data of ${gap.join(' and ')} restored in Kopia itself: the new office can't look into Kopia yet`]);
 const head = ['unit', 'claimed', 'offered', 'named', 'back', 'runs', 'verdict'];
 const w = head.map((h, i) => Math.max(h.length, ...rows.map((r) => r[i].length)));
 for (const r of [head, ...rows]) console.log(r.map((c, i) => (i === 6 ? c : c.padEnd(w[i]))).join('  '));

@@ -216,9 +216,9 @@ nothing: red. A silent unit says why: **package missing in the copy** (the old s
 The verdict and the look for others' tests come even when the room could not be left cleanly; the exit code is 3 then. Work by hand is counted, each step with the text of ours that names it («-»: none does). A step no text
 names is counted and listed for 1.99.3 and is red from 2.0.0 on: the constant `UNNAMED_HAND_STEP_IS_RED` at the top of
 `dead-compare.mjs` becomes `true` then (today there are two: Docker switched on, and what Kopia restored moved to the top
-of the share). That a fresh office
-can't list the data sources of «main» before the old settings.ini is back is such a counted step, as long as the item
-itself is offered or named.
+of the share). A fresh office can't
+look into Kopia before Mr. Backupsy is set up: the data of an own source is restored in Kopia itself, as its page says. That is
+such a counted step too, as long as the item itself is offered or named.
 
 Others' tests on the old server (a suite, an engine that isn't this run's, loop devices that came or went) are looked for before
 and after the long steps and at the end. The report then says DISTURBED with what was seen; the exit code stays the verdict's.

@@ -553,6 +553,8 @@ if ($want('compare')) {
         'an excluded app is offered' => [['apps' => ['db', 'secret']], 1, 'excluded on the old server'],
         'an app without a claim is a note' => [['apps' => ['db', 'kopia']], 0, 'without a claim'],
         'the place is not found' => [['found' => false], 1, 'share:UnraidSecretaryOffice'],
+        'the data offsite: the page says where it comes back' => [['lost' => "What lies offsite comes back in Kopia itself.\n"], 0, 'kg.unset      the data of app:db and vm:v'],
+        'the data offsite: no page says it' => [[], 0, 'known gap     the data of app:db and vm:v'],
         'a step by hand no text names is only counted' => [['args' => ['--unnamed', 'count']], 0, '1 that no text'],
         'the same from 2.0.0 on' => [['args' => ['--unnamed', 'red']], 1, 'RED: 1 step(s) by hand'],
         'no page' => [['without' => 'offer/page-move.json'], 2, 'NO VERDICT'],
