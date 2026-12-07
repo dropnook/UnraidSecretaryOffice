@@ -9906,6 +9906,21 @@ SH);
     same('layout rules: a folder left out by a rule relative to the share counts as left out in every layout (nothing waits for it)', '1 1',
         $sh("$single share_rules_hide domains USO-Test-Server && printf '1 '; $split share_rules_hide domains USO-Test-Server && printf 1"));
 
+    // --- engine 2.90: the backup place's copy leaves out this server's working data - Mr. Restori's restore folder in
+    // the office's share; the packages (backup/) stay in. Part of the share's wanted policy, in the shape its source needs
+    $office = 'INV_LOCS[UnraidSecretaryOffice]="master|zfs|master/UnraidSecretaryOffice|"$\'\n\'"mother|zfs|mother/UnraidSecretaryOffice|"$\'\n\'; ';
+    same('the place (2.90): the restore folder in the office\'s share is left out of its copy - as written in one piece, per base split; nothing for another share, nothing when the place lies in another share',
+        ['/restore/', '/restore/', '/master/lost+found/ /master/restore/ /mother/lost+found/ /mother/restore/', '', ''],
+        [$sh("$single kopia_place_rules UnraidSecretaryOffice"),
+         str_replace("\n", ' ', $sh("$single $office INV_LAYOUT[UnraidSecretaryOffice]=single; kopia_want_ignores share UnraidSecretaryOffice")),
+         str_replace("\n", ' ', $sh("$single $office INV_LAYOUT[UnraidSecretaryOffice]=split; kopia_want_ignores share UnraidSecretaryOffice")),
+         $sh("$single kopia_place_rules domains"), $sh("$single DUMPS_SHARE=domains; kopia_place_rules domains; kopia_place_rules UnraidSecretaryOffice")]);
+    same('the place (2.90): the rule is the engine\'s own (the check reports nothing missing, the run sets it), its shapes for another layout are known as stale; the folder is never «new»',
+        ['1', '1', '1'],
+        [$sh("$single $office INV_LAYOUT[UnraidSecretaryOffice]=single; kopia_layout_ignores share UnraidSecretaryOffice | grep -Fxq /restore/ && echo 1"),
+         $sh("$single $office INV_LAYOUT[UnraidSecretaryOffice]=single; kopia_stale_ignores share UnraidSecretaryOffice | grep -Fxq /mother/restore/ && echo 1"),
+         $sh("$single new_decided_load UnraidSecretaryOffice; [[ -n \"\${ND_PARTS[restore]:-}\" && -n \"\${ND_PARTS[backup]:-}\" ]] && echo 1")]);
+
     // --- the drift check before the run. What Kopia holds is what an engine up to 2.86 left on the server: the rules as
     // written (matching nothing since the share is split), the VM's folder as for one piece, the new folder's per base
     $pol = function (array $share, ?array $vm = null) use ($tmp): void {
@@ -9927,7 +9942,7 @@ SH);
     $oldVm = ['*.tmp', '/domains/Windows11_Gaming/scratch/'];
     file_put_contents("$tmp/data/unraid-backup/state/new-local.json", json_encode(['interface' => 1, 'folders' => [
         ['share' => 'domains', 'folder' => 'agentur', 'bytes' => null, 'first_seen' => 1000, 'rules' => ['/master/agentur/', '/mother/agentur/']]]]));
-    file_put_contents("$tmp/data/unraid-backup/state/new-healed.json", json_encode(['interface' => 1, 'shares' => ['domains']]));
+    file_put_contents("$tmp/data/unraid-backup/state/new-healed.json", json_encode(['interface' => 1, 'shares' => ['domains'], 'both' => ['domains']]));
     $run = "ub_data_dirs; TS=20261207-0100; LOG_FILE=$tmp/run.log; KOPIA_COMPRESSION=inherit; CT_NAMES=(kopia); DOCKER_SERVICE=yes; PLAN_KOPIA=(appdata domains); PLAN_FLASH=off;"
          . ' PLAN_KITEMS=("vm|Windows11_Gaming|Windows11_Gaming"); VM_NAMES=(Windows11_Gaming); ST_ACTIVE=yes; ST_MODE=backup; ST_STARTED=1; declare -A SKIP_KOPIA=(); ';
     $drift = 'drift_check_new_local; drift_check_kopia; printf "ok=%s skip=%s|%s codes=" "$KOPIA_OK" "${SKIP_KOPIA[domains]:-}" "${SKIP_KOPIA[vm:Windows11_Gaming]:-}";'
@@ -9969,7 +9984,7 @@ SH);
     $mark = fn () => json_decode((string) @file_get_contents("$tmp/data/unraid-backup/state/layout-rules.json"), true) ?: [];
     $m = $mark();
     same('layout rules (M2): the first look finds the user\'s rules in another layout\'s shape only - a lasting mark: the source, the rules as written, when; the source counts as looked at',
-        [['share:domains'], [['share:domains', 'share', 'domains', ['/USO-Test-Server/', '/Unraid-Test-3/', '/lost+found/'], '20261207-0100', true]], '2.89'],
+        [['share:domains'], [['share:domains', 'share', 'domains', ['/USO-Test-Server/', '/Unraid-Test-3/', '/lost+found/'], '20261207-0100', true]], '2.90'],
         [$m['seen'] ?? null, array_map(fn ($x) => [$x['source'], $x['kind'], $x['name'], $x['rules'], $x['run'], is_int($x['time'] ?? null)], $m['not_in_force'] ?? []), $m['version'] ?? null]);
     check('layout rules (M2): … and one warning in plain words, with a code the office says (the share, the rules)',
         substr_count($out, 'WARNING:') === 1 && str_contains($out, "WARNING: Kopia: the rules that leave folders of 'domains' out were not in force for how it is put together now (/USO-Test-Server/ /Unraid-Test-3/ /lost+found/)")
@@ -9985,6 +10000,13 @@ SH);
     $out = $sh($split . sprintf($align, 'split') . ' KP_JSON="[]"; layout_policy_align share domains /uso/domains; echo "rc=$?"');
     same('layout rules (M2): no list from Kopia - every rule for tonight goes in, nothing is taken away, nothing known about the past: not marked, looked at again',
         [true, false, false, []], [str_contains($sets(), '--add-ignore /master/USO-Test-Server/ --add-ignore /mother/USO-Test-Server/'), str_contains($out, 'WARNING'), str_contains($out, '--remove-ignore'), $mark()['seen'] ?? []], $out);
+    // (2.90) an extra target's repository: the rules are set the same way, but nothing is marked there - no engine ever
+    // uploaded to it with rules that matched nothing
+    $pol($old, $oldVm);
+    $out = $sh($split . sprintf($align, 'split') . ' KOPIA_TGT=1a2b3c4d; KOPIA_LABEL="Kopia → Disk"; layout_policy_align share domains /uso/domains; echo "rc=$?"');
+    same('layout rules (2.90): an extra target - the rules for tonight\'s layout go in, no mark and no warning (the mark is «main»\'s repository\'s)',
+        [true, true, false, false], [str_contains($out, 'rc=0'), str_contains($sets(), '--add-ignore /master/USO-Test-Server/ --add-ignore /mother/USO-Test-Server/'), str_contains($out, 'WARNING'),
+         is_file("$tmp/data/unraid-backup/state/layout-rules.json")], $out);
     $splitPol = ['*.iso', '/master/USO-Test-Server/', '/mother/USO-Test-Server/', '/master/Unraid-Test-3/', '/mother/Unraid-Test-3/', '/master/lost+found/', '/mother/lost+found/',
                  '/master/Windows11_Gaming/', '/mother/Windows11_Gaming/', '/master/agentur/', '/mother/agentur/'];
     $pol($splitPol, $oldVm);
@@ -10000,9 +10022,10 @@ SH);
     $sh("sed -i 's|^kopia_known = /Linux/|kopia_known = /Linux/\\nkopia_ignore = /agentur/|' $tmp/s.ini");
     $tree('single');
     $sh($single . sprintf($align, 'single') . ' layout_policy_align share domains /uso/domains >/dev/null');
-    same('layout rules: split → single - the rules as written are added first (the decided folder\'s too), the per-base shapes go: the run\'s own for the folder no longer new, then the layout\'s',
-        "root@kopia:/uso/domains --remove-ignore /master/agentur/ --remove-ignore /mother/agentur/\n"
-        . 'root@kopia:/uso/domains --add-ignore /USO-Test-Server/ --add-ignore /Unraid-Test-3/ --add-ignore /agentur/ --add-ignore /Windows11_Gaming/'
+    // (2.90, review S4) one change: the run's own per-base rules of the folder decided «only local» are not taken away
+    // ahead by the step for new folders - Kopia refusing the second change would leave no trace of the rule
+    same('layout rules: split → single - the rules as written are added first (the decided folder\'s too), the per-base shapes go in the same change - the run\'s own for the folder no longer new too, never ahead of it',
+        'root@kopia:/uso/domains --add-ignore /USO-Test-Server/ --add-ignore /Unraid-Test-3/ --add-ignore /agentur/ --add-ignore /Windows11_Gaming/'
         . ' --remove-ignore /master/USO-Test-Server/ --remove-ignore /mother/USO-Test-Server/ --remove-ignore /master/Unraid-Test-3/ --remove-ignore /mother/Unraid-Test-3/'
         . ' --remove-ignore /master/agentur/ --remove-ignore /mother/agentur/ --remove-ignore /master/lost+found/ --remove-ignore /mother/lost+found/ --remove-ignore /master/Windows11_Gaming/ --remove-ignore /mother/Windows11_Gaming/', $sets());
     // never a rule the settings name, never one of no known shape: a rule written per base by hand, one set by hand in Kopia
@@ -10084,6 +10107,12 @@ SH);
          str_contains($out, "ERROR: Kopia: 'domains' skipped - its ignore rules could not be set for how it is put together now (split); what they leave out would have gone along"),
          str_contains($out, "ERROR: Kopia: vm 'Windows11_Gaming' skipped - its ignore rules could not be set")], $out);
     unlink("$tmp/fake/policy-no");
+    // (2.90, review S5) Kopia did not answer before: nothing more is asked of it in this run - that is the cause to name
+    $out = $sh($split . sprintf($align, 'split') . $stubs . ' kopia_silent_mark 300 "policy set"; kopia_share_one domains; rm -f "$(kopia_silent_file)"');
+    same('layout rules (2.90): Kopia not answering - the share is held and the error names that as the cause',
+        [false, true, true], [str_contains($out, 'UPLOAD'), str_contains($out, "HELD domains\n"),
+         str_contains($out, "ERROR: Kopia: 'domains' skipped - Kopia did not answer, so its ignore rules could not be set for how it is put together now (split)")], $out);
+    $sets();
     $sets();
     $out = $sh($split . sprintf($align, 'split') . $stubs . ' kopia_share_one domains; kopia_item_one vm Windows11_Gaming Windows11_Gaming; echo "errors=$ERRORS"');
     $set = explode("\n", $sets());
@@ -10461,7 +10490,7 @@ SH);
     $st = json_decode((string) @file_get_contents("$st0/new-local.json"), true);
     $ks = json_decode((string) @file_get_contents("$st0/kept-local.json"), true);
     same('kept (2.38): state - new-local.json only the new app\'s folder; kept-local.json the local app\'s two with their rules',
-        [[['appdata', 'newappdir']], [['appdata', 'locnew', ['/locnew/']], ['appdata', 'locold', ['/locold/']]], '2.89'],
+        [[['appdata', 'newappdir']], [['appdata', 'locnew', ['/locnew/']], ['appdata', 'locold', ['/locold/']]], '2.90'],
         [array_map(fn ($f) => [$f['share'], $f['folder']], $st['folders'] ?? []), array_map(fn ($f) => [$f['share'], $f['folder'], $f['rules']], $ks['folders'] ?? []), $ks['version'] ?? null]);
     $notes = (string) @file_get_contents("$tmp/fake/notify.log");
     check('kept (2.38): one notification - only the new app\'s folder', substr_count($notes, "\n") === 1 && str_contains($notes, 'appdata/newappdir') && !str_contains($notes, 'locnew') && !str_contains($notes, 'locold'), $notes);
@@ -10522,7 +10551,7 @@ SH);
         file_put_contents("$st0/kept-local.json", json_encode(['interface' => 1, 'folders' => [['share' => 'appdata', 'folder' => 'locold', 'rules' => ['/locold/']]]]));
     };
     // the share counts as looked through already: these runs show the notes alone, not the healing below
-    file_put_contents("$st0/new-healed.json", json_encode(['interface' => 1, 'shares' => ['appdata']]));
+    file_put_contents("$st0/new-healed.json", json_encode(['interface' => 1, 'shares' => ['appdata'], 'both' => ['appdata']]));
     $pol(['/kopia/', '/b/', '/newappdir/', '/locold/']);
     $fail = 'FAKE_POLICY_FAIL=1; export FAKE_POLICY_FAIL;';
     $calls();
@@ -10571,7 +10600,7 @@ SH);
     $sh("$runK CFG[app|loc|kopia]=yes; drift_check_new_local; new_local_run");
     $hj = json_decode((string) @file_get_contents("$st0/new-healed.json"), true);
     same('healing (2.86.1): the rules an earlier run left behind on folders that go to Kopia are taken away - only those; the share noted, the log says which',
-        ['exec -u 0 kopia kopia --no-progress policy set root@kopia:/uso/appdata --remove-ignore /b/ --remove-ignore /locold/', ['appdata'], '2.89', 1],
+        ['exec -u 0 kopia kopia --no-progress policy set root@kopia:/uso/appdata --remove-ignore /b/ --remove-ignore /locold/', ['appdata'], '2.90', 1],
         [$calls(), $hj['shares'] ?? null, $hj['version'] ?? null,
          preg_match('#an earlier run left behind.*: /b/ /locold/$#m', (string) @file_get_contents("$tmp/run.log"))], (string) @file_get_contents("$tmp/run.log"));
     $sh("$runK CFG[app|loc|kopia]=yes; drift_check_new_local; new_local_run");
@@ -10581,6 +10610,18 @@ SH);
     $sh("$runK CFG[app|loc|kopia]=yes; drift_check_new_local; new_local_run");
     same('healing (2.86.1): nothing left behind - no policy change, the share noted', ['', ['appdata']],
         [$calls(), json_decode((string) @file_get_contents("$st0/new-healed.json"), true)['shares'] ?? null]);
+    // (2.90, review S3) both shapes: 2.86.1 looked for the rule in that night's shape alone - a share it noted is looked
+    // through once more; a rule left behind while the share was one subfolder per base (/maple/b/) goes too, never the
+    // per-base one of a folder still new
+    file_put_contents("$st0/new-healed.json", json_encode(['interface' => 1, 'version' => '2.86.1', 'shares' => ['elsewhere', 'appdata']]));
+    $pol(['/kopia/', '/newappdir/', '/maple/b/', '/maple/newappdir/']);
+    $sh("$runK CFG[app|loc|kopia]=yes; drift_check_new_local; new_local_run");
+    $hj = json_decode((string) @file_get_contents("$st0/new-healed.json"), true);
+    same('healing (2.90): a share noted by 2.86.1 is looked through once more, in both shapes of the rule - noted under both, 2.86.1\'s names kept',
+        ['exec -u 0 kopia kopia --no-progress policy set root@kopia:/uso/appdata --remove-ignore /maple/b/', ['appdata'], ['appdata', 'elsewhere']],
+        [$calls(), $hj['both'] ?? null, $hj['shares'] ?? null], (string) @file_get_contents("$tmp/run.log"));
+    $sh("$runK CFG[app|loc|kopia]=yes; drift_check_new_local; new_local_run");
+    same('healing (2.90): … and then no more', '', $calls());
     exec('rm -rf ' . escapeshellarg("$root/appdata"));
 
     // --- what the retention removed: state/pruned.json, run by run (the last runs within the days, capped)
@@ -12699,9 +12740,9 @@ function testDataTrust(): void
         [$e1, $e2, str_contains($err1, "REFUSED: $tmp/nobody is not root's own"), str_contains($err2, 'REFUSED'),
          array_values(array_diff(scandir("$tmp/nobody"), ['.', '..'])), str_contains((string) @file_get_contents("$tmp/notified"), 'alert')]);
     $ver = fn (string $f) => preg_match('/Version (\d+(?:\.\d+)+)/', (string) file_get_contents(OFFICE_DIR . "/backup/$f"), $m) ? $m[1] : null;
-    same('data trust: the engine\'s version 2.89 everywhere it is named', ['2.89', '2.89', true, true],
-        [$ver('backup.sh'), $ver('setup.sh'), str_contains((string) file_get_contents($lib), 'UB_VERSION="2.89"'),
-         str_contains((string) file_get_contents(OFFICE_DIR . '/backup/README.md'), '- **2.88** –')]);
+    same('data trust: the engine\'s version 2.90 everywhere it is named', ['2.90', '2.90', true, true],
+        [$ver('backup.sh'), $ver('setup.sh'), str_contains((string) file_get_contents($lib), 'UB_VERSION="2.90"'),
+         str_contains((string) file_get_contents(OFFICE_DIR . '/backup/README.md'), '- **2.90** –')]);
     // 2.81 (B42): a run with settings.ini gone ends with a code the office says in its own words - never the script's name
     $gone = $mk('nosettings', 0700);
     @unlink("$tmp/notified");
@@ -14186,7 +14227,7 @@ SH);
 
     // --- --about keeps interface 1
     $about = json_decode((string) shell_exec('bash -c ' . escapeshellarg("$env; bash " . escapeshellarg(OFFICE_DIR . '/backup/backup.sh') . ' --about')), true) ?: [];
-    same('partner phase: --about - interface 1, version 2.89', [1, '2.89'], [$about['interface'] ?? null, $about['version'] ?? null]);
+    same('partner phase: --about - interface 1, version 2.90', [1, '2.90'], [$about['interface'] ?? null, $about['version'] ?? null]);
 
     // --- setup.sh: the plan lists the partners (from the Team Lead's pairs; never connects) and per unit whether it can travel
     $settings(0);
@@ -15055,7 +15096,7 @@ SH);
         [['UnraidSecretaryOffice' => 'ok:', 'app:c2' => 'skipped:asleep', 'appdata' => 'ok:', 'media' => 'skipped:asleep'], ['share:appdata' => 'skipped:unreachable', 'share:media' => 'skipped:asleep']],
         [$kr, $pr], json_encode($res));
     same('asleep skip 2.80: results.json - v 1, the engine, this run; a good upload\'s good is its time, a skipped one has none yet',
-        [1, '2.89', $s['run'] ?? null, $res['kopia']['appdata']['time'] ?? -1, 0],
+        [1, '2.90', $s['run'] ?? null, $res['kopia']['appdata']['time'] ?? -1, 0],
         [$res['v'] ?? null, $res['engine'] ?? null, $res['run'] ?? null, $res['kopia']['appdata']['good'] ?? null, $res['kopia']['media']['good'] ?? null]);
     check('asleep skip: the log - one line for the pool', str_contains($l, 'ZFS hazel: asleep - left out this run (asleep_pools = skip)') && substr_count($l, 'ZFS hazel: asleep - left out') === 1, $l);
     check('asleep skip: last-run asleep=4, history asleep.units 4', str_contains((string) @file_get_contents("$data/state/last-run"), "asleep=4\n") && ($lastHistory()['asleep']['units'] ?? null) === 4);
@@ -15132,7 +15173,7 @@ SH);
 
     // --- --about keeps interface 1
     $about = json_decode((string) shell_exec('bash -c ' . escapeshellarg("$env; bash " . escapeshellarg(OFFICE_DIR . '/backup/backup.sh') . ' --about')), true) ?: [];
-    same('asleep: --about - interface 1, version 2.89', [1, '2.89'], [$about['interface'] ?? null, $about['version'] ?? null]);
+    same('asleep: --about - interface 1, version 2.90', [1, '2.90'], [$about['interface'] ?? null, $about['version'] ?? null]);
 
     // --- setup.sh: the plan carries the key and what sleeps right now; Apply writes the key
     $setup = fn (string $args) => (string) shell_exec('bash -c ' . escapeshellarg("$env UB_SIZE_TIMEOUT=0 UB_EXPLAIN=0; bash " . escapeshellarg(OFFICE_DIR . '/backup/setup.sh') . " $args </dev/null") . ' 2>&1');
@@ -72073,7 +72114,7 @@ function testBackupResults(): void
     $local = json_encode([['key' => 'share:appdata', 'result' => 'ok', 'code' => ''], ['key' => 'share:media', 'result' => 'skipped', 'code' => 'asleep']]);
     [$out, $r] = $run($c, $local);
     $pick = fn (?array $e) => $e === null ? null : [$e['result'], $e['code'], $e['time'], $e['good']];
-    same('results 2.80: written - v 1, the engine, the run that wrote it', ['rc=0', 1, '2.89', '20261003-0100', true], [$out, $r['v'] ?? null, $r['engine'] ?? null, $r['run'] ?? null, is_int($r['updated'] ?? null)]);
+    same('results 2.80: written - v 1, the engine, the run that wrote it', ['rc=0', 1, '2.90', '20261003-0100', true], [$out, $r['v'] ?? null, $r['engine'] ?? null, $r['run'] ?? null, is_int($r['updated'] ?? null)]);
     same('results 2.80: none yet - the history folded in first: appdata\'s Kopia failed in B, its newest good copy A\'s; the skipped run nothing',
         [['failed', '', 1990, 990], ['ok', '', 995, 995]], [$pick($r['kopia']['appdata'] ?? null), $pick($r['kopia']['app:Emby'] ?? null)]);
     same('results 2.80: this run - docs uploaded, media skipped asleep, films skipped by the array stop (no why)',
@@ -72255,6 +72296,10 @@ function testTargetLevels(): void
         ['local', [false, false]], (fn ($x) => [$x['level'], array_column($x['targets'], 'ok')])(backupProtectionInfo('/mnt/user/media/film', $s, [], $truth(['a1b2c3d4' => $wd, '00c0ffee' => $b2]))));
     same('protection: no run yet - nothing arrived anywhere (none), whatever a target says', 'none',
         backupProtectionInfo('/mnt/user/UnraidSecretaryOffice/x', $s, [], ['runs' => 0] + $truth(['a1b2c3d4' => $wd]))['level']);
+    same('protection (2.90): Mr. Restori\'s restore folder in the office\'s share is no part of the backup place\'s copy - local, at no target; the packages beside it are',
+        ['local', [false], 'usb'], (fn ($x, $y) => [$x['level'], array_column($x['targets'], 'ok'), $y['level']])(
+            backupProtectionInfo('/mnt/user/UnraidSecretaryOffice/restore/kopia/x', $s, [], $truth(['a1b2c3d4' => $wd])),
+            backupProtectionInfo('/mnt/user/UnraidSecretaryOffice/backup/apps/x', $s, [], $truth(['a1b2c3d4' => $wd]))));
     same('protection note: the short form carries no targets', false, array_key_exists('targets', backupProtectionNote(backupProtectionInfo('/mnt/user/UnraidSecretaryOffice/x', $s, [], $truth(['a1b2c3d4' => $wd])))));
     // S5: a copy older than the newest run's start still counts - said with that copy's time (target_old, the chip warns)
     $old = fn (int $start) => (fn ($i) => [$i['level'], $i['why'], $i['since']])(backupProtectionInfo('/mnt/user/UnraidSecretaryOffice/x', $s, [], ['last_start' => $start] + $truth(['a1b2c3d4' => $wd])));

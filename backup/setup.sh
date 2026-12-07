@@ -1,6 +1,8 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - setup.sh                        Version 2.89 - 2026-12-07
+# unraid-backup - setup.sh                        Version 2.90 - 2026-12-07
+#   2.90 The backup place's Kopia policy leaves out this server's working data (lib/common.sh kopia_place_rules, through
+#        kopia_want_ignores): Mr. Restori's restore folder in the office's share
 #   2.89 Something takes Kopia copies = «main» on OR a Kopia target in targets.ini (kopia_copies: whole, or waiting for
 #        its repository): a server with a USB disk alone keeps its shares in mode kopia (never demoted to snapshot «Kopia
 #        off»), offers k in the share table, keeps their folder lists and warns about a backup place that doesn't go there.

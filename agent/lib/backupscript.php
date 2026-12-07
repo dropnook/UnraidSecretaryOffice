@@ -924,6 +924,12 @@ function backupProtectionSet(string $path, int $depth, array $s, ?array $appShar
     if ($mode === null || $mode === 'off') {
         return 'none';
     }
+    // engine 2.90: Mr. Restori's restore folder in the office's share never goes with the backup place's copy
+    // (lib/common.sh kopia_place_rules) - not to «main», not to an extra target
+    if ($share === BACKUP_OFFICE_SHARE && $share === backupSetting($s, 'general', 'dumps_share') && ($rel === 'restore' || str_starts_with($rel, 'restore/'))) {
+        $at['source'] = null;
+        return 'local';
+    }
     if ($mode === 'snapshot') {
         return 'local';
     }

@@ -1,6 +1,15 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - backup.sh                       Version 2.89 - 2026-12-07
+# unraid-backup - backup.sh                       Version 2.90 - 2026-12-07
+#   2.90 The 2.86.1 fixes (below) in the engine of several targets: the ignore rules are in force, in the shape tonight's
+#        source needs, for EVERY target before its upload (target_policies_align writes them, layout_policy_align looks
+#        again right before each upload at the policies as they are then); the mark of rules that were not in force is
+#        «main»'s alone; a rule with two readings is said once a run. The backup place's copy - «main»'s and every extra
+#        target's - leaves out what is this server's working data (lib/common.sh kopia_place_rules): Mr. Restori's
+#        restore folder in the office's share; the packages, their manifests, server/, flash/ and his safety dumps
+#        stay in. Healing looks for a forgotten rule in both shapes (new-healed.json
+#        "both"); a rule that is another layout's shape of a wanted one is taken away only together with the new shape
+#        (new_policy_align leaves it to layout_policy_align); a source left out because Kopia did not answer says so.
 #   2.89 state/kopia-count.json carries path_host: «main»'s filesystem repository's folder on the server (lib/common.sh
 #        kopia_main_host_path, the way kopia_storage_absent already went) - the office levels «main» by it. setup.sh:
 #        a Kopia target alone (a USB disk) takes the shares in mode kopia (kopia_copies)
@@ -4842,10 +4851,15 @@ kopia_skip() { # source not backed up, without Kopia having run
 }
 
 # layout_refused_say <what> <it|its source> [layout]  - a source left out because its ignore rules could not be set
-# right before its upload (lib/common.sh layout_policy_align)
+# right before its upload (lib/common.sh layout_policy_align): Kopia refusing them, or (2.90) Kopia not answering -
+# then that is the cause to name (after a timeout nothing more is asked of it in this run, kopia_x)
 declare -A RULES_SAID=()        # share -> 1: its rules with two readings were said in this run
 layout_refused_say() {
-    err "$KOPIA_LABEL: $1 skipped - its ignore rules could not be set for how $2 is put together now${3:-}; what they leave out would have gone along (see $LOG_FILE)"
+    if kopia_silent; then
+        err "$KOPIA_LABEL: $1 skipped - Kopia did not answer, so its ignore rules could not be set for how $2 is put together now${3:-}; what they leave out would have gone along (see $LOG_FILE)"
+    else
+        err "$KOPIA_LABEL: $1 skipped - its ignore rules could not be set for how $2 is put together now${3:-}; what they leave out would have gone along (see $LOG_FILE)"
+    fi
 }
 
 # kopia_item_one <kind> <name> <folder>  - an app's or a VM's own source

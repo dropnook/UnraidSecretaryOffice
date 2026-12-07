@@ -26,7 +26,7 @@
 
 # shellcheck disable=SC2034   # many variables are only used in the scripts
 
-UB_VERSION="2.89"
+UB_VERSION="2.90"
 UB_NAME="unraid-backup"
 UB_USER_SCRIPT="unraid-secretary-office_backup"   # the User Scripts entry setup.sh offers outside the plugin (was unraid-backup)
 # What the office creates in numbers is named uso-... (Unraid Secretary Office); places keep the long
@@ -42,6 +42,7 @@ UB_KOPIA_DESC="uso-backup"        # Kopia snapshot description "uso-backup <run>
 # UnraidSecretaryOffice, one folder per desk - this one is "backup".
 UB_OFFICE_SHARE="UnraidSecretaryOffice"
 UB_DESK_DIR="backup"
+UB_RESTORE_DIR="restore"            # Mr. Restori's restore folder in the office's share (agent: RS_PICK_DIR, ADVISOR_RESTORE)
 # Ms. Dustdevil's storeroom: a hidden folder since 2.36 (.UnraidSecretaryOffice-trash); up to 2.35 the office named it
 # _UnraidSecretaryOffice-trash - both are hers for good (folders, and datasets put away as <storeroom>-<stamp>-<name>)
 UB_STOREROOM=".$UB_OFFICE_SHARE-trash"
@@ -2734,7 +2735,7 @@ kopia_rule_lines() {
     return 0
 }
 # kopia_own_ignores <kind> <name>  -> the user's own rules as the source needs them now
-kopia_own_ignores() { kopia_rule_lines "$1" "$2" now | sed $'s/^[^\x1f]*\x1f//'; return 0; }
+kopia_own_ignores() { kopia_rule_lines "$1" "$2" now | LC_ALL=C sed $'s/^[^\x1f]*\x1f//'; return 0; }
 # kopia_global_split_ignores <share>  -> the global rules ([kopia] ignore, on <mount_root>, inherited) that are read
 # from a source's top, per base for a share put together split - as written they match nothing there either
 kopia_global_split_ignores_of() { # <share> <global rule>
@@ -2746,21 +2747,42 @@ kopia_global_split_ignores() {
     for g in "${KOPIA_IGNORE[@]}"; do kopia_global_split_ignores_of "$s" "$g"; done
     return 0
 }
+# (2.90) What lies in the backup place's share but is working data of this server alone - never part of a copy,
+# «main»'s or an extra target's: Mr. Restori's restore folder in the office's share (<share>/restore: what he fetched
+# back from Kopia or a snapshot - copies of what the copies already hold, tens of GB). Everything a new server is
+# set up from stays in: the packages (apps/, vms/, server/, flash/ with their manifests) - and his safety dumps
+# (<place>/restore/<app>/<time>: what a database held before he played a dump back, not to be had anywhere else).
+# A package being built (.ub-stage-*, .ub-old-*) needs no rule: gone before the place's snapshot is read.
+# kopia_place_rules <share>  -> those rules relative to the share (nothing for another share)
+kopia_place_rules() {
+    [[ -n "${DUMPS_SHARE:-}" && "$1" == "$DUMPS_SHARE" && "$1" == "$UB_OFFICE_SHARE" ]] || return 0
+    printf '/%s/\n' "$UB_RESTORE_DIR"
+    return 0
+}
+# kopia_place_ignores <share>  -> in the shape its source needs now
+kopia_place_ignores() {
+    local r
+    while IFS= read -r r; do [[ -n "$r" ]] && rule_for_layout "$1" "$r"; done < <(kopia_place_rules "$1")
+    return 0
+}
+# kopia_engine_ignores <share>  -> the rules the engine itself decides for a share's source, as it needs them now: the
+# parts of apps and VMs with a source of their own (kopia_derived_ignores) and the backup place's working data
+kopia_engine_ignores() { kopia_derived_ignores "$1"; kopia_place_ignores "$1"; }
 # kopia_layout_ignores <kind> <name>  -> what the layout alone decides and the engine itself writes: the global rules
-# per base, and the parts of apps and VMs with a source of their own (kopia_derived_ignores)
-kopia_layout_ignores() { [[ "$1" == "share" ]] || return 0; kopia_global_split_ignores "$2"; kopia_derived_ignores "$2"; }
+# per base, and the engine's own (kopia_engine_ignores)
+kopia_layout_ignores() { [[ "$1" == "share" ]] || return 0; kopia_global_split_ignores "$2"; kopia_engine_ignores "$2"; }
 # kopia_stale_ignores <kind> <name>  -> the shapes of all these rules for another layout (a run takes those it finds in
 # the policy away once the ones for tonight's layout are in - never one the wanted policy names)
 kopia_stale_ignores() {
     local kind="$1" n="$2" g r
-    kopia_rule_lines "$kind" "$n" other | sed $'s/^[^\x1f]*\x1f//'
+    kopia_rule_lines "$kind" "$n" other | LC_ALL=C sed $'s/^[^\x1f]*\x1f//'
     [[ "$kind" == "share" ]] || return 0
     for g in "${KOPIA_IGNORE[@]}"; do
         rule_anchored "$g" && rule_other_shapes "$n" "$g" | grep -Fxv -- "$g"
     done
     while IFS= read -r r; do
         [[ -n "$r" ]] && rule_other_shapes "$n" "$r"
-    done < <(SHARE_MOUNTED=(); INV_LAYOUT[$n]=single; kopia_derived_ignores "$n")   # here only: as for a share in one piece
+    done < <(SHARE_MOUNTED=(); INV_LAYOUT[$n]=single; kopia_derived_ignores "$n"; kopia_place_rules "$n")   # here only: as for a share in one piece
     return 0
 }
 # kopia_policy_ignores <container path>  -> the ignore rules Kopia's list (KP_JSON) has for that source
@@ -2961,7 +2983,7 @@ layout_policy_align() {
         [[ -n "$r" && -z "${seen[$r]:-}" ]] || continue
         seen[$r]=1
         grep -Fxq -- "$r" <<<"$cur" || args+=( --add-ignore "$r" )
-    done < <([[ "$kind" == "share" ]] && kopia_derived_ignores "$n")
+    done < <([[ "$kind" == "share" ]] && kopia_engine_ignores "$n")
     while IFS= read -r r; do
         [[ -n "$r" && -z "${seen[$r]:-}" ]] || continue
         seen[$r]=1
@@ -4985,6 +5007,8 @@ new_decided_load() {
         done < <(kopia_item_parts "$t" "$n")
     done < <(kopia_items)
     [[ -n "${DUMPS_SHARE:-}" && "$s" == "$DUMPS_SHARE" ]] && ND_PARTS[$(dumps_rel)]=1
+    # (2.90) Mr. Restori's restore folder never goes along (kopia_place_rules): nothing to decide, never «new»
+    [[ -n "${DUMPS_SHARE:-}" && "$s" == "$DUMPS_SHARE" && "$s" == "$UB_OFFICE_SHARE" ]] && ND_PARTS[$UB_RESTORE_DIR]=1
     return 0
 }
 
@@ -5183,23 +5207,42 @@ kept_local_state_write() {
 # Kopia by the settings (new_goes_offsite) and that the wanted policy does not name; state/new-healed.json notes the
 # share, so a rule set by hand in Kopia later is only a difference again, as ever. A share whose policy Kopia's list
 # doesn't have (none yet, or no list) is looked through by a later run.
-# new_healed_load  -> NEW_HEALED from state/new-healed.json (trusted only in its own shape)
+# (2.90) In both shapes: 2.86.1 looked for the rule in the shape of that night's layout alone and noted the share - a
+# rule forgotten while the share was in one piece ("/n/") was not found on a night it was one subfolder per base, and
+# would hide the folder again the day the share is in one piece again. The look takes both shapes now (new_rules_all)
+# and is noted under "both"; a share noted by 2.86.1 ("shares" only) is looked through once more. "shares" stays as it
+# was for an older engine.
+# new_healed_load  -> NEW_HEALED (looked through in both shapes) and NEW_HEALED_OLD (by 2.86.1) from
+# state/new-healed.json (trusted only in its own shape)
+declare -gA NEW_HEALED_OLD=()
 new_healed_load() {
-    local s
-    NEW_HEALED=()
+    local k s
+    NEW_HEALED=(); NEW_HEALED_OLD=()
     [[ -s "$UB_STATE/new-healed.json" ]] || return 0
-    while IFS= read -r s; do
-        [[ -n "$s" ]] && share_name_ok "$s" && NEW_HEALED[$s]=1
-    done < <(jq -r '.shares[]? | select(type == "string") | select(test("[\u0000-\u001f]") | not)' "$UB_STATE/new-healed.json" 2>/dev/null)
+    while IFS=$'\x1f' read -r k s; do
+        [[ -n "$s" ]] && share_name_ok "$s" || continue
+        if [[ "$k" == "both" ]]; then NEW_HEALED[$s]=1; else NEW_HEALED_OLD[$s]=1; fi
+    done < <(jq -r '(["shares", "both"][]) as $k | (.[$k] // [])[]? | select(type == "string") | select(test("[\u0000-\u001f]") | not)
+                    | $k + "\u001f" + .' "$UB_STATE/new-healed.json" 2>/dev/null)
+    return 0
+}
+# new_rules_all <share> <folder>  -> the folder's rule in every shape a run may have written it: /<folder>/ and one
+# per base of the share
+new_rules_all() {
+    local n b
+    n="$(new_rule_name "$2")"
+    printf '/%s/\n' "$n"
+    while IFS='|' read -r b _; do [[ -n "$b" ]] && printf '/%s/%s/\n' "$b" "$n"; done <<<"${INV_LOCS[$1]:-}"
     return 0
 }
 
-# new_healed_write  -> NEW_HEALED as state/new-healed.json
+# new_healed_write  -> NEW_HEALED as state/new-healed.json ("both"; "shares": with those 2.86.1 noted)
 new_healed_write() {
     local tmp="$UB_STATE/.new-healed.json.$$"
     if printf '%s\n' "${!NEW_HEALED[@]}" | LC_ALL=C sort | jq -R 'select(length > 0)' \
           | jq -sc --argjson interface "$UB_INTERFACE" --arg version "$UB_VERSION" --arg run "${TS:-}" \
-            --argjson time "$(date +%s)" '{interface: $interface, version: $version, run: $run, time: $time, shares: .}' \
+            --argjson time "$(date +%s)" --argjson old "$(printf '%s\n' "${!NEW_HEALED_OLD[@]}" | jq -R 'select(length > 0)' | jq -sc . 2>/dev/null || echo '[]')" \
+            '{interface: $interface, version: $version, run: $run, time: $time, shares: (($old + .) | unique), both: .}' \
             >"$tmp" 2>/dev/null && [[ -s "$tmp" ]]; then
         mv -f "$tmp" "$UB_STATE/new-healed.json" 2>/dev/null
     fi
@@ -5230,7 +5273,7 @@ new_policy_listed() {
 # keeps what it noted of this share (state/new-local.json, kept-local.json) as it is, never as if aligned.
 new_main_runs() { [[ -z "${KOPIA_OK:-}" || "$KOPIA_OK" == "yes" ]]; }
 new_policy_align() {
-    local s="$1" cpath="$2" heal="${3:-}" healed="" cur want r k
+    local s="$1" cpath="$2" heal="${3:-}" healed="" cur want stale r k
     # 2.87: «main» not running tonight (switched off, held, unreachable, a run for one extra target): its policy is not
     # touched and not known - the extra targets take the same rules (NEW_RULES, KEPT_RULES) with their own policies
     # (target_policies_align)
@@ -5241,6 +5284,11 @@ new_policy_align() {
             'first(.[] | select(.target.path==$p and .target.userName==$u and .target.host==$h)) // {} | .files.ignore[]?' \
             <<<"$KP_JSON" 2>/dev/null)"
     want="$(kopia_want_ignores share "$s")"
+    # (2.90) a rule of a run's that is another layout's shape of one the settings want now (a folder decided «only
+    # local», the share put together differently since) is not taken away here: layout_policy_align takes it away in
+    # the same change that puts tonight's shape in - taken away first and Kopia then refusing the new one, the policy
+    # would show no trace of the rule and the share stay held until the setup ran
+    stale="$(kopia_stale_ignores share "$s")"
     while IFS= read -r r; do
         [[ -n "$r" && -z "${seen[$r]:-}" ]] || continue
         seen[$r]=1
@@ -5251,13 +5299,13 @@ new_policy_align() {
         while IFS= read -r r; do
             [[ -n "$r" && -z "${seen[$r]:-}" ]] || continue
             seen[$r]=1
-            grep -Fxq -- "$r" <<<"$cur" && ! grep -Fxq -- "$r" <<<"$want" && args+=( --remove-ignore "$r" )
+            grep -Fxq -- "$r" <<<"$cur" && ! grep -Fxq -- "$r" <<<"$want" && ! grep -Fxq -- "$r" <<<"$stale" && args+=( --remove-ignore "$r" )
         done <<<"${NEW_SEEN_RULES[$k]:-}"$'\n'"${KEPT_SEEN_RULES[$k]:-}"
     done < <(printf '%s\n' "${!NEW_SEEN_RULES[@]}" "${!KEPT_SEEN_RULES[@]}" | sed '/^$/d' | LC_ALL=C sort -u)
     while IFS= read -r r; do
         [[ -n "$r" && -z "${seen[$r]:-}" ]] || continue
         seen[$r]=1
-        grep -Fxq -- "$r" <<<"$cur" && ! grep -Fxq -- "$r" <<<"$want" && { args+=( --remove-ignore "$r" ); healed+="${healed:+ }$r"; }
+        grep -Fxq -- "$r" <<<"$cur" && ! grep -Fxq -- "$r" <<<"$want" && ! grep -Fxq -- "$r" <<<"$stale" && { args+=( --remove-ignore "$r" ); healed+="${healed:+ }$r"; }
     done <<<"$heal"
     (( ${#args[@]} )) || return 0
     kopia_x policy set "$KOPIA_ID:$cpath" "${args[@]}" >>"${LOG_FILE:-/dev/null}" 2>&1 || return 1
@@ -5330,7 +5378,8 @@ new_local_run() {
             [[ -n "$n" ]] || continue
             if new_decided "$s" "$n"; then
                 # (2.86.1) once per share: a rule of the run's shape still on a folder that goes to Kopia is taken away
-                [[ -z "$heal_on" ]] || ! new_goes_offsite "$s" "$n" || heal+="$(new_rules_for "$s" "$n")"$'\n'
+                # (2.90: in both shapes - one for another layout matches nothing tonight, and would the day it is back)
+                [[ -z "$heal_on" ]] || ! new_goes_offsite "$s" "$n" || heal+="$(new_rules_all "$s" "$n")"$'\n'
                 continue
             fi
             if top_owner_kept_local "$s" "$n"; then
