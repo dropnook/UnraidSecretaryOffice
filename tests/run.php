@@ -49057,7 +49057,9 @@ function testRestoreMoveGuide(): void
         . "[vm \"Win 11\"]\nkopia = yes\nfolder = domains/Win 11\n[vm \"off\"]\nmode = off\nkopia = yes\nfolder = domains/off\n"
         . "[vm \"not\"]\nkopia = no\nfolder = domains/not\n[vm \"none\"]\nkopia = yes\n[vm \"unsnapped\"]\nkopia = yes\nfolder = domains/a\nfolder = Filme/a\n");
     file_put_contents("$tmp/server/run.json", json_encode(['host' => 'Tower', 'run' => '20261028-1338']));
-    $set = rsPackageSettings("$tmp/server");
+    $disk = fn (string $vm, string ...$at) => ['name' => $vm, 'disks' => array_map(fn ($x) => ['source' => $x], $at)];
+    $vmp = array_map(fn ($n) => $disk($n, "/mnt/user/domains/$n/vdisk1.img"), ['uso-vm-agent', 'plain', 'Win 11', 'off', 'not', 'none', 'unsnapped']);
+    $set = rsPackageSettings("$tmp/server", $vmp);
     same('move guide: the gone server\'s shares — its cfg files and settings.ini, each with its mode and whether a partner keeps it; never a name out of shape',
         ['host' => 'Tower', 'place' => 'UnraidSecretaryOffice', 'kopia' => true, 'shares' => [
             ['name' => 'appdata', 'mode' => 'snapshot', 'partner' => true], ['name' => 'domains', 'mode' => 'snapshot', 'partner' => false],
@@ -49065,7 +49067,19 @@ function testRestoreMoveGuide(): void
             ['name' => 'nextcloud', 'mode' => 'kopia', 'partner' => false], ['name' => 'odd', 'mode' => 'off', 'partner' => false]],
          'vm_partner' => ['uso-vm-agent'], 'vm_kopia' => ['Win 11']], $set);
     file_put_contents("$tmp/server/settings.ini", str_replace('enabled = yes', 'enabled = no', (string) file_get_contents("$tmp/server/settings.ini")));
-    same('move guide: Kopia switched off there - no VM\'s own source counts', [false, []], [rsPackageSettings("$tmp/server")['kopia'], rsPackageSettings("$tmp/server")['vm_kopia']]);
+    same('move guide: Kopia switched off there - no VM\'s own source counts', [false, []], [rsPackageSettings("$tmp/server", $vmp)['kopia'], rsPackageSettings("$tmp/server", $vmp)['vm_kopia']]);
+    // an offsite source without the disk brings an empty VM back: a disk in a folder that isn't in it, a rule that could fit one
+    $goes = function (string $own = '', string $global = '', ?array $pk = null) use ($tmp, $vmp): bool {
+        file_put_contents("$tmp/server/settings.ini", "[kopia]\nenabled = yes\nignore = .DS_Store\nignore = ._*\nignore = *@eaDir*\nignore = .Recycle.Bin/\n{$global}[share \"domains\"]\nmode = snapshot\n"
+            . "[share \"isos\"]\nmode = snapshot\n[vm \"Win 11\"]\nkopia = yes\nfolder = domains/Win 11\n$own");
+        return (rsPackageSettings("$tmp/server", $pk ?? $vmp)['vm_kopia'] ?? []) === ['Win 11'];
+    };
+    $fits = ['*.img', 'vdisk?.img', '/domains/Win 11/', '/domains/*/vdisk*', '**/Win 11/**', '**/domains/Win 11/', '/domains/maple/Win 11/', 'Win*', '[a-w]*.img', 'vdisk1\\.img', '*'];
+    same('move guide: a VM\'s own offsite source counts only with its disks in it - not with a rule of its own or a global one that could fit one', array_fill_keys($fits, [false, false]),
+        array_combine($fits, array_map(fn ($r) => [$goes("kopia_ignore = $r\n"), $goes('', "ignore = $r\n")], $fits)));
+    same('move guide: … the default rules and those for something else don\'t matter; a disk in another folder, one that is no file, no package: not', [true, true, true, false, false, false, false],
+        [$goes(), $goes("kopia_ignore = /domains/Win 11/scratch/\nkopia_ignore = *.tmp\n", "ignore = *.log\nignore = !*.img\nignore = /lost+found/\n"), $goes('', '', [$disk('Win 11', '/mnt/cache/domains/Win 11/a.img', '/mnt/user/domains/Win 11/b/c.img')]),
+         $goes('', '', [$disk('Win 11', '/mnt/user/domains/Win 11/a.img', '/mnt/user/isos/Win 11/b.img')]), $goes('', '', [$disk('Win 11', '/dev/zvol/maple/win')]), $goes('', '', [$disk('Win 11')]), $goes('', '', [])]);
     unlink("$tmp/server/settings.ini");
     same('move guide: only the cfg files — every share «off», Kopia unknown as off', [['appdata', 'domains', 'Filme', 'Fotos Ärger'], ['off'], false, null],
         [array_column(rsPackageSettings("$tmp/server")['shares'], 'name'), array_values(array_unique(array_column(rsPackageSettings("$tmp/server")['shares'], 'mode'))),
