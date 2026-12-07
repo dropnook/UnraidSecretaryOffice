@@ -9,6 +9,7 @@
 # WHAT LIES ON THE DISK (plain XFS with reflinks, mounted with UB_TGT_MOUNT_OPTS)
 #   LIESMICH - README.txt        how to bring everything back by hand, German and English
 #   .uso-target.json             the marker (the office's)
+#   .uso-reserve                 16 MB for the day the disk is full: XFS then refuses even the rename a delete begins with
 #   <folder>/                    this server's folder (targets.ini and the marker name it)
 #     Shares/<share>/  Apps/<app>/  VMs/<vm>/  Flash/        a UNIT: what is copied and goes back as one
 #       <YYYY-MM-DD_HHMM>/       a STATE: complete, the unit as it was that night - every dated folder is one
@@ -55,6 +56,7 @@ UB_FILES_TELL="${UB_FILES_TELL:-604800}"                   # a suspicious loss n
 UB_FILES_LOCK="${UB_FILES_LOCK:-30}"                       # a writer an earlier run left behind is given so long to end (s)
 UB_FILES_STATE_RE='^[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{4}$'
 UB_FILES_README="LIESMICH - README.txt"
+UB_FILES_RESERVE=".uso-reserve"
 
 FL_ID=""; FL_MP=""; FL_ROOT=""; FL_TMP=""                  # the target, its mount, its folder there, our files in RAM
 FL_GIVE=""                                                 # why the rest of the step isn't tried: full | yanked | sync | stuck | changed
@@ -606,7 +608,8 @@ _fl_scan() {
 #   usable     a dated folder with a valid record of ours (server_id among $ids)
 #   suspicious its record says so and nobody confirmed it (seq above confirm.json's and the states' own «confirmed»). Older than
 #              the first such state: FROZEN, never deleted. From there on two groups with the retention each for itself: up to
-#              the last such state, and from it on - a source that comes and goes can't fill the disk
+#              the last such state, and from it on - a source that comes and goes can't fill the disk. The first and the last
+#              such state stay as well: only they say that something is frozen (thinned out, they took the good states with them)
 #   doubt      the run that made it did not end cleanly (session.json)
 #   drop       what the retention lets go: the newest state of each of the last d days, w weeks, m months THAT HAVE STATES
 #              stays. Never the newest; and while that one is in doubt (or of this very run: the session isn't over), never the
@@ -656,7 +659,7 @@ def keep($d; $w; $m):
    | ([$all[] | select($first != null and .seq >= $first and .seq < $last)] | keep($d; $w; $m)) as $k1
    | ([$all[] | select($first == null or .seq >= $last)] | keep($d; $w; $m)) as $k2
    | (reduce $all[] as $s ({on: true, k: []}; if .on then .k += [$s.state] | .on = ($s.doubt or $s.run == $run) else . end) | .k) as $safe
-   | ($all | map(. + {drop: ((.frozen or (.state as $x | any(($k1 + $k2 + $safe)[]; . == $x))) | not)})) as $all
+   | ($all | map(. + {drop: ((.frozen or (.open and (.seq == $first or .seq == $last)) or (.state as $x | any(($k1 + $k2 + $safe)[]; . == $x))) | not)})) as $all
    | {dir: $dir, kind: ($dir | kind_of), name: ($all[0].unit.name // null), place: ($all[0].unit.place // false), confirmed: $conf,
       newest: ($all[0].state // null), good: (if $last == null then null else ([$all[] | select(.seq < $last)][0].state // null) end),
       next: ([$rec[] | objects | .seq | select(whole and . < 1e12)] | (max // 0) + 1),
@@ -707,6 +710,21 @@ _fl_neu_away() {
     fi
     sync -- "$U/.uso" && rm -f -- "$U/.uso/neu.json" "$U/.uso/neu.json.tmp" && sync -- "$U/.uso"
 }
+# THE RESERVE. On a disk full to its last blocks XFS gives a rename «No space left» (measured) - and a delete begins with one: nothing
+# could ever go again. A few blocks are kept for that moment: unlinking always works. Made again by the next run with room
+_fl_reserve() {
+    [[ ! -L "$1" ]] && [[ "$(stat -c '%F %s' -- "$1" 2>/dev/null)" == "regular file 16777216" ]] && return 0
+    rm -f -- "$1" && fallocate -l 16777216 -- "$1" && sync -- "$1"
+}
+_fl_reserve_use() { [[ -f "$1" && ! -L "$1" ]] && rm -f -- "$1" && sync -f -- "${1%/*}"; }
+# files_rename <_fl_away | _fl_neu_away> <its arguments> - the first step of a delete; the disk full: once more without the reserve
+files_rename() {
+    files_do "$UB_FILES_DO" "$@" && return 0
+    [[ -z "$FL_GIVE" ]] && grep -q 'No space left on device' "$FL_TMP/do" || return 1
+    files_do "$UB_FILES_SYNC" _fl_reserve_use "$FL_MP/$UB_FILES_RESERVE" || return 1
+    log "  (the disk is full to the last block - the reserve kept for deleting is used)"
+    files_do "$UB_FILES_DO" "$@"
+}
 _fl_weg_free() { local U="$1" w="$2" i=0 n="$2"; while [[ -e "$U/.uso/$n" || -L "$U/.uso/$n" ]]; do i=$((i+1)); n="$w.$i"; done; printf '%s' "$n" >"$3"; }
 files_weg_name() { files_do "$UB_FILES_DO" _fl_weg_free "$1" "$2" "$FL_TMP/weg" && FW="$(cat "$FL_TMP/weg")" && [[ -n "$FW" ]]; }
 _fl_stale() { local U="$1"; shift; local n; for n in "$@"; do rm -f -- "$U/.uso/$n.json" || return 1; done; sync -- "$U/.uso"; }
@@ -723,7 +741,7 @@ files_rm() { # files_rm <unit dir> <weg-...>
 # files_drop <unit dir> <date> - one state deleted
 files_drop() {
     files_there && files_weg_name "$FL_ROOT/$1" "weg-$2" || return 1
-    if ! files_do "$UB_FILES_DO" _fl_away "$FL_ROOT/$1" "$2" "$FW"; then
+    if ! files_rename _fl_away "$FL_ROOT/$1" "$2" "$FW"; then
         [[ -n "$FL_GIVE" ]] || files_gone || log "  $1: the state $2 could not be put away - it stays"
         return 1
     fi
@@ -732,7 +750,7 @@ files_drop() {
 # files_neu_drop <unit dir> - its unfinished copy deleted
 files_neu_drop() {
     files_there && files_weg_name "$FL_ROOT/$1" "weg-neu" || return 1
-    files_do "$UB_FILES_DO" _fl_neu_away "$FL_ROOT/$1" "$FW" || return 1
+    files_rename _fl_neu_away "$FL_ROOT/$1" "$FW" || return 1
     files_rm "$1" "$FW"
 }
 # files_prune [<unit dir>] - what earlier runs left half deleted, then the retention; of every unit, also of those no longer
@@ -1418,7 +1436,7 @@ files_unit_copy() {
             --from0 "--filter=. $FL_TMP/rules" --no-h --stats )
     files_job "copying $FU_KEY" _fl_rsync "${FL_RS[@]}" "${FL_LAYERS[@]}" "$FL_NEU/"; rc=$?
     FL_PHASE=""
-    cat "$FL_TMP/err" >>"${LOG_FILE:-/dev/null}"
+    grep -v '^@end ' "$FL_TMP/err" >>"${LOG_FILE:-/dev/null}"
     if (( rc == 125 )) && [[ -n "$FL_WHY" ]]; then files_failed stopped; return 1; fi
     files_errs "$FL_TMP/err"
     files_read_judge "$rc" || { files_keep; return 1; }
@@ -1560,8 +1578,8 @@ Office" legt hier seine unverschluesselten Kopien ab.
 * Jeder, der diese Disk hat, kann alles darauf lesen. Bewahre sie entsprechend auf.
 * Schreibe, aendere und loesche hier nichts. Kopiere heraus, was du brauchst.
 * Jeder Ordner mit einem Datum (2026-12-07_0300) ist ein vollstaendiger Stand
-  dieser Nacht. Die Ordner ".uso" gehoeren dem Plugin; was darin "neu" heisst,
-  ist noch nicht fertig.
+  dieser Nacht. Die Ordner ".uso" und die Dateien ".uso-..." gehoeren dem Plugin;
+  was in ".uso" "neu" heisst, ist noch nicht fertig.
 * Was in einem Stand nicht gelesen werden konnte, steht in seiner Datei
   .uso/<Datum>.json unter "missed"; "live" nennt, was waehrend des Kopierens in
   Gebrauch war.
@@ -1661,7 +1679,8 @@ Office" keeps its unencrypted copies here.
 * Everybody who has this disk can read everything on it. Keep it accordingly.
 * Never write, change or delete anything here. Copy out what you need.
 * Every folder with a date (2026-12-07_0300) is one complete state of that night.
-  The folders ".uso" are the plugin's; what is called "neu" in them is not finished.
+  The folders ".uso" and the files ".uso-..." are the plugin's; what is called "neu"
+  in them is not finished.
 * What could not be read for a state is listed in its file .uso/<date>.json under
   "missed"; "live" names what was in use while it was copied.
 
@@ -1908,6 +1927,7 @@ target_files_phase() {
                 err "Target '$name': its filesystem can't share blocks between files (reflinks) - nothing goes there. Let Mr. Backupsy format the disk"
             fi
             [[ -n "$FL_GIVE" ]] || { files_readme >"$FL_TMP/readme"; files_do "$UB_FILES_DO" _fl_readme "$FL_TMP/readme" "$FL_MP/$UB_FILES_README" || log "  (the text '$UB_FILES_README' could not be written)"; }
+            [[ -n "$FL_GIVE" ]] || files_do "$UB_FILES_DO" _fl_reserve "$FL_MP/$UB_FILES_RESERVE" || log "  (no reserve for deleting could be put on the disk)"
             mapfile -t order < <(files_order)
             for l in "${order[@]}"; do
                 [[ -z "$FL_GIVE" ]] || break
