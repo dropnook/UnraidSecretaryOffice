@@ -1,7 +1,7 @@
 #!/bin/bash
 # Unraid Secretary Office - the mechanical part of a release (for the coordinator, on the Mac).
 #
-#   tools/release.sh <x.y.z> [--dry] [--dry-scenarios] [--fresh] [--no-main] [--servers-only] [--no-scenarios] [--no-inbox-check]
+#   tools/release.sh <x.y.z> [--dry] [--dry-scenarios] [--fresh] [--no-main] [--servers-only] [--no-scenarios] [--no-inbox-check] [--without-dead-test "<reason>"]
 #
 # Run it from the clone on the Mac. What must be done and checked BEFORE it (suite, browser smoke, update test from
 # the previous version) and the rules around it (order of the servers, the quiet day after a release) are in the
@@ -71,7 +71,16 @@
 #       6 ui clicks   public/ tests/ui/ tools/ui-* src/
 #       6b scenarios  everything but docs/ (+ the last tag, --dry, USO_RELEASE_DIFF's content)
 #       7 suite       the whole tree
+#       (6c: all but docs/ tests/ tools/, and the test itself: tools/scenarios/ tests/ui/ - its result is not in the state file;
+#       the line there only says what the step decided)
 #   Steps 1-4 and 8-12 always run. --fresh: nothing taken (every step runs, the state file is written anew).
+#   6c server dead  after 6, 6b and 7 (it needs Tower and test4 for itself): a server is backed up by this code and lost, a new one gets
+#                 it back (tools/scenarios/README.md «Server dead», about 40 min). Due when a file since the last tag touches the backup or
+#                 restore desk or what all desks share (prerelease.sh's table; can't be told = due), or when the last release went out
+#                 without it. Its runs keep their own results (dead.sh runs), each with the hash of its inputs: the newest one
+#                 with this code and this test is taken when it passed undisturbed - `dead.sh all main` the evening before is the
+#                 normal way -, else it runs here. Red, no verdict, not run, disturbed by others' tests, a server not back as
+#                 before: each stops the release. --no-scenarios doesn't skip it
 #    8 commit     «Version x.y.z» , push main, origin/main is that commit
 #    9 release    gh release create v<x.y.z> --target <that commit> --title «Version x.y» (x.y.z for a fix) - step 11
 #                 retitles it to the plugin's date version (2026.10.18e) and puts «Unraid Secretary Office x.y.z» atop the notes
@@ -112,6 +121,9 @@
 #   --no-inbox-check  step 1's look at the feedback inbox skipped - said loudly there: say why in the day's notes
 #   --no-scenarios  step 6b skipped - said loudly there and in the last lines (Tower down, a known red the release fixes
 #                   elsewhere): say why in the day's notes
+#   --without-dead-test "<reason>"   step 6c passed by although it is not green. The owner's decision alone, for this one release: never
+#                   the coordinator's or a worker's. The reason goes into the state file, the log and the last lines, and the next
+#                   release must pass the step whatever it changes (<notes_dir>/releases/dead-test-owed)
 #
 # Log: <notes_dir>/releases/<x.y.z>.log - every run appended: all it prints, the suite's
 # output and every server's answers included; the state file beside it (<x.y.z>.state). Exit: 0 done, 1 a red step,
@@ -130,8 +142,9 @@ canary_watch=300   # s: the canary's agent log without error/fatal before the ne
 
 usage() { sed -n '4p' "${BASH_SOURCE[0]}" | sed 's/^# *//' >&2; exit 2; }
 
-ver='' dry=0 dry_scen=0 no_main=0 servers_only=0 no_scenarios=0 no_inbox_check=0 fresh=0
-for a in "$@"; do
+ver='' dry=0 dry_scen=0 no_main=0 servers_only=0 no_scenarios=0 no_inbox_check=0 fresh=0 no_dead=''
+while (( $# )); do
+    a=$1; shift
     case $a in
         --dry) dry=1 ;;
         --dry-scenarios) dry=1; dry_scen=1 ;;
@@ -140,6 +153,10 @@ for a in "$@"; do
         --no-inbox-check) no_inbox_check=1 ;;
         --no-main) no_main=1 ;;
         --servers-only) servers_only=1 ;;
+        --without-dead-test)
+            no_dead=$(tr -s '[:space:]' ' ' <<<"${1:-}"); no_dead=${no_dead# }; no_dead=${no_dead% }
+            [[ ${#no_dead} -ge 10 && $no_dead != -* && $no_dead == *' '* ]] || { echo 'release: --without-dead-test needs the reason in words (and the owner'"'"'s yes for this release)' >&2; exit 2; }
+            shift ;;
         -h|--help) usage ;;
         -*) echo "release: unknown option $a" >&2; usage ;;
         *) [[ -z "$ver" ]] || usage; ver=${a#v} ;;
@@ -233,6 +250,7 @@ last_lines() {
     for n in ${flaky_notes[@]+"${flaky_notes[@]}"}; do echo "$n"; done
     for n in ${taken_notes[@]+"${taken_notes[@]}"}; do echo "$n"; done
     [[ -n "${scen_note:-}" ]] && echo "$scen_note"
+    [[ -n "${dead_note:-}" ]] && echo "$dead_note"
     return 0
 }
 
@@ -258,7 +276,7 @@ const_of() { sed -n "s/^const $1 *= *'\([^']*\)';.*/\1/p" "$2" | head -n 1; }
 plg_entity() { sed -n "s/.*ENTITY $1 *\"\([^\"]*\)\".*/\1/p" | head -n 1; }
 
 echo
-echo "=== $(date '+%Y-%m-%d %H:%M:%S') tools/release.sh $ver$( ((dry)) && echo ' --dry')$( ((dry_scen)) && echo ' --dry-scenarios')$( ((no_main)) && echo ' --no-main')$( ((servers_only)) && echo ' --servers-only')$( ((no_scenarios)) && echo ' --no-scenarios')  ($(git -C "$repo" rev-parse --short HEAD 2>/dev/null) in $repo)"
+echo "=== $(date '+%Y-%m-%d %H:%M:%S') tools/release.sh $ver$( ((dry)) && echo ' --dry')$( ((dry_scen)) && echo ' --dry-scenarios')$( ((no_main)) && echo ' --no-main')$( ((servers_only)) && echo ' --servers-only')$( ((no_scenarios)) && echo ' --no-scenarios')${no_dead:+ --without-dead-test \"$no_dead\"}  ($(git -C "$repo" rev-parse --short HEAD 2>/dev/null) in $repo)"
 (( dry )) && echo "DRY RUN: nothing is bumped, committed, pushed, released or updated; $(label "$main") is not contacted."
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -616,6 +634,55 @@ if (( ${#par_reds[@]} )); then
         last_lines
         echo "Log: $log"
         exit 1
+    fi
+fi
+
+# ---------------------------------------------------------------------------------------------------------------------
+step 6c 'server dead'
+dead_note='' dead_due='' dead_owed=$notes_dir/releases/dead-test-owed
+dead_runs=$(bash tools/scenarios/dead.sh runs)
+# due? An invented diff (USO_RELEASE_DIFF) is for dry runs only
+if [[ -s $dead_owed ]]; then
+    dead_due="the last release went out without it: $(head -n 1 "$dead_owed")"
+elif [[ -z $last_tag ]]; then
+    dead_due='no last tag: what changed can not be told'
+elif ! dead_desks=$( (( dry )) || unset USO_RELEASE_DIFF; bash tools/scenarios/prerelease.sh --since "$last_tag" --desks < /dev/null 2>&1); then
+    dead_due="what changed since $last_tag can not be told"
+elif dead_hit=$(grep -xE 'all|backup|restore' <<<"$dead_desks"); then
+    dead_due="changed since $last_tag: $(tr '\n' ' ' <<<"$dead_hit" | sed 's/^all $/what all desks share/; s/ $//')"
+fi
+h_dead=''; [[ -n $tree0 ]] && h_dead=$(rl_dead_hash "$repo" "$tree0")
+dead_take=1; (( fresh )) && dead_take=0
+dead_cmd=(bash tools/scenarios/dead.sh all "$(git rev-parse HEAD)")
+if [[ -z $dead_due ]]; then
+    dead_note="6c server dead: not needed, nothing of backup, restore or what all desks share changed since $last_tag"
+    ok "$dead_note"
+else
+    echo "   due: $dead_due"
+    if (( dry )) || [[ -n $no_dead ]]; then dead_cmd=(); else echo "   \$ ${dead_cmd[*]}   (unless a run with the same inputs passed: $dead_runs)"; fi
+    rl_dead "$dead_runs" "$h_dead" "$dead_take" ${dead_cmd[@]+"${dead_cmd[@]}"}; rc=$?
+    if (( rc == 0 )); then
+        dead_note="6c server dead: $( (( RL_DEAD_TAKEN )) && echo 'taken, same inputs - ')$RL_DEAD"
+        if (( ! dry )); then rl_state_put "$state" dead "$h_dead" green "$RL_DEAD"; rm -f "$dead_owed"; fi
+        ok "$dead_note"
+    elif [[ -n $no_dead ]]; then
+        dead_note="!!! WITHOUT THE TEST «SERVER DEAD» (--without-dead-test): $no_dead - ${RL_DEAD:-never run with this code}. The next release must pass it"
+        if (( ! dry )); then
+            rl_state_put "$state" dead "${h_dead:--}" red "WITHOUT IT: $no_dead"
+            echo "$ver, $(date '+%Y-%m-%d %H:%M'): $no_dead" > "$dead_owed" || { unbump; red "$dead_owed could not be written: the next release would not know"; }
+        fi
+        echo "   $dead_note"
+    elif (( dry )); then
+        dead_note="6c server dead (dry): would run - ${RL_DEAD:-never run with this code}"
+        echo "   $dead_note"
+    else
+        rl_state_put "$state" dead "${h_dead:--}" red "exit $rc: $RL_DEAD"
+        unbump
+        case $rc in
+            1) red "RED: $RL_DEAD" ;;
+            3) red "A TEST SERVER IS NOT BACK AS BEFORE: $RL_DEAD - bash tools/scenarios/dead.sh status, then leave" ;;
+            *) red "no verdict: $RL_DEAD" ;;
+        esac
     fi
 fi
 
