@@ -8,6 +8,9 @@
 #   2.88 No change here (backup.sh: a USB disk as an extra target in Kopia mode)
 #   2.87 Kopia's direct snapshot lists carry the context's config argument (lib/common.sh KOPIA_CFG_ARGS - «main»: none);
 #        snap_prefix uso-usb- is refused (the USB targets' copies). The extra targets (targets.ini) are the run's alone
+#   2.86.1 The Kopia policies it writes carry the ignore rules in the shape the source needs (lib/common.sh
+#        kopia_want_ignores -> rule_for_layout: one per base for a share that is one subfolder per base); settings.ini
+#        keeps them relative to the share. (backup.sh: a decided folder's note is kept until its rule is off the policy)
 #   2.86 No change here (backup.sh: a run that waited for a live fetch of the office's Jack Streamer says so)
 #   2.85 No change here (backup.sh: a stop ends the future-files find and removes the run's files in /tmp; a run's warning keyed on its item codes)
 #   2.84 The flash's Kopia policy carries what never leaves the flash (lib/common.sh FLASH_NEVER, kopia_want_ignores flash)

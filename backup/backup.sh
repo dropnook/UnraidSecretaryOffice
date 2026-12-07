@@ -26,6 +26,19 @@
 #        target_gone; its maintenance owned and checked (target_maintenance: target_maint_owner, target_maint_stale,
 #        never --safety=none). «main» not running: its new-folder notes are carried over unchanged (new_main_runs).
 #        The backup place on an extra target is tagged uso-place:1.
+#   2.86.1 Fixed (new folders, lib/common.sh new_local_run): a run that could not align a share's Kopia policy (the share
+#        skipped, not mounted, Kopia refusing the rules) forgot the note of a folder decided since - new-local.json's and,
+#        after a refusal, kept-local.json's - so its ignore rule stayed in the policy for good. The notes stay until a run
+#        has aligned the policy; once per share a run takes away what an earlier one left behind (state/new-healed.json).
+#        Fixed (ignore rules, lib/common.sh rule_for_layout): kopia_ignore is relative to the share, Kopia reads a rule
+#        from its source's top - a share that became one subfolder per base (split) sent everything its rules left out,
+#        a VM with a source of its own twice. The rules get the shape tonight's source needs (per base when split); the
+#        run sets them right before a share's, app's or VM's upload and takes the other layout's shapes away in the same
+#        change (layout_policy_align) - Kopia refusing: not uploaded. No snapshot is deleted.
+#        A rule whose first part is also one of the share's bases leaves out both readings - said as a warning when
+#        both are there (rules_readings_say; the check: drift rule_also_base / rule_also_folder). The first look that
+#        finds the rules in another layout's shape only notes it (state/layout-rules.json) and warns once
+#        (rules_not_in_force): what they leave out may lie offsite from earlier runs.
 #   2.86 A run that waited for a live fetch of the office's Jack Streamer says so (UB_ORDER "waited_live:<seconds>",
 #        lib/common.sh order_load): status.json and history "order" {code: waited_live, seconds}, one log line.
 #   2.85 A stop by signal ends the future-files find and removes the run's files in /tmp (lib/common.sh tmp_files_stop in
@@ -4828,6 +4841,13 @@ kopia_skip() { # source not backed up, without Kopia having run
     kopia_done_add "$1|0|0|$(date +%s)"; status_write
 }
 
+# layout_refused_say <what> <it|its source> [layout]  - a source left out because its ignore rules could not be set
+# right before its upload (lib/common.sh layout_policy_align)
+declare -A RULES_SAID=()        # share -> 1: its rules with two readings were said in this run
+layout_refused_say() {
+    err "$KOPIA_LABEL: $1 skipped - its ignore rules could not be set for how $2 is put together now${3:-}; what they leave out would have gone along (see $LOG_FILE)"
+}
+
 # kopia_item_one <kind> <name> <folder>  - an app's or a VM's own source
 kopia_item_one() {
     local t="$1" n="$2" f="$3" key="$1:$2" cp mp c_mp missing sh split=""
@@ -4844,6 +4864,12 @@ kopia_item_one() {
     done <<<"${ITEM_MPS[$key]}"
     if [[ -n "$missing" ]]; then
         err "Kopia does not see the mount: $missing- check that the mapping is 'Read Only - Slave'"
+        kopia_skip "$key"; return 0
+    fi
+    # 2.86.1: its own ignore rules in the shape tonight's source needs (a part in a share mounted split lies below
+    # <share>/<base>/) - never uploaded with them not in force
+    if ! layout_policy_align "$t" "$n" "$cp"; then
+        layout_refused_say "$t '$n'" "its source"
         kopia_skip "$key"; return 0
     fi
     # 2.80: the shares its parts lie in that are mounted split (<share>/<base>/<path> in its source) - said as a tag
@@ -4873,6 +4899,14 @@ kopia_share_one() {
         err "Kopia does not see the mount: $missing- check that the mapping is 'Read Only - Slave'"
         kopia_skip "$s"; return 0
     fi
+    # 2.86.1: the ignore rules in the shape tonight's source needs (lib/common.sh layout_policy_align) - a share put
+    # together differently now (split: one subfolder per base) would otherwise send what its rules leave out
+    if ! layout_policy_align share "$s" "$cp"; then
+        layout_refused_say "'$s'" "it" " (${SHARE_MOUNTED[$s]})"
+        kopia_skip "$s"; return 0
+    fi
+    # a rule that can be read two ways leaves both out - said when both are there, once a run (not per target)
+    [[ -n "${RULES_SAID[$s]:-}" ]] || { RULES_SAID[$s]=1; rules_readings_say "$s" mounted warn; }
     [[ "${SHARE_MOUNTED[$s]}" == "live" ]] && log "  (live: '$s' is read without a snapshot)"
     kopia_share_tags "$s" "${SHARE_MOUNTED[$s]}"           # 2.80: how it was put together (Mr. Restori needn't guess)
     kopia_one "$s" "$cp" "${KT_ARGS[@]}"
@@ -4946,7 +4980,7 @@ target_kopia_order() {
 # the new folders' of this run - no setup step for an extra target): the root's refused = nothing goes there (1); a
 # source whose own ignore rules are refused is left out for this target
 target_policies_align() {
-    local kind hpath share cpath key line
+    local kind hpath share cpath key line changed=""
     local -a lines=()
     kopia_policies_load
     mapfile -t lines < <(kopia_targets)
@@ -4963,6 +4997,7 @@ target_policies_align() {
         if kopia_x policy set "$KOPIA_ID:$cpath" "${KP_ARGS[@]}" >>"${LOG_FILE:-/dev/null}" 2>&1; then
             log "  $KOPIA_LABEL policy $cpath: ${KP_ARGS[*]}"
             [[ "$kind" == "flash" ]] && FLASH_NEVER_OK="yes"
+            changed=1
             continue
         fi
         if [[ "$kind" == "root" ]]; then
@@ -4976,6 +5011,11 @@ target_policies_align() {
             warn "$KOPIA_LABEL: the policy for $cpath could not be set as settings.ini wants it (see $LOG_FILE)"
         fi
     done
+    # (2.89 merge) the ignore rules went in here in the shape tonight's sources need (kopia_want_ignores - the mounts
+    # are made). Each source's upload looks once more (layout_policy_align in kopia_share_one/kopia_item_one) - at the
+    # policies as they are NOW, so it sets nothing a second time and still holds a source whose rules did not arrive
+    # (a list Kopia doesn't give: empty - every rule is set again or the source left out, never uploaded without)
+    [[ -z "$changed" ]] || kopia_policies_load
     return 0
 }
 # target_kopia_phase <id> - one extra target's Kopia step in its own context (kopia_target_use): its hold, its policies,
