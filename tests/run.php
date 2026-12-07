@@ -23011,6 +23011,17 @@ function testRestoreAcls(): void
         same('restore acl: one ACL doesn\'t fit there - the restore is fine, everything there, the other ACL kept', [0, ['ok', '', 1], 'long', $acl("$tmp/src/l/a.txt")],
             [$rc, $copy(['from' => "$tmp/src/l", 'to' => "$tmp/short/l"]), @file_get_contents("$tmp/short/l/long.txt"), $acl("$tmp/short/l/a.txt")]);
 
+        // … and in the same copy a file that can't be read (root reads everything, so a disk that ends too early: its image is
+        // cut behind the mount): the second pass ends with 23 as well, and that counts - never «ok» with a file missing
+        mkdir("$tmp/bad", 0755);
+        exec('dd if=/dev/zero of=' . $q("$tmp/bad.img") . ' bs=1M count=32 status=none && /sbin/mkfs.ext4 -q -F -b 4096 -O ^has_journal ' . $q("$tmp/bad.img") . ' && mount -o loop ' . $q("$tmp/bad.img") . ' ' . $q("$tmp/bad")
+            . ' && mkdir ' . $q("$tmp/bad/d") . ' && cp -a ' . $q("$tmp/src/l/long.txt") . ' ' . $q("$tmp/bad/d/long.txt") . ' && dd if=/dev/urandom of=' . $q("$tmp/bad/d/unread.bin") . ' bs=1M count=12 status=none'
+            . ' && sync -f ' . $q("$tmp/bad") . ' && umount ' . $q("$tmp/bad") . ' && mount -o loop,ro ' . $q("$tmp/bad.img") . ' ' . $q("$tmp/bad") . ' && truncate -s 8M ' . $q("$tmp/bad.img")
+            . ' && ! cat ' . $q("$tmp/bad/d/unread.bin") . ' >/dev/null 2>&1 && cat ' . $q("$tmp/bad/d/long.txt") . ' >/dev/null', $o, $rc);
+        $r = $copy(['from' => "$tmp/bad/d", 'to' => "$tmp/short/two"]);
+        same('restore acl: one ACL that doesn\'t fit and one file that can\'t be read - a second pass, and its 23 fails the step', [0, ['failed', 'rsync exit 23', 1], 'long', false],
+            [$rc, $r, @file_get_contents("$tmp/short/two/long.txt"), file_exists("$tmp/short/two/unread.bin")]);
+
         // 4. rsync's 23 for another reason (an attribute that doesn't fit; the file's name speaks of ACLs): failed as before, said once
         mkdir("$tmp/src/x", 0755);
         file_put_contents("$tmp/src/x/set_acl: no", 'x');
@@ -23024,7 +23035,7 @@ function testRestoreAcls(): void
             same('restore acl: is it about ACLs - ' . substr($line, 0, 40), $is, rsAclRefused("$tmp/line.txt", strlen("rsync: set_acl: from the pass before\n")));
         }
     } finally {
-        foreach (['src', 'ok', 'short', 'none', 'xfs'] as $n) {
+        foreach (['src', 'ok', 'short', 'none', 'xfs', 'bad'] as $n) {
             exec('umount ' . $q("$tmp/$n") . ' 2>/dev/null');
         }
         unset($GLOBALS['rs']['data'], $GLOBALS['rs']['job_file']);
