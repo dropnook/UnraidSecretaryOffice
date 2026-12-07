@@ -26,7 +26,7 @@
 
 # shellcheck disable=SC2034   # many variables are only used in the scripts
 
-UB_VERSION="2.88"
+UB_VERSION="2.89"
 UB_NAME="unraid-backup"
 UB_USER_SCRIPT="unraid-secretary-office_backup"   # the User Scripts entry setup.sh offers outside the plugin (was unraid-backup)
 # What the office creates in numbers is named uso-... (Unraid Secretary Office); places keep the long
@@ -2054,10 +2054,14 @@ kopia_count_load() {
     KC_SNAPS="${BASH_REMATCH[1]}"; KC_SOURCES="${BASH_REMATCH[2]}"
 }
 # kopia_count_json <by> - the record as one line of JSON (what kopia_count_load found)
+# 2.89: path_host - «main»'s filesystem repository's folder on the server (kopia_main_host_path), "" when it isn't one or
+# can't be told; the office levels «main» by it (a folder under /mnt/disks is a USB disk, never offsite)
 kopia_count_json() {
-    jq -nc --arg repo "$KOPIA_REPO_ID" --arg identity "$KOPIA_ID" --arg storage "$KOPIA_STORAGE" --arg by "$1" \
+    local ph=""
+    [[ "${KOPIA_TGT:-main}" == "main" && "$KOPIA_STORAGE" == "filesystem" ]] && ph="$(kopia_main_host_path 2>/dev/null)" || ph=""
+    jq -nc --arg repo "$KOPIA_REPO_ID" --arg identity "$KOPIA_ID" --arg storage "$KOPIA_STORAGE" --arg by "$1" --arg path_host "$ph" \
         --argjson time "$(date +%s)" --argjson snapshots "$KC_SNAPS" --argjson sources "$KC_SOURCES" \
-        '{v: 1, repo: $repo, identity: $identity, storage: $storage, time: $time, snapshots: $snapshots, sources: $sources, by: $by}'
+        '{v: 1, repo: $repo, identity: $identity, storage: $storage, path_host: $path_host, time: $time, snapshots: $snapshots, sources: $sources, by: $by}'
 }
 # kopia_count_save <by> - counted anew and kept (a new file + mv); Kopia not answering leaves the last record as it is
 kopia_count_save() {
@@ -2199,6 +2203,23 @@ kopia_held_end() {
     [[ "${DRY:-0}" == "1" || "${UB_MODE:-backup}" != "backup" ]] || rm -f "$KH_FILE"
     KH_JSON=""
 }
+# kopia_main_host_path (2.89) -> «main»'s filesystem repository's folder on the server, through the container's mappings
+# (its repository.config read as a file, no Kopia call); fails when «main» isn't a filesystem repository or no mapping
+# holds it. kopia_storage_absent's way there since 2.88, kopia-count.json's path_host since 2.89
+kopia_main_host_path() {
+    local cfgp sp i host="" bl=-1 d
+    cfgp="$(docker exec "$KOPIA_CONTAINER" sh -c 'printf %s "${KOPIA_CONFIG_PATH:-$HOME/.config/kopia/repository.config}"' 2>/dev/null)"
+    [[ "$cfgp" == /* ]] || return 1
+    sp="$(docker exec "$KOPIA_CONTAINER" cat "$cfgp" 2>/dev/null | head -c 65536 | jq -r 'select(.storage.type == "filesystem") | .storage.config.path // "" | strings' 2>/dev/null)"
+    [[ "$sp" == /* ]] || return 1
+    kopia_mounts_load
+    for i in "${!KM_DST[@]}"; do
+        d="${KM_DST[$i]}"
+        if [[ "$sp" == "$d" || "$sp" == "$d/"* ]] && (( ${#d} > bl )); then bl=${#d}; host="${KM_SRC[$i]}${sp#"$d"}"; fi
+    done
+    [[ "$host" == /* ]] || return 1
+    printf '%s' "$host"
+}
 # kopia_storage_absent (2.88, the empty-folder trap) - the repository lies in a folder of this server and that folder's
 # storage isn't there right now: a disk unplugged or not mounted leaves its mount folder empty, and Kopia, finding no
 # kopia.repository there, would call the repository emptied (kopia_gone, the hold). Then nothing Kopia says about
@@ -2210,16 +2231,8 @@ kopia_storage_absent() {
         target_storage_fs "$KOPIA_TGT" && ! target_storage_there "$KOPIA_TGT"
         return
     fi
-    local cfgp sp i host="" bl=-1 d fst
-    cfgp="$(docker exec "$KOPIA_CONTAINER" sh -c 'printf %s "${KOPIA_CONFIG_PATH:-$HOME/.config/kopia/repository.config}"' 2>/dev/null)"
-    [[ "$cfgp" == /* ]] || return 1
-    sp="$(docker exec "$KOPIA_CONTAINER" cat "$cfgp" 2>/dev/null | head -c 65536 | jq -r 'select(.storage.type == "filesystem") | .storage.config.path // "" | strings' 2>/dev/null)"
-    [[ "$sp" == /* ]] || return 1
-    kopia_mounts_load
-    for i in "${!KM_DST[@]}"; do
-        d="${KM_DST[$i]}"
-        if [[ "$sp" == "$d" || "$sp" == "$d/"* ]] && (( ${#d} > bl )); then bl=${#d}; host="${KM_SRC[$i]}${sp#"$d"}"; fi
-    done
+    local host fst
+    host="$(kopia_main_host_path)" || return 1
     [[ "$host" == "$UB_MNT"/* ]] || return 1
     while [[ ! -e "$host" && "$host" == "$UB_MNT"/*/* ]]; do host="${host%/*}"; done
     fst="$(stat -f -c %T -- "$host" 2>/dev/null)"
@@ -5633,7 +5646,7 @@ TGT_OPEN=""                     # the target whose step is going on (target_begi
 declare -gA TGT_MAINT=()        # <id> -> its repository's maintenance in this run: ok | other_owner | failed | unknown
 TGT_MAINT_PID=""; TGT_MAINT_ARG=""; TGT_MAINT_CT=""   # a maintenance going on (target_maint_run; ended by target_maint_stop)
 
-# kopia_any - something goes to Kopia: «main» switched on, or a whole Kopia target (2.87; setup.sh never loads targets)
+# kopia_any - something goes to Kopia: «main» switched on, or a whole Kopia target (2.87; setup.sh: kopia_copies, 2.89)
 kopia_any() { is_yes "${KOPIA_ENABLED:-no}" || (( ${TGT_KOPIA_N:-0} > 0 )); }
 
 # targets_load [file] -> TGT_IDS, TGT, TGT_PROBLEM, TGT_KOPIA_N. Never fails: no file = no targets.

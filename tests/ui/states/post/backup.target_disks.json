@@ -4,7 +4,7 @@
   "kopia"
  ],
  "min_bytes": 34359738368,
- "leftover_allowed": false,
+ "leftover_allowed": true,
  "server": {
   "known": true,
   "name": "Tower"

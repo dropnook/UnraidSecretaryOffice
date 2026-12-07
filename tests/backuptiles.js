@@ -605,6 +605,7 @@ same('history: a word fits its rows only', h.filter((x) => Office.fits(W('warnin
   const T3 = { id: '00c0ffee', name: 'B2', kind: 's3', mode: 'kopia', ok: true, level: 'offsite', reading: true, last: { result: 'ok', finished: NOW - 90000 } };
   const st = base();
   st.targets = [T1, T2, T3, { id: 'not-an-id', name: 'x' }];
+  st.truth = { main: { level: 'offsite', storage: 's3' } };
   B.setState(st);
   const tr = B.targetRows();
   same('targets: one row each (an id not of 8 hex left out), worst first - a problem, not current, then current («main» before the extra one)',
@@ -628,6 +629,23 @@ same('history: a word fits its rows only', h.filter((x) => Office.fits(W('warnin
   same('levels: the backup place on a USB disk → usb; a share offsite stays offsite', [rowOf(pr, 'share', 'media').level, rowOf(pr, 'share', 'appdata').level, rowOf(pr, 'share', 'Écoles').level],
     ['usb', 'offsite', 'local']);
   same('levels: their rank (usb between local and offsite)', B.LEVEL_RANK, { none: 0, local: 1, usb: 2, offsite: 3 });
+  // S1 / Q2: «main» where it lies - a folder on a USB disk is «USB disk» for its row and what it holds, never offsite
+  const mainRow = () => B.targetRows().find((r) => r.id === 'main');
+  const lvOf = (main) => { st.truth = { main, targets: [] }; B.setState(st); return [mainRow().level, rowOf(B.protRows(), 'share', 'appdata').level]; };
+  same('S1: «main» on a USB disk / on this server / in S3 / not told yet (a folder: only local; S3: offsite as before)',
+    [lvOf({ level: 'usb', storage: 'filesystem' }), lvOf({ level: 'local', storage: 'filesystem' }), lvOf({ level: 'offsite', storage: 's3' }),
+      lvOf({ level: null, storage: 'filesystem' }), lvOf({ level: null, storage: 's3' }), lvOf(undefined)],
+    [['usb', 'usb'], ['local', 'local'], ['offsite', 'offsite'], ['unknown', 'local'], ['unknown', 'offsite'], ['unknown', 'offsite']]);
+  // S5: a target's copy older than the newest run's start still counts - and says so, with that copy's time
+  const s5 = (lastStart) => { st.truth = { main: { level: 'offsite', storage: 's3' }, last_start: lastStart, targets: [{ id: T1.id, name: 'WD', level: 'usb', good: { media: NOW - 3500 } }] };
+    B.setState(st); const r = rowOf(B.protRows(), 'share', 'media'); return [r.level, r.why, r.since]; };
+  same('S5: the backup place\'s copy on the USB disk from before the newest run - usb, target_old since then; from that run - usb, nothing said',
+    [s5(NOW - 1000), s5(NOW - 5000)], [['usb', ['target_old'], NOW - 3500], ['usb', [], null]]);
+  // B2: the Kopia targets that take copies - whole, or waiting for their repository; an invalid one or a files-mode disk not
+  st.targets = [T1, T2, { ...T1, id: '0badc0de', ok: false, problem: 'invalid' }, { ...T1, id: '0ddba11a', mode: 'files' }];
+  B.setState(st);
+  same('B2: Kopia targets - whole and waiting count, invalid and files mode not', B.kopiaTargets().map((t) => t.id), ['a1b2c3d4', 'deadbeef']);
+  st.targets = [T1];
   // Kopia off, a USB target only: the tile stays (its target), «main» isn't a row
   st.settings.kopia_enabled = false;
   st.truth = {};
@@ -642,8 +660,10 @@ same('history: a word fits its rows only', h.filter((x) => Office.fits(W('warnin
     ['plain', 'plain', null, null, null]);
   same('wizard: a leftover only with leftover_allowed (its own sentence), the office\'s disk only when it can tell whose',
     [B.twFormattable(d('leftover'), { leftover_allowed: false }), B.twFormattable(d('leftover'), {}), B.twFormattable(d('leftover'), { leftover_allowed: true }),
-      B.twFormattable(d('uso', { uso: { whose: 'unknown' } }), {}), B.twFormattable(d('uso', { uso: { whose: 'other_server' } }), {})],
-    [null, null, 'leftover', null, 'uso']);
+      B.twFormattable(d('uso', { uso: { whose: 'unknown' } }), {}), B.twFormattable(d('uso', { uso: { whose: 'other_server' } }), {}),
+      B.twFormattable(d('uso', { uso: { whose: 'mine' } }), {}), B.twFormattable(d('uso', { uso: { whose: 'other_target' } }), {}),
+      B.twFormattable(d('uso', { uso: { whose: 'new_kind' } }), {}), B.twFormattable(d('uso', { uso: {} }), {})],
+    [null, null, 'leftover', null, 'uso', 'uso', 'uso', null, null]);
   same('wizard: the verdict\'s words', [B.twVerdictKey({ state: 'empty', why: 'table_empty' }), B.twVerdictKey({ state: 'empty', why: 'blank' }),
     B.twVerdictKey({ state: 'uso', uso: { whose: 'mine' } }), B.twVerdictKey({ state: 'odd' }), B.twVerdictKey({ state: 'leftover' })],
     ['tdisk.verdict.empty_table', 'tdisk.verdict.empty_blank', 'tdisk.verdict.uso_mine', 'tdisk.verdict.unreadable', 'tdisk.verdict.leftover']);

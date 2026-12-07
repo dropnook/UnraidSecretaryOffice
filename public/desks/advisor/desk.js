@@ -956,10 +956,17 @@ function kopiaIntro(x) {
  * repository always lies in its own folder kopia/ on the disk (the server sets storage and path), so there only the
  * password is typed. Plain words and the explicit word first, as for «main»'s; afterwards that target's recovery sheet
  */
-function targetRepo(id) {
+async function targetRepo(id, root, again) {
   const x = state && state.externals ? state.externals.kopia : null;
   const waiting = x && x.kopia && Array.isArray(x.kopia.targets_waiting) ? x.kopia.targets_waiting : [];
   const t = waiting.find((w) => w && w.id === id);
+  // not (yet) among the waiting ones: once more a fresh look before «gone» - his look may have begun a moment before
+  // the target was written
+  if (x && x.there && !t && !again) {
+    await load(true);
+    if (view === root) await targetRepo(id, root, true);
+    return;
+  }
   if (!x || !x.there || !t) {
     Office.dialog({ title: T('kr.title'), body: callout(T(!x || !x.there ? 'kr.target_no_kopia' : 'kr.target_gone'), true), buttons: [{ text: Office.t('common.close') }] });
     return;
@@ -1478,10 +1485,14 @@ Office.desk({
   async mount(root, sub) {
     view = root;
     render();
-    await load(false);
-    // #/advisor/repo/<id>: a backup target's own repository (Mr. Backupsy's «Targets», right after a USB disk was formatted)
+    // #/advisor/repo/<id>: a backup target's own repository (Mr. Backupsy's «Targets», right after a USB disk was
+    // formatted). What waits for a repository must be today's: the formatting never asked him to look, so his kept state
+    // doesn't know the new target yet - a fresh look first (review B1), and the dialog only on this very page
     const m = /^repo\/([0-9a-f]{8})$/.exec(sub || '');
-    if (m && view === root) targetRepo(m[1]);
+    if (!m) { await load(false); return; }
+    Office.toast(T('kr.target_looking'));
+    await load(true);
+    if (view === root) await targetRepo(m[1], root);
   },
   unmount() { view = null; },
   poll() { load(false); },

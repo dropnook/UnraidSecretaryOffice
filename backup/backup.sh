@@ -1,6 +1,9 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - backup.sh                       Version 2.88 - 2026-12-06
+# unraid-backup - backup.sh                       Version 2.89 - 2026-12-07
+#   2.89 state/kopia-count.json carries path_host: «main»'s filesystem repository's folder on the server (lib/common.sh
+#        kopia_main_host_path, the way kopia_storage_absent already went) - the office levels «main» by it. setup.sh:
+#        a Kopia target alone (a USB disk) takes the shares in mode kopia (kopia_copies)
 #   2.88 A USB disk as an extra target in Kopia mode (lib/common.sh section 14, the storage seam): the engine mounts the
 #        disk itself (plain XFS, by its filesystem's UUID) at /mnt/addons/<office>/targets/<id> for the target's step and
 #        unmounts it afterwards; identity = fs_uuid + the marker .uso-target.json (target id + this server's id, computed

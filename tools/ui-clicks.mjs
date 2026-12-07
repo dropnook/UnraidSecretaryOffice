@@ -1873,8 +1873,11 @@ async function usbWizard(browser) {
   const disks = read('post/backup.target_disks.json');
   const adv = read('advisor.json');
   const kx = adv.externals.kopia;
-  h.setState('advisor', { ...adv, externals: { ...adv.externals, kopia: { ...kx, running: true,
-    kopia: { ...kx.kopia, targets_waiting: [...kx.kopia.targets_waiting, { id: '0badc0de', name: 'Expansion HDD', kind: 'usb' }] } } } });
+  // the Consultant's kept state is from before the formatting (it never asks him to look): only a new look knows the
+  // new target (review B1) - the page must ask for one, a kept state alone ends in «doesn't wait (any more)»
+  const advWith = (fresh) => ({ ...adv, externals: { ...adv.externals, kopia: { ...kx, running: true,
+    kopia: { ...kx.kopia, targets_waiting: fresh ? [...kx.kopia.targets_waiting, { id: '0badc0de', name: 'Expansion HDD', kind: 'usb' }] : kx.kopia.targets_waiting } } } });
+  h.setState('advisor', ({ fresh }) => advWith(fresh));
   let repoReq = null;
   h.setPost('advisor.kopia_repo', (d) => { repoReq = d; return { facts: { server: 'Tower', target: '0badc0de', target_name: 'Expansion HDD', target_kind: 'usb', storage: 'filesystem',
     path: '/uso-targets/0badc0de/kopia', disk: { label: 'USO-0bad', folder: 'kopia' }, repo: 'a1b2c3d4e5f60718', client: 'root@kopia', time: Math.floor(Date.now() / 1000) } }; });
@@ -1891,7 +1894,23 @@ async function usbWizard(browser) {
       const waitDlg = (re, ms = 8000) => page.waitForFunction((src) => new RegExp(src).test((document.querySelector('#sso-dialog-backdrop:not([hidden]) #sso-dialog') || {}).innerText || ''), re.source, { timeout: ms })
         .then(() => true, () => false);
       const lastBtn = '#sso-dialog-foot button:last-child';
-      const wide = async (what) => { if (await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)) fail(`${at}, ${what}: the page scrolls sideways`); };
+      // nothing wider than the window: the page, and in an open dialog nothing that runs out of it
+      const wide = async (what) => { res.tested++; const w = await page.evaluate(() => {
+        const d = document.querySelector('#sso-dialog-backdrop:not([hidden]) #sso-dialog');
+        const r = d && d.getBoundingClientRect();
+        return { page: document.documentElement.scrollWidth > window.innerWidth + 1,
+          out: r ? [...d.querySelectorAll('*')].filter((e) => { const b = e.getBoundingClientRect(); return b.width && b.right > r.right + 1; }).map((e) => `${e.tagName}.${e.className}`).slice(0, 3) : [] };
+      }); if (w.page || w.out.length) fail(`${at}, ${what}: wider than the window (${JSON.stringify(w)})`); };
+      const addOpts = () => page.evaluate(() => [...document.querySelectorAll('#sso-dialog .bk-target-opt')].map((n) => [n.tagName, n.getAttribute('href'), n.querySelector('strong').textContent]));
+      const openDisks = async () => {           // a new visit: «Add target…» → USB disk → the list
+        await page.goto('about:blank');
+        await page.goto(`${h.url}#/backup/setup/targets`, { waitUntil: 'load' });
+        await page.waitForFunction(() => [...document.querySelectorAll('#sso-desk button')].some((b) => /^Add target/.test(b.textContent)), null, { timeout: 15000 });
+        await page.click('#sso-desk button:has-text("Add target")');
+        await page.click('#sso-dialog .bk-target-opt >> nth=0');
+        return waitDlg(/Other disks|Can become a backup target/);
+      };
+      const pickDisk = async (name) => { await page.click(`#sso-dialog label.bk-tw-disk:has-text("${name}") input`); await page.click(lastBtn); return waitDlg(/What will be formatted/); };
 
       // the overview: the tile «Targets» and the old route
       await page.goto(`${h.url}#/backup/kopia`, { waitUntil: 'load' });
@@ -1901,6 +1920,7 @@ async function usbWizard(browser) {
       const shown = await page.evaluate(() => [...document.querySelectorAll('#sso-desk [data-sections-body] .section-head')].map((n) => n.innerText.split('\n').filter((l) => !/All$/.test(l.trim()))[0] || ''));       // a phone's head starts with «◂ All»
       res.tested++;
       if (shown.length !== 1 || !/^Targets/.test(shown[0] || '')) fail(`${at}: #/backup/kopia doesn't show the section «Targets» alone (${JSON.stringify(shown)})`);
+      await wide('the overview\'s «Targets»');
 
       // the setup's step
       await page.goto(`${h.url}#/backup/setup/targets`, { waitUntil: 'load' });
@@ -1912,22 +1932,41 @@ async function usbWizard(browser) {
       }
       if (!/Newly plugged in: Expansion HDD/.test(words)) fail(`${at}: the newly plugged disk is not said`);
       await wide('step «Targets»');
+      // the bar «n proposals»: at the page's end it hides nothing of the step
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+      await page.waitForTimeout(250);
+      const under = await page.evaluate(() => {
+        const bar = document.querySelector('.selbar');
+        if (!bar) return null;
+        const r = bar.getBoundingClientRect();
+        return [...document.querySelectorAll('#sso-desk p, #sso-desk small, #sso-desk button, #sso-desk .row, #sso-desk label')].filter((e) => { const b = e.getBoundingClientRect();
+          return b.width && b.height && b.bottom > r.top && b.top < r.bottom && b.right > r.left && b.left < r.right; }).map((e) => e.textContent.trim().slice(0, 40));
+      });
+      res.tested++;
+      if (!under || under.length) fail(`${at}: the bar lies over the step «Targets» at the page's end, or there is none (${JSON.stringify(under)})`);
+      await page.evaluate(() => window.scrollTo(0, 0));
 
       // «Add target…» → USB disk → the disks
       await page.click('#sso-desk button:has-text("Add target")');
-      await waitDlg(/Cloud or S3/);
-      const opts = await page.evaluate(() => [...document.querySelectorAll('#sso-dialog .bk-target-opt')].map((n) => [n.tagName, n.getAttribute('href'), n.querySelector('strong').textContent]));
-      res.tested++;
-      if (JSON.stringify(opts.map((o) => o[2])) !== JSON.stringify(['USB disk', 'Cloud or S3', 'Folder on the network', 'Another office (partner)'])
-        || opts[1][1] !== '#/advisor' || opts[3][1] !== '#/caretaker') fail(`${at}: «Add target…» options (${JSON.stringify(opts)})`);
+      await waitDlg(/Another office/);
+      const opts = await addOpts();
+      res.tested++;       // only what really adds a target (review Q4: no cloud, no network folder yet)
+      if (JSON.stringify(opts.map((o) => o[2])) !== JSON.stringify(['USB disk', 'Another office (partner)']) || opts[1][1] !== '#/caretaker') fail(`${at}: «Add target…» options (${JSON.stringify(opts)})`);
       await page.click('#sso-dialog .bk-target-opt >> nth=0');
       const listed = await waitDlg(/Can become a backup target/);
       const d1 = await dlg();
       const radios = await page.evaluate(() => [...document.querySelectorAll('#sso-dialog input[name=bk-tw-disk]')].map((r) => [r.checked, r.closest('label').innerText.split('\n')[0]]));
       res.tested++;
-      if (!listed || radios.length !== 1 || !radios[0][0] || !/Expansion HDD/.test(radios[0][1])) fail(`${at}: the disks to pick (${JSON.stringify(radios)})`);
+      // two can: the blank one and the leftover (its own sentence, never «empty») - so none is picked unasked
+      if (!listed || radios.length !== 2 || radios.some((r) => r[0]) || !/Expansion HDD/.test(radios[0][1]) || !/My Passport/.test(radios[1][1])) fail(`${at}: the disks to pick (${JSON.stringify(radios)})`);
+      const oldRow = await page.evaluate(() => ([...document.querySelectorAll('#sso-dialog label.bk-tw-disk')].find((l) => /My Passport/.test(l.innerText)) || {}).innerText || '');
       res.tested++;
-      if (!/Not empty in the plain sense/.test(d1) || !/the office does not format this disk/.test(d1) || !/Found: a file system \(ntfs\) «Fotos»/.test(d1)
+      if (!/the disk is not blank/.test(oldRow) || /\bempty\b/i.test(oldRow)) fail(`${at}: the leftover's row (${oldRow.slice(0, 200)})`);
+      const a11y = await page.evaluate(() => { const g = document.querySelector('#sso-dialog fieldset'); return [!!g, g && g.querySelector('legend') ? g.querySelector('legend').textContent : '', g ? g.querySelectorAll('input[type=radio]').length : 0]; });
+      res.tested++;
+      if (!a11y[0] || !a11y[1] || a11y[2] !== 2) fail(`${at}: the disks are no named radio group (${JSON.stringify(a11y)})`);
+      res.tested++;
+      if (!/the office does not format this disk/.test(d1) || !/Found: a file system \(ntfs\) «Fotos»/.test(d1)
         || !/A USB stick or memory card/.test(d1) || !/The disk is asleep/.test(d1) || !/not against fire, theft/.test(d1)) fail(`${at}: the other disks' reasons or the honest sentence missing (${d1.slice(0, 400)})`);
       // «Wake and look»: only that disk's hint
       const before = posted('backup.target_disks').length;
@@ -1937,10 +1976,38 @@ async function usbWizard(browser) {
       res.tested++;
       if (!woke.length || woke[woke.length - 1].wake !== true || woke[woke.length - 1].hint !== 'usb-3c4d5e6f7081') fail(`${at}: «Wake and look» didn't send that disk's hint (${JSON.stringify(woke)})`);
       await wide('the disks');
-      // Next → the facts, the mode, the word
-      await page.click(lastBtn);
-      await waitDlg(/What will be formatted/);
+      // Next → the facts, the mode, the word. First the other disk, then Back: its name never stays for this one (S4)
+      await pickDisk('My Passport');
+      const nameA = await page.inputValue('#bk-tw-name');
+      const dA = await dlg();
+      await wide('the confirmation');
+      await page.click('#sso-dialog-foot button:first-child');
+      await waitDlg(/Can become a backup target/);
+      await pickDisk('Expansion HDD');
+      const nameB = await page.inputValue('#bk-tw-name');
+      res.tested++;
+      if (nameA !== 'My Passport 25E2' || nameB !== 'Expansion HDD') fail(`${at}: «Back» and another disk - the proposed names (${nameA} / ${nameB})`);
+      res.tested++;
+      if (!/no partition, no file system recognised/.test(dA) || /On it now\s+nothing/.test(dA)) fail(`${at}: the leftover's facts say «nothing» is on it (${dA.slice(0, 300)})`);
+      res.tested++;
+      if (await page.evaluate(() => !document.querySelector('#sso-dialog label[for="bk-tw-name"]'))) fail(`${at}: the name's label isn't its input's`);
+      // a name the user typed stays, whatever disk
+      await page.fill('#bk-tw-name', 'Cellar');
+      await page.click('#sso-dialog-foot button:first-child');
+      await waitDlg(/Can become a backup target/);
+      await pickDisk('My Passport');
+      const typed = await page.inputValue('#bk-tw-name');
+      res.tested++;
+      if (typed !== 'Cellar') fail(`${at}: a typed name is lost with another disk (${typed})`);
+      // Escape, and a new wizard: the old pick and name are gone
+      await page.keyboard.press('Escape');
+      await openDisks();
+      const kept = await page.evaluate(() => document.querySelectorAll('#sso-dialog input[name=bk-tw-disk]:checked').length);
+      await pickDisk('Expansion HDD');
+      res.tested++;
+      if (kept || (await page.inputValue('#bk-tw-name')) !== 'Expansion HDD') fail(`${at}: a new wizard starts with the last one's pick or name`);
       const d2 = await dlg();
+      await wide('the confirmation of the blank disk');
       const modes = await page.evaluate(() => [...document.querySelectorAll('#sso-dialog input[name=bk-tw-mode]')].map((r) => [r.checked, r.disabled]));
       const off = await page.evaluate(() => document.querySelector('#sso-dialog-foot button:last-child').disabled);
       res.tested++;
@@ -1948,6 +2015,13 @@ async function usbWizard(browser) {
       res.tested++;
       if (!/Serial number/.test(d2) || !/NAAB1234/.test(d2) || !/Everything on this disk will be deleted/.test(d2) || !/not yet available/.test(d2) || !off) fail(`${at}: the facts, the warning or «Format» on before the tick (${d2.slice(0, 300)})`);
       await page.check('#sso-dialog .bk-tw-tick input');
+      // refused: the message stays in this dialog, nothing closes, nothing goes on
+      h.setPost('backup.target_format', () => ({ ok: false, error: { key: 'target_format_changed', params: {} } }));
+      await page.click(lastBtn);
+      const refused = await waitDlg(/The disk is no longer what was shown here/);
+      res.tested++;
+      if (!refused || !/What will be formatted/.test(await dlg())) fail(`${at}: a refused formatting (${(await dlg()).slice(0, 200)})`);
+      h.setPost('backup.target_format', null);
       await page.click(lastBtn);
       const done = await waitDlg(/is ready/, 15000);
       const fmt = posted('backup.target_format').pop() || {};
@@ -1981,15 +2055,8 @@ async function usbWizard(browser) {
       if (!back.includes('#/backup/setup/targets')) fail(`${at}: the done dialog has no way back to «Targets» (${JSON.stringify(back)})`);
       repoReq = null;
 
-      // a leftover the agent allows: its own sentence, leftover_ok sent
-      h.setPost('backup.target_disks', () => ({ ...disks, leftover_allowed: true }));
-      await page.goto('about:blank');
-      await page.goto(`${h.url}#/backup/setup/targets`, { waitUntil: 'load' });
-      await page.waitForFunction(() => [...document.querySelectorAll('#sso-desk button')].some((b) => /^Add target/.test(b.textContent)), null, { timeout: 15000 });
-      await page.click('#sso-desk button:has-text("Add target")');
-      await waitDlg(/Cloud or S3/);
-      await page.click('#sso-dialog .bk-target-opt >> nth=0');
-      await waitDlg(/Can become a backup target/);
+      // a leftover (the owner's word of 2026-12-07: allowed after its own sentence and tick), leftover_ok sent
+      await openDisks();
       await page.click('#sso-dialog label.bk-tw-disk:has-text("My Passport") input');
       await page.click(lastBtn);
       const left = await waitDlg(/I know this disk is not blank/);
@@ -2001,8 +2068,60 @@ async function usbWizard(browser) {
       const lf = posted('backup.target_format').pop() || {};
       res.tested++;
       if (lf.disk !== 'k-old' || lf.leftover_ok !== true) fail(`${at}: the leftover's request (${JSON.stringify(lf)})`);
-      h.setPost('backup.target_disks', null);
       await page.click('#sso-dialog-foot button:first-child');
+      // the switch off (leftover_allowed false): no choice, its reason instead
+      h.setPost('backup.target_disks', () => ({ ...disks, leftover_allowed: false }));
+      await openDisks();
+      const noLeft = await page.evaluate(() => [...document.querySelectorAll('#sso-dialog label.bk-tw-disk')].map((l) => l.innerText.split('\n')[0]));
+      res.tested++;
+      if (noLeft.length !== 1 || !/Expansion/.test(noLeft[0]) || !/Not empty in the plain sense/.test(await dlg())) fail(`${at}: a leftover not allowed is offered, or its reason missing (${JSON.stringify(noLeft)})`);
+
+      // the office's own disk: whose it is and its last copy named, wipe_uso sent; an unknown owner is no choice
+      const uso = (key, model, whose) => ({ ...disks.disks[0], key, model, hint: `usb-${key}`, verdict: { state: 'uso', why: 'marker', found: [], uso: { id: 'c0ffee00', mode: 'kopia', whose, server_name: 'Vault', last_write: 1791000000 } } });
+      h.setPost('backup.target_disks', () => ({ ...disks, disks: [uso('k-uso', 'Backup Plus', 'other_server'), uso('k-odd', 'Odd One', 'a_new_kind')] }));
+      await openDisks();
+      const own = await page.evaluate(() => [...document.querySelectorAll('#sso-dialog label.bk-tw-disk')].map((l) => l.innerText.split('\n')[0]));
+      res.tested++;
+      if (own.length !== 1 || !/Backup Plus/.test(own[0])) fail(`${at}: the office's disks to pick (${JSON.stringify(own)})`);
+      await page.click(lastBtn);
+      await waitDlg(/What will be formatted/);
+      const du = await dlg();
+      res.tested++;
+      if (!/This disk holds backups of «Vault» \(last copy: (?!never)/.test(du)) fail(`${at}: the office's own disk - whose and its last copy (${du.slice(-400)})`);
+      await page.check('#sso-dialog .bk-tw-tick input');
+      // … and that job fails: its reason, never «ready»
+      const job = read('post/backup.target_format_job.json').job;
+      h.setPost('backup.target_format_job', () => ({ job: { ...job, result: 'failed', reason: 'target_format_interrupted', reason_params: {}, wiped: false } }));
+      await page.click(lastBtn);
+      const failed = await waitDlg(/The formatting was stopped/, 15000);
+      const uf = posted('backup.target_format').pop() || {};
+      res.tested++;
+      if (uf.disk !== 'k-uso' || uf.wipe_uso !== true || uf.leftover_ok !== false) fail(`${at}: the office's own disk - the request (${JSON.stringify(uf)})`);
+      res.tested++;
+      if (!failed || !/Nothing was written/.test(await dlg())) fail(`${at}: a failed job (${(await dlg()).slice(0, 300)})`);
+      // no end seen (the job unknown): the state is unknown, never «didn't work»
+      h.setPost('backup.target_disks', null);
+      h.setPost('backup.target_format_job', () => ({ ok: false, error: { key: 'unknown_target', params: { target: '0badc0de' } } }));
+      await openDisks();
+      await pickDisk('Expansion HDD');
+      await page.check('#sso-dialog .bk-tw-tick input');
+      await page.click(lastBtn);
+      const unknown = await waitDlg(/The state is unknown/, 15000);
+      res.tested++;
+      if (!unknown || /No backup target was created/.test(await dlg())) fail(`${at}: a job with no end seen (${(await dlg()).slice(0, 300)})`);
+      // hidden while it runs: no dialog comes back by itself
+      h.setPost('backup.target_format_job', () => ({ job: { ...job, result: 'running', stage: 'mkfs', finished: null } }));
+      await openDisks();
+      await pickDisk('Expansion HDD');
+      await page.check('#sso-dialog .bk-tw-tick input');
+      await page.click(lastBtn);
+      await waitDlg(/Formatting/);
+      const live = await page.evaluate(() => { const n = document.querySelector('#sso-dialog [aria-live]'); return n ? n.textContent : ''; });
+      await page.click('#sso-dialog-foot button:has-text("Hide")');
+      await page.waitForTimeout(2600);
+      res.tested++;
+      if (!live || (await dlg())) fail(`${at}: hiding the progress (${JSON.stringify(live)}, ${(await dlg()).slice(0, 120)})`);
+      h.setPost('backup.target_format_job', null);
 
       // «Remove target…»
       await page.goto('about:blank');

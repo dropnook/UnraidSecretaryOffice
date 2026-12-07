@@ -260,6 +260,7 @@ td.bk-filter-none{padding:6px 10px; font-weight:400; white-space:normal}
 .bk-target-opt span{font-size:12.5px; color:var(--ink2); line-height:1.45}
 .bk-tw p{margin:0 0 8px; line-height:1.45}
 .bk-tw .field-title{margin:12px 0 6px}
+.bk-tw-group{margin:0; padding:0; border:0; min-width:0}
 .bk-tw .check{margin:0 0 8px}
 .bk-tw .check small{display:block; margin-top:2px; color:var(--ink2); line-height:1.45}
 .bk-tw-other{padding:6px 0 6px 10px; border-left:3px solid var(--line); margin:0 0 8px}

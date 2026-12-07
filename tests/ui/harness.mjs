@@ -137,7 +137,7 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
  * Start the harness. opts: port (0 = any free one), statesDir or states (default tests/ui/states), host (the server's
  * name, default Tower), demo (true: tests/ui/demo, its
  * times moved to now), later (ms: the shown desk's look comes stale and the new one that many ms later - off by default).
- * alias: {name: file} (see above). agent: the messenger away (see agent()). Returns { url, posts, close(), setPost(action, fn), setState(desk, state),
+ * alias: {name: file} (see above). agent: the messenger away (see agent()). Returns { url, posts, close(), setPost(action, fn), setState(desk, state | ({fresh}) => state),
  * setAgent(agent) }.
  */
 export async function startHarness(opts = {}) {
@@ -163,8 +163,10 @@ export async function startHarness(opts = {}) {
   const overrides = new Map();
   const looks = new Map();          // desk[/part] -> how often asked: each look a second newer
   const posts = [];
-  const stateOf = (name) => {
-    if (overrides.has(name)) return overrides.get(name);
+  // an override may be a function of the look: ({fresh}) => state - fresh when the page asked for a new look (fresh or
+  // wait), so a test can serve a kept state that is behind and a new look that isn't (the Consultant after a formatting)
+  const stateOf = (name, how = {}) => {
+    if (overrides.has(name)) { const o = overrides.get(name); return typeof o === 'function' ? o(how) : o; }
     const s = readJson(path.join(statesDir, `${alias[name] || name}.json`));
     // the demo's times as if looked at just now (the relative words - «2 days ago», «running for 6 min» - stay as written)
     return renamed(opts.demo && s && typeof s.time === 'number' ? moveTimes(s, stamp - 5 - s.time) : s, opts.names);
@@ -224,7 +226,7 @@ ${js.map((f) => `<script src="${esc(BASE + f)}?v=${stamp}"></script>`).join('\n'
     let share = q.get('share') || '';       // a part kept per share (src/api.php apiPartOfShare()): <desk>-<part>-<share>.json
     for (const [a, b] of opts.names || []) if (share === b) share = a;      // the page asks by the name it was shown, the file has the family's
     const name = part ? `${desk}-${part}${share ? '-' + share : ''}` : desk;
-    const s = stateOf(name);
+    const s = stateOf(name, { fresh: !!(q.get('fresh') || q.get('wait')) });
     const n = (looks.get(name) || 0) + 1;
     looks.set(name, n);
     let data = s;

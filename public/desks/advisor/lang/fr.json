@@ -529,6 +529,7 @@
   "kr.target": "Destination de sauvegarde",
   "kr.target_no_kopia": "Le conteneur de Kopia n'est pas là ou ne tourne pas — c'est en lui que naît le dépôt d'une destination de sauvegarde. «Personnel externe» → Kopia montre comment l'installer.",
   "kr.target_gone": "Cette destination de sauvegarde n'attend pas (ou plus) de dépôt — elle en a un, ou elle a été retirée. Chez Monsieur Backupsi, «Configurer…» → «Destinations» les montre toutes.",
+  "kr.target_looking": "Un instant, je regarde ce qui attend un dépôt …",
   "kr.target_intro": "La destination de sauvegarde «{name}» attend encore son dépôt Kopia. Crée-le ici — ou connecte celui qui existe — avec les mêmes étapes que le dépôt propre de Kopia.",
   "kr.target_intro_usb": "Le disque USB «{name}» est formaté. Kopia y crée maintenant son dépôt, chiffré avec un mot de passe que tu choisis. Rien n'y est copié avant.",
   "kr.target_how": "Le mot de passe passe une fois par la RAM directement à Kopia ; le secrétariat ne le stocke nulle part. Kopia garde la connexion dans un fichier de configuration propre à cette destination, à côté de ses autres réglages.",

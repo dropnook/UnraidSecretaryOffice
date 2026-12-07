@@ -1294,8 +1294,19 @@ function truth() {
     away: state && state.offsite && state.offsite.unreachable_since ? state.offsite.unreachable_since : null,
     // 2.0.0: the extra targets - each with its level and what arrived there ({id, name, level, good: {source: time}})
     targets: (Array.isArray(t.targets) ? t.targets : []).filter((x) => x && typeof x === 'object' && x.good && typeof x.good === 'object'),
+    // where «main» lies (S1: a folder on a USB disk is «USB disk», never offsite; null: not told yet) and its storage type
+    mainLevel: mainLevel(),
+    mainStorage: t.main && typeof t.main.storage === 'string' ? t.main.storage : '',
+    lastStart: typeof t.last_start === 'number' ? t.last_start : 0,      // the newest run's start (S5)
   };
 }
+/** Where «main»'s copies lie: usb | local | offsite, null while it can't be told (the agent's backupMainLevel()) */
+function mainLevel() {
+  const m = state && state.truth && state.truth.main;
+  return m && ['usb', 'local', 'offsite'].includes(m.level) ? m.level : null;
+}
+/** «main»'s level for a row: where it lies, else as before - a folder whose place is unknown only local (backupMainProtLevel()) */
+const mainProtLevel = (t) => t.mainLevel || (t.mainStorage === 'filesystem' ? 'local' : 'offsite');
 /** Kopia's part of a row — a good copy of its source there (`last` as the state gives it: {ok, good}) → {offsite, why, since} */
 function kopiaTruth(t, last) {
   if (t.held) return { offsite: false, why: 'kopia_held', since: null };
@@ -1321,11 +1332,25 @@ function levelTruth(set, t, share, last, src) {
     const k = kopiaTruth(t, last);
     if (k.why) out.why.push(k.why);
     out.since = k.since;
-    if (k.offsite) out.level = 'offsite';
+    if (k.offsite) out.level = mainProtLevel(t);
   }
-  // 2.0.0: what arrived at an extra target raises the level to the target's (a USB disk: «USB disk», never offsite)
-  if (t.runs && src) {
-    (t.targets || []).forEach((tg) => { if (tg.good[src] && (LEVEL_RANK[tg.level] || 0) > (LEVEL_RANK[out.level] || 0)) out.level = tg.level; });
+  // 2.0.0: what arrived at an extra target raises the level to the target's (a USB disk: «USB disk», never offsite);
+  // S5: a copy older than the newest run's start raises it too, but says so (target_old, since: that copy)
+  const srcs = (Array.isArray(src) ? src : [src]).filter(Boolean);          // the sources that hold it (an app's or VM's own, its share)
+  if (t.runs && srcs.length) {
+    let old = null;
+    (t.targets || []).forEach((tg) => {
+      const when = Math.max(0, ...srcs.map((x) => tg.good[x] || 0));
+      if (!when) return;
+      const r = LEVEL_RANK[tg.level] || 0;
+      if (t.lastStart && when < t.lastStart) {
+        if (!old || r > (LEVEL_RANK[old.level] || 0) || (tg.level === old.level && when > old.when)) old = { level: tg.level, when };
+      } else if (r > (LEVEL_RANK[out.level] || 0)) out.level = tg.level;
+    });
+    if (old && (LEVEL_RANK[old.level] || 0) > (LEVEL_RANK[out.level] || 0)) {
+      out.level = old.level;
+      if (out.since === null) { out.why.push('target_old'); out.since = old.when; }
+    }
   }
   return out;
 }
@@ -1348,12 +1373,12 @@ function protRows() {
     const set = shareLevel(s, kopiaOn);
     const lt = levelTruth(set, t, s.flash ? null : s.name, s.last, s.flash ? 'flash' : s.name);
     const tiles = [];
-    if (s.mode === 'kopia' && kopiaOn) tiles.push('kopia');
+    if (s.mode === 'kopia' && (kopiaOn || kopiaTargets().length)) tiles.push('kopia');
     if (s.flash) tiles.push('flash');
     const pt = s.flash || lt.level === 'none' ? { reached: [], missed: [] } : protPartnerTruth('share', s);
     rows.push({ kind: 'share', id: s.flash ? '\u0000flash' : s.name, name: s.flash ? T('flash') : s.name, x: s, ...lt, off: lt.level === 'none', tiles,
       partners: pt.reached, missed: pt.missed,
-      hay: [s.flash ? T('flash') : s.name, word(lt.level), s.mode === 'kopia' && !kopiaOn ? T('mode_kopia_off') : '', s.method === 'live' ? T('live') : '',
+      hay: [s.flash ? T('flash') : s.name, word(lt.level), s.mode === 'kopia' && !kopiaOn && !kopiaTargets().length ? T('mode_kopia_off') : '', s.method === 'live' ? T('live') : '',
         ...(s.locations || []), ...partnerHay(lt.level, pt.reached)] });
   });
   // a share new (or renamed) since the setup: not backed up at all until the setup takes it (the truth review T07)
@@ -1378,7 +1403,9 @@ function protRows() {
   (state.vms || []).forEach((v) => {
     const set = vmLevel(v, kopiaOn);
     const vi = kopiaOn ? itemOf('vm', v.name) : null;
-    const lt = levelTruth(set, t, v.share, vi ? vi.last : shareLast(v.share), vi ? 'vm:' + v.name : v.share);
+    // at the targets: its own source, or its share's unless its folder is left out there («main» off: the state names no
+    // own sources, either may have it - review B2)
+    const lt = levelTruth(set, t, v.share, vi ? vi.last : shareLast(v.share), vi ? 'vm:' + v.name : [...(kopiaOn ? [] : ['vm:' + v.name]), vmLeftOut(v) ? null : v.share]);
     const pools = [...new Set((v.own || []).map((d) => String(d).split('/')[0]))];
     const pt = lt.level === 'none' ? { reached: [], missed: [] } : protPartnerTruth('vm', v);
     rows.push({ kind: 'vm', id: 'vm:' + v.name, name: v.name, x: v, ...lt, off: !v.configured || lt.level === 'none', tiles: ['vms', ...(set === 'offsite' ? ['kopia'] : [])],
@@ -1392,7 +1419,7 @@ function protRows() {
       const ai = kopiaOn ? itemOf('app', a.name) : null;
       const set = ai && placeSet !== 'offsite' ? 'offsite' : placeSet;
       // its own Kopia source takes its package along; else it is the backup place's share
-      const lt = ai ? levelTruth(set, t, place, ai.last, 'app:' + a.name) : levelTruth(set, t, place, shareLast(place), place);
+      const lt = ai ? levelTruth(set, t, place, ai.last, 'app:' + a.name) : levelTruth(set, t, place, shareLast(place), [...(kopiaOn ? [] : ['app:' + a.name]), place]);
       const tiles = ['apps'];
       if (a.files.some((f) => f.what === 'dump')) tiles.push('dumps');
       if (set === 'offsite') tiles.push('kopia');
@@ -1535,7 +1562,8 @@ function protection() {
       const modeCell = el('td');
       // the same labels as everywhere in the office: offsite / only local / not backed up - «+ partner» when it goes to one
       modeCell.appendChild(protChip(r));
-      if (s.mode === 'kopia' && !kopiaOn) modeCell.append(' ', chip(T('mode_kopia_off'), 'warn'));
+      // «Kopia off» only when nothing takes Kopia copies: a USB disk target alone takes them (review B2)
+      if (s.mode === 'kopia' && !kopiaOn && !kopiaTargets().length) modeCell.append(' ', chip(T('mode_kopia_off'), 'warn'));
       if (s.method === 'live') modeCell.append(' ', chip(T('live'), 'warn', T('live_hint')));
       const pol = s.mode === 'kopia' && kopiaOn ? policyOf(s) : null;
       if (pol && pol.skipped) modeCell.append(' ', chip(T('policy.skipped_short'), 'danger', T('policy.skipped')));
@@ -1599,7 +1627,7 @@ function protection() {
   const pk = packages();
   if (v.groups.app && pk) {
     const placeName = (state.settings || {}).dumps_share || '';
-    const placeTruth = levelTruth(placeLevel(kopiaOn), truth(), placeName, shareLast(placeName));
+    const placeTruth = levelTruth(placeLevel(kopiaOn), truth(), placeName, shareLast(placeName), placeName);
     const placePt = placeTruth.level === 'none' ? { reached: [], missed: [] } : protPartnerTruth('share', { name: placeName });
     const placeRow = { ...placeTruth, partners: placePt.reached, missed: placePt.missed };
     head('bk-apps', T('pk.group') + ' ', protChip(placeRow), T('pk.group_hint', { path: pk.base + '/apps' }));
@@ -1789,15 +1817,17 @@ function pkDetail(p) {
   box.appendChild(el('p', 'role bk-pfoot', T('pk.d_restore')));
   return box;
 }
+/** A VM's folder left out of its share's Kopia source (kopia_ignore: a VM only local in a share at Kopia) */
+function vmLeftOut(v) {
+  const f = folderOf(((v.disks || [])[0] || {}).source);
+  const sh = f && (state.shares || []).find((x) => x.name === f.share);
+  return !!(sh && (sh.ignores || []).includes(`/${f.dir}/`));
+}
 
 /** A VM's protection: its share's, unless it is left out or no snapshot can hold its disks */
 function vmLevel(v, kopiaOn) {
   if ((v.snap && v.snap !== 'yes') || (v.mode === 'off' && v.own.length) || !v.share_mode || v.share_mode === 'off') return 'none';
-  // in its share's Kopia source unless its folder is left out of it (kopia_ignore: a VM only local in a share at Kopia)
-  const f = folderOf(((v.disks || [])[0] || {}).source);
-  const sh = f && (state.shares || []).find((x) => x.name === f.share);
-  const left = !!(sh && (sh.ignores || []).includes(`/${f.dir}/`));
-  return ((v.share_mode === 'kopia' && !left) || itemOf('vm', v.name)) && kopiaOn ? 'offsite' : 'local';
+  return ((v.share_mode === 'kopia' && !vmLeftOut(v)) || itemOf('vm', v.name)) && kopiaOn ? 'offsite' : 'local';
 }
 
 /** An unfolded VM row: how it is treated, what the last run did, where its disks lie, how long snapshots stay */
@@ -2917,7 +2947,7 @@ function setupSummary() {
   });
   const ul = el('ul', 'shortlist');
   [2, 1, 0].forEach((l) => {
-    if (l === 2 && dget('kopia|enabled') !== 'yes') return;
+    if (l === 2 && !kopiaCopies()) return;
     ['vms', 'apps', 'shares'].forEach((kind) => {
       if (!groups[l][kind].length) return;
       const li = el('li', '', `${T('setup.sum_level.' + l)} · ${T('setup.sum_' + kind)}`);
@@ -3543,7 +3573,10 @@ function presetApply(kind, items) {
   const has = (k) => !items || items.has(k);
   const offsite = presetCardOf(kind) === 'kopia';
   const lv = offsite ? 2 : 1;
-  dset('kopia|enabled', offsite ? 'yes' : 'no');
+  // «local + Kopia» switches «main» on - unless a Kopia target (a USB disk) takes the copies already: a repository this
+  // server doesn't have is never switched on by a preset (review B2); «local» switches it off
+  if (!offsite) dset('kopia|enabled', 'no');
+  else if (!kopiaTargets().length) dset('kopia|enabled', 'yes');
   // Kopia off: what went there stays local (like unticking «Back up with Kopia»)
   if (!offsite) Object.keys(setup.draft).forEach((k) => { if (/^share\|.+\|mode$/.test(k) && setup.draft[k] === 'kopia') setup.draft[k] = shareLocal(k.slice(6, -5)); });
   // the partner levels (2.42): every unit that can travel to every partner — or to none
@@ -3629,7 +3662,7 @@ function presetApplyNew(kind, items) {
   if (!PRESETS.includes(kind) || kind === 'auto' || !items || !items.size) return;
   const m = setup.model;
   const plan = setup.plan;
-  const lv = presetCardOf(kind) === 'kopia' && dget('kopia|enabled') === 'yes' ? 2 : 1;
+  const lv = presetCardOf(kind) === 'kopia' && kopiaCopies() ? 2 : 1;
   if (presetToPartner(kind)) presetPartners(true, (k) => items.has(k));       // new units that can travel go to the partners too
   const apps = m.apps.filter((a) => items.has('app:' + a.id));
   apps.forEach((a) => { setup.levels['app:' + a.id] = lv; });
@@ -3809,7 +3842,7 @@ function presetNotes(kind, kst, measure, newOnly) {
       const problem = T('setup.k_problem.' + kst.problem, { name: plan.kopia.container || 'kopia', root: plan.mount_root });
       note(T('setup.preset.kopia_not_ready', { problem }), 'warn').append(' ', kopiaHelpLink());
     }
-    if (newOnly && dget('kopia|enabled') !== 'yes') {
+    if (newOnly && !kopiaCopies()) {
       note(T('setup.preset.kopia_off_new'), 'warn');       // a default for new things never switches Kopia on
       return out;
     }
@@ -3961,7 +3994,7 @@ function presetLine(plan) {
   const b = button(T('setup.preset.change') + ' …', 'small plain', presetDialog);
   b.disabled = !!(setup.status && setup.status.running);
   p.append(' ', b);
-  if (kind === 'kopia' && dget('kopia|enabled') !== 'yes') p.appendChild(el('span', 'bk-preset-warn', ' ' + T('setup.preset.kopia_off_new')));
+  if (kind === 'kopia' && !kopiaCopies()) p.appendChild(el('span', 'bk-preset-warn', ' ' + T('setup.preset.kopia_off_new')));
   return p;
 }
 
@@ -4482,7 +4515,7 @@ function moreKeys(plan) {
   const btrfs = (plan.bases || []).some((b) => b.fs === 'btrfs');
   return [...(zfs ? ['general|snap_prefix'] : []), ...(btrfs ? ['btrfs|min_free_gb', 'btrfs|snapshot_all'] : []),
     ...(plan.P && plan.P['libvirt|mode'] !== undefined ? ['libvirt|mode'] : []), 'general|notify_success',
-    ...(dget('kopia|enabled') === 'yes' ? ['kopia|compression', 'kopia|ignore'] : [])];
+    ...(kopiaCopies() ? ['kopia|compression', 'kopia|ignore'] : [])];
 }
 
 /**
@@ -4498,7 +4531,9 @@ function setupTileData(plan) {
   const out = [];
   // 0 basics: where the backups go — the backup place (local), Kopia (offsite), the partners something is sent to
   const ds = dget('general|dumps_share', '');
-  const goes = [...(ds ? [T('setup.tile.local')] : []), ...(kopiaOn ? [T('setup.tile.offsite')] : []),
+  // «main» by where it lies (S1) - «USB disk», «local», «offsite»; not told yet: its name
+  const goes = [...(ds ? [T('setup.tile.local')] : []), ...(kopiaOn ? [mainLevel() ? T('targets.level.' + mainLevel()) : T('targets.main')] : []),
+    ...kopiaTargets().map((t) => t.name || t.id),
     ...(plan.partners || []).filter((p) => partnerUnits(setup.draft, p.id).length).map((p) => p.name)];
   const kProblem = kopiaOn && plan.kopia && plan.kopia.problem && plan.kopia.problem !== 'off';
   out.push({ id: 'basics', key: 'setup.kopia', value: String(goes.length), sub: [ds ? goes.join(' + ') : T('setup.tile.no_place')],
@@ -4811,7 +4846,8 @@ function setupKopiaMain(plan) {
   const dockerOff = plan.docker_service === false;
   const kbox = checkbox(T('setup.kopia_on'), on, (v) => {
     dset('kopia|enabled', v ? 'yes' : 'no');
-    if (!v) Object.keys(setup.draft).forEach((key) => { if (/^share\|.+\|mode$/.test(key) && setup.draft[key] === 'kopia') setup.draft[key] = 'snapshot'; });
+    // «main» off: what went there stays local - unless a Kopia target (a USB disk) goes on taking it (review B2)
+    if (!v && !kopiaCopies()) Object.keys(setup.draft).forEach((key) => { if (/^share\|.+\|mode$/.test(key) && setup.draft[key] === 'kopia') setup.draft[key] = 'snapshot'; });
     setupDerive();
     renderSetup();
   }, dockerOff ? T('setup.k_problem.docker_off') : T('setup.kopia_on_hint'));
@@ -4996,7 +5032,7 @@ function modeSelect(sh, modes, pKey) {
 
 function setupShares(plan) {
   const s = Office.place('setup.shares', setupSection(T('setup.shares'), T('setup.shares_sub')));
-  const kopiaOn = dget('kopia|enabled') === 'yes';
+  const kopiaOn = kopiaCopies();
   const waits = waitingFolders();
   const wrap = el('div', 'box table-wrap');
   const table = el('table', 'grid bk-shares');
@@ -5115,7 +5151,7 @@ function shareDetails(sh, plan) {
   const box = el('div', 'bk-form');
   if (sh.notes.length) box.appendChild(el('p', 'callout', sh.notes.join(' · ')));
   box.appendChild(field(T('setup.f_retention'), textInput(k('retention'), /^\d+ \d+ \d+$/, dget('zfs|retention', '')), T('setup.f_retention_hint')));
-  if (dget('kopia|enabled') === 'yes') {
+  if (kopiaCopies()) {
     box.appendChild(field(T('setup.f_kopia_retention'), textInput(k('kopia_retention'), /^(\d+|inherit)( (\d+|inherit)){5}$/, T('setup.f_like_all')), T('setup.f_kopia_retention_hint')));
     const ign = listInput(k('kopia_ignore'), 3);
     box.appendChild(field(T('setup.f_ignore'), ign, T('setup.f_ignore_hint')));
@@ -5172,7 +5208,7 @@ function shareDetails(sh, plan) {
  */
 function waitingFolders() {
   const m = setup.model;
-  if (!m || dget('kopia|enabled') !== 'yes') return [];
+  if (!m || !kopiaCopies()) return [];
   const out = [];
   (setup.plan.shares || []).forEach((sh) => {
     if (!(sh.waiting || []).length || dget(`share|${sh.name}|mode`) !== 'kopia') return;
@@ -5341,7 +5377,7 @@ function setupModel(plan) {
 }
 
 const levelOf = (key) => {
-  const max = dget('kopia|enabled') === 'yes' ? 2 : 1;
+  const max = kopiaCopies() ? 2 : 1;
   return Math.min(setup.levels[key] ?? 0, max);
 };
 
@@ -5441,7 +5477,7 @@ function setupDerive() {
   });
   // whatever goes to Kopia needs its templates, dumps and VM configurations there too: the backup share follows
   const ds = dget('general|dumps_share', '');
-  if (ds && dget('kopia|enabled') === 'yes'
+  if (ds && kopiaCopies()
       && Object.keys(setup.draft).some((k) => /^share\|.+\|mode$/.test(k) && k !== `share|${ds}|mode` && setup.draft[k] === 'kopia')) {
     setup.locks[ds] = { lv: 2, why: [T('setup.lock_pkg')] };
     dset(`share|${ds}|mode`, 'kopia');
@@ -5456,7 +5492,7 @@ function setupDerive() {
     }
   }
   // Kopia leaves out the folders of apps and VMs that are only local
-  if (dget('kopia|enabled') === 'yes') {
+  if (kopiaCopies()) {
     const dirs = new Map();
     const note = (f, l) => {
       const key = `${f.share}|${f.dir}`;
@@ -5505,7 +5541,7 @@ function itemFolders() {
 const ITEM_KEYS = ['kopia', 'folder', 'kopia_retention', 'kopia_ignore'];
 function setupDeriveItems() {
   const m = setup.model;
-  const on = dget('kopia|enabled') === 'yes';
+  const on = kopiaCopies();               // an app's or VM's own source goes to every Kopia target too (the engine's kopia_any())
   const owner = itemFolders();
   const set = (kind, name, yes, folders) => {
     const pre = `${kind}|${name}|`;
@@ -6011,7 +6047,7 @@ function offChip(kind, shares) {
  * the share's snapshot - said on its row, never as a lit level).
  */
 function levelPick(key, onPick, partner, kopiaShare) {
-  const max = dget('kopia|enabled') === 'yes' ? 2 : 1;
+  const max = kopiaCopies() ? 2 : 1;
   const now = levelOf(key);
   const via = partner && partner.via && partner.via.length ? partner : null;
   const kVia = now === 2 && !!kopiaShare && setup.viaShare.has(key);
@@ -6383,7 +6419,7 @@ function setupApps(plan) {
  */
 function appDataWarnings(a, l, plan) {
   if (l < 1) return [];
-  const max = dget('kopia|enabled') === 'yes' ? 2 : 1;
+  const max = kopiaCopies() ? 2 : 1;
   const seen = new Set();
   const out = [];
   a.members.forEach((n) => {
@@ -6655,7 +6691,7 @@ function setupGeneral(plan) {
   centreLink.appendChild(toCentre);
   centre.append(el('div', 'field-title', T('setup.g_notify')), el('small', '', Office.t('notifycenter.where')), centreLink);
   box.appendChild(Office.place('setup.g_notify', centre));
-  if (dget('kopia|enabled') === 'yes') {
+  if (kopiaCopies()) {
     box.appendChild(Office.place('setup.p_compression', field(T('setup.p_compression'), textInput('kopia|compression', /^[a-z0-9-]+$/), T('setup.p_compression_hint'))));
     box.appendChild(Office.place('setup.p_ignore', field(T('setup.p_ignore'), listInput('kopia|ignore', 4), T('setup.p_ignore_hint'))));
   }
@@ -6672,7 +6708,7 @@ function setupRetention(plan) {
   if (plan.bases.some((b) => b.fs === 'zfs')) box.appendChild(Office.place('setup.g_zfs', field(T('setup.g_zfs'), textInput('zfs|retention', /^\d+ \d+ \d+$/), T('setup.g_zfs_hint'))));
   if (plan.bases.some((b) => b.fs === 'btrfs')) box.appendChild(Office.place('setup.g_btrfs_days', field(T('setup.g_btrfs_days'), textInput('btrfs|keep_days', /^\d+$/))));
   s.appendChild(box);
-  if (dget('kopia|enabled') === 'yes') {
+  if (kopiaCopies()) {                     // the same retention in every Kopia repository, «main»'s and the targets'
     const keep = el('div', 'bk-keep');
     ['latest', 'hourly', 'daily', 'weekly', 'monthly', 'annual'].forEach((x) => {
       keep.appendChild(field(T('setup.p_' + x), textInput(`kopia|keep_${x}`, /^(\d+|inherit)$/)));
@@ -7302,6 +7338,15 @@ function letGoDoneLines(j) {
 const targetKind = (t) => (t.kind === 'usb' ? (t.mode === 'files' ? 'usb_files' : 'usb_kopia') : ['s3', 'folder'].includes(t.kind) ? t.kind : 'main');
 /** The extra targets as his state has them (an older agent's state: none) */
 const extraTargets = () => (state && Array.isArray(state.targets) ? state.targets : []).filter((t) => t && typeof t.id === 'string' && /^[0-9a-f]{8}$/.test(t.id));
+/** The Kopia targets that take copies: whole, or waiting for their repository (a share set to Kopia stays local until it
+ *  has one - the engine's kopia_any() then counts it) */
+const kopiaTargets = () => extraTargets().filter((t) => t.mode === 'kopia' && (t.ok !== false || t.problem === 'no_repo'));
+/**
+ * Something takes Kopia copies (review B2): «main» switched on in the draft, or a Kopia target - a server with a USB disk
+ * alone backs its shares, apps and VMs up to it (setup.sh kopia_copies(), the engine's kopia_any()). The gates of the
+ * level «local + Kopia» go by this; what is «main»'s alone (its container, its policies, old sources) by the switch
+ */
+const kopiaCopies = () => dget('kopia|enabled') === 'yes' || kopiaTargets().length > 0;
 /** «main»'s last copy: the newest backup run that got as far as Kopia → {finished, result} or null */
 function mainLast() {
   const r = ((state && state.history) || []).find((x) => (x.kopia || []).length);
@@ -7327,7 +7372,7 @@ function targetRows() {
   if (state && state.settings && state.settings.kopia_enabled) {
     const last = mainLast();
     const stuck = kopiaStuck();
-    const r = { id: 'main', name: T('targets.main'), kind: 'main', level: 'offsite', last, current: isCurrent(last),
+    const r = { id: 'main', name: T('targets.main'), kind: 'main', level: mainLevel() || 'unknown', last, current: isCurrent(last),
       now: running && running.kopia && running.kopia.current ? 'writing' : '', problem: state.kopia_held ? 'held' : stuck ? 'stuck' : '',
       since: stuck ? stuck.since : null, t: null };
     rows.push({ ...r, rank: rank(r) });
@@ -7374,7 +7419,7 @@ function targetRowNode(r, opts = {}) {
   main.appendChild(el('div', 'row-name text', r.name));
   const meta = el('div', 'row-meta');
   meta.appendChild(chip(T('targets.kind.' + r.kind), 'accent', T('targets.kind_tip.' + r.kind)));
-  meta.appendChild(chip(T('targets.level.' + r.level), r.level === 'local' ? 'warn' : 'ok', T('targets.level_tip.' + r.level)));
+  meta.appendChild(chip(T('targets.level.' + r.level), r.level === 'local' ? 'warn' : r.level === 'unknown' ? '' : 'ok', T('targets.level_tip.' + r.level)));
   if (r.now) meta.appendChild(chip(targetNowText(r), TARGET_NOW_CHIP[r.now] || '', r.now === 'reading' ? T('targets.state.reading_tip') : ''));
   if (r.problem) meta.appendChild(chip(targetProblemText(r), 'danger'));
   else if (r.last && !['ok', 'warnings'].includes(r.last.result)) meta.appendChild(chip(T('result.' + r.last.result), RESULT_CHIP[r.last.result] || 'warn'));
@@ -7386,8 +7431,10 @@ function targetRowNode(r, opts = {}) {
   const acts = el('div', 'bk-target-acts');
   if (r.problem === 'no_repo') {
     const a = el('a', 'btn small', T('targets.repo'));
-    a.href = `#/advisor/repo/${r.id}`;
-    if (!Office.desks.has('advisor')) a.hidden = true;
+    // the Consultant not hired yet: the way to the team lead, who hires him (as twDone() says it)
+    const adv = Office.desks.get('advisor');
+    a.href = adv && adv.hired ? `#/advisor/repo/${r.id}` : '#/caretaker';
+    if (!adv || !adv.hired) a.title = T('tw.repo_no_advisor');
     acts.appendChild(a);
   } else if (!r.problem && !r.last && !r.now.match(/^(writing|first|reading)$/)) {
     const go = button(T('targets.first'), 'small', () => startRun('backup'));
@@ -7471,12 +7518,10 @@ function targetAddDialog() {
     body.appendChild(b);
     return b;
   };
-  const adv = Office.desks.get('advisor');
   const lead = Office.desks.get('caretaker');
-  opt(T('targets.add.usb'), T('targets.add.usb_hint'), () => { setTimeout(() => targetWizard(), 0); });
-  const advHref = adv && adv.hired ? '#/advisor' : '#/caretaker';
-  opt(T('targets.add.cloud'), T(adv && adv.hired ? 'targets.add.cloud_hint' : 'targets.add.hire_advisor'), null, advHref);
-  opt(T('targets.add.folder'), T(adv && adv.hired ? 'targets.add.folder_hint' : 'targets.add.hire_advisor'), null, advHref);
+  opt(T('targets.add.usb'), T('targets.add.usb_hint'), () => { tw = null; setTimeout(() => targetWizard(), 0); });     // a new wizard: no old pick or name (S4)
+  // 2.0.0 (review Q4): no flow makes a second S3 or network-folder target yet - cloud and NAS stay «main»'s way, the
+  // Consultant's Kopia row; only what really adds a target is offered
   const p = opt(T('targets.add.partner'), T('targets.add.partner_hint'), null, '#/caretaker');
   if (!lead) p.hidden = true;
   const d = Office.dialog({ title: T('targets.add_title'), body, buttons: [{ text: Office.t('common.cancel') }] });
@@ -7512,7 +7557,8 @@ function twFormattable(d, look) {
   const s = d.verdict.state;
   if (s === 'empty' || s === 'unfinished') return 'plain';
   if (s === 'leftover') return look && look.leftover_allowed === true ? 'leftover' : null;
-  if (s === 'uso' && d.verdict.uso && d.verdict.uso.whose !== 'unknown') return 'uso';
+  // the office's own disk only when it can tell whose - a value it doesn't know (an older agent, a new kind) never (S8)
+  if (s === 'uso' && d.verdict.uso && ['mine', 'other_target', 'other_server'].includes(d.verdict.uso.whose)) return 'uso';
   return null;
 }
 /** A disk's why in words (tdisk.why.<why>, its params; asleep: not read) */
@@ -7540,7 +7586,7 @@ let tw = null;
 /** Step 1: the USB disks - looked at on the user's click only; `wake` + `hint`: only that one disk is woken */
 async function targetWizard(wake, hint) {
   if (!(await Office.freshState(ID))) return;
-  if (!tw) tw = { pick: null, name: '', mode: 'kopia', tick: false };
+  if (!tw) tw = { pick: null, name: '', nameFor: null, typed: false, mode: 'kopia', tick: false };
   const body = el('div', 'bk-tw');
   const wait = el('p', 'callout running');
   wait.append(el('span', 'spin'), ' ', T('tw.looking'));
@@ -7577,7 +7623,9 @@ function twDisks(look) {
   if (!disks.length) body.appendChild(el('p', 'callout', T('tw.none', { size: fmt.size(look.min_bytes || 34359738368) })));
   const can = disks.filter((x) => twFormattable(x, look));
   const rest = disks.filter((x) => !twFormattable(x, look));
-  if (can.length) body.appendChild(el('div', 'field-title', T('tw.pick')));
+  // S10: the disks a radio group with its name (fieldset/legend)
+  const group = el('fieldset', 'bk-tw-group');
+  if (can.length) { group.appendChild(el('legend', 'field-title', T('tw.pick'))); body.appendChild(group); }
   if (!can.some((x) => x.key === tw.pick)) tw.pick = can.length === 1 ? can[0].key : null;
   let next = null;
   let dlg = null;
@@ -7592,7 +7640,7 @@ function twDisks(look) {
     const span = el('span', '', twDiskName(x));
     span.appendChild(el('small', '', T(twVerdictKey(x.verdict), { server: (x.verdict.uso && x.verdict.uso.server_name) || '?' })));
     label.append(r, span);
-    body.appendChild(label);
+    group.appendChild(label);
   });
   if (rest.length) {
     body.appendChild(el('div', 'field-title', T('tw.others')));
@@ -7637,17 +7685,23 @@ function twConfirm(x) {
   const how = twFormattable(x, look);
   const v = x.verdict || {};
   const body = el('div', 'bk-tw');
-  if (!tw.name) tw.name = String(x.model || 'USB').slice(0, 40);
-  // the name
+  // the name: proposed from this disk's model - another disk picked (Back, another radio) gets its own, unless the user
+  // typed one (S4: disk A's name never lands on disk B's row, targets.ini and recovery sheet unasked)
+  if (!tw.typed && (tw.nameFor !== x.key || !tw.name)) { tw.name = String(x.model || 'USB').slice(0, 40); tw.nameFor = x.key; }
   const name = el('input', 'input');
+  name.id = 'bk-tw-name';
   name.value = tw.name;
   name.maxLength = 60;
-  name.oninput = () => { tw.name = name.value; };
+  name.oninput = () => { tw.name = name.value; tw.typed = name.value.trim() !== ''; };
   const nf = el('div', 'field');
-  nf.append(el('label', '', T('tw.name')), name, el('small', '', T('tw.name_hint')));
+  const nl = el('label', '', T('tw.name'));
+  nl.htmlFor = name.id;
+  nf.append(nl, name, el('small', '', T('tw.name_hint')));
   body.appendChild(nf);
   // the mode: Kopia (encrypted) - the unencrypted mode is the seam for a later version (greyed while the agent doesn't offer it)
-  body.appendChild(el('div', 'field-title', T('tw.mode')));
+  const mg = el('fieldset', 'bk-tw-group');
+  mg.appendChild(el('legend', 'field-title', T('tw.mode')));
+  body.appendChild(mg);
   const modes = Array.isArray(look.modes) ? look.modes : ['kopia'];
   if (!modes.includes(tw.mode)) tw.mode = modes[0] || 'kopia';
   ['kopia', 'files'].forEach((m) => {
@@ -7661,8 +7715,8 @@ function twConfirm(x) {
     const span = el('span', '', T('tw.mode.' + m) + (modes.includes(m) ? '' : ` — ${T('tw.mode.later')}`));
     span.appendChild(el('small', '', T('tw.mode.' + m + '_text')));
     label.append(r, span);
-    if (r.disabled) label.classList.add('bk-off');
-    body.appendChild(label);
+    if (r.disabled) label.classList.add('bk-off');           // «not yet available» stands in its own label: read with the radio
+    mg.appendChild(label);
   });
   // what will be formatted
   body.appendChild(el('div', 'field-title', T('tw.facts')));
@@ -7671,7 +7725,7 @@ function twConfirm(x) {
   fact(T('tw.f.disk'), [x.vendor && !String(x.model || '').startsWith(x.vendor) ? x.vendor : '', x.model || x.dev].filter(Boolean).join(' '));
   fact(T('tw.f.serial'), x.serial || (x.serial_tail ? '…' + x.serial_tail : ''));
   fact(T('tw.f.size'), fmt.size(x.size || 0));
-  fact(T('tw.f.now'), (x.parts || []).length ? x.parts.map((p) => [p.fstype || T('tw.f.no_fs'), p.label ? `«${p.label}»` : '', p.size ? fmt.size(p.size) : ''].filter(Boolean).join(' ')).join(', ') : T('tw.f.nothing'));
+  fact(T('tw.f.now'), (x.parts || []).length ? x.parts.map((p) => [p.fstype || T('tw.f.no_fs'), p.label ? `«${p.label}»` : '', p.size ? fmt.size(p.size) : ''].filter(Boolean).join(' ')).join(', ') : T('tw.f.no_parts'));
   fact(T('tw.f.verdict'), T(twVerdictKey(v), { server: (v.uso && v.uso.server_name) || '?' }));
   const found = twFound(v);
   if (found) fact(T('tw.f.found'), found);
@@ -7721,6 +7775,8 @@ function twConfirm(x) {
 async function twProgress(id, job) {
   const body = el('div', 'bk-tw');
   const line = el('p', 'callout running');
+  line.setAttribute('role', 'status');           // S10: the stage changes are read out
+  line.setAttribute('aria-live', 'polite');
   body.appendChild(line);
   const show = (v) => {
     line.innerHTML = '';
@@ -7730,17 +7786,29 @@ async function twProgress(id, job) {
   show(job);
   const d = twDialog(body, [{ text: T('tw.hide') }]);
   let v = job || null;
+  const ended = () => !!(v && !['queued', 'running'].includes(v.result));
+  let gone = false;
   for (let i = 0; i < 900 && body.isConnected; i++) {
-    if (v && !['queued', 'running'].includes(v.result)) break;
+    if (ended()) break;
     await new Promise((res) => setTimeout(res, 2000));
     const j = await Office.api.post(`${ID}.target_format_job`, { id });
     if (j.ok && j.job) { v = j.job; show(v); }
+    else if (!j.ok && j.error && j.error.key === 'unknown_target') { gone = true; break; }      // no such job: asking on is useless
   }
-  if (!body.isConnected && !(v && !['queued', 'running'].includes(v.result))) return;     // hidden: the setup's row tells the rest
+  if (!body.isConnected && !ended()) return;     // hidden: the setup's row tells the rest
   d.close();
   load(true).then(renderAny);
   if (v && v.result === 'done') { twDone(v); return; }
+  // S7: no end seen (the answers stopped, the job unknown, the patience used up) - never «didn't work» without knowing
+  if (!ended() || gone) { twUnknown(); return; }
   twFailed(v);
+}
+
+/** The formatting's end not seen: the state is unknown - «Targets» says what became of it */
+function twUnknown() {
+  const body = el('div', 'bk-tw');
+  body.appendChild(el('p', 'callout warn', T('tw.unknown')));
+  twDialog(body, [{ text: Office.t('common.close'), act: () => { tw = null; return true; } }]);
 }
 
 /** A formatting that didn't end well: why, whether anything was written, the way back to the disks */
@@ -7891,7 +7959,6 @@ const planShown = (f) => () => !setup.plan || !setup.draft || !!f(setup.plan);
 // the setup's first step stands alone while the draft has no backup place: the steps and settings behind it aren't there
 const placeStands = () => !setup.plan || !setup.draft || !setup.model || !setupNoPlace();
 const hasFs = (fs) => (p) => (p.bases || []).some((b) => b.fs === fs);
-const kopiaOn = () => dget('kopia|enabled') === 'yes';
 const SHOWN = {
   now: mainShown(() => live()), overview: mainShown(() => !live()), protection: mainShown(() => true), history: mainShown(() => true),
   drift: mainShown(() => ((state.drift && state.drift.items) || []).length > 0), restore: mainShown(() => true),
@@ -7901,7 +7968,7 @@ const SHOWN = {
   'setup.g_prefix': planShown(hasFs('zfs')), 'setup.g_zfs': planShown(hasFs('zfs')),
   'setup.g_btrfs_free': planShown(hasFs('btrfs')), 'setup.g_btrfs_all': planShown(hasFs('btrfs')), 'setup.g_btrfs_days': planShown(hasFs('btrfs')),
   'setup.g_libvirt': planShown((p) => !!p.P && p.P['libvirt|mode'] !== undefined),
-  'setup.p_compression': planShown(kopiaOn), 'setup.p_ignore': planShown(kopiaOn),
+  'setup.p_compression': planShown(kopiaCopies), 'setup.p_ignore': planShown(kopiaCopies),
 };
 const PART = { 'setup.ds_label': 'setup.kopia', 'setup.g_flash': 'setup.kopia', 'setup.g_zfs': 'setup.retention', 'setup.g_btrfs_days': 'setup.retention' };
 const when = (key) => ({ ...(key.startsWith('setup.') ? { shown: () => placeStands() && (!SHOWN[key] || SHOWN[key]()) } : SHOWN[key] ? { shown: SHOWN[key] } : {}),
@@ -8003,7 +8070,7 @@ if (globalThis.OFFICE_DESK_TESTS) {
     letGoPart, letGoLines, letGoDoneLines, letGoResult, setLetGoClock: (c) => { letGoClock = c; }, setupUnfold, UNFOLD_OWN, setupDecisions, setupApplyChanges, changeLabel, valueText, valueChange, setupSplit, setupDecline,
     warnLines, bubbleText, setupBarSpec, setupNoPlace, setupPlaceStart, bubblePlace, placeFirst, placeFirstNeeded, setupSearchItems, brakeLine, brakeGaps, snapSeconds,
     oldSourceWords, oldUnit, orphansPick, goneCallout, unknownKey, droppedKey, engineKnows, goneShares, goneShareKey,
-    targetRows, targetsTile, targetKind, targetNowText, targetLastText, twFormattable, twVerdictKey, twFound, twDiskName, LEVEL_RANK,
+    targetRows, targetsTile, targetKind, targetNowText, targetLastText, kopiaTargets, mainLevel, twFormattable, twVerdictKey, twFound, twDiskName, LEVEL_RANK,
   };
 }
 })();

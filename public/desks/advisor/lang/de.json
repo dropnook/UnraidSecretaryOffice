@@ -529,6 +529,7 @@
   "kr.target": "Backup-Ziel",
   "kr.target_no_kopia": "Kopias Container ist nicht da oder läuft nicht — darin entsteht das Repository für ein Backup-Ziel. «Externe Mitarbeitende» → Kopia zeigt, wie man ihn installiert.",
   "kr.target_gone": "Dieses Backup-Ziel wartet (nicht mehr) auf ein Repository — es hat eines, oder es wurde entfernt. Bei Herrn Backupsi zeigt «Einrichten…» → «Ziele» alle.",
+  "kr.target_looking": "Einen Moment, ich schaue nach, was auf ein Repository wartet …",
   "kr.target_intro": "Das Backup-Ziel «{name}» braucht noch sein Kopia-Repository. Lege es hier an — oder verbinde das vorhandene — mit denselben Schritten wie Kopias eigenes Repository.",
   "kr.target_intro_usb": "Die USB-Disk «{name}» ist formatiert. Jetzt legt Kopia darauf sein Repository an, verschlüsselt mit einem Passwort, das du wählst. Vorher wird nichts dorthin kopiert.",
   "kr.target_how": "Das Passwort geht einmal durchs RAM direkt an Kopia; das Sekretariat speichert es nirgends. Kopia behält die Verbindung in einer eigenen Konfigurationsdatei dieses Ziels, neben seinen übrigen Einstellungen.",
@@ -539,5 +540,5 @@
   "kr.after_target": "Als Nächstes: die erste Kopie — in der Zeile dieses Ziels bei Herrn Backupsi unter",
   "kr.after_target_link": "Ziele",
   "help.usb": "Auf eine USB-Disk sichern",
-  "help.usb_text": "Eine USB-Disk (externe Disk, externe Platte) am Server wird bei Herrn Backupsi unter «Einrichten…» → «Ziele» als Backup-Ziel hinzugefügt: Er prüft, ob sie leer ist, und formatiert sie, dann lege ich darauf Kopias Repository an — nur das Passwort wird getippt — und das Notfallblatt dazu. Sie schützt vor einem Disk-Defekt und vor versehentlichem Löschen, nicht vor Brand oder Diebstahl im selben Raum."
+  "help.usb_text": "Eine USB-Disk (eine externe Disk) am Server wird bei Herrn Backupsi unter «Einrichten…» → «Ziele» als Backup-Ziel hinzugefügt: Er prüft, ob sie leer ist, und formatiert sie, dann lege ich darauf Kopias Repository an — nur das Passwort wird getippt — und das Notfallblatt dazu. Sie schützt vor einem Disk-Defekt und vor versehentlichem Löschen, nicht vor Brand oder Diebstahl im selben Raum."
 }

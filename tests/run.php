@@ -9252,6 +9252,62 @@ function testSetupKopiaGone(): void
 }
 
 /**
+ * Review B2 of piece 4 (engine 2.89): «something takes Kopia copies» = «main» on OR a Kopia target in targets.ini. A server
+ * with a USB disk alone keeps its shares in mode kopia (up to 2.88 setup.sh turned them back into «snapshot», «Kopia off»,
+ * and only the backup place reached the disk); a target waiting for its repository counts too (the share stays local
+ * until it has one - the engine's kopia_any). Neither: demoted as before. «main» on with a USB target: as before.
+ */
+function testSetupUsbOnly(): void
+{
+    $f = setupEfFixture('usbonly');
+    ['tmp' => $tmp, 'data' => $data, 'fake' => $fake, 'setup' => $setup, 'json' => $json, 'apply' => $apply, 'root' => $root] = $f;
+    $mnt = "$tmp/mnt";
+    $target = function (?string $more) use ($data): void {
+        if ($more === null) {
+            @unlink("$data/targets.ini");
+            return;
+        }
+        file_put_contents("$data/targets.ini", "[target \"a1b2c3d4\"]\nkind = usb\nmode = kopia\nname = WD\nconfig = /config/uso-a1b2c3d4.config\nfs_uuid = 1234-ABCD\n$more");
+    };
+    // what the plan proposes for media after an Apply that set it to kopia: its mode, its why, and the hint of the share table
+    $look = function () use ($setup, $json): array {
+        [$rc, $out] = $setup('--plan');
+        $plan = $json('setup-plan.json');
+        $sh = array_values(array_filter($plan['shares'] ?? [], fn ($x) => ($x['name'] ?? '') === 'media'))[0] ?? [];
+        return [$plan['P']['share|media|mode'] ?? null, $sh['why'] ?? null];
+    };
+    $set = function (string $kopia) use ($setup, $json, $apply): string {
+        $setup('--plan');
+        [$rc, $out] = $apply(['kopia|enabled' => $kopia, 'share|media|mode' => 'kopia'] + ($json('setup-plan.json')['P'] ?? []));
+        return $out;
+    };
+    // «main» off, one whole USB target (its repository recorded)
+    $target("repo = 0123456789abcdef\n");
+    $out = $set('no');
+    $ini = (string) @file_get_contents("$data/settings.ini");
+    check('usb only: Apply keeps a share in mode kopia with «main» off', (bool) preg_match('/\[share "media"\]\nmode = kopia\n/', $ini), $ini . $out);
+    same('usb only: «main» off + a USB target - the plan keeps kopia, never «Kopia off -> local»', ['kopia', 'previous'], $look());
+    // the target waits for its repository: counts the same (the engine plans the share for it once it has one)
+    $target('');
+    same('usb only: the target waiting for its repository - kopia kept', ['kopia', 'previous'], $look());
+    // an invalid target (no fs_uuid) takes nothing: demoted
+    file_put_contents("$data/targets.ini", "[target \"a1b2c3d4\"]\nkind = usb\nmode = kopia\nconfig = /config/uso-a1b2c3d4.config\nrepo = 0123456789abcdef\n");
+    same('usb only: an invalid target takes nothing - local, «Kopia off»', ['snapshot', 'kopia_off_local'], $look());
+    // neither «main» nor a target: as before
+    $target(null);
+    same('usb only: neither «main» nor a target - local, «Kopia off»', ['snapshot', 'kopia_off_local'], $look());
+    // «main» on + a USB target: as before
+    file_put_contents("$fake/inspect.json", json_encode([setupEfContainer('kopia', 'imagegenius/kopia', [["$mnt/user/appdata/kopia", '/config'], [$root, '/uso', false]])]));
+    $target("repo = 0123456789abcdef\n");
+    $out = $set('yes');
+    same('usb only: «main» on + a USB target - kopia kept', ['kopia', 'previous'], $look(), $out);
+    $src = (string) file_get_contents(OFFICE_DIR . '/backup/setup.sh');
+    check('usb only: the share step, its table and the backup place go by kopia_copies(); «main»\'s container, policies and old sources by the switch',
+        substr_count($src, 'kopia_copies') >= 6 && str_contains($src, 'is_yes "$KOPIA_ENABLED" || { ORPH_CODE="kopia_off"'));
+    exec('rm -rf ' . escapeshellarg($f['tmp']));
+}
+
+/**
  * B26 / R23 (scenarios backup-sv-docker-off-first-setup-run, restore-sv-docker-off-scan-drill, 2026-10-20 on 1.67.1):
  * Docker switched off. Engine 2.64 keeps the apps' settings, but the plan still cleared Kopia's container and lacked the
  * lists the page always sends (docker|skip, docker|no_stop) - the office refused the page's draft (setup_bad_decisions
@@ -10098,7 +10154,7 @@ SH);
     $st = json_decode((string) @file_get_contents("$st0/new-local.json"), true);
     $ks = json_decode((string) @file_get_contents("$st0/kept-local.json"), true);
     same('kept (2.38): state - new-local.json only the new app\'s folder; kept-local.json the local app\'s two with their rules',
-        [[['appdata', 'newappdir']], [['appdata', 'locnew', ['/locnew/']], ['appdata', 'locold', ['/locold/']]], '2.88'],
+        [[['appdata', 'newappdir']], [['appdata', 'locnew', ['/locnew/']], ['appdata', 'locold', ['/locold/']]], '2.89'],
         [array_map(fn ($f) => [$f['share'], $f['folder']], $st['folders'] ?? []), array_map(fn ($f) => [$f['share'], $f['folder'], $f['rules']], $ks['folders'] ?? []), $ks['version'] ?? null]);
     $notes = (string) @file_get_contents("$tmp/fake/notify.log");
     check('kept (2.38): one notification - only the new app\'s folder', substr_count($notes, "\n") === 1 && str_contains($notes, 'appdata/newappdir') && !str_contains($notes, 'locnew') && !str_contains($notes, 'locold'), $notes);
@@ -12252,9 +12308,9 @@ function testDataTrust(): void
         [$e1, $e2, str_contains($err1, "REFUSED: $tmp/nobody is not root's own"), str_contains($err2, 'REFUSED'),
          array_values(array_diff(scandir("$tmp/nobody"), ['.', '..'])), str_contains((string) @file_get_contents("$tmp/notified"), 'alert')]);
     $ver = fn (string $f) => preg_match('/Version (\d+\.\d+)/', (string) file_get_contents(OFFICE_DIR . "/backup/$f"), $m) ? $m[1] : null;
-    same('data trust: the engine\'s version 2.88 everywhere it is named', ['2.88', '2.88', true, true],
-        [$ver('backup.sh'), $ver('setup.sh'), str_contains((string) file_get_contents($lib), 'UB_VERSION="2.88"'),
-         str_contains((string) file_get_contents(OFFICE_DIR . '/backup/README.md'), '- **2.87** –')]);
+    same('data trust: the engine\'s version 2.89 everywhere it is named', ['2.89', '2.89', true, true],
+        [$ver('backup.sh'), $ver('setup.sh'), str_contains((string) file_get_contents($lib), 'UB_VERSION="2.89"'),
+         str_contains((string) file_get_contents(OFFICE_DIR . '/backup/README.md'), '- **2.88** –')]);
     // 2.81 (B42): a run with settings.ini gone ends with a code the office says in its own words - never the script's name
     $gone = $mk('nosettings', 0700);
     @unlink("$tmp/notified");
@@ -13739,7 +13795,7 @@ SH);
 
     // --- --about keeps interface 1
     $about = json_decode((string) shell_exec('bash -c ' . escapeshellarg("$env; bash " . escapeshellarg(OFFICE_DIR . '/backup/backup.sh') . ' --about')), true) ?: [];
-    same('partner phase: --about - interface 1, version 2.88', [1, '2.88'], [$about['interface'] ?? null, $about['version'] ?? null]);
+    same('partner phase: --about - interface 1, version 2.89', [1, '2.89'], [$about['interface'] ?? null, $about['version'] ?? null]);
 
     // --- setup.sh: the plan lists the partners (from the Team Lead's pairs; never connects) and per unit whether it can travel
     $settings(0);
@@ -14607,7 +14663,7 @@ SH);
         [['UnraidSecretaryOffice' => 'ok:', 'app:c2' => 'skipped:asleep', 'appdata' => 'ok:', 'media' => 'skipped:asleep'], ['share:appdata' => 'skipped:unreachable', 'share:media' => 'skipped:asleep']],
         [$kr, $pr], json_encode($res));
     same('asleep skip 2.80: results.json - v 1, the engine, this run; a good upload\'s good is its time, a skipped one has none yet',
-        [1, '2.88', $s['run'] ?? null, $res['kopia']['appdata']['time'] ?? -1, 0],
+        [1, '2.89', $s['run'] ?? null, $res['kopia']['appdata']['time'] ?? -1, 0],
         [$res['v'] ?? null, $res['engine'] ?? null, $res['run'] ?? null, $res['kopia']['appdata']['good'] ?? null, $res['kopia']['media']['good'] ?? null]);
     check('asleep skip: the log - one line for the pool', str_contains($l, 'ZFS hazel: asleep - left out this run (asleep_pools = skip)') && substr_count($l, 'ZFS hazel: asleep - left out') === 1, $l);
     check('asleep skip: last-run asleep=4, history asleep.units 4', str_contains((string) @file_get_contents("$data/state/last-run"), "asleep=4\n") && ($lastHistory()['asleep']['units'] ?? null) === 4);
@@ -14684,7 +14740,7 @@ SH);
 
     // --- --about keeps interface 1
     $about = json_decode((string) shell_exec('bash -c ' . escapeshellarg("$env; bash " . escapeshellarg(OFFICE_DIR . '/backup/backup.sh') . ' --about')), true) ?: [];
-    same('asleep: --about - interface 1, version 2.88', [1, '2.88'], [$about['interface'] ?? null, $about['version'] ?? null]);
+    same('asleep: --about - interface 1, version 2.89', [1, '2.89'], [$about['interface'] ?? null, $about['version'] ?? null]);
 
     // --- setup.sh: the plan carries the key and what sleeps right now; Apply writes the key
     $setup = fn (string $args) => (string) shell_exec('bash -c ' . escapeshellarg("$env UB_SIZE_TIMEOUT=0 UB_EXPLAIN=0; bash " . escapeshellarg(OFFICE_DIR . '/backup/setup.sh') . " $args </dev/null") . ' 2>&1');
@@ -17252,6 +17308,22 @@ b.presetChoose('auto');
 out.freshSyslog.push(routerlogs());
 b.presetChoose('local');
 out.freshSyslog.push(routerlogs(), b.presetKeptList().filter((x) => x.includes('routerlogs')));
+// review B2: what takes Kopia copies - «main» and/or a USB disk target (state.targets). A level «local + Kopia» picked by hand, «main» as given
+const usb = { id: 'a1b2c3d4', name: 'WD', kind: 'usb', mode: 'kopia', ok: true, level: 'usb' };
+const server = (main, targets) => {
+  b.setState({ targets, settings: {}, shares: [], history: [] });
+  S.plan = read(3);
+  S.plan.P['kopia|enabled'] = main;
+  b.presetForget();
+  b.setupDraftFromPlan();
+  Object.keys(S.levels).forEach((k) => { S.levels[k] = 2; });
+  b.setupDerive();
+  return [b.levelOf('app:ct:c1'), b.levelOf('vm:vm1'), S.draft['vm|vm1|kopia'] ?? null, S.draft['kopia|enabled']];
+};
+out.servers = [server('no', [usb]), server('no', [{ ...usb, ok: false, problem: 'no_repo' }]), server('no', [{ ...usb, ok: false, problem: 'invalid' }]), server('yes', [usb]), server('no', []), server('yes', [])];
+// the start «local + Kopia»: a USB disk takes it, «main» is never switched on unasked; without one it is, as before
+const start = (kind, targets) => { server('no', targets); b.presetChoose(kind); return [S.draft['kopia|enabled'], S.draft['share|appdata|mode'], S.draft['app|c1|kopia'] ?? null]; };
+out.starts = [start('kopia', [usb]), start('kopia', []), start('local', [usb])];
 console.log(JSON.stringify(out));
 JS;
     file_put_contents("$tmp/t.js", $test);
@@ -17263,6 +17335,10 @@ JS;
         hardeningRm($tmp);
         return;
     }
+    same('B2: «local + Kopia» by hand - «main» off + a USB target (whole, or waiting for its repository): apps and VMs reach it, the VM with its own source, «main» stays off; an invalid target: none; «main» on + USB; neither; «main» alone',
+        [[2, 2, 'yes', 'no'], [2, 2, 'yes', 'no'], [1, 1, null, 'no'], [2, 2, 'yes', 'yes'], [1, 1, null, 'no'], [2, 2, 'yes', 'yes']], $r['servers']);
+    same('B2: the start «local + Kopia» with a USB target never switches «main» on; without one it does; «local» takes everything off Kopia',
+        [['no', 'kopia', 'yes'], ['yes', 'kopia', 'yes'], ['no', 'snapshot', null]], $r['starts']);
     same('presets: «Automatic» is the plan as today, nothing changed by hand', [true, false, 'setup.preset.start {"name":"setup.preset.auto"}'], $r['auto']);
     same('presets: what stays as the engine says - system by name, Kopia\'s own folder by its mapping, Time Machine by its container and by name, drift.ignore',
         [null, null, null, 'system', 'kopia_workdir', 'timemachine', 'timemachine', 'drift_ignore', null, null, null, 'syslog'], $r['keep']);
@@ -71564,7 +71640,7 @@ function testBackupResults(): void
     $local = json_encode([['key' => 'share:appdata', 'result' => 'ok', 'code' => ''], ['key' => 'share:media', 'result' => 'skipped', 'code' => 'asleep']]);
     [$out, $r] = $run($c, $local);
     $pick = fn (?array $e) => $e === null ? null : [$e['result'], $e['code'], $e['time'], $e['good']];
-    same('results 2.80: written - v 1, the engine, the run that wrote it', ['rc=0', 1, '2.88', '20261003-0100', true], [$out, $r['v'] ?? null, $r['engine'] ?? null, $r['run'] ?? null, is_int($r['updated'] ?? null)]);
+    same('results 2.80: written - v 1, the engine, the run that wrote it', ['rc=0', 1, '2.89', '20261003-0100', true], [$out, $r['v'] ?? null, $r['engine'] ?? null, $r['run'] ?? null, is_int($r['updated'] ?? null)]);
     same('results 2.80: none yet - the history folded in first: appdata\'s Kopia failed in B, its newest good copy A\'s; the skipped run nothing',
         [['failed', '', 1990, 990], ['ok', '', 995, 995]], [$pick($r['kopia']['appdata'] ?? null), $pick($r['kopia']['app:Emby'] ?? null)]);
     same('results 2.80: this run - docs uploaded, media skipped asleep, films skipped by the array stop (no why)',
@@ -71747,6 +71823,42 @@ function testTargetLevels(): void
     same('protection: no run yet - nothing arrived anywhere (none), whatever a target says', 'none',
         backupProtectionInfo('/mnt/user/UnraidSecretaryOffice/x', $s, [], ['runs' => 0] + $truth(['a1b2c3d4' => $wd]))['level']);
     same('protection note: the short form carries no targets', false, array_key_exists('targets', backupProtectionNote(backupProtectionInfo('/mnt/user/UnraidSecretaryOffice/x', $s, [], $truth(['a1b2c3d4' => $wd])))));
+    // S5: a copy older than the newest run's start still counts - said with that copy's time (target_old, the chip warns)
+    $old = fn (int $start) => (fn ($i) => [$i['level'], $i['why'], $i['since']])(backupProtectionInfo('/mnt/user/UnraidSecretaryOffice/x', $s, [], ['last_start' => $start] + $truth(['a1b2c3d4' => $wd])));
+    same('protection S5: the USB disk\'s copy from before the newest run - usb, target_old since that copy; from that run on - nothing said; no start known - nothing',
+        [['usb', ['target_old'], 1000], ['usb', [], null], ['usb', [], null]], [$old(2000), $old(900), $old(0)]);
+    check('protection S5: target_old has its words ×5 (protect.why / protect.why_text)', !array_filter(['en', 'de', 'it', 'fr', 'es'], fn ($l) =>
+        !isset(json_decode((string) file_get_contents(OFFICE_DIR . "/public/lang/$l.json"), true)['protect.why.target_old'], json_decode((string) file_get_contents(OFFICE_DIR . "/public/lang/$l.json"), true)['protect.why_text.target_old'])));
+
+    // B2: «main» off, a USB disk alone - an app's own source there counts for its folder; a folder left out of Kopia is at no target
+    file_put_contents("$tmp/u.ini", "[kopia]\nenabled = no\n[share \"appdata\"]\nmode = kopia\nkopia_ignore = /cache/\n[app \"Emby\"]\nkopia = yes\nfolder = appdata/emby\n");
+    $su = backupReadSettings("$tmp/u.ini");
+    $at = fn (string $p, array $good) => (fn ($i) => [$i['level'], $i['why']])(backupProtectionInfo($p, $su, [], $truth(['a1b2c3d4' => ['name' => 'WD', 'level' => 'usb', 'good' => $good]])));
+    same('protection B2: «main» off + a USB target - the share and an app\'s own source there are usb without a reason; a folder left out of Kopia stays local; the app\'s folder without its source local',
+        [['usb', []], ['usb', []], ['local', []], ['local', []]],
+        [$at('/mnt/user/appdata/web', ['appdata' => 1000]), $at('/mnt/user/appdata/emby/x', ['app:Emby' => 1000]), $at('/mnt/user/appdata/cache/x', ['appdata' => 1000]),
+         $at('/mnt/user/appdata/emby/x', ['appdata' => 1000])]);
+
+    // S1 / Q2: where «main» lies - by the rule of a folder target; null while it can't be told
+    same('main level: a folder on a USB disk, on another computer\'s share, on this server; S3/B2/SFTP offsite; a folder without its place, nothing counted: unknown',
+        ['usb', 'offsite', 'local', 'offsite', 'offsite', 'offsite', null, null],
+        [backupMainLevel('filesystem', '/mnt/disks/WD/kopia'), backupMainLevel('filesystem', '/mnt/remotes/NAS/kopia'), backupMainLevel('filesystem', '/mnt/user/backup/kopia'),
+         backupMainLevel('s3', ''), backupMainLevel('b2', ''), backupMainLevel('sftp', ''), backupMainLevel('filesystem', ''), backupMainLevel('', '')]);
+    file_put_contents("$tmp/k.ini", "[kopia]\nenabled = yes\n[share \"media\"]\nmode = kopia\n");
+    $sk = backupReadSettings("$tmp/k.ini");
+    $mainAt = fn (?string $level, string $storage) => backupProtectionInfo('/mnt/user/media/film', $sk, [], ['runs' => 2, 'kopia' => ['good' => ['media' => 1000], 'last' => ['media' => true],
+        'held' => false, 'gone' => false, 'stuck' => null, 'away' => null, 'level' => $level, 'storage' => $storage], 'no_snaps' => [], 'new' => [], 'partner' => [], 'children' => [], 'targets' => []])['level'];
+    same('protection S1: a share «main» holds - on a USB disk usb, on this server local, in S3 offsite; a folder not placed yet only local; no count (an older state) offsite as before',
+        ['usb', 'local', 'offsite', 'local', 'offsite'],
+        [$mainAt('usb', 'filesystem'), $mainAt('local', 'filesystem'), $mainAt('offsite', 's3'), $mainAt(null, 'filesystem'), $mainAt(null, '')]);
+    @mkdir("$tmp/data/state", 0700, true);
+    file_put_contents("$tmp/data/state/kopia-count.json", json_encode(['v' => 1, 'repo' => 'abc', 'identity' => 'root@kopia', 'storage' => 'filesystem',
+        'path_host' => '/mnt/disks/WD/kopia', 'time' => 1, 'snapshots' => 3, 'sources' => 2, 'by' => 'run']));
+    $tt = backupTruth("$tmp/data");
+    same('truth: kopia-count.json\'s storage and path_host place «main» (engine 2.89) - and the summary hands it to the page',
+        ['filesystem', 'usb', ['level' => 'usb', 'storage' => 'filesystem']], [$tt['kopia']['storage'], $tt['kopia']['level'], backupTruthSummary($tt, [])['main']]);
+    file_put_contents("$tmp/data/state/kopia-count.json", json_encode(['v' => 1, 'repo' => 'abc', 'identity' => 'root@kopia', 'storage' => 'filesystem', 'time' => 2, 'snapshots' => 3, 'sources' => 2, 'by' => 'run']));
+    same('truth: an engine 2.88 count (no path_host) - a folder not placed: unknown', [null, 'filesystem'], [backupTruth("$tmp/data")['kopia']['level'], backupTruth("$tmp/data")['kopia']['storage']]);
 
     // being read: Restori's READ flock on the target's busy file, looked up in /proc/locks by its device:inode
     $ctx = ['state' => "$tmp/state"];
@@ -71876,7 +71988,8 @@ function testBackupTruthProtection(): void
     same('truth: a plan newer than the drift decides for the shares it lists; held, stuck since, unreachable since from their files',
         [['mixed' => true, 'other' => true], true, 4500, 4600], [$t['no_snaps'], $t['kopia']['held'], $t['kopia']['stuck'], $t['kopia']['away']]);
     same('truth: Mr. Backupsy\'s summary — no snapshots (also [share] method = live), new shares not in settings.ini, the runs; L9: Docker switched off',
-        ['runs' => 2, 'no_snaps' => ['live', 'mixed', 'other'], 'new' => ['photos'], 'docker_off' => false, 'cleared' => null, 'targets' => []], backupTruthSummary($t, $s));
+        ['runs' => 2, 'no_snaps' => ['live', 'mixed', 'other'], 'new' => ['photos'], 'docker_off' => false, 'cleared' => null, 'targets' => [],
+         'main' => ['level' => null, 'storage' => ''], 'last_start' => $t['last_start']], backupTruthSummary($t, $s));
     // INV-TRUTH 2026-10-27 (backup-letgo-snapshots-packages): «Also clear away» at his let-go deletes the engine's snapshots -
     // the runs before hold nothing locally any more: no «only local» until the next run (his journals in data/backup/)
     @mkdir("$tmp/backup", 0700, true);
@@ -77880,6 +77993,20 @@ SH);
         ['0', '1', '1', '1', '1', '0'],
         [$absent($fs('/local/repo'), 'rootfs'), $absent($fs('/local/repo'), 'xfs'), $absent(json_encode(['storage' => ['type' => 's3', 'config' => ['bucket' => 'b']]]), 'rootfs'),
          $absent($fs('/tmp/repo'), 'tmpfs', "/tmp\\x1e/tmp\\x1etrue\\x1erprivate\\n"), $absent($fs('/elsewhere/repo'), 'rootfs'), $absent($fs('/local'), 'tmpfs')]);
+    // 2.89 (review Q2): kopia-count.json names «main»'s folder on the server (path_host) - the same way there, no Kopia call
+    $count = function (string $cfg, string $storage, string $tgt = 'main') use ($lib, $tmp): array {
+        file_put_contents("$tmp/main-repo.config", $cfg);
+        return json_decode(trim((string) shell_exec('bash -c ' . escapeshellarg("source $lib >/dev/null 2>&1; UB_MNT=/mnt; KOPIA_CONTAINER=kopia; KOPIA_TGT=$tgt\n"
+            . "KOPIA_REPO_ID=0123456789abcdef; KOPIA_ID=root@kopia; KOPIA_STORAGE=$storage; KC_SNAPS=3; KC_SOURCES=2\n"
+            . "docker() { case \"\$1 \$2\" in 'inspect -f') printf '/mnt/disks/WD\\x1e/local\\x1etrue\\x1erprivate\\n/mnt/user/appdata/kopia\\x1e/config\\x1etrue\\x1erprivate\\n';;\n"
+            . "  'exec kopia') if [[ \"\$3\" == sh ]]; then printf /config/repository.config; else cat '$tmp/main-repo.config'; fi;; esac; }\n"
+            . 'kopia_count_json run') . ' 2>/dev/null')), true) ?: [];
+    };
+    same('main in a folder (2.89): the count names its folder on the server; S3, a folder no mapping holds, an extra target - ""; the rest as before',
+        ['/mnt/disks/WD/kopia', '', '', '', [3, 2, 'filesystem', 'run']],
+        [$count($fs('/local/kopia'), 'filesystem')['path_host'] ?? null, $count(json_encode(['storage' => ['type' => 's3', 'config' => ['bucket' => 'b']]]), 's3')['path_host'] ?? null,
+         $count($fs('/elsewhere/repo'), 'filesystem')['path_host'] ?? null, $count($fs('/local/kopia'), 'filesystem', '0badc0de')['path_host'] ?? null,
+         (fn ($j) => [$j['snapshots'] ?? null, $j['sources'] ?? null, $j['storage'] ?? null, $j['by'] ?? null])($count($fs('/local/kopia'), 'filesystem'))]);
 }
 
 /**
@@ -79912,7 +80039,7 @@ $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlan
                       'testLogsFlood',
                       'testWatchmanHandMore',
                       'testMoverelliFit', 'testMoverelliIni', 'testMoverelliIniTolerant', 'testMoverelliMoveBin', 'testMoverelliRun', 'testMoverelliGates', 'testMoverelliForeign', 'testMoverelliPage', 'testRefusedRowWords', 'testMoverelliImport', 'testNightPlan', 'testNightRun', 'testJackChaos', 'testNightOrder', 'testNightHerPool', 'testNightPicture', 'testMoverelliRunPicture', 'testNightJackCard', 'testNightJackInHerCard', 'testNightSteps', 'testNightReserve', 'testNightSnaps', 'testPoolJackOutside', 'testPoolNonZfs', 'testMoverelliSharesGone', 'testMoverelliTiles', 'testMoverelliSuggestJack', 'testMoverelliUnraid', 'testMoverelliUnraidProgress', 'testMoverelliStop', 'testMoverelliArrayStop', 'testMoverelliPowerCut', 'testMoverelliNothingMoved', 'testMoverelliCardLag', 'testMoverelliCardFile', 'testMoverelliLeftWhy', 'testMoverelliSyncMoved', 'testMoverelliTwins', 'testMoverelliEta', 'testMoverelliPreferDisks', 'testMoverelliTidy', 'testMoverelliShareRoot', 'testMoverelliTrailingSpace', 'testMoverelliFuture', 'testMoverelliLeftCodesPage', 'testOfficeFmtSize', 'testMoverelliIdleRules', 'testMoverelliPageTruth', 'testMoverJackTruthRest', 'testGreetTruth', 'testMoverelliFill', 'testPoolLevel', 'testPoolBytes', 'testStreamerTab', 'testJackRemoveServer', 'testJackSaveReconnect', 'testJackConnectNoChange', 'testJackByWords', 'testStreamerBudget', 'testStreamerReset', 'testStreamerFix3', 'testDialogSeen', 'testStreamerShares', 'testJackYield',
-                      'testBackupPackages', 'testBackupKopiaItems', 'testBackupKopiaSplitTags', 'testBackupKopiaWord', 'testBackupNewLocal', 'testBackupNewLocalOffice', 'testBackupPlace', 'testSetupUnfold', 'testSetupFilter', 'testSetupTiles', 'testSetupFirstPlace', 'testBackupPlaceOffer', 'testSetupAsleepKept', 'testSetupGoneApp', 'testSetupStoppedKept', 'testSetupNoDocker', 'testSetupBom', 'testSetupDupKey', 'testSetupUntrusted', 'testSetupKopiaGone', 'testSetupDockerOffKeeps', 'testSetupOldUserScript', 'testSetupPoolGone', 'testBackupPresets', 'testBackupSkip', 'testBackupVmOrder', 'testBackupVmWarn', 'testBackupBtrfsBrake', 'testPartnerAtOnce', 'testBackupArrayStop', 'testBackupPruneOwn', 'testBackupKopiaAutostart', 'testBackupKopiaOrder', 'testTargetsIni', 'testTargetsKopiaCalls', 'testBackupTargets', 'testAdvisorTarget', 'testTargetDisk', 'testRestoreTargets', 'testRestoreTargetsFlows', 'testTargetFormat', 'testWatchmanTargetExpected', 'testAgentBackupHooks', 'testBackupRecoverNotes', 'testDataTrust', 'testBackupScheduledUnset', 'testBackupNotifyLang', 'testBackupNotifyItems', 'testNotifyPlain', 'testJackStreamerName', 'testRetentionPartner', 'testOfficeHome', 'testBackupEpipe', 'testBackupPartnerPhase', 'testBackupInside', 'testBackupPartnerOffice', 'testBackupReview172', 'testBackupFlashNever', 'testPartnerEnded', 'testBackupAnewChoice', 'testPartnerStaleName', 'testBackupAsleep', 'testBackupAsleepOffice', 'testIcons', 'testIconSquare', 'testRestore', 'testRestoreJobs', 'testRestoreRunCard', 'testJobStale', 'testJobSilentRuns', 'testNoWallWaits', 'testRestoreVmFit', 'testRestoreVmForeign', 'testRestoreStack', 'testSetupMakeDataset', 'testSetupMakeFolder', 'testRestoreShares', 'testRestoreSnapsHold', 'testRestorePaths', 'testRestoreBrowse', 'testRestoreNextcloud', 'testRestoreFindings', 'testRestoreDatabases', 'testRestoreDbStopped', 'testRestoreNames', 'testRestoreInUse', 'testRestoreSettled', 'testRestoreUnfinished', 'testRestoreArrayStopWhy', 'testRestoreMeasuring', 'testRestorePutbackDb', 'testRestoreConfigNoTemplate', 'testRestoreDrill', 'testDrillSqliteAppIndex', 'testDrillShareFile', 'testDrillImageData', 'testSnapRead', 'testDrillSnapRead', 'testRenameFree', 'testRestorePartner', 'testRestoreMoveGuide', 'testPartnerTicket', 'testPartnerDoorDocs', 'testPartnerRepair', 'testPartnerStart', 'testWatchmanTicket', 'testPartnerSendBack', 'testWatchmanPartner', 'testWatchmanNet', 'testWatchmanNetIpsFamilies', 'testWatchmanNetMikrotik', 'testSnapshotPartner', 'testSnapshotBusy', 'testVmOrphans', 'testCleanupPartner', 'testLogsPartner', 'testAdvisor', 'testAdvisorDockerOff', 'testAdvisorInstall', 'testAdvisorOldTemplate', 'testAdvisorRecord', 'testAdvisorObjectLock', 'testAdvisorPartnerGuide', 'testLogsTour', 'testTruthLogsWatch', 'testLogsRules', 'testLogsPlugins', 'testLogsMine', 'testLogsFilters', 'testLogsFiltersPage', 'testWatchWakesPage', 'testWatchmanWakes', 'testWatchmanWakeExpected', 'testWatchmanWakeTrail', 'testMetrics', 'testWatchmanCats', 'testWatchmanTiles', 'testWatchmanScope', 'testWatchmanGreet', 'testWatchmanRules', 'testWatchmanKnown', 'testWatchmanSettings', 'testWatchmanRules6a', 'testWatchmanRules6b', 'testWatchmanRules6c', 'testWatchmanRules6d', 'testWatchmanRules6e', 'testWatchmanRules6f', 'testWatchmanRules6g', 'testWatchmanFrom195', 'testWatchmanRelearn', 'testWatchmanStandRender', 'testWatchmanPageBars', 'testWatchmanRulesNew', 'testWatchmanJournal', 'testWatchmanBookMore', 'testWatchmanVuln', 'testWatchmanVulnRanges', 'testWatchmanVulnPhp', 'testWatchmanVulnNvd', 'testWatchmanVulnBackoff', 'testWatchmanVulnRouters', 'testWatchmanVulnSoftware', 'testWatchmanVulnHonest', 'testWatchmanVulnLetters', 'testWatchmanVulnLook', 'testWatchmanVulnHome', 'testWatchmanVulnAdvisories', 'testWatchmanVulnAdvisoryLines', 'testWatchmanVulnPacing', 'testWatchmanVulnCredits', 'testWatchmanHot', 'testLogsigns', 'testWatchmanSigns', 'testWatchmanHw', 'testWatchmanCpuFaults', 'testWatchmanWear', 'testWatchmanHwBookMore', 'testWatchman', 'testWatchmanGone', 'testWatchmanSerious', 'testWatchmanTeamLeadOne', 'testWatchmanSeriousUndo', 'testWatchmanAtUserScript', 'testWatchmanSched', 'testWatchmanOffice', 'testWatchmanOwnCron', 'testWatchmanFlow', 'testWatchmanFlowPull', 'testWatchmanFlowGone', 'testWatchmanFlowFiles', 'testWatchmanPosture', 'testWatchmanPrivilegedStopped', 'testWatchmanSnaps', 'testWatchmanHost', 'testWatchmanStartFiles', 'testWatchmanGateway', 'testWatchmanNight', 'testWatchmanBoot', 'testNightUi', 'testJobGuard', 'testComposeBuilds', 'testUnraidPath', 'testExclusive', 'testWatchmanGoLines', 'testWatchmanFlowSources', 'testWatchmanNetMikrotikBook', 'testAdvisorMikrotikGuide', 'testDashboardJobs', 'testBackupKopiaOrphans', 'testBackupOldSourcesPage', 'testKopiaEmptied', 'testKopiaEmptiedCache', 'testBackupFutureFiles', 'testKopiaLockGuard', 'testBackup74Polish', 'testBackupAppShare', 'testSetupLeftUnsaved', 'testTipNeverKept', 'testSilentControlsMore', 'testBackupAsleepNoMust', 'testSetupUnknownKey', 'testBackupVolumeCache', 'testBackupGonePackage', 'testBackupMovedPackage', 'testSetupApplyHonest', 'testSetupViaShare', 'testSetupTravelPicture', 'testBackupTruthProtection', 'testTargetLevels', 'testBackupTruthShares', 'testBackupResults', 'testRestoreTruthChips', 'testSetupOwnDatasetApply', 'testBackupNcOpen', 'testBackupPausedStopped', 'testSetupSearch', 'testBackupPlaceVerdict', 'testWatchmanFlowGuess', 'testWatchmanGuessMore', 'testBackupLastRunEnded', 'testOffsiteReach', 'testDockerSilent', 'testKopiaHang', 'testKopiaWatch', 'testWatchmanHold', 'testBackupBatchH', 'testBackupRetention',
+                      'testBackupPackages', 'testBackupKopiaItems', 'testBackupKopiaSplitTags', 'testBackupKopiaWord', 'testBackupNewLocal', 'testBackupNewLocalOffice', 'testBackupPlace', 'testSetupUnfold', 'testSetupFilter', 'testSetupTiles', 'testSetupFirstPlace', 'testBackupPlaceOffer', 'testSetupAsleepKept', 'testSetupGoneApp', 'testSetupStoppedKept', 'testSetupNoDocker', 'testSetupBom', 'testSetupDupKey', 'testSetupUntrusted', 'testSetupKopiaGone', 'testSetupUsbOnly', 'testSetupDockerOffKeeps', 'testSetupOldUserScript', 'testSetupPoolGone', 'testBackupPresets', 'testBackupSkip', 'testBackupVmOrder', 'testBackupVmWarn', 'testBackupBtrfsBrake', 'testPartnerAtOnce', 'testBackupArrayStop', 'testBackupPruneOwn', 'testBackupKopiaAutostart', 'testBackupKopiaOrder', 'testTargetsIni', 'testTargetsKopiaCalls', 'testBackupTargets', 'testAdvisorTarget', 'testTargetDisk', 'testRestoreTargets', 'testRestoreTargetsFlows', 'testTargetFormat', 'testWatchmanTargetExpected', 'testAgentBackupHooks', 'testBackupRecoverNotes', 'testDataTrust', 'testBackupScheduledUnset', 'testBackupNotifyLang', 'testBackupNotifyItems', 'testNotifyPlain', 'testJackStreamerName', 'testRetentionPartner', 'testOfficeHome', 'testBackupEpipe', 'testBackupPartnerPhase', 'testBackupInside', 'testBackupPartnerOffice', 'testBackupReview172', 'testBackupFlashNever', 'testPartnerEnded', 'testBackupAnewChoice', 'testPartnerStaleName', 'testBackupAsleep', 'testBackupAsleepOffice', 'testIcons', 'testIconSquare', 'testRestore', 'testRestoreJobs', 'testRestoreRunCard', 'testJobStale', 'testJobSilentRuns', 'testNoWallWaits', 'testRestoreVmFit', 'testRestoreVmForeign', 'testRestoreStack', 'testSetupMakeDataset', 'testSetupMakeFolder', 'testRestoreShares', 'testRestoreSnapsHold', 'testRestorePaths', 'testRestoreBrowse', 'testRestoreNextcloud', 'testRestoreFindings', 'testRestoreDatabases', 'testRestoreDbStopped', 'testRestoreNames', 'testRestoreInUse', 'testRestoreSettled', 'testRestoreUnfinished', 'testRestoreArrayStopWhy', 'testRestoreMeasuring', 'testRestorePutbackDb', 'testRestoreConfigNoTemplate', 'testRestoreDrill', 'testDrillSqliteAppIndex', 'testDrillShareFile', 'testDrillImageData', 'testSnapRead', 'testDrillSnapRead', 'testRenameFree', 'testRestorePartner', 'testRestoreMoveGuide', 'testPartnerTicket', 'testPartnerDoorDocs', 'testPartnerRepair', 'testPartnerStart', 'testWatchmanTicket', 'testPartnerSendBack', 'testWatchmanPartner', 'testWatchmanNet', 'testWatchmanNetIpsFamilies', 'testWatchmanNetMikrotik', 'testSnapshotPartner', 'testSnapshotBusy', 'testVmOrphans', 'testCleanupPartner', 'testLogsPartner', 'testAdvisor', 'testAdvisorDockerOff', 'testAdvisorInstall', 'testAdvisorOldTemplate', 'testAdvisorRecord', 'testAdvisorObjectLock', 'testAdvisorPartnerGuide', 'testLogsTour', 'testTruthLogsWatch', 'testLogsRules', 'testLogsPlugins', 'testLogsMine', 'testLogsFilters', 'testLogsFiltersPage', 'testWatchWakesPage', 'testWatchmanWakes', 'testWatchmanWakeExpected', 'testWatchmanWakeTrail', 'testMetrics', 'testWatchmanCats', 'testWatchmanTiles', 'testWatchmanScope', 'testWatchmanGreet', 'testWatchmanRules', 'testWatchmanKnown', 'testWatchmanSettings', 'testWatchmanRules6a', 'testWatchmanRules6b', 'testWatchmanRules6c', 'testWatchmanRules6d', 'testWatchmanRules6e', 'testWatchmanRules6f', 'testWatchmanRules6g', 'testWatchmanFrom195', 'testWatchmanRelearn', 'testWatchmanStandRender', 'testWatchmanPageBars', 'testWatchmanRulesNew', 'testWatchmanJournal', 'testWatchmanBookMore', 'testWatchmanVuln', 'testWatchmanVulnRanges', 'testWatchmanVulnPhp', 'testWatchmanVulnNvd', 'testWatchmanVulnBackoff', 'testWatchmanVulnRouters', 'testWatchmanVulnSoftware', 'testWatchmanVulnHonest', 'testWatchmanVulnLetters', 'testWatchmanVulnLook', 'testWatchmanVulnHome', 'testWatchmanVulnAdvisories', 'testWatchmanVulnAdvisoryLines', 'testWatchmanVulnPacing', 'testWatchmanVulnCredits', 'testWatchmanHot', 'testLogsigns', 'testWatchmanSigns', 'testWatchmanHw', 'testWatchmanCpuFaults', 'testWatchmanWear', 'testWatchmanHwBookMore', 'testWatchman', 'testWatchmanGone', 'testWatchmanSerious', 'testWatchmanTeamLeadOne', 'testWatchmanSeriousUndo', 'testWatchmanAtUserScript', 'testWatchmanSched', 'testWatchmanOffice', 'testWatchmanOwnCron', 'testWatchmanFlow', 'testWatchmanFlowPull', 'testWatchmanFlowGone', 'testWatchmanFlowFiles', 'testWatchmanPosture', 'testWatchmanPrivilegedStopped', 'testWatchmanSnaps', 'testWatchmanHost', 'testWatchmanStartFiles', 'testWatchmanGateway', 'testWatchmanNight', 'testWatchmanBoot', 'testNightUi', 'testJobGuard', 'testComposeBuilds', 'testUnraidPath', 'testExclusive', 'testWatchmanGoLines', 'testWatchmanFlowSources', 'testWatchmanNetMikrotikBook', 'testAdvisorMikrotikGuide', 'testDashboardJobs', 'testBackupKopiaOrphans', 'testBackupOldSourcesPage', 'testKopiaEmptied', 'testKopiaEmptiedCache', 'testBackupFutureFiles', 'testKopiaLockGuard', 'testBackup74Polish', 'testBackupAppShare', 'testSetupLeftUnsaved', 'testTipNeverKept', 'testSilentControlsMore', 'testBackupAsleepNoMust', 'testSetupUnknownKey', 'testBackupVolumeCache', 'testBackupGonePackage', 'testBackupMovedPackage', 'testSetupApplyHonest', 'testSetupViaShare', 'testSetupTravelPicture', 'testBackupTruthProtection', 'testTargetLevels', 'testBackupTruthShares', 'testBackupResults', 'testRestoreTruthChips', 'testSetupOwnDatasetApply', 'testBackupNcOpen', 'testBackupPausedStopped', 'testSetupSearch', 'testBackupPlaceVerdict', 'testWatchmanFlowGuess', 'testWatchmanGuessMore', 'testBackupLastRunEnded', 'testOffsiteReach', 'testDockerSilent', 'testKopiaHang', 'testKopiaWatch', 'testWatchmanHold', 'testBackupBatchH', 'testBackupRetention',
                       'testWhereAfterWatchman', 'testWhereVmStop', 'testWhereVmMigratable', 'testWhereTunables', 'testBackupSparse', 'testWhereTakeOver', 'testWhereDesk', 'testWhereProtectionTruth', 'testWhereCronTruth', 'testWhereMoverAdvice', 'testSpace', 'testWhereMap', 'testCleanupSizesUnknown', 'testArrayStoppedDataDir', 'testWhereBuilding', 'testCleanupTick', 'testCleanupJobCap', 'testCleanupJobSameResult', 'testStaffMerged', 'testStaffOrder', 'testHireWith', 'testHireNeeds', 'testMovedDesk', 'testMigrateJackId', 'testMigrateMediaCache', 'testMigrateWakes', 'testSupporter', 'testLeftovers', 'testOfficeLanguage', 'testThemeSwitch', 'testSizeSwitch', 'testApiLook', 'testLookPage', 'testLookOldRun', 'testUpdateNotice', 'testReportDialog', 'testSearchPlaces', 'testSearchItems', 'testSearchGuides', 'testApiGzip', 'testFlashDownload', 'testWatchmanApiDoor', 'testCaretakerApi', 'testCaretakerNetworks', 'testSetupMessages', 'testDriftCodes', 'testIconStacks', 'testPartnerPairing', 'testPartnerUsonetSimple', 'testPartnerAddress', 'testPartnerWatch', 'testPartnerGone', 'testPartnerRelease', 'testPartnerUnits', 'testPartnerTolerant', 'testMigrate', 'testBackupReplan', 'testBackupPairsReplan', 'testUnraidTested', 'testCronBack', 'testPlgGuard', 'testCleanEnv', 'testPlgInstall', 'testWatchmanRoundWait', 'testPlgRemove', 'testBackupLetGo', 'testBackupAbortAsked', 'testJackSetupFresh', 'testApiGetOffline', 'testSupporterList', 'testReportDialogImages', 'testReportDialogDiagnostics', 'testReportDialogOwnWords', 'testReportDialogDesk',
                       'testRestoreReviewPaths', 'testRestoreSharesTick', 'testBackupSharesTick', 'testBackupRunEnded', 'testRestoreGapsPage', 'testRestoreGapsAgent', 'testRestoreGapsSwap', 'testRestoreShareUnlisted', 'testRestoreGapsLibvirt', 'testRestoreReviewJob', 'testRestoreReviewForeign', 'testRestoreReviewPeek',
                       'testFlockShfs', 'testBackupOneMinute', 'testStrictSettings', 'testRestoreClientEcho', 'testWatchBookView', 'testWatchFilter', 'testWatchBookNoteSome', 'testWatchmanAtPlugin', 'testWatchmanAtLeft', 'testWatchmanBootNoise', 'testWatchmanAtOnce', 'testWatchmanAtTold', 'testWatchmanAtWhat', 'testParityWhy', 'testCleanupVolumes', 'testHiddenStoreroom', 'testFilterWords', 'testFilterBar', 'testOfficeJobScheduleNext', 'testBackupTiles', 'testBackupPartnerEta', 'testJackLastRunDuringRun', 'testJackListLost', 'testJackPoolTileBudget', 'testJackThemes', 'testSnapPoolSplit', 'testTruthRestPages', 'testSnapArrayDisks', 'testTilesMediaPages', 'testCleanupInUseLocked', 'testCleanupOrphanDatasets', 'testPlaceReadersNoSettings', 'testCleanupSnapOnly', 'testCleanupSnapKept', 'testCleanupDrillCopies', 'testStaleShares', 'testSkipPlaces', 'testCleanupSkipGreeting', 'testCleanupTiles', 'testRestoreTiles', 'testTilesConvention', 'testSections', 'testLights', 'testDeskPages', 'testScheduleTile', 'testTourSchedules', 'testUsoNetPin', 'testUsoNetRule', 'testUsoNetStatus', 'testFanboyLook'],

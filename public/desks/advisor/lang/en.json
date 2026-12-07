@@ -529,6 +529,7 @@
   "kr.target": "Backup target",
   "kr.target_no_kopia": "Kopia's container isn't there or isn't running — the repository for a backup target is created in it. «External staff» → Kopia shows how to install it.",
   "kr.target_gone": "This backup target doesn't wait for a repository (any more) — it has one, or it was removed. Mr. Backupsy's «Set up…» → «Targets» shows them all.",
+  "kr.target_looking": "One moment, I'm checking what waits for a repository …",
   "kr.target_intro": "The backup target «{name}» still needs its Kopia repository. Create it here — or connect the one that is there — with the same steps as Kopia's own repository.",
   "kr.target_intro_usb": "The USB disk «{name}» is formatted. Now Kopia creates its repository on it, encrypted with a password you choose. Nothing is copied there before.",
   "kr.target_how": "The password goes once through RAM straight to Kopia; the office stores it nowhere. Kopia keeps the connection in a config file of this target's own, next to its other settings.",

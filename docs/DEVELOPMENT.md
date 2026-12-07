@@ -1740,8 +1740,8 @@ The same thing has the same word on every desk and text; grammar follows the wor
     Calling it marks the plugged disks as seen.
   * **`leftover` on the page:** never listed under «empty»; its own row text (`tdisk.verdict.leftover`) and its own
     confirmation the user must tick (`tdisk.leftover.confirm`) before `leftover_ok: true` is sent. `leftover_allowed:
-    false` (the ONE switch, `FORMAT_LEFTOVER` in backup-format.php) = show such a disk as not formattable, no
-    confirmation offered — the backend then refuses it whatever is sent.
+    false` (the ONE switch, `FORMAT_LEFTOVER` in backup-format.php; on — the owner's decision of 2026-12-07) = show such
+    a disk as not formattable, no confirmation offered — the backend then refuses it whatever is sent.
   * `backup.target_format {disk: key, hint, mode: 'kopia', name, leftover_ok?: bool, wipe_uso?: bool}` → `{ok, id, job:
     view}`. **Always send the disk's `hint`:** without it no sleeping disk is read and a disk devs.ini still calls spun
     down is «not found»; with it only that disk is woken, never the other USB disks. `leftover` needs `leftover_ok:
@@ -1773,16 +1773,26 @@ The same thing has the same word on every desk and text; grammar follows the wor
     `/mnt/disks/`, `offsite` for S3 and a folder under `/mnt/remotes/`, else `local`; `backupTruth()['targets'][id] =
     {name, level, good: {source: time}}` from the history's `targets[].done`; `backupProtectionInfo()` lists `targets`
     `{id, name, level, ok}` and raises the level only by a target that holds a good copy of the source (never «offsite»
-    for a Kopia folder on a USB disk). The page: `Office.backupChip('usb')` (`protect.usb`, `protect.partner_usb`), the
-    rank none < local < usb < offsite on every desk (Mr. Restori's weakest folder, Ms. Dustdevil's places).
+    for a Kopia folder on a USB disk). **«main» by the same rule:** the engine (2.89) writes its repository's folder
+    on the host into `kopia-count.json` (`path_host`), `backupMainLevel(storage, path_host)` → `truth.main: {level,
+    storage}`; not known yet = `unknown` on its row (a share's level then as before 2.0.0: a folder `local`, else
+    `offsite` — `backupMainProtLevel()`). A copy on a target older than it should be: the reason `target_old` with
+    `since` (measured against `truth.last_start`). A folder or VM left out of Kopia is never raised by its share's
+    copy. The page: `Office.backupChip('usb')` (`protect.usb`, `protect.partner_usb`), the rank none < local < usb <
+    offsite on every desk (Mr. Restori's weakest folder, Ms. Dustdevil's places).
+  * **«Something takes Kopia copies» = «main» on OR a Kopia target** (whole, or waiting for its repository) — a server
+    with a USB disk alone backs its shares up to it: `kopia_copies` in setup.sh (2.89), `kopiaCopies()` on the page; the
+    engine's run goes by `kopia_any` (whole targets only). `KOPIA_ENABLED` alone is asked only for what is «main»'s own
+    (its container, policies, old sources). `testSetupUsbOnly`, `testBackupPresets`.
   * **The page (Mr. Backupsy):** the overview's tile `targets` («Targets», route `#/backup/targets`; `#/backup/kopia`
     stays its alias) — «n / m up to date», a line per target worst first; the setup's step `targets`
     (`#/backup/setup/targets`) — «main»'s switch and Kopia's facts (moved from «Basics»), a row per extra target
-    (`Office.place('target:<id>')`), «Add target…» (USB disk = the wizard; cloud, folder → the Consultant; partner → the
-    Team Lead). The wizard: `target_disks` → the disks (only `twFormattable()` ones as a choice) → name, mode, facts,
+    (`Office.place('target:<id>')`), «Add target…» (USB disk = the wizard; partner → the Team Lead; no
+    cloud or folder target yet — nothing creates one; «main» is the way there, with the Consultant). The wizard: `target_disks` → the disks (only `twFormattable()` ones as a choice) → name, mode, facts,
     the user's word → `target_format` → `target_format_job` polled → `#/advisor/repo/<id>`: the Consultant's
     `advisor.kopia_repo` with `target` (a USB disk: create only, the password alone; his state's
-    `kopia.targets_waiting: [{id, name, kind}]`), then that target's recovery sheet.
+    `kopia.targets_waiting: [{id, name, kind}]`), then that target's recovery sheet. That route always asks his state
+    afresh before it looks for the target: the kept one is older than the disk.
 * **Bash under pipefail:** a reader that stops early (`grep -q`, `break`) never reads a line-writing helper through a pipe or
   `< <( )` (SIGPIPE) — use `$( )` (`testBackupEpipe`); a `while … | jq … || fallback` loop never ends on `[[ … ]] && cmd`
   (use `if`).

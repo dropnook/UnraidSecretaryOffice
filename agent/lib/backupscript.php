@@ -503,6 +503,30 @@ function backupTargetLevel(array $t): string
     };
 }
 
+/**
+ * Where «main»'s copies lie (review S1 / Q2), by the same rule as a folder target's: its repository's storage type and,
+ * for a filesystem repository, its folder on the server (engine 2.89: kopia-count.json path_host). Any other storage
+ * (S3, B2, SFTP, WebDAV …) is offsite; null when it can't be told yet - no count kept, or a folder whose place the
+ * engine didn't name (an engine before 2.89). Limit: an S3 or SFTP endpoint on this very server still says offsite.
+ */
+function backupMainLevel(string $storage, string $pathHost): ?string
+{
+    if ($storage === '') {
+        return null;
+    }
+    if ($storage !== 'filesystem') {
+        return 'offsite';
+    }
+    return str_starts_with($pathHost, '/') ? backupTargetLevel(['kind' => 'folder', 'path_host' => $pathHost]) : null;
+}
+
+/** «main»'s level for a row's protection: where it lies, else as before - a folder whose place is unknown only local */
+function backupMainProtLevel(array $kopia): string
+{
+    $l = $kopia['level'] ?? null;
+    return is_string($l) ? $l : (($kopia['storage'] ?? '') === 'filesystem' ? 'local' : 'offsite');
+}
+
 /** Why a target of targets.ini isn't whole (the engine's target_validate), null when it is */
 function backupTargetProblem(string $id, array $t): ?string
 {
@@ -703,7 +727,8 @@ function backupProtection(string $path, int $depth = 0, ?array $settings = null,
  *             kopia_held (the repository suddenly empty: the engine holds Kopia), kopia_never (Kopia made no copy of it
  *             yet), kopia_gone (Kopia's container is gone), kopia_docker_off (Docker switched off: no new copies),
  *             kopia_stuck / kopia_away (the storage takes nothing /
- *             can't be reached since `since`), kopia_failed (its last upload failed: an older copy is there)
+ *             can't be reached since `since`), kopia_failed (its last upload failed: an older copy is there),
+ *             target_old (2.0.0: its copy on a backup target is older than the newest run - `since` is that copy's time)
  *   partners  the partner offices whose newest try received the unit it lies in (names)
  *   missed    the partner offices that should have it and don't: {name, why: never|skipped|failed, code: the engine's why}
  *   targets   2.0.0: each extra target (targets.ini) {id, name, level: usb|offsite|local, ok: a good copy of its source
@@ -761,21 +786,40 @@ function backupProtectionInfo(string $path, ?array $settings = null, ?array $app
         }
         $out['since'] = $k['since'];
         if ($k['offsite']) {
-            $out['level'] = 'offsite';
+            $out['level'] = backupMainProtLevel($truth['kopia']);       // «main» in a folder on a USB disk: «USB disk» (S1)
         }
     }
     // 2.0.0: the extra targets (targets.ini) - what ARRIVED at each, its level by what the target is (backupTargetLevel()):
     // a good copy on a USB disk makes it «USB disk», one in S3 or another computer's share «offsite» (results, not settings)
+    // S5: a copy older than the newest run's start (that run should have written it: the disk unplugged, the tries
+    // failed) still counts, but says so - «last copy on the backup target from …», the chip then never green
     $src = $at['source'] ?? null;
     $rank = ['none' => 0, 'local' => 1, 'usb' => 2, 'offsite' => 3];
+    $lastStart = (int) ($truth['last_start'] ?? 0);
+    $old = null;
     foreach ((array) ($truth['targets'] ?? []) as $id => $tg) {
         if (!is_array($tg) || !isset($rank[$tg['level'] ?? ''])) {
             continue;
         }
         $ok = $truth['runs'] && $src !== null && isset($tg['good'][$src]);
         $out['targets'][] = ['id' => (string) $id, 'name' => (string) ($tg['name'] ?? $id), 'level' => $tg['level'], 'ok' => $ok];
-        if ($ok && $rank[$tg['level']] > $rank[$out['level']]) {
+        if (!$ok) {
+            continue;
+        }
+        $when = (int) $tg['good'][$src];
+        if ($lastStart > 0 && $when < $lastStart) {
+            if ($old === null || $rank[$tg['level']] > $rank[$old['level']] || ($tg['level'] === $old['level'] && $when > $old['when'])) {
+                $old = ['level' => $tg['level'], 'when' => $when];
+            }
+        } elseif ($rank[$tg['level']] > $rank[$out['level']]) {
             $out['level'] = $tg['level'];
+        }
+    }
+    if ($old !== null && $rank[$old['level']] > $rank[$out['level']]) {
+        $out['level'] = $old['level'];
+        if ($out['since'] === null) {           // one `since` per row: Kopia's own (stuck, away) is said first
+            $out['why'][] = 'target_old';
+            $out['since'] = $old['when'];
         }
     }
     if ($out['level'] === 'none') {
@@ -863,13 +907,14 @@ function backupProtectionSet(string $path, int $depth, array $s, ?array $appShar
     $at = ['share' => $share, 'rel' => $rel, 'source' => $share];
     // a folder of an app or VM with a Kopia source of its own (engine 2.19) goes offsite there,
     // whatever its share does - as long as the share takes a snapshot to read it from
-    if ($kopia && $rel !== '' && backupSetting($s, "share|$share", 'mode', 'off') !== 'off') {
+    // («main» off: only local as set - a Kopia target may still have it, so its source is named all the same, review B2)
+    if ($rel !== '' && backupSetting($s, "share|$share", 'mode', 'off') !== 'off') {
         foreach ($s as $section => $keys) {
             if (preg_match('/^(app|vm)\|(.+)$/D', (string) $section, $own) && ($keys['kopia'] ?? []) && end($keys['kopia']) === 'yes') {
                 foreach ($keys['folder'] ?? [] as $f) {
                     if ($f === "$share/$rel" || str_starts_with("$share/$rel", rtrim($f, '/') . '/')) {
                         $at['source'] = "$own[1]:$own[2]";
-                        return 'offsite';
+                        return $kopia ? 'offsite' : 'local';
                     }
                 }
             }
@@ -879,12 +924,14 @@ function backupProtectionSet(string $path, int $depth, array $s, ?array $appShar
     if ($mode === null || $mode === 'off') {
         return 'none';
     }
-    if ($mode === 'snapshot' || !$kopia) {
+    if ($mode === 'snapshot') {
         return 'local';
     }
+    // left out of Kopia (below): its share's copies don't hold it, at no target either - no source
     foreach ($s["share|$share"]['kopia_ignore'] ?? [] as $rule) {
         $r = trim($rule, '/');
         if (str_starts_with($rule, '/') && $r !== '' && !preg_match('/[*?\[]/', $r) && ($rel === $r || str_starts_with($rel, "$r/"))) {
+            $at['source'] = null;
             return 'local';
         }
     }
@@ -894,9 +941,10 @@ function backupProtectionSet(string $path, int $depth, array $s, ?array $appShar
     $top = explode('/', $rel, 2)[0];
     if ($top !== '' && isset(($appShares ?? backupAppShares())[$share]) && isset($s["share|$share"]['kopia_known']) && !array_intersect(["/$top/", '*'], $s["share|$share"]['kopia_known'])
         && !($share === backupSetting($s, 'general', 'dumps_share') && $top === ($share === BACKUP_OFFICE_SHARE ? BACKUP_DESK_DIR : 'unraid-backup'))) {
+        $at['source'] = null;
         return 'local';
     }
-    return 'offsite';
+    return $kopia ? 'offsite' : 'local';
 }
 
 /**
@@ -1020,7 +1068,8 @@ function backupTruth(?string $data = null, string $sharesIni = OFFICE_SHARES_INI
     $data ??= BACKUP_DATA_DIR;
     $f = ['history' => "$data/state/history.jsonl", 'drift' => "$data/state/drift.json", 'plan' => "$data/state/setup-plan.json",
           'held' => "$data/state/kopia-held.json", 'watch' => "$data/state/kopia-watch.json", 'reach' => "$data/state/kopia-reach.json",
-          'results' => "$data/state/results.json", 'settings' => "$data/settings.ini", 'targets' => "$data/targets.ini"];
+          'results' => "$data/state/results.json", 'settings' => "$data/settings.ini", 'targets' => "$data/targets.ini",
+          'count' => "$data/state/kopia-count.json"];
     clearstatcache();
     $letgo = backupLetGoJournalDir($data);
     $journals = backupLetGoJournals($letgo);
@@ -1030,9 +1079,11 @@ function backupTruth(?string $data = null, string $sharesIni = OFFICE_SHARES_INI
     if (($cache['stamp'] ?? null) === $stamp) {
         return $cache['truth'];
     }
-    $t = ['runs' => 0, 'kopia' => ['good' => [], 'last' => [], 'held' => false, 'gone' => false, 'docker_off' => false, 'stuck' => null, 'away' => null],
+    $t = ['runs' => 0, 'kopia' => ['good' => [], 'last' => [], 'held' => false, 'gone' => false, 'docker_off' => false, 'stuck' => null, 'away' => null,
+          'storage' => '', 'level' => null],
           'no_snaps' => [], 'new' => [], 'partner' => [], 'cleared' => null, 'targets' => []];
     $lastRun = 0;
+    $lastStart = 0;
     $targetGood = [];
     foreach (@file($f['history'], FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $line) {      // oldest first
         $j = json_decode($line, true);
@@ -1047,6 +1098,7 @@ function backupTruth(?string $data = null, string $sharesIni = OFFICE_SHARES_INI
         }
         $when = is_int($j['finished'] ?? null) && $j['finished'] > 0 ? $j['finished'] : (int) ($j['started'] ?? 0);
         $lastRun = max($lastRun, $when);
+        $lastStart = max($lastStart, (int) ($j['started'] ?? 0));
         foreach (is_array($j['kopia']['done'] ?? null) ? $j['kopia']['done'] : [] as $k) {
             if (is_array($k) && is_string($k['name'] ?? null)) {
                 $t['kopia']['last'][$k['name']] = !empty($k['ok']);
@@ -1133,6 +1185,11 @@ function backupTruth(?string $data = null, string $sharesIni = OFFICE_SHARES_INI
             }
         }
     }
+    // where «main» lies (S1 / Q2): the engine's last count names the storage and, since 2.89, a folder's place
+    $count = readJson($f['count']);
+    $str = fn (string $k): string => is_array($count) && is_string($count[$k] ?? null) && !preg_match('/[\x00-\x1f]/', $count[$k]) ? $count[$k] : '';
+    $t['kopia']['storage'] = $str('storage');
+    $t['kopia']['level'] = backupMainLevel($t['kopia']['storage'], $str('path_host'));
     $held = readJson($f['held']);
     $t['kopia']['held'] = is_array($held) && ($held['v'] ?? null) === 1 && is_string($held['repo'] ?? null);
     $watch = readJson($f['watch']);
@@ -1148,6 +1205,7 @@ function backupTruth(?string $data = null, string $sharesIni = OFFICE_SHARES_INI
     }
     $cleared = backupLetGoCleared($letgo, $journals);
     $t['cleared'] = $t['runs'] && $cleared !== null && $cleared >= $lastRun ? $cleared : null;
+    $t['last_start'] = $lastStart;          // the newest run's start: a target's copy older than it is said (S5)
     $cache = ['stamp' => $stamp, 'truth' => $t];
     return $t;
 }

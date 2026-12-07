@@ -183,7 +183,13 @@ async function shootPage(browser, harness, route, theme, lang, width) {
         const box = await page.locator(shot.until).first().boundingBox();
         await page.screenshot({ ...shotOpts, fullPage: true, clip: { x: 0, y: 0, width, height: Math.ceil(box.y + box.height + AROUND) } });
       } else {
+        // a bar fixed to the window's foot (.selbar) would be drawn at the window's height, in the middle of a longer page,
+        // over words nobody loses in a browser: the window as tall as the page for this shot
+        const tall = await page.evaluate(() => (document.querySelector('.selbar') ? document.documentElement.scrollHeight : 0));
+        const was = page.viewportSize();
+        if (tall > was.height) { await page.setViewportSize({ width: was.width, height: tall }); await page.waitForTimeout(200); }
         await page.screenshot({ ...shotOpts, fullPage: true });
+        if (tall > was.height) await page.setViewportSize(was);
       }
       const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       if (wide > 1) res.fails.push(`the page scrolls sideways by ${wide} px`);

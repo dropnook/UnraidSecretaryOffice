@@ -529,6 +529,7 @@
   "kr.target": "Destino de copia",
   "kr.target_no_kopia": "El contenedor de Kopia no está o no está en marcha — en él se crea el repositorio de un destino de copia. «Personal externo» → Kopia muestra cómo instalarlo.",
   "kr.target_gone": "Este destino de copia no espera (ya) ningún repositorio — tiene uno, o se quitó. En el señor Backupsi, «Configurar…» → «Destinos» los muestra todos.",
+  "kr.target_looking": "Un momento, miro qué espera un repositorio …",
   "kr.target_intro": "El destino de copia «{name}» aún necesita su repositorio de Kopia. Créalo aquí — o conecta el que existe — con los mismos pasos que el repositorio propio de Kopia.",
   "kr.target_intro_usb": "El disco USB «{name}» está formateado. Ahora Kopia crea en él su repositorio, cifrado con una contraseña que tú eliges. Antes no se copia nada allí.",
   "kr.target_how": "La contraseña pasa una vez por la RAM directamente a Kopia; la secretaría no la guarda en ningún sitio. Kopia guarda la conexión en un archivo de configuración propio de este destino, junto a sus demás ajustes.",

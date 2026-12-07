@@ -519,7 +519,9 @@ function backupTruthSummary(array $t, array $settings): array
         $targets[] = ['id' => (string) $id, 'name' => (string) $tg['name'], 'level' => (string) $tg['level'], 'good' => (object) $tg['good']];
     }
     return ['runs' => $t['runs'], 'no_snaps' => $noSnaps, 'new' => $new, 'docker_off' => ($t['kopia']['docker_off'] ?? false) === true,
-            'cleared' => is_int($t['cleared'] ?? null) ? $t['cleared'] : null, 'targets' => $targets];
+            'cleared' => is_int($t['cleared'] ?? null) ? $t['cleared'] : null, 'targets' => $targets,
+            'main' => ['level' => $t['kopia']['level'] ?? null, 'storage' => (string) ($t['kopia']['storage'] ?? '')],
+            'last_start' => (int) ($t['last_start'] ?? 0)];
 }
 
 /**

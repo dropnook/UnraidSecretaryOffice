@@ -1,6 +1,10 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - setup.sh                        Version 2.88 - 2026-12-06
+# unraid-backup - setup.sh                        Version 2.89 - 2026-12-07
+#   2.89 Something takes Kopia copies = «main» on OR a Kopia target in targets.ini (kopia_copies: whole, or waiting for
+#        its repository): a server with a USB disk alone keeps its shares in mode kopia (never demoted to snapshot «Kopia
+#        off»), offers k in the share table, keeps their folder lists and warns about a backup place that doesn't go there.
+#        «main»'s own places (its container, policies, old sources) stay «main»'s alone
 #   2.88 No change here (backup.sh: a USB disk as an extra target in Kopia mode)
 #   2.87 Kopia's direct snapshot lists carry the context's config argument (lib/common.sh KOPIA_CFG_ARGS - «main»: none);
 #        snap_prefix uso-usb- is refused (the USB targets' copies). The extra targets (targets.ini) are the run's alone
@@ -1113,6 +1117,21 @@ share_pool_check() {
     return 0
 }
 
+# kopia_copies (2.89, review B2) - something takes Kopia copies: «main» switched on, or a Kopia target of targets.ini that
+# is whole or waits for its repository (a share in mode kopia stays local until it has one - backup.sh's kopia_any()).
+# targets.ini is read once (targets_load: never fails, no file = no targets)
+SETUP_TGT_READ=""
+kopia_copies() {
+    is_yes "$KOPIA_ENABLED" && return 0
+    [[ -n "$SETUP_TGT_READ" ]] || { targets_load; SETUP_TGT_READ=1; }
+    (( ${TGT_KOPIA_N:-0} > 0 )) && return 0
+    local id
+    for id in "${TGT_IDS[@]}"; do
+        [[ "${TGT_PROBLEM[$id]:-}" == "no_repo" && "${TGT[$id|mode]:-}" == "kopia" ]] && return 0
+    done
+    return 1
+}
+
 step_shares() {
     hdr "Shares"
     explain <<'TXT'
@@ -1187,8 +1206,8 @@ TXT
             share_propose "$s"
             pset "share|$s|mode" "$PROP_MODE"
         fi
-        # Without Kopia there is only local or nothing
-        if ! is_yes "$KOPIA_ENABLED" && [[ "$(pget "share|$s|mode")" == "kopia" ]]; then
+        # Without Kopia there is only local or nothing (2.89: «main» off and no Kopia target - a USB disk alone takes them)
+        if ! kopia_copies && [[ "$(pget "share|$s|mode")" == "kopia" ]]; then
             pset "share|$s|mode" snapshot; why "$s" kopia_off_local "" "${WHY[$s]:+${WHY[$s]}; }Kopia off -> local"
         fi
         # 2.55: no local snapshot where the file system has none (XFS or btrfs-less disks, a share over XFS and ZFS) -
@@ -1239,7 +1258,7 @@ TXT
         share_table
         interactive || break
         say ""
-        if is_yes "$KOPIA_ENABLED"; then
+        if kopia_copies; then
             say "  ${C_D}k <no..> = kopia   s <no..> = local snapshot only   o <no..> = off   d <no> = details/ignores${C_0}"
         else
             say "  ${C_D}s <no..> = local snapshot   o <no..> = off   d <no> = details   (Kopia is off)${C_0}"
@@ -1252,7 +1271,7 @@ TXT
         for i in $(expand_nums "$rest"); do
             s="${SH[$((i-1))]:-}"; [[ -z "$s" ]] && continue
             case "$cmd" in
-                k) if is_yes "$KOPIA_ENABLED"; then pset "share|$s|mode" kopia; why "$s" user "" "set by you"
+                k) if kopia_copies; then pset "share|$s|mode" kopia; why "$s" user "" "set by you"
                    else say "  Kopia is off - '$s' stays local (to switch Kopia on: setup.sh again, step 3)"; fi ;;
                 s) pset "share|$s|mode" snapshot; why "$s" user "" "set by you" ;;
                 o) pset "share|$s|mode" off;      why "$s" user "" "set by you" ;;
@@ -1333,7 +1352,7 @@ share_known_all() {
     new_local_state_load
     for s in "${SH[@]}"; do
         k="share|$s|kopia_known"
-        if [[ "$(pget "share|$s|mode")" != "kopia" ]] || ! is_yes "$KOPIA_ENABLED" || ! inv_has_share "$s" \
+        if [[ "$(pget "share|$s|mode")" != "kopia" ]] || ! kopia_copies || ! inv_has_share "$s" \
            || [[ "${WHY[$s]:-}" == "no longer exists"* ]]; then
             unset "P[$k]"; continue
         fi
@@ -2058,7 +2077,7 @@ TXT
     pset "general|dumps_share" "$ds"
     if [[ -z "${prob:-}" ]]; then
         ok_as backup_place "Backup place: $(dumps_path "$ds")" share "$ds" path "$(dumps_path "$ds")"
-        is_yes "$KOPIA_ENABLED" && [[ "$(pget "share|$ds|mode")" != "kopia" ]] \
+        kopia_copies && [[ "$(pget "share|$ds|mode")" != "kopia" ]] \
             && wrn_as place_not_kopia "Backup place '$ds' does not go to Kopia (mode=$(pget "share|$ds|mode")) - the packages would stay local only; set the share to kopia" share "$ds" mode "$(pget "share|$ds|mode")"
         [[ "$(share_method "$ds")" == "live" ]] \
             && wrn_as place_no_history "Backup place '$ds' lies on a file system without snapshots - its packages would keep no history, only the newest state; choose a share on a ZFS or btrfs pool" share "$ds"

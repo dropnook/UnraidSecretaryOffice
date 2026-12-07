@@ -529,6 +529,7 @@
   "kr.target": "Destinazione di backup",
   "kr.target_no_kopia": "Il container di Kopia non c'è o non è in esecuzione — è lì che nasce il repository di una destinazione di backup. «Collaboratori esterni» → Kopia mostra come installarlo.",
   "kr.target_gone": "Questa destinazione di backup non aspetta (più) un repository — ne ha uno, oppure è stata rimossa. Dal signor Backupsi, «Configura…» → «Destinazioni» le mostra tutte.",
+  "kr.target_looking": "Un momento, guardo cosa aspetta un repository …",
   "kr.target_intro": "La destinazione di backup «{name}» aspetta ancora il suo repository Kopia. Crealo qui — o collega quello che c'è — con gli stessi passi del repository proprio di Kopia.",
   "kr.target_intro_usb": "Il disco USB «{name}» è formattato. Ora Kopia vi crea il suo repository, cifrato con una password che scegli tu. Prima lì non si copia nulla.",
   "kr.target_how": "La password passa una volta dalla RAM direttamente a Kopia; la segreteria non la salva da nessuna parte. Kopia tiene il collegamento in un file di configurazione proprio di questa destinazione, accanto alle sue altre impostazioni.",
