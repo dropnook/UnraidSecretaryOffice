@@ -578,6 +578,12 @@ function testUsbFilesOffice(): void
         ['gave up', true, null, true, false, false, false],
         [$slow, (hrtime(true) - $t0) / 1e9 < 5, targetMarkerRead("$tmp/disk"), targetFolderEmpty("$tmp/disk", "$tmp/disk"), targetFolderEmpty("$tmp/disk", "$tmp/nowhere"),
          targetFolderEmpty("$tmp/disk", "$tmp/sys/sdx1"), targetFolderEmpty("$tmp/disk", "$tmp/uuid")]);
+    $GLOBALS['targetApartWait'] = 0;                         // nothing answers in time
+    @mkdir("$tmp/shut", 0000);                               // a folder that can't be listed (root lists it all the same)
+    $late = targetFolderEmpty("$tmp/disk", "$tmp/disk");
+    $GLOBALS['targetApartWait'] = 5;
+    same('office reads: an empty folder that did not answer in time, or that can\'t be listed, is not «empty» (no new repository goes there)', [false, posix_getuid() === 0],
+        [$late, targetFolderEmpty("$tmp/disk", "$tmp/shut")]);
     unset($GLOBALS['targetApart'], $GLOBALS['targetApartWait']);
     // a look reads only so much of a disk made to keep it busy
     @mkdir("$tmp/many/Tower", 0700, true);
