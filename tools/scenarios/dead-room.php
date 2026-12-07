@@ -547,6 +547,9 @@ function agent_off(): void
 {
     agent('stop');
     if (!until(60, static fn(): bool => !agent_runs())) { throw new Stop("the office's agent does not stop"); }
+    // what it handed to atd outlives it and would write while the data moves
+    $jobs = static fn(): array => preg_grep('~/' . PLUG . '/(backup/(backup|setup)\.sh|agent/agent\.php job )~', processes());
+    if (!until(240, static fn(): bool => !$jobs())) { throw new Stop("a job of the office still runs: " . substr((string) current($jobs()), 0, 120)); }
 }
 
 // ------------------------------------------------------------------------------------------------------------- guards
