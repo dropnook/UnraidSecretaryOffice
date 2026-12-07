@@ -1998,7 +1998,8 @@
      "finished": 1791464674,
      "first_done": true
     },
-    "newest": null
+    "newest": null,
+    "reading": false
    },
    {
     "key": "ro-8b40e2f1",
@@ -2013,7 +2014,8 @@
     "last": null,
     "newest": 1790946274,
     "label": "USO-8b40",
-    "fs_uuid": "0f3a6c1e-52b7-4d19-9a3e-7c1b2d4e5f60"
+    "fs_uuid": "0f3a6c1e-52b7-4d19-9a3e-7c1b2d4e5f60",
+    "reading": true
    }
   ],
   "found": [

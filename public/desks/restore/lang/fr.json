@@ -1599,7 +1599,7 @@
   "tg.fetch_place": "Récupérer l'emplacement des sauvegardes…",
   "tg.password": "Mot de passe du dépôt",
   "tg.password_hint": "Il figure sur la fiche de secours de ce disque. Il passe à Kopia par la mémoire du serveur et n'est conservé que là où Kopia le garde ; le secrétariat ne le stocke nulle part.",
-  "tg.connect_text": "Le disque {label} a été écrit par le serveur {name}. Je le connecte en lecture seule : je peux lister et restaurer ce qu'il contient, rien n'y change, et aucune sauvegarde de ce serveur n'y touche.",
+  "tg.connect_text": "Le disque {label} a été écrit par le serveur {name}. Je le connecte en lecture seule : je peux lister et restaurer ce qu'il contient, aucun fichier n'y change, et aucune sauvegarde de ce serveur n'y touche. (Si le disque a été retiré sans être éjecté, son système de fichiers remet d'abord son propre journal en ordre au montage — les fichiers restent tels quels.)",
   "tg.connect_title": "Connecter {label} pour restaurer",
   "tg.connect_go": "Connecter en lecture seule",
   "tg.connected": "{label} est connecté pour la restauration.",
@@ -1611,7 +1611,7 @@
   "tg.adopted": "{name} est maintenant une destination de ce serveur.",
   "tg.disconnect_title": "Déconnecter {name}",
   "tg.disconnect_text": "J'oublie cette connexion en lecture seule : les réglages de Kopia, le mot de passe gardé par Kopia et son cache. Le disque lui-même reste intact ; ce que j'en ai déjà récupéré reste aussi.",
-  "notice.place_target": "Mes paquets viennent de l'emplacement des sauvegardes récupéré de la destination {name} ({when}) — sous {path}.",
+  "notice.place_target": "Mes paquets viennent de l'emplacement des sauvegardes de {from}, récupéré de la destination {name} ({when}) — sous {path}.",
   "move.s3_target": "Un disque de sauvegarde : branche-le sur ce serveur, cherche-le sous «Hors site (Kopia)» → «Destinations de sauvegarde», connecte-le pour restaurer avec le mot de passe de sa fiche de secours et récupères-en l'emplacement des sauvegardes.",
   "move.s3_target_done": "L'emplacement des sauvegardes est revenu : récupéré de la destination {name} ({when}). Je travaille maintenant avec ses paquets.",
   "fit.backup_disk": "Un disque de sauvegarde est là — je liste ce qu'il contient et je le restaure, même sur un serveur tout neuf.",
@@ -1631,5 +1631,12 @@
   "errors.restore_target_own": "Ce disque est déjà une destination de ce serveur — il figure dans la liste ci-dessus.",
   "errors.restore_target_password": "Saisis le mot de passe du dépôt (sans retour à la ligne).",
   "errors.restore_target_wrong_repo": "Kopia a ouvert un autre dépôt que celui que nomme {name}, ou pas en lecture seule — je n'en lis rien. Mon journal a les détails.",
-  "errors.restore_target_place_incomplete": "Ce snapshot de l'emplacement des sauvegardes a été interrompu — des paquets peuvent manquer ou être incomplets. Choisis-en un complet."
+  "errors.restore_target_place_incomplete": "Ce snapshot de l'emplacement des sauvegardes a été interrompu — des paquets peuvent manquer ou être incomplets. Choisis-en un complet.",
+  "tg.reading": "en cours de lecture",
+  "tg.reading_hint": "Je lis ce disque en ce moment (une liste, ou une restauration en cours) — ne le débranche pas.",
+  "tg.adopted_no_owner": "{name} est maintenant une destination de ce serveur — mais Kopia n'a pas confié la maintenance du dépôt à ce serveur : l'ancien serveur en reste le propriétaire, personne ne range le dépôt et il ne fait que grossir. La prochaine exécution de Mr. Backupsy vers cette destination le redira. Connecte encore une fois le dépôt de cette destination chez le Conseiller et laisse ce serveur y reprendre la maintenance.",
+  "tg.adopt_retention": "Si Kopia tournait sur l'ancien serveur sous la même identité qu'ici (d'ordinaire root@kopia), ses instantanés comptent dès lors comme ceux de ce serveur — la rétention des exécutions de ce serveur laisse partir les anciens avec le temps, comme les siens. Restaure d'abord ce dont tu as besoin.",
+  "tg.skipped": {"one": "{n} autre source de ce dépôt n'a pas une forme que je sais lire (pas écrite par un secrétariat) — elle n'est pas listée.", "other": "{n} autres sources de ce dépôt n'ont pas une forme que je sais lire (pas écrites par un secrétariat) — elles ne sont pas listées."},
+  "after.kopia_place_split": "L'emplacement des sauvegardes se trouve dans {path} — en parties, comme l'ancien serveur le gardait sur plusieurs pools ou disques. Je ne travaille avec ses paquets que si exactement une partie les contient ; sinon je ne devine pas entre les parties, et le dossier reste une simple copie que tu peux lire à la main. Laisse le dossier où il est.",
+  "errors.restore_target_connected": "{name} est déjà connecté pour la restauration — il figure dans la liste ci-dessus. Pour le connecter à nouveau (autre mot de passe), déconnecte-le d'abord."
 }

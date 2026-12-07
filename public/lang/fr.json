@@ -515,5 +515,8 @@
   "errors.target_adopt_not_visible": "Le disque USB est monté sur le serveur, mais le conteneur Kopia ne le voit pas sous {target} — rien n'a été repris. Vérifie le chemin {target} du conteneur : ⟦Host Path⟧ {host}, ⟦Access Mode⟧ «⟦Read/Write - Slave⟧» ; après un changement le conteneur redémarre, puis réessaie.",
   "errors.target_adopt_too_many": "Ce serveur a déjà {n} destinations — retires-en une d'abord.",
   "errors.target_adopt_write": "La destination n'a pas pu être inscrite ({path}) — rien n'a été repris ; la marque du disque est inchangée.",
-  "errors.target_adopt_wrong_repo": "Kopia a ouvert un autre dépôt que celui que nomme ce disque — déconnecté à nouveau, rien n'a été repris."
+  "errors.target_adopt_wrong_repo": "Kopia a ouvert un autre dépôt que celui que nomme ce disque — déconnecté à nouveau, rien n'a été repris.",
+  "errors.target_adopt_no_config": "Le conteneur Kopia n'a pas de dossier pour ses réglages (/config), ou la marque du disque ne nomme aucune destination — rien n'a été repris.",
+  "errors.target_adopt_name": "Le nom que porte ce disque ne peut pas figurer parmi les destinations de ce serveur (un guillemet, une espace au bord, ou trop long) — rien n'a été repris.",
+  "errors.target_adopt_marker": "La marque du disque n'a pas pu être réécrite — l'entrée parmi les destinations de ce serveur a été annulée, rien n'a été repris, et le disque appartient toujours à l'ancien serveur."
 }

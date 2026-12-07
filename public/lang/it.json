@@ -515,5 +515,8 @@
   "errors.target_adopt_not_visible": "Il disco USB è montato sul server, ma il contenitore di Kopia non lo vede in {target} — nulla è stato preso in carico. Controlla il percorso {target} del contenitore: ⟦Host Path⟧ {host}, ⟦Access Mode⟧ «⟦Read/Write - Slave⟧»; dopo una modifica il contenitore riparte, poi riprova.",
   "errors.target_adopt_too_many": "Questo server ha già {n} destinazioni — rimuovine prima una.",
   "errors.target_adopt_write": "Non è stato possibile registrare la destinazione ({path}) — nulla è stato preso in carico; il segno del disco è invariato.",
-  "errors.target_adopt_wrong_repo": "Kopia ha aperto un repository diverso da quello indicato da questo disco — scollegato di nuovo, nulla è stato preso in carico."
+  "errors.target_adopt_wrong_repo": "Kopia ha aperto un repository diverso da quello indicato da questo disco — scollegato di nuovo, nulla è stato preso in carico.",
+  "errors.target_adopt_no_config": "Il contenitore di Kopia non ha una cartella per le sue impostazioni (/config), oppure il segno del disco non nomina alcuna destinazione — nulla è stato preso in carico.",
+  "errors.target_adopt_name": "Il nome che questo disco porta non può stare fra le destinazioni di questo server (virgolette, uno spazio al margine o troppo lungo) — nulla è stato preso in carico.",
+  "errors.target_adopt_marker": "Il segno del disco non si è potuto riscrivere — la voce fra le destinazioni di questo server è stata annullata, nulla è stato preso in carico e il disco appartiene ancora al vecchio server."
 }

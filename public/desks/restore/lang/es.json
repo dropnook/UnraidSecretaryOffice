@@ -1599,7 +1599,7 @@
   "tg.fetch_place": "Traer el lugar de las copias…",
   "tg.password": "Contraseña del repositorio",
   "tg.password_hint": "Está en la hoja de emergencia de este disco. Llega a Kopia por la memoria del servidor y solo se guarda donde Kopia la guarda; la secretaría no la almacena en ningún sitio.",
-  "tg.connect_text": "El disco {label} lo escribió el servidor {name}. Lo conecto en solo lectura: puedo listar y restaurar lo que contiene, en él no cambia nada, y ninguna ejecución de la copia de este servidor lo toca.",
+  "tg.connect_text": "El disco {label} lo escribió el servidor {name}. Lo conecto en solo lectura: puedo listar y restaurar lo que contiene, ningún archivo cambia en él, y ninguna ejecución de la copia de este servidor lo toca. (Si el disco se desenchufó sin expulsarlo, su sistema de archivos pone primero en orden su propio diario al montarlo — los archivos quedan como están.)",
   "tg.connect_title": "Conectar {label} para restaurar",
   "tg.connect_go": "Conectar en solo lectura",
   "tg.connected": "{label} está conectado para restaurar.",
@@ -1611,7 +1611,7 @@
   "tg.adopted": "{name} es ahora un destino de este servidor.",
   "tg.disconnect_title": "Desconectar {name}",
   "tg.disconnect_text": "Olvido esta conexión de solo lectura: los ajustes de Kopia, la contraseña que guardó Kopia y su caché. El disco queda intacto; lo que ya traje de él también se queda.",
-  "notice.place_target": "Mis paquetes vienen del lugar de las copias traído del destino {name} ({when}) — en {path}.",
+  "notice.place_target": "Mis paquetes vienen del lugar de las copias de {from}, traído del destino {name} ({when}) — en {path}.",
   "move.s3_target": "Un disco de copias: conéctalo a este servidor, búscalo en «Fuera de casa (Kopia)» → «Destinos de las copias», conéctalo para restaurar con la contraseña de su hoja de emergencia y trae de él el lugar de las copias.",
   "move.s3_target_done": "El lugar de las copias ha vuelto: traído del destino {name} ({when}). Ahora trabajo con sus paquetes.",
   "fit.backup_disk": "Hay un disco de copias — listo lo que contiene y lo restauro, también en un servidor recién estrenado.",
@@ -1631,5 +1631,12 @@
   "errors.restore_target_own": "Este disco ya es un destino de este servidor — está en la lista de arriba.",
   "errors.restore_target_password": "Escribe la contraseña del repositorio (sin saltos de línea).",
   "errors.restore_target_wrong_repo": "Kopia abrió otro repositorio que el que nombra {name}, o no en solo lectura — no leo nada de él. Mi registro tiene los detalles.",
-  "errors.restore_target_place_incomplete": "Esta instantánea del lugar de las copias se interrumpió — pueden faltar paquetes o estar a medias. Elige una completa."
+  "errors.restore_target_place_incomplete": "Esta instantánea del lugar de las copias se interrumpió — pueden faltar paquetes o estar a medias. Elige una completa.",
+  "tg.reading": "se está leyendo",
+  "tg.reading_hint": "Estoy leyendo este disco ahora mismo (una lista, o una restauración en curso) — no lo desconectes.",
+  "tg.adopted_no_owner": "{name} es ahora un destino de este servidor — pero Kopia no pasó el mantenimiento del repositorio a este servidor: como dueño sigue contando el servidor antiguo, nadie ordena el repositorio y solo crece. La próxima ejecución de Mr. Backupsy hacia este destino lo volverá a decir. Conecta otra vez el repositorio de este destino con el Asesor y deja que este servidor se haga cargo allí del mantenimiento.",
+  "tg.adopt_retention": "Si Kopia funcionaba en el servidor antiguo con la misma identidad que aquí (lo habitual: root@kopia), sus instantáneas cuentan desde entonces como las de este servidor — la retención de las ejecuciones de este servidor deja ir las antiguas con el tiempo, como las propias. Restaura antes lo que necesites de ellas.",
+  "tg.skipped": {"one": "1 origen más de este repositorio no tiene una forma que yo sepa leer (no lo escribió una secretaría) — no está en la lista.", "other": "{n} orígenes más de este repositorio no tienen una forma que yo sepa leer (no los escribió una secretaría) — no están en la lista."},
+  "after.kopia_place_split": "El lugar de las copias está en {path} — en partes, tal como el servidor antiguo lo tenía en varios pools o discos. Trabajo con sus paquetes solo si exactamente una parte los contiene; si no, no adivino entre las partes, y la carpeta queda como una copia simple que puedes leer a mano. Deja la carpeta donde está.",
+  "errors.restore_target_connected": "{name} ya está conectado para restaurar — está en la lista de arriba. Para conectarlo de nuevo (otra contraseña), desconéctalo primero."
 }

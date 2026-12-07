@@ -515,5 +515,8 @@
   "errors.target_adopt_not_visible": "El disco USB está montado en el servidor, pero el contenedor de Kopia no lo ve en {target} — no se hizo cargo de nada. Revisa la ruta {target} del contenedor: ⟦Host Path⟧ {host}, ⟦Access Mode⟧ «⟦Read/Write - Slave⟧»; tras un cambio el contenedor arranca de nuevo, después inténtalo otra vez.",
   "errors.target_adopt_too_many": "Este servidor ya tiene {n} destinos — quita uno primero.",
   "errors.target_adopt_write": "No se pudo anotar el destino ({path}) — no se hizo cargo de nada; la marca del disco no ha cambiado.",
-  "errors.target_adopt_wrong_repo": "Kopia abrió otro repositorio que el que nombra este disco — desconectado de nuevo, no se hizo cargo de nada."
+  "errors.target_adopt_wrong_repo": "Kopia abrió otro repositorio que el que nombra este disco — desconectado de nuevo, no se hizo cargo de nada.",
+  "errors.target_adopt_no_config": "El contenedor de Kopia no tiene una carpeta para sus ajustes (/config), o la marca del disco no nombra ningún destino — no se ha tomado nada.",
+  "errors.target_adopt_name": "El nombre que lleva este disco no puede estar entre los destinos de este servidor (comillas, un espacio al borde o demasiado largo) — no se ha tomado nada.",
+  "errors.target_adopt_marker": "La marca del disco no se pudo reescribir — la entrada entre los destinos de este servidor se deshizo, no se ha tomado nada, y el disco sigue siendo del servidor antiguo."
 }

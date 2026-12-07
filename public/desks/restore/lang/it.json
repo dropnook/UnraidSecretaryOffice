@@ -1599,7 +1599,7 @@
   "tg.fetch_place": "Recupera il deposito dei backup…",
   "tg.password": "Password del repository",
   "tg.password_hint": "Si trova sul foglio di emergenza di questo disco. Arriva a Kopia attraverso la memoria del server ed è conservata solo dove la tiene Kopia; la segreteria non la salva da nessuna parte.",
-  "tg.connect_text": "Il disco {label} è stato scritto dal server {name}. Lo collego in sola lettura: posso elencare e ripristinare ciò che contiene, su di esso non cambia nulla e nessuna esecuzione del backup di questo server lo tocca.",
+  "tg.connect_text": "Il disco {label} è stato scritto dal server {name}. Lo collego in sola lettura: posso elencare e ripristinare ciò che contiene, nessun file su di esso cambia e nessuna esecuzione del backup di questo server lo tocca. (Se il disco è stato staccato senza espellerlo, al montaggio il suo file system sistema prima il proprio journal — i file restano come sono.)",
   "tg.connect_title": "Collega {label} per il ripristino",
   "tg.connect_go": "Collega in sola lettura",
   "tg.connected": "{label} è collegato per il ripristino.",
@@ -1611,7 +1611,7 @@
   "tg.adopted": "{name} è ora una destinazione di questo server.",
   "tg.disconnect_title": "Scollega {name}",
   "tg.disconnect_text": "Dimentico questo collegamento in sola lettura: le impostazioni di Kopia, la password conservata da Kopia e la sua cache. Il disco resta intatto; resta anche ciò che ne ho già recuperato.",
-  "notice.place_target": "I miei pacchetti vengono dal deposito dei backup recuperato dalla destinazione {name} ({when}) — in {path}.",
+  "notice.place_target": "I miei pacchetti vengono dal deposito dei backup di {from}, recuperato dalla destinazione {name} ({when}) — in {path}.",
   "move.s3_target": "Un disco di backup: collegalo a questo server, cercalo in «Fuori sede (Kopia)» → «Destinazioni dei backup», collegalo per il ripristino con la password del suo foglio di emergenza e recuperane il deposito dei backup.",
   "move.s3_target_done": "Il deposito dei backup è tornato: recuperato dalla destinazione {name} ({when}). Ora lavoro con i suoi pacchetti.",
   "fit.backup_disk": "C'è un disco di backup — elenco ciò che contiene e lo ripristino, anche su un server nuovo di zecca.",
@@ -1631,5 +1631,12 @@
   "errors.restore_target_own": "Questo disco è già una destinazione di questo server — è nell'elenco qui sopra.",
   "errors.restore_target_password": "Inserisci la password del repository (senza a capo).",
   "errors.restore_target_wrong_repo": "Kopia ha aperto un repository diverso da quello indicato da {name}, o non in sola lettura — non ne leggo nulla. Il mio registro ha i dettagli.",
-  "errors.restore_target_place_incomplete": "Questo snapshot del deposito dei backup è stato interrotto — possono mancare pacchetti, o esserci a metà. Scegline uno completo."
+  "errors.restore_target_place_incomplete": "Questo snapshot del deposito dei backup è stato interrotto — possono mancare pacchetti, o esserci a metà. Scegline uno completo.",
+  "tg.reading": "in lettura",
+  "tg.reading_hint": "Sto leggendo questo disco in questo momento (un elenco, o un ripristino in corso) — non scollegarlo.",
+  "tg.adopted_no_owner": "{name} è ora una destinazione di questo server — ma Kopia non ha passato la manutenzione del repository a questo server: come proprietario vale ancora il vecchio server, nessuno riordina il repository e questo cresce soltanto. La prossima esecuzione di Mr. Backupsy verso questa destinazione lo dirà di nuovo. Collega ancora una volta il repository di questa destinazione dal Consulente e lascia che questo server vi prenda in carico la manutenzione.",
+  "tg.adopt_retention": "Se sul vecchio server Kopia girava con la stessa identità di questo (di solito root@kopia), i suoi snapshot valgono da allora come quelli di questo server — la conservazione delle esecuzioni di questo server lascia andare col tempo quelli vecchi, come i propri. Ripristina prima ciò che te ne serve.",
+  "tg.skipped": {"one": "Un'altra origine in questo repository non ha una forma che so leggere (non scritta da una segreteria) — non è elencata.", "other": "Altre {n} origini in questo repository non hanno una forma che so leggere (non scritte da una segreteria) — non sono elencate."},
+  "after.kopia_place_split": "Il deposito dei backup si trova in {path} — in parti, così come il vecchio server lo teneva su più pool o dischi. Lavoro con i suoi pacchetti solo se esattamente una parte li contiene; altrimenti non tiro a indovinare fra le parti, e la cartella resta una semplice copia che puoi leggere a mano. Lascia la cartella dov'è.",
+  "errors.restore_target_connected": "{name} è già collegato per il ripristino — è nell'elenco qui sopra. Per collegarlo di nuovo (un'altra password), scollegalo prima."
 }

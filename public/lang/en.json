@@ -509,5 +509,8 @@
   "errors.target_adopt_not_visible": "The USB disk is mounted on the server, but the Kopia container does not see it at {target} — nothing was taken over. Check the container's path {target}: ⟦Host Path⟧ {host}, ⟦Access Mode⟧ «⟦Read/Write - Slave⟧»; after a change the container starts anew, then try again.",
   "errors.target_adopt_too_many": "This server already has {n} backup targets — remove one first.",
   "errors.target_adopt_write": "The backup target could not be written down ({path}) — nothing was taken over; the disk's mark is unchanged.",
-  "errors.target_adopt_wrong_repo": "Kopia opened another repository than the one this disk names — disconnected again, nothing was taken over."
+  "errors.target_adopt_wrong_repo": "Kopia opened another repository than the one this disk names — disconnected again, nothing was taken over.",
+  "errors.target_adopt_no_config": "The Kopia container has no folder for its settings mapped (/config), or the disk's mark names no target — nothing was taken over.",
+  "errors.target_adopt_name": "The name this disk carries cannot stand among this server's backup targets (a quote, a space at its edge, or too long) — nothing was taken over.",
+  "errors.target_adopt_marker": "The disk's mark could not be rewritten — the entry among this server's backup targets was undone, nothing was taken over, and the disk still belongs to the old server."
 }

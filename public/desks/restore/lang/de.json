@@ -1599,7 +1599,7 @@
   "tg.fetch_place": "Backup-Ablage holen…",
   "tg.password": "Passwort des Repositorys",
   "tg.password_hint": "Es steht auf dem Notfallblatt dieser Disk. Es geht durch den Arbeitsspeicher des Servers an Kopia und liegt nur dort, wo Kopia es aufbewahrt; das Sekretariat speichert es nirgends.",
-  "tg.connect_text": "Die Disk {label} wurde vom Server {name} beschrieben. Ich verbinde sie schreibgeschützt: Ich kann auflisten und zurückholen, was darauf liegt; darauf ändert sich nichts, und kein Backup-Lauf dieses Servers fasst sie an.",
+  "tg.connect_text": "Die Disk {label} wurde vom Server {name} beschrieben. Ich verbinde sie schreibgeschützt: Ich kann auflisten und zurückholen, was darauf liegt; keine Datei darauf ändert sich, und kein Backup-Lauf dieses Servers fasst sie an. (Wurde die Disk ohne Auswerfen abgezogen, bringt ihr Dateisystem beim Einhängen zuerst sein eigenes Journal in Ordnung — die Dateien bleiben, wie sie sind.)",
   "tg.connect_title": "{label} zum Zurückholen verbinden",
   "tg.connect_go": "Schreibgeschützt verbinden",
   "tg.connected": "{label} ist zum Zurückholen verbunden.",
@@ -1611,7 +1611,7 @@
   "tg.adopted": "{name} ist jetzt ein Backup-Ziel dieses Servers.",
   "tg.disconnect_title": "{name} trennen",
   "tg.disconnect_text": "Ich vergesse diese schreibgeschützte Verbindung: Kopias Einstellungen dazu, das von Kopia aufbewahrte Passwort und den Cache. Die Disk selbst bleibt unberührt; was ich schon davon geholt habe, bleibt ebenfalls.",
-  "notice.place_target": "Meine Pakete stammen aus der Backup-Ablage, die ich vom Backup-Ziel {name} geholt habe ({when}) — unter {path}.",
+  "notice.place_target": "Meine Pakete stammen aus der Backup-Ablage von {from}, die ich vom Backup-Ziel {name} geholt habe ({when}) — unter {path}.",
   "move.s3_target": "Eine Backup-Disk: Steck sie an diesen Server, such sie unter «Ausser Haus (Kopia)» → «Backup-Ziele», verbinde sie mit dem Passwort ihres Notfallblatts zum Zurückholen und hol die Backup-Ablage davon.",
   "move.s3_target_done": "Die Backup-Ablage ist zurück: vom Backup-Ziel {name} geholt ({when}). Mit ihren Paketen arbeite ich jetzt.",
   "fit.backup_disk": "Eine Backup-Disk ist da — ich liste auf, was darauf liegt, und hole es zurück, auch auf einem ganz neuen Server.",
@@ -1631,5 +1631,12 @@
   "errors.restore_target_own": "Diese Disk ist schon ein Backup-Ziel dieses Servers — sie steht oben in der Liste.",
   "errors.restore_target_password": "Gib das Passwort des Repositorys ein (ohne Zeilenumbrüche).",
   "errors.restore_target_wrong_repo": "Kopia hat ein anderes Repository geöffnet, als {name} nennt, oder nicht schreibgeschützt — ich lese nichts davon. Mein Protokoll hat die Einzelheiten.",
-  "errors.restore_target_place_incomplete": "Dieser Snapshot der Backup-Ablage wurde abgebrochen — Pakete können fehlen oder halb da sein. Wähl einen vollständigen."
+  "errors.restore_target_place_incomplete": "Dieser Snapshot der Backup-Ablage wurde abgebrochen — Pakete können fehlen oder halb da sein. Wähl einen vollständigen.",
+  "tg.reading": "wird gelesen",
+  "tg.reading_hint": "Ich lese diese Disk gerade (eine Liste, oder ein laufendes Zurückholen) — steck sie jetzt nicht aus.",
+  "tg.adopted_no_owner": "{name} ist jetzt ein Backup-Ziel dieses Servers — aber Kopia hat die Wartung des Repositorys nicht an diesen Server übergeben: Als Besitzer gilt noch der alte Server, niemand räumt das Repository auf, es wächst nur. Der nächste Lauf von Mr. Backupsy auf dieses Ziel sagt es wieder. Verbinde das Repository dieses Ziels beim Berater noch einmal und lass diesen Server dort die Wartung übernehmen.",
+  "tg.adopt_retention": "Lief Kopia auf dem alten Server unter derselben Identität wie hier (üblich: root@kopia), gelten seine Snapshots von da an als die dieses Servers — die Aufbewahrung der Läufe dieses Servers lässt die alten mit der Zeit gehen, wie die eigenen. Hol zuerst zurück, was du davon brauchst.",
+  "tg.skipped": {"one": "1 weitere Quelle in diesem Repository hat keine Form, die ich lesen kann (nicht von einem Sekretariat geschrieben) — sie ist nicht aufgeführt.", "other": "{n} weitere Quellen in diesem Repository haben keine Form, die ich lesen kann (nicht von einem Sekretariat geschrieben) — sie sind nicht aufgeführt."},
+  "after.kopia_place_split": "Die Backup-Ablage liegt in {path} — in Teilen, so wie der alte Server sie auf mehreren Pools oder Disks hielt. Mit ihren Paketen arbeite ich nur, wenn genau ein Teil sie enthält; sonst rate ich nicht zwischen den Teilen, und der Ordner bleibt eine einfache Kopie, die du von Hand lesen kannst. Lass den Ordner, wo er ist.",
+  "errors.restore_target_connected": "{name} ist schon zum Zurückholen verbunden — die Disk steht oben in der Liste. Um sie neu zu verbinden (anderes Passwort), trenne sie zuerst."
 }

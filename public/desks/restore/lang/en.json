@@ -1599,7 +1599,7 @@
   "tg.fetch_place": "Fetch the backup place…",
   "tg.password": "Repository password",
   "tg.password_hint": "It stands on this disk's recovery sheet. It goes to Kopia through the server's memory and is kept only where Kopia keeps it; the office stores it nowhere.",
-  "tg.connect_text": "The disk {label} was written by the server {name}. I connect it read-only: I can list and bring back what it holds, nothing on it changes, and no backup run of this server touches it.",
+  "tg.connect_text": "The disk {label} was written by the server {name}. I connect it read-only: I can list and bring back what it holds, no file on it changes, and no backup run of this server touches it. (If the disk was pulled without being ejected, its filesystem first sets its own journal right when it is mounted — the files stay as they are.)",
   "tg.connect_title": "Connect {label} for restore",
   "tg.connect_go": "Connect read-only",
   "tg.connected": "{label} is connected for restore.",
@@ -1611,7 +1611,7 @@
   "tg.adopted": "{name} is a backup target of this server now.",
   "tg.disconnect_title": "Disconnect {name}",
   "tg.disconnect_text": "I forget this read-only connection: Kopia's settings for it, the password Kopia kept, and its cache. The disk itself stays untouched; what I already fetched from it stays too.",
-  "notice.place_target": "My packages come from the backup place fetched from the backup target {name} ({when}) — at {path}.",
+  "notice.place_target": "My packages come from the backup place of {from}, fetched from the backup target {name} ({when}) — at {path}.",
   "move.s3_target": "A backup disk: plug it into this server, look for it under «Offsite (Kopia)» → «Backup targets», connect it for restore with the password of its recovery sheet, and fetch the backup place from it.",
   "move.s3_target_done": "The backup place is back: fetched from the backup target {name} ({when}). Its packages are what I work with now.",
   "fit.backup_disk": "A backup disk is here — I list what it holds and bring it back, also on a brand-new server.",
@@ -1631,5 +1631,12 @@
   "errors.restore_target_own": "This disk is a backup target of this server already — it is listed above.",
   "errors.restore_target_password": "Type the repository's password (no line breaks).",
   "errors.restore_target_wrong_repo": "Kopia opened another repository than the one {name} names, or not read-only — I read nothing from it. My log has the details.",
-  "errors.restore_target_place_incomplete": "This snapshot of the backup place was cut short — packages may be missing or half there. Choose a complete one."
+  "errors.restore_target_place_incomplete": "This snapshot of the backup place was cut short — packages may be missing or half there. Choose a complete one.",
+  "tg.reading": "being read",
+  "tg.reading_hint": "I am reading this disk right now (a list, or a restore going on) — do not unplug it.",
+  "tg.adopted_no_owner": "{name} is a backup target of this server now — but Kopia did not hand the repository's maintenance to this server: the old server still counts as its owner, so nobody tidies the repository up and it only grows. Mr. Backupsy's next run to this target says so again. Connect this target's repository once more at the Consultant and let this server take the maintenance over there.",
+  "tg.adopt_retention": "If the old server ran Kopia under the same identity as this one (usual: root@kopia), its snapshots count as this server's from then on — the retention of this server's runs lets the old ones go over time, like its own. Bring back what you need from them first.",
+  "tg.skipped": {"one": "1 more source in this repository is not in a shape I can read (not written by an office) — it is not listed.", "other": "{n} more sources in this repository are not in a shape I can read (not written by an office) — they are not listed."},
+  "after.kopia_place_split": "The backup place lies in {path} — in parts, as the old server kept it on several pools or disks. I work with its packages only when exactly one part holds them; otherwise I don't guess among the parts, and the folder stays a plain copy you can read by hand. Leave the folder where it is.",
+  "errors.restore_target_connected": "{name} is connected for restore already — it is listed above. To connect it anew (another password), disconnect it first."
 }

@@ -509,5 +509,8 @@
   "errors.target_adopt_not_visible": "Die USB-Disk ist am Server eingehängt, aber der Kopia-Container sieht sie unter {target} nicht — nichts wurde übernommen. Prüf den Pfad {target} des Containers: ⟦Host Path⟧ {host}, ⟦Access Mode⟧ «⟦Read/Write - Slave⟧»; nach einer Änderung startet der Container neu, versuch es dann noch einmal.",
   "errors.target_adopt_too_many": "Dieser Server hat schon {n} Backup-Ziele — entferne zuerst eines.",
   "errors.target_adopt_write": "Das Backup-Ziel liess sich nicht eintragen ({path}) — nichts wurde übernommen; das Zeichen der Disk ist unverändert.",
-  "errors.target_adopt_wrong_repo": "Kopia hat ein anderes Repository geöffnet, als diese Disk nennt — wieder getrennt, nichts wurde übernommen."
+  "errors.target_adopt_wrong_repo": "Kopia hat ein anderes Repository geöffnet, als diese Disk nennt — wieder getrennt, nichts wurde übernommen.",
+  "errors.target_adopt_no_config": "Der Kopia-Container hat keinen Ordner für seine Einstellungen eingebunden (/config), oder das Zeichen der Disk nennt kein Ziel — nichts wurde übernommen.",
+  "errors.target_adopt_name": "Der Name, den diese Disk trägt, kann nicht unter den Backup-Zielen dieses Servers stehen (ein Anführungszeichen, ein Leerzeichen am Rand oder zu lang) — nichts wurde übernommen.",
+  "errors.target_adopt_marker": "Das Zeichen der Disk liess sich nicht neu schreiben — der Eintrag unter den Backup-Zielen dieses Servers wurde zurückgenommen, nichts wurde übernommen, und die Disk gehört weiter dem alten Server."
 }

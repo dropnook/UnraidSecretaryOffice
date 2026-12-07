@@ -420,7 +420,7 @@ function notices() {
   else if (!state.place.found) callout(T('notice.no_packages', { path: state.place.base }), false);
   // B42: Mr. Backupsy's settings are gone — the place as his last runs had it (agent: rsPlaceShare())
   if (e.found && state.place.base && state.place.from && state.place.from !== 'settings') callout(T('notice.settings_gone', { path: state.place.base }), true);
-  if (state.place.target) callout(T('notice.place_target', { name: state.place.target.name, when: date(state.place.target.time), path: state.place.base }), false);
+  if (state.place.target) callout(T('notice.place_target', { name: state.place.target.name, from: state.place.target.from, when: date(state.place.target.time), path: state.place.base }), false);
   if (state.place.partner) callout(T('notice.place_partner', { name: state.place.partner.name, when: date(state.place.partner.time), path: state.place.base }), false);
   // a restore going on: no banner — its run card stands in the row's place (placeRunCard())
   if (!runningJob() && otherHolder()) callout(T('notice.busy_' + otherHolder()), true);
@@ -1950,8 +1950,10 @@ function targetsBlock(s) {
       !x.own && x.server ? el('span', '', T('tg.of_server', { name: x.server })) : null,
       last ? chip(T('tg.last', { when: fmt.relative(last) }), 'ok', fmt.date(last)) : x.own ? chip(T('tg.never'), 'warn', T('tg.never_hint')) : null,
       x.present === false ? chip(T('tg.unplugged'), 'warn', T('tg.unplugged_hint')) : null,
+      x.reading ? chip(T('tg.reading'), 'warn', T('tg.reading_hint')) : null,
     ], [
-      act(T('tg.show'), 'small', () => targetDialog(x.key), ready && x.present !== false),
+      // an own target Mr. Backupsy's list calls not usable (ok false): nothing I could ask - no button that only refuses
+      x.own && !x.ok ? null : act(T('tg.show'), 'small', () => targetDialog(x.key), ready && x.present !== false),
       x.own ? null : act(T('tg.adopt'), 'small plain', () => adoptDialog({ fs_uuid: x.fs_uuid, label: x.label || x.name, server_name: x.server, mode: 'kopia' }), ready && x.present !== false),
       x.own ? null : act(T('tg.disconnect'), 'small plain', () => targetDisconnect(x)),
     ]);
@@ -1998,6 +2000,7 @@ async function targetDialog(key) {
   if (!j.sources.length) { body.appendChild(el('p', 'empty', T('tg.empty'))); return; }
   if (!j.restore) body.appendChild(el('p', 'callout warn', T('kr.none')));
   body.appendChild(el('p', 'callout', T(j.place ? 'tg.place_hint' : 'tg.no_place')));
+  if (j.skipped) body.appendChild(el('p', 'role', T('tg.skipped', { n: j.skipped })));
   let from = null;
   let box = null;
   j.sources.forEach((x) => {
@@ -2072,6 +2075,7 @@ function adoptDialog(f) {
   const body = el('div');
   body.appendChild(el('p', '', T('tg.adopt_text', { label: f.label, name: f.server_name || '?' })));
   body.appendChild(el('p', 'callout warn', T('tg.adopt_warn', { name: f.server_name || '?' })));
+  body.appendChild(el('p', 'role', T('tg.adopt_retention')));
   const [field, pw] = passwordField(T('tg.password'), T('tg.password_hint'));
   body.appendChild(field);
   const lab = el('label', 'rs-ok');
@@ -2090,7 +2094,10 @@ function adoptDialog(f) {
         const j = await Office.api.post(`${ID}.target_adopt`, { disk: f.fs_uuid, confirm: true, secret: { password: pw.value } });
         pw.value = '';
         if (!j.ok) { Office.toast(Office.errorText(j.error, ID), true); return false; }
-        Office.toast(T('tg.adopted', { name: j.name }));
+        // taken over, but the repository's maintenance stayed with the old server: said, with the way out (no passing toast)
+        // (opened once this dialog has closed: the office shows one dialog at a time)
+        if (j.owner_set === false) setTimeout(() => Office.dialog({ title: T('tg.adopt_title', { label: f.label }), body: el('p', 'callout warn', T('tg.adopted_no_owner', { name: j.name })), buttons: [{ text: Office.t('common.close') }] }), 0);
+        else Office.toast(T('tg.adopted', { name: j.name }));
         await load(true);
         return true;
       } },
