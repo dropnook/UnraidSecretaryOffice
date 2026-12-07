@@ -1,8 +1,9 @@
 #!/bin/bash
-# The release test «server dead», first version: offer only (README.md, «Server dead»). Runs on the Mac and drives two
+# The release test «server dead» (README.md, «Server dead»). Runs on the Mac and drives two
 # test servers: Tower plays the server that dies, USOTest4 the new one, made empty for the time of the test.
 #
-#   dead.sh all <commit>         the whole test with that commit's tree (a tag, a branch, a commit of this repository)
+#   dead.sh all <commit> [<1-4>] the whole test with that commit's tree (a tag, a branch, a commit of this repository). The number:
+#                                how the user's rule that keeps some dumps at home is written; default: another one each day
 #   dead.sh room [<point>]       the room alone: in, and out again. With a point (see dead-selftest.php) «enter» is killed there
 #                                with SIGKILL, then left: the forced interruption. «leave:<point>» kills «leave» there instead
 #   dead.sh hold <commit> [<HH:MM>]   no verdict: the old server as in «all», then the room stays open for a person who plays the
@@ -26,7 +27,7 @@ repo=$(cd "$here/../.." && pwd)
 OLD=uso-test;  OLD_IP=$(sed -n 's/^TOWER_IP=\([0-9.]*\).*/\1/p' "$here/lib.sh" | head -1)
 NEW=uso-test4; NEW_IP=$(sed -n 's/^TEST4_IP=\([0-9.]*\).*/\1/p' "$here/lib.sh" | head -1)
 RUNS=${USO_DEAD_RUNS:-$HOME/Claude/UnraidSecretaryOffice-briefs/scenarios/dead}
-WANT=app:uso-dead-db,vm:uso-vm-plain
+WANT=app:uso-dead-db,vm:uso-vm-plain                  # the small set; the claim's expect.json names the rest
 JROOM=/boot/config/plugins/uso-dead
 TOOLS=/tmp/uso-dead-tools
 ROOMDIR=/tmp/uso-dead-new
@@ -78,10 +79,10 @@ send() {            # <host> <folder> <file…>
 }
 send_tree() { git -C "$repo" archive --format=tar "$3" | on "$1" "mkdir -p $2/tree && tar -C $2/tree -xf -"; }
 
-room_tools() { send "$NEW" "$ROOMDIR" dead-room.php dead-new.sh dead-hands.sh dead-web.php states-common.sh states-shares.sh ask.php; }
+room_tools() { send "$NEW" "$ROOMDIR" dead-room.php dead-new.sh dead-probe.sh dead-hands.sh dead-web.php states-common.sh states-shares.sh ask.php; }
 look() {
     local rc=0
-    if [[ $1 == *old* ]]; then say "$OLD:"; send "$OLD" "$TOOLS" dead-old.sh && on "$OLD" "bash $TOOLS/dead-old.sh check $OLD_IP" || rc=2; fi
+    if [[ $1 == *old* ]]; then say "$OLD:"; send "$OLD" "$TOOLS" dead-old.sh dead-probe.sh && on "$OLD" "bash $TOOLS/dead-old.sh check $OLD_IP" || rc=2; fi
     say "$NEW:"; room_tools && on "$NEW" "php $ROOMDIR/dead-room.php check --ip $NEW_IP" || rc=2
     return $rc
 }
@@ -107,13 +108,13 @@ room() {
 }
 
 # the old server: the set made, backed up, its claim kept, the server put back; the bucket stays. Uses run, commit and the secrets of its caller
-old_side() {
+old_side() {        # [<shape>]: the whole set; without: the small one
     local rc
     rpw=$(openssl rand -hex 24); key=USODEAD$(openssl rand -hex 7 | tr a-f A-F | cut -c1-13); sec=$(openssl rand -hex 20); dpw=$(openssl rand -hex 16)
     say "== the old server"
     send_tree "$OLD" "$TOOLS" "$commit" || end 2 "NOT RUN: the tree did not reach $OLD"
     open_old=1 open_target=1
-    printf '%s\n%s\n%s\n%s\n' "$rpw" "$key" "$sec" "$dpw" | on "$OLD" "bash $TOOLS/dead-old.sh run $OLD_IP $TOOLS/tree"; rc=$?
+    printf '%s\n%s\n%s\n%s\n' "$rpw" "$key" "$sec" "$dpw" | on "$OLD" "bash $TOOLS/dead-old.sh run $OLD_IP $TOOLS/tree ${1:-0}"; rc=$?
     on "$OLD" "cd /tmp/uso-dead-old 2>/dev/null && tar -cf - claim \$(ls plan.out apply.out run.out 2>/dev/null)" | tar -C "$run" -xf - 2>/dev/null
     ((rc == 2)) && open_old='' open_target=''           # refused: nothing was made, nothing is undone
     ((rc == 0)) || end 2 "NOT RUN: the backup on the old server failed ($rc) - the tree's own fault or the test's: $run"
@@ -121,19 +122,20 @@ old_side() {
     open_old=''
 }
 all() {
-    local commit run rc rpw key sec dpw from=$SECONDS r
+    local commit run rc rpw key sec dpw from=$SECONDS r shape=${2:-$((10#$(date +%j) % 4 + 1))}
+    [[ $shape == [1-4] ]] || end 2 "NOT RUN: the rule's shape is a number from 1 to 4"
     commit=$(git -C "$repo" rev-parse --verify -q "$1^{commit}") || end 2 "NOT RUN: no commit $1 here"
     command -v node >/dev/null && command -v openssl >/dev/null || end 2 "NOT RUN: node or openssl is missing"
     run=$RUNS/$(date +%Y%m%d-%H%M)-${commit:0:8}
     mkdir -p "$run/claim" "$run/offer" || end 2 "NOT RUN: no folder $run"
     exec > >(tee "$run/log.txt") 2>&1
-    say "server dead, offer only: $1 = $(git -C "$repo" log -1 --format='%h %s' "$commit")"
+    say "server dead, rule shape $shape: $1 = $(git -C "$repo" log -1 --format='%h %s' "$commit")"
     locks_take old new
     look 'old new' || end 2 "NOT RUN: a server is not free"
-    old_side
+    old_side "$shape"
 
     say "== the new server"
-    on "$NEW" "bash $ROOMDIR/dead-new.sh images $ROOMDIR/kopia.tar" && send_tree "$NEW" "$ROOMDIR" "$commit" || end 2 "NOT RUN: $NEW was not prepared"
+    on "$NEW" "bash $ROOMDIR/dead-new.sh images $ROOMDIR/kopia.tar && bash $ROOMDIR/dead-new.sh images-set $ROOMDIR/set" && send_tree "$NEW" "$ROOMDIR" "$commit" || end 2 "NOT RUN: $NEW was not prepared"
     open_room=1
     on "$NEW" "php $ROOMDIR/dead-room.php enter --ip $NEW_IP --wall $OLD_IP --port 9010"; rc=$?
     ((rc == 2)) && open_room=''
@@ -141,6 +143,10 @@ all() {
     on "$NEW" "bash $ROOMDIR/dead-new.sh bare $ROOMDIR/kopia.tar"; rc=$?
     ((rc == 0)) && { printf '%s\n%s\n%s\n' "$rpw" "$key" "$sec" | on "$NEW" "bash $ROOMDIR/dead-new.sh place $OLD_IP"; rc=$?; }
     ((rc == 0)) && { on "$NEW" "bash $ROOMDIR/dead-new.sh office"; rc=$?; }
+    # from here on nothing can be red by itself: what is missing afterwards is missing in the facts, and the comparison says so
+    r=0
+    ((rc == 0)) && { printf '%s\n%s\n%s\n' "$rpw" "$key" "$sec" | on "$NEW" "bash $ROOMDIR/dead-new.sh data"; r=$?; ((r == 0)) && { on "$NEW" "bash $ROOMDIR/dead-new.sh apps $ROOMDIR/set"; r=$?; }; on "$NEW" "bash $ROOMDIR/dead-new.sh down"; }
+    ((r == 0)) || say "bringing the set back ended with $r: the report says what is missing"
     on "$NEW" "cd $ROOMDIR && tar -cf - out" | tar -C "$run/offer" --strip-components 1 -xf - 2>/dev/null
     on "$NEW" "cd $JROOM && tar -cf - before-live.json before-quiet.json \$(ls s0*.json)" > "$run/room-journal.tar"
     leave_room || say "$NEW IS NOT BACK AS BEFORE: the verdict comes first, then it is tried once more"         # open_room stays set: finish() leaves again and ends with 3
@@ -152,6 +158,7 @@ all() {
     for r in move apps vms; do
         node "$here/page.mjs" --states "$run/offer/states" "restore/$r" --lang en --tree "$commit" --json > "$run/offer/page-$r.json" 2> "$run/offer/page-$r.err" || say "page $r: $(tail -1 "$run/offer/page-$r.err")"
     done
+    blot "$run"
     check "$run" $(((SECONDS - from) / 60)); rc=$?
     say "kept in $run"
     exit $rc
@@ -272,7 +279,7 @@ check() {
 trap finish EXIT
 trap 'exit 2' INT TERM HUP
 case ${1:-} in
-    all) all "${2:?a commit}" ;;
+    all) all "${2:?a commit}" "${3:-}" ;;
     room) room "${2:-}" ;;
     hold) hold "${2:?a commit}" "${3:-}" ;;
     look) locks_take old new; look 'old new'; exit $? ;;
@@ -283,7 +290,7 @@ case ${1:-} in
         locks_take old new
         open_room=1
         room_tools && LEAVE=$ROOMDIR/dead-room.php
-        send "$OLD" "$TOOLS" dead-old.sh || end 3 "$OLD is not reachable"
+        send "$OLD" "$TOOLS" dead-old.sh dead-probe.sh || end 3 "$OLD is not reachable"
         open_old=1 open_target=1; exit 0 ;;
     check) check "${2:?run folder}" ;;
     selftest) php "$here/dead-selftest.php" "${@:2}" ;;
