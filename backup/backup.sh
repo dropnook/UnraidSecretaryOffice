@@ -3,10 +3,10 @@
 # unraid-backup - backup.sh                     Version 2.86.2 - 2026-12-07
 #   2.86.2 Fixed (lib/common.sh kopia_derived_ignores): the backup place's Kopia copy left out the packages of apps and VMs
 #        with a source of their own - on a new server Mr. Restori, who knows only what he finds in the place, didn't list
-#        them. They go with the place too now (Kopia stores the same content once); what the item's own rules leave out
-#        of its package stays out there as well (item_pkg_lines), and so does what the global ones leave out: Kopia reads
-#        them only for a source without a rule of its own (kopia_layout_ignores). The old rules are taken off the policy by the run, right
-#        before the place's upload (kopia_stale_ignores, layout_policy_align) - no difference is reported for them.
+#        them. They go with the place too now (Kopia stores the same content once), except for what the item's own rules,
+#        the global ones or one set in Kopia above its source leave out of them (place_pkg_rules). Nothing else in the
+#        place's copy changes. The old rules are taken off the policy by the run, right before the place's upload
+#        (kopia_stale_ignores, layout_policy_align) - no difference is reported for them.
 #   2.86.1 Fixed (new folders, lib/common.sh new_local_run): a run that could not align a share's Kopia policy (the share
 #        skipped, not mounted, Kopia refusing the rules) forgot the note of a folder decided since - new-local.json's and,
 #        after a refusal, kept-local.json's - so its ignore rule stayed in the policy for good. The notes stay until a run

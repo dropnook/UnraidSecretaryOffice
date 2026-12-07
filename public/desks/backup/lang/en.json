@@ -578,7 +578,7 @@
   "setup.p_compression": "Compression",
   "setup.p_compression_hint": "inherit = Kopia's global setting; or none, zstd, zstd-fastest, s2-default … Only affects newly uploaded data.",
   "setup.p_ignore": "Left out everywhere (one rule per line)",
-  "setup.p_ignore_hint": "e.g. .DS_Store, ._*, .Recycle.Bin/",
+  "setup.p_ignore_hint": "e.g. .DS_Store, ._*, .Recycle.Bin/ — doesn't hold for a share, app or VM that has ignore rules of its own in Kopia",
   "setup.sources": "Old Kopia sources",
   "setup.sources_sub": "Sources in the Kopia repository I no longer send anything to. Their older snapshots stay there until you delete them.",
   "setup.sources.row_gone": "{what}: no longer there",

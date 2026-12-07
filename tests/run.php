@@ -10686,56 +10686,38 @@ SH);
         return [$out, $sets()];
     };
     $was = ['/backup/apps/nextcloud/', '/backup/vms/Windows11_Gaming/', '/restore/'];
-    same('place (2.86.2): the packages\' rules an earlier engine stored - no difference reported, nothing held, taken away in the run right before the upload, no warning; the VM\'s own rule (*.tmp) comes in for its package, and the global rules as written (H1)',
-        ["true:false:0\nrc=0 warnings=0", 'root@kopia:/uso/UnraidSecretaryOffice --add-ignore /backup/vms/Windows11_Gaming/**/*.tmp --add-ignore .DS_Store --add-ignore /lost+found/ --remove-ignore /backup/apps/nextcloud/ --remove-ignore /backup/vms/Windows11_Gaming/'], $heal('single', $was));
+    $pk = ['/backup/.ub-nothing/', '/backup/apps/nextcloud/**/.DS_Store', '/backup/vms/Windows11_Gaming/**/*.tmp', '/backup/vms/Windows11_Gaming/**/.DS_Store'];
+    same('place (2.86.2): the packages\' rules an earlier engine stored - no difference reported, nothing held, taken away in the run right before the upload, no warning; the VM\'s own rule (*.tmp) comes in for its package, the global one (.DS_Store) for both, nothing for the place\'s other folders',
+        ["true:false:0\nrc=0 warnings=0", 'root@kopia:/uso/UnraidSecretaryOffice ' . implode(' ', array_map(fn ($x) => "--add-ignore $x", $pk)) . ' --remove-ignore /backup/apps/nextcloud/ --remove-ignore /backup/vms/Windows11_Gaming/'], $heal('single', $was));
     $splitWas = ['/disk1/backup/apps/nextcloud/', '/disk1/backup/vms/Windows11_Gaming/', '/disk1/restore/', '/master/backup/apps/nextcloud/', '/master/backup/vms/Windows11_Gaming/', '/master/restore/',
-                 '/disk1/lost+found/', '/master/lost+found/', '/disk1/backup/vms/Windows11_Gaming/**/*.tmp', '/master/backup/vms/Windows11_Gaming/**/*.tmp', '.DS_Store', '/lost+found/'];
+                 '/disk1/lost+found/', '/master/lost+found/', ...array_map(fn ($x) => "/*$x", $pk)];
     [$o, $s1] = $heal('split', $splitWas);
     same('place (2.86.2): … the place in one subfolder per base - every shape goes, nothing else', ["true:false:0\nrc=0 warnings=0", 4, 0, 4],
         [$o, substr_count($s1, '--remove-ignore'), substr_count($s1, '--add-ignore'), preg_match_all('#--remove-ignore /(master|disk1)/backup/(apps/nextcloud|vms/Windows11_Gaming)/#', $s1)], $s1);
-    same('place (2.86.2): healed - the next night nothing changes', ["true:false:0\nrc=0 warnings=0", ''], $heal('single', ['/backup/vms/Windows11_Gaming/**/*.tmp', '/restore/', '.DS_Store', '/lost+found/']));
+    same('place (2.86.2): healed - the next night nothing changes', ["true:false:0\nrc=0 warnings=0", ''], $heal('single', [...$pk, '/restore/']));
     same('place (2.86.2): the user\'s own rule for a package in settings.ini stays, and so does one set by hand in Kopia (a difference, as ever)',
         ["false:false:2\nrc=0 warnings=0", 'root@kopia:/uso/UnraidSecretaryOffice --remove-ignore /backup/vms/Windows11_Gaming/'],
-        $heal('single', [...$was, '/backup/apps/other/', '/backup/vms/Windows11_Gaming/**/*.tmp', '.DS_Store', '/lost+found/'], "kopia_ignore = /backup/apps/nextcloud/\n"));
-    // H1: Kopia reads the global rules only while the place's own list is empty - what its policy comes to after the run, and what
-    // such a snapshot has (KopiaRule; the global rules stand on /uso)
-    $glob = ['.DS_Store', '/lost+found/'];
-    $see = ['.DS_Store', 'keep', 'lost+found/x', 'restore/y', 'backup/vms/Windows11_Gaming/a.tmp', 'backup/apps/nextcloud/.DS_Store', 'backup/apps/nextcloud/m'];
-    $plain = str_replace(["kopia_ignore = /restore/\n", 'kopia_ignore = *.tmp'], '', $iniP);            // no rule reaches the place
-    $tonight = function (string $how, array $rules, string $ini) use ($heal, $see, $glob): array {
-        [$out, $log] = $heal($how, $rules, $ini);
-        $list = KopiaRule::set($rules, $log);
-        $at = $how === 'split' ? 'master/' : '';
-        return [$out, $list, array_values(array_diff($see, array_map(fn ($f) => substr($f, strlen($at)), KopiaRule::taken($list, $glob, array_map(fn ($f) => $at . $f, $see)) ?? [])))];
-    };
-    $left = ['.DS_Store', 'lost+found/x', 'restore/y', 'backup/vms/Windows11_Gaming/a.tmp', 'backup/apps/nextcloud/.DS_Store'];
+        $heal('single', [...$was, '/backup/apps/other/', ...$pk], "kopia_ignore = /backup/apps/nextcloud/\n"));
+    // the list after the run: the place's other folders keep what they had, in every step an office may take
     $quiet = "true:false:0\nrc=0 warnings=0";
-    [$o, $list, $miss] = $tonight('single', $was, '');
-    same('place (H1): a list of its own - the run writes the global rules into it before the upload, nothing reported: what they leave out stays out', [$quiet, $left], [$o, $miss], implode(' ', $list));
-    [$o, $list, $miss] = $tonight('split', ['/disk1/restore/', '/master/restore/', '/master/lost+found/', '/disk1/lost+found/'], '');
-    same('place (H1): … split: as written beside the ones per base', [$quiet, $left, true], [$o, $miss, !array_diff(['/master/lost+found/', '/disk1/lost+found/', '.DS_Store'], $list)], implode(' ', $list) . $o);
-    $iniWas = $iniP;
-    $iniP = $plain;
-    $gone = function (string $how, array $rules) use (&$iniP, $tmp, $place, $pRun, $sh, $sets): array {
-        file_put_contents("$tmp/s.ini", sprintf($iniP, ''));
+    $after = function (string $how, array $rules, string $ini) use ($tmp, $place, $pRun, $sh, $sets): array {
+        file_put_contents("$tmp/s.ini", sprintf($ini, ''));
         $place($rules);
         $sets();
         $o = $sh($pRun($how) . 'DRIFT_CODE=(); KP_STATUS=(); drift_check_kopia >/dev/null; printf "%s\n" "${KP_STATUS[@]}" | jq -rs \'map(select(.name == "UnraidSecretaryOffice") | "\(.ok):\(.skipped):\(.differences | length)") | join(" ")\';'
             . ' WARNINGS=0; layout_policy_align share UnraidSecretaryOffice /uso/UnraidSecretaryOffice >/dev/null; echo "rc=$? warnings=$WARNINGS"');
         return [$o, KopiaRule::set($rules, $sets())];
     };
-    same('place (H1): the last other rule goes - the global ones go with it in the same change, nothing reported: the list is empty, the place inherits them; with nothing there nothing is written',
-        [[$quiet, []], [$quiet, []], [$quiet, []]], [$gone('single', [...$glob, '/backup/apps/nextcloud/', '/backup/vms/Windows11_Gaming/']), $gone('single', $glob), $gone('single', [])]);
-    same('place (H1): … a rule set by hand in Kopia stays, so the global ones are written beside it', ["false:false:1\nrc=0 warnings=0", ['.DS_Store', '/by-hand/', '/lost+found/']],
-        [preg_replace('/false:false:\d/', 'false:false:1', ($h = $gone('single', ['/by-hand/']))[0]), $h[1]]);
-    $iniP = $iniWas;
-    same('place (M2): split yesterday, in one piece tonight - what a rule came to only through a base goes by itself, nothing reported', [$quiet, ['.DS_Store', "/backup/apps/nextcloud/**/master/backup/apps/nextcloud/db/", '/backup/vms/Windows11_Gaming/**/*.tmp', '/lost+found/', '/restore/']],
-        (function () use (&$iniP, $gone, $glob, $iniWas): array {
-            $iniP = str_replace("folder = appdata/nextcloud\n", "folder = appdata/nextcloud\nkopia_ignore = **/master/backup/apps/nextcloud/db/\n", $iniWas);
-            $r = $gone('single', [...$glob, '/restore/', '/backup/vms/Windows11_Gaming/**/*.tmp', '/backup/apps/nextcloud/**/master/backup/apps/nextcloud/db/', '/master/backup/apps/nextcloud/db/', '/disk1/backup/apps/nextcloud/db/']);
-            $iniP = $iniWas;
-            return $r;
-        })());
+    $bare = str_replace("kopia_ignore = /restore/\n", '', $iniP);                                        // the place's share without a rule
+    same('place (2.86.2): no rule of its own - with the packages\' old rules gone the list isn\'t empty, the global ones don\'t begin to hold for the flash\'s archive', [$quiet, $pk], $after('single', array_slice($was, 0, 2), $bare));
+    same('place (2.86.2): … nextcloud\'s rule changes with the layout: split yesterday, in one piece tonight - the lines through every base go by themselves, nothing reported; and the other way',
+        [[$quiet, [...$pk, '/restore/']], [$quiet, [...array_map(fn ($x) => "/*$x", $pk), '/disk1/lost+found/', '/disk1/restore/', '/master/lost+found/', '/master/restore/']]],
+        [$after('single', [...array_map(fn ($x) => "/*$x", $pk), '/restore/'], $iniP), $after('split', [...$pk, '/restore/'], $iniP)]);
+    $mb = str_replace("folder = appdata/nextcloud\n", "folder = appdata/nextcloud\nkopia_ignore = **/master/backup/apps/nextcloud/db/\n", $iniP);
+    $deep = '/backup/apps/nextcloud/**/master/backup/apps/nextcloud/db/';
+    $sorted = function (array $l): array { sort($l); return $l; };
+    same('place (M2): … what a rule came to only through a base goes as well', [$quiet, $sorted([...$pk, $deep, '/restore/'])],
+        $after('single', [...$pk, '/restore/', $deep, '/*/backup/apps/nextcloud/db/'], $mb));
     file_put_contents("$tmp/s.ini", $ini0);
 
     // --- Kopia refuses the change: the source is not uploaded with its rules not in force
@@ -10764,10 +10746,8 @@ SH);
         $out = $sh($pRun('single') . $stubs . ' DUMPS_SHARE=UnraidSecretaryOffice; SHARE_MOUNTED[UnraidSecretaryOffice]=single; KMI[/uso/UnraidSecretaryOffice]=ro; kopia_share_one UnraidSecretaryOffice; echo "errors=$ERRORS"');
         return [str_contains($out, 'UPLOAD UnraidSecretaryOffice '), str_contains($out, 'HELD'), str_contains($out, 'Kopia did not take the change'), str_contains($out, 'errors=0'), $out];
     };
-    $tmpRule = '/backup/vms/Windows11_Gaming/**/*.tmp';
-    foreach (['only old rules to take away' => [$refuse([...$was, ...$glob, $tmpRule]), [true, false, true, true]], 'a new rule for a package an old one still leaves out' => [$refuse([...$was, ...$glob]), [true, false, true, true]],
-              'the global rules must be set (H1)' => [$refuse([...$was, $tmpRule]), [false, true, false, false]],
-              'the new rule must be set' => [$refuse(['/backup/apps/nextcloud/', '/restore/', ...$glob]), [false, true, false, false]], 'a rule of the place\'s own is missing' => [$refuse([...$was, ...$glob, $tmpRule], "kopia_ignore = /secret/\n"), [false, true, false, false]]] as $case => [$got, $want]) {
+    foreach (['only old rules to take away' => [$refuse([...$was, ...$pk]), [true, false, true, true]], 'new rules for packages the old ones still leave out, and the one that leaves nothing out' => [$refuse($was), [true, false, true, true]],
+              'the new rule must be set' => [$refuse(['/backup/apps/nextcloud/', '/restore/']), [false, true, false, false]], 'a rule of the place\'s own is missing' => [$refuse([...$was, ...$pk], "kopia_ignore = /secret/\n"), [false, true, false, false]]] as $case => [$got, $want]) {
         same("place (L1): Kopia refuses, $case", $want, array_slice($got, 0, 4), $got[4]);
     }
     file_put_contents("$tmp/s.ini", $iniWas);
@@ -10785,6 +10765,255 @@ SH);
     // the engine never deletes a Kopia snapshot for this: what an earlier run uploaded ages out by the retention
     $code = (string) file_get_contents(OFFICE_DIR . '/backup/lib/common.sh') . (string) file_get_contents(OFFICE_DIR . '/backup/backup.sh');
     check('layout rules: neither the run nor the library deletes a Kopia snapshot', !preg_match('/kopia_x\s+snapshot\s+(delete|expire)/', $code));
+    exec('rm -rf ' . escapeshellarg($tmp));
+}
+
+/**
+ * The fixed and random settings testBackupPlaceLike1992 compares both engines with. share: the place's; lay: single, split (maple
+ * and disk1, the files on both), disks (disk1 and disk2); nc, vm: the rules of an app «nc» and a VM «Win 11» with a source of
+ * their own (null: none); place: the rules of the place's share; glob: «Left out everywhere»; hand: what stands in Kopia
+ * besides - path => rules (root: instead of the global ones), '' everywhere, '/uso/.apps/nc', '/uso/<share>'
+ *
+ * @return list<array{share: string, lay: string, nc: ?list<string>, vm: ?list<string>, place: list<string>, glob: list<string>, hand: array<string, list<string>>}>
+ */
+function placeCopyCases(int $random): array
+{
+    $c = fn (array $x): array => $x + ['share' => 'UnraidSecretaryOffice', 'lay' => 'single', 'nc' => null, 'vm' => null, 'place' => [], 'glob' => [], 'hand' => []];
+    $o = '/UnraidSecretaryOffice';
+    $default = ['.DS_Store', '._*', '.Trash-*', '.Recycle.Bin/', '*@eaDir*', '*@__thumb*', '*SynoResource*', '_UnraidSecretaryOffice-trash*/', '.UnraidSecretaryOffice-trash*/'];
+    $out = [];
+    foreach (['single', 'split', 'disks'] as $lay) {
+        foreach ([[], ['*.gz'], ['*.sql.gz', '/lost+found/'], $default, ['/backup/apps/nc/db/', '/restore/'], ['[abc']] as $glob) {
+            foreach ([[null, null], [[], null], [['*.xyz'], []]] as [$nc, $vm]) {
+                $out[] = $c(compact('lay', 'glob', 'nc', 'vm'));
+                $out[] = $c(compact('lay', 'glob', 'nc', 'vm') + ['place' => ['/restore/']]);
+            }
+        }
+    }
+    // the third review: H1 (the place's own broad rules; a global one without an own source), H2, M1, M3; the first two: M1, M2, L1
+    foreach (['*.tar.gz', '/backup/*/*.tar.gz', '/backup/**/*.gz', '/backup/*/*', 'flash.tar.gz', '/backup/apps/nc/'] as $r) {
+        foreach ([null, []] as $nc) {
+            $out[] = $c(['place' => [$r], 'nc' => $nc]);
+            $out[] = $c(['hand' => ["/uso$o" => [$r]], 'nc' => $nc, 'glob' => ['*.gz']]);
+        }
+    }
+    foreach ([['place' => ['/restore/']], []] as $x) {
+        $out[] = $c($x + ['nc' => [], 'glob' => $default, 'hand' => ['/uso' => [...$default, '*.sql.gz']]]);
+        $out[] = $c($x + ['nc' => [], 'hand' => ['' => ['*.sql.gz']]]);
+        $out[] = $c($x + ['nc' => [], 'glob' => ['*.log'], 'hand' => ['' => ['*.sql.gz']]]);
+        $out[] = $c($x + ['nc' => [], 'vm' => [], 'hand' => ['/uso/.apps' => ['*.xml']]]);
+        $out[] = $c($x + ['nc' => [], 'glob' => ['*.sql.gz'], 'hand' => ['/uso/.apps' => ['*.xml']]]);      // the settings' own count all the same
+        $out[] = $c($x + ['nc' => ['*.log'], 'hand' => ['/uso/.apps/nc' => ['*.sql.gz']]]);
+        $out[] = $c($x + ['nc' => [], 'vm' => ['tpm/'], 'share' => 'Büro', 'glob' => $default]);
+        $out[] = $c($x + ['nc' => ['/B*ro/unraid-backup/apps/nc/db/'], 'share' => 'Büro', 'glob' => ['*.log']]);
+    }
+    foreach (["$o/backup/apps/nc/db/", "$o/backup/apps/nc", 'backup/', '**/nc/db/', "$o/**/*.sql.gz", '**nc/db/', "$o/backup/apps/*db/", "$o/*apps/nc/db/", '/Un*backup/apps/nc/db/', "$o/backup/apps[!x]nc/db/",
+              'maple/', "$o/maple/backup/apps/nc/db/", "$o/*/backup/apps/nc/db/", "$o/backup/apps/nc/[abc", "$o/backup/apps/nc/x\\", '!*.gz', '**', '*', 'd?'] as $r) {
+        foreach (['single', 'split', 'disks'] as $lay) {
+            $out[] = $c(['lay' => $lay, 'nc' => [$r], 'glob' => ['*.log']]);
+            $out[] = $c(['lay' => $lay, 'nc' => [], 'vm' => [], 'glob' => [$r]]);
+        }
+    }
+    mt_srand(1993);
+    $of = fn (array $a) => $a[mt_rand(0, count($a) - 1)];
+    $rule = function () use ($of): string {
+        $n = mt_rand(1, 5);
+        $p = [];
+        while ($n-- > 0) {
+            $p[] = $of(['UnraidSecretaryOffice', 'Un*', '*Office', 'backup', 'back*', 'b*p', 'apps', 'a*s', 'app?', 'vms', '[a-v]*s', 'nc', 'n*', '*c', '?c', 'b', 'Win_11', 'W*1', 'db', 'd*', '*.gz', '*.sql.gz', 'd.*',
+                '*', '**', '**', 'maple', 'disk1', 'disk*', 'flash', 'server', '*.xml', 'manifest.json', 'tpm', '[!x]*', 'x\\y', '*a*', '**c', 'backup*nc', 'apps*db']);
+        }
+        return (mt_rand(0, 14) ? '' : '!') . (mt_rand(0, 1) ? '/' : '') . implode('/', $p) . (mt_rand(0, 2) ? '' : '/');
+    };
+    $some = fn (int $max) => array_map(fn () => $rule(), array_fill(0, mt_rand(0, $max), 0));
+    for (; $random > 0; $random--) {
+        $hand = [];
+        foreach (['/uso', '', '/uso/.apps', '/uso/.apps/nc', "/uso$o"] as $at) {
+            $hand += mt_rand(0, 5) ? [] : [$at => [$rule()]];
+        }
+        $out[] = $c(['lay' => $of(['single', 'split', 'disks']), 'nc' => mt_rand(0, 4) ? $some(2) : null, 'vm' => mt_rand(0, 1) ? $some(1) : null, 'place' => mt_rand(0, 2) ? [] : $some(2), 'glob' => $some(3), 'hand' => $hand]);
+    }
+    return $out;
+}
+
+/**
+ * What is wrong with the place's copy after the update ('': nothing): outside the packages of apps and VMs with a source of
+ * their own it has to be the one 1.99.2 makes, inside them nothing a rule leaves out that holds for that source.
+ * $old, $new: the place's list in Kopia after each engine's run; $item: the lists of the own sources as the engine sets them
+ *
+ * @param list<string> $old
+ * @param list<string> $new
+ * @param array<string, list<string>> $item
+ * @return array{0: string, 1: int, 2: int} what is wrong, files of these packages in the copy, files that could be
+ */
+function placeCopyCheck(array $c, array $old, array $new, array $item): array
+{
+    $lists = $c['hand'] + ['/uso' => $c['glob']];
+    $above = function (string $path) use ($lists): array {          // the nearest list above it that isn't empty
+        for ($p = dirname($path); strlen($p) > 1; $p = dirname($p)) {
+            if (!empty($lists[$p])) {
+                return $lists[$p];
+            }
+        }
+        return $lists[''] ?? [];
+    };
+    $place = $c['share'] === 'UnraidSecretaryOffice' ? 'backup' : 'unraid-backup';
+    $pkg = ['manifest.json', 'my-x.xml', 'db/d.sql.gz', 'db/nc/e.gz', 'compose/.env', '.DS_Store', 'tpm/u/t.log', 'maple/m', 'apps/nc/db/q'];
+    $files = ['docs/a.gz', 'restore/r.log', "$place/flash/flash.tar.gz", "$place/flash/manifest.json", "$place/server/libvirt.tar.gz", "$place/server/run.json", "$place/server/shares/a.cfg", "$place/.ub-stage-1/x"];
+    foreach (['apps/nc', 'apps/b', 'apps/ncx', 'vms/Win_11', 'vms/w2'] as $d) {
+        array_push($files, ...array_map(fn ($f) => "$place/$d/$f", $pkg));
+    }
+    $bases = ['single' => [''], 'split' => ['maple/', 'disk1/'], 'disks' => ['disk1/', 'disk2/']][$c['lay']];
+    $files = array_merge(...array_map(fn ($b) => array_map(fn ($f) => $b . $f, $files), $bases));
+    $own = array_filter(["$place/apps/nc/" => $c['nc'] === null ? '' : '.apps/nc', "$place/vms/Win_11/" => $c['vm'] === null ? '' : '.vms/Win_11']);
+    $of = function (string $f) use ($own, $bases): string {
+        foreach ($own as $at => $src) {
+            foreach ($bases as $b) {
+                if (str_starts_with($f, $b . $at)) {
+                    return $src;
+                }
+            }
+        }
+        return '';
+    };
+    $up = $above("/uso/{$c['share']}");
+    [$a, $b] = [KopiaRule::taken($old, $up, $files), KopiaRule::taken($new, $up, $files)];
+    if ($a === null || $b === null) {
+        return [$a === $b ? '' : ($b === null ? 'no upload any more' : 'an upload where there was none'), 0, 0];
+    }
+    $outside = fn (array $l) => array_values(array_filter($l, fn ($f) => $of($f) === ''));
+    $bad = [];
+    if ($outside($a) !== $outside($b)) {
+        $bad[] = 'missing now: ' . implode(' ', array_diff($outside($a), $outside($b))) . '; more than before: ' . implode(' ', array_diff($outside($b), $outside($a)));
+    }
+    $in = $could = 0;
+    // what the place's other rules let through of them (1.99.2's list without the rules for the whole packages)
+    $mine = array_diff($old, array_diff(array_merge(...array_map(fn ($x) => array_map(fn ($at) => "/$x$at", array_keys($own)), $bases)), $c['place'], $c['hand']["/uso/{$c['share']}"] ?? []));
+    $through = $mine ? KopiaRule::taken(array_values($mine), [], $files) ?? [] : $files;
+    foreach ($own as $src) {
+        $its = array_values(array_filter($files, fn ($f) => $of($f) === $src));
+        $ok = $its;
+        foreach ([$item[$src] ?? [], $above("/uso/$src"), $c['glob'], $c['hand']["/uso/$src"] ?? []] as $l) {
+            // one Kopia can't read (that source's uploads end with an error): all that lies where it leads counts as left out
+            $l = array_map(fn ($r) => KopiaRule::taken([$r], [], []) === null ? (string) preg_replace('#[^/]*/?$#D', '**', preg_replace('#(\[abc|\\\\).*$#D', '', $r)) : $r, $l);
+            $t = $l ? KopiaRule::taken($l, [], array_map(fn ($f) => "{$c['share']}/$f", $its)) : null;
+            $ok = !$l ? $ok : array_values(array_intersect($ok, array_map(fn ($f) => substr($f, strlen($c['share']) + 1), $t ?? [])));
+        }
+        $could += count(array_intersect($ok, $through));
+        $got = array_values(array_filter($b, fn ($f) => $of($f) === $src));
+        $in += count($got);
+        if ($x = array_diff($got, $ok)) {
+            $bad[] = 'left out by a rule, and there: ' . implode(' ', $x);
+        }
+    }
+    return [implode('; ', $bad), $in, $could];
+}
+
+/**
+ * Engine 2.86.2 against 1.99.2 (2.86.1): the place's offsite copy is what it was, plus the packages of apps and VMs with a source
+ * of their own, minus what any rule leaves out of them. Both engines' lists for the same settings (fixed ones from the
+ * reviews, then random ones), the new one as the run makes it out of the old one's policy; what each copy has: KopiaRule.
+ */
+function testBackupPlaceLike1992(): void
+{
+    $tmp = sys_get_temp_dir() . '/office-tests-like1992-' . getmypid();
+    @mkdir("$tmp/data/state", 0700, true);
+    $cases = placeCopyCases((int) (getenv('PLACE_CASES') ?: 60));
+    // the functions of 2.86.1 that made the place's rules (git show de3a75c7:backup/lib/common.sh)
+    $script = 'export UB_DATA=' . escapeshellarg("$tmp/data") . '; source ' . escapeshellarg(OFFICE_DIR . '/backup/lib/common.sh') . " >/dev/null 2>&1\n" . <<<'SH'
+old_engine() {
+kopia_layout_ignores() { [[ "$1" == "share" ]] || return 0; kopia_global_split_ignores "$2"; kopia_derived_ignores "$2"; }
+kopia_derived_ignores() {
+    local s="$1" t n f sh rel b
+    while IFS='|' read -r t n f; do
+        [[ -z "$t" ]] && continue
+        while IFS='|' read -r sh rel; do
+            [[ "$sh" == "$s" && -n "$rel" ]] || continue
+            if [[ "$(share_layout "$s")" == "split" ]]; then
+                while IFS='|' read -r b _; do [[ -n "$b" ]] && printf '/%s/%s/\n' "$b" "$rel"; done <<<"${INV_LOCS[$s]:-}"
+            else
+                printf '/%s/\n' "$rel"
+            fi
+        done < <(kopia_item_parts "$t" "$n")
+    done < <(kopia_items)
+    return 0
+}
+}
+LOG_FILE=/dev/null; KOPIA_USER=root; KOPIA_HOST=k; KOPIA_ID=root@k; INV_BASES=(maple disk1 disk2); KP_LISTED=yes
+k_path() { printf '%s' "${1/#"$MOUNT_ROOT"//uso}"; }
+log() { :; }; log_file() { :; }; layout_state_load() { :; }; layout_state_note() { :; }; warn_code() { :; }; item_pkg_say() { :; }
+kopia_x() { shift 3; printf '%s\n' "$@" >"$TMP/args"; }          # «policy set <source> …»: what is asked for
+one() { # <number> <share> <layout> <its parts>  - what Kopia has besides: KP, with the place's list still open (@)
+    local s="$2" o
+    cfg_load "$TMP/$1.ini"; apply_settings
+    INV_LAYOUT[$s]="$3"; INV_LOCS[$s]="$4"; INV_METHOD[$s]=snap
+    KP_JSON="$(jq -c 'map(select(.target.path != "@"))' <<<"$KP")"
+    o="$( (old_engine; kopia_want_ignores share "$s"); jq -r '.[] | select(.target.path == "@") | .files.ignore[]' <<<"$KP" )"
+    KP_JSON="$(jq -c --arg p "/uso/$s" --arg o "$o" 'map(if .target.path == "@" then .target.path = $p | .files.ignore = ($o | split("\n") | map(select(. != "")) | unique) else . end)' <<<"$KP")"
+    printf '#old %s\n%s\n#app %s\n%s\n#vm %s\n%s\n#args %s\n' "$1" "$o" "$1" "$(kopia_want_ignores app nc)" "$1" "$(kopia_want_ignores vm 'Win 11')" "$1"
+    : >"$TMP/args"; layout_policy_align share "$s" "/uso/$s" || echo refused; cat "$TMP/args"
+    printf '#want %s\n%s\n' "$1" "$(kopia_want_ignores share "$s")"
+}
+
+SH;
+    $script .= 'TMP=' . escapeshellarg($tmp) . "\n";
+    $lines = fn (string $key, array $l) => implode('', array_map(fn ($x) => "$key = $x\n", $l));
+    foreach ($cases as $i => $c) {
+        file_put_contents("$tmp/$i.ini", "[general]\ndumps_share = {$c['share']}\nmount_root = /mnt/x\n[kopia]\nenabled = yes\n" . $lines('ignore', $c['glob']) . "[share \"{$c['share']}\"]\nmode = kopia\n" . $lines('kopia_ignore', $c['place'])
+            . ($c['nc'] === null ? '' : "[app \"nc\"]\nkopia = yes\nfolder = appdata/nc\n" . $lines('kopia_ignore', $c['nc'])) . "[app \"b\"]\nkopia = no\n"
+            . ($c['vm'] === null ? '' : "[vm \"Win 11\"]\nkopia = yes\nfolder = domains/Win 11\n" . $lines('kopia_ignore', $c['vm'])));
+        $hand = $c['hand'];
+        $at = fn (string $p, array $r) => ['target' => $p === '' ? ['host' => '', 'userName' => '', 'path' => ''] : ['host' => 'k', 'userName' => 'root', 'path' => $p], 'files' => ['ignore' => $r]];
+        $kp = [$at('@', $hand["/uso/{$c['share']}"] ?? [])];
+        unset($hand["/uso/{$c['share']}"]);
+        foreach ($hand + ['/uso' => $c['glob'], '' => []] as $p => $r) {
+            $kp[] = $at((string) $p, $r);
+        }
+        $script .= '(KP=' . escapeshellarg((string) json_encode($kp, JSON_UNESCAPED_SLASHES)) . "; one $i " . escapeshellarg($c['share']) . ' '
+            . ['single' => "single $'maple|zfs|x|\\n'", 'split' => "split $'maple|zfs|x|\\ndisk1|xfs|y|\\n'", 'disks' => "split $'disk1|xfs|x|\\ndisk2|xfs|y|\\n'"][$c['lay']] . ")\n";
+    }
+    file_put_contents("$tmp/all.sh", $script);
+    $res = [];
+    $key = null;
+    foreach (explode("\n", (string) shell_exec('bash ' . escapeshellarg("$tmp/all.sh") . ' 2>&1')) as $l) {
+        if (preg_match('/^#(old|app|vm|args|want) (\d+)$/D', $l, $m)) {
+            $key = $m;
+            $res[$m[2]][$m[1]] = [];
+        } elseif ($key && $l !== '') {
+            $res[$key[2]][$key[1]][] = $l;
+        }
+    }
+    $bad = [];
+    $in = $could = 0;
+    $short = [];
+    foreach ($cases as $i => $c) {
+        $r = $res[$i] ?? [];
+        if (count($r) !== 5 || in_array('refused', $r['args'], true)) {
+            $bad[] = "$i: no answer " . json_encode($r);
+            continue;
+        }
+        $new = $r['old'];
+        foreach (array_chunk($r['args'], 2) as [$do, $rule]) {
+            $new = $do === '--add-ignore' ? [...$new, $rule] : array_diff($new, [$rule]);
+        }
+        $new = array_values(array_unique($new));
+        [$why, $n, $of] = placeCopyCheck($c, $r['old'], $new, ['.apps/nc' => $r['app'], '.vms/Win_11' => $r['vm']]);
+        $why .= ($x = array_diff($r['want'], $new)) ? '; wanted, not set: ' . implode(' ', $x) : '';
+        if ($why !== '') {
+            $bad[] = "$i: $why " . json_encode($c, JSON_UNESCAPED_SLASHES);
+        }
+        // certain: no «\\», «[…]», «**» without a slash before another «*», no rule by hand on the own source, none from the top
+        // written for the other layout (it holds there all the same, pkg_ways) - then nothing is missing either
+        $all = [...$c['glob'], ...$c['nc'] ?? [], ...$c['vm'] ?? [], ...array_merge([], ...array_values($c['hand']))];
+        if (!preg_grep('#[\\\\\[]|\*\*\*|^\*\*[^/].*\*|//#', $all) && empty($c['hand']['/uso/.apps/nc'])
+            && !preg_grep($c['lay'] === 'single' ? '#^/?[^/]+/(maple|disk|\*)#' : '#^/?[^/]+/#', $all)) {
+            $in += $n;
+            $could += $of;
+            $short = $n < $of ? [...$short, "$i: $n of $of " . json_encode($c, JSON_UNESCAPED_SLASHES)] : $short;
+        }
+    }
+    same('like 1.99.2: ' . count($cases) . ' settings - outside the packages of apps and VMs with a source of their own the place\'s copy is the same, inside them nothing a rule leaves out', [], array_slice($bad, 0, 8));
+    same("like 1.99.2: … and where every rule can be read for certain, all of the packages no rule leaves out is there ($in files)", [true, []], [$could > 1000, array_slice($short, 0, 8)]);
     exec('rm -rf ' . escapeshellarg($tmp));
 }
 
@@ -10816,13 +11045,14 @@ function testBackupKopiaItems(): void
         $sh('new.ini', 'kopia_item_parts app nextcloud'));
     same('items: a VM\'s package', "domains|Win 11\nUnraidSecretaryOffice|backup/vms/Win_11", $sh('new.ini', 'kopia_item_parts vm "Win 11"'));
     same('items: the share leaves their folders out, besides its own rules', "/kopia/\n/myapp/\n/nextcloud/", $sh('new.ini', 'kopia_want_ignores share appdata'));
-    same('items: the backup place carries the packages too when no rule leaves anything out of them (2.86.2)', '',
+    $none = fn (array $l): array => array_values(array_filter($l, fn ($x) => $x !== '' && !str_ends_with($x, '/backup/.ub-nothing/')));
+    same('items: the backup place carries the packages too when no rule leaves anything out of them (2.86.2) - one rule that fits nothing keeps its list from being empty, as up to 2.86.1: it inherits no global ones', '/backup/.ub-nothing/',
         $sh('new.ini', 'kopia_want_ignores share UnraidSecretaryOffice'));
     // … but what the item's own rules leave out of its package stays out of the place's copy too
-    $own = function (string ...$r) use ($tmp, $sh): array {
+    $own = function (string ...$r) use ($tmp, $sh, $none): array {
         file_put_contents("$tmp/own.ini", file_get_contents("$tmp/old.ini") . "[vm \"Win 11\"]\nkopia = yes\nfolder = domains/Win 11\n[app \"nextcloud\"]\nkopia = yes\nfolder = appdata/nextcloud\n"
             . implode('', array_map(fn ($x) => "kopia_ignore = $x\n", $r)));
-        return array_values(array_filter(explode("\n", $sh('own.ini', 'kopia_want_ignores share UnraidSecretaryOffice'))));
+        return $none(explode("\n", $sh('own.ini', 'kopia_want_ignores share UnraidSecretaryOffice')));
     };
     same('items: an app\'s own rules that reach into its package hold for the place\'s copy (from the top, at any depth; a negation only brings back - not carried over); those for its folders don\'t appear there',
         [['/backup/apps/nextcloud/db/'], ['/backup/apps/nextcloud/**/*.sql.gz', '/backup/apps/nextcloud/**/db/'], ['/backup/apps/nextcloud/db/*'], []],
@@ -10830,7 +11060,7 @@ function testBackupKopiaItems(): void
          $own('/UnraidSecretaryOffice/backup/apps/*/db/*', '!/UnraidSecretaryOffice/backup/apps/nextcloud/db/keep.gz'), $own('/appdata/nextcloud/cache/', 'appdata/nextcloud/db/')]);
     same('items: a rule that leaves the package out as a whole - the place\'s copy leaves out that package, never more', array_fill(0, 5, ['/backup/apps/nextcloud/']),
         [$own('/UnraidSecretaryOffice/'), $own('/UnraidSecretaryOffice/backup/apps/nextcloud'), $own('/UnraidSecretaryOffice/backup/apps/nextcloud/'), $own('/Unraid*/backup/'), $own('backup/')]);
-    same('items: … split, one per base', ['/disk1/backup/apps/nextcloud/**/x', '/disk1/backup/apps/nextcloud/db/', '/maple/backup/apps/nextcloud/**/x', '/maple/backup/apps/nextcloud/db/'],
+    same('items: … split, one line through every base', ['/*/backup/.ub-nothing/', '/*/backup/apps/nextcloud/**/x', '/*/backup/apps/nextcloud/db/'],
         explode("\n", $sh('own.ini', 'INV_LAYOUT[UnraidSecretaryOffice]=split; INV_LOCS[UnraidSecretaryOffice]="maple|zfs|x|"$\'\\n\'"disk1|btrfs|/mnt/disk1|y";'
             . ' cfg_list() { [[ "$1" == "app|nextcloud|kopia_ignore" ]] && printf "%s\n" "/UnraidSecretaryOffice/backup/apps/nextcloud/db/" x; [[ "$1" == "app|nextcloud|folder" ]] && echo appdata/nextcloud; return 0; };'
             . ' kopia_want_ignores share UnraidSecretaryOffice')));
@@ -10839,10 +11069,10 @@ function testBackupKopiaItems(): void
     $P = '/backup/apps/nextcloud';
     $o = '/UnraidSecretaryOffice';
     $bases = 'INV_BASES=(maple disk1); ';
-    $shapes = function (string $rule, string $pre = '', string $global = '') use ($tmp, $sh, $bases): array {
+    $shapes = function (string $rule, string $pre = '', string $global = '') use ($tmp, $sh, $bases, $none): array {
         file_put_contents("$tmp/own.ini", str_replace("enabled = yes\n", "enabled = yes\n" . ($global === '' ? '' : "ignore = $global\n"), (string) file_get_contents("$tmp/old.ini"))
             . "[app \"nextcloud\"]\nkopia = yes\nfolder = appdata/nextcloud\n" . ($rule === '' ? '' : "kopia_ignore = $rule\n"));
-        return array_values(array_filter(explode("\n", $sh('own.ini', $bases . $pre . 'kopia_want_ignores share UnraidSecretaryOffice'))));
+        return $none(explode("\n", $sh('own.ini', $bases . $pre . 'kopia_want_ignores share UnraidSecretaryOffice')));
     };
     foreach ([['**/nextcloud/db/', ["$P/**/nextcloud/db/", "$P/db/"]], ['/**/nextcloud/db/', ["$P/**/nextcloud/db/", "$P/db/"]], ['**/apps/nextcloud/db/', ["$P/**/apps/nextcloud/db/", "$P/db/"]],
               ["$o/**/nextcloud/db/", ["$P/**/nextcloud/db/", "$P/db/"]], ["$o/**/apps/", ["$P/"]], ["$o/maple/backup/apps/nextcloud/db/", ["$P/db/"]], ["$o/disk1/backup/", ["$P/"]],
@@ -10851,12 +11081,12 @@ function testBackupKopiaItems(): void
         sort($want);
         same("items (M1): the app's rule $rule in the place", $want, $shapes($rule));
     }
-    same('items (M1): … split, whatever base it names: one per base', ["/disk1$P/db/", "/maple$P/db/"],
+    same('items (M1): … split, whatever base it names', ["/*$P/db/"],
         $shapes("$o/maple/backup/apps/nextcloud/db/", 'INV_LAYOUT[UnraidSecretaryOffice]=split; INV_LOCS[UnraidSecretaryOffice]="maple|zfs|x|"$\'\n\'"disk1|btrfs|/mnt/disk1|y"; '));
     same('items (M1): a rule whose reading isn\'t certain (a backslash, [^…], an empty part) - the whole package stays out as up to 2.86.1', array_fill(0, 4, ["$P/"]),
         [$shapes("$o/back\\up/apps/nextcloud/db/"), $shapes("$o/backup/app[^x]/nextcloud/db/"), $shapes('[^x]*.gz'), $shapes("$o//backup/x")]);
-    same('items (M1): a global rule that reaches the package only through the share\'s name holds too - and with it, the list isn\'t empty, the global ones themselves (H1); the others the place inherits',
-        [["$o/backup/apps/nextcloud/db/", "$P/db/"], ["**$o/**/db/", "$P/**/db/"], [], [], []],
+    same('items (M1): a global rule holds for the package alone, followed like one of the app\'s own; one that leads elsewhere leaves nothing behind',
+        [["$P/db/"], ["$P/**$o/**/db/", "$P/**/db/"], ["$P/**/*.tmp"], ["$P/**/nextcloud/db/", "$P/db/"], []],
         [$shapes('', '', "$o/backup/apps/nextcloud/db/"), $shapes('', '', "**$o/**/db/"), $shapes('', '', '*.tmp'), $shapes('', '', '**/nextcloud/db/'), $shapes('', '', '/lost+found/')]);
     // what the rules really do: the app's own source and the place's copy side by side, read as Kopia does (KopiaRule) - what
     // the own source doesn't have of the package, the place's copy doesn't either; the rest is there
@@ -10901,10 +11131,27 @@ function testBackupKopiaItems(): void
         [$gone(['maple/'], [], 'split'), $gone(['/UnraidSecretaryOffice/maple/backup/apps/nc/d?/']), $gone(['/UnraidSecretaryOffice/*/backup/apps/nc/db/'])]);
     same('items (L1): a rule Kopia can\'t read behind the package ends the uploads of the app\'s own source, never the place\'s - the package stays out there', array_fill(0, 3, [null, $files]),
         [$gone(['/UnraidSecretaryOffice/backup/apps/nc/[abc']), $gone(['/UnraidSecretaryOffice/backup/apps/nc/x\\/']), $gone(['/UnraidSecretaryOffice/backup/apps/nc/[a-'])]);
-    $hand = fn (string $rule): string => 'k_path() { printf "%s" "${1/#"$MOUNT_ROOT"//uso}"; }; KOPIA_USER=root; KOPIA_HOST=k; KP_JSON=' . escapeshellarg((string) json_encode([['target' => ['path' => '/uso/.apps/nextcloud', 'userName' => 'root', 'host' => 'k'],
-        'files' => ['ignore' => [$rule]]]], JSON_UNESCAPED_SLASHES)) . '; ';
+    $kp = fn (array $at): string => 'k_path() { printf "%s" "${1/#"$MOUNT_ROOT"//uso}"; }; KOPIA_USER=root; KOPIA_HOST=k; KP_JSON=' . escapeshellarg((string) json_encode(array_map(fn ($p, $r) => ['target' => preg_match('#^(\w*)@(\w*):?(.*)$#D', $p, $m)
+        ? ['path' => $m[3], 'userName' => $m[1], 'host' => $m[2]] : ['path' => $p, 'userName' => 'root', 'host' => 'k'], 'files' => ['ignore' => $r]], array_keys($at), $at), JSON_UNESCAPED_SLASHES)) . '; ';
+    $hand = fn (string $rule): string => $kp(['/uso/.apps/nextcloud' => [$rule]]);
     same('items (M1): a rule set by hand in Kopia on the app\'s own source that reaches its package - the package stays out; one for its folders, or one of the settings, changes nothing', [["$P/"], [], ["$P/**/*.sql.gz"]],
         [$shapes('', $hand('*.sql.gz')), $shapes('', $hand('/appdata/nextcloud/cache/')), $shapes('*.sql.gz', $hand('*.sql.gz'))]);
+    same('items (M1, third review): a list set by hand in Kopia above the app\'s own source holds for its package too: the nearest that isn\'t empty - path, user, host, everything; not one of another machine, of the VMs, or one behind a nearer',
+        [["$P/**/*.sql.gz"], ["$P/**/*.sql.gz"], ["$P/**/a"], ["$P/**/b"], ["$P/**/c"], ["$P/**/d"], []],
+        [$shapes('', $kp(['/uso' => ['*.sql.gz']])), $shapes('', $kp(['/uso' => [], '@' => ['*.sql.gz']])), $shapes('', $kp(['/uso/.apps' => ['a'], '/uso' => ['b'], '@' => ['c']])),
+         $shapes('', $kp(['/' => ['b'], 'root@k' => ['c'], '/uso/.vms' => ['x'], '/us' => ['x']])), $shapes('', $kp(['root@k' => ['c'], '@k' => ['d'], '@' => ['e']])), $shapes('', $kp(['@k' => ['d'], '@' => ['e'], 'root@z' => ['x'], 'joe@k' => ['x']])),
+         $shapes('', $kp(['root@z:/uso' => ['x'], 'joe@k:/uso/.apps' => ['x'], '/uso/.apps/other' => ['x'], '/uso/UnraidSecretaryOffice' => ['x']]))]);
+    same('items (M1, third review): … with Apply, as it will be once <mount_root> has the global rules of the settings: a list set there by hand is gone, one nearer stays; without global rules the one above', [["$P/**/*.tmp"], ["$P/**/*.tmp", "$P/**/a"], ["$P/**/c"]],
+        [$shapes('', $kp(['/uso' => ['b'], '@' => ['c']]) . 'KP_APPLY=yes; ', '*.tmp'), $shapes('', $kp(['/uso' => ['b'], '/uso/.apps' => ['a']]) . 'KP_APPLY=yes; ', '*.tmp'), $shapes('', $kp(['/uso' => ['b'], '@' => ['c']]) . 'KP_APPLY=yes; ')]);
+    same('items: Kopia doesn\'t list its policies - the package stays out of the place as a whole, whatever the rules', [["$P/"], ["$P/"]], [$shapes('', 'KP_LISTED=no; '), $shapes('*.tmp', 'KP_LISTED=no; ', '*.log')]);
+    same('items: … KP_LISTED says whether it did', 'yes|[]|no|[]|no|[]', $sh('own.ini', 'a() { kopia_policies_load; printf "%s|%s" "$KP_LISTED" "$KP_JSON"; }; kopia_x() { echo "[]"; }; a; echo -n "|"; kopia_x() { return 1; }; a; echo -n "|"; kopia_x() { echo "{}"; }; a'));
+    // review M3: a share whose name isn't ASCII - the default rules («*» among them) are read all the same, only «?» and «[…]» aren't certain
+    $part = fn (string ...$x): string => $sh('own.ini', 'for x in ' . implode(' ', array_map(escapeshellarg(...), $x)) . '; do pkg_rule_part Büro "$x"; printf "%s " $?; done');
+    same('items (M3): a name with a letter of several bytes: «*» is certain, «?» and «[…]» aren\'t', '0 0 1 1 0 2 2', $part('B*ro', '*', '*@eaDir*', '._*', 'Büro', 'B?ro', '[A-C]*'));
+    same('items: the rule that fits nothing is no reason to hold an upload back, a package line through every base is there with each base\'s', '1 0 0 1 1 0 1 0',
+        $sh('old.ini', 'INV_LAYOUT[UnraidSecretaryOffice]=split; INV_LOCS[UnraidSecretaryOffice]=$\'maple|zfs|x|\n' . 'disk1|xfs|y|\n\'; o() { rule_covered "$1" "$2"; printf "%s " $?; };'
+            . ' o /backup/.ub-nothing/ ""; o /backup/.ub-nothing/ x; o "/*/backup/.ub-nothing/" x; o "/*/backup/apps/nc/**/*.gz" x; o "/*/backup/apps/nc/**/*.gz" /maple/backup/apps/nc/;'
+            . ' o "/*/backup/apps/nc/**/*.gz" $\'/disk1/backup/apps/nc/\n' . '/maple/backup/apps/nc/\'; o /backup/apps/nc/db/ /backup/apps/ncx/; o /backup/apps/nc/db/ /backup/apps/nc/'));
     $shapes("$o/back\\up/x");
     $say = fn (string $pre = ''): string => $sh('own.ini', $bases . $pre . 'LOG_FILE=/dev/null; log() { echo "$*"; }; item_pkg_say');
     $said = [$say()];
@@ -10913,16 +11160,18 @@ function testBackupKopiaItems(): void
     $shapes('');
     $said[] = $say($hand('*.sql.gz'));
     $said[] = $say();
+    $said[] = $say('KP_LISTED=no; ');
     $shapes('*.sql.gz');
     $said[] = $say();
     same('items (M1): the run\'s log says which package stays out and because of which rule - nothing else', ["  the package of app 'nextcloud' stays out of the backup place's copy (it goes with its own source): what the rule $o/back\\up/x leaves out of it can't be said for certain",
         "  the package of app 'nextcloud' stays out of the backup place's copy: the rule backup/ leaves it out",
-        "  the package of app 'nextcloud' stays out of the backup place's copy (it goes with its own source): the rule *.sql.gz is set there in Kopia, not in settings.ini", '', ''], array_map(rtrim(...), array_map(fn ($x) => $x === '' ? '' : "  $x", $said)));
+        "  the package of app 'nextcloud' stays out of the backup place's copy (it goes with its own source): the rule *.sql.gz is set there in Kopia, not in settings.ini", '',
+        "  the package of app 'nextcloud' stays out of the backup place's copy (it goes with its own source): Kopia did not list its policies", ''], array_map(rtrim(...), array_map(fn ($x) => $x === '' ? '' : "  $x", $said)));
     // review L4: the second of two names that come out the same has the run's suffix
     file_put_contents("$tmp/own.ini", file_get_contents("$tmp/old.ini") . "[vm \"Win 11\"]\nkopia = no\n[vm \"Win_11\"]\nkopia = yes\nkopia_ignore = *.tmp\nkopia_ignore = $o/backup/vms/Win_11-" . substr(md5('Win_11'), 0, 6) . "/tpm/\n");
     $sfx = substr(md5('Win_11'), 0, 6);
     same('items (L4): its rules hold for the folder the run gives it as well', ["/backup/vms/Win_11-$sfx/**/*.tmp", "/backup/vms/Win_11-$sfx/tpm/", '/backup/vms/Win_11/**/*.tmp'],
-        explode("\n", $sh('own.ini', 'kopia_want_ignores share UnraidSecretaryOffice')));
+        $none(explode("\n", $sh('own.ini', 'kopia_want_ignores share UnraidSecretaryOffice'))));
     same('items: a split share gets a rule per base - its own rule relative to the share too (2.86.1)', "/disk1/kopia/\n/disk1/myapp/\n/disk1/nextcloud/\n/maple/kopia/\n/maple/myapp/\n/maple/nextcloud/",
         $sh('new.ini', 'INV_LAYOUT[appdata]=split; INV_LOCS[appdata]="maple|zfs|x|"$\'\\n\'"disk1|btrfs|/mnt/disk1|appdata"; kopia_want_ignores share appdata'));
     $hint = array_map(fn ($l) => (string) (json_decode((string) file_get_contents(OFFICE_WEB . "/desks/backup/lang/$l.json"), true)['pd.own_sources_hint'] ?? ''), ['en', 'de', 'fr', 'es', 'it']);
@@ -77955,7 +78204,7 @@ $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlan
                       'testLogsFlood',
                       'testWatchmanHandMore',
                       'testMoverelliFit', 'testMoverelliIni', 'testMoverelliIniTolerant', 'testMoverelliMoveBin', 'testMoverelliRun', 'testMoverelliGates', 'testMoverelliForeign', 'testMoverelliPage', 'testRefusedRowWords', 'testMoverelliImport', 'testNightPlan', 'testNightRun', 'testJackChaos', 'testNightOrder', 'testNightHerPool', 'testNightPicture', 'testMoverelliRunPicture', 'testNightJackCard', 'testNightJackInHerCard', 'testNightSteps', 'testNightReserve', 'testNightSnaps', 'testPoolJackOutside', 'testPoolNonZfs', 'testMoverelliSharesGone', 'testMoverelliTiles', 'testMoverelliSuggestJack', 'testMoverelliUnraid', 'testMoverelliUnraidProgress', 'testMoverelliStop', 'testMoverelliArrayStop', 'testMoverelliPowerCut', 'testMoverelliNothingMoved', 'testMoverelliCardLag', 'testMoverelliCardFile', 'testMoverelliLeftWhy', 'testMoverelliSyncMoved', 'testMoverelliTwins', 'testMoverelliEta', 'testMoverelliPreferDisks', 'testMoverelliTidy', 'testMoverelliShareRoot', 'testMoverelliTrailingSpace', 'testMoverelliFuture', 'testMoverelliLeftCodesPage', 'testOfficeFmtSize', 'testMoverelliIdleRules', 'testMoverelliPageTruth', 'testMoverJackTruthRest', 'testGreetTruth', 'testMoverelliFill', 'testPoolLevel', 'testPoolBytes', 'testStreamerTab', 'testJackRemoveServer', 'testJackSaveReconnect', 'testJackConnectNoChange', 'testJackByWords', 'testStreamerBudget', 'testStreamerReset', 'testStreamerFix3', 'testDialogSeen', 'testStreamerShares', 'testJackYield',
-                      'testBackupPackages', 'testBackupKopiaItems', 'testBackupKopiaSplitTags', 'testBackupLayoutRules', 'testBackupKopiaWord', 'testBackupNewLocal', 'testBackupNewLocalOffice', 'testBackupPlace', 'testSetupUnfold', 'testSetupFilter', 'testSetupTiles', 'testSetupFirstPlace', 'testBackupPlaceOffer', 'testSetupAsleepKept', 'testSetupGoneApp', 'testSetupStoppedKept', 'testSetupNoDocker', 'testSetupBom', 'testSetupDupKey', 'testSetupUntrusted', 'testSetupKopiaGone', 'testSetupDockerOffKeeps', 'testSetupOldUserScript', 'testSetupPoolGone', 'testBackupPresets', 'testBackupSkip', 'testBackupVmOrder', 'testBackupVmWarn', 'testBackupBtrfsBrake', 'testPartnerAtOnce', 'testBackupArrayStop', 'testBackupPruneOwn', 'testBackupKopiaAutostart', 'testBackupKopiaOrder', 'testAgentBackupHooks', 'testBackupRecoverNotes', 'testDataTrust', 'testBackupScheduledUnset', 'testBackupNotifyLang', 'testBackupNotifyItems', 'testNotifyPlain', 'testJackStreamerName', 'testRetentionPartner', 'testOfficeHome', 'testBackupEpipe', 'testBackupPartnerPhase', 'testBackupInside', 'testBackupPartnerOffice', 'testBackupReview172', 'testBackupFlashNever', 'testPartnerEnded', 'testBackupAnewChoice', 'testPartnerStaleName', 'testBackupAsleep', 'testBackupAsleepOffice', 'testIcons', 'testIconSquare', 'testRestore', 'testRestoreJobs', 'testRestoreRunCard', 'testJobStale', 'testJobSilentRuns', 'testNoWallWaits', 'testRestoreVmFit', 'testRestoreVmForeign', 'testRestoreStack', 'testSetupMakeDataset', 'testSetupMakeFolder', 'testRestoreShares', 'testRestoreSnapsHold', 'testRestorePaths', 'testRestoreBrowse', 'testRestoreNextcloud', 'testRestoreFindings', 'testRestoreDatabases', 'testRestoreDbStopped', 'testRestoreNames', 'testRestoreInUse', 'testRestoreSettled', 'testRestoreUnfinished', 'testRestoreAcls', 'testRestoreArrayStopWhy', 'testRestoreMeasuring', 'testRestorePutbackDb', 'testRestoreConfigNoTemplate', 'testRestoreDrill', 'testDrillSqliteAppIndex', 'testDrillShareFile', 'testDrillImageData', 'testSnapRead', 'testDrillSnapRead', 'testRenameFree', 'testRestorePartner', 'testRestoreMoveGuide', 'testPartnerTicket', 'testPartnerDoorDocs', 'testPartnerRepair', 'testPartnerStart', 'testWatchmanTicket', 'testPartnerSendBack', 'testWatchmanPartner', 'testWatchmanNet', 'testWatchmanNetIpsFamilies', 'testWatchmanNetMikrotik', 'testSnapshotPartner', 'testSnapshotBusy', 'testVmOrphans', 'testCleanupPartner', 'testLogsPartner', 'testAdvisor', 'testAdvisorDockerOff', 'testAdvisorInstall', 'testAdvisorOldTemplate', 'testAdvisorRecord', 'testAdvisorObjectLock', 'testAdvisorPartnerGuide', 'testLogsTour', 'testTruthLogsWatch', 'testLogsRules', 'testLogsPlugins', 'testLogsMine', 'testLogsFilters', 'testLogsFiltersPage', 'testWatchWakesPage', 'testWatchmanWakes', 'testWatchmanWakeExpected', 'testWatchmanWakeTrail', 'testMetrics', 'testWatchmanCats', 'testWatchmanTiles', 'testWatchmanScope', 'testWatchmanGreet', 'testWatchmanRules', 'testWatchmanKnown', 'testWatchmanSettings', 'testWatchmanRules6a', 'testWatchmanRules6b', 'testWatchmanRules6c', 'testWatchmanRules6d', 'testWatchmanRules6e', 'testWatchmanRules6f', 'testWatchmanRules6g', 'testWatchmanFrom195', 'testWatchmanRelearn', 'testWatchmanStandRender', 'testWatchmanPageBars', 'testWatchmanRulesNew', 'testWatchmanJournal', 'testWatchmanBookMore', 'testWatchmanVuln', 'testWatchmanVulnRanges', 'testWatchmanVulnPhp', 'testWatchmanVulnNvd', 'testWatchmanVulnBackoff', 'testWatchmanVulnRouters', 'testWatchmanVulnSoftware', 'testWatchmanVulnHonest', 'testWatchmanVulnLetters', 'testWatchmanVulnLook', 'testWatchmanVulnHome', 'testWatchmanVulnAdvisories', 'testWatchmanVulnAdvisoryLines', 'testWatchmanVulnPacing', 'testWatchmanVulnCredits', 'testWatchmanHot', 'testLogsigns', 'testWatchmanSigns', 'testWatchmanHw', 'testWatchmanCpuFaults', 'testWatchmanWear', 'testWatchmanHwBookMore', 'testWatchman', 'testWatchmanGone', 'testWatchmanSerious', 'testWatchmanTeamLeadOne', 'testWatchmanSeriousUndo', 'testWatchmanAtUserScript', 'testWatchmanSched', 'testWatchmanOffice', 'testWatchmanOwnCron', 'testWatchmanFlow', 'testWatchmanFlowPull', 'testWatchmanFlowGone', 'testWatchmanFlowFiles', 'testWatchmanPosture', 'testWatchmanPrivilegedStopped', 'testWatchmanSnaps', 'testWatchmanHost', 'testWatchmanStartFiles', 'testWatchmanGateway', 'testWatchmanNight', 'testWatchmanBoot', 'testNightUi', 'testJobGuard', 'testComposeBuilds', 'testUnraidPath', 'testExclusive', 'testWatchmanGoLines', 'testWatchmanFlowSources', 'testWatchmanNetMikrotikBook', 'testAdvisorMikrotikGuide', 'testDashboardJobs', 'testBackupKopiaOrphans', 'testBackupOldSourcesPage', 'testKopiaEmptied', 'testKopiaEmptiedCache', 'testBackupFutureFiles', 'testKopiaLockGuard', 'testBackup74Polish', 'testBackupAppShare', 'testSetupLeftUnsaved', 'testTipNeverKept', 'testSilentControlsMore', 'testBackupAsleepNoMust', 'testSetupUnknownKey', 'testBackupVolumeCache', 'testBackupGonePackage', 'testBackupMovedPackage', 'testSetupApplyHonest', 'testSetupViaShare', 'testSetupTravelPicture', 'testBackupTruthProtection', 'testBackupTruthShares', 'testBackupResults', 'testRestoreTruthChips', 'testSetupOwnDatasetApply', 'testBackupNcOpen', 'testBackupPausedStopped', 'testSetupSearch', 'testBackupPlaceVerdict', 'testWatchmanFlowGuess', 'testWatchmanGuessMore', 'testBackupLastRunEnded', 'testOffsiteReach', 'testDockerSilent', 'testKopiaHang', 'testKopiaWatch', 'testWatchmanHold', 'testBackupBatchH', 'testBackupRetention',
+                      'testBackupPackages', 'testBackupKopiaItems', 'testBackupKopiaSplitTags', 'testBackupLayoutRules', 'testBackupPlaceLike1992', 'testBackupKopiaWord', 'testBackupNewLocal', 'testBackupNewLocalOffice', 'testBackupPlace', 'testSetupUnfold', 'testSetupFilter', 'testSetupTiles', 'testSetupFirstPlace', 'testBackupPlaceOffer', 'testSetupAsleepKept', 'testSetupGoneApp', 'testSetupStoppedKept', 'testSetupNoDocker', 'testSetupBom', 'testSetupDupKey', 'testSetupUntrusted', 'testSetupKopiaGone', 'testSetupDockerOffKeeps', 'testSetupOldUserScript', 'testSetupPoolGone', 'testBackupPresets', 'testBackupSkip', 'testBackupVmOrder', 'testBackupVmWarn', 'testBackupBtrfsBrake', 'testPartnerAtOnce', 'testBackupArrayStop', 'testBackupPruneOwn', 'testBackupKopiaAutostart', 'testBackupKopiaOrder', 'testAgentBackupHooks', 'testBackupRecoverNotes', 'testDataTrust', 'testBackupScheduledUnset', 'testBackupNotifyLang', 'testBackupNotifyItems', 'testNotifyPlain', 'testJackStreamerName', 'testRetentionPartner', 'testOfficeHome', 'testBackupEpipe', 'testBackupPartnerPhase', 'testBackupInside', 'testBackupPartnerOffice', 'testBackupReview172', 'testBackupFlashNever', 'testPartnerEnded', 'testBackupAnewChoice', 'testPartnerStaleName', 'testBackupAsleep', 'testBackupAsleepOffice', 'testIcons', 'testIconSquare', 'testRestore', 'testRestoreJobs', 'testRestoreRunCard', 'testJobStale', 'testJobSilentRuns', 'testNoWallWaits', 'testRestoreVmFit', 'testRestoreVmForeign', 'testRestoreStack', 'testSetupMakeDataset', 'testSetupMakeFolder', 'testRestoreShares', 'testRestoreSnapsHold', 'testRestorePaths', 'testRestoreBrowse', 'testRestoreNextcloud', 'testRestoreFindings', 'testRestoreDatabases', 'testRestoreDbStopped', 'testRestoreNames', 'testRestoreInUse', 'testRestoreSettled', 'testRestoreUnfinished', 'testRestoreAcls', 'testRestoreArrayStopWhy', 'testRestoreMeasuring', 'testRestorePutbackDb', 'testRestoreConfigNoTemplate', 'testRestoreDrill', 'testDrillSqliteAppIndex', 'testDrillShareFile', 'testDrillImageData', 'testSnapRead', 'testDrillSnapRead', 'testRenameFree', 'testRestorePartner', 'testRestoreMoveGuide', 'testPartnerTicket', 'testPartnerDoorDocs', 'testPartnerRepair', 'testPartnerStart', 'testWatchmanTicket', 'testPartnerSendBack', 'testWatchmanPartner', 'testWatchmanNet', 'testWatchmanNetIpsFamilies', 'testWatchmanNetMikrotik', 'testSnapshotPartner', 'testSnapshotBusy', 'testVmOrphans', 'testCleanupPartner', 'testLogsPartner', 'testAdvisor', 'testAdvisorDockerOff', 'testAdvisorInstall', 'testAdvisorOldTemplate', 'testAdvisorRecord', 'testAdvisorObjectLock', 'testAdvisorPartnerGuide', 'testLogsTour', 'testTruthLogsWatch', 'testLogsRules', 'testLogsPlugins', 'testLogsMine', 'testLogsFilters', 'testLogsFiltersPage', 'testWatchWakesPage', 'testWatchmanWakes', 'testWatchmanWakeExpected', 'testWatchmanWakeTrail', 'testMetrics', 'testWatchmanCats', 'testWatchmanTiles', 'testWatchmanScope', 'testWatchmanGreet', 'testWatchmanRules', 'testWatchmanKnown', 'testWatchmanSettings', 'testWatchmanRules6a', 'testWatchmanRules6b', 'testWatchmanRules6c', 'testWatchmanRules6d', 'testWatchmanRules6e', 'testWatchmanRules6f', 'testWatchmanRules6g', 'testWatchmanFrom195', 'testWatchmanRelearn', 'testWatchmanStandRender', 'testWatchmanPageBars', 'testWatchmanRulesNew', 'testWatchmanJournal', 'testWatchmanBookMore', 'testWatchmanVuln', 'testWatchmanVulnRanges', 'testWatchmanVulnPhp', 'testWatchmanVulnNvd', 'testWatchmanVulnBackoff', 'testWatchmanVulnRouters', 'testWatchmanVulnSoftware', 'testWatchmanVulnHonest', 'testWatchmanVulnLetters', 'testWatchmanVulnLook', 'testWatchmanVulnHome', 'testWatchmanVulnAdvisories', 'testWatchmanVulnAdvisoryLines', 'testWatchmanVulnPacing', 'testWatchmanVulnCredits', 'testWatchmanHot', 'testLogsigns', 'testWatchmanSigns', 'testWatchmanHw', 'testWatchmanCpuFaults', 'testWatchmanWear', 'testWatchmanHwBookMore', 'testWatchman', 'testWatchmanGone', 'testWatchmanSerious', 'testWatchmanTeamLeadOne', 'testWatchmanSeriousUndo', 'testWatchmanAtUserScript', 'testWatchmanSched', 'testWatchmanOffice', 'testWatchmanOwnCron', 'testWatchmanFlow', 'testWatchmanFlowPull', 'testWatchmanFlowGone', 'testWatchmanFlowFiles', 'testWatchmanPosture', 'testWatchmanPrivilegedStopped', 'testWatchmanSnaps', 'testWatchmanHost', 'testWatchmanStartFiles', 'testWatchmanGateway', 'testWatchmanNight', 'testWatchmanBoot', 'testNightUi', 'testJobGuard', 'testComposeBuilds', 'testUnraidPath', 'testExclusive', 'testWatchmanGoLines', 'testWatchmanFlowSources', 'testWatchmanNetMikrotikBook', 'testAdvisorMikrotikGuide', 'testDashboardJobs', 'testBackupKopiaOrphans', 'testBackupOldSourcesPage', 'testKopiaEmptied', 'testKopiaEmptiedCache', 'testBackupFutureFiles', 'testKopiaLockGuard', 'testBackup74Polish', 'testBackupAppShare', 'testSetupLeftUnsaved', 'testTipNeverKept', 'testSilentControlsMore', 'testBackupAsleepNoMust', 'testSetupUnknownKey', 'testBackupVolumeCache', 'testBackupGonePackage', 'testBackupMovedPackage', 'testSetupApplyHonest', 'testSetupViaShare', 'testSetupTravelPicture', 'testBackupTruthProtection', 'testBackupTruthShares', 'testBackupResults', 'testRestoreTruthChips', 'testSetupOwnDatasetApply', 'testBackupNcOpen', 'testBackupPausedStopped', 'testSetupSearch', 'testBackupPlaceVerdict', 'testWatchmanFlowGuess', 'testWatchmanGuessMore', 'testBackupLastRunEnded', 'testOffsiteReach', 'testDockerSilent', 'testKopiaHang', 'testKopiaWatch', 'testWatchmanHold', 'testBackupBatchH', 'testBackupRetention',
                       'testWhereAfterWatchman', 'testWhereVmStop', 'testWhereVmMigratable', 'testWhereTunables', 'testBackupSparse', 'testWhereTakeOver', 'testWhereDesk', 'testWhereProtectionTruth', 'testWhereCronTruth', 'testWhereMoverAdvice', 'testSpace', 'testWhereMap', 'testCleanupSizesUnknown', 'testArrayStoppedDataDir', 'testWhereBuilding', 'testCleanupTick', 'testCleanupJobCap', 'testCleanupJobSameResult', 'testStaffMerged', 'testStaffOrder', 'testHireWith', 'testHireNeeds', 'testMovedDesk', 'testMigrateJackId', 'testMigrateMediaCache', 'testMigrateWakes', 'testSupporter', 'testLeftovers', 'testOfficeLanguage', 'testThemeSwitch', 'testSizeSwitch', 'testApiLook', 'testLookPage', 'testLookOldRun', 'testUpdateNotice', 'testReportDialog', 'testSearchPlaces', 'testSearchItems', 'testSearchGuides', 'testApiGzip', 'testFlashDownload', 'testWatchmanApiDoor', 'testCaretakerApi', 'testCaretakerNetworks', 'testSetupMessages', 'testDriftCodes', 'testIconStacks', 'testPartnerPairing', 'testPartnerUsonetSimple', 'testPartnerAddress', 'testPartnerWatch', 'testPartnerGone', 'testPartnerRelease', 'testPartnerUnits', 'testPartnerTolerant', 'testMigrate', 'testBackupReplan', 'testBackupPairsReplan', 'testUnraidTested', 'testCronBack', 'testPlgGuard', 'testCleanEnv', 'testPlgInstall', 'testWatchmanRoundWait', 'testPlgRemove', 'testBackupLetGo', 'testBackupAbortAsked', 'testJackSetupFresh', 'testApiGetOffline', 'testSupporterList', 'testReportDialogImages', 'testReportDialogDiagnostics', 'testReportDialogOwnWords', 'testReportDialogDesk',
                       'testRestoreReviewPaths', 'testRestoreSharesTick', 'testBackupSharesTick', 'testBackupRunEnded', 'testRestoreGapsPage', 'testRestoreGapsAgent', 'testRestoreGapsSwap', 'testRestoreShareUnlisted', 'testRestoreGapsLibvirt', 'testRestoreReviewJob', 'testRestoreReviewForeign', 'testRestoreReviewPeek',
                       'testFlockShfs', 'testBackupOneMinute', 'testStrictSettings', 'testRestoreClientEcho', 'testWatchBookView', 'testWatchFilter', 'testWatchBookNoteSome', 'testWatchmanAtPlugin', 'testWatchmanAtLeft', 'testWatchmanBootNoise', 'testWatchmanAtOnce', 'testWatchmanAtTold', 'testWatchmanAtWhat', 'testParityWhy', 'testCleanupVolumes', 'testHiddenStoreroom', 'testFilterWords', 'testFilterBar', 'testOfficeJobScheduleNext', 'testBackupTiles', 'testBackupPartnerEta', 'testJackLastRunDuringRun', 'testJackListLost', 'testJackPoolTileBudget', 'testJackThemes', 'testSnapPoolSplit', 'testTruthRestPages', 'testSnapArrayDisks', 'testTilesMediaPages', 'testCleanupInUseLocked', 'testCleanupOrphanDatasets', 'testPlaceReadersNoSettings', 'testCleanupSnapOnly', 'testCleanupSnapKept', 'testCleanupDrillCopies', 'testStaleShares', 'testSkipPlaces', 'testCleanupSkipGreeting', 'testCleanupTiles', 'testRestoreTiles', 'testTilesConvention', 'testSections', 'testLights', 'testDeskPages', 'testScheduleTile', 'testTourSchedules', 'testUsoNetPin', 'testUsoNetRule', 'testUsoNetStatus', 'testFanboyLook'],

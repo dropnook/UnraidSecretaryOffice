@@ -584,7 +584,7 @@
   "setup.p_compression": "Compressione",
   "setup.p_compression_hint": "inherit = impostazione globale di Kopia; oppure none, zstd, zstd-fastest, s2-default … Vale solo per i dati caricati da ora in poi.",
   "setup.p_ignore": "Escluso ovunque (una regola per riga)",
-  "setup.p_ignore_hint": "ad es. .DS_Store, ._*, .Recycle.Bin/",
+  "setup.p_ignore_hint": "ad es. .DS_Store, ._*, .Recycle.Bin/ — non vale per una condivisione, un'app o una VM con regole di esclusione proprie in Kopia",
   "setup.sources": "Vecchie sorgenti di Kopia",
   "setup.sources_sub": "Sorgenti nel repository di Kopia a cui non mando più niente. I loro stati più vecchi restano lì finché non li elimini.",
   "setup.sources.row_gone": "{what}: non c'è più",
