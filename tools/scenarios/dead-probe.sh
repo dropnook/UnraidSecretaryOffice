@@ -6,6 +6,7 @@ readonly STACK=uso-dead-stack FRONT=uso-dead-front BACK=uso-dead-back LAN=uso-de
 readonly AIMG=alpine:latest DIMG=mariadb:11
 readonly PSRC=ghcr.io/immich-app/postgres:14-vectorchord0.3.0-pgvectors0.2.0    # the Postgres both servers have …
 readonly PIMG=uso-dead-postgres:14                                              # … under a name that isn't Immich's: the office has a way of its own for that
+readonly VMX=uso-dead-vm                               # the VM that boots (dead-vm.sh); part of a run when its disk was built
 readonly WEBPORT=18089 STACKPORT=18090
 
 # probe_kind <app>  -> what it is: web | stack | mariadb | postgres

@@ -29,6 +29,9 @@ readonly POOL=/mnt/cache
 readonly PLACE=$POOL/UnraidSecretaryOffice
 readonly EVERY=("$WEB" "$DB" "$PG" "$NODUMP" "$OFF")    # the apps made from a template; OFF is switched off in the office
 SHAPE=0
+VMSH=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/dead-vm.sh
+readonly VMX_EXPECT=$W/vm-expect.json
+set_vms() { if ((SHAPE)) && [[ -s $VMX_EXPECT ]]; then echo "$VM $VMX"; else echo "$VM"; fi; }
 set_apps() { if ((SHAPE)); then echo "$WEB" "$DB" "$PG" "$NODUMP" "$OFF"; else echo "$DB"; fi; }
 set_own() { if ((SHAPE)); then echo "$WEB" "$DB" "$NODUMP"; else echo "$DB"; fi; }      # with a Kopia source of their own; the rest goes with the share
 readonly LOCAL=$POOL/domains/uso-dead-local             # a folder in a share that is only backed up locally
@@ -69,6 +72,7 @@ looks() {
     docker images --no-trunc --format '{{.ID}} {{.Repository}}:{{.Tag}}' | sort
     docker network ls --no-trunc --format '{{.Name}} {{.ID}}' | sort
     zfs list -H -o name,guid,mounted,mountpoint
+    ls -A /etc/libvirt/qemu /etc/libvirt/qemu/nvram /etc/libvirt/qemu/swtpm/tpm-states 2>/dev/null
     zfs list -H -t snapshot -o name,guid | grep -vE '@uso-dead-[0-9]{8}-[0-9]{4}\s'
     (cd "$PLACE" && find . -mindepth 1 \( -path ./.uso-base-aside -o -path ./.uso-dead-park \) -prune -o -mindepth 1 -printf '%P %y %s %m %U:%G %T@ %i\n' | sort | md5sum)
     (cd "$POOL/domains" && find . -mindepth 1 -path ./.uso-base-aside -prune -o -mindepth 1 ! -path "./$VM" -printf '%P %y %s %m %U:%G %T@ %i\n' | sort | md5sum)
@@ -104,6 +108,7 @@ guards() {
     for l in "$LOCAL" "$PLACE/.uso-dead-park" "$VMDIR/.uso-dead-park" "$ROOT" "$W"; do [[ -e $l ]] && no "left over: $l"; done
     for l in "$US/${PL}_backup" "$US/unraid-backup"; do [[ -e $l ]] && no "a User Script of an office is here, the setup would change it: $l"; done
     mc ls "local/$BUCKET" >/dev/null 2>&1 && no "the bucket $BUCKET is left over"
+    [[ -e $POOL/domains/$VMX ]] && no "the folder of the VM $VMX is left over"
     [[ -d $PLACE && -f $VMDIR/vdisk1.img ]] || no "no share UnraidSecretaryOffice, or no VM $VM"
     d=$(df --output=avail -B1G "$POOL" | tail -1); ((d >= 15)) || no "only $d GB free on the pool"
     d=$(awk '/^MemAvailable/ { print int($2 / 1024) }' /proc/meminfo); ((d >= 600)) || no "only $d MB of memory available"
@@ -146,6 +151,7 @@ run() {
 
     say "the set and the test's own Kopia"
     mkdir -p "$ROOT/snapshots" "$ROOT/btrfs-snap" "$POOL/appdata/$KOPIA/cache" || return 1
+    make_vm || return 1                                 # before the databases run: both at once may be too much for this server's memory
     make_set "$dpw" || return 1
     docker run -d --name "$KOPIA" --hostname kopia --network bridge --label net.unraid.docker.icon=/plugins/dynamix.docker.manager/images/question.png \
         -e PUID=0 -e PGID=0 -e UMASK=022 -e KOPIA_PERSIST_CREDENTIALS_ON_CONNECT=true --env-file <(printf 'USERNAME=uso-dead\nPASSWORD=%s\n' "$dpw") \
@@ -164,7 +170,7 @@ run() {
     engine setup.sh --apply="$W/decisions.json" > "$W/apply.out" 2>&1; i=$?
     [[ $i == 0 && $(jq -r .result "$ub/state/setup-status.json") == ok ]] \
         || { say "the setup failed ($i): $(jq -r '[.messages[] | select(.level != "ok" and .level != "hint") | .text] | join("; ")' "$ub/state/setup-status.json" 2>/dev/null | cut -c1-600)"; return 1; }
-    [[ $(grep -c '^kopia = yes' "$ub/settings.ini") == $((SHAPE ? 4 : 2)) && $(grep -c '^mode = kopia' "$ub/settings.ini") == $((SHAPE ? 2 : 1)) ]] || { say "settings.ini is not what was decided"; return 1; }
+    [[ $(grep -c '^kopia = yes' "$ub/settings.ini") == $((SHAPE ? 3 + $(set_vms | wc -w) : 2)) && $(grep -c '^mode = kopia' "$ub/settings.ini") == $((SHAPE ? 2 : 1)) ]] || { say "settings.ini is not what was decided"; return 1; }
 
     say "the backup run"
     foreign_look "before the backup"
@@ -283,6 +289,12 @@ make_set() {        # <password>: each app from its own template by Unraid's own
     say "the stack came up by: $r"
     until_ok 30 web_ok "$WEB" && until_ok 30 web_ok "$STACK" || { say "a page does not answer as it should: $(probe_page $WEBPORT | cut -c1-8)… / $(probe_page $STACKPORT | cut -c1-8)…"; return 1; }
 }
+make_vm() {
+    ((SHAPE)) || return 0
+    bash "$VMSH" ready 2>/dev/null || { say "no disk for $VMX was built (dead-vm.sh fetch, build): VMs are only offered"; return 0; }
+    say "the VM $VMX, with its three values"
+    note vmx "$VMX" && bash "$VMSH" make > "$VMX_EXPECT.part" && mv "$VMX_EXPECT.part" "$VMX_EXPECT"
+}
 page_of() { case $1 in "$WEB") head -1 "$POOL/appdata/$WEB/www/index.html" ;; "$STACK") echo "$(sed -n 's/^DEAD_TOKEN=//p' "$POOL/appdata/$STACK/.env") $(head -1 "$POOL/appdata/$STACK/data/word.txt")" ;; esac; }
 web_ok() { local w; w=$(page_of "$1"); [[ ${#w} -ge 32 && $(probe_page "$([[ $1 == "$WEB" ]] && echo $WEBPORT || echo $STACKPORT)") == "$w" ]]; }
 
@@ -295,8 +307,8 @@ expect() {
         jq -n --arg u "app:$a" --arg k "$k" --arg via "$via" --arg page "$(page_of "$a")" --argjson bases "$(for b in $(probe_bases "$a"); do jq -n --arg b "$b" --argjson n "$(rows_of "$a" "$b")" '{($b): $n}'; done | jq -s 'add // {}')" \
             --rawfile files <([[ -n $d ]] && probe_files "$POOL/appdata/$a/$d") --rawfile config <(probe_config "$a") \
             '{($u): ({kind: $k, via: $via, bases: $bases, files: ($files | split("\n") | map(select(. != ""))), config: ($config | split("\n") | map(select(. != "")))} + if $page != "" then {page: $page} else {} end)}'
-    done | jq -s --argjson shape "$SHAPE" --arg rule "$(shape)" --arg nd "$NODUMP" --arg kp "$KOPIA" --arg off "$OFF" '{shape: $shape, rule: $rule, units: (add | .["app:\($nd)"].dump = "away" | if $shape == 4 then .["app:\($nd)"].package = "away" else . end),
-        beacons: ["BEACON-web.txt", "BEACON-db.txt", "BEACON-pg.txt", "BEACON-stack.txt", "vdisk1.img", "run.json"],
+    done | { cat; [[ -s $VMX_EXPECT ]] && jq --arg u "vm:$VMX" '{($u): .}' "$VMX_EXPECT"; true; } | jq -s --argjson shape "$SHAPE" --arg rule "$(shape)" --arg nd "$NODUMP" --arg kp "$KOPIA" --arg off "$OFF" --arg vm "$VM" '{shape: $shape, rule: $rule, units: (add | .["app:\($nd)"].dump = "away" | if $shape == 4 then .["app:\($nd)"].package = "away" else . end),
+        beacons: ["BEACON-web.txt", "BEACON-db.txt", "BEACON-pg.txt", "BEACON-stack.txt", "\($vm)/vdisk1.img", "server/run.json"],
         away: [{what: "the folder of the app that is switched off", path: "(^|/)(CANARY-off\\.txt|\($off)(/|$))"}, {what: "a folder of a share that is only backed up locally", path: "(^|/)CANARY-local\\.txt$"},
                {what: "the cache the user leaves out of an app", path: "(^|/)CANARY-cache\\.txt$"}, {what: "the folder of the Kopia that backs up, with its keys", path: "(^|/)(\($kp)/(cache|repository\\.config)|repository\\.config)"},
                {what: "the dumps the user keeps at home", path: (if $shape == 4 then "(^|/)backup/apps/\($nd)/." else "(^|/)backup/apps/\($nd)/db/." end)}],
@@ -304,10 +316,10 @@ expect() {
 }
 # the plan's proposals → what is decided: the set, the VM and the place, nothing else
 decisions() {       # <rules for appdata: the folders that aren't the test's, one a line>
-    jq --arg vm "$VM" --arg k "$KOPIA" --arg root "$ROOT" --arg off "$OFF" --arg db "$DB" --arg nd "$NODUMP" --argjson shape "$SHAPE" --arg rule "$(shape)" --arg others "${1:-}" \
+    jq --arg vms "$(set_vms)" --arg k "$KOPIA" --arg root "$ROOT" --arg off "$OFF" --arg db "$DB" --arg nd "$NODUMP" --argjson shape "$SHAPE" --arg rule "$(shape)" --arg others "${1:-}" \
        --arg apps "$(set_apps)" --arg own "$(set_own)" --arg stack "$FRONT $BACK" '
         ($apps | split(" ")) as $apps | ($own | split(" ")) as $own | (if $shape > 0 then $stack | split(" ") else [] end) as $stack | ($apps - [$off]) as $on
-        | ([.containers[].name] - $on - $stack - [$k]) as $skip | ([.vms[].name] - [$vm]) as $vms
+        | ($vms | split(" ")) as $mine | ([.containers[].name] - $on - $stack - [$k]) as $skip | ([.vms[].name] - $mine) as $vms
         | .P | with_entries(select(.key | test("^(dump|nextcloud|app|partner)\\||\\|(partner|partner_place)$") | not))
         | with_entries(if (.key | test("^share\\|.*\\|mode$")) then .value = "off" else . end)
         | reduce $vms[] as $v (.; .["vm|\($v)|mode"] = "off" | .["vm|\($v)|prepare"] = "none")
@@ -316,9 +328,9 @@ decisions() {       # <rules for appdata: the folders that aren't the test's, on
                "general|snap_prefix": "uso-dead-", "general|mount_root": "\($root)/snapshots", "general|view_root": "\($root)/btrfs-snap",
                "general|dumps_share": "UnraidSecretaryOffice", "general|keep_mounts": "no",
                "docker|stop": "none", "docker|skip": $skip, "docker|no_stop": [], "docker|known": ($skip + $on + $stack + [$k] | unique),
-               "vm|\($vm)|mode": "snapshot", "vm|\($vm)|prepare": "none", "vm|\($vm)|kopia": "yes", "vm|\($vm)|folder": ["domains/\($vm)"],
                "flash|mode": "off", "libvirt|mode": "off",
                "kopia|enabled": "yes", "kopia|container": $k, "kopia|identity": "root@kopia"}
+        | reduce $mine[] as $v (.; .["vm|\($v)|mode"] = "snapshot" | .["vm|\($v)|prepare"] = "none" | .["vm|\($v)|kopia"] = "yes" | .["vm|\($v)|folder"] = ["domains/\($v)"])
         | reduce $own[] as $a (.; .["app|\($a)|kopia"] = "yes" | .["app|\($a)|folder"] = ["appdata/\($a)"])
         | reduce ($on[] | select(test("-(db|pg|nodump)$"))) as $a (.; .["dump|\($a)|type"] = (if $a == $db then "mariadb" else "postgres" end))
         | if $shape > 0 then .["share|appdata|kopia_ignore"] = (($others | split("\n") | map(select(. != ""))) + ["/\($off)/", "/\($k)/"])
@@ -383,6 +395,7 @@ undo() {
         [[ -f $W/tree/backup/backup.sh && -f $W/data/unraid-backup/settings.ini ]] && engine backup.sh --unmount >/dev/null 2>&1
         docker rm -f "${EVERY[@]}" "$KOPIA" >/dev/null 2>&1
         stack_down || rc=1
+        noted vmx && { bash "$VMSH" undo || rc=1; }
         noted tpl && { for f in "${EVERY[@]}"; do rm -f "$TPL/my-$f.xml" || rc=1; done; sync -f "$TPL" || rc=1; }
         noted image && docker image inspect "$PIMG" >/dev/null 2>&1 && { docker image inspect "$PSRC" >/dev/null 2>&1 && docker image rm "$PIMG" >/dev/null || rc=1; }      # only the second name goes
         while read -r m; do umount "$m" 2>/dev/null || { sleep 2; umount "$m" || rc=1; }; done < <(awk -v a="$ROOT/" -v b="$STAGE" 'index($2, a) == 1 || $2 == b { print $2 }' /proc/mounts | sort -r)
@@ -399,7 +412,7 @@ undo() {
         noted agent && (cd / && env -u XDG_RUNTIME_DIR -u SSH_CLIENT -u SSH_CONNECTION -u SSH_TTY -u SSH_AUTH_SOCK setsid bash /usr/local/emhttp/plugins/$PL/scripts/agent.sh start </dev/null >/dev/null 2>&1)
         ((rc == 0)) || { say "the office runs again; the journal stays in $JN for a look"; return 3; }
     fi
-    for f in place vm agent target tpl image looks.before open; do rm -f "${JN:?}/$f"; done
+    for f in place vm vmx agent target tpl image looks.before open; do rm -f "${JN:?}/$f"; done
     rmdir "$JN" || return 3
     say "the old server is as before"
 }

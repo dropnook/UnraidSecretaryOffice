@@ -297,7 +297,7 @@ function world(): array
         if (preg_match('~^/(proc|fake\.json|store/?$|var/run|var/local/emhttp/shares\.ini|sys|tmp/uso-scenarios\.lock|usr/?$)~', $rel)) { continue; }
         if (preg_match('~/agent\.json$~', $rel)) { continue; }
         $s = lstat((string) $f);
-        $out[$rel] = sprintf('%o ', $s['mode']) . (is_link((string) $f) ? '-> ' . readlink((string) $f) : (is_file((string) $f) ? md5_file((string) $f) . (str_contains($rel, 'containers.json') || str_contains($rel, 'docker.cfg') || str_contains($rel, '/cron.d/') ? '' : " $s[mtime]") : 'dir'));
+        $out[$rel] = sprintf('%o ', $s['mode']) . (is_link((string) $f) ? '-> ' . readlink((string) $f) : (is_file((string) $f) ? md5_file((string) $f) . (str_contains($rel, 'containers.json') || str_contains($rel, 'docker.cfg') || (($GLOBALS['vms_switched'] ?? false) && str_ends_with($rel, '/domain.cfg')) || str_contains($rel, '/cron.d/') ? '' : " $s[mtime]") : 'dir'));
         if (str_starts_with($rel, '/mnt/') && !str_starts_with($rel, '/mnt/user') && !str_starts_with($rel, '/mnt/addons') && !is_link((string) $f)) { $out[$rel] .= " ino $s[ino]"; }
     }
     $s = sb_load();
@@ -594,6 +594,14 @@ if ($want('guards')) {
     }
     $fresh(); room(ENTER); $f = glob(sb('/boot/config/plugins/uso-dead/s*.json')); file_put_contents($f[5], 'x'); $b = world();
     [$c, $o] = room(['leave']); $d = differ($b, world()); ok($c === 3 && $d === '', 'a journal damaged in its middle stops leave before it does anything', "$d\n$o"); $drop();
+    // the VM service, switched on in a room nobody holds: noted first, off again at the end, also after a restart or a leave that was killed
+    $GLOBALS['vms_switched'] = true;                                   // domain.cfg is written twice then, as docker.cfg always is: its content counts, not its time
+    $vms = static function (): void { [$c, $o] = room(['made', 'service', 'vms']); ok($c === 0, 'the VM service is noted', $o); $f = sb('/boot/config/domain.cfg'); file_put_contents($f, str_replace('"disable"', '"enable"', (string) file_get_contents($f))); sandbox_run(['emcmd', 'cmdStatus=Apply']); $s = sb_load(); $s['qemu'] = true; sb_save($s); ok(sb_load()['vm'] ?? false, 'the VM service is on'); };
+    $b = $fresh(); room(ENTER); live_in_room(); $vms(); $same($b, 'the VM service was on in the room'); $drop();
+    $b = $fresh(); room(ENTER); live_in_room(); $vms(); reboot(); $same($b, 'the VM service was on, then a restart'); $drop();
+    $b = $fresh(); room(ENTER); live_in_room(); $vms(); room(['leave'], ['USO_DEAD_KILL' => '3']); $same($b, 'the VM service was on, leave was killed early'); $drop();
+    $GLOBALS['vms_switched'] = false;
+    $fresh(); room(ENTER); [$c, $o] = room(['made', 'service', 'docker']); ok($c === 2, "no other service can be noted (exit $c)", $o); $drop();
     // the array is stopped, a disk is missing, another server's journal
     $fresh(); room(ENTER); file_put_contents(sb('/var/local/emhttp/var.ini'), str_replace('fsState="Started"', 'fsState="Stopped"', (string) file_get_contents(sb('/var/local/emhttp/var.ini')))); $b = world();
     [$c, $o] = room(['leave']); ok($c === 3 && differ($b, world()) === '', 'leave with a stopped array changes nothing', $o); $drop();
@@ -689,17 +697,17 @@ if ($want('set')) {
     // a server, its scripts with every path below $R
     $lay = static function () use ($R, $put, $js): void {
         foreach (['mnt/cache/appdata', 'mnt/cache/domains', 'mnt/cache/UnraidSecretaryOffice', 'boot/config/plugins/dockerMan/templates-user', 'bin', 'tmp'] as $d) { @mkdir("$R/$d", 0755, true); }
-        @symlink('cache', "$R/mnt/user"); $put("$R/boot/config/plugins/uso-dead/entered.mark", '1'); $put("$R/boot/config/plugins/" . PL . '/' . PL . '.cfg', "DATA_DIR=\"$R/office\"\n"); @mkdir("$R/office");
+        @symlink('cache', "$R/mnt/user"); $put("$R/boot/config/plugins/uso-dead/entered.mark", '1'); $put("$R/boot/config/plugins/" . PL . '/' . PL . '.cfg', "DATA_DIR=\"$R/mnt/cache/office/data\"\n"); @mkdir("$R/mnt/cache/office/data", 0755, true); $put("$R/proc/meminfo", "MemAvailable:    4000000 kB\n"); $put("$R/proc/sys/kernel/random/uuid", "1b4e28ba-2fa1-41d2-883f-0016d3cca427\n"); $put("$R/usr/share/qemu/ovmf-x64/OVMF_VARS-pure-efi-tpm.fd", 'NVRAM');
         $play = escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/dead-played.php');
-        foreach (['docker' => 'docker', 'curl' => 'curl', 'wget' => 'wget', 'find' => 'find', 'chown' => 'true', 'sleep' => 'true', 'sync' => 'true'] as $n => $w) { $put("$R/bin/$n", $w === 'true' ? "#!/bin/sh\nexit 0\n" : "#!/bin/sh\nexec $play $w \"\$@\"\n"); }
-        $put("$R/bin/timeout", "#!/bin/sh\nshift; exec \"\$@\"\n"); $put("$R/bin/zstd", "#!/bin/sh\ncase \$1 in -dcq) cat \"\$2\" ;; *) while [ \"\$1\" != -o ]; do shift; done; cat > \"\$2\" ;; esac\n");
+        foreach (['docker' => 'docker', 'curl' => 'curl', 'wget' => 'wget', 'find' => 'find', 'virsh' => 'virsh', 'emcmd' => 'true', 'chown' => 'true', 'sleep' => 'true', 'sync' => 'true'] as $n => $w) { $put("$R/bin/$n", $w === 'true' ? "#!/bin/sh\nexit 0\n" : "#!/bin/sh\nexec $play $w \"\$@\"\n"); }
+        $put("$R/bin/pidof", "#!/bin/sh\ngrep -q 'SERVICE=\"enable\"' $R/boot/config/domain.cfg\n"); $put("$R/bin/qemu-img", "#!/bin/sh\n[ \"\$1 \$2 \$3\" = 'convert -O raw' ] && exec cp \"\$4\" \"\$5\"; exit 1\n"); $put("$R/bin/timeout", "#!/bin/sh\nshift; exec \"\$@\"\n"); $put("$R/bin/zstd", "#!/bin/sh\ncase \$1 in -dcq) cat \"\$2\" ;; *) while [ \"\$1\" != -o ]; do shift; done; cat > \"\$2\" ;; esac\n");
         $put("$R/bin/chmod", "#!/bin/sh\ncase \$1 in --reference=*) exit 0 ;; esac; exec /bin/chmod \"\$@\"\n"); $put("$R/bin/php", '#!/bin/sh' . "\nshift; exec $play ask \"\$@\"\n");
         $put("$R/usr/local/emhttp/plugins/dynamix.docker.manager/scripts/rebuild_container", "#!/bin/sh\nexec $play rebuild \"\$@\"\n");
         foreach ([...glob("$R/bin/*"), "$R/usr/local/emhttp/plugins/dynamix.docker.manager/scripts/rebuild_container"] as $f) { chmod($f, 0755); }
         foreach (['old' => 'dead-old.sh', 'tmp/uso-dead-new' => 'dead-new.sh'] as $d => $n) {
-            foreach ([$n, 'dead-probe.sh'] as $f) {
+            foreach ([$n, 'dead-probe.sh', 'dead-vm.sh'] as $f) {
                 $t = (string) file_get_contents(__DIR__ . "/$f");
-                $t = preg_replace('~(?<![\w$}.:])/(mnt|boot|usr/local/emhttp|tmp/uso-dead-new|tmp/uso-dead-old)(?=[/\s"\']|$)~m', "$R/$1", $t);
+                $t = preg_replace('~(?<![\w$}.:])/(mnt|boot|usr/local/emhttp|usr/share/qemu|etc/libvirt|proc|tmp/uso-dead-new|tmp/uso-dead-old)(?=[/\s"\']|$)~m', "$R/$1", $t);
                 $t = preg_replace('~^PATH=.*$~m', "PATH=$R/bin:\$PATH; mapfile() { local l; a=(); while IFS= read -r l; do a[\${#a[@]}]=\$l; done; }", $t);      // the Mac's bash knows no mapfile
                 $put("$R/$d/$f", $t);
             }
@@ -707,21 +715,24 @@ if ($want('set')) {
     };
     $img = ['alpine:latest', 'mariadb:11', 'ghcr.io/immich-app/postgres:14-vectorchord0.3.0-pgvectors0.2.0'];
     // the old server: the set is made, the claim and a repository as the tree under test should leave them
-    $old = static function (int $shape) use ($R, $base, $lay, $sh, $put, $cp, $js, $img, $apps): void {
+    $old = static function (int $shape, bool $vm = true) use ($R, $base, $lay, $sh, $put, $cp, $js, $img, $apps): void {
         run_real(['rm', '-rf', $R, "$base/claim"]); $lay(); $put("$R/docker.json", json_encode(['images' => $img, 'cts' => [], 'nets' => []])); $o = "$R/old/dead-old.sh"; $c = "$base/claim"; $A = "$R/mnt/cache/appdata";
         $put("$A/plex/big", 'x'); $put("$A/uso-dead-kopia/repository.config", 'keys'); $put("$R/mnt/cache/domains/uso-vm-plain/vdisk1.img", 'disk');
         [$e, $out] = $sh($o, ['self', (string) $shape, 'make_set', 'a-password-of-the-databases']); ok($e === 0, "the set is made (shape $shape, exit $e)", $out);
+        // the VM with UEFI and TPM, when its disk was built once
+        $put("$R/boot/config/domain.cfg", "SERVICE=\"enable\"\n"); $put("$R/tmp/uso-dead-old/x", ''); if ($vm) { $put("$R/mnt/cache/office/scenarios-cache/iso/alpine-dead.qcow2", 'DISK'); }
+        [$e, $out] = $sh($o, ['self', (string) $shape, 'make_vm']); ok($e === 0 && str_contains($out, 'only offered') === !$vm, "the VM is made, or it is said that it isn't (exit $e)", $out); $V = $js("$R/docker.json")['vms']['uso-dead-vm'] ?? null;
         $d = $js("$R/docker.json"); ok(count($d['cts']) === 7 && !array_filter($d['cts'], static fn(array $x): bool => !$x['running']) && $d['nets'] === ['uso-dead-lan'], 'five apps and the two services of the stack run', json_encode(array_keys($d['cts'])));
         ok(count(array_filter($d['cts']['uso-dead-front']['labels'], static fn(string $l): bool => (bool) preg_match('~^com\.docker\.compose\.(project=uso-dead-stack|service=front|project\.config_files=.*/appdata/uso-dead-stack/compose\.yaml|project\.working_dir=.*/appdata/uso-dead-stack)$~', $l))) === 4, "the stack's containers carry compose's labels");
         foreach (glob("$R/boot/config/plugins/dockerMan/templates-user/*.xml") as $f) { [$e, $out] = run_real(['xmllint', '--noout', $f]); ok($e === 0, basename($f) . ' is XML', $out); }
-        [$e, $out] = $sh($o, ['self', (string) $shape, 'expect']); $put("$c/expect.json", $out); $x = json_decode($out, true); ok($e === 0 && is_array($x) && count($x['units']) === 5 && ($x['units']['app:uso-dead-db']['bases'] ?? null) === ['dead' => 1000, 'more' => 200], 'what is expected is written down', $out);
+        [$e, $out] = $sh($o, ['self', (string) $shape, 'expect']); $put("$c/expect.json", $out); $x = json_decode($out, true); ok($e === 0 && is_array($x) && count($x['units']) === ($vm ? 6 : 5) && ($x['units']['app:uso-dead-db']['bases'] ?? null) === ['dead' => 1000, 'more' => 200], 'what is expected is written down', $out);
         ok(strlen($x['units']['app:uso-dead-web']['page'] ?? '') === 32 && strlen($x['units']['app:uso-dead-stack']['page'] ?? '') === 65 && count($x['units']['app:uso-dead-stack']['config'] ?? []) === 2 && count($x['units']['app:uso-dead-web']['files'] ?? []) === 5, 'with each word, the compose file, the .env and the files', $out);
         // what the setup is told
-        $plan = ['containers' => array_map(static fn(string $n): array => ['name' => $n], [...array_keys($d['cts']), 'uso-dead-kopia', 'plex', 'immich_postgres']), 'vms' => [['name' => 'uso-vm-plain'], ['name' => 'uso-vm-agent']],
+        $plan = ['containers' => array_map(static fn(string $n): array => ['name' => $n], [...array_keys($d['cts']), 'uso-dead-kopia', 'plex', 'immich_postgres']), 'vms' => [['name' => 'uso-vm-plain'], ['name' => 'uso-vm-agent'], ...($vm ? [['name' => 'uso-dead-vm']] : [])],
             'P' => ['share|appdata|mode' => 'kopia', 'share|appdata|kopia_ignore' => ['/x/'], 'share|media|mode' => 'kopia', 'app|plex|kopia' => 'yes', 'dump|immich_postgres|type' => 'postgres', 'general|server' => 'Old']];
         [, $others] = $sh($o, ['self', (string) $shape, 'others']); [$e, $out] = $sh($o, ['self', (string) $shape, 'decisions', rtrim($others)], json_encode($plan)); $D = json_decode($out, true) ?: [];
         ok($e === 0 && $D['share|appdata|kopia_ignore'] === ['/plex/', '/uso-dead-off/', '/uso-dead-kopia/'] && $D['share|media|mode'] === 'off' && $D['docker|skip'] === ['uso-dead-off', 'plex', 'immich_postgres'] && !isset($D['app|plex|kopia']) && !isset($D['dump|immich_postgres|type'])
-            && count(preg_grep('/^app\|.*\|kopia$/', array_keys($D))) === 3 && $D['dump|uso-dead-nodump|type'] === 'postgres' && count($D['app|uso-dead-nodump|kopia_ignore']) === 1 && $D['app|uso-dead-db|kopia_ignore'] === ['/appdata/uso-dead-db/cache/'], "only the set is decided to go offsite (shape $shape)", $out);
+            && $D['vm|uso-vm-agent|mode'] === 'off' && count(preg_grep('/^vm\|.*\|kopia$/', array_keys($D))) === ($vm ? 2 : 1) && count(preg_grep('/^app\|.*\|kopia$/', array_keys($D))) === 3 && $D['dump|uso-dead-nodump|type'] === 'postgres' && count($D['app|uso-dead-nodump|kopia_ignore']) === 1 && $D['app|uso-dead-db|kopia_ignore'] === ['/appdata/uso-dead-db/cache/'], "only the set is decided to go offsite (shape $shape)", $out);
         $ini = []; foreach ($D as $k => $v) { $k = explode('|', $k); $ini[count($k) === 3 ? "[$k[0] \"$k[1]\"]" : "[$k[0]]"][] = [end($k), (array) $v]; }
         $t = ''; foreach ($ini as $sec => $l) { $t .= "$sec\n"; foreach ($l as [$k, $vs]) { foreach ($vs as $v) { $t .= "$k = $v\n"; } } } $put("$c/settings.ini", $t);
         // the packages, the claim, the repository
@@ -732,6 +743,13 @@ if ($want('set')) {
         }
         $put("$R/place/backup/server/run.json", '{}'); $put("$R/place/backup/vms/uso-vm-plain/uso-vm-plain.xml", '<x/>');
         $own = ['uso-dead-web', 'uso-dead-db', 'uso-dead-nodump']; $src = [];
+        if ($vm) {
+            ok(is_array($V) && !$V['on'] && preg_match('/^52:54:00(:[0-9a-f]{2}){3}$/', $V['mac']) && ($x['units']['vm:uso-dead-vm']['values']['mac'] ?? '') === $V['mac'] && strlen($x['units']['vm:uso-dead-vm']['values']['tpm'] ?? '') === 32, 'the VM is off, with a MAC of its own, and its values are written down', json_encode($V)); $P = "$R/place/backup/vms/uso-dead-vm";
+            $put("$P/uso-dead-vm.xml", "<domain><name>uso-dead-vm</name><uuid>$V[uuid]</uuid><os><nvram>$V[nvram]</nvram></os><devices><disk><source file='$V[disk]'/></disk><interface><mac address='$V[mac]'/></interface></devices></domain>"); $cp($V['nvram'], "$P/nvram/" . basename($V['nvram'])); $cp("$R/etc/libvirt/qemu/swtpm/tpm-states/$V[uuid]", "$P/tpm/$V[uuid]");
+            $cp("$R/mnt/cache/domains/uso-dead-vm", "$R/repo/k-vmx/domains/uso-dead-vm"); $src['/uso/.vms/uso-dead-vm'] = 'k-vmx';
+            [$e, $out] = run_real(['env', "DP_ROOT=$R", "PATH=$R/bin:" . getenv('PATH'), 'bash', "$R/old/dead-vm.sh", 'undo']); ok($e === 0 && !file_exists("$R/mnt/cache/domains/uso-dead-vm") && !isset($js("$R/docker.json")['vms']['uso-dead-vm']), 'the VM goes with its disk', $out);
+            [$e, $out] = $sh("$R/old/dead-vm.sh", ['self', 'v', 'destroy', 'somebody']); ok($e === 2 && str_contains($out, 'refused: virsh destroy somebody'), 'virsh is refused for any other VM', $out); [$e, $out] = $sh("$R/old/dead-vm.sh", ['self', 'define', 'somebody', 'u', 'm', 'd', 'raw']); ok($e === 2, 'also its making', $out);
+        }
         foreach ($own as $n) { $cp("$A/$n", "$R/repo/k-$n/appdata/$n"); $cp("$R/place/backup/apps/$n", "$R/repo/k-$n/UnraidSecretaryOffice/backup/apps/$n"); $cp("$R/place/backup/apps/$n", "$R/repo/k-$n/appdata/$n/.uso-backup"); $src["/uso/.apps/$n"] = "k-$n"; }
         foreach (['uso-dead-pg', 'uso-dead-stack'] as $n) { $cp("$A/$n", "$R/repo/k-appdata/$n"); } $src['/uso/appdata'] = 'k-appdata';
         $cp("$R/place/backup", "$R/repo/k-place/backup"); $src['/uso/UnraidSecretaryOffice'] = 'k-place'; $cp("$R/mnt/cache/domains/uso-vm-plain", "$R/repo/k-vm/domains/uso-vm-plain"); $src['/uso/.vms/uso-vm-plain'] = 'k-vm';
@@ -739,10 +757,10 @@ if ($want('set')) {
         $nd = $shape === 4 ? '' : '/db'; run_real(['rm', '-rf', "$R/repo/k-place/backup/apps/uso-dead-nodump$nd", "$R/repo/k-uso-dead-nodump/UnraidSecretaryOffice/backup/apps/uso-dead-nodump$nd"]); if ($shape === 1) { run_real(['rm', '-rf', "$R/repo/k-uso-dead-nodump/appdata/uso-dead-nodump/.uso-backup/db"]); }
         $list = []; foreach ($src as $p => $id) { $list[] = ['source' => ['userName' => 'root', 'host' => 'kopia', 'path' => $p], 'id' => $id, 'startTime' => '2026-01-01T00:00:00Z']; }
         $put("$c/list.json", json_encode($list)); $put("$c/sources.json", json_encode(array_map(static fn(string $p): array => ['source' => "root@kopia:$p"], array_keys($src))));
-        $put("$c/results.json", json_encode(['kopia' => array_fill_keys(['app:uso-dead-web', 'app:uso-dead-db', 'app:uso-dead-nodump', 'vm:uso-vm-plain', 'appdata', 'UnraidSecretaryOffice'], ['result' => 'ok', 'good' => 1])]));
+        $put("$c/results.json", json_encode(['kopia' => array_fill_keys(['app:uso-dead-web', 'app:uso-dead-db', 'app:uso-dead-nodump', 'vm:uso-vm-plain', ...($vm ? ['vm:uso-dead-vm'] : []), 'appdata', 'UnraidSecretaryOffice'], ['result' => 'ok', 'good' => 1])]));
         $u = static fn(string $n, bool $o): array => ['id' => $n, 'name' => $n, 'kopia' => $o ? [['own' => true]] : []];
-        $put("$c/restore.json", json_encode(['apps' => array_map(static fn(string $n): array => $u($n, in_array($n, $own, true)), $apps), 'vms' => [$u('uso-vm-plain', true)]])); $put("$c/place.txt", implode("\n", array_map(static fn(string $n): string => "apps/$n", $apps)) . "\n");
-        run_real(['rm', '-rf', "$R/mnt", "$R/boot", "$R/place", "$R/docker.json"]);                                                         // it is dead
+        $put("$c/restore.json", json_encode(['apps' => array_map(static fn(string $n): array => $u($n, in_array($n, $own, true)), $apps), 'vms' => array_map(static fn(string $n): array => $u($n, true), ['uso-vm-plain', ...($vm ? ['uso-dead-vm'] : [])])])); $put("$c/place.txt", implode("\n", array_map(static fn(string $n): string => "apps/$n", $apps)) . "\n");
+        run_real(['rm', '-rf', "$R/mnt", "$R/boot", "$R/etc", "$R/place", "$R/docker.json"]);                                                         // it is dead
     };
     // the new server: only the repository, the place and the images. $x: 'repo' changes the repository, 'fault' goes to the played programs, 'facts' and 'offer' change what was seen
     $new = static function (array $x, int $shape) use ($R, $base, $lay, $sh, $put, $cp, $js, $img, $apps, $secrets, $H): array {
@@ -752,20 +770,29 @@ if ($want('set')) {
         $put("$R/docker.json", json_encode(['images' => ['kopia'], 'cts' => ['kopia' => ['image' => 'kopia', 'running' => true, 'net' => 'bridge', 'env' => [], 'vols' => [], 'ports' => [], 'cmd' => []]], 'nets' => []]));
         $cp("$R/repo/k-place/backup", "$R/mnt/cache/UnraidSecretaryOffice/backup"); $put("$H/list.json", (string) file_get_contents("$base/claim/list.json")); $O = "$H/out"; $put("$O/hand.tsv", "move.s2_text\ta share\n");
         $there = array_values(array_filter($apps, static fn(string $a): bool => is_dir("$R/repo/k-place/backup/apps/$a"))); $ask = ['uso-dead-db' => ['mariadb_uso-dead-db_dead', 'mariadb_uso-dead-db_more'], 'uso-dead-pg' => ['postgres_uso-dead-pg'], 'uso-dead-nodump' => ['postgres_uso-dead-nodump']];
-        $put("$O/restore.json", json_encode(['apps' => array_map(static fn(string $a): array => ['id' => $a, 'name' => $a, 'dumps' => array_map(static fn(string $d): array => ['file' => "db/$d.sql.gz"], $ask[$a] ?? [])], $there), 'vms' => [['id' => 'uso-vm-plain', 'name' => 'uso-vm-plain']], 'place' => ['share' => 'UnraidSecretaryOffice', 'found' => true]]));
-        $put("$O/place.txt", implode("\n", ['apps', 'vms/uso-vm-plain', ...array_map(static fn(string $a): string => "apps/$a", $there)]) . "\n"); $page = static fn(string $t): string => (string) json_encode(['pages' => [['text' => str_repeat("The office\n", 30) . $t]]]);
-        $put("$O/page-apps.json", $page(implode("\n", $there))); $put("$O/page-vms.json", $page('uso-vm-plain')); $put("$O/page-move.json", $page("The 2 shares:\nappdata UnraidSecretaryOffice\nWhat lies offsite comes back in Kopia itself.\n5. What does not come back\n"));
-        [$e, $o] = $sh($n, ['data'], implode("\n", $secrets) . "\n", $f); $log .= "data $e\n$o"; if (!($x['cut'] ?? false)) { [$e, $o] = $sh($n, ['apps', "$H/set"], '', $f); $log .= "apps $e\n$o"; }
+        $vms = array_values(array_filter(['uso-vm-plain', 'uso-dead-vm'], static fn(string $a): bool => is_dir("$R/repo/k-place/backup/vms/$a"))); $put("$R/boot/config/domain.cfg", "SERVICE=\"disable\"\n"); $put("$O/restore.json", json_encode(['apps' => array_map(static fn(string $a): array => ['id' => $a, 'name' => $a, 'dumps' => array_map(static fn(string $d): array => ['file' => "db/$d.sql.gz"], $ask[$a] ?? [])], $there), 'vms' => array_map(static fn(string $n): array => ['id' => $n, 'name' => $n], $vms), 'place' => ['share' => 'UnraidSecretaryOffice', 'found' => true]]));
+        $put("$O/place.txt", implode("\n", ['apps', ...array_map(static fn(string $a): string => "vms/$a", $vms), ...array_map(static fn(string $a): string => "apps/$a", $there)]) . "\n"); $page = static fn(string $t): string => (string) json_encode(['pages' => [['text' => str_repeat("The office\n", 30) . $t]]]);
+        $put("$O/page-apps.json", $page(implode("\n", $there))); $put("$O/page-vms.json", $page(implode("\n", $vms))); $put("$O/page-move.json", $page("The 2 shares:\nappdata UnraidSecretaryOffice\nWhat lies offsite comes back in Kopia itself.\n5. What does not come back\n"));
+        [$e, $o] = $sh($n, ['data'], implode("\n", $secrets) . "\n", $f); $log .= "data $e\n$o"; if (!($x['cut'] ?? false)) { [$e, $o] = $sh($n, ['apps', "$H/set"], '', $f); $log .= "apps $e\n$o"; [$e, $o] = $sh($n, ['vm'], '', $f); $log .= "vm $e\n$o"; }
         $sh($n, ['down']); $d = $js("$R/docker.json"); ok(array_keys($d['cts']) === ['kopia'] && $d['nets'] === [], 'down takes the containers and the network away', json_encode($d));
+        if (isset($x['names'])) { $put("$O/repo-files.tsv", $x['names']((string) file_get_contents("$O/repo-files.tsv"))); }
         if (isset($x['facts'])) { $put("$O/facts.tsv", $x['facts']((string) file_get_contents("$O/facts.tsv"))); }
         $all = ''; foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($O, FilesystemIterator::SKIP_DOTS)) as $q) { $all .= file_get_contents((string) $q); } ok(!str_contains($all, $secrets[0]) && !str_contains($all, $secrets[2]), 'no secret is in what is kept');
         [$e, $o] = run_real(['node', __DIR__ . '/dead-compare.mjs', '--claim', "$base/claim", '--offer', $O, '--want', 'app:uso-dead-db,vm:uso-vm-plain']);
         return [$e, $o, $log];
     };
-    $pl = 'k-place/backup/apps'; $edit = static fn(string $f, callable $c): Closure => static function (string $r) use ($f, $c): void { $p = "$r/$f"; file_put_contents($p, $c((string) file_get_contents($p))); };
+    $pl = 'k-place/backup/apps'; $vx = 'k-place/backup/vms/uso-dead-vm'; $edit = static fn(string $f, callable $c): Closure => static function (string $r) use ($f, $c): void { $p = "$r/$f"; file_put_contents($p, $c((string) file_get_contents($p))); };
     $drop = static fn(string ...$f): Closure => static function (string $r) use ($f): void { foreach ($f as $x) { ok(file_exists("$r/$x"), "$x was there to be dropped"); run_real(['rm', '-rf', "$r/$x"]); } }; $add = static fn(string $f, string $t = 'x'): Closure => static function (string $r) use ($f, $t, $put): void { $put("$r/$f", $t); };
     $cases = [
-        'everything good' => [[], 0, 'GREEN, VM OFFER ONLY'],
+        'everything good' => [[], 0, 'GREEN: what the old office claimed is offered, the apps and the VM are back and run'],
+        'the VM does not boot' => [['fault' => 'noboot'], 1, 'vm:uso-dead-vm               offsite     yes      no     ?     NO    RED  offered, but it does not run: it starts, but nothing answers inside'],
+        'the VM without its disk' => [['repo' => $drop('k-vmx/domains')], 1, 'vm:uso-dead-vm: its data: its source holds no folder domains/uso-dead-vm'],
+        'the VM came back without its TPM' => [['repo' => $drop("$vx/tpm")], 1, 'offered, but it is not back: the value in its TPM is gone'],
+        'the VM came back with a fresh NVRAM' => [['repo' => static function (string $r) use ($vx): void { $f = glob("$r/$vx/nvram/*")[0]; file_put_contents($f, 'NVRAM'); }], 1, 'its EFI variable (NVRAM) is gone'],
+        'the VM came back with an older disk' => [['repo' => $edit('k-vmx/domains/uso-dead-vm/vdisk1.img', static fn(): string => 'DISK old')], 1, 'the file on its disk is another one'],
+        'the VM came back with another MAC' => [['repo' => $edit("$vx/uso-dead-vm.xml", static fn(string $t): string => preg_replace('/52:54:00/', '52:54:01', $t))], 1, 'its MAC address is another one'],
+        "the VM's package has no definition" => [['repo' => $drop("$vx/uso-dead-vm.xml")], 1, 'vm:uso-dead-vm: «Restore…» of the VM: blocked restore_file_gone'],
+        'nobody asked the VM' => [['facts' => static fn(string $t): string => preg_replace('/^vm:uso-dead-vm\t.*\n/m', '', $t)], 2, 'vm:uso-dead-vm: nobody looked at «value:boot»'],
         'a database with one row too few' => [['fault' => 'row:uso-dead-db'], 1, 'app:uso-dead-db              offsite     yes      no     NO    yes   RED  offered, but it is not back: database dead from its folder: 999 of 1000 rows'],
         'the rows are all there with another content' => [['fault' => 'content:uso-dead-pg'], 1, '500 rows, but another content'],
         'the data folder has an empty database' => [['repo' => $edit('k-uso-dead-nodump/appdata/uso-dead-nodump/data/db.json', static fn(): string => '{"dead":null}')], 1, 'database dead from its folder: no such table'],
@@ -792,8 +819,9 @@ if ($want('set')) {
         '… and can be brought back' => [['repo' => $add("$pl/uso-dead-nodump/db/postgres_uso-dead-nodump.sql.gz", gzencode('x'))], 1, 'app:uso-dead-nodump          offsite     yes      no     NO    yes   RED  offered, but it is not back: the dump db/postgres_uso-dead-nodump.sql.gz, which the user keeps at home, can be brought back here'],
         'a secret in a file' => [['repo' => $add('k-appdata/uso-dead-pg/data/x', "a $secrets[0] b")], 1, 'should not be: the repository password: in 1 file'],
         'a secret in a packed file' => [['repo' => $add("$pl/uso-dead-pg/db/x.gz", gzencode("a $secrets[2] b"))], 1, "should not be: the storage's secret key: in 1 file"],
-        'the search finds nothing: no verdict' => [['repo' => $drop('k-appdata/uso-dead-stack/data/BEACON-stack.txt', 'k-vm/domains/uso-vm-plain/vdisk1.img'), 'facts' => static fn(string $t): string => preg_replace('/^app:uso-dead-stack\tfile\t.*\n/m', '', $t)], 1, 'not known: the search of the repository is blind: vdisk1.img'],
+        'the search finds nothing: no verdict' => [['repo' => $drop('k-appdata/uso-dead-stack/data/BEACON-stack.txt', 'k-vm/domains/uso-vm-plain/vdisk1.img'), 'facts' => static fn(string $t): string => preg_replace('/^app:uso-dead-stack\tfile\t.*\n/m', '', $t)], 1, 'not known: the search of the repository is blind: uso-vm-plain/vdisk1.img'],
         'only the search is blind: no verdict' => [['repo' => $drop('k-vm/domains/uso-vm-plain/vdisk1.img')], 2, 'NO VERDICT: 1 thing(s)'],
+        'one source was not searched at all' => [['names' => static fn(string $t): string => preg_replace('~^/uso/\.apps/uso-dead-nodump\t.*\n~m', '', $t)], 2, 'no name was seen in /uso/.apps/uso-dead-nodump'],
         'the search in packed files is blind' => [['facts' => static fn(string $t): string => preg_replace('/^(repo\tcontrol:dump\t).*$/m', '${1}0', $t)], 2, 'a word in a packed dump is there for sure'],
         'nobody looked for the password' => [['facts' => static fn(string $t): string => preg_replace('/^repo\tsecret:password\t.*\n/m', '', $t)], 2, 'nobody looked for the repository password'],
         'the test broke off before the apps' => [['cut' => true, 'facts' => static fn(string $t): string => $t], 1, 'not known: the set was not looked at to its end'],
@@ -805,13 +833,13 @@ if ($want('set')) {
     $old(2); run_real(['rm', '-rf', "$base/set.old"]); rename($R, "$base/set.old");
     foreach ($cases as $t => [$x, $code, $text]) { if ($only !== '' && !str_contains($t, $only)) { continue; } [$c, $o, $l] = $new($x, 2); ok($c === $code && str_contains($o, $text), "the set, $t (exit $c, expected $code: $text)", "$o\n$l"); if ($t === 'everything good') { $good = $o; } }
     if (isset($good)) {
-        ok(str_contains($good, 'another copy of those dumps') && str_contains($good, 'after.tpl_add Docker → Add Container → template uso-dead-web') && str_contains($good, 'after.compose_up') && substr_count($good, 'kg.unset ') === 5 && str_contains($good, "stand-in for «docker compose up»") && str_contains($good, 'its dialog says «blocked restore_file_gone»'), 'the good report names the steps by hand and what was seen', $good);
+        ok(str_contains($good, 'another copy of those dumps') && str_contains($good, 'after.tpl_add Docker → Add Container → template uso-dead-web') && str_contains($good, 'after.compose_up') && str_contains($good, 'after.vm_start VMs → uso-dead-vm → Start') && substr_count($good, 'kg.unset ') === 6 && str_contains($good, "stand-in for «docker compose up»") && str_contains($good, 'its dialog says «blocked restore_file_gone»'), 'the good report names the steps by hand and what was seen', $good);
         if (getenv('SET_SHOW')) { echo $good; }
     }
     if ($only === '') {
         foreach ([1 => false, 3 => true, 4 => true] as $shape => $second) {
-            run_real(['rm', '-rf', $R, "$base/set.old"]); $old($shape); rename($R, "$base/set.old"); [$c, $o, $l] = $new([], $shape);
-            ok($c === 0 && str_contains($o, "rule $shape: ") && str_contains($o, 'another copy of those dumps') === $second && str_contains($o, "left out by the user's own rule") === ($shape === 4), "the user's rule written in the way $shape (exit $c)", "$o\n$l");
+            run_real(['rm', '-rf', $R, "$base/set.old"]); $old($shape, false); rename($R, "$base/set.old"); [$c, $o, $l] = $new([], $shape);
+            ok($c === 0 && str_contains($o, 'GREEN, VM OFFER ONLY') && str_contains($o, "rule $shape: ") && str_contains($o, 'another copy of those dumps') === $second && str_contains($o, "left out by the user's own rule") === ($shape === 4), "the user's rule written in the way $shape (exit $c)", "$o\n$l");
         }
         [$c, $o, $l] = $new(['repo' => $add("$pl/uso-dead-nodump/my-uso-dead-nodump.xml")], 4); ok($c === 1 && str_contains($o, 'the user left its whole package out, offered'), "a package the user left out is offered (exit $c)", "$o\n$l");
         // the small set of «hold»

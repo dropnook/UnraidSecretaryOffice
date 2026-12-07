@@ -12,6 +12,7 @@
 #                                          Kopia itself and put where it belongs, the secrets looked for in what came back
 #   dead-new.sh apps <folder of images>    each app back through «Restore…» and Unraid's Docker page, then looked at: running? its
 #                                          data? Then once more from an empty database and the dump alone
+#   dead-new.sh vm                         the VM that boots, when the repository has it: VM service on, its disk fetched, «Restore…», started, asked
 #   dead-new.sh down                       the set's containers and network away
 #
 # data and apps only write down what they saw ($OUT/facts.tsv: unit, what, value; $OUT/repo-files.tsv): dead-compare.mjs on the
@@ -234,6 +235,27 @@ apps() {
     dumps_of "$NODUMP" | while IFS= read -r f; do fact "app:$NODUMP" "offers:$f" "$(bring "$(jq -cn --arg a "$NODUMP" --arg f "$f" '{kind: "db", app: $a, file: $f}')" look < /dev/null)"; done
     fact repo end done
 }
+vm() {
+    local id r k v from=/mnt/user/$SHARE/restore/kopia cfg=/boot/config/domain.cfg
+    in_room; D=$(sed -n 's/^DATA_DIR="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$FLASH/$PL.cfg" | tail -1); [[ -d $D ]] || { say "no office"; return 2; }
+    id=$(newest "/uso/.vms/$VMX"); [[ -n $id ]] || { say "no $VMX in the repository: VMs are only offered"; return 0; }
+    say "$VMX: the VM service on, its disk from Kopia, «Restore…», then started"
+    made service vms || return 2
+    sed 's/^SERVICE="[^"]*"/SERVICE="enable"/' "$cfg" > "$cfg.uso-dead-tmp" && mv "$cfg.uso-dead-tmp" "$cfg" && emcmd cmdStatus=Apply || return 2
+    until_ok 180 virsh version || { say "the VM service does not start"; return 2; }
+    hand - "Settings → VM Manager → Enable VMs: Yes"
+    if ! kopia_back "$id" "$VMX"; then fact "vm:$VMX" data "Kopia could not restore it: $(tail -1 "$HERE/restore-$VMX.out")"
+    elif [[ ! -d $from/$VMX/domains/$VMX ]]; then fact "vm:$VMX" data "its source holds no folder domains/$VMX"
+    else
+        hand kg.unset "the disk of $VMX restored in Kopia itself"
+        mv "$from/$VMX/domains/$VMX" "/mnt/user/domains/$VMX" && fact "vm:$VMX" data back || return 2
+        hand - "what Kopia restored moved from restore/kopia/$VMX/domains/$VMX to domains/$VMX"
+    fi
+    : > "$HERE/after.txt"; r=$(bring "$(jq -cn --arg v "$VMX" '{kind: "vm", vm: $v}')"); fact "vm:$VMX" config "$r"
+    hand "$(told after.vm_start)" "VMs → $VMX → Start"
+    bash "$(dirname "${BASH_SOURCE[0]}")/dead-vm.sh" values > "$HERE/values.tsv" || { say "the VM was not asked to its end"; return 2; }
+    while IFS=$'\t' read -r k v; do fact "vm:$VMX" "value:$k" "$v"; done < "$HERE/values.tsv"
+}
 dumps_of() { jq -r --arg a "$1" '.apps[] | select(.name == $a) | .dumps[].file' "$OUT/restore.json"; }
 down() { docker rm -f "$WEB" "$DB" "$PG" "$NODUMP" >/dev/null 2>&1; stack_down; }
 
@@ -241,11 +263,12 @@ case ${1:-} in
     images-set) images_set "${2:?folder}" ;;
     data) data ;;
     apps) apps "${2:?folder of images}" ;;
+    vm) vm ;;
     down) down ;;
     self) "${@:2}" ;;                                   # the self-test: one function
     images) images "${2:?file}" "${3:-}" ;;
     bare) bare "${2:?image file}" ;;
     place) place "${2:?address}" ;;
     office) office ;;
-    *) echo "dead-new.sh images <file> | images-set <folder> | bare <image file> | place <address> | office | data | apps <folder> | down" >&2; exit 2 ;;
+    *) echo "dead-new.sh images <file> | images-set <folder> | bare <image file> | place <address> | office | data | apps <folder> | vm | down" >&2; exit 2 ;;
 esac

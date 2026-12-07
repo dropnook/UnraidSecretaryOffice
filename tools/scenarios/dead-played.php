@@ -2,7 +2,7 @@
 // Docker, Unraid's «Apply», curl and Mr. Restori, played for the self-test of the set (dead-selftest.php, part «set»): the real
 // dead-old.sh, dead-new.sh and dead-probe.sh run on any machine, below $DP_ROOT, with these in their PATH. Files are real, a database
 // is a file db.json in its data folder that knows each base's rows, a container is a line in docker.json. Nothing here judges.
-//   php dead-played.php docker|curl|wget|rebuild|ask|find|true <arguments>      DP_FAULT: what goes wrong
+//   php dead-played.php docker|curl|wget|rebuild|ask|find|virsh|true <arguments>      DP_FAULT: what goes wrong
 declare(strict_types=1);
 $R = (string) getenv('DP_ROOT'); $F = (string) getenv('DP_FAULT'); $what = $argv[1]; $a = array_slice($argv, 2);
 $file = "$R/docker.json"; $s = is_file($file) ? json_decode((string) file_get_contents($file), true) : ['images' => [], 'cts' => [], 'nets' => []];
@@ -50,7 +50,32 @@ switch ($what) {
         foreach ($x->Config as $o) { $v = (string) $o; $t = (string) $o['Target']; match ((string) $o['Type']) { 'Port' => $c['ports'][$v] = $t, 'Path' => $c['vols'][$t] = $v, 'Variable' => $c['env'][$t] = $v }; }
         foreach ($c['vols'] as $v) { @mkdir($v, 0755, true); }
         unset($s['cts'][$a[0]]); $make((string) $x->Name, $c); $save(); exit(0);
-    case 'ask': break;
+    case 'virsh':       // a VM: its disk, its NVRAM and its TPM are files that hold the value each was given from inside
+        if (!str_contains((string) @file_get_contents("$R/boot/config/domain.cfg"), 'SERVICE="enable"')) { $die('failed to connect to the hypervisor'); }
+        [$verb, $n] = [$a[0], $a[1] ?? '']; $m = &$s['vms'][$n]; $q = "$R/etc/libvirt/qemu";
+        if ($verb === 'version') { exit(0); }
+        if ($verb === 'define') { $x = simplexml_load_file($n); $n = (string) $x->name; if (!str_starts_with($n, 'uso-dead-')) { $die('not this one'); } unset($s['vms'][$a[1]]); $s['vms'][$n] = ['uuid' => (string) $x->uuid, 'mac' => (string) $x->devices->interface->mac['address'], 'disk' => (string) $x->devices->disk->source['file'], 'nvram' => (string) $x->os->nvram, 'on' => false]; $save(); exit(0); }
+        if (!str_starts_with($n, 'uso-dead-') || !$m) { $die("failed to get domain '$n'"); }
+        $tpm = "$q/swtpm/tpm-states/$m[uuid]/state";
+        switch ($verb) {
+            case 'domstate': echo $m['on'] ? 'running' : 'shut off', "\n\n"; exit(0);
+            case 'domuuid': echo $m['uuid'], "\n\n"; exit(0);
+            case 'domiflist': echo " Interface   Type      Source    Model    MAC\n--\n -           network   default   virtio   $m[mac]\n"; exit(0);
+            case 'start': if (!is_file($m['disk'])) { $die("error: Cannot access storage file '$m[disk]'"); } if (!is_file($m['nvram'])) { $die('error: no NVRAM'); } $m['on'] = true; @mkdir(dirname($tpm), 0755, true); touch($tpm); $save(); exit(0);
+            case 'shutdown': case 'destroy': $m['on'] = false; $save(); exit(0);
+            case 'undefine': @unlink($m['nvram']); unset($m, $s['vms'][$n]); $save(); exit(0);
+            case 'qemu-agent-command':
+                if (!$m['on'] || $F === 'noboot') { $die('Guest agent is not responding'); } $j = json_decode($a[2], true);
+                if ($j['execute'] === 'guest-ping') { echo '{"return":{}}'; exit(0); }
+                if ($j['execute'] === 'guest-exec-status') { echo json_encode(['return' => ['exited' => true, 'exitcode' => 0, 'out-data' => base64_encode($s['said'])]]); exit(0); }
+                $t = $j['arguments']['arg'][1]; $s['said'] = '';
+                if (preg_match('~printf %s (\w+) > /root/uso-dead-token && printf \'\\\\007\\\\000\\\\000\\\\000%s\' (\w+) > \$d/UsoDead-[0-9a-f-]{36} .*printf %s (\w+) \| tpm2_nvwrite~s', $t, $x)) { file_put_contents($m['disk'], "DISK $x[1]"); file_put_contents($m['nvram'], "NVRAM $x[2]"); file_put_contents($tpm, "TPM $x[3]"); }
+                elseif (str_contains($t, 'tpm2_nvread')) { foreach (['token' => $m['disk'], 'efi' => $m['nvram'], 'tpm' => $tpm] as $k => $f) { $s['said'] .= "$k\t" . (explode(' ', (string) file_get_contents($f))[1] ?? '') . "\n"; } }
+                else { $die('this script is not known'); }
+                $save(); echo '{"return":{"pid":7}}'; exit(0);
+        }
+        $die("virsh $verb is not played");
+    case 'ask': if ($a[0] === 'made') { exit(0); } break;
     case 'docker':
         $sub = array_shift($a);
         switch ($sub) {
@@ -106,13 +131,16 @@ switch ($what) {
 }
 // Mr. Restori, through the mailbox: what preview and start of the two kinds answer
 while ($a && str_starts_with($a[0], '--')) { array_splice($a, 0, $a[0] === '--wait' ? 2 : 1); }
-$q = json_decode($a[1] ?? '{}', true); $pk = "$R/mnt/user/UnraidSecretaryOffice/backup/apps/$q[app]"; $answer = static function (array $x): never { echo json_encode($x), "\n"; exit(empty($x['ok']) ? 1 : 0); };
+$q = json_decode($a[1] ?? '{}', true); $vm = $q['vm'] ?? null; $q['app'] ??= $vm; $pk = "$R/mnt/user/UnraidSecretaryOffice/backup/" . ($vm ? 'vms' : 'apps') . "/$q[app]"; $answer = static function (array $x): never { echo json_encode($x), "\n"; exit(empty($x['ok']) ? 1 : 0); };
 if (!is_dir($pk)) { $answer(['ok' => false, 'error' => ['key' => 'unknown_target']]); }
 $tpl = "$R/boot/config/plugins/dockerMan/templates-user"; $todo = []; $block = []; $after = [];
 if ($q['kind'] === 'config') {
     foreach (glob("$pk/my-*.xml") as $f) { $todo[$f] = "$tpl/" . basename($f); $after[] = ['key' => 'after.tpl_add']; }
     foreach (['compose.yaml', '.env'] as $n) { if (is_file("$pk/compose-files/$n")) { $todo["$pk/compose-files/$n"] = "$R/mnt/user/appdata/$q[app]/$n"; $after = [['key' => 'after.compose_up']]; } }
     if (!$todo) { $block[] = ['key' => 'restore_config_none']; }
+} elseif ($vm) {
+    $lv = "$R/etc/libvirt/qemu"; $u = preg_match('~<uuid>(.*?)</uuid>~', (string) @file_get_contents("$pk/$vm.xml"), $m) ? $m[1] : ''; $after = [['key' => 'after.vm_disks'], ['key' => 'after.vm_start']]; if ($u === '') { $block[] = ['key' => 'restore_file_gone']; }
+    foreach (glob("$pk/nvram/*") as $f) { $todo[$f] = "$lv/nvram/" . basename($f); } foreach (glob("$pk/tpm/*/*") as $f) { $todo[$f] = "$lv/swtpm/tpm-states/$u/" . basename($f); }
 } elseif (!is_file("$pk/$q[file]")) { $block[] = ['key' => 'restore_file_gone']; } elseif (empty($s['cts'][$q['app']]['running'])) { $block[] = ['key' => 'restore_db_stopped']; }
 if ($a[0] === 'restore.preview') {
     $m = "$R/measured"; $first = !is_file($m); touch($m);
@@ -121,10 +149,11 @@ if ($a[0] === 'restore.preview') {
 if ($block || ($q['token'] ?? '') !== sha1("t$q[kind]$q[app]") || ($q['stamp'] ?? '') === '') { $answer(['ok' => false, 'error' => ['key' => 'restore_changed']]); }
 $id = '20260101-000000-' . bin2hex(random_bytes(2)); $j = ['result' => 'ok', 'steps' => []];
 foreach ($todo as $from => $to) { @mkdir(dirname($to), 0755, true); copy($from, $to); }
+if ($vm) { passthru(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__) . ' virsh define ' . escapeshellarg("$pk/$vm.xml")); }
 if ($q['kind'] === 'db') {
     $d = $data($s['cts'][$q['app']]) . '/db.json'; $db = json_decode((string) file_get_contents($d), true);
     preg_match('/USODUMP (\{.*\})/', (string) gzdecode((string) file_get_contents("$pk/$q[file]")), $m); $in = json_decode($m[1], true);
     if ($F === 'safety' && !array_key_exists($in['base'], $db)) { $j = ['result' => 'failed', 'steps' => [['do' => 'dump', 'state' => 'failed', 'note' => 'dump_failed']]]; } else { $db[$in['base']] = $in['rows']; file_put_contents($d, json_encode($db)); }
 }
-@mkdir("$R/office/restore/$id", 0755, true); file_put_contents("$R/office/restore/$id/journal.json", json_encode($j));
+$o = "$R/mnt/cache/office/data/restore/$id"; @mkdir($o, 0755, true); file_put_contents("$o/journal.json", json_encode($j));
 $answer(['ok' => true, 'id' => $id]);

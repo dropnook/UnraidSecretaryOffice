@@ -963,8 +963,8 @@ function cmd_leave(): int
         $held = of($steps, 'held') !== [];
         if ($held) { web_out(); }
         agent_off();
+        if ($held || isset(array_column(of($steps, 'made'), null, 'name')['service vms'])) { vms_off(); }
         if ($held) {
-            vms_off();
             if (!str_contains((string) @file_get_contents(p('/boot/config/docker.cfg')), 'DOCKER_ENABLED="')) { replace('/boot/config/docker.cfg', (string) file_get_contents(p(J . '/docker.cfg'))); }
         }
         docker_off();
@@ -1364,7 +1364,9 @@ function cmd_made(string $type, string $name): int
     } elseif ($type === 'flash') {
         if (!in_array($name, [PLUG, PLUG . '.plg'], true)) { throw new Refuse("the room makes no $name on the flash"); }
         if (there("/boot/config/plugins/$name")) { throw new Refuse("$name exists already"); }
-    } else { throw new Refuse("made ds|dir|flash, not $type"); }
+    } elseif ($type === 'service') {
+        if ($name !== 'vms') { throw new Refuse("the room switches no $name on"); }                                  // enter only begins where it is off: leave switches it off again
+    } else { throw new Refuse("made ds|dir|flash|service, not $type"); }
     step('made', ['name' => "$type $name"]);
     return 0;
 }

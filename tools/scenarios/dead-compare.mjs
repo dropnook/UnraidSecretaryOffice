@@ -121,6 +121,17 @@ function judge(unit) {
   const m = facts.get(unit) || new Map(); const back = []; const runs = [];
   const one = (what) => { const v = m.get(what)?.[0]; if (v === undefined) { open.push(`${unit}: nobody looked at «${what}»`); return null; } return v; };
   let v = one('data'); if (v !== null && v !== 'back') back.push(`its data: ${v}`);
+  if (x.kind === 'vm') {
+    v = one('config'); if (v !== null && v !== 'ok' && v !== 'warnings') back.push(`«Restore…» of the VM: ${v}`);
+    const names = { uuid: 'its UUID', mac: 'its MAC address', token: 'the file on its disk', efi: 'its EFI variable (NVRAM)', tpm: 'the value in its TPM' };
+    v = one('value:boot'); const up = v === 'yes'; if (v !== null && !up) runs.push(v);
+    for (const [k, t] of Object.entries(names)) {
+      if (!x.values?.[k]) { open.push(`${unit}: the claim does not say what ${t} was`); continue; }
+      if (!up && v !== null && (!['uuid', 'mac'].includes(k) || v === 'no such VM')) continue;             // what can't be asked is not a fault of its own
+      const g = one(`value:${k}`); if (g !== null && g !== x.values[k]) back.push(`${t} is ${g === '' ? 'gone' : 'another one'}`);
+    }
+    return { back: back.length ? 'NO' : up ? 'yes' : '?', runs: runs.length ? 'NO' : 'yes', bad: [...runs, ...back] };
+  }
   if (x.package === 'away') return { back: back.length ? 'NO' : 'data', runs: '-', bad: back };
   v = one('config'); if (v !== null && v !== 'ok' && v !== 'warnings') back.push(`«Restore…» of its template or compose files: ${v}`);
   const list = (want, got, what, name) => {
@@ -199,7 +210,8 @@ if (expect) {
   const all = text(opt.offer, 'repo-files.tsv').split('\n').filter(Boolean).map((l) => l.split('\t'));
   const bad = [];
   const hits = (re) => all.filter(([, f]) => re.test(f || ''));
-  for (const b of expect.beacons) if (!all.some(([, f]) => (f || '').split('/').pop() === b)) open.push(`the search of the repository is blind: ${b} is offsite for sure and was not found`);
+  for (const b of expect.beacons) if (!all.some(([, f]) => `/${f || ''}`.endsWith(`/${b}`))) open.push(`the search of the repository is blind: ${b} is offsite for sure and was not found`);
+  for (const s of new Set(sources.map((x) => x.source.replace(/^[^:]*:/, '')))) if (!all.some(([from, f]) => from === s && f)) open.push(`the search of the repository is blind: no name was seen in ${s}`);
   for (const a of expect.away) { const h = hits(new RegExp(a.path)); if (h.length) bad.push(`${a.what}: ${h.length} name${h.length > 1 ? 's' : ''} (${h[0][0]}: ${h[0][1]})`); }
   const r = facts.get('repo') || new Map(); const num = (k) => { const v = r.get(k)?.[0]; return /^\d+$/.test(v ?? '') ? Number(v) : null; };
   for (const [k, what] of [['control:file', 'a word in a plain file'], ['control:dump', 'a word in a packed dump']]) if (!num(k)) open.push(`the search for secrets is blind: ${what} is there for sure and was not found`);
@@ -229,6 +241,7 @@ for (const [list, what] of [[reasons.copy, 'PACKAGE MISSING IN THE COPY (the old
 if (red) console.log(`RED: ${red} of ${rows.length} units`);
 for (const o of open) console.log(`not known: ${o}`);
 if (!red && !unnamed && open.length) { console.log(`NO VERDICT: ${open.length} thing(s) nobody can say. Not green.`); process.exit(2); }
-if (!red && !unnamed && expect) console.log('GREEN, VM OFFER ONLY: what the old office claimed is offered, the apps are back and run, and nothing the user left out is offsite. No VM was started: this is not «server dead passed».');
+if (!red && !unnamed && expect && Object.values(expect.units).some((x) => x.kind === 'vm')) console.log('GREEN: what the old office claimed is offered, the apps and the VM are back and run, and nothing the user left out is offsite.');
+else if (!red && !unnamed && expect) console.log('GREEN, VM OFFER ONLY: what the old office claimed is offered, the apps are back and run, and nothing the user left out is offsite. No VM was started: this is not «server dead passed».');
 else if (!red && !unnamed) console.log('GREEN, OFFER ONLY: the new office offers everything the old one claimed. Nothing was restored or started: this is not «server dead passed».');
 process.exit(red || unnamed ? 1 : 0);

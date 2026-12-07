@@ -9,6 +9,7 @@
 #   dead.sh hold <commit> [<HH:MM>]   no verdict: the old server as in «all», then the room stays open for a person who plays the
 #                                owner of the dead server, until they are done or until that time (default 02:15). See README.md,
 #                                «A room for a person». Prints READY and the person's folder
+#   dead.sh vm-disk              once: the disk of the VM that boots, fetched from Alpine's site and prepared on the old server
 #   dead.sh look                 may it start? on both servers; changes nothing but a folder of its own in /tmp, removed again
 #   dead.sh status               what is open on both servers
 #   dead.sh leave                both servers back as before, after whatever was cut off
@@ -79,10 +80,10 @@ send() {            # <host> <folder> <file…>
 }
 send_tree() { git -C "$repo" archive --format=tar "$3" | on "$1" "mkdir -p $2/tree && tar -C $2/tree -xf -"; }
 
-room_tools() { send "$NEW" "$ROOMDIR" dead-room.php dead-new.sh dead-probe.sh dead-hands.sh dead-web.php states-common.sh states-shares.sh ask.php; }
+room_tools() { send "$NEW" "$ROOMDIR" dead-room.php dead-new.sh dead-probe.sh dead-vm.sh dead-hands.sh dead-web.php states-common.sh states-shares.sh ask.php; }
 look() {
     local rc=0
-    if [[ $1 == *old* ]]; then say "$OLD:"; send "$OLD" "$TOOLS" dead-old.sh dead-probe.sh && on "$OLD" "bash $TOOLS/dead-old.sh check $OLD_IP" || rc=2; fi
+    if [[ $1 == *old* ]]; then say "$OLD:"; send "$OLD" "$TOOLS" dead-old.sh dead-probe.sh dead-vm.sh && on "$OLD" "bash $TOOLS/dead-old.sh check $OLD_IP" || rc=2; fi
     say "$NEW:"; room_tools && on "$NEW" "php $ROOMDIR/dead-room.php check --ip $NEW_IP" || rc=2
     return $rc
 }
@@ -145,7 +146,7 @@ all() {
     ((rc == 0)) && { on "$NEW" "bash $ROOMDIR/dead-new.sh office"; rc=$?; }
     # from here on nothing can be red by itself: what is missing afterwards is missing in the facts, and the comparison says so
     r=0
-    ((rc == 0)) && { printf '%s\n%s\n%s\n' "$rpw" "$key" "$sec" | on "$NEW" "bash $ROOMDIR/dead-new.sh data"; r=$?; ((r == 0)) && { on "$NEW" "bash $ROOMDIR/dead-new.sh apps $ROOMDIR/set"; r=$?; }; on "$NEW" "bash $ROOMDIR/dead-new.sh down"; }
+    ((rc == 0)) && { printf '%s\n%s\n%s\n' "$rpw" "$key" "$sec" | on "$NEW" "bash $ROOMDIR/dead-new.sh data"; r=$?; ((r == 0)) && { on "$NEW" "bash $ROOMDIR/dead-new.sh apps $ROOMDIR/set"; r=$?; }; on "$NEW" "bash $ROOMDIR/dead-new.sh vm" || r=$?; on "$NEW" "bash $ROOMDIR/dead-new.sh down"; }
     ((r == 0)) || say "bringing the set back ended with $r: the report says what is missing"
     on "$NEW" "cd $ROOMDIR && tar -cf - out" | tar -C "$run/offer" --strip-components 1 -xf - 2>/dev/null
     on "$NEW" "cd $JROOM && tar -cf - before-live.json before-quiet.json \$(ls s0*.json)" > "$run/room-journal.tar"
@@ -282,6 +283,12 @@ case ${1:-} in
     all) all "${2:?a commit}" "${3:-}" ;;
     room) room "${2:-}" ;;
     hold) hold "${2:?a commit}" "${3:-}" ;;
+    vm-disk)
+        locks_take old
+        send "$OLD" "$TOOLS" dead-old.sh dead-probe.sh dead-vm.sh && on "$OLD" "bash $TOOLS/dead-old.sh check $OLD_IP" || end 2 "NOT RUN: $OLD is not free"
+        on "$OLD" "bash $TOOLS/dead-vm.sh fetch && bash $TOOLS/dead-vm.sh build"; rc=$?
+        on "$OLD" "bash $TOOLS/dead-vm.sh undo" || end 3 "a VM uso-dead-… is left on $OLD"
+        exit $rc ;;
     look) locks_take old new; look 'old new'; exit $? ;;
     status)
         say "$NEW:"; on "$NEW" "if [ -f $JROOM/dead-room.php ]; then php $JROOM/dead-room.php status; else echo 'nothing is parked'; fi"
@@ -290,7 +297,7 @@ case ${1:-} in
         locks_take old new
         open_room=1
         room_tools && LEAVE=$ROOMDIR/dead-room.php
-        send "$OLD" "$TOOLS" dead-old.sh dead-probe.sh || end 3 "$OLD is not reachable"
+        send "$OLD" "$TOOLS" dead-old.sh dead-probe.sh dead-vm.sh || end 3 "$OLD is not reachable"
         open_old=1 open_target=1; exit 0 ;;
     check) check "${2:?run folder}" ;;
     selftest) php "$here/dead-selftest.php" "${@:2}" ;;
