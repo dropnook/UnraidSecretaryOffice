@@ -1048,6 +1048,135 @@ function testUsbWriteLoss(): void
     $w->close('usb write: a VM\'s disk');
 }
 
+/**
+ * What a snapshot does not hold: btrfs subvolumes, locked and unmounted datasets, something mounted in a share - an empty folder each,
+ * from the first night on or for weeks; a pool that is gone; a pool whose name is also an ignore rule; a blank and a digit in a name
+ */
+function testUsbWriteHoles(): void
+{
+    if (($no = usbWriteNeeds('mkfs.btrfs', 'btrfs')) !== '') {
+        check("usb write: what a snapshot does not hold - not run here ($no)", true);
+        return;
+    }
+    $miss = fn (array $rec) => array_map(fn ($m) => [$m['from'], $m['why'] ?? null], array_column($rec['missed'] ?? [], null, 'path'));
+    $last = fn (UsbWrite $w, string $unit) => (fn ($l) => [$l['result'] ?? null, $l['code'] ?? null])(array_column($w->json('states.json')['units'] ?? [], 'last', 'dir')[$unit] ?? []);
+    // --- btrfs: a real one, read from a real snapshot
+    $set = "[share \"Fotos\"]\nmode = kopia\nkopia_ignore = skip me/\n[share \"UnraidSecretaryOffice\"]\nmode = snapshot\n[vm \"win\"]\nkopia = yes\nfolder = domains/win\n";
+    $w = new UsbWrite('holes', 400, ['keep' => '3 0 0'], $set);
+    $sh = fn (string $c) => (string) shell_exec("cd {$w->t} && { $c\n} 2>&1");
+    $made = $sh('truncate -s 400M b.img; mkfs.btrfs -q b.img; mkdir -p src/birch; mount -o loop b.img src/birch; mkdir src/birch/Fotos src/birch/domains');
+    $w->disks(['birch' => 'Mounted']);
+    $w->src('mkdir a plain; for i in $(seq 1 30); do echo "a $i" >a/$i; done; for v in sub empty "skip me" "Neu 11" snap0; do btrfs -q subvolume create "$v"; done; echo photo >sub/photo; echo x >"skip me/x"; echo n >"Neu 11/n"; echo s >snap0/s;'
+        . ' btrfs -q subvolume snapshot -r snap0 snap; btrfs -q subvolume delete snap0; echo p >plain/p', 'birch/Fotos');
+    $w->src('btrfs -q subvolume create win; head -c 3000000 /dev/urandom >win/vdisk1.img', 'birch/domains');
+    $w->src('mkdir -p backup/vms/win; echo "{\"disks\": [{\"source\": \"' . $w->t . '/mnt/user/domains/win/vdisk1.img\"}]}" >backup/vms/win/manifest.json', 'maple/UnraidSecretaryOffice');
+    $all = 'Fotos|birch|single UnraidSecretaryOffice|maple|single domains|birch|single';
+    $r = $w->night('', [], $all);
+    same('usb write: btrfs subvolumes in a share, from the first night on - a state, each with files in it named, why, and that it isn\'t there; not an empty one, another tool\'s read-only snapshot or one a rule leaves out',
+        ['warnings', ['Neu 11' => [null, 'subvolume'], 'sub' => [null, 'subvolume']], true, 'a plain', true],
+        [$r['result'], $miss($w->record('Shares/Fotos', $r['state'])), in_array('target_files_missed', $r['codes'], true), trim($w->disk("cd Test/Shares/Fotos/{$r['state']} && ls -d a plain sub 2>/dev/null | xargs")), str_contains($r['out'], 'btrfs subvolume of its own')], $made . $w->log);
+    same('usb write: ... the VM\'s folder is one (Unraid makes it so) - no state without its disk', [['failed', 'not_in_snapshot'], []], [$last($w, 'VMs/win'), array_filter(array_keys($w->sums('VMs')), fn ($d) => str_starts_with($d, 'VMs/'))], $w->log);
+    // ordinary folders: all there
+    $w->src('for v in sub "Neu 11"; do mv "$v" old; mkdir "$v"; cp -a old/. "$v/"; btrfs -q subvolume delete old; done', 'birch/Fotos');
+    $w->src('mv win old; mkdir win; cp -a old/. win/; btrfs -q subvolume delete old', 'birch/domains');
+    $r0 = $w->night('', [], $all);
+    same('usb write: ... ordinary folders again: everything is there, nothing named', ['ok', [], 'photo', 1], [$r0['result'], $miss($w->record('Shares/Fotos', $r0['state'])), trim($w->disk("cat Test/Shares/Fotos/{$r0['state']}/sub/photo")), count(array_filter(array_keys($w->sums()), fn ($d) => str_starts_with($d, 'VMs/')))], $w->log);
+    $vm = array_filter($w->sums(), fn ($d) => str_starts_with($d, 'VMs/'), ARRAY_FILTER_USE_KEY);
+    // ... and they become subvolumes and stay it for longer than the retention keeps anything
+    $w->src('mv sub old; btrfs -q subvolume create sub; cp -a old/. sub/; rm -r old', 'birch/Fotos');
+    $w->src('mv win old; btrfs -q subvolume create win; cp -a old/. win/; rm -r old', 'birch/domains');
+    for ($i = 0; $i < 6; $i++) {
+        $w->src("echo $i >a/night; echo $i >sub/new$i", 'birch/Fotos');
+        $r = $w->night('', [], $all);
+    }
+    same('usb write: a folder that becomes a subvolume, six nights with three states kept - its last copy is in every state, and the record says from when', ['photo', ['sub' => [$r0['state'], 'subvolume']], 3, '5'],
+        [trim($w->disk("cat Test/Shares/Fotos/{$r['state']}/sub/photo")), $miss($w->record('Shares/Fotos', $r['state'])), count($w->unit('Shares/Fotos')['states']), trim($w->disk("cat Test/Shares/Fotos/{$r['state']}/a/night"))], $w->log);
+    same('usb write: ... the VM held each night, its whole state untouched', [['held', 'empty'], $vm], [$last($w, 'VMs/win'), array_filter($w->sums(), fn ($d) => str_starts_with($d, 'VMs/'), ARRAY_FILTER_USE_KEY)], $w->log);
+    // btrfs can't be asked: nobody knows, no state
+    $n = count($w->sums());
+    $r = $w->night('btrfs() { return 1; }; timeout() { [[ "$*" == *" btrfs "* ]] && return 1; command timeout "$@"; }', [], 'Fotos|birch|single');
+    same('usb write: ... btrfs does not answer - no new state', [['failed', 'not_in_snapshot'], $n], [$last($w, 'Shares/Fotos'), count($w->sums())], $w->log);
+    $sh('umount src/birch');
+    $w->close('usb write: btrfs subvolumes');
+
+    // --- something mounted in a share; a pool that is gone; a rule that is also a pool's name
+    $w = new UsbWrite('holes2', 400, ['keep' => '3 0 0'], "[share \"Fotos\"]\nmode = kopia\n[share \"Zwei\"]\nmode = kopia\n");
+    $sh = fn (string $c) => (string) shell_exec("cd {$w->t} && { $c\n} 2>&1");
+    $w->settings("[share \"Fotos\"]\nmode = kopia\n[share \"Zwei\"]\nmode = kopia\n", "ignore = cache/\n");
+    $w->src('mkdir in; echo 1 >1');
+    $sh('mount -t tmpfs none src/maple/Fotos/in; echo inside >src/maple/Fotos/in/f');
+    $w->src('mkdir -p x cache; for i in $(seq 1 20); do echo $i >x/$i; done; echo out >cache/out', 'maple/Zwei');
+    $w->src('mkdir -p x; echo c >x/only-on-cache; echo t >top', 'cache/Zwei');
+    $w->disks(['cache' => 'Mounted']);
+    $two = 'Fotos|maple|single Zwei|cache,maple|split';
+    $r = $w->night('', [], $two);
+    $r0 = $r;
+    same('usb write: something mounted in a share - named with why', ['in' => [null, 'mount']], $miss($w->record('Shares/Fotos', $r['state'])), $w->log);
+    same('usb write: the rule «cache/» and a share on the pool «cache» and another: the pool\'s files are there, only a folder of that name stays out', ['t', 'c', '21', 'no'],
+        [trim($w->disk("cat Test/Shares/Zwei/{$r['state']}/top")), trim($w->disk("cat Test/Shares/Zwei/{$r['state']}/x/only-on-cache")), trim($w->disk("ls Test/Shares/Zwei/{$r['state']}/x | wc -l")), trim($w->disk("[ -e Test/Shares/Zwei/{$r['state']}/cache ] && echo yes || echo no"))], $w->log);
+    $sh('umount src/maple/Fotos/in');
+    // assigned and not there, for longer than the retention: held each night
+    $s = array_filter($w->sums(), fn ($d) => str_starts_with($d, 'Shares/Zwei/'), ARRAY_FILTER_USE_KEY);
+    $w->disks(['cache' => 'Unmountable: no file system']);
+    for ($i = 0; $i < 5; $i++) {
+        $w->night('', [], 'Fotos|maple|single Zwei|maple|single');
+    }
+    same('usb write: a pool that is not mounted, five nights - the share is held, its state untouched', [['held', 'disk_missing'], $s], [$last($w, 'Shares/Zwei'), array_filter($w->sums(), fn ($d) => str_starts_with($d, 'Shares/Zwei/'), ARRAY_FILTER_USE_KEY)], $w->log);
+    // no longer assigned at all: two files fewer than before is no big loss - but the pool that held them is gone
+    $w->disks([]);
+    $codes = [];
+    for ($i = 0; $i < 6; $i++) {
+        $w->src("echo $i >x/night", 'maple/Zwei');
+        $r = $w->night('', [], 'Fotos|maple|single Zwei|maple|single');
+        $codes = [...$codes, ...$r['codes']];
+    }
+    $first = $w->unit('Shares/Zwei')['states'];
+    same('usb write: a pool that is no longer there at all, six nights with three states kept - a suspicion, said; the state with its files is still there', [true, true, 't'],
+        [in_array('target_files_suspect', $codes, true), in_array($r0['state'], $first, true), trim($w->disk("cat Test/Shares/Zwei/{$r0['state']}/top"))], json_encode($first) . $w->log);
+    $w->same('usb write: ... a pool gone', $s);
+    $w->close('usb write: pools');
+
+    // --- ZFS: a real pool in a file, an encrypted dataset locked after a «restart»
+    if (($no = usbWriteNeeds('zpool', 'zfs')) !== '' || !is_dir('/sys/module/zfs')) {
+        check("usb write: locked datasets - not run here ($no)", true);
+        return;
+    }
+    $z = 'usow' . getmypid();
+    $w = new UsbWrite('holes3', 400, ['keep' => '3 0 0'], "[share \"Fotos\"]\nmode = kopia\nexclude_dataset = $z/Fotos/out\n[share \"Vault\"]\nmode = kopia\n[share \"New\"]\nmode = kopia\n[app \"My 11\"]\nkopia = yes\nfolder = appdata/My 11\n");
+    $sh = fn (string $c) => (string) shell_exec("cd {$w->t} && { $c\n} 2>&1");
+    $enc = "-o encryption=on -o keyformat=passphrase -o keylocation=file://{$w->t}/key";
+    $made = $sh("truncate -s 300M z.img; echo 12345678 >key; mkdir src/oak; zpool create -f -o cachefile=none -O mountpoint={$w->t}/src/oak $z {$w->t}/z.img && zfs create $z/Fotos && zfs create $z/Fotos/kid && zfs create $enc $z/Fotos/secret && zfs create $z/Fotos/out"
+        . " && zfs create $enc $z/Vault && zfs create $enc $z/New && zfs create $z/appdata && zfs create '$z/appdata/My 11' && zfs create '$z/appdata/My 11/data 2'");
+    $w->disks(['oak' => 'Mounted']);
+    $w->src('mkdir a; for i in $(seq 1 30); do echo "a $i" >a/$i; done; echo kid >kid/k; echo secret >secret/s; head -c 400000 /dev/urandom >out/o', 'oak/Fotos');
+    $w->src('echo v >v', 'oak/Vault');
+    $w->src('echo n >n', 'oak/New');
+    $w->src('echo top >"My 11/top"; echo deep >"My 11/data 2/deep"', 'oak/appdata');
+    $sh("zfs unmount $z/New && zfs unload-key $z/New; zfs unmount $z/Fotos/out");
+    $all = 'Fotos|oak|single Vault|oak|single New|oak|single appdata|oak|single';
+    $r0 = $r = $w->night('', [], $all);
+    same('usb write: child datasets are in the copy, also with a blank and a digit in their names; one the user leaves out is not named', ['kid', 'secret', 'deep', []],
+        [trim($w->disk("cat Test/Shares/Fotos/{$r['state']}/kid/k")), trim($w->disk("cat Test/Shares/Fotos/{$r['state']}/secret/s")), trim($w->disk("cat 'Test/Apps/My-11/{$r['state']}/appdata/My 11/data 2/deep' Test/Apps/My*/{$r['state']}/appdata/My*/data*/deep 2>/dev/null | head -n 1")),
+         $miss($w->record('Shares/Fotos', $r['state']))], $made . $w->log . $w->disk('find Test/Apps | head -20'));
+    same('usb write: a share whose dataset is locked from the first night on - no state of an empty folder', [['failed', 'not_in_snapshot'], []], [$last($w, 'Shares/New'), $w->unit('Shares/New')['states']], $w->log);
+    $vault = array_filter($w->sums(), fn ($d) => str_starts_with($d, 'Shares/Vault/'), ARRAY_FILTER_USE_KEY);
+    // a restart without the key: the folders are there and empty, for longer than the retention keeps anything
+    $sh("for d in Fotos/secret Vault; do zfs unmount $z/\$d && zfs unload-key $z/\$d; done");
+    for ($i = 0; $i < 6; $i++) {
+        $w->src("echo $i >a/night", 'oak/Fotos');
+        $r = $w->night('', [], $all);
+    }
+    same('usb write: a locked dataset in a share (one file of 32: no big loss), six nights with three states kept - its file is in every state, and the record says from when', ['secret', ['secret' => [$r0['state'], 'dataset']], 3, '5'],
+        [trim($w->disk("cat Test/Shares/Fotos/{$r['state']}/secret/s")), $miss($w->record('Shares/Fotos', $r['state'])), count($w->unit('Shares/Fotos')['states']), trim($w->disk("cat Test/Shares/Fotos/{$r['state']}/a/night"))], $w->log);
+    same('usb write: ... a locked share held each night, its state untouched', [['held', 'empty'], $vault], [$last($w, 'Shares/Vault'), array_filter($w->sums(), fn ($d) => str_starts_with($d, 'Shares/Vault/'), ARRAY_FILTER_USE_KEY)], $w->log);
+    $sh("for d in Fotos/secret Vault New; do zfs load-key $z/\$d; zfs mount $z/\$d; done; echo changed >src/oak/Fotos/secret/s");
+    $r = $w->night('', [], $all);
+    same('usb write: ... unlocked: tonight\'s again, nothing named', ['ok', 'changed', [], 'n'], [$r['result'], trim($w->disk("cat Test/Shares/Fotos/{$r['state']}/secret/s")), $miss($w->record('Shares/Fotos', $r['state'])), trim($w->disk("cat Test/Shares/New/{$r['state']}/n"))], $w->log);
+    $sh("zpool destroy -f $z");
+    check('usb write: the test\'s pool is gone again', !str_contains((string) shell_exec('zpool list -H -o name'), $z));
+    $w->close('usb write: locked datasets');
+}
+
 /** The source: not mounted, empty, a disk missing, gone while it is copied; split shares, an app on one of three bases; empty folders */
 function testUsbWriteGuards(): void
 {

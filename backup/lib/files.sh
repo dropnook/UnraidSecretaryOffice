@@ -1258,7 +1258,7 @@ files_same() {
     files_errs "$FL_TMP/err"
     [[ -z "$FE_BAD$FE_DISK" && "$FE_NGONE" == 0 ]] || { files_why compare "" "what was not read could not be checked ($FE_BAD$FE_DISK)"; return 1; }
     for x in "${!FE_DIRS[@]}"; do [[ -n "${FM_DIRS[$x]:-}" ]] || { files_why compare "$x" "another folder than before could not be listed: $x"; return 1; }; done
-    for x in "${!FM_DIRS[@]}"; do [[ -n "${FE_DIRS[$x]:-}" ]] || { files_why compare "$x" "a folder could be listed this time and not before: $x"; return 1; }; done
+    for x in "${!FM_DIRS[@]}"; do [[ -n "${FE_DIRS[$x]:-}${FU_HOLES[$x]:-}" ]] || { files_why compare "$x" "a folder could be listed this time and not before: $x"; return 1; }; done
     for x in "${!FE_FILES[@]}"; do seen[$x]=1; done
     while IFS= read -r l; do
         [[ "$l" =~ ^([.\<\>ch*][^\ ]*)\ +(.+)$ ]] || continue
@@ -1333,8 +1333,8 @@ files_put_back() {
         x="${x:1}"; [[ -n "${named[$x]:-}" ]] || continue
         dir=""; [[ -n "${FM_DIRS[$x]:-}" ]] && dir=1
         files_esc "$x"; esc=""; [[ "$FE" == "$x" ]] || esc=1
-        jq -nc --arg p "$FE" --arg from "$from" --arg dir "$dir" --arg esc "$esc" --argjson old "$old" \
-            '{path: $p, from: (if $from == "" then null elif $old | has($p) then $old[$p] else $from end)} + (if $dir == "" then {} else {dir: true} end) + (if $esc == "" then {} else {escaped: true} end)'
+        jq -nc --arg p "$FE" --arg from "$from" --arg dir "$dir" --arg esc "$esc" --arg why "${FU_HOLES[$x]:-}" --argjson old "$old" \
+            '{path: $p, from: (if $from == "" then null elif $old | has($p) then $old[$p] else $from end)} + (if $dir == "" then {} else {dir: true} end) + (if $esc == "" then {} else {escaped: true} end) + (if $why == "" then {} else {why: $why} end)'
     done <"$FL_TMP/back" >"$FL_TMP/missed.l"
     FU_MISSED="$(jq -sc 'sort_by(.path)' "$FL_TMP/missed.l")"
     return 0
@@ -1357,7 +1357,8 @@ files_stats() {
 }
 
 # files_suspect -> FU_SUSPECT: null, or why this state looks like a loss, against the newest one: more than half of the files
-# gone and at least 1000, the bytes below half, or a disk of the VM gone that its definition still names
+# gone and at least 1000, the bytes below half, a disk of the VM gone that its definition still names, or a pool or disk that held a
+# part of it no longer known at all (assigned and not mounted: held, files_disks_there) and fewer files than before, however few
 _fl_lost() { local N="$1" neu="$2" x; shift 2; for x in "$@"; do [[ -f "$N/$x" && ! -e "$neu/$x" ]] && printf '%s\n' "$x"; done >"$FL_TMP/lost"; return 0; }
 files_suspect() {
     local of ob why='[]' x l disks='[]'
@@ -1367,6 +1368,11 @@ files_suspect() {
     read -r of ob <<<"$(jq -r '"\(.files) \(.bytes)"' <<<"$FU_NJ")"
     (( FU_FILES * 2 < of && of - FU_FILES >= 1000 )) && why="$(jq -c '. + ["files"]' <<<"$why")"
     (( FU_BYTES * 2 < ob )) && why="$(jq -c '. + ["bytes"]' <<<"$why")"
+    if (( FU_FILES < of )); then
+        while IFS= read -r x; do
+            [[ -z "$x" || -n "${INV_BASE_PATH[$x]:-}" ]] || { why="$(jq -c '. + ["disk"]' <<<"$why")"; log "  ($x held a part of $FU_KEY and is no longer there)"; break; }
+        done <<<"$(jq -r '.bases[]' <<<"$FU_NJ")"
+    fi
     if [[ "$FU_KIND" == "vm" && -n "$FU_PKG" ]]; then
         for l in "${FL_LAYERS[@]}"; do
             [[ -f "$l$FU_PKG/manifest.json" ]] || continue
@@ -1444,6 +1450,86 @@ files_keep() {
     return 1
 }
 
+# WHAT THE SNAPSHOT DOES NOT HOLD. A btrfs subvolume inside the source (Unraid makes one for a new VM), a ZFS dataset that is locked or not mounted, anything
+# else mounted in a share: in the snapshot each is an empty folder, and rsync copies an empty folder without a word - from the first night
+# on nothing looks like a loss, later the good copy would be deleted and age out. Whatever the inventory mounts itself (child
+# datasets of the plan) is there and no hole; what the user leaves out (exclude_dataset, an ignore rule) is none either.
+# files_holes -> FU_HOLES: path below the unit => subvolume | dataset | mount («.»: the unit as a whole). 1: not to be told
+declare -gA FU_HOLES=()
+files_holes() {
+    local s b layer p at t i x rel ro mnt can key ref name q
+    local -a excl=()
+    local -A got=()
+    FU_HOLES=()
+    [[ "$FU_KIND" != "flash" ]] || return 0
+    mounts_load
+    for s in "${FU_SHARES[@]}"; do
+        mapfile -t excl < <(cfg_list "share|$s|exclude_dataset")
+        while IFS='|' read -r b _ layer _; do
+            [[ -n "$b" ]] || continue
+            p="${INV_BASE_PATH[$b]}/$s"; at="$MOUNT_ROOT/$s"; [[ "${SHARE_MOUNTED[$s]:-}" != "split" ]] || at+="/$b"
+            for i in "${!MT_TARGET[@]}"; do
+                t="${MT_TARGET[$i]}"
+                [[ "$t" == "$p/"* && "$t" != */.zfs/* ]] && ! files_left_out "${MT_SOURCE[$i]}" "${excl[@]}" && files_hole "$s" "$at" "$p" "${t#"$p"/}" && got[$s/${t#"$p"/}]=mount
+            done
+            case "${INV_BASE_FS[$b]:-}" in
+                btrfs)
+                    # read-only ones are other tools' snapshots, not the user's data
+                    x="$(LC_ALL=C timeout 60 btrfs subvolume list -- "${INV_BASE_PATH[$b]}" 2>/dev/null)" && ro="$(LC_ALL=C timeout 60 btrfs subvolume list -r -- "${INV_BASE_PATH[$b]}" 2>/dev/null)" || return 1
+                    ro=$'\n'"$(sed -n 's/^ID .* path //p' <<<"$ro")"$'\n'
+                    while IFS= read -r rel; do
+                        [[ "$rel" == "$s/"* && "$ro" != *$'\n'"$rel"$'\n'* ]] && files_hole "$s" "$at" "$p" "${rel#"$s"/}" && got[$rel]=subvolume
+                    done <<<"$(sed -n 's/^ID .* path //p' <<<"$x")" ;;
+                zfs)
+                    x="$(timeout 60 zfs list -H -p -t filesystem -o mounted,canmount,keystatus,referenced,name,mountpoint -r "${INV_BASE_SRC[$b]%%/*}" 2>/dev/null)" || return 1
+                    while IFS=$'\t' read -r mnt can key ref name q; do
+                        [[ "$mnt" == "no" && "$can" == "on" && ( "$q" == "$p" || "$q" == "$p/"* ) ]] && ! files_left_out "$name" "${excl[@]}" || continue
+                        [[ "$key" == "unavailable" ]] || { is_uint "$ref" && (( ref > 262144 )); } || continue        # nothing in it but its own root
+                        rel="${q#"$p"}"; rel="${rel#/}"
+                        if [[ -z "$rel" ]] || ! mountpoint -q "$at/$rel" 2>/dev/null; then got[$s${rel:+/$rel}]=dataset; fi
+                    done <<<"$x" ;;
+            esac
+        done <<<"${INV_LOCS[$s]:-}"
+    done
+    (( ${#got[@]} )) || return 0
+    # which of them the unit has: a share all of its own, an app or a VM what lies in (or around) one of its folders
+    rm -rf -- "$FL_TMP/holes"; mkdir -p "$FL_TMP/holes" "$FL_TMP/empty" || return 1
+    for x in "${!got[@]}"; do
+        if [[ "$FU_KIND" == "share" ]]; then
+            if [[ "$x" == "$FU_NAME" ]]; then FU_HOLES=( [.]="${got[$x]}" ); return 0; fi
+            mkdir -p -- "$FL_TMP/holes/${x#*/}" || return 1
+        else
+            for p in "${FU_PARTS[@]}"; do
+                if [[ "$p" == "$x" || "$p" == "$x/"* ]]; then FU_HOLES=( [.]="${got[$x]}" ); return 0; fi
+                [[ "$x" != "$p/"* ]] || mkdir -p -- "$FL_TMP/holes/$x" || return 1
+            done
+        fi
+    done
+    # rsync itself says which of them the ignore rules leave out; of two inside one another the outer one counts
+    LC_ALL=C timeout 60 rsync -rn --from0 "--filter=. $FL_TMP/rules" '--out-format=%n' "$FL_TMP/holes/" "$FL_TMP/empty/" >"$FL_TMP/holes.l" 2>/dev/null || return 1
+    while IFS= read -r x; do
+        files_unesc "${x%/}"; x="$FE"; [[ "$FU_KIND" != "share" ]] || x="$FU_NAME/$x"
+        [[ -n "${got[$x]:-}" ]] || continue
+        p="$x"; while [[ "$p" == */* ]]; do p="${p%/*}"; [[ -z "${got[$p]:-}" ]] || continue 2; done
+        if [[ "$FU_KIND" == "share" ]]; then FU_HOLES[${x#*/}]="${got[$x]}"; else FU_HOLES[$x]="${got[$x]}"; fi
+    done <"$FL_TMP/holes.l"
+    return 0
+}
+files_left_out() { [[ -n "$1" ]] && { [[ -n "${PLAN_EXCL[$1]:-}" ]] || in_list "$@" || _parent_excluded "$@" || ub_storeroom "${1##*/}"; }; }        # <dataset> <exclude_dataset ...>: as build_plan has it
+# files_hole <share> <where the copy reads it> <where it lives> <path below> - there is something on the server and nothing in what the copy reads
+files_hole() {
+    local at="$2/$4"
+    [[ -d "$at" && -d "$3/$4" ]] && ! mountpoint -q "$at" 2>/dev/null && ! files_empty "$3/$4" || return 1
+    [[ "${SHARE_MOUNTED[$1]:-}" == "overlay" ]] || files_empty "$at"         # merged from several pools: another one's files may lie there
+}
+files_hole_text() {
+    case "$1" in
+        subvolume) printf 'a btrfs subvolume of its own, not in the snapshot' ;;
+        dataset)   printf 'a ZFS dataset that is not mounted (locked?)' ;;
+        *)         printf 'something else is mounted there, not in the snapshot' ;;
+    esac
+}
+
 # files_read_judge <rsync's exit code> - may what rsync left become a state? FM_FILES and FM_DIRS: not read, FU_GONE: vanished.
 #   exit 23   a share: yes, each of them as in the state before, and named. The backup place (below its folder), the flash, an app,
 #             a VM: no - a database of many files mixed from two nights is worthless, and nobody can tell which file matters
@@ -1460,6 +1546,14 @@ files_read_judge() {
     for x in "${!FE_GONE[@]}"; do FU_GONE[$x]=1; done
     n=$(( ${#FM_FILES[@]} + ${#FM_DIRS[@]} ))
     (( rc != 23 || n > 0 )) || { files_why rsync "" "rsync ended with exit code 23 and named nothing"; return 1; }
+    files_holes || { files_why not_in_snapshot "" "what its snapshot does not hold could not be asked (btrfs, zfs)"; return 1; }
+    for x in "${!FU_HOLES[@]}"; do
+        files_esc "$x"
+        if [[ "$FU_KIND" != "share" || "$x" == "." ]]; then files_why not_in_snapshot "$FE" "$([[ "$x" == "." ]] && echo "its folder" || echo "$FE"): $(files_hole_text "${FU_HOLES[$x]}")"; return 1; fi
+        log "  '$FE': $(files_hole_text "${FU_HOLES[$x]}") - its last copy is kept"
+        FM_DIRS[$x]=1
+    done
+    n=$(( ${#FM_FILES[@]} + ${#FM_DIRS[@]} ))
     [[ "$FU_PLACE" == "true" ]] && below="$(dumps_rel)"
     if (( n > 0 )); then
         for x in "${!FM_FILES[@]}" "${!FM_DIRS[@]}"; do break; done
@@ -1513,7 +1607,7 @@ files_unit_copy() {
     files_read_judge "$rc" || { files_keep; return 1; }
     files_stats || { files_why rsync "" "rsync's statistics could not be read"; files_keep; return 1; }
     files_source_again || { files_keep; return 1; }
-    if (( ${#FM_FILES[@]} + ${#FM_DIRS[@]} > 0 )) && [[ "${SHARE_MOUNTED[$FU_NAME]:-}" != "live" ]]; then files_same || { files_keep; return 1; }; fi
+    if (( ${#FM_FILES[@]} + ${#FM_DIRS[@]} > ${#FU_HOLES[@]} )) && [[ "${SHARE_MOUNTED[$FU_NAME]:-}" != "live" ]]; then files_same || { files_keep; return 1; }; fi
     if (( ${#FM_FILES[@]} + ${#FM_DIRS[@]} + ${#FU_GONE[@]} > 0 )); then files_put_back || { files_keep; return 1; }; fi
     if [[ -n "$FU_COMPARE" ]]; then
         files_job "checking $FU_KEY" _fl_odd_left "$FL_NEU" || { files_failed compare "" "the copy could not be checked"; files_keep; return 1; }
@@ -1627,7 +1721,7 @@ files_suspects_say() {
             new="$(jq -c --arg d "$dir" --argjson o "$old" '.[$d] = $o[$d]' <<<"$new")"; continue
         fi
         new="$(jq -c --arg d "$dir" --argjson s "$seq" --argjson now "$now" '.[$d] = {seq: $s, at: $now}' <<<"$new")"
-        warn_code target_files_suspect "Target '$name': much less of $dir than before - $of files ($(human "$ob")) in the state $was, $nf ($(human "$nb")) in the state $state. Its $n older state(s) are kept until you say that this is right (Mr. Backupsy)" \
+        warn_code target_files_suspect "Target '$name': less of $dir than before - $of files ($(human "$ob")) in the state $was, $nf ($(human "$nb")) in the state $state. Its $n older state(s) are kept until you say that this is right (Mr. Backupsy)" \
             id="$FL_ID" name="$name" unit="$dir" state="$state" was="$was" files_before="$of" files="$nf" bytes_before="$ob" bytes="$nb" frozen="$n"
     done <<<"$(jq -r '.[] | .dir as $d | ([.states[] | select(.frozen)] | length) as $n | [.states[] | select(.open)][0] // empty
         | "\(.seq)\t\(.state)\t\(.suspect.against // "-")\t\(.suspect.files[0] // 0)\t\(.suspect.files[1] // 0)\t\(.suspect.bytes[0] // 0)\t\(.suspect.bytes[1] // 0)\t\($n)\t\($d)"' "$FL_TMP/units.json")"
@@ -1877,7 +1971,7 @@ files_unit() { # files_unit <kind> <name> <folder>
     FU_DIR="$(files_unit_dir "$1" "$2" "$3")"; FU_PATH="$FL_ROOT/$FU_DIR"; FL_NEU="$FU_PATH/.uso/neu"; FL_PHASE=""
     FU_PLACE=false; [[ "$1" == "share" && "$2" == "${DUMPS_SHARE:-}" ]] && FU_PLACE=true
     FU_HELD=""; FU_HELD_V=""; FU_HELD_T=""; FU_FAIL=""; FU_FAIL_V=""; FU_FAIL_T=""; FU_STATE=""; FU_COMPARE=""
-    FU_MISSED='[]'; FU_VANISHED=0; FU_SUSPECT=null; FU_FILES=0; FU_BYTES=0; FM_FILES=(); FM_DIRS=(); FU_GONE=()
+    FU_MISSED='[]'; FU_VANISHED=0; FU_SUSPECT=null; FU_FILES=0; FU_BYTES=0; FM_FILES=(); FM_DIRS=(); FU_GONE=(); FU_HOLES=()
     array_stop_check "before $name: $FU_KEY"
     t0="$(date +%s)"
     ST_TGT_ID="$FL_ID"; ST_TGT_CUR="$FU_KEY"; ST_TGT_CUR_T="$t0"; status_write
@@ -1902,7 +1996,7 @@ files_unit() { # files_unit <kind> <name> <folder>
         n="$(jq 'length' <<<"$FU_MISSED")"
         log "  state $FU_STATE: $FU_FILES files, $(human "$FU_BYTES")$( (( FU_VANISHED == 0 )) || echo ", $FU_VANISHED vanished while they were read")$( (( ${#FU_LIVE[@]} == 0 )) || echo " (read while in use)")"
         if (( n > 0 )); then
-            warn_code target_files_missed "Target '$name': $n file(s) of $FU_KEY can't be read on the server - the copy has them as they last could be read, or not at all: $(jq -r '[.[0:5][].path] | join(", ")' <<<"$FU_MISSED")$( (( n <= 5 )) || echo " ...")" \
+            warn_code target_files_missed "Target '$name': $n file(s) or folder(s) of $FU_KEY can't be read on the server, or are not in its snapshot - the copy has them as they last could be read, or not at all: $(jq -r '[.[0:5][].path] | join(", ")' <<<"$FU_MISSED")$( (( n <= 5 )) || echo " ...")" \
                 id="$FL_ID" name="$name" unit="$FU_DIR" state="$FU_STATE" n="$n" path="$(jq -r '.[0].path' <<<"$FU_MISSED")"
         fi
         files_look "$FU_DIR" && files_prune "$FU_DIR" && files_look "$FU_DIR"

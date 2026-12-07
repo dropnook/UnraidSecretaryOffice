@@ -37,8 +37,19 @@ for w in ${SHARES:-}; do
     for b in "${bb[@]}"; do
         INV_BASE_PATH[$b]="$T/src/$b"; INV_LOCS[$s]+="$b|zfs||"$'\n'
         d="$MOUNT_ROOT/$s"; [[ "$how" != "split" ]] || d+="/$b"
-        mkdir -p "$d" && mount --bind "$T/src/$b/$s" "$d" && { [[ "$how" == "live" ]] || mount -o remount,ro,bind "$d"; } || exit 9
+        from="$T/src/$b/$s"; INV_BASE_FS[$b]="$(stat -f -c %T "$T/src/$b")"; INV_BASE_SRC[$b]="$(findmnt -rno SOURCE "$T/src/$b")"
+        # a base on a real btrfs: read from a real snapshot of it; on ZFS: the plan's child datasets are those that are mounted
+        if [[ "${INV_BASE_FS[$b]}" == "btrfs" && "$how" != "live" ]]; then
+            [[ -d "$T/src/$b/.snap/$RUN" ]] || { mkdir -p "$T/src/$b/.snap"; btrfs subvolume snapshot -r "$T/src/$b" "$T/src/$b/.snap/$RUN" >/dev/null || exit 9; }
+            from="$T/src/$b/.snap/$RUN/$s"
+        elif [[ "${INV_BASE_FS[$b]}" == "zfs" ]]; then
+            INV_CHILDREN[$s]+="$(zfs list -H -o mounted,name,mountpoint -r "${INV_BASE_SRC[$b]}" | awk -F'\t' -v p="$from/" -v b="$b" '$1 == "yes" && index($3, p) == 1 { print b "|" $2 "|" $3 }')"$'\n'
+        fi
+        mkdir -p "$d" && mount --bind "$from" "$d" && { [[ "$how" == "live" ]] || mount -o remount,ro,bind "$d"; } || exit 9
     done
+    while IFS='|' read -r b _ m; do
+        [[ -z "$m" ]] || { [[ "$how" == "split" ]] && d="$MOUNT_ROOT/$s/$b" || d="$MOUNT_ROOT/$s"; mount --bind "$m" "$d/${m#"$T/src/$b/$s"/}" || exit 9; }
+    done <<<"${INV_CHILDREN[$s]:-}"
     SHARE_MOUNTED[$s]="$how"
     if [[ "$(share_mode "$s")" == "kopia" ]]; then PLAN_KOPIA+=( "$s" ); elif [[ "$s" == "${DUMPS_SHARE:-}" ]]; then PLAN_TGT_PLACE="$s"; fi
 done

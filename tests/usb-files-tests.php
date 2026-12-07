@@ -432,7 +432,7 @@ function testUsbFilesStalled(): void
         [true, [$m, 'sync', 'umount'], false, false, true], [$r['s'] < 12, $r['ev'], $r['safe'], $may($r), str_contains($r['said'], 'was not seen written out')], json_encode($r));
     $r = $run("open; $ok target_storage_close \$id", ['sync' => $tick . 'sleep 30; ' . $end], 'UB_TGT_WRITE_MAX=4');
     $quiet();
-    check('files stalled: a disk that moves for ever - an upper end all the same', $r['s'] < 15 && $r['s'] > 2.9 && in_array('sync', $r['ev'], true), json_encode($r));
+    check('files stalled: a disk that moves for ever - an upper end all the same', $r['s'] < 10 && $r['s'] > 2.9 && in_array('sync', $r['ev'], true), json_encode($r));
     $r = $run("open; (sleep 2; sed -i s/Started/Stopping/ $tmp/var.ini) & $ok target_storage_close \$id", ['sync' => $tick . 'sleep 30; ' . $end]);
     $quiet();
     same('files stalled: the array stops while a slow disk is written out - not waited for any longer, no unmount that blocks, not detached, never «may be unplugged»',

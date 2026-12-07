@@ -1871,6 +1871,11 @@ The same thing has the same word on every desk and text; grammar follows the wor
   * **«May be unplugged» is said and recorded by `target_storage_close` alone.** A sync of the step may have taken the kernel's one answer about a lost write, or was ended
     before it answered (`FL_UNSURE`): `files_let_go` then sets `TGT_DISK[<id>|lost]`, and the close, whose own sync hears nothing any more, says nothing. The session stays open too.
     rsync needs `--filter=-xsr trusted.SGI_ACL_*`: with `--delete-excluded` a plain `-x` hides it on the sender only, and the ACLs are gone from the second night on (3.5.1).
+  * **What the snapshot does not hold (`files_holes`, after rsync, before the commit):** a btrfs subvolume in the source, a dataset that is locked or not mounted, anything else
+    mounted in a share is an empty folder in what the copy reads, and rsync copies that without a word. Asked of the mount table, `btrfs subvolume list` and `zfs list`, not of the inventory. A share:
+    the folder is named in `missed` with `why`, its last copy is put back into every new state (so the retention can't take it). An app or a VM: no new state, `not_in_snapshot`; a share whose own dataset is
+    locked too (with files before: held, `empty`). No hole: what the inventory mounted, an empty one, read-only subvolumes (other tools' snapshots), `exclude_dataset`, what an ignore rule leaves out (rsync
+    itself is asked). Not seen: `canmount=noauto` that is not mounted, a pool with a filesystem the inventory doesn't know (exFAT, NTFS). A pool that held a part and is no longer assigned: with one file fewer a suspicion (`disk`).
   * **A full disk must still delete:** XFS without a free block refuses the rename a delete begins with (measured: at 120 KB free). `<mount>/.uso-reserve`
     (16 MB) is made by every run with room; `files_rename` removes it when a rename says «No space left» and tries once more. `files_free` takes its 16 MB off while it
     isn't there: the room is the same number with it and without it. Ours is only a plain file of exactly that size (empty or without its blocks: made again); a link, a folder
@@ -1879,8 +1884,8 @@ The same thing has the same word on every desk and text; grammar follows the wor
     them lives, also after the engine was killed. The next run ends those processes first; one that can't be ended: `target_files_held`, why `writer`. The disk itself is
     never detached (below).
   * **A state's record** `<unit>/.uso/<YYYY-MM-DD_HHMM>.json` (one line): `{v: 1, state, seq, unit: {kind: share|app|vm|flash, name, place: bool}, run, started, copy_from,
-    finished, source_time, engine, base: state|null, files, bytes, parts: [rel], empty: [rel], bases: [disk or pool], missed: [{path, from: state|null, dir?: true, escaped?: true}],
-    vanished: n, live: [rel], suspect: null | {why: [files|bytes|vm_disk], against, files: [before, now], bytes: [before, now], disks: [rel]}, confirmed: seq|null, server_id, complete: true}`.
+    finished, source_time, engine, base: state|null, files, bytes, parts: [rel], empty: [rel], bases: [disk or pool], missed: [{path, from: state|null, dir?: true, escaped?: true, why?: subvolume|dataset|mount}],
+    vanished: n, live: [rel], suspect: null | {why: [files|bytes|vm_disk|disk], against, files: [before, now], bytes: [before, now], disks: [rel]}, confirmed: seq|null, server_id, complete: true}`.
     Times are epoch seconds; `source_time` is when the snapshots were made. `parts` = an app's or a VM's folders and its package, as `<share>/<path>`; `empty` = those
     that are empty in the source. `missed`: not readable that night — `from` names the state its content really comes from, null = it isn't there.
     `escaped`: bytes that are no text stand as `\#ooo`. **A dated folder counts only with a valid record** (`good` in `UB_FILES_JUDGE`, the one definition: the reader asks
@@ -1900,7 +1905,7 @@ The same thing has the same word on every desk and text; grammar follows the wor
     of JSON on stdout. `why`: `busy`, `target`, `no_settings`, `unit`, `folder`, `still_backed_up`, `unknown`, `left` (dated folders without a valid record stay), `yanked`, `disk_error`, `array_stopping`, `stopped`.
   * **Codes whose words are still to be written (F6; until then the engine's English shows):** errors `target_files_held {id, name, unit, why, value}` — why `not_mounted`, `disks_unknown`,
     `disk_missing`, `empty`, `no_parts`, `part_missing`, `source_changed`, `rule`, `odd`, `other_name`, `writer`; `target_files_incomplete {…the same}` — why `stopped`, `changed`,
-    `sync`, `stuck`, `unreadable`, `unreadable_many`, `vanished`, `rsync`, `disk`, `compare`, `clone`, `drop`, `folder`, `record`, `mark`, `links`, `putback`, `name`, `commit`
+    `sync`, `stuck`, `unreadable`, `unreadable_many`, `not_in_snapshot`, `vanished`, `rsync`, `disk`, `compare`, `clone`, `drop`, `folder`, `record`, `mark`, `links`, `putback`, `name`, `commit`
     (in `states.json`'s `last.code` also `yanked` and `full`, said once for the disk by `target_yanked` and `target_full`);
     `target_files_sync {id, name}`. Warnings `target_files_missed {id, name, unit, state, n, path}`, `target_files_suspect {id, name, unit, state, was, files_before, files,
     bytes_before, bytes, frozen}`, `target_full` with `mode=files` and `gone`, `frozen` (what could go).
