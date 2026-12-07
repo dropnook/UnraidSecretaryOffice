@@ -1424,7 +1424,7 @@
   "help.items": "Fuera de casa por app y VM",
   "help.items_text": "Una app o VM en «local + fuera de casa» es una fuente de Kopia propia (.apps/<nombre> o .vms/<nombre>) con su propia retención. La etiqueta dice cuándo salió fuera de casa por última vez.",
   "pd.own_sources": "Fuentes de Kopia propias",
-  "pd.own_sources_hint": "— sus carpetas y paquetes salen allí fuera de casa, con su propia retención; este recurso compartido los excluye.",
+  "pd.own_sources_hint": "— sus carpetas salen allí fuera de casa, con su propia retención; este recurso compartido excluye esas carpetas.",
   "restore.restori": "El señor Restori trae de vuelta desde ellas apps y VMs: por app y VM, qué vuelve de dónde, con fechas y comandos listos.",
   "restore.restori_go": "Ir con el señor Restori",
   "restore.restori_hire": "El señor Restori no trabaja aquí: trae de vuelta apps y VMs desde mis copias, por app y VM. El jefe de equipo puede contratarlo —",

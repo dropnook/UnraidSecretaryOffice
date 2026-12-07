@@ -1403,7 +1403,7 @@
   "help.items": "Offsite per app and VM",
   "help.items_text": "An app or VM set to «local + offsite» is a Kopia source of its own (.apps/<name> or .vms/<name>) with its own retention. The label says when it last went offsite.",
   "pd.own_sources": "Own Kopia sources",
-  "pd.own_sources_hint": "— their folders and packages go offsite there, with their own retention; this share leaves them out.",
+  "pd.own_sources_hint": "— their folders go offsite there, with their own retention; this share leaves those folders out.",
   "restore.restori": "Mr. Restori brings apps and VMs back from them: per app and VM what comes back from where, with dates and ready-made commands.",
   "restore.restori_go": "To Mr. Restori",
   "restore.restori_hire": "Mr. Restori isn't working here: he brings apps and VMs back from my backups, per app and VM. The team lead can hire him —",

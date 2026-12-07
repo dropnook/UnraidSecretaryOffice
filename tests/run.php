@@ -10063,7 +10063,26 @@ SH);
         [str_contains($out, 'UPLOAD'), str_contains($out, "HELD domains\n"), str_contains($out, "HELD vm:Windows11_Gaming\n"),
          str_contains($out, "ERROR: Kopia: 'domains' skipped - its ignore rules could not be set for how it is put together now (split); what they leave out would have gone offsite"),
          str_contains($out, "ERROR: Kopia: vm 'Windows11_Gaming' skipped - its ignore rules could not be set")], $out);
+    // review L1 (2.86.2): refused while nothing must be set - only rules to take away, or new ones for what an old rule still
+    // leaves out as a whole: the place is uploaded, the log says so; a rule that must be set still holds it
+    $iniWas = (string) file_get_contents("$tmp/s.ini");
+    $refuse = function (array $rules, string $ini = '') use ($tmp, $iniP, $place, $pRun, $sh, $stubs, $sets): array {
+        file_put_contents("$tmp/s.ini", sprintf($iniP, $ini));
+        $place($rules);
+        @unlink("$tmp/data/unraid-backup/state/layout-rules.json");
+        $sets();
+        $out = $sh($pRun('single') . $stubs . ' DUMPS_SHARE=UnraidSecretaryOffice; SHARE_MOUNTED[UnraidSecretaryOffice]=single; KMI[/uso/UnraidSecretaryOffice]=ro; kopia_share_one UnraidSecretaryOffice; echo "errors=$ERRORS"');
+        return [str_contains($out, 'UPLOAD UnraidSecretaryOffice '), str_contains($out, 'HELD'), str_contains($out, 'Kopia did not take the change'), str_contains($out, 'errors=0'), $out];
+    };
+    $tmpRule = '/backup/vms/Windows11_Gaming/**/*.tmp';
+    foreach (['only old rules to take away' => [$refuse([...$was, $tmpRule]), [true, false, true, true]], 'a new rule for a package an old one still leaves out' => [$refuse($was), [true, false, true, true]],
+              'the new rule must be set' => [$refuse(['/backup/apps/nextcloud/', '/restore/']), [false, true, false, false]], 'a rule of the place\'s own is missing' => [$refuse([...$was, $tmpRule], "kopia_ignore = /secret/\n"), [false, true, false, false]]] as $case => [$got, $want]) {
+        same("place (L1): Kopia refuses, $case", $want, array_slice($got, 0, 4), $got[4]);
+    }
+    file_put_contents("$tmp/s.ini", $iniWas);
     unlink("$tmp/fake/policy-no");
+    $pol($old, $oldVm);
+    @unlink("$tmp/data/unraid-backup/state/layout-rules.json");
     $sets();
     $out = $sh($split . sprintf($align, 'split') . $stubs . ' kopia_share_one domains; kopia_item_one vm Windows11_Gaming Windows11_Gaming; echo "errors=$ERRORS"');
     $set = explode("\n", $sets());
@@ -10114,18 +10133,66 @@ function testBackupKopiaItems(): void
             . implode('', array_map(fn ($x) => "kopia_ignore = $x\n", $r)));
         return array_values(array_filter(explode("\n", $sh('own.ini', 'kopia_want_ignores share UnraidSecretaryOffice'))));
     };
-    same('items: an app\'s own rules that reach into its package hold for the place\'s copy (from the top, at any depth, a negation); those for its folders don\'t appear there',
-        [['/backup/apps/nextcloud/db/'], ['/backup/apps/nextcloud/**/*.sql.gz', '/backup/apps/nextcloud/**/db/'], ['!/backup/apps/nextcloud/db/keep.gz', '/backup/apps/nextcloud/db/*'], []],
+    same('items: an app\'s own rules that reach into its package hold for the place\'s copy (from the top, at any depth; a negation only brings back - not carried over); those for its folders don\'t appear there',
+        [['/backup/apps/nextcloud/db/'], ['/backup/apps/nextcloud/**/*.sql.gz', '/backup/apps/nextcloud/**/db/'], ['/backup/apps/nextcloud/db/*'], []],
         [$own('/UnraidSecretaryOffice/backup/apps/nextcloud/db/', '/UnraidSecretaryOffice/backup/apps/other/db/'), $own('*.sql.gz', '**/db/'),
          $own('/UnraidSecretaryOffice/backup/apps/*/db/*', '!/UnraidSecretaryOffice/backup/apps/nextcloud/db/keep.gz'), $own('/appdata/nextcloud/cache/', 'appdata/nextcloud/db/')]);
     same('items: a rule that leaves the package out as a whole - the place\'s copy leaves out that package, never more', array_fill(0, 5, ['/backup/apps/nextcloud/']),
         [$own('/UnraidSecretaryOffice/'), $own('/UnraidSecretaryOffice/backup/apps/nextcloud'), $own('/UnraidSecretaryOffice/backup/apps/nextcloud/'), $own('/Unraid*/backup/'), $own('backup/')]);
-    same('items: … split, one per base', ['!/disk1/backup/apps/nextcloud/**/x', '!/maple/backup/apps/nextcloud/**/x', '/disk1/backup/apps/nextcloud/db/', '/maple/backup/apps/nextcloud/db/'],
+    same('items: … split, one per base', ['/disk1/backup/apps/nextcloud/**/x', '/disk1/backup/apps/nextcloud/db/', '/maple/backup/apps/nextcloud/**/x', '/maple/backup/apps/nextcloud/db/'],
         explode("\n", $sh('own.ini', 'INV_LAYOUT[UnraidSecretaryOffice]=split; INV_LOCS[UnraidSecretaryOffice]="maple|zfs|x|"$\'\\n\'"disk1|btrfs|/mnt/disk1|y";'
-            . ' cfg_list() { [[ "$1" == "app|nextcloud|kopia_ignore" ]] && printf "%s\n" "/UnraidSecretaryOffice/backup/apps/nextcloud/db/" "!x"; [[ "$1" == "app|nextcloud|folder" ]] && echo appdata/nextcloud; return 0; };'
+            . ' cfg_list() { [[ "$1" == "app|nextcloud|kopia_ignore" ]] && printf "%s\n" "/UnraidSecretaryOffice/backup/apps/nextcloud/db/" x; [[ "$1" == "app|nextcloud|folder" ]] && echo appdata/nextcloud; return 0; };'
             . ' kopia_want_ignores share UnraidSecretaryOffice')));
+    // review M1: every shape that takes the dumps out of the item's own source takes them out of the place's copy (each looked
+    // at in a real Kopia 0.23.1 snapshot, 2026-12-07)
+    $P = '/backup/apps/nextcloud';
+    $o = '/UnraidSecretaryOffice';
+    $bases = 'INV_BASES=(maple disk1); ';
+    $shapes = function (string $rule, string $pre = '', string $global = '') use ($tmp, $sh, $bases): array {
+        file_put_contents("$tmp/own.ini", str_replace("enabled = yes\n", "enabled = yes\n" . ($global === '' ? '' : "ignore = $global\n"), (string) file_get_contents("$tmp/old.ini"))
+            . "[app \"nextcloud\"]\nkopia = yes\nfolder = appdata/nextcloud\n" . ($rule === '' ? '' : "kopia_ignore = $rule\n"));
+        return array_values(array_filter(explode("\n", $sh('own.ini', $bases . $pre . 'kopia_want_ignores share UnraidSecretaryOffice'))));
+    };
+    foreach ([['**/nextcloud/db/', ["$P/**/nextcloud/db/", "$P/db/"]], ['/**/nextcloud/db/', ["$P/**/nextcloud/db/", "$P/db/"]], ['**/apps/nextcloud/db/', ["$P/**/apps/nextcloud/db/", "$P/db/"]],
+              ["$o/**/nextcloud/db/", ["$P/**/nextcloud/db/", "$P/db/"]], ["$o/**/apps/", ["$P/"]], ["$o/maple/backup/apps/nextcloud/db/", ["$P/db/"]], ["$o/disk1/backup/", ["$P/"]],
+              ["$o/*/backup/apps/nextcloud/db/", ["$P/db/"]], ["**$o/**/db/", ["$P/**$o/**/db/", "$P/**/db/"]], ["$o/**/*.sql.gz", ["$P/**/*.sql.gz"]], ["$o/backup/apps/nextcloud/**", ["$P/**"]],
+              ["$o/backup/app[r-t]/*/db/", ["$P/db/"]], ["$o/backup/apps/nextcloud/db/[^a]\\*", ["$P/db/[^a]\\*"]], ["$o/backup/vms/**", []], ['**/appdata/**/db/', ["$P/**/appdata/**/db/"]]] as [$rule, $want]) {
+        sort($want);
+        same("items (M1): the app's rule $rule in the place", $want, $shapes($rule));
+    }
+    same('items (M1): … split, whatever base it names: one per base', ["/disk1$P/db/", "/maple$P/db/"],
+        $shapes("$o/maple/backup/apps/nextcloud/db/", 'INV_LAYOUT[UnraidSecretaryOffice]=split; INV_LOCS[UnraidSecretaryOffice]="maple|zfs|x|"$\'\n\'"disk1|btrfs|/mnt/disk1|y"; '));
+    same('items (M1): a rule whose reading isn\'t certain (a backslash, [^…], an empty part) - the whole package stays out as up to 2.86.1', array_fill(0, 4, ["$P/"]),
+        [$shapes("$o/back\\up/apps/nextcloud/db/"), $shapes("$o/backup/app[^x]/nextcloud/db/"), $shapes('[^x]*.gz'), $shapes("$o//backup/x")]);
+    same('items (M1): a global rule that reaches the package only through the share\'s name holds too; the others the place has anyway', [["$P/db/"], ["$P/**/db/"], [], [], []],
+        [$shapes('', '', "$o/backup/apps/nextcloud/db/"), $shapes('', '', "**$o/**/db/"), $shapes('', '', '*.tmp'), $shapes('', '', '**/nextcloud/db/'), $shapes('', '', '/lost+found/')]);
+    $hand = fn (string $rule): string => 'k_path() { printf "%s" "${1/#"$MOUNT_ROOT"//uso}"; }; KOPIA_USER=root; KOPIA_HOST=k; KP_JSON=' . escapeshellarg((string) json_encode([['target' => ['path' => '/uso/.apps/nextcloud', 'userName' => 'root', 'host' => 'k'],
+        'files' => ['ignore' => [$rule]]]], JSON_UNESCAPED_SLASHES)) . '; ';
+    same('items (M1): a rule set by hand in Kopia on the app\'s own source that reaches its package - the package stays out; one for its folders, or one of the settings, changes nothing', [["$P/"], [], ["$P/**/*.sql.gz"]],
+        [$shapes('', $hand('*.sql.gz')), $shapes('', $hand('/appdata/nextcloud/cache/')), $shapes('*.sql.gz', $hand('*.sql.gz'))]);
+    $shapes("$o/back\\up/x");
+    $say = fn (string $pre = ''): string => $sh('own.ini', $bases . $pre . 'LOG_FILE=/dev/null; log() { echo "$*"; }; item_pkg_say');
+    $said = [$say()];
+    $shapes('backup/');
+    $said[] = $say();
+    $shapes('');
+    $said[] = $say($hand('*.sql.gz'));
+    $said[] = $say();
+    $shapes('*.sql.gz');
+    $said[] = $say();
+    same('items (M1): the run\'s log says which package stays out and because of which rule - nothing else', ["  the package of app 'nextcloud' stays out of the backup place's copy (it goes with its own source): what the rule $o/back\\up/x leaves out of it can't be said for certain",
+        "  the package of app 'nextcloud' stays out of the backup place's copy: the rule backup/ leaves it out",
+        "  the package of app 'nextcloud' stays out of the backup place's copy (it goes with its own source): the rule *.sql.gz is set there in Kopia, not in settings.ini", '', ''], array_map(rtrim(...), array_map(fn ($x) => $x === '' ? '' : "  $x", $said)));
+    // review L4: the second of two names that come out the same has the run's suffix
+    file_put_contents("$tmp/own.ini", file_get_contents("$tmp/old.ini") . "[vm \"Win 11\"]\nkopia = no\n[vm \"Win_11\"]\nkopia = yes\nkopia_ignore = *.tmp\nkopia_ignore = $o/backup/vms/Win_11-" . substr(md5('Win_11'), 0, 6) . "/tpm/\n");
+    $sfx = substr(md5('Win_11'), 0, 6);
+    same('items (L4): its rules hold for the folder the run gives it as well', ["/backup/vms/Win_11-$sfx/**/*.tmp", "/backup/vms/Win_11-$sfx/tpm/", '/backup/vms/Win_11/**/*.tmp'],
+        explode("\n", $sh('own.ini', 'kopia_want_ignores share UnraidSecretaryOffice')));
     same('items: a split share gets a rule per base - its own rule relative to the share too (2.86.1)', "/disk1/kopia/\n/disk1/myapp/\n/disk1/nextcloud/\n/maple/kopia/\n/maple/myapp/\n/maple/nextcloud/",
         $sh('new.ini', 'INV_LAYOUT[appdata]=split; INV_LOCS[appdata]="maple|zfs|x|"$\'\\n\'"disk1|btrfs|/mnt/disk1|appdata"; kopia_want_ignores share appdata'));
+    $hint = array_map(fn ($l) => (string) (json_decode((string) file_get_contents(OFFICE_WEB . "/desks/backup/lang/$l.json"), true)['pd.own_sources_hint'] ?? ''), ['en', 'de', 'fr', 'es', 'it']);
+    check('items (L2): the page says a share leaves out their folders - not their packages, which the backup place carries', !in_array('', $hint, true) && !preg_grep('/packag|paket|paquet|pacchett/i', $hint)
+        && !str_contains((string) file_get_contents(OFFICE_WEB . '/desks/backup/desk.js'), 's.name === set.dumps_share));'), implode(' | ', $hint));
     same('items: own rules and retention, or inherited', "/appdata/nextcloud/data/cache/|7 0 14 8 24 5|inherit inherit inherit inherit inherit inherit",
         $sh('new.ini', 'printf "%s|%s|%s" "$(kopia_want_ignores app nextcloud)" "$(kopia_want_retention app nextcloud)" "$(kopia_want_retention app "my app")"'));
     $root = '/mnt/addons/UnraidSecretaryOffice/snapshots';

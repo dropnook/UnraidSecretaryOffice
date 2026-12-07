@@ -1409,7 +1409,7 @@
   "help.items": "Fuori sede per app e VM",
   "help.items_text": "Un'app o una VM su «locale + fuori sede» è una sorgente Kopia a sé (.apps/<nome> o .vms/<nome>) con una conservazione propria. L'etichetta dice quando è andata fuori sede l'ultima volta.",
   "pd.own_sources": "Sorgenti Kopia proprie",
-  "pd.own_sources_hint": "— le loro cartelle e i loro pacchetti vanno lì fuori sede, con una conservazione propria; questa condivisione li esclude.",
+  "pd.own_sources_hint": "— le loro cartelle vanno lì fuori sede, con una conservazione propria; questa condivisione esclude quelle cartelle.",
   "restore.restori": "Il signor Restori ne riporta indietro app e VM: per ogni app e VM cosa torna e da dove, con date e comandi pronti.",
   "restore.restori_go": "Dal signor Restori",
   "restore.restori_hire": "Il signor Restori non lavora qui: riporta indietro app e VM dai miei backup, per app e VM. Il capoufficio può assumerlo —",

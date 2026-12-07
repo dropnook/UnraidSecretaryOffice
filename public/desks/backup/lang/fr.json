@@ -1424,7 +1424,7 @@
   "help.items": "Hors site par appli et par VM",
   "help.items_text": "Une appli ou une VM réglée sur « local + hors site » est une source Kopia à part (.apps/<nom> ou .vms/<nom>) avec sa propre rétention. L'étiquette dit quand elle est partie hors site pour la dernière fois.",
   "pd.own_sources": "Sources Kopia à part",
-  "pd.own_sources_hint": "— leurs dossiers et leurs paquets partent hors site là-bas, avec leur propre rétention ; ce partage les laisse de côté.",
+  "pd.own_sources_hint": "— leurs dossiers partent hors site là-bas, avec leur propre rétention ; ce partage laisse ces dossiers de côté.",
   "restore.restori": "Monsieur Restori en ramène les applis et les VM : par appli et par VM, ce qui revient d'où, avec les dates et des commandes toutes prêtes.",
   "restore.restori_go": "Chez Monsieur Restori",
   "restore.restori_hire": "Monsieur Restori ne travaille pas ici : il ramène les applis et les VM depuis mes sauvegardes, par appli et par VM. Le chef d'équipe peut l'embaucher —",

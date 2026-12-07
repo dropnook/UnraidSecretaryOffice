@@ -1403,7 +1403,7 @@
   "help.items": "Ausser Haus pro App und VM",
   "help.items_text": "Eine App oder VM auf «lokal + ausser Haus» ist eine eigene Kopia-Quelle (.apps/<Name> bzw. .vms/<Name>) mit eigener Aufbewahrung. Das Schildchen sagt, wann sie zuletzt ausser Haus ging.",
   "pd.own_sources": "Eigene Kopia-Quellen",
-  "pd.own_sources_hint": "— ihre Ordner und Pakete gehen dort ausser Haus, mit eigener Aufbewahrung; dieser Share lässt sie aus.",
+  "pd.own_sources_hint": "— ihre Ordner gehen dort ausser Haus, mit eigener Aufbewahrung; dieser Share lässt diese Ordner aus.",
   "restore.restori": "Herr Restori holt daraus Apps und VMs zurück: pro App und VM, was woher zurückkommt, mit Datum und fertigen Befehlen.",
   "restore.restori_go": "Zu Herrn Restori",
   "restore.restori_hire": "Herr Restori arbeitet nicht hier: Er holt Apps und VMs aus meinen Backups zurück, pro App und VM. Der Teamchef kann ihn einstellen —",
