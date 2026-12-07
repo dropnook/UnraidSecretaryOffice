@@ -77700,7 +77700,8 @@ SH);
     $env = "export PATH=$tmp/bin:\$PATH UB_DATA=$data UB_MNT=$mnt UB_BOOT=$tmp/boot UB_SHARES_CFG=$tmp/boot/config/shares UB_STAGE=$tmp/stage"
          . " UB_DISKS_INI=$fake/disks.ini UB_MOUNTS_FILE=$fake/mounts UB_NOTIFY_BIN=$tmp/bin/notify UB_NOTIFY_STAMP=$tmp/notify.stamp UB_VAR_INI=$fake/var.ini"
          . " FAKE=$fake FAKE_ROOT=$root MNT=$mnt UB_ARRAY_LOOK=1 UB_PARTNER_DIR=$tmp/partners"
-         . " FAKE_TGT=$mnt/addons/UnraidSecretaryOffice/targets UB_TGT_UUID_DIR=$fake/by-uuid UB_TGT_ID_DIR=$fake/by-id";
+         . " FAKE_TGT=$mnt/addons/UnraidSecretaryOffice/targets UB_TGT_UUID_DIR=$fake/by-uuid UB_TGT_ID_DIR=$fake/by-id UB_SYS_BLOCK=$fake/sys UB_SYS_XFS=$fake/xfs";
+    @mkdir("$fake/xfs", 0700, true);
     $tid = '1a2b3c4d';
     $settings = function (string $enabled) use ($data, $root, $mnt): void {
         file_put_contents("$data/settings.ini", "[general]\nserver = Test\nmount_root = $root\nview_root = $mnt/addons/UnraidSecretaryOffice/btrfs-snap\n"
@@ -78770,19 +78771,22 @@ function testTargetDisk(): void
     $rel = "$tmp/rel";
     $rroot = "$rel/targets";
     $rub = "$rel/data/unraid-backup";
-    foreach (["$rel/bin", "$rroot/aaaa0001", "$rroot/aaaa0002", "$rroot/aaaa0003", "$rroot/aaaa0004", "$rroot/aaaa0005", "$rub/state/target-aaaa0001", "$rub/state/target-aaaa0002", "$rub/state/target-aaaa0005"] as $d) {
+    foreach (["$rel/bin", "$rroot/aaaa0001", "$rroot/aaaa0002", "$rroot/aaaa0003", "$rroot/aaaa0004", "$rroot/aaaa0005", "$rroot/aaaa0006", "$rroot/aaaa0007", "$rroot/aaaa0008", "$rub/state/target-aaaa0001", "$rub/state/target-aaaa0002", "$rub/state/target-aaaa0005"] as $d) {
         @mkdir($d, 0700, true);
     }
-    // umount: aaaa0003 and aaaa0004 are busy (only -l lets them go); pgrep: a Kopia works through aaaa0004's config file
-    file_put_contents("$rel/bin/umount", "#!/bin/bash\nt=\"\${@: -1}\"\nif [[ \"\$t\" == */aaaa000[34] && \"\$1\" != -l ]]; then echo \"busy \${t##*/}\" >>'$rel/calls'; exit 32; fi\n"
+    // umount: aaaa0003 and aaaa0004 are busy (only -l lets them go), so are aaaa0006 (an unencrypted target) and aaaa0007 (targets.ini doesn't name it);
+    // aaaa0008's disk does not answer; pgrep: a Kopia works through aaaa0004's config file
+    file_put_contents("$rel/bin/umount", "#!/bin/bash\nt=\"\${@: -1}\"\n[[ \"\$t\" == */aaaa0008 ]] && { echo \"hangs \${t##*/}\" >>'$rel/calls'; echo \$\$ >'$rel/hangs.pid'; exec sleep 30; }\nif [[ \"\$t\" == */aaaa000[3467] && \"\$1\" != -l ]]; then echo \"busy \${t##*/}\" >>'$rel/calls'; exit 32; fi\n"
         . "echo \"umount \$([[ \"\$1\" == -l ]] && echo '-l ')\${t##*/}\" >>'$rel/calls'\n");
     file_put_contents("$rel/bin/pgrep", "#!/bin/bash\necho \"pgrep \${@: -1}\" >>'$rel/calls'\n[[ \"\${@: -1}\" == *uso-aaaa0004* ]]\n");
     file_put_contents("$rel/bin/timeout", "#!/bin/bash\nwhile [[ \"\$1\" == -* ]]; do shift 2; done; shift; exec \"\$@\"\n");
     foreach (['umount', 'pgrep', 'timeout'] as $b) {
         chmod("$rel/bin/$b", 0755);
     }
-    file_put_contents("$rub/targets.ini", "[target \"aaaa0003\"]\nkind = usb\nconfig = /config/uso-aaaa0003.config\n[target \"aaaa0004\"]\nkind = usb\nconfig = /config/uso-aaaa0004.config\n");
-    file_put_contents("$rel/mounts", implode('', array_map(fn ($i) => "/dev/sdx$i $rroot/aaaa000$i xfs rw 0 0\n", [1, 2, 3, 4])) . "/dev/sdx5 $rroot/aaaa0005 xfs ro 0 0\n/dev/sdz1 /elsewhere xfs rw 0 0\n");
+    file_put_contents("$rub/targets.ini", "[target \"aaaa0003\"]\nkind = usb\nconfig = /config/uso-aaaa0003.config\n[target \"aaaa0004\"]\nkind = usb\nconfig = /config/uso-aaaa0004.config\n"
+        . "[target \"aaaa0006\"]\nkind = usb\nmode = files\nfs_uuid = aaaa-0006\nfolder = Tower\n");
+    file_put_contents("$rel/mounts", implode('', array_map(fn ($i) => "/dev/sdx$i $rroot/aaaa000$i xfs rw 0 0\n", [1, 2, 3, 4])) . "/dev/sdx5 $rroot/aaaa0005 xfs ro 0 0\n"
+        . implode('', array_map(fn ($i) => "/dev/sdx$i $rroot/aaaa000$i xfs rw 0 0\n", [6, 7, 8])) . "/dev/sdz1 /elsewhere xfs rw 0 0\n");
     // aaaa0005 (review piece 3, S4): held SHARED - a reader (Mr. Restori's list, a restore from the disk)
     touch("$rub/state/target-aaaa0005/busy");
     $reader = proc_open(['flock', '-s', "$rub/state/target-aaaa0005/busy", 'sleep', '296'], [['file', '/dev/null', 'r'], ['file', '/dev/null', 'w'], ['file', '/dev/null', 'w']], $rp);
@@ -78793,9 +78797,16 @@ function testTargetDisk(): void
         || trim((string) shell_exec('flock -n ' . escapeshellarg("$rub/state/target-aaaa0005/busy") . ' true; echo $?')) === '0'); $i++) {
         usleep(100000);
     }
+    $relAt = hrtime(true);
     $out = trim((string) shell_exec('USO_TARGETS_ROOT=' . escapeshellarg($rroot) . ' bash -c ' . escapeshellarg('source ' . escapeshellarg(OFFICE_DIR . '/plugin/scripts/agent.sh')
         . '; LOG=' . escapeshellarg("$rel/agent.log") . '; PROC_MOUNTS=' . escapeshellarg("$rel/mounts") . '; PATH=' . escapeshellarg("$rel/bin") . ':$PATH; data_dir() { echo '
-        . escapeshellarg("$rel/data") . '; }; targets_release; echo "rc=$?"') . ' 2>&1'));
+        . escapeshellarg("$rel/data") . '; }; kill() { :; }; targets_release; echo "rc=$?"') . ' 2>&1'));
+    $relTook = (hrtime(true) - $relAt) / 1e9;
+    $hung = (int) @file_get_contents("$rel/hangs.pid");
+    $hungOn = $hung > 1 && is_dir("/proc/$hung");
+    $hung > 1 && posix_kill($hung, 9);
+    $relCalls = @file("$rel/calls", FILE_IGNORE_NEW_LINES) ?: [];
+    file_put_contents("$rel/calls", implode("\n", preg_grep('/aaaa000[678]/', $relCalls, PREG_GREP_INVERT)) . "\n");
     proc_terminate($holder, SIGKILL);
     proc_close($holder);
     proc_terminate($reader, SIGKILL);
@@ -78811,6 +78822,11 @@ function testTargetDisk(): void
         [$out, @file("$rel/calls", FILE_IGNORE_NEW_LINES) ?: [], array_map(fn ($i) => is_dir("$rroot/aaaa000$i"), [1, 2, 3, 4]),
          str_contains($rlog, 'the backup target aaaa0001 is in use'), str_contains($rlog, 'a Kopia process still works on the backup target aaaa0004'),
          str_contains($rlog, "2 backup target disk(s) let go ($rroot)")], $rlog);
+    same('agent.sh targets_release (review F1, 2): an unencrypted target busy, or one targets.ini doesn\'t name - never detached under whoever writes there, said; a disk that does not answer (no signal ends its umount) - '
+        . 'left behind, the array stop goes on',
+        [['busy aaaa0006', 'busy aaaa0007', 'hangs aaaa0008'], [true, true, true], true, true, true, true],
+        [array_values(preg_grep('/aaaa000[678]/', $relCalls)), array_map(fn ($i) => is_dir("$rroot/aaaa000$i"), [6, 7, 8]), str_contains($rlog, 'the backup target aaaa0006 is still in use'),
+         str_contains($rlog, 'the backup target aaaa0007 is still in use'), str_contains($rlog, 'aaaa0008 does not answer') && $hungOn, $relTook < 15], $rlog);
     if (posix_getuid() !== 0) {
         check('target disk: the Consultant\'s repository on it (the secrets\' inbox is root\'s) — not run here', true);
         exec('rm -rf ' . escapeshellarg($tmp));
@@ -78903,6 +78919,15 @@ function testTargetDisk(): void
     same('consultant usb: connect to a disk that carries no marker - refused in its own words, nothing written, unmounted, Kopia not asked',
         ['ad_target_no_marker', false, [], false], [$a['error'] ?? null, is_file("$tmp/disk/.uso-target.json"), $calls(), $mounted()]);
     unlink("$tmp/disk/holiday.jpg");
+    // an unencrypted disk of this very target and server: never a repository beside its copies, new or connected
+    $open = ['v' => 1, 'id' => $tid, 'mode' => 'files', 'server_id' => (string) targetServerId($ctx), 'server_name' => 'Tower', 'folder' => 'Tower', 'created' => '2026-12-07T14:02'];
+    file_put_contents("$tmp/disk/.uso-target.json", json_encode($open));
+    $a = $try($create, $map);
+    $b = $try(['mode' => 'connect'] + $create, $map);
+    same('consultant usb: an unencrypted backup disk (its marker says files) - no repository beside its copies, not created and not connected; Kopia not asked, the disk as it was, unmounted',
+        ['ad_target_not_empty', 'ad_target_no_marker', [], ['.uso-target.json'], false],
+        [$a['error'] ?? null, $b['error'] ?? null, $calls(), array_values(array_diff(scandir("$tmp/disk"), ['.', '..'])), $mounted()]);
+    unlink("$tmp/disk/.uso-target.json");
     // review piece 2, B1: files in the RAM folder underneath the mount point - never mounted over, said as what it is, the files untouched
     @mkdir("$tmp/root/$tid/kopia", 0700, true);
     file_put_contents("$tmp/root/$tid/kopia/p0", 'x');
@@ -79747,7 +79772,7 @@ else ro=0xf; in=0x1eb; fi
 [[ -f "$FX/mkfs-old" ]] && ver=0xb4a5 || ver=0xb4b5
 printf 'versionnum = %s\nfeatures_compat = 0\nfeatures_ro_compat = %s\nfeatures_incompat = %s\nfeatures_log_incompat = 0\n' "$ver" "$ro" "$in" > "$FX/$n.xfs"
 # the array stops while the filesystem is being made: TERM to the job (this test's process), and the tool goes on
-[[ -f "$FX/mkfs-hangs" ]] && { echo $$ > "$T/mkfs.pid"; kill -TERM "$PPID"; exec sleep 60; }
+[[ -f "$FX/mkfs-hangs" ]] && { echo $$ > "$T/mkfs.pid"; kill -TERM "$(ps -o ppid= -p "$PPID" | tr -d ' ')"; exec sleep 60; }
 u="$(cat "$FX/next-uuid")"
 printf '{"signatures":[{"device":"%s","offset":"0x0","type":"xfs","uuid":"%s","label":"%s"}]}' "$n" "$u" "$3" > "$FX/$n.wipefs"
 ln -sfn "$T/dev/$n" "$T/devdisk/by-uuid/$u"; rm -rf "$T/diskdata"; mkdir "$T/diskdata"
@@ -79756,6 +79781,11 @@ SH);
 n="$(basename "${@: -1}")"; echo "xfs_db $1 $n" >> "$T/calls"
 [[ "$1" == -r && "$3" == "sb 0" && -f "$FX/$n.xfs" && ! -f "$FX/xfs_db-fails" ]] || exit 1
 cat "$FX/$n.xfs"
+SH);
+    // the log of an XFS: clean, unless the fixture says otherwise (<part>.log: the state it names; empty: no answer)
+    $sh('xfs_logprint', <<<'SH'
+n="$(basename "${@: -1}")"; [[ "$1" == -t ]] || exit 1; st=CLEAN; [[ -f "$FX/$n.log" ]] && st="$(cat "$FX/$n.log")"; [[ -n "$st" ]] || exit 1
+printf 'xfs_logprint:\n    data device: 0x703\n    log device: 0x703 daddr: 409656 length: 131072\n\n    log tail: 13 head: 19 state: <%s>\n' "$st"
 SH);
     $sh('udevadm', "echo \"udevadm \$1\" >> \"\$T/calls\"\n");
     $sh('mount', "echo \"mount \$4 \$(basename \"\$5\")\" >> \"\$T/calls\"\n[[ -f \"\$FX/mount-fails\" ]] && exit 32\nrmdir \"\$6\" && mv \"\$T/diskdata\" \"\$6\" || exit 1\necho \"\$5 \$6 xfs rw,noatime 0 0\" >> \"\$T/mounts\"\n");
@@ -79780,7 +79810,7 @@ SH);
         }
         fclose($h);
     };
-    /** $o: size, rm, serial, model, sigs (the whole disk's), parts [[sigs, size?, mount?, fstype?, label?, uuid?, type?, entry?]], nonzero (start|end|a byte offset), bytes, byid (false: none), mount, usb */
+    /** $o: size, rm, serial, model, sigs (the whole disk's), parts [[sigs, size?, mount?, fstype?, label?, uuid?, type?, entry?, nonzero?, bytes?]], nonzero (start|end|a byte offset), bytes, byid (false: none), mount, usb */
     $disk = function (string $name, array $o = []) use (&$rows, $tmp, $node, $GiB): void {
         $size = $o['size'] ?? 64 * $GiB;
         $node($name, $size, $o['nonzero'] ?? '', $o['bytes'] ?? 'not zero');
@@ -79803,7 +79833,7 @@ SH);
         $kids = [];
         foreach ($o['parts'] ?? [] as $i => $p) {
             $pn = $name . ($i + 1);
-            $node($pn, 1 << 20);
+            $node($pn, $p['size'] ?? 60 * $GiB, $p['nonzero'] ?? '', $p['bytes'] ?? 'not zero');
             @mkdir("$tmp/sys/$name/$pn/holders", 0700, true);
             file_put_contents("$tmp/sys/$name/$pn/partition", ($i + 1) . "\n");
             @symlink("$tmp/sys/$name/$pn", "$tmp/sys/$pn");
@@ -79902,6 +79932,7 @@ SH);
     $marker('mine', ['id' => '5e5e0001', 'server_id' => $sid, 'server_name' => 'Tower']);
     $marker('other', ['id' => '6f6f0002', 'server_id' => str_repeat('e', 16), 'server_name' => 'OldBox', 'repo' => str_repeat('cd', 16)]);
     $marker('wrong', ['id' => '9d9d0003', 'server_id' => $sid, 'server_name' => 'Tower']);
+    mkdir("$tmp/markers/none");                                                      // looked at: nothing on it
     $ctx['markers'] = ['aaaa-1111' => "$tmp/markers/mine", 'aaaa-2222' => "$tmp/markers/other", 'aaaa-3333' => "$tmp/markers/none", 'aaaa-4444' => "$tmp/markers/wrong"];
     $uso = fn (string $label, string $uuid) => ['sigs' => $gpt, 'parts' => [['sigs' => [$sig('xfs', $label, $uuid)], 'entry' => $label]]];
     $disk('sdba');                                                                   // blank
@@ -79936,6 +79967,9 @@ SH);
     mkdir("$tmp/sys/sdbz/sdbz2");
     file_put_contents("$tmp/sys/sdbz/sdbz2/partition", "2\n");
     $disk('sdca', ['sigs' => [$sig('btrfs')], 'fstype' => null]);                    // lsblk (udev's memory) says nothing - the disk does
+    $disk('sdcb', $uso('USO-5e5e', 'aaaa-6666'));                                    // the office's label, and the look could not mount or list it
+    $disk('sdcc', ['nonzero' => TARGET_ZERO_HEAD + intdiv(intdiv(64 * $GiB - TARGET_ZERO_BYTES - TARGET_ZERO_SPOT - TARGET_ZERO_HEAD, TARGET_ZERO_SPOTS) * 100, 4096) * 4096 + 5000]);      // zeros at both ends, data in the middle
+    $disk('sdcd', ['sigs' => $gpt, 'nonzero' => TARGET_ZERO_HEAD + intdiv(intdiv(64 * $GiB - TARGET_ZERO_BYTES - TARGET_ZERO_SPOT - TARGET_ZERO_HEAD, TARGET_ZERO_SPOTS) * 7, 4096) * 4096]);
     $l = $list();
     same('format verdict: empty - no table, no signature, zeros at both ends; a partition table (GPT, MBR) without a partition',
         [['empty', 'blank', []], ['empty', 'table_empty', []], ['empty', 'table_empty', []]], [$say($l['sdba']), $say($l['sdbb']), $say($l['sdbc'])]);
@@ -79949,8 +79983,11 @@ SH);
         array_map($say, array_intersect_key($l, array_flip(['sdbd', 'sdbe', 'sdbf', 'sdbg', 'sdbh', 'sdbi', 'sdbj', 'sdbk', 'sdbl', 'sdbm', 'sdbn', 'sdbq', 'sdbs', 'sdca']))));
     same('format verdict: no signature but not zeros (at the start: precleared, what wipefs leaves, an encrypted volume without a header; at the end) - leftover, its own state',
         [['leftover', null, ['data@0']], ['leftover', null, ['data@0']]], [$say($l['sdbo']), $say($l['sdbp'])]);
-    same('format verdict: a tool that does not answer, the kernel and lsblk not agreeing on the partitions - nothing is said (unreadable), least of all «empty»',
-        [['unreadable', null, []], ['unreadable', null, []]], [$say($l['sdbr']), $say($l['sdbz'])]);
+    same('format verdict: zeros at both ends but data between (the first 100 MB overwritten) - not «empty», also under an empty table',
+        [['leftover', null, ['data@0']], ['leftover', null, ['data@0']]], [$say($l['sdcc']), $say($l['sdcd'])]);
+    same('format verdict: a tool that does not answer, the kernel and lsblk not agreeing on the partitions - nothing is said (unreadable), least of all «empty»; '
+        . 'nor of a disk with the office\'s label nobody could look at',
+        [['unreadable', null, []], ['unreadable', null, []], ['unreadable', null, []]], [$say($l['sdbr']), $say($l['sdbz']), $say($l['sdcb'])]);
     same('format verdict: the office\'s own disk (one partition, XFS, USO-xxxx, its marker) - whose it is, the server\'s name, since when; the label without a marker, '
         . 'a marker of another id, a second partition, a second signature: foreign like any filesystem',
         [['uso', 'mine', 'Tower', '5e5e0001', false, 'aaaa-1111'], ['uso', 'other_server', 'OldBox', '6f6f0002', true, 'aaaa-2222'],
@@ -79960,7 +79997,7 @@ SH);
          $say($l['sdbv']), $say($l['sdbw']), $say($l['sdbx']), $say($l['sdby'])]);
     $states = array_map(fn ($c) => $c['verdict']['state'], $l);
     same('format verdict: of all these only empty, leftover and the office\'s own are states a formatting may ever start from',
-        ['sdba', 'sdbb', 'sdbc', 'sdbo', 'sdbp', 'sdbt', 'sdbu'], array_keys(array_filter($states, fn ($s) => in_array($s, TARGET_FORMAT_STATES, true))));
+        ['sdba', 'sdbb', 'sdbc', 'sdbo', 'sdbp', 'sdbt', 'sdbu', 'sdcc', 'sdcd'], array_keys(array_filter($states, fn ($s) => in_array($s, TARGET_FORMAT_STATES, true))));
     same('format verdict: the look wrote nothing and asked no writing tool', [], $calls());
 
     // ================================================================ the formatting
@@ -80489,6 +80526,40 @@ SH);
         . 'repository and an empty folder; a marker that names a repository, a file in the repository\'s folder, a journal that reached targets.ini: the office\'s own disk '
         . '(its own word needed), never «simply format again»',
         [['unfinished', $jid, null], ['uso', null, 'mine'], ['uso', null, 'mine'], ['uso', null, 'mine']], [$a, $b, $c, $d4]);
+    // review F1, 1: «unfinished» - formatted without a further word - is SEEN to be empty, in every way there is to see it
+    $un1 = function (callable $do, array $part = [], ?string $log = null) use ($tmp, $un, $disk, $sig, $gpt, $lo): array {
+        $un([]);
+        $do("$tmp/markers/un");
+        clearstatcache(true);
+        $disk('sdho', ['sigs' => $gpt, 'parts' => [$part + ['sigs' => [$sig('xfs', $lo, 'aaaa-5555')], 'entry' => $lo]]]);
+        $log === null || file_put_contents("$tmp/fx/sdho1.log", $log);
+        foreach (targetDiskCandidates(true, backupFormatLookCtx()) as $c) {
+            if ($c['dev'] === 'sdho') {
+                return [$c['verdict']['state'] ?? $c['why'], backupFormatRefusal($c, false, false) === null ? 'formats' : 'asks or refuses'];
+            }
+        }
+        return [];
+    };
+    $no = fn (string $m) => unlink("$m/" . TARGET_MARKER);
+    $sb = 'XFSB' . str_repeat("\0", 122);
+    same('format verdict (review F1, 1): what a formatting left, and a user put something on it or nobody could look - a file at the top, a folder of any name, one in the repository\'s folder, the repository\'s '
+        . 'folder a file or a link, a marker nobody can read, a log that is not clean or not to be read (a file only the log knows): never without a further word; the look failed: unreadable',
+        ['bare' => ['unfinished', 'formats'], 'no marker, nothing' => ['unfinished', 'formats'], 'a file at the top' => ['uso', 'asks or refuses'], 'an empty folder' => ['uso', 'asks or refuses'],
+         'something in kopia/' => ['uso', 'asks or refuses'], 'kopia a file' => ['uso', 'asks or refuses'], 'kopia a link' => ['uso', 'asks or refuses'], 'a file, no marker' => ['foreign', 'asks or refuses'],
+         'a broken marker' => ['foreign', 'asks or refuses'], 'log dirty' => ['uso', 'asks or refuses'], 'log silent' => ['uso', 'asks or refuses'], 'log dirty, no marker' => ['foreign', 'asks or refuses'],
+         'not looked at' => ['unreadable', 'asks or refuses']],
+        ['bare' => $un1(fn () => null), 'no marker, nothing' => $un1($no), 'a file at the top' => $un1(fn ($m) => touch("$m/holiday.mkv")), 'an empty folder' => $un1(fn ($m) => mkdir("$m/Fotos")),
+         'something in kopia/' => $un1(fn ($m) => mkdir("$m/kopia/p01")), 'kopia a file' => $un1(fn ($m) => rmdir("$m/kopia") && touch("$m/kopia")), 'kopia a link' => $un1(fn ($m) => rmdir("$m/kopia") && symlink('/etc', "$m/kopia")),
+         'a file, no marker' => $un1(fn ($m) => $no($m) && touch("$m/holiday.mkv")), 'a broken marker' => $un1(fn ($m) => file_put_contents("$m/" . TARGET_MARKER, 'broken')),
+         'log dirty' => $un1(fn () => null, [], 'DIRTY'), 'log silent' => $un1(fn () => null, [], ''), 'log dirty, no marker' => $un1($no, [], 'DIRTY'),
+         'not looked at' => $un1(fn ($m) => rename($m, "$m.away"))]);
+    exec('rm -rf ' . escapeshellarg("$tmp/markers/un.away"));
+    same('format verdict (review F1, 1): no filesystem in it yet - unfinished only when it was read and holds nothing but zeros; a filesystem mkfs never finished (the superblock says «in progress»: no kernel mounts it) - '
+        . 'unfinished whatever the look says; the same superblock finished, and no look: unreadable',
+        [['unfinished', 'formats'], ['leftover', 'asks or refuses'], ['leftover', 'asks or refuses'], ['unfinished', 'formats'], ['unreadable', 'asks or refuses']],
+        [$un1(fn () => null, ['sigs' => []]), $un1(fn () => null, ['sigs' => [], 'nonzero' => 'start']), $un1(fn () => null, ['sigs' => [], 'nonzero' => 'end']),
+         $un1(fn ($m) => rename($m, "$m.away"), ['nonzero' => 0, 'bytes' => "$sb\x01"]), (function () use ($un1, $tmp, $sb) { exec('rm -rf ' . escapeshellarg("$tmp/markers/un.away")); return $un1(fn ($m) => rename($m, "$m.away"), ['nonzero' => 0, 'bytes' => "$sb\x00"]); })()]);
+    exec('rm -rf ' . escapeshellarg("$tmp/markers/un.away"));
     same('format (review S6): such a disk with copies on it is not formatted without the word for exactly that', 'target_format_confirm {"state":"uso"}',
         (function () use ($un, $fmt) {
             $un(['repo' => str_repeat('ef', 16)]);
@@ -80670,7 +80741,7 @@ $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlan
                        'testFanboyDashTile', 'testFanboyDashSource', 'testFanboyDashSetting', 'testFanboyDashHistory', 'testFanboyDashFans', 'testFanboyDashCards', 'testFanboyDashAsleep', 'testFanboyDashSplitter', 'testFanboyDashDefault', 'testFanboyDashCpuRest', 'testFanboyZoneSources', 'testFanboyCpuOwnWheel', 'testFanboySetupWaits', 'testFanboySetupPlaces', 'testFanboyArtClipped', 'testFanboySetupFlow', 'testFanboyEmptyOutput', 'testFanboyZonesDraft', 'testFanboyWarmOverride', 'testFanboyStartWait', 'testFanboyKindGoal',
                        'testFanboyLookReverse', 'testFanboyLookDash', 'testFanboyLookKeys', 'testFanboyLookGap', 'testFanboyLookTipAir', 'testFanboyZoneStacks', 'testFanboyChipTable', 'testFanboyChipRead', 'testFanboyChipState', 'testFanboyChipReport', 'testFanboyChipRisk', 'testFanboyNoFanChip', 'testFanboyTempsMissing', 'testFanboyDoctor', 'testFanboyUsbStick', 'testFanboyCurveFloorKinds', 'testFanboyCurvePush'],
           'alwayson' => ['testAlwaysOnStopWhy', 'testAlwaysOnBackCheck', 'testAlwaysOnMissedRuns', 'testAlwaysOnHoldBarred', 'testAlwaysOnHoldJudge', 'testAlwaysOnHoldLook', 'testAlwaysOnMirror', 'testAlwaysOnAgentKeeps', 'testAlwaysOnRamJob', 'testAlwaysOnControlRam', 'testAlwaysOnControlProc', 'testAlwaysOnSaveReachesControl', 'testAlwaysOnLaunch', 'testAlwaysOnReleaseSteps', 'testAlwaysOnNight', 'testAlwaysOnHandBack', 'testAlwaysOnUnknown', 'testAlwaysOnThroughStop', 'testAlwaysOnBoot', 'testAlwaysOnStoppedView'],
-          'usbfiles' => ['testLeftRun', 'testUsbFilesIni', 'testUsbFilesMounts', 'testUsbFilesMarker', 'testUsbFilesSeam', 'testUsbFilesRun', 'testUsbFilesLook', 'testUsbFilesFormat'],
+          'usbfiles' => ['testLeftRun', 'testUsbFilesIni', 'testUsbFilesMounts', 'testUsbFilesMarker', 'testUsbFilesSeam', 'testUsbFilesStalled', 'testUsbFilesOffice', 'testUsbFilesRun', 'testUsbFilesLook', 'testUsbFilesFormat'],
           'tools' => ['testReleaseHashes', 'testReleaseState', 'testReleaseClicksRetry', 'testReleaseGdbAssets', 'testScenarioToolsSafe']];
 // php tests/run.php [<part>|<test> …] — no name: everything; else every named part and test, each once, in the order of
 // $parts (a part names its tests); one sum at the end. A name nobody knows: said, exit 2, nothing run.
