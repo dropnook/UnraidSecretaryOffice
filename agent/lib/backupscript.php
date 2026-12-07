@@ -591,6 +591,51 @@ function backupTargetSet(string $id, array $keys, ?string $file = null): bool
 }
 
 /**
+ * Takes one target's section(s) out of targets.ini (a new file + rename) - every other line stays as it is. Nothing
+ * else is touched: not the target's disk, not its config file, not its state folder. true: it is not in the file
+ * (any more); false: the file could not be read or written.
+ */
+function backupTargetDrop(string $id, ?string $file = null): bool
+{
+    $file ??= backupTargetsFile();
+    if (!preg_match('/^[0-9a-f]{8}$/D', $id) || is_link($file)) {
+        return false;
+    }
+    clearstatcache(true, $file);
+    if (!is_file($file)) {
+        return true;
+    }
+    $lines = @file($file, FILE_IGNORE_NEW_LINES);
+    if ($lines === false) {
+        return false;
+    }
+    $keep = [];
+    $in = false;
+    $n = 0;
+    foreach ($lines as $l) {
+        if (preg_match('/^\s*\[(.*)\]\s*$/D', $l, $m)) {
+            $in = (bool) preg_match('/^target\s+"' . $id . '"$/D', $m[1]);
+            $n += $in ? 1 : 0;
+        }
+        if (!$in) {
+            $keep[] = $l;
+        }
+    }
+    if ($n === 0) {
+        return true;
+    }
+    while ($keep && trim((string) end($keep)) === '') {
+        array_pop($keep);
+    }
+    try {
+        writeAtomic($file, $keep ? implode("\n", $keep) . "\n" : '', 0600);
+    } catch (RuntimeException) {
+        return false;
+    }
+    return true;
+}
+
+/**
  * Engine 2.37: the app/VM shares - the shares Unraid names as the place for app configs (docker.cfg
  * DOCKER_APP_CONFIG_PATH) and for VMs (domain.cfg DOMAINDIR), only when that path is the share itself
  * (/mnt/<user|pool>/<share>[/]); the engine's ub_app_shares_load(). Only there a new top-level folder waits for a

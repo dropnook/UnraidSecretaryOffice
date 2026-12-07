@@ -1686,49 +1686,82 @@ The same thing has the same word on every desk and text; grammar follows the wor
 * **A new target on a USB disk: who is offered, what is empty, the formatting** (2.0.0 piece 4; `agent/lib/targetdisk.php`
   from `targetLsblk()` on, `agent/desks/backup-format.php`; `testTargetFormat`). **Never listed:** not `TRAN=usb`, size 0,
   the boot stick, a device of disks.ini. **Listed with `why`, never offered** (`targetDiskExcluded()`): `stick` (removable,
-  also by devs.ini's word: removable and on USB — the rule of `fanboyUsbStick()`, repeated in the core because no core file names a desk), `small` (< 32 GB), `is_target`, `mounted` (lsblk, /proc/mounts, swap),
-  `in_use` (a holder in sysfs, a child that is no partition), `in_pool` (`zpool status -P -L`), `vm_disk` (libvirt's own
-  files, no command: every defined VM's disk sources by path or by-id; of running VMs also USB passthrough by
-  vendor:product or bus/device), `no_id` (no by-id link). A disk devs.ini calls spun down is not read without `wake`.
+  also by devs.ini's word: removable and on USB — the rule of `fanboyUsbStick()`, repeated in the core because no core
+  file names a desk), `small` (< 32 GB), `is_target`, `mounted` (lsblk, /proc/mounts, swap), `in_use` (a holder in sysfs,
+  a child that is no partition, or **another process has the device open** — `/proc/<pid>/fd`, `why_params.by` names it:
+  preclear, dd, a qemu given the disk as a plain file hold it without any lock), `in_pool` (`zpool status -P -L`),
+  `vm_disk` (libvirt's own files, no command: every defined VM's disk sources — `dev=` and `file=` — by path or by-id;
+  of running VMs also USB passthrough by vendor:product or bus/device), `no_id` (no by-id link), and `no_facts`
+  (**fail closed:** disks.ini, /proc/mounts, /proc/swaps, a VM's file, /proc or a disk's `holders` not readable, `zpool`
+  not answering while `/dev/zfs` exists → NO disk is offered; `why_params.what` names the source — «could not ask» is
+  never «no»). A disk devs.ini calls spun down is not read without `wake`; `hint` wakes that one only.
   **The verdict** (`targetDiskVerdict()`, read only: `wipefs -n -J` and `blkid -p` on the disk and every partition —
-  lsblk's FSTYPE is udev's memory —, `partx` for a table the kernel shows no partition of, the first and last MiB through
-  a handle; no mount of anything but an XFS labelled `USO-xxxx`, read-only without log replay): `empty` (`why` `blank` |
-  `table_empty`), `uso` (the office's marker disk: one partition, XFS, the label of the marker's id), `unfinished` (this
-  server's journal says it wiped exactly this disk and the one partition carries the office's GPT name at sector 2048),
-  `leftover` (no signature, not zeros: what `wipefs -a` leaves, a precleared disk — or an encrypted volume without a
-  header), `foreign` (`found` names it; never formatted), `unreadable` (a tool did not answer, kernel and lsblk disagree:
-  never «empty»). **Formatting** = the atd job `backup-format` under the engine's lock (`{holder: backup, mode: format}`,
-  `RUN_DIR/format.open` for the array stop). **The race guard:** the disk opened once by its by-id name, `flock`ed, the
-  handle held to the end (the kernel gives its sdX to no other disk meanwhile); the node's device number compared with
-  the handle's before every writing call (`backupFormatTool()` is the one door for `wipefs -a`, `sgdisk`, `mkfs.xfs`);
-  exclusions and verdict asked again on that handle and the disk's `key` (by-id name, size, model, serial, every
-  signature, the verdict) must be the one the page sent — else `target_format_changed`/`_excluded`/`_gone`/`_busy`,
-  nothing written. No typed serial; the log names model, size, the serial's last four. Then GPT, one partition, XFS
-  `USO-<first 4 of the id>`, mounted through `targetMount()`, the marker, the folder `kopia/`, unmounted, and LAST
-  the section in targets.ini (`kind = usb`, `mode = kopia`, `name`, `created`, `config`, `fs_uuid`, `disk_hint`) — it
-  reads `no_repo` until the Consultant's «create» (`advisor.kopia_repo` with `target: <id>`). A failure before leaves no
-  target; the journal (`data/backup/format-<id>.json`, `wiped`) makes the half-made disk `unfinished`. Mode `files` is
-  refused (`target_format_mode`) — the seam for the unencrypted mode. Tests name their own disks (`OFFICE_LSBLK`,
+  lsblk's FSTYPE is udev's memory —, `partx` for a table the kernel shows no partition of; **`blkid -p -O <offset>`
+  where a first partition usually begins** — LBA 63, 64, 2048 on 512-byte and 4K sectors, `TARGET_OLD_STARTS`: a table
+  that was zapped or whose partitions were deleted leaves the filesystem there, one rescue-tool run away —; the first
+  16 MiB and the last MiB through a handle; no mount of anything but an XFS labelled `USO-xxxx`, read-only without log
+  replay): `empty` (`why` `blank` | `table_empty` — only for MBR/GPT, and only with zeros from 1 MiB to 16 MiB), `uso`
+  (the office's marker disk: one partition, XFS, the label of the marker's id), `unfinished` (this server's journal says
+  it wiped exactly this disk and never reached targets.ini, the one partition carries the office's GPT name at sector
+  2048, and nothing a backup could have written is there: no repository in the marker, `kopia/` empty — else `uso`),
+  `leftover` (no signature anywhere looked at, but not zeros: what `wipefs -a` leaves, a precleared disk — or an
+  encrypted volume without a header; **never shown as «empty»**), `foreign` (`found` names it — also `old_fs`, the
+  filesystem of a partition whose table is gone, and `table`, a table type nobody can count (aix, atari …); never
+  formatted), `unreadable` (a tool did not answer, a malformed answer, kernel and lsblk disagree: never «empty»).
+  **Formatting** = the atd job `backup-format` under the engine's lock (`{holder: backup, mode: format}`,
+  `RUN_DIR/format.open` for the array stop; the plugin's install/remove guard knows the job). **The race guard:** the
+  disk opened once by its by-id name, `flock`ed, the handle held to the end (the kernel gives its sdX to no other disk
+  meanwhile); the node's device number compared with the handle's before every writing call (`backupFormatTool()` is
+  the one door for `wipefs -a`, `sgdisk`, `mkfs.xfs`); exclusions and verdict asked again and the disk's `key` (by-id
+  name, **USB port**, size, model, serial, every signature, the verdict, and of a disk that is not zeros **the hash of
+  what was read** — enclosures report the bridge's serial, two drives must never share a key) must be the one the page
+  sent — else `target_format_changed`/`_excluded`/`_gone`/`_busy`, nothing written. A job that starts more than
+  `FORMAT_QUEUE_MAX` (5 min) after the click does nothing (`target_format_stale`). **TERM** (agent.sh at the array stop)
+  ends the running tool (TERM, KILL after 2 s) and the job the ordinary way: journal `interrupted`, lock, note and marker
+  given back; no tool inherits the lock file (`'ae'`). No typed serial; the log names model, size, the serial's last
+  four. Then GPT, one partition, XFS `USO-<first 4 of the id>`, mounted through `targetMount()`, the marker, the folder
+  `kopia/`, unmounted, and LAST the section in targets.ini (`kind = usb`, `mode = kopia`, `name`, `created`, `config`,
+  `fs_uuid`, `disk_hint`) — it reads **`no_repo` until the Consultant's «create»** (`advisor.kopia_repo` with
+  `target: <id>`): **the wizard must lead straight from «formatted» into creating the repository** — a target left at
+  `no_repo` makes the engine warn at every run. A failure before leaves no target; the journal
+  (`data/backup/format-<id>.json`, `wiped`) makes the half-made disk `unfinished`. Mode `files` is refused
+  (`target_format_mode`) — the seam for the unencrypted mode. Tests name their own disks (`OFFICE_LSBLK`,
   `OFFICE_DEV_DISK`, `$ctx`) and never reach a real tool. **The API (Mr. Backupsy's desk):**
-  * `backup.target_disks {wake?: bool}` → `{ok, disks: [disk], modes: ['kopia'], min_bytes, server: {known, name},
-    targets: {n, max}, job: view|null}`. `disk` = `{key: 32 hex|null, hint: 'usb-<12 hex>'|null, dev, vendor, model,
-    size, serial, serial_tail, offered: bool, why: code|null, why_params: {path|pool|vm|name,id}, asleep: bool,
-    parts: [{fstype, label, size}], verdict: null | {state, why, found: [{kind: fs|luks|bitlocker|raid|lvm|zfs|
-    part_blank|data, type, label, part (0 = the whole disk), size}], uso: null | {id, mode, whose: mine|other_target|
-    other_server|unknown, server_name, created, repo: bool, label, fs_uuid, last_write: epoch|null}, unfinished: id|null}}`.
-    Texts: `tdisk.why.<why>` (+ `asleep`), `tdisk.verdict.empty_blank|empty_table|leftover|unfinished|uso_mine` (whose
-    mine or other_target) `|uso_other_server|uso_unknown|foreign|unreadable`, `tdisk.found.<kind>`. Calling it marks the
-    plugged disks as seen.
-  * `backup.target_format {disk: key, mode: 'kopia', name, leftover_ok?: bool, wipe_uso?: bool}` → `{ok, id, job: view}`;
-    `leftover` needs `leftover_ok: true`, `uso` needs `wipe_uso: true` (each the user's word for exactly that state — the
-    page names the server and `last_write` first). Problems: `target_format_changed` (look again), `_not_empty {state}`,
-    `_excluded {why}`, `_mode`, `_name`, `_name_taken {name}`, `_max {max}`, `_running`, `target_no_server_id`,
-    `backup_running`/`setup_running`/`restore_running`, `atd_off`.
+  * `backup.target_disks {wake?: bool, hint?}` → `{ok, disks: [disk], modes: ['kopia'], min_bytes, leftover_allowed:
+    bool, server: {known, name}, targets: {n, max}, job: view|null}`. `wake: true` reads sleeping disks — with `hint`
+    only that one. `disk` = `{key: 32 hex|null, hint: 'usb-<12 hex>'|null, dev, vendor, model, size, serial,
+    serial_tail, offered: bool, why: code|null, why_params: {path|pool|vm|by|what|name,id}, asleep: bool, parts:
+    [{fstype, label, size}], verdict: null | {state, why, found: [{kind: fs|luks|bitlocker|raid|lvm|zfs|part_blank|
+    data|old_fs|table, type, label, part (0 = the whole disk), size}], uso: null | {id, mode, whose: mine|other_target|
+    other_server|unknown, server_name, created, repo: bool, label, fs_uuid, last_write: epoch|null}, unfinished:
+    id|null}}`. Texts: `tdisk.why.<why>` (+ `asleep`), `tdisk.verdict.empty_blank|empty_table|leftover|unfinished|
+    uso_mine` (whose mine or other_target) `|uso_other_server|uso_unknown|foreign|unreadable`, `tdisk.found.<kind>`.
+    Calling it marks the plugged disks as seen.
+  * **`leftover` on the page:** never listed under «empty»; its own row text (`tdisk.verdict.leftover`) and its own
+    confirmation the user must tick (`tdisk.leftover.confirm`) before `leftover_ok: true` is sent. `leftover_allowed:
+    false` (the ONE switch, `FORMAT_LEFTOVER` in backup-format.php) = show such a disk as not formattable, no
+    confirmation offered — the backend then refuses it whatever is sent.
+  * `backup.target_format {disk: key, hint, mode: 'kopia', name, leftover_ok?: bool, wipe_uso?: bool}` → `{ok, id, job:
+    view}`. **Always send the disk's `hint`:** without it no sleeping disk is read and a disk devs.ini still calls spun
+    down is «not found»; with it only that disk is woken, never the other USB disks. `leftover` needs `leftover_ok:
+    true`, `uso` needs `wipe_uso: true` (each the user's word for exactly that state — for `uso` the page names whose
+    it is, the server and `last_write` first); without it: `target_format_confirm {state}`. Problems:
+    `target_format_changed` (look again), `_not_empty {state}`, `_confirm {state}`, `_excluded {why}`, `_mode`, `_name`,
+    `_name_taken {name}`, `_max {max}`, `_running`, `target_no_server_id`, `backup_running`/`setup_running`/
+    `restore_running`, `atd_off`.
   * `backup.target_format_job {id}` → `{ok, job: view}`, polled until `result` leaves `queued`/`running`. `view` =
     `{id, result: queued|running|done|failed|refused|interrupted, stage: check|wipe|partition|mkfs|marker|target|null,
     reason, reason_params, mode, name, label, fs_uuid, created, started, finished, wiped, in_targets, disk: {hint, model,
-    size, serial_tail}}`; `reason` is an `errors.<key>` (`target_format_failed {step}`, `target_format_write {path}` …).
-    `wiped: false` on a failure = nothing was written to the disk.
+    size, serial_tail}}`; `reason` is an `errors.<key>` (`target_format_failed {step}`, `target_format_write {path}`,
+    `target_format_busy {by}`, `target_format_stale`, `target_format_interrupted {step}` …). `wiped: false` on a
+    failure = nothing was written to the disk. On `done`: go on to the repository (above).
+  * `backup.target_remove {id}` → `{ok, id, targets: [row]}` — takes the target's section out of targets.ini and
+    **nothing else**: the disk (marker, repository, copies), its Kopia config file and `state/target-<id>/` stay; the
+    office never wipes for a «remove». Works for every kind of target. Afterwards a USB target's disk is the office's
+    own disk that is no target (`uso`, whose `mine`): Mr. Restori can take it over again, or it is formatted anew with
+    `wipe_uso`. Refused while in use: `target_format_running`, `backup_running`/`setup_running`/`restore_running` (the
+    engine's lock, which it holds for the write), `target_remove_busy {name}` (the target's own hold, or its disk's
+    mount not letting go cleanly), `unknown_target`.
   * His state (`backup.json`, files and device links only): `targets: [{id, name, kind, mode, ok, problem, created,
     label, disk_hint, level: usb|offsite|local, present: bool|null, disk: targetDiskState()|null, last: {result, why,
     finished, first_done}|null}]`, `usb: {plugged: [{hint, model, size, new: bool, target: id|null}]}` (sysfs once a

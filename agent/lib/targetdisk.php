@@ -404,7 +404,7 @@ function targetUsbDisks(array $ctx = []): array
         return [];
     }
     $assigned = [];
-    foreach (@parse_ini_file($ctx['disks_ini'] ?? '/var/local/emhttp/disks.ini', true, INI_SCANNER_RAW) ?: [] as $d) {
+    foreach (@parse_ini_file(targetHostFile($ctx, 'disks_ini', '/var/local/emhttp/disks.ini'), true, INI_SCANNER_RAW) ?: [] as $d) {
         $dev = trim((string) ($d['device'] ?? ''), " \"'");
         if ($dev !== '') {
             $assigned[$dev] = true;
@@ -456,8 +456,17 @@ function targetUsbDisks(array $ctx = []): array
 
 /** A partition table's signatures as libblkid names them (wipefs lists them beside the filesystems') */
 const TARGET_PT_TYPES = ['dos', 'gpt', 'PMBR', 'atari', 'bsd', 'mac', 'sgi', 'sun', 'aix', 'solaris_x86', 'unixware', 'minix', 'ultrix'];
-/** What is read at a disk's start and at its end for «nothing but zeros» */
+/** The table types whose partitions `partx` can count: only for these «a table without a partition» is ever said */
+const TARGET_PT_COUNTED = ['dos', 'gpt', 'PMBR'];
+/** What is read at a disk's start and at its end for «nothing but zeros» - the start well past where a first partition begins */
+const TARGET_ZERO_HEAD = 16 << 20;
 const TARGET_ZERO_BYTES = 1 << 20;
+/**
+ * Where a first partition usually begins (bytes): LBA 63 (the old DOS start), 64 (Unraid's), 2048 (every current
+ * tool) - on 512-byte and on 4K sectors. A disk whose table is gone still has its filesystem THERE, untouched, and
+ * one run of a rescue tool brings it back: «no table, no signature at the start» alone is never «empty».
+ */
+const TARGET_OLD_STARTS = [32256, 32768, 1048576, 258048, 262144, 8388608];
 /** The states of a disk the office may format (leftover and uso only on the user's own word for exactly that) */
 const TARGET_FORMAT_STATES = ['empty', 'unfinished', 'leftover', 'uso'];
 
@@ -528,20 +537,25 @@ function targetDiskUsbIds(string $name, array $ctx = []): array
  * (/etc/libvirt/qemu/<vm>.xml - also of a VM that is off: its disk stays its disk) and, of the running ones
  * (/run/libvirt/qemu/<vm>.xml, with what was plugged in live), the disk sources and the USB devices passed through.
  *
- * @return array{devs: array<string, string>, usb: array<string, string>}  kernel or by-id name => VM; "vvvv:pppp" or "bus/dev" => VM
+ * @return array{devs: array<string, string>, usb: array<string, string>, blind: bool}  kernel or by-id name => VM; "vvvv:pppp" or "bus/dev" => VM;
+ *                `blind`: a VM's file was there and could not be read
  */
 function targetVmDisks(array $ctx = []): array
 {
     $devs = $usb = [];
+    $blind = false;
     foreach ([[targetHostFile($ctx, 'libvirt_etc', '/etc/libvirt/qemu'), false], [targetHostFile($ctx, 'libvirt_run', '/run/libvirt/qemu'), true]] as [$dir, $running]) {
-        foreach (array_slice(@glob("$dir/*.xml") ?: [], 0, 200) as $file) {
+        $files = @glob("$dir/*.xml") ?: [];           // no folder: no VM service - nothing to read is not «not readable»
+        $blind = $blind || count($files) > 200;
+        foreach (array_slice($files, 0, 200) as $file) {
             if (is_link($file) || (int) @filesize($file) > (2 << 20) || !is_string($xml = @file_get_contents($file))) {
+                $blind = true;                         // a VM's file that is there and cannot be read: its disks are not known
                 continue;
             }
             $vm = preg_match('#<name>([^<]{1,200})</name>#', $xml, $m) ? html_entity_decode($m[1], ENT_QUOTES | ENT_XML1) : basename($file, '.xml');
             preg_match_all('#<disk\b.*?</disk>#s', $xml, $disks);
             foreach ($disks[0] as $d) {
-                if (preg_match('#<source\b[^>]*\bdev=([\'"])(/[^\'"]{1,400})\1#', $d, $m)) {
+                if (preg_match('#<source\b[^>]*\b(?:dev|file)=([\'"])(/[^\'"]{1,400})\1#', $d, $m)) {     // file=: a device given as a «file» (hand-written XML)
                     $path = html_entity_decode($m[2], ENT_QUOTES | ENT_XML1);
                     $real = @realpath($path);
                     $devs[basename($path)] = $vm;                  // its by-id name, or sdX as written
@@ -564,39 +578,91 @@ function targetVmDisks(array $ctx = []): array
             }
         }
     }
-    return ['devs' => $devs, 'usb' => $usb];
+    return ['devs' => $devs, 'usb' => $usb, 'blind' => $blind];
+}
+
+/**
+ * Who has block devices open right now, from /proc/<pid>/fd alone (no disk is read): kernel name => the process's
+ * name. A running preclear, dd, badblocks or a qemu that was given the disk as a plain file hold it open without any
+ * lock and without a holder in sysfs - formatting under them is never right. This process itself is left out (the
+ * formatting holds the disk's handle). null: /proc could not be read.
+ *
+ * @return array<string, string>|null
+ */
+function targetDevOpen(array $ctx = []): ?array
+{
+    $proc = isset($ctx['proc_root']) ? (string) $ctx['proc_root'] : (targetTestRun() ? null : '/proc');
+    if ($proc === null) {
+        return [];
+    }
+    $dev = rtrim((string) ($ctx['dev_root'] ?? '/dev'), '/') . '/';
+    $pids = @scandir($proc);
+    if ($pids === false) {
+        return null;
+    }
+    $open = [];
+    foreach ($pids as $pid) {
+        if (!ctype_digit($pid) || (int) $pid === getmypid()) {
+            continue;
+        }
+        foreach (@scandir("$proc/$pid/fd") ?: [] as $fd) {               // gone meanwhile, or a kernel thread: nothing
+            $to = ctype_digit($fd) ? @readlink("$proc/$pid/fd/$fd") : false;
+            if (is_string($to) && str_starts_with($to, $dev)) {
+                $name = substr(preg_replace('/ \(deleted\)$/D', '', $to), strlen($dev));
+                if (preg_match('/^[a-z][a-z0-9]{1,20}$/D', $name)) {
+                    $open[$name] ??= trim((string) @file_get_contents("$proc/$pid/comm", false, null, 0, 64)) ?: "pid $pid";
+                }
+            }
+        }
+    }
+    return $open;
 }
 
 /**
  * What the server does with its block devices right now - asked once for a whole list of disks: what is mounted
- * (/proc/mounts, /proc/swaps), the members of imported ZFS pools (`zpool status -P -L`; it not answering changes
- * nothing: a member carries its zfs_member signature and is refused by the verdict anyway), the VMs' disks, what
- * Unraid notes of the disks outside array and pools (devs.ini - a hint: it isn't rewritten at a plug-in), this
- * server's targets.
+ * (/proc/mounts, /proc/swaps), the members of imported ZFS pools (`zpool status -P -L`), the VMs' disks, who has a
+ * device open (targetDevOpen()), what Unraid notes of the disks outside array and pools (devs.ini - a hint: it isn't
+ * rewritten at a plug-in), this server's targets.
+ * `blind`: the sources that could NOT be read (Unraid's disks.ini, the mounts, the swaps, ZFS not answering although
+ * it is loaded, a VM's file, /proc) - then no disk is offered at all (targetDiskExcluded(): no_facts). A second net
+ * exists for each (the verdict refuses a pool's member, wipefs a mounted device), but «could not ask» is never «no».
  */
 function targetDiskFacts(array $ctx = []): array
 {
+    $blind = [];
+    $real = !targetTestRun();
+    $ini = targetHostFile($ctx, 'disks_ini', '/var/local/emhttp/disks.ini');
+    if (($real || isset($ctx['disks_ini'])) && (!is_file($ini) || @parse_ini_file($ini, true, INI_SCANNER_RAW) === false)) {
+        $blind[] = 'disks.ini';
+    }
     $mounted = [];
-    foreach ([$ctx['mounts'] ?? '/proc/mounts', targetHostFile($ctx, 'swaps', '/proc/swaps')] as $file) {
-        foreach (@file($file, FILE_IGNORE_NEW_LINES) ?: [] as $line) {
+    foreach ([[$ctx['mounts'] ?? '/proc/mounts', true, 'mounts'], [targetHostFile($ctx, 'swaps', '/proc/swaps'), $real || isset($ctx['swaps']), 'swaps']] as [$file, $must, $what]) {
+        $lines = @file($file, FILE_IGNORE_NEW_LINES);
+        if ($lines === false && $must) {
+            $blind[] = $what;
+        }
+        foreach ($lines ?: [] as $line) {
             $f = preg_split('/\s+/', $line) ?: [];
             if (str_starts_with((string) ($f[0] ?? ''), '/')) {
-                $real = @realpath($f[0]);
-                $mounted[basename(is_string($real) ? $real : $f[0])] = isset($f[1]) && str_starts_with($f[1], '/') ? str_replace('\040', ' ', $f[1]) : 'swap';
+                $real0 = @realpath($f[0]);
+                $mounted[basename(is_string($real0) ? $real0 : $f[0])] = isset($f[1]) && str_starts_with($f[1], '/') ? str_replace('\040', ' ', $f[1]) : 'swap';
             }
         }
     }
     $pools = [];
-    if (isset($ctx['zpool_status'])) {
-        $z = (string) $ctx['zpool_status'];
-    } elseif (targetTestRun()) {
+    if (array_key_exists('zpool_status', $ctx)) {
+        $z = is_string($ctx['zpool_status']) ? $ctx['zpool_status'] : null;         // the tests: false = it did not answer
+    } elseif (!$real) {
         $z = '';
     } else {
         [$exit, $z] = run(['zpool', 'status', '-P', '-L'], 30);
-        $z = $exit === 0 ? $z : '';
+        $z = $exit === 0 ? $z : (file_exists('/dev/zfs') ? null : '');               // ZFS not loaded: no pool can be imported
+    }
+    if ($z === null) {
+        $blind[] = 'zpool';
     }
     $pool = '';
-    foreach (explode("\n", $z) as $line) {
+    foreach (explode("\n", (string) $z) as $line) {
         if (preg_match('/^\s*pool:\s*(\S+)/', $line, $m)) {
             $pool = $m[1];
         } elseif (preg_match('#^\s+(/\S+)\s#', $line, $m)) {
@@ -609,7 +675,15 @@ function targetDiskFacts(array $ctx = []): array
             $devs[$d['device']] = $d;
         }
     }
-    return ['mounted' => $mounted, 'pools' => $pools, 'vm' => targetVmDisks($ctx), 'devs' => $devs,
+    $vm = targetVmDisks($ctx);
+    if ($vm['blind']) {
+        $blind[] = 'vm';
+    }
+    $open = targetDevOpen($ctx);
+    if ($open === null) {
+        $blind[] = 'proc';
+    }
+    return ['mounted' => $mounted, 'pools' => $pools, 'vm' => $vm, 'devs' => $devs, 'open' => $open ?? [], 'blind' => $blind,
             'targets' => backupReadTargets($ctx['targets_file'] ?? null)];
 }
 
@@ -618,8 +692,9 @@ function targetDiskFacts(array $ctx = []): array
  * a card (removable media - also when Unraid's devs.ini says so: removable and on USB, the rule the heat sources
  * use for a stick, kept here in the core's own words), under 32 GB, a disk that is a
  * backup target of this server already, anything mounted (swap too), anything something sits on (holders: dm-crypt,
- * LVM, md), a member of an imported ZFS pool, a VM's disk - by a disk source or, of a running VM, by USB passthrough -,
- * a disk udev gave no by-id name. (The boot stick, a card reader's empty slot and what Unraid has assigned are not
+ * LVM, md) or another process has open (preclear, dd - `by` names it), a member of an imported ZFS pool, a VM's disk
+ * - by a disk source or, of a running VM, by USB passthrough -, a disk udev gave no by-id name; and EVERY disk while
+ * one of the server's own lists could not be read (no_facts - targetDiskFacts()'s `blind`). (The boot stick, a card reader's empty slot and what Unraid has assigned are not
  * even listed: targetUsbDisks().)
  *
  * @return array{why: string, params: array<string, string>}|null
@@ -642,6 +717,9 @@ function targetDiskExcluded(array $d, array $facts, array $ctx = []): ?array
     if ($d['size'] < TARGET_MIN_BYTES) {
         return $no('small');
     }
+    if ($facts['blind']) {
+        return $no('no_facts', ['what' => implode(', ', $facts['blind'])]);
+    }
     foreach ($d['parts'] as $p) {
         if ($p['mount'] !== null) {
             return $no('mounted', ['path' => $p['mount']]);
@@ -654,8 +732,17 @@ function targetDiskExcluded(array $d, array $facts, array $ctx = []): ?array
     }
     $sys = $ctx['sys_block'] ?? '/sys/class/block';
     foreach ($names as $n) {
-        if ($d['held'] || count(@scandir("$sys/$n/holders") ?: []) > 2) {
+        $holders = @scandir("$sys/$n/holders");
+        if ($holders === false) {
+            return $no('no_facts', ['what' => 'sysfs']);             // the kernel's own word on who sits on it: not readable
+        }
+        if ($d['held'] || count($holders) > 2) {
             return $no('in_use');
+        }
+    }
+    foreach ($names as $n) {
+        if (isset($facts['open'][$n])) {
+            return $no('in_use', ['by' => $facts['open'][$n]]);
         }
     }
     foreach ($names as $n) {
@@ -697,10 +784,13 @@ function targetDiskProbe(string $node, array $ctx = []): ?array
     }
     $sigs = [];
     foreach ($j['signatures'] as $s) {
-        if (is_array($s) && $clean($s['type'] ?? null) !== '') {
-            $sigs[] = ['type' => $clean($s['type']), 'uuid' => $clean($s['uuid'] ?? null), 'label' => $clean($s['label'] ?? null), 'offset' => $clean($s['offset'] ?? null, 24)];
+        if (!is_array($s) || $clean($s['type'] ?? null) === '') {
+            return null;                                 // a row that names no type: something is there and it is not known what
         }
+        $sigs[] = ['type' => $clean($s['type']), 'uuid' => $clean($s['uuid'] ?? null), 'label' => $clean($s['label'] ?? null), 'offset' => $clean($s['offset'] ?? null, 24)];
     }
+    // blkid answers 2 for «nothing found» AND for a device it could not open: 2 alone would prove nothing - wipefs
+    // above had to read the same device (exit 0) first, and «empty» also needs both ends read through the handle
     [$exit, $out] = run([targetBin('blkid', $ctx), '-p', '-o', 'export', $node], 60);
     if (!in_array($exit, [0, 2, 8], true)) {         // 2: nothing found; 8: more than one, ambivalent
         return null;
@@ -731,13 +821,49 @@ function targetDiskTableParts(string $node, array $ctx = []): ?int
 }
 
 /**
- * A disk's size and whether its first and its last MiB hold nothing but zeros, read through one handle (the
- * formatting's own, held and locked; a look opens one for the moment). null: not readable.
+ * What lies where a first partition usually begins (TARGET_OLD_STARTS) on a disk that shows no partition: `blkid -p
+ * -O <offset>` at each - a filesystem (or anything else libblkid knows) found there is the content of a partition
+ * whose table is gone. Read only. null: blkid did not answer - then nothing is said about the disk.
+ *
+ * @return list<array{type: string, uuid: string, label: string, offset: string}>|null
+ */
+function targetDiskOldStarts(string $node, int $size, array $ctx = []): ?array
+{
+    $clean = fn ($v, int $max = 64) => is_string($v) ? substr(trim((string) preg_replace('/[\x00-\x1f\x7f]/', '', $v)), 0, $max) : '';
+    $hits = [];
+    foreach (TARGET_OLD_STARTS as $at) {
+        if ($at + (1 << 20) > $size) {
+            continue;
+        }
+        [$exit, $out] = run([targetBin('blkid', $ctx), '-p', '-o', 'export', '-O', (string) $at, $node], 60);
+        if ($exit === 2) {
+            continue;                                    // nothing there (the device itself was read before: targetDiskProbe())
+        }
+        if (!in_array($exit, [0, 8], true)) {
+            return null;
+        }
+        $kv = [];
+        foreach (explode("\n", $out) as $line) {
+            if (preg_match('/^([A-Z_]+)=(.*)$/D', $line, $m)) {
+                $kv[$m[1]] = $m[2];
+            }
+        }
+        $type = $clean($kv['TYPE'] ?? null) ?: $clean($kv['PTTYPE'] ?? null);
+        $hits[] = ['type' => $exit === 8 || $type === '' ? 'ambivalent' : $type, 'uuid' => $clean($kv['UUID'] ?? null), 'label' => $clean($kv['LABEL'] ?? null), 'offset' => (string) $at];
+    }
+    return $hits;
+}
+
+/**
+ * A disk's size and whether its start (from byte $from to TARGET_ZERO_HEAD) and - $tail - its last MiB hold nothing
+ * but zeros, read through one handle (the formatting's own, held and locked; a look opens one for the moment).
+ * `hash`: of what was read when it is NOT all zeros - the disk's content, for its key (two disks behind the same
+ * bridge name and serial are told apart by it); null when zeros. null: not readable.
  *
  * @param resource|null $h
- * @return array{size: int, zero: bool}|null
+ * @return array{size: int, zero: bool, hash: ?string}|null
  */
-function targetDiskZero(string $node, mixed $h = null): ?array
+function targetDiskZero(string $node, mixed $h = null, int $from = 0, bool $tail = true): ?array
 {
     $own = !is_resource($h);
     $h = $own ? @fopen($node, 'rb') : $h;
@@ -748,25 +874,38 @@ function targetDiskZero(string $node, mixed $h = null): ?array
         if (fseek($h, 0, SEEK_END) !== 0 || !is_int($size = ftell($h)) || $size <= 0) {
             return null;
         }
-        $zero = true;
-        foreach (array_unique([0, max(0, $size - TARGET_ZERO_BYTES)]) as $at) {
-            $want = min(TARGET_ZERO_BYTES, $size - $at);
-            if (fseek($h, $at) !== 0) {
-                return null;
-            }
-            for ($buf = ''; strlen($buf) < $want && !feof($h);) {
-                $chunk = fread($h, $want - strlen($buf));
-                if ($chunk === false || $chunk === '') {
-                    break;
-                }
-                $buf .= $chunk;
-            }
-            if (strlen($buf) !== $want) {
-                return null;
-            }
-            $zero = $zero && trim($buf, "\0") === '';
+        $spans = [[min($from, $size), min(TARGET_ZERO_HEAD, $size)]];
+        if ($tail && $size > TARGET_ZERO_HEAD) {
+            $spans[] = [max(TARGET_ZERO_HEAD, $size - TARGET_ZERO_BYTES), $size];
         }
-        return ['size' => $size, 'zero' => $zero];
+        $hash = null;
+        $n = 0;
+        foreach ($spans as [$at, $end]) {
+            if ($at < $end && fseek($h, $at) !== 0) {
+                return null;
+            }
+            for (; $at < $end; $at += strlen($buf), $n++) {
+                $want = min(1 << 20, $end - $at);
+                for ($buf = ''; strlen($buf) < $want && !feof($h);) {
+                    $chunk = fread($h, $want - strlen($buf));
+                    if ($chunk === false || $chunk === '') {
+                        break;
+                    }
+                    $buf .= $chunk;
+                }
+                if (strlen($buf) !== $want) {
+                    return null;
+                }
+                if ($hash === null && strspn($buf, "\0") !== $want) {
+                    $hash = hash_init('sha256');
+                    hash_update($hash, "uso-disk-content:$n;");          // the zero pieces before it, by their count
+                }
+                if ($hash !== null) {
+                    hash_update($hash, $buf);
+                }
+            }
+        }
+        return ['size' => $size, 'zero' => $hash === null, 'hash' => $hash === null ? null : hash_final($hash)];
     } finally {
         if ($own) {
             fclose($h);
@@ -793,19 +932,24 @@ function targetSigKind(string $type): string
  * The verdict on one USB disk (concept §5's table), read only. $d: one of targetUsbDisks(), not excluded
  * (targetDiskExcluded() - nothing of it is mounted). $h: the formatting's handle (the race guard reads through it).
  *
- *   empty       why blank: no partition table, no signature, the first and the last MiB nothing but zeros
- *               why table_empty: a partition table without a partition, no other signature
+ *   empty       why blank: no partition table, no signature, the first 16 MiB and the last MiB nothing but zeros
+ *               why table_empty: a partition table (MBR, GPT) without a partition, no other signature, nothing but
+ *               zeros from the first MiB's end to 16 MiB
+ *               - and for both: nothing libblkid knows where a first partition usually begins (TARGET_OLD_STARTS)
  *   uso         the office's own: ONE partition, XFS, label USO-xxxx, the marker on it (read through a read-only
  *               mount without log replay) - `uso` says whose (targetMarkerWhose()), the server's name, since when,
  *               when it was last written to. Formatted only on the user's word for exactly that.
  *   unfinished  a formatting of this server's that did not end (its journal, $ctx['journals']: this disk by its by-id
- *               name and size, wiped) and the disk as it left it: one partition named and placed as the office
- *               makes it, with no signature, or with the office's XFS without a marker (or that formatting's own)
- *   leftover    no partition, no signature - but not zeros: what `wipefs -a` leaves of a partition table, a
- *               precleared disk, or data nothing recognises (an encrypted volume without a header looks the same).
- *               Formatted only on the user's own word for exactly that.
+ *               name and size, wiped, never written to targets.ini) and the disk as it left it: one partition named
+ *               and placed as the office makes it, with no signature, or with the office's XFS without a marker (or
+ *               that formatting's own, naming no repository) and nothing in the repository's folder
+ *   leftover    no partition, no signature anywhere looked at - but not zeros: what `wipefs -a` leaves of a
+ *               partition table, a precleared disk, or data nothing recognises (an encrypted volume without a header
+ *               looks the same). Never «empty»; formatted only on the user's own word for exactly that, and the key
+ *               binds what was read (`mark`: the content's hash).
  *   foreign     anything else - `found` names it: a filesystem (also an empty one), a partition with or without a
- *               signature, LUKS, BitLocker, a RAID or LVM member, a ZFS member. Never formatted.
+ *               signature, LUKS, BitLocker, a RAID or LVM member, a ZFS member, the filesystem of a partition whose
+ *               table is gone (old_fs), a partition table of a kind nobody can count (table). Never formatted.
  *   unreadable  a tool did not answer, or the kernel and the disk disagree: nothing is said, nothing formatted.
  *
  * `mark`: everything the verdict rests on, for the disk's key (targetDiskKey()) - a change of any of it between the
@@ -864,20 +1008,40 @@ function targetDiskVerdict(array $d, array $ctx = [], mixed $h = null): array
             return ['state' => 'foreign', 'found' => $found] + $out;         // a filesystem, a member's mark on the whole disk
         }
         if ($table) {
+            foreach ($disk['sigs'] as $t) {
+                // a table of a kind partx cannot count (aix: a magic only; atari: found in random data): never «empty»
+                if (targetSigKind($t['type']) === 'table' && !in_array($t['type'], TARGET_PT_COUNTED, true)) {
+                    return ['state' => 'foreign', 'found' => [['kind' => 'table', 'type' => $t['type'], 'label' => '', 'part' => 0, 'size' => $d['size']]]] + $out;
+                }
+            }
             $n = targetDiskTableParts($node, $ctx);
             if ($n === null) {
                 return $out;
             }
-            // the table on the disk names partitions the kernel does not show: not empty, whatever the kernel thinks
-            return $n === 0 ? ['state' => 'empty', 'why' => 'table_empty'] + $out
-                : ['state' => 'foreign', 'found' => [['kind' => 'part_blank', 'type' => '', 'label' => '', 'part' => 1, 'size' => 0]]] + $out;
+            if ($n !== 0) {
+                // the table on the disk names partitions the kernel does not show: not empty, whatever the kernel thinks
+                return ['state' => 'foreign', 'found' => [['kind' => 'part_blank', 'type' => '', 'label' => '', 'part' => 1, 'size' => 0]]] + $out;
+            }
         }
-        $z = targetDiskZero($node, $h);
+        // no partition is shown - but is one's content still there? (the table removed, zapped, deleted in a tool)
+        $old = targetDiskOldStarts($node, $d['size'], $ctx);
+        if ($old === null) {
+            return $out;
+        }
+        if ($old) {
+            foreach ($old as $o) {
+                $out['mark'][] = ['old', $o['type'], $o['uuid'], $o['label'], $o['offset']];
+            }
+            return ['state' => 'foreign', 'found' => array_values(array_unique(array_map(
+                fn ($o) => ['kind' => 'old_fs', 'type' => $o['type'] === 'ambivalent' ? '' : $o['type'], 'label' => $o['label'], 'part' => 0, 'size' => 0], $old), SORT_REGULAR))] + $out;
+        }
+        // with a table: its own sectors are not zeros (and its backup at the end) - everything behind the first MiB must be
+        $z = $table ? targetDiskZero($node, $h, TARGET_ZERO_BYTES, false) : targetDiskZero($node, $h);
         if ($z === null || $z['size'] !== $d['size']) {
             return $out;
         }
-        $out['mark'][] = ['zero', $z['zero']];
-        return $z['zero'] ? ['state' => 'empty', 'why' => 'blank'] + $out
+        $out['mark'][] = ['zero', $z['zero'], $z['hash']];
+        return $z['zero'] ? ['state' => 'empty', 'why' => $table ? 'table_empty' : 'blank'] + $out
             : ['state' => 'leftover', 'found' => [['kind' => 'data', 'type' => '', 'label' => '', 'part' => 0, 'size' => $d['size']]]] + $out;
     }
     // one partition, and on the whole disk nothing but its table: the office's own shape - is it the office's?
@@ -886,13 +1050,18 @@ function targetDiskVerdict(array $d, array $ctx = [], mixed $h = null): array
         $x = count($one['sigs']) === 1 && $one['sigs'][0]['type'] === 'xfs' && preg_match('/^USO-[0-9a-f]{4}$/D', $one['sigs'][0]['label'])
             && preg_match('/^[0-9A-Fa-f-]{4,64}$/D', $one['sigs'][0]['uuid']) ? $one['sigs'][0] : null;
         $look = $x === null ? null : (isset($ctx['markers'])
-            ? ['marker' => isset($ctx['markers'][$x['uuid']]) ? targetMarkerRead((string) $ctx['markers'][$x['uuid']]) : null, 'last_write' => null]
+            ? ['marker' => isset($ctx['markers'][$x['uuid']]) ? targetMarkerRead((string) $ctx['markers'][$x['uuid']]) : null, 'last_write' => null,
+               'repo_files' => isset($ctx['markers'][$x['uuid']]) && is_dir($ctx['markers'][$x['uuid']] . '/' . TARGET_REPO_DIR) ? count(scandir($ctx['markers'][$x['uuid']] . '/' . TARGET_REPO_DIR)) - 2 : null]
             : targetLookFacts(targetDevNode($parts[0]['name'], $ctx), $x['uuid'], $ctx));
         $marker = $look['marker'] ?? null;
+        // ... and nothing a backup could have left: the journal never reached targets.ini, the marker names no
+        // repository, the repository's folder is empty - else it is the office's disk WITH copies (uso: its own word)
+        $bare = ($marker === null || $marker['repo'] === null) && (int) ($look['repo_files'] ?? 0) === 0;
         // a formatting of this server's that did not end: the partition as the office names and places it, and its journal
         foreach (array_filter((array) ($ctx['journals'] ?? []), 'is_array') as $j) {
             $label = 'USO-' . substr((string) ($j['id'] ?? ''), 0, 4);
-            if (preg_match(TARGET_ID_RE, (string) ($j['id'] ?? '')) && ($j['wiped'] ?? null) === true && ($j['result'] ?? '') !== 'done' && ($j['disk']['by_id'] ?? null) === targetDiskById($d['name'], $ctx)
+            if (preg_match(TARGET_ID_RE, (string) ($j['id'] ?? '')) && ($j['wiped'] ?? null) === true && ($j['result'] ?? '') !== 'done' && ($j['in_targets'] ?? null) !== true && $bare
+                && ($j['disk']['by_id'] ?? null) === targetDiskById($d['name'], $ctx)
                 && ($j['disk']['size'] ?? null) === $d['size'] && $one['entry'] === $label && $one['start'] === 2048
                 && ((!$one['sigs']) || ($x !== null && $x['label'] === $label && ($marker === null || $marker['id'] === $j['id'])))) {
                 return ['state' => 'unfinished', 'found' => [], 'unfinished' => (string) $j['id']] + $out;
@@ -909,23 +1078,38 @@ function targetDiskVerdict(array $d, array $ctx = [], mixed $h = null): array
 }
 
 /**
- * A disk's key for the page: what it is (its by-id name, size, model, serial) and everything its verdict rests on.
+ * A disk's key for the page: what it is (its by-id name, the USB port it is plugged into, size, model, serial) and
+ * everything its verdict rests on - of a disk that is not zeros also the hash of what was read (many enclosures and
+ * docks report the bridge's serial, not the drive's: two drives must never share a key).
  * The page sends it back with «format»; the formatting asks the disk again - on its own, locked handle - and goes on
  * only when the key is the same. Never a typed serial.
  */
-function targetDiskKey(array $d, ?string $byId, array $verdict): string
+function targetDiskKey(array $d, ?string $byId, array $verdict, string $port = ''): string
 {
-    return substr(hash('sha256', jsonEncode(['uso-disk', $byId, $d['size'], $d['vendor'], $d['model'], $d['serial'], $verdict['state'], $verdict['why'], $verdict['mark']])), 0, 32);
+    return substr(hash('sha256', jsonEncode(['uso-disk', $byId, $port, $d['size'], $d['vendor'], $d['model'], $d['serial'], $verdict['state'], $verdict['why'], $verdict['mark']])), 0, 32);
+}
+
+/** Where a USB disk is plugged in: the kernel's path of its USB device (bus and port, e.g. …/usb2/2-1/2-1.4) - '' when sysfs does not say */
+function targetDiskUsbPort(string $name, array $ctx = []): string
+{
+    $p = @realpath(($ctx['sys_block'] ?? '/sys/class/block') . "/$name");
+    for ($i = 0; $i < 16 && is_string($p) && strlen($p) > 1; $i++, $p = dirname($p)) {
+        if (is_file("$p/idVendor") && is_file("$p/idProduct")) {
+            return $p;
+        }
+    }
+    return '';
 }
 
 /**
  * The USB disks for «a new backup target»: each with why it is not offered, or with its verdict. A disk Unraid calls
- * spun down is not read without the user's word ($wake) - `asleep`, no verdict. `hint`: a stable id for the page
+ * spun down is not read without the user's word - `asleep`, no verdict. $wake: true = every one, a hint = that one
+ * disk only (the others stay asleep). `hint`: a stable id for the page
  * (the hash of its by-id name - never shown, never identity). `serial_tail`: the serial's last four characters.
  *
  * @return list<array<string, mixed>>
  */
-function targetDiskCandidates(bool $wake = false, array $ctx = []): array
+function targetDiskCandidates(bool|string $wake = false, array $ctx = []): array
 {
     $facts = targetDiskFacts($ctx);
     $out = [];
@@ -939,7 +1123,7 @@ function targetDiskCandidates(bool $wake = false, array $ctx = []): array
             $out[] = ['why' => $no['why'], 'why_params' => $no['params']] + $row;
             continue;
         }
-        if (!$wake && ($facts['devs'][$d['name']]['spundown'] ?? '0') === '1') {
+        if ($wake !== true && $wake !== $row['hint'] && ($facts['devs'][$d['name']]['spundown'] ?? '0') === '1') {
             $out[] = ['asleep' => true] + $row;
             continue;
         }
@@ -951,7 +1135,7 @@ function targetDiskCandidates(bool $wake = false, array $ctx = []): array
                 continue 2;
             }
         }
-        $out[] = ['key' => targetDiskKey($d, $byId, $v), 'offered' => true, 'verdict' => array_diff_key($v, ['mark' => 1]), 'by_id' => $byId, 'disk' => $d] + $row;
+        $out[] = ['key' => targetDiskKey($d, $byId, $v, targetDiskUsbPort($d['name'], $ctx)), 'offered' => true, 'verdict' => array_diff_key($v, ['mark' => 1]), 'by_id' => $byId, 'disk' => $d] + $row;
     }
     return $out;
 }

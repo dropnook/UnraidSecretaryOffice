@@ -78965,12 +78965,16 @@ function testTargetFormat(): void
     // --- the tools: the reading ones answer from fixture files, the writing ones note their call and change the fixtures
     $sh = fn (string $name, string $body) => file_put_contents("$tmp/bin/$name", "#!/bin/bash\nFX='$tmp/fx'; T='$tmp'\n$body") && chmod("$tmp/bin/$name", 0755);
     $sh('wipefs', <<<'SH'
-if [[ "$1" == -n ]]; then n="$(basename "$3")"; [[ -f "$FX/$n.wipefs.fail" ]] && exit 1; [[ -f "$FX/$n.wipefs" ]] && cat "$FX/$n.wipefs"; exit 0; fi
+if [[ "$1" == -n ]]; then n="$(basename "$3")"; echo "$n" >> "$T/reads"; [[ -f "$FX/$n.wipefs.fail" ]] && exit 1; [[ -f "$FX/$n.wipefs" ]] && cat "$FX/$n.wipefs"; exit 0; fi
 n="$(basename "$2")"; echo "wipefs $1 $n" >> "$T/calls"
 [[ -f "$FX/wipefs-busy" ]] && { echo "probing initialization failed: Device or resource busy" >&2; exit 1; }
-rm -f "$FX/$n.wipefs" "$FX/$n.blkid"; exit 0
+rm -f "$FX/$n.wipefs" "$FX/$n.blkid"
+# the node replaced right after the wipe (another inode at the same name): every later tool must be refused
+[[ -f "$FX/swap-after-wipe" && "$n" != *[0-9] ]] && { mv "$T/dev/$n" "$T/dev/$n.old"; : > "$T/dev/$n"; }
+exit 0
 SH);
     $sh('blkid', <<<'SH'
+if [[ "$4" == -O ]]; then n="$(basename "$6")"; [[ -f "$FX/$n.old.fail" ]] && exit 4; [[ -f "$FX/$n.blkid@$5" ]] || exit 2; cat "$FX/$n.blkid@$5"; exit 0; fi
 n="$(basename "$4")"; [[ -f "$FX/$n.blkid" ]] || exit 2; cat "$FX/$n.blkid"; [[ -f "$FX/$n.blkid.exit" ]] && exit "$(cat "$FX/$n.blkid.exit")"; exit 0
 SH);
     $sh('partx', <<<'SH'
@@ -78988,14 +78992,17 @@ SH);
     $sh('partprobe', "echo \"partprobe \$(basename \"\$1\")\" >> \"\$T/calls\"\n");
     $sh('mkfs.xfs', <<<'SH'
 n="$(basename "$4")"; echo "mkfs.xfs $1 $2 $3 $n" >> "$T/calls"
+ls -l "/proc/$$/fd" > "$T/mkfs.fds" 2>/dev/null
 [[ -f "$FX/mkfs-fails" ]] && exit 1
+# the array stops while the filesystem is being made: TERM to the job (this test's process), and the tool goes on
+[[ -f "$FX/mkfs-hangs" ]] && { echo $$ > "$T/mkfs.pid"; kill -TERM "$PPID"; exec sleep 60; }
 u="$(cat "$FX/next-uuid")"
 printf '{"signatures":[{"device":"%s","offset":"0x0","type":"xfs","uuid":"%s","label":"%s"}]}' "$n" "$u" "$3" > "$FX/$n.wipefs"
 ln -sfn "$T/dev/$n" "$T/devdisk/by-uuid/$u"; rm -rf "$T/diskdata"; mkdir "$T/diskdata"
 SH);
     $sh('udevadm', "echo \"udevadm \$1\" >> \"\$T/calls\"\n");
     $sh('mount', "echo \"mount \$4 \$(basename \"\$5\")\" >> \"\$T/calls\"\n[[ -f \"\$FX/mount-fails\" ]] && exit 32\nrmdir \"\$6\" && mv \"\$T/diskdata\" \"\$6\" || exit 1\necho \"\$5 \$6 xfs rw,noatime 0 0\" >> \"\$T/mounts\"\n");
-    $sh('umount', "echo umount >> \"\$T/calls\"\n[[ \"\$1\" == -l ]] && shift\ngrep -v \" \$1 xfs \" \"\$T/mounts\" > \"\$T/mounts.new\"; mv \"\$T/mounts.new\" \"\$T/mounts\"\nmv \"\$1\" \"\$T/diskdata\" && mkdir \"\$1\"\n");
+    $sh('umount', "echo umount >> \"\$T/calls\"\n[[ -f \"\$FX/umount-busy\" && \"\$1\" != -l ]] && exit 32\n[[ -f \"\$FX/ini-link\" ]] && { mv \"\$T/targets.ini\" \"\$T/targets.real\"; ln -s \"\$T/targets.real\" \"\$T/targets.ini\"; }\n[[ \"\$1\" == -l ]] && shift\ngrep -v \" \$1 xfs \" \"\$T/mounts\" > \"\$T/mounts.new\"; mv \"\$T/mounts.new\" \"\$T/mounts\"\nmv \"\$1\" \"\$T/diskdata\" && mkdir \"\$1\"\n");
     $sh('sync', "exit 0\n");
     $calls = function () use ($tmp): array {
         $c = @file("$tmp/calls", FILE_IGNORE_NEW_LINES) ?: [];
@@ -79006,24 +79013,26 @@ SH);
     $rows = [];
     $sig = fn (string $type, string $label = '', string $uuid = '', string $offset = '0x0') => ['device' => 'x', 'offset' => $offset, 'type' => $type, 'uuid' => $uuid ?: null, 'label' => $label ?: null];
     $gpt = [$sig('gpt', '', '', '0x200'), $sig('gpt', '', '', '0x9fffffe00'), $sig('PMBR', '', '', '0x1fe')];
-    $node = function (string $name, int $size, string $bytesAt = '') use ($tmp): void {
+    $node = function (string $name, int $size, string|int $bytesAt = '', string $bytes = 'not zero') use ($tmp): void {
         $h = fopen("$tmp/dev/$name", 'c+b');
         ftruncate($h, 0);
         ftruncate($h, $size);
         if ($bytesAt !== '') {
-            fseek($h, $bytesAt === 'start' ? 1024 : $size - 4096);
-            fwrite($h, 'not zero');
+            fseek($h, is_int($bytesAt) ? $bytesAt : ($bytesAt === 'start' ? 1024 : $size - 4096));
+            fwrite($h, $bytes);
         }
         fclose($h);
     };
-    /** $o: size, rm, serial, model, sigs (the whole disk's), parts [[sigs, size?, mount?, fstype?, label?, uuid?, type?, entry?]], nonzero, byid (false: none), mount, usb */
+    /** $o: size, rm, serial, model, sigs (the whole disk's), parts [[sigs, size?, mount?, fstype?, label?, uuid?, type?, entry?]], nonzero (start|end|a byte offset), bytes, byid (false: none), mount, usb */
     $disk = function (string $name, array $o = []) use (&$rows, $tmp, $node, $GiB): void {
         $size = $o['size'] ?? 64 * $GiB;
-        $node($name, $size, $o['nonzero'] ?? '');
+        $node($name, $size, $o['nonzero'] ?? '', $o['bytes'] ?? 'not zero');
         exec('rm -rf ' . escapeshellarg("$tmp/sys/$name") . ' ' . escapeshellarg("$tmp/fx/$name") . '*');
+        clearstatcache(true);                // rm ran outside PHP: its realpath cache still resolves the old link - symlink() below would fail on it
         @mkdir("$tmp/usb/pci0/usb2/" . ($o['usb'] ?? '2-1') . "/block/$name/holders", 0700, true);
         @symlink("$tmp/usb/pci0/usb2/" . ($o['usb'] ?? '2-1') . "/block/$name", "$tmp/sys/$name");
         exec('rm -rf ' . escapeshellarg("$tmp/sys/$name") . '/' . $name . '*');
+        clearstatcache(true);
         if (($o['byid'] ?? true) !== false) {
             @unlink("$tmp/devdisk/by-id/usb-Test_$name-0:0");
             symlink("$tmp/dev/$name", "$tmp/devdisk/by-id/usb-Test_$name-0:0");
@@ -79204,7 +79213,10 @@ SH);
     $launched = [];
     $GLOBALS['formatLaunch'] = function (string $job, array $args) use (&$launched): void { $launched[] = [$job, array_slice($args, 2)]; };
     $ask = function (callable $f) { try { return $f(); } catch (Problem $p) { return $p->key . ($p->params ? ' ' . json_encode($p->params) : ''); } };
-    $fmt = fn (array $r) => $ask(fn () => backupTargetFormat($r + ['mode' => 'kopia', 'name' => 'USB-Disk WD']));
+    $defName = 'USB-Disk WD';
+    $fmt = function (array $r) use ($ask, &$defName) {
+        return $ask(fn () => backupTargetFormat($r + ['mode' => 'kopia', 'name' => $defName]));
+    };
     $journal = fn (string $id) => readJson("$tmp/journal/format-$id.json") ?? [];
     $key = fn (string $dev) => (string) ($list(true)[$dev]['key'] ?? '');
     $wrote = fn (array $c) => array_values(array_filter($c, fn ($l) => preg_match('/^(wipefs -a|sgdisk|mkfs|mount)/', $l)));
@@ -79212,7 +79224,7 @@ SH);
     same('format: refused at the click - a foreign disk (NTFS, LUKS, a blank partition), an unreadable one, a leftover or the office\'s own without the user\'s word for exactly that, '
         . 'a disk never offered, a key no disk has (changed, unplugged), the unencrypted mode (not built), a name targets.ini could not hold, a wrong type',
         ['target_format_not_empty {"state":"foreign"}', 'target_format_not_empty {"state":"foreign"}', 'target_format_not_empty {"state":"foreign"}', 'target_format_not_empty {"state":"unreadable"}',
-         'target_format_not_empty {"state":"leftover"}', 'target_format_not_empty {"state":"uso"}', 'target_format_not_empty {"state":"uso"}', 'target_format_changed', 'target_format_changed',
+         'target_format_confirm {"state":"leftover"}', 'target_format_confirm {"state":"uso"}', 'target_format_confirm {"state":"uso"}', 'target_format_changed', 'target_format_changed',
          'target_format_mode', 'target_format_name', 'target_format_name', 'bad_request', 'bad_request', 'bad_request'],
         [$fmt(['disk' => $key('sdbf')]), $fmt(['disk' => $key('sdbh')]), $fmt(['disk' => $key('sdbn')]), $fmt(['disk' => $key('sdbr')]),
          $fmt(['disk' => $key('sdbo')]), $fmt(['disk' => $key('sdbu')]), $fmt(['disk' => $key('sdbu'), 'leftover_ok' => true]), $fmt(['disk' => str_repeat('0', 32)]),
@@ -79399,6 +79411,353 @@ SH);
     same('format: a test never reaches a real tool - without stand-ins the writing step refuses', 'internal',
         $ask(fn () => backupFormatTool(['wipefs', '-a', '/dev/null'], 5, 'wipe', [])));
 
+
+    // ================================================================ the review's rows (2026-12-07): B1, S1-S9
+    $rows = [];
+    $calls();
+    exec('rm -rf ' . escapeshellarg("$tmp/devdisk/by-id") . '/* ' . escapeshellarg("$tmp/fx") . '/*');
+    $MiB = 1 << 20;
+    $defName = 'Review';
+    // --- B1: the table is gone, the partition's content is not - never «empty»
+    $disk('sdga');                                                                   // the table zapped: an XFS still at 1 MiB
+    file_put_contents("$tmp/fx/sdga.blkid@1048576", "TYPE=xfs\nLABEL=Fotos\nUUID=aa-bb\n");
+    $disk('sdgb', ['sigs' => $gpt]);                                                 // partitions deleted in a tool: an empty GPT, the NTFS still at 1 MiB
+    file_put_contents("$tmp/fx/sdgb.blkid@1048576", "TYPE=ntfs\n");
+    $disk('sdgc');                                                                   // an old DOS start (LBA 63)
+    file_put_contents("$tmp/fx/sdgc.blkid@32256", "TYPE=ext4\n");
+    $disk('sdgd', ['nonzero' => 'start']);                                           // what wipefs left of the table, the filesystem at Unraid's start (LBA 64)
+    file_put_contents("$tmp/fx/sdgd.blkid@32768", "TYPE=btrfs\n");
+    $disk('sdge');                                                                   // 4K sectors: LBA 2048 is at 8 MiB
+    file_put_contents("$tmp/fx/sdge.blkid@8388608", "TYPE=xfs\n");
+    $disk('sdgf');                                                                   // blkid does not answer at an offset
+    touch("$tmp/fx/sdgf.old.fail");
+    $disk('sdgg', ['nonzero' => 5 * $MiB]);                                          // zeros in the first MiB, data nothing recognises behind it
+    $disk('sdgh', ['sigs' => $gpt, 'nonzero' => 5 * $MiB]);                          // an empty GPT, data nothing recognises behind it
+    $disk('sdgi', ['sigs' => $gpt, 'nonzero' => 'start']);                           // an empty GPT: its own sectors are not zeros, of course
+    $disk('sdgj', ['sigs' => [$sig('aix', '', '', '0x0')]]);                         // S7: a «table» nobody can count
+    $disk('sdgk', ['sigs' => [$sig('atari', '', '', '0x0')]]);
+    $disk('sdgl', ['sigs' => $gpt]);                                                 // partx cannot read the table
+    unlink("$tmp/fx/sdgl.partx");
+    $disk('sdgm');                                                                   // blkid ends with something it never should
+    file_put_contents("$tmp/fx/sdgm.blkid", '');
+    file_put_contents("$tmp/fx/sdgm.blkid.exit", '4');
+    $disk('sdgn');                                                                   // S8: wipefs names a signature without a type
+    file_put_contents("$tmp/fx/sdgn.wipefs", json_encode(['signatures' => [['device' => 'x', 'offset' => '0x0', 'type' => null, 'uuid' => null, 'label' => null]]]));
+    $l = $list();
+    same('format verdict (review B1): no partition shown, but a partition\'s content still where one begins - XFS at 1 MiB under a zapped table, NTFS at 1 MiB under an empty GPT, '
+        . 'ext4 at LBA 63, btrfs at LBA 64 under what wipefs left, XFS at LBA 2048 of a 4K disk: each foreign and named, never empty, never leftover',
+        [['foreign', null, ['old_fs:xfs@0']], ['foreign', null, ['old_fs:ntfs@0']], ['foreign', null, ['old_fs:ext4@0']], ['foreign', null, ['old_fs:btrfs@0']], ['foreign', null, ['old_fs:xfs@0']]],
+        [$say($l['sdga']), $say($l['sdgb']), $say($l['sdgc']), $say($l['sdgd']), $say($l['sdge'])]);
+    same('format verdict (review B1): the zero rule reads 16 MiB - data nothing recognises behind the first MiB is a leftover (also behind an empty table), never empty; '
+        . 'an empty table\'s own sectors do not count',
+        [['leftover', null, ['data@0']], ['leftover', null, ['data@0']], ['empty', 'table_empty', []]], [$say($l['sdgg']), $say($l['sdgh']), $say($l['sdgi'])]);
+    same('format verdict (review S7, S8, S10): a table of a kind partx cannot count (aix, atari) is foreign; blkid not answering at an offset, partx failing, '
+        . 'blkid ending with an unknown code, a wipefs row without a type - nothing is said (unreadable)',
+        [['foreign', null, ['table:aix@0']], ['foreign', null, ['table:atari@0']], ['unreadable', null, []], ['unreadable', null, []], ['unreadable', null, []], ['unreadable', null, []]],
+        [$say($l['sdgj']), $say($l['sdgk']), $say($l['sdgf']), $say($l['sdgl']), $say($l['sdgm']), $say($l['sdgn'])]);
+    $sum = fn (string $n) => md5((string) file_get_contents("$tmp/dev/$n", false, null, 0, 2 << 20)) . '/' . filemtime("$tmp/dev/$n") . '/' . fileinode("$tmp/dev/$n");
+    $was = [$sum('sdga'), $sum('sdgb'), $sum('sdgd')];
+    same('format (review B1): such a disk is refused at the click, with or without any word - nothing queued, nothing written, the disk byte for byte as it was',
+        ['target_format_not_empty {"state":"foreign"}', 'target_format_not_empty {"state":"foreign"}', 'target_format_not_empty {"state":"foreign"}', [], $was],
+        [$fmt(['disk' => $key('sdga')]), $fmt(['disk' => $key('sdgb'), 'leftover_ok' => true]), $fmt(['disk' => $key('sdgd'), 'leftover_ok' => true, 'wipe_uso' => true]), $wrote($calls()),
+         [$sum('sdga'), $sum('sdgb'), $sum('sdgd')]]);
+    same('format job (review B1): a filesystem that shows up at a partition\'s start between the click and the job - refused, nothing written',
+        $no('target_format_changed'), $race('sdgo', fn () => file_put_contents("$tmp/fx/sdgo.blkid@1048576", "TYPE=xfs\n")));
+
+    // --- S1: a leftover's key is bound to what is on the disk, and to the port
+    same('format job (review S1): a leftover queued with the user\'s word, other content behind the same name at the job (a dock, an enclosure with the bridge\'s serial) - refused; '
+        . 'the same disk at another USB port - refused; nothing written',
+        [$no('target_format_changed'), $no('target_format_changed')],
+        [$race('sdgp', fn () => $disk('sdgp', ['nonzero' => 'start', 'bytes' => 'an encrypted volume without a header']), ['nonzero' => 'start'], ['leftover_ok' => true]),
+         $race('sdgq', fn () => $disk('sdgq', ['usb' => '2-2']))]);
+    $disk('sdgr', ['nonzero' => 'start', 'bytes' => 'one']);
+    $disk('sdgs', ['nonzero' => 'start', 'bytes' => 'two']);
+    $va = targetDiskVerdict(targetUsbDisks($ctx)[array_search('sdgr', array_column(targetUsbDisks($ctx), 'name'), true)], $ctx);
+    $vb = targetDiskVerdict(targetUsbDisks($ctx)[array_search('sdgs', array_column(targetUsbDisks($ctx), 'name'), true)], $ctx);
+    $same = ['size' => 1, 'vendor' => 'Dock', 'model' => 'Bridge', 'serial' => 'BRIDGE01'];
+    same('format (review S1): two disks one could not tell apart by name, size, model and serial never share a key - their content differs, or their port',
+        [true, true, false], [targetDiskKey($same, 'usb-x', $va, 'p1') !== targetDiskKey($same, 'usb-x', $vb, 'p1'), targetDiskKey($same, 'usb-x', $va, 'p1') !== targetDiskKey($same, 'usb-x', $va, 'p2'),
+         targetDiskKey($same, 'usb-x', $va, 'p1') !== targetDiskKey($same, 'usb-x', $va, 'p1')]);
+
+    // --- S2: another process has the disk open (preclear, dd): /proc/<pid>/fd
+    $proc = function (int $pid, string $comm, array $open) use ($tmp): void {
+        exec('rm -rf ' . escapeshellarg("$tmp/proc/$pid"));
+        @mkdir("$tmp/proc/$pid/fd", 0700, true);
+        file_put_contents("$tmp/proc/$pid/comm", "$comm\n");
+        foreach ($open as $i => $to) {
+            symlink($to, "$tmp/proc/$pid/fd/" . ($i + 3));
+        }
+    };
+    @mkdir("$tmp/proc", 0700, true);
+    $ctx['proc_root'] = "$tmp/proc";
+    $GLOBALS['formatCtx'] = $ctx;
+    $disk('sdha');
+    $disk('sdhb', ['sigs' => $gpt, 'parts' => [['sigs' => []]]]);
+    $disk('sdhc');
+    $proc(4242, 'preclear_disk.sh', ["$tmp/dev/sdha", '/dev/null']);
+    $proc(4243, 'dd', ["$tmp/dev/sdhb1"]);
+    $proc((int) getmypid(), 'php', ["$tmp/dev/sdhc"]);
+    $l = $list();
+    same('format (review S2): a disk another process has open - the disk itself, or a partition - is in use and names who; this process\'s own handle does not count',
+        ['in_use', ['by' => 'preclear_disk.sh'], 'in_use', ['by' => 'dd'], ['empty', 'blank', []]],
+        [$say($l['sdha']), $l['sdha']['why_params'], $say($l['sdhb']), $l['sdhb']['why_params'], $say($l['sdhc'])]);
+    exec('rm -rf ' . escapeshellarg("$tmp/proc") . '/*');
+    $t0 = hrtime(true);
+    same('format job (review S2): a preclear started on the disk after the click - refused as busy after asking three times (a monitor\'s glance would be over), nothing written',
+        [$no('target_format_busy'), true],
+        [$race('sdhd', fn () => $proc(4244, 'preclear_disk.sh', ["$tmp/dev/sdhd"])), (hrtime(true) - $t0) / 1e9 > 1.2]);
+    exec('rm -rf ' . escapeshellarg("$tmp/proc") . '/*');
+    same('format job (review S2): something that had the disk open only for a moment (gone at the second look) does not stop the formatting', 0,
+        (function () use ($race, $proc, $tmp) {
+            file_put_contents("$tmp/fx/next-uuid", 'f0f0f0f0-1111-2222-3333-888888888888');
+            $r = $race('sdhe', function () use ($proc, $tmp): void {
+                $proc(4245, 'smartctl', ["$tmp/dev/sdhe"]);
+                pclose(popen('(sleep 0.3; rm -rf ' . escapeshellarg("$tmp/proc/4245") . ') >/dev/null 2>&1 &', 'r'));
+            }, [], ['name' => 'Glance']);
+            return $r[0];
+        })());
+    $calls();
+
+    // --- S3: a VM's disk given as a «file», or by its kernel name; the VM off
+    $disk('sdhf');
+    $disk('sdhg');
+    file_put_contents("$tmp/etc/a.xml", "<domain><name>FileVM</name><devices><disk type='file' device='disk'><source file='$tmp/devdisk/by-id/usb-Test_sdhf-0:0'/></disk></devices></domain>");
+    file_put_contents("$tmp/etc/b.xml", "<domain><name>NameVM</name><devices><disk type='block' device='disk'><source dev='/dev/sdhg'/></disk></devices></domain>");
+    $l = $list();
+    same('format (review S3): a defined VM (off) that names the disk as a «file» by its by-id path, or by its kernel name - a VM\'s disk',
+        ['vm_disk', ['vm' => 'FileVM'], 'vm_disk', ['vm' => 'NameVM']], [$say($l['sdhf']), $l['sdhf']['why_params'], $say($l['sdhg']), $l['sdhg']['why_params']]);
+    exec('rm -f ' . escapeshellarg("$tmp/etc") . '/*');
+
+    // --- S8: what cannot be asked is never «nothing there»
+    $disk('sdhh');
+    $blind = function (callable $break, callable $mend) use ($list, $say, &$ctx): array {
+        $keep = $ctx;
+        $break();
+        $l = $list();
+        $out = [$say($l['sdhh'] ?? null), $l['sdhh']['why_params']['what'] ?? null, $l['sdhh']['key'] ?? null];
+        $ctx = $keep;
+        $mend();
+        return $out;
+    };
+    same('format (review S8): Unraid\'s disks.ini, the mounts, the swaps unreadable, ZFS loaded but not answering, a VM\'s file that cannot be read, /proc unreadable, '
+        . 'sysfs silent on the holders - no disk is offered (no_facts, what), none carries a key',
+        [['no_facts', 'disks.ini', null], ['no_facts', 'mounts', null], ['no_facts', 'swaps', null], ['no_facts', 'zpool', null], ['no_facts', 'vm', null], ['no_facts', 'proc', null], ['no_facts', 'sysfs', null]],
+        [$blind(fn () => rename("$tmp/disks.ini", "$tmp/disks.gone"), fn () => rename("$tmp/disks.gone", "$tmp/disks.ini")),
+         $blind(function () use (&$ctx, $tmp) { $ctx['mounts'] = "$tmp/no-mounts"; }, fn () => null),
+         $blind(function () use (&$ctx, $tmp) { $ctx['swaps'] = "$tmp/no-swaps"; }, fn () => null),
+         $blind(function () use (&$ctx) { $ctx['zpool_status'] = false; }, fn () => null),
+         $blind(fn () => symlink("$tmp/var.ini", "$tmp/etc/linked.xml"), fn () => unlink("$tmp/etc/linked.xml")),
+         $blind(function () use (&$ctx, $tmp) { $ctx['proc_root'] = "$tmp/no-proc"; }, fn () => null),
+         $blind(fn () => rename("$tmp/usb/pci0/usb2/2-1/block/sdhh/holders", "$tmp/usb/pci0/usb2/2-1/block/sdhh/h.gone"), fn () => rename("$tmp/usb/pci0/usb2/2-1/block/sdhh/h.gone", "$tmp/usb/pci0/usb2/2-1/block/sdhh/holders"))]);
+    same('format (review S8): with everything readable again the disk is offered', ['empty', 'blank', []], $say($list()['sdhh']));
+    same('format job (review S8): a source that cannot be read at the job (ZFS stopped answering) - refused, nothing written', $no('target_format_excluded'),
+        (function () use ($race) {
+            $r = $race('sdhi', function () { $GLOBALS['formatCtx']['zpool_status'] = false; });
+            $GLOBALS['formatCtx']['zpool_status'] = '';
+            return $r;
+        })());
+
+    // --- S9: «format» wakes no other disk
+    $disk('sdhj');
+    $disk('sdhk');
+    file_put_contents("$tmp/devs.ini", "[\"dev1\"]\ndevice=\"sdhj\"\ntransport=\"usb\"\nremovable=\"0\"\nspundown=\"1\"\n[\"dev2\"]\ndevice=\"sdhk\"\ntransport=\"usb\"\nremovable=\"0\"\nspundown=\"1\"\n");
+    $hj = (string) $list()['sdhj']['hint'];
+    $lk = [];
+    foreach (targetDiskCandidates($hj, $ctx) as $c) {
+        $lk[$c['dev']] = $c;
+    }
+    $kj = (string) $lk['sdhj']['key'];
+    @unlink("$tmp/reads");
+    $launched = [];
+    $r1 = $fmt(['disk' => $kj, 'name' => 'Asleep']);
+    $r2 = $fmt(['disk' => $kj, 'name' => 'Asleep', 'hint' => $hj]);
+    $reads = @file("$tmp/reads", FILE_IGNORE_NEW_LINES) ?: [];
+    same('format (review S9): two sleeping USB disks - the list wakes only the one named by its hint; «format» without a hint reads no sleeping disk (the key is not found), '
+        . 'with the hint only that disk - the other one is never read; a hint of the wrong shape is refused',
+        [['empty', 'blank', []], 'asleep', 'target_format_changed', true, true, false, 'bad_request', 'asleep'],
+        [$say($lk['sdhj']), $say($lk['sdhk']), $r1, is_array($r2), in_array('sdhj', $reads, true), in_array('sdhk', $reads, true), $fmt(['disk' => $kj, 'hint' => 'sdhj']),
+         (function () use ($hj) {
+             foreach (backupTargetDisks(['wake' => true, 'hint' => $hj])['disks'] as $d) {
+                 if ($d['dev'] === 'sdhk') {
+                     return $d['asleep'] ? 'asleep' : 'read';
+                 }
+             }
+             return null;
+         })()]);
+    file_put_contents("$tmp/devs.ini", '');
+
+    // --- S4: a job that starts long after the click
+    $late = function (int $shift) use ($r2, $journal, $wrote, $calls): array {
+        $j = $journal((string) $r2['id']);
+        backupFormatJournalWrite(['result' => 'queued', 'created' => time() + $shift] + $j);
+        $exit = backupFormatJob([(string) $r2['id']]);
+        $j = $journal((string) $r2['id']);
+        return [$exit, $j['result'], $j['reason'], $j['wiped'], $wrote($calls()), flockHeld($GLOBALS['formatCtx']['state'] . '/lock')];
+    };
+    same('format job (review S4): started more than five minutes after the click (atd was down), or «before» it (the clock stepped) - refused as stale, nothing written, no lock taken',
+        [[1, 'refused', 'target_format_stale', false, [], false], [1, 'refused', 'target_format_stale', false, [], false]], [$late(-FORMAT_QUEUE_MAX - 5), $late(600)]);
+
+    // --- S5: TERM while a tool runs (the array stops during mkfs)
+    $disk('sdhl');
+    touch("$tmp/fx/mkfs-hangs");
+    @unlink("$tmp/mkfs.pid");
+    $r = $fmt(['disk' => $key('sdhl'), 'name' => 'Stopped']);
+    $jid = (string) ($r['id'] ?? '');
+    $handler = pcntl_signal_get_handler(SIGTERM);
+    $t0 = hrtime(true);
+    $exit = backupFormatJob([$jid]);
+    $took = (hrtime(true) - $t0) / 1e9;
+    $pid = (int) @file_get_contents("$tmp/mkfs.pid");
+    for ($i = 0; $i < 20 && $pid > 1 && is_dir("/proc/$pid") && !str_contains((string) @file_get_contents("/proc/$pid/stat"), ') Z '); $i++) {
+        usleep(100000);
+    }
+    unlink("$tmp/fx/mkfs-hangs");
+    $j = $journal($jid);
+    same('format job (review S5): TERM during mkfs (the array stops) - the tool is ended (not left writing), the job ends the ordinary way: interrupted at that step, '
+        . 'the engine\'s lock, its note and the RAM marker given back, no target; the signal handler as it was',
+        [1, true, true, 'interrupted', 'target_format_interrupted', 'mkfs', true, false, false, false, false, null, true],
+        [$exit, $took < 10, $pid > 1 && (!is_dir("/proc/$pid") || str_contains((string) @file_get_contents("/proc/$pid/stat"), ') Z ')), $j['result'], $j['reason'], $j['stage'], $j['wiped'], $j['in_targets'],
+         flockHeld("$tmp/state/lock"), file_exists("$tmp/state/lock-holder.json"), file_exists("$tmp/run/format.open"), backupReadTargets("$tmp/targets.ini")[$jid] ?? null,
+         pcntl_signal_get_handler(SIGTERM) === $handler]);
+    same('format job (review S5): no tool inherits the engine\'s lock file (a file on the pool) or the target\'s hold', [false, false],
+        [str_contains((string) @file_get_contents("$tmp/mkfs.fds"), "$tmp/state/lock"), str_contains((string) @file_get_contents("$tmp/mkfs.fds"), '/busy')]);
+    $calls();
+
+    // --- S10: the node replaced after the verdict - the check before every writing call
+    touch("$tmp/fx/swap-after-wipe");
+    $swap = $race('sdhm', fn () => null);
+    unlink("$tmp/fx/swap-after-wipe");
+    same('format job (review S10): the node behind the name replaced right after the first wipe - the next tool is never called (the device is checked before every writing call)',
+        [1, 'failed', 'target_format_gone', true, ['wipefs -a sdhm']], $swap);
+    // --- S10: the last steps failing - an unclean unmount, targets.ini not writable; the launch failing
+    $disk('sdhn');
+    touch("$tmp/fx/umount-busy");
+    file_put_contents("$tmp/fx/next-uuid", 'f0f0f0f0-1111-2222-3333-999999999999');
+    $before = (string) file_get_contents("$tmp/targets.ini");
+    $r = $fmt(['disk' => $key('sdhn'), 'name' => 'Unclean']);
+    $exit = backupFormatJob([(string) ($r['id'] ?? '')]);
+    unlink("$tmp/fx/umount-busy");
+    $j = $journal((string) ($r['id'] ?? ''));
+    same('format job (review S10): the disk did not let go cleanly after the marker (only detached) - failed at that step, no target written',
+        [1, 'failed', ['step' => 'marker'], 'marker', false, true], [$exit, $j['result'], $j['reason_params'], $j['stage'], $j['in_targets'], file_get_contents("$tmp/targets.ini") === $before]);
+    exec('rm -rf ' . escapeshellarg("$tmp/root") . '/*; rm -rf ' . escapeshellarg("$tmp/diskdata"));
+    file_put_contents("$tmp/mounts", "rootfs / rootfs rw 0 0\n");
+    $calls();
+    $disk('sdho');
+    touch("$tmp/fx/ini-link");
+    file_put_contents("$tmp/fx/next-uuid", 'f0f0f0f0-1111-2222-3333-aaaaaaaaaaaa');
+    $r = $fmt(['disk' => $key('sdho'), 'name' => 'No ini']);
+    $jid = (string) ($r['id'] ?? '');
+    $exit = backupFormatJob([$jid]);
+    unlink("$tmp/fx/ini-link");
+    $j = $journal($jid);
+    $ini = is_link("$tmp/targets.ini") ? (string) file_get_contents("$tmp/targets.real") : '';
+    @unlink("$tmp/targets.ini");
+    @rename("$tmp/targets.real", "$tmp/targets.ini");
+    same('format job (review S10): targets.ini cannot be written at the very end (a link) - failed at the step «target», said so; the file as it was, the journal knows no target',
+        [1, 'failed', 'target_format_write', 'target', false, true], [$exit, $j['result'], $j['reason'], $j['stage'], $j['in_targets'], $ini === $before]);
+    $calls();
+    // the disk it left: formatted, this formatting's marker, no repository, nothing in the folder, never in targets.ini - unfinished
+    $lo = 'USO-' . substr($jid, 0, 4);
+    $un = function (array $m, array $files = []) use ($tmp, $marker, $disk, $sig, $gpt, $lo, $jid, $sid, &$ctx): array {
+        exec('rm -rf ' . escapeshellarg("$tmp/markers/un"));
+        $marker('un', $m + ['id' => $jid, 'server_id' => $sid, 'server_name' => 'Tower']);
+        mkdir("$tmp/markers/un/" . TARGET_REPO_DIR);
+        foreach ($files as $f) {
+            touch("$tmp/markers/un/" . TARGET_REPO_DIR . "/$f");
+        }
+        $ctx['markers']['aaaa-5555'] = "$tmp/markers/un";
+        $GLOBALS['formatCtx'] = $ctx;
+        $disk('sdho', ['sigs' => $gpt, 'parts' => [['sigs' => [$sig('xfs', $lo, 'aaaa-5555')], 'entry' => $lo]]]);
+        foreach (targetDiskCandidates(true, backupFormatLookCtx()) as $c) {
+            if ($c['dev'] === 'sdho') {
+                return [$c['verdict']['state'] ?? $c['why'], $c['verdict']['unfinished'] ?? null, $c['verdict']['uso']['whose'] ?? null];
+            }
+        }
+        return [];
+    };
+    $a = $un([]);
+    $b = $un(['repo' => str_repeat('ef', 16)]);
+    $c = $un([], ['kopia.repository.f']);
+    backupFormatJournalWrite(['in_targets' => true] + $journal($jid));
+    $d4 = $un([]);
+    backupFormatJournalWrite(['in_targets' => false] + $journal($jid));
+    same('format verdict (review S6): what a formatting that did not end left is «unfinished» only while nothing a backup could have written is on it - its marker without a '
+        . 'repository and an empty folder; a marker that names a repository, a file in the repository\'s folder, a journal that reached targets.ini: the office\'s own disk '
+        . '(its own word needed), never «simply format again»',
+        [['unfinished', $jid, null], ['uso', null, 'mine'], ['uso', null, 'mine'], ['uso', null, 'mine']], [$a, $b, $c, $d4]);
+    same('format (review S6): such a disk with copies on it is not formatted without the word for exactly that', 'target_format_confirm {"state":"uso"}',
+        (function () use ($un, $fmt) {
+            $un(['repo' => str_repeat('ef', 16)]);
+            $k = '';
+            foreach (targetDiskCandidates(true, backupFormatLookCtx()) as $c) {
+                $k = $c['dev'] === 'sdho' ? (string) $c['key'] : $k;
+            }
+            return $fmt(['disk' => $k, 'name' => 'Again']);
+        })());
+    $disk('sdhp');
+    $GLOBALS['formatLaunch'] = function (): void { throw new Problem('at_failed'); };
+    $n = count(glob("$tmp/journal/format-*.json"));
+    $r = $fmt(['disk' => $key('sdhp'), 'name' => 'No atd']);
+    $GLOBALS['formatLaunch'] = function (string $job, array $args) use (&$launched): void { $launched[] = [$job, array_slice($args, 2)]; };
+    $newest = backupFormatJournals()[0] ?? [];
+    same('format (review S10): the job could not be handed to atd - said so, its journal refused (never left «queued»), a formatting may start again',
+        ['at_failed', 1, 'refused', 'at_failed', null], [$r, count(glob("$tmp/journal/format-*.json")) - $n, $newest['result'] ?? null, $newest['reason'] ?? null, backupFormatRunning()]);
+    backupFormatJournalWrite(['result' => 'running', 'pid' => getmypid(), 'stage' => 'wipe'] + $newest);
+    same('format (review, nit): a journal whose pid now belongs to another process (this one - not that job) is not «alive»: interrupted, not «formatting» for ever',
+        'interrupted', backupTargetFormatJob(['id' => (string) $newest['id']])['job']['result']);
+
+    // --- leftover: one switch
+    $disk('sdhq', ['nonzero' => 'start']);
+    $kq = $key('sdhq');
+    $GLOBALS['formatLeftover'] = false;
+    $off = [backupTargetDisks([])['leftover_allowed'], $fmt(['disk' => $kq, 'name' => 'Left', 'leftover_ok' => true])];
+    unset($GLOBALS['formatLeftover']);
+    same('format (leftover): never «empty» - without the word for exactly that it asks for it (its own key, not «empty it on a PC»); with the switch off it is refused whatever is sent, '
+        . 'and the page is told so',
+        ['leftover', 'target_format_confirm {"state":"leftover"}', [false, 'target_format_not_empty {"state":"leftover"}'], true],
+        [$list()['sdhq']['verdict']['state'], $fmt(['disk' => $kq, 'name' => 'Left']), $off, backupTargetDisks([])['leftover_allowed']]);
+    same('format (review): none of all this wrote to a disk', [], $wrote($calls()));
+
+    // ================================================================ a target taken out of targets.ini - never a wipe
+    $all = backupReadTargets("$tmp/targets.ini");
+    $rid = (string) array_key_first(array_filter($all, fn ($t) => $t['name'] === 'Second'));
+    $others = array_diff_key($all, [$rid => 1]);
+    $rm = fn (array $r) => $ask(fn () => backupTargetRemove($r));
+    $lock = fopen("$tmp/state/lock", 'a');
+    flock($lock, LOCK_EX);
+    $busy1 = $rm(['id' => $rid]);
+    flock($lock, LOCK_UN);
+    fclose($lock);
+    $hold = targetBusyTake($rid, $ctx);
+    $busy2 = $rm(['id' => $rid]);
+    targetBusyFree($hold);
+    same('target_remove: refused while the engine\'s lock is held (a backup, the setup, a restore) and while the target itself is in use; an unknown id, a wrong shape - nothing changed',
+        ['backup_running', 'target_remove_busy {"name":"Second"}', 'unknown_target {"target":"00000000"}', 'bad_request', true],
+        [$busy1, $busy2, $rm(['id' => '00000000']), $rm(['id' => '../x']), backupReadTargets("$tmp/targets.ini") == $all]);
+    file_put_contents("$tmp/state/target-$rid/result.json", '{"v":1}');
+    $r = $rm(['id' => $rid]);
+    same('target_remove: the target is out of targets.ini - every other target exactly as it was; its state folder stays, no tool was called (nothing on any disk touched), '
+        . 'the lock free, his page\'s rows without it',
+        [true, false, true, true, [], false, false],
+        [$r['ok'] ?? false, isset(backupReadTargets("$tmp/targets.ini")[$rid]), backupReadTargets("$tmp/targets.ini") == $others, is_file("$tmp/state/target-$rid/result.json"), $calls(),
+         flockHeld("$tmp/state/lock"), in_array($rid, array_column($r['targets'] ?? [], 'id'), true)]);
+    $marker('gone', ['id' => $rid, 'server_id' => $sid, 'server_name' => 'Tower', 'repo' => str_repeat('ab', 16)]);
+    $ctx['markers']['aaaa-6666'] = "$tmp/markers/gone";
+    $GLOBALS['formatCtx'] = $ctx;
+    $lr = 'USO-' . substr($rid, 0, 4);
+    $disk('sdhr', ['sigs' => $gpt, 'parts' => [['sigs' => [$sig('xfs', $lr, 'aaaa-6666')], 'entry' => $lr, 'uuid' => 'aaaa-6666']]]);
+    $row = $list()['sdhr'];
+    same('target_remove: afterwards its disk is this server\'s own disk that is no target - offered, and formatted only on the word for exactly that; removing it again: unknown',
+        [true, 'uso', 'mine', 'target_format_confirm {"state":"uso"}', "unknown_target {\"target\":\"$rid\"}"],
+        [$row['offered'], $row['verdict']['state'] ?? null, $row['verdict']['uso']['whose'] ?? null, $fmt(['disk' => (string) $row['key'], 'name' => 'Back']), $rm(['id' => $rid])]);
+    file_put_contents("$tmp/drop.ini", "# mine\n[other]\nx = 1\n\n[target \"aaaa0001\"]\nkind = usb\n# a note\nname = A\n\n[target \"bbbb0002\"]\nkind = folder\nname = B\n\n[target \"aaaa0001\"]\nname = twice\n");
+    same('target_remove: the file\'s writer takes exactly that target\'s sections (also one written twice) - comments, other sections and targets stay line for line; '
+        . 'an id that is not there, a missing file: true and nothing written; a link: false',
+        [true, "# mine\n[other]\nx = 1\n\n[target \"bbbb0002\"]\nkind = folder\nname = B\n", true, true, false],
+        [backupTargetDrop('aaaa0001', "$tmp/drop.ini"), file_get_contents("$tmp/drop.ini"), backupTargetDrop('cccc0003', "$tmp/drop.ini"), backupTargetDrop('cccc0003', "$tmp/none.ini"),
+         symlink("$tmp/drop.ini", "$tmp/drop.link") && backupTargetDrop('bbbb0002', "$tmp/drop.link")]);
+
     // ================================================================ the plugged disks for his page (sysfs names only)
     $rows = [];
     exec('rm -rf ' . escapeshellarg("$tmp/devdisk/by-id") . '/* ' . escapeshellarg("$tmp/sys") . '/*');
@@ -79430,14 +79789,17 @@ SH);
     // ================================================================ the wiring
     $desk = desks()['backup'] ?? [];
     $sh = (string) file_get_contents(OFFICE_DIR . '/plugin/scripts/agent.sh');
-    same('format: his three actions and the job are registered; the array stop ends the job by its RAM marker (TERM); the RAM folder\'s audit knows the marker',
-        [true, true, true, true, true, true],
-        [isset($desk['actions']['target_disks']), isset($desk['actions']['target_format']), isset($desk['actions']['target_format_job']), isset($desk['jobs']['backup-format']),
-         str_contains($sh, '"$RUN/format.open"'), (bool) array_filter(array_keys(RUNDIR_FILES), fn ($k) => str_contains((string) $k, 'format\.open'))]);
+    $plg = (string) file_get_contents(OFFICE_DIR . '/plugin/unraid-secretary-office.plg');
+    same('format: his four actions and the job are registered; the array stop ends the job by its RAM marker (TERM); the RAM folder\'s audit knows the marker; '
+        . 'the plugin\'s install and remove wait for a formatting like for every long job',
+        [true, true, true, true, true, true, 2],
+        [isset($desk['actions']['target_disks']), isset($desk['actions']['target_format']), isset($desk['actions']['target_format_job']) && isset($desk['actions']['target_remove']), isset($desk['jobs']['backup-format']),
+         str_contains($sh, '"$RUN/format.open"'), (bool) array_filter(array_keys(RUNDIR_FILES), fn ($k) => str_contains((string) $k, 'format\.open')),
+         substr_count($plg, 'moverelli|backup-format)( |')]);
     $src = (string) file_get_contents(OFFICE_DIR . '/agent/desks/backup-format.php') . file_get_contents(OFFICE_DIR . '/agent/lib/targetdisk.php');
     same('format: no writing tool is called but through the job\'s one door (backupFormatTool: the device checked against the handle first), and none in the library',
         [0, 0], [preg_match_all('/run\(\[[^\]]*(wipefs\', \'-a|sgdisk|mkfs)/', $src), preg_match_all('/(sgdisk|mkfs\.|\'-a\')/', (string) file_get_contents(OFFICE_DIR . '/agent/lib/targetdisk.php'))]);
-    foreach (['formatCtx', 'formatDir', 'formatRunDir', 'formatLaunch'] as $g) {
+    foreach (['formatCtx', 'formatDir', 'formatRunDir', 'formatLaunch', 'formatLeftover'] as $g) {
         unset($GLOBALS[$g]);
     }
     exec('rm -rf ' . escapeshellarg($tmp));

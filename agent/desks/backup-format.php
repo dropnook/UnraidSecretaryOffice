@@ -6,11 +6,12 @@ declare(strict_types=1);
  * The rules of «who is offered» and «what is empty» live in agent/lib/targetdisk.php; here are Mr. Backupsy's actions
  * and the one job that ever writes to a disk the office does not know yet.
  *
- *   backup.target_disks {wake?}       the USB disks, each with why it is not offered or with its verdict and its `key`
- *   backup.target_format {disk, mode, name, leftover_ok?, wipe_uso?}
+ *   backup.target_disks {wake?, hint?}  the USB disks, each with why it is not offered or with its verdict and its `key`
+ *   backup.target_format {disk, hint?, mode, name, leftover_ok?, wipe_uso?}
  *                                     checks everything anew, writes the journal (`queued`) and hands
  *                                     `php agent.php job backup-format <id>` to atd - never the agent's child
  *   backup.target_format_job {id}     the journal as the page shows it; a job that is gone is written down as interrupted
+ *   backup.target_remove {id}         takes a target out of targets.ini - nothing on its disk or in its folder is touched
  *
  * The job holds the engine's lock from its first look to the entry in targets.ini ({holder: backup, mode: format}: no
  * backup, setup or restore beside it; a scheduled backup starting meanwhile is skipped as busy) and names itself in
@@ -21,10 +22,13 @@ declare(strict_types=1);
  *   1. the disk is opened ONCE, by its /dev/disk/by-id name, and locked (flock) - the handle stays open to the end: the
  *      kernel gives that disk's name (sdX) to no other disk meanwhile, a pulled one only fails;
  *   2. every tool is given the node whose device number is the handle's - checked again before each writing call;
- *   3. on that handle the disk is asked again: its by-id name, size, model, serial, every signature on it and on each
- *      partition, the first and last MiB - the key the page sent must come out the same, and nothing of the «never
- *      offered» list may have become true (mounted, held, a pool's, a VM's, a target). Anything else: refused, nothing
- *      written;
+ *   3. on that handle the disk is asked again: its by-id name, the USB port, size, model, serial, every signature on it
+ *      and on each partition, where a first partition usually begins, the first 16 MiB and the last MiB (of a disk that
+ *      is not zeros: the hash of what was read) - the key the page sent must come out the same, and nothing of the
+ *      «never offered» list may have become true (mounted, held, open in another process, a pool's, a VM's, a target).
+ *      Anything else: refused, nothing written. (The signatures are asked by the node's path, not through the handle:
+ *      the device number of that path is compared with the handle's before and after.)
+ *   A job that starts later than FORMAT_QUEUE_MAX after the click does nothing (the user's word was for then).
  *   4. only then `wipefs -a` (which itself refuses a device in use), a new GPT with ONE partition, XFS labelled
  *      USO-<first 4 of the target's id>.
  * No typed serial. The log names model, size and the serial's last four characters only.
@@ -34,8 +38,9 @@ declare(strict_types=1);
  * in targets.ini without a repository yet (`no_repo`) - the Consultant creates it next. The unencrypted mode (a ZFS
  * pool) is refused here (target_format_mode) until it is built.
  *
- * A formatting that did not end (the array stopped, a pulled cable, a reboot) leaves its journal with `wiped`: the
- * disk as it left it is recognised (verdict `unfinished`) and may simply be formatted again.
+ * A formatting that did not end (the array stopped - agent.sh's TERM ends the running tool and the job gives the lock
+ * back -, a pulled cable, a reboot) leaves its journal with `wiped`: the disk as it left it is recognised (verdict
+ * `unfinished`) and may simply be formatted again - as long as nothing a backup could have written is on it.
  * $GLOBALS['formatCtx'], ['formatDir'], ['formatLaunch']: the tests' own places and stand-ins.
  */
 
@@ -43,6 +48,14 @@ const FORMAT_MODES    = ['kopia'];                  // 'files' (the unencrypted 
 const FORMAT_STAGES   = ['check', 'wipe', 'partition', 'mkfs', 'marker', 'target'];
 const FORMAT_JOURNALS = 30;                         // journals looked at for a formatting that did not end
 const FORMAT_SEEN_EVERY = 60.0;                     // s: the tick's look at the plugged USB disks (sysfs names only)
+const FORMAT_QUEUE_MAX = 300;                       // s: a queued job older than this never formats (atd down, a clock step)
+const FORMAT_LEFTOVER  = true;                      // the ONE switch: may a `leftover` disk be formatted on the user's own word at all?
+
+/** May a disk that is neither empty nor recognised (`leftover`) be formatted on the user's word? (the one switch; the tests') */
+function backupFormatLeftoverAllowed(): bool
+{
+    return (bool) ($GLOBALS['formatLeftover'] ?? FORMAT_LEFTOVER);
+}
 
 /** His folder in the data folder (root only), shared with his let-go's journals */
 function backupFormatDir(): string
@@ -100,14 +113,19 @@ function backupFormatJournals(): array
     return $out;
 }
 
-/** Is a journal's job alive? (its pid running agent.php) */
+/** Is a journal's job alive? (its pid running exactly this job - a pid given to another process later is not it) */
 function backupFormatAlive(array $j): bool
 {
     $pid = (int) ($j['pid'] ?? 0);
-    return $pid > 1 && str_contains((string) @file_get_contents("/proc/$pid/cmdline", false, null, 0, 4096), 'agent.php');
+    $cmd = $pid > 1 ? ' ' . str_replace("\0", ' ', (string) @file_get_contents("/proc/$pid/cmdline", false, null, 0, 4096)) : '';
+    return str_contains($cmd, 'agent.php job backup-format ' . ($j['id'] ?? '?') . ' ');
 }
 
-/** A formatting under way: queued (for at most 2 min) or running and alive - its journal, else null */
+/**
+ * A formatting under way: queued (for at most 2 min) or running and alive - its journal, else null. The queue's age
+ * is wall-clock time on purpose: it is compared across processes (the click's agent, the job, the page's poll), and
+ * the monotonic clock is no common one - a clock step can only make a queued job look dead early (then it refuses).
+ */
 function backupFormatRunning(): ?array
 {
     foreach (backupFormatJournals() as $j) {
@@ -132,7 +150,8 @@ function backupFormatView(array $j): array
 /** The context of a look: the tests' places, and the formattings of this server that did not end */
 function backupFormatLookCtx(): array
 {
-    return backupFormatCtx() + ['journals' => array_values(array_filter(backupFormatJournals(), fn ($j) => ($j['wiped'] ?? null) === true && ($j['result'] ?? '') !== 'done'))];
+    return backupFormatCtx() + ['journals' => array_values(array_filter(backupFormatJournals(),
+        fn ($j) => ($j['wiped'] ?? null) === true && ($j['result'] ?? '') !== 'done' && ($j['in_targets'] ?? null) !== true))];
 }
 
 /** A row of targetDiskCandidates() as the page gets it (the kernel's facts and the by-id name stay here) */
@@ -141,17 +160,31 @@ function backupFormatDiskView(array $row): array
     return array_diff_key($row, ['disk' => 1, 'by_id' => 1]);
 }
 
+/** A request's optional disk hint (the list's `hint`), '' without */
+function backupFormatHint(array $r): string
+{
+    $hint = optText($r, 'hint');
+    if ($hint !== '' && !preg_match('/^usb-[0-9a-f]{12}$/D', $hint)) {
+        throw new Problem('bad_request');
+    }
+    return $hint;
+}
+
 /**
- * backup.target_disks {wake?} - the USB disks for «a new backup target». A click, never the tick: lsblk, and for every
- * disk that may be offered a read-only look at its signatures. A disk Unraid calls spun down is not read without
- * `wake: true` (`asleep`). What is plugged in now counts as seen from here on (the «new disk» note ends).
+ * backup.target_disks {wake?, hint?} - the USB disks for «a new backup target». A click, never the tick: lsblk, and
+ * for every disk that may be offered a read-only look at its signatures. A disk Unraid calls spun down is not read
+ * without `wake: true` (`asleep`) - with `hint` only that one disk is woken, the others stay asleep. What is plugged
+ * in now counts as seen from here on (the «new disk» note ends). `leftover_allowed`: the one switch for the
+ * `leftover` state - false: the page never offers such a disk (and the formatting refuses it whatever is sent).
  */
 function backupTargetDisks(array $r): array
 {
     $ctx = backupFormatLookCtx();
-    $disks = array_map('backupFormatDiskView', targetDiskCandidates(optBool($r, 'wake'), $ctx));
+    $hint = backupFormatHint($r);
+    $wake = optBool($r, 'wake');
+    $disks = array_map('backupFormatDiskView', targetDiskCandidates($wake && $hint !== '' ? $hint : $wake, $ctx));
     backupUsbSeen(true);
-    return ['ok' => true, 'disks' => $disks, 'modes' => FORMAT_MODES, 'min_bytes' => TARGET_MIN_BYTES,
+    return ['ok' => true, 'disks' => $disks, 'modes' => FORMAT_MODES, 'min_bytes' => TARGET_MIN_BYTES, 'leftover_allowed' => backupFormatLeftoverAllowed(),
             'server' => ['known' => targetServerId($ctx) !== null, 'name' => hostname()],
             'targets' => ['n' => count(backupReadTargets($ctx['targets_file'] ?? null)), 'max' => BACKUP_TARGETS_MAX],
             'job' => ($run = backupFormatRunning()) !== null ? backupFormatView($run) : null];
@@ -167,7 +200,11 @@ function backupFormatName(array $r): string
     return $name;
 }
 
-/** Why a looked-at disk may not be formatted with what the request says - null: it may */
+/**
+ * Why a looked-at disk may not be formatted with what the request says - null: it may. `leftover` and the office's own
+ * disk need the user's word for exactly that state (target_format_confirm - the page asks with that state's own
+ * sentence); `leftover` not at all while its switch is off.
+ */
 function backupFormatRefusal(array $row, bool $leftoverOk, bool $wipeUso): ?array
 {
     if (!$row['offered']) {
@@ -175,9 +212,8 @@ function backupFormatRefusal(array $row, bool $leftoverOk, bool $wipeUso): ?arra
     }
     $state = (string) ($row['verdict']['state'] ?? 'unreadable');
     return match (true) {
-        !in_array($state, TARGET_FORMAT_STATES, true) => ['target_format_not_empty', ['state' => $state]],
-        $state === 'leftover' && !$leftoverOk => ['target_format_not_empty', ['state' => $state]],
-        $state === 'uso' && !$wipeUso => ['target_format_not_empty', ['state' => $state]],
+        !in_array($state, TARGET_FORMAT_STATES, true), $state === 'leftover' && !backupFormatLeftoverAllowed() => ['target_format_not_empty', ['state' => $state]],
+        $state === 'leftover' && !$leftoverOk, $state === 'uso' && !$wipeUso => ['target_format_confirm', ['state' => $state]],
         default => null,
     };
 }
@@ -197,9 +233,10 @@ function backupFormatNewId(array $targets, array $ctx): string
 }
 
 /**
- * backup.target_format {disk: <key>, mode: 'kopia', name, leftover_ok?: bool, wipe_uso?: bool} - on the user's
+ * backup.target_format {disk: <key>, hint?, mode: 'kopia', name, leftover_ok?: bool, wipe_uso?: bool} - on the user's
  * «format»: everything is looked at anew (the disk by the key the page showed - a disk that changed has another key
  * and is not found), the journal written, the job handed to atd. Nothing is written to any disk here.
+ * No sleeping disk is woken for it but the one the page names by its `hint` (never the other USB disks).
  */
 function backupTargetFormat(array $r): array
 {
@@ -214,6 +251,7 @@ function backupTargetFormat(array $r): array
     $name = backupFormatName($r);
     $leftoverOk = optBool($r, 'leftover_ok');
     $wipeUso = optBool($r, 'wipe_uso');
+    $hint = backupFormatHint($r);
     $ctx = backupFormatLookCtx();
     if (backupFormatRunning() !== null) {
         throw new Problem('target_format_running');
@@ -234,9 +272,11 @@ function backupTargetFormat(array $r): array
         }
     }
     $row = null;
-    foreach (targetDiskCandidates(true, $ctx) as $c) {
-        if ($c['key'] === $key) {
-            $row = $c;
+    foreach ($hint !== '' ? [false, $hint] : [false] as $wake) {           // first what is awake anyway; then, asleep, only the disk meant
+        foreach ($row === null ? targetDiskCandidates($wake, $ctx) : [] as $c) {
+            if ($c['key'] === $key) {
+                $row = $c;
+            }
         }
     }
     if ($row === null) {
@@ -299,12 +339,13 @@ function backupFormatBusy(array $ctx): ?string
 }
 
 /**
- * The engine's lock for the formatting, like the let-go's and Mr. Restori's: state/lock opened for appending, taken
- * without waiting, touched, noted in state/lock-holder.json as {holder: backup, mode: format}. Busy: the key instead.
+ * The engine's lock for the formatting (and for taking a target out of targets.ini), like the let-go's and Mr.
+ * Restori's: state/lock opened for appending, taken without waiting, touched, noted in state/lock-holder.json as
+ * {holder: backup, mode: format}. Busy: the key instead.
  *
  * @return resource|string
  */
-function backupFormatLockTake(array $ctx): mixed
+function backupFormatLockTake(array $ctx, string $mode = 'format'): mixed
 {
     if ($busy = backupFormatBusy($ctx)) {
         return $busy;
@@ -314,7 +355,7 @@ function backupFormatLockTake(array $ctx): mixed
         @mkdir($state, 0700, true);
     }
     $file = "$state/lock";
-    $h = is_link($file) || is_link($state) ? false : @fopen($file, 'a');
+    $h = is_link($file) || is_link($state) ? false : @fopen($file, 'ae');        // close-on-exec: no tool the job runs inherits the pool's lock file
     if (!$h) {
         return 'backup_running';
     }
@@ -324,7 +365,7 @@ function backupFormatLockTake(array $ctx): mixed
     }
     @touch($file);
     try {
-        writeAtomic("$state/lock-holder.json", jsonEncode(['holder' => 'backup', 'mode' => 'format', 'what' => '', 'run' => '',
+        writeAtomic("$state/lock-holder.json", jsonEncode(['holder' => 'backup', 'mode' => $mode, 'what' => '', 'run' => '',
             'pid' => getmypid(), 'started' => time(), 'version' => AGENT_VERSION]), 0600, 0, 0);
     } catch (Throwable $e) {
         logLine('Mr. Backup: could not note the lock\'s holder: ' . $e->getMessage());        // the lock itself stays the truth
@@ -362,7 +403,10 @@ function backupFormatMarker(?string $id): void
 
 /**
  * php agent.php job backup-format <id> - run by the host's atd (backupTargetFormat()). Takes the engine's lock or is
- * refused (busy - exit 75, nothing touched), formats, gives the lock back whatever happens.
+ * refused (busy - exit 75, nothing touched), formats, gives the lock back whatever happens. A job that starts long
+ * after the click (atd was down, the clock stepped) does nothing: the user's word was for then. TERM (agent.sh at
+ * the array stop), INT and HUP end the running tool and the job the ordinary way - the journal says `interrupted`,
+ * the lock, its note and the RAM marker are given back (no child is left holding a file on the pool).
  */
 function backupFormatJob(array $args): int
 {
@@ -372,32 +416,71 @@ function backupFormatJob(array $args): int
         logLine('Mr. Backup: job backup-format - nothing to do (no such formatting queued)');       // atd's output goes nowhere: the log says it
         return 1;
     }
-    $ctx = backupFormatLookCtx();
-    $lock = backupFormatLockTake($ctx);
-    if (!is_resource($lock)) {
-        backupFormatJournalWrite(['result' => 'refused', 'reason' => $lock, 'finished' => time()] + $j);
-        logLine("Mr. Backup: formatting for target $id refused ($lock)");
-        return 75;
-    }
-    $j = ['result' => 'running', 'started' => time(), 'pid' => getmypid()] + $j;
-    backupFormatJournalWrite($j);
-    backupFormatMarker($id);
-    try {
-        backupFormatRun($j, $ctx);
-        $j = ['result' => 'done', 'finished' => time()] + $j;
-        backupFormatJournalWrite($j);
-        logLine("Mr. Backup: target $id - its USB disk is formatted ({$j['label']}) and in targets.ini; the repository comes next");
-        return 0;
-    } catch (Throwable $e) {
-        $j = ['result' => 'failed', 'reason' => $e instanceof Problem ? $e->key : 'internal',
-              'reason_params' => $e instanceof Problem ? $e->params : ['detail' => mb_substr($e->getMessage(), 0, 300)], 'finished' => time()] + $j;
-        backupFormatJournalWrite($j);
-        logLine("Mr. Backup: formatting for target $id failed at step " . ($j['stage'] ?? '-') . ': ' . ($e instanceof Problem ? $e->key . ' ' . jsonEncode($e->params) : $e->getMessage())
-            . (($j['wiped'] ?? false) ? '' : ' - nothing was written to the disk'));
+    $age = time() - (int) ($j['created'] ?? 0);              // wall clock: the click was another process's (backupFormatRunning())
+    if ($age > FORMAT_QUEUE_MAX || $age < -60) {
+        backupFormatJournalWrite(['result' => 'refused', 'reason' => 'target_format_stale', 'finished' => time()] + $j);
+        logLine("Mr. Backup: formatting for target $id refused - its job started $age s after the click (nothing was written to the disk)");
         return 1;
+    }
+    $ctx = backupFormatLookCtx();
+    $GLOBALS['formatStop'] = false;
+    $signals = [];
+    $async = null;
+    if (function_exists('pcntl_signal') && function_exists('pcntl_async_signals')) {
+        $async = pcntl_async_signals(true);
+        foreach ([SIGTERM, SIGINT, SIGHUP] as $sig) {
+            $signals[$sig] = pcntl_signal_get_handler($sig);
+            pcntl_signal($sig, function (): void {
+                $GLOBALS['formatStop'] = true;               // the tool's loop and the steps between the tools look at it
+            });
+        }
+    }
+    $lock = null;
+    try {
+        $lock = backupFormatLockTake($ctx);
+        if (!is_resource($lock)) {
+            backupFormatJournalWrite(['result' => 'refused', 'reason' => $lock, 'finished' => time()] + $j);
+            logLine("Mr. Backup: formatting for target $id refused ($lock)");
+            return 75;
+        }
+        $j = ['result' => 'running', 'started' => time(), 'pid' => getmypid()] + $j;
+        backupFormatJournalWrite($j);
+        backupFormatMarker($id);
+        try {
+            backupFormatRun($j, $ctx);
+            $j = ['result' => 'done', 'finished' => time()] + $j;
+            backupFormatJournalWrite($j);
+            logLine("Mr. Backup: target $id - its USB disk is formatted ({$j['label']}) and in targets.ini; the repository comes next");
+            return 0;
+        } catch (Throwable $e) {
+            $stopped = $e instanceof Problem && $e->key === 'target_format_interrupted';
+            $j = ['result' => $stopped ? 'interrupted' : 'failed', 'reason' => $e instanceof Problem ? $e->key : 'internal',
+                  'reason_params' => $e instanceof Problem ? $e->params : ['detail' => mb_substr($e->getMessage(), 0, 300)], 'finished' => time()] + $j;
+            backupFormatJournalWrite($j);
+            logLine("Mr. Backup: formatting for target $id " . ($stopped ? 'was stopped from outside' : 'failed') . ' at step ' . ($j['stage'] ?? '-') . ': '
+                . ($e instanceof Problem ? $e->key . ' ' . jsonEncode($e->params) : $e->getMessage()) . (($j['wiped'] ?? false) ? '' : ' - nothing was written to the disk'));
+            return 1;
+        }
     } finally {
-        backupFormatLockRelease($lock, $ctx);
-        backupFormatMarker(null);
+        if (is_resource($lock)) {
+            backupFormatLockRelease($lock, $ctx);
+            backupFormatMarker(null);
+        }
+        foreach ($signals as $sig => $was) {
+            pcntl_signal($sig, $was);
+        }
+        if ($async !== null) {
+            pcntl_async_signals($async);
+        }
+        $GLOBALS['formatStop'] = false;
+    }
+}
+
+/** Asked to end (TERM at the array stop)? Then nothing more is started: the Problem the job writes down as «interrupted» */
+function backupFormatStopCheck(string $step): void
+{
+    if (!empty($GLOBALS['formatStop'])) {
+        throw new Problem('target_format_interrupted', ['step' => $step]);
     }
 }
 
@@ -409,19 +492,65 @@ function backupFormatSame(string $node, array $pin): bool
     return $st !== false && $st['rdev'] === $pin['rdev'] && ($pin['rdev'] !== 0 || ($st['dev'] === $pin['dev'] && $st['ino'] === $pin['ino']));
 }
 
-/** One of the formatting's tools; a failure ends it (the step in the Problem, what the tool said in the log only) */
+/**
+ * One of the formatting's tools; a failure ends it (the step in the Problem, what the tool said in the log only).
+ * Run here and not through run(): the job must be able to end the tool when it is asked to end itself (TERM at the
+ * array stop - mkfs may take long, and a tool left running would go on writing with nobody watching): TERM to the
+ * tool, KILL two seconds later, then target_format_interrupted. The wait is on the monotonic clock.
+ */
 function backupFormatTool(array $cmd, int $wait, string $step, array $ctx, bool $must = true): int
 {
     if (targetTestRun() && !isset($ctx['bin'])) {
         throw new Problem('internal');                      // a test never reaches a real tool
     }
+    backupFormatStopCheck($step);
     $cmd[0] = targetBin($cmd[0], $ctx);
-    [$exit, $out, $err] = run($cmd, $wait);
-    if ($exit !== 0 && $must) {
-        logLine('Mr. Backup: formatting - ' . basename($cmd[0]) . " ended with $exit: " . mb_substr(trim("$err $out"), 0, 300));
+    $pipes = [];
+    $proc = @proc_open($cmd, [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, '/',
+        ['PATH' => '/usr/local/sbin:/usr/sbin:/sbin:/usr/local/bin:/usr/bin:/bin', 'LC_ALL' => 'C', 'HOME' => '/root']);
+    $said = '';
+    $exit = 127;
+    $stopped = $late = false;
+    if (is_resource($proc)) {
+        stream_set_blocking($pipes[1], false);
+        stream_set_blocking($pipes[2], false);
+        $deadline = hrtime(true) + $wait * 1e9;
+        $kill = null;
+        while (true) {
+            foreach ([1, 2] as $fd) {
+                $chunk = (string) @fread($pipes[$fd], 65536);
+                $said = strlen($said) < 65536 ? $said . $chunk : $said;
+            }
+            $st = proc_get_status($proc);
+            if (!$st['running']) {
+                $exit = $st['signaled'] ? 128 + (int) $st['termsig'] : (int) $st['exitcode'];
+                break;
+            }
+            $now = hrtime(true);
+            if ($kill === null && (!empty($GLOBALS['formatStop']) || $now > $deadline)) {
+                $stopped = !empty($GLOBALS['formatStop']);
+                $late = !$stopped;
+                proc_terminate($proc, 15);
+                $kill = $now + 2e9;
+            } elseif ($kill !== null && $now > $kill) {
+                proc_terminate($proc, 9);
+                $kill = $now + 3600e9;
+            }
+            usleep(20000);
+        }
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        proc_close($proc);
+    }
+    if ($stopped) {
+        logLine('Mr. Backup: formatting - ' . basename($cmd[0]) . ' ended because the job was asked to end');
+        throw new Problem('target_format_interrupted', ['step' => $step]);
+    }
+    if (($exit !== 0 || $late) && $must) {
+        logLine('Mr. Backup: formatting - ' . basename($cmd[0]) . ($late ? " did not end within $wait s" : " ended with $exit") . ': ' . mb_substr(trim($said), 0, 300));
         throw new Problem('target_format_failed', ['step' => $step]);
     }
-    return $exit;
+    return $late ? 124 : $exit;
 }
 
 /**
@@ -476,13 +605,24 @@ function backupFormatRun(array &$j, array $ctx): void
         if ($d === null || targetDiskById($name, $ctx) !== $byId) {
             throw new Problem('target_format_changed');
         }
-        if ($no = targetDiskExcluded($d, targetDiskFacts($ctx), $ctx)) {
-            throw new Problem('target_format_excluded', ['why' => $no['why']]);
+        for ($try = 0; ; $try++) {
+            $no = targetDiskExcluded($d, targetDiskFacts($ctx), $ctx);
+            // open in another process: a monitor's glance (smartctl, udev's own blkid) is over in a moment - preclear, dd, a VM are not
+            if ($no === null || $no['why'] !== 'in_use' || !isset($no['params']['by']) || $try >= 2) {
+                break;
+            }
+            usleep(700000);
         }
+        if ($no !== null) {
+            throw $no['why'] === 'in_use' && isset($no['params']['by']) ? new Problem('target_format_busy', ['by' => $no['params']['by']])
+                : new Problem('target_format_excluded', ['why' => $no['why']]);
+        }
+        backupFormatStopCheck('check');
         $v = targetDiskVerdict($d, $ctx, $h);
-        if (!hash_equals((string) ($j['disk']['key'] ?? ''), targetDiskKey($d, $byId, $v)) || !backupFormatSame($node, $pin)) {
+        if (!hash_equals((string) ($j['disk']['key'] ?? ''), targetDiskKey($d, $byId, $v, targetDiskUsbPort($name, $ctx))) || !backupFormatSame($node, $pin)) {
             throw new Problem('target_format_changed');
         }
+        backupFormatStopCheck('check');
         if ($no = backupFormatRefusal(['offered' => true, 'verdict' => $v], ($j['leftover_ok'] ?? null) === true, ($j['wipe_uso'] ?? null) === true)) {
             throw new Problem($no[0], $no[1]);
         }
@@ -518,6 +658,7 @@ function backupFormatRun(array &$j, array $ctx): void
         $write(['partprobe', $node], 60, 'partition', false);
         $part = null;
         for ($until = hrtime(true) + 20e9; ($part = $partNode()) === null || !file_exists($part);) {
+            backupFormatStopCheck('partition');
             if (hrtime(true) > $until) {
                 throw new Problem('target_format_failed', ['step' => 'partition']);
             }
@@ -535,9 +676,10 @@ function backupFormatRun(array &$j, array $ctx): void
         $save(['stage' => 'marker', 'fs_uuid' => $uuid]);
         // the lock on the disk let go (udev left it alone meanwhile): its links are made now - the handle stays open
         flock($h, LOCK_UN);
-        backupFormatTool(['udevadm', 'trigger', '--action=change', "--sysname-match=$name*"], 30, 'marker', $ctx, false);
+        backupFormatTool(['udevadm', 'trigger', '--action=change', "--sysname-match=$name", "--sysname-match={$name}[0-9]*", "--sysname-match={$name}p[0-9]*"], 30, 'marker', $ctx, false);   // the disk and its partitions - not sdaa for sda
         backupFormatTool(['udevadm', 'settle', '--timeout=20'], 40, 'marker', $ctx, false);
         for ($until = hrtime(true) + 20e9; ($found = targetPartition($uuid, $ctx)) === null || @realpath($part) !== $found;) {
+            backupFormatStopCheck('marker');
             if (hrtime(true) > $until) {
                 throw new Problem('target_format_failed', ['step' => 'marker']);
             }
@@ -563,17 +705,18 @@ function backupFormatRun(array &$j, array $ctx): void
             throw new Problem('target_format_failed', ['step' => 'marker']);           // not written out for sure: not a target yet
         }
         // LAST: the target in targets.ini - a formatting that failed anywhere above leaves no target behind
+        backupFormatStopCheck('marker');
         $save(['stage' => 'target']);
         $keys = ['kind' => 'usb', 'mode' => 'kopia', 'name' => (string) $j['name'], 'created' => date('Y-m-d\TH:i'), 'config' => targetKopiaConfig($id),
                  'fs_uuid' => $uuid, 'disk_hint' => targetDiskHint($byId)];
         if (!backupTargetSet($id, $keys, $ctx['targets_file'] ?? null)) {
             throw new Problem('target_format_write', ['path' => 'targets.ini']);
         }
+        $save(['in_targets' => true]);               // from here the disk is a target's, whatever follows: never «unfinished» again
         $t = backupReadTargets($ctx['targets_file'] ?? null)[$id] ?? null;
         if ($t === null || !in_array($t['problem'], [null, 'no_repo'], true)) {
             throw new Problem('target_format_write', ['path' => 'targets.ini']);
         }
-        $save(['in_targets' => true]);
     } finally {
         if ($mount !== null) {
             targetUnmount($id, $ctx);
@@ -582,6 +725,57 @@ function backupFormatRun(array &$j, array $ctx): void
         flock($h, LOCK_UN);
         fclose($h);
     }
+}
+
+/**
+ * backup.target_remove {id} - a backup target taken out of targets.ini, and nothing else: its disk (the marker, the
+ * repository, every copy), its Kopia config file and its state folder stay exactly as they are - the office never
+ * wipes for a «remove». Afterwards its disk is the office's own disk of this server that is no target (verdict
+ * `uso`): it can be taken over again (Mr. Restori) or, on the user's word for exactly that, formatted anew.
+ * Refused while anything uses it: a formatting, the engine's lock (a backup, the setup, a restore), the target's own
+ * hold (the backup writes there, Mr. Restori reads it), a mount of its disk that does not let go cleanly.
+ */
+function backupTargetRemove(array $r): array
+{
+    $id = textField($r, 'id');
+    if (!preg_match(TARGET_ID_RE, $id)) {
+        throw new Problem('bad_request');
+    }
+    $ctx = backupFormatCtx();
+    $file = $ctx['targets_file'] ?? null;
+    $t = backupReadTargets($file)[$id] ?? throw new Problem('unknown_target', ['target' => $id]);
+    if (backupFormatRunning() !== null) {
+        throw new Problem('target_format_running');
+    }
+    $lock = backupFormatLockTake($ctx, 'remove');
+    if (!is_resource($lock)) {
+        throw new Problem($lock);
+    }
+    $busy = null;
+    try {
+        $busy = targetBusyTake($id, $ctx) ?? throw new Problem('target_remove_busy', ['name' => (string) $t['name']]);
+        // the office's own mount of its disk (kept between runs): let go the ordinary way, written out - or the target stays
+        if (($t['kind'] ?? '') === 'usb' && targetMountSource(targetMountPoint($id, $ctx), $ctx) !== null && !targetUnmount($id, $ctx)) {
+            throw new Problem('target_remove_busy', ['name' => (string) $t['name']]);
+        }
+        if (!backupTargetDrop($id, $file) || isset(backupReadTargets($file)[$id])) {
+            throw new Problem('target_format_write', ['path' => 'targets.ini']);
+        }
+    } finally {
+        targetBusyFree($busy);
+        backupFormatLockRelease($lock, $ctx);
+    }
+    logLine("Mr. Backup: target $id («" . mb_substr((string) $t['name'], 0, 60) . '», ' . ($t['kind'] ?? '?') . ') taken out of targets.ini - nothing on its disk or in its folder was touched');
+    $targets = backupTargetsState($ctx);
+    if (is_array($GLOBALS['backup'] ?? null) && !isset($GLOBALS['formatDir'])) {
+        $GLOBALS['backup'] = ['targets' => $targets] + $GLOBALS['backup'];
+        try {
+            writeAtomic(deskFile('backup'), jsonEncode($GLOBALS['backup']));
+        } catch (Throwable $e) {
+            logLine('Mr. Backup: could not write his state: ' . $e->getMessage());
+        }
+    }
+    return ['ok' => true, 'id' => $id, 'targets' => $targets];
 }
 
 // ===================================================================== for his page: the targets, the plugged disks

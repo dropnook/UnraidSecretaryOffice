@@ -231,11 +231,13 @@ function targetLookMarker(string $dev, string $uuid, array $ctx = []): ?array
  * folder's own entries - Kopia's index and log folders move with every upload; null: no such folder). The same look
  * mount: only ever an XFS that carries the office's label, read-only, without a log replay.
  *
- * @return array{marker: ?array, last_write: ?int}
+ * `repo_files`: how many entries the repository's folder holds (null: no such folder).
+ *
+ * @return array{marker: ?array, last_write: ?int, repo_files: ?int}
  */
 function targetLookFacts(string $dev, string $uuid, array $ctx = []): array
 {
-    $none = ['marker' => null, 'last_write' => null];
+    $none = ['marker' => null, 'last_write' => null, 'repo_files' => null];
     $root = $ctx['look_root'] ?? TARGET_LOOK_ROOT;
     $at = "$root/" . preg_replace('/[^0-9A-Fa-f-]/', '', $uuid);
     if (!preg_match('#^/[A-Za-z0-9/._-]{1,200}$#D', $dev) || (!isset($ctx['dev_root']) && !preg_match('#^/dev/[A-Za-z0-9/_-]{1,64}$#D', $dev))
@@ -254,17 +256,19 @@ function targetLookFacts(string $dev, string $uuid, array $ctx = []): array
         return $none;
     }
     try {
-        $last = null;
+        $last = $files = null;
         $repo = "$at/" . TARGET_REPO_DIR;
         if (is_dir($repo) && !is_link($repo)) {
             $last = (int) @filemtime($repo);
+            $files = 0;
             foreach (array_slice(@scandir($repo) ?: [], 0, 4096) as $e) {
                 if ($e !== '.' && $e !== '..') {
                     $last = max($last, (int) @filemtime("$repo/$e"));
+                    $files++;
                 }
             }
         }
-        return ['marker' => targetMarkerRead($at), 'last_write' => $last ?: null];
+        return ['marker' => targetMarkerRead($at), 'last_write' => $last ?: null, 'repo_files' => $files];
     } finally {
         [$u] = run([targetBin('umount', $ctx), $at], TARGET_MOUNT_WAIT);
         if ($u !== 0) {

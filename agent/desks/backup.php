@@ -100,6 +100,7 @@ desk('backup', [
         'target_disks'      => fn (array $r) => backupTargetDisks($r),
         'target_format'     => fn (array $r) => backupTargetFormat($r),          // hands the formatting to atd (job backup-format)
         'target_format_job' => fn (array $r) => backupTargetFormatJob($r),
+        'target_remove'     => fn (array $r) => backupTargetRemove($r),          // out of targets.ini only - never a wipe
         // a gone app's or VM's package into Ms. Dustdevil's storeroom (agent/desks/backup-gone.php)
         'package_aside' => fn (array $r) => backupPackageAside($r),
         // engine 2.62's nc_datadir_readable: Nextcloud's data folder root closed again after the dialog (agent/desks/backup-ncopen.php)

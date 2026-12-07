@@ -30,7 +30,7 @@ const CT_AU_UPDATE_WAIT = 1800;         // s `plugin update` may take (download,
 const CT_AU_PLUGIN_BIN  = '/usr/local/sbin/plugin';
 const CT_AU_DETAIL      = 300;          // characters of Unraid's answer kept
 // the .plg's own update guard (plugin/unraid-secretary-office.plg `jobs=`), when the installed .plg can't be read
-const CT_AU_JOBS_FALLBACK = '^((/usr)?(/bin/)?bash $dir/backup/(backup|setup)\.sh|([^ ]*/)?php $dir/agent/agent\.php job (restore|restore-drill|embycache|gather|moverelli)( |\$))';
+const CT_AU_JOBS_FALLBACK = '^((/usr)?(/bin/)?bash $dir/backup/(backup|setup)\.sh|([^ ]*/)?php $dir/agent/agent\.php job (restore|restore-drill|embycache|gather|moverelli|backup-format)( |\$))';
 // `plugin <method>` of anyone's: the plugin manager, a terminal, CA's own updater
 const CT_AU_PLUGIN_METHODS = ['install', 'update', 'remove', 'check', 'checkall', 'updateall', 'download'];
 
