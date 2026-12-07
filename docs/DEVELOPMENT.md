@@ -1634,20 +1634,55 @@ The same thing has the same word on every desk and text; grammar follows the wor
   history.jsonl's «main». **«Connect for restore» is read-only and his alone:** `repository connect filesystem
   --readonly --persist-credentials` (Kopia 0.23.1: `clientOptions.readonly`, writes refused «storage is read-only»)
   into `/config/uso-ro-<id>.config`, the disk mounted `ro` by the office for as long as it is read, remembered in
-  `data/restore/targets.json` (`{v: 1, connections, found, looked}`, exact shape) — **never in targets.ini, so no backup
-  run sees it**. The password: `apiSecretStash()` → RAM → Kopia's stdin (`TARGET_KOPIA_SH`); kept only by Kopia beside
+  `data/restore/targets.json` (`{v: 1, connections, found, places, looked}`, exact shape, changed only through
+  `rstChange()` under its own lock — the agent and a restore job both write it) — **never in targets.ini, so no backup
+  run sees it**. A second connect of a connected disk is refused (`restore_target_connected`), never a working
+  connection dropped for an unproven password. The password: `apiSecretStash()` → RAM → Kopia's stdin (`TARGET_KOPIA_SH`); kept only by Kopia beside
   its config file. **Before anything is believed** (`rstOpen()`): the target's lock shared (`targetBusyShare()` — readers
   together, never beside the engine's exclusive hold; the engine's `flock -n` sees them), the marker with this id at the
   mount and from inside the container, and the uniqueIDHex guard through this very config file (the recorded repository,
-  read-only for `ro-`, at the disk's path). The last reader unmounts what a reader mounted read-only. **The new-server
+  read-only for `ro-`, at the disk's path). The last reader unmounts what a reader mounted read-only (no `sync` for a
+  read-only mount). **A reader's mount is read-only, always** (`targetMountForRead()`, review S6): a read/write mount a
+  killed engine step left is taken down and put up `ro` when the reader is the only holder (its shared hold upgraded
+  for the moment), otherwise the request is refused (`restore_target_busy`). **Kept open between clicks** (S7): in the
+  agent — never in a job, a tool or a test — `rstClose()` keeps the target (lock held, disk mounted) for `RST_KEEP`
+  (45 s) after the last request, the desk's tick lets it go (`rstIdleTick()`); a kept one is reused only while its
+  disk is still the one mounted, and `rstDrop()` lets it go before a disconnect, a connect or a take-over, before the
+  Consultant takes the target, before the office starts a backup run itself (`rstDropIdle()`), and at the next tick
+  once a backup run is going (the engine takes a target alone at its step and never waits — a run that reaches that
+  step within the same tick still finds it busy and skips the target with its warning). The lock files are opened
+  close-on-exec (`fopen(…, 'ce')`): on PHP 8.4 a plain handle reaches every `proc_open` child, and a job launched
+  while a target was held would have kept the hold for its whole life. A row's
+  `reading` (held open here, or the running restore's steps name it) is the page's «being read» chip; Mr. Backupsy's
+  page showing it too is piece 4's. **Plugged disks without a look** (S8): `targetPlugged()` reads the device links
+  only (`/dev/disk/by-label/USO-xxxx` → `by-uuid`, USB by sysfs) — the state scan and `rsFit()` never run `lsblk`;
+  `targetLookDisks()` runs on the three clicks alone (look, connect, take over). **A restore that is stopped** (S2):
+  `docker exec` hands no signal on, so `rsDoKopia()` ends the Kopia process inside the container before the target is
+  let go (`targetKopiaEnd()`: host pids from `docker top` by `--config-file=` and the restore's own folder; INT, TERM
+  at 10 s, KILL at 15 s); one that will not end keeps the disk mounted (`rstClose($k, true)`), only the lock goes.
+  The step opens its target before it makes anything and fails `target_not_ready` when the plan's container is not
+  the one asked now. **Where a target's source lands** (S9, `rsKopiaLive()` with the row): its kind decides — the place
+  and the flash are staged only, a share or an own source maps to a live path only from a root of one level, a share
+  with a leading dot never. **The new-server
   path:** connect → «Fetch the backup place…» (the tagged source restored to `<restore folder>/<id>-place-<time>`) →
-  `rsTargetPlaces()` makes it his backup place (`rsPlacePulled()`'s second provider; treated as another server's word,
-  `rsForeignPath()`) → packages, `server/settings.ini` and «Onto a new server» work as from a partner's pull; shares
+  the job notes it in `targets.json` (`places`: `{top, target, name, from, time, fetched}`, `rstPlaceNote()` — never
+  derived from the journal list, which shows the newest `RS_KEEP` only; review S3) → `rsTargetPlaces()` makes it his
+  backup place, the folder looked at each time (a place that lies there in parts, `uso-layout: split`, only when exactly
+  one part holds the packages — the plan says so, `after.kopia_place_split`) (`rsPlacePulled()`'s second provider;
+  treated as another server's word, `rsForeignPath()`: every noted top, taken or not) → packages, `server/settings.ini` and «Onto a new server» work as from a partner's pull; shares
   come back per source. No place in the repository: the enumeration alone, said on the page (`tg.no_place`). **«Take
   over…» is another step** (`targetAdopt()`): the tick + the password, the lock exclusive, a read/write connect into the
-  engine's `uso-<id>.config`, the guard, `maintenance set --owner`, targets.ini, and only then the marker rewritten with
-  this server's id — the old server's runs refuse the disk from then on (marker ≠ its id). Tests never see the test
-  server's own disks (`OFFICE_LSBLK`). `testRestoreTargets`.
+  engine's `uso-<id>.config`, the guard, then targets.ini (its bytes kept for the way back), then the marker rewritten
+  with this server's id — the old server's runs refuse the disk from then on (marker ≠ its id) —, and LAST `maintenance
+  set --owner` (review S1: the repository is touched only when the take-over stands). The marker refused: targets.ini
+  put back as it was (`target_adopt_marker`); any failure after the connect disconnects a connection this call made;
+  the owner not set: the take-over stands, `owner_set: false`, said on the page with the way out. **The pair of a
+  Kopia call** — config argument and cache — comes from `targetKopiaArgs()` as one value; no helper defaults either to
+  «main»'s (`rsKopiaCmd()`, `advisorKopiaLock()`, `advisorKopiaMaintOwner()` take both, `rsKopiaRun()` from its context
+  alone), and an exec list never ends with `'kopia'` (`testTargetsKopiaCalls`). Tests never see the test server's own
+  disks (`OFFICE_DEV_DISK`); `$ctx['bin']` names stand-ins for mount/umount/sync. `testRestoreTargets`,
+  `testRestoreTargetsFlows` (a disk that comes and goes: each take-over failure and what it leaves, the stopped
+  restore, the fetched place, the kept-open target).
 * **Bash under pipefail:** a reader that stops early (`grep -q`, `break`) never reads a line-writing helper through a pipe or
   `< <( )` (SIGPIPE) — use `$( )` (`testBackupEpipe`); a `while … | jq … || fallback` loop never ends on `[[ … ]] && cmd`
   (use `if`).
