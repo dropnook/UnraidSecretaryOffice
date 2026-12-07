@@ -86,6 +86,13 @@ tests/ tools/          run.php, node tests, ui/ (harness, stubs, demo/); release
   appdata/system when never there, and the backup place UnraidSecretaryOffice (Mr. Backupsy's first step) — never another name.
 * **Never block the array stop:** nothing kept open in the pool (doorbell, heartbeat in `RUN_DIR`); the night shift never opens
   anything under `/mnt` (cwd `/`).
+* **The fence — pools the office ignores:** every pool named `uso-<8 hex>` (a USB target's, in targets.ini or not) and every
+  read-only import listed in `RUN_DIR/pools-ignored`. No `zfs`/`zpool` call names one, no listing runs without the known
+  pools' names: the agent's `run()`/`runAll()` and every `proc_open()` go through `officeZfsFenced()`, the engine's `zfs`/`zpool`
+  are functions (`ub_fence_run`) — never `command zfs`, `timeout N zfs`, a path or a new process starter. Only the USB target's
+  own steps open it (`officePoolOpen()`, `UB_FENCE_OPEN`), each with a limit that really ends (`ub_left_run`; a process SIGKILL
+  cannot end is left behind, never waited for). **Never a global `sync`** in new code (it waits for ever on a pool without its
+  disk) — `sync -f <path>` or nothing. `testZfsFence`; docs/DEVELOPMENT.md «The fence».
 * **Never delete right away** what the user may want back (storeroom, set-aside). Backups keep copies on purpose (the office's
   share, anything called «backup», `my-*.xml` in a backup's templates) — never leftovers.
 * **Nothing private public:** demo data and every public picture invented — private home videos (Familienfilme/Familienserien),

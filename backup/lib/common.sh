@@ -276,16 +276,16 @@ ub_left_run() {
             # zfs and zpool are functions here: the job is a shell of ours and the tool its child - both get the signal,
             # and it is the child that may be unable to die
             mapfile -t kids < <(pgrep -P "$pid" 2>/dev/null)
+            disown "$pid" 2>/dev/null                    # no job any more: bash writes no "Killed" line into the run's output
             kill -9 "$pid" "${kids[@]}" 2>/dev/null
             sleep 2
             for k in "$pid" "${kids[@]}"; do
                 st="$(_ub_proc_state "$k")"
                 if [[ -n "$st" && "$st" != Z ]]; then
-                    UB_LEFT_PID="$k"; disown "$pid" 2>/dev/null
+                    UB_LEFT_PID="$k"
                     return 125
                 fi
             done
-            wait "$pid" 2>/dev/null
             return 124
         fi
         sleep 0.2

@@ -1811,6 +1811,40 @@ The same thing has the same word on every desk and text; grammar follows the wor
   (use `if`).
 
 
+### The fence: pools the office ignores
+
+A USB disk with a ZFS pool (release 2.0.0, a target of kind `usb-zfs`) can lose its disk while the pool is imported. Measured
+on Unraid 7.4.1 / OpenZFS 2.4.4 (2026-12-07, briefs `usb-zfs-yank-probe.md`): the pool then stays «ONLINE» for the tools,
+reads from memory still answer, and everything that waits for a write to reach the disk — `zfs snapshot`, `zpool clear`,
+`zpool export`, rsync into it, a global `sync` — waits in the kernel, uninterruptible (state D), until the disk is back
+(`zpool reopen`) or the server restarts. SIGKILL does not end such a process; `timeout`, PHP's `proc_close()` and a `$( )`
+wait for it for ever. So the office never asks such a pool anything it does not have to:
+
+* **Who is ignored:** every pool named `uso-<8 hex>` — by its name alone, in targets.ini or not, imported or not — and every
+  pool listed in `RUN_DIR/pools-ignored` (one name a line; Mr. Restori's read-only imports go there). One helper each side:
+  `officePoolsIgnored()` (agent/lib/util.php) and `ub_pools_ignored` (backup/lib/common.sh). Both read the imported pools from
+  the folders in `/proc/spl/kstat/zfs` — no process, no ZFS ioctl — in the same order.
+* **What the fence does** (`officeZfsFenced()`, `ub_fence_run`): a command that names an ignored pool (a dataset, a snapshot
+  or a bookmark of it) is not started — it fails at once. A listing that names nothing (`zfs list|get`,
+  `zpool list|status|get|iostat`) gets the known pools' names (and `-r` for `zfs` when it had neither `-r` nor `-d`), so it
+  never walks the ignored pool; with only ignored pools imported it answers empty. With no ignored pool imported the command
+  runs exactly as written — a server without a USB target's pool sees no difference.
+* **Every caller goes through it:** the agent's `run()`/`runAll()` and each `proc_open()` wrap their command in
+  `officeZfsFenced()`; in the engine `zfs` and `zpool` are bash functions. `testZfsFence` counts what could go around it:
+  a `proc_open` without the wrapper, another process starter (`exec`, `shell_exec`, backticks, `popen`), a zfs command line
+  inside a string, and in the scripts `command zfs`, `timeout N zfs`, `xargs zfs`, a path to the tool. Each known exception
+  is listed there with its count — a new call is a failing test, not a silent hole. `command -v zfs` finds the function on a
+  server without ZFS: ask `ub_has_tool zfs`.
+* **Who may open it:** only the USB target's own steps, by name: `officePoolOpen($pool, fn)` in the agent,
+  `UB_FENCE_OPEN="<pool>"` in the engine — and each such step with a limit that really ends: the agent's `run()` (it polls,
+  kills, and after two more seconds leaves the process behind: exit 124, «not ended by SIGKILL - left behind»), the engine's
+  `ub_left_run <seconds> <output file> <command…>` (rc 124 ended by the limit, rc 125 left behind, `UB_LEFT_PID`). Output to
+  a file, never a pipe or `$( )` around the command itself.
+* **A step that was left behind is not cancelled.** When the disk returns, the waiting `zfs snapshot` completes. A snapshot's
+  existence therefore proves nothing — see the probe report for what has to prove a complete run.
+* **Never a global `sync`.** It waits on every filesystem, the broken pool included (Unraid's own array stop hangs exactly
+  there). `sync -f <path>` on the filesystem that was written, with a limit.
+
 ### Server facts in full
 
 * **Which disk a file is on:** `getfattr -n system.LOCATION` (`…LOCATIONS`: all) on a /mnt/user path — no look at other disks.
