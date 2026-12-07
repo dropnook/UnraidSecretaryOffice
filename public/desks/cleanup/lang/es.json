@@ -1575,6 +1575,7 @@
     "other": "{n} recursos compartidos"
   },
   "where.sum.shares_backup": "{offsite} fuera de casa · {local} solo locales · {none} sin copia",
+  "where.sum.shares_backup_usb": "{offsite} fuera de casa · {usb} en disco USB · {local} solo locales · {none} sin copia",
   "where.sum.folders": "primer nivel de los recursos compartidos en pool",
   "where.sum.folders_unused": {
     "one": "1 carpeta en {share} a la que nada apunta",

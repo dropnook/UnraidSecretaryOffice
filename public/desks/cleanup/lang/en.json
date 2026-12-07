@@ -1575,6 +1575,7 @@
     "other": "{n} shares"
   },
   "where.sum.shares_backup": "{offsite} offsite · {local} only local · {none} not backed up",
+  "where.sum.shares_backup_usb": "{offsite} offsite · {usb} on a USB disk · {local} only local · {none} not backed up",
   "where.sum.folders": "first level of the pool shares",
   "where.sum.folders_unused": {
     "one": "1 folder in {share} nothing points to",

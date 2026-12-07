@@ -20,6 +20,7 @@
     "kopia",
     "move.title",
     "shares",
+    "tg.title",
     "tile.apps",
     "tile.dbs",
     "tile.drill",
@@ -43,6 +44,7 @@
     "help.row_text",
     "help.shares_text",
     "help.snapshots_text",
-    "help.tiles_text"
+    "help.tiles_text",
+    "tg.sub"
   ]
 }

@@ -1,0 +1,38 @@
+{
+ "ok": true,
+ "id": "deadbeef",
+ "targets": [
+  {
+   "id": "a1b2c3d4",
+   "name": "USB-Disk WD",
+   "kind": "usb",
+   "mode": "kopia",
+   "ok": true,
+   "problem": null,
+   "created": "2026-10-01",
+   "label": "USO-a1b2",
+   "disk_hint": "usb-3f2a9c41d7e0",
+   "level": "usb",
+   "reading": false,
+   "present": true,
+   "disk": {
+    "present": true,
+    "mounted": false,
+    "safe_to_unplug": true,
+    "dev": "sdf",
+    "device": "",
+    "last_seen": 1791551013,
+    "last_copy": 1791513023,
+    "absent_since": 0,
+    "told": [],
+    "time": 1791551013
+   },
+   "last": {
+    "result": "ok",
+    "why": null,
+    "finished": 1791513023,
+    "first_done": true
+   }
+  }
+ ]
+}

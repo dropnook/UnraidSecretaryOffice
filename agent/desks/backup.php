@@ -499,7 +499,8 @@ function backupSharesTick(?float $now = null, ?array $h = null): ?array
  * What the engine's results say beside settings.ini, for the rows of «Is everything protected?» (backupTruth()): runs
  * (backup runs in the history), no_snaps (shares whose file system takes no snapshot — the engine's drift, a newer plan,
  * or [share] method = live), new (shares new or renamed, not backed up until the setup takes them), cleared (when his
- * let-go cleared the engine's snapshots away, no backup run since; else null).
+ * let-go cleared the engine's snapshots away, no backup run since; else null), targets (2.0.0: each extra target with
+ * its level and source => when its newest good copy arrived there).
  */
 function backupTruthSummary(array $t, array $settings): array
 {
@@ -513,8 +514,12 @@ function backupTruthSummary(array $t, array $settings): array
     sort($noSnaps, SORT_NATURAL | SORT_FLAG_CASE);
     $new = array_values(array_filter(array_map('strval', array_keys($t['new'])), fn ($n) => !isset($settings["share|$n"])));
     sort($new, SORT_NATURAL | SORT_FLAG_CASE);
+    $targets = [];
+    foreach ((array) ($t['targets'] ?? []) as $id => $tg) {
+        $targets[] = ['id' => (string) $id, 'name' => (string) $tg['name'], 'level' => (string) $tg['level'], 'good' => (object) $tg['good']];
+    }
     return ['runs' => $t['runs'], 'no_snaps' => $noSnaps, 'new' => $new, 'docker_off' => ($t['kopia']['docker_off'] ?? false) === true,
-            'cleared' => is_int($t['cleared'] ?? null) ? $t['cleared'] : null];
+            'cleared' => is_int($t['cleared'] ?? null) ? $t['cleared'] : null, 'targets' => $targets];
 }
 
 /**

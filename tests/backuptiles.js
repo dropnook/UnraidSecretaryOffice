@@ -85,11 +85,11 @@ B.setState(base());
 let tiles = B.overviewTiles();
 const byKey = (k) => tiles.find((t) => t.key === k) || null;
 same('tiles: which, in the row\'s order (no «Took», «Containers» or «Last tour» of their own; drift only with something drifted)',
-  tiles.map((t) => t.key), ['last', 'schedule', 'kopia', 'dumps', 'apps', 'vms', 'flash', 'prot', 'partners', 'restore']);
+  tiles.map((t) => t.key), ['last', 'schedule', 'targets', 'dumps', 'apps', 'vms', 'flash', 'prot', 'partners', 'restore']);
 same('tiles: the section each shows (the table shared by the filter tiles and «Protection»)', tiles.map((t) => t.section),
-  ['history', 'schedule', 'prot', 'prot', 'prot', 'prot', 'prot', 'prot', 'partners', 'restore']);
+  ['history', 'schedule', 'targets', 'prot', 'prot', 'prot', 'prot', 'prot', 'partners', 'restore']);
 same('tiles: which filters the table (the others show their section whole)', tiles.map((t) => t.filters),
-  [null, null, 'kopia', 'dumps', 'apps', 'vms', 'flash', null, null, null]);
+  [null, null, null, 'dumps', 'apps', 'vms', 'flash', null, null, null]);
 same('tiles: no dialog opener any more (the schedule is a section with «Change…»)', tiles.filter((t) => 'dialog' in t).length, 0);
 same('tiles: the row\'s ids are the switcher\'s (TILES), in its order', tiles.map((t) => t.key),
   B.TILES.map(([id]) => id).filter((id) => tiles.some((t) => t.key === id)));
@@ -182,17 +182,17 @@ B.setState(base());
 let list = B.tileList();
 same('tileList: the switcher\'s tiles — id, lang key (its place), the filter\'s words in the note line',
   list.map((x) => [x.id, x.key, x.filters || null]),
-  [['last', 'stat.last', null], ['schedule', 'stat.schedule', null], ['kopia', 'tile.kopia', 'tile.kopia'], ['dumps', 'tile.dumps', 'tile.dumps'],
+  [['last', 'stat.last', null], ['schedule', 'stat.schedule', null], ['targets', 'tile.kopia', null], ['dumps', 'tile.dumps', 'tile.dumps'],
     ['apps', 'tile.apps', 'tile.apps'], ['vms', 'tile.vms', 'tile.vms'], ['flash', 'tile.flash', 'tile.flash'], ['prot', 'tile.prot', null],
     ['partners', 'partner.tile', null], ['restore', 'tile.restore', null]]);
 same('tileList: the filter tiles and «Protection» share the table (prot), every other tile brings its own section',
   list.map((x) => (typeof x.section === 'string' ? x.section : typeof x.section)),
-  ['function', 'function', 'prot', 'prot', 'prot', 'prot', 'prot', 'prot', 'function', 'function']);
+  ['function', 'function', 'function', 'prot', 'prot', 'prot', 'prot', 'prot', 'function', 'function']);
 B.setState(null);
 list = B.tileList();
 same('tileList: no state yet - every tile of the row (a route or the search may name any), the filter tiles marked as such',
   [list.map((x) => x.id), list.filter((x) => x.filters).map((x) => x.id)],
-  [B.TILES.map(([id]) => id), ['kopia', 'dumps', 'apps', 'vms', 'flash']]);
+  [B.TILES.map(([id]) => id), ['dumps', 'apps', 'vms', 'flash']]);
 B.setState(base());
 tiles = B.overviewTiles();
 const attrs = { on: () => 1, pressed: true, active: true, controls: 'backup-sections', filters: 'bk-protection', mark: 'common.tile_filter', place: 'tile.vms' };
@@ -240,7 +240,7 @@ s.settings.kopia_enabled = false;
 B.setState(s);
 same('Kopia off: the offsite tile counts nothing, the flash still has its row', [B.protTileCounts().kopia || 0, B.protTileCounts().flash],
   [0, 1]);
-same('Kopia off: no offsite tile at all', B.overviewTiles().some((t) => t.key === 'kopia'), false);
+same('Kopia off and no extra target: no «Targets» tile at all', B.overviewTiles().some((t) => t.key === 'targets'), false);
 s.settings.flash = 'tar';
 s.shares = s.shares.filter((x) => !x.flash);
 B.setState(s);
@@ -347,7 +347,7 @@ same('history: a word fits its rows only', h.filter((x) => Office.fits(W('warnin
   tiles = B.overviewTiles();
   same('truth T02: held — no row offsite; appdata only local with «held» beside it; the Kopia tile alerts and says so first; the flash tile alerts',
     [rows.filter((r) => r.level === 'offsite').length, rowOf(rows, 'share', 'appdata').level, rowOf(rows, 'share', 'appdata').why,
-      byKeyOf(tiles, 'kopia').alert, byKeyOf(tiles, 'kopia').sub[0].startsWith('stat.kopia_held'), byKeyOf(tiles, 'flash').alert, byKeyOf(tiles, 'flash').sub],
+      byKeyOf(tiles, 'targets').alert, byKeyOf(tiles, 'targets').sub[0].startsWith('stat.kopia_held'), byKeyOf(tiles, 'flash').alert, byKeyOf(tiles, 'flash').sub],
     [0, 'local', ['kopia_held'], true, true, true, ['stat.kopia_held']]);
   same('truth T02: held — the bubble says the last backup went, never «… saved offsite», and says the copy is empty',
     [B.bubbleText().some((x) => x.startsWith('bubble.last_ok_kopia')), B.bubbleText().some((x) => x.startsWith('bubble.last_ok ')), B.bubbleText().includes('bubble.kopia_held')],
@@ -361,8 +361,8 @@ same('history: a word fits its rows only', h.filter((x) => Office.fits(W('warnin
   rows = B.protRows();
   tiles = B.overviewTiles();
   same('truth T10: stuck — appdata offsite with «takes nothing since» beside it (never green alone); the Kopia tile alerts',
-    [rowOf(rows, 'share', 'appdata').level, rowOf(rows, 'share', 'appdata').why, rowOf(rows, 'share', 'appdata').since, byKeyOf(tiles, 'kopia').alert,
-      byKeyOf(tiles, 'kopia').sub[0].startsWith('stat.kopia_stuck'), B.bubbleText().some((x) => x.startsWith('bubble.last_ok_kopia'))],
+    [rowOf(rows, 'share', 'appdata').level, rowOf(rows, 'share', 'appdata').why, rowOf(rows, 'share', 'appdata').since, byKeyOf(tiles, 'targets').alert,
+      byKeyOf(tiles, 'targets').sub[0].startsWith('stat.kopia_stuck'), B.bubbleText().some((x) => x.startsWith('bubble.last_ok_kopia'))],
     ['offsite', ['kopia_stuck'], NOW - 7200, true, true, false]);
   // T09: set offsite, Kopia never made a copy — only local, «no copy yet»
   s = base();
@@ -594,6 +594,61 @@ same('history: a word fits its rows only', h.filter((x) => Office.fits(W('warnin
   same('retention view: «only those with their own», the words over names and cells', [B.retentionView(rt.units, { words: [], only: true }).map((u) => u.name),
     B.retentionView(rt.units, { words: ['vault'], only: false }).map((u) => u.name), B.retentionView(rt.units, { words: [], only: false }).length],
     [['appdata', 'Familienfilme'], ['appdata', 'win'], 7]);
+  B.setState(base());
+}
+
+// ---------------------------------------------------------------- 2.0.0: the backup targets (tile «Targets», the USB wizard's rules)
+{
+  const rowOf = (rows, kind, name) => rows.find((r) => r.kind === kind && r.name === name);
+  const T1 = { id: 'a1b2c3d4', name: 'WD', kind: 'usb', mode: 'kopia', ok: true, level: 'usb', present: true, label: 'USO-a1b2', last: { result: 'ok', finished: NOW - 3500 } };
+  const T2 = { id: 'deadbeef', name: 'Seagate', kind: 'usb', mode: 'kopia', ok: false, problem: 'no_repo', level: 'usb', present: false, disk: { absent_since: NOW - 86400 }, last: null };
+  const T3 = { id: '00c0ffee', name: 'B2', kind: 's3', mode: 'kopia', ok: true, level: 'offsite', reading: true, last: { result: 'ok', finished: NOW - 90000 } };
+  const st = base();
+  st.targets = [T1, T2, T3, { id: 'not-an-id', name: 'x' }];
+  B.setState(st);
+  const tr = B.targetRows();
+  same('targets: one row each (an id not of 8 hex left out), worst first - a problem, not current, then current («main» before the extra one)',
+    tr.map((r) => [r.id, r.rank, r.now, r.problem]),
+    [['deadbeef', 0, 'unplugged', 'no_repo'], ['00c0ffee', 2, 'reading', ''], ['main', 3, '', ''], ['a1b2c3d4', 3, 'plugged', '']]);
+  same('targets: kind and level words (a USB disk in Kopia mode, S3; «main» offsite)', tr.map((r) => [r.kind, r.level]),
+    [['usb_kopia', 'usb'], ['s3', 'offsite'], ['main', 'offsite'], ['usb_kopia', 'usb']]);
+  same('targets: «not plugged in» says since when', B.targetNowText(tr[0]), `targets.state.unplugged · targets.since {"when":"date(${NOW - 86400})"}`);
+  same('targets: no copy yet / the last copy', [B.targetLastText(tr[0]), B.targetLastText(tr[3])], ['targets.last_none', `targets.last {"when":"rel(${NOW - 3500})"}`]);
+  const tt = byKeyOf(B.overviewTiles(), 'targets');
+  same('tile «Targets»: «2 / 4 up to date», a line per target worst first, alert while one needs a look',
+    [tt.value, tt.sub.length, tt.sub[0], tt.alert, tt.label],
+    ['targets.current {"n":2,"m":4}', 4, 'targets.line {"name":"Seagate","what":"targets.problem.no_repo"}', true, 'tile.kopia']);
+  same('tile «Targets»: a file mode and a folder have their own words', [B.targetKind({ kind: 'usb', mode: 'files' }), B.targetKind({ kind: 'folder' }), B.targetKind({})],
+    ['usb_files', 'folder', 'main']);
+  // what arrived on a USB disk raises a row to «USB disk», never to offsite; offsite stays offsite
+  st.targets = [T1];
+  st.truth = { targets: [{ id: T1.id, name: 'WD', level: 'usb', good: { media: NOW - 3500, appdata: NOW - 3500 } }] };
+  B.setState(st);
+  const pr = B.protRows();
+  same('levels: the backup place on a USB disk → usb; a share offsite stays offsite', [rowOf(pr, 'share', 'media').level, rowOf(pr, 'share', 'appdata').level, rowOf(pr, 'share', 'Écoles').level],
+    ['usb', 'offsite', 'local']);
+  same('levels: their rank (usb between local and offsite)', B.LEVEL_RANK, { none: 0, local: 1, usb: 2, offsite: 3 });
+  // Kopia off, a USB target only: the tile stays (its target), «main» isn't a row
+  st.settings.kopia_enabled = false;
+  st.truth = {};
+  B.setState(st);
+  same('Kopia off, one USB target: the tile shows the target alone', [B.targetRows().map((r) => r.id), byKeyOf(B.overviewTiles(), 'targets').value],
+    [['a1b2c3d4'], 'targets.current {"n":1,"m":1}']);
+  // the wizard: which disk may be formatted, and with which word - a leftover only while the agent allows it, never «empty»
+  const d = (state, more) => ({ offered: true, key: 'k1', verdict: { state, ...more } });
+  same('wizard: formattable - empty, unfinished plain; foreign, unreadable never; not offered never',
+    [B.twFormattable(d('empty'), {}), B.twFormattable(d('unfinished'), {}), B.twFormattable(d('foreign'), {}), B.twFormattable(d('unreadable'), {}),
+      B.twFormattable({ ...d('empty'), offered: false }, {})],
+    ['plain', 'plain', null, null, null]);
+  same('wizard: a leftover only with leftover_allowed (its own sentence), the office\'s disk only when it can tell whose',
+    [B.twFormattable(d('leftover'), { leftover_allowed: false }), B.twFormattable(d('leftover'), {}), B.twFormattable(d('leftover'), { leftover_allowed: true }),
+      B.twFormattable(d('uso', { uso: { whose: 'unknown' } }), {}), B.twFormattable(d('uso', { uso: { whose: 'other_server' } }), {})],
+    [null, null, 'leftover', null, 'uso']);
+  same('wizard: the verdict\'s words', [B.twVerdictKey({ state: 'empty', why: 'table_empty' }), B.twVerdictKey({ state: 'empty', why: 'blank' }),
+    B.twVerdictKey({ state: 'uso', uso: { whose: 'mine' } }), B.twVerdictKey({ state: 'odd' }), B.twVerdictKey({ state: 'leftover' })],
+    ['tdisk.verdict.empty_table', 'tdisk.verdict.empty_blank', 'tdisk.verdict.uso_mine', 'tdisk.verdict.unreadable', 'tdisk.verdict.leftover']);
+  same('wizard: what was found, in words', B.twFound({ found: [{ kind: 'fs', type: 'ntfs', label: 'Photos', size: 100 }, { kind: 'luks' }] }),
+    'tdisk.found.fs {"type":"ntfs"} «Photos» 100 B, tdisk.found.luks {"type":"?"}');
   B.setState(base());
 }
 

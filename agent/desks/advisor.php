@@ -769,6 +769,8 @@ function advisorKopiaInfo(array $found, array $inspect): array
         }
     }
     $env = advisorEnvOf($inspect);
+    $targets = backupReadTargets();
+    $waiting = array_filter($targets, fn ($t) => ($t['mode'] ?? '') === 'kopia' && ($t['problem'] ?? null) === 'no_repo');
     return [
         'config'  => $config,
         'sources' => $sources,
@@ -778,7 +780,10 @@ function advisorKopiaInfo(array $found, array $inspect): array
         // USB targets in Kopia mode targets.ini names (his advice only speaks when one waits for it)
         'targets' => targetMapping($inspect),
         'targets_want' => ['host' => TARGET_ROOT, 'target' => TARGET_INSIDE],
-        'usb'     => count(array_filter(backupReadTargets(), fn ($t) => ($t['kind'] ?? '') === 'usb' && ($t['mode'] ?? '') === 'kopia')),
+        'usb'     => count(array_filter($targets, fn ($t) => ($t['kind'] ?? '') === 'usb' && ($t['mode'] ?? '') === 'kopia')),
+        // the targets in Kopia mode still waiting for their repository (#/advisor/repo/<id>, Mr. Backupsy's «Targets»)
+        'targets_waiting' => array_values(array_map(fn ($id, $t) => ['id' => (string) $id, 'name' => (string) ($t['name'] ?? $id), 'kind' => (string) ($t['kind'] ?? '')],
+            array_keys($waiting), $waiting)),
         'root'    => ($env['PUID'] ?? '0') === '0',
         'repo'    => $found['running'] && $config !== null ? advisorKopiaRepoFacts("$config/repository.config") : null,
     ];

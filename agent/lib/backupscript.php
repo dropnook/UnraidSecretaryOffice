@@ -487,6 +487,22 @@ function backupReadTargets(?string $file = null): array
     return $out;
 }
 
+/**
+ * Where a target's copies lie (concept v3 §7.2), from what it is - never a box the user ticks: `usb` (a USB disk, either
+ * mode; a folder under /mnt/disks/ - Unassigned Devices), `offsite` (S3; a folder under /mnt/remotes/ - another
+ * computer's share), `local` (a folder on this server's array or pools). A Kopia folder on a USB disk is never offsite.
+ */
+function backupTargetLevel(array $t): string
+{
+    $kind = (string) ($t['kind'] ?? '');
+    $path = (string) ($t['path_host'] ?? '');
+    return match (true) {
+        $kind === 'usb', $kind === 'folder' && str_starts_with($path, '/mnt/disks/') => 'usb',
+        $kind === 's3', $kind === 'folder' && str_starts_with($path, '/mnt/remotes/') => 'offsite',
+        default => 'local',
+    };
+}
+
 /** Why a target of targets.ini isn't whole (the engine's target_validate), null when it is */
 function backupTargetProblem(string $id, array $t): ?string
 {
@@ -668,6 +684,7 @@ function backupAppShares(string $boot = '/boot'): array
  * How is a path protected by the backup? For any desk that shows paths: what is really there (the truth review, P1) —
  * the level settings.ini sets (backupProtectionSet()) lowered to what the engine's results show (backupProtectionInfo()).
  *   offsite  local snapshot + Kopia      local  local snapshot (or dump) only
+ *   usb      a copy on a USB disk target (2.0.0)
  *   none     not backed up               null   no backup set up (or can't tell)
  * Tests pass their own settings (and $truth; without it the settings alone count, as before).
  */
@@ -689,9 +706,12 @@ function backupProtection(string $path, int $depth = 0, ?array $settings = null,
  *             can't be reached since `since`), kopia_failed (its last upload failed: an older copy is there)
  *   partners  the partner offices whose newest try received the unit it lies in (names)
  *   missed    the partner offices that should have it and don't: {name, why: never|skipped|failed, code: the engine's why}
- * backupProtectionNote() is the short form a state file carries.
+ *   targets   2.0.0: each extra target (targets.ini) {id, name, level: usb|offsite|local, ok: a good copy of its source
+ *             arrived there}; the level is raised to the best level a target holds it at (usb: a USB disk - a disk
+ *             defect and a deletion, never a fire in the same room)
+ * backupProtectionNote() is the short form a state file carries (without the targets).
  *
- * @return array{level: ?string, set: ?string, why: list<string>, since: ?int, partners: list<string>, missed: list<array{name: string, why: string, code: string}>}
+ * @return array{level: ?string, set: ?string, why: list<string>, since: ?int, partners: list<string>, missed: list<array{name: string, why: string, code: string}>, targets: list<array{id: string, name: string, level: string, ok: bool}>}
  */
 function backupProtectionInfo(string $path, ?array $settings = null, ?array $appShares = null, ?array $truth = null, int $depth = 0): array
 {
@@ -707,7 +727,7 @@ function backupProtectionInfo(string $path, ?array $settings = null, ?array $app
     }
     $at = [];
     $set = backupProtectionSet($path, $depth, $settings, $appShares, $at);
-    $out = ['level' => $set, 'set' => $set, 'why' => [], 'since' => null, 'partners' => [], 'missed' => []];
+    $out = ['level' => $set, 'set' => $set, 'why' => [], 'since' => null, 'partners' => [], 'missed' => [], 'targets' => []];
     if ($set === null || $set === 'none') {
         return $out;
     }
@@ -742,6 +762,20 @@ function backupProtectionInfo(string $path, ?array $settings = null, ?array $app
         $out['since'] = $k['since'];
         if ($k['offsite']) {
             $out['level'] = 'offsite';
+        }
+    }
+    // 2.0.0: the extra targets (targets.ini) - what ARRIVED at each, its level by what the target is (backupTargetLevel()):
+    // a good copy on a USB disk makes it «USB disk», one in S3 or another computer's share «offsite» (results, not settings)
+    $src = $at['source'] ?? null;
+    $rank = ['none' => 0, 'local' => 1, 'usb' => 2, 'offsite' => 3];
+    foreach ((array) ($truth['targets'] ?? []) as $id => $tg) {
+        if (!is_array($tg) || !isset($rank[$tg['level'] ?? ''])) {
+            continue;
+        }
+        $ok = $truth['runs'] && $src !== null && isset($tg['good'][$src]);
+        $out['targets'][] = ['id' => (string) $id, 'name' => (string) ($tg['name'] ?? $id), 'level' => $tg['level'], 'ok' => $ok];
+        if ($ok && $rank[$tg['level']] > $rank[$out['level']]) {
+            $out['level'] = $tg['level'];
         }
     }
     if ($out['level'] === 'none') {
@@ -779,7 +813,7 @@ function backupProtectionNote(array $info): ?array
     if ($info['level'] === $info['set'] && !$info['why'] && !$info['partners'] && !$info['missed']) {
         return null;
     }
-    return array_diff_key($info, ['level' => 0]);
+    return array_diff_key($info, ['level' => 0, 'targets' => 0]);
 }
 
 /**
@@ -975,6 +1009,8 @@ function backupZfsChildren(): array
  *   partner   id => unit => {ok, why: skipped|failed, code: the engine's why, time} — its newest try
  *   cleared   when his let-go cleared the engine's snapshots away (backupLetGoCleared()), as long as no backup run came
  *             after — no local snapshot holds anything then, whatever the runs before made (else null)
+ *   targets   2.0.0: id => {name, level (backupTargetLevel()), good: source => when its newest good copy arrived there}
+ *             for every target targets.ini names now (the history's runs, engine 2.87 "targets"; 200 runs at most)
  * Engine 2.80: state/results.json (backupResults()) fills in what the history no longer holds (it keeps 200 runs): a
  * source's newest good Kopia copy, a unit's newest partner try — the history decides wherever it says something.
  */
@@ -984,7 +1020,7 @@ function backupTruth(?string $data = null, string $sharesIni = OFFICE_SHARES_INI
     $data ??= BACKUP_DATA_DIR;
     $f = ['history' => "$data/state/history.jsonl", 'drift' => "$data/state/drift.json", 'plan' => "$data/state/setup-plan.json",
           'held' => "$data/state/kopia-held.json", 'watch' => "$data/state/kopia-watch.json", 'reach' => "$data/state/kopia-reach.json",
-          'results' => "$data/state/results.json", 'settings' => "$data/settings.ini"];
+          'results' => "$data/state/results.json", 'settings' => "$data/settings.ini", 'targets' => "$data/targets.ini"];
     clearstatcache();
     $letgo = backupLetGoJournalDir($data);
     $journals = backupLetGoJournals($letgo);
@@ -995,8 +1031,9 @@ function backupTruth(?string $data = null, string $sharesIni = OFFICE_SHARES_INI
         return $cache['truth'];
     }
     $t = ['runs' => 0, 'kopia' => ['good' => [], 'last' => [], 'held' => false, 'gone' => false, 'docker_off' => false, 'stuck' => null, 'away' => null],
-          'no_snaps' => [], 'new' => [], 'partner' => [], 'cleared' => null];
+          'no_snaps' => [], 'new' => [], 'partner' => [], 'cleared' => null, 'targets' => []];
     $lastRun = 0;
+    $targetGood = [];
     foreach (@file($f['history'], FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $line) {      // oldest first
         $j = json_decode($line, true);
         if (!is_array($j) || !is_string($j['run'] ?? null) || ($j['result'] ?? '') === 'skipped') {
@@ -1015,6 +1052,17 @@ function backupTruth(?string $data = null, string $sharesIni = OFFICE_SHARES_INI
                 $t['kopia']['last'][$k['name']] = !empty($k['ok']);
                 if (!empty($k['ok'])) {
                     $t['kopia']['good'][$k['name']] = is_int($k['finished'] ?? null) && $k['finished'] > 0 ? $k['finished'] : $when;
+                }
+            }
+        }
+        // 2.0.0: what arrived at each extra target (engine 2.87: the run's "targets" with their done list)
+        foreach (is_array($j['targets'] ?? null) ? $j['targets'] : [] as $tg) {
+            if (!is_array($tg) || !is_string($tg['id'] ?? null) || !preg_match('/^[0-9a-f]{8}$/D', $tg['id'])) {
+                continue;
+            }
+            foreach (is_array($tg['done'] ?? null) ? $tg['done'] : [] as $k) {
+                if (is_array($k) && is_string($k['name'] ?? null) && !empty($k['ok'])) {
+                    $targetGood[$tg['id']][$k['name']] = is_int($k['finished'] ?? null) && $k['finished'] > 0 ? $k['finished'] : $when;
                 }
             }
         }
@@ -1094,6 +1142,9 @@ function backupTruth(?string $data = null, string $sharesIni = OFFICE_SHARES_INI
     $reach = readJson($f['reach']);
     if (is_array($reach) && ($reach['v'] ?? null) === 1 && is_int($reach['since'] ?? null) && $reach['since'] > 0) {
         $t['kopia']['away'] = $reach['since'];
+    }
+    foreach (backupReadTargets($f['targets']) as $id => $tg) {
+        $t['targets'][(string) $id] = ['name' => (string) $tg['name'], 'level' => backupTargetLevel($tg), 'good' => $targetGood[(string) $id] ?? []];
     }
     $cleared = backupLetGoCleared($letgo, $journals);
     $t['cleared'] = $t['runs'] && $cleared !== null && $cleared >= $lastRun ? $cleared : null;

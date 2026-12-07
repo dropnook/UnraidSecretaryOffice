@@ -178,6 +178,31 @@ function targetBusyTake(string $id, array $ctx = [])
     return $h;
 }
 
+/**
+ * Is a target being read right now - Mr. Restori's shared hold on its lock (targetBusyShare(), LOCK_SH), never the
+ * engine's or the Consultant's exclusive one? Read from /proc/locks alone (a READ flock on the busy file's inode):
+ * nothing is taken, so a backup step starting meanwhile never finds the lock held by a look. $locks: the tests' text.
+ */
+function targetBeingRead(string $id, array $ctx = [], ?string $locks = null): bool
+{
+    if (!preg_match(TARGET_ID_RE, $id)) {
+        return false;
+    }
+    $file = ($ctx['state'] ?? BACKUP_DATA_DIR . '/state') . "/target-$id/busy";
+    $st = is_link($file) ? null : (@stat($file) ?: null);
+    if ($st === null) {
+        return false;
+    }
+    $look = flockIds($st)['ids'];
+    foreach (explode("\n", $locks ?? $ctx['locks'] ?? (string) @file_get_contents('/proc/locks')) as $line) {
+        // 3: FLOCK  ADVISORY  READ  12345 08:11:1234 0 EOF   (a waiter's line «3: -> FLOCK …» is no holder)
+        if (preg_match('/^\d+:\s+FLOCK\s+\S+\s+READ\s+\d+\s+(\S+)\s/', $line, $m) && in_array($m[1], $look, true)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /** Lets a target go again (targetBusyTake()'s handle) */
 function targetBusyFree(mixed $h): void
 {

@@ -1,0 +1,134 @@
+{
+ "ok": true,
+ "modes": [
+  "kopia"
+ ],
+ "min_bytes": 34359738368,
+ "leftover_allowed": false,
+ "server": {
+  "known": true,
+  "name": "Tower"
+ },
+ "targets": {
+  "n": 2,
+  "max": 8
+ },
+ "job": null,
+ "disks": [
+  {
+   "key": "k-expansion",
+   "hint": "usb-0c1d2e3f4a5b",
+   "dev": "sdg",
+   "vendor": "Seagate",
+   "model": "Expansion HDD",
+   "size": 2000398934016,
+   "serial": "NAAB1234",
+   "serial_tail": "1234",
+   "offered": true,
+   "why": null,
+   "why_params": [],
+   "asleep": false,
+   "verdict": {
+    "state": "empty",
+    "why": "blank",
+    "found": []
+   },
+   "parts": []
+  },
+  {
+   "key": "k-old",
+   "hint": "usb-1a2b3c4d5e6f",
+   "dev": "sdh",
+   "vendor": "WD",
+   "model": "My Passport 25E2",
+   "size": 1000170586112,
+   "serial": "WXA1B2C3D4E5",
+   "serial_tail": "D4E5",
+   "offered": true,
+   "why": null,
+   "why_params": [],
+   "asleep": false,
+   "verdict": {
+    "state": "leftover",
+    "why": "nonzero_start",
+    "found": [
+     {
+      "kind": "data"
+     }
+    ]
+   },
+   "parts": []
+  },
+  {
+   "key": "k-ntfs",
+   "hint": "usb-2b3c4d5e6f70",
+   "dev": "sdi",
+   "vendor": "Toshiba",
+   "model": "Canvio Basics",
+   "size": 1000204886016,
+   "serial": "Z1Y2X3W4",
+   "serial_tail": "X3W4",
+   "offered": true,
+   "why": null,
+   "why_params": [],
+   "asleep": false,
+   "verdict": {
+    "state": "foreign",
+    "why": "fs",
+    "found": [
+     {
+      "kind": "fs",
+      "type": "ntfs",
+      "label": "Fotos",
+      "size": 1000202273280
+     }
+    ]
+   },
+   "parts": [
+    {
+     "fstype": "ntfs",
+     "label": "Fotos",
+     "size": 1000202273280
+    }
+   ]
+  },
+  {
+   "key": null,
+   "hint": "usb-3c4d5e6f7081",
+   "dev": "sdj",
+   "vendor": "WD",
+   "model": "Elements 2621",
+   "size": 8001563222016,
+   "serial": "WCC7K1234567",
+   "serial_tail": "4567",
+   "offered": false,
+   "why": null,
+   "why_params": [],
+   "asleep": true,
+   "verdict": null,
+   "parts": []
+  },
+  {
+   "key": null,
+   "hint": "usb-4d5e6f708192",
+   "dev": "sdk",
+   "vendor": "SanDisk",
+   "model": "Ultra Fit",
+   "size": 30752636928,
+   "serial": "4C530001",
+   "serial_tail": "0001",
+   "offered": false,
+   "why": "stick",
+   "why_params": [],
+   "asleep": false,
+   "verdict": null,
+   "parts": [
+    {
+     "fstype": "vfat",
+     "label": "STICK",
+     "size": 30750539776
+    }
+   ]
+  }
+ ]
+}

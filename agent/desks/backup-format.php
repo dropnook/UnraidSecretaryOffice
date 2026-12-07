@@ -783,7 +783,8 @@ function backupTargetRemove(array $r): array
 /**
  * The backup targets of targets.ini for his page - state files and device links only, never a look at a disk: what
  * each is, where its copies lie (`level`: usb | offsite | local - a folder by its path), whether its disk is plugged
- * in, what the engine noted of the disk (targetDiskState()) and of its last step (state/target-<id>/result.json).
+ * in, what the engine noted of the disk (targetDiskState()) and of its last step (state/target-<id>/result.json), and
+ * `reading`: Mr. Restori reads it right now (targetBeingRead() - his shared hold, never asked of his desk).
  *
  * @return list<array<string, mixed>>
  */
@@ -796,16 +797,12 @@ function backupTargetsState(?array $ctx = null): array
         $id = (string) $id;
         $kind = (string) ($t['kind'] ?? '');
         $usb = $kind === 'usb';
-        $path = (string) ($t['path_host'] ?? '');
         $res = is_link("$state/target-$id/result.json") ? null : readJson("$state/target-$id/result.json");
         $res = is_array($res) && ($res['v'] ?? null) === 1 && ($res['id'] ?? null) === $id ? $res : null;
         $rows[] = ['id' => $id, 'name' => (string) $t['name'], 'kind' => $kind, 'mode' => (string) ($t['mode'] ?? ''), 'ok' => (bool) $t['ok'], 'problem' => $t['problem'],
                    'created' => (string) ($t['created'] ?? ''), 'label' => $usb ? 'USO-' . substr($id, 0, 4) : null, 'disk_hint' => $usb ? (string) ($t['disk_hint'] ?? '') : null,
-                   'level' => match (true) {
-                       $usb, $kind === 'folder' && str_starts_with($path, '/mnt/disks/') => 'usb',
-                       $kind === 's3', $kind === 'folder' && str_starts_with($path, '/mnt/remotes/') => 'offsite',
-                       default => 'local',
-                   },
+                   'level' => backupTargetLevel($t),
+                   'reading' => targetBeingRead($id, $ctx),
                    'present' => $usb && ($t['mode'] ?? '') === 'kopia' ? targetPartition((string) ($t['fs_uuid'] ?? ''), $ctx) !== null : null,
                    'disk' => $usb ? targetDiskState($id, $ctx) : null,
                    'last' => $res === null ? null : ['result' => (string) ($res['result'] ?? ''), 'why' => is_string($res['why'] ?? null) ? $res['why'] : null,

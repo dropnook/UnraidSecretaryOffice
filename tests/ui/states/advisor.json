@@ -45,7 +45,26 @@
     },
     "folders": [],
     "root": true,
-    "repo": null
+    "repo": null,
+    "targets": {
+     "host": "/mnt/addons/UnraidSecretaryOffice/targets",
+     "target": "/uso-targets",
+     "rw": true,
+     "slave": true,
+     "ok": true
+    },
+    "targets_want": {
+     "host": "/mnt/addons/UnraidSecretaryOffice/targets",
+     "target": "/uso-targets"
+    },
+    "usb": 1,
+    "targets_waiting": [
+     {
+      "id": "deadbeef",
+      "name": "Seagate (Keller)",
+      "kind": "usb"
+     }
+    ]
    }
   },
   "streamviewer": {

@@ -1,0 +1,25 @@
+{
+ "ok": true,
+ "job": {
+  "id": "0badc0de",
+  "result": "done",
+  "stage": "target",
+  "reason": null,
+  "reason_params": null,
+  "mode": "kopia",
+  "name": "Expansion HDD",
+  "label": "USO-0bad",
+  "fs_uuid": "f0f0f0f0-1111-2222-3333-444444444444",
+  "created": 1791551033,
+  "started": 1791551035,
+  "finished": 1791551068,
+  "wiped": true,
+  "in_targets": true,
+  "disk": {
+   "hint": "usb-0c1d2e3f4a5b",
+   "model": "Expansion HDD",
+   "size": 2000398934016,
+   "serial_tail": "1234"
+  }
+ }
+}

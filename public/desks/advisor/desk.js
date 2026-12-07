@@ -216,6 +216,7 @@ function render() {
     [T('do.sheet'), T('help.sheet')],
     [T('look_again'), T('help.again')],
     [T('help.network'), T('help.network_text')],
+    [T('help.usb'), T('help.usb_text')],
   ]));
   if (!state) { root.appendChild(el('p', 'empty', Office.t('common.loading'))); return; }
 
@@ -949,6 +950,47 @@ function kopiaIntro(x) {
   cb.onchange = () => { d.buttons[1].disabled = !cb.checked; };
 }
 
+/**
+ * A backup target's own repository (#/advisor/repo/<id>): only for a target targets.ini names in Kopia mode that still
+ * waits for it (his state's kopia.targets_waiting); create or connect like «main»'s, sent with `target` - a USB disk's
+ * repository always lies in its own folder kopia/ on the disk (the server sets storage and path), so there only the
+ * password is typed. Plain words and the explicit word first, as for «main»'s; afterwards that target's recovery sheet
+ */
+function targetRepo(id) {
+  const x = state && state.externals ? state.externals.kopia : null;
+  const waiting = x && x.kopia && Array.isArray(x.kopia.targets_waiting) ? x.kopia.targets_waiting : [];
+  const t = waiting.find((w) => w && w.id === id);
+  if (!x || !x.there || !t) {
+    Office.dialog({ title: T('kr.title'), body: callout(T(!x || !x.there ? 'kr.target_no_kopia' : 'kr.target_gone'), true), buttons: [{ text: Office.t('common.close') }] });
+    return;
+  }
+  const usb = t.kind === 'usb';
+  const box = el('div');
+  box.appendChild(callout(T(usb ? 'kr.target_intro_usb' : 'kr.target_intro', { name: t.name || id }), true));
+  box.appendChild(el('p', '', T('kr.target_how')));
+  const label = el('label', 'check');
+  const cb = el('input');
+  cb.type = 'checkbox';
+  label.append(cb, el('span', '', T(usb ? 'kr.target_confirm_usb' : 'kr.confirm')));
+  box.appendChild(label);
+  const d = Office.dialog({
+    title: T('kr.title'),
+    body: box,
+    buttons: [
+      { text: Office.t('common.cancel') },
+      { text: T('kr.next'), kind: '', act: () => {
+        if (!cb.checked) return false;
+        const form = { ...freshForm(x), target: id, target_name: t.name || id, target_kind: usb ? 'usb' : t.kind };
+        if (usb) form.storage = 'filesystem';
+        setTimeout(() => kopiaForm(x, form), 0);
+        return true;
+      } },
+    ],
+  });
+  d.buttons[1].disabled = true;
+  cb.onchange = () => { d.buttons[1].disabled = !cb.checked; };
+}
+
 function freshForm(x) {
   const folders = (x.kopia && x.kopia.folders) || [];
   return { mode: 'create', storage: 's3', provider: 's3', endpoint: '', region: '', bucket: '', prefix: '',
@@ -1015,7 +1057,9 @@ function kopiaForm(x, form, problem) {
   const parts = el('div');
   const draw = () => {
     parts.innerHTML = '';
-    if (form.storage === 's3') {
+    if (form.target && form.target_kind === 'usb') {
+      // nothing to choose: the disk's folder kopia/, as the container sees it
+    } else if (form.storage === 's3') {
       const sel = el('select', 'input');
       Object.keys(PROVIDERS).forEach((p) => {
         const o = el('option', '', p === 's3' ? T('kr.provider_other') : PROVIDER_NAMES[p]);
@@ -1053,10 +1097,19 @@ function kopiaForm(x, form, problem) {
       parts.appendChild(field(T('kr.client'), input('client', { placeholder: 'root@kopia' }), T('kr.client_hint')));
     }
   };
-  box.appendChild(el('div', 'field-title', T('kr.mode')));
-  box.appendChild(radios('mode', [['create', T('kr.mode_create'), T('kr.mode_create_hint')], ['connect', T('kr.mode_connect'), T('kr.mode_connect_hint')]], draw));
-  box.appendChild(el('div', 'field-title', T('kr.storage')));
-  box.appendChild(radios('storage', [['s3', T('kr.storage_s3'), T('kr.storage_s3_hint')], ['filesystem', T('kr.storage_fs'), T('kr.storage_fs_hint')]], draw));
+  const usbTarget = form.target && form.target_kind === 'usb';
+  if (form.target) box.appendChild(callout(T(usbTarget ? 'kr.target_usb' : 'kr.target_for', { name: form.target_name })));
+  if (usbTarget) {
+    // a USB disk: a new repository in its own folder - the server names it; the container must see the targets' folder
+    form.mode = 'create';
+    const mp = x.kopia && x.kopia.targets;
+    if (mp && !mp.ok && x.kopia.targets_want) box.appendChild(callout(T('errors.ad_target_mapping', x.kopia.targets_want), true));
+  } else {
+    box.appendChild(el('div', 'field-title', T('kr.mode')));
+    box.appendChild(radios('mode', [['create', T('kr.mode_create'), T('kr.mode_create_hint')], ['connect', T('kr.mode_connect'), T('kr.mode_connect_hint')]], draw));
+    box.appendChild(el('div', 'field-title', T('kr.storage')));
+    box.appendChild(radios('storage', [['s3', T('kr.storage_s3'), T('kr.storage_s3_hint')], ['filesystem', T('kr.storage_fs'), T('kr.storage_fs_hint')]], draw));
+  }
   draw();
   box.appendChild(parts);
   const msg = callout('', true);
@@ -1097,7 +1150,7 @@ function kopiaForm(x, form, problem) {
 /** The request's fields without the secrets */
 function requestFields(form) {
   return { mode: form.mode, storage: form.storage, provider: form.provider, endpoint: form.endpoint.trim(), region: form.region.trim(),
-    bucket: form.bucket.trim(), prefix: form.prefix.trim(), path: form.path.trim(), client: form.client.trim() };
+    bucket: form.bucket.trim(), prefix: form.prefix.trim(), path: form.path.trim(), client: form.client.trim(), ...(form.target ? { target: form.target } : {}) };
 }
 
 /**
@@ -1157,7 +1210,7 @@ function lockDaysOk(form) {
 
 /** What the page can tell before sending: missing fields, the passwords, the endpoint's shape */
 function kopiaCheck(form) {
-  const need = form.storage === 's3' ? ['endpoint', 'bucket', 'access_key', 'secret_key', 'password'] : ['path', 'password'];
+  const need = form.target && form.target_kind === 'usb' ? ['password'] : form.storage === 's3' ? ['endpoint', 'bucket', 'access_key', 'secret_key', 'password'] : ['path', 'password'];
   const empty = need.filter((k) => !String(form[k] || '').trim());
   if (empty.length) return T('kr.need', { fields: empty.map((k) => T(`kr.${k}`)).join(', ') });
   if (form.storage === 's3' && !/^[A-Za-z0-9][A-Za-z0-9.-]*(:\d{1,5})?$/.test(form.endpoint.trim())) return T('errors.ad_kopia_field', { field: T('kr.endpoint') });
@@ -1179,7 +1232,8 @@ function kopiaPreview(form) {
     ? [[T('kr.provider'), form.provider === 's3' ? T('kr.provider_other') : PROVIDER_NAMES[form.provider], true], [T('kr.endpoint'), form.endpoint.trim()],
        form.region.trim() && [T('kr.region'), form.region.trim()], [T('kr.bucket'), form.bucket.trim()], form.prefix.trim() && [T('kr.prefix'), form.prefix.trim()],
        [T('kr.access_key'), mask(form.access_key)], [T('kr.secret_key'), '••••••••']]
-    : [[T('kr.path'), form.path.trim()]];
+    : form.target_kind === 'usb' ? [] : [[T('kr.path'), form.path.trim()]];
+  if (form.target) rows.unshift([T('kr.target'), form.target_name]);
   rows.push([T('kr.password'), '••••••••']);
   if (form.mode === 'connect' && form.client.trim()) rows.push([T('kr.client'), form.client.trim()]);
   box.appendChild(props(rows));
@@ -1187,8 +1241,9 @@ function kopiaPreview(form) {
   const bad = callout('', true);
   bad.hidden = true;
   box.appendChild(bad);
-  box.appendChild(callout(T('kr.restart')));
-  box.appendChild(el('p', 'ad-note', T('kr.keeps', { config: (x.kopia && x.kopia.config) || '/config' })));
+  // an extra target: its own config file, no restart (the Kopia server serves «main» alone)
+  if (!form.target) box.appendChild(callout(T('kr.restart')));
+  box.appendChild(el('p', 'ad-note', T(form.target ? 'kr.target_keeps' : 'kr.keeps', { config: (x.kopia && x.kopia.config) || '/config' })));
   Office.dialog({
     title: T('kr.title'),
     body: box,
@@ -1242,9 +1297,10 @@ function kopiaDone(form, facts, warned = false) {
   warn.hidden = !warned;
   box.appendChild(warn);
   if (Office.desks.has('backup')) {
-    const p = el('p', '', T('kr.after') + ' ');
-    const a = el('a', '', T('kr.after_link'));
-    a.href = '#/backup/setup';
+    // an extra target: its first copy is offered on its row in Mr. Backupsy's «Targets»
+    const p = el('p', '', T(form.target ? 'kr.after_target' : 'kr.after') + ' ');
+    const a = el('a', '', T(form.target ? 'kr.after_target_link' : 'kr.after_link'));
+    a.href = form.target ? '#/backup/setup/targets' : '#/backup/setup';
     p.appendChild(a);
     box.appendChild(p);
   }
@@ -1419,10 +1475,13 @@ button{font:inherit;padding:8px 16px;cursor:pointer}
 // ------------------------------------------------------------------ desk
 Office.desk({
   id: ID,
-  async mount(root) {
+  async mount(root, sub) {
     view = root;
     render();
     await load(false);
+    // #/advisor/repo/<id>: a backup target's own repository (Mr. Backupsy's «Targets», right after a USB disk was formatted)
+    const m = /^repo\/([0-9a-f]{8})$/.exec(sub || '');
+    if (m && view === root) targetRepo(m[1]);
   },
   unmount() { view = null; },
   poll() { load(false); },
@@ -1456,7 +1515,7 @@ Office.places(ID, [
   { kind: 'guide', key: 'dashboard.name', text: 'dashboard.what', paras: 'dashboard', shown: () => !state || !!state.dashboard, part: 'monitoring' },
   ...[['there', 'help.there'], ['missing', 'help.missing'], ['absent', 'help.absent'], ['later', 'help.later'], ['stopped', 'help.stopped'],
     ['textfile_yes', 'help.textfile'], ['by_me', 'help.by_me'], ['howto', 'help.howto'], ['help.do_term', 'help.do'], ['do.sheet', 'help.sheet'],
-    ['look_again', 'help.again'], ['help.network', 'help.network_text']].map(([key, text]) => ({ kind: 'help', key, text })),
+    ['look_again', 'help.again'], ['help.network', 'help.network_text'], ['help.usb', 'help.usb_text']].map(([key, text]) => ({ kind: 'help', key, text })),
 ]);
 
 // what his state holds for the search (core.js «items»): each external as he finds it now — there, missing, stopped …

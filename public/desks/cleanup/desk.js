@@ -3010,9 +3010,9 @@ function tileFace(id) {
       return face(open ? nOf('advice', open) : T('where.tile.advice_none'), known ? T('where.tile.advice_known', { n: known }) : '');
     }
     case 'places': {
-      const b = { offsite: 0, local: 0, none: 0 };
+      const b = { offsite: 0, usb: 0, local: 0, none: 0 };
       (s.locations || []).forEach((g) => { const w = placeSummary(g).worst; if (b[w] !== undefined) b[w]++; });
-      return face(nOf('places', (s.locations || []).length), T('where.sum.shares_backup', b));
+      return face(nOf('places', (s.locations || []).length), backupSum(b));
     }
     case 'space': {
       // the fullest pool or disk against Unraid's thresholds, what is free over the pools and the array
@@ -3079,7 +3079,9 @@ function tileFace(id) {
 
 // ------------------------------------------------------------------ where things are
 const PLACE_ICONS = { unraid: '⚙️', docker: '🐳', compose: '🧩', vms: '🖥️', cron: '⏰', scripts: '📜', office: '🗂️' };
-const backupChip = Office.backupChip;     // offsite / only local / not backed up — same on every desk
+const backupChip = Office.backupChip;     // offsite / USB disk / only local / not backed up — same on every desk
+/** The levels counted in words (a USB disk only named when there is one: Mr. Backupsy's «Targets», 2.0.0) */
+const backupSum = (b) => T(b.usb ? 'where.sum.shares_backup_usb' : 'where.sum.shares_backup', b);
 
 function copyButton(text) {
   const b = el('button', 'btn small plain clw-copy', Office.t('common.copy'));
@@ -3108,7 +3110,7 @@ function pathLine(label, path, opts = {}) {
 function helpItems() {
   return [
     [T('where.help.labels'), T('where.help.labels_text')],
-    ...['offsite', 'local', 'none'].map((l) => [Office.backupChip(l), Office.t('protect.' + l + '_text')]),
+    ...['offsite', 'usb', 'local', 'none'].map((l) => [Office.backupChip(l), Office.t('protect.' + l + '_text')]),
     [T('where.help.tiles'), T('where.help.tiles_text')],
     [T('where.help.space'), T('where.help.space_text')],
     [T('where.help.copy'), T('where.help.copy_text')],
@@ -3129,7 +3131,7 @@ function placeSummary(g) {
   // lie in it) don't count for the tile, nor what isn't there (the VM service off: no libvirt.img mounted, no domains) —
   // never «not backed up» for nothing; what is rebuilt from the flash carries the flash's protection (an agent of 1.73 on)
   const counted = items.filter((i) => !i.ram && (i.id !== 'docker_image' || i.volumes > 0) && i.backup && i.exists !== false);
-  const rank = { none: 0, local: 1, offsite: 2 };
+  const rank = { none: 0, local: 1, usb: 2, offsite: 3 };
   // the weakest item; among equals one whose note says why it is less than set, then one no partner keeps (Office.backupChip())
   const weakest = counted.sort((a, b) => (rank[a.backup] - rank[b.backup]) || noteRank(a.backup_note) - noteRank(b.backup_note))[0] || null;
   const worst = weakest ? weakest.backup : null;
@@ -3317,10 +3319,10 @@ function sectionSummary(id) {
   const n = (x) => fmt.number(x);
   switch (id) {
     case 'shares': {
-      const b = { offsite: 0, local: 0, none: 0 };
+      const b = { offsite: 0, usb: 0, local: 0, none: 0 };
       s.shares.forEach((x) => { if (b[x.backup] !== undefined) b[x.backup]++; });
-      const known = b.offsite + b.local + b.none;
-      return { sub: known ? T('where.sum.shares_backup', b) : T('where.sum.shares', { n: s.shares.length }), alert: s.shares.some((x) => x.storage.missing) };
+      const known = b.offsite + b.usb + b.local + b.none;
+      return { sub: known ? backupSum(b) : T('where.sum.shares', { n: s.shares.length }), alert: s.shares.some((x) => x.storage.missing) };
     }
     case 'folders': {
       const appdata = s.folders.find((x) => x.appdata);

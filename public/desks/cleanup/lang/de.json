@@ -1575,6 +1575,7 @@
     "other": "{n} Shares"
   },
   "where.sum.shares_backup": "{offsite} ausser Haus · {local} nur lokal · {none} nicht gesichert",
+  "where.sum.shares_backup_usb": "{offsite} ausser Haus · {usb} auf USB-Disk · {local} nur lokal · {none} nicht gesichert",
   "where.sum.folders": "erste Ebene der Pool-Shares",
   "where.sum.folders_unused": {
     "one": "1 Ordner in {share}, auf den nichts zeigt",

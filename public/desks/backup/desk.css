@@ -247,6 +247,29 @@ td.bk-filter-none{padding:6px 10px; font-weight:400; white-space:normal}
 .bk-pagehead-sub{margin:0; font-size:13px; color:var(--ink2); max-width:80ch; line-height:1.45}
 .bk-pagehead-actions{display:flex; flex-wrap:wrap; gap:6px; justify-content:flex-end}
 @media (max-width:640px){.bk-pagehead-actions{justify-content:flex-start; width:100%}}
+/* 2.0.0: the backup targets - a row each (setup «Targets», the overview's section), «Add target…», the USB wizard */
+.bk-targets{margin:8px 0 6px}
+.bk-target-acts{display:flex; flex-wrap:wrap; gap:6px; justify-content:flex-end}
+.bk-target-add-line{margin:10px 0 0}
+.bk-note{margin:4px 0 8px 25px; font-size:12.5px; color:var(--ink2)}
+.bk-target-add{display:flex; flex-direction:column; gap:8px}
+.bk-target-opt{display:flex; flex-direction:column; gap:3px; text-align:left; padding:10px 12px; border:1px solid var(--line); border-radius:8px;
+  background:var(--surface); color:var(--ink); font:inherit; cursor:pointer; text-decoration:none}
+.bk-target-opt:hover, .bk-target-opt:focus-visible{border-color:var(--accent); background:var(--accent-soft)}
+.bk-target-opt strong{font-size:13.5px}
+.bk-target-opt span{font-size:12.5px; color:var(--ink2); line-height:1.45}
+.bk-tw p{margin:0 0 8px; line-height:1.45}
+.bk-tw .field-title{margin:12px 0 6px}
+.bk-tw .check{margin:0 0 8px}
+.bk-tw .check small{display:block; margin-top:2px; color:var(--ink2); line-height:1.45}
+.bk-tw-other{padding:6px 0 6px 10px; border-left:3px solid var(--line); margin:0 0 8px}
+.bk-tw-other strong{display:block; font-size:13px; overflow-wrap:anywhere}
+.bk-tw-other .btn{margin-top:4px}
+p.bk-tw-why{margin:2px 0 0; font-size:12.5px; color:var(--ink2)}
+.bk-tw .kv{margin:0 0 10px}
+.bk-tw .kv dd{overflow-wrap:anywhere}
+.bk-tw-tick{margin-top:10px; font-weight:600}
+@media (max-width:640px){.bk-target-acts{justify-content:flex-start; grid-column:1 / -1}}
 }
 /* 2.42: the level switch with five fields (a pair) wraps instead of squeezing; the backup place's switch in «Basics»; the offsite card's tick
    (every rule under #sso like the block above - the desk's rules carry its specificity) */

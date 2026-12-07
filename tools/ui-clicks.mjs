@@ -1855,6 +1855,176 @@ async function partnerStreams(browser) {
   res.ms = Date.now() - t0;
   return res;
 }
+// ------------------------------------------------------------------ backup targets and the USB wizard (2.0.0)
+// Mr. Backupsy's «Targets» against the stub states (no disk anywhere): the overview's tile «Targets» (n / m up to date)
+// and its old route #/backup/kopia; the setup's step with a row per target (not plugged in, its repository missing);
+// «Add target…» → USB disk: the disks that may be formatted as radios (one here), the others with their reason
+// (a leftover while the agent doesn't allow it, a foreign NTFS disk, a stick, one asleep with «Wake and look» - only that
+// disk's hint sent); the mode «Kopia (encrypted)» only, «unencrypted (files)» greyed; the facts; «Format» only after the
+// tick - the request names that disk, its hint, Kopia, no leftover word; the progress until done, then straight on to the
+// Consultant's repository for that target (#/advisor/repo/<id>: only the password, `target` sent, the recovery sheet's
+// way back to «Targets»). A leftover allowed: its own sentence, leftover_ok sent. «Remove target…»: «not wiped», the id sent.
+async function usbWizard(browser) {
+  const res = { route: 'usb wizard', theme: 'dark', width: 1440, tested: 0, skipped: 0, capped: 0, hidden: 0, sections: 0, fails: [], ms: 0 };
+  const t0 = Date.now();
+  const fail = (what) => res.fails.push(what);
+  const h = await startHarness({});
+  const read = (f) => JSON.parse(fs.readFileSync(path.join(REPO, 'tests', 'ui', 'states', f), 'utf8'));
+  const disks = read('post/backup.target_disks.json');
+  const adv = read('advisor.json');
+  const kx = adv.externals.kopia;
+  h.setState('advisor', { ...adv, externals: { ...adv.externals, kopia: { ...kx, running: true,
+    kopia: { ...kx.kopia, targets_waiting: [...kx.kopia.targets_waiting, { id: '0badc0de', name: 'Expansion HDD', kind: 'usb' }] } } } });
+  let repoReq = null;
+  h.setPost('advisor.kopia_repo', (d) => { repoReq = d; return { facts: { server: 'Tower', target: '0badc0de', target_name: 'Expansion HDD', target_kind: 'usb', storage: 'filesystem',
+    path: '/uso-targets/0badc0de/kopia', disk: { label: 'USO-0bad', folder: 'kopia' }, repo: 'a1b2c3d4e5f60718', client: 'root@kopia', time: Math.floor(Date.now() / 1000) } }; });
+  const posted = (action) => h.posts.filter((x) => x.action === action).map((x) => x.data);
+  try {
+    for (const width of [1440, 375]) {
+      const at = `${width} px`;
+      const ctx = await browser.newContext({ viewport: { width, height: 900 }, locale: 'en-US' });
+      const page = await ctx.newPage();
+      const errors = [];
+      page.on('pageerror', (e) => errors.push(`page error: ${String(e.message).slice(0, 160)}`));
+      page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text().slice(0, 200)); });
+      const dlg = () => page.evaluate(() => { const d = document.querySelector('#sso-dialog-backdrop:not([hidden]) #sso-dialog'); return d ? d.innerText : ''; });
+      const waitDlg = (re, ms = 8000) => page.waitForFunction((src) => new RegExp(src).test((document.querySelector('#sso-dialog-backdrop:not([hidden]) #sso-dialog') || {}).innerText || ''), re.source, { timeout: ms })
+        .then(() => true, () => false);
+      const lastBtn = '#sso-dialog-foot button:last-child';
+      const wide = async (what) => { if (await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)) fail(`${at}, ${what}: the page scrolls sideways`); };
+
+      // the overview: the tile «Targets» and the old route
+      await page.goto(`${h.url}#/backup/kopia`, { waitUntil: 'load' });
+      const tile = await page.waitForFunction(() => /\d \/ 3 up to date/.test((document.querySelector('#sso-desk') || {}).innerText || ''), null, { timeout: 15000 }).then(() => true, () => false);
+      res.tested++;
+      if (!tile) fail(`${at}: the tile «Targets» doesn't say «n / 3 up to date»`);
+      const shown = await page.evaluate(() => [...document.querySelectorAll('#sso-desk [data-sections-body] .section-head')].map((n) => n.innerText.split('\n').filter((l) => !/All$/.test(l.trim()))[0] || ''));       // a phone's head starts with «◂ All»
+      res.tested++;
+      if (shown.length !== 1 || !/^Targets/.test(shown[0] || '')) fail(`${at}: #/backup/kopia doesn't show the section «Targets» alone (${JSON.stringify(shown)})`);
+
+      // the setup's step
+      await page.goto(`${h.url}#/backup/setup/targets`, { waitUntil: 'load' });
+      const step = await page.waitForFunction(() => [...document.querySelectorAll('#sso-desk button')].some((b) => /^Add target/.test(b.textContent)), null, { timeout: 15000 }).then(() => true, () => false);
+      const words = await page.evaluate(() => (document.querySelector('#sso-desk') || {}).innerText || '');
+      res.tested++;
+      if (!step || !/USB-Disk WD/.test(words) || !/Seagate \(Keller\)/.test(words) || !/not plugged in/.test(words) || !/needs its repository/.test(words)) {
+        fail(`${at}: the step «Targets» lacks its rows (WD, Seagate not plugged in, its repository missing) or «Add target…»`);
+      }
+      if (!/Newly plugged in: Expansion HDD/.test(words)) fail(`${at}: the newly plugged disk is not said`);
+      await wide('step «Targets»');
+
+      // «Add target…» → USB disk → the disks
+      await page.click('#sso-desk button:has-text("Add target")');
+      await waitDlg(/Cloud or S3/);
+      const opts = await page.evaluate(() => [...document.querySelectorAll('#sso-dialog .bk-target-opt')].map((n) => [n.tagName, n.getAttribute('href'), n.querySelector('strong').textContent]));
+      res.tested++;
+      if (JSON.stringify(opts.map((o) => o[2])) !== JSON.stringify(['USB disk', 'Cloud or S3', 'Folder on the network', 'Another office (partner)'])
+        || opts[1][1] !== '#/advisor' || opts[3][1] !== '#/caretaker') fail(`${at}: «Add target…» options (${JSON.stringify(opts)})`);
+      await page.click('#sso-dialog .bk-target-opt >> nth=0');
+      const listed = await waitDlg(/Can become a backup target/);
+      const d1 = await dlg();
+      const radios = await page.evaluate(() => [...document.querySelectorAll('#sso-dialog input[name=bk-tw-disk]')].map((r) => [r.checked, r.closest('label').innerText.split('\n')[0]]));
+      res.tested++;
+      if (!listed || radios.length !== 1 || !radios[0][0] || !/Expansion HDD/.test(radios[0][1])) fail(`${at}: the disks to pick (${JSON.stringify(radios)})`);
+      res.tested++;
+      if (!/Not empty in the plain sense/.test(d1) || !/the office does not format this disk/.test(d1) || !/Found: a file system \(ntfs\) «Fotos»/.test(d1)
+        || !/A USB stick or memory card/.test(d1) || !/The disk is asleep/.test(d1) || !/not against fire, theft/.test(d1)) fail(`${at}: the other disks' reasons or the honest sentence missing (${d1.slice(0, 400)})`);
+      // «Wake and look»: only that disk's hint
+      const before = posted('backup.target_disks').length;
+      await page.click('#sso-dialog button:has-text("Wake and look")');
+      await waitDlg(/Can become a backup target/);
+      const woke = posted('backup.target_disks').slice(before);
+      res.tested++;
+      if (!woke.length || woke[woke.length - 1].wake !== true || woke[woke.length - 1].hint !== 'usb-3c4d5e6f7081') fail(`${at}: «Wake and look» didn't send that disk's hint (${JSON.stringify(woke)})`);
+      await wide('the disks');
+      // Next → the facts, the mode, the word
+      await page.click(lastBtn);
+      await waitDlg(/What will be formatted/);
+      const d2 = await dlg();
+      const modes = await page.evaluate(() => [...document.querySelectorAll('#sso-dialog input[name=bk-tw-mode]')].map((r) => [r.checked, r.disabled]));
+      const off = await page.evaluate(() => document.querySelector('#sso-dialog-foot button:last-child').disabled);
+      res.tested++;
+      if (JSON.stringify(modes) !== JSON.stringify([[true, false], [false, true]])) fail(`${at}: the mode - Kopia picked, files greyed (${JSON.stringify(modes)})`);
+      res.tested++;
+      if (!/Serial number/.test(d2) || !/NAAB1234/.test(d2) || !/Everything on this disk will be deleted/.test(d2) || !/not yet available/.test(d2) || !off) fail(`${at}: the facts, the warning or «Format» on before the tick (${d2.slice(0, 300)})`);
+      await page.check('#sso-dialog .bk-tw-tick input');
+      await page.click(lastBtn);
+      const done = await waitDlg(/is ready/, 15000);
+      const fmt = posted('backup.target_format').pop() || {};
+      res.tested++;
+      if (fmt.disk !== 'k-expansion' || fmt.hint !== 'usb-0c1d2e3f4a5b' || fmt.mode !== 'kopia' || fmt.leftover_ok !== false || fmt.wipe_uso !== false || !fmt.name) fail(`${at}: the format request (${JSON.stringify(fmt)})`);
+      res.tested++;
+      if (!done || !/Create the repository/.test(await page.evaluate(() => (document.querySelector('#sso-dialog-foot') || {}).textContent || ''))) fail(`${at}: no «ready» with the way to the repository (${(await dlg()).slice(0, 200)})`);
+      // straight on to the Consultant: only the password, `target` sent
+      await page.click(lastBtn);
+      const intro = await waitDlg(/The USB disk «Expansion HDD» is formatted/, 15000);
+      res.tested++;
+      if (!intro) fail(`${at}: #/advisor/repo/<id> didn't open the target's repository (${(await dlg()).slice(0, 200)})`);
+      await page.check('#sso-dialog label.check input');
+      await page.click(lastBtn);
+      await waitDlg(/Repository password/);
+      const fields = await page.evaluate(() => ({ storage: document.querySelectorAll('#sso-dialog input[name=storage]').length, pw: document.querySelectorAll('#sso-dialog input[type=password]').length }));
+      res.tested++;
+      if (fields.storage !== 0 || fields.pw !== 2) fail(`${at}: the target's form isn't the password alone (${JSON.stringify(fields)})`);
+      await page.fill('#sso-dialog input[type=password] >> nth=0', 'correct-horse-battery');
+      await page.fill('#sso-dialog input[type=password] >> nth=1', 'correct-horse-battery');
+      await page.click(lastBtn);
+      await waitDlg(/Backup target/);
+      const d3 = await dlg();
+      res.tested++;
+      if (/restarts once/.test(d3) || !/Expansion HDD/.test(d3)) fail(`${at}: the preview (${d3.slice(0, 300)})`);
+      await page.click(lastBtn);
+      await waitDlg(/recovery sheet/i);
+      const back = await page.evaluate(() => [...document.querySelectorAll('#sso-dialog a')].map((a) => a.getAttribute('href')));
+      res.tested++;
+      if (!repoReq || repoReq.target !== '0badc0de' || repoReq.mode !== 'create' || !repoReq.secret || repoReq.secret.password !== 'correct-horse-battery') fail(`${at}: the repository request (${JSON.stringify(repoReq && { ...repoReq, secret: !!repoReq.secret })})`);
+      if (!back.includes('#/backup/setup/targets')) fail(`${at}: the done dialog has no way back to «Targets» (${JSON.stringify(back)})`);
+      repoReq = null;
+
+      // a leftover the agent allows: its own sentence, leftover_ok sent
+      h.setPost('backup.target_disks', () => ({ ...disks, leftover_allowed: true }));
+      await page.goto('about:blank');
+      await page.goto(`${h.url}#/backup/setup/targets`, { waitUntil: 'load' });
+      await page.waitForFunction(() => [...document.querySelectorAll('#sso-desk button')].some((b) => /^Add target/.test(b.textContent)), null, { timeout: 15000 });
+      await page.click('#sso-desk button:has-text("Add target")');
+      await waitDlg(/Cloud or S3/);
+      await page.click('#sso-dialog .bk-target-opt >> nth=0');
+      await waitDlg(/Can become a backup target/);
+      await page.click('#sso-dialog label.bk-tw-disk:has-text("My Passport") input');
+      await page.click(lastBtn);
+      const left = await waitDlg(/I know this disk is not blank/);
+      res.tested++;
+      if (!left) fail(`${at}: a leftover allowed - not its own sentence (${(await dlg()).slice(0, 300)})`);
+      await page.check('#sso-dialog .bk-tw-tick input');
+      await page.click(lastBtn);
+      await waitDlg(/is ready/, 15000);
+      const lf = posted('backup.target_format').pop() || {};
+      res.tested++;
+      if (lf.disk !== 'k-old' || lf.leftover_ok !== true) fail(`${at}: the leftover's request (${JSON.stringify(lf)})`);
+      h.setPost('backup.target_disks', null);
+      await page.click('#sso-dialog-foot button:first-child');
+
+      // «Remove target…»
+      await page.goto('about:blank');
+      await page.goto(`${h.url}#/backup/setup/targets`, { waitUntil: 'load' });
+      await page.waitForFunction(() => [...document.querySelectorAll('#sso-desk button')].some((b) => /^Remove target/.test(b.textContent)), null, { timeout: 15000 });
+      await page.click('#sso-desk [data-place="target:deadbeef"] button:has-text("Remove target")');
+      const rm = await waitDlg(/not wiped/);
+      await page.click(lastBtn);
+      await page.waitForTimeout(500);
+      const rq = posted('backup.target_remove').pop() || {};
+      res.tested++;
+      if (!rm || rq.id !== 'deadbeef') fail(`${at}: «Remove target…» (${JSON.stringify(rq)})`);
+      for (const e of [...new Set(errors)]) fail(`${at}: ${e}`);
+      await ctx.close();
+    }
+  } catch (e) {
+    fail(String(e.message || e).split('\n')[0].slice(0, 200));
+  }
+  await h.close();
+  res.ms = Date.now() - t0;
+  return res;
+}
 // ------------------------------------------------------------------ the wait's wave never on the page's content (2026-10-25)
 // core.js busyPlace(): an action waiting for its answer showed a large wave at the window's middle - on Ms. Snapshotini's
 // disk card it sat on «Tour, reading them too» like a broken button. Now, on several pages at both widths and themes:
@@ -2389,6 +2559,7 @@ if (!opt.states && (!opt.only || routes.includes('caretaker'))) results.push(awa
 if (!opt.states && (!opt.only || routes.includes('caretaker'))) results.push(await netBusy(browser));
 if (!opt.states && (!opt.only || routes.includes('caretaker'))) results.push(await pairAddress(browser));
 if (!opt.states && (!opt.only || routes.includes('backup'))) results.push(await partnerStreams(browser));
+if (!opt.states && (!opt.only || routes.includes('backup/setup'))) results.push(await usbWizard(browser));
 if (!opt.states && (!opt.only || routes.includes('snapshot'))) results.push(await busyMark(browser));
 if (!opt.states && (!opt.only || routes.includes('fanboy'))) results.push(await reportDesk(browser));
 if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await staleJob(browser));
@@ -2402,7 +2573,7 @@ await harness.close();
 // UC_FORCE_FAIL=<route>: one page of that route (the first in the table's order) gets a failure of its own - how
 // tools/release.sh shows its retry of a red page (USO_RELEASE_FLAKY there). Never set in a real run.
 const ONLY_OF = { 'cleanup map': 'cleanup/where', 'dialog stack': 'jack/setup', 'jack structure': 'jack', 'jack gdb flash': 'jack/setup', 'first start': 'caretaker',
-  'USO network card': 'caretaker', 'pair address': 'caretaker', 'partner streams': 'backup', 'busy mark': 'snapshot', 'report desk': 'fanboy' };
+  'USO network card': 'caretaker', 'pair address': 'caretaker', 'partner streams': 'backup', 'usb wizard': 'backup/setup', 'busy mark': 'snapshot', 'report desk': 'fanboy' };
 // the --only route that runs a result's page again (a route walk, a special check: its desk's route)
 const onlyOf = (r) => ONLY_OF[r.route] || (r.route.endsWith(' routes') ? r.route.slice(0, -' routes'.length) : r.route);
 

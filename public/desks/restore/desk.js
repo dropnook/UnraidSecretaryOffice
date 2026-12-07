@@ -304,7 +304,7 @@ function restoreButton(text, req, title) {
 
 /** The folder whose protection is the weakest among the folders of an app or VM, as on every desk (its note says why) */
 function weakestFolder(folders) {
-  const order = ['none', 'local', 'offsite'];
+  const order = ['none', 'local', 'usb', 'offsite'];
   // among equals one whose note says why it is less than set
   const why = (n) => (n && ((n.why || []).length || (n.missed || []).length) ? 0 : 1);
   return folders.filter((f) => f.protection).sort((a, b) => order.indexOf(a.protection) - order.indexOf(b.protection)
@@ -362,7 +362,7 @@ function render() {
     [T('help.package'), T('help.package_text')],
     [T('help.snapshots'), T('help.snapshots_text')],
     [T('help.kopia'), T('help.kopia_text')],
-    ...['offsite', 'local', 'none'].map((l) => [Office.backupChip(l), Office.t('protect.' + l + '_text')]),
+    ...['offsite', 'usb', 'local', 'none'].map((l) => [Office.backupChip(l), Office.t('protect.' + l + '_text')]),
     [T('help.commands'), T('help.commands_text')],
     [T('help.chips'), T('help.chips_text')],
     [T('help.restoring'), T('help.restoring_text')],
@@ -1918,7 +1918,7 @@ const targets = () => (state && state.targets) || { rows: [], found: [], unknown
  */
 function targetsBlock(s) {
   const tg = targets();
-  s.appendChild(el('div', 'section-sub', T('tg.title')));
+  s.appendChild(Office.place('tg.title', el('div', 'section-sub', T('tg.title'))));
   const box = el('div', 'box rs-sources');
   box.appendChild(el('p', 'role', T('tg.sub')));
   const k = tg.kopia;
@@ -1929,8 +1929,8 @@ function targetsBlock(s) {
     else if (!k.restore) box.appendChild(el('p', 'callout warn', T('kr.none')));
   }
   const ready = !!(k && k.container && k.running);
-  const line = (name, metas, buttons) => {
-    const r = el('div', 'row nocheck');
+  const line = (name, metas, buttons, anchor) => {
+    const r = Office.place(anchor, el('div', 'row nocheck'));
     const main = el('div', 'row-main');
     main.appendChild(el('div', 'row-name text', name));
     const meta = el('div', 'row-meta');
@@ -1956,7 +1956,7 @@ function targetsBlock(s) {
       x.own && !x.ok ? null : act(T('tg.show'), 'small', () => targetDialog(x.key), ready && x.present !== false),
       x.own ? null : act(T('tg.adopt'), 'small plain', () => adoptDialog({ fs_uuid: x.fs_uuid, label: x.label || x.name, server_name: x.server, mode: 'kopia' }), ready && x.present !== false),
       x.own ? null : act(T('tg.disconnect'), 'small plain', () => targetDisconnect(x)),
-    ]);
+    ], 'tg:' + x.key);
   });
   tg.found.forEach((f) => {
     const whose = f.whose === 'other_server' ? T('tg.whose.other_server', { name: f.server_name || '?' }) : T('tg.whose.' + f.whose);
@@ -1967,7 +1967,7 @@ function targetsBlock(s) {
     ], [
       f.id && f.mode === 'kopia' ? act(T('tg.connect'), 'small', () => connectDialog(f), ready) : null,
       f.id && f.mode === 'kopia' ? act(T('tg.adopt'), 'small plain', () => adoptDialog(f), ready) : null,
-    ]);
+    ], f.fs_uuid ? 'tg:found:' + f.fs_uuid : null);
   });
   if (!tg.rows.length && !tg.found.length) box.appendChild(el('p', 'empty', T('tg.none')));
   if (tg.unknown) box.appendChild(el('p', 'callout', T('tg.unknown', { n: tg.unknown })));
@@ -3943,6 +3943,8 @@ Office.places(ID, [
   ...sw.places(),
   ...[['apps', 'apps'], ['vms', 'vms'], ['shares', 'shares'], ['dbs', 'dbs'], ['kopia', 'kopia'], ['journal', 'journal'], ['move.title', 'move'], ['drill.title', 'drill'], ['flash.title', 'flash']]
     .map(([key, sec]) => ({ kind: 'section', key, route: `#/restore/${sec}` })),
+  // the backup targets under «Offsite» (USB disks, cloud, a folder on the network): found by «USB», «target», «recovery sheet»
+  { kind: 'section', key: 'tg.title', text: 'tg.sub', route: `#/${ID}/kopia`, part: 'kopia' },
   ...['tiles', 'row', 'shares', 'dbs', 'package', 'snapshots', 'kopia', 'commands', 'chips', 'restoring', 'journal', 'drill']
     .map((x) => ({ kind: 'help', key: `help.${x}`, text: `help.${x}_text` })),
 ]);
@@ -3973,6 +3975,9 @@ Office.placesFrom(ID, (s, part) => {
   dbGroups(s.apps || []).forEach((g) => g.items.forEach((x) => out.push({ text: `${dbName(x)} · ${g.app.name}`, sub: T('tile.dbs'),
     route: `#/${ID}/dbs`, anchor: x.key })));
   (s.partners || []).forEach((p) => out.push({ text: T('tile.partner', { name: p.name }), route: `#/${ID}/partner:${p.id}`, anchor: `tile.partner:${p.id}` }));
+  const tg = s.targets && typeof s.targets === 'object' ? s.targets : {};
+  (Array.isArray(tg.rows) ? tg.rows : []).forEach((x) => { if (x && x.key) out.push({ text: x.name || x.id || x.key, sub: T('tg.title'), route: `#/${ID}/kopia`, anchor: 'tg:' + x.key }); });
+  (Array.isArray(tg.found) ? tg.found : []).forEach((f) => { if (f && f.fs_uuid) out.push({ text: f.label || f.fs_uuid, sub: T('tg.title'), route: `#/${ID}/kopia`, anchor: 'tg:found:' + f.fs_uuid }); });
   return out;
 });
 

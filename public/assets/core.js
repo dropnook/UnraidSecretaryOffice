@@ -1559,8 +1559,8 @@ Office.sectionHead = function sectionHead(title, sub, ...right) {
 };
 
 /**
- * How the backup protects something — the same label on every desk: offsite / local / none, what is really there
- * (backupProtection()). `note` (the agent's backupProtectionNote(), none from an older agent) adds what the level alone
+ * How the backup protects something — the same label on every desk: offsite / usb (2.0.0: a copy on a USB disk target)
+ * / local / none, what is really there (backupProtection()). `note` (the agent's backupProtectionNote(), none from an older agent) adds what the level alone
  * doesn't say: the partner offices that really received it («local + partner»), and why it is less than set — a second
  * label beside it («set: offsite — no copy yet», «not at Vault: skipped»); with a reason the level is never green.
  * opts.partners false: the page shows the partners itself (Mr. Restori: what the partner keeps).
@@ -1570,8 +1570,9 @@ Office.backupChip = function backupChip(level, note, opts) {
   const n = note && typeof note === 'object' ? note : {};
   const partners = level !== 'none' && (!opts || opts.partners !== false) && Array.isArray(n.partners) ? n.partners : [];
   const reasons = backupReasons(n, opts);
-  const word = partners.length ? t(level === 'offsite' ? 'protect.partner_offsite' : 'protect.partner') : t('protect.' + level);
-  let cls = partners.length ? 'ok' : ({ offsite: 'ok', local: 'warn', none: 'danger' }[level] || '');
+  const word = partners.length ? t(level === 'offsite' ? 'protect.partner_offsite' : level === 'usb' ? 'protect.partner_usb' : 'protect.partner') : t('protect.' + level);
+  // usb (2.0.0): a copy on a USB disk at the server - a disk defect and a deletion, not a fire in the same room
+  let cls = partners.length ? 'ok' : ({ offsite: 'ok', usb: 'ok', local: 'warn', none: 'danger' }[level] || '');
   if (reasons.length && cls === 'ok') cls = 'warn';
   const c = el('span', 'chip ' + cls, word);
   c.title = [partners.length ? t('protect.partner_text', { names: partners.join(', ') }) : '', t('protect.' + level + '_text')].filter(Boolean).join(' ');

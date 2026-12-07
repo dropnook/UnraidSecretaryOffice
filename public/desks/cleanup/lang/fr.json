@@ -1575,6 +1575,7 @@
     "other": "{n} partages"
   },
   "where.sum.shares_backup": "{offsite} hors site · {local} local seulement · {none} pas sauvegardés",
+  "where.sum.shares_backup_usb": "{offsite} hors site · {usb} sur disque USB · {local} local seulement · {none} pas sauvegardés",
   "where.sum.folders": "premier niveau des partages sur pool",
   "where.sum.folders_unused": {
     "one": "{n} dossier dans {share} vers lequel rien ne pointe",
