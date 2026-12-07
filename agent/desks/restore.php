@@ -5387,12 +5387,34 @@ function rsDoFresh(array &$j, array $s): array
 }
 
 /**
- * Copies a folder (a snapshot's state, a package's TPM state) to a new place with rsync — owners,
- * modes, times, hard links and extended attributes kept; its progress in the journal. Several sources
- * (the parts of a share on its pools and disks) are put together into one: rsync merges the folders, and
- * for a name in two of them the first source's wins (the primary storage's, as shfs shows it). A single
- * file (an entry at the top of a share) is copied from its first source. As a dataset of its own when the
- * folder it stands in for is one (with that one's local settings).
+ * rsync's options that carry ACLs into $dir: -A only where a file there takes one — vfat, a dataset with acltype=off or a
+ * network mount don't, and rsync would end with 23 for a copy that works without. XFS shows its ACLs as extended
+ * attributes of its own too (trusted.SGI_ACL_*): left to -X they are lost on the way to ZFS and taken away again from an
+ * XFS target, so a filter leaves them to -A — and one for system.* with it, which rsync leaves out by itself only while
+ * it has no filter for attributes. No setfacl, no probe possible: none (the copy as without ACLs).
+ *
+ * @return list<string>
+ */
+function rsAclArgs(string $dir): array
+{
+    $probe = rtrim($dir, '/') . '/.uso-acl-' . bin2hex(random_bytes(6));
+    $h = @fopen($probe, 'x');
+    if ($h === false) {
+        return [];
+    }
+    fclose($h);
+    [$exit] = run(['setfacl', '-m', 'u:99:r', $probe], 60);
+    @unlink($probe);
+    return $exit === 0 ? ['-A', '--filter=-x system.*', '--filter=-x trusted.SGI_ACL_*'] : [];
+}
+
+/**
+ * Copies a folder (a snapshot's state, a package's TPM state) to a new place with rsync — owners, modes,
+ * times, hard links, extended attributes and (where the place takes them, rsAclArgs()) ACLs kept; its progress
+ * in the journal. Several sources (the parts of a share on its pools and disks) are put together into one:
+ * rsync merges the folders, and for a name in two of them the first source's wins (the primary storage's, as
+ * shfs shows it). A single file (an entry at the top of a share) is copied from its first source. As a dataset
+ * of its own when the folder it stands in for is one (with that one's local settings).
  */
 function rsDoCopy(array &$j, int $i): array
 {
@@ -5472,28 +5494,38 @@ function rsDoCopy(array &$j, int $i): array
     // device nodes and set-uid files harmless — rsync as root would make them again in the share (review 1.81.0, N1):
     // no devices or specials, the s bits dropped
     $foreign = !empty($s['foreign']) || array_filter($sources, fn ($x) => str_starts_with($x, rspMountRoot() . '/'));
-    $p = proc_open(array_merge(['rsync', '-aHX', '--sparse', '--numeric-ids', '--info=progress2', '--no-inc-recursive'], $foreign ? ['--no-D', '--chmod=ug-s'] : [], $skip, $args),
-        [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['file', $log, 'a']], $pipes, '/', rsEnv());
-    if (!is_resource($p)) {
-        return rsFail('copy_failed', ['path' => $to]);
-    }
-    stream_set_blocking($pipes[1], false);
+    $acl = rsAclArgs($file ? dirname($rsTo) : $rsTo);
     $total = (int) ($j['sizes']['need'] ?? 0) ?: null;
-    $prog = ['done' => 0, 'total' => $total, 'percent' => null];
-    $buf = '';
-    $read = function () use ($pipes, &$buf, &$prog): array {
-        $chunk = is_resource($pipes[1]) ? (string) @fread($pipes[1], 65536) : '';
-        if ($chunk !== '') {
-            $buf = substr($buf . $chunk, -4096);
-            $parts = preg_split('/[\r\n]+/', trim($buf)) ?: [];
-            if (preg_match('/^\s*([\d,.]+)\s+(\d+)%/', (string) end($parts), $m)) {
-                $prog['done'] = (int) str_replace([',', '.'], '', $m[1]);
-                $prog['percent'] = (int) $m[2];
-            }
+    do {
+        $p = proc_open(array_merge(['rsync', '-aHX', '--sparse', '--numeric-ids', '--info=progress2', '--no-inc-recursive'], $acl, $foreign ? ['--no-D', '--chmod=ug-s'] : [], $skip, $args),
+            [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['file', $log, 'a']], $pipes, '/', rsEnv());
+        if (!is_resource($p)) {
+            return rsFail('copy_failed', ['path' => $to]);
         }
-        return $prog;
-    };
-    $exit = rsWait($j, [$p], $i, $read)[0];
+        stream_set_blocking($pipes[1], false);
+        $prog = ['done' => 0, 'total' => $total, 'percent' => null];
+        $buf = '';
+        $read = function () use ($pipes, &$buf, &$prog): array {
+            $chunk = is_resource($pipes[1]) ? (string) @fread($pipes[1], 65536) : '';
+            if ($chunk !== '') {
+                $buf = substr($buf . $chunk, -4096);
+                $parts = preg_split('/[\r\n]+/', trim($buf)) ?: [];
+                if (preg_match('/^\s*([\d,.]+)\s+(\d+)%/', (string) end($parts), $m)) {
+                    $prog['done'] = (int) str_replace([',', '.'], '', $m[1]);
+                    $prog['percent'] = (int) $m[2];
+                }
+            }
+            return $prog;
+        };
+        $exit = rsWait($j, [$p], $i, $read)[0];
+        // some part of the place took no ACLs after all (a share over several disks): once more without -A — the files are
+        // there, only what else failed counts; the filters stay, so the ACLs already set do too
+        $again = $exit === 23 && ($acl[0] ?? '') === '-A';
+        if ($again) {
+            rsLog($j['id'], '  rsync exit 23 with ACLs - once more without them');
+            array_shift($acl);
+        }
+    } while ($again);
     $j['steps'][$i]['progress'] = $prog;
     $undo = rsWithinUndo(!empty($s['replaces']) && !rsAsideOf($j, $to)
         ? [['do' => 'aside', 'path' => $to, 'to' => ($s['putback_to'] ?? '') !== '' ? $s['putback_to'] : rsBeside($to, 'putback-{T}'), 'optional' => true]] : [], $s);
