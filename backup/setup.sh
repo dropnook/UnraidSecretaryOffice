@@ -2,7 +2,7 @@
 ###############################################################################
 # unraid-backup - setup.sh                      Version 2.86.2 - 2026-12-07
 #   2.86.2 The backup place's Kopia policy no longer leaves out the packages of apps and VMs with a source of their own
-#        (lib/common.sh kopia_derived_ignores)
+#        (lib/common.sh kopia_derived_ignores), and has the global rules when it has any (kopia_layout_ignores)
 #   2.86.1 The Kopia policies it writes carry the ignore rules in the shape the source needs (lib/common.sh
 #        kopia_want_ignores -> rule_for_layout: one per base for a share that is one subfolder per base); settings.ini
 #        keeps them relative to the share. (backup.sh: a decided folder's note is kept until its rule is off the policy)
@@ -2285,7 +2285,8 @@ Identity (user@host): sources belong to it. If it changes (e.g. hostname =
 container id after re-creating), new sources start from zero - thanks to deduplication
 the data is not uploaded again, but the history is separate.
 Policies: one on <mount_root> (retention, "manual only", ignores, compression),
-every share inherits it and carries only its differences (own ignores, own retention).
+every share inherits it and carries only its differences (own ignores, own retention) -
+the ignores only as long as it has none of its own: Kopia doesn't merge the lists.
 "Manual only", so that the Kopia server never starts the sources itself - in the daytime
 the folders would be empty. one-file-system=false, so that child datasets come along.
 TXT

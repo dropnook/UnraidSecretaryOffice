@@ -10224,6 +10224,167 @@ function testBackupKopiaSplitTags(): void
 }
 
 /**
+ * A stand-in for how Kopia 0.23.1 reads ignore rules, ported from its source (internal/wcmatch, fs/ignorefs, snapshot/policy)
+ * and compared with real snapshots (2026-12-07): ONE list counts - the source's own, or the inherited one while that is
+ * empty. Tests that only compare rules as text can't see what a rule does. ASCII, no classes ([[:alpha:]]).
+ */
+final class KopiaRule
+{
+    public bool $neg;
+    private bool $dir;
+    private array $t = [];
+
+    public function __construct(string $rule)
+    {
+        $this->neg = str_starts_with($rule, '!');
+        $x = $this->neg ? substr($rule, 1) : $rule;
+        $slash = strpos($x, '/');
+        if ($slash !== 0 && $x !== '**') {
+            $this->t = $slash === false || $slash === strlen($x) - 1 ? [['*', true], ['/']] : [['/']];
+        }
+        $this->dir = str_ends_with($x, '/');
+        $x = $this->dir ? substr($x, 0, -1) : $x;
+        for ($i = 0, $n = strlen($x); $i < $n;) {
+            $c = $x[$i++];
+            if ($c === '\\') {
+                if ($i >= $n) {
+                    throw new RuntimeException("invalid pattern $rule");
+                }
+                $this->t[] = ['c', $x[$i++]];
+            } elseif ($c === '*') {
+                $before = $i >= 2 ? $x[$i - 2] : ($this->neg ? '!' : '');
+                $two = ($x[$i] ?? '') === '*';
+                $i += strspn($x, '*', $i);
+                $this->t[] = ['*', $two && ($before === '' || ($before === '/' && ($i >= $n || $x[$i] === '/')))];
+            } elseif ($c === '[') {
+                $read = function () use ($x, $n, $rule, &$i): string {
+                    return $i < $n ? $x[$i++] : throw new RuntimeException("invalid pattern $rule");
+                };
+                $c = $read();
+                if ($not = $c === '!') {
+                    $c = $read();
+                }
+                for ($set = []; $c !== ']'; $c = $read()) {
+                    $c = $c === '\\' ? $read() : $c;
+                    $to = $c;
+                    if (($x[$i] ?? '') === '-' && !in_array($x[$i + 1] ?? ']', [']'], true)) {
+                        $i++;
+                        $to = $read();
+                        $to = $to === '\\' ? $read() : $to;
+                    }
+                    $set[] = [$c, $to];
+                }
+                $this->t[] = ['s', $set, $not];
+            } else {
+                $this->t[] = in_array($c, ['/', '?'], true) ? [$c] : ['c', $c];
+            }
+        }
+    }
+
+    public function fits(string $path, bool $dir): bool
+    {
+        return ($this->dir && !$dir) ? $this->neg : ($this->match(0, "/$path") === 'yes') !== $this->neg;
+    }
+
+    /** doMatch(): 'yes', 'no', 'end' (the text is over) or 'up' (back to the last «**») */
+    private function match(int $from, string $x): string
+    {
+        $pos = 0;
+        $n = strlen($x);
+        $last = count($this->t) - 1;
+        for ($p = $from; $p <= $last; $p++, $pos += $pos >= 0 && $pos < $n ? 1 : 0) {
+            [$what, $a] = $this->t[$p] + [1 => null];
+            $c = $pos >= 0 && $pos < $n ? $x[$pos] : '';
+            if ($pos >= $n && $what !== '*') {
+                return 'end';
+            }
+            if (($what === 'c' && $c !== $a) || ($what === '/' && $c !== '/') || ($what === '?' && $c === '/')) {
+                return 'no';
+            }
+            if ($what === 's' && (bool) array_filter($a, fn ($r) => $c >= $r[0] && $c <= $r[1]) === $this->t[$p][2]) {
+                return 'no';
+            }
+            if ($what !== '*') {
+                continue;
+            }
+            if ($p === $last) {
+                return !$a && str_contains(substr($x, $pos), '/') ? 'no' : 'yes';
+            }
+            $slash = $this->t[$p + 1][0] === '/';
+            if ($a && $slash && $p + 2 <= $last && $this->match($p + 2, substr($x, $pos)) === 'yes') {
+                return 'yes';
+            }
+            if (!$a && $slash) {
+                $s = strpos($x, '/', $pos);
+                if ($s === false) {
+                    return 'no';
+                }
+                $pos = $s - 1;
+                continue;
+            }
+            for (; $pos < $n; $c = $x[$pos++]) {            // $c lags one behind: «*» gets over one slash
+                $r = $this->match($p + 1, substr($x, $pos));
+                if ($r !== 'no' && (!$a || $r !== 'up')) {
+                    return $r;
+                }
+                if ($r === 'no' && !$a && $c === '/') {
+                    return 'up';
+                }
+            }
+            return 'end';
+        }
+        return $pos >= $n ? 'yes' : 'no';
+    }
+
+    /**
+     * What a source's snapshot has of these files (paths below it); null: Kopia can't read a rule, every upload ends with an error
+     * @param list<string> $own
+     * @param list<string> $inherited
+     * @param list<string> $files
+     * @return list<string>|null
+     */
+    public static function taken(array $own, array $inherited, array $files): ?array
+    {
+        $list = $own ?: $inherited;
+        sort($list, SORT_STRING);                           // as `kopia policy set` keeps them: a negation comes first and does nothing
+        try {
+            $rules = array_map(fn ($r) => new KopiaRule($r), $list);
+        } catch (RuntimeException) {
+            return null;
+        }
+        $out = function (string $path, bool $dir) use ($rules): bool {
+            $no = false;
+            foreach ($rules as $r) {
+                $no = $no === $r->neg ? $r->fits($path, $dir) : $no;
+            }
+            return $no;
+        };
+        return array_values(array_filter($files, function (string $f) use ($out): bool {
+            for ($i = strpos($f, '/'); $i !== false; $i = strpos($f, '/', $i + 1)) {
+                if ($out(substr($f, 0, $i), true)) {
+                    return false;
+                }
+            }
+            return !$out($f, false);
+        }));
+    }
+
+    /** A list after the changes the engine asked Kopia for («policy set … --add-ignore a --remove-ignore b», one per line) */
+    public static function set(array $list, string $log): array
+    {
+        preg_match_all('/--(add|remove)-ignore (\S+)/', $log, $m, PREG_SET_ORDER);
+        foreach (['add', 'remove'] as $what) {
+            foreach (array_filter($m, fn ($x) => $x[1] === $what) as $x) {
+                $list = $what === 'add' ? [...$list, $x[2]] : array_diff($list, [$x[2]]);
+            }
+        }
+        $list = array_values(array_unique($list));
+        sort($list, SORT_STRING);
+        return $list;
+    }
+}
+
+/**
  * Engine 2.86.1: a user's ignore rules follow how the source is put together. settings.ini's kopia_ignore is relative to
  * the share; a share with child datasets on several bases is one subfolder per base in its Kopia source (split). Up to
  * 2.86 the rules went into the policy as written - the day a share became split (a new VM folder on a second pool) none
@@ -10525,17 +10686,56 @@ SH);
         return [$out, $sets()];
     };
     $was = ['/backup/apps/nextcloud/', '/backup/vms/Windows11_Gaming/', '/restore/'];
-    same('place (2.86.2): the packages\' rules an earlier engine stored - no difference reported, nothing held, taken away in the run right before the upload, no warning; the VM\'s own rule (*.tmp) comes in for its package',
-        ["true:false:0\nrc=0 warnings=0", 'root@kopia:/uso/UnraidSecretaryOffice --add-ignore /backup/vms/Windows11_Gaming/**/*.tmp --remove-ignore /backup/apps/nextcloud/ --remove-ignore /backup/vms/Windows11_Gaming/'], $heal('single', $was));
+    same('place (2.86.2): the packages\' rules an earlier engine stored - no difference reported, nothing held, taken away in the run right before the upload, no warning; the VM\'s own rule (*.tmp) comes in for its package, and the global rules as written (H1)',
+        ["true:false:0\nrc=0 warnings=0", 'root@kopia:/uso/UnraidSecretaryOffice --add-ignore /backup/vms/Windows11_Gaming/**/*.tmp --add-ignore .DS_Store --add-ignore /lost+found/ --remove-ignore /backup/apps/nextcloud/ --remove-ignore /backup/vms/Windows11_Gaming/'], $heal('single', $was));
     $splitWas = ['/disk1/backup/apps/nextcloud/', '/disk1/backup/vms/Windows11_Gaming/', '/disk1/restore/', '/master/backup/apps/nextcloud/', '/master/backup/vms/Windows11_Gaming/', '/master/restore/',
-                 '/disk1/lost+found/', '/master/lost+found/', '/disk1/backup/vms/Windows11_Gaming/**/*.tmp', '/master/backup/vms/Windows11_Gaming/**/*.tmp'];
+                 '/disk1/lost+found/', '/master/lost+found/', '/disk1/backup/vms/Windows11_Gaming/**/*.tmp', '/master/backup/vms/Windows11_Gaming/**/*.tmp', '.DS_Store', '/lost+found/'];
     [$o, $s1] = $heal('split', $splitWas);
     same('place (2.86.2): … the place in one subfolder per base - every shape goes, nothing else', ["true:false:0\nrc=0 warnings=0", 4, 0, 4],
         [$o, substr_count($s1, '--remove-ignore'), substr_count($s1, '--add-ignore'), preg_match_all('#--remove-ignore /(master|disk1)/backup/(apps/nextcloud|vms/Windows11_Gaming)/#', $s1)], $s1);
-    same('place (2.86.2): healed - the next night nothing changes', ["true:false:0\nrc=0 warnings=0", ''], $heal('single', ['/backup/vms/Windows11_Gaming/**/*.tmp', '/restore/']));
+    same('place (2.86.2): healed - the next night nothing changes', ["true:false:0\nrc=0 warnings=0", ''], $heal('single', ['/backup/vms/Windows11_Gaming/**/*.tmp', '/restore/', '.DS_Store', '/lost+found/']));
     same('place (2.86.2): the user\'s own rule for a package in settings.ini stays, and so does one set by hand in Kopia (a difference, as ever)',
         ["false:false:2\nrc=0 warnings=0", 'root@kopia:/uso/UnraidSecretaryOffice --remove-ignore /backup/vms/Windows11_Gaming/'],
-        $heal('single', [...$was, '/backup/apps/other/', '/backup/vms/Windows11_Gaming/**/*.tmp'], "kopia_ignore = /backup/apps/nextcloud/\n"));
+        $heal('single', [...$was, '/backup/apps/other/', '/backup/vms/Windows11_Gaming/**/*.tmp', '.DS_Store', '/lost+found/'], "kopia_ignore = /backup/apps/nextcloud/\n"));
+    // H1: Kopia reads the global rules only while the place's own list is empty - what its policy comes to after the run, and what
+    // such a snapshot has (KopiaRule; the global rules stand on /uso)
+    $glob = ['.DS_Store', '/lost+found/'];
+    $see = ['.DS_Store', 'keep', 'lost+found/x', 'restore/y', 'backup/vms/Windows11_Gaming/a.tmp', 'backup/apps/nextcloud/.DS_Store', 'backup/apps/nextcloud/m'];
+    $plain = str_replace(["kopia_ignore = /restore/\n", 'kopia_ignore = *.tmp'], '', $iniP);            // no rule reaches the place
+    $tonight = function (string $how, array $rules, string $ini) use ($heal, $see, $glob): array {
+        [$out, $log] = $heal($how, $rules, $ini);
+        $list = KopiaRule::set($rules, $log);
+        $at = $how === 'split' ? 'master/' : '';
+        return [$out, $list, array_values(array_diff($see, array_map(fn ($f) => substr($f, strlen($at)), KopiaRule::taken($list, $glob, array_map(fn ($f) => $at . $f, $see)) ?? [])))];
+    };
+    $left = ['.DS_Store', 'lost+found/x', 'restore/y', 'backup/vms/Windows11_Gaming/a.tmp', 'backup/apps/nextcloud/.DS_Store'];
+    $quiet = "true:false:0\nrc=0 warnings=0";
+    [$o, $list, $miss] = $tonight('single', $was, '');
+    same('place (H1): a list of its own - the run writes the global rules into it before the upload, nothing reported: what they leave out stays out', [$quiet, $left], [$o, $miss], implode(' ', $list));
+    [$o, $list, $miss] = $tonight('split', ['/disk1/restore/', '/master/restore/', '/master/lost+found/', '/disk1/lost+found/'], '');
+    same('place (H1): … split: as written beside the ones per base', [$quiet, $left, true], [$o, $miss, !array_diff(['/master/lost+found/', '/disk1/lost+found/', '.DS_Store'], $list)], implode(' ', $list) . $o);
+    $iniWas = $iniP;
+    $iniP = $plain;
+    $gone = function (string $how, array $rules) use (&$iniP, $tmp, $place, $pRun, $sh, $sets): array {
+        file_put_contents("$tmp/s.ini", sprintf($iniP, ''));
+        $place($rules);
+        $sets();
+        $o = $sh($pRun($how) . 'DRIFT_CODE=(); KP_STATUS=(); drift_check_kopia >/dev/null; printf "%s\n" "${KP_STATUS[@]}" | jq -rs \'map(select(.name == "UnraidSecretaryOffice") | "\(.ok):\(.skipped):\(.differences | length)") | join(" ")\';'
+            . ' WARNINGS=0; layout_policy_align share UnraidSecretaryOffice /uso/UnraidSecretaryOffice >/dev/null; echo "rc=$? warnings=$WARNINGS"');
+        return [$o, KopiaRule::set($rules, $sets())];
+    };
+    same('place (H1): the last other rule goes - the global ones go with it in the same change, nothing reported: the list is empty, the place inherits them; with nothing there nothing is written',
+        [[$quiet, []], [$quiet, []], [$quiet, []]], [$gone('single', [...$glob, '/backup/apps/nextcloud/', '/backup/vms/Windows11_Gaming/']), $gone('single', $glob), $gone('single', [])]);
+    same('place (H1): … a rule set by hand in Kopia stays, so the global ones are written beside it', ["false:false:1\nrc=0 warnings=0", ['.DS_Store', '/by-hand/', '/lost+found/']],
+        [preg_replace('/false:false:\d/', 'false:false:1', ($h = $gone('single', ['/by-hand/']))[0]), $h[1]]);
+    $iniP = $iniWas;
+    same('place (M2): split yesterday, in one piece tonight - what a rule came to only through a base goes by itself, nothing reported', [$quiet, ['.DS_Store', "/backup/apps/nextcloud/**/master/backup/apps/nextcloud/db/", '/backup/vms/Windows11_Gaming/**/*.tmp', '/lost+found/', '/restore/']],
+        (function () use (&$iniP, $gone, $glob, $iniWas): array {
+            $iniP = str_replace("folder = appdata/nextcloud\n", "folder = appdata/nextcloud\nkopia_ignore = **/master/backup/apps/nextcloud/db/\n", $iniWas);
+            $r = $gone('single', [...$glob, '/restore/', '/backup/vms/Windows11_Gaming/**/*.tmp', '/backup/apps/nextcloud/**/master/backup/apps/nextcloud/db/', '/master/backup/apps/nextcloud/db/', '/disk1/backup/apps/nextcloud/db/']);
+            $iniP = $iniWas;
+            return $r;
+        })());
     file_put_contents("$tmp/s.ini", $ini0);
 
     // --- Kopia refuses the change: the source is not uploaded with its rules not in force
@@ -10565,8 +10765,9 @@ SH);
         return [str_contains($out, 'UPLOAD UnraidSecretaryOffice '), str_contains($out, 'HELD'), str_contains($out, 'Kopia did not take the change'), str_contains($out, 'errors=0'), $out];
     };
     $tmpRule = '/backup/vms/Windows11_Gaming/**/*.tmp';
-    foreach (['only old rules to take away' => [$refuse([...$was, $tmpRule]), [true, false, true, true]], 'a new rule for a package an old one still leaves out' => [$refuse($was), [true, false, true, true]],
-              'the new rule must be set' => [$refuse(['/backup/apps/nextcloud/', '/restore/']), [false, true, false, false]], 'a rule of the place\'s own is missing' => [$refuse([...$was, $tmpRule], "kopia_ignore = /secret/\n"), [false, true, false, false]]] as $case => [$got, $want]) {
+    foreach (['only old rules to take away' => [$refuse([...$was, ...$glob, $tmpRule]), [true, false, true, true]], 'a new rule for a package an old one still leaves out' => [$refuse([...$was, ...$glob]), [true, false, true, true]],
+              'the global rules must be set (H1)' => [$refuse([...$was, $tmpRule]), [false, true, false, false]],
+              'the new rule must be set' => [$refuse(['/backup/apps/nextcloud/', '/restore/', ...$glob]), [false, true, false, false]], 'a rule of the place\'s own is missing' => [$refuse([...$was, ...$glob, $tmpRule], "kopia_ignore = /secret/\n"), [false, true, false, false]]] as $case => [$got, $want]) {
         same("place (L1): Kopia refuses, $case", $want, array_slice($got, 0, 4), $got[4]);
     }
     file_put_contents("$tmp/s.ini", $iniWas);
@@ -10615,7 +10816,7 @@ function testBackupKopiaItems(): void
         $sh('new.ini', 'kopia_item_parts app nextcloud'));
     same('items: a VM\'s package', "domains|Win 11\nUnraidSecretaryOffice|backup/vms/Win_11", $sh('new.ini', 'kopia_item_parts vm "Win 11"'));
     same('items: the share leaves their folders out, besides its own rules', "/kopia/\n/myapp/\n/nextcloud/", $sh('new.ini', 'kopia_want_ignores share appdata'));
-    same('items: the backup place carries every package (2.86.2) - its copy must name every app and VM on a new server', '',
+    same('items: the backup place carries the packages too when no rule leaves anything out of them (2.86.2)', '',
         $sh('new.ini', 'kopia_want_ignores share UnraidSecretaryOffice'));
     // … but what the item's own rules leave out of its package stays out of the place's copy too
     $own = function (string ...$r) use ($tmp, $sh): array {
@@ -10654,8 +10855,52 @@ function testBackupKopiaItems(): void
         $shapes("$o/maple/backup/apps/nextcloud/db/", 'INV_LAYOUT[UnraidSecretaryOffice]=split; INV_LOCS[UnraidSecretaryOffice]="maple|zfs|x|"$\'\n\'"disk1|btrfs|/mnt/disk1|y"; '));
     same('items (M1): a rule whose reading isn\'t certain (a backslash, [^…], an empty part) - the whole package stays out as up to 2.86.1', array_fill(0, 4, ["$P/"]),
         [$shapes("$o/back\\up/apps/nextcloud/db/"), $shapes("$o/backup/app[^x]/nextcloud/db/"), $shapes('[^x]*.gz'), $shapes("$o//backup/x")]);
-    same('items (M1): a global rule that reaches the package only through the share\'s name holds too; the others the place has anyway', [["$P/db/"], ["$P/**/db/"], [], [], []],
+    same('items (M1): a global rule that reaches the package only through the share\'s name holds too - and with it, the list isn\'t empty, the global ones themselves (H1); the others the place inherits',
+        [["$o/backup/apps/nextcloud/db/", "$P/db/"], ["**$o/**/db/", "$P/**/db/"], [], [], []],
         [$shapes('', '', "$o/backup/apps/nextcloud/db/"), $shapes('', '', "**$o/**/db/"), $shapes('', '', '*.tmp'), $shapes('', '', '**/nextcloud/db/'), $shapes('', '', '/lost+found/')]);
+    // what the rules really do: the app's own source and the place's copy side by side, read as Kopia does (KopiaRule) - what
+    // the own source doesn't have of the package, the place's copy doesn't either; the rest is there
+    $K = fn (string $rule) => KopiaRule::taken([$rule], [], ['a.log', 'backup/apps/nc/db/d.gz', 'backup/flash/f.gz']);
+    $no = fn (int ...$gone) => array_values(array_diff_key(['a.log', 'backup/apps/nc/db/d.gz', 'backup/flash/f.gz'], array_flip($gone)));
+    same('items (stand-in): it reads the rules as the real Kopia did', [$no(1), $no(1), $no(1), $no(1), $no(), $no(1), $no(1, 2), $no(), null, null],
+        [$K('**nc/db/'), $K('/backup/apps/*db/'), $K('/*apps/nc/db/'), $K('/backup/app*nc/db/'), $K('/backup/apps*nc/db/'), $K('/backup/apps[!x]nc/db/'), $K('*.gz'), $K('!*.gz'), $K('/backup/apps/nc/[abc'), $K('x\\/')]);
+    same('items (stand-in): … one list: the own one, the inherited one only while that is empty; a negation beside it brings nothing back', [$no(1, 2), $no(0), $no(1, 2)],
+        [KopiaRule::taken([], ['*.gz'], $no()), KopiaRule::taken(['*.log'], ['*.gz'], $no()), KopiaRule::taken(['*.gz', '!f.gz'], [], $no())]);
+    $files = ['manifest.json', 'my-nc.xml', 'db/d.sql.gz', 'cache/c.log', 'maple/m'];
+    // <nc's rules> <global rules> [layout] [other sections] -> what is missing of nc's package in [its own source, the place's copy] (null: no upload)
+    $gone = function (array $own, array $global = [], string $how = 'single', string $more = '', string $pre = '') use ($tmp, $sh, $files): array {
+        file_put_contents("$tmp/two.ini", "[general]\ndumps_share = UnraidSecretaryOffice\nmount_root = /mnt/x\n[kopia]\nenabled = yes\n" . implode('', array_map(fn ($x) => "ignore = $x\n", $global))
+            . "[share \"appdata\"]\nmode = kopia\n[share \"UnraidSecretaryOffice\"]\nmode = kopia\n[app \"nc\"]\nkopia = yes\nfolder = appdata/nc\n" . implode('', array_map(fn ($x) => "kopia_ignore = $x\n", $own)) . $more);
+        $o = $sh('two.ini', 'INV_BASES=(maple disk1 disk2); INV_LAYOUT[UnraidSecretaryOffice]=' . ($how === 'single' ? 'single' : 'split') . '; INV_LOCS[UnraidSecretaryOffice]="'
+            . ['single' => 'disk1|xfs|x|', 'split' => "maple|zfs|x|\ndisk1|xfs|y|", 'disks' => "disk1|xfs|x|\ndisk2|xfs|y|"][$how] . "\"; $pre"
+            . 'kopia_want_ignores root; echo =; kopia_want_ignores app nc; echo =; kopia_want_ignores share UnraidSecretaryOffice');
+        [$g, $a, $p] = array_map(fn ($x) => array_values(array_diff(explode("\n", $x), [''])), explode("\n=\n", "\n" . preg_replace('/^=$/m', "\n=\n", $o)));
+        $in = ['single' => '', 'split' => 'maple/', 'disks' => 'disk1/'][$how] . 'backup/apps/nc/';
+        $see = function (array $list, string $at) use ($g, $files): ?array {
+            $t = KopiaRule::taken($list, $g, array_map(fn ($f) => $at . $f, $files));
+            return $t === null ? null : array_values(array_diff($files, array_map(fn ($f) => substr($f, strlen($at)), $t)));
+        };
+        return [$see($a, "UnraidSecretaryOffice/$in"), $see($p, $in)];
+    };
+    $im = "[app \"im\"]\nkopia = yes\nfolder = appdata/im\nkopia_ignore = *.xyz\n";
+    $dump = [['db/d.sql.gz'], ['db/d.sql.gz']];
+    same('items (H1): «Left out everywhere» *.sql.gz, nc without a rule, another app with one - the dump is in neither copy, in one piece and split; a rule the user gave the place\'s share does the same',
+        [$dump, $dump, $dump, $dump], [$gone([], ['*.sql.gz'], 'single', $im), $gone([], ['*.sql.gz'], 'split', $im), $gone([], ['*.sql.gz']),
+         $gone([], ['*.sql.gz'], 'single', '', 'kopia_own_ignores() { [[ "$1" == share ]] && echo /restore/; return 0; }; ')]);
+    same('items (H1): … a global rule read from the top: per base when split, and only where it leads', [[[], []], [[], ['db/d.sql.gz']], [['db/d.sql.gz'], ['db/d.sql.gz']]],
+        [$gone([], ['/lost+found/'], 'single', $im), $gone([], ['/backup/apps/nc/db/'], 'split', $im), $gone([], ['/UnraidSecretaryOffice/backup/apps/nc/db/'], 'single', $im)]);
+    same('items (H1): … a global rule Kopia can\'t read ends the uploads of the sources that inherit it, not the place\'s (nc\'s package stays out there)', [null, $files], $gone([], ['[abc'], 'single', $im));
+    foreach (['**nc/db/', '/UnraidSecretaryOffice/backup/apps/*db/', '/UnraidSecretaryOffice/*apps/nc/db/', '/UnraidSecretaryOffice/backup/app*nc/db/', '/Un*backup/apps/nc/db/'] as $r) {
+        same("items (M1): $r - «*» over a slash, «**» without one: the dump is out of both, the rest is there", $dump, $gone([$r]));
+    }
+    same('items (M1): … also as a global rule; what can\'t be followed for certain («[!x]» fits a slash, «**» at the start with another «*») leaves the whole package out; a «*» that would have to take nothing before the slash leaves nothing out', [$dump, [['db/d.sql.gz'], $files], [['db/d.sql.gz'], $files], [[], []]],
+        [$gone([], ['/Un*backup/apps/nc/db/']), $gone(['/UnraidSecretaryOffice/backup/apps[!x]nc/db/']), $gone(['**s/n*/db/']), $gone(['/UnraidSecretaryOffice/backup/apps*nc/db/'])]);
+    same('items (M2): a rule with the name of a pool the place isn\'t in subfolders of - only that folder of the package stays out, in one piece and split over other disks',
+        array_fill(0, 4, [['maple/m'], ['maple/m']]), [$gone(['maple/']), $gone(['**/maple/']), $gone(['maple/'], [], 'disks'), $gone(['/UnraidSecretaryOffice/**/maple/'])]);
+    same('items (M2): … split, the pool is a folder above the package: out of both as a whole; a rule that names share and pool holds in one piece too', [[$files, $files], [[], ['db/d.sql.gz']], [[], ['db/d.sql.gz']]],
+        [$gone(['maple/'], [], 'split'), $gone(['/UnraidSecretaryOffice/maple/backup/apps/nc/d?/']), $gone(['/UnraidSecretaryOffice/*/backup/apps/nc/db/'])]);
+    same('items (L1): a rule Kopia can\'t read behind the package ends the uploads of the app\'s own source, never the place\'s - the package stays out there', array_fill(0, 3, [null, $files]),
+        [$gone(['/UnraidSecretaryOffice/backup/apps/nc/[abc']), $gone(['/UnraidSecretaryOffice/backup/apps/nc/x\\/']), $gone(['/UnraidSecretaryOffice/backup/apps/nc/[a-'])]);
     $hand = fn (string $rule): string => 'k_path() { printf "%s" "${1/#"$MOUNT_ROOT"//uso}"; }; KOPIA_USER=root; KOPIA_HOST=k; KP_JSON=' . escapeshellarg((string) json_encode([['target' => ['path' => '/uso/.apps/nextcloud', 'userName' => 'root', 'host' => 'k'],
         'files' => ['ignore' => [$rule]]]], JSON_UNESCAPED_SLASHES)) . '; ';
     same('items (M1): a rule set by hand in Kopia on the app\'s own source that reaches its package - the package stays out; one for its folders, or one of the settings, changes nothing', [["$P/"], [], ["$P/**/*.sql.gz"]],

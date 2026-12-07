@@ -2623,8 +2623,8 @@ kopia_rule_lines() {
 }
 # kopia_own_ignores <kind> <name>  -> the user's own rules as the source needs them now
 kopia_own_ignores() { kopia_rule_lines "$1" "$2" now | sed $'s/^[^\x1f]*\x1f//'; return 0; }
-# kopia_global_split_ignores <share>  -> the global rules ([kopia] ignore, on <mount_root>, inherited) that are read
-# from a source's top, per base for a share put together split - as written they match nothing there either
+# kopia_global_split_ignores <share>  -> the global rules ([kopia] ignore, on <mount_root>) that are read from a source's
+# top, per base for a share put together split - as written they match nothing there either
 kopia_global_split_ignores_of() { # <share> <global rule>
     [[ "$(share_layout "$1")" == "split" ]] && rule_anchored "$2" && rule_for_layout "$1" "$2" | grep -Fxv -- "$2"
     return 0
@@ -2635,17 +2635,43 @@ kopia_global_split_ignores() {
     return 0
 }
 # kopia_layout_ignores <kind> <name>  -> what the layout alone decides and the engine itself writes: the global rules
-# per base, and the folders of apps and VMs with a source of their own (kopia_derived_ignores)
-kopia_layout_ignores() { [[ "$1" == "share" ]] || return 0; kopia_global_split_ignores "$2"; kopia_derived_ignores "$2"; }
+# per base, the folders of apps and VMs with a source of their own (kopia_derived_ignores), and in the backup place's share
+# the global rules as written, whenever its list would not be empty without them (2.86.2): Kopia reads the global ones only
+# for a source whose own list is empty - one rule of its own, and what the user leaves out everywhere would go offsite with
+# the packages. (The other sources with a rule of their own: as ever, without the global ones.) One Kopia can't read stays
+# out: it would leave nothing out, only end the upload
+kopia_layout_ignores() {
+    local s="$2" l g
+    [[ "$1" == "share" ]] || return 0
+    l="$(kopia_global_split_ignores "$s"; kopia_derived_ignores "$s")"
+    [[ -z "$l" ]] || printf '%s\n' "$l"
+    [[ "$s" == "${DUMPS_SHARE:-}" ]] && (( ${#KOPIA_IGNORE[@]} )) || return 0
+    [[ -n "$l$(kopia_own_ignores share "$s")${NEW_RULES[$s]:-}${KEPT_RULES[$s]:-}" || -n "$(kopia_hand_ignores "$s")" ]] || return 0
+    for g in "${KOPIA_IGNORE[@]}"; do
+        kopia_rule_sound "$g"
+        (( $? == 1 )) || printf '%s\n' "$g"
+    done
+    return 0
+}
+# kopia_hand_ignores <share>  -> the rules on its source that are none of the engine's or settings.ini's in any shape (set in
+# KopiaUI): a run leaves them, so the list is not empty either
+kopia_hand_ignores() {
+    local cp
+    cp="$(k_path "$(share_kopia_hostpath "$1")" 2>/dev/null)" || return 0
+    kopia_policy_ignores "$cp" | grep -Fxv -f <(kopia_stale_ignores share "$1"; printf '%s\n' "${NEW_GOING[$1]:-#}")
+    return 0
+}
 # kopia_stale_ignores <kind> <name>  -> the shapes of all these rules for another layout (a run takes those it finds in
-# the policy away once the ones for tonight's layout are in - never one the wanted policy names), and the rules an engine
-# up to 2.86.1 wrote for the packages of apps and VMs with a source of their own ("packages")
+# the policy away once the ones for tonight's layout are in - never one the wanted policy names), the rules an engine
+# up to 2.86.1 wrote for the packages of apps and VMs with a source of their own ("packages"), and in the backup place's
+# share the global rules as written (kopia_layout_ignores): they go with the last other rule, the source inherits them again
 kopia_stale_ignores() {
     local kind="$1" n="$2" g r
     kopia_rule_lines "$kind" "$n" other | sed $'s/^[^\x1f]*\x1f//'
     [[ "$kind" == "share" ]] || return 0
     for g in "${KOPIA_IGNORE[@]}"; do
         rule_anchored "$g" && rule_other_shapes "$n" "$g" | grep -Fxv -- "$g"
+        [[ "$n" == "${DUMPS_SHARE:-}" ]] && printf '%s\n' "$g"
     done
     while IFS= read -r r; do
         [[ -n "$r" ]] && rule_other_shapes "$n" "$r"
@@ -2857,7 +2883,7 @@ layout_policy_align() {
         [[ -n "$r" && -z "${seen[$r]:-}" ]] || continue
         seen[$r]=1
         grep -Fxq -- "$r" <<<"$cur" || args+=( --add-ignore "$r" )
-    done < <([[ "$kind" == "share" ]] && kopia_derived_ignores "$n")
+    done < <(kopia_layout_ignores "$kind" "$n")
     while IFS= read -r r; do
         [[ -n "$r" && -z "${seen[$r]:-}" ]] || continue
         seen[$r]=1
@@ -2898,11 +2924,11 @@ layout_policy_align() {
 }
 
 # Wanted ignore list of a target
-#   root    -> the global list from [kopia] (inherited by all shares)
+#   root    -> the global list from [kopia] (Kopia reads it for the sources whose own list is empty, never besides it)
 #   share   -> only the share's own rules (2.86.1: in the shape its source needs, kopia_own_ignores; the global ones
-#              per base when split), and the folders of apps and VMs with a source of their own, and
-#              (since 2.21) the rules for its new folders that stay local (NEW_RULES, section 11), and (since
-#              2.38) those for the folders of existing apps/VMs set only local (KEPT_RULES, section 11)
+#              per base when split; 2.86.2: the backup place's also as written, kopia_layout_ignores), and the folders
+#              of apps and VMs with a source of their own, and (since 2.21) the rules for its new folders that stay
+#              local (NEW_RULES, section 11), and (since 2.38) those for the folders of existing apps/VMs set only local (KEPT_RULES, section 11)
 #   app/vm  -> only its own rules (relative to its source: /<share>/<path>/ - 2.86.1: per base of a share put together split)
 kopia_want_ignores() {
     local kind="$1" s="${2:-}"
@@ -2929,7 +2955,7 @@ kopia_want_retention() {
 # kopia_policy_eval <container path> <kind: root|share|flash> <wanted ignores> <wanted retention> [tolerated ignores]
 #   Compares the policy stored in Kopia with what is wanted. Only the target
 #   "root" (<mount_root>) carries schedule, one-file-system and compression;
-#   the shares inherit that and carry only their differences.
+#   the shares inherit that and carry only their differences (the ignore list: the own one or the inherited one).
 #   KP_DIFF      text lines with the differences
 #   KP_ARGS      arguments for "kopia policy set" that make it as wanted
 #   KP_MISSING   ignore rules missing in Kopia (Kopia would see more than wanted)
@@ -4297,15 +4323,15 @@ pkg_recover() {
 # - read-only binds out of the shares' mounted snapshots, so it mirrors where everything lies on the
 # server (Kopia names it <container path>/.apps/<name>). The shares its folders lie in leave them out
 # of their own sources (kopia_derived_ignores): nothing goes twice, and the item's own retention holds.
-# Its package goes both ways (2.86.2): the backup place's copy names every app and VM - on a new server
-# Mr. Restori knows only what he finds there. Up to 2.86.1 the place left it out, too.
+# Its package goes both ways (2.86.2), except for what a user's rules leave out of it (item_pkg_lines): on a new
+# server Mr. Restori knows only what he finds in the backup place's copy. Up to 2.86.1 the place left it out, too.
 # Same repository: what Kopia already has (from the other source) is not uploaded again.
-# Why not <mount_root>/<share>/<folder> as the source: Kopia merges the ignore rules of the policies on
-# every parent path into a source and anchors them at the source's root - an app under
-# <container path>/appdata would also lose its own subfolder mariadb/ because appdata leaves out the
+# Why not <mount_root>/<share>/<folder> as the source: Kopia reads ONE ignore list, the nearest that isn't empty -
+# the source's own (then none of a parent path, nothing is merged), else the nearest parent path's, anchored at
+# the source's root: an app without a rule of its own under <container path>/appdata would also lose its own subfolder mariadb/ because appdata leaves out the
 # folder of another app called mariadb. A folder whose name begins with a dot is never taken for a
 # share (inv_scan skips them, Unraid makes no such shares), so these paths only inherit the policy on
-# <mount_root> (global rules, retention, manual, one-file-system = false) and, like a share, an item
+# <mount_root> (the global rules while they have none of their own, retention, manual, one-file-system = false) and, like a share, an item
 # carries only what differs. (Not '@': Kopia reads a path with '@' and without ':' as user@host.)
 
 # item_folder_ok <share>/<path>  -> 0 when it names a path inside a share (no leading /, no .., no empty parts)
@@ -4402,19 +4428,23 @@ kopia_item_tags() { # kopia_item_tags <the shares its parts lie in, mounted spli
 # --- What the user leaves out of an app's or VM's package stays out of the place's copy too (2.86.2) -----------------
 # The place carries the packages of items with a source of their own since 2.86.2; up to then only the item's own source
 # did, with the item's rules. So every rule that takes something out of the package THERE (the item's kopia_ignore, a
-# global one) is followed down to the package, part by part as Kopia reads it (checked against 0.23.1): "*" and "?" within
-# a part, "[a-z]", "**/" for any number of folders, no slash inside = at any depth. The package lies below
-# /<share>/backup/apps/<app>/ there, split /<share>/<base>/backup/…: both are followed whatever the layout is tonight.
-# Never more offsite than before: a part Kopia might read otherwise than bash ("\", an odd "[…]"), and a rule set on the
-# item's source in Kopia only (not in settings.ini), leave the whole package out of the place as up to 2.86.1 - the run's
-# log says so (item_pkg_say). Negations only bring back: not carried over.
+# global one) is followed down to the package, folder by folder as Kopia reads it (0.23.1, its source and real snapshots):
+#   "**/"   any number of folders; no slash inside a rule = at any depth
+#   "**"    at the very start of a rule without a slash after it ("**nc/db/"): begins anywhere, also inside a name
+#   "*"     within a name - and, with text behind it, over ONE slash when that text begins right there ("apps/*db/" leaves
+#           out apps/nc/db/): "*" has taken at least one character of the name before the slash
+#   "[!x]"  fits a slash too
+# The package lies in /<share>/backup/apps/<app>/ there, split in /<share>/<base>/backup/… (pkg_ways).
+# Never more offsite than before: a part that isn't certain ("\", "[!…]", an odd "[…]"), a rest Kopia can't read (it would
+# end every upload of the place), and a rule set on the item's source in Kopia only (not in settings.ini) leave the whole
+# package out of the place as up to 2.86.1 - the run's log says so (item_pkg_say). Negations leave nothing out.
 # pkg_rule_part <folder name> <one part of a rule>  -> 0 the part fits the name, 1 it doesn't, 2 not for certain
 pkg_rule_part() {
     local LC_ALL=C x="$2" c pat=""
     [[ -n "$x" && "$x" != "." && "$x" != ".." && "$x" != *'***'* ]] || return 2
     [[ "$1" == *[!\ -~]* && "$x" == *[*?[]* ]] && return 2            # "?" and a letter of several bytes
     while [[ -n "$x" ]]; do
-        if [[ "$x" =~ ^\[!?([A-Za-z0-9](-[A-Za-z0-9])?)+\] ]]; then c="${BASH_REMATCH[0]}"; pat+="$c"; x="${x:${#c}}"; continue; fi
+        if [[ "$x" =~ ^\[([A-Za-z0-9](-[A-Za-z0-9])?)+\] ]]; then c="${BASH_REMATCH[0]}"; pat+="$c"; x="${x:${#c}}"; continue; fi
         c="${x:0:1}"; x="${x:1}"
         case "$c" in
             '['|']'|\\) return 2 ;;
@@ -4425,51 +4455,115 @@ pkg_rule_part() {
     # shellcheck disable=SC2053   # a pattern on purpose
     [[ "$1" == $pat ]]
 }
-# pkg_rule_follow <rule> <package, relative to the place's share> [inherited]  -> PRF: the rules that leave the same out of
-# the package in the place's copy ("/<package>/": all of it), empty: it doesn't reach there; 1: not for certain.
-# inherited: a global rule - the place's source has it as well, so only what it does below the share's own name counts
+# kopia_rule_sound <rule>  -> 0 Kopia can read it, 1 it can't, 2 not for certain (a class, "[[:alpha:]]"). Kopia takes a rule
+# it can't read into the policy all the same and then ends every upload of the source ("[abc", a backslash at the end)
+kopia_rule_sound() {
+    local LC_ALL=C x="${1%/}" c
+    while [[ -n "$x" ]]; do
+        c="${x:0:1}"; x="${x:1}"
+        case "$c" in
+            \\) [[ -n "$x" ]] || return 1; x="${x:1}" ;;
+            '[')
+                x="${x#!}"
+                while :; do
+                    [[ -n "$x" ]] || return 1
+                    c="${x:0:1}"; x="${x:1}"
+                    [[ "$c" != ']' ]] || break
+                    if [[ "$c" == \\ ]]; then [[ -n "$x" ]] || return 1; c=""; x="${x:1}"; fi
+                    if [[ "$x" == -[!]]* ]]; then                      # a range
+                        x="${x:1}"; c="${x:0:1}"; x="${x:1}"
+                        [[ "$c" != \\ ]] || { [[ -n "$x" ]] || return 1; x="${x:1}"; }
+                    elif [[ "$c" == '[' && "$x" == :* ]]; then return 2; fi
+                done ;;
+        esac
+    done
+    return 0
+}
+# pkg_ways <rule> <package, relative to the place's share> <tonight|any>  -> PW: the ways to the package the rule is followed on
+#   in one piece: <share>/<package>. Through a base only for a rule that names the share and the next folder
+#                 ("/<share>/<base>/…", "/<share>/*/…"): written while the place was split - a rule like "cache/" must not
+#                 take a pool of that name for a folder above the package (it isn't there)
+#   split:        through each of the share's bases too, as the item's source has it
+#   any:          whatever the layout is, was or will be (kopia_stale_ignores)
+pkg_ways() {
+    local x="${1#/}" b split=""
+    PW=( "$DUMPS_SHARE/$2" )
+    [[ "$(share_layout "$DUMPS_SHARE")" == "split" ]] && split=1
+    if [[ "$3" == "any" || ( "$x" == "$DUMPS_SHARE/"?* && "$x" != "$DUMPS_SHARE/**"* ) ]]; then
+        for b in "${INV_BASES[@]}"; do PW+=( "$DUMPS_SHARE/$b/$2" ); done
+        split=1
+    fi
+    [[ -z "$split" ]] || while IFS='|' read -r b _; do
+        [[ -n "$b" ]] && ! in_list "$DUMPS_SHARE/$b/$2" "${PW[@]}" && PW+=( "$DUMPS_SHARE/$b/$2" )
+    done <<<"${INV_LOCS[$DUMPS_SHARE]:-}"
+    return 0
+}
+# pkg_rule_follow <rule> <package, relative to the place's share> [own|inherited] [tonight|any]  -> PRF: the rules that leave
+# the same out of the package in the place's copy ("/<package>/": all of it), empty: it doesn't reach there; 1: not for
+# certain. inherited: a global rule - the place has it as well (kopia_layout_ignores), so only what it does below the share's
+# own name counts. any: what it comes to on every way (pkg_ways), one after the other; what isn't certain is all of it.
+# at: what is left of the rule at each folder of the way, once per way to read it
 pkg_rule_follow() {
-    local r="$1" pkg="$2" inh="${3:-}" tail="" x b w c i j k last out
-    local -a segs=() ways=() way at next
+    local r="$1" pkg="$2" inh="" all="" tail="" x y pre seg rest w c i s
+    local -a way at next PW=()
     PRF=()
+    [[ "${3:-}" == "inherited" ]] && inh=1
+    [[ "${4:-}" == "any" ]] && all=1
     [[ "$r" != *//* ]] || return 1
+    while [[ "$r" == *'***'* ]]; do r="${r//'***'/'**'}"; done
     x="${r#/}"; [[ "$x" == */ ]] && { tail="/"; x="${x%/}"; }
     [[ -n "$x" ]] || return 0
-    rule_anchored "$r" || [[ "$x" == '**' || "$x" == '**/'* ]] || segs=( '**' )
-    while IFS= read -r x; do [[ "$x" == '**' && ${#segs[@]} -gt 0 && "${segs[-1]}" == '**' ]] || segs+=( "$x" ); done <<<"${x//\//$'\n'}"
-    last=$(( ${#segs[@]} - 1 ))
-    ways=( "$DUMPS_SHARE/$pkg" )
-    for b in "${INV_BASES[@]}"; do ways+=( "$DUMPS_SHARE/$b/$pkg" ); done
-    while IFS='|' read -r b _; do
-        [[ -n "$b" ]] && ! in_list "$b" "${INV_BASES[@]}" && ways+=( "$DUMPS_SHARE/$b/$pkg" )
-    done <<<"${INV_LOCS[$DUMPS_SHARE]:-}"
-    for w in "${ways[@]}"; do
+    if [[ "$r" == '**'?* && "$x" != '**' && "$r" != '**/'* ]]; then
+        [[ "${x:2}" != *'*'* ]] || return 1
+        x="**/*${x:2}"
+    elif ! rule_anchored "$r" && [[ "$x" != '**' && "$x" != '**/'* ]]; then x="**/$x"; fi
+    while [[ "/$x/" == *'/**/**/'* ]]; do y="/$x/"; y="${y/'/**/**/'/'/**/'}"; y="${y#/}"; x="${y%/}"; done
+    pkg_ways "$1" "$pkg" "${4:-tonight}"
+    for w in "${PW[@]}"; do
         mapfile -t way <<<"${w//\//$'\n'}"
-        at=( 0 )                                          # the parts of the rule the next folder may be read by
+        at=( "$x" )
         for (( i = 0; i < ${#way[@]}; i++ )); do
             c="${way[i]}"; next=()
-            for j in "${at[@]}"; do                       # "**/" may stand for no folder at all: the part after it as well
-                [[ "${segs[j]}" == '**' ]] && (( j < last )) && [[ " ${at[*]} " != *" $((j+1)) "* ]] && at+=( $((j+1)) )
+            for s in "${at[@]}"; do                       # "**/" may stand for no folder at all: what comes after it as well
+                [[ "$s" == '**/'* ]] && ! in_list "${s#'**/'}" "${at[@]}" && at+=( "${s#'**/'}" )
             done
-            for j in "${at[@]}"; do
-                if [[ "${segs[j]}" == '**' ]]; then
-                    [[ -n "$inh" ]] && (( i == 0 && j == 0 )) && continue
-                    k=$j
+            for s in "${at[@]}"; do
+                seg="${s%%/*}"; rest=""; [[ "$s" == */* ]] && rest="${s#*/}"
+                if [[ "$seg" == '**' ]]; then
+                    [[ -n "$inh" && "$s" == "$x" ]] && (( i == 0 )) && continue
+                    [[ -n "$rest" ]] && { in_list "$s" "${next[@]}" || next+=( "$s" ); continue; }
                 else
-                    pkg_rule_part "$c" "${segs[j]}"
-                    case $? in 1) continue ;; 2) return 1 ;; esac
-                    k=$((j+1))
+                    while [[ "$seg" == *'**'* ]]; do seg="${seg//'**'/'*'}"; done          # inside a name: one "*"
+                    pkg_rule_part "$c" "$seg"
+                    case $? in
+                        0)  [[ -n "$rest" ]] && { in_list "$rest" "${next[@]}" || next+=( "$rest" ); } ;;
+                        2)  [[ -n "$all" ]] || return 1
+                            rest="" ;;
+                        *)  rest="-" ;;
+                    esac
                 fi
-                (( j == last )) && { PRF=( "/$pkg/" ); return 0; }                     # a folder above the package, or it
-                [[ " ${next[*]} " == *" $k "* ]] || next+=( "$k" )
+                if [[ -z "$rest" ]]; then                                                  # a folder above the package, or it
+                    [[ -n "$all" ]] || { PRF=( "/$pkg/" ); return 0; }
+                    in_list "/$pkg/" "${PRF[@]}" || PRF+=( "/$pkg/" )
+                    continue 3
+                fi
+                # "*" over the slash behind this folder: the text after it goes on with the next one ("**/*x" has that anyway)
+                rest=""; [[ "$s" == */* ]] && rest="/${s#*/}"
+                y="$seg"; pre=""
+                while [[ "$seg" != '**' && "$y" == *'*'?* ]]; do
+                    pre+="${y%%'*'*}"; y="${y#*'*'}"
+                    if [[ -n "$pre" ]] || ! in_list "**/$s" "${at[@]}"; then
+                        pkg_rule_part "$c" "$pre?*" && ! in_list "$y$rest" "${next[@]}" && next+=( "$y$rest" )
+                    fi
+                    pre+='*'
+                done
             done
             at=( "${next[@]}" )
             (( ${#at[@]} )) || continue 2
         done
-        for j in "${at[@]}"; do                           # what is left of the rule, from the package on
-            out="/$pkg"
-            for (( k = j; k <= last; k++ )); do out+="/${segs[k]}"; done
-            in_list "$out$tail" "${PRF[@]}" || PRF+=( "$out$tail" )
+        for s in "${at[@]}"; do                           # what is left of the rule, from the package on
+            kopia_rule_sound "$s$tail" || { [[ -n "$all" ]] || return 1; s=""; }
+            in_list "/$pkg/$s${s:+$tail}" "${PRF[@]}" || PRF+=( "/$pkg/$s${s:+$tail}" )
         done
     done
     return 0
@@ -4488,16 +4582,14 @@ item_pkg_folders() {
     done < <(cfg_names "$t")
     return 0
 }
-# item_pkg_lines <kind> <name> <its source's folder>  -> lines "<why><US><rule as written><US><rule for the place>"
+# item_pkg_lines <kind> <name> <its source's folder> [tonight|any]  -> lines "<why><US><rule as written><US><rule for the place>"
 #   why: rule (a part of the package) | whole (all of it) | unsure | kopia (the rule stands in Kopia only)
+#   any: for every layout (pkg_ways) - to find the rules of another night again
 item_pkg_lines() {
-    local t="$1" n="$2" f="$3" r how pf pkg x y cp why
+    local t="$1" n="$2" f="$3" when="${4:-tonight}" r how pf pkg x y cp why
     local -a rules=() pfs=()
     while IFS= read -r r; do rules+=( "own$r" ); done < <(cfg_list "$t|$n|kopia_ignore")
-    for r in "${KOPIA_IGNORE[@]}"; do                     # a global one: only where its first part can be the share itself
-        x="${r#/}"; x="${x#'**/'}"; pkg_rule_part "$DUMPS_SHARE" "${x%%/*}"
-        (( $? == 1 )) || rules+=( "all$r" )
-    done
+    for r in "${KOPIA_IGNORE[@]}"; do rules+=( "inh$r" ); done
     if cp="$(k_path "$(item_hostpath "$t" "$f")" 2>/dev/null)" && [[ "${KP_JSON:-}" == *"\"$cp\""* ]]; then
         while IFS= read -r r; do [[ -n "$r" ]] && rules+=( "kop$r" ); done \
             < <(kopia_policy_ignores "$cp" | grep -Fxv -f <(kopia_rule_lines "$t" "$n" other | sed $'s/^[^\x1f]*\x1f//'; printf '#\n'))
@@ -4506,11 +4598,10 @@ item_pkg_lines() {
     mapfile -t pfs < <(item_pkg_folders "$t" "$n")
     for x in "${rules[@]}"; do
         how="${x:0:3}"; r="${x:3}"
-        [[ -n "$r" && "$r" != '#'* && "$r" != '!'* ]] || continue
+        [[ -n "$r" && "$r" != '!'* ]] || continue
         for pf in "${pfs[@]}"; do
             pkg="$(dumps_rel)/${t}s/$pf"; why=rule
-            if [[ "$how" == "all" ]]; then pkg_rule_follow "$r" "$pkg" inherited; else pkg_rule_follow "$r" "$pkg"; fi \
-                || { why=unsure; PRF=( "/$pkg/" ); }
+            pkg_rule_follow "$r" "$pkg" "$([[ "$how" == "inh" ]] && echo inherited)" "$when" || { why=unsure; PRF=( "/$pkg/" ); }
             (( ${#PRF[@]} )) || continue
             [[ "$why" == "rule" && "${PRF[0]}" == "/$pkg/" ]] && why=whole
             [[ "$how" == "kop" ]] && { why=kopia; PRF=( "/$pkg/" ); }
@@ -4538,17 +4629,18 @@ item_pkg_say() {
 # kopia_derived_ignores <share> [packages]  -> the rules the share's own source gets for apps and VMs with a source of
 # their own (one per base when the share appears as one subfolder per base): their folders, and in the backup place's share
 # what the user leaves out of their packages (item_pkg_lines). "packages": the packages as a whole too, as an engine up to
-# 2.86.1 left them out of the place - only to find those rules again (kopia_stale_ignores)
+# 2.86.1 left them out of the place, and what the rules come to in every layout - only to find those rules again
+# (kopia_stale_ignores)
 kopia_derived_ignores() {
-    local s="$1" pf="-" t n f sh rel r b
-    [[ "${2:-}" == "packages" ]] && pf=""
+    local s="$1" pf="-" when=tonight t n f sh rel r b
+    [[ "${2:-}" == "packages" ]] && { pf=""; when=any; }
     while IFS='|' read -r t n f; do
         [[ -z "$t" ]] && continue
         while IFS='|' read -r sh rel; do
             [[ "$sh" == "$s" && -n "$rel" ]] && printf '/%s/\n' "$rel"
         done < <(kopia_item_parts "$t" "$n" "$pf")
-        [[ "$s" == "${DUMPS_SHARE:-}" ]] && item_pkg_lines "$t" "$n" "$f" | sed $'s/^.*\x1f//'
-    done < <(kopia_items) | while IFS= read -r r; do
+        [[ "$s" == "${DUMPS_SHARE:-}" ]] && item_pkg_lines "$t" "$n" "$f" "$when" | sed $'s/^.*\x1f//'
+    done < <(kopia_items) | LC_ALL=C sort -u | while IFS= read -r r; do
         if [[ "$(share_layout "$s")" == "split" ]]; then
             while IFS='|' read -r b _; do [[ -n "$b" ]] && printf '/%s%s\n' "$b" "$r"; done <<<"${INV_LOCS[$s]:-}"
         else
