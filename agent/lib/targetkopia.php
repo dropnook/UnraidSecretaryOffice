@@ -232,13 +232,15 @@ function targetLookMarker(string $dev, string $uuid, array $ctx = []): ?array
  * mount: only ever an XFS that carries the office's label, read-only, without a log replay.
  *
  * `repo_files`: how many entries the repository's folder holds (null: no such folder); `copies`: how many the other
- * folders at the top hold (an unencrypted disk's: the server's folder).
+ * folders at the top hold (an unencrypted disk's: the server's folder). `seen`: the look took place - false: it could not
+ * be mounted or its top not be listed, and then NOTHING is known of what is on it (the zeros beside it say nothing).
+ * `bare`: seen, and nothing there but what a formatting of the office's leaves (targetLookContent()).
  *
- * @return array{marker: ?array, last_write: ?int, repo_files: ?int, copies: int}
+ * @return array{seen: bool, bare: bool, marker: ?array, last_write: ?int, repo_files: ?int, copies: int}
  */
 function targetLookFacts(string $dev, string $uuid, array $ctx = []): array
 {
-    $none = ['marker' => null, 'last_write' => null, 'repo_files' => null, 'copies' => 0];
+    $none = ['seen' => false, 'bare' => false, 'marker' => null, 'last_write' => null, 'repo_files' => null, 'copies' => 0];
     $root = $ctx['look_root'] ?? TARGET_LOOK_ROOT;
     $at = "$root/" . preg_replace('/[^0-9A-Fa-f-]/', '', $uuid);
     if (!preg_match('#^/[A-Za-z0-9/._-]{1,200}$#D', $dev) || (!isset($ctx['dev_root']) && !preg_match('#^/dev/[A-Za-z0-9/_-]{1,64}$#D', $dev))
@@ -257,7 +259,7 @@ function targetLookFacts(string $dev, string $uuid, array $ctx = []): array
         return $none;
     }
     try {
-        return targetLookContent($at);
+        return targetApart($at, fn () => targetLookContent($at), $none);
     } finally {
         [$u] = run([targetBin('umount', $ctx), $at], TARGET_MOUNT_WAIT);
         if ($u !== 0) {
@@ -268,18 +270,49 @@ function targetLookFacts(string $dev, string $uuid, array $ctx = []): array
     }
 }
 
+/** A look lists at most so many entries of one folder, and so many altogether: a disk made for it can't keep the agent busy */
+const TARGET_LOOK_FOLDER = 4096;
+const TARGET_LOOK_ALL    = 20000;
+
 /**
  * What lies on a target's disk that is mounted (or, in the tests, in a folder): the marker, when it was last written to,
  * how much the repository's folder and the other folders at the top hold - folders listed, no file opened but the
  * marker, no link followed. In files mode the newest change is the server's folder's, its kinds' and their units'
- * (Shares/Fotos: a new state is renamed into the unit's folder).
+ * (Shares/Fotos: a new state is renamed into the unit's folder). Never more than TARGET_LOOK_FOLDER entries of a folder
+ * and TARGET_LOOK_ALL in all are read.
  *
- * @return array{marker: ?array, last_write: ?int, repo_files: ?int, copies: int}
+ * `bare`: at the top nothing but a marker that names no repository, the repository's folder and the marker's own folder,
+ * both empty - each of them listed and SEEN to be so. A file at the top, a folder of any other name, a link, a marker
+ * nobody can read, a folder that can't be listed: not bare.
+ *
+ * @return array{seen: bool, bare: bool, marker: ?array, last_write: ?int, repo_files: ?int, copies: int}
  */
 function targetLookContent(string $at): array
 {
-    $marker = targetMarkerRead($at);
-    $list = fn (string $dir): array => is_dir($dir) && !is_link($dir) ? array_slice(array_values(array_diff(@scandir($dir) ?: [], ['.', '..'])), 0, 4096) : [];
+    $marker = targetMarkerHere($at);
+    $budget = TARGET_LOOK_ALL;
+    /** @return list<string>|null  null: no folder, or it can't be listed */
+    $read = function (string $dir) use (&$budget): ?array {
+        $h = is_dir($dir) && !is_link($dir) ? @opendir($dir) : false;
+        if ($h === false) {
+            return null;
+        }
+        for ($out = []; count($out) < TARGET_LOOK_FOLDER && $budget > 0 && ($e = readdir($h)) !== false;) {
+            if ($e !== '.' && $e !== '..') {
+                $out[] = $e;
+                $budget--;
+            }
+        }
+        closedir($h);
+        return $out;
+    };
+    $list = fn (string $dir): array => $read($dir) ?? [];
+    $top = $read($at);
+    $bare = $top !== null;
+    foreach ($top ?? [] as $e) {
+        $bare = $bare && ($e === TARGET_MARKER ? $marker !== null && $marker['repo'] === null
+            : ($e === TARGET_REPO_DIR || ($marker !== null && $e === $marker['folder'])) && $read("$at/$e") === []);
+    }
     $time = fn (string $path): int => is_link($path) ? 0 : (int) @filemtime($path);
     $last = $files = null;
     $repo = "$at/" . TARGET_REPO_DIR;
@@ -292,7 +325,7 @@ function targetLookContent(string $at): array
         }
     }
     $copies = 0;
-    foreach ($list($at) as $e) {
+    foreach ($top ?? [] as $e) {
         $copies += $e === TARGET_REPO_DIR ? 0 : count($list("$at/$e"));
     }
     if ($marker !== null && $marker['folder'] !== null) {
@@ -302,7 +335,7 @@ function targetLookContent(string $at): array
             $last = max($last, $time("$own/$kind"), ...array_map(fn ($u) => $time("$own/$kind/$u"), $list("$own/$kind")));
         }
     }
-    return ['marker' => $marker, 'last_write' => $last ?: null, 'repo_files' => $files, 'copies' => $copies];
+    return ['seen' => $top !== null, 'bare' => $bare, 'marker' => $marker, 'last_write' => $last ?: null, 'repo_files' => $files, 'copies' => $copies];
 }
 
 /**

@@ -1640,18 +1640,21 @@ function advisorKopiaUsbOpen(string $tid, array $k, string $mode, array $r): arr
             if ($mode !== 'create') {
                 throw new Problem('ad_target_no_marker');
             }
-            if (count(@scandir($mount) ?: []) > 2) {
+            if (!targetFolderEmpty($mount, $mount)) {           // not to be listed: not empty
                 throw new Problem('ad_target_not_empty');
             }
             targetMarkerWrite($tid, $mount, null, $ctx);
             logLine("Consultant: target $tid - the office's marker written onto its disk");
         }
         $repoDir = "$mount/" . TARGET_REPO_DIR;
-        clearstatcache(true, $repoDir);
-        if ($mode === 'create' && (is_link($repoDir) || (file_exists($repoDir) && count(@scandir($repoDir) ?: []) > 2))) {
+        $has = $mode === 'create' ? targetApart($mount, function () use ($repoDir): string {
+            clearstatcache(true, $repoDir);
+            return is_link($repoDir) || is_file($repoDir) ? 'other' : (file_exists($repoDir) ? 'folder' : 'none');
+        }, 'other') : null;
+        if ($has === 'other' || ($has === 'folder' && !targetFolderEmpty($mount, $repoDir))) {
             throw new Problem('ad_target_not_empty');           // a repository is there already: connect, never a new one over it
         }
-        if ($mode === 'create' && !is_dir($repoDir) && !@mkdir($repoDir, 0700)) {
+        if ($has === 'none' && !targetApart($mount, fn () => @mkdir($repoDir, 0700), false)) {
             throw new Problem('ad_write', ['path' => $repoDir]);
         }
         if (!targetSeenInside($k['name'], $tid, $map['target'], advisorDocker())) {
