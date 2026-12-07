@@ -1748,7 +1748,7 @@ The same thing has the same word on every desk and text; grammar follows the wor
   `target: <id>`): **the wizard must lead straight from «formatted» into creating the repository** — a target left at
   `no_repo` makes the engine warn at every run. A failure before leaves no target; the journal
   (`data/backup/format-<id>.json`, `wiped`) makes the half-made disk `unfinished`. Mode `files` is refused
-  (`target_format_mode`) — the seam for the unencrypted mode. Tests name their own disks (`OFFICE_LSBLK`,
+  (`target_format_mode`) but for a tester with root's switch — «The unencrypted USB disk» below. Tests name their own disks (`OFFICE_LSBLK`,
   `OFFICE_DEV_DISK`, `$ctx`) and never reach a real tool. **The API (Mr. Backupsy's desk):**
   * `backup.target_disks {wake?: bool, hint?}` → `{ok, disks: [disk], modes: ['kopia'], min_bytes, leftover_allowed:
     bool, server: {known, name}, targets: {n, max}, job: view|null}`. `wake: true` reads sleeping disks — with `hint`
@@ -1804,7 +1804,7 @@ The same thing has the same word on every desk and text; grammar follows the wor
     offsite on every desk (Mr. Restori's weakest folder, Ms. Dustdevil's places).
   * **«Something takes Kopia copies» = «main» on OR a Kopia target** (whole, or waiting for its repository) — a server
     with a USB disk alone backs its shares up to it: `kopia_copies` in setup.sh (2.89), `kopiaCopies()` on the page; the
-    engine's run goes by `kopia_any` (whole targets only). `KOPIA_ENABLED` alone is asked only for what is «main»'s own
+    engine's run goes by `copies_any` (2.92; whole targets only, of either mode: an unencrypted disk alone plans the same units). `KOPIA_ENABLED` alone is asked only for what is «main»'s own
     (its container, policies, old sources). `testSetupUsbOnly`, `testBackupPresets`.
   * **The page (Mr. Backupsy):** the overview's tile `targets` («Targets», route `#/backup/targets`; `#/backup/kopia`
     stays its alias) — «n / m up to date», a line per target worst first; the setup's step `targets`
@@ -1815,6 +1815,51 @@ The same thing has the same word on every desk and text; grammar follows the wor
     `advisor.kopia_repo` with `target` (a USB disk: create only, the password alone; his state's
     `kopia.targets_waiting: [{id, name, kind}]`), then that target's recovery sheet. That route always asks his state
     afresh before it looks for the target: the kept one is older than the disk.
+* **The unencrypted USB disk** (`kind = usb`, `mode = files`; engine 2.92: the GROUND only — nothing writes it yet, no page
+  offers it; `testLeftRun`, `testUsbFiles*` in `tests/usb-files-tests.php`, part `usbfiles`). The same disk as in Kopia mode (plain XFS,
+  `fs_uuid` + marker, mounted by the office at `targets/<id>` only while it is used), plain files in this server's folder
+  instead of a repository: no Docker, no container, no mapping, no Kopia context. **targets.ini:** `fs_uuid`, `folder` (ONE
+  name, `UB_TGT_FOLDER_RE`/`TARGET_FOLDER_RE`, fixed at formatting), `keep` (`d w m`; none = `7 4 6`; unreadable = the target is
+  `invalid`, never a guess), `name`, `created`, `disk_hint`; no `config`, no `repo`. **Marker:** `mode: files` and `folder`, both
+  equal to targets.ini's, one JSON object in a plain file of at most 4096 bytes. **The options** `UB_TGT_MOUNT_OPTS` =
+  `TARGET_MOUNT_OPTS` (`noatime,nodev,nosuid,noexec,nosymfollow`) are on EVERY mount of a target's disk, of both modes (a new
+  mount takes the constant, the test greps); an unencrypted disk is believed only when the mounts file shows them in force
+  (`target_mount_safe`, `targetMountSafe()`) — it may be lent or edited by hand, and a link on it must never lead root's rsync
+  or rm onto the server. **The one switch: `backup/lib/files.sh`.** Without it the engine (`declare -F target_files_phase`) calls such a
+  target `unsupported` before any look at the disk — never mounted, never «not plugged in», a warning a run — and the office
+  (`backupFilesWriter()`) shows `files_later`. The file exists = both believe it: it goes in only when it writes, prunes and
+  guards. **Formatting for tests:** `backup.target_format` takes `mode: 'files'` only while root's plain file
+  `/var/run/unraid-secretary-office/format-files.test` is there (`backupFormatModes()`, asked by the API and again by the job; RAM —
+  gone at the next restart; `target_disks` answers `modes: ['kopia']` all the same).
+  * **For the writer (F2, `backup/lib/files.sh`, sourced at the end of `common.sh`):** define `target_files_phase <id>`; `backup.sh`'s phase
+    loop calls it in `TGT_ORDER`, only with `TGT_OK = yes`, also in a run without Kopia and with Docker off; the snapshots are mounted,
+    `new_local_run` is done. It owes, in this order: `array_stop_check`, `TGT_STARTED[id]`, `target_begin <id>` (else `TGT_RESULT =
+    skipped`), `TGT_RESULT = running` + `status_write`, the copies, `TGT_RESULT` ok|warnings|failed, `TGT_FINISHED[id]`,
+    `target_result_write <id>`, `target_end <id>` (`target_kopia_phase` is the model). It never calls `kopia_target_use` (refused, 1) and never reads `SKIP_KOPIA` («main»'s).
+  * `target_begin <id>` → 0: the target is held (fd 8), the disk mounted read/write at `target_mount_point <id>` with its options, the marker
+    checked; `${TGT[$id|folder]}` is the server's folder there. 1: nothing may be written, `TGT_OK` says why (said). **The room is not
+    looked at** — the writer prunes first, then `target_free_low <mount>`. `target_end <id>` syncs, unmounts, writes
+    `disk.json`, lets go; `targets_finish` calls it on a stop. **It knows only Kopia's processes:** the writer ends its own (rsync, cp, rm) before `target_end`, also
+    in the run's `cleanup` — a disk is never detached under a writer.
+  * `target_storage_there <id>` → 0: still the same partition, mounted only there, options in force, the marker unchanged. Cheap, silent, leaves
+    `TGT_OK` alone: before every clone, copy, rename and delete. It READS the marker — on a stalled disk it can block: while a copy
+    runs use `target_gone_begin` / `target_gone_look <id>` (links and the mounts file only).
+  * The units: `PLAN_KOPIA` (shares), `PLAN_TGT_PLACE` (the place when it is not among them), `kopia_items` (`kind|name|folder` of the apps and VMs of
+    their own), `share_kopia_hostpath <share>` (where its snapshot is mounted), `SHARE_MOUNTED[share]`; left out: `NEW_RULES[share]` and
+    `KEPT_RULES[share]` beside `kopia_want_ignores` — Kopia's rule syntax, its translation is the writer's. Reported: `TGT_DONE_L[id] += "<name>|<1|0>|<seconds>|<end>\n"`,
+    `ST_TGT_ID`/`ST_TGT_CUR`/`ST_TGT_CUR_T` for «now», `TGT_DISK[id|last_ok]` after a good unit.
+  * `ub_left_run <seconds> <output file> <command…>` → its exit code, 124 ended by the limit, 125 left behind (`UB_LEFT_PID`): for everything that touches the disk's kernel side
+    (mount, umount, sync, `stat -f`). `timeout` waits for ever for a process SIGKILL can't end. Output is added to the file; the
+    child gets neither stdin nor the locks (fd 8, 9). Not for a long copy: it looks ten times a second and knows no stop by hand.
+    The agent: `run()`/`runAll()` do the same by themselves (exit 124, «left behind» in stderr).
+  * **For reading (F3 needs nothing from here; F4, `agent/desks/restore-files.php`):** `targetBusyShare()` → `targetMountForRead()` →
+    `targetMountSafe($mount, true)` → `targetMarkerRead()` (`mode`, `folder` already one safe name; null = no marker) → `targetMarkerWhose()`;
+    given back with `targetBusyShareFree()`. `targetLookContent($mount)` → `{marker, last_write, repo_files, copies}`: folders listed, no link followed. `rstOpen()`
+    and `targetAdopt()` refuse mode files today (they are Kopia's) — the files provider is its own door, `nosymfollow` is no substitute for
+    checking each path (a link is still a link to `readlink` and `lstat`).
+  * **For the pages (F6):** `FORMAT_MODES` is what the wizard offers — `files` goes in there and the switch goes away; a row's
+    `problem: files_later` disappears by itself with `files.sh`. Still Kopia's: `kopiaCopies()` on the page counts Kopia targets only, the phase is called `kopia`,
+    and `target_full`, `target_yanked` and the new-folder messages name Kopia.
 * **Bash under pipefail:** a reader that stops early (`grep -q`, `break`) never reads a line-writing helper through a pipe or
   `< <( )` (SIGPIPE) — use `$( )` (`testBackupEpipe`); a `while … | jq … || fallback` loop never ends on `[[ … ]] && cmd`
   (use `if`).

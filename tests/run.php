@@ -9255,7 +9255,7 @@ function testSetupKopiaGone(): void
  * Review B2 of piece 4 (engine 2.89): «something takes Kopia copies» = «main» on OR a Kopia target in targets.ini. A server
  * with a USB disk alone keeps its shares in mode kopia (up to 2.88 setup.sh turned them back into «snapshot», «Kopia off»,
  * and only the backup place reached the disk); a target waiting for its repository counts too (the share stays local
- * until it has one - the engine's kopia_any). Neither: demoted as before. «main» on with a USB target: as before.
+ * until it has one - the engine's copies_any). Neither: demoted as before. «main» on with a USB target: as before.
  */
 function testSetupUsbOnly(): void
 {
@@ -9984,7 +9984,7 @@ SH);
     $mark = fn () => json_decode((string) @file_get_contents("$tmp/data/unraid-backup/state/layout-rules.json"), true) ?: [];
     $m = $mark();
     same('layout rules (M2): the first look finds the user\'s rules in another layout\'s shape only - a lasting mark: the source, the rules as written, when; the source counts as looked at',
-        [['share:domains'], [['share:domains', 'share', 'domains', ['/USO-Test-Server/', '/Unraid-Test-3/', '/lost+found/'], '20261207-0100', true]], '2.91'],
+        [['share:domains'], [['share:domains', 'share', 'domains', ['/USO-Test-Server/', '/Unraid-Test-3/', '/lost+found/'], '20261207-0100', true]], '2.92'],
         [$m['seen'] ?? null, array_map(fn ($x) => [$x['source'], $x['kind'], $x['name'], $x['rules'], $x['run'], is_int($x['time'] ?? null)], $m['not_in_force'] ?? []), $m['version'] ?? null]);
     check('layout rules (M2): … and one warning in plain words, with a code the office says (the share, the rules)',
         substr_count($out, 'WARNING:') === 1 && str_contains($out, "WARNING: Kopia: the rules that leave folders of 'domains' out were not in force for how it is put together now (/USO-Test-Server/ /Unraid-Test-3/ /lost+found/)")
@@ -10490,7 +10490,7 @@ SH);
     $st = json_decode((string) @file_get_contents("$st0/new-local.json"), true);
     $ks = json_decode((string) @file_get_contents("$st0/kept-local.json"), true);
     same('kept (2.38): state - new-local.json only the new app\'s folder; kept-local.json the local app\'s two with their rules',
-        [[['appdata', 'newappdir']], [['appdata', 'locnew', ['/locnew/']], ['appdata', 'locold', ['/locold/']]], '2.91'],
+        [[['appdata', 'newappdir']], [['appdata', 'locnew', ['/locnew/']], ['appdata', 'locold', ['/locold/']]], '2.92'],
         [array_map(fn ($f) => [$f['share'], $f['folder']], $st['folders'] ?? []), array_map(fn ($f) => [$f['share'], $f['folder'], $f['rules']], $ks['folders'] ?? []), $ks['version'] ?? null]);
     $notes = (string) @file_get_contents("$tmp/fake/notify.log");
     check('kept (2.38): one notification - only the new app\'s folder', substr_count($notes, "\n") === 1 && str_contains($notes, 'appdata/newappdir') && !str_contains($notes, 'locnew') && !str_contains($notes, 'locold'), $notes);
@@ -10600,7 +10600,7 @@ SH);
     $sh("$runK CFG[app|loc|kopia]=yes; drift_check_new_local; new_local_run");
     $hj = json_decode((string) @file_get_contents("$st0/new-healed.json"), true);
     same('healing (2.86.1): the rules an earlier run left behind on folders that go to Kopia are taken away - only those; the share noted, the log says which',
-        ['exec -u 0 kopia kopia --no-progress policy set root@kopia:/uso/appdata --remove-ignore /b/ --remove-ignore /locold/', ['appdata'], '2.91', 1],
+        ['exec -u 0 kopia kopia --no-progress policy set root@kopia:/uso/appdata --remove-ignore /b/ --remove-ignore /locold/', ['appdata'], '2.92', 1],
         [$calls(), $hj['shares'] ?? null, $hj['version'] ?? null,
          preg_match('#an earlier run left behind.*: /b/ /locold/$#m', (string) @file_get_contents("$tmp/run.log"))], (string) @file_get_contents("$tmp/run.log"));
     $sh("$runK CFG[app|loc|kopia]=yes; drift_check_new_local; new_local_run");
@@ -12740,9 +12740,9 @@ function testDataTrust(): void
         [$e1, $e2, str_contains($err1, "REFUSED: $tmp/nobody is not root's own"), str_contains($err2, 'REFUSED'),
          array_values(array_diff(scandir("$tmp/nobody"), ['.', '..'])), str_contains((string) @file_get_contents("$tmp/notified"), 'alert')]);
     $ver = fn (string $f) => preg_match('/Version (\d+(?:\.\d+)+)/', (string) file_get_contents(OFFICE_DIR . "/backup/$f"), $m) ? $m[1] : null;
-    same('data trust: the engine\'s version 2.91 everywhere it is named', ['2.91', '2.91', true, true],
-        [$ver('backup.sh'), $ver('setup.sh'), str_contains((string) file_get_contents($lib), 'UB_VERSION="2.91"'),
-         str_contains((string) file_get_contents(OFFICE_DIR . '/backup/README.md'), '- **2.91** –')]);
+    same('data trust: the engine\'s version 2.92 everywhere it is named', ['2.92', '2.92', true, true],
+        [$ver('backup.sh'), $ver('setup.sh'), str_contains((string) file_get_contents($lib), 'UB_VERSION="2.92"'),
+         str_contains((string) file_get_contents(OFFICE_DIR . '/backup/README.md'), '- **2.92** –')]);
     // 2.81 (B42): a run with settings.ini gone ends with a code the office says in its own words - never the script's name
     $gone = $mk('nosettings', 0700);
     @unlink("$tmp/notified");
@@ -14227,7 +14227,7 @@ SH);
 
     // --- --about keeps interface 1
     $about = json_decode((string) shell_exec('bash -c ' . escapeshellarg("$env; bash " . escapeshellarg(OFFICE_DIR . '/backup/backup.sh') . ' --about')), true) ?: [];
-    same('partner phase: --about - interface 1, version 2.91', [1, '2.91'], [$about['interface'] ?? null, $about['version'] ?? null]);
+    same('partner phase: --about - interface 1, version 2.92', [1, '2.92'], [$about['interface'] ?? null, $about['version'] ?? null]);
 
     // --- setup.sh: the plan lists the partners (from the Team Lead's pairs; never connects) and per unit whether it can travel
     $settings(0);
@@ -15096,7 +15096,7 @@ SH);
         [['UnraidSecretaryOffice' => 'ok:', 'app:c2' => 'skipped:asleep', 'appdata' => 'ok:', 'media' => 'skipped:asleep'], ['share:appdata' => 'skipped:unreachable', 'share:media' => 'skipped:asleep']],
         [$kr, $pr], json_encode($res));
     same('asleep skip 2.80: results.json - v 1, the engine, this run; a good upload\'s good is its time, a skipped one has none yet',
-        [1, '2.91', $s['run'] ?? null, $res['kopia']['appdata']['time'] ?? -1, 0],
+        [1, '2.92', $s['run'] ?? null, $res['kopia']['appdata']['time'] ?? -1, 0],
         [$res['v'] ?? null, $res['engine'] ?? null, $res['run'] ?? null, $res['kopia']['appdata']['good'] ?? null, $res['kopia']['media']['good'] ?? null]);
     check('asleep skip: the log - one line for the pool', str_contains($l, 'ZFS hazel: asleep - left out this run (asleep_pools = skip)') && substr_count($l, 'ZFS hazel: asleep - left out') === 1, $l);
     check('asleep skip: last-run asleep=4, history asleep.units 4', str_contains((string) @file_get_contents("$data/state/last-run"), "asleep=4\n") && ($lastHistory()['asleep']['units'] ?? null) === 4);
@@ -15173,7 +15173,7 @@ SH);
 
     // --- --about keeps interface 1
     $about = json_decode((string) shell_exec('bash -c ' . escapeshellarg("$env; bash " . escapeshellarg(OFFICE_DIR . '/backup/backup.sh') . ' --about')), true) ?: [];
-    same('asleep: --about - interface 1, version 2.91', [1, '2.91'], [$about['interface'] ?? null, $about['version'] ?? null]);
+    same('asleep: --about - interface 1, version 2.92', [1, '2.92'], [$about['interface'] ?? null, $about['version'] ?? null]);
 
     // --- setup.sh: the plan carries the key and what sleeps right now; Apply writes the key
     $setup = fn (string $args) => (string) shell_exec('bash -c ' . escapeshellarg("$env UB_SIZE_TIMEOUT=0 UB_EXPLAIN=0; bash " . escapeshellarg(OFFICE_DIR . '/backup/setup.sh') . " $args </dev/null") . ' 2>&1');
@@ -72114,7 +72114,7 @@ function testBackupResults(): void
     $local = json_encode([['key' => 'share:appdata', 'result' => 'ok', 'code' => ''], ['key' => 'share:media', 'result' => 'skipped', 'code' => 'asleep']]);
     [$out, $r] = $run($c, $local);
     $pick = fn (?array $e) => $e === null ? null : [$e['result'], $e['code'], $e['time'], $e['good']];
-    same('results 2.80: written - v 1, the engine, the run that wrote it', ['rc=0', 1, '2.91', '20261003-0100', true], [$out, $r['v'] ?? null, $r['engine'] ?? null, $r['run'] ?? null, is_int($r['updated'] ?? null)]);
+    same('results 2.80: written - v 1, the engine, the run that wrote it', ['rc=0', 1, '2.92', '20261003-0100', true], [$out, $r['v'] ?? null, $r['engine'] ?? null, $r['run'] ?? null, is_int($r['updated'] ?? null)]);
     same('results 2.80: none yet - the history folded in first: appdata\'s Kopia failed in B, its newest good copy A\'s; the skipped run nothing',
         [['failed', '', 1990, 990], ['ok', '', 995, 995]], [$pick($r['kopia']['appdata'] ?? null), $pick($r['kopia']['app:Emby'] ?? null)]);
     same('results 2.80: this run - docs uploaded, media skipped asleep, films skipped by the array stop (no why)',
@@ -74910,6 +74910,7 @@ require __DIR__ . '/fanboy-doctor-tests.php';
 require __DIR__ . '/fanboy-look-tests.php';
 require __DIR__ . '/caretaker-newcomer-tests.php';
 require __DIR__ . '/office-update-tests.php';       // «The office» panel: the release's day, the last releases' notes (2026-12-06)
+require __DIR__ . '/usb-files-tests.php';       // the unencrypted USB disk (engine 2.92): its part `usbfiles`
 require __DIR__ . '/always-on-tests.php';       // «always on» (2026-11-22): its part `alwayson`
 
 /**
@@ -77207,7 +77208,7 @@ function testTargetsIni(): void
         . "[target \"5e6f7081\"]\nkind = s3\nconfig = /config/repository.config\nrepo = 7e0c111122223333\n"
         . "[target \"XYZ\"]\nkind = s3\n"
         . "[target \"6f708192\"]\nkind = s3\nconfig = /config/uso-6f708192.config\nrepo = 8e0c111122223333\n[target \"6f708192\"]\nkind = s3\n"
-        . "[target \"708192a3\"]\nkind = usb\nmode = files\npool_guid = 123456789\n"
+        . "[target \"708192a3\"]\nkind = usb\nmode = files\nfs_uuid = 5b5b-0001\nfolder = Tower\n"
         . "[target \"8192a3b4\"]\nkind = folder\npath_host = /mnt/disks/wd/kopia\nconfig = /config/uso-8192a3b4.config\nrepo = 9e0c111122223333\n"
         . "[target \"92a3b4c5\"]\nkind = s3\nconfig = /config/../uso-92a3b4c5.config\nrepo = 9f0c111122223333\n");
     // a stand-in docker: says what it was asked; docker top: the server runs as root
@@ -77264,7 +77265,7 @@ function testTargetsIni(): void
 
     // the order: copies done every night first - USB unencrypted, USB Kopia (a folder on a disk of the server's own), «main», other clouds; a first copy last
     file_put_contents("$tmp/t2.ini", "[target \"aaaa0001\"]\nkind = s3\nconfig = /config/uso-aaaa0001.config\nrepo = 1000000000000001\n"
-        . "[target \"aaaa0002\"]\nkind = usb\nmode = files\npool_guid = 42\n[target \"aaaa0003\"]\nkind = s3\nconfig = /config/uso-aaaa0003.config\nrepo = 1000000000000003\n"
+        . "[target \"aaaa0002\"]\nkind = usb\nmode = files\nfs_uuid = 5f1c-99\nfolder = Tower\n[target \"aaaa0003\"]\nkind = s3\nconfig = /config/uso-aaaa0003.config\nrepo = 1000000000000003\n"
         . "[target \"aaaa0004\"]\nkind = usb\nmode = kopia\nfs_uuid = 6f1c-aa\nconfig = /config/uso-aaaa0004.config\nrepo = 1000000000000004\n"
         . "[target \"aaaa0005\"]\nkind = folder\npath_host = /mnt/disks/wd\nconfig = /config/uso-aaaa0005.config\nrepo = 1000000000000005\n"
         . "[target \"aaaa0006\"]\nkind = usb\nmode = kopia\nfs_uuid = 7f1c-bb\nconfig = /config/uso-aaaa0006.config\nrepo = 1000000000000006\n");
@@ -79388,7 +79389,7 @@ function testRestoreTargetsFlows(): void
         rstLook();
         $diskLog();
         same('restore flows: connect for restore - mounted read-only for it, and unmounted again when the call ends (no sync for a read-only mount)',
-            [['ok' => true, 'target' => "ro-$id"], ['mount noatime,nodev,nosuid,noexec,ro', 'umount'], null, true],
+            [['ok' => true, 'target' => "ro-$id"], ['mount noatime,nodev,nosuid,noexec,nosymfollow,ro', 'umount'], null, true],
             [rstConnect(['disk' => $uuid, 'secret_ref' => $secret('right horse')], "$tmp/inbox"), $diskLog(), $mounted(), $free()]);
 
         // --- S6: a read/write mount somebody left
@@ -79402,7 +79403,7 @@ function testRestoreTargetsFlows(): void
         same('restore flows (S6): ... the reader gone, the mount still read/write (a reader never unmounts a read/write mount)', ['rw', []], [$mounted(), $diskLog()]);
         $list = rstSources("ro-$id");
         same('restore flows (S6): nobody else holds it - the read/write mount is synced, taken down and put up read-only before anything is read; afterwards let go',
-            [['sync', 'umount', 'mount noatime,nodev,nosuid,noexec,ro', 'umount'], null], [$diskLog(), $mounted()]);
+            [['sync', 'umount', 'mount noatime,nodev,nosuid,noexec,nosymfollow,ro', 'umount'], null], [$diskLog(), $mounted()]);
 
         // --- the list: shapes, the count of what is not listed
         same('restore flows: the list - only sources in the office\'s shape; the two that are not (one path level; a host that starts like an option) are counted, each once',
@@ -79466,7 +79467,7 @@ function testRestoreTargetsFlows(): void
         $out = rsDoKopia($j, 0);
         $places = rsTargetPlaces();
         same('restore flows (S3): the place fetched - the step ends well, the disk was mounted read-only for it and let go, and the place is noted in HIS note (where, from which target, whose, of when)',
-            ['ok', ['mount noatime,nodev,nosuid,noexec,ro', 'umount'], true, [[$host, "ro-$id", 'root@oldbox', strtotime('2026-12-05T02:10:00Z')]]],
+            ['ok', ['mount noatime,nodev,nosuid,noexec,nosymfollow,ro', 'umount'], true, [[$host, "ro-$id", 'root@oldbox', strtotime('2026-12-05T02:10:00Z')]]],
             [$out['state'] ?? null, $diskLog(), $free(), array_map(fn ($x) => [$x['top'], $x['target'], $x['from'], $x['time']], rstRead()['places'])]);
         exec('rm -rf ' . escapeshellarg(rsDir('20261207-010203-aaaa')));
         @unlink("$tmp/data/restore-job.json");
@@ -79530,7 +79531,7 @@ function testRestoreTargetsFlows(): void
         $left = trim((string) shell_exec('ps -eo args= | grep -F ' . escapeshellarg("$tmp/inner/kopia") . ' | grep -v grep'));
         same('restore flows (S2): a restore that is stopped - docker exec handed no signal on, so the Kopia process inside the container (found by this target\'s config file and this restore\'s folder) is ended, '
             . 'first with an interrupt, BEFORE the disk is unmounted; then the target is free. The client\'s exit code 0 (docker exec ended by a signal) is no «ok»: the step failed, no backup place noted',
-            ['failed', 2, '', ['mount noatime,nodev,nosuid,noexec,ro', 'umount'], null, true, true, []],
+            ['failed', 2, '', ['mount noatime,nodev,nosuid,noexec,nosymfollow,ro', 'umount'], null, true, true, []],
             [$stopped['state'] ?? null, $signals[0] ?? null, $left, $diskLog(), $mounted(), $free(), $took < 15, rstRead()['places']]);
         // ... one that will not end: the disk stays mounted
         $inner = proc_open(["$tmp/inner/kopia", "--config-file=/config/uso-ro-$id.config", 'snapshot', 'restore', 'x', '/uso-restore/stay'], [['file', '/dev/null', 'r'], ['file', '/dev/null', 'w'], ['file', '/dev/null', 'w']], $ip);
@@ -79569,7 +79570,7 @@ function testRestoreTargetsFlows(): void
         rstIdleTick(hrtime(true) / 1e9 + RST_KEEP + 1);
         same('restore flows (S7): in the agent a target stays open after a request - mounted once, the lock held, «being read» on its row; the next requests neither mount nor unmount; '
             . 'idle for its time, the tick lets it go (unmounted, free, no longer «being read»)',
-            [[['mount noatime,nodev,nosuid,noexec,ro'], 'ro', false, true], [[], 'ro'], ['ro', false], [['umount'], null, true, false]],
+            [[['mount noatime,nodev,nosuid,noexec,nosymfollow,ro'], 'ro', false, true], [[], 'ro'], ['ro', false], [['umount'], null, true, false]],
             [$first, $second, $early, [$diskLog(), $mounted(), $free(), $row()]]);
         rstSources("ro-$id");
         $GLOBALS['rs']['target_backup_runs'] = true;
@@ -79584,7 +79585,7 @@ function testRestoreTargetsFlows(): void
         exec(escapeshellarg("$tmp/sbin/umount") . ' ' . escapeshellarg("$tmp/root/$id"));         // pulled meanwhile
         $diskLog();
         $again = count(rstSources("ro-$id")['sources']);
-        same('restore flows (S7): kept open, but its disk went meanwhile - never trusted: opened anew (mounted and asked again)', [6, ['mount noatime,nodev,nosuid,noexec,ro'], 'ro'], [$again, $diskLog(), $mounted()]);
+        same('restore flows (S7): kept open, but its disk went meanwhile - never trusted: opened anew (mounted and asked again)', [6, ['mount noatime,nodev,nosuid,noexec,nosymfollow,ro'], 'ro'], [$again, $diskLog(), $mounted()]);
         same('restore flows (S7): disconnect lets a kept target go first - no leftover hold, the disk unmounted', [['ok' => true], null, true, []],
             [rstDisconnect("ro-$id"), $mounted(), $free(), $GLOBALS['rs']['target_open'] ?? []]);
         unset($GLOBALS['rs']['target_keep']);
@@ -79661,7 +79662,7 @@ function testRestoreTargetsFlows(): void
         same('restore flows (S1): a take-over that works - mounted read/write for it, connected (never --readonly), the repository checked; the maintenance owner is set LAST, when targets.ini and the marker already name this server; '
             . 'every call through the target\'s own config file and cache; the disk let go at the end',
             [true, true, ["repository connect filesystem --path=/uso-targets/$id/" . TARGET_REPO_DIR . " --persist-credentials --cache-directory=/cache/uso-$id", 'repository status --json', 'maintenance set --owner=root@newbox'],
-             true, ['mount noatime,nodev,nosuid,noexec', 'sync', 'umount'], [], [null, true]],
+             true, ['mount noatime,nodev,nosuid,noexec,nosymfollow', 'sync', 'umount'], [], [null, true]],
             [$r['ok'] ?? $r, $r['owner_set'] ?? null, $calls,
              (int) ($saw[0] ?? 0) >= 1 && isset($saw[1]) && !str_contains($saw[1], $other),
              $diskLog(), array_values(array_filter(@file("$tmp/kopia.txt", FILE_IGNORE_NEW_LINES) ?: [], fn ($l) => !str_starts_with($l, "cfg=/config/uso-$id.config cache=/cache/uso-$id "))),
@@ -80068,7 +80069,7 @@ SH);
     $xfsOpts = '-m crc=1,finobt=1,rmapbt=0,reflink=1,bigtime=1,inobtcount=1 -i sparse=1,nrext64=0 -n ftype=1 -m metadir=0 -i exchange=0 -n parent=0';
     same('format job: an empty disk - wipefs, a new table with ONE partition named as the label, XFS with the label, the disk\'s links, mounted by the office, unmounted',
         [0, ['wipefs -a sdea', 'sgdisk --zap-all sdea', 'sgdisk -n sdea', 'partprobe sdea', 'wipefs -a sdea1', "mkfs.xfs -f -L $label $xfsOpts sdea1", 'xfs_db -r sdea1', 'udevadm trigger', 'udevadm settle',
-             'mount noatime,nodev,nosuid,noexec sdea1', 'umount']], [$exit, $c]);
+             'mount noatime,nodev,nosuid,noexec,nosymfollow sdea1', 'umount']], [$exit, $c]);
     $j = $journal($id);
     $t = backupReadTargets("$tmp/targets.ini")[$id] ?? [];
     $m = targetMarkerRead("$tmp/diskdata");
@@ -80142,7 +80143,7 @@ SH);
          ['features_compat' => 0, 'features_ro_compat' => 0xd, 'features_incompat' => 0xb, 'features_log_incompat' => 0]],
         [FORMAT_XFS_OPTS, FORMAT_XFS_LATER, FORMAT_XFS_FEATURES]);
     same('format job (fix 1): a mkfs.xfs that does not know the newer switches - asked again without them, its filesystem read back and taken: a target',
-        [0, 'done', null, false, ["mkfs.xfs -f -L LABEL $xfsOpts sdeg1", "mkfs.xfs -f -L LABEL $xfsBase sdeg1", 'xfs_db -r sdeg1', 'mount noatime,nodev,nosuid,noexec sdeg1']],
+        [0, 'done', null, false, ["mkfs.xfs -f -L LABEL $xfsOpts sdeg1", "mkfs.xfs -f -L LABEL $xfsBase sdeg1", 'xfs_db -r sdeg1', 'mount noatime,nodev,nosuid,noexec,nosymfollow sdeg1']],
         $tried('sdeg', 'f0f0f0f0-1111-2222-3333-777777777771', ['mkfs-old']));
     same('format job (fix 1): a mkfs.xfs whose release switches on a feature nobody named here (one bit more in the superblock) - not handed over: failed at the filesystem, never mounted, no target',
         [1, 'failed', 'mkfs', true, ["mkfs.xfs -f -L LABEL $xfsOpts sdeh1", 'xfs_db -r sdeh1']],
@@ -80669,6 +80670,7 @@ $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlan
                        'testFanboyDashTile', 'testFanboyDashSource', 'testFanboyDashSetting', 'testFanboyDashHistory', 'testFanboyDashFans', 'testFanboyDashCards', 'testFanboyDashAsleep', 'testFanboyDashSplitter', 'testFanboyDashDefault', 'testFanboyDashCpuRest', 'testFanboyZoneSources', 'testFanboyCpuOwnWheel', 'testFanboySetupWaits', 'testFanboySetupPlaces', 'testFanboyArtClipped', 'testFanboySetupFlow', 'testFanboyEmptyOutput', 'testFanboyZonesDraft', 'testFanboyWarmOverride', 'testFanboyStartWait', 'testFanboyKindGoal',
                        'testFanboyLookReverse', 'testFanboyLookDash', 'testFanboyLookKeys', 'testFanboyLookGap', 'testFanboyLookTipAir', 'testFanboyZoneStacks', 'testFanboyChipTable', 'testFanboyChipRead', 'testFanboyChipState', 'testFanboyChipReport', 'testFanboyChipRisk', 'testFanboyNoFanChip', 'testFanboyTempsMissing', 'testFanboyDoctor', 'testFanboyUsbStick', 'testFanboyCurveFloorKinds', 'testFanboyCurvePush'],
           'alwayson' => ['testAlwaysOnStopWhy', 'testAlwaysOnBackCheck', 'testAlwaysOnMissedRuns', 'testAlwaysOnHoldBarred', 'testAlwaysOnHoldJudge', 'testAlwaysOnHoldLook', 'testAlwaysOnMirror', 'testAlwaysOnAgentKeeps', 'testAlwaysOnRamJob', 'testAlwaysOnControlRam', 'testAlwaysOnControlProc', 'testAlwaysOnSaveReachesControl', 'testAlwaysOnLaunch', 'testAlwaysOnReleaseSteps', 'testAlwaysOnNight', 'testAlwaysOnHandBack', 'testAlwaysOnUnknown', 'testAlwaysOnThroughStop', 'testAlwaysOnBoot', 'testAlwaysOnStoppedView'],
+          'usbfiles' => ['testLeftRun', 'testUsbFilesIni', 'testUsbFilesMounts', 'testUsbFilesMarker', 'testUsbFilesSeam', 'testUsbFilesRun', 'testUsbFilesLook', 'testUsbFilesFormat'],
           'tools' => ['testReleaseHashes', 'testReleaseState', 'testReleaseClicksRetry', 'testReleaseGdbAssets', 'testScenarioToolsSafe']];
 // php tests/run.php [<part>|<test> …] — no name: everything; else every named part and test, each once, in the order of
 // $parts (a part names its tests); one sum at the end. A name nobody knows: said, exit 2, nothing run.
