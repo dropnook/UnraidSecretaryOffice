@@ -453,6 +453,13 @@ ensure_target_dir() {        # $1 Quell-Root, $2 Ziel-Root, $3 rel. Ordnerpfad
 }
 
 # -----------------------
+# 💾 KOPIE AUF DIE DISK (USO «sync»)
+# -----------------------
+sync_copy() {                # $1 die Kopie: sie und ihr Ordner, nur diese (ein Symlink: nur der Ordner)
+    if [[ -L "$1" ]]; then sync -- "${1%/*}"; else sync -- "$1" "${1%/*}"; fi
+}
+
+# -----------------------
 # 📊 GRÖSSEN NACHFÜHREN (scharf)
 # -----------------------
 size_shift() {               # $1 rel. Pfad, $2 von Disk, $3 auf Disk ('' = gelöscht), $4 Bytes
@@ -497,10 +504,19 @@ execute_move() {             # $1 Quelle, $2 Ziel-Disk, $3 rel_path, $4 retry?
     if ! ensure_target_dir "$src_disk" "$target_disk" "${rel_path%/*}"; then
         ((N_RSYNC_ERR++)); logf "ERROR mkdir: ${dest%/*}"; return 1
     fi
-    if rsync -a --remove-source-files "$src" "$dest"; then
+    # USO «sync» (2026-12-07): rsync --remove-source-files löscht die Quelle, während die Kopie noch im RAM liegt (kein fsync) –
+    # ein Stromausfall in den Sekunden danach kann die Datei auf beiden Seiten kosten. Darum drei Schritte: kopieren, die Kopie
+    # und ihren Ordner auf der Ziel-Disk syncen (nie ein globales sync), erst dann lässt rsync die Quelle gehen (zweiter Aufruf:
+    # nichts mehr zu übertragen, es prüft wie bisher selbst, dass die Quelle unverändert ist). Sync nicht bestätigt: die Quelle
+    # bleibt, nichts wird gelöscht – der nächste Lauf findet das Duplikat.
+    local step=rsync
+    if rsync -a "$src" "$dest" && { step=sync; sync_copy "$dest"; } && { step=rsync; rsync -a --remove-source-files "$src" "$dest"; }; then
         ((N_MOVED++)); reserve_space "$target_disk" "$size"; logf "VERSCHOBEN: $src -> $dest"; size_shift "$rel_path" "$src_disk" "$target_disk" "$size"
         PROOT["$dest"]="$target_disk"; PSIZE["$dest"]="$size"
         return 0
+    elif [[ "$step" == sync ]]; then
+        ((N_RSYNC_ERR++)); logf "ERROR sync: $dest nicht als sicher auf der Disk bestätigt – Quelle bleibt, nichts gelöscht: $src"
+        return 1
     else
         ((N_RSYNC_ERR++)); logf "ERROR rsync: $src -> $dest"
         return 1

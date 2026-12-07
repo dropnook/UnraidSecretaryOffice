@@ -18,6 +18,10 @@
 > * `CONSOLIDATE_LOCK`, `CONSOLIDATE_USER_ROOT`: the lock file and `/mnt/user` — for the tests only.
 * A share's missing folder on a ZFS disk is made as its dataset (`zfs create <disk>/<share>`, V11.5), the way
   Unraid's shfs does — never a plain folder inside the disk's own dataset (`CONSOLIDATE_MOUNTS`, `CONSOLIDATE_ZFS`: tests only).
+> * A moved file is synced on its target disk before its source goes (2026-12-07): copy, `sync -- <file> <its folder>`
+>   (never a global sync), then `rsync --remove-source-files` lets the source go. A sync that fails: the source stays,
+>   nothing is deleted, an error is counted — the next run finds the duplicate. A power cut right after a move no longer
+>   loses the file on both sides.
 > * Deep clean keeps an empty array folder when the same folder exists on a cache/pool: its
 >   content lies there right now and the folder shows which disk it belongs to.
 > * Not taken over: `setup_consolidate.sh` (Jack is the setup), the zip and the test suite.

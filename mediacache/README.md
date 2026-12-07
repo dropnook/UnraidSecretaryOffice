@@ -83,6 +83,18 @@
 >   words («Ein anderes Programm hat die halb kopierte Datei gelöscht … die Quelle ist unversehrt»), not rsync's. The
 >   result's `failed` counts the files not copied / not brought back (`fill`, `back`, of them `vanished`, the first 20
 >   `files` with `why`, `retried`) — per file, where the log has two ERROR lines for one.
+> * **A copy is on its storage before its source goes** (USO «sync», 2026-12-07; Ms. Moverelli's D-F11 on his side): after rsync
+>   and the size check the copy, its folder and the folders above it are synced (`sync -- <names>`: an fsync each, **never a global
+>   sync**) — the fill, the live fetch (the same routine), theme.mp3 and the rsync way back; only then the source is unlinked. A copy
+>   written through `/mnt/user0` is synced on the disk's own path (shfs is FUSE: an fsync through it proves nothing) — the disk
+>   `system.LOCATION` names, else the one spinning disk holding it; not known = not confirmed. Not confirmed (sync's exit, its time
+>   over at `JACK_RUN_SYNC_MAX` 30 min, the disk unknown): the source stays, **nothing is deleted**, the file counts as failed and the
+>   log says it lies on both sides. The sync runs as a child like rsync (parallel copies go on, the array's state is looked at): an
+>   array stop or the live fetch's hard stop ends it at once (SIGKILL, 1 s) — then the source stays and the unconfirmed copy is
+>   removed, as an rsync ended mid-copy leaves none. A plain stop («after this file») lets it finish. Unraid's move binary removes
+>   the source itself (shfs, no fsync): each file is synced on its destination as soon as its source is seen gone (every 2 s) —
+>   the time from shfs's removal to that sync's end stays open, as with Unraid's own mover. `MEDIACACHE_SYNC` (an absolute path)
+>   is the tests' stand-in; the office never sets it.
 > * **No list from an incomplete plan** (2026-10-29, wave 1's H4): a real run whose plan is incomplete (a media server
 >   that can't be asked) makes no exclude list where there was none — an empty one gave everything on the cache free to
 >   the office's mover; a release without a list makes none either (`exclude_there()`). Report and dry runs never write
