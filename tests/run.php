@@ -10789,8 +10789,8 @@ SH);
 }
 
 /**
- * Engine 2.86.2: a .kopiaignore beside flash.tar.gz and libvirt.tar.gz takes exactly that archive along whatever rule for
- * files the place has («*.gz» meant for logs). Written by the run right before the snapshots, on the base the archive lies
+ * Engine 2.86.2: a .kopiaignore beside flash.tar.gz and libvirt.tar.gz takes exactly that archive along although a broad
+ * rule catches it («*.gz» meant for logs) — never when a rule means it or its folder: the flash's holds secrets. Written by the run right before the snapshots, on the base the archive lies
  * on, in no manifest and no count; what still isn't in Kopia's copy is said in the log. That Kopia reads it so was seen
  * with Kopia 0.23.1 (policy *.gz, the place's list empty and not, one folder and one per base).
  */
@@ -10801,7 +10801,7 @@ function testBackupPlaceArchives(): void
     $src = (string) file_get_contents(OFFICE_DIR . '/backup/backup.sh');
     $fn = fn (string $n) => preg_match('/^' . $n . '\(\) \{.*?^\}\n/ms', $src, $m) ? $m[0] : '';
     $fns = (preg_match('/^PLACE_ARCHIVES=.*\n/m', $src, $m) ? $m[0] : '')
-         . implode('', array_map($fn, ['pkg_keep', 'pkg_files_json', 'pkg_swap', 'pkg_count', 'pkg_plain_manifest', 'pkg_offsite_files', 'pkg_commit_rest', 'place_archives_look']));
+         . implode('', array_map($fn, ['pkg_keep', 'pkg_files_json', 'pkg_swap', 'pkg_count', 'pkg_plain_manifest', 'place_part', 'place_archive_named', 'place_rules', 'pkg_offsite_files', 'pkg_commit_rest', 'place_archives_look']));
     // a night's end of packing: flash/ in the place already, server/ still in the stage (through /mnt/user: here the first base)
     $fresh = function (bool $split) use ($tmp): void {
         exec('rm -rf ' . escapeshellarg($tmp));
@@ -10821,6 +10821,7 @@ function testBackupPlaceArchives(): void
         . "LOG_FILE=$tmp/run.log; UB_DUMPS=$tmp/mnt/cache/Office/backup; PKG_STAGE=\$UB_DUMPS/.ub-stage; TS=20261207-0200; STARTED_AT=1; LIBVIRT_MODE=tar; KOPIA_ENABLED=yes; DUMPS_SHARE=Office;"
         . ' dumps_rel() { echo backup; }; log() { echo "LOG $*"; }; err() { echo "ERR $*"; }; pkg_what() { echo x; }; pkg_result() { echo ok; }; pkg_status() { :; };'
         . ' declare -A PKG_FILES PKG_BYTES PKG_RUN PKG_KEPT PKG_FILE_RUN DUMP_FILE_CT PKG_RESULT; PKG_APPS=(); PKG_VMS=(); PKG_WRITTEN_BYTES=0; PLAN_KOPIA=( Office );'
+        . ' k_path() { echo /uso/Office; }; KOPIA_USER=root; KOPIA_HOST=k; KOPIA_IGNORE=(); KP_JSON=\'[{"target":{"host":"","userName":"","path":""},"files":{}}]\';'
         . " INV_BASE_PATH[cache]=$tmp/mnt/cache; INV_BASE_PATH[disk1]=$tmp/mnt/disk1; MOUNT_ROOT=$tmp/root;"
         . ' INV_LOCS[Office]="cache|zfs|cache/Office|"$\'\\n\'"disk1|zfs|disk1/Office|"$\'\\n\'; ' . $script) . ' 2>&1'));
     $dots = fn () => array_map(fn ($f) => substr($f, strlen("$tmp/mnt/")) . ': ' . trim((string) file_get_contents($f)), glob("$tmp/mnt/*/Office/backup/*/.kopia*") ?: []);
@@ -10865,6 +10866,41 @@ function testBackupPlaceArchives(): void
     unlink("$tmp/mnt/cache/Office/backup/flash/flash.tar.gz");
     $sh('pkg_commit_rest');
     same('place archives: no flash archive — no file for it', ['cache/Office/backup/server/.kopiaignore: !/libvirt.tar.gz'], $dots());
+
+    // --- a rule that means the archive keeps it at home, a broad one doesn't; the file of the run before goes
+    $fresh(false);
+    $sh('pkg_commit_rest');
+    $kept = [                     // rule => the archives whose file is there with it
+        'both'    => ['*.gz', '**/*.tar.gz', '*.tar.*', '*.tar.gz', '**/*.gz', '*', '**', '/backup/*/*.gz', '[a-z]*.gz', '?????.tar.gz', '*.log', '/flash/', 'logs/*.gz', '!flash.tar.gz',
+                      '/backup/flash/*.log', '/Office/backup/apps/nc/flash.tar.gz', '/backup/vms/server/*.gz', 'flash.tar.gz/'],
+        'libvirt' => ['flash.tar.gz', 'flash*', '/Office/backup/flash/flash.tar.gz', '/backup/flash/flash.tar.gz', '/disk1/backup/flash/flash.tar.gz', '**/flash.*', '**flash.tar.gz', '*lash*',
+                      'fl*', 'f*.gz', '[Ff]lash.tar.gz', 'flash/*', '/backup/flash/**', '/backup/flash/**/*.gz', '**/flash/*.tar.gz', '/backup/fl*flash.tar.gz'],
+        'flash'   => ['libvirt.tar.gz', 'libvirt.tar.*', '/backup/server/libvirt.tar.gz', '*virt*', '/backup/server/*.gz', 'server/**'],
+        'none'    => ['[!x]*.gz', 'flash\\.tar.gz', '/backup/[!a]*/*.gz', '*a.gz]'],
+    ];
+    $want = [];
+    foreach ($kept as $which => $rules) {
+        foreach ($rules as $r) {
+            $want[$r] = $which;
+        }
+    }
+    $seen = 'x=; [[ -f $UB_DUMPS/flash/.kopiaignore ]] && x+=f; [[ -f $UB_DUMPS/server/.kopiaignore ]] && x+=s; case "$x" in fs) echo both ;; f) echo flash ;; s) echo libvirt ;; *) echo none ;; esac';
+    $got = explode("\n", $sh('for r in ' . implode(' ', array_map('escapeshellarg', array_map('strval', array_keys($want)))) . "; do KOPIA_IGNORE=(); pkg_offsite_files; KOPIA_IGNORE=( \"\$r\" '*.gz' ); pkg_offsite_files; $seen; done"));
+    same('place archives: a rule that means one keeps it at home, the other and broad rules don\'t', $want, count($got) === count($want) ? array_combine(array_keys($want), $got) : $got);
+    // wherever the rule stands: the place's own, in Kopia on it or above it, a .kopiaignore of the user's — not another source's
+    $pol = fn (string $path, string $user = 'root', string $host = 'k') => "KOPIA_IGNORE=('*.gz'); KP_JSON=" . escapeshellarg((string) json_encode([
+        ['target' => ['host' => $host, 'userName' => $user, 'path' => $path], 'files' => ['ignore' => ['*.gz', 'flash.tar.gz']]]])) . '; ';
+    $at = [];
+    foreach (['own' => ["CFG['share|Office|kopia_ignore']='flash.tar.gz'; ", 'libvirt'], 'in Kopia on the place' => [$pol('/uso/Office'), 'libvirt'], 'above it' => [$pol('/uso'), 'libvirt'],
+              'for the user' => [$pol(''), 'libvirt'], 'everywhere' => [$pol('', '', ''), 'libvirt'], 'on another source' => [$pol('/uso/Off'), 'both'], 'another host\'s' => [$pol('/uso', 'root', 'other'), 'both'],
+              'Kopia gave no policies' => ["KP_JSON='[]'; ", 'none']] as $what => [$set, $w]) {
+        $at['want'][$what] = $w;
+        $at['got'][$what] = $sh("pkg_offsite_files; $set pkg_offsite_files; $seen");
+    }
+    same('place archives: wherever the rule stands', $at['want'], $at['got']);
+    file_put_contents("$tmp/mnt/cache/Office/backup/.kopiaignore", "# mine\r\nflash/flash.tar.gz\r\n");
+    same('place archives: a .kopiaignore of the user\'s above them counts too, and stays', ['libvirt', true],
+        [$sh("pkg_offsite_files; $seen"), is_file("$tmp/mnt/cache/Office/backup/.kopiaignore")]);
 
     // --- after the upload: what Kopia's copy hasn't is said once, in the log. $ls: Kopia's word per folder
     $look = function (string $layout, string $ls, string $list = '[{"startTime":"2026-12-07T01:00:00Z","rootEntry":{"obj":"kab12"}}]') use ($tmp, $sh): string {
