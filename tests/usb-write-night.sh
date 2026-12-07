@@ -1,0 +1,54 @@
+#!/bin/bash
+# One night of the unencrypted USB disk's step (backup/lib/files.sh) on a real XFS, without the rest of a run: tests/usb-write-tests.php
+# calls it as `unshare -m --propagation private bash usb-write-night.sh`. The engine's own libraries and, taken out of
+# backup.sh, the functions the step borrows there; the shares' «snapshots» are bind mounts of $T/src/<base>/<share>.
+#   T        the test's folder: src/<base>/<share>, disk.img on $DEV, data/, settings.ini, pre.sh (read last: a test's own faults)
+#   RUN      the run's id (YYYYMMDD-HHMM);  SHARES  «share|base[,base]|single|split|live» per word;  MODE  step | forget
+# In pre.sh: boom <kill|power> - the engine killed outright, with «power» the disk's filesystem shut down first (nothing more is written)
+set -uo pipefail
+E="${ENGINE_DIR:?}"
+export PATH="$T/bin:$PATH" UB_DATA="$T/data" UB_SETTINGS="$T/data/settings.ini" UB_NO_NOTIFY=1 UB_MNT="$T/mnt" UB_STAGE="$T/stage" UB_VAR_INI="$T/var.ini" UB_DISKS_INI="$T/disks.ini"
+export UB_TGT_UUID_DIR="$T/by-uuid" UB_TGT_ID_DIR="$T/by-id" UB_TGT_ROOT="$T/targets" UB_SHARES_CFG="$T/shares" UB_BOOT="$T/boot"
+export UB_ARRAY_LOOK="${UB_ARRAY_LOOK:-1}" UB_TGT_GONE_CONFIRM="${UB_TGT_GONE_CONFIRM:-2}" UB_FILES_ROOM="${UB_FILES_ROOM:-8388608}" UB_FILES_WAIT="${UB_FILES_WAIT:-3}" UB_TGT_MIN_FREE_PCT="${UB_TGT_MIN_FREE_PCT:-2}"
+source "$E/lib/common.sh" || exit 9
+LOG_FILE="$T/log"; UB_MODE=backup; DRY=0; SKIPK=0
+for f in umount_tree stage_ready ro_bind share_mount_points item_pkg target_place_missing array_stop_check array_stop_abort; do
+    eval "$(awk -v f="$f" 'index($0, f "()") == 1 { on = 1 } on { print } on && (/^}/ || /^[a-z_]+\(\) .*}$/) { exit }' "$E/backup.sh")"
+done
+status_write() { :; }
+CLEANUP_DONE=no; CLEANUP_ARMED=yes; ARRAY_STOP=no; ARRAY_STOP_PHASE=""; ST_PHASE=kopia
+TS="$RUN"; STARTED_AT="$(date -d "${RUN:0:8} ${RUN:9:2}:${RUN:11:2}" +%s)"; [[ "${CLOCK:-}" == "now" ]] && STARTED_AT="$(date +%s)"
+load_settings >/dev/null 2>&1; apply_settings >/dev/null 2>&1; targets_load
+MOUNT_ROOT="$T/snapshots"; MIN_FREE_GB=0
+declare -a PKG_APPS=() PKG_VMS=(); declare -A PKG_APP_NAME=() PKG_VM_NAME=() SHARE_MOUNTED=() ZFS_FAILED=()
+PLAN_KOPIA=(); PLAN_KITEMS=(); PLAN_FLASH="${FLASH:-off}"; PLAN_TGT_PLACE=""; SNAPS_AT="$STARTED_AT"
+ID=a0000001; TGT_OK[$ID]=yes; TGT_ORDER=( "$ID" )
+boom() {
+    [[ "$1" != "power" ]] || /usr/sbin/xfs_io -x -c 'shutdown' "$T/targets/$ID" 2>/dev/null || xfs_io -x -c 'shutdown' "$T/targets/$ID"
+    kill -9 "$ENGINE"; sleep 30
+}
+export ENGINE=$$
+mkdir -p "$MOUNT_ROOT"; stage_ready || exit 9
+for w in ${SHARES:-}; do
+    IFS='|' read -r s bases how <<<"$w"; s="${s//%/ }"; IFS=, read -r -a bb <<<"$bases"
+    INV_LOCS[$s]=""
+    for b in "${bb[@]}"; do
+        INV_BASE_PATH[$b]="$T/src/$b"; INV_LOCS[$s]+="$b|zfs||"$'\n'
+        d="$MOUNT_ROOT/$s"; [[ "$how" != "split" ]] || d+="/$b"
+        mkdir -p "$d" && mount --bind "$T/src/$b/$s" "$d" && { [[ "$how" == "live" ]] || mount -o remount,ro,bind "$d"; } || exit 9
+    done
+    SHARE_MOUNTED[$s]="$how"
+    if [[ "$(share_mode "$s")" == "kopia" ]]; then PLAN_KOPIA+=( "$s" ); elif [[ "$s" == "${DUMPS_SHARE:-}" ]]; then PLAN_TGT_PLACE="$s"; fi
+done
+[[ "$PLAN_FLASH" != "snapshot" ]] || { mkdir -p "$MOUNT_ROOT/$FLASH_SOURCE_NAME" && mount --bind "$T/src/flash" "$MOUNT_ROOT/$FLASH_SOURCE_NAME"; }
+mapfile -t PLAN_KITEMS < <(kopia_items)
+leave() { CLEANUP_DONE=yes; files_stop; targets_finish aborted; echo "result=${TGT_RESULT[$ID]:-} why=${TGT_OK[$ID]:-} codes=$(for i in "${WARN_ITEMS[@]}"; do printf '%s;' "${i%%$'\x1f'*}"; done) left=$(awk -v t="$T/targets/$ID" '$2 == t' /proc/mounts | wc -l)"; }
+trap leave EXIT
+trap 'exit 143' TERM
+[[ ! -s "$T/pre.sh" ]] || source "$T/pre.sh"
+if [[ "${MODE:-step}" == "forget" ]]; then
+    target_forget "$ID" "$UNIT" "${FOLDER:-}"; echo "forget rc=$? why=$FG_WHY n=$FG_N left=$FG_LEFT"
+else
+    target_files_phase "$ID"
+fi
+for i in "${WARN_ITEMS[@]}"; do printf 'item %s\n' "${i//$'\x1f'/ }"; done
