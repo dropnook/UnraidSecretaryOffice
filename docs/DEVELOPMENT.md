@@ -1815,8 +1815,8 @@ The same thing has the same word on every desk and text; grammar follows the wor
     `advisor.kopia_repo` with `target` (a USB disk: create only, the password alone; his state's
     `kopia.targets_waiting: [{id, name, kind}]`), then that target's recovery sheet. That route always asks his state
     afresh before it looks for the target: the kept one is older than the disk.
-* **The unencrypted USB disk** (`kind = usb`, `mode = files`; engine 2.92: the GROUND only — nothing writes it yet, no page
-  offers it; `testLeftRun`, `testUsbFiles*` in `tests/usb-files-tests.php`, part `usbfiles`). The same disk as in Kopia mode (plain XFS,
+* **The unencrypted USB disk** (`kind = usb`, `mode = files`; engine 2.92: the ground, 2.93: the copies; no page
+  offers it yet; `testLeftRun`, `testUsbFiles*` in `tests/usb-files-tests.php`, part `usbfiles`; `testUsbWrite*` in `tests/usb-write-tests.php`, part `usbwrite`: a real XFS in a loop file, root). The same disk as in Kopia mode (plain XFS,
   `fs_uuid` + marker, mounted by the office at `targets/<id>` only while it is used), plain files in this server's folder
   instead of a repository: no Docker, no container, no mapping, no Kopia context. **targets.ini:** `fs_uuid`, `folder` (ONE
   name, `UB_TGT_FOLDER_RE`/`TARGET_FOLDER_RE`, fixed at formatting), `keep` (`d w m`; none = `7 4 6`; unreadable = the target is
@@ -1831,14 +1831,51 @@ The same thing has the same word on every desk and text; grammar follows the wor
   guards. **Formatting for tests:** `backup.target_format` takes `mode: 'files'` only while root's plain file
   `/var/run/unraid-secretary-office/format-files.test` is there (`backupFormatModes()`, asked by the API and again by the job; RAM —
   gone at the next restart; `target_disks` answers `modes: ['kopia']` all the same).
-  * **For the writer (F2, `backup/lib/files.sh`, sourced at the end of `common.sh`):** define `target_files_phase <id>`; `backup.sh`'s phase
-    loop calls it in `TGT_ORDER`, only with `TGT_OK = yes`, also in a run without Kopia and with Docker off; the snapshots are mounted,
-    `new_local_run` is done. It owes, in this order: `array_stop_check`, `TGT_STARTED[id]`, `target_begin <id>` (else `TGT_RESULT =
-    skipped`), `TGT_RESULT = running` + `status_write`, the copies, `TGT_RESULT` ok|warnings|failed, `TGT_FINISHED[id]`,
-    `target_result_write <id>`, `target_end <id>` (`target_kopia_phase` is the model). It never calls `kopia_target_use` (refused, 1) and never reads `SKIP_KOPIA` («main»'s).
+  * **The writer (`backup/lib/files.sh`, sourced at the end of `common.sh`; its head comment is the long version):** `target_files_phase <id>`, called by
+    `backup.sh`'s phase loop in `TGT_ORDER`, only with `TGT_OK = yes`, also without Kopia and with Docker off; the snapshots are mounted.
+    In order: the writers' lock → `target_begin` → everything on the disk read and judged (`_fl_scan`, `UB_FILES_JUDGE`) → `session.json` opened →
+    what was half deleted, the retention, and only then the room → the units (the place, flash, apps, VMs, shares; the smallest first) →
+    `states.json` → `files_let_go` (one last sync, `target_end`, the session closed). `files_stop` (backup.sh `cleanup`) ends its
+    writers and does the same. **One unit:** the source's guard → `cp -a --no-preserve=links --reflink=always` of the base into `.uso/neu` → `sync -f` →
+    3 s → one rsync over all layers (`FL_RS`) → the guard again → what was missed put back → suspicion → commit.
+  * **Never break:** no writer gets a dated path (cp and rsync write into `.uso/neu`, rm into `.uso/weg-…`; a dated folder is only ever renamed).
+    `sync -f` says a lost write ONCE: never tried again, a failed one = no checkpoint, no commit, the end of the step. Never a global
+    `sync`. The engine's own shell never touches the disk: short things through `files_do`, long ones through `files_job`, both limited.
+    rsync needs `--filter=-xsr trusted.SGI_ACL_*`: with `--delete-excluded` a plain `-x` hides it on the sender only, and the ACLs are gone from the second night on (3.5.1).
+  * **A full disk must still delete:** XFS without a free block refuses the rename a delete begins with (measured: at 120 KB free). `<mount>/.uso-reserve`
+    (16 MB) is made by every run with room; `files_rename` removes it when a rename says «No space left» and tries once more.
+  * **Two writers never in one `.uso/neu`:** `state/target-<id>/writer`, flock on fd 7, INHERITED by everything the step starts — held as long as one of
+    them lives, also after the engine was killed. The next run ends those processes first; one that can't be ended: `target_files_held`, why `writer`. `agent.sh`'s array stop
+    never detaches (`umount -l`) a disk while that lock is held or a process names the mount.
+  * **A state's record** `<unit>/.uso/<YYYY-MM-DD_HHMM>.json` (one line): `{v: 1, state, seq, unit: {kind: share|app|vm|flash, name, place: bool}, run, started, copy_from,
+    finished, source_time, engine, base: state|null, files, bytes, parts: [rel], empty: [rel], bases: [disk or pool], missed: [{path, from: state|null, dir?: true, escaped?: true}],
+    vanished: n, live: [rel], suspect: null | {why: [files|bytes|vm_disk], against, files: [before, now], bytes: [before, now], disks: [rel]}, confirmed: seq|null, server_id, complete: true}`.
+    Times are epoch seconds; `source_time` is when the snapshots were made. `parts` = an app's or a VM's folders and its package, as `<share>/<path>`; `empty` = those
+    that are empty in the source. `missed`: not readable that night — `from` names the state its content really comes from, null = it isn't there.
+    `escaped`: bytes that are no text stand as `\#ooo`. **A dated folder counts only with a valid record** (`good` in `UB_FILES_JUDGE`, the one definition: the reader asks
+    the same) whose `server_id` is ours or in the marker's `heir_of`; else it is `unclear`: never a base, never offered, never deleted.
+    **Order is `seq`, never the name** (a night with a wrong clock). `.uso/neu.json`: `{v, phase: clone|copy, base, run, seq, started, copy_from, checkpoint, clean, tries, server_id}`.
+  * **On the server, `state/target-<id>/`** (0600, written beside and renamed): `states.json` = what is on the disk, for the pages while it lies in a drawer: `{v: 1, id, fs_uuid, folder, server_id,
+    run, time, size, free, keep, odd: n, others: [folders of other servers on it], units: [{dir, kind, name, place, current: bool (still backed up), newest, confirmed,
+    missed: [the newest state's, as above], unclear: [names], unfinished: null | {since, tries}, last: null | {run, result: ok|held|failed, code, value},
+    states: [newest first: {state, seq, run, finished, source_time, files, bytes, missed: n, vanished, live, suspect, open, frozen, doubt}]}]}`.
+    `session.json {v, fs_uuid, run, open, unclean: [runs]}`: still open at the next begin = that run's states are in doubt, what they wrote is compared by content.
+    `told.json` (when a loss was last said; again after a week).
+    **`confirm.json` is the OFFICE's, the engine only reads it:** `{v: 1, units: {"Shares/Fotos": <seq>}}` — «that loss is right», for every loss up to that state's `seq`. Until then
+    the states before it are `frozen`: no retention takes them — nor the first and the last state with an open loss (`UB_FILES_JUDGE`): only they say that something is frozen.
+  * **`backup.sh --target-forget=<id> --unit=<Shares/x|Apps/x|VMs/x|Flash> [--folder=<another server's folder>]`** deletes a unit's states on the user's word (with `--folder`
+    alone: all of that folder); only what is no longer backed up. Behind the engine's lock, no run of its own. It can take long — start it through `atd`, poll
+    `state/target-<id>/forget.json`: `{v: 1, id, unit, folder, state: running|done|failed, why, states, left, free_before, free_after, started, finished}`; the same with `ok` as one line
+    of JSON on stdout. `why`: `busy`, `target`, `no_settings`, `unit`, `folder`, `still_backed_up`, `unknown`, `left` (dated folders without a valid record stay), `yanked`, `disk_error`, `array_stopping`, `stopped`.
+  * **Codes whose words are still to be written (F6; until then the engine's English shows):** errors `target_files_held {id, name, unit, why, value}` — why `not_mounted`, `disks_unknown`,
+    `disk_missing`, `empty`, `no_parts`, `part_missing`, `source_changed`, `rule`, `odd`, `other_name`, `writer`; `target_files_incomplete {…the same}` — why `stopped`, `changed`,
+    `sync`, `stuck`, `unreadable`, `unreadable_many`, `vanished`, `rsync`, `disk`, `compare`, `clone`, `drop`, `folder`, `record`, `mark`, `links`, `putback`, `name`, `commit`
+    (in `states.json`'s `last.code` also `yanked` and `full`, said once for the disk by `target_yanked` and `target_full`);
+    `target_files_sync {id, name}`. Warnings `target_files_missed {id, name, unit, state, n, path}`, `target_files_suspect {id, name, unit, state, was, files_before, files,
+    bytes_before, bytes, frozen}`, `target_full` with `mode=files` and `gone`, `frozen` (what could go).
   * `target_begin <id>` → 0: the target is held (fd 8), the disk mounted read/write at `target_mount_point <id>` with its options, the marker
     checked; `${TGT[$id|folder]}` is the server's folder there. 1: nothing may be written, `TGT_OK` says why (said). **The room is not
-    looked at** — the writer prunes first, then `target_free_low <mount>`. `target_end <id>` syncs, unmounts, writes
+    looked at** — the writer prunes first, then looks (`files_low`). `target_end <id>` syncs, unmounts, writes
     `disk.json`, lets go; `targets_finish` calls it on a stop. **It knows only Kopia's processes:** the writer ends its own (rsync, cp, rm) before `target_end`, also
     in the run's `cleanup` — a disk is never detached under a writer.
   * `target_storage_there <id>` → 0: still the same partition, mounted only there, options in force, the marker unchanged. Cheap, silent, leaves
