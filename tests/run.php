@@ -18582,7 +18582,8 @@ function testRestoreVmForeign(): void
         str_contains($start, 'rspXmlForeign($xml, $name, [$folder])') && strpos($start, 'rspXmlForeign(') < strpos($start, "foreach (\$pkg['nvram']")
         && strpos($start, 'rspXmlForeign(') < strpos($start, "'define', \$file"));
     check('vm foreign: a VM restored from a pulled backup place too (its XML under the restored mounts)',
-        (bool) preg_match('/function rsDoDefine\(.*?str_starts_with\(\$xml, rspMountRoot\(\) \. \'\/\'\).*?rspXmlForeign\(/s', $rs));
+        (bool) preg_match('/function rsDoDefine\(.*?rsForeignPath\(\$xml\).*?rspXmlForeign\(/s', $rs)
+        && str_contains((string) file_get_contents(OFFICE_DIR . '/agent/desks/restore-targets.php'), "str_starts_with(\$path, rspMountRoot() . '/')"));       // 2.0.0: or fetched from a backup target
     foreach (['en', 'de', 'it', 'fr', 'es'] as $l) {
         $lj = json_decode((string) file_get_contents(OFFICE_WEB . "/desks/restore/lang/$l.json"), true) ?: [];
         same("vm foreign: $l - its words", [], array_values(array_filter(['sa.qemu', 'sa.filesystem', 'sa.net_script', 'sa.passthrough', 'sa.emulator',
@@ -20517,7 +20518,7 @@ function testRestorePaths(): void
         && str_contains($js, 'kopiaDialog(x.kopia.source,') && str_contains($js, "{ kind: 'partner', pair: c.id, unit: c.unit, snap: newest.name }")
         && str_contains($js, "anchor: 'share:' + x.name"));
     check('restore paths (page): Kopia browsed one folder per request, each entry its own «Restore…», the ways in the preview; versions from Kopia fetched first',
-        str_contains($js, "Office.api.post(`\${ID}.kopia_ls`, { source, snapshot: s.id, path: rel })") && str_contains($js, "restoreDialog({ kind: 'kopia', source, snapshot: s.id, path: sub }")
+        str_contains($js, "Office.api.post(`\${ID}.kopia_ls`, { source, snapshot: s.id, path: rel, ...of })") && str_contains($js, "restoreDialog({ kind: 'kopia', source, snapshot: s.id, path: sub, ...of }")
         && str_contains($js, "if (plan.options && req.kind === 'kopia') kopiaOptions(") && str_contains($js, "Office.api.post(`\${ID}.versions_kopia`, { kind, id: p.id })")
         && str_contains($js, "{ kind: 'kopia', source: x.source, snapshot: x.snapshot, path: x.path, mode: 'stage' }") && str_contains($js, 'versions.clear();'));
     $agent = (string) file_get_contents(OFFICE_DIR . '/agent/desks/restore-paths.php');
@@ -20858,7 +20859,7 @@ function testRestoreBrowse(): void
         [true, ['ok', 'ok', 'ok'], 'tool', 0, false, []],
         [$p2['steps'][1]['foreign'] ?? null, $states2, @file_get_contents("$F2/Bin/tool"), (@fileperms("$F2/Bin/tool") ?: 0) & 06000, file_exists("$F2/Bin/pipe"), $mounts]);
     $src = (string) file_get_contents(OFFICE_DIR . '/agent/desks/restore.php');
-    check('review N1: rsDoCopy() treats a pull\'s mount as foreign too (--no-D --chmod=ug-s)', str_contains($src, "str_starts_with(\$x, rspMountRoot() . '/')") && str_contains($src, "['--no-D', '--chmod=ug-s']"));
+    check('review N1: rsDoCopy() treats a pull\'s mount as foreign too (--no-D --chmod=ug-s)', str_contains($src, 'rsForeignPath((string) $x)') && str_contains($src, "['--no-D', '--chmod=ug-s']"));
     // review 1.81.0 N2: his unmount of a peek falls back to a lazy one when the mount is busy (as rspPeek() does)
     $saveUm = $GLOBALS['rs']['peek_umount'];
     unset($GLOBALS['rs']['peek_umount']);
@@ -78386,6 +78387,12 @@ function testRestoreTargets(): void
         same('restore targets: the guard - a config file that opens another repository, one not read-only, one somewhere else: nothing read; not connected: said so; the right one: read',
             ['restore_target_wrong_repo', 'restore_target_wrong_repo', 'restore_target_wrong_repo', 'restore_target_not_connected', 6],
             [$r1, $r2, $r3, $r4, count(rstSources("ro-$id")['sources'])]);
+        // an empty repository (a target right after its first set-up): an empty list, said as such - never an error
+        file_put_contents("$tmp/snaps.json", '[]');
+        $none = $try(fn () => rstSources("ro-$id"));
+        file_put_contents("$tmp/snaps.json", (string) json_encode($snaps));
+        same('restore targets: a repository without any snapshot - an empty list, no place, nothing newest', [[], false, null],
+            is_array($none) ? [$none['sources'], $none['place'], $none['newest']] : $none);
         // the marker under the mount is another's: the RAM guard
         $marker = (string) file_get_contents("$tmp/root/$id/" . TARGET_MARKER);
         file_put_contents("$tmp/root/$id/" . TARGET_MARKER, str_replace($id, 'aaaa0002', $marker));

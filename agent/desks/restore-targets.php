@@ -365,7 +365,7 @@ function rstSources(string $key): array
 {
     $k = rstCtx($key);
     $rows = rstSourceRows($k, true);
-    $newest = max(0, ...array_map(fn ($r) => (int) $r['last'], $rows));
+    $newest = max([0, ...array_map(fn ($r) => (int) $r['last'], $rows)]);          // an empty repository: no rows
     if ($k['ro'] && $newest > 0) {
         $s = rstRead();
         if (isset($s['connections'][$k['tid']]) && $s['connections'][$k['tid']]['newest'] !== $newest) {
