@@ -57,7 +57,9 @@ const JACK_RUN_VAR_INI = '/var/local/emhttp/var.ini';
 const JACK_RUN_DISKS_INI = '/var/local/emhttp/disks.ini';
 const JACK_RUN_BACK_LOOK = 500;     // USO (1.97.4): files given back whose disk is asked afterwards (system.LOCATION), at most     // the theme collector's safety net: which disks spin anyway
 const JACK_RUN_KILL_GRACE = 10;                 // s: rsync after SIGTERM (it removes its temporary file and ends), and any child after SIGKILL
+const JACK_RUN_CHANGED_SAID = 'Quelle oder Kopie wurde während der Kopie verändert – nichts gelöscht, beide bleiben (Datei liegt jetzt doppelt!): ';
 const JACK_RUN_SYNC_MAX = 1800;                 // s: a copy's sync (its file and folders on their storage) — past it the copy counts as not confirmed
+const JACK_RUN_SEEN_MAX = 60;                   // s: a look at one file (JackRunner::seen()) — a disk may have to spin up for it; at a stop JACK_RUN_SYNC_KILL
 const JACK_RUN_SYNC_KILL = 1;                   // s: a sync after SIGKILL — nothing of it is waited for (its copy is not confirmed, the source stays)
 const JACK_RUN_MOVE_FINISH = 1800;              // s: Unraid's move binary after SIGTERM — it brings the file in work to its end, then stops
 const JACK_RUN_LOG_MAX = 10 * 1024 * 1024;       // RotatingFileHandler: 10 MB x 20
@@ -607,8 +609,11 @@ final class JackRunProc
 
     private string $stdin = '';
 
-    /** a copy's sync (JackRunner::syncStart()): ended by SIGKILL at once and hardly waited for, see kill() */
-    public bool $quick = false;
+    /** a copy's sync (JackRunner::syncStart()): the signal that ends it at once (SIGKILL; 0: not a sync), hardly waited for, see kill() */
+    public int $quick = 0;
+
+    /** hrtime (ns) until which an ended sync is waited for; 0: not ended */
+    private int|float $quickUntil = 0;
 
     /** @param ?Closure $onLine fn (string $line): void — every line as it comes (rsync's progress) */
     private function __construct(private ?Closure $onLine, public bool $move)
@@ -719,17 +724,20 @@ final class JackRunProc
      * .partial beside, never a half file under the real name. Every wait has its deadline (hrtime): a child stuck in the kernel (a disk
      * going away) is left to init after JACK_RUN_KILL_GRACE, the run goes on. A copy's sync ($quick) has nothing to tidy and nothing
      * worth waiting for — ended, its copy counts as not confirmed and the source stays: SIGKILL at once, JACK_RUN_SYNC_KILL for it to
-     * go (an fsync stuck in the kernel is left to init), so a stop is never held up by it.
+     * go, once — a process inside fsync takes the signal only when the fsync returns (seconds for a large film, never at a hanging
+     * disk): it is left to init, nobody waits for it again. $wait false: only told to end (several at once share that second).
      */
-    public function kill(): void
+    public function kill(bool $wait = true): void
     {
         if ($this->exit !== null || !$this->poll()) {
             return;
         }
-        if ($this->quick) {
-            @proc_terminate($this->proc, 9);
-            $until = hrtime(true) + JACK_RUN_SYNC_KILL * 1_000_000_000;
-            while ($this->poll() && hrtime(true) < $until) {
+        if ($this->quick !== 0) {
+            if ($this->quickUntil === 0) {
+                @proc_terminate($this->proc, $this->quick);
+                $this->quickUntil = hrtime(true) + JACK_RUN_SYNC_KILL * 1_000_000_000;
+            }
+            while ($wait && $this->poll() && hrtime(true) < $this->quickUntil) {
                 usleep(10_000);
             }
             return;
@@ -1698,11 +1706,13 @@ final class JackRunThemes
         }
         $r->progress->themeStart($trel, $size, $dst);
         $r->log->info(sprintf('[theme.mp3 -> CACHE] %-7s %10s  %s', $disk, jpHuman($size), $trel));
+        $was = $r->seen($src);
         [$rc, $out] = $r->rsyncCopyBlocking($r->rsyncCmd($src, $dst), $dst, $trel);
+        $copy = $r->seen($dst);
         if ($rc !== 0 && $r->arrayStop) {
             clearstatcache();
             if (is_file($dst) && is_file($src) && @filesize($dst) === @filesize($src)) {     // ended after rsync had put it under its name
-                $r->dropCopy($dst, $src, $trel, 'fill');
+                $this->drop($dst, $src, $trel, $was, $copy);
             }
             $r->log->warning("theme.mp3 beim Stoppen des Arrays nicht geholt, bleibt auf dem Array: $trel");
             $r->progress->themeDone($trel, $size, false);
@@ -1724,13 +1734,20 @@ final class JackRunThemes
         // USO «sync»: on the pool for sure before the source goes (JackRunner::syncPlace())
         $sync = $r->syncBlocking($dst, $loc->cache, $trel, $a);
         if ($sync === 'stop') {
-            $r->dropCopy($dst, $src, $trel, 'fill');
+            $this->drop($dst, $src, $trel, $was, $copy);
             $r->log->warning("theme.mp3 beim Stoppen des Arrays nicht geholt, bleibt auf dem Array: $trel");
             $r->progress->themeDone($trel, $size, false);
             return [null, null];
         }
         if ($sync !== null) {
-            $r->log->error("Kopie nicht als sicher auf dem Datenträger bestätigt ($sync) – Quelle bleibt, nichts gelöscht (Datei liegt jetzt doppelt!): $dst");
+            $r->log->error("Kopie nicht als sicher auf dem Datenträger bestätigt ($sync) – Quelle bleibt auf dem Array: $dst");
+            $this->drop($dst, $src, $trel, $was, $copy);
+            $r->progress->themeDone($trel, $size, false);
+            return [false, null];
+        }
+        if (!$r->asCopied($src, $was, $dst, $copy)) {
+            $r->log->error(JACK_RUN_CHANGED_SAID . $dst);
+            $this->paths[$dst] = true;
             $r->progress->themeDone($trel, $size, false);
             return [false, null];
         }
@@ -1744,6 +1761,14 @@ final class JackRunThemes
         jackRunRemoveEmptyParents(jpPyParent($src), $loc->array, $r->log);
         $r->progress->themeDone($trel, $size, true);
         return [true, $disk];
+    }
+
+    /** JackRunner::dropCopy() — a copy that stays goes on the list */
+    private function drop(string $dst, string $src, string $trel, ?array $was, ?array $copy): void
+    {
+        if (!$this->r->dropCopy($dst, $src, $trel, $was, $copy)) {
+            $this->paths[$dst] = true;
+        }
     }
 
     /** _on_pool(): what lies on the pool now (each theme.mp3 once, also when two servers name it); $paths too */
@@ -1889,6 +1914,9 @@ final class JackRunner
 
     public string $liveDisk = '';
 
+    /** @var array<string, true> "r<rel>" => a copy that stayed on the pool though it was not confirmed or something changed (the live fetch lists it) */
+    private array $leftThere = [];
+
     /** @param ?JackPlanHost $tape the tests' recorded answers (or null: the live servers) */
     public function __construct(public array $cfg, public string $mode, public array $env, public JackRunPaths $paths, public JackRunLog $log,
                                 ?JackPlanHost $tape = null, public ?array $userFilter = null, public bool $showFiles = true,
@@ -1954,9 +1982,7 @@ final class JackRunner
             $this->arrayStop = $this->stopped = $this->hardStop = true;
             $this->result['stopped_by'] = 'hard';
             $this->log->warning('Anhalten sofort verlangt (MEDIACACHE_STOP hard – ein Lauf wartete 90 Minuten): die Kopie endet jetzt, die Quelle bleibt');
-            foreach ($this->procs as $p) {
-                $p->kill();
-            }
+            $this->endProcs();
             return true;
         }
         $ini = @parse_ini_file($this->varIni, false, INI_SCANNER_RAW);
@@ -1966,11 +1992,22 @@ final class JackRunner
             $this->result['stopped_by'] = 'array';          // his run list says why (jackJob)
             $this->log->warning('Das Array wird gestoppt – eine Kopie endet jetzt (die Quelle bleibt), Unraids move-Binary bringt nur noch seine '
                 . 'Datei in Arbeit zu Ende; nichts Neues beginnt, was noch auf dem Cache liegt, bleibt geschützt');
-            foreach ($this->procs as $p) {
-                $p->kill();
-            }
+            $this->endProcs();
         }
         return $this->arrayStop;
+    }
+
+    /** A stop: everything in flight ended — the syncs told first, so all of them share the one second they get */
+    private function endProcs(): void
+    {
+        foreach ($this->procs as $p) {
+            if ($p->quick !== 0) {
+                $p->kill(false);
+            }
+        }
+        foreach ($this->procs as $p) {
+            $p->kill();
+        }
     }
 
     // ----------------------------------------------------------------- rsync
@@ -2048,11 +2085,11 @@ final class JackRunner
      * on its own time (XFS: up to 30 s, more for a large film) while the source's removal may be on disk within 5 s (a ZFS txg);
      * a power cut between loses the file on both sides. So before a source is unlinked its copy is on its storage for sure:
      * `sync -- <file> <its folder> <the folders above, below $top>` — an fsync each, never a global sync (a USB pool that lost its
-     * disk makes that hang for ever). Where the copy really lies: a path through Unraid's array view (/mnt/user0, shfs — FUSE;
+     * disk makes that hang for ever). Where the copy really lies: a path through Unraid's array view (/mnt/user0, fuse.shfs;
      * an fsync there proves nothing about the disk) is the disk's own path — the disk shfs names for it (system.LOCATION; with
      * $moved — the source gone — the one it names through /mnt/user, as the run finds a file's disk elsewhere), else the one
      * spinning disk that holds a file of $size (no sleeping disk is asked, and after a move the view itself is never looked at:
-     * shfs would look the path up on every disk). Not known: null — the copy can't be confirmed. Where the mounts name no FUSE
+     * shfs would look the path up on every disk). Not known: null — the copy can't be confirmed. Where the mounts name no shfs
      * the path is the storage's own and nothing is looked at here.
      *
      * @return ?array{string, string} the file and the top of its tree, on the storage itself
@@ -2060,7 +2097,7 @@ final class JackRunner
     public function syncPlace(string $path, string $top, string $rel, int $size, bool $moved = false): ?array
     {
         $m = jackPlanMountOf($path, jackPlanMounts($this->env));
-        if ($m === null || !str_starts_with($m[2], 'fuse')) {
+        if ($m === null || $m[2] !== 'fuse.shfs') {
             return [$path, $top];
         }
         $base = jpPyParent(jpNorm($this->cfg['array_disks_glob']));
@@ -2086,7 +2123,7 @@ final class JackRunner
     /**
      * A copy's sync started (in flight like an rsync: the array stop ends it) — or why not: 'stop' (the array stops, a stop asked
      * hard: nothing new begins), else the reason in words. MEDIACACHE_SYNC: the tests' stand-in (an absolute path), as
-     * MEDIACACHE_RSYNC; JACK_RUN_SYNC_MAX likewise.
+     * MEDIACACHE_RSYNC; JACK_RUN_SYNC_MAX likewise, and JACK_RUN_SYNC_SIGNAL (one the stand-in can ignore, as an fsync does SIGKILL).
      *
      * @return array{proc: JackRunProc, until: int|float}|string
      */
@@ -2111,7 +2148,7 @@ final class JackRunner
         if ($p === null) {
             return 'sync konnte nicht gestartet werden';
         }
-        $p->quick = true;
+        $p->quick = (int) ($this->env['JACK_RUN_SYNC_SIGNAL'] ?? '') ?: 9;
         $this->procs[] = $p;
         $max = (int) (($this->env['JACK_RUN_SYNC_MAX'] ?? '') ?: JACK_RUN_SYNC_MAX);
         return ['proc' => $p, 'until' => hrtime(true) + $max * 1_000_000_000];
@@ -2129,7 +2166,8 @@ final class JackRunner
 
     /**
      * A sync's end: null — the copy is on its storage; 'stop' — ended by the array stop / the hard stop before that was sure;
-     * else why it is not confirmed (its exit and message, or its time over). Still running here: its time is over, or a stop — ended.
+     * else why it is not confirmed (its exit and message, or its time over). Still running here: its time is over, or a stop — ended,
+     * and not waited for when it doesn't go (kill()).
      */
     public function syncEnd(array $s): ?string
     {
@@ -2160,7 +2198,7 @@ final class JackRunner
             return $s;
         }
         $nap = 1_000;
-        while ($s['proc']->poll() && hrtime(true) < $s['until']) {
+        while ($s['proc']->poll() && !$this->arrayStop && hrtime(true) < $s['until']) {
             $this->arrayStopping();
             $this->status->tick();
             usleep($nap);
@@ -2170,19 +2208,74 @@ final class JackRunner
     }
 
     /**
-     * A stop came before the copy was sure on its storage (during its sync, or right after rsync had put it under its name): the
-     * source stays — and the copy goes, as an rsync ended mid-copy leaves none (it removes its temporary file): never a file on
-     * both sides unnoticed. Only with the source still there; a copy that can't be removed is said and counted.
+     * What a file is right now: its inode, its size and its mtime to the nanosecond (PHP's stat() knows only seconds) — null: not there or
+     * not known. Through shfs too: it derives the inode it names from the disk's own.
+     *
+     * @return ?array{string, string, string}
      */
-    public function dropCopy(string $dst, string $src, string $rel, string $phase): void
+    public function seen(string $path): ?array
+    {
+        $p = JackRunProc::start(['env', 'LC_ALL=C', 'stat', '-c', '%i %s %.9Y', '--', $path]);
+        if ($p === null) {
+            return null;
+        }
+        $until = hrtime(true) + ($this->arrayStop ? JACK_RUN_SYNC_KILL : JACK_RUN_SEEN_MAX) * 1_000_000_000;
+        $nap = 500;
+        while ($p->poll() && hrtime(true) < $until) {
+            usleep($nap);
+            $nap = min(50_000, $nap * 2);
+        }
+        if ($p->poll()) {           // a disk that doesn't answer: told to end, not waited for
+            $p->quick = 9;
+            $p->kill(false);
+            return null;
+        }
+        return $p->exit() === 0 && preg_match('/^(\d+) (\d+) (-?\d+\.\d+)$/D', trim($p->out), $m) ? [$m[1], $m[2], $m[3]] : null;
+    }
+
+    /**
+     * Are both still what they were — the source since before rsync read it ($was), the copy since rsync ended ($copy)? Asked right before
+     * one of them is deleted: the sync between takes seconds to minutes, and /mnt/user shows the pool's copy as soon as it has its name —
+     * who writes to the file meanwhile writes there. Not known: no.
+     */
+    public function asCopied(string $src, ?array $was, string $dst, ?array $copy): bool
+    {
+        return $was !== null && $copy !== null && $src !== $dst && $this->seen($src) === $was && $this->seen($dst) === $copy;
+    }
+
+    /**
+     * A copy that is not sure on its storage (its sync failed or took too long, or a stop came before its end): the source stays — and the
+     * copy goes, as an rsync ended mid-copy leaves none, so the next run begins anew instead of finding a file on both sides of which
+     * one was never confirmed. Only with the source still there and neither changed (asCopied(); the copy with the source's size and time,
+     * as rsync leaves it); else both stay, and it is said. By `rm` as a child, waited for a moment only: the disk may be the one whose
+     * fsync doesn't return. True: no copy left.
+     */
+    public function dropCopy(string $dst, string $src, string $rel, ?array $was, ?array $copy): bool
     {
         clearstatcache();
-        if (is_file($src) && $src !== $dst && @unlink($dst)) {
-            $this->log->warning("Angehalten, bevor die Kopie sicher auf dem Datenträger war – Kopie entfernt, Quelle bleibt: $rel");
-            return;
+        if (!file_exists($dst)) {
+            $this->log->warning("Kopie nicht bestätigt und nicht mehr da (ein anderes Programm hat sie gelöscht), an der Quelle wurde nichts geändert: $rel");
+            return true;
         }
-        $this->log->error("Angehalten, bevor die Kopie sicher auf dem Datenträger war, und die Kopie liess sich nicht entfernen (Datei liegt jetzt doppelt!): $dst");
-        $this->failed($phase, $rel);
+        if (!is_file($src)) {
+            $this->log->error("Kopie nicht bestätigt, aber die Quelle ist nicht mehr da – die Kopie bleibt: $dst");
+            return false;
+        }
+        if (!$this->asCopied($src, $was, $dst, $copy) || $copy[1] !== $was[1] || (int) $copy[2] !== (int) $was[2]) {
+            $this->log->error("Kopie nicht bestätigt, und Quelle oder Kopie wurde inzwischen verändert – beide bleiben (Datei liegt jetzt doppelt!): $dst");
+            return false;
+        }
+        $p = JackRunProc::start(['rm', '-f', '--', $dst]);
+        $until = hrtime(true) + ($this->arrayStop ? JACK_RUN_SYNC_KILL : JACK_RUN_KILL_GRACE) * 1_000_000_000;
+        while ($p !== null && $p->poll() && hrtime(true) < $until) {
+            usleep(2_000);
+        }
+        if ($p !== null && $p->exit() === 0) {
+            $this->log->warning("Kopie nicht als sicher auf dem Datenträger bestätigt – Kopie entfernt, Quelle bleibt: $rel");
+            return true;
+        }
+        $this->log->error("Kopie nicht bestätigt und (noch) nicht entfernt (Datei liegt jetzt doppelt!): $dst");
+        return false;
     }
 
     /**
@@ -2397,13 +2490,15 @@ final class JackRunner
             $cmd = $this->rsyncCmd($p, $dst);
             $this->log->debug('rsync-Aufruf (Cleanup): ' . implode(' ', $cmd));
             $this->progress->start('back', $rel, $size, $dst, null, $backWhy["c$p"] ?? null);
+            $was = $this->seen($p);
             [$rc, $out] = $this->rsyncCopyBlocking($cmd, $dst, $rel, fn (int $done, string $speed, string $eta) => $this->status->jobProgress($key, $done, $speed, $eta));
+            $copy = $this->seen($dst);
             if ($rc !== 0) {
                 $failures++;
                 if ($this->arrayStop) {
                     clearstatcache();
-                    if (is_file($dst) && @filesize($dst) === @filesize($p)) {      // ended after rsync had put it under its name
-                        $this->dropCopy($dst, $p, $rel, 'back');
+                    if (is_file($dst) && @filesize($dst) === @filesize($p) && !$this->dropCopy($dst, $p, $rel, $was, $copy)) {
+                        $this->failed('back', $rel);          // ended after rsync had put it under its name
                     }
                     $this->log->warning("Zurückbringen beim Stoppen des Arrays abgebrochen, Datei bleibt auf dem Cache: $rel");
                 } elseif (jackRunVanished($rc, $out)) {
@@ -2418,7 +2513,6 @@ final class JackRunner
                 $this->progress->dropBack($size);
                 continue;
             }
-            $failures = 0;
             clearstatcache();
             $a = @filesize($dst);
             $b = @filesize($p);
@@ -2433,11 +2527,12 @@ final class JackRunner
             $sync = $this->syncBlocking($dst, $loc->array, $rel, $a);
             if ($sync !== null) {
                 if ($sync === 'stop') {
-                    $this->dropCopy($dst, $p, $rel, 'back');
                     $this->log->warning("Zurückbringen beim Stoppen des Arrays abgebrochen, Datei bleibt auf dem Cache: $rel");
                 } else {
                     $failures++;
-                    $this->log->error("Kopie nicht als sicher auf dem Datenträger bestätigt ($sync) – Datei bleibt auf dem Cache, nichts gelöscht (sie liegt jetzt doppelt!): $dst");
+                    $this->log->error("Kopie nicht als sicher auf dem Datenträger bestätigt ($sync) – Datei bleibt auf dem Cache: $dst");
+                }
+                if (!$this->dropCopy($dst, $p, $rel, $was, $copy) || $sync !== 'stop') {
                     $this->failed('back', $rel);
                 }
                 $protected["p$p"] = $p;
@@ -2445,14 +2540,16 @@ final class JackRunner
                 $this->progress->dropBack($size);
                 continue;
             }
-            if (!@unlink($p)) {
-                $this->log->error("Quelle konnte nicht gelöscht werden (Datei liegt jetzt doppelt!): $p");
+            $same = $this->asCopied($p, $was, $dst, $copy);
+            if (!$same || !@unlink($p)) {
+                $this->log->error($same ? "Quelle konnte nicht gelöscht werden (Datei liegt jetzt doppelt!): $p" : JACK_RUN_CHANGED_SAID . $dst);
                 $this->failed('back', $rel);
                 $protected["p$p"] = $p;
                 $this->status->jobEnd($key, false);
                 $this->progress->dropBack($size);
                 continue;
             }
+            $failures = 0;             // «in a row»: only a file really brought back ends the row, not an rsync whose sync fails after it
             $this->status->jobEnd($key, true);
             $this->movedBack++;
             $this->movedBackBytes += $size;
@@ -2911,7 +3008,7 @@ final class JackRunner
             }
             $busy = false;
             foreach ($flight as $i => $c) {
-                if ($c['proc'] !== null && $c['proc']->poll() && !(isset($c['sync']) && hrtime(true) >= $c['sync']['until'])) {
+                if ($c['proc'] !== null && $c['proc']->poll() && !(isset($c['sync']) && ($this->arrayStop || hrtime(true) >= $c['sync']['until']))) {
                     $busy = true;
                     continue;
                 }
@@ -2956,6 +3053,7 @@ final class JackRunner
         $c['cmd'] = $this->rsyncCmd($src, $dst);
         $this->log->debug('rsync-Aufruf: ' . implode(' ', $c['cmd']));
         $this->progress->start('fill', $f->rel, $f->size, $dst, $f);
+        $c['was'] = $this->seen($src);
         $c['proc'] = $this->rsyncStart($c['cmd'], fn (int $done, string $speed, string $eta) => $this->status->jobProgress($key, $done, $speed, $eta));
         return $c;
     }
@@ -2984,6 +3082,7 @@ final class JackRunner
                 . 'z. B. ein Abgleich mit --delete) – noch ein Versuch');
             $this->retried++;
             $c['try'] = 1;
+            $c['was'] = $this->seen($c['src']);
             $key = $c['key'];
             $c['proc'] = $this->rsyncStart($c['cmd'], fn (int $done, string $speed, string $eta) => $this->status->jobProgress($key, $done, $speed, $eta));
             return true;
@@ -3011,7 +3110,7 @@ final class JackRunner
                 }
             }
         } else {
-            $this->fillFailures = 0;
+            $c['copy'] = $this->seen($dst);
             clearstatcache();
             $a = @filesize($dst);
             $b = @filesize($src);
@@ -3035,8 +3134,9 @@ final class JackRunner
     }
 
     /**
-     * The copy checked and its sync over ($sync as syncEnd()): confirmed — the source gone, tidied; a stop — the copy goes, the
-     * source stays (dropCopy()); not confirmed — the source stays, nothing deleted, a failed file
+     * The copy checked and its sync over ($sync as syncEnd()): confirmed and neither changed meanwhile (asCopied()) — the source gone,
+     * tidied; a stop — the copy goes, the source stays (dropCopy()); not confirmed — likewise, and a failed file; changed — both stay,
+     * a failed file
      */
     private function copyDone(JackPlanLocations $loc, array &$c, int $count, ?string $sync): bool
     {
@@ -3044,17 +3144,27 @@ final class JackRunner
         $src = $c['src'];
         $dst = $c['dst'];
         $ok = false;
-        if ($sync === 'stop') {
-            $this->dropCopy($dst, $src, $f->rel, 'fill');
-        } elseif ($sync !== null) {
-            $this->fillFailures++;
+        if ($sync !== null) {
+            if ($sync !== 'stop') {
+                $this->fillFailures++;
+                $this->log->error("Kopie nicht als sicher auf dem Datenträger bestätigt ($sync) – Quelle bleibt auf dem Array: $dst");
+            }
+            if (!($gone = $this->dropCopy($dst, $src, $f->rel, $c['was'], $c['copy']))) {
+                $this->leftThere["r$f->rel"] = true;
+            }
+            if (!$gone || $sync !== 'stop') {
+                $this->failed('fill', $f->rel);
+            }
+        } elseif (!$this->asCopied($src, $c['was'], $dst, $c['copy'])) {
+            $this->log->error(JACK_RUN_CHANGED_SAID . $dst);
+            $this->leftThere["r$f->rel"] = true;
             $this->failed('fill', $f->rel);
-            $this->log->error("Kopie nicht als sicher auf dem Datenträger bestätigt ($sync) – Quelle bleibt auf dem Array, nichts gelöscht (Datei liegt jetzt doppelt!): $dst");
         } else {
             if (!@unlink($src)) {
                 $this->log->error("Quelle konnte nicht gelöscht werden (Datei liegt jetzt doppelt!): $src");
                 $this->failed('fill', $f->rel);
             } else {
+                $this->fillFailures = 0;       // «in a row»: only a source really gone ends the row, not an rsync whose sync fails after it
                 $this->copied++;
                 $this->copiedBytes += $f->size;
                 $f->onCache = true;
@@ -3768,18 +3878,24 @@ final class JackRunner
                 // a file read through the array view: its disk asked before the copy (afterwards it lies on the pool)
                 $from = $fdisk !== '?' ? $fdisk : jackRunLiveDiskOf($cfg, $f->rel);
                 $this->copyAll($loc, [[$f, $fsrc, $fdisk]], 1, 1, true);
+                $fdst = $loc->onCache($f->rel);
+                $list = function () use ($fdst): void {
+                    [$files, $themes] = jackRunExcludeSections($this->paths->exclude);
+                    $files["e$fdst"] = $fdst;
+                    jackRunWriteExclude($this->paths->exclude, array_merge(array_values($files), array_values($themes)), array_values($themes));
+                };
                 if (!$f->onCache) {
                     $all = false;
+                    if (isset($this->leftThere["r$f->rel"])) {
+                        $list();             // maybe the newer one, or the only one: on his list no gather takes it for a duplicate of the same size
+                    }
                     if ($gi === 0 && $ji === 0) {
                         $this->result['live']['why'] = $this->hardStop ? 'run_next' : ($this->arrayStop ? 'array' : 'copy');
                         break 2;
                     }
                     continue;
                 }
-                $fdst = $loc->onCache($f->rel);
-                [$files, $themes] = jackRunExcludeSections($this->paths->exclude);
-                $files["e$fdst"] = $fdst;
-                jackRunWriteExclude($this->paths->exclude, array_merge(array_values($files), array_values($themes)), array_values($themes));
+                $list();
                 $this->result['live']['bytes_all'] += $f->size;
                 if ($from !== null) {
                     $readFrom[$from] = true;

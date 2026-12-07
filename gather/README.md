@@ -18,10 +18,19 @@
 > * `CONSOLIDATE_LOCK`, `CONSOLIDATE_USER_ROOT`: the lock file and `/mnt/user` — for the tests only.
 * A share's missing folder on a ZFS disk is made as its dataset (`zfs create <disk>/<share>`, V11.5), the way
   Unraid's shfs does — never a plain folder inside the disk's own dataset (`CONSOLIDATE_MOUNTS`, `CONSOLIDATE_ZFS`: tests only).
-> * A moved file is synced on its target disk before its source goes (2026-12-07): copy, `sync -- <file> <its folder>`
->   (never a global sync), then `rsync --remove-source-files` lets the source go. A sync that fails: the source stays,
->   nothing is deleted, an error is counted — the next run finds the duplicate. A power cut right after a move no longer
->   loses the file on both sides.
+> * A moved file is synced on its target disk before its source goes (2026-12-07): copied under a name of its own
+>   (`.uso-gather-copy` in the target folder, never indexed), `sync -- <file> <its folder>` (never a global sync), then
+>   its real name (never over a file that came there meanwhile), the folder synced again, and the source deleted — only if source
+>   and copy are still what they were (inode, size, mtime to the nanosecond). Anything else: the source stays, the copy goes, an
+>   error is counted. So an unconfirmed copy — a failed sync, a killed run, a power cut — never bears the real name, and the next
+>   run never takes it for the original and deletes the good file as its duplicate. One left by a killed run is replaced by the
+>   next move into that folder (on a disk that is no longer the folder's target it stays: a hidden file to delete by hand).
+> * Before a duplicate is deleted the kept file is synced and both must still be what the index saw; else both stay and an
+>   error is counted. `DUP_CHECK` means what it always did (`size`: the size, `cmp`: every byte).
+> * A sync is never waited for longer than needed: the array stopping (`fsState` in var.ini) ends the run at once, also in the middle
+>   of a folder (result `stopped`, `stopped_by: array`); a sync not back after 30 min ends it with an error. A process inside
+>   fsync takes even SIGKILL only when the fsync returns — it is left behind, holding neither the lock nor the output.
+>   `CONSOLIDATE_VAR_INI`, `CONSOLIDATE_SYNC_MAX`, `CONSOLIDATE_SYNC_SIGNAL`: for the tests only.
 > * Deep clean keeps an empty array folder when the same folder exists on a cache/pool: its
 >   content lies there right now and the folder shows which disk it belongs to.
 > * Not taken over: `setup_consolidate.sh` (Jack is the setup), the zip and the test suite.

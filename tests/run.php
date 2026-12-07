@@ -1467,6 +1467,12 @@ final class JackFileSpy
     /** @var list<string> */
     public static array $seen = [];
 
+    /**
+     * @var list<resource> what proc_open() took over (its «file» /dev/null): it closes that descriptor itself — closed here too, the
+     *                     number went to the child's output pipe, and proc_open() closed that: no output of any child was ever read
+     */
+    private static array $given = [];
+
     /** @var resource|null */
     public $context;
 
@@ -1528,10 +1534,21 @@ final class JackFileSpy
     public function stream_lock(int $op): bool { return $op === 0 ? false : flock($this->h, $op); }
     public function stream_truncate(int $n): bool { return ftruncate($this->h, $n); }
     public function stream_set_option(int $o, int $a, ?int $b): bool { return false; }
-    public function stream_close(): void { fclose($this->h); }
+    public function stream_close(): void
+    {
+        if (!in_array($this->h, self::$given, true)) {
+            fclose($this->h);
+        }
+    }
 
     /** @return resource|false */
-    public function stream_cast(int $as) { return $this->h ?? false; }
+    public function stream_cast(int $as)
+    {
+        if ($this->h !== null && $as === STREAM_CAST_AS_STREAM) {
+            self::$given[] = $this->h;
+        }
+        return $this->h ?? false;
+    }
 
     public function url_stat(string $path, int $flags): array|false
     {
@@ -2271,8 +2288,8 @@ function testJackRun(): void
     check('run: … a server not answering now: the tape\'s sessions stand, said; the film goes back as compared', !str_contains((string) $list, 'Old/old.mkv'));
 
     // (9s) USO «sync» (2026-12-07): a copy is on its storage before its source goes — `sync -- <file> <its folders>` (never a global
-    // one) between the size check and the unlink; not confirmed: the source stays, nothing deleted, a failed file; a stop during
-    // it: the source stays and the copy goes, as an rsync ended mid-copy leaves none. Stand-ins for both (MEDIACACHE_RSYNC: a plain
+    // one) between the size check and the unlink; not confirmed: the source stays, the copy goes, a failed file; a stop during it:
+    // likewise, no failed file; source or copy changed meanwhile: nothing is deleted. Stand-ins for both (MEDIACACHE_RSYNC: a plain
     // copy; MEDIACACHE_SYNC writes down what it was asked and whether the source was still there)
     $standIn = function (string $t, string $name, string $body): string {
         file_put_contents("$t/side/$name", "#!/bin/bash\n$body\n");
@@ -2280,7 +2297,7 @@ function testJackRun(): void
         return "$t/side/$name";
     };
     $cp = 'for a; do :; done; dst="$a"; src="${@: -2:1}"; cp -p "$src" "$dst"';
-    $syncSays = fn (string $t): string => "f=\"\$2\"; s=; case \"\$f\" in \"$t/pool/\"*) s=\"$t/user0/\${f#$t/pool/}\";; \"$t/user0/\"*) s=\"$t/pool/\${f#$t/user0/}\";; esac\n"
+    $syncSays = fn (string $t): string => "f=\"\$2\"; s=; case \"\$f\" in \"$t/pool/\"*) s=\"$t/user0/\${f#$t/pool/}\";; \"$t/user0/\"*) s=\"$t/pool/\${f#$t/user0/}\";; \"$t/disk1/\"*) s=\"$t/pool/\${f#$t/disk1/}\";; esac\n"
         . "echo \"\$([ -n \"\$s\" ] && [ -e \"\$s\" ] && echo there || echo gone)|\$*\" >> \"$t/side/sync.log\"";
     $synced = fn (string $t): array => array_values(array_filter(explode("\n", (string) @file_get_contents("$t/side/sync.log")), fn (string $l): bool => $l !== ''));
     $tools = fn (string $t, string $sync, string $rsync = '') => ['MEDIACACHE_RSYNC' => $standIn($t, 'rsync', $rsync !== '' ? $rsync : $cp), 'MEDIACACHE_SYNC' => $standIn($t, 'sync', $sync)];
@@ -2293,10 +2310,10 @@ function testJackRun(): void
         [$exit, $synced($t), $pool, $array, $list, $st['failed']['fill'] ?? null], $out);
     [$t, $env, $tape] = $world($oneFilm);
     [$exit, $st, , $list, $out, $pool, $array] = $run($t, $env + $tools($t, $syncSays($t) . "\necho \"sync: error syncing '\$2': Input/output error\"; exit 1"), $tape);
-    same('sync, fill: a failing sync — the source stays, nothing deleted (the copy too: it lies on the pool, so on his list), one failed file, not counted as copied, said with sync\'s own words',
-        [['Filme/A/a.mkv' => 1000], ['Filme/A/a.mkv' => 1000], 1, 0, true, true, true],
-        [$array, $pool, $st['failed']['fill'] ?? null, $st['fill']['done'] ?? null, str_contains($out, 'nicht als sicher auf dem Datenträger bestätigt (sync endete mit Code 1'),
-         str_contains($out, 'Input/output error'), str_contains($out, 'Datei liegt jetzt doppelt')], $out);
+    same('sync, fill: a failing sync — the source stays, the unconfirmed copy goes (the next run begins anew), not on his list, one failed file, not counted as copied, said with sync\'s own words',
+        [['Filme/A/a.mkv' => 1000], [], false, 1, 0, true, true, true],
+        [$array, $pool, str_contains((string) $list, 'a.mkv'), $st['failed']['fill'] ?? null, $st['fill']['done'] ?? null, str_contains($out, 'nicht als sicher auf dem Datenträger bestätigt (sync endete mit Code 1'),
+         str_contains($out, 'Input/output error'), str_contains($out, 'Kopie entfernt, Quelle bleibt: Filme/A/a.mkv')], $out);
     [$t, $env, $tape] = $world($oneFilm);
     $t0 = hrtime(true);
     [$exit, $st, , $list, $out, $pool, $array] = $run($t, $env + $tools($t, "printf 'fsState=\"Stopping\"\\n' > $t/side/var.ini\nexec sleep 30"), $tape);
@@ -2309,8 +2326,8 @@ function testJackRun(): void
     $t0 = hrtime(true);
     [$exit, $st, , $list, $out, $pool, $array] = $run($t, $env + $tools($t, 'exec sleep 30') + ['JACK_RUN_SYNC_MAX' => '1'], $tape);
     $secs = (hrtime(true) - $t0) / 1e9;
-    same('sync, fill: a sync over its time — not confirmed: the source stays, nothing deleted, one failed file, said; the run goes on',
-        [['Filme/A/a.mkv' => 1000], ['Filme/A/a.mkv' => 1000], 1, true, true],
+    same('sync, fill: a sync over its time — not confirmed: the source stays, the copy goes, one failed file, said; the run goes on',
+        [['Filme/A/a.mkv' => 1000], [], 1, true, true],
         [$array, $pool, $st['failed']['fill'] ?? null, str_contains($out, 'sync nach 1 s nicht fertig'), $secs < 10], sprintf('%.1f s', $secs) . "\n$out");
     [$t, $env, $tape] = $world();
     [$exit, $st, , $list, $out, $pool, $array] = $run($t, $env + $tools($t, "touch $t/side/stop.json; sleep 0.3\n" . $syncSays($t)), $tape);
@@ -2336,8 +2353,8 @@ function testJackRun(): void
         [$exit, $synced($t), $pool, $array, str_contains((string) $list, 'old.mkv'), $st['cleanup']['done'] ?? null], $out);
     [$t, $env, $tape] = $world($oldBack);
     [$exit, $st, , $list, $out, $pool, $array] = $run($t, $env + $tools($t, 'echo "sync: error syncing: Input/output error"; exit 1'), $tape);
-    same('sync, rsync back: a failing sync — the file stays on the pool and in the list, nothing deleted, one failed file (back), said',
-        [['Filme/Old/old.mkv' => 500], ['Filme/Old/old.mkv' => 500], "$t/pool/Filme/Old/old.mkv\n", 1, 0, true],
+    same('sync, rsync back: a failing sync — the file stays on the pool and in the list, the unconfirmed copy on the array goes, one failed file (back), said',
+        [['Filme/Old/old.mkv' => 500], [], "$t/pool/Filme/Old/old.mkv\n", 1, 0, true],
         [$pool, $array, $list, $st['failed']['back'] ?? null, $st['cleanup']['done'] ?? null, str_contains($out, 'nicht als sicher auf dem Datenträger bestätigt (sync endete mit Code 1')], $out);
     [$t, $env, $tape] = $world($oldBack);
     [$exit, $st, , $list, $out, $pool, $array] = $run($t, $env + $tools($t, "printf 'fsState=\"Stopping\"\\n' > $t/side/var.ini\nexec sleep 30"), $tape);
@@ -2351,8 +2368,8 @@ function testJackRun(): void
     file_put_contents("$t/mounts", "/dev/sdx1 $t/pool xfs rw 0 0\nshfs $t/user0 fuse.shfs rw 0 0\n");
     file_put_contents("$tmp/w-sync-disks.ini", $disksIni(0));
     [$exit, $st, , $list, $out, $pool] = $run($t, $env + $tools($t, $syncSays($t), $shfsCp), $tape);
-    same('sync, rsync back through shfs: synced on the disk the copy lies on (its own path), the file gone from the pool',
-        [0, ["gone|-- $t/disk1/Filme/Old/old.mkv $t/disk1/Filme/Old $t/disk1/Filme"], [], 0], [$exit, $synced($t), $pool, $st['failed']['back'] ?? null], $out);
+    same('sync, rsync back through shfs: synced on the disk the copy lies on (its own path) while the pool still holds the file — then it goes',
+        [0, ["there|-- $t/disk1/Filme/Old/old.mkv $t/disk1/Filme/Old $t/disk1/Filme"], [], 0], [$exit, $synced($t), $pool, $st['failed']['back'] ?? null], $out);
     [$t, $env, $tape] = $world($oldBack + ['env' => ['JACK_RUN_DISKS_INI' => "$tmp/w-sync-disks.ini"]]);
     file_put_contents("$t/mounts", "/dev/sdx1 $t/pool xfs rw 0 0\nshfs $t/user0 fuse.shfs rw 0 0\n");
     file_put_contents("$tmp/w-sync-disks.ini", $disksIni(1));
@@ -2380,12 +2397,135 @@ function testJackRun(): void
         [0, ["there|-- $t/pool/Filme/A/theme.mp3 $t/pool/Filme/A $t/pool/Filme"], ['Filme/A/theme.mp3' => 300], []], [$exit, $synced($t), $pool, $array], $out);
     [$t, $env, $tape] = $world($themeWorld);
     [$exit, $st, , , $out, $pool, $array] = $run($t, $env + $tools($t, 'exit 1'), $tape, ['--run'], $themeLib($t));
-    same('sync, theme.mp3: a failing sync — it stays on the array, nothing deleted, said', [['Filme/A/theme.mp3' => 300], ['Filme/A/theme.mp3' => 300], true],
+    same('sync, theme.mp3: a failing sync — it stays on the array, the unconfirmed copy goes, said', [['Filme/A/theme.mp3' => 300], [], true],
         [$array, $pool, str_contains($out, 'nicht als sicher auf dem Datenträger bestätigt')], $out);
     [$t, $env, $tape] = $world($themeWorld);
     [$exit, $st, , , $out, $pool, $array] = $run($t, $env + $tools($t, "printf 'fsState=\"Stopping\"\\n' > $t/side/var.ini\nexec sleep 30"), $tape, ['--run'], $themeLib($t));
     same('sync, theme.mp3: the array stops during the sync — it stays on the array, the unconfirmed copy goes; stopped, no error',
         [3, ['Filme/A/theme.mp3' => 300], [], 0], [$exit, $array, $pool, $st['errors'] ?? null], $out);
+    // … the move binary through shfs — the office's normal way back: the file synced on the disk it went to, found on the spinning ones
+    $moveWorld = ['array' => [], 'pool' => ['Filme/Old/old.mkv' => 500], 'list' => ['Filme/Old/old.mkv'], 'answers' => $one, 'env' => ['JACK_RUN_DISKS_INI' => "$tmp/w-sync-disks.ini"]];
+    foreach ([0 => ["gone|-- $tmp/w/disk1/Filme/Old/old.mkv $tmp/w/disk1/Filme/Old $tmp/w/disk1/Filme"], 1 => []] as $down => $want) {
+        [$t, $env, $tape] = $world($moveWorld);
+        file_put_contents("$t/mounts", "/dev/sdx1 $t/pool xfs rw 0 0\nshfs $t/user0 fuse.shfs rw 0 0\n");
+        file_put_contents("$tmp/w-sync-disks.ini", $disksIni($down));
+        file_put_contents("$t/move", "#!/bin/bash\nwhile IFS= read -r p; do [ -z \"\$p\" ] && continue; for r in disk1 user0; do d=\"$t/\$r/\${p#$t/pool/}\"; mkdir -p \"\$(dirname \"\$d\")\"; cp -p \"\$p\" \"\$d\"; done; rm \"\$p\"; done\n");
+        [$exit, , , , $out, $pool] = $run($t, $env + $tools($t, $syncSays($t)), $tape);
+        same('sync, move binary back through shfs: ' . ($down === 0 ? 'synced on the disk\'s own path, never the view\'s' : 'its disk asleep — no disk asked, no sync through the view, said'),
+            [0, $want, [], $down === 1], [$exit, $synced($t), $pool, str_contains($out, 'Verschoben, aber nicht als sicher auf dem Datenträger bestätigt (die Disk')], $out);
+    }
+    // … only shfs is the array's view: a pool on another FUSE filesystem is synced by its own path
+    [$t, $env, $tape] = $world($oneFilm);
+    file_put_contents("$t/mounts", "/dev/sdx1 $t/pool fuseblk rw 0 0\n");
+    mkdir("$t/pool/Filme");                 // his own share folders are only made on a filesystem he knows
+    [$exit, $st, , , $out, $pool, $array] = $run($t, $env + $tools($t, $syncSays($t)), $tape);
+    same('sync, fill: a pool on fuseblk (no shfs) — synced on its own path, the source goes',
+        [["there|-- $t/pool/Filme/A/a.mkv $t/pool/Filme/A $t/pool/Filme"], ['Filme/A/a.mkv' => 1000], [], 0], [$synced($t), $pool, $array, $st['failed']['fill'] ?? null], $out);
+
+    // (9t) the review of it (2026-12-07). M1: failing syncs in a row end the fill and the way back as failing rsyncs do — never the whole plan
+    [$t, $env, $tape] = $world();
+    [$exit, $st, , , $out, $pool, $array] = $run($t, $env + $tools($t, $syncSays($t) . "\nexit 1"), $tape);
+    same('sync, fill: three failing syncs in a row end it — three copies and syncs of six, the sources all there, nothing left on the pool, said',
+        [3, 6, [], 3, true], [count($synced($t)), count($array), $pool, $st['failed']['fill'] ?? null, str_contains($out, 'Fehler in Folge – Befüllen abgebrochen')], $out);
+    [$t, $env, $tape] = $world();
+    [$exit, $st, , , $out, $pool, $array] = $run($t, $env + $tools($t, $syncSays($t) . "\nn=\$(wc -l < \"$t/side/sync.log\"); [ \$((n % 3)) -eq 0 ]"), $tape);
+    same('sync, fill: … two failing ones, one that works, again — no row of three: it goes through the plan', [6, 2, 4], [count($synced($t)), count($pool), $st['failed']['fill'] ?? null], $out);
+    $five = [];
+    for ($i = 1; $i <= 5; $i++) {
+        $five["Filme/O$i/o$i.mkv"] = 500;
+    }
+    [$t, $env, $tape] = $world(['pool' => $five, 'list' => array_keys($five)] + $oldBack);
+    [$exit, $st, , $list, $out, $pool, $array] = $run($t, $env + $tools($t, $syncSays($t) . "\nexit 1"), $tape);
+    same('sync, rsync back: three failing syncs in a row end it — all five still on the pool and in the list, nothing left on the array',
+        [3, 5, [], 5, true], [count($synced($t)), count($pool), $array, substr_count((string) $list, 'Filme/O'), str_contains($out, 'Fehler in Folge – Cleanup abgebrochen')], $out);
+
+    // M2: the source changed during the sync (it grew; the same size and second, only the nanoseconds differ) — nothing is deleted
+    $sides = [
+        'fill' => [$oneFilm, 'user0/Filme/A/a.mkv', 'pool/Filme/A/a.mkv', ['--run'], 'fill'],
+        'rsync back' => [$oldBack, 'pool/Filme/Old/old.mkv', 'user0/Filme/Old/old.mkv', ['--run'], 'back'],
+        'theme.mp3' => [$themeWorld, 'user0/Filme/A/theme.mp3', 'pool/Filme/A/theme.mp3', ['--run'], null],
+    ];
+    $changes = ['it grew' => fn (string $f): string => "printf tail >> \"$f\"",
+                'the same size in the same second' => fn (string $f): string => "n=\$(stat -c %s \"$f\"); head -c \$n /dev/zero | tr '\\0' N > \"$f\"; touch -d '@1700000000.5' \"$f\""];
+    foreach ($sides as $what => [$over, $s, $d, $args, $phase]) {
+        foreach ($changes as $how => $change) {
+            foreach (['the source' => $s, 'the copy' => $d] as $which => $f) {
+                [$t, $env, $tape] = $world($over);
+                [$exit, $st, , , $out] = $run($t, $env + $tools($t, $change("$t/$f")), $tape, $args, $phase === null ? $themeLib($t) : null);
+                $new = (string) @file_get_contents("$t/$f");
+                same("sync, $what: $which changed during it ($how) — the sync fine, but nothing is deleted: both stay, the change in place, a failed file, said",
+                    [true, true, true, $phase === null ? null : 1, true], [is_file("$t/$s"), is_file("$t/$d"), str_contains($new, 'tail') || str_contains($new, 'NNN'),
+                     $phase === null ? null : ($st['failed'][$phase] ?? null), str_contains($out, 'während der Kopie verändert – nichts gelöscht')], $out);
+            }
+        }
+    }
+
+    // M3: a stop or a failing sync after a change, or with the source gone — the copy is no longer only a copy: it stays
+    $stopNow = fn (string $t): string => "printf 'fsState=\"Stopping\"\\n' > $t/side/var.ini";
+    foreach ($sides as $what => [$over, $s, $d, $args, $phase]) {
+        foreach (['the array stops' => fn (string $t): string => $stopNow($t) . "\nexec sleep 30", 'the sync fails' => fn (string $t): string => 'exit 1'] as $end => $then) {
+            [$t, $env, $tape] = $world($over);
+            [, $st, , , $out] = $run($t, $env + $tools($t, $changes['the same size in the same second']("$t/$d") . "\n" . $then($t)), $tape, $args, $phase === null ? $themeLib($t) : null);
+            same("sync, $what: the copy rewritten during it, then $end — both stay, the new content in place, a failed file, said",
+                [true, true, $phase === null ? null : 1, true], [is_file("$t/$s"), str_contains((string) @file_get_contents("$t/$d"), 'NNN'),
+                 $phase === null ? null : ($st['failed'][$phase] ?? null), str_contains($out, 'inzwischen verändert – beide bleiben')], $out);
+            [$t, $env, $tape] = $world($over);
+            [, $st, , , $out] = $run($t, $env + $tools($t, "rm \"$t/$s\"\n" . $then($t)), $tape, $args, $phase === null ? $themeLib($t) : null);
+            same("sync, $what: the source gone during it, then $end — the copy, now the only one, stays; said as it is (nothing doubled)",
+                [false, true, true, false], [is_file("$t/$s"), is_file("$t/$d"), str_contains($out, 'die Quelle ist nicht mehr da – die Kopie bleibt'), str_contains($out, 'liegt jetzt doppelt')], $out);
+        }
+    }
+
+    // M4: a process inside fsync takes SIGKILL only when the fsync returns — the stand-in ignores the signal that ends it
+    // (JACK_RUN_SYNC_SIGNAL) and runs on for 20 s, or until its world goes. A stop doesn't wait for it, nor does a sync's time limit
+    $deaf = fn (string $t, string $first): array => $tools($t, "trap '' TERM\n$first\necho \$\$ >> $t/side/deaf\nfor i in {1..100}; do [ -e $t/side/deaf ] || exit 0; sleep 0.2; done") + ['JACK_RUN_SYNC_SIGNAL' => '15'];
+    $deafNow = fn (string $t): bool => (bool) array_filter(explode("\n", trim((string) @file_get_contents("$t/side/deaf"))), fn (string $p): bool => $p !== '' && posix_kill((int) $p, 0));
+    foreach ($sides + ['the move binary\'s way back' => [['settings' => []] + $oldBack, 'pool/Filme/Old/old.mkv', 'user0/Filme/Old/old.mkv', ['--run'], null]] as $what => [$over, $s, $d, $args, $phase]) {
+        [$t, $env, $tape] = $world($over);
+        $moved = str_starts_with($what, 'the move');
+        $t0 = hrtime(true);
+        [$exit, $st, , , $out] = $run($t, $env + $deaf($t, $stopNow($t)), $tape, $args, $what === 'theme.mp3' ? $themeLib($t) : null);
+        $secs = (hrtime(true) - $t0) / 1e9;
+        $still = $deafNow($t);
+        @unlink("$t/side/deaf");
+        same("sync, $what: the array stops and the sync doesn't go at its signal — the run ends without it (it still runs), stopped; "
+            . ($moved ? 'the file moved as it was' : 'the source stays, the unconfirmed copy goes'),
+            [3, 'array', !$moved, $moved, true, true], [$exit, $st['stopped_by'] ?? null, is_file("$t/$s"), is_file("$t/$d"), $still, $secs < 8], sprintf('%.1f s', $secs) . "\n$out");
+    }
+    [$t, $env, $tape] = $world(['disks' => ['disk1' => ['Filme/A/a.mkv' => 1000, 'Filme/A/a.srt' => 10, 'Serien/S/S01/e1.mkv' => 300], 'disk2' => ['Filme/B/b.mkv' => 2000, 'Serien/S/S01/e2.mkv' => 310, 'Serien/S/S01/e3.mkv' => 320]],
+        'env' => ['MEDIACACHE_PARALLEL_TOTAL' => '2']]);
+    $t0 = hrtime(true);
+    [$exit, $st, , , $out, $pool] = $run($t, $env + $deaf($t, "echo x >> $t/side/begun; [ \$(wc -l < $t/side/begun) -ge 2 ] && " . $stopNow($t)), $tape);
+    $secs = (hrtime(true) - $t0) / 1e9;
+    $still = $deafNow($t);
+    @unlink("$t/side/deaf");
+    same('sync, parallel: the array stops with two syncs that don\'t go — likewise, nothing on both sides', [3, [], 0, true, true], [$exit, $pool, $st['failed']['fill'] ?? null, $still, $secs < 8], sprintf('%.1f s', $secs) . "\n$out");
+    [$t, $env, $tape] = $world($oneFilm);
+    $t0 = hrtime(true);
+    [$exit, $st, , , $out, $pool, $array] = $run($t, $env + $deaf($t, ':') + ['JACK_RUN_SYNC_MAX' => '1'], $tape);
+    $secs = (hrtime(true) - $t0) / 1e9;
+    @unlink("$t/side/deaf");
+    same('sync, fill: over its time and it doesn\'t go — not waited for either, the source stays, the copy goes, one failed file',
+        [['Filme/A/a.mkv' => 1000], [], 1, true], [$array, $pool, $st['failed']['fill'] ?? null, $secs < 8], sprintf('%.1f s', $secs) . "\n$out");
+    // … and the disk doesn't answer the look at the file before the copy goes (JackRunner::seen()): a moment at a stop, then both stay
+    [$t, $env, $tape] = $world($oneFilm);
+    mkdir("$t/side/path");
+    file_put_contents("$t/side/path/stat", "#!/bin/bash\n[ -e $t/side/deaf ] && exec sleep 20\nexec /usr/bin/stat \"\$@\"\n");
+    chmod("$t/side/path/stat", 0755);
+    $path = (string) getenv('PATH');
+    putenv("PATH=$t/side/path:$path");
+    $t0 = hrtime(true);
+    try {
+        [$exit, $st, , , $out, $pool, $array] = $run($t, $env + $deaf($t, "echo > $t/side/deaf\n" . $stopNow($t)), $tape);
+    } finally {
+        putenv("PATH=$path");
+    }
+    $secs = (hrtime(true) - $t0) / 1e9;
+    @unlink("$t/side/deaf");
+    same('sync, fill: the array stops and the disk doesn\'t answer the look at the file — not waited for, both stay, one failed file, said',
+        [3, ['Filme/A/a.mkv' => 1000], ['Filme/A/a.mkv' => 1000], 1, true, true],
+        [$exit, $array, $pool, $st['failed']['fill'] ?? null, str_contains($out, 'beide bleiben'), $secs < 8], sprintf('%.1f s', $secs) . "\n$out");
+
     $src = (string) file_get_contents(OFFICE_DIR . '/agent/desks/jack-run.php');
     check('sync: never a global one — every `sync` of the run goes through syncStart(), always with the file\'s name',
         substr_count($src, "'sync'") - substr_count($src, "['sync']") === 1 && str_contains($src, "?: 'sync', '--', \$file];"));
@@ -2946,8 +3086,8 @@ function testJackLive(): void
         [$exit, $st['live']['done'] ?? null, (string) @file_get_contents("$w/side/sync.log"), is_file("$w/disk2/Filme/A/a.mkv"), @filesize("$w/pool/Filme/A/a.mkv"), str_contains($list, "$w/pool/Filme/A/a.mkv")], $out);
     $env = $liveWorld();
     [$exit, $st, $list, $out] = $fetch($env + $liveTools("echo \"sync: error syncing '\$2': Input/output error\"; exit 1"), ['--live', 'Filme/A/a.mkv', '--disk', 'disk2']);
-    same('live fetch, sync: a failing sync — the source stays on the disk, nothing deleted, not on his list, why copy, one failed file, said',
-        [false, 'copy', true, true, false, 1, true],
+    same('live fetch, sync: a failing sync — the source stays on the disk, the unconfirmed copy goes, not on his list, why copy, one failed file, said',
+        [false, 'copy', true, false, false, 1, true],
         [$st['live']['done'] ?? null, $st['live']['why'] ?? null, is_file("$w/disk2/Filme/A/a.mkv"), is_file("$w/pool/Filme/A/a.mkv"), str_contains($list, 'Filme/A/a.mkv'), $st['failed']['fill'] ?? null,
          str_contains($out, 'nicht als sicher auf dem Datenträger bestätigt (sync endete mit Code 1')], $out);
     $env = $liveWorld();
@@ -2960,6 +3100,26 @@ function testJackLive(): void
         [3, 'stopped', 'hard', false, 'run_next', true, false, false, 0, true],
         [$exit, $st['result'] ?? null, $st['stopped_by'] ?? null, $st['live']['done'] ?? null, $st['live']['why'] ?? null, is_file("$w/disk2/Filme/A/a.mkv"),
          is_file("$w/pool/Filme/A/a.mkv"), str_contains($list, 'Filme/A/a.mkv'), $st['failed']['fill'] ?? null, $secs < 10], $out . " ($secs s)");
+
+    foreach (['the copy rewritten during the sync' => ["n=\$(stat -c %s \"\$2\"); head -c \$n /dev/zero | tr '\\0' N > \"\$2\"", true],
+              'the source gone during it, then it fails' => ["rm \"$w/disk2/Filme/A/a.mkv\"; exit 1", false]] as $what => [$do, $there]) {
+        $env = $liveWorld();
+        [, $st, $list, $out] = $fetch($env + $liveTools($do), ['--live', 'Filme/A/a.mkv', '--disk', 'disk2']);
+        same("live fetch, sync: $what — nothing deleted, not switched to, and the copy on his list (no gather takes it for a duplicate, no mover for its own)",
+            [false, 'copy', $there, true, true, 1], [$st['live']['done'] ?? null, $st['live']['why'] ?? null, is_file("$w/disk2/Filme/A/a.mkv"), is_file("$w/pool/Filme/A/a.mkv"),
+             str_contains($list, "$w/pool/Filme/A/a.mkv\n"), $st['failed']['fill'] ?? null], $out);
+    }
+    $env = $liveWorld();
+    @unlink("$w/side/hstop");
+    $t0 = hrtime(true);
+    [$exit, $st, $list, $out] = $fetch($env + $liveTools("trap '' TERM\necho '{\"time\":1,\"why\":\"jack\",\"hard\":true}' > \"$w/side/hstop\"\n: > $w/side/deaf\nfor i in {1..100}; do [ -e $w/side/deaf ] || exit 0; sleep 0.2; done")
+        + ['MEDIACACHE_STOP' => "$w/side/hstop", 'JACK_RUN_SYNC_SIGNAL' => '15'], ['--live', 'Filme/A/a.mkv', '--disk', 'disk2']);
+    $secs = (hrtime(true) - $t0) / 1e9;
+    $free = !flockHeld("$w/data/mediacache.lock");
+    @unlink("$w/side/deaf");
+    same('live fetch, sync: a stop asked hard and the sync doesn\'t go at its signal (as an fsync) — the fetch ends without it, the lock free for the waiting run; the source on the disk, the copy gone',
+        [3, 'hard', 'run_next', true, false, true, true],
+        [$exit, $st['stopped_by'] ?? null, $st['live']['why'] ?? null, is_file("$w/disk2/Filme/A/a.mkv"), is_file("$w/pool/Filme/A/a.mkv"), $free, $secs < 8], $out . " ($secs s)");
 
     // (6) the job around it: the ask taken, refused like a run (said in his list of what he fetched), fetched, one at a time
     $sessA = $jf[0];
@@ -4869,6 +5029,173 @@ function testJackWatch(): void
 }
 
 /**
+ * The gather's copies and duplicates (2026-12-07, USO «sync» and its review): an unconfirmed copy never bears the real name, so no later
+ * run takes it for the original and deletes the good source as its duplicate (DUP_CHECK size); before a duplicate goes the kept
+ * file is synced and both are still what was looked at; a stop waits for no sync. `sync` is a stand-in throughout.
+ */
+function testGatherSync(): void
+{
+    $tmp = hardeningTmp('gathersync');
+    $a = "$tmp/mnt/disk1/Filme/A";
+    $b = "$tmp/mnt/disk2/Filme/A";
+    $good = str_repeat('good', 500);
+    $world = function (array $files) use ($tmp, $a, $b): void {
+        exec('rm -rf ' . escapeshellarg("$tmp/mnt") . ' ' . escapeshellarg("$tmp/consolidate.log"));
+        foreach ([$a, $b, "$tmp/mnt/cache", "$tmp/user/Filme", "$tmp/bin"] as $d) {
+            @mkdir($d, 0700, true);
+        }
+        file_put_contents("$a/big.mkv", str_repeat('x', 9000));          // disk1 is the folder's target
+        foreach ($files as $f => $c) {
+            file_put_contents($f, $c);
+            touch($f, 1700000000);
+        }
+        file_put_contents("$tmp/var.ini", "fsState=\"Started\"\n");
+        @unlink("$tmp/sync.log");
+    };
+    $world([]);
+    file_put_contents("$tmp/bin/df", "#!/bin/bash\necho Avail\necho 999999999\n");
+    chmod("$tmp/bin/df", 0755);
+    file_put_contents("$tmp/c.ini", "BASE_DIRS=('$tmp/user/Filme')\nLOGFILE='$tmp/consolidate.log'\nARRAY_PATTERN='$tmp/mnt/disk[0-9]*'\nCACHE_PATTERN='$tmp/mnt/cache'\n"
+        . "EXCLUDE_FILE=''\nDRYRUN=true\nMIN_FREE_GB=0\nDUP_CHECK='size'\n");
+    // a real run with this stand-in ('' = the real sync): [exit, status, output, its log, seconds]
+    $gather = function (string $sync, array $env = []) use ($tmp): array {
+        @unlink("$tmp/bin/sync");
+        if ($sync !== '') {
+            file_put_contents("$tmp/bin/sync", "#!/bin/bash\necho \"\$*\" >> $tmp/sync.log\n$sync\n");
+            chmod("$tmp/bin/sync", 0755);
+        }
+        @unlink("$tmp/status.json");
+        $env += ['PATH' => "$tmp/bin:/usr/bin:/bin", 'HOME' => $tmp, 'LANG' => 'C.UTF-8', 'CONSOLIDATE_CONFIG' => "$tmp/c.ini", 'CONSOLIDATE_STATUS' => "$tmp/status.json",
+                 'CONSOLIDATE_LOCK' => "$tmp/gather.lock", 'CONSOLIDATE_USER_ROOT' => "$tmp/user", 'CONSOLIDATE_VAR_INI' => "$tmp/var.ini"];
+        $t0 = hrtime(true);
+        $p = proc_open(['bash', OFFICE_DIR . '/gather/consolidate_master.sh', '--run'], [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $tmp, $env);
+        $out = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
+        $exit = proc_close($p);
+        return [$exit, readJson("$tmp/status.json") ?? [], $out, (string) @file_get_contents("$tmp/consolidate.log"), (hrtime(true) - $t0) / 1e9];
+    };
+    $names = function (string $dir): array {
+        $n = array_values(array_diff(@scandir($dir) ?: [], ['.', '..']));
+        sort($n);
+        return $n;
+    };
+    // the copy broken as an unwritten one is after a power cut: its full size and time, its content not
+    $spoil = "f=\"\$2\"; if [ -f \"\$f\" ]; then cp -p \"\$f\" $tmp/ref; head -c \$(stat -c %s \"\$f\") /dev/zero > \"\$f\"; touch -r $tmp/ref \"\$f\"; fi";
+
+    // H1: a sync that fails, then the next run (size alone decides what a duplicate is)
+    $world(["$b/n.mkv" => $good]);
+    [$exit, $st, $out, $log] = $gather("$spoil\nexit 1");
+    same('gather sync: a failing sync — the source stays, the copy goes, an error counted and said', [2, 'errors', 1, 0, ['big.mkv'], ['n.mkv'], true],
+        [$exit, $st['result'] ?? null, $st['errors'] ?? null, $st['moved'] ?? null, $names($a), $names($b), str_contains($log, "ERROR sync: $a/n.mkv nicht als sicher auf der Disk bestätigt (Code 1) – Quelle bleibt")], "$out\n$log");
+    [$exit, $st, $out, $log] = $gather('');
+    same('gather sync: … the next run moves it: the good content is the one that is kept', [0, 1, 0, $good, []],
+        [$exit, $st['moved'] ?? null, $st['duplicates'] ?? null, (string) @file_get_contents("$a/n.mkv"), $names($b)], "$out\n$log");
+    // a run killed in the middle of the sync (as a power cut): the same
+    $world(["$b/n.mkv" => $good]);
+    [, , $out, $log] = $gather("$spoil\nkill -KILL \$PPID");
+    same('gather sync: killed during the sync — the copy bears no real name', [['.uso-gather-copy', 'big.mkv'], ['n.mkv']], [$names($a), $names($b)], "$out\n$log");
+    [$exit, $st, $out, $log] = $gather('');
+    same('gather sync: … the next run never takes it for a duplicate, copies anew: the good content is kept, nothing left over', [0, 1, 0, $good, ['big.mkv', 'n.mkv'], []],
+        [$exit, $st['moved'] ?? null, $st['duplicates'] ?? null, (string) @file_get_contents("$a/n.mkv"), $names($a), $names($b)], "$out\n$log");
+    // the folder's sync, after the real name: fails — the name goes back, the source stays
+    $world(["$b/n.mkv" => $good]);
+    [$exit, $st, $out, $log] = $gather('[ $# -gt 2 ]');
+    same('gather sync: the folder\'s sync fails after the copy got its name — the source stays, the copy goes', [2, 1, ['big.mkv'], ['n.mkv'], true],
+        [$exit, $st['errors'] ?? null, $names($a), $names($b), str_contains($log, "ERROR sync: $a nicht als sicher")], "$out\n$log");
+
+    // M5: source or target changed during the syncs — no second rsync writes old over new or removes what was never synced
+    $world(["$b/n.mkv" => $good]);
+    [$exit, $st, $out, $log] = $gather("printf new >> $b/n.mkv");
+    same('gather sync: the source changed during the sync — it stays as it is now, the old copy goes, an error, said', [2, 1, 0, $good . 'new', ['big.mkv'], true],
+        [$exit, $st['errors'] ?? null, $st['moved'] ?? null, (string) @file_get_contents("$b/n.mkv"), $names($a), str_contains($log, 'ERROR verändert')], "$out\n$log");
+    $world(["$b/n.mkv" => $good]);
+    $new = str_repeat('NEW!', 500);
+    [$exit, $st, $out, $log] = $gather("[ $# -gt 2 ] || { printf '" . $new . "' > $b/n.mkv; touch -d '@1700000000.5' $b/n.mkv; }");
+    same('gather sync: … in the same second and size, after the copy got its name — likewise', [2, 1, $new, ['big.mkv']],
+        [$exit, $st['errors'] ?? null, (string) @file_get_contents("$b/n.mkv"), $names($a)], "$out\n$log");
+    $world(["$b/n.mkv" => $good]);
+    [$exit, $st, $out, $log] = $gather("[ $# -gt 2 ] && printf theirs > $a/n.mkv; true");
+    same('gather sync: a file of that name came to the target disk meanwhile — never written over, both stay, the copy goes', [2, 1, 'theirs', $good, ['big.mkv', 'n.mkv']],
+        [$exit, $st['errors'] ?? null, (string) @file_get_contents("$a/n.mkv"), (string) @file_get_contents("$b/n.mkv"), $names($a)], "$out\n$log");
+    $world(["$b/n.mkv" => $good]);
+    [$exit, $st, $out, $log] = $gather("[ $# -gt 2 ] || printf edit >> $a/n.mkv");
+    same('gather sync: the copy edited right after it got its name — both stay, the edit in place', [2, 1, $good . 'edit', $good],
+        [$exit, $st['errors'] ?? null, (string) @file_get_contents("$a/n.mkv"), (string) @file_get_contents("$b/n.mkv")], "$out\n$log");
+    $world(["$b/n.mkv" => $good]);
+    [$exit, $st, $out, $log] = $gather("rm -f $b/n.mkv");
+    same('gather sync: the source gone during the sync — the copy, maybe the only one, gets its name; an error, said', [2, 1, $good, ['big.mkv', 'n.mkv']],
+        [$exit, $st['errors'] ?? null, (string) @file_get_contents("$a/n.mkv"), $names($a)], "$out\n$log");
+
+    // duplicates: the kept file synced first, both as the index saw them
+    $dup = ["$a/d.mkv" => $good, "$b/d.mkv" => $good];
+    $world($dup);
+    [$exit, $st, $out, $log] = $gather('exit 1');
+    same('gather duplicate: the kept file\'s sync fails — the duplicate stays, an error, said', [2, 0, 1, true, true],
+        [$exit, $st['duplicates'] ?? null, $st['errors'] ?? null, is_file("$b/d.mkv"), str_contains($log, "ERROR sync: $a/d.mkv nicht als sicher")], "$out\n$log");
+    foreach (['the kept file' => "$a/d.mkv", 'the duplicate' => "$b/d.mkv"] as $which => $f) {
+        $world($dup);
+        [$exit, $st, $out, $log] = $gather("printf '$new' > $f; touch -d '@1700000000.5' $f");
+        same("gather duplicate: $which changed during the sync (the same size and second) — both stay, an error, said", [2, 0, 1, true, true, true],
+            [$exit, $st['duplicates'] ?? null, $st['errors'] ?? null, is_file("$a/d.mkv"), is_file("$b/d.mkv"), str_contains($log, 'ERROR verändert')], "$out\n$log");
+    }
+    // … changed since the index, before its folder's turn: the folder 0 comes first, its move's sync changes the duplicate in A
+    $world($dup);
+    foreach (['disk1' => 'big.mkv', 'disk2' => 'c.mkv'] as $d => $f) {
+        mkdir("$tmp/mnt/$d/Filme/0");
+        file_put_contents("$tmp/mnt/$d/Filme/0/$f", $d === 'disk1' ? str_repeat('x', 9000) : 'c');
+    }
+    [$exit, $st, $out, $log] = $gather("case \"\$*\" in *Filme/0/.uso*) printf longer >> $b/d.mkv;; esac");
+    same('gather duplicate: the duplicate changed since the index — both stay, the change in place, an error, said', [2, 1, 0, 1, true, $good . 'longer', true],
+        [$exit, $st['moved'] ?? null, $st['duplicates'] ?? null, $st['errors'] ?? null, is_file("$a/d.mkv"), (string) @file_get_contents("$b/d.mkv"), str_contains($log, 'nicht mehr, was der Index sah')], "$out\n$log");
+    // a copy a killed run left on a disk that is no longer the target: no file of the folder — neither moved nor counted
+    $world(["$b/n.mkv" => $good, "$b/.uso-gather-copy" => 'half']);
+    [$exit, $st, $out, $log] = $gather('');
+    same('gather sync: a killed run\'s copy on another disk is no file of the folder', [0, 1, ['big.mkv', 'n.mkv'], ['.uso-gather-copy'], 2],
+        [$exit, $st['moved'] ?? null, $names($a), $names($b), ($st['sizes']['Filme']['disk1']['files'] ?? 0) + ($st['sizes']['Filme']['disk2']['files'] ?? 0)], "$out\n$log");
+    $world($dup);
+    [$exit, $st, $out, $log] = $gather('');
+    same('gather duplicate: with nothing in the way it goes, as before', [0, 1, 0, true, false], [$exit, $st['duplicates'] ?? null, $st['errors'] ?? null, is_file("$a/d.mkv"), is_file("$b/d.mkv")], "$out\n$log");
+
+    // a stop waits for no sync: the stand-in ignores the signal that ends it (as an fsync SIGKILL) and runs on, at most 20 s
+    $deaf = "trap '' TERM\necho \$\$ > $tmp/deaf\nfor i in {1..100}; do [ -e $tmp/deaf ] || exit 0; sleep 0.2; done";
+    $still = fn (): bool => ($p = (int) @file_get_contents("$tmp/deaf")) > 0 && posix_kill($p, 0);
+    foreach (['a move' => ["$b/n.mkv" => $good, "$b/o.mkv" => $good], 'a duplicate' => $dup] as $what => $files) {
+        $world($files);
+        [$exit, $st, $out, $log, $secs] = $gather("printf 'fsState=\"Stopping\"\\n' > $tmp/var.ini\n$deaf", ['CONSOLIDATE_SYNC_SIGNAL' => 'TERM']);
+        $runs = $still();
+        $free = !flockHeld("$tmp/gather.lock");
+        @unlink("$tmp/deaf");
+        usleep(300_000);                       // the copy's removal is not waited for either
+        same("gather stop: the array stops during $what's sync, which doesn't go at its signal — ended without it, stopped (array), the lock free, no error; every file where it was",
+            [3, 'stopped', 'array', 0, 0, 0, true, true, true, array_map(fn (string $c): string => $c, $files), 1],
+            [$exit, $st['result'] ?? null, $st['stopped_by'] ?? null, $st['errors'] ?? null, $st['moved'] ?? null, $st['duplicates'] ?? null, $runs, $free, $secs < 8,
+             array_map(fn (string $f): string => (string) @file_get_contents($f), array_combine(array_keys($files), array_keys($files))), count(array_filter(explode("\n", (string) @file_get_contents("$tmp/sync.log"))))],
+            sprintf('%.1f s', $secs) . "\n$out\n$log");
+        check("gather stop: … no copy left ($what)", !file_exists("$a/.uso-gather-copy"), implode(' ', $names($a)));
+    }
+    // … during the folder's sync, the copy already confirmed and named: nothing more is done to that folder, the next run tidies up
+    $world(["$b/n.mkv" => $good]);
+    [$exit, $st, $out, $log, $secs] = $gather("[ $# -gt 2 ] && exit 0\nprintf 'fsState=\"Stopping\"\\n' > $tmp/var.ini\n$deaf", ['CONSOLIDATE_SYNC_SIGNAL' => 'TERM']);
+    @unlink("$tmp/deaf");
+    same('gather stop: the array stops during the folder\'s sync — both stay (the copy\'s content is confirmed), said, ended at once', [3, 'array', 0, ['big.mkv', 'n.mkv'], ['n.mkv'], true, true],
+        [$exit, $st['stopped_by'] ?? null, $st['errors'] ?? null, $names($a), $names($b), str_contains($log, 'beide bleiben'), $secs < 8], sprintf('%.1f s', $secs) . "\n$out\n$log");
+    file_put_contents("$tmp/var.ini", "fsState=\"Started\"\n");
+    [$exit, $st, $out, $log] = $gather('');
+    same('gather stop: … the next run syncs the copy again and lets the source go', [0, 1, $good, []], [$exit, $st['duplicates'] ?? null, (string) @file_get_contents("$a/n.mkv"), $names($b)], "$out\n$log");
+    $world(["$b/n.mkv" => $good, "$b/o.mkv" => $good]);
+    [$exit, $st, $out, $log, $secs] = $gather($deaf, ['CONSOLIDATE_SYNC_SIGNAL' => 'TERM', 'CONSOLIDATE_SYNC_MAX' => '1']);
+    @unlink("$tmp/deaf");
+    same('gather stop: a sync not back in its time — the run ends with an error (not «stopped»), nothing new begins, both sources there', [2, 'errors', null, 1, 0, ['n.mkv', 'o.mkv'], true, true],
+        [$exit, $st['result'] ?? null, $st['stopped_by'] ?? null, $st['errors'] ?? null, $st['moved'] ?? null, $names($b), str_contains($log, 'ein sync kam nicht zurück'), $secs < 8], sprintf('%.1f s', $secs) . "\n$out\n$log");
+    $world(["$b/n.mkv" => $good]);
+    [$exit, $st, $out, $log, $secs] = $gather("kill -TERM \$PPID\n$deaf", ['CONSOLIDATE_SYNC_SIGNAL' => 'TERM']);
+    @unlink("$tmp/deaf");
+    usleep(300_000);
+    same('gather stop: SIGTERM during such a sync — ended at once, the source stays, no copy left', [130, 'aborted', ['big.mkv'], ['n.mkv'], true],
+        [$exit, $st['result'] ?? null, $names($a), $names($b), $secs < 8], sprintf('%.1f s', $secs) . "\n$out\n$log");
+    hardeningRm($tmp);
+}
+
+/**
  * What lies where (#8): the gather's status carries per share and disk/pool the bytes and files its
  * index saw (a fixture tree with fake roots: two disks, a pool, a share with a space; a dry run, a
  * real one that moves and deletes, one that ends before its index), Jack keeps them per share (a
@@ -4912,13 +5239,16 @@ function testJackSizes(): void
     check('gather sizes: a dry run — when the numbers were true (after the index)', is_int($dry['sizes_at'] ?? null) && $dry['sizes_at'] >= $t0 && $dry['sizes_at'] <= ($dry['finished'] ?? 0));
     check('gather sizes: a dry run changed nothing', is_file("$tmp/mnt/disk2/Filme/B/b.mkv") && is_file("$tmp/mnt/disk2/Filme/A/a.srt"));
     check('gather sizes: the status as before beside them', ($dry['version'] ?? '') === 'V11.5' && ($dry['mode'] ?? '') === 'dry' && isset($dry['moved'], $dry['folders_done']));
-    // USO «sync» (2026-12-07): a moved file is synced on its target disk by name (it and its folder) before its source goes — the
-    // stand-in writes down what it was asked and whether the source was still there
+    // USO «sync» (2026-12-07): a moved file is synced on its target disk by name (it and its folder) before it gets its real name and
+    // before its source goes, the kept file before its duplicate goes (more: testGatherSync) — the stand-in writes down what it was
+    // asked and whether the source was still there
     file_put_contents("$tmp/bin/sync", "#!/bin/bash\necho \"\$([ -e '$tmp/mnt/disk2/Filme/A/a.srt' ] && echo there || echo gone)|\$*\" >> '$tmp/sync.log'\n");
     chmod("$tmp/bin/sync", 0755);
     [$exit, $real, $out] = $gather('--run', $both);
-    same('gather sync: the moved file and its folder synced on the target disk while the source is still there (never a global sync; the deleted duplicate needs none)',
-        "there|-- $tmp/mnt/disk1/Filme/A/a.srt $tmp/mnt/disk1/Filme/A\n", (string) @file_get_contents("$tmp/sync.log"), $out);
+    same('gather sync: the copy and its folder synced on the target disk while the source is still there, the folder again with its real name; the kept file before its duplicate goes (never a global sync)',
+        "there|-- $tmp/mnt/disk1/Filme/A/.uso-gather-copy $tmp/mnt/disk1/Filme/A\nthere|-- $tmp/mnt/disk1/Filme/A\ngone|-- $tmp/mnt/disk1/Filme/B/b.mkv $tmp/mnt/disk1/Filme/B\n",
+        (string) @file_get_contents("$tmp/sync.log"), $out);
+    @unlink("$tmp/bin/sync");
     $onDisk = function (string $root, string $share) use ($tmp): array {
         $b = 0;
         $n = 0;
@@ -4939,19 +5269,6 @@ function testJackSizes(): void
     [$exit, $none] = $gather('--dryrun', "'$tmp/user/Leer'");
     same('gather sizes: a run that ends before its index has none', [1, 'failed', false, false],
         [$exit, $none['result'] ?? null, array_key_exists('sizes', $none), array_key_exists('sizes_at', $none)]);
-    // … a sync that fails: the source stays, nothing is deleted (the copy too), an error counted and said
-    @mkdir("$tmp/mnt/disk2/Filme/A", 0777, true);          // the real run above tidied the empty folder away
-    file_put_contents("$tmp/mnt/disk2/Filme/A/n.srt", 'new');
-    file_put_contents("$tmp/bin/sync", "#!/bin/bash\nexit 1\n");
-    [, $bad, $out] = $gather('--run', "'$tmp/user/Filme'");
-    same('gather sync: a failing sync — the source stays on its disk, the copy too (nothing deleted), an error counted, said in its log',
-        [true, true, true, 0, true],
-        [is_file("$tmp/mnt/disk2/Filme/A/n.srt"), is_file("$tmp/mnt/disk1/Filme/A/n.srt"), ($bad['errors'] ?? 0) >= 1, $bad['moved'] ?? null,
-         str_contains((string) @file_get_contents("$tmp/consolidate.log"), 'ERROR sync: ' . "$tmp/mnt/disk1/Filme/A/n.srt")], $out);
-    @unlink("$tmp/mnt/disk2/Filme/A/n.srt");
-    @unlink("$tmp/mnt/disk1/Filme/A/n.srt");
-    @unlink("$tmp/bin/sync");
-
     // Jack keeps them per share: a later run over one share leaves the other with its numbers and date
     $at = $dry['sizes_at'];
     $kept = jackGatherSizes(null, $dry, 'measure');
@@ -77090,7 +77407,7 @@ function testSkipPlaces(): void
     }
 }
 
-$parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlansTolerant', 'testSnapPlanIdNeverReused', 'testSleepingPools', 'testSnapshotNames', 'testJack', 'testJackPlan', 'testJackNoPython', 'testJackRun', 'testJackNoWake', 'testJackStructure', 'testJackLive', 'testJackReserveSleep', 'testJackLiveGdb', 'testJackWatch', 'testJackSizes', 'testJackShareDataset', 'testJackPool', 'testJackImport', 'testJackForeign', 'testOfficeCron', 'testCaretakerCronLook', 'testMenuName', 'testSetupListDiff', 'testNoScriptNames', 'testPhpVarNames', 'testDetailsKept', 'testSetupDiscard', 'testWhereArrayZfs', 'testEstimates', 'testBackupFirstUpload', 'testBackupRough', 'testNotify', 'testNotifyLayout', 'testNotifyCenter', 'testCaretakerAcks', 'testAckContent', 'testCaretakerAckDrift', 'testJackLetGo', 'testJackMover', 'testJackGatherCache', 'testJackRsync', 'testJackTidyDisks', 'testJackUpstream', 'testJackPersons', 'testJackNotInBudget', 'testJackProgress', 'testJackReadyShares',
+$parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlansTolerant', 'testSnapPlanIdNeverReused', 'testSleepingPools', 'testSnapshotNames', 'testJack', 'testJackPlan', 'testJackNoPython', 'testJackRun', 'testJackNoWake', 'testJackStructure', 'testJackLive', 'testJackReserveSleep', 'testJackLiveGdb', 'testJackWatch', 'testGatherSync', 'testJackSizes', 'testJackShareDataset', 'testJackPool', 'testJackImport', 'testJackForeign', 'testOfficeCron', 'testCaretakerCronLook', 'testMenuName', 'testSetupListDiff', 'testNoScriptNames', 'testPhpVarNames', 'testDetailsKept', 'testSetupDiscard', 'testWhereArrayZfs', 'testEstimates', 'testBackupFirstUpload', 'testBackupRough', 'testNotify', 'testNotifyLayout', 'testNotifyCenter', 'testCaretakerAcks', 'testAckContent', 'testCaretakerAckDrift', 'testJackLetGo', 'testJackMover', 'testJackGatherCache', 'testJackRsync', 'testJackTidyDisks', 'testJackUpstream', 'testJackPersons', 'testJackNotInBudget', 'testJackProgress', 'testJackReadyShares',
                       'testLogsFlood',
                       'testWatchmanHandMore',
                       'testMoverelliFit', 'testMoverelliIni', 'testMoverelliIniTolerant', 'testMoverelliMoveBin', 'testMoverelliRun', 'testMoverelliGates', 'testMoverelliForeign', 'testMoverelliPage', 'testRefusedRowWords', 'testMoverelliImport', 'testNightPlan', 'testNightRun', 'testJackChaos', 'testNightOrder', 'testNightHerPool', 'testNightPicture', 'testMoverelliRunPicture', 'testNightJackCard', 'testNightJackInHerCard', 'testNightSteps', 'testNightReserve', 'testNightSnaps', 'testPoolJackOutside', 'testPoolNonZfs', 'testMoverelliSharesGone', 'testMoverelliTiles', 'testMoverelliSuggestJack', 'testMoverelliUnraid', 'testMoverelliUnraidProgress', 'testMoverelliStop', 'testMoverelliArrayStop', 'testMoverelliPowerCut', 'testMoverelliNothingMoved', 'testMoverelliCardLag', 'testMoverelliCardFile', 'testMoverelliLeftWhy', 'testMoverelliSyncMoved', 'testMoverelliTwins', 'testMoverelliEta', 'testMoverelliPreferDisks', 'testMoverelliTidy', 'testMoverelliShareRoot', 'testMoverelliTrailingSpace', 'testMoverelliFuture', 'testMoverelliLeftCodesPage', 'testOfficeFmtSize', 'testMoverelliIdleRules', 'testMoverelliPageTruth', 'testMoverJackTruthRest', 'testGreetTruth', 'testMoverelliFill', 'testPoolLevel', 'testPoolBytes', 'testStreamerTab', 'testJackRemoveServer', 'testJackSaveReconnect', 'testJackConnectNoChange', 'testJackByWords', 'testStreamerBudget', 'testStreamerReset', 'testStreamerFix3', 'testDialogSeen', 'testStreamerShares', 'testJackYield',

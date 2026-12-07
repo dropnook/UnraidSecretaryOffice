@@ -844,8 +844,11 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   stopped»); right before acting it asks the servers once more what plays and only adds that to what stays; a file name that is no UTF-8
   stays on the array and out of the list; a run that ends in an error never writes an empty list. **A copy is synced before its source
   goes** (2026-12-07, `syncStart()`/`syncEnd()`): the file and its folders by name, never a global sync, on the storage itself (through
-  /mnt/user0 the disk's own path, `syncPlace()`); not confirmed — the source stays, nothing deleted, a failed file; an array stop or
-  hard stop during it — the source stays and the unconfirmed copy goes (`dropCopy()`); after the move binary each file is synced where it
+  /mnt/user0 the disk's own path, `syncPlace()`); confirmed and neither changed since the copy (`asCopied()`: inode, size, mtime
+  to the ns) — the source goes; changed — both stay, a failed file; not confirmed, or an array stop or hard stop during it — the source stays
+  and the unconfirmed copy goes (`dropCopy()`, only if neither changed); a stop never waits for a sync, also not for one that outlives its
+  SIGKILL (an fsync does). The gather: a copy bears its real name only once synced, and no duplicate goes before the kept file is
+  synced (gather/README.md); after the move binary each file is synced where it
   went (`syncMoved()`); the tests' stand-in is `MEDIACACHE_SYNC` (mediacache/README.md). The footer names PHP; the Night Watchman
   names jack-run.php as Jack Streamer's run. The tests feed both recorded answers (`--tape`, JackPlanTape) and read the plan acted on
   (`--plan-out`): `testJackPlan`, `testJackRun` (rsync for real: GNU rsync, as on Unraid — macOS's openrsync lacks `-A`).

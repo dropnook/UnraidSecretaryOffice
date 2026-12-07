@@ -35,6 +35,8 @@
 #                          Wann gilt eine zweite Kopie als identisches Duplikat?
 #                          size = gleiche Grösse (schnell), cmp = Byte-Vergleich
 #                          Ungleiche Kopien werden NIE gelöscht (-> "Konflikt")
+#                          Vor jedem Löschen wird die behaltene Kopie auf ihre Disk
+#                          gesynct; seit der Prüfung verändert -> beide bleiben (USO)
 #
 #  UMGEBUNGSVARIABLEN  (überschreiben die consolidate.ini für einen Lauf)
 #    CONSOLIDATE_DRYRUN, CONSOLIDATE_MOVE_CACHE, CONSOLIDATE_MIN_FREE_GB,
@@ -51,6 +53,9 @@
 #                        "stopped", Exit 3) – z.B. wenn jemand Emby zu schauen beginnt
 #    CONSOLIDATE_LOCK, CONSOLIDATE_USER_ROOT   Sperrdatei und /mnt/user – nur für Tests
 #    CONSOLIDATE_MOUNTS, CONSOLIDATE_ZFS       /proc/mounts und zfs – nur für Tests (USO, V11.5)
+#    CONSOLIDATE_VAR_INI, CONSOLIDATE_SYNC_MAX, CONSOLIDATE_SYNC_SIGNAL
+#                        Unraids var.ini (das Array stoppt), Sekunden für ein sync, das Signal,
+#                        das es beendet – nur für Tests (USO)
 #
 #  LEERE ORDNER  werden gelöscht – ausser es gibt denselben Ordner auf einem
 #                Cache/Pool: Dann liegt der Inhalt gerade dort (z.B. von EmbyCache
@@ -89,6 +94,13 @@ STATUS_FILE="${CONSOLIDATE_STATUS:-}"
 STOP_FILE="${CONSOLIDATE_STOP:-}"
 MOUNTS_FILE="${CONSOLIDATE_MOUNTS:-/proc/mounts}"
 ZFS_BIN="${CONSOLIDATE_ZFS:-zfs}"
+VAR_INI="${CONSOLIDATE_VAR_INI:-/var/local/emhttp/var.ini}"
+SYNC_MAX="${CONSOLIDATE_SYNC_MAX:-1800}"
+SYNC_SIGNAL="${CONSOLIDATE_SYNC_SIGNAL:-KILL}"
+COPY_NAME=".uso-gather-copy"         # so heisst eine Kopie, bis sie sicher auf ihrer Disk liegt (execute_move)
+HALT=false                           # nichts Neues mehr: das Array stoppt, oder ein sync kam nicht zurück
+SYNC_PID=""; SYNC_SAID=""            # das sync, das läuft (oder nicht zurückkam); warum es nicht bestätigt hat
+COPY_TMP=""; COPY_SRC=""; COPY_DEST=""
 STARTED=$(printf '%(%s)T' -1)
 N_FOLDERS=0; N_FOLDERS_DONE=0
 N_MOVED=0; N_DUP_DELETED=0; N_IGNORED=0; N_SKIPPED_CACHE=0
@@ -116,13 +128,18 @@ sizes_json() {               # $1 Zeitstempel des Status; ,"sizes":{"<share>":{"
     [[ "${DRYRUN:-true}" == false ]] && SIZES_AT=$1    # scharf: die Zahlen stimmen jetzt, nach den Verschiebungen — derselbe Stempel wie "finished"
     printf ',"sizes":{%s},"sizes_at":%d' "$out" "$SIZES_AT"
 }
+array_stopping() {           # USO: var.ini sagt Stopping/Stopped (ohne Subprozess: vor jedem Ordner gefragt)
+    local t=""
+    [[ -r "$VAR_INI" ]] && IFS= read -r -d '' t < "$VAR_INI"
+    [[ "$t" == *'fsState="Stopp'* ]]
+}
 write_status() {             # $1 result (ok|errors|failed|aborted|stopped), $2 exit code, $3 Meldung
     [[ -n "$STATUS_FILE" ]] || return 0
     local now; now=$(printf '%(%s)T' -1)
-    printf '{"version":"V11.5","mode":%s,"result":%s,"exit":%d,"message":%s,"started":%d,"finished":%d,"moved":%d,"duplicates":%d,"ignored":%d,"cache_skipped":%d,"full":%d,"errors":%d,"conflicts":%d,"dirs_deleted":%d,"dirs_failed":%d,"dirs_kept":%d,"folders":%d,"folders_done":%d%s}\n' \
+    printf '{"version":"V11.5","mode":%s,"result":%s,"exit":%d,"message":%s,"started":%d,"finished":%d,"moved":%d,"duplicates":%d,"ignored":%d,"cache_skipped":%d,"full":%d,"errors":%d,"conflicts":%d,"dirs_deleted":%d,"dirs_failed":%d,"dirs_kept":%d,"folders":%d,"folders_done":%d%s%s}\n' \
         "$(json_str "$( [[ "${DRYRUN:-true}" == false ]] && echo run || echo dry )")" "$(json_str "$1")" "$2" "$(json_str "${3:-}")" \
         "$STARTED" "$now" "$N_MOVED" "$N_DUP_DELETED" "$N_IGNORED" "$N_SKIPPED_CACHE" \
-        "$N_FULL_FAILED" "$N_RSYNC_ERR" "$N_CONFLICT" "$N_DIRS_DELETED" "$N_DIRS_FAILED" "$N_DIRS_KEPT" "$N_FOLDERS" "$N_FOLDERS_DONE" "$(sizes_json "$now")" > "$STATUS_FILE.tmp" 2>/dev/null \
+        "$N_FULL_FAILED" "$N_RSYNC_ERR" "$N_CONFLICT" "$N_DIRS_DELETED" "$N_DIRS_FAILED" "$N_DIRS_KEPT" "$N_FOLDERS" "$N_FOLDERS_DONE" "$([[ "$1" == stopped ]] && array_stopping && printf ',"stopped_by":"array"')" "$(sizes_json "$now")" > "$STATUS_FILE.tmp" 2>/dev/null \
         && mv -f "$STATUS_FILE.tmp" "$STATUS_FILE"
 }
 
@@ -177,6 +194,10 @@ done
 is_dry() { [[ "$DRYRUN" == true ]]; }
 stop_requested() { [[ -n "$STOP_FILE" && -e "$STOP_FILE" ]]; }    # CONSOLIDATE_STOP: nach dem aktuellen Ordner aufhören
 STOPPED=false
+halted() {                   # USO: scharf – nichts Neues mehr anfangen (auch mitten in einem Ordner)
+    if ! is_dry && array_stopping; then HALT=true; fi
+    $HALT
+}
 
 # -----------------------
 # 📝 LOGGING
@@ -222,7 +243,7 @@ if mover_running; then
     fi
 fi
 
-trap 'echo; echo "⛔ Abgebrochen."; logf "ABBRUCH durch Signal"; write_status aborted 130 "Signal"; exit 130' INT TERM
+trap 'echo; echo "⛔ Abgebrochen."; [[ -z "$SYNC_PID" ]] || kill -"$SYNC_SIGNAL" "$SYNC_PID" 2>/dev/null; drop_copy; logf "ABBRUCH durch Signal"; write_status aborted 130 "Signal"; exit 130' INT TERM
 
 # -----------------------
 # ⚙️ ZÄHLER (oben bei der Status-Datei angelegt)
@@ -337,7 +358,7 @@ build_index() {
                 fi
                 IDX["$rel"]+="$path"$'\n'
                 ((n++))
-            done < <(find "$target" -type f -printf '%s\t%p\0' 2>/dev/null)
+            done < <(find "$target" -type f ! -name "$COPY_NAME" -printf '%s\t%p\0' 2>/dev/null)
             SZ_BYTES["$sk"]=$sb; SZ_FILES["$sk"]=$sf
         done
     done
@@ -397,8 +418,12 @@ same_content() {             # $1 behaltene Kopie, $2 zweite Kopie
     return 0
 }
 
+# USO «sync» (2026-12-07): gelöscht wird nur, wenn die behaltene Kopie sicher auf ihrer Disk liegt (sync_copy) und beide noch die
+# Dateien sind, die geprüft wurden (look; der Index kann Stunden alt sein). Sonst bleiben beide.
 remove_duplicate() {         # $1 behaltene Kopie, $2 zu löschende Kopie
-    local keep="$1" dup="$2" dup_root="${PROOT[$2]}"
+    local keep="$1" dup="$2" dup_root="${PROOT[$2]}" k="" d=""
+    if halted; then return 1; fi
+    is_dry || { k=$(look "$keep"); d=$(look "$dup"); }
     if same_content "$keep" "$dup"; then
         clear_line
         if is_dry; then
@@ -406,7 +431,13 @@ remove_duplicate() {         # $1 behaltene Kopie, $2 zu löschende Kopie
             ((N_DUP_DELETED++)); GONE["$dup"]=1
         else
             log_console "🗑️" "$dup_root" "" "$dup"
-            if rm -f "$dup"; then
+            if [[ "$k" != *" ${PSIZE[$keep]} "* || "$d" != *" ${PSIZE[$dup]} "* ]]; then
+                ((N_RSYNC_ERR++)); logf "ERROR verändert: $dup oder $keep ist nicht mehr, was der Index sah – beide bleiben"
+            elif ! sync_copy "$keep"; then
+                unsynced; logf "ERROR sync: $keep nicht als sicher auf der Disk bestätigt ($SYNC_SAID) – Duplikat bleibt: $dup"
+            elif [[ "$(look "$keep")" != "$k" || "$(look "$dup")" != "$d" ]]; then
+                ((N_RSYNC_ERR++)); logf "ERROR verändert: $dup oder $keep während der Prüfung – beide bleiben"
+            elif rm -f -- "$dup"; then
                 ((N_DUP_DELETED++)); logf "GELÖSCHT (Duplikat von $keep): $dup"; size_shift "${dup#"$dup_root"}" "$dup_root" "" "${PSIZE[$dup]}"
             else
                 ((N_RSYNC_ERR++)); logf "ERROR rm: $dup"
@@ -455,8 +486,41 @@ ensure_target_dir() {        # $1 Quell-Root, $2 Ziel-Root, $3 rel. Ordnerpfad
 # -----------------------
 # 💾 KOPIE AUF DIE DISK (USO «sync»)
 # -----------------------
-sync_copy() {                # $1 die Kopie: sie und ihr Ordner, nur diese (ein Symlink: nur der Ordner)
-    if [[ -L "$1" ]]; then sync -- "${1%/*}"; else sync -- "$1" "${1%/*}"; fi
+look() { stat -c '%i %s %.9Y' -- "$1" 2>/dev/null; }      # Inode, Grösse, Zeit (ns): ist es noch dieselbe Datei?
+
+# Nur diese Namen, nie ein globales sync. Im Hintergrund: ein Signal, das Stoppen des Arrays und SYNC_MAX warten nie auf ein fsync
+# (es nimmt auch SIGKILL erst an, wenn es zurückkommt – an einer hängenden Disk nie). Es hält dann weder die Sperre (9>&-) noch die
+# Ausgabe offen. Nicht zurückgekommen: HALT, es fängt nichts Neues mehr an. $SYNC_SAID sagt, warum nicht bestätigt.
+sync_names() {
+    local now end n=0 rc
+    sync -- "$@" </dev/null >/dev/null 2>&1 9>&- &
+    SYNC_PID=$!
+    read -r now _ < /proc/uptime; end=$(( ${now%.*} + SYNC_MAX ))
+    while kill -0 "$SYNC_PID" 2>/dev/null; do
+        read -r now _ < /proc/uptime
+        SYNC_SAID=""
+        if array_stopping; then SYNC_SAID="das Array stoppt"; elif (( ${now%.*} >= end )); then SYNC_SAID="nach $SYNC_MAX s nicht fertig"; fi
+        if [[ -n "$SYNC_SAID" ]]; then
+            HALT=true; disown "$SYNC_PID" 2>/dev/null; kill -"$SYNC_SIGNAL" "$SYNC_PID" 2>/dev/null
+            return 1
+        fi
+        if (( ++n < 25 )); then sleep 0.02; else sleep 0.5; fi
+    done
+    wait "$SYNC_PID"; rc=$?
+    SYNC_PID=""; SYNC_SAID="Code $rc"
+    return "$rc"
+}
+sync_copy() { sync_names "$1" "${1%/*}"; }                # $1 die Kopie: sie und ihr Ordner
+unsynced() { array_stopping || ((N_RSYNC_ERR++)); }       # ein Fehler – ausser, das Array stoppt
+
+# Die Kopie unter ihrem vorläufigen Namen geht wieder (die Quelle ist noch da) – ist die Quelle verschwunden, ist sie vielleicht die
+# letzte: dann bekommt sie ihren Namen. Hängt noch ein fsync, wird auch darauf nicht gewartet.
+drop_copy() {
+    [[ -n "$COPY_TMP" ]] || return 0
+    local -a cmd=(rm -f -- "$COPY_TMP")
+    [[ -f "$COPY_SRC" ]] || cmd=(mv -nT -- "$COPY_TMP" "$COPY_DEST")
+    COPY_TMP=""
+    if [[ -n "$SYNC_PID" ]]; then "${cmd[@]}" </dev/null >/dev/null 2>&1 9>&- & else "${cmd[@]}" 2>/dev/null; fi
 }
 
 # -----------------------
@@ -481,6 +545,7 @@ execute_move() {             # $1 Quelle, $2 Ziel-Disk, $3 rel_path, $4 retry?
     local src="$1" target_disk="$2" rel_path="$3" is_retry="${4:-false}"
     local src_disk="${PROOT[$src]}" dest="$target_disk$rel_path" size="${PSIZE[$src]}"
 
+    if halted; then return 1; fi
     if ! has_enough_space "$target_disk" "$size"; then
         if [[ "$is_retry" == true ]]; then
             ((N_FULL_FAILED++))
@@ -505,22 +570,54 @@ execute_move() {             # $1 Quelle, $2 Ziel-Disk, $3 rel_path, $4 retry?
         ((N_RSYNC_ERR++)); logf "ERROR mkdir: ${dest%/*}"; return 1
     fi
     # USO «sync» (2026-12-07): rsync --remove-source-files löscht die Quelle, während die Kopie noch im RAM liegt (kein fsync) –
-    # ein Stromausfall in den Sekunden danach kann die Datei auf beiden Seiten kosten. Darum drei Schritte: kopieren, die Kopie
-    # und ihren Ordner auf der Ziel-Disk syncen (nie ein globales sync), erst dann lässt rsync die Quelle gehen (zweiter Aufruf:
-    # nichts mehr zu übertragen, es prüft wie bisher selbst, dass die Quelle unverändert ist). Sync nicht bestätigt: die Quelle
-    # bleibt, nichts wird gelöscht – der nächste Lauf findet das Duplikat.
-    local step=rsync
-    if rsync -a "$src" "$dest" && { step=sync; sync_copy "$dest"; } && { step=rsync; rsync -a --remove-source-files "$src" "$dest"; }; then
-        ((N_MOVED++)); reserve_space "$target_disk" "$size"; logf "VERSCHOBEN: $src -> $dest"; size_shift "$rel_path" "$src_disk" "$target_disk" "$size"
-        PROOT["$dest"]="$target_disk"; PSIZE["$dest"]="$size"
-        return 0
-    elif [[ "$step" == sync ]]; then
-        ((N_RSYNC_ERR++)); logf "ERROR sync: $dest nicht als sicher auf der Disk bestätigt – Quelle bleibt, nichts gelöscht: $src"
-        return 1
-    else
-        ((N_RSYNC_ERR++)); logf "ERROR rsync: $src -> $dest"
+    # ein Stromausfall in den Sekunden danach kann die Datei auf beiden Seiten kosten. Und bleibt nach einem Fehler oder Abbruch eine
+    # unbestätigte Kopie unter dem richtigen Namen liegen, hält der nächste Lauf sie für das Original und löscht die gute Quelle als
+    # Duplikat (gleiche Grösse). Darum: kopieren unter einem vorläufigen Namen, der nie als Duplikat zählt (COPY_NAME, nicht im
+    # Index); syncen; erst dann der richtige Name (nie über eine Datei, die es inzwischen gibt) und der Ordner gesynct; und die Quelle
+    # geht nur, wenn sie noch ist, was sie vor der Kopie war, und die Kopie, was sie nach dem sync war (look).
+    local was copy="" why=""
+    COPY_TMP="${dest%/*}/$COPY_NAME"; COPY_SRC="$src"; COPY_DEST="$dest"
+    local tmp="$COPY_TMP"
+    rm -f -- "$tmp"                   # ein früherer Lauf wurde mitten in der Kopie beendet: seine Quelle ist noch da
+    was=$(look "$src")
+    if ! rsync -a "$src" "$tmp"; then
+        drop_copy; ((N_RSYNC_ERR++)); logf "ERROR rsync: $src -> $dest"
         return 1
     fi
+    if ! sync_copy "$tmp"; then
+        unsynced; why="ERROR sync: $dest nicht als sicher auf der Disk bestätigt ($SYNC_SAID)"
+    elif copy=$(look "$tmp"); [[ -z "$was" || -z "$copy" || "$(look "$src")" != "$was" ]]; then
+        ((N_RSYNC_ERR++)); why="ERROR verändert: $src während der Kopie"
+    elif ! mv -nT -- "$tmp" "$dest" || [[ -e "$tmp" ]]; then
+        ((N_RSYNC_ERR++)); why="ERROR mv: $dest gibt es inzwischen, oder die Kopie bekam ihren Namen nicht"
+    fi
+    if [[ -n "$why" ]]; then
+        drop_copy; logf "$why – Quelle bleibt, die Kopie geht: $src"
+        return 1
+    fi
+    if ! sync_names "${dest%/*}"; then
+        unsynced; why="ERROR sync: ${dest%/*} nicht als sicher auf der Disk bestätigt ($SYNC_SAID)"
+    elif [[ "$(look "$src")" != "$was" || "$(look "$dest")" != "$copy" ]]; then
+        ((N_RSYNC_ERR++)); why="ERROR verändert: $src oder $dest nach der Kopie"
+    fi
+    # den richtigen Namen zurück, solange die Kopie noch die eigene ist – sonst bleiben beide. Auch, wenn das sync des Ordners nicht
+    # zurückkam (an ihm wird jetzt nichts geändert, das könnte ebenso hängen): der Inhalt ist bestätigt, der nächste Lauf räumt auf
+    if [[ -n "$why" ]]; then
+        if [[ -z "$SYNC_PID" && -f "$src" && "$(look "$dest")" == "$copy" ]] && mv -nT -- "$dest" "$tmp"; then
+            drop_copy; logf "$why – Quelle bleibt, die Kopie geht: $src"
+        else
+            COPY_TMP=""; logf "$why – beide bleiben: $src und $dest"
+        fi
+        return 1
+    fi
+    COPY_TMP=""
+    if ! rm -f -- "$src"; then
+        ((N_RSYNC_ERR++)); logf "ERROR rm: $src (liegt jetzt doppelt, die Kopie ist sicher: $dest)"
+        return 1
+    fi
+    ((N_MOVED++)); reserve_space "$target_disk" "$size"; logf "VERSCHOBEN: $src -> $dest"; size_shift "$rel_path" "$src_disk" "$target_disk" "$size"
+    PROOT["$dest"]="$target_disk"; PSIZE["$dest"]="$size"
+    return 0
 }
 
 # -----------------------
@@ -692,6 +789,7 @@ echo "----------------------------------------"
 total=${#GROUP_LIST[@]}; current=0; last_base=""; N_FOLDERS=$total
 (( total == 0 )) && echo "   (keine Film-/Serienordner gefunden)"
 for group in "${GROUP_LIST[@]}"; do
+    if halted; then break; fi
     if stop_requested; then STOPPED=true; break; fi      # zwischen zwei Ordnern, nie mitten in einem
     ((current++))
     base="${group%/*}"
@@ -701,25 +799,31 @@ for group in "${GROUP_LIST[@]}"; do
     fi
     printf '   [%d/%d] %d%% - %s \033[K\r' "$current" "$total" "$(( 100 * current / total ))" "${group##*/}"
     process_group "$group"
+    if $HALT; then break; fi
     N_FOLDERS_DONE=$current
 done
 clear_line
 
 # RETRY (Queue)
-if ! $STOPPED && [[ ${#RETRY_SRC[@]} -gt 0 ]]; then
+if ! $STOPPED && ! $HALT && [[ ${#RETRY_SRC[@]} -gt 0 ]]; then
     echo "========================================"
     echo "🔄 RETRY (volle Disks, ${#RETRY_SRC[@]} Dateien)"
     echo "========================================"
     for i in "${!RETRY_SRC[@]}"; do
+        if halted; then break; fi
         if stop_requested; then STOPPED=true; break; fi
         execute_move "${RETRY_SRC[$i]}" "${RETRY_TGT[$i]}" "${RETRY_REL[$i]}" true
     done
 fi
+if $HALT && array_stopping; then STOPPED=true; fi        # USO: kam ein sync nicht zurück, ist das kein Halt, sondern ein Fehler
 
 echo ""
 if $STOPPED; then
     echo "⏸️  Angehalten auf Wunsch nach $N_FOLDERS_DONE von $total Ordnern (kein Deep Clean)."
     logf "ANGEHALTEN auf Wunsch nach $N_FOLDERS_DONE von $total Ordnern"
+elif $HALT; then
+    echo "❌ Abgebrochen nach $N_FOLDERS_DONE von $total Ordnern: ein sync kam nicht zurück ($SYNC_SAID, kein Deep Clean)."
+    logf "ABBRUCH nach $N_FOLDERS_DONE von $total Ordnern: ein sync kam nicht zurück ($SYNC_SAID)"
 else
     run_deep_clean
 fi
