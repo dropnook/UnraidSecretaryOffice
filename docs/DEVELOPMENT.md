@@ -1816,7 +1816,7 @@ The same thing has the same word on every desk and text; grammar follows the wor
 A USB disk with a ZFS pool (release 2.0.0, a target of kind `usb-zfs`) can lose its disk while the pool is imported. Measured
 on Unraid 7.4.1 / OpenZFS 2.4.4 (2026-12-07, briefs `usb-zfs-yank-probe.md`): the pool then stays «ONLINE» for the tools,
 reads from memory still answer, and everything that waits for a write to reach the disk — `zfs snapshot`, `zpool clear`,
-`zpool export`, rsync into it, a global `sync` — waits in the kernel, uninterruptible (state D), until the disk is back
+rsync into it, a global `sync` — waits in the kernel, uninterruptible (state D), until the disk is back
 (`zpool reopen`) or the server restarts. SIGKILL does not end such a process; `timeout`, PHP's `proc_close()` and a `$( )`
 wait for it for ever. So the office never asks such a pool anything it does not have to:
 
@@ -1842,8 +1842,11 @@ wait for it for ever. So the office never asks such a pool anything it does not 
   a file, never a pipe or `$( )` around the command itself.
 * **A step that was left behind is not cancelled.** When the disk returns, the waiting `zfs snapshot` completes. A snapshot's
   existence therefore proves nothing — see the probe report for what has to prove a complete run.
-* **Never a global `sync`.** It waits on every filesystem, the broken pool included (Unraid's own array stop hangs exactly
-  there). `sync -f <path>` on the filesystem that was written, with a limit.
+* **Never a global `sync`.** It waits on every filesystem, the broken pool included (Unraid's own array stop and start hang
+  exactly there, until the pool is reopened). `sync -f <path>` on the filesystem that was written, with a limit.
+* **Getting it back:** disk plugged in again → `zpool reopen <pool>` first (110 ms; everything that waited goes on, the
+  left-behind processes end) → `zpool clear` → scrub → export. `zpool clear` before the reopen hangs like the rest.
+  A pool that is imported but has nothing unwritten does not notice its disk is gone and blocks nothing.
 
 ### Server facts in full
 
