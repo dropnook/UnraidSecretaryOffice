@@ -541,9 +541,10 @@ function rsPlanKopiaPath(array $r, string $stamp, array $state, string $source, 
 
 /**
  * Which share holds the backup place, from his engine's data folder: the shared rule (lib/backupscript.php
- * backupPlaceShare() — the settings, else where the last runs wrote their packages, else the office's share)
+ * backupPlaceShare() — the settings, else where the last runs wrote their packages, else the office's share; never set up:
+ * the office's share when packages lie there)
  *
- * @return array{share: string, from: string}  from: settings | last_run | office_share
+ * @return array{share: string, from: string}  from: settings | last_run | office_share | packages
  */
 function rsPlaceShare(array $settings): array
 {

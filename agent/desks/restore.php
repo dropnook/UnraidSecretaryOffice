@@ -1064,13 +1064,15 @@ function rsEngine(array $settings): array
 
 /**
  * The backup place: where, whether its disk sleeps, and the local snapshots of its share (older packages); `from` says
- * whether the settings named it or — they are gone — the engine's last runs or the office's share (rsPlaceShare())
+ * whether the settings named it or — they are gone — the engine's last runs or the office's share (rsPlaceShare()). Never
+ * set up, only packages found there (`packages`): read only — his safety dumps go to his own folder, as with a pulled one
  */
 function rsPlace(array $settings, array &$ctx): array
 {
     ['share' => $share, 'from' => $from] = rsPlaceShare($settings);
     $base = backupDumpsPath($share);
-    $out = ['share' => $share, 'base' => $base, 'asleep' => false, 'found' => false, 'places' => [], 'from' => $from];
+    $out = ['share' => $share, 'base' => $base, 'asleep' => false, 'found' => false, 'places' => [], 'from' => $from]
+        + ($from === 'packages' ? ['safety' => rsData() . '/safety'] : []);
     if ($base === null) {
         return rsPlacePulled($out);
     }
@@ -1692,7 +1694,8 @@ function rsScan(): array
         'host'     => hostname(),
         'engine'   => $engine,
         'place'    => ['share' => $place['share'], 'base' => $place['base'], 'asleep' => $place['asleep'], 'found' => $place['found'], 'partner' => $place['partner'] ?? null,
-                       'from' => $place['from'] ?? 'settings',      // B42: not «settings» — the settings are gone, the place as the last runs had it
+                       'from' => $place['from'] ?? 'settings',      // B42: not «settings» — the settings are gone, the place as the last runs had it;
+                                                                    // «packages»: never set up here, found in the office's share
                        'snaps' => array_sum(array_map(fn ($p) => count($p['snaps']), $place['places']))],
         'kopia'    => rsKopia($engine, $settings),
         'compose_root' => rsComposeRoot(),
@@ -6069,14 +6072,15 @@ function rsFit(?array $state = null, ?array $lastRun = null, ?array $settings = 
     $settings ??= backupReadSettings(rsUbData() . '/settings.ini');
     $state ??= $GLOBALS['rs']['state'] ?? null;
     $lastRun ??= readJson(rsUbData() . '/state/last-run.json');
-    $base = backupDumpsPath(rsPlaceShare($settings)['share']);
+    ['share' => $share, 'from' => $from] = rsPlaceShare($settings);
+    $base = backupDumpsPath($share);
     $n = count($state['apps'] ?? []) + count($state['vms'] ?? []);
     // he looks at the agent's start and when asked: a real run that wrote packages since then counts too
     $pk = is_array($lastRun['packages'] ?? null) ? $lastRun['packages'] : [];
     if (!empty($pk['written']) && (int) ($lastRun['finished'] ?? 0) > (int) ($state['time'] ?? 0)) {
         $n = max($n, (int) ($pk['apps'] ?? 0) + (int) ($pk['vms'] ?? 0));
     }
-    if ($base !== null) {
+    if ($base !== null && ($n || $from !== 'packages')) {        // never set up, no app or VM in what lies there: never «he is set up»
         return $n ? fit(true, 'packages', ['n' => $n]) : fit(true, 'no_packages');
     }
     // a new server with a restore ticket: a gone server's copies wait at its partner — he pulls them

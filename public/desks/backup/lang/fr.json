@@ -1282,6 +1282,7 @@
   "pk.group": "Applis — leurs paquets",
   "pk.group_hint": "Les modèles ou fichiers compose et les dumps de chaque appli, dans {path}, protégés comme l'emplacement des sauvegardes. Les données des applis sont dans leurs partages.",
   "stat.pk_unset": "trouvés sans réglages",
+  "pk.found_new": "Je ne suis pas configuré ici, mais il y a des paquets dans {path} — je les montre seulement. Monsieur Restori peut les ramener ; fais-le avant ma première sauvegarde : elle peut les écraser.",
   "pk.found_unset": "Mes réglages ont disparu — j'ai trouvé ces paquets sans eux, dans {path}. Je les montre seulement jusqu'à ce que je sois configuré à nouveau (« Configurer… ») ; Monsieur Restori peut déjà les ramener.",
   "pk.kept": "ancien dump gardé",
   "pk.kept_hint": "Cette sauvegarde n'a pas pu le dumper (échec, ou le conteneur ne tournait pas) — le dernier bon dump reste dans le paquet, de la sauvegarde indiquée.",

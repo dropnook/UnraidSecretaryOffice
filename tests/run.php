@@ -90,6 +90,8 @@ putenv('OFFICE_GDB_DIR=' . TESTS_RUN_DIR . '/gdb');            // Jack Streamer'
 // Unraid's emcmd (it sends emhttpd a form — Jack Emby's «Switch the mover schedule off…») is never run by a test: any call
 // that names no stand-in of its own finds nothing here and is refused (jack-mover.php)
 putenv('OFFICE_EMCMD_BIN=' . TESTS_RUN_DIR . '/no-emcmd');
+// the packages in this server's own share are never a test's «found without settings» (backupPlaceHere(); testPlaceNewServer names its own)
+putenv('OFFICE_PLACE_MNT=' . TESTS_RUN_DIR . '/no-mnt');
 require dirname(__DIR__) . '/agent/agent.php';
 date_default_timezone_set('Europe/Zurich');
 
@@ -44276,6 +44278,11 @@ function testFlashDownload(): void
     file_put_contents("$tmp/settings.ini", "# x\n[general]\nserver = Tower\ndumps_share = media\n[share \"dumps_share\"]\ndumps_share = nope\n[general]\ndumps_share = UnraidSecretaryOffice\n");
     same('flash download: the place\'s share from the engine\'s settings ([general], the last value)', ['UnraidSecretaryOffice', ''],
         [apiFlashPlaceShare("$tmp/settings.ini"), apiFlashPlaceShare("$tmp/none.ini")]);
+    $from = fn (?string $f) => ['place' => ['from' => $f, 'share' => 'media']];
+    file_put_contents("$tmp/set.ini", "[general]\ndumps_share = media\n");
+    same('flash download: no settings.ini and packages found in the office\'s share — that share, never the one a state names; with settings theirs, else none',
+        ['UnraidSecretaryOffice', 'media', '', ''],
+        [apiFlashShare($from('packages'), "$tmp/none.ini"), apiFlashShare($from('packages'), "$tmp/set.ini"), apiFlashShare($from('last_run'), "$tmp/none.ini"), apiFlashShare(null, "$tmp/none.ini")]);
     $api = (string) file_get_contents(OFFICE_DIR . '/src/api.php');
     preg_match('/function apiFlashDownload\(\): never\n\{(.*?)\n\}\n/s', $api, $m);
     $fn = $m[1] ?? '';
@@ -46343,6 +46350,7 @@ function partnerTestOffice(string $root, string $pool = 'tank'): array
                       'OFFICE_PARTNER_BIN' => "$root/bin", 'OFFICE_VAR_INI' => "$root/var.ini", 'OFFICE_DISKS_INI' => "$root/disks.ini",
                       // never the host's own USO network (a test server in the lab joined: its usonet.cfg on the flash)
                       'USONET_FLASH' => "$root/usonet-flash", 'USONET_RUN' => "$root/usonet-run",
+                      'OFFICE_PLACE_MNT' => "$root/no-mnt",         // nor the host's own backup place
                       'PATH' => (string) getenv('PATH')]];
 }
 
@@ -70809,6 +70817,149 @@ function testPlaceReadersNoSettings(): void
 }
 
 /**
+ * 1.99.3, the scenario «server dead»: on a new server the share UnraidSecretaryOffice came back from Kopia first, as «Onto
+ * a new server» says — no settings.ini, no run. Mr. Restori offers the packages that lie there, Mr. Backupsy shows them;
+ * nothing of them is written. Without an engine's server/run.json (a folder, half of it, a foreign file): no place, as
+ * before. Played in a mount namespace of its own: /mnt, /boot and emhttp's files a fresh server's.
+ */
+function testPlaceNewServer(): void
+{
+    $tmp = hardeningTmp('placenew');
+    if (PHP_OS_FAMILY !== 'Linux' || posix_geteuid() !== 0 || !is_executable('/usr/bin/unshare')) {
+        check('new server: no mount namespace here - skipped', true);
+        return;
+    }
+    $put = function (string $f, string|array $c) use ($tmp): void {
+        @mkdir(dirname("$tmp/$f"), 0755, true);
+        file_put_contents("$tmp/$f", is_array($c) ? json_encode($c) : $c);
+    };
+    $file = fn (string $path, string $what, string $ct = '') => ['path' => $path, 'bytes' => 5, 'run' => '20261207-0430', 'what' => $what, 'container' => $ct];
+    $man = fn (string $kind, array $more) => ['interface' => 1, 'engine' => '2.86.1', 'kind' => $kind, 'run' => '20261207-0430', 'time' => 1796614200, 'host' => 'OldTower', 'result' => 'ok'] + $more;
+    $ct = fn (string $n, string $img, string $tpl, string $dir) => ['name' => $n, 'image' => $img, 'template' => $tpl,
+        'inspect' => ['Mounts' => [['Type' => 'bind', 'Source' => "/mnt/user/appdata/$dir", 'Destination' => '/config', 'RW' => true]]]];
+    $b = 'place/UnraidSecretaryOffice/backup';
+    $put("$b/apps/usot-db/manifest.json", $man('app', ['type' => 'template', 'name' => 'usot-db', 'folder' => 'usot-db', 'compose' => null,
+        'containers' => [$ct('usot-db', 'mariadb:11', 'my-usot-db.xml', 'usot-db')],
+        'dumps' => [['container' => 'usot-db', 'type' => 'mariadb', 'state' => 'ok', 'login' => 'root', 'password_var' => 'MARIADB_ROOT_PASSWORD', 'client' => 'mariadb']],
+        'files' => [$file('db/mariadb_usot-db_shop.sql.gz', 'dump', 'usot-db'), $file('my-usot-db.xml', 'template')]]));
+    $put("$b/apps/usot-db/db/mariadb_usot-db_shop.sql.gz", gzencode('-- dump'));
+    $put("$b/apps/usot-db/my-usot-db.xml", '<Container/>');
+    $put("$b/apps/usot-stack/manifest.json", $man('app', ['type' => 'compose', 'name' => 'usot-stack', 'folder' => 'usot-stack',
+        'compose' => ['project' => 'usot-stack', 'manager_dir' => 'usot-stack', 'working_dir' => '/boot/config/plugins/compose.manager/projects/usot-stack', 'config_files' => []],
+        'containers' => [$ct('usot-stack-web', 'nginx:1', '', 'usot-stack')], 'dumps' => [], 'files' => [$file('compose/docker-compose.yml', 'compose')]]));
+    $put("$b/apps/usot-stack/compose/docker-compose.yml", "services: {}\n");
+    $put("$b/vms/usot-vm/manifest.json", $man('vm', ['name' => 'usot-vm', 'folder' => 'usot-vm', 'xml' => 'usot-vm.xml', 'uuid' => 'b1f1ff15-a43c-43e1-a90c-1860defd7d61',
+        'disks' => [['target' => 'hdc', 'source' => '/mnt/user/domains/usot-vm/vdisk1.img', 'snapshot' => '', 'bytes' => 9, 'share' => 'domains']], 'files' => [$file('usot-vm.xml', 'xml')]]));
+    $put("$b/vms/usot-vm/usot-vm.xml", '<domain/>');
+    $put("$b/flash/manifest.json", $man('flash', ['files' => [$file('flash.tar.gz', 'flash')]]));
+    $put("$b/flash/flash.tar.gz", gzencode('flash'));
+    $put("$b/server/run.json", $man('server', ['files' => []]));
+    $put("$b/server/settings.ini", "[general]\ndumps_share = UnraidSecretaryOffice\n[kopia]\nenabled = yes\n[share \"appdata\"]\nmode = kopia\n");
+    $put("$b/server/shares/appdata.cfg", "shareUseCache=\"only\"\n");
+    // the fresh server: one pool, its shares; no office data, no settings, no run
+    $put('emhttp/shares.ini', implode('', array_map(fn ($n) => "[\"$n\"]\nname=\"$n\"\n", ['UnraidSecretaryOffice', 'appdata', 'domains'])));
+    $put('boot/config/ident.cfg', "NAME=\"NewTower\"\n");
+    foreach (['UnraidSecretaryOffice', 'appdata', 'domains'] as $n) {
+        $put("boot/config/shares/$n.cfg", "shareUseCache=\"only\"\nshareCachePool=\"cache\"\n");
+    }
+    $put('look.php', <<<'PHP'
+<?php
+define('AGENT_LIBRARY_ONLY', 1);
+define('OFFICE_WEB', __DIR__ . '/code/public');
+require __DIR__ . '/code/agent/agent.php';
+require __DIR__ . '/code/src/api.php';
+$tree = fn () => trim((string) shell_exec('cd /mnt/cache/UnraidSecretaryOffice && find . -printf "%p %s %T@ %i\n" | sort | md5sum'));
+$was = $tree();
+if (($argv[2] ?? '') === 'again') {               // the agent started again: its last state from the files
+    $GLOBALS['rs']['state'] = readJson(deskFile('restore'));
+    $GLOBALS['backup'] = readJson(deskFile('backup'));
+}
+$GLOBALS['backup']['dumps'] = ['kept'];
+$GLOBALS['backup']['packages'] = $pk = backupPackages([]);
+writeAtomic(deskFile('backup'), jsonEncode(['packages' => $pk]));
+$dumps = backupDumps();
+$s = rsScan();
+$plan = function (array $r): array {
+    try {
+        $p = rsPlan($r);
+        return ['blockers' => array_column($p['blockers'], 'key'), 'steps' => array_column($p['steps'], 'do')];
+    } catch (Problem $e) {
+        return ['problem' => $e->toArray()['key']];
+    }
+};
+$c = rsContext([]);
+echo "\n@@" . json_encode([
+    'place' => array_values(array_intersect_key($s['place'], ['share' => 1, 'base' => 1, 'found' => 1, 'from' => 1, 'asleep' => 1])),
+    'apps' => array_map(fn ($a) => [$a['name'], $a['type'], array_column($a['dumps'], 'file'), array_column($a['templates'], 'file'), $a['compose']['files'] ?? []], $s['apps']),
+    'vms' => array_map(fn ($v) => [$v['name'], $v['xml']], $s['vms']),
+    'shares' => array_column($s['server']['set']['shares'] ?? [], 'name'), 'flash' => $s['flash']['path'] ?? null,
+    'backup' => [$pk['from'], $pk['found'], array_column($pk['apps'], 'name'), array_column($pk['vms'], 'name')], 'dumps' => $dumps,
+    'stack' => $plan(['kind' => 'config', 'app' => 'usot-stack']), 'template' => $plan(['kind' => 'config', 'app' => 'usot-db']),
+    'safety' => isset(rsPlace([], $c)['safety']) ? str_replace(DATA_DIR, '', rsPlace([], $c)['safety']) : null,
+    'fit' => rsFit(null, [], null, ['zfs' => ['x'], 'btrfs' => []])['why'],
+    'fit0' => rsFit(['time' => 0], [], null, ['zfs' => ['x'], 'btrfs' => []])['why'],
+    'download' => apiFlashFile($s, apiFlashShare($s, BACKUP_DATA_DIR . '/settings.ini')) !== null,
+    'set' => [backupPlaceShare(['general' => ['server' => ['x']]]), backupPlaceShare(['general' => ['dumps_share' => ['Box']]])],
+    'readers' => [watchmanOfficeShares([]), clKeepNames('appdata', [['name' => 'backup', 'parts' => []]], [], '/mnt/user/system/uso')],
+    'untouched' => $was === $tree(),
+]) . "\n";
+PHP);
+    // $name: the data folder (kept between looks of the same name); $prep: a shell line on the pool before the look
+    $look = function (string $name, string $prep = '', bool $asleep = false, string $arg = '') use ($tmp, $put): array {
+        $put('emhttp/disks.ini', "[\"cache\"]\nname=\"cache\"\nrotational=\"1\"\nspundown=\"" . ($asleep ? '1' : '0') . "\"\n");
+        @mkdir("$tmp/data-$name", 0700, true);
+        @mkdir("$tmp/code", 0700);
+        // the code seen outside /mnt first (a working copy may lie there), then everything of this server covered
+        $sh = 'set -e; mount --bind "$2" "$1/code"; mount --bind "$1/boot" /boot; mount --bind "$1/emhttp" /var/local/emhttp; mount -t tmpfs tmpfs /mnt; mkdir /mnt/cache /mnt/user;'
+            . ' mount -t tmpfs tmpfs /mnt/cache; cp -a "$1/place/." /mnt/cache/; mkdir -p /mnt/cache/appdata /mnt/cache/domains; cd /mnt/cache/UnraidSecretaryOffice;'
+            . " $prep\n" . 'mount --bind /mnt/cache /mnt/user; cd /; exec "$3" "$1/look.php" x "$4"';
+        $env = ['OFFICE_DATA_DIR' => "$tmp/data-$name", 'OFFICE_RUN_DIR' => TESTS_RUN_DIR, 'OFFICE_TMP_DIR' => TESTS_RUN_DIR . '/private-tmp',
+                'OFFICE_EMCMD_BIN' => '/nonexistent', 'OFFICE_PLACE_MNT' => '', 'TZ' => (string) getenv('TZ'), 'PATH' => (string) getenv('PATH')];
+        [$exit, $out, $err] = runEnv(['/usr/bin/unshare', '--mount', '--propagation', 'private', '--', '/bin/sh', '-c', $sh, 'sh', $tmp, OFFICE_DIR, PHP_BINARY, $arg], $env, 120) + [2 => ''];
+        $at = strrpos($out, "\n@@");
+        $j = $at === false ? null : json_decode(trim(substr($out, $at + 3)), true);
+        return is_array($j) ? $j : ['place' => "no look ($exit): " . mb_substr("$out $err", -600)];
+    };
+    $place = '/mnt/user/UnraidSecretaryOffice/backup';
+    $apps = [['usot-db', 'template', ['db/mariadb_usot-db_shop.sql.gz'], ['my-usot-db.xml'], []], ['usot-stack', 'compose', [], [], ['docker-compose.yml']]];
+    $v = $look('a');
+    same('new server: no settings, no run, the share fetched back - Mr. Restori\'s place is there, found by its packages', ['UnraidSecretaryOffice', $place, false, true, 'packages'], $v['place']);
+    same('new server: … he lists the app with its dump and template, the stack with its compose file, the VM', [$apps, [['usot-vm', 'usot-vm.xml']]], [$v['apps'] ?? null, $v['vms'] ?? null]);
+    same('new server: … the gone server\'s shares and its flash archive (the download hands it out)', [['appdata'], "$place/flash/flash.tar.gz", true], [$v['shares'] ?? null, $v['flash'] ?? null, $v['download'] ?? null]);
+    same('new server: … the stack\'s compose file and the app\'s template can go back', [['blockers' => [], 'steps' => ['put']], ['blockers' => [], 'steps' => ['put']]], [$v['stack'] ?? null, $v['template'] ?? null]);
+    same('new server: … Mr. Backupsy shows them, found without settings', ['packages', true, ['usot-db', 'usot-stack'], ['usot-vm']], $v['backup'] ?? null);
+    same('new server: … nothing written there - the place as it was, safety dumps into his own folder', [true, '/restore/safety'], [$v['untouched'] ?? null, $v['safety'] ?? null]);
+    same('new server: … worth hiring for the packages; none of them an app or VM: never «he is set up»', ['packages', 'with_backup'], [$v['fit'] ?? null, $v['fit0'] ?? null]);
+    same('new server: … a settings.ini that names no place, or another: the settings decide, as before', [['share' => '', 'from' => 'settings'], ['share' => 'Box', 'from' => 'settings']], $v['set'] ?? null);
+    same('new server: … the Night Watchman\'s shares and Ms. Dustdevil\'s kept names as before', [['UnraidSecretaryOffice'], []], $v['readers'] ?? null);
+
+    // the pool asleep: never looked into - what he saw before stays; never seen before: no place claimed
+    $z = $look('a', '', true, 'again');
+    same('new server: the pool asleep - not looked at, the packages as last seen, no run folder looked for either', [['UnraidSecretaryOffice', $place, true, false, 'packages'], $apps, ['kept']],
+        [$z['place'], $z['apps'] ?? null, $z['dumps'] ?? null]);
+    same('new server: … asleep and never seen - no place, as before', ['', null, false, false, 'settings'], $look('asleep', '', true)['place']);
+
+    // no real packages: as before - an office simply never set up
+    foreach (['an empty share' => 'rm -rf backup', 'empty folders' => 'rm -rf backup; mkdir -p backup/apps backup/vms backup/server', 'server/ not back yet' => 'rm -rf backup/server',
+              'a run.json of something else' => 'echo "{\"run\":\"20261207-0430\",\"host\":\"x\"}" > backup/server/run.json',
+              'half of run.json' => 'head -c 60 backup/server/run.json > r; mv r backup/server/run.json',
+              'still in Kopia\'s restore folder' => 'mkdir -p restore/kopia/UnraidSecretaryOffice; mv backup restore/kopia/UnraidSecretaryOffice/'] as $what => $prep) {
+        $n = $look('none-' . substr(md5($what), 0, 6), $prep);
+        same("new server: no packages ($what) - no place, no app, no VM, as before", [['', null, false, false, 'settings'], [], [], ['settings', false, [], []], 'with_backup'],
+            [$n['place'], $n['apps'] ?? null, $n['vms'] ?? null, $n['backup'] ?? null, $n['fit'] ?? null]);
+    }
+
+    // the pages: never «the settings are gone» on a server that never had any
+    $rjs = (string) file_get_contents(OFFICE_WEB . '/desks/restore/desk.js');
+    $bjs = (string) file_get_contents(OFFICE_WEB . '/desks/backup/desk.js');
+    check('new server (page): both desks say it in words of its own; the Offsite tile and step 4 say he can\'t look into Kopia yet; the flash archive shown',
+        str_contains($rjs, "state.place.from === 'packages') callout(T('notice.found_new', { path: state.place.base }), true);\n  else if (")
+        && str_contains($bjs, "pk.from === 'packages' ? T('pk.found_new', { path: pk.base })") && str_contains($rjs, "T(engine().settings === false ? 'kg.unset' : 'kg.off')")
+        && str_contains($rjs, "e.settings === false && f.kopia ? role('kg.unset') : null") && str_contains($rjs, "(state.place || {}).from === 'packages' ? 'tar'"));
+    hardeningRm($tmp);
+}
+
+/**
  * Ms. Dustdevil clears away what nobody uses — what something still needs can't be chosen at all (2026-10-12, Benj's
  * finding: a VM's disk in use could be ticked, «In die Abstellkammer…» offered the red «Trotzdem…»). A template whose
  * container exists, an appdata folder, a VM's folder or disk image in use: no checkbox to tick, a title saying what to do,
@@ -78080,7 +78231,7 @@ $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlan
                       'testBackupPackages', 'testBackupKopiaItems', 'testBackupKopiaSplitTags', 'testBackupLayoutRules', 'testBackupPlaceArchives', 'testBackupKopiaWord', 'testBackupNewLocal', 'testBackupNewLocalOffice', 'testBackupPlace', 'testSetupUnfold', 'testSetupFilter', 'testSetupTiles', 'testSetupFirstPlace', 'testBackupPlaceOffer', 'testSetupAsleepKept', 'testSetupGoneApp', 'testSetupStoppedKept', 'testSetupNoDocker', 'testSetupBom', 'testSetupDupKey', 'testSetupUntrusted', 'testSetupKopiaGone', 'testSetupDockerOffKeeps', 'testSetupOldUserScript', 'testSetupPoolGone', 'testBackupPresets', 'testBackupSkip', 'testBackupVmOrder', 'testBackupVmWarn', 'testBackupBtrfsBrake', 'testPartnerAtOnce', 'testBackupArrayStop', 'testBackupPruneOwn', 'testBackupKopiaAutostart', 'testBackupKopiaOrder', 'testAgentBackupHooks', 'testBackupRecoverNotes', 'testDataTrust', 'testBackupScheduledUnset', 'testBackupNotifyLang', 'testBackupNotifyItems', 'testNotifyPlain', 'testJackStreamerName', 'testRetentionPartner', 'testOfficeHome', 'testBackupEpipe', 'testBackupPartnerPhase', 'testBackupInside', 'testBackupPartnerOffice', 'testBackupReview172', 'testBackupFlashNever', 'testPartnerEnded', 'testBackupAnewChoice', 'testPartnerStaleName', 'testBackupAsleep', 'testBackupAsleepOffice', 'testIcons', 'testIconSquare', 'testRestore', 'testRestoreJobs', 'testRestoreRunCard', 'testJobStale', 'testJobSilentRuns', 'testNoWallWaits', 'testRestoreVmFit', 'testRestoreVmForeign', 'testRestoreStack', 'testSetupMakeDataset', 'testSetupMakeFolder', 'testRestoreShares', 'testRestoreSnapsHold', 'testRestorePaths', 'testRestoreBrowse', 'testRestoreNextcloud', 'testRestoreFindings', 'testRestoreDatabases', 'testRestoreDbStopped', 'testRestoreNames', 'testRestoreInUse', 'testRestoreSettled', 'testRestoreUnfinished', 'testRestoreAcls', 'testRestoreArrayStopWhy', 'testRestoreMeasuring', 'testRestorePutbackDb', 'testRestoreConfigNoTemplate', 'testRestoreDrill', 'testDrillSqliteAppIndex', 'testDrillShareFile', 'testDrillImageData', 'testSnapRead', 'testDrillSnapRead', 'testRenameFree', 'testRestorePartner', 'testRestoreMoveGuide', 'testPartnerTicket', 'testPartnerDoorDocs', 'testPartnerRepair', 'testPartnerStart', 'testWatchmanTicket', 'testPartnerSendBack', 'testWatchmanPartner', 'testWatchmanNet', 'testWatchmanNetIpsFamilies', 'testWatchmanNetMikrotik', 'testSnapshotPartner', 'testSnapshotBusy', 'testVmOrphans', 'testCleanupPartner', 'testLogsPartner', 'testAdvisor', 'testAdvisorDockerOff', 'testAdvisorInstall', 'testAdvisorOldTemplate', 'testAdvisorRecord', 'testAdvisorObjectLock', 'testAdvisorPartnerGuide', 'testLogsTour', 'testTruthLogsWatch', 'testLogsRules', 'testLogsPlugins', 'testLogsMine', 'testLogsFilters', 'testLogsFiltersPage', 'testWatchWakesPage', 'testWatchmanWakes', 'testWatchmanWakeExpected', 'testWatchmanWakeTrail', 'testMetrics', 'testWatchmanCats', 'testWatchmanTiles', 'testWatchmanScope', 'testWatchmanGreet', 'testWatchmanRules', 'testWatchmanKnown', 'testWatchmanSettings', 'testWatchmanRules6a', 'testWatchmanRules6b', 'testWatchmanRules6c', 'testWatchmanRules6d', 'testWatchmanRules6e', 'testWatchmanRules6f', 'testWatchmanRules6g', 'testWatchmanFrom195', 'testWatchmanRelearn', 'testWatchmanStandRender', 'testWatchmanPageBars', 'testWatchmanRulesNew', 'testWatchmanJournal', 'testWatchmanBookMore', 'testWatchmanVuln', 'testWatchmanVulnRanges', 'testWatchmanVulnPhp', 'testWatchmanVulnNvd', 'testWatchmanVulnBackoff', 'testWatchmanVulnRouters', 'testWatchmanVulnSoftware', 'testWatchmanVulnHonest', 'testWatchmanVulnLetters', 'testWatchmanVulnLook', 'testWatchmanVulnHome', 'testWatchmanVulnAdvisories', 'testWatchmanVulnAdvisoryLines', 'testWatchmanVulnPacing', 'testWatchmanVulnCredits', 'testWatchmanHot', 'testLogsigns', 'testWatchmanSigns', 'testWatchmanHw', 'testWatchmanCpuFaults', 'testWatchmanWear', 'testWatchmanHwBookMore', 'testWatchman', 'testWatchmanGone', 'testWatchmanSerious', 'testWatchmanTeamLeadOne', 'testWatchmanSeriousUndo', 'testWatchmanAtUserScript', 'testWatchmanSched', 'testWatchmanOffice', 'testWatchmanOwnCron', 'testWatchmanFlow', 'testWatchmanFlowPull', 'testWatchmanFlowGone', 'testWatchmanFlowFiles', 'testWatchmanPosture', 'testWatchmanPrivilegedStopped', 'testWatchmanSnaps', 'testWatchmanHost', 'testWatchmanStartFiles', 'testWatchmanGateway', 'testWatchmanNight', 'testWatchmanBoot', 'testNightUi', 'testJobGuard', 'testComposeBuilds', 'testUnraidPath', 'testExclusive', 'testWatchmanGoLines', 'testWatchmanFlowSources', 'testWatchmanNetMikrotikBook', 'testAdvisorMikrotikGuide', 'testDashboardJobs', 'testBackupKopiaOrphans', 'testBackupOldSourcesPage', 'testKopiaEmptied', 'testKopiaEmptiedCache', 'testBackupFutureFiles', 'testKopiaLockGuard', 'testBackup74Polish', 'testBackupAppShare', 'testSetupLeftUnsaved', 'testTipNeverKept', 'testSilentControlsMore', 'testBackupAsleepNoMust', 'testSetupUnknownKey', 'testBackupVolumeCache', 'testBackupGonePackage', 'testBackupMovedPackage', 'testSetupApplyHonest', 'testSetupViaShare', 'testSetupTravelPicture', 'testBackupTruthProtection', 'testBackupTruthShares', 'testBackupResults', 'testRestoreTruthChips', 'testSetupOwnDatasetApply', 'testBackupNcOpen', 'testBackupPausedStopped', 'testSetupSearch', 'testBackupPlaceVerdict', 'testWatchmanFlowGuess', 'testWatchmanGuessMore', 'testBackupLastRunEnded', 'testOffsiteReach', 'testDockerSilent', 'testKopiaHang', 'testKopiaWatch', 'testWatchmanHold', 'testBackupBatchH', 'testBackupRetention',
                       'testWhereAfterWatchman', 'testWhereVmStop', 'testWhereVmMigratable', 'testWhereTunables', 'testBackupSparse', 'testWhereTakeOver', 'testWhereDesk', 'testWhereProtectionTruth', 'testWhereCronTruth', 'testWhereMoverAdvice', 'testSpace', 'testWhereMap', 'testCleanupSizesUnknown', 'testArrayStoppedDataDir', 'testWhereBuilding', 'testCleanupTick', 'testCleanupJobCap', 'testCleanupJobSameResult', 'testStaffMerged', 'testStaffOrder', 'testHireWith', 'testHireNeeds', 'testMovedDesk', 'testMigrateJackId', 'testMigrateMediaCache', 'testMigrateWakes', 'testSupporter', 'testLeftovers', 'testOfficeLanguage', 'testThemeSwitch', 'testSizeSwitch', 'testApiLook', 'testLookPage', 'testLookOldRun', 'testUpdateNotice', 'testReportDialog', 'testSearchPlaces', 'testSearchItems', 'testSearchGuides', 'testApiGzip', 'testFlashDownload', 'testWatchmanApiDoor', 'testCaretakerApi', 'testCaretakerNetworks', 'testSetupMessages', 'testDriftCodes', 'testIconStacks', 'testPartnerPairing', 'testPartnerUsonetSimple', 'testPartnerAddress', 'testPartnerWatch', 'testPartnerGone', 'testPartnerRelease', 'testPartnerUnits', 'testPartnerTolerant', 'testMigrate', 'testBackupReplan', 'testBackupPairsReplan', 'testUnraidTested', 'testCronBack', 'testPlgGuard', 'testCleanEnv', 'testPlgInstall', 'testWatchmanRoundWait', 'testPlgRemove', 'testBackupLetGo', 'testBackupAbortAsked', 'testJackSetupFresh', 'testApiGetOffline', 'testSupporterList', 'testReportDialogImages', 'testReportDialogDiagnostics', 'testReportDialogOwnWords', 'testReportDialogDesk',
                       'testRestoreReviewPaths', 'testRestoreSharesTick', 'testBackupSharesTick', 'testBackupRunEnded', 'testRestoreGapsPage', 'testRestoreGapsAgent', 'testRestoreGapsSwap', 'testRestoreShareUnlisted', 'testRestoreGapsLibvirt', 'testRestoreReviewJob', 'testRestoreReviewForeign', 'testRestoreReviewPeek',
-                      'testFlockShfs', 'testBackupOneMinute', 'testStrictSettings', 'testRestoreClientEcho', 'testWatchBookView', 'testWatchFilter', 'testWatchBookNoteSome', 'testWatchmanAtPlugin', 'testWatchmanAtLeft', 'testWatchmanBootNoise', 'testWatchmanAtOnce', 'testWatchmanAtTold', 'testWatchmanAtWhat', 'testParityWhy', 'testCleanupVolumes', 'testHiddenStoreroom', 'testFilterWords', 'testFilterBar', 'testOfficeJobScheduleNext', 'testBackupTiles', 'testBackupPartnerEta', 'testJackLastRunDuringRun', 'testJackListLost', 'testJackPoolTileBudget', 'testJackThemes', 'testSnapPoolSplit', 'testTruthRestPages', 'testSnapArrayDisks', 'testTilesMediaPages', 'testCleanupInUseLocked', 'testCleanupOrphanDatasets', 'testPlaceReadersNoSettings', 'testCleanupSnapOnly', 'testCleanupSnapKept', 'testCleanupDrillCopies', 'testStaleShares', 'testSkipPlaces', 'testCleanupSkipGreeting', 'testCleanupTiles', 'testRestoreTiles', 'testTilesConvention', 'testSections', 'testLights', 'testDeskPages', 'testScheduleTile', 'testTourSchedules', 'testUsoNetPin', 'testUsoNetRule', 'testUsoNetStatus', 'testFanboyLook'],
+                      'testFlockShfs', 'testBackupOneMinute', 'testStrictSettings', 'testRestoreClientEcho', 'testWatchBookView', 'testWatchFilter', 'testWatchBookNoteSome', 'testWatchmanAtPlugin', 'testWatchmanAtLeft', 'testWatchmanBootNoise', 'testWatchmanAtOnce', 'testWatchmanAtTold', 'testWatchmanAtWhat', 'testParityWhy', 'testCleanupVolumes', 'testHiddenStoreroom', 'testFilterWords', 'testFilterBar', 'testOfficeJobScheduleNext', 'testBackupTiles', 'testBackupPartnerEta', 'testJackLastRunDuringRun', 'testJackListLost', 'testJackPoolTileBudget', 'testJackThemes', 'testSnapPoolSplit', 'testTruthRestPages', 'testSnapArrayDisks', 'testTilesMediaPages', 'testCleanupInUseLocked', 'testCleanupOrphanDatasets', 'testPlaceReadersNoSettings', 'testPlaceNewServer', 'testCleanupSnapOnly', 'testCleanupSnapKept', 'testCleanupDrillCopies', 'testStaleShares', 'testSkipPlaces', 'testCleanupSkipGreeting', 'testCleanupTiles', 'testRestoreTiles', 'testTilesConvention', 'testSections', 'testLights', 'testDeskPages', 'testScheduleTile', 'testTourSchedules', 'testUsoNetPin', 'testUsoNetRule', 'testUsoNetStatus', 'testFanboyLook'],
           'hardening' => ['testRequestTypes', 'testRunDirLeftovers', 'testRunDirCrashLoop', 'testRunDirLink', 'testRunDirBudget', 'testDeskLoadOrder', 'testRunDirAudit', 'testRunDirRunCap', 'testRunDirReport', 'testFirstHome', 'testSafeWrites', 'testAgentRestarted', 'testHeartbeat', 'testDoorbell', 'testAgentClock', 'testAgentZone', 'testAgentZoneChange', 'testHostAtRequeue', 'testHouseDockerSilent', 'testDockerBackLook', 'testDockerGeneration', 'testDockerOffSaid', 'testBackupTruthRest', 'testUncheckedIsNeither', 'testDoneOnlyWhenDone', 'testStaleSaid', 'testDockerGuard', 'testNotifyToldLately', 'testHostLaunchAtd', 'testCleanupStoreroomDisks', 'testCleanupPurgeEnds', 'testSnapshotRecord', 'testTrashManifest', 'testJackPaths', 'testAnchors', 'testUpdateClean', 'testOfficeReleaseNotes', 'testOfficeAutoUpdate', 'testAdvisorSecrets', 'testSupporterKeys', 'testPartnerDoor', 'testPartnerQuota', 'testPartnerAside', 'testReport', 'testReportImages', 'testReportDiagnostics', 'testReportSlots', 'testReportDiagScrub', 'testReportStatus', 'testReportWatch', 'testReportInbox', 'testRunnerNames', 'testSnapshotIds', 'testAgentHired', 'testSupporterClaim', 'testUsoNetKeys', 'testUsoNetScript', 'testUsoNetJoin', 'testHostShell', 'testOnlyOfficeCron'],
           'strings' => ['testStrings', 'testUnraidWords', 'testNoNightWords'],
           'fanboy' => ['testFanboyPublic', 'testFanboyMetrics', 'testCaretakerNewcomers', 'testFanboyNoWrite', 'testFanboyDetect', 'testFanboySituations', 'testFanboyIdentity', 'testFanboyReport', 'testFanboyHints', 'testFanboyPage',

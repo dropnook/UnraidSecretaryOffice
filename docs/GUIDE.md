@@ -153,8 +153,12 @@ When a server is gone or replaced, Mr. Restori's *Onto a new server* lists the s
    - From a partner: install the office, the Team Lead's *Start from a partner's copy…*, the partner answers with a
      restore ticket. Mr. Restori pulls the backup place first.
    - From offsite: install Kopia with the same *Container Path*, connect it to the same repository (its password from
-     your password manager), restore the backup place's share, then install the office.
-4. **Then the normal way.** Everything else comes back through Mr. Restori's rows.
+     your password manager), restore the backup place's share, then install the office. Mr. Restori finds the packages
+     in the share `UnraidSecretaryOffice` (folder `backup`) without any setup. In another share he finds them only once
+     Mr. Backupsy is set up with that share as his backup place.
+4. **Then the normal way.** Everything else comes back through Mr. Restori's rows. As long as Mr. Backupsy isn't set up
+   here, data from offsite comes back in Kopia itself. Bring back what you need before his first backup: it can
+   overwrite the packages.
 5. **What does not come back:** a share or VM with only local snapshots comes back empty. The section names them.
 
 ## Partner offices

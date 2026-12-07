@@ -2146,7 +2146,7 @@ function backupDumps(): array
 {
     $dumps = [];
     $settings = backupReadSettings(BACKUP_DATA_DIR . '/settings.ini');
-    if (backupPlaceAsleep($settings)) {
+    if (backupPlaceAsleep($settings, backupPlaceShare($settings)['share'])) {       // the place found without settings, too
         return $GLOBALS['backup']['dumps'] ?? [];     // never wake a disk to look
     }
     $dir = backupDumpsDir();
@@ -2235,8 +2235,8 @@ function backupPathAsleep(string $path, array $settings, array $asleep): bool
  * which are stale (written by an earlier run than the last one, e.g. an app that is gone or no
  * longer backed up — the engine never deletes them), the server's and the flash's package, and how
  * many run folders of older engines still lie there. Not read while the share's disk sleeps. The place by the shared rule
- * (backupPlaceShare(): the settings — gone, where the last runs wrote, else the office's share); `from` says which, the
- * page says «found without settings» for any but `settings` (read only: nothing is set aside from there).
+ * (backupPlaceShare(): the settings — gone, where the last runs wrote, else the office's share; never set up, the office's
+ * share when packages lie there); `from` says which, the page says «found without settings» for any but `settings` (read only: nothing is set aside from there).
  */
 function backupPackages(array $settings, ?string $data = null): array
 {

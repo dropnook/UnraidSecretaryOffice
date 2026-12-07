@@ -419,7 +419,9 @@ function notices() {
   else if (state.place.asleep) callout(T('notice.asleep', { path: state.place.base }), false);
   else if (!state.place.found) callout(T('notice.no_packages', { path: state.place.base }), false);
   // B42: Mr. Backupsy's settings are gone — the place as his last runs had it (agent: rsPlaceShare())
-  if (e.found && state.place.base && state.place.from && state.place.from !== 'settings') callout(T('notice.settings_gone', { path: state.place.base }), true);
+  // never set up here, only packages in the office's share (a new server, fetched back from offsite): that — nothing is «gone»
+  if (e.found && state.place.base && state.place.from === 'packages') callout(T('notice.found_new', { path: state.place.base }), true);
+  else if (e.found && state.place.base && state.place.from && state.place.from !== 'settings') callout(T('notice.settings_gone', { path: state.place.base }), true);
   if (state.place.partner) callout(T('notice.place_partner', { name: state.place.partner.name, when: date(state.place.partner.time), path: state.place.base }), false);
   // a restore going on: no banner — its run card stands in the row's place (placeRunCard())
   if (!runningJob() && otherHolder()) callout(T('notice.busy_' + otherHolder()), true);
@@ -1840,7 +1842,7 @@ function kopiaSection() {
   const k = kopia();
   const s = sectionBox(T('kopia'), T('kopia_sub'), { place: 'kopia' });
   if (!k.enabled) {
-    s.appendChild(el('p', 'callout', T('kg.off')));
+    s.appendChild(el('p', 'callout', T(engine().settings === false ? 'kg.unset' : 'kg.off')));
     s.appendChild(adviserLink());
     return s;
   }
@@ -2061,7 +2063,8 @@ function keptMoments(p, u) {
 
 // ------------------------------------------------------------------ the flash (2026-10-25: a user couldn't find its archive)
 /** How Mr. Backupsy keeps the flash: tar (an archive in the backup place), snapshot (a boot pool's snapshots), off */
-const flashMode = () => ((state.flash_backup || {}).mode || (state.engine || {}).flash || 'off');
+// (found without a setup, on a new server: the archive that lies there, whatever the mode was)
+const flashMode = () => (state.flash && (state.place || {}).from === 'packages' ? 'tar' : (state.flash_backup || {}).mode || (state.engine || {}).flash || 'off');
 
 /**
  * «The flash»: the newest archive — when, how big, where it lives (here, offsite with the place's share, at a partner in the
@@ -2349,7 +2352,8 @@ function moveSection() {
     role(f.kopia ? 'move.s3_kopia' : 'move.s3_nokopia', { root: kopiaRoot(), place: (state.server && state.server.set && state.server.set.place) || state.place.share || 'UnraidSecretaryOffice' }),
     f.kopia ? kopiaRootNote() : null, f.kopia ? adviserLink() : null);
   partners().filter((p) => p.kind === 'ticket').forEach((p) => ticketBlock(box, p));
-  step(T('move.s4'), T('move.s4_text'));
+  // without a setup here he can't look into Kopia: the data from offsite comes back there
+  step(T('move.s4'), T('move.s4_text'), e.settings === false && f.kopia ? role('kg.unset') : null);
   const lost = f.lostShares.length || f.lostVms.length;
   step(T('move.s5'), T(lost ? 'move.s5_text' : 'move.s5_none', { name: f.asSet ? f.asSet.name : state.host || '?' }),
     f.asSet ? role('move.s5_as_set', { name: f.asSet.name, when: date(f.asSet.when) }) : null,
