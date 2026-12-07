@@ -79486,6 +79486,8 @@ SH);
     $disk('sdea', ['serial' => 'WX11A2B3C4D5', 'model' => 'Elements 25A3']);
     $launched = [];
     file_put_contents("$tmp/fx/next-uuid", 'f0f0f0f0-1111-2222-3333-444444444444');
+    @mkdir(DATA_DIR, 0755, true);           // the log lives there (a run of only this test may come first)
+    clearstatcache();
     $logAt = (int) @filesize(AGENT_LOG);
     $r = $fmt(['disk' => $key('sdea'), 'name' => 'USB-Disk WD']);
     $id = (string) ($r['id'] ?? '');
