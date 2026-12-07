@@ -157,6 +157,7 @@
   "errors.target_unknown": "Este destino no se conoce (ya) — recarga la página.",
   "errors.target_absent": "El disco USB de este destino no está conectado. Conéctalo e inténtalo de nuevo.",
   "errors.target_mounted_elsewhere": "El disco USB está montado en otro sitio ({path}) — por Unassigned Devices o a mano. Desmóntalo allí y deja apagado su montaje automático: la secretaría lo monta ella misma.",
+  "errors.target_twins": "Dos discos conectados tienen el mismo identificador ({disks}): uno es una copia del otro. Mientras ambos estén conectados, la secretaría no usa ninguno. Desconecta la copia.",
   "errors.target_mount_failed": "No se pudo montar el disco USB en {path}. El registro de la secretaría dice qué respondió el servidor.",
   "errors.target_ram_files": "Hay archivos en la memoria del servidor en {path}, el lugar donde la secretaría monta este disco USB. Se escribieron mientras el disco no estaba montado. No se monta nada encima. No están en el disco: borra lo que hay en {path}, o reinicia el servidor, y vuelve a intentarlo.",
   "errors.target_not_mounted": "El disco USB no está montado ahora mismo — no se escribió nada.",

@@ -30,7 +30,7 @@ declare(strict_types=1);
  * Every mount of a target's disk - to write, to read, for a look - has TARGET_MOUNT_OPTS: the disk may be lent, found or
  * edited by hand; nosymfollow keeps a link on it from leading a copy or a delete onto this server.
  *
- * $ctx (the tests' own places): root, uuid_dir, mounts, var_ini, state, lsblk (its JSON), disks_ini.
+ * $ctx (the tests' own places): root, uuid_dir, mounts, var_ini, state, lsblk (its JSON), disks_ini, sys_block, sys_xfs.
  */
 
 const TARGET_ROOT     = '/mnt/addons/' . BACKUP_OFFICE_SHARE . '/targets';
@@ -42,6 +42,13 @@ const TARGET_ID_RE    = '/^[0-9a-f]{8}$/D';
 const TARGET_MOUNT_OPTS = 'noatime,nodev,nosuid,noexec,nosymfollow';
 /** A mount, an unmount may take so long (s) — then it is left (a disk pulled, a bridge that hangs) */
 const TARGET_MOUNT_WAIT = 60;
+/**
+ * Writing out (sync, umount) is waited for as long as the disk MOVES (targetDiskCounters()): left only when nothing moved
+ * for TARGET_STILL seconds - longer than the kernel's own five tries of 30 s and a reset of the bridge - or after
+ * TARGET_WRITE_MAX seconds in all (the engine's UB_TGT_STILL, UB_TGT_WRITE_MAX).
+ */
+const TARGET_STILL     = 300;
+const TARGET_WRITE_MAX = 3600;
 /** Disks under this size are not offered as a target (a stick, a card) */
 const TARGET_MIN_BYTES = 32 * 1024 ** 3;
 
@@ -99,12 +106,138 @@ function targetMountedElsewhere(string $dev, string $own, array $ctx = []): ?str
 }
 
 /**
- * The marker on a mounted target disk, in exactly the office's shape — null without one (or a link, or another shape).
- * In files mode also: at most 4096 bytes, and `folder` is one name (TARGET_FOLDER_RE) - a path is built from it.
+ * The partitions that carry this filesystem's UUID right now: those udev remembers (lsblk - no disk is read) and $dev, the one the link names. More than
+ * one: a clone is plugged in too. Its marker, its id and its folder are the original's, and /dev/disk/by-uuid names
+ * whichever came last - then neither is touched. null: not to be told.
+ *
+ * @return list<string>|null
+ */
+function targetTwins(string $fsUuid, string $dev, array $ctx = []): ?array
+{
+    $raw = targetLsblk($ctx);
+    $j = $raw === null ? null : json_decode($raw, true);
+    if (!is_array($j) || !is_array($j['blockdevices'] ?? null)) {
+        return null;
+    }
+    $out = [basename($dev) => true];
+    $walk = function (array $devs) use (&$walk, &$out, $fsUuid): void {
+        foreach (array_filter($devs, 'is_array') as $d) {
+            if (is_string($d['uuid'] ?? null) && $d['uuid'] !== '' && strcasecmp($d['uuid'], $fsUuid) === 0 && is_string($d['name'] ?? null)) {
+                $out[(string) preg_replace('/[^A-Za-z0-9._-]/', '', $d['name'])] = true;
+            }
+            $walk((array) ($d['children'] ?? []));
+        }
+    };
+    $walk($j['blockdevices']);
+    return array_map('strval', array_keys($out));
+}
+
+/**
+ * What a partition and its disk have COMPLETED so far (sysfs `stat`: requests and sectors read, written and discarded,
+ * caches flushed) - one text, another one whenever anything was finished. Not in it: what is only under way (`in_flight`
+ * and the times that go on running with it): behind a stalled bridge requests stay in flight, the times grow, and
+ * nothing is completed. null: not to be had.
+ */
+function targetDiskCounters(string $dev, array $ctx = []): ?string
+{
+    $out = '';
+    $at = realpath(($ctx['sys_block'] ?? '/sys/class/block') . '/' . basename($dev));            // …/block/sdb/sdb1: PHP itself would take «sdb1/..» for the folder of the links
+    if ($at === false) {
+        return null;
+    }
+    foreach ([$at, dirname($at)] as $i => $d) {                // the partition's, and the disk's (the flushes are counted there)
+        $v = preg_split('/\s+/', trim((string) @file_get_contents("$d/stat", false, null, 0, 512))) ?: [];
+        if ($i === 0 && count($v) < 11) {
+            return null;
+        }
+        $out .= implode('.', array_map(fn ($i) => $v[$i] ?? '', [0, 2, 4, 6, 11, 13, 15])) . '|';
+    }
+    return $out;
+}
+
+/** A command that writes a disk out: waited for while the disk moves (TARGET_STILL), without its counters TARGET_MOUNT_WAIT - run()'s answer */
+function targetRunMoving(array $cmd, string $dev, array $ctx = []): array
+{
+    $last = targetDiskCounters($dev, $ctx);
+    if ($last === null) {
+        return run($cmd, (int) ($ctx['mount_wait'] ?? TARGET_MOUNT_WAIT));
+    }
+    $t0 = $moved = hrtime(true) / 1e9;
+    $look = (int) ($ctx['look_every'] ?? 5);
+    return run($cmd, $look, RUN_OUT_MAX, function () use (&$last, &$moved, $t0, $dev, $ctx, $look): int {
+        if (function_exists('houseDockerPulse')) {
+            houseDockerPulse();                              // the agent waits here, and it is alive
+        }
+        $now = hrtime(true) / 1e9;
+        $c = targetDiskCounters($dev, $ctx);
+        if ($c !== null && $c !== $last) {
+            [$last, $moved] = [$c, $now];
+        }
+        return $c !== null && empty($GLOBALS['formatStop']) && $now - $moved < ($ctx['still'] ?? TARGET_STILL) && $now - $t0 < ($ctx['write_max'] ?? TARGET_WRITE_MAX) ? $look : 0;
+    });
+}
+
+/**
+ * «May be unplugged», proven: nothing mounts this partition any more, and the kernel's XFS has let go of it
+ * (/sys/fs/xfs/<partition> is there for as long as the filesystem lives - also detached, also in another mount
+ * namespace, also with a file still open; given a few seconds). Not to be asked: not proven. The tests without a place
+ * of their own for it ($ctx['sys_xfs']) have stand-ins for mount, and no kernel to ask.
+ */
+function targetReleased(string $dev, string $mount, array $ctx = []): bool
+{
+    $xfs = $ctx['sys_xfs'] ?? (isset($ctx['bin']) || targetTestRun() ? null : '/sys/fs/xfs');
+    if (targetMountSource($mount, $ctx) !== null || targetMountedElsewhere($dev, $mount, $ctx) !== null || ($xfs !== null && !is_dir($xfs))) {
+        return false;
+    }
+    for ($until = hrtime(true) + 5e9; $xfs !== null; usleep(200000)) {
+        clearstatcache();
+        if (!file_exists("$xfs/" . basename($dev))) {
+            break;
+        }
+        if (hrtime(true) > $until) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * A read or a write of a mounted disk with a limit (runApart()) - $lost when nothing answered in time. A path that is no
+ * mount of a disk's (the tests' folders) is read right here.
+ */
+function targetApart(string $mount, callable $f, mixed $lost = null): mixed
+{
+    if (!str_starts_with($mount, '/mnt/') && empty($GLOBALS['targetApart'])) {
+        return $f();
+    }
+    try {
+        return runApart($f, (int) ($GLOBALS['targetApartWait'] ?? TARGET_MOUNT_WAIT));
+    } catch (ApartLost $e) {
+        logLine("Target disk at $mount: " . $e->getMessage());
+        return is_callable($lost) ? $lost() : $lost;
+    }
+}
+
+/** A folder on a mounted disk, seen to be empty. One that can't be listed, or is none: not empty */
+function targetFolderEmpty(string $mount, string $dir): bool
+{
+    return targetApart($mount, fn () => is_dir($dir) && !is_link($dir) && is_array($l = @scandir($dir)) && count($l) === 2, false);
+}
+
+/**
+ * The marker on a mounted target disk, in exactly the office's shape — null without one (or a link, or another shape, or
+ * a disk that does not answer). In files mode also: at most 4096 bytes, and `folder` is one name (TARGET_FOLDER_RE) - a
+ * path is built from it.
  *
  * @return array{v: int, id: string, mode: string, server_id: string, server_name: string, created: string, repo: ?string, folder: ?string}|null
  */
 function targetMarkerRead(string $mount): ?array
+{
+    return targetApart($mount, fn () => targetMarkerHere($mount));
+}
+
+/** ... read right here (targetMarkerRead() gives it a limit) */
+function targetMarkerHere(string $mount): ?array
 {
     $file = "$mount/" . TARGET_MARKER;
     clearstatcache(true, $file);
@@ -167,7 +300,9 @@ function targetMarkerWrite(string $id, string $mount, ?string $repo = null, arra
     if ($folder !== null) {
         $m['folder'] = $folder;
     }
-    writeAtomic("$mount/" . TARGET_MARKER, json_encode($m, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n", 0644, 0, 0);
+    targetApart($mount, function () use ($mount, $m): void {
+        writeAtomic("$mount/" . TARGET_MARKER, json_encode($m, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n", 0644, 0, 0);
+    }, fn () => throw new Problem('target_mount_failed', ['path' => $mount]));
     return $m;
 }
 
@@ -249,7 +384,7 @@ function targetBusyFree(mixed $h): void
 
 /**
  * Mounts a target's disk at its mount point (XFS; read-only for a reader). The caller holds the target's lock. Refuses
- * (Problem): not plugged in (target_absent), mounted elsewhere (target_mounted_elsewhere: path), something else at its
+ * (Problem): not plugged in (target_absent), two disks with its UUID (target_twins: which), mounted elsewhere (target_mounted_elsewhere: path), something else at its
  * mount point (target_mount_failed), files in the RAM folder underneath (target_ram_files: never mounted over, never
  * deleted from here). Already mounted from that partition: left as it is. Returns the mount point.
  */
@@ -257,6 +392,11 @@ function targetMount(string $id, string $fsUuid, bool $readOnly = false, array $
 {
     $mount = targetMountPoint($id, $ctx);
     $dev = targetPartition($fsUuid, $ctx) ?? throw new Problem('target_absent');
+    $twins = targetTwins($fsUuid, $dev, $ctx);
+    if ($twins === null || count($twins) > 1) {
+        logLine("Target $id: " . ($twins === null ? 'lsblk did not say which disks carry its UUID' : 'more than one disk carries its UUID (' . implode(', ', $twins) . ')') . ' - neither is touched');
+        throw $twins === null ? new Problem('target_mount_failed', ['path' => $mount]) : new Problem('target_twins', ['disks' => implode(', ', $twins)]);
+    }
     $else = targetMountedElsewhere($dev, $mount, $ctx);
     if ($else !== null) {
         throw new Problem('target_mounted_elsewhere', ['path' => $else]);
@@ -353,8 +493,9 @@ function targetPlugged(array $ctx = []): array
 }
 
 /**
- * Unmounts a target's disk: synced and unmounted, each with its limit; busy or over the limit: detached lazily, never
- * waited for. true = unmounted for real («may be unplugged»), false = only detached, or still there. The caller's
+ * Unmounts a target's disk: synced and unmounted, each waited for while the disk moves (targetRunMoving()); busy or given
+ * up: detached lazily. true = «may be unplugged»: written out without an error, unmounted, and the filesystem gone from
+ * the kernel (targetReleased()); false = anything less. The caller's
  * Kopia calls have ended (they are synchronous) - a disk is never detached under a Kopia still writing there, it
  * would make its folders anew in the RAM folder underneath. After a detach the mount folder stays (the engine's
  * target_unmount: the same rule).
@@ -362,20 +503,30 @@ function targetPlugged(array $ctx = []): array
 function targetUnmount(string $id, array $ctx = []): bool
 {
     $mount = targetMountPoint($id, $ctx);
-    if (targetMountSource($mount, $ctx) === null) {
+    $dev = targetMountSource($mount, $ctx);
+    if ($dev === null) {
         @rmdir($mount);
         return true;
     }
-    if (!targetMountIsReadOnly($mount, $ctx)) {
-        run([targetBin('sync', $ctx), '-f', $mount], TARGET_MOUNT_WAIT);        // nothing to sync on a read-only mount (a reader's)
-    }
-    [$exit] = run([targetBin('umount', $ctx), $mount], TARGET_MOUNT_WAIT);
-    if ($exit !== 0) {
-        run([targetBin('umount', $ctx), '-l', $mount], 20);
-        logLine("Target $id: its disk was busy - detached lazily ($mount)");
+    $s = targetMountIsReadOnly($mount, $ctx) ? [0, '', ''] : targetRunMoving([targetBin('sync', $ctx), '-f', $mount], $dev, $ctx);      // nothing to sync on a read-only mount (a reader's)
+    // a sync left behind waits in the kernel with the disk open: an unmount could only wait with it
+    $u = runWasLeft($s) ? $s : targetRunMoving([targetBin('umount', $ctx), $mount], $dev, $ctx);
+    if ($u[0] !== 0) {
+        if (targetMountSource($mount, $ctx) !== null) {
+            run([targetBin('umount', $ctx), '-l', $mount], 20);
+        }
+        logLine("Target $id: its disk was " . (runWasLeft($u) ? 'not written out in time' : 'busy') . " - detached lazily ($mount)");
         return false;
     }
     @rmdir($mount);
+    if ($s[0] !== 0) {
+        logLine("Target $id: the server could not write everything to its disk - " . substr(trim($s[2]), 0, 200));
+        return false;
+    }
+    if (!targetReleased($dev, $mount, $ctx)) {
+        logLine("Target $id: its disk is unmounted, but the server still holds its filesystem - not to be unplugged yet ($dev)");
+        return false;
+    }
     return true;
 }
 
@@ -538,6 +689,9 @@ const TARGET_PT_COUNTED = ['dos', 'gpt', 'PMBR'];
 /** What is read at a disk's start and at its end for «nothing but zeros» - the start well past where a first partition begins */
 const TARGET_ZERO_HEAD = 16 << 20;
 const TARGET_ZERO_BYTES = 1 << 20;
+/** ... and so many pieces spread evenly over everything between (a disk whose first 100 MB were overwritten still holds its data behind them) */
+const TARGET_ZERO_SPOTS = 256;
+const TARGET_ZERO_SPOT  = 1 << 16;
 /**
  * Where a first partition usually begins (bytes): LBA 63 (the old DOS start), 64 (Unraid's), 2048 (every current
  * tool) - on 512-byte and on 4K sectors. A disk whose table is gone still has its filesystem THERE, untouched, and
@@ -770,7 +924,8 @@ function targetDiskFacts(array $ctx = []): array
  * use for a stick, kept here in the core's own words), under 32 GB, a disk that is a
  * backup target of this server already, anything mounted (swap too), anything something sits on (holders: dm-crypt,
  * LVM, md) or another process has open (preclear, dd - `by` names it), a member of an imported ZFS pool, a VM's disk
- * - by a disk source or, of a running VM, by USB passthrough -, a disk udev gave no by-id name; and EVERY disk while
+ * - by a disk source or, of a running VM, by USB passthrough -, a disk udev gave no by-id name, a disk a formatting's
+ * tool was left behind on ($ctx['held'], by by-id name - until that process is gone, whatever the disk is used for else); and EVERY disk while
  * one of the server's own lists could not be read (no_facts - targetDiskFacts()'s `blind`). (The boot stick, a card reader's empty slot and what Unraid has assigned are not
  * even listed: targetUsbDisks().)
  *
@@ -828,6 +983,9 @@ function targetDiskExcluded(array $d, array $facts, array $ctx = []): ?array
         }
     }
     $byId = targetDiskById($d['name'], $ctx);
+    if ($byId !== null && isset($ctx['held'][$byId])) {
+        return $no('in_use', ['by' => (string) $ctx['held'][$byId]]);
+    }
     foreach (array_merge($names, $byId !== null ? [$byId] : []) as $n) {
         if (isset($facts['vm']['devs'][$n])) {
             return $no('vm_disk', ['vm' => $facts['vm']['devs'][$n]]);
@@ -932,8 +1090,8 @@ function targetDiskOldStarts(string $node, int $size, array $ctx = []): ?array
 }
 
 /**
- * A disk's size and whether its start (from byte $from to TARGET_ZERO_HEAD) and - $tail - its last MiB hold nothing
- * but zeros, read through one handle (the formatting's own, held and locked; a look opens one for the moment).
+ * A disk's (or a partition's) size and whether its start (from byte $from to TARGET_ZERO_HEAD), TARGET_ZERO_SPOTS pieces
+ * spread over what follows and - $tail - its last MiB hold nothing but zeros, read through one handle (the formatting's own, held and locked; a look opens one for the moment).
  * `hash`: of what was read when it is NOT all zeros - the disk's content, for its key (two disks behind the same
  * bridge name and serial are told apart by it); null when zeros. null: not readable.
  *
@@ -952,6 +1110,11 @@ function targetDiskZero(string $node, mixed $h = null, int $from = 0, bool $tail
             return null;
         }
         $spans = [[min($from, $size), min(TARGET_ZERO_HEAD, $size)]];
+        $last = $size - TARGET_ZERO_BYTES - TARGET_ZERO_SPOT;                    // the last MiB is $tail's (a table's backup lies there)
+        for ($i = 1; $last > TARGET_ZERO_HEAD && $i <= TARGET_ZERO_SPOTS; $i++) {
+            $at = TARGET_ZERO_HEAD + intdiv(intdiv($last - TARGET_ZERO_HEAD, TARGET_ZERO_SPOTS) * $i, 4096) * 4096;
+            $spans[] = [$at, $at + TARGET_ZERO_SPOT];
+        }
         if ($tail && $size > TARGET_ZERO_HEAD) {
             $spans[] = [max(TARGET_ZERO_HEAD, $size - TARGET_ZERO_BYTES), $size];
         }
@@ -963,6 +1126,7 @@ function targetDiskZero(string $node, mixed $h = null, int $from = 0, bool $tail
             }
             for (; $at < $end; $at += strlen($buf), $n++) {
                 $want = min(1 << 20, $end - $at);
+                runApartBeat(TARGET_MOUNT_WAIT);
                 for ($buf = ''; strlen($buf) < $want && !feof($h);) {
                     $chunk = fread($h, $want - strlen($buf));
                     if ($chunk === false || $chunk === '') {
@@ -990,6 +1154,28 @@ function targetDiskZero(string $node, mixed $h = null, int $from = 0, bool $tail
     }
 }
 
+/**
+ * A filesystem mkfs never finished: its superblock still says «in progress» (sb_inprogress, set by its first write,
+ * cleared by its last). No kernel mounts such a filesystem - nobody can have put a file on it since. Read from the
+ * partition itself; anything else, or not readable: false.
+ */
+function targetXfsInProgress(string $node): bool
+{
+    $b = @file_get_contents($node, false, null, 0, 512);
+    return is_string($b) && strlen($b) === 512 && str_starts_with($b, 'XFSB') && $b[126] === "\x01";
+}
+
+/**
+ * Is an XFS's log clean (`xfs_logprint -t`: «state: <CLEAN>»)? The look mounts without a log replay, so on a disk that was
+ * pulled while mounted a file can exist that only the log knows - a top seen to be empty then proves nothing. Not
+ * answered, not understood, no such tool: not clean.
+ */
+function targetXfsLogClean(string $node, array $ctx = []): bool
+{
+    [$exit, $out] = run([targetBin('xfs_logprint', $ctx), '-t', $node], 60);
+    return $exit === 0 && preg_match_all('/\bstate:\s*<([A-Z]+)>/', $out, $m) === 1 && $m[1][0] === 'CLEAN';
+}
+
 /** What a signature is, for the page's sentence: a filesystem (its name), or what makes a disk part of something */
 function targetSigKind(string $type): string
 {
@@ -1009,25 +1195,34 @@ function targetSigKind(string $type): string
  * The verdict on one USB disk (concept §5's table), read only. $d: one of targetUsbDisks(), not excluded
  * (targetDiskExcluded() - nothing of it is mounted). $h: the formatting's handle (the race guard reads through it).
  *
- *   empty       why blank: no partition table, no signature, the first 16 MiB and the last MiB nothing but zeros
+ * The one rule over all of it: «empty» means looked at and SEEN to be empty. A look that failed, ran into its limit or
+ * could not be mounted is never `empty` and never `unfinished` (the two states that are formatted without a further
+ * word) - it is `unreadable`, or a state that asks. The table of all verdicts: docs/DEVELOPMENT.md.
+ *
+ *   empty       why blank: no partition table, no signature, the first 16 MiB, 256 pieces over the whole disk and the
+ *               last MiB nothing but zeros
  *               why table_empty: a partition table (MBR, GPT) without a partition, no other signature, nothing but
- *               zeros from the first MiB's end to 16 MiB
+ *               zeros from the first MiB's end to 16 MiB and in those pieces
  *               - and for both: nothing libblkid knows where a first partition usually begins (TARGET_OLD_STARTS)
  *   uso         the office's own: ONE partition, XFS, label USO-xxxx, the marker on it (read through a read-only
  *               mount without log replay) - `uso` says whose (targetMarkerWhose()), the server's name, since when,
  *               when it was last written to. Formatted only on the user's word for exactly that.
  *   unfinished  a formatting of this server's that did not end (its journal, $ctx['journals']: this disk by its by-id
  *               name and size, wiped, never written to targets.ini) and the disk as it left it: one partition named
- *               and placed as the office makes it, with no signature, or with the office's XFS without a marker (or
- *               that formatting's own, naming no repository) and nothing in the repository's folder or any other one
- *   leftover    no partition, no signature anywhere looked at - but not zeros: what `wipefs -a` leaves of a
- *               partition table, a precleared disk, or data nothing recognises (an encrypted volume without a header
- *               looks the same). Never «empty»; formatted only on the user's own word for exactly that, and the key
+ *               and placed as the office makes it, and in it
+ *               - no signature and nothing but zeros (start, pieces, end); or
+ *               - the office's XFS that mkfs never finished (targetXfsInProgress()); or
+ *               - the office's XFS, looked at, its log clean, `bare`: nothing at the top but that formatting's own
+ *                 marker without a repository and its empty folders.
+ *   leftover    no partition - or only such an unfinished one -, no signature anywhere looked at, but not zeros: what
+ *               `wipefs -a` leaves of a partition table, a precleared disk, or data nothing recognises (an encrypted
+ *               volume without a header looks the same). Never «empty»; formatted only on the user's own word for exactly that, and the key
  *               binds what was read (`mark`: the content's hash).
  *   foreign     anything else - `found` names it: a filesystem (also an empty one), a partition with or without a
  *               signature, LUKS, BitLocker, a RAID or LVM member, a ZFS member, the filesystem of a partition whose
  *               table is gone (old_fs), a partition table of a kind nobody can count (table). Never formatted.
- *   unreadable  a tool did not answer, or the kernel and the disk disagree: nothing is said, nothing formatted.
+ *   unreadable  a tool did not answer, the kernel and the disk disagree, or an XFS with the office's label could not be
+ *               looked at: nothing is said, nothing formatted.
  *
  * `mark`: everything the verdict rests on, for the disk's key (targetDiskKey()) - a change of any of it between the
  * look and the formatting refuses the formatting.
@@ -1126,23 +1321,39 @@ function targetDiskVerdict(array $d, array $ctx = [], mixed $h = null): array
     if ($one !== null) {
         $x = count($one['sigs']) === 1 && $one['sigs'][0]['type'] === 'xfs' && preg_match('/^USO-[0-9a-f]{4}$/D', $one['sigs'][0]['label'])
             && preg_match('/^[0-9A-Fa-f-]{4,64}$/D', $one['sigs'][0]['uuid']) ? $one['sigs'][0] : null;
-        $look = $x === null ? null : (isset($ctx['markers'])
-            ? (isset($ctx['markers'][$x['uuid']]) ? ['last_write' => null] + targetLookContent((string) $ctx['markers'][$x['uuid']]) : null)
-            : targetLookFacts(targetDevNode($parts[0]['name'], $ctx), $x['uuid'], $ctx));
-        $marker = $look['marker'] ?? null;
-        // ... and nothing a backup could have left: the journal never reached targets.ini, the marker names no
-        // repository, the repository's folder is empty, and so is every other folder (an unencrypted disk's copies) - else
-        // it is the office's disk WITH copies (uso: its own word)
-        $bare = ($marker === null || $marker['repo'] === null) && (int) ($look['repo_files'] ?? 0) === 0 && (int) ($look['copies'] ?? 0) === 0;
+        $at = targetDevNode($parts[0]['name'], $ctx);
         // a formatting of this server's that did not end: the partition as the office names and places it, and its journal
+        $left = null;
         foreach (array_filter((array) ($ctx['journals'] ?? []), 'is_array') as $j) {
             $label = 'USO-' . substr((string) ($j['id'] ?? ''), 0, 4);
-            if (preg_match(TARGET_ID_RE, (string) ($j['id'] ?? '')) && ($j['wiped'] ?? null) === true && ($j['result'] ?? '') !== 'done' && ($j['in_targets'] ?? null) !== true && $bare
-                && ($j['disk']['by_id'] ?? null) === targetDiskById($d['name'], $ctx)
-                && ($j['disk']['size'] ?? null) === $d['size'] && $one['entry'] === $label && $one['start'] === 2048
-                && ((!$one['sigs']) || ($x !== null && $x['label'] === $label && ($marker === null || $marker['id'] === $j['id'])))) {
-                return ['state' => 'unfinished', 'found' => [], 'unfinished' => (string) $j['id']] + $out;
+            if (preg_match(TARGET_ID_RE, (string) ($j['id'] ?? '')) && ($j['wiped'] ?? null) === true && ($j['result'] ?? '') !== 'done' && ($j['in_targets'] ?? null) !== true
+                && ($j['disk']['by_id'] ?? null) === targetDiskById($d['name'], $ctx) && ($j['disk']['size'] ?? null) === $d['size']
+                && $one['entry'] === $label && $one['start'] === 2048 && (!$one['sigs'] || ($x !== null && $x['label'] === $label))) {
+                $left = (string) $j['id'];
+                break;
             }
+        }
+        $unfinished = ['state' => 'unfinished', 'found' => [], 'unfinished' => $left] + $out;
+        if ($left !== null && !$one['sigs']) {
+            // no filesystem in it - and what there is, is read: zeros, or it asks like any disk that isn't blank
+            $z = targetDiskZero($at);
+            if ($z === null || $z['size'] !== $parts[0]['size']) {
+                return $out;
+            }
+            $out['mark'][] = ['zero', $z['zero'], $z['hash']];
+            return $z['zero'] ? ['mark' => $out['mark']] + $unfinished
+                : ['state' => 'leftover', 'found' => [['kind' => 'data', 'type' => '', 'label' => '', 'part' => 1, 'size' => $parts[0]['size']]]] + $out;
+        }
+        if ($left !== null && targetXfsInProgress($at)) {
+            return $unfinished;
+        }
+        $look = $x === null ? null : (isset($ctx['markers']) ? targetLookContent((string) ($ctx['markers'][$x['uuid']] ?? '/nonexistent')) : targetLookFacts($at, $x['uuid'], $ctx));
+        if ($look !== null && !$look['seen']) {
+            return $out;                                     // the office's label, and nobody saw what is on it
+        }
+        $marker = $look['marker'] ?? null;
+        if ($left !== null && $look !== null && $look['bare'] && ($marker === null || $marker['id'] === $left) && targetXfsLogClean($at, $ctx)) {
+            return $unfinished;
         }
         if ($x !== null && $marker !== null && $x['label'] === 'USO-' . substr($marker['id'], 0, 4)) {
             $out['mark'][] = ['marker', $marker['id'], $marker['server_id'], $marker['mode']];
@@ -1204,7 +1415,12 @@ function targetDiskCandidates(bool|string $wake = false, array $ctx = []): array
             $out[] = ['asleep' => true] + $row;
             continue;
         }
-        $v = targetDiskVerdict($d, $ctx);
+        try {
+            $v = runApart(fn () => targetDiskVerdict($d, $ctx), TARGET_MOUNT_WAIT);             // a disk that does not answer keeps nobody waiting
+        } catch (ApartLost $e) {
+            logLine("A USB disk ({$d['name']}) could not be looked at: " . $e->getMessage());
+            $v = ['state' => 'unreadable', 'why' => null, 'found' => [], 'uso' => null, 'unfinished' => null, 'mark' => []];
+        }
         // the office's disk that is a target here already, whatever udev remembered of its UUID
         foreach ($v['state'] === 'uso' ? $facts['targets'] : [] as $id => $t) {
             if (($t['kind'] ?? '') === 'usb' && strcasecmp((string) ($t['fs_uuid'] ?? ''), $v['uso']['fs_uuid']) === 0) {

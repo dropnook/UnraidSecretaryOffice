@@ -532,25 +532,28 @@ restored_release() {
 # finds «files in RAM» at the mount folder. So:
 #   - a target someone holds (state/target-<id>/busy, flock - the engine's step, a reader): left alone - its holder
 #     lets the disk go itself once its Kopia has ended (the engine: target_storage_close);
-#   - nobody holds it: unmounted (5 s at most - emhttp waits for this script);
-#   - busy all the same: detached lazily only when no Kopia process works through that target's config file (an
-#     orphan of a killed run) - else left mounted too. The mount folder stays after a detach.
+#   - nobody holds it: unmounted (5 s at most - emhttp waits for this script; umount_soon: one that waits in the kernel
+#     with a dead disk is left behind, also SIGKILL does not end it and `timeout` would wait with it);
+#   - busy all the same: a Kopia target (it has a config file) is detached lazily when no Kopia process works through
+#     that file (an orphan of a killed run) - else left mounted too. The mount folder stays after a detach. An unencrypted
+#     target, or one targets.ini doesn't name: never detached - nobody can tell here who still writes there.
 # A disk left mounted here keeps nothing of the array busy (a USB disk under /mnt/addons, RAM); the engine's next run
 # lets it go (targets_stale_release). Nothing mounted there - nothing done (one read of /proc/mounts).
-# target_writers <mount> -> the processes that carry the mount, or something below it, in their arguments (rsync, cp, rm, sync)
-target_writers() {
-    local d p a
-    for d in /proc/[0-9]*; do
-        p=${d#/proc/}
-        [[ "$p" != "$$" && "$p" != "$BASHPID" ]] || continue
-        while IFS= read -r -d '' a; do
-            [[ "$a" == "$1" || "$a" == "$1"/* ]] && { echo "$p"; break; }
-        done 2>/dev/null <"$d/cmdline"
-    done 2>/dev/null
-    return 0
+umount_soon() { # <mount point> - 0 = unmounted, 2 = left behind (still going on in the kernel), else umount's own answer
+    local pid st i
+    umount "$1" </dev/null >/dev/null 2>&1 &
+    pid=$!
+    for (( i = 0; i < 60; i++ )); do
+        st=""; { read -r st <"/proc/$pid/stat"; } 2>/dev/null
+        st=${st##*) }; st=${st%% *}
+        [[ -z "$st" || "$st" == Z ]] && { wait "$pid" 2>/dev/null; return; }
+        (( i == 50 )) && { disown "$pid" 2>/dev/null; kill -9 "$pid" 2>/dev/null; }
+        sleep 0.1
+    done
+    return 2
 }
 targets_release() {
-    local root=$TARGETS_ROOT mnt id ub busy writer p cfg pat n=0
+    local root=$TARGETS_ROOT mnt id ub busy cfg pat rc n=0
     [[ "$root" == /?* && "$root" != *[[:space:]]* && "$root" != */ ]] || return 0
     while IFS= read -r mnt; do
         mnt=${mnt//\\040/ }
@@ -562,18 +565,13 @@ targets_release() {
             echo "$(date '+%F %T') array stopping: the backup target $id is in use (its lock is held) - whoever uses its disk lets it go itself ($mnt)" >>"$LOG"
             continue
         fi
-        if timeout -k 1 5 umount "$mnt" 2>/dev/null; then
+        umount_soon "$mnt"; rc=$?
+        if (( rc == 0 )); then
             rmdir "$mnt" 2>/dev/null
             n=$((n + 1))
             continue
-        fi
-        # an unencrypted disk: rsync, cp or rm of a killed run still at work there holds the writers' lock (backup/lib/files.sh files_lock)
-        # or names the mount in its arguments - a disk is never detached under a writer
-        writer="$ub/state/target-$id/writer"; p=""
-        if [[ "$id" =~ ^[0-9a-f]{8}$ && -f "$writer" && ! -L "$writer" ]] && ! flock -n "$writer" true 2>/dev/null; then p=1
-        elif [[ -n "$(target_writers "$mnt")" ]]; then p=1; fi
-        if [[ -n "$p" ]]; then
-            echo "$(date '+%F %T') array stopping: a copy still writes to the backup target $id - its disk stays mounted ($mnt)" >>"$LOG"
+        elif (( rc == 2 )); then
+            echo "$(date '+%F %T') array stopping: the disk of the backup target $id does not answer - its unmount is left behind ($mnt)" >>"$LOG"
             continue
         fi
         # busy, and nobody holds the target: a Kopia still writing there (its client gone) must never lose its disk
@@ -582,7 +580,11 @@ targets_release() {
             cfg=$(awk -v id="$id" '/^[[:space:]]*\[/ { g = ($0 ~ ("^[[:space:]]*\\[target \"" id "\"\\][[:space:]]*$")); next }
                                    g && /^[[:space:]]*config[[:space:]]*=/ { v = substr($0, index($0, "=") + 1); gsub(/^[[:space:]]+|[[:space:]]+$/, "", v); print v; exit }' "$ub/targets.ini" 2>/dev/null)
         fi
-        if [[ "$cfg" =~ ^/[A-Za-z0-9._/-]+$ ]]; then pat="--config-file=${cfg//./\\.}( |\$)"; else pat="--config-file=[^ ]*$id"; fi
+        if [[ ! "$cfg" =~ ^/[A-Za-z0-9._/-]+$ ]]; then
+            echo "$(date '+%F %T') array stopping: the disk of the backup target $id is still in use - it stays mounted ($mnt)" >>"$LOG"
+            continue
+        fi
+        pat="--config-file=${cfg//./\\.}( |\$)"
         if pgrep -f -- "$pat" >/dev/null 2>&1; then
             echo "$(date '+%F %T') array stopping: a Kopia process still works on the backup target $id - its disk stays mounted ($mnt)" >>"$LOG"
             continue

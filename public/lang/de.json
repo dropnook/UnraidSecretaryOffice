@@ -157,6 +157,7 @@
   "errors.target_unknown": "Dieses Backup-Ziel ist nicht (mehr) bekannt — lade die Seite neu.",
   "errors.target_absent": "Die USB-Disk dieses Backup-Ziels ist nicht angesteckt. Steck sie an und versuch es noch einmal.",
   "errors.target_mounted_elsewhere": "Die USB-Disk ist woanders eingehängt ({path}) — durch Unassigned Devices oder von Hand. Häng sie dort aus und lass ihr Automount aus: Das Sekretariat hängt sie selbst ein.",
+  "errors.target_twins": "Zwei angeschlossene Disks haben dieselbe Kennung ({disks}): Eine ist eine Kopie der anderen. Solange beide stecken, benutzt das Sekretariat keine. Zieh die Kopie ab.",
   "errors.target_mount_failed": "Die USB-Disk liess sich nicht unter {path} einhängen. Im Protokoll des Sekretariats steht, was der Server geantwortet hat.",
   "errors.target_ram_files": "Unter {path} liegen Dateien im Arbeitsspeicher des Servers – dort, wo das Sekretariat diese USB-Disk einhängt. Sie wurden geschrieben, als die Disk nicht eingehängt war. Darüber wird nichts eingehängt. Sie liegen nicht auf der Disk: Lösch, was unter {path} liegt, oder starte den Server neu, dann versuch es noch einmal.",
   "errors.target_not_mounted": "Die USB-Disk ist gerade nicht eingehängt — es wurde nichts geschrieben.",

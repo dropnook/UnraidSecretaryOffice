@@ -12,6 +12,9 @@
 #        to target_files_phase (lib/files.sh). An engine without that file never opens or mounts such a disk and says so.
 #        Every mount of a target's disk has nosymfollow. mount, umount and sync of it go through ub_left_run: a command
 #        the kernel does not let end (a USB bridge that stalls) is left behind, never waited for, and holds no lock.
+#        Writing a target's disk out is waited for while the disk moves (ub_left_wait); «may be unplugged» only when it is
+#        proven (target_released); two disks with one UUID: neither is touched (target_twins); an unencrypted disk is
+#        never detached; a last sync with an error fails the copy.
 #   2.91 A USB target's disk gone WHILE Kopia uploads (Kopia does not end on a dead disk: it reads the whole source and
 #        fails every pack): kopia_one's wait loop looks at the disk every UB_ARRAY_LOOK seconds (lib/common.sh
 #        target_gone_look - links and the mounts file only, never a read of the disk); gone for UB_TGT_GONE_CONFIRM

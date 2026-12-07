@@ -41,9 +41,20 @@ declare(strict_types=1);
  * yet, so the page never hears of it (`modes`) and the API and the job refuse it (target_format_mode) - but for a
  * tester who, as root on the server, made the switch RUN_DIR/format-files.test (RAM: gone at the next restart).
  *
+ * Nothing it does can keep the engine's lock (release 2.0.0, piece 5): the disk's work is done apart (runApart(): a child
+ * that has given up the lock's handle and the target's), and the job itself only waits - with a limit for every step.
+ * A tool or a child that SIGKILL does not end (it waits in the kernel for a USB bridge that stalls) is left behind: the
+ * formatting has failed, the lock is given back, the journal names the process (`left`). Can it still write?
+ *   - Not to another disk: what it has open is that disk's kernel device, not a name - and the name is given to no other
+ *     disk for as long as it has it open.
+ *   - Not to a new use of this one: a process with SIGKILL pending never comes back to its own code, so it starts no
+ *     further write; the one it waits in ends with it. Until it is gone this disk (by its by-id name, at any port) is
+ *     never offered and never formatted (backupFormatLookCtx() `held`), it keeps the disk's lock (flock), and it is
+ *     no target: targets.ini is written last. Process gone = nothing of it can reach the disk any more.
+ *
  * A formatting that did not end (the array stopped - agent.sh's TERM ends the running tool and the job gives the lock
  * back -, a pulled cable, a reboot) leaves its journal with `wiped`: the disk as it left it is recognised (verdict
- * `unfinished`) and may simply be formatted again - as long as nothing a backup could have written is on it.
+ * `unfinished`) and may simply be formatted again - as long as it was looked at and nothing at all is on it.
  * $GLOBALS['formatCtx'], ['formatDir'], ['formatLaunch']: the tests' own places and stand-ins.
  */
 
@@ -160,11 +171,35 @@ function backupFormatView(array $j): array
             'disk' => ['hint' => $d['hint'] ?? null, 'model' => $d['model'] ?? '', 'size' => $d['size'] ?? 0, 'serial_tail' => $d['serial_tail'] ?? '']];
 }
 
-/** The context of a look: the tests' places, and the formattings of this server that did not end */
+/** The context of a look: the tests' places, the formattings of this server that did not end, and the disks one of their processes still hangs in */
 function backupFormatLookCtx(): array
 {
-    return backupFormatCtx() + ['journals' => array_values(array_filter(backupFormatJournals(),
+    $held = [];
+    foreach (backupFormatJournals() as $j) {
+        foreach (array_filter((array) ($j['left'] ?? []), 'is_array') as $p) {
+            if (backupFormatLeftAlive($p) && is_string($j['disk']['by_id'] ?? null)) {
+                $held[$j['disk']['by_id']] = (string) ($p['tool'] ?? '?');
+            }
+        }
+    }
+    return backupFormatCtx() + ['held' => $held, 'journals' => array_values(array_filter(backupFormatJournals(),
         fn ($j) => ($j['wiped'] ?? null) === true && ($j['result'] ?? '') !== 'done' && ($j['in_targets'] ?? null) !== true))];
+}
+
+/** A process as a journal names it: its pid, when it started (clock ticks since the boot) and the boot - null: gone, or no /proc */
+function backupFormatLeftNote(int $pid, string $tool): ?array
+{
+    $st = (string) @file_get_contents("/proc/$pid/stat", false, null, 0, 1024);
+    $f = explode(' ', substr($st, (int) strrpos($st, ')') + 2));
+    return $st === '' || in_array($f[0], ['Z', 'X'], true) ? null
+        : ['pid' => $pid, 'start' => (string) ($f[19] ?? ''), 'boot' => trim((string) @file_get_contents('/proc/sys/kernel/random/boot_id')), 'tool' => basename($tool)];
+}
+
+/** Is a process a journal left behind still there - exactly that one, in this boot? */
+function backupFormatLeftAlive(array $p): bool
+{
+    $now = backupFormatLeftNote((int) ($p['pid'] ?? 0), '');
+    return $now !== null && $now['start'] === ($p['start'] ?? null) && $now['boot'] === ($p['boot'] ?? null);
 }
 
 /** A row of targetDiskCandidates() as the page gets it (the kernel's facts and the by-id name stay here) */
@@ -448,7 +483,8 @@ function backupFormatJob(array $args): int
             });
         }
     }
-    $lock = null;
+    $lock = $busy = null;
+    $close = $GLOBALS['runApartClose'] ?? [];
     try {
         $lock = backupFormatLockTake($ctx);
         if (!is_resource($lock)) {
@@ -460,12 +496,17 @@ function backupFormatJob(array $args): int
         backupFormatJournalWrite($j);
         backupFormatMarker($id);
         try {
-            backupFormatRun($j, $ctx);
+            // held by this process alone: whoever works on the disk gives both up at once
+            $busy = targetBusyTake($id, $ctx) ?? throw new Problem('target_format_failed', ['step' => 'check']);
+            $GLOBALS['runApartClose'] = [...$close, $lock, $busy];
+            backupFormatApart($id, $ctx);
+            $j = backupFormatJournal($id) ?? $j;
             $j = ['result' => 'done', 'finished' => time()] + $j;
             backupFormatJournalWrite($j);
             logLine("Mr. Backup: target $id - its USB disk is formatted ({$j['label']}) and in targets.ini" . (($j['mode'] ?? '') === 'kopia' ? '; the repository comes next' : ', unencrypted'));
             return 0;
         } catch (Throwable $e) {
+            $j = backupFormatJournal($id) ?? $j;                // how far it came
             $stopped = $e instanceof Problem && $e->key === 'target_format_interrupted';
             $j = ['result' => $stopped ? 'interrupted' : 'failed', 'reason' => $e instanceof Problem ? $e->key : 'internal',
                   'reason_params' => $e instanceof Problem ? $e->params : ['detail' => mb_substr($e->getMessage(), 0, 300)], 'finished' => time()] + $j;
@@ -475,6 +516,15 @@ function backupFormatJob(array $args): int
             return 1;
         }
     } finally {
+        $GLOBALS['runApartClose'] = $close;
+        if (is_resource($busy)) {
+            targetBusyFree($busy);
+            if ((backupFormatJournal($id)['in_targets'] ?? null) !== true) {
+                $dir = ($ctx['state'] ?? BACKUP_DATA_DIR . '/state') . "/target-$id";          // no target came of it: nothing of it stays
+                @unlink("$dir/busy");
+                @rmdir($dir);
+            }
+        }
         if (is_resource($lock)) {
             backupFormatLockRelease($lock, $ctx);
             backupFormatMarker(null);
@@ -486,6 +536,55 @@ function backupFormatJob(array $args): int
             pcntl_async_signals($async);
         }
         $GLOBALS['formatStop'] = false;
+    }
+}
+
+/**
+ * The formatting's work on the disk, done apart (runApart()): this process holds the locks and waits. Asked to end (TERM),
+ * it hands that on - the child ends its tool and says so -; a child that answers nothing for FORMAT_APART seconds beyond
+ * what it announced, or not within FORMAT_STOP seconds of being asked to end, is ended - or left behind, and noted.
+ */
+const FORMAT_APART = 120;
+const FORMAT_STOP  = 15;
+
+function backupFormatApart(string $id, array $ctx): void
+{
+    $asked = null;
+    $note = function (array $left) use ($id): void {
+        $j = backupFormatJournal($id);
+        if ($left && $j !== null) {
+            backupFormatJournalWrite(['left' => [...(array) ($j['left'] ?? []), ...$left]] + $j);
+            logLine("Mr. Backup: formatting for target $id - left behind, waiting in the kernel: " . implode(', ', array_map(fn ($p) => "{$p['tool']} (PID {$p['pid']})", $left)) . ' - its disk is not offered until it is gone');
+        }
+    };
+    $GLOBALS['formatLeft'] = [];
+    try {
+        runApart(function () use ($id, $ctx, $note): void {
+            $j = backupFormatJournal($id) ?? throw new Problem('internal');
+            try {
+                backupFormatRun($j, $ctx);
+            } finally {
+                foreach ($GLOBALS['runLeft'] ?? [] as $p) {               // a mount, a sync of run()'s
+                    $s = proc_get_status($p);
+                    $GLOBALS['formatLeft'][] = $s['running'] ? backupFormatLeftNote($s['pid'], (string) strtok($s['command'], ' ')) : null;
+                }
+                $note(array_values(array_filter($GLOBALS['formatLeft'])));
+            }
+        }, (int) ($GLOBALS['formatApart'] ?? FORMAT_APART), function (int $pid) use (&$asked): void {
+            if (!empty($GLOBALS['formatStop'])) {
+                if ($asked === null) {
+                    $asked = hrtime(true);
+                    posix_kill($pid, SIGTERM);
+                } elseif (hrtime(true) - $asked > FORMAT_STOP * 1e9) {
+                    posix_kill($pid, SIGKILL);
+                }
+            }
+        });
+    } catch (ApartLost $e) {
+        $note(array_values(array_filter([$e->pid === null ? null : backupFormatLeftNote($e->pid, 'php')])));
+        logLine("Mr. Backup: formatting for target $id - the work on the disk " . $e->getMessage());
+        throw !empty($GLOBALS['formatStop']) ? new Problem('target_format_interrupted', ['step' => (string) (backupFormatJournal($id)['stage'] ?? '')])
+            : new Problem('target_format_failed', ['step' => (string) (backupFormatJournal($id)['stage'] ?? 'check')]);
     }
 }
 
@@ -509,7 +608,9 @@ function backupFormatSame(string $node, array $pin): bool
  * One of the formatting's tools; a failure ends it (the step in the Problem, what the tool said in the log only).
  * Run here and not through run(): the job must be able to end the tool when it is asked to end itself (TERM at the
  * array stop - mkfs may take long, and a tool left running would go on writing with nobody watching): TERM to the
- * tool, KILL two seconds later, then target_format_interrupted. The wait is on the monotonic clock.
+ * tool, KILL two seconds later, then target_format_interrupted. One that is still there another RUN_DIE_WAIT later waits
+ * in the kernel: left behind (this file's head says why that is safe), noted in $GLOBALS['formatLeft'], the step failed -
+ * never waited for. The wait is on the monotonic clock.
  */
 function backupFormatTool(array $cmd, int $wait, string $step, array $ctx, bool $must = true): int
 {
@@ -523,8 +624,9 @@ function backupFormatTool(array $cmd, int $wait, string $step, array $ctx, bool 
         ['PATH' => '/usr/local/sbin:/usr/sbin:/sbin:/usr/local/bin:/usr/bin:/bin', 'LC_ALL' => 'C', 'HOME' => '/root']);
     $said = '';
     $exit = 127;
-    $stopped = $late = false;
+    $stopped = $late = $killed = $left = false;
     if (is_resource($proc)) {
+        runApartBeat($wait + 30);
         stream_set_blocking($pipes[1], false);
         stream_set_blocking($pipes[2], false);
         $deadline = hrtime(true) + $wait * 1e9;
@@ -546,13 +648,25 @@ function backupFormatTool(array $cmd, int $wait, string $step, array $ctx, bool 
                 proc_terminate($proc, 15);
                 $kill = $now + 2e9;
             } elseif ($kill !== null && $now > $kill) {
+                if ($killed) {
+                    $left = true;
+                    break;
+                }
                 proc_terminate($proc, 9);
-                $kill = $now + 3600e9;
+                $killed = true;
+                $kill = $now + RUN_DIE_WAIT * 1e9;
             }
             usleep(20000);
         }
         fclose($pipes[1]);
         fclose($pipes[2]);
+        runApartBeat(FORMAT_APART);
+        if ($left) {
+            $GLOBALS['formatLeft'][] = backupFormatLeftNote($st['pid'], $cmd[0]) ?? ['pid' => $st['pid'], 'tool' => basename($cmd[0])];
+            $GLOBALS['formatProcs'][] = $proc;               // kept: proc_close() would wait with it
+            logLine('Mr. Backup: formatting - ' . basename($cmd[0]) . ' was not ended by SIGKILL - left behind');
+            throw new Problem($stopped ? 'target_format_interrupted' : 'target_format_failed', ['step' => $step]);
+        }
         proc_close($proc);
     }
     if ($stopped) {
@@ -651,7 +765,6 @@ function backupFormatRun(array &$j, array $ctx): void
         throw new Problem('target_format_gone');
     }
     $mount = null;
-    $busy = null;
     try {
         $pin = fstat($h);
         if ($pin === false || (!isset($ctx['dev_root']) && ($pin['mode'] & 0170000) !== 0060000)) {
@@ -767,7 +880,6 @@ function backupFormatRun(array &$j, array $ctx): void
         }
         // mounted by the office itself, as every later use of the target does; the marker and the repository's folder
         // (files mode: this server's)
-        $busy = targetBusyTake($id, $ctx) ?? throw new Problem('target_format_failed', ['step' => 'marker']);
         $mount = targetMount($id, $uuid, false, $ctx);
         if ($folder !== null && !targetMountSafe($mount, false, $ctx)) {
             throw new Problem('target_format_failed', ['step' => 'marker']);
@@ -783,8 +895,6 @@ function backupFormatRun(array &$j, array $ctx): void
         }
         $clean = targetUnmount($id, $ctx);
         $mount = null;
-        targetBusyFree($busy);
-        $busy = null;
         if (!$clean) {
             throw new Problem('target_format_failed', ['step' => 'marker']);           // not written out for sure: not a target yet
         }
@@ -806,8 +916,9 @@ function backupFormatRun(array &$j, array $ctx): void
         if ($mount !== null) {
             targetUnmount($id, $ctx);
         }
-        targetBusyFree($busy);
-        flock($h, LOCK_UN);
+        if (empty($GLOBALS['formatLeft'])) {
+            flock($h, LOCK_UN);                              // a tool left behind has this handle too: it keeps the disk's lock until it is gone
+        }
         fclose($h);
     }
 }

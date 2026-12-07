@@ -27,6 +27,23 @@ function usbFilesTmp(string $name): string
     return $tmp;
 }
 
+/**
+ * A PHP of its own with the office's code, in which no signal ends anything ($none: proc_terminate, posix_kill - PHP lets a
+ * function that is switched off be written anew): what a process waiting in the kernel for a dead disk looks like.
+ * $code echoes JSON; back comes what it said, how long it took under 'took'.
+ */
+function usbFilesUnkillable(string $code, string $none = 'proc_terminate'): array
+{
+    $f = tempnam(sys_get_temp_dir(), 'office-tests-unkillable-');
+    $defs = implode('', array_map(fn ($n) => "function $n(...\$a): bool { \$GLOBALS['signals'][] = \$a[1] ?? 15; return true; }\n", explode(',', $none)));
+    file_put_contents($f, "<?php\n{$defs}define('AGENT_LIBRARY_ONLY', 1);\ndefine('OFFICE_WEB', " . var_export(OFFICE_WEB, true) . ");\nrequire " . var_export(OFFICE_DIR . '/agent/agent.php', true)
+        . ";\n\$T0 = hrtime(true);\n$code\n");
+    $t0 = hrtime(true);
+    $out = (string) shell_exec(escapeshellarg(PHP_BINARY) . ' -d disable_functions=' . $none . ' ' . escapeshellarg($f) . ' 2>&1');
+    unlink($f);
+    return (json_decode($out, true) ?: ['said' => $out]) + ['took' => (hrtime(true) - $t0) / 1e9];
+}
+
 /** Commands with a limit that really end: the engine's ub_left_run, the agent's runAll() */
 function testLeftRun(): void
 {
@@ -49,6 +66,11 @@ function testLeftRun(): void
         . " exec 9>&- 8>&-; flock -n $tmp/lock true && l=free || l=held; flock -n $tmp/busy true && b=free || b=held; kill -9 \$p; echo \"\$rc alive=\$alive lock=\$l busy=\$b\"");
     same('ub_left_run: what SIGKILL does not end is left behind (125, its pid) and holds no lock of the engine', '125 alive=yes lock=free busy=free', $out);
     check('ub_left_run: ... two seconds after its limit, not at its end', (hrtime(true) - $t0) / 1e9 < 10);
+    same('ub_left_run: the command a shell function - the tool it started is ended with it, not left running', '124 gone',
+        usbFilesSh($tmp, "f() { sleep 36 & echo \$! >$tmp/kid; wait; }; ub_left_run 1 /dev/null f; rc=\$?; k=\$(cat $tmp/kid); for i in 1 2 3 4 5; do [[ -d /proc/\$k ]] || break; sleep 0.2; done;"
+            . ' [[ -d /proc/$k && "$(_ub_proc_state $k)" != Z ]] && { echo "$rc alive"; kill -9 $k; } || echo "$rc gone"'));
+    same('ub_left_abort: a run stopped in the middle of such a command ends it; nothing running: nothing done', '0 124 gone',
+        usbFilesSh($tmp, 'ub_left_abort; a=$?; sleep 37 & UB_LEFT_NOW=$!; p=$UB_LEFT_NOW; ub_left_abort; echo "$a $? $([[ -d /proc/$p && "$(_ub_proc_state $p)" != Z ]] && echo alive || echo gone)"'));
 
     // the agent: a command past its limit is killed and gone; one still there after RUN_DIE_WAIT would be left (runDied())
     $t0 = hrtime(true);
@@ -67,6 +89,30 @@ function testLeftRun(): void
     same('runAll: one that does not die is looked at for RUN_DIE_WAIT seconds, kept aside, and let go of once it is gone',
         [false, true, 1, true, 0], [$alive, $took >= RUN_DIE_WAIT && $took < RUN_DIE_WAIT + 2, $kept, $dead, count($GLOBALS['runLeft'])]);
     unset($GLOBALS['runLeft']);
+    // runAll() itself, a command no signal ends: given up and left, never waited for - and it has none of the caller's files
+    $r = usbFilesUnkillable('$lock = fopen(' . var_export("$tmp/agent.lock", true) . ', "c+e"); flock($lock, LOCK_EX); $r = run(["sleep", "12"], 1);'
+        . ' echo json_encode(["exit" => $r[0], "left" => runWasLeft($r), "kept" => count($GLOBALS["runLeft"]), "signals" => $GLOBALS["signals"], "s" => (hrtime(true) - $T0) / 1e9]); posix_kill(getmypid(), 9);');
+    $h = fopen("$tmp/agent.lock", 'c+');
+    same('runAll: a command SIGKILL does not end - 124, named as left behind, kept aside; the caller goes on after RUN_DIE_WAIT, and the one left behind holds no lock of the caller\'s',
+        [124, true, 1, [9], true, true], [$r['exit'] ?? null, $r['left'] ?? null, $r['kept'] ?? null, $r['signals'] ?? null, ($r['s'] ?? 99) < 1 + RUN_DIE_WAIT + 2, flock($h, LOCK_EX | LOCK_NB)], json_encode($r));
+    fclose($h);
+
+    check('runAll: the agent\'s own lock file is opened close-on-exec and given up by work done apart - a command left behind never keeps the next agent from starting',
+        (bool) preg_match('/\$lock = fopen\(PID_FILE, \'c\+e\'\);[^\n]*\n\s*\$GLOBALS\[\'runApartClose\'\] = \[\$lock\];/', (string) file_get_contents(OFFICE_DIR . '/agent/agent.php')));
+
+    // work done apart: PHP's own reads of a disk
+    $lost = function (callable $f, int $wait) { try { return runApart($f, $wait); } catch (ApartLost $e) { return $e->pid === null ? 'lost' : 'left'; } catch (Problem $e) { return [$e->key, $e->params]; } };
+    $t0 = hrtime(true);
+    same('runApart: its answer, whatever size; its Problem; what it changes stays its own; nothing within the limit: given up and ended - one that says it goes on is waited for',
+        [['a' => str_repeat('x', 300000), 'n' => 0], ['target_absent', ['id' => 1]], 'lost', 'late but there', false],
+        [$lost(fn () => ['a' => str_repeat('x', 300000), 'n' => 0], 20), $lost(fn () => throw new Problem('target_absent', ['id' => 1]), 20), $lost(function () { sleep(30); }, 1),
+         $lost(function () { $GLOBALS['usbFilesApart'] = 1; runApartBeat(10); sleep(2); return 'late but there'; }, 1), isset($GLOBALS['usbFilesApart'])]);
+    check('runApart: the limit is kept', (hrtime(true) - $t0) / 1e9 < 12);
+    $r = usbFilesUnkillable('$lock = fopen(' . var_export("$tmp/apart.lock", true) . ', "c+"); flock($lock, LOCK_EX); $GLOBALS["runApartClose"] = [$lock]; $l = null; try { runApart(function () { sleep(12); }, 1); } catch (ApartLost $e) { $l = $e->pid; }'
+        . ' fclose($lock); $h = fopen(' . var_export("$tmp/apart.lock", true) . ', "c+"); echo json_encode(["left" => $l !== null && is_dir("/proc/$l"), "kept" => $GLOBALS["runApartLeft"] === [$l], "free" => flock($h, LOCK_EX | LOCK_NB), "s" => (hrtime(true) - $T0) / 1e9]);'
+        . ' shell_exec("kill -9 $l");', 'posix_kill');
+    same('runApart: a child SIGKILL does not end is left behind, named, and has given up the lock it was started under',
+        [true, true, true, true], [$r['left'] ?? null, $r['kept'] ?? null, $r['free'] ?? null, ($r['s'] ?? 99) < 1 + RUN_DIE_WAIT + 2], json_encode($r));
     exec('rm -rf ' . escapeshellarg($tmp));
 }
 
@@ -84,15 +130,17 @@ function testUsbFilesIni(): void
         . $t('a0000007', "fs_uuid = aaaa-0007\nfolder = .hidden")
         . $t('a0000008', "fs_uuid = aaaa-0008\nfolder = Tower\nkeep = 0 0 0")     // would prune everything
         . $t('a0000009', "fs_uuid = aaaa-0009\nfolder = Tower\nkeep = all")
+        . $t('a000000d', "fs_uuid = aaaa-000d\nfolder = Tower\nkeep = 7 08 09")   // octal to a shell
+        . $t('a000000e', "fs_uuid = aaaa-000e\nfolder = Tower\nkeep = 1 0 10")
         . $t('a000000a', "fs_uuid = AAAA-0001\nfolder = Other")                  // the first one's disk
         . $t('a000000b', 'pool_guid = 123456789')                               // what a pool would have been
         . "[target \"a000000c\"]\nkind = usb\nmode = kopia\nconfig = /config/uso-a000000c.config\nrepo = 5e0c111122223333\nfs_uuid = aaaa-0001\n");
     $want = 'a0000001=ok a0000002=ok a0000003=invalid a0000004=invalid a0000005=invalid a0000006=invalid a0000007=invalid a0000008=invalid a0000009=invalid '
-        . 'a000000a=duplicate a000000b=invalid a000000c=ok';
+        . 'a000000d=invalid a000000e=ok a000000a=duplicate a000000b=invalid a000000c=ok';
     $php = backupReadTargets("$tmp/targets.ini");
     same('targets.ini (files): known by fs_uuid and one safe folder name; a retention that can\'t be read is never guessed; one disk, two unencrypted targets: the second not; '
         . 'the engine and the office say the same; counted apart from the Kopia targets',
-        [$want, $want, 'files=2 kopia=1'],
+        [$want, $want, 'files=3 kopia=1'],
         [usbFilesSh($tmp, "targets_load $tmp/targets.ini; for id in \"\${TGT_IDS[@]}\"; do printf '%s=%s ' \"\$id\" \"\${TGT_PROBLEM[\$id]:-ok}\"; done"),
          implode(' ', array_map(fn ($id, $x) => "$id=" . ($x['problem'] ?? 'ok'), array_keys($php), $php)),
          usbFilesSh($tmp, "targets_load $tmp/targets.ini; echo \"files=\$TGT_FILES_N kopia=\$TGT_KOPIA_N\"")]);
@@ -115,7 +163,7 @@ function testUsbFilesIni(): void
     exec('rm -rf ' . escapeshellarg($tmp));
 }
 
-/** Every mount of a target's disk: nosymfollow - and no command that could wait for ever for a mount, an unmount, a sync */
+/** Every mount of a target's disk: nosymfollow (that none of it can wait for ever: testUsbFilesStalled()) */
 function testUsbFilesMounts(): void
 {
     $found = $bad = [];
@@ -135,10 +183,6 @@ function testUsbFilesMounts(): void
     sort($found);
     same('mounts: every mount of a target\'s disk (the engine\'s, the office\'s, the look\'s) takes the one set of options', [['common.sh', 'targetdisk.php', 'targetkopia.php'], []], [$found, $bad]);
     same('mounts: that set - no device nodes, no set-uid, nothing executed, no link followed', ['noatime', 'nodev', 'nosuid', 'noexec', 'nosymfollow'], explode(',', TARGET_MOUNT_OPTS));
-    $s = (string) file_get_contents(OFFICE_DIR . '/backup/lib/common.sh');
-    preg_match('/\ntarget_unmount\(\) \{.*?\n\}\n/s', $s, $m);
-    check('mounts: the engine\'s unmount and its mount of a target\'s disk go through ub_left_run, never `timeout`',
-        substr_count($m[0] ?? '', 'ub_left_run') === 3 && !str_contains($m[0] ?? 'timeout', 'timeout ') && !preg_match('/timeout[^\n]* mount -t xfs/', $s));
     // the mounts file's word
     $tmp = usbFilesTmp('mounts');
     $safe = 'rw,nosuid,nodev,noexec,noatime,nosymfollow,attr2,inode64,logbufs=8,noquota';
@@ -241,7 +285,7 @@ function testUsbFilesSeam(): void
 {
     $tmp = usbFilesTmp('seam');
     $root = "$tmp/targets";
-    foreach (["$tmp/uuid", "$tmp/byid", "$tmp/disk/Tower"] as $d) {
+    foreach (["$tmp/uuid", "$tmp/byid", "$tmp/disk/Tower", "$tmp/sys", "$tmp/xfs"] as $d) {
         @mkdir($d, 0700, true);
     }
     file_put_contents("$tmp/var.ini", "regGUID=\"1234-5678-abcd-0123456789AB\"\n");
@@ -260,7 +304,8 @@ function testUsbFilesSeam(): void
     $sh('mountpoint', 'grep -q " ${@: -1} " "$T/mounts"' . "\n");
     $sh('df', 'echo "df $*" >>"$T/ev"; printf "F 1 U A C M\n/dev/x 1000000000000 0 1000 0%% /x\n"' . "\n");          // a full disk
     $sh('docker', 'echo "docker $*" >>"$T/ev"; exit 1' . "\n");
-    $pre = "UB_VAR_INI=$tmp/var.ini UB_TGT_ROOT=$root UB_TGT_UUID_DIR=$tmp/uuid UB_TGT_ID_DIR=$tmp/byid UB_MOUNTS_FILE=$tmp/mounts UB_DISKS_INI=$tmp/disks.ini UB_MODE=backup";
+    $pre = "UB_VAR_INI=$tmp/var.ini UB_TGT_ROOT=$root UB_TGT_UUID_DIR=$tmp/uuid UB_TGT_ID_DIR=$tmp/byid UB_MOUNTS_FILE=$tmp/mounts UB_DISKS_INI=$tmp/disks.ini UB_MODE=backup"
+        . " UB_SYS_BLOCK=$tmp/sys UB_SYS_XFS=$tmp/xfs";
     $run = function (string $script) use ($tmp, $pre): array {
         file_put_contents("$tmp/mounts", "rootfs / rootfs rw 0 0\n");
         @unlink("$tmp/ev");
@@ -305,6 +350,250 @@ function testUsbFilesSeam(): void
     exec('rm -rf ' . escapeshellarg($tmp));
 }
 
+/** A disk that is slow, stalls, is pulled, has a twin or is still in use: what the engine waits for, what it says and what it never does */
+function testUsbFilesStalled(): void
+{
+    if (!is_readable('/proc/uptime')) {
+        check('files stalled: needs /proc - not run here', true);
+        return;
+    }
+    $tmp = usbFilesTmp('stalled');
+    $id = 'a0000001';
+    foreach (["$tmp/uuid", "$tmp/byid", "$tmp/disk/Tower"] as $d) {
+        @mkdir($d, 0700, true);
+    }
+    touch("$tmp/sdx1");
+    touch("$tmp/sdy1");
+    $sid = substr(hash('sha256', 'uso-target:1234-5678-ABCD-0123456789AB'), 0, 16);
+    $mk = ['v' => 1, 'id' => $id, 'mode' => 'files', 'server_id' => $sid, 'server_name' => 'Tower', 'folder' => 'Tower', 'created' => '2026-12-07T14:02'];
+    file_put_contents("$tmp/targets.ini", "[target \"$id\"]\nkind = usb\nmode = files\nname = Open\nfs_uuid = aaaa-0001\nfolder = Tower\n");
+    file_put_contents("$tmp/kopia.ini", "[target \"$id\"]\nkind = usb\nmode = kopia\nname = Open\nfs_uuid = aaaa-0001\nconfig = /config/uso-$id.config\nrepo = 5e0c111122223333\n");
+    $sh = fn (string $name, string $body) => file_put_contents("$tmp/bin/$name", "#!/bin/bash\nT='$tmp'\n$body") && chmod("$tmp/bin/$name", 0755);
+    // each tool: noted; <tool>-does (bash) runs first - a sleep is a disk that does not answer, an exit its own answer
+    $does = '[[ -s "$T/${0##*/}-does" ]] && . "$T/${0##*/}-does"' . "\n";
+    $sh('mount', 'echo "mount ${@: -2:1}" >>"$T/ev"; ' . $does . 'cp -a "$T/disk/." "$6/"; echo "$5 $6 xfs rw,$4 0 0" >>"$T/mounts"' . "\n");
+    $sh('umount', 'echo "umount${2:+ $1}" >>"$T/ev"; [[ "$1" == -l ]] || { ' . trim($does) . '; }; mp="${@: -1}"; find "$mp" -mindepth 1 -delete; grep -v " $mp " "$T/mounts" >"$T/mounts.n"; mv "$T/mounts.n" "$T/mounts"' . "\n");
+    $sh('sync', 'echo sync >>"$T/ev"; ' . $does . "exit 0\n");
+    $sh('mountpoint', 'grep -q " ${@: -1} " "$T/mounts"' . "\n");
+    $sh('lsblk', $does . 'cat "$T/lsblk"' . "\n");
+    $sh('df', $does . 'printf "F 1 U A C M\n/dev/x 1000000000000 0 500000000000 0%% /x\n"' . "\n");
+    $sh('head', 'if [[ "${@: -1}" == */.uso-target.json ]]; then :; ' . $does . 'fi; for h in /usr/bin/head /bin/head; do [[ -x $h ]] && exec $h "$@"; done' . "\n");
+    $one = "KNAME=\"sda\" UUID=\"\"\nKNAME=\"sda1\" UUID=\"1234-ABCD\"\nKNAME=\"sdx1\" UUID=\"AAAA-0001\"\nKNAME=\"sdx1\" UUID=\"AAAA-0001\"\n";
+    $two = $one . "KNAME=\"sdy1\" UUID=\"aaaa-0001\"\n";
+    $stat = fn (string $f, int $done, int $flight = 0) => file_put_contents("$tmp/$f", "  118 0 2775 1 $done 0 " . ($done * 8) . " 6 $flight " . ($flight * 77) . ' ' . ($flight * 99) . " 0 0 0 0 0 0\n");
+    /** @return array{out: string, ev: list<string>, said: string, safe: mixed, mounted: mixed, present: mixed, s: float} */
+    $run = function (string $script, array $does = [], string $env = '', string $ini = 'targets.ini') use ($tmp, $id, $mk, $one, $stat): array {
+        exec("rm -rf $tmp/targets $tmp/data/state/* $tmp/sys $tmp/xfs $tmp/ev $tmp/said $tmp/*-does $tmp/disk");
+        foreach (["$tmp/sys/sdx1", "$tmp/xfs", "$tmp/disk/Tower"] as $d) {
+            mkdir($d, 0700, true);
+        }
+        file_put_contents("$tmp/disk/" . TARGET_MARKER, json_encode(($ini === 'targets.ini' ? [] : ['mode' => 'kopia']) + $mk));
+        $stat('sys/sdx1/stat', 1);
+        $stat('sys/stat', 1);
+        file_put_contents("$tmp/lsblk", $one);
+        file_put_contents("$tmp/mounts", "rootfs / rootfs rw 0 0\n");
+        file_put_contents("$tmp/var.ini", "regGUID=\"1234-5678-abcd-0123456789AB\"\nfsState=\"Started\"\n");
+        file_put_contents("$tmp/disks.ini", "[\"disk1\"]\ndevice=\"sdz\"\n");
+        @unlink("$tmp/uuid/aaaa-0001");
+        symlink("$tmp/sdx1", "$tmp/uuid/aaaa-0001");
+        foreach ($does as $tool => $what) {
+            file_put_contents("$tmp/$tool-does", "$what\n");
+        }
+        $t0 = hrtime(true);
+        $out = usbFilesSh($tmp, "for f in warn err log; do eval \"\$f() { echo \\\"\$f \\\$*\\\" >>$tmp/said; }\"; done; target_files_phase() { :; }; target_kopia_pids() { :; }; targets_load $tmp/$ini; id=$id; mp=\"\$(target_mount_point \$id)\";"
+            . " nokill() { kill() { :; }; }; canckill() { unset -f kill; }; open() { target_storage_ready \$id && target_storage_open \$id; echo \"open=\$? \${TGT_OK[\$id]:-yes}\"; }; $script; unset -f kill;"
+            . ' for x in $TGT_LEFT; do builtin kill -9 "${x%%:*}" 2>/dev/null; done',
+            "UB_VAR_INI=$tmp/var.ini UB_TGT_ROOT=$tmp/targets UB_TGT_UUID_DIR=$tmp/uuid UB_TGT_ID_DIR=$tmp/byid UB_MOUNTS_FILE=$tmp/mounts UB_DISKS_INI=$tmp/disks.ini UB_MODE=backup UB_SYS_BLOCK=$tmp/sys"
+            . " UB_SYS_XFS=$tmp/xfs UB_TGT_STILL=2 UB_TGT_WRITE_MAX=60 UB_TGT_MOUNT_TIMEOUT=2 UB_TGT_QUICK=1 UB_TGT_GONE_CONFIRM=1 $env");
+        $d = json_decode((string) @file_get_contents("$tmp/data/state/target-$id/disk.json"), true) ?: [];
+        return ['out' => $out, 'ev' => @file("$tmp/ev", FILE_IGNORE_NEW_LINES) ?: [], 'said' => (string) @file_get_contents("$tmp/said"), 'safe' => $d['safe_to_unplug'] ?? null,
+                'mounted' => $d['mounted'] ?? null, 'present' => $d['present'] ?? null, 's' => (hrtime(true) - $t0) / 1e9];
+    };
+    $may = fn (array $r) => str_contains($r['said'], 'may be unplugged');
+    $m = "mount $tmp/sdx1";
+    $ok = 'TGT_RESULT[$id]=ok; TGT_DONE_L[$id]="u|1|1|1";';
+
+    // --- a healthy slow disk is waited for; one that completes nothing is not, however busy its times look
+    $tick = 'i=1; while (( i < 40 )); do i=$((i+1)); echo "118 0 2775 1 $i 0 $((i*8)) 6 3 $((i*70)) $((i*90)) 0 0 0 0 0 0" >"$T/sys/sdx1/stat"; sleep 0.25; done & echo $! >"$T/tick"; ';
+    $flush = str_replace(['sys/sdx1/stat', '118 0 2775 1 $i 0 $((i*8)) 6 3 $((i*70)) $((i*90)) 0 0 0 0 0 0'], ['sys/stat', '1 0 1 1 1 0 8 6 1 1 1 0 0 0 0 $i 5'], $tick);
+    $stall = str_replace('1 $i 0 $((i*8)) 6 3', '1 1 0 8 6 3', $tick);
+    $end = 'kill $(cat "$T/tick") 2>/dev/null; ';
+    $quiet = function () use ($tmp): void { ($p = (int) @file_get_contents("$tmp/tick")) > 1 && posix_kill($p, 9); };
+    $r = [];
+    foreach (['slow' => $tick . 'sleep 5; ' . $end, 'flushing' => $flush . 'sleep 5; ' . $end] as $k => $what) {
+        $r[$k] = $run("open; $ok target_storage_close \$id", ['sync' => $what]);
+    }
+    same('files stalled: a sync that takes far longer than the still time, its disk completing requests (or only flushes of its cache, which the whole disk counts) - waited for, unmounted for real, may be unplugged',
+        array_fill(0, 2, [[$m, 'sync', 'umount'], true, false, true, true]), array_values(array_map(fn ($x) => [$x['ev'], $x['safe'], $x['mounted'], $may($x), $x['s'] > 5], $r)), json_encode($r));
+    $r = $run("open; $ok target_storage_close \$id", ['sync' => $stall . 'sleep 30; ' . $end]);
+    $quiet();
+    same('files stalled: a disk behind a stalled bridge - requests in flight, their times growing, not one completed: the sync given up after the still time; also when the unmount then works, what was never seen written out may not be unplugged',
+        [true, [$m, 'sync', 'umount'], false, false, true], [$r['s'] < 12, $r['ev'], $r['safe'], $may($r), str_contains($r['said'], 'was not seen written out')], json_encode($r));
+    $r = $run("open; $ok target_storage_close \$id", ['sync' => $tick . 'sleep 30; ' . $end], 'UB_TGT_WRITE_MAX=4');
+    $quiet();
+    check('files stalled: a disk that moves for ever - an upper end all the same', $r['s'] < 15 && $r['s'] > 2.9 && in_array('sync', $r['ev'], true), json_encode($r));
+    $r = $run("open; (sleep 2; sed -i s/Started/Stopping/ $tmp/var.ini) & $ok target_storage_close \$id", ['sync' => $tick . 'sleep 30; ' . $end]);
+    $quiet();
+    same('files stalled: the array stops while a slow disk is written out - not waited for any longer, no unmount that blocks, not detached, never «may be unplugged»',
+        [true, [$m, 'sync'], false, true, false], [$r['s'] < 12, $r['ev'], $r['safe'], $r['mounted'], $may($r)], json_encode($r));
+
+    // --- what no signal ends is left behind: nothing further is sent after it, nothing is called finished
+    $r = $run("open; nokill; $ok target_storage_close \$id", ['sync' => 'exec sleep 40']);
+    $k = $run("open; nokill; target_storage_close \$id", ['sync' => 'exec sleep 40'], '', 'kopia.ini');
+    same('files stalled: the sync left behind in the kernel - no unmount sent after it to wait beside it; unencrypted: stays mounted, Kopia: detached at once; neither may be unplugged',
+        [[$m, 'sync'], false, true, false, [$m, 'sync', 'umount -l'], false, false, false], [$r['ev'], $r['safe'], $r['mounted'], $may($r), $k['ev'], $k['safe'], $k['mounted'], $may($k)], json_encode([$r, $k]));
+    $r = $run("open; nokill; $ok target_storage_close \$id", ['umount' => "grep -v ' xfs ' \"\$T/mounts\" >\"\$T/m2\"; mv \"\$T/m2\" \"\$T/mounts\"; exec sleep 40"]);
+    same('files stalled: the unmount itself left behind, the mount already out of the list - not «unmounted», not «may be unplugged»', [[$m, 'sync', 'umount'], false, false], [$r['ev'], $r['safe'], $may($r)], json_encode($r));
+    $r = $run('target_begin $id; echo "begin=$? ${TGT_OK[$id]} $([[ -e "$mp" ]] && echo folder || echo none)"; target_end $id', ['mount' => 'exec sleep 40']);
+    $n = $run('nokill; target_begin $id; echo "begin=$? ${TGT_OK[$id]} $([[ -e "$mp" ]] && echo folder || echo none)"; target_end $id', ['mount' => 'exec sleep 40']);
+    same('files stalled: a mount past its limit (ended, or left behind in the kernel) - nothing goes there, its folder gone (a mount that wakes up later has no place to land), and nobody calls the one left behind «may be unplugged»',
+        ['begin=1 mount none', [$m], 'begin=1 mount none', [$m], false, false], [$r['out'], $r['ev'], $n['out'], $n['ev'], $n['safe'], $may($n) || $may($r)], json_encode([$r, $n]));
+    $r = $run('target_begin $id; echo "begin=$? ${TGT_OK[$id]} $([[ -e "$mp" ]] && echo folder || echo none)"; target_end $id', ['mount' => 'exit 32']);
+    same('files stalled: a mount that fails - the same', ['begin=1 mount none', [$m], false], [$r['out'], $r['ev'], $may($r)], json_encode($r));
+    $r = $run('open; target_marker_check $id "$mp"; echo "$? ${TGT_OK[$id]}"', ['head' => 'exec sleep 40']);
+    same('files stalled: the disk stalls after the mount, its marker does not come - a limit there too, nothing goes there', ["open=1 mount", true], [explode("\n", $r['out'])[0], $r['s'] < 14], json_encode($r));
+    $r = $run('open; target_free_low "$mp"; echo "low=$?"; target_full_now $id; echo "full=$?"', ['df' => 'exec sleep 40'], '', 'kopia.ini');
+    same('files stalled: the room can\'t be asked - never called full, and not waited for', [['open=0 yes', 'low=1', 'full=1'], true], [explode("\n", $r['out']), $r['s'] < 14], json_encode($r));
+    $r = $run('mkdir -p "$mp"; TGT_DISK[$id|opened]=1; TGT_DISK[$id|dev]=' . "$tmp/sdx1" . '; mount -t xfs -o x a "$mp" & UB_LEFT_NOW=$!; p=$!; sleep 0.5; target_storage_close $id; [[ -d /proc/$p && "$(_ub_proc_state $p)" != Z ]] && echo alive || echo gone', ['mount' => 'exec sleep 40']);
+    same('files stalled: a run stopped in the middle of the mount - the mount is ended with it', 'gone', $r['out'], json_encode($r));
+
+    // --- «may be unplugged» is proven, not supposed
+    $r = $run("open; mkdir $tmp/xfs/sdx1; $ok target_storage_close \$id");
+    $x = $run("open; rmdir $tmp/xfs; $ok target_storage_close \$id");
+    same('files unplug: unmounted, but the kernel still holds the filesystem (a file open in a detached mount, another namespace) - not «may be unplugged», said; the kernel can\'t be asked: the same',
+        [[$m, 'sync', 'umount'], false, false, true, false, false], [$r['ev'], $r['safe'], $may($r), str_contains($r['said'], 'has not let go'), $x['safe'], $may($x)], json_encode([$r, $x]));
+    $r = $run("open; TGT_FIRST[\$id]=1; $ok target_result_write \$id; echo \"first=\$(jq -c .first_done $tmp/data/state/target-\$id/result.json)\"; target_storage_close \$id; echo \"\${TGT_RESULT[\$id]} \$(jq -c '[.result, .first_done]' $tmp/data/state/target-\$id/result.json)\"",
+        ['sync' => 'exit 1']);
+    same('files unplug: the last sync says that something could not be written - the copy is failed, also where it was already written down as good; not «may be unplugged»',
+        [['open=0 yes', 'first=true', 'failed ["failed",false]'], false, true], [explode("\n", $r['out']), $r['safe'], str_contains($r['said'], 'could not write everything')], json_encode($r));
+
+    // --- two disks with one UUID: neither
+    $r = $run('open; target_check() { :; }; target_begin $id; echo "begin=$?"; target_storage_close $id', ['lsblk' => "echo '" . str_replace("\n", "'; echo '", trim($two)) . "'; exit 0"]);
+    $x = $run('open', ['lsblk' => 'exit 1']);
+    same('files twins: a second disk with the same UUID plugged in - neither is mounted, both named, once; which disks carry it can\'t be asked: nothing either',
+        [['open=1 twins', 'begin=1'], [], 1, true, 'open=1 mount', []],
+        [explode("\n", $r['out']), $r['ev'], substr_count($r['said'], 'two disks with the same'), str_contains($r['said'], 'sdx1, sdy1'), $x['out'], $x['ev']], json_encode([$r, $x]));
+    $r = $run("open; printf '%s' " . escapeshellarg($two) . " >$tmp/lsblk; ln -sfn $tmp/sdy1 $tmp/uuid/aaaa-0001; target_gone_begin; target_gone_look \$id; sleep 1.2; target_gone_look \$id; echo \"gone=\$?\"; target_storage_there \$id; echo \"there=\$?\"; $ok target_storage_close \$id");
+    same('files twins: the clone plugged in while the disk is written (the link now names the clone) - the disk is not «unplugged»: nothing more is written, it is synced and unmounted, the twins named, never «may be unplugged»',
+        [['open=0 yes', 'gone=1', 'there=1'], [$m, 'sync', 'umount'], false, true, false, true],
+        [explode("\n", $r['out']), $r['ev'], $r['safe'], $r['present'], $may($r) || str_contains($r['said'], 'was unplugged'), str_contains($r['said'], 'sdx1, sdy1')], json_encode($r));
+
+    // --- pulled: seen while it is written, let go without a sync, never detached under a writer
+    $gone = "rm -r $tmp/sys/sdx1; rm $tmp/uuid/aaaa-0001;";
+    $r = $run("open; $gone target_gone_begin; target_gone_look \$id; a=\$?; sleep 1.2; target_gone_look \$id; echo \"gone=\$a,\$?\"; $ok target_storage_close \$id");
+    $k = $run("open; $gone target_gone_begin; target_gone_look \$id; sleep 1.2; target_gone_look \$id; echo \"gone=\$?\"; target_storage_close \$id", [], '', 'kopia.ini');
+    same('files pulled: the partition and its link gone for the confirm time - gone, said as unplugged, no sync, unencrypted: a plain unmount, Kopia: detached; a disk that is away is not «safe to unplug»',
+        [['open=0 yes', 'gone=1,0'], [$m, 'umount'], false, false, true, ['open=0 yes', 'gone=0'], [$m, 'umount -l'], false],
+        [explode("\n", $r['out']), $r['ev'], $r['safe'], $r['present'], str_contains($r['said'], 'was unplugged'), explode("\n", $k['out']), $k['ev'], $k['safe']], json_encode([$r, $k]));
+
+    // --- somebody still writes there (a copy a killed run left): never detached under it, never a second mount of the same filesystem
+    $was = "mkdir -p \"\$mp\"; echo \"$tmp/sdx1 \$mp xfs rw 0 0\" >>$tmp/mounts; ";
+    $r = $run($was . 'open', ['umount' => 'exit 32']);
+    $k = $run($was . 'open', ['umount' => 'exit 32'], '', 'kopia.ini');
+    same('files in use: an old mount still busy when its step opens - nothing goes there, said, it stays; Kopia (its processes ended before): detached and mounted anew, as ever',
+        ['open=1 mount', ['sync', 'umount'], true, 'open=0 yes', ['sync', 'umount', 'umount -l', $m]], [$r['out'], $r['ev'], str_contains($r['said'], 'still in use'), $k['out'], $k['ev']], json_encode([$r, $k]));
+    $note = "mkdir -p $tmp/data/state/target-\$id; echo '{\"v\":1,\"safe_to_unplug\":true}' >$tmp/data/state/target-\$id/disk.json; ";
+    $r = $run($was . $note . 'targets_stale_release', ['umount' => 'exit 32']);
+    $x = $run($was . $note . "mkdir $tmp/xfs/sdx1; targets_stale_release");
+    $y = $run($was . $note . 'targets_stale_release');
+    same('files in use: what an earlier run left mounted - busy: stays, said, never detached; free: unmounted, and «may be unplugged» only when the kernel let go of it',
+        [['sync', 'umount'], true, ['sync', 'umount'], false, ['sync', 'umount'], true], [$r['ev'], str_contains($r['said'], 'could not be unmounted'), $x['ev'], $x['safe'], $y['ev'], $y['safe']], json_encode([$r, $x, $y]));
+    // --- before anything is opened
+    $r = $run("printf '[\"cache\"]\\ndevice=\"sdx\"\\n' >$tmp/disks.ini; target_begin \$id; echo \"\$? \${TGT_OK[\$id]}\"");
+    $x = $run("echo '$tmp/sdx1 /mnt/disks/wd xfs rw 0 0' >>$tmp/mounts; target_storage_ready \$id; echo \"\$? \${TGT_OK[\$id]}\"; target_begin \$id; echo \"\$?\"");
+    same('files refused: a disk Unraid has assigned; one mounted elsewhere (asked already at the plan) - never mounted', ['1 unraid_disk', [], "1 mounted_elsewhere\n1", []], [$r['out'], $r['ev'], $x['out'], $x['ev']], json_encode([$r, $x]));
+    // --- the server's folder
+    $f = fn (string $do) => $run("rm -rf $tmp/disk/Tower; $do; target_begin \$id; echo \"\$? \${TGT_OK[\$id]} \$(stat -c '%F %a' \"\$mp/Tower\" 2>/dev/null)\"")['out'];
+    $r = $run('target_begin $id; rmdir "$mp/Tower"; target_storage_there $id; a=$?; ln -s /etc "$mp/Tower"; target_storage_there $id; echo "$a $?"');
+    same('files folder: target_begin = 0 means the server\'s folder is there and real - made anew when it is missing (root\'s alone), a file or a link of that name: refused; asked again in the step, and never made there',
+        ['0 yes directory 700', '1 wrong_disk regular file 600', '1 wrong_disk symbolic link 777', '1 1'],
+        [$f(':'), $f("(umask 077; echo x >$tmp/disk/Tower)"), $f("ln -s /etc $tmp/disk/Tower"), $r['out']], json_encode($r));
+    exec('rm -rf ' . escapeshellarg($tmp));
+}
+
+/** The office's side: the same waits, the same proof, the same refusal of twins */
+function testUsbFilesOffice(): void
+{
+    $tmp = usbFilesTmp('office');
+    $id = 'a0000001';
+    foreach (["$tmp/uuid", "$tmp/root", "$tmp/disk", "$tmp/sys/sdx/sdx1", "$tmp/xfs"] as $d) {
+        @mkdir($d, 0700, true);
+    }
+    touch("$tmp/sdx1");
+    symlink("$tmp/sdx1", "$tmp/uuid/aaaa-0001");
+    symlink("$tmp/sys/sdx/sdx1", "$tmp/sys/sdx1");
+    $sh = fn (string $name, string $body) => file_put_contents("$tmp/bin/$name", "#!/bin/bash\nT='$tmp'\necho \"$name\$([[ \$1 == -l ]] && echo ' -l')\" >>\"\$T/ev\"\n[[ -s \"\$T/$name-does\" ]] && . \"\$T/$name-does\"\n$body") && chmod("$tmp/bin/$name", 0755);
+    $sh('mount', 'echo "${@: -2:1} ${@: -1} xfs rw,' . TARGET_MOUNT_OPTS . ' 0 0" >>"$T/mounts"' . "\n");
+    $sh('umount', 'grep -v " ${@: -1} " "$T/mounts" >"$T/m.n"; mv "$T/m.n" "$T/mounts"' . "\n");
+    $sh('sync', "exit 0\n");
+    $part = fn (string $n, string $u) => ['name' => $n, 'type' => 'part', 'uuid' => $u];
+    $lsblk = fn (array ...$p) => json_encode(['blockdevices' => array_map(fn ($x) => ['name' => substr($x['name'], 0, -1), 'type' => 'disk', 'uuid' => null, 'children' => [$x]], $p)]);
+    $ctx = ['root' => "$tmp/root", 'uuid_dir' => "$tmp/uuid", 'mounts' => "$tmp/mounts", 'state' => "$tmp/data/state", 'bin' => "$tmp/bin", 'sys_block' => "$tmp/sys", 'sys_xfs' => "$tmp/xfs",
+            'lsblk' => $lsblk($part('sdx1', 'AAAA-0001'), $part('sdz1', 'bbbb-0002')), 'look_every' => 1, 'still' => 2, 'mount_wait' => 2];
+    $stat = fn (string $at, int $done, int $flight) => file_put_contents("$tmp/sys/$at", "118 0 2775 1 $done 0 " . $done * 8 . " 6 $flight " . $flight * 70 . ' ' . $flight * 90 . " 0 0 0 0 0 0\n");
+    $try = function (array $does = [], array $more = []) use ($tmp, $ctx, $id, $stat): array {
+        exec("rm -rf $tmp/ev $tmp/*-does");
+        $stat('sdx/sdx1/stat', 1, 0);
+        $stat('sdx/stat', 1, 0);
+        file_put_contents("$tmp/mounts", "rootfs / rootfs rw 0 0\n");
+        foreach ($does as $t => $w) {
+            file_put_contents("$tmp/$t-does", "$w\n");
+        }
+        $t0 = hrtime(true);
+        try {
+            targetMount($id, 'aaaa-0001', false, $more + $ctx);
+            $r = targetUnmount($id, $more + $ctx);
+        } catch (Problem $p) {
+            $r = [$p->key, $p->params];
+        }
+        return [$r, @file("$tmp/ev", FILE_IGNORE_NEW_LINES) ?: [], (hrtime(true) - $t0) / 1e9];
+    };
+    $clean = ['mount', 'sync', 'umount'];
+    $tick = fn (string $line, string $at = 'sdx/sdx1') => "i=1; while (( i < 40 )); do i=\$((i+1)); echo \"$line\" >\"\$T/sys/$at/stat.n\"; mv \"\$T/sys/$at/stat.n\" \"\$T/sys/$at/stat\"; sleep 0.25; done & p=\$!; sleep 5; kill \$p";
+    [$r, $ev, $s] = $try(['sync' => $tick('118 0 2775 1 $i 0 $((i*8)) 6 3 $i $i 0 0 0 0 0 0')]);
+    [$f, , $fs] = $try(['sync' => $tick('1 0 1 1 1 0 8 6 1 1 1 0 0 0 0 $i 5', 'sdx')]);
+    same('office unplug: a slow disk that completes requests, or only flushes of its cache (counted at the whole disk), is waited for, then «may be unplugged»', [true, $clean, true, true, true], [$r, $ev, $s > 5, $f, $fs > 5]);
+    [$r, $ev, $s] = $try(['sync' => $tick('118 0 2775 1 1 0 8 6 3 $((i*70)) $((i*90)) 0 0 0 0 0 0')]);
+    exec('rm -f ' . escapeshellarg("$tmp/root/$id/x"));
+    same('office unplug: one that completes nothing (requests in flight, times that grow) is given up after the still time - and what was not written out may not be unplugged', [false, true], [$r, $s < 5], json_encode($ev));
+    mkdir("$tmp/xfs/sdx1");
+    [$r, $ev] = $try();
+    rmdir("$tmp/xfs/sdx1");
+    same('office unplug: unmounted, but the kernel still holds the filesystem - not «may be unplugged»', [false, $clean], [$r, $ev]);
+    same('office unplug: the kernel can\'t be asked; the sync failed; the unmount busy (detached): the same', [[false, $clean], [false, $clean], [false, ['mount', 'sync', 'umount', 'umount -l']], [true, $clean]],
+        array_map(fn ($x) => array_slice($x, 0, 2), [$try([], ['sys_xfs' => "$tmp/none"]), $try(['sync' => 'exit 1']), $try(['umount' => '[[ $1 == -l ]] || exit 32']), $try()]));
+    same('office twins: two disks with the UUID - neither is mounted, both named; lsblk not understood: not mounted either',
+        [['target_twins', ['disks' => 'sdx1, sdy1']], [], 'target_mount_failed', []],
+        (function () use ($try, $lsblk, $part) {
+            $a = $try([], ['lsblk' => $lsblk($part('sdx1', 'aaaa-0001'), $part('sdy1', 'AAAA-0001'))]);
+            $b = $try([], ['lsblk' => 'no JSON']);
+            return [$a[0], $a[1], $b[0][0] ?? null, $b[1]];
+        })());
+    // PHP's own reads of a mounted disk have a limit (under /mnt/ always; here by the tests' switch)
+    $GLOBALS['targetApart'] = true;
+    $GLOBALS['targetApartWait'] = 1;
+    $t0 = hrtime(true);
+    $slow = targetApart("$tmp/disk", function () { sleep(20); return 'read'; }, 'gave up');
+    same('office reads: a folder that does not answer - given up after the limit; the marker and an empty folder read the same way; a folder that is none, a link, one with something in it: never «empty»',
+        ['gave up', true, null, true, false, false, false],
+        [$slow, (hrtime(true) - $t0) / 1e9 < 5, targetMarkerRead("$tmp/disk"), targetFolderEmpty("$tmp/disk", "$tmp/disk"), targetFolderEmpty("$tmp/disk", "$tmp/nowhere"),
+         targetFolderEmpty("$tmp/disk", "$tmp/sys/sdx1"), targetFolderEmpty("$tmp/disk", "$tmp/uuid")]);
+    $GLOBALS['targetApartWait'] = 0;                         // nothing answers in time
+    @mkdir("$tmp/shut", 0000);                               // a folder that can't be listed (root lists it all the same)
+    $late = targetFolderEmpty("$tmp/disk", "$tmp/disk");
+    $GLOBALS['targetApartWait'] = 5;
+    same('office reads: an empty folder that did not answer in time, or that can\'t be listed, is not «empty» (no new repository goes there)', [false, posix_getuid() === 0],
+        [$late, targetFolderEmpty("$tmp/disk", "$tmp/shut")]);
+    unset($GLOBALS['targetApart'], $GLOBALS['targetApartWait']);
+    // a look reads only so much of a disk made to keep it busy
+    @mkdir("$tmp/many/Tower", 0700, true);
+    for ($i = 0; $i < TARGET_LOOK_FOLDER + 50; $i++) {
+        touch("$tmp/many/Tower/$i");
+    }
+    same('office look: never more than so many entries of one folder', TARGET_LOOK_FOLDER, targetLookContent("$tmp/many")['copies']);
+    exec('rm -rf ' . escapeshellarg($tmp));
+}
+
 /** Whole runs: a server with only an unencrypted disk and no Docker; an engine that can't write it yet; beside Kopia; without Kopia */
 function testUsbFilesRun(): void
 {
@@ -320,7 +609,7 @@ function testUsbFilesRun(): void
     $root = "$mnt/addons/UnraidSecretaryOffice/snapshots";
     $tgtRoot = "$mnt/addons/UnraidSecretaryOffice/targets";
     $id = 'a0000001';
-    foreach ([$fake, "$fake/by-uuid", "$fake/by-id", "$fake/disk/Test", "$data/state", "$tmp/boot/config/shares", "$mnt/user", "$m/appdata/c1", "$m/appdata/newapp", "$m/films/a",
+    foreach ([$fake, "$fake/by-uuid", "$fake/by-id", "$fake/sys", "$fake/xfs", "$fake/disk/Test", "$data/state", "$tmp/boot/config/shares", "$mnt/user", "$m/appdata/c1", "$m/appdata/newapp", "$m/films/a",
               "$m/UnraidSecretaryOffice/backup", "$tmp/stage"] as $d) {
         @mkdir($d, 0700, true);
     }
@@ -364,7 +653,7 @@ SH);
     testsClock("$tmp/bin", $clock);
     $env = "export PATH=$tmp/bin:\$PATH UB_DATA=$data UB_MNT=$mnt UB_BOOT=$tmp/boot UB_SHARES_CFG=$tmp/boot/config/shares UB_STAGE=$tmp/stage UB_DISKS_INI=$fake/disks.ini"
          . " UB_MOUNTS_FILE=$fake/mounts UB_NOTIFY_BIN=$tmp/bin/notify UB_NOTIFY_STAMP=$tmp/notify.stamp UB_VAR_INI=$fake/var.ini UB_ARRAY_LOOK=1 UB_PARTNER_DIR=$tmp/partners"
-         . " UB_TGT_UUID_DIR=$fake/by-uuid UB_TGT_ID_DIR=$fake/by-id";
+         . " UB_TGT_UUID_DIR=$fake/by-uuid UB_TGT_ID_DIR=$fake/by-id UB_SYS_BLOCK=$fake/sys UB_SYS_XFS=$fake/xfs";
     // the engine with a writer for such disks: a copy of it and a stand-in for lib/files.sh - it notes what it would copy, between target_begin and target_end
     $eng = "$tmp/engine";
     exec('cp -a ' . escapeshellarg(OFFICE_DIR . '/backup') . ' ' . escapeshellarg($eng));
@@ -599,6 +888,7 @@ function testUsbFilesFormat(): void
     $j = readJson("$tmp/journal/format-$id.json") ?? [];
     same('files format: queued with the switch, the switch gone before the job starts - the job refuses it too, the disk untouched', [1, 'failed', 'target_format_mode', false, []],
         [$exit, $j['result'] ?? null, $j['reason'] ?? null, $j['wiped'] ?? null, $calls()], json_encode($r));
+    $names = function (string $d): array { $l = array_values(array_diff(scandir($d) ?: [], ['.', '..'])); sort($l, SORT_STRING); return $l; };       // Unraid's own locale sorts «Tower» before «.uso»
     // --- with the switch: an unencrypted target, whole at once
     touch($switch);
     chmod($switch, 0600);
@@ -612,13 +902,65 @@ function testUsbFilesFormat(): void
     same('files format: with root\'s switch - the page still isn\'t offered it; the disk mounted with the one set of options; the marker (mode files, this server\'s folder, no repository) and the empty folder on it, no kopia/',
         [['kopia'], 0, ['wipefs sdaa', 'wipefs sdaa1', 'mount ' . TARGET_MOUNT_OPTS . ' sdaa1', 'umount'], ['files', $folder, null, 'mine'], [TARGET_MARKER, $folder], 2],
         [$offered, $exit, $calls(), [$marker['mode'] ?? null, $marker['folder'] ?? null, array_key_exists('repo', $marker) ? $marker['repo'] : '?', targetMarkerWhose($marker ?: null, $id, $ctx)],
-         array_values(array_diff(scandir("$tmp/diskdata"), ['.', '..'])), count(scandir("$tmp/diskdata/$folder"))], json_encode(readJson("$tmp/journal/format-$id.json")));
+         $names("$tmp/diskdata"), count(scandir("$tmp/diskdata/$folder"))], json_encode(readJson("$tmp/journal/format-$id.json")));
     same('files format: the target in targets.ini is whole - fs_uuid, folder, the retention 7 4 6, no config file, no repository; the engine says the same',
         [null, $uuid, $folder, '7 4 6', false, false, 'Open disk', "$id|files|$folder||1"],
         [array_key_exists('problem', $t) ? $t['problem'] : '?', $t['fs_uuid'] ?? null, $t['folder'] ?? null, $t['keep'] ?? null, isset($t['config']), isset($t['repo']), $t['name'] ?? null,
          usbFilesSh($tmp, "targets_load $tmp/targets.ini; echo \"\${TGT_IDS[*]}|\${TGT[$id|mode]}|\${TGT[$id|folder]}|\${TGT_PROBLEM[$id]:-}|\$TGT_FILES_N\"")]);
     same('files format: the engine\'s own marker check takes the disk as it is', '0 yes',
         usbFilesSh($tmp, "targets_load $tmp/targets.ini; TGT_OK[$id]=yes; target_marker_check $id $tmp/diskdata; echo \"\$? \${TGT_OK[$id]}\"", "UB_VAR_INI=$tmp/var.ini"));
+    // --- an option the kernel did not give: what is on the disk isn't touched, no target
+    $again = function () use ($tmp, $uuid): void {
+        exec('rm -rf ' . implode(' ', array_map('escapeshellarg', ["$tmp/diskdata", "$tmp/sys/sdaa/sdaa1", "$tmp/dev/sdaa1", "$tmp/devdisk/by-uuid/$uuid"])) . ' ' . escapeshellarg("$tmp/fx") . '/* ' . escapeshellarg("$tmp/root") . '/*');
+        mkdir("$tmp/diskdata");
+        file_put_contents("$tmp/mounts", "rootfs / rootfs rw 0 0\n");
+        file_put_contents("$tmp/targets.ini", '');
+        clearstatcache(true);
+    };
+    $again();
+    touch("$tmp/no-opts");
+    $r = $format('No options');
+    $id = is_array($r) ? (string) $r['id'] : '';
+    $exit = $id === '' ? null : backupFormatJob([$id]);
+    unlink("$tmp/no-opts");
+    $j = readJson("$tmp/journal/format-$id.json") ?? [];
+    same('files format: the mount options not in force - failed at the marker: nothing written to the new filesystem, unmounted, no target',
+        [1, 'failed', 'marker', [], 'umount', [], "rootfs / rootfs rw 0 0\n"],
+        [$exit, $j['result'] ?? null, $j['stage'] ?? null, $names("$tmp/diskdata"), array_slice($calls(), -1)[0] ?? null, backupReadTargets("$tmp/targets.ini"), file_get_contents("$tmp/mounts")], json_encode([$r, $j]));
+
+    // --- mkfs waits in the kernel for a stalled bridge, and the array stops: no signal ends it. The job ends, the engine's lock is free, the disk is nobody's until it is gone
+    $again();
+    $mkfs = (string) file_get_contents("$tmp/bin/mkfs.xfs");
+    $sh('mkfs.xfs', 'kill -TERM "$(cat "$T/job.pid")"; exec sleep 40' . "\n");
+    $r = $format('Stalled');
+    $id = is_array($r) ? (string) $r['id'] : '';
+    $u = usbFilesUnkillable('date_default_timezone_set("Europe/Zurich"); $GLOBALS["formatCtx"] = ' . var_export($ctx, true) . '; $GLOBALS["formatDir"] = ' . var_export("$tmp/journal", true)
+        . '; $GLOBALS["formatRunDir"] = ' . var_export("$tmp/run", true) . '; file_put_contents(' . var_export("$tmp/job.pid", true) . ', getmypid()); $x = backupFormatJob([' . var_export($id, true) . ']);'
+        . ' echo json_encode(["exit" => $x, "s" => (hrtime(true) - $T0) / 1e9]);');
+    $j = readJson("$tmp/journal/format-$id.json") ?? [];
+    $left = $j['left'][0] ?? [];
+    $pid = (int) ($left['pid'] ?? 0);
+    $lock = fopen("$tmp/state/lock", 'c+');
+    $node = fopen("$tmp/dev/sdaa", 'r');
+    $free = [flock($lock, LOCK_EX | LOCK_NB), flock($node, LOCK_EX | LOCK_NB)];
+    flock($lock, LOCK_UN);
+    $row = fn () => (fn ($c) => [$c['offered'] ?? null, $c['why'] ?? null, $c['why_params'] ?? null])(targetDiskCandidates(true, backupFormatLookCtx())[0] ?? []);
+    $while = $row();
+    $api = $ask(fn () => backupTargetFormat(['disk' => (string) ($r['job']['key'] ?? str_repeat('0', 32)), 'mode' => 'files', 'name' => 'Again']));
+    $alive = $pid > 1 && is_dir("/proc/$pid");
+    $pid > 1 && posix_kill($pid, 9);
+    for ($i = 0; $i < 30 && backupFormatLeftAlive($left); $i++) {
+        usleep(100000);
+    }
+    flock($node, LOCK_UN);
+    fclose($node);
+    same('files format: a mkfs no signal ends - the job ends all the same (interrupted at that step), the journal names the process, the engine\'s lock is free, the disk\'s own is not; the disk is '
+        . 'not offered (in use by mkfs.xfs) and no new formatting of it starts; no target, no mount, no folder of it in state/; once the process is gone the disk is looked at again',
+        [1, true, 'interrupted', 'mkfs', 'mkfs.xfs', true, [true, false], [false, 'in_use', ['by' => 'mkfs.xfs']], 'target_format_changed', [], false, true],
+        [$u['exit'] ?? null, ($u['s'] ?? 99) < 15, $j['result'] ?? null, $j['stage'] ?? null, $left['tool'] ?? null, $alive, $free, $while, is_string($api) ? $api : 'queued',
+         backupReadTargets("$tmp/targets.ini"), is_dir("$tmp/state/target-$id"), $row()[1] !== 'in_use'], json_encode([$u, $j, $r]));
+    fclose($lock);
+    file_put_contents("$tmp/bin/mkfs.xfs", $mkfs);
     foreach (['formatCtx', 'formatDir', 'formatRunDir', 'formatLaunch'] as $k) {
         unset($GLOBALS[$k]);
     }

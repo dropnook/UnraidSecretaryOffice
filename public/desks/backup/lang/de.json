@@ -2127,6 +2127,8 @@
   "warn_code.target_not_visible": "Die USB-Disk {name} ist angesteckt, aber der Kopia-Container sieht sie nicht: Es ging nichts dorthin. Der Berater zeigt, was am Pfad {path} des Containers fehlt.",
   "notify_item.target_mounted_elsewhere": "USB-Disk {name} ist woanders eingehängt",
   "warn_code.target_mounted_elsewhere": "Die USB-Disk {name} ist woanders eingehängt (Unassigned Devices oder von Hand): Es ging nichts dorthin. Häng sie dort aus und lass ihr Automount aus – das Sekretariat hängt sie für jedes Backup selbst ein.",
+  "notify_item.target_twins": "zwei angeschlossene Disks haben dieselbe Kennung wie USB-Disk {name}",
+  "warn_code.target_twins": "Zwei angeschlossene Disks haben dieselbe Kennung ({disks}): Eine ist eine Kopie der USB-Disk {name}. Solange beide stecken, schreibt das Backup auf keine. Zieh die Kopie ab.",
   "tdisk.why.stick": "Ein USB-Stick oder eine Speicherkarte — wird nicht als Backup-Ziel angeboten.",
   "tdisk.why.small": "Kleiner als 32 GB — wird nicht als Backup-Ziel angeboten.",
   "tdisk.why.mounted": "In Gebrauch: eingehängt unter {path}. Häng sie dort zuerst aus.",
