@@ -1618,14 +1618,15 @@ The same thing has the same word on every desk and text; grammar follows the wor
   `targetSeenInside()`). **Storage not there is never «gone» or «emptied»** (`kopia_storage_absent`, also for «main» in a
   folder on something unmounted). Not plugged in: `absent`, no warning, a message at once and every 7 days
   (`target_absent_note`, `notify.target_absent*`). Full and pulled end the step and keep what is there (`target_full`,
-  `target_yanked` — gone = the UUID no longer names the partition that is mounted; 2.91: looked at also WHILE Kopia
+  `target_yanked` — gone = the UUID no longer names the partition that is mounted AND (2.92) the kernel has no such
+  partition any more in `/sys/class/block`; 2.91: looked at also WHILE Kopia
   uploads, `target_gone_look` in `kopia_one`'s wait loop — links and the mounts file only, never a read of the disk; gone
   for `UB_TGT_GONE_CONFIRM` s ends that target's upload through `kopia_stop`, which ends only the process of the Kopia
   context at work, and a stopped upload is failed whatever its client's exit code); mounted elsewhere when the step
-  ends is never «may be unplugged». **A disk is never let go under a Kopia still writing there** (Kopia makes a missing
+  ends is never «may be unplugged» (the proof: «A slow, stalled, cloned or still used disk» below). **A disk is never let go under a Kopia still writing there** (Kopia makes a missing
   storage folder anew — in RAM): the engine ends every Kopia process with the target's config argument first
   (`target_kopia_end`; one that stays: the disk stays mounted), `agent.sh` `targets_release` leaves a target alone whose
-  busy lock is held and detaches a busy one only when no such process runs; after a detach the mount folder is never
+  busy lock is held and detaches a busy one only when it is a Kopia target and no such process runs (an unencrypted one: never); after a detach the mount folder is never
   removed; files found in the mount folder with nothing mounted are never mounted over or deleted (`target_ram_files`,
   PHP `Problem('target_ram_files')`); a real run's start lets go what nobody holds (`targets_stale_release`). Notes: `state/target-<id>/disk.json` (`targetDiskState()`),
   `state/target-expected.json` (`watchmanTargetExpected()`: a pulled disk's I/O errors aren't booked — only from `last_ok` on, the
@@ -1716,15 +1717,33 @@ The same thing has the same word on every desk and text; grammar follows the wor
   lsblk's FSTYPE is udev's memory —, `partx` for a table the kernel shows no partition of; **`blkid -p -O <offset>`
   where a first partition usually begins** — LBA 63, 64, 2048 on 512-byte and 4K sectors, `TARGET_OLD_STARTS`: a table
   that was zapped or whose partitions were deleted leaves the filesystem there, one rescue-tool run away —; the first
-  16 MiB and the last MiB through a handle; no mount of anything but an XFS labelled `USO-xxxx`, read-only without log
-  replay): `empty` (`why` `blank` | `table_empty` — only for MBR/GPT, and only with zeros from 1 MiB to 16 MiB), `uso`
-  (the office's marker disk: one partition, XFS, the label of the marker's id), `unfinished` (this server's journal says
-  it wiped exactly this disk and never reached targets.ini, the one partition carries the office's GPT name at sector
-  2048, and nothing a backup could have written is there: no repository in the marker, `kopia/` empty — else `uso`),
-  `leftover` (no signature anywhere looked at, but not zeros: what `wipefs -a` leaves, a precleared disk — or an
-  encrypted volume without a header; **never shown as «empty»**), `foreign` (`found` names it — also `old_fs`, the
-  filesystem of a partition whose table is gone, and `table`, a table type nobody can count (aix, atari …); never
-  formatted), `unreadable` (a tool did not answer, a malformed answer, kernel and lsblk disagree: never «empty»).
+  16 MiB, 256 pieces of 64 KiB spread over the disk and the last MiB through a handle; no mount of anything but an XFS
+  labelled `USO-xxxx`, read-only without log replay). **The rule (the owner's): «empty» means looked at and SEEN to be
+  empty. A look that failed, timed out or could not mount is never `empty` and never `unfinished`** — those two are the
+  only states formatted without a further word. Each disk is looked at apart (`runApart()`): one that does not answer is
+  `unreadable` and keeps nobody waiting. The same for both modes:
+
+  | What was seen | Verdict | What the wizard asks |
+  |---|---|---|
+  | no table, no signature, no filesystem at an old partition's start, zeros everywhere read | `empty` (`blank`) | nothing further |
+  | GPT or MBR without a partition, no filesystem at the old starts, zeros from 1 to 16 MiB and in the pieces | `empty` (`table_empty`) | nothing further |
+  | no partition, no signature, but not zeros somewhere (`wipefs -a`, a preclear, an encrypted volume without a header) | `leftover`, never shown as «empty» | the tick `leftover_ok` |
+  | **own unfinished formatting** (see below), partition without a filesystem, read: nothing but zeros | `unfinished` | nothing further |
+  | the same, not zeros | `leftover` | the tick `leftover_ok` |
+  | own unfinished formatting, its XFS still «in progress» in the superblock (`sb_inprogress`: `mkfs` never ended, no kernel mounts it) | `unfinished` | nothing further |
+  | own unfinished formatting, its XFS mounted and listed, its log clean (`xfs_logprint -t`), at the top nothing but that formatting's marker without a repository and its empty folders (`bare`) | `unfinished` | nothing further |
+  | the same with its marker, but a file at the top, any other folder, anything inside, a marker that names a repository, a log not clean or not to be read | `uso` | the tick `wipe_uso`, naming server and last write |
+  | the same without a readable marker | `foreign` | never formatted |
+  | the office's disk of any server: one partition, XFS, the label of the marker's id | `uso` | the tick `wipe_uso`, naming server and last write |
+  | the office's label, but the look could not mount it, list it, or got no answer in time | `unreadable` | never formatted |
+  | the office's label without a marker, or with another id's | `foreign` | never formatted |
+  | any other filesystem, partition, LUKS, BitLocker, RAID, LVM, ZFS; `old_fs` (a filesystem whose table is gone); `table` (a type nobody can count: aix, atari …) | `foreign` (`found` names it) | never formatted |
+  | a tool did not answer, a malformed answer, kernel and lsblk disagree, sizes differ, a read failed | `unreadable` | never formatted |
+
+  «Own unfinished formatting» = this server's journal says it wiped exactly this disk (by-id name, size) and never reached
+  targets.ini, and the one partition carries the office's GPT name at sector 2048. The log is asked because the look
+  mounts without replaying it: on a disk pulled while mounted a file may exist that only the log knows. What the pieces
+  can't see: data on a disk whose table and ends are zeros and that lies between all 256 pieces of 64 KiB.
   **Formatting** = the atd job `backup-format` under the engine's lock (`{holder: backup, mode: format}`,
   `RUN_DIR/format.open` for the array stop; the plugin's install/remove guard knows the job). **The race guard:** the
   disk opened once by its by-id name, `flock`ed, the handle held to the end (the kernel gives its sdX to no other disk
@@ -1735,7 +1754,13 @@ The same thing has the same word on every desk and text; grammar follows the wor
   sent — else `target_format_changed`/`_excluded`/`_gone`/`_busy`, nothing written. A job that starts more than
   `FORMAT_QUEUE_MAX` (5 min) after the click does nothing (`target_format_stale`). **TERM** (agent.sh at the array stop)
   ends the running tool (TERM, KILL after 2 s) and the job the ordinary way: journal `interrupted`, lock, note and marker
-  given back; no tool inherits the lock file (`'ae'`). No typed serial; the log names model, size, the serial's last
+  given back; no tool inherits the lock file (`'ae'`). **Every step has a limit, and what SIGKILL does not end never keeps
+  the engine's lock:** the job holds the locks and waits, the work on the disk is done in a child that gave both up
+  (`backupFormatApart()`); a tool or child that waits in the kernel is left behind, the formatting has failed, the journal
+  names the process (`left: [{pid, start, boot, tool}]`). **Why a left-behind `mkfs` can't do harm later:** it has the
+  device open, not a name, and the kernel gives that device to no other disk while it is open; with SIGKILL pending it
+  never returns to its own code, so it starts no further write, and the one it waits in ends with it; until that very
+  process is gone its disk is not offered at any port (`in_use`, `held`), keeps its `flock` and is no target. No typed serial; the log names model, size, the serial's last
   four. Then GPT, one partition, XFS `USO-<first 4 of the id>` — **with a feature set said in full, never mkfs.xfs'
   defaults of the day** (`FORMAT_XFS_OPTS`: what was the default at Linux 5.15 — crc, finobt, sparse inodes, reflink,
   bigtime, inobtcount; no rmapbt, nrext64, exchange, parent, metadir: xfsprogs 7.3.0 makes all of those, kernel 6.18
@@ -1747,7 +1772,7 @@ The same thing has the same word on every desk and text; grammar follows the wor
   `fs_uuid`, `disk_hint`) — it reads **`no_repo` until the Consultant's «create»** (`advisor.kopia_repo` with
   `target: <id>`): **the wizard must lead straight from «formatted» into creating the repository** — a target left at
   `no_repo` makes the engine warn at every run. A failure before leaves no target; the journal
-  (`data/backup/format-<id>.json`, `wiped`) makes the half-made disk `unfinished`. Mode `files` is refused
+  (`data/backup/format-<id>.json`, `wiped`) makes the half-made disk `unfinished` (as in the table). Mode `files` is refused
   (`target_format_mode`) but for a tester with root's switch — «The unencrypted USB disk» below. Tests name their own disks (`OFFICE_LSBLK`,
   `OFFICE_DEV_DISK`, `$ctx`) and never reach a real tool. **The API (Mr. Backupsy's desk):**
   * `backup.target_disks {wake?: bool, hint?}` → `{ok, disks: [disk], modes: ['kopia'], min_bytes, leftover_allowed:
@@ -1836,13 +1861,29 @@ The same thing has the same word on every desk and text; grammar follows the wor
     `new_local_run` is done. It owes, in this order: `array_stop_check`, `TGT_STARTED[id]`, `target_begin <id>` (else `TGT_RESULT =
     skipped`), `TGT_RESULT = running` + `status_write`, the copies, `TGT_RESULT` ok|warnings|failed, `TGT_FINISHED[id]`,
     `target_result_write <id>`, `target_end <id>` (`target_kopia_phase` is the model). It never calls `kopia_target_use` (refused, 1) and never reads `SKIP_KOPIA` («main»'s).
+  * **A slow, stalled, cloned or still used disk** (both modes; engine `ub_left_wait`, `target_unmount`, `target_released`, `target_twins`; office
+    `targetRunMoving()`, `targetUnmount()`, `targetReleased()`, `targetTwins()`; `testUsbFilesStalled`, `testUsbFilesOffice`):
+    * **«Moves»** = another value in the COMPLETED counters of the partition's and its disk's `/sys/class/block/<x>/stat`: requests and sectors read, written,
+      discarded, and flushes (those only at the disk). Looked at once a second, never a read of the disk. Not counted: `in_flight`, `io_ticks`,
+      `time_in_queue`. A healthy slow disk completes something every second and is waited for. Behind a stalled bridge requests stay in flight, the times may
+      grow, and nothing is completed. Given up after `UB_TGT_STILL`/`TARGET_STILL` = 300 s without a move (longer than the kernel's own five tries
+      of 30 s and a reset of the bridge), after `UB_TGT_WRITE_MAX`/`TARGET_WRITE_MAX` = 3600 s in all, or at the array stop. Mounts and reads keep 60 s.
+    * **«May be unplugged»** (`safe_to_unplug`, the log's words) only when ALL is proven: the sync ended without an error, the unmount ended, nothing this run left
+      behind is alive (`target_left_any`), mounted nowhere, only one disk with that UUID, and `/sys/fs/xfs/<partition>` is gone (there as long as the
+      filesystem lives: detached, in another namespace, with one file open). Anything else, also «can't be asked», also a disk that is away: false.
+    * **A sync that reports an error** makes the copy `failed`, also where `target_result_write` had it as good.
+    * **Never `umount -l` on an unencrypted disk** (engine and `agent.sh`): a writer a killed run left would go on in the detached mount beside the next run's. Busy when the
+      step opens = nothing goes there, said; busy at the end = it stays mounted, said. The office's own short mounts (Consultant, formatting) still detach: they have no writer.
+    * **Two disks with one UUID** (a clone: same marker, id and folder): state `twins`, `warn_code target_twins` / `Problem('target_twins', {disks})`, neither is
+      touched; `lsblk` silent = not mounted either. Plugged in while the step runs: the mounted partition is still in sysfs, so it is not «unplugged» —
+      `target_storage_there` fails, the disk is synced and unmounted.
   * `target_begin <id>` → 0: the target is held (fd 8), the disk mounted read/write at `target_mount_point <id>` with its options, the marker
-    checked; `${TGT[$id|folder]}` is the server's folder there. 1: nothing may be written, `TGT_OK` says why (said). **The room is not
+    checked; `${TGT[$id|folder]}` is the server's folder there and a real one (made anew when it is missing; a file or a link: refused). 1: nothing may be written, `TGT_OK` says why (said). **The room is not
     looked at** — the writer prunes first, then `target_free_low <mount>`. `target_end <id>` syncs, unmounts, writes
     `disk.json`, lets go; `targets_finish` calls it on a stop. **It knows only Kopia's processes:** the writer ends its own (rsync, cp, rm) before `target_end`, also
-    in the run's `cleanup` — a disk is never detached under a writer.
-  * `target_storage_there <id>` → 0: still the same partition, mounted only there, options in force, the marker unchanged. Cheap, silent, leaves
-    `TGT_OK` alone: before every clone, copy, rename and delete. It READS the marker — on a stalled disk it can block: while a copy
+    in the run's `cleanup` — a disk is never detached under a writer. After `target_end` `TGT_RESULT` may have become `failed` (the last sync).
+  * `target_storage_there <id>` → 0: still the same partition, mounted only there, options in force, the marker unchanged, the folder a real one. Silent (but for a disk that does
+    not answer), leaves `TGT_OK` alone: before every clone, copy, rename and delete. It READS the disk, with a limit of `UB_TGT_MOUNT_TIMEOUT` for each read: while a copy
     runs use `target_gone_begin` / `target_gone_look <id>` (links and the mounts file only).
   * The units: `PLAN_KOPIA` (shares), `PLAN_TGT_PLACE` (the place when it is not among them), `kopia_items` (`kind|name|folder` of the apps and VMs of
     their own), `share_kopia_hostpath <share>` (where its snapshot is mounted), `SHARE_MOUNTED[share]`; left out: `NEW_RULES[share]` and
@@ -1850,11 +1891,14 @@ The same thing has the same word on every desk and text; grammar follows the wor
     `ST_TGT_ID`/`ST_TGT_CUR`/`ST_TGT_CUR_T` for «now», `TGT_DISK[id|last_ok]` after a good unit.
   * `ub_left_run <seconds> <output file> <command…>` → its exit code, 124 ended by the limit, 125 left behind (`UB_LEFT_PID`): for everything that touches the disk's kernel side
     (mount, umount, sync, `stat -f`). `timeout` waits for ever for a process SIGKILL can't end. Output is added to the file; the
-    child gets neither stdin nor the locks (fd 8, 9). Not for a long copy: it looks ten times a second and knows no stop by hand.
-    The agent: `run()`/`runAll()` do the same by themselves (exit 124, «left behind» in stderr).
+    child gets neither stdin nor the locks (fd 8, 9). What is left behind on a target's disk is handed to `target_left <rc>` (right after the call): while it lives nothing is
+    «may be unplugged» and no further sync is sent. For a sync or anything that only writes out: `ub_left_wait <partition> <output file> <command…>`. Not for a long copy: it looks ten times a second and knows no stop by hand.
+    The agent: `run()`/`runAll()` do the same by themselves (exit 124, `runWasLeft()`); PHP's own reads of a mounted disk (`scandir`, `file_get_contents`) go through
+    `targetApart($mount, fn, $lost)` (`runApart()`: a forked child with a limit; its lock handles in `$GLOBALS['runApartClose']`).
   * **For reading (F3 needs nothing from here; F4, `agent/desks/restore-files.php`):** `targetBusyShare()` → `targetMountForRead()` →
     `targetMountSafe($mount, true)` → `targetMarkerRead()` (`mode`, `folder` already one safe name; null = no marker) → `targetMarkerWhose()`;
-    given back with `targetBusyShareFree()`. `targetLookContent($mount)` → `{marker, last_write, repo_files, copies}`: folders listed, no link followed. `rstOpen()`
+    given back with `targetBusyShareFree()`. `targetLookContent($mount)` → `{seen, bare, marker, last_write, repo_files, copies}`: folders listed (at most 4096 entries each, 20000 in all), no link followed;
+    `seen: false` = nothing is known of the disk. `rstOpen()`
     and `targetAdopt()` refuse mode files today (they are Kopia's) — the files provider is its own door, `nosymfollow` is no substitute for
     checking each path (a link is still a link to `readlink` and `lstat`).
   * **For the pages (F6):** `FORMAT_MODES` is what the wizard offers — `files` goes in there and the switch goes away; a row's
