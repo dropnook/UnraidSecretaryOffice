@@ -42,7 +42,8 @@ noted() { [[ -f $JN/$1 ]]; }
 live_data() { sed -n 's/^DATA_DIR="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "/boot/config/plugins/$PL/$PL.cfg" | tail -1; }
 ct() { docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null; }
 engine() { env -u XDG_RUNTIME_DIR UB_DATA="$W/data/unraid-backup" UB_STAGE="$STAGE" UB_NO_NOTIFY=1 UB_PARTNER_DIR="$W/none" UB_PARTNER_PAIRS="$W/none/pairs.json" bash "$W/tree/backup/$1" "${@:2}" 7>&- 8>&-; }
-mc() { timeout 60 docker exec -i "$MINIO" sh -c 'mc alias set local http://127.0.0.1:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" >/dev/null 2>&1 && mc "$@"' sh "$@"; }
+# without stdin: docker exec -i would swallow what the caller still wants to read (the secrets, a list)
+mc() { timeout 60 docker exec "$MINIO" sh -c 'mc alias set local http://127.0.0.1:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" >/dev/null 2>&1 && mc "$@"' sh "$@"; }
 snaps() { zfs list -H -t snapshot -o name | grep -E '^[^@]+@uso-dead-[0-9]{8}-[0-9]{4}$'; }
 until_ok() { local n=$1; shift; while ((n-- > 0)); do "$@" >/dev/null 2>&1 && return 0; sleep 1; done; return 1; }
 
@@ -103,8 +104,8 @@ kopia_secret() {    # <repository password>, <key>, <secret>, then Kopia's argum
 
 run() {
     local ip=$1 tree=$2 rpw key sec dpw d i
-    guards "$ip" || return 2
-    IFS= read -r rpw; IFS= read -r key; IFS= read -r sec; IFS= read -r dpw
+    IFS= read -r rpw; IFS= read -r key; IFS= read -r sec; IFS= read -r dpw      # first: nothing may read before this
+    guards "$ip" < /dev/null || return 2
     [[ ${#rpw} -ge 20 && $key == USODEAD* && ${#sec} -ge 20 && ${#dpw} -ge 20 && -f $tree/backup/backup.sh ]] || { say "no secrets or no tree"; return 2; }
     mkdir -p "$JN" && looks > "$JN/looks.before" && sync -f "$JN" || return 1
     note open "$(date '+%F %T')" || return 1
