@@ -526,6 +526,11 @@ ovl_escape() { local p="$1"; p="${p//\\/\\\\}"; p="${p//:/\\:}"; p="${p//,/\\,}"
 
 # Escape a path the way /proc/*/mountinfo writes it
 mi_escape() { local p="$1"; p="${p//\\/\\134}"; p="${p// /\\040}"; p="${p//$'\t'/\\011}"; printf '%s' "$p"; }
+# mi_unescape <field of /proc/*/mounts or mountinfo>  -> MI: the name itself. The kernel writes a blank, a tab, a line's end,
+# a backslash and (mounts) a "#" as a backslash and always three octal digits: \040 \011 \012 \134 \043. printf's %b reads
+# "\0" and up to three digits more - given the field as it is, "Windows\04011" became "Windows", the byte 1, "1": a dataset
+# or share with one of 0-7 behind a blank counted as not mounted (up to 2.86.1). Hence one 0 more in front of each: \0040
+mi_unescape() { MI="$1"; [[ "$1" != *\\* ]] || printf -v MI '%b' "${1//\\/\\0}"; }
 
 # A share name is only usable if it does not confuse Kopia, overlayfs and
 # settings.ini.
@@ -850,10 +855,10 @@ if [[ -n "${UB_TEST_FSMAP:-}" && -r "${UB_TEST_FSMAP}" ]]; then
 fi
 mounts_load() {
     MT_TARGET=(); MT_SOURCE=(); MT_FSTYPE=(); MT_OPTS=(); MT_SET=()
-    local src tgt fs opts rest
+    local src tgt fs opts rest MI
     while read -r src tgt fs opts rest; do
-        [[ "$src" == *\\* ]] && src="$(printf '%b' "$src")"
-        [[ "$tgt" == *\\* ]] && tgt="$(printf '%b' "$tgt")"
+        mi_unescape "$src"; src="$MI"
+        mi_unescape "$tgt"; tgt="$MI"
         if [[ -n "${_FSMAP_T[$tgt]:-}" ]]; then fs="${_FSMAP_T[$tgt]}"; src="${_FSMAP_S[$tgt]}"; fi
         MT_SET[$tgt]=${#MT_TARGET[@]}
         MT_SOURCE+=( "$src" ); MT_TARGET+=( "$tgt" ); MT_FSTYPE+=( "$fs" ); MT_OPTS+=( "$opts" )
@@ -3031,9 +3036,9 @@ kopia_sources() {
 declare -gA KMI=()
 kopia_mountinfo_load() {
     KMI=()
-    local mp opts
+    local mp opts MI
     while IFS=$'\t' read -r mp opts; do
-        [[ "$mp" == *\\* ]] && mp="$(printf '%b' "$mp")"
+        mi_unescape "$mp"; mp="$MI"
         KMI[$mp]="$opts"
     done < <(docker exec "$KOPIA_CONTAINER" cat /proc/self/mountinfo 2>/dev/null | awk '{print $5 "\t" $6}')
 }

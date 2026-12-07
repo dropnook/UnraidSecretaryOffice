@@ -7,6 +7,9 @@
 #        the global ones or one set in Kopia above its source leave out of them (place_pkg_rules). Nothing else in the
 #        place's copy changes. The old rules are taken off the policy by the run, right before the place's upload
 #        (kopia_stale_ignores, layout_policy_align) - no difference is reported for them.
+#        Fixed (lib/common.sh mi_unescape): a dataset or share with one of 0-7 right behind a blank in its name ("Windows 11",
+#        "Photos 2024") was misread in /proc/mounts and counted as not mounted - in no snapshot and not in Kopia; for a
+#        dataset inside a share and a share kept only locally the run said ok
 #   2.86.1 Fixed (new folders, lib/common.sh new_local_run): a run that could not align a share's Kopia policy (the share
 #        skipped, not mounted, Kopia refusing the rules) forgot the note of a folder decided since - new-local.json's and,
 #        after a refusal, kept-local.json's - so its ignore rule stayed in the policy for good. The notes stay until a run
