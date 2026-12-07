@@ -15,13 +15,20 @@ declare(strict_types=1);
  *               targetBusyTake() here): never two at once, never an unmount under a reader.
  *   the mapping the Kopia container sees TARGET_ROOT at TARGET_INSIDE through ONE mapping, Read/Write - Slave (the
  *               Consultant's template; an existing container: his advice, the user clicks Apply in Unraid's form).
- *   the marker  <mount>/.uso-target.json {v: 1, id, mode, server_id, server_name, created, repo?} - no secret.
+ *   the marker  <mount>/.uso-target.json {v: 1, id, mode, server_id, server_name, created, repo? | folder} - no secret.
  *               server_id = sha256("uso-target:" + upper(GUID))[0:16] with the GUID the licence is registered to,
  *               else the flash's (reportGuid()) - computed each time, NEVER kept in a file: a restored data folder or
  *               flash must not make a new server look like the old one.
  *   the RAM guard  before a repository is created there and before anything is written: the marker with this id is
  *               seen from INSIDE the container (targetSeenInside()) - else Kopia would look at, and write into, the
  *               RAM folder underneath the mount.
+ *
+ * Files mode (engine 2.92, the ground - nothing writes the copies yet): the same plain XFS, the same mount and marker,
+ * but this server's folder (`folder`, one name) with plain files instead of a repository; no container, no mapping, no
+ * RAM guard from inside. The interface for whoever writes and reads them: docs/DEVELOPMENT.md «The unencrypted USB disk».
+ *
+ * Every mount of a target's disk - to write, to read, for a look - has TARGET_MOUNT_OPTS: the disk may be lent, found or
+ * edited by hand; nosymfollow keeps a link on it from leading a copy or a delete onto this server.
  *
  * $ctx (the tests' own places): root, uuid_dir, mounts, var_ini, state, lsblk (its JSON), disks_ini.
  */
@@ -31,6 +38,8 @@ const TARGET_INSIDE   = '/uso-targets';
 const TARGET_MARKER   = '.uso-target.json';
 const TARGET_REPO_DIR = 'kopia';
 const TARGET_ID_RE    = '/^[0-9a-f]{8}$/D';
+/** Every mount of a target's disk, in either mode (the engine's UB_TGT_MOUNT_OPTS) */
+const TARGET_MOUNT_OPTS = 'noatime,nodev,nosuid,noexec,nosymfollow';
 /** A mount, an unmount may take so long (s) — then it is left (a disk pulled, a bridge that hangs) */
 const TARGET_MOUNT_WAIT = 60;
 /** Disks under this size are not offered as a target (a stick, a card) */
@@ -90,9 +99,10 @@ function targetMountedElsewhere(string $dev, string $own, array $ctx = []): ?str
 }
 
 /**
- * The marker on a mounted target disk, in exactly the office's shape — null without one (or a link, or another shape)
+ * The marker on a mounted target disk, in exactly the office's shape — null without one (or a link, or another shape).
+ * In files mode also: at most 4096 bytes, and `folder` is one name (TARGET_FOLDER_RE) - a path is built from it.
  *
- * @return array{v: int, id: string, mode: string, server_id: string, server_name: string, created: string, repo: ?string}|null
+ * @return array{v: int, id: string, mode: string, server_id: string, server_name: string, created: string, repo: ?string, folder: ?string}|null
  */
 function targetMarkerRead(string $mount): ?array
 {
@@ -107,17 +117,36 @@ function targetMarkerRead(string $mount): ?array
         || !in_array($j['mode'] ?? null, ['kopia', 'files'], true)) {
         return null;
     }
+    $folder = null;
+    if ($j['mode'] === 'files') {
+        $folder = $j['folder'] ?? null;
+        if (!is_string($folder) || !preg_match(TARGET_FOLDER_RE, $folder) || (int) @filesize($file) > 4096) {
+            return null;
+        }
+    }
     $text = fn ($v) => is_string($v) && strlen($v) <= 200 && !preg_match('/[\x00-\x1f\x7f]/', $v) ? $v : '';
-    $repo = is_string($j['repo'] ?? null) && preg_match('/^[0-9a-f]{16,128}$/D', $j['repo']) ? $j['repo'] : null;
+    $repo = $folder === null && is_string($j['repo'] ?? null) && preg_match('/^[0-9a-f]{16,128}$/D', $j['repo']) ? $j['repo'] : null;
     return ['v' => 1, 'id' => $j['id'], 'mode' => $j['mode'], 'server_id' => $j['server_id'], 'server_name' => $text($j['server_name'] ?? null),
-            'created' => $text($j['created'] ?? null), 'repo' => $repo];
+            'created' => $text($j['created'] ?? null), 'repo' => $repo, 'folder' => $folder];
+}
+
+/** This server's folder on an unencrypted disk: its name, made one safe name (TARGET_FOLDER_RE) - never the repository's folder */
+function targetFolderName(string $server): string
+{
+    $name = substr(ltrim((string) preg_replace('/[^A-Za-z0-9._-]+/', '-', $server), '._-'), 0, 63);
+    return match (true) {
+        !preg_match(TARGET_FOLDER_RE, $name) => 'Server',
+        strtolower($name) === TARGET_REPO_DIR => "$name-server",
+        default => $name,
+    };
 }
 
 /**
  * Writes this server's marker onto a mounted target disk (a new file + rename, root's, readable by all — no secret in
  * it). Only onto a real mount point: never into the RAM folder underneath. $repo: the Kopia repository's id, once known.
+ * $folder: the disk is in files mode, this its server's folder (one name) - the marker then never names a repository.
  */
-function targetMarkerWrite(string $id, string $mount, ?string $repo = null, array $ctx = []): array
+function targetMarkerWrite(string $id, string $mount, ?string $repo = null, array $ctx = [], ?string $folder = null): array
 {
     $sid = targetServerId($ctx);
     if ($sid === null) {
@@ -126,11 +155,17 @@ function targetMarkerWrite(string $id, string $mount, ?string $repo = null, arra
     if (!preg_match(TARGET_ID_RE, $id) || targetMountSource($mount, $ctx) === null || is_link($mount)) {
         throw new Problem('target_not_mounted');
     }
+    if ($folder !== null && (!preg_match(TARGET_FOLDER_RE, $folder) || $repo !== null)) {
+        throw new Problem('internal');
+    }
     $old = targetMarkerRead($mount);
-    $m = ['v' => 1, 'id' => $id, 'mode' => 'kopia', 'server_id' => $sid, 'server_name' => hostname(),
+    $m = ['v' => 1, 'id' => $id, 'mode' => $folder === null ? 'kopia' : 'files', 'server_id' => $sid, 'server_name' => hostname(),
           'created' => $old !== null && $old['id'] === $id && $old['created'] !== '' ? $old['created'] : date('Y-m-d\TH:i')];
     if ($repo !== null && preg_match('/^[0-9a-f]{16,128}$/D', $repo)) {
         $m['repo'] = $repo;
+    }
+    if ($folder !== null) {
+        $m['folder'] = $folder;
     }
     writeAtomic("$mount/" . TARGET_MARKER, json_encode($m, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n", 0644, 0, 0);
     return $m;
@@ -236,7 +271,7 @@ function targetMount(string $id, string $fsUuid, bool $readOnly = false, array $
     if (count(@scandir($mount) ?: []) > 2) {
         throw new Problem('target_ram_files', ['path' => $mount]);
     }
-    [$exit, , $err] = run([targetBin('mount', $ctx), '-t', 'xfs', '-o', 'noatime,nodev,nosuid,noexec' . ($readOnly ? ',ro' : ''), $dev, $mount], TARGET_MOUNT_WAIT);
+    [$exit, , $err] = run([targetBin('mount', $ctx), '-t', 'xfs', '-o', TARGET_MOUNT_OPTS . ($readOnly ? ',ro' : ''), $dev, $mount], TARGET_MOUNT_WAIT);
     if ($exit !== 0 || targetMountSource($mount, $ctx) !== $dev) {
         @rmdir($mount);
         logLine("Target $id: its disk ($dev) could not be mounted - " . substr(trim($err), 0, 300));
@@ -262,6 +297,23 @@ function targetMountIsReadOnly(string $mount, array $ctx = []): bool
         }
     }
     return $ro;
+}
+
+/**
+ * Is what is mounted at a path (/proc/mounts' last word) mounted with every option of TARGET_MOUNT_OPTS, read-only
+ * ($readOnly) or read/write as asked? Asked before anything on an unencrypted disk is read, believed or written - a
+ * mount somebody else made is none of ours.
+ */
+function targetMountSafe(string $mount, bool $readOnly, array $ctx = []): bool
+{
+    $have = [];
+    foreach (@file($ctx['mounts'] ?? '/proc/mounts', FILE_IGNORE_NEW_LINES) ?: [] as $line) {
+        $f = explode(' ', $line);
+        if (count($f) >= 4 && str_replace('\040', ' ', $f[1]) === $mount) {
+            $have = explode(',', $f[3]);
+        }
+    }
+    return $have !== [] && array_diff([...explode(',', TARGET_MOUNT_OPTS), $readOnly ? 'ro' : 'rw'], $have) === [];
 }
 
 /**
@@ -967,7 +1019,7 @@ function targetSigKind(string $type): string
  *   unfinished  a formatting of this server's that did not end (its journal, $ctx['journals']: this disk by its by-id
  *               name and size, wiped, never written to targets.ini) and the disk as it left it: one partition named
  *               and placed as the office makes it, with no signature, or with the office's XFS without a marker (or
- *               that formatting's own, naming no repository) and nothing in the repository's folder
+ *               that formatting's own, naming no repository) and nothing in the repository's folder or any other one
  *   leftover    no partition, no signature anywhere looked at - but not zeros: what `wipefs -a` leaves of a
  *               partition table, a precleared disk, or data nothing recognises (an encrypted volume without a header
  *               looks the same). Never «empty»; formatted only on the user's own word for exactly that, and the key
@@ -1075,13 +1127,13 @@ function targetDiskVerdict(array $d, array $ctx = [], mixed $h = null): array
         $x = count($one['sigs']) === 1 && $one['sigs'][0]['type'] === 'xfs' && preg_match('/^USO-[0-9a-f]{4}$/D', $one['sigs'][0]['label'])
             && preg_match('/^[0-9A-Fa-f-]{4,64}$/D', $one['sigs'][0]['uuid']) ? $one['sigs'][0] : null;
         $look = $x === null ? null : (isset($ctx['markers'])
-            ? ['marker' => isset($ctx['markers'][$x['uuid']]) ? targetMarkerRead((string) $ctx['markers'][$x['uuid']]) : null, 'last_write' => null,
-               'repo_files' => isset($ctx['markers'][$x['uuid']]) && is_dir($ctx['markers'][$x['uuid']] . '/' . TARGET_REPO_DIR) ? count(scandir($ctx['markers'][$x['uuid']] . '/' . TARGET_REPO_DIR)) - 2 : null]
+            ? (isset($ctx['markers'][$x['uuid']]) ? ['last_write' => null] + targetLookContent((string) $ctx['markers'][$x['uuid']]) : null)
             : targetLookFacts(targetDevNode($parts[0]['name'], $ctx), $x['uuid'], $ctx));
         $marker = $look['marker'] ?? null;
         // ... and nothing a backup could have left: the journal never reached targets.ini, the marker names no
-        // repository, the repository's folder is empty - else it is the office's disk WITH copies (uso: its own word)
-        $bare = ($marker === null || $marker['repo'] === null) && (int) ($look['repo_files'] ?? 0) === 0;
+        // repository, the repository's folder is empty, and so is every other folder (an unencrypted disk's copies) - else
+        // it is the office's disk WITH copies (uso: its own word)
+        $bare = ($marker === null || $marker['repo'] === null) && (int) ($look['repo_files'] ?? 0) === 0 && (int) ($look['copies'] ?? 0) === 0;
         // a formatting of this server's that did not end: the partition as the office names and places it, and its journal
         foreach (array_filter((array) ($ctx['journals'] ?? []), 'is_array') as $j) {
             $label = 'USO-' . substr((string) ($j['id'] ?? ''), 0, 4);

@@ -33,10 +33,13 @@ declare(strict_types=1);
  *      USO-<first 4 of the target's id>.
  * No typed serial. The log names model, size and the serial's last four characters only.
  *
- * Kopia mode only (plain XFS, the repository's folder kopia/, the marker .uso-target.json - exactly what the
+ * Kopia mode (plain XFS, the repository's folder kopia/, the marker .uso-target.json - exactly what the
  * Consultant's «create» and the engine expect of a target's disk, agent/lib/targetdisk.php): the disk ends as a target
- * in targets.ini without a repository yet (`no_repo`) - the Consultant creates it next. The unencrypted mode (a ZFS
- * pool) is refused here (target_format_mode) until it is built.
+ * in targets.ini without a repository yet (`no_repo`) - the Consultant creates it next.
+ * Files mode (unencrypted, engine 2.92): the same disk, the same steps; the marker names this server's folder, the empty
+ * folder lies on the disk, and the target is whole at once. Built and tested, not offered: nothing writes such copies
+ * yet, so the page never hears of it (`modes`) and the API and the job refuse it (target_format_mode) - but for a
+ * tester who, as root on the server, made the switch RUN_DIR/format-files.test (RAM: gone at the next restart).
  *
  * A formatting that did not end (the array stopped - agent.sh's TERM ends the running tool and the job gives the lock
  * back -, a pulled cable, a reboot) leaves its journal with `wiped`: the disk as it left it is recognised (verdict
@@ -44,12 +47,22 @@ declare(strict_types=1);
  * $GLOBALS['formatCtx'], ['formatDir'], ['formatLaunch']: the tests' own places and stand-ins.
  */
 
-const FORMAT_MODES    = ['kopia'];                  // 'files' (the unencrypted mode): refused until it is built
+const FORMAT_MODES    = ['kopia'];                  // what the page offers; 'files' (unencrypted) comes here when its copies are written
 const FORMAT_STAGES   = ['check', 'wipe', 'partition', 'mkfs', 'marker', 'target'];
 const FORMAT_JOURNALS = 30;                         // journals looked at for a formatting that did not end
 const FORMAT_SEEN_EVERY = 60.0;                     // s: the tick's look at the plugged USB disks (sysfs names only)
 const FORMAT_QUEUE_MAX = 300;                       // s: a queued job older than this never formats (atd down, a clock step)
 const FORMAT_LEFTOVER  = true;                      // the ONE switch: may a `leftover` disk be formatted on the user's own word at all?
+
+/** The modes a formatting takes right now: what is offered, and 'files' while root's test switch lies in RUN_DIR (a plain file, root's alone) */
+function backupFormatModes(): array
+{
+    $file = ($GLOBALS['formatRunDir'] ?? RUN_DIR) . '/format-files.test';
+    clearstatcache(true, $file);
+    $st = @lstat($file);
+    $on = $st !== false && ($st['mode'] & 0170000) === 0100000 && $st['uid'] === (targetTestRun() ? posix_getuid() : 0) && ($st['mode'] & 0022) === 0;
+    return $on ? [...FORMAT_MODES, 'files'] : FORMAT_MODES;
+}
 
 /** May a disk that is neither empty nor recognised (`leftover`) be formatted on the user's word? (the one switch; the tests') */
 function backupFormatLeftoverAllowed(): bool
@@ -233,7 +246,7 @@ function backupFormatNewId(array $targets, array $ctx): string
 }
 
 /**
- * backup.target_format {disk: <key>, hint?, mode: 'kopia', name, leftover_ok?: bool, wipe_uso?: bool} - on the user's
+ * backup.target_format {disk: <key>, hint?, mode: 'kopia' ('files': backupFormatModes()), name, leftover_ok?: bool, wipe_uso?: bool} - on the user's
  * «format»: everything is looked at anew (the disk by the key the page showed - a disk that changed has another key
  * and is not found), the journal written, the job handed to atd. Nothing is written to any disk here.
  * No sleeping disk is woken for it but the one the page names by its `hint` (never the other USB disks).
@@ -245,8 +258,8 @@ function backupTargetFormat(array $r): array
     if (!preg_match('/^[0-9a-f]{32}$/D', $key) || !in_array($mode, ['kopia', 'files'], true)) {
         throw new Problem('bad_request');
     }
-    if (!in_array($mode, FORMAT_MODES, true)) {
-        throw new Problem('target_format_mode');            // the unencrypted mode: not built yet
+    if (!in_array($mode, backupFormatModes(), true)) {
+        throw new Problem('target_format_mode');            // the unencrypted mode: not offered yet
     }
     $name = backupFormatName($r);
     $leftoverOk = optBool($r, 'leftover_ok');
@@ -450,7 +463,7 @@ function backupFormatJob(array $args): int
             backupFormatRun($j, $ctx);
             $j = ['result' => 'done', 'finished' => time()] + $j;
             backupFormatJournalWrite($j);
-            logLine("Mr. Backup: target $id - its USB disk is formatted ({$j['label']}) and in targets.ini; the repository comes next");
+            logLine("Mr. Backup: target $id - its USB disk is formatted ({$j['label']}) and in targets.ini" . (($j['mode'] ?? '') === 'kopia' ? '; the repository comes next' : ', unencrypted'));
             return 0;
         } catch (Throwable $e) {
             $stopped = $e instanceof Problem && $e->key === 'target_format_interrupted';
@@ -623,9 +636,10 @@ function backupFormatRun(array &$j, array $ctx): void
         backupFormatJournalWrite($j);
     };
     $save(['stage' => 'check']);
-    if (!in_array($j['mode'] ?? null, FORMAT_MODES, true)) {
+    if (!in_array($j['mode'] ?? null, backupFormatModes(), true)) {
         throw new Problem('target_format_mode');
     }
+    $folder = $j['mode'] === 'files' ? targetFolderName(hostname()) : null;          // files mode: this server's folder on the disk, fixed from here on
     $byId = (string) ($j['disk']['by_id'] ?? '');
     $link = targetDevDisk($ctx) . "/by-id/$byId";
     if (!preg_match('/^[A-Za-z0-9][A-Za-z0-9._:+@-]{0,199}$/D', $byId) || !is_link($link)) {
@@ -752,15 +766,19 @@ function backupFormatRun(array &$j, array $ctx): void
             usleep(250000);
         }
         // mounted by the office itself, as every later use of the target does; the marker and the repository's folder
+        // (files mode: this server's)
         $busy = targetBusyTake($id, $ctx) ?? throw new Problem('target_format_failed', ['step' => 'marker']);
         $mount = targetMount($id, $uuid, false, $ctx);
-        targetMarkerWrite($id, $mount, null, $ctx);
-        $repo = "$mount/" . TARGET_REPO_DIR;
-        if (!is_dir($repo) && !@mkdir($repo, 0700)) {
+        if ($folder !== null && !targetMountSafe($mount, false, $ctx)) {
+            throw new Problem('target_format_failed', ['step' => 'marker']);
+        }
+        targetMarkerWrite($id, $mount, null, $ctx, $folder);
+        $dir = "$mount/" . ($folder ?? TARGET_REPO_DIR);
+        if (!is_dir($dir) && !@mkdir($dir, 0700)) {
             throw new Problem('target_format_failed', ['step' => 'marker']);
         }
         $marker = targetMarkerRead($mount);
-        if ($marker === null || targetMarkerWhose($marker, $id, $ctx) !== 'mine') {
+        if ($marker === null || targetMarkerWhose($marker, $id, $ctx) !== 'mine' || $marker['mode'] !== $j['mode'] || $marker['folder'] !== $folder) {
             throw new Problem('target_format_failed', ['step' => 'marker']);
         }
         $clean = targetUnmount($id, $ctx);
@@ -773,14 +791,15 @@ function backupFormatRun(array &$j, array $ctx): void
         // LAST: the target in targets.ini - a formatting that failed anywhere above leaves no target behind
         backupFormatStopCheck('marker');
         $save(['stage' => 'target']);
-        $keys = ['kind' => 'usb', 'mode' => 'kopia', 'name' => (string) $j['name'], 'created' => date('Y-m-d\TH:i'), 'config' => targetKopiaConfig($id),
-                 'fs_uuid' => $uuid, 'disk_hint' => targetDiskHint($byId)];
+        $keys = ['kind' => 'usb', 'mode' => $j['mode'], 'name' => (string) $j['name'], 'created' => date('Y-m-d\TH:i')]
+            + ($folder === null ? ['config' => targetKopiaConfig($id)] : ['folder' => $folder, 'keep' => TARGET_KEEP])
+            + ['fs_uuid' => $uuid, 'disk_hint' => targetDiskHint($byId)];
         if (!backupTargetSet($id, $keys, $ctx['targets_file'] ?? null)) {
             throw new Problem('target_format_write', ['path' => 'targets.ini']);
         }
         $save(['in_targets' => true]);               // from here the disk is a target's, whatever follows: never «unfinished» again
         $t = backupReadTargets($ctx['targets_file'] ?? null)[$id] ?? null;
-        if ($t === null || !in_array($t['problem'], [null, 'no_repo'], true)) {
+        if ($t === null || !in_array($t['problem'], $folder === null ? [null, 'no_repo'] : [null], true)) {
             throw new Problem('target_format_write', ['path' => 'targets.ini']);
         }
     } finally {
@@ -851,6 +870,7 @@ function backupTargetRemove(array $r): array
  * each is, where its copies lie (`level`: usb | offsite | local - a folder by its path), whether its disk is plugged
  * in, what the engine noted of the disk (targetDiskState()) and of its last step (state/target-<id>/result.json), and
  * `reading`: Mr. Restori reads it right now (targetBeingRead() - his shared hold, never asked of his desk).
+ * A whole target in files mode while this office writes none (backupFilesWriter()): `ok` false, problem `files_later`.
  *
  * @return list<array<string, mixed>>
  */
@@ -865,11 +885,13 @@ function backupTargetsState(?array $ctx = null): array
         $usb = $kind === 'usb';
         $res = is_link("$state/target-$id/result.json") ? null : readJson("$state/target-$id/result.json");
         $res = is_array($res) && ($res['v'] ?? null) === 1 && ($res['id'] ?? null) === $id ? $res : null;
-        $rows[] = ['id' => $id, 'name' => (string) $t['name'], 'kind' => $kind, 'mode' => (string) ($t['mode'] ?? ''), 'ok' => (bool) $t['ok'], 'problem' => $t['problem'],
+        $later = $t['ok'] && ($t['mode'] ?? '') === 'files' && !backupFilesWriter();
+        $rows[] = ['id' => $id, 'name' => (string) $t['name'], 'kind' => $kind, 'mode' => (string) ($t['mode'] ?? ''),
+                   'ok' => $t['ok'] && !$later, 'problem' => $later ? 'files_later' : $t['problem'],
                    'created' => (string) ($t['created'] ?? ''), 'label' => $usb ? 'USO-' . substr($id, 0, 4) : null, 'disk_hint' => $usb ? (string) ($t['disk_hint'] ?? '') : null,
                    'level' => backupTargetLevel($t),
                    'reading' => targetBeingRead($id, $ctx),
-                   'present' => $usb && ($t['mode'] ?? '') === 'kopia' ? targetPartition((string) ($t['fs_uuid'] ?? ''), $ctx) !== null : null,
+                   'present' => $usb ? targetPartition((string) ($t['fs_uuid'] ?? ''), $ctx) !== null : null,
                    'disk' => $usb ? targetDiskState($id, $ctx) : null,
                    'last' => $res === null ? null : ['result' => (string) ($res['result'] ?? ''), 'why' => is_string($res['why'] ?? null) ? $res['why'] : null,
                                                      'finished' => (int) ($res['finished'] ?? 0), 'first_done' => ($res['first_done'] ?? null) === true]];

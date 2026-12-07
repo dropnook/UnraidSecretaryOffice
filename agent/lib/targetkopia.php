@@ -231,13 +231,14 @@ function targetLookMarker(string $dev, string $uuid, array $ctx = []): ?array
  * folder's own entries - Kopia's index and log folders move with every upload; null: no such folder). The same look
  * mount: only ever an XFS that carries the office's label, read-only, without a log replay.
  *
- * `repo_files`: how many entries the repository's folder holds (null: no such folder).
+ * `repo_files`: how many entries the repository's folder holds (null: no such folder); `copies`: how many the other
+ * folders at the top hold (an unencrypted disk's: the server's folder).
  *
- * @return array{marker: ?array, last_write: ?int, repo_files: ?int}
+ * @return array{marker: ?array, last_write: ?int, repo_files: ?int, copies: int}
  */
 function targetLookFacts(string $dev, string $uuid, array $ctx = []): array
 {
-    $none = ['marker' => null, 'last_write' => null, 'repo_files' => null];
+    $none = ['marker' => null, 'last_write' => null, 'repo_files' => null, 'copies' => 0];
     $root = $ctx['look_root'] ?? TARGET_LOOK_ROOT;
     $at = "$root/" . preg_replace('/[^0-9A-Fa-f-]/', '', $uuid);
     if (!preg_match('#^/[A-Za-z0-9/._-]{1,200}$#D', $dev) || (!isset($ctx['dev_root']) && !preg_match('#^/dev/[A-Za-z0-9/_-]{1,64}$#D', $dev))
@@ -250,25 +251,13 @@ function targetLookFacts(string $dev, string $uuid, array $ctx = []): array
     if (count(@scandir($at) ?: []) > 2) {
         return $none;                                  // never mounted over files
     }
-    [$exit] = run([targetBin('mount', $ctx), '-t', 'xfs', '-o', 'ro,norecovery,noatime,nodev,nosuid,noexec', $dev, $at], TARGET_MOUNT_WAIT);
+    [$exit] = run([targetBin('mount', $ctx), '-t', 'xfs', '-o', 'ro,norecovery,' . TARGET_MOUNT_OPTS, $dev, $at], TARGET_MOUNT_WAIT);
     if ($exit !== 0) {
         @rmdir($at);
         return $none;
     }
     try {
-        $last = $files = null;
-        $repo = "$at/" . TARGET_REPO_DIR;
-        if (is_dir($repo) && !is_link($repo)) {
-            $last = (int) @filemtime($repo);
-            $files = 0;
-            foreach (array_slice(@scandir($repo) ?: [], 0, 4096) as $e) {
-                if ($e !== '.' && $e !== '..') {
-                    $last = max($last, (int) @filemtime("$repo/$e"));
-                    $files++;
-                }
-            }
-        }
-        return ['marker' => targetMarkerRead($at), 'last_write' => $last ?: null, 'repo_files' => $files];
+        return targetLookContent($at);
     } finally {
         [$u] = run([targetBin('umount', $ctx), $at], TARGET_MOUNT_WAIT);
         if ($u !== 0) {
@@ -277,6 +266,43 @@ function targetLookFacts(string $dev, string $uuid, array $ctx = []): array
             @rmdir($at);
         }
     }
+}
+
+/**
+ * What lies on a target's disk that is mounted (or, in the tests, in a folder): the marker, when it was last written to,
+ * how much the repository's folder and the other folders at the top hold - folders listed, no file opened but the
+ * marker, no link followed. In files mode the newest change is the server's folder's, its kinds' and their units'
+ * (Shares/Fotos: a new state is renamed into the unit's folder).
+ *
+ * @return array{marker: ?array, last_write: ?int, repo_files: ?int, copies: int}
+ */
+function targetLookContent(string $at): array
+{
+    $marker = targetMarkerRead($at);
+    $list = fn (string $dir): array => is_dir($dir) && !is_link($dir) ? array_slice(array_values(array_diff(@scandir($dir) ?: [], ['.', '..'])), 0, 4096) : [];
+    $time = fn (string $path): int => is_link($path) ? 0 : (int) @filemtime($path);
+    $last = $files = null;
+    $repo = "$at/" . TARGET_REPO_DIR;
+    if (is_dir($repo) && !is_link($repo)) {
+        $last = $time($repo);
+        $files = 0;
+        foreach ($list($repo) as $e) {
+            $last = max($last, $time("$repo/$e"));
+            $files++;
+        }
+    }
+    $copies = 0;
+    foreach ($list($at) as $e) {
+        $copies += $e === TARGET_REPO_DIR ? 0 : count($list("$at/$e"));
+    }
+    if ($marker !== null && $marker['folder'] !== null) {
+        $own = "$at/{$marker['folder']}";
+        $last = is_link($own) ? 0 : $time($own);
+        foreach ($list($own) as $kind) {
+            $last = max($last, $time("$own/$kind"), ...array_map(fn ($u) => $time("$own/$kind/$u"), $list("$own/$kind")));
+        }
+    }
+    return ['marker' => $marker, 'last_write' => $last ?: null, 'repo_files' => $files, 'copies' => $copies];
 }
 
 /**

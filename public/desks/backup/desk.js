@@ -5541,7 +5541,7 @@ function itemFolders() {
 const ITEM_KEYS = ['kopia', 'folder', 'kopia_retention', 'kopia_ignore'];
 function setupDeriveItems() {
   const m = setup.model;
-  const on = kopiaCopies();               // an app's or VM's own source goes to every Kopia target too (the engine's kopia_any())
+  const on = kopiaCopies();               // an app's or VM's own source goes to every Kopia target too (the engine's copies_any())
   const owner = itemFolders();
   const set = (kind, name, yes, folders) => {
     const pre = `${kind}|${name}|`;
@@ -7339,11 +7339,11 @@ const targetKind = (t) => (t.kind === 'usb' ? (t.mode === 'files' ? 'usb_files' 
 /** The extra targets as his state has them (an older agent's state: none) */
 const extraTargets = () => (state && Array.isArray(state.targets) ? state.targets : []).filter((t) => t && typeof t.id === 'string' && /^[0-9a-f]{8}$/.test(t.id));
 /** The Kopia targets that take copies: whole, or waiting for their repository (a share set to Kopia stays local until it
- *  has one - the engine's kopia_any() then counts it) */
+ *  has one - the engine's copies_any() then counts it) */
 const kopiaTargets = () => extraTargets().filter((t) => t.mode === 'kopia' && (t.ok !== false || t.problem === 'no_repo'));
 /**
  * Something takes Kopia copies (review B2): «main» switched on in the draft, or a Kopia target - a server with a USB disk
- * alone backs its shares, apps and VMs up to it (setup.sh kopia_copies(), the engine's kopia_any()). The gates of the
+ * alone backs its shares, apps and VMs up to it (setup.sh kopia_copies(), the engine's copies_any()). The gates of the
  * level «local + Kopia» go by this; what is «main»'s alone (its container, its policies, old sources) by the switch
  */
 const kopiaCopies = () => dget('kopia|enabled') === 'yes' || kopiaTargets().length > 0;
@@ -7358,7 +7358,8 @@ function mainLast() {
 /**
  * Every target as a row, pure (no DOM), worst first: {id ('main' or the 8 hex), name, kind (targets.kind.<kind>), level
  * (usb | offsite | local), last {finished, result, first_done} | null, now: reading | writing | first | plugged |
- * unplugged | '' (what is going on with it), problem: no_repo | invalid | held | stuck | '' , current (its last copy is
+ * unplugged | '' (what is going on with it), problem: no_repo | invalid | files_later (this office writes no
+ * unencrypted copies yet) | held | stuck | '' , current (its last copy is
  * from the newest backup run and went), rank (0 problem, 1 never a copy, 2 not current, 3 current), t (the state's row)}
  */
 function targetRows() {
@@ -7380,11 +7381,11 @@ function targetRows() {
   extraTargets().forEach((t) => {
     const last = t.last && typeof t.last === 'object' && t.last.finished ? t.last : null;
     const rt = running && Array.isArray(running.targets) ? running.targets.find((x) => x && x.id === t.id) : null;
-    const usb = t.kind === 'usb' && t.mode === 'kopia';
+    const usb = t.kind === 'usb';
     const now = t.reading ? 'reading' : rt && rt.result === 'running' ? (rt.first_copy ? 'first' : 'writing')
       : usb && t.present === true ? 'plugged' : usb && t.present === false ? 'unplugged' : '';
     const r = { id: t.id, name: t.name || t.id, kind: targetKind(t), level: ['usb', 'offsite', 'local'].includes(t.level) ? t.level : 'local', last,
-      current: isCurrent(last), now, problem: t.ok === false ? (t.problem === 'no_repo' ? 'no_repo' : 'invalid') : '',
+      current: isCurrent(last), now, problem: t.ok === false ? (['no_repo', 'files_later'].includes(t.problem) ? t.problem : 'invalid') : '',
       since: now === 'unplugged' && t.disk && t.disk.absent_since ? t.disk.absent_since : null, t };
     rows.push({ ...r, rank: rank(r) });
   });
@@ -7405,6 +7406,7 @@ function targetProblemText(r) {
   if (!r.problem) return '';
   if (r.problem === 'stuck') return T('stat.kopia_stuck', { when: fmt.date(r.since) });
   if (r.problem === 'held') return T('stat.kopia_held');
+  if (r.problem === 'files_later') return `${T('tw.mode.files')} — ${T('tw.mode.later')}`;
   return T('targets.problem.' + r.problem);
 }
 const TARGET_NOW_CHIP = { reading: 'warn', writing: 'accent', first: 'accent', plugged: 'ok', unplugged: '' };

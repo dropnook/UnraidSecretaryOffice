@@ -1632,6 +1632,9 @@ function advisorKopiaUsbOpen(string $tid, array $k, string $mode, array $r): arr
         if ($whose === 'other_server' || $whose === 'other_target') {
             throw new Problem('ad_target_foreign', ['server' => $marker['server_name'] !== '' ? $marker['server_name'] : '?']);
         }
+        if ($marker !== null && $marker['mode'] !== 'kopia') {
+            throw new Problem($mode === 'create' ? 'ad_target_not_empty' : 'ad_target_no_marker');       // an unencrypted disk: never a repository beside its copies
+        }
         if ($whose === 'none') {
             // connect: a disk that carries the office's repository carries its marker. create: only onto an empty disk
             if ($mode !== 'create') {

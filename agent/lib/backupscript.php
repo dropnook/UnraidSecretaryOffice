@@ -410,8 +410,23 @@ function backupSetting(array $settings, string $section, string $key, ?string $d
 }
 
 /** Engine 2.87: the keys of a target in targets.ini (the engine's UB_TARGET_KEYS) and how many it takes at most */
-const BACKUP_TARGET_KEYS = ['kind', 'mode', 'name', 'created', 'config', 'repo', 'fs_uuid', 'pool_guid', 'disk_hint', 'keep', 'path_host'];
+const BACKUP_TARGET_KEYS = ['kind', 'mode', 'name', 'created', 'config', 'repo', 'fs_uuid', 'folder', 'disk_hint', 'keep', 'path_host'];
 const BACKUP_TARGETS_MAX = 16;
+/** Engine 2.92, a USB disk in files mode: this server's folder on it - ONE name, no way out (the engine's UB_TGT_FOLDER_RE) */
+const TARGET_FOLDER_RE = '/^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/D';
+/** ... and its retention, days weeks months (the engine's UB_TGT_KEEP and its rule) */
+const TARGET_KEEP    = '7 4 6';
+const TARGET_KEEP_RE = '/^[1-9][0-9]{0,2} [0-9]{1,3} [0-9]{1,3}$/D';
+
+/**
+ * Does this office write unencrypted copies (mode files)? The engine's own sign: its file with target_files_phase
+ * (backup/lib/files.sh). Without it such a target may stand in targets.ini - nothing is ever mounted or written for
+ * it, and whoever shows it says so. $GLOBALS['backupFilesWriter']: the tests' word.
+ */
+function backupFilesWriter(): bool
+{
+    return (bool) ($GLOBALS['backupFilesWriter'] ?? is_file(OFFICE_DIR . '/backup/lib/files.sh'));
+}
 
 /** targets.ini beside settings.ini (engine 2.87) */
 function backupTargetsFile(): string
@@ -424,7 +439,8 @@ function backupTargetsFile(): string
  * engine refuses unknown sections; an older office's backupReadSettings() would only keep it). The engine's rules
  * (lib/common.sh targets_load, target_validate): [target "<8 hex>"] with the known keys, a value's « ; comment» cut
  * off; other sections and keys left alone; at most BACKUP_TARGETS_MAX. A target that isn't whole has 'ok' false and
- * its 'problem': invalid | no_repo | duplicate (an id twice, or a repository another target names before it).
+ * its 'problem': invalid | no_repo | duplicate (an id twice, or a repository - in files mode: a disk - another target
+ * names before it).
  * No file (or a link): none.
  *
  * @return array<string, array<string, mixed>>  id => the keys (strings; 'mode' and 'name' with their defaults) + ok, problem
@@ -468,7 +484,7 @@ function backupReadTargets(?string $file = null): array
         }
         $out[$sec][$m[1]] = $v;
     }
-    $repos = [];
+    $repos = $disks = [];
     foreach ($out as $id => $t) {
         $problem = isset($dup[$id]) ? 'duplicate' : backupTargetProblem((string) $id, $t);
         $kind = $t['kind'] ?? '';
@@ -481,6 +497,13 @@ function backupReadTargets(?string $file = null): array
                 $problem = 'duplicate';
             }
             $repos[$t['repo']] = true;
+        }
+        if ($problem === null && ($t['mode'] ?? '') === 'files') {
+            $uuid = strtolower((string) $t['fs_uuid']);
+            if (isset($disks[$uuid])) {
+                $problem = 'duplicate';
+            }
+            $disks[$uuid] = true;
         }
         $out[$id] = $t + ['ok' => $problem === null, 'problem' => $problem];
     }
@@ -558,7 +581,8 @@ function backupTargetProblem(string $id, array $t): ?string
     }
     $ok = match ("$kind:$mode") {
         'usb:kopia' => (bool) preg_match('/^[0-9A-Fa-f-]{4,64}$/D', $t['fs_uuid'] ?? ''),
-        'usb:files' => (bool) preg_match('/^[0-9]{1,24}$/D', $t['pool_guid'] ?? ''),
+        'usb:files' => preg_match('/^[0-9A-Fa-f-]{4,64}$/D', $t['fs_uuid'] ?? '') && preg_match(TARGET_FOLDER_RE, $t['folder'] ?? '')
+            && (($t['keep'] ?? '') === '' || preg_match(TARGET_KEEP_RE, $t['keep'])),
         'folder:kopia' => (bool) preg_match('#^/mnt/[^/]#', $t['path_host'] ?? '') && !in_array('..', explode('/', (string) $t['path_host']), true),
         default => true,
     };
