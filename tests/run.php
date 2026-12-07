@@ -9984,7 +9984,7 @@ SH);
     $mark = fn () => json_decode((string) @file_get_contents("$tmp/data/unraid-backup/state/layout-rules.json"), true) ?: [];
     $m = $mark();
     same('layout rules (M2): the first look finds the user\'s rules in another layout\'s shape only - a lasting mark: the source, the rules as written, when; the source counts as looked at',
-        [['share:domains'], [['share:domains', 'share', 'domains', ['/USO-Test-Server/', '/Unraid-Test-3/', '/lost+found/'], '20261207-0100', true]], '2.90'],
+        [['share:domains'], [['share:domains', 'share', 'domains', ['/USO-Test-Server/', '/Unraid-Test-3/', '/lost+found/'], '20261207-0100', true]], '2.91'],
         [$m['seen'] ?? null, array_map(fn ($x) => [$x['source'], $x['kind'], $x['name'], $x['rules'], $x['run'], is_int($x['time'] ?? null)], $m['not_in_force'] ?? []), $m['version'] ?? null]);
     check('layout rules (M2): … and one warning in plain words, with a code the office says (the share, the rules)',
         substr_count($out, 'WARNING:') === 1 && str_contains($out, "WARNING: Kopia: the rules that leave folders of 'domains' out were not in force for how it is put together now (/USO-Test-Server/ /Unraid-Test-3/ /lost+found/)")
@@ -10490,7 +10490,7 @@ SH);
     $st = json_decode((string) @file_get_contents("$st0/new-local.json"), true);
     $ks = json_decode((string) @file_get_contents("$st0/kept-local.json"), true);
     same('kept (2.38): state - new-local.json only the new app\'s folder; kept-local.json the local app\'s two with their rules',
-        [[['appdata', 'newappdir']], [['appdata', 'locnew', ['/locnew/']], ['appdata', 'locold', ['/locold/']]], '2.90'],
+        [[['appdata', 'newappdir']], [['appdata', 'locnew', ['/locnew/']], ['appdata', 'locold', ['/locold/']]], '2.91'],
         [array_map(fn ($f) => [$f['share'], $f['folder']], $st['folders'] ?? []), array_map(fn ($f) => [$f['share'], $f['folder'], $f['rules']], $ks['folders'] ?? []), $ks['version'] ?? null]);
     $notes = (string) @file_get_contents("$tmp/fake/notify.log");
     check('kept (2.38): one notification - only the new app\'s folder', substr_count($notes, "\n") === 1 && str_contains($notes, 'appdata/newappdir') && !str_contains($notes, 'locnew') && !str_contains($notes, 'locold'), $notes);
@@ -10600,7 +10600,7 @@ SH);
     $sh("$runK CFG[app|loc|kopia]=yes; drift_check_new_local; new_local_run");
     $hj = json_decode((string) @file_get_contents("$st0/new-healed.json"), true);
     same('healing (2.86.1): the rules an earlier run left behind on folders that go to Kopia are taken away - only those; the share noted, the log says which',
-        ['exec -u 0 kopia kopia --no-progress policy set root@kopia:/uso/appdata --remove-ignore /b/ --remove-ignore /locold/', ['appdata'], '2.90', 1],
+        ['exec -u 0 kopia kopia --no-progress policy set root@kopia:/uso/appdata --remove-ignore /b/ --remove-ignore /locold/', ['appdata'], '2.91', 1],
         [$calls(), $hj['shares'] ?? null, $hj['version'] ?? null,
          preg_match('#an earlier run left behind.*: /b/ /locold/$#m', (string) @file_get_contents("$tmp/run.log"))], (string) @file_get_contents("$tmp/run.log"));
     $sh("$runK CFG[app|loc|kopia]=yes; drift_check_new_local; new_local_run");
@@ -12740,9 +12740,9 @@ function testDataTrust(): void
         [$e1, $e2, str_contains($err1, "REFUSED: $tmp/nobody is not root's own"), str_contains($err2, 'REFUSED'),
          array_values(array_diff(scandir("$tmp/nobody"), ['.', '..'])), str_contains((string) @file_get_contents("$tmp/notified"), 'alert')]);
     $ver = fn (string $f) => preg_match('/Version (\d+(?:\.\d+)+)/', (string) file_get_contents(OFFICE_DIR . "/backup/$f"), $m) ? $m[1] : null;
-    same('data trust: the engine\'s version 2.90 everywhere it is named', ['2.90', '2.90', true, true],
-        [$ver('backup.sh'), $ver('setup.sh'), str_contains((string) file_get_contents($lib), 'UB_VERSION="2.90"'),
-         str_contains((string) file_get_contents(OFFICE_DIR . '/backup/README.md'), '- **2.90** –')]);
+    same('data trust: the engine\'s version 2.91 everywhere it is named', ['2.91', '2.91', true, true],
+        [$ver('backup.sh'), $ver('setup.sh'), str_contains((string) file_get_contents($lib), 'UB_VERSION="2.91"'),
+         str_contains((string) file_get_contents(OFFICE_DIR . '/backup/README.md'), '- **2.91** –')]);
     // 2.81 (B42): a run with settings.ini gone ends with a code the office says in its own words - never the script's name
     $gone = $mk('nosettings', 0700);
     @unlink("$tmp/notified");
@@ -14227,7 +14227,7 @@ SH);
 
     // --- --about keeps interface 1
     $about = json_decode((string) shell_exec('bash -c ' . escapeshellarg("$env; bash " . escapeshellarg(OFFICE_DIR . '/backup/backup.sh') . ' --about')), true) ?: [];
-    same('partner phase: --about - interface 1, version 2.90', [1, '2.90'], [$about['interface'] ?? null, $about['version'] ?? null]);
+    same('partner phase: --about - interface 1, version 2.91', [1, '2.91'], [$about['interface'] ?? null, $about['version'] ?? null]);
 
     // --- setup.sh: the plan lists the partners (from the Team Lead's pairs; never connects) and per unit whether it can travel
     $settings(0);
@@ -15096,7 +15096,7 @@ SH);
         [['UnraidSecretaryOffice' => 'ok:', 'app:c2' => 'skipped:asleep', 'appdata' => 'ok:', 'media' => 'skipped:asleep'], ['share:appdata' => 'skipped:unreachable', 'share:media' => 'skipped:asleep']],
         [$kr, $pr], json_encode($res));
     same('asleep skip 2.80: results.json - v 1, the engine, this run; a good upload\'s good is its time, a skipped one has none yet',
-        [1, '2.90', $s['run'] ?? null, $res['kopia']['appdata']['time'] ?? -1, 0],
+        [1, '2.91', $s['run'] ?? null, $res['kopia']['appdata']['time'] ?? -1, 0],
         [$res['v'] ?? null, $res['engine'] ?? null, $res['run'] ?? null, $res['kopia']['appdata']['good'] ?? null, $res['kopia']['media']['good'] ?? null]);
     check('asleep skip: the log - one line for the pool', str_contains($l, 'ZFS hazel: asleep - left out this run (asleep_pools = skip)') && substr_count($l, 'ZFS hazel: asleep - left out') === 1, $l);
     check('asleep skip: last-run asleep=4, history asleep.units 4', str_contains((string) @file_get_contents("$data/state/last-run"), "asleep=4\n") && ($lastHistory()['asleep']['units'] ?? null) === 4);
@@ -15173,7 +15173,7 @@ SH);
 
     // --- --about keeps interface 1
     $about = json_decode((string) shell_exec('bash -c ' . escapeshellarg("$env; bash " . escapeshellarg(OFFICE_DIR . '/backup/backup.sh') . ' --about')), true) ?: [];
-    same('asleep: --about - interface 1, version 2.90', [1, '2.90'], [$about['interface'] ?? null, $about['version'] ?? null]);
+    same('asleep: --about - interface 1, version 2.91', [1, '2.91'], [$about['interface'] ?? null, $about['version'] ?? null]);
 
     // --- setup.sh: the plan carries the key and what sleeps right now; Apply writes the key
     $setup = fn (string $args) => (string) shell_exec('bash -c ' . escapeshellarg("$env UB_SIZE_TIMEOUT=0 UB_EXPLAIN=0; bash " . escapeshellarg(OFFICE_DIR . '/backup/setup.sh') . " $args </dev/null") . ' 2>&1');
@@ -72114,7 +72114,7 @@ function testBackupResults(): void
     $local = json_encode([['key' => 'share:appdata', 'result' => 'ok', 'code' => ''], ['key' => 'share:media', 'result' => 'skipped', 'code' => 'asleep']]);
     [$out, $r] = $run($c, $local);
     $pick = fn (?array $e) => $e === null ? null : [$e['result'], $e['code'], $e['time'], $e['good']];
-    same('results 2.80: written - v 1, the engine, the run that wrote it', ['rc=0', 1, '2.90', '20261003-0100', true], [$out, $r['v'] ?? null, $r['engine'] ?? null, $r['run'] ?? null, is_int($r['updated'] ?? null)]);
+    same('results 2.80: written - v 1, the engine, the run that wrote it', ['rc=0', 1, '2.91', '20261003-0100', true], [$out, $r['v'] ?? null, $r['engine'] ?? null, $r['run'] ?? null, is_int($r['updated'] ?? null)]);
     same('results 2.80: none yet - the history folded in first: appdata\'s Kopia failed in B, its newest good copy A\'s; the skipped run nothing',
         [['failed', '', 1990, 990], ['ok', '', 995, 995]], [$pick($r['kopia']['appdata'] ?? null), $pick($r['kopia']['app:Emby'] ?? null)]);
     same('results 2.80: this run - docs uploaded, media skipped asleep, films skipped by the array stop (no why)',
@@ -77624,10 +77624,14 @@ case "$1" in
               how="$(cat "$FAKE/slow-$ctx")"
               echo "$$ kopia --no-progress $([[ "$ctx" == main ]] || echo "--config-file=/config/$ctx.config ")snapshot create $3 --description x" >"$FAKE/kopia.top"
               ev "kopia start $ctx $3"
+              # 2.91: what happens to the disk meanwhile (on-slow, in the background); a storage that fails every write - Kopia
+              # says so per pack (flood); int-exit: the exit code after SIGINT ("0": a docker exec ended by a signal)
+              [[ -x "$FAKE/on-slow" ]] && { "$FAKE/on-slow" >/dev/null 2>&1 </dev/null & }
+              [[ -e "$FAKE/flood" ]] && for i in $(seq 1 400); do echo "ERROR async write error: error writing pack $i: input/output error" >&2; done
               [[ "$how" == array ]] && echo 'fsState="Stopping"' >"$FAKE/var.ini"
               exec perl -e '($f, $ctx, $cp, $how) = @ARGV;
                 sub ev { my $t = qx(date +%s); chomp $t; open(my $h, ">>", "$f/events"); print $h "$t $_[0]\n"; close($h); }
-                $SIG{INT} = sub { ev("kopia interrupted $ctx $cp"); unlink("$f/kopia.top"); exit 1; };
+                $SIG{INT} = sub { ev("kopia interrupted $ctx $cp"); unlink("$f/kopia.top"); my $x = 1; if (open(my $h, "<", "$f/int-exit")) { $x = int(<$h>); close($h); } exit $x; };
                 for (1 .. 300) { last if $how =~ m{^/} && -e $how; select(undef, undef, undef, 0.1); }
                 unlink("$f/kopia.top"); ev("kopia $ctx $cp"); exit 0;' "$FAKE" "$ctx" "$3" "$how"
             fi
@@ -78284,6 +78288,77 @@ SH);
          $items($s)['target_mounted_elsewhere']['id'] ?? null, str_contains($log(), 'may be unplugged')], $out . $log());
     @unlink("$fake/on-fail");
     $knob("fail-create-uso-$uid", null);
+
+    // --- 2.91 (fix 2): the disk goes away WHILE Kopia uploads - Kopia would grind on (here: 30 s a source, exit 0). The engine sees it
+    // in the wait loop, ends this target's upload and nobody else's, fails the step whatever the client's exit code, detaches, goes on
+    // (a new night first: this test's runs, a minute each, have reached the 60th - the absent series below counts whole days from 03:00)
+    testsClockNight($clock);
+    $runEnv = function (string $more) use ($env, $clock, $night): array {
+        $night();
+        testsClockRun($clock);
+        $t0 = hrtime(true);
+        $out = testsClockRan('targets', (string) shell_exec('bash -c ' . escapeshellarg("$env $more; bash " . escapeshellarg(OFFICE_DIR . '/backup/backup.sh') . ' </dev/null; echo "exit=$?"') . ' 2>&1'));
+        preg_match('/exit=(\d+)\s*$/', $out, $mm);
+        return [(int) ($mm[1] ?? -1), $out, (hrtime(true) - $t0) / 1e9];
+    };
+    $slowScript = function (string $body) use ($fake): void {
+        @unlink("$fake/on-slow.done");
+        file_put_contents("$fake/on-slow", "#!/bin/bash\n[[ -e \"\$FAKE/on-slow.done\" ]] && exit 0; : >\"\$FAKE/on-slow.done\"\n$body\n");
+        chmod("$fake/on-slow", 0755);
+    };
+    // others' uploads of the same sources in the container meanwhile: «main»'s (no config file) and another target's - never ended
+    @mkdir("$fake/top.d", 0700, true);
+    $decoys = [];
+    foreach (['/uso/appdata', '/uso/UnraidSecretaryOffice'] as $i => $cpath) {
+        foreach (['', "--config-file=/config/uso-$tid.config "] as $k => $cfgArg) {
+            $h = proc_open(['sleep', '120'], [['file', '/dev/null', 'r'], ['file', '/dev/null', 'w'], ['file', '/dev/null', 'w']], $pp);
+            $pidD = proc_get_status($h)['pid'];
+            file_put_contents("$fake/top.d/decoy-$i-$k", "$pidD kopia --no-progress {$cfgArg}snapshot create $cpath --description x\n");
+            $decoys[] = [$h, $pidD];
+        }
+    }
+    $knob("slow-uso-$uid", 'hold');
+    $knob('int-exit', "0\n");
+    $knob('flood', '1');
+    $slowScript('sleep 1; rm -f "$FAKE/by-uuid/aaaa-bbbb"');
+    [$code, $out, $took] = $runEnv('UB_TGT_GONE_CONFIRM=2 UB_TGT_GONE_STOP=5 UB_KOPIA_LOG_ERRORS=5');
+    $s = $status();
+    $ex = $expected();
+    $ev = $evs();
+    same('usb target (2.91): its disk gone while Kopia uploads - the upload ended inside the container after the confirm time, not at the source\'s end; failed though its client '
+        . 'exits 0; the rest not tried; yanked/failed, target_yanked, detached (umount -l), no maintenance; the note says yanked; no upload left in the container',
+        ['yanked', 'failed', 1, 1, 0, $uid, 'umount -l target', true, false, [], false, true],
+        [$usbT($s)['state'] ?? null, $usbT($s)['result'] ?? null, count(preg_grep("/^kopia start uso-$uid /", $ev)), count(preg_grep("/^kopia interrupted uso-$uid /", $ev)),
+         count(preg_grep("/^kopia uso-$uid /", $ev)), $items($s)['target_yanked']['id'] ?? null, $ev[count($ev) - 1] ?? null, $ex[count($ex) - 1]['yanked'] ?? null,
+         $disk()['present'] ?? null, array_values(preg_grep('/maintenance run/', $calls("uso-$uid"))), is_file("$fake/kopia.top"), $took < 20], $out . $log() . " took $took");
+    same('usb target (2.91): the stop ended this target\'s upload only - «main»\'s and another target\'s uploads of the same sources live on',
+        [true, true, true, true], array_map(fn ($d) => posix_kill($d[1], 0), $decoys), $out . $log());
+    same('usb target (2.91): Kopia\'s errors do not flood the run\'s log - of 400 lines the first 5 and the last 3, and their number said',
+        [8, true], [substr_count($log(), 'async write error'), str_contains($log(), '392 more error lines of Kopia left out')], $log());
+    $knob('flood', null);
+    $knob('int-exit', null);
+    $plug(true);
+    // a disk that stutters: its link away for a moment (udev re-reading it) and back, the same partition - the upload goes on, the step ends well
+    @unlink("$fake/go");
+    $knob("slow-uso-$uid", "$fake/go");
+    $slowScript('sleep 1; rm -f "$FAKE/by-uuid/aaaa-bbbb"; sleep 1.5; ln -sfn "$FAKE/dev/sdx1" "$FAKE/by-uuid/aaaa-bbbb"; sleep 2.5; : >"$FAKE/go"');
+    [$code, $out, $took] = $runEnv('UB_TGT_GONE_CONFIRM=4 UB_TGT_GONE_STOP=5');
+    $s = $status();
+    $ev = $evs();
+    same('usb target (2.91): its disk\'s link gone for a moment and back (shorter than the confirm time) - nothing ended: both sources uploaded, ok, unmounted the ordinary way',
+        ['yes', 'ok', 0, 2, 'umount target', true, false],
+        [$usbT($s)['state'] ?? null, $usbT($s)['result'] ?? null, count(preg_grep("/^kopia interrupted uso-$uid /", $ev)), count(preg_grep("/^kopia uso-$uid /", $ev)),
+         $ev[count($ev) - 1] ?? null, str_contains($log(), 'is there again after'), isset($items($s)['target_yanked'])], $out . $log());
+    foreach ($decoys as [$h, $pidD]) {
+        posix_kill($pidD, SIGKILL);
+        proc_close($h);
+    }
+    exec('rm -rf ' . escapeshellarg("$fake/top.d"));
+    @unlink("$fake/on-slow");
+    @unlink("$fake/on-slow.done");
+    @unlink("$fake/go");
+    $knob("slow-uso-$uid", null);
+    $plug(true);
 
     // --- not plugged in: left out, the run fine and without a warning of it; said at once, after 7 days, then every 7 days; never «emptied»
     $knob("snaps-uso-$uid.json", json_encode(array_fill(0, 12, ['source' => ['userName' => 'root', 'host' => 'kopia', 'path' => '/uso/appdata']])));
@@ -79656,14 +79731,30 @@ printf 'PART_ENTRY_NAME=%s\nPART_ENTRY_OFFSET=2048\n' "${6#1:}" > "$FX/${n}1.blk
 SH);
     $sh('partprobe', "echo \"partprobe \$(basename \"\$1\")\" >> \"\$T/calls\"\n");
     $sh('mkfs.xfs', <<<'SH'
-n="$(basename "$4")"; echo "mkfs.xfs $1 $2 $3 $n" >> "$T/calls"
+n="$(basename "${@: -1}")"; echo "mkfs.xfs ${*:1:$#-1} $n" >> "$T/calls"
 ls -l "/proc/$$/fd" > "$T/mkfs.fds" 2>/dev/null
 [[ -f "$FX/mkfs-fails" ]] && exit 1
+# a mkfs.xfs from before the newer switches: its usage, exit 1
+[[ -f "$FX/mkfs-old" && "$*" == *metadir=* ]] && { echo "unknown option -m metadir=0" >&2; exit 1; }
+# the superblock's feature words it makes: asked for the conservative set in full - exactly that; left to its defaults -
+# what xfsprogs 7.3.0 makes (seen on Unraid 7.4.1: rmapbt, nrext64, exchange, parent, metadir); a later release's new
+# default nobody switched off (mkfs-newer): one bit more
+rm -f "$FX/$n.xfs"
+if [[ "$*" == *"-m crc=1,finobt=1,rmapbt=0,reflink=1,bigtime=1,inobtcount=1 -i sparse=1,nrext64=0 -n ftype=1"* ]]; then ro=0xd; in=0xb
+else ro=0xf; in=0x1eb; fi
+[[ -f "$FX/mkfs-newer" ]] && in=0x40b
+[[ -f "$FX/mkfs-old" ]] && ver=0xb4a5 || ver=0xb4b5
+printf 'versionnum = %s\nfeatures_compat = 0\nfeatures_ro_compat = %s\nfeatures_incompat = %s\nfeatures_log_incompat = 0\n' "$ver" "$ro" "$in" > "$FX/$n.xfs"
 # the array stops while the filesystem is being made: TERM to the job (this test's process), and the tool goes on
 [[ -f "$FX/mkfs-hangs" ]] && { echo $$ > "$T/mkfs.pid"; kill -TERM "$PPID"; exec sleep 60; }
 u="$(cat "$FX/next-uuid")"
 printf '{"signatures":[{"device":"%s","offset":"0x0","type":"xfs","uuid":"%s","label":"%s"}]}' "$n" "$u" "$3" > "$FX/$n.wipefs"
 ln -sfn "$T/dev/$n" "$T/devdisk/by-uuid/$u"; rm -rf "$T/diskdata"; mkdir "$T/diskdata"
+SH);
+    $sh('xfs_db', <<<'SH'
+n="$(basename "${@: -1}")"; echo "xfs_db $1 $n" >> "$T/calls"
+[[ "$1" == -r && "$3" == "sb 0" && -f "$FX/$n.xfs" && ! -f "$FX/xfs_db-fails" ]] || exit 1
+cat "$FX/$n.xfs"
 SH);
     $sh('udevadm', "echo \"udevadm \$1\" >> \"\$T/calls\"\n");
     $sh('mount', "echo \"mount \$4 \$(basename \"\$5\")\" >> \"\$T/calls\"\n[[ -f \"\$FX/mount-fails\" ]] && exit 32\nrmdir \"\$6\" && mv \"\$T/diskdata\" \"\$6\" || exit 1\necho \"\$5 \$6 xfs rw,noatime 0 0\" >> \"\$T/mounts\"\n");
@@ -79974,8 +80065,9 @@ SH);
     $label = 'USO-' . substr($id, 0, 4);
     $exit = backupFormatJob([$id]);
     $c = $calls();
+    $xfsOpts = '-m crc=1,finobt=1,rmapbt=0,reflink=1,bigtime=1,inobtcount=1 -i sparse=1,nrext64=0 -n ftype=1 -m metadir=0 -i exchange=0 -n parent=0';
     same('format job: an empty disk - wipefs, a new table with ONE partition named as the label, XFS with the label, the disk\'s links, mounted by the office, unmounted',
-        [0, ['wipefs -a sdea', 'sgdisk --zap-all sdea', 'sgdisk -n sdea', 'partprobe sdea', 'wipefs -a sdea1', "mkfs.xfs -f -L $label sdea1", 'udevadm trigger', 'udevadm settle',
+        [0, ['wipefs -a sdea', 'sgdisk --zap-all sdea', 'sgdisk -n sdea', 'partprobe sdea', 'wipefs -a sdea1', "mkfs.xfs -f -L $label $xfsOpts sdea1", 'xfs_db -r sdea1', 'udevadm trigger', 'udevadm settle',
              'mount noatime,nodev,nosuid,noexec sdea1', 'umount']], [$exit, $c]);
     $j = $journal($id);
     $t = backupReadTargets("$tmp/targets.ini")[$id] ?? [];
@@ -80023,6 +80115,49 @@ SH);
     $r = $fmt(['disk' => $key('sdec'), 'name' => 'Third', 'leftover_ok' => true]);
     same('format job: a leftover with the user\'s word for exactly that - formatted', [0, 'done'], [is_array($r) ? backupFormatJob([$r['id']]) : -1, $journal((string) ($r['id'] ?? ''))['result'] ?? null]);
     $calls();
+
+    // --- the filesystem's features (fix 1): said in full, read back from the superblock, never handed over with more or less
+    $xfsBase = substr($xfsOpts, 0, (int) strpos($xfsOpts, ' -m metadir'));
+    $mk = fn (array $c) => array_values(array_filter($c, fn ($l) => preg_match('/^(mkfs|xfs_db|mount)/', $l)));
+    $tried = function (string $dev, string $uuid, array $fx) use ($tmp, $disk, $fmt, $key, $journal, $calls, $mk): array {
+        $before = (string) file_get_contents("$tmp/targets.ini");
+        $disk($dev);
+        foreach ($fx as $f) {
+            touch("$tmp/fx/$f");
+        }
+        file_put_contents("$tmp/fx/next-uuid", $uuid);
+        $calls();
+        $r = $fmt(['disk' => $key($dev), 'name' => "Disk $dev"]);
+        $id = (string) ($r['id'] ?? '');
+        $exit = backupFormatJob([$id]);
+        $j = $journal($id);
+        foreach ($fx as $f) {
+            unlink("$tmp/fx/$f");
+        }
+        $c = array_map(fn ($l) => str_replace('USO-' . substr($id, 0, 4), 'LABEL', $l), $mk($calls()));
+        return [$exit, $j['result'] ?? null, $j['reason_params']['step'] ?? null, file_get_contents("$tmp/targets.ini") === $before, $c];
+    };
+    same('format job (fix 1): the set asked of mkfs.xfs is the one the code documents - V5 with finobt, sparse inodes, reflink, bigtime, inobtcount and nothing later',
+        [['-m', 'crc=1,finobt=1,rmapbt=0,reflink=1,bigtime=1,inobtcount=1', '-i', 'sparse=1,nrext64=0', '-n', 'ftype=1'], ['-m', 'metadir=0', '-i', 'exchange=0', '-n', 'parent=0'],
+         ['features_compat' => 0, 'features_ro_compat' => 0xd, 'features_incompat' => 0xb, 'features_log_incompat' => 0]],
+        [FORMAT_XFS_OPTS, FORMAT_XFS_LATER, FORMAT_XFS_FEATURES]);
+    same('format job (fix 1): a mkfs.xfs that does not know the newer switches - asked again without them, its filesystem read back and taken: a target',
+        [0, 'done', null, false, ["mkfs.xfs -f -L LABEL $xfsOpts sdeg1", "mkfs.xfs -f -L LABEL $xfsBase sdeg1", 'xfs_db -r sdeg1', 'mount noatime,nodev,nosuid,noexec sdeg1']],
+        $tried('sdeg', 'f0f0f0f0-1111-2222-3333-777777777771', ['mkfs-old']));
+    same('format job (fix 1): a mkfs.xfs whose release switches on a feature nobody named here (one bit more in the superblock) - not handed over: failed at the filesystem, never mounted, no target',
+        [1, 'failed', 'mkfs', true, ["mkfs.xfs -f -L LABEL $xfsOpts sdeh1", 'xfs_db -r sdeh1']],
+        $tried('sdeh', 'f0f0f0f0-1111-2222-3333-777777777772', ['mkfs-newer']));
+    same('format job (fix 1): the superblock can\'t be read back - not proven, not handed over',
+        [1, 'failed', 'mkfs', true, ["mkfs.xfs -f -L LABEL $xfsOpts sdei1", 'xfs_db -r sdei1']],
+        $tried('sdei', 'f0f0f0f0-1111-2222-3333-777777777773', ['xfs_db-fails']));
+    file_put_contents("$tmp/fx/sdx9.xfs", "versionnum = 0xb4b5\nfeatures_compat = 0\nfeatures_ro_compat = 0xf\nfeatures_incompat = 0x1eb\nfeatures_log_incompat = 0\n");
+    same('format job (fix 1): what xfsprogs 7.3.0 makes when left to its defaults (rmapbt, nrext64, exchange, parent, metadir - the kernel\'s «EXPERIMENTAL metadata directory tree») is named as odd; the set asked for is not',
+        ['features_ro_compat 0xf, asked 0xd; features_incompat 0x1eb, asked 0xb', null],
+        [backupFormatXfsOdd("$tmp/dev/sdx9", $ctx), (function () use ($tmp, $ctx) {
+            file_put_contents("$tmp/fx/sdx9.xfs", "versionnum = 0xb4a5\nfeatures_compat = 0\nfeatures_ro_compat = 0xd\nfeatures_incompat = 0xb\nfeatures_log_incompat = 0\n");
+            return backupFormatXfsOdd("$tmp/dev/sdx9", $ctx);
+        })()]);
+    unlink("$tmp/fx/sdx9.xfs");
 
     // --- a formatting that fails half-way: no target left behind; the disk as it left it is recognised and formatted again
     $before = (string) file_get_contents("$tmp/targets.ini");

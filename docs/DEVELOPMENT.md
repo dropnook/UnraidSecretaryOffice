@@ -1618,7 +1618,10 @@ The same thing has the same word on every desk and text; grammar follows the wor
   `targetSeenInside()`). **Storage not there is never «gone» or «emptied»** (`kopia_storage_absent`, also for «main» in a
   folder on something unmounted). Not plugged in: `absent`, no warning, a message at once and every 7 days
   (`target_absent_note`, `notify.target_absent*`). Full and pulled end the step and keep what is there (`target_full`,
-  `target_yanked` — gone = the UUID no longer names the partition that is mounted); mounted elsewhere when the step
+  `target_yanked` — gone = the UUID no longer names the partition that is mounted; 2.91: looked at also WHILE Kopia
+  uploads, `target_gone_look` in `kopia_one`'s wait loop — links and the mounts file only, never a read of the disk; gone
+  for `UB_TGT_GONE_CONFIRM` s ends that target's upload through `kopia_stop`, which ends only the process of the Kopia
+  context at work, and a stopped upload is failed whatever its client's exit code); mounted elsewhere when the step
   ends is never «may be unplugged». **A disk is never let go under a Kopia still writing there** (Kopia makes a missing
   storage folder anew — in RAM): the engine ends every Kopia process with the target's config argument first
   (`target_kopia_end`; one that stays: the disk stays mounted), `agent.sh` `targets_release` leaves a target alone whose
@@ -1733,7 +1736,13 @@ The same thing has the same word on every desk and text; grammar follows the wor
   `FORMAT_QUEUE_MAX` (5 min) after the click does nothing (`target_format_stale`). **TERM** (agent.sh at the array stop)
   ends the running tool (TERM, KILL after 2 s) and the job the ordinary way: journal `interrupted`, lock, note and marker
   given back; no tool inherits the lock file (`'ae'`). No typed serial; the log names model, size, the serial's last
-  four. Then GPT, one partition, XFS `USO-<first 4 of the id>`, mounted through `targetMount()`, the marker, the folder
+  four. Then GPT, one partition, XFS `USO-<first 4 of the id>` — **with a feature set said in full, never mkfs.xfs'
+  defaults of the day** (`FORMAT_XFS_OPTS`: what was the default at Linux 5.15 — crc, finobt, sparse inodes, reflink,
+  bigtime, inobtcount; no rmapbt, nrext64, exchange, parent, metadir: xfsprogs 7.3.0 makes all of those, kernel 6.18
+  calls metadir EXPERIMENTAL at every mount, and the disk is for a restore on another, maybe older server). Switches,
+  not a profile file; the ones an older mkfs.xfs does not know (`FORMAT_XFS_LATER`) left out on its refusal; the
+  superblock's feature words read back (`backupFormatXfsOdd()`, `xfs_db -r`) and the disk handed over only with
+  exactly `FORMAT_XFS_FEATURES` — a new feature needs a decision here, not a new xfsprogs. Then mounted through `targetMount()`, the marker, the folder
   `kopia/`, unmounted, and LAST the section in targets.ini (`kind = usb`, `mode = kopia`, `name`, `created`, `config`,
   `fs_uuid`, `disk_hint`) — it reads **`no_repo` until the Consultant's «create»** (`advisor.kopia_repo` with
   `target: <id>`): **the wizard must lead straight from «formatted» into creating the repository** — a target left at

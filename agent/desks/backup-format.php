@@ -554,6 +554,62 @@ function backupFormatTool(array $cmd, int $wait, string $step, array $ctx, bool 
 }
 
 /**
+ * The backup disk's XFS: a feature set said in full, never mkfs.xfs' defaults of the day. The disk's whole point is a
+ * restore on another server - an older Unraid, a rescue system -, and mkfs.xfs switches on whatever its release
+ * finds ready: xfsprogs 7.3.0 (Unraid 7.4.1) makes metadir=1, which kernel 6.18 mounts with «EXPERIMENTAL metadata
+ * directory tree feature enabled. Use at your own risk!» and no kernel before 6.13 mounts at all; its rmapbt,
+ * nrext64, exchange and parent keep the disk from kernels before 6.10.
+ * The set is what mkfs.xfs made by default when Linux 5.15 LTS came out (xfsprogs' own profile lts_5.15.conf): V5
+ * with crc, finobt, sparse inodes, reflink, bigtime (dates beyond 2038) and inobtcount. The newest of them (bigtime,
+ * inobtcount) came with Linux 5.10 and lost their EXPERIMENTAL warning in 5.15: such a disk mounts from kernel 5.10
+ * (Unraid 6.9), without any warning from 5.15 (Unraid 6.10). Unraid 6.8 (kernel 4.19) can't read it - the price of
+ * dates after 2038 on a disk kept for years.
+ * Switches, not the profile file: a profile is a file of this xfsprogs build (missing in another package, changed by
+ * a release, and one key the tool does not know fails all of it); switches are said here, tested here, and the ones a
+ * mkfs.xfs before 6.10/6.13 does not know (FORMAT_XFS_LATER - they only switch OFF what such a tool can't make) are
+ * left out on its refusal. Whatever was asked: backupFormatXfsOdd() reads the superblock's feature words afterwards
+ * and the disk is handed over only with exactly FORMAT_XFS_FEATURES - a bit more (a default of a later mkfs.xfs
+ * nobody switched off here) is as wrong as a bit less.
+ */
+const FORMAT_XFS_OPTS  = ['-m', 'crc=1,finobt=1,rmapbt=0,reflink=1,bigtime=1,inobtcount=1', '-i', 'sparse=1,nrext64=0', '-n', 'ftype=1'];
+const FORMAT_XFS_LATER = ['-m', 'metadir=0', '-i', 'exchange=0', '-n', 'parent=0'];
+/** The superblock's feature words of that set (xfs_format.h): ro_compat FINOBT 1 | REFLINK 4 | INOBTCNT 8; incompat FTYPE 1 | SPINODES 2 | BIGTIME 8 */
+const FORMAT_XFS_FEATURES = ['features_compat' => 0x0, 'features_ro_compat' => 0xd, 'features_incompat' => 0xb, 'features_log_incompat' => 0x0];
+
+/** mkfs.xfs' switches for a backup disk; $later: with the ones only a newer mkfs.xfs knows */
+function backupFormatXfsOpts(bool $later): array
+{
+    return $later ? [...FORMAT_XFS_OPTS, ...FORMAT_XFS_LATER] : FORMAT_XFS_OPTS;
+}
+
+/**
+ * What the new filesystem carries that was not asked for, or lacks - null when its superblock says V5 with exactly
+ * FORMAT_XFS_FEATURES. Read from the partition itself (xfs_db -r: read-only, nothing mounted), the words the kernel
+ * itself judges a mount by: a feature this code has never heard of shows as a bit, where xfs_info's list would
+ * simply not name it. Not readable = not proven = odd.
+ */
+function backupFormatXfsOdd(string $part, array $ctx): ?string
+{
+    [$exit, $out] = run([targetBin('xfs_db', $ctx), '-r', '-c', 'sb 0', '-c', 'p versionnum ' . implode(' ', array_keys(FORMAT_XFS_FEATURES)), $part], 60);
+    $got = [];
+    foreach (explode("\n", $out) as $line) {
+        if (preg_match('/^([a-z0-9_]+) = (0x[0-9a-f]+|[0-9]+)$/D', trim($line), $m)) {
+            $got[$m[1]] = intval($m[2], 0);
+        }
+    }
+    if ($exit !== 0 || !isset($got['versionnum'])) {
+        return 'its superblock could not be read';
+    }
+    $odd = ($got['versionnum'] & 0xf) === 5 ? [] : ['version ' . ($got['versionnum'] & 0xf)];
+    foreach (FORMAT_XFS_FEATURES as $k => $want) {
+        if (($got[$k] ?? null) !== $want) {
+            $odd[] = sprintf('%s %s, asked 0x%x', $k, isset($got[$k]) ? sprintf('0x%x', $got[$k]) : 'not said', $want);
+        }
+    }
+    return $odd ? implode('; ', $odd) : null;
+}
+
+/**
  * The formatting itself, under the engine's lock (backupFormatJob()). $j: its journal, written at every step.
  * Refuses with a Problem before anything is written whenever the disk is not, to the last signature, what the page
  * showed (the race guard, this file's head).
@@ -666,7 +722,17 @@ function backupFormatRun(array &$j, array $ctx): void
         }
         $save(['stage' => 'mkfs']);
         $write(['wipefs', '-a', $part], 120, 'mkfs');              // what an older filesystem at the same place left
-        $write(['mkfs.xfs', '-f', '-L', $label, $part], 1800, 'mkfs');
+        // the filesystem with a feature set said in full (FORMAT_XFS_OPTS), never mkfs.xfs' defaults of the day; a mkfs.xfs
+        // that does not know the newer switches (exit 1, its usage) is asked again without them - what it made is judged
+        // by the superblock below, whatever it was asked
+        if ($write(['mkfs.xfs', '-f', '-L', $label, ...backupFormatXfsOpts(true), $part], 1800, 'mkfs', false) !== 0) {
+            logLine('Mr. Backup: formatting - mkfs.xfs refused the newer switches (' . implode(' ', FORMAT_XFS_LATER) . '): asked again without them');
+            $write(['mkfs.xfs', '-f', '-L', $label, ...backupFormatXfsOpts(false), $part], 1800, 'mkfs');
+        }
+        if (($odd = backupFormatXfsOdd($part, $ctx)) !== null) {
+            logLine("Mr. Backup: formatting - the new filesystem does not carry exactly the features asked for ($odd): not handed over");
+            throw new Problem('target_format_failed', ['step' => 'mkfs']);
+        }
         $probe = targetDiskProbe($part, $ctx);
         $x = $probe !== null && count($probe['sigs']) === 1 ? $probe['sigs'][0] : null;
         if ($x === null || $x['type'] !== 'xfs' || $x['label'] !== $label || !preg_match('/^[0-9A-Fa-f-]{4,64}$/D', $x['uuid'])) {

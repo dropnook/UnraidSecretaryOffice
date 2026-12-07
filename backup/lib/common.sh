@@ -26,7 +26,7 @@
 
 # shellcheck disable=SC2034   # many variables are only used in the scripts
 
-UB_VERSION="2.90"
+UB_VERSION="2.91"
 UB_NAME="unraid-backup"
 UB_USER_SCRIPT="unraid-secretary-office_backup"   # the User Scripts entry setup.sh offers outside the plugin (was unraid-backup)
 # What the office creates in numbers is named uso-... (Unraid Secretary Office); places keep the long
@@ -6302,6 +6302,55 @@ target_disk_gone() {
     dev="$(target_usb_dev "$1")" || return 0
     [[ "$(target_mount_src "$(target_mount_point "$1")")" != "$dev" ]]
 }
+# --- (2.91) The disk gone WHILE Kopia uploads -----------------------------------------------------------------------------
+# Up to 2.90 the engine looked at the disk only after a source had failed - and Kopia does not fail on a dead disk: it
+# reads the whole source and fails every pack («async write error», 2 retries each). Seen on a pulled disk: 334 s
+# for 8 GB, a 9.6 MB log; with terabytes the run would hold its lock for hours and the next targets would wait.
+# kopia_one's wait loop (the stall watchdog's, every UB_ARRAY_LOOK seconds) asks target_gone_look:
+#  * What is looked at: target_disk_gone - the by-uuid link (udev takes it away with the device; dangling counts as
+#    gone: devtmpfs removes the node without udev) and the mounts file. Two tiny reads of /dev and /proc, nothing of
+#    the disk: a look can't hang on a dead or stalling disk, and it never wakes or loads a healthy one. Not looked
+#    at: the filesystem itself (stat, df, a test write) - on a bridge that stalls such a call waits in the kernel
+#    where no timeout reaches it. So an XFS that shut down on a disk whose device is still there is NOT seen here;
+#    that case stays as before (Kopia's own failure, then the look after the source).
+#  * A stutter is not a loss: a USB reset or a slow answer keeps the device and its link - never looked at as gone.
+#    A link that blinks (udev re-reading the disk on a «change») is back within moments: gone only counts once it
+#    held for UB_TGT_GONE_CONFIRM seconds without a break (10 s: two or three looks). What holds that long is a
+#    device the kernel removed - and a filesystem mounted on a removed device never comes back, also when the disk
+#    returns (it gets a new device; the mount here stays dead): ending is right then, however short the outage was.
+#  * Then: kopia_stop (SIGINT inside the container, this target's process only; its client given UB_TGT_GONE_STOP
+#    seconds), the upload counted as failed whatever its exit code, the rest of the step not tried, and
+#    target_storage_close ends what is left of this target's Kopia (target_kopia_end), detaches (umount -l) and says
+#    target_yanked. Worst case to the next target: confirm + a look, the stop, target_kopia_end - about a minute.
+UB_TGT_GONE_CONFIRM="${UB_TGT_GONE_CONFIRM:-10}"
+UB_TGT_GONE_STOP="${UB_TGT_GONE_STOP:-20}"
+TG_SINCE=""                    # SECONDS at the first look in a row that found it gone ("": there at the last look)
+target_gone_begin() { TG_SINCE=""; }
+target_gone_look() { # target_gone_look <id> -> 0: its disk, mounted by this step, is gone for UB_TGT_GONE_CONFIRM seconds
+    local id="$1"
+    target_usb "$id" && [[ -n "${TGT_DISK[$id|mounted]:-}" ]] || return 1
+    if ! target_disk_gone "$id"; then
+        [[ -n "$TG_SINCE" ]] && log_file "  (the disk of '${TGT[$id|name]:-$id}' is there again after $(( SECONDS - TG_SINCE )) s - the upload goes on)"
+        TG_SINCE=""; return 1
+    fi
+    [[ -n "$TG_SINCE" ]] || { TG_SINCE="$SECONDS"; log_file "  (the disk of '${TGT[$id|name]:-$id}' is not there at this look - looked at again)"; }
+    (( SECONDS - TG_SINCE >= UB_TGT_GONE_CONFIRM ))
+}
+# kopia_log_cap - Kopia's output on its way into the run's log (2.91): everything but its error and warning lines beyond
+# the first UB_KOPIA_LOG_ERRORS - their number and the last few are said when it ends (Kopia's summary is among the
+# last). Kopia keeps its own full log in the container (/config/log or its cache's cli-logs).
+UB_KOPIA_LOG_ERRORS="${UB_KOPIA_LOG_ERRORS:-20}"
+kopia_log_cap() {
+    awk -v max="$UB_KOPIA_LOG_ERRORS" -v keep=3 '
+        tolower($0) ~ /error|warn|failed/ { n++; if (n > max) { cut++; last[cut % keep] = $0; next } }
+        { print; fflush() }
+        END {
+            if (!cut) exit
+            k = cut < keep ? cut : keep
+            if (cut > k) printf "  ... %d more error lines of Kopia left out here (the first %d are above, its last %d follow)\n", cut - k, max, k
+            for (i = cut - k + 1; i <= cut; i++) print last[i % keep]
+        }'
+}
 # target_mounted_elsewhere <partition> <its own mount point> -> where else it is mounted (Unassigned Devices, by hand)
 target_mounted_elsewhere() {
     awk -v d="$1" -v t="$2" '$1 == d { m = $2; gsub(/\\040/, " ", m); if (m != t) { print m; exit } }' "$UB_MOUNTS_FILE" 2>/dev/null
@@ -6574,9 +6623,9 @@ target_storage_close() {
     [[ -n "${TGT_DISK[$id|opened]:-}" ]] || return 0
     mp="$(target_mount_point "$id")"
     now="$(date +%s)"
-    if [[ -n "${TGT_DISK[$id|mounted]:-}" ]] && target_disk_gone "$id"; then
+    if [[ -n "${TGT_DISK[$id|mounted]:-}" ]] && { [[ -n "${TGT_DISK[$id|yanked]:-}" ]] || target_disk_gone "$id"; }; then
         # mounted by this step and gone now: pulled, or its bridge fell off the bus (and maybe came back under another
-        # name) while it was open
+        # name) while it was open (2.91: or seen gone while Kopia uploaded - kopia_one ended the upload)
         yanked="yes"
         warn_code target_yanked "The USB disk '$name' was unplugged, or lost its connection, while the office had it open - its copy of this run is not complete. Plug it in again; the next run goes on (Kopia keeps what arrived)" id="$id" name="$name"
     fi
@@ -6611,7 +6660,7 @@ target_storage_close() {
     else
         target_disk_note "$id" present=yes "mounted=$( (( rc == 1 || rc == 4 )) && echo yes || echo no)" "safe=$( (( rc == 0 )) && echo yes || echo no)" "seen=$now"
     fi
-    TGT_DISK[$id|opened]=""; TGT_DISK[$id|mounted]=""; TGT_DISK[$id|last_ok]=""
+    TGT_DISK[$id|opened]=""; TGT_DISK[$id|mounted]=""; TGT_DISK[$id|last_ok]=""; TGT_DISK[$id|yanked]=""
     return 0
 }
 # target_storage_there <id> - the empty-folder guard: the storage the repository lies in is really there. S3: nothing to

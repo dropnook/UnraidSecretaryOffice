@@ -1,6 +1,14 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - backup.sh                       Version 2.90 - 2026-12-07
+# unraid-backup - backup.sh                       Version 2.91 - 2026-12-07
+#   2.91 A USB target's disk gone WHILE Kopia uploads (Kopia does not end on a dead disk: it reads the whole source and
+#        fails every pack): kopia_one's wait loop looks at the disk every UB_ARRAY_LOOK seconds (lib/common.sh
+#        target_gone_look - links and the mounts file only, never a read of the disk); gone for UB_TGT_GONE_CONFIRM
+#        seconds (10) ends this target's upload (kopia_stop, its client given UB_TGT_GONE_STOP seconds), fails it
+#        whatever the client's exit code, leaves the rest of the step, detaches and goes on with the next target.
+#        kopia_stop ends only the upload of the Kopia context at work (an extra target's by its config file, «main»'s
+#        by having none). Kopia's error lines beyond the first UB_KOPIA_LOG_ERRORS (20) stay out of the run's log
+#        (kopia_log_cap: their number and the last three are said).
 #   2.90 The 2.86.1 fixes (below) in the engine of several targets: the ignore rules are in force, in the shape tonight's
 #        source needs, for EVERY target before its upload (target_policies_align writes them, layout_policy_align looks
 #        again right before each upload at the policies as they are then); the mark of rules that were not in force is
@@ -3247,12 +3255,12 @@ array_stop_notify() {
 # not enough, the process in the container would keep running and hold the mounts. docker top names
 # the container's processes by their host PIDs; when Docker doesn't answer (it is being stopped), the
 # same process is found on the host - its command line begins with kopia (the client's with docker).
-kopia_stop() {
+kopia_stop() { # kopia_stop [seconds its client may take to end after the SIGINT: 60]
     [[ -n "$KOPIA_PID" ]] || return 0
-    local pid args t sent=0
+    local pid args t sent=0 patience="${1:-60}"
     log "Ending the running Kopia snapshot ..."
     while read -r pid args; do
-        if [[ "$pid" =~ ^[0-9]+$ && "$args" == *"snapshot create"* && "$args" == *"$KOPIA_CP"* ]]; then
+        if [[ "$pid" =~ ^[0-9]+$ && "$args" == *"snapshot create"* && "$args" == *"$KOPIA_CP"* ]] && kopia_stop_mine "$args"; then
             kill -INT "$pid" 2>/dev/null && sent=1
         fi
     done < <(timeout 20 docker top "$KOPIA_CONTAINER" -eo pid,args 2>/dev/null | tail -n +2)
@@ -3260,21 +3268,28 @@ kopia_stop() {
         local re='^(/[^ ]*/)?kopia '
         for pid in $(pgrep -f 'snapshot create' 2>/dev/null); do
             args="$(tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null)"
-            [[ "$args" =~ $re && "$args" == *"snapshot create"* && "$args" == *"$KOPIA_CP"* ]] && kill -INT "$pid" 2>/dev/null && sent=1
+            [[ "$args" =~ $re && "$args" == *"snapshot create"* && "$args" == *"$KOPIA_CP"* ]] && kopia_stop_mine "$args" && kill -INT "$pid" 2>/dev/null && sent=1
         done
     fi
     (( sent )) || log "  (no Kopia process found in the container - its client is ended)"
-    for t in $(seq 1 60); do
+    for (( t = 0; t < patience; t++ )); do
         kill -0 "$KOPIA_PID" 2>/dev/null || break
         sleep 1
     done
     if kill -0 "$KOPIA_PID" 2>/dev/null; then
         pkill -TERM -P "$KOPIA_PID" 2>/dev/null; kill -TERM "$KOPIA_PID" 2>/dev/null
-        warn "Kopia did not end after 60 s"
+        warn "Kopia did not end after $patience s"
         sleep 2; kill -0 "$KOPIA_PID" 2>/dev/null && kill -KILL "$KOPIA_PID" 2>/dev/null     # it holds the log (and the lock) open
     fi
     wait "$KOPIA_PID" 2>/dev/null
     KOPIA_PID=""
+}
+# kopia_stop_mine <a process's arguments> - it is the upload of the Kopia context at work (2.91): an extra target's carries
+# that target's own config file, «main»'s carries none - the same source path is uploaded to every target, and a stop
+# of one never ends another's (or «main»'s) process
+kopia_stop_mine() {
+    if [[ -n "${KOPIA_CFG_PATH:-}" ]]; then [[ " $1 " == *" --config-file=$KOPIA_CFG_PATH "* ]]
+    else [[ " $1 " != *" --config-file="* ]]; fi
 }
 
 # Ending the transfers to a partner (2.27; 2.73 every one going on): SIGTERM to each whole pipe - zfs send, mbuffer,
@@ -4783,7 +4798,7 @@ KOPIA_STALLED=""            # 2.68: the source whose upload took nothing for UB_
 KOPIA_STALL_AT=0            #   the last moment it moved
 KOPIA_LAST_OK=0             # 2.79: the last kopia_one's upload ended well (future_look then looks over what Kopia read)
 kopia_one() { # kopia_one <name> <container path> [<snapshot create's tags: --tags k:v ...>]
-    local name="$1" cp="$2" t0 rc secs stalled=0
+    local name="$1" cp="$2" t0 rc secs stalled=0 gone=0
     local -a tags=( "${@:3}" )
     KOPIA_LAST_OK=0
     t0="$(date +%s)"
@@ -4800,11 +4815,18 @@ kopia_one() { # kopia_one <name> <container path> [<snapshot create's tags: --ta
     # first), looking at var.ini each time - an array stop interrupts the upload at once (kopia_stop)
     KOPIA_CP="$cp"
     (( ${#tags[@]} )) && log_file "  tags: ${tags[*]}"
-    UB_DOCKER_LONG=1 kopia_x snapshot create "$cp" --description "$UB_KOPIA_DESC $TS" "${tags[@]}" >>"$LOG_FILE" 2>&1 &     # hours: no docker limit (2.66)
+    # 2.91: its output through kopia_log_cap - a storage that fails every write makes Kopia say so per pack (seen: 1322
+    # lines for 8 GB on a pulled USB disk); the run's log keeps the first of them and their number
+    UB_DOCKER_LONG=1 kopia_x snapshot create "$cp" --description "$UB_KOPIA_DESC $TS" "${tags[@]}" > >(kopia_log_cap >>"$LOG_FILE" 9>&-) 2>&1 &     # hours: no docker limit (2.66)
     KOPIA_PID=$!
     # 2.68: no time limit, but a stall watchdog - the kopia process neither reading nor writing for UB_KOPIA_STALL seconds
     # (a storage that takes no writes: Kopia waits for ever) ends it (lib/common.sh kopia_stall_look/_end)
     kopia_stall_begin
+    # 2.91: and, an extra target on a USB disk, a look at its disk each time (lib/common.sh target_gone_look - links and the
+    # mounts file only, never a read of the disk): gone for UB_TGT_GONE_CONFIRM seconds ends the upload. Kopia does
+    # not end by itself on a dead disk - it reads the whole source and fails every pack (seen: 334 s for 8 GB; with
+    # terabytes hours, the lock held and the next targets waiting)
+    target_gone_begin
     local w got
     while :; do
         array_stop_check "Kopia was uploading $name"
@@ -4823,6 +4845,13 @@ kopia_one() { # kopia_one <name> <container path> [<snapshot create's tags: --ta
             wait "$KOPIA_PID" 2>/dev/null; rc=125
             break
         fi
+        if [[ "$KOPIA_TGT" != "main" ]] && target_gone_look "$KOPIA_TGT"; then
+            gone=1
+            log "  The disk of '${TGT[$KOPIA_TGT|name]:-$KOPIA_TGT}' is gone since $(dur_h $(( SECONDS - TG_SINCE ))) (unplugged, or it lost its connection) - the upload is ended"
+            kopia_stop "$UB_TGT_GONE_STOP"
+            rc=125                      # whatever its client said: a docker exec ended by a signal exits 0 - a stopped upload is never ok
+            break
+        fi
     done
     kill "$w" 2>/dev/null; wait "$w" 2>/dev/null
     KOPIA_PID=""; KOPIA_CP=""
@@ -4839,6 +4868,11 @@ kopia_one() { # kopia_one <name> <container path> [<snapshot create's tags: --ta
         kopia_watch_run stuck "$KS_AT"
         warn_code kopia_stalled "Kopia took nothing for $(( UB_KOPIA_STALL / 60 )) min - the upload of '$name' was ended; nothing more goes offsite in this run (the offsite storage takes no writes since $(date -d "@$KS_AT" '+%Y-%m-%d %H:%M'))" \
             name="$name" minutes="$(( UB_KOPIA_STALL / 60 ))" since="$(date -d "@$KS_AT" '+%Y-%m-%d %H:%M')"
+    elif (( gone )); then
+        # 2.91: the disk went away under the upload - the step ends here (target_kopia_phase), said once in the office's
+        # words when the disk is let go (target_storage_close: target_yanked)
+        TGT_DISK[$KOPIA_TGT|yanked]=1; KOPIA_FAILED=$((KOPIA_FAILED+1))
+        err "$KOPIA_LABEL snapshot of '$name' ended after $secs s - the target's disk is gone"
     elif [[ $rc -eq 0 ]]; then KOPIA_DONE=$((KOPIA_DONE+1)); KOPIA_LAST_OK=1; log "  ok ($secs s)"; kopia_watch_run ok
     else KOPIA_FAILED=$((KOPIA_FAILED+1)); err "$KOPIA_LABEL snapshot of '$name' failed (exit code $rc)"; fi
     kopia_done_add "$name|$([[ $rc -eq 0 ]] && echo 1 || echo 0)|$secs|$(date +%s)"
@@ -5080,7 +5114,8 @@ target_kopia_phase() {
                 # against it (each would fail the same way)
                 if (( KOPIA_FAILED > failed0 )) && target_usb "$id"; then
                     # gone: also a disk that came back under another name - its mount here is dead (target_disk_gone)
-                    if target_disk_gone "$id"; then gave_up="yanked"; break; fi
+                    # (2.91: or seen gone while it uploaded - kopia_one ended the upload)
+                    if [[ -n "${TGT_DISK[$id|yanked]:-}" ]] || target_disk_gone "$id"; then gave_up="yanked"; break; fi
                     if target_full_now "$id"; then gave_up="full"; break; fi
                 elif (( KOPIA_DONE > done0 )) && target_usb "$id"; then
                     TGT_DISK[$id|last_ok]="$(date +%s)"        # the disk proved fine until now (target_expected_write)
