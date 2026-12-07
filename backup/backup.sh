@@ -1,6 +1,12 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - backup.sh                       Version 2.91 - 2026-12-07
+# unraid-backup - backup.sh                       Version 2.92 - 2026-12-07
+#   2.92 The ground for unencrypted copies on a USB disk (kind usb, mode files; lib/common.sh section 14) - nothing writes
+#        them yet: targets.ini knows such a target by fs_uuid and folder (pool_guid is gone), its units are planned without
+#        Kopia and without Docker (copies_any), a run without Kopia (--no-kopia) leaves it in, and the phase loop gives it
+#        to target_files_phase (lib/files.sh). An engine without that file never opens or mounts such a disk and says so.
+#        Every mount of a target's disk has nosymfollow. mount, umount and sync of it go through ub_left_run: a command
+#        the kernel does not let end (a USB bridge that stalls) is left behind, never waited for, and holds no lock.
 #   2.91 A USB target's disk gone WHILE Kopia uploads (Kopia does not end on a dead disk: it reads the whole source and
 #        fails every pack): kopia_one's wait loop looks at the disk every UB_ARRAY_LOOK seconds (lib/common.sh
 #        target_gone_look - links and the mounts file only, never a read of the disk); gone for UB_TGT_GONE_CONFIRM
@@ -4765,8 +4771,9 @@ asleep_nights "${ST_ASLEEP_SHARES[@]}"
 # --- Partners (2.27): this run's snapshots to the partner offices, before Kopia's long upload ---
 (( ${#ST_PARTNER_PLAN[@]} )) && partner_phase
 
-# --- Mounting (only when Kopia really runs this time: «main» or, 2.87, an extra target) ---
-if [[ "$SKIPK" != "1" ]] && { [[ "$KOPIA_OK" == "yes" ]] || targets_any_ok; }; then
+# --- Mounting (only when something really takes copies this time: «main» or, 2.87, an extra target; 2.92: without Kopia
+# (SKIPK) KOPIA_OK is "skip" and every Kopia target too - only an unencrypted one can still be in) ---
+if [[ "$KOPIA_OK" == "yes" ]] || targets_any_ok; then
     next_phase "mounting"
     log "Mounting snapshots under $MOUNT_ROOT ..."
     mkdir -p "$MOUNT_ROOT"
@@ -5150,20 +5157,24 @@ target_kopia_phase() {
     status_write
 }
 
-if [[ "$SKIPK" == "1" ]]; then
-    log "Kopia skipped (UB_SKIP_KOPIA=1)."
-else
-    if [[ "$KOPIA_OK" == "yes" ]] || targets_any_ok; then
-        next_phase "kopia"
-        if [[ "$KOPIA_OK" == "yes" ]]; then kopia_mountinfo_load; else kopia_mountinfo_load "$TGT_CONTAINER"; fi
-        # new folders of the shares going to Kopia stay local until the user decided (section 11)
-        new_local_run
-    fi
-    # 2.87: «main» and the extra targets in their order (targets_order; no targets.ini: «main» alone, as ever)
-    for tg in "${TGT_ORDER[@]}"; do
-        if [[ "$tg" == "main" ]]; then kopia_main_phase; else target_kopia_phase "$tg"; fi
-    done
+[[ "$SKIPK" != "1" ]] || log "Kopia skipped (UB_SKIP_KOPIA=1)."
+if [[ "$KOPIA_OK" == "yes" ]] || targets_any_ok; then
+    next_phase "kopia"
+    if [[ "$KOPIA_OK" == "yes" ]]; then kopia_mountinfo_load
+    elif targets_kopia_ok; then kopia_mountinfo_load "$TGT_CONTAINER"; fi          # only unencrypted targets: no container asked
+    # new folders of the shares going to Kopia stay local until the user decided (section 11)
+    new_local_run
 fi
+# 2.87: «main» and the extra targets in their order (targets_order; no targets.ini: «main» alone, as ever). 2.92: without
+# Kopia only the unencrypted ones
+for tg in "${TGT_ORDER[@]}"; do
+    if [[ "$tg" != "main" ]] && target_files "$tg"; then
+        if [[ "${TGT_OK[$tg]:-}" == "yes" ]]; then target_files_phase "$tg"
+        elif [[ "${TGT_OK[$tg]:-}" != "other_target" ]]; then log "Target ${TGT[$tg|name]}: left out (${TGT_OK[$tg]:-?})"; fi
+    elif [[ "$SKIPK" == "1" ]]; then :
+    elif [[ "$tg" == "main" ]]; then kopia_main_phase
+    else target_kopia_phase "$tg"; fi
+done
 
 # --- Unmounting and cleaning up --------------------------------------------
 if [[ "$KEEP_MOUNTS" != "yes" ]]; then

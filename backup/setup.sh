@@ -1,6 +1,7 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - setup.sh                        Version 2.91 - 2026-12-07
+# unraid-backup - setup.sh                        Version 2.92 - 2026-12-07
+#   2.92 An unencrypted USB disk alone takes the shares in mode kopia too (kopia_copies)
 #   2.91 No change here (backup.sh: a USB target's disk gone while Kopia uploads ends that upload)
 #   2.90 The backup place's Kopia policy leaves out this server's working data (lib/common.sh kopia_place_rules, through
 #        kopia_want_ignores): Mr. Restori's restore folder in the office's share
@@ -1124,13 +1125,14 @@ share_pool_check() {
 }
 
 # kopia_copies (2.89, review B2) - something takes Kopia copies: «main» switched on, or a Kopia target of targets.ini that
-# is whole or waits for its repository (a share in mode kopia stays local until it has one - backup.sh's kopia_any()).
+# is whole or waits for its repository (a share in mode kopia stays local until it has one - backup.sh's copies_any()), or
+# (2.92) a whole unencrypted USB disk: its units are the same.
 # targets.ini is read once (targets_load: never fails, no file = no targets)
 SETUP_TGT_READ=""
 kopia_copies() {
     is_yes "$KOPIA_ENABLED" && return 0
     [[ -n "$SETUP_TGT_READ" ]] || { targets_load; SETUP_TGT_READ=1; }
-    (( ${TGT_KOPIA_N:-0} > 0 )) && return 0
+    (( ${TGT_KOPIA_N:-0} + ${TGT_FILES_N:-0} > 0 )) && return 0
     local id
     for id in "${TGT_IDS[@]}"; do
         [[ "${TGT_PROBLEM[$id]:-}" == "no_repo" && "${TGT[$id|mode]:-}" == "kopia" ]] && return 0

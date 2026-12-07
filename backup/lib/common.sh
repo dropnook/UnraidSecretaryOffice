@@ -26,7 +26,7 @@
 
 # shellcheck disable=SC2034   # many variables are only used in the scripts
 
-UB_VERSION="2.91"
+UB_VERSION="2.92"
 UB_NAME="unraid-backup"
 UB_USER_SCRIPT="unraid-secretary-office_backup"   # the User Scripts entry setup.sh offers outside the plugin (was unraid-backup)
 # What the office creates in numbers is named uso-... (Unraid Secretary Office); places keep the long
@@ -1726,8 +1726,9 @@ plan_build() {
         [[ "$meth" == "none" ]] && continue
         # 2.69: deleted in Unraid, only its snapshots keep the dataset - no new snapshot, no Kopia (said by the drift)
         share_deleted_left "$s" && { PLAN_DELETED+=( "$s" ); continue; }
-        # mode=kopia with Kopia switched off = local snapshot only (2.87: kopia = to every target - "main" or an extra one)
-        [[ "$mode" == "kopia" ]] && kopia_any && PLAN_KOPIA+=( "$s" )
+        # mode=kopia with Kopia switched off = local snapshot only (2.87: kopia = to every target - "main" or an extra one;
+        # 2.92: an unencrypted USB disk alone is one too)
+        [[ "$mode" == "kopia" ]] && copies_any && PLAN_KOPIA+=( "$s" )
         [[ "$meth" == "snap" ]] || continue
         PLAN_SNAP+=( "$s" )
         ret="$(share_retention "$s")"
@@ -3719,11 +3720,11 @@ drift_check_containers() {
     done
 }
 
-# vm_live_kopia <name> -> the shares (", ") of its disks on a file system without snapshots, when Kopia is on and every one
-#   of them goes offsite with Kopia (read live, without a snapshot); 1 when one of them doesn't (2.65)
+# vm_live_kopia <name> -> the shares (", ") of its disks on a file system without snapshots, when something takes copies
+#   (copies_any) and every one of them goes there (read live, without a snapshot); 1 when one of them doesn't (2.65)
 vm_live_kopia() {
     local target src b fs ds share out=""
-    [[ "${KOPIA_ENABLED,,}" =~ ^(yes|ja|1|true)$ ]] || (( ${TGT_KOPIA_N:-0} > 0 )) || return 1
+    [[ "${KOPIA_ENABLED,,}" =~ ^(yes|ja|1|true)$ ]] || (( ${TGT_KOPIA_N:-0} + ${TGT_FILES_N:-0} > 0 )) || return 1
     while IFS='|' read -r target src b fs ds share; do
         [[ -z "$target" || "$fs" == zfs || "$fs" == btrfs ]] && continue
         [[ -n "$share" && "$(share_mode "$share")" == kopia ]] || return 1
@@ -4495,7 +4496,7 @@ dumps_rel() { if [[ "$DUMPS_SHARE" == "$UB_OFFICE_SHARE" ]]; then printf '%s' "$
 # kopia_items  -> lines "kind|name|folder" of the apps (first) and VMs with a Kopia source of their own;
 # folder: the name made safe (pkg_folder) - the second of two that come out the same gets a suffix
 kopia_items() {
-    kopia_any || return 0
+    copies_any || return 0
     local t n f
     local -A taken=()
     for t in app vm; do
@@ -4972,7 +4973,7 @@ top_owner_kept_local() {
 # share_watched <share>  -> 0 when the share's new folders stay local: an app/VM share (2.37 - in a data share every
 # folder goes with its share) that goes to Kopia and whose folders are recorded (not "*", a collection)
 share_watched() {
-    kopia_any && [[ "$(share_mode "$1")" == "kopia" && -n "${CFG[share|$1|kopia_known]+x}" \
+    copies_any && [[ "$(share_mode "$1")" == "kopia" && -n "${CFG[share|$1|kopia_known]+x}" \
         && $'\n'"${CFG[share|$1|kopia_known]}"$'\n' != *$'\n*\n'* ]] && share_app "$1"
 }
 
@@ -5401,7 +5402,12 @@ new_local_run() {
         # «main»'s own - SKIP_KOPIA): looked up for the extra targets alone, when one runs - else as up to 2.86
         main_s=1; { (( main )) && [[ -z "${SKIP_KOPIA[$s]:-}" ]]; } || main_s=0
         (( main_s )) || targets_any_ok || continue
-        cpath="$(k_path "$(share_kopia_hostpath "$s")")" || continue
+        # (2.92) no Kopia container sees the share (none there, Docker off, its mapping missing): an unencrypted target reads
+        # the server's own mount - its new folders are looked up for it, nothing of «main»'s is touched
+        if ! cpath="$(k_path "$(share_kopia_hostpath "$s")")"; then
+            targets_files_ok || continue
+            cpath=""; main_s=0
+        fi
         if (( main_s )); then looked[$s]=1; else scanned[$s]=1; fi
         new_decided_load "$s"
         names=()
@@ -6120,18 +6126,20 @@ asleep_nights() {
 #   created    when it was made
 #   config     kopia: its config file inside the container, /config/uso-<id>.config (its cache: /cache/uso-<id>)
 #   repo       kopia: the repository's uniqueIDHex, recorded when it was made or adopted - the guard (target_check)
-#   fs_uuid    usb kopia: the XFS partition's UUID       pool_guid  usb files: the pool's guid
-#   disk_hint  a hint for the page, never identity       keep       files mode: retention "d w m"
+#   fs_uuid    usb: the XFS partition's UUID, in either mode (2.92: an unencrypted disk is plain XFS too, no pool)
+#   folder     usb files: this server's folder on the disk - ONE name, fixed at formatting, the same in the marker
+#   disk_hint  a hint for the page, never identity       keep       files mode: retention "d w m" (none: UB_TGT_KEEP)
 #   path_host  folder: the folder on the server
 # Only targets_load reads it - never cfg_load/cfg_validate: an older engine (which refuses unknown sections) never sees
 # it and runs «main» as before. Other sections and unknown keys are left alone (a newer office may write more); a target
 # that isn't whole is said and left out - never a reason to stop the run. No targets.ini = exactly the run of 2.86.
-# Reserved names: the snapshot prefix uso-usb- (cfg_validate, snap_prefix_ok), pool names uso-<8 hex>, config files
-# uso-*.config.
+# Reserved names: the snapshot prefix uso-usb- (cfg_validate, snap_prefix_ok), config files uso-*.config.
 # Every Kopia call of an extra target carries its --config-file (KOPIA_CFG_ARGS, kopia_target_use): a call without it
 # would reach «main». Its state lives in state/target-<id>/ (kopia-*.json as «main»'s in state/, result.json, busy).
 UB_TARGETS_MAX=16
-UB_TARGET_KEYS="kind mode name created config repo fs_uuid pool_guid disk_hint keep path_host"
+UB_TARGET_KEYS="kind mode name created config repo fs_uuid folder disk_hint keep path_host"
+UB_TGT_FOLDER_RE='^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$'       # a server's folder on the disk: one name, no way out (agent: TARGET_FOLDER_RE)
+UB_TGT_KEEP="7 4 6"                                        # files mode, the retention without one of its own: days weeks months
 declare -ga TGT_IDS=()          # the targets in targets.ini's order
 declare -gA TGT=()              # TGT[<id>|<key>] = value
 declare -gA TGT_PROBLEM=()      # <id> -> invalid | no_repo | duplicate: not whole, left out
@@ -6140,7 +6148,8 @@ declare -gA TGT_WHY=()          # <id> -> the same in words (the log's)
 declare -gA TGT_RESULT=()       # <id> -> planned | running | ok | warnings | failed | skipped | aborted
 declare -gA TGT_STARTED=() TGT_FINISHED=() TGT_FIRST=() TGT_DONE_L=()
 declare -ga TGT_ORDER=( main )  # the Kopia phase's order, «main» among them (targets_order)
-TGT_KOPIA_N=0                   # whole Kopia targets: their units are planned (kopia_any)
+TGT_KOPIA_N=0                   # whole Kopia targets ...
+TGT_FILES_N=0                   # ... and whole unencrypted ones (2.92): the units are planned for either (copies_any)
 TGT_ONLY=""                     # backup.sh --target=<id|main>: this run is for that target only
 TGT_CONTAINER=""                # the Kopia container the extra targets use (one container, a config file each)
 PLAN_TGT_PLACE=""               # the backup place's share when it goes to the extra targets only (not in PLAN_KOPIA)
@@ -6151,14 +6160,15 @@ TGT_OPEN=""                     # the target whose step is going on (target_begi
 declare -gA TGT_MAINT=()        # <id> -> its repository's maintenance in this run: ok | other_owner | failed | unknown
 TGT_MAINT_PID=""; TGT_MAINT_ARG=""; TGT_MAINT_CT=""   # a maintenance going on (target_maint_run; ended by target_maint_stop)
 
-# kopia_any - something goes to Kopia: «main» switched on, or a whole Kopia target (2.87; setup.sh: kopia_copies, 2.89)
-kopia_any() { is_yes "${KOPIA_ENABLED:-no}" || (( ${TGT_KOPIA_N:-0} > 0 )); }
+# copies_any - something takes copies: «main» switched on, or a whole target of either mode (2.87 kopia_any; 2.92: an
+# unencrypted USB disk alone, without Kopia and without Docker, plans the same units; setup.sh: kopia_copies)
+copies_any() { is_yes "${KOPIA_ENABLED:-no}" || (( ${TGT_KOPIA_N:-0} + ${TGT_FILES_N:-0} > 0 )); }
 
-# targets_load [file] -> TGT_IDS, TGT, TGT_PROBLEM, TGT_KOPIA_N. Never fails: no file = no targets.
+# targets_load [file] -> TGT_IDS, TGT, TGT_PROBLEM, TGT_KOPIA_N, TGT_FILES_N. Never fails: no file = no targets.
 targets_load() {
     local f="${1:-$UB_TARGETS}" line sec="" k v id n=0
     local -A dup=()
-    TGT_IDS=(); TGT=(); TGT_PROBLEM=(); TGT_KOPIA_N=0; TGT_OVER=0
+    TGT_IDS=(); TGT=(); TGT_PROBLEM=(); TGT_KOPIA_N=0; TGT_FILES_N=0; TGT_OVER=0
     [[ -f "$f" && -r "$f" && ! -L "$f" ]] || return 0
     while IFS= read -r line || [[ -n "$line" ]]; do
         line="${line%$'\r'}"
@@ -6180,10 +6190,17 @@ targets_load() {
         [[ "$v" =~ ^\"(.*)\"$ ]] && v="${BASH_REMATCH[1]}"
         TGT[$sec|$k]="$v"
     done <"$f"
-    local -A repos=()
+    local -A repos=() disks=()
     for id in "${TGT_IDS[@]}"; do
         target_validate "$id"
-        [[ -z "${TGT_PROBLEM[$id]:-}" && "${TGT[$id|mode]}" == "kopia" ]] || continue
+        [[ -z "${TGT_PROBLEM[$id]:-}" ]] || continue
+        if [[ "${TGT[$id|mode]}" == "files" ]]; then
+            v="${TGT[$id|fs_uuid],,}"
+            if [[ -n "${disks[$v]:-}" ]]; then TGT_PROBLEM[$id]="duplicate"; continue; fi    # one disk, two unencrypted targets
+            disks[$v]=1
+            TGT_FILES_N=$((TGT_FILES_N+1))
+            continue
+        fi
         if [[ -n "${repos[${TGT[$id|repo]}]:-}" ]]; then TGT_PROBLEM[$id]="duplicate"; continue; fi   # one repository, two targets
         repos[${TGT[$id|repo]}]=1
         TGT_KOPIA_N=$((TGT_KOPIA_N+1))
@@ -6212,7 +6229,11 @@ target_validate() {
     fi
     case "$kind:$mode" in
         usb:kopia) [[ "${TGT[$id|fs_uuid]:-}" =~ ^[0-9A-Fa-f-]{4,64}$ ]] || { TGT_PROBLEM[$id]="invalid"; return 1; } ;;
-        usb:files) [[ "${TGT[$id|pool_guid]:-}" =~ ^[0-9]{1,24}$ ]] || { TGT_PROBLEM[$id]="invalid"; return 1; } ;;
+        usb:files) [[ "${TGT[$id|fs_uuid]:-}" =~ ^[0-9A-Fa-f-]{4,64}$ && "${TGT[$id|folder]:-}" =~ $UB_TGT_FOLDER_RE ]] \
+                       || { TGT_PROBLEM[$id]="invalid"; return 1; }
+                   # a retention that can't be read is never guessed: nothing is pruned - and nothing written - by it
+                   [[ -z "${TGT[$id|keep]:-}" || "${TGT[$id|keep]}" =~ ^[1-9][0-9]{0,2}\ [0-9]{1,3}\ [0-9]{1,3}$ ]] \
+                       || { TGT_PROBLEM[$id]="invalid"; return 1; } ;;
         folder:*)  [[ "${TGT[$id|path_host]:-}" =~ ^$UB_MNT/[^/] && "/${TGT[$id|path_host]}/" != */../* ]] \
                        || { TGT_PROBLEM[$id]="invalid"; return 1; } ;;
     esac
@@ -6232,6 +6253,7 @@ kopia_target_use() {
     local to="$1" v
     [[ "$to" == "${KOPIA_TGT:-main}" ]] && return 0
     [[ "$to" == "main" || -n "${TGT[$to|kind]+x}" ]] || return 1
+    [[ "$to" == "main" ]] || ! target_files "$to" || return 1             # an unencrypted target has no Kopia context (2.92)
     for v in "${KCTX_VARS[@]}"; do KCTX[$KOPIA_TGT|$v]="${!v-}"; done
     KCTX[$KOPIA_TGT|_saved]=1
     KOPIA_TGT="$to"
@@ -6286,20 +6308,38 @@ kopia_target_use() {
 #               absent_since, told: [<unix>...], time} - for the page («being written - don't unplug», «may be
 #               unplugged», «not plugged in since ...») and the absent clock (target_absent_note).
 #   state/target-expected.json - what the Night Watchman may expect of the disk (target_expected_write).
+#
+# The USB disk in files mode (2.92, the ground; kind usb, mode files): the same disk (plain XFS, fs_uuid + marker), the
+# same seam (target_check, target_begin ... target_end), but plain files in this server's folder instead of a repository -
+# no Docker, no container, no mapping, no Kopia context, no --config-file. What differs:
+#   the marker  mode "files" and "folder" (the server's folder on the disk), never a repo; the ENGINE compares id,
+#               server_id, mode and folder with targets.ini, reads a plain file of at most 4096 bytes only.
+#   the guards  on the server itself instead of from inside a container (target_storage_there): the mount is that
+#               partition's, read/write, with UB_TGT_MOUNT_OPTS in force (the mounts file says so) - the disk may be
+#               lent or edited by hand, and without nosymfollow a link on it would lead rsync and rm onto the server.
+#   the room    not looked at when the disk is opened: the copy prunes first (its own step).
+#   the writer  target_files_phase <id> (lib/files.sh). An engine without it plans the units but never opens, mounts or
+#               writes such a target: TGT_OK "unsupported", a warning a run (target_storage_ready). The interface:
+#               docs/DEVELOPMENT.md «The unencrypted USB disk».
+# Every mount of a target's disk - either mode, the engine's and the agent's - carries nosymfollow. It is a flag of the
+# mount: the Kopia container's copy of the mount (the slave) has it too. A repository holds no links.
 UB_TGT_ROOT="${UB_TGT_ROOT:-$UB_MNT/addons/$UB_OFFICE_SHARE/targets}"
 UB_TGT_UUID_DIR="${UB_TGT_UUID_DIR:-/dev/disk/by-uuid}"
 UB_TGT_ID_DIR="${UB_TGT_ID_DIR:-/dev/disk/by-id}"
 UB_TGT_MARKER=".uso-target.json"
 UB_TGT_REPO_DIR="kopia"                                    # the repository's folder on the disk
 UB_TGT_MOUNT_TIMEOUT="${UB_TGT_MOUNT_TIMEOUT:-60}"         # a mount, an unmount, a sync may take so long (s) - then left
+UB_TGT_MOUNT_OPTS="noatime,nodev,nosuid,noexec,nosymfollow"   # every mount of a target's disk (agent: TARGET_MOUNT_OPTS)
 UB_TGT_MIN_FREE_PCT="${UB_TGT_MIN_FREE_PCT:-5}"            # less room than this (or [general] min_free_gb): nothing goes there
 UB_TGT_MIN_FREE_CAP_GB="${UB_TGT_MIN_FREE_CAP_GB:-50}"     # ... but never more than this wanted: 5 % of 16 TB is 800 GB
 UB_TGT_ABSENT_EVERY="${UB_TGT_ABSENT_EVERY:-604800}"       # a disk not plugged in: said at once, then every 7 days
 UB_TGT_EXPECTED_RUNS="${UB_TGT_EXPECTED_RUNS:-60}"
 declare -gA TGT_DISK=()         # <id>|<key> -> this run's facts of a USB target's disk (dev, device, opened, lazy, yanked)
 
-# target_usb <id> - a USB disk in Kopia mode
-target_usb() { [[ "${TGT[$1|kind]:-}:${TGT[$1|mode]:-}" == "usb:kopia" ]]; }
+# target_usb <id> - a USB disk, in either mode (2.92; its mount, its marker, pulled, full, «may be unplugged»).
+# target_files <id> - the copies on it are plain files: no Docker, no container, no repository
+target_usb() { [[ "${TGT[$1|kind]:-}:${TGT[$1|mode]:-}" =~ ^usb:(kopia|files)$ ]]; }
+target_files() { [[ "${TGT[$1|kind]:-}:${TGT[$1|mode]:-}" == "usb:files" ]]; }
 # target_mount_point <id> -> where the engine mounts the target's disk
 target_mount_point() { printf '%s/%s' "$UB_TGT_ROOT" "$1"; }
 # target_server_id -> this server's id for the markers (see above); 1 = var.ini names no GUID
@@ -6335,6 +6375,13 @@ target_usb_device() {
 # target_mount_src <mount point> -> what is mounted there (the mounts file's last word on it), "" when nothing
 target_mount_src() {
     awk -v t="$1" '{ m = $2; gsub(/\\040/, " ", m); if (m == t) s = $1 } END { if (s != "") print s }' "$UB_MOUNTS_FILE" 2>/dev/null
+}
+# target_mount_safe <mount point> - the mount there (the mounts file's last word) is read/write and has every option of
+# UB_TGT_MOUNT_OPTS in force - before anything on an unencrypted disk is read, believed or written
+target_mount_safe() {
+    local have o
+    have=",$(awk -v t="$1" '{ m = $2; gsub(/\\040/, " ", m); if (m == t) s = $4 } END { print s }' "$UB_MOUNTS_FILE" 2>/dev/null),"
+    for o in rw ${UB_TGT_MOUNT_OPTS//,/ }; do [[ "$have" == *",$o,"* ]] || return 1; done
 }
 # target_disk_gone <id> - (its disk mounted by this step) the disk under the mount is gone: its filesystem's UUID is no
 # longer there, or names another partition than the one mounted - a bridge that fell off the bus and came back under
@@ -6483,7 +6530,12 @@ target_storage_ready() {
     local id="$1" dev else_at
     case "${TGT[$id|kind]}:${TGT[$id|mode]}" in
         s3:kopia) return 0 ;;
-        usb:kopia)
+        usb:kopia|usb:files)
+            if target_files "$id" && ! declare -F target_files_phase >/dev/null; then
+                # this engine has no writer for it: not looked at, not mounted, never «not plugged in»
+                TGT_OK[$id]="unsupported"; TGT_WHY[$id]="this version does not write unencrypted copies yet"
+                return 1
+            fi
             if ! dev="$(target_usb_dev "$id")"; then
                 TGT_OK[$id]="absent"; TGT_WHY[$id]="its disk is not plugged in"
                 return 1
@@ -6511,21 +6563,34 @@ target_storage_ready() {
 target_storage_fs() { [[ "${TGT[$1|kind]:-}" =~ ^(usb|folder)$ ]]; }
 
 # target_marker_check <id> <mount point> - the marker on the disk: this target's, this server's. 1: TGT_OK says why
-# (no_marker, wrong_disk, other_server, no_server_id) - nothing is written there
+# (no_marker, wrong_disk, other_server, no_server_id) - nothing is written there. (2.92) A target in files mode: one
+# JSON object in at most 4096 bytes, its mode "files" and its folder the one of targets.ini; a Kopia target never goes
+# onto a disk whose marker says "files"
 target_marker_check() {
-    local id="$1" f="$2/$UB_TGT_MARKER" mid msid mine
+    local id="$1" f="$2/$UB_TGT_MARKER" mid msid mine size
+    if target_files "$id"; then
+        size="$(stat -c %s -- "$f" 2>/dev/null)"
+        if [[ ! -f "$f" || -L "$f" ]] || ! is_uint "$size" || (( size > 4096 )) \
+           || ! jq -es 'length == 1 and (.[0] | type == "object" and .v == 1 and (.mode | type == "string") and (.folder | type == "string"))' "$f" >/dev/null 2>&1; then
+            TGT_OK[$id]="no_marker"; return 1
+        fi
+    fi
     if [[ ! -f "$f" || -L "$f" ]] || ! read -r mid msid <<<"$(head -c 4096 -- "$f" 2>/dev/null | jq -r 'select(type == "object" and .v == 1 and (.id | type == "string") and (.server_id | type == "string")) | "\(.id) \(.server_id)"' 2>/dev/null)" \
        || [[ ! "$mid" =~ ^[0-9a-f]{8}$ || ! "$msid" =~ ^[0-9a-f]{16}$ ]]; then
         TGT_OK[$id]="no_marker"; return 1
     fi
     if [[ "$mid" != "$id" ]]; then TGT_OK[$id]="wrong_disk"; return 1; fi
+    if target_files "$id"; then
+        jq -e --arg f "${TGT[$id|folder]:-}" '.mode == "files" and .folder == $f' "$f" >/dev/null 2>&1 || { TGT_OK[$id]="wrong_disk"; return 1; }
+    elif target_usb "$id" && head -c 4096 -- "$f" 2>/dev/null | jq -e '.mode == "files"' >/dev/null 2>&1; then TGT_OK[$id]="wrong_disk"; return 1
+    fi
     if ! mine="$(target_server_id)"; then TGT_OK[$id]="no_server_id"; return 1; fi
     if [[ "$msid" != "$mine" ]]; then TGT_OK[$id]="other_server"; return 1; fi
     return 0
 }
 # target_unmount <mount point> [lazy|plain] - 0 = unmounted for real, 2 = only detached (umount -l: busy, the limit,
 # the array stop - never waited for), 1 = still mounted. plain: never detached, busy stays mounted. Never blocks: every
-# call has its limit. The caller made sure no Kopia of this target is left in the container (target_kopia_end): a
+# call has its limit, and one that can't be ended is left behind (ub_left_run). The caller made sure no Kopia of this target is left in the container (target_kopia_end): a
 # detach under a running upload lets Kopia make its folders anew in the RAM folder underneath and write there. After
 # a detach the mount folder stays (review piece 2, B1): removing it would tear the mount away wherever else it is
 # still seen, and gains nothing - the next step finds it empty and mounts there.
@@ -6533,11 +6598,12 @@ target_unmount() {
     local mp="$1"
     [[ -n "$(target_mount_src "$mp")" ]] || mountpoint -q "$mp" 2>/dev/null || { rmdir "$mp" 2>/dev/null; return 0; }
     if [[ "${2:-}" != "lazy" ]]; then
-        timeout -k 5 "$UB_TGT_MOUNT_TIMEOUT" sync -f "$mp" 2>/dev/null
-        if timeout -k 5 "$UB_TGT_MOUNT_TIMEOUT" umount "$mp" 2>/dev/null; then rmdir "$mp" 2>/dev/null; return 0; fi
+        ub_left_run "$UB_TGT_MOUNT_TIMEOUT" /dev/null sync -f "$mp"
+        # a sync left behind waits in the kernel with the disk open: an unmount could only wait with it
+        if (( $? != 125 )) && ub_left_run "$UB_TGT_MOUNT_TIMEOUT" /dev/null umount "$mp"; then rmdir "$mp" 2>/dev/null; return 0; fi
         [[ "${2:-}" == "plain" ]] && return 1
     fi
-    timeout -k 5 20 umount -l "$mp" 2>/dev/null && return 2
+    ub_left_run 20 /dev/null umount -l "$mp" && return 2
     return 1
 }
 # target_kopia_pids <config file> -> the Kopia processes in the extra targets' container that work through this config
@@ -6635,7 +6701,7 @@ target_storage_open() {
     # read/write from the start, also before the marker is read: a mount made read-only and remounted read/write stays
     # read-only inside the Kopia container - a remount does not reach a slave mount (seen on Unraid 7.4.0, 2026-12-06:
     # every blob write «read-only file system»). The office itself writes nothing before the marker is checked.
-    if ! timeout -k 5 "$UB_TGT_MOUNT_TIMEOUT" mount -t xfs -o noatime,nodev,nosuid,noexec "$dev" "$mp" >>"${LOG_FILE:-/dev/null}" 2>&1; then
+    if ! ub_left_run "$UB_TGT_MOUNT_TIMEOUT" "${LOG_FILE:-/dev/null}" mount -t xfs -o "$UB_TGT_MOUNT_OPTS" "$dev" "$mp"; then
         TGT_OK[$id]="mount"; rmdir "$mp" 2>/dev/null
         err "Target '$name': its disk ($dev) could not be mounted (see $LOG_FILE) - nothing goes there"; return 1
     fi
@@ -6644,17 +6710,21 @@ target_storage_open() {
         TGT_OK[$id]="mount"; err "Target '$name': $mp is not the mount of its disk ($dev${src:+, there: $src}) - nothing goes there"; return 1
     fi
     TGT_DISK[$id|mounted]=1
+    if target_files "$id" && ! target_mount_safe "$mp"; then
+        TGT_OK[$id]="mount"; err "Target '$name': $mp is mounted read-only, or without the options the office asks for ($UB_TGT_MOUNT_OPTS) - nothing on the disk is read, nothing goes there"; return 1
+    fi
     target_disk_note "$id" present=yes mounted=yes safe=no "dev=${dev##*/}" "device=${TGT_DISK[$id|device]}" "seen=$(date +%s)" absent=0 told=0
     if ! target_marker_check "$id" "$mp"; then
         case "${TGT_OK[$id]}" in
             other_server) warn_code target_other_server "Target '$name': the disk belongs to another server (its marker) - nothing is written there. Mr. Restori reads it; taking it over is your word" id="$id" name="$name" ;;
-            wrong_disk)   err "Target '$name': the disk's marker names another target - nothing is written there" ;;
+            wrong_disk)   err "Target '$name': the disk's marker names another target$(target_files "$id" && echo ", another mode or another folder than targets.ini") - nothing is written there" ;;
             no_server_id) err "Target '$name': this server's id can't be told (Unraid's var.ini names no GUID) - nothing is written there" ;;
             *)            err "Target '$name': the disk carries no marker of the office (.uso-target.json) - nothing is written there" ;;
         esac
         return 1
     fi
-    if target_free_low "$mp"; then
+    # an unencrypted disk: its own step prunes first and looks at the room then
+    if ! target_files "$id" && target_free_low "$mp"; then
         TGT_OK[$id]="full"; target_full_say "$id"; return 1
     fi
     return 0
@@ -6707,9 +6777,11 @@ target_storage_close() {
 }
 # target_storage_there <id> - the empty-folder guard: the storage the repository lies in is really there. S3: nothing to
 # look at. A USB disk: its folder a mount point of its partition here AND its marker, with this id, seen from inside the
-# Kopia container (the RAM guard: without it Kopia would look at - and write into - the RAM folder underneath)
+# Kopia container (the RAM guard: without it Kopia would look at - and write into - the RAM folder underneath). In files
+# mode (2.92) the server itself writes: the mount of its partition, its options in force, the marker - no container. The
+# writer asks it again before every clone, copy and commit (TGT_OK keeps its word: a look, nothing said)
 target_storage_there() {
-    local id="$1" mp dev cp got
+    local id="$1" mp dev cp got rc was
     case "${TGT[$id|kind]:-}:${TGT[$id|mode]:-}" in
         s3:kopia) return 0 ;;
         usb:kopia)
@@ -6720,13 +6792,20 @@ target_storage_there() {
             cp="$(k_path "$mp")" || return 1
             got="$(UB_EXEC_LIMIT=30 docker exec "$KOPIA_CONTAINER" cat "$cp/$UB_TGT_MARKER" 2>/dev/null | head -c 4096 | jq -r 'select(type == "object") | .id // "" | strings' 2>/dev/null)"
             [[ "$got" == "$id" ]] ;;
+        usb:files)
+            mp="$(target_mount_point "$id")"
+            dev="$(target_usb_dev "$id")" || return 1
+            mountpoint -q "$mp" 2>/dev/null && [[ "$(target_mount_src "$mp")" == "$dev" && -z "$(target_mounted_elsewhere "$dev" "$mp")" ]] || return 1
+            target_mount_safe "$mp" || return 1
+            was="${TGT_OK[$id]:-}"; target_marker_check "$id" "$mp"; rc=$?; TGT_OK[$id]="$was"
+            return "$rc" ;;
         *)        return 1 ;;
     esac
 }
 # target_mapping_ok <id> - (in the target's context, kopia_mounts_load done) the Kopia container maps the folder the
 # disks are mounted in, read/write and as a slave: a mount made after its start reaches it only then
 target_mapping_ok() {
-    target_usb "$1" || return 0
+    target_usb "$1" && ! target_files "$1" || return 0
     k_map "$UB_TGT_ROOT" && [[ "${KM_SRC[$KMAP_IDX]}" != "/" && "${KM_RW[$KMAP_IDX]}" == "true" && "${KM_PROP[$KMAP_IDX]}" =~ ^r?(slave|shared)$ ]]
 }
 # target_full_now <id> - in its step, after a source failed: the disk has (next to) no room left
@@ -6875,7 +6954,8 @@ target_repo_look() {
 
 # target_begin <id> - right before the target's step, in its context (a real run): the target taken (1: busy - someone
 # reads it), its storage looked at again, opened and really there, the repository asked anew. 1 = nothing is written
-# there in this run (TGT_OK says why: busy, absent, wrong_repo ...) - left out, never failed, never «emptied».
+# there in this run (TGT_OK says why: busy, absent, wrong_repo ...) - left out, never failed, never «emptied». (2.92) A
+# target in files mode has no context and no repository: 0 = its disk is open at target_mount_point, the folder is its own.
 target_begin() {
     local id="$1" name="${TGT[$1|name]:-$1}"
     if ! target_busy_take "$id"; then
@@ -6890,7 +6970,7 @@ target_begin() {
         return 1
     fi
     if target_storage_fs "$id" && ! target_storage_there "$id"; then
-        if target_usb "$id" && target_usb_dev "$id" >/dev/null; then
+        if target_usb "$id" && ! target_files "$id" && target_usb_dev "$id" >/dev/null; then
             # mounted on the server, not seen inside the container (the RAM guard): never written to
             TGT_OK[$id]="not_visible"
             warn_code target_not_visible "Target '$name': its disk is mounted, but the Kopia container does not see it (the mapping of $UB_TGT_ROOT must be 'Read/Write - Slave', and the container started with it) - nothing goes there in this run" \
@@ -6899,6 +6979,7 @@ target_begin() {
         fi
         TGT_OK[$id]="absent"; warn "Target '$name': its storage is not there (not plugged in, or not mounted) - nothing goes there in this run"; return 1
     fi
+    target_files "$id" && { TGT_OK[$id]="yes"; return 0; }
     target_repo_look "$id"
 }
 # target_end <id> - its step is over (or the run ended inside it): the storage closed, the target let go
@@ -6917,8 +6998,9 @@ target_first_done() {
 
 # target_check <id> -> TGT_OK[<id>] = yes, or the code why it doesn't run tonight; said in the log (a warning or an
 # error where something is wrong). Needs the inventory (docker_load) and «main»'s check done (drift_check_kopia).
-# The plan's look: nothing mounted, nothing written to the target (a check and a dry run come here too). A files-mode
-# target (piece 5) needs no Docker: the Docker checks then move behind its kind.
+# The plan's look: nothing mounted, nothing written to the target (a check and a dry run come here too). A target in
+# files mode (2.92) needs no Docker and no Kopia: its disk plugged in and nobody reading it, that is all - also in a run
+# without Kopia (--no-kopia).
 target_check() {
     local id="$1" name="${TGT[$1|name]:-$1}" rc=0
     TGT_WHY[$id]=""
@@ -6926,23 +7008,29 @@ target_check() {
         TGT_OK[$id]="${TGT_PROBLEM[$id]}"
         case "${TGT_PROBLEM[$id]}" in
             no_repo)   warn "Target '$name' ($id) has no repository recorded in targets.ini - nothing goes there until it is set up again" ;;
-            duplicate) warn "Target '$name' ($id) is in targets.ini twice, or its repository is another target's too - nothing goes there" ;;
+            duplicate) warn "Target '$name' ($id) is in targets.ini twice, or its repository (or its disk) is another target's too - nothing goes there" ;;
             *)         warn "Target '$name' ($id) in targets.ini is not complete or not valid - nothing goes there" ;;
         esac
         return 1
     fi
     if [[ -n "$TGT_ONLY" && "$TGT_ONLY" != "$id" ]]; then TGT_OK[$id]="other_target"; return 1; fi
-    if [[ "${SKIPK:-0}" == "1" ]]; then TGT_OK[$id]="skip"; return 1; fi
+    if [[ "${SKIPK:-0}" == "1" ]] && ! target_files "$id"; then TGT_OK[$id]="skip"; return 1; fi
     if ! target_storage_ready "$id"; then
         log "  Target '$name': ${TGT_WHY[$id]:-not ready} - left out"
         case "${TGT_OK[$id]}" in
             absent)            target_absent_note "$id" ;;
             unraid_disk)       err "Target '$name': ${TGT_WHY[$id]}" ;;
             mounted_elsewhere) warn_code target_mounted_elsewhere "Target '$name': ${TGT_WHY[$id]} - nothing goes there in this run" id="$id" name="$name" ;;
+            unsupported)       target_files "$id" && warn "Target '$name': ${TGT_WHY[$id]} - nothing goes to this USB disk" ;;
         esac
         return 1
     fi
     if target_busy "$id"; then TGT_OK[$id]="busy"; warn "Target '$name' is busy (someone reads it right now) - nothing goes there in this run"; return 1; fi
+    if target_files "$id"; then
+        TGT_OK[$id]="yes"
+        log "  Target '$name': its disk is plugged in (${TGT_DISK[$id|dev]:-?}) - mounted for its step"
+        return 0
+    fi
     if [[ "${DOCKER_SERVICE:-yes}" == "no" ]]; then TGT_OK[$id]="docker_off"; log "  Target '$name': Docker is switched off - left out"; return 1; fi
     if [[ -z "$TGT_CONTAINER" ]]; then TGT_OK[$id]="no_container"; err "Target '$name': no Kopia container - nothing goes there"; return 1; fi
     if ! in_list "$TGT_CONTAINER" "${CT_NAMES[@]}"; then
@@ -6976,14 +7064,19 @@ target_check() {
 
 # targets_check - every target: TGT_OK, TGT_RESULT (planned or skipped), TGT_FIRST (its first copy still to make)
 targets_check() {
-    local id
+    local id kopia=""
     TGT_OK=(); TGT_WHY=(); TGT_RESULT=(); TGT_FIRST=(); TGT_DONE_L=(); TGT_STARTED=(); TGT_FINISHED=(); TGT_MAINT=()
     (( ${#TGT_IDS[@]} )) || return 0
-    TGT_CONTAINER="${KCTX[main|KOPIA_CONTAINER]:-$KOPIA_CONTAINER}"
-    [[ -n "$TGT_CONTAINER" ]] || TGT_CONTAINER="$(kopia_find_container)"
+    # only unencrypted disks: no Kopia container is looked for, Docker isn't asked anything (2.92)
+    for id in "${TGT_IDS[@]}"; do target_files "$id" || kopia=1; done
+    TGT_CONTAINER=""
+    if [[ -n "$kopia" ]]; then
+        TGT_CONTAINER="${KCTX[main|KOPIA_CONTAINER]:-$KOPIA_CONTAINER}"
+        [[ -n "$TGT_CONTAINER" ]] || TGT_CONTAINER="$(kopia_find_container)"
+    fi
     log "Extra targets (targets.ini):"
     (( TGT_OVER > 0 )) && warn "targets.ini names more than $UB_TARGETS_MAX targets - the $TGT_OVER after them are left out"
-    target_main_repo_load
+    [[ -z "$kopia" ]] || target_main_repo_load
     for id in "${TGT_IDS[@]}"; do
         target_first_done "$id" || TGT_FIRST[$id]=1
         target_check "$id"
@@ -6992,8 +7085,10 @@ targets_check() {
     return 0
 }
 
-# targets_any_ok - an extra target runs tonight
+# targets_any_ok - an extra target runs tonight; targets_kopia_ok / targets_files_ok - one in that mode
 targets_any_ok() { local id; for id in "${TGT_IDS[@]}"; do [[ "${TGT_OK[$id]:-}" == "yes" ]] && return 0; done; return 1; }
+targets_kopia_ok() { local id; for id in "${TGT_IDS[@]}"; do [[ "${TGT_OK[$id]:-}" == "yes" ]] && ! target_files "$id" && return 0; done; return 1; }
+targets_files_ok() { local id; for id in "${TGT_IDS[@]}"; do [[ "${TGT_OK[$id]:-}" == "yes" ]] && target_files "$id" && return 0; done; return 1; }
 
 # targets_order -> TGT_ORDER: the order of the Kopia phase, «main» among them. Copies that are done every night first,
 # the near ones first: USB unencrypted, USB Kopia (and a folder on a disk of the server's own), «main», the other
@@ -7217,3 +7312,8 @@ targets_status_json() {
               current_since: (if $cur == "" then null else $since end)}'
     done | jq -sc . 2>/dev/null || printf 'null'
 }
+
+# The unencrypted USB disk's own step (2.92: target_files_phase <id>, its contract: docs/DEVELOPMENT.md «The unencrypted USB
+# disk») is a file of its own. Without it: such a target is planned for, never opened or written (target_storage_ready).
+# shellcheck source=/dev/null
+if [[ -f "$UB_DIR/lib/files.sh" ]]; then source "$UB_DIR/lib/files.sh" || true; fi
