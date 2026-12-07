@@ -2,7 +2,7 @@
 // The verdict of the release test «server dead», first version (README.md, «Server dead»): what the old office claimed to
 // be offsite against what the new office offers or names as missing - unit by unit, by name, never by count.
 //
-//   node dead-compare.mjs --claim <folder> --offer <folder> --want app:<name>,vm:<name> [--minutes <n>]
+//   node dead-compare.mjs --claim <folder> --offer <folder> --want app:<name>,vm:<name> [--minutes <n>] [--unnamed red|count]
 //
 // claim: results.json, settings.ini, restore.json, sources.json of the old server (dead-old.sh). offer: restore.json,
 // hand.tsv of the new one (dead-new.sh) and page-move.json, page-apps.json, page-vms.json - its pages drawn from its own
@@ -10,6 +10,9 @@
 // Prints the report; exit 0 passed, 1 red, 2 no verdict (a file is missing or not what it should be).
 import fs from 'node:fs';
 import path from 'node:path';
+
+// A step by hand that no text of ours names: counted and listed for 1.99.3, RED from 2.0.0 on. Then this becomes true.
+const UNNAMED_HAND_STEP_IS_RED = false;
 
 const opt = {};
 for (let i = 2; i < process.argv.length; i += 2) opt[process.argv[i].replace(/^--/, '')] = process.argv[i + 1];
@@ -101,5 +104,8 @@ for (const r of [head, ...rows]) console.log(r.map((c, i) => (i === 6 ? c : c.pa
 console.log(`hand steps ${hand.length}${hand.some((h) => h[0] === '-') ? ` (${hand.filter((h) => h[0] === '-').length} that no text of ours names)` : ''} · pool names: not tested${opt.minutes ? ` · ${opt.minutes} min` : ''}`);
 for (const h of hand) console.log(`  ${h[0] === '-' ? 'no text      ' : h[0].padEnd(13)} ${h[1]}`);
 for (const n of notes) console.log(`note: ${n}`);
-console.log(red ? `RED: ${red} of ${rows.length} units` : 'GREEN, OFFER ONLY: the new office offers everything the old one claimed. Nothing was restored or started: this is not «server dead passed».');
-process.exit(red ? 1 : 0);
+const unnamed = (opt.unnamed ? opt.unnamed === 'red' : UNNAMED_HAND_STEP_IS_RED) ? hand.filter((h) => h[0] === '-').length : 0;
+if (unnamed) console.log(`RED: ${unnamed} step(s) by hand that no text of ours names`);
+if (red) console.log(`RED: ${red} of ${rows.length} units`);
+if (!red && !unnamed) console.log('GREEN, OFFER ONLY: the new office offers everything the old one claimed. Nothing was restored or started: this is not «server dead passed».');
+process.exit(red || unnamed ? 1 : 0);

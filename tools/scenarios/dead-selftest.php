@@ -519,7 +519,7 @@ if ($want('compare')) {
         file_put_contents("$d/offer/page-apps.json", $page(implode("\n", $x['shown'] ?? $x['apps']))); file_put_contents("$d/offer/page-vms.json", $page(implode("\n", $x['vms'])));
         file_put_contents("$d/offer/page-move.json", $page("5. What does not come back\n" . $x['lost']));
         if (isset($x['without'])) { unlink("$d/$x[without]"); }
-        return run_real(['node', __DIR__ . '/dead-compare.mjs', '--claim', "$d/claim", '--offer', "$d/offer", '--want', 'app:db,vm:v']);
+        return run_real(['node', __DIR__ . '/dead-compare.mjs', '--claim', "$d/claim", '--offer', "$d/offer", '--want', 'app:db,vm:v', ...($x['args'] ?? [])]);
     };
     foreach ([
         'the fix: both offered' => [[], 0, 'GREEN, OFFER ONLY'],
@@ -535,6 +535,8 @@ if ($want('compare')) {
         'an excluded app is offered' => [['apps' => ['db', 'secret']], 1, 'excluded on the old server'],
         'an app without a claim is a note' => [['apps' => ['db', 'kopia']], 0, 'without a claim'],
         'the place is not found' => [['found' => false], 1, 'share:UnraidSecretaryOffice'],
+        'a step by hand no text names is only counted' => [['args' => ['--unnamed', 'count']], 0, '1 that no text'],
+        'the same from 2.0.0 on' => [['args' => ['--unnamed', 'red']], 1, 'RED: 1 step(s) by hand'],
         'no page' => [['without' => 'offer/page-move.json'], 2, 'NO VERDICT'],
         'no results' => [['without' => 'claim/results.json'], 2, 'NO VERDICT'],
     ] as $t => [$x, $code, $text]) { [$c, $o] = $case($x); ok($c === $code && str_contains($o, $text), "compare, $t (exit $c)", $o); }

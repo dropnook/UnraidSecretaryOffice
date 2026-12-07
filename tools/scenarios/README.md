@@ -210,7 +210,10 @@ reaches nothing of Tower but the S3 port (IPv4).
 
 **The verdict.** Claimed and offered: green. Claimed, neither offered nor named: red (silent). Called lost although a copy
 exists: red. Excluded on the old server and offered all the same: red. The old office contradicts itself or claims
-nothing: red. Work by hand is counted, each step with the text of ours that names it («-»: none does). That a fresh office
+nothing: red. Work by hand is counted, each step with the text of ours that names it («-»: none does). A step no text
+names is counted and listed for 1.99.3 and is red from 2.0.0 on: the constant `UNNAMED_HAND_STEP_IS_RED` at the top of
+`dead-compare.mjs` becomes `true` then (today there are two: Docker switched on, and what Kopia restored moved to the top
+of the share). That a fresh office
 can't list the data sources of «main» before the old settings.ini is back is such a counted step, as long as the item
 itself is offered or named.
 
