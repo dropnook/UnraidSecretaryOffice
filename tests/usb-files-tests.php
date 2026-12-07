@@ -5,7 +5,7 @@ declare(strict_types=1);
  * The unencrypted USB disk as a backup target (kind usb, mode files; release 2.0.0, engine 2.92) - the ground: who it is
  * (fs_uuid, the marker's mode and folder), what is planned for it without Docker and without Kopia, how its disk is
  * mounted, and that an office which can't write such copies yet never touches it and says so. Required by tests/run.php;
- * its part is `usbfiles`. The copies themselves (backup/lib/files.sh) come later: the runs here use a stand-in for it.
+ * its part is `usbfiles`. The copies themselves (backup/lib/files.sh, engine 2.93): usb-write-tests.php - the runs here use a stand-in for it.
  */
 
 /** Bash with the engine's library: stand-ins in $tmp/bin, its own data folder, $pre before the library is read */

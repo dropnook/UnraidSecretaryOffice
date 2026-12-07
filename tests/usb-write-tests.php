@@ -117,7 +117,7 @@ final class UsbWrite
         $run = date('Ymd-Hi', $this->clock);
         file_put_contents("{$this->t}/pre.sh", $pre);
         @unlink("{$this->t}/log");
-        $e = "T={$this->t} RUN=$run ENGINE_DIR=" . escapeshellarg(OFFICE_DIR . '/backup') . ' SHARES=' . escapeshellarg($shares);
+        $e = "T={$this->t} RUN=$run ENGINE_DIR=" . escapeshellarg(getenv('USB_WRITE_ENGINE') ?: OFFICE_DIR . '/backup') . ' SHARES=' . escapeshellarg($shares);
         foreach ($env as $k => $v) {
             $e .= " $k=" . escapeshellarg((string) $v);
         }
@@ -427,8 +427,17 @@ function testUsbWriteJudge(): void
     $u = $judge($s);
     $frozen = count(array_filter($u['states'], fn ($x) => $x['frozen']));
     same('usb judge: a loss in night 20 - the 19 before it are frozen and stay whatever the numbers say; the last good one is night 19; the newer ones are thinned among themselves',
-        [19, '2026-11-19_0300', 19, ['2026-11-20_0300', '2026-11-21_0300', '2026-11-23_0300']],
+        [19, '2026-11-19_0300', 19, ['2026-11-21_0300', '2026-11-23_0300']],
         [$frozen, $u['good'], count(array_filter($kept($u), fn ($x) => $x < '2026-11-20')), array_values(array_reverse(array_map(fn ($x) => $x['state'], array_filter($u['states'], fn ($x) => $x['drop']))))]);
+    // night after night until the summer, a second loss on the way: the retention must not take the state that says so - and with it the good ones
+    $cur = array_slice($s, 0, 20);
+    for ($i = 21, $t = strtotime('2026-11-21 03:00'); $i < 221; $i++, $t = strtotime('+1 day', $t)) {
+        $cur[] = $rec(date('Y-m-d_Hi', $t), $i, $i === 60 ? ['suspect' => ['why' => ['bytes']]] : []);
+        $k = $i % 4 === 0 || $i > 215 || $i < 70 ? $kept($judge($cur, '2 1 0')) : array_column($cur, 'state');
+        $cur = array_values(array_filter($cur, fn ($r) => in_array($r['state'], $k, true)));
+    }
+    same('usb judge: ... two hundred nights later, nobody answered: all 19 are still there, with the states that say why, and no more than the numbers allow beside them', [19, [20, 60], true],
+        [count(array_filter($cur, fn ($r) => $r['seq'] < 20)), array_column(array_filter($cur, fn ($r) => $r['suspect'] !== null), 'seq'), count($cur) <= 19 + 2 + 2 * 3], json_encode(array_column($cur, 'seq')));
     $s[24]['suspect'] = ['why' => ['bytes']];
     $u = $judge($s);
     same('usb judge: a second loss on top - still frozen from the first on, the good one is the one before the second', [19, '2026-11-24_0300'], [count(array_filter($u['states'], fn ($x) => $x['frozen'])), $u['good']]);
@@ -504,4 +513,826 @@ SH);
     same('usb write: states.json on the server - four states, the newest first, the numbers; the session closed after a real unmount', [[4, 3, 2, 1], 'Shares/Fotos', true, false, [], true],
         [array_column($st['units'][0]['states'] ?? [], 'seq'), $st['units'][0]['dir'] ?? null, $st['units'][0]['current'] ?? null, $se['open'] ?? null, $se['unclean'] ?? null, $w->json('disk.json')['safe_to_unplug'] ?? null]);
     $w->close('usb write: nights');
+}
+
+/** Cut off (concept 4.4): the engine killed, or the power gone, at every step of a unit and of a delete - each time the older states are as they were and the next night is right */
+function testUsbWriteCuts(): void
+{
+    if (($no = usbWriteNeeds()) !== '') {
+        check("usb write: cuts - not run here ($no)", true);
+        return;
+    }
+    $w = new UsbWrite('cuts', 500, ['keep' => '60 0 0']);
+    $w->src('mkdir a z; for i in $(seq 1 40); do echo "a $i" >a/$i; echo "z $i" >z/$i; done; head -c 2000000 /dev/urandom >a/big; head -c 2000000 /dev/urandom >z/big; echo l >a/l1; ln a/l1 z/l2; ln a/l1 a/l3; touch -d "1970-01-01 UTC" a/7 z/7');
+    // the copy in halves: «a» first, then - with a file damaged that has the right size and time, as a lost write leaves it - the cut
+    $half = fn (string $how, string $mid = '') => 'rsync() { if [[ "$1" == -aHAXn || "$1" == -n ]]; then command rsync "$@"; return; fi; local to="${@: -1}"; command rsync "${@:1:$#-2}" "--filter=- /z" "${@: -2}"; ' . $mid
+        . ' dd if=/dev/zero of="${to}a/big" bs=1000 count=900 seek=500 conv=notrunc 2>/dev/null; command touch -r "$T/src/maple/Fotos/a/big" "${to}a/big"; printf "q 9\n" >"${to}a/9"; command touch -r "$T/src/maple/Fotos/a/9" "${to}a/9"; boom ' . $how . '; }';
+    $w->night();
+    $n = 0;
+    foreach (['kill', 'power'] as $how) {
+        foreach ([
+            'while it is cloned' => ['cp() { if [[ "$*" == *"/.uso/neu" ]]; then mkdir "${@: -1}"; command cp -a "${@: -2:1}/a" "${@: -1}/"; boom ' . $how . '; else command cp "$@"; fi; }', [], 0],
+            'before the clone is called a copy' => ["files_sync() { [[ \"\$FL_PHASE\" == clone ]] && boom $how; return 1; }", [], 0],
+            'while rsync writes, before a checkpoint' => [$half($how), [], 0],
+            'while rsync writes, after a checkpoint' => [$half($how, 'sleep 4;'), ['UB_FILES_CHECKPOINT' => 1], 0],
+            'after the sync, before its record' => ["cut_at _fl_commit _fl_put $how", [], 0],
+            'its record there, not renamed' => ["cut_at _fl_commit 'mv -nT' $how", [], 0],
+            'renamed, not synced' => ["cut_at _fl_commit 'sync -- \"' $how", [], 1],
+            'made, the disk not let go' => ["cut_at files_unit 'files_look \"\$FU_DIR\" && files_prune' $how", [], 1],
+        ] as $where => [$pre, $env, $made]) {
+            $n++;
+            $w->src("echo 'night $n' >a/night; echo 'z $n' >z/$n; rm -f z/l2; ln a/l3 z/l2; printf X | dd of=z/big bs=1 seek=$((RANDOM * 30)) conv=notrunc 2>/dev/null; head -c 1500000 /dev/urandom >a/big; echo 'q $n' >a/9");
+            $s = $w->sums();
+            $had = count($w->unit('Shares/Fotos')['states']);
+            $r = $w->night($pre, $env);
+            $u = $w->unit('Shares/Fotos');
+            $now = count($u['states']);
+            check("usb write: cut off ($how) $where: the engine really ended there", !str_contains($r['out'], 'result=') && !str_contains($r['out'], 'NO CUT'), $w->log);
+            // renamed but not synced, the power gone: the rename may or may not have reached the disk - either is right
+            check("usb write: ... no half state is a dated folder", $made ? $now === $had + 1 || ($how === 'power' && $now === $had) : $now === $had, json_encode($u));
+            $w->same("usb write: ... $where ($how)", $s);
+            $r = $w->night();
+            $u = $w->unit('Shares/Fotos');
+            same("usb write: ... the next night is right and leaves nothing behind", ['ok', '', [], []], [$r['result'], $w->diff("Shares/Fotos/{$r['state']}", 'maple/Fotos'), $u['rest'], array_diff($u['states'], $u['records'])], $w->log);
+            $w->same("usb write: ... and the night after it", $s);
+        }
+    }
+    $w->close('usb write: cuts');
+}
+
+/** The deleter cut off, and an unfinished copy that does not become whole */
+function testUsbWriteCutDeletes(): void
+{
+    if (($no = usbWriteNeeds()) !== '') {
+        check("usb write: deletes cut off - not run here ($no)", true);
+        return;
+    }
+    $w = new UsbWrite('cutdel', 400, ['keep' => '3 0 0']);
+    $w->src('mkdir a; for i in $(seq 1 30); do echo "a $i" >a/$i; done; ln a/1 a/l');
+    for ($i = 0; $i < 3; $i++) {
+        $w->src("echo $i >a/night");
+        $w->night();
+    }
+    foreach (['kill', 'power'] as $how) {
+        foreach (['before its record goes' => "cut_at _fl_away 'rm -f' $how", 'half deleted' => "_fl_rm() { rm -f \"\$1\"/a/1*; boom $how; }"] as $where => $pre) {
+            $w->src("echo '$how $where' >a/night");
+            $s = $w->sums();
+            $oldest = array_key_first($s);
+            $r = $w->night($pre);
+            $u = $w->unit('Shares/Fotos');
+            check("usb write: a delete cut off ($how) $where: the engine ended there, the half-deleted one is no dated folder any more", !str_contains($r['out'], 'result=') && count(preg_grep('/^weg-/', $u['rest'])) === 1 || $how === 'power', $w->log . json_encode($u));
+            $w->same("usb write: ... $where ($how)", $s, [$oldest]);
+            $s2 = $w->sums();
+            $r = $w->night();
+            $u = $w->unit('Shares/Fotos');
+            same('usb write: ... finished in the next run: three states, their records, nothing else', ['ok', '', 3, $u['states'], []], [$r['result'], $w->diff("Shares/Fotos/{$r['state']}", 'maple/Fotos'), count($u['states']), $u['records'], $u['rest']], $w->log);
+            $w->same('usb write: ... the others', $s2, array_slice(array_keys($s2), 0, max(0, count($s2) - 2)));
+        }
+    }
+    // three runs that did not finish, an older state there: the fourth begins anew from it
+    $s = $w->sums();
+    $cut = 'rsync() { command rsync "$@"; boom kill; }';
+    foreach ([1, 2, 3] as $i) {
+        $w->src("echo 'try $i' >a/t$i");
+        $w->night($cut);
+        $neu = json_decode($w->disk('cat Test/Shares/Fotos/.uso/neu.json'), true) ?: [];
+        same("usb write: run $i that did not finish - counted in the copy's record, the first base kept", [$i, 'copy', array_key_last($s) === null ? null : basename((string) array_key_last($s))], [$neu['tries'] ?? null, $neu['phase'] ?? null, $neu['base'] ?? null]);
+    }
+    $r = $w->night();
+    check('usb write: ... the fourth drops it and begins anew from the newest state', str_contains($r['out'], 'did not become whole in 3 runs') && $r['result'] === 'ok' && $w->diff("Shares/Fotos/{$r['state']}", 'maple/Fotos') === '', $w->log);
+    $w->close('usb write: deletes');
+    // ... a first copy has nothing to begin anew from: it goes on however often
+    $w = new UsbWrite('first');
+    $w->src('mkdir a; for i in $(seq 1 30); do echo "a $i" >a/$i; done');
+    foreach ([1, 2, 3, 4] as $i) {
+        $w->night($cut);
+    }
+    $r = $w->night();
+    same('usb write: a first copy cut off four times is never dropped', [5, 'ok', ''], [str_contains($r['out'], 'try 5') ? 5 : 0, $r['result'], $w->diff("Shares/Fotos/{$r['state']}", 'maple/Fotos')], $w->log);
+    $w->close('usb write: first copy');
+}
+
+/** Each step stalled, or refused by the disk: the run goes on, nothing half becomes a state, the next night is right */
+function testUsbWriteRefused(): void
+{
+    if (($no = usbWriteNeeds()) !== '') {
+        check("usb write: refused - not run here ($no)", true);
+        return;
+    }
+    $w = new UsbWrite('refused', 400, ['keep' => '60 0 0'], "[share \"Fotos\"]\nmode = kopia\n[share \"Zwei\"]\nmode = kopia\n");
+    $two = 'Fotos|maple|single Zwei|maple|single';
+    $w->src('mkdir a; for i in $(seq 1 20); do echo "a $i" >a/$i; done');
+    $w->src('head -c 50000 /dev/urandom >b', 'maple/Zwei');
+    $w->night('', [], $two);
+    $short = ['UB_FILES_DO' => 3, 'UB_FILES_SYNC' => 3, 'UB_FILES_STALL' => 4];
+    // what => [pre, env, result, why, how many units got a state, words in the log]
+    $cases = [
+        'the clone stalls' => ['cp() { if [[ "$*" == *"/.uso/neu" ]]; then exec sleep 300; fi; command cp "$@"; }', $short, 'disk_error', 0, 'does not answer'],
+        'rsync stalls' => ['rsync() { exec sleep 300; }', $short, 'disk_error', 0, 'does not answer'],
+        'rsync stalls and can\'t be ended' => ['rsync() { exec sleep 301; }; files_end() { return 1; }', $short, 'disk_error', 0, 'does not answer'],
+        'the sync before the commit stalls' => ['sync() { if [[ "$1" == -f && "$FL_PHASE" == "" && -n "$FU_PRINT" ]]; then exec sleep 300; fi; command sync "$@"; }', $short, 'disk_error', 0, 'does not answer'],
+        'the sync before the commit says no (a lost write: it says so only once)' => ['sync() { if [[ "$1" == -f && "$FL_PHASE" == "" && ! -e $T/said ]]; then : >$T/said; echo "Input/output error"; return 1; fi; command sync "$@"; }', [], 'disk_error', 0, 'did not keep'],
+        'the checkpoint\'s sync says no' => ['rsync() { command rsync "$@"; sleep 5; }; _fl_checkpoint() { return 1; }', ['UB_FILES_CHECKPOINT' => 1], 'disk_error', 0, 'did not keep'],
+        'the checkpoint stalls' => ['rsync() { command rsync "$@"; sleep 8; }; _fl_checkpoint() { exec sleep 300; }', $short + ['UB_FILES_CHECKPOINT' => 1], 'disk_error', 0, 'does not answer'],
+        'the room can\'t be asked (stat hangs)' => ['rsync() { sleep 4; command rsync "$@"; }; _fl_free() { [[ "$FL_PHASE" != copy ]] || exec sleep 300; stat -f -c "%S %b %a" -- "$1" >"$2"; }', $short + ['UB_FILES_ROOM' => 8388608], 'disk_error', 0, 'does not answer'],
+        'the record can\'t be written' => ['eval "$(declare -f _fl_commit | sed "s#_fl_put #false \\&\\& _fl_put #")"', [], 'disk_error', 0, 'put in its place'],
+        'the rename does nothing and says 0' => ['mv() { if [[ "$*" == *"/.uso/neu "* ]]; then return 0; fi; command mv "$@"; }', [], 'disk_error', 0, 'put in its place'],
+        'the last sync of the step says no' => ['sync() { if [[ "$1" == -f && "$ST_TGT_CUR" == "" ]]; then return 1; fi; command sync "$@"; }', [], 'disk_error', 2, 'did not keep'],
+    ];
+    $k = 0;
+    foreach ($cases as $what => [$pre, $env, $why, $made, $words]) {
+        $k++;
+        @unlink("{$w->t}/said");
+        $w->src("echo 'c $k' >a/c; echo 'c $k' >a/c$k");
+        $w->src("echo $k >c", 'maple/Zwei');
+        $s = $w->sums();
+        $t0 = hrtime(true);
+        $r = $w->night($pre, $env, $two);
+        $took = (int) ((hrtime(true) - $t0) / 1e9);
+        $n = count($w->sums()) - count($s);
+        same("usb write: $what: the step ends, said, nothing half is a state", ['failed', $why, $made, true, true], [$r['result'], $r['why'], $n, str_contains($w->log, $words), $took < 90], "took $took s; " . $w->log);
+        check('usb write: ... it stays «not ended cleanly» for the next run', ($w->json('session.json')['open'] ?? null) === true, json_encode($w->json('session.json')));
+        $w->same("usb write: ... $what", $s);
+        $r = $w->night('', [], $two);
+        $rest = [...$w->unit('Shares/Fotos')['rest'], ...$w->unit('Shares/Zwei')['rest']];
+        same('usb write: ... the next night is right', ['ok', '', '', [], false], [$r['result'], $w->diff("Shares/Fotos/{$r['state']}", 'maple/Fotos'), $w->diff("Shares/Zwei/{$r['state']}", 'maple/Zwei'), $rest, $w->json('session.json')['open'] ?? null], $w->log);
+        $w->same("usb write: ... $what, a night later", $s);
+    }
+    // a name already taken on the disk (a folder made by hand, or its record alone): the next free minute, never over it
+    $s = $w->sums();
+    $next = date('Y-m-d', (int) strtotime(substr((string) basename((string) array_key_last($s)), 0, 10) . ' +1 day'));
+    $w->disk("mkdir -p Test/Shares/Fotos/{$next}_0300/mine; echo '{}' >Test/Shares/Fotos/.uso/{$next}_0301.json");
+    $r = $w->night('', [], $two);
+    $u = $w->unit('Shares/Fotos');
+    same('usb write: the night\'s name is taken - the next free minute; what was there is untouched and never counts', ['ok', true, true, 'mine', ''],
+        [$r['result'], in_array("{$next}_0302", $u['states'], true), in_array("{$next}_0300", $u['states'], true), trim($w->disk("ls Test/Shares/Fotos/{$next}_0300")), $w->diff("Shares/Fotos/{$next}_0302", 'maple/Fotos')], $w->log);
+    $w->same('usb write: ... a name taken', $s);
+    // the session can't be noted on the server: nothing on the disk is touched
+    exec("rm -f {$w->t}/data/state/target-a0000001/session.json; mkdir -p {$w->t}/data/state/target-a0000001/session.json/x");
+    $s = $w->sums();
+    $r = $w->night('', [], $two);
+    same('usb write: the session can\'t be noted on the server - nothing is written to the disk', ['failed', $s], [$r['result'], $w->sums()], $w->log);
+    $w->close('usb write: refused');
+}
+
+/** The disk full: while it copies, before the step; fewer states free it; a first copy stays */
+function testUsbWriteFull(): void
+{
+    if (($no = usbWriteNeeds()) !== '') {
+        check("usb write: full - not run here ($no)", true);
+        return;
+    }
+    $w = new UsbWrite('full', 400, ['keep' => '6 0 0'], "[share \"Fotos\"]\nmode = kopia\n[share \"Alt\"]\nmode = kopia\n[share \"Voll\"]\nmode = kopia\n");
+    $env = ['UB_FILES_ROOM' => 41943040, 'UB_TGT_MIN_FREE_PCT' => 1];
+    $w->src('head -c 2000000 /dev/urandom >x', 'maple/Alt');
+    foreach ([1, 2, 3] as $i) {
+        $w->src('head -c 40000000 /dev/urandom >big; echo ' . $i . ' >n');
+        $w->night('', $env, $i === 1 ? 'Alt|maple|single Fotos|maple|single' : 'Fotos|maple|single');
+    }
+    $s = $w->sums();
+    check('usb write: full: three states of 40 MB and one of another unit are there', count($s) === 4, json_encode($s) . $w->log);
+    $w->settings("[share \"Fotos\"]\nmode = kopia\n[share \"Voll\"]\nmode = kopia\n");
+    // 150 MB new with 190 MB free: the loop ends it below 40 MB
+    $w->src('head -c 220000000 /dev/urandom >big; echo 4 >n');
+    $w->src('head -c 10000000 /dev/urandom >v', 'maple/Voll');
+    $r = $w->night('rsync() { command rsync --bwlimit=40000 "$@"; }', $env, 'Fotos|maple|single');
+    $u = $w->unit('Shares/Fotos');
+    same('usb write: the disk gets full while it copies - ended in time, the unit has no new state, its unfinished copy is deleted, the older states stay', ['failed', 'full', 3, []],
+        [$r['result'], $r['why'], count($u['states']), $u['rest']], $w->log);
+    check('usb write: ... the message names what is no longer backed up and still on it', (bool) preg_match('/item target_full .*mode=files gone=Shares\/Alt/', $r['out']), $r['out']);
+    $w->same('usb write: ... full', $s);
+    // really full (no look in time): the writes themselves fail
+    $r = $w->night('rsync() { command rsync "$@"; }', ['UB_FILES_ROOM' => 0, 'UB_ARRAY_LOOK' => 60, 'UB_TGT_MIN_FREE_PCT' => 1], 'Fotos|maple|single');
+    same('usb write: full to the last block - the same', ['failed', 'full', 3, []], [$r['result'], $r['why'], count($w->unit('Shares/Fotos')['states']), $w->unit('Shares/Fotos')['rest']], $w->log);
+    $w->same('usb write: ... to the last block', $s);
+    check('usb write: ... it took the reserve to delete its unfinished copy', str_contains($r['out'], 'reserve kept for deleting is used') && trim($w->disk('ls -A | grep -c reserve')) === '0', $w->log);
+    // the room is short before the step: nothing is begun - and with fewer states the same run frees it and goes on
+    $short = ['UB_FILES_ROOM' => 230000000, 'UB_TGT_MIN_FREE_PCT' => 1];
+    $w->src('head -c 30000000 /dev/urandom >big');
+    $r = $w->night('', $short, 'Fotos|maple|single');
+    same('usb write: no room before the step - nothing copied, nothing deleted', ['failed', 'full', count($s)], [$r['result'], $r['why'], count($w->sums())], $w->log);
+    $w->same('usb write: ... no room before', $s);
+    $w->target(['keep' => '1 0 0']);
+    $r = $w->night('', $short, 'Fotos|maple|single');
+    same('usb write: ... the numbers lowered: the next run deletes first, has the room and goes on', ['ok', '', true], [$r['result'], $w->diff("Shares/Fotos/{$r['state']}", 'maple/Fotos'), count($w->unit('Shares/Fotos')['states']) <= 2], $w->log);
+    // a first copy on a full disk stays (there is nothing else of it), the rest is not begun
+    $w->disk('fallocate -l 100M fill');
+    $w->src('head -c 190000000 /dev/urandom >v', 'maple/Voll');
+    $r = $w->night('rsync() { command rsync --bwlimit=40000 "$@"; }', $env, 'Voll|maple|single Fotos|maple|single');
+    $rest = $w->unit('Shares/Voll');
+    same('usb write: a first copy that did not fit stays, unfinished and no dated folder', ['full', [], ['neu', 'neu.json']], [$r['why'], $rest['states'], $rest['rest']], $w->log);
+    $w->disk('rm fill');
+    $w->src('rm v; head -c 1000000 /dev/urandom >v', 'maple/Voll');
+    $r = $w->night('', $env, 'Voll|maple|single Fotos|maple|single');
+    same('usb write: ... and goes on once there is room', ['ok', ''], [$r['result'], $w->diff("Shares/Voll/{$r['state']}", 'maple/Voll')], $w->log);
+    // a disk that somebody filled to the last block: XFS refuses the rename every delete begins with - the reserve is for that
+    $w->target(['keep' => '9 0 0']);
+    foreach ([1, 2, 3] as $i) {
+        $w->src("head -c 5000000 /dev/urandom >big; echo $i >n");
+        $r = $w->night('', $env, 'Voll|maple|single Fotos|maple|single');
+    }
+    check('usb write: ... a run with room makes the reserve again', $r['result'] === 'ok' && trim($w->disk('ls -A | grep -c reserve')) === '1', $w->log);
+    $s = $w->sums();
+    $had = count($w->unit('Shares/Fotos')['states']);
+    $w->target(['keep' => '3 0 0']);
+    $fill = $w->disk("dd if=/dev/zero of=fill bs=1M 2>/dev/null; dd if=/dev/zero of=fill2 bs=4k 2>/dev/null; mv -nT Test/Shares/Fotos/.uso Test/Shares/Alt/.uso/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx 2>&1");
+    $r = $w->night('', $env, 'Voll|maple|single Fotos|maple|single');
+    $w->disk('rm -f fill fill2');
+    same('usb write: the disk filled to the last block by somebody (a rename is refused): the retention still deletes, with the reserve', [1, 1, true, true, 'full'],
+        [preg_match('/No space left/', $fill), preg_match('/reserve kept for deleting is used/', $r['out']), count($w->unit('Shares/Fotos')['states']) === 3, $had > 3, $r['why']], $fill . $w->log);
+    $f = array_values(array_filter(array_keys($s), fn ($d) => str_contains($d, '/Fotos/')));
+    $v = array_values(array_filter(array_keys($s), fn ($d) => str_contains($d, '/Voll/')));
+    $w->same('usb write: ... the others', $s, [...array_slice($f, 0, -3), ...array_slice($v, 0, -3)]);
+    $w->close('usb write: full');
+}
+
+/** The run ends inside the step: array stop, a stop by hand, the disk pulled; a copy a killed engine left behind; the array stop's hook */
+function testUsbWriteStops(): void
+{
+    if (($no = usbWriteNeeds()) !== '') {
+        check("usb write: stops - not run here ($no)", true);
+        return;
+    }
+    $w = new UsbWrite('stops', 400, ['keep' => '60 0 0'], "[share \"Fotos\"]\nmode = kopia\n[share \"Zwei\"]\nmode = kopia\n");
+    $two = 'Fotos|maple|single Zwei|maple|single';
+    $w->src('mkdir a; for i in $(seq 1 40); do head -c 300000 /dev/urandom >a/$i; done');
+    $w->src('echo b >b', 'maple/Zwei');
+    $w->night('', [], $two);
+    $slow = 'rsync() { if [[ "$1" == -n ]]; then command rsync "$@"; else WHEN command rsync --bwlimit=3000 "$@"; fi; }';
+    $cases = [
+        // [when it happens, result, why, the disk may be unplugged, the copy that stays is clean, the session closed]
+        'the array is stopped' => ['( sleep 3; sed -i "s/Started\"$/Stopping\"/" "$T/var.ini" ) 7>\&- \&', 'aborted', 'yes', false, true, false],
+        'stopped by hand' => ['( sleep 3; kill -TERM "$ENGINE" ) 7>\&- \&', 'aborted', 'yes', true, true, true],
+        'the disk is pulled' => ['( sleep 3; command rm "$T/by-uuid/aaaa-0001" ) 7>\&- \&', 'failed', 'yanked', true, false, false],
+    ];
+    foreach ($cases as $what => [$when, $result, $why, $unplug, $clean, $closed]) {
+        $w->src('for i in $(seq 1 40); do head -c 300000 /dev/urandom >a/$i; done');
+        $s = $w->sums();
+        $t0 = hrtime(true);
+        $r = $w->night(str_replace('WHEN', str_replace('\&', '&', $when), $slow), [], 'Zwei|maple|single Fotos|maple|single');
+        $took = (int) ((hrtime(true) - $t0) / 1e9);
+        file_put_contents("{$w->t}/var.ini", "mdState=\"STARTED\"\nfsState=\"Started\"\nregGUID=\"1234-5678-abcd-0123456789AB\"\n");
+        @symlink($w->dev, "{$w->t}/by-uuid/aaaa-0001");
+        $neu = json_decode($w->disk('cat Test/Shares/Fotos/.uso/neu.json'), true) ?: [];
+        same("usb write: $what while it copies: ended within seconds, the disk let go, what arrived is kept", [$result, $why, 0, true, $unplug, $clean, $closed, 'copy'],
+            [$r['result'], $r['why'], $r['left'], $took < 45, $w->json('disk.json')['safe_to_unplug'] ?? null, $neu['clean'] ?? null, ($w->json('session.json')['open'] ?? null) === false, $neu['phase'] ?? null], "took $took s; " . $w->log);
+        $w->same("usb write: ... $what", $s);
+        $r = $w->night('', [], $two);
+        same('usb write: ... the next night goes on there and is right', ['ok', '', true], [$r['result'], $w->diff("Shares/Fotos/{$r['state']}", 'maple/Fotos'), str_contains($r['out'], 'goes on where')], $w->log);
+        $w->same("usb write: ... $what, a night later", $s);
+    }
+    // only the engine is killed: its rsync goes on writing. The next run ends that one first and says so - two never write in one copy
+    $w->src('for i in $(seq 1 40); do head -c 300000 /dev/urandom >a/$i; done');
+    $s = $w->sums();
+    $w->night(str_replace('WHEN', '( sleep 3; kill -9 "$ENGINE" ) 7>&- &', $slow));
+    $lock = "{$w->t}/data/state/target-a0000001/writer";
+    $held = trim((string) shell_exec('flock -n ' . escapeshellarg($lock) . ' echo free || echo held'));
+    $ps = fn () => trim((string) shell_exec('pgrep -f -- ' . escapeshellarg("[b]wlimit=3000.*{$w->t}/")));
+    $was = $ps();
+    same('usb write: the engine killed outright - its rsync lives on and holds the writers\' lock', ['held', true], [$held, $was !== '']);
+    // what the array stop's hook does then: it never takes the disk away from under it
+    $hook = 'set -u; LOG=' . $w->t . '/hook.log; TARGETS_ROOT=' . $w->t . '/targets; PROC_MOUNTS=' . $w->t . '/hookmounts; data_dir() { echo ' . $w->t . '/hookdata; }; umount() { echo "umount $*" >>' . $w->t . '/hook.did; return 1; }; timeout() { shift 3; "$@"; };'
+        . ' eval "$(awk \'/^target_writers\(\)/,/^}/\' ' . OFFICE_DIR . '/plugin/scripts/agent.sh)"; eval "$(awk \'/^targets_release\(\)/,/^}/\' ' . OFFICE_DIR . '/plugin/scripts/agent.sh)"; targets_release; cat ' . $w->t . '/hook.did';
+    file_put_contents("{$w->t}/hookmounts", "{$w->dev} {$w->t}/targets/a0000001 xfs rw 0 0\n");
+    mkdir("{$w->t}/hookdata/unraid-backup", 0700, true);
+    symlink("{$w->t}/data/state", "{$w->t}/hookdata/unraid-backup/state");
+    $did = trim((string) shell_exec('bash -c ' . escapeshellarg($hook) . ' 2>&1'));
+    unlink("{$w->t}/hookdata/unraid-backup/state");                       // the same without the lock's file: its arguments name the mount
+    @unlink("{$w->t}/hook.did");
+    $did2 = trim((string) shell_exec('bash -c ' . escapeshellarg($hook) . ' 2>&1'));
+    same('usb write: ... the array stop\'s hook tries a plain unmount and never detaches the disk under it, by the lock and by its arguments', ["umount {$w->t}/targets/a0000001", "umount {$w->t}/targets/a0000001"], [$did, $did2], (string) @file_get_contents("{$w->t}/hook.log"));
+    $r = $w->night('', [], $two);
+    same('usb write: ... the next run ends it first, says so and is right', ['ok', '', true, ''], [$r['result'], $w->diff("Shares/Fotos/{$r['state']}", 'maple/Fotos'), str_contains($r['out'], 'is still writing to its disk'), $ps()], $w->log);
+    $w->same('usb write: ... a copy left behind', $s);
+    @unlink("{$w->t}/hook.did");
+    $did = trim((string) shell_exec('bash -c ' . escapeshellarg($hook) . ' 2>&1'));
+    check('usb write: ... with nobody at work the hook detaches a busy disk as before', str_contains($did, 'umount -l'), $did);
+    // one that no signal ends: nothing goes to the disk
+    $p = proc_open(['bash', '-c', 'exec 7>>' . escapeshellarg($lock) . '; flock 7; exec sleep 600'], [['file', '/dev/null', 'r'], ['file', '/dev/null', 'w'], ['file', '/dev/null', 'w']], $pipes);
+    usleep(500000);
+    $s = $w->sums();
+    $r = $w->night('kill() { [[ "$1" != -TERM && "$1" != -KILL ]] || return 0; builtin kill "$@"; }', ['UB_FILES_LOCK' => 3], $two);
+    same('usb write: a writer that can\'t be ended - nothing goes to the disk, said', ['skipped', 'busy', ['target_files_held'], $s], [$r['result'], $r['why'], $r['codes'], $w->sums()], $w->log);
+    proc_terminate($p, 9);
+    proc_close($p);
+    $w->close('usb write: stops');
+}
+
+/** What can't be read: bad sectors under a photo, a linked pair, a folder, an app's file, a VM's disk, a package (dm «error» under the source) */
+function testUsbWriteMissed(): void
+{
+    if (($no = usbWriteNeeds('dmsetup', 'xfs_bmap')) !== '') {
+        check("usb write: missed files - not run here ($no)", true);
+        return;
+    }
+    $w = new UsbWrite('missed', 400, ['keep' => '60 0 0'], "[share \"Fotos\"]\nmode = kopia\n[share \"UnraidSecretaryOffice\"]\nmode = snapshot\n[app \"db\"]\nkopia = yes\nfolder = appdata/db\n[vm \"win\"]\nkopia = yes\nfolder = domains/win\n");
+    $t = $w->t;
+    $dm = 'usowrite' . getmypid();
+    $sh = fn (string $c) => (string) shell_exec("cd $t && { $c\n} 2>&1");
+    $sh("truncate -s 400M src.img; mkfs.xfs -q -f src.img; L=\$(losetup -f --show src.img); echo \$L >src.loop; echo \"0 \$(blockdev --getsz \$L) linear \$L 0\" | dmsetup create $dm; rm -rf src/maple; mkdir src/maple; mount -o noatime /dev/mapper/$dm src/maple");
+    $all = 'Fotos|maple|single UnraidSecretaryOffice|maple|single appdata|maple|single domains|maple|single';
+    $w->src('mkdir a dir; for i in $(seq 1 12); do head -c 100000 /dev/urandom >a/$i; done; head -c 400000 /dev/urandom >a/bad; head -c 200000 /dev/urandom >a/lnk; ln a/lnk dir/other; for i in $(seq 1 600); do echo $i >"dir/a longer name so that the folder has blocks of its own $i"; done; head -c 90000 /dev/urandom >$\'a/odd\nname\'');
+    $w->src('mkdir -p backup/apps/db backup/vms/win; echo "{}" >backup/apps/db/manifest.json; head -c 100000 /dev/urandom >backup/apps/db/my-db.xml; echo "{\"disks\": [{\"source\": \"' . $t . '/mnt/maple/domains/win/vdisk1.img\"}]}" >backup/vms/win/manifest.json; echo n >notes; head -c 100000 /dev/urandom >beside', 'maple/UnraidSecretaryOffice');
+    $w->src('mkdir db; head -c 300000 /dev/urandom >db/ibdata; echo x >db/log', 'maple/appdata');
+    $w->src('mkdir win; head -c 5000000 /dev/urandom >win/vdisk1.img', 'maple/domains');
+    // the sector of a file (its first extent's middle), read as an error; all the others as they are
+    $bad = function (array $files) use ($sh, $dm, $t): void {
+        $cut = [];
+        $sh('sync -f src/maple');
+        foreach ($files as $f) {
+            if (preg_match('/^\s*0: \[[^\]]*\]: (\d+)\.\.(\d+)/m', $sh('xfs_bmap ' . escapeshellarg("src/maple/$f")), $m)) {
+                $cut[] = intdiv((int) $m[1] + (is_dir("$t/src/maple/$f") ? 0 : intdiv((int) $m[2] - (int) $m[1], 2)), 8) * 8;
+            }
+        }
+        sort($cut);
+        $table = '';
+        $at = 0;
+        $loop = trim((string) file_get_contents("$t/src.loop"));
+        $end = (int) trim($sh("blockdev --getsz $loop"));
+        foreach (array_unique($cut) as $c) {
+            $table .= "$at " . ($c - $at) . " linear $loop $at\n$c 8 error\n";
+            $at = $c + 8;
+        }
+        $table .= "$at " . ($end - $at) . " linear $loop $at\n";
+        file_put_contents("$t/table", $table);
+        $o = $sh("umount src/maple; dmsetup suspend $dm; dmsetup load $dm table; dmsetup resume $dm; mount -o noatime /dev/mapper/$dm src/maple");
+        check('usb write: bad sectors - the test\'s own disk is there', count($cut) === count($files) && $o === '', $o . json_encode($cut));
+    };
+    $n1 = $w->night('', [], $all);
+    same('usb write: with the app and the VM as units of their own - their folders by share and their package; the place with all packages', ['ok', 4, "UnraidSecretaryOffice\nappdata", "UnraidSecretaryOffice\ndomains", "db"],
+        [$n1['result'], count($w->sums()), trim($w->disk("ls Test/Apps/db/{$n1['state']}")), trim($w->disk("ls Test/VMs/win/{$n1['state']}")), trim($w->disk("ls Test/Shares/UnraidSecretaryOffice/{$n1['state']}/backup/apps"))], $w->log);
+    $old = fn (string $f) => trim($w->disk("sha256sum <'Test/Shares/Fotos/{$n1['state']}/$f'"));
+    $was = ['a/bad' => $old('a/bad'), 'a/lnk' => $old('a/lnk')];
+    // a photo, a linked pair and one with a line break in its name changed AND unreadable, a folder that can't be listed; a new file unreadable
+    $w->src('head -c 500000 /dev/urandom >a/bad; head -c 210000 /dev/urandom >a/lnk; head -c 300000 /dev/urandom >a/newbad; head -c 95000 /dev/urandom >$\'a/odd\nname\'; echo ok >a/1');
+    $w->src('head -c 310000 /dev/urandom >db/ibdata', 'maple/appdata');
+    $s = $w->sums();
+    $bad(['Fotos/a/bad', 'Fotos/a/lnk', 'Fotos/a/newbad', "Fotos/a/odd\nname", 'Fotos/dir', 'appdata/db/ibdata']);
+    $r = $w->night('', [], $all);
+    $rec = $w->record('Shares/Fotos', $r['state']);
+    $miss = array_column($rec['missed'] ?? [], 'from', 'path');
+    ksort($miss);
+    $wantMiss = ['a/bad' => $n1['state'], 'a/lnk' => $n1['state'], 'a/newbad' => null, 'a/odd\\#012name' => $n1['state'], 'dir' => $n1['state']];
+    $now = fn (string $f) => trim($w->disk("sha256sum <'Test/Shares/Fotos/{$r['state']}/$f'"));
+    same('usb write: bad sectors in a share - a state all the same; each of them named with the night it comes from, the new one with none; they are whole as they last were, the rest is tonight\'s',
+        [$wantMiss, $was, 'ok', false, '601', true],
+        [$miss, ['a/bad' => $now('a/bad'), 'a/lnk' => $now('a/lnk')], trim($w->disk("cat Test/Shares/Fotos/{$r['state']}/a/1")), str_contains($w->disk("ls Test/Shares/Fotos/{$r['state']}/a"), 'newbad'),
+         trim($w->disk("ls Test/Shares/Fotos/{$r['state']}/dir | wc -l")), in_array('target_files_missed', $r['codes'], true)], $w->log);
+    $u = $w->unit('Apps/db');
+    same('usb write: ... a file of an app: no new state (a database mixed from two nights is worthless), the file named, its copy kept', [1, ['neu', 'neu.json'], true, 'warnings'],
+        [count($u['states']), $u['rest'], str_contains($r['out'], 'appdata/db/ibdata'), $r['result']], $w->log);
+    $w->same('usb write: ... bad sectors', $s);
+    $s = $w->sums();
+    $r = $w->night('', [], $all);
+    $rec = $w->record('Shares/Fotos', $r['state']);
+    $miss = array_column($rec['missed'] ?? [], 'from', 'path');
+    ksort($miss);
+    same('usb write: the night after, still unreadable - «from» still says where it really comes from', $wantMiss, $miss, $w->log);
+    // healed: everything is tonight's again, the app has a state again
+    $bad([]);
+    $r = $w->night('', [], $all);
+    same('usb write: the sectors healed - everything is as on the server, nothing missed, the app\'s copy goes on', ['ok', '', [], 2], [$r['result'], $w->diff("Shares/Fotos/{$r['state']}", 'maple/Fotos'), $w->record('Shares/Fotos', $r['state'])['missed'] ?? null, count($w->unit('Apps/db')['states'])], $w->log);
+    $w->same('usb write: ... healed', $s);
+    // a VM's disk; a package in the place - and a file beside the place in the same share
+    foreach (['a VM\'s disk' => ['domains/win/vdisk1.img', 'VMs/win', 0], 'a package in the backup place' => ['UnraidSecretaryOffice/backup/apps/db/my-db.xml', 'Shares/UnraidSecretaryOffice', 0],
+              'a file beside the backup place' => ['UnraidSecretaryOffice/beside', 'Shares/UnraidSecretaryOffice', 1]] as $what => [$f, $unit, $made]) {
+        $w->src('head -c 5100000 /dev/urandom >win/vdisk1.img', 'maple/domains');
+        $w->src('head -c 110000 /dev/urandom >backup/apps/db/my-db.xml; head -c 110000 /dev/urandom >beside', 'maple/UnraidSecretaryOffice');
+        $s = $w->sums();
+        $had = count($w->unit($unit)['states']);
+        $bad([$f]);
+        $r = $w->night('', [], $all);
+        same("usb write: a bad sector under $what: " . ($made ? 'a state, the file named' : 'no new state'), $had + $made, count($w->unit($unit)['states']), $w->log);
+        $w->same("usb write: ... $what", $s);
+        $bad([]);
+        $r = $w->night('', [], $all);
+        same('usb write: ... healed', ['ok', $had + $made + 1], [$r['result'], count($w->unit($unit)['states'])], $w->log);
+    }
+    // more names than the limit; an error on the DISK's side; a line nobody knows
+    $bad(['Fotos/a/2', 'Fotos/a/3']);
+    $had = count($w->unit('Shares/Fotos')['states']);
+    $w->src('head -c 100001 /dev/urandom >a/2; head -c 100001 /dev/urandom >a/3');
+    foreach (['more than the limit can\'t be read' => ['', ['UB_FILES_MISSED' => 1]], 'an error on the disk\'s side' => ['rsync() { command rsync "$@"; echo "rsync: [receiver] write failed on \"x\": Input/output error (5)" >&2; return 23; }', []],
+              'a word of rsync\'s nobody knows' => ['rsync() { command rsync "$@"; echo "something odd" >&2; return 23; }', []], 'rsync says 23 and names nothing' => ['rsync() { command rsync "$@" 2>/dev/null; return 23; }', []],
+              'the second look names something else' => ['rsync() { if [[ "$1" == -n ]]; then command rsync "$@"; rc=$?; echo ">f..t...... a/7"; return $rc; fi; command rsync "$@"; }', []],
+              'rsync killed half way' => ['rsync() { command rsync "$@"; return 20; }', []]] as $what => [$pre, $env]) {
+        $bad(['Fotos/a/2', 'Fotos/a/3']);
+        $r = $w->night($pre, $env, 'Fotos|maple|single');
+        same("usb write: $what - no new state", ['failed', $had, true], [$r['result'], count($w->unit('Shares/Fotos')['states']), in_array('target_files_incomplete', $r['codes'], true)], $w->log);
+    }
+    $sh("umount src/maple; dmsetup remove $dm; losetup -d \$(cat src.loop)");
+    check('usb write: the bad-sector disk is let go', !str_contains((string) shell_exec('dmsetup ls'), $dm));
+    $w->close('usb write: missed files');
+}
+
+/** A suspicious loss: frozen, said, the nearer base, the user's word; a VM's disk gone */
+function testUsbWriteLoss(): void
+{
+    if (($no = usbWriteNeeds()) !== '') {
+        check("usb write: losses - not run here ($no)", true);
+        return;
+    }
+    $w = new UsbWrite('loss', 500, ['keep' => '2 0 0']);
+    $w->src('mkdir a b; for i in $(seq 1 900); do echo $i >a/$i; done; for i in $(seq 1 900); do echo $i >b/$i; done; head -c 30000000 /dev/urandom >big');
+    $w->night();
+    $n2 = $w->night();
+    $w->src('mkdir ../keep; mv b big ../keep/; rm a/1??');
+    $s = $w->sums();
+    $r = $w->night();
+    $rec = $w->record('Shares/Fotos', $r['state']);
+    same('usb write: more than half of the files gone - a state all the same, marked, the older ones frozen, said', ['ok', ['files', 'bytes'], $n2['state'], '', true, ['target_files_suspect']],
+        [$r['result'], $rec['suspect']['why'] ?? null, $rec['suspect']['against'] ?? null, $w->diff("Shares/Fotos/{$r['state']}", 'maple/Fotos'), array_diff_key($s, $w->sums()) === [], $r['codes']], $w->log);
+    // five more nights: the frozen ones stay beyond «2 days», the new ones are thinned, nothing said again within a week
+    $codes = [];
+    for ($i = 0; $i < 4; $i++) {
+        $w->src("echo $i >a/n");
+        $codes = [...$codes, ...$w->night()['codes']];
+    }
+    $w->same('usb write: ... nights later', $s);
+    same('usb write: ... the state that says so stays with the two before it, the new ones have the retention among themselves; not said again the next night', [5, []], [count($w->unit('Shares/Fotos')['states']), $codes], $w->log);
+    exec("jq -c '.[\"Shares/Fotos\"].at -= 700000' {$w->t}/data/state/target-a0000001/told.json >{$w->t}/told && mv {$w->t}/told {$w->t}/data/state/target-a0000001/told.json");
+    same('usb write: ... said again after a week', ['target_files_suspect'], $w->night()['codes'], $w->log);
+    // the source comes back: cloned from the state before the loss - nothing large is written again
+    $w->src('mv ../keep/b ../keep/big .');
+    $used = fn () => (int) trim($w->disk('df -k --output=used . | tail -1'));
+    $u0 = $used();
+    $r = $w->night();
+    $rec = $w->record('Shares/Fotos', $r['state']);
+    same('usb write: the source is back - the clone starts from the state before the loss, and 30 MB are not written a second time', ['ok', '', $n2['state'], true, null],
+        [$r['result'], $w->diff("Shares/Fotos/{$r['state']}", 'maple/Fotos'), $rec['base'] ?? null, $used() - $u0 < 15000, $rec['suspect'] ?? null], $w->log);
+    $w->same('usb write: ... the source is back', $s);
+    // «that is right»
+    $st = $w->json('states.json')['units'][0];
+    file_put_contents("{$w->t}/data/state/target-a0000001/confirm.json", json_encode(['v' => 1, 'units' => ['Shares/Fotos' => max(array_column($st['states'], 'seq'))]]));
+    $w->night();
+    $r = $w->night();
+    $states = $w->json('states.json')['units'][0]['states'];
+    same('usb write: «that is right» - nothing is frozen any more and the retention goes on; the new state carries the word', [2, 0, true], [count($states), count(array_filter($states, fn ($x) => $x['frozen'])), ($w->record('Shares/Fotos', $r['state'])['confirmed'] ?? 0) > 0], $w->log);
+    $w->close('usb write: losses');
+
+    // a VM: a disk its definition still names is gone (the bytes of the rest are more than half)
+    $w = new UsbWrite('lossvm', 400, [], "[share \"UnraidSecretaryOffice\"]\nmode = snapshot\n[vm \"win\"]\nkopia = yes\nfolder = domains/win\n");
+    $all = 'UnraidSecretaryOffice|maple|single domains|maple|single';
+    $w->src('mkdir -p backup/vms/win; printf \'{"disks": [{"source": "' . $w->t . '/mnt/maple/domains/win/vdisk1.img"}, {"source": "' . $w->t . '/mnt/user/domains/win/vdisk2.img"}]}\' >backup/vms/win/manifest.json', 'maple/UnraidSecretaryOffice');
+    $w->src('mkdir win; head -c 5000000 /dev/urandom >win/vdisk1.img; head -c 1000 /dev/urandom >win/vdisk2.img', 'maple/domains');
+    $w->night('', [], $all);
+    $w->src('rm win/vdisk2.img', 'maple/domains');
+    $r = $w->night('', [], $all);
+    same('usb write: a VM\'s disk gone that its definition still names - marked, with its name', [['vm_disk'], ['domains/win/vdisk2.img']], [$w->record('VMs/win', $r['state'])['suspect']['why'] ?? null, $w->record('VMs/win', $r['state'])['suspect']['disks'] ?? null], $w->log);
+    $w->close('usb write: a VM\'s disk');
+}
+
+/** The source: not mounted, empty, a disk missing, gone while it is copied; split shares, an app on one of three bases; empty folders */
+function testUsbWriteGuards(): void
+{
+    if (($no = usbWriteNeeds()) !== '') {
+        check("usb write: guards - not run here ($no)", true);
+        return;
+    }
+    $set = "[share \"Fotos\"]\nmode = kopia\n[share \"UnraidSecretaryOffice\"]\nmode = snapshot\n[app \"db\"]\nkopia = yes\nfolder = appdata/db\nfolder = appdata/db-cache\n";
+    $w = new UsbWrite('guards', 400, ['keep' => '60 0 0'], $set);
+    $w->src('mkdir -p x/y only1; echo maple >x/same; echo 1 >x/y/1; echo a >only1/a');
+    $w->src('mkdir -p x/y; echo tank >x/same; echo 2 >x/y/2', 'tank/Fotos');
+    $w->src('mkdir -p x; echo 3 >x/3', 'disk1/Fotos');
+    foreach (['maple', 'tank', 'disk1'] as $b) {
+        $w->src(':', "$b/appdata");
+    }
+    $w->src('mkdir -p db/sub db-cache; echo d >db/sub/d; chown 99:100 db; chmod 750 db', 'tank/appdata');
+    $w->src('mkdir -p backup/apps/db restore; echo "{}" >backup/apps/db/manifest.json; echo big >restore/fetched', 'maple/UnraidSecretaryOffice');
+    $w->disks(['tank' => 'Mounted', 'disk1' => 'Mounted']);
+    $all = 'Fotos|maple,tank,disk1|split UnraidSecretaryOffice|maple|single appdata|maple,tank,disk1|split';
+    $r = $w->night('', [], $all);
+    $ls = fn (string $d) => trim($w->disk("cd 'Test/$d' && find . -mindepth 1 | LC_ALL=C sort | xargs"));
+    same('usb write: a split share is one share on the disk, the first base wins; an app on one of three bases with its empty folder; what Mr. Restori fetched stays out of the place',
+        ['ok', './only1 ./only1/a ./x ./x/3 ./x/same ./x/y ./x/y/1 ./x/y/2', 'maple', './UnraidSecretaryOffice ./UnraidSecretaryOffice/backup ./UnraidSecretaryOffice/backup/apps ./UnraidSecretaryOffice/backup/apps/db ./UnraidSecretaryOffice/backup/apps/db/manifest.json ./appdata ./appdata/db ./appdata/db-cache ./appdata/db/sub ./appdata/db/sub/d',
+         ['appdata/db-cache'], '99:100 750', './backup ./backup/apps ./backup/apps/db ./backup/apps/db/manifest.json'],
+        [$r['result'], $ls("Shares/Fotos/{$r['state']}"), trim($w->disk("cat Test/Shares/Fotos/{$r['state']}/x/same")), $ls("Apps/db/{$r['state']}"), $w->record('Apps/db', $r['state'])['empty'] ?? null,
+         trim($w->disk("stat -c '%u:%g %a' Test/Apps/db/{$r['state']}/appdata/db")), $ls("Shares/UnraidSecretaryOffice/{$r['state']}")], $w->log);
+    same('usb write: ... which states the disks they came from', ['maple', 'tank', 'disk1'], $w->record('Shares/Fotos', $r['state'])['bases'] ?? null);
+    // a file moves from one base to another, one is deleted: the layout means nothing on this disk
+    $w->src('rm x/y/1', 'maple/Fotos');
+    $w->src('rm x/3; mkdir -p only1; echo b >only1/b', 'disk1/Fotos');
+    $s = $w->sums();
+    $r = $w->night('', [], $all);
+    same('usb write: ... deletes are right over all bases', './only1 ./only1/a ./only1/b ./x ./x/same ./x/y ./x/y/2', $ls("Shares/Fotos/{$r['state']}"), $w->log);
+    $w->same('usb write: ... split', $s);
+    $cases = [
+        // what => [pre, disks.ini, shares, the unit, its code]
+        'a base of the share is not mounted' => ['umount "$MOUNT_ROOT/Fotos/tank"', [], $all, 'Shares/Fotos', 'not_mounted'],
+        'the share could not be mounted at all' => ['SHARE_MOUNTED[Fotos]=""', [], $all, 'Shares/Fotos', 'not_mounted'],
+        'a pool that held a part did not come up and is not in the plan' => ['', ['tank' => 'Unmountable: no file system', 'disk1' => 'Mounted'], 'Fotos|maple,disk1|split UnraidSecretaryOffice|maple|single appdata|maple,tank,disk1|split', 'Shares/Fotos', 'disk_missing'],
+        'every base is empty' => ['mkdir -p $T/none; for b in maple tank disk1; do umount "$MOUNT_ROOT/Fotos/$b"; mount --bind $T/none "$MOUNT_ROOT/Fotos/$b"; done', [], $all, 'Shares/Fotos', 'empty'],
+        'a base goes away while it is copied' => ['rsync() { umount -l "$MOUNT_ROOT/Fotos/tank"; command rsync "$@"; }', [], 'Fotos|maple,tank,disk1|split', 'Shares/Fotos', 'not_mounted'],
+        'a child dataset of the share is missing' => ['INV_CHILDREN[Fotos]="maple|maple/Fotos/kid|$T/src/maple/Fotos/kid"', [], $all, 'Shares/Fotos', 'not_mounted'],
+        'the app\'s folder is gone' => ['mkdir -p $T/none; umount "$MOUNT_ROOT/appdata/tank"; mount --bind $T/none "$MOUNT_ROOT/appdata/tank"', [], $all, 'Apps/db', 'part_missing'],
+        'the app\'s folder is empty' => ['mkdir -p $T/hollow/db $T/hollow/db-cache; umount "$MOUNT_ROOT/appdata/tank"; mount --bind $T/hollow "$MOUNT_ROOT/appdata/tank"', [], $all, 'Apps/db', 'empty'],
+        'a rule that can\'t be translated for certain' => ['CFG["share|Fotos|kopia_ignore"]="!/x/"', [], $all, 'Shares/Fotos', 'rule'],
+        'Unraid\'s list of disks can\'t be read' => [': >$T/disks.ini', [], 'Fotos|maple,tank,disk1|split', 'Shares/Fotos', 'disks_unknown'],
+    ];
+    foreach ($cases as $what => [$pre, $disks, $shares, $unit, $code]) {
+        $w->disks($disks ?: ['tank' => 'Mounted', 'disk1' => 'Mounted']);
+        $own = fn () => array_filter($w->sums(), fn ($d) => str_starts_with($d, "$unit/"), ARRAY_FILTER_USE_KEY);
+        $s = $own();
+        $r = $w->night($pre, [], $shares);
+        $last = array_column($w->json('states.json')['units'] ?? [], 'last', 'dir')[$unit] ?? [];
+        same("usb write: $what: the unit is held - no new state, said, the others go on", ['held', $code, $s, true], [$last['result'] ?? null, $last['code'] ?? null, $own(), in_array('target_files_held', $r['codes'], true)], $w->log);
+    }
+    $w->disks(['tank' => 'Mounted', 'disk1' => 'Mounted']);
+    // a folder on the disk that is not ours: a link in a unit's place, a link called .uso, another app's states
+    $s = $w->sums();
+    $w->disk('mv Test/Shares/Fotos Test/real; ln -s ../real Test/Shares/Fotos; mkdir -p Test/Apps/new; ln -s /etc Test/Apps/new/.uso');
+    $w->settings(str_replace('[app "db"]', "[app \"new\"]\nkopia = yes\nfolder = appdata/db\n[app \"db\"]", $set));
+    $r = $w->night('', [], $all);
+    $last = array_column($w->json('states.json')['units'] ?? [], 'last', 'dir');
+    same('usb write: a link on the disk where a unit should be, or instead of .uso: held, never followed', [1, 'held', true, 'odd'],
+        [preg_match('/item target_files_held .*unit=Shares\/Fotos why=odd/', $r['out']), $last['Apps/new']['result'] ?? null, !file_exists('/etc/neu') && !file_exists('/etc/neu.json'), $last['Apps/new']['code'] ?? null], $w->log);
+    $w->disk('rm Test/Shares/Fotos; mv Test/real Test/Shares/Fotos; rm -r Test/Apps/new');
+    $w->settings($set);
+    $w->same('usb write: ... links', $s);
+    // the same folder, another app's name in its record
+    $w->disk('cd Test/Apps/db/.uso; for f in 2*.json; do jq -c \'.unit.name = "DB"\' $f >t && mv t $f; done');
+    $r = $w->night('', [], $all);
+    check('usb write: a unit\'s folder with another app\'s states: held, the name said', (bool) preg_match('/item target_files_held .*unit=Apps\/db why=other_name value=DB/', $r['out']), $w->log);
+    // a foreign filesystem state: the disk's marker changed while the run goes on
+    $n = count($w->sums());
+    $r = $w->night('cp() { command cp "$@" || return; command rm "$T/targets/$ID/.uso-target.json"; }', [], $all);
+    check('usb write: the marker gone while it copies: nothing becomes a state any more', $r['why'] === 'disk_error' && count($w->sums()) === $n, $w->log);
+    $w->close('usb write: guards');
+}
+
+/** Kopia's ignore rules as rsync's: the same tree through rsync with the engine's translation and through a port of Kopia's matcher - never more on the disk than Kopia would take */
+function testUsbWriteRules(): void
+{
+    if (($no = usbWriteNeeds()) !== '') {
+        check("usb write: rules - not run here ($no)", true);
+        return;
+    }
+    $tmp = usbFilesTmp('rules');
+    $files = ['a', 'b/a', 'b/c/a', 'ab/foo', 'abc/foo', 'afoo', 'a1foo', 'x/afoo', 'x/ab/foo', 'ab/c/foo', 'cache/x', 'b/cache/x', 'Cache/x', 'b/c/cache', 'temp.tmp', 'b/temp.tmp', 'b/tmp', '#recycle/x', 'b/#recycle/x', 'b1', 'b2', 'b{1,2}',
+              'b/b1', 'x y/z', 'x y/b/z', '.Trash-99/x', 'b/.DS_Store', 'logs/a.log', 'logs/old/a.log', 'b/logs/a.log', 'a.b.c', 'foo/bar/baz', 'foo/baz', 'q/foo/bar/baz', 'foo/x/y/baz', '-dash/x', '+ plus/x', '!no/x', 'b/x[1]', 'secret/k', 'b/secret/k'];
+    foreach ($files as $f) {
+        @mkdir(dirname("$tmp/src/$f"), 0755, true);
+        file_put_contents("$tmp/src/$f", $f);
+    }
+    $rules = ['a', '/a', 'a/', '/a/', 'cache', 'cache/', '/cache/', '*.tmp', '/*.tmp', 'b/', '/b/c/', 'b/c', 'b/*.tmp', '**/cache/', '/**/secret/', '**/secret/', 'secret/**', '/b/**', '**/a.log', 'logs/**/a.log', 'foo/**/baz', '/foo/**/baz', '#recycle', '#recycle/', 'b{1,2}',
+              'b?', '/b?', 'b[12]', 'b[1-2]', 'b/?1', '/a*foo', 'a*foo', '*foo', '*', '/*', '/*/', '**', 'x y/', '/x y/z', '.Trash-*', '/.Trash-*/', '.DS_Store', 'a.*', '*.*.c', 'logs/*', '/logs/*.log', '*/a.log', '-dash/', '+ plus', '/', 'foo/bar', '*/bar', '/*/c/', 'a*', '/x*/', 'c*e/',
+              '**cache', '**/*.tmp', 'b**', '/b/*/a', '*a*', '/ab*'];
+    file_put_contents("$tmp/go.sh", 'while IFS= read -r r; do FU_RULE=""; : >$O/f; FL_TMP=$O; if files_rules_user $O/f share src "$r"; then rm -rf $O/to; mkdir $O/to; LC_ALL=C rsync -a --from0 "--filter=. $O/f" $O/src/ $O/to/ || echo "RSYNC $?"; '
+        . 'printf "%s\t" "$r"; ( cd $O/to; find . -type f -printf "%P\037" ); echo; else printf "%s\tHELD\n" "$r"; fi; done <$O/rules');
+    file_put_contents("$tmp/rules", implode("\n", $rules) . "\n");
+    $out = usbFilesSh($tmp, "O=$tmp; source $tmp/go.sh");
+    $more = $less = [];
+    foreach (explode("\n", $out) as $l) {
+        [$r, $got] = explode("\t", $l) + [1 => ''];
+        $got = $got === 'HELD' ? null : array_values(array_filter(explode("\x1f", $got)));
+        $want = UsbKopiaRule::taken([$r], [], $files);
+        if ($got === null || $want === null) {
+            $less[] = "$r held";
+            continue;
+        }
+        if ($x = array_diff($got, $want)) {
+            $more[$r] = array_values($x);
+        }
+        if ($x = array_diff($want, $got)) {
+            $less[$r] = array_values($x);
+        }
+    }
+    same('usb rules: ' . count($rules) . ' rules on ' . count($files) . ' files - nothing on the disk that Kopia would leave out, and exactly its files', [[], [], count($rules)], [$more, $less, count(explode("\n", $out))], substr($out, 0, 1500));
+    // what can't be said for certain holds the unit; a letter is a letter, not a byte
+    $held = ['!a', 'a\\*b', '//a', 'b[!1]', 'b[^1]', 'b[1', "a\x01b", 'b[[:alpha:]]'];
+    file_put_contents("$tmp/rules", implode("\n", $held) . "\n");
+    same('usb rules: what can\'t be translated for certain is not guessed', array_map(fn ($r) => "$r\tHELD", $held), explode("\n", usbFilesSh($tmp, "O=$tmp; source $tmp/go.sh")));
+    exec("rm -rf $tmp/src; mkdir $tmp/src; cd $tmp/src; touch xüx x日x x😀x xax xabx x");
+    file_put_contents("$tmp/rules", "x?x\n");
+    same('usb rules: «?» is one letter, whatever its bytes', "x?x\t" . implode("\x1f", ['x', 'xabx']) . "\x1f", (function (string $o) { $p = explode("\t", $o); $f = array_filter(explode("\x1f", $p[1] ?? '')); sort($f); return $p[0] . "\t" . implode("\x1f", $f) . "\x1f"; })(usbFilesSh($tmp, "O=$tmp; source $tmp/go.sh")));
+    exec('rm -rf ' . escapeshellarg($tmp));
+
+    // in a run: the global rules AND the unit's own; a new folder nobody decided on; the folder of an app of its own - but never its package in the place
+    $w = new UsbWrite('rules2', 400, []);
+    $w->settings("[share \"appdata\"]\nmode = kopia\nkopia_ignore = /web/cache/\n[share \"UnraidSecretaryOffice\"]\nmode = snapshot\n[app \"db\"]\nkopia = yes\nfolder = appdata/db\nkopia_ignore = /appdata/db/tmp/\nkopia_ignore = /UnraidSecretaryOffice/backup/apps/db/db/\n", "ignore = *.bak\n");
+    $w->src('mkdir -p web/cache db/tmp new; touch web/1 web/1.bak web/cache/c db/d db/d.bak db/tmp/t new/n', 'maple/appdata');
+    $w->src('mkdir -p backup/apps/db/db backup/apps/web; echo "{}" >backup/apps/db/manifest.json; touch backup/apps/db/db/dump.sql.gz backup/apps/web/w', 'maple/UnraidSecretaryOffice');
+    $r = $w->night('NEW_RULES[appdata]="/new/"', [], 'appdata|maple|single UnraidSecretaryOffice|maple|single');
+    $ls = fn (string $d) => trim($w->disk("cd 'Test/$d' && find . -type f | LC_ALL=C sort | xargs"));
+    same('usb rules: in a run - the global ones and the unit\'s own together, a new folder stays here, an app\'s folder is its own unit, what is left out of the app stays out of its package in the place',
+        ['./web/1', './UnraidSecretaryOffice/backup/apps/db/manifest.json ./appdata/db/d', './backup/apps/db/manifest.json ./backup/apps/web/w'],
+        [$ls("Shares/appdata/{$r['state']}"), $ls("Apps/db/{$r['state']}"), $ls("Shares/UnraidSecretaryOffice/{$r['state']}")], $w->log);
+    $w->close('usb rules');
+}
+
+/** A disk that lied, clocks, a share read while in use */
+function testUsbWriteTimes(): void
+{
+    if (($no = usbWriteNeeds()) !== '') {
+        check("usb write: times - not run here ($no)", true);
+        return;
+    }
+    $w = new UsbWrite('times', 400, ['keep' => '60 0 0']);
+    $w->src('mkdir a; for i in $(seq 1 20); do head -c 100000 /dev/urandom >a/$i; done');
+    $w->night();
+    sleep(4);
+    $w->src('head -c 120000 /dev/urandom >a/new; head -c 110000 /dev/urandom >a/7');
+    $n2 = $w->night();
+    // a USB bridge confirmed a flush it never did: a file this session wrote has the right size and time and other bytes. The session did not end cleanly
+    $hurt = fn (string $f) => $w->disk("cd Test/Shares/Fotos/{$n2['state']}/a; touch -r $f {$w->t}/ref/t; dd if=/dev/zero of=$f bs=4096 count=3 seek=2 conv=notrunc 2>/dev/null; touch -r {$w->t}/ref/t $f");
+    $hurt('new');
+    $s = $w->sums();
+    check('usb write: a damaged file is there, with its size and time', str_contains($w->diff("Shares/Fotos/{$n2['state']}", 'maple/Fotos'), 'a/new'));
+    $f = "{$w->t}/data/state/target-a0000001/session.json";
+    $j = json_decode((string) file_get_contents($f), true);
+    file_put_contents($f, json_encode(['open' => true] + $j));
+    $r = $w->night();
+    $st = $w->json('states.json')['units'][0]['states'];
+    same('usb write: the session before did not end cleanly - what it wrote is compared by content: the new state is right, the one in doubt stays as it is and is named so',
+        ['ok', '', true, [false, true, false]], [$r['result'], $w->diff("Shares/Fotos/{$r['state']}", 'maple/Fotos'), str_contains($r['out'], 'did not end cleanly'), array_column($st, 'doubt')], $w->log);
+    $w->same('usb write: ... a disk that lied', $s);
+    // the server's own file is gone (a data folder set back): the newest state is in doubt all the same
+    $n2 = $w->night();
+    $w->src('touch a/1');
+    $w->disk("cd Test/Shares/Fotos/{$n2['state']}/a; touch -r 9 {$w->t}/ref/t; dd if=/dev/zero of=9 bs=4096 count=3 conv=notrunc 2>/dev/null; touch -r {$w->t}/ref/t 9");
+    unlink($f);
+    $r = $w->night();
+    same('usb write: no word of the session before on the server - the same', ['ok', ''], [$r['result'], $w->diff("Shares/Fotos/{$r['state']}", 'maple/Fotos')], $w->log);
+
+    // the clock: nights with a wrong date are in the order they were made
+    $s = $w->sums();
+    $f1 = $w->night('', [], 'Fotos|maple|single', 2000);
+    $w->src('echo newest >a/n');
+    $r = $w->night('', [], 'Fotos|maple|single', -1999);
+    $u = $w->json('states.json')['units'][0];
+    same('usb write: a night with the clock five years ahead, then right again: the later one is the newest and the share of now', ['ok', $r['state'], '', [$r['state'], $f1['state']]],
+        [$r['result'], $u['newest'], $w->diff("Shares/Fotos/{$r['state']}", 'maple/Fotos'), array_slice(array_column($u['states'], 'state'), 0, 2)], $w->log);
+    $w->same('usb write: ... a wrong date', $s);
+    // the clock set back while it copies, then the engine killed: what came after the jump lies «before» the checkpoint - which goes back with it
+    $w->src('for i in $(seq 1 10); do head -c 90000 /dev/urandom >a/$i; done');
+    $r = $w->night('date() { if [[ "$*" == "+%s" && -e "$T/back" ]]; then echo $(( $(command date +%s) - 3600 )); else command date "$@"; fi; }; rsync() { touch "$T/back"; sleep 6; boom kill; }');
+    @unlink("{$w->t}/back");
+    $neu = json_decode($w->disk('cat Test/Shares/Fotos/.uso/neu.json'), true) ?: [];
+    check('usb write: the clock set back by an hour while it copies - the checkpoint on the disk goes back with it', ($neu['checkpoint'] ?? PHP_INT_MAX) < time() - 3500 && ($neu['phase'] ?? '') === 'copy', json_encode($neu) . $w->log);
+    $r = $w->night();
+    same('usb write: ... the next night is right', ['ok', ''], [$r['result'], $w->diff("Shares/Fotos/{$r['state']}", 'maple/Fotos')], $w->log);
+
+    // a share read while in use: what vanishes is counted, not an error; the same words from a snapshot are one
+    $gone = 'rsync() { [[ "$1" == -n ]] || rm -f "${FL_LAYERS[0]}a/20"; command rsync "$@"; echo "file has vanished: \"${FL_LAYERS[0]}a/20\"" >&2; echo "rsync warning: some files vanished before they could be transferred (code 24) at main.c(1) [sender=3.5.1]" >&2; return 24; }';
+    $had = count($w->unit('Shares/Fotos')['states']);
+    $r = $w->night($gone, [], 'Fotos|maple|single');
+    same('usb write: files vanish from a snapshot: something was unmounted - no state', ['failed', ['target_files_incomplete'], $had], [$r['result'], $r['codes'], count($w->unit('Shares/Fotos')['states'])], $w->log);
+    $r = $w->night($gone, [], 'Fotos|maple|live');
+    $rec = $w->record('Shares/Fotos', $r['state']);
+    same('usb write: ... from a share read while in use: a state, how many, and that it was in use', ['ok', [], 1, 1], [$r['result'], $r['codes'], $rec['vanished'] ?? null, count($rec['live'] ?? [])], $w->log . json_encode($rec));
+    $w->close('usb write: times');
+}
+
+/** What the user lets go: a unit no longer backed up, another server's folder; cut off in the middle; never one still backed up */
+function testUsbWriteForget(): void
+{
+    if (($no = usbWriteNeeds()) !== '') {
+        check("usb write: forget - not run here ($no)", true);
+        return;
+    }
+    $two = "[share \"Fotos\"]\nmode = kopia\n[share \"Alt\"]\nmode = kopia\n";
+    $w = new UsbWrite('forget', 400, ['keep' => '60 0 0'], $two);
+    foreach (['Fotos', 'Alt'] as $x) {
+        $w->src('mkdir a; for i in $(seq 1 40); do head -c 50000 /dev/urandom >a/$i; done', "maple/$x");
+    }
+    $all = 'Fotos|maple|single Alt|maple|single';
+    $w->night('', [], $all);
+    $w->night('', [], $all);
+    $forget = fn (string $unit, string $folder = '', string $pre = '') => $w->night($pre, ['MODE' => 'forget', 'UNIT' => $unit, 'FOLDER' => $folder], 'Fotos|maple|single');
+    $s = $w->sums();
+    $bad = [];
+    foreach (['Shares/Fotos' => 'still_backed_up', 'Shares/..' => 'unit', 'Shares/../../x' => 'unit', '' => 'unit', 'Flash/x' => 'unit', '../Test' => 'unit', 'Shares/Nie' => 'unknown'] as $u => $why) {
+        $o = $forget($u)['out'];
+        if (!preg_match("/forget rc=1 why=$why n=0/", $o)) {
+            $bad[] = "$u: $o";
+        }
+    }
+    $o = $forget('Shares/Alt')['out'];
+    same('usb forget: a unit still backed up, a path, an unknown one: refused, with its word', [[], 1], [$bad, preg_match('/why=still_backed_up n=0/', $o)]);
+    $w->same('usb forget: refused', $s);
+    $w->settings("[share \"Fotos\"]\nmode = kopia\n[share \"Alt\"]\nmode = snapshot\n");
+    // no longer backed up: the runs leave it as it is - until the word comes
+    $r = $w->night('', [], 'Fotos|maple|single');
+    $cur = array_column($w->json('states.json')['units'] ?? [], 'current', 'dir');
+    same('usb forget: a share no longer backed up stays on the disk and is named so', [['Shares/Alt' => false, 'Shares/Fotos' => true], []], [$cur, array_diff_key($s, $w->sums())]);
+    // killed in the middle of the deleter
+    $s = $w->sums('Shares');
+    $r = $forget('Shares/Alt', '', 'cut_at _fl_rm "rm -rf" kill');
+    $alt = $w->unit('Shares/Alt');
+    check('usb forget: killed while it deletes - the half one is no dated folder', !str_contains($r['out'], 'forget rc') && count($alt['states']) === 1 && count(preg_grep('/^weg-/', $alt['rest'])) === 1, $w->log . json_encode($alt));
+    $keep = array_filter($s, fn ($d) => str_contains($d, '/Fotos/'), ARRAY_FILTER_USE_KEY);
+    $r = $forget('Shares/Alt');
+    same('usb forget: ... the second try finishes: nothing of it is left, the room is free, the list on the server without it', [1, '', ['Shares/Fotos']],
+        [preg_match('/forget rc=0 why= n=1 left=0/', $r['out']), trim($w->disk('ls -d Test/Shares/Alt 2>/dev/null')), array_column($w->json('states.json')['units'], 'dir')], $w->log);
+    $w->same('usb forget: the others', $keep);
+    // a disk taken over: another server's folder, as a whole or a unit of it; a dated folder without a valid record stays and is said
+    $w->disk('cp -a Test Alt-Server; for f in Alt-Server/Shares/Fotos/.uso/2*.json; do jq -c \'.server_id = "00112233445566ff"\' $f >t && mv t $f; done; mkdir -p Alt-Server/Shares/Hand/2020-01-01_0000; echo mine >Alt-Server/Shares/Hand/2020-01-01_0000/x; mkdir -p Privat; echo p >Privat/p');
+    $r = $w->night('', [], 'Fotos|maple|single');
+    same('usb forget: another server\'s folder is named, a folder of the user\'s own is not', ['Alt-Server'], $w->json('states.json')['others'] ?? null);
+    $o = [$forget('', 'Privat')['out'], $forget('', '../x')['out']];
+    same('usb forget: only a folder that is another server\'s', [1, 1], [preg_match('/rc=1 why=unknown/', $o[0]), preg_match('/rc=1 why=folder/', $o[1])], json_encode($o));
+    $r = $forget('', 'Alt-Server');
+    same('usb forget: ... deleted but for a dated folder nobody can vouch for - that one is said', [1, "Alt-Server/Shares/Hand/2020-01-01_0000/x", 'p'],
+        [preg_match('/forget rc=1 why=left n=\d+ left=1/', $r['out']), trim($w->disk('find Alt-Server -type f')), trim($w->disk('cat Privat/p'))], $w->log);
+    $w->same('usb forget: this server\'s own states', $keep);
+    $w->close('usb forget');
+}
+
+/** The whole backup.sh on a fixture server with a real btrfs pool: the step in its place, the status, the disk let go; --target-forget */
+function testUsbWriteRun(): void
+{
+    if (($no = usbWriteNeeds('mkfs.btrfs')) !== '') {
+        check("usb write: a whole run - not run here ($no)", true);
+        return;
+    }
+    $w = new UsbWrite('run', 400);
+    $t = $w->t;
+    mkdir("$t/mnt/user");
+    foreach (['docker' => 'case "$1" in info|version) exit 0 ;; ps|inspect) exit 0 ;; esac; exit 1', 'virsh' => 'exit 0', 'zfs' => 'exit 0', 'zpool' => 'exit 0', 'notify' => "echo \"\$*\" >>$t/notes"] as $b => $s) {
+        file_put_contents("$t/bin/$b", "#!/bin/bash\n$s\n");
+        chmod("$t/bin/$b", 0755);
+    }
+    foreach (['Fotos', 'UnraidSecretaryOffice', 'Film'] as $x) {
+        file_put_contents("$t/shares/$x.cfg", "shareUseCache=\"only\"\nshareCachePool=\"maple\"\n");
+    }
+    $set = "[general]\nserver = Test\nsnap_prefix = uso-backup-\ndumps_share = UnraidSecretaryOffice\nmin_free_gb = 0\n[docker]\nstop = none\n[flash]\nmode = off\n[libvirt]\nmode = off\n[btrfs]\nkeep_days = 3\nmin_free_gb = 0\n[kopia]\nenabled = no\n[share \"UnraidSecretaryOffice\"]\nmode = snapshot\n";
+    $settings = fn (string $more) => file_put_contents("$t/data/settings.ini", $set . $more);
+    $settings("[share \"Fotos\"]\nmode = kopia\n[share \"Film\"]\nmode = kopia\n");
+    $env = "export PATH=$t/bin:\$PATH UB_DATA=$t/data UB_MNT=$t/mnt UB_BOOT=$t/boot UB_SHARES_CFG=$t/shares UB_STAGE=$t/stage UB_LIBVIRT=$t/lv UB_DISKS_INI=$t/disks.ini UB_NOTIFY_BIN=$t/bin/notify UB_VAR_INI=$t/var.ini"
+         . " UB_TGT_UUID_DIR=$t/by-uuid UB_TGT_ID_DIR=$t/by-id UB_TGT_ROOT=$t/targets UB_ARRAY_LOOK=1 UB_FILES_ROOM=8388608 UB_TGT_MIN_FREE_PCT=2";
+    $engine = getenv('USB_WRITE_ENGINE') ?: OFFICE_DIR . '/backup';
+    shell_exec("truncate -s 400M $t/pool.img; mkfs.btrfs -q $t/pool.img 2>&1; truncate -s 0 $t/out");
+    // one namespace per call: the pool, its «user» share view, the command, everything gone with it
+    $in = function (string $cmd) use ($t, $env): string {
+        return (string) shell_exec('unshare -m --propagation private bash -c ' . escapeshellarg("mount -o loop $t/pool.img $t/mnt/maple || { mkdir -p $t/mnt/maple; mount -o loop $t/pool.img $t/mnt/maple; }; mount --bind $t/mnt/maple $t/mnt/user; $env; $cmd; umount $t/mnt/user; umount -R $t/mnt/maple") . ' 2>&1 </dev/null');
+    };
+    @mkdir("$t/mnt/maple");
+    $in("cd $t/mnt/maple; mkdir -p Fotos/a Film UnraidSecretaryOffice/backup; for i in 1 2 3; do head -c 300000 /dev/urandom >Fotos/a/\$i; done; echo f >Film/f; cd /");
+    $copy = fn () => $in("rm -rf $t/src/maple/Fotos; cp -a $t/mnt/maple/Fotos $t/src/maple/Fotos");
+    $copy();
+    $run = function (string $args = '') use ($in, $engine, $t): string {
+        $o = $in('bash ' . escapeshellarg("$engine/backup.sh") . " $args; echo \"exit=\$?\"; echo left=\$(grep -c $t/targets /proc/mounts)");
+        return $o . "\n-- log\n" . substr((string) @file_get_contents("$t/data/logs/latest.log"), -6000);
+    };
+    $o = $run();
+    $st = json_decode((string) @file_get_contents("$t/data/state/status.json"), true) ?: [];
+    $u = $w->json('states.json')['units'] ?? [];
+    $fotos = $w->unit('Shares/Fotos')['states'];
+    same('usb run: a whole run of the engine - exit 0, the three units with a state each, the copy is the share, the disk let go, its result in the target\'s own file',
+        [1, 1, ['Shares/Film', 'Shares/Fotos', 'Shares/UnraidSecretaryOffice'], '', false],
+        [preg_match('/^exit=0$/m', $o), preg_match('/^left=0$/m', $o), (function (array $x) { sort($x); return $x; })(array_column($u, 'dir')), $w->diff("Shares/Fotos/" . ($fotos[0] ?? 'x'), 'maple/Fotos'), $w->json('session.json')['open'] ?? null], $o);
+    check('usb run: ... the status names the target and its result', str_contains((string) json_encode($st['targets'] ?? null), 'a0000001') && str_contains((string) json_encode($st['targets'] ?? null), '"ok"'), (string) json_encode($st['targets'] ?? null));
+    $d = json_decode((string) @file_get_contents("$t/data/state/target-a0000001/disk.json"), true) ?: [];
+    check('usb run: ... «may be unplugged»', ($d['safe_to_unplug'] ?? null) === true, (string) json_encode($d));
+    $s = $w->sums();
+    $in("echo more >$t/mnt/maple/Fotos/a/4; rm $t/mnt/maple/Fotos/a/1");
+    $copy();
+    $settings("[share \"Fotos\"]\nmode = kopia\n[share \"Film\"]\nmode = snapshot\n");
+    sleep(61 - (int) date('s'));                // the engine never uses a run's name twice
+    $o = $run();
+    $fotos = $w->unit('Shares/Fotos')['states'];
+    same('usb run: the second run - one more state of Fotos, none of the share that is local only now', [2, 1, ''], [count($fotos), count($w->unit('Shares/Film')['states']), $w->diff("Shares/Fotos/" . end($fotos), 'maple/Fotos')], $o);
+    $w->same('usb run: ... second', $s);
+    // --target-forget
+    $s = $w->sums();
+    $forget = function (string $a) use ($in, $engine): array {
+        $o = $in('bash ' . escapeshellarg("$engine/backup.sh") . " $a 2>/dev/null");
+        return [json_decode($o, true) ?: [], $o];
+    };
+    $st = (string) file_get_contents("$t/data/state/status.json");
+    [$j, $x] = $forget('--target-forget=a0000001 --unit=Shares/Fotos');
+    same('usb run: --target-forget of something still backed up - refused, one line of JSON', [false, 'still_backed_up'], [$j['ok'] ?? null, $j['why'] ?? null], $x);
+    [$j, $x] = $forget('--target-forget=b0000001 --unit=Shares/Fotos');
+    same('usb run: ... of a target nobody knows', [false, 'target'], [$j['ok'] ?? null, $j['why'] ?? null], $x);
+    $w->same('usb run: ... refused', $s);
+    $lock = proc_open(['flock', "$t/data/state/lock", 'sleep', '5'], [], $p);
+    usleep(400000);
+    [$j, $x] = $forget('--target-forget=a0000001 --unit=Shares/Film');
+    same('usb run: ... while a run has the engine', [false, 'busy'], [$j['ok'] ?? null, $j['why'] ?? null], $x);
+    proc_close($lock);
+    [$j, $x] = $forget('--target-forget=a0000001 --unit=Shares/Film');
+    same('usb run: ... of what is local only now: gone, forget.json says it, the run\'s status is untouched, the disk let go', [true, 1, 0, 'done', $st, [], true],
+        [$j['ok'] ?? null, $j['states'] ?? null, $j['left'] ?? null, $w->json('forget.json')['state'] ?? null, (string) file_get_contents("$t/data/state/status.json"), array_filter(array_column($w->json('states.json')['units'], 'dir'), fn ($x) => $x === 'Shares/Film'),
+         (json_decode((string) file_get_contents("$t/data/state/target-a0000001/disk.json"), true) ?: [])['safe_to_unplug'] ?? null], $x . substr((string) @file_get_contents("$t/data/logs/target-forget.log"), -2000));
+    $w->same('usb run: ... the others', array_filter($s, fn ($d) => !str_contains($d, '/Film/'), ARRAY_FILTER_USE_KEY));
+    $w->close('usb run');
+}
+
+/** The text of files.sh: never a global sync, never by name, no writer on a dated path, every state of the disk's side in a child */
+function testUsbWriteText(): void
+{
+    $src = (string) file_get_contents(OFFICE_DIR . '/backup/lib/files.sh');
+    $code = preg_replace('/^\s*#.*$|\s#\s.*$/m', '', $src);
+    $bad = [];
+    foreach (explode("\n", (string) $code) as $i => $l) {
+        if (preg_match('/(^|[;&|({]\s*)sync\s*($|[;&|}])/', trim($l)) || preg_match('/\b(pkill|killall)\b/', $l) || preg_match('/\bumount\s+-[a-z]*l/', $l)) {
+            $bad[] = ($i + 1) . ': ' . trim($l);
+        }
+    }
+    same('usb text: never a global sync (an array disk asleep or dead would hang it), never a process by name, never a lazy unmount', [], $bad);
+    preg_match_all('/^.*\brm -rf\b.*$/m', (string) $code, $m);
+    $rm = array_values(array_filter(array_map('trim', $m[0]), fn ($l) => !str_contains($l, '$FL_TMP') && !str_contains($l, '/tmp') && !str_contains($l, '"$D/weg-lk"')));
+    same('usb text: one deleter of folders (_fl_rm), one that takes a half-read file out of the copy being made (_fl_back), and the hardlinks\' own folder weg-lk', 2, count($rm), implode("\n", $rm));
+    check('usb text: rsync hides the ACLs\' second face on both sides', substr_count((string) $code, "'--filter=-xsr trusted.SGI_ACL_*'") === 2 && substr_count((string) $code, 'trusted.SGI_ACL_') === 2);
+    check('usb text: backup.sh ends the writers before the disk is let go', (bool) preg_match('/files_stop\b/', (string) file_get_contents(OFFICE_DIR . '/backup/backup.sh')));
 }

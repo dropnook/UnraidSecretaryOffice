@@ -25,8 +25,10 @@ PLAN_KOPIA=(); PLAN_KITEMS=(); PLAN_FLASH="${FLASH:-off}"; PLAN_TGT_PLACE=""; SN
 ID=a0000001; TGT_OK[$ID]=yes; TGT_ORDER=( "$ID" )
 boom() {
     [[ "$1" != "power" ]] || /usr/sbin/xfs_io -x -c 'shutdown' "$T/targets/$ID" 2>/dev/null || xfs_io -x -c 'shutdown' "$T/targets/$ID"
-    kill -9 "$ENGINE"; sleep 30
+    kill -9 "$ENGINE"; kill -9 "$BASHPID"
 }
+# cut <function> <sed pattern> <kill|power> - the engine ends there: right before what the pattern finds in that function
+cut_at() { eval "$(declare -f "$1" | sed "s#$2#boom $3; &#")"; declare -f "$1" | grep -q "boom $3" || echo "NO CUT in $1"; }
 export ENGINE=$$
 mkdir -p "$MOUNT_ROOT"; stage_ready || exit 9
 for w in ${SHARES:-}; do
