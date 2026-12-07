@@ -361,7 +361,8 @@ function serve(): int
 
     $GLOBALS['runDirSaid'] = runDirEnsure();      // a link a user made, or something else there (lib/rundir.php) — logged in setUp()
     @mkdir(RUN_DIR, 0700, true);
-    $lock = fopen(PID_FILE, 'c+');
+    $lock = fopen(PID_FILE, 'c+e');         // close-on-exec, and given up by work done apart: what the agent leaves behind never holds its lock
+    $GLOBALS['runApartClose'] = [$lock];
     if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
         fwrite(STDERR, "Another agent is already running.\n");
         sleep(30);      // don't let a restart policy spin

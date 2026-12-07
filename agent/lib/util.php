@@ -218,13 +218,15 @@ const RUN_OUT_MAX  = 32 << 20;
 const RUN_CUT_EXIT = 125;
 
 /**
- * Starts all commands at once (no shell involved) and waits for all of them.
+ * Starts all commands at once (no shell involved) and waits for all of them. $more: asked each time the limit is reached -
+ * the seconds to wait on (a disk that still writes: targetDiskMoves()), 0 = now it is over.
  *
  * @param array<int|string, list<string>> $commands
  * @return array<int|string, array{0:int, 1:string, 2:string}>  exit code, stdout, stderr
  */
-function runAll(array $commands, int $timeout = 120, int $max = RUN_OUT_MAX): array
+function runAll(array $commands, int $timeout = 120, int $max = RUN_OUT_MAX, ?callable $more = null): array
 {
+    runApartBeat($timeout + 15);
     $env = ['PATH' => '/usr/local/sbin:/usr/sbin:/sbin:/usr/local/bin:/usr/bin:/bin', 'LC_ALL' => 'C', 'HOME' => '/root'];
     $running = [];
     $results = [];
@@ -245,6 +247,12 @@ function runAll(array $commands, int $timeout = 120, int $max = RUN_OUT_MAX): ar
     // the wall clock once killed the Night Watchman's Kopia count mid-list when the clock came back 40 days (1.81.0)
     $deadline = hrtime(true) + $timeout * 1e9;
     while ($running) {
+        $late = hrtime(true) > $deadline;                    // one look a round: what $more was not asked about is never ended in it
+        if ($late && $more !== null && ($on = (int) $more()) > 0) {
+            $late = false;
+            $deadline = hrtime(true) + $on * 1e9;
+            runApartBeat($on + 15);
+        }
         $read = [];
         foreach ($running as $r) {
             foreach ([1, 2] as $fd) {
@@ -269,7 +277,7 @@ function runAll(array $commands, int $timeout = 120, int $max = RUN_OUT_MAX): ar
             }
             $cut = strlen($running[$key][1]) > $max || strlen($running[$key][2]) > $max;
             $done = feof($running[$key]['pipes'][1]) && feof($running[$key]['pipes'][2]);
-            $killed = !$done && !$cut && hrtime(true) > $deadline;
+            $killed = !$done && !$cut && $late;
             if (!$done && !$killed && !$cut) {
                 continue;
             }
@@ -288,7 +296,7 @@ function runAll(array $commands, int $timeout = 120, int $max = RUN_OUT_MAX): ar
             if (($killed || ($cut && !$done)) && !runDied($running[$key]['process'])) {
                 // killed, and still there: it waits in the kernel where no signal reaches it (a USB bridge that stalls, a dead
                 // NFS server). proc_close() would wait with it - for as long as that lasts. Left behind.
-                $running[$key][2] .= "\nnot ended by SIGKILL - left behind";
+                $running[$key][2] .= "\n" . RUN_LEFT_SAID;
                 $GLOBALS['runLeft'][] = $running[$key]['process'];
                 $code = 124;
             } else {
@@ -299,6 +307,15 @@ function runAll(array $commands, int $timeout = 120, int $max = RUN_OUT_MAX): ar
         }
     }
     return $results;
+}
+
+/** What runAll() adds to the stderr of a command it left behind (its exit: 124, as of any ended by the limit) */
+const RUN_LEFT_SAID = 'not ended by SIGKILL - left behind';
+
+/** Was this command left behind - still there, waiting in the kernel? @param array{0:int, 1:string, 2:string} $r one of runAll()'s answers */
+function runWasLeft(array $r): bool
+{
+    return $r[0] === 124 && str_ends_with($r[2], RUN_LEFT_SAID);
 }
 
 /** How long a command that got SIGKILL has to be gone before it is left behind (s) - a killed process ends in milliseconds */
@@ -321,9 +338,125 @@ function runDied($process): bool
     return false;
 }
 
-/** The commands left behind (runAll()): those that ended meanwhile are let go of - a look each, never a wait; at most 64 kept */
+/*
+ * Work done apart (release 2.0.0, piece 5): PHP's own reads and writes of a disk - a folder listed, a marker read or
+ * written, a disk's first bytes - have no limit, and a process that waits in the kernel for a stalled USB bridge can't even
+ * be ended by itself. So such work is done in a child (a fork: the same code, the same data), and the one who needs it
+ * waits with a limit: it ends the child, and one that SIGKILL does not end is left behind (runApartLeft) like a command.
+ * Whoever works longer says so while it works (runApartBeat(): every command of runAll() does, with its own limit).
+ * $GLOBALS['runApartClose']: handles the child gives up at once - a lock it would go on holding when left behind.
+ */
+
+/** Work done apart was given up at its limit. `pid`: the child left behind - null: it ended */
+final class ApartLost extends RuntimeException
+{
+    public function __construct(public readonly ?int $pid)
+    {
+        parent::__construct($pid === null ? 'gave no answer' : "no answer within its limit - left behind (process $pid)");
+    }
+}
+
+/** In work done apart: another $seconds from now are fine. Anywhere else: nothing */
+function runApartBeat(int $seconds): void
+{
+    $h = $GLOBALS['runApartOut'] ?? null;
+    if (is_resource($h)) {
+        @fwrite($h, 'b' . pack('N', 4) . pack('N', max(1, $seconds)));
+    }
+}
+
+/**
+ * Runs $f apart and answers what it answers (plain values; a Problem it throws is thrown here). Over its limit - $wait
+ * seconds, or what it said last (runApartBeat()) -: ended, ApartLost. $each: asked while waiting, with the child's pid.
+ * Inside such work already, or on a PHP without pcntl: $f() itself.
+ */
+function runApart(callable $f, int $wait = 60, ?callable $each = null): mixed
+{
+    if (isset($GLOBALS['runApartOut']) || !function_exists('pcntl_fork')) {
+        return $f();
+    }
+    runLeftSweep();
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, 0);
+    $pid = $pair === false ? -1 : pcntl_fork();
+    if ($pair === false || $pid === -1) {
+        throw new ApartLost(null);
+    }
+    if ($pid === 0) {
+        fclose($pair[0]);
+        foreach ($GLOBALS['runApartClose'] ?? [] as $h) {
+            is_resource($h) && fclose($h);
+        }
+        $GLOBALS['runApartOut'] = $pair[1];
+        $GLOBALS['runLeft'] = $GLOBALS['runApartLeft'] = [];
+        try {
+            $r = ['ok' => $f()];
+        } catch (Problem $p) {
+            $r = ['problem' => [$p->key, $p->params]];
+        } catch (Throwable $e) {
+            $r = ['error' => $e->getMessage()];
+        }
+        $r = serialize($r);
+        stream_set_blocking($pair[1], true);
+        for ($r = 'r' . pack('N', strlen($r)) . $r; $r !== '' && ($n = @fwrite($pair[1], $r)); $r = substr($r, $n)) {
+        }
+        posix_kill(getmypid(), 9);              // no destructor, no shutdown function, no buffer of the parent's written twice
+        exit(1);
+    }
+    fclose($pair[1]);
+    stream_set_blocking($pair[0], false);
+    $buf = '';
+    $answer = null;
+    $deadline = hrtime(true) + $wait * 1e9;
+    while ($answer === null && hrtime(true) < $deadline) {
+        $read = [$pair[0]];
+        $w = $e = null;
+        @stream_select($read, $w, $e, 0, 200000);
+        $chunk = fread($pair[0], 65536);
+        $buf .= (string) $chunk;
+        while (strlen($buf) >= 5 && strlen($buf) >= 5 + ($len = unpack('N', substr($buf, 1, 4))[1])) {
+            $body = substr($buf, 5, $len);
+            if ($buf[0] === 'r') {
+                $answer = @unserialize($body, ['allowed_classes' => false]);
+                $answer = is_array($answer) ? $answer : [];
+                break;
+            }
+            $deadline = hrtime(true) + unpack('N', $body)[1] * 1e9;
+            $buf = substr($buf, 5 + $len);
+        }
+        if ($answer === null && ($chunk === '' || $chunk === false) && feof($pair[0])) {
+            break;                                                  // ended without a word
+        }
+        $each !== null && $each($pid);
+    }
+    fclose($pair[0]);
+    @posix_kill($pid, 9);
+    for ($until = hrtime(true) + RUN_DIE_WAIT * 1e9; pcntl_waitpid($pid, $st, WNOHANG) === 0;) {
+        if (hrtime(true) > $until) {
+            $GLOBALS['runApartLeft'][] = $pid;
+            break;
+        }
+        usleep(5000);
+    }
+    if ($answer === null || $answer === []) {
+        throw new ApartLost(in_array($pid, $GLOBALS['runApartLeft'] ?? [], true) ? $pid : null);
+    }
+    if (isset($answer['problem'])) {
+        throw new Problem($answer['problem'][0], $answer['problem'][1]);
+    }
+    if (isset($answer['error'])) {
+        throw new RuntimeException($answer['error']);
+    }
+    return $answer['ok'] ?? null;
+}
+
+/** The commands left behind (runAll()) and the work left behind (runApart()): those that ended meanwhile are let go of - a look each, never a wait; at most 64 kept */
 function runLeftSweep(): void
 {
+    foreach ($GLOBALS['runApartLeft'] ?? [] as $i => $pid) {
+        if (pcntl_waitpid($pid, $st, WNOHANG) !== 0) {
+            unset($GLOBALS['runApartLeft'][$i]);
+        }
+    }
     foreach ($GLOBALS['runLeft'] ?? [] as $i => $process) {
         if (empty(proc_get_status($process)['running'])) {
             proc_close($process);
@@ -336,9 +469,9 @@ function runLeftSweep(): void
 }
 
 /** @return array{0:int, 1:string, 2:string} */
-function run(array $command, int $timeout = 120, int $max = RUN_OUT_MAX): array
+function run(array $command, int $timeout = 120, int $max = RUN_OUT_MAX, ?callable $more = null): array
 {
-    return runAll([$command], $timeout, $max)[0];
+    return runAll([$command], $timeout, $max, $more)[0];
 }
 
 /** @return list<list<string>> tab-separated lines */
