@@ -1177,10 +1177,10 @@ function rsKopia(array $engine, array $settings): array
 /**
  * The server a backup place belongs to, as its last backup run left it (server/shares/*.cfg, server/settings.ini — read
  * only, every name in the shape of a share): its shares, each with how the engine kept it (mode off|snapshot|kopia,
- * partner: a partner office set), its VMs set to go to a partner, the host. For «Onto a new server» where this office has
- * no settings of its own — a new server that pulled the gone one's backup place. Settings, not results: said so there.
+ * partner: a partner office set), its VMs set to go to a partner or with an offsite source of their own, the host. For «Onto
+ * a new server» where this office has no settings of its own — a new server that pulled the gone one's backup place. Settings, not results: said so there.
  *
- * @return array{host: ?string, place: ?string, kopia: bool, shares: list<array{name: string, mode: string, partner: bool}>, vm_partner: list<string>}|null
+ * @return array{host: ?string, place: ?string, kopia: bool, shares: list<array{name: string, mode: string, partner: bool}>, vm_partner: list<string>, vm_kopia: list<string>}|null
  */
 function rsPackageSettings(string $dir): ?array
 {
@@ -1208,17 +1208,28 @@ function rsPackageSettings(string $dir): ?array
                      'partner' => trim((string) backupSetting($set, "share|$n", 'partner', '')) !== ''];
     }
     usort($shares, fn ($a, $b) => strnatcasecmp($a['name'], $b['name']));
-    $vms = [];
+    $kopia = in_array(strtolower((string) backupSetting($set, 'kopia', 'enabled', 'no')), ['yes', 'ja', '1', 'true'], true);
+    $vms = $vmKopia = [];
     foreach (array_keys($set) as $key) {
-        if (str_starts_with((string) $key, 'vm|') && trim((string) backupSetting($set, (string) $key, 'partner', '')) !== ''
-            && preg_match('/^[^\x00-\x1f\/]{1,128}$/uD', substr((string) $key, 3))) {
-            $vms[] = substr((string) $key, 3);
+        $key = (string) $key;
+        if (!str_starts_with($key, 'vm|') || !preg_match('/^[^\x00-\x1f\/]{1,128}$/uD', substr($key, 3))) {
+            continue;
+        }
+        if (trim((string) backupSetting($set, $key, 'partner', '')) !== '') {
+            $vms[] = substr($key, 3);
+        }
+        // a Kopia source of its own (.vms/<vm>): its folders are offsite also when their share is only local - not a folder in
+        // a share without snapshots, and with mode = off only its package goes there
+        $in = array_map(fn ($f) => explode('/', (string) $f)[0], $set[$key]['folder'] ?? []);
+        if ($kopia && backupSetting($set, $key, 'kopia', 'no') === 'yes' && backupSetting($set, $key, 'mode', 'snapshot') !== 'off'
+            && $in && !array_diff($in, array_column(array_filter($shares, fn ($x) => $x['mode'] !== 'off'), 'name'))) {
+            $vmKopia[] = substr($key, 3);
         }
     }
     $host = readJson("$dir/run.json")['host'] ?? null;
     $place = (string) backupSetting($set, 'general', 'dumps_share', '');
     return ['host' => is_string($host) && preg_match(RS_NAME_PATTERN, $host) ? $host : null, 'place' => preg_match(RS_SHARE_NAME, $place) ? $place : null,
-            'kopia' => in_array(strtolower((string) backupSetting($set, 'kopia', 'enabled', 'no')), ['yes', 'ja', '1', 'true'], true), 'shares' => $shares, 'vm_partner' => $vms];
+            'kopia' => $kopia, 'shares' => $shares, 'vm_partner' => $vms, 'vm_kopia' => $vmKopia];
 }
 
 /**

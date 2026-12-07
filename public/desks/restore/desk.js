@@ -2290,7 +2290,8 @@ function ticketBlock(box, p) {
  * What this server's shares and VMs leave on a new one. Here (settings of its own): what its backups made — a share or
  * VM comes back when a copy lives outside (offsite after a Kopia copy, a partner's newest copy, or what a partner keeps
  * of it); else it «comes back empty». On a new server that pulled the gone one's backup place (no settings here): its
- * shares as that server had them set (state.server.set — settings, said so), a restore ticket's units counting as kept.
+ * shares as that server had them set (state.server.set — settings, said so), a restore ticket's units and a VM's own
+ * offsite source (set.vm_kopia) counting as kept.
  * The backup place and the office's own share are step 3, never in the list.
  */
 function moveFacts() {
@@ -2312,7 +2313,7 @@ function moveFacts() {
   return {
     shares: set.shares.map((x) => x.name), kopia: !!set.kopia, asSet: { name: set.host || '?', when: state.run_time },
     lostShares: set.shares.filter((x) => x.name !== set.place && x.name !== 'UnraidSecretaryOffice' && !kept(x)).map((x) => x.name),
-    lostVms: vms().filter((v) => !(set.vm_partner || []).includes(v.name) && !ticket.has(`vm:${v.name}`)
+    lostVms: vms().filter((v) => !(set.vm_partner || []).includes(v.name) && !(set.vm_kopia || []).includes(v.name) && !ticket.has(`vm:${v.name}`)
       && !(v.folders || []).some((f) => kept(byName.get(f.share)))).map((v) => v.name),
   };
 }

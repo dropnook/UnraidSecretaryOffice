@@ -48795,7 +48795,9 @@ function testRestoreMoveGuide(): void
     }
     file_put_contents("$tmp/server/settings.ini", "[general]\ndumps_share = UnraidSecretaryOffice\n[kopia]\nenabled = yes\n"
         . "[share \"appdata\"]\nmode = snapshot\npartner = d3f98770\n[share \"domains\"]\nmode = snapshot\n[share \"nextcloud\"]\nmode = kopia\n"
-        . "[share \"odd\"]\nmode = weird\n[share \"../x\"]\nmode = kopia\n[vm \"uso-vm-agent\"]\npartner = d3f98770\n[vm \"plain\"]\nmode = snapshot\n");
+        . "[share \"odd\"]\nmode = weird\n[share \"../x\"]\nmode = kopia\n[vm \"uso-vm-agent\"]\npartner = d3f98770\n[vm \"plain\"]\nmode = snapshot\n"
+        . "[vm \"Win 11\"]\nkopia = yes\nfolder = domains/Win 11\n[vm \"off\"]\nmode = off\nkopia = yes\nfolder = domains/off\n"
+        . "[vm \"not\"]\nkopia = no\nfolder = domains/not\n[vm \"none\"]\nkopia = yes\n[vm \"unsnapped\"]\nkopia = yes\nfolder = domains/a\nfolder = Filme/a\n");
     file_put_contents("$tmp/server/run.json", json_encode(['host' => 'Tower', 'run' => '20261028-1338']));
     $set = rsPackageSettings("$tmp/server");
     same('move guide: the gone server\'s shares — its cfg files and settings.ini, each with its mode and whether a partner keeps it; never a name out of shape',
@@ -48803,7 +48805,9 @@ function testRestoreMoveGuide(): void
             ['name' => 'appdata', 'mode' => 'snapshot', 'partner' => true], ['name' => 'domains', 'mode' => 'snapshot', 'partner' => false],
             ['name' => 'Filme', 'mode' => 'off', 'partner' => false], ['name' => 'Fotos Ärger', 'mode' => 'off', 'partner' => false],
             ['name' => 'nextcloud', 'mode' => 'kopia', 'partner' => false], ['name' => 'odd', 'mode' => 'off', 'partner' => false]],
-         'vm_partner' => ['uso-vm-agent']], $set);
+         'vm_partner' => ['uso-vm-agent'], 'vm_kopia' => ['Win 11']], $set);
+    file_put_contents("$tmp/server/settings.ini", str_replace('enabled = yes', 'enabled = no', (string) file_get_contents("$tmp/server/settings.ini")));
+    same('move guide: Kopia switched off there - no VM\'s own source counts', [false, []], [rsPackageSettings("$tmp/server")['kopia'], rsPackageSettings("$tmp/server")['vm_kopia']]);
     unlink("$tmp/server/settings.ini");
     same('move guide: only the cfg files — every share «off», Kopia unknown as off', [['appdata', 'domains', 'Filme', 'Fotos Ärger'], ['off'], false, null],
         [array_column(rsPackageSettings("$tmp/server")['shares'], 'name'), array_values(array_unique(array_column(rsPackageSettings("$tmp/server")['shares'], 'mode'))),
@@ -48849,13 +48853,16 @@ function testRestoreMoveGuide(): void
                   ['name' => 'plain', 'folders' => [['share' => 'domains'] + $loc], 'at_partner' => []],
                   ['name' => 'shared', 'folders' => [['share' => 'domains', 'protection' => 'local', 'protection_note' => ['partners' => ['USOTest4']]]], 'at_partner' => []]]];
     $new = ['place' => ['share' => ''], 'engine' => ['kopia' => false], 'host' => 'Tower', 'shares' => [], 'shares_back' => [], 'run_time' => 1793191117,
-        'server' => ['set' => ['host' => 'Tower', 'place' => 'UnraidSecretaryOffice', 'kopia' => true, 'vm_partner' => ['agent'], 'shares' => [
+        'server' => ['set' => ['host' => 'Tower', 'place' => 'UnraidSecretaryOffice', 'kopia' => true, 'vm_partner' => ['agent'], 'vm_kopia' => ['own'], 'shares' => [
             ['name' => 'appdata', 'mode' => 'snapshot', 'partner' => true], ['name' => 'domains', 'mode' => 'snapshot', 'partner' => false],
             ['name' => 'Filme', 'mode' => 'off', 'partner' => false], ['name' => 'nextcloud', 'mode' => 'kopia', 'partner' => false],
             ['name' => 'media', 'mode' => 'snapshot', 'partner' => false], ['name' => 'UnraidSecretaryOffice', 'mode' => 'kopia', 'partner' => false]]]],
         'partners' => [['id' => 'abcd0123', 'kind' => 'ticket', 'name' => 'USOTest4', 'units' => [['unit' => 'place', 'snaps' => [['name' => 'x']]], ['unit' => 'share:media', 'snaps' => []]]]],
-        'vms' => [['name' => 'agent', 'folders' => [['share' => 'domains']]], ['name' => 'plain', 'folders' => [['share' => 'domains']]], ['name' => 'nc', 'folders' => [['share' => 'nextcloud']]]]];
-    file_put_contents("$tmp/in.json", json_encode(['here' => $here, 'new' => $new]));
+        'vms' => [['name' => 'agent', 'folders' => [['share' => 'domains']]], ['name' => 'plain', 'folders' => [['share' => 'domains']]], ['name' => 'nc', 'folders' => [['share' => 'nextcloud']]],
+                  ['name' => 'own', 'folders' => [['share' => 'domains']]]]];
+    $old = $new;                                       // a state from an office that doesn't know vm_kopia yet
+    unset($old['server']['set']['vm_kopia']);
+    file_put_contents("$tmp/in.json", json_encode(['here' => $here, 'new' => $new, 'old' => $old]));
     file_put_contents("$tmp/t.js", <<<'JS'
 const fs = require('fs');
 globalThis.OFFICE_DESK_TESTS = {};
@@ -48866,7 +48873,7 @@ globalThis.Office = { scope: () => T, t: T, el: () => ({}), store: () => null, d
 const r = OFFICE_DESK_TESTS.restore;
 const input = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
 const out = {};
-for (const k of ['here', 'new']) { r.setState(input[k]); out[k] = r.moveFacts(); }
+for (const k of ['here', 'new', 'old']) { r.setState(input[k]); out[k] = r.moveFacts(); }
 console.log(JSON.stringify(out));
 JS);
     $raw = (string) shell_exec(escapeshellarg($node) . ' ' . escapeshellarg("$tmp/t.js") . ' ' . escapeshellarg(OFFICE_WEB . '/desks/restore/desk.js') . ' ' . escapeshellarg("$tmp/in.json") . ' 2>&1');
@@ -48881,6 +48888,8 @@ JS);
     same('move guide page: a new server with the gone one\'s place — its shares as set there, Kopia and a partner kept, a ticket\'s unit kept, «as set» with its host and time',
         ['shares' => ['appdata', 'domains', 'Filme', 'nextcloud', 'media', 'UnraidSecretaryOffice'], 'kopia' => true, 'asSet' => ['name' => 'Tower', 'when' => 1793191117],
          'lostShares' => ['domains', 'Filme'], 'lostVms' => ['plain']], $r['new']);
+    same('move guide page: … a VM with an offsite source of its own in a share that is only local is not lost, a plain one is (a state without the list: both, as before)',
+        [['plain'], ['plain', 'own']], [$r['new']['lostVms'], $r['old']['lostVms']]);
 }
 
 /** Restore tickets: BLOCK-N and BLOCK-T, the code, the ticket pair, the cards — and a new server's pull through the ticket */
