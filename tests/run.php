@@ -9909,8 +9909,8 @@ SH);
     // --- engine 2.90: the backup place's copy leaves out this server's working data - Mr. Restori's restore folder in
     // the office's share; the packages (backup/) stay in. Part of the share's wanted policy, in the shape its source needs
     $office = 'INV_LOCS[UnraidSecretaryOffice]="master|zfs|master/UnraidSecretaryOffice|"$\'\n\'"mother|zfs|mother/UnraidSecretaryOffice|"$\'\n\'; ';
-    same('the place (2.90): the restore folder in the office\'s share is left out of its copy - as written in one piece, per base split; nothing for another share, nothing when the place lies in another share',
-        ['/restore/', '/restore/', '/master/lost+found/ /master/restore/ /mother/lost+found/ /mother/restore/', '', ''],
+    same('the place (2.90): the restore folder in the office\'s share is left out of its copy (beside the package of the VM with a source of its own) - as written in one piece, per base split; nothing for another share, nothing when the place lies in another share',
+        ['/restore/', '/backup/vms/Windows11_Gaming/ /restore/', '/master/backup/vms/Windows11_Gaming/ /master/lost+found/ /master/restore/ /mother/backup/vms/Windows11_Gaming/ /mother/lost+found/ /mother/restore/', '', ''],
         [$sh("$single kopia_place_rules UnraidSecretaryOffice"),
          str_replace("\n", ' ', $sh("$single $office INV_LAYOUT[UnraidSecretaryOffice]=single; kopia_want_ignores share UnraidSecretaryOffice")),
          str_replace("\n", ' ', $sh("$single $office INV_LAYOUT[UnraidSecretaryOffice]=split; kopia_want_ignores share UnraidSecretaryOffice")),
@@ -10110,7 +10110,7 @@ SH);
     // (2.90, review S5) Kopia did not answer before: nothing more is asked of it in this run - that is the cause to name
     $out = $sh($split . sprintf($align, 'split') . $stubs . ' kopia_silent_mark 300 "policy set"; kopia_share_one domains; rm -f "$(kopia_silent_file)"');
     same('layout rules (2.90): Kopia not answering - the share is held and the error names that as the cause',
-        [false, true, true], [str_contains($out, 'UPLOAD'), str_contains($out, "HELD domains\n"),
+        [false, true, true], [str_contains($out, 'UPLOAD'), str_contains($out, 'HELD domains'),
          str_contains($out, "ERROR: Kopia: 'domains' skipped - Kopia did not answer, so its ignore rules could not be set for how it is put together now (split)")], $out);
     $sets();
     $sets();
@@ -10155,7 +10155,7 @@ function testBackupKopiaItems(): void
         $sh('new.ini', 'kopia_item_parts app nextcloud'));
     same('items: a VM\'s package', "domains|Win 11\nUnraidSecretaryOffice|backup/vms/Win_11", $sh('new.ini', 'kopia_item_parts vm "Win 11"'));
     same('items: the share leaves their folders out, besides its own rules', "/kopia/\n/myapp/\n/nextcloud/", $sh('new.ini', 'kopia_want_ignores share appdata'));
-    same('items: the backup place leaves their packages out', "/backup/apps/my_app/\n/backup/apps/nextcloud/\n/backup/vms/Win_11/",
+    same('items: the backup place leaves their packages out (and, 2.90, Mr. Restori\'s restore folder)', "/backup/apps/my_app/\n/backup/apps/nextcloud/\n/backup/vms/Win_11/\n/restore/",
         $sh('new.ini', 'kopia_want_ignores share UnraidSecretaryOffice'));
     same('items: a split share gets a rule per base - its own rule relative to the share too (2.86.1)', "/disk1/kopia/\n/disk1/myapp/\n/disk1/nextcloud/\n/maple/kopia/\n/maple/myapp/\n/maple/nextcloud/",
         $sh('new.ini', 'INV_LAYOUT[appdata]=split; INV_LOCS[appdata]="maple|zfs|x|"$\'\\n\'"disk1|btrfs|/mnt/disk1|appdata"; kopia_want_ignores share appdata'));

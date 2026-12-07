@@ -4882,7 +4882,8 @@ kopia_item_one() {
     fi
     # 2.86.1: its own ignore rules in the shape tonight's source needs (a part in a share mounted split lies below
     # <share>/<base>/) - never uploaded with them not in force
-    if ! layout_policy_align "$t" "$n" "$cp"; then
+    # (a storage that takes nothing, 2.68: nothing more is asked of Kopia - kopia_one says so and leaves the source out)
+    if [[ -z "$KOPIA_STALLED" ]] && ! layout_policy_align "$t" "$n" "$cp"; then
         layout_refused_say "$t '$n'" "its source"
         kopia_skip "$key"; return 0
     fi
@@ -4915,7 +4916,8 @@ kopia_share_one() {
     fi
     # 2.86.1: the ignore rules in the shape tonight's source needs (lib/common.sh layout_policy_align) - a share put
     # together differently now (split: one subfolder per base) would otherwise send what its rules leave out
-    if ! layout_policy_align share "$s" "$cp"; then
+    # (a storage that takes nothing, 2.68: nothing more is asked of Kopia - kopia_one says so and leaves the source out)
+    if [[ -z "$KOPIA_STALLED" ]] && ! layout_policy_align share "$s" "$cp"; then
         layout_refused_say "'$s'" "it" " (${SHARE_MOUNTED[$s]})"
         kopia_skip "$s"; return 0
     fi
