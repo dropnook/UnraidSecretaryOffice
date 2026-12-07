@@ -90,7 +90,7 @@ putenv('OFFICE_GDB_DIR=' . TESTS_RUN_DIR . '/gdb');            // Jack Streamer'
 // Unraid's emcmd (it sends emhttpd a form — Jack Emby's «Switch the mover schedule off…») is never run by a test: any call
 // that names no stand-in of its own finds nothing here and is refused (jack-mover.php)
 putenv('OFFICE_EMCMD_BIN=' . TESTS_RUN_DIR . '/no-emcmd');
-putenv('OFFICE_LSBLK=' . TESTS_RUN_DIR . '/no-lsblk.json');           // the USB disks (targetUsbDisks()): none, whatever is plugged into the test server
+putenv('OFFICE_DEV_DISK=' . TESTS_RUN_DIR . '/no-dev-disk');          // the plugged backup disks (targetPlugged()): none, whatever is plugged into the test server
 require dirname(__DIR__) . '/agent/agent.php';
 date_default_timezone_set('Europe/Zurich');
 
@@ -36933,10 +36933,10 @@ function testAdvisorSecrets(): void
     same('lock create: the bucket asked again first, Kopia told to extend the locks, the facts say so (for the sheet)',
         [2, 'maintenance set --extend-object-locks=true', ['mode' => 'COMPLIANCE', 'days' => 30, 'extend' => true]],
         [count($requests), trim((string) @file_get_contents("$tmp/maint.txt")), $lockAnswer['facts']['lock'] ?? null]);
-    $connectLock = advisorKopiaLock("$bin/docker", 'kopia-standin', null);
+    $connectLock = advisorKopiaLock("$bin/docker", 'kopia-standin', null, [], []);
     unlink("$tmp/locked");
     same('lock connect: an existing repository\'s lock read from its format, whether Kopia extends it from its maintenance',
-        [['mode' => 'COMPLIANCE', 'days' => 30, 'extend' => true], ['mode' => null]], [$connectLock, advisorKopiaLock("$bin/docker", 'kopia-standin', null)]);
+        [['mode' => 'COMPLIANCE', 'days' => 30, 'extend' => true], ['mode' => null]], [$connectLock, advisorKopiaLock("$bin/docker", 'kopia-standin', null, [], [])]);
     // … and a bucket that says no on the second look: nothing created
     $bucketSays = ['status' => 404, 'headers' => [], 'error' => null, 'body' => '<Error><Code>ObjectLockConfigurationNotFoundError</Code></Error>'];
     @unlink("$tmp/args.txt");
@@ -76759,6 +76759,12 @@ function testTargetsKopiaCalls(): void
                         }
                     }
                 }
+                // ... and an exec list that ENDS with 'kopia' (the rest merged on later: array_merge([…, 'kopia'], $cfg, …)) is
+                // a call the net above cannot read - never written that way (review piece 3, S5)
+                if ($php && preg_match('/,\s*\'kopia\'\s*[\])]/', $l) && preg_match('/\'exec\'|array_merge/', $l)) {
+                    $seen++;
+                    $hit = true;
+                }
                 if ($hit && !$allowed($f, $l)) {
                     $bad[] = basename($f) . ':' . ($i + 1);
                 }
@@ -76834,10 +76840,30 @@ function testTargetsKopiaCalls(): void
         '$d = run([\'docker\', \'exec\', $c, \'kopia\', ...$cfg, \'policy\', \'show\']);',           // 5 fine
         '$e = finding(\'kopia\', $level, true, [\'name\' => \'kopia\'], \'apps\');',                 // 6 fine: no exec
         '$g = run([\'sh\', \'-c\', "docker exec $c kopia cache clear"]);',                           // 7 a shell string
+        '$h = run(array_merge([\'docker\', \'exec\', $c, \'kopia\'], $cfg, [\'snapshot\', \'list\']));',  // 8 the list ends with kopia
     ]) . "\n");
     same('kopia calls: the wide net catches another container variable, a continuation line, sh -c and a PHP file anywhere - and leaves comments, kopia_x and other uses of the word alone',
-        [['x.sh:2', 'x.sh:3', 'x.sh:4'], ['y.php:3', 'y.php:4', 'y.php:7']], [$scan(["$tmp/x.sh"])[0], $scan(["$tmp/y.php"])[0]]);
+        [['x.sh:2', 'x.sh:3', 'x.sh:4'], ['y.php:3', 'y.php:4', 'y.php:7', 'y.php:8']], [$scan(["$tmp/x.sh"])[0], $scan(["$tmp/y.php"])[0]]);
     exec('rm -rf ' . escapeshellarg($tmp));
+
+    // review piece 3, S5: no helper defaults to «main» - whoever calls names the config argument and the cache (both from
+    // targetKopiaArgs(): one value, never the one without the other), and rsKopiaRun() takes them from its context alone
+    $defaults = [];
+    foreach ($agent as $f) {
+        foreach (file($f, FILE_IGNORE_NEW_LINES) ?: [] as $i => $l) {
+            // drillKopiaCmd() may: «main» is the only repository the drill reads, and its own fresh cache travels with every
+            // call whatever the config ($env of a *Launch() is a process environment, no Kopia cache)
+            if (preg_match('/^\s*function\s+(?!drillKopiaCmd\b)\w+\(.*array \$cfg = \[\]/', $l) || preg_match('/^\s*function\s+\w*Kopia\w*\(.*array \$env = \[\]/', $l)) {
+                $defaults[] = basename($f) . ':' . ($i + 1);
+            }
+        }
+    }
+    $paths = (string) file_get_contents(OFFICE_DIR . '/agent/desks/restore-paths.php');
+    same('kopia calls (office): no function in agent/ defaults its config argument or its cache to «main»\'s; rsKopiaRun() has no config parameter of its own; the pair comes from targetKopiaArgs()',
+        [[], true, [['cfg' => [], 'env' => [], 'file' => null], ['cfg' => ['--config-file=/config/uso-5e5e0001.config'], 'env' => ['-e', 'KOPIA_CACHE_DIRECTORY=/cache/uso-5e5e0001'], 'file' => '/config/uso-5e5e0001.config'],
+          ['cfg' => ['--config-file=/config/uso-ro-5e5e0001.config'], 'env' => ['-e', 'KOPIA_CACHE_DIRECTORY=/cache/uso-ro-5e5e0001'], 'file' => '/config/uso-ro-5e5e0001.config']]],
+        [$defaults, str_contains($paths, 'function rsKopiaRun(array $k, int $uid, array $args, int $wait = 120): array'),
+         [targetKopiaArgs(null), targetKopiaArgs('5e5e0001'), targetKopiaArgs('5e5e0001', true)]]);
 
     $adv = (string) file_get_contents(OFFICE_DIR . '/agent/desks/advisor.php');
     check('kopia calls (office): the Consultant\'s stdin script takes the config argument among its arguments (advisorKopiaSpec)',
@@ -78004,7 +78030,7 @@ function testTargetDisk(): void
     $rel = "$tmp/rel";
     $rroot = "$rel/targets";
     $rub = "$rel/data/unraid-backup";
-    foreach (["$rel/bin", "$rroot/aaaa0001", "$rroot/aaaa0002", "$rroot/aaaa0003", "$rroot/aaaa0004", "$rub/state/target-aaaa0001", "$rub/state/target-aaaa0002"] as $d) {
+    foreach (["$rel/bin", "$rroot/aaaa0001", "$rroot/aaaa0002", "$rroot/aaaa0003", "$rroot/aaaa0004", "$rroot/aaaa0005", "$rub/state/target-aaaa0001", "$rub/state/target-aaaa0002", "$rub/state/target-aaaa0005"] as $d) {
         @mkdir($d, 0700, true);
     }
     // umount: aaaa0003 and aaaa0004 are busy (only -l lets them go); pgrep: a Kopia works through aaaa0004's config file
@@ -78016,11 +78042,15 @@ function testTargetDisk(): void
         chmod("$rel/bin/$b", 0755);
     }
     file_put_contents("$rub/targets.ini", "[target \"aaaa0003\"]\nkind = usb\nconfig = /config/uso-aaaa0003.config\n[target \"aaaa0004\"]\nkind = usb\nconfig = /config/uso-aaaa0004.config\n");
-    file_put_contents("$rel/mounts", implode('', array_map(fn ($i) => "/dev/sdx$i $rroot/aaaa000$i xfs rw 0 0\n", [1, 2, 3, 4])) . "/dev/sdz1 /elsewhere xfs rw 0 0\n");
+    file_put_contents("$rel/mounts", implode('', array_map(fn ($i) => "/dev/sdx$i $rroot/aaaa000$i xfs rw 0 0\n", [1, 2, 3, 4])) . "/dev/sdx5 $rroot/aaaa0005 xfs ro 0 0\n/dev/sdz1 /elsewhere xfs rw 0 0\n");
+    // aaaa0005 (review piece 3, S4): held SHARED - a reader (Mr. Restori's list, a restore from the disk)
+    touch("$rub/state/target-aaaa0005/busy");
+    $reader = proc_open(['flock', '-s', "$rub/state/target-aaaa0005/busy", 'sleep', '296'], [['file', '/dev/null', 'r'], ['file', '/dev/null', 'w'], ['file', '/dev/null', 'w']], $rp);
     touch("$rub/state/target-aaaa0001/busy");
     touch("$rub/state/target-aaaa0002/busy");
     $holder = proc_open(['flock', "$rub/state/target-aaaa0001/busy", 'sleep', '297'], [['file', '/dev/null', 'r'], ['file', '/dev/null', 'w'], ['file', '/dev/null', 'w']], $hp);
-    for ($i = 0; $i < 50 && trim((string) shell_exec('flock -n ' . escapeshellarg("$rub/state/target-aaaa0001/busy") . ' true; echo $?')) === '0'; $i++) {
+    for ($i = 0; $i < 50 && (trim((string) shell_exec('flock -n ' . escapeshellarg("$rub/state/target-aaaa0001/busy") . ' true; echo $?')) === '0'
+        || trim((string) shell_exec('flock -n ' . escapeshellarg("$rub/state/target-aaaa0005/busy") . ' true; echo $?')) === '0'); $i++) {
         usleep(100000);
     }
     $out = trim((string) shell_exec('USO_TARGETS_ROOT=' . escapeshellarg($rroot) . ' bash -c ' . escapeshellarg('source ' . escapeshellarg(OFFICE_DIR . '/plugin/scripts/agent.sh')
@@ -78028,8 +78058,12 @@ function testTargetDisk(): void
         . escapeshellarg("$rel/data") . '; }; targets_release; echo "rc=$?"') . ' 2>&1'));
     proc_terminate($holder, SIGKILL);
     proc_close($holder);
-    exec('pkill -f ' . escapeshellarg('^sleep 297$') . ' 2>/dev/null');
+    proc_terminate($reader, SIGKILL);
+    proc_close($reader);
+    exec('pkill -f ' . escapeshellarg('^sleep 29[67]$') . ' 2>/dev/null');
     $rlog = (string) @file_get_contents("$rel/agent.log");
+    same('agent.sh targets_release (review piece 3, S4): a target a READER holds (the lock shared) is left alone as well - no umount, its folder stays, said in the log',
+        [true, true, false], [is_dir("$rroot/aaaa0005"), str_contains($rlog, 'the backup target aaaa0005 is in use'), (bool) array_filter(@file("$rel/calls", FILE_IGNORE_NEW_LINES) ?: [], fn ($l) => str_contains($l, 'aaaa0005'))]);
     same('agent.sh targets_release (B1): a target someone holds (its busy lock) is left alone - no umount at all; a free one unmounted, its folder gone; a busy one detached '
         . 'only when no Kopia works through its config file, its folder kept; one with a Kopia still at work stays mounted; nothing elsewhere touched',
         ['rc=0', ['umount aaaa0002', 'busy aaaa0003', 'pgrep --config-file=/config/uso-aaaa0003\\.config( |$)', 'umount -l aaaa0003', 'busy aaaa0004', 'pgrep --config-file=/config/uso-aaaa0004\\.config( |$)'],
@@ -78251,6 +78285,13 @@ function testRestoreTargets(): void
     $writer = targetBusyTake($id, $ctx);
     same('restore targets: two readers share a target\'s lock; a writer is refused meanwhile and the engine\'s own test («busy?») sees them',
         [true, true, '1', null], [is_resource($a), is_resource($b), $engineSees, $writer]);
+    // a child never inherits the hold (review piece 3, nit: a job launched while a target is open would keep it for its whole life)
+    $child = proc_open(['sleep', '5'], [['file', '/dev/null', 'r'], ['file', '/dev/null', 'w'], ['file', '/dev/null', 'w']], $cp);
+    $cpid = is_resource($child) ? proc_get_status($child)['pid'] : 0;
+    $inherited = array_filter(glob("/proc/$cpid/fd/*") ?: [], fn ($l) => str_ends_with((string) @readlink($l), "/target-$id/busy"));
+    proc_terminate($child, SIGKILL);
+    proc_close($child);
+    same('restore targets: a process started while a target is held does not inherit the hold (the lock file is opened close-on-exec)', [true, []], [$cpid > 0, array_values($inherited)]);
     targetBusyShareFree($a, $id, $ctx);
     targetBusyShareFree($b, $id, $ctx);
     $writer = targetBusyTake($id, $ctx);
@@ -78259,7 +78300,7 @@ function testRestoreTargets(): void
     fclose($writer);
     file_put_contents("$tmp/ro-mounts", "/dev/sdx1 /a xfs rw,noatime 0 0\n/dev/sdx2 /b xfs ro,noatime 0 0\n");
     same('restore targets: whether a mount is read-only - /proc/mounts\' word', [false, true, false],
-        [targetMountReadOnly('/a', ['mounts' => "$tmp/ro-mounts"]), targetMountReadOnly('/b', ['mounts' => "$tmp/ro-mounts"]), targetMountReadOnly('/c', ['mounts' => "$tmp/ro-mounts"])]);
+        [targetMountIsReadOnly('/a', ['mounts' => "$tmp/ro-mounts"]), targetMountIsReadOnly('/b', ['mounts' => "$tmp/ro-mounts"]), targetMountIsReadOnly('/c', ['mounts' => "$tmp/ro-mounts"])]);
 
     // --- stand-ins: docker (exec only; -e reaches the command), Kopia (answers by its config file), the disk
     file_put_contents("$tmp/bin/docker", "#!/bin/bash\n[[ \"\$1\" == exec ]] || exit 1\nshift\n"
@@ -78279,11 +78320,19 @@ function testRestoreTargets(): void
     foreach (['docker', 'cat', 'stat', 'kopia'] as $bin) {
         chmod("$tmp/bin/$bin", 0755);
     }
+    // the host's mount tools: stand-ins that only note the call (this fixture's disk stays «mounted read-only» throughout;
+    // testRestoreTargetsFlows() has a disk that really comes and goes)
+    @mkdir("$tmp/sbin", 0700);
+    foreach (['mount', 'umount', 'sync'] as $bin) {
+        file_put_contents("$tmp/sbin/$bin", "#!/bin/bash\necho \"$bin \$*\" >> '$tmp/disk.txt'\n");
+        chmod("$tmp/sbin/$bin", 0755);
+    }
+    $ctx['bin'] = "$tmp/sbin";
     file_put_contents("$tmp/repoid", $repo);
     file_put_contents("$tmp/snaps.json", (string) json_encode($snaps));
     touch("$tmp/dev-sdx1");
     symlink("$tmp/dev-sdx1", "$tmp/uuid/$uuid");
-    file_put_contents("$tmp/mounts", "rootfs / rootfs rw 0 0\n$tmp/dev-sdx1 $tmp/root/$id xfs rw,noatime 0 0\n");
+    file_put_contents("$tmp/mounts", "rootfs / rootfs rw 0 0\n$tmp/dev-sdx1 $tmp/root/$id xfs ro,noatime 0 0\n");
     $other = str_repeat('f', 16);
     file_put_contents("$tmp/root/$id/" . TARGET_MARKER, (string) json_encode(['v' => 1, 'id' => $id, 'mode' => 'kopia', 'server_id' => $other, 'server_name' => 'OldBox', 'created' => '2026-11-30T10:00', 'repo' => $repo]));
     $lsblk = (string) json_encode(['blockdevices' => [['name' => 'sdx', 'path' => '/dev/sdx', 'type' => 'disk', 'tran' => 'usb', 'size' => 4000000000000, 'rm' => false, 'model' => 'Elements',
@@ -78334,6 +78383,9 @@ function testRestoreTargets(): void
             [2, true, []],
             [count($connects), !array_filter($connects, fn ($l) => !str_contains($l, ' --readonly ') || !str_contains($l, "--path=/uso-targets/$id/" . TARGET_REPO_DIR) || !str_contains($l, '--persist-credentials')),
              array_values(array_filter($calls, fn ($l) => !str_starts_with($l, "cfg=/config/uso-ro-$id.config cache=/cache/uso-ro-$id ")))]);
+        same('restore targets: connected already - a second «Connect» is refused with its own word, the working connection stays (never dropped for an unproven password); that password is used up',
+            ['restore_target_connected', [$id], []],
+            [$try(fn () => rstConnect(['disk' => $uuid, 'secret_ref' => $secret('wrong pony')], "$tmp/inbox")), array_keys(rstRead()['connections']), glob("$tmp/inbox/*") ?: []]);
         $c = rstRead()['connections'][$id] ?? [];
         same('restore targets: remembered in HIS note (repository id, the disk, whose it was) - targets.ini never written, no password anywhere in his note',
             [$repo, $uuid, 'OldBox', $other, false, false],
@@ -78444,9 +78496,444 @@ function testRestoreTargets(): void
     same('restore targets: his code asks Kopia for nothing that writes to a repository; its one connect is --readonly; disconnect only through his own uso-ro config',
         [[], 1, true, true],
         [$writes[1], substr_count($code, "'connect', 'filesystem'"), (bool) preg_match("/\\['connect', 'filesystem', \"--path=\\\$path\", '--readonly'/", $code),
-         substr_count($code, "'repository', 'disconnect'") === 3 && substr_count($code, 'targetKopiaConfig($id, true)') >= 2]);
+         substr_count($code, "'repository', 'disconnect'") === 3 && substr_count($code, 'targetKopiaArgs($id, true)') === 2]);
+    $main = (string) file_get_contents(OFFICE_DIR . '/agent/desks/restore.php');
+    same('restore targets (review piece 3, S8): the state scan and the hiring question never run lsblk - the plugged disks come from the device links; a look at the disks only on the three clicks (look, connect, take over)',
+        [0, 3, 1, 1, 0],
+        [substr_count($code, 'targetUsbDisks('), substr_count($code, 'targetLookDisks('), substr_count($code, 'targetPlugged('), substr_count($main, 'targetPlugged('), substr_count($main, 'targetUsbDisks(')]);
+    $diskCalls = @file("$tmp/disk.txt", FILE_IGNORE_NEW_LINES) ?: [];
+    same('restore targets: a reader\'s read-only mount is let go without a sync, and only when it was the last reader', [true, false],
+        [in_array("umount $tmp/root/$id", $diskCalls, true), (bool) array_filter($diskCalls, fn ($l) => str_starts_with($l, 'sync'))]);
     $api = (string) file_get_contents(OFFICE_DIR . '/src/api.php');
     same('restore targets: the two actions that take the repository\'s password may carry a secret (through RAM) - no other of his', 2, preg_match_all("/'restore\\.[a-z_]+'/", (string) (preg_match('/const OFFICE_SECRET_ACTIONS = \\[[^\\]]*\\];/', $api, $m) ? $m[0] : '')));
+    exec('rm -rf ' . escapeshellarg($tmp));
+}
+
+/**
+ * 2.0.0 piece 3, the review's paths (S1-S4, S6-S9) with a disk that really comes and goes: stand-ins for the host's
+ * mount tools move the «disk» (a folder) into the mount point and out again and keep the mounts file; docker and Kopia
+ * as in testRestoreTargets() plus top, a restore (one that hangs on request), the maintenance owner.
+ */
+function testRestoreTargetsFlows(): void
+{
+    $tmp = (string) realpath(sys_get_temp_dir()) . '/office-tests-rsflows-' . getmypid();
+    exec('rm -rf ' . escapeshellarg($tmp));
+    $id = '7e57a002';
+    $uuid = 'cccc-dddd';
+    $repo = str_repeat('ab', 16);
+    $other = str_repeat('f', 16);
+    foreach (["$tmp/bin", "$tmp/sbin", "$tmp/inner", "$tmp/config", "$tmp/inbox", "$tmp/root", "$tmp/disk/" . TARGET_REPO_DIR, "$tmp/uuid", "$tmp/state", "$tmp/kopia", "$tmp/data/restore",
+              "$tmp/restore", "$tmp/devdisk/by-label", "$tmp/devdisk/by-uuid", "$tmp/sys", "$tmp/devices/pci0/usb2/2-1/block/sdx/dev-sdx1", "$tmp/devices/pci0/ata1/block/sdy/dev-sdy1"] as $d) {
+        @mkdir($d, 0700, true);
+    }
+    $markerOld = (string) json_encode(['v' => 1, 'id' => $id, 'mode' => 'kopia', 'server_id' => $other, 'server_name' => 'OldBox', 'created' => '2026-11-30T10:00', 'repo' => $repo]);
+    file_put_contents("$tmp/disk/" . TARGET_MARKER, $markerOld);
+    // the host's mount tools: the disk is the folder $tmp/disk - mounted = moved to the mount point, with its line in the mounts file
+    file_put_contents("$tmp/sbin/mount", "#!/bin/bash\necho \"mount \$4\" >> '$tmp/disk.txt'\n[[ -f '$tmp/mount-fails' ]] && exit 32\nrmdir \"\$6\" && mv '$tmp/disk' \"\$6\" || exit 1\n"
+        . "m=rw; [[ \",\$4,\" == *,ro,* ]] && m=ro\necho \"\$5 \$6 xfs \$m,noatime 0 0\" >> '$tmp/mounts'\n");
+    file_put_contents("$tmp/sbin/umount", "#!/bin/bash\nl=''; [[ \"\$1\" == -l ]] && { l=' -l'; shift; }\necho \"umount\$l\" >> '$tmp/disk.txt'\n[[ -z \"\$l\" && -f '$tmp/umount-busy' ]] && exit 32\n"
+        . "grep -v \" \$1 xfs \" '$tmp/mounts' > '$tmp/mounts.new'; mv '$tmp/mounts.new' '$tmp/mounts'\nmv \"\$1\" '$tmp/disk' && mkdir \"\$1\"\n");
+    file_put_contents("$tmp/sbin/sync", "#!/bin/bash\necho sync >> '$tmp/disk.txt'\n");
+    // docker: exec (-e reaches the command) and top (the «container's» processes: the restore a stopped job left)
+    file_put_contents("$tmp/bin/docker", "#!/bin/bash\nif [[ \"\$1\" == top ]]; then echo 'PID COMMAND'; ps -eo pid=,args= | grep -F '$tmp/inner/kopia' | grep -v grep | sed 's#/bin/bash ##'; exit 0; fi\n"
+        . "[[ \"\$1\" == exec ]] || exit 1\nshift\n"
+        . "while :; do case \"\$1\" in -i) shift;; -u) shift 2;; -e) export \"\$2\"; shift 2;; *) break;; esac; done\nshift\nPATH=\"$tmp/bin:\$PATH\" exec \"\$@\"\n");
+    file_put_contents("$tmp/bin/cat", "#!/bin/bash\nexec /bin/cat \"\${1/#\\/uso-targets/$tmp/root}\"\n");
+    file_put_contents("$tmp/bin/stat", "#!/bin/bash\necho 0\n");
+    file_put_contents("$tmp/inner/kopia", "#!/bin/bash\nexec 9<>'$tmp/fifo'\nread -t 120 -u 9\n");
+    file_put_contents("$tmp/bin/kopia", "#!/bin/bash\ncfg=''; path=''; args=()\nfor a in \"\$@\"; do case \"\$a\" in --config-file=*) cfg=\"\${a#--config-file=}\";; --path=*) path=\"\${a#--path=}\"; args+=(\"\$a\");; *) args+=(\"\$a\");; esac; done\n"
+        . "echo \"cfg=\$cfg cache=\$KOPIA_CACHE_DIRECTORY \${args[*]}\" >> '$tmp/kopia.txt'\nb=\"$tmp/kopia/\$(basename \"\$cfg\")\"\n"
+        . "case \"\${args[*]}\" in\n"
+        . "'repository connect filesystem'*) [[ \"\$KOPIA_PASSWORD\" == 'right horse' ]] || { echo 'invalid repository password'; exit 1; }\n"
+        . "  ro=false; [[ \" \${args[*]} \" == *' --readonly '* ]] && ro=true\n"
+        . "  printf '{\"uniqueIDHex\":\"%s\",\"clientOptions\":{\"hostname\":\"newbox\",\"username\":\"root\",\"readonly\":%s},\"storage\":{\"type\":\"filesystem\",\"config\":{\"path\":\"%s\"}}}' \"\$(/bin/cat '$tmp/repoid')\" \"\$ro\" \"\$path\" > \"\$b.status\"\n"
+        . "  touch \"$tmp/config/\$(basename \"\$cfg\")\"\n  [[ -f '$tmp/at-connect' ]] && . '$tmp/at-connect'; true;;\n"
+        . "'repository status --json') [[ -f \"\$b.status\" ]] && /bin/cat \"\$b.status\" || exit 1;;\n"
+        . "'repository disconnect') rm -f \"\$b.status\" \"$tmp/config/\$(basename \"\$cfg\")\";;\n"
+        . "'maintenance set --owner='*) [[ -f '$tmp/owner-fails' ]] && exit 1\n"
+        . "  { grep -c '$id' '$tmp/targets.ini'; grep -o '\"server_id\":\"[^\"]*\"' '$tmp/root/$id/" . TARGET_MARKER . "'; } > '$tmp/owner-saw' 2>&1; true;;\n"
+        . "*'snapshot list --all --json') /bin/cat '$tmp/snaps.json';;\n"
+        . "*'snapshot list '*' --json') /bin/cat '$tmp/snaps-one.json';;\n"
+        . "'show '*) /bin/cat '$tmp/show.json';;\n"
+        . "'snapshot restore '*) d=\"\${args[-1]/#\\/uso-restore/$tmp/restore}\"\n"
+        . "  if [[ -f '$tmp/restore-hangs' ]]; then '$tmp/inner/kopia' \"\$@\" >/dev/null 2>&1 & disown; exec sleep 120; fi\n"
+        . "  if [[ -d '$tmp/place-template' ]]; then cp -r '$tmp/place-template' \"\$d\"; else mkdir -p \"\$d\"; fi; echo restored;;\n"
+        . "*) exit 9;;\nesac\n");
+    foreach (["$tmp/bin/docker", "$tmp/bin/cat", "$tmp/bin/stat", "$tmp/bin/kopia", "$tmp/inner/kopia", "$tmp/sbin/mount", "$tmp/sbin/umount", "$tmp/sbin/sync"] as $bin) {
+        chmod($bin, 0755);
+    }
+    posix_mkfifo("$tmp/fifo", 0600);
+    file_put_contents("$tmp/repoid", $repo);
+    $placeOrigin = 'root@oldbox:/uso/UnraidSecretaryOffice';
+    $snap = fn (string $path, string $time, array $more = []) => ['id' => md5($path . $time), 'source' => ['host' => 'oldbox', 'userName' => 'root', 'path' => $path],
+        'startTime' => $time, 'rootEntry' => ['obj' => 'k' . md5($path), 'summ' => ['size' => 1000, 'files' => 3]]] + $more;
+    $placeSnap = $snap('/uso/UnraidSecretaryOffice', '2026-12-05T02:10:00Z', ['tags' => ['tag:uso-place' => '1', 'tag:uso-layout' => 'single']]);
+    $mediaSnap = $snap('/uso/Media', '2026-12-05T02:00:00Z', ['tags' => ['tag:uso-layout' => 'single']]);
+    $all = [$placeSnap, $mediaSnap, $snap('/uso/.apps/nextcloud', '2026-12-05T02:20:00Z'), $snap('/uso/_flash', '2026-12-05T02:40:00Z'),
+            $snap('/deep/er/Docs', '2026-12-05T02:00:00Z'), $snap('/uso/.hidden', '2026-12-05T02:00:00Z'),
+            ['id' => 'x1', 'source' => ['host' => 'pc', 'userName' => 'me', 'path' => '/home'], 'startTime' => '2026-12-05T02:00:00Z'],
+            ['id' => 'x2', 'source' => ['host' => 'pc', 'userName' => 'me', 'path' => '/home'], 'startTime' => '2026-12-06T02:00:00Z'],
+            ['id' => 'x3', 'source' => ['host' => '-opt', 'userName' => 'root', 'path' => '/uso/Media'], 'startTime' => '2026-12-06T02:00:00Z']];
+    file_put_contents("$tmp/snaps.json", (string) json_encode($all));
+    file_put_contents("$tmp/snaps-one.json", (string) json_encode([$placeSnap]));
+    touch("$tmp/dev-sdx1");
+    symlink("$tmp/dev-sdx1", "$tmp/uuid/$uuid");
+    file_put_contents("$tmp/mounts", "rootfs / rootfs rw 0 0\n");
+    file_put_contents("$tmp/var.ini", "regGUID=\"1234-5678-abcd-0123456789AB\"\n");
+    file_put_contents("$tmp/disks.ini", '');
+    // the device links (S8): the disk's partition by label and by uuid, on a USB bus; another labelled one on SATA
+    touch("$tmp/dev-sdy1");
+    symlink("$tmp/dev-sdx1", "$tmp/devdisk/by-label/USO-7e57");
+    symlink("$tmp/dev-sdx1", "$tmp/devdisk/by-uuid/$uuid");
+    symlink("$tmp/dev-sdy1", "$tmp/devdisk/by-label/USO-aaaa");
+    symlink("$tmp/dev-sdy1", "$tmp/devdisk/by-uuid/eeee-ffff");
+    symlink("$tmp/dev-sdx1", "$tmp/devdisk/by-label/Elements");
+    symlink("$tmp/devices/pci0/usb2/2-1/block/sdx/dev-sdx1", "$tmp/sys/dev-sdx1");
+    symlink("$tmp/devices/pci0/ata1/block/sdy/dev-sdy1", "$tmp/sys/dev-sdy1");
+    $lsblk = (string) json_encode(['blockdevices' => [['name' => 'sdx', 'path' => '/dev/sdx', 'type' => 'disk', 'tran' => 'usb', 'size' => 4000000000000, 'rm' => false, 'model' => 'Elements',
+        'serial' => 'S9', 'children' => [['name' => 'sdx1', 'path' => '/dev/sdx1', 'type' => 'part', 'fstype' => 'xfs', 'label' => 'USO-7e57', 'uuid' => $uuid, 'mountpoint' => null]]]]]);
+    $signals = [];
+    $ctx = ['root' => "$tmp/root", 'uuid_dir' => "$tmp/uuid", 'mounts' => "$tmp/mounts", 'var_ini' => "$tmp/var.ini", 'state' => "$tmp/state", 'bin' => "$tmp/sbin",
+            'dev_disk' => "$tmp/devdisk", 'sys_block' => "$tmp/sys", 'lsblk' => $lsblk, 'disks_ini' => "$tmp/disks.ini", 'markers' => [$uuid => "$tmp/disk"],
+            'kill' => function (int $pid, int $signal) use (&$signals): void {
+                $signals[] = $signal;
+                posix_kill($pid, SIGKILL);
+            }];
+    $saved = $GLOBALS['rs'];
+    $GLOBALS['rs']['data'] = "$tmp/data/restore";
+    $GLOBALS['rs']['job_file'] = "$tmp/data/restore-job.json";
+    $GLOBALS['rs']['docker'] = "$tmp/bin/docker";
+    $GLOBALS['rs']['targets_file'] = "$tmp/targets.ini";
+    $GLOBALS['rs']['target_ctx'] = $ctx;
+    $GLOBALS['rs']['target_kopia'] = ['enabled' => true, 'container' => 'kopia', 'running' => true, 'root' => null, 'docker' => null, 'config' => "$tmp/config",
+        'restore' => ['dest' => '/uso-restore', 'source' => "$tmp/restore"], 'targets' => ['host' => "$tmp/root", 'target' => '/uso-targets', 'rw' => true, 'slave' => true, 'ok' => true]];
+    unset($GLOBALS['rs']['target_open'], $GLOBALS['rs']['target_rows'], $GLOBALS['rs']['target_keep'], $GLOBALS['rs']['target_skipped']);
+    $secret = function (string $password) use ($tmp): string {
+        $ref = bin2hex(random_bytes(16));
+        file_put_contents("$tmp/inbox/$ref.secret", (string) json_encode(['password' => $password]));
+        chmod("$tmp/inbox/$ref.secret", 0600);
+        return $ref;
+    };
+    $try = function (callable $f): mixed {
+        try {
+            return $f();
+        } catch (Problem $p) {
+            return $p->key;
+        }
+    };
+    $mounted = fn (): ?string => preg_match('#^\S+ ' . preg_quote("$tmp/root/$id", '#') . ' xfs (r[ow]),#m', (string) file_get_contents("$tmp/mounts"), $m) ? $m[1] : null;
+    $diskLog = function () use ($tmp): array {
+        $l = @file("$tmp/disk.txt", FILE_IGNORE_NEW_LINES) ?: [];
+        @unlink("$tmp/disk.txt");
+        return $l;
+    };
+    $free = function () use ($id, $ctx): bool {
+        $h = targetBusyTake($id, $ctx);
+        if (is_resource($h)) {
+            targetBusyFree($h);
+            return true;
+        }
+        return false;
+    };
+    $markerDir = fn (): string => is_file("$tmp/disk/" . TARGET_MARKER) || is_dir("$tmp/disk/" . TARGET_MARKER) ? "$tmp/disk" : "$tmp/root/$id";
+    try {
+        // --- S8: plugged disks from the device links alone
+        same('restore flows (S8): the plugged backup disks from the device links - the labelled partition on a USB bus, by its uuid; a labelled one on another bus and another label are none; no links: none',
+            [[$uuid => true], []], [targetPlugged($ctx), targetPlugged(['dev_disk' => "$tmp/none"] + $ctx)]);
+        $st = rstState($GLOBALS['rs']['target_kopia'], [], []);
+        same('restore flows (S8): his page counts the plugged disk he has not looked at - without a look at any disk (nothing mounted, no call)', [1, null, []],
+            [$st['unknown'], $mounted(), $diskLog()]);
+
+        // --- connect: the disk mounted read-only for it and let go again
+        rstLook();
+        $diskLog();
+        same('restore flows: connect for restore - mounted read-only for it, and unmounted again when the call ends (no sync for a read-only mount)',
+            [['ok' => true, 'target' => "ro-$id"], ['mount noatime,nodev,nosuid,noexec,ro', 'umount'], null, true],
+            [rstConnect(['disk' => $uuid, 'secret_ref' => $secret('right horse')], "$tmp/inbox"), $diskLog(), $mounted(), $free()]);
+
+        // --- S6: a read/write mount somebody left
+        @mkdir("$tmp/root/$id", 0700);
+        exec(escapeshellarg("$tmp/sbin/mount") . ' -t xfs -o noatime ' . escapeshellarg("$tmp/dev-sdx1") . ' ' . escapeshellarg("$tmp/root/$id"));
+        $diskLog();
+        $reader = targetBusyShare($id, $ctx);
+        same('restore flows (S6): the disk found mounted read/write while another reader holds the target - refused, the mount left as it is',
+            ['restore_target_busy', 'rw', []], [$try(fn () => rstSources("ro-$id")), $mounted(), $diskLog()]);
+        targetBusyShareFree($reader, $id, $ctx);
+        same('restore flows (S6): ... the reader gone, the mount still read/write (a reader never unmounts a read/write mount)', ['rw', []], [$mounted(), $diskLog()]);
+        $list = rstSources("ro-$id");
+        same('restore flows (S6): nobody else holds it - the read/write mount is synced, taken down and put up read-only before anything is read; afterwards let go',
+            [['sync', 'umount', 'mount noatime,nodev,nosuid,noexec,ro', 'umount'], null], [$diskLog(), $mounted()]);
+
+        // --- the list: shapes, the count of what is not listed
+        same('restore flows: the list - only sources in the office\'s shape; the two that are not (one path level; a host that starts like an option) are counted, each once',
+            [['place', 'share', 'share', 'share', 'app', 'flash'], 2],
+            [array_map(fn ($r) => $r['kind'], array_values(array_filter($list['sources'], fn ($r) => $r['from'] === 'root@oldbox'))), $list['skipped']]);
+
+        // --- S9: where a target's source lands
+        $settings = ['general' => ['dumps_share' => ['UnraidSecretaryOffice']]];
+        $GLOBALS['rs']['settings'] = $settings;
+        $GLOBALS['rs']['ctx'] = [];
+        $row = fn (string $kind, string $root) => ['row' => ['kind' => $kind, 'root' => $root], 'restore' => ['source' => "$tmp/restore"]];
+        same('restore flows (S9): a target\'s source lands on the server by what it IS - a share and an app from a root of one level map to their share; the backup place (whatever its share is called), '
+            . 'the flash, a source from a deeper root and a share whose name starts with a dot are staged only',
+            ['/mnt/user/Media/a/b.txt', '/mnt/user/appdata/nc/config.php', null, null, null, null, null],
+            [rsKopiaLive('Media', 'a/b.txt', false, $settings, $row('share', '/uso')), rsKopiaLive('.apps/nc', 'appdata/nc/config.php', false, $settings, $row('app', '/uso')),
+             rsKopiaLive('OtherPlace', 'backup/apps/x', false, $settings, $row('place', '/uso')), rsKopiaLive('_flash', 'config/go', false, $settings, $row('flash', '/uso')),
+             rsKopiaLive('Docs', 'a.txt', false, $settings, $row('share', '/deep/er')), rsKopiaLive('.hidden', 'x/y', false, $settings, $row('share', '/uso')),
+             rsKopiaLive('Media', 'a/b.txt', false, $settings, $row('app', '/uso'))]);
+
+        // --- the plans of a target's snapshot
+        $stamp = '20261207-010203';
+        $plan = function (string $origin, string $snapshot, string $rel = '') use ($id, $stamp): array {
+            [$k, $source] = rsKopiaAsk([], ['target' => "ro-$id", 'origin' => $origin]);
+            return rstWith($k, fn () => rsPlanKopiaIn([], $stamp, [], $k, $source, $snapshot, $rel));
+        };
+        $p = $plan($placeOrigin, $placeSnap['id']);
+        $host = "$tmp/restore/$id-place-$stamp";
+        same('restore flows: the plan of a target\'s backup place - one Kopia step that names the target by its key only, into <id>-place-<time>; the plan says which target, whose, that it is the place and where it will lie',
+            [[], 'kopia', "ro-$id", $host, "/uso-restore/$id-place-$stamp", ["ro-$id", 'root@oldbox', $placeOrigin, true, $host, strtotime('2026-12-05T02:10:00Z')], 'note.kopia_target', 'after.kopia_place'],
+            [$p['blockers'], $p['steps'][0]['do'], $p['steps'][0]['target'], $p['steps'][0]['host'], $p['steps'][0]['dest'],
+             [$p['target']['target'], $p['target']['from'], $p['target']['origin'], $p['target']['place'], $p['target']['host'], $p['target']['time']], $p['notes'][0]['key'], $p['after'][0]['key']]);
+        same('restore flows: the plan left the target free again', [true, null], [$free(), $mounted()]);
+        file_put_contents("$tmp/snaps-one.json", (string) json_encode([['incompleteReason' => 'canceled'] + $placeSnap]));
+        $cut = $plan($placeOrigin, $placeSnap['id']);
+        file_put_contents("$tmp/snaps-one.json", (string) json_encode([['tags' => ['tag:uso-place' => '1', 'tag:uso-layout' => 'split', 'tag:uso-parts' => 'cache|disk1']] + $placeSnap]));
+        $split = $plan($placeOrigin, $placeSnap['id']);
+        same('restore flows: a place snapshot that was cut short blocks its plan; one the engine put together from parts says so afterwards (taken only when one part holds the packages)',
+            [['restore_target_place_incomplete'], 'after.kopia_place_split', 'unknown_target'],
+            [array_column($cut['blockers'], 'key'), $split['after'][0]['key'], $try(fn () => $plan($placeOrigin, str_repeat('0', 32)))]);
+        file_put_contents("$tmp/snaps-one.json", (string) json_encode([$mediaSnap]));
+        $m = $plan('root@oldbox:/uso/Media', $mediaSnap['id']);
+        same('restore flows: the plan of a share from a target - into <share>-<time>, no place', [[], "$tmp/restore/Media-$stamp", false, 'after.kopia', "ro-$id"],
+            [$m['blockers'], $m['steps'][0]['host'], isset($m['target']['place']), $m['after'][0]['key'], $m['steps'][0]['target']]);
+        file_put_contents("$tmp/snaps-one.json", (string) json_encode([$placeSnap]));
+        file_put_contents("$tmp/show.json", (string) json_encode(['stream' => 'kopia:directory', 'entries' => [['name' => 'backup', 'type' => 'd', 'summ' => ['size' => 500, 'files' => 2]]]]));
+        $pp = $plan($placeOrigin, $placeSnap['id'], 'backup');
+        same('restore flows: one folder of a target\'s backup place - only staged (never copied or swapped into a share of that name), its step carries the target',
+            [[], ['stage'], 'stage', "ro-$id", "$tmp/restore/UnraidSecretaryOffice-$stamp"],
+            [$pp['blockers'], $pp['options']['way'], $pp['method'], $pp['steps'][0]['target'], $pp['steps'][0]['make']]);
+
+        // --- the job's step: fetch the place
+        @mkdir("$tmp/place-template/" . BACKUP_DESK_DIR . '/apps/nextcloud', 0700, true);
+        file_put_contents("$tmp/place-template/" . BACKUP_DESK_DIR . '/apps/nextcloud/compose.yml', "services: {}\n");
+        $job = function (array $p, string $jid): array {
+            @mkdir(rsDir($jid), 0700, true);
+            return ['id' => $jid, 'kind' => 'kopia', 'result' => 'running', 'created' => time(), 'target' => $p['target'], 'steps' => $p['steps']];
+        };
+        unset($GLOBALS['rsStop'], $GLOBALS['rsStopWhy']);
+        $diskLog();
+        $j = $job($p, '20261207-010203-aaaa');
+        $out = rsDoKopia($j, 0);
+        $places = rsTargetPlaces();
+        same('restore flows (S3): the place fetched - the step ends well, the disk was mounted read-only for it and let go, and the place is noted in HIS note (where, from which target, whose, of when)',
+            ['ok', ['mount noatime,nodev,nosuid,noexec,ro', 'umount'], true, [[$host, "ro-$id", 'root@oldbox', strtotime('2026-12-05T02:10:00Z')]]],
+            [$out['state'] ?? null, $diskLog(), $free(), array_map(fn ($x) => [$x['top'], $x['target'], $x['from'], $x['time']], rstRead()['places'])]);
+        exec('rm -rf ' . escapeshellarg(rsDir('20261207-010203-aaaa')));
+        @unlink("$tmp/data/restore-job.json");
+        $pulled = rsPlacePulled(['share' => 'UnraidSecretaryOffice', 'base' => null, 'asleep' => false, 'found' => false, 'places' => [], 'from' => 'settings']);
+        $own = ['share' => 'UnraidSecretaryOffice', 'base' => '/mnt/user/UnraidSecretaryOffice/backup', 'asleep' => false, 'found' => true, 'places' => [], 'from' => 'settings'];
+        same('restore flows (S3): ... and it is his backup place from then on with no journal of the fetch left - on a server without one; its files are another server\'s word; a server with its own place keeps its own',
+            [[["$host/" . BACKUP_DESK_DIR, $host]], ["$host/" . BACKUP_DESK_DIR, true, 'root@oldbox', $host], true, false, $own],
+            [array_map(fn ($x) => [$x['path'], $x['top']], $places), [$pulled['base'], $pulled['found'], $pulled['target']['from'] ?? null, $pulled['target']['top'] ?? null],
+             rsForeignPath("$host/" . BACKUP_DESK_DIR . '/apps/nextcloud/compose.yml'), rsForeignPath("$tmp/restore/Media-$stamp/x"), rsPlacePulled($own)]);
+        // a split place: parts under the top
+        rename("$host/" . BACKUP_DESK_DIR, "$host/cache-backup");
+        @mkdir("$host/cache", 0700);
+        rename("$host/cache-backup", "$host/cache/" . BACKUP_DESK_DIR);
+        $one = array_column(rsTargetPlaces(), 'path');
+        @mkdir("$host/disk1/" . BACKUP_DESK_DIR . '/vms', 0700, true);
+        $two = rsTargetPlaces();
+        same('restore flows (S3): a place that lies there in parts - taken when exactly one part holds the packages, never guessed among two; either way its files stay another server\'s word',
+            [["$host/cache/" . BACKUP_DESK_DIR], [], true], [$one, $two, rsForeignPath("$host/disk1/" . BACKUP_DESK_DIR . '/vms/x.xml')]);
+        exec('rm -rf ' . escapeshellarg($host));
+        same('restore flows (S3): the folder gone - no place any more', [], rsTargetPlaces());
+        $bad = rstRead();
+        $bad['places'] = [['top' => '/etc', 'target' => "ro-$id", 'name' => 'x', 'from' => 'root@oldbox', 'time' => 1], ['top' => "$tmp/restore/../x/$id-place-1", 'target' => "ro-$id", 'from' => 'root@oldbox'],
+                          ['top' => "$tmp/restore/$id-place-2", 'target' => 'main', 'from' => 'root@oldbox'], ['top' => "$tmp/restore/$id-place-3", 'target' => "ro-$id", 'from' => '-x@y']];
+        file_put_contents(rstFile(), (string) json_encode(['v' => 1] + $bad));
+        same('restore flows (S3): a noted place only in exactly his shape (a folder named <id>-place-<time> on a clean path, a target key, user@host)', [], rstRead()['places']);
+
+        // --- the job's step: what is not ready leaves nothing behind
+        $j = $job($pp, '20261207-010203-bbbb');
+        $writer = targetBusyTake($id, $ctx);
+        $busy = rsDoKopia($j, 0);
+        targetBusyFree($writer);
+        unlink("$tmp/uuid/$uuid");
+        $gone = rsDoKopia($j, 0);
+        symlink("$tmp/dev-sdx1", "$tmp/uuid/$uuid");
+        file_put_contents("$tmp/repoid", str_repeat('cd', 16));
+        $status = "$tmp/kopia/uso-ro-$id.config.status";
+        $good = (string) file_get_contents($status);
+        file_put_contents($status, str_replace($repo, str_repeat('cd', 16), $good));
+        $swapped = rsDoKopia($j, 0);
+        file_put_contents($status, $good);
+        file_put_contents("$tmp/repoid", $repo);
+        $j['steps'][0]['container'] = 'kopia-old';
+        $other2 = rsDoKopia($j, 0);
+        $j['steps'][0]['container'] = 'kopia';
+        $restores = count(array_filter(@file("$tmp/kopia.txt", FILE_IGNORE_NEW_LINES) ?: [], fn ($l) => str_contains($l, ' snapshot restore ')));
+        same('restore flows (S4): the step with its target in use by a backup, its disk gone, its repository another one, the Kopia container another than the plan\'s - each time «target not ready», '
+            . 'nothing restored, not even the step\'s folder made, the target free and the disk not mounted',
+            [['failed', 'failed', 'failed', 'failed'], ['target_not_ready', 'target_not_ready', 'target_not_ready', 'target_not_ready'], 1, false, true, null],
+            [array_map(fn ($o) => $o['state'] ?? null, [$busy, $gone, $swapped, $other2]), array_map(fn ($o) => $o['note'] ?? null, [$busy, $gone, $swapped, $other2]),
+             $restores, file_exists($pp['steps'][0]['make']), $free(), $mounted()]);
+
+        // --- S2: a restore that is stopped
+        touch("$tmp/restore-hangs");
+        $GLOBALS['rsBudget'] = hrtime(true) / 1e9 + 1;          // stopped a moment after Kopia has started inside (rsWatch())
+        $diskLog();
+        $t0 = hrtime(true);
+        $stopped = rsDoKopia($j, 0);
+        $took = (hrtime(true) - $t0) / 1e9;
+        unset($GLOBALS['rsStop'], $GLOBALS['rsStopWhy'], $GLOBALS['rsBudget']);
+        $left = trim((string) shell_exec('ps -eo args= | grep -F ' . escapeshellarg("$tmp/inner/kopia") . ' | grep -v grep'));
+        same('restore flows (S2): a restore that is stopped - docker exec handed no signal on, so the Kopia process inside the container (found by this target\'s config file and this restore\'s folder) is ended, '
+            . 'first with an interrupt, BEFORE the disk is unmounted; then the target is free',
+            ['failed', 2, '', ['mount noatime,nodev,nosuid,noexec,ro', 'umount'], null, true, true],
+            [$stopped['state'] ?? null, $signals[0] ?? null, $left, $diskLog(), $mounted(), $free(), $took < 15]);
+        // ... one that will not end: the disk stays mounted
+        $inner = proc_open(["$tmp/inner/kopia", "--config-file=/config/uso-ro-$id.config", 'snapshot', 'restore', 'x', '/uso-restore/stay'], [['file', '/dev/null', 'r'], ['file', '/dev/null', 'w'], ['file', '/dev/null', 'w']], $ip);
+        usleep(300000);
+        $deaf = ['kill' => fn (int $pid, int $signal) => null] + $ctx;
+        $kk = rstCtx("ro-$id");
+        rstOpen($kk);
+        $ended = [targetKopiaEnd("$tmp/bin/docker", 'kopia', "/config/uso-ro-$id.config", '/uso-restore/other', 1, $deaf),      // another restore's folder: none of his
+                  targetKopiaEnd("$tmp/bin/docker", 'kopia', "/config/uso-$id.config", '', 1, $deaf),                            // the engine's config: none of his
+                  targetKopiaEnd("$tmp/bin/docker", 'kopia', "/config/uso-ro-$id.config", '/uso-restore/stay', 1, $deaf),
+                  targetKopiaEnd("$tmp/bin/docker", 'kopia', '/config/../x', '', 1, $deaf)];
+        rstClose($kk, true);
+        $stays = [$mounted(), $free()];
+        proc_terminate($inner, SIGKILL);
+        proc_close($inner);
+        $kk = rstCtx("ro-$id");
+        rstOpen($kk);
+        rstClose($kk);
+        same('restore flows (S2): only the Kopia of this config file and this folder counts; one that will not end is said (false), and then the disk stays mounted while the lock goes - the next reader that ends lets it go',
+            [[true, true, false, false], ['ro', true], null], [$ended, $stays, $mounted()]);
+        @unlink("$tmp/restore-hangs");
+        @unlink("$tmp/data/restore-job.json");
+
+        // --- S7: kept open between a page's requests
+        $GLOBALS['rs']['target_keep'] = RST_KEEP;
+        $diskLog();
+        rstSources("ro-$id");
+        $row = fn () => array_values(array_filter(rstState($GLOBALS['rs']['target_kopia'], [], [])['rows'], fn ($r) => $r['key'] === "ro-$id"))[0]['reading'] ?? null;
+        $first = [$diskLog(), $mounted(), $free(), $row()];
+        rstSources("ro-$id");
+        [$kq] = rsKopiaAsk([], ['target' => "ro-$id", 'origin' => $placeOrigin]);
+        $second = [$diskLog(), $mounted()];
+        $GLOBALS['rs']['target_backup_runs'] = false;
+        rstIdleTick(hrtime(true) / 1e9 + RST_KEEP - 5);
+        $early = [$mounted(), $free()];
+        rstIdleTick(hrtime(true) / 1e9 + RST_KEEP + 1);
+        same('restore flows (S7): in the agent a target stays open after a request - mounted once, the lock held, «being read» on its row; the next requests neither mount nor unmount; '
+            . 'idle for its time, the tick lets it go (unmounted, free, no longer «being read»)',
+            [[['mount noatime,nodev,nosuid,noexec,ro'], 'ro', false, true], [[], 'ro'], ['ro', false], [['umount'], null, true, false]],
+            [$first, $second, $early, [$diskLog(), $mounted(), $free(), $row()]]);
+        rstSources("ro-$id");
+        $GLOBALS['rs']['target_backup_runs'] = true;
+        rstIdleTick();
+        $run = [$mounted(), $free()];
+        $GLOBALS['rs']['target_backup_runs'] = false;
+        rstSources("ro-$id");
+        rstDropIdle();
+        same('restore flows (S7): a backup run going - the tick lets a kept target go at once (the run takes its targets alone, never waiting); and so does the office before it starts a run itself',
+            [[null, true], [null, true]], [$run, [$mounted(), $free()]]);
+        rstSources("ro-$id");
+        exec(escapeshellarg("$tmp/sbin/umount") . ' ' . escapeshellarg("$tmp/root/$id"));         // pulled meanwhile
+        $diskLog();
+        $again = count(rstSources("ro-$id")['sources']);
+        same('restore flows (S7): kept open, but its disk went meanwhile - never trusted: opened anew (mounted and asked again)', [6, ['mount noatime,nodev,nosuid,noexec,ro'], 'ro'], [$again, $diskLog(), $mounted()]);
+        same('restore flows (S7): disconnect lets a kept target go first - no leftover hold, the disk unmounted', [['ok' => true], null, true, []],
+            [rstDisconnect("ro-$id"), $mounted(), $free(), $GLOBALS['rs']['target_open'] ?? []]);
+        unset($GLOBALS['rs']['target_keep']);
+        $calls = @file("$tmp/kopia.txt", FILE_IGNORE_NEW_LINES) ?: [];
+        same('restore flows: over all of it no Kopia call without his config file and his own cache, none that writes to the repository',
+            [[], []],
+            [array_values(array_filter($calls, fn ($l) => !str_starts_with($l, "cfg=/config/uso-ro-$id.config cache=/cache/uso-ro-$id "))),
+             array_values(array_filter($calls, fn ($l) => !preg_match('/ (repository connect filesystem .* --readonly .*|repository status --json|--no-progress snapshot list .*--json|show \S+|snapshot restore \S+ \S+|repository disconnect)$/D', $l)))]);
+        @unlink("$tmp/kopia.txt");
+
+        // --- S1: take over - what each failure leaves, then the order of the one that works
+        $adopt = fn (string $pw) => $try(fn () => rstAdopt(['disk' => $uuid, 'confirm' => true, 'secret_ref' => $secret($pw)], "$tmp/inbox"));
+        $left = function () use ($tmp, $id, $mounted, $free, $markerDir, $other): array {
+            clearstatcache();
+            return [file_exists("$tmp/targets.ini") || is_link("$tmp/targets.ini") ? (string) @file_get_contents("$tmp/targets.ini") : null,
+                    (json_decode((string) @file_get_contents($markerDir() . '/' . TARGET_MARKER), true)['server_id'] ?? null) === $other,
+                    is_file("$tmp/kopia/uso-$id.config.status"), $mounted(), $free()];
+        };
+        $nothing = [null, true, false, null, true];
+        same('restore flows (S1): take over with a wrong password - Kopia\'s refusal; no targets.ini, the marker still the old server\'s, no connection, the disk unmounted, the target free',
+            ['target_adopt_connect', $nothing], [$adopt('wrong pony'), $left()]);
+        file_put_contents("$tmp/repoid", str_repeat('cd', 16));
+        same('restore flows (S1): Kopia opens another repository than the marker names - disconnected again, nothing taken over', ['target_adopt_wrong_repo', $nothing], [$adopt('right horse'), $left()]);
+        file_put_contents("$tmp/repoid", $repo);
+        touch("$tmp/config/uso-$id.config");
+        file_put_contents("$tmp/kopia/uso-$id.config.status", $good);          // the right repository, but "readonly": true
+        same('restore flows (S1): a connection found there that is read-only - never written through: disconnected, nothing taken over', ['target_adopt_wrong_repo', $nothing], [$adopt('right horse'), $left()]);
+        symlink("$tmp/nowhere.ini", "$tmp/targets.ini");
+        $r = $adopt('right horse');
+        $l = $left();
+        unlink("$tmp/targets.ini");
+        same('restore flows (S1): targets.ini cannot be written - said, this call\'s connection gone again, the marker untouched (the old server still owns the disk), no owner set',
+            ['target_adopt_write', [true, false, null, true], false], [$r, array_slice($l, 1), is_file("$tmp/owner-saw")]);
+        file_put_contents("$tmp/targets.ini", "[target \"aaaa0009\"]\nkind = s3\nname = Elsewhere\n");
+        $iniBefore = (string) file_get_contents("$tmp/targets.ini");
+        // the disk refuses the marker (here: its place taken by a folder the moment Kopia has connected)
+        file_put_contents("$tmp/at-connect", "rm -f '$tmp/root/$id/" . TARGET_MARKER . ".keep'; cp '$tmp/root/$id/" . TARGET_MARKER . "' '$tmp/marker.keep'; rm '$tmp/root/$id/" . TARGET_MARKER . "'; mkdir -p '$tmp/root/$id/" . TARGET_MARKER . "/x'\n");
+        $r = $adopt('right horse');
+        @unlink("$tmp/at-connect");
+        $l = [(string) @file_get_contents("$tmp/targets.ini") === $iniBefore, is_file("$tmp/kopia/uso-$id.config.status"), $mounted(), $free(), is_file("$tmp/owner-saw")];
+        exec('rm -rf ' . escapeshellarg("$tmp/disk/" . TARGET_MARKER));
+        copy("$tmp/marker.keep", "$tmp/disk/" . TARGET_MARKER);
+        same('restore flows (S1): the disk refuses the new marker - its own word; targets.ini is back exactly as it was (the other target in it kept), this call\'s connection gone, no owner set',
+            ['target_adopt_marker', [true, false, null, true, false]], [$r, $l]);
+        // pulled the moment Kopia has connected: the marker cannot be written onto a disk that is not mounted
+        file_put_contents("$tmp/at-connect", "cp '$tmp/mounts' '$tmp/mounts.keep'; echo 'rootfs / rootfs rw 0 0' > '$tmp/mounts'\n");
+        $r = $adopt('right horse');
+        @unlink("$tmp/at-connect");
+        copy("$tmp/mounts.keep", "$tmp/mounts");
+        $l = [(string) @file_get_contents("$tmp/targets.ini") === $iniBefore, is_file("$tmp/kopia/uso-$id.config.status"), is_file("$tmp/owner-saw")];
+        exec(escapeshellarg("$tmp/sbin/umount") . ' ' . escapeshellarg("$tmp/root/$id"));
+        same('restore flows (S1): the disk pulled before the marker is written - targets.ini back as it was, the connection gone, no owner set', ['target_not_mounted', [true, false, false]], [$r, $l]);
+
+        touch("$tmp/owner-fails");
+        @unlink("$tmp/kopia.txt");
+        $diskLog();
+        $r = $adopt('right horse');
+        $ini = backupReadTargets("$tmp/targets.ini");
+        same('restore flows (S1): the take-over stands although Kopia did not hand over the maintenance - said (`owner_set` false) for the page; targets.ini and the marker name this server',
+            [true, false, $id, ['usb', 'kopia', $uuid, $repo, "/config/uso-$id.config"], false, true, null, true],
+            [$r['ok'] ?? $r, $r['owner_set'] ?? null, $r['target'] ?? null,
+             [$ini[$id]['kind'] ?? null, $ini[$id]['mode'] ?? null, $ini[$id]['fs_uuid'] ?? null, $ini[$id]['repo'] ?? null, $ini[$id]['config'] ?? null],
+             (json_decode((string) file_get_contents("$tmp/disk/" . TARGET_MARKER), true)['server_id'] ?? null) === $other, isset($ini['aaaa0009']), $mounted(), $free()]);
+        // once more from the start, all going well: the order
+        @unlink("$tmp/owner-fails");
+        file_put_contents("$tmp/targets.ini", $iniBefore);
+        file_put_contents("$tmp/disk/" . TARGET_MARKER, $markerOld);
+        houseDocker(['exec', 'kopia', 'kopia', "--config-file=/config/uso-$id.config", 'repository', 'disconnect'], 20, "$tmp/bin/docker");
+        @unlink("$tmp/kopia.txt");
+        $diskLog();
+        $r = $adopt('right horse');
+        $calls = array_map(fn ($l) => (string) preg_replace('/^cfg=\S+ cache=\S+ /', '', $l), @file("$tmp/kopia.txt", FILE_IGNORE_NEW_LINES) ?: []);
+        $saw = @file("$tmp/owner-saw", FILE_IGNORE_NEW_LINES) ?: [];
+        same('restore flows (S1): a take-over that works - mounted read/write for it, connected (never --readonly), the repository checked; the maintenance owner is set LAST, when targets.ini and the marker already name this server; '
+            . 'every call through the target\'s own config file and cache; the disk let go at the end',
+            [true, true, ["repository connect filesystem --path=/uso-targets/$id/" . TARGET_REPO_DIR . " --persist-credentials --cache-directory=/cache/uso-$id", 'repository status --json', 'maintenance set --owner=root@newbox'],
+             true, ['mount noatime,nodev,nosuid,noexec', 'sync', 'umount'], [], [null, true]],
+            [$r['ok'] ?? $r, $r['owner_set'] ?? null, $calls,
+             (int) ($saw[0] ?? 0) >= 1 && isset($saw[1]) && !str_contains($saw[1], $other),
+             $diskLog(), array_values(array_filter(@file("$tmp/kopia.txt", FILE_IGNORE_NEW_LINES) ?: [], fn ($l) => !str_starts_with($l, "cfg=/config/uso-$id.config cache=/cache/uso-$id "))),
+             [$mounted(), $free()]]);
+        same('restore flows: the disk he took over is this server\'s own target on his page now (no longer among the found), and a second take-over is refused as «already yours»',
+            [[$id, true], [], 'restore_target_own'],
+            [array_values(array_map(fn ($x) => [$x['key'], $x['own']], array_filter(rstState($GLOBALS['rs']['target_kopia'], [], [])['rows'], fn ($x) => $x['id'] === $id)))[0] ?? null,
+             rstRead()['found'], $adopt('right horse')]);
+    } finally {
+        exec('pkill -f ' . escapeshellarg("$tmp/inner/kopia") . ' 2>/dev/null');
+        unset($GLOBALS['rsStop'], $GLOBALS['rsStopWhy'], $GLOBALS['rsBudget']);
+        $GLOBALS['rs'] = $saved;
+    }
     exec('rm -rf ' . escapeshellarg($tmp));
 }
 
@@ -78499,7 +78986,7 @@ $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlan
                       'testLogsFlood',
                       'testWatchmanHandMore',
                       'testMoverelliFit', 'testMoverelliIni', 'testMoverelliIniTolerant', 'testMoverelliMoveBin', 'testMoverelliRun', 'testMoverelliGates', 'testMoverelliForeign', 'testMoverelliPage', 'testRefusedRowWords', 'testMoverelliImport', 'testNightPlan', 'testNightRun', 'testJackChaos', 'testNightOrder', 'testNightHerPool', 'testNightPicture', 'testMoverelliRunPicture', 'testNightJackCard', 'testNightJackInHerCard', 'testNightSteps', 'testNightReserve', 'testNightSnaps', 'testPoolJackOutside', 'testPoolNonZfs', 'testMoverelliSharesGone', 'testMoverelliTiles', 'testMoverelliSuggestJack', 'testMoverelliUnraid', 'testMoverelliUnraidProgress', 'testMoverelliStop', 'testMoverelliArrayStop', 'testMoverelliPowerCut', 'testMoverelliNothingMoved', 'testMoverelliCardLag', 'testMoverelliCardFile', 'testMoverelliLeftWhy', 'testMoverelliSyncMoved', 'testMoverelliTwins', 'testMoverelliEta', 'testMoverelliPreferDisks', 'testMoverelliTidy', 'testMoverelliShareRoot', 'testMoverelliTrailingSpace', 'testMoverelliFuture', 'testMoverelliLeftCodesPage', 'testOfficeFmtSize', 'testMoverelliIdleRules', 'testMoverelliPageTruth', 'testMoverJackTruthRest', 'testGreetTruth', 'testMoverelliFill', 'testPoolLevel', 'testPoolBytes', 'testStreamerTab', 'testJackRemoveServer', 'testJackSaveReconnect', 'testJackConnectNoChange', 'testJackByWords', 'testStreamerBudget', 'testStreamerReset', 'testStreamerFix3', 'testDialogSeen', 'testStreamerShares', 'testJackYield',
-                      'testBackupPackages', 'testBackupKopiaItems', 'testBackupKopiaSplitTags', 'testBackupKopiaWord', 'testBackupNewLocal', 'testBackupNewLocalOffice', 'testBackupPlace', 'testSetupUnfold', 'testSetupFilter', 'testSetupTiles', 'testSetupFirstPlace', 'testBackupPlaceOffer', 'testSetupAsleepKept', 'testSetupGoneApp', 'testSetupStoppedKept', 'testSetupNoDocker', 'testSetupBom', 'testSetupDupKey', 'testSetupUntrusted', 'testSetupKopiaGone', 'testSetupDockerOffKeeps', 'testSetupOldUserScript', 'testSetupPoolGone', 'testBackupPresets', 'testBackupSkip', 'testBackupVmOrder', 'testBackupVmWarn', 'testBackupBtrfsBrake', 'testPartnerAtOnce', 'testBackupArrayStop', 'testBackupPruneOwn', 'testBackupKopiaAutostart', 'testBackupKopiaOrder', 'testTargetsIni', 'testTargetsKopiaCalls', 'testBackupTargets', 'testAdvisorTarget', 'testTargetDisk', 'testRestoreTargets', 'testWatchmanTargetExpected', 'testAgentBackupHooks', 'testBackupRecoverNotes', 'testDataTrust', 'testBackupScheduledUnset', 'testBackupNotifyLang', 'testBackupNotifyItems', 'testNotifyPlain', 'testJackStreamerName', 'testRetentionPartner', 'testOfficeHome', 'testBackupEpipe', 'testBackupPartnerPhase', 'testBackupInside', 'testBackupPartnerOffice', 'testBackupReview172', 'testBackupFlashNever', 'testPartnerEnded', 'testBackupAnewChoice', 'testPartnerStaleName', 'testBackupAsleep', 'testBackupAsleepOffice', 'testIcons', 'testIconSquare', 'testRestore', 'testRestoreJobs', 'testRestoreRunCard', 'testJobStale', 'testJobSilentRuns', 'testNoWallWaits', 'testRestoreVmFit', 'testRestoreVmForeign', 'testRestoreStack', 'testSetupMakeDataset', 'testSetupMakeFolder', 'testRestoreShares', 'testRestoreSnapsHold', 'testRestorePaths', 'testRestoreBrowse', 'testRestoreNextcloud', 'testRestoreFindings', 'testRestoreDatabases', 'testRestoreDbStopped', 'testRestoreNames', 'testRestoreInUse', 'testRestoreSettled', 'testRestoreUnfinished', 'testRestoreArrayStopWhy', 'testRestoreMeasuring', 'testRestorePutbackDb', 'testRestoreConfigNoTemplate', 'testRestoreDrill', 'testDrillSqliteAppIndex', 'testDrillShareFile', 'testDrillImageData', 'testSnapRead', 'testDrillSnapRead', 'testRenameFree', 'testRestorePartner', 'testRestoreMoveGuide', 'testPartnerTicket', 'testPartnerDoorDocs', 'testPartnerRepair', 'testPartnerStart', 'testWatchmanTicket', 'testPartnerSendBack', 'testWatchmanPartner', 'testWatchmanNet', 'testWatchmanNetIpsFamilies', 'testWatchmanNetMikrotik', 'testSnapshotPartner', 'testSnapshotBusy', 'testVmOrphans', 'testCleanupPartner', 'testLogsPartner', 'testAdvisor', 'testAdvisorDockerOff', 'testAdvisorInstall', 'testAdvisorOldTemplate', 'testAdvisorRecord', 'testAdvisorObjectLock', 'testAdvisorPartnerGuide', 'testLogsTour', 'testTruthLogsWatch', 'testLogsRules', 'testLogsPlugins', 'testLogsMine', 'testLogsFilters', 'testLogsFiltersPage', 'testWatchWakesPage', 'testWatchmanWakes', 'testWatchmanWakeExpected', 'testWatchmanWakeTrail', 'testMetrics', 'testWatchmanCats', 'testWatchmanTiles', 'testWatchmanScope', 'testWatchmanGreet', 'testWatchmanRules', 'testWatchmanKnown', 'testWatchmanSettings', 'testWatchmanRules6a', 'testWatchmanRules6b', 'testWatchmanRules6c', 'testWatchmanRules6d', 'testWatchmanRules6e', 'testWatchmanRules6f', 'testWatchmanRules6g', 'testWatchmanFrom195', 'testWatchmanRelearn', 'testWatchmanStandRender', 'testWatchmanPageBars', 'testWatchmanRulesNew', 'testWatchmanJournal', 'testWatchmanBookMore', 'testWatchmanVuln', 'testWatchmanVulnRanges', 'testWatchmanVulnPhp', 'testWatchmanVulnNvd', 'testWatchmanVulnBackoff', 'testWatchmanVulnRouters', 'testWatchmanVulnSoftware', 'testWatchmanVulnHonest', 'testWatchmanVulnLetters', 'testWatchmanVulnLook', 'testWatchmanVulnHome', 'testWatchmanVulnAdvisories', 'testWatchmanVulnAdvisoryLines', 'testWatchmanVulnPacing', 'testWatchmanVulnCredits', 'testWatchmanHot', 'testLogsigns', 'testWatchmanSigns', 'testWatchmanHw', 'testWatchmanCpuFaults', 'testWatchmanWear', 'testWatchmanHwBookMore', 'testWatchman', 'testWatchmanGone', 'testWatchmanSerious', 'testWatchmanTeamLeadOne', 'testWatchmanSeriousUndo', 'testWatchmanAtUserScript', 'testWatchmanSched', 'testWatchmanOffice', 'testWatchmanOwnCron', 'testWatchmanFlow', 'testWatchmanFlowPull', 'testWatchmanFlowGone', 'testWatchmanFlowFiles', 'testWatchmanPosture', 'testWatchmanPrivilegedStopped', 'testWatchmanSnaps', 'testWatchmanHost', 'testWatchmanStartFiles', 'testWatchmanGateway', 'testWatchmanNight', 'testWatchmanBoot', 'testNightUi', 'testJobGuard', 'testComposeBuilds', 'testUnraidPath', 'testExclusive', 'testWatchmanGoLines', 'testWatchmanFlowSources', 'testWatchmanNetMikrotikBook', 'testAdvisorMikrotikGuide', 'testDashboardJobs', 'testBackupKopiaOrphans', 'testBackupOldSourcesPage', 'testKopiaEmptied', 'testKopiaEmptiedCache', 'testBackupFutureFiles', 'testKopiaLockGuard', 'testBackup74Polish', 'testBackupAppShare', 'testSetupLeftUnsaved', 'testTipNeverKept', 'testSilentControlsMore', 'testBackupAsleepNoMust', 'testSetupUnknownKey', 'testBackupVolumeCache', 'testBackupGonePackage', 'testBackupMovedPackage', 'testSetupApplyHonest', 'testSetupViaShare', 'testSetupTravelPicture', 'testBackupTruthProtection', 'testBackupTruthShares', 'testBackupResults', 'testRestoreTruthChips', 'testSetupOwnDatasetApply', 'testBackupNcOpen', 'testBackupPausedStopped', 'testSetupSearch', 'testBackupPlaceVerdict', 'testWatchmanFlowGuess', 'testWatchmanGuessMore', 'testBackupLastRunEnded', 'testOffsiteReach', 'testDockerSilent', 'testKopiaHang', 'testKopiaWatch', 'testWatchmanHold', 'testBackupBatchH', 'testBackupRetention',
+                      'testBackupPackages', 'testBackupKopiaItems', 'testBackupKopiaSplitTags', 'testBackupKopiaWord', 'testBackupNewLocal', 'testBackupNewLocalOffice', 'testBackupPlace', 'testSetupUnfold', 'testSetupFilter', 'testSetupTiles', 'testSetupFirstPlace', 'testBackupPlaceOffer', 'testSetupAsleepKept', 'testSetupGoneApp', 'testSetupStoppedKept', 'testSetupNoDocker', 'testSetupBom', 'testSetupDupKey', 'testSetupUntrusted', 'testSetupKopiaGone', 'testSetupDockerOffKeeps', 'testSetupOldUserScript', 'testSetupPoolGone', 'testBackupPresets', 'testBackupSkip', 'testBackupVmOrder', 'testBackupVmWarn', 'testBackupBtrfsBrake', 'testPartnerAtOnce', 'testBackupArrayStop', 'testBackupPruneOwn', 'testBackupKopiaAutostart', 'testBackupKopiaOrder', 'testTargetsIni', 'testTargetsKopiaCalls', 'testBackupTargets', 'testAdvisorTarget', 'testTargetDisk', 'testRestoreTargets', 'testRestoreTargetsFlows', 'testWatchmanTargetExpected', 'testAgentBackupHooks', 'testBackupRecoverNotes', 'testDataTrust', 'testBackupScheduledUnset', 'testBackupNotifyLang', 'testBackupNotifyItems', 'testNotifyPlain', 'testJackStreamerName', 'testRetentionPartner', 'testOfficeHome', 'testBackupEpipe', 'testBackupPartnerPhase', 'testBackupInside', 'testBackupPartnerOffice', 'testBackupReview172', 'testBackupFlashNever', 'testPartnerEnded', 'testBackupAnewChoice', 'testPartnerStaleName', 'testBackupAsleep', 'testBackupAsleepOffice', 'testIcons', 'testIconSquare', 'testRestore', 'testRestoreJobs', 'testRestoreRunCard', 'testJobStale', 'testJobSilentRuns', 'testNoWallWaits', 'testRestoreVmFit', 'testRestoreVmForeign', 'testRestoreStack', 'testSetupMakeDataset', 'testSetupMakeFolder', 'testRestoreShares', 'testRestoreSnapsHold', 'testRestorePaths', 'testRestoreBrowse', 'testRestoreNextcloud', 'testRestoreFindings', 'testRestoreDatabases', 'testRestoreDbStopped', 'testRestoreNames', 'testRestoreInUse', 'testRestoreSettled', 'testRestoreUnfinished', 'testRestoreArrayStopWhy', 'testRestoreMeasuring', 'testRestorePutbackDb', 'testRestoreConfigNoTemplate', 'testRestoreDrill', 'testDrillSqliteAppIndex', 'testDrillShareFile', 'testDrillImageData', 'testSnapRead', 'testDrillSnapRead', 'testRenameFree', 'testRestorePartner', 'testRestoreMoveGuide', 'testPartnerTicket', 'testPartnerDoorDocs', 'testPartnerRepair', 'testPartnerStart', 'testWatchmanTicket', 'testPartnerSendBack', 'testWatchmanPartner', 'testWatchmanNet', 'testWatchmanNetIpsFamilies', 'testWatchmanNetMikrotik', 'testSnapshotPartner', 'testSnapshotBusy', 'testVmOrphans', 'testCleanupPartner', 'testLogsPartner', 'testAdvisor', 'testAdvisorDockerOff', 'testAdvisorInstall', 'testAdvisorOldTemplate', 'testAdvisorRecord', 'testAdvisorObjectLock', 'testAdvisorPartnerGuide', 'testLogsTour', 'testTruthLogsWatch', 'testLogsRules', 'testLogsPlugins', 'testLogsMine', 'testLogsFilters', 'testLogsFiltersPage', 'testWatchWakesPage', 'testWatchmanWakes', 'testWatchmanWakeExpected', 'testWatchmanWakeTrail', 'testMetrics', 'testWatchmanCats', 'testWatchmanTiles', 'testWatchmanScope', 'testWatchmanGreet', 'testWatchmanRules', 'testWatchmanKnown', 'testWatchmanSettings', 'testWatchmanRules6a', 'testWatchmanRules6b', 'testWatchmanRules6c', 'testWatchmanRules6d', 'testWatchmanRules6e', 'testWatchmanRules6f', 'testWatchmanRules6g', 'testWatchmanFrom195', 'testWatchmanRelearn', 'testWatchmanStandRender', 'testWatchmanPageBars', 'testWatchmanRulesNew', 'testWatchmanJournal', 'testWatchmanBookMore', 'testWatchmanVuln', 'testWatchmanVulnRanges', 'testWatchmanVulnPhp', 'testWatchmanVulnNvd', 'testWatchmanVulnBackoff', 'testWatchmanVulnRouters', 'testWatchmanVulnSoftware', 'testWatchmanVulnHonest', 'testWatchmanVulnLetters', 'testWatchmanVulnLook', 'testWatchmanVulnHome', 'testWatchmanVulnAdvisories', 'testWatchmanVulnAdvisoryLines', 'testWatchmanVulnPacing', 'testWatchmanVulnCredits', 'testWatchmanHot', 'testLogsigns', 'testWatchmanSigns', 'testWatchmanHw', 'testWatchmanCpuFaults', 'testWatchmanWear', 'testWatchmanHwBookMore', 'testWatchman', 'testWatchmanGone', 'testWatchmanSerious', 'testWatchmanTeamLeadOne', 'testWatchmanSeriousUndo', 'testWatchmanAtUserScript', 'testWatchmanSched', 'testWatchmanOffice', 'testWatchmanOwnCron', 'testWatchmanFlow', 'testWatchmanFlowPull', 'testWatchmanFlowGone', 'testWatchmanFlowFiles', 'testWatchmanPosture', 'testWatchmanPrivilegedStopped', 'testWatchmanSnaps', 'testWatchmanHost', 'testWatchmanStartFiles', 'testWatchmanGateway', 'testWatchmanNight', 'testWatchmanBoot', 'testNightUi', 'testJobGuard', 'testComposeBuilds', 'testUnraidPath', 'testExclusive', 'testWatchmanGoLines', 'testWatchmanFlowSources', 'testWatchmanNetMikrotikBook', 'testAdvisorMikrotikGuide', 'testDashboardJobs', 'testBackupKopiaOrphans', 'testBackupOldSourcesPage', 'testKopiaEmptied', 'testKopiaEmptiedCache', 'testBackupFutureFiles', 'testKopiaLockGuard', 'testBackup74Polish', 'testBackupAppShare', 'testSetupLeftUnsaved', 'testTipNeverKept', 'testSilentControlsMore', 'testBackupAsleepNoMust', 'testSetupUnknownKey', 'testBackupVolumeCache', 'testBackupGonePackage', 'testBackupMovedPackage', 'testSetupApplyHonest', 'testSetupViaShare', 'testSetupTravelPicture', 'testBackupTruthProtection', 'testBackupTruthShares', 'testBackupResults', 'testRestoreTruthChips', 'testSetupOwnDatasetApply', 'testBackupNcOpen', 'testBackupPausedStopped', 'testSetupSearch', 'testBackupPlaceVerdict', 'testWatchmanFlowGuess', 'testWatchmanGuessMore', 'testBackupLastRunEnded', 'testOffsiteReach', 'testDockerSilent', 'testKopiaHang', 'testKopiaWatch', 'testWatchmanHold', 'testBackupBatchH', 'testBackupRetention',
                       'testWhereAfterWatchman', 'testWhereVmStop', 'testWhereVmMigratable', 'testWhereTunables', 'testBackupSparse', 'testWhereTakeOver', 'testWhereDesk', 'testWhereProtectionTruth', 'testWhereCronTruth', 'testWhereMoverAdvice', 'testSpace', 'testWhereMap', 'testCleanupSizesUnknown', 'testArrayStoppedDataDir', 'testWhereBuilding', 'testCleanupTick', 'testCleanupJobCap', 'testCleanupJobSameResult', 'testStaffMerged', 'testStaffOrder', 'testHireWith', 'testHireNeeds', 'testMovedDesk', 'testMigrateJackId', 'testMigrateMediaCache', 'testMigrateWakes', 'testSupporter', 'testLeftovers', 'testOfficeLanguage', 'testThemeSwitch', 'testSizeSwitch', 'testApiLook', 'testLookPage', 'testLookOldRun', 'testUpdateNotice', 'testReportDialog', 'testSearchPlaces', 'testSearchItems', 'testSearchGuides', 'testApiGzip', 'testFlashDownload', 'testWatchmanApiDoor', 'testCaretakerApi', 'testCaretakerNetworks', 'testSetupMessages', 'testDriftCodes', 'testIconStacks', 'testPartnerPairing', 'testPartnerUsonetSimple', 'testPartnerAddress', 'testPartnerWatch', 'testPartnerGone', 'testPartnerRelease', 'testPartnerUnits', 'testPartnerTolerant', 'testMigrate', 'testBackupReplan', 'testBackupPairsReplan', 'testUnraidTested', 'testCronBack', 'testPlgGuard', 'testCleanEnv', 'testPlgInstall', 'testWatchmanRoundWait', 'testPlgRemove', 'testBackupLetGo', 'testBackupAbortAsked', 'testJackSetupFresh', 'testApiGetOffline', 'testSupporterList', 'testReportDialogImages', 'testReportDialogDiagnostics', 'testReportDialogOwnWords', 'testReportDialogDesk',
                       'testRestoreReviewPaths', 'testRestoreSharesTick', 'testBackupSharesTick', 'testBackupRunEnded', 'testRestoreGapsPage', 'testRestoreGapsAgent', 'testRestoreGapsSwap', 'testRestoreShareUnlisted', 'testRestoreGapsLibvirt', 'testRestoreReviewJob', 'testRestoreReviewForeign', 'testRestoreReviewPeek',
                       'testFlockShfs', 'testBackupOneMinute', 'testStrictSettings', 'testRestoreClientEcho', 'testWatchBookView', 'testWatchFilter', 'testWatchBookNoteSome', 'testWatchmanAtPlugin', 'testWatchmanAtLeft', 'testWatchmanBootNoise', 'testWatchmanAtOnce', 'testWatchmanAtTold', 'testWatchmanAtWhat', 'testParityWhy', 'testCleanupVolumes', 'testHiddenStoreroom', 'testFilterWords', 'testFilterBar', 'testOfficeJobScheduleNext', 'testBackupTiles', 'testBackupPartnerEta', 'testJackLastRunDuringRun', 'testJackListLost', 'testJackPoolTileBudget', 'testJackThemes', 'testSnapPoolSplit', 'testTruthRestPages', 'testSnapArrayDisks', 'testTilesMediaPages', 'testCleanupInUseLocked', 'testCleanupOrphanDatasets', 'testPlaceReadersNoSettings', 'testCleanupSnapOnly', 'testCleanupSnapKept', 'testCleanupDrillCopies', 'testStaleShares', 'testSkipPlaces', 'testCleanupSkipGreeting', 'testCleanupTiles', 'testRestoreTiles', 'testTilesConvention', 'testSections', 'testLights', 'testDeskPages', 'testScheduleTile', 'testTourSchedules', 'testUsoNetPin', 'testUsoNetRule', 'testUsoNetStatus', 'testFanboyLook'],
