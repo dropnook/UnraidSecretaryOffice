@@ -217,6 +217,9 @@ of the share). That a fresh office
 can't list the data sources of «main» before the old settings.ini is back is such a counted step, as long as the item
 itself is offered or named.
 
+Others' tests on the old server (a suite, an engine that isn't this run's, loop devices that came or went) are looked for before
+and after the long steps and at the end. The report then says DISTURBED with what was seen; the exit code stays the verdict's.
+
 ### The room: what makes it safe
 
 - **The journal** `/boot/config/plugins/uso-dead/`: each step is written there and flushed *before* it happens, one file a

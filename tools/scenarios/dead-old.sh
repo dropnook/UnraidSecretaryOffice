@@ -8,6 +8,7 @@
 #                                       database's password. Ends with the claim in $W/claim
 #   dead-old.sh undo                    the server as before; the bucket stays (the new server still needs it)
 #   dead-old.sh undo-target             the bucket and its key go
+#   dead-old.sh foreign                 what of others' tests was seen here since the run began; nothing = undisturbed
 #
 # Kept apart from the office that lives here: a data folder, a staging area, mount points, a snapshot prefix and a Kopia
 # container of its own, no notifications, no partner. Two things of this server are in the way and are moved aside by
@@ -44,6 +45,15 @@ engine() { env -u XDG_RUNTIME_DIR UB_DATA="$W/data/unraid-backup" UB_STAGE="$STA
 mc() { timeout 60 docker exec -i "$MINIO" sh -c 'mc alias set local http://127.0.0.1:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" >/dev/null 2>&1 && mc "$@"' sh "$@"; }
 snaps() { zfs list -H -t snapshot -o name | grep -E '^[^@]+@uso-dead-[0-9]{8}-[0-9]{4}$'; }
 until_ok() { local n=$1; shift; while ((n-- > 0)); do "$@" >/dev/null 2>&1 && return 0; sleep 1; done; return 1; }
+
+# Others' tests on this server since the run began: a suite or an engine that isn't this run's, loop devices that came or went.
+# Looked at before and after the long steps and at the test's end; kept beside this script, which outlives undo.
+SEEN=$(cd "$(dirname "$0")" && pwd)/disturbed
+foreign_look() {
+    ps -eo pid=,args= | grep -E '[t]ests/run\.php|[r]un-local\.sh|/backup/[b]ackup\.sh|/backup/[s]etup\.sh' | grep -vF "$W/tree/" | cut -c1-160 | sed "s/^ */$(date +%T) $1: process /" >> "$SEEN.txt"
+    losetup -a | sort | diff "$SEEN.loops" - | sed -n "s/^>/$(date +%T) $1: new loop device/p; s/^</$(date +%T) $1: loop device gone/p" >> "$SEEN.txt"
+}
+foreign() { [[ -f $SEEN.loops ]] || { echo "nobody looked: the run did not begin"; return 0; }; foreign_look 'at the end'; sort -u -k2 "$SEEN.txt" | sort; }
 
 # what must be the same afterwards (the office's own data folder is left out: its agent goes on writing there)
 looks() {
@@ -98,6 +108,7 @@ run() {
     [[ ${#rpw} -ge 20 && $key == USODEAD* && ${#sec} -ge 20 && ${#dpw} -ge 20 && -f $tree/backup/backup.sh ]] || { say "no secrets or no tree"; return 2; }
     mkdir -p "$JN" && looks > "$JN/looks.before" && sync -f "$JN" || return 1
     note open "$(date '+%F %T')" || return 1
+    losetup -a | sort > "$SEEN.loops"; : > "$SEEN.txt"
     mkdir -m 700 "$W" && mkdir -m 700 "$W/data" "$W/data/unraid-backup" "$W/none" "$W/claim" && mv "$tree" "$W/tree" || return 1
 
     say "the office's agent off, the backup place and the VM's package aside"
@@ -135,6 +146,7 @@ run() {
     docker restart -t 10 "$KOPIA" >/dev/null
     until_ok 90 docker exec "$KOPIA" kopia repository status --json || { say "Kopia is not connected after its restart"; return 1; }
 
+    foreign_look "before the setup"
     say "the setup: only the set is on"
     local ub=$W/data/unraid-backup
     engine setup.sh --plan > "$W/plan.out" 2>&1 || { say "the plan failed: $(tail -3 "$W/plan.out" | tr '\n' ' ')"; return 1; }
@@ -145,7 +157,9 @@ run() {
     [[ $(grep -c '^kopia = yes' "$ub/settings.ini") == 2 && $(grep -c '^mode = kopia' "$ub/settings.ini") == 1 ]] || { say "settings.ini is not what was decided"; return 1; }
 
     say "the backup run"
+    foreign_look "before the backup"
     engine backup.sh > "$W/run.out" 2>&1; i=$?
+    foreign_look "after the backup"
     say "ended with $i, $(jq -r '"\(.result) \(.message // "")"' "$ub/state/status.json")"
     claim || return 1
     case $(jq -r .result "$ub/state/status.json") in ok|warnings) return 0 ;; esac
@@ -252,5 +266,6 @@ case ${1:-} in
     decisions) decisions ;;                             # the self-test: a plan on stdin
     undo) undo ;;
     undo-target) undo_target ;;
-    *) echo "dead-old.sh check <address> | run <address> <tree> | undo | undo-target" >&2; exit 2 ;;
+    foreign) foreign ;;
+    *) echo "dead-old.sh check <address> | run <address> <tree> | undo | undo-target | foreign" >&2; exit 2 ;;
 esac

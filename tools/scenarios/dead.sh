@@ -139,6 +139,7 @@ all() {
     ((rc == 1)) && end 1 "RED: the guide did not lead to an office that can be asked - $run"
     ((rc == 0)) || end 2 "NOT RUN to its end ($rc): $run"
 
+    on "$OLD" "bash $TOOLS/dead-old.sh foreign" > "$run/disturbed.txt" 2>&1 || echo "could not be looked at" >> "$run/disturbed.txt"
     say "== claim against offer"
     for r in move apps vms; do
         node "$here/page.mjs" --states "$run/offer/states" "restore/$r" --lang en --tree "$commit" --json > "$run/offer/page-$r.json" 2> "$run/offer/page-$r.err" || say "page $r: $(tail -1 "$run/offer/page-$r.err")"
@@ -150,7 +151,9 @@ all() {
 check() {
     [[ -f $1/offer/versions.txt ]] && cat "$1/offer/versions.txt"
     node "$here/dead-compare.mjs" --claim "$1/claim" --offer "$1/offer" --want "$WANT" --minutes "${2:-?}" | tee "$1/report.txt"
-    return "${PIPESTATUS[0]}"
+    local rc=${PIPESTATUS[0]}
+    if [[ ! -f $1/disturbed.txt ]]; then echo "foreign tests on the old server: not looked at" | tee -a "$1/report.txt"; elif [[ -s $1/disturbed.txt ]]; then { echo "DISTURBED: others' tests were seen on the old server during this run - run it again before it counts:"; sed 's/^/  /' "$1/disturbed.txt"; } | tee -a "$1/report.txt"; else echo "undisturbed: no foreign test was seen on the old server" | tee -a "$1/report.txt"; fi
+    return "$rc"
 }
 
 trap finish EXIT
