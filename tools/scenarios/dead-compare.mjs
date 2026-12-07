@@ -5,8 +5,10 @@
 //   node dead-compare.mjs --claim <folder> --offer <folder> --want app:<name>,vm:<name> [--minutes <n>] [--unnamed red|count]
 //
 // claim: results.json, settings.ini, restore.json, sources.json of the old server (dead-old.sh). offer: restore.json,
-// hand.tsv of the new one (dead-new.sh) and page-move.json, page-apps.json, page-vms.json - its pages drawn from its own
+// place.txt (what the fetched backup place holds), hand.tsv of the new one (dead-new.sh) and page-move.json, page-apps.json, page-vms.json - its pages drawn from its own
 // state files with the page of the tree under test (page.mjs --json). What a person can read on them counts, not the JSON.
+// Two faults can look the same on the page, an empty list, so each red names its reason: the package is missing in the copy of
+// the place (the old server left it out), or the place lies there and the office does not see it. Both can be true at once.
 // Prints the report; exit 0 passed, 1 red, 2 no verdict (a file is missing or not what it should be).
 import fs from 'node:fs';
 import path from 'node:path';
@@ -69,6 +71,21 @@ const offered = (unit) => {
 };
 const named = (unit) => { const [kind, ...n] = unit.split(':'); return (lost[kind] || '').includes(` ${n.join(':')} `); };
 
+// the backup place as it was fetched and put at the top of its share
+const placeList = new Set(text(opt.offer, 'place.txt').split('\n').filter(Boolean));
+const placeThere = placeList.has('apps') || placeList.has('vms') || placeList.has('server/run.json');
+const placeBlind = placeThere && offer.place.found !== true;
+const packageThere = (unit) => { const [kind, ...n] = unit.split(':'); return placeList.has(`${kind}s/${ids.get(unit) ?? n.join(':')}`); };
+const reasons = { copy: [], blind: [], other: [] };
+const silent = (unit) => {
+  if (/^(app|vm):/.test(unit)) {
+    if (!packageThere(unit)) { reasons.copy.push(unit); return `RED  silent: package missing in the copy${placeBlind ? ' (and the place is not seen)' : ''}`; }
+    if (placeBlind) { reasons.blind.push(unit); return 'RED  silent: the package is there, but the office does not see the place'; }
+  } else if (unit === 'share:UnraidSecretaryOffice' && placeBlind) { reasons.blind.push(unit); return 'RED  silent: the place is there, the office does not see it'; }
+  reasons.other.push(unit);
+  return 'RED  silent: claimed offsite, not offered, not named';
+};
+
 // the verdict ---------------------------------------------------------------------------------------------------------
 const rows = []; const notes = []; let red = 0;
 const want = opt.want.split(',');
@@ -82,7 +99,7 @@ for (const u of units) {
   else if (!full) v = `RED  the old office contradicts itself: ${['run', 'settings', ...(own ? ['desk'] : [])].map((x) => `${x} ${voices.has(x) ? 'yes' : 'no'}`).join(', ')}, repository ${inRepository(u) ? 'yes' : 'no'}`;
   else if (o) v = 'green';
   else if (n) v = 'RED  wrongly given up: a copy exists, the page says it has none';
-  else v = 'RED  silent: claimed offsite, not offered, not named';
+  else v = silent(u);
   if (o && n) notes.push(`${u} is offered, and «Onto a new server» also says it has no copy outside (known gap: a new office does not know the old own sources before the old settings.ini is back)`);
   if (v.startsWith('RED')) red++;
   rows.push([u, voices.size ? 'offsite' : '-', o ? 'yes' : 'no', n ? 'yes' : 'no', '-', '-', v]);
@@ -106,6 +123,9 @@ for (const h of hand) console.log(`  ${h[0] === '-' ? 'no text      ' : h[0].pad
 for (const n of notes) console.log(`note: ${n}`);
 const unnamed = (opt.unnamed ? opt.unnamed === 'red' : UNNAMED_HAND_STEP_IS_RED) ? hand.filter((h) => h[0] === '-').length : 0;
 if (unnamed) console.log(`RED: ${unnamed} step(s) by hand that no text of ours names`);
+for (const [list, what] of [[reasons.copy, 'PACKAGE MISSING IN THE COPY (the old server left it out of the copy of its place)'], [reasons.blind, 'PLACE NOT SEEN (it lies where the guide puts it, the office shows nothing of it)'], [reasons.other, 'SILENT FOR ANOTHER REASON']]) {
+  if (list.length) console.log(`reason: ${what}: ${list.join(', ')}`);
+}
 if (red) console.log(`RED: ${red} of ${rows.length} units`);
 if (!red && !unnamed) console.log('GREEN, OFFER ONLY: the new office offers everything the old one claimed. Nothing was restored or started: this is not «server dead passed».');
 process.exit(red || unnamed ? 1 : 0);

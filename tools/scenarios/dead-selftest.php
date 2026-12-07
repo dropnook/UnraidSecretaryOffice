@@ -516,7 +516,7 @@ if ($want('compare')) {
     $case = static function (array $x) use ($base): array {
         $d = "$base/compare"; run_real(['rm', '-rf', $d]); mkdir("$d/claim", 0755, true); mkdir("$d/offer");
         $x += ['run' => ['app:db', 'vm:v', 'UnraidSecretaryOffice'], 'ini' => "[docker]\nskip = secret\n[app \"db\"]\nkopia = yes\n[vm \"v\"]\nkopia = yes\n[share \"UnraidSecretaryOffice\"]\nmode = kopia\n", 'own' => true,
-            'sources' => ['/uso/.apps/db', '/uso/.vms/v', '/uso/UnraidSecretaryOffice'], 'apps' => ['db'], 'vms' => ['v'], 'shown' => null, 'lost' => "Every share and VM of Tower has a copy outside it\n", 'found' => true];
+            'sources' => ['/uso/.apps/db', '/uso/.vms/v', '/uso/UnraidSecretaryOffice'], 'apps' => ['db'], 'vms' => ['v'], 'shown' => null, 'packages' => ['apps', 'apps/db', 'vms', 'vms/v', 'server/run.json'], 'lost' => "Every share and VM of Tower has a copy outside it\n", 'found' => true];
         $u = static fn(string $n, bool $own): array => ['id' => $n, 'name' => $n, 'kopia' => $own ? [['source' => ".x/$n", 'own' => true]] : []];
         $page = static fn(string $t): string => (string) json_encode(['pages' => [['text' => str_repeat("The office\n", 30) . $t]]]);
         file_put_contents("$d/claim/results.json", json_encode(['kopia' => array_fill_keys($x['run'], ['result' => 'ok', 'good' => 5]) + ['app:bad' => ['result' => 'failed', 'good' => 0]]]));
@@ -524,6 +524,7 @@ if ($want('compare')) {
         file_put_contents("$d/claim/restore.json", json_encode(['apps' => [$u('db', $x['own'])], 'vms' => [$u('v', $x['own'])]]));
         file_put_contents("$d/claim/sources.json", json_encode(array_map(static fn(string $s): array => ['source' => "root@kopia:$s"], $x['sources'])));
         file_put_contents("$d/offer/restore.json", json_encode(['apps' => array_map(static fn(string $n): array => $u($n, false), $x['apps']), 'vms' => array_map(static fn(string $n): array => $u($n, false), $x['vms']), 'place' => ['share' => 'UnraidSecretaryOffice', 'found' => $x['found']]]));
+        file_put_contents("$d/offer/place.txt", implode("\n", $x['packages']) . "\n");
         file_put_contents("$d/offer/hand.tsv", "move.s2_text\ta share\n-\tsomething\n");
         file_put_contents("$d/offer/page-apps.json", $page(implode("\n", $x['shown'] ?? $x['apps']))); file_put_contents("$d/offer/page-vms.json", $page(implode("\n", $x['vms'])));
         file_put_contents("$d/offer/page-move.json", $page("5. What does not come back\n" . $x['lost']));
@@ -532,7 +533,13 @@ if ($want('compare')) {
     };
     foreach ([
         'the fix: both offered' => [[], 0, 'GREEN, OFFER ONLY'],
-        'the fault of 1.99.2: both silent' => [['apps' => [], 'vms' => []], 1, 'RED: 2 of 3'],
+        'both silent' => [['apps' => [], 'vms' => []], 1, 'RED: 2 of 3'],
+        'the fault of 1.99.2: the packages were left out of the copy' => [['apps' => [], 'vms' => [], 'packages' => ['apps', 'apps/other', 'server/run.json']], 1, "reason: PACKAGE MISSING IN THE COPY (the old server left it out of the copy of its place): app:db, vm:v\nRED: 2 of 3"],
+        'everything came, the office sees no place' => [['apps' => [], 'vms' => [], 'found' => false], 1, "reason: PLACE NOT SEEN (it lies where the guide puts it, the office shows nothing of it): app:db, vm:v, share:UnraidSecretaryOffice\nRED: 3 of 3"],
+        'both faults at once: the first' => [['apps' => [], 'vms' => [], 'found' => false, 'packages' => ['apps', 'server/run.json']], 1, 'left it out of the copy of its place): app:db, vm:v'],
+        'both faults at once: the second' => [['apps' => [], 'vms' => [], 'found' => false, 'packages' => ['apps', 'server/run.json']], 1, 'shows nothing of it): share:UnraidSecretaryOffice'],
+        'all there and seen, still not offered' => [['apps' => []], 1, 'reason: SILENT FOR ANOTHER REASON: app:db'],
+        'no list of the place' => [['without' => 'offer/place.txt'], 2, 'NO VERDICT'],
         'one silent' => [['apps' => []], 1, 'app:db'],
         'the VM named as lost though a copy exists' => [['vms' => [], 'lost' => "VM: v\n"], 1, 'wrongly given up'],
         'offered and called lost: the known gap, a note' => [['lost' => "2 shares: appdata domains\nVM: v\n"], 0, 'known gap'],

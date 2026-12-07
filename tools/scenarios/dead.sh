@@ -121,7 +121,7 @@ all() {
     on "$OLD" "cd /tmp/uso-dead-old 2>/dev/null && tar -cf - claim \$(ls plan.out apply.out run.out 2>/dev/null)" | tar -C "$run" -xf - 2>/dev/null
     ((rc == 2)) && open_old='' open_target=''           # refused: nothing was made, nothing is undone
     ((rc == 0)) || end 2 "NOT RUN: the backup on the old server failed ($rc) - the tree's own fault or the test's: $run"
-    on "$OLD" "bash $TOOLS/dead-old.sh undo" || end 3 "the old server is not as before"
+    on "$OLD" "bash $TOOLS/dead-old.sh undo" || { disturbed "$run"; end 3 "the old server is not as before"; }
     open_old=''
 
     say "== the new server"
@@ -135,11 +135,11 @@ all() {
     ((rc == 0)) && { on "$NEW" "bash $ROOMDIR/dead-new.sh office"; rc=$?; }
     on "$NEW" "cd $ROOMDIR && tar -cf - out" | tar -C "$run/offer" --strip-components 1 -xf - 2>/dev/null
     on "$NEW" "cd $JROOM && tar -cf - before-live.json before-quiet.json \$(ls s0*.json)" > "$run/room-journal.tar"
-    leave_room || end 3 "the room was not left (until then: exit $rc)"
+    leave_room || say "$NEW IS NOT BACK AS BEFORE: the verdict comes first, then it is tried once more"         # open_room stays set: finish() leaves again and ends with 3
+    disturbed "$run"
     ((rc == 1)) && end 1 "RED: the guide did not lead to an office that can be asked - $run"
     ((rc == 0)) || end 2 "NOT RUN to its end ($rc): $run"
 
-    on "$OLD" "bash $TOOLS/dead-old.sh foreign" > "$run/disturbed.txt" 2>&1 || echo "could not be looked at" >> "$run/disturbed.txt"
     say "== claim against offer"
     for r in move apps vms; do
         node "$here/page.mjs" --states "$run/offer/states" "restore/$r" --lang en --tree "$commit" --json > "$run/offer/page-$r.json" 2> "$run/offer/page-$r.err" || say "page $r: $(tail -1 "$run/offer/page-$r.err")"
@@ -147,6 +147,12 @@ all() {
     check "$run" $(((SECONDS - from) / 60)); rc=$?
     say "kept in $run"
     exit $rc
+}
+# others' tests on the old server: looked for once the new one is done, whatever came of it
+disturbed() {
+    on "$OLD" "bash $TOOLS/dead-old.sh foreign" > "$1/disturbed.txt" 2>&1 || echo "could not be looked at" >> "$1/disturbed.txt"
+    [[ -s $1/disturbed.txt ]] && say "DISTURBED: see $1/disturbed.txt"
+    return 0
 }
 check() {
     [[ -f $1/offer/versions.txt ]] && cat "$1/offer/versions.txt"
