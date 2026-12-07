@@ -5,7 +5,9 @@
 #        with a source of their own - on a new server Mr. Restori, who knows only what he finds in the place, didn't list
 #        them. They go with the place too now (Kopia stores the same content once); what the item's own rules leave out
 #        of its package stays out there as well (item_pkg_lines), and so does what the global ones leave out: Kopia reads
-#        them only for a source without a rule of its own (kopia_layout_ignores). The old rules are taken off the policy by the run, right
+#        them only for a source without a rule of its own (kopia_layout_ignores). flash.tar.gz and libvirt.tar.gz go along
+#        whatever a rule for files says (a .kopiaignore beside each, pkg_offsite_files); one that isn't in the copy all
+#        the same is said in the log (place_archives_look). The old rules are taken off the policy by the run, right
 #        before the place's upload (kopia_stale_ignores, layout_policy_align) - no difference is reported for them.
 #   2.86.1 Fixed (new folders, lib/common.sh new_local_run): a run that could not align a share's Kopia policy (the share
 #        skipped, not mounted, Kopia refusing the rules) forgot the note of a folder decided since - new-local.json's and,
@@ -2682,6 +2684,37 @@ pkg_count() { # pkg_count <key> <dir> <kept bytes>
     return 0
 }
 
+# (2.86.2) The two archives a new server needs first go offsite with the place whatever rule for files it has or inherits
+# ("*.gz" meant for logs; one naming the file, too). A negation in Kopia's policy does nothing (its list is sorted, "!"
+# comes first); in a .kopiaignore beside the archive it counts, read after the policy. One line, for that file only; a
+# rule that leaves out the folder itself still does. Read by Kopia alone: in no manifest, not counted. A package is swapped in as a whole, so
+# the file is written anew with it - on the disk or pool the archive lies on (a place put together split has a subfolder
+# per base, and a .kopiaignore on another one would not count), before the snapshots.
+PLACE_ARCHIVES=( flash/flash.tar.gz server/libvirt.tar.gz )
+pkg_offsite_files() {
+    local a b d f
+    local -a at=()
+    is_yes "$KOPIA_ENABLED" && in_list "$DUMPS_SHARE" "${PLAN_KOPIA[@]}" || return 0
+    for a in "${PLACE_ARCHIVES[@]}"; do
+        at=()
+        while IFS= read -r b; do
+            d="${INV_BASE_PATH[$b]:-}"; [[ -n "$d" ]] || continue
+            d+="/$DUMPS_SHARE/$(dumps_rel)/${a%/*}"
+            [[ -f "$d/${a##*/}" ]] && at+=( "$d" )
+        done < <(share_bases "$DUMPS_SHARE")
+        (( ${#at[@]} )) || at=( "$UB_DUMPS/${a%/*}" )        # the place's first run: on no base yet when they were looked at
+        for d in "${at[@]}"; do
+            f="$d/${a##*/}"
+            [[ -f "$f" && ! -L "$f" ]] || continue
+            [[ ! -L "$d/.kopiaignore" && "$(cat "$d/.kopiaignore" 2>/dev/null)" == "!/${a##*/}" ]] && continue
+            { printf '!/%s\n' "${a##*/}" >"$d/.kopiaignore.new" && chown --reference="$f" "$d/.kopiaignore.new" \
+                && chmod --reference="$f" "$d/.kopiaignore.new" && mv -fT "$d/.kopiaignore.new" "$d/.kopiaignore"; } 2>>"$LOG_FILE" \
+                || { rm -f "$d/.kopiaignore.new"; log "  $d/.kopiaignore could not be written"; }
+        done
+    done
+    return 0
+}
+
 # the app packages (and flash/) swapped in - after the dumps, before the databases stop
 pkg_commit_apps() {
     local f new old files kb dumps nc tpls c lg uv pv cl sq own
@@ -2795,6 +2828,7 @@ pkg_commit_rest() {
         mv -f "$PKG_STAGE/server/manifest.json" "$PKG_STAGE/server/run.json"
     fi
     pkg_swap . server && pkg_count server "$UB_DUMPS/server" "$kb"
+    pkg_offsite_files
     rmdir "$PKG_STAGE/apps" "$PKG_STAGE/vms" "$PKG_STAGE" 2>/dev/null || rm -rf -- "$PKG_STAGE"
     PKG_COMMITTED="yes"
     pkg_status yes
@@ -4810,6 +4844,27 @@ kopia_item_one() {
     if (( KOPIA_LAST_OK )); then future_look "$n" "$(item_hostpath "$t" "$f")"; fi     # 2.79: files dated in the future
 }
 
+# place_archives_look <host path> <container path>  - after the place's upload: the archives (PLACE_ARCHIVES) the snapshot
+# Kopia was given has, but Kopia's copy hasn't (a rule for their folder, .kopiaignore files switched off or a size limit set
+# in Kopia by hand) - one line in the log. Asked of Kopia itself; no answer: nothing said
+place_archives_look() {
+    local hp="$1" cp="$2" a l f out rc obj="" gone=""
+    for a in "${PLACE_ARCHIVES[@]}"; do
+        while IFS= read -r l; do
+            f="${l#*|}/$(dumps_rel)/$a"
+            [[ -f "$f" ]] || continue
+            [[ -n "$obj" ]] || obj="$(kopia_x snapshot list "$cp" --json -n 1 2>/dev/null | jq -r 'max_by(.startTime) | .rootEntry.obj // ""' 2>/dev/null)"
+            [[ -n "$obj" ]] || return 0
+            out="$(kopia_x ls "$obj/$(dirname "${f#"$hp/"}")" 2>&1)"; rc=$?
+            if (( rc == 0 )); then grep -Fxq -- "${f##*/}" <<<"$out" && continue
+            else [[ "$out" == *"not found"* ]] || continue; fi
+            gone+="${gone:+, }$a"
+        done < <(layout_roots "$DUMPS_SHARE" mounted)
+    done
+    [[ -z "$gone" ]] || log "  NOT in the offsite copy of the backup place: $gone - an ignore rule leaves out the folder, or a setting made in Kopia keeps the file out; a new server would need it"
+    return 0
+}
+
 # kopia_share_one <share>
 kopia_share_one() {
     local s="$1" hp cp mp c_mp missing
@@ -4840,6 +4895,7 @@ kopia_share_one() {
     kopia_share_tags "$s" "${SHARE_MOUNTED[$s]}"           # 2.80: how it was put together (Mr. Restori needn't guess)
     kopia_one "$s" "$cp" "${KT_ARGS[@]}"
     if (( KOPIA_LAST_OK )); then future_look "$s" "$hp"; fi                               # 2.79: files dated in the future
+    if (( KOPIA_LAST_OK )) && [[ "$s" == "$DUMPS_SHARE" ]]; then place_archives_look "$hp" "$cp"; fi         # 2.86.2
 }
 
 # kopia_flash_one  - the flash's ZFS snapshot (only when /boot is on ZFS); its snapshot or mount failed: not backed up
