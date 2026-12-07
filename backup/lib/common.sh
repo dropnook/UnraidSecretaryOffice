@@ -6961,6 +6961,7 @@ target_storage_close() {
     if (( rc == 0 )) && [[ "$yanked" != "yes" ]]; then
         if ! twins="$(target_twins "$id")"; then rc=5; warn "Target '$name': unmounted, but it could not be asked which disks carry its UUID - wait before unplugging"
         elif [[ "$twins" == *$'\n'* ]]; then TGT_DISK[$id|twins]="${twins//$'\n'/, }"; rc=5; target_twins_say "$id"        # plugged in meanwhile
+        elif [[ -n "${TGT_DISK[$id|lost]:-}" ]]; then rc=5        # 2.93: a sync of files mode heard of a lost write, or was cut off (said there): the one above hears nothing of it
         elif [[ -z "$TGT_SYNCED" && -n "${TGT_DISK[$id|mounted]:-}" ]]; then
             rc=5; [[ -n "$TGT_LOST" || "$how" == "quick" ]] || warn "Target '$name': unmounted, but it was not seen written out (the disk did not answer in time) - check it before you rely on this copy"
         elif target_released "${TGT_DISK[$id|dev]:-}" "$mp"; then safe="yes"
@@ -6982,7 +6983,7 @@ target_storage_close() {
     else
         target_disk_note "$id" present=yes "mounted=$mounted" "safe=$safe" "seen=$now"
     fi
-    TGT_DISK[$id|opened]=""; TGT_DISK[$id|mounted]=""; TGT_DISK[$id|last_ok]=""; TGT_DISK[$id|yanked]=""
+    TGT_DISK[$id|opened]=""; TGT_DISK[$id|mounted]=""; TGT_DISK[$id|last_ok]=""; TGT_DISK[$id|yanked]=""; TGT_DISK[$id|lost]=""
     return 0
 }
 # target_twins_say <id> - two disks with its UUID are plugged in: neither is touched, said once a run

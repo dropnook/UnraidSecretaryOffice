@@ -8,7 +8,7 @@
 set -uo pipefail
 E="${ENGINE_DIR:?}"
 export PATH="$T/bin:$PATH" UB_DATA="$T/data" UB_SETTINGS="$T/data/settings.ini" UB_NO_NOTIFY=1 UB_MNT="$T/mnt" UB_STAGE="$T/stage" UB_VAR_INI="$T/var.ini" UB_DISKS_INI="$T/disks.ini"
-export UB_TGT_UUID_DIR="$T/by-uuid" UB_TGT_ID_DIR="$T/by-id" UB_TGT_ROOT="$T/targets" UB_SHARES_CFG="$T/shares" UB_BOOT="$T/boot"
+export UB_TGT_UUID_DIR="$T/by-uuid" UB_TGT_ID_DIR="$T/by-id" UB_TGT_ROOT="$T/targets" UB_SHARES_CFG="$T/shares" UB_BOOT="$T/boot" UB_SYS_BLOCK="$T/sys"
 export UB_ARRAY_LOOK="${UB_ARRAY_LOOK:-1}" UB_TGT_GONE_CONFIRM="${UB_TGT_GONE_CONFIRM:-2}" UB_FILES_ROOM="${UB_FILES_ROOM:-8388608}" UB_FILES_WAIT="${UB_FILES_WAIT:-3}" UB_TGT_MIN_FREE_PCT="${UB_TGT_MIN_FREE_PCT:-2}"
 source "$E/lib/common.sh" || exit 9
 LOG_FILE="$T/log"; UB_MODE=backup; DRY=0; SKIPK=0

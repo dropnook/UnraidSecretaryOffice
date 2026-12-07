@@ -36,7 +36,7 @@ final class UsbWrite
     {
         $this->t = (string) realpath(sys_get_temp_dir()) . "/office-tests-usbwrite-$name-" . getmypid();
         exec('rm -rf ' . escapeshellarg($this->t));
-        foreach (['bin', 'data/state', 'data/logs', 'mnt', 'stage', 'by-uuid', 'by-id', 'targets', 'shares', 'boot', 'src/maple', 'ref', 'look'] as $d) {
+        foreach (['bin', 'data/state', 'data/logs', 'mnt', 'stage', 'by-uuid', 'by-id', 'targets', 'shares', 'boot', 'src/maple', 'ref', 'look', 'sys'] as $d) {
             mkdir("{$this->t}/$d", 0755, true);
         }
         $q = escapeshellarg("{$this->t}/disk.img");
@@ -45,7 +45,7 @@ final class UsbWrite
         if ($rc !== 0 || $this->dev === '') {
             throw new RuntimeException('no test disk: ' . implode(' ', $o));
         }
-        symlink($this->dev, "{$this->t}/by-uuid/aaaa-0001");
+        $this->plug();
         file_put_contents("{$this->t}/var.ini", "mdState=\"STARTED\"\nfsState=\"Started\"\nregGUID=\"1234-5678-abcd-0123456789AB\"\n");
         $this->disks([]);
         $this->target($targets);
@@ -58,6 +58,13 @@ final class UsbWrite
             chmod("{$this->t}/bin/$b", 0755);
         }
         $this->clock = (int) strtotime('2026-11-02 03:00');
+    }
+
+    /** The disk as udev and the kernel show it - also again after a test pulled it */
+    public function plug(): void
+    {
+        @symlink($this->dev, "{$this->t}/by-uuid/aaaa-0001");
+        @symlink('/sys/class/block/' . basename($this->dev), "{$this->t}/sys/" . basename($this->dev));
     }
 
     public function server(): string
@@ -624,23 +631,26 @@ function testUsbWriteRefused(): void
     $w->src('mkdir a; for i in $(seq 1 20); do echo "a $i" >a/$i; done');
     $w->src('head -c 50000 /dev/urandom >b', 'maple/Zwei');
     $w->night('', [], $two);
-    $short = ['UB_FILES_DO' => 3, 'UB_FILES_SYNC' => 3, 'UB_FILES_STALL' => 4];
-    // what => [pre, env, result, why, how many units got a state, words in the log]
+    $short = ['UB_FILES_DO' => 3, 'UB_FILES_READ' => 3, 'UB_TGT_STILL' => 3, 'UB_FILES_STALL' => 4];
+    // the kernel says a lost write once: the same stand-in says no the first time it is asked and never again
+    $once = fn (string $when) => 'sync() { if [[ "$1" == -f && ' . $when . ' && ! -e $T/said ]]; then : >$T/said; echo "Input/output error"; return 1; fi; command sync "$@"; }';
+    // what => [pre, env, why, how many units got a state, words in the log, may the disk be unplugged afterwards]
     $cases = [
-        'the clone stalls' => ['cp() { if [[ "$*" == *"/.uso/neu" ]]; then exec sleep 300; fi; command cp "$@"; }', $short, 'disk_error', 0, 'does not answer'],
-        'rsync stalls' => ['rsync() { exec sleep 300; }', $short, 'disk_error', 0, 'does not answer'],
-        'rsync stalls and can\'t be ended' => ['rsync() { exec sleep 301; }; files_end() { return 1; }', $short, 'disk_error', 0, 'does not answer'],
-        'the sync before the commit stalls' => ['sync() { if [[ "$1" == -f && "$FL_PHASE" == "" && -n "$FU_PRINT" ]]; then exec sleep 300; fi; command sync "$@"; }', $short, 'disk_error', 0, 'does not answer'],
-        'the sync before the commit says no (a lost write: it says so only once)' => ['sync() { if [[ "$1" == -f && "$FL_PHASE" == "" && ! -e $T/said ]]; then : >$T/said; echo "Input/output error"; return 1; fi; command sync "$@"; }', [], 'disk_error', 0, 'did not keep'],
-        'the checkpoint\'s sync says no' => ['rsync() { command rsync "$@"; sleep 5; }; _fl_checkpoint() { return 1; }', ['UB_FILES_CHECKPOINT' => 1], 'disk_error', 0, 'did not keep'],
-        'the checkpoint stalls' => ['rsync() { command rsync "$@"; sleep 8; }; _fl_checkpoint() { exec sleep 300; }', $short + ['UB_FILES_CHECKPOINT' => 1], 'disk_error', 0, 'does not answer'],
-        'the room can\'t be asked (stat hangs)' => ['rsync() { sleep 4; command rsync "$@"; }; _fl_free() { [[ "$FL_PHASE" != copy ]] || exec sleep 300; stat -f -c "%S %b %a" -- "$1" >"$2"; }', $short + ['UB_FILES_ROOM' => 8388608], 'disk_error', 0, 'does not answer'],
-        'the record can\'t be written' => ['eval "$(declare -f _fl_commit | sed "s#_fl_put #false \\&\\& _fl_put #")"', [], 'disk_error', 0, 'put in its place'],
-        'the rename does nothing and says 0' => ['mv() { if [[ "$*" == *"/.uso/neu "* ]]; then return 0; fi; command mv "$@"; }', [], 'disk_error', 0, 'put in its place'],
-        'the last sync of the step says no' => ['sync() { if [[ "$1" == -f && "$ST_TGT_CUR" == "" ]]; then return 1; fi; command sync "$@"; }', [], 'disk_error', 2, 'did not keep'],
+        'the clone stalls' => ['cp() { if [[ "$*" == *"/.uso/neu" ]]; then exec sleep 300; fi; command cp "$@"; }', $short, 'disk_error', 0, 'does not answer', true],
+        'rsync stalls' => ['rsync() { exec sleep 300; }', $short, 'disk_error', 0, 'does not answer', true],
+        'rsync stalls and can\'t be ended' => ['rsync() { exec sleep 301; }; files_end() { UB_LEFT_PID="$1"; target_left 125; return 1; }', $short, 'disk_error', 0, 'does not answer', false],
+        'the sync before the commit stalls' => ['sync() { if [[ "$1" == -f && "$FL_PHASE" == "" && -n "$FU_PRINT" ]]; then exec sleep 300; fi; command sync "$@"; }', $short, 'disk_error', 0, 'does not answer', false],
+        'the sync before the commit says no' => [$once('"$FL_PHASE" == ""'), [], 'disk_error', 0, 'did not keep', false],
+        'the checkpoint\'s sync says no' => ['rsync() { command rsync "$@"; sleep 5; }; ' . $once('"$FL_PHASE" == copy'), ['UB_FILES_CHECKPOINT' => 1], 'disk_error', 0, 'did not keep', false],
+        'the checkpoint stalls' => ['rsync() { command rsync "$@"; sleep 8; }; _fl_checkpoint() { exec sleep 300; }', $short + ['UB_FILES_CHECKPOINT' => 1], 'disk_error', 0, 'does not answer', false],
+        'the room can\'t be asked (stat hangs)' => ['rsync() { sleep 4; command rsync "$@"; }; _fl_free() { [[ "$FL_PHASE" != copy ]] || exec sleep 300; stat -f -c "%S %b %a" -- "$1" >"$2"; echo none >>"$2"; }', $short, 'disk_error', 0, 'does not answer', true],
+        'the record can\'t be written' => ['eval "$(declare -f _fl_commit | sed "s#_fl_put #false \\&\\& _fl_put #")"', [], 'disk_error', 0, 'put in its place', false],
+        'the rename does nothing and says 0' => ['mv() { if [[ "$*" == *"/.uso/neu "* ]]; then return 0; fi; command mv "$@"; }', [], 'disk_error', 0, 'put in its place', false],
+        'the last sync of the step says no' => [$once('"$2" == -- && "$ST_TGT_CUR" == ""'), [], 'disk_error', 2, 'did not keep', false],
+        'the sync before the unmount says no' => [$once('"$2" != --'), [], 'write', 2, 'could not write everything', false],
     ];
     $k = 0;
-    foreach ($cases as $what => [$pre, $env, $why, $made, $words]) {
+    foreach ($cases as $what => [$pre, $env, $why, $made, $words, $safe]) {
         $k++;
         @unlink("{$w->t}/said");
         $w->src("echo 'c $k' >a/c; echo 'c $k' >a/c$k");
@@ -651,6 +661,7 @@ function testUsbWriteRefused(): void
         $took = (int) ((hrtime(true) - $t0) / 1e9);
         $n = count($w->sums()) - count($s);
         same("usb write: $what: the step ends, said, nothing half is a state", ['failed', $why, $made, true, true], [$r['result'], $r['why'], $n, str_contains($w->log, $words), $took < 90], "took $took s; " . $w->log);
+        same("usb write: ... $what: «may be unplugged» is said and recorded only when it is proven", [$safe, $safe, true], [$w->json('disk.json')['safe_to_unplug'] ?? null, str_contains($r['out'], 'may be unplugged'), ($w->json('result.json')['result'] ?? null) === 'failed'], $w->log);
         check('usb write: ... it stays «not ended cleanly» for the next run', ($w->json('session.json')['open'] ?? null) === true, json_encode($w->json('session.json')));
         $w->same("usb write: ... $what", $s);
         $r = $w->night('', [], $two);
@@ -746,6 +757,51 @@ function testUsbWriteFull(): void
     $w->close('usb write: full');
 }
 
+/** .uso-reserve: deleted by the user, something else of that name; counted in the room whether it is there or not; said in the disk's own text */
+function testUsbWriteReserve(): void
+{
+    if (($no = usbWriteNeeds()) !== '') {
+        check("usb write: the reserve - not run here ($no)", true);
+        return;
+    }
+    $w = new UsbWrite('reserve', 400, ['keep' => '9 0 0']);
+    $w->src('echo a >a');
+    file_put_contents("{$w->t}/mine", "mine\n");
+    $r = $w->night();
+    $is = 'stat -c "%F %s %b %B" .uso-reserve';
+    $whole = function () use ($w, $is): bool {
+        return preg_match('/^regular file 16777216 (\d+) (\d+)$/', trim($w->disk($is)), $m) === 1 && (int) $m[1] * (int) $m[2] >= 16777216;
+    };
+    check('usb write: the first night puts the reserve on the disk, 16 MB that really take their room', $r['result'] === 'ok' && $whole(), $w->disk($is) . $w->log);
+    $txt = $w->disk('cat LIES*');
+    same('usb write: the disk\'s own text says what it is, in both languages', [true, true], [str_contains($txt, '".uso-reserve" (16 MB) enthaelt nichts'), str_contains($txt, '".uso-reserve" (16 MB) holds nothing')], $txt);
+    $made = ['deleted by the user' => 'rm .uso-reserve', 'empty (cut off while it was made)' => ': >.uso-reserve', 'without its blocks (a disk copied file by file)' => 'rm .uso-reserve; truncate -s 16777216 .uso-reserve'];
+    foreach ($made as $what => $do) {
+        $w->disk($do);
+        $s = $w->sums();
+        $r = $w->night();
+        check("usb write: the reserve $what - the night is ok and it is there again", $r['result'] === 'ok' && $whole(), $w->disk($is) . $w->log);
+        $w->same("usb write: ... the reserve $what", $s);
+    }
+    // the numbers are the same with it and without it
+    $r = $w->night('eval "$(declare -f files_prune | sed "1s/.*/real_prune()/")"; files_prune() { sync -f "$FL_MP"; files_free; echo "with $FL_AVAIL"; command rm -f "$FL_MP/.uso-reserve"; sync -f "$FL_MP"; sleep 1; files_free; echo "without $FL_AVAIL"; real_prune "$@"; }');
+    $with = preg_match('/^with (\d+)/m', $r['out'], $m) ? (int) $m[1] : 0;
+    $without = preg_match('/^without (\d+)/m', $r['out'], $m) ? (int) $m[1] : 9;
+    check('usb write: the room on the disk is the same number with the reserve and without it', $with > 100000000 && abs($with - $without) < 1000000, "$with $without" . $w->log);
+    // something of the user's with that name: never touched, never followed, the night is ok - also when the disk is full and it would be used
+    $theirs = ['a link to a file on the server' => "ln -s {$w->t}/mine .uso-reserve", 'a link to nowhere' => "ln -s {$w->t}/nowhere .uso-reserve", 'a folder' => 'mkdir .uso-reserve; echo mine >.uso-reserve/mine', 'another file' => 'echo mine >.uso-reserve'];
+    foreach ($theirs as $what => $do) {
+        $w->disk("rm -rf .uso-reserve; $do");
+        $look = 'stat -c "%F %i %s %Y %N" .uso-reserve; cat .uso-reserve/mine .uso-reserve 2>/dev/null';
+        $had = $w->disk($look);
+        $r = $w->night();
+        $r2 = $w->night('eval "$(declare -f files_prune | sed "1s/.*/real_prune()/")"; files_prune() { files_write _fl_reserve_use "$FL_MP/$UB_FILES_RESERVE"; echo "use $?"; real_prune "$@"; }');
+        same("usb write: $what has the reserve's name - the nights are ok, said, it is as it was, also when the reserve is asked for", ['ok', 'ok', true, true, $had, "mine\n", false],
+            [$r['result'], $r2['result'], str_contains($r['out'], 'something else has the name'), str_contains($r2['out'], 'use 1'), $w->disk($look), (string) file_get_contents("{$w->t}/mine"), file_exists("{$w->t}/nowhere")], $w->log);
+    }
+    $w->close('usb write: the reserve');
+}
+
 /** The run ends inside the step: array stop, a stop by hand, the disk pulled; a copy a killed engine left behind; the array stop's hook */
 function testUsbWriteStops(): void
 {
@@ -759,28 +815,41 @@ function testUsbWriteStops(): void
     $w->src('echo b >b', 'maple/Zwei');
     $w->night('', [], $two);
     $slow = 'rsync() { if [[ "$1" == -n ]]; then command rsync "$@"; else WHEN command rsync --bwlimit=3000 "$@"; fi; }';
+    $while = fn (string $when) => str_replace('WHEN', "( sleep 3; $when ) 7>&- &", $slow);
+    $stopping = 'sed -i "s/Started\"$/Stopping\"/" "$T/var.ini"';
+    $gone = 'command rm "$T/by-uuid/aaaa-0001" "$T/sys/' . basename($w->dev) . '"';
     $cases = [
-        // [when it happens, result, why, the disk may be unplugged, the copy that stays is clean, the session closed]
-        'the array is stopped' => ['( sleep 3; sed -i "s/Started\"$/Stopping\"/" "$T/var.ini" ) 7>\&- \&', 'aborted', 'yes', false, true, false],
-        'stopped by hand' => ['( sleep 3; kill -TERM "$ENGINE" ) 7>\&- \&', 'aborted', 'yes', true, true, true],
-        'the disk is pulled' => ['( sleep 3; command rm "$T/by-uuid/aaaa-0001" ) 7>\&- \&', 'failed', 'yanked', true, false, false],
+        // [pre, result, why, the disk may be unplugged, the copy that stays is clean, the session closed]
+        'the array is stopped while it copies' => [$while($stopping), 'aborted', 'yes', false, true, false],
+        'stopped by hand while it copies' => [$while('kill -TERM "$ENGINE"'), 'aborted', 'yes', true, true, true],
+        'the disk is pulled while it copies' => [$while($gone), 'failed', 'yanked', false, false, false],
+        // in the middle of something short: ended, never left to go on beside what comes next, and nobody knows what it did
+        'stopped by hand in the middle of the commit' => ['eval "$(declare -f _fl_commit | sed "1s/.*/real_commit()/")"; _fl_commit() { [[ "$*" == *Fotos* ]] || { real_commit "$@"; return; }; kill -TERM "$ENGINE"; exec sleep 300; }', 'aborted', 'yes', false, false, false],
+        'the array is stopped while the disk is written out' => ['sync() { if [[ "$1" == -f && "$FL_PHASE" == "" && -n "$FU_PRINT" && "$FU_DIR" == *Fotos ]]; then ' . $stopping . '; exec sleep 300; fi; command sync "$@"; }', 'aborted', 'yes', false, false, false],
+        'stopped by hand while a checkpoint\'s sync goes on that then says no' => [$while('kill -TERM "$ENGINE"') . '; _fl_checkpoint() { sleep 6; return 1; }', 'failed', 'disk_error', false, false, false],
     ];
-    foreach ($cases as $what => [$when, $result, $why, $unplug, $clean, $closed]) {
+    foreach ($cases as $what => [$pre, $result, $why, $unplug, $clean, $closed]) {
         $w->src('for i in $(seq 1 40); do head -c 300000 /dev/urandom >a/$i; done');
         $s = $w->sums();
         $t0 = hrtime(true);
-        $r = $w->night(str_replace('WHEN', str_replace('\&', '&', $when), $slow), [], 'Zwei|maple|single Fotos|maple|single');
+        $r = $w->night($pre, str_contains($what, 'checkpoint') ? ['UB_FILES_CHECKPOINT' => 1] : [], 'Zwei|maple|single Fotos|maple|single');
         $took = (int) ((hrtime(true) - $t0) / 1e9);
         file_put_contents("{$w->t}/var.ini", "mdState=\"STARTED\"\nfsState=\"Started\"\nregGUID=\"1234-5678-abcd-0123456789AB\"\n");
-        @symlink($w->dev, "{$w->t}/by-uuid/aaaa-0001");
+        $w->plug();
         $neu = json_decode($w->disk('cat Test/Shares/Fotos/.uso/neu.json'), true) ?: [];
-        same("usb write: $what while it copies: ended within seconds, the disk let go, what arrived is kept", [$result, $why, 0, true, $unplug, $clean, $closed, 'copy'],
+        same("usb write: $what: ended within seconds, the disk let go, what arrived is kept", [$result, $why, 0, true, $unplug, $clean, $closed, 'copy'],
             [$r['result'], $r['why'], $r['left'], $took < 45, $w->json('disk.json')['safe_to_unplug'] ?? null, $neu['clean'] ?? null, ($w->json('session.json')['open'] ?? null) === false, $neu['phase'] ?? null], "took $took s; " . $w->log);
+        same("usb write: ... $what: «may be unplugged» is said only then, and nothing of it still runs", [$unplug, ''], [str_contains($r['out'], 'may be unplugged'), trim((string) shell_exec('flock -n ' . escapeshellarg("{$w->t}/data/state/target-a0000001/writer") . ' true || echo held'))], $w->log);
         $w->same("usb write: ... $what", $s);
         $r = $w->night('', [], $two);
         same('usb write: ... the next night goes on there and is right', ['ok', '', true], [$r['result'], $w->diff("Shares/Fotos/{$r['state']}", 'maple/Fotos'), str_contains($r['out'], 'goes on where')], $w->log);
         $w->same("usb write: ... $what, a night later", $s);
     }
+    // udev takes the disk's link away for a moment, right before the commit: the disk is still there
+    $w->src('echo link >a/link');
+    $r = $w->night('rsync() { command rsync "$@"; local rc=$?; command rm -f "$T/by-uuid/aaaa-0001"; ( sleep 1.5; ln -s ' . $w->dev . ' "$T/by-uuid/aaaa-0001" ) >/dev/null 2>&1 7>&- & return $rc; }', ['UB_TGT_GONE_CONFIRM' => 6]);
+    $w->plug();
+    same('usb write: the disk\'s link gone for a moment - no pulled disk, the night is whole', ['ok', ''], [$r['result'], $w->diff("Shares/Fotos/{$r['state']}", 'maple/Fotos')], $w->log);
     // only the engine is killed: its rsync goes on writing. The next run ends that one first and says so - two never write in one copy
     $w->src('for i in $(seq 1 40); do head -c 300000 /dev/urandom >a/$i; done');
     $s = $w->sums();
@@ -792,21 +861,18 @@ function testUsbWriteStops(): void
     same('usb write: the engine killed outright - its rsync lives on and holds the writers\' lock', ['held', true], [$held, $was !== '']);
     // what the array stop's hook does then: it never takes the disk away from under it
     $hook = 'set -u; LOG=' . $w->t . '/hook.log; TARGETS_ROOT=' . $w->t . '/targets; PROC_MOUNTS=' . $w->t . '/hookmounts; data_dir() { echo ' . $w->t . '/hookdata; }; umount() { echo "umount $*" >>' . $w->t . '/hook.did; return 1; }; timeout() { shift 3; "$@"; };'
-        . ' eval "$(awk \'/^target_writers\(\)/,/^}/\' ' . OFFICE_DIR . '/plugin/scripts/agent.sh)"; eval "$(awk \'/^targets_release\(\)/,/^}/\' ' . OFFICE_DIR . '/plugin/scripts/agent.sh)"; targets_release; cat ' . $w->t . '/hook.did';
+        . ' eval "$(awk \'/^umount_soon\(\)/,/^}/\' ' . OFFICE_DIR . '/plugin/scripts/agent.sh)"; eval "$(awk \'/^targets_release\(\)/,/^}/\' ' . OFFICE_DIR . '/plugin/scripts/agent.sh)"; targets_release; cat ' . $w->t . '/hook.did';
     file_put_contents("{$w->t}/hookmounts", "{$w->dev} {$w->t}/targets/a0000001 xfs rw 0 0\n");
     mkdir("{$w->t}/hookdata/unraid-backup", 0700, true);
     symlink("{$w->t}/data/state", "{$w->t}/hookdata/unraid-backup/state");
     $did = trim((string) shell_exec('bash -c ' . escapeshellarg($hook) . ' 2>&1'));
-    unlink("{$w->t}/hookdata/unraid-backup/state");                       // the same without the lock's file: its arguments name the mount
-    @unlink("{$w->t}/hook.did");
-    $did2 = trim((string) shell_exec('bash -c ' . escapeshellarg($hook) . ' 2>&1'));
-    same('usb write: ... the array stop\'s hook tries a plain unmount and never detaches the disk under it, by the lock and by its arguments', ["umount {$w->t}/targets/a0000001", "umount {$w->t}/targets/a0000001"], [$did, $did2], (string) @file_get_contents("{$w->t}/hook.log"));
+    same('usb write: ... the array stop\'s hook tries a plain unmount, never detaches the disk under it and says that it stays mounted', ["umount {$w->t}/targets/a0000001", true], [$did, str_contains((string) @file_get_contents("{$w->t}/hook.log"), 'it stays mounted')], (string) @file_get_contents("{$w->t}/hook.log"));
     $r = $w->night('', [], $two);
     same('usb write: ... the next run ends it first, says so and is right', ['ok', '', true, ''], [$r['result'], $w->diff("Shares/Fotos/{$r['state']}", 'maple/Fotos'), str_contains($r['out'], 'is still writing to its disk'), $ps()], $w->log);
     $w->same('usb write: ... a copy left behind', $s);
     @unlink("{$w->t}/hook.did");
     $did = trim((string) shell_exec('bash -c ' . escapeshellarg($hook) . ' 2>&1'));
-    check('usb write: ... with nobody at work the hook detaches a busy disk as before', str_contains($did, 'umount -l'), $did);
+    same('usb write: ... busy with nobody of ours at work (a terminal in it): not detached either', "umount {$w->t}/targets/a0000001", $did);
     // one that no signal ends: nothing goes to the disk
     $p = proc_open(['bash', '-c', 'exec 7>>' . escapeshellarg($lock) . '; flock 7; exec sleep 600'], [['file', '/dev/null', 'r'], ['file', '/dev/null', 'w'], ['file', '/dev/null', 'w']], $pipes);
     usleep(500000);

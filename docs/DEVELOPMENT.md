@@ -1865,10 +1865,16 @@ The same thing has the same word on every desk and text; grammar follows the wor
     3 s → one rsync over all layers (`FL_RS`) → the guard again → what was missed put back → suspicion → commit.
   * **Never break:** no writer gets a dated path (cp and rsync write into `.uso/neu`, rm into `.uso/weg-…`; a dated folder is only ever renamed).
     `sync -f` says a lost write ONCE: never tried again, a failed one = no checkpoint, no commit, the end of the step. Never a global
-    `sync`. The engine's own shell never touches the disk: short things through `files_do`, long ones through `files_job`, both limited.
+    `sync`. The engine's own shell never touches the disk: questions through `files_do` (a limit), whatever writes or syncs through `files_write` (`ub_left_wait`:
+    waited for while the disk moves, `UB_TGT_STILL`), long things through `files_job`; what can't be ended is remembered (`target_left`). `target_storage_there` limits its own
+    reads and is called in the engine's shell, never in a child: what it left behind would be forgotten there.
+  * **«May be unplugged» is said and recorded by `target_storage_close` alone.** A sync of the step may have taken the kernel's one answer about a lost write, or was ended
+    before it answered (`FL_UNSURE`): `files_let_go` then sets `TGT_DISK[<id>|lost]`, and the close, whose own sync hears nothing any more, says nothing. The session stays open too.
     rsync needs `--filter=-xsr trusted.SGI_ACL_*`: with `--delete-excluded` a plain `-x` hides it on the sender only, and the ACLs are gone from the second night on (3.5.1).
   * **A full disk must still delete:** XFS without a free block refuses the rename a delete begins with (measured: at 120 KB free). `<mount>/.uso-reserve`
-    (16 MB) is made by every run with room; `files_rename` removes it when a rename says «No space left» and tries once more.
+    (16 MB) is made by every run with room; `files_rename` removes it when a rename says «No space left» and tries once more. `files_free` takes its 16 MB off while it
+    isn't there: the room is the same number with it and without it. Ours is only a plain file of exactly that size (empty or without its blocks: made again); a link, a folder
+    or another file of that name is never touched or followed — that disk has no reserve, the log says so.
   * **Two writers never in one `.uso/neu`:** `state/target-<id>/writer`, flock on fd 7, INHERITED by everything the step starts — held as long as one of
     them lives, also after the engine was killed. The next run ends those processes first; one that can't be ended: `target_files_held`, why `writer`. The disk itself is
     never detached (below).

@@ -4377,7 +4377,7 @@ if [[ "$UB_MODE" == "target_forget" ]]; then
     mkdir -p -m 0700 "$UB_STATE/target-$FG_ID" 2>/dev/null
     forget_say running
     target_forget "$FG_ID" "$FG_UNIT" "$FG_FOLDER"; fg_rc=$?
-    files_stop                          # the disk let go first: «done» means that it may be unplugged
+    files_stop                          # the disk let go first. «done» = the states are gone; whether it may be unplugged stands in disk.json
     if (( fg_rc == 0 )); then forget_say done; else forget_say failed "${FG_WHY:-disk_error}"; fi
     exit 0
 fi

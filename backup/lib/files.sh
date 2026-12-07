@@ -9,7 +9,7 @@
 # WHAT LIES ON THE DISK (plain XFS with reflinks, mounted with UB_TGT_MOUNT_OPTS)
 #   LIESMICH - README.txt        how to bring everything back by hand, German and English
 #   .uso-target.json             the marker (the office's)
-#   .uso-reserve                 16 MB for the day the disk is full: XFS then refuses even the rename a delete begins with
+#   .uso-reserve                 16 MB for the day the disk is full: XFS then refuses even the rename a delete begins with (_fl_reserve)
 #   <folder>/                    this server's folder (targets.ini and the marker name it)
 #     Shares/<share>/  Apps/<app>/  VMs/<vm>/  Flash/        a UNIT: what is copied and goes back as one
 #       <YYYY-MM-DD_HHMM>/       a STATE: complete, the unit as it was that night - every dated folder is one
@@ -31,12 +31,13 @@
 #
 # A SESSION THAT DID NOT END CLEANLY also leaves the states committed in it in doubt: a USB bridge may have confirmed a flush
 # it never did. state/target-<id>/session.json on the SERVER says which run that was; the next copy compares the content of
-# what those states wrote. disk.json can't say it: a pulled disk «may be unplugged» there.
+# what those states wrote. disk.json can't say it: it speaks of the disk's last moment, whoever used it.
 #
 # NOTHING HERE WAITS FOR EVER, AND THE ENGINE'S OWN SHELL NEVER TOUCHES THE DISK: a call into a filesystem whose disk stalls
-# can't be ended. Short things run through files_do (ub_left_run), long ones through files_job (a wait loop that looks at the
-# array, the disk, the room, the clock, the checkpoints and whether anything moves). What runs on the disk's side is a function
-# _fl_*, always in a child. A child cut off from its engine (killed) stops at its next step (_fl_alive).
+# can't be ended. Short questions run through files_do (a limit), whatever writes or syncs through files_write (waited for while the
+# disk MOVES, ub_left_wait), long things through files_job (a wait loop that looks at the array, the disk, the room, the clock,
+# the checkpoints and whether anything moves). What runs on the disk's side is a function _fl_*, always in a child, and one
+# that can't be ended is remembered (target_left): with one alive nothing says «may be unplugged» (target_storage_close). A child cut off from its engine (killed) stops at its next step (_fl_alive).
 #
 # ON THE SERVER, state/target-<id>/: writer (the writers' lock, files_lock), session.json (above), states.json (what is on the disk - the pages read it, the disk lies
 # in a drawer), confirm.json (the office writes it: «that loss is right», unit -> seq), told.json (when a loss was last said),
@@ -47,7 +48,7 @@ UB_FILES_ODD_BEFORE="1971-03-05 07:11:13.271828182 UTC"
 UB_FILES_CHECKPOINT="${UB_FILES_CHECKPOINT:-300}"          # a checkpoint every so many seconds
 UB_FILES_WAIT="${UB_FILES_WAIT:-3}"                        # after a clone: keeps its own ctimes out of the touch-back (2 s)
 UB_FILES_DO="${UB_FILES_DO:-120}"                          # a short thing on the disk may take so long (s)
-UB_FILES_SYNC="${UB_FILES_SYNC:-1800}"                     # a sync of the disk's filesystem
+UB_FILES_READ="${UB_FILES_READ:-1800}"                     # reading all its records and folders (writing out: UB_TGT_STILL)
 UB_FILES_STALL="${UB_FILES_STALL:-1800}"                   # nothing read, written or computed for so long: ended
 UB_FILES_ROOM="${UB_FILES_ROOM:-2147483648}"               # less free while a copy runs: ended - never to the last block
 UB_FILES_TRIES="${UB_FILES_TRIES:-3}"                      # an unfinished copy with an older state: so many runs, then anew
@@ -56,7 +57,7 @@ UB_FILES_TELL="${UB_FILES_TELL:-604800}"                   # a suspicious loss n
 UB_FILES_LOCK="${UB_FILES_LOCK:-30}"                       # a writer an earlier run left behind is given so long to end (s)
 UB_FILES_STATE_RE='^[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{4}$'
 UB_FILES_README="LIESMICH - README.txt"
-UB_FILES_RESERVE=".uso-reserve"
+UB_FILES_RESERVE=".uso-reserve"; UB_FILES_RESERVE_SIZE=16777216
 
 FL_ID=""; FL_MP=""; FL_ROOT=""; FL_TMP=""                  # the target, its mount, its folder there, our files in RAM
 FL_GIVE=""                                                 # why the rest of the step isn't tried: full | yanked | sync | stuck | changed
@@ -67,7 +68,8 @@ FL_SIZE=0; FL_AVAIL=0
 FL_SERVER=""; FL_IDS='[]'                                  # this server's id; the ids whose states are ours (heir_of too)
 declare -ga FL_LAYERS=() FL_RS=()                          # rsync's sources of the unit, the first wins; its arguments
 FL_CONFIRM='{}'; FL_UNCLEAN='[]'; FL_NORECORD=false; FL_SESSION=""   # confirm.json; session.json (files_session_read); 1: ours is open
-FL_CP_NEW=0; FL_FORGET=""                                  # the time of the checkpoint going on; 1: target_forget, no run
+FL_CP_NEW=0; FL_CP_MOVES=""; FL_CP_AT=0                    # the time of the checkpoint going on; what the disk had done, and when that last changed
+FL_FORGET=""; FL_DOING=""; FL_UNSURE=""                    # 1: target_forget, no run; the short thing going on; 1: a sync was ended, nobody heard its answer
 declare -gA FL_SAID=()                                     # unit -> what became of it in this run (states.json)
 # The unit at work: kind, name, its name in the status (<share>, app:<n>, vm:<n>, flash), its folder (Shares/<n> ...) and path on the disk
 FU_KIND=""; FU_NAME=""; FU_KEY=""; FU_DIR=""; FU_PATH=""; FU_PLACE=false; FU_U='{}'; FU_N=""; FU_NJ=null
@@ -78,17 +80,29 @@ declare -ga FU_PARTS=() FU_EMPTY=() FU_LIVE=() FU_SHARES=()
 
 # --- The disk's side: short things --------------------------------------------------------------------------------------
 files_mono() { local up _; read -r up _ </proc/uptime; printf '%s' "${up%.*}"; }
-# files_do <seconds> <command ...> -> its exit code, its output in $FL_TMP/do. One that doesn't end: the step is over - the
-# disk doesn't answer, and whatever is asked next would only wait as well
+# files_do <seconds> <command ...> -> its exit code, its output in $FL_TMP/do: a question, so long and no longer. One that doesn't
+# end: the step is over - the disk doesn't answer, and whatever is asked next would only wait as well
 files_do() {
-    local lim="$1" rc
+    local lim="$1"
     shift
+    files_short "$1" ub_left_run "$lim" "$@"
+}
+# files_write <command ...> - the same for whatever writes or syncs: a slow disk with much in the server's memory is waited for as long as
+# it gets on with it; given up after UB_TGT_STILL seconds without a move, or at the array stop (the run ends then)
+files_write() { files_short "$1" ub_left_wait "${TGT_DISK[$FL_ID|dev]##*/}" "$@"; }
+files_short() { # <its name> <runner> <the runner's argument> <command ...>
+    local rc how="$2" arg="$3"
+    FL_DOING="$1"
+    shift 3
     [[ "$FL_GIVE" != "stuck" ]] || return 125
     : >"$FL_TMP/do"
-    ub_left_run "$lim" "$FL_TMP/do" "$@"; rc=$?
+    "$how" "$arg" "$FL_TMP/do" "$@"; rc=$?
+    target_left "$rc"
     if (( rc == 124 || rc == 125 )); then
+        [[ "$how" != "ub_left_wait" ]] || FL_UNSURE=1
+        array_stop_check "writing to the USB disk"
         FL_GIVE="stuck"
-        log_file "  ($1 ${2:-} did not end within $lim s - the disk does not answer)"
+        log_file "  ($1 ${2:-} did not end - the disk does not answer)"
     elif (( rc != 0 )) && [[ -s "$FL_TMP/do" ]]; then
         log_file "  ($1: $(head -c 400 "$FL_TMP/do" | tr '\n' ' '))"
     fi
@@ -108,14 +122,16 @@ _fl_dir() {
         if [[ ! -d "$d" ]]; then mkdir -m 0755 -- "$d" && sync -- "${d%/*}" || return 1; fi
     done
 }
-_fl_free() { stat -f -c '%S %b %a' -- "$1" >"$2"; }
-# files_free -> FL_SIZE, FL_AVAIL (bytes); 1: not to be had
+_fl_free() { stat -f -c '%S %b %a' -- "$1" >"$2" && { _fl_reserve_is "$1/$UB_FILES_RESERVE" && echo reserve || echo none; } >>"$2"; }
+# files_free -> FL_SIZE, FL_AVAIL (bytes); 1: not to be had. The reserve is never free: what it takes is taken off as long as it isn't there
 files_free() {
-    local bs tot av
+    local bs tot av has
     files_do 60 _fl_free "$FL_MP" "$FL_TMP/free" || return 1
-    read -r bs tot av <"$FL_TMP/free"
+    { read -r bs tot av; read -r has; } <"$FL_TMP/free"
     is_uint "$bs" && is_uint "$tot" && is_uint "$av" || return 1
-    FL_SIZE=$(( bs * tot )); FL_AVAIL=$(( bs * av )); TGT_FREE_GB=$(( FL_AVAIL / 1073741824 ))
+    FL_SIZE=$(( bs * tot )); FL_AVAIL=$(( bs * av ))
+    [[ "$has" == "reserve" ]] || FL_AVAIL=$(( FL_AVAIL > UB_FILES_RESERVE_SIZE ? FL_AVAIL - UB_FILES_RESERVE_SIZE : 0 ))
+    TGT_FREE_GB=$(( FL_AVAIL / 1073741824 ))
     return 0
 }
 # files_gone - the disk is gone: asked until it is there again or stayed away for UB_TGT_GONE_CONFIRM seconds
@@ -128,14 +144,20 @@ files_gone() {
     done
     return 1
 }
-# files_there - before every clone, copy, rename and delete: still this partition, its options in force, the marker unchanged
+# files_there - before every clone, copy, rename and delete: still this partition, its options in force, the marker unchanged, its folder a
+# real one. Each read has its own limit in there; asked here and not in a child, so that what it leaves behind is remembered
 files_there() {
+    local t0=$SECONDS
     [[ -z "$FL_GIVE" ]] || return 1
-    files_do "$UB_FILES_DO" target_storage_there "$FL_ID" && return 0
-    [[ -n "$FL_GIVE" ]] && return 1
-    files_gone && return 1
-    FL_GIVE="changed"
-    return 1
+    FL_DOING="target_storage_there"
+    while ! target_storage_there "$FL_ID"; do
+        if target_left_any; then FL_GIVE="stuck"; return 1; fi
+        files_gone && return 1
+        # udev takes a disk's link away for a moment when it reads the disk anew: the disk is still there, asked once more
+        if target_usb_dev "$FL_ID" >/dev/null || (( SECONDS - t0 > UB_TGT_GONE_CONFIRM )); then FL_GIVE="changed"; return 1; fi
+        sleep 1 8>&- 9>&-
+    done
+    return 0
 }
 
 # --- The disk's side: long things ---------------------------------------------------------------------------------------
@@ -159,6 +181,7 @@ files_end() {
             # shellcheck disable=SC2086
             kill -KILL $pids 2>/dev/null
         elif [[ -n "$killed" ]] && (( SECONDS - t0 >= lim + 5 )); then
+            for p in $left; do UB_LEFT_PID="$p"; target_left 125; done
             disown "$pid" 2>/dev/null
             return 1
         fi
@@ -225,7 +248,7 @@ _fl_checkpoint() { sync -f -- "$2" && _fl_alive && _fl_put "$1" "$3"; }     # <r
 # files_cp_start - a checkpoint in the background: the time it begins counts, written only after a sync that went well
 files_cp_start() {
     local keep="$FL_CHECK"
-    FL_CP_T0="$(files_mono)"; FL_CP_NEW="$(date +%s)"
+    FL_CP_T0="$(files_mono)"; FL_CP_NEW="$(date +%s)"; FL_CP_AT="$FL_CP_T0"; FL_CP_MOVES=""
     FL_CHECK="$FL_CP_NEW"; files_neu_json "$FL_TMP/cp.json"; FL_CHECK="$keep"
     _fl_checkpoint "$FL_TMP/cp.json" "$FL_NEU" "$FL_NEU.json" >"$FL_TMP/cp.out" 2>&1 </dev/null 8>&- 9>&- &
     FL_CP_PID=$!
@@ -239,11 +262,15 @@ files_cp_look() {
         log_file "  (a checkpoint failed: $(head -c 400 "$FL_TMP/cp.out" | tr '\n' ' '))"
         FL_WHY="sync"; return 1
     fi
-    (( $(files_mono) - FL_CP_T0 < UB_FILES_SYNC )) && return 0
+    local now; now="$(files_mono)"
+    ub_moves_read "${TGT_DISK[$FL_ID|dev]##*/}"
+    [[ "$UB_MOVES" == "$FL_CP_MOVES" ]] || { FL_CP_MOVES="$UB_MOVES"; FL_CP_AT="$now"; }
+    (( now - FL_CP_AT < UB_TGT_STILL && now - FL_CP_T0 < UB_TGT_WRITE_MAX )) && return 0
     FL_WHY="stuck"; return 1
 }
 files_cp_wait() { # the checkpoint going on waited for (never ended: a sync's error is said once, to whoever asked)
     while [[ -n "$FL_CP_PID" ]]; do
+        array_stop_check "writing to the USB disk"
         files_cp_look || return 1
         [[ -n "$FL_CP_PID" ]] && sleep 0.5 8>&- 9>&-
     done
@@ -262,7 +289,7 @@ files_clock() {
             if (( low < FL_COPY )); then FL_COPY="$low"; fi
             log "  (the server's clock was set back - the copy's checkpoint goes back with it)"
             files_neu_json "$FL_TMP/clock.json"
-            files_do "$UB_FILES_DO" _fl_put "$FL_TMP/clock.json" "$FL_NEU.json" || { FL_WHY="${FL_GIVE:-sync}"; return 1; }
+            files_write _fl_put "$FL_TMP/clock.json" "$FL_NEU.json" || { FL_WHY="${FL_GIVE:-sync}"; return 1; }
         fi
     fi
     FL_T_NOW="$now"; FL_T_MONO="$mono"
@@ -313,6 +340,8 @@ files_job() {
     fi
     FL_PID=""
     if [[ "$FL_WHY" != "stuck" ]] && ! files_cp_wait; then rc=125; fi
+    # given up: the checkpoint is ended as well - left running it would hold the disk, and nobody would know of it
+    if [[ -n "$FL_CP_PID" ]]; then files_end "$FL_CP_PID" 1; FL_CP_PID=""; FL_UNSURE=1; fi
     (( rc == 0 )) || array_stop_check "$what"
     if (( rc != 0 )) && files_gone; then FL_WHY="yanked"; rc=125; fi
     case "$FL_WHY" in yanked) TGT_DISK[$FL_ID|yanked]=1; FL_GIVE="yanked" ;; ?*) FL_GIVE="$FL_WHY" ;; esac
@@ -321,25 +350,45 @@ files_job() {
 # files_sync - the disk's filesystem, once, with a limit. Anything but 0 ends the step: the error is never said a second time
 files_sync() {
     [[ -z "$FL_GIVE" ]] || return 1
-    files_do "$UB_FILES_SYNC" sync -f -- "$FL_MP" && return 0
+    files_write sync -f -- "$FL_MP" && return 0
     [[ -n "$FL_GIVE" ]] || files_gone || FL_GIVE="sync"
     return 1
 }
+files_array_stop() { [[ "${ARRAY_STOP:-no}" == "yes" ]] || array_stopping; }
 # files_stop - the run ends inside the step (backup.sh cleanup, before the disk is let go): the writers ended, and with a copy
-# going on one last sync and a clean checkpoint, at most 20 s - the next run goes on from here without comparing anything twice
+# going on one last sync and a clean checkpoint (the array stop waits 20 s for it, a stop by hand as long as the disk moves) -
+# the next run goes on from here without comparing anything twice
 files_stop() {
-    local ok=1
+    local ok=1 rc t0=$SECONDS
     [[ -n "$FL_ID" ]] || return 0
+    # something short was going on when the stop came: ended first - it may be a commit or a delete, and two never write side by side
+    ub_left_abort; rc=$?; target_left "$rc"
+    if (( rc != 0 )); then
+        case "$FL_DOING" in ""|_fl_free|_fl_scan|_fl_facts|_fl_weg_free|_fl_lost|_fl_name|target_storage_there) ;; *) ok=""; FL_UNSURE=1 ;; esac      # only a question: nothing lost
+        (( rc != 125 )) || { ok=""; FL_GIVE="stuck"; }
+    fi
     if [[ -n "$FL_PID" ]]; then
         log "Ending the copy to the disk of '${TGT[$FL_ID|name]:-$FL_ID}' ..."
         files_end "$FL_PID" 8 || ok=""
         FL_PID=""
     fi
-    if [[ -n "$FL_CP_PID" ]]; then files_end "$FL_CP_PID" 8 && ok="" || { ok=""; FL_GIVE="stuck"; }; FL_CP_PID=""; fi
+    # its sync may hear of a lost write, and that is said once: waited for while the disk moves; at the array stop 8 s, a disk gone: not at all
+    while [[ -n "$FL_CP_PID" ]]; do
+        if ! files_cp_look; then ok=""; FL_GIVE="${FL_GIVE:-$FL_WHY}"; break; fi
+        [[ -n "$FL_CP_PID" ]] || break
+        if target_disk_gone "$FL_ID" || { (( SECONDS - t0 >= 8 )) && files_array_stop; }; then ok=""; break; fi
+        sleep 0.5 8>&- 9>&-
+    done
+    if [[ -n "$FL_CP_PID" ]]; then ok=""; FL_UNSURE=1; files_end "$FL_CP_PID" 1 || FL_GIVE="stuck"; FL_CP_PID=""; fi
     if [[ -n "$ok" && "$FL_PHASE" == "copy" && -z "$FL_GIVE" && -d "$FL_TMP" ]] && ! target_disk_gone "$FL_ID"; then
         FL_CHECK="$(date +%s)"; files_neu_json "$FL_TMP/cp.json" clean
-        if files_do 20 _fl_checkpoint "$FL_TMP/cp.json" "$FL_NEU" "$FL_NEU.json"; then log "  what arrived is kept - the next run goes on there"
-        else log "  no last checkpoint - the next run goes on from the one before"; fi
+        if files_array_stop; then files_do 20 _fl_checkpoint "$FL_TMP/cp.json" "$FL_NEU" "$FL_NEU.json"; rc=$?
+        else files_write _fl_checkpoint "$FL_TMP/cp.json" "$FL_NEU" "$FL_NEU.json"; rc=$?; fi
+        if (( rc == 0 )); then log "  what arrived is kept - the next run goes on there"
+        else
+            log "  no last checkpoint - the next run goes on from the one before"
+            if (( rc == 124 || rc == 125 )); then FL_UNSURE=1; else FL_GIVE="${FL_GIVE:-sync}"; fi
+        fi
     fi
     FL_PHASE=""
     [[ -z "$FL_FORGET" && -d "$FL_TMP" ]] && files_states_write
@@ -676,7 +725,7 @@ files_look() {
     local only="${1:-}" d w m
     read -r d w m <<<"${TGT[$FL_ID|keep]:-$UB_TGT_KEEP}"
     d=$(( 10#$d )); w=$(( 10#$w )); m=$(( 10#$m ))             # «7 08 09» is valid in targets.ini, no octal number
-    files_do "$UB_FILES_SYNC" _fl_scan "$FL_ROOT" "$FL_TMP/scan" "$only" || return 1
+    files_do "$UB_FILES_READ" _fl_scan "$FL_ROOT" "$FL_TMP/scan" "$only" || return 1
     jq -nc --rawfile list "$FL_TMP/scan.list" --slurpfile js "$FL_TMP/scan.json" --arg root "$FL_ROOT" --argjson ids "$FL_IDS" --arg run "$TS" \
         --argjson d "$d" --argjson w "$w" --argjson m "$m" --argjson confirm "$FL_CONFIRM" --argjson unclean "$FL_UNCLEAN" --argjson norecord "$FL_NORECORD" \
         "$UB_FILES_JUDGE" >"$FL_TMP/judged.json" 2>>"${LOG_FILE:-/dev/null}" || return 1
@@ -712,18 +761,30 @@ _fl_neu_away() {
 }
 # THE RESERVE. On a disk full to its last blocks XFS gives a rename «No space left» (measured) - and a delete begins with one: nothing
 # could ever go again. A few blocks are kept for that moment: unlinking always works. Made again by the next run with room
-_fl_reserve() {
-    [[ ! -L "$1" ]] && [[ "$(stat -c '%F %s' -- "$1" 2>/dev/null)" == "regular file 16777216" ]] && return 0
-    rm -f -- "$1" && fallocate -l 16777216 -- "$1" && sync -- "$1"
+# The user may delete it. A link, a folder or another file of that name is not ours: never touched, the disk then has no reserve (said)
+# _fl_reserve_is <file> - ours and really there: a plain file of exactly that size with all its blocks
+_fl_reserve_is() {
+    local z b bs
+    [[ -f "$1" && ! -L "$1" ]] && read -r z b bs <<<"$(stat -c '%s %b %B' -- "$1" 2>/dev/null)" && [[ "$z" == "$UB_FILES_RESERVE_SIZE" ]] && (( b * bs >= z ))
 }
-_fl_reserve_use() { [[ -f "$1" && ! -L "$1" ]] && rm -f -- "$1" && sync -f -- "${1%/*}"; }
+_fl_reserve() {
+    _fl_reserve_is "$1" && return 0
+    if [[ -L "$1" || -e "$1" ]]; then       # cut off while it was made (empty), or its blocks are missing (a disk copied file by file): made again
+        [[ -f "$1" && ! -L "$1" && "$(stat -c '%s' -- "$1")" =~ ^(0|"$UB_FILES_RESERVE_SIZE")$ ]] || { echo "something else has the name ${1##*/} - it is left as it is"; return 1; }
+        rm -f -- "$1" || return 1
+    fi
+    fallocate -l "$UB_FILES_RESERVE_SIZE" -- "$1" && sync -- "$1" && return 0
+    if [[ -f "$1" && ! -L "$1" ]]; then rm -f -- "$1"; fi
+    return 1
+}
+_fl_reserve_use() { _fl_reserve_is "$1" && rm -f -- "$1" && sync -f -- "${1%/*}"; }
 # files_rename <_fl_away | _fl_neu_away> <its arguments> - the first step of a delete; the disk full: once more without the reserve
 files_rename() {
-    files_do "$UB_FILES_DO" "$@" && return 0
+    files_write "$@" && return 0
     [[ -z "$FL_GIVE" ]] && grep -q 'No space left on device' "$FL_TMP/do" || return 1
-    files_do "$UB_FILES_SYNC" _fl_reserve_use "$FL_MP/$UB_FILES_RESERVE" || return 1
+    files_write _fl_reserve_use "$FL_MP/$UB_FILES_RESERVE" || return 1
     log "  (the disk is full to the last block - the reserve kept for deleting is used)"
-    files_do "$UB_FILES_DO" "$@"
+    files_write "$@"
 }
 _fl_weg_free() { local U="$1" w="$2" i=0 n="$2"; while [[ -e "$U/.uso/$n" || -L "$U/.uso/$n" ]]; do i=$((i+1)); n="$w.$i"; done; printf '%s' "$n" >"$3"; }
 files_weg_name() { files_do "$UB_FILES_DO" _fl_weg_free "$1" "$2" "$FL_TMP/weg" && FW="$(cat "$FL_TMP/weg")" && [[ -n "$FW" ]]; }
@@ -762,7 +823,7 @@ files_prune() {
         [[ -z "${1:-}" || "$dir" == "$1" ]] || continue
         [[ -z "$FL_GIVE" ]] || break
         case "$what" in
-            stale) files_there && files_do "$UB_FILES_DO" _fl_stale "$FL_ROOT/$dir" "$n" ;;
+            stale) files_there && files_write _fl_stale "$FL_ROOT/$dir" "$n" ;;
             weg)   files_rm "$dir" "$n" ;;
             drop)  files_drop "$dir" "$n" && { k=$((k+1)); log_file "  $dir: the state $n deleted (retention ${TGT[$FL_ID|keep]:-$UB_TGT_KEEP})"; } ;;
         esac
@@ -805,21 +866,31 @@ files_session_open() {
     files_session_write true "$FL_UNCLEAN"
 }
 # files_let_go - the end of the step, also of one cut off (files_stop): one last sync of our own - it is the one that hears of a
-# write lost after the last commit, the unmount's throws its answer away -, the disk closed, the session with it
+# write lost after the last commit -, the disk closed, the session with it. WHETHER THE DISK MAY BE UNPLUGGED is said and recorded by
+# target_storage_close alone. Its sync would come after ours and hear nothing any more of what ours was told (the kernel says
+# it once), or of what nobody heard because the sync was ended: it gets our word for it, |lost
 files_let_go() {
-    local id="$FL_ID" sync_ok="" un="$FL_UNCLEAN" d
+    local id="$FL_ID" name="${TGT[$FL_ID|name]:-$FL_ID}" sync_ok="" un="$FL_UNCLEAN" d had="$FL_GIVE"
     if [[ -n "${TGT_DISK[$id|mounted]:-}" && -z "$FL_GIVE" ]] && ! array_stopping; then
-        if files_sync; then sync_ok=1
-        elif [[ "$FL_GIVE" == "sync" ]]; then
-            err_code target_files_sync "Target '${TGT[$id|name]:-$id}': the disk did not keep something that was written to it - what this run copied is compared again in the next one. Check the disk and its cable" id="$id" name="${TGT[$id|name]:-$id}"
+        files_sync && sync_ok=1
+    elif [[ "$FL_GIVE" == "full" && -n "${TGT_DISK[$id|mounted]:-}" ]] && ! array_stopping; then
+        if files_write sync -f -- "$FL_MP"; then sync_ok=1; elif [[ "$FL_GIVE" == "full" ]]; then files_gone || FL_GIVE="sync"; fi
+    fi
+    if [[ "$FL_GIVE" == "sync" ]]; then
+        TGT_DISK[$id|lost]=1
+        if [[ "$had" != "sync" || "${TGT_OK[$id]:-}" != "disk_error" ]]; then          # heard only here, or while the run was stopped
+            err_code target_files_sync "Target '$name': the disk did not keep something that was written to it - what this run copied is compared again in the next one. Check the disk and its cable" id="$id" name="$name"
             TGT_RESULT[$id]="failed"; TGT_OK[$id]="disk_error"
         fi
-    elif [[ "$FL_GIVE" == "full" ]]; then files_do "$UB_FILES_SYNC" sync -f -- "$FL_MP" && sync_ok=1; fi
+    elif [[ -n "$FL_UNSURE" && "$FL_GIVE" != "yanked" ]]; then
+        TGT_DISK[$id|lost]=1
+        log "  Target '$name': writing to its disk was cut off before the disk had answered - it is not known whether it has everything; the next run compares what this one copied"
+    fi
     [[ "${TGT_RESULT[$id]:-}" == "running" || -n "$FL_FORGET" ]] || { TGT_FINISHED[$id]="$(date +%s)"; target_result_write "$id"; }
     target_end "$id"
     files_unlock
     d="$UB_STATE/target-$id/disk.json"
-    if [[ -n "$sync_ok" && -n "$FL_SESSION" ]] && jq -e '.safe_to_unplug == true and .present == true and .mounted == false' "$d" >/dev/null 2>&1; then
+    if [[ -n "$sync_ok" && -z "$FL_UNSURE" && -n "$FL_SESSION" ]] && jq -e '.safe_to_unplug == true and .present == true and .mounted == false' "$d" >/dev/null 2>&1; then
         files_session_write false "$un" || log "  (the session's end could not be noted - the next run compares what this one wrote)"
     fi
     FL_SESSION=""
@@ -1056,7 +1127,7 @@ files_failed() {
         *)       files_why "$1" "${2:-}" "${3:-$1}" ;;
     esac
 }
-files_neu_put() { files_neu_json "$FL_TMP/neu.json" "${1:-}" && files_do "$UB_FILES_DO" _fl_put "$FL_TMP/neu.json" "$FL_NEU.json"; }
+files_neu_put() { files_neu_json "$FL_TMP/neu.json" "${1:-}" && files_write _fl_put "$FL_TMP/neu.json" "$FL_NEU.json"; }
 # files_size_from <state> -> FU_BYTES_FROM: how much would be copied with this state as the base. It is only ever rsync's --compare-dest
 # (read), the target an empty folder in RAM and nothing written there either
 files_size_from() {
@@ -1082,12 +1153,12 @@ files_clone() {
         [[ -z "$FL_GIVE" ]] || { files_failed; return 1; }
     fi
     FL_PHASE="clone"
-    if [[ "$FU_DIR" == "Flash" ]]; then files_do "$UB_FILES_DO" _fl_dir "$FL_ROOT" "$FU_PATH" "$FU_PATH/.uso"
-    else files_do "$UB_FILES_DO" _fl_dir "$FL_ROOT" "$FL_ROOT/${FU_DIR%%/*}" "$FU_PATH" "$FU_PATH/.uso"; fi \
+    if [[ "$FU_DIR" == "Flash" ]]; then files_write _fl_dir "$FL_ROOT" "$FU_PATH" "$FU_PATH/.uso"
+    else files_write _fl_dir "$FL_ROOT" "$FL_ROOT/${FU_DIR%%/*}" "$FU_PATH" "$FU_PATH/.uso"; fi \
         || { files_room_gone; files_failed folder "" "its folder on the disk could not be made"; return 1; }
     files_neu_put || { files_room_gone; files_failed record "" "its record on the disk could not be written"; return 1; }
     if [[ -z "$FU_BASE" ]]; then
-        files_do "$UB_FILES_DO" _fl_dir "$FL_NEU" || { files_failed folder "" "its folder on the disk could not be made"; return 1; }
+        files_write _fl_dir "$FL_NEU" || { files_failed folder "" "its folder on the disk could not be made"; return 1; }
     else
         if ! files_job "cloning $FU_KEY" cp -a --no-preserve=links --reflink=always -T -- "$FU_PATH/$FU_BASE" "$FL_NEU"; then
             log_file "  (cp: $(head -n 3 "$FL_TMP/err" | cut -c1-300 | tr '\n' ' '))"
@@ -1358,7 +1429,7 @@ files_commit() {
           source_time: $src, engine: $engine, base: (if $base == "" then null else $base end), files: $files, bytes: $bytes, parts: $parts, empty: $empty, bases: $bases,
           missed: $missed, vanished: $vanished, live: $live, suspect: $suspect, confirmed: (if $conf == 0 then null else $conf end), server_id: $server, complete: true}' \
         >"$FL_TMP/state.json" && [[ -s "$FL_TMP/state.json" ]] || { files_why record "" "the new state's record could not be made"; return 1; }
-    files_do "$UB_FILES_DO" _fl_commit "$FU_PATH" "$FU_STATE" "$FL_TMP/state.json"; rc=$?
+    files_write _fl_commit "$FU_PATH" "$FU_STATE" "$FL_TMP/state.json"; rc=$?
     (( rc == 0 )) && return 0
     files_room_gone; [[ -n "$FL_GIVE" ]] || files_gone
     (( rc == 3 )) || FL_GIVE="${FL_GIVE:-sync}"                # nobody knows what the disk took: no further step on it in this run
@@ -1368,7 +1439,7 @@ files_commit() {
 files_keep() {
     [[ -z "$FL_GIVE" ]] || return 1
     FL_CHECK="$(date +%s)"; FL_PHASE="copy"; files_neu_json "$FL_TMP/neu.json" clean; FL_PHASE=""
-    files_do "$UB_FILES_SYNC" _fl_checkpoint "$FL_TMP/neu.json" "$FL_NEU" "$FL_NEU.json" && return 0
+    files_write _fl_checkpoint "$FL_TMP/neu.json" "$FL_NEU" "$FL_NEU.json" && return 0
     [[ -n "$FL_GIVE" ]] || files_gone || FL_GIVE="sync"
     return 1
 }
@@ -1580,6 +1651,9 @@ Office" legt hier seine unverschluesselten Kopien ab.
 * Jeder Ordner mit einem Datum (2026-12-07_0300) ist ein vollstaendiger Stand
   dieser Nacht. Die Ordner ".uso" und die Dateien ".uso-..." gehoeren dem Plugin;
   was in ".uso" "neu" heisst, ist noch nicht fertig.
+* "$UB_FILES_RESERVE" (16 MB) enthaelt nichts: es haelt etwas Platz frei, damit das
+  Plugin auch auf einer ganz vollen Disk noch alte Staende loeschen kann. Fehlt es,
+  wird es wieder angelegt.
 * Was in einem Stand nicht gelesen werden konnte, steht in seiner Datei
   .uso/<Datum>.json unter "missed"; "live" nennt, was waehrend des Kopierens in
   Gebrauch war.
@@ -1681,6 +1755,9 @@ Office" keeps its unencrypted copies here.
 * Every folder with a date (2026-12-07_0300) is one complete state of that night.
   The folders ".uso" and the files ".uso-..." are the plugin's; what is called "neu"
   in them is not finished.
+* "$UB_FILES_RESERVE" (16 MB) holds nothing: it keeps a little room free, so that the
+  plugin can still delete old states on a disk that is completely full. When it is
+  missing, it is made again.
 * What could not be read for a state is listed in its file .uso/<date>.json under
   "missed"; "live" names what was in use while it was copied.
 
@@ -1872,7 +1949,7 @@ files_order() {
 # files_open <id> - the target taken, its disk open, everything on it read and judged. 1: nothing may be written there (said, TGT_OK)
 files_open() {
     local id="$1" name="${TGT[$1|name]:-$1}" l
-    FL_GIVE=""; FL_PID=""; FL_CP_PID=""; FL_PHASE=""; FL_SESSION=""; FL_SIZE=0; FL_AVAIL=0; FL_SAID=(); FL_ODD=()
+    FL_GIVE=""; FL_PID=""; FL_CP_PID=""; FL_PHASE=""; FL_SESSION=""; FL_DOING=""; FL_UNSURE=""; FL_SIZE=0; FL_AVAIL=0; FL_SAID=(); FL_ODD=()
     FL_TMP="$(mktemp -d /tmp/uso-files.XXXXXX)" || { FL_TMP=""; TGT_OK[$id]="disk_error"; err "Target '$name': no folder in /tmp - nothing goes there"; return 1; }
     FL_ID="$id"
     if ! files_lock "$id"; then
@@ -1922,12 +1999,12 @@ target_files_phase() {
         fi
         if [[ -n "$full" ]]; then FL_GIVE="full"
         elif [[ -z "$FL_GIVE" ]]; then
-            if [[ "$(jq '[.[].states[]] | length' "$FL_TMP/units.json")" == 0 ]] && ! files_do "$UB_FILES_DO" _fl_reflink "$FL_MP"; then
+            if [[ "$(jq '[.[].states[]] | length' "$FL_TMP/units.json")" == 0 ]] && ! files_write _fl_reflink "$FL_MP"; then
                 TGT_OK[$id]="disk_error"; FL_GIVE="${FL_GIVE:-changed}"
                 err "Target '$name': its filesystem can't share blocks between files (reflinks) - nothing goes there. Let Mr. Backupsy format the disk"
             fi
-            [[ -n "$FL_GIVE" ]] || { files_readme >"$FL_TMP/readme"; files_do "$UB_FILES_DO" _fl_readme "$FL_TMP/readme" "$FL_MP/$UB_FILES_README" || log "  (the text '$UB_FILES_README' could not be written)"; }
-            [[ -n "$FL_GIVE" ]] || files_do "$UB_FILES_DO" _fl_reserve "$FL_MP/$UB_FILES_RESERVE" || log "  (no reserve for deleting could be put on the disk)"
+            [[ -n "$FL_GIVE" ]] || { files_readme >"$FL_TMP/readme"; files_write _fl_readme "$FL_TMP/readme" "$FL_MP/$UB_FILES_README" || log "  (the text '$UB_FILES_README' could not be written)"; }
+            [[ -n "$FL_GIVE" ]] || files_write _fl_reserve "$FL_MP/$UB_FILES_RESERVE" || log "  (no reserve for deleting on the disk: $(head -n 1 "$FL_TMP/do"))"
             mapfile -t order < <(files_order)
             for l in "${order[@]}"; do
                 [[ -z "$FL_GIVE" ]] || break
@@ -2001,7 +2078,7 @@ target_forget() {
         done <<<"$(jq -r --arg d "$dir" '.[] | select(.dir == $d) | .states | reverse[].state' "$FL_TMP/units.json")"
         [[ -n "$FL_GIVE" || "$(jq -r --arg d "$dir" '.[] | select(.dir == $d) | .neu != null' "$FL_TMP/units.json")" != "true" ]] || files_neu_drop "$dir"
         while IFS= read -r st; do [[ -z "$st" || -n "$FL_GIVE" ]] || files_rm "$dir" "$st"; done <<<"$(jq -r --arg d "$dir" '.[] | select(.dir == $d) | .weg[]' "$FL_TMP/units.json")"
-        [[ -n "$FL_GIVE" ]] || { files_there && files_do "$UB_FILES_DO" _fl_tidy "$FL_ROOT" "$dir" "$folder"; }
+        [[ -n "$FL_GIVE" ]] || { files_there && files_write _fl_tidy "$FL_ROOT" "$dir" "$folder"; }
     done
     [[ -n "$FL_GIVE" ]] || files_sync
     if [[ -z "$FL_GIVE" ]] && files_look && files_free; then
