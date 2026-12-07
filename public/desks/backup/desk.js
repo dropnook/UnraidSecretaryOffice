@@ -649,7 +649,11 @@ function notices() {
   }
   const untrusted = untrustedCallout();
   if (untrusted) out.push(untrusted);
-  if (!state.settings_found) callout(T('notice.no_settings'), true, button(T('setup_open'), 'small', () => Office.go(`#/${ID}/setup`)));
+  // a new server with the old one's packages: bring back first, then set up (the protection table, which says it too, is empty here)
+  const lie = packages();
+  const bringFirst = !state.settings_found && !!lie && lie.from === 'packages';
+  if (bringFirst) callout(T('pk.found_new', { path: lie.base }), true, Office.desks.has('restore') ? button(T('notice.restoring_go'), 'small', () => Office.go('#/restore')) : null);
+  if (!state.settings_found) callout(T('notice.no_settings'), !bringFirst, button(T('setup_open'), bringFirst ? 'small plain' : 'small', () => Office.go(`#/${ID}/setup`)));
   // engine 2.56: the repository suddenly empty - the Kopia step held until the snapshots are back or the user says it is new
   const held = state.kopia_held;
   if (held && typeof held.repo === 'string') {
