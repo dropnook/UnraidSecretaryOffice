@@ -208,6 +208,183 @@ function bin(string $name): ?string
     return $cache[$name];
 }
 
+// ===================================================================== the fence: pools the office ignores
+
+/*
+ * «Pools the office ignores» (2.0.0, the USB disk as a backup target in unencrypted mode): ONE rule, the engine's
+ * ub_pools_ignored (backup/lib/common.sh) word for word -
+ *   - every pool named uso-<8 hex> (a USB target's pool, whether targets.ini names it or not: a disk of another server's
+ *     office, one taken out of the list, one whose run was interrupted) and
+ *   - the pools Mr. Restori imported read-only to restore from (one name a line in RUN_DIR/pools-ignored, written by
+ *     whoever imports, taken out after the export).
+ * No desk lists, measures, snapshots, prunes or watches such a pool: it is a backup target, not the server's storage, and
+ * its disk may be pulled at any moment. A pulled disk leaves the pool imported with nothing behind it - whatever then
+ * needs a transaction on it (zfs snapshot/destroy/set, zpool clear/export, sync) waits in the kernel, uninterruptible, until
+ * the disk is back (measured on Unraid 7.4.1 / OpenZFS 2.4.4, docs/DEVELOPMENT.md «The fence»). So the fence is not a filter
+ * over what ZFS answers:
+ *   - a zfs/zpool command that names such a pool is not started (officeZfsFenced(): it fails at once),
+ *   - a listing without a name (zfs list, zfs get, zpool list|status|get|iostat) is started with the names of the other
+ *     pools - ZFS is never asked about the fenced one,
+ *   - and what was killed at its limit but cannot die is left behind, never waited for (runAll()).
+ * Every command the agent starts goes through officeZfsFenced(): run()/runAll() do it themselves, each proc_open() of a
+ * command that is not a constant names it (testZfsFence counts them). A server without such a pool: nothing changes, the
+ * command is started exactly as written. The one way through is officePoolOpen() - the USB target's own steps and the
+ * read-only import, in a job of their own, never in the agent's round.
+ */
+const OFFICE_POOL_USB = '/^uso-[0-9a-f]{8}$/D';
+
+/** Where the kernel lists the imported pools - a folder each, read without asking ZFS anything (tests: OFFICE_ZFS_KSTAT) */
+function officeZfsKstat(): string
+{
+    $dir = getenv('OFFICE_ZFS_KSTAT');
+    return rtrim(is_string($dir) && $dir !== '' ? $dir : '/proc/spl/kstat/zfs', '/');
+}
+
+/** @return list<string> the pools imported right now, by name - from the kernel's list, never a zpool call */
+function officePoolsImported(): array
+{
+    $dir = officeZfsKstat();
+    $pools = [];
+    foreach (@scandir($dir) ?: [] as $name) {
+        if ($name !== '.' && $name !== '..' && is_dir("$dir/$name")) {
+            $pools[] = (string) $name;
+        }
+    }
+    sort($pools, SORT_STRING);          // one order on both sides (the engine: LC_ALL=C)
+    return $pools;
+}
+
+/** Is this a pool the office ignores (by its name alone, imported or not)? $listed: the read-only imports' names */
+function officePoolIgnored(string $pool, ?array $listed = null): bool
+{
+    return preg_match(OFFICE_POOL_USB, $pool) === 1 || in_array($pool, $listed ?? officePoolsListed(), true);
+}
+
+/** @return list<string> Mr. Restori's read-only imports: RUN_DIR/pools-ignored, one pool name a line (a small file in RAM) */
+function officePoolsListed(): array
+{
+    $run = defined('RUN_DIR') ? RUN_DIR : (function_exists('officeRunDir') ? officeRunDir() : null);
+    $text = $run !== null ? @file_get_contents("$run/pools-ignored", false, null, 0, 65536) : false;
+    $names = [];
+    foreach (is_string($text) ? explode("\n", $text) : [] as $line) {
+        if (preg_match('/^[A-Za-z][A-Za-z0-9_.:-]{0,254}$/D', $line = trim($line))) {
+            $names[] = $line;
+        }
+    }
+    return $names;
+}
+
+/** @return list<string> the imported pools the office ignores - empty on every server without a USB target's pool */
+function officePoolsIgnored(?array $imported = null): array
+{
+    $imported ??= officePoolsImported();
+    if (!$imported) {
+        return [];
+    }
+    $listed = officePoolsListed();
+    return array_values(array_filter($imported, fn ($p) => officePoolIgnored((string) $p, $listed)));
+}
+
+/**
+ * The fence through, for $work alone: the USB target's own steps on its pool and Mr. Restori's read-only import - in a
+ * job of their own (hostLaunch()), never in the agent's round, every command with a limit. testZfsFence knows who calls it.
+ */
+function officePoolOpen(string $pool, callable $work): mixed
+{
+    $before = $GLOBALS['officePoolOpen'] ?? [];
+    $GLOBALS['officePoolOpen'] = $before + [$pool => true];
+    try {
+        return $work();
+    } finally {
+        $GLOBALS['officePoolOpen'] = $before;
+    }
+}
+
+/**
+ * Where the names of a listing without a name go: the index in $args (after the subcommand) to put the pools in, null
+ * when the command is no such listing or names something already. $recursive: -r is needed with the names (zfs list/get
+ * of everything = each pool with all below it; with -d or -r given, as written).
+ */
+function officeZfsNameless(string $tool, array $args, ?bool &$recursive = null): ?int
+{
+    $recursive = false;
+    $forms = ['zfs' => ['list' => ['osStd', 0], 'get' => ['ostd', 1]],
+              'zpool' => ['list' => ['oT', 0], 'status' => ['cT', 0], 'get' => ['o', 1], 'iostat' => ['T', 0]]];
+    $sub = (string) ($args[0] ?? '');
+    if (!isset($forms[$tool][$sub])) {
+        return null;
+    }
+    [$valued, $skip] = $forms[$tool][$sub];
+    $deep = false;
+    $count = count($args);
+    for ($i = 1; $i < $count; $i++) {
+        $arg = (string) $args[$i];
+        if ($arg !== '' && $arg[0] === '-' && strlen($arg) > 1) {
+            for ($c = 1, $len = strlen($arg); $c < $len; $c++) {
+                $deep = $deep || $arg[$c] === 'r' || $arg[$c] === 'd';
+                if (str_contains($valued, $arg[$c])) {
+                    $i += $c === $len - 1 ? 1 : 0;         // its value: the rest of this word, else the next one
+                    break;
+                }
+            }
+            continue;
+        }
+        if ($skip > 0) {
+            $skip--;                                        // zfs get / zpool get: the properties come first
+            continue;
+        }
+        if ($tool === 'zpool' && ctype_digit($arg)) {
+            $recursive = false;
+            return $i;                                      // zpool list 5: an interval - the names go before it
+        }
+        return null;                                        // a name: nothing to add
+    }
+    $recursive = $tool === 'zfs' && !$deep;
+    return $count;
+}
+
+/**
+ * A command as the agent may start it. Anything but zfs/zpool, and everything on a server without a pool the office
+ * ignores: as it is. With such a pool imported: a command naming it becomes one that fails at once (never started on a
+ * pool that may hang), a listing without a name gets the other pools' names (none: it answers nothing, exit 0).
+ *
+ * @param list<string> $command
+ * @return list<string>
+ */
+function officeZfsFenced(array $command): array
+{
+    $tool = basename((string) ($command[0] ?? ''));
+    if ($tool !== 'zfs' && $tool !== 'zpool') {
+        return $command;
+    }
+    $imported = officePoolsImported();
+    $ignored = officePoolsIgnored($imported);
+    if (!$ignored) {
+        return $command;
+    }
+    $open = $GLOBALS['officePoolOpen'] ?? [];
+    $args = array_slice($command, 1);
+    foreach ($args as $arg) {
+        $pool = (string) preg_replace('~[/@#].*$~s', '', (string) $arg);
+        if (in_array($pool, $ignored, true) && !isset($open[$pool])) {
+            return [bin('false') ?? 'false'];
+        }
+    }
+    $at = officeZfsNameless($tool, $args, $recursive);
+    if ($at === null) {
+        return $command;
+    }
+    $known = array_values(array_diff($imported, array_diff($ignored, array_keys($open))));
+    if (!$known) {
+        return [bin('true') ?? 'true'];
+    }
+    array_splice($args, $at, 0, $known);
+    if ($recursive) {
+        array_splice($args, 1, 0, ['-r']);                  // right after the subcommand: an option, before any operand
+    }
+    return array_merge([$command[0]], $args);
+}
+
 /*
  * What runAll() keeps of one command's stdout and of its stderr at most (2026-11-19: nothing capped it — a command whose
  * output the server's content decides could take the agent past PHP's 256 MB). Past it the command is stopped, the output
@@ -228,9 +405,10 @@ function runAll(array $commands, int $timeout = 120, int $max = RUN_OUT_MAX): ar
     $env = ['PATH' => '/usr/local/sbin:/usr/sbin:/sbin:/usr/local/bin:/usr/bin:/bin', 'LC_ALL' => 'C', 'HOME' => '/root'];
     $running = [];
     $results = [];
+    runLeftSweep();
     foreach ($commands as $key => $command) {
         $pipes = [];
-        $process = @proc_open($command, [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, '/', $env);
+        $process = @proc_open(officeZfsFenced($command), [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, '/', $env);
         if (!is_resource($process)) {
             $results[$key] = [127, '', 'could not start ' . ($command[0] ?? '?')];
             continue;
@@ -284,12 +462,52 @@ function runAll(array $commands, int $timeout = 120, int $max = RUN_OUT_MAX): ar
             }
             fclose($running[$key]['pipes'][1]);
             fclose($running[$key]['pipes'][2]);
-            $code = proc_close($running[$key]['process']);
+            if (($killed || $cut) && !runDied($running[$key]['process'])) {
+                // killed, and still there: it waits in the kernel where no signal reaches it (a pool whose disk was
+                // pulled, a dead NFS server). proc_close() would wait with it - for as long as that lasts. Left behind.
+                $running[$key][2] .= "\nnot ended by SIGKILL - left behind";
+                $GLOBALS['runLeft'][] = $running[$key]['process'];
+                $code = 124;
+            } else {
+                $code = proc_close($running[$key]['process']);
+            }
             $results[$key] = [$cut ? RUN_CUT_EXIT : ($killed ? 124 : $code), $running[$key][1], $running[$key][2]];
             unset($running[$key]);
         }
     }
     return $results;
+}
+
+/** How long a command that got SIGKILL has to be gone before it is left behind (s) - a killed process ends in milliseconds */
+const RUN_DIE_WAIT = 2.0;
+
+/** Did the killed command end within RUN_DIE_WAIT? (the monotonic clock; looked at every 20 ms, never a blocking wait) */
+function runDied($process): bool
+{
+    $until = hrtime(true) + RUN_DIE_WAIT * 1e9;
+    do {
+        $st = @proc_get_status($process);
+        if (!is_array($st) || empty($st['running'])) {
+            return true;
+        }
+        usleep(20000);
+    } while (hrtime(true) < $until);
+    return false;
+}
+
+/** The commands left behind (runAll()): those that ended meanwhile are let go of - a look each, never a wait; at most 64 kept */
+function runLeftSweep(): void
+{
+    foreach ($GLOBALS['runLeft'] ?? [] as $i => $process) {
+        $st = @proc_get_status($process);
+        if (!is_array($st) || empty($st['running'])) {
+            @proc_close($process);
+            unset($GLOBALS['runLeft'][$i]);
+        }
+    }
+    if (count($GLOBALS['runLeft'] ?? []) > 64) {
+        $GLOBALS['runLeft'] = array_slice($GLOBALS['runLeft'], -64);        // PHP lets go of a handle without waiting
+    }
 }
 
 /** @return array{0:int, 1:string, 2:string} */

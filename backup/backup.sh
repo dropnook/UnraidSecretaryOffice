@@ -1,6 +1,13 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - backup.sh                       Version 2.90 - 2026-12-07
+# unraid-backup - backup.sh                       Version 2.91 - 2026-12-07
+#   2.91 The fence (lib/common.sh): «pools the engine ignores» = every pool named uso-<8 hex> (a USB target's pool in
+#        unencrypted mode, whether targets.ini names it or not) and Mr. Restori's read-only imports. zfs and zpool are
+#        functions of lib/common.sh: with such a pool imported a command naming it is not started, a listing without a
+#        name (inventory, prune, the support bundle, setup's look for other tools' snapshots) names the server's own
+#        pools - the fenced pool is never asked, whatever state its disk is in. A server without such a pool: every
+#        command as before. ub_left_run: a limit that never waits for a process SIGKILL cannot end. Nothing else of the
+#        unencrypted mode is in this version.
 #   2.90 The 2.86.1 fixes (below) in the engine of several targets: the ignore rules are in force, in the shape tonight's
 #        source needs, for EVERY target before its upload (target_policies_align writes them, layout_policy_align looks
 #        again right before each upload at the policies as they are then); the mark of rules that were not in force is
@@ -2152,7 +2159,7 @@ pkg_server() {
     fi
     if [[ "$DOCKER_SERVICE" == "no" ]]; then echo "(Docker is switched off)" >"$S/docker-ps.txt"
     else docker ps -a --format '{{.Names}}\t{{.Image}}\t{{.Status}}' >"$S/docker-ps.txt" 2>&1; fi
-    command -v zfs   >/dev/null && { zfs list -o name,used,refer,mountpoint >"$S/zfs-list.txt" 2>&1; zpool status >"$S/zpool-status.txt" 2>&1; }
+    ub_has_tool zfs && { zfs list -o name,used,refer,mountpoint >"$S/zfs-list.txt" 2>&1; zpool status >"$S/zpool-status.txt" 2>&1; }
     # --mounted: what the kernel knows - no raw reads of every device (a busy or sleeping disk held this up for minutes)
     command -v btrfs >/dev/null && timeout 30 btrfs filesystem show --mounted >"$S/btrfs-show.txt" 2>&1
     cp -a "$UB_SETTINGS" "$S/settings.ini" 2>/dev/null
@@ -4443,7 +4450,7 @@ inv_scan
 docker_load
 vm_load
 plan_build
-[[ ${#PLAN_ZFS[@]}   -gt 0 ]] && ! command -v zfs   >/dev/null && die "zfs is missing"
+[[ ${#PLAN_ZFS[@]}   -gt 0 ]] && ! ub_has_tool zfs && die "zfs is missing"
 [[ ${#PLAN_BTRFS[@]} -gt 0 ]] && ! command -v btrfs >/dev/null && die "btrfs is missing"
 
 drift_check_shares
@@ -5138,7 +5145,7 @@ fi
 
 next_phase "cleanup"                 # never prunes while the array is being stopped
 log "Cleaning up ..."
-if command -v zfs >/dev/null 2>&1; then
+if ub_has_tool zfs; then
     if (( ${#NOT_LOOKED[@]} )); then
         # asleep_pools = skip (2.28): the snapshots of the pools asleep (left out, or asleep and not in the plan) are not
         # looked at - their retention waits for a night they are awake

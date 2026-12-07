@@ -4943,14 +4943,14 @@ function rsPipe(array &$j, array $cmd, ?array $filter, string $outFile): bool
     if (!$out) {
         return false;
     }
-    $p1 = proc_open($cmd, [0 => ['file', '/dev/null', 'r'], 1 => $filter ? ['pipe', 'w'] : $out, 2 => ['file', $log, 'a']], $pp1, '/', rsEnv());
+    $p1 = proc_open(officeZfsFenced($cmd), [0 => ['file', '/dev/null', 'r'], 1 => $filter ? ['pipe', 'w'] : $out, 2 => ['file', $log, 'a']], $pp1, '/', rsEnv());
     if (!is_resource($p1)) {
         fclose($out);
         return false;
     }
     $procs = [$p1];
     if ($filter) {
-        $p2 = proc_open($filter, [0 => $pp1[1], 1 => $out, 2 => ['file', $log, 'a']], $pp2, '/', rsEnv());
+        $p2 = proc_open(officeZfsFenced($filter), [0 => $pp1[1], 1 => $out, 2 => ['file', $log, 'a']], $pp2, '/', rsEnv());
         fclose($pp1[1]);
         if (!is_resource($p2)) {
             proc_terminate($p1);
@@ -4972,7 +4972,7 @@ function rsPipe(array &$j, array $cmd, ?array $filter, string $outFile): bool
  */
 function rsRunBeating(array &$j, array $cmd, int $timeout): int
 {
-    $p = proc_open($cmd, [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, '/', rsEnv());
+    $p = proc_open(officeZfsFenced($cmd), [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, '/', rsEnv());
     if (!is_resource($p)) {
         return 127;
     }
@@ -5759,7 +5759,7 @@ function rsDoKopiaRun(array &$j, int $i, array $s, string $log, ?array $k): arra
     $cmd = rsKopiaCmd((string) $s['container'], (int) ($s['uid'] ?? 0), ['snapshot', 'restore', (string) ($s['from'] ?? $s['snapshot']), (string) $s['dest']],
         (array) ($k['cfg'] ?? []), (array) ($k['env'] ?? []));       // $k null: «main» - no config argument, the container's own cache
     $cmd[0] = $GLOBALS['rs']['docker'] ?? 'docker';           // tests: a stand-in
-    $p = proc_open($cmd,
+    $p = proc_open(officeZfsFenced($cmd),
         [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, '/', rsEnv());
     if (!is_resource($p)) {
         return rsFail('kopia_failed', ['snapshot' => $s['snapshot']]);

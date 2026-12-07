@@ -929,7 +929,7 @@ function rsDoPull(array &$j, int $i): array
     $prev = $sp[1];
     foreach (array_filter([partnerBin('pv') !== null ? [partnerBin('pv'), '-n', '-b', '-i', '2'] : null,
                            partnerBin('mbuffer') !== null ? [partnerBin('mbuffer'), '-q', '-s', '128k', '-m', '256M'] : null]) as $cmd) {
-        $p = proc_open($cmd, [0 => $prev, 1 => ['pipe', 'w'], 2 => str_ends_with($cmd[0], 'pv') ? ['file', $pvFile, 'w'] : ['file', '/dev/null', 'w']], $pp, '/', $env);
+        $p = proc_open(officeZfsFenced($cmd), [0 => $prev, 1 => ['pipe', 'w'], 2 => str_ends_with($cmd[0], 'pv') ? ['file', $pvFile, 'w'] : ['file', '/dev/null', 'w']], $pp, '/', $env);
         fclose($prev);
         if (!is_resource($p)) {
             $close();
@@ -938,7 +938,7 @@ function rsDoPull(array &$j, int $i): array
         $procs[] = $p;
         $prev = $pp[1];
     }
-    $r = proc_open($recv, [0 => $prev, 1 => ['file', '/dev/null', 'w'], 2 => ['file', $log, 'a']], $rp, '/', $env);
+    $r = proc_open(officeZfsFenced($recv), [0 => $prev, 1 => ['file', '/dev/null', 'w'], 2 => ['file', $log, 'a']], $rp, '/', $env);
     fclose($prev);
     if (!is_resource($r)) {
         $close();
@@ -2178,7 +2178,7 @@ function rsDoPullLocal(array &$j, int $i): array
             @proc_close($p);
         }
     };
-    $p = proc_open($send, [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['file', $log, 'a']], $pp, '/', $env);
+    $p = proc_open(officeZfsFenced($send), [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['file', $log, 'a']], $pp, '/', $env);
     if (!is_resource($p)) {
         return rsFail('pull_failed', ['dataset' => $ds, 'name' => (string) $s['partner'], 'why' => 'other', 'resumable' => 'no'], 'zfs send did not start') + ['undo' => $undo];
     }
@@ -2194,7 +2194,7 @@ function rsDoPullLocal(array &$j, int $i): array
         $procs[] = $p;
         $prev = $pp[1];
     }
-    $r = proc_open($recv, [0 => $prev, 1 => ['file', '/dev/null', 'w'], 2 => ['file', $log, 'a']], $rp, '/', $env);
+    $r = proc_open(officeZfsFenced($recv), [0 => $prev, 1 => ['file', '/dev/null', 'w'], 2 => ['file', $log, 'a']], $rp, '/', $env);
     fclose($prev);
     if (!is_resource($r)) {
         $close();

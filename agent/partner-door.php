@@ -701,7 +701,7 @@ function doorRecv(array $pair, string $unit, string $snap, ?string $from): int
             $mb = null;
         }
     }
-    $zr = proc_open($cmd, [0 => $in, 1 => ['file', '/dev/null', 'w'], 2 => ['pipe', 'w']], $zp, '/', $env);
+    $zr = proc_open(officeZfsFenced($cmd), [0 => $in, 1 => ['file', '/dev/null', 'w'], 2 => ['pipe', 'w']], $zp, '/', $env);
     if ($mb !== null) {
         fclose($mp[1]);                 // the pipe is zfs's now
     }
@@ -830,7 +830,7 @@ function doorSendBack(array $pair, string $callerId, string $unit, ?string $snap
     $env = ['PATH' => '/usr/local/sbin:/usr/sbin:/sbin:/usr/local/bin:/usr/bin:/bin', 'LC_ALL' => 'C', 'HOME' => '/root'];
     $t0 = microtime(true);
     $mbuffer = partnerBin('mbuffer');
-    $zs = proc_open($cmd, [0 => ['file', '/dev/null', 'r'], 1 => $mbuffer !== null ? ['pipe', 'w'] : STDOUT, 2 => ['pipe', 'w']], $zp, '/', $env);
+    $zs = proc_open(officeZfsFenced($cmd), [0 => ['file', '/dev/null', 'r'], 1 => $mbuffer !== null ? ['pipe', 'w'] : STDOUT, 2 => ['pipe', 'w']], $zp, '/', $env);
     if (!is_resource($zs)) {
         doorSay(['ok' => false, 'why' => 'send_failed', 'detail' => 'could not start zfs'], true);
         return 1;

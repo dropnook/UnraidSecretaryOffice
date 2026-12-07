@@ -26,7 +26,7 @@
 
 # shellcheck disable=SC2034   # many variables are only used in the scripts
 
-UB_VERSION="2.90"
+UB_VERSION="2.91"
 UB_NAME="unraid-backup"
 UB_USER_SCRIPT="unraid-secretary-office_backup"   # the User Scripts entry setup.sh offers outside the plugin (was unraid-backup)
 # What the office creates in numbers is named uso-... (Unraid Secretary Office); places keep the long
@@ -126,6 +126,173 @@ UB_BOOT="${UB_BOOT:-/boot}"
 UB_MOUNTS_FILE="${UB_MOUNTS_FILE:-/proc/mounts}"
 UB_NOTIFY_BIN="${UB_NOTIFY_BIN:-/usr/local/emhttp/webGui/scripts/notify}"
 UB_SHARES_CFG="${UB_SHARES_CFG:-$UB_BOOT/config/shares}"
+
+# --- The fence: pools the engine ignores (2.91) -------------------------------
+# ONE rule, the agent's officePoolsIgnored() (agent/lib/util.php) word for word:
+#   - every pool named uso-<8 hex> - a USB target's pool in unencrypted mode, whether targets.ini names it or not (a disk
+#     of another server's office, one taken out of the list, one an interrupted run left imported) - and
+#   - the pools Mr. Restori imported read-only to restore from (UB_POOLS_IGNORED_FILE: one name a line, in RAM).
+# Such a pool is a backup target, never the server's storage: no inventory, no «new share», no snapshot, no prune, no
+# support bundle line. And its disk may be pulled: the pool then stays imported with nothing behind it, and whatever needs
+# a transaction on it (zfs snapshot/destroy/set, zpool clear/export, sync) waits in the kernel where no signal reaches
+# it, until the disk is back (measured on Unraid 7.4.1 / OpenZFS 2.4.4). So the fence is not a filter over what ZFS answers:
+# zfs and zpool ARE these functions in every script that sources this file -
+#   - a command naming such a pool is not started (exit 1, one line on stderr),
+#   - a listing without a name (zfs list|get, zpool list|status|get|iostat) is started with the other pools' names
+#     (none: nothing, exit 0),
+#   - a server without such a pool imported: the command exactly as written.
+# The imported pools are read from the kernel's list (a folder each), never asked of ZFS. The one way through:
+# UB_FENCE_OPEN="<pool> ..." around the USB target's own steps (each with a limit of its own, ub_left_run).
+# Never `command zfs`, `timeout N zfs`, `xargs zfs` or a path: those start the tool behind the fence's back
+# (testZfsFence counts them); `command -v zfs` finds this function on a server without ZFS - ub_has_tool asks for the file.
+UB_ZFS_KSTAT="${UB_ZFS_KSTAT-$([[ "$UB_MNT" == /mnt ]] && echo /proc/spl/kstat/zfs)}"     # a rebuilt tree (tests): none
+UB_POOLS_IGNORED_FILE="${UB_POOLS_IGNORED_FILE-$(ub_is_plugin && echo /var/run/unraid-secretary-office/pools-ignored)}"
+UB_FENCE_OPEN="${UB_FENCE_OPEN:-}"
+declare -ga UB_POOLS_IGN=() UB_POOLS_KNOWN=()
+
+ub_has_tool() { type -P "$1" >/dev/null 2>&1; }
+
+# Is this pool one the engine ignores - by its name alone, imported or not?
+ub_pool_ignored() {
+    [[ "$1" =~ ^uso-[0-9a-f]{8}$ ]] && return 0
+    [[ -n "$UB_POOLS_IGNORED_FILE" && -r "$UB_POOLS_IGNORED_FILE" ]] || return 1
+    local l
+    while IFS= read -r l || [[ -n "$l" ]]; do
+        [[ "$l" == "$1" ]] && return 0
+    done <"$UB_POOLS_IGNORED_FILE"
+    return 1
+}
+
+# The imported pools, sorted into UB_POOLS_IGN (ignored) and UB_POOLS_KNOWN (the server's) - no process started
+ub_pools_load() {
+    UB_POOLS_IGN=(); UB_POOLS_KNOWN=()
+    [[ -n "$UB_ZFS_KSTAT" && -d "$UB_ZFS_KSTAT" ]] || return 0
+    local d n LC_ALL=C                                   # one order on both sides (the agent: SORT_STRING)
+    for d in "$UB_ZFS_KSTAT"/*/; do
+        [[ -d "$d" ]] || continue
+        n="${d%/}"; n="${n##*/}"
+        if ub_pool_ignored "$n"; then UB_POOLS_IGN+=( "$n" ); else UB_POOLS_KNOWN+=( "$n" ); fi
+    done
+    return 0
+}
+
+# The imported pools the engine ignores, one a line (nothing on a server without a USB target's pool)
+ub_pools_ignored() {
+    ub_pools_load
+    (( ${#UB_POOLS_IGN[@]} )) && printf '%s\n' "${UB_POOLS_IGN[@]}"
+    return 0
+}
+
+# ub_fence_nameless zfs|zpool <subcommand> [args]: is this a listing that names nothing? -> UB_FENCE_AT (where the names
+# go, counted in the arguments after the tool), UB_FENCE_R (1: -r goes with them). rc 1: it names something, or is no listing
+ub_fence_nameless() {
+    local tool="$1" sub="${2:-}" valued skip deep=0 i a c
+    shift 2 2>/dev/null || return 1
+    case "$tool $sub" in
+        "zfs list")     valued="osStd"; skip=0 ;;
+        "zfs get")      valued="ostd";  skip=1 ;;
+        "zpool list")   valued="oT";    skip=0 ;;
+        "zpool status") valued="cT";    skip=0 ;;
+        "zpool get")    valued="o";     skip=1 ;;
+        "zpool iostat") valued="T";     skip=0 ;;
+        *) return 1 ;;
+    esac
+    local -a args=( "$@" )
+    UB_FENCE_AT=$(( ${#args[@]} + 1 )); UB_FENCE_R=0
+    for (( i = 0; i < ${#args[@]}; i++ )); do
+        a="${args[$i]}"
+        if [[ "$a" == -?* ]]; then
+            for (( c = 1; c < ${#a}; c++ )); do
+                [[ "${a:$c:1}" == [rd] ]] && deep=1
+                if [[ "$valued" == *"${a:$c:1}"* ]]; then
+                    (( c == ${#a} - 1 )) && i=$(( i + 1 ))        # its value: the rest of this word, else the next one
+                    break
+                fi
+            done
+            continue
+        fi
+        if (( skip > 0 )); then skip=$(( skip - 1 )); continue; fi     # zfs get / zpool get: the properties come first
+        if [[ "$tool" == zpool && "$a" =~ ^[0-9]+$ ]]; then UB_FENCE_AT=$(( i + 1 )); return 0; fi   # an interval: names before it
+        return 1                                                       # a name
+    done
+    [[ "$tool" == zfs && "$deep" == 0 ]] && UB_FENCE_R=1
+    return 0
+}
+
+ub_fence_run() {
+    local tool="$1"; shift
+    ub_pools_load
+    if (( ${#UB_POOLS_IGN[@]} == 0 )); then command "$tool" "$@"; return; fi
+    local a p q hit
+    local -a ign=()
+    for p in "${UB_POOLS_IGN[@]}"; do
+        [[ " $UB_FENCE_OPEN " == *" $p "* ]] && { UB_POOLS_KNOWN+=( "$p" ); continue; }
+        ign+=( "$p" )
+    done
+    if (( ${#ign[@]} == 0 )); then command "$tool" "$@"; return; fi
+    for a in "$@"; do
+        q="${a%%[/@#]*}"
+        for p in "${ign[@]}"; do
+            if [[ "$q" == "$p" ]]; then
+                echo "$tool: the pool $p is fenced (a backup target's pool or a read-only import) - not asked" >&2
+                return 1
+            fi
+        done
+    done
+    if ub_fence_nameless "$tool" "$@"; then
+        (( ${#UB_POOLS_KNOWN[@]} )) || return 0                       # nothing but fenced pools: nothing to list
+        local -a cmd=( "$@" )
+        cmd=( "${cmd[@]:0:$UB_FENCE_AT}" "${UB_POOLS_KNOWN[@]}" "${cmd[@]:$UB_FENCE_AT}" )
+        [[ "$UB_FENCE_R" == 1 ]] && cmd=( "${cmd[0]}" -r "${cmd[@]:1}" )
+        command "$tool" "${cmd[@]}"; return
+    fi
+    command "$tool" "$@"
+}
+zfs()   { ub_fence_run zfs "$@"; }
+zpool() { ub_fence_run zpool "$@"; }
+
+# ub_left_run <seconds> <output file> <command ...>: a command with a limit that really ends - for whoever is let through
+# the fence (the USB target's steps). `timeout` waits for its child for ever when SIGKILL cannot end it (a process waiting
+# in the kernel on a pool without its disk), and a `$( )` or a pipe waits for whoever still holds its other end. So: the
+# output goes to a file, the command is looked at on the monotonic clock, killed at its limit - and when it is still there
+# two seconds later it is LEFT behind (rc 125, UB_LEFT_PID), never waited for. rc 124: ended by the limit.
+UB_LEFT_PID=""
+_ub_proc_state() {      # R/S/D/Z ... of a pid, empty when it is gone - no process started
+    local st=""
+    [[ -r "/proc/$1/stat" ]] && { read -r st <"/proc/$1/stat" || st=""; } 2>/dev/null
+    st="${st##*) }"; printf '%s' "${st%% *}"
+}
+ub_left_run() {
+    local limit="$1" out="$2" pid rc t0 up k st _
+    local -a kids=()
+    shift 2
+    UB_LEFT_PID=""
+    "$@" >"$out" 2>&1 </dev/null &
+    pid=$!
+    read -r up _ </proc/uptime; t0="${up%.*}"            # the monotonic clock: a step of the wall clock ends nothing early
+    while st="$(_ub_proc_state "$pid")"; [[ -n "$st" && "$st" != Z ]]; do
+        read -r up _ </proc/uptime
+        if (( ${up%.*} - t0 >= limit )); then
+            # zfs and zpool are functions here: the job is a shell of ours and the tool its child - both get the signal,
+            # and it is the child that may be unable to die
+            mapfile -t kids < <(pgrep -P "$pid" 2>/dev/null)
+            kill -9 "$pid" "${kids[@]}" 2>/dev/null
+            sleep 2
+            for k in "$pid" "${kids[@]}"; do
+                st="$(_ub_proc_state "$k")"
+                if [[ -n "$st" && "$st" != Z ]]; then
+                    UB_LEFT_PID="$k"; disown "$pid" 2>/dev/null
+                    return 125
+                fi
+            done
+            wait "$pid" 2>/dev/null
+            return 124
+        fi
+        sleep 0.2
+    done
+    wait "$pid" 2>/dev/null; rc=$?
+    return "$rc"
+}
 
 LOG_FILE="${LOG_FILE:-}"
 WARNINGS=0
@@ -907,7 +1074,7 @@ declare -gA ZDS_MP=() ZDS_CAN=() ZDS_GUID=() ZDS_REF=() ZDS_KEY=()
 HAVE_ZFS="no"
 zfs_load() {
     ZDS_MP=(); ZDS_CAN=(); ZDS_GUID=(); ZDS_REF=(); ZDS_KEY=()
-    command -v zfs >/dev/null 2>&1 || { HAVE_ZFS="no"; return 0; }
+    ub_has_tool zfs || { HAVE_ZFS="no"; return 0; }
     HAVE_ZFS="yes"
     local n mp can guid ref ks
     while IFS=$'\t' read -r n mp can guid ref ks; do

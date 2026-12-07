@@ -1,6 +1,8 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - setup.sh                        Version 2.90 - 2026-12-07
+# unraid-backup - setup.sh                        Version 2.91 - 2026-12-07
+#   2.91 The fence (lib/common.sh ub_fence_run): the plan and the look for other tools' snapshots never ask a USB
+#        target's pool (uso-<8 hex>) or a read-only import; ub_has_tool instead of `command -v zfs`
 #   2.90 The backup place's Kopia policy leaves out this server's working data (lib/common.sh kopia_place_rules, through
 #        kopia_want_ignores): Mr. Restori's restore folder in the office's share
 #   2.89 Something takes Kopia copies = «main» on OR a Kopia target in targets.ini (kopia_copies: whole, or waiting for
@@ -597,7 +599,7 @@ TXT
     fi
     mountpoint -q "$UB_MNT/user" && ok_as user_mounted "$UB_MNT/user is mounted" path "$UB_MNT/user" \
                                  || { bad_as user_missing "$UB_MNT/user is missing - start the array/pools first" path "$UB_MNT/user"; exit 1; }
-    command -v zfs   >/dev/null 2>&1 && ok_as fs_present "zfs present" fs zfs     || hint_as fs_missing "zfs not present" fs zfs
+    ub_has_tool zfs && ok_as fs_present "zfs present" fs zfs     || hint_as fs_missing "zfs not present" fs zfs
     command -v btrfs >/dev/null 2>&1 && ok_as fs_present "btrfs present" fs btrfs || hint_as fs_missing "btrfs not present" fs btrfs
     grep -qw overlay /proc/filesystems 2>/dev/null || modprobe overlay 2>/dev/null
     grep -qw overlay /proc/filesystems 2>/dev/null && ok_as overlayfs "overlayfs present (shares across several bases)" \
@@ -719,7 +721,7 @@ TXT
         hint_as snap_prefix_new "Snapshot prefix: $UB_SNAP_PREFIX instead of the old default $UB_SNAP_PREFIX_LEGACY - the ${UB_SNAP_PREFIX_LEGACY}... snapshots stay the engine's and age out by the retention" \
             prefix "$UB_SNAP_PREFIX" old "$UB_SNAP_PREFIX_LEGACY"
     fi
-    if command -v zfs >/dev/null 2>&1 && [[ -z "${OLD[general|snap_prefix]+x}" ]]; then
+    if ub_has_tool zfs && [[ -z "${OLD[general|snap_prefix]+x}" ]]; then
         local others
         others="$(zfs list -H -t snapshot -o name 2>/dev/null | snap_filter_not | sed -n 's/.*@\([a-zA-Z0-9_]*[-_]\).*/\1/p' \
                   | sort -u | head -5 | paste -sd' ' -)"

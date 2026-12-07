@@ -5279,7 +5279,7 @@ function clRunLong(array $command, int $timeout): array
 {
     $env = ['PATH' => '/usr/local/sbin:/usr/sbin:/sbin:/usr/local/bin:/usr/bin:/bin', 'LC_ALL' => 'C', 'HOME' => '/root'];
     $pipes = [];
-    $p = @proc_open($command, [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, '/', $env);
+    $p = @proc_open(officeZfsFenced($command), [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, '/', $env);
     if (!is_resource($p)) {
         return [127, '', 'could not start ' . ($command[0] ?? '?')];
     }
@@ -6757,7 +6757,7 @@ function clJobStart(array $job): ?array
     foreach ($job['pipeline'] as $i => $cmd) {
         $last = $i === $n - 1;
         $pipes = [];
-        $p = @proc_open($cmd, [0 => $in, 1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, '/', $env);
+        $p = @proc_open(officeZfsFenced($cmd), [0 => $in, 1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, '/', $env);
         if (is_resource($in)) {
             fclose($in);                         // the next command has it now
         }

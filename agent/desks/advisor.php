@@ -2210,7 +2210,7 @@ function advisorRunStdin(array $command, string $input, int $timeout = 120): arr
 {
     $env = ['PATH' => '/usr/local/sbin:/usr/sbin:/sbin:/usr/local/bin:/usr/bin:/bin', 'LC_ALL' => 'C', 'HOME' => '/root'];
     $pipes = [];
-    $p = @proc_open($command, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, '/', $env);
+    $p = @proc_open(officeZfsFenced($command), [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, '/', $env);
     if (!is_resource($p)) {
         return [127, '', 'could not start ' . ($command[0] ?? '?')];
     }

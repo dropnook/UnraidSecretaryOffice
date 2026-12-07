@@ -506,7 +506,7 @@ function backupFormatTool(array $cmd, int $wait, string $step, array $ctx, bool 
     backupFormatStopCheck($step);
     $cmd[0] = targetBin($cmd[0], $ctx);
     $pipes = [];
-    $proc = @proc_open($cmd, [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, '/',
+    $proc = @proc_open(officeZfsFenced($cmd), [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, '/',
         ['PATH' => '/usr/local/sbin:/usr/sbin:/sbin:/usr/local/bin:/usr/bin:/bin', 'LC_ALL' => 'C', 'HOME' => '/root']);
     $said = '';
     $exit = 127;

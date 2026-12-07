@@ -375,7 +375,7 @@ function jackGdbExec(array $argv, int $timeout, string $root = JACK_GDB_ROOT): a
             'PYTHONNOUSERSITE' => '1'];
     $t0 = hrtime(true);
     $pipes = [];
-    $p = @proc_open($argv, jackGdbSpec(), $pipes, '/', $env);
+    $p = @proc_open(officeZfsFenced($argv), jackGdbSpec(), $pipes, '/', $env);
     if (!is_resource($p)) {
         return [127, '', 'could not start ' . ($argv[0] ?? '?'), 0, false];
     }

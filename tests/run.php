@@ -92,6 +92,8 @@ putenv('OFFICE_GDB_DIR=' . TESTS_RUN_DIR . '/gdb');            // Jack Streamer'
 putenv('OFFICE_EMCMD_BIN=' . TESTS_RUN_DIR . '/no-emcmd');
 putenv('OFFICE_DEV_DISK=' . TESTS_RUN_DIR . '/no-dev-disk');          // the plugged backup disks (targetPlugged()): none, whatever is plugged into the test server
 putenv('OFFICE_LSBLK=' . TESTS_RUN_DIR . '/no-lsblk.json');           // the block devices (targetLsblk()): none - a test names its own, never the test server's disks
+putenv('OFFICE_ZFS_KSTAT=' . TESTS_RUN_DIR . '/no-zfs-kstat');       // the imported pools (officePoolsImported()): none - the fence (testZfsFence) never reads the test server's
+putenv('UB_ZFS_KSTAT=' . TESTS_RUN_DIR . '/no-zfs-kstat');           // ... and the engine's fixtures the same (ub_pools_load)
 require dirname(__DIR__) . '/agent/agent.php';
 date_default_timezone_set('Europe/Zurich');
 
@@ -9984,7 +9986,7 @@ SH);
     $mark = fn () => json_decode((string) @file_get_contents("$tmp/data/unraid-backup/state/layout-rules.json"), true) ?: [];
     $m = $mark();
     same('layout rules (M2): the first look finds the user\'s rules in another layout\'s shape only - a lasting mark: the source, the rules as written, when; the source counts as looked at',
-        [['share:domains'], [['share:domains', 'share', 'domains', ['/USO-Test-Server/', '/Unraid-Test-3/', '/lost+found/'], '20261207-0100', true]], '2.90'],
+        [['share:domains'], [['share:domains', 'share', 'domains', ['/USO-Test-Server/', '/Unraid-Test-3/', '/lost+found/'], '20261207-0100', true]], '2.91'],
         [$m['seen'] ?? null, array_map(fn ($x) => [$x['source'], $x['kind'], $x['name'], $x['rules'], $x['run'], is_int($x['time'] ?? null)], $m['not_in_force'] ?? []), $m['version'] ?? null]);
     check('layout rules (M2): … and one warning in plain words, with a code the office says (the share, the rules)',
         substr_count($out, 'WARNING:') === 1 && str_contains($out, "WARNING: Kopia: the rules that leave folders of 'domains' out were not in force for how it is put together now (/USO-Test-Server/ /Unraid-Test-3/ /lost+found/)")
@@ -10490,7 +10492,7 @@ SH);
     $st = json_decode((string) @file_get_contents("$st0/new-local.json"), true);
     $ks = json_decode((string) @file_get_contents("$st0/kept-local.json"), true);
     same('kept (2.38): state - new-local.json only the new app\'s folder; kept-local.json the local app\'s two with their rules',
-        [[['appdata', 'newappdir']], [['appdata', 'locnew', ['/locnew/']], ['appdata', 'locold', ['/locold/']]], '2.90'],
+        [[['appdata', 'newappdir']], [['appdata', 'locnew', ['/locnew/']], ['appdata', 'locold', ['/locold/']]], '2.91'],
         [array_map(fn ($f) => [$f['share'], $f['folder']], $st['folders'] ?? []), array_map(fn ($f) => [$f['share'], $f['folder'], $f['rules']], $ks['folders'] ?? []), $ks['version'] ?? null]);
     $notes = (string) @file_get_contents("$tmp/fake/notify.log");
     check('kept (2.38): one notification - only the new app\'s folder', substr_count($notes, "\n") === 1 && str_contains($notes, 'appdata/newappdir') && !str_contains($notes, 'locnew') && !str_contains($notes, 'locold'), $notes);
@@ -10600,7 +10602,7 @@ SH);
     $sh("$runK CFG[app|loc|kopia]=yes; drift_check_new_local; new_local_run");
     $hj = json_decode((string) @file_get_contents("$st0/new-healed.json"), true);
     same('healing (2.86.1): the rules an earlier run left behind on folders that go to Kopia are taken away - only those; the share noted, the log says which',
-        ['exec -u 0 kopia kopia --no-progress policy set root@kopia:/uso/appdata --remove-ignore /b/ --remove-ignore /locold/', ['appdata'], '2.90', 1],
+        ['exec -u 0 kopia kopia --no-progress policy set root@kopia:/uso/appdata --remove-ignore /b/ --remove-ignore /locold/', ['appdata'], '2.91', 1],
         [$calls(), $hj['shares'] ?? null, $hj['version'] ?? null,
          preg_match('#an earlier run left behind.*: /b/ /locold/$#m', (string) @file_get_contents("$tmp/run.log"))], (string) @file_get_contents("$tmp/run.log"));
     $sh("$runK CFG[app|loc|kopia]=yes; drift_check_new_local; new_local_run");
@@ -12740,9 +12742,9 @@ function testDataTrust(): void
         [$e1, $e2, str_contains($err1, "REFUSED: $tmp/nobody is not root's own"), str_contains($err2, 'REFUSED'),
          array_values(array_diff(scandir("$tmp/nobody"), ['.', '..'])), str_contains((string) @file_get_contents("$tmp/notified"), 'alert')]);
     $ver = fn (string $f) => preg_match('/Version (\d+(?:\.\d+)+)/', (string) file_get_contents(OFFICE_DIR . "/backup/$f"), $m) ? $m[1] : null;
-    same('data trust: the engine\'s version 2.90 everywhere it is named', ['2.90', '2.90', true, true],
-        [$ver('backup.sh'), $ver('setup.sh'), str_contains((string) file_get_contents($lib), 'UB_VERSION="2.90"'),
-         str_contains((string) file_get_contents(OFFICE_DIR . '/backup/README.md'), '- **2.90** –')]);
+    same('data trust: the engine\'s version 2.91 everywhere it is named', ['2.91', '2.91', true, true],
+        [$ver('backup.sh'), $ver('setup.sh'), str_contains((string) file_get_contents($lib), 'UB_VERSION="2.91"'),
+         str_contains((string) file_get_contents(OFFICE_DIR . '/backup/README.md'), '- **2.91** –')]);
     // 2.81 (B42): a run with settings.ini gone ends with a code the office says in its own words - never the script's name
     $gone = $mk('nosettings', 0700);
     @unlink("$tmp/notified");
@@ -14227,7 +14229,7 @@ SH);
 
     // --- --about keeps interface 1
     $about = json_decode((string) shell_exec('bash -c ' . escapeshellarg("$env; bash " . escapeshellarg(OFFICE_DIR . '/backup/backup.sh') . ' --about')), true) ?: [];
-    same('partner phase: --about - interface 1, version 2.90', [1, '2.90'], [$about['interface'] ?? null, $about['version'] ?? null]);
+    same('partner phase: --about - interface 1, version 2.91', [1, '2.91'], [$about['interface'] ?? null, $about['version'] ?? null]);
 
     // --- setup.sh: the plan lists the partners (from the Team Lead's pairs; never connects) and per unit whether it can travel
     $settings(0);
@@ -15096,7 +15098,7 @@ SH);
         [['UnraidSecretaryOffice' => 'ok:', 'app:c2' => 'skipped:asleep', 'appdata' => 'ok:', 'media' => 'skipped:asleep'], ['share:appdata' => 'skipped:unreachable', 'share:media' => 'skipped:asleep']],
         [$kr, $pr], json_encode($res));
     same('asleep skip 2.80: results.json - v 1, the engine, this run; a good upload\'s good is its time, a skipped one has none yet',
-        [1, '2.90', $s['run'] ?? null, $res['kopia']['appdata']['time'] ?? -1, 0],
+        [1, '2.91', $s['run'] ?? null, $res['kopia']['appdata']['time'] ?? -1, 0],
         [$res['v'] ?? null, $res['engine'] ?? null, $res['run'] ?? null, $res['kopia']['appdata']['good'] ?? null, $res['kopia']['media']['good'] ?? null]);
     check('asleep skip: the log - one line for the pool', str_contains($l, 'ZFS hazel: asleep - left out this run (asleep_pools = skip)') && substr_count($l, 'ZFS hazel: asleep - left out') === 1, $l);
     check('asleep skip: last-run asleep=4, history asleep.units 4', str_contains((string) @file_get_contents("$data/state/last-run"), "asleep=4\n") && ($lastHistory()['asleep']['units'] ?? null) === 4);
@@ -15173,7 +15175,7 @@ SH);
 
     // --- --about keeps interface 1
     $about = json_decode((string) shell_exec('bash -c ' . escapeshellarg("$env; bash " . escapeshellarg(OFFICE_DIR . '/backup/backup.sh') . ' --about')), true) ?: [];
-    same('asleep: --about - interface 1, version 2.90', [1, '2.90'], [$about['interface'] ?? null, $about['version'] ?? null]);
+    same('asleep: --about - interface 1, version 2.91', [1, '2.91'], [$about['interface'] ?? null, $about['version'] ?? null]);
 
     // --- setup.sh: the plan carries the key and what sleeps right now; Apply writes the key
     $setup = fn (string $args) => (string) shell_exec('bash -c ' . escapeshellarg("$env UB_SIZE_TIMEOUT=0 UB_EXPLAIN=0; bash " . escapeshellarg(OFFICE_DIR . '/backup/setup.sh') . " $args </dev/null") . ' 2>&1');
@@ -72114,7 +72116,7 @@ function testBackupResults(): void
     $local = json_encode([['key' => 'share:appdata', 'result' => 'ok', 'code' => ''], ['key' => 'share:media', 'result' => 'skipped', 'code' => 'asleep']]);
     [$out, $r] = $run($c, $local);
     $pick = fn (?array $e) => $e === null ? null : [$e['result'], $e['code'], $e['time'], $e['good']];
-    same('results 2.80: written - v 1, the engine, the run that wrote it', ['rc=0', 1, '2.90', '20261003-0100', true], [$out, $r['v'] ?? null, $r['engine'] ?? null, $r['run'] ?? null, is_int($r['updated'] ?? null)]);
+    same('results 2.80: written - v 1, the engine, the run that wrote it', ['rc=0', 1, '2.91', '20261003-0100', true], [$out, $r['v'] ?? null, $r['engine'] ?? null, $r['run'] ?? null, is_int($r['updated'] ?? null)]);
     same('results 2.80: none yet - the history folded in first: appdata\'s Kopia failed in B, its newest good copy A\'s; the skipped run nothing',
         [['failed', '', 1990, 990], ['ok', '', 995, 995]], [$pick($r['kopia']['appdata'] ?? null), $pick($r['kopia']['app:Emby'] ?? null)]);
     same('results 2.80: this run - docs uploaded, media skipped asleep, films skipped by the array stop (no why)',
@@ -76527,6 +76529,366 @@ function testDeskLoadOrder(): void
     same('desk load order: no entry point loads a desk file with a plain require', [], $plain);
 }
 
+/*
+ * The fence (2.0.0, the USB disk as a ZFS pool): «pools the office ignores» = every pool named uso-<8 hex> plus Mr.
+ * Restori's read-only imports - ONE rule on each side (agent officePoolsIgnored(), engine ub_pools_ignored), and no way to
+ * start zfs or zpool around it:
+ *   - the agent: run()/runAll() pass every command through officeZfsFenced(); every proc_open() does too unless its
+ *     command is a constant or one of the builders counted here; no other way to start a process exists;
+ *   - the engine: zfs and zpool are functions of lib/common.sh; whatever starts the tool behind their back
+ *     (`command zfs`, `timeout 60 zfs`, a variable, a string for a shell) is counted here, each with its reason.
+ * A new call that goes through run() or is written `zfs …` in the engine is fenced without anyone thinking of it; a new
+ * one that isn't makes a count differ - the message says what to do. And the fence itself: a command naming such a pool
+ * is not started, a listing without a name names the other pools, a server without such a pool gets the command as written.
+ */
+function testZfsFence(): void
+{
+    $tmp = sys_get_temp_dir() . '/office-tests-fence-' . getmypid();
+    exec('rm -rf ' . escapeshellarg($tmp));
+    @mkdir("$tmp/bin", 0700, true);
+    $envBefore = getenv('OFFICE_ZFS_KSTAT');
+    $kstat = function (array $pools) use ($tmp): void {
+        exec('rm -rf ' . escapeshellarg("$tmp/kstat"));
+        @mkdir("$tmp/kstat", 0700, true);
+        touch("$tmp/kstat/arcstats");           // the kernel's other entries there are files
+        foreach ($pools as $p) {
+            @mkdir("$tmp/kstat/$p");
+            touch("$tmp/kstat/$p/state");
+        }
+    };
+    putenv("OFFICE_ZFS_KSTAT=$tmp/kstat");
+    $listed = TESTS_RUN_DIR . '/pools-ignored';
+    @unlink($listed);
+    $f = fn (string $line): string => implode(' ', officeZfsFenced(explode(' ', $line)));
+    $false = bin('false') ?? 'false';
+    $true = bin('true') ?? 'true';
+
+    // ---- a server without such a pool: every command exactly as written
+    $kstat(['cache', 'disk2']);
+    same('fence: no ignored pool imported - none listed', [], officePoolsIgnored());
+    foreach (['zfs list -H -o name', 'zpool status', 'zfs get -H mountpoint', 'zfs snapshot uso-0a1b2c3d/x@y', 'zpool list -H -o name', 'docker ps'] as $line) {
+        same("fence: without such a pool «{$line}» is started as written", $line, $f($line));
+    }
+    $kstat([]);
+    same('fence: no ZFS at all - as written', 'zfs list', $f('zfs list'));
+
+    // ---- with a USB target's pool imported
+    $kstat(['cache', 'disk2', 'uso-7e574a4b', 'uso-notours', 'USO-7E574A4B']);
+    same('fence: the pool named uso-<8 hex> is ignored, whether targets.ini names it or not - a name merely like it is not',
+        ['uso-7e574a4b'], officePoolsIgnored());
+    check('fence: by name, imported or not', officePoolIgnored('uso-00000000') && !officePoolIgnored('cache') && !officePoolIgnored('uso-0000000') && !officePoolIgnored("uso-00000000\n")
+        && !officePoolIgnored('uso-0000000g') && !officePoolIgnored('xuso-00000000'));
+    $known = 'USO-7E574A4B cache disk2 uso-notours';
+    foreach ([
+        'zfs list -H -o name'                                   => "zfs list -r -H -o name $known",
+        'zfs list'                                              => "zfs list -r $known",
+        'zfs list -Hp -t snapshot -o name -s creation'          => "zfs list -r -Hp -t snapshot -o name -s creation $known",
+        'zfs list -H -o name -d 0'                              => "zfs list -H -o name -d 0 $known",
+        'zfs list -r -t snapshot'                               => "zfs list -r -t snapshot $known",
+        'zfs list -Hpo name,used'                               => "zfs list -r -Hpo name,used $known",
+        'zfs list -Honame cache/x'                              => 'zfs list -Honame cache/x',
+        'zfs list -H -t snapshot -o name -d 1 cache/appdata'    => 'zfs list -H -t snapshot -o name -d 1 cache/appdata',
+        'zfs get -H -o name,value -t filesystem mountpoint'     => "zfs get -r -H -o name,value -t filesystem mountpoint $known",
+        'zfs get -Hp -s local all'                              => "zfs get -r -Hp -s local all $known",
+        'zfs get -H mountpoint cache'                           => 'zfs get -H mountpoint cache',
+        'zpool list -H -o name'                                 => "zpool list -H -o name $known",
+        'zpool status -P -L'                                    => "zpool status -P -L $known",
+        'zpool status -P cache'                                 => 'zpool status -P cache',
+        'zpool list 5 2'                                        => "zpool list $known 5 2",
+        'zpool get -H -o value size'                            => "zpool get -H -o value size $known",
+        'zpool get -H size cache'                               => 'zpool get -H size cache',
+        '/usr/sbin/zpool iostat -T u'                           => "/usr/sbin/zpool iostat -T u $known",
+        // naming the pool: never started
+        'zfs snapshot uso-7e574a4b/place@x'                     => $false,
+        'zfs list -H -r uso-7e574a4b'                           => $false,
+        'zpool status uso-7e574a4b'                             => $false,
+        'zpool export -f uso-7e574a4b'                          => $false,
+        '/tmp/x/zfs destroy -r uso-7e574a4b/share-a@uso-usb-1'  => $false,
+        'zfs send -i cache/a@1 uso-7e574a4b/a#b'                => $false,
+        // everything else: as written
+        'zfs send -i cache/a@1 cache/a@2'                       => 'zfs send -i cache/a@1 cache/a@2',
+        'zfs snapshot cache/uso-7e574a4b@x'                     => 'zfs snapshot cache/uso-7e574a4b@x',
+        'zfs mount'                                             => 'zfs mount',
+        'docker ps'                                             => 'docker ps',
+        'rsync -a /mnt/a/ /mnt/b/'                              => 'rsync -a /mnt/a/ /mnt/b/',
+    ] as $line => $want) {
+        same("fence: «{$line}»", $want, $f($line));
+    }
+    // Mr. Restori's read-only imports: the list in the RAM folder
+    file_put_contents($listed, "disk2\n\nnot a name\n../x\n");
+    same('fence: a pool named in RUN_DIR/pools-ignored is ignored too (only names in the shape of one)', ['disk2', 'uso-7e574a4b'], officePoolsIgnored());
+    same('fence: ... and never named in a listing', 'zpool list -H USO-7E574A4B cache uso-notours', $f('zpool list -H'));
+    same('fence: ... nor asked', $false, $f('zfs list -r disk2'));
+    @unlink($listed);
+    // the one way through
+    same('fence: officePoolOpen() lets its work name the pool', 'zfs snapshot uso-7e574a4b/place@x',
+        officePoolOpen('uso-7e574a4b', fn () => $f('zfs snapshot uso-7e574a4b/place@x')));
+    same('fence: ... only that pool, and only while it works', [$false, $false],
+        [officePoolOpen('uso-00000000', fn () => $f('zfs snapshot uso-7e574a4b/place@x')), $f('zfs snapshot uso-7e574a4b/place@x')]);
+    // nothing but such pools: a listing answers nothing instead of asking them
+    $kstat(['uso-7e574a4b']);
+    same('fence: only fenced pools imported - a listing is not started (nothing, exit 0)', $true, $f('zfs list -H -o name'));
+    // run() itself: the command it starts
+    $kstat(['cache', 'uso-7e574a4b']);
+    file_put_contents("$tmp/bin/zfs", "#!/bin/bash\nprintf 'zfs:%s\\n' \"\$*\"\n");
+    chmod("$tmp/bin/zfs", 0755);
+    same('fence: run() starts a listing with the other pools named', [0, "zfs:list -r -H -o name cache\n"], array_slice(run(["$tmp/bin/zfs", 'list', '-H', '-o', 'name'], 20), 0, 2));
+    same('fence: run() never starts a command naming the pool', [1, ''], array_slice(run(["$tmp/bin/zfs", 'destroy', 'uso-7e574a4b/x'], 20), 0, 2));
+    $all = runAll(['a' => ["$tmp/bin/zfs", 'list'], 'b' => ["$tmp/bin/zfs", 'list', 'uso-7e574a4b'], 'c' => ["$tmp/bin/zfs", 'list', 'cache/a']], 20);
+    same('fence: runAll() the same, each command on its own', [[0, "zfs:list -r cache\n"], [1, ''], [0, "zfs:list cache/a\n"]],
+        [array_slice($all['a'], 0, 2), array_slice($all['b'], 0, 2), array_slice($all['c'], 0, 2)]);
+    // a limit still ends a command and says so (what cannot die is left behind after RUN_DIE_WAIT - only a real server shows that)
+    $t0 = hrtime(true);
+    $r = run(['sleep', '30'], 1);
+    check('fence: a command past its limit is ended (124) without a wait', $r[0] === 124 && (hrtime(true) - $t0) / 1e9 < 5 && !str_contains($r[2], 'left behind'), json_encode($r));
+
+    // ---- the engine: the same rule, the same commands
+    file_put_contents("$tmp/bin/zpool", "#!/bin/bash\nprintf 'zpool:%s\\n' \"\$*\"\n");
+    chmod("$tmp/bin/zpool", 0755);
+    $kstat(['cache', 'disk2', 'uso-7e574a4b', 'uso-notours', 'USO-7E574A4B']);
+    file_put_contents("$tmp/listed", "disk2\n");
+    file_put_contents("$tmp/t.sh", <<<'SH'
+source "$LIB" >/dev/null 2>&1
+set -uo pipefail
+echo "ignored=$(ub_pools_ignored | paste -sd' ' -)"
+ub_pool_ignored uso-00000000 && ! ub_pool_ignored cache && ! ub_pool_ignored uso-0000000 && ! ub_pool_ignored xuso-00000000 && echo "byname=ok"
+zfs list -H -o name
+zfs list -Hp -t snapshot -o name -d 1
+zfs get -H -o name,value -t filesystem mountpoint
+zpool status
+zpool list 5 2
+zfs list -Honame cache/x
+zfs snapshot uso-7e574a4b/place@x; echo "named=$?"
+zfs list -r disk2 2>/dev/null; echo "listed=$?"
+x="$(zfs list -H -t snapshot -o name 2>/dev/null | head -n 1)"; echo "sub=$x"
+send=( zfs send -L -c "uso-7e574a4b/a@1" ); "${send[@]}" 2>/dev/null; echo "array=$?"
+zfs send -i cache/a@1 cache/a@2 | cat
+UB_FENCE_OPEN="uso-7e574a4b"; zfs snapshot uso-7e574a4b/place@x; zfs list -r disk2 2>/dev/null; echo "open-other=$?"; UB_FENCE_OPEN=""
+ub_has_tool zfs && ! ub_has_tool no-such-tool-zfs && echo "has=ok"
+ub_left_run 1 "$OUT" sleep 30; echo "limit=$? left=[$UB_LEFT_PID]"
+ub_left_run 20 "$OUT" echo hi; echo "ran=$? $(cat "$OUT")"
+ub_left_run 20 "$OUT" false; echo "failed=$?"
+SH);
+    $cmd = fn (string $k, string $extra = '') => 'PATH=' . escapeshellarg("$tmp/bin") . ':$PATH LIB=' . escapeshellarg(OFFICE_DIR . '/backup/lib/common.sh')
+        . " UB_DATA=$tmp/data UB_ZFS_KSTAT=" . escapeshellarg($k) . " UB_POOLS_IGNORED_FILE=$tmp/listed OUT=$tmp/out $extra bash $tmp/t.sh 2>&1";
+    $out = (string) shell_exec($cmd("$tmp/kstat"));
+    $known = 'USO-7E574A4B cache uso-notours';
+    same('fence, engine: the same rule and the same commands as the agent', implode("\n", [
+        'ignored=disk2 uso-7e574a4b', 'byname=ok',
+        "zfs:list -r -H -o name $known",
+        "zfs:list -Hp -t snapshot -o name -d 1 $known",
+        "zfs:get -r -H -o name,value -t filesystem mountpoint $known",
+        "zpool:status $known",
+        "zpool:list $known 5 2",
+        'zfs:list -Honame cache/x',
+        "zfs: the pool uso-7e574a4b is fenced (a backup target's pool or a read-only import) - not asked", 'named=1',
+        'listed=1',
+        "sub=zfs:list -r -H -t snapshot -o name $known",
+        'array=1',
+        'zfs:send -i cache/a@1 cache/a@2',
+        'zfs:snapshot uso-7e574a4b/place@x', 'open-other=1',
+        'has=ok', 'limit=124 left=[]', 'ran=0 hi', 'failed=1',
+    ]) . "\n", $out);
+    // a server without such a pool, and a rebuilt tree (UB_MNT of a test, no UB_ZFS_KSTAT): exactly as written
+    $kstat(['cache', 'disk2']);
+    @unlink("$tmp/listed");
+    file_put_contents("$tmp/t.sh", "source \"\$LIB\" >/dev/null 2>&1\nzfs list -H -o name\nzpool status\nzfs snapshot uso-7e574a4b/x@y\nzfs get -H mountpoint\n");
+    $plain = "zfs:list -H -o name\nzpool:status\nzfs:snapshot uso-7e574a4b/x@y\nzfs:get -H mountpoint\n";
+    same('fence, engine: no such pool imported - every command as written', $plain, (string) shell_exec($cmd("$tmp/kstat")));
+    $kstat(['cache', 'uso-7e574a4b']);
+    same('fence, engine: a rebuilt tree (UB_MNT) never reads the test server\'s pools', $plain,
+        (string) shell_exec(str_replace('UB_ZFS_KSTAT=' . escapeshellarg("$tmp/kstat"), "UB_MNT=$tmp/mnt", $cmd("$tmp/kstat")) . ' ; :'));
+
+    // both sides read the kernel's list at the same place and know the same shape
+    $lib = (string) file_get_contents(OFFICE_DIR . '/backup/lib/common.sh');
+    $util = (string) file_get_contents(OFFICE_DIR . '/agent/lib/util.php');
+    check('fence: one shape of the name on both sides (uso-<8 hex>)', str_contains($lib, '[[ "$1" =~ ^uso-[0-9a-f]{8}$ ]] && return 0')
+        && str_contains($util, "const OFFICE_POOL_USB = '/^uso-[0-9a-f]{8}\$/D';"));
+    check('fence: one place for the imported pools and one list of read-only imports on both sides',
+        str_contains($lib, 'echo /proc/spl/kstat/zfs)') && str_contains($util, "'/proc/spl/kstat/zfs'")
+        && str_contains($lib, '/var/run/unraid-secretary-office/pools-ignored') && str_contains($util, '/pools-ignored'));
+
+    // ---- no way around it, the agent: every process it starts
+    $php = [];
+    foreach (['agent', 'src', 'public'] as $top) {
+        $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator(OFFICE_DIR . "/$top", FilesystemIterator::SKIP_DOTS));
+        foreach ($it as $file) {
+            if ($file->isFile() && $file->getExtension() === 'php') {
+                $php[substr($file->getPathname(), strlen(OFFICE_DIR) + 1)] = (string) file_get_contents($file->getPathname());
+            }
+        }
+    }
+    ksort($php);
+    $code = function (string $text): array {            // the lines that are code (no comment lines), by number
+        $out = [];
+        foreach (explode("\n", $text) as $i => $line) {
+            if (!preg_match('~^\s*(//|\*|/\*|#)~', $line)) {
+                $out[$i + 1] = $line;
+            }
+        }
+        return $out;
+    };
+    // proc_open(): through the fence, or one of these - a constant command or a builder that never makes a zfs call
+    $constant = [
+        'agent/desks/jack-live.php'          => 2,      // jackLiveLookCommand(): php agent.php job …; [PHP_BINARY, jack-run.php …]
+        'agent/desks/jack-structure.php'     => 1,      // jackStructureCommand(): php agent.php job …
+        'agent/desks/fanboy.php'             => 1,      // fanboyLaunchCommand(): php fanboy-guard.php
+        'agent/desks/logs.php'               => 1,      // sh -c 'exec "$@"' + a log reader's constant command
+        'agent/desks/logs-flood.php'         => 1,      // the same
+        'agent/desks/watchman.php'           => 3,      // the same (2); btrfs subvolume find-new
+        'agent/desks/watchman-diskwakes.php' => 1,      // sh -c 'exec "$@"' + the capture's constant command
+        'agent/desks/watchman-vuln.php'      => 1,      // the same
+        'agent/desks/moverelli.php'          => 1,      // bash custommover_run.sh (its own zfs call: counted with the scripts below)
+        'agent/desks/restore.php'            => 4,      // php -r RS_LOG_CUT; docker exec; rsync; rsDuCommand(): du
+        'agent/desks/restore-dataset.php'    => 1,      // rsync
+        'agent/desks/restore-drill.php'      => 2,      // drillCmd(): docker
+        'agent/desks/restore-partner.php'    => 2,      // partnerSshArgs(): ssh; pv
+        'agent/lib/space.php'                => 1,      // spaceCommand(): php agent.php job …
+        'agent/lib/targetkopia.php'          => 1,      // docker exec
+        'agent/lib/where.php'                => 1,      // nice du
+        'agent/lib/wheremap.php'             => 1,      // whereMapCommand(): php agent.php job …
+        'agent/partner-door.php'             => 2,      // mbuffer
+    ];
+    $bare = [];
+    foreach ($php as $file => $text) {
+        foreach ($code($text) as $n => $line) {
+            if (preg_match_all('~\bproc_open\(\s*(\S{0,24})~', $line, $m)) {
+                foreach ($m[1] as $first) {
+                    if (preg_match('~^\[\s*[\'"]?(/\S*/)?(zfs|zpool)\b~', $first)) {
+                        check("fence: $file:$n starts zfs/zpool by proc_open() around the fence - officeZfsFenced() around the command", false);
+                    }
+                    if (!str_starts_with($first, 'officeZfsFenced(')) {
+                        $bare[$file] = ($bare[$file] ?? 0) + 1;
+                    }
+                }
+            }
+        }
+    }
+    ksort($bare);
+    ksort($constant);
+    same('fence: every proc_open() of the agent passes its command through officeZfsFenced() - but these, whose command is a constant or a builder that'
+        . ' never makes a zfs call (a new one: write proc_open(officeZfsFenced($cmd), …); only a constant command is counted here)', $constant, $bare);
+    $other = [];
+    foreach ($php as $file => $text) {
+        foreach ($code($text) as $n => $line) {
+            if (preg_match('~(?<![\w>$:])(shell_exec|passthru|popen|system|exec|pcntl_exec)\s*\(~', $line, $m) && !preg_match('~\b(curl_exec|proc_open)\b~', $m[0])) {
+                $other[] = "$file:$n {$m[1]}";
+            }
+        }
+    }
+    same('fence: the agent and the web side start processes by run()/runAll() and proc_open() alone (agent.php restarts itself, nothing else)',
+        1, count($other), implode(', ', $other));
+    check('fence: ... that one is the agent starting itself anew', count($other) === 1 && str_starts_with($other[0], 'agent/agent.php:') && str_ends_with($other[0], 'pcntl_exec'), implode(', ', $other));
+    check('fence: runAll() is where run() starts its commands, through the fence, and never waits for what a SIGKILL did not end',
+        preg_match('~function run\(array \$command[^{]*\{\s*return runAll\(\[\$command\], \$timeout, \$max\)\[0\];~', $util) === 1
+        && str_contains($util, '@proc_open(officeZfsFenced($command), ') && substr_count($util, ' = @proc_open(') === 1
+        && str_contains($util, "if ((\$killed || \$cut) && !runDied(\$running[\$key]['process'])) {"));
+    // a zfs/zpool command line inside a string (a shell's) - today only messages
+    $texts = ['agent/desks/cleanup.php' => 1, 'agent/desks/jack-run.php' => 2, 'agent/desks/restore-partner.php' => 3, 'agent/desks/restore.php' => 1,
+              'agent/desks/snapshot.php' => 3, 'agent/lib/partner.php' => 1, 'agent/partner-door.php' => 1];
+    $found = [];
+    foreach ($php as $file => $text) {
+        if ($file === 'agent/lib/util.php') {
+            continue;
+        }
+        foreach ($code($text) as $line) {
+            $line = (string) preg_replace('~\s//\s.*$~', '', $line);
+            if (preg_match('~[\'"][^\'"]*\b(zfs|zpool) (list|get|set|send|recv|receive|snapshot|destroy|create|rename|rollback|clone|promote|hold|release|bookmark|mount|unmount|umount|inherit|import|export|status|clear|scrub|online|offline|reopen|events|iostat|upgrade)\b~', $line)) {
+                $found[$file] = ($found[$file] ?? 0) + 1;
+            }
+        }
+    }
+    ksort($found);
+    same('fence: a zfs/zpool command line inside a string is a message, never a command for a shell - these lines are messages (a new one counted'
+        . ' here must be one too; a command goes through run() as an array)', $texts, $found);
+    $opens = [];
+    foreach ($php as $file => $text) {
+        if (($k = substr_count($text, 'officePoolOpen(')) > 0) {
+            $opens[$file] = $k;
+        }
+    }
+    same('fence: who is let through (officePoolOpen()): nobody yet - the USB target\'s steps and the read-only import come with their own jobs',
+        ['agent/lib/util.php' => 2], $opens);
+
+    // ---- no way around it, the scripts: zfs/zpool anywhere but as the engine's function
+    $scripts = [];
+    foreach (['backup/backup.sh', 'backup/setup.sh', 'backup/lib/common.sh', 'backup/lib/notifygate.sh', 'smartmover/custommover_run.sh', 'gather/consolidate_master.sh'] as $file) {
+        $scripts[$file] = (string) file_get_contents(OFFICE_DIR . "/$file");
+    }
+    foreach (array_merge(glob(OFFICE_DIR . '/plugin/scripts/*') ?: [], glob(OFFICE_DIR . '/plugin/event/*') ?: []) as $path) {
+        $scripts[substr($path, strlen(OFFICE_DIR) + 1)] = (string) file_get_contents($path);
+    }
+    $engine = ['backup/backup.sh', 'backup/setup.sh', 'backup/lib/common.sh'];        // they have the functions (the first two source the third)
+    check('fence: backup.sh and setup.sh source lib/common.sh, where zfs and zpool are the fence\'s functions',
+        str_contains($scripts['backup/backup.sh'], "\nsource \"\$(dirname \"\$(readlink -f \"\$0\")\")/lib/common.sh\" \\\n") && str_contains($scripts['backup/setup.sh'], "\nsource \"\$(dirname \"\$(readlink -f \"\$0\")\")/lib/common.sh\" \\\n")
+        && str_contains($lib, "zfs()   { ub_fence_run zfs \"\$@\"; }\nzpool() { ub_fence_run zpool \"\$@\"; }\n")
+        && substr_count($lib, 'command "$tool" ') === 4 && preg_match('~^\s*(zfs|zpool)\(\)~m', $scripts['backup/backup.sh'] . $scripts['backup/setup.sh']) === 0);
+    $around = [
+        'backup/backup.sh' => [
+            'send=( zfs send -t "$token" ); words="recv $u $snap -t"' => 'an array run as "${send[@]}": the function all the same',
+            'send=( zfs send -L -c ); [[ -n "$base" ]] && send+=( -i "$base" ); send+=( "$ds@$snap" )' => 'the same',
+            'snaps="$(timeout 60 zfs list -H -t snapshot -o name -r "$src" 2>/dev/null | awk -v n="@$prefix$TS" \'index($0, n) && substr($0, length($0) - length(n) + 1) == n { print; exit }\')"'
+                => 'behind the fence\'s back on purpose (a limit): $src is a pool mounted at /mnt/<name> - a USB target\'s pool never is (canmount=off)',
+        ],
+        'backup/setup.sh' => [],
+        'backup/lib/common.sh' => [
+            'layer="$msrc"; m="zfs"' => 'the file system\'s name as a word of data, never started',
+        ],
+        'smartmover/custommover_run.sh' => [
+            'POOL_USED_SRC="zfs"; POOL_USED_B=$used; POOL_SIZE_B=$(( used + avail ))' => 'a word of data (where the number came from)',
+            'ZFS_BIN="${CUSTOMMOVER_ZFS:-zfs}"' => 'Smart Mover (helmi1987): one call, `$ZFS_BIN list -Hp -o used,avail <the pool it moves from>` - always named, an Unraid pool',
+        ],
+        'gather/consolidate_master.sh' => [
+            'ZFS_BIN="${CONSOLIDATE_ZFS:-zfs}"' => 'the gather: `$ZFS_BIN create <array disk>/<share>` - always named, an array disk',
+        ],
+    ];
+    // what is no start of the tool: the file system's name as a word of data, and texts (a string without $( ) or ` starts
+    // nothing - unless the line hands it to a shell: then it counts)
+    $harmless = '~-t zfs\b|\bzfs\)|\b(zfs|zpool)\||\|(zfs|zpool)\b|[!=]= "?(zfs|zpool)\b|\.zfs\b|\[zfs\]|\bub_has_tool zfs\b|\bfs zfs\b|\bzfs\\\\\||\bzfs: \$|\bzfs / btrfs\b~';
+    foreach ($scripts as $file => $text) {
+        $got = [];
+        foreach (explode("\n", $text) as $line) {
+            if (preg_match('~^\s*#~', $line)) {
+                continue;
+            }
+            $line = trim((string) preg_replace('~\s+#\s.*$~', '', $line));
+            if (in_array($file, $engine, true) && preg_match('~^(zfs|zpool)\(\)\s+\{ ub_fence_run \1 "\$@"; \}$~', $line)) {
+                continue;                               // the fence's two functions themselves
+            }
+            if (preg_match('~:-(zfs|zpool)\}|bin/(zfs|zpool)\b|\w=["\']?(zfs|zpool)["\']?(\s|;|$)~', $line)) {
+                $got[$line] = true;                     // the tool behind a variable, or by its path
+                continue;
+            }
+            $rest = $line;
+            if (!preg_match('~\b(bash|sh|eval|ssh|xargs|su|sudo|chroot|nsenter|at|batch)\b~', $line)) {
+                $rest = (string) preg_replace_callback('~"(?:[^"\\\\]|\\\\.)*"|\'[^\']*\'~', fn ($m) => preg_match('~\$\(|`|-(zfs|zpool)\}~', $m[0]) ? $m[0] : ' "" ', $rest);
+            }
+            $rest = (string) preg_replace($harmless, ' ', $rest);
+            if (!preg_match_all('~(?<![\w./-])(zfs|zpool)(?![\w.-])~', $rest, $m, PREG_OFFSET_CAPTURE)) {
+                continue;
+            }
+            foreach ($m[0] as [$word, $at]) {
+                $before = rtrim(substr($rest, 0, $at));
+                $called = $before === '' || (preg_match('~(;|&&|\|\||\||\$\(|<\(|\(|\{|\bthen|\bdo|\belse|\bif|\bwhile|\buntil|!)$~', $before) === 1
+                    && !preg_match('~=\($~', $before));          // name=( zfs … ): an array, started later by another line
+                if (!$called || !in_array($file, $engine, true)) {
+                    $got[$line] = true;
+                    break;
+                }
+            }
+        }
+        $got = array_keys($got);
+        sort($got);
+        $want = array_keys($around[$file] ?? []);
+        sort($want);
+        same("fence: $file - zfs/zpool is started as the engine's function, or is one of the lines known here with its reason (a new line: write it as a plain"
+            . ' `zfs …` in the engine; never `command zfs`, `timeout N zfs`, a path or a variable)', $want, $got);
+    }
+    putenv($envBefore === false ? 'OFFICE_ZFS_KSTAT' : "OFFICE_ZFS_KSTAT=$envBefore");
+    exec('rm -rf ' . escapeshellarg($tmp));
+}
+
+
 /**
  * Every writer into the office's RAM folder has its line in RUNDIR_FILES (agent/lib/rundir.php): what bounds it, who
  * removes it (2026-11-19, /run full). Found in the code: `RUN_DIR . '/<name>'`, `officeRunDir() . '/<name>'`, a variable
@@ -80525,7 +80887,7 @@ $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlan
                       'testWhereAfterWatchman', 'testWhereVmStop', 'testWhereVmMigratable', 'testWhereTunables', 'testBackupSparse', 'testWhereTakeOver', 'testWhereDesk', 'testWhereProtectionTruth', 'testWhereCronTruth', 'testWhereMoverAdvice', 'testSpace', 'testWhereMap', 'testCleanupSizesUnknown', 'testArrayStoppedDataDir', 'testWhereBuilding', 'testCleanupTick', 'testCleanupJobCap', 'testCleanupJobSameResult', 'testStaffMerged', 'testStaffOrder', 'testHireWith', 'testHireNeeds', 'testMovedDesk', 'testMigrateJackId', 'testMigrateMediaCache', 'testMigrateWakes', 'testSupporter', 'testLeftovers', 'testOfficeLanguage', 'testThemeSwitch', 'testSizeSwitch', 'testApiLook', 'testLookPage', 'testLookOldRun', 'testUpdateNotice', 'testReportDialog', 'testSearchPlaces', 'testSearchItems', 'testSearchGuides', 'testApiGzip', 'testFlashDownload', 'testWatchmanApiDoor', 'testCaretakerApi', 'testCaretakerNetworks', 'testSetupMessages', 'testDriftCodes', 'testIconStacks', 'testPartnerPairing', 'testPartnerUsonetSimple', 'testPartnerAddress', 'testPartnerWatch', 'testPartnerGone', 'testPartnerRelease', 'testPartnerUnits', 'testPartnerTolerant', 'testMigrate', 'testBackupReplan', 'testBackupPairsReplan', 'testUnraidTested', 'testCronBack', 'testPlgGuard', 'testCleanEnv', 'testPlgInstall', 'testWatchmanRoundWait', 'testPlgRemove', 'testBackupLetGo', 'testBackupAbortAsked', 'testJackSetupFresh', 'testApiGetOffline', 'testSupporterList', 'testReportDialogImages', 'testReportDialogDiagnostics', 'testReportDialogOwnWords', 'testReportDialogDesk',
                       'testRestoreReviewPaths', 'testRestoreSharesTick', 'testBackupSharesTick', 'testBackupRunEnded', 'testRestoreGapsPage', 'testRestoreGapsAgent', 'testRestoreGapsSwap', 'testRestoreShareUnlisted', 'testRestoreGapsLibvirt', 'testRestoreReviewJob', 'testRestoreReviewForeign', 'testRestoreReviewPeek',
                       'testFlockShfs', 'testBackupOneMinute', 'testStrictSettings', 'testRestoreClientEcho', 'testWatchBookView', 'testWatchFilter', 'testWatchBookNoteSome', 'testWatchmanAtPlugin', 'testWatchmanAtLeft', 'testWatchmanBootNoise', 'testWatchmanAtOnce', 'testWatchmanAtTold', 'testWatchmanAtWhat', 'testParityWhy', 'testCleanupVolumes', 'testHiddenStoreroom', 'testFilterWords', 'testFilterBar', 'testOfficeJobScheduleNext', 'testBackupTiles', 'testBackupPartnerEta', 'testJackLastRunDuringRun', 'testJackListLost', 'testJackPoolTileBudget', 'testJackThemes', 'testSnapPoolSplit', 'testTruthRestPages', 'testSnapArrayDisks', 'testTilesMediaPages', 'testCleanupInUseLocked', 'testCleanupOrphanDatasets', 'testPlaceReadersNoSettings', 'testCleanupSnapOnly', 'testCleanupSnapKept', 'testCleanupDrillCopies', 'testStaleShares', 'testSkipPlaces', 'testCleanupSkipGreeting', 'testCleanupTiles', 'testRestoreTiles', 'testTilesConvention', 'testSections', 'testLights', 'testDeskPages', 'testScheduleTile', 'testTourSchedules', 'testUsoNetPin', 'testUsoNetRule', 'testUsoNetStatus', 'testFanboyLook'],
-          'hardening' => ['testRequestTypes', 'testRunDirLeftovers', 'testRunDirCrashLoop', 'testRunDirLink', 'testRunDirBudget', 'testDeskLoadOrder', 'testRunDirAudit', 'testRunDirRunCap', 'testRunDirReport', 'testFirstHome', 'testSafeWrites', 'testAgentRestarted', 'testHeartbeat', 'testDoorbell', 'testAgentClock', 'testAgentZone', 'testAgentZoneChange', 'testHostAtRequeue', 'testHouseDockerSilent', 'testDockerBackLook', 'testDockerGeneration', 'testDockerOffSaid', 'testBackupTruthRest', 'testUncheckedIsNeither', 'testDoneOnlyWhenDone', 'testStaleSaid', 'testDockerGuard', 'testNotifyToldLately', 'testHostLaunchAtd', 'testCleanupStoreroomDisks', 'testCleanupPurgeEnds', 'testSnapshotRecord', 'testTrashManifest', 'testJackPaths', 'testAnchors', 'testUpdateClean', 'testOfficeReleaseNotes', 'testOfficeAutoUpdate', 'testAdvisorSecrets', 'testSupporterKeys', 'testPartnerDoor', 'testPartnerQuota', 'testPartnerAside', 'testReport', 'testReportImages', 'testReportDiagnostics', 'testReportSlots', 'testReportDiagScrub', 'testReportStatus', 'testReportWatch', 'testReportInbox', 'testRunnerNames', 'testSnapshotIds', 'testAgentHired', 'testSupporterClaim', 'testUsoNetKeys', 'testUsoNetScript', 'testUsoNetJoin', 'testHostShell', 'testOnlyOfficeCron'],
+          'hardening' => ['testRequestTypes', 'testRunDirLeftovers', 'testRunDirCrashLoop', 'testRunDirLink', 'testRunDirBudget', 'testDeskLoadOrder', 'testRunDirAudit', 'testZfsFence', 'testRunDirRunCap', 'testRunDirReport', 'testFirstHome', 'testSafeWrites', 'testAgentRestarted', 'testHeartbeat', 'testDoorbell', 'testAgentClock', 'testAgentZone', 'testAgentZoneChange', 'testHostAtRequeue', 'testHouseDockerSilent', 'testDockerBackLook', 'testDockerGeneration', 'testDockerOffSaid', 'testBackupTruthRest', 'testUncheckedIsNeither', 'testDoneOnlyWhenDone', 'testStaleSaid', 'testDockerGuard', 'testNotifyToldLately', 'testHostLaunchAtd', 'testCleanupStoreroomDisks', 'testCleanupPurgeEnds', 'testSnapshotRecord', 'testTrashManifest', 'testJackPaths', 'testAnchors', 'testUpdateClean', 'testOfficeReleaseNotes', 'testOfficeAutoUpdate', 'testAdvisorSecrets', 'testSupporterKeys', 'testPartnerDoor', 'testPartnerQuota', 'testPartnerAside', 'testReport', 'testReportImages', 'testReportDiagnostics', 'testReportSlots', 'testReportDiagScrub', 'testReportStatus', 'testReportWatch', 'testReportInbox', 'testRunnerNames', 'testSnapshotIds', 'testAgentHired', 'testSupporterClaim', 'testUsoNetKeys', 'testUsoNetScript', 'testUsoNetJoin', 'testHostShell', 'testOnlyOfficeCron'],
           'strings' => ['testStrings', 'testUnraidWords', 'testNoNightWords'],
           'fanboy' => ['testFanboyPublic', 'testFanboyMetrics', 'testCaretakerNewcomers', 'testFanboyNoWrite', 'testFanboyDetect', 'testFanboySituations', 'testFanboyIdentity', 'testFanboyReport', 'testFanboyHints', 'testFanboyPage',
                        'testFanboyWrite', 'testFanboyControl', 'testFanboyReadCadence', 'testFanboyAlarms', 'testFanboyForeignConfirm', 'testFanboyChipMissing', 'testFanboyBoards', 'testFanboySteps', 'testFanboyZones',

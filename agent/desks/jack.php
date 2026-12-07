@@ -3444,7 +3444,7 @@ function jackJobRun(string $tool, array $args, array $live = []): int
     if ($cmd === null) {
         fwrite($out, "The gather's settings could not be put in RAM (" . RUN_DIR . ") - nothing done.\n");
     }
-    $proc = $cmd !== null ? proc_open($cmd, [0 => ['file', '/dev/null', 'r'], 1 => $out, 2 => $out], $pipes, $cwd, $env) : false;
+    $proc = $cmd !== null ? proc_open(officeZfsFenced($cmd), [0 => ['file', '/dev/null', 'r'], 1 => $out, 2 => $out], $pipes, $cwd, $env) : false;
     $stoppedFor = $stoppedWhy = null;
     if (!is_resource($proc)) {
         $exit = 127;

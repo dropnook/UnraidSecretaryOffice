@@ -615,7 +615,7 @@ final class JackRunProc
     {
         $p = new self($onLine, $move);
         $spec = [0 => $stdin === null ? ['file', '/dev/null', 'r'] : ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => $merge ? ['redirect', 1] : ['pipe', 'w']];
-        $proc = @proc_open($cmd, $spec, $pipes, '/');
+        $proc = @proc_open(officeZfsFenced($cmd), $spec, $pipes, '/');
         if (!is_resource($proc)) {
             return null;
         }
