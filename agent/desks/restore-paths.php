@@ -137,10 +137,10 @@ function rsKopiaRel(mixed $v): string
 }
 
 /** A Kopia call of a page's request or a plan (in the agent's round): through houseDocker() — tests name a stand-in */
-function rsKopiaRun(array $k, int $uid, array $args, int $wait = 120, array $cfg = []): array
+function rsKopiaRun(array $k, int $uid, array $args, int $wait = 120): array
 {
     // a backup target's context carries its --config-file and its own cache directory (rstCtx(); «main»: neither)
-    $cmd = rsKopiaCmd((string) $k['container'], $uid, $args, $cfg ?: (array) ($k['cfg'] ?? []), (array) ($k['env'] ?? []));
+    $cmd = rsKopiaCmd((string) $k['container'], $uid, $args, (array) ($k['cfg'] ?? []), (array) ($k['env'] ?? []));
     [$exit, $out, $err] = houseDocker(array_slice($cmd, 1), $wait, $GLOBALS['rs']['docker'] ?? 'docker');
     if ($exit === 124 && houseDockerSilent()) {
         throw new Problem('docker_silent');
@@ -254,12 +254,21 @@ function rsKopiaLayout(array $tags, string $source): ?array
  * Where a path of a Kopia source lies on the server: a share's source holds the share (<share>/<path>; split: the part's
  * name first), an app's or VM's own source <share>/<path> (a share in $splitShares, its `uso-split` tag:
  * <share>/<base>/<path>). Null for what is only staged — the office's own share and the backup place (packages: they
- * come back as earlier versions), a path at the top of an own source, a share's part.
+ * come back as earlier versions), a path at the top of an own source, a share's part; of a backup target's source also
+ * its backup place, its flash and whatever does not come from a root in the office's shape.
  */
 function rsKopiaLive(string $source, string $rel, bool $split, array $settings, ?array $k = null, array $splitShares = []): ?string
 {
     $parts = $rel === '' ? [] : explode('/', $rel);
     if (array_intersect($parts, ['', '.', '..'])) {
+        return null;
+    }
+    // a backup target's source (2.0.0; review piece 3, S9): what it is decides, never its last path part alone - a
+    // backup place and a flash are staged only, a share or an own source only from a root in the office's shape (one
+    // level, /<root>/<share>), a share never one with a leading dot (that would read as an own source)
+    $row = $k['row'] ?? null;
+    if (is_array($row) && (in_array($row['kind'] ?? '', ['place', 'flash'], true) || !preg_match('#^/[^/]+$#D', (string) ($row['root'] ?? ''))
+        || (($row['kind'] ?? '') === 'share') === ($source[0] === '.'))) {
         return null;
     }
     if ($source[0] === '.') {

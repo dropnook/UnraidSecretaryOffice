@@ -2563,6 +2563,7 @@ function backupLaunch(array $args, array $env = []): void
 {
     // always say where its data lies: the folder the office reads, as the user set it (the engine would find the
     // plugin's DATA_DIR itself — the same path, never the pool path the agent may use)
+    rstDropIdle();          // a backup target Mr. Restori keeps open for the next click: let go - the run takes its targets alone
     hostLaunch('backup-job', array_merge(['/bin/bash'], $args), ['UB_DATA' => BACKUP_DATA_DIR_USER] + $env);
 }
 

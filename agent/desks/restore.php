@@ -146,6 +146,7 @@ desk('restore', [
         rsStaleTick();          // a job of his gone silent: one warning, never more
         rsSnapReadTick();       // snapshot mounts a killed job left: taken down (once a minute, a look at a RAM folder)
         rsSnapReadRelease();    // a look's mounts never kept between rounds
+        rstIdleTick();          // a backup target kept open for the next click: let go once nobody asked for RST_KEEP seconds
     },
     'checks'  => fn (): array => array_merge(drillChecks(), rsStaleChecks()),
     'metrics' => fn (): array => drillMetrics(),
@@ -1102,7 +1103,7 @@ function rsPlacePulled(array $out): array
     $fetched = rsTargetPlaces()[0] ?? null;
     if ($fetched !== null && ($pulled === null || $fetched['time'] >= $pulled['time'])) {
         return ['share' => $out['share'], 'base' => $fetched['path'], 'asleep' => false, 'found' => true, 'places' => [],
-                'target' => ['id' => $fetched['target'], 'name' => $fetched['name'], 'time' => $fetched['time'], 'top' => $fetched['top']],
+                'target' => ['id' => $fetched['target'], 'name' => $fetched['name'], 'from' => $fetched['from'], 'time' => $fetched['time'], 'top' => $fetched['top']],
                 'safety' => rsData() . '/safety', 'from' => $out['from'] ?? 'settings'];
     }
     if ($pulled === null) {
@@ -5704,17 +5705,10 @@ function rsDoKopia(array &$j, int $i): array
     if (file_exists($s['host']) || is_link($s['host'])) {
         return rsFail('exists', ['path' => $s['host']]);
     }
-    // one path of a snapshot (1.72): into a folder of its own, made here for Kopia's user (a file's folder must be there)
-    if (($s['make'] ?? '') !== '') {
-        if (file_exists($s['make']) || is_link($s['make']) || !rsMkdirs(dirname($s['make'])) || !@mkdir($s['make'], 0750)) {
-            return rsFail('mkdir_failed', ['path' => $s['make']]);
-        }
-        @chown($s['make'], (int) ($s['uid'] ?? 0));
-    }
     $log = rsDir($j['id']) . '/log.txt';
     // a backup target's snapshot (2.0.0): its own config file and cache, the target held open (shared with other
     // readers, never beside a backup writing there; a USB disk mounted read-only) and its repository asked for its id
-    // again - for as long as Kopia reads
+    // again - for as long as Kopia reads. Before anything is made: a target not ready leaves no folder behind.
     $k = null;
     if (is_string($s['target'] ?? null)) {
         try {
@@ -5724,11 +5718,36 @@ function rsDoKopia(array &$j, int $i): array
             return rsFail('target_not_ready', ['name' => (string) ($s['target_name'] ?? $s['target'])], $e->key);
         }
     }
+    $out = null;
     try {
-        return rsDoKopiaRun($j, $i, $s, $log, $k);
+        // the container the plan showed is the one asked now (another Kopia container since: said, nothing restored)
+        if ($k !== null && (string) $s['container'] !== (string) $k['container']) {
+            return $out = rsFail('target_not_ready', ['name' => (string) ($s['target_name'] ?? $s['target'])], 'container');
+        }
+        // one path of a snapshot (1.72): into a folder of its own, made here for Kopia's user (a file's folder must be there)
+        if (($s['make'] ?? '') !== '') {
+            if (file_exists($s['make']) || is_link($s['make']) || !rsMkdirs(dirname($s['make'])) || !@mkdir($s['make'], 0750)) {
+                return $out = rsFail('mkdir_failed', ['path' => $s['make']]);
+            }
+            @chown($s['make'], (int) ($s['uid'] ?? 0));
+        }
+        $out = rsDoKopiaRun($j, $i, $s, $log, $k);
+        // a target's backup place fetched: noted in his own state - from then on it is his backup place (rsTargetPlaces())
+        if ($k !== null && ($out['state'] ?? '') === 'ok' && ($j['target']['place'] ?? null) === true) {
+            rstPlaceNote($j, $s);
+        }
+        return $out;
     } finally {
         if ($k !== null) {
-            rstClose($k);
+            // stopped or failed (review piece 3, S2): docker exec hands no signal on to the process inside - the Kopia
+            // of this restore is ended in the container BEFORE the target is let go; one that would not end keeps the
+            // disk mounted (the lock goes: a later reader, the array's stop or the next backup deal with it by name)
+            $left = ($out['state'] ?? '') !== 'ok'
+                && !targetKopiaEnd($GLOBALS['rs']['docker'] ?? 'docker', (string) $k['container'], (string) $k['cfg_file'], (string) $s['dest'], 20, $GLOBALS['rs']['target_ctx'] ?? []);
+            if ($left) {
+                logLine("Mr. Restori: the Kopia process of a stopped restore from target {$k['tid']} did not end - its disk stays mounted");
+            }
+            rstClose($k, $left);
         }
     }
 }
@@ -5737,7 +5756,7 @@ function rsDoKopia(array &$j, int $i): array
 function rsDoKopiaRun(array &$j, int $i, array $s, string $log, ?array $k): array
 {
     $cmd = rsKopiaCmd((string) $s['container'], (int) ($s['uid'] ?? 0), ['snapshot', 'restore', (string) ($s['from'] ?? $s['snapshot']), (string) $s['dest']],
-        $k['cfg'] ?? [], $k['env'] ?? []);
+        (array) ($k['cfg'] ?? []), (array) ($k['env'] ?? []));       // $k null: «main» - no config argument, the container's own cache
     $cmd[0] = $GLOBALS['rs']['docker'] ?? 'docker';           // tests: a stand-in
     $p = proc_open($cmd,
         [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, '/', rsEnv());
@@ -5792,9 +5811,10 @@ function rsKopiaUid(string $container, ?string $cfgFile = null): int
 /**
  * docker exec of a kopia command as that user. $cfg: a backup target's config argument (engine 2.87,
  * ['--config-file=/config/uso-<id>.config']) - «main» (the container's own repository): none; $env: its own cache
- * directory with it (targetKopiaEnv() - the container's KOPIA_CACHE_DIRECTORY would win over the config file's)
+ * directory with it (the container's KOPIA_CACHE_DIRECTORY would win over the config file's). Both always given, both
+ * from targetKopiaArgs() - no default: a call that forgets them does not run (review piece 3, S5).
  */
-function rsKopiaCmd(string $container, int $uid, array $args, array $cfg = [], array $env = []): array
+function rsKopiaCmd(string $container, int $uid, array $args, array $cfg, array $env): array
 {
     return array_merge(['docker', 'exec', '-u', (string) $uid], $uid !== 0 ? ['-e', 'HOME=/tmp'] : [], $env, [$container, 'kopia', ...$cfg], $args);
 }
@@ -5953,9 +5973,11 @@ function rsPlanKopiaIn(array $r, string $stamp, array $state, array $k, string $
     if (!rsCleanPath($host) || !rsCleanPath($dest)) {
         throw new Problem('unknown_target', ['target' => $host]);
     }
+    $splitPlace = false;
     if ($place) {
         $plan['target']['host'] = $host;
         $plan['target']['time'] = $snap['time'];
+        $splitPlace = (bool) (rsKopiaLayout((array) ($snap['tags'] ?? []), $source)['split'] ?? false);
         if ($snap['incomplete'] !== '') {
             $plan['blockers'][] = ['key' => 'restore_target_place_incomplete', 'params' => []];
         }
@@ -5976,7 +5998,8 @@ function rsPlanKopiaIn(array $r, string $stamp, array $state, array $k, string $
     $plan['steps'] = [['do' => 'kopia', 'container' => $k['container'], 'uid' => $uid, 'snapshot' => $snapshot, 'dest' => $dest, 'host' => $host,
                        'source' => "{$k['root']}/$source"] + rstStepTarget($k)];
     $plan['notes'][] = $of ? ['key' => 'note.kopia_target', 'params' => ['name' => $of['target_name'], 'from' => $of['from']]] : ['key' => 'note.kopia', 'params' => []];
-    $plan['after'][] = ['key' => $place ? 'after.kopia_place' : 'after.kopia', 'params' => ['path' => $host]];
+    // a place share put together from several parts lies there part by part: taken only when one part holds the packages - said
+    $plan['after'][] = ['key' => $place ? ($splitPlace ? 'after.kopia_place_split' : 'after.kopia_place') : 'after.kopia', 'params' => ['path' => $host]];
     return $plan;
 }
 
@@ -6123,7 +6146,7 @@ function rsFit(?array $state = null, ?array $lastRun = null, ?array $settings = 
         return fit(true, 'partner_kept', ['n' => $keptUnits]);
     }
     // a backup disk: one connected for restore, or a USB disk with the office's label plugged in (a new server) — he reads it
-    if (rstRead()['connections'] || rstPlugged()) {
+    if (rstRead()['connections'] || targetPlugged($GLOBALS['rs']['target_ctx'] ?? [])) {
         return fit(true, 'backup_disk', ['n' => $n]);
     }
     // Mr. Backupsy not set up yet: nothing to bring back — but where he can work, the two come together

@@ -1502,10 +1502,10 @@ function advisorKopiaRepo(array $r, ?string $inbox = null, ?array $target = null
         $k = $target ?? advisorKopiaTarget(advisorKopiaTargetId($r));      // the tests bring a stand-in
         // engine 2.87: an extra backup target's own repository - its own config file, never the container's default one
         $tid = $k['target'] ?? null;
-        $cfg = $tid !== null ? ['--config-file=' . advisorKopiaTargetConfig($tid)] : [];
         // ... and its own cache directory on every exec: the container's KOPIA_CACHE_DIRECTORY would win over the config
-        // file's, and a target's call would use - and, failing, empty - «main»'s cache (agent/lib/targetkopia.php)
-        $env = targetKopiaEnv($tid);
+        // file's, and a target's call would use - and, failing, empty - «main»'s cache (agent/lib/targetkopia.php).
+        // One value for both (targetKopiaArgs()): never the one without the other.
+        ['cfg' => $cfg, 'env' => $env] = targetKopiaArgs($tid);
         $usb = $tid !== null && ($k['tinfo']['kind'] ?? '') === 'usb';
         if ($usb) {
             // a USB disk in Kopia mode: always a folder repository in the disk's folder kopia/, as the container sees it
@@ -1612,6 +1612,7 @@ function advisorKopiaUsbOpen(string $tid, array $k, string $mode, array $r): arr
     $ctx = (array) ($k['usb_ctx'] ?? []);
     $uuid = (string) ($k['tinfo']['fs_uuid'] ?? '');
     $map = $k['info']['targets'];
+    rstDrop($tid);          // Mr. Restori keeps it open for his next click (idle): he steps aside for the Consultant
     $lock = targetBusyTake($tid, $ctx) ?? throw new Problem('ad_target_busy');
     $mounted = false;
     try {
@@ -1703,7 +1704,7 @@ function advisorKopiaGuard(string $docker, array $k, array $cfg): string
 {
     $tid = (string) $k['target'];
     $file = $k['targets_file'] ?? null;
-    $env = targetKopiaEnv($tid);
+    $env = targetKopiaArgs($tid)['env'];
     [$exit, $out] = houseDocker(['exec', ...$env, $k['name'], 'kopia', ...$cfg, 'repository', 'status', '--json'], 30, $docker);
     $j = $exit === 0 ? json_decode(substr($out, (int) strpos($out, '{')), true) : null;
     $id = is_array($j) && is_string($j['uniqueIDHex'] ?? null) ? $j['uniqueIDHex'] : '';
@@ -1740,7 +1741,7 @@ function advisorKopiaGuard(string $docker, array $k, array $cfg): string
  *
  * @return array{owner: ?string, identity: ?string, mine: ?bool, taken: bool}  null: Kopia didn't say
  */
-function advisorKopiaMaintOwner(string $docker, string $name, array $cfg, bool $take, array $env = []): array
+function advisorKopiaMaintOwner(string $docker, string $name, array $cfg, bool $take, array $env): array
 {
     $ask = function (array $args) use ($docker, $name, $cfg, $env): ?array {
         [$x, $out] = houseDocker(['exec', ...$env, $name, 'kopia', ...$cfg, ...$args], 30, $docker);
@@ -2115,7 +2116,7 @@ function advisorHttps(string $url, array $headers, int $timeout = 15): array
  *
  * @return array{mode: ?string, days?: int, extend?: ?bool}|null
  */
-function advisorKopiaLock(string $docker, string $name, ?bool $extend, array $cfg = [], array $env = []): ?array
+function advisorKopiaLock(string $docker, string $name, ?bool $extend, array $cfg, array $env): ?array
 {
     [$exit, $out] = houseDocker(['exec', ...$env, $name, 'kopia', ...$cfg, 'repository', 'status', '--json'], 30, $docker);
     $j = $exit === 0 ? json_decode(substr($out, (int) strpos($out, '{')), true) : null;

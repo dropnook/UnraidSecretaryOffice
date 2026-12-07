@@ -33,18 +33,21 @@ declare(strict_types=1);
  * uso-ro-<id> config (tests grep). Before anything is believed the repository is asked for its id (rstOpen()).
  */
 
-/** His own note of the targets: {v: 1, connections: {<id>: {…}}, found: [...], looked} — root only */
+/** For how long a target stays open after a page's request (the next click finds it mounted and checked) — seconds */
+const RST_KEEP = 45;
+
+/** His own note of the targets: {v: 1, connections: {<id>: {…}}, found: [...], places: [...], looked} — root only */
 function rstFile(): string
 {
     return rsData() . '/targets.json';
 }
 
-/** @return array{connections: array<string, array>, found: list<array>, looked: int} */
+/** @return array{connections: array<string, array>, found: list<array>, places: list<array>, looked: int} */
 function rstRead(): array
 {
     $file = rstFile();
     $j = is_link($file) ? null : readJson($file);
-    $out = ['connections' => [], 'found' => [], 'looked' => 0];
+    $out = ['connections' => [], 'found' => [], 'places' => [], 'looked' => 0];
     if ($j === null || ($j['v'] ?? null) !== 1) {
         return $out;
     }
@@ -67,13 +70,46 @@ function rstRead(): array
                 'whose' => in_array($f['whose'] ?? null, ['mine', 'other_server', 'none', 'unknown'], true) ? $f['whose'] : 'none'];
         }
     }
+    // the backup places fetched from a target (review piece 3, S3): noted here, never derived from the journal list
+    foreach ((array) ($j['places'] ?? []) as $pl) {
+        if (is_array($pl) && is_string($pl['top'] ?? null) && rsCleanPath($pl['top']) && preg_match('#/[0-9a-f]{8}-place-[0-9A-Za-z_-]{1,40}$#D', $pl['top'])
+            && is_string($pl['target'] ?? null) && preg_match('/^(ro-)?[0-9a-f]{8}$/D', $pl['target'])
+            && is_string($pl['from'] ?? null) && preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}@[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/D', $pl['from'])) {
+            $out['places'][] = ['top' => $pl['top'], 'target' => $pl['target'], 'name' => $text($pl['name'] ?? null), 'from' => $pl['from'],
+                                'time' => (int) ($pl['time'] ?? 0), 'fetched' => (int) ($pl['fetched'] ?? 0)];
+        }
+    }
     $out['looked'] = (int) ($j['looked'] ?? 0);
     return $out;
 }
 
 function rstWrite(array $s): void
 {
-    writeAtomic(rstFile(), jsonEncode(['v' => 1, 'connections' => $s['connections'] ?: new stdClass(), 'found' => array_values($s['found']), 'looked' => (int) $s['looked']]), 0600, 0, 0);
+    writeAtomic(rstFile(), jsonEncode(['v' => 1, 'connections' => $s['connections'] ?: new stdClass(), 'found' => array_values($s['found']),
+        'places' => array_values($s['places'] ?? []), 'looked' => (int) $s['looked']]), 0600, 0, 0);
+}
+
+/** His note changed as one step — read, changed, written under a lock of its own (the agent and a restore job both write it) */
+function rstChange(callable $fn): void
+{
+    $dir = rsData();
+    if (!is_dir($dir)) {
+        @mkdir($dir, 0700, true);
+    }
+    $h = is_link("$dir/targets.lock") ? false : @fopen("$dir/targets.lock", 'ce');        // close-on-exec: never a child's
+    if ($h !== false) {
+        flock($h, LOCK_EX);
+    }
+    try {
+        $s = rstRead();
+        $fn($s);
+        rstWrite($s);
+    } finally {
+        if ($h !== false) {
+            flock($h, LOCK_UN);
+            fclose($h);
+        }
+    }
 }
 
 /** The Kopia container for the targets — also where «Back up offsite» is off or no settings exist (a new server) */
@@ -104,14 +140,15 @@ function rstLastCopy(string $id, array $ctx = []): array
  * The backup targets for his page — state files, the device links and one lsblk only, never a look at a disk, never
  * Kopia: this server's Kopia targets (targets.ini) each with its own last copy, the disks connected for restore only,
  * what his last look found (`found`), and how many disks with the office's label are plugged in that he knows nothing
- * of yet (`unknown`). `kopia`: what the container offers for them (null when nothing here needs it).
+ * of yet (`unknown`). `reading` on a row: he has it open or a restore reads it - not to be unplugged now. `kopia`: what the container offers for them (null when nothing here needs it).
  */
 function rstState(array $kopia, array $engine, array $settings): array
 {
     $mine = rstRead();
+    $ctx = $GLOBALS['rs']['target_ctx'] ?? [];
     $rows = [];
     $uuids = [];
-    foreach (backupReadTargets() as $id => $t) {
+    foreach (backupReadTargets($GLOBALS['rs']['targets_file'] ?? null) as $id => $t) {
         if (($t['mode'] ?? '') !== 'kopia') {
             continue;
         }
@@ -120,15 +157,16 @@ function rstState(array $kopia, array $engine, array $settings): array
         $uuid = $usb ? (string) ($t['fs_uuid'] ?? '') : '';
         $uuids[$uuid] = true;
         $rows[] = ['key' => $id, 'id' => $id, 'name' => (string) $t['name'], 'kind' => (string) ($t['kind'] ?? ''), 'own' => true, 'ok' => (bool) $t['ok'],
-                   'present' => $usb ? targetPartition($uuid) !== null : null, 'server' => null, 'connected' => null, 'last' => rstLastCopy($id), 'newest' => null];
+                   'present' => $usb ? targetPartition($uuid, $ctx) !== null : null, 'server' => null, 'connected' => null, 'last' => rstLastCopy($id), 'newest' => null,
+                   'reading' => rstReading($id)];
     }
     foreach ($mine['connections'] as $id => $c) {
         $uuids[$c['fs_uuid']] = true;
         $rows[] = ['key' => "ro-$id", 'id' => (string) $id, 'name' => $c['name'] !== '' ? $c['name'] : $c['label'], 'kind' => 'usb', 'own' => false, 'ok' => true,
-                   'present' => targetPartition($c['fs_uuid']) !== null, 'server' => $c['server_name'], 'connected' => $c['connected'], 'last' => null,
-                   'newest' => $c['newest'] ?: null, 'label' => $c['label'], 'fs_uuid' => $c['fs_uuid']];
+                   'present' => targetPartition($c['fs_uuid'], $ctx) !== null, 'server' => $c['server_name'], 'connected' => $c['connected'], 'last' => null,
+                   'newest' => $c['newest'] ?: null, 'label' => $c['label'], 'fs_uuid' => $c['fs_uuid'], 'reading' => rstReading("ro-$id")];
     }
-    $plugged = rstPlugged();
+    $plugged = targetPlugged($ctx);                // device links only - never lsblk, never a look at a disk (review piece 3, S8)
     $found = array_values(array_filter($mine['found'], fn ($f) => !isset($uuids[$f['fs_uuid']]) && isset($plugged[$f['fs_uuid']])));
     $unknown = count(array_diff_key($plugged, $uuids, array_column($found, 'fs_uuid', 'fs_uuid')));
     $k = null;
@@ -141,18 +179,12 @@ function rstState(array $kopia, array $engine, array $settings): array
     return ['rows' => $rows, 'found' => $found, 'unknown' => $unknown, 'looked' => $mine['looked'] ?: null, 'kopia' => $k];
 }
 
-/** The USB disks plugged in that carry the office's label, by filesystem UUID — one lsblk, never a look at a disk */
-function rstPlugged(): array
+/** Whether a target is being read right now: held open here (a page's request, kept for a moment), or by the restore going on */
+function rstReading(string $key): bool
 {
-    $plugged = [];
-    foreach (targetUsbDisks() as $d) {
-        foreach ($d['parts'] as $p) {
-            if ($p['fstype'] === 'xfs' && preg_match(TARGET_LABEL_RE, $p['label'])) {
-                $plugged[$p['uuid']] = true;
-            }
-        }
-    }
-    return $plugged;
+    $id = substr($key, -8);
+    $held = $GLOBALS['rs']['target_open'][$id] ?? null;
+    return (is_array($held) && $held['key'] === $key) || (rsRunningJob() !== null && rstJobUses($key));
 }
 
 /**
@@ -167,10 +199,10 @@ function rstLook(): array
         $found[] = ['fs_uuid' => $d['fs_uuid'], 'label' => $d['label'], 'model' => $d['model'], 'size' => $d['size'], 'id' => $m['id'] ?? null, 'mode' => $m['mode'] ?? null,
                     'server_name' => $m['server_name'] ?? '', 'created' => $m['created'] ?? '', 'whose' => $d['whose']];
     }
-    $s = rstRead();
-    $s['found'] = $found;
-    $s['looked'] = time();
-    rstWrite($s);
+    rstChange(function (array &$s) use ($found): void {
+        $s['found'] = $found;
+        $s['looked'] = time();
+    });
     logLine('Mr. Restori: looked for backup disks - ' . count($found) . ' with the office\'s label');
     return ['ok' => true, 'found' => count($found)];
 }
@@ -188,20 +220,21 @@ function rstCtx(string $key): array
     $id = $m[2];
     if ($ro) {
         $c = rstRead()['connections'][$id] ?? throw new Problem('target_unknown');
-        $t = ['name' => $c['name'] !== '' ? $c['name'] : $c['label'], 'kind' => 'usb', 'fs_uuid' => $c['fs_uuid'], 'repo' => $c['repo'], 'config' => targetKopiaConfig($id, true)];
+        $t = ['name' => $c['name'] !== '' ? $c['name'] : $c['label'], 'kind' => 'usb', 'fs_uuid' => $c['fs_uuid'], 'repo' => $c['repo']];
     } else {
         $t = backupReadTargets($GLOBALS['rs']['targets_file'] ?? null)[$id] ?? null;
-        if ($t === null || !$t['ok'] || ($t['mode'] ?? '') !== 'kopia') {
+        if ($t === null || !$t['ok'] || ($t['mode'] ?? '') !== 'kopia' || ($t['config'] ?? '') !== targetKopiaConfig($id)) {
             throw new Problem('target_unknown');
         }
     }
+    $a = targetKopiaArgs($id, $ro);                 // the config argument and the cache: one value, never one without the other
     $k = rstKopia();
     if (!$k['container'] || !$k['running']) {
         throw new Problem($k['container'] ? 'restore_kopia_stopped' : 'restore_kopia_none', ['name' => (string) $k['container']]);
     }
     return ['target' => $key, 'tid' => $id, 'ro' => $ro, 'name' => (string) $t['name'], 'kind' => (string) $t['kind'], 'repo' => (string) $t['repo'],
-            'usb' => $t['kind'] === 'usb' ? (string) $t['fs_uuid'] : null, 'cfg_file' => (string) $t['config'], 'cfg' => ['--config-file=' . $t['config']],
-            'env' => targetKopiaEnv($id, $ro), 'root' => null, 'enabled' => true] + $k;
+            'usb' => $t['kind'] === 'usb' ? (string) $t['fs_uuid'] : null, 'cfg_file' => (string) $a['file'], 'cfg' => $a['cfg'], 'env' => $a['env'],
+            'root' => null, 'enabled' => true] + $k;
 }
 
 /**
@@ -214,12 +247,20 @@ function rstCtx(string $key): array
 function rstOpen(array $k): void
 {
     $id = (string) $k['tid'];
-    $held = &$GLOBALS['rs']['target_open'][$id];
-    if (is_array($held)) {
-        $held['n']++;
-        return;
-    }
     $ctx = $GLOBALS['rs']['target_ctx'] ?? [];
+    $held = $GLOBALS['rs']['target_open'][$id] ?? null;
+    if (is_array($held)) {
+        // open already (this request's, or kept from the last one): the same connection, and its disk still the one mounted
+        if ($held['key'] === $k['target'] && ($k['usb'] === null || targetMountSource(targetMountPoint($id, $ctx), $ctx) === targetPartition((string) $k['usb'], $ctx))) {
+            $GLOBALS['rs']['target_open'][$id]['n']++;
+            $GLOBALS['rs']['target_open'][$id]['idle'] = null;
+            return;
+        }
+        if ($held['n'] > 0) {
+            throw new Problem('restore_target_busy', ['name' => (string) $k['name']]);
+        }
+        rstDrop($id);                                      // kept, but the disk went or another connection asks: anew
+    }
     $docker = $GLOBALS['rs']['docker'] ?? 'docker';
     $lock = targetBusyShare($id, $ctx) ?? throw new Problem('restore_target_busy', ['name' => (string) $k['name']]);
     try {
@@ -228,7 +269,8 @@ function rstOpen(array $k): void
             if (!is_array($map) || !$map['slave']) {
                 throw new Problem('restore_target_mapping', ['host' => TARGET_ROOT, 'target' => TARGET_INSIDE, 'name' => (string) $k['container']]);
             }
-            $mount = targetMount($id, (string) $k['usb'], true, $ctx);           // not plugged in, mounted elsewhere, not mountable: its own Problem
+            // read-only, always: a read/write mount nobody holds is put up anew, one in use refuses (review piece 3, S6)
+            $mount = targetMountForRead($id, (string) $k['usb'], $lock, $ctx) ?? throw new Problem('restore_target_busy', ['name' => (string) $k['name']]);
             $marker = targetMarkerRead($mount);
             if ($marker === null || $marker['id'] !== $id) {
                 throw new Problem('restore_target_no_marker');
@@ -248,14 +290,19 @@ function rstOpen(array $k): void
         }
     } catch (Throwable $e) {
         targetBusyShareFree($lock, $id, $ctx);
-        unset($GLOBALS['rs']['target_open'][$id]);
         throw $e;
     }
-    $held = ['n' => 1, 'lock' => $lock];
+    $GLOBALS['rs']['target_open'][$id] = ['n' => 1, 'lock' => $lock, 'key' => (string) $k['target'], 'idle' => null];
 }
 
-/** ... and let go: the last one frees the lock; a disk a reader mounted read-only is unmounted when nobody else reads it */
-function rstClose(array $k): void
+/**
+ * ... and let go. In the agent (its tick closes what idles, rstIdleTick()) the target stays open for RST_KEEP seconds
+ * after the last request - the lock held, the disk mounted read-only: the next click neither mounts nor asks again
+ * (review piece 3, S7). Anywhere else (a restore job, a test) the last close frees the lock; a disk a reader mounted
+ * read-only is unmounted when nobody else reads it. $kopiaLeft: a Kopia process of his could not be ended - the lock
+ * goes, the disk stays mounted (never detached under a Kopia at work).
+ */
+function rstClose(array $k, bool $kopiaLeft = false): void
 {
     $id = (string) $k['tid'];
     $held = $GLOBALS['rs']['target_open'][$id] ?? null;
@@ -266,8 +313,54 @@ function rstClose(array $k): void
         $GLOBALS['rs']['target_open'][$id]['n']--;
         return;
     }
+    if (!$kopiaLeft && (int) ($GLOBALS['rs']['target_keep'] ?? 0) > 0) {
+        $GLOBALS['rs']['target_open'][$id]['n'] = 0;
+        $GLOBALS['rs']['target_open'][$id]['idle'] = hrtime(true) / 1e9;
+        return;
+    }
     unset($GLOBALS['rs']['target_open'][$id]);
-    targetBusyShareFree($held['lock'], $id, $GLOBALS['rs']['target_ctx'] ?? []);
+    targetBusyShareFree($held['lock'], $id, $GLOBALS['rs']['target_ctx'] ?? [], !$kopiaLeft);
+}
+
+/** A target kept open that nobody uses right now: let go at once (before a disconnect, a take-over; when its time is up) */
+function rstDrop(string $id): void
+{
+    $held = $GLOBALS['rs']['target_open'][$id] ?? null;
+    if (is_array($held) && $held['n'] === 0) {
+        unset($GLOBALS['rs']['target_open'][$id]);
+        targetBusyShareFree($held['lock'], $id, $GLOBALS['rs']['target_ctx'] ?? []);
+    }
+}
+
+/**
+ * The agent's tick: from here on targets are kept open between requests, and what idled for RST_KEEP seconds is let
+ * go - at once when a backup run is going (it takes a target alone at that target's step, never waiting: a kept
+ * reader would make it skip the target). Nothing kept: nothing looked at.
+ */
+function rstIdleTick(?float $now = null): void
+{
+    if (!defined('AGENT_LIBRARY_ONLY')) {
+        $GLOBALS['rs']['target_keep'] = RST_KEEP;          // the agent itself only: a job, a tool or a test never keeps one
+    }
+    $kept = array_filter((array) ($GLOBALS['rs']['target_open'] ?? []), fn ($held) => $held['n'] === 0);
+    if (!$kept) {
+        return;
+    }
+    $now ??= hrtime(true) / 1e9;
+    $run = ($GLOBALS['rs']['target_backup_runs'] ?? null) ?? backupLockHolder() !== null;          // tests: said
+    foreach ($kept as $id => $held) {
+        if ($run || ($held['idle'] !== null && $now - $held['idle'] >= RST_KEEP)) {
+            rstDrop((string) $id);
+        }
+    }
+}
+
+/** Every target kept open that nobody uses right now: let go (before the office itself starts a backup run) */
+function rstDropIdle(): void
+{
+    foreach (array_keys((array) ($GLOBALS['rs']['target_open'] ?? [])) as $id) {
+        rstDrop((string) $id);
+    }
 }
 
 /** Runs $fn with the request's Kopia context ready: «main» as it is, a backup target held open meanwhile */
@@ -304,23 +397,36 @@ function rstSourceRows(array $k, bool $fresh = false): array
         if ($exit !== 0) {
             throw new Problem('restore_kopia_list', ['detail' => mb_substr(trim($err), 0, 300)]);
         }
-        return rstSourcesParse($out);
+        $rows = rstSourcesParse($out, $skipped);
+        $GLOBALS['rs']['target_skipped'][(string) $k['target']] = (int) $skipped;
+        return $rows;
     });
     $memo = [hrtime(true) / 1e9, $rows];
     return $rows;
 }
 
-/** `snapshot list --all --json` as rows per source — only what has Kopia's shape (names, an absolute path without . or ..) */
-function rstSourcesParse(string $json): array
+/**
+ * `snapshot list --all --json` as rows per source — only what has the office's shape (names that start with a letter or
+ * digit, an absolute path of two levels or more without . or ..); $skipped: how many sources are not listed for it
+ *
+ * @param-out int $skipped
+ */
+function rstSourcesParse(string $json, ?int &$skipped = null): array
 {
     $by = [];
+    $skipped = 0;
+    $odd = [];
     foreach ((array) json_decode($json, true) as $s) {
         $src = is_array($s) && is_array($s['source'] ?? null) ? $s['source'] : null;
         $user = $src['userName'] ?? null;
         $host = $src['host'] ?? null;
         $path = $src['path'] ?? null;
-        if (!is_string($user) || !is_string($host) || !is_string($path) || !preg_match('/^[A-Za-z0-9._-]{1,64}$/D', $user) || !preg_match('/^[A-Za-z0-9._-]{1,64}$/D', $host)
+        // a name starts with a letter or digit: an origin is never the start of an option for Kopia
+        if (!is_string($user) || !is_string($host) || !is_string($path) || !preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/D', $user) || !preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/D', $host)
             || !preg_match('#^(/[^/\x00-\x1f\x7f]{1,255}){2,12}$#D', $path) || strlen($path) > 900 || array_intersect(explode('/', $path), ['.', '..'])) {
+            if (is_array($src)) {
+                $odd[(string) json_encode($src)] = true;        // a source in another shape (one path level, a Windows path): counted, said
+            }
             continue;
         }
         $origin = "$user@$host:$path";
@@ -341,6 +447,7 @@ function rstSourcesParse(string $json): array
             $by[$origin]['bytes'] = is_int($size) ? $size : null;
         }
     }
+    $skipped = count($odd);
     $rows = array_values($by);
     $order = ['place' => 0, 'share' => 1, 'app' => 2, 'vm' => 3, 'flash' => 4];
     usort($rows, fn ($a, $b) => [$a['from'], $order[$a['kind']], $a['source']] <=> [$b['from'], $order[$b['kind']], $b['source']]);
@@ -366,14 +473,15 @@ function rstSources(string $key): array
     $k = rstCtx($key);
     $rows = rstSourceRows($k, true);
     $newest = max([0, ...array_map(fn ($r) => (int) $r['last'], $rows)]);          // an empty repository: no rows
-    if ($k['ro'] && $newest > 0) {
-        $s = rstRead();
-        if (isset($s['connections'][$k['tid']]) && $s['connections'][$k['tid']]['newest'] !== $newest) {
-            $s['connections'][$k['tid']]['newest'] = $newest;
-            rstWrite($s);
-        }
+    if ($k['ro'] && $newest > 0 && (rstRead()['connections'][$k['tid']]['newest'] ?? $newest) !== $newest) {
+        rstChange(function (array &$s) use ($k, $newest): void {
+            if (isset($s['connections'][$k['tid']])) {
+                $s['connections'][$k['tid']]['newest'] = $newest;
+            }
+        });
     }
     return ['ok' => true, 'target' => $key, 'sources' => array_slice($rows, 0, 500), 'more' => max(0, count($rows) - 500), 'newest' => $newest ?: null,
+            'skipped' => (int) ($GLOBALS['rs']['target_skipped'][$key] ?? 0),
             'place' => (bool) array_filter($rows, fn ($r) => $r['kind'] === 'place'), 'restore' => !empty($k['restore'])];
 }
 
@@ -426,11 +534,15 @@ function rstConnect(array $r, ?string $inbox = null): array
         if (!is_array($map) || !$map['slave'] || !is_string($k['config'] ?? null)) {
             throw new Problem('restore_target_mapping', ['host' => TARGET_ROOT, 'target' => TARGET_INSIDE, 'name' => (string) $k['container']]);
         }
-        $cfgFile = targetKopiaConfig($id, true);
-        $cfg = ['--config-file=' . $cfgFile];
-        $env = targetKopiaEnv($id, true);
+        // connected already: said - never a working connection dropped for a password not yet proven, never under a
+        // restore reading through it («Disconnect» first is the user's word)
+        if (isset(rstRead()['connections'][$id])) {
+            throw new Problem('restore_target_connected', ['name' => $disk['label']]);
+        }
+        rstDrop($id);
+        ['cfg' => $cfg, 'env' => $env] = targetKopiaArgs($id, true);
         $lock = targetBusyShare($id, $ctx) ?? throw new Problem('restore_target_busy', ['name' => $disk['label']]);
-        $mount = targetMount($id, $uuid, true, $ctx);
+        $mount = targetMountForRead($id, $uuid, $lock, $ctx) ?? throw new Problem('restore_target_busy', ['name' => $disk['label']]);
         clearstatcache(true, "$mount/" . TARGET_REPO_DIR);
         if (!is_dir("$mount/" . TARGET_REPO_DIR) || is_link("$mount/" . TARGET_REPO_DIR)) {
             throw new Problem('restore_target_no_repo');
@@ -453,10 +565,11 @@ function rstConnect(array $r, ?string $inbox = null): array
             logLine("Mr. Restori: target $id - Kopia opened " . ($st !== null ? "repository {$st['repo']}" : 'no repository it could name') . ', not read-only or not the one the disk names - disconnected');
             throw new Problem('restore_target_wrong_repo', ['name' => $disk['label']]);
         }
-        $s = rstRead();
-        $s['connections'][$id] = ['id' => $id, 'fs_uuid' => $uuid, 'repo' => $st['repo'], 'name' => '', 'server_name' => $marker['server_name'], 'server_id' => $marker['server_id'],
-                                  'label' => $disk['label'], 'created' => $marker['created'], 'client' => (string) $st['client'], 'connected' => time(), 'newest' => 0];
-        rstWrite($s);
+        $conn = ['id' => $id, 'fs_uuid' => $uuid, 'repo' => $st['repo'], 'name' => '', 'server_name' => $marker['server_name'], 'server_id' => $marker['server_id'],
+                 'label' => $disk['label'], 'created' => $marker['created'], 'client' => (string) $st['client'], 'connected' => time(), 'newest' => 0];
+        rstChange(function (array &$s) use ($id, $conn): void {
+            $s['connections'][$id] = $conn;
+        });
         unset($GLOBALS['rs']['target_rows']["ro-$id"]);
         return ['ok' => true, 'target' => "ro-$id"];
     } finally {
@@ -478,6 +591,7 @@ function rstDisconnect(string $key): array
     if (!isset($s['connections'][$id])) {
         throw new Problem('target_unknown');
     }
+    rstDrop($id);
     if (isset($GLOBALS['rs']['target_open'][$id]) || (rsRunningJob() !== null && rstJobUses($key))) {
         throw new Problem('restore_target_busy', ['name' => $s['connections'][$id]['label']]);
     }
@@ -485,8 +599,7 @@ function rstDisconnect(string $key): array
     $docker = $GLOBALS['rs']['docker'] ?? 'docker';
     $gone = false;
     if ($k['container'] && $k['running']) {
-        $cfg = ['--config-file=' . targetKopiaConfig($id, true)];           // his own uso-ro config by name - never a request's, never the engine's
-        $env = targetKopiaEnv($id, true);
+        ['cfg' => $cfg, 'env' => $env] = targetKopiaArgs($id, true);        // his own uso-ro config by name - never a request's, never the engine's
         [$exit] = houseDocker(['exec', ...$env, (string) $k['container'], 'kopia', ...$cfg, 'repository', 'disconnect'], 60, $docker);
         $gone = $exit === 0;
     }
@@ -500,8 +613,10 @@ function rstDisconnect(string $key): array
             }
         }
     }
-    unset($s['connections'][$id], $GLOBALS['rs']['target_rows'][$key]);
-    rstWrite($s);
+    unset($GLOBALS['rs']['target_rows'][$key]);
+    rstChange(function (array &$s) use ($id): void {
+        unset($s['connections'][$id]);
+    });
     logLine("Mr. Restori: target $id - the read-only connection for restore removed");
     return ['ok' => true];
 }
@@ -547,7 +662,8 @@ function rstAdopt(array $r, ?string $inbox = null): array
         if (backupLockHolder() !== null) {
             throw new Problem('restore_target_backup_busy');
         }
-        if (isset($GLOBALS['rs']['target_open'][$id]) || (rsRunningJob() !== null && rstJobUses("ro-$id"))) {
+        rstDrop($id);
+        if (isset($GLOBALS['rs']['target_open'][$id]) || (rsRunningJob() !== null && (rstJobUses("ro-$id") || rstJobUses($id)))) {
             throw new Problem('restore_target_busy', ['name' => $disk['label']]);
         }
         $k = rstKopia();
@@ -562,39 +678,67 @@ function rstAdopt(array $r, ?string $inbox = null): array
     if (isset(rstRead()['connections'][$done['id']])) {
         rstDisconnect('ro-' . $done['id']);
     }
-    $s = rstRead();
-    $s['found'] = array_values(array_filter($s['found'], fn ($f) => $f['fs_uuid'] !== $uuid));
-    rstWrite($s);
+    rstChange(function (array &$s) use ($uuid): void {
+        $s['found'] = array_values(array_filter($s['found'], fn ($f) => $f['fs_uuid'] !== $uuid));
+    });
     return ['ok' => true, 'target' => $done['id'], 'name' => $done['name'], 'from' => $done['from'], 'owner_set' => $done['owner_set']];
 }
 
 /**
- * The backup places fetched from a target (step 2 of the new-server path): his finished Kopia restores of a target's
- * place source, each still lying in the restore folder as <id>-place-<time>, in the office's shape (apps/, vms/ or
- * server/run.json in its backup folder). rspPlaceSnaps()'s shape, newest moment first; `top` is the fetched folder.
+ * A backup place was fetched from a target (the job's Kopia step ended well): noted in his own state - where it lies,
+ * from which target and whose it was. Never derived from the journal list, which shows the newest RS_KEEP only
+ * (review piece 3, S3).
+ */
+function rstPlaceNote(array $j, array $s): void
+{
+    $t = (array) ($j['target'] ?? []);
+    $place = ['top' => (string) ($s['host'] ?? ''), 'target' => (string) ($t['target'] ?? ''), 'name' => (string) ($t['target_name'] ?? ''), 'from' => (string) ($t['from'] ?? ''),
+              'time' => (int) ($t['time'] ?? 0), 'fetched' => time()];
+    rstChange(function (array &$st) use ($place): void {
+        $st['places'] = array_slice(array_values(array_filter($st['places'], fn ($p) => $p['top'] !== $place['top'] && is_dir($p['top']))), -20);
+        $st['places'][] = $place;
+    });
+}
+
+/**
+ * The backup places fetched from a target (step 2 of the new-server path), from his note - each folder looked at again
+ * every time: still there (put back or removed: no place), in the office's shape (apps/, vms/ or server/run.json in
+ * its backup folder). A place share the engine put together from several parts (`uso-layout: split`) lies there as
+ * <top>/<part>/…: taken when exactly ONE part holds the packages, never guessed among several.
+ * rspPlaceSnaps()'s shape, newest moment first; `top` is the fetched folder.
  *
- * @return list<array{id: string, target: string, name: string, time: int, path: string, top: string}>
+ * @return list<array{target: string, name: string, from: string, time: int, path: string, top: string}>
  */
 function rsTargetPlaces(): array
 {
     $out = [];
-    foreach (rsJournals() as $r) {
-        $t = $r['target'];
-        if ($r['kind'] !== 'kopia' || !in_array($r['result'], ['ok', 'warnings'], true) || ($t['place'] ?? null) !== true || !is_string($t['target'] ?? null)
-            || in_array($r['putback']['result'] ?? '', ['ok', 'warnings'], true)) {
-            continue;
-        }
-        $host = (string) (rsJournal($r['id'])['steps'][0]['host'] ?? '');
-        if ($host === '' || !rsCleanPath($host) || !preg_match('#/[0-9a-f]{8}-place-[0-9A-Za-z_-]{1,40}$#D', $host) || is_link($host) || !is_dir($host)) {
-            continue;
-        }
+    $shape = function (string $dir): ?string {
         foreach ([BACKUP_DESK_DIR, 'unraid-backup'] as $sub) {
-            $dir = "$host/$sub";
-            if (!is_link($dir) && (is_dir("$dir/apps") || is_dir("$dir/vms") || is_file("$dir/server/run.json"))) {
-                $out[] = ['id' => 'target:' . $r['id'], 'target' => $t['target'], 'name' => (string) ($t['target_name'] ?? $t['target']), 'time' => (int) ($t['time'] ?? 0),
-                          'path' => $dir, 'top' => $host];
-                break;
+            $d = "$dir/$sub";
+            if (!is_link($d) && (is_dir("$d/apps") || is_dir("$d/vms") || is_file("$d/server/run.json"))) {
+                return $d;
             }
+        }
+        return null;
+    };
+    foreach (rstRead()['places'] as $p) {
+        $top = $p['top'];
+        clearstatcache(true, $top);
+        if (is_link($top) || !is_dir($top)) {
+            continue;
+        }
+        $base = $shape($top);
+        if ($base === null) {
+            $parts = [];
+            foreach (array_slice(@scandir($top) ?: [], 0, 200) as $n) {
+                if ($n !== '.' && $n !== '..' && preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/D', $n) && !is_link("$top/$n") && is_dir("$top/$n") && ($b = $shape("$top/$n")) !== null) {
+                    $parts[] = $b;
+                }
+            }
+            $base = count($parts) === 1 ? $parts[0] : null;
+        }
+        if ($base !== null) {
+            $out[] = ['target' => $p['target'], 'name' => $p['name'] !== '' ? $p['name'] : $p['target'], 'from' => $p['from'], 'time' => $p['time'], 'path' => $base, 'top' => $top];
         }
     }
     usort($out, fn ($a, $b) => $b['time'] <=> $a['time']);
@@ -602,16 +746,16 @@ function rsTargetPlaces(): array
 }
 
 /**
- * Another server's word: a path in a backup place pulled from a partner, or in one fetched from a backup target — its
- * compose files, VM definitions, device nodes and set-uid bits are treated as a partner's are (reviews 1.72.0 H3,
- * 1.81.0 M2/N1)
+ * Another server's word: a path in a backup place pulled from a partner, or in one fetched from a backup target
+ * (whether or not it is his backup place right now) — its compose files, VM definitions, device nodes and set-uid
+ * bits are treated as a partner's are (reviews 1.72.0 H3, 1.81.0 M2/N1)
  */
 function rsForeignPath(string $path): bool
 {
     if (str_starts_with($path, rspMountRoot() . '/')) {
         return true;
     }
-    foreach (rsTargetPlaces() as $p) {
+    foreach (rstRead()['places'] as $p) {
         if (str_starts_with($path, $p['top'] . '/')) {
             return true;
         }
