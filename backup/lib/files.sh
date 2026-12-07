@@ -1457,11 +1457,15 @@ files_keep() {
 # files_holes -> FU_HOLES: path below the unit => subvolume | dataset | mount («.»: the unit as a whole). 1: not to be told
 declare -gA FU_HOLES=()
 files_holes() {
-    local s b layer p at t i x rel ro mnt can key ref name q
+    local s b layer p at t i x rel ro mnt can key ref name q docker
     local -a excl=()
     local -A got=()
     FU_HOLES=()
     [[ "$FU_KIND" != "flash" ]] || return 0
+    # Docker's own folder («Docker data-root: directory»): its images and containers are hundreds of subvolumes, datasets and mounts, all made again
+    # from the templates - never the user's files
+    docker="$(sed -n 's/^DOCKER_IMAGE_FILE="\{0,1\}\([^"]*\).*/\1/p' "$UB_BOOT/config/docker.cfg" 2>/dev/null | tail -n 1)"
+    docker="${docker#"$UB_MNT"/*/}"; docker="${docker%/}"
     mounts_load
     for s in "${FU_SHARES[@]}"; do
         mapfile -t excl < <(cfg_list "share|$s|exclude_dataset")
@@ -1470,7 +1474,7 @@ files_holes() {
             p="${INV_BASE_PATH[$b]}/$s"; at="$MOUNT_ROOT/$s"; [[ "${SHARE_MOUNTED[$s]:-}" != "split" ]] || at+="/$b"
             for i in "${!MT_TARGET[@]}"; do
                 t="${MT_TARGET[$i]}"
-                [[ "$t" == "$p/"* && "$t" != */.zfs/* ]] && ! files_left_out "${MT_SOURCE[$i]}" "${excl[@]}" && files_hole "$s" "$at" "$p" "${t#"$p"/}" && got[$s/${t#"$p"/}]=mount
+                [[ "$t" == "$p/"* && "$t" != */.zfs/* && ! "${MT_FSTYPE[$i]}" =~ ^(overlay|tmpfs|ramfs|nsfs)$ ]] && ! files_left_out "${MT_SOURCE[$i]}" "${excl[@]}" && files_hole "$s" "$at" "$p" "${t#"$p"/}" && got[$s/${t#"$p"/}]=mount
             done
             case "${INV_BASE_FS[$b]:-}" in
                 btrfs)
@@ -1495,6 +1499,7 @@ files_holes() {
     # which of them the unit has: a share all of its own, an app or a VM what lies in (or around) one of its folders
     rm -rf -- "$FL_TMP/holes"; mkdir -p "$FL_TMP/holes" "$FL_TMP/empty" || return 1
     for x in "${!got[@]}"; do
+        [[ "$docker" == */* && ( "$x" == "$docker" || "$x" == "$docker/"* ) ]] && { unset "got[\$x]"; continue; }
         if [[ "$FU_KIND" == "share" ]]; then
             if [[ "$x" == "$FU_NAME" ]]; then FU_HOLES=( [.]="${got[$x]}" ); return 0; fi
             mkdir -p -- "$FL_TMP/holes/${x#*/}" || return 1

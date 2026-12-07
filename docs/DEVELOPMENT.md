@@ -1874,7 +1874,7 @@ The same thing has the same word on every desk and text; grammar follows the wor
   * **What the snapshot does not hold (`files_holes`, after rsync, before the commit):** a btrfs subvolume in the source, a dataset that is locked or not mounted, anything else
     mounted in a share is an empty folder in what the copy reads, and rsync copies that without a word. Asked of the mount table, `btrfs subvolume list` and `zfs list`, not of the inventory. A share:
     the folder is named in `missed` with `why`, its last copy is put back into every new state (so the retention can't take it). An app or a VM: no new state, `not_in_snapshot`; a share whose own dataset is
-    locked too (with files before: held, `empty`). No hole: what the inventory mounted, an empty one, read-only subvolumes (other tools' snapshots), `exclude_dataset`, what an ignore rule leaves out (rsync
+    locked too (with files before: held, `empty`). No hole: what the inventory mounted, an empty one, read-only subvolumes (other tools' snapshots), Docker's own folder (`docker.cfg`), overlay and RAM mounts, `exclude_dataset`, what an ignore rule leaves out (rsync
     itself is asked). Not seen: `canmount=noauto` that is not mounted, a pool with a filesystem the inventory doesn't know (exFAT, NTFS). A pool that held a part and is no longer assigned: with one file fewer a suspicion (`disk`).
   * **A full disk must still delete:** XFS without a free block refuses the rename a delete begins with (measured: at 120 KB free). `<mount>/.uso-reserve`
     (16 MB) is made by every run with room; `files_rename` removes it when a rename says «No space left» and tries once more. `files_free` takes its 16 MB off while it

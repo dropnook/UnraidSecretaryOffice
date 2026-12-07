@@ -1068,11 +1068,15 @@ function testUsbWriteHoles(): void
     $w->disks(['birch' => 'Mounted']);
     $w->src('mkdir a plain; for i in $(seq 1 30); do echo "a $i" >a/$i; done; for v in sub empty "skip me" "Neu 11" snap0; do btrfs -q subvolume create "$v"; done; echo photo >sub/photo; echo x >"skip me/x"; echo n >"Neu 11/n"; echo s >snap0/s;'
         . ' btrfs -q subvolume snapshot -r snap0 snap; btrfs -q subvolume delete snap0; echo p >plain/p', 'birch/Fotos');
+    // Docker's own folder in a share: its subvolumes are no files of the user's
+    @mkdir("{$w->t}/boot/config", 0755, true);
+    file_put_contents("{$w->t}/boot/config/docker.cfg", "DOCKER_ENABLED=\"yes\"\nDOCKER_IMAGE_FILE=\"{$w->t}/mnt/user/Fotos/docker/\"\nDOCKER_IMAGE_TYPE=\"folder\"\n");
+    $w->src('mkdir -p docker/btrfs/subvolumes; btrfs -q subvolume create docker/btrfs/subvolumes/4f; echo layer >docker/btrfs/subvolumes/4f/layer', 'birch/Fotos');
     $w->src('btrfs -q subvolume create win; head -c 3000000 /dev/urandom >win/vdisk1.img', 'birch/domains');
     $w->src('mkdir -p backup/vms/win; echo "{\"disks\": [{\"source\": \"' . $w->t . '/mnt/user/domains/win/vdisk1.img\"}]}" >backup/vms/win/manifest.json', 'maple/UnraidSecretaryOffice');
     $all = 'Fotos|birch|single UnraidSecretaryOffice|maple|single domains|birch|single';
     $r = $w->night('', [], $all);
-    same('usb write: btrfs subvolumes in a share, from the first night on - a state, each with files in it named, why, and that it isn\'t there; not an empty one, another tool\'s read-only snapshot or one a rule leaves out',
+    same('usb write: btrfs subvolumes in a share, from the first night on - a state, each with files in it named, why, and that it isn\'t there; not an empty one, another tool\'s read-only snapshot, Docker\'s own or one a rule leaves out',
         ['warnings', ['Neu 11' => [null, 'subvolume'], 'sub' => [null, 'subvolume']], true, 'a plain', true],
         [$r['result'], $miss($w->record('Shares/Fotos', $r['state'])), in_array('target_files_missed', $r['codes'], true), trim($w->disk("cd Test/Shares/Fotos/{$r['state']} && ls -d a plain sub 2>/dev/null | xargs")), str_contains($r['out'], 'btrfs subvolume of its own')], $made . $w->log);
     same('usb write: ... the VM\'s folder is one (Unraid makes it so) - no state without its disk', [['failed', 'not_in_snapshot'], []], [$last($w, 'VMs/win'), array_filter(array_keys($w->sums('VMs')), fn ($d) => str_starts_with($d, 'VMs/'))], $w->log);
@@ -1103,18 +1107,18 @@ function testUsbWriteHoles(): void
     $w = new UsbWrite('holes2', 400, ['keep' => '3 0 0'], "[share \"Fotos\"]\nmode = kopia\n[share \"Zwei\"]\nmode = kopia\n");
     $sh = fn (string $c) => (string) shell_exec("cd {$w->t} && { $c\n} 2>&1");
     $w->settings("[share \"Fotos\"]\nmode = kopia\n[share \"Zwei\"]\nmode = kopia\n", "ignore = cache/\n");
-    $w->src('mkdir in; echo 1 >1');
-    $sh('mount -t tmpfs none src/maple/Fotos/in; echo inside >src/maple/Fotos/in/f');
+    $w->src('mkdir in ram; echo 1 >1');
+    $sh('truncate -s 60M in.img; mkfs.ext4 -q in.img; mount -o loop in.img src/maple/Fotos/in; echo inside >src/maple/Fotos/in/f; mount -t tmpfs none src/maple/Fotos/ram; echo r >src/maple/Fotos/ram/r');
     $w->src('mkdir -p x cache; for i in $(seq 1 20); do echo $i >x/$i; done; echo out >cache/out', 'maple/Zwei');
     $w->src('mkdir -p x; echo c >x/only-on-cache; echo t >top', 'cache/Zwei');
     $w->disks(['cache' => 'Mounted']);
     $two = 'Fotos|maple|single Zwei|cache,maple|split';
     $r = $w->night('', [], $two);
     $r0 = $r;
-    same('usb write: something mounted in a share - named with why', ['in' => [null, 'mount']], $miss($w->record('Shares/Fotos', $r['state'])), $w->log);
+    same('usb write: something mounted in a share - named with why; not what only lives in RAM', ['in' => [null, 'mount']], $miss($w->record('Shares/Fotos', $r['state'])), $w->log);
     same('usb write: the rule «cache/» and a share on the pool «cache» and another: the pool\'s files are there, only a folder of that name stays out', ['t', 'c', '21', 'no'],
         [trim($w->disk("cat Test/Shares/Zwei/{$r['state']}/top")), trim($w->disk("cat Test/Shares/Zwei/{$r['state']}/x/only-on-cache")), trim($w->disk("ls Test/Shares/Zwei/{$r['state']}/x | wc -l")), trim($w->disk("[ -e Test/Shares/Zwei/{$r['state']}/cache ] && echo yes || echo no"))], $w->log);
-    $sh('umount src/maple/Fotos/in');
+    $sh('umount src/maple/Fotos/in src/maple/Fotos/ram');
     // assigned and not there, for longer than the retention: held each night
     $s = array_filter($w->sums(), fn ($d) => str_starts_with($d, 'Shares/Zwei/'), ARRAY_FILTER_USE_KEY);
     $w->disks(['cache' => 'Unmountable: no file system']);
