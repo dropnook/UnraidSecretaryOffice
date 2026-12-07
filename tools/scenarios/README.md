@@ -176,6 +176,97 @@ from=1.66.5 (remove, 1.66.5, back to 1.66.6 — INV-MIGRATE-IDEMPOTENT green).
 lists the package as gone (run a backup after the app went); OF-REBOOT / OF-REBOOT-BACK — the runner's reboot halves
 (`<name>-pre.sh` / `-post.sh`), a reboot of Tower not made yet.
 
+## Server dead
+
+A server dies; a new one gets a backup place, an office and Mr. Restori. What the old office called safe must be offered
+there, by name. **Silent = red.** First version, *offer only*: one app with a database and one VM, each with a Kopia source
+of its own. Nothing is brought back yet, so even a green report says «OFFER ONLY … not «server dead passed»».
+
+```bash
+bash tools/scenarios/dead.sh look                 # may it start? on both servers
+bash tools/scenarios/dead.sh all <commit>         # the whole test with that commit's tree
+bash tools/scenarios/dead.sh room [<point>]       # the room alone; with a point: killed there, then left
+bash tools/scenarios/dead.sh status | leave       # what is open | both servers back, after whatever was cut off
+bash tools/scenarios/dead.sh selftest             # without a server, about 1.5 minutes
+```
+
+**Exit codes:** `0` passed · `1` red · `2` not run (refused, busy, not reachable, the test broke: no verdict) · `3` a
+server is not back as before, whatever the verdict was. Only 0 is green; a release step treats 2 and 3 like red.
+
+| File | Runs on | Does |
+|---|---|---|
+| `dead.sh` | Mac | the order of the steps, both hosts' locks, the secrets, the end (its trap puts both servers back) |
+| `dead-old.sh` | Tower | the server that dies: app, VM, bucket, backup with the tree under test; the claim |
+| `dead-room.php` | USOTest4 | the fresh room: everything parked by renaming, everything back, the proof |
+| `dead-new.sh` | USOTest4, in the room | the guide «Onto a new server» step by step; the offer |
+| `dead-compare.mjs` | Mac | claim against offer, the report, the verdict |
+| `dead-selftest.php` | Mac | enter and leave on a played server, killed at every point; the verdict on invented answers |
+
+**The order.** Tower: guards → the live agent off, the backup place and the VM's package aside → bucket `uso-dead`, key,
+app `uso-dead-db`, Kopia `uso-dead-kopia` → setup and backup with the tree → the claim → undo (the bucket stays).
+USOTest4: guards → enter → shares, Docker, *proof that nothing is here* → Kopia, the place fetched → the office installed,
+Mr. Restori asked → the offer → leave. Then the bucket goes, and the two are compared. While the room is open USOTest4
+reaches nothing of Tower but the S3 port (IPv4).
+
+**The verdict.** Claimed and offered: green. Claimed, neither offered nor named: red (silent). Called lost although a copy
+exists: red. Excluded on the old server and offered all the same: red. The old office contradicts itself or claims
+nothing: red. Work by hand is counted, each step with the text of ours that names it («-»: none does). That a fresh office
+can't list the data sources of «main» before the old settings.ini is back is such a counted step, as long as the item
+itself is offered or named.
+
+### The room: what makes it safe
+
+- **The journal** `/boot/config/plugins/uso-dead/`: each step is written there and flushed *before* it happens, one file a
+  step with its own checksum. A torn last file was never acted on; a damaged one before it stops everything.
+- **leave looks, it doesn't believe.** For each step: is the thing at home, in the park, both, neither? Is it the same one
+  (a dataset's guid, a folder's inode, the content on the flash)? So every step can be undone twice, or without having happened.
+- **Renamed, not copied.** Datasets go to `<pool>/uso-dead-park/…`, folders to `/mnt/<disk>/.uso-dead/park`, settings to
+  `uso-dead/park` on the flash. The plugin's folders in RAM wait beside their place. /tmp stays where it is; it and the
+  plugin's folders are saved to `/mnt/cache/.uso-dead/ram` for the case of a restart.
+- **Deleted is only what the room noted** (`dead-room.php made …`) before making it. Anything else it finds stays in the
+  park and is reported; the journal stays open.
+- **It refuses to start** with: an open journal or a left-over park, a suite, a scenario, a backup, the mover, an array
+  operation, zfs or plugin commands at work, jobs in atd's queue, one of the office's cron jobs due within 45 minutes,
+  the VM service on, a paused container, the USO network, steered fans, a mounted snapshot (renaming its dataset can panic
+  the kernel), an encrypted or unusually mounted dataset, a volume, an unexpected mount, too little space.
+- **The interruption:** `USO_DEAD_KILL=<point>` ends the script with SIGKILL at that point (`zren:renamed`: one dataset is
+  parked, the rest at home). The self-test does it at every point of enter and of leave, each also followed by a restart.
+
+### How it proves that everything is there afterwards
+
+Two inventories before, the same two after, compared entry by entry. One difference: exit 3, and the journal stays open.
+
+| What | Compared by | When |
+|---|---|---|
+| containers | id, image, running or not, restart policy, networks, mounts | everything runs |
+| images, volumes, networks | id and name (Docker's own networks: the name) | everything runs |
+| the plugin build | a hash over every file's content, mode and owner in its RAM folder, its registration, its gdb | both |
+| services | Docker, VM service, agent, array, crontab, root's keys, docker.cfg, domain.cfg | everything runs |
+| datasets, snapshots | name, guid, mount point, every property set on it; a snapshot's guid and holds | all quiet |
+| data | for each top folder of each disk a hash over type, size, mode, owner, time, inode and path of every entry | all quiet |
+| shares | what Unraid itself lists (shares.ini), and mode and owner under /mnt/user | all quiet |
+| the flash | md5 of every file in /boot/config but the few Unraid writes on its own (random-seed, super.dat …) | all quiet |
+| disks Unraid doesn't use (the virtual USB disk) | size, UUID, the first 4 MiB, mounted or not, **sectors written since the boot** | all quiet |
+| /tmp of the other workers | path, mode, size and time of every entry: nothing missing, nothing changed (logs, locks and pid files only: there) | at the end |
+
+«All quiet» = Docker and the agent are off; only then does data stand still. The inventory before that is taken after they
+stopped and before anything is parked, the one after it when everything is home and before they start. If data differs,
+they stay off. Limits: file contents on the disks are not read (inode, size and time are), and after a restart
+the write counter starts anew, so then only the rest of the USB disk's line counts. A restart while enter is still saving
+/tmp costs what any restart costs: /tmp and a plugin build that is only in RAM.
+
+### Back by hand
+
+```bash
+ssh uso-test4 php /boot/config/plugins/uso-dead/dead-room.php leave      # again and again, also after a restart (array started)
+bash tools/scenarios/dead.sh leave                                       # both servers, from the Mac
+```
+
+On the server itself `HOW-TO-PUT-BACK.txt` in the journal says the same. Never delete the journal: it is the list of what
+lies where. Exit 3 with «things are not as before» means everything is at its place and runs, and the lines say what
+differs; when a person looked and it is fine, `leave --accept` closes the journal. Tower: `dead-old.sh undo` (the server),
+`dead-old.sh undo-target` (the bucket); the script lies in `/tmp/uso-dead-tools` and is sent again by `dead.sh leave`.
+
 ## Batch A — the eight bugs from the owner's server (matrix ★ cells)
 
 Each scenario turns one bug the owner met on his own server into a scenario. Each must be green on the release and red on
