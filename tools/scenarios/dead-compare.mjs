@@ -6,7 +6,7 @@
 //   node dead-compare.mjs --claim <folder> --offer <folder> --want app:<name>,vm:<name> [--minutes <n>] [--unnamed red|count] [--lost red|note]
 //
 // claim: results.json, settings.ini, restore.json, sources.json of the old server (dead-old.sh). offer: restore.json,
-// place.txt (what the fetched backup place holds), hand.tsv of the new one (dead-new.sh) and page-move.json, page-apps.json, page-vms.json - its pages drawn from its own
+// place.txt (what the fetched backup place holds), hand.tsv of the new one (dead-new.sh) and page-move.json, page-apps.json, page-vms.json, page-backup.json, backup-texts.json - its pages drawn from its own
 // state files with the page of the tree under test (page.mjs --json). What a person can read on them counts, not the JSON.
 // Two faults can look the same on the page, an empty list, so each red names its reason: the package is missing in the copy of
 // the place (the old server left it out), or the place lies there and the office does not see it. Both can be true at once.
@@ -118,7 +118,7 @@ const rowsSay = (got, n) => { const [r] = got.split(' '); return got === '' ? 'n
 function judge(unit) {
   const x = expect?.units[unit];
   if (!x) return { back: '-', runs: '-', bad: [] };
-  const m = facts.get(unit) || new Map(); const back = []; const runs = [];
+  const m = facts.get(unit) || new Map(); const back = []; const runs = []; const before = open.length;
   const one = (what) => { const v = m.get(what)?.[0]; if (v === undefined) { open.push(`${unit}: nobody looked at «${what}»`); return null; } return v; };
   let v = one('data'); if (v !== null && v !== 'back') back.push(`its data: ${v}`);
   if (x.kind === 'vm') {
@@ -140,8 +140,8 @@ function judge(unit) {
     for (const [l, t] of [[gone, 'missing'], [other, 'not the same'], [more, 'was not there before']]) if (l.length) back.push(`${what}: ${l.length} ${l.length > 1 ? (name === 'entry' ? 'entries' : `${name}s`) : name} ${t} (${l[0]})`);
   };
   if (!x.config?.length) open.push(`${unit}: the claim does not say which files make it an app`);
-  list(x.config || [], m.get('config-file') || [], 'template or compose files', 'file');
-  if (x.files?.length) list(x.files, m.get('file') || [], 'its files', 'entry');
+  if (m.has('config')) list(x.config || [], m.get('config-file') || [], 'template or compose files', 'file');            // else nobody looked: said above, and no fault of the office
+  if (m.has('config') && x.files?.length) list(x.files, m.get('file') || [], 'its files', 'entry');
   for (const way of Object.keys(x.bases || {}).length ? ['folder', ...(x.dump === 'away' ? [] : ['dump'])] : []) {
     for (const [b, n] of Object.entries(x.bases)) {
       if (way === 'dump') {
@@ -153,20 +153,20 @@ function judge(unit) {
       if (v !== null && v !== rowsOf(n)) back.push(`database ${b} from ${way === 'dump' ? 'the dump' : 'its folder'}: ${rowsSay(v, n)}`);
     }
     if (way === 'dump') for (const [k, r] of m) if (k.startsWith('play:') && r[0] !== 'ok' && r[0] !== 'warnings') back.push(`«Restore the database…» ${k.slice(5)}: ${r[0]}`);
-    if (way === 'dump' && !m.has('dump') && ![...m.keys()].some((k) => k.startsWith('play:'))) back.push('no dump is offered');
+    if (way === 'dump' && !m.has('dump') && [...m.keys()].some((k) => k.startsWith('rows:empty:')) && ![...m.keys()].some((k) => k.startsWith('play:'))) back.push('no dump is offered');
   }
   for (const way of ['folder', ...(m.has('runs:dump') ? ['dump'] : [])]) {
     v = one(`runs:${way}`); if (v !== null && !v.split(' / ').every((s) => s === 'running')) runs.push(`its container${v.includes(' / ') ? 's' : ''}: ${v}${way === 'dump' ? ' (after the dump was played)' : ''}`);
   }
   if (x.page && m.get('runs:folder')?.[0] !== 'not there') { v = one('page:folder'); if (v !== null && v !== x.page) runs.push(v === '' ? 'its page does not answer' : 'its page answers with the wrong word'); }
-  if (x.kind === 'stack' && m.get('up') && !/^(docker compose|stand-in)$/.test(m.get('up')[0])) runs.push(`docker compose up: ${m.get('up')[0]}`);
-  if (x.kind === 'stack' && m.get('up')?.[0] === 'stand-in') notes.push(`${unit} was brought up by the test's own stand-in for «docker compose up», from the files that came back: this server has no docker compose`);
+  if (x.kind === 'stack' && m.get('up') && m.get('up')[0] !== 'docker compose') runs.push(`docker compose up: ${m.get('up')[0]}`);
   for (const [k, r] of m) if (k.startsWith('offers:')) {
     const f = k.slice(7);
     if (r[0] === 'open') back.push(`the dump ${f}, which the user keeps at home, can be brought back here`);
     else notes.push(`${unit}: the dump ${f}, which the user keeps at home, is listed; its dialog says «${r[0]}»`);
   }
-  return { back: back.length ? 'NO' : 'yes', runs: runs.length ? 'NO' : 'yes', bad: [...runs, ...back] };
+  const good = open.length > before ? '?' : 'yes';
+  return { back: back.length ? 'NO' : good, runs: runs.length ? 'NO' : good, bad: [...runs, ...back] };
 }
 
 // the verdict ---------------------------------------------------------------------------------------------------------
@@ -233,6 +233,16 @@ console.log(`hand steps ${hand.length}${hand.some((h) => h[0] === '-') ? ` (${ha
 for (const h of hand) console.log(`  ${h[0] === '-' ? 'no text      ' : h[0].padEnd(13)} ${h[1]}`);
 for (const d of details) console.log(`also: ${d}`);
 for (const n of notes) console.log(`note: ${n}`);
+// Mr. Backupsy's page on the new server: whoever sets him up first may write over what was just fetched. Its words are the tree's own (backup-texts.json)
+let pageRed = '';
+if (placeThere) {
+  const flat = (t) => t.replace(/\s+/g, ' '); const p = flat(page('backup')); const w = json(opt.offer, 'backup-texts.json');
+  const at = (t) => (t ? p.search(new RegExp(flat(t).split(/\{\w+\}/).map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\S+'))) : -1);
+  const [found, setup] = [at(w.found_new), at(w.no_settings)];
+  if (found < 0) pageRed = 'does not say that packages were found and come back first (backup.pk.found_new)';
+  else if (setup >= 0 && setup < found) pageRed = 'says «Set up…» before it says that the packages found come back first (backup.pk.found_new)';
+  console.log(pageRed ? `RED: Mr. Backupsy's page on the new server ${pageRed}` : "page: Mr. Backupsy's says that the packages found come back before he is set up (backup.pk.found_new)");
+}
 const unnamed = (opt.unnamed ? opt.unnamed === 'red' : UNNAMED_HAND_STEP_IS_RED) ? hand.filter((h) => h[0] === '-').length : 0;
 if (unnamed) console.log(`RED: ${unnamed} step(s) by hand that no text of ours names`);
 for (const [list, what] of [[reasons.copy, 'PACKAGE MISSING IN THE COPY (the old server left it out of the copy of its place)'], [reasons.blind, 'PLACE NOT SEEN (it lies where the guide puts it, the office shows nothing of it)'], [reasons.other, 'SILENT FOR ANOTHER REASON']]) {
@@ -240,8 +250,8 @@ for (const [list, what] of [[reasons.copy, 'PACKAGE MISSING IN THE COPY (the old
 }
 if (red) console.log(`RED: ${red} of ${rows.length} units`);
 for (const o of open) console.log(`not known: ${o}`);
-if (!red && !unnamed && open.length) { console.log(`NO VERDICT: ${open.length} thing(s) nobody can say. Not green.`); process.exit(2); }
-if (!red && !unnamed && expect && Object.values(expect.units).some((x) => x.kind === 'vm')) console.log('GREEN: what the old office claimed is offered, the apps and the VM are back and run, and nothing the user left out is offsite.');
-else if (!red && !unnamed && expect) console.log('GREEN, VM OFFER ONLY: what the old office claimed is offered, the apps are back and run, and nothing the user left out is offsite. No VM was started: this is not «server dead passed».');
-else if (!red && !unnamed) console.log('GREEN, OFFER ONLY: the new office offers everything the old one claimed. Nothing was restored or started: this is not «server dead passed».');
-process.exit(red || unnamed ? 1 : 0);
+if (!red && !unnamed && !pageRed && open.length) { console.log(`NO VERDICT: ${open.length} thing(s) nobody can say. Not green.`); process.exit(2); }
+if (!red && !unnamed && !pageRed && expect && Object.values(expect.units).some((x) => x.kind === 'vm')) console.log('GREEN: what the old office claimed is offered, the apps and the VM are back and run, and nothing the user left out is offsite.');
+else if (!red && !unnamed && !pageRed && expect) console.log('GREEN, VM OFFER ONLY: what the old office claimed is offered, the apps are back and run, and nothing the user left out is offsite. No VM was started: this is not «server dead passed».');
+else if (!red && !unnamed && !pageRed) console.log('GREEN, OFFER ONLY: the new office offers everything the old one claimed. Nothing was restored or started: this is not «server dead passed».');
+process.exit(red || unnamed || pageRed ? 1 : 0);

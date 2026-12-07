@@ -2,7 +2,7 @@
 // Docker, Unraid's «Apply», curl and Mr. Restori, played for the self-test of the set (dead-selftest.php, part «set»): the real
 // dead-old.sh, dead-new.sh and dead-probe.sh run on any machine, below $DP_ROOT, with these in their PATH. Files are real, a database
 // is a file db.json in its data folder that knows each base's rows, a container is a line in docker.json. Nothing here judges.
-//   php dead-played.php docker|curl|wget|rebuild|ask|find|virsh|true <arguments>      DP_FAULT: what goes wrong
+//   php dead-played.php docker|compose|curl|wget|rebuild|ask|find|virsh|true <arguments>      DP_FAULT: what goes wrong
 declare(strict_types=1);
 $R = (string) getenv('DP_ROOT'); $F = (string) getenv('DP_FAULT'); $what = $argv[1]; $a = array_slice($argv, 2);
 $file = "$R/docker.json"; $s = is_file($file) ? json_decode((string) file_get_contents($file), true) : ['images' => [], 'cts' => [], 'nets' => []];
@@ -75,11 +75,24 @@ switch ($what) {
                 $save(); echo '{"return":{"pid":7}}'; exit(0);
         }
         $die("virsh $verb is not played");
+    case 'compose':     // «docker-compose --progress plain up -d» in the stack's folder. A name .env doesn't have is empty there, as with the real one
+        if ($a !== ['--progress', 'plain', 'up', '-d']) { $die('this is not played'); } if ($F === 'compose') { $die("Network uso-dead-lan Creating\nError response from daemon: no room for it"); }
+        $d = (string) getcwd(); $j = json_decode((string) file_get_contents("$d/compose.yaml"), true); if (!$j) { $die('yaml: could not be read'); } $env = [];
+        foreach (explode("\n", (string) file_get_contents("$d/.env")) as $l) { if (str_contains($l, '=')) { [$k, $v] = explode('=', $l, 2); $env[$k] = $v; } }
+        array_walk_recursive($j, static function (&$v) use ($env): void { $v = preg_replace_callback('/\$\{(\w+)\}/', static fn(array $m): string => $env[$m[1]] ?? '', (string) $v); });
+        foreach ($j['networks'] as $n) { if (!in_array($n['name'], $s['nets'], true)) { $s['nets'][] = $n['name']; } }
+        uasort($j['services'], static fn(array $x, array $y): int => count($x['depends_on'] ?? []) <=> count($y['depends_on'] ?? []));
+        foreach ($j['services'] as $n => $x) {
+            $c = ['image' => $x['image'], 'cmd' => $x['command'], 'env' => $x['environment'] ?? [], 'ports' => [], 'vols' => [], 'net' => $j['networks'][$x['networks'][0]]['name'], 'alias' => $n,
+                'labels' => array_map(static fn(string $l): string => "com.docker.compose.$l", ['project=' . basename($d), "project.working_dir=$d", "project.config_files=$d/compose.yaml", "service=$n"])];
+            foreach ($x['ports'] ?? [] as $v) { [$h, $t] = explode(':', $v); $c['ports'][$h] = $t; } foreach ($x['volumes'] ?? [] as $v) { [$h, $t] = explode(':', $v); $c['vols'][$t] = $h; }
+            $make($x['container_name'], $c); $start($x['container_name']);
+        }
+        $save(); exit(0);
     case 'ask': if ($a[0] === 'made') { exit(0); } break;
     case 'docker':
         $sub = array_shift($a);
         switch ($sub) {
-            case 'compose': $die("docker: 'compose' is not a docker command.");
             case 'image':
                 [$v, $n] = [$a[0], end($a)]; $k = array_search($n, $s['images'], true); if ($k === false) { $die("no image $n"); }
                 if ($v === 'rm') { array_splice($s['images'], $k, 1); $save(); } exit(0);
@@ -88,20 +101,8 @@ switch ($what) {
             case 'load': $s['images'][] = substr(trim((string) stream_get_contents(STDIN)), 6); $save(); exit(0);
             case 'network':
                 $n = end($a); $k = array_search($n, $s['nets'], true);
-                if ($a[0] === 'create') { $s['nets'][] = $n; } elseif ($k === false) { $die("no network $n"); } elseif ($a[0] === 'rm') { foreach ($s['cts'] as $c) { if ($c['net'] === $n) { $die('in use'); } } array_splice($s['nets'], $k, 1); }
+                if ($k === false) { $die("no network $n"); } elseif ($a[0] === 'rm') { foreach ($s['cts'] as $c) { if ($c['net'] === $n) { $die('in use'); } } array_splice($s['nets'], $k, 1); }
                 $save(); exit(0);
-            case 'run':
-                $c = ['env' => [], 'ports' => [], 'vols' => [], 'labels' => [], 'net' => 'bridge']; $n = '';
-                while ($a && $a[0][0] === '-') {
-                    $o = array_shift($a); if ($o === '-d') { continue; } $v = array_shift($a);
-                    switch ($o) {
-                        case '--name': $n = $v; break; case '--network': $c['net'] = $v; break; case '--network-alias': $c['alias'] = $v; break; case '--label': $c['labels'][] = $v; break;
-                        case '-e': [$k, $v] = explode('=', $v, 2); $c['env'][$k] = $v; break; case '-p': [$h, $t] = explode(':', $v); $c['ports'][$h] = $t; break; case '-v': [$h, $t] = explode(':', $v); $c['vols'][$t] = $h; break;
-                        default: $die("run: $o is not played");
-                    }
-                }
-                if (!in_array($c['net'], [...$s['nets'], 'bridge'], true)) { $die("no network $c[net]"); }
-                $c['image'] = array_shift($a); $c['cmd'] = $a; $make($n, $c); $start($n); $save(); exit(0);
             case 'rm': foreach (array_slice($a, 1) as $n) { unset($s['cts'][$n]); } $save(); exit(0);
             case 'start': if (!isset($s['cts'][$a[0]])) { $die('no such container'); } $start($a[0]); $save(); exit(0);
             case 'stop': $s['cts'][end($a)]['running'] = false; $save(); exit(0);

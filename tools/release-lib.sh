@@ -27,6 +27,16 @@
 #                                       (rl_gdb_get), then `gh release upload <tag> <file> --clobber` (dry: said, not
 #                                       uploaded). One line each: «ok», «up» or «RED»; exit 1 when one is not there afterwards
 #                                       (dry: when one can't be got)
+#   rl_dead_hash <repo> <tree> [<test tree>]   the inputs of the test «server dead» (tools/scenarios/dead.sh): the code it runs, from
+#                                       <tree> (all but docs/, tests/, tools/), and the test itself from <test tree> (default: the
+#                                       same; tools/scenarios/ without its README, tests/ui/)
+#   rl_dead_put <run folder> <hash> <when> <exit> <commit> <quiet> <shape> <what>   the run's result, one line in <run folder>/result.tsv. dead.sh
+#                                       writes it at the start (exit 2: not ended) and at its very end; quiet: undisturbed | disturbed | unknown
+#   rl_dead_last <runs folder> <hash>   the newest run's result with these inputs («<folder><TAB><its line>»), whatever it was; 1: none
+#   rl_dead <runs folder> <hash> <take 1|0> <command …>   release.sh's step 6c: the newest run with these inputs is taken when it passed
+#                                       undisturbed, else the command runs (dead.sh all <commit>) and must leave such a result.
+#                                       Exit 0: passed; 1: red; 2: no verdict, or disturbed; 3: a server is not back. Only 0 lets a
+#                                       release through. RL_DEAD says it in a line, RL_DEAD_TAKEN is 1 when nothing ran
 #
 # The state file (tools/release.sh: <notes_dir>/releases/<x.y.z>.state, beside the log), one line a step:
 #   <step><TAB><inputs hash><TAB><YYYY-MM-DD HH:MM:SS><TAB>green|red<TAB><what it said>
@@ -52,6 +62,8 @@ rl_list() {
     git -C "$1" ls-tree -r "$2" | awk -F'\t' -v s="$3" '
         s == "clicks"    { if ($2 ~ /^(public|tests\/ui|src)\// || $2 ~ /^tools\/ui-/) print; next }
         s == "scenarios" { if ($2 !~ /^docs\//) print; next }
+        s == "dead"      { if ($2 !~ /^(docs|tests|tools)\//) print; next }
+        s == "dead-test" { if ($2 ~ /^(tools\/scenarios|tests\/ui)\// && $2 != "tools/scenarios/README.md") print; next }
         s == "build" || s == "suite" { print; next }
         { exit 1 }'
 }
@@ -120,6 +132,60 @@ rl_clicks() {
     rm -f "$d/first" "$d/second"
     echo "$rc" > "$d/rc"
     return "$rc"
+}
+
+# -------------------------------------------------------------------------------------------------- «server dead» (step 6c)
+rl_dead_hash() {
+    local a b
+    a=$(rl_hash "$1" "$2" dead) && b=$(rl_hash "$1" "${3:-$2}" dead-test) || return 1
+    printf '%s %s\n' "$a" "$b" | rl_sha
+}
+
+rl_dead_put() {
+    local d=$1 what=${8//$'\t'/ } tmp
+    what=${what//$'\n'/ }
+    tmp=$(mktemp "$d/.result.XXXXXX") || return 1
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$2" "$3" "$4" "$5" "$6" "$7" "$what" > "$tmp" && mv "$tmp" "$d/result.tsv"
+}
+
+rl_dead_last() {
+    local f h when rest best='' got=''
+    [[ -n $2 ]] || return 1
+    for f in "$1"/*/result.tsv; do
+        [[ -r $f ]] || continue
+        IFS=$'\t' read -r h when rest < "$f"
+        [[ $h == "$2" ]] || continue
+        [[ -z $best || ! $when < $best ]] && { best=$when; got="${f%/result.tsv}"$'\t'"$(head -n 1 "$f")"; }
+    done
+    [[ -n $got ]] && printf '%s\n' "$got"
+}
+
+rl_dead() {
+    local runs=$1 hash=$2 take=$3 was='' now rc='' dir h when res commit quiet shape what
+    shift 3
+    RL_DEAD='' RL_DEAD_TAKEN=0
+    [[ -n $hash ]] || { RL_DEAD='no hash of its inputs: nothing can be proved for this code'; return 2; }
+    was=$(rl_dead_last "$runs" "$hash")
+    IFS=$'\t' read -r dir h when res commit quiet shape what <<<"$was"
+    if ((take)) && [[ -n $was && $res == 0 && $quiet == undisturbed ]]; then
+        RL_DEAD="$what (the run of $when, rule shape $shape: $dir)"; RL_DEAD_TAKEN=1
+        return 0
+    fi
+    if (($# == 0)); then RL_DEAD="${was:+the last run with these inputs, $when: exit $res, $quiet, $what}"; return 2; fi
+    "$@" < /dev/null
+    rc=$?
+    now=$(rl_dead_last "$runs" "$hash")
+    if [[ -z $now || $now == "$was" ]]; then
+        RL_DEAD="it ended with $rc and left no result for this code"
+        case $rc in 1|3) return "$rc" ;; *) return 2 ;; esac
+    fi
+    IFS=$'\t' read -r dir h when res commit quiet shape what <<<"$now"
+    RL_DEAD="$what (rule shape $shape: $dir)"
+    case $rc in 1|3) return "$rc" ;; 0) ;; *) return 2 ;; esac
+    [[ $res == 0 ]] || { RL_DEAD="it ended with 0, but its result says $res: $RL_DEAD"; return 2; }
+    [[ $quiet == undisturbed ]] || { RL_DEAD="$quiet by others' tests on the old server, so it does not count: again. $RL_DEAD"; return 2; }
+    [[ -n $was && $(cut -f4 <<<"$was") == 1 ]] && RL_DEAD="$RL_DEAD - BUT RED BEFORE with the same inputs: $(cut -f1 <<<"$was")"
+    return 0
 }
 
 # ----------------------------------------------------------------------------------------- Jack Streamer's gdb assets

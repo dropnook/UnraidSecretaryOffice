@@ -58,26 +58,13 @@ probe_make() {
     docker inspect "$1" >/dev/null 2>&1 && docker start "$1" >/dev/null 2>&1
 }
 
-# The stack: its file is written as JSON, which is YAML too, so that jq can read it where the server has no «docker compose»
-# (neither test server has it). stack_up then does what «docker compose up -d» would do with this one file: the .env beside it, the
-# network, the containers with compose's own labels. It says which of the two it was: the report names it.
-stack_labels() { printf -- '--label\ncom.docker.compose.%s\n' "project=$STACK" "project.working_dir=$1" "project.config_files=$1/compose.yaml" "service=$2" 'container-number=1' 'oneoff=False'; }
-stack_up() {        # <folder with compose.yaml and .env>  -> «docker compose» or «stand-in»; 1: a file is missing or it did not come up
-    local d=$1 f s a
+# The stack comes up by the real «docker compose», which lies beside this file (dead-compose.sh). Neither test server has it, and the
+# user of a stack does. Its own settings stay in the test's folder too. The compose file is written as JSON, which is YAML too.
+stack_up() {        # <folder with compose.yaml and .env>  -> «docker compose»; 1: a file is missing or it did not come up, and why
+    local d=$1 t o; t=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
     [[ -f $d/compose.yaml && -f $d/.env ]] || { echo "no compose.yaml or no .env in $d"; return 1; }
-    if docker compose version >/dev/null 2>&1; then (cd "$d" && docker compose up -d < /dev/null >/dev/null 2>&1) || return 1; echo 'docker compose'; return 0; fi
-    f=$(stack_read "$d") || { echo 'the compose file can not be read'; return 1; }
-    while IFS= read -r s; do docker network inspect "$s" >/dev/null 2>&1 || docker network create --label "com.docker.compose.project=$STACK" "$s" >/dev/null || return 1; done < <(jq -r '.networks[].name' <<< "$f")
-    while IFS= read -r s; do
-        mapfile -t a < <(stack_labels "$d" "$s"; jq -r --arg s "$s" '. as $all | .services[$s] | "--name", .container_name, "--network", $all.networks[.networks[0]].name, "--network-alias", $s,
-            ((.environment // {}) | to_entries[] | "-e", "\(.key)=\(.value)"), ((.ports // [])[] | "-p", .), ((.volumes // [])[] | "-v", .), .image, .command[]' <<< "$f")
-        docker run -d "${a[@]}" < /dev/null >/dev/null 2>&1 || { echo "the service $s did not start"; return 1; }
-    done < <(jq -r '.services | to_entries | sort_by(.value.depends_on // [] | length) | .[].key' <<< "$f")
-    echo 'stand-in'
-}
-# stack_read <folder>  -> the compose file as JSON, each ${NAME} replaced from .env; a name .env does not have: 1
-stack_read() {
-    jq -e --rawfile env "$1/.env" '($env | split("\n") | map(select(test("^[A-Z_]+=")) | capture("^(?<key>[A-Z_]+)=(?<value>.*)$")) | from_entries) as $e
-        | walk(if type == "string" then gsub("\\$\\{(?<n>[A-Z_]+)\\}"; $e[.n] // error("no \(.n) in .env")) else . end)' "$1/compose.yaml" 2>/dev/null
+    [[ -x $t/docker-compose ]] || { echo 'the test has no docker compose here'; return 1; }
+    o=$(cd "$d" && DOCKER_CONFIG=$t/compose-home timeout 300 "$t/docker-compose" --progress plain up -d < /dev/null 2>&1) || { echo "${o##*$'\n'}" | cut -c1-200; return 1; }
+    echo 'docker compose'
 }
 stack_down() { docker rm -f "$FRONT" "$BACK" >/dev/null 2>&1; docker network inspect "$LAN" >/dev/null 2>&1 && docker network rm "$LAN" >/dev/null; ! docker network inspect "$LAN" >/dev/null 2>&1; }

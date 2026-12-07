@@ -14,6 +14,7 @@
 #   dead.sh status               what is open on both servers
 #   dead.sh leave                both servers back as before, after whatever was cut off
 #   dead.sh check <run folder>   the verdict once more from what a run kept
+#   dead.sh runs                 where the runs are kept (for tools/release.sh)
 #   dead.sh selftest             without a server: php dead-selftest.php
 #
 # Exit codes, for a release step: 0 passed · 1 red · 2 not run (refused, busy, not reachable, the test itself broke: no
@@ -25,6 +26,7 @@ set -u
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
 . "$here/tower-lock.sh"
+. "$here/../release-lib.sh"                            # what a run leaves for the release step (rl_dead_put, rl_dead_hash)
 OLD=uso-test;  OLD_IP=$(sed -n 's/^TOWER_IP=\([0-9.]*\).*/\1/p' "$here/lib.sh" | head -1)
 NEW=uso-test4; NEW_IP=$(sed -n 's/^TEST4_IP=\([0-9.]*\).*/\1/p' "$here/lib.sh" | head -1)
 RUNS=${USO_DEAD_RUNS:-$HOME/Claude/UnraidSecretaryOffice-briefs/scenarios/dead}
@@ -36,10 +38,16 @@ LEAVE=$JROOM/dead-room.php                             # the copy that entered; 
 
 say() { printf '%s %s\n' "$(date +%T)" "$*"; }
 on() { local h=$1; shift; ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=8 "$h" "$@"; }
-end() { say "$2"; exit "$1"; }
+word='' result=''                                      # the last word of a run; its folder, once «all» has begun to keep a result
+end() { word=$2; say "$2"; exit "$1"; }
+keep_result() {     # <exit code> <what>: the one line a release step believes. Uses what all() set
+    local q=unknown
+    [[ -f $result/disturbed.txt ]] && { [[ -s $result/disturbed.txt ]] && q=disturbed || q=undisturbed; }
+    rl_dead_put "$result" "$r_hash" "$r_when" "$1" "$r_commit" "$q" "$r_shape" "$2" || say "note: no result was kept in $result: this run counts for nothing"
+}
 
 # what must happen at the end, whatever happened before: the room first (a whole server is parked), then the old one
-open_room='' open_old='' open_target='' locks=''
+open_room='' open_old='' open_target='' locks='' compose=''
 finish() {
     local rc=$? bad=''
     trap - EXIT INT TERM HUP
@@ -48,14 +56,17 @@ finish() {
     [[ -n $open_room ]] && { leave_room || bad=1; }
     [[ -n $open_old ]] && { on "$OLD" "bash $TOOLS/dead-old.sh undo" || bad=1; }
     [[ -n $open_target ]] && { on "$OLD" "bash $TOOLS/dead-old.sh undo-target" || bad=1; }
+    [[ -n $compose && $compose == */uso-dead-compose.* ]] && rm -rf "${compose:?}"
     if [[ -z $bad ]]; then
         [[ $locks == *old* ]] && on "$OLD" "rm -rf $TOOLS"
         [[ $locks == *new* ]] && on "$NEW" "rm -rf $ROOMDIR $TOOLS"
     fi
     [[ $locks == *new* ]] && lock_drop "$(host_lock $NEW)"
     [[ $locks == *old* ]] && lock_drop "$(host_lock $OLD)"
-    if [[ -n $bad ]]; then say "A SERVER IS NOT BACK AS BEFORE (the verdict was exit $rc): dead.sh status, then dead.sh leave"; exit 3; fi
-    case $rc in 0|1|2|3) exit "$rc" ;; *) exit 2 ;; esac
+    case $rc in 0|1|2|3) ;; *) rc=2 ;; esac
+    [[ -n $bad ]] && { say "A SERVER IS NOT BACK AS BEFORE (the verdict was exit $rc): dead.sh status, then dead.sh leave"; word="a server is not back as before; the verdict was exit $rc${word:+: $word}"; rc=3; }
+    [[ -n $result ]] && keep_result "$rc" "${word:-ended without a word}"
+    exit "$rc"
 }
 leave_room() {
     local i rc=3
@@ -78,6 +89,7 @@ send() {            # <host> <folder> <file…>
     local h=$1 d=$2; shift 2
     on "$h" "rm -rf $d && mkdir -m 700 $d" && COPYFILE_DISABLE=1 tar --no-xattrs -C "$here" -cf - "$@" | on "$h" "tar -C $d -xf -"
 }
+send_compose() { on "$1" "cat > $2/docker-compose && chmod 755 $2/docker-compose && $2/docker-compose version" < "$compose/docker-compose"; }      # <host> <folder>
 send_tree() { git -C "$repo" archive --format=tar "$3" | on "$1" "mkdir -p $2/tree && tar -C $2/tree -xf -"; }
 
 room_tools() { send "$NEW" "$ROOMDIR" dead-room.php dead-new.sh dead-probe.sh dead-vm.sh dead-hands.sh dead-web.php states-common.sh states-shares.sh ask.php; }
@@ -130,9 +142,15 @@ all() {
     run=$RUNS/$(date +%Y%m%d-%H%M)-${commit:0:8}
     mkdir -p "$run/claim" "$run/offer" || end 2 "NOT RUN: no folder $run"
     exec > >(tee "$run/log.txt") 2>&1
+    # kept from the start as «not ended»: a run that is cut off hard counts as none, not as the one before it
+    r_hash=$(t=$(rl_tree "$repo") && rl_dead_hash "$repo" "$commit" "$t") || { r_hash=-; say "note: no hash of the inputs: a release can't take this run"; }
+    r_when=$(date '+%Y-%m-%d %H:%M:%S') r_commit=${commit:0:12} r_shape=$shape result=$run
+    rm -f "${run:?}/disturbed.txt" "${run:?}/report.txt"; keep_result 2 'not ended'
     say "server dead, rule shape $shape: $1 = $(git -C "$repo" log -1 --format='%h %s' "$commit")"
+    compose=$(mktemp -d "${TMPDIR:-/tmp}/uso-dead-compose.XXXXXX") && bash "$here/dead-compose.sh" "$compose" || end 2 "NOT RUN: no docker compose for the stack"
     locks_take old new
     look 'old new' || end 2 "NOT RUN: a server is not free"
+    send_compose "$OLD" "$TOOLS" && send_compose "$NEW" "$ROOMDIR" || end 2 "NOT RUN: docker compose did not reach a server, or does not run there"
     old_side "$shape"
 
     say "== the new server"
@@ -156,11 +174,13 @@ all() {
     ((rc == 0)) || end 2 "NOT RUN to its end ($rc): $run"
 
     say "== claim against offer"
-    for r in move apps vms; do
-        node "$here/page.mjs" --states "$run/offer/states" "restore/$r" --lang en --tree "$commit" --json > "$run/offer/page-$r.json" 2> "$run/offer/page-$r.err" || say "page $r: $(tail -1 "$run/offer/page-$r.err")"
+    git -C "$repo" show "$commit:public/desks/backup/lang/en.json" | node -e 'const t = JSON.parse(require("fs").readFileSync(0, "utf8")); console.log(JSON.stringify({ found_new: t["pk.found_new"], no_settings: t["notice.no_settings"] }))' > "$run/offer/backup-texts.json"
+    for r in move apps vms backup; do
+        node "$here/page.mjs" --states "$run/offer/states" "$([[ $r == backup ]] || echo restore/)$r" --lang en --tree "$commit" --json > "$run/offer/page-$r.json" 2> "$run/offer/page-$r.err" || say "page $r: $(tail -1 "$run/offer/page-$r.err")"
     done
     blot "$run"
     check "$run" $(((SECONDS - from) / 60)); rc=$?
+    word=$(grep -E '^(GREEN|RED|NO VERDICT)' "$run/report.txt" | tail -1)
     say "kept in $run"
     exit $rc
 }
@@ -300,6 +320,7 @@ case ${1:-} in
         send "$OLD" "$TOOLS" dead-old.sh dead-probe.sh dead-vm.sh || end 3 "$OLD is not reachable"
         open_old=1 open_target=1; exit 0 ;;
     check) check "${2:?run folder}" ;;
+    runs) echo "$RUNS" ;;
     selftest) php "$here/dead-selftest.php" "${@:2}" ;;
     *) awk 'NR > 1 { if (!/^#/) exit; sub(/^# ?/, ""); print }' "$0"; exit 2 ;;
 esac

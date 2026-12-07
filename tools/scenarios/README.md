@@ -189,7 +189,7 @@ bash tools/scenarios/dead.sh hold <commit> [02:15] # the same server, but a pers
 bash tools/scenarios/dead.sh room [<point>]       # the room alone; with a point: killed there, then left
 bash tools/scenarios/dead.sh vm-disk              # once: the disk of the VM that boots, fetched and prepared on Tower
 bash tools/scenarios/dead.sh status | leave       # what is open | both servers back, after whatever was cut off
-bash tools/scenarios/dead.sh selftest [set]       # without a server, about 10 minutes; «set»: the set alone, half of it
+bash tools/scenarios/dead.sh selftest [set|result] # without a server, about 12 minutes; «set»: the set alone, half of it; «result»: what a run leaves for a release
 ```
 
 **Exit codes:** `0` passed · `1` red · `2` not run (refused, busy, not reachable, the test broke: no verdict) · `3` a
@@ -197,6 +197,7 @@ server is not back as before, whatever the verdict was. Only 0 is green; a relea
 
 | File | Runs on | Does |
 |---|---|---|
+| `dead-compose.sh` | Mac | the official `docker compose` for both servers, its checksum |
 | `dead.sh` | Mac | the order of the steps, both hosts' locks, the secrets, the end (its trap puts both servers back) |
 | `dead-old.sh` | Tower | the server that dies: the set, bucket, backup with the tree under test; the claim and what is expected |
 | `dead-vm.sh` | both | the VM with UEFI and TPM: its image, its three values, what it says after it came back |
@@ -220,12 +221,22 @@ exists: red, also when it is offered at the same time (`OFFERED_AND_LOST_IS_RED`
 offsite source while its share `domains` is only local). Excluded on the old server and offered all the same: red. The old office contradicts itself or claims
 nothing: red. A silent unit says why: **package missing in the copy** (the old server left it out of the copy of its place),
 **place not seen** (it lies where the guide puts it, the office shows nothing of it), or another reason; both can be true at once.
+Mr. Backupsy's page on the new server must say that
+the packages found come back before he is set up (`backup.pk.found_new`, in the tree's own words, above «Set up…»): silent or below it = red.
 The verdict and the look for others' tests come even when the room could not be left cleanly; the exit code is 3 then. Work by hand is counted, each step with the text of ours that names it («-»: none does). A step no text
 names is counted and listed for 1.99.3 and is red from 2.0.0 on: the constant `UNNAMED_HAND_STEP_IS_RED` at the top of
 `dead-compare.mjs` becomes `true` then (today: Docker and the VM service switched on, and whatever Kopia restored moved
 to its place). A fresh office can't
 look into Kopia before Mr. Backupsy is set up: the data of an own source is restored in Kopia itself, as its page says. That is
 such a counted step too, as long as the item itself is offered or named.
+
+**Before a release** it is step 6c of `tools/release.sh`, not skipped by `--no-scenarios`. It is due when something of the backup or restore desk, or
+what all desks share, changed since the last tag, or when the last release went out without it. Each run of `all` keeps `result.tsv`: the hash of its
+inputs (the code it ran, the test itself), its exit code, whether it was undisturbed, its last word. It is written as «not ended» at the
+start, so a run that was cut off never passes. The release takes the newest run with the same inputs when that one is 0 and undisturbed (an older
+green behind a newer red is not looked at), else it runs the test itself. So the normal way is `dead.sh all main` the evening before; a change to the docs or the
+suite afterwards keeps it valid. Only 0 and undisturbed lets the release through. `--without-dead-test "<reason>"` is the owner's decision alone,
+for one release; the next one must pass, whatever it changes.
 
 Others' tests on the old server (a suite, an engine that isn't this run's, loop devices that came or went) are looked for before
 and after the long steps and at the end. The report then says DISTURBED with what was seen; the exit code stays the verdict's.
@@ -251,9 +262,10 @@ checked against the sum pinned in the script and the one on Alpine's site; then 
 
 **By hand, as the office says.** A fresh office can't look into Kopia, so the data is restored in Kopia itself (counted, `kg.unset`)
 and moved to its place (counted, no text names it). Template, compose files and dumps come through «Restore…» as the page sends it:
-looked at until nothing is measured any more, then started with what was shown. Neither server has `docker compose`; there the stack is brought up by a
-stand-in of the test's own (`stack_up` in `dead-probe.sh`) from the compose file and the `.env` that came back, and the report says so. The compose
-file is written as JSON, which is YAML too, so that `jq` can read it. With `docker compose` on the server the real one is used.
+looked at until nothing is measured any more, then started with what was shown. The stack is brought up with
+`docker compose` from the compose file and the `.env` that came back. Neither server has it, so the test brings its own: the official binary
+(34 MB, `dead-compose.sh`), checked against the sum pinned in the script and the published one, fetched to the Mac for each run and sent into the
+test's own folder on both servers. It goes with that folder, and so do its settings. It can't be fetched = not run (exit 2).
 
 **What must stay at home.** Every name in the repository is listed and searched for: the app that is switched off (`uso-dead-off`), a folder in
 a share that is only backed up locally, the cache the user leaves out, the Kopia that backs up with its keys, the dumps of

@@ -649,6 +649,8 @@ if ($want('compare')) {
         file_put_contents("$d/offer/hand.tsv", "move.s2_text\ta share\n-\tsomething\n");
         file_put_contents("$d/offer/page-apps.json", $page(implode("\n", $x['shown'] ?? $x['apps']))); file_put_contents("$d/offer/page-vms.json", $page(implode("\n", $x['vms'])));
         file_put_contents("$d/offer/page-move.json", $page("5. What does not come back\n" . $x['lost']));
+        file_put_contents("$d/offer/backup-texts.json", json_encode(['found_new' => 'Packages lie in {path} (what?). First bring them back.', 'no_settings' => 'Nothing is set up yet.']));
+        file_put_contents("$d/offer/page-backup.json", $page($x['backup'] ?? "Packages lie in /mnt/user/UnraidSecretaryOffice/backup (what?).\nFirst bring them back. To Mr. Restori\nNothing is set up yet. Set up…"));
         if (isset($x['without'])) { unlink("$d/$x[without]"); }
         return run_real(['node', __DIR__ . '/dead-compare.mjs', '--claim', "$d/claim", '--offer', "$d/offer", '--want', 'app:db,vm:v', ...($x['args'] ?? [])]);
     };
@@ -678,6 +680,11 @@ if ($want('compare')) {
         'the data offsite: no page says it' => [[], 0, 'known gap     the data of app:db and vm:v'],
         'a step by hand no text names is only counted' => [['args' => ['--unnamed', 'count']], 0, '1 that no text'],
         'the same from 2.0.0 on' => [['args' => ['--unnamed', 'red']], 1, 'RED: 1 step(s) by hand'],
+        "Mr. Backupsy's page only says «Set up…»" => [['backup' => 'Nothing is set up yet. Set up…'], 1, "RED: Mr. Backupsy's page on the new server does not say that packages were found"],
+        '… says it, but after «Set up…»' => [['backup' => 'Nothing is set up yet. Set up… Packages lie in /x (what?). First bring them back.'], 1, 'says «Set up…» before'],
+        '… says it, and a claim is silent too' => [['apps' => []], 1, "page: Mr. Backupsy's says"],
+        '… no package came: nothing to say there' => [['apps' => [], 'vms' => [], 'packages' => ['x'], 'backup' => 'Nothing is set up yet.'], 1, "copy of its place): app:db, vm:v\nRED: 2 of 3"],
+        "nobody drew Mr. Backupsy's page" => [['without' => 'offer/page-backup.json'], 2, 'NO VERDICT'],
         'no page' => [['without' => 'offer/page-move.json'], 2, 'NO VERDICT'],
         'no results' => [['without' => 'claim/results.json'], 2, 'NO VERDICT'],
     ] as $t => [$x, $code, $text]) { [$c, $o] = $case($x); ok($c === $code && str_contains($o, $text), "compare, $t (exit $c)", $o); }
@@ -708,9 +715,10 @@ if ($want('set')) {
             foreach ([$n, 'dead-probe.sh', 'dead-vm.sh'] as $f) {
                 $t = (string) file_get_contents(__DIR__ . "/$f");
                 $t = preg_replace('~(?<![\w$}.:])/(mnt|boot|usr/local/emhttp|usr/share/qemu|etc/libvirt|proc|tmp/uso-dead-new|tmp/uso-dead-old)(?=[/\s"\']|$)~m', "$R/$1", $t);
-                $t = preg_replace('~^PATH=.*$~m', "PATH=$R/bin:\$PATH; mapfile() { local l; a=(); while IFS= read -r l; do a[\${#a[@]}]=\$l; done; }", $t);      // the Mac's bash knows no mapfile
+                $t = preg_replace('~^PATH=.*$~m', "PATH=$R/bin:\$PATH", $t);
                 $put("$R/$d/$f", $t);
             }
+            $put("$R/$d/docker-compose", "#!/bin/sh\nexec $play compose \"\$@\"\n"); chmod("$R/$d/docker-compose", 0755);
         }
     };
     $img = ['alpine:latest', 'mariadb:11', 'ghcr.io/immich-app/postgres:14-vectorchord0.3.0-pgvectors0.2.0'];
@@ -765,14 +773,14 @@ if ($want('set')) {
     // the new server: only the repository, the place and the images. $x: 'repo' changes the repository, 'fault' goes to the played programs, 'facts' and 'offer' change what was seen
     $new = static function (array $x, int $shape) use ($R, $base, $lay, $sh, $put, $cp, $js, $img, $apps, $secrets, $H): array {
         run_real(['rm', '-rf', $R]); run_real(['cp', '-Rp', "$base/set.old", $R]); $lay(); $put("$R/docker.json", json_encode(['images' => $img, 'cts' => [], 'nets' => []])); $f = $x['fault'] ?? ''; $n = "$H/dead-new.sh"; $log = '';
-        if (isset($x['repo'])) { $x['repo']("$R/repo"); }
+        if (isset($x['repo'])) { $x['repo']("$R/repo"); } if ($x['nocompose'] ?? false) { unlink("$H/docker-compose"); }
         [$e, $o] = $sh($n, ['self', 'images_set', "$H/set"]); ok($e === 0 && count($js("$R/docker.json")['images']) === 3, 'the images are kept and no name is left', $o);
         $put("$R/docker.json", json_encode(['images' => ['kopia'], 'cts' => ['kopia' => ['image' => 'kopia', 'running' => true, 'net' => 'bridge', 'env' => [], 'vols' => [], 'ports' => [], 'cmd' => []]], 'nets' => []]));
         $cp("$R/repo/k-place/backup", "$R/mnt/cache/UnraidSecretaryOffice/backup"); $put("$H/list.json", (string) file_get_contents("$base/claim/list.json")); $O = "$H/out"; $put("$O/hand.tsv", "move.s2_text\ta share\n");
         $there = array_values(array_filter($apps, static fn(string $a): bool => is_dir("$R/repo/k-place/backup/apps/$a"))); $ask = ['uso-dead-db' => ['mariadb_uso-dead-db_dead', 'mariadb_uso-dead-db_more'], 'uso-dead-pg' => ['postgres_uso-dead-pg'], 'uso-dead-nodump' => ['postgres_uso-dead-nodump']];
         $vms = array_values(array_filter(['uso-vm-plain', 'uso-dead-vm'], static fn(string $a): bool => is_dir("$R/repo/k-place/backup/vms/$a"))); $put("$R/boot/config/domain.cfg", "SERVICE=\"disable\"\n"); $put("$O/restore.json", json_encode(['apps' => array_map(static fn(string $a): array => ['id' => $a, 'name' => $a, 'dumps' => array_map(static fn(string $d): array => ['file' => "db/$d.sql.gz"], $ask[$a] ?? [])], $there), 'vms' => array_map(static fn(string $n): array => ['id' => $n, 'name' => $n], $vms), 'place' => ['share' => 'UnraidSecretaryOffice', 'found' => true]]));
         $put("$O/place.txt", implode("\n", ['apps', ...array_map(static fn(string $a): string => "vms/$a", $vms), ...array_map(static fn(string $a): string => "apps/$a", $there)]) . "\n"); $page = static fn(string $t): string => (string) json_encode(['pages' => [['text' => str_repeat("The office\n", 30) . $t]]]);
-        $put("$O/page-apps.json", $page(implode("\n", $there))); $put("$O/page-vms.json", $page(implode("\n", $vms))); $put("$O/page-move.json", $page("The 2 shares:\nappdata UnraidSecretaryOffice\nWhat lies offsite comes back in Kopia itself.\n5. What does not come back\n"));
+        $put("$O/backup-texts.json", '{"found_new":"Packages lie in {path}.","no_settings":"Nothing is set up yet."}'); $put("$O/page-backup.json", $page('Packages lie in /x. Nothing is set up yet.')); $put("$O/page-apps.json", $page(implode("\n", $there))); $put("$O/page-vms.json", $page(implode("\n", $vms))); $put("$O/page-move.json", $page("The 2 shares:\nappdata UnraidSecretaryOffice\nWhat lies offsite comes back in Kopia itself.\n5. What does not come back\n"));
         [$e, $o] = $sh($n, ['data'], implode("\n", $secrets) . "\n", $f); $log .= "data $e\n$o"; if (!($x['cut'] ?? false)) { [$e, $o] = $sh($n, ['apps', "$H/set"], '', $f); $log .= "apps $e\n$o"; [$e, $o] = $sh($n, ['vm'], '', $f); $log .= "vm $e\n$o"; }
         $sh($n, ['down']); $d = $js("$R/docker.json"); ok(array_keys($d['cts']) === ['kopia'] && $d['nets'] === [], 'down takes the containers and the network away', json_encode($d));
         if (isset($x['names'])) { $put("$O/repo-files.tsv", $x['names']((string) file_get_contents("$O/repo-files.tsv"))); }
@@ -807,6 +815,8 @@ if ($want('set')) {
         'its data is not in the repository' => [['repo' => $drop('k-uso-dead-web/appdata')], 1, 'its data: its source holds no folder appdata/uso-dead-web'],
         'a file with a difficult name is missing' => [['repo' => $drop('k-uso-dead-web/appdata/uso-dead-web/www/Bilder für Oma')], 1, 'its files: 2 entries missing'],
         'a file came back with other rights' => [['repo' => static function (string $r): void { chmod("$r/k-appdata/uso-dead-pg/notes/BEACON-pg.txt", 0666); }], 1, 'its files: 1 entry not the same (BEACON-pg.txt)'],
+        'docker compose says no' => [['fault' => 'compose'], 1, 'docker compose up: Error response from daemon: no room for it'],
+        'the test has no docker compose in the room' => [['nocompose' => true], 2, 'nobody looked at'],
         'the stack without its .env' => [['repo' => $drop("$pl/uso-dead-stack/compose-files/.env")], 1, 'app:uso-dead-stack           with share  yes      no     NO    NO    RED  offered, but it does not run'],
         'the stack with another .env' => [['repo' => $edit("$pl/uso-dead-stack/compose-files/.env", static fn(): string => "DEAD_TOKEN=0\n")], 1, 'its page answers with the wrong word'],
         'the second service of the stack does not run' => [['fault' => 'stops:uso-dead-back'], 1, 'its containers: running / exited 1'],
@@ -824,7 +834,7 @@ if ($want('set')) {
         'one source was not searched at all' => [['names' => static fn(string $t): string => preg_replace('~^/uso/\.apps/uso-dead-nodump\t.*\n~m', '', $t)], 2, 'no name was seen in /uso/.apps/uso-dead-nodump'],
         'the search in packed files is blind' => [['facts' => static fn(string $t): string => preg_replace('/^(repo\tcontrol:dump\t).*$/m', '${1}0', $t)], 2, 'a word in a packed dump is there for sure'],
         'nobody looked for the password' => [['facts' => static fn(string $t): string => preg_replace('/^repo\tsecret:password\t.*\n/m', '', $t)], 2, 'nobody looked for the repository password'],
-        'the test broke off before the apps' => [['cut' => true, 'facts' => static fn(string $t): string => $t], 1, 'not known: the set was not looked at to its end'],
+        'the test broke off before the apps' => [['cut' => true, 'facts' => static fn(string $t): string => $t], 2, 'not known: the set was not looked at to its end'],
         'the test broke off at its last step' => [['facts' => static fn(string $t): string => str_replace("repo\tend\tdone\n", '', $t)], 2, 'NO VERDICT'],
         'one look is missing' => [['facts' => static fn(string $t): string => preg_replace('/^app:uso-dead-pg\truns:folder\t.*\n/m', '', $t)], 2, 'nobody looked at «runs:folder»'],
         'the database was not empty before the dump' => [['facts' => static fn(string $t): string => preg_replace('/^(app:uso-dead-pg\trows:empty:dead\t).*$/m', '${1}500 x', $t)], 2, 'nothing is proved'],
@@ -833,8 +843,18 @@ if ($want('set')) {
     $old(2); run_real(['rm', '-rf', "$base/set.old"]); rename($R, "$base/set.old");
     foreach ($cases as $t => [$x, $code, $text]) { if ($only !== '' && !str_contains($t, $only)) { continue; } [$c, $o, $l] = $new($x, 2); ok($c === $code && str_contains($o, $text), "the set, $t (exit $c, expected $code: $text)", "$o\n$l"); if ($t === 'everything good') { $good = $o; } }
     if (isset($good)) {
-        ok(str_contains($good, 'another copy of those dumps') && str_contains($good, 'after.tpl_add Docker → Add Container → template uso-dead-web') && str_contains($good, 'after.compose_up') && str_contains($good, 'after.vm_start VMs → uso-dead-vm → Start') && substr_count($good, 'kg.unset ') === 6 && str_contains($good, "stand-in for «docker compose up»") && str_contains($good, 'its dialog says «blocked restore_file_gone»'), 'the good report names the steps by hand and what was seen', $good);
+        ok(str_contains($good, 'another copy of those dumps') && str_contains($good, 'after.tpl_add Docker → Add Container → template uso-dead-web') && str_contains($good, 'after.compose_up') && str_contains($good, 'after.vm_start VMs → uso-dead-vm → Start') && substr_count($good, 'kg.unset ') === 6 && str_contains($good, 'its dialog says «blocked restore_file_gone»'), 'the good report names the steps by hand and what was seen', $good);
         if (getenv('SET_SHOW')) { echo $good; }
+    }
+    if ($only === '' || $only === 'fetch') {        // the binary: only the right one is taken, and nothing is left of another
+        $sum = hash('sha256', 'the binary'); $g = "$base/fetch"; $put("$g/bin/curl", "#!/bin/sh\nfor u; do :; done\ncase \$u in *.sha256) cat $g/sum 2>/dev/null ;; *) while [ \"\$1\" != -o ]; do shift; done; cp $g/came \"\$2\" ;; esac\n"); chmod("$g/bin/curl", 0755);
+        $put("$g/get.sh", preg_replace('/^SUM=.*$/m', "SUM=$sum", (string) file_get_contents(__DIR__ . '/dead-compose.sh')));
+        foreach (['the right one' => [$sum, 'the binary', 0, 'checksum as published'], 'another file came' => [$sum, 'the binarz', 2, 'what came has the wrong checksum'], 'only a part came' => [$sum, 'the bin', 2, 'what came has the wrong checksum'],
+            'another sum is published' => [hash('sha256', 'other'), 'the binary', 2, 'another one than this test knows'], 'no sum is published' => [null, 'the binary', 2, 'its published checksum did not come'], 'the file does not come' => [$sum, null, 2, 'it did not come']] as $t => [$p, $f, $code, $text]) {
+            run_real(['rm', '-rf', "$g/to", "$g/sum", "$g/came"]); mkdir("$g/to"); if ($p !== null) { $put("$g/sum", "$p *docker-compose-linux-x86_64\n"); } if ($f !== null) { $put("$g/came", $f); }
+            [$c, $o] = run_real(['env', "PATH=$g/bin:" . getenv('PATH'), 'bash', "$g/get.sh", "$g/to"]); $left = array_values(array_diff(scandir("$g/to"), ['.', '..']));
+            ok($c === $code && str_contains($o, $text) && $left === ($code ? [] : ['docker-compose']), "docker compose, $t (exit $c)", $o . implode(' ', $left));
+        }
     }
     if ($only === '') {
         foreach ([1 => false, 3 => true, 4 => true] as $shape => $second) {
@@ -849,6 +869,36 @@ if ($want('set')) {
         ok($c === 0 && $D['share|appdata|mode'] === 'snapshot' && $D['docker|skip'] === ['plex'] && $D['app|uso-dead-db|kopia'] === 'yes' && !isset($D['app|uso-dead-db|kopia_ignore']) && !isset($D['share|appdata|kopia_ignore']), 'and decided as before', $l);
     }
     echo "the set done\n";
+}
+// 8. what a run leaves for the release step (result.tsv): the real dead.sh in a repository of its own, the servers played by an ssh that says
+//    yes or no. Only a run that passed, undisturbed and to its end, is taken by tools/release-lib.sh rl_dead
+if ($want('result')) {
+    $R = "$base/result"; $put = static function (string $f, string $t, int $m = 0644): void { if (!is_dir(dirname($f))) { mkdir(dirname($f), 0755, true); } file_put_contents($f, $t); chmod($f, $m); };
+    $sum = hash('sha256', 'the binary'); $put("$R/repo/tools/release-lib.sh", (string) file_get_contents(dirname(__DIR__) . '/release-lib.sh')); $put("$R/repo/agent/agent.php", 'x'); $put("$R/repo/docs/GUIDE.md", 'x');
+    foreach ([...glob(__DIR__ . '/dead*'), __DIR__ . '/tower-lock.sh', __DIR__ . '/lib.sh', __DIR__ . '/states-common.sh', __DIR__ . '/states-shares.sh', __DIR__ . '/ask.php'] as $f) { $put("$R/repo/tools/scenarios/" . basename($f), preg_replace('/^SUM=.*$/m', "SUM=$sum", (string) file_get_contents($f))); }
+    $put("$R/bin/curl", "#!/bin/sh\n[ \"\$PLAY\" = nocompose ] && exit 22\nfor u; do :; done\ncase \$u in *.sha256) echo $sum ;; *) while [ \"\$1\" != -o ]; do shift; done; printf 'the binary' > \"\$2\" ;; esac\n", 0755);
+    $put("$R/bin/ssh", "#!/bin/sh\nfor c; do :; done\ncase \"\$PLAY \$c\" in away*) exit 255 ;; 'stays '*'dead-room.php leave'*) exit 1 ;; 'disturbed '*foreign*) echo 'a suite' ;; 'cut '*'dead-old.sh run'*) : > $R/there; exec /bin/sleep 60 ;; 'room '*'dead-room.php enter'*) exit 1 ;; esac\ncat > /dev/null < /dev/null; exit 0\n", 0755);
+    $put("$R/bin/node", "#!/bin/sh\ncase \$1 in *dead-compare*) ;; *) exit 0 ;; esac\ncase \$PLAY in red) echo 'RED: 1 of 3 units'; exit 1 ;; open) echo 'NO VERDICT: 1 thing(s)'; exit 2 ;; *) echo 'GREEN: everything is back'; exit 0 ;; esac\n", 0755); $put("$R/bin/sleep", "#!/bin/sh\nexit 0\n", 0755);
+    run_real(['bash', '-c', 'cd "$1" && git init -q && git add -A && git -c user.name=t -c user.email=t@t commit -q -m one', 'x', "$R/repo"]);
+    $env = static fn(string $play): array => ['env', "PLAY=$play", "PATH=$R/bin:" . getenv('PATH'), "USO_DEAD_RUNS=$R/runs", "USO_TOWER_LOCK=$R/lock/tower.lock", "TMPDIR=$R/tmp"]; @mkdir("$R/tmp");
+    $take = static function () use ($R, $env): array { return run_real([...$env(''), 'bash', '-c', 'cd "$1" && . tools/release-lib.sh && rl_dead "$2" "$(rl_dead_hash . "$(rl_tree .)")" 1; e=$?; echo "$RL_DEAD_TAKEN $RL_DEAD"; exit $e', 'x', "$R/repo", "$R/runs"]); };
+    foreach (['' => [0, 'undisturbed', 'GREEN: everything is back', 0], 'disturbed' => [0, 'disturbed', 'GREEN: everything is back', 2], 'red' => [1, 'undisturbed', 'RED: 1 of 3 units', 2], 'open' => [2, 'undisturbed', 'NO VERDICT: 1 thing(s)', 2],
+        'stays' => [3, 'undisturbed', 'a server is not back as before; the verdict was exit 0: GREEN: everything is back', 2], 'room' => [2, 'unknown', 'NOT RUN: the room was not entered (1)', 2], 'away' => [2, 'unknown', 'NOT RUN: uso-test not reachable', 2], 'nocompose' => [2, 'unknown', 'NOT RUN: no docker compose for the stack', 2], 'cut' => [137, 'unknown', 'not ended', 2]] as $play => [$code, $quiet, $what, $rel]) {
+        run_real(['rm', '-rf', "$R/runs", "$R/there"]); $cmd = [...$env($play), 'bash', "$R/repo/tools/scenarios/dead.sh", 'all', 'HEAD', '3'];
+        if ($play === 'cut') {          // killed hard in the middle: no trap runs
+            $h = proc_open($cmd, [['file', '/dev/null', 'r'], ['file', "$R/out", 'w'], ['redirect', 1]], $p, '/'); $pid = proc_get_status($h)['pid'];
+            for ($i = 0; $i < 600 && !file_exists("$R/there"); $i++) { usleep(100000); } posix_kill($pid, SIGKILL); proc_close($h); $c = 137; $o = (string) file_get_contents("$R/out");
+        } else { [$c, $o] = run_real($cmd); }
+        $f = glob("$R/runs/*/result.tsv"); $l = $f ? explode("\t", rtrim((string) file_get_contents($f[0]), "\n")) : [];
+        ok($c === $code && count($l) === 7 && preg_match('/^[0-9a-f]{16}$/', $l[0]) && (int) $l[2] === ($play === 'cut' ? 2 : $code) && $l[4] === $quiet && $l[5] === '3' && $l[6] === $what, 'a run leaves its result: ' . ($play ?: 'good') . " (exit $c)", implode(' | ', $l) . "\n$o");
+        [$e, $t] = $take(); ok($e === $rel && str_contains($t, $rel === 0 ? '1 GREEN: everything is back' : '0 the last run with these inputs'), '… and the release ' . ($rel === 0 ? 'takes it' : 'does not take it') . " (exit $e)", $t);
+        if ($play === '') {
+            $g = "$R/repo/agent/agent.php"; $put($g, 'y'); [$e] = $take(); ok($e === 2, 'not for other code'); $put($g, 'x'); $put("$R/repo/tools/scenarios/dead-probe.sh.x", 'y'); [$e] = $take(); ok($e === 2, 'not for another test'); unlink("$R/repo/tools/scenarios/dead-probe.sh.x");
+            $put("$R/repo/docs/GUIDE.md", 'y'); [$e] = $take(); ok($e === 0, 'but with other docs'); $put("$R/repo/docs/GUIDE.md", 'x');
+        }
+        ok(!glob("$R/tmp/uso-dead-compose.*") || $play === 'cut', 'the binary is gone from the Mac');
+    }
+    echo "the result done\n";
 }
 printf("%d checks, %d failed\n", $checks, $fails);
 exit($fails ? 1 : 0);

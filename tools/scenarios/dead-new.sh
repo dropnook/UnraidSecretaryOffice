@@ -208,6 +208,7 @@ look_at() {         # <app> <way>: what it answers now, as facts «<what>:<way>�
 apps() {
     local a k r f i b d
     in_room; D=$(sed -n 's/^DATA_DIR="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$FLASH/$PL.cfg" | tail -1); [[ -d $D ]] || { say "no office"; return 2; }
+    [[ -x $HERE/docker-compose ]] || { say "no docker compose for the stack: the test's own fault"; return 2; }
     for f in "${1:?}"/*.tar.zst; do zstd -dcq "$f" | docker load >/dev/null || { say "an image was not loaded"; return 2; }; done
     for a in "$WEB" "$DB" "$PG" "$NODUMP" "$STACK"; do
         say "$a: «Restore…», then made and started"
