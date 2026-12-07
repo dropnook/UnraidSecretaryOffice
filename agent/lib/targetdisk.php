@@ -167,7 +167,7 @@ function targetBusyTake(string $id, array $ctx = [])
     if ((!is_dir($dir) && !@mkdir($dir, 0700, true)) || is_link($dir) || is_link("$dir/busy")) {
         return null;
     }
-    $h = @fopen("$dir/busy", 'c');
+    $h = @fopen("$dir/busy", 'ce');         // close-on-exec: a child (docker exec, a launched job) never inherits the hold
     if ($h === false) {
         return null;
     }
@@ -211,13 +211,68 @@ function targetMount(string $id, string $fsUuid, bool $readOnly = false, array $
     if (count(@scandir($mount) ?: []) > 2) {
         throw new Problem('target_ram_files', ['path' => $mount]);
     }
-    [$exit, , $err] = run(['mount', '-t', 'xfs', '-o', 'noatime,nodev,nosuid,noexec' . ($readOnly ? ',ro' : ''), $dev, $mount], TARGET_MOUNT_WAIT);
+    [$exit, , $err] = run([targetBin('mount', $ctx), '-t', 'xfs', '-o', 'noatime,nodev,nosuid,noexec' . ($readOnly ? ',ro' : ''), $dev, $mount], TARGET_MOUNT_WAIT);
     if ($exit !== 0 || targetMountSource($mount, $ctx) !== $dev) {
         @rmdir($mount);
         logLine("Target $id: its disk ($dev) could not be mounted - " . substr(trim($err), 0, 300));
         throw new Problem('target_mount_failed', ['path' => $mount]);
     }
     return $mount;
+}
+
+/** mount, umount, sync: the host's — $ctx['bin'] (tests): a folder of stand-ins */
+function targetBin(string $name, array $ctx = []): string
+{
+    return isset($ctx['bin']) ? rtrim((string) $ctx['bin'], '/') . "/$name" : $name;
+}
+
+/** Whether what is mounted at a path is mounted read-only (/proc/mounts' last word on it) */
+function targetMountIsReadOnly(string $mount, array $ctx = []): bool
+{
+    $ro = false;
+    foreach (@file($ctx['mounts'] ?? '/proc/mounts', FILE_IGNORE_NEW_LINES) ?: [] as $line) {
+        $f = explode(' ', $line);
+        if (count($f) >= 4 && str_replace('\040', ' ', $f[1]) === $mount) {
+            $ro = in_array('ro', explode(',', $f[3]), true);
+        }
+    }
+    return $ro;
+}
+
+/**
+ * The partitions plugged in that carry the office's label (USO-xxxx) on a USB disk, by filesystem UUID — from the
+ * device links and sysfs alone (/dev/disk/by-label, by-uuid, /sys/class/block): no process, no look at any disk, so
+ * fit for a state scan and for the hiring question. Whether it is XFS and whose it is: the click «Look for backup
+ * disks» (targetLookDisks()). $ctx['dev_disk'], ['sys_block']: the tests' places (OFFICE_DEV_DISK for a whole run -
+ * a test server's own disks are never seen by a test).
+ *
+ * @return array<string, true>
+ */
+function targetPlugged(array $ctx = []): array
+{
+    $env = getenv('OFFICE_DEV_DISK');
+    $root = $ctx['dev_disk'] ?? (is_string($env) && $env !== '' ? $env : '/dev/disk');
+    $sys = $ctx['sys_block'] ?? '/sys/class/block';
+    $devs = [];
+    foreach (@scandir("$root/by-label") ?: [] as $label) {
+        if (preg_match('/^USO-[0-9a-f]{4}$/D', $label) && is_string($dev = @realpath("$root/by-label/$label"))) {
+            $devs[$dev] = true;
+        }
+    }
+    $out = [];
+    if (!$devs) {
+        return $out;
+    }
+    foreach (@scandir("$root/by-uuid") ?: [] as $uuid) {
+        if (!preg_match('/^[0-9A-Fa-f-]{4,64}$/D', $uuid) || !is_string($dev = @realpath("$root/by-uuid/$uuid")) || !isset($devs[$dev])) {
+            continue;
+        }
+        $where = @realpath("$sys/" . basename($dev));            // …/usb1/1-3/…/block/sdx/sdx1 for a USB disk's partition
+        if (is_string($where) && str_contains($where, '/usb')) {
+            $out[$uuid] = true;
+        }
+    }
+    return $out;
 }
 
 /**
@@ -234,10 +289,12 @@ function targetUnmount(string $id, array $ctx = []): bool
         @rmdir($mount);
         return true;
     }
-    run(['sync', '-f', $mount], TARGET_MOUNT_WAIT);
-    [$exit] = run(['umount', $mount], TARGET_MOUNT_WAIT);
+    if (!targetMountIsReadOnly($mount, $ctx)) {
+        run([targetBin('sync', $ctx), '-f', $mount], TARGET_MOUNT_WAIT);        // nothing to sync on a read-only mount (a reader's)
+    }
+    [$exit] = run([targetBin('umount', $ctx), $mount], TARGET_MOUNT_WAIT);
     if ($exit !== 0) {
-        run(['umount', '-l', $mount], 20);
+        run([targetBin('umount', $ctx), '-l', $mount], 20);
         logLine("Target $id: its disk was busy - detached lazily ($mount)");
         return false;
     }
@@ -322,8 +379,6 @@ function targetUsbDisks(array $ctx = []): array
 {
     if (isset($ctx['lsblk'])) {
         $raw = (string) $ctx['lsblk'];
-    } elseif (is_string($file = getenv('OFFICE_LSBLK')) && $file !== '') {
-        $raw = (string) @file_get_contents($file);          // tests: never this server's real disks (a missing file = none)
     } else {
         [$exit, $raw] = run(['lsblk', '-J', '-b', '-o', 'NAME,PATH,TYPE,TRAN,SIZE,RM,MODEL,SERIAL,FSTYPE,LABEL,UUID,MOUNTPOINT'], 20);
         if ($exit !== 0) {

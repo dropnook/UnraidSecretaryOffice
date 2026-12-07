@@ -55,6 +55,61 @@ function targetKopiaEnv(?string $id, bool $readOnly = false): array
 }
 
 /**
+ * A target's config argument and its cache, as ONE value - the one is never handed on without the other (review piece
+ * 3, S5): ['cfg' => ['--config-file=…'], 'env' => ['-e', 'KOPIA_CACHE_DIRECTORY=…'], 'file' => the config file].
+ * «main» ($id null): both empty, on purpose.
+ *
+ * @return array{cfg: list<string>, env: list<string>, file: ?string}
+ */
+function targetKopiaArgs(?string $id, bool $readOnly = false): array
+{
+    if ($id === null) {
+        return ['cfg' => [], 'env' => [], 'file' => null];
+    }
+    $file = targetKopiaConfig($id, $readOnly);
+    return ['cfg' => ["--config-file=$file"], 'env' => targetKopiaEnv($id, $readOnly), 'file' => $file];
+}
+
+/**
+ * Ends every Kopia process in the container that works through this config file (a restore that was stopped: docker
+ * exec does not hand a signal on to the process inside - the engine's target_kopia_end, the same bounds): INT, after
+ * 10 s TERM, after 15 s KILL, given up after $wait. The pids are the host's (docker top). true: none is left - only
+ * then may the disk be let go ($ctx['kill'] (tests): fn (int $pid, int $signal)). $with: only the ones that carry this
+ * argument too (a restore's own folder) - another reader's list through the same config file goes on.
+ */
+function targetKopiaEnd(string $docker, string $container, string $cfgFile, string $with = '', int $wait = 20, array $ctx = []): bool
+{
+    if (!preg_match('#^/[A-Za-z0-9._/-]{1,200}$#D', $cfgFile) || str_contains($cfgFile, '..')) {
+        return false;
+    }
+    $t0 = hrtime(true) / 1e9;
+    while (true) {
+        [$exit, $out] = houseDocker(['top', $container, '-eo', 'pid,args'], 20, $docker);
+        if ($exit !== 0) {
+            return $exit !== 124;                              // the container isn't running: nothing of it is; Docker silent: not known
+        }
+        $pids = [];
+        foreach (array_slice(explode("\n", $out), 1) as $line) {
+            if (preg_match('#^\s*(\d+)\s+(?:\S*/)?kopia\s(.*)$#', $line, $m) && str_contains(" $m[2] ", " --config-file=$cfgFile ") && ($with === '' || str_contains(" $m[2] ", " $with "))) {
+                $pids[] = (int) $m[1];
+            }
+        }
+        if (!$pids) {
+            return true;
+        }
+        $age = hrtime(true) / 1e9 - $t0;
+        if ($age >= $wait) {
+            return false;
+        }
+        $signal = $age >= 15 ? 9 : ($age >= 10 ? 15 : 2);
+        foreach ($pids as $pid) {
+            isset($ctx['kill']) ? $ctx['kill']($pid, $signal) : @posix_kill($pid, $signal);
+        }
+        usleep(500000);
+    }
+}
+
+/**
  * Reads a target for as long as the handle lives: the engine's lock (state/target-<id>/busy) shared — several readers
  * at once, never while the engine or the Consultant holds it (they take it alone). Never waited for; null: in use.
  *
@@ -69,7 +124,9 @@ function targetBusyShare(string $id, array $ctx = [])
     if ((!is_dir($dir) && !@mkdir($dir, 0700, true)) || is_link($dir) || is_link("$dir/busy")) {
         return null;
     }
-    $h = @fopen("$dir/busy", 'c');
+    // close-on-exec: no child inherits the hold - a job or a backup run the agent launches while a target is kept open
+    // would otherwise hold it shared for its whole life (seen on PHP 8.4: a plain fopen() handle reaches proc_open's child)
+    $h = @fopen("$dir/busy", 'ce');
     if ($h === false) {
         return null;
     }
@@ -81,37 +138,54 @@ function targetBusyShare(string $id, array $ctx = [])
 }
 
 /**
- * A reader lets a target go: when it was the last one (its shared hold turns into the only one), a disk mounted
- * read-only — a reader's mount, never the engine's — is unmounted. true: unmounted here.
+ * The disk mounted for a reader: read-only, always. A mount found read/write (one a killed engine step left - never
+ * one in use: the reader holds the lock shared, the engine's step would hold it alone) is taken down and put up
+ * read-only - only when this reader is the only one (its shared hold turned into the only one for the moment);
+ * otherwise refused (null). $lock: targetBusyShare()'s handle.
  */
-function targetBusyShareFree(mixed $h, string $id, array $ctx = []): bool
+function targetMountForRead(string $id, string $fsUuid, mixed $lock, array $ctx = []): ?string
+{
+    $mount = targetMount($id, $fsUuid, true, $ctx);            // not plugged in, mounted elsewhere, not mountable: its own Problem
+    if (targetMountIsReadOnly($mount, $ctx)) {
+        return $mount;
+    }
+    if (!is_resource($lock) || !flock($lock, LOCK_EX | LOCK_NB)) {
+        is_resource($lock) && flock($lock, LOCK_SH | LOCK_NB);    // a refused upgrade may have let the shared hold go: taken again
+        return null;
+    }
+    try {
+        if (!targetUnmount($id, $ctx)) {
+            return null;                                       // busy (only detached): not his to read now
+        }
+        logLine("Target $id: a read/write mount nobody held - taken down, mounted read-only for reading");
+        $mount = targetMount($id, $fsUuid, true, $ctx);
+        return targetMountIsReadOnly($mount, $ctx) ? $mount : null;
+    } finally {
+        flock($lock, LOCK_SH | LOCK_NB);
+    }
+}
+
+/**
+ * A reader lets a target go: when it was the last one (its shared hold turns into the only one), a disk mounted
+ * read-only — a reader's mount, never the engine's — is unmounted. true: unmounted here. flock(2) turns a shared hold
+ * into the only one by letting the shared one go first; fine here, the handle is released right after either way.
+ * $unmount false: a Kopia process of the reader's is still at work there (targetKopiaEnd() said so) - the disk stays.
+ */
+function targetBusyShareFree(mixed $h, string $id, array $ctx = [], bool $unmount = true): bool
 {
     if (!is_resource($h)) {
         return false;
     }
     $done = false;
-    if (flock($h, LOCK_EX | LOCK_NB)) {
+    if ($unmount && flock($h, LOCK_EX | LOCK_NB)) {
         $mount = targetMountPoint($id, $ctx);
-        if (targetMountSource($mount, $ctx) !== null && targetMountReadOnly($mount, $ctx)) {
+        if (targetMountSource($mount, $ctx) !== null && targetMountIsReadOnly($mount, $ctx)) {
             $done = targetUnmount($id, $ctx);
         }
     }
     flock($h, LOCK_UN);
     fclose($h);
     return $done;
-}
-
-/** Whether what is mounted at a path is mounted read-only (/proc/mounts' last word on it) */
-function targetMountReadOnly(string $mount, array $ctx = []): bool
-{
-    $ro = false;
-    foreach (@file($ctx['mounts'] ?? '/proc/mounts', FILE_IGNORE_NEW_LINES) ?: [] as $line) {
-        $f = explode(' ', $line);
-        if (count($f) >= 4 && str_replace('\040', ' ', $f[1]) === $mount) {
-            $ro = in_array('ro', explode(',', $f[3]), true);
-        }
-    }
-    return $ro;
 }
 
 /**
@@ -290,10 +364,16 @@ function targetKopiaStatus(string $docker, string $container, array $cfg, array 
  *   2. Kopia connected through the target's own config file and cache (/config/uso-<id>.config, the password on stdin,
  *      kept by Kopia in its config folder - nowhere in the office); a wrong password: nothing changed;
  *   3. the uniqueIDHex guard: the repository the marker names, never «main»'s nor another target's - else disconnected;
- *   4. Kopia's maintenance owner set to this identity (the engine maintains an extra target's repository, and only as
- *      the owner); never --safety=none;
- *   5. the target written to targets.ini (the engine sees it from its next run), then the marker rewritten with this
- *      server's id - from then on the old server's run finds «another server's» and writes nothing.
+ *   4. the target written to targets.ini (the engine sees it from its next run; the file as it was is kept for the
+ *      way back), then the marker rewritten with this server's id - from then on the old server's run finds «another
+ *      server's» and writes nothing. The marker refused (a full disk): targets.ini put back as it was,
+ *      target_adopt_marker;
+ *   5. LAST, when the take-over stands: Kopia's maintenance owner set to this identity (the engine maintains an extra
+ *      target's repository, and only as the owner); never --safety=none. Not set: the take-over stands, `owner_set`
+ *      false - said on the page (the Consultant's «take the maintenance over» is the way out).
+ *
+ * Whatever fails after the connect: a connection THIS call made is disconnected again (review piece 3, S1) - the
+ * repository itself was not changed before step 5.
  *
  * $disk: one of targetLookDisks(). $k: the Kopia container ({container, config (host folder of /config), targets (its
  * mapping), main_repo?}). $ctx: the tests' places (+ docker, targets_file). Problems: target_adopt_* / target_*.
@@ -328,15 +408,13 @@ function targetAdopt(array $disk, string $password, string $name, array $k, arra
     if (!is_string($k['config'] ?? null) || !preg_match('/^[^\x00-\x1f\x7f]{1,60}$/uD', $name) || preg_match('/\s[;#]|^\s|\s$|"/', $name)) {
         throw new Problem($name === '' || !is_string($k['config'] ?? null) ? 'target_adopt_no_config' : 'target_adopt_name');
     }
-    $cfgFile = targetKopiaConfig($id);
-    $cfg = ['--config-file=' . $cfgFile];
-    $env = targetKopiaEnv($id);
+    ['cfg' => $cfg, 'env' => $env, 'file' => $cfgFile] = targetKopiaArgs($id);
     $container = (string) $k['container'];
     $lock = targetBusyTake($id, $ctx) ?? throw new Problem('target_adopt_busy');
     $mounted = false;
     try {
         $mp = targetMountPoint($id, $ctx);
-        if (targetMountSource($mp, $ctx) !== null && targetMountReadOnly($mp, $ctx)) {
+        if (targetMountSource($mp, $ctx) !== null && targetMountIsReadOnly($mp, $ctx)) {
             targetUnmount($id, $ctx);                           // a reader's mount nobody holds any more: read/write anew
         }
         $was = targetMountSource($mp, $ctx) !== null;
@@ -357,6 +435,7 @@ function targetAdopt(array $disk, string $password, string $name, array $k, arra
         clearstatcache(true, $host);
         $there = is_file($host) && !is_link($host);
         $st = $there ? targetKopiaStatus($docker, $container, $cfg, $env) : null;
+        $connected = false;
         if ($st === null) {
             if ($there) {
                 houseDocker(['exec', ...$env, $container, 'kopia', ...$cfg, 'repository', 'disconnect'], 60, $docker);      // a connection an earlier try left that opens nothing
@@ -367,6 +446,7 @@ function targetAdopt(array $disk, string $password, string $name, array $k, arra
             if ($exit !== 0) {
                 throw new Problem('target_adopt_connect', ['output' => mb_substr($said, -600)]);
             }
+            $connected = true;
             $st = targetKopiaStatus($docker, $container, $cfg, $env);
         }
         $others = array_values(array_filter(array_map(fn ($t) => (string) ($t['repo'] ?? ''), array_diff_key($targets, [$id => true]))));
@@ -379,17 +459,35 @@ function targetAdopt(array $disk, string $password, string $name, array $k, arra
             logLine("Target $id: Kopia opened " . ($st !== null ? "repository {$st['repo']}" : 'no repository it could name') . ' - not the one this disk names; disconnected, nothing taken over');
             throw new Problem('target_adopt_wrong_repo');
         }
+        $keys = ['kind' => 'usb', 'mode' => 'kopia', 'name' => $name, 'config' => $cfgFile, 'repo' => $st['repo'], 'fs_uuid' => $uuid]
+            + ($have === null ? ['created' => date('Y-m-d\TH:i')] : []);
+        $ini = $file ?? backupTargetsFile();
+        clearstatcache(true, $ini);
+        $before = is_file($ini) && !is_link($ini) ? @file_get_contents($ini) : null;      // targets.ini as it was: the way back
+        try {
+            if (!backupTargetSet($id, $keys, $file)) {
+                throw new Problem('target_adopt_write', ['path' => 'targets.ini']);
+            }
+            try {
+                targetMarkerWrite($id, $mount, $st['repo'], $ctx);
+            } catch (Throwable $e) {
+                // the disk did not take the write (full, read-only after an error, pulled): targets.ini back as it was
+                is_string($before) ? writeAtomic($ini, $before, 0600) : @unlink($ini);      // made by this very call: gone again
+                logLine("Target $id: the marker could not be rewritten (" . ($e instanceof Problem ? $e->key : $e->getMessage()) . ') - targets.ini put back, nothing taken over');
+                throw $e instanceof Problem ? $e : new Problem('target_adopt_marker');
+            }
+        } catch (Throwable $e) {
+            if ($connected) {
+                houseDocker(['exec', ...$env, $container, 'kopia', ...$cfg, 'repository', 'disconnect'], 60, $docker);      // this call's own connection: gone again
+            }
+            throw $e;
+        }
+        // the take-over stands - only now is the repository itself touched: its maintenance owner
         $ownerSet = false;
         if ($st['client'] !== null) {
             [$x] = houseDocker(['exec', ...$env, $container, 'kopia', ...$cfg, 'maintenance', 'set', '--owner=' . $st['client']], 60, $docker);
             $ownerSet = $x === 0;
         }
-        $keys = ['kind' => 'usb', 'mode' => 'kopia', 'name' => $name, 'config' => $cfgFile, 'repo' => $st['repo'], 'fs_uuid' => $uuid]
-            + ($have === null ? ['created' => date('Y-m-d\TH:i')] : []);
-        if (!backupTargetSet($id, $keys, $file)) {
-            throw new Problem('target_adopt_write', ['path' => 'targets.ini']);
-        }
-        targetMarkerWrite($id, $mount, $st['repo'], $ctx);
         logLine("Target $id: taken over from '" . ($marker['server_name'] !== '' ? $marker['server_name'] : '?') . "' - repository {$st['repo']}, in targets.ini, the marker names this server now"
             . ($ownerSet ? ", maintenance owner {$st['client']}" : ', maintenance owner NOT set'));
         return ['id' => $id, 'name' => $name, 'repo' => $st['repo'], 'client' => $st['client'], 'from' => (string) $marker['server_name'], 'owner_set' => $ownerSet];
