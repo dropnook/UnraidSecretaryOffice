@@ -171,7 +171,8 @@ function testUsbFilesMounts(): void
         glob(OFFICE_DIR . '/agent/*.php') ?: [], glob(OFFICE_DIR . '/agent/lib/*.php') ?: [], glob(OFFICE_DIR . '/agent/desks/*.php') ?: []);
     foreach ($files as $f) {
         foreach (file($f, FILE_IGNORE_NEW_LINES) ?: [] as $i => $l) {
-            if (preg_match('/^\s*(#|\*|\/\/)/', $l) || !preg_match('/\bmount\b.*-t\W+xfs\b/', $l)) {
+            // /dev/sdX1: what LIESMICH tells the user to type (files.sh), no mount of ours
+            if (preg_match('/^\s*(#|\*|\/\/)/', $l) || str_contains($l, ' /dev/sdX1 ') || !preg_match('/\bmount\b.*-t\W+xfs\b/', $l)) {
                 continue;
             }
             $found[] = basename($f);
@@ -346,7 +347,7 @@ function testUsbFilesSeam(): void
     same('files seam: the disk and the mode - both are a USB disk, only one is files; no mapping is asked for it; the target without a writer in this engine: unsupported, never opened',
         ['usb files map|usb - map-no|1 unsupported'],
         [usbFilesSh($tmp, "targets_load $tmp/targets.ini; id=a0000001; target_usb \$id && printf 'usb '; target_files \$id && printf 'files '; target_mapping_ok \$id && printf 'map|';"
-            . ' TGT[$id|mode]=kopia; target_usb $id && printf "usb "; target_files $id || printf -- "- "; target_mapping_ok $id || printf "map-no|"; TGT[$id|mode]=files; target_storage_ready $id; echo "$? ${TGT_OK[$id]}"', $pre)]);
+            . ' TGT[$id|mode]=kopia; target_usb $id && printf "usb "; target_files $id || printf -- "- "; target_mapping_ok $id || printf "map-no|"; TGT[$id|mode]=files; unset -f target_files_phase; target_storage_ready $id; echo "$? ${TGT_OK[$id]}"', $pre)]);
     exec('rm -rf ' . escapeshellarg($tmp));
 }
 

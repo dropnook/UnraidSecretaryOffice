@@ -79102,7 +79102,7 @@ function testRestoreTargets(): void
     $other = str_repeat('f', 16);
     file_put_contents("$tmp/root/$id/" . TARGET_MARKER, (string) json_encode(['v' => 1, 'id' => $id, 'mode' => 'kopia', 'server_id' => $other, 'server_name' => 'OldBox', 'created' => '2026-11-30T10:00', 'repo' => $repo]));
     $lsblk = (string) json_encode(['blockdevices' => [['name' => 'sdx', 'path' => '/dev/sdx', 'type' => 'disk', 'tran' => 'usb', 'size' => 4000000000000, 'rm' => false, 'model' => 'Elements',
-        'serial' => 'S9', 'children' => [['name' => 'sdx1', 'path' => '/dev/sdx1', 'type' => 'part', 'fstype' => 'xfs', 'label' => 'USO-7e57', 'uuid' => $uuid, 'mountpoint' => null]]]]]);
+        'serial' => 'S9', 'children' => [['name' => 'dev-sdx1', 'path' => '/dev/sdx1', 'type' => 'part', 'fstype' => 'xfs', 'label' => 'USO-7e57', 'uuid' => $uuid, 'mountpoint' => null]]]]]);
     file_put_contents("$tmp/disks.ini", '');
     $saved = $GLOBALS['rs'];
     $GLOBALS['rs']['data'] = "$tmp/data/restore";
@@ -79358,7 +79358,7 @@ function testRestoreTargetsFlows(): void
     symlink("$tmp/devices/pci0/usb2/2-1/block/sdx/dev-sdx1", "$tmp/sys/dev-sdx1");
     symlink("$tmp/devices/pci0/ata1/block/sdy/dev-sdy1", "$tmp/sys/dev-sdy1");
     $lsblk = (string) json_encode(['blockdevices' => [['name' => 'sdx', 'path' => '/dev/sdx', 'type' => 'disk', 'tran' => 'usb', 'size' => 4000000000000, 'rm' => false, 'model' => 'Elements',
-        'serial' => 'S9', 'children' => [['name' => 'sdx1', 'path' => '/dev/sdx1', 'type' => 'part', 'fstype' => 'xfs', 'label' => 'USO-7e57', 'uuid' => $uuid, 'mountpoint' => null]]]]]);
+        'serial' => 'S9', 'children' => [['name' => 'dev-sdx1', 'path' => '/dev/sdx1', 'type' => 'part', 'fstype' => 'xfs', 'label' => 'USO-7e57', 'uuid' => $uuid, 'mountpoint' => null]]]]]);
     $signals = [];
     $ctx = ['root' => "$tmp/root", 'uuid_dir' => "$tmp/uuid", 'mounts' => "$tmp/mounts", 'var_ini' => "$tmp/var.ini", 'state' => "$tmp/state", 'bin' => "$tmp/sbin",
             'dev_disk' => "$tmp/devdisk", 'sys_block' => "$tmp/sys", 'lsblk' => $lsblk, 'disks_ini' => "$tmp/disks.ini", 'markers' => [$uuid => "$tmp/disk"],
