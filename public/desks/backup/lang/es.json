@@ -2148,6 +2148,8 @@
   "warn_code.target_not_visible": "El disco USB {name} está conectado, pero el contenedor de Kopia no lo ve: nada llegó allí. El consultor muestra qué falta en la ruta {path} del contenedor.",
   "notify_item.target_mounted_elsewhere": "el disco USB {name} está montado en otro sitio",
   "warn_code.target_mounted_elsewhere": "El disco USB {name} está montado en otro sitio (Unassigned Devices, o a mano): nada llegó allí. Desmóntalo allí y deja apagado su montaje automático – la secretaría lo monta ella misma para cada copia.",
+  "notify_item.target_twins": "dos discos conectados tienen el mismo identificador que el disco USB {name}",
+  "warn_code.target_twins": "Dos discos conectados tienen el mismo identificador ({disks}): uno es una copia del disco USB {name}. Mientras ambos estén conectados, la copia de seguridad no escribe en ninguno. Desconecta la copia.",
   "tdisk.why.stick": "Una memoria USB o una tarjeta — no se ofrece como destino de backup.",
   "tdisk.why.small": "Menos de 32 GB — no se ofrece como destino de backup.",
   "tdisk.why.mounted": "En uso: montado en {path}. Desmóntalo allí primero.",

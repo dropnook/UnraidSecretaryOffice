@@ -2148,6 +2148,8 @@
   "warn_code.target_not_visible": "Le disque USB {name} est branché, mais le conteneur Kopia ne le voit pas : rien n'y est allé. Le consultant montre ce qui manque au chemin {path} du conteneur.",
   "notify_item.target_mounted_elsewhere": "le disque USB {name} est monté ailleurs",
   "warn_code.target_mounted_elsewhere": "Le disque USB {name} est monté ailleurs (Unassigned Devices, ou à la main) : rien n'y est allé. Démonte-le là-bas et laisse son montage automatique désactivé – le secrétariat le monte lui-même pour chaque sauvegarde.",
+  "notify_item.target_twins": "deux disques branchés ont le même identifiant que le disque USB {name}",
+  "warn_code.target_twins": "Deux disques branchés ont le même identifiant ({disks}) : l'un est une copie du disque USB {name}. Tant que les deux sont branchés, la sauvegarde n'écrit sur aucun. Débranche la copie.",
   "tdisk.why.stick": "Une clé USB ou une carte mémoire — non proposée comme destination de sauvegarde.",
   "tdisk.why.small": "Moins de 32 Go — non proposé comme destination de sauvegarde.",
   "tdisk.why.mounted": "En cours d'utilisation : monté sous {path}. Démonte-le d'abord à cet endroit.",

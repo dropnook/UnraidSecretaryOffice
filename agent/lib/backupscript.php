@@ -416,7 +416,7 @@ const BACKUP_TARGETS_MAX = 16;
 const TARGET_FOLDER_RE = '/^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/D';
 /** ... and its retention, days weeks months (the engine's UB_TGT_KEEP and its rule) */
 const TARGET_KEEP    = '7 4 6';
-const TARGET_KEEP_RE = '/^[1-9][0-9]{0,2} [0-9]{1,3} [0-9]{1,3}$/D';
+const TARGET_KEEP_RE = '/^[1-9][0-9]{0,2}( (0|[1-9][0-9]{0,2})){2}$/D';
 
 /**
  * Does this office write unencrypted copies (mode files)? The engine's own sign: its file with target_files_phase

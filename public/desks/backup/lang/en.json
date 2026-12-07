@@ -2127,6 +2127,8 @@
   "warn_code.target_not_visible": "The USB disk {name} is plugged in, but the Kopia container does not see it: nothing went there. The Consultant shows what is missing in the container's path {path}.",
   "notify_item.target_mounted_elsewhere": "the USB disk {name} is mounted somewhere else",
   "warn_code.target_mounted_elsewhere": "The USB disk {name} is mounted somewhere else (Unassigned Devices, or by hand): nothing went there. Unmount it there and leave its automount off – the office mounts it itself for every backup.",
+  "notify_item.target_twins": "two connected disks have the same ID as the USB disk {name}",
+  "warn_code.target_twins": "Two connected disks have the same ID ({disks}): one is a copy of the USB disk {name}. While both are plugged in, the backup writes to neither. Unplug the copy.",
   "tdisk.why.stick": "A USB stick or memory card — not offered as a backup target.",
   "tdisk.why.small": "Smaller than 32 GB — not offered as a backup target.",
   "tdisk.why.mounted": "In use: mounted at {path}. Unmount it there first.",
