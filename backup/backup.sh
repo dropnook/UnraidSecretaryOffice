@@ -4,6 +4,9 @@
 #   2.86.3 A rule for folders at any depth ("cache/", "disk*/") that also fits the name of a pool or disk leaves out of Kopia
 #        all that lies there, while the source is one subfolder per pool - the run said ok. Now the check and the run warn, for
 #        shares, apps, VMs and the rules for all (lib/common.sh rules_on_bases_say). What goes offsite doesn't change
+#        A btrfs subvolume inside a share - Unraid makes a new VM's folder one - is an empty folder in the disk's snapshot, so it was
+#        neither local nor in Kopia, and the run said ok. Now such a VM or folder is never called held: one warning names them
+#        (not_held_subvol), and state/unheld.json tells the office (lib/common.sh unheld_scan). It is not in the backup yet
 #   2.86.2 Fixed (lib/common.sh kopia_derived_ignores): the backup place's Kopia copy left out the packages of apps and VMs
 #        with a source of their own - on a new server Mr. Restori, who knows only what he finds in the place, didn't list
 #        them. They go with the place too now (Kopia stores the same content once), except for what the item's own rules,
@@ -4406,6 +4409,7 @@ plan_build
 drift_check_shares
 drift_check_containers
 drift_check_vms
+drift_check_unheld                   # 2.86.3: what should be in the backup and no snapshot can hold
 drift_check_items
 drift_check_new_local                # what the last run left out as new and is still undecided (section 11)
 if [[ "$SKIPK" != "1" ]]; then drift_check_kopia; else KOPIA_OK="skip"; fi
@@ -4681,6 +4685,7 @@ status_write
 log "Normal operation restored - downtime ${DOWNTIME} s"
 array_stop_check "after the restart"
 for base in "${PLAN_BTRFS[@]}"; do [[ -z "${BTRFS_NEED[$base]:-}" ]] && btrfs_snap "$base" "after the restart"; done
+unheld_scan; unheld_say warn         # 2.86.3: again now that the disks are awake - the run isn't «ok» while something is missing
 # the nights in a row each share was left out asleep (2.28): the UB_ASLEEP_NIGHTS-th warns once; a night it was
 # snapshotted - every night with asleep_pools = wake - takes it out of state/asleep.json
 asleep_nights "${ST_ASLEEP_SHARES[@]}"

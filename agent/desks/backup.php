@@ -488,7 +488,7 @@ function backupSharesTick(?float $now = null, ?array $h = null): ?array
  * What the engine's results say beside settings.ini, for the rows of «Is everything protected?» (backupTruth()): runs
  * (backup runs in the history), no_snaps (shares whose file system takes no snapshot — the engine's drift, a newer plan,
  * or [share] method = live), new (shares new or renamed, not backed up until the setup takes them), cleared (when his
- * let-go cleared the engine's snapshots away, no backup run since; else null).
+ * let-go cleared the engine's snapshots away, no backup run since; else null), unheld (what no snapshot can hold).
  */
 function backupTruthSummary(array $t, array $settings): array
 {
@@ -503,7 +503,7 @@ function backupTruthSummary(array $t, array $settings): array
     $new = array_values(array_filter(array_map('strval', array_keys($t['new'])), fn ($n) => !isset($settings["share|$n"])));
     sort($new, SORT_NATURAL | SORT_FLAG_CASE);
     return ['runs' => $t['runs'], 'no_snaps' => $noSnaps, 'new' => $new, 'docker_off' => ($t['kopia']['docker_off'] ?? false) === true,
-            'cleared' => is_int($t['cleared'] ?? null) ? $t['cleared'] : null];
+            'cleared' => is_int($t['cleared'] ?? null) ? $t['cleared'] : null, 'unheld' => $t['unheld'] ?? []];
 }
 
 /**
@@ -1221,6 +1221,7 @@ function backupVms(array $s): array
                                           'snapshot' => !empty($v['snapshot']), 'time' => (int) ($lastRun['started'] ?? 0)];
         }
     }
+    $unheld = array_merge([], ...array_column(array_filter(backupTruth()['unheld'], fn ($u) => $u['reason'] === 'subvol'), 'vms'));     // newer than the plan
     $vms = [];
     foreach ($names as $n) {
         $p = $plan[$n] ?? [];
@@ -1240,7 +1241,7 @@ function backupVms(array $s): array
             'retention'  => backupSetting($s, "vm|$n", 'retention'),
             'share'      => $share,
             'share_mode' => $share !== '' ? backupSetting($s, "share|$share", 'mode', 'off') : null,
-            'snap'       => $p['snap'] ?? null,         // yes | block | live | missing | none - null: no plan yet
+            'snap'       => in_array($n, $unheld, true) ? 'subvol' : ($p['snap'] ?? null),    // yes | block | live | missing | none | subvol - null: no plan yet
             'own'        => array_values($p['own'] ?? []),
             'disks'      => array_values(array_map(fn ($d) => ['target' => (string) ($d['target'] ?? ''), 'source' => (string) ($d['source'] ?? ''),
                                 'fs' => (string) ($d['fs'] ?? ''), 'dataset' => (string) ($d['dataset'] ?? '')], $p['disks'] ?? [])),

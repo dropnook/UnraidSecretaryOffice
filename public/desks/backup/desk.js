@@ -1284,6 +1284,7 @@ function truth() {
     gone: drift.some((d) => ['kopia_no_container', 'kopia_container_gone'].includes(d.code)),
     dockerOff: t.docker_off === true,      // engine 2.75 kopia.state docker_off in the newest look at Kopia (review L9)
     cleared: typeof t.cleared === 'number' ? t.cleared : null,     // his let-go cleared the engine's snapshots, no run since
+    unheld: Array.isArray(t.unheld) ? t.unheld : [],       // engine 2.86.3: what no snapshot can hold [{share, path, vms}]
     stuck: stuck ? stuck.since : null,
     away: state && state.offsite && state.offsite.unreachable_since ? state.offsite.unreachable_since : null,
   };
@@ -1317,6 +1318,11 @@ function levelTruth(set, t, share, last) {
   }
   return out;
 }
+/** A row whose share or folders hold something no snapshot can hold (engine 2.86.3): said beside its level */
+function heldPartly(lt, t, paths) {
+  const hit = paths.some((p) => t.unheld.some((u) => { const x = `${u.share}/${u.path}/`; return x.startsWith(p + '/') || (p + '/').startsWith(x); }));
+  return hit && lt.level && lt.level !== 'none' ? { ...lt, why: [...lt.why, 'held_partly'] } : lt;
+}
 /** A share's newest Kopia result as the state keeps it ({ok, good, time}) — the flash's own, the backup place's */
 const shareLast = (name) => { const x = ((state && state.shares) || []).find((y) => y.name === name); return x ? x.last : null; };
 
@@ -1332,7 +1338,7 @@ function protRows() {
   const place = (state.settings || {}).dumps_share || '';
   [...(state.shares || [])].sort((a, b) => (order[a.mode] - order[b.mode]) || a.name.localeCompare(b.name)).forEach((s) => {
     const set = shareLevel(s, kopiaOn);
-    const lt = levelTruth(set, t, s.flash ? null : s.name, s.last);
+    const lt = heldPartly(levelTruth(set, t, s.flash ? null : s.name, s.last), t, s.flash ? [] : [s.name]);
     const tiles = [];
     if (s.mode === 'kopia' && kopiaOn) tiles.push('kopia');
     if (s.flash) tiles.push('flash');
@@ -1378,7 +1384,7 @@ function protRows() {
       const ai = kopiaOn ? itemOf('app', a.name) : null;
       const set = ai && placeSet !== 'offsite' ? 'offsite' : placeSet;
       // its own Kopia source takes its package along; else it is the backup place's share
-      const lt = ai ? levelTruth(set, t, place, ai.last) : levelTruth(set, t, place, shareLast(place));
+      const lt = heldPartly(levelTruth(set, t, place, ai ? ai.last : shareLast(place)), t, a.dirs || []);
       const tiles = ['apps'];
       if (a.files.some((f) => f.what === 'dump')) tiles.push('dumps');
       if (set === 'offsite') tiles.push('kopia');
@@ -7443,7 +7449,7 @@ if (globalThis.OFFICE_DESK_TESTS) {
     silentMinutes, runningCard, setupFits, setupFirstNew, setupFocus, setupTileData, setupTileList, setupNewCounts, setupSwitcher, SETUP_TILES, STEP_TILE,
     driftText, driftParams, messageText, orderText, scheduleSection, retentionTile, retentionCells, retentionView, retLocalText, retUnitName, retentionSection,
     overviewTiles, retireOn, foreignSource, oldSourceWords, asleepChip, runHint, missedRun, waitingUnsure, vmUnset, tileNode, tileList, protRows, protView, protTileCounts, protPartners, protChip, protSum, vmLevel, viaText, historyRows, PROT_TILES, PROT_ID, TILES,
-    truth, levelTruth, kopiaTruth, protPartnerTruth, unitTry, shareLeftOut, setupDeriveItems, appNoSnap,
+    truth, levelTruth, heldPartly, kopiaTruth, protPartnerTruth, unitTry, shareLeftOut, setupDeriveItems, appNoSnap,
     setState: (s) => { state = s; },
     setupDraftFromPlan, setupNewLines, setupNewRows, setupChanges, setupSaved, waitingFolders, waitChoice, waitSet, levelOf, waitingText, appSharesText,
     placeLines, placeVerdict, placeOffsite, placeNotes, placeFitting, placeOfferLines, setupPlaceMade, setupDraftKeep, setupDerive, dset, setupEdits,

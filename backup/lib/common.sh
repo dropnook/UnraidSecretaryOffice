@@ -1441,7 +1441,9 @@ is_kopia_image() { [[ "${1,,}" == *kopia* ]]; }
 #   VM_TPM[n]            yes | no
 #   VM_DISKS[n]          lines "target|source|base|fs|dataset|share" (device=disk only)
 #   VM_SNAP[n]           yes = every disk lies on ZFS or btrfs; otherwise the reason:
-#                        block (a whole device) | live (no snapshots there) | missing | none (no disk)
+#                        block (a whole device) | live (no snapshots there) | missing | none (no disk) |
+#                        subvol (2.86.3: its folder is a btrfs subvolume of its own, empty in the disk's snapshot)
+#   VM_SUBVOL[n]         (2.86.3) lines "base|folder from there" of those subvolumes
 #   VM_OWN_DS[n]         its own datasets, one per line - empty if a disk shares its dataset
 #                        with the share or another VM (then it can't be left out or kept apart)
 #   VM_BYTES[n]          what its disk files take on their pool or disk (allocated blocks - a sparse
@@ -1451,20 +1453,32 @@ is_kopia_image() { [[ "${1,,}" == *kopia* ]]; }
 #                        2.26 the Kopia order goes by it (on 2026-10-07 a 1.6 TB vdisk holding 21 GB
 #                        cost Kopia 2 TB of reading: the holes come as zeros); the setup's plan carries both
 declare -ga VM_NAMES=()
-declare -gA VM_STATE=() VM_AUTOSTART=() VM_AGENT=() VM_HOSTDEV=() VM_TPM=() VM_DISKS=() VM_SNAP=() VM_OWN_DS=() VM_BYTES=() VM_APPARENT=()
+declare -gA VM_STATE=() VM_AUTOSTART=() VM_AGENT=() VM_HOSTDEV=() VM_TPM=() VM_DISKS=() VM_SNAP=() VM_OWN_DS=() VM_BYTES=() VM_APPARENT=() VM_SUBVOL=()
 VM_SERVICE="no"
 VM_SHUTDOWN_TIMEOUT="${UB_VM_SHUTDOWN_TIMEOUT:-300}"   # from the request; backup.sh waits for it before anything stops (2.22)
 VM_SHUTDOWN_RETRY="${UB_VM_SHUTDOWN_RETRY:-60}"     # the shutdown request again every so many seconds (Windows swallows the first one)
 
+# btrfs_subvol_above <file> <base's path>  -> the uppermost folder above it (from the base) that is a subvolume of its own
+#   (inode 256); 1 when none is. Only the folders on the way to a file just looked at: nothing more is woken
+btrfs_subvol_above() {
+    local d="${1%/*}" base="$2" l top=""
+    local -a dirs=()
+    [[ -n "$base" ]] || return 1
+    while [[ "$d" == "$base"/* ]]; do dirs+=( "$d" ); d="${d%/*}"; done
+    (( ${#dirs[@]} )) || return 1
+    while IFS= read -r l; do [[ "${l%% *}" == 256 ]] && top="${l#* }"; done < <(stat -c '%i %n' -- "${dirs[@]}" 2>/dev/null)
+    [[ -n "$top" ]] && printf '%s' "${top#"$base"/}"
+}
+
 vm_load() {
-    VM_NAMES=(); VM_STATE=(); VM_AUTOSTART=(); VM_AGENT=(); VM_HOSTDEV=(); VM_TPM=(); VM_DISKS=(); VM_SNAP=(); VM_OWN_DS=(); VM_BYTES=(); VM_APPARENT=()
+    VM_NAMES=(); VM_STATE=(); VM_AUTOSTART=(); VM_AGENT=(); VM_HOSTDEV=(); VM_TPM=(); VM_DISKS=(); VM_SNAP=(); VM_OWN_DS=(); VM_BYTES=(); VM_APPARENT=(); VM_SUBVOL=()
     VM_SERVICE="no"
     command -v virsh >/dev/null 2>&1 || return 0
     local names
     names="$(timeout 20 virsh list --all --name 2>/dev/null)" || return 0
     VM_SERVICE="yes"
     mapfile -t VM_NAMES < <(sed '/^[[:space:]]*$/d' <<<"$names")
-    local n xml type dev target src p b fs ds share snap blk bsz app
+    local n xml type dev target src p b fs ds share snap blk bsz app sub
     local -A ds_users=()
     for n in "${VM_NAMES[@]}"; do
         VM_STATE[$n]="$(timeout 10 virsh domstate "$n" 2>/dev/null | head -1)"
@@ -1511,7 +1525,9 @@ vm_load() {
                     fs="${MT_FSTYPE[$MO_IDX]:-}"
                     case "$fs" in
                         zfs)   ds="${MT_SOURCE[$MO_IDX]}" ;;
-                        btrfs) ;;
+                        btrfs) if sub="$(btrfs_subvol_above "$p" "${INV_BASE_PATH[$b]:-}")"; then
+                                   VM_SUBVOL[$n]+="$b|$sub"$'\n'; [[ "$snap" == "yes" ]] && snap="subvol"
+                               fi ;;
                         *)     [[ "$snap" == "yes" ]] && snap="live" ;;
                     esac
                 fi
@@ -3672,6 +3688,104 @@ drift_check_containers() {
         in_list "$n" "${CT_NAMES[@]}" || drift_add warn "Container '$n' is in settings.ini but does not exist" ct_gone "" name="$n"
     done
 }
+
+# --- Not in the backup, though it should be (2.86.3) -----------------------------------------------------------------
+# What the plan means to hold and no snapshot can, in one list with a reason each - told as one warning per reason (the run:
+# warn_code, the check: drift, code not_held_<reason>) and written down for the office (state/unheld.json), which then shows none of
+# it as protected. One reason so far:
+#   subvol   a btrfs subvolume inside a share. A snapshot of the disk shows it as an empty folder, so neither the snapshot nor
+#            Kopia, which reads it, has what is in it. Unraid's VM manager makes the folder of a new VM one. Up to 2.86.2 only
+#            the share's own folder was looked at, and the run said ok. Not here: a share read live (Kopia has it, drift share_live)
+# UNHELD   lines "reason<US>base<US>share<US>folder in the share<US>VMs with a disk in it, joined by <RS>"
+declare -ga UNHELD=()
+# unheld_meant <base> <share>  -> 0: the snapshot of this btrfs base should hold the share (also on a night the base is left out)
+unheld_meant() { [[ "$(share_mode "$2")" != "off" && "$(share_method "$2")" == "snap" ]] && grep -Fxq -- "$1|btrfs|${INV_BASE_PATH[$1]}|$2" <<<"${INV_LOCS[$2]:-}"; }
+# btrfs_subvols <base>  -> the uppermost subvolumes with something in them inside such shares: "share/folder". Not the
+#   read-only ones (snapshots), what the office put away, and never Docker's own layers. 1 when btrfs doesn't answer
+btrfs_subvols() {
+    local b="$1" base="${INV_BASE_PATH[$1]}" list ro p s up
+    local path='s/^ID [0-9]* gen [0-9]* top level [0-9]* path //'
+    local -A meant=() got=()
+    list="$(timeout 60 btrfs subvolume list "$base" 2>/dev/null)" && ro="$(timeout 60 btrfs subvolume list -r "$base" 2>/dev/null)" || return 1
+    ro=$'\n'"$(sed "$path" <<<"$ro")"$'\n'
+    while IFS= read -r p; do
+        s="${p%%/*}"
+        [[ "$p" == */* && "/$p/" != */btrfs/subvolumes/* && "/$p/" != */io.containerd.snapshotter.v1.btrfs/* ]] || continue
+        [[ -n "${meant[$s]:-}" ]] || { unheld_meant "$b" "$s" && meant[$s]=yes || meant[$s]=no; }
+        [[ "${meant[$s]}" == yes && "$ro" != *$'\n'"$p"$'\n'* ]] || continue
+        # put away: Ms. Dustdevil's storeroom, what Mr. Restori set aside
+        [[ "/$p/" == */"$UB_STOREROOM"* || "/$p/" == */"$UB_STOREROOM_OLD"* || "/$p/" =~ \.(aside|putback)-[0-9]{8}-[0-9]{6}/ ]] && continue
+        up="${p%/*}"; while [[ "$up" == */* && -z "${got[$up]:-}" ]]; do up="${up%/*}"; done
+        [[ -n "${got[$up]:-}" ]] && continue                              # inside one already named
+        [[ "$(stat -c %i -- "$base/$p" 2>/dev/null)" == 256 && -n "$(find "$base/$p" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]] || continue
+        got[$p]=1; printf '%s\n' "$p"
+    done < <(sed "$path" <<<"$list" | LC_ALL=C sort)
+    return 0
+}
+# unheld_scan  - fills UNHELD and writes it down. After inv_scan, vm_load and plan_build. A sleeping disk is never asked: what
+#   was found on it last stays
+unheld_scan() {
+    local b p n l f="$UB_STATE/unheld.json" was="" found
+    local -A vms=() off=() seen=()
+    UNHELD=()
+    for n in "${VM_NAMES[@]}"; do
+        while IFS= read -r l; do
+            [[ -n "$l" ]] || continue
+            if [[ "$(vm_mode "$n")" == "off" ]]; then off[$l]=1; else vms[$l]+="${vms[$l]:+$'\x1e'}$n"; fi
+        done < <(LC_ALL=C sort -u <<<"${VM_SUBVOL[$n]:-}")
+    done
+    [[ -s "$f" ]] && was="$(jq -r 'select(.v == 1) | .items[]? | select(.reason == "subvol") | "\(.base)|\(.share)/\(.path)"' "$f" 2>/dev/null)"
+    for b in "${INV_BASES[@]}"; do
+        [[ "${INV_BASE_FS[$b]}" == "btrfs" ]] || continue
+        if ub_base_asleep "$b" || ! found="$(btrfs_subvols "$b")"; then
+            found="$(while IFS= read -r l; do p="${l#*|}"; [[ "${l%%|*}" == "$b" ]] && unheld_meant "$b" "${p%%/*}" && printf '%s\n' "$p"; done <<<"$was")"
+        fi
+        # a VM's own, looked at with its disk (vm_load), also when the list couldn't be had
+        for l in "${!vms[@]}"; do
+            p="${l#*|}"
+            [[ "${l%%|*}" == "$b" && "$p" == */* ]] && unheld_meant "$b" "${p%%/*}" && found+=$'\n'"$p"
+        done
+        while IFS= read -r p; do
+            l="$b|$p"
+            [[ -n "$p" && -z "${seen[$l]:-}" ]] || continue
+            [[ -n "${off[$l]:-}" && -z "${vms[$l]:-}" ]] && continue          # the VM is left out on purpose
+            seen[$l]=1; UNHELD+=( "subvol"$'\x1f'"$b"$'\x1f'"${p%%/*}"$'\x1f'"${p#*/}"$'\x1f'"${vms[$l]:-}" )
+        done < <(LC_ALL=C sort -u <<<"$found")
+    done
+    [[ "${DRY:-0}" == "1" ]] && return 0
+    printf '%s\n' "${UNHELD[@]}" | jq -Rn --argjson t "$(date +%s)" '{v: 1, time: $t, items: [inputs | select(length > 0) | split("\u001f")
+        | {reason: .[0], base: .[1], share: .[2], path: .[3], vms: (.[4] | split("\u001e") | map(select(length > 0)))}]}' >"$f.new" 2>/dev/null \
+        && mv -f "$f.new" "$f" || rm -f "$f.new"
+    return 0
+}
+# unheld_say <warn|drift>  - one warning per reason with a short list: a VM by its name, a folder as share/folder, at most five
+unheld_say() {
+    local x r b s p v k t list
+    local -i n i
+    local -a names
+    for r in subvol; do
+        names=()
+        for x in "${UNHELD[@]}"; do
+            IFS=$'\x1f' read -r k b s p v <<<"$x"
+            [[ "$k" == "$r" ]] || continue
+            if [[ -z "$v" ]]; then names+=( "$s/$p" ); continue; fi
+            while IFS= read -r t; do in_list "VM $t" "${names[@]}" || names+=( "VM $t" ); done <<<"${v//$'\x1e'/$'\n'}"
+        done
+        n=${#names[@]}; (( n )) || continue
+        mapfile -t names < <(printf '%s\n' "${names[@]}" | grep '^VM '; printf '%s\n' "${names[@]}" | grep -v '^VM ')
+        list=""; for (( i = 0; i < n && i < 5; i++ )); do list+="${list:+, }${names[$i]}"; done
+        (( n > 5 )) && list+=" + $(( n - 5 ))"
+        case "$r" in
+            subvol)
+                t="Not in the backup, neither here nor offsite: $list - the folder is a btrfs subvolume, which a snapshot leaves out. Shut the VM or app down, rename the folder, make a new one with the old name on the same pool or disk and copy everything into it. Delete the old folder once all works"
+                if [[ "$1" == "drift" ]]; then drift_add warn "$t" not_held_subvol "" list="$list"
+                else warn_code not_held_subvol "$t" list="$list"; fi ;;
+        esac
+    done
+    return 0
+}
+# drift_check_unheld  - the check's part
+drift_check_unheld() { unheld_scan; unheld_say drift; }
 
 # vm_live_kopia <name> -> the shares (", ") of its disks on a file system without snapshots, when Kopia is on and every one
 #   of them goes offsite with Kopia (read live, without a snapshot); 1 when one of them doesn't (2.65)

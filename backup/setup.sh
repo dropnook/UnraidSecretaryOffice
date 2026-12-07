@@ -1,7 +1,8 @@
 #!/bin/bash
 ###############################################################################
 # unraid-backup - setup.sh                      Version 2.86.3 - 2026-12-08
-#   2.86.3 No change here (the check says a rule that also fits the name of a pool or disk, see backup.sh)
+#   2.86.3 A VM whose folder is a btrfs subvolume has no snapshot (vms[].snap "subvol", vm_no_snapshot_subvol). The check says it,
+#        and a rule that also fits the name of a pool or disk (see backup.sh)
 #   2.86.2 The backup place's Kopia policy no longer leaves out the packages of apps and VMs with a source of their own
 #        (lib/common.sh kopia_derived_ignores), only what a rule leaves out of them (place_pkg_rules)
 #   2.86.1 The Kopia policies it writes carry the ignore rules in the shape the source needs (lib/common.sh
@@ -1694,8 +1695,8 @@ TXT
     for n in "${VM_NAMES[@]}"; do
         [[ "$(vm_share_mode "$n")" == "off" && "$(pget "vm|$n|mode")" != "off" ]] \
             && hint_as vm_share_off "VM '$n': its share is not backed up (mode=off) - the VM isn't either" vm "$n"
-        [[ "${VM_SNAP[$n]}" == "yes" ]] || wrn_as "vm_no_snapshot_$(case "${VM_SNAP[$n]}" in block|live|missing) echo "${VM_SNAP[$n]}";; *) echo none;; esac)" \
-            "VM '$n': $(case "${VM_SNAP[$n]}" in block) echo "a whole device as a disk";; live) echo "a disk on a file system without snapshots";; missing) echo "a disk file was not found";; *) echo "no disk";; esac) - no snapshot holds it" vm "$n"
+        [[ "${VM_SNAP[$n]}" == "yes" ]] || wrn_as "vm_no_snapshot_$(case "${VM_SNAP[$n]}" in block|live|missing|subvol) echo "${VM_SNAP[$n]}";; *) echo none;; esac)" \
+            "VM '$n': $(case "${VM_SNAP[$n]}" in block) echo "a whole device as a disk";; live) echo "a disk on a file system without snapshots";; missing) echo "a disk file was not found";; subvol) echo "its folder is a btrfs subvolume of its own, which the snapshot leaves out";; *) echo "no disk";; esac) - no snapshot holds it" vm "$n"
         # 2.60: a VM not running can't answer for its guest agent - freeze stays as it was set, checked when it runs
         [[ "$(pget "vm|$n|prepare")" == "freeze" && "${VM_STATE[$n]}" != "running" ]] && old_has "vm|$n" \
             && hint_as stopped_kept "$n: not running right now - checked when it runs; its settings stay as they are" name "$n"
@@ -3001,6 +3002,7 @@ run_check() {
     drift_check_shares
     drift_check_containers
     drift_check_vms
+    drift_check_unheld
     drift_check_items
     drift_check_new_local
     drift_check_kopia
