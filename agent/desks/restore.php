@@ -1226,7 +1226,8 @@ function rsPackageSettings(string $dir, array $packages = []): ?array
         $in = array_map(fn ($f) => explode('/', (string) $f)[0], $set[$key]['folder'] ?? []);
         if ($kopia && backupSetting($set, $key, 'kopia', 'no') === 'yes' && backupSetting($set, $key, 'mode', 'snapshot') !== 'off'
             && $in && !array_diff($in, array_column(array_filter($shares, fn ($x) => $x['mode'] !== 'off'), 'name'))
-            && rsVmDisksGo($packages, substr($key, 3), $set[$key]['folder'], [...$set[$key]['kopia_ignore'] ?? [], ...$set['kopia']['ignore'] ?? []])) {
+            && rsVmDisksGo($packages, substr($key, 3), $set[$key]['folder'], [...$set[$key]['kopia_ignore'] ?? [], ...$set['kopia']['ignore'] ?? []],
+                fn (string $s): array => array_values(array_filter(array_map('trim', explode(',', (string) backupSetting($set, "share|$s", 'locations', ''))))))) {
             $vmKopia[] = substr($key, 3);
         }
     }
@@ -1238,9 +1239,12 @@ function rsPackageSettings(string $dir, array $packages = []): ?array
 
 /**
  * Whether a VM's disks, as its package names them, all lie in the folders of its own offsite source and no ignore rule could
- * leave one out (read generously: «*» over folders too; a rule with «[» or «\» might). In doubt not.
+ * leave one out (read generously: «*» over folders too; a rule with «[» or «\» might). In doubt not. A share on several
+ * pools can be one subfolder per pool in the source («domains/cache/Win 11/…»): a rule «cache/» fits that one too.
+ *
+ * @param ?callable(string): list<string> $locations the pools and disks a share lay on
  */
-function rsVmDisksGo(array $packages, string $name, array $folders, array $rules): bool
+function rsVmDisksGo(array $packages, string $name, array $folders, array $rules, ?callable $locations = null): bool
 {
     $disks = array_merge(...array_column(array_filter($packages, fn ($p) => $p['name'] === $name), 'disks'));
     foreach ($disks as $d) {
@@ -1248,6 +1252,9 @@ function rsVmDisksGo(array $packages, string $name, array $folders, array $rules
         if ($path === '' || !array_filter($folders, fn ($f) => str_starts_with($path, "$f/"))) {
             return false;
         }
+        [$share, $rest] = explode('/', $path, 2);
+        $on = $locations ? $locations($share) : [];
+        $perPool = count($on) > 1 ? array_map(fn ($b) => "$share/$b/$rest", $on) : [];
         foreach ($rules as $r) {
             $x = trim((string) $r, '/');
             if ($x === '' || $x[0] === '!') {
@@ -1255,7 +1262,7 @@ function rsVmDisksGo(array $packages, string $name, array $folders, array $rules
             }
             $re = '#' . (str_contains($x, '/') || str_starts_with((string) $r, '/') ? '^' : '(^|/)') . strtr(preg_quote($x, '#'), ['\*\*/' => '(.*/)?', '\*' => '.*', '\?' => '.{1,4}']) . '(/|$)#s';
             $split = preg_replace('#^([^/]+)/#', '$1/' . addcslashes(explode('/', $x)[1] ?? '-', '\\$') . '/', $path);   // a share in one subfolder per pool
-            if (strpbrk($x, '[\\') !== false || preg_match($re, $path) || preg_match($re, (string) $split)) {
+            if (strpbrk($x, '[\\') !== false || preg_match($re, $path) || preg_match($re, (string) $split) || preg_grep($re, $perPool)) {
                 return false;
             }
         }

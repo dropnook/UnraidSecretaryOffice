@@ -818,11 +818,38 @@ function backupSettingsSummary(array $s): array
         'kopia_enabled' => in_array(strtolower((string) $one('kopia', 'enabled', 'no')), ['yes', 'ja', '1', 'true'], true),
         'kopia_container' => $one('kopia', 'container'),
         'kopia_keep'    => $kopia,
-        'kopia_ignore'  => array_values($s['kopia']['ignore'] ?? []),      // inherited by every share
+        'kopia_ignore'  => array_values($s['kopia']['ignore'] ?? []),      // for every share without rules of its own (own_rules)
         'kopia_compression' => $one('kopia', 'compression', 'inherit'),
         'dumps'         => array_map(fn ($n) => ['container' => $n, 'type' => backupSetting($s, "dump|$n", 'type')], $names('dump')),
         'nextcloud'     => array_map(fn ($n) => ['container' => $n, 'preexisting' => backupSetting($s, "nextcloud|$n", 'preexisting_maintenance', 'abort')], $names('nextcloud')),
     ];
+}
+
+/**
+ * Does a share's Kopia source have a list of ignore rules of its own? Then Kopia doesn't read the global ones there. The
+ * user's rules; the engine's: folders of apps and VMs with a source of their own (in the backup place the one that keeps its
+ * list from being empty), folders that stay local (new-local.json, kept-local.json). null: not known from here — on several
+ * pools or disks a global rule read from the top may be written per pool into a list of its own.
+ */
+function backupShareOwnRules(array $s, string $share, ?string $state = null): ?bool
+{
+    if (array_filter($s["share|$share"]['kopia_ignore'] ?? [], fn ($r) => trim((string) $r) !== '')) {
+        return true;
+    }
+    foreach (array_keys($s) as $key) {
+        if (preg_match('/^(app|vm)\|/', (string) $key) && backupSetting($s, (string) $key, 'kopia', 'no') === 'yes'
+            && ($share === backupSetting($s, 'general', 'dumps_share') || array_filter($s[$key]['folder'] ?? [], fn ($f) => str_starts_with((string) $f, "$share/")))) {
+            return true;
+        }
+    }
+    foreach (['new-local', 'kept-local'] as $f) {
+        $j = readJson(($state ?? BACKUP_DATA_DIR . '/state') . "/$f.json");
+        if (array_filter(is_array($j['folders'] ?? null) ? $j['folders'] : [], fn ($x) => is_array($x) && ($x['share'] ?? '') === $share)) {
+            return true;
+        }
+    }
+    $top = array_filter($s['kopia']['ignore'] ?? [], fn ($r) => str_contains(rtrim((string) $r, '/'), '/') && !preg_match('#^!?/?\*\*/#', (string) $r));
+    return $top && str_contains((string) backupSetting($s, "share|$share", 'locations', ''), ',') ? null : false;
 }
 
 /** Shares as settings.ini knows them, with the last Kopia result of each */
@@ -858,6 +885,7 @@ function backupShares(array $s, array $history): array
             'retention'  => backupSetting($s, $key, 'retention'),
             'kopia_retention' => backupSetting($s, $key, 'kopia_retention'),
             'ignores'    => $values['kopia_ignore'] ?? [],
+            'own_rules'  => backupShareOwnRules($s, $name),         // then the global ones don't hold (null: not known)
             'excluded'   => $values['exclude_dataset'] ?? [],
             'locations'  => $locations,
             'fs'         => array_values(array_unique(array_map(fn ($l) => $baseFs[$l] ?? '', $locations))),
@@ -866,7 +894,7 @@ function backupShares(array $s, array $history): array
     }
     if (backupSetting($s, 'flash', 'mode') === 'snapshot') {
         $shares[] = ['name' => 'flash', 'mode' => 'kopia', 'method' => 'flash', 'retention' => null, 'kopia_retention' => null,
-                     'ignores' => $s['flash']['kopia_ignore'] ?? [], 'excluded' => [], 'locations' => ['boot'], 'fs' => ['zfs'], 'last' => $last['flash'] ?? null, 'flash' => true];
+                     'ignores' => $s['flash']['kopia_ignore'] ?? [], 'own_rules' => true, 'excluded' => [], 'locations' => ['boot'], 'fs' => ['zfs'], 'last' => $last['flash'] ?? null, 'flash' => true];
     }
     usort($shares, fn ($a, $b) => strnatcasecmp($a['name'], $b['name']));
     return $shares;

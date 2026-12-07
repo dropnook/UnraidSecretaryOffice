@@ -1855,10 +1855,11 @@ function protectionDetail(s, kopiaOn) {
   };
 
   if (s.mode === 'kopia' && kopiaOn) {
-    // left out: the share's own rules, then the ones every share inherits
+    // left out: the share's own rules, then the ones for all — Kopia reads those only where a source has none of its own
     add(T('pd.skips'), s.ignores.length ? rules(s.ignores) : el('span', 'role', T(s.flash ? 'pd.no_flash_rules' : 'pd.no_own_rules')));
     const inherited = set.kopia_ignore || [];
-    if (inherited.length) add(T('pd.inherited'), rules(inherited));
+    if (inherited.length && s.own_rules === false) add(T('pd.inherited'), rules(inherited));
+    else if (inherited.length && s.own_rules) add(T('pd.inherited'), el('span', 'role', T('pd.inherited_not')));
     // apps and VMs whose folders go to Kopia as sources of their own (their packages go with the backup place too: engine 2.86.2)
     const ownSrc = (state.items || []).filter((i) => i.folders.some((f) => f.split('/')[0] === s.name));
     if (ownSrc.length) add(T('pd.own_sources'), ownSrc.map((i) => srcLabel(i.kind + ':' + i.name)).join(', '), ' ', el('span', 'role', T('pd.own_sources_hint')));

@@ -10564,7 +10564,7 @@ SH);
     $mark = fn () => json_decode((string) @file_get_contents("$tmp/data/unraid-backup/state/layout-rules.json"), true) ?: [];
     $m = $mark();
     same('layout rules (M2): the first look finds the user\'s rules in another layout\'s shape only - a lasting mark: the source, the rules as written, when; the source counts as looked at',
-        [['share:domains'], [['share:domains', 'share', 'domains', ['/USO-Test-Server/', '/Unraid-Test-3/', '/lost+found/'], '20261207-0100', true]], '2.86.2'],
+        [['share:domains'], [['share:domains', 'share', 'domains', ['/USO-Test-Server/', '/Unraid-Test-3/', '/lost+found/'], '20261207-0100', true]], '2.86.3'],
         [$m['seen'] ?? null, array_map(fn ($x) => [$x['source'], $x['kind'], $x['name'], $x['rules'], $x['run'], is_int($x['time'] ?? null)], $m['not_in_force'] ?? []), $m['version'] ?? null]);
     check('layout rules (M2): … and one warning in plain words, with a code the office says (the share, the rules)',
         substr_count($out, 'WARNING:') === 1 && str_contains($out, "WARNING: Kopia: the rules that leave folders of 'domains' out were not in force for how it is put together now (/USO-Test-Server/ /Unraid-Test-3/ /lost+found/)")
@@ -10660,6 +10660,71 @@ SH);
         }
     }
     same('two readings (M1), not in force (M2): the page\'s words x5 name what the engine hands over', [], $bad);
+    // --- 2.86.3: a rule for folders at any depth that also fits a pool's or disk's name leaves out all that lies there -
+    // said by the check and the run, for a share, an app, a VM and the rules for all; the policy stays as it is
+    $takes = fn (string $dir, array $list): array => array_values(array_filter($list, fn ($r) => $sh('rule_takes_dir ' . escapeshellarg($r) . ' ' . escapeshellarg($dir) . ' && printf yes') === 'yes'));
+    $all = ['master', 'master/', 'm*/', '*aste*', '[lm]*/', 'maste?', '**/master/', '/**/master/', '**/master/**', 'master/**', '/master/', '/m*/', '*', '**', '*/', '**/*', 'Master/', 'x/master/', '/x/', 'mast', '!master/', '#master', '/master/x/', '**/master/x/', '*.iso'];
+    same('pool names (2.86.3): which rules leave out the subfolder of the pool «master» at a source\'s top (as Kopia 0.23.1 does); never one that leaves out everything anyway',
+        array_slice($all, 0, 12), $takes('master', $all));
+    same('pool names (2.86.3): … and the one below a share in an app\'s or VM\'s source: not a rule read from the top without the share',
+        ['master', 'master/', 'm*/', '**/master/', '**/master/**', '/domains/master/', 'domains/m*/', '**/domains/master/'],
+        $takes('domains/master', ['master', 'master/', 'm*/', '**/master/', '**/master/**', '/master/', '/m*/', '/domains/master/', 'domains/m*/', '**/domains/master/', '/domains/master/x/', '/domains/x/', 'domainsmaster']));
+    $bases = function (string $how, string $more = '', string $in = '') use ($sh, $inv): array {
+        $out = $sh("$how $inv $more DRIFT=(); DRIFT_CODE=(); DRIFT_PARAMS=(); rules_on_bases_say " . ($in ?: 'live drift') . "; echo \"w=\$WARNINGS\"; for i in \"\${!DRIFT_CODE[@]}\"; do printf '%s|%s|%s\\n' \"\${DRIFT[\$i]%%|*}\" \"\${DRIFT_CODE[\$i]%%\$'\\x1f'*}\" \"\${DRIFT_PARAMS[\$i]//\$'\\x1f'/ }\"; done; printf '%s\\n' \"\${WARN_ITEMS[@]//\$'\\x1f'/ }\"");
+        return array_values(array_filter(explode("\n", $out), fn ($l) => $l !== '' && !str_contains($l, 'WARNING')));
+    };
+    $dirs($live, ['master/domains/vm1', 'mother/domains/agentur']);
+    $rules('mast*/', '/Linux/');
+    same('pool names (2.86.3): split, the check - the rule, the pool, what is affected and how to write it', ['w=0', 'warn|rule_takes_base|name=domains rule=mast*/ base=master example=/folder/mast*/'], $bases($split));
+    same('pool names (2.86.3): in one piece the same rule fits folders only - nothing said', ['w=0'], $bases($single));
+    $dirs("$root/domains", ['master/Linux', 'mother/agentur']);
+    same('pool names (2.86.3): the run - a warning with the same code, from what Kopia is about to read', ['w=1', 'rule_takes_base name=domains rule=mast*/ base=master example=/folder/mast*/'],
+        $bases($split, 'SHARE_MOUNTED[domains]=split;', 'mounted warn'));
+    $rules('/Linux/');
+    $glob = 'KOPIA_IGNORE=( .DS_Store "mo*er/" );';
+    same('pool names (2.86.3): a rule for all doesn\'t hold for a share with rules of its own - nothing said', ['w=0'], $bases($split, $glob));
+    $ini1 = (string) file_get_contents("$tmp/s.ini");
+    file_put_contents("$tmp/s.ini", "[general]\nmount_root = $root\n[kopia]\nenabled = yes\n[share \"domains\"]\nmode = kopia\nkopia_known = *\n[vm \"agentur\"]\nkopia = yes\nfolder = domains/agentur\n"
+        . "[vm \"own\"]\nkopia = yes\nfolder = domains/agentur\nkopia_ignore = mother/\n");
+    $items = $glob . ' PLAN_KITEMS=( "vm|agentur|agentur" "vm|own|own" );';
+    same('pool names (2.86.3): … without any it does: said once per pool with the names; a VM\'s own rule with its folder\'s path; only where something of it lies',
+        ['w=0', 'warn|rule_all_takes_base|names=agentur rule=mo*er/ base=mother example=/folder/mo*er/', 'warn|rule_takes_base|name=own rule=mother/ base=mother example=/domains/agentur/mother/'], $bases($split, $items));
+    file_put_contents("$tmp/s.ini", "[general]\nmount_root = $root\n[kopia]\nenabled = yes\n[share \"domains\"]\nmode = kopia\nkopia_known = *\n[vm \"agentur\"]\nkopia = yes\nfolder = films/agentur\n");
+    same('pool names (2.86.3): … a share without a rule of its own', ['w=0', 'warn|rule_all_takes_base|names=domains rule=mo*er/ base=mother example=/folder/mo*er/'], $bases($split, $glob));
+    same('pool names (2.86.3): a sleeping pool is not looked at', ['w=0'], $bases("printf '[\"mother\"]\\nname=\"mother\"\\nspundown=\"1\"\\n' >$tmp/fake/asleep.ini; UB_DISKS_INI=$tmp/fake/asleep.ini; $split", $glob));
+    file_put_contents("$tmp/s.ini", $ini1);
+    check('pool names (2.86.3): the run says it before the first upload, with tonight\'s new folders known',
+        (bool) preg_match('/\n    new_local_run\n    rules_on_bases_say mounted warn[^\n]*\n[^\n]*\n    for ko in /', (string) file_get_contents(OFFICE_DIR . '/backup/backup.sh')));
+    $bad = [];
+    foreach (['en', 'de', 'it', 'fr', 'es'] as $lg) {
+        $l = json_decode((string) file_get_contents(OFFICE_WEB . "/desks/backup/lang/$lg.json"), true) ?: [];
+        foreach (['drift_code.', 'warn_code.', 'notify_item.'] as $kind) {
+            foreach (['rule_takes_base' => ['name', 'base'], 'rule_all_takes_base' => ['names', 'base']] as $k => $need) {
+                foreach ($kind === 'notify_item.' ? $need : [...$need, 'rule', 'example'] as $ph) {
+                    str_contains((string) ($l[$kind . $k] ?? ''), '{' . $ph . '}') || $bad[] = "$lg $kind$k {{$ph}}";
+                }
+            }
+        }
+        str_contains((string) ($l['drift_code.rule_all_takes_base'] ?? ''), trim((string) preg_replace('/\(.*/u', '', (string) ($l['setup.p_ignore'] ?? '?')))) || $bad[] = "$lg: the list's title";
+    }
+    same('pool names (2.86.3): the words x5 name the rule, the pool, what is affected, the remedy and the list as the setup calls it', [], $bad);
+
+    // the page's share row: the rules for all only where Kopia reads them
+    $own = fn (string $more, string $share = 'films') => backupShareOwnRules(backupReadSettings((function () use ($tmp, $more): string {
+        file_put_contents("$tmp/own.ini", "[general]\ndumps_share = Office\n[kopia]\nignore = .DS_Store\n$more");
+        return "$tmp/own.ini";
+    })()), $share, "$tmp/ownstate");
+    exec('rm -rf ' . escapeshellarg("$tmp/ownstate"));
+    @mkdir("$tmp/ownstate");
+    $f = "[share \"films\"]\nmode = kopia\n";
+    same('rules of its own: none - the user\'s - an app\'s folder with a source of its own in it - another share\'s - the backup place with such an app - on two pools with a rule for all read from the top (not known), with none',
+        [false, true, true, false, true, null, false],
+        [$own($f), $own("{$f}kopia_ignore = /a/\n"), $own("{$f}[app \"x\"]\nkopia = yes\nfolder = films/x\n"), $own("{$f}[app \"x\"]\nkopia = yes\nfolder = appdata/x\n"),
+         $own("[app \"x\"]\nkopia = yes\nfolder = appdata/x\n", 'Office'), $own("ignore = /tmp/\n{$f}locations = cache, disk1\n"), $own("ignore = **/tmp/\n{$f}locations = cache, disk1\n")]);
+    file_put_contents("$tmp/ownstate/kept-local.json", json_encode(['folders' => [['share' => 'films', 'folder' => 'a', 'rules' => ['/a/']]]]));
+    same('rules of its own: … a folder the engine keeps local', [true, false], [$own($f), $own("[share \"b\"]\nmode = kopia\n", 'b')]);
+    $js = (string) file_get_contents(OFFICE_WEB . '/desks/backup/desk.js');
+    check('rules of its own: the page shows the rules for all only where they hold, else says that they don\'t', str_contains($js, "s.own_rules === false) add(T('pd.inherited'), rules(inherited))") && str_contains($js, "T('pd.inherited_not')"));
     file_put_contents("$tmp/s.ini", $ini0);
     $tree('split');
 
@@ -11468,7 +11533,7 @@ SH);
     $st = json_decode((string) @file_get_contents("$st0/new-local.json"), true);
     $ks = json_decode((string) @file_get_contents("$st0/kept-local.json"), true);
     same('kept (2.38): state - new-local.json only the new app\'s folder; kept-local.json the local app\'s two with their rules',
-        [[['appdata', 'newappdir']], [['appdata', 'locnew', ['/locnew/']], ['appdata', 'locold', ['/locold/']]], '2.86.2'],
+        [[['appdata', 'newappdir']], [['appdata', 'locnew', ['/locnew/']], ['appdata', 'locold', ['/locold/']]], '2.86.3'],
         [array_map(fn ($f) => [$f['share'], $f['folder']], $st['folders'] ?? []), array_map(fn ($f) => [$f['share'], $f['folder'], $f['rules']], $ks['folders'] ?? []), $ks['version'] ?? null]);
     $notes = (string) @file_get_contents("$tmp/fake/notify.log");
     check('kept (2.38): one notification - only the new app\'s folder', substr_count($notes, "\n") === 1 && str_contains($notes, 'appdata/newappdir') && !str_contains($notes, 'locnew') && !str_contains($notes, 'locold'), $notes);
@@ -11578,7 +11643,7 @@ SH);
     $sh("$runK CFG[app|loc|kopia]=yes; drift_check_new_local; new_local_run");
     $hj = json_decode((string) @file_get_contents("$st0/new-healed.json"), true);
     same('healing (2.86.1): the rules an earlier run left behind on folders that go to Kopia are taken away - only those; the share noted, the log says which',
-        ['exec -u 0 kopia kopia --no-progress policy set root@kopia:/uso/appdata --remove-ignore /b/ --remove-ignore /locold/', ['appdata'], '2.86.2', 1],
+        ['exec -u 0 kopia kopia --no-progress policy set root@kopia:/uso/appdata --remove-ignore /b/ --remove-ignore /locold/', ['appdata'], '2.86.3', 1],
         [$calls(), $hj['shares'] ?? null, $hj['version'] ?? null,
          preg_match('#an earlier run left behind.*: /b/ /locold/$#m', (string) @file_get_contents("$tmp/run.log"))], (string) @file_get_contents("$tmp/run.log"));
     $sh("$runK CFG[app|loc|kopia]=yes; drift_check_new_local; new_local_run");
@@ -13706,9 +13771,9 @@ function testDataTrust(): void
         [$e1, $e2, str_contains($err1, "REFUSED: $tmp/nobody is not root's own"), str_contains($err2, 'REFUSED'),
          array_values(array_diff(scandir("$tmp/nobody"), ['.', '..'])), str_contains((string) @file_get_contents("$tmp/notified"), 'alert')]);
     $ver = fn (string $f) => preg_match('/Version (\d+(?:\.\d+)+)/', (string) file_get_contents(OFFICE_DIR . "/backup/$f"), $m) ? $m[1] : null;
-    same('data trust: the engine\'s version 2.86.2 everywhere it is named', ['2.86.2', '2.86.2', true, true],
-        [$ver('backup.sh'), $ver('setup.sh'), str_contains((string) file_get_contents($lib), 'UB_VERSION="2.86.2"'),
-         str_contains((string) file_get_contents(OFFICE_DIR . '/backup/README.md'), '- **2.86.2** –')]);
+    same('data trust: the engine\'s version 2.86.3 everywhere it is named', ['2.86.3', '2.86.3', true, true],
+        [$ver('backup.sh'), $ver('setup.sh'), str_contains((string) file_get_contents($lib), 'UB_VERSION="2.86.3"'),
+         str_contains((string) file_get_contents(OFFICE_DIR . '/backup/README.md'), '- **2.86.3** –')]);
     // 2.81 (B42): a run with settings.ini gone ends with a code the office says in its own words - never the script's name
     $gone = $mk('nosettings', 0700);
     @unlink("$tmp/notified");
@@ -15261,7 +15326,7 @@ SH);
 
     // --- --about keeps interface 1
     $about = json_decode((string) shell_exec('bash -c ' . escapeshellarg("$env; bash " . escapeshellarg(OFFICE_DIR . '/backup/backup.sh') . ' --about')), true) ?: [];
-    same('partner phase: --about - interface 1, version 2.86.2', [1, '2.86.2'], [$about['interface'] ?? null, $about['version'] ?? null]);
+    same('partner phase: --about - interface 1, version 2.86.3', [1, '2.86.3'], [$about['interface'] ?? null, $about['version'] ?? null]);
 
     // --- setup.sh: the plan lists the partners (from the Team Lead's pairs; never connects) and per unit whether it can travel
     $settings(0);
@@ -16130,7 +16195,7 @@ SH);
         [['UnraidSecretaryOffice' => 'ok:', 'app:c2' => 'skipped:asleep', 'appdata' => 'ok:', 'media' => 'skipped:asleep'], ['share:appdata' => 'skipped:unreachable', 'share:media' => 'skipped:asleep']],
         [$kr, $pr], json_encode($res));
     same('asleep skip 2.80: results.json - v 1, the engine, this run; a good upload\'s good is its time, a skipped one has none yet',
-        [1, '2.86.2', $s['run'] ?? null, $res['kopia']['appdata']['time'] ?? -1, 0],
+        [1, '2.86.3', $s['run'] ?? null, $res['kopia']['appdata']['time'] ?? -1, 0],
         [$res['v'] ?? null, $res['engine'] ?? null, $res['run'] ?? null, $res['kopia']['appdata']['good'] ?? null, $res['kopia']['media']['good'] ?? null]);
     check('asleep skip: the log - one line for the pool', str_contains($l, 'ZFS hazel: asleep - left out this run (asleep_pools = skip)') && substr_count($l, 'ZFS hazel: asleep - left out') === 1, $l);
     check('asleep skip: last-run asleep=4, history asleep.units 4', str_contains((string) @file_get_contents("$data/state/last-run"), "asleep=4\n") && ($lastHistory()['asleep']['units'] ?? null) === 4);
@@ -16207,7 +16272,7 @@ SH);
 
     // --- --about keeps interface 1
     $about = json_decode((string) shell_exec('bash -c ' . escapeshellarg("$env; bash " . escapeshellarg(OFFICE_DIR . '/backup/backup.sh') . ' --about')), true) ?: [];
-    same('asleep: --about - interface 1, version 2.86.2', [1, '2.86.2'], [$about['interface'] ?? null, $about['version'] ?? null]);
+    same('asleep: --about - interface 1, version 2.86.3', [1, '2.86.3'], [$about['interface'] ?? null, $about['version'] ?? null]);
 
     // --- setup.sh: the plan carries the key and what sleeps right now; Apply writes the key
     $setup = fn (string $args) => (string) shell_exec('bash -c ' . escapeshellarg("$env UB_SIZE_TIMEOUT=0 UB_EXPLAIN=0; bash " . escapeshellarg(OFFICE_DIR . '/backup/setup.sh') . " $args </dev/null") . ' 2>&1');
@@ -49394,8 +49459,8 @@ function testRestoreMoveGuide(): void
     file_put_contents("$tmp/server/settings.ini", str_replace('enabled = yes', 'enabled = no', (string) file_get_contents("$tmp/server/settings.ini")));
     same('move guide: Kopia switched off there - no VM\'s own source counts', [false, []], [rsPackageSettings("$tmp/server", $vmp)['kopia'], rsPackageSettings("$tmp/server", $vmp)['vm_kopia']]);
     // an offsite source without the disk brings an empty VM back: a disk in a folder that isn't in it, a rule that could fit one
-    $goes = function (string $own = '', string $global = '', ?array $pk = null) use ($tmp, $vmp): bool {
-        file_put_contents("$tmp/server/settings.ini", "[kopia]\nenabled = yes\nignore = .DS_Store\nignore = ._*\nignore = *@eaDir*\nignore = .Recycle.Bin/\n{$global}[share \"domains\"]\nmode = snapshot\n"
+    $goes = function (string $own = '', string $global = '', ?array $pk = null, string $on = '') use ($tmp, $vmp): bool {
+        file_put_contents("$tmp/server/settings.ini", "[kopia]\nenabled = yes\nignore = .DS_Store\nignore = ._*\nignore = *@eaDir*\nignore = .Recycle.Bin/\n{$global}[share \"domains\"]\nmode = snapshot\n" . ($on === '' ? '' : "locations = $on\n")
             . "[share \"isos\"]\nmode = snapshot\n[vm \"Win 11\"]\nkopia = yes\nfolder = domains/Win 11\n$own");
         return (rsPackageSettings("$tmp/server", $pk ?? $vmp)['vm_kopia'] ?? []) === ['Win 11'];
     };
@@ -49405,6 +49470,10 @@ function testRestoreMoveGuide(): void
     same('move guide: … the default rules and those for something else don\'t matter; a disk in another folder, one that is no file, no package: not', [true, true, true, false, false, false, false],
         [$goes(), $goes("kopia_ignore = /domains/Win 11/scratch/\nkopia_ignore = *.tmp\n", "ignore = *.log\nignore = !*.img\nignore = /lost+found/\n"), $goes('', '', [$disk('Win 11', '/mnt/cache/domains/Win 11/a.img', '/mnt/user/domains/Win 11/b/c.img')]),
          $goes('', '', [$disk('Win 11', '/mnt/user/domains/Win 11/a.img', '/mnt/user/isos/Win 11/b.img')]), $goes('', '', [$disk('Win 11', '/dev/zvol/maple/win')]), $goes('', '', [$disk('Win 11')]), $goes('', '', [])]);
+    // the share lay on several pools: its source can be one subfolder per pool, a rule with a pool's name leaves out all that lay there
+    $pool = ['cache/', 'cache', 'ca*/'];
+    same('move guide: … a rule that fits the name of a pool the share lay on: not (its own or a global one); on one pool only it fits nothing there', array_fill_keys($pool, [false, false, true]),
+        array_combine($pool, array_map(fn ($r) => [$goes("kopia_ignore = $r\n", '', null, 'cache, maple'), $goes('', "ignore = $r\n", null, 'cache, maple'), $goes("kopia_ignore = $r\n", '', null, 'maple')], $pool)));
     unlink("$tmp/server/settings.ini");
     same('move guide: only the cfg files — every share «off», Kopia unknown as off', [['appdata', 'domains', 'Filme', 'Fotos Ärger'], ['off'], false, null],
         [array_column(rsPackageSettings("$tmp/server")['shares'], 'name'), array_values(array_unique(array_column(rsPackageSettings("$tmp/server")['shares'], 'mode'))),
@@ -73446,7 +73515,7 @@ function testBackupResults(): void
     $local = json_encode([['key' => 'share:appdata', 'result' => 'ok', 'code' => ''], ['key' => 'share:media', 'result' => 'skipped', 'code' => 'asleep']]);
     [$out, $r] = $run($c, $local);
     $pick = fn (?array $e) => $e === null ? null : [$e['result'], $e['code'], $e['time'], $e['good']];
-    same('results 2.80: written - v 1, the engine, the run that wrote it', ['rc=0', 1, '2.86.2', '20261003-0100', true], [$out, $r['v'] ?? null, $r['engine'] ?? null, $r['run'] ?? null, is_int($r['updated'] ?? null)]);
+    same('results 2.80: written - v 1, the engine, the run that wrote it', ['rc=0', 1, '2.86.3', '20261003-0100', true], [$out, $r['v'] ?? null, $r['engine'] ?? null, $r['run'] ?? null, is_int($r['updated'] ?? null)]);
     same('results 2.80: none yet - the history folded in first: appdata\'s Kopia failed in B, its newest good copy A\'s; the skipped run nothing',
         [['failed', '', 1990, 990], ['ok', '', 995, 995]], [$pick($r['kopia']['appdata'] ?? null), $pick($r['kopia']['app:Emby'] ?? null)]);
     same('results 2.80: this run - docs uploaded, media skipped asleep, films skipped by the array stop (no why)',

@@ -1,6 +1,9 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - backup.sh                     Version 2.86.2 - 2026-12-07
+# unraid-backup - backup.sh                     Version 2.86.3 - 2026-12-08
+#   2.86.3 A rule for folders at any depth ("cache/", "disk*/") that also fits the name of a pool or disk leaves out of Kopia
+#        all that lies there, while the source is one subfolder per pool - the run said ok. Now the check and the run warn, for
+#        shares, apps, VMs and the rules for all (lib/common.sh rules_on_bases_say). What goes offsite doesn't change
 #   2.86.2 Fixed (lib/common.sh kopia_derived_ignores): the backup place's Kopia copy left out the packages of apps and VMs
 #        with a source of their own - on a new server Mr. Restori, who knows only what he finds in the place, didn't list
 #        them. They go with the place too now (Kopia stores the same content once), except for what the item's own rules,
@@ -4878,6 +4881,7 @@ elif [[ "$KOPIA_OK" == "yes" ]]; then
     kopia_mountinfo_load
     # new folders of the shares going to Kopia stay local until the user decided (section 11)
     new_local_run
+    rules_on_bases_say mounted warn      # 2.86.3: a rule that also fits a pool's or disk's name leaves out all that lies there
     # in the plan's order (kopia_order, 2.25): the flash, the apps, then the shares and VMs, the smallest first
     for ko in "${KOPIA_ORDER[@]}"; do
         IFS='|' read -r _ ko_kind ko_item ko_folder _ <<<"$ko"

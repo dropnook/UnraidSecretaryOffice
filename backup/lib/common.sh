@@ -26,7 +26,7 @@
 
 # shellcheck disable=SC2034   # many variables are only used in the scripts
 
-UB_VERSION="2.86.2"
+UB_VERSION="2.86.3"
 UB_NAME="unraid-backup"
 UB_USER_SCRIPT="unraid-secretary-office_backup"   # the User Scripts entry setup.sh offers outside the plugin (was unraid-backup)
 # What the office creates in numbers is named uso-... (Unraid Secretary Office); places keep the long
@@ -2779,11 +2779,114 @@ rules_readings_say() {
     done < <(rules_two_readings "$s" "$2")
     return 0
 }
+# --- A rule for folders at any depth that also fits a pool's or disk's name, said aloud (2.86.3) ---------------------
+# A source put together split holds one subfolder per base ("cache/…", an app's or VM's "<share>/cache/…"). A rule without
+# a slash before its end ("cache/", "disk*/", "**/cache/") fits a folder at any depth, so it fits that subfolder too, and
+# everything that lies on that base stays out of Kopia. The run said ok (up to 2.86.2). Nothing is rewritten here: the check
+# (drift rule_takes_base, rule_all_takes_base) and the run (a warning of the same code) name the rule, the base and what
+# is affected. The list looked at is the one Kopia reads: the source's own, else the global one. A share's own anchored
+# rules are rules_two_readings' ones.
+# rule_takes_dir <rule as Kopia gets it> <folder, its path from the source's top>  -> 0: it leaves that folder out.
+# "*" alone isn't meant: it leaves out everything however the source is put together
+rule_takes_dir() {
+    local r="$1" p="$2" any=""
+    [[ -n "$r" && "$r" != '!'* && "$r" != '#'* ]] || return 1
+    r="${r%/}"; r="${r%'/**'}"
+    while [[ "$r" == '**/'* || "$r" == '/**/'* ]]; do any=1; r="${r#/}"; r="${r#'**/'}"; done
+    [[ -n "${r//[\/*]/}" ]] || return 1
+    # shellcheck disable=SC2053   # patterns on purpose
+    if [[ "${r#/}" == */* ]]; then [[ "$p" == ${r#/} || ( -n "$any" && "$p" == */${r#/} ) ]]
+    elif [[ "$r" == /* ]]; then [[ "$p" != */* && "$p" == ${r#/} ]]
+    else [[ "${p##*/}" == $r ]]; fi
+}
+# rule_example <rule> <folder>  -> the rule written for that one folder: "cache/", "/appdata/x" -> "/appdata/x/cache/"
+rule_example() {
+    local r="$1" end=""
+    [[ "$r" == */ || "$r" == *'/**' ]] && end="/"
+    r="${r%/}"; r="${r%'/**'}"
+    while [[ "$r" == '**/'* || "$r" == '/**/'* ]]; do r="${r#/}"; r="${r#'**/'}"; done
+    printf '%s/%s%s' "$2" "${r#/}" "$end"
+}
+# source_split_dirs <share|app|vm> <name> <folder of its source> <mounted|live>  -> lines "folder of one base|base" of a source
+# put together split, as paths from its top; only where something of the source lies (live: never a sleeping disk)
+source_split_dirs() {
+    local kind="$1" n="$2" f="$3" how="$4" l sh rel b
+    if [[ "$kind" == "share" ]]; then
+        [[ "$(share_layout "$n")" == "split" ]] || return 0
+        while IFS= read -r l; do [[ -d "${l#*|}" ]] && printf '%s|%s\n' "${l%%|*}" "${l%%|*}"; done < <(layout_roots "$n" "$how")
+        return 0
+    fi
+    while IFS='|' read -r sh rel; do
+        [[ -n "$sh" && "$(share_layout "$sh")" == "split" ]] || continue
+        while IFS= read -r b; do
+            if [[ "$how" == "mounted" ]]; then [[ -d "$(item_hostpath "$kind" "$f")/$sh/$b/$rel" ]] || continue
+            else [[ -n "${INV_BASE_PATH[$b]:-}" ]] && ! ub_base_asleep "$b" && [[ -d "${INV_BASE_PATH[$b]}/$sh/$rel" ]] || continue; fi
+            printf '%s/%s|%s\n' "$sh" "$b" "$b"
+        done < <(share_bases "$sh")
+    done < <(kopia_item_parts "$kind" "$n" "$f") | LC_ALL=C sort -u
+    return 0
+}
+# rules_on_bases <share|app|vm> <name> <folder of its source> <mounted|live>  -> lines "own|all<US>rule as written<US>base"
+rules_on_bases() {
+    local kind="$1" n="$2" r x l
+    local -a dirs rules=()
+    mapfile -t dirs < <(source_split_dirs "$@")
+    (( ${#dirs[@]} )) || return 0
+    if [[ -n "$(kopia_want_ignores "$kind" "$n")" ]]; then
+        while IFS=$'\x1f' read -r r x; do
+            [[ "$kind" == "share" ]] && rule_anchored "$r" && continue
+            rules+=( "own"$'\x1f'"$r"$'\x1f'"$x" )
+        done < <(kopia_rule_lines "$kind" "$n" now)
+    else
+        for r in "${KOPIA_IGNORE[@]}"; do rules+=( "all"$'\x1f'"$r"$'\x1f'"$r" ); done
+    fi
+    for x in "${rules[@]}"; do
+        for l in "${dirs[@]}"; do
+            rule_takes_dir "${x##*$'\x1f'}" "${l%%|*}" && printf '%s\x1f%s\n' "${x%$'\x1f'*}" "${l#*|}"
+        done
+    done | LC_ALL=C sort -u
+    return 0
+}
+# rules_on_bases_say <mounted|live> <warn|drift>  - all sources at once: a global rule is said once per base, with the names
+rules_on_bases_say() {
+    local kind n f who r b k t ex
+    local -A names=()
+    local -a keys=()
+    while IFS='|' read -r kind n f; do
+        [[ -n "$kind" ]] || continue
+        while IFS=$'\x1f' read -r who r b; do
+            [[ -n "$who" ]] || continue
+            ex=""
+            if [[ "$who" == "own" ]]; then
+                ex="/folder"; [[ "$kind" == "share" ]] || { ex="$(cfg_list "$kind|$n|folder" | head -n 1)"; ex="/${ex:-folder}"; }
+                ex="$(rule_example "$r" "$ex")"
+            fi
+            k="$who"$'\x1f'"$r"$'\x1f'"$b"$'\x1f'"$ex"; [[ "$who" == "own" ]] && k+=$'\x1f'"$kind:$n"
+            [[ -n "${names[$k]+x}" ]] || keys+=( "$k" )
+            names[$k]+="${names[$k]:+, }$n"
+        done < <(rules_on_bases "$kind" "$n" "$f" "$1")
+    done < <(for n in "${PLAN_KOPIA[@]}"; do printf 'share|%s|\n' "$n"; done; printf '%s\n' "${PLAN_KITEMS[@]}")
+    for k in "${keys[@]}"; do
+        IFS=$'\x1f' read -r who r b ex _ <<<"$k"; n="${names[$k]}"
+        if [[ "$who" == "own" ]]; then
+            t="Kopia: the rule $r of '$n' also fits the name of the pool or disk $b - everything of '$n' that lies there stays out of the offsite backup. If only folders inside were meant, write the rule with the folder's path, for example $ex"
+            if [[ "$2" == "drift" ]]; then drift_add warn "$t" rule_takes_base "" name="$n" rule="$r" base="$b" example="$ex"
+            else warn_code rule_takes_base "$t" name="$n" rule="$r" base="$b" example="$ex"; fi
+        else
+            ex="$(rule_example "$r" "/folder")"
+            t="Kopia: the rule $r for all sources also fits the name of the pool or disk $b - what lies there of these stays out of the offsite backup: $n. If only folders inside were meant, take the rule out of the list for all and write it with the folder's path, for example $ex, where it is meant (a source with a rule of its own no longer has the rules for all)"
+            if [[ "$2" == "drift" ]]; then drift_add warn "$t" rule_all_takes_base "" names="$n" rule="$r" base="$b" example="$ex"
+            else warn_code rule_all_takes_base "$t" names="$n" rule="$r" base="$b" example="$ex"; fi
+        fi
+    done
+    return 0
+}
 # drift_check_rule_readings  - the check's part: per share going to Kopia, on its awake bases
 drift_check_rule_readings() {
     local s
     is_yes "${KOPIA_ENABLED:-no}" || return 0
     for s in "${PLAN_KOPIA[@]}"; do rules_readings_say "$s" live drift; done
+    rules_on_bases_say live drift
     return 0
 }
 
