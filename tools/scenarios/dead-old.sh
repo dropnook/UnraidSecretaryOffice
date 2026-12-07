@@ -34,6 +34,7 @@ readonly ROOT=/mnt/addons/uso-dead
 readonly STAGE=/run/uso-dead-stage
 readonly KIMG=ghcr.io/imagegenius/kopia:latest
 readonly DIMG=mariadb:11
+readonly US=/boot/config/plugins/user.scripts/scripts  # an engine outside the plugin's folder: its setup leaves a User Script here
 
 say() { printf '%s %s\n' "$(date +%T)" "$*"; }
 no() { say "NO: $*"; NO=1; }
@@ -88,6 +89,7 @@ guards() {
     [[ -n $(docker ps -aq --filter name=uso-dead) ]] && no "a container of an earlier run is left"
     [[ -n $(snaps) ]] && no "snapshots of an earlier run are left"
     for l in "$POOL/appdata/$APP" "$POOL/appdata/$KOPIA" "$PLACE/.uso-dead-park" "$VMDIR/.uso-dead-park" "$ROOT" "$W"; do [[ -e $l ]] && no "left over: $l"; done
+    for l in "$US/${PL}_backup" "$US/unraid-backup"; do [[ -e $l ]] && no "a User Script of an office is here, the setup would change it: $l"; done
     mc ls "local/$BUCKET" >/dev/null 2>&1 && no "the bucket $BUCKET is left over"
     [[ -d $PLACE && -f $VMDIR/vdisk1.img ]] || no "no share UnraidSecretaryOffice, or no VM $VM"
     d=$(df --output=avail -B1G "$POOL" | tail -1); ((d >= 15)) || no "only $d GB free on the pool"
@@ -226,6 +228,12 @@ put_back() {        # <note> <folder> <name>: what was moved aside is back
     fi
     [[ -z $was || $(stat -c %i "$2/$3" 2>/dev/null) == "$was" ]] || { say "$2/$3 is not the old one"; return 1; }
 }
+user_script_gone() {    # only the one that starts this test's own tree, and only its two files
+    local d=$US/${PL}_backup
+    [[ -e $d ]] || return 0
+    grep -qxF "exec \"$W/tree/backup/backup.sh\" \"\$@\"" "$d/script" 2>/dev/null || { say "$d is not this test's: it stays"; return 1; }
+    rm -f "$d/script" "$d/name" && rmdir "$d" && sync -f "$US"
+}
 undo() {
     local rc=0 p s m f
     [[ -d $JN ]] || { say "no journal: nothing to undo here"; return 0; }
@@ -237,13 +245,14 @@ undo() {
         while read -r m; do umount "$m" 2>/dev/null || { sleep 2; umount "$m" || rc=1; }; done < <(awk -v a="$ROOT/" -v b="$STAGE" 'index($2, a) == 1 || $2 == b { print $2 }' /proc/mounts | sort -r)
         rmdir "$STAGE" 2>/dev/null
         while read -r s; do zfs destroy "$s" 2>/dev/null || { sleep 3; zfs destroy "$s" || rc=1; }; done < <(snaps)
+        user_script_gone || rc=1
         put_back place "$PLACE" backup || rc=1
         put_back vm "$VMDIR" .uso-backup || rc=1
         for p in "$POOL/appdata/$APP" "$POOL/appdata/$KOPIA" "$ROOT" "$W"; do [[ ! -e $p ]] || gone "$p" || rc=1; done
         ((rc == 0)) || { say "not all undone: the journal stays, call undo again"; return 3; }
         looks > /tmp/uso-dead-looks.after
         if ! diff "$JN/looks.before" /tmp/uso-dead-looks.after > /tmp/uso-dead-looks.diff; then say "NOT AS BEFORE:"; head -20 /tmp/uso-dead-looks.diff; rc=3; fi
-        rm -f /tmp/uso-dead-looks.after
+        rm -f /tmp/uso-dead-looks.after; ((rc == 0)) && rm -f /tmp/uso-dead-looks.diff
         noted agent && (cd / && env -u XDG_RUNTIME_DIR -u SSH_CLIENT -u SSH_CONNECTION -u SSH_TTY -u SSH_AUTH_SOCK setsid bash /usr/local/emhttp/plugins/$PL/scripts/agent.sh start </dev/null >/dev/null 2>&1)
         ((rc == 0)) || { say "the office runs again; the journal stays in $JN for a look"; return 3; }
     fi
