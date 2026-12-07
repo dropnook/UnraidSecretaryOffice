@@ -5741,9 +5741,10 @@ function rsDoKopia(array &$j, int $i): array
         if ($k !== null) {
             // stopped or failed (review piece 3, S2): docker exec hands no signal on to the process inside - the Kopia
             // of this restore is ended in the container BEFORE the target is let go; one that would not end keeps the
-            // disk mounted (the lock goes: a later reader, the array's stop or the next backup deal with it by name)
-            $left = ($out['state'] ?? '') !== 'ok'
-                && !targetKopiaEnd($GLOBALS['rs']['docker'] ?? 'docker', (string) $k['container'], (string) $k['cfg_file'], (string) $s['dest'], 20, $GLOBALS['rs']['target_ctx'] ?? []);
+            // disk mounted (the lock goes: a later reader, the array's stop or the next backup deal with it by name).
+            // Asked after every step, also one that says ok (one look at the container's processes): the client's
+            // exit code is no proof that nothing of it is left.
+            $left = !targetKopiaEnd($GLOBALS['rs']['docker'] ?? 'docker', (string) $k['container'], (string) $k['cfg_file'], (string) $s['dest'], 20, $GLOBALS['rs']['target_ctx'] ?? []);
             if ($left) {
                 logLine("Mr. Restori: the Kopia process of a stopped restore from target {$k['tid']} did not end - its disk stays mounted");
             }
@@ -5782,7 +5783,9 @@ function rsDoKopiaRun(array &$j, int $i, array $s, string $log, ?array $k): arra
     };
     $exit = rsWait($j, [$p], $i, $read)[0];
     $j['steps'][$i]['progress'] = ['line' => $line];
-    return $exit === 0 ? ['state' => 'ok'] : rsFail('kopia_failed', ['snapshot' => $s['snapshot'], 'exit' => $exit], $line);
+    // a stop is never «ok», whatever the client said: `docker exec` ended by a signal leaves with 0 (seen live on
+    // Docker 27, 2026-12-07) while the Kopia inside has restored a part only
+    return $exit === 0 && empty($GLOBALS['rsStop']) ? ['state' => 'ok'] : rsFail('kopia_failed', ['snapshot' => $s['snapshot'], 'exit' => $exit], $line);
 }
 
 /**

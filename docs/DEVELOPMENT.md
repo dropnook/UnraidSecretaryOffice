@@ -1661,6 +1661,9 @@ The same thing has the same word on every desk and text; grammar follows the wor
   `docker exec` hands no signal on, so `rsDoKopia()` ends the Kopia process inside the container before the target is
   let go (`targetKopiaEnd()`: host pids from `docker top` by `--config-file=` and the restore's own folder; INT, TERM
   at 10 s, KILL at 15 s); one that will not end keeps the disk mounted (`rstClose($k, true)`), only the lock goes.
+  A stop never counts as «ok»: `docker exec` ended by a signal leaves with 0 (seen live, USOTest4 2026-12-07 — a
+  stopped fetch was noted as a backup place with a part of its files), so `rsDoKopiaRun()` fails the step whenever a
+  stop is set and the container is asked for leftovers after every target step.
   The step opens its target before it makes anything and fails `target_not_ready` when the plan's container is not
   the one asked now. **Where a target's source lands** (S9, `rsKopiaLive()` with the row): its kind decides — the place
   and the flash are staged only, a share or an own source maps to a live path only from a root of one level, a share

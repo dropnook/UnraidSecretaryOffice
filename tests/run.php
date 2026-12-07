@@ -78742,7 +78742,8 @@ function testRestoreTargetsFlows(): void
         . "*'snapshot list '*' --json') /bin/cat '$tmp/snaps-one.json';;\n"
         . "'show '*) /bin/cat '$tmp/show.json';;\n"
         . "'snapshot restore '*) d=\"\${args[-1]/#\\/uso-restore/$tmp/restore}\"\n"
-        . "  if [[ -f '$tmp/restore-hangs' ]]; then '$tmp/inner/kopia' \"\$@\" >/dev/null 2>&1 & disown; exec sleep 120; fi\n"
+        // ... and its client, ended by a signal, leaves with 0 - as `docker exec` does
+        . "  if [[ -f '$tmp/restore-hangs' ]]; then '$tmp/inner/kopia' \"\$@\" >/dev/null 2>&1 & disown; sleep 120 & trap \"kill \$!; exit 0\" TERM; wait \$!; exit 0; fi\n"
         . "  if [[ -d '$tmp/place-template' ]]; then cp -r '$tmp/place-template' \"\$d\"; else mkdir -p \"\$d\"; fi; echo restored;;\n"
         . "*) exit 9;;\nesac\n");
     foreach (["$tmp/bin/docker", "$tmp/bin/cat", "$tmp/bin/stat", "$tmp/bin/kopia", "$tmp/inner/kopia", "$tmp/sbin/mount", "$tmp/sbin/umount", "$tmp/sbin/sync"] as $bin) {
@@ -78969,14 +78970,15 @@ function testRestoreTargetsFlows(): void
         $GLOBALS['rsBudget'] = hrtime(true) / 1e9 + 1;          // stopped a moment after Kopia has started inside (rsWatch())
         $diskLog();
         $t0 = hrtime(true);
-        $stopped = rsDoKopia($j, 0);
+        $jp = $job($p, '20261207-010203-cccc');          // the place's fetch: stopped, it must never be noted as a place
+        $stopped = rsDoKopia($jp, 0);
         $took = (hrtime(true) - $t0) / 1e9;
         unset($GLOBALS['rsStop'], $GLOBALS['rsStopWhy'], $GLOBALS['rsBudget']);
         $left = trim((string) shell_exec('ps -eo args= | grep -F ' . escapeshellarg("$tmp/inner/kopia") . ' | grep -v grep'));
         same('restore flows (S2): a restore that is stopped - docker exec handed no signal on, so the Kopia process inside the container (found by this target\'s config file and this restore\'s folder) is ended, '
-            . 'first with an interrupt, BEFORE the disk is unmounted; then the target is free',
-            ['failed', 2, '', ['mount noatime,nodev,nosuid,noexec,ro', 'umount'], null, true, true],
-            [$stopped['state'] ?? null, $signals[0] ?? null, $left, $diskLog(), $mounted(), $free(), $took < 15]);
+            . 'first with an interrupt, BEFORE the disk is unmounted; then the target is free. The client\'s exit code 0 (docker exec ended by a signal) is no «ok»: the step failed, no backup place noted',
+            ['failed', 2, '', ['mount noatime,nodev,nosuid,noexec,ro', 'umount'], null, true, true, []],
+            [$stopped['state'] ?? null, $signals[0] ?? null, $left, $diskLog(), $mounted(), $free(), $took < 15, rstRead()['places']]);
         // ... one that will not end: the disk stays mounted
         $inner = proc_open(["$tmp/inner/kopia", "--config-file=/config/uso-ro-$id.config", 'snapshot', 'restore', 'x', '/uso-restore/stay'], [['file', '/dev/null', 'r'], ['file', '/dev/null', 'w'], ['file', '/dev/null', 'w']], $ip);
         usleep(300000);
