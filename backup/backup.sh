@@ -1,6 +1,11 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - backup.sh                       Version 2.92 - 2026-12-07
+# unraid-backup - backup.sh                       Version 2.93 - 2026-12-07
+#   2.93 Unencrypted copies on a USB disk are written (lib/files.sh, target_files_phase): plain files, one dated folder per
+#        unit (share, app, VM, flash) and night, a reflink clone of the last one with tonight's changes in it; retention,
+#        guards, missed files, suspicious losses, a full, pulled or stalled disk: its header. cleanup ends its writers
+#        before the disk is let go (files_stop). --target-forget=<id>: the states of a unit nobody backs up any more
+#        deleted, on the user's word. Without Kopia tonight the apps' and VMs' Kopia sources are not put together.
 #   2.92 The ground for unencrypted copies on a USB disk (kind usb, mode files; lib/common.sh section 14) - nothing writes
 #        them yet: targets.ini knows such a target by fs_uuid and folder (pool_guid is gone), its units are planned without
 #        Kopia and without Docker (copies_any), a run without Kopia (--no-kopia) leaves it in, and the phase loop gives it
@@ -538,6 +543,9 @@
 #                     --kopia-watch does the offsite storage still take writes? -> state/kopia-watch.json (2.68; Kopia's server log only)
 #                     --kopia-accept=<repo>  «yes, this repository is new»: the hold of the Kopia step ends (2.56;
 #                                  since 2.87 also an extra target's, by its recorded repository)
+#                     --target-forget=<id> --unit=<Shares/x|Apps/x|VMs/x|Flash> [--folder=<another server's folder>]
+#                                  (2.93) an unencrypted USB disk: that unit's states deleted (with --folder and no --unit all
+#                                  of it), the disk plugged in; refused while the unit is still backed up. One line of JSON
 #                     --target=<id|main>  a normal run for that target only (2.87): the local part and the partners as
 #                                  ever, Kopia only to that one (main = [kopia] of settings.ini, an id one of targets.ini)
 #   UB_DATA=/path                  another data folder (default <office>/data/unraid-backup)
@@ -580,6 +588,9 @@ for a in "$@"; do
         --no-kopia) UB_SKIP_KOPIA=1 ;;
         --scheduled) UB_SCHEDULED=1 ;;
         --target=*) TGT_ONLY="${a#--target=}" ;;
+        --target-forget=*) UB_MODE="target_forget"; FG_ID="${a#--target-forget=}" ;;
+        --unit=*)   FG_UNIT="${a#--unit=}" ;;
+        --folder=*) FG_FOLDER="${a#--folder=}" ;;
         --about)    jq -nc --arg n "$UB_NAME" --arg v "$UB_VERSION" --argjson i "$UB_INTERFACE" --arg c "$UB_DIR" --arg d "$UB_DATA" \
                         '{name: $n, version: $v, interface: $i, code: $c, data: $d}'; exit 0 ;;
         -h|--help)  usage; exit 0 ;;
@@ -590,7 +601,7 @@ UB_MODE="${UB_MODE:-backup}"
 DRY="${UB_DRY_RUN:-0}"
 UB_SCHEDULED="${UB_SCHEDULED:-0}"      # 2.82: started by the plugin's cron (job.sh) - skip_unset
 SKIPK="${UB_SKIP_KOPIA:-0}"
-case "$UB_MODE" in backup|check|unmount|recover|kopia_count|kopia_lock|kopia_watch|kopia_accept) ;; *) echo "UB_MODE=$UB_MODE is unknown"; exit 2 ;; esac
+case "$UB_MODE" in backup|check|unmount|recover|kopia_count|kopia_lock|kopia_watch|kopia_accept|target_forget) ;; *) echo "UB_MODE=$UB_MODE is unknown"; exit 2 ;; esac
 # 2.87: --target=<id|main> - an id of targets.ini (whatever state it is in tonight), or main; anything else starts nothing
 if [[ -n "$TGT_ONLY" ]]; then
     [[ "$TGT_ONLY" =~ ^([0-9a-f]{8}|main)$ ]] || { echo "--target=$TGT_ONLY: an 8-hex id of targets.ini or main"; exit 2; }
@@ -685,6 +696,7 @@ case "$UB_MODE" in
     check)   LOG_FILE="$UB_LOGS/check-$TSS.log" ;;
     unmount) LOG_FILE="$UB_LOGS/unmount.log" ;;
     recover) LOG_FILE="$UB_LOGS/recover.log" ;;
+    target_forget) LOG_FILE="$UB_LOGS/target-forget.log" ;;
 esac
 [[ "$DRY" == "1" && "$UB_MODE" == "backup" ]] && LOG_FILE="$UB_LOGS/dryrun-$TSS.log"
 # latest.log points at this run's log only once it has the lock (Start, at the end)
@@ -3352,6 +3364,7 @@ cleanup() {
         status_phase "aborting"
     fi
     kopia_stop
+    if declare -F files_stop >/dev/null; then files_stop; fi     # 2.93: a copy to an unencrypted USB disk ended, its disk let go
     target_maint_stop                  # 2.87: an extra target's maintenance going on
     partner_stop
     tmp_files_stop                     # 2.85: the future-files find and the run's files in /tmp
@@ -4323,6 +4336,48 @@ run_name_taken() {
 # start of the run holding it from its time); the one that gets it touches it.
 [[ "$UB_MODE" == "backup" && "$DRY" != "1" && "$UB_SCHEDULED" == "1" && ! -f "$UB_SETTINGS" ]] && skip_unset
 exec 9>>"$UB_STATE/lock"
+# --target-forget (2.93): a unit's states on an unencrypted disk deleted on the user's word (lib/files.sh target_forget) - behind the engine's
+# lock (busy: refused), no run: status.json, history and latest.log stay. It can take long (terabytes): state/target-<id>/forget.json says
+# how it stands {v, id, unit, folder, state: running|done|failed, why, states, left, free_before, free_after, started, finished};
+# the same as one line of JSON on stdout ({ok, why, ...}), the log's lines go to stderr. Stopped or the array going: the disk let
+# go, the rest at the next try or run
+if [[ "$UB_MODE" == "target_forget" ]]; then
+    FG_ID="${FG_ID:-}"; FG_UNIT="${FG_UNIT:-}"; FG_FOLDER="${FG_FOLDER:-}"; FG_STATE=""
+    exec 3>&1 1>&2
+    forget_say() { # forget_say <state> [why]
+        local d="$UB_STATE/target-$FG_ID" tmp j
+        j="$(jq -nc --arg id "$FG_ID" --arg unit "$FG_UNIT" --arg folder "$FG_FOLDER" --arg state "$1" --arg why "${2:-}" --argjson n "${FG_N:-0}" --argjson left "${FG_LEFT:-0}" \
+            --argjson before "${FG_BEFORE:-0}" --argjson after "${FG_AFTER:-0}" --argjson t0 "$STARTED_AT" --argjson t1 "$(date +%s)" \
+            '{v: 1, id: $id, unit: $unit, folder: $folder, state: $state, why: (if $why == "" then null else $why end), states: $n, left: $left,
+              free_before: $before, free_after: $after, started: $t0, finished: (if $state == "running" then null else $t1 end)}')"
+        if [[ -d "$d" && "${2:-}" != "busy" ]]; then tmp="$d/.forget.json.$$"; printf '%s\n' "$j" >"$tmp" && mv -fT -- "$tmp" "$d/forget.json"; fi
+        [[ "$1" == "running" ]] || jq -c '{ok: (.state == "done")} + .' <<<"$j" >&3
+        FG_STATE="$1"
+    }
+    forget_exit() {
+        CLEANUP_DONE="yes"
+        files_stop
+        [[ "$FG_STATE" != "running" ]] || forget_say failed "$( [[ "$ARRAY_STOP" == "yes" ]] && echo array_stopping || echo stopped)"
+        ub_holder_clear
+    }
+    [[ "$FG_ID" =~ ^[0-9a-f]{8}$ ]] && declare -F target_forget >/dev/null || { forget_say failed target; exit 2; }
+    flock -n 9 || { forget_say failed busy; exit 0; }
+    load_settings >/dev/null 2>&1 || { forget_say failed no_settings; exit 0; }
+    targets_load
+    in_list "$FG_ID" "${TGT_IDS[@]}" && [[ -z "${TGT_PROBLEM[$FG_ID]:-}" ]] && target_files "$FG_ID" || { forget_say failed target; exit 0; }
+    touch "$UB_STATE/lock"
+    ub_holder_write backup target_forget "$TS" "$STARTED_AT"
+    UB_MODE="backup"; CLEANUP_ARMED="yes"
+    trap forget_exit EXIT
+    trap 'exit 143' INT TERM HUP
+    log "===================== $UB_NAME $UB_VERSION - target-forget $TS: ${FG_UNIT:-everything} ${FG_FOLDER:+in $FG_FOLDER }on '${TGT[$FG_ID|name]:-$FG_ID}' ====================="
+    mkdir -p -m 0700 "$UB_STATE/target-$FG_ID" 2>/dev/null
+    forget_say running
+    target_forget "$FG_ID" "$FG_UNIT" "$FG_FOLDER"; fg_rc=$?
+    files_stop                          # the disk let go first: «done» means that it may be unplugged
+    if (( fg_rc == 0 )); then forget_say done; else forget_say failed "${FG_WHY:-disk_error}"; fi
+    exit 0
+fi
 if [[ "$UB_MODE" == "unmount" ]]; then
     # by hand (the office's «Unmount», a terminal) its log is the newest; from the plugin's array-stop hook
     # (UB_KEEP_LATEST=1, 2.25) latest.log stays the last run's - for the office and Ms. Protocolli
@@ -4741,6 +4796,7 @@ for pool in "${!BY_POOL[@]}"; do
         err "ZFS snapshot on pool '$pool' failed"; ZFS_FAILED[$pool]=1
     fi
 done
+SNAPS_AT="$(date +%s)"                             # 2.93: what a state on an unencrypted disk says it is from
 SNAPS_TAKEN="yes"                                  # 2.80: ZFS's are taken (btrfs: BTRFS_TRIED, one base after the other)
 if [[ "$PLAN_FLASH" == "snapshot" ]]; then
     zfs snapshot "$FLASH_DATASET@$SNAP_NAME" 2>>"$LOG_FILE" \
@@ -4787,6 +4843,8 @@ if [[ "$KOPIA_OK" == "yes" ]] || targets_any_ok; then
         else warn "Share '$s' could not be mounted - the apps' and VMs' parts in it are left out"; fi
     done
     for it in "${PLAN_KITEMS[@]}"; do
+        # 2.93: only for Kopia - an unencrypted disk puts its sources together itself (files_source)
+        [[ "$KOPIA_OK" == "yes" ]] || targets_kopia_ok || break
         IFS='|' read -r it_t it_n it_f <<<"$it"
         if mount_item "$it_t" "$it_n" "$it_f"; then log "  .${it_t}s/$it_f ($it_t '$it_n': ${ITEM_PARTS[$it_t:$it_n]} part(s))"
         else err "The Kopia source of $it_t '$it_n' could not be put together - it is not backed up"; fi

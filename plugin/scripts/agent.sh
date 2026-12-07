@@ -537,8 +537,20 @@ restored_release() {
 #     orphan of a killed run) - else left mounted too. The mount folder stays after a detach.
 # A disk left mounted here keeps nothing of the array busy (a USB disk under /mnt/addons, RAM); the engine's next run
 # lets it go (targets_stale_release). Nothing mounted there - nothing done (one read of /proc/mounts).
+# target_writers <mount> -> the processes that carry the mount, or something below it, in their arguments (rsync, cp, rm, sync)
+target_writers() {
+    local d p a
+    for d in /proc/[0-9]*; do
+        p=${d#/proc/}
+        [[ "$p" != "$$" && "$p" != "$BASHPID" ]] || continue
+        while IFS= read -r -d '' a; do
+            [[ "$a" == "$1" || "$a" == "$1"/* ]] && { echo "$p"; break; }
+        done 2>/dev/null <"$d/cmdline"
+    done 2>/dev/null
+    return 0
+}
 targets_release() {
-    local root=$TARGETS_ROOT mnt id ub busy cfg pat n=0
+    local root=$TARGETS_ROOT mnt id ub busy writer p cfg pat n=0
     [[ "$root" == /?* && "$root" != *[[:space:]]* && "$root" != */ ]] || return 0
     while IFS= read -r mnt; do
         mnt=${mnt//\\040/ }
@@ -553,6 +565,15 @@ targets_release() {
         if timeout -k 1 5 umount "$mnt" 2>/dev/null; then
             rmdir "$mnt" 2>/dev/null
             n=$((n + 1))
+            continue
+        fi
+        # an unencrypted disk: rsync, cp or rm of a killed run still at work there holds the writers' lock (backup/lib/files.sh files_lock)
+        # or names the mount in its arguments - a disk is never detached under a writer
+        writer="$ub/state/target-$id/writer"; p=""
+        if [[ "$id" =~ ^[0-9a-f]{8}$ && -f "$writer" && ! -L "$writer" ]] && ! flock -n "$writer" true 2>/dev/null; then p=1
+        elif [[ -n "$(target_writers "$mnt")" ]]; then p=1; fi
+        if [[ -n "$p" ]]; then
+            echo "$(date '+%F %T') array stopping: a copy still writes to the backup target $id - its disk stays mounted ($mnt)" >>"$LOG"
             continue
         fi
         # busy, and nobody holds the target: a Kopia still writing there (its client gone) must never lose its disk

@@ -1,6 +1,7 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - setup.sh                        Version 2.92 - 2026-12-07
+# unraid-backup - setup.sh                        Version 2.93 - 2026-12-07
+#   2.93 (no change here: lib/files.sh, backup.sh)
 #   2.92 An unencrypted USB disk alone takes the shares in mode kopia too (kopia_copies)
 #   2.91 No change here (backup.sh: a USB target's disk gone while Kopia uploads ends that upload)
 #   2.90 The backup place's Kopia policy leaves out this server's working data (lib/common.sh kopia_place_rules, through
