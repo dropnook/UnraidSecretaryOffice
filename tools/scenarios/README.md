@@ -228,6 +228,8 @@ itself is offered or named.
   plugin's folders are saved to `/mnt/cache/.uso-dead/ram` for the case of a restart.
 - **Deleted is only what the room noted** (`dead-room.php made …`) before making it. Anything else it finds stays in the
   park and is reported; the journal stays open.
+- **Everybody can see it:** from the first step until the journal is closed `/tmp/uso-dead-busy` lies on the server, with time,
+  purpose and the command that puts it back; in the room the scenarios' lock is held too.
 - **It refuses to start** with: an open journal or a left-over park, a suite, a scenario, a backup, the mover, an array
   operation, zfs or plugin commands at work, jobs in atd's queue, one of the office's cron jobs due within 45 minutes,
   the VM service on, a paused container, the USO network, steered fans, a mounted snapshot (renaming its dataset can panic

@@ -31,7 +31,7 @@ const J = '/boot/config/plugins/uso-dead';              // the journal
 const PLUG = 'unraid-secretary-office';
 const PARK_DS = 'uso-dead-park';                        // <pool>/uso-dead-park: never mounted
 const PARK_DIR = '.uso-dead';                           // /mnt/<disk>/.uso-dead: a dot folder is no share
-const NOTE = '/tmp/USO-DEAD-ROOM-IN-USE.txt';
+const NOTE = '/tmp/uso-dead-busy';                      // for everybody who looks whether this server is free
 const CHAIN = 'USO-DEAD';
 /** What the plugin has in RAM, and where it waits: beside its place, under a name that Unraid doesn't look at. */
 const RAM_HOMES = [
@@ -433,7 +433,7 @@ function list_tmp(string $file): int
 function tmp_missing(string $file): array
 {
     $out = [];
-    $own = '~^(emhttp(/|$)|plugins(/|$)|notifications(/|$)|usod|php|sess_|USO-DEAD-ROOM|uso-scenarios\.lock$|uso-dead|user\.scripts|fix\.common|dynamix|\.s\.|tmux-|community\.applications(/|$))~';
+    $own = '~^(emhttp(/|$)|plugins(/|$)|notifications(/|$)|usod|php|sess_|uso-scenarios\.lock$|uso-dead|user\.scripts|fix\.common|dynamix|\.s\.|tmux-|community\.applications(/|$))~';
     $grows = '~(\.lock|\.pid|\.log|\.out)$~';           // must be there, may have changed
     foreach (gzfile(p($file)) ?: [] as $l) {
         [$mode, $size, $mtime, $path] = explode(' ', rtrim($l, "\n"), 4);
@@ -882,6 +882,7 @@ function cmd_leave(): int
             $before = json_decode($text, true);
             say('the inventory after (all quiet)');
             until(60, static fn(): bool => inventory_shares() === ($before['share'] ?? []));
+            roots_back($h);                              // once more: Apply can still be at work when emcmd is back
             $after = json_decode((string) json_encode(inventory_quiet(), JSON_INVALID_UTF8_SUBSTITUTE), true);
             if ($rebooted) {                             // the counters of writes start anew with each boot; the rest of the line still counts
                 foreach (array_keys($before['usb'] ?? []) as $k) { if (str_ends_with($k, ' written')) { unset($before['usb'][$k], $after['usb'][$k]); } }
@@ -1089,7 +1090,8 @@ function close_journal(array $h, array $steps, array $d): int
             $m = $made['ds ' . explode('/', $ds)[0] . "/$name"] ?? null;
             if ($m === null || (int) $x['creation'] < (int) $m['at'] - 5) { $left[] = $ds; continue; }
             ds_free();
-            must(['zfs', 'destroy', '-r', $ds], 300); point('close:ds');
+            $o = ''; if (!until(30, static function () use ($ds, &$o): bool { [$c, $o] = run(['zfs', 'destroy', '-r', $ds], 300); return $c === 0 || ds_guid($ds) === ''; })) { throw new Stop("zfs destroy $ds: " . trim(substr($o, 0, 300))); }
+            point('close:ds');
         }
         if (ds_guid($s['ds']) !== '' && run(['zfs', 'destroy', $s['ds']])[0] !== 0) { $left[] = $s['ds']; }
         point('close:park');
