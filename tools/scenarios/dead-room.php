@@ -157,6 +157,8 @@ function ini(string $path): array
 }
 function var_ini(string $key): string { return ini('/var/local/emhttp/var.ini')[''][$key] ?? ''; }
 function emcmd(string $q): void { [$c, $o] = run(['emcmd', $q], 60); if ($c !== 0) { throw new Stop("emcmd $q: " . trim(substr($o, 0, 200))); } }
+/** Through bash: Unraid's script begins with «#/bin/bash», without the «!», and only a shell starts such a file. */
+function update_cron(): void { must(['bash', '/usr/local/sbin/update_cron'], 60); }
 function boot_id(): string { return trim((string) @file_get_contents(p('/proc/sys/kernel/random/boot_id'))); }
 
 /** @return list<string> array disks and pools mounted under /mnt (cache, disk1 …) */
@@ -744,7 +746,7 @@ function park(string $pool, array $disks, array $all, string $wall, int $port, $
     move('flash', $f . PLUG . '.plg', J . '/park/' . PLUG . '.plg');                 // first: without it a boot installs nothing
     move('flash', $f . PLUG, J . '/park/' . PLUG);
     foreach (RAM_HOMES as $home => $park) { if (there($home)) { move('ram', $home, $park); } }
-    must(['update_cron'], 60); point('cron:updated');
+    update_cron(); point('cron:updated');
 
     say('parked: the settings of the shares and the app templates');
     foreach (['/boot/config/plugins/dockerMan/templates-user' => 'templates-user', '/boot/config/shares' => 'shares'] as $dir => $n) {
@@ -871,7 +873,7 @@ function cmd_leave(): int
         $left = put_back($steps, $h, $rebooted);
         if ($rebooted) { ram_homes_back($steps, $h); }
         emcmd('cmdStatus=Apply');
-        must(['update_cron'], 60);
+        update_cron();
         roots_back($h);
         $q = of($steps, 'quiet');
         if ($q) {

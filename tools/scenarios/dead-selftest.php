@@ -99,7 +99,9 @@ function sandbox_run(array $cmd): ?array
         case 'sync': case 'atq': return [0, $c === 'atq' ? ($s['atq'] ?? '') : ''];
         case 'ip': return [0, "2: br0    inet 192.0.2.4/24 scope global br0\n"];
         case 'blkid': return [0, "c0ffee-usb\n"];
-        case 'update_cron':
+        case 'update_cron': return [127, 'could not start update_cron'];       // Unraid's own begins with «#/bin/bash»: only a shell starts it
+        case 'bash':
+            if (($a[0] ?? '') !== '/usr/local/sbin/update_cron') { return null; }
             $t = ''; foreach (glob(sb('/boot/config/plugins/*/*.cron')) as $f) { $t .= file_get_contents($f); }
             file_put_contents(sb('/etc/cron.d/root'), $t);
             return [0, ''];
@@ -236,7 +238,7 @@ function build(string $root): void
     w('/tmp/uso-other-worker/suite.php', '<?php'); w('/tmp/uso-other-worker/run.log', 'log'); w('/tmp/sparse', '1'); mkdir("$root/tmp/plugins");
     sb_save($s); w('/fake.json', (string) json_encode($s)); $s['docker'] = false; sb_apply($s);
     $f = sb('/mnt/cache/system/docker/containers.json'); file_put_contents($f, json_encode($ct));
-    sandbox_run(['update_cron']); sandbox_run(['env', 'bash', 'agent.sh', 'start']);
+    sandbox_run(['bash', '/usr/local/sbin/update_cron']); sandbox_run(['env', 'bash', 'agent.sh', 'start']);
 }
 function plugin_ram(string $build): void
 {
@@ -258,7 +260,7 @@ function reboot(): void
     foreach (array_keys($s['ds']) as $n) { if (str_contains($n, '/')) { sb_mount($s, $n); } }
     sb_apply($s);
     if (is_file(sb('/boot/config/plugins/' . PL . '.plg'))) { plugin_ram('the release from the flash'); sandbox_run(['env', 'bash', 'agent.sh', 'start']); }
-    sandbox_run(['update_cron']);
+    sandbox_run(['bash', '/usr/local/sbin/update_cron']);
 }
 /** Everything that counts, looked at by the test itself. @return array<string,string> */
 function world(): array
@@ -312,7 +314,7 @@ function live_in_room(): void
     w('/boot/config/plugins/' . PL . '.plg', '<PLUGIN under test>'); w('/boot/config/plugins/' . PL . '/' . PL . '.cfg', 'room'); w('/boot/config/plugins/' . PL . '/agent-watch.cron', "*/5 * * * * room\n");
     w('/boot/config/plugins/dockerMan/templates-user/my-room.xml', 'room');
     plugin_ram('the tree under test'); w('/mnt/addons/UnraidSecretaryOffice/room', 'room');
-    sandbox_run(['env', 'bash', 'agent.sh', 'start']); sandbox_run(['update_cron']);
+    sandbox_run(['env', 'bash', 'agent.sh', 'start']); sandbox_run(['bash', '/usr/local/sbin/update_cron']);
 }
 
 $parts = array_slice($argv, 1);

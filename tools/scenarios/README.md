@@ -262,7 +262,8 @@ the write counter starts anew, so then only the rest of the USB disk's line coun
 
 ```bash
 ssh uso-test4 php /boot/config/plugins/uso-dead/dead-room.php leave      # again and again, also after a restart (array started)
-bash tools/scenarios/dead.sh leave                                       # both servers, from the Mac
+bash tools/scenarios/dead.sh leave                                       # both servers, with this checkout's script
+ssh uso-test4 'php -- leave' < tools/scenarios/dead-room.php             # the same for the room alone, when the copy on the flash has a fault
 ```
 
 On the server itself `HOW-TO-PUT-BACK.txt` in the journal says the same. Never delete the journal: it is the list of what

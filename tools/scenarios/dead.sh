@@ -27,6 +27,7 @@ WANT=app:uso-dead-db,vm:uso-vm-plain
 JROOM=/boot/config/plugins/uso-dead
 TOOLS=/tmp/uso-dead-tools
 ROOMDIR=/tmp/uso-dead-new
+LEAVE=$JROOM/dead-room.php                             # the copy that entered; «dead.sh leave» takes this checkout's: it may hold the repair
 
 say() { printf '%s %s\n' "$(date +%T)" "$*"; }
 on() { local h=$1; shift; ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=8 "$h" "$@"; }
@@ -53,7 +54,7 @@ finish() {
 leave_room() {
     local i rc=3
     for ((i = 0; i < 30; i++)); do
-        on "$NEW" "if [ -f $JROOM/dead-room.php ]; then php $JROOM/dead-room.php leave; else echo 'no journal: nothing is parked'; fi"; rc=$?
+        on "$NEW" "if [ -f $JROOM/dead-room.php ]; then php $LEAVE leave; else echo 'no journal: nothing is parked'; fi"; rc=$?
         ((rc == 0)) && { open_room=''; return 0; }
         case $rc in 255|2) sleep 20 ;; *) break ;; esac  # the connection broke, or an enter that outlived its connection is still at work
     done
@@ -69,7 +70,7 @@ locks_take() {      # old new | new
 }
 send() {            # <host> <folder> <file…>
     local h=$1 d=$2; shift 2
-    on "$h" "rm -rf $d && mkdir -m 700 $d" && COPYFILE_DISABLE=1 tar -C "$here" -cf - "$@" | on "$h" "tar -C $d -xf -"
+    on "$h" "rm -rf $d && mkdir -m 700 $d" && COPYFILE_DISABLE=1 tar --no-xattrs -C "$here" -cf - "$@" | on "$h" "tar -C $d -xf -"
 }
 send_tree() { git -C "$repo" archive --format=tar "$3" | on "$1" "mkdir -p $2/tree && tar -C $2/tree -xf -"; }
 
@@ -164,6 +165,7 @@ case ${1:-} in
     leave)
         locks_take old new
         open_room=1
+        room_tools && LEAVE=$ROOMDIR/dead-room.php
         send "$OLD" "$TOOLS" dead-old.sh || end 3 "$OLD is not reachable"
         open_old=1 open_target=1; exit 0 ;;
     check) check "${2:?run folder}" ;;
