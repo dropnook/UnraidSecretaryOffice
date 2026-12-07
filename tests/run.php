@@ -7398,7 +7398,9 @@ const fin = e.progressPanel();
 out.finished = [texts(fin.children.find((c) => /total/.test(c.cls || ''))), fin.children.find((c) => c.cls === 'jo-prog-rows').children.map((r) => texts(r.children[0]))];
 out.summary = [e.runSummary({ tool: 'embycache', mode: 'run', result: 'stopped', why: 'user', status: { result: 'stopped', cleanup: {}, fill: {} } }),
   e.runSummary({ tool: 'embycache', mode: 'run', result: 'stopped', why: 'mover', status: { result: 'stopped', cleanup: {}, fill: {} } }),
-  e.runSummary({ tool: 'gather', mode: 'run', result: 'stopped', why: 'user', status: { result: 'stopped', folders_done: 2, folders: 5 } })].map((t) => t.split(' · ')[0]);
+  e.runSummary({ tool: 'gather', mode: 'run', result: 'stopped', why: 'user', status: { result: 'stopped', folders_done: 2, folders: 5 } }),
+  e.runSummary({ tool: 'gather', mode: 'run', result: 'stopped', why: 'array', status: { result: 'stopped', folders_done: 2, folders: 5 } }),
+  e.runSummary({ tool: 'gather', mode: 'run', result: 'stopped', why: 'watching', who: [], status: { result: 'stopped', folders_done: 2, folders: 5 } })].map((t) => t.split(' · ')[0]);
 process.stdout.write(JSON.stringify(out));
 JS);
     $o = json_decode((string) shell_exec(escapeshellarg($node) . ' ' . escapeshellarg("$tmp/t.js") . ' ' . escapeshellarg(OFFICE_WEB . '/desks/jack/desk.js') . ' 2>&1'), true);
@@ -7421,7 +7423,7 @@ JS);
         [['progress.back', 'progress.files {"done":2,"n":2} · progress.bytes {"done":"300 B","size":"300 B"} · progress.took {"time":"progress.min_secs {\"m\":1,\"s\":20}"}'],
          ['Kids', 'progress.files {"done":1,"n":1} · progress.bytes {"done":"100 B","size":"100 B"} · progress.took {"time":"progress.secs {\"s\":45}"}']]], $o['finished'] ?? null);
     same('progress page: a run stopped on the user\'s wish says so (not the mover\'s words); the gather\'s too',
-        ['stopped_user_summary', 'stopped_mover_summary', 'gather_stopped_user {"done":2,"total":5}'], $o['summary'] ?? null);
+        ['stopped_user_summary', 'stopped_mover_summary', 'gather_stopped_user {"done":2,"total":5}', 'stopped_array_summary', 'gather_stopped {"done":2,"total":5}'], $o['summary'] ?? null);
     same('progress page: the time left — only the total says it follows; under a minute; whole minutes up',
         ['progress.eta_first', '', 'progress.eta_soon', 'progress.eta {"time":"dur1560"}'], $o['eta'] ?? null);
     hardeningRm($tmp);
