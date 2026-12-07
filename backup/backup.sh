@@ -1,10 +1,15 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - backup.sh                     Version 2.86.1 - 2026-12-06
+# unraid-backup - backup.sh                     Version 2.86.1 - 2026-12-07
 #   2.86.1 Fixed (new folders, lib/common.sh new_local_run): a run that could not align a share's Kopia policy (the share
 #        skipped, not mounted, Kopia refusing the rules) forgot the note of a folder decided since - new-local.json's and,
 #        after a refusal, kept-local.json's - so its ignore rule stayed in the policy for good. The notes stay until a run
 #        has aligned the policy; once per share a run takes away what an earlier one left behind (state/new-healed.json).
+#        Fixed (ignore rules, lib/common.sh rule_for_layout): kopia_ignore is relative to the share, Kopia reads a rule
+#        from its source's top - a share that became one subfolder per base (split) sent everything its rules left out,
+#        a VM with a source of its own twice. The rules get the shape tonight's source needs (per base when split); the
+#        run sets them right before a share's, app's or VM's upload and takes the other layout's shapes away in the same
+#        change (layout_policy_align) - Kopia refusing: not uploaded. No snapshot is deleted.
 #   2.86 A run that waited for a live fetch of the office's Jack Streamer says so (UB_ORDER "waited_live:<seconds>",
 #        lib/common.sh order_load): status.json and history "order" {code: waited_live, seconds}, one log line.
 #   2.85 A stop by signal ends the future-files find and removes the run's files in /tmp (lib/common.sh tmp_files_stop in
@@ -4781,6 +4786,12 @@ kopia_item_one() {
         err "Kopia does not see the mount: $missing- check that the mapping is 'Read Only - Slave'"
         kopia_skip "$key"; return 0
     fi
+    # 2.86.1: its own ignore rules in the shape tonight's source needs (a part in a share mounted split lies below
+    # <share>/<base>/) - never uploaded with them not in force
+    if ! layout_policy_align "$t" "$n" "$cp"; then
+        err "Kopia: $t '$n' skipped - its ignore rules could not be set for how its source is put together now; what they leave out would have gone offsite (see $LOG_FILE)"
+        kopia_skip "$key"; return 0
+    fi
     # 2.80: the shares its parts lie in that are mounted split (<share>/<base>/<path> in its source) - said as a tag
     while IFS='|' read -r sh _; do [[ -n "$sh" && "${SHARE_MOUNTED[$sh]:-}" == split ]] && split+="$sh"$'\n'; done \
         < <(kopia_item_parts "$t" "$n" "$(item_pkg "$t" "$n")")
@@ -4806,6 +4817,12 @@ kopia_share_one() {
     done < <(share_mount_points "$s")
     if [[ -n "$missing" ]]; then
         err "Kopia does not see the mount: $missing- check that the mapping is 'Read Only - Slave'"
+        kopia_skip "$s"; return 0
+    fi
+    # 2.86.1: the ignore rules in the shape tonight's source needs (lib/common.sh layout_policy_align) - a share put
+    # together differently now (split: one subfolder per base) would otherwise send what its rules leave out
+    if ! layout_policy_align share "$s" "$cp"; then
+        err "Kopia: '$s' skipped - its ignore rules could not be set for how it is put together now (${SHARE_MOUNTED[$s]}); what they leave out would have gone offsite (see $LOG_FILE)"
         kopia_skip "$s"; return 0
     fi
     [[ "${SHARE_MOUNTED[$s]}" == "live" ]] && log "  (live: '$s' is read without a snapshot)"

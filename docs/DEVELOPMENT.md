@@ -1574,7 +1574,11 @@ The same thing has the same word on every desk and text; grammar follows the wor
   never failed; backup place and data folder pools always woken). **The retention never thins a partner's copies or the
   storeroom** (`ub_prune_own`). **Partner phase:** one dataset per unit, `partner_ssh_cmd()` the one place for ssh options,
   never `zfs send -s`; several units of a partner at once only while that moves more (`UB_PARTNER_STREAMS`); what a partner
-  didn't get is a warning in that run (`testPartnerAtOnce`). Fixtures run on the tests' clock (checklist 3).
+  didn't get is a warning in that run (`testPartnerAtOnce`). **Ignore rules are relative to the share in settings.ini and
+  in the office, and have the source's shape in Kopia** (2.86.1): whoever hands a rule to Kopia goes through
+  `kopia_want_ignores` (`rule_for_layout`: one per base when the share is one subfolder per base) — never `cfg_list
+  … kopia_ignore` as written; the run sets them right before each upload (`layout_policy_align`) and never uploads a source
+  whose rules Kopia refused (`testBackupLayoutRules`). Fixtures run on the tests' clock (checklist 3).
 * **Bash under pipefail:** a reader that stops early (`grep -q`, `break`) never reads a line-writing helper through a pipe or
   `< <( )` (SIGPIPE) — use `$( )` (`testBackupEpipe`); a `while … | jq … || fallback` loop never ends on `[[ … ]] && cmd`
   (use `if`).
