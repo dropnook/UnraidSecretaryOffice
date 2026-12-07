@@ -5,6 +5,9 @@
 #   dead.sh all <commit>         the whole test with that commit's tree (a tag, a branch, a commit of this repository)
 #   dead.sh room [<point>]       the room alone: in, and out again. With a point (see dead-selftest.php) «enter» is killed there
 #                                with SIGKILL, then left: the forced interruption. «leave:<point>» kills «leave» there instead
+#   dead.sh hold <commit> [<HH:MM>]   no verdict: the old server as in «all», then the room stays open for a person who plays the
+#                                owner of the dead server, until they are done or until that time (default 02:15). See README.md,
+#                                «A room for a person». Prints READY and the person's folder
 #   dead.sh look                 may it start? on both servers; changes nothing but a folder of its own in /tmp, removed again
 #   dead.sh status               what is open on both servers
 #   dead.sh leave                both servers back as before, after whatever was cut off
@@ -39,6 +42,7 @@ finish() {
     local rc=$? bad=''
     trap - EXIT INT TERM HUP
     trap '' INT HUP
+    owner_off
     [[ -n $open_room ]] && { leave_room || bad=1; }
     [[ -n $open_old ]] && { on "$OLD" "bash $TOOLS/dead-old.sh undo" || bad=1; }
     [[ -n $open_target ]] && { on "$OLD" "bash $TOOLS/dead-old.sh undo-target" || bad=1; }
@@ -74,7 +78,7 @@ send() {            # <host> <folder> <file…>
 }
 send_tree() { git -C "$repo" archive --format=tar "$3" | on "$1" "mkdir -p $2/tree && tar -C $2/tree -xf -"; }
 
-room_tools() { send "$NEW" "$ROOMDIR" dead-room.php dead-new.sh states-common.sh states-shares.sh ask.php; }
+room_tools() { send "$NEW" "$ROOMDIR" dead-room.php dead-new.sh dead-hands.sh dead-web.php states-common.sh states-shares.sh ask.php; }
 look() {
     local rc=0
     if [[ $1 == *old* ]]; then say "$OLD:"; send "$OLD" "$TOOLS" dead-old.sh && on "$OLD" "bash $TOOLS/dead-old.sh check $OLD_IP" || rc=2; fi
@@ -102,17 +106,9 @@ room() {
     end 0 "the room: in and out, everything as before"
 }
 
-all() {
-    local commit run rc rpw key sec dpw from=$SECONDS r
-    commit=$(git -C "$repo" rev-parse --verify -q "$1^{commit}") || end 2 "NOT RUN: no commit $1 here"
-    command -v node >/dev/null && command -v openssl >/dev/null || end 2 "NOT RUN: node or openssl is missing"
-    run=$RUNS/$(date +%Y%m%d-%H%M)-${commit:0:8}
-    mkdir -p "$run/claim" "$run/offer" || end 2 "NOT RUN: no folder $run"
-    exec > >(tee "$run/log.txt") 2>&1
-    say "server dead, offer only: $1 = $(git -C "$repo" log -1 --format='%h %s' "$commit")"
-    locks_take old new
-    look 'old new' || end 2 "NOT RUN: a server is not free"
-
+# the old server: the set made, backed up, its claim kept, the server put back; the bucket stays. Uses run, commit and the secrets of its caller
+old_side() {
+    local rc
     rpw=$(openssl rand -hex 24); key=USODEAD$(openssl rand -hex 7 | tr a-f A-F | cut -c1-13); sec=$(openssl rand -hex 20); dpw=$(openssl rand -hex 16)
     say "== the old server"
     send_tree "$OLD" "$TOOLS" "$commit" || end 2 "NOT RUN: the tree did not reach $OLD"
@@ -123,6 +119,18 @@ all() {
     ((rc == 0)) || end 2 "NOT RUN: the backup on the old server failed ($rc) - the tree's own fault or the test's: $run"
     on "$OLD" "bash $TOOLS/dead-old.sh undo" || { disturbed "$run"; end 3 "the old server is not as before"; }
     open_old=''
+}
+all() {
+    local commit run rc rpw key sec dpw from=$SECONDS r
+    commit=$(git -C "$repo" rev-parse --verify -q "$1^{commit}") || end 2 "NOT RUN: no commit $1 here"
+    command -v node >/dev/null && command -v openssl >/dev/null || end 2 "NOT RUN: node or openssl is missing"
+    run=$RUNS/$(date +%Y%m%d-%H%M)-${commit:0:8}
+    mkdir -p "$run/claim" "$run/offer" || end 2 "NOT RUN: no folder $run"
+    exec > >(tee "$run/log.txt") 2>&1
+    say "server dead, offer only: $1 = $(git -C "$repo" log -1 --format='%h %s' "$commit")"
+    locks_take old new
+    look 'old new' || end 2 "NOT RUN: a server is not free"
+    old_side
 
     say "== the new server"
     on "$NEW" "bash $ROOMDIR/dead-new.sh images $ROOMDIR/kopia.tar" && send_tree "$NEW" "$ROOMDIR" "$commit" || end 2 "NOT RUN: $NEW was not prepared"
@@ -148,6 +156,105 @@ all() {
     say "kept in $run"
     exit $rc
 }
+# ------------------------------------------------------------------------------------------ a room for a person
+owner='' secret='' tunnel='' chrome='' profile=''
+WEB=18990 CDP=19333
+owner_off() {       # the browser, the tunnel and the access data go first, whatever happened
+    [[ -n $chrome ]] && kill "$chrome" 2>/dev/null
+    [[ -n $tunnel ]] && kill "$tunnel" 2>/dev/null
+    [[ -n $secret && $secret == */uso-dead-access.* ]] && rm -rf "$secret"
+    [[ -n $profile && $profile == */uso-dead-chrome-* ]] && { sleep 1; rm -rf "$profile"; }
+    [[ -n $owner && -d $owner ]] && : > "$owner/closed"
+    chrome='' tunnel='' secret='' profile=''
+}
+hold() {
+    local commit run rc rpw key sec dpw from=$SECONDS until=${2:-} left i n=0
+    commit=$(git -C "$repo" rev-parse --verify -q "$1^{commit}") || end 2 "NOT RUN: no commit $1 here"
+    command -v node >/dev/null && command -v openssl >/dev/null || end 2 "NOT RUN: node or openssl is missing"
+    until=${until:-02:15}
+    [[ $until =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] || end 2 "NOT RUN: until when? HH:MM"
+    left=$(minutes_to "$until"); ((left >= 30 && left <= 300)) || end 2 "NOT RUN: $until is $left minutes away: between 30 minutes and 5 hours make sense"
+    for i in $WEB $CDP; do (exec 3<>"/dev/tcp/127.0.0.1/$i") 2>/dev/null && end 2 "NOT RUN: port $i on this Mac is taken"; done
+    run=$RUNS/$(date +%Y%m%d-%H%M)-hold-${commit:0:8}
+    mkdir -p "$run/claim" "$run/offer" || end 2 "NOT RUN: no folder $run"
+    exec > >(tee "$run/log.txt") 2>&1
+    say "server dead, a room for a person until $until: $1 = $(git -C "$repo" log -1 --format='%h %s' "$commit")"
+    caffeinate -i -w $$ 2>/dev/null &
+    locks_take old new
+    look 'old new' || end 2 "NOT RUN: a server is not free"
+    old_side
+
+    say "== the new server"
+    on "$NEW" "bash $ROOMDIR/dead-new.sh images $ROOMDIR/image-kopia.tar && bash $ROOMDIR/dead-new.sh images $ROOMDIR/image-mariadb.tar mariadb:11 && mv $ROOMDIR/dead-web.php $ROOMDIR/web.php" \
+        && send_tree "$NEW" "$ROOMDIR" "$commit" || end 2 "NOT RUN: $NEW was not prepared"
+    open_room=1
+    on "$NEW" "php $ROOMDIR/dead-room.php enter --ip $NEW_IP --wall $OLD_IP --port 9010 --until $until"; rc=$?
+    ((rc == 2)) && open_room=''
+    ((rc == 0)) || end 2 "NOT RUN: the room was not entered ($rc)"
+    on "$NEW" "pgrep -f '^php $JROOM/dead-room.php watch' >/dev/null" || end 2 "NOT RUN: the server does not watch the time itself"
+    on "$NEW" "cd / && PHP_CLI_SERVER_WORKERS=6 setsid -f php -S 127.0.0.1:$WEB $ROOMDIR/web.php < /dev/null > /var/log/uso-dead-web.log 2>&1"
+    ssh -o BatchMode=yes -o ControlPath=none -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -N -L "127.0.0.1:$WEB:127.0.0.1:$WEB" "$NEW" < /dev/null > /dev/null 2>&1 & tunnel=$!; disown "$tunnel"
+    for ((i = 0; i < 40; i++)); do curl -s -o /dev/null -m 3 "http://127.0.0.1:$WEB/" && break; sleep 0.5; done
+    ((i < 40)) || end 2 "NOT RUN: the pages of $NEW do not come through"
+
+    owner=$(mktemp -d /tmp/uso-owner.XXXXXX) && secret=$(mktemp -d "${TMPDIR:-/tmp}/uso-dead-access.XXXXXX") || end 2 "NOT RUN: no folder for the person"
+    read -r chrome profile < <(node "$here/dead-browser.mjs" --port $CDP --pictures "$owner/pictures" start "http://127.0.0.1:$WEB/SecretaryOffice")
+    [[ -n $chrome ]] || end 2 "NOT RUN: no browser for the person"
+    owner_folder
+    say "READY after $(((SECONDS - from) / 60)) min $(((SECONDS - from) % 60)) s, open until $until"
+    say "for the person:      $owner/SHEET.txt"
+    say "not for the person:  $run/expected.txt (the database's content)"
+
+    # the Mac leaves three minutes before the server would do it itself
+    left=$(minutes_to "$until"); ((left <= 300)) || left=3
+    i=$((SECONDS + (left - 3) * 60))
+    while [[ ! -e $owner/done ]] && ((SECONDS < i)); do
+        sleep 10
+        ((n = (n + 1) % 6)) || { on "$NEW" "test -d $JROOM"; [[ $? == 1 ]] && { say "the server has put itself back"; break; }; }
+    done
+    [[ -e $owner/done ]] && say "the person is done" || say "the time is over"
+    : > "$owner/closed"
+    on "$NEW" "D=\$(sed -n 's/^DATA_DIR=\"\{0,1\}\([^\"]*\)\"\{0,1\}\$/\1/p' /boot/config/plugins/unraid-secretary-office/unraid-secretary-office.cfg 2>/dev/null | tail -1); mkdir -p $ROOMDIR/out/states
+        { docker ps -a --format '{{.Names}} {{.Image}} {{.Status}}'; ls /etc/libvirt/qemu/*.xml; zfs list -H -o name; ls -R /boot/config/shares /boot/config/plugins/dockerMan/templates-user; } > $ROOMDIR/out/end.txt 2>&1
+        [ -n \"\$D\" ] && cp \"\$D\"/*.json $ROOMDIR/out/states/ 2>/dev/null; [ -n \"\$D\" ] && cp -r \"\$D\"/restore $ROOMDIR/out/restore 2>/dev/null; cd $ROOMDIR && tar -cf - out" 2>/dev/null | tar -C "$run/offer" --strip-components 1 -xf - 2>/dev/null
+    [[ -n $owner ]] && cp -R "$owner" "$run/owner"
+    leave_room || say "$NEW IS NOT BACK AS BEFORE: it is tried once more"
+    disturbed "$run"
+    blot "$run" "$owner"
+    say "kept in $run"
+    [[ -z $open_room ]] && end 0 "the room was held and left, everything is as before; what the person says decides"
+    exit 3
+}
+# a password seen in the terminal does not stay in what is kept. Uses the secrets of its caller
+blot() {
+    local s f
+    for s in "$rpw" "$sec" "$dpw" "$key"; do
+        [[ ${#s} -ge 16 ]] || continue
+        while IFS= read -r f; do say "a secret of this run was in $f: blotted out"; S=$s perl -pi -e 's/\Q$ENV{S}\E/(secret)/g' "$f"; done < <(printf '%s\n' "$s" | grep -rlFf /dev/stdin "$@" 2>/dev/null)
+    done
+}
+minutes_to() { local h=${1%:*} m=${1#*:}; echo $(((10#$h * 60 + 10#$m - 10#$(date +%H) * 60 - 10#$(date +%M) + 1440) % 1440)); }
+# what the person gets: the sheet, the guide, one command, and the access data in a place of their own
+owner_folder() {
+    local r v
+    mkdir -p "$owner/guide" "$owner/pictures"
+    (umask 077; printf 'Offsite backup of the family server (Kopia, S3 storage)\n\nendpoint: %s:9010 (no TLS)\nbucket: uso-dead\nprefix: repo/\naccess key: %s\nsecret key: %s\nrepository password: %s\n' "$OLD_IP" "$key" "$sec" "$rpw" > "$secret/passwords.txt")
+    printf '%s\n%s\n%s\n%s\n%s\n%s\n' "$OLD_IP:9010" uso-dead repo/ "$key" "$sec" "$rpw" | (umask 077; cat > "$secret/connect")
+    git -C "$repo" show "$commit:docs/GUIDE.md" > "$owner/guide/GUIDE.md"
+    mkdir -p "$run/old-states" && cp "$run/claim/restore.json" "$run/old-states/restore.json"
+    for r in move apps vms; do node "$here/page.mjs" --states "$run/old-states" "restore/$r" --lang en --open --host Tower --tree "$commit" > "$owner/guide/old-server-page-$r.txt" 2>/dev/null || say "note: no printout of the old page $r"; done
+    v=$(node -e 'const c = require("crypto"); let s = ""; for (let i = 1; i <= 1000; i++) s += c.createHash("sha256").update(String(i)).digest("hex"); console.log(c.createHash("md5").update(s).digest("hex"))')
+    cat > "$run/expected.txt" << EOF
+Not for the person in the room before they are done.
+App uso-dead-db, database «dead», table t: 1000 rows; md5 over all values v in the order of id: $v
+Asked in the room with:
+  echo "set session group_concat_max_len = 10000000; select count(*), md5(group_concat(v order by id separator '')) from dead.t" | docker exec -i uso-dead-db sh -c 'MYSQL_PWD=\$MARIADB_ROOT_PASSWORD mariadb -uroot -N'
+VM uso-vm-plain: it is back when its name is under «do vms». Its disk has no system on it and is not part of this.
+EOF
+    sed -e "s|@FOLDER@|$owner|g; s|@ACCESS@|$secret/passwords.txt|g; s|@UNTIL@|$until|g" "$here/dead-owner.txt" > "$owner/SHEET.txt"
+    printf '#!/bin/bash\nexec bash %q %q %q %q "$@"\n' "$here/dead-owner.sh" "$owner" "$secret/connect" "$NEW $WEB $CDP $until" > "$owner/do"; chmod 755 "$owner/do"
+}
+
 # others' tests on the old server: looked for once the new one is done, whatever came of it
 disturbed() {
     on "$OLD" "bash $TOOLS/dead-old.sh foreign" > "$1/disturbed.txt" 2>&1 || echo "could not be looked at" >> "$1/disturbed.txt"
@@ -167,6 +274,7 @@ trap 'exit 2' INT TERM HUP
 case ${1:-} in
     all) all "${2:?a commit}" ;;
     room) room "${2:-}" ;;
+    hold) hold "${2:?a commit}" "${3:-}" ;;
     look) locks_take old new; look 'old new'; exit $? ;;
     status)
         say "$NEW:"; on "$NEW" "if [ -f $JROOM/dead-room.php ]; then php $JROOM/dead-room.php status; else echo 'nothing is parked'; fi"

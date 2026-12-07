@@ -23,6 +23,7 @@ function sb_save(array $s): void
     foreach ($s['ds'] as $n => $d) { if ($d['mounted']) { $add(sb_mountpoint($s, $n), 'zfs', $n); } }
     $add('/mnt/user', 'fuse.shfs', 'shfs');
     if ($s['docker']) { $add('/var/lib/docker', 'zfs', 'cache/system', '/docker'); }
+    if ($s['vm'] ?? false) { $add('/etc/libvirt', 'btrfs', '/dev/loop3'); }
     foreach ($s['extra_mounts'] ?? [] as $m) { $add($m[0], $m[1], $m[2]); }
     file_put_contents(sb('/proc/self/mountinfo'), $l);
 }
@@ -85,6 +86,9 @@ function sb_apply(array &$s): void
         if (!is_file($f)) { file_put_contents($f, '[]'); }
         $s['docker'] = true;
     }
+    $on = str_contains((string) @file_get_contents(sb('/boot/config/domain.cfg')), 'SERVICE="enable"');
+    if ($on && !($s['vm'] ?? false)) { w('/mnt/cache/system/libvirt/libvirt.img', 'the VMs of the room'); $s['vm'] = true; }
+    elseif (!$on && ($s['vm'] ?? false)) { if ($s['qemu'] ?? false) { file_put_contents(sb('/ALARM'), "the VM service stopped over a running VM\n"); } unset($s['vm']); }
     if (getenv('SB_RESET_MODE')) { foreach (['photos'] as $n) { if (is_dir(sb("/mnt/disk1/$n"))) { chmod(sb("/mnt/disk1/$n"), 0777); } } }
     sb_save($s);
     sb_rescan();
@@ -105,11 +109,19 @@ function sandbox_run(array $cmd): ?array
             $t = ''; foreach (glob(sb('/boot/config/plugins/*/*.cron')) as $f) { $t .= file_get_contents($f); }
             file_put_contents(sb('/etc/cron.d/root'), $t);
             return [0, ''];
-        case 'pidof': return $a[0] === 'dockerd' && $s['docker'] ? [0, "777\n"] : [1, ''];
+        case '/etc/rc.d/rc.libvirt': unset($s['qemu']); sb_save($s); return [0, ''];
+        case 'kill': unlink(sb("/proc/" . $a[count($a) - 1] . '/cmdline')); run_real(['rm', '-rf', sb('/proc/' . $a[count($a) - 1])]); return [0, ''];
+        case 'losetup': if ($a[0] === '-d') { unset($s['loop']); sb_save($s); return [0, '']; } return [0, isset($s['loop']) ? "/dev/loop7 $s[loop]\n" : ''];
+        case 'pidof':
+            if ($a[0] === 'libvirtd') { return ($s['vm'] ?? false) ? [0, "778\n"] : [1, '']; }
+            if ($a[0] === 'qemu-system-x86_64') { return ($s['qemu'] ?? false) ? [0, "779\n"] : [1, '']; }
+            return $a[0] === 'dockerd' && $s['docker'] ? [0, "777\n"] : [1, ''];
         case 'emcmd':
             if (str_contains($a[0], 'cmdStatus=Apply')) { sb_apply($s); return [0, '']; }
             return [1, 'unknown'];
-        case 'umount': return [1, 'nothing to unmount'];
+        case 'umount':
+            foreach ($s['extra_mounts'] ?? [] as $i => $m) { if ($m[0] === $a[0]) { unset($s['extra_mounts'][$i]); if (!$s['extra_mounts']) { unset($s['extra_mounts']); } sb_save($s); return [0, '']; } }
+            return [1, 'nothing to unmount'];
         case 'iptables':
             $a = array_slice($a, 4); $ch = &$s['fw'];
             if ($a[0] === '-S') { return [0, json_encode($ch)]; }
@@ -148,6 +160,10 @@ function sandbox_run(array $cmd): ?array
             return [0, ''];
         case 'zfs':
             $o = '';
+            if ($a[0] === 'holds') { [$x, $sn] = explode('@', $a[2]); return [0, isset($s['ds'][$x]['holds'][$sn]) ? "$a[2]\tkeep\tnow\n" : '']; }
+            if ($a[0] === 'release') { [$x, $sn] = explode('@', $a[2]); unset($s['ds'][$x]['holds']); sb_save($s); return [0, '']; }
+            if ($a[0] === 'inherit') { foreach (sb_below($s, $a[3]) as $x) { if (!isset($s['ds'][$x]['mp'])) { continue; } sb_unmount($s, $x); unset($s['ds'][$x]['mp']); } sb_save($s); return [0, '']; }
+            if ($a[0] === 'list' && in_array('userrefs', explode(',', $a[count($a) - 2]), true) && in_array('-r', $a, true)) { foreach (sb_below($s, $a[count($a) - 1]) as $n) { foreach ($s['ds'][$n]['snaps'] ?? [] as $sn => $g) { $o .= "$n@$sn\t" . (isset($s['ds'][$n]['holds'][$sn]) ? 1 : 0) . "\n"; } } return [0, $o]; }
             if ($a[0] === 'list' && in_array('snapshot', $a, true)) { foreach ($s['ds'] as $n => $d) { foreach ($d['snaps'] ?? [] as $sn => $g) { $o .= "$n@$sn\t$g\t0\n"; } } return [0, $o]; }
             if ($a[0] === 'list') { foreach ($s['ds'] as $n => $d) { $o .= implode("\t", [$n, $d['guid'], $d['type'] ?? 'filesystem', $d['mounted'] ? 'yes' : 'no', $d['canmount'] ?? 'on', sb_mountpoint($s, $n), $d['enc'] ?? 'off', $d['at']]) . "\n"; } return [0, $o]; }
             if ($a[0] === 'get' && in_array('all', $a, true)) { foreach ($s['ds'] as $n => $d) { if (isset($d['mp'])) { $o .= "$n\tmountpoint\t$d[mp]\n"; } } return [0, $o]; }
@@ -166,7 +182,9 @@ function sandbox_run(array $cmd): ?array
             if ($a[0] === 'rename') {
                 [$from, $to] = [$a[1], $a[2]];
                 if (!isset($s['ds'][$from]) || isset($s['ds'][$to]) || !isset($s['ds'][dirname($to)])) { return [1, "cannot rename $from"]; }
-                if ($s['docker'] && sb_mountpoint($s, $from) === '/mnt/cache/system') { return [1, 'dataset is busy']; }
+                if (($s['docker'] || ($s['vm'] ?? false)) && sb_mountpoint($s, $from) === '/mnt/cache/system') { return [1, 'dataset is busy']; }
+                if (isset($s['loop']) && str_starts_with($s['loop'], sb_mountpoint($s, $from) . '/')) { return [1, 'dataset is busy']; }
+                foreach (glob(sb('/proc/[0-9]*/cwd')) ?: [] as $l) { if (str_starts_with(readlink($l) . '/', sb_mountpoint($s, $from) . '/')) { return [1, 'dataset is busy']; } }
                 $all = sb_below($s, $from);
                 foreach (array_reverse($all) as $x) { sb_unmount($s, $x); }
                 foreach ($all as $x) { $s['ds'][$to . substr($x, strlen($from))] = $s['ds'][$x]; unset($s['ds'][$x]); }
@@ -178,6 +196,8 @@ function sandbox_run(array $cmd): ?array
             if ($a[0] === 'destroy') {
                 $all = sb_below($s, $n);
                 if (!isset($s['ds'][$n]) || (count($all) > 1 && !in_array('-r', $a, true))) { return [1, 'has children']; }
+                foreach ($all as $x) { if (isset($s['ds'][$x]['holds'])) { return [1, 'dataset is busy: a snapshot is held']; } }
+                foreach ($s['ds'] as $x => $d) { if (($d['clone_of'] ?? '') !== '' && !in_array($x, $all, true) && in_array($d['clone_of'], array_map(static fn(string $y): string => $s['ds'][$y]['guid'], $all), true)) { return [1, 'has dependent clones']; } }
                 if (!str_contains($n, '/uso-dead-park')) { file_put_contents(sb('/ALARM'), "destroyed $n\n", FILE_APPEND); }
                 foreach ($all as $x) { $s['destroyed'][] = $s['ds'][$x]['guid']; run_real(['rm', '-rf', sb('/store/' . $s['ds'][$x]['guid'])]); unset($s['ds'][$x]); }
                 sb_save($s);
@@ -212,7 +232,7 @@ function build(string $root): void
     w('/root/.ssh/authorized_keys', "ssh-ed25519 AAAA mac\n");
     // the flash
     w('/boot/config/docker.cfg', "DOCKER_ENABLED=\"yes\"\r\nDOCKER_IMAGE_FILE=\"/mnt/user/system/docker/\"\r\n", 0600);
-    w('/boot/config/domain.cfg', "SERVICE=\"disable\"\n"); w('/boot/config/super.dat', 'S'); w('/boot/config/Starter.key', 'key');
+    w('/boot/config/domain.cfg', "SERVICE=\"disable\"\n"); w('/boot/config/super.dat', 'S'); w('/boot/config/go', '#!/bin/bash'); w('/boot/config/ident.cfg', 'NAME="USOTest4"'); w('/boot/config/wireguard/wg0.conf', 'keys', 0600); w('/boot/config/Starter.key', 'key');
     w('/boot/config/plugins/' . PL . '.plg', '<PLUGIN release>'); w('/boot/config/plugins/other.plg', '<PLUGIN other>');
     w('/boot/config/plugins/' . PL . '/' . PL . '.cfg', 'DATA_DIR="/mnt/user/appdata/UnraidSecretaryOffice/data"'); w('/boot/config/plugins/' . PL . '/' . PL . '-2026.12.04.txz', 'TXZ');
     w('/boot/config/plugins/' . PL . '/agent-watch.cron', "*/5 * * * * watch\n"); w('/boot/config/plugins/' . PL . '/scenarios.env', 'SECRET=1', 0600);
@@ -260,6 +280,7 @@ function reboot(): void
     w('/proc/sys/kernel/random/boot_id', 'boot-' . random_int(2, 10 ** 9) . "\n"); w('/sys/block/sde/stat', "0 0 0 0 0 0 0 0\n");
     $f = sb('/mnt/cache/system/docker/containers.json');
     if ($s['docker'] && is_file($f)) { $c = json_decode((string) file_get_contents($f), true); foreach ($c as &$x) { $x['State']['Running'] = false; } unset($x); file_put_contents($f, json_encode($c)); }
+    unset($s['vm'], $s['qemu'], $s['loop'], $s['extra_mounts']); run_real(['sh', '-c', 'rm -rf ' . escapeshellarg(sb('/proc')) . '/[0-9]*']);
     $s['docker'] = false; $s['fw'] = ['OUTPUT' => [], 'FORWARD' => ['docker']];
     foreach (array_keys($s['ds']) as $n) { if (str_contains($n, '/')) { sb_mount($s, $n); } }
     sb_apply($s);
@@ -318,6 +339,38 @@ function live_in_room(): void
     w('/boot/config/plugins/' . PL . '.plg', '<PLUGIN under test>'); w('/boot/config/plugins/' . PL . '/' . PL . '.cfg', 'room'); w('/boot/config/plugins/' . PL . '/agent-watch.cron', "*/5 * * * * room\n");
     w('/boot/config/plugins/dockerMan/templates-user/my-room.xml', 'room');
     plugin_ram('the tree under test'); w('/mnt/addons/UnraidSecretaryOffice/room', 'room');
+    sandbox_run(['env', 'bash', 'agent.sh', 'start']); sandbox_run(['bash', '/usr/local/sbin/update_cron']);
+}
+/** A held room: until in an hour, whatever the clock says. */
+function enter_held(): array { return [...ENTER, '--until', date('H:i', time() + 3600)]; }
+function fake_process(int $pid, string $cmd, string $cwd, int $born): void
+{
+    w('/proc/stat', "cpu 1 2 3\nbtime 1000\n"); w("/proc/$pid/cmdline", str_replace(' ', "\0", $cmd) . "\0");
+    w("/proc/$pid/stat", "$pid (a b) c) S 1 " . implode(' ', array_fill(0, 17, '0')) . ' ' . ($born - 1000) * 100 . " 0\n"); symlink($cwd, sb("/proc/$pid/cwd"));
+}
+/** Somebody who notes nothing and does what came to mind: apps, VMs, shares, the flash, files in odd places. */
+function live_as_person(): void
+{
+    foreach (['cache/appdata', 'cache/system', 'cache/UnraidSecretaryOffice', 'cache/my stuff', 'disk2/media'] as $n) { sandbox_run(['zfs', 'create', $n]); w('/boot/config/shares/' . basename($n) . '.cfg', "shareUseCache=\"only\"\r\n"); }
+    w('/boot/config/docker.cfg', "DOCKER_ENABLED=\"yes\"\r\nDOCKER_IMAGE_FILE=\"/mnt/user/system/docker/\"\r\nMORE=\"x\"\r\n", 0600);
+    w('/boot/config/domain.cfg', "SERVICE=\"enable\"\nMORE=\"x\"\n");
+    sandbox_run(['emcmd', 'cmdStatus=Apply']);
+    sandbox_run(['zfs', 'create', 'cache/my stuff/below']); w('/mnt/cache/my stuff/below/x', 'x');
+    $s = sb_load(); $s['qemu'] = true;                                                                  // a VM runs
+    $s['ds']['cache/my stuff']['snaps'] = ['s1' => '77']; $s['ds']['cache/my stuff']['holds'] = ['s1' => 1];         // a held snapshot
+    sb_save($s); sandbox_run(['zfs', 'create', 'cache/a-copy']);
+    $s = sb_load(); $s['ds']['cache/a-copy']['clone_of'] = $s['ds']['cache/my stuff']['guid'];
+    $s['extra_mounts'] = [['/mnt/addons/UnraidSecretaryOffice/snapshots/s1', 'zfs', 'cache/my stuff@s1'], ['/mnt/cache/appdata/iso', 'iso9660', '/dev/loop5']];
+    $s['loop'] = '/mnt/cache/appdata/img'; sb_save($s);
+    w('/mnt/cache/appdata/uso-dead-db/data/x', 'db'); w('/mnt/cache/appdata/img', 'img'); w('/mnt/cache/UnraidSecretaryOffice/backup/apps/x/package.json', 'from Kopia');
+    w('/mnt/disk1/photos/new', 'under a parked name'); w('/mnt/disk1/Holiday 2026/a', 'a new folder'); w('/mnt/disk2/note.txt', 'a file at the top'); symlink('/nowhere', sb('/mnt/cache/a link')); w('/mnt/cache/plain/deep/er', 'x');
+    // the flash: the office, templates, Unraid's own settings changed, deleted, new
+    w('/boot/config/plugins/' . PL . '.plg', '<PLUGIN under test>'); w('/boot/config/plugins/' . PL . '/' . PL . '.cfg', 'room'); w('/boot/config/plugins/' . PL . '/agent-watch.cron', "*/5 * * * * room\n");
+    w('/boot/config/plugins/dockerMan/templates-user/my-room.xml', 'room'); w('/boot/config/plugins/dockerMan/userprefs.cfg', 'new'); w('/boot/config/plugins/new plugin/a/b', 'new'); w('/boot/config/plugins/new.plg', 'new');
+    unlink(sb('/boot/config/plugins/other.plg')); file_put_contents(sb('/boot/config/Starter.key'), 'spoiled'); w('/boot/config/ident.cfg', 'another name'); run_real(['rm', '-rf', sb('/boot/config/wireguard')]);
+    unlink(sb('/boot/config/go')); mkdir(sb('/boot/config/go')); w('/boot/config/go/x', 'a folder where a file was');
+    plugin_ram('the tree under test'); w('/mnt/addons/UnraidSecretaryOffice/room', 'room');
+    fake_process(901, 'bash -l', '/mnt/user/appdata/x', time()); fake_process(902, 'php -S 127.0.0.1:1 /tmp/uso-dead-new/web.php', '/', time()); fake_process(903, 'cp -a big', '/mnt/cache/my stuff', time());
     sandbox_run(['env', 'bash', 'agent.sh', 'start']); sandbox_run(['bash', '/usr/local/sbin/update_cron']);
 }
 
@@ -441,6 +494,52 @@ if ($want('restart')) {
     }
     $many('a restart in the room', $cases);
 }
+// 4b. a room for a person: nothing is noted, everything is changed, and leave is killed at each point
+if ($want('held')) {
+    $b = $fresh(); $pe = $points(enter_held()); live_as_person(); $pl = $points(['leave']);
+    $d = differ($b, world()); ok($d === '', 'held, used by a person, out: as before', $d); $drop();
+    $b = $fresh(); room(enter_held()); $same($b, 'held and not used'); $drop();
+    // the same deeds in a room that is not held: nothing of it is deleted
+    $fresh(); room(ENTER); w('/mnt/disk1/Holiday 2026/a', 'precious'); file_put_contents(sb('/boot/config/Starter.key'), 'changed by somebody'); [$c, $o] = room(['leave']);
+    ok($c === 3 && @file_get_contents(sb('/mnt/disk1/Holiday 2026/a')) === 'precious' && file_get_contents(sb('/boot/config/Starter.key')) === 'changed by somebody', "a room that is not held deletes and changes nothing of it (exit $c)", $o); $drop();
+    // what lies there since before the room goes nowhere: an old dataset that turns up, the server's own loose file, an old process
+    $fresh(); room(enter_held()); sandbox_run(['zfs', 'create', 'cache/older']); w('/mnt/cache/older/z', 'precious'); $s = sb_load(); $s['ds']['cache/older']['at'] = time() - 86400; sb_save($s);
+    fake_process(904, 'the mover of somebody', '/mnt/cache', time() - 86400); w('/mnt/cache/older/z', 'precious');
+    [$c, $o] = room(['leave']); ok($c === 3 && str_contains($o, 'older') && @file_get_contents(sb('/mnt/cache/older/z')) === 'precious' && is_file(sb('/proc/904/cmdline')), "a dataset and a process older than the room stay (exit $c)", $o); $drop();
+    // a copy of the flash that is damaged is not used
+    $fresh(); room(enter_held()); live_as_person(); file_put_contents(sb('/mnt/cache/.uso-dead/ram/flash.tar'), 'x', FILE_APPEND); [$c, $o] = room(['leave']);
+    ok($c === 3 && str_contains($o, 'copy of the flash is missing or damaged') && is_dir(sb('/boot/config/plugins/uso-dead')), "a damaged copy of the flash is not used (exit $c)", $o); $drop();
+    // the time: refused when it makes no sense, kept by the server itself
+    foreach (['25:00', 'soon', date('H:i', time() + 300), date('H:i', time() + 6 * 3600)] as $t) { $b = $fresh(); [$c, $o] = room([...ENTER, '--until', $t]); $d = differ($b, world()); ok($c === 2 && $d === '', "until $t is refused (exit $c)", "$d\n$o"); $drop(); }
+    $fresh(); file_put_contents(sb('/var/local/emhttp/var.ini'), "timeZone=\"Asia/Kolkata\"\n", FILE_APPEND); $t = (new DateTime('+1 hour', new DateTimeZone('Asia/Kolkata')))->format('H:i'); [$c, $o] = room([...ENTER, '--until', $t]);
+    $u = json_decode((string) file_get_contents(sb('/boot/config/plugins/uso-dead/head.json')), true)['until'] ?? 0; ok($c === 0 && abs($u - time() - 3600) < 90 && str_contains($o, "held until $t"), "the time is the server's own, not UTC", "$c $u\n$o"); $drop();
+    $b = $fresh(); room(enter_held()); live_as_person(); $f = sb('/boot/config/plugins/uso-dead/head.json'); $h = json_decode((string) file_get_contents($f), true); $h['until'] = time() + 1; file_put_contents($f, json_encode($h));
+    $from = hrtime(true); [$c, $o] = room(['watch']); $d = differ($b, world()); ok($c === 0 && $d === '' && hrtime(true) - $from > 0.5e9, "when the time is over the server puts itself back (exit $c)", "$d\n$o"); $drop();
+    $b = $fresh(); room(enter_held()); $f = sb('/boot/config/plugins/uso-dead/head.json'); $h = json_decode((string) file_get_contents($f), true); $h['until'] = time(); file_put_contents($f, json_encode($h));
+    $k = fopen(sb('/var/run/uso-dead.lock'), 'c'); flock($k, LOCK_EX); if (($pid = pcntl_fork()) === 0) { usleep(600000); flock($k, LOCK_UN); posix_kill(getmypid(), SIGKILL); } fclose($k);
+    [$c, $o] = room(['watch']); pcntl_waitpid($pid, $st); $d = differ($b, world()); ok($c === 0 && $d === '' && str_contains($o, 'ended with 2'), "another call is at work when the time is over: it waits (exit $c)", "$d\n$o"); $drop();
+    $cases = [];
+    foreach ($pe as $i => $name) { if (!preg_match('/held|quiet|mark/', $name)) { continue; } $cases["held enter killed at $name"] = static function (string $t) use ($fresh, $drop, $same, $i): void { $b = $fresh(); [$c] = room(enter_held(), ['USO_DEAD_KILL' => (string) ($i + 1)]); ok($c === 137, "$t: not killed"); $same($b, $t); $drop(); }; }
+    foreach ($pl as $i => $name) {
+        foreach (['', 'restart'] as $how) {
+            $cases["held leave killed at $name" . ($how ? ', then a restart' : '')] = static function (string $t) use ($fresh, $drop, $same, $i, $how): void {
+                $b = $fresh(); room(enter_held()); live_as_person();
+                [$c, $o] = room(['leave'], ['USO_DEAD_KILL' => (string) ($i + 1)]); ok($c === 137, "$t: it was not killed ($c)", $o);
+                $j = sb('/boot/config/plugins/uso-dead');
+                if ($how) { reboot(); }
+                if ($how && (is_file("$j/closing.mark") || !is_file("$j/head.json") || is_file("$j/home.mark"))) {
+                    [$c, $o] = room(['leave']);
+                    if ($c === 3 && is_file("$j/looked.mark")) { [$c, $o2] = room(['leave', '--accept']); $o .= $o2; }
+                    $ram = static fn(array $w): array => array_filter($w, static fn(string $k): bool => !preg_match('~^/(tmp|usr|mnt/addons|var/log)|^(agent|docker)|containers\.json~', $k), ARRAY_FILTER_USE_KEY);
+                    $d = differ($ram($b), $ram(world())); ok($c === 0 && $d === '', "$t: disks and flash", "$d\n$o"); $drop(); return;
+                }
+                $same($b, $t); $drop();
+            };
+        }
+    }
+    $cases['a restart in the held room'] = static function (string $t) use ($fresh, $drop, $same): void { $b = $fresh(); room(enter_held()); live_as_person(); reboot(); $same($b, $t); $drop(); };
+    $many('a room for a person', $cases);
+}
 // 5. what must be refused, and what must never be touched
 if ($want('guards')) {
     $no = [
@@ -461,6 +560,7 @@ if ($want('guards')) {
         'an encrypted dataset' => [static function (): void { $s = sb_load(); $s['ds']['cache/uso-yes']['enc'] = 'aes-256-gcm'; sb_save($s); }],
         'an app that fell over a moment ago' => [static function (): void { $f = sb('/mnt/cache/system/docker/containers.json'); $c = json_decode((string) file_get_contents($f), true); foreach ($c as &$x) { if ($x['Name'] === '/Plex') { $x['State'] = ['Running' => false, 'ExitCode' => 1, 'FinishedAt' => gmdate('Y-m-d\TH:i:s', time() - 60) . '.838118595Z'] + $x['State']; } } file_put_contents($f, json_encode($c)); }],
         'a job due soon' => [static function (): void { $t = time() + 600; w('/boot/config/plugins/' . PL . '/x.cron', sprintf("%d %d * * * backup\n", (int) date('i', $t), (int) date('G', $t))); }],
+        "a job due soon by the server's own clock" => [static function (): void { $f = sb('/var/local/emhttp/var.ini'); file_put_contents($f, "timeZone=\"Asia/Kolkata\"\n", FILE_APPEND); $t = new DateTime('+10 minutes', new DateTimeZone('Asia/Kolkata')); w('/boot/config/plugins/' . PL . '/x.cron', (int) $t->format('i') . ' ' . $t->format('G') . " * * * backup\n"); }],
         'the lock of a scenario run' => [static function (): void { $GLOBALS['held'] = fopen(sb('/tmp/uso-scenarios.lock'), 'c'); flock($GLOBALS['held'], LOCK_EX); }],
     ];
     foreach ($no as $t => $x) {
@@ -510,6 +610,19 @@ if ($want('guards')) {
     // the copy of the script on the flash is enough
     $b = $fresh(); room(ENTER); live_in_room(); reboot(); [$c, $o] = room(['leave'], [], sb('/boot/config/plugins/uso-dead/dead-room.php')); $d = differ($b, world()); ok($c === 0 && $d === '', 'the copy on the flash puts everything back', "$d\n$o"); $drop();
     echo "guards and foreign things done\n";
+}
+// 5b. the hands of the person in the room: slips the terminal refuses, and what it must not refuse
+if ($want('held')) {
+    foreach ([
+        'rm -rf /mnt/cache/.uso-dead', 'ls /boot/config/plugins/uso-dead', 'zfs destroy -r cache/uso-dead-park', 'cat /tmp/uso-dead-new/tree/x', 'rm -rf /mnt/cache', 'rm -rf /mnt/cache/*', 'rm -rf /mnt/user/', 'rm -rf /', 'cd /x; rm -r /mnt/disk1 ;ls',
+        'rm -rf /boot/config/plugins/*', 'chown -R nobody:users /mnt/user', 'mv /mnt/cache /mnt/x', 'find /mnt/user -name x -delete', 'reboot', 'sleep 1; poweroff', '/sbin/reboot', 'zpool destroy cache', 'dd if=/dev/zero of=/dev/sde', 'mkfs.ext4 /x', 'emcmd cmdStop=Stop', 'ssh root@other ls', 'iptables -F',
+    ] as $x) { [$c, $o] = run_real(['bash', __DIR__ . '/dead-hands.sh', 'may', $x]); ok($c === 2 && str_contains($o, 'NOT DONE'), "the terminal refuses: $x (exit $c)", $o); }
+    foreach ([
+        'ls -la /mnt/user', 'mv /mnt/user/UnraidSecretaryOffice/restore/kopia/backup /mnt/user/UnraidSecretaryOffice/backup', 'rm -rf /mnt/user/appdata/uso-dead-db', 'chown -R 999:999 /mnt/user/appdata/uso-dead-db/data', 'cp -a /mnt/user/a/uso-dead-db /mnt/user/appdata/', 'mv /mnt/cache/appdata/x /mnt/cache/appdata/uso-dead-db',
+        'find /mnt/user -name dead', 'docker exec uso-dead-db mariadb --version', 'zfs list', 'docker logs uso-dead-db', 'rsync -a /mnt/user/x/ /mnt/user/appdata/uso-dead-db/', 'cat /boot/config/docker.cfg', 'chown --reference=/mnt/user/appdata /mnt/user/appdata/uso-dead-db',
+    ] as $x) { [$c, $o] = run_real(['bash', __DIR__ . '/dead-hands.sh', 'may', $x]); ok($c === 0, "the terminal does: $x (exit $c)", $o); }
+    foreach (['dead.sh', 'dead-hands.sh', 'dead-owner.sh', 'dead-new.sh', 'dead-old.sh'] as $f) { [$c, $o] = run_real(['bash', '-n', __DIR__ . "/$f"]); ok($c === 0, "$f is a whole script", $o); }
+    echo "the person's hands done\n";
 }
 // 6. the verdict (dead-compare.mjs), on invented claims and offers
 if ($want('compare')) {

@@ -34,6 +34,7 @@ readonly ROOT=/mnt/addons/uso-dead
 readonly STAGE=/run/uso-dead-stage
 readonly KIMG=ghcr.io/imagegenius/kopia:latest
 readonly DIMG=mariadb:11
+readonly TPL=/boot/config/plugins/dockerMan/templates-user/my-$APP.xml
 readonly US=/boot/config/plugins/user.scripts/scripts  # an engine outside the plugin's folder: its setup leaves a User Script here
 
 say() { printf '%s %s\n' "$(date +%T)" "$*"; }
@@ -88,7 +89,7 @@ guards() {
     for l in "$KIMG" "$DIMG"; do docker image inspect "$l" >/dev/null 2>&1 || no "the image $l is not here"; done
     [[ -n $(docker ps -aq --filter name=uso-dead) ]] && no "a container of an earlier run is left"
     [[ -n $(snaps) ]] && no "snapshots of an earlier run are left"
-    for l in "$POOL/appdata/$APP" "$POOL/appdata/$KOPIA" "$PLACE/.uso-dead-park" "$VMDIR/.uso-dead-park" "$ROOT" "$W"; do [[ -e $l ]] && no "left over: $l"; done
+    for l in "$POOL/appdata/$APP" "$POOL/appdata/$KOPIA" "$PLACE/.uso-dead-park" "$VMDIR/.uso-dead-park" "$ROOT" "$W" "$TPL"; do [[ -e $l ]] && no "left over: $l"; done
     for l in "$US/${PL}_backup" "$US/unraid-backup"; do [[ -e $l ]] && no "a User Script of an office is here, the setup would change it: $l"; done
     mc ls "local/$BUCKET" >/dev/null 2>&1 && no "the bucket $BUCKET is left over"
     [[ -d $PLACE && -f $VMDIR/vdisk1.img ]] || no "no share UnraidSecretaryOffice, or no VM $VM"
@@ -133,14 +134,14 @@ run() {
 
     say "the app $APP and the test's own Kopia"
     mkdir -p "$ROOT/snapshots" "$ROOT/btrfs-snap" "$POOL/appdata/$KOPIA/cache" "$POOL/appdata/$APP/data" || return 1
-    docker run -d --name "$APP" --network bridge --label net.unraid.docker.icon=/plugins/dynamix.docker.manager/images/question.png \
-        --env-file <(printf 'MARIADB_ROOT_PASSWORD=%s\n' "$dpw") -v "/mnt/user/appdata/$APP/data:/var/lib/mysql" "$DIMG" \
-        --innodb-buffer-pool-size=16M --performance-schema=OFF >/dev/null || return 1
+    note tpl "$TPL" && template "$dpw" > "$TPL" && sync -f "$TPL" || return 1
+    /usr/local/emhttp/plugins/dynamix.docker.manager/scripts/rebuild_container "$APP" < /dev/null > "$W/rebuild.out" 2>&1       # what «Apply» on Unraid's Docker page does
+    docker start "$APP" >/dev/null || { say "Unraid made no container from $TPL"; return 1; }
     docker run -d --name "$KOPIA" --hostname kopia --network bridge --label net.unraid.docker.icon=/plugins/dynamix.docker.manager/images/question.png \
         -e PUID=0 -e PGID=0 -e UMASK=022 -e KOPIA_PERSIST_CREDENTIALS_ON_CONNECT=true --env-file <(printf 'USERNAME=uso-dead\nPASSWORD=%s\n' "$dpw") \
         -v "/mnt/user/appdata/$KOPIA:/config" -v "/mnt/user/appdata/$KOPIA/cache:/cache" -v "$ROOT/snapshots:/uso:ro,slave" "$KIMG" >/dev/null || return 1
     until_ok 90 docker exec "$APP" sh -c 'MYSQL_PWD=$MARIADB_ROOT_PASSWORD mariadb -h127.0.0.1 -uroot -e "select 1"' || { say "$APP does not answer"; return 1; }
-    { echo 'create database dead; use dead; create table t (id int primary key, v varchar(64));'
+    { echo 'use dead; create table t (id int primary key, v varchar(64));'
       for ((i = 1; i <= 1000; i++)); do echo "insert into t values ($i, sha2($i, 256));"; done; } \
         | docker exec -i "$APP" sh -c 'MYSQL_PWD=$MARIADB_ROOT_PASSWORD mariadb -uroot' || return 1
     until_ok 60 docker exec "$KOPIA" kopia --version || return 1
@@ -167,6 +168,37 @@ run() {
     claim || return 1
     case $(jq -r .result "$ub/state/status.json") in ok|warnings) return 0 ;; esac
     return 1
+}
+template() {        # <password>  -> the app's template, as Unraid's «Add Container» writes it; nothing in it needs escaping
+    cat << EOF
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>$APP</Name>
+  <Repository>$DIMG</Repository>
+  <Registry>https://hub.docker.com/_/mariadb</Registry>
+  <Network>bridge</Network>
+  <MyIP/>
+  <Shell>bash</Shell>
+  <Privileged>false</Privileged>
+  <Support/>
+  <Project/>
+  <Overview>A database of the release test «server dead».</Overview>
+  <Category>Tools:</Category>
+  <WebUI/>
+  <TemplateURL/>
+  <Icon>/plugins/dynamix.docker.manager/images/question.png</Icon>
+  <ExtraParams/>
+  <PostArgs>--innodb-buffer-pool-size=16M --performance-schema=OFF</PostArgs>
+  <CPUset/>
+  <DateInstalled>$(date +%s)</DateInstalled>
+  <DonateText/>
+  <DonateLink/>
+  <Requires/>
+  <Config Name="Data" Target="/var/lib/mysql" Default="" Mode="rw" Description="" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/$APP/data</Config>
+  <Config Name="MARIADB_ROOT_PASSWORD" Target="MARIADB_ROOT_PASSWORD" Default="" Mode="" Description="" Type="Variable" Display="always" Required="true" Mask="true">$1</Config>
+  <Config Name="MARIADB_DATABASE" Target="MARIADB_DATABASE" Default="" Mode="" Description="" Type="Variable" Display="always" Required="false" Mask="false">dead</Config>
+</Container>
+EOF
 }
 # the plan's proposals → what is decided: the app, the VM and the place, nothing else
 decisions() {
@@ -198,7 +230,7 @@ claim() {
     (cd "$PLACE/backup" && find . -maxdepth 3 -printf '%P\n' | sort) > "$c/place.txt"
 }
 scan() {            # <tree> <data folder> <run folder> → the desk's state, by the desk's own code, without an agent
-    OFFICE_DATA_DIR=$2 OFFICE_RUN_DIR=$3 OFFICE_TMP_DIR=$3 php -d display_errors=stderr -r '
+    OFFICE_DATA_DIR=$2 OFFICE_RUN_DIR=$3 OFFICE_TMP_DIR=$3 php -d date.timezone="$(sed -n 's/^timeZone="\(.*\)"/\1/p' /var/local/emhttp/var.ini)" -d display_errors=stderr -r '
         define("AGENT_LIBRARY_ONLY", 1); define("OFFICE_WEB", $argv[1] . "/public"); require $argv[1] . "/agent/agent.php";
         echo json_encode(rsScan(), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);' "$1" 7>&- 8>&-
 }
@@ -242,6 +274,7 @@ undo() {
         [[ -n $p ]] && { say "the test's run is ended"; kill -TERM $p 2>/dev/null; for ((s = 0; s < 90; s++)); do kill -0 $p 2>/dev/null || break; sleep 1; done; }
         [[ -f $W/tree/backup/backup.sh && -f $W/data/unraid-backup/settings.ini ]] && engine backup.sh --unmount >/dev/null 2>&1
         docker rm -f "$APP" "$KOPIA" >/dev/null 2>&1
+        noted tpl && { rm -f "$TPL" && sync -f "${TPL%/*}" || rc=1; }
         while read -r m; do umount "$m" 2>/dev/null || { sleep 2; umount "$m" || rc=1; }; done < <(awk -v a="$ROOT/" -v b="$STAGE" 'index($2, a) == 1 || $2 == b { print $2 }' /proc/mounts | sort -r)
         rmdir "$STAGE" 2>/dev/null
         while read -r s; do zfs destroy "$s" 2>/dev/null || { sleep 3; zfs destroy "$s" || rc=1; }; done < <(snaps)
@@ -256,7 +289,7 @@ undo() {
         noted agent && (cd / && env -u XDG_RUNTIME_DIR -u SSH_CLIENT -u SSH_CONNECTION -u SSH_TTY -u SSH_AUTH_SOCK setsid bash /usr/local/emhttp/plugins/$PL/scripts/agent.sh start </dev/null >/dev/null 2>&1)
         ((rc == 0)) || { say "the office runs again; the journal stays in $JN for a look"; return 3; }
     fi
-    for f in place vm agent target looks.before open; do rm -f "${JN:?}/$f"; done
+    for f in place vm agent target tpl looks.before open; do rm -f "${JN:?}/$f"; done
     rmdir "$JN" || return 3
     say "the old server is as before"
 }

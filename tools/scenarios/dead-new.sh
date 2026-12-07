@@ -3,7 +3,7 @@
 # guide «Onto a new server» is followed by hand until the office can be asked what it can bring back. Runs on the test
 # server that plays the new one, as root; sent there by dead.sh into /tmp/uso-dead-new with the tree under test.
 #
-#   dead-new.sh images <file>              before the room: the Kopia image out of this server's Docker (no pull later)
+#   dead-new.sh images <file> [<image>]    before the room: an image (Kopia's) out of this server's Docker (no pull later)
 #   dead-new.sh bare <image file>          the shares, Docker, the proof that nothing is here
 #   dead-new.sh place <address>            three secrets on stdin (repository password, S3 key, S3 secret): Kopia, the place
 #   dead-new.sh office                     the office from the tree under test, Mr. Restori hired and asked
@@ -28,7 +28,7 @@ until_ok() { local n=$1; shift; while ((n-- > 0)); do "$@" >/dev/null 2>&1 && re
 made() { php "$ROOM" made "$1" "$2"; }
 in_room() { [[ -f /boot/config/plugins/uso-dead/entered.mark && ! -f /boot/config/plugins/uso-dead/home.mark ]] || { say "the room is not open"; exit 2; }; }
 
-images() { docker image inspect "$KIMG" >/dev/null 2>&1 || { say "no image $KIMG here"; return 2; }; docker save -o "${1:?}" "$KIMG" && ls -l "$1" | awk '{ print "image saved: " int($5 / 1048576) " MB" }'; }
+images() { local i=${2:-$KIMG}; docker image inspect "$i" >/dev/null 2>&1 || { say "no image $i here"; return 2; }; docker save -o "${1:?}" "$i" && ls -l "$1" | awk '{ print "image saved: " int($5 / 1048576) " MB" }'; }
 
 share() {           # Unraid's own «Add Share», as its page sends it; on this server's pool
     local n=$1
@@ -39,7 +39,7 @@ share() {           # Unraid's own «Add Share», as its page sends it; on this 
 # what Mr. Restori finds on this server, by his own code, without an office installed
 scan() {
     mkdir -p "$HERE/scan/data" "$HERE/scan/run"
-    OFFICE_DATA_DIR=$HERE/scan/data OFFICE_RUN_DIR=$HERE/scan/run OFFICE_TMP_DIR=$HERE/scan/run php -d display_errors=stderr -r '
+    OFFICE_DATA_DIR=$HERE/scan/data OFFICE_RUN_DIR=$HERE/scan/run OFFICE_TMP_DIR=$HERE/scan/run php -d date.timezone="$(sed -n 's/^timeZone="\(.*\)"/\1/p' /var/local/emhttp/var.ini)" -d display_errors=stderr -r '
         define("AGENT_LIBRARY_ONLY", 1); define("OFFICE_WEB", $argv[1] . "/public"); require $argv[1] . "/agent/agent.php";
         echo json_encode(rsScan(), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);' "$TREE"
 }
@@ -110,7 +110,7 @@ office() {
 }
 
 case ${1:-} in
-    images) images "${2:?file}" ;;
+    images) images "${2:?file}" "${3:-}" ;;
     bare) bare "${2:?image file}" ;;
     place) place "${2:?address}" ;;
     office) office ;;

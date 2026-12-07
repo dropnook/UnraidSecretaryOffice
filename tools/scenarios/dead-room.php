@@ -4,12 +4,20 @@
 // look like a new one by RENAMING everything that is on it, and put back afterwards. Runs on the server, as root.
 //
 //   dead-room.php check     --ip <address>     the guards alone; reads, changes nothing
-//   dead-room.php enter     --ip <address> [--wall <address> --port <n>]
+//   dead-room.php enter     --ip <address> [--wall <address> --port <n>] [--until <HH:MM>]
+//                                              --until: a HELD room, for a person who may do anything in it (see «held» below)
 //   dead-room.php made      ds|dir|flash <name>   the room is about to make this (noted BEFORE it is made)
 //   dead-room.php leave                        everything back as it was; the one command for every case - a killed
 //                                              enter, a killed leave, a clean reboot anywhere, the room in use
 //   dead-room.php status                       what is open, read from the journal
 //   dead-room.php inventory live|quiet         the inventory as JSON (quiet: only meaningful with Docker and the agent off)
+//
+//   dead-room.php watch                        started by a held enter: calls leave at the time given, also without the Mac
+//
+// HELD: nobody notes what a person makes, so everything that is new since enter belongs to the room and goes: datasets
+// and whatever lies at the top of a disk, and on the flash each file is put back from a copy made before. The VM service
+// may be on (it was off at enter: guards()), apps and VMs may run, a shell may stand in a folder. What can't be put back
+// without a restart is only said (README.md, «A room for a person»).
 //
 // Exit codes: 0 done (check: free to enter, leave: proven the same as before), 1 red (it says what), 2 refused, nothing
 // was changed, 3 not back yet: the journal stays, call leave again.
@@ -159,6 +167,8 @@ function var_ini(string $key): string { return ini('/var/local/emhttp/var.ini')[
 function emcmd(string $q): void { [$c, $o] = run(['emcmd', $q], 60); if ($c !== 0) { throw new Stop("emcmd $q: " . trim(substr($o, 0, 200))); } }
 /** Through bash: Unraid's script begins with «#/bin/bash», without the «!», and only a shell starts such a file. */
 function update_cron(): void { must(['bash', '/usr/local/sbin/update_cron'], 60); }
+/** Unraid's PHP counts in UTC on the command line, cron and people in the server's own time. */
+function own_time(): void { $z = var_ini('timeZone'); if (in_array($z, timezone_identifiers_list(), true)) { date_default_timezone_set($z); } }
 function boot_id(): string { return trim((string) @file_get_contents(p('/proc/sys/kernel/random/boot_id'))); }
 
 /** @return list<string> array disks and pools mounted under /mnt (cache, disk1 …) */
@@ -522,6 +532,26 @@ function docker_off(): void
     }
     if (pids('dockerd') || mounted('/var/lib/docker')) { throw new Stop('Docker does not stop, or /var/lib/docker stays mounted'); }
 }
+/** The VM service off as Unraid's settings page does it; enter only begins where it is off, so whatever runs is the room's. */
+function vms_off(): void
+{
+    $file = '/boot/config/domain.cfg';
+    $cfg = (string) @file_get_contents(p($file));
+    $no = cfg_with($cfg, 'SERVICE', 'disable');
+    if ($no !== $cfg) { replace($file, $no); }
+    point('vms-off:cfg');
+    if (!pids('libvirtd') && !mounted('/etc/libvirt')) { return; }
+    say("the room's VM service off");
+    if (pids('qemu-system-x86_64')) { run(['/etc/rc.d/rc.libvirt', 'stopvm'], 240); point('vms-off:vms'); }
+    emcmd('cmdStatus=Apply');
+    point('vms-off:asked');
+    $off = static fn(): bool => !pids('libvirtd') && !mounted('/etc/libvirt');
+    if (!until(150, $off)) {
+        if (pids('libvirtd')) { run(['/etc/rc.d/rc.libvirt', 'stop'], 180); }
+        if (!pids('libvirtd') && mounted('/etc/libvirt')) { run(['umount', '/etc/libvirt'], 30); }
+    }
+    if (!$off() || pids('qemu-system-x86_64')) { throw new Stop('the VM service does not stop, or /etc/libvirt stays mounted'); }
+}
 function docker_on(string $cfg): void
 {
     if ((string) file_get_contents(p('/boot/config/docker.cfg')) !== $cfg) { replace('/boot/config/docker.cfg', $cfg); }
@@ -687,8 +717,14 @@ function make_dir(string $path, int $mode = 0700): void
     point('mkdir:made');
 }
 
-function cmd_enter(string $ip, string $wall, int $port): int
+function cmd_enter(string $ip, string $wall, int $port, string $until = ''): int
 {
+    $ends = 0;
+    if ($until !== '') {
+        if (!preg_match('/^([01]\d|2[0-3]):[0-5]\d$/D', $until)) { throw new Refuse('--until wants HH:MM'); }
+        $ends = (int) strtotime("today $until"); if ($ends <= time()) { $ends = (int) strtotime("tomorrow $until"); }
+        if ($ends - time() < 900 || $ends - time() > 5 * 3600) { throw new Refuse("until $until is " . intdiv($ends - time(), 60) . ' minutes: a held room wants 15 minutes to 5 hours'); }
+    }
     $lock = scenario_lock();
     if (!$lock) { throw new Refuse('a scenario run holds /tmp/uso-scenarios.lock'); }
     $no = guards($ip);
@@ -704,10 +740,11 @@ function cmd_enter(string $ip, string $wall, int $port): int
     put(J . '/docker.cfg', (string) file_get_contents(p('/boot/config/docker.cfg')));
     put(J . '/HOW-TO-PUT-BACK.txt', "The release test «server dead» parked everything on this server by renaming it.\nOne command puts all of it back, at any time, also after a reboot (the array must be started):\n\n    php " . J . "/dead-room.php leave\n\nIt can be called again and again. Do not delete this folder: it is the list of what lies where.\n");
     // the head last: without it nothing has happened, and leave just takes the folder away
-    put(J . '/head.json', json_encode(['ip' => $ip, 'guid' => var_ini('flashGUID'), 'name' => var_ini('NAME'), 'boot' => boot_id(), 'at' => time(), 'pool' => $pool, 'disks' => $disks,
+    put(J . '/head.json', json_encode(['ip' => $ip, 'guid' => var_ini('flashGUID'), 'name' => var_ini('NAME'), 'boot' => boot_id(), 'at' => time(), 'until' => $ends, 'pool' => $pool, 'disks' => $disks,
         'agent' => $live['service']['agent'], 'running' => array_values(array_map(static fn(array $c): array => ['id' => $c['id'], 'name' => $c['name']], array_filter(containers(), static fn(array $c): bool => $c['running']))),
         'top' => top_level($disks, $all), 'roots' => roots($disks)], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
     point('head:written');
+    if ($ends) { start_watch(); }
     try {
         park($pool, $disks, $all, $wall, $port, $lock);
     } catch (Throwable $e) {
@@ -717,6 +754,7 @@ function cmd_enter(string $ip, string $wall, int $port): int
         $c = cmd_leave();
         return $c === 0 ? 1 : 3;
     }
+    if ($ends) { say('held until ' . date('H:i', $ends) . ': then this server puts itself back, whoever is in the room'); }
     say('the room is ready: no share, no app, no office on this server; back with: php ' . J . '/dead-room.php leave');
     return 0;
 }
@@ -765,6 +803,15 @@ function park(string $pool, array $disks, array $all, string $wall, int $port, $
     $text = json_encode($quiet, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
     put(J . '/before-quiet.json', $text);
     step('quiet', ['sum' => hash('sha256', $text)]);
+    if (head()['until']) {
+        say('a copy of the flash, for what a person will change there');
+        must(['tar', '-cpf', p("$keep/ram/flash.tar.part"), '-C', root() === '' ? '/' : root(), '--exclude=boot/config/plugins/uso-dead', 'boot/config'], 600);
+        if (!rename(p("$keep/ram/flash.tar.part"), p("$keep/ram/flash.tar"))) { throw new Stop('could not save the flash'); }
+        flush_to_disk("$keep/ram");
+        $st = [];
+        foreach (array_keys($quiet['flash']) as $rel) { $s = lstat(p("/boot/config/$rel")); $st[$rel] = [$s['mode'] & 07777, $s['mtime']]; }
+        step('held', ['sum' => hash_file('sha256', p("$keep/ram/flash.tar")), 'stat' => $st]);
+    }
 
     say('parked: the plugin');
     $f = '/boot/config/plugins/';
@@ -806,7 +853,30 @@ function park(string $pool, array $disks, array $all, string $wall, int $port, $
     hold_lock($lock);
     set_mark('entered');
 }
-function put_note(): void { @file_put_contents(p(NOTE), "The release test «server dead» uses this whole server since " . date('Y-m-d H:i') . ".\nEverything on it is parked, nothing is lost. Back with: php " . J . "/dead-room.php leave\n"); }
+function put_note(): void { @file_put_contents(p(NOTE), "The release test «server dead» uses this whole server since " . date('Y-m-d H:i') . ".\nEverything on it is parked, nothing is lost. Back with: php " . J . "/dead-room.php leave\n" . (($u = head()['until'] ?? 0) ? 'At ' . date('H:i', $u) . " it puts itself back.\n" : '')); }
+/** A process of its own that outlives this call and the connection. */
+function start_watch(): void
+{
+    if (root() !== '') { return; }
+    proc_close(proc_open(['setsid', '-f', 'php', J . '/dead-room.php', 'watch'], [['file', '/dev/null', 'r'], ['file', '/var/log/uso-dead-watch.log', 'a'], ['redirect', 1]], $x, '/'));
+}
+function cmd_watch(): int
+{
+    $h = head();
+    $end = hrtime(true) + max(0, $h['until'] - time()) * 1e9;                        // the clock on the wall may be set meanwhile
+    while (there(J) && hrtime(true) < $end) { usleep(root() !== '' ? 20000 : 5000000); }
+    $script = getenv('USO_DEAD_ROOT') ? __FILE__ : J . '/dead-room.php';
+    for ($i = 0, $red = 0; there(J) && $i < 90 && $red < 6; $i++) {                   // 2: enter or another leave is at work
+        say('the time is over: leave');
+        $p = proc_open([PHP_BINARY, $script, 'leave'], [['file', '/dev/null', 'r'], STDOUT, STDOUT], $x, '/');
+        $c = proc_close($p);
+        say("leave ended with $c");
+        if ($c === 0) { return 0; }
+        if ($c !== 2) { $red++; }
+        if (there(J)) { root() !== '' ? usleep(50000) : sleep(20); }
+    }
+    return there(J) ? 3 : 0;
+}
 /** Saved before anything is parked; used by leave only after a restart. Until this is done a restart costs what any restart costs. */
 function save_ram(string $keep): void
 {
@@ -890,21 +960,26 @@ function cmd_leave(): int
 
     if (!mark('home')) {
         say("the room's office and Docker off");
+        $held = of($steps, 'held') !== [];
+        if ($held) { web_out(); }
         agent_off();
+        if ($held) {
+            vms_off();
+            if (!str_contains((string) @file_get_contents(p('/boot/config/docker.cfg')), 'DOCKER_ENABLED="')) { replace('/boot/config/docker.cfg', (string) file_get_contents(p(J . '/docker.cfg'))); }
+        }
         docker_off();
+        if ($held) { people_out($h); mounts_out($h); }
         // the plugin's entry in the crontab goes with its folder; nothing of it may start while the data moves
         if (of($steps, 'wall')) { wall_down(); }
         say('everything back to its place');
         $left = put_back($steps, $h, $rebooted);
         if ($rebooted) { ram_homes_back($steps, $h); }
+        if ($held) { flash_back($steps, $h); }
         emcmd('cmdStatus=Apply');
         update_cron();
         roots_back($h);
-        $q = of($steps, 'quiet');
-        if ($q) {
-            $text = (string) file_get_contents(p(J . '/before-quiet.json'));
-            if (hash('sha256', $text) !== $q[0]['sum']) { throw new Stop('the inventory before is damaged'); }
-            $before = json_decode($text, true);
+        if (of($steps, 'quiet')) {
+            $before = before_quiet($steps);
             say('the inventory after (all quiet)');
             until(60, static fn(): bool => inventory_shares() === ($before['share'] ?? []));
             roots_back($h);                              // once more: Apply can still be at work when emcmd is back
@@ -968,6 +1043,7 @@ function roots_back(array $h): void
 function put_back(array $steps, array $h, bool $rebooted): array
 {
     $made = array_column(of($steps, 'made'), null, 'name');
+    $held = of($steps, 'held') !== [];
     foreach (array_reverse($steps) as $s) {
         if ($s['kind'] === 'mv') { mv_back($s, $h, $rebooted); }
         elseif ($s['kind'] === 'zren') { zren_back($s); }
@@ -977,14 +1053,114 @@ function put_back(array $steps, array $h, bool $rebooted): array
     $all = datasets();
     foreach ($all as $ds => $d) {
         if (substr_count($ds, '/') !== 1 || str_ends_with($ds, '/' . PARK_DS) || in_array($ds, $h['top']['ds'], true)) { continue; }
-        if (isset($made["ds $ds"])) { [$z, $n] = explode('/', $ds, 2); ds_aside($ds, $z, $n); } else { $left[] = "dataset $ds: NEW and not made by this test - it stays"; }
+        if (isset($made["ds $ds"]) || ($held && (int) $d['creation'] >= $h['at'] - 5)) { [$z, $n] = explode('/', $ds, 2); ds_aside($ds, $z, $n); } else { $left[] = "dataset $ds: NEW and not made by this test - it stays"; }
     }
     foreach (top_level($h['disks'], $all)['dir'] as $d) {
         if (in_array($d, $h['top']['dir'], true)) { continue; }
         [$disk, $n] = explode('/', $d, 2);
         if (isset($made["dir $d"])) { aside('disk', "/mnt/$disk/$n"); }
     }
+    if ($held) {                                         // a person's folders, files and links at the top of a disk
+        $was = before_quiet($steps)['root'];
+        foreach ($h['disks'] as $disk) {
+            foreach (scandir(p("/mnt/$disk")) ?: [] as $e) {
+                if ($e === '.' || $e === '..' || $e === PARK_DIR || isset($was["$disk/$e"]) || mounted("/mnt/$disk/$e")) { continue; }
+                say("  made in the room: $disk/$e"); aside('disk', "/mnt/$disk/$e");
+            }
+        }
+    }
     return $left;
+}
+/** @param list<array<string,mixed>> $steps @return array<string,mixed> */
+function before_quiet(array $steps): array
+{
+    $text = (string) file_get_contents(p(J . '/before-quiet.json'));
+    if (hash('sha256', $text) !== (of($steps, 'quiet')[0]['sum'] ?? '')) { throw new Stop('the inventory before is damaged'); }
+    return json_decode($text, true);
+}
+/** Each file of the flash as the copy has it: new ones aside, changed and missing ones out of the copy. Looks again at every
+ *  call, so it may be cut off anywhere. @param list<array<string,mixed>> $steps @param array<string,mixed> $h */
+function flash_back(array $steps, array $h): void
+{
+    $was = before_quiet($steps)['flash'];
+    $tar = "/mnt/$h[pool]/" . PARK_DIR . '/ram/flash.tar';
+    $now = inventory_flash(); $get = []; $gone = [];
+    foreach ($now as $rel => $x) {                       // sorted: a folder comes before what is in it
+        if (isset($was[$rel]) && ($was[$rel] === 'dir') === ($x === 'dir')) { continue; }
+        foreach ($gone as $g) { if (str_starts_with($rel, "$g/")) { continue 2; } }
+        $gone[] = $rel;
+        say("  made in the room: /boot/config/$rel");
+        aside('flash', "/boot/config/$rel");
+    }
+    foreach ($was as $rel => $x) {
+        $same = ($now[$rel] ?? null) === $x;
+        foreach ($gone as $g) { $same = $same && $rel !== $g && !str_starts_with($rel, "$g/"); }
+        if ($same) { continue; }
+        say("  put back: /boot/config/$rel");
+        if ($x === 'dir') { if (!mkdir(p("/boot/config/$rel"), 0755, true) && !is_dir(p("/boot/config/$rel"))) { throw new Stop("could not make /boot/config/$rel"); } chmod(p("/boot/config/$rel"), of($steps, 'held')[0]['stat'][$rel][0]); } else { $get[] = "boot/config/$rel"; }
+        point('flash:look');
+    }
+    if (!$get) { return; }
+    if (!there($tar) || hash_file('sha256', p($tar)) !== of($steps, 'held')[0]['sum']) { throw new Stop("the copy of the flash is missing or damaged: $tar"); }
+    foreach ($get as $f) {                               // one by one, through a file beside it: the old one or the new one, never half of it
+        [$c, $o] = run(['tar', '-xOf', p($tar), $f], 120);
+        if ($c !== 0) { throw new Stop("could not read $f from the copy of the flash"); }
+        $rel = substr($f, strlen('boot/config/'));
+        if (strlen($o) . ' ' . md5($o) !== $was[$rel]) { throw new Stop("$f in the copy is not what was there"); }
+        replace("/$f", $o);
+        [$mode, $time] = of($steps, 'held')[0]['stat'][$rel];
+        chmod(p("/$f"), $mode); touch(p("/$f"), $time);
+        point('flash:back');
+    }
+}
+/** The pages shown to the person in the room (dead-owner.sh) end first. */
+function web_out(): void { foreach (processes() as $pid => $c) { if (str_contains($c, '/uso-dead-new/web.php')) { run(['kill', (string) $pid], 10); } } }
+/** A shell that stands in a share, a copy that still runs: what was started since enter and holds something on a disk ends,
+ *  or no dataset can be moved. Docker, the VMs and the office are off by now. @param array<string,mixed> $h */
+function people_out(array $h): void
+{
+    if ($h['boot'] !== boot_id()) { return; }
+    $born = (int) (preg_match('/^btime (\d+)/m', (string) @file_get_contents(p('/proc/stat')), $m) ? $m[1] : 0);
+    $in = '~^/mnt/(user0?|' . implode('|', array_map(static fn(string $d): string => preg_quote($d, '~'), $h['disks'])) . ')(/|$)~';
+    $who = static function () use ($born, $in, $h): array {
+        $out = [];
+        foreach (processes() as $pid => $c) {
+            $st = (string) @file_get_contents(p("/proc/$pid/stat"));
+            $f = explode(' ', substr($st, (int) strrpos($st, ')') + 2));
+            if ($st === '' || !$born || $born + (int) (($f[19] ?? 0) / 100) < $h['at'] - 1) { continue; }
+            foreach (array_merge([p("/proc/$pid/cwd"), p("/proc/$pid/exe")], glob(p("/proc/$pid/fd") . '/*') ?: []) as $l) {
+                if (preg_match($in, (string) @readlink($l))) { $out[$pid] = $c; break; }
+            }
+        }
+        return $out;
+    };
+    foreach (['TERM', 'KILL'] as $sig) {
+        foreach ($who() as $pid => $c) { say("  still at work in the room, ended: $pid " . substr($c, 0, 100)); run(['kill', "-$sig", (string) $pid], 10); }
+        if (until(5, static fn(): bool => $who() === [])) { break; }
+    }
+    point('people:out');
+}
+/** Snapshots the room's office opened, images somebody mounted: at enter there was no mount below /mnt but the disks, the
+ *  datasets and Docker's own (guards()), so every other one is the room's. @param array<string,mixed> $h */
+function mounts_out(array $h): void
+{
+    $extra = static function () use ($h): array {
+        $all = datasets(); $out = [];
+        foreach (mounts() as $m) {
+            if (!preg_match('~^/mnt/(.+)$~', $m['at'], $x) || in_array($x[1], array_merge($h['disks'], ['user', 'user0']), true)) { continue; }
+            if ($m['type'] === 'zfs' && isset($all[$m['src']])) { continue; }
+            $out[] = $m['at'];
+        }
+        return array_reverse($out);                      // the last one made lies on top
+    };
+    for ($i = 0; $i < 5 && ($l = $extra()); $i++) {
+        if ($i) { usleep(root() !== '' ? 1000 : 2000000); }
+        foreach ($l as $at) { if (run(['umount', $at], 60)[0] === 0) { say("  unmounted: $at"); point('mounts:out'); } }
+    }
+    if ($l = $extra()) { throw new Stop('still mounted in the room: ' . implode(', ', array_slice($l, 0, 4))); }
+    foreach (rows(run(['losetup', '-ln', '-O', 'NAME,BACK-FILE'], 30)[1]) as $r) {
+        if (preg_match('~^(/dev/loop\d+)\s+/mnt/~', $r[0], $m)) { run(['losetup', '-d', $m[1]], 30); say("  let go: $m[1]"); }
+    }
 }
 /** @param array<string,mixed> $s @param array<string,mixed> $h */
 function mv_back(array $s, array $h, bool $rebooted): void
@@ -1067,6 +1243,7 @@ function ds_aside(string $ds, string $z, string $n): void
 {
     for ($i = 1; ds_guid("$z/" . PARK_DS . "/room-$i-$n") !== ''; $i++) { }
     ds_rename($ds, "$z/" . PARK_DS . "/room-$i-$n"); point('aside:ds');
+    if (head()['until'] ?? 0) { run(['zfs', 'inherit', '-r', 'mountpoint', "$z/" . PARK_DS . "/room-$i-$n"], 60); }        // one that was given a place of its own stays mounted there otherwise
 }
 /** After a reboot: what the other workers had in /tmp, only what isn't there. @param array<string,mixed> $h */
 function ram_back(array $h): void
@@ -1098,6 +1275,14 @@ function rmtree(string $path): void
     $rm(p($path), $s['dev']);
 }
 
+/** A snapshot the room's office held for something can't be destroyed before it is let go. */
+function holds_out(string $ds): void
+{
+    foreach (rows(run(['zfs', 'list', '-Hp', '-r', '-t', 'snapshot', '-o', 'name,userrefs', $ds], 120)[1]) as $r) {
+        if ((int) ($r[1] ?? 0) < 1) { continue; }
+        foreach (rows(run(['zfs', 'holds', '-H', $r[0]], 60)[1]) as $x) { run(['zfs', 'release', $x[1], $r[0]], 60); }
+    }
+}
 /** All is proven: what the test made goes, the journal last. @param array<string,mixed> $h @param list<array<string,mixed>> $steps @param list<string> $d */
 function close_journal(array $h, array $steps, array $d): int
 {
@@ -1106,19 +1291,26 @@ function close_journal(array $h, array $steps, array $d): int
         if ($s['kind'] === 'zren' && ds_guid($s['to']) !== '') { throw new Stop("$s[to] is still parked"); }
     }
     set_mark('closing');
+    $held = of($steps, 'held') !== [];
     $made = array_column(of($steps, 'made'), null, 'name');
     $mkdirs = array_column(of($steps, 'mkdir'), 'path');
     $left = [];
     foreach (of($steps, 'zmk') as $s) {
-        foreach (datasets() as $ds => $x) {
-            if (!str_starts_with($ds, "$s[ds]/room-") || substr_count($ds, '/') !== 2) { continue; }
-            $name = (string) preg_replace('/^room-\d+-/', '', explode('/', $ds)[2]);
-            $m = $made['ds ' . explode('/', $ds)[0] . "/$name"] ?? null;
-            if ($m === null || (int) $x['creation'] < (int) $m['at'] - 5) { $left[] = $ds; continue; }
-            ds_free();
-            $o = ''; if (!until(30, static function () use ($ds, &$o): bool { [$c, $o] = run(['zfs', 'destroy', '-r', $ds], 300); return $c === 0 || ds_guid($ds) === ''; })) { throw new Stop("zfs destroy $ds: " . trim(substr($o, 0, 300))); }
-            point('close:ds');
+        for ($pass = 0, $late = [true]; $late && $pass < 4; $pass++) {                // a copy of one can hang on another: again until none is left
+            $late = [];
+            foreach (datasets() as $ds => $x) {
+                if (!str_starts_with($ds, "$s[ds]/room-") || substr_count($ds, '/') !== 2) { continue; }
+                $name = (string) preg_replace('/^room-\d+-/', '', explode('/', $ds)[2]);
+                $m = $made['ds ' . explode('/', $ds)[0] . "/$name"] ?? ($held ? ['at' => $h['at']] : null);
+                if ($m === null || (int) $x['creation'] < (int) $m['at'] - 5) { $left[] = $ds; continue; }
+                ds_free();
+                if ($held) { holds_out($ds); }
+                $o = ''; if (!until($held ? 10 : 30, static function () use ($ds, &$o): bool { [$c, $o] = run(['zfs', 'destroy', '-r', $ds], 300); return $c === 0 || ds_guid($ds) === ''; })) { $late[] = "zfs destroy $ds: " . trim(substr($o, 0, 300)); }
+                point('close:ds');
+            }
+            if ($late && !$held) { break; }
         }
+        if ($late) { throw new Stop($late[0]); }
         if (ds_guid($s['ds']) !== '' && run(['zfs', 'destroy', $s['ds']])[0] !== 0) { $left[] = $s['ds']; }
         point('close:park');
     }
@@ -1129,7 +1321,7 @@ function close_journal(array $h, array $steps, array $d): int
             if ($e === '.' || $e === '..') { continue; }
             $name = (string) preg_replace('/^\d+-/', '', $e);
             // a share of the room can be a folder where the old one was a dataset
-            if (isset($made["dir $disk/$name"]) || isset($made["ds $disk/$name"])) { rmtree("$base/room/$e"); point('close:dir'); } else { $left[] = "$base/room/$e"; }
+            if ($held || isset($made["dir $disk/$name"]) || isset($made["ds $disk/$name"])) { rmtree("$base/room/$e"); point('close:dir'); } else { $left[] = "$base/room/$e"; }
         }
         foreach (['ram', 'inventory'] as $e) { if (in_array("$base/$e", $mkdirs, true) && there("$base/$e")) { rmtree("$base/$e"); point('close:keep'); } }
         foreach (["$base/room", "$base/park", $base] as $e) { if (there($e) && !rmdir(p($e))) { $left[] = $e; } }
@@ -1138,7 +1330,7 @@ function close_journal(array $h, array $steps, array $d): int
     foreach (is_dir(p(J . '/room')) ? scandir(p(J . '/room')) : [] as $e) {
         if ($e === '.' || $e === '..') { continue; }
         $name = (string) preg_replace('/^\d+-/', '', $e);
-        $ours = isset($made["flash $name"]);
+        $ours = $held || isset($made["flash $name"]);
         foreach ($mkdirs as $m) { $ours = $ours || (basename($m) === $name && !str_contains($m, '/uso-dead')); }        // the empty folders enter put in place of the parked ones
         if ($ours) { rmtree(J . "/room/$e"); point('close:flash'); } else { $left[] = J . "/room/$e"; }
     }
@@ -1180,7 +1372,7 @@ function cmd_status(): int
 {
     if (!there(J)) { say('no journal: nothing is parked here'); return 0; }
     $s = steps(); $h = there(J . '/head.json') ? head() : [];
-    say('open since ' . date('Y-m-d H:i', (int) ($h['at'] ?? 0)) . ', ' . count($s) . ' steps, ' . (mark('closing') ? 'all back, cleaning up' : (mark('home') ? 'the data is back' : (mark('entered') ? 'the room is in use' : 'enter did not finish'))) . ($h && $h['boot'] !== boot_id() ? ', the server was restarted since' : ''));
+    say('open since ' . date('Y-m-d H:i', (int) ($h['at'] ?? 0)) . (($h['until'] ?? 0) ? ', held until ' . date('H:i', $h['until']) : '') . ', ' . count($s) . ' steps, ' . (mark('closing') ? 'all back, cleaning up' : (mark('home') ? 'the data is back' : (mark('entered') ? 'the room is in use' : 'enter did not finish'))) . ($h && $h['boot'] !== boot_id() ? ', the server was restarted since' : ''));
     foreach ($s as $x) {
         if ($x['kind'] === 'mv') { echo '  ', there($x['to']) ? 'parked ' : 'at home ', $x['from'], "\n"; }
         if ($x['kind'] === 'zren') { echo '  ', ds_guid($x['to']) !== '' ? 'parked ' : 'at home ', 'dataset ', $x['from'], "\n"; }
@@ -1191,9 +1383,10 @@ function cmd_status(): int
 
 function main(array $argv): int
 {
+    own_time();
     $cmd = $argv[1] ?? '';
-    $opt = ['ip' => '', 'wall' => '', 'port' => '9010'];
-    for ($i = 2; $i < count($argv) - 1; $i++) { if (preg_match('/^--(ip|wall|port)$/', $argv[$i], $m)) { $opt[$m[1]] = $argv[++$i]; } }
+    $opt = ['ip' => '', 'wall' => '', 'port' => '9010', 'until' => ''];
+    for ($i = 2; $i < count($argv) - 1; $i++) { if (preg_match('/^--(ip|wall|port|until)$/', $argv[$i], $m)) { $opt[$m[1]] = $argv[++$i]; } }
     $run = null;
     if (in_array($cmd, ['enter', 'leave', 'made'], true)) {                          // one of these at a time
         $run = fopen(p('/var/run/uso-dead.lock'), 'ce');
@@ -1207,7 +1400,9 @@ function main(array $argv): int
                 if (!$no) { say('free to enter'); }
                 return $no ? 2 : 0;
             case 'enter':
-                return cmd_enter($opt['ip'], $opt['wall'], (int) $opt['port']);
+                return cmd_enter($opt['ip'], $opt['wall'], (int) $opt['port'], $opt['until']);
+            case 'watch':
+                return cmd_watch();
             case 'made':
                 return cmd_made($argv[2] ?? '', $argv[3] ?? '');
             case 'leave':
@@ -1222,7 +1417,7 @@ function main(array $argv): int
                 echo json_encode(($argv[2] ?? '') === 'quiet' ? inventory_quiet() : inventory_live(), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE), "\n";
                 return 0;
         }
-        fwrite(STDERR, "dead-room.php check|enter --ip <address> [--wall <address> --port <n>] | made <type> <name> | leave | status | inventory live|quiet\n");
+        fwrite(STDERR, "dead-room.php check|enter --ip <address> [--wall <address> --port <n>] [--until <HH:MM>] | made <type> <name> | leave | status | inventory live|quiet\n");
         return 2;
     } catch (Refuse $e) {
         say('REFUSED: ' . $e->getMessage());

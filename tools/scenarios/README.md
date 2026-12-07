@@ -185,9 +185,10 @@ of its own. Nothing is brought back yet, so even a green report says «OFFER ONL
 ```bash
 bash tools/scenarios/dead.sh look                 # may it start? on both servers
 bash tools/scenarios/dead.sh all <commit>         # the whole test with that commit's tree
+bash tools/scenarios/dead.sh hold <commit> [02:15] # the same server, but a person does the steps (see below)
 bash tools/scenarios/dead.sh room [<point>]       # the room alone; with a point: killed there, then left
 bash tools/scenarios/dead.sh status | leave       # what is open | both servers back, after whatever was cut off
-bash tools/scenarios/dead.sh selftest             # without a server, about 1.5 minutes
+bash tools/scenarios/dead.sh selftest             # without a server, about 4 minutes
 ```
 
 **Exit codes:** `0` passed · `1` red · `2` not run (refused, busy, not reachable, the test broke: no verdict) · `3` a
@@ -199,6 +200,8 @@ server is not back as before, whatever the verdict was. Only 0 is green; a relea
 | `dead-old.sh` | Tower | the server that dies: app, VM, bucket, backup with the tree under test; the claim |
 | `dead-room.php` | USOTest4 | the fresh room: everything parked by renaming, everything back, the proof |
 | `dead-new.sh` | USOTest4, in the room | the guide «Onto a new server» step by step; the offer |
+| `dead-hands.sh`, `dead-web.php` | USOTest4, in a held room | Unraid's own pages as commands; the installed office's page on the loopback |
+| `dead-owner.sh`, `dead-browser.mjs`, `dead-owner.txt` | Mac | the person's `do`, their browser, their sheet |
 | `dead-compare.mjs` | Mac | claim against offer, the report, the verdict |
 | `dead-selftest.php` | Mac | enter and leave on a played server, killed at every point; the verdict on invented answers |
 
@@ -242,6 +245,38 @@ and after the long steps and at the end. The report then says DISTURBED with wha
   the kernel), an encrypted or unusually mounted dataset, a volume, an unexpected mount, too little space.
 - **The interruption:** `USO_DEAD_KILL=<point>` ends the script with SIGKILL at that point (`zren:renamed`: one dataset is
   parked, the rest at home). The self-test does it at every point of enter and of leave, each also followed by a restart.
+
+### A room for a person (`dead.sh hold`)
+
+Somebody who has not read the code plays the owner of the dead server. They bring back the app with its database and the VM's
+definition with nothing but the handbook, the old office's printed pages and the new office's own. No verdict: what they say decides.
+
+`hold` itself only does the old server's side, the empty room, the two images (nothing is downloaded in the room; `docker on`
+loads them), the browser and the access data. Shares, Docker, Kopia and its paths, fetching the backup place, installing the
+office, hiring, restoring: the person, with `do …` in their folder (`/tmp/uso-owner.*`, `SHEET.txt` first). READY in the log gives
+the paths. The access data lies in a private folder, goes to Kopia over stdin, is deleted at the end, and is blotted out of
+what is kept. The expected content of the database lies in the run's folder (`expected.txt`), not in theirs.
+
+**The end:** `do done`, or the time (default 02:15, the server's own clock). The Mac leaves three minutes before it, the server
+itself at that time by a process of its own (`dead-room.php watch`), also without the Mac; a restart of the server ends that
+process, then the Mac or a person calls leave. If the Mac was gone, `dead.sh leave` still has to take Tower's bucket away.
+
+**A held room notes nothing, so leave takes everything that is new since enter:** datasets (by their time of creation) and whatever
+lies at the top of a disk, with held snapshots and copies of each other; apps and Docker's data; the VM service, running VMs and
+their definitions; mounts and loop devices; processes that stand in a share. On the flash each file goes back to what a copy made at
+enter has: new ones go, changed and deleted ones return. Then come the same two inventories as always. A room that is not held still
+deletes only what was noted.
+
+**What leave can't put back** (it needs a restart, or a person):
+
+- changes in the park, the journal or the copy of the flash (`do terminal` refuses their paths, against slips only): the inventory is red
+- writes to raw disks or the virtual USB disk: seen, red, not undone
+- what lives in RAM outside the plugin's folders: `/etc`, `/root`, `/usr/local`, users or a server name set in Unraid (the flash is
+  back, the running system keeps them until a restart), kernel modules and empty firewall chains of the VM service, bridges of
+  Docker networks, processes that hold nothing on a disk
+- new files in /tmp: they stay. Missing or changed ones are red
+- a stopped array: leave says so and waits for somebody to start it
+- whatever went to another machine: the page refuses reports, tips, partner offices and the USO network; the terminal refuses ssh
 
 ### How it proves that everything is there afterwards
 
