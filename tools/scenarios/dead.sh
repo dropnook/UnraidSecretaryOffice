@@ -91,7 +91,7 @@ room() {
     if [[ -n $point && $point != leave:* ]]; then
         say "enter, killed at $point"
         on "$NEW" "USO_DEAD_KILL=$point php $ROOMDIR/dead-room.php enter --ip $NEW_IP --wall $OLD_IP --port 9010"; rc=$?
-        ((rc == 137)) || say "note: enter ended with $rc, it was not killed"
+        ((rc == 137 || rc == 255)) || say "note: enter ended with $rc, it was not killed"        # ssh says 255 for a command that died of a signal
     else
         on "$NEW" "php $ROOMDIR/dead-room.php enter --ip $NEW_IP --wall $OLD_IP --port 9010"; rc=$?
         ((rc == 0)) || { open_room=$([[ $rc == 2 ]] || echo 1); end $((rc == 2 ? 2 : 1)) "enter ended with $rc"; }

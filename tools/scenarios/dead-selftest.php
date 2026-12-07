@@ -135,11 +135,15 @@ function sandbox_run(array $cmd): ?array
             $cs = json_decode((string) file_get_contents($cf), true);
             if ($a[0] === 'info') { return [0, 'x']; }
             if ($a[0] === 'ps') { return [0, implode("\n", array_column($cs, 'Id')) . "\n"]; }
-            if ($a[0] === 'inspect') { return [0, json_encode($cs)]; }
+            if ($a[0] === 'inspect') {                   // SB_CRASH: this one falls over a little after its first start
+                if (($s['crash'] ?? 0) > 0 && --$s['crash'] === 0) { foreach ($cs as &$x) { if ($x['Name'] === '/' . getenv('SB_CRASH')) { $x['State']['Running'] = false; } } unset($x); file_put_contents($cf, json_encode($cs)); }
+                sb_save($s);
+                return [0, json_encode($cs)];
+            }
             if ($a[0] === 'image') { return [0, "sha256:aaa\tmariadb:11\n"]; }
             if ($a[0] === 'volume') { return [0, "vol1\n"]; }
             if ($a[0] === 'network') { return [0, "bridge\tbridge\t" . bin2hex(random_bytes(8)) . "\nown\tbridge\tfeed\n"]; }
-            foreach ($cs as &$x) { if ($x['Id'] === $a[1]) { $x['State']['Running'] = $a[0] === 'start'; } }
+            foreach ($cs as &$x) { if ($x['Id'] === $a[1]) { $x['State']['Running'] = $a[0] === 'start'; if ($a[0] === 'start' && $x['Name'] === '/' . getenv('SB_CRASH') && !isset($s['crash'])) { $s['crash'] = 3; sb_save($s); } } }
             unset($x); file_put_contents($cf, json_encode($cs));
             return [0, ''];
         case 'zfs':
@@ -455,6 +459,7 @@ if ($want('guards')) {
         'a foreign mount in a share' => [static function (): void { $s = sb_load(); $s['extra_mounts'][] = ['/mnt/cache/appdata/iso', 'iso9660', '/dev/loop5']; sb_save($s); }],
         'a volume' => [static function (): void { $s = sb_load(); $s['ds']['cache/vol'] = ['guid' => '9', 'mounted' => false, 'type' => 'volume', 'at' => 1]; sb_save($s); }],
         'an encrypted dataset' => [static function (): void { $s = sb_load(); $s['ds']['cache/uso-yes']['enc'] = 'aes-256-gcm'; sb_save($s); }],
+        'an app that fell over a moment ago' => [static function (): void { $f = sb('/mnt/cache/system/docker/containers.json'); $c = json_decode((string) file_get_contents($f), true); foreach ($c as &$x) { if ($x['Name'] === '/Plex') { $x['State'] = ['Running' => false, 'ExitCode' => 1, 'FinishedAt' => gmdate('Y-m-d\TH:i:s', time() - 60) . '.838118595Z'] + $x['State']; } } file_put_contents($f, json_encode($c)); }],
         'a job due soon' => [static function (): void { $t = time() + 600; w('/boot/config/plugins/' . PL . '/x.cron', sprintf("%d %d * * * backup\n", (int) date('i', $t), (int) date('G', $t))); }],
         'the lock of a scenario run' => [static function (): void { $GLOBALS['held'] = fopen(sb('/tmp/uso-scenarios.lock'), 'c'); flock($GLOBALS['held'], LOCK_EX); }],
     ];
@@ -496,6 +501,8 @@ if ($want('guards')) {
     [$c, $o] = room(['leave']); ok($c === 3 && differ($b, world()) === '', "another server's journal changes nothing", $o); $drop();
     // Unraid gives a share's top folder another mode while the test runs: put right
     $b = $fresh(); room(ENTER, ['SB_RESET_MODE' => '1']); $same($b, "a mode changed by Unraid's Apply", ['SB_RESET_MODE' => '1']); $drop();
+    // an app falls over a moment after its start, because its database wasn't ready
+    $b = $fresh(); room(ENTER); [$c, $o] = room(['leave'], ['SB_CRASH' => 'Plex']); $d = differ($b, world()); ok($c === 0 && $d === '' && str_contains($o, 'Plex had stopped again'), "an app that falls over after its start is started again (exit $c)", "$d\n$o"); $drop();
     // a worker's file vanished meanwhile, and the USB disk was written to: seen, not passed over
     $fresh(); room(ENTER); unlink(sb('/tmp/uso-other-worker/suite.php')); [$c, $o] = room(['leave']); ok($c === 3 && str_contains($o, 'suite.php is missing'), 'a file missing in /tmp is red', $o); $drop();
     $fresh(); room(ENTER); file_put_contents(sb('/sys/block/sde/stat'), "1 2 3 4 5 6 701 8\n"); [$c, $o] = room(['leave']); ok($c === 3 && str_contains($o, 'USB_1 written'), 'a write to the USB disk is red', $o); $drop();

@@ -477,10 +477,32 @@ function containers(): array
         $nets = array_keys($c['NetworkSettings']['Networks'] ?? []); sort($nets);
         $mnt = array_map(static fn(array $m): string => ($m['Source'] ?? '') . ':' . ($m['Destination'] ?? ''), $c['Mounts'] ?? []); sort($mnt);
         $out[] = ['id' => $c['Id'], 'name' => ltrim($c['Name'], '/'), 'image' => $c['Image'], 'running' => (bool) ($c['State']['Running'] ?? false), 'paused' => (bool) ($c['State']['Paused'] ?? false),
-            'started' => (string) ($c['State']['StartedAt'] ?? ''), 'restart' => (string) ($c['HostConfig']['RestartPolicy']['Name'] ?? ''), 'nets' => implode(',', $nets), 'mounts' => substr(md5(implode("\n", $mnt)), 0, 8)];
+            'started' => (string) ($c['State']['StartedAt'] ?? ''), 'fell' => ($c['State']['ExitCode'] ?? 0) !== 0 ? (int) strtotime(substr((string) ($c['State']['FinishedAt'] ?? ''), 0, 19) . 'Z') : 0, 'restart' => (string) ($c['HostConfig']['RestartPolicy']['Name'] ?? ''), 'nets' => implode(',', $nets), 'mounts' => substr(md5(implode("\n", $mnt)), 0, 8)];
     }
     usort($out, static fn(array $a, array $b): int => strcmp($a['started'], $b['started']));
     return $out;
+}
+/** In the order they had, and believed only when all of them have run for a while: an app that comes up before its database
+ *  is ready falls over a second later, after a look that came too early. @param list<array{id:string,name:string}> $was */
+function containers_back(array $was): void
+{
+    $tries = []; $since = null; $sandbox = root() !== ''; $end = hrtime(true) + ($sandbox ? 3 : 240) * 1e9;
+    do {
+        $now = array_column(containers(), null, 'id'); $down = false;
+        foreach ($was as $c) {
+            if (!isset($now[$c['id']]) || $now[$c['id']]['running']) { continue; }
+            $down = true;
+            $n = $tries[$c['id']] = ($tries[$c['id']] ?? 0) + 1;
+            if ($n > 6) { continue; }
+            [$rc, $o] = run(['docker', 'start', $c['id']], 120);
+            say("  $c[name] " . ($rc === 0 ? ($n === 1 ? 'started' : "had stopped again, started (try $n)") : 'DOES NOT START: ' . trim(substr($o, 0, 200))));
+            point('container:started');
+        }
+        $since = $down ? null : ($since ?? hrtime(true));
+        if ($since !== null && hrtime(true) - $since >= ($sandbox ? 0.08 : 30) * 1e9) { return; }
+        usleep($sandbox ? 20000 : 5000000);
+    } while (hrtime(true) < $end);
+    say('  not all of the apps stay up');                   // the inventory says which
 }
 function cfg_with(string $text, string $key, string $value): string { return (string) preg_replace('/^' . $key . '="[^"\r\n]*"/m', "$key=\"$value\"", $text, 1); }
 /** Docker off the way Unraid's settings page does it: the folder it keeps its data in is let go only then. docker.cfg first, so that a boot in between doesn't start it. */
@@ -562,7 +584,7 @@ function guards(string $ip): array
     if (there('/var/run/' . PLUG . '/fanboy/journal.json')) { $no[] = 'Fanboy steers fans here'; }
     foreach (['/boot/config/docker.cfg', '/boot/config/shares', '/boot/config/plugins/' . PLUG . '.plg', '/usr/local/emhttp/plugins/' . PLUG . '/scripts/agent.sh'] as $f) { if (!there($f)) { $no[] = "$f is missing"; } }
     if (!str_contains((string) @file_get_contents(p('/boot/config/docker.cfg')), 'DOCKER_ENABLED="yes"') || !docker_up()) { $no[] = 'Docker is not on'; }
-    else { foreach (containers() as $c) { if ($c['paused']) { $no[] = "container $c[name] is paused"; } } }
+    else { foreach (containers() as $c) { if ($c['paused']) { $no[] = "container $c[name] is paused"; } elseif (!$c['running'] && $c['fell'] > time() - 900) { $no[] = "container $c[name] fell over a moment ago: is that how it should be?"; } } }
 
     $all = datasets(); $disks = disks();
     if (!$disks) { $no[] = 'no disk is mounted'; }
@@ -901,11 +923,9 @@ function cmd_leave(): int
     $cfg = (string) file_get_contents(p(J . '/docker.cfg'));
     if ($rebooted && !mark('ram-back')) { ram_back($h); set_mark('ram-back'); }
     docker_on($cfg);
+    containers_back($h['running']);
     $now = [];
     foreach (containers() as $c) { $now[$c['id']] = $c; }
-    foreach ($h['running'] as $c) {
-        if (isset($now[$c['id']]) && !$now[$c['id']]['running']) { [$rc, $o] = run(['docker', 'start', $c['id']], 120); say("  $c[name] " . ($rc === 0 ? 'started' : 'DOES NOT START: ' . trim(substr($o, 0, 200)))); point('container:started'); }
-    }
     foreach ($now as $id => $c) { if ($c['running'] && !in_array($id, array_column($h['running'], 'id'), true)) { run(['docker', 'stop', $id], 120); say("  $c[name] was not running before: stopped"); } }
     $before = json_decode((string) file_get_contents(p(J . '/before-live.json')), true);
     roots_back($h);
