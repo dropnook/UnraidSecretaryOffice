@@ -937,6 +937,9 @@ function cmd_leave(): int
     $live = [];
     until(90, static function () use (&$live, $before): bool { $live = inventory_live(); return diff(['c' => $before['container'], 's' => $before['service']], ['c' => $live['container'], 's' => $live['service']]) === []; });
     $d = diff($before, json_decode((string) json_encode($live, JSON_INVALID_UTF8_SUBSTITUTE), true));
+    // Unraid throws the index of its own page search away when a plugin is installed, as in the room: the saved one back
+    $saved = "/mnt/$h[pool]/" . PARK_DIR . '/ram/tmp.tar';
+    if (there($saved) && !there('/tmp/gui.search/searchResults.json')) { run(['tar', '-xpf', p($saved), '-C', root() === '' ? '/' : root(), 'tmp/gui.search/searchResults.json'], 120); }
     $tmp = "/mnt/$h[pool]/" . PARK_DIR . '/inventory/tmp.gz';
     if (there($tmp) && there("/mnt/$h[pool]/" . PARK_DIR . '/ram/tmp.tar')) { foreach (tmp_missing($tmp) as $l) { $d[] = "tmp $l"; } }
     foreach (json_decode((string) @file_get_contents(p(J . '/diff-quiet.json')), true) ?: [] as $l) { $d[] = "$l (seen while all was quiet)"; }
