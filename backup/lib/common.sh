@@ -6934,7 +6934,7 @@ target_storage_close() {
         # mounted by this step and gone now: pulled, or its bridge fell off the bus (and maybe came back under another
         # name) while it was open (2.91: or seen gone while Kopia uploaded - kopia_one ended the upload)
         yanked="yes"
-        warn_code target_yanked "The USB disk '$name' was unplugged, or lost its connection, while the office had it open - its copy of this run is not complete. Plug it in again; the next run goes on (Kopia keeps what arrived)" id="$id" name="$name"
+        warn_code target_yanked "The USB disk '$name' was unplugged, or lost its connection, while the office had it open - its copy of this run is not complete. Plug it in again; the next run goes on (what arrived is kept)" id="$id" name="$name"
     fi
     [[ "${ARRAY_STOP:-no}" == "yes" || "$yanked" == "yes" ]] && how="lazy"
     [[ -z "$how" ]] && declare -F array_stopping >/dev/null && array_stopping && how="lazy"

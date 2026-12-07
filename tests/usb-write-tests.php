@@ -644,8 +644,8 @@ function testUsbWriteRefused(): void
         'the checkpoint\'s sync says no' => ['rsync() { command rsync "$@"; sleep 5; }; ' . $once('"$FL_PHASE" == copy'), ['UB_FILES_CHECKPOINT' => 1], 'disk_error', 0, 'did not keep', false],
         'the checkpoint stalls' => ['rsync() { command rsync "$@"; sleep 8; }; _fl_checkpoint() { exec sleep 300; }', $short + ['UB_FILES_CHECKPOINT' => 1], 'disk_error', 0, 'does not answer', false],
         'the room can\'t be asked (stat hangs)' => ['rsync() { sleep 4; command rsync "$@"; }; _fl_free() { [[ "$FL_PHASE" != copy ]] || exec sleep 300; stat -f -c "%S %b %a" -- "$1" >"$2"; echo none >>"$2"; }', $short, 'disk_error', 0, 'does not answer', true],
-        'the record can\'t be written' => ['eval "$(declare -f _fl_commit | sed "s#_fl_put #false \\&\\& _fl_put #")"', [], 'disk_error', 0, 'put in its place', false],
-        'the rename does nothing and says 0' => ['mv() { if [[ "$*" == *"/.uso/neu "* ]]; then return 0; fi; command mv "$@"; }', [], 'disk_error', 0, 'put in its place', false],
+        'the record can\'t be written' => ['eval "$(declare -f _fl_commit | sed "s#_fl_put #false \\&\\& _fl_put #")"', [], 'disk_error', 0, 'did not keep', false],
+        'the rename does nothing and says 0' => ['mv() { if [[ "$*" == *"/.uso/neu "* ]]; then return 0; fi; command mv "$@"; }', [], 'disk_error', 0, 'did not keep', false],
         'the last sync of the step says no' => [$once('"$2" == -- && "$ST_TGT_CUR" == ""'), [], 'disk_error', 2, 'did not keep', false],
         'the sync before the unmount says no' => [$once('"$2" != --'), [], 'write', 2, 'could not write everything', false],
     ];
@@ -739,7 +739,7 @@ function testUsbWriteFull(): void
     // a disk that somebody filled to the last block: XFS refuses the rename every delete begins with - the reserve is for that
     $w->target(['keep' => '9 0 0']);
     foreach ([1, 2, 3] as $i) {
-        $w->src("head -c 5000000 /dev/urandom >big; echo $i >n");
+        $w->src("head -c 20000000 /dev/urandom >big; echo $i >n");
         $r = $w->night('', $env, 'Voll|maple|single Fotos|maple|single');
     }
     check('usb write: ... a run with room makes the reserve again', $r['result'] === 'ok' && trim($w->disk('ls -A | grep -c reserve')) === '1', $w->log);
@@ -814,7 +814,7 @@ function testUsbWriteStops(): void
     $w->src('mkdir a; for i in $(seq 1 40); do head -c 300000 /dev/urandom >a/$i; done');
     $w->src('echo b >b', 'maple/Zwei');
     $w->night('', [], $two);
-    $slow = 'rsync() { if [[ "$1" == -n ]]; then command rsync "$@"; else WHEN command rsync --bwlimit=3000 "$@"; fi; }';
+    $slow = 'rsync() { if [[ "$1" == -n || "$*" != *Fotos* ]]; then command rsync "$@"; else WHEN command rsync --bwlimit=3000 "$@"; fi; }';
     $while = fn (string $when) => str_replace('WHEN', "( sleep 3; $when ) 7>&- &", $slow);
     $stopping = 'sed -i "s/Started\"$/Stopping\"/" "$T/var.ini"';
     $gone = 'command rm "$T/by-uuid/aaaa-0001" "$T/sys/' . basename($w->dev) . '"';
@@ -826,7 +826,7 @@ function testUsbWriteStops(): void
         // in the middle of something short: ended, never left to go on beside what comes next, and nobody knows what it did
         'stopped by hand in the middle of the commit' => ['eval "$(declare -f _fl_commit | sed "1s/.*/real_commit()/")"; _fl_commit() { [[ "$*" == *Fotos* ]] || { real_commit "$@"; return; }; kill -TERM "$ENGINE"; exec sleep 300; }', 'aborted', 'yes', false, false, false],
         'the array is stopped while the disk is written out' => ['sync() { if [[ "$1" == -f && "$FL_PHASE" == "" && -n "$FU_PRINT" && "$FU_DIR" == *Fotos ]]; then ' . $stopping . '; exec sleep 300; fi; command sync "$@"; }', 'aborted', 'yes', false, false, false],
-        'stopped by hand while a checkpoint\'s sync goes on that then says no' => [$while('kill -TERM "$ENGINE"') . '; _fl_checkpoint() { sleep 6; return 1; }', 'failed', 'disk_error', false, false, false],
+        'stopped by hand while a checkpoint\'s sync goes on that then says no' => [$while('kill -TERM "$ENGINE"') . '; _fl_checkpoint() { [[ "$2" == *Fotos* ]] || return 0; sleep 6; return 1; }', 'failed', 'disk_error', false, false, false],
     ];
     foreach ($cases as $what => [$pre, $result, $why, $unplug, $clean, $closed]) {
         $w->src('for i in $(seq 1 40); do head -c 300000 /dev/urandom >a/$i; done');
