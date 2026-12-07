@@ -220,20 +220,22 @@ function backupDumpsPath(string $share): ?string
  * Which share holds the backup place: settings.ini's dumps_share — or, when the settings are gone (B42: settings.ini
  * deleted; a scheduled start then starts no run, engine 2.82) but the engine has run here, where its last runs wrote their
  * packages (status.json, last-run.json, then the newest of history.jsonl's last lines: packages.base, only in exactly the
- * shape backupDumpsPath() makes), else the office's own share. Never set up (no run either): none, as before. The one
+ * shape backupDumpsPath() makes), else the office's own share. Never set up (no settings, no run): the office's own share
+ * when an engine's packages lie there (backupPlaceHere(): a new server whose share was fetched back from offsite first, as
+ * «Onto a new server» says), else none. The one
  * rule for every reader of the place (Mr. Backupsy's packages, Mr. Restori's place, the shares the place isn't, Ms.
  * Dustdevil's kept names, the Night Watchman's office shares); what writes there (setting a package aside, a let-go) and
  * what describes the setup (backupProtectionSet(): what the engine does as set; the partner units it sends) still go by
  * the settings alone. $data: the engine's data folder.
  *
- * @return array{share: string, from: string}  from: settings | last_run | office_share
+ * @return array{share: string, from: string}  from: settings | last_run | office_share | packages
  */
 function backupPlaceShare(array $settings, string $data = BACKUP_DATA_DIR): array
 {
     $share = (string) backupSetting($settings, 'general', 'dumps_share', '');
     $st = "$data/state";
     if ($share !== '' || (!is_file("$st/history.jsonl") && !is_file("$st/last-run.json"))) {
-        return ['share' => $share, 'from' => 'settings'];
+        return !$settings && backupPlaceHere() ? ['share' => BACKUP_OFFICE_SHARE, 'from' => 'packages'] : ['share' => $share, 'from' => 'settings'];
     }
     $bases = [readJson("$st/status.json")['packages']['base'] ?? null, readJson("$st/last-run.json")['packages']['base'] ?? null];
     $size = (int) @filesize("$st/history.jsonl");
@@ -252,6 +254,36 @@ function backupPlaceShare(array $settings, string $data = BACKUP_DATA_DIR): arra
         }
     }
     return ['share' => BACKUP_OFFICE_SHARE, 'from' => 'office_share'];
+}
+
+/**
+ * Do an engine's packages lie in the office's own share? Told by server/run.json in exactly the engine's shape: a run swaps
+ * server/ in last, so it stands for a place a run wrote to its end — never a folder's name, an empty place or one whose
+ * server/ isn't back yet. Looked for on the awake pools and disks themselves (a path through /mnt/user may wake every disk
+ * of the share). Not found while one sleeps: as the two desks that show the packages last saw it (their state files), so a
+ * disk falling asleep takes nothing off the page. OFFICE_PLACE_MNT: the tests' (never the live server's own place).
+ */
+function backupPlaceHere(): bool
+{
+    $mnt = getenv('OFFICE_PLACE_MNT') ?: '/mnt';
+    $asleep = sleepingDisks();
+    $unseen = false;
+    foreach (mountTable() as $m) {
+        $base = dirname($m['mount']) === $mnt ? basename($m['mount']) : '';
+        if ($base === '' || in_array($base, ['user', 'user0', 'disks', 'remotes', 'addons', 'rootshare'], true)) {
+            continue;
+        }
+        if (baseAsleep($base, $asleep)) {
+            $unseen = true;
+            continue;
+        }
+        $run = readJson("$mnt/$base/" . BACKUP_OFFICE_SHARE . '/' . BACKUP_DESK_DIR . '/server/run.json');
+        if (($run['interface'] ?? null) === 1 && ($run['kind'] ?? null) === 'server' && is_string($run['engine'] ?? null)
+            && is_string($run['run'] ?? null) && preg_match('/^\d{8}-\d{4}$/D', $run['run'])) {
+            return true;
+        }
+    }
+    return $unseen && in_array('packages', [readJson(deskFile('restore'))['place']['from'] ?? null, readJson(deskFile('backup'))['packages']['from'] ?? null], true);
 }
 
 /** Where the backup script mounts things */

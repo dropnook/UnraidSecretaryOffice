@@ -218,7 +218,8 @@ const packages = () => {
   return pk && pk.found && (pk.apps.length || pk.vms.length || pk.server) ? pk : null;
 };
 /** The packages found without settings (B42: settings.ini gone; the agent looked where the last runs wrote, else in the
- *  office's share — `from`): shown read only until he is set up again. An older agent says no `from`: settings */
+ *  office's share — `from`; `packages`: never set up here, they lay in the office's share): shown read only until he is set
+ *  up. An older agent says no `from`: settings */
 const pkUnset = () => { const pk = packages(); return !!(pk && pk.from && pk.from !== 'settings'); };
 const status = () => (state && state.status) || null;
 const live = () => !!(state && state.running);
@@ -1590,7 +1591,7 @@ function protection() {
     head('bk-apps', T('pk.group') + ' ', protChip(placeRow), T('pk.group_hint', { path: pk.base + '/apps' }));
     if (pkUnset()) {
       const tr = el('tr', 'bk-pk-unset');
-      const td = el('td', 'role', T('pk.found_unset', { path: pk.base }));
+      const td = el('td', 'role', pk.from === 'packages' ? T('pk.found_new', { path: pk.base }) : T('pk.found_unset', { path: pk.base }));
       td.colSpan = 5;
       tr.appendChild(td);
       body.appendChild(tr);

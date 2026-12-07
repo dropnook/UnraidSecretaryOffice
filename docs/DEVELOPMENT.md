@@ -684,7 +684,9 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   scheduled start runs nothing (`backup.sh --scheduled` from job.sh; the night order doesn't wait for her run then) — one
   «skipped» history line `settings_missing` that counts on (`count`, `first`), no alert; the Team Lead's must «set up» says
   it. **The backup place has ONE rule for its readers** (`backupPlaceShare()`, lib/backupscript.php: settings.ini, else where
-  the last runs wrote, else the office's share — `from`): his packages tile («found without settings», read only: nothing set
+  the last runs wrote, else the office's share — `from`; never set up and never run: none, unless an engine's `server/run.json`
+  lies in the office's share, `from` packages — a new server whose share came back from offsite, `backupPlaceHere()`, awake
+  pools and disks only): his packages tile («found without settings», read only: nothing set
   aside from there), Mr. Restori's place, the shares that aren't the place, Ms. Dustdevil's kept names, the Night Watchman's
   office shares; what writes there, and what describes the setup (`backupProtectionSet()`, the partner units), go by the
   settings alone.

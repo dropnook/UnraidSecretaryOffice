@@ -1282,6 +1282,7 @@
   "pk.group": "Apps — sus paquetes",
   "pk.group_hint": "Las plantillas o archivos compose y los volcados de cada app, en {path}, protegidos como el lugar de las copias. Los datos de las apps están en sus recursos compartidos.",
   "stat.pk_unset": "encontrados sin ajustes",
+  "pk.found_new": "No estoy configurado aquí, pero hay paquetes en {path} — solo los muestro. El señor Restori puede traerlos de vuelta; hazlo antes de mi primera copia: puede sobrescribirlos.",
   "pk.found_unset": "Mis ajustes ya no están — encontré estos paquetes sin ellos, en {path}. Solo los muestro hasta que me configures de nuevo («Configurar…»); el señor Restori ya puede traerlos de vuelta.",
   "pk.kept": "volcado anterior conservado",
   "pk.kept_hint": "Esta copia de seguridad no pudo volcarla (falló, o el contenedor no estaba en marcha) — el último volcado bueno se queda en el paquete, de la copia indicada.",
