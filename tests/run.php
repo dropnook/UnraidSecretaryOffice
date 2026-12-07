@@ -22403,7 +22403,8 @@ function testRestoreUnfinished(): void
 /**
  * His copy brings ACLs back (until 1.99.2 rsync ran without -A: a file that had been shared with setfacl came back with
  * its mode only). Real file systems on loop devices: one that takes ACLs, one that takes only short ones (1 KB blocks),
- * one that takes none (vfat) — a restore that worked without ACLs never fails because of them.
+ * one that takes none (vfat) — a restore that worked without ACLs never fails because of them. XFS (trusted.SGI_ACL_*): a
+ * real one where mkfs.xfs is there, and always an attribute of that name set by hand on ext4 (a stand-in).
  */
 function testRestoreAcls(): void
 {
@@ -22435,7 +22436,7 @@ function testRestoreAcls(): void
     try {
         foreach (['src' => 'mkfs.ext4 -q -F -b 4096', 'ok' => 'mkfs.ext4 -q -F -b 4096', 'short' => 'mkfs.ext4 -q -F -b 1024', 'none' => 'mkfs.vfat'] as $n => $mk) {
             @mkdir("$tmp/$n", 0755, true);
-            exec('dd if=/dev/zero of=' . $q("$tmp/$n.img") . " bs=1M count=16 status=none && /sbin/$mk " . $q("$tmp/$n.img") . ' >/dev/null 2>&1 && mount -o loop ' . $q("$tmp/$n.img") . ' ' . $q("$tmp/$n"), $o, $rc);
+            exec('dd if=/dev/zero of=' . $q("$tmp/$n.img") . " bs=1M count=16 status=none && /sbin/$mk " . $q("$tmp/$n.img") . ' >/dev/null 2>&1 && mount -o ' . ($n === 'none' ? 'loop,uid=99,gid=100 ' : 'loop ') . $q("$tmp/$n.img") . ' ' . $q("$tmp/$n"), $o, $rc);
             same("restore acl: the test's file system «{$n}» is there", 0, $rc);
         }
         $from = "$tmp/src/d";
@@ -22454,14 +22455,63 @@ function testRestoreAcls(): void
         same('restore acl: … its extended attributes too, no probe left', ["keep", []],
             [trim((string) shell_exec('getfattr --only-values -n user.zz ' . $q("$tmp/ok/d/a.txt") . ' 2>/dev/null')), glob("$tmp/ok/{,d/}.uso-acl-*", GLOB_BRACE)]);
         same('restore acl: a single file with its ACL', [['ok', '', 0], $acl("$from/a.txt")], [$copy(['from' => "$from/a.txt", 'to' => "$tmp/ok/one.txt", 'file' => true]), $acl("$tmp/ok/one.txt")]);
-        same('restore acl: a partner\'s content as well (no devices, no s bits)', [['ok', '', 0], $all($from)], [$copy(['from' => $from, 'to' => "$tmp/ok/f", 'foreign' => true]), $all("$tmp/ok/f")]);
+        // a partner's content: the ACLs, but no s bits, no device, no fifo - real ones, which a copy of his own brings back
+        $odd = fn (string $d): array => array_map(fn ($x) => [@filetype("$d/$x") ?: '-', is_file("$d/$x") ? decoct(fileperms("$d/$x") & 07777) : ''], ['su', 'sg', 'null', 'pipe']);
+        $odds = "$tmp/src/odd";
+        mkdir($odds, 0755);
+        foreach (['su' => 04755, 'sg' => 02755] as $x => $m) {
+            file_put_contents("$odds/$x", $x);
+            chmod("$odds/$x", $m);
+        }
+        exec('mknod ' . $q("$odds/null") . ' c 1 3 && mkfifo ' . $q("$odds/pipe") . ' && setfacl -m u:1234:rx ' . $q("$odds/su"), $o, $rc);
+        $own = [['file', '4755'], ['file', '2755'], ['char', ''], ['fifo', '']];
+        same('restore acl: the test\'s s bits, device and fifo are there', [0, $own], [$rc, $odd($odds)]);
+        same('restore acl: his own copy brings them back with the ACL', [['ok', '', 0], $own, $acl("$odds/su")], [$copy(['from' => $odds, 'to' => "$tmp/ok/odd"]), $odd("$tmp/ok/odd"), $acl("$tmp/ok/odd/su")]);
+        $r = $copy(['from' => $odds, 'to' => "$tmp/ok/f", 'foreign' => true]);
+        same('restore acl: a partner\'s content - the ACL too, no s bits, no device, no fifo', [['ok', '', 0], [['file', '755'], ['file', '755'], ['-', ''], ['-', '']], true],
+            [$r, $odd("$tmp/ok/f"), str_contains($acl("$tmp/ok/f/su"), 'user:1234:r-x')]);
 
-        // 2. a place that takes no ACLs: the restore works as it did without them
-        mkdir("$tmp/src/n", 0755);
-        file_put_contents("$tmp/src/n/a.txt", 'a');
-        chmod("$tmp/src/n/a.txt", 0755);
-        exec('setfacl -m u:1234:rwx ' . $q("$tmp/src/n/a.txt"));
-        same('restore acl: the place takes none - the restore is fine, the file there', [['ok', '', 0], 'a'], [$copy(['from' => "$tmp/src/n", 'to' => "$tmp/none/n"]), @file_get_contents("$tmp/none/n/a.txt")]);
+        // XFS names its ACLs as attributes of its own too: never carried over as such (without the filter they land on the
+        // target as dead attributes; seen from ZFS to XFS: the ACL gone again)
+        $sgi = fn (string $f): string => trim((string) shell_exec('getfattr -d -m trusted.SGI_ACL ' . $q($f) . ' 2>/dev/null | grep -c SGI_ACL'));
+        $from2 = "$tmp/src/sgi";
+        mkdir($from2, 0755);
+        file_put_contents("$from2/a.txt", 'a');
+        exec('setfattr -n trusted.SGI_ACL_FILE -v x ' . $q("$from2/a.txt") . ' && setfattr -n trusted.other -v y ' . $q("$from2/a.txt"));
+        $r = $copy(['from' => $from2, 'to' => "$tmp/ok/sgi"]);
+        same('restore acl: an attribute of XFS\'s ACLs (a stand-in) stays behind, another trusted one comes along', ['1', ['ok', '', 0], '0', 'y'],
+            [$sgi("$from2/a.txt"), $r, $sgi("$tmp/ok/sgi/a.txt"), trim((string) shell_exec('getfattr --only-values -n trusted.other ' . $q("$tmp/ok/sgi/a.txt") . ' 2>/dev/null'))]);
+        $xfs = is_executable('/sbin/mkfs.xfs');
+        if ($xfs) {
+            @mkdir("$tmp/xfs", 0755);
+            exec('truncate -s 400M ' . $q("$tmp/xfs.img") . ' && /sbin/mkfs.xfs -q ' . $q("$tmp/xfs.img") . ' >/dev/null 2>&1 && mount -o loop ' . $q("$tmp/xfs.img") . ' ' . $q("$tmp/xfs"), $o, $rc);
+            $xfs = $rc === 0;
+        }
+        if ($xfs) {
+            $r = $copy(['from' => $from, 'to' => "$tmp/xfs/d"]);
+            same('restore acl: real XFS - onto it every ACL comes back', [['ok', '', 0], $all($from), true], [$r, $all("$tmp/xfs/d"), $sgi("$tmp/xfs/d/a.txt") !== '0']);
+            $r = $copy(['from' => "$tmp/xfs/d", 'to' => "$tmp/ok/fromxfs"]);
+            same('restore acl: … and from it, none of its own attributes with them', [['ok', '', 0], $all($from), '0'], [$r, $all("$tmp/ok/fromxfs"), $sgi("$tmp/ok/fromxfs/a.txt")]);
+        } else {
+            check('restore acl: no XFS here - only the stand-in looked at', true);
+        }
+
+        // 2. a place that takes no ACLs (vfat): exactly what the copy without -A does there - fine for files of the owner it is
+        // mounted for (99:100 as on a share), and a failed step as before where it refuses the owner, in one pass
+        foreach ([[99, 100, 0], [1000, 1000, 23]] as [$u, $g, $want]) {
+            $n = "n$u";
+            mkdir("$tmp/src/$n", 0755);
+            file_put_contents("$tmp/src/$n/a.txt", 'a');
+            chmod("$tmp/src/$n/a.txt", 0755);
+            exec('setfacl -m u:1234:rwx ' . $q("$tmp/src/$n/a.txt"));
+            foreach (["$tmp/src/$n/a.txt", "$tmp/src/$n"] as $x) {
+                chown($x, $u);
+                chgrp($x, $g);
+            }
+            exec('rsync -aHX --sparse --numeric-ids ' . $q("$tmp/src/$n/") . ' ' . $q("$tmp/none/plain$u/") . ' 2>/dev/null', $o, $rc);
+            same("restore acl: the place takes none, a file of $u:$g - as without ACLs (rsync $want), one pass, the file there", [$want, $want === 0 ? ['ok', '', 0] : ['failed', "rsync exit $want", 0], 'a'],
+                [$rc, $copy(['from' => "$tmp/src/$n", 'to' => "$tmp/none/$n"]), @file_get_contents("$tmp/none/$n/a.txt")]);
+        }
 
         // 3. the probe took one, a file's doesn't fit (as on a share with one disk that takes none): once more without
         mkdir("$tmp/src/l", 0755);
@@ -22470,8 +22520,21 @@ function testRestoreAcls(): void
         exec('setfacl -m u:1234:rw ' . $q("$tmp/src/l/a.txt") . ' && setfacl -m ' . implode(',', array_map(fn ($u) => "u:$u:r", range(2001, 2300))) . ' ' . $q("$tmp/src/l/long.txt"), $o, $rc);
         same('restore acl: one ACL doesn\'t fit there - the restore is fine, everything there, the other ACL kept', [0, ['ok', '', 1], 'long', $acl("$tmp/src/l/a.txt")],
             [$rc, $copy(['from' => "$tmp/src/l", 'to' => "$tmp/short/l"]), @file_get_contents("$tmp/short/l/long.txt"), $acl("$tmp/short/l/a.txt")]);
+
+        // 4. rsync's 23 for another reason (an attribute that doesn't fit; the file's name speaks of ACLs): failed as before, said once
+        mkdir("$tmp/src/x", 0755);
+        file_put_contents("$tmp/src/x/set_acl: no", 'x');
+        exec('setfattr -n user.big -v ' . str_repeat('b', 3000) . ' ' . $q("$tmp/src/x/set_acl: no"), $o, $rc);
+        $r = $copy(['from' => "$tmp/src/x", 'to' => "$tmp/short/x"]);
+        same('restore acl: another reason for rsync\'s 23 - the step fails as before, no second pass, the error once in the log', [0, ['failed', 'rsync exit 23', 0], 1],
+            [$rc, $r, preg_match_all('/^rsync: .*xal_set/m', (string) @file_get_contents(rsDir($id) . '/log.txt'))]);
+        foreach (['rsync: [receiver] set_acl: acl_set_file_at(.a.x, ACL_TYPE_ACCESS): No space left on device (28)' => true, 'rsync: set_acl: sys_acl_set_file(a, ACL_TYPE_ACCESS): Operation not supported (95)' => true,
+                  'rsync: [sender] read errors mapping "/mnt/x/set_acl: y": Input/output error (5)' => false, 'rsync: [receiver] rsync_xal_set: fsetxattr("set_acl: ","user.x") failed' => false] as $line => $is) {
+            file_put_contents("$tmp/line.txt", "rsync: set_acl: from the pass before\n$line\n");
+            same('restore acl: is it about ACLs - ' . substr($line, 0, 40), $is, rsAclRefused("$tmp/line.txt", strlen("rsync: set_acl: from the pass before\n")));
+        }
     } finally {
-        foreach (['src', 'ok', 'short', 'none'] as $n) {
+        foreach (['src', 'ok', 'short', 'none', 'xfs'] as $n) {
             exec('umount ' . $q("$tmp/$n") . ' 2>/dev/null');
         }
         unset($GLOBALS['rs']['data'], $GLOBALS['rs']['job_file']);

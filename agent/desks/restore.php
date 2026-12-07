@@ -5409,6 +5409,25 @@ function rsAclArgs(string $dir): array
 }
 
 /**
+ * Whether rsync said in $log, from byte $from on, that an ACL could not be read or set: its own function at the start of the
+ * line («rsync: [receiver] set_acl: acl_set_file_at(…)», older ones «set_acl: sys_acl_set_file(…)»), never a file's name
+ */
+function rsAclRefused(string $log, int $from): bool
+{
+    $h = @fopen($log, 'r');
+    if ($h === false) {
+        return false;
+    }
+    fseek($h, $from);
+    do {
+        $line = fgets($h, 65536);
+        $found = $line !== false && preg_match('/^rsync: (?:\[[^\]]*\] )?[a-z_]*acl[a-z_]*: /', $line) === 1;
+    } while ($line !== false && !$found);
+    fclose($h);
+    return $found;
+}
+
+/**
  * Copies a folder (a snapshot's state, a package's TPM state) to a new place with rsync — owners, modes,
  * times, hard links, extended attributes and (where the place takes them, rsAclArgs()) ACLs kept; its progress
  * in the journal. Several sources (the parts of a share on its pools and disks) are put together into one:
@@ -5497,6 +5516,8 @@ function rsDoCopy(array &$j, int $i): array
     $acl = rsAclArgs($file ? dirname($rsTo) : $rsTo);
     $total = (int) ($j['sizes']['need'] ?? 0) ?: null;
     do {
+        clearstatcache(true, $log);
+        $said = (int) @filesize($log);
         $p = proc_open(array_merge(['rsync', '-aHX', '--sparse', '--numeric-ids', '--info=progress2', '--no-inc-recursive'], $acl, $foreign ? ['--no-D', '--chmod=ug-s'] : [], $skip, $args),
             [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['file', $log, 'a']], $pipes, '/', rsEnv());
         if (!is_resource($p)) {
@@ -5519,8 +5540,8 @@ function rsDoCopy(array &$j, int $i): array
         };
         $exit = rsWait($j, [$p], $i, $read)[0];
         // some part of the place took no ACLs after all (a share over several disks): once more without -A — the files are
-        // there, only what else failed counts; the filters stay, so the ACLs already set do too
-        $again = $exit === 23 && ($acl[0] ?? '') === '-A';
+        // there, only what else failed counts; the filters stay, so the ACLs already set do too. Any other 23: as it is
+        $again = $exit === 23 && ($acl[0] ?? '') === '-A' && rsAclRefused($log, $said);
         if ($again) {
             rsLog($j['id'], '  rsync exit 23 with ACLs - once more without them');
             array_shift($acl);
