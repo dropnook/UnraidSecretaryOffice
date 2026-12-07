@@ -63882,9 +63882,10 @@ function testJackYield(): void
     // ZFS: the pool master 7000 + 3000, the share's dataset sees refer 500 + the pool's avail; a quota'd dataset 100 avail
     @mkdir("$tmp/z/pool/Filme", 0700, true);
     @mkdir("$tmp/z/plain", 0700, true);
-    file_put_contents("$tmp/z/mounts", "master $tmp/z/pool zfs rw 0 0\nmaster/Filme $tmp/z/pool/Filme zfs rw 0 0\nmaster/Quota $tmp/z/pool/Quota zfs rw 0 0\n/dev/x $tmp/z/plain ext4 rw 0 0\n");
+    file_put_contents("$tmp/z/mounts", "master $tmp/z/pool zfs rw 0 0\nmaster/Filme $tmp/z/pool/Filme zfs rw 0 0\nmaster/Quota $tmp/z/pool/Quota zfs rw 0 0\nmaster/My\\040Quota $tmp/z/pool/My\\0402 zfs rw 0 0\n/dev/x $tmp/z/plain ext4 rw 0 0\n");
     @mkdir("$tmp/z/pool/Quota", 0700, true);
-    file_put_contents("$tmp/z/zfs", "#!/bin/bash\ncase \"\${@: -1}\" in master) echo '7000 3000';; master/Filme) echo '500 3000';; master/Quota) echo '50 100';; *) exit 1;; esac\n");
+    @mkdir("$tmp/z/pool/My 2", 0700, true);
+    file_put_contents("$tmp/z/zfs", "#!/bin/bash\ncase \"\${@: -1}\" in master) echo '7000 3000';; master/Filme) echo '500 3000';; master/Quota|'master/My Quota') echo '50 100';; *) exit 1;; esac\n");
     chmod("$tmp/z/zfs", 0755);
     $zenv = ['MEDIACACHE_ZFS' => "$tmp/z/zfs", 'MEDIACACHE_MOUNTS' => "$tmp/z/mounts"];
     $freeAfter = function (string $path, int $size) use ($zenv): float {
@@ -63893,6 +63894,7 @@ function testJackYield(): void
     };
     same('emby zfs: a share\'s dataset — the whole pool 30 % free (not refer+avail: 86 %); 1000 bytes more → 20 %; a quota\'d dataset 1 %; not ZFS — statvfs',
         [30.0, 20.0, 1.0, true], [$freeAfter("$tmp/z/pool/Filme", 0), $freeAfter("$tmp/z/pool", 1000), $freeAfter("$tmp/z/pool/Quota", 0), jackPlanPoolUsage("$tmp/z/plain", $zenv)[0] > 0]);
+    same('emby zfs: a dataset with a blank in its name is asked by its name (1.99.4) — its quota counts', 1.0, $freeAfter("$tmp/z/pool/My 2", 0));
 
     hardeningRm($tmp);
 
