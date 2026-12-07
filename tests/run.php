@@ -3780,7 +3780,7 @@ function testJackLiveGdb(): void
     same('gdb answer: a line missing (gdb stopped before) — not there', [7], array_keys(jackGdbAnswer("uso-fd 7 1 12 7 0\nuso-fd 9 1 12\n")));
     $src = (string) file_get_contents(OFFICE_DIR . '/agent/desks/jack-gdb.php');
     check('gdb runner: proc_open with the argument array (never a command string, never a shell, never exec/system/popen)',
-        str_contains($src, '@proc_open($argv, ') && !preg_match('/\b(?:shell_exec|passthru|popen|system|exec)\s*\(/', preg_replace('/proc_open|jackGdbExec|\'exec\'|\[\'exec\'\]/', '', $src)));
+        str_contains($src, '@proc_open(officeZfsFenced($argv), ') && !preg_match('/\b(?:shell_exec|passthru|popen|system|exec)\s*\(/', preg_replace('/proc_open|jackGdbExec|\'exec\'|\[\'exec\'\]/', '', $src)));
     // found on Tower (2026-12-06): a file of /mnt/user open in the caller, inherited by gdb, deadlocked shfs — gdb gets none of ours
     $fdFake = "$t/fdself";
     @mkdir($fdFake, 0777, true);
