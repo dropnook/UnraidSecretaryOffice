@@ -1,6 +1,8 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - setup.sh                      Version 2.86.1 - 2026-12-07
+# unraid-backup - setup.sh                      Version 2.86.2 - 2026-12-07
+#   2.86.2 The backup place's Kopia policy no longer leaves out the packages of apps and VMs with a source of their own
+#        (lib/common.sh kopia_derived_ignores)
 #   2.86.1 The Kopia policies it writes carry the ignore rules in the shape the source needs (lib/common.sh
 #        kopia_want_ignores -> rule_for_layout: one per base for a share that is one subfolder per base); settings.ini
 #        keeps them relative to the share. (backup.sh: a decided folder's note is kept until its rule is off the policy)

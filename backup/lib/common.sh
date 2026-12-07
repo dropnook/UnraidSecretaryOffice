@@ -26,7 +26,7 @@
 
 # shellcheck disable=SC2034   # many variables are only used in the scripts
 
-UB_VERSION="2.86.1"
+UB_VERSION="2.86.2"
 UB_NAME="unraid-backup"
 UB_USER_SCRIPT="unraid-secretary-office_backup"   # the User Scripts entry setup.sh offers outside the plugin (was unraid-backup)
 # What the office creates in numbers is named uso-... (Unraid Secretary Office); places keep the long
@@ -2635,10 +2635,11 @@ kopia_global_split_ignores() {
     return 0
 }
 # kopia_layout_ignores <kind> <name>  -> what the layout alone decides and the engine itself writes: the global rules
-# per base, and the parts of apps and VMs with a source of their own (kopia_derived_ignores)
+# per base, and the folders of apps and VMs with a source of their own (kopia_derived_ignores)
 kopia_layout_ignores() { [[ "$1" == "share" ]] || return 0; kopia_global_split_ignores "$2"; kopia_derived_ignores "$2"; }
 # kopia_stale_ignores <kind> <name>  -> the shapes of all these rules for another layout (a run takes those it finds in
-# the policy away once the ones for tonight's layout are in - never one the wanted policy names)
+# the policy away once the ones for tonight's layout are in - never one the wanted policy names), and the rules an engine
+# up to 2.86.1 wrote for the packages of apps and VMs with a source of their own ("packages")
 kopia_stale_ignores() {
     local kind="$1" n="$2" g r
     kopia_rule_lines "$kind" "$n" other | sed $'s/^[^\x1f]*\x1f//'
@@ -2648,7 +2649,7 @@ kopia_stale_ignores() {
     done
     while IFS= read -r r; do
         [[ -n "$r" ]] && rule_other_shapes "$n" "$r"
-    done < <(SHARE_MOUNTED=(); INV_LAYOUT[$n]=single; kopia_derived_ignores "$n")   # here only: as for a share in one piece
+    done < <(SHARE_MOUNTED=(); INV_LAYOUT[$n]=single; kopia_derived_ignores "$n" packages)   # here only: as for a share in one piece
     return 0
 }
 # kopia_policy_ignores <container path>  -> the ignore rules Kopia's list (KP_JSON) has for that source
@@ -2881,7 +2882,7 @@ layout_policy_align() {
 # Wanted ignore list of a target
 #   root    -> the global list from [kopia] (inherited by all shares)
 #   share   -> only the share's own rules (2.86.1: in the shape its source needs, kopia_own_ignores; the global ones
-#              per base when split), and the parts of apps and VMs with a source of their own, and
+#              per base when split), and the folders of apps and VMs with a source of their own, and
 #              (since 2.21) the rules for its new folders that stay local (NEW_RULES, section 11), and (since
 #              2.38) those for the folders of existing apps/VMs set only local (KEPT_RULES, section 11)
 #   app/vm  -> only its own rules (relative to its source: /<share>/<path>/ - 2.86.1: per base of a share put together split)
@@ -3685,6 +3686,7 @@ drift_check_kopia() {
                 kp_status_add "$kind" "$share" "$cpath" 1 0
             elif [[ -z "$rest" ]]; then
                 log_file "  Kopia policy $cpath: the ignore rules for how $what is put together now are set before its upload"
+                KP_CODES=()          # 2.86.2: nothing to list on the page beside «matches» - the run has aligned it by then
                 kp_status_add "$kind" "$share" "$cpath" 1 0
             else
                 drift_add warn "The Kopia policy for $cpath differs from settings.ini ('setup.sh --kopia' aligns it):"$'\n'"${KP_DIFF%$'\n'}" \
@@ -4275,9 +4277,11 @@ pkg_recover() {
 # The source joins its folders and its package (apps/<app>/ or vms/<vm>/ in the backup place) under
 #   <mount_root>/.apps/<name>/<share>/<path>      (.vms/<name>/ for a VM)
 # - read-only binds out of the shares' mounted snapshots, so it mirrors where everything lies on the
-# server (Kopia names it <container path>/.apps/<name>). The shares those parts lie in leave them out
+# server (Kopia names it <container path>/.apps/<name>). The shares its folders lie in leave them out
 # of their own sources (kopia_derived_ignores): nothing goes twice, and the item's own retention holds.
-# Same repository: what Kopia already has (from the share's source) is not uploaded again.
+# Its package goes both ways (2.86.2): the backup place's copy names every app and VM - on a new server
+# Mr. Restori knows only what he finds there. Up to 2.86.1 the place left it out, too.
+# Same repository: what Kopia already has (from the other source) is not uploaded again.
 # Why not <mount_root>/<share>/<folder> as the source: Kopia merges the ignore rules of the policies on
 # every parent path into a source and anchors them at the source's root - an app under
 # <container path>/appdata would also lose its own subfolder mariadb/ because appdata leaves out the
@@ -4377,21 +4381,62 @@ kopia_item_tags() { # kopia_item_tags <the shares its parts lie in, mounted spli
     return 0
 }
 
-# kopia_derived_ignores <share>  -> the rules the share's own source gets for the parts of apps and VMs
-# with a source of their own (one per base when the share appears as one subfolder per base)
+# item_pkg_rules <kind> <name>  -> an app's or VM's own ignore rules as far as they reach into its package, relative to the
+# backup place's share: what the user leaves out of the item's source ("/<share>/backup/apps/<app>/db/", "*.sql.gz") stays
+# out of the place's copy of the package too. A rule that leaves out the package as a whole: "/backup/apps/<app>/".
+item_pkg_rules() {
+    local t="$1" n="$2" pkg r x neg c seg whole
+    local -a own way
+    pkg="$(dumps_rel)/${t}s/$(pkg_folder "$n")"
+    way=( "$DUMPS_SHARE" "$(dumps_rel)" "${t}s" "${pkg##*/}" )
+    mapfile -t own < <(cfg_list "$t|$n|kopia_ignore")
+    for r in "${own[@]}"; do
+        [[ -n "$r" && "$r" != '#'* ]] || continue
+        neg=""; x="$r"; whole=""
+        [[ "$x" == '!'* ]] && { neg='!'; x="${x:1}"; }
+        x="${x#/}"
+        if ! rule_anchored "$r"; then                     # at any depth: the package's own folders above it count too
+            x="${x#'**/'}"
+            [[ -n "${x%/}" ]] || continue
+            # shellcheck disable=SC2053   # a pattern on purpose
+            for c in "${way[@]}"; do [[ "$c" == ${x%/} ]] && whole=1; done
+            x="**/$x"
+        else                                              # from the top: followed down to the package
+            for c in "${way[@]}"; do
+                seg="${x%%/*}"
+                [[ "$seg" == '**' ]] && break
+                # shellcheck disable=SC2053   # a pattern on purpose
+                [[ "$c" == $seg ]] || continue 2
+                if [[ "$x" == */?* ]]; then x="${x#*/}"; else whole=1; break; fi
+            done
+        fi
+        if [[ -z "$whole" ]]; then printf '%s/%s/%s\n' "$neg" "$pkg" "$x"
+        elif [[ -z "$neg" ]]; then printf '/%s/\n' "$pkg"; fi
+    done
+    return 0
+}
+
+# kopia_derived_ignores <share> [packages]  -> the rules the share's own source gets for apps and VMs with a source of
+# their own (one per base when the share appears as one subfolder per base): their folders, and in the backup place's share
+# their own rules for their package (item_pkg_rules). "packages": their packages as a whole too, as an engine up to 2.86.1
+# left them out of the place - only to find those rules again (kopia_stale_ignores)
 kopia_derived_ignores() {
-    local s="$1" t n f sh rel b
+    local s="$1" pf="-" t n f sh rel r b neg
+    [[ "${2:-}" == "packages" ]] && pf=""
     while IFS='|' read -r t n f; do
         [[ -z "$t" ]] && continue
         while IFS='|' read -r sh rel; do
-            [[ "$sh" == "$s" && -n "$rel" ]] || continue
-            if [[ "$(share_layout "$s")" == "split" ]]; then
-                while IFS='|' read -r b _; do [[ -n "$b" ]] && printf '/%s/%s/\n' "$b" "$rel"; done <<<"${INV_LOCS[$s]:-}"
-            else
-                printf '/%s/\n' "$rel"
-            fi
-        done < <(kopia_item_parts "$t" "$n")
-    done < <(kopia_items)
+            [[ "$sh" == "$s" && -n "$rel" ]] && printf '/%s/\n' "$rel"
+        done < <(kopia_item_parts "$t" "$n" "$pf")
+        [[ "$s" == "${DUMPS_SHARE:-}" ]] && item_pkg_rules "$t" "$n"
+    done < <(kopia_items) | while IFS= read -r r; do
+        if [[ "$(share_layout "$s")" == "split" ]]; then
+            neg=""; [[ "$r" == '!'* ]] && { neg='!'; r="${r:1}"; }
+            while IFS='|' read -r b _; do [[ -n "$b" ]] && printf '%s/%s%s\n' "$neg" "$b" "$r"; done <<<"${INV_LOCS[$s]:-}"
+        else
+            printf '%s\n' "$r"
+        fi
+    done
     return 0
 }
 
