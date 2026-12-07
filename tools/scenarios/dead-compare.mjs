@@ -2,7 +2,7 @@
 // The verdict of the release test «server dead», first version (README.md, «Server dead»): what the old office claimed to
 // be offsite against what the new office offers or names as missing - unit by unit, by name, never by count.
 //
-//   node dead-compare.mjs --claim <folder> --offer <folder> --want app:<name>,vm:<name> [--minutes <n>] [--unnamed red|count]
+//   node dead-compare.mjs --claim <folder> --offer <folder> --want app:<name>,vm:<name> [--minutes <n>] [--unnamed red|count] [--lost red|note]
 //
 // claim: results.json, settings.ini, restore.json, sources.json of the old server (dead-old.sh). offer: restore.json,
 // place.txt (what the fetched backup place holds), hand.tsv of the new one (dead-new.sh) and page-move.json, page-apps.json, page-vms.json - its pages drawn from its own
@@ -15,6 +15,8 @@ import path from 'node:path';
 
 // A step by hand that no text of ours names: counted and listed for 1.99.3, RED from 2.0.0 on. Then this becomes true.
 const UNNAMED_HAND_STEP_IS_RED = false;
+// Offered, and «Onto a new server» says at the same time that it has no copy outside: RED (until 1.99.2 only a note).
+const OFFERED_AND_LOST_IS_RED = true;
 
 const opt = {};
 for (let i = 2; i < process.argv.length; i += 2) opt[process.argv[i].replace(/^--/, '')] = process.argv[i + 1];
@@ -87,6 +89,7 @@ const silent = (unit) => {
 };
 
 // the verdict ---------------------------------------------------------------------------------------------------------
+const lostIsRed = opt.lost ? opt.lost === 'red' : OFFERED_AND_LOST_IS_RED;
 const rows = []; const notes = []; let red = 0;
 const want = opt.want.split(',');
 const units = [...new Set([...want, ...[...claim.keys()].sort()])];
@@ -97,10 +100,11 @@ for (const u of units) {
   let v;
   if (!voices.size) v = 'RED  not claimed: the test proved nothing about it';
   else if (!full) v = `RED  the old office contradicts itself: ${['run', 'settings', ...(own ? ['desk'] : [])].map((x) => `${x} ${voices.has(x) ? 'yes' : 'no'}`).join(', ')}, repository ${inRepository(u) ? 'yes' : 'no'}`;
+  else if (o && n && lostIsRed) v = 'RED  offered and called lost: «Onto a new server» says it has no copy outside, but it has one';
   else if (o) v = 'green';
   else if (n) v = 'RED  wrongly given up: a copy exists, the page says it has none';
   else v = silent(u);
-  if (o && n) notes.push(`${u} is offered, and «Onto a new server» also says it has no copy outside (known gap: a new office does not know the old own sources before the old settings.ini is back)`);
+  if (o && n && !lostIsRed) notes.push(`${u} is offered, and «Onto a new server» also says it has no copy outside`);
   if (v.startsWith('RED')) red++;
   rows.push([u, voices.size ? 'offsite' : '-', o ? 'yes' : 'no', n ? 'yes' : 'no', '-', '-', v]);
 }

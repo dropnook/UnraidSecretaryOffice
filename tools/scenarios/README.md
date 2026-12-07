@@ -209,7 +209,8 @@ Mr. Restori asked → the offer → leave. Then the bucket goes, and the two are
 reaches nothing of Tower but the S3 port (IPv4).
 
 **The verdict.** Claimed and offered: green. Claimed, neither offered nor named: red (silent). Called lost although a copy
-exists: red. Excluded on the old server and offered all the same: red. The old office contradicts itself or claims
+exists: red, also when it is offered at the same time (`OFFERED_AND_LOST_IS_RED` in `dead-compare.mjs`; the test's VM has its own
+offsite source while its share `domains` is only local). Excluded on the old server and offered all the same: red. The old office contradicts itself or claims
 nothing: red. A silent unit says why: **package missing in the copy** (the old server left it out of the copy of its place),
 **place not seen** (it lies where the guide puts it, the office shows nothing of it), or another reason; both can be true at once.
 The verdict and the look for others' tests come even when the room could not be left cleanly; the exit code is 3 then. Work by hand is counted, each step with the text of ours that names it («-»: none does). A step no text
