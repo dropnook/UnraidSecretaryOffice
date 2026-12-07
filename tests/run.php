@@ -9907,10 +9907,31 @@ SH);
     same('layout rules: single → split - every rule the user wrote and the VM\'s folder per base are added first, the shapes for one piece (matching nothing now) go in the same change; the new folder\'s rules and the pattern stay untouched',
         ["root@kopia:/uso/domains $adds --remove-ignore /USO-Test-Server/ --remove-ignore /Unraid-Test-3/ --remove-ignore /Windows11_Gaming/", true],
         [$sets(), str_contains($out, 'rc=0') && str_contains($out, "Kopia policy of 'domains': its ignore rules as the source is put together now")], $out);
+    // review M2: the old shapes were the only evidence that the rules matched nothing - noted before they go, said once
+    $mark = fn () => json_decode((string) @file_get_contents("$tmp/data/unraid-backup/state/layout-rules.json"), true) ?: [];
+    $m = $mark();
+    same('layout rules (M2): the first look finds the user\'s rules in another layout\'s shape only - a lasting mark: the source, the rules as written, when; the source counts as looked at',
+        [['share:domains'], [['share:domains', 'share', 'domains', ['/USO-Test-Server/', '/Unraid-Test-3/', '/lost+found/'], '20261207-0100', true]], '2.86.1'],
+        [$m['seen'] ?? null, array_map(fn ($x) => [$x['source'], $x['kind'], $x['name'], $x['rules'], $x['run'], is_int($x['time'] ?? null)], $m['not_in_force'] ?? []), $m['version'] ?? null]);
+    check('layout rules (M2): … and one warning in plain words, with a code the office says (the share, the rules)',
+        substr_count($out, 'WARNING:') === 1 && str_contains($out, "WARNING: Kopia: the rules that leave folders of 'domains' out were not in force for how it is put together now (/USO-Test-Server/ /Unraid-Test-3/ /lost+found/)")
+        && str_contains($out, 'may lie offsite from earlier runs'), $out);
+    same('layout rules (M2): the warning\'s item - rules_not_in_force {name, rules}', "rules_not_in_force\x1fname=domains\x1frules=/USO-Test-Server/, /Unraid-Test-3/, /lost+found/",
+        preg_replace('/^.*\n/s', '', $sh($split . sprintf($align, 'split') . ' rm -f "$UB_STATE/layout-rules.json"; LAYOUT_SEEN_LOADED=; WARN_ITEMS=(); layout_policy_align share domains /uso/domains >/dev/null; printf "%s" "${WARN_ITEMS[0]:-}"')));
+    $sets();
+    // the same policy once more (Kopia's list as before): the source was looked at - nothing is marked or said twice
+    $out = $sh($split . sprintf($align, 'split') . ' layout_policy_align share domains /uso/domains');
+    same('layout rules (M2): once per source - a later alignment (the layout changed again) marks and says nothing', [false, 1], [str_contains($out, 'WARNING'), count($mark()['not_in_force'] ?? [])], $out);
+    $sets();
+    @unlink("$tmp/data/unraid-backup/state/layout-rules.json");
+    $out = $sh($split . sprintf($align, 'split') . ' KP_JSON="[]"; layout_policy_align share domains /uso/domains; echo "rc=$?"');
+    same('layout rules (M2): no list from Kopia - every rule for tonight goes in, nothing is taken away, nothing known about the past: not marked, looked at again',
+        [true, false, false, []], [str_contains($sets(), '--add-ignore /master/USO-Test-Server/ --add-ignore /mother/USO-Test-Server/'), str_contains($out, 'WARNING'), str_contains($out, '--remove-ignore'), $mark()['seen'] ?? []], $out);
     $splitPol = ['*.iso', '/master/USO-Test-Server/', '/mother/USO-Test-Server/', '/master/Unraid-Test-3/', '/mother/Unraid-Test-3/', '/master/lost+found/', '/mother/lost+found/',
                  '/master/Windows11_Gaming/', '/mother/Windows11_Gaming/', '/master/agentur/', '/mother/agentur/'];
     $pol($splitPol, $oldVm);
     same('layout rules: … the next night nothing changes', ['rc=0', ''], [$sh($split . sprintf($align, 'split') . ' layout_policy_align share domains /uso/domains; echo "rc=$?"'), $sets()]);
+    same('layout rules (M2): a policy in good order at the first look - looked at, nothing marked', [['share:domains'], []], [$mark()['seen'] ?? null, $mark()['not_in_force'] ?? null]);
     same('layout rules: the VM\'s own source - its rule below <share>/<base>/ in, the one for one piece out',
         ['rc=0', 'root@kopia:/uso/.vms/Windows11_Gaming --add-ignore /domains/master/Windows11_Gaming/scratch/ --add-ignore /domains/mother/Windows11_Gaming/scratch/ --remove-ignore /domains/Windows11_Gaming/scratch/'],
         [preg_replace('/^.*\n/s', '', $sh($split . sprintf($align, 'split') . ' layout_policy_align vm Windows11_Gaming /uso/.vms/Windows11_Gaming; echo "rc=$?"')), $sets()]);
@@ -9931,6 +9952,63 @@ SH);
     $pol(['*.iso', '/USO-Test-Server/', '/Unraid-Test-3/', '/agentur/', '/Windows11_Gaming/', '/mother/keep-local/', '/by-hand/', '/master/by-hand/'], $oldVm);
     $sh($single . sprintf($align, 'single') . ' layout_policy_align share domains /uso/domains >/dev/null');
     same('layout rules: in one piece - a rule written per base by hand stays in the policy (the settings name it), a rule set by hand in Kopia is not the run\'s to take away', '', $sets());
+
+    // --- review M1: a rule whose first part is also one of the share's bases leaves out both readings - said aloud
+    // whenever the second reading really leaves something out that is there (the check: drift, on the awake bases;
+    // the run: a warning, in the mounted snapshot), and never when nothing is affected
+    $live = "$tmp/live";
+    $ini0 = (string) file_get_contents("$tmp/s.ini");
+    $rules = fn (string ...$r) => file_put_contents("$tmp/s.ini", str_replace("kopia_ignore = *.iso\n", "kopia_ignore = *.iso\n" . implode('', array_map(fn ($x) => "kopia_ignore = $x\n", $r)), $ini0));
+    $dirs = function (string $base, array $list): void {
+        exec('rm -rf ' . escapeshellarg($base));
+        foreach ($list as $d) {
+            @mkdir("$base/$d", 0700, true);
+        }
+    };
+    file_put_contents("$tmp/fake/disks.ini", "[\"master\"]\nname=\"master\"\nspundown=\"0\"\n[\"mother\"]\nname=\"mother\"\nspundown=\"0\"\n");
+    $inv = "INV_BASE_PATH[master]=$live/master; INV_BASE_PATH[mother]=$live/mother; PLAN_KOPIA=(domains); ";
+    $two = fn (string $how, string $mode) => str_replace("\x1f", '|', $sh("$how $inv rules_two_readings domains $mode"));
+    $rules('/mother/', '/master/Linux/', '/master/gone/', '/*/cache/', '!/mother/x/');
+    $dirs($live, ['master/domains/Linux', 'master/domains/mother', 'mother/domains/agentur']);
+    same('two readings (M1): split, the check - «/<base>/» as the office writes it for a folder of that name also leaves out the whole part on that base; a rule per base with nothing of the other reading there, a folder that is gone, a negation: not said',
+        'also_base|/mother/|mother|mother', $two($split, 'live'));
+    $dirs($live, ['master/domains/Linux', 'master/domains/master/Linux', 'mother/domains/cache', 'mother/domains/app/cache']);
+    $rules('/master/Linux/', '/*/cache/');
+    same('two readings (M1): split - «/<base>/<folder>/» with a folder of the base\'s name holding the same: both folders named; a pattern that matches a base the same',
+        "also_folder|/master/Linux/|master/Linux|Linux\nalso_folder|/*/cache/|*/cache|cache", $two($split, 'live'));
+    same('two readings (M1): … a sleeping base is not looked at (nothing said about it)', 'also_folder|/master/Linux/|master/Linux|Linux',
+        $two("printf '[\"mother\"]\\nname=\"mother\"\\nspundown=\"1\"\\n' >$tmp/fake/asleep.ini; UB_DISKS_INI=$tmp/fake/asleep.ini; $split", 'live'));
+    $dirs($live, ['master/domains/master/thumbs', 'master/domains/thumbs', 'master/domains/Linux']);
+    $rules('/master/thumbs/', '/master/Linux/', '/master/');
+    same('two readings (M1): in one piece - «/<base>/<folder>/» also leaves out the top folder of that name, said when both are there; one of them missing, or the base\'s name alone (a folder then): not',
+        'also_folder|/master/thumbs/|master/thumbs|thumbs', $two($single, 'live'));
+    // the check puts it on the page (drift, a warning with a code); the run warns from what Kopia is about to read
+    $out = $sh("$single $inv DRIFT=(); DRIFT_CODE=(); DRIFT_PARAMS=(); drift_check_rule_readings; printf '%s|%s|%s' \"\${DRIFT[0]%%|*}\" \"\${DRIFT_CODE[0]%%\$'\\x1f'*}\" \"\${DRIFT_PARAMS[0]//\$'\\x1f'/ }\"");
+    same('two readings (M1): the check - a drift warning with a code, the share, the rule and both folders', 'warn|rule_also_folder|share=domains rule=/master/thumbs/ first=master/thumbs second=thumbs', $out);
+    $dirs("$root/domains", ['master/Linux', 'master/mother', 'mother/agentur']);
+    $rules('/mother/');
+    $out = $sh("$split SHARE_MOUNTED[domains]=split; rules_readings_say domains mounted warn; echo \"warnings=\$WARNINGS\"");
+    check('two readings (M1): the run - a warning naming the share, the rule and what stays out (everything on that base, besides the folder)',
+        str_contains($out, "WARNING: Share 'domains': the rule /mother/ leaves out of Kopia everything of the share that lies on mother") && str_contains($out, "besides a folder 'mother'") && str_contains($out, 'warnings=1'), $out);
+    $rules('/Linux/');
+    same('two readings (M1): nothing that can be read two ways - nothing said, by the check or the run', ['', 'warnings=0'],
+        [$two($split, 'live'), $sh("$split SHARE_MOUNTED[domains]=split; rules_readings_say domains mounted warn; echo \"warnings=\$WARNINGS\"")]);
+    check('two readings (M1): the run says it right before the share\'s upload, the check with the other drift',
+        str_contains((string) file_get_contents(OFFICE_DIR . '/backup/backup.sh'), 'rules_readings_say "$s" mounted warn') && (bool) preg_match('/\n    drift_check_rule_readings[^\n]*\n    return 0\n\}/', (string) file_get_contents(OFFICE_DIR . '/backup/lib/common.sh')));
+    $bad = [];
+    foreach (['en', 'de', 'it', 'fr', 'es'] as $lg) {
+        $l = json_decode((string) file_get_contents(OFFICE_WEB . "/desks/backup/lang/$lg.json"), true) ?: [];
+        foreach (['drift_code.rule_also_folder' => ['share', 'rule', 'first', 'second'], 'drift_code.rule_also_base' => ['share', 'rule', 'folder', 'base'], 'warn_code.rules_not_in_force' => ['name', 'rules'], 'notify_item.rules_not_in_force' => ['name']] as $k => $need) {
+            foreach ($need as $ph) {
+                if (!str_contains((string) ($l[$k] ?? ''), '{' . $ph . '}')) {
+                    $bad[] = "$lg $k {{$ph}}";
+                }
+            }
+        }
+    }
+    same('two readings (M1), not in force (M2): the page\'s words x5 name what the engine hands over', [], $bad);
+    file_put_contents("$tmp/s.ini", $ini0);
+    $tree('split');
 
     // --- Kopia refuses the change: the source is not uploaded with its rules not in force
     $bfn = fn (string $name) => "eval \"\$(sed -n '/^$name() {/,/^}/p' $bsh)\"; ";
@@ -14678,9 +14756,10 @@ case "$1" in
         shift; [[ "$1" == --no-progress ]] && shift
         case "$1 ${2:-}" in
           "repository status") cat "$FAKE/repo.json" ;;
-          "policy list") echo '[]' ;;
+          "policy list") cat "$FAKE/policies.json" 2>/dev/null || echo '[]' ;;
+          "policy set") shift 2; echo "set $*" >>"$FAKE/policy.log"; [[ -e "$FAKE/policy-no" ]] && exit 1 ;;
           "snapshot list") echo '[]' ;;
-          "snapshot create") ev "kopia $3" ;;
+          "snapshot create") ev "kopia $3"; echo "create $3" >>"$FAKE/policy.log" ;;
           --version*) echo "0.23.0 build" ;;
         esac
         exit 0 ;;
@@ -14995,7 +15074,48 @@ SH);
     check('setup apply: wake on a settings.ini without the key - no line (nothing changes for an install that never chose)', !str_contains($ini, 'asleep_pools ='), $ini);
     $bad = trim((string) shell_exec('bash -c ' . escapeshellarg("$env; source $lib >/dev/null 2>&1; printf '[general]\\nasleep_pools = maybe\\n' >$tmp/bad.ini; cfg_load $tmp/bad.ini; cfg_validate >/dev/null; printf '%s' \"\${CFG_ERRORS[*]}\"")));
     check('settings: asleep_pools takes wake or skip only', str_contains($bad, "asleep_pools = 'maybe' is invalid (wake/skip)"), $bad);
-    same('asleep: every date call one the tests\' clock knows', '', testsClockUnsupported($clock));
+    
+    // --- engine 2.86.1, end to end: a share that goes to Kopia with a folder left out («/a/», as the office writes it)
+    // comes out one subfolder per base (a child dataset on one of its two pools). Kopia's policy still holds the rule as
+    // an engine up to 2.86 wrote it: the run sets the per-base shapes before the share's upload, marks and says once
+    // that the rule was not in force; Kopia refusing: the share is not uploaded
+    @mkdir("$m/films/kids", 0700, true);
+    file_put_contents("$fake/zfs.txt", $zfs . "maple/films/kids\t$m/films/kids\ton\t" . crc32('maple/films/kids') . "\t1000\t-\n");
+    $settings('');
+    file_put_contents("$data/settings.ini", str_replace("[share \"films\"]\nmode = snapshot\n", "[share \"films\"]\nmode = kopia\nkopia_ignore = /a/\n", (string) file_get_contents("$data/settings.ini")));
+    file_put_contents("$fake/policies.json", json_encode([['target' => ['path' => '/uso/films', 'userName' => 'root', 'host' => 'kopia'], 'files' => ['ignore' => ['/a/']]]]));
+    $plog = function () use ($fake): array {
+        $l = array_values(array_filter(@file("$fake/policy.log", FILE_IGNORE_NEW_LINES) ?: [], fn ($x) => str_contains($x, '/uso/films')));
+        @unlink("$fake/policy.log");
+        return $l;
+    };
+    $e2e = function () use ($night, $run, $fake, $m): array {
+        $night('none');
+        file_put_contents("$fake/mounts", "maple/films/kids $m/films/kids zfs rw 0 0\n", FILE_APPEND);
+        return $run();
+    };
+    $plog();
+    [$code, $out] = $e2e();
+    $s = $status();
+    $l = $log();
+    $mk = json_decode((string) @file_get_contents("$data/state/layout-rules.json"), true) ?: [];
+    same('layout rules, a whole run: the share mounted split - its rule per base set (the as-written shape out in the same change) BEFORE its upload; nothing held',
+        [['set root@kopia:/uso/films --add-ignore /hazel/a/ --add-ignore /maple/a/ --remove-ignore /a/', 'create /uso/films'], true, 0],
+        [$plog(), str_contains($l, 'films (split)'), $s['errors'] ?? null], $out . $l);
+    same('layout rules, a whole run (M2): the mark in the state folder and one coded warning - the rule was not in force',
+        [[['share:films', ['/a/']]], [['rules_not_in_force', ['name' => 'films', 'rules' => '/a/']]]],
+        [array_map(fn ($x) => [$x['source'], $x['rules']], $mk['not_in_force'] ?? []),
+         array_values(array_map(fn ($w) => [$w['code'], $w['params'] ?? null], array_filter($s['warning_items'] ?? [], fn ($w) => ($w['code'] ?? '') === 'rules_not_in_force')))], $l);
+    testsClockNight($clock);
+    touch("$fake/policy-no");
+    [$code, $out] = $e2e();
+    $l = $log();
+    same('layout rules, a whole run: Kopia refuses the rules - the share is not uploaded (an error says why), the other sources are; nothing marked or said twice',
+        [['set root@kopia:/uso/films --add-ignore /hazel/a/ --add-ignore /maple/a/ --remove-ignore /a/'], true, true, 1, false],
+        [$plog(), str_contains($l, "ERROR: Kopia: 'films' skipped - its ignore rules could not be set for how it is put together now (split)"), in_array('kopia /uso/appdata', $names(), true),
+         count((json_decode((string) @file_get_contents("$data/state/layout-rules.json"), true) ?: [])['not_in_force'] ?? []), str_contains($l, 'were not in force')], $out . $l);
+    unlink("$fake/policy-no");
+same('asleep: every date call one the tests\' clock knows', '', testsClockUnsupported($clock));
     exec('rm -rf ' . escapeshellarg($tmp));
 }
 

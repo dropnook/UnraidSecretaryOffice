@@ -2625,12 +2625,13 @@ kopia_rule_lines() {
 kopia_own_ignores() { kopia_rule_lines "$1" "$2" now | sed $'s/^[^\x1f]*\x1f//'; return 0; }
 # kopia_global_split_ignores <share>  -> the global rules ([kopia] ignore, on <mount_root>, inherited) that are read
 # from a source's top, per base for a share put together split - as written they match nothing there either
+kopia_global_split_ignores_of() { # <share> <global rule>
+    [[ "$(share_layout "$1")" == "split" ]] && rule_anchored "$2" && rule_for_layout "$1" "$2" | grep -Fxv -- "$2"
+    return 0
+}
 kopia_global_split_ignores() {
     local s="$1" g
-    [[ "$(share_layout "$s")" == "split" ]] || return 0
-    for g in "${KOPIA_IGNORE[@]}"; do
-        rule_anchored "$g" && rule_for_layout "$s" "$g" | grep -Fxv -- "$g"
-    done
+    for g in "${KOPIA_IGNORE[@]}"; do kopia_global_split_ignores_of "$s" "$g"; done
     return 0
 }
 # kopia_layout_ignores <kind> <name>  -> what the layout alone decides and the engine itself writes: the global rules
@@ -2695,31 +2696,185 @@ layout_diff_sort() {
     done
     return 0
 }
+# --- A rule that can be read two ways, said aloud (review of 2.86.1, M1) ---------------------------------------
+# rule_for_layout leaves out both readings of a rule whose first part is also one of the share's bases - never less
+# goes offsite than the user asked, but more may stay local than meant. Whenever the second reading really leaves
+# something out that is there, the check and the run say so (drift warn rule_also_folder / rule_also_base; the run's
+# warning), naming the share, the rule and what stays out:
+#   split, "/<base>/" (what the office writes for a folder of that name): everything of the share on that base stays
+#       out too - said whenever the share has a part there
+#   split, "/<base>/<rest>" or a pattern that matches a base: <rest> on that base and the folder <base>/<rest> - said
+#       when both are there
+#   in one piece, "/<base>/<rest>": the folder <base>/<rest> and the folder <rest> - said when both are there
+# Looked up where Kopia is about to read (mounted: the run's snapshot) or on the share's awake bases (live: the
+# check - never a sleeping disk). Negations leave nothing out; an app's or VM's own rules are not looked at.
+# rule_hit <folder> <path pattern below it; "" = the folder itself>
+rule_hit() {
+    [[ -d "$1" ]] || return 1
+    [[ -n "$2" ]] || return 0
+    ( cd "$1" 2>/dev/null && compgen -G "./$2" >/dev/null 2>&1 )
+}
+# layout_roots <share> <mounted|live>  -> lines "base|folder": where the share's parts can be looked at
+layout_roots() {
+    local s="$1" b
+    if [[ "$2" == "mounted" && "$(share_layout "$s")" != "split" ]]; then printf '|%s\n' "$MOUNT_ROOT/$s"; return 0; fi
+    while IFS= read -r b; do
+        [[ -n "$b" ]] || continue
+        if [[ "$2" == "mounted" ]]; then printf '%s|%s\n' "$b" "$MOUNT_ROOT/$s/$b"
+        elif [[ -n "${INV_BASE_PATH[$b]:-}" ]] && ! ub_base_asleep "$b"; then printf '%s|%s\n' "$b" "${INV_BASE_PATH[$b]}/$s"; fi
+    done < <(share_bases "$s")
+    return 0
+}
+# rules_two_readings <share> <mounted|live>  -> lines "also_base<US>rule<US>folder<US>base" and
+# "also_folder<US>rule<US>first<US>second" (folders relative to the share)
+rules_two_readings() {
+    local s="$1" how="$2" r body seg rest l l2 b a p
+    local -a own roots bases
+    mapfile -t own < <(cfg_list "share|$s|kopia_ignore")
+    mapfile -t roots < <(layout_roots "$s" "$how")
+    mapfile -t bases < <(share_bases "$s")
+    (( ${#own[@]} && ${#roots[@]} && ${#bases[@]} )) || return 0
+    for r in "${own[@]}"; do
+        [[ -n "$r" && "$r" != '!'* ]] && rule_anchored "$r" || continue
+        body="${r#/}"; body="${body%/}"; seg="${body%%/*}"; rest=""
+        [[ "$body" == */?* ]] && rest="${body#*/}"
+        if [[ "$(share_layout "$s")" == "split" ]]; then
+            for l in "${roots[@]}"; do
+                b="${l%%|*}"
+                # shellcheck disable=SC2053   # a pattern on purpose
+                [[ "$b" == $seg ]] && rule_hit "${l#*|}" "$rest" || continue
+                if [[ -z "$rest" ]]; then printf 'also_base\x1f%s\x1f%s\x1f%s\n' "$r" "$seg" "$b"; break; fi
+                p=""; for l2 in "${roots[@]}"; do rule_hit "${l2#*|}" "$body" && p=1; done
+                [[ -n "$p" ]] && { printf 'also_folder\x1f%s\x1f%s\x1f%s\n' "$r" "$body" "$rest"; break; }
+            done
+        else
+            in_list "$seg" "${bases[@]}" && [[ -n "$rest" ]] || continue
+            a=""; p=""
+            for l in "${roots[@]}"; do rule_hit "${l#*|}" "$body" && a=1; rule_hit "${l#*|}" "$rest" && p=1; done
+            [[ -n "$a" && -n "$p" ]] && printf 'also_folder\x1f%s\x1f%s\x1f%s\n' "$r" "$body" "$rest"
+        fi
+    done
+    return 0
+}
+# rules_readings_say <share> <mounted|live> <warn|drift>  - the run's warning (mounted) or the check's drift item (live)
+rules_readings_say() {
+    local s="$1" c r x y t
+    while IFS=$'\x1f' read -r c r x y; do
+        [[ -n "$c" ]] || continue
+        if [[ "$c" == "also_base" ]]; then
+            t="Share '$s': the rule $r leaves out of Kopia everything of the share that lies on $y (the share lies on a disk or pool of that name) besides a folder '$x' - if only the folder was meant, rename the folder or the pool"
+            if [[ "$3" == "drift" ]]; then drift_add warn "$t" rule_also_base "" share="$s" rule="$r" folder="$x" base="$y"; else warn "$t"; fi
+        else
+            t="Share '$s': the rule $r fits two folders and both stay out of Kopia: $x and $y (the rule begins with the name of a disk or pool the share lies on) - if only one was meant, rename that folder or change the rule"
+            if [[ "$3" == "drift" ]]; then drift_add warn "$t" rule_also_folder "" share="$s" rule="$r" first="$x" second="$y"; else warn "$t"; fi
+        fi
+    done < <(rules_two_readings "$s" "$2")
+    return 0
+}
+# drift_check_rule_readings  - the check's part: per share going to Kopia, on its awake bases
+drift_check_rule_readings() {
+    local s
+    is_yes "${KOPIA_ENABLED:-no}" || return 0
+    for s in "${PLAN_KOPIA[@]}"; do rules_readings_say "$s" live drift; done
+    return 0
+}
+
+# --- The mark of rules that were not in force (review of 2.86.1, M2) -----------------------------------------
+# state/layout-rules.json: "seen" - the sources ("share:<name>", "app:<name>", "vm:<name>") whose policy a run of 2.86.1
+# or later has looked at right before an upload; "not_in_force" - per source the user's rules (as written) that the
+# FIRST such look found in the policy in another layout's shape only: an engine up to 2.86 uploaded the source with
+# them matching nothing, what they leave out may lie offsite. Noted before the old shapes go (they are the only
+# evidence), said once as a warning (rules_not_in_force). A later change of the layout is aligned before anything is
+# uploaded - the source is "seen", nothing is marked then. Unknown keys of the file are kept.
+declare -gA LAYOUT_SEEN=()
+LAYOUT_SEEN_LOADED=""
+layout_state_load() {
+    local k
+    [[ -z "$LAYOUT_SEEN_LOADED" ]] || return 0
+    LAYOUT_SEEN_LOADED=1; LAYOUT_SEEN=()
+    [[ -s "$UB_STATE/layout-rules.json" ]] || return 0
+    while IFS= read -r k; do [[ -n "$k" ]] && LAYOUT_SEEN[$k]=1; done \
+        < <(jq -r '.seen[]? | select(type == "string") | select(test("[\u0000-\u001f]") | not)' "$UB_STATE/layout-rules.json" 2>/dev/null)
+    return 0
+}
+# layout_state_note <kind> <name> [the rules not in force, one per line]  -> 0 when the file holds it now
+layout_state_note() {
+    local key="$1:$2" tmp="$UB_STATE/.layout-rules.json.$$" old='{}' rc=1
+    [[ -s "$UB_STATE/layout-rules.json" ]] && jq -e 'type == "object"' "$UB_STATE/layout-rules.json" >/dev/null 2>&1 && old="$UB_STATE/layout-rules.json"
+    if printf '%s\n' "${3:-}" | jq -R 'select(length > 0)' | jq -s --arg key "$key" --arg kind "$1" --arg name "$2" \
+            --argjson interface "$UB_INTERFACE" --arg version "$UB_VERSION" --arg run "${TS:-}" --argjson time "$(date +%s)" \
+            --slurpfile old <([[ "$old" == '{}' ]] && echo '{}' || cat "$old") \
+            '. as $rules | ($old[0] // {}) | .interface = $interface | .version = $version | .run = $run | .time = $time
+             | .seen = (((.seen // []) | map(select(type == "string"))) + [$key] | unique)
+             | .not_in_force = ((.not_in_force // []) + (if ($rules | length) > 0
+                 then [{source: $key, kind: $kind, name: $name, rules: $rules, time: $time, run: $run}] else [] end))' \
+            >"$tmp" 2>/dev/null && [[ -s "$tmp" ]]; then
+        mv -f "$tmp" "$UB_STATE/layout-rules.json" 2>/dev/null && rc=0
+    fi
+    rm -f "$tmp"
+    return "$rc"
+}
+
 # layout_policy_align <kind: share|app|vm> <name> <container path>  - right before a source's upload (backup.sh): its
 # policy leaves out what the user's rules and the layout's say in the shape tonight's source needs. The rules missing
 # are added - and in the same change (Kopia adds first, then removes; one write) the shapes for another layout that
 # the wanted policy does not name are taken away: they match nothing in this one. Nothing else in the policy is
 # touched. 0 when the policy is as needed now; 1 when Kopia refused - the caller must not upload: what the rules
-# leave out would go offsite.
+# leave out would go offsite. The first look at a source that finds the user's rules in another layout's shape only
+# notes it before they go (state/layout-rules.json, above) and says it once.
 layout_policy_align() {
-    local kind="$1" n="$2" cpath="$3" cur want r
+    local kind="$1" n="$2" cpath="$3" cur want r u g was="" what listed="" unnoted=""
     local -a args=()
-    local -A seen=()
+    local -A seen=() wasin=()
+    what="$([[ "$kind" == "share" ]] && printf "'%s'" "$n" || printf "%s '%s'" "$kind" "$n")"
+    layout_state_load
+    new_policy_listed "$cpath" && listed=1
     cur="$(kopia_policy_ignores "$cpath")"
     want="$(kopia_want_ignores "$kind" "$n")"
+    # the user's own rules, and the global ones per base: "<as written><US><tonight's shape>"
+    while IFS=$'\x1f' read -r u r; do
+        [[ -n "$r" && -z "${seen[$r]:-}" ]] || continue
+        seen[$r]=1
+        grep -Fxq -- "$r" <<<"$cur" && continue
+        args+=( --add-ignore "$r" )
+        [[ -z "${wasin[$u]:-}" ]] && { wasin[$u]=1; was+="$u"$'\n'; }
+    done < <(kopia_rule_lines "$kind" "$n" now
+             [[ "$kind" == "share" ]] && for g in "${KOPIA_IGNORE[@]}"; do
+                 while IFS= read -r r; do [[ -n "$r" ]] && printf '%s\x1f%s\n' "$g" "$r"; done < <(kopia_global_split_ignores_of "$n" "$g")
+             done)
     while IFS= read -r r; do
         [[ -n "$r" && -z "${seen[$r]:-}" ]] || continue
         seen[$r]=1
         grep -Fxq -- "$r" <<<"$cur" || args+=( --add-ignore "$r" )
-    done < <(kopia_own_ignores "$kind" "$n"; kopia_layout_ignores "$kind" "$n")
+    done < <([[ "$kind" == "share" ]] && kopia_derived_ignores "$n")
     while IFS= read -r r; do
         [[ -n "$r" && -z "${seen[$r]:-}" ]] || continue
         seen[$r]=1
         grep -Fxq -- "$r" <<<"$cur" && ! grep -Fxq -- "$r" <<<"$want" && args+=( --remove-ignore "$r" )
     done < <(kopia_stale_ignores "$kind" "$n")
-    (( ${#args[@]} )) || return 0
-    kopia_x policy set "$KOPIA_ID:$cpath" "${args[@]}" >>"${LOG_FILE:-/dev/null}" 2>&1 || return 1
-    log "  Kopia policy of $([[ "$kind" == "share" ]] && printf "'%s'" "$n" || printf "%s '%s'" "$kind" "$n"): its ignore rules as the source is put together now - ${args[*]}"
+    # the first look, the user's rules there but not in tonight's shape: noted before anything changes - if the note
+    # can't be written the old shapes stay one more run (the rules for tonight go in all the same)
+    if [[ -z "${LAYOUT_SEEN[$kind:$n]:-}" && -n "$was" && -n "$listed" ]]; then
+        if layout_state_note "$kind" "$n" "${was%$'\n'}"; then
+            LAYOUT_SEEN[$kind:$n]=1
+            warn_code rules_not_in_force "Kopia: the rules that leave folders of $what out were not in force for how it is put together now ($(printf '%s' "${was%$'\n'}" | tr '\n' ' ')) - what they leave out may lie offsite from earlier runs, encrypted like the rest, until the retention removes it. They are in force from this run on (noted in $UB_STATE/layout-rules.json)" \
+                name="$n" rules="$(printf '%s' "${was%$'\n'}" | sed 's/$/, /' | tr -d '\n' | sed 's/, $//')"
+        else
+            unnoted=1
+            local -a keep=(); local i
+            for (( i = 0; i < ${#args[@]}; i += 2 )); do [[ "${args[i]}" == "--add-ignore" ]] && keep+=( "${args[i]}" "${args[i+1]}" ); done
+            args=( "${keep[@]}" )
+        fi
+    fi
+    if (( ${#args[@]} )); then
+        kopia_x policy set "$KOPIA_ID:$cpath" "${args[@]}" >>"${LOG_FILE:-/dev/null}" 2>&1 || return 1
+        log "  Kopia policy of $what: its ignore rules as the source is put together now - ${args[*]}"
+    fi
+    # looked at: from now on a change of the layout is aligned before anything is uploaded (a list Kopia didn't give
+    # while rules were missing says nothing about the past - looked at again)
+    if [[ -z "${LAYOUT_SEEN[$kind:$n]:-}" && -z "$unnoted" && ( -z "$was" || -n "$listed" ) ]]; then
+        layout_state_note "$kind" "$n" && LAYOUT_SEEN[$kind:$n]=1
+    fi
     return 0
 }
 
@@ -4851,6 +5006,7 @@ drift_check_new_local() {
     done
     [[ -n "$missing" ]] && drift_add info "Every folder of these shares goes to Kopia, new ones too, until the setup is applied once and records their folders: $missing" \
         known_missing "$missing" shares="$missing"
+    drift_check_rule_readings          # (2.86.1) a rule that can be read two ways and leaves both out
     return 0
 }
 
