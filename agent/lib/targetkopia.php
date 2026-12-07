@@ -223,28 +223,52 @@ function targetLookDisks(array $ctx = []): array
 /** One partition's marker through a look mount of the office's own (read-only, norecovery), let go again */
 function targetLookMarker(string $dev, string $uuid, array $ctx = []): ?array
 {
+    return targetLookFacts($dev, $uuid, $ctx)['marker'];
+}
+
+/**
+ * ... and beside the marker when the disk was last written to (`last_write`: the newest change among the repository
+ * folder's own entries - Kopia's index and log folders move with every upload; null: no such folder). The same look
+ * mount: only ever an XFS that carries the office's label, read-only, without a log replay.
+ *
+ * @return array{marker: ?array, last_write: ?int}
+ */
+function targetLookFacts(string $dev, string $uuid, array $ctx = []): array
+{
+    $none = ['marker' => null, 'last_write' => null];
     $root = $ctx['look_root'] ?? TARGET_LOOK_ROOT;
     $at = "$root/" . preg_replace('/[^0-9A-Fa-f-]/', '', $uuid);
-    if (!preg_match('#^/dev/[A-Za-z0-9/_-]{1,64}$#D', $dev) || is_link($root) || is_link($at) || (!is_dir($at) && !@mkdir($at, 0700, true))) {
-        return null;
+    if (!preg_match('#^/[A-Za-z0-9/._-]{1,200}$#D', $dev) || (!isset($ctx['dev_root']) && !preg_match('#^/dev/[A-Za-z0-9/_-]{1,64}$#D', $dev))
+        || is_link($root) || is_link($at) || (!is_dir($at) && !@mkdir($at, 0700, true))) {
+        return $none;
     }
     if (targetMountSource($at, $ctx) !== null) {
-        run(['umount', '-l', $at], 20);                // a look an agent before left
+        run([targetBin('umount', $ctx), '-l', $at], 20);                // a look an agent before left
     }
     if (count(@scandir($at) ?: []) > 2) {
-        return null;                                   // never mounted over files
+        return $none;                                  // never mounted over files
     }
-    [$exit] = run(['mount', '-t', 'xfs', '-o', 'ro,norecovery,noatime,nodev,nosuid,noexec', $dev, $at], TARGET_MOUNT_WAIT);
+    [$exit] = run([targetBin('mount', $ctx), '-t', 'xfs', '-o', 'ro,norecovery,noatime,nodev,nosuid,noexec', $dev, $at], TARGET_MOUNT_WAIT);
     if ($exit !== 0) {
         @rmdir($at);
-        return null;
+        return $none;
     }
     try {
-        return targetMarkerRead($at);
+        $last = null;
+        $repo = "$at/" . TARGET_REPO_DIR;
+        if (is_dir($repo) && !is_link($repo)) {
+            $last = (int) @filemtime($repo);
+            foreach (array_slice(@scandir($repo) ?: [], 0, 4096) as $e) {
+                if ($e !== '.' && $e !== '..') {
+                    $last = max($last, (int) @filemtime("$repo/$e"));
+                }
+            }
+        }
+        return ['marker' => targetMarkerRead($at), 'last_write' => $last ?: null];
     } finally {
-        [$u] = run(['umount', $at], TARGET_MOUNT_WAIT);
+        [$u] = run([targetBin('umount', $ctx), $at], TARGET_MOUNT_WAIT);
         if ($u !== 0) {
-            run(['umount', '-l', $at], 20);
+            run([targetBin('umount', $ctx), '-l', $at], 20);
         } else {
             @rmdir($at);
         }

@@ -91,6 +91,7 @@ putenv('OFFICE_GDB_DIR=' . TESTS_RUN_DIR . '/gdb');            // Jack Streamer'
 // that names no stand-in of its own finds nothing here and is refused (jack-mover.php)
 putenv('OFFICE_EMCMD_BIN=' . TESTS_RUN_DIR . '/no-emcmd');
 putenv('OFFICE_DEV_DISK=' . TESTS_RUN_DIR . '/no-dev-disk');          // the plugged backup disks (targetPlugged()): none, whatever is plugged into the test server
+putenv('OFFICE_LSBLK=' . TESTS_RUN_DIR . '/no-lsblk.json');           // the block devices (targetLsblk()): none - a test names its own, never the test server's disks
 require dirname(__DIR__) . '/agent/agent.php';
 date_default_timezone_set('Europe/Zurich');
 
@@ -78938,6 +78939,511 @@ function testRestoreTargetsFlows(): void
 }
 
 /**
+ * 2.0.0 piece 4: a new backup target on a USB disk (agent/lib/targetdisk.php, agent/desks/backup-format.php) - who is
+ * never offered (concept §5's list), the «empty» verdict for every row of its table from fixture answers of lsblk,
+ * wipefs, blkid and partx (a test never asks a real disk: OFFICE_LSBLK, OFFICE_DEV_DISK), the formatting with its race
+ * guard through stand-ins of the writing tools, and the formatted disk as a target the Consultant and the engine take.
+ */
+function testTargetFormat(): void
+{
+    $tmp = (string) realpath(sys_get_temp_dir()) . '/office-tests-format-' . getmypid();
+    exec('rm -rf ' . escapeshellarg($tmp));
+    foreach (["$tmp/bin", "$tmp/fx", "$tmp/dev", "$tmp/devdisk/by-id", "$tmp/devdisk/by-uuid", "$tmp/sys", "$tmp/root", "$tmp/state", "$tmp/journal", "$tmp/run",
+              "$tmp/etc", "$tmp/vmrun", "$tmp/markers", "$tmp/usb/pci0/usb2/2-1", "$tmp/usb/pci0/usb2/2-2"] as $d) {
+        @mkdir($d, 0700, true);
+    }
+    $GiB = 1 << 30;
+    file_put_contents("$tmp/var.ini", "regGUID=\"1234-5678-abcd-0123456789AB\"\n");
+    file_put_contents("$tmp/mounts", "rootfs / rootfs rw 0 0\n");
+    file_put_contents("$tmp/disks.ini", "[\"disk1\"]\ndevice=\"sdz\"\n");
+    file_put_contents("$tmp/devs.ini", '');
+    file_put_contents("$tmp/swaps", "Filename Type Size Used Priority\n");
+    $ctx = ['lsblk_file' => "$tmp/lsblk.json", 'disks_ini' => "$tmp/disks.ini", 'devs_ini' => "$tmp/devs.ini", 'dev_root' => "$tmp/dev", 'dev_disk' => "$tmp/devdisk",
+            'uuid_dir' => "$tmp/devdisk/by-uuid", 'sys_block' => "$tmp/sys", 'mounts' => "$tmp/mounts", 'swaps' => "$tmp/swaps", 'var_ini' => "$tmp/var.ini",
+            'root' => "$tmp/root", 'state' => "$tmp/state", 'bin' => "$tmp/bin", 'targets_file' => "$tmp/targets.ini", 'libvirt_etc' => "$tmp/etc",
+            'libvirt_run' => "$tmp/vmrun", 'zpool_status' => '', 'markers' => []];
+    // --- the tools: the reading ones answer from fixture files, the writing ones note their call and change the fixtures
+    $sh = fn (string $name, string $body) => file_put_contents("$tmp/bin/$name", "#!/bin/bash\nFX='$tmp/fx'; T='$tmp'\n$body") && chmod("$tmp/bin/$name", 0755);
+    $sh('wipefs', <<<'SH'
+if [[ "$1" == -n ]]; then n="$(basename "$3")"; [[ -f "$FX/$n.wipefs.fail" ]] && exit 1; [[ -f "$FX/$n.wipefs" ]] && cat "$FX/$n.wipefs"; exit 0; fi
+n="$(basename "$2")"; echo "wipefs $1 $n" >> "$T/calls"
+[[ -f "$FX/wipefs-busy" ]] && { echo "probing initialization failed: Device or resource busy" >&2; exit 1; }
+rm -f "$FX/$n.wipefs" "$FX/$n.blkid"; exit 0
+SH);
+    $sh('blkid', <<<'SH'
+n="$(basename "$4")"; [[ -f "$FX/$n.blkid" ]] || exit 2; cat "$FX/$n.blkid"; [[ -f "$FX/$n.blkid.exit" ]] && exit "$(cat "$FX/$n.blkid.exit")"; exit 0
+SH);
+    $sh('partx', <<<'SH'
+n="$(basename "$4")"; [[ -f "$FX/$n.partx" ]] || { echo "failed to read partition table" >&2; exit 1; }; cat "$FX/$n.partx"
+SH);
+    $sh('sgdisk', <<<'SH'
+n="$(basename "${@: -1}")"; echo "sgdisk $1 $n" >> "$T/calls"
+if [[ "$1" == --zap-all ]]; then rm -f "$FX/$n.wipefs" "$FX/$n.partx"; rm -rf "$T/sys/$n/${n}"?*; exit 0; fi
+[[ -f "$FX/sgdisk-fails" ]] && exit 4
+[[ "$2" == 1:0:0 && "$4" == 1:8300 && "$6" == 1:USO-* ]] || exit 9
+printf '{"signatures":[{"device":"%s","offset":"0x200","type":"gpt","uuid":null,"label":null},{"device":"%s","offset":"0x1fe","type":"PMBR","uuid":null,"label":null}]}' "$n" "$n" > "$FX/$n.wipefs"
+echo 1 > "$FX/$n.partx"; mkdir -p "$T/sys/$n/${n}1"; echo 1 > "$T/sys/$n/${n}1/partition"; : > "$T/dev/${n}1"
+printf 'PART_ENTRY_NAME=%s\nPART_ENTRY_OFFSET=2048\n' "${6#1:}" > "$FX/${n}1.blkid"; rm -f "$FX/${n}1.wipefs"
+SH);
+    $sh('partprobe', "echo \"partprobe \$(basename \"\$1\")\" >> \"\$T/calls\"\n");
+    $sh('mkfs.xfs', <<<'SH'
+n="$(basename "$4")"; echo "mkfs.xfs $1 $2 $3 $n" >> "$T/calls"
+[[ -f "$FX/mkfs-fails" ]] && exit 1
+u="$(cat "$FX/next-uuid")"
+printf '{"signatures":[{"device":"%s","offset":"0x0","type":"xfs","uuid":"%s","label":"%s"}]}' "$n" "$u" "$3" > "$FX/$n.wipefs"
+ln -sfn "$T/dev/$n" "$T/devdisk/by-uuid/$u"; rm -rf "$T/diskdata"; mkdir "$T/diskdata"
+SH);
+    $sh('udevadm', "echo \"udevadm \$1\" >> \"\$T/calls\"\n");
+    $sh('mount', "echo \"mount \$4 \$(basename \"\$5\")\" >> \"\$T/calls\"\n[[ -f \"\$FX/mount-fails\" ]] && exit 32\nrmdir \"\$6\" && mv \"\$T/diskdata\" \"\$6\" || exit 1\necho \"\$5 \$6 xfs rw,noatime 0 0\" >> \"\$T/mounts\"\n");
+    $sh('umount', "echo umount >> \"\$T/calls\"\n[[ \"\$1\" == -l ]] && shift\ngrep -v \" \$1 xfs \" \"\$T/mounts\" > \"\$T/mounts.new\"; mv \"\$T/mounts.new\" \"\$T/mounts\"\nmv \"\$1\" \"\$T/diskdata\" && mkdir \"\$1\"\n");
+    $sh('sync', "exit 0\n");
+    $calls = function () use ($tmp): array {
+        $c = @file("$tmp/calls", FILE_IGNORE_NEW_LINES) ?: [];
+        @unlink("$tmp/calls");
+        return $c;
+    };
+    // --- the disks: lsblk's rows, the nodes (sparse files of the disk's size), by-id links, sysfs, and what the tools find
+    $rows = [];
+    $sig = fn (string $type, string $label = '', string $uuid = '', string $offset = '0x0') => ['device' => 'x', 'offset' => $offset, 'type' => $type, 'uuid' => $uuid ?: null, 'label' => $label ?: null];
+    $gpt = [$sig('gpt', '', '', '0x200'), $sig('gpt', '', '', '0x9fffffe00'), $sig('PMBR', '', '', '0x1fe')];
+    $node = function (string $name, int $size, string $bytesAt = '') use ($tmp): void {
+        $h = fopen("$tmp/dev/$name", 'c+b');
+        ftruncate($h, 0);
+        ftruncate($h, $size);
+        if ($bytesAt !== '') {
+            fseek($h, $bytesAt === 'start' ? 1024 : $size - 4096);
+            fwrite($h, 'not zero');
+        }
+        fclose($h);
+    };
+    /** $o: size, rm, serial, model, sigs (the whole disk's), parts [[sigs, size?, mount?, fstype?, label?, uuid?, type?, entry?]], nonzero, byid (false: none), mount, usb */
+    $disk = function (string $name, array $o = []) use (&$rows, $tmp, $node, $GiB): void {
+        $size = $o['size'] ?? 64 * $GiB;
+        $node($name, $size, $o['nonzero'] ?? '');
+        exec('rm -rf ' . escapeshellarg("$tmp/sys/$name") . ' ' . escapeshellarg("$tmp/fx/$name") . '*');
+        @mkdir("$tmp/usb/pci0/usb2/" . ($o['usb'] ?? '2-1') . "/block/$name/holders", 0700, true);
+        @symlink("$tmp/usb/pci0/usb2/" . ($o['usb'] ?? '2-1') . "/block/$name", "$tmp/sys/$name");
+        exec('rm -rf ' . escapeshellarg("$tmp/sys/$name") . '/' . $name . '*');
+        if (($o['byid'] ?? true) !== false) {
+            @unlink("$tmp/devdisk/by-id/usb-Test_$name-0:0");
+            symlink("$tmp/dev/$name", "$tmp/devdisk/by-id/usb-Test_$name-0:0");
+        }
+        if ($o['sigs'] ?? []) {
+            file_put_contents("$tmp/fx/$name.wipefs", json_encode(['signatures' => $o['sigs']]));
+        }
+        if (array_filter($o['sigs'] ?? [], fn ($s) => in_array($s['type'], ['gpt', 'dos'], true))) {
+            file_put_contents("$tmp/fx/$name.partx", implode("\n", array_keys($o['table'] ?? $o['parts'] ?? [])) . (($o['table'] ?? $o['parts'] ?? []) ? "\n" : ''));
+        }
+        $kids = [];
+        foreach ($o['parts'] ?? [] as $i => $p) {
+            $pn = $name . ($i + 1);
+            $node($pn, 1 << 20);
+            @mkdir("$tmp/sys/$name/$pn/holders", 0700, true);
+            file_put_contents("$tmp/sys/$name/$pn/partition", ($i + 1) . "\n");
+            @symlink("$tmp/sys/$name/$pn", "$tmp/sys/$pn");
+            if ($p['sigs'] ?? []) {
+                file_put_contents("$tmp/fx/$pn.wipefs", json_encode(['signatures' => $p['sigs']]));
+            }
+            file_put_contents("$tmp/fx/$pn.blkid", 'PART_ENTRY_NAME=' . ($p['entry'] ?? '') . "\nPART_ENTRY_OFFSET=" . ($p['start'] ?? 2048) . "\n");
+            $kids[] = ['name' => $pn, 'path' => "/dev/$pn", 'type' => $p['type'] ?? 'part', 'size' => $p['size'] ?? 60 * $GiB, 'fstype' => $p['fstype'] ?? null, 'label' => $p['label'] ?? null,
+                       'uuid' => $p['uuid'] ?? null, 'mountpoint' => $p['mount'] ?? null] + (isset($p['children']) ? ['children' => $p['children']] : []);
+        }
+        $rows[$name] = ['name' => $name, 'path' => "/dev/$name", 'type' => 'disk', 'tran' => $o['tran'] ?? 'usb', 'size' => $size, 'rm' => $o['rm'] ?? false, 'vendor' => 'Test',
+                        'model' => $o['model'] ?? "Disk $name", 'serial' => $o['serial'] ?? "SER{$name}9876", 'fstype' => $o['fstype'] ?? null, 'label' => $o['label'] ?? null,
+                        'mountpoint' => $o['mount'] ?? null] + ($kids ? ['children' => $kids] : []);
+        file_put_contents("$tmp/lsblk.json", json_encode(['blockdevices' => array_values($rows)]));
+    };
+    $list = function (bool $wake = false) use (&$ctx): array {
+        $out = [];
+        foreach (targetDiskCandidates($wake, $ctx) as $c) {
+            $out[$c['dev']] = $c;
+        }
+        return $out;
+    };
+    $say = fn (?array $c) => $c === null ? null : ($c['offered'] ? [$c['verdict']['state'], $c['verdict']['why'], array_map(fn ($f) => $f['kind'] . ($f['type'] !== '' ? ":{$f['type']}" : '') . "@{$f['part']}", $c['verdict']['found'])]
+        : ($c['asleep'] ? 'asleep' : $c['why']));
+
+    // ================================================================ never offered
+    $disk('sdaa');                                                                   // blank: the one that is offered
+    $disk('sdab', ['parts' => [['sigs' => [$sig('vfat', 'UNRAID')], 'label' => 'UNRAID', 'fstype' => 'vfat', 'mount' => '/boot']], 'rm' => true, 'size' => 32 * $GiB]);
+    $disk('sdac', ['size' => 0, 'rm' => true]);                                      // a card reader's empty slot
+    $disk('sdz');                                                                    // disks.ini: Unraid's
+    $disk('sdad', ['tran' => 'sata']);
+    $disk('sdae', ['rm' => true]);                                                   // a stick, big as it may be
+    $disk('sdaf', ['size' => 16 * $GiB]);
+    $disk('sdag', ['sigs' => $gpt, 'parts' => [['sigs' => [$sig('ext4')], 'mount' => '/mnt/disks/x']]]);
+    $disk('sdah', ['sigs' => $gpt, 'parts' => [['sigs' => [$sig('ext4')]]]]);              // mounted, as /proc/mounts alone knows
+    file_put_contents("$tmp/mounts", "$tmp/dev/sdah1 /mnt/somewhere ext4 rw 0 0\n", FILE_APPEND);
+    $disk('sdai');
+    file_put_contents("$tmp/swaps", "$tmp/dev/sdai partition 100 0 -2\n", FILE_APPEND);
+    $disk('sdaj', ['sigs' => $gpt, 'parts' => [['sigs' => [$sig('crypto_LUKS')]]]]);       // opened elsewhere: a holder in sysfs
+    mkdir("$tmp/sys/sdaj/sdaj1/holders/dm-3");
+    $disk('sdak', ['sigs' => $gpt, 'parts' => [['sigs' => [$sig('LVM2_member')], 'children' => [['name' => 'vg-lv', 'type' => 'lvm']]]]]);
+    $disk('sdal', ['sigs' => $gpt, 'parts' => [['sigs' => [$sig('zfs_member', 'tank')]], ['sigs' => []]]]);
+    $ctx['zpool_status'] = "  pool: tank\n state: ONLINE\nconfig:\n\n\tNAME          STATE     READ WRITE CKSUM\n\ttank          ONLINE       0     0     0\n\t  $tmp/dev/sdal1  ONLINE       0     0     0\n";
+    $disk('sdam');                                                                   // a VM's disk by its by-id path - the VM is off
+    file_put_contents("$tmp/etc/win.xml", "<domain type='kvm'>\n  <name>Win 11</name>\n  <devices>\n    <disk type='block' device='disk'>\n      <driver name='qemu' type='raw'/>\n"
+        . "      <source dev='$tmp/devdisk/by-id/usb-Test_sdam-0:0'/>\n      <target dev='hdc' bus='sata'/>\n    </disk>\n"
+        . "    <hostdev mode='subsystem' type='usb' managed='no'>\n      <source>\n        <vendor id='0x1058'/>\n        <product id='0x25a3'/>\n      </source>\n    </hostdev>\n  </devices>\n</domain>\n");
+    $disk('sdan', ['usb' => '2-2']);                                                 // passed through by USB to a running VM
+    foreach (['idVendor' => "0bc2\n", 'idProduct' => "ab38\n", 'busnum' => "2\n", 'devnum' => "7\n"] as $f => $v) {
+        file_put_contents("$tmp/usb/pci0/usb2/2-2/$f", $v);
+    }
+    foreach (['idVendor' => "1058\n", 'idProduct' => "25a3\n", 'busnum' => "2\n", 'devnum' => "4\n"] as $f => $v) {
+        file_put_contents("$tmp/usb/pci0/usb2/2-1/$f", $v);
+    }
+    file_put_contents("$tmp/vmrun/mac.xml", "<domstatus state='running'>\n<domain type='kvm' id='3'>\n  <name>Mac</name>\n  <devices>\n"
+        . "    <hostdev mode='subsystem' type='usb' managed='no'>\n      <source>\n        <vendor id='0x0bc2'/>\n        <product id='0xab38'/>\n        <address bus='2' device='7'/>\n      </source>\n    </hostdev>\n  </devices>\n</domain>\n</domstatus>\n");
+    $disk('sdao', ['byid' => false]);
+    $disk('sdap');                                                                   // Unraid calls it spun down
+    $disk('sdaq');                                                                   // removable by devs.ini's word
+    file_put_contents("$tmp/devs.ini", "[\"dev1\"]\ndevice=\"sdap\"\ntransport=\"usb\"\nremovable=\"0\"\nspundown=\"1\"\n[\"dev2\"]\ndevice=\"sdaq\"\ntransport=\"usb\"\nremovable=\"1\"\nspundown=\"0\"\n");
+    $disk('sdar', ['sigs' => $gpt, 'parts' => [['sigs' => [$sig('xfs', 'USO-7a7a', 'aaaa-0001')], 'uuid' => 'aaaa-0001', 'fstype' => 'xfs', 'label' => 'USO-7a7a']]]);
+    file_put_contents("$tmp/targets.ini", "[target \"7a7a0001\"]\nkind = usb\nmode = kopia\nname = Old disk\nconfig = /config/uso-7a7a0001.config\nrepo = " . str_repeat('ab', 16) . "\nfs_uuid = aaaa-0001\n");
+    $l = $list();
+    same('format: never listed - the boot stick, a card reader\'s empty slot, what Unraid has assigned (disks.ini), a disk that is not on USB',
+        [false, false, false, false], [isset($l['sdab']), isset($l['sdac']), isset($l['sdz']), isset($l['sdad'])]);
+    same('format: never offered, each with why - a stick (removable, also by devs.ini\'s word), under 32 GB, mounted (lsblk, /proc/mounts), swap, something sitting on it '
+        . '(a holder in sysfs, a child that is no partition), a member of an imported pool, a VM\'s disk (its by-id path - the VM off; USB passthrough of a running VM), '
+        . 'this server\'s target already, no by-id name; one Unraid calls spun down is not read without the user\'s word',
+        ['sdaa' => ['empty', 'blank', []], 'sdae' => 'stick', 'sdaf' => 'small', 'sdag' => 'mounted', 'sdah' => 'mounted', 'sdai' => 'mounted', 'sdaj' => 'in_use', 'sdak' => 'in_use',
+         'sdal' => 'in_pool', 'sdam' => 'vm_disk', 'sdan' => 'vm_disk', 'sdao' => 'no_id', 'sdap' => 'asleep', 'sdaq' => 'stick', 'sdar' => 'is_target'],
+        array_map($say, $l));
+    same('format: why, with what the page needs - where it is mounted, the pool, the VM (by name), the target; a refused disk carries no key',
+        [['path' => '/mnt/disks/x'], ['path' => '/mnt/somewhere'], ['pool' => 'tank'], ['vm' => 'Win 11'], ['vm' => 'Mac'], ['name' => 'Old disk', 'id' => '7a7a0001'], null, null],
+        [$l['sdag']['why_params'], $l['sdah']['why_params'], $l['sdal']['why_params'], $l['sdam']['why_params'], $l['sdan']['why_params'], $l['sdar']['why_params'], $l['sdag']['key'], $l['sdap']['key']]);
+    same('format: a VM that is off holds no USB device (its hostdev names sdaa\'s vendor and product); with the user\'s word the sleeping disk is read',
+        [true, ['empty', 'blank', []]], [$l['sdaa']['offered'], $say($list(true)['sdap'])]);
+    $view = backupFormatDiskView($l['sdaa']);
+    same('format: what the page gets of a disk - model, size, serial, a hint; never the by-id name or the kernel\'s facts',
+        [true, false, false, 'RaA9876', 'SERsdaa9876', 1], [(bool) preg_match('/^usb-[0-9a-f]{12}$/D', (string) $view['hint']), isset($view['by_id']), isset($view['disk']),
+         'Ra' . 'A' . $view['serial_tail'], $view['serial'], preg_match('/^[0-9a-f]{32}$/D', (string) $view['key'])]);
+
+    // ================================================================ the verdict: every row of the table
+    $rows = [];
+    exec('rm -rf ' . escapeshellarg("$tmp/devdisk/by-id") . '/* ' . escapeshellarg("$tmp/fx") . '/*');
+    file_put_contents("$tmp/mounts", "rootfs / rootfs rw 0 0\n");
+    file_put_contents("$tmp/swaps", '');
+    file_put_contents("$tmp/devs.ini", '');
+    file_put_contents("$tmp/targets.ini", '');
+    $ctx['zpool_status'] = '';
+    exec('rm -f ' . escapeshellarg("$tmp/etc") . '/* ' . escapeshellarg("$tmp/vmrun") . '/*');
+    $sid = (string) targetServerId($ctx);
+    $marker = function (string $dir, array $m) use ($tmp): void {
+        @mkdir("$tmp/markers/$dir", 0700, true);
+        file_put_contents("$tmp/markers/$dir/" . TARGET_MARKER, json_encode($m + ['v' => 1, 'mode' => 'kopia', 'created' => '2026-11-30T10:00']));
+    };
+    $marker('mine', ['id' => '5e5e0001', 'server_id' => $sid, 'server_name' => 'Tower']);
+    $marker('other', ['id' => '6f6f0002', 'server_id' => str_repeat('e', 16), 'server_name' => 'OldBox', 'repo' => str_repeat('cd', 16)]);
+    $marker('wrong', ['id' => '9d9d0003', 'server_id' => $sid, 'server_name' => 'Tower']);
+    $ctx['markers'] = ['aaaa-1111' => "$tmp/markers/mine", 'aaaa-2222' => "$tmp/markers/other", 'aaaa-3333' => "$tmp/markers/none", 'aaaa-4444' => "$tmp/markers/wrong"];
+    $uso = fn (string $label, string $uuid) => ['sigs' => $gpt, 'parts' => [['sigs' => [$sig('xfs', $label, $uuid)], 'entry' => $label]]];
+    $disk('sdba');                                                                   // blank
+    $disk('sdbb', ['sigs' => $gpt]);                                                 // an empty GPT
+    $disk('sdbc', ['sigs' => [$sig('dos', '', '', '0x1fe')]]);                       // an empty MBR
+    $disk('sdbd', ['sigs' => [$sig('exfat', 'Elements', '1234-ABCD')]]);             // an empty exFAT on the whole disk
+    $disk('sdbe', ['sigs' => $gpt, 'parts' => [['sigs' => [$sig('exfat', 'My Passport')]]]]);          // exFAT with the vendor's files: the same to a look
+    $disk('sdbf', ['sigs' => [$sig('dos', '', '', '0x1fe')], 'parts' => [['sigs' => [$sig('ntfs', 'Daten')]]]]);
+    $disk('sdbg', ['sigs' => $gpt, 'parts' => [['sigs' => [$sig('vfat', 'EFI')]], ['sigs' => [$sig('apfs')]], ['sigs' => [$sig('apfs')]], ['sigs' => []]]]);       // a Mac's disk: four partitions
+    $disk('sdbh', ['sigs' => [$sig('crypto_LUKS')]]);
+    $disk('sdbi', ['sigs' => $gpt, 'parts' => [['sigs' => [$sig('crypto_LUKS')]]]]);
+    $disk('sdbj', ['sigs' => $gpt, 'parts' => [['sigs' => [$sig('BitLocker')]]]]);
+    $disk('sdbk', ['sigs' => $gpt, 'parts' => [['sigs' => [$sig('linux_raid_member', 'nas:0')]]]]);
+    $disk('sdbl', ['sigs' => [$sig('LVM2_member')]]);
+    $disk('sdbm', ['sigs' => $gpt, 'parts' => [['sigs' => [$sig('zfs_member', 'tank'), $sig('zfs_member', 'tank', '', '0x3f000')]], ['sigs' => []]]]);      // a pool not imported here
+    $disk('sdbn', ['sigs' => $gpt, 'parts' => [['sigs' => []]]]);                    // a partition without a signature
+    $disk('sdbo', ['nonzero' => 'start']);                                           // precleared, wiped with wipefs, or data nothing recognises
+    $disk('sdbp', ['nonzero' => 'end']);
+    $disk('sdbq', ['sigs' => $gpt, 'table' => [1 => 1]]);                            // the table on the disk names a partition the kernel does not show
+    $disk('sdbr');
+    touch("$tmp/fx/sdbr.wipefs.fail");                                               // the tool does not answer
+    $disk('sdbs');
+    file_put_contents("$tmp/fx/sdbs.blkid", '');
+    file_put_contents("$tmp/fx/sdbs.blkid.exit", '8');                               // blkid: more than one, cannot decide
+    $disk('sdbt', $uso('USO-5e5e', 'aaaa-1111'));                                    // the office's own, this server's (not in targets.ini)
+    $disk('sdbu', $uso('USO-6f6f', 'aaaa-2222'));                                    // another server's
+    $disk('sdbv', $uso('USO-1234', 'aaaa-3333'));                                    // the label, no marker
+    $disk('sdbw', $uso('USO-0000', 'aaaa-4444'));                                    // the label is not the marker's
+    $disk('sdbx', ['sigs' => $gpt, 'parts' => [['sigs' => [$sig('xfs', 'USO-5e5e', 'aaaa-1111')]], ['sigs' => []]]]);      // the office's and a second partition
+    $disk('sdby', ['sigs' => $gpt, 'parts' => [['sigs' => [$sig('xfs', 'USO-5e5e', 'aaaa-1111'), $sig('ext4')]]]]);        // two filesystems' marks in one partition
+    $disk('sdbz', ['sigs' => $gpt, 'parts' => [['sigs' => []]]]);                    // the kernel knows a partition lsblk did not show
+    mkdir("$tmp/sys/sdbz/sdbz2");
+    file_put_contents("$tmp/sys/sdbz/sdbz2/partition", "2\n");
+    $disk('sdca', ['sigs' => [$sig('btrfs')], 'fstype' => null]);                    // lsblk (udev's memory) says nothing - the disk does
+    $l = $list();
+    same('format verdict: empty - no table, no signature, zeros at both ends; a partition table (GPT, MBR) without a partition',
+        [['empty', 'blank', []], ['empty', 'table_empty', []], ['empty', 'table_empty', []]], [$say($l['sdba']), $say($l['sdbb']), $say($l['sdbc'])]);
+    same('format verdict: not empty, named - a filesystem (also an empty one, also where lsblk says nothing), NTFS, a Mac\'s four partitions, LUKS (whole disk, partition), '
+        . 'BitLocker, a RAID member, an LVM member, a foreign ZFS member, a partition without a signature, a table that names a partition the kernel does not show, an ambivalent answer',
+        ['sdbd' => ['foreign', null, ['fs:exfat@0']], 'sdbe' => ['foreign', null, ['fs:exfat@1']], 'sdbf' => ['foreign', null, ['fs:ntfs@1']],
+         'sdbg' => ['foreign', null, ['fs:vfat@1', 'fs:apfs@2', 'fs:apfs@3', 'part_blank@4']], 'sdbh' => ['foreign', null, ['luks:crypto_LUKS@0']],
+         'sdbi' => ['foreign', null, ['luks:crypto_LUKS@1']], 'sdbj' => ['foreign', null, ['bitlocker:BitLocker@1']], 'sdbk' => ['foreign', null, ['raid:linux_raid_member@1']],
+         'sdbl' => ['foreign', null, ['lvm:LVM2_member@0']], 'sdbm' => ['foreign', null, ['zfs:zfs_member@1', 'part_blank@2']],
+         'sdbn' => ['foreign', null, ['part_blank@1']], 'sdbq' => ['foreign', null, ['part_blank@1']], 'sdbs' => ['foreign', null, ['data@0']], 'sdca' => ['foreign', null, ['fs:btrfs@0']]],
+        array_map($say, array_intersect_key($l, array_flip(['sdbd', 'sdbe', 'sdbf', 'sdbg', 'sdbh', 'sdbi', 'sdbj', 'sdbk', 'sdbl', 'sdbm', 'sdbn', 'sdbq', 'sdbs', 'sdca']))));
+    same('format verdict: no signature but not zeros (at the start: precleared, what wipefs leaves, an encrypted volume without a header; at the end) - leftover, its own state',
+        [['leftover', null, ['data@0']], ['leftover', null, ['data@0']]], [$say($l['sdbo']), $say($l['sdbp'])]);
+    same('format verdict: a tool that does not answer, the kernel and lsblk not agreeing on the partitions - nothing is said (unreadable), least of all «empty»',
+        [['unreadable', null, []], ['unreadable', null, []]], [$say($l['sdbr']), $say($l['sdbz'])]);
+    same('format verdict: the office\'s own disk (one partition, XFS, USO-xxxx, its marker) - whose it is, the server\'s name, since when; the label without a marker, '
+        . 'a marker of another id, a second partition, a second signature: foreign like any filesystem',
+        [['uso', 'mine', 'Tower', '5e5e0001', false, 'aaaa-1111'], ['uso', 'other_server', 'OldBox', '6f6f0002', true, 'aaaa-2222'],
+         ['foreign', null, ['fs:xfs@1']], ['foreign', null, ['fs:xfs@1']], ['foreign', null, ['fs:xfs@1', 'part_blank@2']], ['foreign', null, ['fs:xfs@1', 'fs:ext4@1']]],
+        [(fn ($u) => ['uso', $u['whose'], $u['server_name'], $u['id'], $u['repo'], $u['fs_uuid']])($l['sdbt']['verdict']['uso']),
+         (fn ($u) => ['uso', $u['whose'], $u['server_name'], $u['id'], $u['repo'], $u['fs_uuid']])($l['sdbu']['verdict']['uso']),
+         $say($l['sdbv']), $say($l['sdbw']), $say($l['sdbx']), $say($l['sdby'])]);
+    $states = array_map(fn ($c) => $c['verdict']['state'], $l);
+    same('format verdict: of all these only empty, leftover and the office\'s own are states a formatting may ever start from',
+        ['sdba', 'sdbb', 'sdbc', 'sdbo', 'sdbp', 'sdbt', 'sdbu'], array_keys(array_filter($states, fn ($s) => in_array($s, TARGET_FORMAT_STATES, true))));
+    same('format verdict: the look wrote nothing and asked no writing tool', [], $calls());
+
+    // ================================================================ the formatting
+    $GLOBALS['formatCtx'] = $ctx;
+    $GLOBALS['formatDir'] = "$tmp/journal";
+    $GLOBALS['formatRunDir'] = "$tmp/run";
+    $launched = [];
+    $GLOBALS['formatLaunch'] = function (string $job, array $args) use (&$launched): void { $launched[] = [$job, array_slice($args, 2)]; };
+    $ask = function (callable $f) { try { return $f(); } catch (Problem $p) { return $p->key . ($p->params ? ' ' . json_encode($p->params) : ''); } };
+    $fmt = fn (array $r) => $ask(fn () => backupTargetFormat($r + ['mode' => 'kopia', 'name' => 'USB-Disk WD']));
+    $journal = fn (string $id) => readJson("$tmp/journal/format-$id.json") ?? [];
+    $key = fn (string $dev) => (string) ($list(true)[$dev]['key'] ?? '');
+    $wrote = fn (array $c) => array_values(array_filter($c, fn ($l) => preg_match('/^(wipefs -a|sgdisk|mkfs|mount)/', $l)));
+    // --- refused before anything is queued
+    same('format: refused at the click - a foreign disk (NTFS, LUKS, a blank partition), an unreadable one, a leftover or the office\'s own without the user\'s word for exactly that, '
+        . 'a disk never offered, a key no disk has (changed, unplugged), the unencrypted mode (not built), a name targets.ini could not hold, a wrong type',
+        ['target_format_not_empty {"state":"foreign"}', 'target_format_not_empty {"state":"foreign"}', 'target_format_not_empty {"state":"foreign"}', 'target_format_not_empty {"state":"unreadable"}',
+         'target_format_not_empty {"state":"leftover"}', 'target_format_not_empty {"state":"uso"}', 'target_format_not_empty {"state":"uso"}', 'target_format_changed', 'target_format_changed',
+         'target_format_mode', 'target_format_name', 'target_format_name', 'bad_request', 'bad_request', 'bad_request'],
+        [$fmt(['disk' => $key('sdbf')]), $fmt(['disk' => $key('sdbh')]), $fmt(['disk' => $key('sdbn')]), $fmt(['disk' => $key('sdbr')]),
+         $fmt(['disk' => $key('sdbo')]), $fmt(['disk' => $key('sdbu')]), $fmt(['disk' => $key('sdbu'), 'leftover_ok' => true]), $fmt(['disk' => str_repeat('0', 32)]),
+         $fmt(['disk' => $key('sdba') === '' ? 'x' : strrev($key('sdba'))]), $fmt(['disk' => $key('sdba'), 'mode' => 'files']), $fmt(['disk' => $key('sdba'), 'name' => 'a ; b']),
+         $fmt(['disk' => $key('sdba'), 'name' => "[target \"x\"]"]), $fmt(['disk' => $key('sdba'), 'mode' => 'zfs']), $fmt(['disk' => 'sdba']), $fmt(['disk' => $key('sdba'), 'leftover_ok' => 'yes'])]);
+    same('format: every refusal queued nothing and wrote nothing', [[], [], []], [$launched, glob("$tmp/journal/format-*.json"), $calls()]);
+    // --- the engine's lock busy: refused at the click; taken between the click and the job: the job is refused
+    $lock = fopen("$tmp/state/lock", 'a');
+    flock($lock, LOCK_EX);
+    same('format: while a backup, the setup or a restore holds the engine\'s lock - refused', 'backup_running', $fmt(['disk' => $key('sdba')]));
+    flock($lock, LOCK_UN);
+    $r = $fmt(['disk' => $key('sdba')]);
+    $id = is_array($r) ? (string) $r['id'] : '';
+    same('format: queued - a new target id, the job handed to atd, the journal with the disk\'s key; the page\'s view without the by-id name',
+        [1, [['backup-format', ['job', 'backup-format', $id]]], 'queued', 'USO-' . substr($id, 0, 4), false, 'usb-Test_sdba-0:0', false, '9876'],
+        [preg_match(TARGET_ID_RE, $id), $launched, $r['job']['result'] ?? null, $r['job']['label'] ?? null, $journal($id)['wiped'] ?? null, $journal($id)['disk']['by_id'] ?? null,
+         isset($r['job']['disk']['by_id']), $r['job']['disk']['serial_tail'] ?? null]);
+    same('format: a second formatting while one is queued - refused', 'target_format_running', $fmt(['disk' => $key('sdbb')]));
+    flock($lock, LOCK_EX);
+    same('format job: the lock taken meanwhile - refused (exit 75), nothing written to the disk', [75, 'refused', 'backup_running', []],
+        [backupFormatJob([$id]), $journal($id)['result'], $journal($id)['reason'], $wrote($calls())]);
+    flock($lock, LOCK_UN);
+    fclose($lock);
+
+    // --- the race guard: between the click and the job the disk is no longer what the page showed
+    $race = function (string $dev, callable $change, array $o = [], array $req = []) use ($fmt, $key, $journal, $wrote, $calls, $disk, &$launched): array {
+        $disk($dev, $o);
+        $launched = [];
+        $r = $fmt(['disk' => $key($dev)] + $req);
+        if (!is_array($r)) {
+            return ["not queued: $r"];
+        }
+        $change();
+        $exit = backupFormatJob([$r['id']]);
+        $j = $journal($r['id']);
+        return [$exit, $j['result'], $j['reason'], $j['wiped'], $wrote($calls())];
+    };
+    $no = fn (string $why) => [1, 'failed', $why, false, []];
+    $hold = null;
+    same('format job, the race guard: a signature appeared · a partition appeared · the last MiB no longer zeros · the disk behind the by-id name is another one (another size, another serial) · '
+        . 'the by-id name gone (unplugged) · mounted meanwhile · a holder · a VM took it · it became a pool\'s · someone holds a lock on the disk - each refused, nothing written',
+        [$no('target_format_changed'), $no('target_format_changed'), $no('target_format_changed'), $no('target_format_changed'), $no('target_format_changed'), $no('target_format_gone'),
+         $no('target_format_excluded'), $no('target_format_excluded'), $no('target_format_excluded'), $no('target_format_excluded'), $no('target_format_busy')],
+        [$race('sdda', fn () => file_put_contents("$tmp/fx/sdda.wipefs", json_encode(['signatures' => [$sig('ntfs', 'Fotos')]]))),
+         $race('sddb', fn () => $disk('sddb', ['sigs' => $gpt, 'parts' => [['sigs' => []]]])),
+         $race('sddc', fn () => $disk('sddc', ['nonzero' => 'end'])),
+         $race('sddd', fn () => $disk('sddd', ['size' => 80 * $GiB])),
+         $race('sdde', fn () => $disk('sdde', ['serial' => 'ANOTHER1'])),
+         $race('sddf', fn () => unlink("$tmp/devdisk/by-id/usb-Test_sddf-0:0")),
+         $race('sddg', fn () => file_put_contents("$tmp/mounts", "$tmp/dev/sddg /mnt/disks/y xfs rw 0 0\n", FILE_APPEND)),
+         $race('sddh', fn () => mkdir("$tmp/sys/sddh/holders/dm-1")),
+         $race('sddi', fn () => file_put_contents("$tmp/vmrun/x.xml", "<domstatus><domain><name>X</name><devices><disk type='block'><source dev='$tmp/dev/sddi'/></disk></devices></domain></domstatus>")),
+         $race('sddj', function () use ($tmp) { $GLOBALS['formatCtx']['zpool_status'] = "  pool: p\n\t  $tmp/dev/sddj  ONLINE 0 0 0\n"; }),
+         (function () use ($race, $tmp, &$hold) {
+             $GLOBALS['formatCtx']['zpool_status'] = '';
+             return $race('sddk', function () use ($tmp, &$hold) { $hold = fopen("$tmp/dev/sddk", 'rb'); flock($hold, LOCK_EX); });
+         })()]);
+    fclose($hold);
+    same('format job, the race guard: the by-id name now points at another disk altogether (a swap in the same enclosure) - refused, neither disk written',
+        $no('target_format_changed'),
+        $race('sddl', function () use ($tmp, $disk) {
+            $disk('sddm', ['sigs' => [$sig = ['device' => 'x', 'offset' => '0x0', 'type' => 'ext4', 'uuid' => null, 'label' => 'Fotos']]]);
+            unlink("$tmp/devdisk/by-id/usb-Test_sddm-0:0");
+            unlink("$tmp/devdisk/by-id/usb-Test_sddl-0:0");
+            symlink("$tmp/dev/sddm", "$tmp/devdisk/by-id/usb-Test_sddl-0:0");
+        }));
+    same('format job, the race guard: a leftover queued with the user\'s word that became the office\'s own disk of another server - refused (the word was for something else)',
+        $no('target_format_changed'), $race('sddn', fn () => $disk('sddn', $uso('USO-6f6f', 'aaaa-2222')), ['nonzero' => 'start'], ['leftover_ok' => true]));
+    exec('rm -f ' . escapeshellarg("$tmp/vmrun") . '/*');
+    file_put_contents("$tmp/mounts", "rootfs / rootfs rw 0 0\n");
+
+    // --- a formatting that goes through: the calls in their order, the marker, the repository's folder, targets.ini
+    $rows = [];
+    $disk('sdea', ['serial' => 'WX11A2B3C4D5', 'model' => 'Elements 25A3']);
+    $launched = [];
+    file_put_contents("$tmp/fx/next-uuid", 'f0f0f0f0-1111-2222-3333-444444444444');
+    $logAt = (int) @filesize(AGENT_LOG);
+    $r = $fmt(['disk' => $key('sdea'), 'name' => 'USB-Disk WD']);
+    $id = (string) ($r['id'] ?? '');
+    $label = 'USO-' . substr($id, 0, 4);
+    $exit = backupFormatJob([$id]);
+    $c = $calls();
+    same('format job: an empty disk - wipefs, a new table with ONE partition named as the label, XFS with the label, the disk\'s links, mounted by the office, unmounted',
+        [0, ['wipefs -a sdea', 'sgdisk --zap-all sdea', 'sgdisk -n sdea', 'partprobe sdea', 'wipefs -a sdea1', "mkfs.xfs -f -L $label sdea1", 'udevadm trigger', 'udevadm settle',
+             'mount noatime,nodev,nosuid,noexec sdea1', 'umount']], [$exit, $c]);
+    $j = $journal($id);
+    $t = backupReadTargets("$tmp/targets.ini")[$id] ?? [];
+    $m = targetMarkerRead("$tmp/diskdata");
+    same('format job: the journal done; the disk carries this server\'s marker for this id (no repository yet) and the repository\'s empty folder; the engine\'s lock, its note and the RAM marker gone',
+        ['done', 'target', true, true, 'f0f0f0f0-1111-2222-3333-444444444444', ['mine', $id, 'kopia', null], [], false, false, false],
+        [$j['result'], $j['stage'], $j['wiped'], $j['in_targets'], $j['fs_uuid'], [targetMarkerWhose($m, $id, $ctx), $m['id'] ?? null, $m['mode'] ?? null, $m['repo'] ?? null],
+         array_values(array_diff(scandir("$tmp/diskdata/" . TARGET_REPO_DIR), ['.', '..'])), flockHeld("$tmp/state/lock"), file_exists("$tmp/state/lock-holder.json"), file_exists("$tmp/run/format.open")]);
+    same('format job: the target in targets.ini - a USB target in Kopia mode by its filesystem\'s UUID, its own config file, the user\'s name, a hint; whole but for the repository '
+        . '(no_repo: exactly what the Consultant\'s «create» takes)',
+        ['usb', 'kopia', 'USB-Disk WD', "/config/uso-$id.config", 'f0f0f0f0-1111-2222-3333-444444444444', 'no_repo', 1, true],
+        [$t['kind'] ?? null, $t['mode'] ?? null, $t['name'] ?? null, $t['config'] ?? null, $t['fs_uuid'] ?? null, $t['problem'] ?? null,
+         preg_match('/^usb-[0-9a-f]{12}$/D', (string) ($t['disk_hint'] ?? '')), ($t['config'] ?? '') === advisorKopiaTargetConfig($id)]);
+    // the engine reads the same target, and the agent's own mount, marker and the Consultant's opening accept the disk as it is
+    $lib = escapeshellarg(OFFICE_DIR . '/backup/lib/common.sh');
+    $engine = trim((string) shell_exec('bash -c ' . escapeshellarg("source $lib >/dev/null 2>&1; targets_load " . escapeshellarg("$tmp/targets.ini")
+        . "; echo \"\${TGT_IDS[*]}|\${TGT[$id|kind]}|\${TGT[$id|mode]}|\${TGT_PROBLEM[$id]:-}\"") . ' 2>/dev/null'));
+    same('format job: the engine reads the new target from the same file - its id, a USB target in Kopia mode, waiting only for its repository', "$id|usb|kopia|no_repo", $engine);
+    $mount = targetMount($id, (string) $j['fs_uuid'], false, $ctx);
+    same('format job: the formatted disk is a target\'s disk as piece 2 expects it - mounted by its UUID at the target\'s place, the marker mine, the repository\'s folder there and empty',
+        ["$tmp/root/$id", 'mine', true, 2], [$mount, targetMarkerWhose(targetMarkerRead($mount), $id, $ctx), is_dir("$mount/" . TARGET_REPO_DIR), count(scandir("$mount/" . TARGET_REPO_DIR))]);
+    targetUnmount($id, $ctx);
+    $calls();
+    $log = (string) file_get_contents(AGENT_LOG, false, null, $logAt);
+    same('format job: the log names model, size and the serial\'s last four characters - never the whole serial or the by-id name',
+        [true, false, false], [str_contains($log, 'Elements 25A3') && str_contains($log, 'serial …C4D5'), str_contains($log, 'WX11A2B3C4D5'), str_contains($log, 'usb-Test_sdea')]);
+    $disk('sdea', ['sigs' => $gpt, 'serial' => 'WX11A2B3C4D5', 'parts' => [['sigs' => [$sig('xfs', $label, 'f0f0f0f0-1111-2222-3333-444444444444')], 'entry' => $label, 'uuid' => 'f0f0f0f0-1111-2222-3333-444444444444']]]);
+    $row = $list(true)['sdea'];
+    $st = array_values(array_filter(backupTargetsState($ctx), fn ($x) => $x['id'] === $id))[0] ?? [];
+    same('format: afterwards the disk is this server\'s target (never offered again); his page\'s row - a USB target, level usb, plugged in, not whole yet, no copy',
+        ['is_target', ['name' => 'USB-Disk WD', 'id' => $id], ['usb', 'kopia', 'usb', true, false, 'no_repo', $label, null]],
+        [$row['why'], $row['why_params'], [$st['kind'] ?? null, $st['mode'] ?? null, $st['level'] ?? null, $st['present'] ?? null, $st['ok'] ?? null, $st['problem'] ?? null, $st['label'] ?? null, $st['last']]]);
+    same('format: a second target of the same name - refused', 'target_format_name_taken {"name":"usb-disk wd"}', (function () use ($disk, $fmt, $key) { $disk('sdez'); return $fmt(['disk' => $key('sdez'), 'name' => 'usb-disk wd']); })());
+
+    // --- the office's own disk of another server, and a leftover: only on the user's word; the old partition is wiped first
+    $disk('sdeb', $uso('USO-6f6f', 'aaaa-2222'));
+    file_put_contents("$tmp/fx/next-uuid", 'f0f0f0f0-1111-2222-3333-555555555555');
+    $r = $fmt(['disk' => $key('sdeb'), 'name' => 'Second', 'wipe_uso' => true]);
+    $exit = is_array($r) ? backupFormatJob([$r['id']]) : -1;
+    same('format job: another server\'s disk with the user\'s word «wipe and set up anew» - its partition wiped first, then as any; a target of this server afterwards',
+        [0, ['wipefs -a sdeb1', 'wipefs -a sdeb', 'sgdisk --zap-all sdeb', 'sgdisk -n sdeb'], 'mine', 'no_repo'],
+        [$exit, array_slice($wrote($calls()), 0, 4), targetMarkerWhose(targetMarkerRead("$tmp/diskdata"), (string) ($r['id'] ?? ''), $ctx), backupReadTargets("$tmp/targets.ini")[$r['id'] ?? '']['problem'] ?? null]);
+    $disk('sdec', ['nonzero' => 'start']);
+    file_put_contents("$tmp/fx/next-uuid", 'f0f0f0f0-1111-2222-3333-666666666666');
+    $r = $fmt(['disk' => $key('sdec'), 'name' => 'Third', 'leftover_ok' => true]);
+    same('format job: a leftover with the user\'s word for exactly that - formatted', [0, 'done'], [is_array($r) ? backupFormatJob([$r['id']]) : -1, $journal((string) ($r['id'] ?? ''))['result'] ?? null]);
+    $calls();
+
+    // --- a formatting that fails half-way: no target left behind; the disk as it left it is recognised and formatted again
+    $before = (string) file_get_contents("$tmp/targets.ini");
+    $disk('sded');
+    touch("$tmp/fx/mkfs-fails");
+    $r = $fmt(['disk' => $key('sded'), 'name' => 'Fourth']);
+    $id4 = (string) ($r['id'] ?? '');
+    $exit = backupFormatJob([$id4]);
+    $j = $journal($id4);
+    same('format job: the filesystem could not be made - failed at that step, said as wiped; targets.ini as it was, no mount, the lock free',
+        [1, 'failed', 'target_format_failed', ['step' => 'mkfs'], 'mkfs', true, false, true, false],
+        [$exit, $j['result'], $j['reason'], $j['reason_params'], $j['stage'], $j['wiped'], $j['in_targets'], file_get_contents("$tmp/targets.ini") === $before, flockHeld("$tmp/state/lock")]);
+    $calls();
+    unlink("$tmp/fx/mkfs-fails");
+    $l4 = 'USO-' . substr($id4, 0, 4);
+    $disk('sded', ['sigs' => $gpt, 'parts' => [['sigs' => [], 'entry' => $l4]]]);
+    $GLOBALS['formatCtx'] = $ctx;
+    $row = targetDiskCandidates(true, backupFormatLookCtx());
+    $row = array_values(array_filter($row, fn ($x) => $x['dev'] === 'sded'))[0];
+    same('format: the disk a failed formatting left (one partition named and placed as the office makes it, no filesystem; this server\'s journal says wiped) - «unfinished», not foreign',
+        ['unfinished', $id4], [$row['verdict']['state'], $row['verdict']['unfinished']]);
+    $disk('sdee', ['sigs' => $gpt, 'parts' => [['sigs' => [], 'entry' => $l4]]]);
+    $disk('sdef', ['sigs' => $gpt, 'parts' => [['sigs' => [], 'entry' => 'Linux filesystem']]]);
+    unlink("$tmp/devdisk/by-id/usb-Test_sdef-0:0");
+    $rows2 = [];
+    foreach (targetDiskCandidates(true, backupFormatLookCtx()) as $x) {
+        $rows2[$x['dev']] = $x['verdict']['state'] ?? $x['why'];
+    }
+    same('format: the same partition name on another disk (no journal for it) stays foreign - only the disk the journal names is taken for unfinished', 'foreign', $rows2['sdee']);
+    file_put_contents("$tmp/fx/next-uuid", 'f0f0f0f0-1111-2222-3333-777777777777');
+    $r = $ask(fn () => backupTargetFormat(['disk' => $row['key'], 'mode' => 'kopia', 'name' => 'Fourth']));
+    same('format job: the unfinished disk formatted again, without any further word - done, a target', [0, 'no_repo'],
+        [is_array($r) ? backupFormatJob([$r['id']]) : -1, backupReadTargets("$tmp/targets.ini")[$r['id'] ?? '']['problem'] ?? null]);
+    $calls();
+    // --- wipefs itself refuses a device in use: nothing after it
+    $disk('sdeg');
+    touch("$tmp/fx/wipefs-busy");
+    $r = $fmt(['disk' => $key('sdeg'), 'name' => 'Fifth']);
+    same('format job: wipefs refuses the device (in use) - failed there, no table made, no filesystem', [1, ['step' => 'wipe'], ['wipefs -a sdeg']],
+        [backupFormatJob([(string) ($r['id'] ?? '')]), $journal((string) ($r['id'] ?? ''))['reason_params'] ?? null, $wrote($calls())]);
+    unlink("$tmp/fx/wipefs-busy");
+    // --- a job gone (the array stopped, a reboot): written down as interrupted
+    $disk('sdeh');
+    $r = $fmt(['disk' => $key('sdeh'), 'name' => 'Sixth']);
+    $jid = (string) ($r['id'] ?? '');
+    backupFormatJournalWrite(['result' => 'running', 'pid' => 999999, 'stage' => 'mkfs', 'wiped' => true] + $journal($jid));
+    same('format: a job that is gone - interrupted, at its step; an unknown id refused; a formatting may start again', ['interrupted', 'mkfs', 'unknown_target {"target":"00000000"}', null],
+        [backupTargetFormatJob(['id' => $jid])['job']['result'], backupTargetFormatJob(['id' => $jid])['job']['stage'], $ask(fn () => backupTargetFormatJob(['id' => '00000000'])), backupFormatRunning()]);
+    // --- no server id: nothing formatted
+    $GLOBALS['formatCtx'] = ['var_ini' => "$tmp/none.ini"] + $ctx;
+    same('format: this server\'s identity not readable - refused (the marker could not say whose the disk is)', 'target_no_server_id', $fmt(['disk' => $key('sdeh'), 'name' => 'Seventh']));
+    $GLOBALS['formatCtx'] = $ctx;
+    same('format: a test never reaches a real tool - without stand-ins the writing step refuses', 'internal',
+        $ask(fn () => backupFormatTool(['wipefs', '-a', '/dev/null'], 5, 'wipe', [])));
+
+    // ================================================================ the plugged disks for his page (sysfs names only)
+    $rows = [];
+    exec('rm -rf ' . escapeshellarg("$tmp/devdisk/by-id") . '/* ' . escapeshellarg("$tmp/sys") . '/*');
+    $plug = function (string $name, int $sectors, string $rm = '0') use ($tmp, $disk): void {
+        $disk($name);
+        file_put_contents("$tmp/sys/$name/size", "$sectors\n");
+        file_put_contents("$tmp/sys/$name/removable", "$rm\n");
+        @mkdir("$tmp/sys/$name/device");
+        file_put_contents("$tmp/sys/$name/device/vendor", "WD      \n");
+        file_put_contents("$tmp/sys/$name/device/model", "Elements 25A3   \n");
+    };
+    $plug('sdfa', 8000000000);
+    $plug('sdfb', 8000000000, '1');
+    $plug('sdfc', 1000);
+    @unlink("$tmp/journal/devs-seen.json");
+    $u = backupUsbSeen(false, $ctx);
+    same('usb seen: the first look ever takes what is plugged in as seen (an update never calls old disks new) - a stick and a small one are not listed at all',
+        [[['WD Elements 25A3', 4096000000000, false, null]], true],
+        [array_map(fn ($p) => [$p['model'], $p['size'], $p['new'], $p['target']], $u['plugged']), is_file("$tmp/journal/devs-seen.json")]);
+    $plug('sdfd', 4000000000);
+    $u = backupUsbSeen(false, $ctx);
+    $new = array_values(array_filter($u['plugged'], fn ($p) => $p['new']));
+    same('usb seen: a disk plugged in later is new - until the user opened the list of disks; kept across a restart (the file, not RAM)',
+        [1, 2048000000000, 1, 0], [count($new), $new[0]['size'] ?? 0, count(array_filter(backupUsbSeen(false, $ctx)['plugged'], fn ($p) => $p['new'])),
+         count(array_filter(backupUsbSeen(true, $ctx)['plugged'], fn ($p) => $p['new']))]);
+    backupTargetSet('7a7a0009', ['kind' => 'usb', 'mode' => 'kopia', 'name' => 'Known', 'config' => '/config/uso-7a7a0009.config', 'fs_uuid' => 'aaaa-9999', 'disk_hint' => targetDiskHint('usb-Test_sdfa-0:0')], "$tmp/targets.ini");
+    same('usb seen: a plugged disk that is a target\'s (by its hint) says which', ['7a7a0009'], array_values(array_filter(array_column(backupUsbSeen(false, $ctx)['plugged'], 'target'))));
+
+    // ================================================================ the wiring
+    $desk = desks()['backup'] ?? [];
+    $sh = (string) file_get_contents(OFFICE_DIR . '/plugin/scripts/agent.sh');
+    same('format: his three actions and the job are registered; the array stop ends the job by its RAM marker (TERM); the RAM folder\'s audit knows the marker',
+        [true, true, true, true, true, true],
+        [isset($desk['actions']['target_disks']), isset($desk['actions']['target_format']), isset($desk['actions']['target_format_job']), isset($desk['jobs']['backup-format']),
+         str_contains($sh, '"$RUN/format.open"'), (bool) array_filter(array_keys(RUNDIR_FILES), fn ($k) => str_contains((string) $k, 'format\.open'))]);
+    $src = (string) file_get_contents(OFFICE_DIR . '/agent/desks/backup-format.php') . file_get_contents(OFFICE_DIR . '/agent/lib/targetdisk.php');
+    same('format: no writing tool is called but through the job\'s one door (backupFormatTool: the device checked against the handle first), and none in the library',
+        [0, 0], [preg_match_all('/run\(\[[^\]]*(wipefs\', \'-a|sgdisk|mkfs)/', $src), preg_match_all('/(sgdisk|mkfs\.|\'-a\')/', (string) file_get_contents(OFFICE_DIR . '/agent/lib/targetdisk.php'))]);
+    foreach (['formatCtx', 'formatDir', 'formatRunDir', 'formatLaunch'] as $g) {
+        unset($GLOBALS[$g]);
+    }
+    exec('rm -rf ' . escapeshellarg($tmp));
+}
+
+/**
  * Engine 2.88, the Night Watchman's «expected» note of a backup target's USB disk: pulled in its step, that device's
  * read/write errors of then are no failing disk (Mr. Backupsy says target_yanked) - everything else is booked as ever
  */
@@ -78986,7 +79492,7 @@ $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlan
                       'testLogsFlood',
                       'testWatchmanHandMore',
                       'testMoverelliFit', 'testMoverelliIni', 'testMoverelliIniTolerant', 'testMoverelliMoveBin', 'testMoverelliRun', 'testMoverelliGates', 'testMoverelliForeign', 'testMoverelliPage', 'testRefusedRowWords', 'testMoverelliImport', 'testNightPlan', 'testNightRun', 'testJackChaos', 'testNightOrder', 'testNightHerPool', 'testNightPicture', 'testMoverelliRunPicture', 'testNightJackCard', 'testNightJackInHerCard', 'testNightSteps', 'testNightReserve', 'testNightSnaps', 'testPoolJackOutside', 'testPoolNonZfs', 'testMoverelliSharesGone', 'testMoverelliTiles', 'testMoverelliSuggestJack', 'testMoverelliUnraid', 'testMoverelliUnraidProgress', 'testMoverelliStop', 'testMoverelliArrayStop', 'testMoverelliPowerCut', 'testMoverelliNothingMoved', 'testMoverelliCardLag', 'testMoverelliCardFile', 'testMoverelliLeftWhy', 'testMoverelliSyncMoved', 'testMoverelliTwins', 'testMoverelliEta', 'testMoverelliPreferDisks', 'testMoverelliTidy', 'testMoverelliShareRoot', 'testMoverelliTrailingSpace', 'testMoverelliFuture', 'testMoverelliLeftCodesPage', 'testOfficeFmtSize', 'testMoverelliIdleRules', 'testMoverelliPageTruth', 'testMoverJackTruthRest', 'testGreetTruth', 'testMoverelliFill', 'testPoolLevel', 'testPoolBytes', 'testStreamerTab', 'testJackRemoveServer', 'testJackSaveReconnect', 'testJackConnectNoChange', 'testJackByWords', 'testStreamerBudget', 'testStreamerReset', 'testStreamerFix3', 'testDialogSeen', 'testStreamerShares', 'testJackYield',
-                      'testBackupPackages', 'testBackupKopiaItems', 'testBackupKopiaSplitTags', 'testBackupKopiaWord', 'testBackupNewLocal', 'testBackupNewLocalOffice', 'testBackupPlace', 'testSetupUnfold', 'testSetupFilter', 'testSetupTiles', 'testSetupFirstPlace', 'testBackupPlaceOffer', 'testSetupAsleepKept', 'testSetupGoneApp', 'testSetupStoppedKept', 'testSetupNoDocker', 'testSetupBom', 'testSetupDupKey', 'testSetupUntrusted', 'testSetupKopiaGone', 'testSetupDockerOffKeeps', 'testSetupOldUserScript', 'testSetupPoolGone', 'testBackupPresets', 'testBackupSkip', 'testBackupVmOrder', 'testBackupVmWarn', 'testBackupBtrfsBrake', 'testPartnerAtOnce', 'testBackupArrayStop', 'testBackupPruneOwn', 'testBackupKopiaAutostart', 'testBackupKopiaOrder', 'testTargetsIni', 'testTargetsKopiaCalls', 'testBackupTargets', 'testAdvisorTarget', 'testTargetDisk', 'testRestoreTargets', 'testRestoreTargetsFlows', 'testWatchmanTargetExpected', 'testAgentBackupHooks', 'testBackupRecoverNotes', 'testDataTrust', 'testBackupScheduledUnset', 'testBackupNotifyLang', 'testBackupNotifyItems', 'testNotifyPlain', 'testJackStreamerName', 'testRetentionPartner', 'testOfficeHome', 'testBackupEpipe', 'testBackupPartnerPhase', 'testBackupInside', 'testBackupPartnerOffice', 'testBackupReview172', 'testBackupFlashNever', 'testPartnerEnded', 'testBackupAnewChoice', 'testPartnerStaleName', 'testBackupAsleep', 'testBackupAsleepOffice', 'testIcons', 'testIconSquare', 'testRestore', 'testRestoreJobs', 'testRestoreRunCard', 'testJobStale', 'testJobSilentRuns', 'testNoWallWaits', 'testRestoreVmFit', 'testRestoreVmForeign', 'testRestoreStack', 'testSetupMakeDataset', 'testSetupMakeFolder', 'testRestoreShares', 'testRestoreSnapsHold', 'testRestorePaths', 'testRestoreBrowse', 'testRestoreNextcloud', 'testRestoreFindings', 'testRestoreDatabases', 'testRestoreDbStopped', 'testRestoreNames', 'testRestoreInUse', 'testRestoreSettled', 'testRestoreUnfinished', 'testRestoreArrayStopWhy', 'testRestoreMeasuring', 'testRestorePutbackDb', 'testRestoreConfigNoTemplate', 'testRestoreDrill', 'testDrillSqliteAppIndex', 'testDrillShareFile', 'testDrillImageData', 'testSnapRead', 'testDrillSnapRead', 'testRenameFree', 'testRestorePartner', 'testRestoreMoveGuide', 'testPartnerTicket', 'testPartnerDoorDocs', 'testPartnerRepair', 'testPartnerStart', 'testWatchmanTicket', 'testPartnerSendBack', 'testWatchmanPartner', 'testWatchmanNet', 'testWatchmanNetIpsFamilies', 'testWatchmanNetMikrotik', 'testSnapshotPartner', 'testSnapshotBusy', 'testVmOrphans', 'testCleanupPartner', 'testLogsPartner', 'testAdvisor', 'testAdvisorDockerOff', 'testAdvisorInstall', 'testAdvisorOldTemplate', 'testAdvisorRecord', 'testAdvisorObjectLock', 'testAdvisorPartnerGuide', 'testLogsTour', 'testTruthLogsWatch', 'testLogsRules', 'testLogsPlugins', 'testLogsMine', 'testLogsFilters', 'testLogsFiltersPage', 'testWatchWakesPage', 'testWatchmanWakes', 'testWatchmanWakeExpected', 'testWatchmanWakeTrail', 'testMetrics', 'testWatchmanCats', 'testWatchmanTiles', 'testWatchmanScope', 'testWatchmanGreet', 'testWatchmanRules', 'testWatchmanKnown', 'testWatchmanSettings', 'testWatchmanRules6a', 'testWatchmanRules6b', 'testWatchmanRules6c', 'testWatchmanRules6d', 'testWatchmanRules6e', 'testWatchmanRules6f', 'testWatchmanRules6g', 'testWatchmanFrom195', 'testWatchmanRelearn', 'testWatchmanStandRender', 'testWatchmanPageBars', 'testWatchmanRulesNew', 'testWatchmanJournal', 'testWatchmanBookMore', 'testWatchmanVuln', 'testWatchmanVulnRanges', 'testWatchmanVulnPhp', 'testWatchmanVulnNvd', 'testWatchmanVulnBackoff', 'testWatchmanVulnRouters', 'testWatchmanVulnSoftware', 'testWatchmanVulnHonest', 'testWatchmanVulnLetters', 'testWatchmanVulnLook', 'testWatchmanVulnHome', 'testWatchmanVulnAdvisories', 'testWatchmanVulnAdvisoryLines', 'testWatchmanVulnPacing', 'testWatchmanVulnCredits', 'testWatchmanHot', 'testLogsigns', 'testWatchmanSigns', 'testWatchmanHw', 'testWatchmanCpuFaults', 'testWatchmanWear', 'testWatchmanHwBookMore', 'testWatchman', 'testWatchmanGone', 'testWatchmanSerious', 'testWatchmanTeamLeadOne', 'testWatchmanSeriousUndo', 'testWatchmanAtUserScript', 'testWatchmanSched', 'testWatchmanOffice', 'testWatchmanOwnCron', 'testWatchmanFlow', 'testWatchmanFlowPull', 'testWatchmanFlowGone', 'testWatchmanFlowFiles', 'testWatchmanPosture', 'testWatchmanPrivilegedStopped', 'testWatchmanSnaps', 'testWatchmanHost', 'testWatchmanStartFiles', 'testWatchmanGateway', 'testWatchmanNight', 'testWatchmanBoot', 'testNightUi', 'testJobGuard', 'testComposeBuilds', 'testUnraidPath', 'testExclusive', 'testWatchmanGoLines', 'testWatchmanFlowSources', 'testWatchmanNetMikrotikBook', 'testAdvisorMikrotikGuide', 'testDashboardJobs', 'testBackupKopiaOrphans', 'testBackupOldSourcesPage', 'testKopiaEmptied', 'testKopiaEmptiedCache', 'testBackupFutureFiles', 'testKopiaLockGuard', 'testBackup74Polish', 'testBackupAppShare', 'testSetupLeftUnsaved', 'testTipNeverKept', 'testSilentControlsMore', 'testBackupAsleepNoMust', 'testSetupUnknownKey', 'testBackupVolumeCache', 'testBackupGonePackage', 'testBackupMovedPackage', 'testSetupApplyHonest', 'testSetupViaShare', 'testSetupTravelPicture', 'testBackupTruthProtection', 'testBackupTruthShares', 'testBackupResults', 'testRestoreTruthChips', 'testSetupOwnDatasetApply', 'testBackupNcOpen', 'testBackupPausedStopped', 'testSetupSearch', 'testBackupPlaceVerdict', 'testWatchmanFlowGuess', 'testWatchmanGuessMore', 'testBackupLastRunEnded', 'testOffsiteReach', 'testDockerSilent', 'testKopiaHang', 'testKopiaWatch', 'testWatchmanHold', 'testBackupBatchH', 'testBackupRetention',
+                      'testBackupPackages', 'testBackupKopiaItems', 'testBackupKopiaSplitTags', 'testBackupKopiaWord', 'testBackupNewLocal', 'testBackupNewLocalOffice', 'testBackupPlace', 'testSetupUnfold', 'testSetupFilter', 'testSetupTiles', 'testSetupFirstPlace', 'testBackupPlaceOffer', 'testSetupAsleepKept', 'testSetupGoneApp', 'testSetupStoppedKept', 'testSetupNoDocker', 'testSetupBom', 'testSetupDupKey', 'testSetupUntrusted', 'testSetupKopiaGone', 'testSetupDockerOffKeeps', 'testSetupOldUserScript', 'testSetupPoolGone', 'testBackupPresets', 'testBackupSkip', 'testBackupVmOrder', 'testBackupVmWarn', 'testBackupBtrfsBrake', 'testPartnerAtOnce', 'testBackupArrayStop', 'testBackupPruneOwn', 'testBackupKopiaAutostart', 'testBackupKopiaOrder', 'testTargetsIni', 'testTargetsKopiaCalls', 'testBackupTargets', 'testAdvisorTarget', 'testTargetDisk', 'testRestoreTargets', 'testRestoreTargetsFlows', 'testTargetFormat', 'testWatchmanTargetExpected', 'testAgentBackupHooks', 'testBackupRecoverNotes', 'testDataTrust', 'testBackupScheduledUnset', 'testBackupNotifyLang', 'testBackupNotifyItems', 'testNotifyPlain', 'testJackStreamerName', 'testRetentionPartner', 'testOfficeHome', 'testBackupEpipe', 'testBackupPartnerPhase', 'testBackupInside', 'testBackupPartnerOffice', 'testBackupReview172', 'testBackupFlashNever', 'testPartnerEnded', 'testBackupAnewChoice', 'testPartnerStaleName', 'testBackupAsleep', 'testBackupAsleepOffice', 'testIcons', 'testIconSquare', 'testRestore', 'testRestoreJobs', 'testRestoreRunCard', 'testJobStale', 'testJobSilentRuns', 'testNoWallWaits', 'testRestoreVmFit', 'testRestoreVmForeign', 'testRestoreStack', 'testSetupMakeDataset', 'testSetupMakeFolder', 'testRestoreShares', 'testRestoreSnapsHold', 'testRestorePaths', 'testRestoreBrowse', 'testRestoreNextcloud', 'testRestoreFindings', 'testRestoreDatabases', 'testRestoreDbStopped', 'testRestoreNames', 'testRestoreInUse', 'testRestoreSettled', 'testRestoreUnfinished', 'testRestoreArrayStopWhy', 'testRestoreMeasuring', 'testRestorePutbackDb', 'testRestoreConfigNoTemplate', 'testRestoreDrill', 'testDrillSqliteAppIndex', 'testDrillShareFile', 'testDrillImageData', 'testSnapRead', 'testDrillSnapRead', 'testRenameFree', 'testRestorePartner', 'testRestoreMoveGuide', 'testPartnerTicket', 'testPartnerDoorDocs', 'testPartnerRepair', 'testPartnerStart', 'testWatchmanTicket', 'testPartnerSendBack', 'testWatchmanPartner', 'testWatchmanNet', 'testWatchmanNetIpsFamilies', 'testWatchmanNetMikrotik', 'testSnapshotPartner', 'testSnapshotBusy', 'testVmOrphans', 'testCleanupPartner', 'testLogsPartner', 'testAdvisor', 'testAdvisorDockerOff', 'testAdvisorInstall', 'testAdvisorOldTemplate', 'testAdvisorRecord', 'testAdvisorObjectLock', 'testAdvisorPartnerGuide', 'testLogsTour', 'testTruthLogsWatch', 'testLogsRules', 'testLogsPlugins', 'testLogsMine', 'testLogsFilters', 'testLogsFiltersPage', 'testWatchWakesPage', 'testWatchmanWakes', 'testWatchmanWakeExpected', 'testWatchmanWakeTrail', 'testMetrics', 'testWatchmanCats', 'testWatchmanTiles', 'testWatchmanScope', 'testWatchmanGreet', 'testWatchmanRules', 'testWatchmanKnown', 'testWatchmanSettings', 'testWatchmanRules6a', 'testWatchmanRules6b', 'testWatchmanRules6c', 'testWatchmanRules6d', 'testWatchmanRules6e', 'testWatchmanRules6f', 'testWatchmanRules6g', 'testWatchmanFrom195', 'testWatchmanRelearn', 'testWatchmanStandRender', 'testWatchmanPageBars', 'testWatchmanRulesNew', 'testWatchmanJournal', 'testWatchmanBookMore', 'testWatchmanVuln', 'testWatchmanVulnRanges', 'testWatchmanVulnPhp', 'testWatchmanVulnNvd', 'testWatchmanVulnBackoff', 'testWatchmanVulnRouters', 'testWatchmanVulnSoftware', 'testWatchmanVulnHonest', 'testWatchmanVulnLetters', 'testWatchmanVulnLook', 'testWatchmanVulnHome', 'testWatchmanVulnAdvisories', 'testWatchmanVulnAdvisoryLines', 'testWatchmanVulnPacing', 'testWatchmanVulnCredits', 'testWatchmanHot', 'testLogsigns', 'testWatchmanSigns', 'testWatchmanHw', 'testWatchmanCpuFaults', 'testWatchmanWear', 'testWatchmanHwBookMore', 'testWatchman', 'testWatchmanGone', 'testWatchmanSerious', 'testWatchmanTeamLeadOne', 'testWatchmanSeriousUndo', 'testWatchmanAtUserScript', 'testWatchmanSched', 'testWatchmanOffice', 'testWatchmanOwnCron', 'testWatchmanFlow', 'testWatchmanFlowPull', 'testWatchmanFlowGone', 'testWatchmanFlowFiles', 'testWatchmanPosture', 'testWatchmanPrivilegedStopped', 'testWatchmanSnaps', 'testWatchmanHost', 'testWatchmanStartFiles', 'testWatchmanGateway', 'testWatchmanNight', 'testWatchmanBoot', 'testNightUi', 'testJobGuard', 'testComposeBuilds', 'testUnraidPath', 'testExclusive', 'testWatchmanGoLines', 'testWatchmanFlowSources', 'testWatchmanNetMikrotikBook', 'testAdvisorMikrotikGuide', 'testDashboardJobs', 'testBackupKopiaOrphans', 'testBackupOldSourcesPage', 'testKopiaEmptied', 'testKopiaEmptiedCache', 'testBackupFutureFiles', 'testKopiaLockGuard', 'testBackup74Polish', 'testBackupAppShare', 'testSetupLeftUnsaved', 'testTipNeverKept', 'testSilentControlsMore', 'testBackupAsleepNoMust', 'testSetupUnknownKey', 'testBackupVolumeCache', 'testBackupGonePackage', 'testBackupMovedPackage', 'testSetupApplyHonest', 'testSetupViaShare', 'testSetupTravelPicture', 'testBackupTruthProtection', 'testBackupTruthShares', 'testBackupResults', 'testRestoreTruthChips', 'testSetupOwnDatasetApply', 'testBackupNcOpen', 'testBackupPausedStopped', 'testSetupSearch', 'testBackupPlaceVerdict', 'testWatchmanFlowGuess', 'testWatchmanGuessMore', 'testBackupLastRunEnded', 'testOffsiteReach', 'testDockerSilent', 'testKopiaHang', 'testKopiaWatch', 'testWatchmanHold', 'testBackupBatchH', 'testBackupRetention',
                       'testWhereAfterWatchman', 'testWhereVmStop', 'testWhereVmMigratable', 'testWhereTunables', 'testBackupSparse', 'testWhereTakeOver', 'testWhereDesk', 'testWhereProtectionTruth', 'testWhereCronTruth', 'testWhereMoverAdvice', 'testSpace', 'testWhereMap', 'testCleanupSizesUnknown', 'testArrayStoppedDataDir', 'testWhereBuilding', 'testCleanupTick', 'testCleanupJobCap', 'testCleanupJobSameResult', 'testStaffMerged', 'testStaffOrder', 'testHireWith', 'testHireNeeds', 'testMovedDesk', 'testMigrateJackId', 'testMigrateMediaCache', 'testMigrateWakes', 'testSupporter', 'testLeftovers', 'testOfficeLanguage', 'testThemeSwitch', 'testSizeSwitch', 'testApiLook', 'testLookPage', 'testLookOldRun', 'testUpdateNotice', 'testReportDialog', 'testSearchPlaces', 'testSearchItems', 'testSearchGuides', 'testApiGzip', 'testFlashDownload', 'testWatchmanApiDoor', 'testCaretakerApi', 'testCaretakerNetworks', 'testSetupMessages', 'testDriftCodes', 'testIconStacks', 'testPartnerPairing', 'testPartnerUsonetSimple', 'testPartnerAddress', 'testPartnerWatch', 'testPartnerGone', 'testPartnerRelease', 'testPartnerUnits', 'testPartnerTolerant', 'testMigrate', 'testBackupReplan', 'testBackupPairsReplan', 'testUnraidTested', 'testCronBack', 'testPlgGuard', 'testCleanEnv', 'testPlgInstall', 'testWatchmanRoundWait', 'testPlgRemove', 'testBackupLetGo', 'testBackupAbortAsked', 'testJackSetupFresh', 'testApiGetOffline', 'testSupporterList', 'testReportDialogImages', 'testReportDialogDiagnostics', 'testReportDialogOwnWords', 'testReportDialogDesk',
                       'testRestoreReviewPaths', 'testRestoreSharesTick', 'testBackupSharesTick', 'testBackupRunEnded', 'testRestoreGapsPage', 'testRestoreGapsAgent', 'testRestoreGapsSwap', 'testRestoreShareUnlisted', 'testRestoreGapsLibvirt', 'testRestoreReviewJob', 'testRestoreReviewForeign', 'testRestoreReviewPeek',
                       'testFlockShfs', 'testBackupOneMinute', 'testStrictSettings', 'testRestoreClientEcho', 'testWatchBookView', 'testWatchFilter', 'testWatchBookNoteSome', 'testWatchmanAtPlugin', 'testWatchmanAtLeft', 'testWatchmanBootNoise', 'testWatchmanAtOnce', 'testWatchmanAtTold', 'testWatchmanAtWhat', 'testParityWhy', 'testCleanupVolumes', 'testHiddenStoreroom', 'testFilterWords', 'testFilterBar', 'testOfficeJobScheduleNext', 'testBackupTiles', 'testBackupPartnerEta', 'testJackLastRunDuringRun', 'testJackListLost', 'testJackPoolTileBudget', 'testJackThemes', 'testSnapPoolSplit', 'testTruthRestPages', 'testSnapArrayDisks', 'testTilesMediaPages', 'testCleanupInUseLocked', 'testCleanupOrphanDatasets', 'testPlaceReadersNoSettings', 'testCleanupSnapOnly', 'testCleanupSnapKept', 'testCleanupDrillCopies', 'testStaleShares', 'testSkipPlaces', 'testCleanupSkipGreeting', 'testCleanupTiles', 'testRestoreTiles', 'testTilesConvention', 'testSections', 'testLights', 'testDeskPages', 'testScheduleTile', 'testTourSchedules', 'testUsoNetPin', 'testUsoNetRule', 'testUsoNetStatus', 'testFanboyLook'],

@@ -1683,6 +1683,57 @@ The same thing has the same word on every desk and text; grammar follows the wor
   disks (`OFFICE_DEV_DISK`); `$ctx['bin']` names stand-ins for mount/umount/sync. `testRestoreTargets`,
   `testRestoreTargetsFlows` (a disk that comes and goes: each take-over failure and what it leaves, the stopped
   restore, the fetched place, the kept-open target).
+* **A new target on a USB disk: who is offered, what is empty, the formatting** (2.0.0 piece 4; `agent/lib/targetdisk.php`
+  from `targetLsblk()` on, `agent/desks/backup-format.php`; `testTargetFormat`). **Never listed:** not `TRAN=usb`, size 0,
+  the boot stick, a device of disks.ini. **Listed with `why`, never offered** (`targetDiskExcluded()`): `stick` (removable,
+  also by devs.ini's word: removable and on USB — the rule of `fanboyUsbStick()`, repeated in the core because no core file names a desk), `small` (< 32 GB), `is_target`, `mounted` (lsblk, /proc/mounts, swap),
+  `in_use` (a holder in sysfs, a child that is no partition), `in_pool` (`zpool status -P -L`), `vm_disk` (libvirt's own
+  files, no command: every defined VM's disk sources by path or by-id; of running VMs also USB passthrough by
+  vendor:product or bus/device), `no_id` (no by-id link). A disk devs.ini calls spun down is not read without `wake`.
+  **The verdict** (`targetDiskVerdict()`, read only: `wipefs -n -J` and `blkid -p` on the disk and every partition —
+  lsblk's FSTYPE is udev's memory —, `partx` for a table the kernel shows no partition of, the first and last MiB through
+  a handle; no mount of anything but an XFS labelled `USO-xxxx`, read-only without log replay): `empty` (`why` `blank` |
+  `table_empty`), `uso` (the office's marker disk: one partition, XFS, the label of the marker's id), `unfinished` (this
+  server's journal says it wiped exactly this disk and the one partition carries the office's GPT name at sector 2048),
+  `leftover` (no signature, not zeros: what `wipefs -a` leaves, a precleared disk — or an encrypted volume without a
+  header), `foreign` (`found` names it; never formatted), `unreadable` (a tool did not answer, kernel and lsblk disagree:
+  never «empty»). **Formatting** = the atd job `backup-format` under the engine's lock (`{holder: backup, mode: format}`,
+  `RUN_DIR/format.open` for the array stop). **The race guard:** the disk opened once by its by-id name, `flock`ed, the
+  handle held to the end (the kernel gives its sdX to no other disk meanwhile); the node's device number compared with
+  the handle's before every writing call (`backupFormatTool()` is the one door for `wipefs -a`, `sgdisk`, `mkfs.xfs`);
+  exclusions and verdict asked again on that handle and the disk's `key` (by-id name, size, model, serial, every
+  signature, the verdict) must be the one the page sent — else `target_format_changed`/`_excluded`/`_gone`/`_busy`,
+  nothing written. No typed serial; the log names model, size, the serial's last four. Then GPT, one partition, XFS
+  `USO-<first 4 of the id>`, mounted through `targetMount()`, the marker, the folder `kopia/`, unmounted, and LAST
+  the section in targets.ini (`kind = usb`, `mode = kopia`, `name`, `created`, `config`, `fs_uuid`, `disk_hint`) — it
+  reads `no_repo` until the Consultant's «create» (`advisor.kopia_repo` with `target: <id>`). A failure before leaves no
+  target; the journal (`data/backup/format-<id>.json`, `wiped`) makes the half-made disk `unfinished`. Mode `files` is
+  refused (`target_format_mode`) — the seam for the unencrypted mode. Tests name their own disks (`OFFICE_LSBLK`,
+  `OFFICE_DEV_DISK`, `$ctx`) and never reach a real tool. **The API (Mr. Backupsy's desk):**
+  * `backup.target_disks {wake?: bool}` → `{ok, disks: [disk], modes: ['kopia'], min_bytes, server: {known, name},
+    targets: {n, max}, job: view|null}`. `disk` = `{key: 32 hex|null, hint: 'usb-<12 hex>'|null, dev, vendor, model,
+    size, serial, serial_tail, offered: bool, why: code|null, why_params: {path|pool|vm|name,id}, asleep: bool,
+    parts: [{fstype, label, size}], verdict: null | {state, why, found: [{kind: fs|luks|bitlocker|raid|lvm|zfs|
+    part_blank|data, type, label, part (0 = the whole disk), size}], uso: null | {id, mode, whose: mine|other_target|
+    other_server|unknown, server_name, created, repo: bool, label, fs_uuid, last_write: epoch|null}, unfinished: id|null}}`.
+    Texts: `tdisk.why.<why>` (+ `asleep`), `tdisk.verdict.empty_blank|empty_table|leftover|unfinished|uso_mine` (whose
+    mine or other_target) `|uso_other_server|uso_unknown|foreign|unreadable`, `tdisk.found.<kind>`. Calling it marks the
+    plugged disks as seen.
+  * `backup.target_format {disk: key, mode: 'kopia', name, leftover_ok?: bool, wipe_uso?: bool}` → `{ok, id, job: view}`;
+    `leftover` needs `leftover_ok: true`, `uso` needs `wipe_uso: true` (each the user's word for exactly that state — the
+    page names the server and `last_write` first). Problems: `target_format_changed` (look again), `_not_empty {state}`,
+    `_excluded {why}`, `_mode`, `_name`, `_name_taken {name}`, `_max {max}`, `_running`, `target_no_server_id`,
+    `backup_running`/`setup_running`/`restore_running`, `atd_off`.
+  * `backup.target_format_job {id}` → `{ok, job: view}`, polled until `result` leaves `queued`/`running`. `view` =
+    `{id, result: queued|running|done|failed|refused|interrupted, stage: check|wipe|partition|mkfs|marker|target|null,
+    reason, reason_params, mode, name, label, fs_uuid, created, started, finished, wiped, in_targets, disk: {hint, model,
+    size, serial_tail}}`; `reason` is an `errors.<key>` (`target_format_failed {step}`, `target_format_write {path}` …).
+    `wiped: false` on a failure = nothing was written to the disk.
+  * His state (`backup.json`, files and device links only): `targets: [{id, name, kind, mode, ok, problem, created,
+    label, disk_hint, level: usb|offsite|local, present: bool|null, disk: targetDiskState()|null, last: {result, why,
+    finished, first_done}|null}]`, `usb: {plugged: [{hint, model, size, new: bool, target: id|null}]}` (sysfs once a
+    minute; the seen list `data/backup/devs-seen.json` — the first look takes everything as seen), `format`: the newest
+    formatting's `view` or null.
 * **Bash under pipefail:** a reader that stops early (`grep -q`, `break`) never reads a line-writing helper through a pipe or
   `< <( )` (SIGPIPE) — use `$( )` (`testBackupEpipe`); a `while … | jq … || fallback` loop never ends on `[[ … ]] && cmd`
   (use `if`).

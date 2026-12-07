@@ -96,6 +96,10 @@ desk('backup', [
         'letgo_look'  => fn (array $r) => backupLetGoLook(),
         'letgo_clear' => fn (array $r) => backupLetGoClear($r),          // hands the clearing to atd (job backup-letgo)
         'letgo_job'   => fn (array $r) => backupLetGoJobState($r),       // is a job that wrote nothing for a while still alive?
+        // 2.0.0: a new backup target on a USB disk - the look at the disks, the formatting (agent/desks/backup-format.php)
+        'target_disks'      => fn (array $r) => backupTargetDisks($r),
+        'target_format'     => fn (array $r) => backupTargetFormat($r),          // hands the formatting to atd (job backup-format)
+        'target_format_job' => fn (array $r) => backupTargetFormatJob($r),
         // a gone app's or VM's package into Ms. Dustdevil's storeroom (agent/desks/backup-gone.php)
         'package_aside' => fn (array $r) => backupPackageAside($r),
         // engine 2.62's nc_datadir_readable: Nextcloud's data folder root closed again after the dialog (agent/desks/backup-ncopen.php)
@@ -110,6 +114,7 @@ desk('backup', [
                                                    'no_fresh_ok' => boolField($r, 'no_fresh_ok')]),
     ],
     'jobs'    => ['backup-letgo' => fn (array $args) => backupLetGoJob($args),
+                  'backup-format' => fn (array $args) => backupFormatJob($args),
                   // the scheduled backup (job.sh, before the engine): waits while Ms. Moverelli's run goes (agent/lib/nightorder.php)
                   'backup-order' => fn (array $args) => nightOrderBackupJob(),
                   // a backup started by hand while a live fetch of Jack Streamer copies: waits for it first (backupStart())
@@ -119,6 +124,7 @@ desk('backup', [
         backupWatchTick();            // engine 2.68: the Kopia server's log - does the offsite storage still take writes?
         backupSharesTick();           // a share made, changed or removed in Unraid: his state looked at again at once
         backupSilentTick();           // a run gone silent: the page's sentence, a hint, one warning
+        backupUsbTick();              // 2.0.0: a USB disk plugged in or pulled (sysfs names, once a minute)
     },
     'checks' => fn () => backupChecks(),
     'metrics' => fn (): array => backupMetrics(),
@@ -437,6 +443,10 @@ function backupScan(): array
         'kopia_writes' => backupKopiaWrites($settings),   // engine 2.68: does the offsite storage still take writes?
         'truth'      => backupTruthSummary(backupTruth(), $settings),   // what the results say beside settings.ini (the truth review P2)
         'retention'  => backupRetention($settings, $shares, $vms),       // 2026-10-30: what is kept how long, per unit (settings and pairs only)
+        // 2.0.0: the backup targets of targets.ini, the USB disks plugged in (device links and sysfs only), a formatting going on or the last
+        'targets'    => backupTargetsState(),
+        'usb'        => backupUsbSeen(),
+        'format'     => ($fj = backupFormatJournals()[0] ?? null) !== null ? backupFormatView($fj) : null,
     ];
     $state['found'] = true;
     $GLOBALS['backup'] = $state;
