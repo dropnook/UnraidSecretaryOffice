@@ -223,6 +223,48 @@ ub_untrusted_refuse() {
     exit 4
 }
 
+# ub_left_run <seconds> <output file> <command ...> (2.92): a command with a limit that really ends. `timeout` waits for its
+# child for ever when SIGKILL cannot end it (a mount, an unmount, a sync waiting in the kernel on a USB bridge that stalls),
+# and a `$( )` or a pipe waits for whoever still holds its other end. So: the output is added to a file, the command is
+# looked at on the monotonic clock, killed at its limit - and when it is still there two seconds later it is LEFT behind,
+# never waited for. Its own exit code; 124: ended by the limit; 125: left behind (UB_LEFT_PID). It never inherits the
+# engine's lock (fd 9) or a target's (fd 8): what is left behind would hold them until the server restarts.
+UB_LEFT_PID=""
+_ub_proc_state() {      # R/S/D/Z ... of a pid, empty when it is gone - no process started
+    local st=""
+    { [[ -r "/proc/$1/stat" ]] && read -r st <"/proc/$1/stat" || st=""; } 2>/dev/null
+    st="${st##*) }"; printf '%s' "${st%% *}"
+}
+ub_left_run() {
+    local limit="$1" out="$2" pid t0 up k st i _
+    local -a kids=()
+    shift 2
+    UB_LEFT_PID=""
+    "$@" >>"$out" 2>&1 </dev/null 8>&- 9>&- &
+    pid=$!
+    read -r up _ </proc/uptime; t0="${up%.*}"            # the monotonic clock: a step of the wall clock ends nothing early
+    while st="$(_ub_proc_state "$pid")"; [[ -n "$st" && "$st" != Z ]]; do
+        read -r up _ </proc/uptime
+        if (( ${up%.*} - t0 >= limit )); then
+            mapfile -t kids < <(pgrep -P "$pid" 2>/dev/null)      # the command may be a shell function: its tool is its child
+            disown "$pid" 2>/dev/null                    # no job any more: bash writes no "Killed" line into the run's output
+            kill -9 "$pid" "${kids[@]}" 2>/dev/null
+            for (( i = 0; i < 10; i++ )); do
+                UB_LEFT_PID=""
+                for k in "$pid" "${kids[@]}"; do
+                    st="$(_ub_proc_state "$k")"
+                    [[ -n "$st" && "$st" != Z ]] && { UB_LEFT_PID="$k"; break; }
+                done
+                [[ -n "$UB_LEFT_PID" ]] || return 124
+                sleep 0.2 8>&- 9>&-
+            done
+            return 125
+        fi
+        sleep 0.1 8>&- 9>&-
+    done
+    wait "$pid" 2>/dev/null
+}
+
 # Unraid names a notification <event>-<second> - the second its notify script reads the clock, somewhere in our call - and
 # one more with the same event in that second overwrites it. The engine, the office's agent and its night shift
 # (officeNotify() in agent/lib/house.php) and the plugin's agent.sh (tell) send with the same event, so they share one

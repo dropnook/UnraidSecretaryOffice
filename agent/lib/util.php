@@ -228,6 +228,7 @@ function runAll(array $commands, int $timeout = 120, int $max = RUN_OUT_MAX): ar
     $env = ['PATH' => '/usr/local/sbin:/usr/sbin:/sbin:/usr/local/bin:/usr/bin:/bin', 'LC_ALL' => 'C', 'HOME' => '/root'];
     $running = [];
     $results = [];
+    runLeftSweep();
     foreach ($commands as $key => $command) {
         $pipes = [];
         $process = @proc_open($command, [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, '/', $env);
@@ -284,12 +285,54 @@ function runAll(array $commands, int $timeout = 120, int $max = RUN_OUT_MAX): ar
             }
             fclose($running[$key]['pipes'][1]);
             fclose($running[$key]['pipes'][2]);
-            $code = proc_close($running[$key]['process']);
+            if (($killed || ($cut && !$done)) && !runDied($running[$key]['process'])) {
+                // killed, and still there: it waits in the kernel where no signal reaches it (a USB bridge that stalls, a dead
+                // NFS server). proc_close() would wait with it - for as long as that lasts. Left behind.
+                $running[$key][2] .= "\nnot ended by SIGKILL - left behind";
+                $GLOBALS['runLeft'][] = $running[$key]['process'];
+                $code = 124;
+            } else {
+                $code = proc_close($running[$key]['process']);
+            }
             $results[$key] = [$cut ? RUN_CUT_EXIT : ($killed ? 124 : $code), $running[$key][1], $running[$key][2]];
             unset($running[$key]);
         }
     }
     return $results;
+}
+
+/** How long a command that got SIGKILL has to be gone before it is left behind (s) - a killed process ends in milliseconds */
+const RUN_DIE_WAIT = 2.0;
+
+/**
+ * Did the killed command end within RUN_DIE_WAIT? (the monotonic clock; looked at every 20 ms, never a blocking wait)
+ *
+ * @param resource $process
+ */
+function runDied($process): bool
+{
+    $until = hrtime(true) + RUN_DIE_WAIT * 1e9;
+    do {
+        if (empty(proc_get_status($process)['running'])) {
+            return true;
+        }
+        usleep(20000);
+    } while (hrtime(true) < $until);
+    return false;
+}
+
+/** The commands left behind (runAll()): those that ended meanwhile are let go of - a look each, never a wait; at most 64 kept */
+function runLeftSweep(): void
+{
+    foreach ($GLOBALS['runLeft'] ?? [] as $i => $process) {
+        if (empty(proc_get_status($process)['running'])) {
+            proc_close($process);
+            unset($GLOBALS['runLeft'][$i]);
+        }
+    }
+    if (count($GLOBALS['runLeft'] ?? []) > 64) {
+        $GLOBALS['runLeft'] = array_slice($GLOBALS['runLeft'], -64);        // PHP lets go of a handle without waiting
+    }
 }
 
 /** @return array{0:int, 1:string, 2:string} */
