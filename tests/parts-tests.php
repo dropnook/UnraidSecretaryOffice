@@ -135,8 +135,8 @@ SH);
     file_put_contents("$tmp/bin/zfs", <<<'SH'
 #!/bin/bash
 case "$1" in
-  list) if [[ "$*" == *'-o name,guid '* ]]; then      # named snapshots with their guid: snapguid's (a copy has the original's), else one of their own
-          for a in "$@"; do [[ "$a" == *@* ]] && grep -Fxq -- "$a" "$FAKE/snaps.txt" || continue
+  list) if [[ "$*" == *'-o name,guid '* ]]; then      # snapshots with their guid (named, or all of the named datasets): snapguid's (a copy has the original's), else one of their own
+          for a in "$@"; do if [[ "$a" == *@* ]]; then grep -Fx -- "$a" "$FAKE/snaps.txt"; elif [[ "$*" == *' -d 1 '* && "$a" == [a-z]* ]]; then grep "^$a@" "$FAKE/snaps.txt"; fi; done | while IFS= read -r a; do
             g="$(awk -F'\t' -v a="$a" '$1 == a { print $2 }' "$FAKE/snapguid" 2>/dev/null)"; printf '%s\t%s\n' "$a" "${g:-$(cksum <<<"$a" | cut -d' ' -f1)}"; done
         elif [[ "$*" == *'-t snapshot'* ]]; then
           if [[ "$*" == *'-d 1'* ]]; then grep "^${@: -1}@" "$FAKE/snaps.txt"
@@ -183,9 +183,12 @@ if [[ -s "$FAKE/eio" ]]; then
 fi
 exec @REAL@ "$@"
 SH));
-    foreach (['zpool', 'virsh'] as $b) {
-        file_put_contents("$tmp/bin/$b", "#!/bin/bash\nexit 0\n");
-    }
+    file_put_contents("$tmp/bin/virsh", "#!/bin/bash\nexit 0\n");
+    file_put_contents("$tmp/bin/zpool", <<<'SH'
+#!/bin/bash
+[[ "$1 $2" == 'status -x' ]] || exit 0
+if grep -Fxq -- "$3" "$FAKE/sick" 2>/dev/null; then printf '  pool: %s\n state: DEGRADED\n' "$3"; else echo "pool '$3' is healthy"; fi
+SH);
     file_put_contents("$tmp/bin/df", "#!/bin/bash\n[[ -f \"\$FAKE/df\" && \"\${@: -1}\" == */disk2 ]] && { cat \"\$FAKE/df\"; exit 0; }\nexec /bin/df \"\$@\"\n");
     file_put_contents("$tmp/bin/blkid", "#!/bin/bash\nawk -v d=\"\${@: -1}\" '\$1 == d { print \$2 }' \"\$FAKE/blkid\"\n");
     file_put_contents("$tmp/bin/btrfs", "#!/bin/bash\n[[ \"\$1 \$2\" == 'subvolume snapshot' ]] && mkdir -p \"\${@: -1}\"\n[[ \"\$1 \$2\" == 'subvolume delete' && \"\$3\" == \"\$FAKE_TMP\"/?* ]] && rm -rf \"\$3\"\nexit 0\n");
@@ -2371,5 +2374,140 @@ function testPartsRoot(): void
     [, $out] = $run();
     same('root: the datasets maple_a/b and maple/a_b of two shares - each with its own files', [['ok', 0, 0, []], '3', '5', []], [$errs(), $kopia('b'), $kopia('a_b'), $left()], $out);
     same('root: the tests\' clock knew every date call', '', testsClockUnsupported($f['clock']));
+    exec('rm -rf ' . escapeshellarg($tmp));
+}
+
+/** The engine's snapshots on copies that stay unmounted and are filled by zfs send after every run (1.99.5; 2.87 let none go, so each night
+ *  left one more): only a state the original has too, or that our own retention let go there, and only while the original is surely well */
+function testPartsThin(): void
+{
+    if (posix_getuid() !== 0) {
+        check('parts thin: backup.sh runs as root only — not run here', true);
+        return;
+    }
+    // the general retention keeps 2; docs 3, kids 1
+    $f = partsFixture('thin', ['retention' => '2 0 0', 'shares' => ['docs' => "kopia\nretention = 3 0 0", 'kids' => "kopia\nretention = 1 0 0", 'store' => 'off', 'loose' => 'kopia']]);
+    ['run' => $run, 'errs' => $errs, 'mnt' => $mnt, 'fake' => $fake, 'st' => $st, 'snaps' => $snaps, 'put' => $put, 'tmp' => $tmp, 'data' => $data] = $f;
+    partsMountAsZfs($tmp);
+    $ok = ['ok', 0, 0, []];
+    $guid = fn (string $snap) => trim((string) shell_exec('cksum <<<' . escapeshellarg($snap) . " | cut -d' ' -f1"));
+    $of = fn (string $ds) => array_values(array_map(fn ($l) => explode('@', $l)[1], preg_grep('/^' . preg_quote($ds, '/') . '@/', file("$fake/snaps.txt", FILE_IGNORE_NEW_LINES))));
+    $let = fn (string $snap) => file_put_contents("$fake/snaps.txt", implode('', array_filter(file("$fake/snaps.txt"), fn ($l) => $l !== "$snap\n")));
+    // what zfs send -I brings: every snapshot of the original newer than the copy's newest, with its guid
+    $send = function (string $from, string $to) use ($fake, $of, $guid): void {
+        $has = $of($to);
+        foreach ($of($from) as $s) {
+            if (!$has || $s > end($has)) {
+                file_put_contents("$fake/snaps.txt", "$to@$s\n", FILE_APPEND);
+                file_put_contents("$fake/snapguid", "$to@$s\t" . $guid("$from@$s") . "\n", FILE_APPEND);
+            }
+        }
+    };
+    $own = fn (string $snap) => file_put_contents("$fake/snaps.txt", "$snap\n", FILE_APPEND);        // taken there, with a guid of its own
+    // in a share of the user's for his copies; at the original's mount point; put aside by Mr. Restori; «kids» with its dataset
+    $copies = ['hazel/store/docs' => 'maple/docs', 'hazel/whole' => 'maple/docs', 'hazel/store/docs.aside-20261101-101010' => 'maple/docs', 'hazel/store/kids' => 'maple/kids', 'hazel/store/sec ret' => 'maple/kids/secret'];
+    @mkdir("$mnt/hazel/store", 0700);
+    touch("$tmp/boot/config/shares/store.cfg");
+    foreach (array_keys($copies) as $i => $n) {
+        $st->zfs[$n] = ['mp' => $n === 'hazel/whole' ? "$mnt/maple/docs" : "$mnt/$n", 'can' => 'noauto', 'guid' => (string) (7001 + $i), 'key' => '-', 'on' => false];
+        if ($n !== 'hazel/whole') {
+            mkdir("$mnt/$n", 0700);
+        }
+    }
+    $all = fn () => array_map(fn ($n) => count($of($n)), array_keys($copies));
+    // «loose»: a plain folder in maple's root dataset, the other half in a dataset of hazel's; and a copy of that root dataset that is mounted and
+    // backed up, brought up to date after every run (zfs recv -F: the run's own snapshot on it goes for the original's)
+    $put('maple/loose/1');
+    $put('hazel/loose/2');
+    $put('hazel/two/root/loose/1');
+    touch("$tmp/boot/config/shares/loose.cfg");
+    foreach (['hazel/loose', 'hazel/two/root'] as $n) {
+        $st->zfs[$n] = ['mp' => "$mnt/$n", 'can' => 'on', 'guid' => (string) crc32($n), 'key' => '-', 'on' => true];
+    }
+    $nights = function (int $n) use ($run, $send, $let, $of, &$copies, &$out): void {
+        for ($i = 0; $i < $n; $i++) {
+            [, $out] = $run();
+            $let('hazel/two/root@' . array_slice($of('hazel/two/root'), -1)[0]);
+            $send('maple', 'hazel/two/root');
+            foreach ($copies as $c => $o) {
+                $send($o, $c);
+            }
+        }
+    };
+    $nights(6);
+    $a = [$errs(), $all()];
+    $nights(2);
+    $newest = fn (string $o, string $c) => array_slice($of($c), -1) === array_slice($of($o), -1);
+    same('thin: six nights, then two more - the copies keep what the longer of the two retentions keeps and the one that came since, never fewer; what was put aside keeps all',
+        [[$ok, [4, 4, 6, 3, 3]], [$ok, [4, 4, 8, 3, 3]], true], [$a, [$errs(), $all()], $newest('maple/docs', 'hazel/store/docs') && $newest('maple/kids', 'hazel/store/kids')], $out);
+    $gone = json_decode((string) file_get_contents("$data/state/pruned.json"), true)['runs'];
+    same('thin: … what went is in the list of what the retention removed', ['hazel/store/docs', 'hazel/store/kids', 'hazel/store/sec ret', 'hazel/whole'],
+        array_values(array_filter(array_unique(array_map(fn ($s) => explode('@', $s)[0], end($gone)['zfs'])), fn ($d) => isset($copies[$d]))));
+
+    // what only the copy has: taken there (a name of the engine's, and the name of one the original has too), destroyed by hand on the original
+    $d = $of('maple/docs');
+    $hand = $d[1];
+    $let("maple/docs@$hand");
+    $s = file("$fake/snaps.txt");
+    array_unshift($s, "hazel/store/docs@uso-backup-20261101-0300\n", "hazel/store/docs@zfs-auto-20261101\n");
+    file_put_contents("$fake/snaps.txt", implode('', $s));
+    $nights(4);
+    $c = $of('hazel/store/docs');
+    same('thin: … a state only the copies have (taken there, or destroyed by hand on the original) stays, and what isn\'t the engine\'s; the others go on',
+        [$ok, [true, true, true], 7, true, 5], [$errs(), array_map(fn ($x) => in_array($x, $c, true), ['uso-backup-20261101-0300', 'zfs-auto-20261101', $hand]), count($c), in_array($hand, $of('hazel/whole'), true), count($of('hazel/whole'))], $out);
+
+    // whatever isn't sure: none goes, and once it is well they do
+    $sure = function (string $what, callable $bad, callable $good, array $errors, array $names = ['hazel/store/docs', 'hazel/whole']) use ($run, $errs, $of, $nights, $send, $copies): void {
+        $nights(1);        // each copy has one more than it keeps
+        $b = array_map($of, $names);
+        $bad();
+        [, $out] = $run();
+        $a = [$errs()[3], array_map($of, $names) === $b];
+        $good();
+        [, $o1] = $run();
+        same("thin: $what - nothing of the copy goes; well again, it does", [[$errors, true], array_fill(0, count($names), true)], [$a, array_map(fn ($n, $o) => count($of($n)) < count($o), $names, $b)], $out . $o1);
+        foreach ($copies as $c => $o) {
+            $send($o, $c);
+        }
+    };
+    $sure('the original\'s pool is not healthy', fn () => file_put_contents("$fake/sick", "maple\n"), fn () => unlink("$fake/sick"), []);
+    $sure('the original is locked', fn () => $f['lock']('maple/docs'), fn () => $f['unlock']('maple/docs'), ['part_locked maple/docs: docs', 'part_unmounted hazel/whole: docs']);
+    $sure('a part of the original\'s share is held, the original itself mounted', fn () => $f['lock']('maple/kids/secret'), fn () => $f['unlock']('maple/kids/secret'), ['part_locked maple/kids/secret: kids'], ['hazel/store/kids']);
+    $sure('the original was unmounted during the run', fn () => file_put_contents("$fake/hook", 'rm "$FAKE/hook"; grep -v "^maple/docs " "$FAKE/mounts" >"$FAKE/m.new"; mv "$FAKE/m.new" "$FAKE/mounts"'), fn () => null, []);
+    $sure('the original has no snapshot of tonight', fn () => file_put_contents("$fake/hook", 'rm "$FAKE/hook"; l="$(grep -n "^maple/docs@" "$FAKE/snaps.txt" | tail -1 | cut -d: -f1)"; sed -i "${l}d" "$FAKE/snaps.txt"'), fn () => null, []);
+
+    // a copy inside a backed-up share, another part of which is held
+    $st->zfs['hazel/two/docs'] = ['mp' => "$mnt/hazel/two/docs", 'can' => 'noauto', 'guid' => '7100', 'key' => '-', 'on' => false];
+    mkdir("$mnt/hazel/two/docs", 0700);
+    $copies['hazel/two/docs'] = 'maple/docs';
+    $send('maple/docs', 'hazel/two/docs');
+    $nights(3);
+    $n = $of('hazel/two/docs');
+    $f['lock']('maple/two');
+    [, $out] = $run();
+    $a = [$errs()[3], $of('hazel/two/docs') === $n];
+    $f['unlock']('maple/two');
+    [, $o1] = $run();
+    same('thin: a known copy inside a backed-up share - thinned as the others; while another part of that share is held, not', [4, [['part_locked maple/two: two'], true], $ok, true], [count($n), $a, $errs(), count($of('hazel/two/docs')) < count($n)], $out . $o1);
+
+    // the other way round: the original is what is held, its copy mounted and well - the original's states stay
+    $nights(3);
+    $n = $of('maple');
+    $f['lock']('hazel/loose');
+    [, $out] = $run();
+    $a = [$errs()[3], array_diff($n, $of('maple'))];
+    $f['unlock']('hazel/loose');
+    [, $o1] = $run();
+    same('thin: a part of a share in the pool\'s root dataset is held - nothing of that dataset goes, though a well copy of it has the same states; well again, it does', [2, [['part_locked hazel/loose: loose'], []], $ok, true],
+        [count($n), $a, $errs(), (bool) array_diff($n, $of('maple'))], $out . $o1);
+
+    // it went its own way: mounted and backed up for a while, now unmounted again - its newest are its own
+    foreach (['20270101-0300', '20270102-0300', '20270103-0300', '20270104-0300'] as $x) {
+        $own("hazel/store/docs@uso-backup-$x");
+    }
+    $n = $of('hazel/store/docs');
+    [, $out] = $run();
+    same('thin: a copy with newer states of its own (no newer one that both have would stay) - nothing goes', [$ok, $n], [$errs(), $of('hazel/store/docs')], $out);
+    same('thin: the tests\' clock knew every date call', '', testsClockUnsupported($f['clock']));
     exec('rm -rf ' . escapeshellarg($tmp));
 }

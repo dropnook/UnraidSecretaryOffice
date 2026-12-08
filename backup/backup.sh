@@ -3,7 +3,8 @@
 # unraid-backup - backup.sh                     Version 2.87.1 - 2026-12-08
 #   2.87.1 Fixed: of several shares that are plain folders in the root dataset of the same pool only the first went to Kopia, the
 #        others and the apps and VMs in them failed every night (its snapshot is mounted once now, zfs_layer_mount). The same for
-#        shares on several pools with such a folder
+#        shares on several pools with such a folder. The engine's snapshots on a copy that stays unmounted go as on its original
+#        again, as long as that is surely well (parts_copy_old, lib/parts.sh; 2.87 kept them all)
 #   2.87 A source (share, app, VM, backup place) of which a part isn't there tonight - a dataset locked or not mounted, a
 #        pool or disk away - is recognised before the upload (lib/parts.sh; state/parts.json, the notes of what lies where):
 #        not uploaded, not sent to a partner, its older states not thinned, its app's package left as it was, an error that
@@ -2996,13 +2997,17 @@ pkg_old_runs() { # pkg_old_runs list|count|remove
 # Cleaning up
 ##############################################################################
 prune_zfs() { # prune_zfs <dataset> <"d w m">  - only the engine's snapshots (zfs_prune_select, lib/common.sh)
-    local ds="$1" s
+    local ds="$1"
     local -a doomed
     ub_prune_own "$ds" || return 0                       # a partner's copy, the storeroom (2.48)
     mapfile -t doomed < <(zfs list -H -t snapshot -o name -s creation -d 1 "$ds" 2>/dev/null | zfs_prune_select "$2")
-    [[ ${#doomed[@]} -eq 0 ]] && return 0
+    zfs_let_go "${doomed[@]}"
+}
+zfs_let_go() { # zfs_let_go <snapshot…>
+    local s
+    (( $# )) || return 0
     mounts_load
-    for s in "${doomed[@]}"; do
+    for s in "$@"; do
         snap_is_ours "$s" || continue                    # never anything else (and never a dataset)
         if in_list "$s" "${MT_SOURCE[@]}"; then log "  kept (mounted): $s"; continue; fi
         zfs destroy "$s" 2>>"$LOG_FILE" && { log "  removed: $s"; PRUNED_ZFS+=( "$s" ); }
@@ -5050,8 +5055,13 @@ if command -v zfs >/dev/null 2>&1; then
     for ds in "${OWNERS[@]}"; do
         # 2.48: a partner's copy here (the door's retention keeps it) and the storeroom are never thinned by this one
         ub_prune_own "$ds" || continue
-        [[ -n "${PK_DS[$ds]:-}" ]] && { log "  $ds: not mounted, or a part of its share is missing - its snapshots stay"; continue; }
         array_stop_check "while pruning"
+        if [[ -n "${PK_DS[$ds]:-}" ]]; then
+            parts_copy_old "$ds"
+            if (( ${#PG[@]} )); then log "  $ds: an unmounted copy of $PG_OF - ${#PG[@]} of its snapshots go as there"; zfs_let_go "${PG[@]}"
+            else log "  $ds: not mounted, or a part of its share is missing - its snapshots stay"; fi
+            continue
+        fi
         prune_zfs "$ds" "${PLAN_ZFS_RET[$ds]:-$ZFS_RETENTION}"
     done
 fi

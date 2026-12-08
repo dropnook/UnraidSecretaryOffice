@@ -62,7 +62,7 @@ declare -gA PART_PKG=()                     # app package folder -> key: stays a
 declare -gA PARTS_COPY=()                   # guid of an unmounted dataset that is a copy -> guid of its original (parts_copy)
 declare -gA PARTS_ON=()                     # datasets mounted now (parts_unmounted)
 declare -gA PARTS_AT=()                     # mount points with the dataset they belong to mounted: nothing is missing there
-declare -gA PARTS_LEFT=()                   # datasets not mounted whose mount point is one of those (a copy): nothing to wait for, nothing thinned
+declare -gA PARTS_LEFT=()                   # datasets not mounted whose mount point is one of those (a copy): nothing to wait for
 
 # parts_load -> the memory into PM_*; PM_STATE
 PARTS_READ_JQ='
@@ -655,7 +655,52 @@ parts_keep() {
             while IFS='|' read -r _ ds _; do [[ -n "$ds" ]] && PK_DS[$ds]=1; done <<<"${INV_CHILDREN[$s]:-}"
         done <<<"${PART_IN[$k]}"
     done
-    for ds in "${!PART_AWAY[@]}" "${!PARTS_LEFT[@]}"; do PK_DS[$ds]=1; done      # not mounted: no new snapshot, the old ones stay
+    for ds in "${!PART_AWAY[@]}" "${!PARTS_LEFT[@]}"; do PK_DS[$ds]=1; done      # not mounted: no new snapshot, the old ones stay (but parts_copy_old)
+    return 0
+}
+
+# parts_copy_old <dataset of PK_DS> (2.87.1) -> PG: snapshots on a copy that stays unmounted which may go, PG_OF: its original. Without
+#   it a copy filled by zfs send every night keeps one more each night for good. In doubt none goes. One of them goes only when
+#   - the copy isn't mounted nor put aside (a partner's and the storeroom's never come here), and nothing of the share at its place is held
+#   - the original is sure and well: another dataset has the very same snapshot (its guid, only zfs send does that), is in tonight's
+#     plan, mounted, with tonight's snapshot, nothing of it held, and ZFS calls its pool healthy
+#   - the original has this very state too, or had it and our own retention let it go there (pruned.json): never one only the copy had
+#   - the retention of the original and the general one both let it go, and a newer state that both have stays on the copy
+declare -ga PG=(); PG_OF=""
+declare -gA PG_ON=() PG_LET=(); PG_READ=0       # "guid" -> original, "original<US>guid"; "original@name" let go; read once a run
+parts_copy_old() {
+    local ds="$1" o k n g i seen=0
+    local -a all=() os=()
+    local -A out=() both=() good=() night=()
+    PG=(); PG_OF=""
+    [[ -n "${PART_AWAY[$ds]:-}${PARTS_LEFT[$ds]:-}" && ! "/$ds/" =~ \.(aside|putback)-[0-9]{8}-[0-9]{6}/ ]] || return 0
+    parts_split "${ZDS_MP[$ds]:-}" && for k in "${PART_LIST[@]}"; do [[ $'\n'"${PART_IN[$k]}" == *$'\n'"$PR_S"$'\x1f'* ]] && return 0; done
+    if (( ! PG_READ )); then
+        PG_READ=1; mounts_load
+        for o in "${PLAN_ZFS[@]}"; do
+            k="${o%%/*}"
+            [[ -z "${PK_DS[$o]:-}" ]] && mounted_at "$o" "${ZDS_MP[$o]:-}" || continue
+            [[ -n "${good[$k]:-}" ]] || good[$k]="$(timeout 20 zpool status -x "$k" 2>/dev/null)"
+            [[ "${good[$k]}" == "pool '$k' is healthy" ]] && os+=( "$o" )
+        done
+        (( ${#os[@]} )) && mapfile -t all < <(zfs list -H -p -t snapshot -o name,guid -s creation -d 1 "${os[@]}" 2>/dev/null)
+        for i in "${all[@]}"; do [[ "${i%%$'\t'*}" == *"@$SNAP_NAME" ]] && night[${i%%@*}]=1; done
+        for i in "${all[@]}"; do
+            o="${i%%@*}"; g="${i##*$'\t'}"
+            [[ -n "${night[$o]:-}" ]] && { PG_ON[$g]="$o"; PG_ON[$o$'\x1f'$g]=1; }
+        done
+        while IFS= read -r n; do [[ -n "$n" ]] && PG_LET[$n]=1; done < <(jq -r '.runs[]?.zfs[]? | strings' "$UB_STATE/pruned.json" 2>/dev/null)
+    fi
+    mapfile -t all < <(zfs list -H -p -t snapshot -o name,guid -s creation -d 1 "$ds" 2>/dev/null)
+    for (( i = ${#all[@]} - 1; i >= 0; i-- )); do PG_OF="${PG_ON[${all[i]##*$'\t'}]:-}"; [[ -n "$PG_OF" ]] && break; done
+    [[ -n "$PG_OF" ]] || return 0
+    while IFS= read -r n; do out[$n]=1; done < <(printf '%s\n' "${all[@]%%$'\t'*}" | zfs_prune_select "$ZFS_RETENTION")
+    while IFS= read -r n; do [[ -n "${out[$n]:-}" ]] && both[$n]=1; done < <(printf '%s\n' "${all[@]%%$'\t'*}" | zfs_prune_select "${PLAN_ZFS_RET[$PG_OF]:-$ZFS_RETENTION}")
+    for (( i = ${#all[@]} - 1; i >= 0; i-- )); do        # the newest first
+        n="${all[i]%%$'\t'*}"; k="${PG_ON[$PG_OF$'\x1f'${all[i]##*$'\t'}]:-}"
+        if [[ -z "${both[$n]:-}" ]]; then [[ -n "$k" ]] && seen=1
+        elif (( seen )) && [[ -n "$k" || -n "${PG_LET[$PG_OF@${n##*@}]:-}" ]]; then PG+=( "$n" ); fi
+    done
     return 0
 }
 
