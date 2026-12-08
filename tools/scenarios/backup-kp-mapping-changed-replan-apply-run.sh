@@ -18,11 +18,11 @@ flow BK-APPLY "share|$S|mode=kopia" "share|UnraidSecretaryOffice|mode=kopia" || 
 # what the scenario leaves in Kopia's repository under the new path (the run's snapshots and the policies Apply set for
 # /uso2) goes after the container is back on /uso — else the next plan says source_gone for them
 uso2_drop() {
-    local s
-    for s in $(_st_kx snapshot list --all --json 2>/dev/null | jq -r '[.[].source | select(.path | startswith("/uso2")) | "\(.userName)@\(.host):\(.path)"] | unique[]'); do
-        _st_kx snapshot delete --all-snapshots-for-source "$s" --delete >/dev/null || return 1
-    done
-    for s in $(_st_kx policy list 2>/dev/null | awk '$2 ~ /:\/uso2(\/|$)/ {print $2}'); do _st_kx policy delete "$s" >/dev/null || return 1; done
+    local s ss
+    mapfile -t ss < <(_st_kx snapshot list --all --json 2>/dev/null | jq -r '[.[].source | select(.path | test("^/uso2(/|$)")) | "\(.userName)@\(.host):\(.path)"] | unique[]')
+    for s in "${ss[@]}"; do _st_kx snapshot delete --all-snapshots-for-source "$s" --delete >/dev/null || return 1; done
+    mapfile -t ss < <(_st_kx policy list --json 2>/dev/null | jq -r '[.[].target | select(.path | test("^/uso2(/|$)")) | "\(.userName)@\(.host):\(.path)"] | unique[]')
+    for s in "${ss[@]}"; do _st_kx policy delete "$s" >/dev/null || return 1; done
 }
 undo_push uso2_drop
 state KP-MAPPING-CHANGED

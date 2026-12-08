@@ -172,29 +172,11 @@ if [[ -n $refuse ]]; then
 fi
 
 # -------------------------------------------------------------------------------------------------------- --prune
-# all but the newest 3 of each kind of aside base.sh made
+# all but the newest 3 of each kind of aside base.sh made (asides.sh: only what has exactly the form made here)
 if ((prune)); then
-    old() { sort -r | awk 'NR > 3'; }
-    for x in $(ls -d "$D".aside-* 2>/dev/null | old); do act "remove the old data folder aside $x" rm -rf -- "$x"; done
-    for x in $(ls -d "$DB".aside-* 2>/dev/null | old); do act "remove the old base aside $x" rm -rf -- "$x"; done
-    for r in $(roots); do
-        # a pool's or disk's own (the engine's btrfs snapshots: read-only subvolumes - rm can't take them)
-        for x in $(ls -d "$r"/.uso-base-aside/[0-9]* 2>/dev/null | old); do
-            act "remove the old aside $x" bash -c 'for v in "$1"/btrfs-snap/*; do [[ -d $v ]] && btrfs subvolume delete "$v" >/dev/null; done; rm -rf -- "$1"' _ "$x"
-        done
-        for s in "$r"/*/.uso-base-aside; do
-            [[ -d $s ]] || continue
-            for x in $(ls -d "$s"/[0-9]* 2>/dev/null | old); do act "remove the old share aside $x" rm -rf -- "$x"; done
-        done
-    done
-    for x in $(ls -d "$FLASH_ASIDE"/[0-9]* 2>/dev/null | old); do act "remove the old flash aside $x" rm -rf -- "$x"; done
-    if command -v zfs >/dev/null; then
-        keep=$(zfs list -H -t snapshot -o name 2>/dev/null | sed -n 's/.*@uso-aside-\([0-9]\{8\}-[0-9]\{6\}\)-.*/\1/p' | sort -ru | head -3 | paste -sd'|')
-        zfs list -H -t snapshot -o name 2>/dev/null | grep '@uso-aside-' | grep -v '/UnraidSecretaryOffice-partners' \
-            | { [[ -n $keep ]] && grep -vE "@uso-aside-($keep)-" || cat; } | while read -r s; do
-            act "destroy the old snapshot aside $s" zfs destroy "$s"
-        done
-    fi
+    . "$SC/asides.sh" || { echo "base: no $SC/asides.sh" >&2; exit 2; }
+    mapfile -t rs < <(roots)
+    asides_prune "$D" "$DB" "$FLASH_ASIDE" "${rs[@]}"
     log "pruned in $((SECONDS - T0)) s"
     exit $((fails ? 1 : 0))
 fi

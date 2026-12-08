@@ -78052,6 +78052,144 @@ function testScenarioToolsSafe(): void
     check('the full run\'s plist: weekly (a Weekday in its StartCalendarInterval)', (bool) preg_match('#<key>StartCalendarInterval</key>\s*<dict>\s*<key>Weekday</key>\s*<integer>[0-7]</integer>#', $plist));
 }
 
+/**
+ * The scenario tools' own deleting (2026-12-08: base.sh --prune split «Fotos Ärger» at its blank and would have removed the share
+ * «Fotos»): the real functions in an invented tree, with an rm that refuses everything outside of it
+ */
+function testScenarioAsides(): void
+{
+    $tmp = sys_get_temp_dir() . '/uso-asides-' . getmypid();
+    $mnt = "$tmp/mnt";
+    foreach (['bin', 'home', 'mnt', 'cfg'] as $d) {
+        mkdir("$tmp/$d", 0700, true);
+    }
+    $bin = function (string $name, string $body) use ($tmp): void {
+        file_put_contents("$tmp/bin/$name", "#!/bin/bash\n$body\n");
+        chmod("$tmp/bin/$name", 0755);
+    };
+    foreach (['cat', 'grep', 'ls', 'sed', 'sort'] as $c) {
+        symlink(trim((string) shell_exec("command -v $c")), "$tmp/bin/$c");
+    }
+    $bin('rm', 'for a in "$@"; do [[ $a == -rf || $a == -- || ( $a == "$ASIDES"/?*/?* && $a != */../* ) ]] || { printf "%s\n" "$a" >>"$ASIDES.rm-outside"; exit 1; }; done; printf "%s\n" "${@: -1}" >>"$ASIDES.rm"; exec /bin/rm "$@"');
+    $bin('btrfs', 'printf "%s\n" "$*" >>"$ASIDES.btrfs"');
+    $bin('zfs', 'if [[ $1 == list ]]; then cat "$ASIDES.snaps" 2>/dev/null; else printf "%s\n" "$*" >>"$ASIDES.zfs"; fi');
+    $sh = function (string $code, array $args) use ($tmp, $mnt): array {
+        [$e, $out, $err] = run(array_merge(['env', '-i', "PATH=$tmp/bin", "HOME=$tmp/home", 'LC_ALL=C.UTF-8', "ASIDES=$mnt", 'SC=' . OFFICE_DIR . '/tools/scenarios', '/bin/bash', '-c',
+            'cd "$HOME" || exit 9; dry=$1 fails=0; shift; eval "$(sed -n "/^warn() /p; /^act() {/,/^}/p" "$SC/base.sh")"; . "$SC/asides.sh" || exit 8; ' . $code, '_'], $args), 60);
+        return [$e, $out . $err];
+    };
+    $tree = function () use ($mnt): array {
+        $l = [];
+        foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($mnt, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::SELF_FIRST) as $f) {
+            $l[] = substr((string) $f->getPathname(), strlen($mnt));
+        }
+        sort($l);
+        return $l;
+    };
+    $stamp = ['20261029-235959', '20261101-101010', '20261102-101010', '20261103-000000', '20261203-101010'];       // the first two are old
+    $old = [];
+    $make = function (string $start, string $end = '') use ($mnt, $stamp, &$old): void {
+        foreach ($stamp as $i => $s) {
+            mkdir("$mnt$start$s$end/~a b~", 0700, true);
+            file_put_contents("$mnt$start$s$end/~a b~/file", 'x');
+            if ($i < 2) {
+                $old[] = "$start$s$end";
+            }
+        }
+    };
+    $shares = ['Fotos', 'Fotos Ärger', 'it\'s "mine"', '*', ' lead', 'trail ', '$(touch hit)', 'plain'];
+    foreach ($shares as $s) {
+        mkdir("$mnt/disk1/$s", 0700, true);
+        file_put_contents("$mnt/disk1/$s/own file", 'x');
+        if ($s !== 'Fotos') {
+            $make("/disk1/$s/.uso-base-aside/");
+        }
+    }
+    $make('/cache/.uso-base-aside/');
+    mkdir("$mnt/cache/.uso-base-aside/$stamp[0]/btrfs-snap/run 1", 0700, true);
+    symlink("$mnt/disk1/Fotos", "$mnt/cache/.uso-base-aside/$stamp[0]/btrfs-snap/view");
+    $make('/cache/app data/office/data.aside-');
+    mkdir("$mnt/cache/app data/office/data");
+    $make('/cache/app data/office/data.base.aside-');
+    mkdir("$mnt/flash");
+    $make('/flash/');
+    // nothing base.sh made, though it looks like it: its names with something more, a file, links
+    $not = ["/cache/app data/office/data.aside-keep", "/cache/app data/office/data.aside-$stamp[0] copy", "/cache/app data/office/data.base.aside-$stamp[0]-mixed",
+            "/disk1/Fotos Ärger/.uso-base-aside/2026", "/disk1/Fotos Ärger/.uso-base-aside/$stamp[0] Fotos", "/disk1/plain/.uso-base-aside/$stamp[0].bak", "/flash/20261028-1010", "/flash/old"];
+    foreach ($not as $n) {
+        mkdir("$mnt$n");
+    }
+    file_put_contents("$mnt" . ($not[] = '/flash/20261001-000000'), 'a file');
+    symlink("$mnt/disk1/Fotos", "$mnt" . ($not[] = '/cache/.uso-base-aside/20261001-000000'));
+    mkdir("$mnt/disk1/linked");
+    foreach (array_slice($stamp, 0, 5) as $s) {
+        mkdir("$mnt/elsewhere/$s", 0700, true);
+        $not[] = "/disk1/linked/.uso-base-aside/$s";
+    }
+    symlink("$mnt/elsewhere", "$mnt/disk1/linked/.uso-base-aside");
+    symlink("$mnt/disk1/plain", "$mnt/cache/shortcut");
+    // a data folder aside of another profile is one of the five kinds, with its end
+    mkdir("$mnt/cache/app data/office/data.aside-20261028-101010-mixed");
+    $old[] = '/cache/app data/office/data.aside-20261028-101010-mixed';
+    $snaps = [];
+    foreach ($stamp as $s) {
+        foreach (['cache/Fotos Ärger', 'cache', 'disk2/x'] as $ds) {
+            $snaps[] = "$ds@uso-aside-$s-uso-backup-20261001-0300";
+        }
+    }
+    file_put_contents("$mnt.snaps", implode("\n", array_merge($snaps, ["cache/UnraidSecretaryOffice-partners/0a1b2c3d/share-a b@uso-aside-$stamp[0]-x", 'cache/x@uso-aside-keep', "cache/x@uso-aside-$stamp[0]", 'cache/x@uso-backup-20261001-0300'])) . "\n");
+    $args = ["$mnt/cache/app data/office/data", "$mnt/cache/app data/office/data.base", "$mnt/flash", "$mnt/cache", "$mnt/disk1"];
+    $before = $tree();
+    sort($old);
+    sort($not);
+    $said = function (string $out, string $re) use ($mnt): array {
+        preg_match_all($re, $out, $m);
+        $l = array_map(fn ($p) => str_replace($mnt, '', $p), $m[1]);
+        sort($l);
+        return $l;
+    };
+    $doomed = [];
+    foreach (array_slice($snaps, 0, 6) as $s) {
+        $doomed[] = "destroy $s";
+    }
+    sort($doomed);
+
+    [$e, $out] = $sh('asides_prune "$@"; echo "fails $fails"', array_merge(['1'], $args));
+    same('asides: the dry run names the old ones whole, and what it would refuse; nothing is touched',
+        [0, $old, $not, $before, false, false], [$e, $said($out, '/^base: would remove the old [a-z ]+? (\/.*)$/mu'), $said($out, '/^base: ! refused - (.*) is no aside of base\.sh\'s, left alone$/mu'), $tree(), is_file("$mnt.rm"), is_file("$mnt.zfs")], $out);
+    [$e, $out] = $sh('asides_prune "$@"; echo "fails $fails"', array_merge(['0'], $args));
+    $left = array_values(array_filter($before, fn ($p) => !array_filter($old, fn ($o) => $p === $o || str_starts_with($p, "$o/"))));
+    same('asides: the old ones go, whole names with blanks, quotes, «*» and umlauts; the newest three of each kind and every other file stay', [0, $left, false], [$e, $tree(), is_file("$mnt.rm-outside")], $out);
+    same('asides: … each one refused is said and counted', [$not, true], [$said($out, '/^base: ! refused - (.*) is no aside of base\.sh\'s, left alone$/mu'), str_contains($out, 'fails ' . count($not) . "\n")], $out);
+    $z = array_filter(explode("\n", (string) @file_get_contents("$mnt.zfs")));
+    sort($z);
+    same('asides: … the snapshots of the old resets, never a partner\'s nor another name; the engine\'s btrfs snapshots first', [$doomed, "subvolume delete $mnt/cache/.uso-base-aside/$stamp[0]/btrfs-snap/run 1\n"], [$z, (string) @file_get_contents("$mnt.btrfs")], $out);
+    same('asides: … and no name was run', [], array_values(array_diff(scandir("$tmp/home"), ['.', '..'])));
+    $was = $tree();
+    $wrong = [];
+    foreach ([["$mnt/disk1/Fotos", "$mnt/disk1/Fotos"], ["$mnt/disk1/Fotos", "$mnt/disk1/Fotos Ärger/.uso-base-aside/"], ["$mnt/disk1/Fotos", "$mnt/disk1/"], ["$mnt/flash/old", "$mnt/flash/"],
+              ["$mnt/cache/../flash/$stamp[4]", "$mnt/cache/../flash/"], ["$mnt/flash/$stamp[4]/", "$mnt/flash/"], ["$mnt/flash/$stamp[4]/~a b~", "$mnt/flash/"], ['', ''], ["$mnt/flash/$stamp[4]-mixed", "$mnt/flash/"], ["$mnt/flash/$stamp[4]", "$mnt/disk2/"]] as $w) {
+        [$e, $o] = $sh('aside_rm "$@"', array_merge(['0'], $w));
+        $wrong[] = [$e, str_contains($o, 'refused - ')];
+    }
+    same('asides: the one place that removes refuses every path that isn\'t exactly its start and a stamp', [array_fill(0, 10, [1, true]), $was, false], [$wrong, $tree(), is_file("$mnt.rm-outside")]);
+    $b = (string) file_get_contents(OFFICE_DIR . '/tools/scenarios/base.sh');
+    check('base.sh --prune: goes through it, with its roots one by one', str_contains($b, "    mapfile -t rs < <(roots)\n    asides_prune \"\$D\" \"\$DB\" \"\$FLASH_ASIDE\" \"\${rs[@]}\"\n"));
+    // the tools that delete never take a list of datasets, files or Kopia sources apart at blanks
+    $split = [];
+    foreach (array_merge(glob(OFFICE_DIR . '/tools/*.sh'), glob(OFFICE_DIR . '/tools/scenarios/*.sh')) as $f) {
+        $src = (string) file_get_contents($f);
+        preg_match_all('/\bfor (\w+) in \\\\?\$\(((?:ls|find|zfs list|_st_kx|grep|btrfs)\b[^\n]*)\n?((?:[^\n]*\n){0,3})/', $src, $m, PREG_SET_ORDER);
+        foreach ($m as $x) {
+            if (preg_match('/\b(rm -r?f?|zfs destroy|delete)\b/', $x[2] . $x[3])) {
+                $split[] = basename($f) . ": for $x[1] in $x[2]";
+            }
+        }
+    }
+    same('tools: no loop that deletes over the words of a list', [], $split);
+    exec('rm -rf ' . escapeshellarg($tmp));
+}
+
 /*
  * The office's RAM folder (2026-11-19, a user's /run full: Ms. Dustdevil's flash search wrote ~1.2 × the flash's text
  * that names /mnt into RUN_DIR — 128 MB in 0.4 s on Tower —, clJobDone() then ran out of memory and every restart under
@@ -79260,7 +79398,7 @@ $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlan
                        'testFanboyLookReverse', 'testFanboyLookDash', 'testFanboyLookKeys', 'testFanboyLookGap', 'testFanboyLookTipAir', 'testFanboyZoneStacks', 'testFanboyChipTable', 'testFanboyChipRead', 'testFanboyChipState', 'testFanboyChipReport', 'testFanboyChipRisk', 'testFanboyNoFanChip', 'testFanboyTempsMissing', 'testFanboyDoctor', 'testFanboyUsbStick', 'testFanboyCurveFloorKinds', 'testFanboyCurvePush'],
           'alwayson' => ['testAlwaysOnStopWhy', 'testAlwaysOnBackCheck', 'testAlwaysOnMissedRuns', 'testAlwaysOnHoldBarred', 'testAlwaysOnHoldJudge', 'testAlwaysOnHoldLook', 'testAlwaysOnMirror', 'testAlwaysOnAgentKeeps', 'testAlwaysOnRamJob', 'testAlwaysOnControlRam', 'testAlwaysOnControlProc', 'testAlwaysOnSaveReachesControl', 'testAlwaysOnLaunch', 'testAlwaysOnReleaseSteps', 'testAlwaysOnNight', 'testAlwaysOnHandBack', 'testAlwaysOnUnknown', 'testAlwaysOnThroughStop', 'testAlwaysOnBoot', 'testAlwaysOnStoppedView'],
           'parts' => ['testPartsFaults', 'testPartsNotStopped', 'testPartsLoss', 'testPartsKept', 'testPartsWhole', 'testPartsVmOff', 'testPartsTaken', 'testPartsInstead', 'testPartsRoot', 'testPartsThin', 'testPartsDoubt', 'testPartsSleep', 'testPartsCopy', 'testPartsAccept', 'testPartsSetup', 'testPartsOffice', 'testPartsUnheld', 'testPartsNet', 'testPartsFortyNights'],
-          'tools' => ['testReleaseHashes', 'testReleaseState', 'testReleaseClicksRetry', 'testReleaseGdbAssets', 'testScenarioToolsSafe']];
+          'tools' => ['testReleaseHashes', 'testReleaseState', 'testReleaseClicksRetry', 'testReleaseGdbAssets', 'testScenarioToolsSafe', 'testScenarioAsides']];
 // php tests/run.php [<part>|<test> …] — no name: everything; else every named part and test, each once, in the order of
 // $parts (a part names its tests); one sum at the end. A name nobody knows: said, exit 2, nothing run.
 $only = array_values(array_unique(array_slice($argv, 1)));

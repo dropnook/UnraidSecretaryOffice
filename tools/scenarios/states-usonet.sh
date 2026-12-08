@@ -166,7 +166,8 @@ undo_un_paired() {
     local id
     id=$(cat "$KEEP/un-pair.id" 2>/dev/null)
     if [[ -n $id ]]; then
-        un_peer_sh "for d in \$(zfs list -H -o name -r cache/UnraidSecretaryOffice-partners/$id 2>/dev/null | tac); do zfs destroy -r \"\$d\"; done" >/dev/null 2>&1
+        [[ $id =~ ^[0-9a-f]{8}$ ]] || { say "UN-PAIRED: «$id» is no partnership's id - nothing removed"; return 1; }
+        un_peer_sh "zfs destroy -r cache/UnraidSecretaryOffice-partners/$id" >/dev/null 2>&1
         ask caretaker.partner_end "$(jq -cn --arg i "$id" '{id:$i}')" >/dev/null
         un_peer_ask caretaker.partner_end "$(jq -cn --arg i "$id" '{id:$i}')" >/dev/null
     fi
