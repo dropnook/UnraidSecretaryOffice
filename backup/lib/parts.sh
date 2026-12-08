@@ -410,8 +410,9 @@ parts_look() {
     for k in "${keys[@]}"; do
         while IFS=$'\x1f' read -r s b rel; do
             [[ -n "$s" ]] || continue
-            # never when something is mounted there: the share does lie in it, and accepted it would be in no plan any more
-            [[ "${PART_KIND[$k]}" == "ds" && -z "$rel" && -z "${MT_SET[${INV_BASE_PATH[$b]}/$s]+x}" ]] && parts_unlist "$s" "$b"
+            # never when something is mounted there, nor once accepted when files lie there: that is the share now, else it would be in no plan
+            [[ "${PART_KIND[$k]}" == "ds" && -z "$rel" && -z "${MT_SET[${INV_BASE_PATH[$b]}/$s]+x}" ]] \
+                && { [[ -z "${PART_OK[$k]:-}" ]] || ! parts_instead "$s" "$b"; } && parts_unlist "$s" "$b"
             inv_has_share "$s" || { INV_SHARES+=( "$s" ); INV_LOCS[$s]=""; INV_CHILDREN[$s]=""; INV_NOTE[$s]=""; INV_ID[$s]=""; INV_GB[$s]=""; INV_BYTES[$s]=""
                                     INV_METHOD[$s]="none"; INV_LAYOUT[$s]="none"; }
         done <<<"${PART_IN[$k]}"
@@ -447,6 +448,13 @@ parts_look() {
     return 0
 }
 
+# parts_instead <share> <base> -> 0 when files lie in the folder at whose place the share's dataset isn't mounted; not known counts as yes.
+#   A pool that sleeps is asked only by a run that wakes it anyway
+parts_instead() {
+    ub_base_sleeps "$2" && { [[ "${UB_MODE:-}" != "backup" ]] || parts_skip "$2"; } && return 0
+    parts_files "$1" "$2"
+    (( $? != 1 ))
+}
 # parts_unlist <share> <base> - the share doesn't lie there now (its dataset isn't mounted, only the empty folder shows)
 parts_unlist() {
     local s="$1" b m rest out="" n=0 live=0

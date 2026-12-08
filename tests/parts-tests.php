@@ -2216,3 +2216,102 @@ function testPartsTaken(): void
     same('taken: the data folder of a first set-up - free while the original is mounted, refused once it is locked', ['rc=0', 'rc=1'], [trim($a), substr($b, 0, 4)], $a . $b);
     exec('rm -rf ' . escapeshellarg($f['tmp']));
 }
+
+/** «That's intended…» for a share's own dataset while files lie in the plain folder at its place: from the click on that folder is the share,
+ *  as in 1.99.3. Up to then it was in no plan any more, and the run said ok. A folder without a file stays no place of the share */
+function testPartsInstead(): void
+{
+    if (posix_getuid() !== 0) {
+        check('parts instead: backup.sh runs as root only — not run here', true);
+        return;
+    }
+    $f = partsFixture('instead');
+    ['run' => $run, 'errs' => $errs, 'mnt' => $mnt, 'fake' => $fake, 'kopia' => $kopia, 'snaps' => $snaps, 'put' => $put, 'held' => $held, 'notes' => $notes] = $f;
+    $f['settings']("[app \"pg\"]\nkopia = yes\nfolder = docs/a\n");
+    $ok = ['ok', 0, 0, []];
+    $yes = function () use ($run, $held): void {
+        foreach (array_column($held(), 'key') as $k) {
+            $run("--part-accept=$k");
+        }
+    };
+    $acc = fn () => array_keys($notes()['accepted'] ?? []);
+    $at = fn (string $ds) => isset($notes()['ds'][(string) crc32($ds)]);
+    for ($i = 0; $i < 3; $i++) {
+        [, $out] = $run();
+    }
+    $app = $kopia('.apps_pg');
+    $one = (int) substr($app, -1);        // the app's one file in the share, and its package
+    $n = $snaps('maple/docs');
+    foreach (['locked', 'unmounted'] as $why) {
+        $key = 'ds:' . crc32('maple/docs');
+        $top = $snaps('maple');        // the dataset the plain folder lies in
+        $f['lock']('maple/docs', $why);
+        $put('maple/docs/p1');
+        $put('maple/docs/.hidden');
+        $put('maple/docs/a/q1');
+        $put('maple/docs/a/q2');
+        $run();
+        [, $out] = $run();
+        same("instead $why: before the click - held, nothing goes up, nothing is thinned, the folder is no place of the share", [['errors', 1, 0, ["part_$why maple/docs: docs, pg"]], '3 3 3', $app, $n, $top],
+            [$errs(), $kopia('docs'), $kopia('.apps_pg'), $snaps('maple/docs'), $snaps('maple')], $out);
+        $yes();
+        [, $out] = $run();
+        $a = $errs();
+        $put('maple/docs/p2');
+        $put('maple/docs/a/q3');
+        [, $o1] = $run();
+        same("instead $why: after it - what lies there goes up, each night what is new, the app's own source too; the dataset's snapshots stay, the yes stays",
+            [$ok, $ok, '3 4 6', "$one " . ($one + 1) . ' ' . ($one + 2), $n, [$key], true, []], [$a, $errs(), $kopia('docs'), $kopia('.apps_pg'), $snaps('maple/docs'), $acc(), $at('maple/docs'), $held()], $out . $o1);
+        $f['unlock']('maple/docs');
+        [, $out] = $run();
+        same("instead $why: mounted again - the share is the dataset again, no yes left over", [$ok, '4 6 3', "$one", [], true], [$errs(), $kopia('docs'), substr($kopia('.apps_pg'), -1), $acc(), $at('maple/docs')], $out);
+        $run();
+        $run();
+        $n = $snaps('maple/docs');
+        $app = $kopia('.apps_pg');
+    }
+    // a folder without a file: as before the share has no place there, its states stay
+    $f['lock']('maple/docs');
+    mkdir("$mnt/maple/docs/a", 0700);
+    $run();
+    $yes();
+    $run();
+    [, $out] = $run();
+    $a = [$errs()[1], $kopia('docs'), $acc()];
+    // nobody knows (too slow to say, an error): it counts as files
+    file_put_contents("$fake/slow", "$mnt/maple/docs");
+    $put('maple/docs/a/deep');
+    [, $o1] = $run();
+    unlink("$fake/slow");
+    same('instead: only an empty folder there - nothing goes up, the earlier states stay; not known whether there is a file - it goes up', [[0, '3 3 3', ['ds:' . crc32('maple/docs')]], '3 3 1'], [$a, $kopia('docs')], $out . $o1);
+    $f['unlock']('maple/docs');
+    // a share on two pools: the plain folder and the other pool's part
+    $f['lock']('maple/two');
+    $put('maple/two/p1');
+    $put('maple/two/p2');
+    $run();
+    $yes();
+    [, $out] = $run();
+    same('instead: a share on two pools - both parts go up', [$ok, '3 3 4'], [$errs(), $kopia('two')], $out);
+    same('instead: the tests\' clock knew every date call', '', testsClockUnsupported($f['clock']));
+    exec('rm -rf ' . escapeshellarg($f['tmp']));
+
+    // a pool that sleeps is asked only by a run that wakes it anyway
+    foreach (['wake' => true, 'skip' => false] as $mode => $asked) {
+        $f = partsFixture("instead$mode", ['general' => "asleep_pools = $mode\n"]);
+        $f['run']();
+        $f['run']();
+        $f['lock']('hazel/two');
+        $f['put']('hazel/two/p1');
+        $f['run']();
+        $f['run']('--part-accept=ds:' . crc32('hazel/two'));
+        $f['st']->sleep['hazel'] = 1;
+        $looks = fn (array $l) => count(array_filter($l, fn (string $x) => str_contains($x, 'parts_instead')));
+        [$l, $out] = $f['traced']('hazel/two', '--check');
+        $a = $looks($l);
+        [$l, $o1] = $f['traced']('hazel/two');
+        $b = $looks($l) > 0;
+        same("instead $mode: the pool sleeps - never asked by the check, by the run only if it may wake it", [0, $asked], [$a, $b], $out . $o1);
+        exec('rm -rf ' . escapeshellarg($f['tmp']));
+    }
+}
