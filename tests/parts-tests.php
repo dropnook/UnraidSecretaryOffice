@@ -2315,3 +2315,61 @@ function testPartsInstead(): void
         exec('rm -rf ' . escapeshellarg($f['tmp']));
     }
 }
+
+/** Shares that are plain folders in the root dataset of the same pool (1.99.5): that dataset's snapshot is mounted once and serves them all.
+ *  Up to 2.87 only the first went offsite, the others, and every app in them, failed each night. Nothing is missing here */
+function testPartsRoot(): void
+{
+    if (posix_getuid() !== 0) {
+        check('parts root: backup.sh runs as root only — not run here', true);
+        return;
+    }
+    $f = partsFixture('root');
+    ['run' => $run, 'errs' => $errs, 'mnt' => $mnt, 'fake' => $fake, 'st' => $st, 'kopia' => $kopia, 'snaps' => $snaps, 'put' => $put, 'tmp' => $tmp] = $f;
+    partsMountAsZfs($tmp);
+    // docs, kids, «my pics»: plain folders in maple; two, more: one in maple and one in hazel; appdata, domains and the place: datasets
+    foreach (['maple/docs', 'maple/kids', 'maple/kids/secret', 'maple/two', 'hazel/two'] as $n) {
+        unset($st->zfs[$n]);
+    }
+    foreach (['maple/my pics/1', 'maple/kids/notes/n1', 'maple/kids/notes/n2', 'maple/more/m', 'hazel/more/h1', 'hazel/more/h2', 'hazel/more/h3'] as $n) {
+        $put($n);
+    }
+    foreach (['my pics', 'more'] as $n) {
+        touch("$tmp/boot/config/shares/$n.cfg");
+    }
+    $app = "[app \"notes\"]\nkopia = yes\nfolder = kids/notes\n";
+    $f['settings']($app, ['my pics' => 'kopia', 'more' => 'kopia']);
+    $left = fn () => array_values(preg_grep('# (?:' . preg_quote("$mnt/addons", '#') . '|' . preg_quote("$tmp/stage", '#') . ')/#', file("$fake/mounts", FILE_IGNORE_NEW_LINES)));
+    $srcs = ['docs', 'kids', 'my pics', 'two', 'more', '.apps_notes', 'appdata'];
+    [, $out] = $run();
+    file_put_contents("$fake/upload", 'cat "$FAKE/mounts" >"$FAKE/during"');
+    [, $o1] = $run();
+    $layers = preg_grep('# ' . preg_quote("$tmp/stage/layers", '#') . '/#', file("$fake/during", FILE_IGNORE_NEW_LINES) ?: []);
+    $want = [['ok', 0, 0, []], ['3 3', '5 5', '1 1', '3 3', '4 4', '2 2', '6 6'], [2, 2], 2, []];
+    same('root: three shares in the pool\'s root dataset, two more with a part in each of two pools\' roots, an app with a source of its own in the second, one with a dataset beside them - all whole, both nights; each root mounted once, nothing left mounted',
+        $want, [$errs(), array_map($kopia, $srcs), [$snaps('maple'), $snaps('hazel')], count($layers), $left()], $out . $o1);
+    // ended by a signal during an upload
+    file_put_contents("$fake/upload", 'p=$PPID; t=""; while [[ "$p" -gt 1 ]]; do grep -aq backup.sh "/proc/$p/cmdline" && t="$p"; p="$(awk \'{ print $4 }\' "/proc/$p/stat")"; done; cat "$FAKE/mounts" >"$FAKE/during"; kill -TERM "$t"; sleep 3');
+    [$code, $out] = $run();
+    $during = count(preg_grep('#@uso-backup-\S+ ' . preg_quote("$tmp/stage/layers", '#') . '/#', file("$fake/during", FILE_IGNORE_NEW_LINES) ?: []));
+    unlink("$fake/upload");
+    $a = [$code, ($f['status']())['result'] ?? null, $during, $left()];
+    [, $o1] = $run();
+    same('root: ended by a signal while Kopia uploads - both roots were mounted, nothing stays mounted, and the next night is whole', [[143, 'aborted', 2, []], ['ok', 0, 0, []], '3', []], [$a, $errs(), substr($kopia('my pics') . $kopia('docs'), -1), $left()], $out . $o1);
+    // two datasets whose names differ only in where the slash is: each share has its own files
+    foreach (['maple_a', 'maple_a/b', 'hazel/b', 'maple/a_b', 'hazel/a_b'] as $n) {
+        $st->zfs[$n] = ['mp' => "$mnt/$n", 'can' => 'on', 'guid' => (string) crc32($n), 'key' => '-', 'on' => true];
+    }
+    touch("$tmp/boot/config/pools/maple_a.cfg");
+    foreach (['maple_a/b/1', 'maple_a/b/2', 'hazel/b/3', 'maple/a_b/1', 'hazel/a_b/2', 'hazel/a_b/3', 'hazel/a_b/4', 'hazel/a_b/5'] as $n) {
+        $put($n);
+    }
+    foreach (['b', 'a_b'] as $n) {
+        touch("$tmp/boot/config/shares/$n.cfg");
+    }
+    $f['settings']($app, ['my pics' => 'kopia', 'more' => 'kopia', 'b' => 'kopia', 'a_b' => 'kopia']);
+    [, $out] = $run();
+    same('root: the datasets maple_a/b and maple/a_b of two shares - each with its own files', [['ok', 0, 0, []], '3', '5', []], [$errs(), $kopia('b'), $kopia('a_b'), $left()], $out);
+    same('root: the tests\' clock knew every date call', '', testsClockUnsupported($f['clock']));
+    exec('rm -rf ' . escapeshellarg($tmp));
+}
