@@ -75,7 +75,7 @@ FL_FORGET=""; FL_DOING=""; FL_UNSURE=""                    # 1: target_forget, n
 declare -gA FL_SAID=()                                     # unit -> what became of it in this run (states.json)
 # The unit at work: kind, name, its name in the status (<share>, app:<n>, vm:<n>, flash), its folder (Shares/<n> ...) and path on the disk
 FU_KIND=""; FU_NAME=""; FU_KEY=""; FU_DIR=""; FU_PATH=""; FU_PLACE=false; FU_U='{}'; FU_N=""; FU_NJ=null
-FU_HELD=""; FU_HELD_V=""; FU_HELD_T=""; FU_FAIL=""; FU_FAIL_V=""; FU_FAIL_T=""; FU_RULE=""
+FU_HELD=""; FU_HELD_V=""; FU_HELD_T=""; FU_HELD_SAID=""; FU_FAIL=""; FU_FAIL_V=""; FU_FAIL_T=""; FU_RULE=""      # _SAID: the run has said it already
 FU_BASE=""; FU_SEQ=1; FU_STARTED=0; FU_TRIES=1; FU_COMPARE=""; FU_DOUBT=""; FU_STATE=""; FU_PRINT=""; FU_PKG=""; FU_BASES=""; FU_SOURCE_T=0
 FU_FILES=0; FU_BYTES=0; FU_BYTES_FROM=0; FU_MISSED='[]'; FU_VANISHED=0; FU_SUSPECT=null
 declare -ga FU_PARTS=() FU_EMPTY=() FU_LIVE=() FU_SHARES=() FU_OFF=(); FU_OFF_AT=0     # FU_OFF: folders of a VM read live while it is off, since when
@@ -950,19 +950,41 @@ files_mounted() {
     done
     return 0
 }
-# files_disks_there <share ...> - no disk or pool missing that held files of it in the state before (its record's bases) - or,
-# without a state, that Unraid may use for it. Whatever the share is read from: a pool that did not come up is simply not in
-# the plan, and its files would be taken for deleted
+# WHAT IS MISSING TONIGHT is one question with two answers, and either holds the unit:
+#   * lib/parts.sh (2.87): it remembers on which pools, disks and datasets the files lay at the last run - also those taken out of Unraid
+#     since -, and the user's «That's intended…» counts there. Asked, never asked again here: files_part
+#   * files_disks_there: every disk or pool Unraid has assigned, that is not mounted and that the share MAY use, whoever remembers it.
+#     The mover can bring files to a disk nobody ever saw a file of the share on, and the next night that disk is the one that broke
+# files_parts - the memory is there and was read in this run. Without it (an engine before 2.87, its first run) the last state's
+# record speaks for it: its bases
+files_parts() { [[ "${PM_STATE:-none}" == "ours" ]]; }
+# files_part - 1: a part of the unit is missing, parts.sh says (the run has said it already, with its reason and what to do)
+files_part() {
+    local k=""
+    files_parts || return 0
+    case "$FU_KIND" in
+        share)  k="${PART_SHARE[$FU_NAME]:-}" ;;
+        app|vm) k="${PART_ITEM[$FU_KIND:$FU_NAME]:-}"; [[ -n "$k" || -z "${DUMPS_SHARE:-}" ]] || k="${PART_SHARE[$DUMPS_SHARE]:-}" ;;      # its package lies in the place
+    esac
+    [[ -n "$k" ]] || return 0
+    files_hold part_missing "${PART_NAME[$k]:-$k}" "a part of it is missing: ${PART_NAME[$k]:-$k}"
+    FU_HELD_SAID=1
+    return 1
+}
+# files_disks_there <share ...> - whatever the share is read from: a disk or pool that did not come up is simply not in the plan, and its
+# files would be taken for deleted
 files_disks_there() {
     local away l t s
     away="$(files_disks)" || { files_hold disks_unknown "" "Unraid's list of disks can't be read"; return 1; }
     while IFS='|' read -r l t; do
         [[ -n "$l" ]] || continue
-        if [[ -n "$FU_N" ]]; then
-            jq -e --arg b "$l" '.bases | index([$b]) != null' <<<"$FU_NJ" >/dev/null || continue
+        if [[ -n "$FU_N" ]] && ! files_parts && jq -e --arg b "$l" '.bases | index([$b]) != null' <<<"$FU_NJ" >/dev/null; then
             files_hold disk_missing "$l" "$l is not mounted and held a part of it"; return 1
         fi
-        for s in "$@"; do files_disk_may "$s" "$l" "$t" && { files_hold disk_missing "$l" "$l is not mounted and may hold a part of it"; return 1; }; done
+        for s in "$@"; do
+            files_disk_may "$s" "$l" "$t" || continue
+            files_hold disk_missing "$l" "$l is not mounted, and the share '$s' may have files there. Bring it back (Unraid's page Main), or take it out of the share's settings"; return 1
+        done
     done <<<"$away"
     return 0
 }
@@ -1407,7 +1429,8 @@ files_stats() {
 
 # files_suspect -> FU_SUSPECT: null, or why this state looks like a loss, against the newest one: more than half of the files
 # gone and at least 1000, the bytes below half, a disk of the VM gone that its definition still names, or a pool or disk that held a
-# part of it no longer known at all (assigned and not mounted: held, files_disks_there) and fewer files than before, however few
+# part of it no longer known at all (assigned and not mounted: held, files_disks_there) and fewer files than before, however few - that
+# last one only while parts.sh has no memory: with it such a unit is held until the user's word, and after it nothing is suspicious
 _fl_lost() { local N="$1" neu="$2" x; shift 2; for x in "$@"; do [[ -f "$N/$x" && ! -e "$neu/$x" ]] && printf '%s\n' "$x"; done >"$FL_TMP/lost"; return 0; }
 files_suspect() {
     local of ob why='[]' x l disks='[]'
@@ -1417,7 +1440,7 @@ files_suspect() {
     read -r of ob <<<"$(jq -r '"\(.files) \(.bytes)"' <<<"$FU_NJ")"
     (( FU_FILES * 2 < of && of - FU_FILES >= 1000 )) && why="$(jq -c '. + ["files"]' <<<"$why")"
     (( FU_BYTES * 2 < ob )) && why="$(jq -c '. + ["bytes"]' <<<"$why")"
-    if (( FU_FILES < of )); then
+    if (( FU_FILES < of )) && ! files_parts; then
         while IFS= read -r x; do
             [[ -z "$x" || -n "${INV_BASE_PATH[$x]:-}" ]] || { why="$(jq -c '. + ["disk"]' <<<"$why")"; log "  ($x held a part of $FU_KEY and is no longer there)"; break; }
         done <<<"$(jq -r '.bases[]' <<<"$FU_NJ")"
@@ -1573,7 +1596,9 @@ files_holes() {
     done <"$FL_TMP/holes.l"
     return 0
 }
-files_left_out() { [[ -n "$1" ]] && { [[ -n "${PLAN_EXCL[$1]:-}" ]] || in_list "$@" || _parent_excluded "$@" || ub_storeroom "${1##*/}"; }; }        # <dataset> <exclude_dataset ...>: as build_plan has it
+files_left_out() { [[ -n "$1" ]] && { files_meant_away "$1" || [[ -n "${PLAN_EXCL[$1]:-}" ]] || in_list "$@" || _parent_excluded "$@" || ub_storeroom "${1##*/}"; }; }        # <dataset> <exclude_dataset ...>: as build_plan has it
+# files_meant_away <dataset> - the user said it stays unmounted (parts.sh «That's intended…»), it or one above it: no hole
+files_meant_away() { local k; files_parts || return 1; for k in "${!PART_OK[@]}"; do [[ "$k" == ds:* && "$1/" == "${PART_NAME[$k]:-?}/"* ]] && return 0; done; return 1; }
 # files_hole <share> <where the copy reads it> <where it lives> <path below> - there is something on the server and nothing in what the copy reads
 files_hole() {
     local at="$2/$4"
@@ -1671,6 +1696,7 @@ files_unit_copy() {
     local ph tries
     # what the unit before left mounted there would be read as a part of this one (a share and the flash are read where they are)
     files_unbind || [[ "$FU_KIND" =~ ^(share|flash)$ ]] || { files_hold stage "" "something of the unit before is still mounted in $UB_STAGE/files"; return 1; }
+    files_part || return 1
     files_rules "$FU_KIND" "$FU_NAME" || { files_hold rule "$FU_RULE" "its ignore rule '$FU_RULE' can't be followed for certain on this disk"; return 1; }
     files_source || return 1
     files_there || { files_failed changed; return 1; }
@@ -2062,7 +2088,7 @@ files_unit() { # files_unit <kind> <name> <folder>
     case "$1" in share) FU_KEY="$2" ;; flash) FU_KEY="flash" ;; *) FU_KEY="$1:$2" ;; esac
     FU_DIR="$(files_unit_dir "$1" "$2" "$3")"; FU_PATH="$FL_ROOT/$FU_DIR"; FL_NEU="$FU_PATH/.uso/neu"; FL_PHASE=""
     FU_PLACE=false; [[ "$1" == "share" && "$2" == "${DUMPS_SHARE:-}" ]] && FU_PLACE=true
-    FU_HELD=""; FU_HELD_V=""; FU_HELD_T=""; FU_FAIL=""; FU_FAIL_V=""; FU_FAIL_T=""; FU_STATE=""; FU_COMPARE=""
+    FU_HELD=""; FU_HELD_V=""; FU_HELD_T=""; FU_HELD_SAID=""; FU_FAIL=""; FU_FAIL_V=""; FU_FAIL_T=""; FU_STATE=""; FU_COMPARE=""
     FU_MISSED='[]'; FU_VANISHED=0; FU_SUSPECT=null; FU_FILES=0; FU_BYTES=0; FM_FILES=(); FM_DIRS=(); FU_GONE=(); FU_HOLES=()
     array_stop_check "before $name: $FU_KEY"
     t0="$(date +%s)"
@@ -2097,7 +2123,8 @@ files_unit() { # files_unit <kind> <name> <folder>
     TGT_DONE_L[$FL_ID]+="$FU_KEY|0|$(( t1 - t0 ))|$t1"$'\n'
     if [[ -n "$FU_HELD" ]]; then
         FL_SAID[$FU_DIR]="$(jq -nc --arg run "$TS" --arg c "$FU_HELD" --arg v "$FU_HELD_V" '{run: $run, result: "held", code: $c, value: $v}')"
-        err_code target_files_held "Target '$name': $FU_KEY not copied - $FU_HELD_T. What is on the disk stays as it is" id="$FL_ID" name="$name" unit="$FU_DIR" why="$FU_HELD" value="$FU_HELD_V"
+        if [[ -n "$FU_HELD_SAID" ]]; then log "  $FU_KEY: not copied - $FU_HELD_T (see above). What is on the disk stays as it is"
+        else err_code target_files_held "Target '$name': $FU_KEY not copied - $FU_HELD_T. What is on the disk stays as it is" id="$FL_ID" name="$name" unit="$FU_DIR" why="$FU_HELD" value="$FU_HELD_V"; fi
     else
         [[ -n "$FU_FAIL" ]] || { FU_FAIL="unknown"; FU_FAIL_T="it ended without a reason"; }
         FL_SAID[$FU_DIR]="$(jq -nc --arg run "$TS" --arg c "$FU_FAIL" --arg v "$FU_FAIL_V" '{run: $run, result: "failed", code: $c, value: $v}')"
@@ -2114,8 +2141,16 @@ files_unit() { # files_unit <kind> <name> <folder>
 }
 declare -gA FL_ODD=()
 # files_order -> lines «kind<TAB>name<TAB>folder»: the backup place first - after minutes the disk carries what a new server needs -, the flash, the
-# apps, the VMs and the shares, the smallest first (as large as on the disk, else as on the server; unknown: last)
-files_order() {
+# apps, the VMs and the shares, the smallest first (as large as on the disk, else as on the server; unknown: last). Last what parts.sh took
+# out of the plan because a part of it is missing: held here too, with its reason in states.json
+files_order() { { files_order_plan; files_order_held; } | awk '!seen[$0]++'; }
+files_order_held() {
+    local s t n f
+    files_parts || return 0
+    for s in "${!PART_SHARE[@]}"; do if [[ "$s" == "${DUMPS_SHARE:-}" || "$(share_mode "$s")" == "kopia" ]]; then printf 'share\t%s\t\n' "$s"; fi; done | LC_ALL=C sort
+    while IFS='|' read -r t n f; do if [[ -n "$f" && -n "${PART_ITEM[$t:$n]:-}" ]]; then printf '%s\t%s\t%s\n' "$t" "$n" "$f"; fi; done < <(kopia_items)
+}
+files_order_plan() {
     local it t n f s
     files_size() { # <dir> <the server's bytes>
         local b; b="$(jq -r --arg d "$1" '(.[] | select(.dir == $d) | .states[0].bytes) // empty' "$FL_TMP/units.json")"
