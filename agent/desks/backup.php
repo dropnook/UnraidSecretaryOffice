@@ -87,6 +87,7 @@ desk('backup', [
         'orphans_look'   => fn (array $r) => backupOrphansLook(),                    // engine 2.51: old Kopia sources of gone units
         'orphans_get'    => fn (array $r) => ['ok' => true, 'orphans' => backupOrphans()],
         'orphans_delete' => fn (array $r) => backupOrphansDelete(idList($r, 'sources'), optText($r, 'listed')),
+        'part_accept'    => fn (array $r) => backupPartAccept(textField($r, 'key')),       // engine 2.87: «that's intended», a part is gone for good
         'kopia_accept'   => fn (array $r) => backupKopiaAccept(textField($r, 'repo')),     // engine 2.56: «yes, this repository is new»
         'kopia_restart'  => fn (array $r) => backupKopiaRestart(),     // engine 2.68: the offsite storage takes nothing - «Restart Kopia…» after a confirmation
         'setup_decline' => fn (array $r) => backupDecline(textField($r, 'key'), $r['value'] ?? null),          // 1.60.1: a declined proposal stays declined
@@ -433,6 +434,7 @@ function backupScan(): array
         'setup'      => $setup,
         'drill'      => backupDrillLine(),       // Mr. Restori's drill: one line from its certificate
         'kopia_held' => backupKopiaHeld(),       // engine 2.56: the Kopia step held - the repository suddenly empty
+        'parts_held' => backupPartsHeld(),       // engine 2.87: what isn't backed up because a part of it isn't there
         'offsite'    => backupOffsiteReach($settings),    // engine 2.66: «offsite unreachable since …» (B16)
         'kopia_writes' => backupKopiaWrites($settings),   // engine 2.68: does the offsite storage still take writes?
         'truth'      => backupTruthSummary(backupTruth(), $settings),   // what the results say beside settings.ini (the truth review P2)
@@ -1375,7 +1377,8 @@ function backupWarningItems(mixed $items): array
 
 /**
  * A run's skipped Kopia sources (status.json kopia.skipped): those the array stop skipped (engine 2.24 - no entry in
- * kopia.skipped_why), or with $asleep those skipped because their pool slept (engine 2.28 - why "asleep")
+ * kopia.skipped_why), or with $asleep those skipped because their pool slept (engine 2.28 - why "asleep"). One held
+ * because a part of it isn't there (2.87, why "part_missing") is in neither: the run's error names it
  */
 function backupKopiaSkipped(mixed $kopia, bool $asleep): array
 {
@@ -1384,7 +1387,7 @@ function backupKopiaSkipped(mixed $kopia, bool $asleep): array
     }
     $why = is_array($kopia['skipped_why'] ?? null) ? $kopia['skipped_why'] : [];
     return array_values(array_filter((array) ($kopia['skipped'] ?? []),
-        fn ($n) => is_string($n) && $n !== '' && (($why[$n] ?? null) === 'asleep') === $asleep));
+        fn ($n) => is_string($n) && $n !== '' && ($why[$n] ?? null) !== 'part_missing' && (($why[$n] ?? null) === 'asleep') === $asleep));
 }
 
 /**
@@ -3407,6 +3410,32 @@ function backupKopiaAccept(string $repo): array
     }
     logLine("Backup: the user said the Kopia repository is new - the hold of the Kopia step ended ($held[before] snapshots on "
         . date('Y-m-d H:i', $held['when']) . ", $held[now] then; repository " . substr($repo, 0, 16) . ')');
+    return ['ok' => true, 'state' => backupScan()];
+}
+
+/**
+ * «That's intended…» (one click at the error, engine 2.87): a part of a source is gone for good — the engine looks again,
+ * forgets a pool or disk or accepts a dataset (until it is mounted again), and the next backup goes on without it. Behind
+ * its lock; only for a part the page showed and that is still missing.
+ */
+function backupPartAccept(string $key): array
+{
+    $dir = backupCheckReady();
+    $held = preg_match(BACKUP_PART_KEY, $key) ? array_values(array_filter(backupPartsHeld(), fn ($p) => $p['key'] === $key && $p['accept'])) : [];
+    if (!$held) {
+        throw new Problem('part_stale');
+    }
+    [, $out] = run(['env', 'UB_DATA=' . BACKUP_DATA_DIR_USER, 'bash', "$dir/backup.sh", "--part-accept=$key"], 120);
+    $j = json_decode(trim((string) $out), true);
+    if (!is_array($j) || ($j['ok'] ?? null) !== true) {
+        $why = is_array($j) && is_string($j['why'] ?? null) && preg_match('/^[a-z_]{1,20}$/D', $j['why']) ? $j['why'] : 'no_answer';
+        throw match ($why) {
+            'busy'        => new Problem('backup_running'),
+            'not_missing' => new Problem('part_stale'),
+            default       => new Problem('command_failed', ['detail' => "backup.sh --part-accept: $why"]),
+        };
+    }
+    logLine("Backup: the user said {$held[0]['name']} is gone on purpose - the backup goes on without it (" . implode(', ', $held[0]['sources']) . ')');
     return ['ok' => true, 'state' => backupScan()];
 }
 

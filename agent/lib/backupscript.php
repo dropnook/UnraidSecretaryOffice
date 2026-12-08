@@ -19,6 +19,7 @@ define('BACKUP_DATA_DIR_USER', DATA_DIR_USER . '/unraid-backup');
 define('BACKUP_OFFICE_SHARE', 'UnraidSecretaryOffice');   // the office's share: one folder per desk (lib/common.sh UB_OFFICE_SHARE)
 define('BACKUP_DESK_DIR', 'backup');
 const BACKUP_STAGE_DIR = '/run/unraid-backup-stage';   // its private staging area
+const BACKUP_PART_KEY  = '/^(base:[A-Za-z0-9._-]{1,64}|ds:[0-9]{1,20})$/D';     // a part a source misses (engine 2.87, parts-held.json)
 // the engine's ZFS snapshots: <snap_prefix>YYYYMMDD-HHMM (lib/common.sh UB_SNAP_PREFIX, section 10)
 const BACKUP_SNAP_PREFIX        = 'uso-backup-';      // the default since engine 2.20
 const BACKUP_SNAP_PREFIX_LEGACY = 'unraidbackup-';    // the default of engines 2.9-2.19: still the engine's
@@ -492,7 +493,8 @@ function backupProtection(string $path, int $depth = 0, ?array $settings = null,
  *             kopia_held (the repository suddenly empty: the engine holds Kopia), kopia_never (Kopia made no copy of it
  *             yet), kopia_gone (Kopia's container is gone), kopia_docker_off (Docker switched off: no new copies),
  *             kopia_stuck / kopia_away (the storage takes nothing /
- *             can't be reached since `since`), kopia_failed (its last upload failed: an older copy is there)
+ *             can't be reached since `since`), kopia_failed (its last upload failed: an older copy is there), part_missing
+ *             (engine 2.87: a part of it isn't there — held, nothing new is backed up; the earlier copies stay)
  *   partners  the partner offices whose newest try received the unit it lies in (names)
  *   missed    the partner offices that should have it and don't: {name, why: never|skipped|failed, code: the engine's why}
  * backupProtectionNote() is the short form a state file carries.
@@ -550,8 +552,39 @@ function backupProtectionInfo(string $path, ?array $settings = null, ?array $app
             $out['level'] = 'offsite';
         }
     }
+    if ($share !== null && $out['level'] !== 'none' && (isset($truth['parts']["share:$share"]) || isset($truth['parts'][$at['source'] ?? '']))) {
+        $out['why'][] = 'part_missing';
+    }
     if ($out['level'] === 'none') {
         $out['partners'] = [];
+    }
+    return $out;
+}
+
+/**
+ * The parts of sources the engine misses and holds them for (2.87, state/parts-held.json, backup/lib/parts.sh) — a locked or
+ * unmounted dataset, a pool or disk that is away — in exactly its shape: `key` («that's intended», backup.sh
+ * --part-accept), `why` gone | unreadable | locked | unmounted, `name` the pool, disk or dataset, `accept` whether the click
+ * is offered (never for the backup place's own dataset), `sources` the names of what isn't backed up, `rows` the same as
+ * share:<s> | app:<n> | vm:<n>.
+ *
+ * @return list<array{key: string, why: string, name: string, accept: bool, sources: list<string>, rows: list<string>, time: int}>
+ */
+function backupPartsHeld(?string $file = null): array
+{
+    $file ??= BACKUP_DATA_DIR . '/state/parts-held.json';
+    $j = is_file($file) && !is_link($file) && (int) @filesize($file) < (1 << 20) ? readJson($file) : null;
+    if (!is_array($j) || ($j['v'] ?? null) !== 1 || !is_int($j['time'] ?? null) || !is_array($j['held'] ?? null)) {
+        return [];
+    }
+    $names = fn (mixed $l): array => array_values(array_filter(is_array($l) ? $l : [], fn ($n) => is_string($n) && preg_match('/^[^\x00-\x1f]{1,255}$/uD', $n)));
+    $out = [];
+    foreach (array_slice($j['held'], 0, 100) as $h) {
+        if (is_array($h) && is_string($h['key'] ?? null) && preg_match(BACKUP_PART_KEY, $h['key'])
+            && in_array($h['why'] ?? null, ['gone', 'unreadable', 'locked', 'unmounted'], true) && $names([$h['name'] ?? null])) {
+            $out[] = ['key' => $h['key'], 'why' => $h['why'], 'name' => $h['name'], 'accept' => ($h['accept'] ?? null) === true,
+                      'sources' => $names($h['sources'] ?? null), 'rows' => $names($h['rows'] ?? null), 'time' => $j['time']];
+        }
     }
     return $out;
 }
@@ -789,7 +822,7 @@ function backupTruth(?string $data = null, string $sharesIni = OFFICE_SHARES_INI
     static $cache = [];
     $data ??= BACKUP_DATA_DIR;
     $f = ['history' => "$data/state/history.jsonl", 'drift' => "$data/state/drift.json", 'plan' => "$data/state/setup-plan.json",
-          'held' => "$data/state/kopia-held.json", 'watch' => "$data/state/kopia-watch.json", 'reach' => "$data/state/kopia-reach.json",
+          'held' => "$data/state/kopia-held.json", 'parts' => "$data/state/parts-held.json", 'watch' => "$data/state/kopia-watch.json", 'reach' => "$data/state/kopia-reach.json",
           'results' => "$data/state/results.json", 'settings' => "$data/settings.ini"];
     clearstatcache();
     $letgo = backupLetGoJournalDir($data);
@@ -801,7 +834,7 @@ function backupTruth(?string $data = null, string $sharesIni = OFFICE_SHARES_INI
         return $cache['truth'];
     }
     $t = ['runs' => 0, 'kopia' => ['good' => [], 'last' => [], 'held' => false, 'gone' => false, 'docker_off' => false, 'stuck' => null, 'away' => null],
-          'no_snaps' => [], 'new' => [], 'partner' => [], 'cleared' => null];
+          'no_snaps' => [], 'new' => [], 'partner' => [], 'parts' => [], 'cleared' => null];
     $lastRun = 0;
     foreach (@file($f['history'], FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $line) {      // oldest first
         $j = json_decode($line, true);
@@ -893,6 +926,9 @@ function backupTruth(?string $data = null, string $sharesIni = OFFICE_SHARES_INI
     }
     $held = readJson($f['held']);
     $t['kopia']['held'] = is_array($held) && ($held['v'] ?? null) === 1 && is_string($held['repo'] ?? null);
+    foreach (backupPartsHeld($f['parts']) as $p) {      // engine 2.87: a part of it isn't there
+        $t['parts'] += array_fill_keys($p['rows'], true);
+    }
     $watch = readJson($f['watch']);
     if (is_array($watch) && ($watch['v'] ?? null) === 1 && ($watch['state'] ?? '') === 'stuck' && is_int($watch['since'] ?? null) && $watch['since'] > 0) {
         $t['kopia']['stuck'] = $watch['since'];

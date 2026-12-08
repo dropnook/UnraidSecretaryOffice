@@ -663,6 +663,16 @@ function notices() {
     more.appendChild(ok);
     callout(T('held.callout', { when: fmt.date(held.when), before: String(held.before), now: String(held.now), since: fmt.date(held.time) }), true, more);
   }
+  // engine 2.87: a part of a source isn't there (a locked dataset, a missing pool or disk) - it is held until the part is
+  // back; gone for good: one click, after a dialog that says what happens then
+  partsHeld().forEach((h) => {
+    let ok = null;
+    if (h.accept) {
+      ok = button(T('parts.accept'), 'small plain', () => partAccept(h.key));
+      ok.disabled = !canAct() || live() || restoring();
+    }
+    callout(partText(h), true, ok);
+  });
   // engine 2.68: the offsite storage takes nothing (Kopia's server log, or a run's upload ended by its stall watchdog) -
   // what to look at, and «Restart Kopia…» after a confirmation (never by himself)
   const stuck = kopiaStuck();
@@ -1281,6 +1291,7 @@ function truth() {
     noSnaps,
     fresh: (Array.isArray(t.new) ? t.new : named(['share_new', 'share_renamed'])).filter((n) => !((state && state.shares) || []).some((x) => x.name === n)),
     held: !!(state && state.kopia_held),
+    parts: new Set(partsHeld().flatMap((h) => h.rows || [])),
     gone: drift.some((d) => ['kopia_no_container', 'kopia_container_gone'].includes(d.code)),
     dockerOff: t.docker_off === true,      // engine 2.75 kopia.state docker_off in the newest look at Kopia (review L9)
     cleared: typeof t.cleared === 'number' ? t.cleared : null,     // his let-go cleared the engine's snapshots, no run since
@@ -1299,9 +1310,10 @@ function kopiaTruth(t, last) {
  * A level as set, lowered to what is there (the agent's backupProtectionInfo(), the same codes): local only once a run
  * took a snapshot of it — none before the first run, none after his let-go cleared the snapshots away until the next run,
  * none where its share's file system takes none —, offsite only with
- * a good Kopia copy of its source (`last`). → {level, set, why: [codes], since}
+ * a good Kopia copy of its source (`last`). A part of it isn't there (engine 2.87; row: app:<n>, vm:<n>): held, its
+ * earlier copies stay. → {level, set, why: [codes], since}
  */
-function levelTruth(set, t, share, last) {
+function levelTruth(set, t, share, last, row) {
   const out = { level: set, set, why: [], since: null };
   if (!set || set === 'none') return out;
   let local = true;
@@ -1315,6 +1327,7 @@ function levelTruth(set, t, share, last) {
     out.since = k.since;
     if (k.offsite) out.level = 'offsite';
   }
+  if (out.level !== 'none' && t.parts && (t.parts.has('share:' + share) || t.parts.has(row))) out.why.push('part_missing');
   return out;
 }
 /** A share's newest Kopia result as the state keeps it ({ok, good, time}) — the flash's own, the backup place's */
@@ -1364,7 +1377,7 @@ function protRows() {
   (state.vms || []).forEach((v) => {
     const set = vmLevel(v, kopiaOn);
     const vi = kopiaOn ? itemOf('vm', v.name) : null;
-    const lt = levelTruth(set, t, v.share, vi ? vi.last : shareLast(v.share));
+    const lt = levelTruth(set, t, v.share, vi ? vi.last : shareLast(v.share), 'vm:' + v.name);
     const pools = [...new Set((v.own || []).map((d) => String(d).split('/')[0]))];
     const pt = lt.level === 'none' ? { reached: [], missed: [] } : protPartnerTruth('vm', v);
     rows.push({ kind: 'vm', id: 'vm:' + v.name, name: v.name, x: v, ...lt, off: !v.configured || lt.level === 'none', tiles: ['vms', ...(set === 'offsite' ? ['kopia'] : [])],
@@ -1378,7 +1391,7 @@ function protRows() {
       const ai = kopiaOn ? itemOf('app', a.name) : null;
       const set = ai && placeSet !== 'offsite' ? 'offsite' : placeSet;
       // its own Kopia source takes its package along; else it is the backup place's share
-      const lt = ai ? levelTruth(set, t, place, ai.last) : levelTruth(set, t, place, shareLast(place));
+      const lt = levelTruth(set, t, place, ai ? ai.last : shareLast(place), 'app:' + a.name);
       const tiles = ['apps'];
       if (a.files.some((f) => f.what === 'dump')) tiles.push('dumps');
       if (set === 'offsite') tiles.push('kopia');
@@ -2067,6 +2080,8 @@ function warnLines(r, now) {
     // now (the bubble): Nextcloud's open data folder is said by its callout with «Close the folder…» while open, and not
     // at all once closed - the run's row keeps it (an agent before 1.66.8 lists no nc_open: said as before)
     if (now && w.code === 'nc_datadir_readable' && state && Array.isArray(state.nc_open)) return '';
+    // … and a missing part by its callout with «That's intended…» while it is held (engine 2.87)
+    if (now && w.code.startsWith('part_') && w.params && partsHeld().some((h) => h.key === w.params.key)) return '';
     const p = {};
     Object.entries(w.params && typeof w.params === 'object' ? w.params : {}).forEach(([k, v]) => { if (typeof v === 'string') p[k] = v; });
     if (p.why !== undefined) p.why = partnerWhyShort(p.why);      // engine 2.46 partner_missed: the reason in the office's words
@@ -2525,6 +2540,33 @@ async function heldAccept() {
         if (!j.ok) { Office.toast(Office.errorText(j.error, ID), true); if (j.error && j.error.key === 'kopia_held_stale') load(true); return true; }
         if (j.state) state = j.state;
         Office.toast(T('held.accepted'));
+        render();
+        return true;
+      } },
+    ],
+  });
+  d.buttons[0].focus();           // safe default: Enter cancels
+}
+
+/** Engine 2.87: the parts that aren't there and what isn't backed up because of them (agent backupPartsHeld()) - an older agent: none */
+const partsHeld = () => (state && Array.isArray(state.parts_held) ? state.parts_held : []);
+const partText = (h) => T('warn_code.part_' + h.why, { sources: h.sources.join(', ') || h.name, part: h.name });
+
+/** «That's intended…»: asked once more, the safe default «Cancel»; only for the part the page showed */
+async function partAccept(key) {
+  if (!(await Office.freshState(ID))) return;
+  const h = partsHeld().find((x) => x.key === key && x.accept);
+  if (!h) { render(); return; }
+  const d = Office.dialog({
+    title: T('parts.accept_title', { name: h.name }),
+    body: el('p', '', T('parts.accept_text')),
+    buttons: [
+      { text: Office.t('common.cancel') },
+      { text: T('parts.accept_go'), kind: 'danger', act: async () => {
+        const j = await Office.api.post(`${ID}.part_accept`, { key });
+        if (!j.ok) { Office.toast(Office.errorText(j.error, ID), true); if (j.error && j.error.key === 'part_stale') load(true); return true; }
+        if (j.state) state = j.state;
+        Office.toast(T('parts.accepted', { name: h.name }));
         render();
         return true;
       } },

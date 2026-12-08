@@ -679,7 +679,10 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   is offsite only with a good Kopia copy and the repository not held (`kopia_held`; storage taking nothing or unreachable:
   said beside it), local only where a run took a snapshot (drift `share_snapshot_no_fs` / the plan's method live: not
   backed up), «+ partner» only for units the partner received (`unit_last`; skipped, failed, never: said); a new share is a
-  row «not backed up» until the setup takes it. An app whose folder is a dataset of its own keeps `[app] folder` while its
+  row «not backed up» until the setup takes it. **A part that isn't there (engine 2.87, `backup/lib/parts.sh`)** — a dataset
+  locked or not mounted, a pool or disk away: the engine holds what it belongs to (no upload, no transfer, nothing thinned,
+  an error) instead of backing up the rest; `state/parts-held.json` → `state.parts_held` (`backupPartsHeld()`), one callout
+  per part with «That's intended…» (`backup.part_accept`), the rows say `part_missing`. An app whose folder is a dataset of its own keeps `[app] folder` while its
   share goes to a partner (else the engine sends the share nowhere, `children`). **Settings gone (B42, engine 2.82):** a
   scheduled start runs nothing (`backup.sh --scheduled` from job.sh; the night order doesn't wait for her run then) — one
   «skipped» history line `settings_missing` that counts on (`count`, `first`), no alert; the Team Lead's must «set up» says
