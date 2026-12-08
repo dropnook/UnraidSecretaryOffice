@@ -3704,13 +3704,13 @@ drift_check_containers() {
 # --- Not in the backup, though it should be (2.86.3) -----------------------------------------------------------------
 # What the plan means to hold and no snapshot can, in one list with a reason each - told as one warning per reason (the run:
 # warn_code, the check: drift, code not_held_<reason>) and written down for the office (state/unheld.json), which then shows none of
-# it as protected. The reasons:
+# it as protected. One reason so far:
 #   subvol   a btrfs subvolume inside a share. A snapshot of the disk shows it as an empty folder, so neither the snapshot nor
 #            Kopia, which reads it, has what is in it. Unraid's VM manager makes the folder of a new VM one. Up to 2.86.2 only
 #            the share's own folder was looked at, and the run said ok. Not here: a share read live (Kopia has it, drift share_live)
-#   old      such a subvolume, renamed, with an ordinary folder now at its old place (the way out: unheld_old). Not warned of
-# UNHELD   lines "reason<US>base<US>share<US>folder in the share<US>VMs with a disk in it, joined by <RS><US>the subvolume's uuid
-#          <US>where it lay when first seen, share/folder"
+#            Every one with something in it is named, whatever it is called: the folder renamed on the way out of the warning too,
+#            until it is deleted - whether a copy of it is complete, the office can't know
+# UNHELD   lines "reason<US>base<US>share<US>folder in the share<US>VMs with a disk in it, joined by <RS><US>the subvolume's uuid"
 declare -ga UNHELD=()
 declare -gA BTRFS_OK=()                  # the run's btrfs snapshots (backup.sh); none in a check
 # unheld_meant <base> <share>  -> 0: the snapshot of this btrfs base should hold the share (also on a night the base is left out)
@@ -3740,17 +3740,11 @@ btrfs_subvols() {
     done < <(sed "$path" <<<"$list" | LC_ALL=C sort -t'|' -k2)
     return 0
 }
-# unheld_old <base's path> <folder now> <folder when first seen>  -> 0: it was renamed, and at its old place lies an ordinary folder
-#   with something in it: the user is on the way out of the warning, and this is the old copy
-unheld_old() {
-    local was="$1/$3"
-    [[ "$2" != "$3" && -d "$was" && ! -L "$was" && "$(stat -c %i -- "$was" 2>/dev/null)" != 256 && -n "$(find "$was" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]]
-}
 # unheld_scan  - fills UNHELD and writes it down. After inv_scan, vm_load and plan_build. A sleeping disk is never asked: what
 #   was found on it last stays
 unheld_scan() {
-    local b p n l id r f="$UB_STATE/unheld.json" was="" found asked
-    local -A vms=() off=() seen=() first=() known=() kind=() have
+    local b p n l id f="$UB_STATE/unheld.json" was="" found
+    local -A vms=() off=() seen=() known=() have
     UNHELD=()
     for n in "${VM_NAMES[@]}"; do
         while IFS= read -r l; do
@@ -3758,18 +3752,15 @@ unheld_scan() {
             if [[ "$(vm_mode "$n")" == "off" ]]; then off[$l]=1; else vms[$l]+="${vms[$l]:+$'\x1e'}$n"; fi
         done < <(LC_ALL=C sort -u <<<"${VM_SUBVOL[$n]:-}")
     done
-    # what the last look found: reason and uuid per "base|share/folder", and where it lay first per "base|uuid"
-    [[ -s "$f" ]] && was="$(jq -r 'select(.v == 1) | .items[]? | select(.reason == "subvol" or .reason == "old")
-        | [.reason, .base, .share + "/" + .path, .id // "", .first // (.share + "/" + .path)] | join("\u001f")' "$f" 2>/dev/null)"
-    while IFS=$'\x1f' read -r r b p id n; do
-        [[ -n "$b" && -n "$p" ]] || continue
-        known["$b|$p"]="$id"; kind["$b|$p"]="$r"; first["$b|${id:-/$p}"]="$n"
+    # what the last look found: the uuid per "base|share/folder"
+    [[ -s "$f" ]] && was="$(jq -r 'select(.v == 1) | .items[]? | select(.reason == "subvol")
+        | [.base, .share + "/" + .path, .id // ""] | join("\u001f")' "$f" 2>/dev/null)"
+    while IFS=$'\x1f' read -r b p id; do
+        [[ -n "$b" && -n "$p" ]] && known["$b|$p"]="$id"
     done <<<"$was"
     for b in "${INV_BASES[@]}"; do
         [[ "${INV_BASE_FS[$b]}" == "btrfs" ]] || continue
-        asked=1
         if unheld_asleep "$b" || ! found="$(btrfs_subvols "$b")"; then
-            asked=0
             found="$(for l in "${!known[@]}"; do p="${l#*|}"; [[ "${l%%|*}" == "$b" ]] && unheld_meant "$b" "${p%%/*}" && printf '%s|%s\n' "${known[$l]}" "$p"; done)"
         fi
         # a VM's own, looked at with its disk (vm_load), also when the list couldn't be had
@@ -3782,16 +3773,12 @@ unheld_scan() {
             id="${l%%|*}"; p="${l#*|}"; l="$b|$p"
             [[ -n "$p" && -z "${seen[$l]:-}" ]] || continue
             [[ -n "${off[$l]:-}" && -z "${vms[$l]:-}" ]] && continue          # the VM is left out on purpose
-            seen[$l]=1; n="${first["$b|${id:-/$p}"]:-$p}"; r="subvol"
-            if [[ -z "${vms[$l]:-}" ]]; then
-                if (( asked )); then unheld_old "${INV_BASE_PATH[$b]}" "$p" "$n" && r="old"; else r="${kind[$l]:-subvol}"; fi
-            fi
-            UNHELD+=( "$r"$'\x1f'"$b"$'\x1f'"${p%%/*}"$'\x1f'"${p#*/}"$'\x1f'"${vms[$l]:-}"$'\x1f'"$id"$'\x1f'"$n" )
+            seen[$l]=1; UNHELD+=( "subvol"$'\x1f'"$b"$'\x1f'"${p%%/*}"$'\x1f'"${p#*/}"$'\x1f'"${vms[$l]:-}"$'\x1f'"$id" )
         done < <(LC_ALL=C sort -t'|' -k2 <<<"$found")
     done
     [[ "${DRY:-0}" == "1" ]] && return 0
     printf '%s\n' "${UNHELD[@]}" | jq -Rn --argjson t "$(date +%s)" '{v: 1, time: $t, items: [inputs | select(length > 0) | split("\u001f")
-        | {reason: .[0], base: .[1], share: .[2], path: .[3], vms: (.[4] | split("\u001e") | map(select(length > 0))), id: .[5], first: .[6]}]}' >"$f.new" 2>/dev/null \
+        | {reason: .[0], base: .[1], share: .[2], path: .[3], vms: (.[4] | split("\u001e") | map(select(length > 0))), id: .[5]}]}' >"$f.new" 2>/dev/null \
         && mv -f "$f.new" "$f" || rm -f "$f.new"
     return 0
 }
@@ -3813,7 +3800,7 @@ unheld_say() {
         (( n > 5 )) && list+=" + $(( n - 5 ))"
         case "$r" in
             subvol)
-                t="Not in the backup, neither here nor offsite: $list - the folder is a btrfs subvolume, which a snapshot leaves out. Shut the VM or app down, rename the folder and copy everything into a new one with the old name, on the same pool or disk. The copy may need as much room as the disk's full size. Start it and run a backup. Delete the old folder only once this warning is gone. The steps are in the help on Mr. Backupsy's page"
+                t="Not in the backup, neither here nor offsite: $list - the folder is a btrfs subvolume, which a snapshot leaves out. To get it into the backup, shut down the VM or app that uses it, rename the folder and copy everything into a new one with the old name, on the same pool or disk. The copy may need as much room as the disk's full size. Then start the VM or app and run a backup. The old folder stays named here until it is deleted. Delete it only once everything is in the new one and the VM or app runs with it, a backup has run without errors, and the new one is named neither here nor in its share's details. The steps are in the help on Mr. Backupsy's page"
                 if [[ "$1" == "drift" ]]; then drift_add warn "$t" not_held_subvol "" list="$list"
                 else warn_code not_held_subvol "$t" list="$list"; fi ;;
         esac

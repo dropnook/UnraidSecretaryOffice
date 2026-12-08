@@ -14249,7 +14249,7 @@ function testBackupMountNames(): void
  * (one left out on purpose, one in an ordinary folder), appdata, names with blanks, nested ones, Docker's layers, an empty one,
  * a share that is off, one read live, one that is a subvolume itself. Then: the list and the one warning, the same while the disk
  * sleeps or btrfs doesn't answer (an SSD never sleeps, nor does a disk just snapshotted), gone once the folder is an ordinary one —
- * the renamed old one isn't warned of. How a VM is treated: testBackupUnheldVms().
+ * the renamed old one stays named until it is deleted. How a VM is treated: testBackupUnheldVms().
  */
 function testBackupUnheld(): void
 {
@@ -14348,28 +14348,35 @@ function testBackupUnheld(): void
     $say('drift');
     same('unheld: … and nothing known from before — the VMs at least', [$want[1], $want[2], $want[4]], $items());
     unlink("$tmp/broken");
-    // the way out, half gone: app1 renamed, nothing at its old place yet — still said; then an ordinary folder is there — the old
-    // one stays in the list, with its place from before, but isn't warned of, also while the disk sleeps; a subvolume of that name: said
+    // the way out: both renamed, nothing at the old places yet; then ordinary folders there with one file each — whether that is a
+    // whole copy nobody knows, so the renamed ones stay named until they are deleted, the new ones never are (review N1)
     $say('drift');
-    $uuid = ['appdata/app1-old' => md5('fast/appdata/app1')];
-    $subs = ['fast' => ['appdata/app1-old'], 'disk1' => ['films/a/b']];
-    exec('mv ' . escapeshellarg("$tmp/mnt/fast/appdata/app1") . ' ' . escapeshellarg("$tmp/mnt/fast/appdata/app1-old"));
+    $uuid = ['appdata/app1-old' => md5('fast/appdata/app1'), 'domains/Debian-alt' => md5('fast/domains/Debian')];
+    $subs = ['fast' => ['domains/Debian-alt', 'appdata/app1-old'], 'disk1' => ['films/a/b']];
+    foreach (['appdata/app1' => 'appdata/app1-old', 'domains/Debian' => 'domains/Debian-alt'] as $from => $to) {
+        rename("$tmp/mnt/fast/$from", "$tmp/mnt/fast/$to");
+    }
     $write();
     $only = fn (string $d): string => preg_match('/^list=(.*)$/m', $d, $m) ? $m[1] : '';
     $way = [$only($say('drift'))];
-    @mkdir("$tmp/mnt/fast/appdata/app1");
+    foreach (['appdata/app1', 'domains/Debian'] as $d) {
+        @mkdir("$tmp/mnt/fast/$d");
+        file_put_contents("$tmp/mnt/fast/$d/vdisk1.img", 'half');
+    }
     $way[] = $only($say('drift'));
-    touch("$tmp/mnt/fast/appdata/app1/vdisk1.img");
-    $way[] = $only($say('drift'));
-    $old = array_values(array_filter(json_decode((string) file_get_contents("$tmp/state/unheld.json"), true)['items'], fn ($i) => $i['reason'] === 'old'));
+    $vm = $ask('vm_unheld Debian || vm_in_snap Debian && echo held');
     touch("$tmp/broken");
     $way[] = $only($say('drift'));
     unlink("$tmp/broken");
-    $subs['fast'][] = 'appdata/app1';
+    $run = $say('warn');
+    same('unheld: the way out — the renamed folders are named, whatever lies at the old places, also while btrfs doesn\'t answer; the VM itself is in the snapshot again',
+        [array_fill(0, 3, 'appdata/app1-old, domains/Debian-alt, films/a/b'), "held\n", 1], [$way, $vm, substr_count($run, "not_held_subvol\x1flist=appdata/app1-old, domains/Debian-alt, films/a/b\n")], $run);
+    same('unheld: … a subvolume keeps its uuid in the list when it is renamed', [['app1-old', md5('fast/appdata/app1')], ['Debian-alt', md5('fast/domains/Debian')]],
+        array_map(fn ($i) => [$i['path'], $i['id']], array_slice(json_decode((string) file_get_contents("$tmp/state/unheld.json"), true)['items'], 0, 2)));
+    exec('rm -rf ' . escapeshellarg("$tmp/mnt/fast/domains/Debian-alt") . ' ' . escapeshellarg("$tmp/mnt/fast/appdata/app1-old"));
+    $subs = ['fast' => [], 'disk1' => ['films/a/b']];
     $write();
-    $way[] = $only($say('drift'));
-    same('unheld: the way out — the renamed folder is said until an ordinary one with something in it is at its old place', ['appdata/app1-old, films/a/b', 'appdata/app1-old, films/a/b', 'films/a/b', 'films/a/b', 'appdata/app1, appdata/app1-old, films/a/b'], $way);
-    same('unheld: … then it is the old one, and the list says of what', [['appdata', 'app1-old', 'appdata/app1']], array_map(fn ($i) => [$i['share'], $i['path'], $i['first']], $old));
+    same('unheld: … the old ones deleted — gone from the list', 'films/a/b', $only($say('drift')));
     $uuid = [];
     // the remedy: ordinary folders of the same names; more than five — the rest counted
     $subs = ['fast' => array_map(fn ($i) => "appdata/x$i", range(1, 7)), 'disk1' => []];
@@ -22143,6 +22150,17 @@ function testRestoreSnapsHold(): void
     $memo = &rsHoldsMemo();
     $memo['holds'] = [];
     unset($memo);
+    // a snapshot that can't be read now: «no», but never remembered — once it can be read, what it holds counts
+    $no = [rsHoldsIn('fastz/zzapp@later|/x', "$mnt/later", "$mnt/later/x")];
+    $put("$mnt/later/x/file", 'x');
+    clearstatcache();
+    $no[] = rsHoldsIn('fastz/zzapp@later|/x', "$mnt/later", "$mnt/later/x");
+    $no[] = rsHoldsIn('fastz/zzapp@later|/y', "$mnt/later", "$mnt/later/y");
+    $put("$mnt/later/y/file", 'y');
+    clearstatcache();
+    $no[] = rsHoldsIn('fastz/zzapp@later|/y', "$mnt/later", "$mnt/later/y");
+    same('restore snaps: a «no» is remembered only of a snapshot that could be read', [false, true, false, false], $no);
+    exec('rm -rf ' . escapeshellarg("$mnt/later"));
     // a moment of the share that doesn't hold the folder, asked for by its id (a browse of the share): said, not unknown
     $c = $ctx;
     same('restore snaps: a moment of the share without the folder — «holds nothing of it»', ['restore_not_in_snapshot'],
@@ -74255,19 +74273,19 @@ function testBackupTruthProtection(): void
         [[['yes', true], ['yes', false]], [['yes', true], ['yes', false]], [['yes', false], ['yes', false]], [['yes', false], ['yes', false]]], $got);
     // engine 2.86.3 (state/unheld.json): what no snapshot can hold is not protected, whatever its share's copies say
     file_put_contents("$tmp/data/state/unheld.json", json_encode(['v' => 1, 'time' => 1, 'items' => [['reason' => 'subvol', 'base' => 'fast', 'share' => 'appdata', 'path' => 'web', 'vms' => ['Debian', 7]],
-        ['reason' => 'old', 'base' => 'fast', 'share' => 'media', 'path' => 'x-old', 'vms' => [], 'id' => 'u', 'first' => 'media/x'], ['reason' => 'subvol', 'share' => 'appdata'], 'odd']]));
+        ['reason' => 'subvol', 'base' => 'fast', 'share' => 'media', 'path' => 'x-old', 'vms' => [], 'id' => 'u'], ['reason' => 'subvol', 'share' => 'appdata'], 'odd']]));
     $un = backupTruth("$tmp/data")['unheld'];
-    same('truth unheld: read in its shape, the summary carries it', [[['reason' => 'subvol', 'share' => 'appdata', 'path' => 'web', 'vms' => ['Debian']], ['reason' => 'old', 'share' => 'media', 'path' => 'x-old', 'vms' => [], 'first' => 'media/x']], $un], [$un, backupTruthSummary(backupTruth("$tmp/data"), $s)['unheld']]);
+    same('truth unheld: read in its shape, the summary carries it', [[['reason' => 'subvol', 'share' => 'appdata', 'path' => 'web', 'vms' => ['Debian']], ['reason' => 'subvol', 'share' => 'media', 'path' => 'x-old', 'vms' => []]], $un], [$un, backupTruthSummary(backupTruth("$tmp/data"), $s)['unheld']]);
     same('truth unheld: the folder and what is in it — not backed up, no partner; a name that only begins alike — as before; the share above it — its level, «not all of it»',
         [['none', 'offsite', ['not_held'], [], []], ['none', 'offsite', ['not_held'], [], []], ['offsite', 'offsite', [], ['Vault'], []], ['offsite', 'offsite', ['held_partly'], ['Vault'], []]],
         array_map(fn ($p) => $info($p, $truth(['unheld' => $un])), ['/mnt/user/appdata/web', '/mnt/fast/appdata/web/x', '/mnt/user/appdata/web2', '/mnt/user/appdata']));
-    same('truth unheld: a renamed old folder — itself not in the backup, its share isn\'t called incomplete for it', ['not_held', null, null],
+    same('truth unheld: a renamed old folder — not in the backup, its share not all of it, the new folder beside it is', ['not_held', 'held_partly', null],
         [backupUnheld($un, 'media', 'x-old/a'), backupUnheld($un, 'media', ''), backupUnheld($un, 'media', 'x')]);
     same('truth unheld: the words in all five languages', [], array_values(array_filter(['en', 'de', 'it', 'fr', 'es'], function ($l) {
         $w = json_decode((string) file_get_contents(OFFICE_DIR . "/public/lang/$l.json"), true);
         $b = json_decode((string) file_get_contents(OFFICE_DIR . "/public/desks/backup/lang/$l.json"), true);
         return !isset($w['protect.why.not_held'], $w['protect.why.held_partly'], $w['protect.why_text.not_held'], $w['protect.why_text.held_partly'], $b['notify_item.not_held_subvol'], $b['setup.vm_cannot.subvol'], $b['help.subvol'], $b['help.subvol_text'],
-                $b['pd.unheld'], $b['pd.unheld_hint'], $b['pd.unheld_old'], $b['pd.unheld_old_hint'])
+                $b['pd.unheld'], $b['pd.unheld_hint'])
             || !str_contains($b['warn_code.not_held_subvol'], $b['help.subvol']) || !str_contains($b['warn_code.not_held_subvol'], $w['common.page_help'])
             || $b['warn_code.not_held_subvol'] !== $b['drift_code.not_held_subvol'] || !str_contains($b['warn_code.not_held_subvol'], '{list}');
     })));
@@ -74306,12 +74324,12 @@ const b = OFFICE_DESK_TESTS.backup;
 const t = { held: false, gone: false, stuck: null, away: null };
 console.log(JSON.stringify([b.kopiaTruth({ ...t, dockerOff: true }, { ok: true, good: 1 }).why, b.kopiaTruth(t, { ok: true, good: 1 }).why,
   b.levelTruth('local', { ...t, runs: 2, noSnaps: new Set(), cleared: 2600 }, 'appdata', null), b.levelTruth('local', { ...t, runs: 2, noSnaps: new Set(), cleared: null }, 'appdata', null).level,
-  [['appdata'], ['appdata/web/x'], ['appdata/web2', 'media'], []].map((p) => b.heldPartly({ level: 'offsite', why: [] }, { unheld: [{ share: 'appdata', path: 'web' }, { reason: 'old', share: 'media', path: 'x-old' }] }, p).why.length),
+  [['appdata'], ['appdata/web/x'], ['appdata/web2', 'media'], []].map((p) => b.heldPartly({ level: 'offsite', why: [] }, { unheld: [{ share: 'appdata', path: 'web' }, { share: 'media', path: 'x-old' }] }, p).why.length),
   [false, true].map((unheld) => { b.setState({ shares: [], items: [] }); return b.vmLevel({ name: 'v', snap: 'yes', unheld, mode: 'snapshot', own: [], share_mode: 'kopia', disks: [] }, true); })]));
 JS);
         $raw = (string) shell_exec(escapeshellarg($node) . ' ' . escapeshellarg("$tmp/k.js") . ' ' . escapeshellarg(OFFICE_WEB . '/desks/backup/desk.js') . ' 2>&1');
         same('truth L9: Mr. Backupsy\'s rows - kopia_docker_off with Docker switched off, nothing without; cleared: no local level (the agent\'s code)',
-            ['kopia_docker_off', null, ['level' => 'none', 'set' => 'local', 'why' => ['cleared'], 'since' => null], 'local', [1, 1, 0, 0], ['offsite', 'none']], json_decode($raw, true) ?? $raw);
+            ['kopia_docker_off', null, ['level' => 'none', 'set' => 'local', 'why' => ['cleared'], 'since' => null], 'local', [1, 1, 1, 0], ['offsite', 'none']], json_decode($raw, true) ?? $raw);
         check('truth cleared: … his truth() takes it from the summary', str_contains((string) file_get_contents(OFFICE_WEB . '/desks/backup/desk.js'), "cleared: typeof t.cleared === 'number'"));
         check('truth L9: … his truth() takes it from the summary', str_contains((string) file_get_contents(OFFICE_WEB . '/desks/backup/desk.js'), 'dockerOff: t.docker_off === true'));
     }

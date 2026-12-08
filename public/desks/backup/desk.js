@@ -1321,7 +1321,7 @@ function levelTruth(set, t, share, last) {
 }
 /** A row whose share or folders hold something no snapshot can hold (engine 2.86.3): said beside its level */
 function heldPartly(lt, t, paths) {
-  const hit = paths.some((p) => t.unheld.some((u) => { if (u.reason === 'old') return false; const x = `${u.share}/${u.path}/`; return x.startsWith(p + '/') || (p + '/').startsWith(x); }));
+  const hit = paths.some((p) => t.unheld.some((u) => { const x = `${u.share}/${u.path}/`; return x.startsWith(p + '/') || (p + '/').startsWith(x); }));
   return hit && lt.level && lt.level !== 'none' ? { ...lt, why: [...lt.why, 'held_partly'] } : lt;
 }
 /** A share's newest Kopia result as the state keeps it ({ok, good, time}) — the flash's own, the backup place's */
@@ -1898,11 +1898,9 @@ function protectionDetail(s, kopiaOn) {
   if (s.method !== 'live' && fs.includes('btrfs') && set.btrfs_days) localParts.push(T('local.btrfs', { n: Number(set.btrfs_days) }));
   add(T('pd.local'), localParts.length ? localParts.join(' · ') : el('span', 'role', T('local.none')));
   if (s.excluded.length) add(T('pd.excluded'), rules(s.excluded));
-  // every folder in it no snapshot can hold (the warning names five), and the old ones the way out leaves behind
+  // every folder in it no snapshot can hold (the warning names five)
   const un = truth().unheld.filter((u) => !s.flash && u.share === s.name);
-  const gone = un.filter((u) => u.reason !== 'old');
-  if (gone.length) add(T('pd.unheld'), rules(gone.map((u) => u.path)), ' ', el('span', 'role', T('pd.unheld_hint')));
-  un.filter((u) => u.reason === 'old').forEach((u) => add(T('pd.unheld_old'), el('code', '', u.path), ' ', el('span', 'role', T('pd.unheld_old_hint', { first: u.first }))));
+  if (un.length) add(T('pd.unheld'), rules(un.map((u) => u.path)), ' ', el('span', 'role', T('pd.unheld_hint')));
 
   if (s.mode === 'kopia' && kopiaOn) {
     const pol = policyOf(s);

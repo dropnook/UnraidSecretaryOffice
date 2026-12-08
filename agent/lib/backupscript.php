@@ -578,7 +578,7 @@ function backupUnheld(array $unheld, string $share, string $rel): ?string
             if (under($rel, $u['path'])) {
                 return 'not_held';
             }
-            $partly = $u['reason'] !== 'old' && ($rel === '' || under($u['path'], $rel)) ? 'held_partly' : $partly;      // old: a copy the user still has to delete
+            $partly = $rel === '' || under($u['path'], $rel) ? 'held_partly' : $partly;
         }
     }
     return $partly;
@@ -938,8 +938,7 @@ function backupTruth(?string $data = null, string $sharesIni = OFFICE_SHARES_INI
     foreach ($unheld['items'] ?? [] as $u) {
         if (is_array($u) && is_string($u['reason'] ?? null) && is_string($u['share'] ?? null) && is_string($u['path'] ?? null) && $u['share'] !== '' && $u['path'] !== '') {
             $t['unheld'][] = ['reason' => $u['reason'], 'share' => $u['share'], 'path' => $u['path'],
-                              'vms' => array_values(array_filter(is_array($u['vms'] ?? null) ? $u['vms'] : [], 'is_string'))]
-                + ($u['reason'] === 'old' ? ['first' => is_string($u['first'] ?? null) ? $u['first'] : ''] : []);
+                              'vms' => array_values(array_filter(is_array($u['vms'] ?? null) ? $u['vms'] : [], 'is_string'))];
         }
     }
     $cleared = backupLetGoCleared($letgo, $journals);
