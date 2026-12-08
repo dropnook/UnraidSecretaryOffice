@@ -560,6 +560,9 @@ function testUsbWriteCuts(): void
             $w->same("usb write: ... $where ($how)", $s);
             $r = $w->night();
             $u = $w->unit('Shares/Fotos');
+            if (str_contains($where, 'clone') || str_contains($where, 'rsync')) {
+                same("usb write: ... a half clone is thrown away, a half copy goes on", str_contains($where, 'rsync'), str_contains($r['out'], 'goes on where an earlier run was cut off'), $w->log);
+            }
             same("usb write: ... the next night is right and leaves nothing behind", ['ok', '', [], []], [$r['result'], $w->diff("Shares/Fotos/{$r['state']}", 'maple/Fotos'), $u['rest'], array_diff($u['states'], $u['records'])], $w->log);
             $w->same("usb write: ... and the night after it", $s);
         }
@@ -642,8 +645,9 @@ function testUsbWriteRefused(): void
         'the sync before the commit stalls' => ['sync() { if [[ "$1" == -f && "$FL_PHASE" == "" && -n "$FU_PRINT" ]]; then exec sleep 300; fi; command sync "$@"; }', $short, 'disk_error', 0, 'does not answer', false],
         'the sync before the commit says no' => [$once('"$FL_PHASE" == ""'), [], 'disk_error', 0, 'did not keep', false],
         'the checkpoint\'s sync says no' => ['rsync() { command rsync "$@"; sleep 5; }; ' . $once('"$FL_PHASE" == copy'), ['UB_FILES_CHECKPOINT' => 1], 'disk_error', 0, 'did not keep', false],
-        'the checkpoint stalls' => ['rsync() { command rsync "$@"; sleep 8; }; _fl_checkpoint() { exec sleep 300; }', $short + ['UB_FILES_CHECKPOINT' => 1], 'disk_error', 0, 'does not answer', false],
+        'the checkpoint stalls' => ['rsync() { command rsync "$@"; sleep 8; }; _fl_checkpoint() { exec sleep 300; }', ['UB_FILES_CHECKPOINT' => 1, 'UB_FILES_STALL' => 900] + $short, 'disk_error', 0, 'does not answer', false],
         'the room can\'t be asked (stat hangs)' => ['rsync() { sleep 4; command rsync "$@"; }; _fl_free() { [[ "$FL_PHASE" != copy ]] || exec sleep 300; stat -f -c "%S %b %a" -- "$1" >"$2"; echo none >>"$2"; }', $short, 'disk_error', 0, 'does not answer', true],
+        'the room can\'t be asked, and the question can\'t be ended' => ['rsync() { sleep 4; command rsync "$@"; }; _ub_left_kill() { UB_LEFT_PID="$1"; return 125; }; _fl_free() { [[ "$FL_PHASE" != copy ]] || exec sleep 302; stat -f -c "%S %b %a" -- "$1" >"$2"; echo none >>"$2"; }', $short, 'disk_error', 0, 'does not answer', false],
         'the record can\'t be written' => ['eval "$(declare -f _fl_commit | sed "s#_fl_put #false \\&\\& _fl_put #")"', [], 'disk_error', 0, 'did not keep', false],
         'the rename does nothing and says 0' => ['mv() { if [[ "$*" == *"/.uso/neu "* ]]; then return 0; fi; command mv "$@"; }', [], 'disk_error', 0, 'did not keep', false],
         'the last sync of the step says no' => [$once('"$2" == -- && "$ST_TGT_CUR" == ""'), [], 'disk_error', 2, 'did not keep', false],
@@ -710,6 +714,7 @@ function testUsbWriteFull(): void
     $u = $w->unit('Shares/Fotos');
     same('usb write: the disk gets full while it copies - ended in time, the unit has no new state, its unfinished copy is deleted, the older states stay', ['failed', 'full', 3, []],
         [$r['result'], $r['why'], count($u['states']), $u['rest']], $w->log);
+    check('usb write: ... in time is: before a write was refused, the reserve was not needed', !str_contains($w->log, 'No space left') && !str_contains($r['out'], 'reserve kept for deleting is used') && trim($w->disk('ls -A | grep -c reserve')) === '1', $w->log);
     check('usb write: ... the message names what is no longer backed up and still on it', (bool) preg_match('/item target_full .*mode=files gone=Shares\/Alt/', $r['out']), $r['out']);
     $w->same('usb write: ... full', $s);
     // really full (no look in time): the writes themselves fail
@@ -822,7 +827,8 @@ function testUsbWriteStops(): void
         // [pre, result, why, the disk may be unplugged, the copy that stays is clean, the session closed]
         'the array is stopped while it copies' => [$while($stopping), 'aborted', 'yes', false, true, false],
         'stopped by hand while it copies' => [$while('kill -TERM "$ENGINE"'), 'aborted', 'yes', true, true, true],
-        'the disk is pulled while it copies' => [$while($gone), 'failed', 'yanked', false, false, false],
+        // slower: what is read from the server's memory would go on for minutes - the look ends it, not rsync's own end
+        'the disk is pulled while it copies' => [str_replace('bwlimit=3000', 'bwlimit=100', $while($gone)), 'failed', 'yanked', false, false, false],
         // in the middle of something short: ended, never left to go on beside what comes next, and nobody knows what it did
         'stopped by hand in the middle of the commit' => ['eval "$(declare -f _fl_commit | sed "1s/.*/real_commit()/")"; _fl_commit() { [[ "$*" == *Fotos* ]] || { real_commit "$@"; return; }; kill -TERM "$ENGINE"; exec sleep 300; }', 'aborted', 'yes', false, false, false],
         'the array is stopped while the disk is written out' => ['sync() { if [[ "$1" == -f && "$FL_PHASE" == "" && -n "$FU_PRINT" && "$FU_DIR" == *Fotos ]]; then ' . $stopping . '; exec sleep 300; fi; command sync "$@"; }', 'aborted', 'yes', false, false, false],
@@ -978,8 +984,8 @@ function testUsbWriteMissed(): void
     $bad(['Fotos/a/2', 'Fotos/a/3']);
     $had = count($w->unit('Shares/Fotos')['states']);
     $w->src('head -c 100001 /dev/urandom >a/2; head -c 100001 /dev/urandom >a/3');
-    foreach (['more than the limit can\'t be read' => ['', ['UB_FILES_MISSED' => 1]], 'an error on the disk\'s side' => ['rsync() { command rsync "$@"; echo "rsync: [receiver] write failed on \"x\": Input/output error (5)" >&2; return 23; }', []],
-              'a word of rsync\'s nobody knows' => ['rsync() { command rsync "$@"; echo "something odd" >&2; return 23; }', []], 'rsync says 23 and names nothing' => ['rsync() { command rsync "$@" 2>/dev/null; return 23; }', []],
+    foreach (['more than the limit can\'t be read' => ['', ['UB_FILES_MISSED' => 1]], 'an error on the disk\'s side' => ['rsync() { command rsync "$@"; rc=$?; [[ "$1" != -n ]] || return $rc; echo "rsync: [receiver] write failed on \"x\": Input/output error (5)" >&2; return 23; }', []],
+              'a word of rsync\'s nobody knows' => ['rsync() { command rsync "$@"; rc=$?; [[ "$1" != -n ]] || return $rc; echo "something odd" >&2; return 23; }', []], 'rsync says 23 and names nothing' => ['rsync() { command rsync "$@" 2>/dev/null; return 23; }', []],
               'the second look names something else' => ['rsync() { if [[ "$1" == -n ]]; then command rsync "$@"; rc=$?; echo ">f..t...... a/7"; return $rc; fi; command rsync "$@"; }', []],
               'rsync killed half way' => ['rsync() { command rsync "$@"; return 20; }', []]] as $what => [$pre, $env]) {
         $bad(['Fotos/a/2', 'Fotos/a/3']);
