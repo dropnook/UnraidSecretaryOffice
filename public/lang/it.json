@@ -124,7 +124,7 @@
   "protect.why_text.no_snaps": "Il suo file system (XFS o un disco dell'array) non supporta snapshot — il backup non ne ha una copia locale.",
   "protect.why_text.vm_no_snap": "Nessuno snapshot può cogliere ora il disco di questa VM (un file del disco non trovato, un intero dispositivo come disco o un file system senza snapshot) — uno snapshot più vecchio può averlo ancora.",
   "protect.why_text.kopia_held": "Lo storage fuori sede è improvvisamente vuoto — il backup non vi manda più nulla finché non hai controllato.",
-  "protect.why_text.part_missing": "Una sua parte non c'è (un dataset bloccato, un pool o un disco mancante). Finché non torna non si salva niente di nuovo; i backup precedenti restano. Quale parte, lo dice la pagina del Signor Backupsi.",
+  "protect.why_text.part_missing": "Una sua parte manca o non si può leggere (un dataset bloccato, un pool o un disco). Finché è così non si salva niente di nuovo; i backup precedenti restano. Quale parte, lo dice la pagina del Signor Backupsi.",
   "time.just_now": "proprio ora",
   "time.days_hours": "{d} g {h} h",
   "time.hours_minutes": "{h} h {m} min",

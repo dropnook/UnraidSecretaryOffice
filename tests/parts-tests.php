@@ -66,7 +66,8 @@ function partsFixture(string $tag, array $o = []): array
             $mounts .= '/dev/md' . substr(basename($d), 4) . "p1 $d xfs rw 0 0\n";
         }
         foreach (['maple', 'hazel', 'disk1', 'disk2'] as $d) {
-            $disks .= "[\"$d\"]\nname=\"$d\"\nid=\"" . (in_array($d, $st->empty ?? [], true) ? '' : "WDC_$d") . "\"\nspundown=\"" . (isset($st->sleep[$d]) ? 1 : 0) . "\"\n";
+            $disks .= "[\"$d\"]\nname=\"$d\"\nid=\"" . (in_array($d, $st->empty ?? [], true) ? '' : "WDC_$d") . "\"\ndevice=\"" . (isset($st->nodev[$d]) ? '' : 'sdx') . "\"\nspundown=\""
+                . (isset($st->sleep[$d]) ? 1 : 0) . "\"\nfsStatus=\"" . ($st->fs[$d] ?? 'Mounted') . "\"\n";
         }
         file_put_contents("$fake/zfs.txt", $list);
         file_put_contents("$fake/mounts", $mounts . "shfs $mnt/user fuse.shfs rw 0 0\n");
@@ -132,7 +133,10 @@ SH);
     file_put_contents("$tmp/bin/zfs", <<<'SH'
 #!/bin/bash
 case "$1" in
-  list) if [[ "$*" == *'-t snapshot'* ]]; then
+  list) if [[ "$*" == *'-o name,guid '* ]]; then      # named snapshots with their guid: snapguid's (a copy has the original's), else one of their own
+          for a in "$@"; do [[ "$a" == *@* ]] && grep -Fxq -- "$a" "$FAKE/snaps.txt" || continue
+            g="$(awk -F'\t' -v a="$a" '$1 == a { print $2 }' "$FAKE/snapguid" 2>/dev/null)"; printf '%s\t%s\n' "$a" "${g:-$(cksum <<<"$a" | cut -d' ' -f1)}"; done
+        elif [[ "$*" == *'-t snapshot'* ]]; then
           if [[ "$*" == *'-d 1'* ]]; then grep "^${@: -1}@" "$FAKE/snaps.txt"
           elif [[ "$*" == *' -r '* ]]; then grep "^${@: -1}[/@]" "$FAKE/snaps.txt"
           else cat "$FAKE/snaps.txt"; fi
@@ -209,6 +213,18 @@ SH));
     $status = fn () => json_decode((string) @file_get_contents("$data/state/status.json"), true) ?: [];
     $f = ['tmp' => $tmp, 'mnt' => $mnt, 'data' => $data, 'fake' => $fake, 'clock' => $clock, 'env' => $env, 'st' => $st, 'put' => $put,
           'settings' => $settings, 'write' => $write, 'run' => $run, 'status' => $status,
+          // a run traced by bash itself (PS4: the functions it is in) → what parts.sh looked at below $path: every test and command
+          'traced' => function (string $path, string $args = '') use ($env, $clock, $write, $tag, $fake, $mnt): array {
+              $write();
+              testsClockRun($clock);
+              @unlink("$fake/trace");
+              file_put_contents("$fake/trace.env", "exec 17>>'$fake/trace'; BASH_XTRACEFD=17; PS4='+\${FUNCNAME[*]-}|'; set -x\n");
+              [, $o, $e] = runEnv(array_merge(['bash', OFFICE_DIR . '/backup/backup.sh'], $args === '' ? [] : explode(' ', $args)), ['BASH_ENV' => "$fake/trace.env"] + $env, 170);
+              testsClockRan("parts $tag", $o . $e);
+              $looks = preg_grep('#^\++(?:\S+ )*parts_\w+(?: \S+)*\|(?:\[\[ .*-[a-hkprstuwxGLNOS] |(?:timeout \d+ )?(?:find|stat|ls|cat|du|cp|wc|head|test|readlink|zfs) ).*' . preg_quote("$mnt/$path", '#') . '(?:/|\b)#',
+                  @file("$fake/trace", FILE_IGNORE_NEW_LINES) ?: []);
+              return [array_values($looks), $o . $e, (string) @filesize("$fake/trace")];
+          },
           'night' => fn () => testsClockSet($clock, testsClockNight($clock) - 60),
           'errs' => function () use ($status): array {
               $s = $status();
@@ -311,10 +327,9 @@ function testPartsFaults(): void
     [, $out] = $run();
     same('parts: two good runs', ['ok', 0, 0, []], $errs(), $out);
     $n = $f['notes']();
-    same('parts: the notes - per share the pools and disks with a file of it, the dataset\'s guid, sample files with size and time, this server\'s sign',
-        [1, ['hazel', 'maple'], (string) crc32('hazel/two'), ['h1', 'sub/h2'], [strlen("content of hazel/two/h1\n"), filemtime("$mnt/hazel/two/h1")], ['disk1'], ['maple'], true, '0600'],
-        [$n['v'] ?? null, (function ($k) { sort($k); return $k; })(array_keys($n['shares']['two']['on'] ?? [])), $n['shares']['two']['on']['hazel']['g'] ?? null, array_column($n['shares']['two']['on']['hazel']['s'] ?? [], 2),
-         array_slice($n['shares']['two']['on']['hazel']['s'][0] ?? [], 0, 2), array_keys($n['shares']['plain']['on'] ?? []), $n['paths']['appdata/pg'] ?? null,
+    same('parts: the notes - per share the pools and disks with a file of it, the dataset\'s guid, this server\'s sign',
+        [1, ['hazel', 'maple'], (string) crc32('hazel/two'), 2, ['disk1'], ['maple'], true, '0600'],
+        [$n['v'] ?? null, (function ($k) { sort($k); return $k; })(array_keys($n['shares']['two']['on'] ?? [])), $n['shares']['two']['on']['hazel']['g'] ?? null, $n['shares']['two']['on']['hazel']['n'] ?? null, array_keys($n['shares']['plain']['on'] ?? []), $n['paths']['appdata/pg'] ?? null,
          (bool) preg_match('/^[0-9a-f]{16}$/', $n['sign']['flash'] ?? '') && (bool) preg_match('/^[0-9a-f]{16}$/', $n['sign']['hw'] ?? '') && !str_contains(json_encode($n), '0781'),
          substr(sprintf('%o', fileperms("$data/state/parts.json")), -4)]);
 
@@ -335,6 +350,18 @@ function testPartsFaults(): void
          ($results()['local']['share:kids']['result'] ?? '') . ':' . ($results()['local']['share:kids']['code'] ?? ''), ($results()['kopia']['kids']['result'] ?? '') . ':' . ($results()['kopia']['kids']['code'] ?? '')]);
     check('parts locked child: results.json keeps the time of its last good copy', ($results()['kopia']['kids']['good'] ?? 0) > 0 && $results()['kopia']['kids']['good'] < $s['started'], json_encode($results()['kopia']['kids'] ?? null));
     check('parts locked child: the notification names it', str_contains((string) file_get_contents("$fake/notify.log"), 'maple/kids/secret'), (string) file_get_contents("$fake/notify.log"));
+    // the notification's short words, cut at 80 bytes: the cause first, in every language
+    $many = 'Dokumente, Familienfilme, Fotos, Musik, Nextcloud, Projekte, Rechnungen, Steuern';
+    $lost = [];
+    foreach (['en', 'de', 'it', 'fr', 'es'] as $l) {
+        foreach (['gone', 'locked', 'unmounted', 'unreadable'] as $w) {
+            [, $o, $e] = runEnv(['bash', '-c', 'source ' . escapeshellarg(OFFICE_DIR . '/backup/lib/common.sh') . ' >/dev/null 2>&1; ub_notify_lang() { echo ' . $l . "; }; err_code part_$w x 'sources=$many' part=cache key=base:cache >/dev/null; ub_run_items; echo \"\$UB_ITEMS_DESC\""], $f['env'], 60);
+            if (!preg_match('/^cache .*Dokumente.*…$/u', trim($o))) {
+                $lost[] = "$l $w: $o$e";
+            }
+        }
+    }
+    same('parts notification: the part that is missing stands first, a long list of shares is what gets cut', [], $lost);
     $f['unlock']('maple/kids/secret');
     [$code, $out] = $run();
     same('parts locked child: unlocked and mounted - the next run goes on by itself, nothing held any more', [0, ['ok', 0, 0, []], '3 3 3', []], [$code, $errs(), $kopia('kids'), $held()], $out);
@@ -379,9 +406,25 @@ function testPartsFaults(): void
     $k = $kopia('two');
     [, $out] = $run();
     same('parts unreadable: a pool that is mounted and can\'t be read', [['errors', 1, 0, ['part_unreadable hazel: two']], $k], [$errs(), $kopia('two')], $out);
+    $acc = fn () => json_decode(trim($run('--part-accept=base:hazel')[1]), true);
+    same('parts unreadable: nobody means a read error - no click, and refused if asked all the same', [false, ['ok' => false, 'why' => 'unreadable']], [$held()[0]['accept'] ?? null, $acc()]);
+    [, $out] = $run();
+    same('parts unreadable: … still held the next night', [['errors', 1, 0, ['part_unreadable hazel: two']], $k], [$errs(), $kopia('two')], $out);
     unlink("$fake/eio");
     [, $out] = $run();
     same('parts unreadable: readable again - the next run goes on', ['ok', 0, 0, []], $errs(), $out);
+
+    // the disk is there, its file system can't be mounted (Unraid: «Unmountable»): the same; the disk taken out: gone, with the click
+    $f['away']('hazel');
+    $st->fs = ['hazel' => 'Unmountable: Unsupported or no file system'];
+    [, $out] = $run();
+    same('parts unmountable: the disk is there and can\'t be mounted - said as unreadable, no click', [['errors', 1, 0, ['part_unreadable hazel: two']], false], [$errs(), $held()[0]['accept'] ?? null], $out);
+    $st->nodev = ['hazel' => 1];
+    [, $out] = $run();
+    same('parts unmountable: … the disk itself not there - gone, with the click', [['errors', 1, 0, ['part_gone hazel: two']], true], [$errs(), $held()[0]['accept'] ?? null], $out);
+    $st->fs = $st->nodev = [];
+    $f['back']('hazel');
+    $run();
 
     // an app with a source of its own: only the app is held, its share goes on (it doesn't hold the app's folder)
     $f['settings']("[app \"pg\"]\nkopia = yes\nfolder = appdata/pg\n");
@@ -426,16 +469,32 @@ function testPartsFaults(): void
     $f['settings']();
     $run();
 
-    // the check (no run) says the same, as an error of the list
-    $f['settings']('', ['two' => "kopia\nlocations = hazel, maple"]);
+    // the check (no run) says the same as an error of its own - never as «changed since the setup»: there is nothing to apply
+    $f['settings']('', ['two' => "kopia\nlocations = hazel, maple", 'plain' => "kopia\nmethod = live"]);
+    $run();
+    $drift = fn () => array_map(fn ($d) => "{$d['level']} {$d['code']}", json_decode((string) @file_get_contents("$data/state/drift.json"), true)['items'] ?? []);
+    @unlink("$fake/notify.log");
+    $run('--check');
+    $base = $drift();
+    $told = (string) @file_get_contents("$fake/notify.log");         // the stand-in's Kopia has no policies: one warning, every time
+    same('parts check: (nothing missing: only that Kopia has no policies)', ['warn kopia_policy_differs'], array_values(preg_grep('/^info /', $base, PREG_GREP_INVERT)));
     $f['lock']('maple/docs');
+    $f['lock']('maple/appdata/pg');
+    $f['lock']('maple/UnraidSecretaryOffice');
     $f['away']('hazel');
+    $f['away']('disk1');
+    @unlink("$fake/notify.log");
     [, $out] = $run('--check');
-    $d = json_decode((string) @file_get_contents("$data/state/drift.json"), true) ?: [];
-    same('parts check: the list has the error, and not «the share is gone», «empty» or «lies elsewhere now» beside it', [['part_gone', 'part_locked']],
-        [array_values(array_filter(array_column($d['items'] ?? [], 'code'), fn ($c) => str_starts_with((string) $c, 'part_') || in_array($c, ['share_gone', 'share_empty', 'share_moved', 'source_part_unsnapped'], true)))], $out . json_encode($d));
-    $f['unlock']('maple/docs');
+    same('parts check: five parts missing (the backup place too) - five errors of the check, nothing new in the list «changed since the setup», not a word more sent as «setup out of date»',
+        [['errors', 5, ['part_gone disk1: plain', 'part_gone hazel: two', 'part_locked maple/UnraidSecretaryOffice: UnraidSecretaryOffice', 'part_locked maple/appdata/pg: appdata', 'part_locked maple/docs: docs']], [], $told, 5],
+        [(fn ($e) => [$e[0], $e[1], $e[3]])($errs()), array_values(array_diff($drift(), $base)), (string) @file_get_contents("$fake/notify.log"), count($held())], $out);
+    foreach (['maple/docs', 'maple/appdata/pg', 'maple/UnraidSecretaryOffice'] as $n) {
+        $f['unlock']($n);
+    }
     $f['back']('hazel');
+    $f['back']('disk1');
+    [, $out] = $run('--check');
+    same('parts check: all back - the page\'s file empty without a run', [[], $base], [$held(), $drift()], $out);
     $f['settings']();
 
     // the backup place's own dataset: the run ends before anything is stopped, nothing is written into the empty folder
@@ -534,13 +593,14 @@ function testPartsNotStopped(): void
     $drop('maple/docs/out');
     $f['settings']();
     $run();
-    // moved: everything that lay on hazel lies on maple now, hazel taken out on the same day
+    // moved, the proper way: everything that lay on hazel lies on maple now, a run sees hazel without files, then it is taken out
     rename("$mnt/hazel/two/h1", "$mnt/maple/two/h1");
     rename("$mnt/hazel/two/sub", "$mnt/maple/two/sub");
+    $run();
     $f['away']('hazel');
     @unlink("$tmp/boot/config/pools/hazel.cfg");
     [, $out] = $run();
-    same('not stopped: a share moved to another pool, the old pool taken out the same day - the share is whole', [$ok, '3'], [$errs(), $last('two')], $out);
+    same('not stopped: a share moved to another pool, the old pool taken out after a run - the share is whole', [$ok, '3'], [$errs(), $last('two')], $out);
     same('not stopped: … the old pool is out of the notes', ['maple'], array_keys($notes()['shares']['two']['on'] ?? []));
     rename("$tmp/aside/hazel", "$tmp/aside/hazel-old");
     // the mover emptied the pool: there without files - and gone later, when no file was on it any more
@@ -573,10 +633,14 @@ function testPartsNotStopped(): void
     exec('cp -a ' . escapeshellarg("$mnt/disk1") . ' ' . escapeshellarg("$mnt/disk1.new") . ' && rm -rf ' . escapeshellarg("$mnt/disk1") . ' && mv ' . escapeshellarg("$mnt/disk1.new") . ' ' . escapeshellarg("$mnt/disk1"));
     [, $out] = $run();
     same('not stopped: a disk replaced', [$ok, '2'], [$errs(), $last('plain')], $out);
-    // its files moved to another disk, the old one taken out
+    // its files on another disk, the old one taken out the same day: one click, then the whole share from there
     rename("$mnt/disk1", "$mnt/disk2");
     [, $out] = $run();
-    same('not stopped: a disk\'s files on another disk now', [$ok, '2', ['disk2']], [$errs(), $last('plain'), array_keys($notes()['shares']['plain']['on'] ?? [])], $out);
+    $a = $errs();
+    $run('--part-accept=base:disk1');
+    [, $out2] = $run();
+    same('not stopped: a disk\'s files on another disk the same day - held once, after the click the whole share', [['errors', 1, 0, ['part_gone disk1: plain']], $ok, '2', ['disk2']],
+        [$a, $errs(), $last('plain'), array_keys($notes()['shares']['plain']['on'] ?? [])], $out . $out2);
 
     // --- another server: the notes (and settings.ini) of an old one - both signs are others
     $f['away']('birch');
@@ -607,30 +671,41 @@ function testPartsDoubt(): void
     $f = partsFixture('doubt', ['general' => "asleep_pools = skip\n"]);
     ['run' => $run, 'errs' => $errs, 'mnt' => $mnt, 'data' => $data, 'tmp' => $tmp, 'fake' => $fake, 'st' => $st, 'notes' => $notes] = $f;
     $held = ['errors', 1, 0, ['part_gone hazel: two']];
-    $copy = fn (string $from, string $to) => exec('mkdir -p ' . escapeshellarg(dirname("$mnt/$to")) . ' && cp -a ' . escapeshellarg($from) . ' ' . escapeshellarg("$mnt/$to"));
     $run();
+    // some of its files lie elsewhere now: a mover stopped half-way, a restore going on - all the same files would look like it too
+    $one = fn (string $share, string $n) => $f['put']("hazel/$share/Movies/$n");
+    foreach (['a', 'b', 'c', 'd'] as $n) {
+        $one('films', $n);
+    }
+    $st->zfs['hazel/films'] = ['mp' => "$mnt/hazel/films", 'can' => 'on', 'guid' => '4242', 'key' => '-', 'on' => true];
+    $f['settings']("[share \"films\"]\nmode = kopia\nkopia_known = *\n");
+    $run();
+    [, $out] = $run();
+    same('doubt: (films, four in one folder on hazel)', [['ok', 0, 0, []], '4 4'], [$errs(), $f['kopia']('films')], $out);
     $f['away']('hazel');
-    $old = "$tmp/aside/hazel/two";
-    $copy("$old/h1", 'maple/two/h1');
-    [, $out] = $run();
-    same('doubt: only one of the noted files lies elsewhere now - held', $held, $errs(), $out);
-    $copy("$old/sub/h2", 'maple/two/sub/h2');
-    touch("$mnt/maple/two/sub/h2", 1700000000);
-    [, $out] = $run();
-    same('doubt: all there, but one of another time - held', $held, $errs(), $out);
-    exec('rm -rf ' . escapeshellarg("$mnt/maple/two/sub") . ' ' . escapeshellarg("$mnt/maple/two/h1"));
-    $copy("$old/h1", 'disk2/two/h1');
-    $copy("$old/sub/h2", 'disk2/two/sub/h2');
-    $st->sleep['disk2'] = 1;
-    @unlink("$fake/finds");
-    [, $out] = $run();
-    same('doubt: moved to a disk that sleeps now - not woken to look, held', [$held, []],
-        [$errs(), array_values(preg_grep('#/disk2/#', @file("$fake/finds", FILE_IGNORE_NEW_LINES) ?: []))], $out);
-    unset($st->sleep['disk2']);
-    [, $out] = $run();
-    same('doubt: … awake the next time - it was moved, the run goes on', ['ok', 0, 0, []], $errs(), $out);
-    exec('rm -rf ' . escapeshellarg("$mnt/disk2"));
+    $k = $f['kopia']('films');
+    $both = ['errors', 1, 0, ['part_gone hazel: films, two']];
+    foreach ([['a'], ['b', 'c'], ['d']] as $step) {
+        foreach ($step as $n) {
+            exec('mkdir -p ' . escapeshellarg("$mnt/maple/films/Movies") . ' && cp -a ' . escapeshellarg("$tmp/aside/hazel/films/Movies/$n") . ' ' . escapeshellarg("$mnt/maple/films/Movies/$n"));
+        }
+        [, $out] = $run();
+        same('doubt: its pool away, files of it on another one now (with ' . end($step) . ') - held, not one state with fewer files', [$both, $k], [$errs(), $f['kopia']('films')], $out);
+    }
+    exec('rm -rf ' . escapeshellarg("$mnt/maple/films"));
     $f['back']('hazel');
+    // the same with a locked dataset, restored into its empty folder
+    $k = $f['kopia']('kids');
+    $f['lock']('maple/kids/secret');
+    exec('cp -a ' . escapeshellarg("$tmp/aside/maple_kids_secret/s1") . ' ' . escapeshellarg("$mnt/maple/kids/secret/s1"));
+    [, $out] = $run();
+    $a = $errs();
+    [, $out2] = $run();
+    same('doubt: a locked dataset, a file of it restored into the empty folder - held, every night', [$x = ['errors', 1, 0, ['part_locked maple/kids/secret: kids']], $x, $k], [$a, $errs(), $f['kopia']('kids')], $out . $out2);
+    $f['unlock']('maple/kids/secret');
+    unset($st->zfs['hazel/films']);
+    exec('rm -rf ' . escapeshellarg("$mnt/hazel/films"));
+    $f['settings']();
     $run();
     // a pool that sleeps through the run (left out): what was noted of it stays, nothing on it is looked at
     $n0 = $notes()['shares']['two']['on']['hazel'] ?? null;
@@ -676,7 +751,7 @@ function testPartsDoubt(): void
     $m = md5_file("$data/state/parts.json");
     [$code, $out] = $run('--dry-run');
     same('dry run: says what is missing, writes neither the notes nor the page\'s file', [true, $m, false],
-        [str_contains($out, 'Not backed up: two - hazel'), md5_file("$data/state/parts.json"), is_file("$data/state/parts-held.json")], $out);
+        [str_contains($out, 'hazel is missing, and files of these were on it: two.'), md5_file("$data/state/parts.json"), is_file("$data/state/parts-held.json")], $out);
     exec('rm -rf ' . escapeshellarg($tmp));
 }
 
@@ -696,6 +771,35 @@ function testPartsAccept(): void
     $ok = ['ok', 0, 0, []];
     $run();
     same('accept: nothing is missing - refused, nothing noted', ['ok' => false, 'why' => 'not_missing'], $acc('base:hazel'));
+    // the part is back, the share isn't backed up any more: the click (or the page's own look) clears the page's file, no run needed
+    $look = fn () => json_decode(trim($run('--part-look')[1]), true);
+    $f['away']('hazel');
+    $f['lock']('maple/kids/secret');
+    $run();
+    $n0 = [file_get_contents("$data/state/parts.json"), $f['status']()['run'] ?? null];
+    same('back: nothing changed - the look leaves the page\'s file alone', [['ok' => true, 'held' => 2, 'solved' => 0], 2], [$look(), count($held())]);
+    $f['unlock']('maple/kids/secret');
+    same('back: unlocked - the look takes it out of the page\'s file, the pool stays', [['ok' => true, 'held' => 1, 'solved' => 1], ['base:hazel']], [$look(), array_column($held(), 'key')]);
+    $f['lock']('maple/docs');
+    same('back: … what is missing only since then waits for a run or the check', [['ok' => true, 'held' => 1, 'solved' => 0], ['base:hazel']], [$look(), array_column($held(), 'key')]);
+    $f['unlock']('maple/docs');
+    $f['back']('hazel');
+    same('back: a click on what is back - nothing to accept, and the page\'s file is empty', [['ok' => false, 'why' => 'not_missing'], [], false], [$acc('base:hazel'), $held(), is_file("$data/state/parts-held.json")]);
+    same('back: … neither a run nor the notes were touched', $n0, [file_get_contents("$data/state/parts.json"), $f['status']()['run'] ?? null]);
+    $f['away']('hazel');
+    $run();
+    $f['settings']('', ['two' => 'off']);
+    same('back: the share isn\'t backed up any more - nothing held for it', [['ok' => true, 'held' => 0, 'solved' => 1], []], [$look(), $held()]);
+    $f['settings']();
+    $run();
+    $lk = fopen("$data/state/lock", 'c');
+    flock($lk, LOCK_EX);
+    $busy = $look();
+    flock($lk, LOCK_UN);
+    fclose($lk);
+    same('back: never while a run holds the lock', [['ok' => false, 'why' => 'busy'], 1], [$busy, count($held())]);
+    $f['back']('hazel');
+    $run();
     $f['away']('hazel');
     $f['lock']('maple/kids/secret');
     $ds = 'ds:' . crc32('maple/kids/secret');
@@ -715,7 +819,7 @@ function testPartsAccept(): void
         [$acc('base:hazel'), isset($notes()['shares']['two']['on']['hazel']), array_column($held(), 'key')]);
     $k = $kopia('kids');
     [, $out] = $run();
-    same('accept: the next run backs the share up without the pool, the dataset\'s share is still held', [['errors', 1, 0, ['part_locked maple/kids/secret: kids']], '3 1', $k],
+    same('accept: the next run backs the share up without the pool, the dataset\'s share is still held', [['errors', 1, 0, ['part_locked maple/kids/secret: kids']], '3 3 1', $k],
         [$errs(), $kopia('two'), $kopia('kids')], $out);
     same('accept: the dataset - accepted', [['ok' => true, 'key' => $ds, 'name' => 'maple/kids/secret'], []], [$acc($ds), $held()]);
     $snaps = $f['snaps']('maple/kids/secret');
@@ -818,13 +922,43 @@ function testPartsOffice(): void
     $i = fn (string $p) => (fn ($x) => [$x['level'], $x['why']])(backupProtectionInfo($p, $s, [], $truth));
     same('parts office: the truth reads the rows; the share says part_missing beside its earlier copies, another one doesn\'t',
         [['share:two' => true, 'app:web' => true], ['offsite', ['part_missing']], ['offsite', []]], [backupTruth($tmp)['parts'], $i('/mnt/user/two/a'), $i('/mnt/user/docs/a')]);
+    // since when: the engine's results file, per row; one unknown - nothing said
+    $h = fn (array $rows) => [['key' => 'base:hazel', 'rows' => $rows]];
+    $res = ['kopia' => ['two' => ['good' => 500], 'docs' => ['good' => 900], 'app:web' => ['good' => 700], 'never' => ['good' => 0]], 'local' => ['share:two' => ['good' => 800], 'share:loc' => ['good' => 300]]];
+    $set = backupReadSettings("$tmp/settings.ini") + ['share|loc' => ['mode' => ['snapshot']]];
+    $g = fn (array $rows, ?array $r) => backupPartsGood($h($rows), $r, $set)[0]['good'];
+    same('parts office: the last good backup of what is held - Kopia\'s for what goes there, the snapshot\'s for the rest, oldest and newest; one not known: none',
+        [[500, 500], [300, 700], null, null, null], [$g(['share:two'], $res), $g(['share:two', 'app:web', 'share:loc'], $res), $g(['share:two', 'share:never'], $res), $g([], $res), $g(['share:two'], null)]);
+
+    // the tick: only while something is held; the mounts others and calm - the engine looks once; its answer - the state anew
+    $did = [];
+    $held = $h(['share:two']);
+    $tick = function (array $o) use (&$did, $held): array {
+        $did = [];
+        $r = backupPartsTick(0, $o + ['held' => $held, 'file' => $held, 'busy' => fn () => false, 'launch' => function () use (&$did) { $did[] = 'launch'; }, 'scan' => function () use (&$did) { $did[] = 'scan'; }]);
+        return [$r, $did];
+    };
+    $no = [null, []];
+    same('parts tick: nothing held - nothing; held - a look once the mounts are calm, one per change; busy - later; the file another - the state anew',
+        [$no, $no, ['launched', ['launch']], $no, $no, $no, ['launched', ['launch']], $no, ['scan', ['scan']]],
+        [$tick(['held' => [], 'stamp' => 'a']), $tick(['stamp' => 'a']), $tick(['stamp' => 'a']), $tick(['stamp' => 'a']), $tick(['stamp' => 'b']), $tick(['stamp' => 'b', 'busy' => fn () => true]), $tick(['stamp' => 'b']),
+         $tick(['stamp' => 'b', 'held' => [$held[0] + ['good' => [1, 2]]]]), $tick(['stamp' => 'b', 'file' => []])]);
+    $mt = fn (string ...$m) => array_map(fn ($x) => ['mount' => $x, 'fs' => 'zfs'], $m);
+    same('parts tick: what counts - the pools, disks and datasets below /mnt and settings.ini; no container, no mount of a run, no plugged-in stick', [true, true, false, false],
+        [backupPartsStamp($mt('/mnt/maple', '/mnt/maple/docs'), 1) === backupPartsStamp($mt('/mnt/maple/docs', '/mnt/maple', '/var/lib/docker/x', '/mnt/addons/UnraidSecretaryOffice/snapshots/a', '/mnt/disks/stick', '/mnt/user'), 1),
+         backupPartsStamp($mt('/mnt/disk1'), 1) === backupPartsStamp($mt('/mnt/disk1'), 1),
+         backupPartsStamp($mt('/mnt/maple'), 1) === backupPartsStamp($mt('/mnt/maple', '/mnt/maple/docs'), 1), backupPartsStamp($mt('/mnt/maple'), 1) === backupPartsStamp($mt('/mnt/maple'), 2)]);
+    $php = (string) file_get_contents(OFFICE_DIR . '/agent/desks/backup.php');
+    check('parts office: the Team Lead\'s own finding leads to the page, not to the setup; the click on what is back answers as settled', str_contains($php, "finding('part_missing', 'required', !\$parts,")
+        && (bool) preg_match("/'part_missing', 'required'.{0,400}'#\/backup'\)/s", $php) && str_contains($php, "return ['ok' => true, 'back' => true, 'state' => backupScan()];"));
     same('parts office: a held source is neither «skipped by the array stop» nor «asleep»', [['b'], ['c']],
         (fn ($k) => [backupKopiaSkipped($k, false), backupKopiaSkipped($k, true)])(['skipped' => ['a', 'b', 'c'], 'skipped_why' => ['a' => 'part_missing', 'c' => 'asleep']]));
 
     // the words ×5: every code the engine makes here, and the page's
     $engine = (string) file_get_contents(OFFICE_DIR . '/backup/lib/parts.sh');
     preg_match_all('/parts_add "[^"]+" (?:base|ds) (?:"\$why"|(\w+))/', $engine, $m);
-    preg_match_all('/why=(\w+)/', $engine, $m2);
+    preg_match_all('/why=(\w+)|\becho (gone|unreadable)\b/', $engine, $m2);
+    $m2[1] = array_merge($m2[1], $m2[2]);
     $whys = array_values(array_unique(array_filter(array_merge($m[1], $m2[1]))));
     sort($whys);
     same('parts words: the engine\'s reasons', ['gone', 'locked', 'unmounted', 'unreadable'], $whys);
@@ -833,15 +967,22 @@ function testPartsOffice(): void
         $d = langFile(OFFICE_WEB . "/desks/backup/lang/$l.json");
         $c = langFile(OFFICE_WEB . "/lang/$l.json");
         foreach ($whys as $w) {
-            foreach (["warn_code.part_$w", "notify_item.part_$w", "drift_code.part_$w"] as $k) {
+            isset($d["drift_code.part_$w"]) && $missing[] = "$l drift_code.part_$w: it is no change since the setup";
+            foreach (["warn_code.part_$w", "notify_item.part_$w"] as $k) {
                 if (!isset($d[$k]) || (!str_starts_with($k, 'notify') && !(str_contains($d[$k], '{part}') && str_contains($d[$k], '{sources}')))) {
                     $missing[] = "$l $k";
                 }
             }
         }
         foreach (['warn_code.part_other_server', 'notify_item.part_other_server', 'message.place_part_missing', 'setup.msg.part_missing', 'notify.data_part_missing', 'notify.data_part_missing.subject',
-                  'errors.part_stale', 'parts.accept', 'parts.accept_title', 'parts.accept_text', 'parts.accept_go', 'parts.accepted', 'partner.why_short.part_missing'] as $k) {
+                  'errors.part_stale', 'parts.accept', 'parts.accept_title', 'parts.accept_text', 'parts.accept_text_ds', 'parts.accept_go', 'parts.accepted', 'parts.back',
+                  'parts.last', 'parts.last_between', 'bubble.part_solved', 'bubble.last_parts', 'check.part_missing', 'check.part_missing_how', 'partner.why_short.part_missing'] as $k) {
             isset($d[$k]) || $missing[] = "$l $k";
+        }
+        // the one who took a disk out reads that the click is meant for him; nobody does for a disk that can't be read
+        if (!str_contains($d['warn_code.part_gone'], $d['parts.accept']) || str_contains($d['warn_code.part_unreadable'], $d['parts.accept']) || !str_contains($d['warn_code.part_unreadable'], '⟦Main⟧')
+            || !str_contains($d['parts.accept_text'], '{sources}') || !str_contains($d['parts.accept_text_ds'], '{sources}')) {
+            $missing[] = "$l: the click's words";
         }
         foreach (['protect.why.part_missing', 'protect.why_text.part_missing'] as $k) {
             isset($c[$k]) || $missing[] = "$l $k";
@@ -859,24 +1000,31 @@ const fs = require('fs');
 const src = fs.readFileSync(process.argv[2], 'utf8');
 const cut = (a) => { const i = src.indexOf(a); if (i < 0) throw new Error('not found: ' + a); const j = src.indexOf('\n}\n', i); return src.slice(i, j + 3); };
 const line = (a) => { const i = src.indexOf(a); if (i < 0) throw new Error('not found: ' + a); return src.slice(i, src.indexOf('\n', i) + 1); };
+const fmt = { date: (t) => 'd' + Math.floor(t / 100) };
+const block = (a) => { const i = src.indexOf(a); if (i < 0) throw new Error('not found: ' + a); const j = a.includes('partLast') ? src.indexOf('\n};\n', i) + 4 : src.indexOf(';\n', i) + 2; return src.slice(i, j).replace('const ', 'var '); };
 let state = { parts_held: [{ key: 'base:hazel', why: 'gone', name: 'hazel', accept: true, sources: ['two', 'web'], rows: ['share:two', 'app:web'] }] };
 const T = (k, p) => k + (p ? ' ' + JSON.stringify(p) : '');
-eval(cut('function kopiaTruth(') + line('const partsHeld =').replace('const ', 'var ') + line('const partText =').replace('const ', 'var ') + cut('function levelTruth(') + 'globalThis.lt = levelTruth;');
+eval(cut('function kopiaTruth(') + line('const partsHeld =').replace('const ', 'var ') + line('const partText =').replace('const ', 'var ') + block('const partLast =') + block('const partsMissed =') + cut('function levelTruth(') + 'globalThis.lt = levelTruth;');
 const t = { runs: 1, cleared: 0, held: false, noSnaps: new Set(), parts: new Set(partsHeld().flatMap((h) => h.rows || [])) };
 const out = [partText(partsHeld()[0])];
 for (const [share, row] of [['two'], ['docs'], ['docs', 'app:web'], ['docs', 'app:other']]) {
   try { out.push(lt('offsite', t, share, { ok: true, good: 9 }, row).why.includes('part_missing')); } catch (e) { out.push(String(e)); }
 }
+const run = { warning_items: [{ code: 'part_gone', params: { key: 'base:hazel', part: 'hazel' } }, { code: 'part_locked', params: { key: 'ds:1', part: 'maple/x' } }, { code: 'part_other_server', params: { parts: 'y' } }, null] };
+out.push([partsMissed(run, true), partsMissed(run, false)], [partLast({ good: [510, 520] }), partLast({ good: [110, 520] }), partLast({ good: null }), partLast({})]);
 state = {}; out.push(partsHeld().length);
 console.log(JSON.stringify(out));
 JS);
         [$code, $o, $e] = run([$node, "$tmp/t.js", OFFICE_WEB . '/desks/backup/desk.js'], 20);
         same('parts page: the sentence with part and sources; the reason at the share\'s, the app\'s row, at no other; an older agent: none',
-            ['warn_code.part_gone {"sources":"two, web","part":"hazel"}', true, false, true, false, 0], json_decode(trim($o), true), $o . $e);
+            ['warn_code.part_gone {"sources":"two, web","part":"hazel"}', true, false, true, false, [['hazel'], ['maple/x']],
+             ['parts.last {"when":"d5"}', 'parts.last_between {"from":"d1","to":"d5"}', '', ''], 0], json_decode(trim($o), true), $o . $e);
     }
     $js = (string) file_get_contents(OFFICE_WEB . '/desks/backup/desk.js');
     check('parts page: the click asks first (Cancel focused) and posts the key; said once', str_contains($js, "Office.api.post(`\${ID}.part_accept`, { key })")
-        && str_contains($js, "ok = button(T('parts.accept'), 'small plain', () => partAccept(h.key));") && str_contains($js, "w.code.startsWith('part_') && w.params && partsHeld().some((h) => h.key === w.params.key)) return '';"));
+        && str_contains($js, "ok = button(T('parts.accept'), 'small plain', () => partAccept(h.key));") && str_contains($js, "w.code.startsWith('part_') && w.params && w.params.key) return '';")
+        && str_contains($js, "T(key.startsWith('ds:') ? 'parts.accept_text_ds' : 'parts.accept_text'") && str_contains($js, "T(j.back ? 'parts.back' : 'parts.accepted'")
+        && str_contains($js, "out.push(T('bubble.part_solved', { parts: partsMissed(last, false).join(', ') }));"));
     try {
         $r = backupPartAccept('base:../x');
     } catch (Problem $p) {
@@ -899,8 +1047,10 @@ function testPartsNet(): void
     $list = function (array $sources) use ($fake, $clock): void {
         $ts = date('Ymd-Hi', intdiv(testsClockNow($clock), 60) * 60 + 60);
         $l = [];
-        foreach ($sources as [$path, $was, $is]) {
-            foreach (['2026-01-01T03:00:00Z' => [$was, 'run 20260101-0300'], '2026-01-02T03:00:00Z' => [$is, "run $ts"]] as $t => [$n, $d]) {
+        foreach ($sources as $x) {
+            [$path, $was, $is] = $x;
+            $first = $x[3] ?? null;
+            foreach (['2025-12-31T03:00:00Z' => [$first ?? $was, 'run 20251231-0300'], '2026-01-01T03:00:00Z' => [$was, 'run 20260101-0300'], '2026-01-02T03:00:00Z' => [$is, "run $ts"]] as $t => [$n, $d]) {
                 $l[] = ['source' => ['host' => 'kopia', 'userName' => 'root', 'path' => $path], 'description' => $d, 'startTime' => $t, 'rootEntry' => ['summ' => ['files' => $n]]];
             }
         }
@@ -915,6 +1065,9 @@ function testPartsNet(): void
     $list([['/uso/docs', 0, 0], ['/uso/two', 5, 5]]);
     [, $out] = $run();
     same('net: said once - the next run the state before is empty too', ['ok', 0, 0, []], $errs(), $out);
+    $list([['/uso/docs', 5, 0, 0]]);
+    [, $out] = $run();
+    same('net: an inbox, full and empty by turns (an earlier state was empty) - nothing', ['ok', 0, 0, []], $errs(), $out);
     // the state is of another run (this one didn't upload it): not its business
     $list([['/uso/docs', 5, 0]]);
     testsClockRun($clock);
@@ -996,5 +1149,147 @@ function testPartsSign(): void
     $real = array_map($uuid, ['4C4C4544-0042-3510-8054-B4C04F564231', '4c4c4544-0042-3510-8054-b4c04f564231', '00000000-0000-0000-0000-ac1f6b012345', '03000200-0400-0500-0006-000700080010']);
     check('sign: a real one is (also with many zeros), in either case of letters the same', count(array_unique($real)) === 3 && $real[0] === $real[1] && !preg_grep('/^\[[0-9a-f]{16}\]$/', $real, PREG_GREP_INVERT), json_encode($real));
     same('sign: the tests\' clock knew every date call', '', testsClockUnsupported($f['clock']));
+    exec('rm -rf ' . escapeshellarg($f['tmp']));
+}
+
+/** Sleeping disks: what a share has on them is never looked at for this, neither to find out what is missing nor for the notes.
+ *  What parts.sh looks at is read from bash's own trace: every test and every command, not only find */
+function testPartsSleep(): void
+{
+    if (posix_getuid() !== 0) {
+        check('parts sleep: backup.sh runs as root only — not run here', true);
+        return;
+    }
+    $ok = ['ok', 0, 0, []];
+    foreach (['wake', 'skip'] as $mode) {
+        $f = partsFixture("sleep$mode", ['general' => "asleep_pools = $mode\n"]);
+        $f['put']('disk2/plain/z');
+        $f['put']('disk2/two/z');
+        $f['run']();
+        $n0 = $f['notes']()['shares'] ?? null;
+        $f['st']->sleep['disk2'] = 1;
+        // new files elsewhere: the notes of the other places are taken anew
+        $f['put']('disk1/plain/new');
+        $f['put']('maple/two/new');
+        [$looks, $out] = $f['traced']('disk2');
+        [$maple] = $f['traced']('maple');
+        same("sleep $mode: nothing is missing - no look at the sleeping disk, also for the notes; what was noted of it stays (the test sees the looks at others)",
+            [$f['errs']()[1], [], $n0['plain']['on']['disk2'] ?? 'x', 3, true], [0, $looks, $f['notes']()['shares']['plain']['on']['disk2'] ?? null, $f['notes']()['shares']['plain']['on']['disk1']['n'] ?? null, count($maple) > 5], $out);
+        $f['away']('disk1');
+        [$looks, $out] = $f['traced']('disk2');
+        same("sleep $mode: a disk missing - held without a look at the sleeping one", ['part_gone disk1: plain', []], [$f['errs']()[3][0] ?? null, $looks], $out);
+        [$looks, $out] = $f['traced']('disk2', '--part-look');
+        $looks = array_values(array_filter($looks, fn (string $l) => !str_contains($l, 'inv_scan ')));     // the inventory every check makes
+        same("sleep $mode: the page's own look asks no more of it than the inventory", [['ok' => true, 'held' => 1, 'solved' => 0], []], [json_decode(trim($out), true), $looks], $out);
+        exec('rm -rf ' . escapeshellarg($f['tmp']));
+    }
+    // a package inside an app's folder: is it below a dataset that isn't mounted? Others are asked - a sleeping one only if the run may wake it
+    foreach (['wake' => [true, true], 'skip' => [false, true]] as $mode => [$looked, $awake]) {
+        $f = partsFixture("below$mode", ['general' => "asleep_pools = $mode\n"]);
+        $f['put']('disk2/appdata/pg/x');
+        $f['lock']('maple/appdata/pg');
+        $f['st']->sleep['disk2'] = 1;
+        $f['write']();
+        $sh = 'source ' . escapeshellarg(OFFICE_DIR . '/backup/lib/common.sh') . ' >/dev/null 2>&1; load_settings >/dev/null 2>&1; inv_scan; parts_unmounted; parts_below "$UB_MNT/user/appdata/pg" && echo below || echo free';
+        [, $a] = runEnv(['bash', '-c', $sh], $f['env'], 60);
+        unset($f['st']->sleep['disk2']);
+        $f['write']();
+        [, $b] = runEnv(['bash', '-c', $sh], $f['env'], 60);
+        same("sleep $mode: another disk has that folder - known when it is awake or may be woken, else nothing is written", [$looked ? 'free' : 'below', $awake ? 'free' : 'below'], [trim($a), trim($b)]);
+        exec('rm -rf ' . escapeshellarg($f['tmp']));
+    }
+}
+
+/** A copy made with zfs send (syncoid and the like) that stays unmounted or locked in a backed-up share carries the engine's
+ *  snapshots, but was never backed up there: left alone once it is sure. Whatever could be a real loss is held */
+function testPartsCopy(): void
+{
+    if (posix_getuid() !== 0) {
+        check('parts copy: backup.sh runs as root only — not run here', true);
+        return;
+    }
+    $f = partsFixture('copy');
+    ['run' => $run, 'errs' => $errs, 'mnt' => $mnt, 'fake' => $fake, 'st' => $st, 'notes' => $notes, 'data' => $data] = $f;
+    $ok = ['ok', 0, 0, []];
+    $held = ['errors', 1, 0, ['part_locked hazel/two/copy: two']];
+    $guid = fn (string $snap) => trim((string) shell_exec('cksum <<<' . escapeshellarg($snap) . " | cut -d' ' -f1"));
+    // the copy of maple/docs in the share two, with the snapshot of the run $ts; $same: it is the original's
+    $copy = function (string $ts, bool $same = true) use ($st, $mnt, $fake, $guid): void {
+        @mkdir("$mnt/hazel/two/copy", 0700);
+        $st->zfs['hazel/two/copy'] = ['mp' => "$mnt/hazel/two/copy", 'can' => 'on', 'guid' => '9001', 'key' => 'unavailable', 'on' => false];
+        file_put_contents("$fake/snaps.txt", preg_replace('#^hazel/two/copy@.*\n#m', '', (string) file_get_contents("$fake/snaps.txt")) . "hazel/two/copy@uso-backup-$ts\n");
+        file_put_contents("$fake/snapguid", "hazel/two/copy@uso-backup-$ts\t" . ($same ? $guid("maple/docs@uso-backup-$ts") : '5') . "\n");
+    };
+    [, , $ts] = $run();
+    $copy($ts);
+    [, $out, $t2] = $run();
+    same('copy: last night\'s snapshot is the original\'s own, the notes of that night don\'t know the dataset - a copy, the share goes on', [$ok, '3', ['9001']],
+        [$errs(), substr($f['kopia']('two'), -1), array_map('strval', array_keys($notes()['copies'] ?? []))], $out);
+    for ($i = 0; $i < 5; $i++) {
+        [, $out] = $run();
+    }
+    same('copy: … noted: it stays one when the original\'s snapshot has aged out', [$ok, false], [$errs(), str_contains((string) file_get_contents("$fake/snaps.txt"), "maple/docs@uso-backup-$ts")], $out);
+    // the original isn't there: the copy may be what is left of it
+    $orig = $st->zfs['maple/docs'];
+    $f['lock']('maple/docs');
+    $run();
+    [, $out] = $run();
+    $a = $errs();
+    $f['unlock']('maple/docs');
+    [, $out2] = $run();
+    same('copy: … its original locked - both held; the original back, it is a copy again without a click',
+        [['errors', 2, 0, ['part_locked hazel/two/copy: two', 'part_locked maple/docs: docs']], $ok], [$a, $errs()], $out . $out2);
+    $st->zfs['maple/docs']['can'] = 'off';
+    $f['lock']('maple/docs');
+    [, $out] = $run();
+    same('copy: … its original taken out of the share for good (sent over, never mounted there) - the copy is held', true, in_array('part_locked hazel/two/copy: two', $errs()[3], true), $out);
+    $st->zfs['maple/docs']['can'] = $orig['can'];
+    $f['unlock']('maple/docs');
+    $run();
+    // it is mounted: from then on a part of the share like any other
+    $st->zfs['hazel/two/copy']['on'] = true;
+    $st->zfs['hazel/two/copy']['key'] = '-';
+    $f['put']('hazel/two/copy/c1');
+    [, $out] = $run();
+    $a = [$errs(), $notes()['copies'] ?? null, isset($notes()['ds']['9001'])];
+    $f['lock']('hazel/two/copy');
+    [, $out2] = $run();
+    same('copy: mounted once and backed up - a real part, held when it is locked again', [[$ok, [], true], $held], [$a, $errs()], $out . $out2);
+
+    // whatever isn't sure is held
+    $fresh = function () use ($f, $st, $data, $run): string {
+        unset($st->zfs['hazel/two/copy']);
+        @unlink("$data/state/parts.json");
+        return $run()[2];
+    };
+    $ts = $fresh();
+    $copy($ts, false);
+    [, $out] = $run();
+    same('copy?: a snapshot of its own of that night (the run ended before its notes) - backed up there: held', $held, $errs(), $out);
+    $old = $fresh();
+    $run();
+    $copy($old);
+    [, $out] = $run();
+    same('copy?: its newest snapshot is older than the notes (an older engine in between may have backed it up) - held', $held, $errs(), $out);
+    $ts = $fresh();
+    $copy($ts);
+    unlink("$data/state/parts.json");
+    [, $out] = $run();
+    same('copy?: no notes yet (the first run after the update) - held, one click', [$held, true], [$errs(), $f['held']()[0]['accept'] ?? null], $out);
+    $run('--part-accept=ds:9001');
+    [, $out] = $run();
+    same('copy?: … the click settles it', $ok, $errs(), $out);
+    $ts = $fresh();
+    $copy($ts);
+    $f['lock']('maple/docs');
+    [, $out] = $run();
+    same('copy?: the original isn\'t mounted either - both held', ['errors', 2, 0, ['part_locked hazel/two/copy: two', 'part_locked maple/docs: docs']], $errs(), $out);
+    // known from the notes alone
+    $f['unlock']('maple/docs');
+    $fresh();
+    file_put_contents("$fake/snaps.txt", preg_replace('#^maple/docs@.*\n#m', '', (string) file_get_contents("$fake/snaps.txt")));
+    $f['lock']('maple/docs');
+    [, $out] = $run();
+    same('copy?: a dataset the notes know, not one snapshot left on it (all deleted by hand) - held', ['errors', 1, 0, ['part_locked maple/docs: docs']], $errs(), $out);
     exec('rm -rf ' . escapeshellarg($f['tmp']));
 }

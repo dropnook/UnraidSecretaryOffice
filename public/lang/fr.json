@@ -124,7 +124,7 @@
   "protect.why_text.no_snaps": "Son système de fichiers (XFS ou un disque de l'array) ne prend pas de snapshots — la sauvegarde n'en a pas de copie locale.",
   "protect.why_text.vm_no_snap": "Aucun snapshot ne peut saisir le disque de cette VM pour l'instant (un fichier de disque introuvable, un périphérique entier comme disque ou un système de fichiers sans snapshots) — un snapshot plus ancien peut encore l'avoir.",
   "protect.why_text.kopia_held": "Le stockage hors site est soudain vide — la sauvegarde n'y envoie plus rien tant que tu n'as pas regardé.",
-  "protect.why_text.part_missing": "Une partie n'est pas là (un dataset verrouillé, un pool ou un disque manquant). Rien de nouveau n'est sauvegardé jusqu'à son retour ; les sauvegardes précédentes restent. La page de Monsieur Backupsi dit laquelle.",
+  "protect.why_text.part_missing": "Une partie manque ou est illisible (un dataset verrouillé, un pool ou un disque). Tant que c'est le cas, rien de nouveau n'est sauvegardé ; les sauvegardes précédentes restent. La page de Monsieur Backupsi dit laquelle.",
   "time.just_now": "à l'instant",
   "time.days_hours": "{d} j {h} h",
   "time.hours_minutes": "{h} h {m} min",

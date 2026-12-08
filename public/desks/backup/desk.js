@@ -489,7 +489,10 @@ function bubbleText(pg) {
     const unsafe = !!state.kopia_held || !!kopiaStuck();
     if (last.result === 'ok') out.push(k.length && !unsafe ? T('bubble.last_ok_kopia', { when, ok, total: k.length }) : T('bubble.last_ok', { when }));
     else if (arrayStopped(last)) out.push(T('bubble.last_array_stop', { when }));
+    // only parts that weren't there (engine 2.87): the callouts below say it all, the log has nothing to add
+    else if (last.result === 'errors' && last.errors > 0 && last.errors === partsMissed(last, true).length + partsMissed(last, false).length) out.push(T('bubble.last_parts', { when }));
     else out.push(T('bubble.last_' + last.result, { when, errors: last.errors, warnings: last.warnings, n: last.result === 'errors' ? last.errors : last.warnings }));
+    if (partsMissed(last, false).length) out.push(T('bubble.part_solved', { parts: partsMissed(last, false).join(', ') }));
     const lines = warnLines(last, true);
     out.push(...lines);
     // a warning without a code of its own (an older engine, a plain warn line): which one, its log says - never left unnamed (B12)
@@ -671,7 +674,7 @@ function notices() {
       ok = button(T('parts.accept'), 'small plain', () => partAccept(h.key));
       ok.disabled = !canAct() || live() || restoring();
     }
-    callout(partText(h), true, ok);
+    callout([partText(h), partLast(h)].filter(Boolean).join(' '), true, ok);
   });
   // engine 2.68: the offsite storage takes nothing (Kopia's server log, or a run's upload ended by its stall watchdog) -
   // what to look at, and «Restart Kopia…» after a confirmation (never by himself)
@@ -2080,8 +2083,8 @@ function warnLines(r, now) {
     // now (the bubble): Nextcloud's open data folder is said by its callout with «Close the folder…» while open, and not
     // at all once closed - the run's row keeps it (an agent before 1.66.8 lists no nc_open: said as before)
     if (now && w.code === 'nc_datadir_readable' && state && Array.isArray(state.nc_open)) return '';
-    // … and a missing part by its callout with «That's intended…» while it is held (engine 2.87)
-    if (now && w.code.startsWith('part_') && w.params && partsHeld().some((h) => h.key === w.params.key)) return '';
+    // … and a missing part by its callout with «That's intended…» while it is held, else the bubble says it is settled (engine 2.87)
+    if (now && w.code.startsWith('part_') && w.params && w.params.key) return '';
     const p = {};
     Object.entries(w.params && typeof w.params === 'object' ? w.params : {}).forEach(([k, v]) => { if (typeof v === 'string') p[k] = v; });
     if (p.why !== undefined) p.why = partnerWhyShort(p.why);      // engine 2.46 partner_missed: the reason in the office's words
@@ -2551,6 +2554,16 @@ async function heldAccept() {
 /** Engine 2.87: the parts that aren't there and what isn't backed up because of them (agent backupPartsHeld()) - an older agent: none */
 const partsHeld = () => (state && Array.isArray(state.parts_held) ? state.parts_held : []);
 const partText = (h) => T('warn_code.part_' + h.why, { sources: h.sources.join(', ') || h.name, part: h.name });
+/** The last good backup of what is held (agent: good [oldest, newest], null when one isn't known) - one date, or between two */
+const partLast = (h) => {
+  if (!Array.isArray(h.good) || !(h.good[0] > 0)) return '';
+  const [from, to] = h.good.map((t) => fmt.date(t));
+  return from === to ? T('parts.last', { when: to }) : T('parts.last_between', { from, to });
+};
+/** The parts the run `r` missed (its coded errors), one name each: held now (its callout says it) or settled since */
+const partsMissed = (r, held) => [...new Set(((r && r.warning_items) || [])
+  .filter((w) => w && typeof w.code === 'string' && w.code.startsWith('part_') && w.params && typeof w.params.key === 'string' && typeof w.params.part === 'string'
+    && partsHeld().some((h) => h.key === w.params.key) === held).map((w) => w.params.part))];
 
 /** «That's intended…»: asked once more, the safe default «Cancel»; only for the part the page showed */
 async function partAccept(key) {
@@ -2559,14 +2572,14 @@ async function partAccept(key) {
   if (!h) { render(); return; }
   const d = Office.dialog({
     title: T('parts.accept_title', { name: h.name }),
-    body: el('p', '', T('parts.accept_text')),
+    body: el('p', '', T(key.startsWith('ds:') ? 'parts.accept_text_ds' : 'parts.accept_text', { name: h.name, sources: h.sources.join(', ') || h.name })),
     buttons: [
       { text: Office.t('common.cancel') },
       { text: T('parts.accept_go'), kind: 'danger', act: async () => {
         const j = await Office.api.post(`${ID}.part_accept`, { key });
         if (!j.ok) { Office.toast(Office.errorText(j.error, ID), true); if (j.error && j.error.key === 'part_stale') load(true); return true; }
         if (j.state) state = j.state;
-        Office.toast(T('parts.accepted', { name: h.name }));
+        Office.toast(T(j.back ? 'parts.back' : 'parts.accepted', { name: h.name }));
         render();
         return true;
       } },

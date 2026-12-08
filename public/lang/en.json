@@ -124,7 +124,7 @@
   "protect.why_text.no_snaps": "Its file system (XFS, or a disk of the array) takes no snapshots — the backup keeps no local copy of it.",
   "protect.why_text.vm_no_snap": "No snapshot can hold this VM's disk now (a disk file not found, a whole device as its disk, or a file system without snapshots) — an older snapshot may still have it.",
   "protect.why_text.kopia_held": "The offsite storage suddenly holds nothing — the backup sends nothing more there until you have looked at it.",
-  "protect.why_text.part_missing": "A part of it isn't there (a locked dataset, a missing pool or disk). Nothing new is backed up until it is back; the earlier backups stay. Mr. Backupsy's page says which part.",
+  "protect.why_text.part_missing": "A part of it is missing or can't be read (a locked dataset, a pool or a disk). Nothing new is backed up until that is solved; the earlier backups stay. Mr. Backupsy's page says which part.",
   "time.just_now": "just now",
   "time.days_hours": "{d} d {h} h",
   "time.hours_minutes": "{h} h {m} min",

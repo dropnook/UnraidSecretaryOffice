@@ -506,6 +506,7 @@
 #                     --kopia-watch does the offsite storage still take writes? -> state/kopia-watch.json (2.68; Kopia's server log only)
 #                     --kopia-accept=<repo>  «yes, this repository is new»: the hold of the Kopia step ends (2.56)
 #                     --part-accept=<key>  «that's intended»: a missing part is gone for good, the backup goes on without it (2.87)
+#                     --part-look  is a part the page shows as missing back? Only state/parts-held.json, no run (2.87)
 #   UB_DATA=/path                  another data folder (default <office>/data/unraid-backup)
 #   UB_SETTINGS=/path/settings.ini another settings file
 #   Example: UB_DRY_RUN=1 bash /usr/local/emhttp/plugins/unraid-secretary-office/backup/backup.sh
@@ -543,6 +544,7 @@ for a in "$@"; do
         --kopia-watch) UB_MODE="kopia_watch" ;;
         --kopia-accept=*) UB_MODE="kopia_accept"; KA_REPO="${a#--kopia-accept=}" ;;
         --part-accept=*) UB_MODE="part_accept"; PA_KEY="${a#--part-accept=}" ;;
+        --part-look) UB_MODE="part_look" ;;
         --dry-run)  UB_DRY_RUN=1 ;;
         --no-kopia) UB_SKIP_KOPIA=1 ;;
         --scheduled) UB_SCHEDULED=1 ;;
@@ -556,7 +558,7 @@ UB_MODE="${UB_MODE:-backup}"
 DRY="${UB_DRY_RUN:-0}"
 UB_SCHEDULED="${UB_SCHEDULED:-0}"      # 2.82: started by the plugin's cron (job.sh) - skip_unset
 SKIPK="${UB_SKIP_KOPIA:-0}"
-case "$UB_MODE" in backup|check|unmount|recover|kopia_count|kopia_lock|kopia_watch|kopia_accept|part_accept) ;; *) echo "UB_MODE=$UB_MODE is unknown"; exit 2 ;; esac
+case "$UB_MODE" in backup|check|unmount|recover|kopia_count|kopia_lock|kopia_watch|kopia_accept|part_accept|part_look) ;; *) echo "UB_MODE=$UB_MODE is unknown"; exit 2 ;; esac
 
 [[ $EUID -eq 0 ]] || { echo "Please run as root."; exit 1; }
 # --recover (2.25): no note of an interrupted run - nothing to do, nothing written; the array being
@@ -635,6 +637,17 @@ if [[ "$UB_MODE" == "part_accept" ]]; then
     load_settings >/dev/null 2>&1 || { jq -nc '{ok: false, why: "no_settings"}'; exit 0; }
     inv_scan; docker_load; vm_load; parts_look
     parts_accept "$PA_KEY"
+    exit 0
+fi
+# --part-look (2.87): the office's own look while a part is held and the mounts or settings.ini changed (lib/parts.sh
+# parts_relook): what isn't missing any more goes out of state/parts-held.json; busy: the run going on says it itself
+if [[ "$UB_MODE" == "part_look" ]]; then
+    LOG_FILE=""
+    ub_data_dirs || { echo "Cannot create folders in $UB_DATA"; exit 1; }
+    exec 9>>"$UB_STATE/lock"
+    { flock -n 9 && flock -u 9; } || { jq -nc '{ok: false, why: "busy"}'; exit 0; }
+    load_settings >/dev/null 2>&1 || { jq -nc '{ok: false, why: "no_settings"}'; exit 0; }
+    parts_relook
     exit 0
 fi
 if [[ "$UB_MODE" == "recover" ]]; then
