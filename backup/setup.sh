@@ -1,6 +1,10 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - setup.sh                      Version 2.86.2 - 2026-12-07
+# unraid-backup - setup.sh                      Version 2.87 - 2026-12-08
+#   2.87 A share of which a part is missing now (a dataset locked or not mounted, a pool or disk away, lib/parts.sh) keeps
+#        its entry as it is: the setup says what is missing, Apply doesn't write what is left as where the share lies
+#   2.86.3 A VM whose folder is a btrfs subvolume is said (vms[].unheld, vm_no_snapshot_subvol); what is proposed for it stays. The check
+#        says it, and a rule that also fits the name of a pool or disk (see backup.sh)
 #   2.86.2 The backup place's Kopia policy no longer leaves out the packages of apps and VMs with a source of their own
 #        (lib/common.sh kopia_derived_ignores), only what a rule leaves out of them (place_pkg_rules)
 #   2.86.1 The Kopia policies it writes carry the ignore rules in the shape the source needs (lib/common.sh
@@ -730,9 +734,10 @@ TXT
 
     # From here on the proposals apply to inventory and plan
     _apply_P
-    inv_scan
+    inv_scan; parts_zfs_whole
     docker_load
     vm_load
+    parts_look_old                       # 2.87: what is missing keeps its entry, where it lay and its folders
     down_load
     apps_gone_drop
     # Kopia's container named in settings.ini but not there (removed; its template stays): kept as stored - the user
@@ -1216,6 +1221,7 @@ TXT
     done
     _apply_P
 
+    parts_setup_say
     # 2.69: a share Unraid deleted whose dataset its snapshots keep - the runs leave it out (plan_build); the way said,
     # nothing of it changed or destroyed here
     for s in "${SH[@]}"; do
@@ -1348,7 +1354,7 @@ share_known_all() {
             # recorded before: as it is; a folder that is gone drops out (only when every part is awake)
             P[$k]="$(plist "$k" | while IFS= read -r x; do
                 [[ "$x" =~ ^/[^/]+/$ ]] || continue
-                [[ "$SK_ASLEEP" == "yes" ]] || in_list "${x:1:${#x}-2}" "${SK_DIRS[@]}" && printf '%s\n' "$x"
+                [[ "$SK_ASLEEP" == "yes" ]] || parts_share_away "$s" || in_list "${x:1:${#x}-2}" "${SK_DIRS[@]}" && printf '%s\n' "$x"
             done)"
         elif [[ "$SK_ASLEEP" == "yes" ]]; then
             unset "P[$k]"
@@ -1668,6 +1674,7 @@ TXT
             while IFS='|' read -r t s b fs ds share; do [[ -n "$t" ]] && where+="${ds:-${b:-?}} "; done <<<"${VM_DISKS[$n]}"
             [[ -z "${VM_OWN_DS[$n]}" ]] && where+="(shared dataset) "
             [[ "${VM_SNAP[$n]}" != "yes" ]] && where+="(no snapshot: ${VM_SNAP[$n]}) "
+            vm_unheld "$n" && where+="(no snapshot: btrfs subvolume) "
             trow "$(printf '  %-3s %-24s %-9s %-7s %-9s %-9s %s' "$i" "${n:0:24}" "${VM_STATE[$n]:0:9}" "${VM_AGENT[$n]}" \
                 "$(pget "vm|$n|mode")" "$(pget "vm|$n|prepare")" "$where")"
         done
@@ -1695,6 +1702,7 @@ TXT
             && hint_as vm_share_off "VM '$n': its share is not backed up (mode=off) - the VM isn't either" vm "$n"
         [[ "${VM_SNAP[$n]}" == "yes" ]] || wrn_as "vm_no_snapshot_$(case "${VM_SNAP[$n]}" in block|live|missing) echo "${VM_SNAP[$n]}";; *) echo none;; esac)" \
             "VM '$n': $(case "${VM_SNAP[$n]}" in block) echo "a whole device as a disk";; live) echo "a disk on a file system without snapshots";; missing) echo "a disk file was not found";; *) echo "no disk";; esac) - no snapshot holds it" vm "$n"
+        [[ "$(pget "vm|$n|mode")" != "off" ]] && vm_unheld "$n" && wrn_as vm_no_snapshot_subvol "VM '$n': the folder of a disk is a btrfs subvolume of its own, which the snapshot leaves out - not in the backup" vm "$n"
         # 2.60: a VM not running can't answer for its guest agent - freeze stays as it was set, checked when it runs
         [[ "$(pget "vm|$n|prepare")" == "freeze" && "${VM_STATE[$n]}" != "running" ]] && old_has "vm|$n" \
             && hint_as stopped_kept "$n: not running right now - checked when it runs; its settings stay as they are" name "$n"
@@ -2687,10 +2695,13 @@ settings_render() {
             fi
             w_list exclude_dataset "share|$s|exclude_dataset"
             w_list partner "share|$s|partner"
-            inv_has_share "$s" && [[ "${INV_METHOD[$s]}" != "none" ]] && {
+            if parts_render "$s"; then       # 2.87: a part of it is missing - as they were
+                [[ -n "$(old "share|$s|id")" ]] && w_kv id "$(old "share|$s|id")"
+                [[ -n "$(old "share|$s|locations")" ]] && w_kv locations "$(old "share|$s|locations")"
+            elif inv_has_share "$s" && [[ "${INV_METHOD[$s]}" != "none" ]]; then
                 w_kv id "${INV_ID[$s]}"
                 w_kv locations "$(inv_locnames "$s")"
-            }
+            fi
         done
     }
 }
@@ -2834,7 +2845,7 @@ step_kopia_sources() {
     while IFS='|' read -r kind hpath share; do
         [[ "$kind" == "root" || -z "$kind" ]] && continue
         cpath="$(k_path "$hpath")" && want_paths+="$cpath"$'\n'
-    done < <(kopia_targets)
+    done < <(kopia_targets; parts_targets | while IFS= read -r share; do printf 'share|%s|%s\n' "$(share_kopia_hostpath "$share")" "$share"; done)   # 2.87: the held ones too
     local croot; croot="$(k_path "$MOUNT_ROOT")"
     local -a retire=()
     KOPIA_SOURCES=()
@@ -2995,14 +3006,16 @@ summary() {
 run_check() {
     hdr "Check against settings.ini"
     load_settings || { bad "settings.ini is missing - run setup.sh without --check first"; return 1; }
-    inv_scan; docker_load; vm_load; plan_build
+    inv_scan; parts_zfs_whole; docker_load; vm_load; parts_look; plan_build
     drift_check_settings
     drift_check_shares
     drift_check_containers
     drift_check_vms
+    unheld_scan
     drift_check_items
     drift_check_new_local
     drift_check_kopia
+    parts_say; unheld_say
     if [[ ${#DRIFT[@]} -eq 0 ]]; then ok "No drift"
     else drift_text | while IFS= read -r l; do say "  $l"; done; fi
     if [[ "$KOPIA_OK" == "yes" ]]; then
@@ -3222,11 +3235,13 @@ plan_write() {
     vms="$(for n in "${VM_NAMES[@]}"; do
         printf '%s\x1f' "$n" "${VM_STATE[$n]:-}" "${VM_AUTOSTART[$n]:-}" "${VM_AGENT[$n]:-}" "${VM_HOSTDEV[$n]:-0}" "${VM_TPM[$n]:-}" \
             "${VM_SNAP[$n]:-}" "$(printf '%s' "${VM_OWN_DS[$n]:-}" | tr '\n' $'\x1e')" "$(printf '%s' "${VM_DISKS[$n]:-}" | tr '\n' $'\x1e')" \
-            "${VM_WHY[$n]:-}" "$(vm_share_mode "$n")" "$(old_has "vm|$n" && echo 1)" "${VM_BYTES[$n]:-}" "${VM_APPARENT[$n]:-}"
+            "${VM_WHY[$n]:-}" "$(vm_share_mode "$n")" "$(old_has "vm|$n" && echo 1)" "${VM_BYTES[$n]:-}" "${VM_APPARENT[$n]:-}" "$(vm_unheld "$n" && echo 1)"
         echo
-    done | us_json name state autostart agent hostdev tpm snap own disks why share_mode previous bytes apparent \
+    done | us_json name state autostart agent hostdev tpm snap own disks why share_mode previous bytes apparent unheld \
          | jq 'map(select(.name != "") | .hostdev = ((.hostdev // "0") | tonumber) | .tpm = (.tpm == "yes") | .autostart = (.autostart == "yes")
                    | .previous = (.previous == "1")
+                   # since 2.86.3: a disk lies in a btrfs subvolume and is not in the backup (snap stays what the run goes by)
+                   | .unheld = (.unheld == "1")
                    # since 2.26: what its disk files take (allocated) and what they are (apparent - what Kopia reads at a first upload)
                    | .bytes = (if (.bytes // "") == "" then null else (.bytes | tonumber) end)
                    | .apparent = (if (.apparent // "") == "" then null else (.apparent | tonumber) end)
@@ -3599,7 +3614,7 @@ case "$MODE" in
         for k in "${!CFG[@]}"; do P[$k]="${CFG[$k]}"; done
         HAVE_SETTINGS="yes"
         mapfile -t SH < <(cfg_names share)
-        inv_scan; docker_load; vm_load
+        inv_scan; parts_zfs_whole; docker_load; vm_load; parts_look
         step_kopia && { write_settings; apply_kopia_policies; step_kopia_sources; } ;;
     plan)
         STEP_ID=environment; step_environment

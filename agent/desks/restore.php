@@ -382,7 +382,8 @@ function rsDirHasEntries(string $dir): bool
     }
     try {
         while (($n = readdir($h)) !== false) {
-            if ($n !== '.' && $n !== '..' && $n !== '.zfs' && $n !== RS_STOREROOM && $n !== OFFICE_STOREROOM_OLD) {      // .zfs: a snapshot folder made visible
+            if ($n !== '.' && $n !== '..' && $n !== '.zfs' && $n !== RS_STOREROOM && $n !== OFFICE_STOREROOM_OLD      // .zfs: a snapshot folder made visible
+                && !rsSubvolGap("$dir/$n")) {
                 return true;
             }
         }
@@ -704,7 +705,39 @@ function rsHolds(string $path, ?string $real = null): bool
     }
     $real ??= $path;
     clearstatcache(true, $real);
-    return file_exists($real) || is_link($real);
+    return rsThere($real);
+}
+
+/** Is something there to bring back: a file, a folder, a link — never the empty place of a btrfs subvolume (rsSubvolGap()) */
+function rsThere(string $real): bool
+{
+    return (file_exists($real) || is_link($real)) && !rsSubvolGap($real);
+}
+
+/**
+ * The place of a btrfs subvolume in a snapshot of what lies around it: an empty folder, what was in it is not in the
+ * snapshot. btrfs gives such a folder the inode number 2, which no other folder has there (an ordinary one starts at 257,
+ * a subvolume is 256). Only on btrfs: elsewhere the number means nothing (on ZFS a dataset's first folder has it). Unraid
+ * makes the folder of a new VM such a subvolume (engine 2.86.3: state/unheld.json).
+ */
+function rsSubvolGap(string $real): bool
+{
+    $st = @lstat($real);
+    if ($st === false || ($st['mode'] & 0170000) !== 0040000) {
+        return false;
+    }
+    $ino = isset($GLOBALS['rs']['inode']) ? ($GLOBALS['rs']['inode'])($real, $st['ino']) : $st['ino'];      // tests: no btrfs there
+    return $ino === 2 && count(@scandir($real) ?: []) === 2 && rsOnBtrfs($real);
+}
+
+/** Does a path lie on btrfs? The kernel's answer for the path itself; no answer: no */
+function rsOnBtrfs(string $path): bool
+{
+    if (isset($GLOBALS['rs']['fs_type'])) {
+        return ($GLOBALS['rs']['fs_type'])($path) === 'btrfs';      // tests: no btrfs there
+    }
+    [$exit, $type] = run(['stat', '-f', '-c', '%t', '--', $path], 15);
+    return $exit === 0 && trim((string) $type) === '9123683e';
 }
 
 /**
@@ -735,7 +768,8 @@ function rsHoldsIn(?string $key, string $top, string $path): bool
     if ($realTop !== $top) {
         rsSnapReadRelease();            // one snapshot mounted at a time: a look of up to RS_SNAPS_LOOK of them never piles up
     }
-    if ($key !== null) {
+    // remembered for good, so only what is certain: a «no» only while the snapshot itself can be read
+    if ($key !== null && ($v || isset($GLOBALS['rs']['holds_look']) || is_readable($realTop))) {
         $holds['holds'][$key] = $v;
         $holds['dirty'] = true;
     }
@@ -890,7 +924,7 @@ function rsMomentHolds(array &$moments, bool $whole): void
                 continue;
             }
             clearstatcache(true, $real);
-            if ($whole ? rsDirHasEntries($real) : (file_exists($real) || is_link($real))) {
+            if ($whole ? rsDirHasEntries($real) : rsThere($real)) {
                 $mo['holds'][] = (string) $base;
             }
         }
@@ -904,11 +938,12 @@ function rsMomentHolds(array &$moments, bool $whole): void
  * what he left next to folders himself left out), name => {kind, bases}; count = how many there are in all. A name
  * with a tab comes back like any other; one with another control character (a line break …) is not offered — it
  * would break the lines of his log and journal — but named in `left` (escaped, as `ls -b` shows it), never dropped
- * unsaid (scenario batch C, R1).
+ * unsaid (scenario batch C, R1). A btrfs subvolume's empty place (rsSubvolGap()) isn't offered either, but named in `gaps` — unless
+ * another part has the name: then that comes back, and what is missing is named in `gaps_part` as «name (pool)».
  */
 function rsMomentEntries(array $moment, array $roots = [], array $guard = []): array
 {
-    $names = $left = $office = [];
+    $names = $left = $office = $gaps = [];
     $count = 0;
     foreach ($moment['parts'] as $base => $part) {
         // a ZFS snapshot read under a mount of the office's own (restore-mounts.php), let go after this part
@@ -919,6 +954,10 @@ function rsMomentEntries(array $moment, array $roots = [], array $guard = []): a
             }
             if (preg_match('/[\x00-\x08\x0a-\x1f\x7f]/', $n)) {
                 $left[rsNameShown($n)] = true;
+                continue;
+            }
+            if (rsSubvolGap("$real/$n")) {
+                $gaps[$n][] = (string) $base;
                 continue;
             }
             // the office's own folders (its data folder, the engine's, Kopia's restore folder) or one holding them: never
@@ -948,7 +987,12 @@ function rsMomentEntries(array $moment, array $roots = [], array $guard = []): a
     sort($left, SORT_STRING);
     $office = array_filter($office, 'is_string');
     ksort($office, SORT_STRING);
-    return ['names' => $names, 'count' => $count, 'left' => $left, 'office' => $office];
+    $part = array_intersect_key($gaps, $names);
+    ksort($part, SORT_STRING);
+    $gaps = array_map('strval', array_keys(array_diff_key($gaps, $names)));
+    sort($gaps, SORT_STRING);
+    return ['names' => $names, 'count' => $count, 'left' => $left, 'office' => $office, 'gaps' => $gaps,
+            'gaps_part' => array_map(fn ($n, $bases) => "$n (" . implode(', ', $bases) . ')', array_keys($part), $part)];
 }
 
 /** A name with control characters as `ls -b` shows it (\n, \t, \x1b …): for the page, never a path to use */
@@ -1006,10 +1050,13 @@ function rsItemSources(array $moment, array $places, string $kopiaSub = ''): arr
     foreach ($places as $p) {
         foreach ($p['asleep'] ? [] : $p['snaps'] as $s) {
             if (rsMomentKey($s) === $moment['key']) {
-                $covered[] = $p['base'];
                 $real = rsSnapReal((string) $s['path']);          // a ZFS snapshot: under a mount of the office's own
                 clearstatcache();
-                if ($real !== null && (file_exists($real) || is_link($real))) {
+                if ($real !== null && rsSubvolGap($real)) {
+                    break;                                        // the snapshot says nothing about what is in it: not covered
+                }
+                $covered[] = $p['base'];
+                if ($real !== null && rsThere($real)) {
                     $sources[] = ['base' => $p['base'], 'path' => $s['path'], 'snap' => ($p['fs'] ?? '') === 'zfs' && str_contains((string) $s['id'], '@') ? (string) $s['id'] : null,
                                   'top' => $s['top'] ?? null];
                 }
@@ -1034,7 +1081,7 @@ function rsMomentItem(array $moment, string $sub): array
         $p = $part['path'] . $sub;
         $real = rsSnapReal($p);                                   // a ZFS snapshot: under a mount of the office's own
         clearstatcache();
-        if ($real !== null && (file_exists($real) || is_link($real))) {
+        if ($real !== null && rsThere($real)) {
             $out[] = ['base' => (string) $base, 'path' => $p, 'snap' => $base !== 'kopia' && str_contains((string) $part['snap'], '@') ? (string) $part['snap'] : null, 'top' => $part['top'] ?? null];
         }
     }
@@ -1226,7 +1273,8 @@ function rsPackageSettings(string $dir, array $packages = []): ?array
         $in = array_map(fn ($f) => explode('/', (string) $f)[0], $set[$key]['folder'] ?? []);
         if ($kopia && backupSetting($set, $key, 'kopia', 'no') === 'yes' && backupSetting($set, $key, 'mode', 'snapshot') !== 'off'
             && $in && !array_diff($in, array_column(array_filter($shares, fn ($x) => $x['mode'] !== 'off'), 'name'))
-            && rsVmDisksGo($packages, substr($key, 3), $set[$key]['folder'], [...$set[$key]['kopia_ignore'] ?? [], ...$set['kopia']['ignore'] ?? []])) {
+            && rsVmDisksGo($packages, substr($key, 3), $set[$key]['folder'], [...$set[$key]['kopia_ignore'] ?? [], ...$set['kopia']['ignore'] ?? []],
+                fn (string $s): array => array_values(array_filter(array_map('trim', explode(',', (string) backupSetting($set, "share|$s", 'locations', ''))))))) {
             $vmKopia[] = substr($key, 3);
         }
     }
@@ -1238,9 +1286,12 @@ function rsPackageSettings(string $dir, array $packages = []): ?array
 
 /**
  * Whether a VM's disks, as its package names them, all lie in the folders of its own offsite source and no ignore rule could
- * leave one out (read generously: «*» over folders too; a rule with «[» or «\» might). In doubt not.
+ * leave one out (read generously: «*» over folders too; a rule with «[» or «\» might). In doubt not. A share on several
+ * pools can be one subfolder per pool in the source («domains/cache/Win 11/…»): a rule «cache/» fits that one too.
+ *
+ * @param ?callable(string): list<string> $locations the pools and disks a share lay on
  */
-function rsVmDisksGo(array $packages, string $name, array $folders, array $rules): bool
+function rsVmDisksGo(array $packages, string $name, array $folders, array $rules, ?callable $locations = null): bool
 {
     $disks = array_merge(...array_column(array_filter($packages, fn ($p) => $p['name'] === $name), 'disks'));
     foreach ($disks as $d) {
@@ -1248,6 +1299,9 @@ function rsVmDisksGo(array $packages, string $name, array $folders, array $rules
         if ($path === '' || !array_filter($folders, fn ($f) => str_starts_with($path, "$f/"))) {
             return false;
         }
+        [$share, $rest] = explode('/', $path, 2);
+        $on = $locations ? $locations($share) : [];
+        $perPool = count($on) > 1 ? array_map(fn ($b) => "$share/$b/$rest", $on) : [];
         foreach ($rules as $r) {
             $x = trim((string) $r, '/');
             if ($x === '' || $x[0] === '!') {
@@ -1255,7 +1309,7 @@ function rsVmDisksGo(array $packages, string $name, array $folders, array $rules
             }
             $re = '#' . (str_contains($x, '/') || str_starts_with((string) $r, '/') ? '^' : '(^|/)') . strtr(preg_quote($x, '#'), ['\*\*/' => '(.*/)?', '\*' => '.*', '\?' => '.{1,4}']) . '(/|$)#s';
             $split = preg_replace('#^([^/]+)/#', '$1/' . addcslashes(explode('/', $x)[1] ?? '-', '\\$') . '/', $path);   // a share in one subfolder per pool
-            if (strpbrk($x, '[\\') !== false || preg_match($re, $path) || preg_match($re, (string) $split)) {
+            if (strpbrk($x, '[\\') !== false || preg_match($re, $path) || preg_match($re, (string) $split) || preg_grep($re, $perPool)) {
                 return false;
             }
         }
@@ -3110,6 +3164,12 @@ function rsPlanFilesFor(string $path, string $momentId, string $mode, bool $wake
             return $plan;
         }
         $names = array_map('strval', array_keys($e['names']));
+        if ($e['gaps']) {
+            $plan['notes'][] = ['key' => 'note.files_gaps', 'warn' => true, 'params' => ['names' => implode(', ', $e['gaps'])]];
+        }
+        if ($e['gaps_part']) {
+            $plan['notes'][] = ['key' => 'note.files_gaps_part', 'warn' => true, 'params' => ['names' => implode(', ', $e['gaps_part'])]];
+        }
         if ($e['left']) {
             $plan['notes'][] = ['key' => 'note.files_names_left', 'warn' => true, 'params' => ['n' => count($e['left']), 'names' => implode(', ', $e['left'])]];
         }
@@ -5597,7 +5657,30 @@ function rsDoCopy(array &$j, int $i): array
         return rsFail('copy_failed', ['path' => $to, 'exit' => $exit], 'rsync exit ' . $exit) + ['undo' => $undo];
     }
     unset($j['steps'][$i]['unfinished']);
+    $gaps = $file ? [] : rsSubvolGaps($sources);
+    if ($gaps === null) {
+        return ['state' => 'warning', 'note' => 'copy_gaps_unknown', 'undo' => $undo];
+    }
+    if ($gaps) {
+        return ['state' => 'warning', 'note' => 'copy_gaps', 'params' => ['names' => implode(', ', array_slice($gaps, 0, 5)) . (count($gaps) > 5 ? ' + ' . (count($gaps) - 5) : '')], 'undo' => $undo];
+    }
     return $exit === 24 ? ['state' => 'warning', 'note' => 'copy_vanished', 'undo' => $undo] : ['state' => 'ok', 'undo' => $undo];
+}
+
+/** The folders inside what was copied from btrfs that are only a subvolume's empty place there (rsSubvolGap()); null: not all looked at */
+function rsSubvolGaps(array $sources): ?array
+{
+    $out = [];
+    foreach (array_filter($sources, 'rsOnBtrfs') as $s) {
+        [$exit, $found] = run(['find', $s, '-xdev', '-mindepth', '1', '-type', 'd', '-inum', '2', '-empty', '-printf', '%P\\n'], 600);
+        if ($exit !== 0) {
+            return null;
+        }
+        array_push($out, ...array_filter(explode("\n", (string) $found), fn ($l) => $l !== ''));
+    }
+    $out = array_values(array_unique($out));
+    sort($out, SORT_STRING);
+    return $out;
 }
 
 /**
@@ -5813,7 +5896,19 @@ function rsDoKopia(array &$j, int $i): array
     };
     $exit = rsWait($j, [$p], $i, $read)[0];
     $j['steps'][$i]['progress'] = ['line' => $line];
-    return $exit === 0 ? ['state' => 'ok'] : rsFail('kopia_failed', ['snapshot' => $s['snapshot'], 'exit' => $exit], $line);
+    if ($exit !== 0) {
+        return rsFail('kopia_failed', ['snapshot' => $s['snapshot'], 'exit' => $exit], $line);
+    }
+    // only folders, not one file: what no snapshot could hold (engine 2.86.3) went offsite as an empty folder - never «ok»,
+    // and nothing that is there makes way for it
+    clearstatcache();
+    if (is_dir($s['host']) && !is_link($s['host'])) {
+        [$e, $any] = run(['find', $s['host'], '-mindepth', '1', '!', '-type', 'd', '-print', '-quit'], 600);
+        if ($e === 0 && trim((string) $any) === '') {
+            return rsFail('kopia_empty', ['path' => $s['host']]);
+        }
+    }
+    return ['state' => 'ok'];
 }
 
 /**

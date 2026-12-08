@@ -1670,7 +1670,7 @@ function jackPlanPoolUsage(string $path, array $env): array
         }
         $mnt = str_replace('\\040', ' ', $f[1]);
         if (($p === $mnt || str_starts_with($p, rtrim($mnt, '/') . '/')) && ($best === null || strlen($mnt) > strlen($best[0]))) {
-            $best = [$mnt, $f[0], $f[2]];
+            $best = [$mnt, str_replace('\\040', ' ', $f[0]), $f[2]];
         }
     }
     $ds = $best !== null && $best[2] === 'zfs' ? $best[1] : null;

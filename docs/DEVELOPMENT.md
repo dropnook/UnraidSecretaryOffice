@@ -679,7 +679,20 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   is offsite only with a good Kopia copy and the repository not held (`kopia_held`; storage taking nothing or unreachable:
   said beside it), local only where a run took a snapshot (drift `share_snapshot_no_fs` / the plan's method live: not
   backed up), «+ partner» only for units the partner received (`unit_last`; skipped, failed, never: said); a new share is a
-  row «not backed up» until the setup takes it. An app whose folder is a dataset of its own keeps `[app] folder` while its
+  row «not backed up» until the setup takes it. **A part that isn't there (engine 2.87, `backup/lib/parts.sh`)** — a dataset
+  locked or not mounted, a pool or disk away, or a new one of the old name without the noted files: the engine holds what it
+  belongs to (no upload, no transfer, nothing thinned, an error) instead of backing up the rest; `state/parts-held.json` →
+  `state.parts_held` (`backupPartsHeld()`), one callout per part with «That's intended…» (`backup.part_accept`; none for one
+  that can't be read), the rows and the Team Lead's finding
+  say `part_missing` — never «changed since the setup». While one is held `backupPartsTick()` has the engine look again once the
+  mounts or settings.ini changed (`--part-look`), so the page says when it is solved. **A folder no snapshot can hold (engine
+  2.86.3, `unheld_scan` in `backup/lib/common.sh`)** — a btrfs subvolume inside a share: in no backup, so never shown as
+  protected (`not_held`; what it lies in: `held_partly`), also while its share is held for a missing part (then both are
+  said). `state/unheld.json` → `state.truth.unheld`, one callout for all, the Team Lead's finding `not_held`; a warning of its
+  own in the run (`not_held_subvol`), never «changed since the setup» either. «That's intended…» there too (`backup.unheld_accept`,
+  taken back with `backup.unheld_undo` in the share's details; the engine's `--part-accept`/`--part-undo` with `sub:<pool or
+  disk>:<uuid>`, kept in `parts.json` with the VMs and apps that use the folder then — one that comes later ends the yes, `later`,
+  the callout says who; one that goes changes nothing): only the warning, the callout and the finding end, the levels stay. An app whose folder is a dataset of its own keeps `[app] folder` while its
   share goes to a partner (else the engine sends the share nowhere, `children`). **Settings gone (B42, engine 2.82):** a
   scheduled start runs nothing (`backup.sh --scheduled` from job.sh; the night order doesn't wait for her run then) — one
   «skipped» history line `settings_missing` that counts on (`count`, `first`), no alert; the Team Lead's must «set up» says
