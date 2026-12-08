@@ -78190,6 +78190,45 @@ function testScenarioAsides(): void
     exec('rm -rf ' . escapeshellarg($tmp));
 }
 
+/** The scenarios' runner looks how full the test server's pools are before anything on it is touched (from 80 % Ms. Moverelli moves the base's young files too) */
+function testScenarioPoolFull(): void
+{
+    $tmp = sys_get_temp_dir() . '/uso-poolfull-' . getmypid();
+    $mnt = "$tmp/mnt";
+    foreach (['bin', 'home', 'mnt', 'cfg'] as $d) {
+        mkdir("$tmp/$d", 0700, true);
+    }
+    $bin = function (string $name, string $body) use ($tmp): void {
+        file_put_contents("$tmp/bin/$name", "#!/bin/bash\n$body\n");
+        chmod("$tmp/bin/$name", 0755);
+    };
+    foreach (['cat', 'sed', 'grep', 'awk', 'cut', 'tail', 'dirname', 'basename', 'date', 'mkdir', 'bash'] as $c) {
+        symlink(trim((string) shell_exec("command -v $c")), "$tmp/bin/$c");
+    }
+    // how full the pools are: cache 71 % (ZFS, all of the pool - its root dataset alone shows nothing), fast exactly 70 %, big 83 % (df), away not mounted, sick without numbers
+    foreach (['cache', 'fast', 'big', 'away', 'sick'] as $p) {
+        touch("$tmp/cfg/$p.cfg");
+    }
+    $bin('mountpoint', '[[ ${@: -1} != */away ]]');
+    $bin('zfs', 'case "$*" in "list -H -o name $ASIDES/cache") echo cache/root;; "list -Hp -o used,avail cache") printf "7100\t2900\n";; *) exit 1;; esac');
+    $bin('df', 'case "${@: -1}" in */fast) printf "Used Avail\n7000 3000\n";; */big) printf "Used Avail\n8201 1799\n";; */away) printf "Used Avail\n9900 100\n";; */cache) printf "Used Avail\n1 2900\n";; *) exit 1;; esac');
+    $full = fn (string $max): array => run(['env', '-i', "PATH=$tmp/bin", "HOME=$tmp/home", "ASIDES=$mnt", '/bin/bash', OFFICE_DIR . '/tools/scenarios/pool-full.sh', $max, "$tmp/cfg", $mnt], 30);
+    same('pool-full: the pools above the limit, the whole ZFS pool counted; one not mounted or without numbers isn\'t named', [[0, "big 83\ncache 71\n"], [0, '']], [array_slice($full('70'), 0, 2), array_slice($full('90'), 0, 2)]);
+    // run.sh before it starts: ssh answers the address and how full the pools are, nothing else
+    $bin('ssh', 'printf "%s\n" "${*: -1}" >>"$ASIDES.ssh"; case "${*: -1}" in "ip -4"*) echo 192.168.7.111;; "bash -s 70") cat >"$ASIDES.sent"; cat "$ASIDES.full"; exit "${SSH_RC:-0}";; *) exit 1;; esac');
+    $start = function (string $answer, string $rc = '0') use ($tmp, $mnt): array {
+        file_put_contents("$mnt.full", $answer);
+        file_put_contents("$mnt.ssh", '');
+        [$e, $out] = run(['env', '-i', "PATH=$tmp/bin", "HOME=$tmp/home", "ASIDES=$mnt", "SSH_RC=$rc", '/bin/bash', OFFICE_DIR . '/tools/scenarios/run.sh', 'tower', '--only', 'x'], 60);
+        return [$e, trim($out), count(file("$mnt.ssh")), is_dir("$tmp/home/Claude")];
+    };
+    same('run.sh: a pool above 70 % - not started, said which and how full, nothing else asked or made', [2, 'run: not started: on tower more than 70 % of a pool is used (big 83 %, cache 71 %) - make room first (what base.sh set aside: base.sh --prune --dry)', 2, false], $start("big 83\ncache 71\n"));
+    same('run.sh: … no answer - not started either', [4, 'run: tower: could not ask how full its pools are', 2, false], $start('', '255'));
+    same('run.sh: … room enough - it goes on (here: to the copy of the tree, which the stand-in refuses), and what it asked with is pool-full.sh',
+        [[4, 'run: could not copy the tree to tower', 3, true], true], [$start(''), file_get_contents("$mnt.sent") === file_get_contents(OFFICE_DIR . '/tools/scenarios/pool-full.sh')]);
+    exec('rm -rf ' . escapeshellarg($tmp));
+}
+
 /*
  * The office's RAM folder (2026-11-19, a user's /run full: Ms. Dustdevil's flash search wrote ~1.2 × the flash's text
  * that names /mnt into RUN_DIR — 128 MB in 0.4 s on Tower —, clJobDone() then ran out of memory and every restart under
@@ -79398,7 +79437,7 @@ $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlan
                        'testFanboyLookReverse', 'testFanboyLookDash', 'testFanboyLookKeys', 'testFanboyLookGap', 'testFanboyLookTipAir', 'testFanboyZoneStacks', 'testFanboyChipTable', 'testFanboyChipRead', 'testFanboyChipState', 'testFanboyChipReport', 'testFanboyChipRisk', 'testFanboyNoFanChip', 'testFanboyTempsMissing', 'testFanboyDoctor', 'testFanboyUsbStick', 'testFanboyCurveFloorKinds', 'testFanboyCurvePush'],
           'alwayson' => ['testAlwaysOnStopWhy', 'testAlwaysOnBackCheck', 'testAlwaysOnMissedRuns', 'testAlwaysOnHoldBarred', 'testAlwaysOnHoldJudge', 'testAlwaysOnHoldLook', 'testAlwaysOnMirror', 'testAlwaysOnAgentKeeps', 'testAlwaysOnRamJob', 'testAlwaysOnControlRam', 'testAlwaysOnControlProc', 'testAlwaysOnSaveReachesControl', 'testAlwaysOnLaunch', 'testAlwaysOnReleaseSteps', 'testAlwaysOnNight', 'testAlwaysOnHandBack', 'testAlwaysOnUnknown', 'testAlwaysOnThroughStop', 'testAlwaysOnBoot', 'testAlwaysOnStoppedView'],
           'parts' => ['testPartsFaults', 'testPartsNotStopped', 'testPartsLoss', 'testPartsKept', 'testPartsWhole', 'testPartsVmOff', 'testPartsTaken', 'testPartsInstead', 'testPartsRoot', 'testPartsThin', 'testPartsDoubt', 'testPartsSleep', 'testPartsCopy', 'testPartsAccept', 'testPartsSetup', 'testPartsOffice', 'testPartsUnheld', 'testPartsNet', 'testPartsFortyNights'],
-          'tools' => ['testReleaseHashes', 'testReleaseState', 'testReleaseClicksRetry', 'testReleaseGdbAssets', 'testScenarioToolsSafe', 'testScenarioAsides']];
+          'tools' => ['testReleaseHashes', 'testReleaseState', 'testReleaseClicksRetry', 'testReleaseGdbAssets', 'testScenarioToolsSafe', 'testScenarioAsides', 'testScenarioPoolFull']];
 // php tests/run.php [<part>|<test> …] — no name: everything; else every named part and test, each once, in the order of
 // $parts (a part names its tests); one sum at the end. A name nobody knows: said, exit 2, nothing run.
 $only = array_values(array_unique(array_slice($argv, 1)));
