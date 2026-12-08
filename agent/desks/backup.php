@@ -87,6 +87,7 @@ desk('backup', [
         'orphans_look'   => fn (array $r) => backupOrphansLook(),                    // engine 2.51: old Kopia sources of gone units
         'orphans_get'    => fn (array $r) => ['ok' => true, 'orphans' => backupOrphans()],
         'orphans_delete' => fn (array $r) => backupOrphansDelete(idList($r, 'sources'), optText($r, 'listed')),
+        'part_accept'    => fn (array $r) => backupPartAccept(textField($r, 'key')),       // engine 2.87: «that's intended», a part is gone for good
         'kopia_accept'   => fn (array $r) => backupKopiaAccept(textField($r, 'repo')),     // engine 2.56: «yes, this repository is new»
         'kopia_restart'  => fn (array $r) => backupKopiaRestart(),     // engine 2.68: the offsite storage takes nothing - «Restart Kopia…» after a confirmation
         'setup_decline' => fn (array $r) => backupDecline(textField($r, 'key'), $r['value'] ?? null),          // 1.60.1: a declined proposal stays declined
@@ -118,6 +119,7 @@ desk('backup', [
         backupLockTick();             // engine 2.56: Object Lock and Kopia's maintenance, asked a few times a day
         backupWatchTick();            // engine 2.68: the Kopia server's log - does the offsite storage still take writes?
         backupSharesTick();           // a share made, changed or removed in Unraid: his state looked at again at once
+        backupPartsTick();            // engine 2.87: a part that was missing is back - the page says so without a run
         backupSilentTick();           // a run gone silent: the page's sentence, a hint, one warning
     },
     'checks' => fn () => backupChecks(),
@@ -433,6 +435,7 @@ function backupScan(): array
         'setup'      => $setup,
         'drill'      => backupDrillLine(),       // Mr. Restori's drill: one line from its certificate
         'kopia_held' => backupKopiaHeld(),       // engine 2.56: the Kopia step held - the repository suddenly empty
+        'parts_held' => backupPartsGood(backupPartsHeld(), backupResults(), $settings),   // engine 2.87: what isn't backed up because a part of it isn't there
         'offsite'    => backupOffsiteReach($settings),    // engine 2.66: «offsite unreachable since …» (B16)
         'kopia_writes' => backupKopiaWrites($settings),   // engine 2.68: does the offsite storage still take writes?
         'truth'      => backupTruthSummary(backupTruth(), $settings),   // what the results say beside settings.ini (the truth review P2)
@@ -1408,7 +1411,8 @@ function backupWarningItems(mixed $items): array
 
 /**
  * A run's skipped Kopia sources (status.json kopia.skipped): those the array stop skipped (engine 2.24 - no entry in
- * kopia.skipped_why), or with $asleep those skipped because their pool slept (engine 2.28 - why "asleep")
+ * kopia.skipped_why), or with $asleep those skipped because their pool slept (engine 2.28 - why "asleep"). One held
+ * because a part of it isn't there (2.87, why "part_missing") is in neither: the run's error names it
  */
 function backupKopiaSkipped(mixed $kopia, bool $asleep): array
 {
@@ -1417,7 +1421,7 @@ function backupKopiaSkipped(mixed $kopia, bool $asleep): array
     }
     $why = is_array($kopia['skipped_why'] ?? null) ? $kopia['skipped_why'] : [];
     return array_values(array_filter((array) ($kopia['skipped'] ?? []),
-        fn ($n) => is_string($n) && $n !== '' && (($why[$n] ?? null) === 'asleep') === $asleep));
+        fn ($n) => is_string($n) && $n !== '' && ($why[$n] ?? null) !== 'part_missing' && (($why[$n] ?? null) === 'asleep') === $asleep));
 }
 
 /**
@@ -3129,6 +3133,11 @@ function backupChecks(): array
     }
 
     if (is_file("$data/settings.ini")) {
+        // engine 2.87: what isn't backed up because a part of it is missing or can't be read — nothing for the setup
+        $parts = backupPartsHeld();
+        $sources = array_values(array_unique(array_merge(...array_column($parts, 'sources'))));
+        $out[] = finding('part_missing', 'required', !$parts, $parts ? ['parts' => implode(', ', array_slice(array_column($parts, 'name'), 0, 8)),
+            'sources' => implode(', ', array_slice($sources, 0, 12)) . (count($sources) > 12 ? ', …' : '')] : [], '#/backup');
         $drift = array_filter(backupDrift()['items'], fn ($d) => in_array($d['level'] ?? '', ['warn', 'error'], true));
         $out[] = finding('drift', 'recommended', !$drift, ['n' => count($drift)], '#/backup/setup');
 
@@ -3440,6 +3449,111 @@ function backupKopiaAccept(string $repo): array
     }
     logLine("Backup: the user said the Kopia repository is new - the hold of the Kopia step ended ($held[before] snapshots on "
         . date('Y-m-d H:i', $held['when']) . ", $held[now] then; repository " . substr($repo, 0, 16) . ')');
+    return ['ok' => true, 'state' => backupScan()];
+}
+
+const BACKUP_PARTS_EVERY = 10;           // s: how often the tick compares the mounts while a part is held
+
+/**
+ * When what a missing part holds back was last backed up well (the engine's results.json, nobody else asked): per part
+ * `good` [oldest, newest] over its rows — a share that goes to Kopia, an app's and a VM's own source by Kopia's last good
+ * upload, any other share by its last local snapshot — or null when one of them isn't known. Pure.
+ */
+function backupPartsGood(array $held, ?array $results, array $settings): array
+{
+    $kopia = in_array(strtolower((string) backupSetting($settings, 'kopia', 'enabled', 'no')), ['yes', 'ja', '1', 'true'], true);
+    return array_map(function (array $h) use ($results, $settings, $kopia): array {
+        $good = [];
+        foreach ($h['rows'] as $row) {
+            $share = str_starts_with($row, 'share:') ? substr($row, 6) : null;
+            $good[] = $share !== null && !($kopia && backupSetting($settings, "share|$share", 'mode') === 'kopia')
+                ? (int) ($results['local'][$row]['good'] ?? 0) : (int) ($results['kopia'][$share ?? $row]['good'] ?? 0);
+        }
+        return $h + ['good' => $good && min($good) > 0 ? [min($good), max($good)] : null];
+    }, $held);
+}
+
+/**
+ * What a missing part's return changes, as one word: the mounts of the pools, disks and datasets below /mnt (the kernel's
+ * table, no disk asked) and settings.ini's time (a share set to «not backed up»)
+ */
+function backupPartsStamp(?array $mounts = null, ?int $settings = null): string
+{
+    $m = [];
+    foreach ($mounts ?? mountTable() as $x) {
+        if (preg_match('#^/mnt/(?!(?:user0?|addons|disks|remotes|rootshare)(?:/|$))#', $x['mount'])) {
+            $m[] = $x['mount'] . ' ' . $x['fs'];
+        }
+    }
+    sort($m, SORT_STRING);
+    return md5(implode("\n", $m) . "\n" . ($settings ?? (int) @filemtime(BACKUP_DATA_DIR . '/settings.ini')));
+}
+
+/**
+ * His tick (engine 2.87), only while his state shows a missing part: the mounts or settings.ini are others than at the last
+ * look, and calm since the tick before → the engine looks again (backup.sh --part-look through atd: what is back goes out of
+ * parts-held.json; no run; on a sleeping disk only the names at its top, as every check); the file says another thing than
+ * his state → his state anew. Not while a run goes (it says it itself). $h (held, file, stamp, busy, launch, scan) for the tests; what it did, or null.
+ */
+function backupPartsTick(?int $now = null, ?array $h = null): ?string
+{
+    static $last = 0;
+    $now ??= time();
+    $held = $h['held'] ?? ($GLOBALS['backup']['parts_held'] ?? []);
+    if (!is_array($held) || !$held) {
+        $GLOBALS['backupPartsMemo'] = [];
+        return null;
+    }
+    if ($h === null && $now - $last < BACKUP_PARTS_EVERY && $now >= $last) {
+        return null;
+    }
+    $last = $now;
+    if ($h === null && (backupHomeAsleep(BACKUP_DATA_DIR) || !is_file(BACKUP_SCRIPT_DIR . '/backup.sh'))) {
+        return null;
+    }
+    $plain = fn (array $l): array => array_map(fn ($p) => array_diff_key($p, ['good' => 0]), $l);
+    if ($plain($h['file'] ?? backupPartsHeld()) !== $plain($held)) {
+        ($h['scan'] ?? 'backupScan')();
+        return 'scan';
+    }
+    $stamp = $h['stamp'] ?? backupPartsStamp();
+    $memo = &$GLOBALS['backupPartsMemo'];
+    $calm = ($memo['seen'] ?? null) === $stamp;
+    $memo['seen'] = $stamp;
+    if (!$calm || ($memo['looked'] ?? null) === $stamp || ($h['busy'] ?? fn (): bool => backupLockHolder() !== null)()) {
+        return null;
+    }
+    $memo['looked'] = $stamp;
+    ($h['launch'] ?? fn () => backupLaunch([BACKUP_SCRIPT_DIR . '/backup.sh', '--part-look']))();
+    return 'launched';
+}
+
+/**
+ * «That's intended…» (one click at the error, engine 2.87): a part of a source is gone for good — the engine looks again,
+ * forgets a pool or disk or accepts a dataset (until it is mounted again), and the next backup goes on without it. Behind
+ * its lock; only for a part the page showed and that is still missing.
+ */
+function backupPartAccept(string $key): array
+{
+    $dir = backupCheckReady();
+    $held = preg_match(BACKUP_PART_KEY, $key) ? array_values(array_filter(backupPartsHeld(), fn ($p) => $p['key'] === $key && $p['accept'])) : [];
+    if (!$held) {
+        throw new Problem('part_stale');
+    }
+    [, $out] = run(['env', 'UB_DATA=' . BACKUP_DATA_DIR_USER, 'bash', "$dir/backup.sh", "--part-accept=$key"], 120);
+    $j = json_decode(trim((string) $out), true);
+    if (!is_array($j) || ($j['ok'] ?? null) !== true) {
+        $why = is_array($j) && is_string($j['why'] ?? null) && preg_match('/^[a-z_]{1,20}$/D', $j['why']) ? $j['why'] : 'no_answer';
+        if ($why === 'not_missing') {       // back meanwhile, or nothing needs it any more: the engine's file says so now, the page too
+            return ['ok' => true, 'back' => true, 'state' => backupScan()];
+        }
+        throw match ($why) {
+            'busy'        => new Problem('backup_running'),
+            'unreadable'  => new Problem('part_stale'),
+            default       => new Problem('command_failed', ['detail' => "backup.sh --part-accept: $why"]),
+        };
+    }
+    logLine("Backup: the user said {$held[0]['name']} is gone on purpose - the backup goes on without it (" . implode(', ', $held[0]['sources']) . ')');
     return ['ok' => true, 'state' => backupScan()];
 }
 
