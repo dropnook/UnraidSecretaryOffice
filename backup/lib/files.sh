@@ -1761,6 +1761,7 @@ files_keep() {
     [[ -z "$FL_GIVE" ]] || return 1
     FL_CHECK="$(date +%s)"; FL_PHASE="copy"; files_neu_json "$FL_TMP/neu.json" clean; FL_PHASE=""
     files_write _fl_checkpoint "$FL_TMP/neu.json" "$FL_NEU" "$FL_NEU.json" && return 0
+    grep -q '^sync: ' "$FL_TMP/do" || files_room_gone          # no room for the record; «no space» from a sync is a lost write
     [[ -n "$FL_GIVE" ]] || files_gone || FL_GIVE="sync"
     return 1
 }
@@ -1858,6 +1859,8 @@ files_hole_text() {
 #   exit 24   only where the source is read live (the share itself, or that folder of the app); a snapshot loses no files
 files_read_judge() {
     local rc="$1" x below="" n
+    # the process that writes ends at once on a full disk, and its «no space» can be lost: all rsync says then is «Broken pipe» (3.5.2)
+    if [[ -z "$FE_FULL" ]] && { [[ -n "$FE_BAD" ]] || (( rc != 0 && rc != 23 && rc != 24 )); } && files_free && (( FL_AVAIL < UB_FILES_ROOM || FL_AVAIL < 16777216 )); then FE_FULL=1; fi
     [[ -z "$FE_FULL" ]] || { FL_GIVE="full"; files_failed; return 1; }
     [[ -z "$FE_DISK" ]] || { files_why disk "" "an error on the disk itself: ${FE_DISK:0:300}"; return 1; }
     [[ -z "$FE_BAD" ]] || { files_why rsync "" "${FE_BAD:0:300}"; return 1; }
@@ -2421,6 +2424,9 @@ files_unit() { # files_unit <kind> <name> <folder>
     elif [[ -n "$old" && "$old" != "$FU_NAME" ]]; then
         files_hold other_name "$old" "its folder on the disk holds the states of '$old' - delete those first (Mr. Backupsy), or rename one of the two"; res=1
     else files_unit_copy; res=$?; fi
+    # whatever the step was that said no (cp, find, a record): with the disk pulled it is the disk, said once and not as the unit's fault
+    if (( res != 0 )) && [[ -z "$FL_GIVE$FU_HELD" ]]; then files_gone; fi
+    if (( res != 0 )) && [[ "$FL_GIVE" == "yanked" && -z "$FU_HELD" ]]; then FU_FAIL=""; files_failed; fi
     (( res == 0 )) || [[ "$FL_GIVE" != "full" ]] || files_need
     files_unbind
     FL_PHASE=""

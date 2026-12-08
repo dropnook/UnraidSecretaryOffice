@@ -752,6 +752,20 @@ function testUsbWriteFull(): void
     same('usb write: full to the last block - the same', ['failed', 'yes', 3, []], [$r['result'], $r['why'], count($w->unit('Shares/Fotos')['states']), $w->unit('Shares/Fotos')['rest']], $w->log);
     $w->same('usb write: ... to the last block', $s);
     check('usb write: ... it took the reserve to delete its unfinished copy', str_contains($r['out'], 'reserve kept for deleting is used') && trim($w->disk('ls -A | grep -c reserve')) === '0', $w->log);
+    // rsync's own «no space» is lost, as 3.5.2 does it on a fast disk (the small record beside the copy still finds room)
+    $again();
+    $r = $w->night('rsync() { command rsync "$@" 2>/dev/null; local rc=$?; (( rc == 0 )) || { echo "rsync: [sender] write error: Broken pipe (32)" >&2; echo "rsync error: error in socket IO (code 10) at io.c(967) [sender=3.5.2]" >&2; rc=10; }; return $rc; }; _fl_checkpoint() { :; }', ['UB_FILES_ROOM' => 0, 'UB_ARRAY_LOOK' => 60, 'UB_TGT_MIN_FREE_PCT' => 1], 'Fotos|maple|single');
+    same('usb write: ... and rsync only says «Broken pipe»: it did not fit, nothing about a broken disk', ['failed', 'yes', ['target_files_no_room'], []], [$r['result'], $r['why'], $r['codes'], $w->unit('Shares/Fotos')['rest']], $w->log);
+    $w->same('usb write: ... Broken pipe', $s);
+    // no room for the record of a copy that stays; the same words from a sync are a lost write
+    foreach (['cat: write error' => ['yes', ['target_files_no_room']], "sync: error syncing 'x'" => ['disk_error', ['target_files_incomplete', 'target_files_sync']]] as $says => $want) {
+        $again();
+        $r = $w->night('rsync() { command rsync --max-size=1 "$@"; echo "rsync: something new" >&2; return 5; }; _fl_checkpoint() { echo "' . $says . ': No space left on device" >&2; return 1; }', ['UB_FILES_ROOM' => 0, 'UB_TGT_MIN_FREE_PCT' => 1], 'Fotos|maple|single');
+        $codes = $r['codes'];
+        sort($codes);
+        same("usb write: ... the copy's record can't be written ($says)", ['failed', ...$want], [$r['result'], $r['why'], $codes], $w->log);
+        $w->same("usb write: ... no record ($says)", $s);
+    }
     // the room is short before the step: nothing is begun - and with fewer states the same run frees it and goes on
     $short = ['UB_FILES_ROOM' => 230000000, 'UB_TGT_MIN_FREE_PCT' => 1];
     $w->src('head -c 30000000 /dev/urandom >big');
@@ -883,6 +897,22 @@ function testUsbWriteStops(): void
         same('usb write: ... the next night goes on there and is right', ['ok', '', true], [$r['result'], $w->diff("Shares/Fotos/{$r['state']}", 'maple/Fotos'), str_contains($r['out'], 'goes on where')], $w->log);
         $w->same("usb write: ... $what, a night later", $s);
     }
+    // pulled while the base is cloned: it is cp that says no, not rsync
+    $w->src('echo clone >a/clone');
+    $s = $w->sums();
+    $r = $w->night('cp() { if [[ "$*" == *reflink=always*Fotos* ]]; then ' . $gone . '; echo "cp: error reading: Input/output error" >&2; return 1; fi; command cp "$@"; }', [], $two);
+    $one = array_column($w->json('states.json')['units'] ?? [], 'last', 'dir')['Shares/Fotos'] ?? [];
+    $w->plug();
+    same('usb write: the disk is pulled while it clones: said once, for the disk', ['failed', 'yanked', [], 'yanked'], [$r['result'], $r['why'], array_values(array_diff($r['codes'], ['target_yanked'])), $one['code'] ?? null], $w->log);
+    // ... and right after the clone: the first that says no is the record beside it
+    $r = $w->night('cp() { command cp "$@"; local rc=$?; [[ "$*" != *reflink=always*Fotos* ]] || : >"$T/cloned"; return $rc; }; eval "$(declare -f _fl_put | sed "1s/.*/real_put()/")"; _fl_put() { [[ -e "$T/cloned" && "$*" == *Fotos* ]] || { real_put "$@"; return; }; command rm "$T/cloned"; '
+        . $gone . '; echo "rm: cannot remove: Input/output error" >&2; return 1; }', [], $two);
+    $last = array_column($w->json('states.json')['units'] ?? [], 'last', 'dir')['Shares/Fotos'] ?? [];
+    $w->plug();
+    same('usb write: ... right after the clone, its record can\'t be written: the same', ['failed', 'yanked', [], 'yanked'], [$r['result'], $r['why'], array_values(array_diff($r['codes'], ['target_yanked'])), $last['code'] ?? null], $w->log);
+    $w->same('usb write: ... pulled while it clones', $s);
+    $r = $w->night('', [], $two);
+    same('usb write: ... the next night is right', ['ok', ''], [$r['result'], $w->diff("Shares/Fotos/{$r['state']}", 'maple/Fotos')], $w->log);
     // udev takes the disk's link away for a moment, right before the commit: the disk is still there
     $w->src('echo link >a/link');
     $r = $w->night('rsync() { command rsync "$@"; local rc=$?; command rm -f "$T/by-uuid/aaaa-0001"; ( sleep 1.5; ln -s ' . $w->dev . ' "$T/by-uuid/aaaa-0001" ) >/dev/null 2>&1 7>&- & return $rc; }', ['UB_TGT_GONE_CONFIRM' => 6]);
@@ -1265,7 +1295,7 @@ function testUsbWriteGuards(): void
         'the app\'s folder is gone' => ['mkdir -p $T/none; umount "$MOUNT_ROOT/appdata/tank"; mount --bind $T/none "$MOUNT_ROOT/appdata/tank"', [], $all, 'Apps/db', 'part_missing'],
         'the app\'s folder is empty' => ['mkdir -p $T/hollow/db $T/hollow/db-cache; umount "$MOUNT_ROOT/appdata/tank"; mount --bind $T/hollow "$MOUNT_ROOT/appdata/tank"', [], $all, 'Apps/db', 'empty'],
         'a rule that can\'t be translated for certain' => ['CFG["share|Fotos|kopia_ignore"]="!/x/"', [], $all, 'Shares/Fotos', 'rule'],
-        'a disk drops out while it is copied' => ['rsync() { command rsync "$@"; local rc=$?; sed -i "/^name=.disk1/,/^fsStatus/s/^fsStatus=.*/fsStatus=\"Unmountable: no file system\"/" "$UB_DISKS_INI"; return $rc; }', [], $all, 'Shares/Fotos', 'disk_missing'],
+        'a disk drops out while it is copied' => ['rsync() { command rsync "$@"; local rc=$?; [[ "$*" != *Shares/Fotos/* ]] || sed -i "/^name=.disk1/,/^fsStatus/s/^fsStatus=.*/fsStatus=\"Unmountable: no file system\"/" "$UB_DISKS_INI"; return $rc; }', [], $all, 'Shares/Fotos', 'disk_missing'],
         'Unraid\'s list of disks can\'t be read' => [': >$T/disks.ini', [], 'Fotos|maple,tank,disk1|split', 'Shares/Fotos', 'disks_unknown'],
     ];
     foreach ($cases as $what => [$pre, $disks, $shares, $unit, $code]) {
@@ -1628,6 +1658,9 @@ function testUsbWriteLinks(): void
     $w->src('echo 1 >a');
     $r = $w->night('rsync() { command rsync "$@"; echo "rsync: [generator] get_acl: sys_acl_get_file(b, ACL_TYPE_DEFAULT): Permission denied (13)" >&2; return 23; }');
     same('usb write: ... said in every pass - no state, the reason is rsync\'s, not the disk\'s', ['failed', 1, 'yes'], [$r['result'], preg_match('/item target_files_incomplete .*why=rsync/', $r['out']), $r['why']], $w->log);
+    $w->night();
+    $r = $w->night('rsync() { command rsync "$@"; echo "rsync: [generator] get_acl: sys_acl_get_file(b, ACL_TYPE_DEFAULT): Permission denied (13)" >&2; printf \'rsync: [sender] send_files failed to open "%s": Permission denied (13)\n\' "${FL_LAYERS[0]}a" >&2; return 23; }', [], 'Fotos|maple|live');
+    same('usb write: ... beside a file that can\'t be read: no state either', ['failed', 1, 1], [$r['result'], preg_match('/item target_files_incomplete .*why=rsync/', $r['out']), count($w->unit('Shares/Fotos')['states'])], $w->log);
     $w->close('usb write: an ACL asked for again and again');
 
     $w = new UsbWrite('types', 400, ['keep' => '60 0 0']);
