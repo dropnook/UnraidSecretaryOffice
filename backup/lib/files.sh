@@ -1244,7 +1244,7 @@ files_out() {
     elif [[ -z "${SHARE_MOUNTED[$1]:-}" ]] && ! in_list "$1" "${PLAN_MOUNT[@]}"; then
         # parts.sh knows the share and misses nothing of it: gone with a pool the user said is gone for good
         if [[ "$(share_mode "$1")" == "off" ]]; then FO="the share '$1' is left out of the backup"
-        elif [[ -n "${PM_SHARE[$1]:-}" && -z "${INV_LOCS[$1]//[[:space:]]/}" ]]; then FO="the share '$1' is nowhere any more"; fi
+        elif [[ -n "${PM_SHARE[$1]:-}" && -z "${INV_LOCS[$1]//[[:space:]]/}" ]]; then files_disks_there "$1" && FO="the share '$1' is nowhere any more"; fi      # a yes taken back: held
     fi
     [[ -n "$FO" ]]
 }
@@ -1280,7 +1280,9 @@ files_source() {
     pf="$(item_pkg "$FU_KIND" "$FU_NAME")"; [[ "$pf" == "-" ]] && pf="$(pkg_folder "$FU_NAME")"
     while IFS='|' read -r sh rel; do
         [[ -n "$sh" ]] || continue
-        if files_out "$sh" "$rel"; then out+=( "$sh/$rel ($FO)" ); FU_LEFT="${FU_LEFT:-$sh/$rel}"; else parts+=( "folder|$sh|$rel" ); fi
+        if files_out "$sh" "$rel"; then out+=( "$sh/$rel ($FO)" ); FU_LEFT="${FU_LEFT:-$sh/$rel}"
+        elif [[ -n "$FU_HELD" ]]; then FU_LEFT=""; return 1
+        else parts+=( "folder|$sh|$rel" ); fi
     done < <(kopia_item_parts "$FU_KIND" "$FU_NAME" -)
     if (( ${#parts[@]} == 0 && ${#out[@]} > 0 )); then
         # only its package would be left, and that is in the backup place: a state like that would look whole and push the whole ones out

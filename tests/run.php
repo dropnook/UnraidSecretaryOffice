@@ -80859,6 +80859,36 @@ SH);
     same('usb target: its UUID names a disk Unraid has assigned - left out (unraid_disk), an error, nothing mounted, Kopia not asked',
         ['unraid_disk', [], [], true], [$usbT($s)['state'] ?? null, $evs(), $calls("uso-$uid"), ($s['errors'] ?? 0) > 0], $out . $log());
     $knob('disks-more', null);
+    // --- 2.93 with lib/parts.sh: a dataset of the backup place's share isn't mounted - the place waits on every target, the rest goes
+    $settings('yes');
+    $repos('aaaa000011112222', 'bbbb000011112222');
+    $targets($one);
+    @mkdir("$m/UnraidSecretaryOffice/extra");
+    file_put_contents("$m/UnraidSecretaryOffice/extra/x", 'x');
+    file_put_contents("$fake/zfs.txt", $zfs . "maple/UnraidSecretaryOffice/extra\t$m/UnraidSecretaryOffice/extra\ton\t99\t1000\t-\n");
+    $knob('mounts-more', "maple/UnraidSecretaryOffice/extra $m/UnraidSecretaryOffice/extra zfs rw 0 0\n");
+    $run();
+    $whole = $sorted($uploads());
+    $knob('mounts-more', null);
+    unlink("$m/UnraidSecretaryOffice/extra/x");
+    [, $out] = $run();
+    same('targets: a part of the backup place\'s share is missing - an extra target doesn\'t get the place either (its good states stay the newest), the rest goes on; said',
+        [['kopia main /uso/appdata', 'kopia uso-1a2b3c4d /uso/UnraidSecretaryOffice', 'kopia uso-1a2b3c4d /uso/appdata'], ['kopia main /uso/appdata', 'kopia uso-1a2b3c4d /uso/appdata'], 1],
+        [$whole, $sorted($uploads()), count(array_filter($status()['warning_items'] ?? [], fn ($w) => str_starts_with((string) $w['code'], 'part_')))], $out . $log());
+    file_put_contents("$fake/zfs.txt", $zfs);
+    rmdir("$m/UnraidSecretaryOffice/extra");
+    @unlink("$data/state/parts.json");
+    // ... and a source without a single file: the same one on «main» and on the target, one warning
+    $stamp = date('Ymd-Hi', intdiv(testsClockNow($clock), 60) * 60 + 60);
+    $snaps = json_encode(array_map(fn ($x) => ['source' => ['host' => 'kopia', 'userName' => 'root', 'path' => '/uso/appdata'], 'description' => "run $x[1]", 'startTime' => $x[0], 'rootEntry' => ['summ' => ['files' => $x[2]]]],
+        [['2026-01-01T03:00:00Z', '20260101-0300', 5], ['2026-01-02T03:00:00Z', $stamp, 0]]));
+    $knob('snaps-main.json', $snaps);
+    $knob("snaps-uso-$tid.json", $snaps);
+    [, $out] = $run();
+    same('targets: a source without a single file, on «main» and on a target - said once', [['code' => 'source_now_empty', 'params' => ['sources' => 'appdata']]],
+        array_values(array_filter($status()['warning_items'] ?? [], fn ($w) => $w['code'] === 'source_now_empty')), $out . $log());
+    $knob('snaps-main.json', null);
+    $knob("snaps-uso-$tid.json", null);
     same('targets: every date call one the tests\' clock knows', '', testsClockUnsupported($clock));
 
     // --- «main» in a folder (2.88, the empty-folder trap): its storage counts as not there only when the folder on the

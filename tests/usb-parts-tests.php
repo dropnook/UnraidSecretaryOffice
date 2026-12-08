@@ -23,6 +23,7 @@ final class UsbParts
     public string $elm;
     public string $out = '';
     private string $clock;
+    private string $script = 'backup.sh';
 
     public static function needs(): string
     {
@@ -39,8 +40,8 @@ final class UsbParts
         $this->elm = 'usoe' . getmypid();
         mkdir("$m/user");
         mkdir("$m/birch");
-        foreach (['Fotos', 'Both', 'appdata', 'domains', 'UnraidSecretaryOffice', 'Filme'] as $s) {
-            file_put_contents("$t/shares/$s.cfg", "shareUseCache=\"prefer\"\nshareCachePool=\"oak\"\nshareCachePool2=\"" . ($s === 'Both' ? 'elm' : '') . "\"\n");
+        foreach (['Fotos', 'Both', 'Elmo', 'appdata', 'domains', 'UnraidSecretaryOffice', 'Filme'] as $s) {
+            file_put_contents("$t/shares/$s.cfg", "shareUseCache=\"prefer\"\nshareCachePool=\"oak\"\nshareCachePool2=\"" . (in_array($s, ['Both', 'Elmo'], true) ? 'elm' : '') . "\"\n");
         }
         $real = trim((string) shell_exec('command -v zfs'));
         $rpool = trim((string) shell_exec('command -v zpool'));
@@ -122,10 +123,19 @@ final class UsbParts
         $env = "export HOME=$t PATH=$t/bin:\$PATH UB_DATA=$t/data UB_MNT={$this->m} UB_BOOT=$t/boot UB_SHARES_CFG=$t/shares UB_STAGE=$t/stage UB_LIBVIRT=$t/lv UB_DISKS_INI=$t/disks.ini UB_NOTIFY_BIN=$t/bin/notify UB_NOTIFY_STAMP=$t/stamp"
             . " UB_VAR_INI=$t/var.ini UB_ZFS_WAIT=0 UB_TGT_UUID_DIR=$t/by-uuid UB_TGT_ID_DIR=$t/by-id UB_TGT_ROOT=$t/targets UB_ARRAY_LOOK=1 UB_FILES_ROOM=8388608 UB_TGT_MIN_FREE_PCT=2 UB_DEV=$t/dev UB_UDEV_DATA=$t/udev UB_SYS_BLOCK=$t/sys";
         $user = "mount -t tmpfs none {$this->m}/user; for b in oak elm birch; do for d in {$this->m}/\$b/*/; do s=\"\${d%/}\"; s=\"\${s##*/}\"; [[ -d \"\$d\" && ! -e {$this->m}/user/\$s ]] && mkdir {$this->m}/user/\$s && mount --rbind \"\$d\" {$this->m}/user/\$s; done; done";
-        $o = (string) shell_exec('unshare -m --propagation private bash -c ' . escapeshellarg("$user; $env; cd $t; bash " . escapeshellarg(OFFICE_DIR . '/backup/backup.sh') . " $args; echo \"exit=\$?\"") . ' 2>&1 </dev/null');
+        $o = (string) shell_exec('unshare -m --propagation private bash -c ' . escapeshellarg("$user; $env; cd $t; bash " . escapeshellarg(OFFICE_DIR . '/backup/' . $this->script) . " $args; echo \"exit=\$?\"") . ' 2>&1 </dev/null');
         testsClockRan('usb parts', $o);
         $this->out = $o . "\n-- log\n" . substr((string) @file_get_contents("$t/data/logs/latest.log"), -9000);
         return [preg_match('/^exit=(\d+)$/m', $o, $m) ? (int) $m[1] : null, $o];
+    }
+
+    /** setup.sh, as the page calls it: its text */
+    public function setup(string $args): string
+    {
+        $this->script = 'setup.sh';
+        [, $o] = $this->run($args);
+        $this->script = 'backup.sh';
+        return $o;
     }
 
     public function night(int $n = 1): array
@@ -171,6 +181,25 @@ final class UsbParts
         }
         ksort($r);
         return $r;
+    }
+
+    /** Who the last run said waits for a missing part, each once */
+    public function waits(): array
+    {
+        $n = [];
+        foreach ($this->said() as $code => $l) {
+            foreach (str_starts_with($code, 'part_') ? $l : [] as $p) {
+                array_push($n, ...explode(', ', $p['sources'] ?? '?'));
+            }
+        }
+        sort($n);
+        return $n;
+    }
+
+    /** The disk's step in the last run */
+    public function result(): ?string
+    {
+        return (json_decode((string) @file_get_contents("{$this->t}/data/state/status.json"), true) ?: [])['targets'][0]['result'] ?? null;
     }
 
     public function codes(): array
@@ -219,41 +248,52 @@ function testUsbPartsHeld(): void
         check("usb parts: a part away - not run here ($no)", true);
         return;
     }
-    $set = "[share \"Fotos\"]\nmode = kopia\n[share \"Both\"]\nmode = kopia\n[share \"appdata\"]\nmode = kopia\n[app \"web\"]\nkopia = yes\nfolder = appdata/web\n[app \"duo\"]\nkopia = yes\nfolder = appdata/duo\n";
+    $set = "[share \"Fotos\"]\nmode = kopia\n[share \"Both\"]\nmode = kopia\n[share \"appdata\"]\nmode = kopia\n[app \"web\"]\nkopia = yes\nfolder = appdata/web\n[app \"duo\"]\nkopia = yes\nfolder = appdata/duo\nfolder = Elmo/duo\n[share \"Elmo\"]\nmode = snapshot\n";
     $f = new UsbParts('held', $set);
-    $made = $f->sh("zfs create \$OAK/Fotos && zfs create {$f->enc()} \$OAK/Fotos/secret && zfs create \$OAK/Both && zfs create \$ELM/Both && zfs create \$OAK/appdata && zfs create {$f->enc()} \$OAK/appdata/web"
-        . ' && cd $M/oak && mkdir appdata/duo appdata/rest && for i in 1 2 3 4 5 6; do echo $i >Fotos/$i; echo $i >Both/o$i; done; echo s >Fotos/secret/s; echo e >../elm/Both/e; echo w >appdata/web/w; echo d >appdata/duo/d; echo r >appdata/rest/r');
+    $made = $f->sh("zfs create \$OAK/Fotos && zfs create {$f->enc()} \$OAK/Fotos/secret && zfs create \$OAK/Both && zfs create \$ELM/Both && zfs create \$ELM/Elmo && zfs create \$OAK/appdata && zfs create {$f->enc()} \$OAK/appdata/web"
+        . ' && cd $M/oak && mkdir appdata/duo appdata/rest && for i in 1 2 3 4 5 6; do echo $i >Fotos/$i; echo $i >Both/o$i; done; echo s >Fotos/secret/s; echo e >../elm/Both/e; echo w >appdata/web/w; echo d >appdata/duo/d; mkdir ../elm/Elmo/duo; echo l >../elm/Elmo/duo/l; echo r >appdata/rest/r');
     $units = ['Shares/Fotos', 'Shares/Both', 'Shares/appdata', 'Apps/web', 'Apps/duo', 'Shares/UnraidSecretaryOffice'];
     $last = fn () => array_combine($units, array_map(fn ($u) => implode(' ', array_filter($f->last($u), fn ($x) => $x !== null)), $units));
     $f->night(2);
     $good = array_fill_keys($units, 'ok');
     same('usb parts: two good nights - every unit, everything in it', [$good, ['1 2 3 4 5 6 secret/s', 'e o1 o2 o3 o4 o5 o6', 'rest/r', 'UnraidSecretaryOffice/backup/apps/web/manifest.json appdata/web/w']],
         [$last(), [$f->has('Shares/Fotos'), $f->has('Shares/Both'), $f->has('Shares/appdata'), preg_replace('# UnraidSecretaryOffice/backup/apps/web/(?!manifest)\S+#', '', $f->has('Apps/web'))]], $made . $f->out);
-    $was = array_map(fn ($u) => $f->states($u), ['Shares/Fotos', 'Shares/Both', 'Apps/web']);
+    $three = ['Shares/Fotos', 'Shares/Both', 'Apps/web', 'Apps/duo'];
+    $was = array_map(fn ($u) => $f->states($u), $three);
     $secret = $f->key("{$f->oak}/Fotos/secret");
     $web = $f->key("{$f->oak}/appdata/web");
     $f->sh('for d in Fotos/secret appdata/web; do zfs unmount $OAK/$d && zfs unload-key $OAK/$d; done; zpool export $ELM');
     $f->disks(null);
     $f->night(4);
-    $said = $f->said();
     same('usb parts: a dataset locked in a share, an app\'s own locked, a pool taken out - four nights with two states kept: each held with the part\'s name, the rest goes on (the app\'s folder is no part of appdata\'s copy), said once',
-        [array_merge($good, ['Shares/Fotos' => "held part_missing {$f->oak}/Fotos/secret", 'Shares/Both' => 'held part_missing elm', 'Apps/web' => "held part_missing {$f->oak}/appdata/web"]), ['Both', 'Fotos', 'web'], false],
-        [$last(), (function () use ($said) { $n = array_merge(array_column($said['part_locked'] ?? [], 'sources'), array_column($said['part_gone'] ?? [], 'sources')); sort($n); return $n; })(), isset($said['target_files_held'])], $f->out);
-    same('usb parts: ... their good states are all there, untouched', $was, array_map(fn ($u) => $f->states($u), ['Shares/Fotos', 'Shares/Both', 'Apps/web']), $f->out);
+        [array_merge($good, ['Shares/Fotos' => "held part_missing {$f->oak}/Fotos/secret", 'Shares/Both' => 'held part_missing elm', 'Apps/web' => "held part_missing {$f->oak}/appdata/web", 'Apps/duo' => 'held part_missing elm']), ['Both', 'Elmo', 'Fotos', 'duo', 'web'], false],
+        [$last(), $f->waits(), isset($f->said()['target_files_held'])], $f->out);
+    same('usb parts: ... their good states are all there, untouched', [true, $was], [count($was[0]) === 2, array_map(fn ($u) => $f->states($u), $three)], $f->out);
+
+    // who waits for a part is the same for the page's look, the check and the setup's plan: without «main» too an app's own folder is no part of its share's copy
+    $f->sh('zfs load-key $OAK/Fotos/secret; zfs mount $OAK/Fotos/secret');
+    $look = $f->click('--part-look');
+    $rows = array_column((json_decode((string) @file_get_contents("{$f->t}/data/state/parts-held.json"), true) ?: [])['held'] ?? [], 'rows', 'key')[$web] ?? null;
+    $of = fn (string $o) => preg_match_all('#' . preg_quote("{$f->oak}/appdata/web", '#') . '[^\n]*?(?:So not backed up: ([^.]*)\.|- ([^\n"]*?) not backed up)#', $o, $m) ? array_values(array_unique(array_map(fn ($a, $b) => $a . $b, $m[1], $m[2]))) : [];
+    $check = $f->setup('--check');
+    $plan = $f->setup('--plan');
+    same('usb parts: ... the look after one is back, the setup\'s check and its plan name the app alone', [['ok' => true, 'held' => 2, 'solved' => 1], ['app:web'], ['web'], ['web']], [$look, $rows, $of($check), $of($plan)],
+        implode("\n", preg_grep('/appdata.web/', explode("\n", "$check\n-- plan\n$plan"))));
+    $f->sh('zfs unmount $OAK/Fotos/secret && zfs unload-key $OAK/Fotos/secret');
 
     // «That's intended…»: nothing at its place, then something
     same('usb parts: the click for the dataset in the share', [true, "{$f->oak}/Fotos/secret"], (fn ($j) => [$j['ok'] ?? null, $j['name'] ?? $j])($f->click("--part-accept=$secret")), $f->out);
     $f->night();
-    same('usb parts: ... the share goes on without it: a new state, nothing missed and nothing said for it', ['ok', '1 2 3 4 5 6', [], ['Both', 'web']],
+    same('usb parts: ... the share goes on without it: a new state, nothing missed and nothing said for it', ['ok', '1 2 3 4 5 6', [], ['Both', 'Elmo', 'duo', 'web']],
         [$last()['Shares/Fotos'], $f->has('Shares/Fotos'), $f->w->record('Shares/Fotos', max($f->w->unit('Shares/Fotos')['states']))['missed'] ?? null,
-         (function () use ($f) { $n = array_merge(array_column($f->said()['part_locked'] ?? [], 'sources'), array_column($f->said()['part_gone'] ?? [], 'sources')); sort($n); return $n; })()], $f->out);
+         $f->waits()], $f->out);
     $f->sh('echo new >$M/oak/Fotos/secret/new');
     $f->night();
     same('usb parts: ... something lies at its place: that is copied', ['ok', '1 2 3 4 5 6 secret/new'], [$last()['Shares/Fotos'], $f->has('Shares/Fotos')], $f->out);
     $app = $f->states('Apps/web');
     $f->click("--part-accept=$web");
     $f->night(3);
-    same('usb parts: the app\'s own dataset meant so - no state with only its package, three nights: its whole ones stay, no error, the target is fine without it', ['left_out appdata/web', $app, false, false],
+    same('usb parts: the app\'s own dataset meant so - no state with only its package, three nights: its whole ones stay, no error', ['left_out appdata/web', $app, false, false],
         [$last()['Apps/web'], $f->states('Apps/web'), isset($f->said()['target_files_held']), isset($f->said()['part_locked'])], $f->out);
     $f->sh('echo anew >$M/oak/appdata/web/anew');
     $f->night();
@@ -269,8 +309,13 @@ function testUsbPartsHeld(): void
     same('usb parts: a pool assigned and not mounted - one click, one line, noted for both', [['ok' => true, 'key' => 'base:elm', 'name' => 'elm'], ['base:elm'], []],
         [$j, $meant(), array_keys((json_decode((string) file_get_contents("{$f->t}/data/state/parts.json"), true) ?: [])['shares']['Both']['on'] ?? ['?' => 1]) === ['oak'] ? [] : 'still noted'], $f->out);
     $f->night();
-    same('usb parts: ... the share goes on without it', ['ok', 'o1 o2 o3 o4 o5 o6'], [$last()['Shares/Both'], $f->has('Shares/Both')], $f->out);
-    same('usb parts: ... taken back: the disk waits for it again', [[true, []], 'held disk_missing elm'], [[$f->click('--part-undo=base:elm')['ok'] ?? null, $meant()], $f->night() ? $last()['Shares/Both'] : ''], $f->out);
+    $duo = $f->has('Apps/duo');
+    same('usb parts: ... the share goes on without it, the app without its folder in a share that was only there; the disk\'s step is fine', ['ok', 'o1 o2 o3 o4 o5 o6', 'ok', [true, false], 'ok'],
+        [$last()['Shares/Both'], $f->has('Shares/Both'), $last()['Apps/duo'], [str_contains($duo, 'appdata/duo/d'), str_contains($duo, 'Elmo')], $f->result()], $f->out);
+    $was = $f->states('Apps/duo');
+    $back = [$f->click('--part-undo=base:elm')['ok'] ?? null, $meant()];
+    $f->night();
+    same('usb parts: ... taken back: both wait for it again', [[true, []], 'held disk_missing elm', 'held disk_missing elm', true], [$back, $last()['Shares/Both'], $last()['Apps/duo'], $was === $f->states('Apps/duo')], $f->out);
 
     // everything back
     $f->sh("rm \$M/oak/Fotos/secret/new \$M/oak/appdata/web/anew; for d in Fotos/secret appdata/web; do zfs load-key \$OAK/\$d; zfs mount \$OAK/\$d; done; zpool import -d {$f->t} -o cachefile=none \$ELM");
@@ -327,16 +372,16 @@ function testUsbPartsLeftOut(): void
     $f->settings($set("mode = off\n"));
     $f->night(3);
     same('usb parts: a VM set to off with a dataset inside its own - the share is copied without both, nothing is called missed; one with a source of its own set to off: its good state stays, three nights, none with its package alone; an app without its folder in a share set to off',
-        [['ok', true], ['ok', null, null], 'winon/vdisk1.img', [], ['left_out', null, 'domains/own'], $own, ['ok', null, null], 'appdata/half/h', false],
-        [$had, $f->last('Shares/domains'), $f->has('Shares/domains'), $miss('Shares/domains'), $f->last('VMs/own'), $f->states('VMs/own'), $f->last('Apps/half'), $f->has('Apps/half'), isset($f->said()['target_files_held'])], $made . $f->out);
+        [['ok', true], ['ok', null, null], 'winon/vdisk1.img', [], ['left_out', null, 'domains/own'], $own, ['ok', null, null], 'appdata/half/h', 'ok'],
+        [$had, $f->last('Shares/domains'), $f->has('Shares/domains'), $miss('Shares/domains'), $f->last('VMs/own'), $f->states('VMs/own'), $f->last('Apps/half'), $f->has('Apps/half'), $f->result()], $made . $f->out);
     // the same, not mounted; copies made with zfs send: of the share's own dataset, with its mount point, and of one in it, under another name; the storeroom
     $snap = trim($f->sh('zfs list -H -t snapshot -o name -s creation -d 1 $OAK/Fotos/kid | tail -n 1'));
-    $made = $f->sh("zfs unmount \$OAK/domains/winoff/data; zfs unmount \$OAK/domains/winoff; zfs snapshot \$OAK/Fotos@c && zfs send \$OAK/Fotos@c | zfs recv -u -o mountpoint=\$M/oak/Fotos \$OAK/save; zfs send $snap | zfs recv -u \$OAK/Fotos/kidcopy;"
+    $made = $f->sh("zfs unmount \$OAK/domains/winoff/data; zfs unmount \$OAK/domains/winoff; zfs snapshot \$OAK/Fotos@c && zfs send \$OAK/Fotos@c | zfs recv -u -o mountpoint=\$M/oak/Fotos \$OAK/save; zfs send $snap | zfs recv -u \$OAK/Fotos/kidcopy; zfs send $snap | zfs recv -u \$OAK/Fotos/kid.aside-20261208-030000;"
         . ' zfs create $OAK/Fotos/.UnraidSecretaryOffice-trash-20261208-0300-x && zfs create $OAK/Fotos/.UnraidSecretaryOffice-trash-20261208-0300-x/in && head -c 400000 /dev/urandom >$M/oak/Fotos/.UnraidSecretaryOffice-trash-20261208-0300-x/in/f;'
         . ' zfs unmount $OAK/Fotos/.UnraidSecretaryOffice-trash-20261208-0300-x/in; zfs list -r -o name,mounted,mountpoint $OAK');
     $f->night();
     same('usb parts: ... its datasets not mounted: the same', [['ok', null, null], 'winon/vdisk1.img', []], [$f->last('Shares/domains'), $f->has('Shares/domains'), $miss('Shares/domains')], $made . $f->out);
-    same('usb parts: an unmounted copy of the share\'s dataset with its mount point, one of a dataset in it, something in the storeroom - no hole: the share is copied, nothing is missed', [['ok', null, null], 'big kid/k', []],
+    same('usb parts: an unmounted copy of the share\'s dataset with its mount point, one of a dataset in it, one Mr. Restori put aside, something in the storeroom - no hole: the share is copied, nothing is missed', [['ok', null, null], 'big kid/k', []],
         [$f->last('Shares/Fotos'), $f->has('Shares/Fotos'), $miss('Shares/Fotos')], $made . $f->out);
     // ... and one of another pool that belongs into the share and was never there is named
     $made = $f->sh('zfs create -u -o mountpoint=$M/oak/Fotos/away $ELM/away && zfs mount $ELM/away; head -c 400000 /dev/urandom >$M/oak/Fotos/away/a; zfs unmount $ELM/away; ls -d $M/oak/Fotos/away');
