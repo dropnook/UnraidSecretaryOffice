@@ -806,8 +806,12 @@ function testPartsAccept(): void
     $f['away']('hazel');
     $f['lock']('maple/kids/secret');
     $ds = 'ds:' . crc32('maple/kids/secret');
+    // a folder no snapshot can hold, found on that pool while it was there (common.sh unheld_scan): named as long as the pool is waited for
+    file_put_contents("$data/state/unheld.json", json_encode(['v' => 1, 'time' => time(), 'items' => [['reason' => 'subvol', 'base' => 'hazel', 'share' => 'two', 'path' => 'Sub', 'vms' => [], 'id' => str_repeat('ab', 16)]]]));
+    $unheld = fn () => array_map(fn ($i) => "{$i['base']}:{$i['share']}/{$i['path']}", json_decode((string)file_get_contents("$data/state/unheld.json"), true)['items']);
     $run();
-    same('accept: a pool and a dataset missing - two errors, two entries with the click', [['errors', 2, 0, ['part_gone hazel: two', 'part_locked maple/kids/secret: kids']], ['base:hazel', $ds], [true, true]],
+    $sub = $unheld();
+    same('accept: a pool and a dataset missing - two errors, two entries with the click', [['errors', 2, 1, ['not_held_subvol', 'part_gone hazel: two', 'part_locked maple/kids/secret: kids']], ['base:hazel', $ds], [true, true]],
         [$errs(), array_column($held(), 'key'), array_column($held(), 'accept')]);
     foreach (['base:../x', 'ds:12a', 'base:', 'hazel', 'base:a/b'] as $bad) {
         same("accept: $bad - not a key", ['ok' => false, 'why' => 'key'], $acc($bad));
@@ -820,6 +824,7 @@ function testPartsAccept(): void
     same('accept: never while a run holds the lock', [['ok' => false, 'why' => 'busy'], true], [$busy, isset($notes()['shares']['two']['on']['hazel'])]);
     same('accept: the pool - forgotten, the other one still held on the page', [['ok' => true, 'key' => 'base:hazel', 'name' => 'hazel'], false, [$ds]],
         [$acc('base:hazel'), isset($notes()['shares']['two']['on']['hazel']), array_column($held(), 'key')]);
+    same('accept: … a folder on it no snapshot could hold - named until then, and off the page with the click', [['hazel:two/Sub'], []], [$sub, $unheld()]);
     $k = $kopia('kids');
     [, $out] = $run();
     same('accept: the next run backs the share up without the pool, the dataset\'s share is still held', [['errors', 1, 0, ['part_locked maple/kids/secret: kids']], '3 3 1', $k],
