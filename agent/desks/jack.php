@@ -816,7 +816,7 @@ function jackShares(array $settings, ?array $mounts = null): array
  * The share's dataset on a ZFS pool (inbox #14, seen on Tower with 7.3.3): Unraid's shfs makes `<pool>/<share>` with a
  * plain `zfs create` when something is written through /mnt/user and the share has no folder on the pool, and destroys it
  * again when the mover has emptied it. EmbyCache writes straight to /mnt/<pool>/<share>: a mkdir there would be a plain
- * folder inside the pool's own dataset — no snapshots, no backup per share, not counted as the share's. So before a real
+ * folder inside the pool's own dataset — no snapshots of its own, not counted as the share's. So before a real
  * run fetches anything he makes the missing datasets himself, the way shfs does.
  */
 /** The ZFS dataset mounted at the pool's folder (/mnt/<pool>) — null: not ZFS */
