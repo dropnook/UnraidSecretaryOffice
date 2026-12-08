@@ -1696,12 +1696,13 @@ plan_build() {
     local -A seen_b=() seen_ds=()
     local -a excl
     # VMs with datasets of their own: left out (mode = off) or kept by their own retention
-    local -A vm_excl=() vm_ret=()
+    local -A vm_excl=() vm_ret=() vm_on=()
     local vn
+    local -a out=() out_mp=() vm_mp=()
     for vn in "${VM_NAMES[@]}"; do
         while IFS= read -r ds; do
             [[ -z "$ds" ]] && continue
-            [[ "$(vm_mode "$vn")" == "off" ]] && vm_excl[$ds]=1
+            if [[ "$(vm_mode "$vn")" == "off" ]]; then vm_excl[$ds]=1; else vm_on[$ds]=1; fi
             [[ -n "$(cfg "vm|$vn|retention")" ]] && vm_ret[$ds]="$(cfg "vm|$vn|retention")"
         done <<<"${VM_OWN_DS[$vn]:-}"
     done
@@ -1731,12 +1732,22 @@ plan_build() {
                     ;;
             esac
         done <<<"${INV_LOCS[$s]}"
+        # left out on purpose: what the user said, a VM set to off with a dataset of its own, Ms. Dustdevil's storeroom (datasets put
+        # away as <storeroom>-<stamp>-<name>: .UnraidSecretaryOffice-trash, hidden since 2.36, and its old name) - and, since 2.87,
+        # everything inside such a one, by its name and by where it is mounted: the share's snapshot has no place for it. Never the
+        # dataset of a VM that is backed up, inside the one of a VM that isn't
+        out=( "${excl[@]}" ); out_mp=(); vm_mp=()
         while IFS='|' read -r b ds mp; do
-            [[ -z "$ds" ]] && continue
-            # Ms. Dustdevil's storeroom (datasets put away as <storeroom>-<stamp>-<name>) is never backed up - the
-            # storeroom .UnraidSecretaryOffice-trash (hidden since 2.36) and its old name _UnraidSecretaryOffice-trash
-            if in_list "$ds" "${excl[@]}" || _parent_excluded "$ds" "${excl[@]}" || [[ -n "${vm_excl[$ds]:-}" ]] \
-               || ub_storeroom "${ds##*/}"; then
+            [[ -n "$ds" ]] || continue
+            if in_list "$ds" "${excl[@]}" || _in_storeroom "$ds"; then out+=( "$ds" ); out_mp+=( "$mp" )
+            elif [[ -n "${vm_excl[$ds]:-}" ]]; then vm_mp+=( "$mp" )
+            else continue; fi
+            PLAN_EXCL[$ds]=1
+        done <<<"${INV_CHILDREN[$s]}"
+        while IFS='|' read -r b ds mp; do
+            [[ -n "$ds" && -z "${PLAN_EXCL[$ds]:-}" ]] || continue
+            if _parent_excluded "$ds" "${out[@]}" || _parent_excluded "$mp" "${out_mp[@]}" \
+               || { [[ -z "${vm_on[$ds]:-}" ]] && { _parent_excluded "$ds" "${!vm_excl[@]}" || _parent_excluded "$mp" "${vm_mp[@]}"; }; }; then
                 PLAN_EXCL[$ds]=1; continue
             fi
             if [[ -z "${seen_ds[$ds]:-}" ]]; then seen_ds[$ds]=1; PLAN_ZFS+=( "$ds" ); PLAN_ZFS_RET[$ds]="$ret"
@@ -1772,7 +1783,12 @@ plan_build() {
     done
 }
 
-_parent_excluded() { # does the dataset lie below an excluded one?
+_in_storeroom() { # is the dataset in Ms. Dustdevil's storeroom, or inside one that is?
+    local p="$1/" c
+    while [[ "$p" == */* ]]; do c="${p%%/*}"; p="${p#*/}"; ub_storeroom "$c" && return 0; done
+    return 1
+}
+_parent_excluded() { # does the dataset (or folder) lie below an excluded one? Whole parts of the name: a/bc is not below a/b
     local ds="$1"; shift
     local e; for e in "$@"; do [[ -n "$e" && "$ds" == "$e/"* ]] && return 0; done; return 1
 }

@@ -60,7 +60,7 @@ function partsFixture(string $tag, array $o = []): array
                 continue;
             }
             $list .= isset($st->hide[$n]) ? '' : "$n\t{$z['mp']}\t{$z['can']}\t{$z['guid']}\t1000\t{$z['key']}\n";
-            $mounts .= $z['on'] ? "$n {$z['mp']} zfs rw 0 0\n" : '';
+            $mounts .= $z['on'] ? strtr($n, [' ' => '\\040']) . ' ' . strtr($z['mp'], [' ' => '\\040']) . " zfs rw 0 0\n" : '';
         }
         foreach (glob("$mnt/disk[0-9]*") ?: [] as $d) {
             $mounts .= ($dev = '/dev/md' . substr(basename($d), 4) . 'p1') . " $d " . ($st->fstype[basename($d)] ?? 'xfs') . " rw 0 0\n";
@@ -163,12 +163,13 @@ if [[ "$*" == *lowerdir=* ]]; then
 elif [[ "$s" == *@* ]]; then grep -Fxq -- "${s%@*}" "$FAKE/nomount" 2>/dev/null && exit 32; from=( "$(awk -F'\t' -v d="${s%@*}" '$1 == d { print $2 }' "$FAKE/zfs.txt")" )
 else from=( "$s" ); fi
 for f in "${from[@]}"; do [[ -d "$f" ]] && cp -a "$f/." "$t/"; done
-echo "$s $t fake ro 0 0" >>"$FAKE/mounts"
+[[ -s "$FAKE/nobind" && "$*" == *"$(cat "$FAKE/nobind")"* ]] && exit 32
+printf '%s %s fake ro 0 0\n' "${s// /\\040}" "${t// /\\040}" >>"$FAKE/mounts"
 SH);
     file_put_contents("$tmp/bin/umount", <<<'SH'
 #!/bin/bash
 t="${@: -1}"
-awk -v t="$t" '$2 != t' "$FAKE/mounts" >"$FAKE/mounts.new" && mv "$FAKE/mounts.new" "$FAKE/mounts"
+T="${t// /\\040}" awk '$2 != ENVIRON["T"]' "$FAKE/mounts" >"$FAKE/mounts.new" && mv "$FAKE/mounts.new" "$FAKE/mounts"
 [[ "$t" == "$FAKE_TMP"/?* && -d "$t" ]] && find "$t" -mindepth 1 -delete
 exit 0
 SH);
@@ -1643,6 +1644,222 @@ function testPartsSleep(): void
         same("sleep $mode: another disk has that folder - known when it is awake or may be woken, else nothing is written", [$looked ? 'free' : 'below', $awake ? 'free' : 'below'], [trim($a), trim($b)]);
         exec('rm -rf ' . escapeshellarg($f['tmp']));
     }
+}
+
+/** A Kopia source goes up whole or not at all, and what is inside something left out is left out too (the second review of 1.99.4,
+ *  2026-12-08: M1, M2, M3, the rest of L12). Up to then the good states aged out behind sources with nothing but their package */
+function testPartsWhole(): void
+{
+    if (posix_getuid() !== 0) {
+        check('parts whole: backup.sh runs as root only — not run here', true);
+        return;
+    }
+    $f = partsFixture('whole');
+    ['run' => $run, 'errs' => $errs, 'mnt' => $mnt, 'data' => $data, 'tmp' => $tmp, 'fake' => $fake, 'st' => $st, 'notes' => $notes, 'kopia' => $kopia, 'put' => $put] = $f;
+    $ok = ['ok', 0, 0, []];
+    $ds = fn (string $n, string $can = 'on') => $st->zfs[$n] = ['mp' => "$mnt/$n", 'can' => $can, 'guid' => (string) crc32($n), 'key' => '-', 'on' => true];
+    $said = fn () => array_column(array_filter($f['status']()['warning_items'] ?? [], fn ($w) => $w['code'] === 'share_unmounted'), 'params');
+    $results = fn () => array_map(fn ($r) => $r['result'] ?? null, array_intersect_key((json_decode((string) file_get_contents("$data/state/results.json"), true)['kopia'] ?? []), ['app:notes' => 1, 'app:photos' => 1, 'appdata' => 1, 'docs' => 1]));
+    $items = "[app \"notes\"]\nkopia = yes\nfolder = appdata/notes\n[app \"photos\"]\nkopia = yes\nfolder = appdata/photos\nfolder = docs/a\n";
+
+    // M1: one dataset of the apps' share can't be mounted for the upload
+    foreach (['maple/appdata/notes', 'maple/appdata/notes/db'] as $n) {
+        $ds($n);
+        $put("$n/f");
+    }
+    $put('maple/appdata/photos/p1');
+    $f['settings']($items);
+    $run();
+    [, $out] = $run();
+    $k = [$kopia('.apps_notes'), $kopia('.apps_photos'), $kopia('appdata')];
+    same('whole M1: before - everything goes up', [$ok, ['2 2', '2 2']], [$errs(), [$k[0], $k[1]]], $out);
+    foreach (['kopia' => 'appdata, notes, photos', 'snapshot' => 'notes, photos'] as $mode => $of) {
+        $f['settings']($items, ['appdata' => $mode]);
+        file_put_contents("$fake/nomount", "maple/appdata/notes/db\n");
+        $docs = count(explode(' ', $kopia('docs')));
+        [, $o1] = $run();
+        $a = [$errs(), $said(), $results()];
+        for ($i = 0; $i < 3; $i++) {
+            [, $o2] = $run();
+        }
+        $r = ($mode === 'kopia' ? ['appdata' => 'failed'] : []) + ['app:notes' => 'failed', 'app:photos' => 'failed', 'docs' => 'ok'];
+        ksort($r);
+        ksort($a[2]);
+        same("whole M1: a dataset in it can't be mounted, appdata on «{$mode}» - neither the share nor any app in it goes up, four nights: their good states stay; one error with all their names, the rest goes on",
+            [['errors', 1, 1, ['share_unmounted']], [['share' => 'appdata', 'sources' => $of]], $r, $k, true],
+            [$a[0], array_values($a[1]), array_intersect_key($a[2], $r), [$kopia('.apps_notes'), $kopia('.apps_photos'), $kopia('appdata')], count(explode(' ', $kopia('docs'))) >= $docs], $o1 . $o2);
+        unlink("$fake/nomount");
+        $f['settings']($items);
+        [, $out] = $run();
+        same('whole M1: … it can again - everything goes up', [$ok, '2'], [$errs(), substr($kopia('.apps_notes'), -1)], $out);
+        $run();
+        $run();
+        $k = [$kopia('.apps_notes'), $kopia('.apps_photos'), $kopia('appdata')];
+    }
+    // only the app's own source: the bind of its folder, of the dataset inside it, or of one of two folders fails
+    foreach ([['notes', 'appdata/notes', 0, 'photos'], ['notes', 'appdata/notes/db', 0, 'photos'], ['photos', 'docs/a', 1, 'notes']] as [$app, $part, $i, $other]) {
+        file_put_contents("$fake/nobind", "$mnt/addons/UnraidSecretaryOffice/snapshots/.apps/$app/$part");
+        $k = [$kopia('.apps_notes'), $kopia('.apps_photos')];
+        [, $out] = $run();
+        same("whole M1: the folder $part can't be put into the own source of $app - it stays out whole, the others go up", ['errors', $k[$i], 'failed', 'ok', 'ok'],
+            [$errs()[0], $kopia(".apps_$app"), $results()["app:$app"] ?? null, $results()["app:$other"] ?? null, $results()['appdata'] ?? null], $out);
+        unlink("$fake/nobind");
+    }
+    // a folder of it in a share that isn't backed up is the user's word: the rest goes up as ever
+    $f['settings']($items, ['docs' => 'off']);
+    [, $out] = $run();
+    same('whole M1: a folder in a share that is off - the rest of the app goes up, with a warning', ['warnings', 1], [$errs()[0], (int) substr($kopia('.apps_photos'), -1)], $out);
+    $f['settings']($items);
+    $run();
+
+    // a share read live: a disk of it that dropped out since the run looked would go up as deleted
+    $put('disk2/plain/p9');
+    $run();
+    $p = $kopia('plain');
+    file_put_contents("$fake/hook", 'mv "$MNT/disk2" "$FAKE_TMP/aside/disk2"; sed -i "/ .*disk2 /d" "$FAKE/mounts"; rm -f "$FAKE/hook"' . "\n");
+    [, $out] = $run();
+    same('whole M1: a disk of a share read live drops out during the run - the share isn\'t uploaded', [['share_unmounted'], [['share' => 'plain', 'sources' => 'plain']], $p], [$errs()[3], array_values($said()), $kopia('plain')], $out);
+    exec('rm -rf ' . escapeshellarg("$mnt/disk2") . ' ' . escapeshellarg("$tmp/aside/disk2"));
+    unlink("$data/state/parts.json");        // the disk is gone for good
+    $run();
+
+    // M2: put away by Ms. Dustdevil, with a dataset inside; a left-out one with one inside beside one whose name only begins the same
+    $trash = 'maple/appdata/.UnraidSecretaryOffice-trash-20261208-120000-';
+    foreach ([$trash . 'old', $trash . 'old/db', $trash . 'my app', $trash . 'my app/in side', 'maple/appdata/b', 'maple/appdata/b/in', 'maple/appdata/bc', 'maple/appdata/b c', 'maple/appdata/b c/in'] as $n) {
+        $ds($n);
+        $put("$n/f");
+    }
+    $ex = fn () => file_put_contents("$data/settings.ini", str_replace("[share \"appdata\"]\nmode = kopia\n", "[share \"appdata\"]\nmode = kopia\nexclude_dataset = maple/appdata/b\n", (string) file_get_contents("$data/settings.ini")));
+    $ex();
+    $s0 = [$kopia('.apps_notes'), $kopia('appdata')];
+    // as ZFS has it: where a dataset of its own is mounted, the snapshot of the one above shows an empty folder
+    $m = (string) file_get_contents("$tmp/bin/mount");
+    file_put_contents("$tmp/bin/mount", str_replace("\nprintf '%s %s fake", "\n" . 'if [[ "$s" == *@* ]]; then while IFS=$\'\t\' read -r d m _; do [[ "$m" == "${from[0]}"/* && -d "$t/${m#"${from[0]}"/}" ]] && find "$t/${m#"${from[0]}"/}" -mindepth 1 -delete; done <"$FAKE/zfs.txt"; fi' . "\nprintf '%s %s fake", $m));
+    [, $out] = $run();
+    $z = array_unique(preg_replace('/@.*/', '', preg_grep('#/(old|my app|b|bc|b c)(/|@)#', array_map('trim', @file("$fake/snaps.txt") ?: []))));
+    sort($z);
+    same('whole M2: what is put away or left out stays out with all that is inside it, also with blanks - no word, everything else goes up; «bc» and «b c» are not inside «b»',
+        [$ok, ['maple/appdata/b c', 'maple/appdata/b c/in', 'maple/appdata/bc'], true, '2'],
+        [$errs(), $z, $kopia('appdata') !== $s0[1], substr($kopia('.apps_notes'), -1)], $out);
+    // mounted, but never in a snapshot of ours (canmount=noauto), with one inside: that one only locally, as ever - the share goes up
+    $ds('maple/appdata/par', 'noauto');
+    $ds('maple/appdata/par/kid');
+    $put('maple/appdata/par/kid/k');
+    [, $out] = $run();
+    same('whole M2: a dataset inside a mounted one with canmount=noauto - a warning, its local snapshot; the share and its apps go up', [['warnings', 0, 1, []], true, '2'],
+        [$errs(), str_contains((string) file_get_contents("$fake/snaps.txt"), 'maple/appdata/par/kid@'), substr($kopia('.apps_notes'), -1)], $out);
+    foreach (array_keys($st->zfs) as $n) {
+        if (preg_match('#^maple/appdata/(\.Un|b|par)#', $n)) {
+            unset($st->zfs[$n]);
+            exec('rm -rf ' . escapeshellarg("$mnt/$n"));
+        }
+    }
+    // a VM set to off whose dataset has others inside: all out - but never the one of a VM that is backed up; a locked one alike
+    foreach (['maple/domains/Off', 'maple/domains/Off/in', 'maple/domains/Off/On', 'maple/domains/Offside'] as $n) {
+        $ds($n);
+        $put("$n/v");
+    }
+    $f['settings']("[vm \"Off\"]\nmode = off\n[vm \"On\"]\nmode = snapshot\n");
+    $f['write']();
+    $vm = 'source ' . escapeshellarg(OFFICE_DIR . '/backup/lib/common.sh') . ' >/dev/null 2>&1; load_settings >/dev/null 2>&1; apply_settings >/dev/null 2>&1; inv_scan; '
+        . 'VM_NAMES=( Off On ); VM_OWN_DS[Off]=maple/domains/Off; VM_OWN_DS[On]=maple/domains/Off/On; '
+        . 'VM_DISKS[Off]="hdc|$UB_MNT/user/domains/Off/v|maple|zfs|maple/domains/Off|domains"; VM_DISKS[On]="hdc|$UB_MNT/user/domains/Off/On/v|maple|zfs|maple/domains/Off/On|domains"; ';
+    [, $o] = runEnv(['bash', '-c', $vm . 'plan_build; printf "%s\n" "${!PLAN_EXCL[@]}" | sort; echo --; printf "%s\n" "${PLAN_ZFS[@]}" | grep domains/ | sort'], $f['env'], 60);
+    same('whole M2: a VM set to off - its dataset and the one inside are left out, not the one of a VM that is backed up, nor one whose name only begins the same',
+        "maple/domains/Off\nmaple/domains/Off/in\n--\nmaple/domains/Off/On\nmaple/domains/Offside", trim($o));
+    foreach (['in', 'On'] as $n) {
+        $st->zfs["maple/domains/Off/$n"]['on'] = false;
+        $st->zfs["maple/domains/Off/$n"]['key'] = 'unavailable';
+        file_put_contents("$fake/snaps.txt", "maple/domains/Off/$n@uso-backup-20261201-0300\n", FILE_APPEND);
+    }
+    $f['write']();
+    [, $o] = runEnv(['bash', '-c', $vm . 'parts_look; for k in "${PART_LIST[@]}"; do echo "${PART_NAME[$k]}"; done'], $f['env'], 60);
+    same('whole M2: … both locked - only the one of the VM that is backed up is waited for', 'maple/domains/Off/On', trim($o));
+    foreach (['Off', 'Off/in', 'Off/On', 'Offside'] as $n) {
+        unset($st->zfs["maple/domains/$n"]);
+    }
+    exec('rm -rf ' . escapeshellarg("$mnt/maple/domains/Off") . ' ' . escapeshellarg("$mnt/maple/domains/Offside"));
+
+    // what Mr. Restori put aside (renamed, its own key not given after a restart) is nothing to wait for - the folder itself is
+    $f['settings']($items);
+    $run();
+    foreach (['maple/kids/secret.aside-20261207-101500', 'maple/kids/secret.putback-20261207-111500'] as $n) {
+        $ds($n);
+        @mkdir("$mnt/$n", 0700);
+        $f['lock']($n);
+        file_put_contents("$fake/snaps.txt", "$n@uso-backup-20261206-0300\n", FILE_APPEND);
+    }
+    [, $out] = $run();
+    $a = $errs();
+    $f['lock']('maple/kids/secret');
+    [, $out2] = $run();
+    same('whole: a locked dataset Mr. Restori put aside holds nothing, the one in its place does', [$ok, ['errors', 1, 0, ['part_locked maple/kids/secret: kids']]], [$a, $errs()], $out . $out2);
+    $f['unlock']('maple/kids/secret');
+    unset($st->zfs['maple/kids/secret.aside-20261207-101500'], $st->zfs['maple/kids/secret.putback-20261207-111500']);
+
+    // M3: the first night after the update the apps' own datasets are locked, and hazel has filled folders of the same name
+    unset($st->zfs['maple/appdata/notes/db']);      // a plain folder of notes from here on
+    $pg = "[app \"notes\"]\nkopia = yes\nfolder = appdata/notes\n[app \"pg\"]\nkopia = yes\nfolder = appdata/pg\n";
+    foreach (['the app\'s own dataset' => ['maple/appdata/notes', 'maple/appdata/pg'], 'the dataset of the whole share' => ['maple/appdata']] as $what => $locked) {
+        $f['settings']($pg);
+        $run();
+        $run();
+        [, $out] = $run();
+        $k = [$kopia('.apps_notes'), $kopia('.apps_pg'), $f['dump']()];
+        unlink("$data/state/parts.json");
+        foreach ($locked as $n) {
+            $f['lock']($n);
+        }
+        $put('hazel/appdata/notes/anew');
+        $put('hazel/appdata/pg/anew');
+        $n = [];
+        for ($i = 1; $i <= 3; $i++) {
+            [, $out] = $run();
+            $n[$i] = [$errs()[0], $errs()[1], [$kopia('.apps_notes'), $kopia('.apps_pg'), $f['dump']()], in_array('maple', $notes()['paths']['appdata/notes'] ?? [], true),
+                      !array_filter($f['status']()['warning_items'] ?? [], fn ($w) => str_starts_with($w['code'], 'part_') && ($w['params']['sources'] ?? '') === '')];
+        }
+        $want = ['errors', count($locked), $k, true, true];
+        same("whole M3: no notes yet, $what locked, filled folders of that name on another pool - held on nights 1, 2 and 3: the states and the dump stay", [1 => $want, 2 => $want, 3 => $want], $n, $out);
+        foreach ($locked as $n) {
+            $f['unlock']($n);
+        }
+        exec('rm -rf ' . escapeshellarg("$mnt/hazel/appdata"));
+        [, $out] = $run();
+        same("whole M3: … unlocked - everything goes up again ($what)", [$ok, substr($k[0], -1), substr($k[1], -1), 3, ['maple']],
+            [$errs(), substr($kopia('.apps_notes'), -1), substr($kopia('.apps_pg'), -1), $f['dump'](), $notes()['paths']['appdata/notes'] ?? null], $out);
+    }
+
+    // the rest of L12: two top folders only - a restore onto a new pool of the same name, in the order of the names
+    $names = [];
+    foreach (['Movies', 'Series'] as $d) {
+        for ($i = 10; $i < 30; $i++) {
+            $names[] = "two/$d/F$i/film";
+        }
+    }
+    foreach ($names as $n) {
+        $put("hazel/$n");
+    }
+    $run();
+    $noted = $notes()['shares']['two']['on']['hazel']['s'] ?? [];
+    $f['away']('hazel');
+    unset($st->gone['hazel']);
+    $st->zfs['hazel']['guid'] = '4242';
+    $st->zfs['hazel/two']['guid'] = '42421';
+    mkdir("$mnt/hazel/two", 0700, true);
+    foreach (['two/h1', 'two/sub/h2'] as $n) {
+        $put("hazel/$n");
+    }
+    $got = [];
+    foreach ($names as $i => $n) {
+        $put("hazel/$n");
+        if (in_array($i, [19, 20, 38, 39], true)) {
+            [, $out] = $run();
+            $got[$i + 1] = $errs()[0];
+        }
+    }
+    same('whole L12: 20, 21 and 39 of 40 files back on a new pool of the old name - still held; all of them: it goes on', [6, [20 => 'errors', 21 => 'errors', 39 => 'errors', 40 => 'ok']], [count($noted), $got], implode(' ', $noted) . $out);
+    same('whole: the tests\' clock knew every date call', '', testsClockUnsupported($f['clock']));
+    exec('rm -rf ' . escapeshellarg($tmp));
 }
 
 /** A copy made with zfs send (syncoid and the like) that stays unmounted or locked in a backed-up share carries the engine's
