@@ -518,6 +518,8 @@ function testNewServerPage(): void
         check('new server page: set but no copy yet — said', $has('never', 'there is no copy yet') && count($cmds('never')) === 1);
         check('new server page: offsite off - with an old copy: no new ones, the way stays; without one: only here, the way folded', $has('off', 'is only on this server') && !$has('off', 'No new copies are made') && $cmds('off') === [] && $has('off_kept', 'No new copies are made') && count($cmds('off_kept')) === 1);
         check('new server page: the place split over pools: said beside the command', $has('split', 'was on several pools or disks (cache, disk1)') && !$has('old', 'was on several pools or disks'));
+        same('new server page: … and that a folder can be on several of them: once, beside the command; not known whether it was split: in the help', [1, 0, 0, 1],
+            [...array_map('count', [preg_grep('/^A folder can be spread/', $en['split']['move']), preg_grep('/^> A folder can be spread/', $en['split']['move'])]), ...array_map('count', [preg_grep('/^A folder can be spread/', $en['old']['move']), preg_grep('/^> A folder can be spread/', $en['old']['move'])])]);
         $pos = fn (string $text): int => (int) array_key_first(array_filter($en['old']['move'], fn ($l) => str_contains($l, $text)));
         check('new server page: the order - shares, the place, the office, the data, only then the backup', $pos('2. Docker') < $pos('e) Fetch') && $pos('e) Fetch') < $pos('4. Install the office') && $pos('4. Install the office') < $pos('5. Bring') && $pos('5. Bring') < $pos('6. Only now'));
         check('new server page: what goes wrong is folded, the straight way isn\'t', (bool) preg_grep('/^> .*non-empty directory/', $en['old']['move']) && !preg_grep('/^> .*Connect To Repository/', $en['old']['move']));
@@ -562,6 +564,8 @@ function testNewServerConsultant(): void
             sort($sorted);
             check("consultant ($lang): the recovery sheet " . ($i + 1) . ': writable paths, connect, the backup place, the office, the read-only path and Mr. Backupsy last', !in_array(-1, $order, true) && $order === $sorted && (array_key_first(preg_grep('/Backups[iy]/', $sheet)) ?? -1) >= $order[4], json_encode($order));
         }
+        $other = langFile(OFFICE_WEB . "/desks/advisor/lang/$lang.json")['sheet.step4_other'];
+        same("consultant ($lang): … a place in another share: what changes, right under the command, on every sheet", [1], array_values(array_unique(array_map(fn ($l) => $at($l, $other) - $at($l, $cmd), $r['sheets']))));
         check("consultant ($lang): a repository in a folder needs its path again, an S3 one doesn't", $at($r['sheets'][1], '/mnt/remotes/nas/kopia)') > 0 && $at($r['sheets'][0], '/mnt/remotes') === -1);
         if ($lang === 'en') {
             $first = array_key_first(preg_grep('/^> - /', $r['howto']));
@@ -582,19 +586,21 @@ function testNewServerTried(): void
     $share = fn (string $n, array $on = []): array => ['name' => $n, 'primary' => 'cache', 'secondary' => null, 'on' => $on];
     $two = ['cache', 'disk1'];
     $off = ['from' => 'packages', 'enabled' => true, 'client' => 'root@kopia', 'root' => '/uso', 'repo' => null, 'container' => 'kopia', 'running' => true, 'maps' => ['Fotos_Aerger' => '/restore/Fotos Ärger'],
-        'place' => ['share' => 'UnraidSecretaryOffice', 'dir' => 'backup', 'how' => 'ok', 'last' => null, 'split' => false, 'parts' => []], 'shares' => [$share('Fotos Ärger'), $share('big', $two), $share('one', ['cache']), $share('appdata', $two), $share('2025.')], 'flash' => 'tar'];
+        'place' => ['share' => 'UnraidSecretaryOffice', 'dir' => 'backup', 'how' => 'ok', 'last' => null, 'split' => false, 'parts' => []], 'shares' => [$share('Fotos Ärger'), $share('big', $two), $share('one', ['cache']), $share('appdata', $two), $share('2025'), $share('Old.')], 'flash' => 'tar'];
     $back = fn (string $n): array => ['name' => $n, 'path' => "/mnt/user/$n", 'exists' => true, 'protection' => null, 'protection_note' => null, 'at_partner' => [], 'places' => [], 'snaps' => 0, 'offsite' => [['source' => $n, 'path' => '', 'to' => $n]], 'offsite_whole' => true];
     $app = fn (string $n, string $source, string $path): array => ['id' => $n, 'name' => $n, 'type' => 'template', 'path' => "/x/$n", 'time' => 5, 'result' => 'ok', 'containers' => [], 'dumps' => [], 'templates' => [], 'compose' => null, 'nextcloud' => [], 'sqlite' => [], 'own_backups' => [], 'stale' => false, 'immich' => false, 'db_only' => false, 'present' => false,
         'folders' => [['path' => "/mnt/user/appdata/$n", 'share' => 'appdata', 'whole' => false, 'containers' => [], 'exists' => false, 'asleep' => false, 'protection' => null, 'protection_note' => null, 'places' => [], 'snaps' => 0, 'offsite' => [['source' => $source, 'path' => $path, 'to' => "appdata/$n"]]]],
         'shares' => [], 'needs' => [], 'kopia' => [], 'at_partner' => [], 'offsite_kopia' => false];
     $new = newServerState(['place' => ['share' => 'UnraidSecretaryOffice', 'base' => '/mnt/user/UnraidSecretaryOffice/backup', 'asleep' => false, 'found' => true, 'from' => 'packages', 'snaps' => 0], 'run_time' => 5, 'offsite' => $off,
-        'server' => ['set' => ['host' => 'Old', 'kopia' => true, 'place' => 'UnraidSecretaryOffice', 'shares' => array_map(fn ($n) => ['name' => $n, 'mode' => 'kopia', 'partner' => false], ['Fotos Ärger', 'big', 'one', 'appdata', '2025.']), 'vm_kopia' => [], 'vm_partner' => []]],
+        'server' => ['set' => ['host' => 'Old', 'kopia' => true, 'place' => 'UnraidSecretaryOffice', 'shares' => array_map(fn ($n) => ['name' => $n, 'mode' => 'kopia', 'partner' => false], ['Fotos Ärger', 'big', 'one', 'appdata', '2025', 'Old.']), 'vm_kopia' => [], 'vm_partner' => []]],
         'apps' => [$app('own', '.apps/own', 'appdata/own'), $app('with', 'appdata', 'with')], 'shares_back' => array_map($back, ['Fotos Ärger', 'big', 'one'])]);
     $plain = $new;
     $plain['server']['set']['shares'] = array_slice($new['server']['set']['shares'], 1, 3);
+    $needed = $new;                                             // an app has a folder in one of them: step 2 creates it
+    $needed['apps'][1]['folders'][0]['share'] = 'Fotos Ärger';
     $s3 = array_replace_recursive($new, ['offsite' => ['repo' => ['type' => 's3', 'connected' => true]]]);
     foreach (['de', 'it', 'fr', 'es', 'en'] as $lang) {
-        $r = newServerNode($tmp, ['states' => ['new' => $new, 'plain' => $plain, 's3' => $s3], 'sheets' => [['server' => 'T', 'time' => 1, 'storage' => 's3', 'provider' => 's3', 'bucket' => 'b', 'client' => 'root@tower', 'lock' => null]]], $lang);
+        $r = newServerNode($tmp, ['states' => ['new' => $new, 'plain' => $plain, 'needed' => $needed, 's3' => $s3], 'sheets' => [['server' => 'T', 'time' => 1, 'storage' => 's3', 'provider' => 's3', 'bucket' => 'b', 'client' => 'root@tower', 'lock' => null]]], $lang);
         if ($r === null) {
             return;
         }
@@ -609,16 +615,29 @@ function testNewServerTried(): void
             && $at('- ' . $o['kback.a_appdata']) + 1 === $at('- ' . $o['kback.a_root']) && str_contains($o['kback.a_appdata'], 'Show more settings') && str_contains($o['kback.a_root'], 'PUID 0'));
         check("tried ($lang): the KopiaUI asks for a user name: it is said, on the recovery sheet too", (bool) preg_match('/WebUI\. [^.]* kopia,/u', $o['kback.c_text']) && (bool) preg_grep('/WebUI \([^)]* kopia,[^)]*PASSWORD/u', $r['sheets'][0]));
         check("tried ($lang): «no such file or directory» - told where the repository can be in a folder, not for S3", in_array('> ' . $o['kback.c_no_dir'], $s['new']['move'], true) && !in_array('> ' . $o['kback.c_no_dir'], $s['s3']['move'], true));
-        $names = $fill($w['move.odd_name'], ['names' => '2025., Fotos Ärger']);
-        $names2 = $fill($w['move.odd_name'], ['names' => 'Fotos Ärger, 2025.']);
-        same("tried ($lang): names Unraid refuses are named, once, with the way round; names it takes aren't", [1, 0], array_map(fn ($x) => count(array_intersect($s[$x]['move'], [$names, $names2])) + count(preg_grep('/' . preg_quote(explode('{', $w['move.odd_name'])[0], '/') . '(?!.*Fotos)/u', $s[$x]['move'])), ['new', 'plain']));
+        // where each stands: step 2 (the shares an app gets a folder back into) or step 5 (the others)
+        $odd = function (string $st) use ($s, $w, $fill): array {
+            $m = $s[$st]['move'];
+            $three = (int) array_search($w['move.s3'], $m, true);
+            $out = ['2' => [], '5' => []];
+            foreach ($m as $i => $l) {
+                if (str_starts_with($l, explode('{', $w['move.odd_name'])[0])) {
+                    $n = preg_match('/^' . str_replace('\{names\}', '(.*?)', preg_quote($w['move.odd_name'], '/')) . '$/u', $l, $x) ? explode(', ', $x[1]) : ['?'];
+                    sort($n);
+                    $out[$i < $three ? '2' : '5'] = $n;
+                }
+            }
+            return $out;
+        };
+        same("tried ($lang): names Unraid refuses (a blank, an umlaut, a digit first, a dot last) are named where their share is created, with the way round; names it takes aren't",
+            [['2' => [], '5' => ['2025', 'Fotos Ärger', 'Old.']], ['2' => ['Fotos Ärger'], '5' => ['2025', 'Old.']], ['2' => [], '5' => []]], [$odd('new'), $odd('needed'), $odd('plain')]);
         $txt = fn (array $l): string => implode("\n", $l);
         $need = fn (string $n): string => $fill($w['ob.path'], ['paths' => "/restore/$n"]);
         check("tried ($lang): … its old name in the container, a new one on the server: the path counts as there", !str_contains($txt($s['new']['shares']['Fotos Ärger']), $need('Fotos Ärger')) && str_contains($txt($s['new']['shares']['big']), $need('big')));
         // a share on several pools: whole, it comes with a folder per pool; a folder of it needs the pool's name
         $whole = $fill($w['ob.split_whole'], ['share' => 'big', 'on' => 'cache, disk1']);
         same("tried ($lang): a share that was on two pools, as a whole - said beside the command, what to do with the pools' folders; one on one pool: nothing", [true, false, true],
-            [in_array($whole, $s['new']['shares']['big'], true), str_contains($txt($s['new']['shares']['one']), explode('}', explode('{', $w['ob.split_whole'])[1])[1]), in_array($whole, $s['new']['kopia'], true)]);
+            [count(array_keys($s['new']['shares']['big'], $whole, true)) === 1 && substr_count($txt($s['new']['shares']['big']), explode('}', $w['ob.split_whole'])[2]) === 1, str_contains($txt($s['new']['shares']['one']), explode('}', explode('{', $w['ob.split_whole'])[1])[1]), in_array($whole, $s['new']['kopia'], true)]);
         $split = fn (string $to, string $from): string => '> ' . $fill($w['ob.split'], ['share' => 'appdata', 'on' => 'cache, disk1', 'to' => $to, 'from' => $from]);
         same("tried ($lang): … an app's folder of it - the pool's name where it belongs: after the share in a source of its own, first in the share's", [true, true],
             [in_array($split('/appdata/cache/own', '/appdata/own'), $s['new']['apps']['own'], true), in_array($split('/cache/with', '/with'), $s['new']['apps']['with'], true)]);
@@ -627,7 +646,8 @@ function testNewServerTried(): void
             [in_array($single, $s['new']['shares']['big'], true), array_map(fn ($l) => in_array('> ' . $o['kback.spread'], $l, true), [$s['new']['shares']['big'], $s['new']['apps']['own'], $s['new']['apps']['with'], $s['new']['shares']['one']]), in_array('> ' . $o['kback.spread'], $s['new']['move'], true)]);
         check("tried ($lang): the last copy broke off, d) lists no copy then - told right after the list; what Kopia doesn't keep in step 7", $at($o['kback.d_broken']) === $at($o['kback.d_own']) + 1 && $at($w['move.s7_acl']) > $at($w['move.s7']) && $at($w['move.s7']) > 0);
         check("tried ($lang): Kopia's own words for a source and for a folder that isn't there", str_contains($w['ob.no_data'], 'no snapshots contain data') && str_contains($w['ob.no_data'], 'entry not found') && str_contains($o['kback.e_no_data'], 'no snapshots contain data') && str_contains($o['kback.e_no_entry'], 'entry not found')
-            && in_array('> ' . $fill($o['kback.e_no_entry'], ['dir' => 'backup']), $s['new']['move'], true));
+            && in_array('> ' . $fill($o['kback.e_no_entry'], ['dir' => 'backup']), $s['new']['move'], true) && in_array('> ' . $o['kback.e_no_data'], $s['new']['move'], true)
+            && array_filter([$s['new']['apps']['own'], $s['new']['shares']['one'], $s['new']['shares']['big'], $s['new']['kopia']], fn ($l) => !in_array('> ' . $w['ob.no_data'], $l, true)) === []);
         check("tried ($lang): the placeholder for a folder is the one its sentence names", str_contains($w['ob.share_part'], $w['ob.ph_folder']) && substr_count($txt(preg_grep('/^\$/', $s['new']['shares']['one'])), $w['ob.ph_folder']) === 2);
     }
     $guide = (string) file_get_contents(OFFICE_DIR . '/docs/GUIDE.md');
@@ -678,8 +698,8 @@ function testNewServerWays(): void
         same("ways ($lang): … neither partner nor Kopia: only here, lost with the server, where to set up a copy; a partner that wasn't asked: not known, no alarm; one without the place: the alarm",
             ['alone' => [true, false], 'partner' => [false, false], 'asked' => [false, true], 'empty' => [true, false], 'older' => [false, false], 'kept' => [false, false], 'on' => [false, false], 'fresh' => [false, false]],
             array_combine($k = ['alone', 'partner', 'asked', 'empty', 'older', 'kept', 'on', 'fresh'], array_map(fn ($s) => [$says($s, 'move.s3_only_here'), (bool) array_filter($r['states'][$s]['move'], fn ($l) => $l === str_replace('{names}', 'Vault', (string) $w['move.s3_partner_unsure']))], $k)));
-        same("ways ($lang): steps 5 and 6 speak of Kopia's paths only where something comes out of it", ['alone' => [false, false], 'partner' => [false, false], 'on' => [true, true], 'local' => [true, true], 'local_only' => [false, false]],
-            array_combine($k = ['alone', 'partner', 'on', 'local', 'local_only'], array_map(fn ($s) => [$open($s, 'move.s5_path'), $says($s, 'move.s6_path')], $k)));
+        same("ways ($lang): steps 5 and 6 speak of Kopia's paths, step 7 of what Kopia doesn't keep, only where something comes out of it", ['alone' => [false, false, false], 'partner' => [false, false, false], 'on' => [true, true, true], 'local' => [true, true, true], 'local_only' => [false, false, false]],
+            array_combine($k = ['alone', 'partner', 'on', 'local', 'local_only'], array_map(fn ($s) => [$open($s, 'move.s5_path'), $says($s, 'move.s6_path'), $open($s, 'move.s7_acl')], $k)));
         check("ways ($lang): … a look from before this version: the flash archive is known from the settings", $says('older', 'move.s1_flash_tar') && !$says('older', 'move.s1_flash_unknown'));
         same("ways ($lang): … no copy of the backup place outside: step 1 doesn't promise the flash archive out of it", [false, false, true, true], array_map(fn ($s) => $says($s, 'move.s1_flash_tar'), ['alone', 'local_only', 'partner', 'on']));
         // step 5: the sentence and what follows it
