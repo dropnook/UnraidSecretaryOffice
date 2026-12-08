@@ -533,7 +533,7 @@ function testUsbWriteCuts(): void
     $w->src('mkdir a z; for i in $(seq 1 40); do echo "a $i" >a/$i; echo "z $i" >z/$i; done; head -c 2000000 /dev/urandom >a/big; head -c 2000000 /dev/urandom >z/big; echo l >a/l1; ln a/l1 z/l2; ln a/l1 a/l3; touch -d "1970-01-01 UTC" a/7 z/7');
     // the copy in halves: «a» first, then - with a file damaged that has the right size and time, as a lost write leaves it - the cut
     $half = fn (string $how, string $mid = '') => 'rsync() { if [[ "$1" == -aHAXn || "$1" == -n ]]; then command rsync "$@"; return; fi; local to="${@: -1}"; command rsync "${@:1:$#-2}" "--filter=- /z" "${@: -2}"; ' . $mid
-        . ' dd if=/dev/zero of="${to}a/big" bs=1000 count=900 seek=500 conv=notrunc 2>/dev/null; command touch -r "$T/src/maple/Fotos/a/big" "${to}a/big"; printf "q 9\n" >"${to}a/9"; command touch -r "$T/src/maple/Fotos/a/9" "${to}a/9"; boom ' . $how . '; }';
+        . ' dd if=/dev/zero of="${to}a/big" bs=1000 count=900 seek=500 conv=notrunc 2>/dev/null; command touch -r "$T/src/maple/Fotos/a/big" "${to}a/big"; printf "q 9\n" >"${to}a/9"; command touch -r "$T/src/maple/Fotos/a/9" "${to}a/9"; printf "x 7\n" >"${to}a/7"; command touch -d "1970-01-01 UTC" "${to}a/7"; boom ' . $how . '; }';
     $w->night();
     $n = 0;
     foreach (['kill', 'power'] as $how) {
@@ -1372,10 +1372,10 @@ function testUsbWriteTimes(): void
     same('usb write: ... the next night is right', ['ok', ''], [$r['result'], $w->diff("Shares/Fotos/{$r['state']}", 'maple/Fotos')], $w->log);
 
     // a share read while in use: what vanishes is counted, not an error; the same words from a snapshot are one
-    $gone = 'rsync() { [[ "$1" == -n ]] || rm -f "${FL_LAYERS[0]}a/20"; command rsync "$@"; echo "file has vanished: \"${FL_LAYERS[0]}a/20\"" >&2; echo "rsync warning: some files vanished before they could be transferred (code 24) at main.c(1) [sender=3.5.1]" >&2; return 24; }';
+    $gone = 'rsync() { [[ "$1" == -n ]] || rm -f "${FL_LAYERS[0]}a/20" 2>/dev/null; command rsync "$@"; echo "file has vanished: \"${FL_LAYERS[0]}a/20\"" >&2; echo "rsync warning: some files vanished before they could be transferred (code 24) at main.c(1) [sender=3.5.1]" >&2; return 24; }';
     $had = count($w->unit('Shares/Fotos')['states']);
     $r = $w->night($gone, [], 'Fotos|maple|single');
-    same('usb write: files vanish from a snapshot: something was unmounted - no state', ['failed', ['target_files_incomplete'], $had], [$r['result'], $r['codes'], count($w->unit('Shares/Fotos')['states'])], $w->log);
+    same('usb write: files vanish from a snapshot: something was unmounted - no state', ['failed', ['target_files_incomplete'], 1, $had], [$r['result'], $r['codes'], preg_match('/why=vanished/', $r['out']), count($w->unit('Shares/Fotos')['states'])], $w->log);
     $r = $w->night($gone, [], 'Fotos|maple|live');
     $rec = $w->record('Shares/Fotos', $r['state']);
     same('usb write: ... from a share read while in use: a state, how many, and that it was in use', ['ok', [], 1, 1], [$r['result'], $r['codes'], $rec['vanished'] ?? null, count($rec['live'] ?? [])], $w->log . json_encode($rec));
