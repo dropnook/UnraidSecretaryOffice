@@ -1014,7 +1014,7 @@ function testUsbWriteLoss(): void
         return;
     }
     $w = new UsbWrite('loss', 500, ['keep' => '2 0 0']);
-    $w->env = ['UB_FILES_LOST' => 20000000];                // 30 MB stand for the 100 that count (testUsbWriteSmallLoss)
+    $w->env = ['UB_FILES_LOST' => 20000000];                // 30 MB stand for the 100 that count (testUsbWriteMeant)
     $w->src('mkdir a b; for i in $(seq 1 900); do echo $i >a/$i; done; for i in $(seq 1 900); do echo $i >b/$i; done; head -c 30000000 /dev/urandom >big');
     $w->night();
     $n2 = $w->night();
