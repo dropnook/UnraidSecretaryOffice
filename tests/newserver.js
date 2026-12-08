@@ -45,6 +45,7 @@ const cases = json(casesFile);
 const out = { states: {}, commands: (cases.commands || []).map((c) => Office.kopiaBack.command(c)) };
 for (const [name, st] of Object.entries(cases.states || {})) {
   r.setState(st);
+  r.setLooking(!!st.looking);
   const x = (out.states[name] = {});
   x.facts = r.moveFacts();
   x.move = lines(r.moveSection());

@@ -605,6 +605,7 @@
   "partner.self_silent": "Emparejada consigo misma, pero la puerta no responde: {why}",
   "partner.t_start": "Empezar desde la copia de un socio…",
   "partner.t_start_title": "Un servidor nuevo: traer las copias de un servidor perdido desde su secretaría asociada",
+  "partner.kopia_way": "¿Tu servidor viejo ya no está y sus copias están en Kopia? El señor Restori muestra el camino: «A un servidor nuevo» →",
   "partner.t_start_text": "¿Servidor nuevo y el viejo ya no está? Su socio aún tiene las copias. Creo un bloque; pégalo en el socio, en la tarjeta del servidor viejo, en «Entregar las copias de … a un servidor nuevo…».",
   "partner.t_start_after": "En el bloque no viaja ningún secreto — solo la clave pública de este servidor. El socio responde con un ticket (válido 7 días) y un código de seguridad.",
   "partner.t_block_n_title": "Tu solicitud de ticket",

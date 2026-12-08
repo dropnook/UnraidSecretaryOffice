@@ -138,7 +138,7 @@ function newServerNode(string $tmp, array $cases, string $lang = 'en'): ?array
 /** His state on a fresh server (nothing known), and changes to it */
 function newServerState(array $more = []): array
 {
-    return array_replace(['time' => 1, 'host' => 'NewBox', 'engine' => ['found' => true, 'settings' => false, 'kopia' => false, 'mount_root' => '/mnt/addons/UnraidSecretaryOffice/snapshots'], 'place' => ['share' => '', 'base' => null, 'asleep' => false, 'found' => false, 'from' => 'office_share'],
+    return array_replace(['time' => 1, 'host' => 'NewBox', 'engine' => ['found' => true, 'settings' => false, 'kopia' => false, 'mount_root' => '/mnt/addons/UnraidSecretaryOffice/snapshots'], 'place' => ['share' => '', 'base' => null, 'asleep' => false, 'found' => false, 'from' => 'settings'], 'unseen' => [], 'docker' => 'up',
         'kopia' => ['enabled' => false, 'container' => null, 'running' => false, 'root' => null, 'restore' => null], 'shares' => [], 'shares_back' => [], 'apps' => [], 'vms' => [], 'restores' => [], 'kept' => [], 'partners' => [],
         'server' => null, 'flash' => null, 'flash_backup' => ['mode' => 'off', 'boot' => null], 'run_time' => null, 'vm_service' => true, 'compose_root' => '/boot/config/plugins/compose.manager/projects',
         'offsite' => ['from' => null, 'enabled' => false, 'client' => null, 'root' => null, 'repo' => null, 'container' => null, 'running' => false, 'maps' => [],
@@ -177,6 +177,176 @@ function testNewServerCommands(): void
     same('command: nothing known - placeholders, still one word each (a shell would take < for a file)', ['<user@host>:<container path>/UnraidSecretaryOffice/backup', '/restore/UnraidSecretaryOffice/backup'], array_slice($place, -2));
     same('command: a VM\'s disks stay small; the container\'s name and the path it really has', ['exec', 'my-kopia', 'kopia', 'snapshot', 'restore', ...$flags, '--write-sparse-files', 'root@kopia:/uso/.vms/w/domains/w', '/mein Pfad/w'],
         $words((string) $r['commands'][count($odd) + 4]));
+    exec('rm -rf ' . escapeshellarg($tmp));
+}
+
+/**
+ * The first look (finding c: five minutes until the packages were on his page): while Mr. Backupsy was never set up here his
+ * tick looks for them on the awake disks, and after that it costs one array read. Seconds are given, nothing is waited for.
+ */
+function testNewServerFirstLook(): void
+{
+    $tmp = hardeningTmp('newlook');
+    $was = [$GLOBALS['rs'], $GLOBALS['backup'], $GLOBALS['disksIni'] ?? null, getenv('OFFICE_PLACE_MNT')];
+    $GLOBALS['disksIni'] = "$tmp/disks.ini";
+    putenv("OFFICE_PLACE_MNT=$tmp/mnt");
+    $sleep = fn (string $cache, string $disk1) => file_put_contents("$tmp/disks.ini", "[\"cache\"]\nname=\"cache\"\nrotational=\"1\"\nspundown=\"$cache\"\n[\"disk1\"]\nname=\"disk1\"\nrotational=\"1\"\nspundown=\"$disk1\"\n");
+    $sleep('0', '1');
+    $mounts = array_map(fn ($b) => ['mount' => "$tmp/mnt/$b"], ['user', 'cache', 'disk1', 'cache/inner']);
+    $dir = fn (string $b): string => "$tmp/mnt/$b/UnraidSecretaryOffice/backup";
+    $put = function (string $f, string $text = 'x', int $at = 1000): void { @mkdir(dirname($f), 0700, true); file_put_contents($f, $text); touch($f, $at); touch(dirname($f), $at); };
+    same('first look: the place on the awake pool only; the sleeping disk is named, /mnt/user and what lies deeper never looked at', ['awake' => ['cache' => $dir('cache')], 'asleep' => ['disk1']], backupPlaceSpots($mounts));
+    $s = [backupPlaceStamp($mounts)];
+    $put($dir('disk1') . '/server/run.json');                    // on the sleeping disk: never seen
+    $s[] = backupPlaceStamp($mounts);
+    @mkdir($dir('cache') . '/apps/db', 0700, true);              // Kopia makes the folder first …
+    touch($dir('cache') . '/apps/db', 1000);
+    touch($dir('cache') . '/apps', 1000);
+    $s[] = backupPlaceStamp($mounts);
+    file_put_contents($dir('cache') . '/apps/db/manifest.json', '{}');       // … its manifest comes later, the time of the folder as it was
+    touch($dir('cache') . '/apps/db/manifest.json', 1000);
+    touch($dir('cache') . '/apps/db', 1000);
+    $s[] = backupPlaceStamp($mounts);
+    $s[] = backupPlaceStamp($mounts);
+    check('first look: the stamp — a package and its manifest change it; nothing new, or something on a sleeping disk, doesn\'t',
+        $s[0] === $s[1] && $s[1] !== $s[2] && $s[2] !== $s[3] && $s[3] === $s[4]);
+    $sleep('0', '0');
+    check('first look: … the disk awake: what lies there counts', backupPlaceStamp($mounts) !== $s[4]);
+
+    // his tick
+    $state = fn (bool $set, string $from = 'settings'): array => ['engine' => ['settings' => $set], 'place' => ['from' => $from]];
+    $n = ['stamp' => 0, 'scan' => 0, 'hired' => 0];
+    $stamp = 'a';
+    $vms = '-';
+    $hired = true;
+    @mkdir("$tmp/ub/state", 0700, true);
+    $h = ['data' => "$tmp/ub", 'staff' => "$tmp/staff.json", 'stamp' => function () use (&$n, &$stamp) { $n['stamp']++; return $stamp; }, 'services' => function () use (&$vms) { return $vms; },
+        'hired' => function () use (&$n, &$hired) { $n['hired']++; return $hired; }, 'scan' => function () use (&$n) { $n['scan']++; return $GLOBALS['rs']['state']; }];
+    $fresh = function () use (&$n, $state): void { $n = ['stamp' => 0, 'scan' => 0, 'hired' => 0]; unset($GLOBALS['rs']['first']); $GLOBALS['rs']['state'] = $state(false); };
+    $tick = function (float $from, float $to) use ($h): array { $out = []; for ($t = $from; $t <= $to; $t += 0.5) { if (rsFirstTick($t, $h) !== null) { $out[] = $t; } } return $out; };
+    file_put_contents("$tmp/staff.json", '{}');
+    $fresh();
+    same('first look: nothing changes - no look of his, the place looked at every 3 s, the staff file read once', [[], 11, 1], [$tick(100, 130), $n['stamp'], $n['hired']]);
+    $stamp = 'b';
+    $at = $tick(130.5, 160);
+    check('first look: packages came - looked at once they were calm, within 7 s, and only once', count($at) === 1 && $at[0] <= 137, json_encode($at));
+    $vms = 'vms';
+    same('first look: the VM service switched on or a container more (finding n): the same', 1, count($tick(160.5, 190)));
+    $fresh();
+    rsFirstTick(200.0, $h);
+    $looks = 0;
+    for ($t = 200.5; $t < 260; $t += 0.5) {                      // a long copy: something new every 5 s
+        $stamp = 's' . intdiv((int) $t, 5);
+        $looks += rsFirstTick($t, $h) !== null ? 1 : 0;
+    }
+    check('first look: a copy that goes on for a minute - never more than a look every 10 s', $looks <= 6, "$looks");
+    // not hired: the packages once a minute, nothing else; hired: at once
+    $fresh();
+    $hired = false;
+    $tick(300, 420);
+    check('first look: not hired - the place once a minute', $n['stamp'] >= 2 && $n['stamp'] <= 3, "{$n['stamp']}");
+    $hired = true;
+    file_put_contents("$tmp/staff.json", '{"hired":{"restore":1}}');
+    $at = $tick(420.5, 440);
+    check('first look: … hired a moment ago - a look at once', count($at) === 1 && $at[0] <= 424, json_encode($at));
+    // set up: one look, then nothing at all
+    file_put_contents("$tmp/ub/settings.ini", '');
+    $at = $tick(440.5, 460);
+    check('first look: set up a moment ago - he looks once more', count($at) >= 1, json_encode($at));
+    $off = [];
+    foreach (['set up' => $state(true), 'set up, a place' => $state(true, 'settings'), 'the settings gone' => $state(false, 'last_run'), 'the office\'s share' => $state(false, 'office_share'), 'no look yet' => null] as $what => $st) {
+        $fresh();
+        $GLOBALS['rs']['state'] = $st;
+        $tick(500, 520);
+        $off[$what] = [$n, isset($GLOBALS['rs']['first'])];
+    }
+    same('first look: Mr. Backupsy set up, or only his settings gone - nothing is looked at, not one file', array_fill_keys(array_keys($off), [['stamp' => 0, 'scan' => 0, 'hired' => 0], false]), $off);
+
+    // Mr. Backupsy's page: «bring back first» within seconds too
+    unlink("$tmp/ub/settings.ini");
+    file_put_contents("$tmp/backup.json", '{}');
+    $b = ['data' => "$tmp/ub", 'state_file' => "$tmp/backup.json", 'stamp' => $h['stamp'], 'hired' => fn () => true, 'scan' => fn () => ['looked']];
+    $run = function (?bool $found, float $t) use ($b, &$stamp): array {
+        unset($GLOBALS['backupFirstMemo']);
+        $GLOBALS['backup'] = ['settings_found' => $found];
+        $stamp = 'x';
+        $out = [backupFirstTick($t, $b)];
+        $stamp = 'y';
+        return [...$out, backupFirstTick($t + 3, $b), backupFirstTick($t + 6, $b), backupFirstTick($t + 9, $b)];
+    };
+    $n['stamp'] = 0;
+    same('first look: Mr. Backupsy never set up - packages that came are on his page after one look', [null, null, ['looked'], null], $run(false, 600.0));
+    $n['stamp'] = 0;
+    same('first look: … set up, or not looked yet: nothing, not one file', [array_fill(0, 4, null), array_fill(0, 4, null), 0], [$run(true, 700.0), $run(null, 800.0), $n['stamp']]);
+    file_put_contents("$tmp/ub/state/history.jsonl", '');
+    same('first look: … a backup ran here once: nothing', array_fill(0, 4, null), $run(false, 900.0));
+    [$GLOBALS['rs'], $GLOBALS['backup'], $GLOBALS['disksIni']] = $was;
+    if ($was[2] === null) { unset($GLOBALS['disksIni']); }
+    unset($GLOBALS['backupFirstMemo']);
+    putenv('OFFICE_PLACE_MNT' . ($was[3] === false ? '' : "={$was[3]}"));
+    exec('rm -rf ' . escapeshellarg($tmp));
+}
+
+/** While nothing is here: never a word that leads into the first backup, nothing called «off» or «lost» that isn't known to be */
+function testNewServerWords(): void
+{
+    $tmp = hardeningTmp('newwords');
+    $base = '/mnt/user/UnraidSecretaryOffice/backup';
+    $share = fn (string $n, array $off, bool $whole = true): array => ['name' => $n, 'path' => "/mnt/user/$n", 'exists' => true, 'protection' => null, 'protection_note' => null, 'at_partner' => [], 'places' => [], 'snaps' => 0, 'offsite' => $off, 'offsite_whole' => $whole];
+    $part = fn (string $n): array => [['source' => $n, 'path' => '', 'to' => $n]];
+    $off = ['from' => 'packages', 'enabled' => true, 'client' => 'root@kopia', 'root' => '/uso', 'repo' => null, 'container' => 'kopia', 'running' => true, 'maps' => ['photos' => '/restore/photos'],
+        'place' => ['share' => 'UnraidSecretaryOffice', 'dir' => 'backup', 'how' => 'ok', 'last' => null, 'split' => false, 'parts' => []], 'shares' => [['name' => 'big', 'primary' => null, 'secondary' => null, 'on' => ['disk1', 'disk2']]], 'flash' => 'tar'];
+    $vm = ['id' => 'w', 'name' => 'w', 'path' => "$base/vms/w", 'time' => 5, 'xml' => 'w.xml', 'uuid' => 'u', 'nvram' => [], 'tpm' => false, 'snapshotdb' => false, 'autostart' => false, 'hostdev' => 0, 'stale' => false,
+        'disks' => [], 'folders' => [], 'needs' => [], 'kopia' => [], 'at_partner' => [], 'state' => null];
+    $found = newServerState(['place' => ['share' => 'UnraidSecretaryOffice', 'base' => $base, 'asleep' => false, 'found' => true, 'from' => 'packages'], 'run_time' => 5, 'vm_service' => false,
+        'vms' => [$vm, ['name' => 'gone', 'state' => 'missing'] + $vm, ['name' => 'here', 'state' => 'shut off'] + $vm], 'offsite' => $off,
+        'shares_back' => [$share('photos', $part('photos')), $share('big', $part('big')), $share('appdata', $part('appdata'), false), $share('media', [])]]);
+    $cases = ['fresh' => newServerState(), 'looking' => newServerState(['looking' => true]), 'asleep' => newServerState(['unseen' => ['disk1', 'disk2']]), 'found' => $found,
+        'local' => array_replace_recursive($found, ['offsite' => ['enabled' => false]]),
+        'no_kopia' => array_replace($found, ['offsite' => ['container' => null, 'maps' => [], 'client' => null] + $off]),
+        'set' => newServerState(['engine' => ['found' => true, 'settings' => true], 'place' => ['share' => 'x', 'base' => $base, 'asleep' => false, 'found' => false, 'from' => 'settings']])];
+    $r = null;
+    foreach (['de', 'it', 'fr', 'es', 'en'] as $lang) {
+        $r = newServerNode($tmp, ['states' => $cases], $lang);
+        if ($r === null) {
+            return;
+        }
+        same("first words ($lang): every word is there", [], $r['missing']);
+        $all = array_merge(...array_map(fn ($s) => [$s['bubble'], ...$s['notices'], ...$s['empty'], ...$s['kopia'], ...array_merge([], ...array_values($s['vms']))], array_values($r['states'])));
+        same("first words ($lang): no placeholder of ours is left", [], array_values(array_unique(preg_grep('/\{\w+\}|\bundefined\b|\bnull\b|\bNaN\b/', $all))));
+        $words = langFile(OFFICE_WEB . "/desks/restore/lang/$lang.json");
+        check("first words ($lang): step 4 names the button as it is called", str_contains((string) $words['move.s4_text'], (string) $words['look_now']));
+    }
+    $s = $r['states'];
+    $said = fn (string $n): string => implode(' ', [$s[$n]['bubble'], ...$s[$n]['notices'], ...$s[$n]['empty']]);
+    check('first words: never set up, nothing found - that, and the way for a lost server; never «they come with the first backup», never «Set up…»', str_contains($said('fresh'), 'I found no packages on this server.')
+        && str_contains($said('fresh'), 'start with «Onto a new server»') && !preg_match('/first backup run|Set up…|Basics/', $said('fresh')), $said('fresh'));
+    check('first words: … with «Onto a new server» and «Look again now» beside it', in_array('[Onto a new server]', $s['fresh']['notices'], true) && in_array('[Look again now]', $s['fresh']['notices'], true));
+    same('first words: while he looks he says that, and nothing else', ["I'm looking whether there are packages on this server …", [], array_fill(0, 3, "I'm looking whether there are packages on this server …")], [$s['looking']['bubble'], $s['looking']['notices'], $s['looking']['empty']]);
+    check('first words: a disk asleep - only the awake ones are claimed, the others named', str_contains($said('asleep'), 'on the disks that are awake') && str_contains($said('asleep'), "are asleep. I haven't looked there.") && str_contains($said('asleep'), 'disk1')
+        && !str_contains($said('asleep'), 'on this server.  '));
+    check('first words: set up, no backup yet - as ever (there it is true)', str_contains($said('set'), "they come with Mr. Backupsy's first backup run") && !in_array('[Look again now]', $s['set']['notices'], true));
+    same('first words: the tiles Offsite and Flash - «not set up here» and «no archive here», never «switched off» and «not backed up»; set up: as ever',
+        [['not set up here', 'no archive here'], ['switched off', 'not backed up']], [array_values($s['fresh']['tiles']), array_values($s['set']['tiles'])]);
+    $k = fn (string $n): array => $s[$n]['kopia'];
+    $cmd = fn (string $n): array => array_values(preg_grep('/^\$/', $k($n)));
+    $flags = '--mode=local --no-overwrite-directories --no-overwrite-files --no-overwrite-symlinks';
+    same('first words: the Offsite tile has a ready command per share - never appdata as a whole, never one that has no copy',
+        ["\$ docker exec kopia kopia snapshot restore $flags 'root@kopia:/uso/photos' '/restore/photos'", "\$ docker exec kopia kopia snapshot restore $flags 'root@kopia:/uso/big' '/restore/big'"], $cmd('found'));
+    $txt = implode(' ', $k('found'));
+    check('first words: … the path that is missing in Kopia\'s container, only that one; the share that was on two disks explained', str_contains($txt, 'needs a path for it first: /restore/big.') && str_contains($txt, 'big was on several pools or disks (disk1, disk2)'), $txt);
+    check('first words: … no Kopia here yet: said, and what stands in angle brackets', str_contains(implode(' ', $k('no_kopia')), "Kopia isn't installed here yet") && str_contains(implode(' ', $k('no_kopia')), 'replace what is in angle brackets') && str_contains($cmd('no_kopia')[0] ?? '', "'<user@host>:/uso/photos'"));
+    check('first words: … the old server had Kopia off: that, no command; nothing known: the way', $cmd('local') === [] && str_contains(implode(' ', $k('local')), "By the old server's settings nothing went offsite")
+        && $cmd('fresh') === [] && str_contains(implode(' ', $k('fresh')), '«Onto a new server» shows how'));
+    $vm = fn (string $n): string => implode(' ', $s['found']['vms'][$n]);
+    check('first words: a VM with the VM service off - not known, never «it still exists»; gone: neither; there: that (finding m)', str_contains($vm('w'), 'Whether this VM already exists here') && !str_contains($vm('w'), 'It still exists')
+        && !preg_match('/It still exists|Whether this VM/', $vm('gone')) && str_contains($vm('here'), 'It still exists'));
+    // the Team Lead and Mr. Backupsy
+    $src = (string) file_get_contents(OFFICE_DIR . '/agent/desks/backup.php');
+    $bk = (string) file_get_contents(OFFICE_WEB . '/desks/backup/desk.js');
+    check('first words: the Team Lead\'s must «set up» - packages of an earlier backup here: bring back first, the link to Mr. Restori',
+        str_contains($src, "backupPlaceShare([], \$data)['from'] === 'packages') {\n        \$out[] = finding('setup_after', 'required', false, [], '#/restore');"));
+    check('first words: Mr. Backupsy never set up, no packages here - backups of another server come first, the button leads to «Onto a new server»', str_contains($bk, "(state.packages || {}).from === 'settings'") && str_contains($bk, "Office.go('#/restore/move')"));
     exec('rm -rf ' . escapeshellarg($tmp));
 }
 

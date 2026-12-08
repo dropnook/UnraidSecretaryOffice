@@ -93,6 +93,12 @@ function rsOffsiteParts(string $share, string $rel, array $set, array $ids, ?arr
     return [...($level === 'offsite' && ($judged['source'] ?? null) === $share ? [['source' => $share, 'path' => $rel, 'to' => $at]] : []), ...array_values($own)];
 }
 
+/** The pools and disks a share lay on by a settings.ini (more than one: Kopia may have a folder per pool in its source) */
+function rsOffsiteOn(array $set, string $share): array
+{
+    return array_values(array_filter(array_map('trim', explode(',', (string) backupSetting($set, "share|$share", 'locations', ''))), fn ($b) => (bool) preg_match('/^[\w.-]{1,64}$/D', $b)));
+}
+
 /** Every app's and VM's package folder by the name settings.ini has it under */
 function rsOffsiteIds(?array $pk): array
 {
@@ -143,7 +149,7 @@ function rsOffsiteContainer(?array $h = null): ?array
  * yet - only told here: the packages don't say what Kopia did) | null (not known).
  *
  * @return array{from: ?string, enabled: bool, client: ?string, root: ?string, repo: ?array, container: ?string, running: bool, maps: array<string, string>,
- *   place: array{share: string, dir: string, how: ?string, last: ?int, split: bool, parts: list<string>}, shares: list<array{name: string, primary: ?string, secondary: ?string}>, flash: ?string}
+ *   place: array{share: string, dir: string, how: ?string, last: ?int, split: bool, parts: list<string>}, shares: list<array{name: string, primary: ?string, secondary: ?string, on: list<string>}>, flash: ?string}
  */
 function rsOffsite(array $settings, array $engine, array $kopia, array $place, ?array $pk, array $kopiaLast, array $ctx, ?array $h = null): array
 {
@@ -171,7 +177,7 @@ function rsOffsite(array $settings, array $engine, array $kopia, array $place, ?
         $at = [];
         $level = backupProtectionSet($path, 0, $set, $h['app_shares'] ?? null, $at);
         $plan = $here ? array_column(array_filter((array) (readJson(rsUbData() . '/state/setup-plan.json')['shares'] ?? []), 'is_array'), 'layout', 'name') : [];
-        $on = array_values(array_filter(array_map('trim', explode(',', (string) backupSetting($set, "share|$share", 'locations', ''))), fn ($b) => (bool) preg_match('/^[\w.-]{1,64}$/D', $b)));
+        $on = rsOffsiteOn($set, $share);
         $out['place'] = ['share' => $share, 'dir' => basename($path),
             'how' => !$out['enabled'] ? 'off' : ($level !== 'offsite' ? 'local' : ($here && !isset($kopiaLast[$share]) ? 'never' : 'ok')),
             'last' => $here ? ($kopiaLast[$share] ?? null) : null, 'split' => ($plan[$share] ?? '') === 'split', 'parts' => count($on) > 1 ? $on : []];
@@ -199,7 +205,7 @@ function rsOffsite(array $settings, array $engine, array $kopia, array $place, ?
         $file = "$cfgs/$n.cfg";
         $cfg = is_file($file) && !is_link($file) && (int) @filesize($file) <= 65536 ? readCfg($file) : [];
         $s = $cfg ? rsShareSettings($cfg, $ctx) : null;         // no cfg: not known, never «array»
-        $out['shares'][] = ['name' => $n, 'primary' => $s['primary'] ?? null, 'secondary' => $s['secondary'] ?? null];
+        $out['shares'][] = ['name' => $n, 'primary' => $s['primary'] ?? null, 'secondary' => $s['secondary'] ?? null, 'on' => $here ? [] : rsOffsiteOn($set, $n)];
     }
     return $out;
 }

@@ -229,6 +229,7 @@
   "notice.asleep": "Der Ordner der Engine liegt auf einer schlafenden Disk. Du siehst den letzten Stand; gelesen wird erst, wenn die Disk wach ist.",
   "notice.too_old": "Mit unraid-backup {version} kann Herr Backupsi keine Backups starten oder abbrechen (2.5 oder neuer nötig). Was es tut, zeigt er trotzdem.",
   "notice.no_settings": "Noch ist nichts eingerichtet. Einmal «Einrichten…» — ich schlage alles vor:",
+  "notice.other_server": "Hast du Backups von einem anderen Server? Hol sie zuerst zurück: Herr Restori zeigt den Weg.",
   "notice.untrusted": "{path} gehört nicht root allein, darum arbeitet die Backup-Engine nicht: Kein Backup läuft, «Neu planen» und Übernehmen warten. So behebst du es, im Terminal auf dem Server:",
   "notice.schedule_off": "Es ist kein Backup geplant — von selbst wird nichts gesichert.",
   "notice.drift_errors": {
@@ -256,6 +257,8 @@
   },
   "check.setup": "Das Backup ist eingerichtet (settings.ini)",
   "check.setup_how": "Herr Backupsi → «Einrichten…»: er liest den Server ein und schlägt alles vor.",
+  "check.setup_after": "Das Backup ist eingerichtet (settings.ini)",
+  "check.setup_after_how": "Hier liegen Pakete eines früheren Backups. Hol zuerst bei Herrn Restori zurück, was du brauchst. Erst danach: Herr Backupsi → «Einrichten…».",
   "check.engine_trust": "Der Backup-Ordner und seine Einstellungen gehören allein root",
   "check.engine_trust_how": "Für {path} ist das nicht so: die Backup-Engine läuft nicht, bis es so ist — sie arbeitet als root und liest nichts, was andere geschrieben haben könnten. Im Terminal auf dem Server: {cmd}",
   "check.schedule": "Ein Backup ist geplant",

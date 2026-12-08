@@ -605,6 +605,7 @@
   "partner.self_silent": "Abbinata con se stessa, ma la porta non risponde: {why}",
   "partner.t_start": "Parti dalla copia di un partner…",
   "partner.t_start_title": "Un nuovo server: recupera le copie di un server perduto dalla sua segreteria partner",
+  "partner.kopia_way": "Il tuo vecchio server non c'è più e i suoi backup sono in Kopia? Il signor Restori mostra la strada: «Su un nuovo server» →",
   "partner.t_start_text": "Server nuovo, il vecchio non c'è più? Il suo partner ha ancora le copie. Creo un blocco; incollalo presso il partner, sulla scheda del vecchio server sotto «Consegna le copie di … a un nuovo server…».",
   "partner.t_start_after": "Nel blocco non viaggia nessun segreto — solo la chiave pubblica di questo server. Il partner risponde con un ticket (valido 7 giorni) e un codice di sicurezza.",
   "partner.t_block_n_title": "La tua richiesta di un ticket",

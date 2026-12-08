@@ -65,6 +65,11 @@ const RS_OWN_LEFTOVER = '/\.(restored|aside|putback)-\d{8}-\d{6}$/D';   // what 
 const RS_NAME_MAX     = 255;         // bytes a file's name may have (NAME_MAX): what he leaves beside is cut to it (rsBeside())
 const RS_WAKE_TIMEOUT = 90;          // seconds a sleeping disk gets to spin up when «wake» is ticked
 const RS_STALE_EVERY = 60;            // s: how often his tick looks whether a job went silent (rsStaleTell())
+const RS_FIRST_EVERY  = 3.0;         // s: while Mr. Backupsy was never set up here, how often his tick looks for packages (hired) …
+const RS_FIRST_SLOW   = 60.0;        // s: … and not hired (the Team Lead's sentence about him)
+const RS_FIRST_PAUSE  = 10.0;        // s: between two looks of that tick (a long copy from offsite changes the place all the time)
+const RS_DOCKER_DIR   = '/var/lib/docker/containers';        // a folder per container: its time changes when one comes or goes
+const RS_LIBVIRT_SOCK = '/var/run/libvirt/libvirt-sock';     // there while the VM service runs (RAM)
 const RS_SHARES_EVERY = 1.0;         // s: how often his tick compares the share files' stamp (officeSharesStamp(), lib/house.php)
 
 define('RS_DATA', DATA_DIR . '/restore');
@@ -138,6 +143,7 @@ desk('restore', [
         }
     },
     'tick'    => function (): void {
+        rsFirstTick();          // Mr. Backupsy never set up here: packages that come are seen within seconds
         rsSharesTick();         // a share changed in Unraid (its cfg on the flash, shares.ini): his state looked at again at once
         rsDockerBackTick();     // his look said Docker was silent and it answers again: his state looked at again at once
         rsDuTick();
@@ -1326,10 +1332,11 @@ function rsVmDisksGo(array $packages, string $name, array $folders, array $rules
  * containers with the folders they bind, files, dumps with the credentials' variable names,
  * templates, compose files; per VM its XML, NVRAM, TPM state and disks. Cached by mtimes.
  */
-function rsPackages(string $base): array
+function rsPackages(string $base, bool $coming = false): array
 {
     static $cache = [];
-    $stamp = implode(':', array_map(fn ($p) => (int) @filemtime("$base/$p"), ['', 'apps', 'vms', 'server', 'server/run.json', 'flash']));
+    $stamp = $coming ? backupPackagesStamp($base)          // found, not written here: a copy from offsite may still be running
+        : implode(':', array_map(fn ($p) => (int) @filemtime("$base/$p"), ['', 'apps', 'vms', 'server', 'server/run.json', 'flash']));
     if (($cache[$base][0] ?? null) === $stamp) {
         return $cache[$base][1];
     }
@@ -1784,6 +1791,8 @@ function rsScan(): array
                        'from' => $place['from'] ?? 'settings',      // B42: not «settings» — the settings are gone, the place as the last runs had it;
                                                                     // «packages»: never set up here, found in the office's share
                        'snaps' => array_sum(array_map(fn ($p) => count($p['snaps']), $place['places']))],
+        'unseen'   => !$engine['settings'] && in_array($place['from'] ?? 'settings', ['settings', 'packages'], true)     // never set up here: the
+                      ? backupPlaceSpots()['asleep'] : [],                                                                  // disks he didn't look into
         'kopia'    => rsKopia($engine, $settings),
         'compose_root' => rsComposeRoot(),
         'templates_dir' => RS_TEMPLATES,
@@ -1814,7 +1823,7 @@ function rsScan(): array
         }
         return rsWrite($state);
     }
-    $pk = $place['found'] ? rsPackages($place['base']) : null;
+    $pk = $place['found'] ? rsPackages($place['base'], ($place['from'] ?? '') === 'packages') : null;
     $ctx['old_shares'] = $pk['server']['shares'] ?? null;
     $kopiaLast = rsKopiaLast();
     $known = houseContainersKnown();          // null: Docker didn't answer — an app is «unknown», never «gone» (T12)
@@ -2008,6 +2017,69 @@ function rsSharesTick(?float $now = null, ?array $h = null): ?array
         return null;
     }
     return ($h['scan'] ?? 'rsScan')();
+}
+
+/**
+ * A new server: Mr. Backupsy was never set up here, the packages may come at any moment (fetched from offsite by hand).
+ * Looked for on the awake disks every few seconds (backupPlaceStamp(): names and times, nothing read, no disk woken); calm
+ * for OFFICE_SHARES_CALM → his look taken anew. The same for a container that came or went and for the VM service, so a row
+ * doesn't say «gone» or «off» for minutes (the tester's finding n). Hired a moment ago: a look at once. Not hired: only the
+ * packages, once a minute. Once Mr. Backupsy is set up his state says so and this is one array read. $now, $h (data, staff,
+ * stamp, services, hired, scan) for the tests; the new state or null.
+ */
+function rsFirstTick(?float $now = null, ?array $h = null): ?array
+{
+    $s = $GLOBALS['rs']['state'] ?? null;
+    if (!is_array($s) || ($s['engine']['settings'] ?? null) !== false || !in_array($s['place']['from'] ?? null, ['settings', 'packages'], true)) {
+        return null;
+    }
+    $now ??= hrtime(true) / 1e9;
+    $GLOBALS['rs']['first'] ??= ['next' => 0.0, 'staff' => null, 'hired' => null, 'due' => []];
+    $m = &$GLOBALS['rs']['first'];
+    if ($now < $m['next']) {
+        return null;
+    }
+    $m['next'] = $now + RS_FIRST_EVERY;
+    $scan = function () use (&$m, $now, $h): array {
+        $m['next'] = $now + RS_FIRST_PAUSE;
+        return ($h['scan'] ?? 'rsDockerBackScan')();        // the containers asked anew, not the list of up to 20 s ago
+    };
+    $file = $h['staff'] ?? $GLOBALS['agentStaffFile'] ?? DATA_DIR . '/office/staff.json';
+    clearstatcache(true, $file);
+    $st = @stat($file);
+    $staff = $st ? $st['mtime'] . ':' . $st['size'] . ':' . $st['ino'] : '-';
+    $was = $m['hired'];
+    if ($staff !== $m['staff']) {
+        $m['staff'] = $staff;
+        $m['hired'] = ($h['hired'] ?? fn (): bool => in_array('restore', staffHired($file), true))();
+    }
+    if (backupEverSet($h['data'] ?? rsUbData())) {          // set up a moment ago: his state says so from now on
+        return $scan();
+    }
+    if (!$m['hired']) {
+        $slow = ($m['slow'] ?? 0.0) + RS_FIRST_SLOW;
+        if ($was === false && $now < $slow) {
+            return null;
+        }
+        $m['slow'] = $now;
+    }
+    $stamp = ($h['stamp'] ?? 'backupPlaceStamp')() . ($m['hired'] ? '|' . ($h['services'] ?? 'rsServicesStamp')() : '');
+    if ($m['hired'] && $was === false) {                    // hired a moment ago
+        $m['due'] = ['stamp' => $stamp, 'since' => $now, 'looked' => $stamp];
+        return $scan();
+    }
+    if (!officeSharesDue($m['due'], $stamp, $now)) {
+        return null;
+    }
+    logLine('Mr. Restori: never set up here, and the packages, the containers or the VM service changed - his look taken anew');
+    return $scan();
+}
+
+/** Which containers there are and whether the VM service runs, as a stamp: one read and three stats, nothing asked */
+function rsServicesStamp(): string
+{
+    clearstatcache();
+    return houseDockerGeneration() . '|' . (int) @filemtime(RS_DOCKER_DIR) . '|' . (file_exists(RS_LIBVIRT_SOCK) ? 'vms' : '-');
 }
 
 /**

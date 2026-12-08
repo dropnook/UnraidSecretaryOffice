@@ -660,6 +660,10 @@ function notices() {
   const bringFirst = !state.settings_found && !!lie && lie.from === 'packages';
   if (bringFirst) callout(T('pk.found_new', { path: lie.base }), true, Office.desks.has('restore') ? button(T('notice.restoring_go'), 'small', () => Office.go('#/restore')) : null);
   if (!state.settings_found) callout(T('notice.no_settings'), !bringFirst, button(T('setup_open'), bringFirst ? 'small plain' : 'small', () => Office.go(`#/${ID}/setup`)));
+  // never set up and no packages here: another server's may still be offsite
+  if (!state.settings_found && !bringFirst && (state.packages || {}).from === 'settings' && Office.desks.has('restore')) {
+    callout(T('notice.other_server'), false, button(T('notice.restoring_go'), 'small plain', () => Office.go('#/restore/move')));
+  }
   // engine 2.56: the repository suddenly empty - the Kopia step held until the snapshots are back or the user says it is new
   const held = state.kopia_held;
   if (held && typeof held.repo === 'string') {

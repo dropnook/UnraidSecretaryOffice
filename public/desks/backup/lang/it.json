@@ -232,6 +232,7 @@
   "notice.asleep": "La cartella del motore è su un disco in standby. Vedi l'ultimo stato noto; non si legge niente finché il disco non è sveglio.",
   "notice.too_old": "Con unraid-backup {version} il signor Backupsi non può avviare né interrompere backup (serve la 2.5 o più recente). Ciò che fa lo mostra comunque.",
   "notice.no_settings": "Non è ancora configurato niente. Una volta «Configura…» — ti propongo tutto io:",
+  "notice.other_server": "Hai i backup di un altro server? Riportali indietro prima: il signor Restori mostra la strada.",
   "notice.untrusted": "{path} non è solo di root, quindi il motore di backup non lavora: nessun backup parte, «Ripianifica» e Applica aspettano. Come risolvere, in un terminale sul server:",
   "notice.schedule_off": "Nessun backup pianificato — da solo non parte nessun backup.",
   "notice.drift_errors": {
@@ -259,6 +260,8 @@
   },
   "check.setup": "Il backup è configurato (settings.ini)",
   "check.setup_how": "Signor Backupsi → «Configura…»: legge il server e propone tutto.",
+  "check.setup_after": "Il backup è configurato (settings.ini)",
+  "check.setup_after_how": "Qui ci sono i pacchetti di un backup precedente. Prima riporta indietro dal signor Restori ciò che ti serve. Solo dopo: signor Backupsi → «Configura…».",
   "check.engine_trust": "La cartella dei backup e le sue impostazioni appartengono solo a root",
   "check.engine_trust_how": "Per {path} non è così: il motore di backup non parte finché non lo è — lavora come root e non legge niente che altri potrebbero aver scritto. In un terminale sul server: {cmd}",
   "check.schedule": "È pianificato un backup",

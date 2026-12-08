@@ -46,6 +46,7 @@ const BACKUP_UPLOAD_LOOK = 180;          // a first upload's rate: from looks at
 const BACKUP_UPLOAD_KEEP = 900;          // … within the last 15 minutes; before that, the average since it started
 const BACKUP_OFFICE_SHARE = 'UnraidSecretaryOffice';     // the office's own share - the backup place he offers to create (the engine's UB_OFFICE_SHARE)
 const BACKUP_ASLEEP_NIGHTS = 7;          // engine 2.28: a share left out asleep so many nights in a row - the engine warned (UB_ASLEEP_NIGHTS)
+const BACKUP_FIRST_EVERY  = 3.0;         // s: … looks for packages while he was never set up here (backupFirstTick())
 const BACKUP_SHARES_EVERY = 1.0;         // s: how often the tick compares the share files' stamp (officeSharesStamp(), lib/house.php)
 
 $GLOBALS['backup'] = null;
@@ -121,6 +122,7 @@ desk('backup', [
         backupLockTick();             // engine 2.56: Object Lock and Kopia's maintenance, asked a few times a day
         backupWatchTick();            // engine 2.68: the Kopia server's log - does the offsite storage still take writes?
         backupSharesTick();           // a share made, changed or removed in Unraid: his state looked at again at once
+        backupFirstTick();            // never set up here: packages that come (fetched from offsite) are on his page at once
         backupPartsTick();            // engine 2.87: a part that was missing is back - the page says so without a run
         backupSilentTick();           // a run gone silent: the page's sentence, a hint, one warning
     },
@@ -486,6 +488,35 @@ function backupSharesTick(?float $now = null, ?array $h = null): ?array
         return null;
     }
     logLine('Backup: the shares changed in Unraid - his look taken anew');
+    return ($h['scan'] ?? 'backupScan')();
+}
+
+/**
+ * Never set up here and packages come into the office's share (a new server, fetched back from offsite): his page says
+ * «bring back first» before anybody starts the setup. Only while his last look says «not set up» and no engine ran here;
+ * after that one array read per round. Awake disks only (backupPlaceStamp()). $now, $h (data, stamp, hired, state_file,
+ * scan) for the tests; the new state or null.
+ */
+function backupFirstTick(?float $now = null, ?array $h = null): ?array
+{
+    static $last = 0.0;
+    if (($GLOBALS['backup']['settings_found'] ?? null) !== false) {
+        return null;
+    }
+    $now ??= hrtime(true) / 1e9;
+    if ($h === null && $now - $last < BACKUP_FIRST_EVERY) {
+        return null;
+    }
+    $last = $now;
+    $hired = $h['hired'] ?? fn (): bool => in_array('backup', staffHired($GLOBALS['agentStaffFile'] ?? null), true);
+    if (backupEverSet($h['data'] ?? BACKUP_DATA_DIR) || !$hired() || !is_file($h['state_file'] ?? deskFile('backup'))) {
+        return null;
+    }
+    $GLOBALS['backupFirstMemo'] ??= [];
+    if (!officeSharesDue($GLOBALS['backupFirstMemo'], ($h['stamp'] ?? 'backupPlaceStamp')(), $now)) {
+        return null;
+    }
+    logLine('Backup: never set up here, and the packages in the office\'s share changed - his look taken anew');
     return ($h['scan'] ?? 'backupScan')();
 }
 
@@ -2290,7 +2321,8 @@ function backupPackages(array $settings, ?string $data = null): array
     if (backupPlaceAsleep($settings, $share)) {
         return ['asleep' => true, 'from' => $from] + ($GLOBALS['backup']['packages'] ?? $empty);
     }
-    $stamp = implode(':', array_map(fn ($p) => (int) @filemtime("$base/$p"), ['', 'apps', 'vms', 'flash', 'server', 'server/run.json']));
+    $stamp = $from === 'packages' ? backupPackagesStamp($base)
+        : implode(':', array_map(fn ($p) => (int) @filemtime("$base/$p"), ['', 'apps', 'vms', 'flash', 'server', 'server/run.json']));
     if (($cache[$base][0] ?? null) !== $stamp) {
         $cache = [$base => [$stamp, backupPackagesRead($base)]];
     }
@@ -3048,7 +3080,11 @@ function backupChecks(): array
     }
 
     // its way is his «Set up…» (B42: the setup's script named on the Team Lead's page was a script name there)
-    $out[] = finding('setup', 'required', is_file("$data/settings.ini"), [], '#/backup/setup');
+    if (!is_file("$data/settings.ini") && backupPlaceShare([], $data)['from'] === 'packages') {
+        $out[] = finding('setup_after', 'required', false, [], '#/restore');       // an earlier backup's packages lie here: back first
+    } else {
+        $out[] = finding('setup', 'required', is_file("$data/settings.ini"), [], '#/backup/setup');
+    }
     // the engine (2.49) refuses a folder or settings.ini that isn't root's alone (ub_data_trusted) - said here, the command shown
     // no folder yet (nothing set up): nothing to trust or distrust, no «couldn't check» with an empty path (7.4 test 2026-10-16)
     $trust = backupEngineTrust($data);

@@ -232,6 +232,7 @@
   "notice.asleep": "Le dossier du moteur est sur un disque endormi. Tu vois le dernier état connu ; rien n'est lu tant que le disque n'est pas réveillé.",
   "notice.too_old": "unraid-backup {version} est trop ancien pour que Monsieur Backupsi puisse lancer ou arrêter des sauvegardes (2.5 ou plus récent nécessaire). Ce qu'il fait est quand même affiché.",
   "notice.no_settings": "Rien n'est encore configuré. Une fois « Configurer… » — je proposerai tout :",
+  "notice.other_server": "Tu as des sauvegardes d'un autre serveur ? Ramène-les d'abord : Monsieur Restori montre le chemin.",
   "notice.untrusted": "{path} n'appartient pas à root seul, donc le moteur de sauvegarde ne travaille pas : aucune sauvegarde, « Replanifier » et Appliquer attendent. Pour corriger, dans un terminal sur le serveur :",
   "notice.schedule_off": "Aucune sauvegarde n'est planifiée — rien n'est sauvegardé tout seul.",
   "notice.drift_errors": {
@@ -259,6 +260,8 @@
   },
   "check.setup": "La sauvegarde est configurée (settings.ini)",
   "check.setup_how": "Monsieur Backupsi → « Configurer… » : il lit le serveur et propose tout.",
+  "check.setup_after": "La sauvegarde est configurée (settings.ini)",
+  "check.setup_after_how": "Il y a ici les paquets d'une sauvegarde antérieure. Ramène d'abord chez Monsieur Restori ce qu'il te faut. Ensuite seulement : Monsieur Backupsi → « Configurer… ».",
   "check.engine_trust": "Le dossier des sauvegardes et ses réglages appartiennent à root seul",
   "check.engine_trust_how": "Ce n’est pas le cas pour {path} : le moteur de sauvegarde refuse de tourner tant que ce n’est pas réglé — il travaille en root et ne lit rien que d’autres auraient pu écrire. Dans un terminal sur le serveur : {cmd}",
   "check.schedule": "Une sauvegarde est planifiée",

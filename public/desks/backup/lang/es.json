@@ -232,6 +232,7 @@
   "notice.asleep": "La carpeta del motor está en un disco en reposo. Ves el último estado conocido; no se lee nada hasta que el disco esté despierto.",
   "notice.too_old": "unraid-backup {version} es demasiado antiguo para que el señor Backupsi inicie o detenga copias (hace falta la 2.5 o posterior). Lo que hace se sigue mostrando.",
   "notice.no_settings": "Todavía no hay nada configurado. Una vez «Configurar…» — te lo propongo todo:",
+  "notice.other_server": "¿Tienes copias de seguridad de otro servidor? Tráelas de vuelta primero: el señor Restori muestra el camino.",
   "notice.untrusted": "{path} no es solo de root, así que el motor de copias no trabaja: no corre ninguna copia, «Replanificar» y Aplicar esperan. Cómo arreglarlo, en un terminal del servidor:",
   "notice.schedule_off": "No hay ninguna copia de seguridad programada — no se copia nada por sí solo.",
   "notice.drift_errors": {
@@ -259,6 +260,8 @@
   },
   "check.setup": "La copia de seguridad está configurada (settings.ini)",
   "check.setup_how": "Señor Backupsi → «Configurar…»: lee el servidor y lo propone todo.",
+  "check.setup_after": "La copia de seguridad está configurada (settings.ini)",
+  "check.setup_after_how": "Aquí hay paquetes de una copia anterior. Primero trae de vuelta lo que necesites con el señor Restori. Solo después: señor Backupsi → «Configurar…».",
   "check.engine_trust": "La carpeta de las copias y sus ajustes pertenecen solo a root",
   "check.engine_trust_how": "No es así para {path}: el motor de copias no se ejecuta hasta que lo sea — trabaja como root y no lee nada que otros pudieran haber escrito. En un terminal del servidor: {cmd}",
   "check.schedule": "Hay una copia de seguridad programada",

@@ -30,6 +30,9 @@ let job = null;                               // the restore going on (or the la
 let jobTimer = null;
 const journals = new Map();                   // id -> {loading, journal, log, error} — a journal unfolded on the page
 const journalShown = new Map();               // id -> {box, fill, fail}: the journal's box drawn last (the page re-renders while one loads)
+let looking = false;                          // a look of his is on its way (the agent asked again)
+let firstTimer = null;                        // never set up here: the open page asks for his newest look (watchFirst())
+const FIRST_POLL = 10000;
 let agentWas = null;                          // the agent running when the page was drawn last
 // the bars over the lists — Apps, VMs, Databases, one each (core.js Office.filterBar, built once; with nothing chosen all
 // three lists stand on the page): its words (name, the chips, partners) and «only what's missing» — never kept, a new
@@ -44,8 +47,40 @@ async function load(fresh) {
 }
 function took(j) {
   if (j.ok && j.state) state = j.state;
+  looking = !!j.refreshing;          // the agent looks again: he says so instead of «found nothing» from the last look
   if (view) render();
+  watchFirst();
   if (state && state.running && !jobTimer) pollJob();
+}
+
+/**
+ * Mr. Backupsy never set up here (a new server): no settings and no run of his. Then a missing package means «not found»,
+ * never «they come with the first backup»: that one could overwrite what is still to come back (agent: backupEverSet())
+ */
+const neverSet = () => engine().settings === false && ['settings', 'packages'].includes((state.place || {}).from || 'settings');
+
+/** «Look again now», beside the sentence that nothing is here */
+function lookAgain() {
+  const b = button(T('look_now'), 'small', async () => {
+    b.disabled = true;
+    looking = true;
+    render();
+    await load(true);
+  });
+  b.disabled = !Office.agent.running || looking;
+  return b;
+}
+
+/** Never set up here: the agent looks for packages on its own (rsFirstTick()), the open page takes each new look of his */
+function watchFirst() {
+  clearTimeout(firstTimer);
+  firstTimer = null;
+  if (!view || !state || !neverSet()) return;
+  firstTimer = setTimeout(async () => {
+    const j = document.hidden || looking ? null : await Office.api.get({ a: 'state', desk: ID, stored: 1 });
+    if (view && j && j.ok && j.state && j.state.time !== state.time) Office.keepInPlace(null, () => took(j));
+    else watchFirst();
+  }, FIRST_POLL);
 }
 
 /** While a restore runs: its notice, the tiles and the sections anew — the page stays where it is (a fold opened to read
@@ -332,6 +367,9 @@ function bubbleText() {
   // a receiver keeps partners' copies without packages of its own (1.60.1): said as it is, not «they come with the first backup»
   const held = kept().reduce((n, p) => n + (p.units || []).filter((u) => (u.n || 0) > 0).length, 0);
   const tp = !state.place.found && ticketPartner();       // a new server with a ticket: the packages come with the partner's copy (gap 10)
+  if (!held && !tp && neverSet() && !state.place.found) {
+    return looking ? T('bubble.looking') : `${T((state.unseen || []).length ? 'bubble.nothing_awake' : 'bubble.nothing_here')} ${T('bubble.old_gone')}`;
+  }
   if (!apps().length && !vms().length) return held ? T('bubble.kept_only', { n: held }) : tp ? T('bubble.no_packages_ticket', { name: tp.name }) : T('bubble.no_packages');
   const out = [T('bubble.ready', { apps: T('count.apps', { n: apps().length }), vms: T('count.vms', { n: vms().length }), when: date(state.run_time) })];
   if (otherHolder()) out.push(T('bubble.busy_' + otherHolder()));
@@ -414,8 +452,18 @@ function notices() {
   const out = [];
   const callout = (text, warn) => out.push(el('p', 'callout' + (warn ? ' warn' : ''), text));
   const e = engine();
-  if (!e.found) callout(T(kept().length ? 'notice.no_engine_kept' : 'notice.no_engine'), !kept().length);
-  else if (!state.place.base) callout(T(partners().some((p) => p.kind === 'ticket') ? 'notice.no_place_ticket' : 'notice.no_place'), !partners().some((p) => p.kind === 'ticket'));
+  const ticket = partners().some((p) => p.kind === 'ticket');
+  if (e.found && neverSet() && !state.place.base && !ticket) {
+    // a new server, or an office never set up: never a way into the first backup before what lies elsewhere is back
+    if (!looking) {
+      const p = el('p', 'callout');
+      const un = state.unseen || [];
+      p.append(un.length ? `${T('notice.nothing_awake')} ${T('notice.unseen', { n: un.length, names: andList(un) })}` : T('notice.nothing_here'), ' ', T('notice.first_back'), ' ');
+      p.append(button(T('move.title'), 'small', () => openSection('move')), ' ', lookAgain());
+      out.push(p);
+    }
+  } else if (!e.found) callout(T(kept().length ? 'notice.no_engine_kept' : 'notice.no_engine'), !kept().length);
+  else if (!state.place.base) callout(T(ticket ? 'notice.no_place_ticket' : 'notice.no_place'), !ticket);
   else if (state.place.asleep) callout(T('notice.asleep', { path: state.place.base }), false);
   else if (!state.place.found) callout(T('notice.no_packages', { path: state.place.base }), false);
   // B42: Mr. Backupsy's settings are gone — the place as his last runs had it (agent: rsPlaceShare())
@@ -464,7 +512,7 @@ function tileLine(sec) {
       last ? fmt.relative(last.finished || last.created) : ''];
   }
   if (sec === 'kopia') {
-    if (!kopia().enabled) return [T('tile.kopia_off'), ''];
+    if (!kopia().enabled) return [T(neverSet() ? 'tile.kopia_unset' : 'tile.kopia_off'), ''];
     const t = Math.max(0, ...(state.shares || []).map((s) => s.last || 0), ...apps().map((a) => kopiaNewest(a.kopia)), ...vms().map((v) => kopiaNewest(v.kopia)));
     const dk = kopia().docker;          // Docker not answering: its container can't be looked for (an older state: no key)
     return [kopia().container ? T('tile.kopia_on', { name: kopia().container })
@@ -474,7 +522,7 @@ function tileLine(sec) {
   if (sec === 'flash') {
     const mode = flashMode();
     if (mode === 'snapshot') return [T('tile.flash_snapshot'), ''];
-    if (mode === 'off') return [T('tile.flash_off'), ''];
+    if (mode === 'off') return [T(neverSet() ? 'tile.flash_none_here' : 'tile.flash_off'), ''];
     return state.flash ? [T('tile.flash_line', { size: fmt.size(state.flash.bytes) }), fmt.relative(state.flash.time)] : [T('tile.flash_none'), ''];
   }
   if (sec.startsWith('kept:')) {
@@ -647,12 +695,13 @@ const ticketPartner = () => partners().find((p) => p.kind === 'ticket') || null;
 /**
  * What an empty Apps, VMs or Databases says (the restore matrix's gap 10): packages in the place but none of this kind —
  * none there; no place yet on a new server with a ticket — they come with the backup place from that partner (the one
- * step «Onto a new server» starts with); else with Mr. Backupsy's first backup run
+ * step «Onto a new server» starts with); Mr. Backupsy never set up here — none found; else with his first backup run
  */
 function noPackagesText(kind) {
   if (state.place.found) return T(`${kind}_none`);
   if (kind === 'dbs' && apps().length) return T('dbs_none');
   const tp = ticketPartner();
+  if (!tp && neverSet()) return T(looking ? 'bubble.looking' : 'none_here');
   return tp ? T(kind === 'vms' ? 'vms_from_ticket' : 'apps_from_ticket', { name: tp.name }) : T('apps_no_packages');
 }
 
@@ -1523,7 +1572,7 @@ function vmCommands(v) {
   const how = fold(`vm:${v.id}`, T('vm.one', { name: v.name }),
     el('p', 'role', T('vm.one_text', { name: v.name, when: date(v.time) })),
     cmds.length ? codeBlock(cmds.join('\n')) : null,
-    el('p', 'role', [v.state !== 'missing' ? T('vm.one_after') : '', v.tpm ? T('vm.one_tpm') : ''].filter(Boolean).join(' ')));
+    el('p', 'role', [v.state === null || v.state === undefined ? T('vm.one_unknown') : v.state !== 'missing' ? T('vm.one_after') : '', v.tpm ? T('vm.one_tpm') : ''].filter(Boolean).join(' ')));
   if (v.disks.length) how.appendChild(el('p', 'role', T('vm.disks', { list: v.disks.map((d) => (d.snapshot ? `${d.source} (${d.snapshot})` : d.source)).join(', ') })));
   // Unraid's own VM snapshots (a chain of disk files): their list and UEFI variables, only if that chain comes back too
   if (v.snapshotdb || snapVars.length) {
@@ -1842,8 +1891,7 @@ function kopiaSection() {
   const k = kopia();
   const s = sectionBox(T('kopia'), T('kopia_sub'), { place: 'kopia' });
   if (!k.enabled) {
-    s.appendChild(el('p', 'callout', T(engine().settings === false ? 'kg.unset' : 'kg.off')));
-    s.appendChild(adviserLink());
+    s.append(...(engine().settings === false ? kopiaUnset() : [el('p', 'callout', T('kg.off')), adviserLink()]).filter(Boolean));
     return s;
   }
   const box = el('div', 'box rs-guide');
@@ -1905,6 +1953,74 @@ function kopiaSection() {
   s.appendChild(el('div', 'section-sub', T('kg.sources')));
   s.appendChild(src);
   return s;
+}
+
+/**
+ * The Offsite tile where Mr. Backupsy isn't set up: he fetches nothing from Kopia there. The old server's settings in the
+ * backup place say what went offsite — the shares' ready commands here, the apps' and VMs' in their rows; without them
+ * the way that brings the backup place back first.
+ */
+function kopiaUnset() {
+  const o = offsite();
+  if (o.from !== 'packages' || !o.enabled) {
+    return [el('p', 'callout', `${T('kg.unset')} ${T(o.from === 'packages' ? 'kg.unset_none' : 'kg.unset_way')}`), o.from === 'packages' ? null : moveLink()];
+  }
+  const out = [el('p', 'callout', `${T('kg.unset')} ${T('kg.unset_how')}`), moveLink(), el('p', 'role', T('kg.unset_units'))];
+  const list = sharesBack().filter((x) => x.offsite_whole && (x.offsite || []).length);
+  if (list.length) {
+    const box = el('div', 'box rs-guide');
+    box.appendChild(el('div', 'rs-step-title', T('kg.shares')));
+    list.forEach((x) => {
+      const part = el('div', 'rs-part');
+      part.appendChild(el('div', 'rs-part-title', x.name));
+      part.append(...offsiteCommands(x.offsite));
+      box.appendChild(part);
+    });
+    box.append(...offsiteNeeds(list.flatMap((x) => x.offsite)), offsiteTrouble('shares', list.map((x) => x.name)));
+    out.push(box);
+  }
+  return out;
+}
+
+/** The way to «Onto a new server» on his own page */
+function moveLink() {
+  const p = el('p', 'role');
+  const a = el('a', '', T('move_link'));
+  a.href = '#/restore';
+  a.dataset.own = '1';
+  a.onclick = (e) => { e.preventDefault(); openSection('move'); };
+  p.appendChild(a);
+  return p;
+}
+
+// ---- the ready commands out of Kopia, from the old server's settings (agent: rsOffsiteMark(); core.js Office.kopiaBack)
+/** One command per part; a name no command may carry: said, and its source (nothing shown that isn't safe to paste) */
+function offsiteCommands(parts, sparse) {
+  const o = offsite();
+  return parts.map((p) => {
+    const cmd = Office.kopiaBack.command({ client: o.client, root: o.root, maps: o.maps, container: o.container, path: [p.source, p.path].filter(Boolean).join('/'), to: p.to, sparse });
+    return cmd ? Office.kopiaBack.code(cmd) : el('p', 'role', T('ob.no_command'));
+  });
+}
+
+/** What is still missing for these commands: values in angle brackets, Kopia itself, a path to a share */
+function offsiteNeeds(parts) {
+  const o = offsite();
+  const out = [];
+  const say = (key, params) => out.push(el('p', 'role', T(key, params)));
+  if (!o.client || o.root === null || o.root === undefined) say('ob.placeholders');
+  const paths = [...new Set(parts.map((p) => p.to.split('/')[0]))].filter((s) => !(o.maps || {})[s]).map((s) => `/restore/${s}`);
+  if (!o.container && state.docker === 'up') say('ob.no_kopia');
+  else if (paths.length) say('ob.path', { paths: paths.join(', ') });
+  if (o.container && !o.running) say('ob.stopped', { name: o.container });
+  return out;
+}
+
+/** «Something doesn't work?» under such commands: something in the folder already, nothing on the server, a share that was split */
+function offsiteTrouble(key, shares) {
+  const split = [...new Set(shares)].map((n) => (offsite().shares || []).find((x) => x.name === n)).find((x) => x && (x.on || []).length > 1);
+  return Office.kopiaBack.trouble(fold, `row:${key}`, Office.t('kback.e_not_empty'), Office.t('kback.e_nothing'),
+    split ? T('ob.split', { share: split.name, on: split.on.join(', '), first: split.on[0] }) : T('ob.no_data'));
 }
 
 function adviserLink() {
@@ -2076,7 +2192,7 @@ function flashSection() {
   const mode = flashMode();
   const box = el('div', 'box');
   if (mode === 'snapshot' || mode === 'off' || !state.flash) {
-    box.appendChild(el('p', 'empty', T(mode === 'snapshot' ? 'flash.snapshot_text' : mode === 'off' ? 'flash.off_text' : 'flash.none_text')));
+    box.appendChild(el('p', 'empty', T(mode === 'snapshot' ? 'flash.snapshot_text' : mode === 'off' ? (neverSet() ? 'flash.none_here' : 'flash.off_text') : 'flash.none_text')));
     if (mode === 'snapshot') {
       const c = Office.backupChip(fb.protection, fb.protection_note);
       if (c) { const m = el('div', 'row-meta'); m.append(c, ' ', el('span', '', T('flash.where_offsite_own'))); box.appendChild(m); }
@@ -3758,7 +3874,7 @@ Office.desk({
     pollJob();             // a restore started elsewhere shows at once
     if (browse && view === root) browseDialog({ zsnap: browse, ask: true }, T('fb.title', { what: browse }));
   },
-  unmount() { view = null; clearTimeout(jobTimer); jobTimer = null; if (Office.restoreDrill) Office.restoreDrill.stop(); },
+  unmount() { view = null; clearTimeout(jobTimer); jobTimer = null; clearTimeout(firstTimer); firstTimer = null; if (Office.restoreDrill) Office.restoreDrill.stop(); },
   poll() { load(false); },
   // every answer carries the agent's info: draw anew only when it comes or goes (the buttons depend on it) — not on
   // each answer, which would fold what is open (earlier nights asked for when a fold opens)
@@ -3821,7 +3937,7 @@ Office.placesFrom(ID, (s, part) => {
 // tests/run.php runs the databases tile's logic and the preview's sizes under node
 if (globalThis.OFFICE_DESK_TESTS) {
   globalThis.OFFICE_DESK_TESTS.restore = { setState: (s) => { state = s; }, greetOk, shareFromKopia, kopiaFetched, dbGroups, dbName, dbRequest, earlierOf, tileLine, sizesDone,
-    noPackagesText, noPackages, bootSnapsPart, placesBack, placesPart, swapPart, swappable, vmAllFold, putbackHint, kopiaBlock, partnerPart, fetchLead, atPartnerChip, ownerPlaces, setJob: (j) => { job = j; }, runCardData, runCard, shortStep, liveJob, runCardShort, bubbleText, snapsChip, moveFacts, silentMinutes, drillHelpers,
+    noPackagesText, noPackages, bootSnapsPart, placesBack, placesPart, swapPart, swappable, vmAllFold, putbackHint, kopiaBlock, partnerPart, fetchLead, atPartnerChip, ownerPlaces, setJob: (j) => { job = j; }, setLooking: (x) => { looking = x; }, runCardData, runCard, shortStep, liveJob, runCardShort, bubbleText, snapsChip, moveFacts, silentMinutes, drillHelpers,
     moveSection, notices, kopiaSection, appDetail, vmDetail, shareDetail };
 }
 })();

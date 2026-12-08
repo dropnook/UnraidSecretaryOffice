@@ -107,6 +107,14 @@ function section(state) {
     const e = el('div', 'empty');
     e.append(el('strong', '', T('partner.none_title')), T('partner.none_text'));
     box.appendChild(e);
+    // a new server whose backups are in Kopia: «Start from a partner's copy…» isn't its way
+    if (Office.desks.has('restore') && ((state && state.checks && state.checks.backup) || []).some((f) => ['setup', 'setup_after'].includes(f.id) && f.ok === false)) {
+      const go = el('a', '', T('partner.kopia_way'));
+      go.href = '#/restore/move';
+      const p = el('p', 'role');
+      p.appendChild(go);
+      s.appendChild(p);
+    }
   }
   // several pairs of the same name (an earlier pairing, a server set up anew — the drill 2026-10-28: five called «Tower»):
   // each card says so and what tells it apart, never one of them picked by its name
