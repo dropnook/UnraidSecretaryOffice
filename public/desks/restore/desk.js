@@ -819,7 +819,6 @@ function appDetail(a) {
   return box;
 }
 
-/** What the package holds and how it goes back: dumps, database copies, templates, compose files; earlier nights */
 /** Another server's packages, found here without Mr. Backupsy ever set up: an app or VM that isn't here comes back data first */
 const firstBack = () => neverSet() && (state.place || {}).from === 'packages';
 
@@ -886,6 +885,7 @@ function firstChip(x) {
   return open ? chip(T('first.chip'), 'warn', T('first.chip_hint')) : null;
 }
 
+/** What the package holds and how it goes back: dumps, database copies, templates, compose files; earlier nights */
 function packageBlock(a) {
   const b = block(T('from_package', { when: date(a.time) }), a.stale ? T('chip.stale_hint', { when: date(a.time) }) : null);
   if (a.dumps.length) b.appendChild(dumpsPart(a));

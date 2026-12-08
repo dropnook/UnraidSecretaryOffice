@@ -280,6 +280,8 @@ function testNewServerFirstLook(): void
     same('first look: … set up, or not looked yet: nothing, not one file', [array_fill(0, 4, null), array_fill(0, 4, null), 0], [$run(true, 700.0), $run(null, 800.0), $n['stamp']]);
     file_put_contents("$tmp/ub/state/history.jsonl", '');
     same('first look: … a backup ran here once: nothing', array_fill(0, 4, null), $run(false, 900.0));
+    $tickOf = fn (string $desk): string => preg_match("/'tick'\s*=> function \(\): void \{.*?\n    \}/s", (string) file_get_contents(OFFICE_DIR . "/agent/desks/$desk.php"), $m) ? $m[0] : '';
+    check('first look: both are in their desk\'s tick', (bool) preg_match('/^\s+rsFirstTick\(\);/m', $tickOf('restore')) && (bool) preg_match('/^\s+backupFirstTick\(\);/m', $tickOf('backup')));
     [$GLOBALS['rs'], $GLOBALS['backup'], $GLOBALS['disksIni']] = $was;
     if ($was[2] === null) { unset($GLOBALS['disksIni']); }
     unset($GLOBALS['backupFirstMemo']);
@@ -394,7 +396,7 @@ function testNewServerDataFirst(): void
         'offsite' => ['from' => 'packages', 'enabled' => true, 'client' => 'root@kopia', 'root' => '/uso', 'repo' => null, 'container' => 'kopia', 'running' => true, 'maps' => ['appdata' => '/restore/appdata'], 'place' => ['share' => 'UnraidSecretaryOffice', 'dir' => 'backup', 'how' => 'ok'], 'shares' => [], 'flash' => 'tar'],
         'apps' => [$app('db'), $app('stack', ['type' => 'compose', 'templates' => [], 'compose' => ['dir' => 'stack', 'files' => ['c.yml'], 'now' => [['file' => 'c.yml', 'now' => 'missing']]], 'dumps' => []]), $app('none', ['folders' => [$f('appdata', 'none', ['offsite' => []])]]),
             $app('pool', ['folders' => [$f('appdata', 'pool', ['old_pools' => ['cache']])]]), $app('early', ['present' => true, 'folders' => [$f('appdata', 'early', ['exists' => true])]]), $app('back', ['folders' => [$f('appdata', 'back', ['exists' => true])]]), $app('kopia', ['offsite_kopia' => true, 'folders' => [$f('appdata', 'kopia', ['offsite' => []])]])],
-        'vms' => [$vm('w'), $vm('raw', ['disks' => [['source' => '/dev/disk/by-id/x', 'snapshot' => '']], 'folders' => []]), $vm('here', ['state' => 'shut off'])],
+        'vms' => [$vm('w'), $vm('raw', ['disks' => [['source' => '/dev/disk/by-id/x', 'snapshot' => '']], 'folders' => []]), $vm('here', ['state' => 'shut off']), $vm('dark', ['state' => null])],
         'shares_back' => [$share('photos', ['offsite' => [['source' => 'photos', 'path' => '', 'to' => 'photos']]]), $share('appdata', ['offsite' => [['source' => 'appdata', 'path' => '', 'to' => 'appdata']], 'offsite_whole' => false]), $share('domains', ['vms' => ['w']]), $share('media', [])]]);
     $set = array_replace($new, ['engine' => ['found' => true, 'settings' => true], 'place' => ['from' => 'settings'] + $new['place']]);
     $r = null;
@@ -423,11 +425,12 @@ function testNewServerDataFirst(): void
     check('data first: Kopia itself - set up anew, no command for its folder', str_contains($txt($s['apps']['kopia']), 'This is Kopia itself') && !preg_grep('/^\$ docker exec kopia/', $s['apps']['kopia']));
     same('data first: a VM - disks (sparse), definition with the VM service on, start', [['1. Bring the disks back', '2. Bring the definition back', '3. Start the VM'], true, true],
         [$titles($s['vms']['w']), in_array("\$ docker exec kopia kopia snapshot restore $flags --write-sparse-files 'root@kopia:/uso/.vms/w/domains/w' '/restore/domains/w'", $s['vms']['w'], true), str_contains($txt($s['vms']['w']), 'The VM service must run for that: Settings')]);
+    same('data first: … the VM service is off, whether it exists isn\'t known: the same order', $titles($s['vms']['w']), $titles($s['vms']['dark']));
     check('data first: … a disk outside a share is named: it doesn\'t come back; a VM in its folder isn\'t', str_contains($txt($s['vms']['raw']), "don't come back with it: /dev/disk/by-id/x") && !str_contains($txt($s['vms']['w']), "don't come back with it") && !str_contains($txt($s['vms']['raw']), 'None of its containers'));
     check('data first: the shares - a command; appdata never as a whole; only VMs of it offsite; no copy', str_contains($txt($s['shares']['photos']), "'root@kopia:/uso/photos' '/restore/photos'") && str_contains($txt($s['shares']['photos']), 'bring single folders back instead') === false
         && str_contains($txt($s['shares']['photos']), 'Bring single folders back instead') && !preg_grep('/^\$/', [...$s['shares']['appdata'], ...$s['shares']['domains'], ...$s['shares']['media']]) && str_contains($txt($s['shares']['appdata']), 'never comes back as a whole')
         && str_contains($txt($s['shares']['domains']), 'as a whole in Kopia') && str_contains($txt($s['shares']['media']), 'no copy of media in Kopia'));
-    same('data first: the chip - where a folder is missing and could come back, nowhere else', ['db' => true, 'stack' => true, 'none' => false, 'pool' => true, 'early' => false, 'back' => false, 'kopia' => false, 'w' => true, 'raw' => false, 'here' => false],
+    same('data first: the chip - where a folder is missing and could come back, nowhere else', ['db' => true, 'stack' => true, 'none' => false, 'pool' => true, 'early' => false, 'back' => false, 'kopia' => false, 'w' => true, 'raw' => false, 'here' => false, 'dark' => true],
         array_map(fn ($m) => in_array('data first', $m, true), $s['metas']));
     check('data first: on a server that is set up nothing of it - the page as ever', !preg_grep('/^\d\. /', [...$old['apps']['db'], ...$old['vms']['w']]) && !array_filter($old['metas'], fn ($m) => in_array('data first', $m, true)) && !preg_grep('/^\$ docker exec kopia/', array_merge(...array_values($old['apps']), ...array_values($old['shares']))));
     if ($fs !== null) { $GLOBALS['rs']['fs'] = $fs; }

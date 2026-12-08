@@ -143,8 +143,8 @@ desk('restore', [
         }
     },
     'tick'    => function (): void {
-        rsFirstTick();          // Mr. Backupsy never set up here: packages that come are seen within seconds
         rsSharesTick();         // a share changed in Unraid (its cfg on the flash, shares.ini): his state looked at again at once
+        rsFirstTick();          // Mr. Backupsy never set up here: packages that come are seen within seconds
         rsDockerBackTick();     // his look said Docker was silent and it answers again: his state looked at again at once
         rsDuTick();
         drillTick();
@@ -1661,8 +1661,8 @@ function rsAppFolders(array $app, array &$ctx): array
     $units = [];
     $shares = [];
     $pools = [];            // path => the old server's pools a container looks for it on, which this server doesn't have
-    $gone = function (string $path) use (&$pools): array {
-        $g = array_values(array_filter(array_map('strval', array_keys($pools[$path] ?? []))));
+    $gone = function (array $on): array {
+        $g = array_values(array_filter(array_map('strval', array_keys($on))));
         return $g ? ['old_pools' => $g] : [];
     };
     $placeShare = rsPlaceShare($ctx['settings'])['share'];
@@ -1687,13 +1687,13 @@ function rsAppFolders(array $app, array &$ctx): array
     }
     $out = [];
     foreach ($units as $u) {
-        $out[] = rsFolder($u['path'], array_keys($u['containers']), $ctx) + ['share' => $u['share'], 'whole' => false] + $gone($u['path']);
+        $out[] = rsFolder($u['path'], array_keys($u['containers']), $ctx) + ['share' => $u['share'], 'whole' => false] + $gone($pools[$u['path']] ?? []);
     }
     usort($out, fn ($a, $b) => strnatcasecmp($a['path'], $b['path']));
     $whole = [];
     ksort($shares, SORT_NATURAL | SORT_FLAG_CASE);
     foreach ($shares as $share => $cts) {
-        $whole[] = rsFolder("/mnt/user/$share", array_keys($cts), $ctx) + ['share' => (string) $share, 'whole' => true] + $gone("/mnt/user/$share");
+        $whole[] = rsFolder("/mnt/user/$share", array_keys($cts), $ctx) + ['share' => (string) $share, 'whole' => true] + $gone($pools["/mnt/user/$share"] ?? []);
     }
     return [$out, $whole];
 }
