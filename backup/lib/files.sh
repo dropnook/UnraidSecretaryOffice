@@ -1418,17 +1418,23 @@ files_same() {
 # files_times_kept <file ...> -> $FL_TMP/kept (NUL after each): those whose time in the source is beyond what XFS holds (1901 to 2486; ZFS and
 # btrfs hold 1601 from Windows) and that have the nearest one on the disk - rsync names them as different for ever
 UB_FILES_T_MIN=-2147483648; UB_FILES_T_MAX=16299260424
-_fl_time_is() { local w p; while IFS= read -r -d '' w && IFS= read -r -d '' p; do [[ "$(stat -c %Y -- "$1/$p")" != "$w" ]] || printf '%s\0' "$p"; done <"$2" >"$3"; }
+# _fl_times <folder> <list, NUL> - «<time> <name>», NUL after each, of those that are there
+_fl_times() { cd -- "$1" && { xargs -0r stat --printf '%Y %n\0' -- <"$2" 2>/dev/null || :; }; }
 files_times_kept() {
     local x l t
-    : >"$FL_TMP/late"; : >"$FL_TMP/kept"
-    for x in "$@"; do
-        for l in "${FL_LAYERS[@]}"; do [[ -e "$l$x" || -L "$l$x" ]] && break; done
-        t="$(stat -c %Y -- "$l$x" 2>/dev/null)"
-        [[ "$t" =~ ^-?[0-9]{1,18}$ ]] || continue
-        if (( t < UB_FILES_T_MIN )); then printf '%s\0%s\0' "$UB_FILES_T_MIN" "$x"; elif (( t > UB_FILES_T_MAX )); then printf '%s\0%s\0' "$UB_FILES_T_MAX" "$x"; fi
-    done >"$FL_TMP/late"
-    [[ ! -s "$FL_TMP/late" ]] || files_do "$UB_FILES_DO" _fl_time_is "$FL_NEU" "$FL_TMP/late" "$FL_TMP/kept"
+    local -A want=()
+    : >"$FL_TMP/kept"
+    printf '%s\0' "$@" >"$FL_TMP/late"
+    for l in "${FL_LAYERS[@]}"; do                          # the first layer that has it wins
+        while IFS= read -r -d '' x; do
+            t="${x%% *}"; x="${x#* }"
+            [[ "$t" =~ ^-?[0-9]{1,18}$ && -z "${want[$x]:-}" ]] || continue
+            if (( t < UB_FILES_T_MIN )); then want[$x]="$UB_FILES_T_MIN"; elif (( t > UB_FILES_T_MAX )); then want[$x]="$UB_FILES_T_MAX"; else want[$x]="none"; fi
+        done < <(_fl_times "$l" "$FL_TMP/late")
+    done
+    files_job "checking $FU_KEY" _fl_times "$FL_NEU" "$FL_TMP/late" || return 1
+    while IFS= read -r -d '' x; do t="${x%% *}"; x="${x#* }"; [[ "${want[$x]:-}" != "$t" ]] || printf '%s\0' "$x"; done <"$FL_TMP/out" >"$FL_TMP/kept"
+    return 0
 }
 files_src_ino() { local l; for l in "${FL_LAYERS[@]}"; do [[ -e "$l$1" || -L "$l$1" ]] && { stat -c '%d:%i' -- "$l$1" 2>/dev/null; return 0; }; done; return 0; }
 # _fl_linked <neu> <list, NUL> <output> - the list, and every further name in neu of the same files
@@ -1599,7 +1605,8 @@ files_commit() {
         || { files_why record "" "the names of what could not be read are too long for its record"; return 1; }
     files_write _fl_commit "$FU_PATH" "$FU_STATE" "$FL_TMP/state.json"; rc=$?
     (( rc == 0 )) && return 0
-    files_room_gone; [[ -n "$FL_GIVE" ]] || files_gone
+    (( rc != 1 )) || files_room_gone                           # only before the rename: after it a «no space» is a lost write like any other
+    [[ -n "$FL_GIVE" ]] || files_gone
     (( rc == 3 )) || FL_GIVE="${FL_GIVE:-sync}"                # nobody knows what the disk took: no further step on it in this run
     files_failed commit "" "the new state could not be put in its place (step $rc)"
 }
@@ -1809,7 +1816,11 @@ files_unit_copy() {
     FL_RS=( -aHAX --numeric-ids --inplace --no-whole-file --sparse --delete --delete-excluded --modify-window=-1 '--filter=-xsr trusted.SGI_ACL_*'
             --from0 "--filter=. $FL_TMP/rules" --no-h --stats )
     files_pass || return 1
-    files_read_judge "$FP_RC" || { files_keep; return 1; }
+    if ! files_read_judge "$FP_RC"; then
+        # a pass that also deleted what it did not see, and no state of it: cloning anew is cheaper than copying all of that again
+        if [[ -z "$FL_GIVE" && -n "$FU_N" ]] && in_list --ignore-errors "${FL_RS[@]}"; then files_neu_drop "$FU_DIR"; else files_keep; fi
+        return 1
+    fi
     files_stats || { files_why rsync "" "rsync's statistics could not be read"; files_keep; return 1; }
     files_source_again || { files_keep; return 1; }
     if (( ${#FM_FILES[@]} + ${#FM_DIRS[@]} > ${#FU_HOLES[@]} )) && [[ "${SHARE_MOUNTED[$FU_NAME]:-}" != "live" ]]; then files_same || { files_keep; return 1; }; fi
