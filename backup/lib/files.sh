@@ -42,7 +42,8 @@
 #
 # ON THE SERVER, state/target-<id>/: writer (the writers' lock, files_lock), session.json (above), states.json (what is on the disk - the pages read it, the disk lies
 # in a drawer), confirm.json (the office writes it: «that loss is right», unit -> seq), told.json (when a loss was last said),
-# forget.json (target_forget).
+# forget.json (target_forget), noroom.json (the units that did not fit: what they needed, what was free, when they were last tried).
+# state/meant-empty.json: the folders the user emptied on purpose, for every disk (files_meant).
 
 UB_FILES_ODD="1971-03-05 07:11:13.271828183 UTC"           # a time no file has (with «1970», files dated 1970 stayed wrong)
 UB_FILES_ODD_BEFORE="1971-03-05 07:11:13.271828182 UTC"
@@ -55,6 +56,7 @@ UB_FILES_ROOM="${UB_FILES_ROOM:-2147483648}"               # less free while a c
 UB_FILES_TRIES="${UB_FILES_TRIES:-3}"                      # an unfinished copy with an older state: so many runs, then anew
 UB_FILES_MISSED="${UB_FILES_MISSED:-100}"                  # more names not read than this: the copy failed
 UB_FILES_TELL="${UB_FILES_TELL:-604800}"                   # a suspicious loss nobody answered: said again after so long
+UB_FILES_RETRY="${UB_FILES_RETRY:-604800}"                 # a unit that did not fit is tried again after so long, whatever the numbers say (s)
 UB_FILES_LOCK="${UB_FILES_LOCK:-30}"                       # a writer an earlier run left behind is given so long to end (s)
 UB_FILES_STATE_RE='^[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{4}$'
 UB_FILES_README="LIESMICH - README.txt"
@@ -78,6 +80,8 @@ FU_KIND=""; FU_NAME=""; FU_KEY=""; FU_DIR=""; FU_PATH=""; FU_PLACE=false; FU_U='
 FU_HELD=""; FU_HELD_V=""; FU_HELD_T=""; FU_HELD_SAID=""; FU_FAIL=""; FU_FAIL_V=""; FU_FAIL_T=""; FU_RULE=""      # _SAID: the run has said it already
 FU_BASE=""; FU_SEQ=1; FU_STARTED=0; FU_TRIES=1; FU_COMPARE=""; FU_DOUBT=""; FU_STATE=""; FU_PRINT=""; FU_PKG=""; FU_BASES=""; FU_SOURCE_T=0
 FU_FILES=0; FU_BYTES=0; FU_BYTES_FROM=0; FU_MISSED='[]'; FU_VANISHED=0; FU_SUSPECT=null
+FU_NEED=""                                                 # a unit that did not fit: the bytes it needs at most
+FL_UNITS=0                                                 # how many units tonight
 declare -ga FU_PARTS=() FU_EMPTY=() FU_LIVE=() FU_SHARES=() FU_OFF=(); FU_OFF_AT=0     # FU_OFF: folders of a VM read live while it is off, since when
 
 # --- The disk's side: short things --------------------------------------------------------------------------------------
@@ -1167,13 +1171,15 @@ files_failed() {
     esac
 }
 files_neu_put() { files_neu_json "$FL_TMP/neu.json" "${1:-}" && files_write _fl_put "$FL_TMP/neu.json" "$FL_NEU.json"; }
-# files_size_from <state> -> FU_BYTES_FROM: how much would be copied with this state as the base. It is only ever rsync's --compare-dest
+# files_size_from <state, or ""> -> FU_BYTES_FROM: how much would be copied with this state as the base (none: all of it), a changed file as a whole. It is only ever rsync's --compare-dest
 # (read), the target an empty folder in RAM and nothing written there either
 files_size_from() {
     local rc
+    local -a with=()
     mkdir -p "$FL_TMP/empty"
+    [[ -z "$1" ]] || with=( "--compare-dest=$FU_PATH/$1" )
     files_job "comparing $FU_KEY" _fl_rsync -aHAXn --numeric-ids --modify-window=-1 '--filter=-xsr trusted.SGI_ACL_*' --from0 "--filter=. $FL_TMP/rules" --no-h --stats \
-        "--compare-dest=$FU_PATH/$1" "${FL_LAYERS[@]}" "$FL_TMP/empty/"; rc=$?
+        "${with[@]}" "${FL_LAYERS[@]}" "$FL_TMP/empty/"; rc=$?
     (( rc == 0 || rc == 23 || rc == 24 )) || return 1
     FU_BYTES_FROM="$(sed -n 's/^Total transferred file size: \([0-9]*\) bytes.*/\1/p' "$FL_TMP/out")"
     is_uint "$FU_BYTES_FROM"
@@ -1716,6 +1722,7 @@ files_unit_copy() {
             ph=""
         fi
     fi
+    files_room_again || return 1
     if [[ -n "$ph" ]]; then files_continue || return 1; else files_clone || return 1; fi
     # -xsr: the ACLs' second face (XFS shows root each ACL as a trusted.* xattr too) hidden on BOTH sides - with --delete-excluded a plain
     # «-x» counts for the sender only, and rsync takes the ACLs away again from the second night on (seen with 3.5.1)
@@ -1749,8 +1756,81 @@ files_low() {
     is_uint "${MIN_FREE_GB:-}" && (( FL_AVAIL < MIN_FREE_GB * 1073741824 )) && return 0
     return 1
 }
-# files_unfinished_drop [<unit dir>] - the room is short: an unfinished copy goes when its unit has an older state (a first copy is
-# all there is of it and stays). The disk being full must not keep the deleter away
+# files_low_still - the same after something was deleted: XFS gives the room back in the background, asked again as long as it grows
+files_low_still() {
+    local i was=-1
+    for (( i = 0; i < 60; i++ )); do
+        files_low || return 1
+        (( i < 3 || FL_AVAIL > was )) || return 0
+        was="$FL_AVAIL"
+        sleep 1 7>&- 8>&- 9>&-
+    done
+    return 0
+}
+# A UNIT THAT DOES NOT FIT NEVER STOPS THE ONES BEHIND IT. Its copy ran into the limit (UB_FILES_ROOM): its unfinished copy goes, the room is back,
+# the next unit is copied; it is said with its name, what it needs and what is free. Only a disk that is short without it ends the step.
+# Written to the limit night after night it would wear the disk out and keep the others waiting for hours: noroom.json remembers it, and it
+# is tried again when it needs less, when there is more room, and once a week (what it needs is an upper bound: of a changed file only
+# what changed is written)
+files_noroom() { local f="$UB_STATE/target-$FL_ID/noroom.json" j=""; [[ -f "$f" && ! -L "$f" ]] && j="$(jq -c 'select(type == "object")' "$f" 2>/dev/null)"; printf '%s' "${j:-{\}}"; }
+files_noroom_note() { # [<need> <free>] - the unit at work; nothing given: it fits again
+    local f="$UB_STATE/target-$FL_ID/noroom.json" tmp old new
+    tmp="$f.$$"; old="$(files_noroom)"
+    if (( $# )); then new="$(jq -c --arg d "$FU_DIR" --argjson n "$1" --argjson a "$2" --argjson t "$(date +%s)" '.[$d] = {need: $n, free: $a, at: $t}' <<<"$old")"
+    else new="$(jq -c --arg d "$FU_DIR" 'del(.[$d])' <<<"$old")"; fi
+    [[ -n "$new" && "$new" != "$old" ]] || return 0
+    printf '%s\n' "$new" >"$tmp" 2>/dev/null && mv -fT -- "$tmp" "$f" || rm -f -- "$tmp"
+    return 0
+}
+# files_room_again - 1: it did not fit not long ago, and nothing has changed since
+files_room_again() {
+    local e need free at now
+    e="$(jq -r --arg d "$FU_DIR" '.[$d] | select(type == "object") | [.need, .free, .at] | select(all(.[]; type == "number" and . >= 0 and . < 1e17 and . == floor)) | "\(.[0]) \(.[1]) \(.[2])"' <<<"$(files_noroom)" 2>/dev/null)"
+    [[ -n "$e" ]] || return 0
+    read -r need free at <<<"$e"
+    now="$(date +%s)"
+    (( at <= now && now - at < UB_FILES_RETRY )) || return 0
+    files_free || { files_failed room "" "its room could not be asked"; return 1; }
+    (( FL_AVAIL <= free + free / 10 )) || return 0
+    files_size_from "$FU_N" || { [[ -z "$FL_GIVE" ]] || { files_failed; return 1; }; return 0; }
+    (( FU_BYTES_FROM >= need && FU_BYTES_FROM + UB_FILES_ROOM > FL_AVAIL )) || return 0
+    FU_NEED="$FU_BYTES_FROM"
+    log "  (it did not fit on $(date -d "@$at" +%Y-%m-%d), and neither needs less nor has more room since - not tried)"
+    files_why no_room "$FU_NEED" "it does not fit on the disk"
+    return 1
+}
+# files_need - right after the unit ran into the limit, its sources still there: how much it needs at most (FU_NEED; "": not to be told)
+files_need() {
+    local was="$FL_GIVE"
+    FL_GIVE=""; FL_PHASE=""; FU_NEED=""
+    files_size_from "$FU_N" && FU_NEED="$FU_BYTES_FROM"
+    FL_GIVE="${FL_GIVE:-$was}"
+}
+# files_no_room - the unit did not fit: its unfinished copy deleted, the room asked again (FL_GIVE empty: the others go on), said. 1: meanwhile
+# the disk is gone or does not answer, that is the reason now (FU_FAIL)
+files_no_room() {
+    local name="${TGT[$FL_ID|name]:-$FL_ID}" t="" need gone frozen older=""
+    if [[ "$FL_GIVE" == "full" ]]; then
+        FL_GIVE=""; files_look "$FU_DIR"; FL_GIVE="${FL_GIVE:-full}"
+        if files_unfinished_drop "$FU_DIR"; then FL_GIVE=""; files_look "$FU_DIR"; FL_GIVE="${FL_GIVE:-full}"; fi
+        if [[ "$FL_GIVE" == "full" ]]; then FL_GIVE=""; if files_low_still; then FL_GIVE="${FL_GIVE:-full}"; fi; fi
+        [[ -z "$FL_GIVE" || "$FL_GIVE" == "full" ]] || { FU_FAIL=""; files_failed; return 1; }
+        [[ -z "$FU_NEED" ]] || files_noroom_note "$FU_NEED" "$FL_AVAIL"
+    else files_free; fi
+    FU_FAIL="no_room"; FU_FAIL_V="$FU_NEED"; FU_FAIL_T="it does not fit on the disk"
+    FL_SAID[$FU_DIR]="$(jq -nc --arg run "$TS" --arg v "$FU_NEED" --argjson free "$FL_AVAIL" '{run: $run, result: "failed", code: "no_room", value: $v, free: $free}')"
+    need="how much it needs can't be told"; [[ -z "$FU_NEED" ]] || need="it needs up to $(human "$FU_NEED")"
+    [[ -z "$FU_N" ]] || older=" Its older states stay."
+    gone="$(files_old_units)"; frozen="$(files_frozen_units)"
+    [[ -z "$gone" ]] || t+=" No longer backed up and still on it: $gone."
+    [[ -z "$frozen" ]] || t+=" Kept because of a loss nobody confirmed: the older states of $frozen."
+    err_code target_files_no_room "Target '$name': $FU_KEY does not fit on the disk - $need, $(human "$FL_AVAIL") are free, and $(human "$UB_FILES_ROOM") always stay free.$older The others are copied as long as there is room.$t Otherwise fewer states (its days, weeks and months) or a bigger disk" \
+        id="$FL_ID" name="$name" unit="$FU_DIR" need="$FU_NEED" free="$FL_AVAIL" room="$UB_FILES_ROOM" gone="$gone" frozen="$frozen"
+    return 0
+}
+files_frozen_units() { jq -r '[.[] | select(any(.states[]; .frozen)) | .dir] | join(", ")' "$FL_TMP/units.json" 2>/dev/null; }
+# files_unfinished_drop [<unit dir>] - the room is short: an unfinished copy goes - of a first one, all there is of its unit, only when there are others
+# that need the room. The disk being full must not keep the deleter away
 files_unfinished_drop() {
     local dir was="$FL_GIVE" rc=1
     [[ -z "$was" || "$was" == "full" ]] || return 1
@@ -1758,9 +1838,9 @@ files_unfinished_drop() {
     while IFS= read -r dir; do
         [[ -n "$dir" ]] || continue
         [[ -z "${1:-}" || "$dir" == "$1" ]] || continue
-        files_neu_drop "$dir" && { rc=0; log "  $dir: its unfinished copy deleted - the disk has no room for it, its older states stay"; }
+        files_neu_drop "$dir" && { rc=0; log "  $dir: its unfinished copy deleted - the disk has no room for it, what is complete stays"; }
         [[ -z "$FL_GIVE" ]] || break
-    done <<<"$(jq -r '.[] | select(.neu != null and (.states | length) > 0) | .dir' "$FL_TMP/units.json")"
+    done <<<"$(jq -r --argjson n "$FL_UNITS" '.[] | select(.neu != null and ($n > 1 or (.states | length) > 0)) | .dir' "$FL_TMP/units.json")"
     [[ -n "$FL_GIVE" ]] || FL_GIVE="$was"
     return "$rc"
 }
@@ -1771,7 +1851,7 @@ files_full_say() {
     [[ -z "${TGT_DISK[$id|full_said]:-}" ]] || return 0
     TGT_DISK[$id|full_said]=1
     gone="$(files_old_units)"
-    frozen="$(jq -r '[.[] | select(any(.states[]; .frozen)) | .dir] | join(", ")' "$FL_TMP/units.json" 2>/dev/null)"
+    frozen="$(files_frozen_units)"
     [[ -z "$gone" ]] || t+=". No longer backed up and still on it: $gone"
     [[ -z "$frozen" ]] || t+=". Kept because of a loss nobody confirmed: the older states of $frozen"
     warn_code target_full "The USB disk '$name' is full ($TGT_FREE_GB GB free) - nothing more goes there. What is on it stays readable (Mr. Restori)$t. Otherwise fewer states (its days, weeks and months) or a bigger disk" \
@@ -2089,7 +2169,7 @@ files_unit() { # files_unit <kind> <name> <folder>
     FU_DIR="$(files_unit_dir "$1" "$2" "$3")"; FU_PATH="$FL_ROOT/$FU_DIR"; FL_NEU="$FU_PATH/.uso/neu"; FL_PHASE=""
     FU_PLACE=false; [[ "$1" == "share" && "$2" == "${DUMPS_SHARE:-}" ]] && FU_PLACE=true
     FU_HELD=""; FU_HELD_V=""; FU_HELD_T=""; FU_HELD_SAID=""; FU_FAIL=""; FU_FAIL_V=""; FU_FAIL_T=""; FU_STATE=""; FU_COMPARE=""
-    FU_MISSED='[]'; FU_VANISHED=0; FU_SUSPECT=null; FU_FILES=0; FU_BYTES=0; FM_FILES=(); FM_DIRS=(); FU_GONE=(); FU_HOLES=()
+    FU_MISSED='[]'; FU_VANISHED=0; FU_SUSPECT=null; FU_FILES=0; FU_BYTES=0; FU_NEED=""; FM_FILES=(); FM_DIRS=(); FU_GONE=(); FU_HOLES=()
     array_stop_check "before $name: $FU_KEY"
     t0="$(date +%s)"
     ST_TGT_ID="$FL_ID"; ST_TGT_CUR="$FU_KEY"; ST_TGT_CUR_T="$t0"; status_write
@@ -2104,11 +2184,13 @@ files_unit() { # files_unit <kind> <name> <folder>
     elif [[ -n "$old" && "$old" != "$FU_NAME" ]]; then
         files_hold other_name "$old" "its folder on the disk holds the states of '$old' - delete those first (Mr. Backupsy), or rename one of the two"; res=1
     else files_unit_copy; res=$?; fi
+    (( res == 0 )) || [[ "$FL_GIVE" != "full" ]] || files_need
     files_unbind
     FL_PHASE=""
     t1="$(date +%s)"
     if (( res == 0 )); then
         TGT_DONE_L[$FL_ID]+="$FU_KEY|1|$(( t1 - t0 ))|$t1"$'\n'
+        files_noroom_note
         TGT_DISK[$FL_ID|last_ok]="$t1"                     # the disk proved fine until now (target_expected_write)
         FL_SAID[$FU_DIR]="$(jq -nc --arg run "$TS" '{run: $run, result: "ok", code: null, value: null}')"
         n="$(jq 'length' <<<"$FU_MISSED")"
@@ -2125,18 +2207,16 @@ files_unit() { # files_unit <kind> <name> <folder>
         FL_SAID[$FU_DIR]="$(jq -nc --arg run "$TS" --arg c "$FU_HELD" --arg v "$FU_HELD_V" '{run: $run, result: "held", code: $c, value: $v}')"
         if [[ -n "$FU_HELD_SAID" ]]; then log "  $FU_KEY: not copied - $FU_HELD_T (see above). What is on the disk stays as it is"
         else err_code target_files_held "Target '$name': $FU_KEY not copied - $FU_HELD_T. What is on the disk stays as it is" id="$FL_ID" name="$name" unit="$FU_DIR" why="$FU_HELD" value="$FU_HELD_V"; fi
+    elif [[ "$FL_GIVE" == "full" || "$FU_FAIL" == "no_room" ]] && files_no_room; then :
     else
         [[ -n "$FU_FAIL" ]] || { FU_FAIL="unknown"; FU_FAIL_T="it ended without a reason"; }
         FL_SAID[$FU_DIR]="$(jq -nc --arg run "$TS" --arg c "$FU_FAIL" --arg v "$FU_FAIL_V" '{run: $run, result: "failed", code: $c, value: $v}')"
         case "$FL_GIVE" in
-            yanked|full) log "  $FU_KEY: no new state - $FU_FAIL_T" ;;      # said once, for the disk
+            yanked) log "  $FU_KEY: no new state - $FU_FAIL_T" ;;           # said once, for the disk
             *) err_code target_files_incomplete "Target '$name': no new state of $FU_KEY - $FU_FAIL_T. Its older states stay as they are" id="$FL_ID" name="$name" unit="$FU_DIR" why="$FU_FAIL" value="$FU_FAIL_V" ;;
         esac
     fi
-    if [[ -z "$FL_GIVE" || "$FL_GIVE" == "full" ]]; then
-        old="$FL_GIVE"; FL_GIVE=""; files_look "$FU_DIR"; FL_GIVE="${FL_GIVE:-$old}"
-        [[ "$FL_GIVE" != "full" ]] || ! files_unfinished_drop "$FU_DIR" || { FL_GIVE=""; files_look "$FU_DIR"; FL_GIVE="${FL_GIVE:-full}"; }
-    fi
+    if [[ -z "$FL_GIVE" ]]; then files_look "$FU_DIR"; fi
     return 1
 }
 declare -gA FL_ODD=()
@@ -2214,9 +2294,10 @@ target_files_phase() {
         [[ -z "$l" ]] || log "  (dated folders without a valid record - never used, never deleted: ${l:0:1000})"
         # what earlier runs left, then the retention, and only then the room: fewer states must free room on a full disk too
         files_prune; [[ -n "$FL_GIVE" ]] || files_look || files_open_failed
-        if [[ -z "$FL_GIVE" ]] && files_low; then
+        mapfile -t order < <(files_order); FL_UNITS=${#order[@]}
+        if [[ -z "$FL_GIVE" ]] && files_low_still; then
             files_unfinished_drop && files_look
-            [[ -n "$FL_GIVE" ]] || ! files_low || full=1
+            [[ -n "$FL_GIVE" ]] || ! files_low_still || full=1
         fi
         if [[ -n "$full" ]]; then FL_GIVE="full"
         elif [[ -z "$FL_GIVE" ]]; then
@@ -2226,7 +2307,6 @@ target_files_phase() {
             fi
             [[ -n "$FL_GIVE" ]] || { files_readme >"$FL_TMP/readme"; files_write _fl_readme "$FL_TMP/readme" "$FL_MP/$UB_FILES_README" || log "  (the text '$UB_FILES_README' could not be written)"; }
             [[ -n "$FL_GIVE" ]] || files_write _fl_reserve "$FL_MP/$UB_FILES_RESERVE" || log "  (no reserve for deleting on the disk: $(head -n 1 "$FL_TMP/do"))"
-            mapfile -t order < <(files_order)
             for l in "${order[@]}"; do
                 [[ -z "$FL_GIVE" ]] || break
                 IFS=$'\t' read -r kind n f <<<"$l"
