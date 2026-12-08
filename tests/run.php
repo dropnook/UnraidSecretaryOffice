@@ -72058,7 +72058,7 @@ PHP);
             . ' mount -t tmpfs tmpfs /mnt/cache; cp -a "$1/place/." /mnt/cache/; mkdir -p /mnt/cache/appdata /mnt/cache/domains; cd /mnt/cache/UnraidSecretaryOffice;'
             . " $prep\n" . 'mount --bind /mnt/cache /mnt/user; cd /; exec "$3" "$1/look.php" x "$4"';
         $env = ['OFFICE_DATA_DIR' => "$tmp/data-$name", 'OFFICE_RUN_DIR' => TESTS_RUN_DIR, 'OFFICE_TMP_DIR' => TESTS_RUN_DIR . '/private-tmp',
-                'OFFICE_EMCMD_BIN' => '/nonexistent', 'OFFICE_PLACE_MNT' => '', 'TZ' => (string) getenv('TZ'), 'PATH' => (string) getenv('PATH')];
+                'OFFICE_EMCMD_BIN' => '/nonexistent', 'OFFICE_PLACE_MNT' => '', 'OFFICE_DEV_DISK' => '/nonexistent', 'TZ' => (string) getenv('TZ'), 'PATH' => (string) getenv('PATH')];     // no USB disk of this server's
         [$exit, $out, $err] = runEnv(['/usr/bin/unshare', '--mount', '--propagation', 'private', '--', '/bin/sh', '-c', $sh, 'sh', $tmp, OFFICE_DIR, PHP_BINARY, $arg], $env, 120) + [2 => ''];
         $at = strrpos($out, "\n@@");
         $j = $at === false ? null : json_decode(trim(substr($out, $at + 3)), true);
@@ -74749,7 +74749,7 @@ function testBackupTruthProtection(): void
     same('truth: a plan newer than the drift decides for the shares it lists; held, stuck since, unreachable since from their files',
         [['mixed' => true, 'other' => true], true, 4500, 4600], [$t['no_snaps'], $t['kopia']['held'], $t['kopia']['stuck'], $t['kopia']['away']]);
     same('truth: Mr. Backupsy\'s summary — no snapshots (also [share] method = live), new shares not in settings.ini, the runs; L9: Docker switched off',
-        ['runs' => 2, 'no_snaps' => ['live', 'mixed', 'other'], 'new' => ['photos'], 'docker_off' => false, 'cleared' => null, 'unheld' => [], 'targets' => [],
+        ['runs' => 2, 'no_snaps' => ['live', 'mixed', 'other'], 'new' => ['photos'], 'docker_off' => false, 'cleared' => null, 'targets' => [], 'unheld' => [],
          'main' => ['level' => null, 'storage' => ''], 'last_start' => $t['last_start']], backupTruthSummary($t, $s));
     // a VM with a disk in a subvolume (engine 2.86.3): the plan says it, or the last check or run — whichever is newer, so that it
     // is gone once the user went the way out (review M5)
