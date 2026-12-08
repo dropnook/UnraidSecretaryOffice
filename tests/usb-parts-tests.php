@@ -71,6 +71,9 @@ final class UsbParts
         foreach (['zfs', 'zpool', 'docker', 'virsh', 'notify'] as $b) {
             chmod("$t/bin/$b", 0755);
         }
+        $mnt = trim((string) shell_exec('command -v mount'));
+        file_put_contents("$t/bin/mount", "#!/bin/bash\n[[ -s $t/nomount && \"\$*\" == *\"\$(cat $t/nomount)\"* ]] && { echo 'mount: not tonight' >&2; exit 32; }\nexec $mnt \"\$@\"\n");
+        chmod("$t/bin/mount", 0755);
         $this->clock = "$t/clock";
         testsClock("$t/bin", $this->clock);
         $made = $this->sh("truncate -s 300M $t/oak.img $t/elm.img; truncate -s 200M $t/birch.img; echo 12345678 >$t/key; mkfs.btrfs -q $t/birch.img; mount -o loop $t/birch.img \$M/birch"
@@ -349,6 +352,31 @@ function testUsbPartsPlace(): void
     same('usb parts: a dataset in the backup place\'s share is locked - the place\'s copy is held and stays as it was, the app goes on with its package', [['held', 'part_missing', "{$f->oak}/UnraidSecretaryOffice/extra"], true, ['ok', null, null], 2, true],
         [$f->last('Shares/UnraidSecretaryOffice'), $was !== [] && $was === $f->states('Shares/UnraidSecretaryOffice'), $f->last('Apps/web'), count($f->states('Apps/web')), str_contains($f->has('Apps/web'), 'backup/apps/web/manifest.json')], $f->out);
     $f->close('usb parts: the place');
+}
+
+/** A child dataset of a share that can't be mounted tonight: the share and everything in it waits - no app's copy with its package alone */
+function testUsbPartsUnmounted(): void
+{
+    if (($no = UsbParts::needs()) !== '') {
+        check("usb parts: not mounted - not run here ($no)", true);
+        return;
+    }
+    $f = new UsbParts('mount', "[share \"appdata\"]\nmode = kopia\n[share \"Fotos\"]\nmode = kopia\n[app \"web\"]\nkopia = yes\nfolder = appdata/web\n");
+    $f->sh('zfs create $OAK/appdata && zfs create $OAK/appdata/db && zfs create $OAK/Fotos && mkdir $M/oak/appdata/web && echo w >$M/oak/appdata/web/w && echo d >$M/oak/appdata/db/d && echo f >$M/oak/Fotos/f');
+    $f->night();
+    $units = ['Shares/appdata', 'Apps/web'];
+    $good = array_map(fn ($u) => $f->last($u), $units);
+    $was = array_map(fn ($u) => $f->states($u), $units);
+    file_put_contents("{$f->t}/nomount", "{$f->oak}/appdata/db@");
+    $f->night(3);
+    $said = $f->said();
+    same('usb parts: a child dataset can\'t be mounted, three nights - the share and the app in it are held, their states as they were, the other share goes on; one error names both',
+        [[['ok', null, null], ['ok', null, null]], [['held', 'not_mounted', 'appdata'], ['held', 'not_mounted', 'appdata']], $was, ['ok', null, null], [['share' => 'appdata', 'sources' => 'appdata, web']], false],
+        [$good, array_map(fn ($u) => $f->last($u), $units), array_map(fn ($u) => $f->states($u), $units), $f->last('Shares/Fotos'), $said['share_unmounted'] ?? null, isset($said['target_files_held'])], $f->out);
+    unlink("{$f->t}/nomount");
+    $f->night();
+    same('usb parts: ... mounted again: whole again', [['ok', null, null], ['ok', null, null], 'db/d'], [...array_map(fn ($u) => $f->last($u), $units), $f->has('Shares/appdata')], $f->out);
+    $f->close('usb parts: not mounted');
 }
 
 /** What is nobody's loss and never holds a copy up: a VM set to off and what lies inside its dataset, copies made with zfs send, the storeroom, a share set to off */

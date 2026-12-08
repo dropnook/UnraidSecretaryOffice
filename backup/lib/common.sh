@@ -4998,6 +4998,7 @@ kopia_item_parts() {
 # (2.86.1) a run that has mounted it says how it really came out (SHARE_MOUNTED - an overlay that fell back to one
 # subfolder per base is split): every rule written for the source must have the shape Kopia reads that night
 declare -gA SHARE_MOUNTED=()   # share -> single|overlay|split|live, set by backup.sh's mount_share; empty elsewhere
+declare -gA SHARE_SAID=()      # shares this run couldn't mount and has said so, with all that isn't copied for it (backup.sh share_unmounted)
 share_layout() {
     if [[ -n "${SHARE_MOUNTED[$1]:-}" ]]; then echo "${SHARE_MOUNTED[$1]}"
     elif [[ "$(share_method "$1")" == "live" ]]; then echo live; else echo "${INV_LAYOUT[$1]:-none}"; fi

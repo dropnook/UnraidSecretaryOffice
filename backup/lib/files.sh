@@ -1086,7 +1086,7 @@ files_mounted() {
     local s mp b cds cmp rel base x kids
     local -a need=()
     for s in "$@"; do
-        [[ -n "${SHARE_MOUNTED[$s]:-}" ]] || { files_hold not_mounted "$s" "the share '$s' is not mounted"; return 1; }
+        [[ -n "${SHARE_MOUNTED[$s]:-}" ]] || { files_hold not_mounted "$s" "the share '$s' is not mounted"; FU_HELD_SAID="${SHARE_SAID[$s]:-}"; return 1; }
         while IFS= read -r mp; do [[ -n "$mp" ]] && need+=( "$mp" ); done < <(share_mount_points "$s")
         # every child dataset of the plan, also one that went away since - here its files would be deleted. But not one the share's snapshot has no
         # place for and never had: it lies inside something that is in no snapshot of ours (a VM set to off; child_in_gap, the run has warned)

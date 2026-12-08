@@ -1863,7 +1863,7 @@ The same thing has the same word on every desk and text; grammar follows the wor
     `kopia.targets_waiting: [{id, name, kind}]`), then that target's recovery sheet. That route always asks his state
     afresh before it looks for the target: the kept one is older than the disk.
 * **The unencrypted USB disk** (`kind = usb`, `mode = files`; engine 2.92: the ground, 2.93: the copies; no page
-  offers it yet; `testLeftRun`, `testUsbFiles*` in `tests/usb-files-tests.php`, part `usbfiles`; `testUsbWrite*` in `tests/usb-write-tests.php`, part `usbwrite`: a real XFS in a loop file, root). The same disk as in Kopia mode (plain XFS,
+  offers it yet; `testLeftRun`, `testUsbFiles*` in `tests/usb-files-tests.php`, part `usbfiles`; `testUsbWrite*` in `tests/usb-write-tests.php`, part `usbwrite`: a real XFS in a loop file, root; `testUsbParts*` in `tests/usb-parts-tests.php`, part `usbparts`: whole runs on real ZFS pools of their own, with `lib/parts.sh`). The same disk as in Kopia mode (plain XFS,
   `fs_uuid` + marker, mounted by the office at `targets/<id>` only while it is used), plain files in this server's folder
   instead of a repository: no Docker, no container, no mapping, no Kopia context. **targets.ini:** `fs_uuid`, `folder` (ONE
   name, `UB_TGT_FOLDER_RE`/`TARGET_FOLDER_RE`, fixed at formatting), `keep` (`d w m`; none = `7 4 6`; unreadable = the target is

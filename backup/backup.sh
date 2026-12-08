@@ -5001,6 +5001,7 @@ if [[ "$KOPIA_OK" == "yes" ]] || targets_any_ok; then
             share_sources "$s"
             err_code share_unmounted "The share $s could not be mounted in full. So not copied this time: $SS. The earlier backups stay. The lines above say what it was" \
                 share="$s" sources="$SS"
+            SHARE_SAID[$s]=1
         fi
     done
     for it in "${PLAN_KITEMS[@]}"; do
