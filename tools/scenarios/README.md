@@ -223,6 +223,9 @@ nothing: red. A silent unit says why: **package missing in the copy** (the old s
 **place not seen** (it lies where the guide puts it, the office shows nothing of it), or another reason; both can be true at once.
 Mr. Backupsy's page on the new server must say that
 the packages found come back before he is set up (`backup.pk.found_new`, in the tree's own words, above «Set up…»): silent or below it = red.
+One red is known until
+2.0.0: «Restore…» of a MariaDB dump stops when the database isn't there yet (`more`, which no template names). It stays red; below it the report
+says `NOTHING ELSE IS RED`, or each other finding as `ALSO RED, NOT KNOWN`.
 The verdict and the look for others' tests come even when the room could not be left cleanly; the exit code is 3 then. Work by hand is counted, each step with the text of ours that names it («-»: none does). A step no text
 names is counted and listed for 1.99.3 and is red from 2.0.0 on: the constant `UNNAMED_HAND_STEP_IS_RED` at the top of
 `dead-compare.mjs` becomes `true` then (today: Docker and the VM service switched on, and whatever Kopia restored moved
@@ -233,8 +236,9 @@ such a counted step too, as long as the item itself is offered or named.
 **Before a release** it is step 6c of `tools/release.sh`, not skipped by `--no-scenarios`. It is due when something of the backup or restore desk, or
 what all desks share, changed since the last tag, or when the last release went out without it. Each run of `all` keeps `result.tsv`: the hash of its
 inputs (the code it ran, the test itself), its exit code, whether it was undisturbed, its last word. It is written as «not ended» at the
-start, so a run that was cut off never passes. The release takes the newest run with the same inputs when that one is 0 and undisturbed (an older
-green behind a newer red is not looked at), else it runs the test itself. So the normal way is `dead.sh all main` the evening before; a change to the docs or the
+start, so a run that was cut off never passes. Of each way the user's rule is written in (1-4) the release takes the newest run with the same
+inputs when that one is 0 and undisturbed (an older green behind a newer red is not looked at), else it runs that way itself. **x.y.z** needs one of the
+four ways, **x.y.0** all four. **From 2.0.0 on** «GREEN, VM OFFER ONLY» is refused: a VM must have been started (`dead.sh vm-disk`). So the normal way is `dead.sh all main` the evening before; a change to the docs or the
 suite afterwards keeps it valid. Only 0 and undisturbed lets the release through. `--without-dead-test "<reason>"` is the owner's decision alone,
 for one release; the next one must pass, whatever it changes.
 

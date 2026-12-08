@@ -807,6 +807,10 @@ if ($want('set')) {
         'the dump has one row too few' => [['repo' => $edit("$pl/uso-dead-pg/db/postgres_uso-dead-pg.sql.gz", static fn(string $t): string => gzencode(str_replace('500', '499', gzdecode($t))))], 1, 'database dead from the dump: 499 of 500 rows'],
         'a dump is listed and not there' => [['repo' => $drop("$pl/uso-dead-pg/db/postgres_uso-dead-pg.sql.gz")], 1, '«Restore the database…» db/postgres_uso-dead-pg.sql.gz: blocked restore_file_gone'],
         'a dump into a database that is not there yet fails' => [['fault' => 'safety'], 1, '«Restore the database…» db/mariadb_uso-dead-db_more.sql.gz: failed dump dump_failed'],
+        '… and the report says that this is all' => [['fault' => 'safety'], 1, "(2 of 2 findings)\nNOTHING ELSE IS RED\nRED: 1 of 10 units"],
+        '… or what else is red, in another app' => [['fault' => 'safety', 'repo' => $edit('k-uso-dead-web/appdata/uso-dead-web/www/index.html', static fn(): string => "Welcome\n")], 1, "findings)\nALSO RED, NOT KNOWN: app:uso-dead-web: offered, but it does not run: its page answers with the wrong word"],
+        '… and in the same one' => [['fault' => 'safety', 'repo' => $drop('k-uso-dead-db/appdata/uso-dead-db/notes/BEACON-db.txt')], 1, 'ALSO RED, NOT KNOWN: app:uso-dead-db: its files: 1 entry missing'],
+        'the same database empty although its dump was played: not the known red' => [['repo' => $edit("$pl/uso-dead-db/db/mariadb_uso-dead-db_more.sql.gz", static fn(string $t): string => gzencode(str_replace('200', '199', gzdecode($t))))], 1, "before he is set up (backup.pk.found_new)\nRED: 1 of 10 units"],
         'a web page without its token' => [['repo' => $edit('k-uso-dead-web/appdata/uso-dead-web/www/index.html', static fn(): string => "Welcome\n")], 1, 'offered, but it does not run: its page answers with the wrong word'],
         'a web page that does not answer' => [['repo' => $drop('k-uso-dead-web/appdata/uso-dead-web/www/page.sh')], 1, 'its page does not answer'],
         'an app is offered but does not run' => [['fault' => 'stops:uso-dead-pg'], 1, 'app:uso-dead-pg              with share  yes      no     NO    NO    RED  offered, but it does not run: its container: exited 1'],
@@ -881,7 +885,7 @@ if ($want('result')) {
     $put("$R/bin/node", "#!/bin/sh\ncase \$1 in *dead-compare*) ;; *) exit 0 ;; esac\ncase \$PLAY in red) echo 'RED: 1 of 3 units'; exit 1 ;; open) echo 'NO VERDICT: 1 thing(s)'; exit 2 ;; *) echo 'GREEN: everything is back'; exit 0 ;; esac\n", 0755); $put("$R/bin/sleep", "#!/bin/sh\nexit 0\n", 0755);
     run_real(['bash', '-c', 'cd "$1" && git init -q && git add -A && git -c user.name=t -c user.email=t@t commit -q -m one', 'x', "$R/repo"]);
     $env = static fn(string $play): array => ['env', "PLAY=$play", "PATH=$R/bin:" . getenv('PATH'), "USO_DEAD_RUNS=$R/runs", "USO_TOWER_LOCK=$R/lock/tower.lock", "TMPDIR=$R/tmp"]; @mkdir("$R/tmp");
-    $take = static function () use ($R, $env): array { return run_real([...$env(''), 'bash', '-c', 'cd "$1" && . tools/release-lib.sh && rl_dead "$2" "$(rl_dead_hash . "$(rl_tree .)")" 1; e=$?; echo "$RL_DEAD_TAKEN $RL_DEAD"; exit $e', 'x', "$R/repo", "$R/runs"]); };
+    $take = static function () use ($R, $env): array { return run_real([...$env(''), 'bash', '-c', 'cd "$1" && . tools/release-lib.sh && rl_dead "$2" "$(rl_dead_hash . "$(rl_tree .)")" 1 one vm; e=$?; echo "$RL_DEAD_TAKEN $RL_DEAD"; exit $e', 'x', "$R/repo", "$R/runs"]); };
     foreach (['' => [0, 'undisturbed', 'GREEN: everything is back', 0], 'disturbed' => [0, 'disturbed', 'GREEN: everything is back', 2], 'red' => [1, 'undisturbed', 'RED: 1 of 3 units', 2], 'open' => [2, 'undisturbed', 'NO VERDICT: 1 thing(s)', 2],
         'stays' => [3, 'undisturbed', 'a server is not back as before; the verdict was exit 0: GREEN: everything is back', 2], 'room' => [2, 'unknown', 'NOT RUN: the room was not entered (1)', 2], 'away' => [2, 'unknown', 'NOT RUN: uso-test not reachable', 2], 'nocompose' => [2, 'unknown', 'NOT RUN: no docker compose for the stack', 2], 'cut' => [137, 'unknown', 'not ended', 2]] as $play => [$code, $quiet, $what, $rel]) {
         run_real(['rm', '-rf', "$R/runs", "$R/there"]); $cmd = [...$env($play), 'bash', "$R/repo/tools/scenarios/dead.sh", 'all', 'HEAD', '3'];
@@ -891,7 +895,7 @@ if ($want('result')) {
         } else { [$c, $o] = run_real($cmd); }
         $f = glob("$R/runs/*/result.tsv"); $l = $f ? explode("\t", rtrim((string) file_get_contents($f[0]), "\n")) : [];
         ok($c === $code && count($l) === 7 && preg_match('/^[0-9a-f]{16}$/', $l[0]) && (int) $l[2] === ($play === 'cut' ? 2 : $code) && $l[4] === $quiet && $l[5] === '3' && $l[6] === $what, 'a run leaves its result: ' . ($play ?: 'good') . " (exit $c)", implode(' | ', $l) . "\n$o");
-        [$e, $t] = $take(); ok($e === $rel && str_contains($t, $rel === 0 ? '1 GREEN: everything is back' : '0 the last run with these inputs'), '… and the release ' . ($rel === 0 ? 'takes it' : 'does not take it') . " (exit $e)", $t);
+        [$e, $t] = $take(); ok($e === $rel && str_contains($t, $rel === 0 ? '1 rule 3: GREEN (' : '0 rule 3: '), '… and the release ' . ($rel === 0 ? 'takes it' : 'does not take it') . " (exit $e)", $t);
         if ($play === '') {
             $g = "$R/repo/agent/agent.php"; $put($g, 'y'); [$e] = $take(); ok($e === 2, 'not for other code'); $put($g, 'x'); $put("$R/repo/tools/scenarios/dead-probe.sh.x", 'y'); [$e] = $take(); ok($e === 2, 'not for another test'); unlink("$R/repo/tools/scenarios/dead-probe.sh.x");
             $put("$R/repo/docs/GUIDE.md", 'y'); [$e] = $take(); ok($e === 0, 'but with other docs'); $put("$R/repo/docs/GUIDE.md", 'x');

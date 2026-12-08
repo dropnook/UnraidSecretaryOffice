@@ -77,9 +77,10 @@
 #   6c server dead  after 6, 6b and 7 (it needs Tower and test4 for itself): a server is backed up by this code and lost, a new one gets
 #                 it back (tools/scenarios/README.md «Server dead», about 40 min). Due when a file since the last tag touches the backup or
 #                 restore desk or what all desks share (prerelease.sh's table; can't be told = due), or when the last release went out
-#                 without it. Its runs keep their own results (dead.sh runs), each with the hash of its inputs: the newest one
-#                 with this code and this test is taken when it passed undisturbed - `dead.sh all main` the evening before is the
-#                 normal way -, else it runs here. Red, no verdict, not run, disturbed by others' tests, a server not back as
+#                 without it. Its runs keep their own results (dead.sh runs), each with the hash of its inputs: of each way
+#                 the user's rule is written in (1-4) the newest one with this code and this test is taken when it passed undisturbed -
+#                 `dead.sh all main` the evening before is the normal way -, else it runs here. x.y.z needs one of the four ways,
+#                 x.y.0 all four (`dead.sh all main 1` to `4`); from 2.0.0 on «GREEN, VM OFFER ONLY» (no VM was started) is not enough. Red, no verdict, not run, disturbed by others' tests, a server not back as
 #                 before: each stops the release. --no-scenarios doesn't skip it
 #    8 commit     «Version x.y.z» , push main, origin/main is that commit
 #    9 release    gh release create v<x.y.z> --target <that commit> --title «Version x.y» (x.y.z for a fix) - step 11
@@ -658,22 +659,24 @@ if [[ -z $dead_due ]]; then
     dead_note="6c server dead: not needed, nothing of backup, restore or what all desks share changed since $last_tag"
     ok "$dead_note"
 else
+    read -r dead_shapes dead_vm <<<"$(rl_dead_needs "$ver")"
     echo "   due: $dead_due"
-    if (( dry )) || [[ -n $no_dead ]]; then dead_cmd=(); else echo "   \$ ${dead_cmd[*]}   (unless a run with the same inputs passed: $dead_runs)"; fi
-    rl_dead "$dead_runs" "$h_dead" "$dead_take" ${dead_cmd[@]+"${dead_cmd[@]}"}; rc=$?
+    echo "   $ver needs $([[ $dead_shapes == all ]] && echo "all four ways the user's rule is written in" || echo "one way the user's rule is written in"), $([[ $dead_vm == vm ]] && echo 'with a VM that was started' || echo 'the VMs need only be offered')"
+    if (( dry )) || [[ -n $no_dead ]]; then dead_cmd=(); else echo "   \$ ${dead_cmd[*]} <1-4>   (unless a run with the same inputs passed: $dead_runs)"; fi
+    rl_dead "$dead_runs" "$h_dead" "$dead_take" "$dead_shapes" "$dead_vm" ${dead_cmd[@]+"${dead_cmd[@]}"}; rc=$?
     if (( rc == 0 )); then
         dead_note="6c server dead: $( (( RL_DEAD_TAKEN )) && echo 'taken, same inputs - ')$RL_DEAD"
         if (( ! dry )); then rl_state_put "$state" dead "$h_dead" green "$RL_DEAD"; rm -f "$dead_owed"; fi
         ok "$dead_note"
     elif [[ -n $no_dead ]]; then
-        dead_note="!!! WITHOUT THE TEST «SERVER DEAD» (--without-dead-test): $no_dead - ${RL_DEAD:-never run with this code}. The next release must pass it"
+        dead_note="!!! WITHOUT THE TEST «SERVER DEAD» (--without-dead-test): $no_dead - $RL_DEAD. The next release must pass it"
         if (( ! dry )); then
             rl_state_put "$state" dead "${h_dead:--}" red "WITHOUT IT: $no_dead"
             echo "$ver, $(date '+%Y-%m-%d %H:%M'): $no_dead" > "$dead_owed" || { unbump; red "$dead_owed could not be written: the next release would not know"; }
         fi
         echo "   $dead_note"
     elif (( dry )); then
-        dead_note="6c server dead (dry): would run - ${RL_DEAD:-never run with this code}"
+        dead_note="6c server dead (dry): would run - $RL_DEAD"
         echo "   $dead_note"
     else
         rl_state_put "$state" dead "${h_dead:--}" red "exit $rc: $RL_DEAD"

@@ -135,7 +135,7 @@ old_side() {        # [<shape>]: the whole set; without: the small one
     open_old=''
 }
 all() {
-    local commit run rc rpw key sec dpw from=$SECONDS r shape=${2:-$((10#$(date +%j) % 4 + 1))}
+    local commit run rc rpw key sec dpw from=$SECONDS r shape=${2:-$(rl_dead_day)}
     [[ $shape == [1-4] ]] || end 2 "NOT RUN: the rule's shape is a number from 1 to 4"
     commit=$(git -C "$repo" rev-parse --verify -q "$1^{commit}") || end 2 "NOT RUN: no commit $1 here"
     command -v node >/dev/null && command -v openssl >/dev/null || end 2 "NOT RUN: node or openssl is missing"

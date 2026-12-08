@@ -75650,14 +75650,16 @@ function testReleaseServerDead(): void
     };
     $put('repo/tools/release-lib.sh', (string) file_get_contents(OFFICE_DIR . '/tools/release-lib.sh'));
     $put('repo/tools/scenarios/prerelease.sh', (string) file_get_contents(OFFICE_DIR . '/tools/scenarios/prerelease.sh'));
-    // STUB: «<exit> <undisturbed|disturbed|unknown> <exit in the result>», «<exit> none»: no result is left
+    // STUB: «<exit> <undisturbed|disturbed|unknown> <exit in the result> <its last word>», «<exit> none»: no result is left; STUB<rule shape>
+    // the same for that shape alone
     $put('repo/tools/scenarios/dead.sh', <<<'SH'
         . tools/release-lib.sh
         [[ $1 == runs ]] && { echo "$RUNS"; exit 0; }
-        echo "RAN $*"; read -r rc quiet res <<<"$STUB"
+        [[ $3 == [1-4] ]] || exit 9
+        echo "RAN $1 $2 rule$3"; own=STUB$3; read -r rc quiet res word <<<"${!own:-$STUB}"
         [[ $quiet == none ]] && exit "$rc"
         n=$RUNS/$(ls "$RUNS" | wc -l | tr -d ' ')-run; mkdir -p "$n"
-        rl_dead_put "$n" "$(rl_dead_hash . "$2" "$(rl_tree .)")" "2027-01-01 00:00:0$(ls "$RUNS" | wc -l | tr -d ' ')" "$res" "$2" "$quiet" 2 "WORD$rc"
+        rl_dead_put "$n" "$(rl_dead_hash . "$2" "$(rl_tree .)")" "2027-01-01 00:00:0$(ls "$RUNS" | wc -l | tr -d ' ')" "$res" "$2" "$quiet" "$3" "${word:-$([[ $res == 0 ]] && echo GREEN: all back || echo "WORD$rc")}"
         exit "$rc"
         SH);
     foreach (['agent/agent.php' => 'a', 'public/desks/restore/desk.js' => 'r', 'public/desks/jack/desk.js' => 'j', 'agent/desks/jack.php' => 'j', 'docs/GUIDE.md' => 'g', 'tests/run.php' => 't'] as $f => $c) {
@@ -75669,7 +75671,7 @@ function testReleaseServerDead(): void
     check('release dead: step 6c stands after 6, 6b and 7 and before the commit', $a !== false && $b !== false && strpos($src, "\nstep 7 suite") < $a && $a < $b
         && strpos($src, 'STOPPED at step(s)') < $a);
     $put('step.sh', "set -u -o pipefail\n. tools/release-lib.sh\nstep() { :; }; ok() { echo \"OK \$*\"; }; red() { echo \"STOP \$*\"; (( dry )) || exit 1; }; unbump() { echo UNBUMP; }\n"
-        . "repo=\$PWD state=\$NOTES/releases/9.9.9.state notes_dir=\$NOTES ver=9.9.9\ntree0=\$(rl_tree \"\$repo\")\nlast_tag=\$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD 2>/dev/null)\n"
+        . "repo=\$PWD state=\$NOTES/releases/9.9.9.state notes_dir=\$NOTES ver=\$VER\ntree0=\$(rl_tree \"\$repo\")\nlast_tag=\$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD 2>/dev/null)\n"
         . substr($src, (int) $a, (int) $b - (int) $a) . "\necho \"PASSED \$dead_note\"\n");
     $git = fn (string $s) => run(['bash', '-c', 'cd "$0" && { ' . $s . '; } 2>&1', "$t/repo"], 30);
     [$e, $o] = $git('git init -q && git config user.name t && git config user.email t@t && git add -A && git commit -q -m one && git tag v9.9.8');
@@ -75686,7 +75688,7 @@ function testReleaseServerDead(): void
     };
     /** @return array{0: int, 1: string, 2: bool, 3: string} the exit code, what it said, whether the test ran, the state file's line */
     $go = function (string $stub, array $vars = []) use ($t): array {
-        $env = $vars + ['STUB' => $stub, 'RUNS' => "$t/runs", 'NOTES' => "$t/notes", 'dry' => '0', 'fresh' => '0', 'no_dead' => ''];
+        $env = $vars + ['STUB' => $stub, 'RUNS' => "$t/runs", 'NOTES' => "$t/notes", 'VER' => '9.9.9', 'dry' => '0', 'fresh' => '0', 'no_dead' => ''];
         $l = [];
         foreach ($env as $k => $v) {
             $l[] = "$k=$v";
@@ -75715,13 +75717,13 @@ function testReleaseServerDead(): void
     $git('git tag v9.9.8 keep');
 
     // what lets a release through, and what stops it
-    foreach (['passed' => ['0 undisturbed 0', 0, 'PASSED 6c server dead: WORD0'], 'red' => ['1 undisturbed 1', 1, 'STOP RED: WORD1'], 'no verdict or not run' => ['2 unknown 2', 1, 'STOP no verdict: WORD2'],
-        'a server is not back' => ['3 undisturbed 3', 1, 'STOP A TEST SERVER IS NOT BACK AS BEFORE: WORD3'], 'passed, but disturbed' => ['0 disturbed 0', 1, "STOP no verdict: disturbed by others' tests"], 'passed, nobody looked for others' => ['0 unknown 0', 1, 'STOP no verdict: unknown'],
-        'exit 0 without a result' => ['0 none', 1, 'left no result for this code'], 'exit 0, but its result says red' => ['0 undisturbed 1', 1, 'its result says 1'], 'killed' => ['137 none', 1, 'it ended with 137']] as $what => [$stub, $code, $text]) {
+    foreach (['passed' => ['0 undisturbed 0', 0, 'PASSED 6c server dead: rule '], 'red' => ['1 undisturbed 1', 1, 'WORD1'], 'no verdict or not run' => ['2 unknown 2', 1, 'WORD2'],
+        'a server is not back' => ['3 undisturbed 3', 1, 'STOP A TEST SERVER IS NOT BACK AS BEFORE: rule '], 'passed, but disturbed' => ['0 disturbed 0', 1, "disturbed by others' tests"], 'passed, nobody looked for others' => ['0 unknown 0', 1, "unknown by others' tests"],
+        'exit 0 without a result' => ['0 none', 1, 'left no result for this code'], 'exit 0, but its result says red' => ['0 undisturbed 1', 1, 'exit 1, WORD0'], 'exit 2, but its result says passed' => ['2 undisturbed 0', 1, 'STOP no verdict'], 'killed' => ['137 none', 1, 'it ended with 137']] as $what => [$stub, $code, $text]) {
         $clean();
         $change('backup/backup.sh');
         [$e, $o, $ran, $state] = $go($stub);
-        check("release dead: $what - " . ($code ? 'the release stops' : 'it goes on'), $e === $code && $ran && str_contains($o, $text) && str_contains($o, 'UNBUMP') === ($code === 1)
+        check("release dead: $what - " . ($code ? 'the release stops' : 'it goes on'), $e === $code && $ran && str_contains($o, $text) && str_contains($o, 'STOP ') === ($code === 1) && str_contains($o, 'UNBUMP') === ($code === 1)
             && preg_match('/^dead\t[0-9a-f]{16}\t[^\t]+\t' . ($code ? 'red' : 'green') . '\t/', $state) === 1, "$e\n$o\n$state");
     }
 
@@ -75730,7 +75732,7 @@ function testReleaseServerDead(): void
     $change('backup/backup.sh');
     $go('0 undisturbed 0');
     [$e, $o, $ran] = $go('1 undisturbed 1');
-    check('release dead: passed with the same inputs - taken, not run again', $e === 0 && !$ran && str_contains($o, 'PASSED 6c server dead: taken, same inputs - WORD0'), $o);
+    check('release dead: passed with the same inputs - taken, not run again', $e === 0 && !$ran && str_contains($o, 'PASSED 6c server dead: taken, same inputs - rule '), $o);
     $change('docs/GUIDE.md');
     $change('tests/run.php');
     [$e, $o, $ran] = $go('1 undisturbed 1');
@@ -75748,11 +75750,58 @@ function testReleaseServerDead(): void
         check("release dead: $what - the earlier run counts for nothing", $e === 1 && $ran, $o);
     }
 
+    // the rule shapes: one for x.y.z, all four for x.y.0; a shape that was red must pass itself
+    $rules = fn (string $o): string => preg_match_all('/^RAN all \\w+ rule(\\d)$/m', $o, $m) ? implode('', $m[1]) : '';
+    $fresh = function () use ($clean, $change): void {
+        $clean();
+        $change('backup/backup.sh');
+    };
+    $day = trim(releaseLibSh('rl_dead_day', [])[1]);
+    check('release dead: the day\'s rule shape is one of the four', preg_match('/^[1-4]$/D', $day) === 1, $day);
+    $fresh();
+    [$e, $o] = $go('0 undisturbed 0');
+    same('release dead: x.y.z needs one rule shape, the day\'s', [0, $day], [$e, $rules($o)], $o);
+    [$e, $o] = $go('0 undisturbed 0', ['VER' => '9.10.0']);
+    same('release dead: x.y.0 needs all four; the one that passed is taken', [0, str_replace($day, '', '1234')], [$e, $rules($o)], $o);
+    [$e, $o] = $go('1 undisturbed 1', ['VER' => '9.10.0']);
+    check('release dead: … all four passed: taken, each named', $e === 0 && $rules($o) === '' && preg_match('/taken, same inputs - rule 1: GREEN .*; rule 2: GREEN .*; rule 3: GREEN .*; rule 4: GREEN /', $o) === 1, $o);
+    [$e, $o] = $go('0 undisturbed 0', ['VER' => '9.10.0', 'fresh' => '1']);
+    same('release dead: … --fresh runs all four again', [0, '1234'], [$e, $rules($o)], $o);
+    [$e, $o] = $go('0 undisturbed 0', ['fresh' => '1']);
+    same('release dead: … for x.y.z the day\'s alone', [0, $day], [$e, $rules($o)], $o);
+    $fresh();
+    [$e, $o] = $go('0 undisturbed 0', ['VER' => '9.10.0', 'STUB3' => '1 undisturbed 1']);
+    check('release dead: the third of four is red - the release stops there', $e === 1 && $rules($o) === '123' && str_contains($o, 'STOP RED: rule 3: exit 1, WORD1'), $o);
+    [$e, $o] = $go('0 undisturbed 0', ['dry' => '1', 'VER' => '9.10.0']);
+    check('release dead: … --dry names what is missing, not what passed', $e === 0 && $rules($o) === '' && str_contains($o, 'would run - rule 3: exit 1, WORD1') && str_contains($o, 'rule 4: never run with this code') && !str_contains($o, 'rule 1:'), $o);
+    [$e, $o] = $go('1 undisturbed 1', ['STUB3' => '0 undisturbed 0']);
+    same('release dead: … x.y.z too: another shape\'s green does not hide it, that shape runs', [0, '3'], [$e, $rules($o)], $o);
+    foreach (['disturbed' => '0 disturbed 0', 'not run' => '2 unknown 2'] as $what => $stub) {
+        $fresh();
+        [$e, $o] = $go('0 undisturbed 0', ['VER' => '9.10.0', 'STUB4' => $stub]);
+        check("release dead: the fourth of four $what - no release", $e === 1 && $rules($o) === '1234' && str_contains($o, 'STOP no verdict: rule 4'), $o);
+    }
+
+    // no VM was started: enough before 2.0.0, said; refused from then on. Nothing else is a pass
+    $word = '0 undisturbed 0 GREEN, VM OFFER ONLY: no VM';
+    foreach (['1.99.3' => true, '1.100.0' => true, '2.0.0' => false, '2.0.1' => false, '10.1.1' => false] as $v => $yes) {
+        $fresh();
+        [$e, $o] = $go($word, ['VER' => (string) $v]);
+        check("release dead: «VM OFFER ONLY» for $v " . ($yes ? 'passes, and is said' : 'is refused'), $yes ? $e === 0 && str_contains($o, 'PASSED') && str_contains($o, ': GREEN, VM OFFER ONLY (') : $e === 1 && str_contains($o, 'STOP no verdict') && str_contains($o, 'no VM was started'), $o);
+        [$e, $o] = $go('0 undisturbed 0', ['VER' => (string) $v]);
+        check("release dead: … taken from before for $v: " . ($yes ? 'yes' : 'no, it runs'), $e === 0 && ($rules($o) === '') === $yes, $o);
+    }
+    foreach (['GREEN, OFFER ONLY: nothing was restored', 'kept', 'GREENISH'] as $w) {
+        $fresh();
+        [$e, $o] = $go("0 undisturbed 0 $w", ['VER' => '1.99.3']);
+        check("release dead: exit 0 with the last word «{$w}» is no pass", $e === 1 && str_contains($o, 'its last word is no pass'), $o);
+    }
+
     // a dry run never runs it; the owner's word
     $clean();
     $change('backup/backup.sh');
     [$e, $o, $ran, $state] = $go('0 undisturbed 0', ['dry' => '1']);
-    check('release dead: --dry says it would run, and runs and keeps nothing', $e === 0 && !$ran && $state === '' && str_contains($o, 'PASSED 6c server dead (dry): would run - never run'), $o);
+    check('release dead: --dry says it would run, and runs and keeps nothing', $e === 0 && !$ran && $state === '' && str_contains($o, 'PASSED 6c server dead (dry): would run - rule ') && str_contains($o, 'never run with this code'), $o);
     [$e, $o, $ran, $state] = $go('0 undisturbed 0', ['dry' => '1', 'no_dead' => 'the test server is broken']);
     check('release dead: … nor is the next release told anything', $e === 0 && !$ran && $state === '' && !file_exists($owed), $o);
     [$e, $o, $ran, $state] = $go('0 undisturbed 0', ['no_dead' => 'the test server is broken']);
