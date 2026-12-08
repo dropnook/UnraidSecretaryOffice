@@ -26,7 +26,7 @@
 
 # shellcheck disable=SC2034   # many variables are only used in the scripts
 
-UB_VERSION="2.86.2"
+UB_VERSION="2.87"
 UB_NAME="unraid-backup"
 UB_USER_SCRIPT="unraid-secretary-office_backup"   # the User Scripts entry setup.sh offers outside the plugin (was unraid-backup)
 # What the office creates in numbers is named uso-... (Unraid Secretary Office); places keep the long
@@ -171,6 +171,7 @@ warn_as() {
 # Create the data folder and lock it (0700: the office reads it through its
 # agent as root)
 ub_data_dirs() {
+    parts_data_away && { echo "The data folder $UB_DATA belongs on the dataset $PART_BELOW, which is not mounted - nothing is written below it" >&2; return 1; }   # 2.87
     mkdir -p "$UB_STATE" "$UB_LOGS" || return 1      # dumps: in their own backup share (dumps_share), never here
     chmod 700 "$UB_DATA" 2>/dev/null
     return 0
@@ -221,6 +222,9 @@ FUTURE_PID=""; FUTURE_TMP=""; KOPIA_LIST_TMP=""
 UB_NOTIFY_HOME="${UB_NOTIFY_HOME-$(ub_is_plugin && echo /var/run/unraid-secretary-office)}"
 # shellcheck source=lib/notifygate.sh
 source "$UB_DIR/lib/notifygate.sh" 2>/dev/null || true
+# 2.87: a part of a source that isn't there tonight - held instead of backed up without it
+# shellcheck source=lib/parts.sh
+source "$UB_DIR/lib/parts.sh" || { echo "lib/parts.sh is missing next to common.sh"; exit 1; }
 ub_centre_decides() { # the Team Lead's settings are there (notify.cfg): they decide what goes, not notify_success
     [[ -n "${UB_NOTIFY_HOME:-}" ]] && declare -F ung_cfg_read >/dev/null && ung_cfg_read "$UB_NOTIFY_HOME/notify.cfg"
 }

@@ -1,6 +1,8 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - setup.sh                      Version 2.86.2 - 2026-12-07
+# unraid-backup - setup.sh                      Version 2.87 - 2026-12-08
+#   2.87 A share of which a part is missing now (a dataset locked or not mounted, a pool or disk away, lib/parts.sh) keeps
+#        its entry as it is: the setup says what is missing, Apply doesn't write what is left as where the share lies
 #   2.86.2 The backup place's Kopia policy no longer leaves out the packages of apps and VMs with a source of their own
 #        (lib/common.sh kopia_derived_ignores), only what a rule leaves out of them (place_pkg_rules)
 #   2.86.1 The Kopia policies it writes carry the ignore rules in the shape the source needs (lib/common.sh
@@ -733,6 +735,7 @@ TXT
     inv_scan
     docker_load
     vm_load
+    parts_look_old                       # 2.87: what is missing keeps its entry, where it lay and its folders
     down_load
     apps_gone_drop
     # Kopia's container named in settings.ini but not there (removed; its template stays): kept as stored - the user
@@ -1216,6 +1219,7 @@ TXT
     done
     _apply_P
 
+    parts_setup_say
     # 2.69: a share Unraid deleted whose dataset its snapshots keep - the runs leave it out (plan_build); the way said,
     # nothing of it changed or destroyed here
     for s in "${SH[@]}"; do
@@ -1348,7 +1352,7 @@ share_known_all() {
             # recorded before: as it is; a folder that is gone drops out (only when every part is awake)
             P[$k]="$(plist "$k" | while IFS= read -r x; do
                 [[ "$x" =~ ^/[^/]+/$ ]] || continue
-                [[ "$SK_ASLEEP" == "yes" ]] || in_list "${x:1:${#x}-2}" "${SK_DIRS[@]}" && printf '%s\n' "$x"
+                [[ "$SK_ASLEEP" == "yes" ]] || parts_share_away "$s" || in_list "${x:1:${#x}-2}" "${SK_DIRS[@]}" && printf '%s\n' "$x"
             done)"
         elif [[ "$SK_ASLEEP" == "yes" ]]; then
             unset "P[$k]"
@@ -2687,10 +2691,13 @@ settings_render() {
             fi
             w_list exclude_dataset "share|$s|exclude_dataset"
             w_list partner "share|$s|partner"
-            inv_has_share "$s" && [[ "${INV_METHOD[$s]}" != "none" ]] && {
+            if parts_render "$s"; then       # 2.87: a part of it is missing - as they were
+                [[ -n "$(old "share|$s|id")" ]] && w_kv id "$(old "share|$s|id")"
+                [[ -n "$(old "share|$s|locations")" ]] && w_kv locations "$(old "share|$s|locations")"
+            elif inv_has_share "$s" && [[ "${INV_METHOD[$s]}" != "none" ]]; then
                 w_kv id "${INV_ID[$s]}"
                 w_kv locations "$(inv_locnames "$s")"
-            }
+            fi
         done
     }
 }
@@ -2995,7 +3002,7 @@ summary() {
 run_check() {
     hdr "Check against settings.ini"
     load_settings || { bad "settings.ini is missing - run setup.sh without --check first"; return 1; }
-    inv_scan; docker_load; vm_load; plan_build
+    inv_scan; docker_load; vm_load; parts_look; plan_build
     drift_check_settings
     drift_check_shares
     drift_check_containers
@@ -3003,6 +3010,7 @@ run_check() {
     drift_check_items
     drift_check_new_local
     drift_check_kopia
+    parts_say
     if [[ ${#DRIFT[@]} -eq 0 ]]; then ok "No drift"
     else drift_text | while IFS= read -r l; do say "  $l"; done; fi
     if [[ "$KOPIA_OK" == "yes" ]]; then
@@ -3599,7 +3607,7 @@ case "$MODE" in
         for k in "${!CFG[@]}"; do P[$k]="${CFG[$k]}"; done
         HAVE_SETTINGS="yes"
         mapfile -t SH < <(cfg_names share)
-        inv_scan; docker_load; vm_load
+        inv_scan; docker_load; vm_load; parts_look
         step_kopia && { write_settings; apply_kopia_policies; step_kopia_sources; } ;;
     plan)
         STEP_ID=environment; step_environment
