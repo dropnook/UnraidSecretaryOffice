@@ -2520,7 +2520,7 @@ const offsite = () => (state && state.offsite) || { from: null, place: {}, share
 const kopiaBackFacts = () => {
   const o = offsite();
   return { client: o.client || null, root: o.root || null, repo: o.repo || null, maps: o.maps || {}, container: o.container || 'kopia',
-    place: { share: 'UnraidSecretaryOffice', dir: 'backup', split: false, parts: [], ...o.place }, last: (o.place || {}).last || null, fold };
+    place: { share: 'UnraidSecretaryOffice', dir: 'backup', split: false, parts: [], known: !!o.from, ...o.place }, last: (o.place || {}).last || null, fold };
 };
 
 /**

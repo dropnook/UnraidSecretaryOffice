@@ -1115,7 +1115,9 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   `my-<Name>.xml` without its container: «Use the old one» (the form from it, `xmlTemplate=user:`, only his external's image)
   or «Prepare anew» (that file into Ms. Dustdevil's storeroom first, her manifest entry) — never written over. Object Lock
   probe HTTPS only. Kopia secrets only after explicit confirmation, through RAM to `docker exec -i` stdin; recovery sheet only
-  in the browser. **Never logs into a web UI or HTTP API.** Network settings he explains, never changes.
+  in the browser, its steps in the order of «Onto a new server» (the old read-only path last). «After a total loss» in his
+  Kopia guide (`lostGuide()`) is core.js's `Office.kopiaBack` with placeholders: this Kopia's own values would be the new
+  server's. **Never logs into a web UI or HTTP API.** Network settings he explains, never changes.
 * **`restore` — Mr. Restori.** **Never over something still there without asking; everything replaced is put aside first, never
   deleted.** Planned against a fresh look, confirmed with the plan's token, run by atd under the engine's lock, journaled, stops
   at the first failed step; «Put back» = the recorded undo only — a copy he started and never finished (an array stop, a
@@ -1137,7 +1139,17 @@ not** he reads from the snapshot's tags (engine 2.80, `rsKopiaLayout()`): `tag:u
 `tag:uso-split` (those shares as `<share>/<part>/…`); only an untagged, older snapshot is guessed from the folder names at
 its top — then never swapped in (`restore_kopia_split_guess`); the drill finds a package and its local file the same way.
 «When a Kopia source last went well» (`rsKopiaLast()`) comes from the engine's result file (`backupResults()`, its `good`),
-the last 60 history lines only for a source the file has none for. **The file
+the last 60 history lines only for a source the file has none for. **Onto a new server**
+  (agent/desks/restore-offsite.php, state `offsite`): not set up here, he fetches nothing from Kopia himself — the page has
+  ready commands. Their values come from this server's settings, on the new one from the old settings.ini and packages in the
+  backup place (what was set, never what Kopia really copied); not known = a placeholder, never a guess, never a secret. The
+  words and commands are one block for his page and the Consultant (`Office.kopiaBack`, strings `kback.*`): every word quoted,
+  `--mode=local` and the three `--no-overwrite-…` flags always, nothing that deletes; docs/GUIDE.md says the same way with
+  example values. Data before the first start: `firstBack()`, `appFirst()`, the plan's `after.data_first`; never `appdata` as a
+  whole, never the Kopia app. `rsFirstTick()` (every 3 s hired, 60 s not) and Mr. Backupsy's `backupFirstTick()` look for
+  packages that come, on awake pools and disks only (`backupPlaceStamp()`), and end once he is set up; with packages here he says
+  `setup_after` (to Mr. Restori) instead of `setup`. On paper `data-print-open` opens a fold (core.js, beforeprint). Tests:
+  tests/newserver-tests.php, tests/newserver.js. **The file
   browser** (agent/desks/restore-browse.php, the restore matrix's gap 4): one folder of a moment per request (never in the tick),
   paged, searched; a link shown, never followed (no folder of the path may be one); a sleeping disk said, with «wake»; picks
   next to it, swapped in or into `UnraidSecretaryOffice/restore/files/<…>-<time>` (the share never made here); a partner's kept

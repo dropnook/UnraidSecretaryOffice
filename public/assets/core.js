@@ -982,7 +982,7 @@ Office.kopiaBack = {
   },
   /**
    * The five parts a) to e): Kopia installed, a path per share, connected, the source found, the backup place fetched.
-   * f: client, root, repo, last, container, place {share, dir, split, parts}, shares (the ones that need a path, each
+   * f: client, root, repo, last, container, place {share, dir, split, parts, known: false = only the office's usual one}, shares (the ones that need a path, each
    * once), maps, fold. What isn't known is a placeholder, with an example beside it.
    */
   parts(f) {
@@ -998,12 +998,14 @@ Office.kopiaBack = {
     f.shares.forEach((s) => row('td', `/restore/${s}`, `/mnt/user/${s}`));
     const back = { client: f.client, root: f.root, maps: f.maps, path: `${place.share}/${place.dir}`, to: 'UnraidSecretaryOffice/backup' };
     const cmd = this.command(back);
+    // a repository in a folder needs a path too; what it is isn't known: asked
+    const repo = !f.repo || !f.repo.type ? p('b_repo_ask') : f.repo.type === 'filesystem' && f.repo.path ? p('b_repo', { path: f.repo.path }) : null;
     return [
       part('a', p('a_text'), list(t('kback.a_name'), t('kback.a_appdata'), t('kback.a_cache'), t('kback.a_source'), t('kback.a_password'), t('kback.a_root'))),
-      part('b', p('b_text'), paths, p('b_not_all'), p('b_first'), p('b_apply')),
+      part('b', p('b_text'), paths, p('b_not_all'), p('b_first'), repo, p('b_apply')),
       part('c', p('c_text'), f.client ? p('c_client', { client: f.client }) : null, p('c_go'), this.trouble(f.fold, 'c', t('kback.c_new'))),
       part('d', p('d_text'), this.code(this.list()), p('d_look', { share: place.share }), el('pre', 'code', `${ex.client}:${ex.root}/${place.share}`),
-        p('d_read', { root: ex.root, share: place.share }), p('d_own')),
+        p('d_read', { root: ex.root, share: place.share }), place.known === false ? p('d_other') : null, p('d_own')),
       part('e', p(known ? 'e_text' : 'e_text_unknown'), cmd ? this.code(cmd) : null,
         place.split ? p('e_split', { share: place.share, parts: place.parts.join(', ') }) : null,
         p('e_wait'), this.code('ls /mnt/user/UnraidSecretaryOffice/backup'), p('e_there'),

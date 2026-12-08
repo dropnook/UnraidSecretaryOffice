@@ -484,3 +484,45 @@ function testNewServerPage(): void
         && preg_match('/@media print\{[^@]*pre\.code\{max-height:none; overflow:visible; white-space:pre-wrap; overflow-wrap:anywhere/', $css) === 1);
     exec('rm -rf ' . escapeshellarg($tmp));
 }
+
+/** The Consultant's Kopia guide «After a total loss» and his printed recovery sheet: the same way as Mr. Restori's, the same words */
+function testNewServerConsultant(): void
+{
+    $tmp = hardeningTmp('newconsult');
+    $s3 = ['server' => 'Tower', 'time' => 1, 'storage' => 's3', 'provider' => 's3', 'endpoint' => 's3.example.com', 'bucket' => 'b', 'container' => 'kopia', 'image' => 'ghcr.io/imagegenius/kopia', 'client' => 'root@tower',
+        'sources' => ['host' => '/mnt/addons/UnraidSecretaryOffice/snapshots', 'target' => '/data'], 'lock' => null];
+    $fs = ['storage' => 'filesystem', 'path' => '/repo', 'path_host' => '/mnt/remotes/nas/kopia'] + $s3;
+    $at = fn (array $lines, string $text): int => (int) (array_key_first(array_filter($lines, fn ($l) => str_contains($l, $text))) ?? -1);
+    foreach (['en', 'de', 'it', 'fr', 'es'] as $lang) {
+        $r = newServerNode($tmp, ['states' => ['fresh' => newServerState()], 'sheets' => [$s3, $fs]], $lang);
+        if ($r === null) {
+            return;
+        }
+        same("consultant ($lang): every word is there, no placeholder of ours left", [[], []], [$r['missing'], array_values(preg_grep('/\{\w+\}|\bundefined\b|\bNaN\b/', array_merge($r['lost'], $r['howto'], ...$r['sheets'])))]);
+        // a) to e) are the very lines of «Onto a new server» where nothing is known of the old one
+        $part = function (array $lines): array {
+            $from = array_key_first(preg_grep('/^a\) /', $lines));
+            $to = array_key_last(preg_grep('/no snapshots contain data/', $lines));
+            return $from === null || $to === null ? ['not found'] : array_slice($lines, $from, $to - $from + 1);
+        };
+        $mine = $part($r['lost']);
+        $his = $part($r['states']['fresh']['move']);
+        $noPaths = fn (array $l): array => array_values(preg_grep('#^/(restore|mnt/user)/[^/]+$#', $l, PREG_GREP_INVERT));
+        check("consultant ($lang): a) to e) are there", count($mine) > 30);
+        same("consultant ($lang): a) to e) in the same words as Mr. Restori's, his placeholders too", $noPaths($his), $noPaths($mine));
+        $cmd = "docker exec kopia kopia snapshot restore --mode=local --no-overwrite-directories --no-overwrite-files --no-overwrite-symlinks 'root@tower:/data/UnraidSecretaryOffice/backup' '/restore/UnraidSecretaryOffice/backup'";
+        foreach ($r['sheets'] as $i => $sheet) {
+            $order = [$at($sheet, '/restore/<'), $at($sheet, 'Connect To Repository'), $at($sheet, $cmd), $at($sheet, 'Restori'), $at($sheet, 'Read Only - Slave')];
+            $sorted = $order;
+            sort($sorted);
+            check("consultant ($lang): the recovery sheet " . ($i + 1) . ': writable paths, connect, the backup place, the office, the read-only path and Mr. Backupsy last', !in_array(-1, $order, true) && $order === $sorted && (array_key_first(preg_grep('/Backups[iy]/', $sheet)) ?? -1) >= $order[4], json_encode($order));
+        }
+        check("consultant ($lang): a repository in a folder needs its path again, an S3 one doesn't", $at($r['sheets'][1], '/mnt/remotes/nas/kopia)') > 0 && $at($r['sheets'][0], '/mnt/remotes') === -1);
+        if ($lang === 'en') {
+            $first = array_key_first(preg_grep('/^> - /', $r['howto']));
+            check('consultant: the guide says before its first step that a gone server goes another way', $at($r['howto'], 'Is your old server gone?') > -1 && $at($r['howto'], 'Is your old server gone?') < $first);
+            check('consultant: a place in another share is told where the share isn\'t known', $at($mine, 'No such line?') > -1 && $at($mine, '/<share>/unraid-backup') > -1);
+        }
+    }
+    exec('rm -rf ' . escapeshellarg($tmp));
+}

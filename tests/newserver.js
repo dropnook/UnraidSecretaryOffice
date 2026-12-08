@@ -3,7 +3,8 @@
 // tests/run.php.
 //
 //   node tests/newserver.js <public folder> <cases.json> [lang]
-//   cases.json: {states: {<name>: <his state>}, commands: [<what Office.kopiaBack.command() gets>]}
+//   cases.json: {states: {<name>: <his state>}, commands: [<what Office.kopiaBack.command() gets>],
+//     sheets: [<what the Consultant's recovery sheet knows>]} — the Consultant's Kopia guide and sheets come out of his desk.js
 const fs = require('fs');
 const [pub, casesFile, lang = 'en'] = process.argv.slice(2);
 const json = (f) => JSON.parse(fs.readFileSync(f, 'utf8'));
@@ -58,6 +59,19 @@ for (const [name, st] of Object.entries(cases.states || {})) {
   x.vms = Object.fromEntries((st.vms || []).map((v) => [v.name, lines(r.vmDetail(v))]));
   x.metas = Object.fromEntries([...(st.apps || []).map((a) => [a.name, lines(r.appMeta(a))]), ...(st.vms || []).map((v) => [v.name, lines(r.vmMeta(v))])]);
   x.shares = Object.fromEntries((st.shares_back || []).map((s) => [s.name, lines(r.shareDetail(s))]));
+}
+if (cases.sheets) {
+  const script = fs.readFileSync(`${pub}/desks/advisor/desk.js`, 'utf8');
+  (0, eval)(script);
+  const a = OFFICE_DESK_TESTS.advisor;
+  a.setState({ externals: {} });
+  out.lost = lines(a.lostGuide());
+  out.howto = lines(a.howto('kopia', { there: false, optional: true }));
+  out.sheets = cases.sheets.map((f) => {
+    const doc = { head: mk('head'), body: mk('body'), documentElement: mk('html'), createElement: (tag) => mk(tag), open() {}, write() {}, close() {} };
+    a.sheetInto({ document: doc, print() {} }, { access_key: 'AK', secret_key: 'SK', password: 'PW' }, f);
+    return lines(doc.body);
+  });
 }
 out.missing = [...missing];
 console.log(JSON.stringify(out));

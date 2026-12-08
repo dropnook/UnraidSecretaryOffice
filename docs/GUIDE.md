@@ -143,23 +143,46 @@ The drill proves that what Mr. Backupsy keeps really comes back.
 <a name="new-server"></a>
 ### Onto a new server
 
-When a server is gone or replaced, Mr. Restori's *Onto a new server* lists the steps. Read them while you still can:
+When a server is gone or replaced, Mr. Restori's *Onto a new server* is the whole way.
+**Print it on the old server while it still runs:** it has your own values in every command. Passwords and keys aren't
+on it, they belong in your password manager. This is the same way with example values:
 
 1. **Unraid and the licence** — Unraid's own job. From the flash archive take only single pieces
    (a plugin's settings, the go file, User Scripts), never super.dat, the licence key or network.cfg blindly.
-2. **Create the shares under the same names first** (*Shares → Add Share*). The office never makes a share.
-   Their old settings are in the backup place (`server/shares/`).
-3. **Get the backup place back.** Its packages hold the templates, dumps, VM configurations and the flash archive.
-   - From a partner: install the office, the Team Lead's *Start from a partner's copy…*, the partner answers with a
-     restore ticket. Mr. Restori pulls the backup place first.
-   - From offsite: install Kopia with the same *Container Path*, connect it to the same repository (its password from
-     your password manager), restore the backup place's share, then install the office. Mr. Restori finds the packages
-     in the share `UnraidSecretaryOffice` (folder `backup`) without any setup. In another share he finds them only once
-     Mr. Backupsy is set up with that share as his backup place.
-4. **Then the normal way.** Everything else comes back through Mr. Restori's rows. As long as Mr. Backupsy isn't set up
-   here, data from offsite comes back in Kopia itself. Bring back what you need before his first backup: it can
-   overwrite the packages.
-5. **What does not come back:** a share or VM with only local snapshots comes back empty. The section names them.
+2. **Docker and the first shares.** Create `UnraidSecretaryOffice`, `appdata` and, if you had VMs, `domains` under *Shares →
+   Add Share*, spelled exactly like this. Then switch Docker on.
+3. **Get the backup place back.** It holds your apps' templates and database dumps, your VMs' definitions and your shares'
+   settings. From a partner office you install the office first, then at the Team Lead's *Start from a partner's copy…*.
+   From Kopia you fetch it before you install the office:
+   - **a) Install Kopia:** *Apps* → «kopia» by imagegenius. Leave the name `kopia`, *Remove* «Path: /source», set PUID and
+     PGID to 0.
+   - **b) A path for each share:** *Container Path* `/restore/appdata`, *Host Path* `/mnt/user/appdata`, *Access Mode*
+     *Read/Write*, and the same for the other shares. Don't take `/mnt/user` as a whole. Is your repository in a folder
+     and not with a storage provider? Then Kopia needs a path to that folder too.
+   - **c) Connect to the old repository** in the KopiaUI: the same storage, its keys, the repository password. Does it
+     offer «Create New Repository»? Then don't go on: Kopia found no repository there.
+   - **d) Find the source** in Unraid's terminal. Look for the line that ends in `/UnraidSecretaryOffice`, for example
+     `root@kopia:/uso/UnraidSecretaryOffice`:
+
+     ```
+     docker exec kopia kopia snapshot list --all --max-results 1
+     ```
+   - **e) Fetch the backup place,** with what your line says before `/UnraidSecretaryOffice`. The command overwrites
+     nothing and deletes nothing:
+
+     ```
+     docker exec kopia kopia snapshot restore --mode=local --no-overwrite-directories --no-overwrite-files --no-overwrite-symlinks 'root@kopia:/uso/UnraidSecretaryOffice/backup' '/restore/UnraidSecretaryOffice/backup'
+     ```
+
+     Was the backup place in another share? Then the first path is `/uso/<share>/unraid-backup`. The last one stays.
+4. **Install the office** and hire Mr. Restori. He looks for the packages himself. Don't set up Mr. Backupsy yet: his first
+   backup can overwrite the packages.
+5. **Bring everything else back.** First the other shares. Then the apps, for each one first the data folder, then the
+   template, then the first start. Then the VMs, first the disks, then the definition. Mr. Restori's rows have the commands.
+   Never bring `appdata` back as a whole: the new folders of Kopia and the office are in there too.
+6. **Only now the backup.** Give Kopia its old path to read from again, with the same *Container Path* as before
+   (`/uso` ← `/mnt/addons/UnraidSecretaryOffice/snapshots`, *Read Only - Slave*). Then Mr. Backupsy → *Set up…*.
+7. **What does not come back:** a share or VM with only local snapshots comes back empty. The section names them.
 
 ## Partner offices
 
