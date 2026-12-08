@@ -850,7 +850,7 @@ matches_any() { # matches_any <value> <glob...>
 
 # --- Mount table -----------------------------------------------------------
 declare -ga MT_TARGET=() MT_SOURCE=() MT_FSTYPE=() MT_OPTS=()
-declare -gA MT_SET=()
+declare -gA MT_SET=() MT_ZFS=()     # target -> its last mount's index; target -> the datasets mounted right there, one per line, whatever lies on top
 # Test helper: UB_TEST_FSMAP = file with lines "target type source"; overrides
 # type and source of these mounts (trial run without real ZFS/btrfs)
 declare -gA _FSMAP_T=() _FSMAP_S=()
@@ -858,16 +858,20 @@ if [[ -n "${UB_TEST_FSMAP:-}" && -r "${UB_TEST_FSMAP}" ]]; then
     while read -r _a _b _c; do [[ -n "$_a" ]] && { _FSMAP_T[$_a]="$_b"; _FSMAP_S[$_a]="$_c"; }; done <"$UB_TEST_FSMAP"
 fi
 mounts_load() {
-    MT_TARGET=(); MT_SOURCE=(); MT_FSTYPE=(); MT_OPTS=(); MT_SET=()
+    MT_TARGET=(); MT_SOURCE=(); MT_FSTYPE=(); MT_OPTS=(); MT_SET=(); MT_ZFS=()
     local src tgt fs opts rest MI
     while read -r src tgt fs opts rest; do
         mi_unescape "$src"; src="$MI"
         mi_unescape "$tgt"; tgt="$MI"
         if [[ -n "${_FSMAP_T[$tgt]:-}" ]]; then fs="${_FSMAP_T[$tgt]}"; src="${_FSMAP_S[$tgt]}"; fi
         MT_SET[$tgt]=${#MT_TARGET[@]}
+        [[ "$fs" == "zfs" ]] && MT_ZFS[$tgt]+="$src"$'\n'
         MT_SOURCE+=( "$src" ); MT_TARGET+=( "$tgt" ); MT_FSTYPE+=( "$fs" ); MT_OPTS+=( "$opts" )
     done <"$UB_MOUNTS_FILE"
 }
+
+# mounted_at <dataset> <path>  -> 0 when that very dataset is mounted right there (something else may lie on top)
+mounted_at() { [[ $'\n'"${MT_ZFS[$2]:-}" == *$'\n'"$1"$'\n'* ]]; }
 
 # mount_of <path>  -> MO_IDX = index of the mount the path lies on
 MO_IDX=-1
@@ -1049,7 +1053,7 @@ inv_scan() {
                     [[ "$cmp" == "$p/"* ]] || continue
                     [[ "${ZDS_CAN[$ds]}" == "on" ]] || continue
                     [[ "${ZDS_KEY[$ds]}" == "unavailable" ]] && continue
-                    [[ -n "${MT_SET[$cmp]+x}" ]] || continue      # not mounted
+                    mounted_at "$ds" "$cmp" || continue           # not mounted (2.87: itself - not a copy whose mount point is the original's)
                     INV_CHILDREN[$s]+="$b|$ds|$cmp"$'\n'
                     refsum+=$(( ${ZDS_REF[$ds]:-0} ))
                     anychild=1

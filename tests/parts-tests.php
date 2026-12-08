@@ -264,10 +264,11 @@ SH));
     return $f;
 }
 
-/** As ZFS has it: where a dataset of its own is mounted, the snapshot of the one above shows an empty folder */
+/** As ZFS has it: where a dataset of its own is mounted, the snapshot of the one above shows an empty folder; a second one can't be
+ *  mounted on a snapshot that is mounted there already (seen on 7.4.0) */
 function partsMountAsZfs(string $tmp): void
 {
-    $m = (string) file_get_contents("$tmp/bin/mount");
+    $m = str_replace('t="${@: -1}"; s="${@: -2:1}"; mkdir -p "$t"', 't="${@: -1}"; s="${@: -2:1}"; mkdir -p "$t"; [[ "$s" == *@* ]] && grep -Fq -- " ${t// /\\\\040} " "$FAKE/mounts" && exit 32', (string) file_get_contents("$tmp/bin/mount"));
     file_put_contents("$tmp/bin/mount", str_replace("\nprintf '%s %s fake", "\n" . 'if [[ "$s" == *@* ]]; then while IFS=$\'\t\' read -r d m _; do [[ "$m" == "${from[0]}"/* && -d "$t/${m#"${from[0]}"/}" ]] && find "$t/${m#"${from[0]}"/}" -mindepth 1 -delete; done <"$FAKE/zfs.txt"; fi' . "\nprintf '%s %s fake", $m));
 }
 
@@ -2091,6 +2092,7 @@ function testPartsTaken(): void
         return;
     }
     $f = partsFixture('taken');
+    partsMountAsZfs($f['tmp']);
     ['run' => $run, 'errs' => $errs, 'mnt' => $mnt, 'fake' => $fake, 'st' => $st, 'kopia' => $kopia, 'snaps' => $snaps, 'put' => $put, 'held' => $held, 'notes' => $notes, 'data' => $data] = $f;
     $ok = ['ok', 0, 0, []];
     $run();
@@ -2102,15 +2104,61 @@ function testPartsTaken(): void
     $of = ['', '/docs', '/kids', '/kids/secret', '/two', '/appdata', '/appdata/pg', '/UnraidSecretaryOffice'];
     foreach ($of as $i => $n) {
         $st->zfs["birch/copy$n"] = ['mp' => "$mnt/maple$n", 'can' => 'noauto', 'guid' => (string) (5001 + $i), 'key' => '-', 'on' => false];
-        file_put_contents("$fake/snaps.txt", "birch/copy$n@uso-backup-20261201-0300\n", FILE_APPEND);
+        for ($d = 1; $d <= 5; $d++) {        // more than the retention (3) keeps
+            file_put_contents("$fake/snaps.txt", "birch/copy$n@uso-backup-2026110$d-0300\n", FILE_APPEND);
+        }
     }
     $docs = '5002';
+    $five = fn () => array_values(array_unique(array_map(fn ($n) => $snaps("birch/copy$n"), $of)));
     unlink("$data/state/parts.json");
     $n = $snaps('maple/docs');
     [, $out] = $run();
     same('taken: an unmounted copy of the whole pool, its mount points those of the original - everything is backed up as ever, nothing held, the copy never noted as a part',
         [$ok, $n + 1, '3 3 3', '3 3 3', [], []],
         [$errs(), $snaps('maple/docs'), $kopia('docs'), $kopia('kids'), $held(), array_values(array_filter(array_keys($notes()['ds'] ?? []), fn ($g) => (int) $g >= 5000 && (int) $g <= 5100))], $out);
+    // the same as zfs recv -u leaves it: canmount=on, not mounted until the next restart; one with a blank in its name
+    $st->zfs['maple/kids/my pics'] = ['mp' => "$mnt/maple/kids/my pics", 'can' => 'on', 'guid' => '6001', 'key' => '-', 'on' => true];
+    $put('maple/kids/my pics/p1');
+    $st->zfs['birch/copy/kids/my pics'] = ['mp' => "$mnt/maple/kids/my pics", 'can' => 'on', 'guid' => '6002', 'key' => '-', 'on' => false];
+    foreach ($of as $n) {
+        $st->zfs["birch/copy$n"]['can'] = 'on';
+    }
+    [, $out] = $run();
+    $a = $errs();
+    [, $o1] = $run();
+    same('taken: the same copy with canmount=on - never a dataset of the share: both nights everything goes up; its snapshots neither grow nor go; the original\'s own, also one with a blank, are as ever',
+        [$ok, $ok, '3 4 4', [5], 0, 2, 3], [$a, $errs(), $kopia('kids'), $five(), $snaps('birch/copy/kids/my pics'), $snaps('maple/kids/my pics'), $snaps('maple/kids/secret')], $out . $o1);
+    unset($st->zfs['maple/kids/my pics'], $st->zfs['birch/copy/kids/my pics']);
+    exec('rm -rf ' . escapeshellarg("$mnt/maple/kids/my pics"));
+    // something lies on top of the original
+    $newest = fn (string $ds) => array_slice(array_values(preg_grep('/^' . preg_quote($ds, '/') . '@/', file("$fake/snaps.txt", FILE_IGNORE_NEW_LINES))), -1)[0] ?? '';
+    $st->mounts = "tmpfs $mnt/maple/kids/secret tmpfs rw 0 0\n";
+    [, $out, $ts] = $run();
+    same('taken: a tmpfs on top of the mounted original - still the share\'s: its snapshot, its files; the copy below is nothing to wait for', [$ok, "maple/kids/secret@uso-backup-$ts", '4 4 3'], [$errs(), $newest('maple/kids/secret'), $kopia('kids')], $out);
+    unset($st->mounts);
+    // both mounted at the same place (after a restart), in either order: as in 1.99.3 one goes up, a warning names the other
+    $zfs = $st->zfs;
+    $both = [];
+    foreach ([false, true] as $first) {
+        $c = ['birch/copy/kids/secret' => ['on' => true] + $zfs['birch/copy/kids/secret']];
+        $st->zfs = $first ? $c + $zfs : array_diff_key($zfs, $c) + $c;
+        [, $out, $ts] = $run();
+        $both[] = [$errs(), substr($kopia('kids'), -1), $newest('maple/kids/secret') === "maple/kids/secret@uso-backup-$ts", substr_count($out, 'could not be mounted')];
+    }
+    same('taken: the copy and the original both mounted there, in either order - the share goes up with one of them, a warning names the other, nothing is held', array_fill(0, 2, [['warnings', 0, 1, []], '3', true, 1]), $both, $out);
+    $st->zfs = $zfs;
+    $run();
+    // a folder of another dataset bound over the place of a locked one: that is not the dataset
+    $f['lock']('maple/kids/secret');
+    $st->mounts = "maple/docs $mnt/maple/kids/secret zfs rw 0 0\n";
+    [, $out] = $run();
+    same('taken: a bind at the place of a locked dataset doesn\'t stand for it - held', ['part_locked maple/kids/secret: kids', 'part_unmounted birch/copy/kids/secret: kids'], $errs()[3], $out);
+    unset($st->mounts);
+    $f['unlock']('maple/kids/secret');
+    foreach ($of as $n) {
+        $st->zfs["birch/copy$n"]['can'] = 'noauto';
+    }
+    $run();
     // the original locked: the copy at the same mount point doesn't stand for it
     $f['lock']('maple/docs');
     $run();

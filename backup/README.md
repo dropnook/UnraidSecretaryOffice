@@ -406,7 +406,7 @@ A dataset that is locked (its key not loaded) or not mounted shows as an empty f
 
 **Files moved to another pool or disk:** let a run see the old one empty, then take it out — nothing is held. Taken out before that, the share is held until the click: that some of its files lie elsewhere proves nothing about the others (a mover stopped half-way and a restore going on look the same).
 
-Nor a dataset at whose mount point **another one is mounted**: a copy of a whole pool (`zfs send -R`) that stays unmounted has the mount points of the original.
+Nor a dataset at whose mount point **another one is mounted**: a copy of a whole pool (`zfs send -R`) that stays unmounted has the mount points of the original. It isn't taken for a dataset of the share either: no new snapshots on it, and the ones it has stay.
 
 Nor is a **copy made with `zfs send`** that stays unmounted or locked in a backed-up share, once it is sure: its newest snapshot of the engine is of the run that wrote the notes, those notes don't know the dataset, and a mounted dataset they do know has the very same snapshot (its guid). That is so in the first run after a copy that includes the last run's snapshot; from then on it is noted as a copy until it is mounted, or until its original isn't there any more (then it may be what is left of the share: held until the click). Any other one — made before 2.87, sent from another server, without the last run's snapshot — is held until the click.
 

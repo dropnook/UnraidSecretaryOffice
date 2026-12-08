@@ -1285,13 +1285,15 @@ mount_location() { # mount_location <share> <location line> <target>
         ro_bind "$src" "$target" || return 1
     fi
     local cb cds cmp rel bad=0 base="${INV_BASE_PATH[$b]}/$s" kids
+    local -A there=()
     kids="$(plan_children "$s" | cut -d'|' -f3-)"
     while IFS='|' read -r cb cds cmp; do
         [[ "$cb" == "$b" ]] || continue
         rel="${cmp#"$base"/}"
         if [[ -d "$target/$rel" ]]; then
-            mount -t zfs -o ro "$cds@$SNAP_NAME" "$target/$rel" 2>>"$LOG_FILE" \
-                || { warn "Child dataset $cds could not be mounted"; bad=1; }
+            # two datasets mounted at one place (a copy over its original): the second can't be mounted on the first - said, but no empty folder
+            if mount -t zfs -o ro "$cds@$SNAP_NAME" "$target/$rel" 2>>"$LOG_FILE"; then there[$rel]=1
+            else warn "Child dataset $cds could not be mounted"; [[ -n "${there[$rel]:-}" ]] || bad=1; fi
         elif child_in_gap "$base" "$cmp" "$kids"; then
             warn "Child dataset $cds: only in its local snapshot - it lies inside $CG, which is not backed up itself"
         else

@@ -36,7 +36,7 @@
 # proves nothing about the others (a mover stopped half-way, a restore going on look the same), and a wrong yes costs every
 # good state.
 # Nor a copy made with zfs send that stays unmounted or locked, once it is sure and as long as its original is mounted (parts_copy),
-# nor any dataset at whose mount point another one is mounted (parts_taken: a copy of the whole pool has the original's).
+# nor any dataset at whose mount point another one is mounted that belongs there (PARTS_AT: a copy of the whole pool has the original's).
 #
 # The notes always count, also when the settings came to another server: there a missing pool is a rescue, the very moment the
 # earlier states are needed. It costs one click per pool or disk the new server doesn't have.
@@ -61,6 +61,8 @@ declare -gA PART_SRC=()                     # key -> lines: the names of what is
 declare -gA PART_PKG=()                     # app package folder -> key: stays as it was
 declare -gA PARTS_COPY=()                   # guid of an unmounted dataset that is a copy -> guid of its original (parts_copy)
 declare -gA PARTS_ON=()                     # datasets mounted now (parts_unmounted)
+declare -gA PARTS_AT=()                     # mount points with the dataset they belong to mounted: nothing is missing there
+declare -gA PARTS_LEFT=()                   # datasets not mounted whose mount point is one of those (a copy): nothing to wait for, nothing thinned
 
 # parts_load -> the memory into PM_*; PM_STATE
 PARTS_READ_JQ='
@@ -191,18 +193,18 @@ parts_renamed() {
     return 1
 }
 
-# parts_taken <path> -> 0 when a dataset is mounted right there now: nothing is missing at that place, whatever else has it as its mount
-#   point. Only ZFS: below anything else the dataset's content still isn't there
-parts_taken() { local i="${MT_SET[$1]:-}"; [[ -n "$i" && "${MT_FSTYPE[$i]}" == "zfs" ]]; }
 # parts_unmounted -> PART_AWAY: every dataset with a place below /mnt that isn't mounted (the kernel's table; one zfs call, inv_scan's),
-#   unless another one is mounted there
+#   unless another one is mounted there that has this mount point too (PARTS_LEFT). Not for a tmpfs or a bind of some folder there:
+#   below it the dataset's content still isn't there
 parts_unmounted() {
     local i ds
-    PART_AWAY=(); PARTS_ON=()
+    PART_AWAY=(); PARTS_ON=(); PARTS_AT=(); PARTS_LEFT=()
     (( ${#ZDS_MP[@]} )) || return 0
     for i in "${!MT_SOURCE[@]}"; do [[ "${MT_FSTYPE[$i]}" == "zfs" ]] && PARTS_ON[${MT_SOURCE[$i]}]=1; done
+    for ds in "${!ZDS_MP[@]}"; do [[ "${ZDS_MP[$ds]}" == "$UB_MNT"/* ]] && mounted_at "$ds" "${ZDS_MP[$ds]}" && PARTS_AT[${ZDS_MP[$ds]}]=1; done
     for ds in "${!ZDS_MP[@]}"; do
-        [[ "${ZDS_MP[$ds]}" == "$UB_MNT"/* && "${ZDS_CAN[$ds]}" != "off" && -z "${PARTS_ON[$ds]:-}" ]] && ! parts_taken "${ZDS_MP[$ds]}" && PART_AWAY[$ds]="${ZDS_MP[$ds]}"
+        [[ "${ZDS_MP[$ds]}" == "$UB_MNT"/* && "${ZDS_CAN[$ds]}" != "off" && -z "${PARTS_ON[$ds]:-}" ]] || continue
+        if [[ -n "${PARTS_AT[${ZDS_MP[$ds]}]:-}" ]]; then PARTS_LEFT[$ds]=1; else PART_AWAY[$ds]="${ZDS_MP[$ds]}"; fi
     done
     return 0
 }
@@ -232,16 +234,13 @@ parts_below() {
 # parts_data_away -> 0 when the engine's data folder belongs on a dataset that isn't mounted (no settings.ini there): a new,
 #   empty one below it would be hidden later. PART_BELOW: the dataset
 parts_data_away() {
-    local n mp can i
-    local -A on=()
+    local n mp can
+    local -A ZDS_MP=() ZDS_CAN=()        # parts_unmounted's, only here: no inventory yet
     [[ -e "$UB_SETTINGS" || "$UB_DATA" != "$UB_MNT"/* ]] && return 1
     command -v zfs >/dev/null 2>&1 || return 1
     mounts_load
-    for i in "${!MT_SOURCE[@]}"; do [[ "${MT_FSTYPE[$i]}" == "zfs" ]] && on[${MT_SOURCE[$i]}]=1; done
-    PART_AWAY=()
-    while IFS=$'\t' read -r n mp can; do
-        [[ -n "$n" && "$mp" == "$UB_MNT"/* && "$can" != "off" && -z "${on[$n]:-}" ]] && ! parts_taken "$mp" && PART_AWAY[$n]="$mp"
-    done < <(zfs list -H -t filesystem -o name,mountpoint,canmount 2>/dev/null)
+    while IFS=$'\t' read -r n mp can; do [[ -n "$n" ]] && { ZDS_MP[$n]="$mp"; ZDS_CAN[$n]="$can"; }; done < <(zfs list -H -t filesystem -o name,mountpoint,canmount 2>/dev/null)
+    parts_unmounted
     parts_below "$UB_DATA"
 }
 
@@ -356,7 +355,7 @@ parts_look() {
         IFS=$'\x1f' read -r ds s rel on <<<"${PM_DS[$g]}"
         [[ -n "$on" && -n "${INV_BASE_PATH[$on]:-}" && -z "${have[$g]:-}" && -z "${pool[${ds%%/*}]:-}" ]] || continue
         p="${INV_BASE_PATH[$on]}/$s${rel:+/$rel}"
-        parts_taken "$p" || { PART_AWAY[$ds]="$p"; dg[$ds]="$g"; }
+        [[ -n "${PARTS_AT[$p]:-}" ]] || { PART_AWAY[$ds]="$p"; dg[$ds]="$g"; }
     done
     if (( ${#PART_AWAY[@]} )); then
         for n in "${VM_NAMES[@]}"; do            # a VM left out of the snapshots: its folder, and what is inside, is nobody's loss
@@ -648,7 +647,7 @@ parts_keep() {
             while IFS='|' read -r _ ds _; do [[ -n "$ds" ]] && PK_DS[$ds]=1; done <<<"${INV_CHILDREN[$s]:-}"
         done <<<"${PART_IN[$k]}"
     done
-    for ds in "${!PART_AWAY[@]}"; do PK_DS[$ds]=1; done      # not mounted: no new snapshot, the old ones stay
+    for ds in "${!PART_AWAY[@]}" "${!PARTS_LEFT[@]}"; do PK_DS[$ds]=1; done      # not mounted: no new snapshot, the old ones stay
     return 0
 }
 
