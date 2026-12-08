@@ -2939,7 +2939,25 @@ kopia_place_rules() {
 kopia_place_ignores() {
     local r
     while IFS= read -r r; do [[ -n "$r" ]] && rule_for_layout "$1" "$r"; done < <(kopia_place_rules "$1")
+    kopia_place_above "$1"
     return 0
+}
+# kopia_place_above <share>  -> (2.93) the global rules, when the place's working data is all its list would have: Kopia reads none from above
+# beside a rule of the source's own, and they held there until the engine wrote that one. Not where they didn't hold before either: with a
+# rule of the share's own, an app or VM with a source of its own (place_pkg_rules), one per base, one set by hand in Kopia. Once there
+# they stay wanted
+kopia_place_above() {
+    local cp up cur
+    [[ -n "$(kopia_place_rules "$1")" && -z "$(cfg_list "share|$1|kopia_ignore")$(kopia_items)" ]] || return 0
+    cp="$(k_path "$MOUNT_ROOT/$1" 2>/dev/null)" || return 0
+    up="$(kopia_above_ignores "$cp")"; [[ -n "$up" ]] || up="$(printf '%s\n' "${KOPIA_IGNORE[@]}")"
+    [[ -n "$up" ]] || return 0
+    cur="$(kopia_policy_ignores "$cp")"
+    if [[ -n "$(grep -Fxv -f <(printf '%s\n' "$cur") <<<"$up")" ]]; then
+        [[ -z "$(kopia_global_split_ignores "$1")" ]] || return 0
+        [[ -z "$(grep -v '^$' <<<"$cur" | grep -Fxv -f <(printf '%s\n' "$up"; while IFS= read -r r; do rule_other_shapes "$1" "$r"; done < <(kopia_place_rules "$1")))" ]] || return 0
+    fi
+    printf '%s\n' "$up"
 }
 # kopia_engine_ignores <share>  -> the rules the engine itself decides for a share's source, as it needs them now: the
 # parts of apps and VMs with a source of their own (kopia_derived_ignores) and the backup place's working data

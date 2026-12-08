@@ -10566,16 +10566,17 @@ SH);
     // --- engine 2.90: the backup place's copy leaves out this server's working data - Mr. Restori's restore folder in
     // the office's share; the packages (backup/) stay in. Part of the share's wanted policy, in the shape its source needs
     $office = 'INV_LOCS[UnraidSecretaryOffice]="master|zfs|master/UnraidSecretaryOffice|"$\'\n\'"mother|zfs|mother/UnraidSecretaryOffice|"$\'\n\'; ';
-    same('the place (2.90): the restore folder in the office\'s share is left out of its copy (beside the package of the VM with a source of its own) - as written in one piece, per base split; nothing for another share, nothing when the place lies in another share',
-        ['/restore/', '/backup/vms/Windows11_Gaming/ /restore/', '/master/backup/vms/Windows11_Gaming/ /master/lost+found/ /master/restore/ /mother/backup/vms/Windows11_Gaming/ /mother/lost+found/ /mother/restore/', '', ''],
+    same('the place (2.90): the restore folder in the office\'s share is left out of its copy (beside what the VM\'s rules leave out of its package) - as written in one piece, per base split; nothing for another share, nothing when the place lies in another share',
+        ['/restore/', '/backup/.ub-nothing/ /backup/vms/Windows11_Gaming/**/*.tmp /backup/vms/Windows11_Gaming/**/.DS_Store /restore/',
+         '/*/backup/.ub-nothing/ /*/backup/vms/Windows11_Gaming/**/*.tmp /*/backup/vms/Windows11_Gaming/**/.DS_Store /master/lost+found/ /master/restore/ /mother/lost+found/ /mother/restore/', '', ''],
         [$sh("$single kopia_place_rules UnraidSecretaryOffice"),
          str_replace("\n", ' ', $sh("$single $office INV_LAYOUT[UnraidSecretaryOffice]=single; kopia_want_ignores share UnraidSecretaryOffice")),
          str_replace("\n", ' ', $sh("$single $office INV_LAYOUT[UnraidSecretaryOffice]=split; kopia_want_ignores share UnraidSecretaryOffice")),
          $sh("$single kopia_place_rules domains"), $sh("$single DUMPS_SHARE=domains; kopia_place_rules domains; kopia_place_rules UnraidSecretaryOffice")]);
     same('the place (2.90): the rule is the engine\'s own (the check reports nothing missing, the run sets it), its shapes for another layout are known as stale; the folder is never «new»',
         ['1', '1', '1'],
-        [$sh("$single $office INV_LAYOUT[UnraidSecretaryOffice]=single; kopia_layout_ignores share UnraidSecretaryOffice | grep -Fxq /restore/ && echo 1"),
-         $sh("$single $office INV_LAYOUT[UnraidSecretaryOffice]=single; kopia_stale_ignores share UnraidSecretaryOffice | grep -Fxq /mother/restore/ && echo 1"),
+        [$sh("$single $office INV_LAYOUT[UnraidSecretaryOffice]=single; kopia_layout_ignores share UnraidSecretaryOffice | grep -Fx /restore/ >/dev/null && echo 1"),
+         $sh("$single $office INV_LAYOUT[UnraidSecretaryOffice]=single; kopia_stale_ignores share UnraidSecretaryOffice | grep -Fx /mother/restore/ >/dev/null && echo 1"),
          $sh("$single new_decided_load UnraidSecretaryOffice; [[ -n \"\${ND_PARTS[restore]:-}\" && -n \"\${ND_PARTS[backup]:-}\" ]] && echo 1")]);
 
     // --- the drift check before the run. What Kopia holds is what an engine up to 2.86 left on the server: the rules as
@@ -10779,7 +10780,7 @@ SH);
     same('pool names (2.86.3): a sleeping pool is not looked at', ['w=0'], $bases("printf '[\"mother\"]\\nname=\"mother\"\\nspundown=\"1\"\\n' >$tmp/fake/asleep.ini; UB_DISKS_INI=$tmp/fake/asleep.ini; $split", $glob));
     file_put_contents("$tmp/s.ini", $ini1);
     check('pool names (2.86.3): the run says it before the first upload, with tonight\'s new folders known',
-        (bool) preg_match('/\n    new_local_run\n    rules_on_bases_say mounted warn[^\n]*\n[^\n]*\n    for ko in /', (string) file_get_contents(OFFICE_DIR . '/backup/backup.sh')));
+        (bool) preg_match('/\n    new_local_run\n(    #[^\n]*\n)*    if [^\n]* targets_kopia_ok; then rules_on_bases_say mounted warn; fi\nfi\n(#[^\n]*\n)*[^\n]*files_meant_look[^\n]*\nfor tg in /', (string) file_get_contents(OFFICE_DIR . '/backup/backup.sh')));
     $bad = [];
     foreach (['en', 'de', 'it', 'fr', 'es'] as $lg) {
         $l = json_decode((string) file_get_contents(OFFICE_WEB . "/desks/backup/lang/$lg.json"), true) ?: [];
@@ -10861,7 +10862,7 @@ SH);
         return [$o, KopiaRule::set($rules, $sets())];
     };
     $bare = str_replace("kopia_ignore = /restore/\n", '', $iniP);                                        // the place's share without a rule
-    same('place (2.86.2): no rule of its own - with the packages\' old rules gone the list isn\'t empty, the global ones don\'t begin to hold for the flash\'s archive', [$quiet, $pk], $after('single', array_slice($was, 0, 2), $bare));
+    same('place (2.86.2): no rule of its own - with the packages\' old rules gone the list isn\'t empty, the global ones don\'t begin to hold for the flash\'s archive', [$quiet, [...$pk, '/restore/']], $after('single', array_slice($was, 0, 2), $bare));
     same('place (2.86.2): … nextcloud\'s rule changes with the layout: split yesterday, in one piece tonight - the lines through every base go by themselves, nothing reported; and the other way',
         [[$quiet, [...$pk, '/restore/']], [$quiet, [...array_map(fn ($x) => "/*$x", $pk), '/disk1/lost+found/', '/disk1/restore/', '/master/lost+found/', '/master/restore/']]],
         [$after('single', [...array_map(fn ($x) => "/*$x", $pk), '/restore/'], $iniP), $after('split', [...$pk, '/restore/'], $iniP)]);
@@ -11039,8 +11040,10 @@ function placeCopyCheck(array $c, array $old, array $new, array $item): array
     if ($a === null || $b === null) {
         return [$a === $b ? '' : ($b === null ? 'no upload any more' : 'an upload where there was none'), 0, 0];
     }
-    $outside = fn (array $l) => array_values(array_filter($l, fn ($f) => $of($f) === ''));
-    $bad = [];
+    // 2.90: Mr. Restori's restore folder stays out, and nothing else changes with that rule
+    $work = fn (string $f) => $c['share'] === 'UnraidSecretaryOffice' && preg_match('#^(maple/|disk\d/)?restore/#', $f);
+    $outside = fn (array $l) => array_values(array_filter($l, fn ($f) => $of($f) === '' && !$work($f)));
+    $bad = array_filter($b, $work) ? ['the restore folder is in the copy'] : [];
     if ($outside($a) !== $outside($b)) {
         $bad[] = 'missing now: ' . implode(' ', array_diff($outside($a), $outside($b))) . '; more than before: ' . implode(' ', array_diff($outside($b), $outside($a)));
     }
@@ -11203,7 +11206,7 @@ function testBackupKopiaItems(): void
         $sh('new.ini', 'kopia_item_parts app nextcloud'));
     same('items: a VM\'s package', "domains|Win 11\nUnraidSecretaryOffice|backup/vms/Win_11", $sh('new.ini', 'kopia_item_parts vm "Win 11"'));
     same('items: the share leaves their folders out, besides its own rules', "/kopia/\n/myapp/\n/nextcloud/", $sh('new.ini', 'kopia_want_ignores share appdata'));
-    $none = fn (array $l): array => array_values(array_filter($l, fn ($x) => $x !== '' && !str_ends_with($x, '/backup/.ub-nothing/') && !in_array($x, ['/restore/', '/*/restore/'], true)));
+    $none = fn (array $l): array => array_values(array_filter($l, fn ($x) => $x !== '' && !str_ends_with($x, '/backup/.ub-nothing/') && !preg_match('#^(/(maple|disk1))?/restore/$#D', $x)));
     same('items: the backup place carries the packages too when no rule leaves anything out of them (2.86.2) - one rule that fits nothing keeps its list from being empty, as up to 2.86.1: it inherits no global ones (and, 2.90, Mr. Restori\'s restore folder)', "/backup/.ub-nothing/\n/restore/",
         $sh('new.ini', 'kopia_want_ignores share UnraidSecretaryOffice'));
     // … but what the item's own rules leave out of its package stays out of the place's copy too
@@ -11218,7 +11221,7 @@ function testBackupKopiaItems(): void
          $own('/UnraidSecretaryOffice/backup/apps/*/db/*', '!/UnraidSecretaryOffice/backup/apps/nextcloud/db/keep.gz'), $own('/appdata/nextcloud/cache/', 'appdata/nextcloud/db/')]);
     same('items: a rule that leaves the package out as a whole - the place\'s copy leaves out that package, never more', array_fill(0, 5, ['/backup/apps/nextcloud/']),
         [$own('/UnraidSecretaryOffice/'), $own('/UnraidSecretaryOffice/backup/apps/nextcloud'), $own('/UnraidSecretaryOffice/backup/apps/nextcloud/'), $own('/Unraid*/backup/'), $own('backup/')]);
-    same('items: … split, one line through every base', ['/*/backup/.ub-nothing/', '/*/backup/apps/nextcloud/**/x', '/*/backup/apps/nextcloud/db/', '/*/restore/'],
+    same('items: … split, one line through every base', ['/*/backup/.ub-nothing/', '/*/backup/apps/nextcloud/**/x', '/*/backup/apps/nextcloud/db/', '/disk1/restore/', '/maple/restore/'],
         explode("\n", $sh('own.ini', 'INV_LAYOUT[UnraidSecretaryOffice]=split; INV_LOCS[UnraidSecretaryOffice]="maple|zfs|x|"$\'\\n\'"disk1|btrfs|/mnt/disk1|y";'
             . ' cfg_list() { [[ "$1" == "app|nextcloud|kopia_ignore" ]] && printf "%s\n" "/UnraidSecretaryOffice/backup/apps/nextcloud/db/" x; [[ "$1" == "app|nextcloud|folder" ]] && echo appdata/nextcloud; return 0; };'
             . ' kopia_want_ignores share UnraidSecretaryOffice')));
@@ -14848,8 +14851,8 @@ SH);
     $busy = $tell('--part-accept=' . $key('appdata/c1'));
     flock($lk, LOCK_UN);
     fclose($lk);
-    same('unheld intended: never while a run holds the lock; not a key; a missing part can\'t be taken back — nothing written',
-        [['ok' => false, 'why' => 'busy'], 'key', 'key', 'key', 'key', true],
+    same('unheld intended: never while a run holds the lock; not a key; no yes for a part that isn\'t missing to take back — nothing written',
+        [['ok' => false, 'why' => 'busy'], 'key', 'key', 'not_missing', 'key', true],
         [$busy, $tell('--part-accept=sub:fast:')['why'] ?? null, $tell('--part-accept=' . $key('appdata/c1') . ',base:fast')['why'] ?? null, $tell('--part-undo=base:fast')['why'] ?? null,
          $tell('--part-undo=sub:../x:' . md5('x'))['why'] ?? null, $was === file_get_contents("$data/state/parts.json")]);
     $yes = $tell('--part-accept=' . implode(',', array_map($key, $subs)));
@@ -77235,6 +77238,7 @@ require __DIR__ . '/parts-tests.php';               // engine 2.87: a part of a 
 require __DIR__ . '/office-update-tests.php';       // «The office» panel: the release's day, the last releases' notes (2026-12-06)
 require __DIR__ . '/usb-files-tests.php';       // the unencrypted USB disk (engine 2.92): its part `usbfiles`
 require __DIR__ . '/usb-write-tests.php';       // ... and its copies, on a real XFS in a loop file (engine 2.93, backup/lib/files.sh)
+require __DIR__ . '/usb-parts-tests.php';       // ... and a part of a source that isn't there tonight: whole runs on real pools
 require __DIR__ . '/always-on-tests.php';       // «always on» (2026-11-22): its part `alwayson`
 
 /**
@@ -83069,6 +83073,7 @@ $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlan
           'usbwrite' => ['testUsbWriteJudge', 'testUsbWriteNights', 'testUsbWriteCuts', 'testUsbWriteCutDeletes', 'testUsbWriteRefused', 'testUsbWriteFull', 'testUsbWriteReserve', 'testUsbWriteStops', 'testUsbWriteMissed', 'testUsbWriteLoss', 'testUsbWriteGuards', 'testUsbWriteHoles', 'testUsbWriteRules', 'testUsbWriteTimes', 'testUsbWriteForget',
                          'testUsbWriteDoubt', 'testUsbWriteLinks', 'testUsbWriteUnlisted', 'testUsbWriteNewDisk', 'testUsbWriteSeen', 'testUsbWriteLook', 'testUsbWriteTooBig', 'testUsbWriteMeant', 'testUsbWriteVmLive', 'testUsbWriteSecondLines', 'testUsbWriteOverlay', 'testUsbWriteFuzz',
                          'testUsbWriteRun', 'testUsbWriteText'],
+          'usbparts' => ['testUsbPartsHeld', 'testUsbPartsPlace', 'testUsbPartsLeftOut', 'testUsbPartsSubvolumes'],
           'parts' => ['testPartsFaults', 'testPartsNotStopped', 'testPartsLoss', 'testPartsKept', 'testPartsWhole', 'testPartsVmOff', 'testPartsTaken', 'testPartsInstead', 'testPartsDoubt', 'testPartsSleep', 'testPartsCopy', 'testPartsAccept', 'testPartsSetup', 'testPartsOffice', 'testPartsUnheld', 'testPartsNet', 'testPartsFortyNights'],
           'tools' => ['testReleaseHashes', 'testReleaseState', 'testReleaseClicksRetry', 'testReleaseGdbAssets', 'testScenarioToolsSafe']];
 // php tests/run.php [<part>|<test> …] — no name: everything; else every named part and test, each once, in the order of
