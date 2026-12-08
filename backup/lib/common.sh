@@ -2037,6 +2037,8 @@ kopia_count_load() {
          else error("no list") end' 2>/dev/null <<<"$js")" || return 1
     [[ "$c" =~ ^([0-9]+)\ ([0-9]+)$ ]] || return 1
     KC_SNAPS="${BASH_REMATCH[1]}"; KC_SOURCES="${BASH_REMATCH[2]}"
+    [[ "${1:-}" == "run" ]] && parts_net <<<"$js"        # 2.87: only the run's count after its upload
+    return 0
 }
 # kopia_count_json <by> - the record as one line of JSON (what kopia_count_load found)
 kopia_count_json() {
@@ -2046,7 +2048,7 @@ kopia_count_json() {
 }
 # kopia_count_save <by> - counted anew and kept (a new file + mv); Kopia not answering leaves the last record as it is
 kopia_count_save() {
-    kopia_count_load || { log "  Kopia's snapshots not counted (it didn't answer) - the last count stays"; return 0; }
+    kopia_count_load "$1" || { log "  Kopia's snapshots not counted (it didn't answer) - the last count stays"; return 0; }
     local tmp="$UB_STATE/.kopia-count.json.$$"
     if kopia_count_json "$1" >"$tmp" 2>/dev/null; then chmod 600 "$tmp"; mv -f "$tmp" "$KC_FILE"; else rm -f "$tmp"; fi
     return 0

@@ -399,6 +399,8 @@ A dataset that is locked (its key not loaded) or not mounted shows as an empty f
 
 **Not missing:** a pool, disk or dataset that is there without the files (the mover, deleted, emptied, moved), a dataset that was destroyed or renamed, `canmount=off`, what you left out, a pool or disk without a file of the share. Nor a part that was **moved**: the share's dataset is on another pool now (same guid), or every sample file is elsewhere in the same share with the same path, size and time. In doubt — no sample, one not found, a disk asleep that would have to be woken — it is held.
 
+**The net below:** a source that went to Kopia without a single file while its state before had some is said as a warning, once (`source_now_empty`). Nothing is held, deleted or kept for it — a share you emptied yourself looks the same.
+
 **Gone for good** (a pool or disk taken out of Unraid, a dataset that stays locked): «That's intended…» at the error on Mr. Backupsy's page, or `backup.sh --part-accept=<key>`. From then on the backup goes on without this part; older backups with it age out as usual.
 
 **Another server:** the notes count only on the server that wrote them — they carry a short hash of the flash drive's GUID and one of the mainboard's UUID. One of them different: the run warns once when the notes name pools or disks that aren't here (`part_other_server`), goes on with what is here and writes its own. One that can't be read (some boards have no UUID of their own) isn't compared; with none to compare the notes count.

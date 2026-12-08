@@ -727,6 +727,22 @@ parts_remember() {
     return 0
 }
 
+# parts_net (Kopia's list of snapshots on stdin) - the net below all this, for what nobody thought of: a source that went up
+#   with no file at all this run, while its state before had some, is said once (the next time the state before is empty
+#   too). Only a warning: nothing is held, deleted or kept for it - a share its user emptied looks the same
+parts_net() {
+    local n out="" names
+    [[ -n "${TS:-}" ]] || return 0
+    names="$(jq -r --arg u "$KOPIA_USER" --arg h "$KOPIA_HOST" --arg run "$TS" '
+        [.[]? | select(.source.userName == $u and .source.host == $h and (.incompleteReason // "") == "" and (.rootEntry.summ.files | type) == "number")]
+        | group_by(.source.path)[] | sort_by(.startTime // "") | select(length > 1)
+        | select((.[-1].description // "" | tostring | endswith($run)) and .[-1].rootEntry.summ.files == 0 and .[-2].rootEntry.summ.files > 0)
+        | .[-1].source.path | split("/")[-1] | select(test("[\u0000-\u001f]") | not)' 2>/dev/null)" || names=""
+    while IFS= read -r n; do [[ -n "$n" ]] && out+="${out:+, }$n"; done <<<"$names"
+    [[ -n "$out" ]] && warn_code source_now_empty "Without a single file in this backup, the one before had some: $out - meant so: nothing to do; else look where the files are, the earlier backups still have them" sources="$out"
+    return 0
+}
+
 # parts_accept <key> (backup.sh --part-accept, behind the lock): «that's intended» - only for a part that is missing now.
 #   A pool or disk: forgotten (it is noted again once files are found there); a dataset: accepted until it is mounted again
 parts_accept() {

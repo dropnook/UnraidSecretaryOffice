@@ -114,7 +114,7 @@ case "$1" in
       kopia)
         shift; [[ "$1" == --no-progress ]] && shift
         case "$1 ${2:-}" in
-          "repository status") echo '{"configFile":"/config/repository.config","storage":{"type":"filesystem"},"clientOptions":{"username":"root","hostname":"kopia"}}' ;;
+          "repository status") echo '{"uniqueIDHex":"abababababababababababababababababababababababababababababababab","configFile":"/config/repository.config","storage":{"type":"filesystem"},"clientOptions":{"username":"root","hostname":"kopia"}}' ;;
           "policy list") echo '[]' ;;
           "snapshot list") cat "$FAKE/kopia.json" 2>/dev/null || echo '[]' ;;
           "snapshot create")
@@ -904,4 +904,41 @@ JS);
     }
     check('parts office: a key the engine doesn\'t hold is never passed on', is_string($r) && $r !== '', json_encode($r));
     exec('rm -rf ' . escapeshellarg($tmp));
+}
+
+/** The net: a source that went up empty while its state before had files is a warning, once - and only that */
+function testPartsNet(): void
+{
+    if (posix_getuid() !== 0) {
+        check('parts net: backup.sh runs as root only — not run here', true);
+        return;
+    }
+    $f = partsFixture('net');
+    ['run' => $run, 'errs' => $errs, 'fake' => $fake, 'clock' => $clock, 'kopia' => $kopia] = $f;
+    // Kopia's list after the upload: [source, files before, files now] - «now» carries the id of the run that is about to start
+    $list = function (array $sources) use ($fake, $clock): void {
+        $ts = date('Ymd-Hi', intdiv(testsClockNow($clock), 60) * 60 + 60);
+        $l = [];
+        foreach ($sources as [$path, $was, $is]) {
+            foreach (['2026-01-01T03:00:00Z' => [$was, 'run 20260101-0300'], '2026-01-02T03:00:00Z' => [$is, "run $ts"]] as $t => [$n, $d]) {
+                $l[] = ['source' => ['host' => 'kopia', 'userName' => 'root', 'path' => $path], 'description' => $d, 'startTime' => $t, 'rootEntry' => ['summ' => ['files' => $n]]];
+            }
+        }
+        file_put_contents("$fake/kopia.json", json_encode($l));
+    };
+    $run();
+    $list([['/uso/docs', 5, 0], ['/uso/.apps/pg', 3, 0], ['/uso/two', 5, 1], ['/uso/domains', 0, 0]]);
+    [$code, $out] = $run();
+    $it = array_values(array_filter($f['status']()['warning_items'] ?? [], fn ($w) => $w['code'] === 'source_now_empty'));
+    same('net: empty now, files before - one warning naming both; fewer files, or empty before too: nothing', [0, 'warnings', [['code' => 'source_now_empty', 'params' => ['sources' => 'pg, docs']]], []],
+        [$code, $errs()[0], $it, $f['held']()], $out);
+    $list([['/uso/docs', 0, 0], ['/uso/two', 5, 5]]);
+    [, $out] = $run();
+    same('net: said once - the next run the state before is empty too', ['ok', 0, 0, []], $errs(), $out);
+    // the state is of another run (this one didn't upload it): not its business
+    $list([['/uso/docs', 5, 0]]);
+    testsClockRun($clock);
+    [, $out] = $run();
+    same('net: an empty state of another run - not said by this one', ['ok', 0, 0, []], $errs(), $out);
+    exec('rm -rf ' . escapeshellarg($f['tmp']));
 }
