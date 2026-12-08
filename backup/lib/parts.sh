@@ -293,13 +293,14 @@ parts_add() { # parts_add <key> <kind> <why> <name> <share> <base> <folder>
     PART_IN[$1]+="$5"$'\x1f'"$6"$'\x1f'"$7"$'\n'
 }
 
-# parts_vm_off (parts_look's own: s, b, rel, off, vmon) -> 0 when it is, or lies inside, the folder of a VM that isn't backed up, and
-#   no VM that is has a disk in it
+# parts_vm_off (parts_look's own: s, b, rel, off, offds, vmon) -> 0 when it is the folder of a VM that isn't backed up, or lies inside a
+#   dataset that is (a plain folder holds nothing back: what is in it is backed up as ever) - and no VM that is has a disk in it
 parts_vm_off() {
-    local f="$rel" x
+    local f="$rel" x p
     for x in "${vmon[@]}"; do [[ "$x" == "$s/$rel/"* ]] && return 1; done
     while [[ -n "$f" ]]; do
-        [[ -n "${off[${INV_BASE_PATH[$b]}/$s/$f]:-}" || -n "${off[$UB_MNT/user/$s/$f]:-}" ]] && return 0
+        p="${INV_BASE_PATH[$b]}/$s/$f"
+        [[ ( -n "${off[$p]:-}" || -n "${off[$UB_MNT/user/$s/$f]:-}" ) && ( "$f" == "$rel" || -n "${offds[$p]:-}" ) ]] && return 0
         [[ "$f" == */* ]] && f="${f%/*}" || f=""
     done
     return 1
@@ -310,7 +311,7 @@ parts_vm_off() {
 parts_look() {
     local s b k ds l p g id src why t n f sh rel top cover own on
     local -a paths=() excl=() locs=() keys=() vmon=()
-    local -A cand=() off=() md=() dg=() have=() pool=()
+    local -A cand=() off=() offds=() md=() dg=() have=() pool=()
     PART_LIST=(); PART_KIND=(); PART_WHY=(); PART_NAME=(); PART_IN=(); PART_OK=(); PART_DS=(); PART_SHARE=(); PART_ITEM=(); PART_SRC=(); PART_PKG=()
     PARTS_COPY=(); PARTS_ID=()
     parts_load
@@ -357,7 +358,9 @@ parts_look() {
                 [[ -n "$src" ]] && parts_split "$src" || continue
                 if [[ -n "$k" ]]; then off[${src%/*}]=1; else vmon+=( "$PR_S/$PR_R" ); fi
             done <<<"${VM_DISKS[$n]:-}"
+            [[ -n "$k" ]] && while IFS= read -r ds; do [[ -n "$ds" && -n "${ZDS_MP[$ds]:-}" ]] && { off[${ZDS_MP[$ds]}]=1; offds[${ZDS_MP[$ds]}]=1; }; done <<<"${VM_OWN_DS[$n]:-}"
         done
+        for ds in "${!PART_AWAY[@]}"; do offds[${PART_AWAY[$ds]}]=1; done       # not mounted: nobody knows whose it is
         for ds in "${!PART_AWAY[@]}"; do
             parts_split "${PART_AWAY[$ds]}" || continue
             s="$PR_S"; b="$PR_B"; rel="$PR_R"

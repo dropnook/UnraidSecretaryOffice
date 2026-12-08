@@ -162,8 +162,8 @@ if [[ "$*" == *lowerdir=* ]]; then
     l="$*"; l="${l#*lowerdir=}"; l="${l%%[, ]*}"; IFS=: read -r -a from <<<"$l"
 elif [[ "$s" == *@* ]]; then grep -Fxq -- "${s%@*}" "$FAKE/nomount" 2>/dev/null && exit 32; from=( "$(awk -F'\t' -v d="${s%@*}" '$1 == d { print $2 }' "$FAKE/zfs.txt")" )
 else from=( "$s" ); fi
+[[ -s "$FAKE/nobind" && "$*" == *"$(cat "$FAKE/nobind")"* ]] && exit 32      # nothing copied: a mount that fails leaves nothing behind
 for f in "${from[@]}"; do [[ -d "$f" ]] && cp -a "$f/." "$t/"; done
-[[ -s "$FAKE/nobind" && "$*" == *"$(cat "$FAKE/nobind")"* ]] && exit 32
 printf '%s %s fake ro 0 0\n' "${s// /\\040}" "${t// /\\040}" >>"$FAKE/mounts"
 SH);
     file_put_contents("$tmp/bin/umount", <<<'SH'
@@ -1705,10 +1705,19 @@ function testPartsWhole(): void
             [$errs()[0], $kopia(".apps_$app"), $results()["app:$app"] ?? null, $results()["app:$other"] ?? null, $results()['appdata'] ?? null], $out);
         unlink("$fake/nobind");
     }
+    // … or the folder can't be read in the snapshot: not the same as an empty one
+    file_put_contents("$tmp/bin/ls", "#!/bin/bash\n[[ -s \"\$FAKE/nols\" && \"\${@: -1}\" == \"\$(cat \"\$FAKE/nols\")\" ]] && exit 2\nexec " . trim((string) shell_exec('command -v ls')) . " \"\$@\"\n");
+    chmod("$tmp/bin/ls", 0755);
+    file_put_contents("$fake/nols", "$mnt/addons/UnraidSecretaryOffice/snapshots/docs/a");
+    $k = $kopia('.apps_photos');
+    [, $out] = $run();
+    same("whole M1: the folder docs/a can't be read in the snapshot - the own source of photos stays out whole, the others go up", ['errors', $k, 'failed', 'ok'],
+        [$errs()[0], $kopia('.apps_photos'), $results()['app:photos'] ?? null, $results()['app:notes'] ?? null], $out);
+    unlink("$fake/nols");
     // a folder of it in a share that isn't backed up is the user's word: the rest goes up as ever
     $f['settings']($items, ['docs' => 'off']);
     [, $out] = $run();
-    same('whole M1: a folder in a share that is off - the rest of the app goes up, with a warning', ['warnings', 1], [$errs()[0], (int) substr($kopia('.apps_photos'), -1)], $out);
+    same('whole M1: a folder in a share that is off - the rest of the app (one file) goes up, with a warning', ['warnings', 1], [$errs()[0], (int) substr($kopia('.apps_photos'), -1)], $out);
     $f['settings']($items);
     $run();
 
@@ -1729,6 +1738,8 @@ function testPartsWhole(): void
         $ds($n);
         $put("$n/f");
     }
+    $st->zfs['maple/other'] = ['mp' => "$mnt/maple/appdata/b/other", 'can' => 'on', 'guid' => '777001', 'key' => '-', 'on' => true];      // inside by its mount point only
+    $put('maple/appdata/b/other/o');
     $ex = fn () => file_put_contents("$data/settings.ini", str_replace("[share \"appdata\"]\nmode = kopia\n", "[share \"appdata\"]\nmode = kopia\nexclude_dataset = maple/appdata/b\n", (string) file_get_contents("$data/settings.ini")));
     $ex();
     $s0 = [$kopia('.apps_notes'), $kopia('appdata')];
@@ -1736,7 +1747,7 @@ function testPartsWhole(): void
     $m = (string) file_get_contents("$tmp/bin/mount");
     file_put_contents("$tmp/bin/mount", str_replace("\nprintf '%s %s fake", "\n" . 'if [[ "$s" == *@* ]]; then while IFS=$\'\t\' read -r d m _; do [[ "$m" == "${from[0]}"/* && -d "$t/${m#"${from[0]}"/}" ]] && find "$t/${m#"${from[0]}"/}" -mindepth 1 -delete; done <"$FAKE/zfs.txt"; fi' . "\nprintf '%s %s fake", $m));
     [, $out] = $run();
-    $z = array_unique(preg_replace('/@.*/', '', preg_grep('#/(old|my app|b|bc|b c)(/|@)#', array_map('trim', @file("$fake/snaps.txt") ?: []))));
+    $z = array_unique(preg_replace('/@.*/', '', preg_grep('#/(old|my app|b|bc|b c|other)(/|@)#', array_map('trim', @file("$fake/snaps.txt") ?: []))));
     sort($z);
     same('whole M2: what is put away or left out stays out with all that is inside it, also with blanks - no word, everything else goes up; «bc» and «b c» are not inside «b»',
         [$ok, ['maple/appdata/b c', 'maple/appdata/b c/in', 'maple/appdata/bc'], true, '2'],
@@ -1748,6 +1759,7 @@ function testPartsWhole(): void
     [, $out] = $run();
     same('whole M2: a dataset inside a mounted one with canmount=noauto - a warning, its local snapshot; the share and its apps go up', [['warnings', 0, 1, []], true, '2'],
         [$errs(), str_contains((string) file_get_contents("$fake/snaps.txt"), 'maple/appdata/par/kid@'), substr($kopia('.apps_notes'), -1)], $out);
+    unset($st->zfs['maple/other']);
     foreach (array_keys($st->zfs) as $n) {
         if (preg_match('#^maple/appdata/(\.Un|b|par)#', $n)) {
             unset($st->zfs[$n]);
@@ -1759,14 +1771,17 @@ function testPartsWhole(): void
         $ds($n);
         $put("$n/v");
     }
+    $st->zfs['maple/invm'] = ['mp' => "$mnt/maple/domains/Off/invm", 'can' => 'on', 'guid' => '777002', 'key' => '-', 'on' => true];
+    @mkdir("$mnt/maple/domains/Off/invm", 0700);
     $f['settings']("[vm \"Off\"]\nmode = off\n[vm \"On\"]\nmode = snapshot\n");
     $f['write']();
     $vm = 'source ' . escapeshellarg(OFFICE_DIR . '/backup/lib/common.sh') . ' >/dev/null 2>&1; load_settings >/dev/null 2>&1; apply_settings >/dev/null 2>&1; inv_scan; '
         . 'VM_NAMES=( Off On ); VM_OWN_DS[Off]=maple/domains/Off; VM_OWN_DS[On]=maple/domains/Off/On; '
         . 'VM_DISKS[Off]="hdc|$UB_MNT/user/domains/Off/v|maple|zfs|maple/domains/Off|domains"; VM_DISKS[On]="hdc|$UB_MNT/user/domains/Off/On/v|maple|zfs|maple/domains/Off/On|domains"; ';
-    [, $o] = runEnv(['bash', '-c', $vm . 'plan_build; printf "%s\n" "${!PLAN_EXCL[@]}" | sort; echo --; printf "%s\n" "${PLAN_ZFS[@]}" | grep domains/ | sort'], $f['env'], 60);
+    [, $o] = runEnv(['bash', '-c', $vm . 'plan_build; printf "%s\n" "${!PLAN_EXCL[@]}" | sort; echo --; printf "%s\n" "${PLAN_ZFS[@]}" | grep "domains/\|invm" | sort'], $f['env'], 60);
     same('whole M2: a VM set to off - its dataset and the one inside are left out, not the one of a VM that is backed up, nor one whose name only begins the same',
-        "maple/domains/Off\nmaple/domains/Off/in\n--\nmaple/domains/Off/On\nmaple/domains/Offside", trim($o));
+        "maple/domains/Off\nmaple/domains/Off/in\nmaple/invm\n--\nmaple/domains/Off/On\nmaple/domains/Offside", trim($o));
+    unset($st->zfs['maple/invm']);
     foreach (['in', 'On'] as $n) {
         $st->zfs["maple/domains/Off/$n"]['on'] = false;
         $st->zfs["maple/domains/Off/$n"]['key'] = 'unavailable';
@@ -1775,10 +1790,22 @@ function testPartsWhole(): void
     $f['write']();
     [, $o] = runEnv(['bash', '-c', $vm . 'parts_look; for k in "${PART_LIST[@]}"; do echo "${PART_NAME[$k]}"; done'], $f['env'], 60);
     same('whole M2: … both locked - only the one of the VM that is backed up is waited for', 'maple/domains/Off/On', trim($o));
-    foreach (['Off', 'Off/in', 'Off/On', 'Offside'] as $n) {
+    // the VM that is off lies in a plain folder, not in a dataset of its own: what is in that folder is backed up as ever, so it is waited for
+    $ds('maple/domains/plain/data');
+    $put('maple/domains/plain/data/d');
+    $f['write']();
+    $vm2 = strtr($vm, ['VM_OWN_DS[Off]=maple/domains/Off' => 'VM_OWN_DS[Off]=', 'user/domains/Off/v|maple|zfs|maple/domains/Off|' => 'user/domains/plain/v|maple|zfs|maple/domains|']);
+    [, $o] = runEnv(['bash', '-c', $vm2 . 'plan_build; printf "%s\n" "${PLAN_ZFS[@]}" | grep plain'], $f['env'], 60);
+    $st->zfs['maple/domains/plain/data']['on'] = false;
+    $st->zfs['maple/domains/plain/data']['key'] = 'unavailable';
+    file_put_contents("$fake/snaps.txt", "maple/domains/plain/data@uso-backup-20261201-0300\n", FILE_APPEND);
+    $f['write']();
+    [, $o2] = runEnv(['bash', '-c', $vm2 . 'parts_look; for k in "${PART_LIST[@]}"; do echo "${PART_NAME[$k]}"; done | grep plain'], $f['env'], 60);
+    same('whole M2: a dataset in the plain folder of a VM set to off - in the plan, and waited for once it is locked', ['maple/domains/plain/data', 'maple/domains/plain/data'], [trim($o), trim($o2)]);
+    foreach (['Off', 'Off/in', 'Off/On', 'Offside', 'plain/data'] as $n) {
         unset($st->zfs["maple/domains/$n"]);
     }
-    exec('rm -rf ' . escapeshellarg("$mnt/maple/domains/Off") . ' ' . escapeshellarg("$mnt/maple/domains/Offside"));
+    exec('rm -rf ' . escapeshellarg("$mnt/maple/domains/Off") . ' ' . escapeshellarg("$mnt/maple/domains/Offside") . ' ' . escapeshellarg("$mnt/maple/domains/plain"));
 
     // what Mr. Restori put aside (renamed, its own key not given after a restart) is nothing to wait for - the folder itself is
     $f['settings']($items);
