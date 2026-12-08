@@ -134,7 +134,9 @@ final class UsbWrite
     public function disk(string $script): string
     {
         $o = 'noatime,nodev,nosuid,noexec,nosymfollow';
-        return (string) shell_exec('unshare -m --propagation private bash -c ' . escapeshellarg("mount -t xfs -o $o {$this->dev} {$this->t}/look && cd {$this->t}/look && { $script\n}; cd /; umount {$this->t}/look") . ' 2>&1');
+        // a run cut off a moment ago may still hold its mount: a second one would be the same file system, shut down
+        $gone = 'for ((i = 0; i < 50; i++)); do [[ -e /sys/fs/xfs/' . basename($this->dev) . ' ]] || break; sleep 0.1; done';
+        return (string) shell_exec('unshare -m --propagation private bash -c ' . escapeshellarg("$gone; mount -t xfs -o $o {$this->dev} {$this->t}/look && cd {$this->t}/look && { $script\n}; cd /; umount {$this->t}/look") . ' 2>&1');
     }
 
     /**
@@ -1130,7 +1132,7 @@ function testUsbWriteHoles(): void
     $miss = fn (array $rec) => array_map(fn ($m) => [$m['from'], $m['why'] ?? null], array_column($rec['missed'] ?? [], null, 'path'));
     $last = fn (UsbWrite $w, string $unit) => (fn ($l) => [$l['result'] ?? null, $l['code'] ?? null])(array_column($w->json('states.json')['units'] ?? [], 'last', 'dir')[$unit] ?? []);
     // --- btrfs: a real one, read from a real snapshot
-    $set = "[share \"Fotos\"]\nmode = kopia\nkopia_ignore = skip me/\n[share \"UnraidSecretaryOffice\"]\nmode = snapshot\n[vm \"win\"]\nkopia = yes\nfolder = domains/win\n";
+    $set = "[share \"Fotos\"]\nmode = kopia\nkopia_ignore = skip me/\n[share \"UnraidSecretaryOffice\"]\nmode = snapshot\n[share \"domains\"]\nmode = snapshot\n[vm \"win\"]\nkopia = yes\nfolder = domains/win\n";
     $w = new UsbWrite('holes', 400, ['keep' => '3 0 0'], $set);
     $sh = fn (string $c) => (string) shell_exec("cd {$w->t} && { $c\n} 2>&1");
     $made = $sh('truncate -s 400M b.img; mkfs.btrfs -q b.img; mkdir -p src/birch; mount -o loop b.img src/birch; mkdir src/birch/Fotos src/birch/domains');
