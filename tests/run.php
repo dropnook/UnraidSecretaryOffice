@@ -85,6 +85,10 @@ putenv('OFFICE_DATA_DIR=' . dirname(__DIR__) . '/data');
 define('TESTS_RUN_DIR', sys_get_temp_dir() . '/office-tests-run-' . getmypid());
 @mkdir(TESTS_RUN_DIR, 0700, true);
 putenv('OFFICE_RUN_DIR=' . TESTS_RUN_DIR);
+// the home folder of every process a test starts: an empty one of the tests' own, never the real one (2026-12-08: a name with a
+// command in it and a quote taken away on purpose deleted a developer's home folder)
+@mkdir(TESTS_RUN_DIR . '/home', 0700);
+putenv('HOME=' . TESTS_RUN_DIR . '/home');
 putenv('OFFICE_TMP_DIR=' . TESTS_RUN_DIR . '/private-tmp');     // the office's private folder under /tmp: the tests' own too
 putenv('OFFICE_GDB_DIR=' . TESTS_RUN_DIR . '/gdb');            // Jack Streamer's gdb (jack-gdb.php): flash folder and RAM copy, the tests' own
 // Unraid's emcmd (it sends emhttpd a form — Jack Emby's «Switch the mover schedule off…») is never run by a test: any call
@@ -209,7 +213,7 @@ function testCron(): void
     foreach (['0 3 * * *', '*/15 * * * *', '0 3 * * 1-6', '5,35 2 1 */2 7', '0-5/2 3 * * *'] as $c) {
         check("cron valid: $c", cronValid($c));
     }
-    foreach (['61 3 * * *', '0 24 * * *', '0 3 0 * *', '0 3 * 13 *', '*/0 * * * *', '0 3 * * 8', '0 3 * *', '0 3 * * * rm -rf /', 'a b c d e'] as $c) {
+    foreach (['61 3 * * *', '0 24 * * *', '0 3 0 * *', '0 3 * 13 *', '*/0 * * * *', '0 3 * * 8', '0 3 * *', '0 3 * * * ls -d /', 'a b c d e'] as $c) {
         check("cron refused: $c", !cronValid($c));
     }
     $now = strtotime('2026-10-03 19:47:00');
@@ -3731,7 +3735,7 @@ function testJackLiveGdb(): void
     same('gdb string: every byte 0x00–0xff alone — \\\\, \\", below 0x20 and from 0x7f on as three octal digits, the rest as it is; decoded back exactly', [], $bad);
     $all = implode('', array_map('chr', range(0, 255)));
     $names = ['all bytes' => $all, 'quotes' => 'a "b" \'c\'', 'backslash' => 'a\\b\\\\', 'newline' => "a\nb\r\n", 'umlauts' => 'Grüße Ärger ö1', 'emoji' => '🎬 Film 😀',
-              'cjk' => '映画 千と千尋', 'invalid utf-8' => "\xff\xfe\xc3(", 'octal then digit' => "\x01" . '7' . "\xfc" . '123', 'shell' => "\$(rm -rf /) `x` ; & | < > * ? [ ] { } ( ) ~ ! % = #",
+              'cjk' => '映画 千と千尋', 'invalid utf-8' => "\xff\xfe\xc3(", 'octal then digit' => "\x01" . '7' . "\xfc" . '123', 'shell' => "\$(ls -d /) `x` ; & | < > * ? [ ] { } ( ) ~ ! % = #",
               'leading dash' => '-', 'trailing backslash' => 'x\\'];
     $round = [];
     foreach ($names as $k => $v) {
@@ -7215,7 +7219,7 @@ function testOfficeCron(): void
     officeJobSetSchedule('snapshots', null, $file, false);
     check('office cron: file gone when empty', !file_exists($file));
 
-    foreach (['0 3 * * * rm -rf /', '61 3 * * *'] as $bad) {
+    foreach (['0 3 * * * ls -d /', '61 3 * * *'] as $bad) {
         try {
             officeJobSetSchedule('backup', $bad, $file, false);
             check("office cron refuses $bad", false);
@@ -19683,7 +19687,7 @@ function testRestoreJobs(): void
     check('restore: a database name from the dump never goes to psql -d (a connection string there)',
         str_contains(rsDbScript('tables', ['type' => 'postgres']), 'PGDATABASE="$1"') && !str_contains(rsDbScript('tables', ['type' => 'postgres']), '-d '));
     try {
-        rsDbScript('play', ['type' => 'postgres', 'user_var' => 'HOME; rm -rf /', 'password_var' => '']);
+        rsDbScript('play', ['type' => 'postgres', 'user_var' => 'HOME; ls -d /', 'password_var' => '']);
         check('restore: a variable not on the list is refused', false);
     } catch (Problem) {
         check('restore: a variable not on the list is refused', true);
@@ -21648,7 +21652,7 @@ function testRestoreNextcloud(): void
     same('restore nextcloud: occ refuses — three tries, then a warning (never failed)', ['warning', 'nc_maintenance_failed', 3, 'Nextcloud is not installed'],
         [$r['state'], $r['note'] ?? null, count(preg_grep('/^exec /', file("$tmp/docker.calls"))), $r['detail'] ?? null]);
     @unlink("$tmp/docker.calls");
-    $j['steps'][$i]['user'] = 'www-data; rm -rf /';
+    $j['steps'][$i]['user'] = 'www-data; ls -d /';
     $r = rsStep($j, $i);
     same('restore nextcloud: a step of an odd shape runs nothing', ['warning', false], [$r['state'], is_file("$tmp/docker.calls")]);
 
@@ -25004,7 +25008,7 @@ function testWatchmanVuln(): void
     same('vuln curl: root\'s .curlrc never read (-q first) — the lists\' and the advisories\' fetches', [['curl', '-q'], ['curl', '-q']],
         [array_slice($args, 0, 2), array_slice(watchmanVulnGhsaCurl('https://api.github.com/repos/a/b/security-advisories', null), 0, 2)]);
     same('vuln curl: a Since that isn\'t a date — left out; an address that isn\'t https — refused', [false, 'bad_url'],
-        [in_array('If-Modified-Since: x"; rm -rf /', watchmanVulnCurl('https://example.org/', 1, 'x"; rm -rf /'), true), watchmanVulnGet('http://example.org/x', 1, null)['err']]);
+        [in_array('If-Modified-Since: x"; ls -d /', watchmanVulnCurl('https://example.org/', 1, 'x"; ls -d /'), true), watchmanVulnGet('http://example.org/x', 1, null)['err']]);
     same('vuln curl: its answer — body, code, Last-Modified; a failure', [[200, '{"a":1}', 'Fri, 20 Nov 2026 17:48:39 GMT', null], [0, '', null]],
         [array_values(watchmanVulnAnswer(0, "{\"a\":1}\n200\nFri, 20 Nov 2026 17:48:39 GMT")), array_slice(array_values(watchmanVulnAnswer(6, '', 'Could not resolve host')), 0, 3)]);
 
@@ -33358,7 +33362,7 @@ function testOnlyOfficeCron(): void
         ['30 3 * * * ' . officeJobCommand('backup'), '0 4 * * 1 ' . officeJobCommand('cleanup'), '0600'],
         [...$lines, sprintf('%04o', fileperms($file) & 0777)]);
     $refused = [];
-    foreach ([['x', '1 2 3 4 5'], ['backup', "30 3 * * *\n* * * * * /bin/true"], ['backup', '*/5 * * * * ; rm -rf /'], ['backup', '60 3 * * *'], ['backup', '30 3 * * * */tmp']] as [$job, $cron]) {
+    foreach ([['x', '1 2 3 4 5'], ['backup', "30 3 * * *\n* * * * * /bin/true"], ['backup', '*/5 * * * * ; ls -d /'], ['backup', '60 3 * * *'], ['backup', '30 3 * * * */tmp']] as [$job, $cron]) {
         try {
             officeJobSetSchedule($job, $cron, $file, false);
             $refused[] = 'written';
@@ -39058,7 +39062,7 @@ function testWatchmanNight(): void
         [watchmanStateFix(['syslog' => true]), watchmanStateFix(['syslog' => ['ino' => 1, 'size' => 2]])]);
     same('array events: only their shape, oldest first', [[5, 'x'], [[1700000000, 'stop'], [1700000100, 'start']]],
         [[5, 'x'], watchmanArrayEvents((function () use ($tmp): string {
-            file_put_contents("$tmp/ev", "1700000100 start\nrm -rf /\n1700000000 stop\n1700000000 stop now\n");
+            file_put_contents("$tmp/ev", "1700000100 start\nls -d /\n1700000000 stop\n1700000000 stop now\n");
             return "$tmp/ev";
         })())]);
 
@@ -40311,7 +40315,7 @@ function testWhereAfterWatchman(): void
 {
     same('wa cron: the program behind an interpreter, none for inline code or a name', ['/usr/local/x/run.php', '/a/b.sh', null, null, '/x'],
         [waCronProgram('/usr/bin/php -q /usr/local/x/run.php arg'), waCronProgram('nice -n 10 bash "/a/b.sh" x'),
-         waCronProgram("sh -c 'rm -rf /'"), waCronProgram('logger hello'), waCronProgram('timeout 60 LANG=C /x')]);
+         waCronProgram("sh -c 'ls -d /'"), waCronProgram('logger hello'), waCronProgram('timeout 60 LANG=C /x')]);
     $gone = fn (string $p) => false;
     same('wa cron: a program gone with its plugin (never under /mnt, never odd characters, never outside a plugin\'s folder)', ['vmbackup', 'oldplug', null, null, null],
         [waCronGone('/usr/local/emhttp/plugins/vmbackup/runscript.php', $gone), waCronGone('/boot/config/plugins/oldplug/x.sh', $gone),
@@ -47404,7 +47408,7 @@ function testPartnerSendBack(): void
     $r = $T('send-back share:appdata uso-backup-20261002-0200');
     same('ticket: send-back', [0, "SNAP:uso-backup-20261002-0200 whole\n"], [$r['exit'], explode('{', $r['raw'])[0]]);
     foreach (['status' => 'ticket_verb', 'recv share:appdata uso-backup-20261003-0200' => 'ticket_verb', 'resume share:appdata' => 'ticket_verb',
-              'list vm:Debian_VM' => 'unit_not_agreed', 'send-back vm:Debian_VM uso-backup-20261002-0200' => 'unit_not_agreed', 'rm -rf /' => 'malformed'] as $cmd => $why) {
+              'list vm:Debian_VM' => 'unit_not_agreed', 'send-back vm:Debian_VM uso-backup-20261002-0200' => 'unit_not_agreed', 'ls -d /' => 'malformed'] as $cmd => $why) {
         $r = $T($cmd);
         same("ticket: refused — $cmd", [true, $why], [$r['exit'] !== 0, array_merge($r['out'], $r['err'])[0]['why'] ?? $r['raw']]);
     }
@@ -61538,6 +61542,24 @@ function testJackByWords(): void
 }
 
 /**
+ * The names with a command in them that the tests hand to the code are harmless commands: a test of the quoting runs them in a
+ * real shell once the quoting is broken, on purpose or not. And the home folder is the tests' own.
+ */
+function testNothingDeadly(): void
+{
+    $bad = [];
+    foreach (array_merge(glob(__DIR__ . '/*.{php,js,mjs,sh}', GLOB_BRACE) ?: [], glob(__DIR__ . '/*/*.{php,js,mjs,sh}', GLOB_BRACE) ?: []) as $f) {
+        foreach (file($f) ?: [] as $i => $l) {
+            if (preg_match('#\brm\s+(?:-\S+\s+)*(?:/|~|\$\{?HOME\}?|\*|\.)/?\*?(?![\w.$/{*-]|\\\\\$)#', $l)) {
+                $bad[] = basename($f) . ':' . ($i + 1);
+            }
+        }
+    }
+    same('tests: no command in them deletes the root, the home folder or all of where it stands', [], $bad);
+    same('tests: the home folder is their own', [TESTS_RUN_DIR . '/home', TESTS_RUN_DIR . '/home'], [getenv('HOME'), trim((string) shell_exec('printf %s "$HOME"'))]);
+}
+
+/**
  * No run happens «at night» (the owner, 2026-10-16: a run is on schedule or started by hand — «night» is wrong, above all
  * for Jack Streamer): the texts of the desks that run things or talk about runs carry no night word in any language. Only
  * the Night Watchman keeps the night — his name inside another desk's text is taken out first, and his night shift's own
@@ -72697,7 +72719,7 @@ function testRestoreGapsAgent(): void
     same('gap 12: a boot pool asleep is never asked — said so, no count', [true, null, false], [$b['asleep'] ?? null, array_key_exists('count', (array) $b) ? $b['count'] : 'x', is_file("$tmp/zfs.asked")]);
     $GLOBALS['rs']['boot_ds'] = false;
     same('gap 12: a flash on a stick (no ZFS at /boot) — nothing to name', null, rsBootSnaps([]));
-    $GLOBALS['rs']['boot_ds'] = 'flash/boot; rm -rf /';
+    $GLOBALS['rs']['boot_ds'] = 'flash/boot; ls -d /';
     same('gap 12: a dataset name not in the shape of one — nothing', null, rsBootSnaps([]));
     $GLOBALS['rs'] = $keep;
     hardeningRm($tmp);
@@ -74289,7 +74311,7 @@ function testUsoNetJoin(): void
             }
         };
         same('USO network join: no secret — refused', 'usonet_key_missing', $refused([]));
-        $ref = $stash(['key' => 'not a key; rm -rf /']);
+        $ref = $stash(['key' => 'not a key; ls -d /']);
         same('USO network join: not a key — refused, and the secret file gone anyway', ['usonet_key_bad', false], [$refused(['secret_ref' => $ref]), file_exists("$inbox/$ref.secret")]);
         same('USO network join: a coordination server that is no URL — refused', 'usonet_control_bad',
             $refused(['secret_ref' => $stash(['key' => 'tskey-auth-kTest123-AbCdEfGhIjKlMnOp']), 'control' => 'http://a b/']));
@@ -80802,7 +80824,7 @@ $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlan
                       'testRestoreReviewPaths', 'testRestoreSharesTick', 'testBackupSharesTick', 'testBackupRunEnded', 'testRestoreGapsPage', 'testRestoreGapsAgent', 'testRestoreGapsSwap', 'testRestoreShareUnlisted', 'testRestoreGapsLibvirt', 'testRestoreReviewJob', 'testRestoreReviewForeign', 'testRestoreReviewPeek',
                       'testFlockShfs', 'testBackupOneMinute', 'testStrictSettings', 'testRestoreClientEcho', 'testWatchBookView', 'testWatchFilter', 'testWatchBookNoteSome', 'testWatchmanAtPlugin', 'testWatchmanAtLeft', 'testWatchmanBootNoise', 'testWatchmanAtOnce', 'testWatchmanAtTold', 'testWatchmanAtWhat', 'testParityWhy', 'testCleanupVolumes', 'testHiddenStoreroom', 'testFilterWords', 'testFilterBar', 'testOfficeJobScheduleNext', 'testBackupTiles', 'testBackupPartnerEta', 'testJackLastRunDuringRun', 'testJackListLost', 'testJackPoolTileBudget', 'testJackThemes', 'testSnapPoolSplit', 'testTruthRestPages', 'testSnapArrayDisks', 'testTilesMediaPages', 'testCleanupInUseLocked', 'testCleanupOrphanDatasets', 'testPlaceReadersNoSettings', 'testCleanupSnapOnly', 'testCleanupSnapKept', 'testCleanupDrillCopies', 'testStaleShares', 'testSkipPlaces', 'testCleanupSkipGreeting', 'testCleanupTiles', 'testRestoreTiles', 'testTilesConvention', 'testSections', 'testLights', 'testDeskPages', 'testScheduleTile', 'testTourSchedules', 'testUsoNetPin', 'testUsoNetRule', 'testUsoNetStatus', 'testFanboyLook'],
           'hardening' => ['testRequestTypes', 'testRunDirLeftovers', 'testRunDirCrashLoop', 'testRunDirLink', 'testRunDirBudget', 'testDeskLoadOrder', 'testRunDirAudit', 'testRunDirRunCap', 'testRunDirReport', 'testFirstHome', 'testSafeWrites', 'testAgentRestarted', 'testHeartbeat', 'testDoorbell', 'testAgentClock', 'testAgentZone', 'testAgentZoneChange', 'testHostAtRequeue', 'testHouseDockerSilent', 'testDockerBackLook', 'testDockerGeneration', 'testDockerOffSaid', 'testBackupTruthRest', 'testUncheckedIsNeither', 'testDoneOnlyWhenDone', 'testStaleSaid', 'testDockerGuard', 'testNotifyToldLately', 'testHostLaunchAtd', 'testCleanupStoreroomDisks', 'testCleanupPurgeEnds', 'testSnapshotRecord', 'testTrashManifest', 'testJackPaths', 'testAnchors', 'testUpdateClean', 'testOfficeReleaseNotes', 'testOfficeAutoUpdate', 'testAdvisorSecrets', 'testSupporterKeys', 'testPartnerDoor', 'testPartnerQuota', 'testPartnerAside', 'testReport', 'testReportImages', 'testReportDiagnostics', 'testReportSlots', 'testReportDiagScrub', 'testReportStatus', 'testReportWatch', 'testReportInbox', 'testRunnerNames', 'testSnapshotIds', 'testAgentHired', 'testSupporterClaim', 'testUsoNetKeys', 'testUsoNetScript', 'testUsoNetJoin', 'testHostShell', 'testOnlyOfficeCron'],
-          'strings' => ['testStrings', 'testUnraidWords', 'testNoNightWords'],
+          'strings' => ['testStrings', 'testUnraidWords', 'testNoNightWords', 'testNothingDeadly'],
           'fanboy' => ['testFanboyPublic', 'testFanboyMetrics', 'testCaretakerNewcomers', 'testFanboyNoWrite', 'testFanboyDetect', 'testFanboySituations', 'testFanboyIdentity', 'testFanboyReport', 'testFanboyHints', 'testFanboyPage',
                        'testFanboyWrite', 'testFanboyControl', 'testFanboyReadCadence', 'testFanboyAlarms', 'testFanboyForeignConfirm', 'testFanboyChipMissing', 'testFanboyBoards', 'testFanboySteps', 'testFanboyZones',
                        'testFanboyProcesses', 'testFanboyDrivers', 'testFanboyStopScripts', 'testFanboyState',
