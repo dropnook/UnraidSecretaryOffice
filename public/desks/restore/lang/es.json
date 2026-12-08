@@ -404,6 +404,7 @@
   "move.s7_part": "De estos recursos compartidos solo tienen copia fuera las siguientes apps y VM, nada más de lo que contienen:",
   "move.s7_part_row": "{share}: {names}",
   "move.s7_vms": "De estas VM no hay ninguna copia completa fuera de {name}:",
+  "move.s7_acl": "Las ACL y los atributos extendidos no están en Kopia. ¿Has definido alguno tú? Entonces defínelo otra vez.",
   "move.s7_none": "Cada recurso compartido y cada VM de {name} tiene una copia fuera.",
   "move.s7_unknown": "Lo que no vuelve lo veré solo cuando haya vuelto el lugar de las copias.",
   "move.s7_as_set": "Tal como {name} lo tenía configurado en su última copia ({when}) — lo que esa copia hizo de verdad no se sabe aquí.",

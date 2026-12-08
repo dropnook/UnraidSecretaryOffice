@@ -943,10 +943,12 @@ Office.copy = function copy(text) {
  *
  * command(o): one line that brings a folder back; o: client, root (null: a placeholder in angle brackets), source (below the
  * root), path (inside the source, '' = all of it), to (<share>/<path>), container, maps (share → its ⟦Container Path⟧,
- * default /restore/<share>), sparse (a VM's disk). A folder inside a source is fetched by the newest snapshot's ID: by the
- * source's name Kopia gives that folder itself root, r-xr-xr-x and 1970 instead of its own (0.23.1, tried on Unraid
- * 7.4.1) - an app that isn't root couldn't write into its data folder. Unraid's own jq reads the ID. It never overwrites and never deletes: Kopia's own flags make it stop when the target folder has something in it
- * (0.23.1, snapshot/restore/local_fs_output.go createDirectory()). Every name is one quoted word for the shell; one with a
+ * default /restore/<share>), sparse (a VM's disk). A folder inside a source is fetched by the snapshot's ID: by the source's
+ * name Kopia gives that folder itself root, r-xr-xr-x and 1970 instead of its own (0.23.1, tried on Unraid 7.4.1) - an app
+ * that isn't root couldn't write into its data folder. Unraid's own jq reads the ID, the newest snapshot's that is whole:
+ * `list --json` also has those that broke off (`incomplete`), the last one of a server that died in a backup; by a name
+ * Kopia leaves them out itself. It never overwrites and never deletes: Kopia's own flags make it stop when the target
+ * folder has something in it (0.23.1, snapshot/restore/local_fs_output.go createDirectory()). Every name is one quoted word for the shell; one with a
  * control character (no share or folder of Unraid's has one) gives null — then no command is shown.
  */
 const kbQuote = (s) => `'${String(s).replace(/'/g, "'\\''")}'`;
@@ -965,7 +967,7 @@ Office.kopiaBack = {
     // eslint-disable-next-line no-control-regex
     if (words.some((w) => /[\x00-\x1f\x7f]/.test(w)) || /(^|\/)\.\.(\/|$)/.test(`${o.source}/${words[3]}/${o.to}`)) return null;
     const kopia = `docker exec ${kbName(words[0])} kopia snapshot`;
-    const from = words[3] ? `"$(${kopia} list --json --max-results 1 ${kbQuote(words[1])} | jq -r '.[0].id')"${kbQuote(`/${words[3]}`)}` : kbQuote(words[1]);
+    const from = words[3] ? `"$(${kopia} list --json ${kbQuote(words[1])} | jq -r 'map(select(.incomplete | not))[-1].id')"${kbQuote(`/${words[3]}`)}` : kbQuote(words[1]);
     return `${kopia} restore --mode=local --no-overwrite-directories --no-overwrite-files --no-overwrite-symlinks${o.sparse ? ' --write-sparse-files' : ''} ${from} ${kbQuote(words[2])}`;
   },
   /** A command with its copy button; printed, it wraps */
@@ -1009,11 +1011,11 @@ Office.kopiaBack = {
       part('b', p('b_text'), paths, p('b_not_all'), p('b_first'), repo, p('b_apply')),
       part('c', p('c_text'), f.client ? p('c_client', { client: f.client }) : null, p('c_go'), this.trouble(f.fold, 'c', t('kback.c_new'), repo ? t('kback.c_no_dir') : null)),
       part('d', p('d_text'), this.code(this.list()), p('d_look', { share: place.share }), el('pre', 'code', `${ex.client}:${ex.root}/${place.share}`),
-        p('d_read', { root: ex.root, share: place.share }), place.known === false ? p('d_other') : null, p('d_own')),
+        p('d_read', { root: ex.root, share: place.share }), place.known === false ? p('d_other') : null, p('d_own'), p('d_broken')),
       part('e', p(known ? 'e_text' : 'e_text_unknown'), cmd ? this.code(cmd) : null,
-        place.split ? p('e_split', { share: place.share, dir: place.dir, parts: place.parts.join(', ') }) : null,
+        ...(place.split ? [p('e_split', { share: place.share, dir: place.dir, parts: place.parts.join(', ') }), p('spread')] : []),
         p('e_wait'), this.code('ls /mnt/user/UnraidSecretaryOffice/backup'), p('e_there'),
-        this.trouble(f.fold, 'e', t('kback.e_not_empty'), t('kback.e_nothing'), t('kback.e_no_data'), t('kback.e_no_entry', { dir: place.dir }))),
+        this.trouble(f.fold, 'e', t('kback.e_not_empty'), t('kback.e_nothing'), t('kback.e_no_data'), t('kback.e_no_entry', { dir: place.dir }), place.split ? null : t('kback.spread'))),
     ];
   },
   /** «What you need for it»: what this server knows, never a secret; null when it knows nothing */

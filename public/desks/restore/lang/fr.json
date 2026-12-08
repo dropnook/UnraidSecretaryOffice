@@ -404,6 +404,7 @@
   "move.s7_part": "De ces partages, seules les apps et VM suivantes ont une copie à l'extérieur, rien d'autre de leur contenu :",
   "move.s7_part_row": "{share} : {names}",
   "move.s7_vms": "Il n'y a pas de copie complète de ces VM hors de {name} :",
+  "move.s7_acl": "Les ACL et les attributs étendus ne sont pas dans Kopia. En as-tu défini toi-même ? Alors définis-les de nouveau.",
   "move.s7_none": "Chaque partage et chaque VM de {name} a une copie à l'extérieur.",
   "move.s7_unknown": "Ce qui ne revient pas, je le verrai seulement quand l'emplacement des sauvegardes sera revenu.",
   "move.s7_as_set": "Tels que {name} les avait réglés à sa dernière sauvegarde ({when}) — ce que cette sauvegarde a vraiment fait n'est pas connu ici.",

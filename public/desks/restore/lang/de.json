@@ -404,6 +404,7 @@
   "move.s7_part": "Aus diesen Shares haben nur die folgenden Apps und VMs eine Kopie ausserhalb, alles andere darin nicht:",
   "move.s7_part_row": "{share}: {names}",
   "move.s7_vms": "Von diesen VMs gibt es keine vollständige Kopie ausserhalb von {name}:",
+  "move.s7_acl": "ACLs und erweiterte Attribute sind nicht in Kopia. Hast du selbst welche gesetzt? Dann setz sie nochmals.",
   "move.s7_none": "Jeder Share und jede VM von {name} hat eine Kopie ausserhalb.",
   "move.s7_unknown": "Was nicht zurückkommt, sehe ich erst, wenn die Backup-Ablage zurück ist.",
   "move.s7_as_set": "So, wie {name} es beim letzten Backup ({when}) eingestellt hatte — was dieses Backup wirklich gemacht hat, ist hier nicht bekannt.",

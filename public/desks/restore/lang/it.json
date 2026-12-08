@@ -404,6 +404,7 @@
   "move.s7_part": "Di queste condivisioni hanno una copia fuori solo le app e le VM seguenti, nient'altro di ciò che contengono:",
   "move.s7_part_row": "{share}: {names}",
   "move.s7_vms": "Di queste VM non c'è una copia completa fuori da {name}:",
+  "move.s7_acl": "Le ACL e gli attributi estesi non sono in Kopia. Ne hai impostati tu? Allora impostali di nuovo.",
   "move.s7_none": "Ogni condivisione e ogni VM di {name} ha una copia fuori.",
   "move.s7_unknown": "Cosa non torna lo vedo solo quando il deposito dei backup è tornato.",
   "move.s7_as_set": "Come {name} li aveva impostati all'ultimo backup ({when}) — cosa quel backup abbia fatto davvero qui non si sa.",

@@ -1733,7 +1733,8 @@ function shareFirst(x) {
   b.append(...offsiteCommands(off), ...offsiteNeeds(off));
   say('ob.share_part');
   const one = T('ob.ph_folder');
-  b.append(...offsiteCommands([{ source: off[0].source, path: one, to: `${x.name}/${one}` }]), offsiteTrouble(`share:${x.name}`, off));
+  const single = [{ source: off[0].source, path: one, to: `${x.name}/${one}` }];
+  b.append(...offsiteCommands(single), offsiteTrouble(`share:${x.name}`, single));
   return b;
 }
 
@@ -2134,7 +2135,6 @@ function offsiteNeeds(parts) {
   if (!o.client || o.root === null || o.root === undefined) say('ob.placeholders');
   const paths = [...new Set(parts.map((p) => p.to.split('/')[0]))].filter((s) => !(o.maps || {})[s]).map((s) => `/restore/${s}`)
     .filter((p) => !Object.values(o.maps || {}).includes(p));        // a share Unraid takes only under another name: its path is there
-
   if (!o.container && state.docker === 'up') say('ob.no_kopia');
   else if (paths.length) say('ob.path', { paths: paths.join(', ') });
   if (o.container && !o.running) say('ob.stopped', { name: o.container });
@@ -2151,7 +2151,7 @@ function offsiteTrouble(key, parts) {
     const rel = own ? p.path.split('/').slice(1).join('/') : p.path;
     return T('ob.split', { share, on: on.join(', '), from: `/${p.path}`, to: [own ? `/${share}` : '', on[0], rel].join('/') });
   };
-  return Office.kopiaBack.trouble(fold, `row:${key}`, Office.t('kback.e_not_empty'), T('ob.nothing'), p ? split() : null, T('ob.no_data'));
+  return Office.kopiaBack.trouble(fold, `row:${key}`, Office.t('kback.e_not_empty'), T('ob.nothing'), ...(p ? [split(), Office.t('kback.spread')] : []), T('ob.no_data'));
 }
 
 function adviserLink() {
@@ -2674,6 +2674,7 @@ function moveSection() {
     f.lostShares.length ? [role('move.s7_shares', { name: old }), list(f.lostShares)] : null,
     f.partShares.length ? [role('move.s7_part'), list(f.partShares.map((x) => T('move.s7_part_row', { share: x.name, names: x.units.join(', ') })))] : null,
     f.lostVms.length ? [role('move.s7_vms', { name: old }), list(f.lostVms)] : null,
+    guide || others.length ? role('move.s7_acl') : null,
     f.asSet ? role('move.s7_as_set', { name: old, when: date(f.asSet.when) }) : null].flat());
   s.appendChild(box);
   return s;

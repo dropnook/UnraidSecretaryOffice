@@ -404,6 +404,7 @@
   "move.s7_part": "Of these shares only the following apps and VMs have a copy outside, nothing else in them does:",
   "move.s7_part_row": "{share}: {names}",
   "move.s7_vms": "There is no complete copy of these VMs outside {name}:",
+  "move.s7_acl": "ACLs and extended attributes aren't in Kopia. Did you set some yourself? Then set them again.",
   "move.s7_none": "Every share and VM of {name} has a copy outside.",
   "move.s7_unknown": "What doesn't come back I'll see only once the backup place is back.",
   "move.s7_as_set": "As {name} had it set at its last backup ({when}) — what that backup really made isn't known here.",

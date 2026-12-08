@@ -168,11 +168,13 @@ on it, they belong in your password manager. This is the same way with example v
      ```
      docker exec kopia kopia snapshot list --all --max-results 1
      ```
+
+     No copy under a line? Then the last one broke off. The commands take the last whole one.
    - **e) Fetch the backup place,** with what your line says before `/UnraidSecretaryOffice`. The command overwrites
      nothing and deletes nothing:
 
      ```
-     docker exec kopia kopia snapshot restore --mode=local --no-overwrite-directories --no-overwrite-files --no-overwrite-symlinks "$(docker exec kopia kopia snapshot list --json --max-results 1 'root@kopia:/uso/UnraidSecretaryOffice' | jq -r '.[0].id')"'/backup' '/restore/UnraidSecretaryOffice/backup'
+     docker exec kopia kopia snapshot restore --mode=local --no-overwrite-directories --no-overwrite-files --no-overwrite-symlinks "$(docker exec kopia kopia snapshot list --json 'root@kopia:/uso/UnraidSecretaryOffice' | jq -r 'map(select(.incomplete | not))[-1].id')"'/backup' '/restore/UnraidSecretaryOffice/backup'
      ```
 
      Was the backup place in another share? Then write `/<share>` instead of the first `/UnraidSecretaryOffice`, and
@@ -185,6 +187,7 @@ on it, they belong in your password manager. This is the same way with example v
 6. **Only now the backup.** Give Kopia its old path to read from again, with the same *Container Path* as before
    (`/uso` ← `/mnt/addons/UnraidSecretaryOffice/snapshots`, *Read Only - Slave*). Then Mr. Backupsy → *Set up…*.
 7. **What does not come back:** a share or VM with only local snapshots comes back empty. The section names them.
+   ACLs and extended attributes aren't in Kopia. Did you set some yourself? Then set them again.
 
 ## Partner offices
 
