@@ -3800,7 +3800,7 @@ unheld_say() {
         (( n > 5 )) && list+=" + $(( n - 5 ))"
         case "$r" in
             subvol)
-                t="Not in the backup, neither here nor offsite: $list - the folder is a btrfs subvolume, which a snapshot leaves out. To get it into the backup, shut down the VM or app that uses it, rename the folder and copy everything into a new one with the old name, on the same pool or disk. The copy may need as much room as the disk's full size. Then start the VM or app and run a backup. The old folder stays named here until it is deleted. Delete it only once everything is in the new one and the VM or app runs with it, a backup has run without errors, and the new one is named neither here nor in its share's details. The steps are in the help on Mr. Backupsy's page"
+                t="Not in the backup, neither here nor offsite: $list - the folder is a btrfs subvolume, which a snapshot leaves out. Copied into an ordinary folder, it gets into the backup - step by step on Mr. Backupsy's page, in 'How to read this page' under 'btrfs subvolumes'. Delete the old one only once you have ticked off everything there"
                 if [[ "$1" == "drift" ]]; then drift_add warn "$t" not_held_subvol "" list="$list"
                 else warn_code not_held_subvol "$t" list="$list"; fi ;;
         esac
