@@ -30,10 +30,13 @@
 # time. No noted file, one not found, or a sleeping disk that would have to be woken to look: in doubt it is held.
 #
 # The memory counts only on the server that wrote it: sign holds two short hashes, of the flash drive's GUID (var.ini
-# flashGUID) and of the mainboard's UUID (DMI product_uuid). Both survive an Unraid update, a new pool, new disks. One of
-# them different = another server (other hardware, or a new flash drive): the memory doesn't count there - the run goes on
-# with what is here, says so once if something of it isn't here, and writes its own. One that can't be read on either side
-# isn't compared; none to compare: it counts (held rather than lost).
+# flashGUID) and of the mainboard's UUID (DMI product_uuid). Both survive an Unraid update, a new pool, new disks. Another
+# server is one where both can be read, then and now, and BOTH differ: the memory doesn't count there - the run goes on with
+# what is here, says so once if something of it isn't here, and writes its own. One of them different is this server with a
+# new flash drive or mainboard - the very moment a disk isn't plugged in or a pool not imported: it counts. One that can't be
+# read (then or now; a board's placeholder is none) proves nothing: it counts too (a hold too many costs a click, going on
+# can cost every good state). Every run writes today's, also one that ends early (parts_sign_keep): a new flash drive and a
+# new mainboard one after the other stay this server.
 ###############################################################################
 
 PARTS_FILE="$UB_STATE/parts.json"
@@ -44,6 +47,7 @@ UB_DMI_UUID="${UB_DMI_UUID:-/sys/class/dmi/id/product_uuid}"
 # the memory (parts_load)
 declare -gA PM_SHARE=() PM_ON=() PM_G=() PM_S=() PM_PATH=() PM_DS=() PM_ACC=()
 PM_STATE="none"                             # none | ours | foreign
+PM_SIGN=""                                  # the memory's sign "flash|hw"
 # what is missing (parts_look)
 declare -ga PART_LIST=()                    # keys held, sorted
 declare -gA PART_KIND=() PART_WHY=() PART_NAME=()   # key -> base|ds, gone|unreadable|locked|unmounted, pool/disk or dataset
@@ -57,16 +61,24 @@ PARTS_FOREIGN=""                            # the pools and disks another server
 
 # parts_sign -> PS_FLASH, PS_HW: this server's sign ('' = can't be read)
 parts_sign() {
-    local v
+    local v h
     PS_FLASH=""; PS_HW=""
     v="$(sed -n 's/^flashGUID="\{0,1\}\([^"]*\)"\{0,1\}[[:space:]]*$/\1/p' "${UB_VAR_INI:-/var/local/emhttp/var.ini}" 2>/dev/null)"
     v="${v%%$'\n'*}"
     [[ -n "${v//[0-]/}" ]] && PS_FLASH="$(printf 'uso-flash %s' "${v,,}" | sha256sum | cut -c1-16)"
     v=""; [[ -r "$UB_DMI_UUID" ]] && { IFS= read -r v <"$UB_DMI_UUID"; } 2>/dev/null
     v="${v,,}"; v="${v//[[:space:]]/}"
-    # boards that were never given one: all 0, all f, the counting one of many cheap boards
-    case "$v" in 03000200-0400-0500-0006-000700080009|"") v="" ;; esac
-    [[ -n "${v//[0-]/}" && -n "${v//[f-]/}" ]] && PS_HW="$(printf 'uso-hw %s' "$v" | sha256sum | cut -c1-16)"
+    # boards that were never given one carry a placeholder, the same on many: no UUID at all ("Not Settable"), one byte over and
+    # over (all 0, all f), only 0 and f, the counting ones (in both byte orders) and a Dell without its service tag
+    [[ "$v" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || v=""
+    case "$v" in
+        03000200-0400-0500-0006-000700080009|00020003-0004-0005-0006-000700080009) v="" ;;
+        00010203-0405-0607-0809-0a0b0c0d0e0f|03020100-0504-0706-0809-0a0b0c0d0e0f) v="" ;;
+        12345678-1234-5678-90ab-cddeefaabbcc|78563412-3412-7856-90ab-cddeefaabbcc) v="" ;;
+        4c4c4544-0000-2010-8020-80c04f202020) v="" ;;
+    esac
+    h="${v//-/}"
+    [[ -n "${h//[0f]/}" && -n "${h//${h:0:2}/}" ]] && PS_HW="$(printf 'uso-hw %s' "$v" | sha256sum | cut -c1-16)"
     return 0
 }
 
@@ -87,7 +99,7 @@ select(type == "object" and .v == 1 and (.shares | type) == "object")
   (.accepted? // {} | objects | to_entries[] | select((.key | test("^ds:[0-9]+$")) and (.value | num)) | ["A", .key, (.value | floor | tostring)] | join("\u001f"))'
 parts_load() {
     local t a b c d e out
-    PM_SHARE=(); PM_ON=(); PM_G=(); PM_S=(); PM_PATH=(); PM_DS=(); PM_ACC=(); PM_STATE="none"
+    PM_SHARE=(); PM_ON=(); PM_G=(); PM_S=(); PM_PATH=(); PM_DS=(); PM_ACC=(); PM_STATE="none"; PM_SIGN=""
     parts_sign
     [[ -f "$PARTS_FILE" && ! -L "$PARTS_FILE" ]] || return 0
     out="$(jq -r "$PARTS_READ_JQ" "$PARTS_FILE" 2>/dev/null)" || out=""
@@ -95,7 +107,8 @@ parts_load() {
     PM_STATE="ours"
     while IFS=$'\x1f' read -r t a b c d e; do
         case "$t" in
-            H) if [[ ( -n "$a" && -n "$PS_FLASH" && "$a" != "$PS_FLASH" ) || ( -n "$b" && -n "$PS_HW" && "$b" != "$PS_HW" ) ]]; then PM_STATE="foreign"; fi ;;
+            H) PM_SIGN="$a|$b"
+               if [[ -n "$a" && -n "$PS_FLASH" && "$a" != "$PS_FLASH" && -n "$b" && -n "$PS_HW" && "$b" != "$PS_HW" ]]; then PM_STATE="foreign"; fi ;;
             S) PM_SHARE[$a]=1 ;;
             B) PM_ON[$a$'\x1f'$b]="$c"; PM_G[$a$'\x1f'$b]="$d" ;;
             F) PM_S[$a$'\x1f'$b]+="$c"$'\x1f'"$d"$'\x1f'"$e"$'\n' ;;
@@ -104,6 +117,18 @@ parts_load() {
             A) PM_ACC[$a]="$b" ;;
         esac
     done <<<"$out"
+    return 0
+}
+
+# parts_sign_keep - our memory with another sign than today's (a new flash drive or mainboard): today's at once, not only at
+#   the end of a run that may end early (the backup place away, no room) - the other one may be next
+parts_sign_keep() {
+    local tmp="$UB_STATE/.parts.json.$$"
+    [[ "$PM_STATE" == "ours" && "$PM_SIGN" != "$PS_FLASH|$PS_HW" ]] || return 0
+    if jq -c --arg flash "$PS_FLASH" --arg hw "$PS_HW" '.sign = {flash: $flash, hw: $hw}' "$PARTS_FILE" >"$tmp" 2>/dev/null && [[ -s "$tmp" ]]; then
+        chmod 600 "$tmp"; mv -f "$tmp" "$PARTS_FILE"
+    fi
+    rm -f "$tmp"
     return 0
 }
 
@@ -498,9 +523,10 @@ parts_say() {
     done
     for k in "${!PART_OK[@]}"; do log "  ${PART_NAME[$k]} is not mounted - you said that's intended: the backup goes on without it (until it is mounted again)"; done
     if [[ -n "$PARTS_FOREIGN" && "${UB_MODE:-backup}" == "backup" ]]; then
-        warn_code part_other_server "The backup's notes were written on another server (or with another flash drive) and name pools or disks that aren't here: $PARTS_FOREIGN - the backup goes on with what is here, from now on with notes of its own" parts="$PARTS_FOREIGN"
+        warn_code part_other_server "The backup's notes were written on another server and name pools or disks that aren't here: $PARTS_FOREIGN - the backup goes on with what is here, from now on with notes of its own" parts="$PARTS_FOREIGN"
     fi
     if [[ "${DRY:-0}" != "1" ]] && [[ "${UB_MODE:-}" == "backup" || "${UB_MODE:-}" == "check" ]]; then parts_held_write; fi
+    [[ "${UB_MODE:-}" == "backup" && "${DRY:-0}" != "1" ]] && parts_sign_keep
     if [[ "${UB_MODE:-}" == "backup" ]] && parts_place; then
         die_code place_part_missing "The backup place '$DUMPS_SHARE' isn't there: ${PART_NAME[$PT_KEY]} is missing or not mounted - nothing was stopped, nothing backed up. Bring it back, or choose another place in Mr. Backupsy's setup" \
             share="$DUMPS_SHARE" part="${PART_NAME[$PT_KEY]}"

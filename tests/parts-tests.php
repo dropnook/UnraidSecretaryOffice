@@ -578,41 +578,21 @@ function testPartsNotStopped(): void
     [, $out] = $run();
     same('not stopped: a disk\'s files on another disk now', [$ok, '2', ['disk2']], [$errs(), $last('plain'), array_keys($notes()['shares']['plain']['on'] ?? [])], $out);
 
-    // --- another server: the notes (and settings.ini) of an old one
+    // --- another server: the notes (and settings.ini) of an old one - both signs are others
     $f['away']('birch');
     $st->flash = 'ABCD-5583-0000-1234567890AB';
+    $st->hw = '00000000-0000-0000-0000-ac1f6b012345';
     [, $out] = $run();
-    same('new server: another flash drive - the old server\'s notes don\'t stop it: one warning that names what isn\'t here, the rest backed up',
+    same('new server: another flash drive and another mainboard - the old server\'s notes don\'t stop it: one warning that names what isn\'t here, the rest backed up',
         [['warnings', 0, 1, ['part_other_server birch']], '4', []], [$errs(), $last('two'), $f['held']()], $out);
     [, $out] = $run();
     same('new server: said once - the next run has notes of its own', $ok, $errs(), $out);
     $f['back']('birch');
     $run();
-    $f['away']('birch');
-    $st->hw = '00000000-0000-0000-0000-ac1f6b012345';
-    [, $out] = $run();
-    same('new server: other hardware, the same flash drive - the same', ['warnings', 0, 1, ['part_other_server birch']], $errs(), $out);
-    $f['back']('birch');
-    $run();
     $st->flash = 'EEEE-5583-0000-1234567890AB';
+    $st->hw = '00000000-0000-0000-0000-ac1f6b999999';
     [, $out] = $run();
     same('new server: everything the notes name is here too - not a word', $ok, $errs(), $out);
-    // a sign that can't be read isn't compared; none at all: the notes count - held rather than lost
-    $f['away']('birch');
-    $held = fn () => [$errs()[0], $errs()[3]];
-    $want = ['errors', ['part_gone birch: two']];
-    $hw = $st->hw;
-    $st->hw = 'ffffffff-ffff-ffff-ffff-ffffffffffff';
-    $run();
-    $a = $held();
-    $st->hw = '';
-    $st->flash = '';
-    $run();
-    $b = $held();
-    $st->hw = $hw;
-    $run();
-    same('sign: the mainboard\'s can\'t be read (or is none), the flash drive\'s fits - it counts; neither can be read - it counts; the mainboard\'s alone fits - it counts',
-        [$want, $want, $want], [$a, $b, $held()]);
     same('not stopped: the tests\' clock knew every date call', '', testsClockUnsupported($f['clock']));
     exec('rm -rf ' . escapeshellarg($tmp));
 }
@@ -940,5 +920,81 @@ function testPartsNet(): void
     testsClockRun($clock);
     [, $out] = $run();
     same('net: an empty state of another run - not said by this one', ['ok', 0, 0, []], $errs(), $out);
+    exec('rm -rf ' . escapeshellarg($f['tmp']));
+}
+
+/** The same server with a new flash drive, a new mainboard, both one after the other: the notes count, what is missing is held.
+ *  Only both signs readable and both different are another server */
+function testPartsSign(): void
+{
+    if (posix_getuid() !== 0) {
+        check('parts sign: backup.sh runs as root only — not run here', true);
+        return;
+    }
+    $f = partsFixture('sign');
+    ['run' => $run, 'errs' => $errs, 'notes' => $notes, 'data' => $data, 'st' => $st, 'env' => $env, 'write' => $write] = $f;
+    $ok = ['ok', 0, 0, []];
+    $held = ['errors', 1, 0, ['part_gone hazel: two']];
+    $sign = fn () => $notes()['sign'] ?? null;
+    $run();
+    $s0 = $sign();
+    // the stick replaced, a pool not imported the same day; then the board; a run in between each time
+    $f['away']('hazel');
+    $st->flash = 'ABCD-5583-0000-1234567890AB';
+    [, $out] = $run();
+    $s1 = $sign();
+    same('sign: a new flash drive, a pool missing the same day - held; the notes carry today\'s sign', [$held, true, true], [$errs(), $s1['flash'] !== $s0['flash'], $s1['hw'] === $s0['hw']], $out);
+    $st->hw = '00000000-0000-0000-0000-ac1f6b012345';
+    [, $out] = $run();
+    $s2 = $sign();
+    same('sign: … then a new mainboard, the pool still missing - held: nothing of the first day\'s signs is left', [$held, true, true], [$errs(), $s2['flash'] === $s1['flash'], $s2['hw'] !== $s0['hw']], $out);
+    $f['back']('hazel');
+    [, $out] = $run();
+    same('sign: … the pool back - goes on by itself', $ok, $errs(), $out);
+    // the run between the two ends early (the backup place is away): today's sign is noted all the same
+    $f['lock']('maple/UnraidSecretaryOffice');
+    $f['away']('hazel');
+    $st->hw = '4c4c4544-0042-3510-8054-b4c04f564231';
+    [, $out] = $run();
+    $a = $f['status']()['message'] ?? null;
+    $f['unlock']('maple/UnraidSecretaryOffice');
+    $st->flash = '0781-5583-0000-00000000BEEF';
+    [, $out2] = $run();
+    same('sign: a new mainboard, the run ends early - then a new flash drive: still this server, held', ['place_part_missing', $held], [$a, $errs()], $out . $out2);
+    // a dry run notes nothing
+    $m = md5_file("$data/state/parts.json");
+    $flash = $st->flash;
+    $st->flash = 'ABCD-5583-0000-1234567890AB';
+    $run('--dry-run');
+    same('sign: a dry run writes no sign', $m, md5_file("$data/state/parts.json"));
+    $st->flash = $flash;
+
+    // the decision for every pair of signs, and what is a sign at all
+    $write();
+    $sh = function (string $code) use ($env): string {
+        [, $o, $e] = runEnv(['bash', '-c', 'source ' . escapeshellarg(OFFICE_DIR . '/backup/lib/common.sh') . " >/dev/null 2>&1; $code"], $env, 60);
+        return trim($o . $e);
+    };
+    $load = function (string $was, string $now) use ($sh): string {
+        [$a, $b] = explode(' ', $was . ' ');
+        [$c, $d] = explode(' ', $now . ' ');
+        return $sh("PARTS_FILE=\$(mktemp); printf '%s' '" . json_encode(['v' => 1, 'sign' => ['flash' => trim($a, '-'), 'hw' => trim($b, '-')], 'shares' => ['two' => ['on' => new stdClass()]]])
+            . "' >\"\$PARTS_FILE\"; parts_sign() { PS_FLASH='" . trim($c, '-') . "'; PS_HW='" . trim($d, '-') . "'; }; parts_load; echo \"\$PM_STATE\"; rm -f \"\$PARTS_FILE\"");
+    };
+    $got = [];
+    foreach (['f1 h1' => 'ours', 'f2 h1' => 'ours', 'f1 h2' => 'ours', 'f2 h2' => 'foreign', '- h2' => 'ours', 'f2 -' => 'ours', '- -' => 'ours'] as $now => $want) {
+        $got["$now"] = [$want, $load('f1 h1', $now)];
+    }
+    $got['was - h1, f2 h2'] = ['ours', $load('- h1', 'f2 h2')];
+    $got['was f1 -, f2 h2'] = ['ours', $load('f1 -', 'f2 h2')];
+    same('sign: another server only when both can be read, then and now, and both differ', [], array_filter($got, fn ($g) => $g[0] !== $g[1]));
+    $uuid = fn (string $u) => $sh("UB_DMI_UUID=\$(mktemp); printf '%s\\n' " . escapeshellarg($u) . ' >"$UB_DMI_UUID"; parts_sign; echo "[$PS_HW]"; rm -f "$UB_DMI_UUID"');
+    $bad = array_filter(['', '00000000-0000-0000-0000-000000000000', 'FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF', '00000000-0000-0000-FFFF-FFFFFFFFFFFF', '03000200-0400-0500-0006-000700080009',
+        '00020003-0004-0005-0006-000700080009', '00010203-0405-0607-0809-0A0B0C0D0E0F', '12345678-1234-5678-90ab-cddeefaabbcc', '4C4C4544-0000-2010-8020-80C04F202020',
+        '11111111-1111-1111-1111-111111111111', 'FEFEFEFE-FEFE-FEFE-FEFE-FEFEFEFEFEFE', 'Not Settable', 'To be filled by O.E.M.', '12345'], fn ($u) => $uuid($u) !== '[]');
+    same('sign: a board\'s placeholder is no sign - it can\'t be read, it never fits', [], array_values($bad));
+    $real = array_map($uuid, ['4C4C4544-0042-3510-8054-B4C04F564231', '4c4c4544-0042-3510-8054-b4c04f564231', '00000000-0000-0000-0000-ac1f6b012345', '03000200-0400-0500-0006-000700080010']);
+    check('sign: a real one is (also with many zeros), in either case of letters the same', count(array_unique($real)) === 3 && $real[0] === $real[1] && !preg_grep('/^\[[0-9a-f]{16}\]$/', $real, PREG_GREP_INVERT), json_encode($real));
+    same('sign: the tests\' clock knew every date call', '', testsClockUnsupported($f['clock']));
     exec('rm -rf ' . escapeshellarg($f['tmp']));
 }

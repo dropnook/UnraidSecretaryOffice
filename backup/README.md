@@ -403,7 +403,7 @@ A dataset that is locked (its key not loaded) or not mounted shows as an empty f
 
 **Gone for good** (a pool or disk taken out of Unraid, a dataset that stays locked): «That's intended…» at the error on Mr. Backupsy's page, or `backup.sh --part-accept=<key>`. From then on the backup goes on without this part; older backups with it age out as usual.
 
-**Another server:** the notes count only on the server that wrote them — they carry a short hash of the flash drive's GUID and one of the mainboard's UUID. One of them different: the run warns once when the notes name pools or disks that aren't here (`part_other_server`), goes on with what is here and writes its own. One that can't be read (some boards have no UUID of their own) isn't compared; with none to compare the notes count.
+**Another server:** the notes count only on the server that wrote them — they carry a short hash of the flash drive's GUID and one of the mainboard's UUID. Only when both can be read, then and now, and **both** differ is it another server: the run warns once when the notes name pools or disks that aren't here (`part_other_server`), goes on with what is here and writes its own. A new flash drive or a new mainboard alone is still the same server, and what is missing is held — that is the very moment a disk isn't plugged in or a pool isn't imported. One that can't be read (some boards carry only a placeholder instead of a UUID) proves nothing: the notes count. Every run writes the signs of that day, so both can be replaced one after the other, with a run in between.
 
 ### How a share is mounted
 

@@ -2134,7 +2134,7 @@
   "warn_code.part_unmounted": "Sin copia: {sources}. El dataset {part} no está montado. Las copias anteriores se quedan. Móntalo, y la próxima copia sigue sola.",
   "warn_code.part_gone": "Sin copia: {sources}. {part} no está; hasta ahora una parte estaba allí. Las copias anteriores se quedan. Cuando vuelva, la próxima copia sigue sola.",
   "warn_code.part_unreadable": "Sin copia: {sources}. {part} no se puede leer. Las copias anteriores se quedan. Cuando se pueda leer de nuevo, la próxima copia sigue sola.",
-  "warn_code.part_other_server": "Las notas de la copia vienen de otro servidor o de otro flash y nombran pools o discos que aquí no están: {parts}. La copia siguió con lo que hay aquí.",
+  "warn_code.part_other_server": "Las notas de la copia vienen de otro servidor y nombran pools o discos que aquí no están: {parts}. La copia siguió con lo que hay aquí.",
   "warn_code.source_now_empty": "Sin un solo archivo en esta copia, aunque la anterior tenía: {sources}. Si lo vaciaste tú, no hay nada que hacer. Si no, mira dónde están los archivos: las copias anteriores aún los tienen.",
   "warn_code.kopia_stalled": "El almacenamiento fuera de casa no acepta nada desde el {since}. La subida de {name} por Kopia se terminó tras {minutes} min sin avance. Las instantáneas locales y los paquetes están hechos.",
   "warn_code.flash_never_policy": "La instantánea de la flash no se subió: Kopia no aceptó la regla que mantiene {file} fuera de su fuente, y ese archivo está en la instantánea. Nunca sale del servidor. El registro del motor dice qué respondió Kopia; la configuración de Kopia o la próxima ejecución vuelve a poner la regla. El archivo de la flash en el lugar de copias deja fuera el archivo como siempre.",
