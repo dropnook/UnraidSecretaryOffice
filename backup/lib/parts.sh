@@ -63,6 +63,8 @@ declare -gA PARTS_COPY=()                   # guid of an unmounted dataset that 
 declare -gA PARTS_ON=()                     # datasets mounted now (parts_unmounted)
 declare -gA PARTS_AT=()                     # mount points with the dataset they belong to mounted: nothing is missing there
 declare -gA PARTS_LEFT=()                   # datasets not mounted whose mount point is one of those (a copy): nothing to wait for, nothing thinned
+declare -gA PARTS_OUT=()                    # datasets not mounted that are nobody's loss: a VM's left out, a copy, what Mr. Restori put aside (parts_look)
+declare -gA PARTS_NET_SAID=()               # sources parts_net named in this run
 
 # parts_load -> the memory into PM_*; PM_STATE
 PARTS_READ_JQ='
@@ -318,7 +320,7 @@ parts_look() {
     local -a paths=() excl=() locs=() keys=() vmon=()
     local -A cand=() off=() offds=() md=() dg=() have=() pool=()
     PART_LIST=(); PART_KIND=(); PART_WHY=(); PART_NAME=(); PART_IN=(); PART_OK=(); PART_DS=(); PART_SHARE=(); PART_ITEM=(); PART_SRC=(); PART_PKG=()
-    PARTS_COPY=(); PARTS_ID=()
+    PARTS_COPY=(); PARTS_ID=(); PARTS_OUT=()
     parts_load
     parts_unmounted
     while IFS= read -r s; do [[ -n "$s" ]] && share_name_ok "$s" && md[$s]="$(share_mode "$s")"; done < <(cfg_names share)
@@ -372,18 +374,18 @@ parts_look() {
             s="$PR_S"; b="$PR_B"; rel="$PR_R"
             [[ -n "${INV_BASE_PATH[$b]:-}" && "${md[$s]:-off}" != "off" ]] || continue
             ub_prune_own "$ds" || continue       # a partner's copy here, the storeroom
-            [[ "/$ds/" =~ \.(aside|putback)-[0-9]{8}-[0-9]{6}/ ]] && continue       # what Mr. Restori put aside
+            [[ "/$ds/" =~ \.(aside|putback)-[0-9]{8}-[0-9]{6}/ ]] && { PARTS_OUT[$ds]=1; continue; }       # what Mr. Restori put aside
             mapfile -t excl < <(cfg_list "share|$s|exclude_dataset")
             in_list "$ds" "${excl[@]}" || _parent_excluded "$ds" "${excl[@]}" && continue
-            parts_vm_off && continue
+            parts_vm_off && { PARTS_OUT[$ds]=1; continue; }
             g="${dg[$ds]:-${ZDS_GUID[$ds]:-}}"; [[ "$g" =~ ^[0-9]+$ ]] || continue
             # backed up before? the memory, the share's id, or a snapshot of the engine's on it
             if [[ -z "${PM_DS[$g]:-}" && "$(parts_cfg "share|$s|id")" != "zfs:$g" ]]; then
-                parts_copy "$ds" && continue
+                parts_copy "$ds" && { PARTS_OUT[$ds]=1; continue; }
                 if [[ -z "${PM_COPY[$g]:-}" ]]; then
                     own="$(zfs list -H -t snapshot -o name -s creation -d 1 "$ds" 2>/dev/null | snap_filter)"
                     [[ -n "$own" ]] || continue
-                    parts_copy "$ds" "${own##*$'\n'}" && continue
+                    parts_copy "$ds" "${own##*$'\n'}" && { PARTS_OUT[$ds]=1; continue; }
                 fi
             fi
             cand[$ds]="$s"$'\x1f'"$b"$'\x1f'"$rel"$'\x1f'"$g"
@@ -431,8 +433,9 @@ parts_look() {
         done
         while IFS=$'\x1f' read -r s b rel; do
             [[ -n "$s" ]] || continue
-            # a folder in the share that its own source doesn't hold (left out by a rule, an app's or VM's own): not the share
-            if [[ -n "$rel" && "${md[$s]:-}" == "kopia" ]] && is_yes "${KOPIA_ENABLED:-no}"; then
+            # a folder in the share that its own source doesn't hold (left out by a rule, an app's or VM's own): not the share. 2.93: the same on
+            # an unencrypted USB disk and every other target (copies_any), also without «main»
+            if [[ -n "$rel" && "${md[$s]:-}" == "kopia" ]] && copies_any; then
                 cover=""
                 for l in "${!items[@]}"; do
                     while IFS='|' read -r sh p; do [[ "$sh" == "$s" && ( "$rel" == "$p" || "$rel" == "$p/"* ) ]] && cover=1; done < <(kopia_item_parts "${l%%:*}" "${l#*:}" "-")
@@ -889,7 +892,8 @@ parts_net() {
         | group_by(.source.path)[] | sort_by(.startTime // "") | select(length > 1)
         | select((.[-1].description // "" | tostring | endswith($run)) and .[-1].rootEntry.summ.files == 0 and all(.[:-1][]; .rootEntry.summ.files > 0))
         | .[-1].source.path | split("/")[-1] | select(test("[\u0000-\u001f]") | not)' 2>/dev/null)" || names=""
-    while IFS= read -r n; do [[ -n "$n" ]] && out+="${out:+, }$n"; done <<<"$names"
+    # 2.93: the same source is empty on every Kopia target - said once a run
+    while IFS= read -r n; do [[ -n "$n" && -z "${PARTS_NET_SAID[$n]:-}" ]] && { PARTS_NET_SAID[$n]=1; out+="${out:+, }$n"; }; done <<<"$names"
     [[ -n "$out" ]] && warn_code source_now_empty "Without a single file in this backup, the one before had some: $out - meant so: nothing to do; else look where the files are, the earlier backups still have them" sources="$out"
     return 0
 }

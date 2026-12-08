@@ -1,7 +1,7 @@
 #!/bin/bash
 ###############################################################################
 # unraid-backup - setup.sh                        Version 2.93 - 2026-12-08
-#   2.93 (no change here: lib/files.sh, backup.sh)
+#   2.93 The plan, Apply and --check know the extra targets before they look for missing parts (setup_targets)
 #   2.92 An unencrypted USB disk alone takes the shares in mode kopia too (kopia_copies)
 #   2.91 No change here (backup.sh: a USB target's disk gone while Kopia uploads ends that upload)
 #   2.90 The backup place's Kopia policy leaves out this server's working data (lib/common.sh kopia_place_rules, through
@@ -750,6 +750,7 @@ TXT
     inv_scan; parts_zfs_whole
     docker_load
     vm_load
+    setup_targets                        # 2.93: what a part is missing of is asked for every target (copies_any)
     parts_look_old                       # 2.87: what is missing keeps its entry, where it lay and its folders
     down_load
     apps_gone_drop
@@ -1138,9 +1139,10 @@ share_pool_check() {
 # (2.92) a whole unencrypted USB disk: its units are the same.
 # targets.ini is read once (targets_load: never fails, no file = no targets)
 SETUP_TGT_READ=""
+setup_targets() { [[ -n "$SETUP_TGT_READ" ]] || { targets_load; SETUP_TGT_READ=1; }; return 0; }
 kopia_copies() {
     is_yes "$KOPIA_ENABLED" && return 0
-    [[ -n "$SETUP_TGT_READ" ]] || { targets_load; SETUP_TGT_READ=1; }
+    setup_targets
     (( ${TGT_KOPIA_N:-0} + ${TGT_FILES_N:-0} > 0 )) && return 0
     local id
     for id in "${TGT_IDS[@]}"; do
@@ -3035,6 +3037,7 @@ summary() {
 run_check() {
     hdr "Check against settings.ini"
     load_settings || { bad "settings.ini is missing - run setup.sh without --check first"; return 1; }
+    setup_targets                        # 2.93: the plan and the drift ask for every target (copies_any), as a run does
     inv_scan; parts_zfs_whole; docker_load; vm_load; parts_look; plan_build
     drift_check_settings
     drift_check_shares

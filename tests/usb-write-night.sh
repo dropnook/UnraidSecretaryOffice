@@ -12,7 +12,7 @@ export UB_TGT_UUID_DIR="$T/by-uuid" UB_TGT_ID_DIR="$T/by-id" UB_TGT_ROOT="$T/tar
 export UB_ARRAY_LOOK="${UB_ARRAY_LOOK:-1}" UB_TGT_GONE_CONFIRM="${UB_TGT_GONE_CONFIRM:-2}" UB_FILES_ROOM="${UB_FILES_ROOM:-8388608}" UB_FILES_WAIT="${UB_FILES_WAIT:-3}" UB_TGT_MIN_FREE_PCT="${UB_TGT_MIN_FREE_PCT:-2}"
 source "$E/lib/common.sh" || exit 9
 LOG_FILE="$T/log"; UB_MODE=backup; DRY=0; SKIPK=0
-for f in umount_tree stage_ready ro_bind share_mount_points item_pkg target_place_missing array_stop_check array_stop_abort; do
+for f in umount_tree stage_ready ro_bind share_mount_points child_in_gap item_pkg target_place_missing array_stop_check array_stop_abort; do
     eval "$(awk -v f="$f" 'index($0, f "()") == 1 { on = 1 } on { print } on && (/^}/ || /^[a-z_]+\(\) .*}$/) { exit }' "$E/backup.sh")"
 done
 status_write() { :; }
@@ -21,7 +21,7 @@ TS="$RUN"; STARTED_AT="$(date -d "${RUN:0:8} ${RUN:9:2}:${RUN:11:2}" +%s)"; [[ "
 load_settings >/dev/null 2>&1; apply_settings >/dev/null 2>&1; targets_load
 MOUNT_ROOT="$T/snapshots"; MIN_FREE_GB=0
 declare -a PKG_APPS=() PKG_VMS=(); declare -A PKG_APP_NAME=() PKG_VM_NAME=() SHARE_MOUNTED=() ZFS_FAILED=()
-PLAN_KOPIA=(); PLAN_KITEMS=(); PLAN_FLASH="${FLASH:-off}"; PLAN_TGT_PLACE=""; SNAPS_AT="$STARTED_AT"
+PLAN_KOPIA=(); PLAN_KITEMS=(); PLAN_MOUNT=(); PLAN_FLASH="${FLASH:-off}"; PLAN_TGT_PLACE=""; SNAPS_AT="$STARTED_AT"
 ID=a0000001; TGT_OK[$ID]=yes; TGT_ORDER=( "$ID" )
 boom() {
     [[ "$1" != "power" ]] || /usr/sbin/xfs_io -x -c 'shutdown' "$T/targets/$ID" 2>/dev/null || xfs_io -x -c 'shutdown' "$T/targets/$ID"
@@ -35,9 +35,10 @@ for w in ${SHARES:-}; do
     IFS='|' read -r s bases how <<<"$w"; s="${s//%/ }"; IFS=, read -r -a bb <<<"$bases"
     INV_LOCS[$s]=""
     for b in "${bb[@]}"; do
-        INV_BASE_PATH[$b]="$T/src/$b"; INV_LOCS[$s]+="$b|zfs||"$'\n'
+        INV_BASE_PATH[$b]="$T/src/$b"; in_list "$b" "${INV_BASES[@]}" || INV_BASES+=( "$b" )
         d="$MOUNT_ROOT/$s"; [[ "$how" != "split" ]] || d+="/$b"
         from="$T/src/$b/$s"; INV_BASE_FS[$b]="$(stat -f -c %T "$T/src/$b")"; INV_BASE_SRC[$b]="$(findmnt -rno SOURCE "$T/src/$b")"
+        if [[ "${INV_BASE_FS[$b]}" == "btrfs" ]]; then INV_LOCS[$s]+="$b|btrfs|$T/src/$b|$s"$'\n'; else INV_LOCS[$s]+="$b|zfs||"$'\n'; fi
         # a base on a real btrfs: read from a real snapshot of it; on ZFS: the plan's child datasets are those that are mounted
         if [[ "${INV_BASE_FS[$b]}" == "btrfs" && "$how" != "live" ]]; then
             [[ -d "$T/src/$b/.snap/$RUN" ]] || { mkdir -p "$T/src/$b/.snap"; btrfs subvolume snapshot -r "$T/src/$b" "$T/src/$b/.snap/$RUN" >/dev/null || exit 9; }
@@ -50,7 +51,7 @@ for w in ${SHARES:-}; do
     while IFS='|' read -r b _ m; do
         [[ -z "$m" ]] || { [[ "$how" == "split" ]] && d="$MOUNT_ROOT/$s/$b" || d="$MOUNT_ROOT/$s"; mount --bind "$m" "$d/${m#"$T/src/$b/$s"/}" || exit 9; }
     done <<<"${INV_CHILDREN[$s]:-}"
-    SHARE_MOUNTED[$s]="$how"
+    SHARE_MOUNTED[$s]="$how"; PLAN_MOUNT+=( "$s" ); INV_SHARES+=( "$s" ); INV_METHOD[$s]="snap"; [[ "$how" != "live" ]] || INV_METHOD[$s]="live"
     if [[ "$(share_mode "$s")" == "kopia" ]]; then PLAN_KOPIA+=( "$s" ); elif [[ "$s" == "${DUMPS_SHARE:-}" ]]; then PLAN_TGT_PLACE="$s"; fi
 done
 [[ "$PLAN_FLASH" != "snapshot" ]] || { mkdir -p "$MOUNT_ROOT/$FLASH_SOURCE_NAME" && mount --bind "$T/src/flash" "$MOUNT_ROOT/$FLASH_SOURCE_NAME"; }

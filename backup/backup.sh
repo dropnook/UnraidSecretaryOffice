@@ -766,6 +766,7 @@ if [[ "$UB_MODE" == "part_look" ]]; then
     exec 9>>"$UB_STATE/lock"
     { flock -n 9 && flock -u 9; } || { jq -nc '{ok: false, why: "busy"}'; exit 0; }
     load_settings >/dev/null 2>&1 || { jq -nc '{ok: false, why: "no_settings"}'; exit 0; }
+    targets_load
     parts_relook
     exit 0
 fi
@@ -4751,9 +4752,10 @@ parts_plan
 asleep_plan
 
 # --- Extra targets (2.87): the backup place goes to every one of them, whatever its share's mode (its pool is never left
-# out asleep); «main» keeps its rule (the place only with mode = kopia, else the drift place_not_kopia)
+# out asleep); «main» keeps its rule (the place only with mode = kopia, else the drift place_not_kopia). Not when a part of its share is
+# missing: parts_plan took it out, for every target (an unencrypted disk names it as held, files_order_held)
 PLAN_TGT_PLACE=""
-if targets_any_ok && [[ -n "$DUMPS_SHARE" && -z "$DUMPS_PROBLEM" ]] && ! in_list "$DUMPS_SHARE" "${PLAN_KOPIA[@]}"; then
+if targets_any_ok && [[ -n "$DUMPS_SHARE" && -z "$DUMPS_PROBLEM" && -z "${PART_SHARE[$DUMPS_SHARE]:-}" ]] && ! in_list "$DUMPS_SHARE" "${PLAN_KOPIA[@]}"; then
     PLAN_TGT_PLACE="$DUMPS_SHARE"
     in_list "$DUMPS_SHARE" "${PLAN_MOUNT[@]}" || PLAN_MOUNT+=( "$DUMPS_SHARE" )
 fi

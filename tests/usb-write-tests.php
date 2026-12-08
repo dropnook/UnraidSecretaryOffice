@@ -1798,7 +1798,7 @@ function testUsbWriteNewDisk(): void
         [['held', 'part_missing', 'disk1'], ['held', 'part_missing', 'disk1'], [], ['ok', null, null], 'warnings'], [$last('Shares/Fotos'), $last('Apps/db'), $r['codes'], $last('Shares/Zwei'), $r['result']], $w->log);
     $w->same('usb write: ... parts.sh', $s);
     $r = $w->night($parts('[UnraidSecretaryOffice]=base:disk1', '') . 'PLAN_KITEMS=( "app|db|db" );', [], $all);
-    same('usb write: ... it holds the backup place: an app waits too, its package lies there', ['held', 'part_missing', 'disk1'], $last('Apps/db'), $w->log);
+    same('usb write: ... it holds the backup place\'s share: that waits, an app with nothing missing doesn\'t (as in Kopia)', [['held', 'part_missing', 'disk1'], ['ok', null, null]], [$last('Shares/UnraidSecretaryOffice'), $last('Apps/db')], $w->log);
     $n1 = count($w->unit('Shares/Fotos')['states']);
     $cfg('Fotos', 'only');
     $w->disks(['disk1' => 'Unmountable: Wrong or no file system', 'disk2' => 'Mounted']);
@@ -2462,7 +2462,7 @@ function testUsbWriteRun(): void
     $last = array_column($w->json('states.json')['units'] ?? [], 'last', 'dir')['Shares/Fotos'] ?? [];
     same('usb run: a share emptied - the disk waits for it, its newest state stays the newest', ['held', 'empty', $was], [$last['result'] ?? null, $last['code'] ?? null, end($now)], $o);
     $bad = [];
-    foreach (['Fotos', 'empty:', 'empty:/etc', 'empty:../x', 'empty:a//b', "empty:a\nb", 'base:', 'base:a/b', "base:a\nb", 'ds:12'] as $k) {
+    foreach (['Fotos', 'empty:', 'empty:/etc', 'empty:../x', 'empty:a//b', "empty:a\nb", 'base:', 'base:a/b', "base:a\nb", 'ds:', 'ds:1x', 'sub:x'] as $k) {
         [$j] = $forget(escapeshellarg("--part-accept=$k"));
         $bad[$k] = $j['why'] ?? $j;
     }
