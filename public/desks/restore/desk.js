@@ -419,7 +419,9 @@ function notices() {
   else if (state.place.asleep) callout(T('notice.asleep', { path: state.place.base }), false);
   else if (!state.place.found) callout(T('notice.no_packages', { path: state.place.base }), false);
   // B42: Mr. Backupsy's settings are gone — the place as his last runs had it (agent: rsPlaceShare())
-  if (e.found && state.place.base && state.place.from && state.place.from !== 'settings') callout(T('notice.settings_gone', { path: state.place.base }), true);
+  // never set up here, only packages in the office's share (a new server, fetched back from offsite): that — nothing is «gone»
+  if (e.found && state.place.base && state.place.from === 'packages') callout(T('notice.found_new', { path: state.place.base }), true);
+  else if (e.found && state.place.base && state.place.from && state.place.from !== 'settings') callout(T('notice.settings_gone', { path: state.place.base }), true);
   if (state.place.target) callout(T('notice.place_target', { name: state.place.target.name, from: state.place.target.from, when: date(state.place.target.time), path: state.place.base }), false);
   if (state.place.partner) callout(T('notice.place_partner', { name: state.place.partner.name, when: date(state.place.partner.time), path: state.place.base }), false);
   // a restore going on: no banner — its run card stands in the row's place (placeRunCard())
@@ -1841,7 +1843,7 @@ function kopiaSection() {
   const k = kopia();
   const s = sectionBox(T('kopia'), T('kopia_sub'), { place: 'kopia' });
   if (!k.enabled) {
-    s.appendChild(el('p', 'callout', T('kg.off')));
+    s.appendChild(el('p', 'callout', T(engine().settings === false ? 'kg.unset' : 'kg.off')));
     const link = adviserLink();
     if (link) s.appendChild(link);
     targetsBlock(s);
@@ -2277,7 +2279,8 @@ function keptMoments(p, u) {
 
 // ------------------------------------------------------------------ the flash (2026-10-25: a user couldn't find its archive)
 /** How Mr. Backupsy keeps the flash: tar (an archive in the backup place), snapshot (a boot pool's snapshots), off */
-const flashMode = () => ((state.flash_backup || {}).mode || (state.engine || {}).flash || 'off');
+// (found without a setup, on a new server: the archive that lies there, whatever the mode was)
+const flashMode = () => (state.flash && (state.place || {}).from === 'packages' ? 'tar' : (state.flash_backup || {}).mode || (state.engine || {}).flash || 'off');
 
 /**
  * «The flash»: the newest archive — when, how big, where it lives (here, offsite with the place's share, at a partner in the
@@ -2506,7 +2509,8 @@ function ticketBlock(box, p) {
  * What this server's shares and VMs leave on a new one. Here (settings of its own): what its backups made — a share or
  * VM comes back when a copy lives outside (offsite after a Kopia copy, a partner's newest copy, or what a partner keeps
  * of it); else it «comes back empty». On a new server that pulled the gone one's backup place (no settings here): its
- * shares as that server had them set (state.server.set — settings, said so), a restore ticket's units counting as kept.
+ * shares as that server had them set (state.server.set — settings, said so), a restore ticket's units and a VM's own
+ * offsite source (set.vm_kopia) counting as kept.
  * The backup place and the office's own share are step 3, never in the list.
  */
 function moveFacts() {
@@ -2528,7 +2532,7 @@ function moveFacts() {
   return {
     shares: set.shares.map((x) => x.name), kopia: !!set.kopia, asSet: { name: set.host || '?', when: state.run_time },
     lostShares: set.shares.filter((x) => x.name !== set.place && x.name !== 'UnraidSecretaryOffice' && !kept(x)).map((x) => x.name),
-    lostVms: vms().filter((v) => !(set.vm_partner || []).includes(v.name) && !ticket.has(`vm:${v.name}`)
+    lostVms: vms().filter((v) => !(set.vm_partner || []).includes(v.name) && !(set.vm_kopia || []).includes(v.name) && !ticket.has(`vm:${v.name}`)
       && !(v.folders || []).some((f) => kept(byName.get(f.share)))).map((v) => v.name),
   };
 }
@@ -2565,7 +2569,8 @@ function moveSection() {
     f.kopia ? kopiaRootNote() : null, f.kopia ? adviserLink() : null,
     state.place.target ? role('move.s3_target_done', { name: state.place.target.name, when: date(state.place.target.time) }) : role('move.s3_target'));
   partners().filter((p) => p.kind === 'ticket').forEach((p) => ticketBlock(box, p));
-  step(T('move.s4'), T('move.s4_text'));
+  // without a setup here he can't look into Kopia: the data from offsite comes back there
+  step(T('move.s4'), T('move.s4_text'), e.settings === false && f.kopia ? role('kg.unset') : null);
   const lost = f.lostShares.length || f.lostVms.length;
   step(T('move.s5'), T(lost ? 'move.s5_text' : 'move.s5_none', { name: f.asSet ? f.asSet.name : state.host || '?' }),
     f.asSet ? role('move.s5_as_set', { name: f.asSet.name, when: date(f.asSet.when) }) : null,

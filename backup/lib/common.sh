@@ -189,6 +189,7 @@ warn_as() {
 # Create the data folder and lock it (0700: the office reads it through its
 # agent as root)
 ub_data_dirs() {
+    parts_data_away && { echo "The data folder $UB_DATA belongs on the dataset $PART_BELOW, which is not mounted - nothing is written below it" >&2; return 1; }   # 2.87
     mkdir -p "$UB_STATE" "$UB_LOGS" || return 1      # dumps: in their own backup share (dumps_share), never here
     chmod 700 "$UB_DATA" 2>/dev/null
     return 0
@@ -345,6 +346,9 @@ FUTURE_PID=""; FUTURE_TMP=""; KOPIA_LIST_TMP=""
 UB_NOTIFY_HOME="${UB_NOTIFY_HOME-$(ub_is_plugin && echo /var/run/unraid-secretary-office)}"
 # shellcheck source=lib/notifygate.sh
 source "$UB_DIR/lib/notifygate.sh" 2>/dev/null || true
+# 2.87: a part of a source that isn't there tonight - held instead of backed up without it
+# shellcheck source=lib/parts.sh
+source "$UB_DIR/lib/parts.sh" || { echo "lib/parts.sh is missing next to common.sh"; exit 1; }
 ub_centre_decides() { # the Team Lead's settings are there (notify.cfg): they decide what goes, not notify_success
     [[ -n "${UB_NOTIFY_HOME:-}" ]] && declare -F ung_cfg_read >/dev/null && ung_cfg_read "$UB_NOTIFY_HOME/notify.cfg"
 }
@@ -972,7 +976,7 @@ matches_any() { # matches_any <value> <glob...>
 
 # --- Mount table -----------------------------------------------------------
 declare -ga MT_TARGET=() MT_SOURCE=() MT_FSTYPE=() MT_OPTS=()
-declare -gA MT_SET=()
+declare -gA MT_SET=() MT_ZFS=()     # target -> its last mount's index; target -> the datasets mounted right there, one per line, whatever lies on top
 # Test helper: UB_TEST_FSMAP = file with lines "target type source"; overrides
 # type and source of these mounts (trial run without real ZFS/btrfs)
 declare -gA _FSMAP_T=() _FSMAP_S=()
@@ -980,16 +984,20 @@ if [[ -n "${UB_TEST_FSMAP:-}" && -r "${UB_TEST_FSMAP}" ]]; then
     while read -r _a _b _c; do [[ -n "$_a" ]] && { _FSMAP_T[$_a]="$_b"; _FSMAP_S[$_a]="$_c"; }; done <"$UB_TEST_FSMAP"
 fi
 mounts_load() {
-    MT_TARGET=(); MT_SOURCE=(); MT_FSTYPE=(); MT_OPTS=(); MT_SET=()
+    MT_TARGET=(); MT_SOURCE=(); MT_FSTYPE=(); MT_OPTS=(); MT_SET=(); MT_ZFS=()
     local src tgt fs opts rest MI
     while read -r src tgt fs opts rest; do
         mi_unescape "$src"; src="$MI"
         mi_unescape "$tgt"; tgt="$MI"
         if [[ -n "${_FSMAP_T[$tgt]:-}" ]]; then fs="${_FSMAP_T[$tgt]}"; src="${_FSMAP_S[$tgt]}"; fi
         MT_SET[$tgt]=${#MT_TARGET[@]}
+        [[ "$fs" == "zfs" ]] && MT_ZFS[$tgt]+="$src"$'\n'
         MT_SOURCE+=( "$src" ); MT_TARGET+=( "$tgt" ); MT_FSTYPE+=( "$fs" ); MT_OPTS+=( "$opts" )
     done <"$UB_MOUNTS_FILE"
 }
+
+# mounted_at <dataset> <path>  -> 0 when that very dataset is mounted right there (something else may lie on top)
+mounted_at() { [[ $'\n'"${MT_ZFS[$2]:-}" == *$'\n'"$1"$'\n'* ]]; }
 
 # mount_of <path>  -> MO_IDX = index of the mount the path lies on
 MO_IDX=-1
@@ -1016,15 +1024,26 @@ mounts_below() {
 # --- ZFS datasets (one single zfs call) --------------------------------------
 declare -gA ZDS_MP=() ZDS_CAN=() ZDS_GUID=() ZDS_REF=() ZDS_KEY=()
 HAVE_ZFS="no"
+ZFS_BAD=""                  # a pool of which `zfs list` didn't say everything: nothing may be decided from this inventory
 zfs_load() {
-    ZDS_MP=(); ZDS_CAN=(); ZDS_GUID=(); ZDS_REF=(); ZDS_KEY=()
+    ZDS_MP=(); ZDS_CAN=(); ZDS_GUID=(); ZDS_REF=(); ZDS_KEY=(); ZFS_BAD=""
     command -v zfs >/dev/null 2>&1 || { HAVE_ZFS="no"; return 0; }
     HAVE_ZFS="yes"
-    local n mp can guid ref ks
+    local n mp can guid ref ks out rc i d
+    out="$(zfs list -H -p -t filesystem -o name,mountpoint,canmount,guid,referenced,keystatus 2>/dev/null)"; rc=$?
     while IFS=$'\t' read -r n mp can guid ref ks; do
         [[ -z "$n" ]] && continue
         ZDS_MP[$n]="$mp"; ZDS_CAN[$n]="$can"; ZDS_GUID[$n]="$guid"; ZDS_REF[$n]="$ref"; ZDS_KEY[$n]="$ks"
-    done < <(zfs list -H -p -t filesystem -o name,mountpoint,canmount,guid,referenced,keystatus 2>/dev/null)
+    done <<<"$out"
+    # 2.87: the list is whole? Not when a dataset is mounted below /mnt and isn't in it, or zfs failed while a pool is imported
+    for i in "${!MT_TARGET[@]}"; do
+        [[ "${MT_FSTYPE[$i]}" == "zfs" && "${MT_TARGET[$i]}" == "$UB_MNT"/* && "${MT_SOURCE[$i]}" != *@* && -z "${ZDS_GUID[${MT_SOURCE[$i]}]:-}" ]] \
+            && { ZFS_BAD="${MT_SOURCE[$i]%%/*}"; return 0; }
+    done
+    (( rc )) || return 0
+    d="${UB_ZFS_KSTAT:-}"; [[ -z "$d" && "$UB_MNT" == /mnt ]] && d=/proc/spl/kstat/zfs
+    [[ -n "$d" ]] && for i in "$d"/*/; do [[ -d "$i" ]] && { i="${i%/}"; ZFS_BAD="${i##*/}"; return 0; }; done
+    return 0
 }
 
 # --- Bases (pools and array disks) and shares --------------------------------
@@ -1049,6 +1068,7 @@ declare -gA INV_LOCS=() INV_CHILDREN=() INV_METHOD=() INV_LAYOUT=() INV_ID=() IN
 inv_scan() {
     mounts_load
     zfs_load
+    [[ -n "$ZFS_BAD" ]] && { sleep "${UB_ZFS_WAIT:-5}"; mounts_load; zfs_load; }      # 2.87: busy for a moment, or a dataset just destroyed
     INV_BASES=(); INV_SHARES=()
     INV_BASE_PATH=(); INV_BASE_FS=(); INV_BASE_KIND=(); INV_BASE_SRC=()
     INV_LOCS=(); INV_CHILDREN=(); INV_METHOD=(); INV_LAYOUT=(); INV_ID=(); INV_GB=(); INV_BYTES=(); INV_NOTE=()
@@ -1159,7 +1179,7 @@ inv_scan() {
                     [[ "$cmp" == "$p/"* ]] || continue
                     [[ "${ZDS_CAN[$ds]}" == "on" ]] || continue
                     [[ "${ZDS_KEY[$ds]}" == "unavailable" ]] && continue
-                    [[ -n "${MT_SET[$cmp]+x}" ]] || continue      # not mounted
+                    mounted_at "$ds" "$cmp" || continue           # not mounted (2.87: itself - not a copy whose mount point is the original's)
                     INV_CHILDREN[$s]+="$b|$ds|$cmp"$'\n'
                     refsum+=$(( ${ZDS_REF[$ds]:-0} ))
                     anychild=1
@@ -1568,6 +1588,8 @@ is_kopia_image() { [[ "${1,,}" == *kopia* ]]; }
 #   VM_DISKS[n]          lines "target|source|base|fs|dataset|share" (device=disk only)
 #   VM_SNAP[n]           yes = every disk lies on ZFS or btrfs; otherwise the reason:
 #                        block (a whole device) | live (no snapshots there) | missing | none (no disk)
+#   VM_SUBVOL[n]         (2.86.3) lines "base|folder from there": the btrfs subvolumes its disks lie in, empty in the disk's
+#                        snapshot. Only for what is said (vm_unheld, vm_in_snap): how the VM is treated goes by VM_SNAP
 #   VM_OWN_DS[n]         its own datasets, one per line - empty if a disk shares its dataset
 #                        with the share or another VM (then it can't be left out or kept apart)
 #   VM_BYTES[n]          what its disk files take on their pool or disk (allocated blocks - a sparse
@@ -1577,20 +1599,32 @@ is_kopia_image() { [[ "${1,,}" == *kopia* ]]; }
 #                        2.26 the Kopia order goes by it (on 2026-10-07 a 1.6 TB vdisk holding 21 GB
 #                        cost Kopia 2 TB of reading: the holes come as zeros); the setup's plan carries both
 declare -ga VM_NAMES=()
-declare -gA VM_STATE=() VM_AUTOSTART=() VM_AGENT=() VM_HOSTDEV=() VM_TPM=() VM_DISKS=() VM_SNAP=() VM_OWN_DS=() VM_BYTES=() VM_APPARENT=()
+declare -gA VM_STATE=() VM_AUTOSTART=() VM_AGENT=() VM_HOSTDEV=() VM_TPM=() VM_DISKS=() VM_SNAP=() VM_OWN_DS=() VM_BYTES=() VM_APPARENT=() VM_SUBVOL=()
 VM_SERVICE="no"
 VM_SHUTDOWN_TIMEOUT="${UB_VM_SHUTDOWN_TIMEOUT:-300}"   # from the request; backup.sh waits for it before anything stops (2.22)
 VM_SHUTDOWN_RETRY="${UB_VM_SHUTDOWN_RETRY:-60}"     # the shutdown request again every so many seconds (Windows swallows the first one)
 
+# btrfs_subvol_above <file> <base's path>  -> the uppermost folder above it (from the base) that is a subvolume of its own
+#   (inode 256); 1 when none is. Only the folders on the way to a file just looked at: nothing more is woken
+btrfs_subvol_above() {
+    local d="${1%/*}" base="$2" l top=""
+    local -a dirs=()
+    [[ -n "$base" ]] || return 1
+    while [[ "$d" == "$base"/* ]]; do dirs+=( "$d" ); d="${d%/*}"; done
+    (( ${#dirs[@]} )) || return 1
+    while IFS= read -r l; do [[ "${l%% *}" == 256 ]] && top="${l#* }"; done < <(stat -c '%i %n' -- "${dirs[@]}" 2>/dev/null)
+    [[ -n "$top" ]] && printf '%s' "${top#"$base"/}"
+}
+
 vm_load() {
-    VM_NAMES=(); VM_STATE=(); VM_AUTOSTART=(); VM_AGENT=(); VM_HOSTDEV=(); VM_TPM=(); VM_DISKS=(); VM_SNAP=(); VM_OWN_DS=(); VM_BYTES=(); VM_APPARENT=()
+    VM_NAMES=(); VM_STATE=(); VM_AUTOSTART=(); VM_AGENT=(); VM_HOSTDEV=(); VM_TPM=(); VM_DISKS=(); VM_SNAP=(); VM_OWN_DS=(); VM_BYTES=(); VM_APPARENT=(); VM_SUBVOL=()
     VM_SERVICE="no"
     command -v virsh >/dev/null 2>&1 || return 0
     local names
     names="$(timeout 20 virsh list --all --name 2>/dev/null)" || return 0
     VM_SERVICE="yes"
     mapfile -t VM_NAMES < <(sed '/^[[:space:]]*$/d' <<<"$names")
-    local n xml type dev target src p b fs ds share snap blk bsz app
+    local n xml type dev target src p b fs ds share snap blk bsz app sub
     local -A ds_users=()
     for n in "${VM_NAMES[@]}"; do
         VM_STATE[$n]="$(timeout 10 virsh domstate "$n" 2>/dev/null | head -1)"
@@ -1637,7 +1671,9 @@ vm_load() {
                     fs="${MT_FSTYPE[$MO_IDX]:-}"
                     case "$fs" in
                         zfs)   ds="${MT_SOURCE[$MO_IDX]}" ;;
-                        btrfs) ;;
+                        btrfs) if sub="$(btrfs_subvol_above "$p" "${INV_BASE_PATH[$b]:-}")"; then
+                                   VM_SUBVOL[$n]+="$b|$sub"$'\n'
+                               fi ;;
                         *)     [[ "$snap" == "yes" ]] && snap="live" ;;
                     esac
                 fi
@@ -1679,6 +1715,18 @@ vm_snapshotted() {
         esac
     done <<<"${VM_DISKS[$n]}"
     return 0
+}
+# vm_in_snap <name>  -> 0 when the snapshots of this run really have all of its disks (vm_snapshotted, and none of them in a btrfs
+#   subvolume): what the status says. Pausing and shutting down go by vm_snapshotted, as before 2.86.3
+vm_in_snap() { [[ -z "${VM_SUBVOL[$1]:-}" ]] && vm_snapshotted "$1"; }
+# vm_unheld <name>  -> 0 when a disk of it is not in the backup, because its folder is a btrfs subvolume (not for a share that is
+#   off, nor for one Kopia reads live - the share itself a subvolume -: Kopia has the disk)
+vm_unheld() {
+    local l p
+    while IFS= read -r l; do
+        p="${l#*|}"; [[ "$p" == */* ]] && unheld_meant "${l%%|*}" "${p%%/*}" && return 0
+    done <<<"${VM_SUBVOL[$1]:-}"
+    return 1
 }
 # vm_on_btrfs <name>  -> 0 when one of its disks lies on btrfs (released after the btrfs snapshots)
 vm_on_btrfs() { local t s b fs r; while IFS='|' read -r t s b fs r; do [[ "$fs" == "btrfs" ]] && return 0; done <<<"${VM_DISKS[$1]:-}"; return 1; }
@@ -1780,6 +1828,7 @@ plan_build() {
     # VMs with datasets of their own: left out (mode = off) or kept by their own retention
     local -A vm_excl=() vm_ret=()
     local vn
+    local -a out=() out_mp=()
     for vn in "${VM_NAMES[@]}"; do
         while IFS= read -r ds; do
             [[ -z "$ds" ]] && continue
@@ -1814,14 +1863,21 @@ plan_build() {
                     ;;
             esac
         done <<<"${INV_LOCS[$s]}"
+        # left out on purpose: what the user said, a VM set to off with a dataset of its own, Ms. Dustdevil's storeroom (datasets put
+        # away as <storeroom>-<stamp>-<name>: .UnraidSecretaryOffice-trash, hidden since 2.36, and its old name) - and, since 2.87,
+        # everything inside such a one, by its name and by where it is mounted: the share's snapshot has no place for it. Not what is
+        # inside a VM's dataset: that can be the pool's root (domains a plain folder there), and then the whole pool is inside. It
+        # keeps its local snapshot, with a warning when the share goes up without it (backup.sh child_in_gap)
+        out=( "${excl[@]}" ); out_mp=()
         while IFS='|' read -r b ds mp; do
-            [[ -z "$ds" ]] && continue
-            # Ms. Dustdevil's storeroom (datasets put away as <storeroom>-<stamp>-<name>) is never backed up - the
-            # storeroom .UnraidSecretaryOffice-trash (hidden since 2.36) and its old name _UnraidSecretaryOffice-trash
-            if in_list "$ds" "${excl[@]}" || _parent_excluded "$ds" "${excl[@]}" || [[ -n "${vm_excl[$ds]:-}" ]] \
-               || ub_storeroom "${ds##*/}"; then
-                PLAN_EXCL[$ds]=1; continue
-            fi
+            [[ -n "$ds" ]] || continue
+            if in_list "$ds" "${excl[@]}" || _in_storeroom "$ds"; then out+=( "$ds" ); out_mp+=( "$mp" )
+            elif [[ -z "${vm_excl[$ds]:-}" ]]; then continue; fi
+            PLAN_EXCL[$ds]=1
+        done <<<"${INV_CHILDREN[$s]}"
+        while IFS='|' read -r b ds mp; do
+            [[ -n "$ds" && -z "${PLAN_EXCL[$ds]:-}" ]] || continue
+            if _parent_excluded "$ds" "${out[@]}" || _parent_excluded "$mp" "${out_mp[@]}"; then PLAN_EXCL[$ds]=1; continue; fi
             if [[ -z "${seen_ds[$ds]:-}" ]]; then seen_ds[$ds]=1; PLAN_ZFS+=( "$ds" ); PLAN_ZFS_RET[$ds]="$ret"
             else PLAN_ZFS_RET[$ds]="$(_ret_max "${PLAN_ZFS_RET[$ds]}" "$ret")"; fi
         done <<<"${INV_CHILDREN[$s]}"
@@ -1855,7 +1911,12 @@ plan_build() {
     done
 }
 
-_parent_excluded() { # does the dataset lie below an excluded one?
+_in_storeroom() { # is the dataset in Ms. Dustdevil's storeroom, or inside one that is?
+    local p="$1/" c
+    while [[ "$p" == */* ]]; do c="${p%%/*}"; p="${p#*/}"; ub_storeroom "$c" && return 0; done
+    return 1
+}
+_parent_excluded() { # does the dataset (or folder) lie below an excluded one? Whole parts of the name: a/bc is not below a/b
     local ds="$1"; shift
     local e; for e in "$@"; do [[ -n "$e" && "$ds" == "$e/"* ]] && return 0; done; return 1
 }
@@ -2099,7 +2160,8 @@ kopia_status_load() {
 
 kopia_policies_load() {
     KP_JSON="$(kopia_x policy list --json 2>/dev/null)"
-    jq -e 'type=="array"' >/dev/null 2>&1 <<<"$KP_JSON" || KP_JSON="[]"
+    KP_LISTED=yes
+    jq -e 'type=="array"' >/dev/null 2>&1 <<<"$KP_JSON" || { KP_JSON="[]"; KP_LISTED=no; }
 }
 
 # The size each source is expected to have, from Kopia (since 2.25, for the Kopia order: kopia_order) -> KSIZE[<container
@@ -2165,6 +2227,8 @@ kopia_count_load() {
          else error("no list") end' 2>/dev/null <<<"$js")" || return 1
     [[ "$c" =~ ^([0-9]+)\ ([0-9]+)$ ]] || return 1
     KC_SNAPS="${BASH_REMATCH[1]}"; KC_SOURCES="${BASH_REMATCH[2]}"
+    [[ "${1:-}" == "run" ]] && parts_net <<<"$js"        # 2.87: only the run's count after its upload
+    return 0
 }
 # kopia_count_json <by> - the record as one line of JSON (what kopia_count_load found)
 # 2.89: path_host - «main»'s filesystem repository's folder on the server (kopia_main_host_path), "" when it isn't one or
@@ -2178,7 +2242,7 @@ kopia_count_json() {
 }
 # kopia_count_save <by> - counted anew and kept (a new file + mv); Kopia not answering leaves the last record as it is
 kopia_count_save() {
-    kopia_count_load || { log "  Kopia's snapshots not counted (it didn't answer) - the last count stays"; return 0; }
+    kopia_count_load "$1" || { log "  Kopia's snapshots not counted (it didn't answer) - the last count stays"; return 0; }
     local tmp="${KOPIA_STATE:-$UB_STATE}/.kopia-count.json.$$"
     if kopia_count_json "$1" >"$tmp" 2>/dev/null; then chmod 600 "$tmp"; mv -f "$tmp" "$KC_FILE"; else rm -f "$tmp"; fi
     return 0
@@ -2848,8 +2912,8 @@ kopia_rule_lines() {
 }
 # kopia_own_ignores <kind> <name>  -> the user's own rules as the source needs them now
 kopia_own_ignores() { kopia_rule_lines "$1" "$2" now | LC_ALL=C sed $'s/^[^\x1f]*\x1f//'; return 0; }
-# kopia_global_split_ignores <share>  -> the global rules ([kopia] ignore, on <mount_root>, inherited) that are read
-# from a source's top, per base for a share put together split - as written they match nothing there either
+# kopia_global_split_ignores <share>  -> the global rules ([kopia] ignore, on <mount_root>) that are read from a source's
+# top, per base for a share put together split - as written they match nothing there either
 kopia_global_split_ignores_of() { # <share> <global rule>
     [[ "$(share_layout "$1")" == "split" ]] && rule_anchored "$2" && rule_for_layout "$1" "$2" | grep -Fxv -- "$2"
     return 0
@@ -2884,7 +2948,8 @@ kopia_engine_ignores() { kopia_derived_ignores "$1"; kopia_place_ignores "$1"; }
 # per base, and the engine's own (kopia_engine_ignores)
 kopia_layout_ignores() { [[ "$1" == "share" ]] || return 0; kopia_global_split_ignores "$2"; kopia_engine_ignores "$2"; }
 # kopia_stale_ignores <kind> <name>  -> the shapes of all these rules for another layout (a run takes those it finds in
-# the policy away once the ones for tonight's layout are in - never one the wanted policy names)
+# the policy away once the ones for tonight's layout are in - never one the wanted policy names), and in the backup place's
+# share the rules an engine up to 2.86.1 wrote for the packages of apps and VMs with a source of their own ("packages")
 kopia_stale_ignores() {
     local kind="$1" n="$2" g r
     kopia_rule_lines "$kind" "$n" other | LC_ALL=C sed $'s/^[^\x1f]*\x1f//'
@@ -2894,7 +2959,8 @@ kopia_stale_ignores() {
     done
     while IFS= read -r r; do
         [[ -n "$r" ]] && rule_other_shapes "$n" "$r"
-    done < <(SHARE_MOUNTED=(); INV_LAYOUT[$n]=single; kopia_derived_ignores "$n"; kopia_place_rules "$n")   # here only: as for a share in one piece
+    done < <(SHARE_MOUNTED=(); INV_LAYOUT[$n]=single; kopia_derived_ignores "$n" packages; kopia_place_rules "$n")   # here only: as for a share in one piece
+    [[ "$n" == "${DUMPS_SHARE:-}" ]] && place_pkg_rules any | sed 'p; s|^|/*|'
     return 0
 }
 # kopia_policy_ignores <container path>  -> the ignore rules Kopia's list (KP_JSON) has for that source
@@ -3017,11 +3083,114 @@ rules_readings_say() {
     done < <(rules_two_readings "$s" "$2")
     return 0
 }
+# --- A rule for folders at any depth that also fits a pool's or disk's name, said aloud (2.86.3) ---------------------
+# A source put together split holds one subfolder per base ("cache/…", an app's or VM's "<share>/cache/…"). A rule without
+# a slash before its end ("cache/", "disk*/", "**/cache/") fits a folder at any depth, so it fits that subfolder too, and
+# everything that lies on that base stays out of Kopia. The run said ok (up to 2.86.2). Nothing is rewritten here: the check
+# (drift rule_takes_base, rule_all_takes_base) and the run (a warning of the same code) name the rule, the base and what
+# is affected. The list looked at is the one Kopia reads: the source's own, else the global one. A share's own anchored
+# rules are rules_two_readings' ones.
+# rule_takes_dir <rule as Kopia gets it> <folder, its path from the source's top>  -> 0: it leaves that folder out.
+# "*" alone isn't meant: it leaves out everything however the source is put together
+rule_takes_dir() {
+    local r="$1" p="$2" any=""
+    [[ -n "$r" && "$r" != '!'* && "$r" != '#'* ]] || return 1
+    r="${r%/}"; r="${r%'/**'}"
+    while [[ "$r" == '**/'* || "$r" == '/**/'* ]]; do any=1; r="${r#/}"; r="${r#'**/'}"; done
+    [[ -n "${r//[\/*]/}" ]] || return 1
+    # shellcheck disable=SC2053   # patterns on purpose
+    if [[ "${r#/}" == */* ]]; then [[ "$p" == ${r#/} || ( -n "$any" && "$p" == */${r#/} ) ]]
+    elif [[ "$r" == /* ]]; then [[ "$p" != */* && "$p" == ${r#/} ]]
+    else [[ "${p##*/}" == $r ]]; fi
+}
+# rule_example <rule> <folder>  -> the rule written for that one folder: "cache/", "/appdata/x" -> "/appdata/x/cache/"
+rule_example() {
+    local r="$1" end=""
+    [[ "$r" == */ || "$r" == *'/**' ]] && end="/"
+    r="${r%/}"; r="${r%'/**'}"
+    while [[ "$r" == '**/'* || "$r" == '/**/'* ]]; do r="${r#/}"; r="${r#'**/'}"; done
+    printf '%s/%s%s' "$2" "${r#/}" "$end"
+}
+# source_split_dirs <share|app|vm> <name> <folder of its source> <mounted|live>  -> lines "folder of one base|base" of a source
+# put together split, as paths from its top; only where something of the source lies (live: never a sleeping disk)
+source_split_dirs() {
+    local kind="$1" n="$2" f="$3" how="$4" l sh rel b
+    if [[ "$kind" == "share" ]]; then
+        [[ "$(share_layout "$n")" == "split" ]] || return 0
+        while IFS= read -r l; do [[ -d "${l#*|}" ]] && printf '%s|%s\n' "${l%%|*}" "${l%%|*}"; done < <(layout_roots "$n" "$how")
+        return 0
+    fi
+    while IFS='|' read -r sh rel; do
+        [[ -n "$sh" && "$(share_layout "$sh")" == "split" ]] || continue
+        while IFS= read -r b; do
+            if [[ "$how" == "mounted" ]]; then [[ -d "$(item_hostpath "$kind" "$f")/$sh/$b/$rel" ]] || continue
+            else [[ -n "${INV_BASE_PATH[$b]:-}" ]] && ! ub_base_asleep "$b" && [[ -d "${INV_BASE_PATH[$b]}/$sh/$rel" ]] || continue; fi
+            printf '%s/%s|%s\n' "$sh" "$b" "$b"
+        done < <(share_bases "$sh")
+    done < <(kopia_item_parts "$kind" "$n" "$f") | LC_ALL=C sort -u
+    return 0
+}
+# rules_on_bases <share|app|vm> <name> <folder of its source> <mounted|live>  -> lines "own|all<US>rule as written<US>base"
+rules_on_bases() {
+    local kind="$1" n="$2" r x l
+    local -a dirs rules=()
+    mapfile -t dirs < <(source_split_dirs "$@")
+    (( ${#dirs[@]} )) || return 0
+    if [[ -n "$(kopia_want_ignores "$kind" "$n")" ]]; then
+        while IFS=$'\x1f' read -r r x; do
+            [[ "$kind" == "share" ]] && rule_anchored "$r" && continue
+            rules+=( "own"$'\x1f'"$r"$'\x1f'"$x" )
+        done < <(kopia_rule_lines "$kind" "$n" now)
+    else
+        for r in "${KOPIA_IGNORE[@]}"; do rules+=( "all"$'\x1f'"$r"$'\x1f'"$r" ); done
+    fi
+    for x in "${rules[@]}"; do
+        for l in "${dirs[@]}"; do
+            rule_takes_dir "${x##*$'\x1f'}" "${l%%|*}" && printf '%s\x1f%s\n' "${x%$'\x1f'*}" "${l#*|}"
+        done
+    done | LC_ALL=C sort -u
+    return 0
+}
+# rules_on_bases_say <mounted|live> <warn|drift>  - all sources at once: a global rule is said once per base, with the names
+rules_on_bases_say() {
+    local kind n f who r b k t ex
+    local -A names=()
+    local -a keys=()
+    while IFS='|' read -r kind n f; do
+        [[ -n "$kind" ]] || continue
+        while IFS=$'\x1f' read -r who r b; do
+            [[ -n "$who" ]] || continue
+            ex=""
+            if [[ "$who" == "own" ]]; then
+                ex="/folder"; [[ "$kind" == "share" ]] || { ex="$(cfg_list "$kind|$n|folder" | head -n 1)"; ex="/${ex:-folder}"; }
+                ex="$(rule_example "$r" "$ex")"
+            fi
+            k="$who"$'\x1f'"$r"$'\x1f'"$b"$'\x1f'"$ex"; [[ "$who" == "own" ]] && k+=$'\x1f'"$kind:$n"
+            [[ -n "${names[$k]+x}" ]] || keys+=( "$k" )
+            names[$k]+="${names[$k]:+, }$n"
+        done < <(rules_on_bases "$kind" "$n" "$f" "$1")
+    done < <(for n in "${PLAN_KOPIA[@]}"; do printf 'share|%s|\n' "$n"; done; printf '%s\n' "${PLAN_KITEMS[@]}")
+    for k in "${keys[@]}"; do
+        IFS=$'\x1f' read -r who r b ex _ <<<"$k"; n="${names[$k]}"
+        if [[ "$who" == "own" ]]; then
+            t="Kopia: the rule $r of '$n' also fits the name of the pool or disk $b - everything of '$n' that lies there stays out of the offsite backup. If only folders inside were meant, write the rule with the folder's path, for example $ex"
+            if [[ "$2" == "drift" ]]; then drift_add warn "$t" rule_takes_base "" name="$n" rule="$r" base="$b" example="$ex"
+            else warn_code rule_takes_base "$t" name="$n" rule="$r" base="$b" example="$ex"; fi
+        else
+            ex="$(rule_example "$r" "/folder")"
+            t="Kopia: the rule $r for all sources also fits the name of the pool or disk $b - what lies there of these stays out of the offsite backup: $n. If only folders inside were meant, take the rule out of the list for all and write it with the folder's path, for example $ex, where it is meant (a source with a rule of its own no longer has the rules for all)"
+            if [[ "$2" == "drift" ]]; then drift_add warn "$t" rule_all_takes_base "" names="$n" rule="$r" base="$b" example="$ex"
+            else warn_code rule_all_takes_base "$t" names="$n" rule="$r" base="$b" example="$ex"; fi
+        fi
+    done
+    return 0
+}
 # drift_check_rule_readings  - the check's part: per share going to Kopia, on its awake bases
 drift_check_rule_readings() {
     local s
     is_yes "${KOPIA_ENABLED:-no}" || return 0
     for s in "${PLAN_KOPIA[@]}"; do rules_readings_say "$s" live drift; done
+    rules_on_bases_say live drift
     return 0
 }
 
@@ -3063,15 +3232,32 @@ layout_state_note() {
     return "$rc"
 }
 
+# rule_covered <rule> <the rules in the policy>  -> 0 when one of them leaves out a folder above all the rule can match. The
+# place's own ones (place_pkg_rules): through any base - each base's; the one that only keeps the list from being empty - any
+rule_covered() {
+    local c b place n=0
+    place="$(dumps_rel)"
+    [[ -n "$2" && ( "$1" == "/$place/$PLACE_NOTHING" || "$1" == "/*/$place/$PLACE_NOTHING" ) ]] && return 0
+    if [[ "$1" == "/*/$place/"* ]]; then
+        while IFS= read -r b; do rule_covered "/$b/${1#'/*/'}" "$2" || return 1; n=1; done < <(share_bases "$DUMPS_SHARE")
+        (( n )); return
+    fi
+    while IFS= read -r c; do
+        [[ "$c" == /*/ && "$c" != *[*?[\\]* && "$1" == "$c"?* ]] && return 0
+    done <<<"$2"
+    return 1
+}
 # layout_policy_align <kind: share|app|vm> <name> <container path>  - right before a source's upload (backup.sh): its
 # policy leaves out what the user's rules and the layout's say in the shape tonight's source needs. The rules missing
 # are added - and in the same change (Kopia adds first, then removes; one write) the shapes for another layout that
 # the wanted policy does not name are taken away: they match nothing in this one. Nothing else in the policy is
-# touched. 0 when the policy is as needed now; 1 when Kopia refused - the caller must not upload: what the rules
-# leave out would go offsite. The first look at a source that finds the user's rules in another layout's shape only
-# notes it before they go (state/layout-rules.json, above) and says it once.
+# touched. 0 when the policy leaves out what it must; 1 when Kopia refused a rule that must be set - the caller must not
+# upload: what the rules leave out would go offsite. Refused while nothing must be set (2.86.2: rules to take away, or new
+# ones for what a rule still there leaves out as a whole): the policy leaves out more than wanted, never less - uploaded,
+# the next run tries again. The first look at a source that finds the user's rules in another layout's shape only notes
+# it before they go (state/layout-rules.json, above) and says it once.
 layout_policy_align() {
-    local kind="$1" n="$2" cpath="$3" cur want r u g was="" what listed="" unnoted="" main=""
+    local kind="$1" n="$2" cpath="$3" cur want r u g was="" what listed="" unnoted="" main="" must="" all
     local -a args=()
     local -A seen=() wasin=()
     what="$([[ "$kind" == "share" ]] && printf "'%s'" "$n" || printf "%s '%s'" "$kind" "$n")"
@@ -3115,9 +3301,19 @@ layout_policy_align() {
             args=( "${keep[@]}" )
         fi
     fi
+    [[ "$kind" == "share" && "$n" == "${DUMPS_SHARE:-}" ]] && item_pkg_say
     if (( ${#args[@]} )); then
-        kopia_x policy set "$KOPIA_ID:$cpath" "${args[@]}" >>"${LOG_FILE:-/dev/null}" 2>&1 || return 1
-        log "  ${KOPIA_LABEL:-Kopia} policy of $what: its ignore rules as the source is put together now - ${args[*]}"
+        all="${args[*]}"
+        (( ${#args[@]} <= 60 )) || { log_file "    ${args[*]}"; all="$(( ${#args[@]} / 2 )) changes (see $LOG_FILE)"; }
+        if kopia_x policy set "$KOPIA_ID:$cpath" "${args[@]}" >>"${LOG_FILE:-/dev/null}" 2>&1; then
+            log "  ${KOPIA_LABEL:-Kopia} policy of $what: its ignore rules as the source is put together now - $all"
+        else
+            for (( g = 0; g < ${#args[@]}; g += 2 )); do
+                [[ "${args[g]}" == "--add-ignore" ]] && ! rule_covered "${args[g+1]}" "$cur" && must=1
+            done
+            [[ -z "$must" ]] || return 1
+            log "  ${KOPIA_LABEL:-Kopia} policy of $what: Kopia did not take the change ($all) - the rules still there leave out more than wanted, never less; uploaded, the next run tries again"
+        fi
     fi
     # looked at: from now on a change of the layout is aligned before anything is uploaded (a list Kopia didn't give
     # while rules were missing says nothing about the past - looked at again)
@@ -3128,11 +3324,11 @@ layout_policy_align() {
 }
 
 # Wanted ignore list of a target
-#   root    -> the global list from [kopia] (inherited by all shares)
+#   root    -> the global list from [kopia] (Kopia reads it for the sources whose own list is empty, never besides it)
 #   share   -> only the share's own rules (2.86.1: in the shape its source needs, kopia_own_ignores; the global ones
-#              per base when split), and the parts of apps and VMs with a source of their own, and
-#              (since 2.21) the rules for its new folders that stay local (NEW_RULES, section 11), and (since
-#              2.38) those for the folders of existing apps/VMs set only local (KEPT_RULES, section 11)
+#              per base when split), and the folders
+#              of apps and VMs with a source of their own, and (since 2.21) the rules for its new folders that stay
+#              local (NEW_RULES, section 11), and (since 2.38) those for the folders of existing apps/VMs set only local (KEPT_RULES, section 11)
 #   app/vm  -> only its own rules (relative to its source: /<share>/<path>/ - 2.86.1: per base of a share put together split)
 kopia_want_ignores() {
     local kind="$1" s="${2:-}"
@@ -3159,7 +3355,7 @@ kopia_want_retention() {
 # kopia_policy_eval <container path> <kind: root|share|flash> <wanted ignores> <wanted retention> [tolerated ignores]
 #   Compares the policy stored in Kopia with what is wanted. Only the target
 #   "root" (<mount_root>) carries schedule, one-file-system and compression;
-#   the shares inherit that and carry only their differences.
+#   the shares inherit that and carry only their differences (the ignore list: the own one or the inherited one).
 #   KP_DIFF      text lines with the differences
 #   KP_ARGS      arguments for "kopia policy set" that make it as wanted
 #   KP_MISSING   ignore rules missing in Kopia (Kopia would see more than wanted)
@@ -3789,6 +3985,189 @@ drift_check_containers() {
     done
 }
 
+# --- Not in the backup, though it should be (2.86.3) -----------------------------------------------------------------
+# What the plan means to hold and no snapshot can, in one list with a reason each - told as one warning per reason (run and check:
+# warn_code not_held_<reason>; like a missing part never as «changed since the setup»: there is nothing to apply) and written down
+# for the office (state/unheld.json), which then shows none of it as protected. One reason so far:
+#   subvol   a btrfs subvolume inside a share. A snapshot of the disk shows it as an empty folder, so neither the snapshot nor
+#            Kopia, which reads it, has what is in it. Unraid's VM manager makes the folder of a new VM one. Up to 2.86.2 only
+#            the share's own folder was looked at, and the run said ok. Not here: a share read live (Kopia has it, drift share_live)
+#            Every one with something in it is named, whatever it is called: the folder renamed on the way out of the warning too,
+#            until it is deleted - whether a copy of it is complete, the office can't know
+# UNHELD   lines "reason<US>base<US>share<US>folder in the share<US>VMs with a disk in it, joined by <RS><US>the subvolume's uuid<US>who
+#          uses it (unheld_users), joined by <RS>"
+declare -ga UNHELD=()
+declare -gA BTRFS_OK=()                  # the run's btrfs snapshots (backup.sh); none in a check
+# unheld_meant <base> <share>  -> 0: the snapshot of this btrfs base should hold the share (also on a night the base is left out)
+unheld_meant() { [[ "$(share_mode "$2")" != "off" && "$(share_method "$2")" == "snap" ]] && grep -Fxq -- "$1|btrfs|${INV_BASE_PATH[$1]}|$2" <<<"${INV_LOCS[$2]:-}"; }
+# unheld_key <base> <uuid>  -> UK, the key of its «that's intended» (backup.sh --part-accept, kept in state/parts.json beside the
+#   datasets': the pool or disk and the uuid, so a new subvolume at the same place is said again); 1 without a uuid: no click
+unheld_key() {
+    UK="sub:$1:$2"
+    [[ "$UK" =~ ^sub:[A-Za-z0-9._-]{1,64}:[0-9a-f][0-9a-f-]{31,35}$ ]]
+}
+# unheld_ok <base> <uuid> <who uses it>  -> 0: the user said that's intended (PM_ACC, parts_look) and nobody uses the folder who
+#   wasn't there at the click (PM_USE); else ULATER, those who came later (<RS>; a run notes them, PM_LATER: the yes stays void until
+#   the next click, also when they are gone again). Only the warning ends with it, nothing is backed up otherwise, and the office
+#   goes on showing the folder as «not in the backup»
+unheld_ok() {
+    local u had
+    ULATER=""
+    unheld_key "$1" "$2" && [[ -n "${PM_ACC[$UK]:-}" ]] || return 1
+    ULATER="${PM_LATER[$UK]:-}"; had=$'\x1e'"${PM_USE[$UK]:-}"$'\x1e'"$ULATER"$'\x1e'
+    while IFS= read -r -d $'\x1e' u; do
+        [[ -n "$u" && "$had" != *$'\x1e'"$u"$'\x1e'* ]] && ULATER+="${ULATER:+$'\x1e'}$u"
+    done <<<"$3"$'\x1e'
+    [[ -z "$ULATER" ]]
+}
+# unheld_users  - who uses each of UNHELD, as "vm:<name>", "app:<name>": the VMs with a disk in it, and the apps with a path that is the
+#   folder, lies in it or holds it (the whole share too; not a pool or /mnt/user as a whole: that is no word about the folder)
+unheld_users() {
+    local i x b s p v n src u bb bs br
+    local -a binds=()
+    (( ${#UNHELD[@]} )) || return 0
+    for n in "${CT_NAMES[@]}"; do
+        while IFS='|' read -r src _; do
+            [[ -n "$src" ]] && parts_split "$src" && binds+=( "$n"$'\x1f'"$PR_B"$'\x1f'"$PR_S"$'\x1f'"$PR_R" )
+        done <<<"${CT_BINDS[$n]:-}"
+    done
+    for i in "${!UNHELD[@]}"; do
+        IFS=$'\x1f' read -r _ b s p v _ <<<"${UNHELD[$i]}"
+        u="${v:+vm:${v//$'\x1e'/$'\x1e'vm:}}"
+        for x in "${binds[@]}"; do
+            IFS=$'\x1f' read -r n bb bs br <<<"$x"
+            [[ "$bs" == "$s" && ( -z "$bb" || "$bb" == "$b" ) ]] && parts_over "$br" "$p" || continue
+            [[ $'\x1e'"$u"$'\x1e' == *$'\x1e'"app:$n"$'\x1e'* ]] || u+="${u:+$'\x1e'}app:$n"
+        done
+        UNHELD[$i]+=$'\x1f'"$u"
+    done
+    return 0
+}
+# unheld_asleep <base>  -> 0: it sleeps now, so it isn't asked. A disk this run has just snapshotted is awake, whatever disks.ini
+#   still says. Read anew, but not for the run, which goes by what it read when it made its plan
+unheld_asleep() { [[ -z "${BTRFS_OK[${INV_BASE_PATH[$1]}]:-}" ]] && ( ub_asleep_load; ub_base_sleeps "$1" ); }
+# btrfs_subvols <base>  -> the uppermost subvolumes with something in them inside such shares: "uuid|share/folder". Not the
+#   read-only ones (snapshots), what the office put away, and never Docker's own layers. 1 when btrfs doesn't answer
+btrfs_subvols() {
+    local b="$1" base="${INV_BASE_PATH[$1]}" list ro p s up id
+    local path='s/^ID [0-9]* gen [0-9]* top level [0-9]* uuid \([0-9a-f-]*\) *path /\1|/'
+    local -A meant=() got=()
+    list="$(timeout 60 btrfs subvolume list -u "$base" 2>/dev/null)" && ro="$(timeout 60 btrfs subvolume list -u -r "$base" 2>/dev/null)" || return 1
+    ro=$'\n'"$(sed "$path" <<<"$ro")"$'\n'
+    while IFS= read -r p; do
+        id="${p%%|*}"; p="${p#*|}"; s="${p%%/*}"
+        [[ "$p" == */* && "/$p/" != */btrfs/subvolumes/* && "/$p/" != */io.containerd.snapshotter.v1.btrfs/* ]] || continue
+        [[ -n "${meant[$s]:-}" ]] || { unheld_meant "$b" "$s" && meant[$s]=yes || meant[$s]=no; }
+        [[ "${meant[$s]}" == yes && "$ro" != *$'\n'"$id|$p"$'\n'* ]] || continue
+        # put away: Ms. Dustdevil's storeroom, what Mr. Restori set aside
+        [[ "/$p/" == */"$UB_STOREROOM"* || "/$p/" == */"$UB_STOREROOM_OLD"* || "/$p/" =~ \.(aside|putback)-[0-9]{8}-[0-9]{6}/ ]] && continue
+        up="${p%/*}"; while [[ "$up" == */* && -z "${got[$up]:-}" ]]; do up="${up%/*}"; done
+        [[ -n "${got[$up]:-}" ]] && continue                              # inside one already named
+        [[ "$(stat -c %i -- "$base/$p" 2>/dev/null)" == 256 && -n "$(find "$base/$p" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]] || continue
+        got[$p]=1; printf '%s|%s\n' "$id" "$p"
+    done < <(sed "$path" <<<"$list" | LC_ALL=C sort -t'|' -k2)
+    return 0
+}
+# unheld_away <base> <share>  -> 0: that pool or disk is missing and the share held for it (lib/parts.sh, not accepted)
+unheld_away() {
+    [[ -z "${INV_BASE_PATH[$1]:-}" && $'\n'"${PART_IN[base:$1]:-}" == *$'\n'"$2"$'\x1f'* ]] && in_list "base:$1" "${PART_LIST[@]}"
+}
+# unheld_scan  - fills UNHELD and writes it down. After inv_scan, vm_load and parts_look. A sleeping disk is never asked, a missing
+#   one can't be: what was found on it last stays (the earlier states its share keeps are without that folder)
+unheld_scan() {
+    local b p n l id v meant f="$UB_STATE/unheld.json" was="" found
+    local -A vms=() off=() seen=() known=() knownvm=() have
+    UNHELD=()
+    for n in "${VM_NAMES[@]}"; do
+        while IFS= read -r l; do
+            [[ -n "$l" ]] || continue
+            if [[ "$(vm_mode "$n")" == "off" ]]; then off[$l]=1; else vms[$l]+="${vms[$l]:+$'\x1e'}$n"; fi
+        done < <(LC_ALL=C sort -u <<<"${VM_SUBVOL[$n]:-}")
+    done
+    # what the last look found: the uuid per "base|share/folder", and its VMs
+    [[ -s "$f" ]] && was="$(jq -r 'select(.v == 1) | .items[]? | select(.reason == "subvol")
+        | [.base, .share + "/" + .path, .id // "", (.vms? // [] | join("\u001e"))] | join("\u001f")' "$f" 2>/dev/null)"
+    while IFS=$'\x1f' read -r b p id v; do
+        [[ -n "$b" && -n "$p" ]] && { known["$b|$p"]="$id"; knownvm["$b|$p"]="$v"; }
+    done <<<"$was"
+    for b in "${INV_BASES[@]}"; do
+        [[ "${INV_BASE_FS[$b]}" == "btrfs" ]] || continue
+        if unheld_asleep "$b" || ! found="$(btrfs_subvols "$b")"; then
+            found="$(for l in "${!known[@]}"; do p="${l#*|}"; [[ "${l%%|*}" == "$b" ]] && unheld_meant "$b" "${p%%/*}" && printf '%s|%s\n' "${known[$l]}" "$p"; done)"
+        fi
+        # a VM's own, looked at with its disk (vm_load), also when the list couldn't be had
+        have=(); while IFS= read -r l; do [[ -n "$l" ]] && have["${l#*|}"]=1; done <<<"$found"
+        for l in "${!vms[@]}"; do
+            p="${l#*|}"
+            [[ "${l%%|*}" == "$b" && "$p" == */* && -z "${have[$p]:-}" ]] && unheld_meant "$b" "${p%%/*}" && found+=$'\n'"${known[$l]:-}|$p"
+        done
+        while IFS= read -r l; do
+            id="${l%%|*}"; p="${l#*|}"; l="$b|$p"
+            [[ -n "$p" && -z "${seen[$l]:-}" ]] || continue
+            [[ -n "${off[$l]:-}" && -z "${vms[$l]:-}" ]] && continue          # the VM is left out on purpose
+            seen[$l]=1; UNHELD+=( "subvol"$'\x1f'"$b"$'\x1f'"${p%%/*}"$'\x1f'"${p#*/}"$'\x1f'"${vms[$l]:-}"$'\x1f'"$id" )
+        done < <(LC_ALL=C sort -t'|' -k2 <<<"$found")
+    done
+    while IFS= read -r l; do
+        b="${l%%|*}"; p="${l#*|}"
+        [[ -n "$l" ]] && unheld_away "$b" "${p%%/*}" || continue
+        # its VMs can't be looked at either: as they were, without one that is left out or has all its disks here now
+        v=""; meant=""
+        while IFS= read -r -d $'\x1e' n; do
+            [[ -n "$n" ]] || continue
+            [[ "$(vm_mode "$n")" == "off" ]] && { meant=1; continue; }
+            [[ "${VM_SNAP[$n]:-}" == "yes" ]] || v+="${v:+$'\x1e'}$n"
+        done <<<"${knownvm[$l]}"$'\x1e'
+        [[ -n "$meant" && -z "$v" ]] && continue
+        UNHELD+=( "subvol"$'\x1f'"$b"$'\x1f'"${p%%/*}"$'\x1f'"${p#*/}"$'\x1f'"$v"$'\x1f'"${known[$l]}" )
+    done < <(printf '%s\n' "${!known[@]}" | LC_ALL=C sort)
+    unheld_users; unheld_write
+}
+# unheld_write  - UNHELD into state/unheld.json, each with its key («» without a uuid), who uses it, whether the user said that's
+#   intended, and who came later, when that is why it no longer counts
+unheld_write() {
+    local x b id u ok f="$UB_STATE/unheld.json"
+    [[ "${DRY:-0}" == "1" ]] && return 0
+    for x in "${UNHELD[@]}"; do
+        IFS=$'\x1f' read -r _ b _ _ _ id u <<<"$x"
+        ok=""; unheld_ok "$b" "$id" "$u" && ok=1
+        unheld_key "$b" "$id" || UK=""
+        printf '%s\x1f%s\x1f%s\x1f%s\n' "$x" "$UK" "$ok" "$ULATER"
+    done | jq -Rn --argjson t "$(date +%s)" 'def names: split("\u001e") | map(select(length > 0));
+        {v: 1, time: $t, items: [inputs | select(length > 0) | split("\u001f")
+        | {reason: .[0], base: .[1], share: .[2], path: .[3], vms: (.[4] | names), id: .[5], users: (.[6] | names), key: .[7], accepted: (.[8] == "1"), later: (.[9] | names)}]}' >"$f.new" 2>/dev/null \
+        && mv -f "$f.new" "$f" || rm -f "$f.new"
+    return 0
+}
+# unheld_say  - one warning per reason with a short list: a VM by its name with the folder, else share/folder; at most five. What the
+#   user said is intended only stands in the log
+unheld_say() {
+    local x r b s p v k t id u list
+    local -i n i
+    local -a names
+    for r in subvol; do
+        names=()
+        for x in "${UNHELD[@]}"; do
+            IFS=$'\x1f' read -r k b s p v id u <<<"$x"
+            [[ "$k" == "$r" ]] || continue
+            x="${v:+VM ${v//$'\x1e'/, VM } (}$s/$p${v:+)}"
+            if unheld_ok "$b" "$id" "$u"; then log "  Not in the backup: $x - you said that's intended (a btrfs subvolume)"; continue; fi
+            [[ -n "$ULATER" ]] && log "  $x: you said that's intended, but not yet known then: ${ULATER//$'\x1e'/, } - so it is said again"
+            names+=( "$x" )
+        done
+        n=${#names[@]}; (( n )) || continue
+        mapfile -t names < <(printf '%s\n' "${names[@]}" | grep '^VM '; printf '%s\n' "${names[@]}" | grep -v '^VM ')
+        list=""; for (( i = 0; i < n && i < 5; i++ )); do list+="${list:+, }${names[$i]}"; done
+        (( n > 5 )) && list+=" + $(( n - 5 ))"
+        case "$r" in
+            subvol)
+                t="Not in the backup, neither here nor offsite: $list - the folder is a btrfs subvolume, which a snapshot leaves out. Copied into an ordinary folder, it gets into the backup - step by step on Mr. Backupsy's page, in 'How to read this page' under 'btrfs subvolumes'. Delete the old one only once you have ticked off everything there"
+                warn_code not_held_subvol "$t" list="$list" ;;
+        esac
+    done
+    return 0
+}
+
 # vm_live_kopia <name> -> the shares (", ") of its disks on a file system without snapshots, when something takes copies
 #   (copies_any) and every one of them goes there (read live, without a snapshot); 1 when one of them doesn't (2.65)
 vm_live_kopia() {
@@ -3809,14 +4188,14 @@ drift_check_vms() {
         if ! cfg_has "vm|$n"; then
             # 2.65: «in the snapshot of their share» only where a snapshot can hold its disks (ZFS, btrfs) - up to 2.64 also
             # said of a disk on xfs; a disk without a snapshot is said as it is, as for a VM set up (vm_disk_live …)
-            if [[ "${VM_SNAP[$n]}" == "yes" ]]; then
+            if [[ "${VM_SNAP[$n]}" == "yes" && -z "${VM_SUBVOL[$n]:-}" ]]; then
                 drift_add info "New VM '$n' - not set up yet: its disks are in the snapshot of their share, but it is not prepared for it (keeps running) until you decide" \
                     new_vm "$n" name="$n"
                 continue
             fi
             drift_add info "New VM '$n' - not set up yet: it keeps running until you decide" new_vm_unheld "" name="$n"
         elif [[ "$(vm_mode "$n")" == "off" ]]; then
-            [[ -n "${VM_OWN_DS[$n]}" ]] || drift_add info "VM '$n' is set to off, but its disks share a dataset - they are in the share's snapshot anyway" \
+            [[ -n "${VM_OWN_DS[$n]}${VM_SUBVOL[$n]:-}" ]] || drift_add info "VM '$n' is set to off, but its disks share a dataset - they are in the share's snapshot anyway" \
                 vm_off_shared "" name="$n"
             continue
         fi
@@ -3939,6 +4318,7 @@ drift_check_kopia() {
                 kp_status_add "$kind" "$share" "$cpath" 1 0
             elif [[ -z "$rest" ]]; then
                 log_file "  Kopia policy $cpath: the ignore rules for how $what is put together now are set before its upload"
+                KP_CODES=()          # 2.86.2: nothing to list on the page beside «matches» - the run has aligned it by then
                 kp_status_add "$kind" "$share" "$cpath" 1 0
             else
                 drift_add warn "The Kopia policy for $cpath differs from settings.ini ('setup.sh --kopia' aligns it):"$'\n'"${KP_DIFF%$'\n'}" \
@@ -4537,15 +4917,17 @@ pkg_recover() {
 # The source joins its folders and its package (apps/<app>/ or vms/<vm>/ in the backup place) under
 #   <mount_root>/.apps/<name>/<share>/<path>      (.vms/<name>/ for a VM)
 # - read-only binds out of the shares' mounted snapshots, so it mirrors where everything lies on the
-# server (Kopia names it <container path>/.apps/<name>). The shares those parts lie in leave them out
+# server (Kopia names it <container path>/.apps/<name>). The shares its folders lie in leave them out
 # of their own sources (kopia_derived_ignores): nothing goes twice, and the item's own retention holds.
-# Same repository: what Kopia already has (from the share's source) is not uploaded again.
-# Why not <mount_root>/<share>/<folder> as the source: Kopia merges the ignore rules of the policies on
-# every parent path into a source and anchors them at the source's root - an app under
-# <container path>/appdata would also lose its own subfolder mariadb/ because appdata leaves out the
+# Its package goes both ways (2.86.2), except for what a user's rules leave out of it (item_pkg_lines): on a new
+# server Mr. Restori knows only what he finds in the backup place's copy. Up to 2.86.1 the place left it out, too.
+# Same repository: what Kopia already has (from the other source) is not uploaded again.
+# Why not <mount_root>/<share>/<folder> as the source: Kopia reads ONE ignore list, the nearest that isn't empty -
+# the source's own (then none of a parent path, nothing is merged), else the nearest parent path's, anchored at
+# the source's root: an app without a rule of its own under <container path>/appdata would also lose its own subfolder mariadb/ because appdata leaves out the
 # folder of another app called mariadb. A folder whose name begins with a dot is never taken for a
 # share (inv_scan skips them, Unraid makes no such shares), so these paths only inherit the policy on
-# <mount_root> (global rules, retention, manual, one-file-system = false) and, like a share, an item
+# <mount_root> (the global rules while they have none of their own, retention, manual, one-file-system = false) and, like a share, an item
 # carries only what differs. (Not '@': Kopia reads a path with '@' and without ':' as user@host.)
 
 # item_folder_ok <share>/<path>  -> 0 when it names a path inside a share (no leading /, no .., no empty parts)
@@ -4643,21 +5025,309 @@ kopia_item_tags() { # kopia_item_tags <the shares its parts lie in, mounted spli
     return 0
 }
 
-# kopia_derived_ignores <share>  -> the rules the share's own source gets for the parts of apps and VMs
-# with a source of their own (one per base when the share appears as one subfolder per base)
+# --- What the user leaves out of an app's or VM's package stays out of the place's copy too (2.86.2) -----------------
+# The place carries the packages of items with a source of their own since 2.86.2; up to then only the item's own source
+# did. Everything else in the place's copy stays as it was: with such an item its list isn't empty, so Kopia reads no rule
+# from above there - not the global ones either (PLACE_NOTHING keeps it so when no other rule would). Every rule that takes
+# something out of the package in the item's source (the item's kopia_ignore, a global one, the list Kopia hands down from
+# above, kopia_above_ignores) is followed down to the package, folder by folder as Kopia reads it (0.23.1, its source and
+# real snapshots), and written for that package alone:
+#   "**/"   any number of folders; no slash inside a rule = at any depth
+#   "**"    at the very start of a rule without a slash after it ("**nc/db/"): begins anywhere, also inside a name
+#   "*"     within a name - and, with text behind it, over ONE slash when that text begins right there ("apps/*db/" leaves
+#           out apps/nc/db/): "*" has taken at least one character of the name before the slash
+#   "[!x]"  fits a slash too
+# The package lies in /<share>/backup/apps/<app>/ there, split in /<share>/<base>/backup/… (pkg_ways).
+# Never more offsite than before: a part that isn't certain ("\", "[!…]", an odd "[…]"), a rest Kopia can't read (it would
+# end every upload of the place), a rule set on the item's source in Kopia only (not in settings.ini), and a night Kopia
+# doesn't list its policies leave the whole package out of the place as up to 2.86.1 - the run's log says so (item_pkg_say).
+# Negations leave nothing out.
+PLACE_NOTHING=".ub-nothing/"           # a folder nobody makes: <place>/.ub-nothing/ leaves nothing out
+# pkg_rule_part <folder name> <one part of a rule> [more]  -> 0 the part fits the name, 1 it doesn't, 2 not for certain.
+# more: it fits the name's beginning and at least one character is left
+pkg_rule_part() {
+    local LC_ALL=C x="$2" c pat=""
+    [[ ( -n "$x" || -n "${3:-}" ) && "$x" != "." && "$x" != ".." && "$x" != *'***'* ]] || return 2
+    [[ "$1" == *[!\ -~]* && "$x" == *[?[]* ]] && return 2             # one sign there may be a letter of several bytes
+    while [[ -n "$x" ]]; do
+        if [[ "$x" =~ ^\[([A-Za-z0-9](-[A-Za-z0-9])?)+\] ]]; then c="${BASH_REMATCH[0]}"; pat+="$c"; x="${x:${#c}}"; continue; fi
+        c="${x:0:1}"; x="${x:1}"
+        case "$c" in
+            '['|']'|\\) return 2 ;;
+            '*'|'?'|[A-Za-z0-9._-]) pat+="$c" ;;
+            *) pat+="\\$c" ;;
+        esac
+    done
+    [[ -z "${3:-}" ]] || pat+='?*'
+    # shellcheck disable=SC2053   # a pattern on purpose
+    [[ "$1" == $pat ]]
+}
+# kopia_rule_sound <rule>  -> 0 Kopia can read it, 1 it can't, 2 not for certain (a class, "[[:alpha:]]"). Kopia takes a rule
+# it can't read into the policy all the same and then ends every upload of the source ("[abc", a backslash at the end)
+kopia_rule_sound() {
+    local LC_ALL=C x="${1%/}" c
+    while [[ -n "$x" ]]; do
+        c="${x:0:1}"; x="${x:1}"
+        case "$c" in
+            \\) [[ -n "$x" ]] || return 1; x="${x:1}" ;;
+            '[')
+                x="${x#!}"
+                while :; do
+                    [[ -n "$x" ]] || return 1
+                    c="${x:0:1}"; x="${x:1}"
+                    [[ "$c" != ']' ]] || break
+                    if [[ "$c" == \\ ]]; then [[ -n "$x" ]] || return 1; c=""; x="${x:1}"; fi
+                    if [[ "$x" == -[!]]* ]]; then                      # a range
+                        x="${x:1}"; c="${x:0:1}"; x="${x:1}"
+                        [[ "$c" != \\ ]] || { [[ -n "$x" ]] || return 1; x="${x:1}"; }
+                    elif [[ "$c" == '[' && "$x" == :* ]]; then return 2; fi
+                done ;;
+        esac
+    done
+    return 0
+}
+# pkg_ways <rule> <folder, relative to the place's share> <tonight|any>  -> PW: the ways to it the rule is followed on
+#   in one piece: <share>/<package>. Through a base only for a rule that names the share and the next folder
+#                 ("/<share>/<base>/…", "/<share>/*/…"): written while the place was split - a rule like "cache/" must not
+#                 take a pool of that name for a folder above the package (it isn't there)
+#   split:        through each of the share's bases too, as the item's source has it
+#   any:          whatever the layout is, was or will be (kopia_stale_ignores)
+pkg_ways() {
+    local x="${1#/}" b split=""
+    PW=( "$DUMPS_SHARE/$2" )
+    [[ "$(share_layout "$DUMPS_SHARE")" == "split" ]] && split=1
+    if [[ "$3" == "any" || ( "$x" == "$DUMPS_SHARE/"?* && "$x" != "$DUMPS_SHARE/**"* ) ]]; then
+        for b in "${INV_BASES[@]}"; do PW+=( "$DUMPS_SHARE/$b/$2" ); done
+        split=1
+    fi
+    [[ -z "$split" ]] || while IFS='|' read -r b _; do
+        [[ -n "$b" ]] && ! in_list "$DUMPS_SHARE/$b/$2" "${PW[@]}" && PW+=( "$DUMPS_SHARE/$b/$2" )
+    done <<<"${INV_LOCS[$DUMPS_SHARE]:-}"
+    return 0
+}
+# pkg_rule_walk <1: any|""> <folder>...  - at: what is left of a rule after these folders, once per way to read it. how: whole -
+# it leaves one of them out; unsure - that can't be said (then it ends; any: the other readings go on)
+pkg_rule_walk() {
+    local any="$1" c s seg rest y pre
+    local -a next
+    shift
+    for c in "$@"; do
+        next=()
+        for s in "${at[@]}"; do                           # "**/" may stand for no folder at all: what comes after it as well
+            [[ "$s" == '**/'* ]] && ! in_list "${s#'**/'}" "${at[@]}" && at+=( "${s#'**/'}" )
+        done
+        for s in "${at[@]}"; do
+            seg="${s%%/*}"; rest=""; [[ "$s" == */* ]] && rest="${s#*/}"
+            if [[ "$seg" == '**' ]]; then
+                [[ -n "$rest" ]] && { in_list "$s" "${next[@]}" || next+=( "$s" ); continue; }
+            else
+                while [[ "$seg" == *'**'* ]]; do seg="${seg//'**'/'*'}"; done              # inside a name: one "*"
+                pkg_rule_part "$c" "$seg"
+                case $? in
+                    0)  [[ -n "$rest" ]] && { in_list "$rest" "${next[@]}" || next+=( "$rest" ); } ;;
+                    2)  how=unsure; [[ -n "$any" ]] && continue; return 0 ;;
+                    *)  rest="-" ;;
+                esac
+            fi
+            if [[ -z "$rest" ]]; then how=whole; [[ -n "$any" ]] && continue; return 0; fi  # this folder, with all in it
+            # "*" over the slash behind this folder: the text after it goes on with the next one ("**/*x" has that anyway)
+            rest=""; [[ "$s" == */* ]] && rest="/${s#*/}"
+            y="$seg"; pre=""
+            while [[ "$seg" != '**' && "$y" == *'*'?* ]]; do
+                pre+="${y%%'*'*}"; y="${y#*'*'}"
+                if [[ -n "$pre" ]] || ! in_list "**/$s" "${at[@]}"; then
+                    pkg_rule_part "$c" "$pre" more && ! in_list "$y$rest" "${next[@]}" && next+=( "$y$rest" )
+                fi
+                pre+='*'
+            done
+        done
+        at=( "${next[@]}" )
+        (( ${#at[@]} )) || return 0
+    done
+    return 0
+}
+# pkg_rule_head <rule> <folder of the packages, relative to the place's share> <tonight|any>  - the rule followed down to
+# backup/apps (or vms), on every way there -> at, how (pkg_rule_walk). The same for every app: kept in PKG_HEAD while
+# PKG_HEADS is set
+pkg_rule_head() {
+    local r="$1" k="$3|$2|$1" any="" x="" y w s IFS=$' \t\n'
+    local -a way all=() PW=()
+    how=""; at=()
+    if [[ -n "${PKG_HEADS:-}" && -n "${PKG_HEAD[$k]+x}" ]]; then
+        mapfile -t at <<<"${PKG_HEAD[$k]}"; how="${at[0]}"; at=( "${at[@]:1}" )
+        return 0
+    fi
+    [[ "$3" == "any" ]] && any=1
+    while [[ "$r" == *'***'* ]]; do r="${r//'***'/'**'}"; done
+    if [[ "$r" == *//* ]]; then how=unsure
+    else
+        x="${r#/}"; x="${x%/}"
+        if [[ "$r" == '**'?* && "$x" != '**' && "$r" != '**/'* ]]; then
+            if [[ "${x:2}" == *'*'* ]]; then how=unsure; x=""; else x="**/*${x:2}"; fi
+        elif [[ -n "$x" ]] && ! rule_anchored "$r" && [[ "$x" != '**' && "$x" != '**/'* ]]; then x="**/$x"; fi
+        while [[ "/$x/" == *'/**/**/'* ]]; do y="/$x/"; y="${y/'/**/**/'/'/**/'}"; y="${y#/}"; x="${y%/}"; done
+    fi
+    if [[ -n "$x" ]]; then
+        pkg_ways "$1" "$2" "$3"
+        for w in "${PW[@]}"; do
+            mapfile -t way <<<"${w//\//$'\n'}"
+            at=( "$x" )
+            pkg_rule_walk "$any" "${way[@]}"
+            [[ -z "$how" || -n "$any" ]] || { all=(); break; }
+            for s in "${at[@]}"; do in_list "$s" "${all[@]}" || all+=( "$s" ); done
+        done
+        at=( "${all[@]}" )
+    fi
+    if [[ -n "${PKG_HEADS:-}" ]]; then
+        IFS=$'\n'; PKG_HEAD[$k]="$how"; (( ${#at[@]} )) && PKG_HEAD[$k]+=$'\n'"${at[*]}"
+    fi
+    return 0
+}
+# pkg_rule_follow <rule> <package, relative to the place's share> [tonight|any]  -> PRF: the rules that leave the same out of
+# the package in the place's copy ("/<package>/": all of it), empty: it doesn't reach there; 1: not for certain.
+# any: what it comes to on every way (pkg_ways); what isn't certain is all of it
+pkg_rule_follow() {
+    local pkg="$2" when="${3:-tonight}" any="" how="" tail="" s
+    local -a at=()
+    PRF=()
+    [[ "$when" == "any" ]] && any=1
+    pkg_rule_head "$1" "${pkg%/*}" "$when"
+    (( ${#at[@]} )) && pkg_rule_walk "$any" "${pkg##*/}"
+    if [[ -n "$how" ]]; then
+        [[ "$how" == "whole" || -n "$any" ]] || return 1
+        PRF=( "/$pkg/" ); [[ -n "$any" ]] || return 0
+    fi
+    [[ "$1" == */ ]] && tail="/"
+    for s in "${at[@]}"; do                               # what is left of the rule, from the package on
+        kopia_rule_sound "$s$tail" || { [[ -n "$any" ]] || { PRF=(); return 1; }; s=""; }
+        in_list "/$pkg/$s${s:+$tail}" "${PRF[@]}" || PRF+=( "/$pkg/$s${s:+$tail}" )
+    done
+    return 0
+}
+# item_pkg_folders <kind> <name>  -> its package's folder; when another name in settings.ini comes out the same ("Win 11",
+# "Win_11") also the ones the run gives the second of them (backup.sh pkg_plan)
+item_pkg_folders() {
+    local LC_ALL=C t="$1" n="$2" f o x k
+    f="$(pkg_folder "$n")"; printf '%s\n' "$f"
+    while IFS= read -r o; do
+        x="${o//[!A-Za-z0-9._-]/_}"; x="${x/#./_}"
+        [[ -n "$o" && "$o" != "$n" && "$x" == "$f" ]] || continue
+        if [[ "$t" == "vm" ]]; then set -- "$n"; else set -- "1|$n" "2|$n"; fi
+        for k in "$@"; do printf '%s-%s\n' "$f" "$(printf '%s' "$k" | md5sum | cut -c1-6)"; done
+        return 0
+    done < <(cfg_names "$t")
+    return 0
+}
+# kopia_above_ignores <container path>  -> the list Kopia hands down to a source without rules of its own: the nearest one
+# above it that isn't empty, set in Kopia by hand or not (KP_JSON; path by path, then the user's, the host's, the one for
+# everything). KP_APPLY (setup.sh, about to set <mount_root>'s list to [kopia] ignore): as it will be then
+kopia_above_ignores() {
+    local root="" own=0
+    if [[ -n "${KP_APPLY:-}" ]]; then root="$(k_path "$MOUNT_ROOT" 2>/dev/null)"; own="${#KOPIA_IGNORE[@]}"; fi
+    jq -r --arg p "$1" --arg u "$KOPIA_USER" --arg h "$KOPIA_HOST" --arg root "$root" --argjson own "$own" '
+        [ .[] | {path: (.target.path // ""), user: (.target.userName // ""), host: (.target.host // ""), ignore: (.files.ignore // [])}
+          | select((.ignore | length) > 0 and (.host == "" or .host == $h) and (.user == "" or .user == $u))
+          | select(.path == "" or (.path != $p and (. as $x | $p | startswith(($x.path | rtrimstr("/")) + "/"))))
+          | select($root == "" or (.path != $root and ($own == 0 or (. as $x | $x.path | startswith($root + "/"))))) ]
+        | max_by([(.path | length), (.user | length), (.host | length)]) // {} | .ignore[]?' <<<"${KP_JSON:-[]}" 2>/dev/null
+    return 0
+}
+# pkg_shared_load <tonight|any>  -> PKG_SHARED[app|vm]: the rules every app's (VM's) own source may have from above, one per
+# line - and each followed as far as it is the same for all of them (pkg_rule_head): their own part runs in other shells
+pkg_shared_load() {
+    local t cp in r how
+    local -a at
+    in="$(dumps_rel)"
+    for t in app vm; do
+        PKG_SHARED[$t]="$( { printf '%s\n' "${KOPIA_IGNORE[@]}"
+            cp="$(k_path "$MOUNT_ROOT/.${t}s/-" 2>/dev/null)" && kopia_above_ignores "$cp"; } | awk 'NF && !seen[$0]++')"
+        while IFS= read -r r; do [[ -n "$r" && "$r" != '!'* ]] && pkg_rule_head "$r" "$in/${t}s" "$1"; done <<<"${PKG_SHARED[$t]}"
+    done
+    return 0
+}
+# item_pkg_lines <kind> <name> <its source's folder> [tonight|any]  -> lines "<why><US><rule as written><US><rule for the place>"
+#   why: rule (a part of the package) | whole (all of it) | unsure | kopia (the rule stands on its source in Kopia only) |
+#        unlisted (Kopia didn't list its policies)
+#   any: for every layout (pkg_ways) - to find the rules of another night again
+item_pkg_lines() {
+    local t="$1" n="$2" f="$3" when="${4:-tonight}" r how pf pkg in x y cp why
+    local -a rules=() pfs=()
+    in="$(dumps_rel)/${t}s"
+    mapfile -t pfs < <(item_pkg_folders "$t" "$n")
+    if [[ "${KP_LISTED:-}" == "no" ]]; then
+        for pf in "${pfs[@]}"; do printf 'unlisted\x1f\x1f/%s/%s/\n' "$in" "$pf"; done
+        return 0
+    fi
+    while IFS= read -r r; do rules+=( "set$r" ); done < <(cfg_list "$t|$n|kopia_ignore")
+    while IFS= read -r r; do rules+=( "set$r" ); done <<<"${PKG_SHARED[$t]:-}"
+    if cp="$(k_path "$(item_hostpath "$t" "$f")" 2>/dev/null)" && [[ "${KP_JSON:-}" == *"\"$cp\""* ]]; then
+        while IFS= read -r r; do [[ -n "$r" ]] && rules+=( "kop$r" ); done \
+            < <(kopia_policy_ignores "$cp" | grep -Fxv -f <(kopia_rule_lines "$t" "$n" other | sed $'s/^[^\x1f]*\x1f//'; printf '#\n'))
+    fi
+    for x in "${rules[@]}"; do
+        how="${x:0:3}"; r="${x:3}"
+        [[ -n "$r" && "$r" != '!'* ]] || continue
+        for pf in "${pfs[@]}"; do
+            pkg="$in/$pf"; why=rule
+            pkg_rule_follow "$r" "$pkg" "$when" || { why=unsure; PRF=( "/$pkg/" ); }
+            (( ${#PRF[@]} )) || continue
+            [[ "$why" == "rule" && "${PRF[0]}" == "/$pkg/" ]] && why=whole
+            [[ "$how" == "kop" ]] && { why=kopia; PRF=( "/$pkg/" ); }
+            for y in "${PRF[@]}"; do printf '%s\x1f%s\x1f%s\n' "$why" "$r" "$y"; done
+        done
+    done
+    return 0
+}
+# item_pkg_say  -> the run's log: the packages that stay out of the place's copy, and because of which rule
+item_pkg_say() {
+    local t n f why r x PKG_HEADS=1
+    local -A PKG_HEAD=() PKG_SHARED=()
+    pkg_shared_load tonight
+    while IFS='|' read -r t n f; do
+        [[ -n "$t" ]] || continue
+        while IFS=$'\x1f' read -r why r x; do
+            case "$why" in
+                whole)  log "  the package of $t '$n' stays out of the backup place's copy: the rule $r leaves it out" ;;
+                unsure) log "  the package of $t '$n' stays out of the backup place's copy (it goes with its own source): what the rule $r leaves out of it can't be said for certain" ;;
+                kopia)  log "  the package of $t '$n' stays out of the backup place's copy (it goes with its own source): the rule $r is set there in Kopia, not in settings.ini" ;;
+                unlisted) log "  the package of $t '$n' stays out of the backup place's copy (it goes with its own source): Kopia did not list its policies" ;;
+            esac
+        done < <(item_pkg_lines "$t" "$n" "$f")
+    done < <(kopia_items)
+    return 0
+}
+# place_pkg_rules <tonight|any>  -> the place's rules for the packages of apps and VMs with a source of their own, as for a
+# share in one piece: what a rule leaves out of them, and the one that leaves nothing out (PLACE_NOTHING). None without such
+# an app or VM: the place has the rules it had, and inherits the global ones while that is none
+place_pkg_rules() {
+    local items t n f PKG_HEADS=1
+    local -A PKG_HEAD=() PKG_SHARED=()
+    items="$(kopia_items)"; [[ -n "$items" ]] || return 0
+    pkg_shared_load "$1"
+    { printf '/%s/%s\n' "$(dumps_rel)" "$PLACE_NOTHING"
+      while IFS='|' read -r t n f; do item_pkg_lines "$t" "$n" "$f" "$1"; done <<<"$items" | sed $'s/^.*\x1f//'; } | LC_ALL=C sort -u
+}
+
+# kopia_derived_ignores <share> [packages]  -> the rules the share's own source gets for apps and VMs with a source of
+# their own: their folders (one per base when the share appears as one subfolder per base), and in the backup place's share
+# what the user leaves out of their packages (place_pkg_rules; through any base, "/*/", when split). "packages": instead the
+# packages as a whole, as an engine up to 2.86.1 left them out of the place - only to find those rules again (kopia_stale_ignores)
 kopia_derived_ignores() {
-    local s="$1" t n f sh rel b
+    local s="$1" pf="-" split="" t n f sh rel b
+    [[ "${2:-}" == "packages" ]] && pf=""
+    [[ "$(share_layout "$s")" == "split" ]] && split=1
     while IFS='|' read -r t n f; do
         [[ -z "$t" ]] && continue
         while IFS='|' read -r sh rel; do
             [[ "$sh" == "$s" && -n "$rel" ]] || continue
-            if [[ "$(share_layout "$s")" == "split" ]]; then
+            if [[ -n "$split" ]]; then
                 while IFS='|' read -r b _; do [[ -n "$b" ]] && printf '/%s/%s/\n' "$b" "$rel"; done <<<"${INV_LOCS[$s]:-}"
             else
                 printf '/%s/\n' "$rel"
             fi
-        done < <(kopia_item_parts "$t" "$n")
+        done < <(kopia_item_parts "$t" "$n" "$pf")
     done < <(kopia_items)
+    [[ "$s" == "${DUMPS_SHARE:-}" && -n "$pf" ]] && place_pkg_rules tonight | sed "s|^|${split:+/*}|"
     return 0
 }
 

@@ -96,6 +96,8 @@ putenv('OFFICE_GDB_DIR=' . TESTS_RUN_DIR . '/gdb');            // Jack Streamer'
 putenv('OFFICE_EMCMD_BIN=' . TESTS_RUN_DIR . '/no-emcmd');
 putenv('OFFICE_DEV_DISK=' . TESTS_RUN_DIR . '/no-dev-disk');          // the plugged backup disks (targetPlugged()): none, whatever is plugged into the test server
 putenv('OFFICE_LSBLK=' . TESTS_RUN_DIR . '/no-lsblk.json');           // the block devices (targetLsblk()): none - a test names its own, never the test server's disks
+// the packages in this server's own share are never a test's «found without settings» (backupPlaceHere(); testPlaceNewServer names its own)
+putenv('OFFICE_PLACE_MNT=' . TESTS_RUN_DIR . '/no-mnt');
 require dirname(__DIR__) . '/agent/agent.php';
 date_default_timezone_set('Europe/Zurich');
 
@@ -1473,6 +1475,12 @@ final class JackFileSpy
     /** @var list<string> */
     public static array $seen = [];
 
+    /**
+     * @var list<resource> what proc_open() took over (its «file» /dev/null): it closes that descriptor itself — closed here too, the
+     *                     number went to the child's output pipe, and proc_open() closed that: no output of any child was ever read
+     */
+    private static array $given = [];
+
     /** @var resource|null */
     public $context;
 
@@ -1534,10 +1542,21 @@ final class JackFileSpy
     public function stream_lock(int $op): bool { return $op === 0 ? false : flock($this->h, $op); }
     public function stream_truncate(int $n): bool { return ftruncate($this->h, $n); }
     public function stream_set_option(int $o, int $a, ?int $b): bool { return false; }
-    public function stream_close(): void { fclose($this->h); }
+    public function stream_close(): void
+    {
+        if (!in_array($this->h, self::$given, true)) {
+            fclose($this->h);
+        }
+    }
 
     /** @return resource|false */
-    public function stream_cast(int $as) { return $this->h ?? false; }
+    public function stream_cast(int $as)
+    {
+        if ($this->h !== null && $as === STREAM_CAST_AS_STREAM) {
+            self::$given[] = $this->h;
+        }
+        return $this->h ?? false;
+    }
 
     public function url_stat(string $path, int $flags): array|false
     {
@@ -2276,6 +2295,249 @@ function testJackRun(): void
         jackPlanTestTape("$t/side/now.jsonl", [["$emby/Sessions", $key, 503]]));
     check('run: … a server not answering now: the tape\'s sessions stand, said; the film goes back as compared', !str_contains((string) $list, 'Old/old.mkv'));
 
+    // (9s) USO «sync» (2026-12-07): a copy is on its storage before its source goes — `sync -- <file> <its folders>` (never a global
+    // one) between the size check and the unlink; not confirmed: the source stays, the copy goes, a failed file; a stop during it:
+    // likewise, no failed file; source or copy changed meanwhile: nothing is deleted. Stand-ins for both (MEDIACACHE_RSYNC: a plain
+    // copy; MEDIACACHE_SYNC writes down what it was asked and whether the source was still there)
+    $standIn = function (string $t, string $name, string $body): string {
+        file_put_contents("$t/side/$name", "#!/bin/bash\n$body\n");
+        chmod("$t/side/$name", 0755);
+        return "$t/side/$name";
+    };
+    $cp = 'for a; do :; done; dst="$a"; src="${@: -2:1}"; cp -p "$src" "$dst"';
+    $syncSays = fn (string $t): string => "f=\"\$2\"; s=; case \"\$f\" in \"$t/pool/\"*) s=\"$t/user0/\${f#$t/pool/}\";; \"$t/user0/\"*) s=\"$t/pool/\${f#$t/user0/}\";; \"$t/disk1/\"*) s=\"$t/pool/\${f#$t/disk1/}\";; esac\n"
+        . "echo \"\$([ -n \"\$s\" ] && [ -e \"\$s\" ] && echo there || echo gone)|\$*\" >> \"$t/side/sync.log\"";
+    $synced = fn (string $t): array => array_values(array_filter(explode("\n", (string) @file_get_contents("$t/side/sync.log")), fn (string $l): bool => $l !== ''));
+    $tools = fn (string $t, string $sync, string $rsync = '') => ['MEDIACACHE_RSYNC' => $standIn($t, 'rsync', $rsync !== '' ? $rsync : $cp), 'MEDIACACHE_SYNC' => $standIn($t, 'sync', $sync)];
+    $oneFilm = ['array' => ['Filme/A/a.mkv' => 1000], 'answers' => $one];
+    // the fill
+    [$t, $env, $tape] = $world($oneFilm);
+    [$exit, $st, , $list, $out, $pool, $array] = $run($t, $env + $tools($t, $syncSays($t)), $tape);
+    same('sync, fill: the copy, its folder and the folders above it synced by name while the source is still there — then the source goes; listed',
+        [0, ["there|-- $t/pool/Filme/A/a.mkv $t/pool/Filme/A $t/pool/Filme"], ['Filme/A/a.mkv' => 1000], [], "$t/pool/Filme/A/a.mkv\n", 0],
+        [$exit, $synced($t), $pool, $array, $list, $st['failed']['fill'] ?? null], $out);
+    [$t, $env, $tape] = $world($oneFilm);
+    [$exit, $st, , $list, $out, $pool, $array] = $run($t, $env + $tools($t, $syncSays($t) . "\necho \"sync: error syncing '\$2': Input/output error\"; exit 1"), $tape);
+    same('sync, fill: a failing sync — the source stays, the unconfirmed copy goes (the next run begins anew), not on his list, one failed file, not counted as copied, said with sync\'s own words',
+        [['Filme/A/a.mkv' => 1000], [], false, 1, 0, true, true, true],
+        [$array, $pool, str_contains((string) $list, 'a.mkv'), $st['failed']['fill'] ?? null, $st['fill']['done'] ?? null, str_contains($out, 'nicht als sicher auf dem Datenträger bestätigt (sync endete mit Code 1'),
+         str_contains($out, 'Input/output error'), str_contains($out, 'Kopie entfernt, Quelle bleibt: Filme/A/a.mkv')], $out);
+    [$t, $env, $tape] = $world($oneFilm);
+    $t0 = hrtime(true);
+    [$exit, $st, , $list, $out, $pool, $array] = $run($t, $env + $tools($t, "printf 'fsState=\"Stopping\"\\n' > $t/side/var.ini\nexec sleep 30"), $tape);
+    $secs = (hrtime(true) - $t0) / 1e9;
+    same('sync, fill: the array stops during the sync — ended at once, stopped (array); the source stays, the unconfirmed copy goes (nothing on both sides), no failed file, not listed',
+        [3, 'stopped', 'array', ['Filme/A/a.mkv' => 1000], [], 0, false, true, true],
+        [$exit, $st['result'] ?? null, $st['stopped_by'] ?? null, $array, $pool, $st['failed']['fill'] ?? null, str_contains((string) $list, 'a.mkv'),
+         str_contains($out, 'Kopie entfernt, Quelle bleibt: Filme/A/a.mkv'), $secs < 10], sprintf('%.1f s', $secs) . "\n$out");
+    [$t, $env, $tape] = $world($oneFilm);
+    $t0 = hrtime(true);
+    [$exit, $st, , $list, $out, $pool, $array] = $run($t, $env + $tools($t, 'exec sleep 30') + ['JACK_RUN_SYNC_MAX' => '1'], $tape);
+    $secs = (hrtime(true) - $t0) / 1e9;
+    same('sync, fill: a sync over its time — not confirmed: the source stays, the copy goes, one failed file, said; the run goes on',
+        [['Filme/A/a.mkv' => 1000], [], 1, true, true],
+        [$array, $pool, $st['failed']['fill'] ?? null, str_contains($out, 'sync nach 1 s nicht fertig'), $secs < 10], sprintf('%.1f s', $secs) . "\n$out");
+    [$t, $env, $tape] = $world();
+    [$exit, $st, , $list, $out, $pool, $array] = $run($t, $env + $tools($t, "touch $t/side/stop.json; sleep 0.3\n" . $syncSays($t)), $tape);
+    same('sync, fill: a plain stop asked during the sync («after this file») — that sync finishes, its source goes, the file is listed; nothing after it, stopped',
+        [3, ['Filme/A/a.mkv' => 1000], 5, "$t/pool/Filme/A/a.mkv\n", ["there|-- $t/pool/Filme/A/a.mkv $t/pool/Filme/A $t/pool/Filme"]], [$exit, $pool, count($array), $list, $synced($t)], $out);
+    // parallel copies: a sync is in flight like a copy — the next copy and its sync begin meanwhile, every file arrives
+    [$t, $env, $tape] = $world(['disks' => ['disk1' => ['Filme/A/a.mkv' => 1000, 'Filme/A/a.srt' => 10, 'Serien/S/S01/e1.mkv' => 300], 'disk2' => ['Filme/B/b.mkv' => 2000, 'Serien/S/S01/e2.mkv' => 310, 'Serien/S/S01/e3.mkv' => 320]],
+        'env' => ['MEDIACACHE_PARALLEL_TOTAL' => '2']]);
+    [$exit, $st, $pr, , $out, $pool] = $run($t, $env + $tools($t, "echo \"start \$2\" >> $t/side/sync.log; sleep 0.4; echo \"end \$2\" >> $t/side/sync.log"), $tape);
+    $marks = array_map(fn (string $l): string => explode(' ', $l)[0], $synced($t));
+    $overlap = false;
+    foreach ($marks as $i => $m) {
+        $overlap = $overlap || ($m === 'start' && ($marks[$i + 1] ?? '') === 'start');
+    }
+    same('sync, parallel: two copies at once — their syncs overlap (the loop is not held by one), all six files arrive, each synced once, the progress complete',
+        [0, 6, 12, true, 6, 6], [$exit, count($pool), count($marks), $overlap, $st['fill']['done'] ?? null, $pr['fill']['done_files'] ?? null], $out);
+    // the way back by rsync (through the array's view)
+    $oldBack = ['array' => [], 'pool' => ['Filme/Old/old.mkv' => 500], 'list' => ['Filme/Old/old.mkv'], 'settings' => ['cleanup_tool' => 'rsync'], 'answers' => $one];
+    [$t, $env, $tape] = $world($oldBack);
+    [$exit, $st, , $list, $out, $pool, $array] = $run($t, $env + $tools($t, $syncSays($t)), $tape);
+    same('sync, rsync back: the copy on the array and its folders synced while the pool still holds the file — then it goes from the pool and the list',
+        [0, ["there|-- $t/user0/Filme/Old/old.mkv $t/user0/Filme/Old $t/user0/Filme"], [], ['Filme/Old/old.mkv' => 500], false, 1],
+        [$exit, $synced($t), $pool, $array, str_contains((string) $list, 'old.mkv'), $st['cleanup']['done'] ?? null], $out);
+    [$t, $env, $tape] = $world($oldBack);
+    [$exit, $st, , $list, $out, $pool, $array] = $run($t, $env + $tools($t, 'echo "sync: error syncing: Input/output error"; exit 1'), $tape);
+    same('sync, rsync back: a failing sync — the file stays on the pool and in the list, the unconfirmed copy on the array goes, one failed file (back), said',
+        [['Filme/Old/old.mkv' => 500], [], "$t/pool/Filme/Old/old.mkv\n", 1, 0, true],
+        [$pool, $array, $list, $st['failed']['back'] ?? null, $st['cleanup']['done'] ?? null, str_contains($out, 'nicht als sicher auf dem Datenträger bestätigt (sync endete mit Code 1')], $out);
+    [$t, $env, $tape] = $world($oldBack);
+    [$exit, $st, , $list, $out, $pool, $array] = $run($t, $env + $tools($t, "printf 'fsState=\"Stopping\"\\n' > $t/side/var.ini\nexec sleep 30"), $tape);
+    same('sync, rsync back: the array stops during the sync — stopped; the file stays on the pool and in the list, the unconfirmed copy on the array goes, no failed file',
+        [3, 'array', ['Filme/Old/old.mkv' => 500], [], "$t/pool/Filme/Old/old.mkv\n", 0],
+        [$exit, $st['stopped_by'] ?? null, $pool, $array, $list, $st['failed']['back'] ?? null], $out);
+    // … the array's view is shfs (FUSE): the sync names the disk's own path — the spinning disk that holds the copy, never the view
+    $shfsCp = "$cp; case \"\$dst\" in \"$tmp/w/user0/\"*) d=\"$tmp/w/disk1/\${dst#$tmp/w/user0/}\"; mkdir -p \"\$(dirname \"\$d\")\"; cp -p \"\$src\" \"\$d\";; esac";
+    $disksIni = fn (int $down): string => "[\"disk1\"]\nname=\"disk1\"\nspundown=\"$down\"\nrotational=\"1\"\n";
+    [$t, $env, $tape] = $world($oldBack + ['env' => ['JACK_RUN_DISKS_INI' => "$tmp/w-sync-disks.ini"]]);
+    file_put_contents("$t/mounts", "/dev/sdx1 $t/pool xfs rw 0 0\nshfs $t/user0 fuse.shfs rw 0 0\n");
+    file_put_contents("$tmp/w-sync-disks.ini", $disksIni(0));
+    [$exit, $st, , $list, $out, $pool] = $run($t, $env + $tools($t, $syncSays($t), $shfsCp), $tape);
+    same('sync, rsync back through shfs: synced on the disk the copy lies on (its own path) while the pool still holds the file — then it goes',
+        [0, ["there|-- $t/disk1/Filme/Old/old.mkv $t/disk1/Filme/Old $t/disk1/Filme"], [], 0], [$exit, $synced($t), $pool, $st['failed']['back'] ?? null], $out);
+    [$t, $env, $tape] = $world($oldBack + ['env' => ['JACK_RUN_DISKS_INI' => "$tmp/w-sync-disks.ini"]]);
+    file_put_contents("$t/mounts", "/dev/sdx1 $t/pool xfs rw 0 0\nshfs $t/user0 fuse.shfs rw 0 0\n");
+    file_put_contents("$tmp/w-sync-disks.ini", $disksIni(1));
+    [$exit, $st, , $list, $out, $pool] = $run($t, $env + $tools($t, $syncSays($t), $shfsCp), $tape);
+    same('sync, rsync back through shfs: the copy\'s disk not known (no sleeping disk is asked) — never synced through the view: not confirmed, the file stays on the pool and in the list',
+        [[], ['Filme/Old/old.mkv' => 500], "$t/pool/Filme/Old/old.mkv\n", 1, true],
+        [$synced($t), $pool, $list, $st['failed']['back'] ?? null, str_contains($out, 'ist nicht zu ermitteln')], $out);
+    // Unraid's move binary removes the source itself: its file is synced where it went as soon as the source is seen gone
+    [$t, $env, $tape] = $world(['pool' => ['Filme/Old/old.mkv' => 500], 'list' => ['Filme/Old/old.mkv']]);
+    [$exit, , , , $out, $pool, $array] = $run($t, $env + $tools($t, $syncSays($t)), $tape, ['--release']);
+    same('sync, move binary back: the moved file and its folders synced on the array afterwards (the source is gone by then — that window stays)',
+        [0, ["gone|-- $t/user0/Filme/Old/old.mkv $t/user0/Filme/Old $t/user0/Filme"], []], [$exit, $synced($t), $pool], $out);
+    [$t, $env, $tape] = $world($oneFilm + ['settings' => ['fill_tool' => 'mover']]);
+    file_put_contents("$t/move", "#!/bin/bash\nwhile IFS= read -r p; do r=\${p#$t/user0/}; d=\"$t/pool/\$r\"; mkdir -p \"\$(dirname \"\$d\")\"; mv \"\$p\" \"\$d\"; done\n");
+    [$exit, $st, , , $out, $pool] = $run($t, $env + $tools($t, $syncSays($t) . "\nexit 1"), $tape);
+    same('sync, move binary to the pool: synced on the pool afterwards; a sync that fails is said (the source is gone: nothing to keep), the file counts as moved',
+        [0, ["gone|-- $t/pool/Filme/A/a.mkv $t/pool/Filme/A $t/pool/Filme"], ['Filme/A/a.mkv' => 1000], 1, true],
+        [$exit, $synced($t), $pool, $st['fill']['done'] ?? null, str_contains($out, 'Verschoben, aber nicht als sicher auf dem Datenträger bestätigt')], $out);
+    // theme.mp3
+    $themeWorld = ['array' => ['Filme/A/theme.mp3' => 300], 'settings' => ['themes' => true], 'answers' => [["$emby/Sessions", $key, []], ["$emby/Users", $key, [['Id' => 'u1', 'Name' => 'Anna']]], ...jackPlanTestUser($emby, $key, 'u1', [], [])]];
+    $themeLib = fn (string $t): JackPlanHost => jackPlanTestTape("$t/side/lib.jsonl", [["$emby/Sessions", $key, []], ...$libAsk([['Id' => 'a', 'Type' => 'Movie', 'Path' => '/m/Filme/A/a.mkv']], ['a'], [])]);
+    [$t, $env, $tape] = $world($themeWorld);
+    [$exit, $st, , , $out, $pool, $array] = $run($t, $env + $tools($t, $syncSays($t)), $tape, ['--run'], $themeLib($t));
+    same('sync, theme.mp3: synced on the pool while it is still on the array — then the source goes',
+        [0, ["there|-- $t/pool/Filme/A/theme.mp3 $t/pool/Filme/A $t/pool/Filme"], ['Filme/A/theme.mp3' => 300], []], [$exit, $synced($t), $pool, $array], $out);
+    [$t, $env, $tape] = $world($themeWorld);
+    [$exit, $st, , , $out, $pool, $array] = $run($t, $env + $tools($t, 'exit 1'), $tape, ['--run'], $themeLib($t));
+    same('sync, theme.mp3: a failing sync — it stays on the array, the unconfirmed copy goes, said', [['Filme/A/theme.mp3' => 300], [], true],
+        [$array, $pool, str_contains($out, 'nicht als sicher auf dem Datenträger bestätigt')], $out);
+    [$t, $env, $tape] = $world($themeWorld);
+    [$exit, $st, , , $out, $pool, $array] = $run($t, $env + $tools($t, "printf 'fsState=\"Stopping\"\\n' > $t/side/var.ini\nexec sleep 30"), $tape, ['--run'], $themeLib($t));
+    same('sync, theme.mp3: the array stops during the sync — it stays on the array, the unconfirmed copy goes; stopped, no error',
+        [3, ['Filme/A/theme.mp3' => 300], [], 0], [$exit, $array, $pool, $st['errors'] ?? null], $out);
+    // … the move binary through shfs — the office's normal way back: the file synced on the disk it went to, found on the spinning ones
+    $moveWorld = ['array' => [], 'pool' => ['Filme/Old/old.mkv' => 500], 'list' => ['Filme/Old/old.mkv'], 'answers' => $one, 'env' => ['JACK_RUN_DISKS_INI' => "$tmp/w-sync-disks.ini"]];
+    foreach ([0 => ["gone|-- $tmp/w/disk1/Filme/Old/old.mkv $tmp/w/disk1/Filme/Old $tmp/w/disk1/Filme"], 1 => []] as $down => $want) {
+        [$t, $env, $tape] = $world($moveWorld);
+        file_put_contents("$t/mounts", "/dev/sdx1 $t/pool xfs rw 0 0\nshfs $t/user0 fuse.shfs rw 0 0\n");
+        file_put_contents("$tmp/w-sync-disks.ini", $disksIni($down));
+        file_put_contents("$t/move", "#!/bin/bash\nwhile IFS= read -r p; do [ -z \"\$p\" ] && continue; for r in disk1 user0; do d=\"$t/\$r/\${p#$t/pool/}\"; mkdir -p \"\$(dirname \"\$d\")\"; cp -p \"\$p\" \"\$d\"; done; rm \"\$p\"; done\n");
+        [$exit, , , , $out, $pool] = $run($t, $env + $tools($t, $syncSays($t)), $tape);
+        same('sync, move binary back through shfs: ' . ($down === 0 ? 'synced on the disk\'s own path, never the view\'s' : 'its disk asleep — no disk asked, no sync through the view, said'),
+            [0, $want, [], $down === 1], [$exit, $synced($t), $pool, str_contains($out, 'Verschoben, aber nicht als sicher auf dem Datenträger bestätigt (die Disk')], $out);
+    }
+    // … only shfs is the array's view: a pool on another FUSE filesystem is synced by its own path
+    [$t, $env, $tape] = $world($oneFilm);
+    file_put_contents("$t/mounts", "/dev/sdx1 $t/pool fuseblk rw 0 0\n");
+    mkdir("$t/pool/Filme");                 // his own share folders are only made on a filesystem he knows
+    [$exit, $st, , , $out, $pool, $array] = $run($t, $env + $tools($t, $syncSays($t)), $tape);
+    same('sync, fill: a pool on fuseblk (no shfs) — synced on its own path, the source goes',
+        [["there|-- $t/pool/Filme/A/a.mkv $t/pool/Filme/A $t/pool/Filme"], ['Filme/A/a.mkv' => 1000], [], 0], [$synced($t), $pool, $array, $st['failed']['fill'] ?? null], $out);
+
+    // (9t) the review of it (2026-12-07). M1: failing syncs in a row end the fill and the way back as failing rsyncs do — never the whole plan
+    [$t, $env, $tape] = $world();
+    [$exit, $st, , , $out, $pool, $array] = $run($t, $env + $tools($t, $syncSays($t) . "\nexit 1"), $tape);
+    same('sync, fill: three failing syncs in a row end it — three copies and syncs of six, the sources all there, nothing left on the pool, said',
+        [3, 6, [], 3, true], [count($synced($t)), count($array), $pool, $st['failed']['fill'] ?? null, str_contains($out, 'Fehler in Folge – Befüllen abgebrochen')], $out);
+    [$t, $env, $tape] = $world();
+    [$exit, $st, , , $out, $pool, $array] = $run($t, $env + $tools($t, $syncSays($t) . "\nn=\$(wc -l < \"$t/side/sync.log\"); [ \$((n % 3)) -eq 0 ]"), $tape);
+    same('sync, fill: … two failing ones, one that works, again — no row of three: it goes through the plan', [6, 2, 4], [count($synced($t)), count($pool), $st['failed']['fill'] ?? null], $out);
+    $five = [];
+    for ($i = 1; $i <= 5; $i++) {
+        $five["Filme/O$i/o$i.mkv"] = 500;
+    }
+    [$t, $env, $tape] = $world(['pool' => $five, 'list' => array_keys($five)] + $oldBack);
+    [$exit, $st, , $list, $out, $pool, $array] = $run($t, $env + $tools($t, $syncSays($t) . "\nexit 1"), $tape);
+    same('sync, rsync back: three failing syncs in a row end it — all five still on the pool and in the list, nothing left on the array',
+        [3, 5, [], 5, true], [count($synced($t)), count($pool), $array, substr_count((string) $list, 'Filme/O'), str_contains($out, 'Fehler in Folge – Cleanup abgebrochen')], $out);
+
+    // M2: the source changed during the sync (it grew; the same size and second, only the nanoseconds differ) — nothing is deleted
+    $sides = [
+        'fill' => [$oneFilm, 'user0/Filme/A/a.mkv', 'pool/Filme/A/a.mkv', ['--run'], 'fill'],
+        'rsync back' => [$oldBack, 'pool/Filme/Old/old.mkv', 'user0/Filme/Old/old.mkv', ['--run'], 'back'],
+        'theme.mp3' => [$themeWorld, 'user0/Filme/A/theme.mp3', 'pool/Filme/A/theme.mp3', ['--run'], null],
+    ];
+    $changes = ['it grew' => fn (string $f): string => "printf tail >> \"$f\"",
+                'the same size in the same second' => fn (string $f): string => "n=\$(stat -c %s \"$f\"); head -c \$n /dev/zero | tr '\\0' N > \"$f\"; touch -d '@1700000000.5' \"$f\""];
+    foreach ($sides as $what => [$over, $s, $d, $args, $phase]) {
+        foreach ($changes as $how => $change) {
+            foreach (['the source' => $s, 'the copy' => $d] as $which => $f) {
+                [$t, $env, $tape] = $world($over);
+                [$exit, $st, , , $out] = $run($t, $env + $tools($t, $change("$t/$f")), $tape, $args, $phase === null ? $themeLib($t) : null);
+                $new = (string) @file_get_contents("$t/$f");
+                same("sync, $what: $which changed during it ($how) — the sync fine, but nothing is deleted: both stay, the change in place, a failed file, said",
+                    [true, true, true, $phase === null ? null : 1, true], [is_file("$t/$s"), is_file("$t/$d"), str_contains($new, 'tail') || str_contains($new, 'NNN'),
+                     $phase === null ? null : ($st['failed'][$phase] ?? null), str_contains($out, 'während der Kopie verändert – nichts gelöscht')], $out);
+            }
+        }
+    }
+
+    // M3: a stop or a failing sync after a change, or with the source gone — the copy is no longer only a copy: it stays
+    $stopNow = fn (string $t): string => "printf 'fsState=\"Stopping\"\\n' > $t/side/var.ini";
+    foreach ($sides as $what => [$over, $s, $d, $args, $phase]) {
+        foreach (['the array stops' => fn (string $t): string => $stopNow($t) . "\nexec sleep 30", 'the sync fails' => fn (string $t): string => 'exit 1'] as $end => $then) {
+            [$t, $env, $tape] = $world($over);
+            [, $st, , , $out] = $run($t, $env + $tools($t, $changes['the same size in the same second']("$t/$d") . "\n" . $then($t)), $tape, $args, $phase === null ? $themeLib($t) : null);
+            same("sync, $what: the copy rewritten during it, then $end — both stay, the new content in place, a failed file, said",
+                [true, true, $phase === null ? null : 1, true], [is_file("$t/$s"), str_contains((string) @file_get_contents("$t/$d"), 'NNN'),
+                 $phase === null ? null : ($st['failed'][$phase] ?? null), str_contains($out, 'inzwischen verändert – beide bleiben')], $out);
+            [$t, $env, $tape] = $world($over);
+            [, $st, , , $out] = $run($t, $env + $tools($t, "rm \"$t/$s\"\n" . $then($t)), $tape, $args, $phase === null ? $themeLib($t) : null);
+            same("sync, $what: the source gone during it, then $end — the copy, now the only one, stays; said as it is (nothing doubled)",
+                [false, true, true, false], [is_file("$t/$s"), is_file("$t/$d"), str_contains($out, 'die Quelle ist nicht mehr da – die Kopie bleibt'), str_contains($out, 'liegt jetzt doppelt')], $out);
+        }
+    }
+
+    // M4: a process inside fsync takes SIGKILL only when the fsync returns — the stand-in ignores the signal that ends it
+    // (JACK_RUN_SYNC_SIGNAL) and runs on for 20 s, or until its world goes. A stop doesn't wait for it, nor does a sync's time limit
+    $deaf = fn (string $t, string $first): array => $tools($t, "trap '' TERM\n$first\necho \$\$ >> $t/side/deaf\nfor i in {1..100}; do [ -e $t/side/deaf ] || exit 0; sleep 0.2; done") + ['JACK_RUN_SYNC_SIGNAL' => '15'];
+    $deafNow = fn (string $t): bool => (bool) array_filter(explode("\n", trim((string) @file_get_contents("$t/side/deaf"))), fn (string $p): bool => $p !== '' && posix_kill((int) $p, 0));
+    foreach ($sides + ['the move binary\'s way back' => [['settings' => []] + $oldBack, 'pool/Filme/Old/old.mkv', 'user0/Filme/Old/old.mkv', ['--run'], null]] as $what => [$over, $s, $d, $args, $phase]) {
+        [$t, $env, $tape] = $world($over);
+        $moved = str_starts_with($what, 'the move');
+        $t0 = hrtime(true);
+        [$exit, $st, , , $out] = $run($t, $env + $deaf($t, $stopNow($t)), $tape, $args, $what === 'theme.mp3' ? $themeLib($t) : null);
+        $secs = (hrtime(true) - $t0) / 1e9;
+        $still = $deafNow($t);
+        @unlink("$t/side/deaf");
+        same("sync, $what: the array stops and the sync doesn't go at its signal — the run ends without it (it still runs), stopped; "
+            . ($moved ? 'the file moved as it was' : 'the source stays, the unconfirmed copy goes'),
+            [3, 'array', !$moved, $moved, true, true], [$exit, $st['stopped_by'] ?? null, is_file("$t/$s"), is_file("$t/$d"), $still, $secs < 8], sprintf('%.1f s', $secs) . "\n$out");
+    }
+    [$t, $env, $tape] = $world(['disks' => ['disk1' => ['Filme/A/a.mkv' => 1000, 'Filme/A/a.srt' => 10, 'Serien/S/S01/e1.mkv' => 300], 'disk2' => ['Filme/B/b.mkv' => 2000, 'Serien/S/S01/e2.mkv' => 310, 'Serien/S/S01/e3.mkv' => 320]],
+        'env' => ['MEDIACACHE_PARALLEL_TOTAL' => '2']]);
+    $t0 = hrtime(true);
+    [$exit, $st, , , $out, $pool] = $run($t, $env + $deaf($t, "echo x >> $t/side/begun; [ \$(wc -l < $t/side/begun) -ge 2 ] && " . $stopNow($t)), $tape);
+    $secs = (hrtime(true) - $t0) / 1e9;
+    $still = $deafNow($t);
+    @unlink("$t/side/deaf");
+    same('sync, parallel: the array stops with two syncs that don\'t go — likewise, nothing on both sides', [3, [], 0, true, true], [$exit, $pool, $st['failed']['fill'] ?? null, $still, $secs < 8], sprintf('%.1f s', $secs) . "\n$out");
+    [$t, $env, $tape] = $world($oneFilm);
+    $t0 = hrtime(true);
+    [$exit, $st, , , $out, $pool, $array] = $run($t, $env + $deaf($t, ':') + ['JACK_RUN_SYNC_MAX' => '1'], $tape);
+    $secs = (hrtime(true) - $t0) / 1e9;
+    @unlink("$t/side/deaf");
+    same('sync, fill: over its time and it doesn\'t go — not waited for either, the source stays, the copy goes, one failed file',
+        [['Filme/A/a.mkv' => 1000], [], 1, true], [$array, $pool, $st['failed']['fill'] ?? null, $secs < 8], sprintf('%.1f s', $secs) . "\n$out");
+    // … and the disk doesn't answer the look at the file before the copy goes (JackRunner::seen()): a moment at a stop, then both stay
+    [$t, $env, $tape] = $world($oneFilm);
+    mkdir("$t/side/path");
+    file_put_contents("$t/side/path/stat", "#!/bin/bash\n[ -e $t/side/deaf ] && exec sleep 20\nexec /usr/bin/stat \"\$@\"\n");
+    chmod("$t/side/path/stat", 0755);
+    $path = (string) getenv('PATH');
+    putenv("PATH=$t/side/path:$path");
+    $t0 = hrtime(true);
+    try {
+        [$exit, $st, , , $out, $pool, $array] = $run($t, $env + $deaf($t, "echo > $t/side/deaf\n" . $stopNow($t)), $tape);
+    } finally {
+        putenv("PATH=$path");
+    }
+    $secs = (hrtime(true) - $t0) / 1e9;
+    @unlink("$t/side/deaf");
+    same('sync, fill: the array stops and the disk doesn\'t answer the look at the file — not waited for, both stay, one failed file, said',
+        [3, ['Filme/A/a.mkv' => 1000], ['Filme/A/a.mkv' => 1000], 1, true, true],
+        [$exit, $array, $pool, $st['failed']['fill'] ?? null, str_contains($out, 'beide bleiben'), $secs < 8], sprintf('%.1f s', $secs) . "\n$out");
+
+    $src = (string) file_get_contents(OFFICE_DIR . '/agent/desks/jack-run.php');
+    check('sync: never a global one — every `sync` of the run goes through syncStart(), always with the file\'s name',
+        substr_count($src, "'sync'") - substr_count($src, "['sync']") === 1 && str_contains($src, "?: 'sync', '--', \$file];"));
+
     // (9f) more paths: an incomplete plan with a list (all protected), WATCHED_ONLY, fill_tool mover, a stop file during parallel copies,
     // an unreadable tape, «..» in a list entry, an error midway (the old list kept)
     [$t, $env, $tape] = $world(['pool' => ['Filme/Old/old.mkv' => 500], 'list' => ['Filme/Old/old.mkv'], 'answers' => [["$emby/Sessions", $key, []], ["$emby/Users", $key, 500]]]);
@@ -2813,6 +3075,59 @@ function testJackLive(): void
         [3, 'stopped', 'hard', false, 'run_next', true, false, false, false, true],
         [$exit, $st['result'] ?? null, $st['stopped_by'] ?? null, $st['live']['done'] ?? null, $st['live']['why'] ?? null, is_file("$w/disk2/Filme/A/a.mkv"),
          $tmpName !== '' && is_file($tmpName), is_file("$w/pool/Filme/A/a.mkv"), str_contains($list, 'Filme/A/a.mkv'), $secs < 15], $out . " ($secs s)");
+
+    // USO «sync» (2026-12-07): the live fetch copies with the run's own routine — the copy synced by name before the source goes; a
+    // failing sync keeps the source; a stop asked hard during the sync ends it at once, the source stays, the unconfirmed copy goes
+    $liveCp = "#!/bin/bash\nfor a; do :; done; dst=\"\$a\"; src=\"\${@: -2:1}\"; cp -p \"\$src\" \"\$dst\"\n";
+    $liveTools = function (string $sync) use ($w, $liveCp): array {
+        file_put_contents("$w/rsync", $liveCp);
+        file_put_contents("$w/sync", "#!/bin/bash\n$sync\n");
+        chmod("$w/rsync", 0755);
+        chmod("$w/sync", 0755);
+        return ['MEDIACACHE_RSYNC' => "$w/rsync", 'MEDIACACHE_SYNC' => "$w/sync"];
+    };
+    $liveSays = "echo \"\$([ -e \"$w/disk2/Filme/A/a.mkv\" ] && echo there || echo gone)|\$*\" >> \"$w/side/sync.log\"";
+    $env = $liveWorld();
+    [$exit, $st, $list, $out] = $fetch($env + $liveTools($liveSays), ['--live', 'Filme/A/a.mkv', '--disk', 'disk2']);
+    same('live fetch, sync: the copy and its folders synced by name while the source is still on the disk — then the source goes, the file on his list',
+        [0, true, "there|-- $w/pool/Filme/A/a.mkv $w/pool/Filme/A $w/pool/Filme\n", false, 3000, true],
+        [$exit, $st['live']['done'] ?? null, (string) @file_get_contents("$w/side/sync.log"), is_file("$w/disk2/Filme/A/a.mkv"), @filesize("$w/pool/Filme/A/a.mkv"), str_contains($list, "$w/pool/Filme/A/a.mkv")], $out);
+    $env = $liveWorld();
+    [$exit, $st, $list, $out] = $fetch($env + $liveTools("echo \"sync: error syncing '\$2': Input/output error\"; exit 1"), ['--live', 'Filme/A/a.mkv', '--disk', 'disk2']);
+    same('live fetch, sync: a failing sync — the source stays on the disk, the unconfirmed copy goes, not on his list, why copy, one failed file, said',
+        [false, 'copy', true, false, false, 1, true],
+        [$st['live']['done'] ?? null, $st['live']['why'] ?? null, is_file("$w/disk2/Filme/A/a.mkv"), is_file("$w/pool/Filme/A/a.mkv"), str_contains($list, 'Filme/A/a.mkv'), $st['failed']['fill'] ?? null,
+         str_contains($out, 'nicht als sicher auf dem Datenträger bestätigt (sync endete mit Code 1')], $out);
+    $env = $liveWorld();
+    @unlink("$w/side/hstop");
+    $t0 = hrtime(true);
+    [$exit, $st, $list, $out] = $fetch($env + $liveTools("echo '{\"time\":1,\"why\":\"jack\",\"hard\":true}' > \"$w/side/hstop\"\nexec sleep 30") + ['MEDIACACHE_STOP' => "$w/side/hstop"],
+        ['--live', 'Filme/A/a.mkv', '--disk', 'disk2']);
+    $secs = (hrtime(true) - $t0) / 1e9;
+    same('live fetch, sync: a stop asked hard during the sync — ended at once, why run_next, stopped; the source on the disk, the unconfirmed copy gone, not on his list, no failed file',
+        [3, 'stopped', 'hard', false, 'run_next', true, false, false, 0, true],
+        [$exit, $st['result'] ?? null, $st['stopped_by'] ?? null, $st['live']['done'] ?? null, $st['live']['why'] ?? null, is_file("$w/disk2/Filme/A/a.mkv"),
+         is_file("$w/pool/Filme/A/a.mkv"), str_contains($list, 'Filme/A/a.mkv'), $st['failed']['fill'] ?? null, $secs < 10], $out . " ($secs s)");
+
+    foreach (['the copy rewritten during the sync' => ["n=\$(stat -c %s \"\$2\"); head -c \$n /dev/zero | tr '\\0' N > \"\$2\"", true],
+              'the source gone during it, then it fails' => ["rm \"$w/disk2/Filme/A/a.mkv\"; exit 1", false]] as $what => [$do, $there]) {
+        $env = $liveWorld();
+        [, $st, $list, $out] = $fetch($env + $liveTools($do), ['--live', 'Filme/A/a.mkv', '--disk', 'disk2']);
+        same("live fetch, sync: $what — nothing deleted, not switched to, and the copy on his list (no gather takes it for a duplicate, no mover for its own)",
+            [false, 'copy', $there, true, true, 1], [$st['live']['done'] ?? null, $st['live']['why'] ?? null, is_file("$w/disk2/Filme/A/a.mkv"), is_file("$w/pool/Filme/A/a.mkv"),
+             str_contains($list, "$w/pool/Filme/A/a.mkv\n"), $st['failed']['fill'] ?? null], $out);
+    }
+    $env = $liveWorld();
+    @unlink("$w/side/hstop");
+    $t0 = hrtime(true);
+    [$exit, $st, $list, $out] = $fetch($env + $liveTools("trap '' TERM\necho '{\"time\":1,\"why\":\"jack\",\"hard\":true}' > \"$w/side/hstop\"\n: > $w/side/deaf\nfor i in {1..100}; do [ -e $w/side/deaf ] || exit 0; sleep 0.2; done")
+        + ['MEDIACACHE_STOP' => "$w/side/hstop", 'JACK_RUN_SYNC_SIGNAL' => '15'], ['--live', 'Filme/A/a.mkv', '--disk', 'disk2']);
+    $secs = (hrtime(true) - $t0) / 1e9;
+    $free = !flockHeld("$w/data/mediacache.lock");
+    @unlink("$w/side/deaf");
+    same('live fetch, sync: a stop asked hard and the sync doesn\'t go at its signal (as an fsync) — the fetch ends without it, the lock free for the waiting run; the source on the disk, the copy gone',
+        [3, 'hard', 'run_next', true, false, true, true],
+        [$exit, $st['stopped_by'] ?? null, $st['live']['why'] ?? null, is_file("$w/disk2/Filme/A/a.mkv"), is_file("$w/pool/Filme/A/a.mkv"), $free, $secs < 8], $out . " ($secs s)");
 
     // (6) the job around it: the ask taken, refused like a run (said in his list of what he fetched), fetched, one at a time
     $sessA = $jf[0];
@@ -4722,6 +5037,173 @@ function testJackWatch(): void
 }
 
 /**
+ * The gather's copies and duplicates (2026-12-07, USO «sync» and its review): an unconfirmed copy never bears the real name, so no later
+ * run takes it for the original and deletes the good source as its duplicate (DUP_CHECK size); before a duplicate goes the kept
+ * file is synced and both are still what was looked at; a stop waits for no sync. `sync` is a stand-in throughout.
+ */
+function testGatherSync(): void
+{
+    $tmp = hardeningTmp('gathersync');
+    $a = "$tmp/mnt/disk1/Filme/A";
+    $b = "$tmp/mnt/disk2/Filme/A";
+    $good = str_repeat('good', 500);
+    $world = function (array $files) use ($tmp, $a, $b): void {
+        exec('rm -rf ' . escapeshellarg("$tmp/mnt") . ' ' . escapeshellarg("$tmp/consolidate.log"));
+        foreach ([$a, $b, "$tmp/mnt/cache", "$tmp/user/Filme", "$tmp/bin"] as $d) {
+            @mkdir($d, 0700, true);
+        }
+        file_put_contents("$a/big.mkv", str_repeat('x', 9000));          // disk1 is the folder's target
+        foreach ($files as $f => $c) {
+            file_put_contents($f, $c);
+            touch($f, 1700000000);
+        }
+        file_put_contents("$tmp/var.ini", "fsState=\"Started\"\n");
+        @unlink("$tmp/sync.log");
+    };
+    $world([]);
+    file_put_contents("$tmp/bin/df", "#!/bin/bash\necho Avail\necho 999999999\n");
+    chmod("$tmp/bin/df", 0755);
+    file_put_contents("$tmp/c.ini", "BASE_DIRS=('$tmp/user/Filme')\nLOGFILE='$tmp/consolidate.log'\nARRAY_PATTERN='$tmp/mnt/disk[0-9]*'\nCACHE_PATTERN='$tmp/mnt/cache'\n"
+        . "EXCLUDE_FILE=''\nDRYRUN=true\nMIN_FREE_GB=0\nDUP_CHECK='size'\n");
+    // a real run with this stand-in ('' = the real sync): [exit, status, output, its log, seconds]
+    $gather = function (string $sync, array $env = []) use ($tmp): array {
+        @unlink("$tmp/bin/sync");
+        if ($sync !== '') {
+            file_put_contents("$tmp/bin/sync", "#!/bin/bash\necho \"\$*\" >> $tmp/sync.log\n$sync\n");
+            chmod("$tmp/bin/sync", 0755);
+        }
+        @unlink("$tmp/status.json");
+        $env += ['PATH' => "$tmp/bin:/usr/bin:/bin", 'HOME' => $tmp, 'LANG' => 'C.UTF-8', 'CONSOLIDATE_CONFIG' => "$tmp/c.ini", 'CONSOLIDATE_STATUS' => "$tmp/status.json",
+                 'CONSOLIDATE_LOCK' => "$tmp/gather.lock", 'CONSOLIDATE_USER_ROOT' => "$tmp/user", 'CONSOLIDATE_VAR_INI' => "$tmp/var.ini"];
+        $t0 = hrtime(true);
+        $p = proc_open(['bash', OFFICE_DIR . '/gather/consolidate_master.sh', '--run'], [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $tmp, $env);
+        $out = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
+        $exit = proc_close($p);
+        return [$exit, readJson("$tmp/status.json") ?? [], $out, (string) @file_get_contents("$tmp/consolidate.log"), (hrtime(true) - $t0) / 1e9];
+    };
+    $names = function (string $dir): array {
+        $n = array_values(array_diff(@scandir($dir) ?: [], ['.', '..']));
+        sort($n);
+        return $n;
+    };
+    // the copy broken as an unwritten one is after a power cut: its full size and time, its content not
+    $spoil = "f=\"\$2\"; if [ -f \"\$f\" ]; then cp -p \"\$f\" $tmp/ref; head -c \$(stat -c %s \"\$f\") /dev/zero > \"\$f\"; touch -r $tmp/ref \"\$f\"; fi";
+
+    // H1: a sync that fails, then the next run (size alone decides what a duplicate is)
+    $world(["$b/n.mkv" => $good]);
+    [$exit, $st, $out, $log] = $gather("$spoil\nexit 1");
+    same('gather sync: a failing sync — the source stays, the copy goes, an error counted and said', [2, 'errors', 1, 0, ['big.mkv'], ['n.mkv'], true],
+        [$exit, $st['result'] ?? null, $st['errors'] ?? null, $st['moved'] ?? null, $names($a), $names($b), str_contains($log, "ERROR sync: $a/n.mkv nicht als sicher auf der Disk bestätigt (Code 1) – Quelle bleibt")], "$out\n$log");
+    [$exit, $st, $out, $log] = $gather('');
+    same('gather sync: … the next run moves it: the good content is the one that is kept', [0, 1, 0, $good, []],
+        [$exit, $st['moved'] ?? null, $st['duplicates'] ?? null, (string) @file_get_contents("$a/n.mkv"), $names($b)], "$out\n$log");
+    // a run killed in the middle of the sync (as a power cut): the same
+    $world(["$b/n.mkv" => $good]);
+    [, , $out, $log] = $gather("$spoil\nkill -KILL \$PPID");
+    same('gather sync: killed during the sync — the copy bears no real name', [['.uso-gather-copy', 'big.mkv'], ['n.mkv']], [$names($a), $names($b)], "$out\n$log");
+    [$exit, $st, $out, $log] = $gather('');
+    same('gather sync: … the next run never takes it for a duplicate, copies anew: the good content is kept, nothing left over', [0, 1, 0, $good, ['big.mkv', 'n.mkv'], []],
+        [$exit, $st['moved'] ?? null, $st['duplicates'] ?? null, (string) @file_get_contents("$a/n.mkv"), $names($a), $names($b)], "$out\n$log");
+    // the folder's sync, after the real name: fails — the name goes back, the source stays
+    $world(["$b/n.mkv" => $good]);
+    [$exit, $st, $out, $log] = $gather('[ $# -gt 2 ]');
+    same('gather sync: the folder\'s sync fails after the copy got its name — the source stays, the copy goes', [2, 1, ['big.mkv'], ['n.mkv'], true],
+        [$exit, $st['errors'] ?? null, $names($a), $names($b), str_contains($log, "ERROR sync: $a nicht als sicher")], "$out\n$log");
+
+    // M5: source or target changed during the syncs — no second rsync writes old over new or removes what was never synced
+    $world(["$b/n.mkv" => $good]);
+    [$exit, $st, $out, $log] = $gather("printf new >> $b/n.mkv");
+    same('gather sync: the source changed during the sync — it stays as it is now, the old copy goes, an error, said', [2, 1, 0, $good . 'new', ['big.mkv'], true],
+        [$exit, $st['errors'] ?? null, $st['moved'] ?? null, (string) @file_get_contents("$b/n.mkv"), $names($a), str_contains($log, 'ERROR verändert')], "$out\n$log");
+    $world(["$b/n.mkv" => $good]);
+    $new = str_repeat('NEW!', 500);
+    [$exit, $st, $out, $log] = $gather("[ $# -gt 2 ] || { printf '" . $new . "' > $b/n.mkv; touch -d '@1700000000.5' $b/n.mkv; }");
+    same('gather sync: … in the same second and size, after the copy got its name — likewise', [2, 1, $new, ['big.mkv']],
+        [$exit, $st['errors'] ?? null, (string) @file_get_contents("$b/n.mkv"), $names($a)], "$out\n$log");
+    $world(["$b/n.mkv" => $good]);
+    [$exit, $st, $out, $log] = $gather("[ $# -gt 2 ] && printf theirs > $a/n.mkv; true");
+    same('gather sync: a file of that name came to the target disk meanwhile — never written over, both stay, the copy goes', [2, 1, 'theirs', $good, ['big.mkv', 'n.mkv']],
+        [$exit, $st['errors'] ?? null, (string) @file_get_contents("$a/n.mkv"), (string) @file_get_contents("$b/n.mkv"), $names($a)], "$out\n$log");
+    $world(["$b/n.mkv" => $good]);
+    [$exit, $st, $out, $log] = $gather("[ $# -gt 2 ] || printf edit >> $a/n.mkv");
+    same('gather sync: the copy edited right after it got its name — both stay, the edit in place', [2, 1, $good . 'edit', $good],
+        [$exit, $st['errors'] ?? null, (string) @file_get_contents("$a/n.mkv"), (string) @file_get_contents("$b/n.mkv")], "$out\n$log");
+    $world(["$b/n.mkv" => $good]);
+    [$exit, $st, $out, $log] = $gather("rm -f $b/n.mkv");
+    same('gather sync: the source gone during the sync — the copy, maybe the only one, gets its name; an error, said', [2, 1, $good, ['big.mkv', 'n.mkv']],
+        [$exit, $st['errors'] ?? null, (string) @file_get_contents("$a/n.mkv"), $names($a)], "$out\n$log");
+
+    // duplicates: the kept file synced first, both as the index saw them
+    $dup = ["$a/d.mkv" => $good, "$b/d.mkv" => $good];
+    $world($dup);
+    [$exit, $st, $out, $log] = $gather('exit 1');
+    same('gather duplicate: the kept file\'s sync fails — the duplicate stays, an error, said', [2, 0, 1, true, true],
+        [$exit, $st['duplicates'] ?? null, $st['errors'] ?? null, is_file("$b/d.mkv"), str_contains($log, "ERROR sync: $a/d.mkv nicht als sicher")], "$out\n$log");
+    foreach (['the kept file' => "$a/d.mkv", 'the duplicate' => "$b/d.mkv"] as $which => $f) {
+        $world($dup);
+        [$exit, $st, $out, $log] = $gather("printf '$new' > $f; touch -d '@1700000000.5' $f");
+        same("gather duplicate: $which changed during the sync (the same size and second) — both stay, an error, said", [2, 0, 1, true, true, true],
+            [$exit, $st['duplicates'] ?? null, $st['errors'] ?? null, is_file("$a/d.mkv"), is_file("$b/d.mkv"), str_contains($log, 'ERROR verändert')], "$out\n$log");
+    }
+    // … changed since the index, before its folder's turn: the folder 0 comes first, its move's sync changes the duplicate in A
+    $world($dup);
+    foreach (['disk1' => 'big.mkv', 'disk2' => 'c.mkv'] as $d => $f) {
+        mkdir("$tmp/mnt/$d/Filme/0");
+        file_put_contents("$tmp/mnt/$d/Filme/0/$f", $d === 'disk1' ? str_repeat('x', 9000) : 'c');
+    }
+    [$exit, $st, $out, $log] = $gather("case \"\$*\" in *Filme/0/.uso*) printf longer >> $b/d.mkv;; esac");
+    same('gather duplicate: the duplicate changed since the index — both stay, the change in place, an error, said', [2, 1, 0, 1, true, $good . 'longer', true],
+        [$exit, $st['moved'] ?? null, $st['duplicates'] ?? null, $st['errors'] ?? null, is_file("$a/d.mkv"), (string) @file_get_contents("$b/d.mkv"), str_contains($log, 'nicht mehr, was der Index sah')], "$out\n$log");
+    // a copy a killed run left on a disk that is no longer the target: no file of the folder — neither moved nor counted
+    $world(["$b/n.mkv" => $good, "$b/.uso-gather-copy" => 'half']);
+    [$exit, $st, $out, $log] = $gather('');
+    same('gather sync: a killed run\'s copy on another disk is no file of the folder', [0, 1, ['big.mkv', 'n.mkv'], ['.uso-gather-copy'], 2],
+        [$exit, $st['moved'] ?? null, $names($a), $names($b), ($st['sizes']['Filme']['disk1']['files'] ?? 0) + ($st['sizes']['Filme']['disk2']['files'] ?? 0)], "$out\n$log");
+    $world($dup);
+    [$exit, $st, $out, $log] = $gather('');
+    same('gather duplicate: with nothing in the way it goes, as before', [0, 1, 0, true, false], [$exit, $st['duplicates'] ?? null, $st['errors'] ?? null, is_file("$a/d.mkv"), is_file("$b/d.mkv")], "$out\n$log");
+
+    // a stop waits for no sync: the stand-in ignores the signal that ends it (as an fsync SIGKILL) and runs on, at most 20 s
+    $deaf = "trap '' TERM\necho \$\$ > $tmp/deaf\nfor i in {1..100}; do [ -e $tmp/deaf ] || exit 0; sleep 0.2; done";
+    $still = fn (): bool => ($p = (int) @file_get_contents("$tmp/deaf")) > 0 && posix_kill($p, 0);
+    foreach (['a move' => ["$b/n.mkv" => $good, "$b/o.mkv" => $good], 'a duplicate' => $dup] as $what => $files) {
+        $world($files);
+        [$exit, $st, $out, $log, $secs] = $gather("printf 'fsState=\"Stopping\"\\n' > $tmp/var.ini\n$deaf", ['CONSOLIDATE_SYNC_SIGNAL' => 'TERM']);
+        $runs = $still();
+        $free = !flockHeld("$tmp/gather.lock");
+        @unlink("$tmp/deaf");
+        usleep(300_000);                       // the copy's removal is not waited for either
+        same("gather stop: the array stops during $what's sync, which doesn't go at its signal — ended without it, stopped (array), the lock free, no error; every file where it was",
+            [3, 'stopped', 'array', 0, 0, 0, true, true, true, array_map(fn (string $c): string => $c, $files), 1],
+            [$exit, $st['result'] ?? null, $st['stopped_by'] ?? null, $st['errors'] ?? null, $st['moved'] ?? null, $st['duplicates'] ?? null, $runs, $free, $secs < 8,
+             array_map(fn (string $f): string => (string) @file_get_contents($f), array_combine(array_keys($files), array_keys($files))), count(array_filter(explode("\n", (string) @file_get_contents("$tmp/sync.log"))))],
+            sprintf('%.1f s', $secs) . "\n$out\n$log");
+        check("gather stop: … no copy left ($what)", !file_exists("$a/.uso-gather-copy"), implode(' ', $names($a)));
+    }
+    // … during the folder's sync, the copy already confirmed and named: nothing more is done to that folder, the next run tidies up
+    $world(["$b/n.mkv" => $good]);
+    [$exit, $st, $out, $log, $secs] = $gather("[ $# -gt 2 ] && exit 0\nprintf 'fsState=\"Stopping\"\\n' > $tmp/var.ini\n$deaf", ['CONSOLIDATE_SYNC_SIGNAL' => 'TERM']);
+    @unlink("$tmp/deaf");
+    same('gather stop: the array stops during the folder\'s sync — both stay (the copy\'s content is confirmed), said, ended at once', [3, 'array', 0, ['big.mkv', 'n.mkv'], ['n.mkv'], true, true],
+        [$exit, $st['stopped_by'] ?? null, $st['errors'] ?? null, $names($a), $names($b), str_contains($log, 'beide bleiben'), $secs < 8], sprintf('%.1f s', $secs) . "\n$out\n$log");
+    file_put_contents("$tmp/var.ini", "fsState=\"Started\"\n");
+    [$exit, $st, $out, $log] = $gather('');
+    same('gather stop: … the next run syncs the copy again and lets the source go', [0, 1, $good, []], [$exit, $st['duplicates'] ?? null, (string) @file_get_contents("$a/n.mkv"), $names($b)], "$out\n$log");
+    $world(["$b/n.mkv" => $good, "$b/o.mkv" => $good]);
+    [$exit, $st, $out, $log, $secs] = $gather($deaf, ['CONSOLIDATE_SYNC_SIGNAL' => 'TERM', 'CONSOLIDATE_SYNC_MAX' => '1']);
+    @unlink("$tmp/deaf");
+    same('gather stop: a sync not back in its time — the run ends with an error (not «stopped»), nothing new begins, both sources there', [2, 'errors', null, 1, 0, ['n.mkv', 'o.mkv'], true, true],
+        [$exit, $st['result'] ?? null, $st['stopped_by'] ?? null, $st['errors'] ?? null, $st['moved'] ?? null, $names($b), str_contains($log, 'ein sync kam nicht zurück'), $secs < 8], sprintf('%.1f s', $secs) . "\n$out\n$log");
+    $world(["$b/n.mkv" => $good]);
+    [$exit, $st, $out, $log, $secs] = $gather("kill -TERM \$PPID\n$deaf", ['CONSOLIDATE_SYNC_SIGNAL' => 'TERM']);
+    @unlink("$tmp/deaf");
+    usleep(300_000);
+    same('gather stop: SIGTERM during such a sync — ended at once, the source stays, no copy left', [130, 'aborted', ['big.mkv'], ['n.mkv'], true],
+        [$exit, $st['result'] ?? null, $names($a), $names($b), $secs < 8], sprintf('%.1f s', $secs) . "\n$out\n$log");
+    hardeningRm($tmp);
+}
+
+/**
  * What lies where (#8): the gather's status carries per share and disk/pool the bytes and files its
  * index saw (a fixture tree with fake roots: two disks, a pool, a share with a space; a dry run, a
  * real one that moves and deletes, one that ends before its index), Jack keeps them per share (a
@@ -4765,7 +5247,16 @@ function testJackSizes(): void
     check('gather sizes: a dry run — when the numbers were true (after the index)', is_int($dry['sizes_at'] ?? null) && $dry['sizes_at'] >= $t0 && $dry['sizes_at'] <= ($dry['finished'] ?? 0));
     check('gather sizes: a dry run changed nothing', is_file("$tmp/mnt/disk2/Filme/B/b.mkv") && is_file("$tmp/mnt/disk2/Filme/A/a.srt"));
     check('gather sizes: the status as before beside them', ($dry['version'] ?? '') === 'V11.5' && ($dry['mode'] ?? '') === 'dry' && isset($dry['moved'], $dry['folders_done']));
+    // USO «sync» (2026-12-07): a moved file is synced on its target disk by name (it and its folder) before it gets its real name and
+    // before its source goes, the kept file before its duplicate goes (more: testGatherSync) — the stand-in writes down what it was
+    // asked and whether the source was still there
+    file_put_contents("$tmp/bin/sync", "#!/bin/bash\necho \"\$([ -e '$tmp/mnt/disk2/Filme/A/a.srt' ] && echo there || echo gone)|\$*\" >> '$tmp/sync.log'\n");
+    chmod("$tmp/bin/sync", 0755);
     [$exit, $real, $out] = $gather('--run', $both);
+    same('gather sync: the copy and its folder synced on the target disk while the source is still there, the folder again with its real name; the kept file before its duplicate goes (never a global sync)',
+        "there|-- $tmp/mnt/disk1/Filme/A/.uso-gather-copy $tmp/mnt/disk1/Filme/A\nthere|-- $tmp/mnt/disk1/Filme/A\ngone|-- $tmp/mnt/disk1/Filme/B/b.mkv $tmp/mnt/disk1/Filme/B\n",
+        (string) @file_get_contents("$tmp/sync.log"), $out);
+    @unlink("$tmp/bin/sync");
     $onDisk = function (string $root, string $share) use ($tmp): array {
         $b = 0;
         $n = 0;
@@ -4786,7 +5277,6 @@ function testJackSizes(): void
     [$exit, $none] = $gather('--dryrun', "'$tmp/user/Leer'");
     same('gather sizes: a run that ends before its index has none', [1, 'failed', false, false],
         [$exit, $none['result'] ?? null, array_key_exists('sizes', $none), array_key_exists('sizes_at', $none)]);
-
     // Jack keeps them per share: a later run over one share leaves the other with its numbers and date
     $at = $dry['sizes_at'];
     $kept = jackGatherSizes(null, $dry, 'measure');
@@ -6916,7 +7406,9 @@ const fin = e.progressPanel();
 out.finished = [texts(fin.children.find((c) => /total/.test(c.cls || ''))), fin.children.find((c) => c.cls === 'jo-prog-rows').children.map((r) => texts(r.children[0]))];
 out.summary = [e.runSummary({ tool: 'embycache', mode: 'run', result: 'stopped', why: 'user', status: { result: 'stopped', cleanup: {}, fill: {} } }),
   e.runSummary({ tool: 'embycache', mode: 'run', result: 'stopped', why: 'mover', status: { result: 'stopped', cleanup: {}, fill: {} } }),
-  e.runSummary({ tool: 'gather', mode: 'run', result: 'stopped', why: 'user', status: { result: 'stopped', folders_done: 2, folders: 5 } })].map((t) => t.split(' · ')[0]);
+  e.runSummary({ tool: 'gather', mode: 'run', result: 'stopped', why: 'user', status: { result: 'stopped', folders_done: 2, folders: 5 } }),
+  e.runSummary({ tool: 'gather', mode: 'run', result: 'stopped', why: 'array', status: { result: 'stopped', folders_done: 2, folders: 5 } }),
+  e.runSummary({ tool: 'gather', mode: 'run', result: 'stopped', why: 'watching', who: [], status: { result: 'stopped', folders_done: 2, folders: 5 } })].map((t) => t.split(' · ')[0]);
 process.stdout.write(JSON.stringify(out));
 JS);
     $o = json_decode((string) shell_exec(escapeshellarg($node) . ' ' . escapeshellarg("$tmp/t.js") . ' ' . escapeshellarg(OFFICE_WEB . '/desks/jack/desk.js') . ' 2>&1'), true);
@@ -6939,7 +7431,7 @@ JS);
         [['progress.back', 'progress.files {"done":2,"n":2} · progress.bytes {"done":"300 B","size":"300 B"} · progress.took {"time":"progress.min_secs {\"m\":1,\"s\":20}"}'],
          ['Kids', 'progress.files {"done":1,"n":1} · progress.bytes {"done":"100 B","size":"100 B"} · progress.took {"time":"progress.secs {\"s\":45}"}']]], $o['finished'] ?? null);
     same('progress page: a run stopped on the user\'s wish says so (not the mover\'s words); the gather\'s too',
-        ['stopped_user_summary', 'stopped_mover_summary', 'gather_stopped_user {"done":2,"total":5}'], $o['summary'] ?? null);
+        ['stopped_user_summary', 'stopped_mover_summary', 'gather_stopped_user {"done":2,"total":5}', 'stopped_array_summary', 'gather_stopped {"done":2,"total":5}'], $o['summary'] ?? null);
     same('progress page: the time left — only the total says it follows; under a minute; whole minutes up',
         ['progress.eta_first', '', 'progress.eta_soon', 'progress.eta {"time":"dur1560"}'], $o['eta'] ?? null);
     hardeningRm($tmp);
@@ -9796,6 +10288,167 @@ function testBackupKopiaSplitTags(): void
 }
 
 /**
+ * A stand-in for how Kopia 0.23.1 reads ignore rules, ported from its source (internal/wcmatch, fs/ignorefs, snapshot/policy)
+ * and compared with real snapshots (2026-12-07): ONE list counts - the source's own, or the inherited one while that is
+ * empty. Tests that only compare rules as text can't see what a rule does. ASCII, no classes ([[:alpha:]]).
+ */
+final class KopiaRule
+{
+    public bool $neg;
+    private bool $dir;
+    private array $t = [];
+
+    public function __construct(string $rule)
+    {
+        $this->neg = str_starts_with($rule, '!');
+        $x = $this->neg ? substr($rule, 1) : $rule;
+        $slash = strpos($x, '/');
+        if ($slash !== 0 && $x !== '**') {
+            $this->t = $slash === false || $slash === strlen($x) - 1 ? [['*', true], ['/']] : [['/']];
+        }
+        $this->dir = str_ends_with($x, '/');
+        $x = $this->dir ? substr($x, 0, -1) : $x;
+        for ($i = 0, $n = strlen($x); $i < $n;) {
+            $c = $x[$i++];
+            if ($c === '\\') {
+                if ($i >= $n) {
+                    throw new RuntimeException("invalid pattern $rule");
+                }
+                $this->t[] = ['c', $x[$i++]];
+            } elseif ($c === '*') {
+                $before = $i >= 2 ? $x[$i - 2] : ($this->neg ? '!' : '');
+                $two = ($x[$i] ?? '') === '*';
+                $i += strspn($x, '*', $i);
+                $this->t[] = ['*', $two && ($before === '' || ($before === '/' && ($i >= $n || $x[$i] === '/')))];
+            } elseif ($c === '[') {
+                $read = function () use ($x, $n, $rule, &$i): string {
+                    return $i < $n ? $x[$i++] : throw new RuntimeException("invalid pattern $rule");
+                };
+                $c = $read();
+                if ($not = $c === '!') {
+                    $c = $read();
+                }
+                for ($set = []; $c !== ']'; $c = $read()) {
+                    $c = $c === '\\' ? $read() : $c;
+                    $to = $c;
+                    if (($x[$i] ?? '') === '-' && !in_array($x[$i + 1] ?? ']', [']'], true)) {
+                        $i++;
+                        $to = $read();
+                        $to = $to === '\\' ? $read() : $to;
+                    }
+                    $set[] = [$c, $to];
+                }
+                $this->t[] = ['s', $set, $not];
+            } else {
+                $this->t[] = in_array($c, ['/', '?'], true) ? [$c] : ['c', $c];
+            }
+        }
+    }
+
+    public function fits(string $path, bool $dir): bool
+    {
+        return ($this->dir && !$dir) ? $this->neg : ($this->match(0, "/$path") === 'yes') !== $this->neg;
+    }
+
+    /** doMatch(): 'yes', 'no', 'end' (the text is over) or 'up' (back to the last «**») */
+    private function match(int $from, string $x): string
+    {
+        $pos = 0;
+        $n = strlen($x);
+        $last = count($this->t) - 1;
+        for ($p = $from; $p <= $last; $p++, $pos += $pos >= 0 && $pos < $n ? 1 : 0) {
+            [$what, $a] = $this->t[$p] + [1 => null];
+            $c = $pos >= 0 && $pos < $n ? $x[$pos] : '';
+            if ($pos >= $n && $what !== '*') {
+                return 'end';
+            }
+            if (($what === 'c' && $c !== $a) || ($what === '/' && $c !== '/') || ($what === '?' && $c === '/')) {
+                return 'no';
+            }
+            if ($what === 's' && (bool) array_filter($a, fn ($r) => $c >= $r[0] && $c <= $r[1]) === $this->t[$p][2]) {
+                return 'no';
+            }
+            if ($what !== '*') {
+                continue;
+            }
+            if ($p === $last) {
+                return !$a && str_contains(substr($x, $pos), '/') ? 'no' : 'yes';
+            }
+            $slash = $this->t[$p + 1][0] === '/';
+            if ($a && $slash && $p + 2 <= $last && $this->match($p + 2, substr($x, $pos)) === 'yes') {
+                return 'yes';
+            }
+            if (!$a && $slash) {
+                $s = strpos($x, '/', $pos);
+                if ($s === false) {
+                    return 'no';
+                }
+                $pos = $s - 1;
+                continue;
+            }
+            for (; $pos < $n; $c = $x[$pos++]) {            // $c lags one behind: «*» gets over one slash
+                $r = $this->match($p + 1, substr($x, $pos));
+                if ($r !== 'no' && (!$a || $r !== 'up')) {
+                    return $r;
+                }
+                if ($r === 'no' && !$a && $c === '/') {
+                    return 'up';
+                }
+            }
+            return 'end';
+        }
+        return $pos >= $n ? 'yes' : 'no';
+    }
+
+    /**
+     * What a source's snapshot has of these files (paths below it); null: Kopia can't read a rule, every upload ends with an error
+     * @param list<string> $own
+     * @param list<string> $inherited
+     * @param list<string> $files
+     * @return list<string>|null
+     */
+    public static function taken(array $own, array $inherited, array $files): ?array
+    {
+        $list = $own ?: $inherited;
+        sort($list, SORT_STRING);                           // as `kopia policy set` keeps them: a negation comes first and does nothing
+        try {
+            $rules = array_map(fn ($r) => new KopiaRule($r), $list);
+        } catch (RuntimeException) {
+            return null;
+        }
+        $out = function (string $path, bool $dir) use ($rules): bool {
+            $no = false;
+            foreach ($rules as $r) {
+                $no = $no === $r->neg ? $r->fits($path, $dir) : $no;
+            }
+            return $no;
+        };
+        return array_values(array_filter($files, function (string $f) use ($out): bool {
+            for ($i = strpos($f, '/'); $i !== false; $i = strpos($f, '/', $i + 1)) {
+                if ($out(substr($f, 0, $i), true)) {
+                    return false;
+                }
+            }
+            return !$out($f, false);
+        }));
+    }
+
+    /** A list after the changes the engine asked Kopia for («policy set … --add-ignore a --remove-ignore b», one per line) */
+    public static function set(array $list, string $log): array
+    {
+        preg_match_all('/--(add|remove)-ignore (\S+)/', $log, $m, PREG_SET_ORDER);
+        foreach (['add', 'remove'] as $what) {
+            foreach (array_filter($m, fn ($x) => $x[1] === $what) as $x) {
+                $list = $what === 'add' ? [...$list, $x[2]] : array_diff($list, [$x[2]]);
+            }
+        }
+        $list = array_values(array_unique($list));
+        sort($list, SORT_STRING);
+        return $list;
+    }
+}
+
+/**
  * Engine 2.86.1: a user's ignore rules follow how the source is put together. settings.ini's kopia_ignore is relative to
  * the share; a share with child datasets on several bases is one subfolder per base in its Kopia source (split). Up to
  * 2.86 the rules went into the policy as written - the day a share became split (a new VM folder on a second pool) none
@@ -10092,8 +10745,132 @@ SH);
         }
     }
     same('two readings (M1), not in force (M2): the page\'s words x5 name what the engine hands over', [], $bad);
+    // --- 2.86.3: a rule for folders at any depth that also fits a pool's or disk's name leaves out all that lies there -
+    // said by the check and the run, for a share, an app, a VM and the rules for all; the policy stays as it is
+    $takes = fn (string $dir, array $list): array => array_values(array_filter($list, fn ($r) => $sh('rule_takes_dir ' . escapeshellarg($r) . ' ' . escapeshellarg($dir) . ' && printf yes') === 'yes'));
+    $all = ['master', 'master/', 'm*/', '*aste*', '[lm]*/', 'maste?', '**/master/', '/**/master/', '**/master/**', 'master/**', '/master/', '/m*/', '*', '**', '*/', '**/*', 'Master/', 'x/master/', '/x/', 'mast', '!master/', '#master', '/master/x/', '**/master/x/', '*.iso'];
+    same('pool names (2.86.3): which rules leave out the subfolder of the pool «master» at a source\'s top (as Kopia 0.23.1 does); never one that leaves out everything anyway',
+        array_slice($all, 0, 12), $takes('master', $all));
+    same('pool names (2.86.3): … and the one below a share in an app\'s or VM\'s source: not a rule read from the top without the share',
+        ['master', 'master/', 'm*/', '**/master/', '**/master/**', '/domains/master/', 'domains/m*/', '**/domains/master/'],
+        $takes('domains/master', ['master', 'master/', 'm*/', '**/master/', '**/master/**', '/master/', '/m*/', '/domains/master/', 'domains/m*/', '**/domains/master/', '/domains/master/x/', '/domains/x/', 'domainsmaster']));
+    $bases = function (string $how, string $more = '', string $in = '') use ($sh, $inv): array {
+        $out = $sh("$how $inv $more DRIFT=(); DRIFT_CODE=(); DRIFT_PARAMS=(); rules_on_bases_say " . ($in ?: 'live drift') . "; echo \"w=\$WARNINGS\"; for i in \"\${!DRIFT_CODE[@]}\"; do printf '%s|%s|%s\\n' \"\${DRIFT[\$i]%%|*}\" \"\${DRIFT_CODE[\$i]%%\$'\\x1f'*}\" \"\${DRIFT_PARAMS[\$i]//\$'\\x1f'/ }\"; done; printf '%s\\n' \"\${WARN_ITEMS[@]//\$'\\x1f'/ }\"");
+        return array_values(array_filter(explode("\n", $out), fn ($l) => $l !== '' && !str_contains($l, 'WARNING')));
+    };
+    $dirs($live, ['master/domains/vm1', 'mother/domains/agentur']);
+    $rules('mast*/', '/Linux/');
+    same('pool names (2.86.3): split, the check - the rule, the pool, what is affected and how to write it', ['w=0', 'warn|rule_takes_base|name=domains rule=mast*/ base=master example=/folder/mast*/'], $bases($split));
+    same('pool names (2.86.3): in one piece the same rule fits folders only - nothing said', ['w=0'], $bases($single));
+    $dirs("$root/domains", ['master/Linux', 'mother/agentur']);
+    same('pool names (2.86.3): the run - a warning with the same code, from what Kopia is about to read', ['w=1', 'rule_takes_base name=domains rule=mast*/ base=master example=/folder/mast*/'],
+        $bases($split, 'SHARE_MOUNTED[domains]=split;', 'mounted warn'));
+    $rules('/Linux/');
+    $glob = 'KOPIA_IGNORE=( .DS_Store "mo*er/" );';
+    same('pool names (2.86.3): a rule for all doesn\'t hold for a share with rules of its own - nothing said', ['w=0'], $bases($split, $glob));
+    $ini1 = (string) file_get_contents("$tmp/s.ini");
+    file_put_contents("$tmp/s.ini", "[general]\nmount_root = $root\n[kopia]\nenabled = yes\n[share \"domains\"]\nmode = kopia\nkopia_known = *\n[vm \"agentur\"]\nkopia = yes\nfolder = domains/agentur\n"
+        . "[vm \"own\"]\nkopia = yes\nfolder = domains/agentur\nkopia_ignore = mother/\n");
+    $items = $glob . ' PLAN_KITEMS=( "vm|agentur|agentur" "vm|own|own" );';
+    same('pool names (2.86.3): … without any it does: said once per pool with the names; a VM\'s own rule with its folder\'s path; only where something of it lies',
+        ['w=0', 'warn|rule_all_takes_base|names=agentur rule=mo*er/ base=mother example=/folder/mo*er/', 'warn|rule_takes_base|name=own rule=mother/ base=mother example=/domains/agentur/mother/'], $bases($split, $items));
+    file_put_contents("$tmp/s.ini", "[general]\nmount_root = $root\n[kopia]\nenabled = yes\n[share \"domains\"]\nmode = kopia\nkopia_known = *\n[vm \"agentur\"]\nkopia = yes\nfolder = films/agentur\n");
+    same('pool names (2.86.3): … a share without a rule of its own', ['w=0', 'warn|rule_all_takes_base|names=domains rule=mo*er/ base=mother example=/folder/mo*er/'], $bases($split, $glob));
+    same('pool names (2.86.3): a sleeping pool is not looked at', ['w=0'], $bases("printf '[\"mother\"]\\nname=\"mother\"\\nspundown=\"1\"\\n' >$tmp/fake/asleep.ini; UB_DISKS_INI=$tmp/fake/asleep.ini; $split", $glob));
+    file_put_contents("$tmp/s.ini", $ini1);
+    check('pool names (2.86.3): the run says it before the first upload, with tonight\'s new folders known',
+        (bool) preg_match('/\n    new_local_run\n    rules_on_bases_say mounted warn[^\n]*\n[^\n]*\n    for ko in /', (string) file_get_contents(OFFICE_DIR . '/backup/backup.sh')));
+    $bad = [];
+    foreach (['en', 'de', 'it', 'fr', 'es'] as $lg) {
+        $l = json_decode((string) file_get_contents(OFFICE_WEB . "/desks/backup/lang/$lg.json"), true) ?: [];
+        foreach (['drift_code.', 'warn_code.', 'notify_item.'] as $kind) {
+            foreach (['rule_takes_base' => ['name', 'base'], 'rule_all_takes_base' => ['names', 'base']] as $k => $need) {
+                foreach ($kind === 'notify_item.' ? $need : [...$need, 'rule', 'example'] as $ph) {
+                    str_contains((string) ($l[$kind . $k] ?? ''), '{' . $ph . '}') || $bad[] = "$lg $kind$k {{$ph}}";
+                }
+            }
+        }
+        str_contains((string) ($l['drift_code.rule_all_takes_base'] ?? ''), trim((string) preg_replace('/\(.*/u', '', (string) ($l['setup.p_ignore'] ?? '?')))) || $bad[] = "$lg: the list's title";
+    }
+    same('pool names (2.86.3): the words x5 name the rule, the pool, what is affected, the remedy and the list as the setup calls it', [], $bad);
+
+    // the page's share row: the rules for all only where Kopia reads them
+    $own = fn (string $more, string $share = 'films') => backupShareOwnRules(backupReadSettings((function () use ($tmp, $more): string {
+        file_put_contents("$tmp/own.ini", "[general]\ndumps_share = Office\n[kopia]\nignore = .DS_Store\n$more");
+        return "$tmp/own.ini";
+    })()), $share, "$tmp/ownstate");
+    exec('rm -rf ' . escapeshellarg("$tmp/ownstate"));
+    @mkdir("$tmp/ownstate");
+    $f = "[share \"films\"]\nmode = kopia\n";
+    same('rules of its own: none - the user\'s - an app\'s folder with a source of its own in it - another share\'s - the backup place with such an app - on two pools with a rule for all read from the top (not known), with none',
+        [false, true, true, false, true, null, false],
+        [$own($f), $own("{$f}kopia_ignore = /a/\n"), $own("{$f}[app \"x\"]\nkopia = yes\nfolder = films/x\n"), $own("{$f}[app \"x\"]\nkopia = yes\nfolder = appdata/x\n"),
+         $own("[app \"x\"]\nkopia = yes\nfolder = appdata/x\n", 'Office'), $own("ignore = /tmp/\n{$f}locations = cache, disk1\n"), $own("ignore = **/tmp/\n{$f}locations = cache, disk1\n")]);
+    file_put_contents("$tmp/ownstate/kept-local.json", json_encode(['folders' => [['share' => 'films', 'folder' => 'a', 'rules' => ['/a/']]]]));
+    same('rules of its own: … a folder the engine keeps local', [true, false], [$own($f), $own("[share \"b\"]\nmode = kopia\n", 'b')]);
+    $js = (string) file_get_contents(OFFICE_WEB . '/desks/backup/desk.js');
+    check('rules of its own: the page shows the rules for all only where they hold, else says that they don\'t', str_contains($js, "s.own_rules === false) add(T('pd.inherited'), rules(inherited))") && str_contains($js, "T('pd.inherited_not')"));
     file_put_contents("$tmp/s.ini", $ini0);
     $tree('split');
+
+    // --- engine 2.86.2: an engine up to 2.86.1 left the packages of apps and VMs with a source of their own out of the
+    // backup place's source - the rules stored in Kopia go by themselves right before the place's upload, no difference is
+    // reported for them; a rule of the settings and one set by hand in Kopia stay
+    file_put_contents("$tmp/s.ini", str_replace("[share \"appdata\"]", "[share \"UnraidSecretaryOffice\"]\nmode = kopia\nkopia_ignore = /restore/\n%s[share \"appdata\"]", $ini0)
+        . "[app \"nextcloud\"]\nkopia = yes\nfolder = appdata/nextcloud\n");
+    $iniP = (string) file_get_contents("$tmp/s.ini");
+    $place = function (array $rules) use ($tmp, $pol, $old, $oldVm): void {
+        $pol($old, $oldVm);
+        $l = json_decode((string) file_get_contents("$tmp/fake/policies.json"), true);
+        $l[2]['files']['ignore'] = ['/nextcloud/'];
+        $l[] = ['target' => ['path' => '/uso/UnraidSecretaryOffice', 'userName' => 'root', 'host' => 'kopia'], 'files' => ['ignore' => $rules]];
+        file_put_contents("$tmp/fake/policies.json", json_encode($l));
+    };
+    $pRun = fn (string $how) => $single . 'INV_METHOD[UnraidSecretaryOffice]=snap; INV_LAYOUT[UnraidSecretaryOffice]=' . $how . '; INV_LOCS[UnraidSecretaryOffice]="master|zfs|x|"$\'\\n\''
+        . ($how === 'split' ? '"disk1|xfs|y|"$\'\\n\'' : '') . '; ' . str_replace('PLAN_KOPIA=(appdata domains)', 'PLAN_KOPIA=(UnraidSecretaryOffice)', sprintf($align, 'single')) . ' KOPIA_ENABLED=yes; ';
+    $heal = function (string $how, array $rules, string $ini = '') use ($tmp, $iniP, $place, $pRun, $sh, $sets): array {
+        file_put_contents("$tmp/s.ini", sprintf($iniP, $ini));
+        $place($rules);
+        @unlink("$tmp/data/unraid-backup/state/layout-rules.json");
+        $sets();
+        $out = $sh($pRun($how) . 'DRIFT_CODE=(); KP_STATUS=(); drift_check_kopia >/dev/null; printf "%s\n" "${KP_STATUS[@]}" | jq -rs \'map(select(.name == "UnraidSecretaryOffice") | "\(.ok):\(.skipped):\(.differences | length)") | join(" ")\';'
+            . ' WARNINGS=0; layout_policy_align share UnraidSecretaryOffice /uso/UnraidSecretaryOffice >/dev/null; echo "rc=$? warnings=$WARNINGS"');
+        return [$out, $sets()];
+    };
+    $was = ['/backup/apps/nextcloud/', '/backup/vms/Windows11_Gaming/', '/restore/'];
+    $pk = ['/backup/.ub-nothing/', '/backup/apps/nextcloud/**/.DS_Store', '/backup/vms/Windows11_Gaming/**/*.tmp', '/backup/vms/Windows11_Gaming/**/.DS_Store'];
+    same('place (2.86.2): the packages\' rules an earlier engine stored - no difference reported, nothing held, taken away in the run right before the upload, no warning; the VM\'s own rule (*.tmp) comes in for its package, the global one (.DS_Store) for both, nothing for the place\'s other folders',
+        ["true:false:0\nrc=0 warnings=0", 'root@kopia:/uso/UnraidSecretaryOffice ' . implode(' ', array_map(fn ($x) => "--add-ignore $x", $pk)) . ' --remove-ignore /backup/apps/nextcloud/ --remove-ignore /backup/vms/Windows11_Gaming/'], $heal('single', $was));
+    $splitWas = ['/disk1/backup/apps/nextcloud/', '/disk1/backup/vms/Windows11_Gaming/', '/disk1/restore/', '/master/backup/apps/nextcloud/', '/master/backup/vms/Windows11_Gaming/', '/master/restore/',
+                 '/disk1/lost+found/', '/master/lost+found/', ...array_map(fn ($x) => "/*$x", $pk)];
+    [$o, $s1] = $heal('split', $splitWas);
+    same('place (2.86.2): … the place in one subfolder per base - every shape goes, nothing else', ["true:false:0\nrc=0 warnings=0", 4, 0, 4],
+        [$o, substr_count($s1, '--remove-ignore'), substr_count($s1, '--add-ignore'), preg_match_all('#--remove-ignore /(master|disk1)/backup/(apps/nextcloud|vms/Windows11_Gaming)/#', $s1)], $s1);
+    same('place (2.86.2): healed - the next night nothing changes', ["true:false:0\nrc=0 warnings=0", ''], $heal('single', [...$pk, '/restore/']));
+    same('place (2.86.2): the user\'s own rule for a package in settings.ini stays, and so does one set by hand in Kopia (a difference, as ever)',
+        ["false:false:2\nrc=0 warnings=0", 'root@kopia:/uso/UnraidSecretaryOffice --remove-ignore /backup/vms/Windows11_Gaming/'],
+        $heal('single', [...$was, '/backup/apps/other/', ...$pk], "kopia_ignore = /backup/apps/nextcloud/\n"));
+    // the list after the run: the place's other folders keep what they had, in every step an office may take
+    $quiet = "true:false:0\nrc=0 warnings=0";
+    $after = function (string $how, array $rules, string $ini) use ($tmp, $place, $pRun, $sh, $sets): array {
+        file_put_contents("$tmp/s.ini", sprintf($ini, ''));
+        $place($rules);
+        $sets();
+        $o = $sh($pRun($how) . 'DRIFT_CODE=(); KP_STATUS=(); drift_check_kopia >/dev/null; printf "%s\n" "${KP_STATUS[@]}" | jq -rs \'map(select(.name == "UnraidSecretaryOffice") | "\(.ok):\(.skipped):\(.differences | length)") | join(" ")\';'
+            . ' WARNINGS=0; layout_policy_align share UnraidSecretaryOffice /uso/UnraidSecretaryOffice >/dev/null; echo "rc=$? warnings=$WARNINGS"');
+        return [$o, KopiaRule::set($rules, $sets())];
+    };
+    $bare = str_replace("kopia_ignore = /restore/\n", '', $iniP);                                        // the place's share without a rule
+    same('place (2.86.2): no rule of its own - with the packages\' old rules gone the list isn\'t empty, the global ones don\'t begin to hold for the flash\'s archive', [$quiet, $pk], $after('single', array_slice($was, 0, 2), $bare));
+    same('place (2.86.2): … nextcloud\'s rule changes with the layout: split yesterday, in one piece tonight - the lines through every base go by themselves, nothing reported; and the other way',
+        [[$quiet, [...$pk, '/restore/']], [$quiet, [...array_map(fn ($x) => "/*$x", $pk), '/disk1/lost+found/', '/disk1/restore/', '/master/lost+found/', '/master/restore/']]],
+        [$after('single', [...array_map(fn ($x) => "/*$x", $pk), '/restore/'], $iniP), $after('split', [...$pk, '/restore/'], $iniP)]);
+    $mb = str_replace("folder = appdata/nextcloud\n", "folder = appdata/nextcloud\nkopia_ignore = **/master/backup/apps/nextcloud/db/\n", $iniP);
+    $deep = '/backup/apps/nextcloud/**/master/backup/apps/nextcloud/db/';
+    $sorted = function (array $l): array { sort($l); return $l; };
+    same('place (M2): … what a rule came to only through a base goes as well', [$quiet, $sorted([...$pk, $deep, '/restore/'])],
+        $after('single', [...$pk, '/restore/', $deep, '/*/backup/apps/nextcloud/db/'], $mb));
+    file_put_contents("$tmp/s.ini", $ini0);
 
     // --- Kopia refuses the change: the source is not uploaded with its rules not in force
     $bfn = fn (string $name) => "eval \"\$(sed -n '/^$name() {/,/^}/p' $bsh)\"; ";
@@ -10110,6 +10887,22 @@ SH);
         [str_contains($out, 'UPLOAD'), str_contains($out, "HELD domains\n"), str_contains($out, "HELD vm:Windows11_Gaming\n"),
          str_contains($out, "ERROR: Kopia: 'domains' skipped - its ignore rules could not be set for how it is put together now (split); what they leave out would have gone along"),
          str_contains($out, "ERROR: Kopia: vm 'Windows11_Gaming' skipped - its ignore rules could not be set")], $out);
+    // review L1 (2.86.2): refused while nothing must be set - only rules to take away, or new ones for what an old rule still
+    // leaves out as a whole: the place is uploaded, the log says so; a rule that must be set still holds it
+    $iniWas = (string) file_get_contents("$tmp/s.ini");
+    $refuse = function (array $rules, string $ini = '') use ($tmp, $iniP, $place, $pRun, $sh, $stubs, $sets): array {
+        file_put_contents("$tmp/s.ini", sprintf($iniP, $ini));
+        $place($rules);
+        @unlink("$tmp/data/unraid-backup/state/layout-rules.json");
+        $sets();
+        $out = $sh($pRun('single') . $stubs . ' DUMPS_SHARE=UnraidSecretaryOffice; SHARE_MOUNTED[UnraidSecretaryOffice]=single; KMI[/uso/UnraidSecretaryOffice]=ro; kopia_share_one UnraidSecretaryOffice; echo "errors=$ERRORS"');
+        return [str_contains($out, 'UPLOAD UnraidSecretaryOffice '), str_contains($out, 'HELD'), str_contains($out, 'Kopia did not take the change'), str_contains($out, 'errors=0'), $out];
+    };
+    foreach (['only old rules to take away' => [$refuse([...$was, ...$pk]), [true, false, true, true]], 'new rules for packages the old ones still leave out, and the one that leaves nothing out' => [$refuse($was), [true, false, true, true]],
+              'the new rule must be set' => [$refuse(['/backup/apps/nextcloud/', '/restore/']), [false, true, false, false]], 'a rule of the place\'s own is missing' => [$refuse([...$was, ...$pk], "kopia_ignore = /secret/\n"), [false, true, false, false]]] as $case => [$got, $want]) {
+        same("place (L1): Kopia refuses, $case", $want, array_slice($got, 0, 4), $got[4]);
+    }
+    file_put_contents("$tmp/s.ini", $iniWas);
     unlink("$tmp/fake/policy-no");
     // (2.90, review S5) Kopia did not answer before: nothing more is asked of it in this run - that is the cause to name
     $out = $sh($split . sprintf($align, 'split') . $stubs . ' kopia_silent_mark 300 "policy set"; kopia_share_one domains; rm -f "$(kopia_silent_file)"');
@@ -10117,6 +10910,8 @@ SH);
         [false, true, true], [str_contains($out, 'UPLOAD'), str_contains($out, 'HELD domains'),
          str_contains($out, "ERROR: Kopia: 'domains' skipped - Kopia did not answer, so its ignore rules could not be set for how it is put together now (split)")], $out);
     $sets();
+    $pol($old, $oldVm);
+    @unlink("$tmp/data/unraid-backup/state/layout-rules.json");
     $sets();
     $out = $sh($split . sprintf($align, 'split') . $stubs . ' kopia_share_one domains; kopia_item_one vm Windows11_Gaming Windows11_Gaming; echo "errors=$ERRORS"');
     $set = explode("\n", $sets());
@@ -10128,6 +10923,255 @@ SH);
     // the engine never deletes a Kopia snapshot for this: what an earlier run uploaded ages out by the retention
     $code = (string) file_get_contents(OFFICE_DIR . '/backup/lib/common.sh') . (string) file_get_contents(OFFICE_DIR . '/backup/backup.sh');
     check('layout rules: neither the run nor the library deletes a Kopia snapshot', !preg_match('/kopia_x\s+snapshot\s+(delete|expire)/', $code));
+    exec('rm -rf ' . escapeshellarg($tmp));
+}
+
+/**
+ * The fixed and random settings testBackupPlaceLike1992 compares both engines with. share: the place's; lay: single, split (maple
+ * and disk1, the files on both), disks (disk1 and disk2); nc, vm: the rules of an app «nc» and a VM «Win 11» with a source of
+ * their own (null: none); place: the rules of the place's share; glob: «Left out everywhere»; hand: what stands in Kopia
+ * besides - path => rules (root: instead of the global ones), '' everywhere, '/uso/.apps/nc', '/uso/<share>'
+ *
+ * @return list<array{share: string, lay: string, nc: ?list<string>, vm: ?list<string>, place: list<string>, glob: list<string>, hand: array<string, list<string>>}>
+ */
+function placeCopyCases(int $random): array
+{
+    $c = fn (array $x): array => $x + ['share' => 'UnraidSecretaryOffice', 'lay' => 'single', 'nc' => null, 'vm' => null, 'place' => [], 'glob' => [], 'hand' => []];
+    $o = '/UnraidSecretaryOffice';
+    $default = ['.DS_Store', '._*', '.Trash-*', '.Recycle.Bin/', '*@eaDir*', '*@__thumb*', '*SynoResource*', '_UnraidSecretaryOffice-trash*/', '.UnraidSecretaryOffice-trash*/'];
+    $out = [];
+    foreach (['single', 'split', 'disks'] as $lay) {
+        foreach ([[], ['*.gz'], ['*.sql.gz', '/lost+found/'], $default, ['/backup/apps/nc/db/', '/restore/'], ['[abc']] as $glob) {
+            foreach ([[null, null], [[], null], [['*.xyz'], []]] as [$nc, $vm]) {
+                $out[] = $c(compact('lay', 'glob', 'nc', 'vm'));
+                $out[] = $c(compact('lay', 'glob', 'nc', 'vm') + ['place' => ['/restore/']]);
+            }
+        }
+    }
+    // the third review: H1 (the place's own broad rules; a global one without an own source), H2, M1, M3; the first two: M1, M2, L1
+    foreach (['*.tar.gz', '/backup/*/*.tar.gz', '/backup/**/*.gz', '/backup/*/*', 'flash.tar.gz', '/backup/apps/nc/'] as $r) {
+        foreach ([null, []] as $nc) {
+            $out[] = $c(['place' => [$r], 'nc' => $nc]);
+            $out[] = $c(['hand' => ["/uso$o" => [$r]], 'nc' => $nc, 'glob' => ['*.gz']]);
+        }
+    }
+    foreach ([['place' => ['/restore/']], []] as $x) {
+        $out[] = $c($x + ['nc' => [], 'glob' => $default, 'hand' => ['/uso' => [...$default, '*.sql.gz']]]);
+        $out[] = $c($x + ['nc' => [], 'hand' => ['' => ['*.sql.gz']]]);
+        $out[] = $c($x + ['nc' => [], 'glob' => ['*.log'], 'hand' => ['' => ['*.sql.gz']]]);
+        $out[] = $c($x + ['nc' => [], 'vm' => [], 'hand' => ['/uso/.apps' => ['*.xml']]]);
+        $out[] = $c($x + ['nc' => [], 'glob' => ['*.sql.gz'], 'hand' => ['/uso/.apps' => ['*.xml']]]);      // the settings' own count all the same
+        $out[] = $c($x + ['nc' => ['*.log'], 'hand' => ['/uso/.apps/nc' => ['*.sql.gz']]]);
+        $out[] = $c($x + ['nc' => [], 'vm' => ['tpm/'], 'share' => 'Büro', 'glob' => $default]);
+        $out[] = $c($x + ['nc' => ['/B*ro/unraid-backup/apps/nc/db/'], 'share' => 'Büro', 'glob' => ['*.log']]);
+    }
+    foreach (["$o/backup/apps/nc/db/", "$o/backup/apps/nc", 'backup/', '**/nc/db/', "$o/**/*.sql.gz", '**nc/db/', "$o/backup/apps/*db/", "$o/*apps/nc/db/", '/Un*backup/apps/nc/db/', "$o/backup/apps[!x]nc/db/",
+              'maple/', "$o/maple/backup/apps/nc/db/", "$o/*/backup/apps/nc/db/", "$o/backup/apps/nc/[abc", "$o/backup/apps/nc/x\\", '!*.gz', '**', '*', 'd?'] as $r) {
+        foreach (['single', 'split', 'disks'] as $lay) {
+            $out[] = $c(['lay' => $lay, 'nc' => [$r], 'glob' => ['*.log']]);
+            $out[] = $c(['lay' => $lay, 'nc' => [], 'vm' => [], 'glob' => [$r]]);
+        }
+    }
+    mt_srand(1993);
+    $of = fn (array $a) => $a[mt_rand(0, count($a) - 1)];
+    $rule = function () use ($of): string {
+        $n = mt_rand(1, 5);
+        $p = [];
+        while ($n-- > 0) {
+            $p[] = $of(['UnraidSecretaryOffice', 'Un*', '*Office', 'backup', 'back*', 'b*p', 'apps', 'a*s', 'app?', 'vms', '[a-v]*s', 'nc', 'n*', '*c', '?c', 'b', 'Win_11', 'W*1', 'db', 'd*', '*.gz', '*.sql.gz', 'd.*',
+                '*', '**', '**', 'maple', 'disk1', 'disk*', 'flash', 'server', '*.xml', 'manifest.json', 'tpm', '[!x]*', 'x\\y', '*a*', '**c', 'backup*nc', 'apps*db']);
+        }
+        return (mt_rand(0, 14) ? '' : '!') . (mt_rand(0, 1) ? '/' : '') . implode('/', $p) . (mt_rand(0, 2) ? '' : '/');
+    };
+    $some = fn (int $max) => array_map(fn () => $rule(), array_fill(0, mt_rand(0, $max), 0));
+    for (; $random > 0; $random--) {
+        $hand = [];
+        foreach (['/uso', '', '/uso/.apps', '/uso/.apps/nc', "/uso$o"] as $at) {
+            $hand += mt_rand(0, 5) ? [] : [$at => [$rule()]];
+        }
+        $out[] = $c(['lay' => $of(['single', 'split', 'disks']), 'nc' => mt_rand(0, 4) ? $some(2) : null, 'vm' => mt_rand(0, 1) ? $some(1) : null, 'place' => mt_rand(0, 2) ? [] : $some(2), 'glob' => $some(3), 'hand' => $hand]);
+    }
+    return $out;
+}
+
+/**
+ * What is wrong with the place's copy after the update ('': nothing): outside the packages of apps and VMs with a source of
+ * their own it has to be the one 1.99.2 makes, inside them nothing a rule leaves out that holds for that source.
+ * $old, $new: the place's list in Kopia after each engine's run; $item: the lists of the own sources as the engine sets them
+ *
+ * @param list<string> $old
+ * @param list<string> $new
+ * @param array<string, list<string>> $item
+ * @return array{0: string, 1: int, 2: int} what is wrong, files of these packages in the copy, files that could be
+ */
+function placeCopyCheck(array $c, array $old, array $new, array $item): array
+{
+    $lists = $c['hand'] + ['/uso' => $c['glob']];
+    $above = function (string $path) use ($lists): array {          // the nearest list above it that isn't empty
+        for ($p = dirname($path); strlen($p) > 1; $p = dirname($p)) {
+            if (!empty($lists[$p])) {
+                return $lists[$p];
+            }
+        }
+        return $lists[''] ?? [];
+    };
+    $place = $c['share'] === 'UnraidSecretaryOffice' ? 'backup' : 'unraid-backup';
+    $pkg = ['manifest.json', 'my-x.xml', 'db/d.sql.gz', 'db/nc/e.gz', 'compose/.env', '.DS_Store', 'tpm/u/t.log', 'maple/m', 'apps/nc/db/q'];
+    $files = ['docs/a.gz', 'restore/r.log', "$place/flash/flash.tar.gz", "$place/flash/manifest.json", "$place/server/libvirt.tar.gz", "$place/server/run.json", "$place/server/shares/a.cfg", "$place/.ub-stage-1/x"];
+    foreach (['apps/nc', 'apps/b', 'apps/ncx', 'vms/Win_11', 'vms/w2'] as $d) {
+        array_push($files, ...array_map(fn ($f) => "$place/$d/$f", $pkg));
+    }
+    $bases = ['single' => [''], 'split' => ['maple/', 'disk1/'], 'disks' => ['disk1/', 'disk2/']][$c['lay']];
+    $files = array_merge(...array_map(fn ($b) => array_map(fn ($f) => $b . $f, $files), $bases));
+    $own = array_filter(["$place/apps/nc/" => $c['nc'] === null ? '' : '.apps/nc', "$place/vms/Win_11/" => $c['vm'] === null ? '' : '.vms/Win_11']);
+    $of = function (string $f) use ($own, $bases): string {
+        foreach ($own as $at => $src) {
+            foreach ($bases as $b) {
+                if (str_starts_with($f, $b . $at)) {
+                    return $src;
+                }
+            }
+        }
+        return '';
+    };
+    $up = $above("/uso/{$c['share']}");
+    [$a, $b] = [KopiaRule::taken($old, $up, $files), KopiaRule::taken($new, $up, $files)];
+    if ($a === null || $b === null) {
+        return [$a === $b ? '' : ($b === null ? 'no upload any more' : 'an upload where there was none'), 0, 0];
+    }
+    $outside = fn (array $l) => array_values(array_filter($l, fn ($f) => $of($f) === ''));
+    $bad = [];
+    if ($outside($a) !== $outside($b)) {
+        $bad[] = 'missing now: ' . implode(' ', array_diff($outside($a), $outside($b))) . '; more than before: ' . implode(' ', array_diff($outside($b), $outside($a)));
+    }
+    $in = $could = 0;
+    // what the place's other rules let through of them (1.99.2's list without the rules for the whole packages)
+    $mine = array_diff($old, array_diff(array_merge(...array_map(fn ($x) => array_map(fn ($at) => "/$x$at", array_keys($own)), $bases)), $c['place'], $c['hand']["/uso/{$c['share']}"] ?? []));
+    $through = $mine ? KopiaRule::taken(array_values($mine), [], $files) ?? [] : $files;
+    foreach ($own as $src) {
+        $its = array_values(array_filter($files, fn ($f) => $of($f) === $src));
+        $ok = $its;
+        foreach ([$item[$src] ?? [], $above("/uso/$src"), $c['glob'], $c['hand']["/uso/$src"] ?? []] as $l) {
+            // one Kopia can't read (that source's uploads end with an error): all that lies where it leads counts as left out
+            $l = array_map(fn ($r) => KopiaRule::taken([$r], [], []) === null ? (string) preg_replace('#[^/]*/?$#D', '**', preg_replace('#(\[abc|\\\\).*$#D', '', $r)) : $r, $l);
+            $t = $l ? KopiaRule::taken($l, [], array_map(fn ($f) => "{$c['share']}/$f", $its)) : null;
+            $ok = !$l ? $ok : array_values(array_intersect($ok, array_map(fn ($f) => substr($f, strlen($c['share']) + 1), $t ?? [])));
+        }
+        $could += count(array_intersect($ok, $through));
+        $got = array_values(array_filter($b, fn ($f) => $of($f) === $src));
+        $in += count($got);
+        if ($x = array_diff($got, $ok)) {
+            $bad[] = 'left out by a rule, and there: ' . implode(' ', $x);
+        }
+    }
+    return [implode('; ', $bad), $in, $could];
+}
+
+/**
+ * Engine 2.86.2 against 1.99.2 (2.86.1): the place's offsite copy is what it was, plus the packages of apps and VMs with a source
+ * of their own, minus what any rule leaves out of them. Both engines' lists for the same settings (fixed ones from the
+ * reviews, then random ones), the new one as the run makes it out of the old one's policy; what each copy has: KopiaRule.
+ */
+function testBackupPlaceLike1992(): void
+{
+    $tmp = sys_get_temp_dir() . '/office-tests-like1992-' . getmypid();
+    @mkdir("$tmp/data/state", 0700, true);
+    $cases = placeCopyCases((int) (getenv('PLACE_CASES') ?: 60));
+    // the functions of 2.86.1 that made the place's rules (git show de3a75c7:backup/lib/common.sh)
+    $script = 'export UB_DATA=' . escapeshellarg("$tmp/data") . '; source ' . escapeshellarg(OFFICE_DIR . '/backup/lib/common.sh') . " >/dev/null 2>&1\n" . <<<'SH'
+old_engine() {
+kopia_layout_ignores() { [[ "$1" == "share" ]] || return 0; kopia_global_split_ignores "$2"; kopia_derived_ignores "$2"; }
+kopia_derived_ignores() {
+    local s="$1" t n f sh rel b
+    while IFS='|' read -r t n f; do
+        [[ -z "$t" ]] && continue
+        while IFS='|' read -r sh rel; do
+            [[ "$sh" == "$s" && -n "$rel" ]] || continue
+            if [[ "$(share_layout "$s")" == "split" ]]; then
+                while IFS='|' read -r b _; do [[ -n "$b" ]] && printf '/%s/%s/\n' "$b" "$rel"; done <<<"${INV_LOCS[$s]:-}"
+            else
+                printf '/%s/\n' "$rel"
+            fi
+        done < <(kopia_item_parts "$t" "$n")
+    done < <(kopia_items)
+    return 0
+}
+}
+LOG_FILE=/dev/null; KOPIA_USER=root; KOPIA_HOST=k; KOPIA_ID=root@k; INV_BASES=(maple disk1 disk2); KP_LISTED=yes
+k_path() { printf '%s' "${1/#"$MOUNT_ROOT"//uso}"; }
+log() { :; }; log_file() { :; }; layout_state_load() { :; }; layout_state_note() { :; }; warn_code() { :; }; item_pkg_say() { :; }
+kopia_x() { shift 3; printf '%s\n' "$@" >"$TMP/args"; }          # «policy set <source> …»: what is asked for
+one() { # <number> <share> <layout> <its parts>  - what Kopia has besides: KP, with the place's list still open (@)
+    local s="$2" o
+    cfg_load "$TMP/$1.ini"; apply_settings
+    INV_LAYOUT[$s]="$3"; INV_LOCS[$s]="$4"; INV_METHOD[$s]=snap
+    KP_JSON="$(jq -c 'map(select(.target.path != "@"))' <<<"$KP")"
+    o="$( (old_engine; kopia_want_ignores share "$s"); jq -r '.[] | select(.target.path == "@") | .files.ignore[]' <<<"$KP" )"
+    KP_JSON="$(jq -c --arg p "/uso/$s" --arg o "$o" 'map(if .target.path == "@" then .target.path = $p | .files.ignore = ($o | split("\n") | map(select(. != "")) | unique) else . end)' <<<"$KP")"
+    printf '#old %s\n%s\n#app %s\n%s\n#vm %s\n%s\n#args %s\n' "$1" "$o" "$1" "$(kopia_want_ignores app nc)" "$1" "$(kopia_want_ignores vm 'Win 11')" "$1"
+    : >"$TMP/args"; layout_policy_align share "$s" "/uso/$s" || echo refused; cat "$TMP/args"
+    printf '#want %s\n%s\n' "$1" "$(kopia_want_ignores share "$s")"
+}
+
+SH;
+    $script .= 'TMP=' . escapeshellarg($tmp) . "\n";
+    $lines = fn (string $key, array $l) => implode('', array_map(fn ($x) => "$key = $x\n", $l));
+    foreach ($cases as $i => $c) {
+        file_put_contents("$tmp/$i.ini", "[general]\ndumps_share = {$c['share']}\nmount_root = /mnt/x\n[kopia]\nenabled = yes\n" . $lines('ignore', $c['glob']) . "[share \"{$c['share']}\"]\nmode = kopia\n" . $lines('kopia_ignore', $c['place'])
+            . ($c['nc'] === null ? '' : "[app \"nc\"]\nkopia = yes\nfolder = appdata/nc\n" . $lines('kopia_ignore', $c['nc'])) . "[app \"b\"]\nkopia = no\n"
+            . ($c['vm'] === null ? '' : "[vm \"Win 11\"]\nkopia = yes\nfolder = domains/Win 11\n" . $lines('kopia_ignore', $c['vm'])));
+        $hand = $c['hand'];
+        $at = fn (string $p, array $r) => ['target' => $p === '' ? ['host' => '', 'userName' => '', 'path' => ''] : ['host' => 'k', 'userName' => 'root', 'path' => $p], 'files' => ['ignore' => $r]];
+        $kp = [$at('@', $hand["/uso/{$c['share']}"] ?? [])];
+        unset($hand["/uso/{$c['share']}"]);
+        foreach ($hand + ['/uso' => $c['glob'], '' => []] as $p => $r) {
+            $kp[] = $at((string) $p, $r);
+        }
+        $script .= '(KP=' . escapeshellarg((string) json_encode($kp, JSON_UNESCAPED_SLASHES)) . "; one $i " . escapeshellarg($c['share']) . ' '
+            . ['single' => "single $'maple|zfs|x|\\n'", 'split' => "split $'maple|zfs|x|\\ndisk1|xfs|y|\\n'", 'disks' => "split $'disk1|xfs|x|\\ndisk2|xfs|y|\\n'"][$c['lay']] . ")\n";
+    }
+    file_put_contents("$tmp/all.sh", $script);
+    $res = [];
+    $key = null;
+    foreach (explode("\n", (string) shell_exec('bash ' . escapeshellarg("$tmp/all.sh") . ' 2>&1')) as $l) {
+        if (preg_match('/^#(old|app|vm|args|want) (\d+)$/D', $l, $m)) {
+            $key = $m;
+            $res[$m[2]][$m[1]] = [];
+        } elseif ($key && $l !== '') {
+            $res[$key[2]][$key[1]][] = $l;
+        }
+    }
+    $bad = [];
+    $in = $could = 0;
+    $short = [];
+    foreach ($cases as $i => $c) {
+        $r = $res[$i] ?? [];
+        if (count($r) !== 5 || in_array('refused', $r['args'], true)) {
+            $bad[] = "$i: no answer " . json_encode($r);
+            continue;
+        }
+        $new = $r['old'];
+        foreach (array_chunk($r['args'], 2) as [$do, $rule]) {
+            $new = $do === '--add-ignore' ? [...$new, $rule] : array_diff($new, [$rule]);
+        }
+        $new = array_values(array_unique($new));
+        [$why, $n, $of] = placeCopyCheck($c, $r['old'], $new, ['.apps/nc' => $r['app'], '.vms/Win_11' => $r['vm']]);
+        $why .= ($x = array_diff($r['want'], $new)) ? '; wanted, not set: ' . implode(' ', $x) : '';
+        if ($why !== '') {
+            $bad[] = "$i: $why " . json_encode($c, JSON_UNESCAPED_SLASHES);
+        }
+        // certain: no «\\», «[…]», «**» without a slash before another «*», no rule by hand on the own source, none from the top
+        // written for the other layout (it holds there all the same, pkg_ways) - then nothing is missing either
+        $all = [...$c['glob'], ...$c['nc'] ?? [], ...$c['vm'] ?? [], ...array_merge([], ...array_values($c['hand']))];
+        if (!preg_grep('#[\\\\\[]|\*\*\*|^\*\*[^/].*\*|//#', $all) && empty($c['hand']['/uso/.apps/nc'])
+            && !preg_grep($c['lay'] === 'single' ? '#^/?[^/]+/(maple|disk|\*)#' : '#^/?[^/]+/#', $all)) {
+            $in += $n;
+            $could += $of;
+            $short = $n < $of ? [...$short, "$i: $n of $of " . json_encode($c, JSON_UNESCAPED_SLASHES)] : $short;
+        }
+    }
+    same('like 1.99.2: ' . count($cases) . ' settings - outside the packages of apps and VMs with a source of their own the place\'s copy is the same, inside them nothing a rule leaves out', [], array_slice($bad, 0, 8));
+    same("like 1.99.2: … and where every rule can be read for certain, all of the packages no rule leaves out is there ($in files)", [true, []], [$could > 1000, array_slice($short, 0, 8)]);
     exec('rm -rf ' . escapeshellarg($tmp));
 }
 
@@ -10159,10 +11203,138 @@ function testBackupKopiaItems(): void
         $sh('new.ini', 'kopia_item_parts app nextcloud'));
     same('items: a VM\'s package', "domains|Win 11\nUnraidSecretaryOffice|backup/vms/Win_11", $sh('new.ini', 'kopia_item_parts vm "Win 11"'));
     same('items: the share leaves their folders out, besides its own rules', "/kopia/\n/myapp/\n/nextcloud/", $sh('new.ini', 'kopia_want_ignores share appdata'));
-    same('items: the backup place leaves their packages out (and, 2.90, Mr. Restori\'s restore folder)', "/backup/apps/my_app/\n/backup/apps/nextcloud/\n/backup/vms/Win_11/\n/restore/",
+    $none = fn (array $l): array => array_values(array_filter($l, fn ($x) => $x !== '' && !str_ends_with($x, '/backup/.ub-nothing/') && !in_array($x, ['/restore/', '/*/restore/'], true)));
+    same('items: the backup place carries the packages too when no rule leaves anything out of them (2.86.2) - one rule that fits nothing keeps its list from being empty, as up to 2.86.1: it inherits no global ones (and, 2.90, Mr. Restori\'s restore folder)', "/backup/.ub-nothing/\n/restore/",
         $sh('new.ini', 'kopia_want_ignores share UnraidSecretaryOffice'));
+    // … but what the item's own rules leave out of its package stays out of the place's copy too
+    $own = function (string ...$r) use ($tmp, $sh, $none): array {
+        file_put_contents("$tmp/own.ini", file_get_contents("$tmp/old.ini") . "[vm \"Win 11\"]\nkopia = yes\nfolder = domains/Win 11\n[app \"nextcloud\"]\nkopia = yes\nfolder = appdata/nextcloud\n"
+            . implode('', array_map(fn ($x) => "kopia_ignore = $x\n", $r)));
+        return $none(explode("\n", $sh('own.ini', 'kopia_want_ignores share UnraidSecretaryOffice')));
+    };
+    same('items: an app\'s own rules that reach into its package hold for the place\'s copy (from the top, at any depth; a negation only brings back - not carried over); those for its folders don\'t appear there',
+        [['/backup/apps/nextcloud/db/'], ['/backup/apps/nextcloud/**/*.sql.gz', '/backup/apps/nextcloud/**/db/'], ['/backup/apps/nextcloud/db/*'], []],
+        [$own('/UnraidSecretaryOffice/backup/apps/nextcloud/db/', '/UnraidSecretaryOffice/backup/apps/other/db/'), $own('*.sql.gz', '**/db/'),
+         $own('/UnraidSecretaryOffice/backup/apps/*/db/*', '!/UnraidSecretaryOffice/backup/apps/nextcloud/db/keep.gz'), $own('/appdata/nextcloud/cache/', 'appdata/nextcloud/db/')]);
+    same('items: a rule that leaves the package out as a whole - the place\'s copy leaves out that package, never more', array_fill(0, 5, ['/backup/apps/nextcloud/']),
+        [$own('/UnraidSecretaryOffice/'), $own('/UnraidSecretaryOffice/backup/apps/nextcloud'), $own('/UnraidSecretaryOffice/backup/apps/nextcloud/'), $own('/Unraid*/backup/'), $own('backup/')]);
+    same('items: … split, one line through every base', ['/*/backup/.ub-nothing/', '/*/backup/apps/nextcloud/**/x', '/*/backup/apps/nextcloud/db/', '/*/restore/'],
+        explode("\n", $sh('own.ini', 'INV_LAYOUT[UnraidSecretaryOffice]=split; INV_LOCS[UnraidSecretaryOffice]="maple|zfs|x|"$\'\\n\'"disk1|btrfs|/mnt/disk1|y";'
+            . ' cfg_list() { [[ "$1" == "app|nextcloud|kopia_ignore" ]] && printf "%s\n" "/UnraidSecretaryOffice/backup/apps/nextcloud/db/" x; [[ "$1" == "app|nextcloud|folder" ]] && echo appdata/nextcloud; return 0; };'
+            . ' kopia_want_ignores share UnraidSecretaryOffice')));
+    // review M1: every shape that takes the dumps out of the item's own source takes them out of the place's copy (each looked
+    // at in a real Kopia 0.23.1 snapshot, 2026-12-07)
+    $P = '/backup/apps/nextcloud';
+    $o = '/UnraidSecretaryOffice';
+    $bases = 'INV_BASES=(maple disk1); ';
+    $shapes = function (string $rule, string $pre = '', string $global = '') use ($tmp, $sh, $bases, $none): array {
+        file_put_contents("$tmp/own.ini", str_replace("enabled = yes\n", "enabled = yes\n" . ($global === '' ? '' : "ignore = $global\n"), (string) file_get_contents("$tmp/old.ini"))
+            . "[app \"nextcloud\"]\nkopia = yes\nfolder = appdata/nextcloud\n" . ($rule === '' ? '' : "kopia_ignore = $rule\n"));
+        return $none(explode("\n", $sh('own.ini', $bases . $pre . 'kopia_want_ignores share UnraidSecretaryOffice')));
+    };
+    foreach ([['**/nextcloud/db/', ["$P/**/nextcloud/db/", "$P/db/"]], ['/**/nextcloud/db/', ["$P/**/nextcloud/db/", "$P/db/"]], ['**/apps/nextcloud/db/', ["$P/**/apps/nextcloud/db/", "$P/db/"]],
+              ["$o/**/nextcloud/db/", ["$P/**/nextcloud/db/", "$P/db/"]], ["$o/**/apps/", ["$P/"]], ["$o/maple/backup/apps/nextcloud/db/", ["$P/db/"]], ["$o/disk1/backup/", ["$P/"]],
+              ["$o/*/backup/apps/nextcloud/db/", ["$P/db/"]], ["**$o/**/db/", ["$P/**$o/**/db/", "$P/**/db/"]], ["$o/**/*.sql.gz", ["$P/**/*.sql.gz"]], ["$o/backup/apps/nextcloud/**", ["$P/**"]],
+              ["$o/backup/app[r-t]/*/db/", ["$P/db/"]], ["$o/backup/apps/nextcloud/db/[^a]\\*", ["$P/db/[^a]\\*"]], ["$o/backup/vms/**", []], ['**/appdata/**/db/', ["$P/**/appdata/**/db/"]]] as [$rule, $want]) {
+        sort($want);
+        same("items (M1): the app's rule $rule in the place", $want, $shapes($rule));
+    }
+    same('items (M1): … split, whatever base it names', ["/*$P/db/"],
+        $shapes("$o/maple/backup/apps/nextcloud/db/", 'INV_LAYOUT[UnraidSecretaryOffice]=split; INV_LOCS[UnraidSecretaryOffice]="maple|zfs|x|"$\'\n\'"disk1|btrfs|/mnt/disk1|y"; '));
+    same('items (M1): a rule whose reading isn\'t certain (a backslash, [^…], an empty part) - the whole package stays out as up to 2.86.1', array_fill(0, 4, ["$P/"]),
+        [$shapes("$o/back\\up/apps/nextcloud/db/"), $shapes("$o/backup/app[^x]/nextcloud/db/"), $shapes('[^x]*.gz'), $shapes("$o//backup/x")]);
+    same('items (M1): a global rule holds for the package alone, followed like one of the app\'s own; one that leads elsewhere leaves nothing behind',
+        [["$P/db/"], ["$P/**$o/**/db/", "$P/**/db/"], ["$P/**/*.tmp"], ["$P/**/nextcloud/db/", "$P/db/"], []],
+        [$shapes('', '', "$o/backup/apps/nextcloud/db/"), $shapes('', '', "**$o/**/db/"), $shapes('', '', '*.tmp'), $shapes('', '', '**/nextcloud/db/'), $shapes('', '', '/lost+found/')]);
+    // what the rules really do: the app's own source and the place's copy side by side, read as Kopia does (KopiaRule) - what
+    // the own source doesn't have of the package, the place's copy doesn't either; the rest is there
+    $K = fn (string $rule) => KopiaRule::taken([$rule], [], ['a.log', 'backup/apps/nc/db/d.gz', 'backup/flash/f.gz']);
+    $no = fn (int ...$gone) => array_values(array_diff_key(['a.log', 'backup/apps/nc/db/d.gz', 'backup/flash/f.gz'], array_flip($gone)));
+    same('items (stand-in): it reads the rules as the real Kopia did', [$no(1), $no(1), $no(1), $no(1), $no(), $no(1), $no(1, 2), $no(), null, null],
+        [$K('**nc/db/'), $K('/backup/apps/*db/'), $K('/*apps/nc/db/'), $K('/backup/app*nc/db/'), $K('/backup/apps*nc/db/'), $K('/backup/apps[!x]nc/db/'), $K('*.gz'), $K('!*.gz'), $K('/backup/apps/nc/[abc'), $K('x\\/')]);
+    same('items (stand-in): … one list: the own one, the inherited one only while that is empty; a negation beside it brings nothing back', [$no(1, 2), $no(0), $no(1, 2)],
+        [KopiaRule::taken([], ['*.gz'], $no()), KopiaRule::taken(['*.log'], ['*.gz'], $no()), KopiaRule::taken(['*.gz', '!f.gz'], [], $no())]);
+    $files = ['manifest.json', 'my-nc.xml', 'db/d.sql.gz', 'cache/c.log', 'maple/m'];
+    // <nc's rules> <global rules> [layout] [other sections] -> what is missing of nc's package in [its own source, the place's copy] (null: no upload)
+    $gone = function (array $own, array $global = [], string $how = 'single', string $more = '', string $pre = '') use ($tmp, $sh, $files): array {
+        file_put_contents("$tmp/two.ini", "[general]\ndumps_share = UnraidSecretaryOffice\nmount_root = /mnt/x\n[kopia]\nenabled = yes\n" . implode('', array_map(fn ($x) => "ignore = $x\n", $global))
+            . "[share \"appdata\"]\nmode = kopia\n[share \"UnraidSecretaryOffice\"]\nmode = kopia\n[app \"nc\"]\nkopia = yes\nfolder = appdata/nc\n" . implode('', array_map(fn ($x) => "kopia_ignore = $x\n", $own)) . $more);
+        $o = $sh('two.ini', 'INV_BASES=(maple disk1 disk2); INV_LAYOUT[UnraidSecretaryOffice]=' . ($how === 'single' ? 'single' : 'split') . '; INV_LOCS[UnraidSecretaryOffice]="'
+            . ['single' => 'disk1|xfs|x|', 'split' => "maple|zfs|x|\ndisk1|xfs|y|", 'disks' => "disk1|xfs|x|\ndisk2|xfs|y|"][$how] . "\"; $pre"
+            . 'kopia_want_ignores root; echo =; kopia_want_ignores app nc; echo =; kopia_want_ignores share UnraidSecretaryOffice');
+        [$g, $a, $p] = array_map(fn ($x) => array_values(array_diff(explode("\n", $x), [''])), explode("\n=\n", "\n" . preg_replace('/^=$/m', "\n=\n", $o)));
+        $in = ['single' => '', 'split' => 'maple/', 'disks' => 'disk1/'][$how] . 'backup/apps/nc/';
+        $see = function (array $list, string $at) use ($g, $files): ?array {
+            $t = KopiaRule::taken($list, $g, array_map(fn ($f) => $at . $f, $files));
+            return $t === null ? null : array_values(array_diff($files, array_map(fn ($f) => substr($f, strlen($at)), $t)));
+        };
+        return [$see($a, "UnraidSecretaryOffice/$in"), $see($p, $in)];
+    };
+    $im = "[app \"im\"]\nkopia = yes\nfolder = appdata/im\nkopia_ignore = *.xyz\n";
+    $dump = [['db/d.sql.gz'], ['db/d.sql.gz']];
+    same('items (H1): «Left out everywhere» *.sql.gz, nc without a rule, another app with one - the dump is in neither copy, in one piece and split; a rule the user gave the place\'s share does the same',
+        [$dump, $dump, $dump, $dump], [$gone([], ['*.sql.gz'], 'single', $im), $gone([], ['*.sql.gz'], 'split', $im), $gone([], ['*.sql.gz']),
+         $gone([], ['*.sql.gz'], 'single', '', 'kopia_own_ignores() { [[ "$1" == share ]] && echo /restore/; return 0; }; ')]);
+    same('items (H1): … a global rule read from the top: per base when split, and only where it leads', [[[], []], [[], ['db/d.sql.gz']], [['db/d.sql.gz'], ['db/d.sql.gz']]],
+        [$gone([], ['/lost+found/'], 'single', $im), $gone([], ['/backup/apps/nc/db/'], 'split', $im), $gone([], ['/UnraidSecretaryOffice/backup/apps/nc/db/'], 'single', $im)]);
+    same('items (H1): … a global rule Kopia can\'t read ends the uploads of the sources that inherit it, not the place\'s (nc\'s package stays out there)', [null, $files], $gone([], ['[abc'], 'single', $im));
+    foreach (['**nc/db/', '/UnraidSecretaryOffice/backup/apps/*db/', '/UnraidSecretaryOffice/*apps/nc/db/', '/UnraidSecretaryOffice/backup/app*nc/db/', '/Un*backup/apps/nc/db/'] as $r) {
+        same("items (M1): $r - «*» over a slash, «**» without one: the dump is out of both, the rest is there", $dump, $gone([$r]));
+    }
+    same('items (M1): … also as a global rule; what can\'t be followed for certain («[!x]» fits a slash, «**» at the start with another «*») leaves the whole package out; a «*» that would have to take nothing before the slash leaves nothing out', [$dump, [['db/d.sql.gz'], $files], [['db/d.sql.gz'], $files], [[], []]],
+        [$gone([], ['/Un*backup/apps/nc/db/']), $gone(['/UnraidSecretaryOffice/backup/apps[!x]nc/db/']), $gone(['**s/n*/db/']), $gone(['/UnraidSecretaryOffice/backup/apps*nc/db/'])]);
+    same('items (M2): a rule with the name of a pool the place isn\'t in subfolders of - only that folder of the package stays out, in one piece and split over other disks',
+        array_fill(0, 4, [['maple/m'], ['maple/m']]), [$gone(['maple/']), $gone(['**/maple/']), $gone(['maple/'], [], 'disks'), $gone(['/UnraidSecretaryOffice/**/maple/'])]);
+    same('items (M2): … split, the pool is a folder above the package: out of both as a whole; a rule that names share and pool holds in one piece too', [[$files, $files], [[], ['db/d.sql.gz']], [[], ['db/d.sql.gz']]],
+        [$gone(['maple/'], [], 'split'), $gone(['/UnraidSecretaryOffice/maple/backup/apps/nc/d?/']), $gone(['/UnraidSecretaryOffice/*/backup/apps/nc/db/'])]);
+    same('items (L1): a rule Kopia can\'t read behind the package ends the uploads of the app\'s own source, never the place\'s - the package stays out there', array_fill(0, 3, [null, $files]),
+        [$gone(['/UnraidSecretaryOffice/backup/apps/nc/[abc']), $gone(['/UnraidSecretaryOffice/backup/apps/nc/x\\/']), $gone(['/UnraidSecretaryOffice/backup/apps/nc/[a-'])]);
+    $kp = fn (array $at): string => 'k_path() { printf "%s" "${1/#"$MOUNT_ROOT"//uso}"; }; KOPIA_USER=root; KOPIA_HOST=k; KP_JSON=' . escapeshellarg((string) json_encode(array_map(fn ($p, $r) => ['target' => preg_match('#^(\w*)@(\w*):?(.*)$#D', $p, $m)
+        ? ['path' => $m[3], 'userName' => $m[1], 'host' => $m[2]] : ['path' => $p, 'userName' => 'root', 'host' => 'k'], 'files' => ['ignore' => $r]], array_keys($at), $at), JSON_UNESCAPED_SLASHES)) . '; ';
+    $hand = fn (string $rule): string => $kp(['/uso/.apps/nextcloud' => [$rule]]);
+    same('items (M1): a rule set by hand in Kopia on the app\'s own source that reaches its package - the package stays out; one for its folders, or one of the settings, changes nothing', [["$P/"], [], ["$P/**/*.sql.gz"]],
+        [$shapes('', $hand('*.sql.gz')), $shapes('', $hand('/appdata/nextcloud/cache/')), $shapes('*.sql.gz', $hand('*.sql.gz'))]);
+    same('items (M1, third review): a list set by hand in Kopia above the app\'s own source holds for its package too: the nearest that isn\'t empty - path, user, host, everything; not one of another machine, of the VMs, or one behind a nearer',
+        [["$P/**/*.sql.gz"], ["$P/**/*.sql.gz"], ["$P/**/a"], ["$P/**/b"], ["$P/**/c"], ["$P/**/d"], []],
+        [$shapes('', $kp(['/uso' => ['*.sql.gz']])), $shapes('', $kp(['/uso' => [], '@' => ['*.sql.gz']])), $shapes('', $kp(['/uso/.apps' => ['a'], '/uso' => ['b'], '@' => ['c']])),
+         $shapes('', $kp(['/' => ['b'], 'root@k' => ['c'], '/uso/.vms' => ['x'], '/us' => ['x']])), $shapes('', $kp(['root@k' => ['c'], '@k' => ['d'], '@' => ['e']])), $shapes('', $kp(['@k' => ['d'], '@' => ['e'], 'root@z' => ['x'], 'joe@k' => ['x']])),
+         $shapes('', $kp(['root@z:/uso' => ['x'], 'joe@k:/uso/.apps' => ['x'], '/uso/.apps/other' => ['x'], '/uso/UnraidSecretaryOffice' => ['x']]))]);
+    same('items (M1, third review): … with Apply, as it will be once <mount_root> has the global rules of the settings: a list set there by hand is gone, one nearer stays; without global rules the one above', [["$P/**/*.tmp"], ["$P/**/*.tmp", "$P/**/a"], ["$P/**/c"]],
+        [$shapes('', $kp(['/uso' => ['b'], '@' => ['c']]) . 'KP_APPLY=yes; ', '*.tmp'), $shapes('', $kp(['/uso' => ['b'], '/uso/.apps' => ['a']]) . 'KP_APPLY=yes; ', '*.tmp'), $shapes('', $kp(['/uso' => ['b'], '@' => ['c']]) . 'KP_APPLY=yes; ')]);
+    same('items: Kopia doesn\'t list its policies - the package stays out of the place as a whole, whatever the rules', [["$P/"], ["$P/"]], [$shapes('', 'KP_LISTED=no; '), $shapes('*.tmp', 'KP_LISTED=no; ', '*.log')]);
+    same('items: … KP_LISTED says whether it did', 'yes|[]|no|[]|no|[]', $sh('own.ini', 'a() { kopia_policies_load; printf "%s|%s" "$KP_LISTED" "$KP_JSON"; }; kopia_x() { echo "[]"; }; a; echo -n "|"; kopia_x() { return 1; }; a; echo -n "|"; kopia_x() { echo "{}"; }; a'));
+    // review M3: a share whose name isn't ASCII - the default rules («*» among them) are read all the same, only «?» and «[…]» aren't certain
+    $part = fn (string ...$x): string => $sh('own.ini', 'for x in ' . implode(' ', array_map(escapeshellarg(...), $x)) . '; do pkg_rule_part Büro "$x"; printf "%s " $?; done');
+    same('items (M3): a name with a letter of several bytes: «*» is certain, «?» and «[…]» aren\'t', '0 0 1 1 0 2 2', $part('B*ro', '*', '*@eaDir*', '._*', 'Büro', 'B?ro', '[A-C]*'));
+    same('items: the rule that fits nothing is no reason to hold an upload back, a package line through every base is there with each base\'s', '1 0 0 1 1 0 1 0',
+        $sh('old.ini', 'INV_LAYOUT[UnraidSecretaryOffice]=split; INV_LOCS[UnraidSecretaryOffice]=$\'maple|zfs|x|\n' . 'disk1|xfs|y|\n\'; o() { rule_covered "$1" "$2"; printf "%s " $?; };'
+            . ' o /backup/.ub-nothing/ ""; o /backup/.ub-nothing/ x; o "/*/backup/.ub-nothing/" x; o "/*/backup/apps/nc/**/*.gz" x; o "/*/backup/apps/nc/**/*.gz" /maple/backup/apps/nc/;'
+            . ' o "/*/backup/apps/nc/**/*.gz" $\'/disk1/backup/apps/nc/\n' . '/maple/backup/apps/nc/\'; o /backup/apps/nc/db/ /backup/apps/ncx/; o /backup/apps/nc/db/ /backup/apps/nc/'));
+    $shapes("$o/back\\up/x");
+    $say = fn (string $pre = ''): string => $sh('own.ini', $bases . $pre . 'LOG_FILE=/dev/null; log() { echo "$*"; }; item_pkg_say');
+    $said = [$say()];
+    $shapes('backup/');
+    $said[] = $say();
+    $shapes('');
+    $said[] = $say($hand('*.sql.gz'));
+    $said[] = $say();
+    $said[] = $say('KP_LISTED=no; ');
+    $shapes('*.sql.gz');
+    $said[] = $say();
+    same('items (M1): the run\'s log says which package stays out and because of which rule - nothing else', ["  the package of app 'nextcloud' stays out of the backup place's copy (it goes with its own source): what the rule $o/back\\up/x leaves out of it can't be said for certain",
+        "  the package of app 'nextcloud' stays out of the backup place's copy: the rule backup/ leaves it out",
+        "  the package of app 'nextcloud' stays out of the backup place's copy (it goes with its own source): the rule *.sql.gz is set there in Kopia, not in settings.ini", '',
+        "  the package of app 'nextcloud' stays out of the backup place's copy (it goes with its own source): Kopia did not list its policies", ''], array_map(rtrim(...), array_map(fn ($x) => $x === '' ? '' : "  $x", $said)));
+    // review L4: the second of two names that come out the same has the run's suffix
+    file_put_contents("$tmp/own.ini", file_get_contents("$tmp/old.ini") . "[vm \"Win 11\"]\nkopia = no\n[vm \"Win_11\"]\nkopia = yes\nkopia_ignore = *.tmp\nkopia_ignore = $o/backup/vms/Win_11-" . substr(md5('Win_11'), 0, 6) . "/tpm/\n");
+    $sfx = substr(md5('Win_11'), 0, 6);
+    same('items (L4): its rules hold for the folder the run gives it as well', ["/backup/vms/Win_11-$sfx/**/*.tmp", "/backup/vms/Win_11-$sfx/tpm/", '/backup/vms/Win_11/**/*.tmp'],
+        $none(explode("\n", $sh('own.ini', 'kopia_want_ignores share UnraidSecretaryOffice'))));
     same('items: a split share gets a rule per base - its own rule relative to the share too (2.86.1)', "/disk1/kopia/\n/disk1/myapp/\n/disk1/nextcloud/\n/maple/kopia/\n/maple/myapp/\n/maple/nextcloud/",
         $sh('new.ini', 'INV_LAYOUT[appdata]=split; INV_LOCS[appdata]="maple|zfs|x|"$\'\\n\'"disk1|btrfs|/mnt/disk1|appdata"; kopia_want_ignores share appdata'));
+    $hint = array_map(fn ($l) => (string) (json_decode((string) file_get_contents(OFFICE_WEB . "/desks/backup/lang/$l.json"), true)['pd.own_sources_hint'] ?? ''), ['en', 'de', 'fr', 'es', 'it']);
+    check('items (L2): the page says a share leaves out their folders - not their packages, which the backup place carries', !in_array('', $hint, true) && !preg_grep('/packag|paket|paquet|pacchett/i', $hint)
+        && !str_contains((string) file_get_contents(OFFICE_WEB . '/desks/backup/desk.js'), 's.name === set.dumps_share));'), implode(' | ', $hint));
     same('items: own rules and retention, or inherited', "/appdata/nextcloud/data/cache/|7 0 14 8 24 5|inherit inherit inherit inherit inherit inherit",
         $sh('new.ini', 'printf "%s|%s|%s" "$(kopia_want_ignores app nextcloud)" "$(kopia_want_retention app nextcloud)" "$(kopia_want_retention app "my app")"'));
     $root = '/mnt/addons/UnraidSecretaryOffice/snapshots';
@@ -13216,6 +14388,518 @@ function testBackupMountNames(): void
 }
 
 /**
+ * A folder that lies on btrfs and on ZFS comes back from a local moment, put together from both (since 1.94.1 the copy ended with
+ * «gone» when the btrfs part came first: the text «A + B» of the step was taken for a path in a snapshot). The ZFS snapshot is
+ * read under a stand-in for the office's own mount (snapReadBins()), the copy is the real rsync.
+ */
+function testRestoreTwoParts(): void
+{
+    $tmp = hardeningTmp('twoparts');
+    $mnt = "$tmp/mnt";
+    $saved = $GLOBALS['rs'] ?? [];
+    $oldBin = getenv('OFFICE_PARTNER_BIN');
+    snapReadBins($tmp);
+    putenv("OFFICE_PARTNER_BIN=$tmp/bin");
+    $GLOBALS['rs'] = ['data' => "$tmp/data/restore", 'job_file' => "$tmp/data/restore-job.json", 'ub_data' => "$tmp/data/unraid-backup", 'sizes_file' => "$tmp/data/restore-sizes.json",
+        'mounts_file' => "$tmp/mounts", 'snapread_root' => "$tmp/snapread", 'snapread_mnt' => $mnt, 'users' => fn (array $paths, array $roots): array => [[], []]] + $saved;
+    $stamp = '20261208-030000';
+    $owner = ['kind' => 'share', 'name' => 'zzmedia', 'id' => 'zzmedia', 'vm_state' => null];
+    $time = (int) strtotime('2026-12-07 03:00');
+    foreach (["$tmp/data/unraid-backup/state", "$mnt/user/zzmedia", "$mnt/zzfast/zzmedia/Films", "$mnt/zztank/zzmedia/Films", "$mnt/zzfast/.btrfs-snap/20261207-0300/zzmedia/Films",
+              "$tmp/src/zztank_zzmedia_uso-backup-20261207-0300/Films"] as $d) {
+        @mkdir($d, 0755, true);
+    }
+    file_put_contents("$mnt/zzfast/.btrfs-snap/20261207-0300/zzmedia/Films/a.mkv", 'from btrfs');
+    file_put_contents("$tmp/src/zztank_zzmedia_uso-backup-20261207-0300/Films/b.mkv", 'from ZFS');
+    file_put_contents("$tmp/mounts", "zztank/zzmedia $mnt/zztank/zzmedia zfs rw 0 0\n");
+    $ctx = [
+        'fs' => ['zzfast' => 'btrfs', 'zztank' => 'zfs'], 'zfs' => ["$mnt/zztank/zzmedia" => 'zztank/zzmedia'],
+        'snaps' => ['zztank/zzmedia' => [['name' => 'uso-backup-20261207-0300', 'time' => $time]]],
+        'zfs_kept' => [], 'asleep' => [], 'prefixes' => ['uso-backup-'], 'btrfs_dir' => '.btrfs-snap', 'settings' => [],
+        'cfg' => ['zzmedia' => ['shareUseCache' => 'prefer', 'shareCachePool' => 'zzfast', 'shareCachePool2' => 'zztank']],
+        'mnt' => $mnt, 'user' => "$mnt/user", 'disks' => ['zzfast' => ['name' => 'zzfast', 'fsFree' => '1000000'], 'zztank' => ['name' => 'zztank', 'fsFree' => '1000000']],
+        'shares_ini' => ['zzmedia' => ['exclusive' => 'no']], 'old_shares' => "$tmp/none", 'now' => [],
+    ];
+    try {
+        $p = rsPlanFilesFor('/mnt/user/zzmedia/Films', 'run:20261207-0300', 'copy', false, $owner, $stamp, $ctx);
+        $src = ["$mnt/zzfast/.btrfs-snap/20261207-0300/zzmedia/Films", "$mnt/zztank/zzmedia/.zfs/snapshot/uso-backup-20261207-0300/Films"];
+        same('restore two parts: the plan — one copy from both, the btrfs part first', [[], ['copy'], $src, implode(' + ', $src)],
+            [array_column($p['blockers'], 'key'), array_column($p['steps'], 'do'), $p['steps'][0]['sources'] ?? null, $p['steps'][0]['from'] ?? null]);
+        $id = "$stamp-ab12";
+        rsPrivateDir(rsData());
+        rsPrivateDir(rsDir($id));
+        $p['stamp'] = $stamp;
+        $j = rsJournalNew($id, $p);
+        rsSnapReadRelease();            // the plan's look, as the agent's next round lets it go
+        $r = rsStep($j, 0);
+        $to = (string) $p['steps'][0]['to'];
+        clearstatcache();
+        same('restore two parts: copied — the files of both in one folder; the journal names the moment\'s paths, nothing stays mounted',
+            ['ok', '', 'from btrfs', 'from ZFS', $src, implode(' + ', $src), []],
+            [$r['state'], $r['note'] ?? '', @file_get_contents("$to/a.mkv"), @file_get_contents("$to/b.mkv"), $j['steps'][0]['sources'], $j['steps'][0]['from'],
+             array_values(array_filter(array_keys(rspMounts()), fn ($k) => str_contains((string) $k, '@')))], json_encode($r));
+    } finally {
+        rsSnapReadRelease('*');
+        putenv($oldBin === false ? 'OFFICE_PARTNER_BIN' : "OFFICE_PARTNER_BIN=$oldBin");
+        $GLOBALS['rs'] = $saved;
+        hardeningRm($tmp);
+    }
+}
+
+/**
+ * Engine 2.86.3: what should be in the backup and no snapshot can hold. A btrfs subvolume inside a share is an empty folder in
+ * the disk's snapshot (Unraid's VM manager makes a new VM's folder one); up to 2.86.2 the run said ok. `btrfs` and `stat` are
+ * stand-ins: the subvolumes are the folders listed in $tmp/subs (a «ro» one is a snapshot). On a pool and an array disk: VMs
+ * (one left out on purpose, one in an ordinary folder), appdata, names with blanks, nested ones, Docker's layers, an empty one,
+ * a share that is off, one read live, one that is a subvolume itself. Then: the list and the one warning, the same while the disk
+ * sleeps or btrfs doesn't answer (an SSD never sleeps, nor does a disk just snapshotted), gone once the folder is an ordinary one —
+ * the renamed old one stays named until it is deleted. How a VM is treated: testBackupUnheldVms().
+ */
+function testBackupUnheld(): void
+{
+    $tmp = hardeningTmp('unheld');
+    $layer = 'appdata/docker/btrfs/subvolumes/' . str_repeat('a', 64);
+    $subs = ['fast' => ['domains/Debian', 'domains/Debian/inner', 'domains/Debian 2', 'domains/Off', 'appdata/app1', 'appdata/app1/deep', 'appdata/empty', 'appdata/ro', $layer, 'appdata/.UnraidSecretaryOffice-trash/20261207-old', 'domains/Debian.aside-20261207-120000', 'off/Sub', 'live/Sub', 'whole', 'whole/Sub',
+                        '.btrfs-snap/20261207-0300'], 'disk1' => ['vms2/On Array 1', 'films/a/b']];
+    foreach (['bin', 'state', 'boot/config/shares', 'mnt/fast/domains/Plain', 'data'] as $d) {
+        @mkdir("$tmp/$d", 0700, true);
+    }
+    /** @var array<string, string> $uuid a folder renamed keeps the uuid of its old name */
+    $uuid = [];
+    $write = function (array $anew = []) use (&$subs, &$uuid, $tmp): void {
+        $all = '';
+        foreach ($subs as $b => $paths) {
+            $id = 256;
+            $out = $ro = '';
+            foreach ($paths as $p) {
+                $line = 'ID ' . $id++ . ' gen 9 top level 5 uuid ' . ($anew[$p] ?? $uuid[$p] ?? md5("$b/$p")) . " path $p\n";
+                $out .= $line;
+                $ro .= preg_match('#^\.btrfs-snap/|/ro$#', $p) ? $line : '';
+                $all .= "$tmp/mnt/$b/$p\n";
+                @mkdir("$tmp/mnt/$b/$p", 0700, true);
+                if ($p !== 'appdata/empty') {
+                    touch("$tmp/mnt/$b/$p/vdisk1.img");
+                }
+            }
+            file_put_contents("$tmp/list.$b", $out);
+            file_put_contents("$tmp/list.$b.ro", $ro);
+        }
+        file_put_contents("$tmp/subs", $all);
+    };
+    $write();
+    touch("$tmp/mnt/fast/domains/Plain/vdisk1.img");
+    @mkdir("$tmp/mnt/fast/whole/InWhole");
+    touch("$tmp/mnt/fast/whole/InWhole/vdisk1.img");
+    file_put_contents("$tmp/bin/btrfs", "#!/bin/bash\necho \"\$*\" >>$tmp/asked\n[[ -e $tmp/broken ]] && exit 1\n[[ \"\$1 \$2\" == 'subvolume list' ]] || exit 1\nb=\"\${@: -1}\"; [[ \"\$3 \$4\" == '-u -r' ]] && r=.ro\ncat \"$tmp/list.\${b##*/}\$r\"\n");
+    unheldStat($tmp);
+    $vms = ['Debian' => "$tmp/mnt/user/domains/Debian/vdisk1.img", 'Debian 2' => "$tmp/mnt/user/domains/Debian 2/vdisk1.img", 'Off' => "$tmp/mnt/user/domains/Off/vdisk1.img",
+            'Plain' => "$tmp/mnt/user/domains/Plain/vdisk1.img", 'In Whole' => "$tmp/mnt/user/whole/InWhole/vdisk1.img", 'On Array 1' => "$tmp/mnt/disk1/vms2/On Array 1/vdisk1.img"];
+    foreach ($vms as $n => $f) {
+        file_put_contents("$tmp/data/$n.blk", "Type Device Target Source\n-------\nfile disk hdc $f\n");
+    }
+    file_put_contents("$tmp/bin/virsh", "#!/bin/bash\ncase \"\$1\" in list) printf '%s\\n' " . implode(' ', array_map('escapeshellarg', array_keys($vms))) . ";; domstate) echo 'shut off';; dumpxml) echo '<domain/>';;"
+        . " domblklist) cat \"$tmp/data/\${@: -1}.blk\";; *) exit 1;; esac\n");
+    foreach (['btrfs', 'virsh'] as $b) {
+        chmod("$tmp/bin/$b", 0755);
+    }
+    file_put_contents("$tmp/mounts", "/dev/a1 $tmp/mnt/fast btrfs rw 0 0\n/dev/b1 $tmp/mnt/disk1 btrfs rw 0 0\n");
+    $ini = "[general]\ndumps_share = UnraidSecretaryOffice\n[share \"live\"]\nmode = kopia\nmethod = live\n[vm \"Off\"]\nmode = off\n";
+    foreach (['domains', 'appdata', 'whole', 'vms2', 'films'] as $n) {
+        $ini .= "[share \"$n\"]\nmode = kopia\n";
+    }
+    file_put_contents("$tmp/s.ini", $ini);
+    file_put_contents("$tmp/disks.ini", '');
+    $sh = "export PATH=$tmp/bin:\$PATH UB_DATA=$tmp UB_MNT=$tmp/mnt UB_BOOT=$tmp/boot UB_SHARES_CFG=$tmp/boot/config/shares UB_MOUNTS_FILE=$tmp/mounts UB_DISKS_INI=$tmp/disks.ini; . "
+        . escapeshellarg(OFFICE_DIR . '/backup/lib/common.sh') . " >/dev/null 2>&1; cfg_load $tmp/s.ini; cfg_validate >/dev/null; apply_settings; inv_scan; vm_load; plan_build; ";
+    $ask = fn (string $code): string => (string) shell_exec('bash -c ' . escapeshellarg($sh . $code) . ' 2>&1');
+    $say = fn (string $pre = ''): string => $ask("{$pre}unheld_scan; unheld_say; printf '%s\\n' \"\${DRIFT[@]}\" \"\${DRIFT_PARAMS[@]}\" \"\${WARN_ITEMS[@]}\"");
+    $items = fn (): array => array_map(fn ($i) => "{$i['reason']} {$i['base']}:{$i['share']}/{$i['path']} " . implode('+', $i['vms']), json_decode((string) @file_get_contents("$tmp/state/unheld.json"), true)['items'] ?? ['?']);
+    same('unheld: a VM in a subvolume is treated as ever (VM_SNAP, vm_snapshotted), but never said to be in the snapshot (vm_in_snap), with a blank in its name and on an array disk too',
+        [[6, 'yes'], 6, 'Plain,'], [[(int) $ask('echo ${#VM_NAMES[@]}'), trim($ask('printf "%s\n" "${VM_SNAP[@]}" | sort -u'))], (int) $ask('i=0; for n in "${VM_NAMES[@]}"; do vm_snapshotted "$n" && ((i++)); done; echo $i'),
+         $ask('for n in "${VM_NAMES[@]}"; do vm_in_snap "$n" && printf "%s," "$n"; done')]);
+    same('unheld: not in the backup — never one in a share that is a subvolume itself: Kopia reads that one live, its disk is there', 'Debian,Debian 2,Off,On Array 1,',
+        $ask('for n in "${VM_NAMES[@]}"; do vm_unheld "$n" && printf "%s," "$n"; done'));
+    $warn = $say();
+    $want = ['subvol fast:appdata/app1 ', 'subvol fast:domains/Debian Debian', 'subvol fast:domains/Debian 2 Debian 2', 'subvol disk1:films/a/b ', 'subvol disk1:vms2/On Array 1 On Array 1'];
+    same('unheld: the list — the uppermost ones only; never Docker\'s layers, snapshots, what the office put away, an empty one, a VM left out, a share that is off, read live or a subvolume itself', $want, $items(), $warn);
+    check('unheld: said once for all, the VMs first — a warning, never «changed since the setup» (there is nothing to apply)', substr_count($warn, 'WARNING: Not in the backup') === 1
+        && !str_contains($warn, 'warn|') && str_contains($warn, "\nnot_held_subvol\x1flist=VM Debian (domains/Debian), VM Debian 2 (domains/Debian 2), VM On Array 1 (vms2/On Array 1), appdata/app1, films/a/b\n"), $warn);
+    $news = $ask('drift_check_vms; printf "%s\n" "${DRIFT_CODE[@]}"');
+    same('unheld: a new VM in a subvolume is never «in the snapshot of its share», nor one set to off', [1, 4, 0],
+        [substr_count($news, "new_vm\x1f"), substr_count($news, "new_vm_unheld\x1f"), substr_count($news, 'vm_off_shared')], $news);
+    // asleep: never asked, what was found last stays; a VM's own was looked at with its disk
+    file_put_contents("$tmp/disks.ini", "[\"disk1\"]\nname=\"disk1\"\nspundown=\"1\"\n");
+    @unlink("$tmp/asked");
+    $say();
+    same('unheld: a sleeping disk isn\'t asked, its folders stay in the list', [$want, 0], [$items(), substr_count((string) file_get_contents("$tmp/asked"), '/disk1')]);
+    // an SSD in standby isn't asleep, nor is a disk the run has just snapshotted: both are asked, and the run's own list stays
+    $asked = function (string $ini, string $pre) use ($tmp, $ask): array {
+        file_put_contents("$tmp/disks.ini", $ini);
+        @unlink("$tmp/asked");
+        $said = trim($ask("ub_asleep_load; $pre unheld_scan; ub_base_sleeps disk1 && echo asleep"));
+        return [substr_count((string) file_get_contents("$tmp/asked"), '/disk1') > 0, $said];
+    };
+    $hdd = "[\"disk1\"]\nname=\"disk1\"\nspundown=\"1\"\nrotational=\"1\"\n";
+    same('unheld: asked — a rotating disk asleep: no; an SSD in standby: yes; a disk just snapshotted: yes, and what the run took for asleep stays so',
+        [[false, 'asleep'], [true, ''], [true, 'asleep'], [true, 'asleep']],
+        [$asked($hdd, ''), $asked(str_replace('rotational="1"', 'rotational="0"', $hdd), ''), $asked($hdd, "BTRFS_OK[$tmp/mnt/disk1]=x;"), $asked($hdd, ": >$tmp/disks.ini;")]);
+    file_put_contents("$tmp/disks.ini", '');
+    touch("$tmp/broken");
+    $say();
+    same('unheld: btrfs doesn\'t answer — the list stays', $want, $items());
+    unlink("$tmp/state/unheld.json");
+    $say();
+    same('unheld: … and nothing known from before — the VMs at least', [$want[1], $want[2], $want[4]], $items());
+    unlink("$tmp/broken");
+    // 2.87 «that's intended» (backup.sh --part-accept, lib/parts.sh parts_meant): by pool and uuid, kept in parts.json — only the
+    // warning ends; also while btrfs doesn't answer (the uuid of the last look); a new subvolume at the same place is said again,
+    // and one whose uuid nobody knows
+    $say();
+    $named = fn (string $d): string => preg_match('/^not_held_subvol\x1flist=(.*)$/m', $d, $m) ? $m[1] : '';
+    $key = fn (string $p, string $b = 'fast') => "sub:$b:" . md5("$b/$p");
+    $meant = fn (string $how, string ...$k) => json_decode(trim($ask("parts_look; parts_meant $how " . implode(',', $k))), true);
+    $acc = fn (): array => array_values(array_map(fn ($i) => $i['path'], array_filter(json_decode((string) @file_get_contents("$tmp/state/unheld.json"), true)['items'] ?? [], fn ($i) => $i['accepted'] === true)));
+    $notes = fn () => json_decode((string) @file_get_contents("$tmp/state/parts.json"), true);
+    same('unheld intended: nobody said so — every folder has its key, none accepted', [[$key('appdata/app1'), $key('domains/Debian'), $key('domains/Debian 2'), $key('films/a/b', 'disk1'), $key('vms2/On Array 1', 'disk1')], []],
+        [array_column(json_decode((string) file_get_contents("$tmp/state/unheld.json"), true)['items'], 'key'), $acc()]);
+    same('unheld intended: a uuid that isn\'t there — refused, nothing noted', [['ok' => false, 'why' => 'not_missing'], null], [$meant('accept', 'sub:fast:' . md5('x')), $notes()]);
+    $yes = $meant('accept', $key('appdata/app1'), $key('domains/Debian'), 'sub:fast:' . md5('x'));
+    $rest = 'VM Debian 2 (domains/Debian 2), VM On Array 1 (vms2/On Array 1), films/a/b';
+    $said = $say('parts_look; ');
+    same('unheld intended: two of five — noted by pool and uuid, no share\'s notes made up; the list stays whole, the warning names the other three, the log the two',
+        [[$key('appdata/app1'), $key('domains/Debian')], [$key('appdata/app1'), $key('domains/Debian')], [], ['app1', 'Debian'], $want, $rest, 2],
+        [$yes['keys'] ?? $yes, array_keys($notes()['accepted'] ?? []), $notes()['shares'] ?? null, $acc(), $items(), $named($said), substr_count($said, "you said that's intended")], $said);
+    touch("$tmp/broken");
+    $quiet = [$named($say('parts_look; ')), $acc()];
+    unlink("$tmp/state/unheld.json");
+    $blind = $named($say('parts_look; '));
+    unlink("$tmp/broken");
+    same('unheld intended: btrfs doesn\'t answer — as before; its uuid known to nobody — the VM is said all the same',
+        [[$rest, ['app1', 'Debian']], 'VM Debian (domains/Debian), VM Debian 2 (domains/Debian 2), VM On Array 1 (vms2/On Array 1)'], [$quiet, $blind]);
+    $write(['domains/Debian' => md5('a new one')]);
+    same('unheld intended: a new subvolume at the same place — said again', ['VM Debian (domains/Debian), ' . $rest, ['app1']], [$named($say('parts_look; ')), $acc()]);
+    $write();
+    $said = $say('parts_look; ');
+    $no = $meant('undo', $key('appdata/app1'), $key('domains/Debian'));
+    same('unheld intended: taken back — nothing noted any more, all five said', [$rest, 2, [], [], 'VM Debian (domains/Debian), VM Debian 2 (domains/Debian 2), VM On Array 1 (vms2/On Array 1), appdata/app1, films/a/b'],
+        [$named($said), count($no['keys'] ?? []), $notes()['accepted'] ?? null, $acc(), $named($say('parts_look; '))]);
+    // the yes holds for who uses the folder at the click: its VMs, and the apps with a path that is the folder, lies in it or holds it.
+    // Another one later ends it, one that goes doesn't; one that came after the look the page shows is shown first
+    $ct = fn (array $a): string => "CT_NAMES=( '" . implode("' '", array_keys($a)) . "' ); " . implode('', array_map(fn ($n, $p) => "CT_BINDS['$n']='$tmp/mnt/$p|/c|true'; ", array_keys($a), $a)) . 'parts_look; ';
+    $of = fn (string $f): array => array_column(json_decode((string) @file_get_contents("$tmp/state/unheld.json"), true)['items'] ?? [], $f, 'path');
+    $web = ['web' => 'user/appdata/app1/db', 'all' => 'user', 'pool' => 'fast', 'beside' => 'user/appdata/app10', 'elsewhere' => 'disk1/appdata/app1'];
+    $say($ct($web));
+    same('unheld users: the VM, the app in the folder; not who has all of /mnt/user or the pool, a name that only begins alike, another disk',
+        [['app:web'], ['vm:Debian'], []], [$of('users')['app1'] ?? null, $of('users')['Debian'] ?? null, $of('users')['a/b'] ?? null]);
+    $two = $key('appdata/app1') . ',' . $key('domains/Debian');
+    $late = json_decode(trim($ask($ct($web + ['late' => 'fast/appdata/app1']) . 'parts_meant accept ' . $key('appdata/app1'))), true);
+    same('unheld users: one that came since the last look isn\'t covered by the click — refused, the list shows it now', [['ok' => false, 'why' => 'not_missing'], ['app:web', 'app:late'], []],
+        [$late, $of('users')['app1'] ?? null, $acc()]);
+    $say($ct($web));
+    $ask($ct($web) . "parts_meant accept $two");
+    same('unheld users: noted with the yes', [['app:web'], ['vm:Debian']], array_column(array_values($notes()['accepted'] ?? []), 'users'));
+    $quiet = [$named($say($ct($web))), $named($say('CT_NAMES=(); parts_look; ')), $named($say("VM_SUBVOL[Debian]=''; " . $ct($web)))];
+    same('unheld users: the same ones, the apps gone, the VM gone — the yes holds', [[$rest, $rest, $rest], ['app1', 'Debian']], [$quiet, $acc()]);
+    $said = $say($ct($web + ['new' => 'user/appdata']));
+    same('unheld users: another app has the whole share — named again, with who it is; the VM\'s folder stays quiet',
+        ['VM Debian 2 (domains/Debian 2), VM On Array 1 (vms2/On Array 1), appdata/app1, films/a/b', ['Debian'], ['app:new'], true],
+        [$named($said), $acc(), $of('later')['app1'] ?? null, str_contains($said, 'appdata/app1: you said that\'s intended, but not yet known then: app:new')], $said);
+    $blk = (string) file_get_contents("$tmp/data/Debian 2.blk");
+    file_put_contents("$tmp/data/Debian 2.blk", $blk . "file disk hdd $tmp/mnt/user/domains/Debian/vdisk1.img\n");
+    $said = $say($ct($web));
+    same('unheld users: another VM has a disk in the folder — named again', [true, ['app1'], ['vm:Debian 2']], [str_contains($named($said), 'VM Debian, VM Debian 2 (domains/Debian)'), $acc(), $of('later')['Debian'] ?? null], $said);
+    file_put_contents("$tmp/data/Debian 2.blk", $blk);
+    @unlink("$tmp/state/parts.json");
+    // 2.87: the pool is missing and its shares are held for it — nobody can ask it, so what was found there stays named with its VMs:
+    // the earlier states that are kept don't have it. Not a VM left out since; all of it goes once the user says the pool is gone
+    $say();
+    file_put_contents("$tmp/s.ini", preg_replace('/^\[share "(domains|appdata)"\]\n/m', "$0locations = fast\n", $ini));
+    rename("$tmp/mnt/fast", "$tmp/fast.away");
+    file_put_contents("$tmp/mounts", "/dev/b1 $tmp/mnt/disk1 btrfs rw 0 0\n");
+    $here = array_slice($want, 3);
+    $said = $say('parts_look; ');
+    same('unheld: a pool that is missing and held for — its folders stay in the list, with their VMs', array_merge($here, array_slice($want, 0, 3)), $items(), $said);
+    $ask("parts_look; VM_SNAP['Debian 2']=yes; CFG['vm|Debian|mode']=off; unheld_scan");
+    same('unheld: … a VM left out since is not named, one that has its disks elsewhere now only with its old folder', array_merge($here, [$want[0], 'subvol fast:domains/Debian 2 ']), $items());
+    $ask('parts_look; PART_LIST=(); unheld_scan');
+    same('unheld: … the pool said to be gone for good — its folders with it', $here, $items());
+    rename("$tmp/fast.away", "$tmp/mnt/fast");
+    file_put_contents("$tmp/mounts", "/dev/a1 $tmp/mnt/fast btrfs rw 0 0\n/dev/b1 $tmp/mnt/disk1 btrfs rw 0 0\n");
+    file_put_contents("$tmp/s.ini", $ini);
+    // the way out: both renamed, nothing at the old places yet; then ordinary folders there with one file each — whether that is a
+    // whole copy nobody knows, so the renamed ones stay named until they are deleted, the new ones never are (review N1)
+    $say();
+    $uuid = ['appdata/app1-old' => md5('fast/appdata/app1'), 'domains/Debian-alt' => md5('fast/domains/Debian')];
+    $subs = ['fast' => ['domains/Debian-alt', 'appdata/app1-old'], 'disk1' => ['films/a/b']];
+    foreach (['appdata/app1' => 'appdata/app1-old', 'domains/Debian' => 'domains/Debian-alt'] as $from => $to) {
+        rename("$tmp/mnt/fast/$from", "$tmp/mnt/fast/$to");
+    }
+    $write();
+    $only = fn (string $d): string => preg_match('/^not_held_subvol\x1flist=(.*)$/m', $d, $m) ? $m[1] : '';
+    $way = [$only($say())];
+    foreach (['appdata/app1', 'domains/Debian'] as $d) {
+        @mkdir("$tmp/mnt/fast/$d");
+        file_put_contents("$tmp/mnt/fast/$d/vdisk1.img", 'half');
+    }
+    $way[] = $only($say());
+    $vm = $ask('vm_unheld Debian || vm_in_snap Debian && echo held');
+    touch("$tmp/broken");
+    $way[] = $only($say());
+    unlink("$tmp/broken");
+    $run = $say();
+    same('unheld: the way out — the renamed folders are named, whatever lies at the old places, also while btrfs doesn\'t answer; the VM itself is in the snapshot again',
+        [array_fill(0, 3, 'appdata/app1-old, domains/Debian-alt, films/a/b'), "held\n", 1], [$way, $vm, substr_count($run, "not_held_subvol\x1flist=appdata/app1-old, domains/Debian-alt, films/a/b\n")], $run);
+    same('unheld: … a subvolume keeps its uuid in the list when it is renamed', [['app1-old', md5('fast/appdata/app1')], ['Debian-alt', md5('fast/domains/Debian')]],
+        array_map(fn ($i) => [$i['path'], $i['id']], array_slice(json_decode((string) file_get_contents("$tmp/state/unheld.json"), true)['items'], 0, 2)));
+    exec('rm -rf ' . escapeshellarg("$tmp/mnt/fast/domains/Debian-alt") . ' ' . escapeshellarg("$tmp/mnt/fast/appdata/app1-old"));
+    $subs = ['fast' => [], 'disk1' => ['films/a/b']];
+    $write();
+    same('unheld: … the old ones deleted — gone from the list', 'films/a/b', $only($say()));
+    $uuid = [];
+    // the remedy: ordinary folders of the same names; more than five — the rest counted
+    $subs = ['fast' => array_map(fn ($i) => "appdata/x$i", range(1, 7)), 'disk1' => []];
+    $write();
+    $drift = $say();
+    check('unheld: copied into an ordinary folder — gone from the list; more than five: the rest as a number', str_contains($drift, "\nnot_held_subvol\x1flist=appdata/x1, appdata/x2, appdata/x3, appdata/x4, appdata/x5 + 2\n"), $drift);
+    $subs = ['fast' => [], 'disk1' => []];
+    $write();
+    $drift = $say();
+    same('unheld: nothing left — no word, an empty list', [false, []], [str_contains($drift, 'Not in the backup'), $items()]);
+    $engine = (string) file_get_contents(OFFICE_DIR . '/backup/backup.sh');
+    $snaps = strpos($engine, 'btrfs_snap "$base" "after the restart"; done');
+    check('unheld: the run looks and says it after its snapshots, a check and a dry run before — once the missing parts are said',
+        $snaps !== false && strpos($engine, "\nunheld_scan; unheld_say  ", $snaps) !== false
+        && preg_match('/^parts_look\b.*^unheld_scan\b.*^parts_say\b.*\n\[\[ "\$UB_MODE" == "check" \|\| "\$DRY" == "1" \]\] && unheld_say\b.*^report_drift$/ms', $engine) === 1);
+    hardeningRm($tmp);
+}
+
+/** `stat` for the engine: the real inode, 256 for the folders listed in $tmp/subs (btrfs subvolumes); anything else the real stat */
+function unheldStat(string $tmp): void
+{
+    file_put_contents("$tmp/bin/stat", "#!/bin/bash\nif [[ \"\$2\" == '%i'* ]]; then s=0; for a in \"\$@\"; do if [[ \"\$a\" == $tmp/* ]]; then i=\$(/usr/bin/stat -c %i -- \"\$a\") || continue; "
+        . "grep -Fxq -- \"\$a\" $tmp/subs && i=256; if [[ \"\$2\" == '%i %n' ]]; then echo \"\$i \$a\"; else echo \"\$i\"; fi; fi; done; else exec /usr/bin/stat \"\$@\"; fi\n");
+    chmod("$tmp/bin/stat", 0755);
+}
+
+/**
+ * Engine 2.86.3 changes only what is said (review H2): a whole run on a fixture server with stand-ins, once with ordinary folders
+ * and once with the same folders as btrfs subvolumes. What it does to the VMs and apps, and when it snapshots, is the same list
+ * both times, and the list 2.86.2 (78d60469), which knew no subvolumes, gave in the same test. The VMs: one to pause in a subvolume;
+ * one with a second disk on ZFS; one to freeze; one to shut down; one in an ordinary folder; an app in a subvolume is stopped. Then what
+ * is said: no snapshot of those VMs in the status nor in their package, one warning, no notice about a setup out of date.
+ */
+function testBackupUnheldVms(): void
+{
+    if (posix_getuid() !== 0) {
+        check('unheld vms: backup.sh runs as root only — not run here', true);
+        return;
+    }
+    $tmp = hardeningTmp('unheldvms');
+    [$mnt, $fake, $data] = ["$tmp/mnt", "$tmp/fake", "$tmp/data/unraid-backup"];
+    $disks = ['Paus' => ["$mnt/user/domains/Paus/vdisk1.img"], 'Two' => ["$mnt/user/domains/Two/vdisk1.img", "$mnt/user/vmdata/Two/vdisk2.img"], 'Frz' => ["$mnt/user/domains/Frz/vdisk1.img"],
+              'Shut' => ["$mnt/user/domains/Shut/vdisk1.img"], 'Plain' => ["$mnt/user/domains/Plain/vdisk1.img"]];
+    foreach (["$tmp/bin", "$fake/vm", "$fake/ct", "$fake/blk", "$data/state", "$tmp/boot/config/shares", "$mnt/user/UnraidSecretaryOffice", "$mnt/fast/appdata/c1", "$mnt/fast/appdata/c2", "$mnt/maple/vmdata/Two",
+              "$mnt/maple/UnraidSecretaryOffice/backup", "$tmp/stage"] as $d) {
+        @mkdir($d, 0700, true);
+    }
+    touch("$mnt/fast/appdata/c1/db");
+    touch("$mnt/fast/appdata/c2/db");
+    touch("$mnt/maple/vmdata/Two/vdisk2.img");
+    foreach ($disks as $n => $files) {
+        @mkdir("$mnt/fast/domains/$n", 0700, true);
+        touch("$mnt/fast/domains/$n/vdisk1.img");
+        file_put_contents("$fake/blk/$n", "Type Device Target Source\n----\n" . implode('', array_map(fn ($i, $f) => "file disk vd$i $f\n", array_keys($files), $files)));
+    }
+    foreach (['appdata', 'domains', 'vmdata', 'UnraidSecretaryOffice'] as $n) {
+        touch("$tmp/boot/config/shares/$n.cfg");
+    }
+    file_put_contents("$fake/mounts", "/dev/a1 $mnt/fast btrfs rw 0 0\nmaple $mnt/maple zfs rw 0 0\nmaple/vmdata $mnt/maple/vmdata zfs rw 0 0\nmaple/UnraidSecretaryOffice $mnt/maple/UnraidSecretaryOffice zfs rw 0 0\nshfs $mnt/user fuse.shfs rw 0 0\n");
+    $z = fn ($n, $mp) => "$n\t$mp\ton\t" . crc32($n) . "\t1000\t-\n";
+    file_put_contents("$fake/zfs.txt", $z('maple', "$mnt/maple") . $z('maple/vmdata', "$mnt/maple/vmdata") . $z('maple/UnraidSecretaryOffice', "$mnt/maple/UnraidSecretaryOffice"));
+    file_put_contents("$fake/inspect.json", json_encode(array_map(fn ($n) => ['Name' => "/$n", 'Id' => "id-$n", 'Config' => ['Image' => 'nginx', 'Env' => [], 'Labels' => new stdClass()],
+        'State' => ['Running' => true], 'HostConfig' => ['NetworkMode' => 'bridge'], 'Mounts' => [['Type' => 'bind', 'Source' => "$mnt/user/appdata/$n", 'Destination' => '/config', 'RW' => true]]], ['c1', 'c2'])));
+    file_put_contents("$tmp/bin/docker", <<<'SH'
+#!/bin/bash
+st() { cat "$FAKE/ct/$1" 2>/dev/null || echo running; }
+case "$1" in
+  info|version) exit 0 ;;
+  ps) [[ "$*" == *q* ]] && printf 'id-c1\nid-c2\n' || printf 'c1\tnginx\tUp\nc2\tnginx\tUp\n'; exit 0 ;;
+  inspect) shift
+    if [[ "$1" == -f ]]; then
+      case "$2" in *Health*) [[ "$(st "$3")" == running ]] && echo "true " || echo "false " ;; *State.Running*) [[ "$(st "$3")" == running ]] && echo true || echo false ;; esac
+      exit 0
+    fi
+    [[ "$1" == --format ]] && { echo "/c1  nginx  sha256:1"; exit 0; }
+    cat "$FAKE/inspect.json"; exit 0 ;;
+  stop) shift; while [[ "$1" == -* ]]; do shift 2; done
+        for c in "$@"; do echo stopped >"$FAKE/ct/$c"; echo "stop $c" >>"$FAKE/events"; done; exit 0 ;;
+  start) shift; for c in "$@"; do echo running >"$FAKE/ct/$c"; echo "start $c" >>"$FAKE/events"; done; exit 0 ;;
+esac
+exit 1
+SH);
+    file_put_contents("$tmp/bin/virsh", <<<'SH'
+#!/bin/bash
+n="${2:-}"; [[ "$2" == --* ]] && n="${@: -1}"
+f="$FAKE/vm/$n"; s="$(cat "$f" 2>/dev/null || echo running)"
+case "$1" in
+  list) ls "$FAKE/blk" ;;
+  domstate) echo "$s" ;;
+  dominfo) echo "Autostart:      disable" ;;
+  dumpxml) echo "<domain><name>$n</name><uuid>uuid-$n</uuid></domain>" ;;
+  domblklist) cat "$FAKE/blk/$n" ;;
+  qemu-agent-command) [[ "$n" == Frz ]] ;;
+  domfsfreeze) [[ "$n" == Frz ]] && echo "freeze $n" >>"$FAKE/events" ;;
+  domfsthaw) echo "thaw $n" >>"$FAKE/events" ;;
+  shutdown) echo "shutdown $n" >>"$FAKE/events"; echo "shut off" >"$f" ;;
+  suspend) echo paused >"$f"; echo "suspend $n" >>"$FAKE/events" ;;
+  resume) echo running >"$f"; echo "resume $n" >>"$FAKE/events" ;;
+  start) echo running >"$f"; echo "start $n" >>"$FAKE/events" ;;
+esac
+SH);
+    file_put_contents("$tmp/bin/zfs", "#!/bin/bash\ncase \"\$*\" in *'-t filesystem'*) cat \"\$FAKE/zfs.txt\" ;; snapshot*) echo 'zfs snapshot' >>\"\$FAKE/events\" ;; esac\nexit 0\n");
+    // btrfs: a snapshot is a folder; the list as in $tmp/subs ($tmp/subs empty: no subvolume)
+    file_put_contents("$tmp/bin/btrfs", <<<'SH'
+#!/bin/bash
+case "$1 $2" in
+  "subvolume snapshot") mkdir -p "${@: -1}"; echo "btrfs snapshot" >>"$FAKE/events" ;;
+  "subvolume delete") rm -rf -- "${@: -1}" ;;
+  "subvolume list") [[ " $* " == *" -r "* ]] && exit 0; i=256; b="${@: -1}"; while IFS= read -r p; do echo "ID $((i++)) gen 9 top level 5 uuid $(md5sum <<<"$p$(cat "$FAKE/anew/${p##*/}" 2>/dev/null)" | cut -c1-32) path ${p#"$b"/}"; done <"$SUBS" ;;
+esac
+exit 0
+SH);
+    foreach (['zpool', 'umount'] as $b) {
+        file_put_contents("$tmp/bin/$b", "#!/bin/bash\nexit 0\n");
+    }
+    file_put_contents("$tmp/bin/df", "#!/bin/bash\n[[ \"\${@: -1}\" == \"\$MNT/\"* ]] || exec /usr/bin/df \"\$@\"\nprintf 'Filesystem 1048576-blocks Used Available Capacity Mounted on\\nfake 900000000000 0 800000000000 0%% x\\n'\n");      // room enough: no brake
+    file_put_contents("$tmp/bin/mount", "#!/bin/bash\nexit 1\n");
+    file_put_contents("$tmp/bin/mountpoint", "#!/bin/bash\n[[ \"\${@: -1}\" == */user ]]\n");
+    file_put_contents("$tmp/bin/notify", "#!/bin/bash\nprintf '%s ' \"\$@\" >>\"\$FAKE/notify.log\"; echo >>\"\$FAKE/notify.log\"\n");
+    foreach (glob("$tmp/bin/*") as $f) {
+        chmod($f, 0755);
+    }
+    unheldStat($tmp);
+    $clock = "$fake/clock";
+    testsClock("$tmp/bin", $clock);
+    $ini = "[general]\nserver = Test\nmount_root = $mnt/addons/UnraidSecretaryOffice/snapshots\nview_root = $mnt/addons/UnraidSecretaryOffice/btrfs-snap\nsnap_prefix = uso-backup-\n"
+         . "dumps_share = UnraidSecretaryOffice\nmin_free_gb = 0\nbtrfs_snap_dir = .btrfs-snap\n[docker]\nstop = all\nknown = c1\nknown = c2\n[flash]\nmode = off\n[libvirt]\nmode = off\n[kopia]\nenabled = no\n";
+    foreach (['appdata', 'domains', 'vmdata', 'UnraidSecretaryOffice'] as $n) {
+        $ini .= "[share \"$n\"]\nmode = snapshot\n";
+    }
+    foreach (['Paus' => 'pause', 'Two' => 'pause', 'Frz' => 'freeze', 'Shut' => 'shutdown', 'Plain' => 'pause'] as $n => $p) {
+        $ini .= "[vm \"$n\"]\nmode = snapshot\nprepare = $p\n";
+    }
+    file_put_contents("$data/settings.ini", $ini);
+    $env = "export PATH=$tmp/bin:\$PATH UB_DATA=$data UB_MNT=$mnt UB_BOOT=$tmp/boot UB_SHARES_CFG=$tmp/boot/config/shares UB_STAGE=$tmp/stage UB_DISKS_INI=$fake/disks.ini UB_MOUNTS_FILE=$fake/mounts"
+         . " UB_NOTIFY_BIN=$tmp/bin/notify UB_NO_NOTIFY=0 FAKE=$fake MNT=$mnt SUBS=$tmp/subs UB_VM_SHUTDOWN_TIMEOUT=4 UB_VM_SHUTDOWN_RETRY=2";
+    $run = function (array $subs) use ($tmp, $fake, $data, $env, $clock, $mnt): array {
+        file_put_contents("$tmp/subs", implode('', array_map(fn ($p) => "$mnt/fast/$p\n", $subs)));
+        @unlink("$fake/events");
+        @unlink("$fake/notify.log");
+        @unlink("$data/state/unheld.json");
+        testsClockRun($clock);
+        $out = testsClockRan('unheld vms', (string) shell_exec('bash -c ' . escapeshellarg("$env; bash " . escapeshellarg(OFFICE_DIR . '/backup/backup.sh') . ' </dev/null') . ' 2>&1'));
+        $ev = file("$fake/events", FILE_IGNORE_NEW_LINES) ?: [];
+        $st = json_decode((string) @file_get_contents("$data/state/status.json"), true) ?: [];
+        return [$ev, $st, array_column($st['vms'] ?? [], null, 'name'), $out, (string) @file_get_contents("$fake/notify.log")];
+    };
+    $vms = ['Frz', 'Paus', 'Plain', 'Shut', 'Two'];
+    [$ev0, $st0, $vm0, $out0] = $run([]);
+    // 2.86.2 on the same server: shut down first, the apps stopped, the others held, ZFS, then btrfs, each released after the last snapshot of its disks
+    $did = ['shutdown Shut', 'stop c1', 'stop c2', 'freeze Frz', 'suspend Paus', 'suspend Plain', 'suspend Two', 'zfs snapshot', 'btrfs snapshot', 'resume Paus', 'resume Plain', 'resume Two', 'start Shut', 'start c1', 'start c2', 'thaw Frz'];
+    // the order within one step isn't promised (a list by name): sorted between the steps
+    $steps = function (array $ev): array {
+        $out = [[]];
+        $kind = fn (string $e): string => match (explode(' ', $e)[0]) { 'freeze', 'suspend' => 'hold', 'thaw', 'resume' => 'let go', 'start' => in_array($e, ['start c1', 'start c2'], true) ? 'apps' : 'let go', 'stop' => 'stop', default => $e };
+        $last = null;
+        foreach ($ev as $e) {
+            if ($kind($e) !== $last) {
+                $out[] = [];
+            }
+            $last = $kind($e);
+            $out[array_key_last($out)][] = $e;
+        }
+        return array_map(function ($x) { sort($x); return implode(', ', $x); }, array_values(array_filter($out)));
+    };
+    $want = ['shutdown Shut', 'stop c1, stop c2', 'freeze Frz, suspend Paus, suspend Plain, suspend Two', 'zfs snapshot', 'btrfs snapshot', 'resume Paus, resume Plain, resume Two, start Shut, thaw Frz', 'start c1, start c2'];
+    same('unheld vms: ordinary folders — each VM held as set up, the apps stopped, as 2.86.2', [$want, count($did)], [$steps($ev0), count($ev0)], $out0);
+    [$ev1, $st, $vm1, $out1, $told] = $run(['domains/Paus', 'domains/Two', 'domains/Frz', 'domains/Shut', 'appdata/c1']);
+    same('unheld vms: the same folders as btrfs subvolumes — exactly the same is done to the VMs and apps (review H2: one with a disk elsewhere is paused too)', [$want, count($did)], [$steps($ev1), count($ev1)], $out1);
+    $done = fn (array $by): array => array_map(fn ($n) => ($by[$n]['prepare'] ?? '?') . '/' . ($by[$n]['done'] ?? '?'), $vms);
+    same('unheld vms: … and the status says the same of how', [['freeze/frozen', 'pause/paused', 'pause/paused', 'shutdown/shutdown', 'pause/paused'], $done($vm0)], [$done($vm1), $done($vm1)]);
+    same('unheld vms: «in the snapshot» — all with ordinary folders, only «Plain» otherwise', [[true, true, true, true, true], [false, false, true, false, false]],
+        [array_map(fn ($n) => $vm0[$n]['snapshot'] ?? null, $vms), array_map(fn ($n) => $vm1[$n]['snapshot'] ?? null, $vms)]);
+    $items = array_column($st['warning_items'] ?? [], 'params', 'code');
+    same('unheld vms: one warning for all, with the folders', ['warnings', ['not_held_subvol' => ['list' => 'VM Frz (domains/Frz), VM Paus (domains/Paus), VM Shut (domains/Shut), VM Two (domains/Two), appdata/c1']]], [$st['result'] ?? null, $items], $out1);
+    check('unheld vms: no notice about a setup out of date — the server didn\'t change, and Apply doesn\'t help (review L2)', $told !== '' && !str_contains($told, 'out of date'), $told);
+    $pkg = [];
+    foreach (glob("$mnt/{user,maple}/UnraidSecretaryOffice/backup/vms/Two/manifest.json", GLOB_BRACE) ?: [] as $f) {
+        $pkg = json_decode((string) file_get_contents($f), true) ?: [];
+    }
+    $pd = array_column($pkg['vm']['disks'] ?? $pkg['disks'] ?? [], 'snapshot', 'target');
+    same('unheld vms: its package names a snapshot only for the disk that is in one (review L1)', ['', true], [$pd['vd0'] ?? null, str_starts_with($pd['vd1'] ?? '', 'maple/vmdata@uso-backup-')], json_encode($pkg));
+    // 2.87 «that's intended» with the engine itself: the same is done to everything, only the warning ends — over the nights
+    $subs = ['domains/Paus', 'domains/Two', 'domains/Frz', 'domains/Shut', 'appdata/c1'];
+    $key = fn (string $p) => 'sub:fast:' . md5("$mnt/fast/$p\n");
+    $tell = fn (string $arg): ?array => json_decode(trim((string) shell_exec('bash -c ' . escapeshellarg("$env; bash " . escapeshellarg(OFFICE_DIR . '/backup/backup.sh') . ' ' . escapeshellarg($arg) . ' </dev/null') . ' 2>/dev/null')), true);
+    $notes = fn (): array => json_decode((string) @file_get_contents("$data/state/parts.json"), true)['accepted'] ?? ['?'];
+    $was = (string) file_get_contents("$data/state/parts.json");
+    $lk = fopen("$data/state/lock", 'c');
+    flock($lk, LOCK_EX);
+    $busy = $tell('--part-accept=' . $key('appdata/c1'));
+    flock($lk, LOCK_UN);
+    fclose($lk);
+    same('unheld intended: never while a run holds the lock; not a key; a missing part can\'t be taken back — nothing written',
+        [['ok' => false, 'why' => 'busy'], 'key', 'key', 'key', 'key', true],
+        [$busy, $tell('--part-accept=sub:fast:')['why'] ?? null, $tell('--part-accept=' . $key('appdata/c1') . ',base:fast')['why'] ?? null, $tell('--part-undo=base:fast')['why'] ?? null,
+         $tell('--part-undo=sub:../x:' . md5('x'))['why'] ?? null, $was === file_get_contents("$data/state/parts.json")]);
+    $yes = $tell('--part-accept=' . implode(',', array_map($key, $subs)));
+    $all = array_map($key, $subs);
+    $got = $yes['keys'] ?? [];
+    sort($all);
+    sort($got);
+    same('unheld intended: all five — noted', [true, $all], [$yes['ok'] ?? null, $got]);
+    foreach (['the next night', 'the one after'] as $night) {
+        [$ev, $st, $vm, $out, $told] = $run($subs);
+        $n = array_keys($notes());
+        sort($n);
+        same("unheld intended: $night — everything done as before, «in the snapshot» only Plain, the run ends as one without such folders, not a word in the notification; still noted, still in the list",
+            [$want, [false, false, true, false, false], $st0['result'] ?? '?', [], false, $all, 5],
+            [$steps($ev), array_map(fn ($n) => $vm[$n]['snapshot'] ?? null, $vms), $st['result'] ?? null, $st['warning_items'] ?? null, str_contains($told, 'domains/') || str_contains($told, 'appdata/c1'), $n,
+             count(array_filter(json_decode((string) @file_get_contents("$data/state/unheld.json"), true)['items'] ?? [], fn ($i) => $i['accepted'] === true))], $out);
+    }
+    // a VM goes: nothing changes. Another app gets the app's folder too: warned about from then on, also once it is gone again (the
+    // run noted it) - until the next click
+    $sub = fn (array $st): ?string => array_column($st['warning_items'] ?? [], 'params', 'code')['not_held_subvol']['list'] ?? null;
+    $later = fn (): ?array => json_decode((string) @file_get_contents("$data/state/parts.json"), true)['accepted'][$key('appdata/c1')]['later'] ?? null;
+    rename("$fake/blk/Frz", "$fake/Frz.gone");
+    [, $st, , $out] = $run($subs);
+    same('unheld intended: a VM is gone — still not a word about its folder', [null, []], [$sub($st), $later()], $out);
+    rename("$fake/Frz.gone", "$fake/blk/Frz");
+    $in = (string) file_get_contents("$fake/inspect.json");
+    $cts = json_decode($in, true);
+    $cts[1]['Mounts'][] = ['Type' => 'bind', 'Source' => "$mnt/user/appdata/c1", 'Destination' => '/other', 'RW' => true];
+    $cts = array_map(fn ($c) => ['Config' => ['Labels' => new stdClass()] + $c['Config']] + $c, $cts);
+    file_put_contents("$fake/inspect.json", json_encode($cts));
+    [, $st, , $out] = $run($subs);
+    same('unheld intended: another app uses the folder — warned about again, noted who', ['appdata/c1', ['app:c2'], 'warnings'], [$sub($st), $later(), $st['result'] ?? null], $out);
+    file_put_contents("$fake/inspect.json", $in);
+    [, $st, , $out] = $run($subs);
+    same('unheld intended: … that app no longer — the yes doesn\'t come back by itself', ['appdata/c1', ['app:c2']], [$sub($st), $later()], $out);
+    $again = $tell('--part-accept=' . $key('appdata/c1'));
+    [, $st, , $out] = $run($subs);
+    same('unheld intended: … a new click — quiet again', [[$key('appdata/c1')], null, []], [$again['keys'] ?? null, $sub($st), $later()], $out);
+    // the app's folder made anew (another subvolume at the same place), then one taken back
+    @mkdir("$fake/anew");
+    file_put_contents("$fake/anew/c1", 'anew');
+    [, $st, , $out] = $run($subs);
+    same('unheld intended: a new subvolume at the same place — warned about', ['warnings', ['not_held_subvol' => ['list' => 'appdata/c1']]], [$st['result'] ?? null, array_column($st['warning_items'] ?? [], 'params', 'code')], $out);
+    $no = $tell('--part-undo=' . $key('domains/Paus'));
+    [, $st, , $out] = $run($subs);
+    same('unheld intended: one taken back — warned about again', [true, ['not_held_subvol' => ['list' => 'VM Paus (domains/Paus), appdata/c1']]], [$no['ok'] ?? null, array_column($st['warning_items'] ?? [], 'params', 'code')], $out);
+    hardeningRm($tmp);
+}
+
+/**
  * Engine 2.43 — every unit's copy is whole: a VM's package also inside its own dataset (<folder>/.uso-backup/, the VM
  * held, before the snapshots), an app's into its own dataset with this run's dumps; a shared dataset gets none; a run
  * without dumps writes no dump; the folder is no new folder to the drift check; never a database's data folder (2.61)
@@ -15024,6 +16708,7 @@ SH);
 case "$*" in *--make-private*|*remount*) exit 0 ;; esac
 t="${@: -1}"; s="${@: -2:1}"; mkdir -p "$t"
 echo "$(date +%s) mount $s" >>"$FAKE/events"
+[[ "$t" == */films/maple ]] && mkdir -p "$t/kids"      # the dataset inside is mounted there
 [[ "$*" == *--bind* ]] && exit 0
 echo "$s $t fake ro 0 0" >>"$FAKE/mounts"
 SH);
@@ -20637,6 +22322,89 @@ function testRestoreShares(): void
 }
 
 /**
+ * A btrfs subvolume's empty place in a snapshot (rsSubvolGap(), review H1), asked of the real file systems where there is root and
+ * mkfs.btrfs: a subvolume inside a snapshot, an ordinary empty folder beside it, and a folder with inode 2 on a file system that isn't
+ * btrfs (a tmpfs gives its first folder that number, as ZFS does). What finds them inside a copied folder (rsSubvolGaps()) and what the
+ * copy step says is tested everywhere: the inode `find` looks for is the real folder's.
+ */
+function testRestoreSubvolGap(): void
+{
+    $tmp = sys_get_temp_dir() . '/office-tests-rsgap-' . getmypid();
+    $q = escapeshellarg(...);
+    exec('rm -rf ' . $q($tmp));
+    @mkdir("$tmp/data", 0700, true);
+    $saved = $GLOBALS['rs'] ?? [];
+    $GLOBALS['rs'] = ['data' => "$tmp/data/restore", 'job_file' => "$tmp/data/restore-job.json"] + $saved;
+    rsPrivateDir(rsData());
+    $id = '20261208-030000-9a92';
+    rsPrivateDir(rsDir($id));
+    $copy = function (string $from, string $to) use ($id): array {
+        $plan = rsPlanBase('files', 'zz', ['path' => $to]);
+        $plan['stamp'] = '20261208-030000';
+        $plan['steps'] = [['do' => 'copy', 'from' => $from, 'sources' => [$from], 'to' => $to, 'dataset' => null]];
+        $j = rsJournalNew($id, $plan);
+        $r = rsStep($j, 0);
+        return [$r['state'], $r['note'] ?? null, $r['params']['names'] ?? null, is_file("$to/a.txt")];
+    };
+    // everywhere: `find` as it is, only the number it looks for is the one of the folder «nest» — and one that doesn't come to an end
+    $src = "$tmp/snap/plain";
+    @mkdir("$src/nest", 0700, true);
+    @mkdir("$src/empty", 0700, true);
+    @mkdir("$tmp/bin");
+    file_put_contents("$src/a.txt", 'a');
+    $find = trim((string) shell_exec('command -v find'));
+    $path = (string) getenv('PATH');
+    $put = function (string $tail) use ($tmp, $find): void {
+        file_put_contents("$tmp/bin/find", "#!/bin/bash\na=( \"\$@\" ); for i in \"\${!a[@]}\"; do [[ \"\${a[i]}\" == -inum && \"\${a[i+1]}\" == 2 ]] && { a[i+1]=" . fileinode("$tmp/snap/plain/nest") . "; gap=1; }; done\n$tail\nexec $find \"\${a[@]}\"\n");
+        chmod("$tmp/bin/find", 0755);
+    };
+    $put('');
+    putenv("PATH=$tmp/bin:$path");
+    $fs = 'btrfs';
+    $GLOBALS['rs']['fs_type'] = function () use (&$fs): string { return $fs; };
+    $got = [rsSubvolGaps([$src]), $copy($src, "$tmp/one")];
+    $put('[[ -n "$gap" ]] && exit 1');
+    array_push($got, rsSubvolGaps([$src]), $copy($src, "$tmp/two"));
+    $fs = 'zfs';
+    array_push($got, rsSubvolGaps([$src]), $copy($src, "$tmp/three"));
+    putenv("PATH=$path");
+    unset($GLOBALS['rs']['fs_type']);
+    same('restore gap: a copy from btrfs with a subvolume\'s empty place inside — a warning that names it; not all looked at — said; from ZFS — ok',
+        [['nest'], ['warning', 'copy_gaps', 'nest', true], null, ['warning', 'copy_gaps_unknown', null, true], [], ['ok', null, null, true]], $got);
+    same('restore gap: the words in all five languages', [], array_values(array_filter(['en', 'de', 'it', 'fr', 'es'], function ($l) {
+        $r = json_decode((string) file_get_contents(OFFICE_DIR . "/public/desks/restore/lang/$l.json"), true);
+        return !isset($r['sn.copy_gaps'], $r['sn.copy_gaps_unknown'], $r['sn.kopia_empty'], $r['note.files_gaps'], $r['note.files_gaps_part']);
+    })));
+    if (PHP_OS_FAMILY !== 'Linux' || posix_geteuid() !== 0 || !is_executable('/sbin/mkfs.btrfs') || !is_executable('/sbin/losetup')) {
+        check('restore gap: no loop device here (root and mkfs.btrfs needed) — the real file systems not looked at', true);
+        $GLOBALS['rs'] = $saved;
+        exec('rm -rf ' . $q($tmp));
+        return;
+    }
+    @mkdir("$tmp/b");
+    @mkdir("$tmp/t");
+    $cmd = 'truncate -s 130M ' . $q("$tmp/b.img") . ' && /sbin/mkfs.btrfs -q ' . $q("$tmp/b.img") . ' && mount -o loop ' . $q("$tmp/b.img") . ' ' . $q("$tmp/b")
+        . ' && cd ' . $q("$tmp/b") . ' && mkdir -p s/plain s/both && btrfs subvolume create s/vm >/dev/null && btrfs subvolume create s/plain/nest >/dev/null && echo x >s/vm/disk && echo x >s/plain/nest/f && echo a >s/plain/a.txt'
+        . ' && mkdir s/empty && btrfs subvolume snapshot -r . snap >/dev/null && mount -t tmpfs -o size=1m uso-tests-gap ' . $q("$tmp/t") . ' && mkdir ' . $q("$tmp/t/first");
+    exec("( $cmd ) 2>&1", $o, $rc);
+    try {
+        if ($rc !== 0) {
+            check('restore gap: the btrfs image can be mounted', false, implode("\n", $o));
+        } else {
+            same('restore gap: on real btrfs — only the subvolume\'s place, never an ordinary empty folder, the live subvolume or one with files; inode 2 elsewhere is a folder like any',
+                [[true, true, false, false, false, false], [2, false, true]],
+                [array_map(fn ($p) => rsSubvolGap("$tmp/b/$p"), ['snap/s/vm', 'snap/s/plain/nest', 'snap/s/empty', 'snap/s/plain', 's/vm', 'snap/s']),
+                 [fileinode("$tmp/t/first"), rsSubvolGap("$tmp/t/first"), rsThere("$tmp/t/first")]]);
+            same('restore gap: … inside a copy', [['nest'], ['warning', 'copy_gaps', 'nest', true]], [rsSubvolGaps(["$tmp/b/snap/s/plain"]), $copy("$tmp/b/snap/s/plain", "$tmp/real")]);
+        }
+    } finally {
+        exec('umount ' . $q("$tmp/t") . ' 2>/dev/null; umount ' . $q("$tmp/b") . ' 2>/dev/null');       // mount -o loop: the device goes with the mount
+        $GLOBALS['rs'] = $saved;
+        exec('rm -rf --one-file-system ' . $q($tmp));
+    }
+}
+
+/**
  * W4-1 (wave 4, R17 on test3): a share on two places — a btrfs pool with the app's folder, a ZFS pool whose dataset of
  * the share holds only another folder. A place's snapshot counts for a folder only when it holds that folder (the btrfs
  * moment's folder, ZFS's .zfs/snapshot/<name>/<rel>), looked into only on an awake place: his count, its «newest», each
@@ -20702,6 +22470,64 @@ function testRestoreSnapsHold(): void
     $p = rsPlanFilesFor('/mnt/user/zzapp/emby', '', 'copy', false, $owner, '20261030-130000', $c);
     same('restore snaps: the dialog\'s moments are the same, the default one holds it', [[['run:20261030-1245', ['cachy'], ['cachy']]], 'run:20261030-1245', []],
         [array_map(fn ($x) => [$x['id'], $x['bases'], $x['holds']], $p['options']['moments']), $p['target']['snap'], array_column($p['blockers'], 'key')]);
+    // a btrfs subvolume is an empty folder in the disk's snapshot (engine 2.86.3): no moment of the folder, never offered, left as
+    // it is when the whole share comes back
+    // (the real rsSubvolGap(); only the inode numbers and the file systems are given: no btrfs here)
+    $GLOBALS['rs']['inode'] = fn (string $real, int $ino): int => preg_match('#/(gap|both|first)$#', $real) && !str_contains($real, "$mnt/cachy/zzapp/") ? 2 : 1000;
+    $GLOBALS['rs']['fs_type'] = fn (string $path): string => str_contains($path, '/cachy/') || str_contains($path, '/alone/') ? 'btrfs' : 'zfs';
+    $put("$mnt/cachy/.btrfs-snap/20261030-1245/zzapp/gap");
+    $put("$mnt/cachy/zzapp/gap/vdisk1.img", 'disk');
+    // «both»: the empty place on btrfs, its files on the ZFS pool · «first»: the first folder of the dataset, really empty on ZFS
+    $put("$mnt/cachy/.btrfs-snap/20261030-1245/zzapp/both");
+    $put("$mnt/cachy/zzapp/both/live.img", 'live');
+    $put($zsnap('uso-backup-20261030-1245') . '/both/film.mkv', 'film');
+    $put($zsnap('uso-backup-20261030-1245') . '/first');
+    $put("$mnt/cachy/.btrfs-snap/20261030-1245/zzapp/plain");              // an ordinary empty folder on btrfs
+    $c = $ctx;
+    same('restore snaps: a subvolume\'s empty place in the moment — no moment of the folder, nothing to restore «ok»', [0, ['restore_no_snapshot'], ['restore_not_in_snapshot']],
+        [rsFolder('/mnt/user/zzapp/gap', [], $c)['snaps'], array_column(rsPlanFilesFor('/mnt/user/zzapp/gap', '', 'copy', false, $owner, '20261030-130000', $c)['blockers'], 'key'),
+         array_column(rsPlanFilesFor('/mnt/user/zzapp/gap', 'run:20261030-1245', 'copy', false, $owner, '20261030-130000', $c)['blockers'], 'key')]);
+    $mo = array_values(array_filter(rsMoments(rsLocate('/mnt/user/zzapp', $c)), fn ($x) => $x['id'] === 'run:20261030-1245'))[0];
+    $e = rsMomentEntries($mo);
+    same('restore snaps: … the whole share — it is named, not among what comes back, and not picked by hand', [['gap'], [], 1],
+        [$e['gaps'], rsMomentItem($mo, '/gap'), count(rsMomentItem($mo, '/emby'))]);
+    same('restore snaps: … inode 2 on ZFS is any first folder, an empty one on btrfs is one: both come back; a folder another pool has comes back from there, and is named',
+        [['both', 'emby', 'first', 'office', 'plain'], 5, ['both (cachy)'], ['fastz']], [array_keys($e['names']), $e['count'], $e['gaps_part'], array_map('strval', $e['names']['both']['bases'] ?? [])]);
+    $p = rsPlanFilesFor('/mnt/user/zzapp', 'run:20261030-1245', 'copy', false, $owner, '20261030-130000', $c);
+    $n = array_column($p['notes'], 'params', 'key');
+    same('restore snaps: … the plan: «both» from the ZFS pool; what isn\'t in the snapshot is said, and that the live part there is not covered',
+        [[], ['both', 'emby', 'first', 'office', 'plain'], 'gap', 'both (cachy)', ['cachy', 'both']],
+        [array_column($p['blockers'], 'key'), array_column($p['options']['entries'], 'name'), $n['note.files_gaps']['names'] ?? null, $n['note.files_gaps_part']['names'] ?? null,
+         [$n['note.files_uncovered']['bases'] ?? null, $n['note.files_uncovered']['names'] ?? null]]);
+    same('restore snaps: … one folder: «both» and the empty «first» have their moment', [[1, []], [1, []]], array_map(function ($x) use ($ctx, $owner) {
+        $c = $ctx;
+        return [rsFolder("/mnt/user/zzapp/$x", [], $c)['snaps'], array_column(rsPlanFilesFor("/mnt/user/zzapp/$x", '', 'copy', false, $owner, '20261030-130000', $c)['blockers'], 'key')];
+    }, ['both', 'first']));
+    rsHoldsFlush();
+    $kept = array_filter(readJson("$tmp/data/restore/holds.json")['holds'] ?? [], fn ($k) => preg_match('#@uso-backup-20261030-1245\|.*/(both|first)$#', $k) === 1, ARRAY_FILTER_USE_KEY);
+    same('restore snaps: … what is remembered for good says they are there', [2, [true]], [count($kept), array_values(array_unique($kept))]);
+    $put("$mnt/alone/zzapp/gap");
+    same('restore snaps: … a share with nothing else in the moment — nothing there', [false, true], [rsDirHasEntries("$mnt/alone/zzapp"), rsDirHasEntries("$mnt/cachy/.btrfs-snap/20261030-1245/zzapp")]);
+    exec('rm -rf ' . escapeshellarg("$mnt/alone"));
+    unset($GLOBALS['rs']['inode'], $GLOBALS['rs']['fs_type']);
+    foreach (["$mnt/cachy/.btrfs-snap/20261030-1245/zzapp", "$mnt/cachy/zzapp", $zsnap('uso-backup-20261030-1245')] as $d) {
+        exec('rm -rf ' . implode(' ', array_map(fn ($x) => escapeshellarg("$d/$x"), ['gap', 'both', 'first', 'plain'])));
+    }
+    @unlink("$tmp/data/restore/holds.json");
+    $memo = &rsHoldsMemo();
+    $memo['holds'] = [];
+    unset($memo);
+    // a snapshot that can't be read now: «no», but never remembered — once it can be read, what it holds counts
+    $no = [rsHoldsIn('fastz/zzapp@later|/x', "$mnt/later", "$mnt/later/x")];
+    $put("$mnt/later/x/file", 'x');
+    clearstatcache();
+    $no[] = rsHoldsIn('fastz/zzapp@later|/x', "$mnt/later", "$mnt/later/x");
+    $no[] = rsHoldsIn('fastz/zzapp@later|/y', "$mnt/later", "$mnt/later/y");
+    $put("$mnt/later/y/file", 'y');
+    clearstatcache();
+    $no[] = rsHoldsIn('fastz/zzapp@later|/y', "$mnt/later", "$mnt/later/y");
+    same('restore snaps: a «no» is remembered only of a snapshot that could be read', [false, true, false, false], $no);
+    exec('rm -rf ' . escapeshellarg("$mnt/later"));
     // a moment of the share that doesn't hold the folder, asked for by its id (a browse of the share): said, not unknown
     $c = $ctx;
     same('restore snaps: a moment of the share without the folder — «holds nothing of it»', ['restore_not_in_snapshot'],
@@ -20938,6 +22764,18 @@ function testRestorePaths(): void
     same('restore paths: a folder Kopia hasn\'t, a snapshot that isn\'t this source\'s, a source not offered', ['restore_kopia_not_in', 'unknown_target', 'unknown_target'],
         [$key(fn () => rsKopiaLs(['source' => 'zzdocs', 'snapshot' => $snapId, 'path' => 'nope'])), $key(fn () => rsKopiaLs(['source' => 'zzdocs', 'snapshot' => str_repeat('c', 32), 'path' => ''])),
          $key(fn () => rsKopiaLs(['source' => 'zzwhole', 'snapshot' => $snapId, 'path' => '']))]);
+
+    // engine 2.86.3: what no snapshot could hold went offsite as empty folders — never «ok», and nothing makes way for it
+    $je = ['id' => '20261025-105000-ee11', 'steps' => []];
+    rsPrivateDir(rsDir($je['id']));
+    @mkdir("$K/data/{$root}_leer/inner", 0700, true);
+    foreach (['leer', 'Fotos'] as $n) {
+        $je['steps'][] = ['do' => 'kopia', 'state' => 'running', 'container' => 'kopia', 'uid' => 0, 'snapshot' => $snapId, 'from' => "$root/$n", 'dest' => "$tmp/empty-$n", 'host' => "$tmp/empty-$n"];
+    }
+    $r = [rsDoKopia($je, 0), rsDoKopia($je, 1)];
+    same('restore paths: only empty folders in the offsite copy — failed, said; one with a file — ok', [['failed', 'kopia_empty', ['path' => "$tmp/empty-leer"]], 'ok'],
+        [[$r[0]['state'], $r[0]['note'] ?? null, $r[0]['params'] ?? null], $r[1]['state']]);
+    exec('rm -rf ' . escapeshellarg("$K/data/{$root}_leer") . ' ' . escapeshellarg("$tmp/empty-leer") . ' ' . escapeshellarg("$tmp/empty-Fotos"));
 
     // one file next to the original: Kopia restores just it into a folder of its own, then the copy beside
     $stamp = '20261025-110000';
@@ -22516,6 +24354,159 @@ function testRestoreUnfinished(): void
               $GLOBALS['rs']['ratios'], $GLOBALS['rs']['compresses'], $GLOBALS['rs']['unfinished_place'], $GLOBALS['rs']['var_ini']);
         $GLOBALS['rs']['du'] = ['queue' => [], 'running' => []];
         exec('rm -rf ' . escapeshellarg($tmp));
+    }
+}
+
+/**
+ * His copy brings ACLs back (until 1.99.2 rsync ran without -A: a file that had been shared with setfacl came back with
+ * its mode only). Real file systems on loop devices: one that takes ACLs, one that takes only short ones (1 KB blocks),
+ * one that takes none (vfat) — a restore that worked without ACLs never fails because of them. XFS (trusted.SGI_ACL_*): a
+ * real one where mkfs.xfs is there, and always an attribute of that name set by hand on ext4 (a stand-in).
+ */
+function testRestoreAcls(): void
+{
+    $real = posix_geteuid() === 0 && is_executable('/sbin/mkfs.ext4') && is_executable('/sbin/mkfs.vfat') && is_executable('/sbin/losetup')
+        && trim((string) shell_exec('command -v setfacl')) !== '' && trim((string) shell_exec('command -v setfattr')) !== '';
+    if (!$real) {
+        check('restore acl: no loop device here (root, mkfs and setfacl needed) - not looked at', true);
+        return;
+    }
+    $tmp = sys_get_temp_dir() . '/office-tests-rsacl-' . getmypid();
+    $q = escapeshellarg(...);
+    $GLOBALS['rs']['data'] = "$tmp/data/restore";
+    $GLOBALS['rs']['job_file'] = "$tmp/data/restore-job.json";
+    @mkdir("$tmp/data", 0700, true);
+    rsPrivateDir(rsData());
+    $acl = fn (string $path): string => trim((string) shell_exec('getfacl -cnp ' . $q($path) . ' 2>/dev/null'));
+    $id = '20261207-190000-ac1a';
+    rsPrivateDir(rsDir($id));
+    $copy = function (array $step) use ($id): array {
+        $plan = rsPlanBase('files', 'zz', ['path' => (string) $step['to']]);
+        $plan['stamp'] = '20261207-190000';
+        $plan['steps'] = [['do' => 'copy'] + $step];
+        $j = rsJournalNew($id, $plan);
+        @unlink(rsDir($id) . '/log.txt');
+        $r = rsStep($j, 0);
+        clearstatcache();
+        return [$r['state'], (string) ($r['detail'] ?? ''), substr_count((string) @file_get_contents(rsDir($id) . '/log.txt'), 'once more without')];
+    };
+    try {
+        foreach (['src' => 'mkfs.ext4 -q -F -b 4096', 'ok' => 'mkfs.ext4 -q -F -b 4096', 'short' => 'mkfs.ext4 -q -F -b 1024', 'none' => 'mkfs.vfat'] as $n => $mk) {
+            @mkdir("$tmp/$n", 0755, true);
+            exec('dd if=/dev/zero of=' . $q("$tmp/$n.img") . " bs=1M count=16 status=none && /sbin/$mk " . $q("$tmp/$n.img") . ' >/dev/null 2>&1 && mount -o ' . ($n === 'none' ? 'loop,uid=99,gid=100 ' : 'loop ') . $q("$tmp/$n.img") . ' ' . $q("$tmp/$n"), $o, $rc);
+            same("restore acl: the test's file system «{$n}» is there", 0, $rc);
+        }
+        $from = "$tmp/src/d";
+        mkdir("$from/sub", 0750, true);
+        file_put_contents("$from/a.txt", 'a');
+        file_put_contents("$from/sub/b.txt", 'b');
+        file_put_contents("$from/plain.txt", 'plain');
+        exec('setfacl -m u:1234:rw,g:100:r ' . $q("$from/a.txt") . ' && setfacl -m u:1234:rwx -m d:u:1234:rwx ' . $q("$from/sub") . ' && setfattr -n user.zz -v keep ' . $q("$from/a.txt"), $o, $rc);
+        same('restore acl: the test\'s ACLs are set', [0, true], [$rc, str_contains($acl("$from/a.txt"), 'user:1234:rw-')]);
+        $names = ['', '/a.txt', '/sub', '/sub/b.txt', '/plain.txt'];
+        $all = fn (string $dir): array => array_map(fn ($x) => $acl($dir . $x), $names);
+
+        // 1. a folder and a single file: the ACLs (a folder's default ones too) and the extended attributes are back
+        same('restore acl: a folder comes back', ['ok', '', 0], $copy(['from' => $from, 'to' => "$tmp/ok/d"]));
+        same('restore acl: … with every ACL, the files without one still without', $all($from), $all("$tmp/ok/d"));
+        same('restore acl: … its extended attributes too, no probe left', ["keep", []],
+            [trim((string) shell_exec('getfattr --only-values -n user.zz ' . $q("$tmp/ok/d/a.txt") . ' 2>/dev/null')), glob("$tmp/ok/{,d/}.uso-acl-*", GLOB_BRACE)]);
+        same('restore acl: a single file with its ACL', [['ok', '', 0], $acl("$from/a.txt")], [$copy(['from' => "$from/a.txt", 'to' => "$tmp/ok/one.txt", 'file' => true]), $acl("$tmp/ok/one.txt")]);
+        // a partner's content: the ACLs, but no s bits, no device, no fifo - real ones, which a copy of his own brings back
+        $odd = fn (string $d): array => array_map(fn ($x) => [@filetype("$d/$x") ?: '-', is_file("$d/$x") ? decoct(fileperms("$d/$x") & 07777) : ''], ['su', 'sg', 'null', 'pipe']);
+        $odds = "$tmp/src/odd";
+        mkdir($odds, 0755);
+        foreach (['su' => 04755, 'sg' => 02755] as $x => $m) {
+            file_put_contents("$odds/$x", $x);
+            chmod("$odds/$x", $m);
+        }
+        exec('mknod ' . $q("$odds/null") . ' c 1 3 && mkfifo ' . $q("$odds/pipe") . ' && setfacl -m u:1234:rx ' . $q("$odds/su"), $o, $rc);
+        $own = [['file', '4755'], ['file', '2755'], ['char', ''], ['fifo', '']];
+        same('restore acl: the test\'s s bits, device and fifo are there', [0, $own], [$rc, $odd($odds)]);
+        same('restore acl: his own copy brings them back with the ACL', [['ok', '', 0], $own, $acl("$odds/su")], [$copy(['from' => $odds, 'to' => "$tmp/ok/odd"]), $odd("$tmp/ok/odd"), $acl("$tmp/ok/odd/su")]);
+        $r = $copy(['from' => $odds, 'to' => "$tmp/ok/f", 'foreign' => true]);
+        same('restore acl: a partner\'s content - the ACL too, no s bits, no device, no fifo', [['ok', '', 0], [['file', '755'], ['file', '755'], ['-', ''], ['-', '']], true],
+            [$r, $odd("$tmp/ok/f"), str_contains($acl("$tmp/ok/f/su"), 'user:1234:r-x')]);
+
+        // XFS names its ACLs as attributes of its own too: never carried over as such (without the filter they land on the
+        // target as dead attributes; seen from ZFS to XFS: the ACL gone again)
+        $sgi = fn (string $f): string => trim((string) shell_exec('getfattr -d -m trusted.SGI_ACL ' . $q($f) . ' 2>/dev/null | grep -c SGI_ACL'));
+        $from2 = "$tmp/src/sgi";
+        mkdir($from2, 0755);
+        file_put_contents("$from2/a.txt", 'a');
+        exec('setfattr -n trusted.SGI_ACL_FILE -v x ' . $q("$from2/a.txt") . ' && setfattr -n trusted.other -v y ' . $q("$from2/a.txt"));
+        $r = $copy(['from' => $from2, 'to' => "$tmp/ok/sgi"]);
+        same('restore acl: an attribute of XFS\'s ACLs (a stand-in) stays behind, another trusted one comes along', ['1', ['ok', '', 0], '0', 'y'],
+            [$sgi("$from2/a.txt"), $r, $sgi("$tmp/ok/sgi/a.txt"), trim((string) shell_exec('getfattr --only-values -n trusted.other ' . $q("$tmp/ok/sgi/a.txt") . ' 2>/dev/null'))]);
+        $xfs = is_executable('/sbin/mkfs.xfs');
+        if ($xfs) {
+            @mkdir("$tmp/xfs", 0755);
+            exec('truncate -s 400M ' . $q("$tmp/xfs.img") . ' && /sbin/mkfs.xfs -q ' . $q("$tmp/xfs.img") . ' >/dev/null 2>&1 && mount -o loop ' . $q("$tmp/xfs.img") . ' ' . $q("$tmp/xfs"), $o, $rc);
+            $xfs = $rc === 0;
+        }
+        if ($xfs) {
+            $r = $copy(['from' => $from, 'to' => "$tmp/xfs/d"]);
+            same('restore acl: real XFS - onto it every ACL comes back', [['ok', '', 0], $all($from), true], [$r, $all("$tmp/xfs/d"), $sgi("$tmp/xfs/d/a.txt") !== '0']);
+            $r = $copy(['from' => "$tmp/xfs/d", 'to' => "$tmp/ok/fromxfs"]);
+            same('restore acl: … and from it, none of its own attributes with them', [['ok', '', 0], $all($from), '0'], [$r, $all("$tmp/ok/fromxfs"), $sgi("$tmp/ok/fromxfs/a.txt")]);
+        } else {
+            check('restore acl: no XFS here - only the stand-in looked at', true);
+        }
+
+        // 2. a place that takes no ACLs (vfat): exactly what the copy without -A does there - fine for files of the owner it is
+        // mounted for (99:100 as on a share), and a failed step as before where it refuses the owner, in one pass
+        foreach ([[99, 100, 0], [1000, 1000, 23]] as [$u, $g, $want]) {
+            $n = "n$u";
+            mkdir("$tmp/src/$n", 0755);
+            file_put_contents("$tmp/src/$n/a.txt", 'a');
+            chmod("$tmp/src/$n/a.txt", 0755);
+            exec('setfacl -m u:1234:rwx ' . $q("$tmp/src/$n/a.txt"));
+            foreach (["$tmp/src/$n/a.txt", "$tmp/src/$n"] as $x) {
+                chown($x, $u);
+                chgrp($x, $g);
+            }
+            exec('rsync -aHX --sparse --numeric-ids ' . $q("$tmp/src/$n/") . ' ' . $q("$tmp/none/plain$u/") . ' 2>/dev/null', $o, $rc);
+            same("restore acl: the place takes none, a file of $u:$g - as without ACLs (rsync $want), one pass, the file there", [$want, $want === 0 ? ['ok', '', 0] : ['failed', "rsync exit $want", 0], 'a'],
+                [$rc, $copy(['from' => "$tmp/src/$n", 'to' => "$tmp/none/$n"]), @file_get_contents("$tmp/none/$n/a.txt")]);
+        }
+
+        // 3. the probe took one, a file's doesn't fit (as on a share with one disk that takes none): once more without
+        mkdir("$tmp/src/l", 0755);
+        file_put_contents("$tmp/src/l/a.txt", 'a');
+        file_put_contents("$tmp/src/l/long.txt", 'long');
+        exec('setfacl -m u:1234:rw ' . $q("$tmp/src/l/a.txt") . ' && setfacl -m ' . implode(',', array_map(fn ($u) => "u:$u:r", range(2001, 2300))) . ' ' . $q("$tmp/src/l/long.txt"), $o, $rc);
+        same('restore acl: one ACL doesn\'t fit there - the restore is fine, everything there, the other ACL kept', [0, ['ok', '', 1], 'long', $acl("$tmp/src/l/a.txt")],
+            [$rc, $copy(['from' => "$tmp/src/l", 'to' => "$tmp/short/l"]), @file_get_contents("$tmp/short/l/long.txt"), $acl("$tmp/short/l/a.txt")]);
+
+        // … and in the same copy a file that can't be read (root reads everything, so a disk that ends too early: its image is
+        // cut behind the mount): the second pass ends with 23 as well, and that counts - never «ok» with a file missing
+        mkdir("$tmp/bad", 0755);
+        exec('dd if=/dev/zero of=' . $q("$tmp/bad.img") . ' bs=1M count=32 status=none && /sbin/mkfs.ext4 -q -F -b 4096 -O ^has_journal ' . $q("$tmp/bad.img") . ' && mount -o loop ' . $q("$tmp/bad.img") . ' ' . $q("$tmp/bad")
+            . ' && mkdir ' . $q("$tmp/bad/d") . ' && cp -a ' . $q("$tmp/src/l/long.txt") . ' ' . $q("$tmp/bad/d/long.txt") . ' && dd if=/dev/urandom of=' . $q("$tmp/bad/d/unread.bin") . ' bs=1M count=12 status=none'
+            . ' && sync -f ' . $q("$tmp/bad") . ' && umount ' . $q("$tmp/bad") . ' && mount -o loop,ro ' . $q("$tmp/bad.img") . ' ' . $q("$tmp/bad") . ' && truncate -s 8M ' . $q("$tmp/bad.img")
+            . ' && ! cat ' . $q("$tmp/bad/d/unread.bin") . ' >/dev/null 2>&1 && cat ' . $q("$tmp/bad/d/long.txt") . ' >/dev/null', $o, $rc);
+        $r = $copy(['from' => "$tmp/bad/d", 'to' => "$tmp/short/two"]);
+        same('restore acl: one ACL that doesn\'t fit and one file that can\'t be read - a second pass, and its 23 fails the step', [0, ['failed', 'rsync exit 23', 1], 'long', false],
+            [$rc, $r, @file_get_contents("$tmp/short/two/long.txt"), file_exists("$tmp/short/two/unread.bin")]);
+
+        // 4. rsync's 23 for another reason (an attribute that doesn't fit; the file's name speaks of ACLs): failed as before, said once
+        mkdir("$tmp/src/x", 0755);
+        file_put_contents("$tmp/src/x/set_acl: no", 'x');
+        exec('setfattr -n user.big -v ' . str_repeat('b', 3000) . ' ' . $q("$tmp/src/x/set_acl: no"), $o, $rc);
+        $r = $copy(['from' => "$tmp/src/x", 'to' => "$tmp/short/x"]);
+        same('restore acl: another reason for rsync\'s 23 - the step fails as before, no second pass, the error once in the log', [0, ['failed', 'rsync exit 23', 0], 1],
+            [$rc, $r, preg_match_all('/^rsync: .*xal_set/m', (string) @file_get_contents(rsDir($id) . '/log.txt'))]);
+        foreach (['rsync: [receiver] set_acl: acl_set_file_at(.a.x, ACL_TYPE_ACCESS): No space left on device (28)' => true, 'rsync: set_acl: sys_acl_set_file(a, ACL_TYPE_ACCESS): Operation not supported (95)' => true,
+                  'rsync: [sender] read errors mapping "/mnt/x/set_acl: y": Input/output error (5)' => false, 'rsync: [receiver] rsync_xal_set: fsetxattr("set_acl: ","user.x") failed' => false] as $line => $is) {
+            file_put_contents("$tmp/line.txt", "rsync: set_acl: from the pass before\n$line\n");
+            same('restore acl: is it about ACLs - ' . substr($line, 0, 40), $is, rsAclRefused("$tmp/line.txt", strlen("rsync: set_acl: from the pass before\n")));
+        }
+    } finally {
+        foreach (['src', 'ok', 'short', 'none', 'xfs', 'bad'] as $n) {
+            exec('umount ' . $q("$tmp/$n") . ' 2>/dev/null');
+        }
+        unset($GLOBALS['rs']['data'], $GLOBALS['rs']['job_file']);
+        exec('rm -rf --one-file-system ' . $q($tmp));
     }
 }
 
@@ -43371,6 +45362,11 @@ function testFlashDownload(): void
     file_put_contents("$tmp/settings.ini", "# x\n[general]\nserver = Tower\ndumps_share = media\n[share \"dumps_share\"]\ndumps_share = nope\n[general]\ndumps_share = UnraidSecretaryOffice\n");
     same('flash download: the place\'s share from the engine\'s settings ([general], the last value)', ['UnraidSecretaryOffice', ''],
         [apiFlashPlaceShare("$tmp/settings.ini"), apiFlashPlaceShare("$tmp/none.ini")]);
+    $from = fn (?string $f) => ['place' => ['from' => $f, 'share' => 'media']];
+    file_put_contents("$tmp/set.ini", "[general]\ndumps_share = media\n");
+    same('flash download: no settings.ini and packages found in the office\'s share — that share, never the one a state names; with settings theirs, else none',
+        ['UnraidSecretaryOffice', 'media', '', ''],
+        [apiFlashShare($from('packages'), "$tmp/none.ini"), apiFlashShare($from('packages'), "$tmp/set.ini"), apiFlashShare($from('last_run'), "$tmp/none.ini"), apiFlashShare(null, "$tmp/none.ini")]);
     $api = (string) file_get_contents(OFFICE_DIR . '/src/api.php');
     preg_match('/function apiFlashDownload\(\): never\n\{(.*?)\n\}\n/s', $api, $m);
     $fn = $m[1] ?? '';
@@ -45438,6 +47434,7 @@ function partnerTestOffice(string $root, string $pool = 'tank'): array
                       'OFFICE_PARTNER_BIN' => "$root/bin", 'OFFICE_VAR_INI' => "$root/var.ini", 'OFFICE_DISKS_INI' => "$root/disks.ini",
                       // never the host's own USO network (a test server in the lab joined: its usonet.cfg on the flash)
                       'USONET_FLASH' => "$root/usonet-flash", 'USONET_RUN' => "$root/usonet-run",
+                      'OFFICE_PLACE_MNT' => "$root/no-mnt",         // nor the host's own backup place
                       'PATH' => (string) getenv('PATH')]];
 }
 
@@ -48284,15 +50281,37 @@ function testRestoreMoveGuide(): void
     }
     file_put_contents("$tmp/server/settings.ini", "[general]\ndumps_share = UnraidSecretaryOffice\n[kopia]\nenabled = yes\n"
         . "[share \"appdata\"]\nmode = snapshot\npartner = d3f98770\n[share \"domains\"]\nmode = snapshot\n[share \"nextcloud\"]\nmode = kopia\n"
-        . "[share \"odd\"]\nmode = weird\n[share \"../x\"]\nmode = kopia\n[vm \"uso-vm-agent\"]\npartner = d3f98770\n[vm \"plain\"]\nmode = snapshot\n");
+        . "[share \"odd\"]\nmode = weird\n[share \"../x\"]\nmode = kopia\n[vm \"uso-vm-agent\"]\npartner = d3f98770\n[vm \"plain\"]\nmode = snapshot\n"
+        . "[vm \"Win 11\"]\nkopia = yes\nfolder = domains/Win 11\n[vm \"off\"]\nmode = off\nkopia = yes\nfolder = domains/off\n"
+        . "[vm \"not\"]\nkopia = no\nfolder = domains/not\n[vm \"none\"]\nkopia = yes\n[vm \"unsnapped\"]\nkopia = yes\nfolder = domains/a\nfolder = Filme/a\n");
     file_put_contents("$tmp/server/run.json", json_encode(['host' => 'Tower', 'run' => '20261028-1338']));
-    $set = rsPackageSettings("$tmp/server");
+    $disk = fn (string $vm, string ...$at) => ['name' => $vm, 'disks' => array_map(fn ($x) => ['source' => $x], $at)];
+    $vmp = array_map(fn ($n) => $disk($n, "/mnt/user/domains/$n/vdisk1.img"), ['uso-vm-agent', 'plain', 'Win 11', 'off', 'not', 'none', 'unsnapped']);
+    $set = rsPackageSettings("$tmp/server", $vmp);
     same('move guide: the gone server\'s shares — its cfg files and settings.ini, each with its mode and whether a partner keeps it; never a name out of shape',
         ['host' => 'Tower', 'place' => 'UnraidSecretaryOffice', 'kopia' => true, 'shares' => [
             ['name' => 'appdata', 'mode' => 'snapshot', 'partner' => true], ['name' => 'domains', 'mode' => 'snapshot', 'partner' => false],
             ['name' => 'Filme', 'mode' => 'off', 'partner' => false], ['name' => 'Fotos Ärger', 'mode' => 'off', 'partner' => false],
             ['name' => 'nextcloud', 'mode' => 'kopia', 'partner' => false], ['name' => 'odd', 'mode' => 'off', 'partner' => false]],
-         'vm_partner' => ['uso-vm-agent']], $set);
+         'vm_partner' => ['uso-vm-agent'], 'vm_kopia' => ['Win 11']], $set);
+    file_put_contents("$tmp/server/settings.ini", str_replace('enabled = yes', 'enabled = no', (string) file_get_contents("$tmp/server/settings.ini")));
+    same('move guide: Kopia switched off there - no VM\'s own source counts', [false, []], [rsPackageSettings("$tmp/server", $vmp)['kopia'], rsPackageSettings("$tmp/server", $vmp)['vm_kopia']]);
+    // an offsite source without the disk brings an empty VM back: a disk in a folder that isn't in it, a rule that could fit one
+    $goes = function (string $own = '', string $global = '', ?array $pk = null, string $on = '') use ($tmp, $vmp): bool {
+        file_put_contents("$tmp/server/settings.ini", "[kopia]\nenabled = yes\nignore = .DS_Store\nignore = ._*\nignore = *@eaDir*\nignore = .Recycle.Bin/\n{$global}[share \"domains\"]\nmode = snapshot\n" . ($on === '' ? '' : "locations = $on\n")
+            . "[share \"isos\"]\nmode = snapshot\n[vm \"Win 11\"]\nkopia = yes\nfolder = domains/Win 11\n$own");
+        return (rsPackageSettings("$tmp/server", $pk ?? $vmp)['vm_kopia'] ?? []) === ['Win 11'];
+    };
+    $fits = ['*.img', 'vdisk?.img', '/domains/Win 11/', '/domains/*/vdisk*', '**/Win 11/**', '**/domains/Win 11/', '/domains/maple/Win 11/', 'Win*', '[a-w]*.img', 'vdisk1\\.img', '*'];
+    same('move guide: a VM\'s own offsite source counts only with its disks in it - not with a rule of its own or a global one that could fit one', array_fill_keys($fits, [false, false]),
+        array_combine($fits, array_map(fn ($r) => [$goes("kopia_ignore = $r\n"), $goes('', "ignore = $r\n")], $fits)));
+    same('move guide: … the default rules and those for something else don\'t matter; a disk in another folder, one that is no file, no package: not', [true, true, true, false, false, false, false],
+        [$goes(), $goes("kopia_ignore = /domains/Win 11/scratch/\nkopia_ignore = *.tmp\n", "ignore = *.log\nignore = !*.img\nignore = /lost+found/\n"), $goes('', '', [$disk('Win 11', '/mnt/cache/domains/Win 11/a.img', '/mnt/user/domains/Win 11/b/c.img')]),
+         $goes('', '', [$disk('Win 11', '/mnt/user/domains/Win 11/a.img', '/mnt/user/isos/Win 11/b.img')]), $goes('', '', [$disk('Win 11', '/dev/zvol/maple/win')]), $goes('', '', [$disk('Win 11')]), $goes('', '', [])]);
+    // the share lay on several pools: its source can be one subfolder per pool, a rule with a pool's name leaves out all that lay there
+    $pool = ['cache/', 'cache', 'ca*/'];
+    same('move guide: … a rule that fits the name of a pool the share lay on: not (its own or a global one); on one pool only it fits nothing there', array_fill_keys($pool, [false, false, true]),
+        array_combine($pool, array_map(fn ($r) => [$goes("kopia_ignore = $r\n", '', null, 'cache, maple'), $goes('', "ignore = $r\n", null, 'cache, maple'), $goes("kopia_ignore = $r\n", '', null, 'maple')], $pool)));
     unlink("$tmp/server/settings.ini");
     same('move guide: only the cfg files — every share «off», Kopia unknown as off', [['appdata', 'domains', 'Filme', 'Fotos Ärger'], ['off'], false, null],
         [array_column(rsPackageSettings("$tmp/server")['shares'], 'name'), array_values(array_unique(array_column(rsPackageSettings("$tmp/server")['shares'], 'mode'))),
@@ -48338,13 +50357,16 @@ function testRestoreMoveGuide(): void
                   ['name' => 'plain', 'folders' => [['share' => 'domains'] + $loc], 'at_partner' => []],
                   ['name' => 'shared', 'folders' => [['share' => 'domains', 'protection' => 'local', 'protection_note' => ['partners' => ['USOTest4']]]], 'at_partner' => []]]];
     $new = ['place' => ['share' => ''], 'engine' => ['kopia' => false], 'host' => 'Tower', 'shares' => [], 'shares_back' => [], 'run_time' => 1793191117,
-        'server' => ['set' => ['host' => 'Tower', 'place' => 'UnraidSecretaryOffice', 'kopia' => true, 'vm_partner' => ['agent'], 'shares' => [
+        'server' => ['set' => ['host' => 'Tower', 'place' => 'UnraidSecretaryOffice', 'kopia' => true, 'vm_partner' => ['agent'], 'vm_kopia' => ['own'], 'shares' => [
             ['name' => 'appdata', 'mode' => 'snapshot', 'partner' => true], ['name' => 'domains', 'mode' => 'snapshot', 'partner' => false],
             ['name' => 'Filme', 'mode' => 'off', 'partner' => false], ['name' => 'nextcloud', 'mode' => 'kopia', 'partner' => false],
             ['name' => 'media', 'mode' => 'snapshot', 'partner' => false], ['name' => 'UnraidSecretaryOffice', 'mode' => 'kopia', 'partner' => false]]]],
         'partners' => [['id' => 'abcd0123', 'kind' => 'ticket', 'name' => 'USOTest4', 'units' => [['unit' => 'place', 'snaps' => [['name' => 'x']]], ['unit' => 'share:media', 'snaps' => []]]]],
-        'vms' => [['name' => 'agent', 'folders' => [['share' => 'domains']]], ['name' => 'plain', 'folders' => [['share' => 'domains']]], ['name' => 'nc', 'folders' => [['share' => 'nextcloud']]]]];
-    file_put_contents("$tmp/in.json", json_encode(['here' => $here, 'new' => $new]));
+        'vms' => [['name' => 'agent', 'folders' => [['share' => 'domains']]], ['name' => 'plain', 'folders' => [['share' => 'domains']]], ['name' => 'nc', 'folders' => [['share' => 'nextcloud']]],
+                  ['name' => 'own', 'folders' => [['share' => 'domains']]]]];
+    $old = $new;                                       // a state from an office that doesn't know vm_kopia yet
+    unset($old['server']['set']['vm_kopia']);
+    file_put_contents("$tmp/in.json", json_encode(['here' => $here, 'new' => $new, 'old' => $old]));
     file_put_contents("$tmp/t.js", <<<'JS'
 const fs = require('fs');
 globalThis.OFFICE_DESK_TESTS = {};
@@ -48355,7 +50377,7 @@ globalThis.Office = { scope: () => T, t: T, el: () => ({}), store: () => null, d
 const r = OFFICE_DESK_TESTS.restore;
 const input = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
 const out = {};
-for (const k of ['here', 'new']) { r.setState(input[k]); out[k] = r.moveFacts(); }
+for (const k of ['here', 'new', 'old']) { r.setState(input[k]); out[k] = r.moveFacts(); }
 console.log(JSON.stringify(out));
 JS);
     $raw = (string) shell_exec(escapeshellarg($node) . ' ' . escapeshellarg("$tmp/t.js") . ' ' . escapeshellarg(OFFICE_WEB . '/desks/restore/desk.js') . ' ' . escapeshellarg("$tmp/in.json") . ' 2>&1');
@@ -48370,6 +50392,8 @@ JS);
     same('move guide page: a new server with the gone one\'s place — its shares as set there, Kopia and a partner kept, a ticket\'s unit kept, «as set» with its host and time',
         ['shares' => ['appdata', 'domains', 'Filme', 'nextcloud', 'media', 'UnraidSecretaryOffice'], 'kopia' => true, 'asSet' => ['name' => 'Tower', 'when' => 1793191117],
          'lostShares' => ['domains', 'Filme'], 'lostVms' => ['plain']], $r['new']);
+    same('move guide page: … a VM with an offsite source of its own in a share that is only local is not lost, a plain one is (a state without the list: both, as before)',
+        [['plain'], ['plain', 'own']], [$r['new']['lostVms'], $r['old']['lostVms']]);
 }
 
 /** Restore tickets: BLOCK-N and BLOCK-T, the code, the ticket pair, the cards — and a new server's pull through the ticket */
@@ -49062,9 +51086,11 @@ function testSnapRead(): void
         $step = ['do' => 'copy', 'from' => "$mp/.zfs/snapshot/uso-backup-20261114-0951/jellyfin", 'sources' => ["$mp/.zfs/snapshot/uso-backup-20261114-0951/jellyfin"],
                  'tops' => ["$mp/.zfs/snapshot/uso-backup-20261114-0951"], 'to' => "$mp/jellyfin.restored-x", 'like' => "$mp/.zfs/snapshot/uso-backup-20261114-0951"];
         $real = rsSnapReadStep($step, $back, $gone);
-        same('snapread: a restore step\'s from, sources, tops, like under the mount — its target untouched; and back as planned',
-            [["$dir/jellyfin", ["$dir/jellyfin"], [$dir], "$mp/jellyfin.restored-x", $dir], null, $step, ['path' => "$mp/.zfs/snapshot/uso-backup-20261114-0951/jellyfin/x"]],
+        same('snapread: a restore step\'s sources, tops, like under the mount — its target and the text of its sources (from) untouched; and back as planned',
+            [[$step['from'], ["$dir/jellyfin"], [$dir], "$mp/jellyfin.restored-x", $dir], null, $step, ['path' => "$mp/.zfs/snapshot/uso-backup-20261114-0951/jellyfin/x"]],
             [[$real['from'], $real['sources'], $real['tops'], $real['to'], $real['like']], $gone, rsSnapReadBack($real, $back), rsSnapReadBack(['path' => "$dir/jellyfin/x"], $back)]);
+        rsSnapReadRelease('job');
+        same('snapread: … a step without sources reads from `from`', "$dir/jellyfin", rsSnapReadStep(['do' => 'put', 'from' => $step['from']], $back, $gone)['from']);
         rsSnapReadRelease('job');
         $step['sources'][] = "$mp/.zfs/snapshot/uso-backup-20261101-0300/jellyfin";
         rsSnapReadStep($step, $back, $gone);
@@ -59999,9 +62025,19 @@ function testHiddenStoreroom(): void
     same('hidden: engine — who leaves out the old name leaves out the new one too (before the setup wrote it); once; nobody else',
         ['_UnraidSecretaryOffice-trash*/|.DS_Store|.UnraidSecretaryOffice-trash*/', '_UnraidSecretaryOffice-trash*/|.UnraidSecretaryOffice-trash*/', '.DS_Store'],
         array_map(fn ($f) => $sh("cfg_load $tmp/$f.ini; apply_settings; IFS='|'; echo \"\${KOPIA_IGNORE[*]}\""), ['old', 'both', 'none']));
-    check('hidden: engine — a share\'s storeroom datasets are left out by both names (plan, partner units, 2.76: inside an app\'s own dataset)',
-        substr_count((string) file_get_contents(OFFICE_DIR . '/backup/lib/common.sh'), 'ub_storeroom "${ds##*/}"') === 3
-        && !str_contains((string) file_get_contents(OFFICE_DIR . '/backup/lib/common.sh'), '== _UnraidSecretaryOffice-trash*'));
+    // run, not read: what each of the three makes of datasets put away under either name, with one inside them (2.87), beside and inside an app's own
+    file_put_contents("$tmp/share.ini", "[share \"appdata\"]\nmode = snapshot\n");
+    $kids = ['web', 'web/sub'];
+    foreach (['.UnraidSecretaryOffice-trash-20261009-101010-', '_UnraidSecretaryOffice-trash-20261008-101010-'] as $t) {
+        array_push($kids, "{$t}old", "{$t}old/db", "web/{$t}in", "web/{$t}in/db");
+    }
+    sort($kids);
+    $inv = "cfg_load $tmp/share.ini; apply_settings; UB_BOOT=$tmp/noboot; UB_MNT=$tmp/nomnt; INV_SHARES=( appdata ); INV_METHOD[appdata]=snap; INV_LAYOUT[appdata]=single; INV_BASES=( tank ); INV_BASE_PATH[tank]=/mnt/tank; "
+        . "INV_LOCS[appdata]='tank|zfs|tank/appdata|'; INV_CHILDREN[appdata]=" . escapeshellarg(implode("\n", array_map(fn ($k) => "tank|tank/appdata/$k|/mnt/tank/appdata/$k", $kids))) . '; ';
+    same('hidden: engine — a share\'s storeroom datasets are left out by both names, with what is inside them (plan, partner units, 2.76: inside an app\'s own dataset)',
+        ["tank/appdata tank/appdata/web tank/appdata/web/sub\n8", '0 tank/appdata tank/appdata/web|web|', 'tank/appdata/web/sub|web/sub|'],
+        [$sh($inv . 'plan_build; echo "${PLAN_ZFS[*]}"; echo "${#PLAN_EXCL[@]}"'), $sh($inv . 'partner_unit_dataset share:appdata; echo "$? $PU_DS $PU_LEFT"'),
+         $sh($inv . 'PU_LEFT=""; partner_left_inside appdata tank/appdata/web; echo "$PU_LEFT"')]);
     $setupSrc = (string) file_get_contents(OFFICE_DIR . '/backup/setup.sh');
     check('hidden: setup — the plan adds both of Kopia\'s rules for the storeroom', str_contains($setupSrc, 'plist_add "kopia|ignore" "$UB_STOREROOM*/"')
         && str_contains($setupSrc, 'plist_add "kopia|ignore" "$UB_STOREROOM_OLD*/"'));
@@ -60381,7 +62417,7 @@ function testSetupMessages(): void
     $more = [];
     foreach (array_unique($dyn[1]) as $d) {
         $more = array_merge($more, match ($d) {
-            'vm_no_snapshot' => ['vm_no_snapshot_block', 'vm_no_snapshot_live', 'vm_no_snapshot_missing', 'vm_no_snapshot_none'],
+            'vm_no_snapshot' => ['vm_no_snapshot_block', 'vm_no_snapshot_live', 'vm_no_snapshot_missing', 'vm_no_snapshot_none', 'vm_no_snapshot_subvol'],
             'partner_cannot', 'partner_off', 'not_agreed' => ["{$d}_share", "{$d}_vm", "{$d}_place"],
             'place' => ['place_missing', 'place_unknown', 'place_forbidden', 'place_off'],       // dumps_share_problem()'s
             default => ["?$d"],
@@ -62714,9 +64750,10 @@ function testJackYield(): void
     // ZFS: the pool master 7000 + 3000, the share's dataset sees refer 500 + the pool's avail; a quota'd dataset 100 avail
     @mkdir("$tmp/z/pool/Filme", 0700, true);
     @mkdir("$tmp/z/plain", 0700, true);
-    file_put_contents("$tmp/z/mounts", "master $tmp/z/pool zfs rw 0 0\nmaster/Filme $tmp/z/pool/Filme zfs rw 0 0\nmaster/Quota $tmp/z/pool/Quota zfs rw 0 0\n/dev/x $tmp/z/plain ext4 rw 0 0\n");
+    file_put_contents("$tmp/z/mounts", "master $tmp/z/pool zfs rw 0 0\nmaster/Filme $tmp/z/pool/Filme zfs rw 0 0\nmaster/Quota $tmp/z/pool/Quota zfs rw 0 0\nmaster/My\\040Quota $tmp/z/pool/My\\0402 zfs rw 0 0\n/dev/x $tmp/z/plain ext4 rw 0 0\n");
     @mkdir("$tmp/z/pool/Quota", 0700, true);
-    file_put_contents("$tmp/z/zfs", "#!/bin/bash\ncase \"\${@: -1}\" in master) echo '7000 3000';; master/Filme) echo '500 3000';; master/Quota) echo '50 100';; *) exit 1;; esac\n");
+    @mkdir("$tmp/z/pool/My 2", 0700, true);
+    file_put_contents("$tmp/z/zfs", "#!/bin/bash\ncase \"\${@: -1}\" in master) echo '7000 3000';; master/Filme) echo '500 3000';; master/Quota|'master/My Quota') echo '50 100';; *) exit 1;; esac\n");
     chmod("$tmp/z/zfs", 0755);
     $zenv = ['MEDIACACHE_ZFS' => "$tmp/z/zfs", 'MEDIACACHE_MOUNTS' => "$tmp/z/mounts"];
     $freeAfter = function (string $path, int $size) use ($zenv): float {
@@ -62725,6 +64762,7 @@ function testJackYield(): void
     };
     same('emby zfs: a share\'s dataset — the whole pool 30 % free (not refer+avail: 86 %); 1000 bytes more → 20 %; a quota\'d dataset 1 %; not ZFS — statvfs',
         [30.0, 20.0, 1.0, true], [$freeAfter("$tmp/z/pool/Filme", 0), $freeAfter("$tmp/z/pool", 1000), $freeAfter("$tmp/z/pool/Quota", 0), jackPlanPoolUsage("$tmp/z/plain", $zenv)[0] > 0]);
+    same('emby zfs: a dataset with a blank in its name is asked by its name (1.99.4) — its quota counts', 1.0, $freeAfter("$tmp/z/pool/My 2", 0));
 
     hardeningRm($tmp);
 
@@ -69913,6 +71951,151 @@ function testPlaceReadersNoSettings(): void
 }
 
 /**
+ * 1.99.3, the scenario «server dead»: on a new server the share UnraidSecretaryOffice came back from Kopia first, as «Onto
+ * a new server» says — no settings.ini, no run. Mr. Restori offers the packages that lie there, Mr. Backupsy shows them;
+ * nothing of them is written. Without an engine's server/run.json (a folder, half of it, a foreign file): no place, as
+ * before. Played in a mount namespace of its own: /mnt, /boot and emhttp's files a fresh server's.
+ */
+function testPlaceNewServer(): void
+{
+    $tmp = hardeningTmp('placenew');
+    if (PHP_OS_FAMILY !== 'Linux' || posix_geteuid() !== 0 || !is_executable('/usr/bin/unshare')) {
+        check('new server: no mount namespace here - skipped', true);
+        return;
+    }
+    $put = function (string $f, string|array $c) use ($tmp): void {
+        @mkdir(dirname("$tmp/$f"), 0755, true);
+        file_put_contents("$tmp/$f", is_array($c) ? json_encode($c) : $c);
+    };
+    $file = fn (string $path, string $what, string $ct = '') => ['path' => $path, 'bytes' => 5, 'run' => '20261207-0430', 'what' => $what, 'container' => $ct];
+    $man = fn (string $kind, array $more) => ['interface' => 1, 'engine' => '2.86.1', 'kind' => $kind, 'run' => '20261207-0430', 'time' => 1796614200, 'host' => 'OldTower', 'result' => 'ok'] + $more;
+    $ct = fn (string $n, string $img, string $tpl, string $dir) => ['name' => $n, 'image' => $img, 'template' => $tpl,
+        'inspect' => ['Mounts' => [['Type' => 'bind', 'Source' => "/mnt/user/appdata/$dir", 'Destination' => '/config', 'RW' => true]]]];
+    $b = 'place/UnraidSecretaryOffice/backup';
+    $put("$b/apps/usot-db/manifest.json", $man('app', ['type' => 'template', 'name' => 'usot-db', 'folder' => 'usot-db', 'compose' => null,
+        'containers' => [$ct('usot-db', 'mariadb:11', 'my-usot-db.xml', 'usot-db')],
+        'dumps' => [['container' => 'usot-db', 'type' => 'mariadb', 'state' => 'ok', 'login' => 'root', 'password_var' => 'MARIADB_ROOT_PASSWORD', 'client' => 'mariadb']],
+        'files' => [$file('db/mariadb_usot-db_shop.sql.gz', 'dump', 'usot-db'), $file('my-usot-db.xml', 'template')]]));
+    $put("$b/apps/usot-db/db/mariadb_usot-db_shop.sql.gz", gzencode('-- dump'));
+    $put("$b/apps/usot-db/my-usot-db.xml", '<Container/>');
+    $put("$b/apps/usot-stack/manifest.json", $man('app', ['type' => 'compose', 'name' => 'usot-stack', 'folder' => 'usot-stack',
+        'compose' => ['project' => 'usot-stack', 'manager_dir' => 'usot-stack', 'working_dir' => '/boot/config/plugins/compose.manager/projects/usot-stack', 'config_files' => []],
+        'containers' => [$ct('usot-stack-web', 'nginx:1', '', 'usot-stack')], 'dumps' => [], 'files' => [$file('compose/docker-compose.yml', 'compose')]]));
+    $put("$b/apps/usot-stack/compose/docker-compose.yml", "services: {}\n");
+    $put("$b/vms/usot-vm/manifest.json", $man('vm', ['name' => 'usot-vm', 'folder' => 'usot-vm', 'xml' => 'usot-vm.xml', 'uuid' => 'b1f1ff15-a43c-43e1-a90c-1860defd7d61',
+        'disks' => [['target' => 'hdc', 'source' => '/mnt/user/domains/usot-vm/vdisk1.img', 'snapshot' => '', 'bytes' => 9, 'share' => 'domains']], 'files' => [$file('usot-vm.xml', 'xml')]]));
+    $put("$b/vms/usot-vm/usot-vm.xml", '<domain/>');
+    $put("$b/flash/manifest.json", $man('flash', ['files' => [$file('flash.tar.gz', 'flash')]]));
+    $put("$b/flash/flash.tar.gz", gzencode('flash'));
+    $put("$b/server/run.json", $man('server', ['files' => []]));
+    $put("$b/server/settings.ini", "[general]\ndumps_share = UnraidSecretaryOffice\n[kopia]\nenabled = yes\n[share \"appdata\"]\nmode = kopia\n");
+    $put("$b/server/shares/appdata.cfg", "shareUseCache=\"only\"\n");
+    // the fresh server: one pool, its shares; no office data, no settings, no run
+    $put('emhttp/shares.ini', implode('', array_map(fn ($n) => "[\"$n\"]\nname=\"$n\"\n", ['UnraidSecretaryOffice', 'appdata', 'domains'])));
+    $put('boot/config/ident.cfg', "NAME=\"NewTower\"\n");
+    foreach (['UnraidSecretaryOffice', 'appdata', 'domains'] as $n) {
+        $put("boot/config/shares/$n.cfg", "shareUseCache=\"only\"\nshareCachePool=\"cache\"\n");
+    }
+    $put('look.php', <<<'PHP'
+<?php
+define('AGENT_LIBRARY_ONLY', 1);
+define('OFFICE_WEB', __DIR__ . '/code/public');
+require __DIR__ . '/code/agent/agent.php';
+require __DIR__ . '/code/src/api.php';
+$tree = fn () => trim((string) shell_exec('cd /mnt/cache/UnraidSecretaryOffice && find . -printf "%p %s %T@ %i\n" | sort | md5sum'));
+$was = $tree();
+if (($argv[2] ?? '') === 'again') {               // the agent started again: its last state from the files
+    $GLOBALS['rs']['state'] = readJson(deskFile('restore'));
+    $GLOBALS['backup'] = readJson(deskFile('backup'));
+}
+$GLOBALS['backup']['dumps'] = ['kept'];
+$GLOBALS['backup']['packages'] = $pk = backupPackages([]);
+writeAtomic(deskFile('backup'), jsonEncode(['packages' => $pk]));
+$dumps = backupDumps();
+$s = rsScan();
+$plan = function (array $r): array {
+    try {
+        $p = rsPlan($r);
+        return ['blockers' => array_column($p['blockers'], 'key'), 'steps' => array_column($p['steps'], 'do')];
+    } catch (Problem $e) {
+        return ['problem' => $e->toArray()['key']];
+    }
+};
+$c = rsContext([]);
+echo "\n@@" . json_encode([
+    'place' => array_values(array_intersect_key($s['place'], ['share' => 1, 'base' => 1, 'found' => 1, 'from' => 1, 'asleep' => 1])),
+    'apps' => array_map(fn ($a) => [$a['name'], $a['type'], array_column($a['dumps'], 'file'), array_column($a['templates'], 'file'), $a['compose']['files'] ?? []], $s['apps']),
+    'vms' => array_map(fn ($v) => [$v['name'], $v['xml']], $s['vms']),
+    'shares' => array_column($s['server']['set']['shares'] ?? [], 'name'), 'flash' => $s['flash']['path'] ?? null,
+    'backup' => [$pk['from'], $pk['found'], array_column($pk['apps'], 'name'), array_column($pk['vms'], 'name')], 'dumps' => $dumps,
+    'stack' => $plan(['kind' => 'config', 'app' => 'usot-stack']), 'template' => $plan(['kind' => 'config', 'app' => 'usot-db']),
+    'safety' => isset(rsPlace([], $c)['safety']) ? str_replace(DATA_DIR, '', rsPlace([], $c)['safety']) : null,
+    'fit' => rsFit(null, [], null, ['zfs' => ['x'], 'btrfs' => []])['why'],
+    'fit0' => rsFit(['time' => 0], [], null, ['zfs' => ['x'], 'btrfs' => []])['why'],
+    'download' => apiFlashFile($s, apiFlashShare($s, BACKUP_DATA_DIR . '/settings.ini')) !== null,
+    'set' => [backupPlaceShare(['general' => ['server' => ['x']]]), backupPlaceShare(['general' => ['dumps_share' => ['Box']]])],
+    'readers' => [watchmanOfficeShares([]), clKeepNames('appdata', [['name' => 'backup', 'parts' => []]], [], '/mnt/user/system/uso')],
+    'untouched' => $was === $tree(),
+]) . "\n";
+PHP);
+    // $name: the data folder (kept between looks of the same name); $prep: a shell line on the pool before the look
+    $look = function (string $name, string $prep = '', bool $asleep = false, string $arg = '') use ($tmp, $put): array {
+        $put('emhttp/disks.ini', "[\"cache\"]\nname=\"cache\"\nrotational=\"1\"\nspundown=\"" . ($asleep ? '1' : '0') . "\"\n");
+        @mkdir("$tmp/data-$name", 0700, true);
+        @mkdir("$tmp/code", 0700);
+        // the code seen outside /mnt first (a working copy may lie there), then everything of this server covered
+        $sh = 'set -e; mount --bind "$2" "$1/code"; mount --bind "$1/boot" /boot; mount --bind "$1/emhttp" /var/local/emhttp; mount -t tmpfs tmpfs /mnt; mkdir /mnt/cache /mnt/user;'
+            . ' mount -t tmpfs tmpfs /mnt/cache; cp -a "$1/place/." /mnt/cache/; mkdir -p /mnt/cache/appdata /mnt/cache/domains; cd /mnt/cache/UnraidSecretaryOffice;'
+            . " $prep\n" . 'mount --bind /mnt/cache /mnt/user; cd /; exec "$3" "$1/look.php" x "$4"';
+        $env = ['OFFICE_DATA_DIR' => "$tmp/data-$name", 'OFFICE_RUN_DIR' => TESTS_RUN_DIR, 'OFFICE_TMP_DIR' => TESTS_RUN_DIR . '/private-tmp',
+                'OFFICE_EMCMD_BIN' => '/nonexistent', 'OFFICE_PLACE_MNT' => '', 'TZ' => (string) getenv('TZ'), 'PATH' => (string) getenv('PATH')];
+        [$exit, $out, $err] = runEnv(['/usr/bin/unshare', '--mount', '--propagation', 'private', '--', '/bin/sh', '-c', $sh, 'sh', $tmp, OFFICE_DIR, PHP_BINARY, $arg], $env, 120) + [2 => ''];
+        $at = strrpos($out, "\n@@");
+        $j = $at === false ? null : json_decode(trim(substr($out, $at + 3)), true);
+        return is_array($j) ? $j : ['place' => "no look ($exit): " . mb_substr("$out $err", -600)];
+    };
+    $place = '/mnt/user/UnraidSecretaryOffice/backup';
+    $apps = [['usot-db', 'template', ['db/mariadb_usot-db_shop.sql.gz'], ['my-usot-db.xml'], []], ['usot-stack', 'compose', [], [], ['docker-compose.yml']]];
+    $v = $look('a');
+    same('new server: no settings, no run, the share fetched back - Mr. Restori\'s place is there, found by its packages', ['UnraidSecretaryOffice', $place, false, true, 'packages'], $v['place']);
+    same('new server: … he lists the app with its dump and template, the stack with its compose file, the VM', [$apps, [['usot-vm', 'usot-vm.xml']]], [$v['apps'] ?? null, $v['vms'] ?? null]);
+    same('new server: … the gone server\'s shares and its flash archive (the download hands it out)', [['appdata'], "$place/flash/flash.tar.gz", true], [$v['shares'] ?? null, $v['flash'] ?? null, $v['download'] ?? null]);
+    same('new server: … the stack\'s compose file and the app\'s template can go back', [['blockers' => [], 'steps' => ['put']], ['blockers' => [], 'steps' => ['put']]], [$v['stack'] ?? null, $v['template'] ?? null]);
+    same('new server: … Mr. Backupsy shows them, found without settings', ['packages', true, ['usot-db', 'usot-stack'], ['usot-vm']], $v['backup'] ?? null);
+    same('new server: … nothing written there - the place as it was, safety dumps into his own folder', [true, '/restore/safety'], [$v['untouched'] ?? null, $v['safety'] ?? null]);
+    same('new server: … worth hiring for the packages; none of them an app or VM: never «he is set up»', ['packages', 'with_backup'], [$v['fit'] ?? null, $v['fit0'] ?? null]);
+    same('new server: … a settings.ini that names no place, or another: the settings decide, as before', [['share' => '', 'from' => 'settings'], ['share' => 'Box', 'from' => 'settings']], $v['set'] ?? null);
+    same('new server: … the Night Watchman\'s shares and Ms. Dustdevil\'s kept names as before', [['UnraidSecretaryOffice'], []], $v['readers'] ?? null);
+
+    // the pool asleep: never looked into - what he saw before stays; never seen before: no place claimed
+    $z = $look('a', '', true, 'again');
+    same('new server: the pool asleep - not looked at, the packages as last seen, no run folder looked for either', [['UnraidSecretaryOffice', $place, true, false, 'packages'], $apps, ['kept']],
+        [$z['place'], $z['apps'] ?? null, $z['dumps'] ?? null]);
+    same('new server: … asleep and never seen - no place, as before', ['', null, false, false, 'settings'], $look('asleep', '', true)['place']);
+
+    // no real packages: as before - an office simply never set up
+    foreach (['an empty share' => 'rm -rf backup', 'empty folders' => 'rm -rf backup; mkdir -p backup/apps backup/vms backup/server', 'server/ not back yet' => 'rm -rf backup/server',
+              'a run.json of something else' => 'echo "{\"run\":\"20261207-0430\",\"host\":\"x\"}" > backup/server/run.json',
+              'half of run.json' => 'head -c 60 backup/server/run.json > r; mv r backup/server/run.json',
+              'still in Kopia\'s restore folder' => 'mkdir -p restore/kopia/UnraidSecretaryOffice; mv backup restore/kopia/UnraidSecretaryOffice/'] as $what => $prep) {
+        $n = $look('none-' . substr(md5($what), 0, 6), $prep);
+        same("new server: no packages ($what) - no place, no app, no VM, as before", [['', null, false, false, 'settings'], [], [], ['settings', false, [], []], 'with_backup'],
+            [$n['place'], $n['apps'] ?? null, $n['vms'] ?? null, $n['backup'] ?? null, $n['fit'] ?? null]);
+    }
+
+    // the pages: never «the settings are gone» on a server that never had any
+    $rjs = (string) file_get_contents(OFFICE_WEB . '/desks/restore/desk.js');
+    $bjs = (string) file_get_contents(OFFICE_WEB . '/desks/backup/desk.js');
+    check('new server (page): both desks say it in words of its own; the Offsite tile and step 4 say he can\'t look into Kopia yet; the flash archive shown',
+        str_contains($rjs, "state.place.from === 'packages') callout(T('notice.found_new', { path: state.place.base }), true);\n  else if (")
+        && str_contains($bjs, "pk.from === 'packages' ? T('pk.found_new', { path: pk.base })") && str_contains($rjs, "T(engine().settings === false ? 'kg.unset' : 'kg.off')")
+        && str_contains($rjs, "e.settings === false && f.kopia ? role('kg.unset') : null") && str_contains($rjs, "(state.place || {}).from === 'packages' ? 'tar'"));
+    check('new server (page): Mr. Backupsy says it at the top of his page, before «Set up…» - bring back first',
+        (bool) preg_match("/if \\(bringFirst\\) callout\\(T\\('pk\\.found_new'.*\\n  if \\(!state\\.settings_found\\) callout\\(T\\('notice\\.no_settings'\\), !bringFirst/", $bjs));
+    hardeningRm($tmp);
+}
+
+/**
  * Ms. Dustdevil clears away what nobody uses — what something still needs can't be chosen at all (2026-10-12, Benj's
  * finding: a VM's disk in use could be ticked, «In die Abstellkammer…» offered the red «Trotzdem…»). A template whose
  * container exists, an appdata folder, a VM's folder or disk image in use: no checkbox to tick, a title saying what to do,
@@ -72556,8 +74739,55 @@ function testBackupTruthProtection(): void
     same('truth: a plan newer than the drift decides for the shares it lists; held, stuck since, unreachable since from their files',
         [['mixed' => true, 'other' => true], true, 4500, 4600], [$t['no_snaps'], $t['kopia']['held'], $t['kopia']['stuck'], $t['kopia']['away']]);
     same('truth: Mr. Backupsy\'s summary — no snapshots (also [share] method = live), new shares not in settings.ini, the runs; L9: Docker switched off',
-        ['runs' => 2, 'no_snaps' => ['live', 'mixed', 'other'], 'new' => ['photos'], 'docker_off' => false, 'cleared' => null, 'targets' => [],
+        ['runs' => 2, 'no_snaps' => ['live', 'mixed', 'other'], 'new' => ['photos'], 'docker_off' => false, 'cleared' => null, 'unheld' => [], 'targets' => [],
          'main' => ['level' => null, 'storage' => ''], 'last_start' => $t['last_start']], backupTruthSummary($t, $s));
+    // a VM with a disk in a subvolume (engine 2.86.3): the plan says it, or the last check or run — whichever is newer, so that it
+    // is gone once the user went the way out (review M5)
+    $bd = BACKUP_DATA_DIR . '/state';
+    $had = is_dir($bd);
+    @mkdir($bd, 0700, true);
+    $keep = array_map(fn ($f) => @file_get_contents("$bd/$f"), $files = ['setup-plan.json', 'unheld.json']);
+    @mkdir("$tmp/vbin");
+    file_put_contents("$tmp/vbin/virsh", "#!/bin/sh\ncase \"\$*\" in 'list --all --name') echo Debian; echo Plain;; esac\n");
+    chmod("$tmp/vbin/virsh", 0755);
+    $path = (string) getenv('PATH');
+    putenv("PATH=$tmp/vbin:$path");
+    $vmSays = function (array $plan, ?array $unheld) use ($bd): array {
+        file_put_contents("$bd/setup-plan.json", json_encode(['vms' => array_map(fn ($n) => ['name' => $n, 'snap' => 'yes', 'unheld' => in_array($n, $plan, true)], ['Debian', 'Plain'])]));
+        touch("$bd/setup-plan.json", 5000);
+        @unlink("$bd/unheld.json");
+        if ($unheld) {
+            file_put_contents("$bd/unheld.json", json_encode(['v' => 1, 'time' => $unheld[0], 'items' => $unheld[1] ? [['reason' => 'subvol', 'base' => 'fast', 'share' => 'domains', 'path' => 'x', 'vms' => $unheld[1]]] : []]));
+        }
+        return array_map(fn ($v) => [$v['snap'], $v['unheld']], backupVms([]));
+    };
+    $got = [$vmSays(['Debian'], null), $vmSays([], [6000, ['Debian']]), $vmSays(['Debian'], [6000, []]), $vmSays([], [4000, ['Debian']])];
+    putenv("PATH=$path");
+    foreach ($files as $i => $f) {
+        $keep[$i] === false ? @unlink("$bd/$f") : file_put_contents("$bd/$f", $keep[$i]);
+    }
+    $had || @rmdir($bd);
+    same('truth unheld: a VM — from the plan alone, from a newer check, gone in a newer check, gone in a newer plan; how it is held stays the plan\'s',
+        [[['yes', true], ['yes', false]], [['yes', true], ['yes', false]], [['yes', false], ['yes', false]], [['yes', false], ['yes', false]]], $got);
+    // engine 2.86.3 (state/unheld.json): what no snapshot can hold is not protected, whatever its share's copies say
+    file_put_contents("$tmp/data/state/unheld.json", json_encode(['v' => 1, 'time' => 1, 'items' => [['reason' => 'subvol', 'base' => 'fast', 'share' => 'appdata', 'path' => 'web', 'vms' => ['Debian', 7]],
+        ['reason' => 'subvol', 'base' => 'fast', 'share' => 'media', 'path' => 'x-old', 'vms' => [], 'id' => 'u'], ['reason' => 'subvol', 'share' => 'appdata'], 'odd']]));
+    $un = backupTruth("$tmp/data")['unheld'];
+    same('truth unheld: read in its shape, the summary carries it', [[['reason' => 'subvol', 'share' => 'appdata', 'path' => 'web', 'vms' => ['Debian'], 'key' => '', 'accepted' => false, 'later' => []], ['reason' => 'subvol', 'share' => 'media', 'path' => 'x-old', 'vms' => [], 'key' => '', 'accepted' => false, 'later' => []]], $un], [$un, backupTruthSummary(backupTruth("$tmp/data"), $s)['unheld']]);
+    same('truth unheld: the folder and what is in it — not backed up, no partner; a name that only begins alike — as before; the share above it — its level, «not all of it»',
+        [['none', 'offsite', ['not_held'], [], []], ['none', 'offsite', ['not_held'], [], []], ['offsite', 'offsite', [], ['Vault'], []], ['offsite', 'offsite', ['held_partly'], ['Vault'], []]],
+        array_map(fn ($p) => $info($p, $truth(['unheld' => $un])), ['/mnt/user/appdata/web', '/mnt/fast/appdata/web/x', '/mnt/user/appdata/web2', '/mnt/user/appdata']));
+    same('truth unheld: a renamed old folder — not in the backup, its share not all of it, the new folder beside it is', ['not_held', 'held_partly', null],
+        [backupUnheld($un, 'media', 'x-old/a'), backupUnheld($un, 'media', ''), backupUnheld($un, 'media', 'x')]);
+    same('truth unheld: the words in all five languages', [], array_values(array_filter(['en', 'de', 'it', 'fr', 'es'], function ($l) {
+        $w = json_decode((string) file_get_contents(OFFICE_DIR . "/public/lang/$l.json"), true);
+        $b = json_decode((string) file_get_contents(OFFICE_DIR . "/public/desks/backup/lang/$l.json"), true);
+        return !isset($w['protect.why.not_held'], $w['protect.why.held_partly'], $w['protect.why_text.not_held'], $w['protect.why_text.held_partly'], $b['notify_item.not_held_subvol'], $b['setup.vm_cannot.subvol'], $b['help.subvol'], $b['help.subvol_text'],
+                $b['pd.unheld'], $b['pd.unheld_hint'])
+            || !str_contains($b['warn_code.not_held_subvol'], $b['help.subvol']) || !str_contains($b['warn_code.not_held_subvol'], $w['common.page_help'])
+            || isset($b['drift_code.not_held_subvol']) || !str_contains($b['warn_code.not_held_subvol'], '{list}');
+    })));
+    unlink("$tmp/data/state/unheld.json");
     // INV-TRUTH 2026-10-27 (backup-letgo-snapshots-packages): «Also clear away» at his let-go deletes the engine's snapshots -
     // the runs before hold nothing locally any more: no «only local» until the next run (his journals in data/backup/)
     @mkdir("$tmp/backup", 0700, true);
@@ -72591,11 +74821,13 @@ globalThis.Office = { scope: () => T, t: T, el: () => ({}), fmt: {}, desk: () =>
 const b = OFFICE_DESK_TESTS.backup;
 const t = { held: false, gone: false, stuck: null, away: null };
 console.log(JSON.stringify([b.kopiaTruth({ ...t, dockerOff: true }, { ok: true, good: 1 }).why, b.kopiaTruth(t, { ok: true, good: 1 }).why,
-  b.levelTruth('local', { ...t, runs: 2, noSnaps: new Set(), cleared: 2600 }, 'appdata', null), b.levelTruth('local', { ...t, runs: 2, noSnaps: new Set(), cleared: null }, 'appdata', null).level]));
+  b.levelTruth('local', { ...t, runs: 2, noSnaps: new Set(), cleared: 2600 }, 'appdata', null), b.levelTruth('local', { ...t, runs: 2, noSnaps: new Set(), cleared: null }, 'appdata', null).level,
+  [['appdata'], ['appdata/web/x'], ['appdata/web2', 'media'], []].map((p) => b.heldPartly({ level: 'offsite', why: [] }, { unheld: [{ share: 'appdata', path: 'web' }, { share: 'media', path: 'x-old' }] }, p).why.length),
+  [false, true].map((unheld) => { b.setState({ shares: [], items: [] }); return b.vmLevel({ name: 'v', snap: 'yes', unheld, mode: 'snapshot', own: [], share_mode: 'kopia', disks: [] }, true); })]));
 JS);
         $raw = (string) shell_exec(escapeshellarg($node) . ' ' . escapeshellarg("$tmp/k.js") . ' ' . escapeshellarg(OFFICE_WEB . '/desks/backup/desk.js') . ' 2>&1');
         same('truth L9: Mr. Backupsy\'s rows - kopia_docker_off with Docker switched off, nothing without; cleared: no local level (the agent\'s code)',
-            ['kopia_docker_off', null, ['level' => 'none', 'set' => 'local', 'why' => ['cleared'], 'since' => null], 'local'], json_decode($raw, true) ?? $raw);
+            ['kopia_docker_off', null, ['level' => 'none', 'set' => 'local', 'why' => ['cleared'], 'since' => null], 'local', [1, 1, 1, 0], ['offsite', 'none']], json_decode($raw, true) ?? $raw);
         check('truth cleared: … his truth() takes it from the summary', str_contains((string) file_get_contents(OFFICE_WEB . '/desks/backup/desk.js'), "cleared: typeof t.cleared === 'number'"));
         check('truth L9: … his truth() takes it from the summary', str_contains((string) file_get_contents(OFFICE_WEB . '/desks/backup/desk.js'), 'dockerOff: t.docker_off === true'));
     }
@@ -74999,6 +77231,7 @@ require __DIR__ . '/fanboy-chipid-tests.php';
 require __DIR__ . '/fanboy-doctor-tests.php';
 require __DIR__ . '/fanboy-look-tests.php';
 require __DIR__ . '/caretaker-newcomer-tests.php';
+require __DIR__ . '/parts-tests.php';               // engine 2.87: a part of a source that isn't there tonight
 require __DIR__ . '/office-update-tests.php';       // «The office» panel: the release's day, the last releases' notes (2026-12-06)
 require __DIR__ . '/usb-files-tests.php';       // the unencrypted USB disk (engine 2.92): its part `usbfiles`
 require __DIR__ . '/usb-write-tests.php';       // ... and its copies, on a real XFS in a loop file (engine 2.93, backup/lib/files.sh)
@@ -80815,14 +83048,14 @@ function testWatchmanTargetExpected(): void
     exec('rm -rf ' . escapeshellarg($tmp));
 }
 
-$parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlansTolerant', 'testSnapPlanIdNeverReused', 'testSleepingPools', 'testSnapshotNames', 'testJack', 'testJackPlan', 'testJackNoPython', 'testJackRun', 'testJackNoWake', 'testJackStructure', 'testJackLive', 'testJackReserveSleep', 'testJackLiveGdb', 'testJackWatch', 'testJackSizes', 'testJackShareDataset', 'testJackPool', 'testJackImport', 'testJackForeign', 'testOfficeCron', 'testCaretakerCronLook', 'testMenuName', 'testSetupListDiff', 'testNoScriptNames', 'testPhpVarNames', 'testDetailsKept', 'testSetupDiscard', 'testWhereArrayZfs', 'testEstimates', 'testBackupFirstUpload', 'testBackupRough', 'testNotify', 'testNotifyLayout', 'testNotifyCenter', 'testCaretakerAcks', 'testAckContent', 'testCaretakerAckDrift', 'testJackLetGo', 'testJackMover', 'testJackGatherCache', 'testJackRsync', 'testJackTidyDisks', 'testJackUpstream', 'testJackPersons', 'testJackNotInBudget', 'testJackProgress', 'testJackReadyShares',
+$parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlansTolerant', 'testSnapPlanIdNeverReused', 'testSleepingPools', 'testSnapshotNames', 'testJack', 'testJackPlan', 'testJackNoPython', 'testJackRun', 'testJackNoWake', 'testJackStructure', 'testJackLive', 'testJackReserveSleep', 'testJackLiveGdb', 'testJackWatch', 'testGatherSync', 'testJackSizes', 'testJackShareDataset', 'testJackPool', 'testJackImport', 'testJackForeign', 'testOfficeCron', 'testCaretakerCronLook', 'testMenuName', 'testSetupListDiff', 'testNoScriptNames', 'testPhpVarNames', 'testDetailsKept', 'testSetupDiscard', 'testWhereArrayZfs', 'testEstimates', 'testBackupFirstUpload', 'testBackupRough', 'testNotify', 'testNotifyLayout', 'testNotifyCenter', 'testCaretakerAcks', 'testAckContent', 'testCaretakerAckDrift', 'testJackLetGo', 'testJackMover', 'testJackGatherCache', 'testJackRsync', 'testJackTidyDisks', 'testJackUpstream', 'testJackPersons', 'testJackNotInBudget', 'testJackProgress', 'testJackReadyShares',
                       'testLogsFlood',
                       'testWatchmanHandMore',
                       'testMoverelliFit', 'testMoverelliIni', 'testMoverelliIniTolerant', 'testMoverelliMoveBin', 'testMoverelliRun', 'testMoverelliGates', 'testMoverelliForeign', 'testMoverelliPage', 'testRefusedRowWords', 'testMoverelliImport', 'testNightPlan', 'testNightRun', 'testJackChaos', 'testNightOrder', 'testNightHerPool', 'testNightPicture', 'testMoverelliRunPicture', 'testNightJackCard', 'testNightJackInHerCard', 'testNightSteps', 'testNightReserve', 'testNightSnaps', 'testPoolJackOutside', 'testPoolNonZfs', 'testMoverelliSharesGone', 'testMoverelliTiles', 'testMoverelliSuggestJack', 'testMoverelliUnraid', 'testMoverelliUnraidProgress', 'testMoverelliStop', 'testMoverelliArrayStop', 'testMoverelliPowerCut', 'testMoverelliNothingMoved', 'testMoverelliCardLag', 'testMoverelliCardFile', 'testMoverelliLeftWhy', 'testMoverelliSyncMoved', 'testMoverelliTwins', 'testMoverelliEta', 'testMoverelliPreferDisks', 'testMoverelliTidy', 'testMoverelliShareRoot', 'testMoverelliTrailingSpace', 'testMoverelliFuture', 'testMoverelliLeftCodesPage', 'testOfficeFmtSize', 'testMoverelliIdleRules', 'testMoverelliPageTruth', 'testMoverJackTruthRest', 'testGreetTruth', 'testMoverelliFill', 'testPoolLevel', 'testPoolBytes', 'testStreamerTab', 'testJackRemoveServer', 'testJackSaveReconnect', 'testJackConnectNoChange', 'testJackByWords', 'testStreamerBudget', 'testStreamerReset', 'testStreamerFix3', 'testDialogSeen', 'testStreamerShares', 'testJackYield',
-                      'testBackupPackages', 'testBackupKopiaItems', 'testBackupKopiaSplitTags', 'testBackupLayoutRules', 'testBackupKopiaWord', 'testBackupNewLocal', 'testBackupNewLocalOffice', 'testBackupPlace', 'testSetupUnfold', 'testSetupFilter', 'testSetupTiles', 'testSetupFirstPlace', 'testBackupPlaceOffer', 'testSetupAsleepKept', 'testSetupGoneApp', 'testSetupStoppedKept', 'testSetupNoDocker', 'testSetupBom', 'testSetupDupKey', 'testSetupUntrusted', 'testSetupKopiaGone', 'testSetupUsbOnly', 'testSetupDockerOffKeeps', 'testSetupOldUserScript', 'testSetupPoolGone', 'testBackupPresets', 'testBackupSkip', 'testBackupVmOrder', 'testBackupVmWarn', 'testBackupBtrfsBrake', 'testPartnerAtOnce', 'testBackupArrayStop', 'testBackupPruneOwn', 'testBackupKopiaAutostart', 'testBackupKopiaOrder', 'testTargetsIni', 'testTargetsKopiaCalls', 'testBackupTargets', 'testAdvisorTarget', 'testTargetDisk', 'testRestoreTargets', 'testRestoreTargetsFlows', 'testTargetFormat', 'testWatchmanTargetExpected', 'testAgentBackupHooks', 'testBackupRecoverNotes', 'testDataTrust', 'testBackupScheduledUnset', 'testBackupNotifyLang', 'testBackupNotifyItems', 'testNotifyPlain', 'testJackStreamerName', 'testRetentionPartner', 'testOfficeHome', 'testBackupEpipe', 'testBackupPartnerPhase', 'testBackupMountNames', 'testBackupInside', 'testBackupPartnerOffice', 'testBackupReview172', 'testBackupFlashNever', 'testPartnerEnded', 'testBackupAnewChoice', 'testPartnerStaleName', 'testBackupAsleep', 'testBackupAsleepOffice', 'testIcons', 'testIconSquare', 'testRestore', 'testRestoreJobs', 'testRestoreRunCard', 'testJobStale', 'testJobSilentRuns', 'testNoWallWaits', 'testRestoreVmFit', 'testRestoreVmForeign', 'testRestoreStack', 'testSetupMakeDataset', 'testSetupMakeFolder', 'testRestoreShares', 'testRestoreSnapsHold', 'testRestorePaths', 'testRestoreBrowse', 'testRestoreNextcloud', 'testRestoreFindings', 'testRestoreDatabases', 'testRestoreDbStopped', 'testRestoreNames', 'testRestoreInUse', 'testRestoreSettled', 'testRestoreUnfinished', 'testRestoreArrayStopWhy', 'testRestoreMeasuring', 'testRestorePutbackDb', 'testRestoreConfigNoTemplate', 'testRestoreDrill', 'testDrillSqliteAppIndex', 'testDrillShareFile', 'testDrillImageData', 'testSnapRead', 'testDrillSnapRead', 'testRenameFree', 'testRestorePartner', 'testRestoreMoveGuide', 'testPartnerTicket', 'testPartnerDoorDocs', 'testPartnerRepair', 'testPartnerStart', 'testWatchmanTicket', 'testPartnerSendBack', 'testWatchmanPartner', 'testWatchmanNet', 'testWatchmanNetIpsFamilies', 'testWatchmanNetMikrotik', 'testSnapshotPartner', 'testSnapshotBusy', 'testVmOrphans', 'testCleanupPartner', 'testLogsPartner', 'testAdvisor', 'testAdvisorDockerOff', 'testAdvisorInstall', 'testAdvisorOldTemplate', 'testAdvisorRecord', 'testAdvisorObjectLock', 'testAdvisorPartnerGuide', 'testLogsTour', 'testTruthLogsWatch', 'testLogsRules', 'testLogsPlugins', 'testLogsMine', 'testLogsFilters', 'testLogsFiltersPage', 'testWatchWakesPage', 'testWatchmanWakes', 'testWatchmanWakeExpected', 'testWatchmanWakeTrail', 'testMetrics', 'testWatchmanCats', 'testWatchmanTiles', 'testWatchmanScope', 'testWatchmanGreet', 'testWatchmanRules', 'testWatchmanKnown', 'testWatchmanSettings', 'testWatchmanRules6a', 'testWatchmanRules6b', 'testWatchmanRules6c', 'testWatchmanRules6d', 'testWatchmanRules6e', 'testWatchmanRules6f', 'testWatchmanRules6g', 'testWatchmanFrom195', 'testWatchmanRelearn', 'testWatchmanStandRender', 'testWatchmanPageBars', 'testWatchmanRulesNew', 'testWatchmanJournal', 'testWatchmanBookMore', 'testWatchmanVuln', 'testWatchmanVulnRanges', 'testWatchmanVulnPhp', 'testWatchmanVulnNvd', 'testWatchmanVulnBackoff', 'testWatchmanVulnRouters', 'testWatchmanVulnSoftware', 'testWatchmanVulnHonest', 'testWatchmanVulnLetters', 'testWatchmanVulnLook', 'testWatchmanVulnHome', 'testWatchmanVulnAdvisories', 'testWatchmanVulnAdvisoryLines', 'testWatchmanVulnPacing', 'testWatchmanVulnCredits', 'testWatchmanHot', 'testLogsigns', 'testWatchmanSigns', 'testWatchmanHw', 'testWatchmanCpuFaults', 'testWatchmanWear', 'testWatchmanHwBookMore', 'testWatchman', 'testWatchmanGone', 'testWatchmanSerious', 'testWatchmanTeamLeadOne', 'testWatchmanSeriousUndo', 'testWatchmanAtUserScript', 'testWatchmanSched', 'testWatchmanOffice', 'testWatchmanOwnCron', 'testWatchmanFlow', 'testWatchmanFlowPull', 'testWatchmanFlowGone', 'testWatchmanFlowFiles', 'testWatchmanPosture', 'testWatchmanPrivilegedStopped', 'testWatchmanSnaps', 'testWatchmanHost', 'testWatchmanStartFiles', 'testWatchmanGateway', 'testWatchmanNight', 'testWatchmanBoot', 'testNightUi', 'testJobGuard', 'testComposeBuilds', 'testUnraidPath', 'testExclusive', 'testWatchmanGoLines', 'testWatchmanFlowSources', 'testWatchmanNetMikrotikBook', 'testAdvisorMikrotikGuide', 'testDashboardJobs', 'testBackupKopiaOrphans', 'testBackupOldSourcesPage', 'testKopiaEmptied', 'testKopiaEmptiedCache', 'testBackupFutureFiles', 'testKopiaLockGuard', 'testBackup74Polish', 'testBackupAppShare', 'testSetupLeftUnsaved', 'testTipNeverKept', 'testSilentControlsMore', 'testBackupAsleepNoMust', 'testSetupUnknownKey', 'testBackupVolumeCache', 'testBackupGonePackage', 'testBackupMovedPackage', 'testSetupApplyHonest', 'testSetupViaShare', 'testSetupTravelPicture', 'testBackupTruthProtection', 'testTargetLevels', 'testBackupTruthShares', 'testBackupResults', 'testRestoreTruthChips', 'testSetupOwnDatasetApply', 'testBackupNcOpen', 'testBackupPausedStopped', 'testSetupSearch', 'testBackupPlaceVerdict', 'testWatchmanFlowGuess', 'testWatchmanGuessMore', 'testBackupLastRunEnded', 'testOffsiteReach', 'testDockerSilent', 'testKopiaHang', 'testKopiaWatch', 'testWatchmanHold', 'testBackupBatchH', 'testBackupRetention',
+                      'testBackupPackages', 'testBackupKopiaItems', 'testBackupKopiaSplitTags', 'testBackupLayoutRules', 'testBackupUnheld', 'testBackupUnheldVms', 'testBackupPlaceLike1992', 'testBackupKopiaWord', 'testBackupNewLocal', 'testBackupNewLocalOffice', 'testBackupPlace', 'testSetupUnfold', 'testSetupFilter', 'testSetupTiles', 'testSetupFirstPlace', 'testBackupPlaceOffer', 'testSetupAsleepKept', 'testSetupGoneApp', 'testSetupStoppedKept', 'testSetupNoDocker', 'testSetupBom', 'testSetupDupKey', 'testSetupUntrusted', 'testSetupKopiaGone', 'testSetupUsbOnly', 'testSetupDockerOffKeeps', 'testSetupOldUserScript', 'testSetupPoolGone', 'testBackupPresets', 'testBackupSkip', 'testBackupVmOrder', 'testBackupVmWarn', 'testBackupBtrfsBrake', 'testPartnerAtOnce', 'testBackupArrayStop', 'testBackupPruneOwn', 'testBackupKopiaAutostart', 'testBackupKopiaOrder', 'testTargetsIni', 'testTargetsKopiaCalls', 'testBackupTargets', 'testAdvisorTarget', 'testTargetDisk', 'testRestoreTargets', 'testRestoreTargetsFlows', 'testTargetFormat', 'testWatchmanTargetExpected', 'testAgentBackupHooks', 'testBackupRecoverNotes', 'testDataTrust', 'testBackupScheduledUnset', 'testBackupNotifyLang', 'testBackupNotifyItems', 'testNotifyPlain', 'testJackStreamerName', 'testRetentionPartner', 'testOfficeHome', 'testBackupEpipe', 'testBackupPartnerPhase', 'testBackupMountNames', 'testBackupInside', 'testBackupPartnerOffice', 'testBackupReview172', 'testBackupFlashNever', 'testPartnerEnded', 'testBackupAnewChoice', 'testPartnerStaleName', 'testBackupAsleep', 'testBackupAsleepOffice', 'testIcons', 'testIconSquare', 'testRestore', 'testRestoreJobs', 'testRestoreRunCard', 'testJobStale', 'testJobSilentRuns', 'testNoWallWaits', 'testRestoreVmFit', 'testRestoreVmForeign', 'testRestoreStack', 'testSetupMakeDataset', 'testSetupMakeFolder', 'testRestoreShares', 'testRestoreSnapsHold', 'testRestoreSubvolGap', 'testRestoreTwoParts', 'testRestorePaths', 'testRestoreBrowse', 'testRestoreNextcloud', 'testRestoreFindings', 'testRestoreDatabases', 'testRestoreDbStopped', 'testRestoreNames', 'testRestoreInUse', 'testRestoreSettled', 'testRestoreUnfinished', 'testRestoreAcls', 'testRestoreArrayStopWhy', 'testRestoreMeasuring', 'testRestorePutbackDb', 'testRestoreConfigNoTemplate', 'testRestoreDrill', 'testDrillSqliteAppIndex', 'testDrillShareFile', 'testDrillImageData', 'testSnapRead', 'testDrillSnapRead', 'testRenameFree', 'testRestorePartner', 'testRestoreMoveGuide', 'testPartnerTicket', 'testPartnerDoorDocs', 'testPartnerRepair', 'testPartnerStart', 'testWatchmanTicket', 'testPartnerSendBack', 'testWatchmanPartner', 'testWatchmanNet', 'testWatchmanNetIpsFamilies', 'testWatchmanNetMikrotik', 'testSnapshotPartner', 'testSnapshotBusy', 'testVmOrphans', 'testCleanupPartner', 'testLogsPartner', 'testAdvisor', 'testAdvisorDockerOff', 'testAdvisorInstall', 'testAdvisorOldTemplate', 'testAdvisorRecord', 'testAdvisorObjectLock', 'testAdvisorPartnerGuide', 'testLogsTour', 'testTruthLogsWatch', 'testLogsRules', 'testLogsPlugins', 'testLogsMine', 'testLogsFilters', 'testLogsFiltersPage', 'testWatchWakesPage', 'testWatchmanWakes', 'testWatchmanWakeExpected', 'testWatchmanWakeTrail', 'testMetrics', 'testWatchmanCats', 'testWatchmanTiles', 'testWatchmanScope', 'testWatchmanGreet', 'testWatchmanRules', 'testWatchmanKnown', 'testWatchmanSettings', 'testWatchmanRules6a', 'testWatchmanRules6b', 'testWatchmanRules6c', 'testWatchmanRules6d', 'testWatchmanRules6e', 'testWatchmanRules6f', 'testWatchmanRules6g', 'testWatchmanFrom195', 'testWatchmanRelearn', 'testWatchmanStandRender', 'testWatchmanPageBars', 'testWatchmanRulesNew', 'testWatchmanJournal', 'testWatchmanBookMore', 'testWatchmanVuln', 'testWatchmanVulnRanges', 'testWatchmanVulnPhp', 'testWatchmanVulnNvd', 'testWatchmanVulnBackoff', 'testWatchmanVulnRouters', 'testWatchmanVulnSoftware', 'testWatchmanVulnHonest', 'testWatchmanVulnLetters', 'testWatchmanVulnLook', 'testWatchmanVulnHome', 'testWatchmanVulnAdvisories', 'testWatchmanVulnAdvisoryLines', 'testWatchmanVulnPacing', 'testWatchmanVulnCredits', 'testWatchmanHot', 'testLogsigns', 'testWatchmanSigns', 'testWatchmanHw', 'testWatchmanCpuFaults', 'testWatchmanWear', 'testWatchmanHwBookMore', 'testWatchman', 'testWatchmanGone', 'testWatchmanSerious', 'testWatchmanTeamLeadOne', 'testWatchmanSeriousUndo', 'testWatchmanAtUserScript', 'testWatchmanSched', 'testWatchmanOffice', 'testWatchmanOwnCron', 'testWatchmanFlow', 'testWatchmanFlowPull', 'testWatchmanFlowGone', 'testWatchmanFlowFiles', 'testWatchmanPosture', 'testWatchmanPrivilegedStopped', 'testWatchmanSnaps', 'testWatchmanHost', 'testWatchmanStartFiles', 'testWatchmanGateway', 'testWatchmanNight', 'testWatchmanBoot', 'testNightUi', 'testJobGuard', 'testComposeBuilds', 'testUnraidPath', 'testExclusive', 'testWatchmanGoLines', 'testWatchmanFlowSources', 'testWatchmanNetMikrotikBook', 'testAdvisorMikrotikGuide', 'testDashboardJobs', 'testBackupKopiaOrphans', 'testBackupOldSourcesPage', 'testKopiaEmptied', 'testKopiaEmptiedCache', 'testBackupFutureFiles', 'testKopiaLockGuard', 'testBackup74Polish', 'testBackupAppShare', 'testSetupLeftUnsaved', 'testTipNeverKept', 'testSilentControlsMore', 'testBackupAsleepNoMust', 'testSetupUnknownKey', 'testBackupVolumeCache', 'testBackupGonePackage', 'testBackupMovedPackage', 'testSetupApplyHonest', 'testSetupViaShare', 'testSetupTravelPicture', 'testBackupTruthProtection', 'testTargetLevels', 'testBackupTruthShares', 'testBackupResults', 'testRestoreTruthChips', 'testSetupOwnDatasetApply', 'testBackupNcOpen', 'testBackupPausedStopped', 'testSetupSearch', 'testBackupPlaceVerdict', 'testWatchmanFlowGuess', 'testWatchmanGuessMore', 'testBackupLastRunEnded', 'testOffsiteReach', 'testDockerSilent', 'testKopiaHang', 'testKopiaWatch', 'testWatchmanHold', 'testBackupBatchH', 'testBackupRetention',
                       'testWhereAfterWatchman', 'testWhereVmStop', 'testWhereVmMigratable', 'testWhereTunables', 'testBackupSparse', 'testWhereTakeOver', 'testWhereDesk', 'testWhereProtectionTruth', 'testWhereCronTruth', 'testWhereMoverAdvice', 'testSpace', 'testWhereMap', 'testCleanupSizesUnknown', 'testArrayStoppedDataDir', 'testWhereBuilding', 'testCleanupTick', 'testCleanupJobCap', 'testCleanupJobSameResult', 'testStaffMerged', 'testStaffOrder', 'testHireWith', 'testHireNeeds', 'testMovedDesk', 'testMigrateJackId', 'testMigrateMediaCache', 'testMigrateWakes', 'testSupporter', 'testLeftovers', 'testOfficeLanguage', 'testThemeSwitch', 'testSizeSwitch', 'testApiLook', 'testLookPage', 'testLookOldRun', 'testUpdateNotice', 'testReportDialog', 'testSearchPlaces', 'testSearchItems', 'testSearchGuides', 'testApiGzip', 'testFlashDownload', 'testWatchmanApiDoor', 'testCaretakerApi', 'testCaretakerNetworks', 'testSetupMessages', 'testDriftCodes', 'testIconStacks', 'testPartnerPairing', 'testPartnerUsonetSimple', 'testPartnerAddress', 'testPartnerWatch', 'testPartnerGone', 'testPartnerRelease', 'testPartnerUnits', 'testPartnerTolerant', 'testMigrate', 'testBackupReplan', 'testBackupPairsReplan', 'testUnraidTested', 'testCronBack', 'testPlgGuard', 'testCleanEnv', 'testPlgInstall', 'testWatchmanRoundWait', 'testPlgRemove', 'testBackupLetGo', 'testBackupAbortAsked', 'testJackSetupFresh', 'testApiGetOffline', 'testSupporterList', 'testReportDialogImages', 'testReportDialogDiagnostics', 'testReportDialogOwnWords', 'testReportDialogDesk',
                       'testRestoreReviewPaths', 'testRestoreSharesTick', 'testBackupSharesTick', 'testBackupRunEnded', 'testRestoreGapsPage', 'testRestoreGapsAgent', 'testRestoreGapsSwap', 'testRestoreShareUnlisted', 'testRestoreGapsLibvirt', 'testRestoreReviewJob', 'testRestoreReviewForeign', 'testRestoreReviewPeek',
-                      'testFlockShfs', 'testBackupOneMinute', 'testStrictSettings', 'testRestoreClientEcho', 'testWatchBookView', 'testWatchFilter', 'testWatchBookNoteSome', 'testWatchmanAtPlugin', 'testWatchmanAtLeft', 'testWatchmanBootNoise', 'testWatchmanAtOnce', 'testWatchmanAtTold', 'testWatchmanAtWhat', 'testParityWhy', 'testCleanupVolumes', 'testHiddenStoreroom', 'testFilterWords', 'testFilterBar', 'testOfficeJobScheduleNext', 'testBackupTiles', 'testBackupPartnerEta', 'testJackLastRunDuringRun', 'testJackListLost', 'testJackPoolTileBudget', 'testJackThemes', 'testSnapPoolSplit', 'testTruthRestPages', 'testSnapArrayDisks', 'testTilesMediaPages', 'testCleanupInUseLocked', 'testCleanupOrphanDatasets', 'testPlaceReadersNoSettings', 'testCleanupSnapOnly', 'testCleanupSnapKept', 'testCleanupDrillCopies', 'testStaleShares', 'testSkipPlaces', 'testCleanupSkipGreeting', 'testCleanupTiles', 'testRestoreTiles', 'testTilesConvention', 'testSections', 'testLights', 'testDeskPages', 'testScheduleTile', 'testTourSchedules', 'testUsoNetPin', 'testUsoNetRule', 'testUsoNetStatus', 'testFanboyLook'],
+                      'testFlockShfs', 'testBackupOneMinute', 'testStrictSettings', 'testRestoreClientEcho', 'testWatchBookView', 'testWatchFilter', 'testWatchBookNoteSome', 'testWatchmanAtPlugin', 'testWatchmanAtLeft', 'testWatchmanBootNoise', 'testWatchmanAtOnce', 'testWatchmanAtTold', 'testWatchmanAtWhat', 'testParityWhy', 'testCleanupVolumes', 'testHiddenStoreroom', 'testFilterWords', 'testFilterBar', 'testOfficeJobScheduleNext', 'testBackupTiles', 'testBackupPartnerEta', 'testJackLastRunDuringRun', 'testJackListLost', 'testJackPoolTileBudget', 'testJackThemes', 'testSnapPoolSplit', 'testTruthRestPages', 'testSnapArrayDisks', 'testTilesMediaPages', 'testCleanupInUseLocked', 'testCleanupOrphanDatasets', 'testPlaceReadersNoSettings', 'testPlaceNewServer', 'testCleanupSnapOnly', 'testCleanupSnapKept', 'testCleanupDrillCopies', 'testStaleShares', 'testSkipPlaces', 'testCleanupSkipGreeting', 'testCleanupTiles', 'testRestoreTiles', 'testTilesConvention', 'testSections', 'testLights', 'testDeskPages', 'testScheduleTile', 'testTourSchedules', 'testUsoNetPin', 'testUsoNetRule', 'testUsoNetStatus', 'testFanboyLook'],
           'hardening' => ['testRequestTypes', 'testRunDirLeftovers', 'testRunDirCrashLoop', 'testRunDirLink', 'testRunDirBudget', 'testDeskLoadOrder', 'testRunDirAudit', 'testRunDirRunCap', 'testRunDirReport', 'testFirstHome', 'testSafeWrites', 'testAgentRestarted', 'testHeartbeat', 'testDoorbell', 'testAgentClock', 'testAgentZone', 'testAgentZoneChange', 'testHostAtRequeue', 'testHouseDockerSilent', 'testDockerBackLook', 'testDockerGeneration', 'testDockerOffSaid', 'testBackupTruthRest', 'testUncheckedIsNeither', 'testDoneOnlyWhenDone', 'testStaleSaid', 'testDockerGuard', 'testNotifyToldLately', 'testHostLaunchAtd', 'testCleanupStoreroomDisks', 'testCleanupPurgeEnds', 'testSnapshotRecord', 'testTrashManifest', 'testJackPaths', 'testAnchors', 'testUpdateClean', 'testOfficeReleaseNotes', 'testOfficeAutoUpdate', 'testAdvisorSecrets', 'testSupporterKeys', 'testPartnerDoor', 'testPartnerQuota', 'testPartnerAside', 'testReport', 'testReportImages', 'testReportDiagnostics', 'testReportSlots', 'testReportDiagScrub', 'testReportStatus', 'testReportWatch', 'testReportInbox', 'testRunnerNames', 'testSnapshotIds', 'testAgentHired', 'testSupporterClaim', 'testUsoNetKeys', 'testUsoNetScript', 'testUsoNetJoin', 'testHostShell', 'testOnlyOfficeCron'],
           'strings' => ['testStrings', 'testUnraidWords', 'testNoNightWords', 'testNothingDeadly'],
           'fanboy' => ['testFanboyPublic', 'testFanboyMetrics', 'testCaretakerNewcomers', 'testFanboyNoWrite', 'testFanboyDetect', 'testFanboySituations', 'testFanboyIdentity', 'testFanboyReport', 'testFanboyHints', 'testFanboyPage',
@@ -80836,6 +83069,7 @@ $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlan
           'usbwrite' => ['testUsbWriteJudge', 'testUsbWriteNights', 'testUsbWriteCuts', 'testUsbWriteCutDeletes', 'testUsbWriteRefused', 'testUsbWriteFull', 'testUsbWriteReserve', 'testUsbWriteStops', 'testUsbWriteMissed', 'testUsbWriteLoss', 'testUsbWriteGuards', 'testUsbWriteHoles', 'testUsbWriteRules', 'testUsbWriteTimes', 'testUsbWriteForget',
                          'testUsbWriteDoubt', 'testUsbWriteLinks', 'testUsbWriteUnlisted', 'testUsbWriteNewDisk', 'testUsbWriteSeen', 'testUsbWriteLook', 'testUsbWriteTooBig', 'testUsbWriteMeant', 'testUsbWriteVmLive', 'testUsbWriteSecondLines', 'testUsbWriteOverlay', 'testUsbWriteFuzz',
                          'testUsbWriteRun', 'testUsbWriteText'],
+          'parts' => ['testPartsFaults', 'testPartsNotStopped', 'testPartsLoss', 'testPartsKept', 'testPartsWhole', 'testPartsVmOff', 'testPartsTaken', 'testPartsInstead', 'testPartsDoubt', 'testPartsSleep', 'testPartsCopy', 'testPartsAccept', 'testPartsSetup', 'testPartsOffice', 'testPartsUnheld', 'testPartsNet', 'testPartsFortyNights'],
           'tools' => ['testReleaseHashes', 'testReleaseState', 'testReleaseClicksRetry', 'testReleaseGdbAssets', 'testScenarioToolsSafe']];
 // php tests/run.php [<part>|<test> …] — no name: everything; else every named part and test, each once, in the order of
 // $parts (a part names its tests); one sum at the end. A name nobody knows: said, exit 2, nothing run.

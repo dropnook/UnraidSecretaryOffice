@@ -218,7 +218,8 @@ const packages = () => {
   return pk && pk.found && (pk.apps.length || pk.vms.length || pk.server) ? pk : null;
 };
 /** The packages found without settings (B42: settings.ini gone; the agent looked where the last runs wrote, else in the
- *  office's share — `from`): shown read only until he is set up again. An older agent says no `from`: settings */
+ *  office's share — `from`; `packages`: never set up here, they lay in the office's share): shown read only until he is set
+ *  up. An older agent says no `from`: settings */
 const pkUnset = () => { const pk = packages(); return !!(pk && pk.from && pk.from !== 'settings'); };
 const status = () => (state && state.status) || null;
 const live = () => !!(state && state.running);
@@ -488,12 +489,17 @@ function bubbleText(pg) {
     const unsafe = !!state.kopia_held || !!kopiaStuck();
     if (last.result === 'ok') out.push(k.length && !unsafe ? T('bubble.last_ok_kopia', { when, ok, total: k.length }) : T('bubble.last_ok', { when }));
     else if (arrayStopped(last)) out.push(T('bubble.last_array_stop', { when }));
+    // only parts that weren't there (engine 2.87): the callouts below say it all, the log has nothing to add
+    else if (last.result === 'errors' && last.errors > 0 && last.errors === partsMissed(last, true).length + partsMissed(last, false).length) out.push(T('bubble.last_parts', { when }));
     else out.push(T('bubble.last_' + last.result, { when, errors: last.errors, warnings: last.warnings, n: last.result === 'errors' ? last.errors : last.warnings }));
+    if (partsMissed(last, false).length) out.push(T('bubble.part_solved', { parts: partsMissed(last, false).join(', ') }));
+    const gap = unheldMissed(last);
+    if (gap && !unheldOpen().length) out.push(T('bubble.part_solved', { parts: gap }));
     const lines = warnLines(last, true);
     out.push(...lines);
     // a warning without a code of its own (an older engine, a plain warn line): which one, its log says - never left unnamed (B12)
-    // (Nextcloud's open folder has its own callout)
-    if (last.result === 'warnings' && !lines.length && !(last.warning_items || []).some((w) => w && w.code === 'nc_datadir_readable')) out.push(T('bubble.warn_in_log'));
+    // (Nextcloud's open folder and what no snapshot can hold have their own callouts)
+    if (last.result === 'warnings' && !lines.length && !gap && !(last.warning_items || []).some((w) => w && w.code === 'nc_datadir_readable')) out.push(T('bubble.warn_in_log'));
     if (asleepUnits(last)) out.push(T('bubble.asleep_left', { n: asleepUnits(last), pools: (last.asleep.pools || []).join(', ') }));
     if (state.kopia_held) out.push(T('bubble.kopia_held'));
     else if (kopiaStuck()) out.push(T('bubble.kopia_stuck', { when: fmt.date(kopiaStuck().since) }));
@@ -557,6 +563,7 @@ function render() {
     ...['offsite', 'usb', 'local', 'none'].map((l) => [Office.backupChip(l), Office.t('protect.' + l + '_text')]),
     [T('help.rules'), T('help.rules_text')],
     [T('help.vms'), T('help.vms_text')],
+    [T('help.subvol'), T('help.subvol_text')],
     [T('help.packages'), T('help.packages_text')],
     [T('help.items'), T('help.items_text')],
     [T('help.waiting'), T('help.waiting_text')],
@@ -648,7 +655,11 @@ function notices() {
   }
   const untrusted = untrustedCallout();
   if (untrusted) out.push(untrusted);
-  if (!state.settings_found) callout(T('notice.no_settings'), true, button(T('setup_open'), 'small', () => Office.go(`#/${ID}/setup`)));
+  // a new server with the old one's packages: bring back first, then set up (the protection table, which says it too, is empty here)
+  const lie = packages();
+  const bringFirst = !state.settings_found && !!lie && lie.from === 'packages';
+  if (bringFirst) callout(T('pk.found_new', { path: lie.base }), true, Office.desks.has('restore') ? button(T('notice.restoring_go'), 'small', () => Office.go('#/restore')) : null);
+  if (!state.settings_found) callout(T('notice.no_settings'), !bringFirst, button(T('setup_open'), bringFirst ? 'small plain' : 'small', () => Office.go(`#/${ID}/setup`)));
   // engine 2.56: the repository suddenly empty - the Kopia step held until the snapshots are back or the user says it is new
   const held = state.kopia_held;
   if (held && typeof held.repo === 'string') {
@@ -661,6 +672,24 @@ function notices() {
     ok.disabled = !canAct() || live() || restoring();
     more.appendChild(ok);
     callout(T('held.callout', { when: fmt.date(held.when), before: String(held.before), now: String(held.now), since: fmt.date(held.time) }), true, more);
+  }
+  // engine 2.87: a part of a source isn't there (a locked dataset, a missing pool or disk) - it is held until the part is
+  // back; gone for good: one click, after a dialog that says what happens then
+  partsHeld().forEach((h) => {
+    let ok = null;
+    if (h.accept) {
+      ok = button(T('parts.accept'), 'small plain', () => partAccept(h.key));
+      ok.disabled = !canAct() || live() || restoring();
+    }
+    callout([partText(h), partLast(h)].filter(Boolean).join(' '), true, ok);
+  });
+  // engine 2.86.3: a folder that should be in the backup and that no snapshot can hold, as the last look found it
+  // (not one he was told is intended: that only stands in its share's details)
+  const unheld = unheldOpen();
+  if (unheld.length) {
+    const ok = unheld.some((u) => u.key) ? button(T('parts.accept'), 'small plain', () => unheldAccept(unheld.map((u) => u.key))) : null;
+    if (ok) ok.disabled = !canAct() || live() || restoring();
+    callout([T('warn_code.not_held_subvol', { list: unheldNames(unheld) }), unheldLater(unheld)].filter(Boolean).join(' '), true, ok);
   }
   // engine 2.68: the offsite storage takes nothing (Kopia's server log, or a run's upload ended by its stall watchdog) -
   // what to look at, and «Restart Kopia…» after a confirmation (never by himself)
@@ -1287,9 +1316,11 @@ function truth() {
     noSnaps,
     fresh: (Array.isArray(t.new) ? t.new : named(['share_new', 'share_renamed'])).filter((n) => !((state && state.shares) || []).some((x) => x.name === n)),
     held: !!(state && state.kopia_held),
+    parts: new Set(partsHeld().flatMap((h) => h.rows || [])),
     gone: drift.some((d) => ['kopia_no_container', 'kopia_container_gone'].includes(d.code)),
     dockerOff: t.docker_off === true,      // engine 2.75 kopia.state docker_off in the newest look at Kopia (review L9)
     cleared: typeof t.cleared === 'number' ? t.cleared : null,     // his let-go cleared the engine's snapshots, no run since
+    unheld: Array.isArray(t.unheld) ? t.unheld : [],       // engine 2.86.3: what no snapshot can hold [{share, path, vms, key, accepted, later}]
     stuck: stuck ? stuck.since : null,
     away: state && state.offsite && state.offsite.unreachable_since ? state.offsite.unreachable_since : null,
     // 2.0.0: the extra targets - each with its level and what arrived there ({id, name, level, good: {source: time}})
@@ -1318,9 +1349,10 @@ function kopiaTruth(t, last) {
  * A level as set, lowered to what is there (the agent's backupProtectionInfo(), the same codes): local only once a run
  * took a snapshot of it — none before the first run, none after his let-go cleared the snapshots away until the next run,
  * none where its share's file system takes none —, offsite only with
- * a good Kopia copy of its source (`last`). → {level, set, why: [codes], since}
+ * a good Kopia copy of its source (`last`). A part of it isn't there (engine 2.87; row: app:<n>, vm:<n>): held, its
+ * earlier copies stay. → {level, set, why: [codes], since}
  */
-function levelTruth(set, t, share, last, src) {
+function levelTruth(set, t, share, last, src, row) {
   const out = { level: set, set, why: [], since: null };
   if (!set || set === 'none') return out;
   let local = true;
@@ -1352,10 +1384,16 @@ function levelTruth(set, t, share, last, src) {
       if (out.since === null) { out.why.push('target_old'); out.since = old.when; }
     }
   }
+  if (out.level !== 'none' && t.parts && (t.parts.has('share:' + share) || t.parts.has(row))) out.why.push('part_missing');
   return out;
 }
 /** The levels from the weakest up (2.0.0: usb between local and offsite) */
 const LEVEL_RANK = { none: 0, local: 1, usb: 2, offsite: 3 };
+/** A row whose share or folders hold something no snapshot can hold (engine 2.86.3): said beside its level */
+function heldPartly(lt, t, paths) {
+  const hit = paths.some((p) => t.unheld.some((u) => { const x = `${u.share}/${u.path}/`; return x.startsWith(p + '/') || (p + '/').startsWith(x); }));
+  return hit && lt.level && lt.level !== 'none' ? { ...lt, why: [...lt.why, 'held_partly'] } : lt;
+}
 /** A share's newest Kopia result as the state keeps it ({ok, good, time}) — the flash's own, the backup place's */
 const shareLast = (name) => { const x = ((state && state.shares) || []).find((y) => y.name === name); return x ? x.last : null; };
 
@@ -1371,7 +1409,7 @@ function protRows() {
   const place = (state.settings || {}).dumps_share || '';
   [...(state.shares || [])].sort((a, b) => (order[a.mode] - order[b.mode]) || a.name.localeCompare(b.name)).forEach((s) => {
     const set = shareLevel(s, kopiaOn);
-    const lt = levelTruth(set, t, s.flash ? null : s.name, s.last, s.flash ? 'flash' : s.name);
+    const lt = heldPartly(levelTruth(set, t, s.flash ? null : s.name, s.last, s.flash ? 'flash' : s.name), t, s.flash ? [] : [s.name]);
     const tiles = [];
     if (s.mode === 'kopia' && (kopiaOn || kopiaTargets().length)) tiles.push('kopia');
     if (s.flash) tiles.push('flash');
@@ -1405,7 +1443,7 @@ function protRows() {
     const vi = kopiaOn ? itemOf('vm', v.name) : null;
     // at the targets: its own source, or its share's unless its folder is left out there («main» off: the state names no
     // own sources, either may have it - review B2)
-    const lt = levelTruth(set, t, v.share, vi ? vi.last : shareLast(v.share), vi ? 'vm:' + v.name : [...(kopiaOn ? [] : ['vm:' + v.name]), vmLeftOut(v) ? null : v.share]);
+    const lt = levelTruth(set, t, v.share, vi ? vi.last : shareLast(v.share), vi ? 'vm:' + v.name : [...(kopiaOn ? [] : ['vm:' + v.name]), vmLeftOut(v) ? null : v.share], 'vm:' + v.name);
     const pools = [...new Set((v.own || []).map((d) => String(d).split('/')[0]))];
     const pt = lt.level === 'none' ? { reached: [], missed: [] } : protPartnerTruth('vm', v);
     rows.push({ kind: 'vm', id: 'vm:' + v.name, name: v.name, x: v, ...lt, off: !v.configured || lt.level === 'none', tiles: ['vms', ...(set === 'offsite' ? ['kopia'] : [])],
@@ -1419,7 +1457,8 @@ function protRows() {
       const ai = kopiaOn ? itemOf('app', a.name) : null;
       const set = ai && placeSet !== 'offsite' ? 'offsite' : placeSet;
       // its own Kopia source takes its package along; else it is the backup place's share
-      const lt = ai ? levelTruth(set, t, place, ai.last, 'app:' + a.name) : levelTruth(set, t, place, shareLast(place), [...(kopiaOn ? [] : ['app:' + a.name]), place]);
+      const lt = heldPartly(ai ? levelTruth(set, t, place, ai.last, 'app:' + a.name, 'app:' + a.name)
+        : levelTruth(set, t, place, shareLast(place), [...(kopiaOn ? [] : ['app:' + a.name]), place], 'app:' + a.name), t, a.dirs || []);
       const tiles = ['apps'];
       if (a.files.some((f) => f.what === 'dump')) tiles.push('dumps');
       if (set === 'offsite') tiles.push('kopia');
@@ -1633,7 +1672,7 @@ function protection() {
     head('bk-apps', T('pk.group') + ' ', protChip(placeRow), T('pk.group_hint', { path: pk.base + '/apps' }));
     if (pkUnset()) {
       const tr = el('tr', 'bk-pk-unset');
-      const td = el('td', 'role', T('pk.found_unset', { path: pk.base }));
+      const td = el('td', 'role', pk.from === 'packages' ? T('pk.found_new', { path: pk.base }) : T('pk.found_unset', { path: pk.base }));
       td.colSpan = 5;
       tr.appendChild(td);
       body.appendChild(tr);
@@ -1826,7 +1865,7 @@ function vmLeftOut(v) {
 
 /** A VM's protection: its share's, unless it is left out or no snapshot can hold its disks */
 function vmLevel(v, kopiaOn) {
-  if ((v.snap && v.snap !== 'yes') || (v.mode === 'off' && v.own.length) || !v.share_mode || v.share_mode === 'off') return 'none';
+  if ((v.snap && v.snap !== 'yes') || v.unheld || (v.mode === 'off' && v.own.length) || !v.share_mode || v.share_mode === 'off') return 'none';
   return ((v.share_mode === 'kopia' && !vmLeftOut(v)) || itemOf('vm', v.name)) && kopiaOn ? 'offsite' : 'local';
 }
 
@@ -1849,6 +1888,7 @@ function vmDetail(v) {
     add(T('vm.d_disks'), ul);
   }
   if (v.snap && v.snap !== 'yes') add(T('vm.d_problem'), T('setup.vm_cannot.' + v.snap));
+  else if (v.unheld) add(T('vm.d_problem'), T('setup.vm_cannot.subvol'));
   else if (v.own.length) {
     const sh = (state.shares || []).find((x) => x.name === v.share);
     add(T('vm.d_keeps'), v.retention ? T('vm.keeps_own', { r: v.retention }) : T('vm.keeps_share', { r: (sh && sh.retention) || set.zfs_retention || '?' }));
@@ -1899,12 +1939,13 @@ function protectionDetail(s, kopiaOn) {
   };
 
   if (s.mode === 'kopia' && kopiaOn) {
-    // left out: the share's own rules, then the ones every share inherits
+    // left out: the share's own rules, then the ones for all — Kopia reads those only where a source has none of its own
     add(T('pd.skips'), s.ignores.length ? rules(s.ignores) : el('span', 'role', T(s.flash ? 'pd.no_flash_rules' : 'pd.no_own_rules')));
     const inherited = set.kopia_ignore || [];
-    if (inherited.length) add(T('pd.inherited'), rules(inherited));
-    // apps and VMs whose folders (or packages, in the backup place) go to Kopia as sources of their own
-    const ownSrc = (state.items || []).filter((i) => i.folders.some((f) => f.split('/')[0] === s.name) || (!s.flash && s.name === set.dumps_share));
+    if (inherited.length && s.own_rules === false) add(T('pd.inherited'), rules(inherited));
+    else if (inherited.length && s.own_rules) add(T('pd.inherited'), el('span', 'role', T('pd.inherited_not')));
+    // apps and VMs whose folders go to Kopia as sources of their own (their packages go with the backup place too: engine 2.86.2)
+    const ownSrc = (state.items || []).filter((i) => i.folders.some((f) => f.split('/')[0] === s.name));
     if (ownSrc.length) add(T('pd.own_sources'), ownSrc.map((i) => srcLabel(i.kind + ':' + i.name)).join(', '), ' ', el('span', 'role', T('pd.own_sources_hint')));
     // kept: the share's own retention where it has one, the shared one otherwise
     const own = (s.kopia_retention || '').trim().split(/\s+/);
@@ -1933,6 +1974,16 @@ function protectionDetail(s, kopiaOn) {
   if (s.method !== 'live' && fs.includes('btrfs') && set.btrfs_days) localParts.push(T('local.btrfs', { n: Number(set.btrfs_days) }));
   add(T('pd.local'), localParts.length ? localParts.join(' · ') : el('span', 'role', T('local.none')));
   if (s.excluded.length) add(T('pd.excluded'), rules(s.excluded));
+  // every folder in it no snapshot can hold (the warning names five)
+  const un = truth().unheld.filter((u) => !s.flash && u.share === s.name);
+  if (un.length) {
+    const open = un.filter((u) => !u.accepted);
+    const meant = un.filter((u) => u.accepted);
+    const click = (text, act) => { const b = button(text, 'small plain', act); b.disabled = !canAct() || live() || restoring(); return b; };
+    if (open.length) add(T('pd.unheld'), rules(open.map((u) => u.path)), ' ', el('span', 'role', T('pd.unheld_hint')),
+      ...(open.some((u) => u.key) ? [' ', click(T('parts.accept'), () => unheldAccept(open.map((u) => u.key)))] : []));
+    meant.forEach((u) => add(T('pd.unheld'), rules([u.path]), ' ', el('span', 'role', T('pd.unheld_ok')), ' ', click(T('unheld.undo'), () => unheldUndo(u.key))));
+  }
 
   if (s.mode === 'kopia' && kopiaOn) {
     const pol = policyOf(s);
@@ -2111,6 +2162,10 @@ function warnLines(r, now) {
     // now (the bubble): Nextcloud's open data folder is said by its callout with «Close the folder…» while open, and not
     // at all once closed - the run's row keeps it (an agent before 1.66.8 lists no nc_open: said as before)
     if (now && w.code === 'nc_datadir_readable' && state && Array.isArray(state.nc_open)) return '';
+    // … a folder no snapshot can hold by its own (engine 2.86.3; an agent before it lists none: said as before)
+    if (now && w.code === 'not_held_subvol' && unheldKnown()) return '';
+    // … and a missing part by its callout with «That's intended…» while it is held, else the bubble says it is settled (engine 2.87)
+    if (now && w.code.startsWith('part_') && w.params && w.params.key) return '';
     const p = {};
     Object.entries(w.params && typeof w.params === 'object' ? w.params : {}).forEach(([k, v]) => { if (typeof v === 'string') p[k] = v; });
     if (p.why !== undefined) p.why = partnerWhyShort(p.why);      // engine 2.46 partner_missed: the reason in the office's words
@@ -2575,6 +2630,111 @@ async function heldAccept() {
     ],
   });
   d.buttons[0].focus();           // safe default: Enter cancels
+}
+
+/** Engine 2.87: the parts that aren't there and what isn't backed up because of them (agent backupPartsHeld()) - an older agent: none */
+const partsHeld = () => (state && Array.isArray(state.parts_held) ? state.parts_held : []);
+// a dataset locked or not mounted can be a copy the user leaves so: the way out is the button beside it (none for the backup place's own)
+const partText = (h) => [T('warn_code.part_' + h.why, { sources: h.sources.join(', ') || h.name, part: h.name }),
+  h.accept && (h.why === 'locked' || h.why === 'unmounted') ? T('parts.copy') : ''].filter(Boolean).join(' ');
+/** The last good backup of what is held (agent: good [oldest, newest], null when one isn't known) - one date, or between two */
+const partLast = (h) => {
+  if (!Array.isArray(h.good) || !(h.good[0] > 0)) return '';
+  const [from, to] = h.good.map((t) => fmt.date(t));
+  return from === to ? T('parts.last', { when: to }) : T('parts.last_between', { from, to });
+};
+/** The parts the run `r` missed (its coded errors), one name each: held now (its callout says it) or settled since */
+const partsMissed = (r, held) => [...new Set(((r && r.warning_items) || [])
+  .filter((w) => w && typeof w.code === 'string' && w.code.startsWith('part_') && w.params && typeof w.params.key === 'string' && typeof w.params.part === 'string'
+    && partsHeld().some((h) => h.key === w.params.key) === held).map((w) => w.params.part))];
+
+/** Engine 2.86.3: what no snapshot can hold - does the agent list it, its names as the engine's warning has them (the VMs'
+ *  first, at most five), and what the run `r` named of it ('' when nothing) */
+const unheldKnown = () => !!(state && state.truth && Array.isArray(state.truth.unheld));
+const unheldNames = (l) => {
+  const name = (u) => `${u.share}/${u.path}`;
+  const vm = (u) => Array.isArray(u.vms) && u.vms.length > 0;
+  const all = [...l.filter(vm).map((u) => `VM ${u.vms.join(', VM ')} (${name(u)})`), ...l.filter((u) => !vm(u)).map(name)];
+  return all.slice(0, 5).join(', ') + (all.length > 5 ? ` + ${all.length - 5}` : '');
+};
+const unheldOpen = () => truth().unheld.filter((u) => !u.accepted);
+/** Why one is named again after «That's intended…»: a VM or app uses it that wasn't there at the click ('' when none) */
+const unheldLater = (l) => {
+  const names = [...new Set(l.flatMap((u) => (Array.isArray(u.later) ? u.later : [])))].map((n) => n.replace(/^vm:/, 'VM ').replace(/^app:/, ''));
+  return names.length ? T('unheld.later', { names: names.join(', ') }) : '';
+};
+const unheldMissed = (r) => {
+  const w = unheldKnown() && ((r && r.warning_items) || []).find((x) => x && x.code === 'not_held_subvol' && x.params && typeof x.params.list === 'string');
+  return w ? w.params.list : '';
+};
+
+/** «That's intended…»: asked once more, the safe default «Cancel»; only for the part the page showed */
+async function partAccept(key) {
+  if (!(await Office.freshState(ID))) return;
+  const h = partsHeld().find((x) => x.key === key && x.accept);
+  if (!h) { render(); return; }
+  const d = Office.dialog({
+    title: T(h.why === 'new' ? 'parts.accept_title_new' : 'parts.accept_title', { name: h.name }),
+    body: el('p', '', T(key.startsWith('ds:') ? 'parts.accept_text_ds' : h.why === 'new' ? 'parts.accept_text_new' : 'parts.accept_text', { name: h.name, sources: h.sources.join(', ') || h.name })),
+    buttons: [
+      { text: Office.t('common.cancel') },
+      { text: T('parts.accept_go'), kind: 'danger', act: async () => {
+        const j = await Office.api.post(`${ID}.part_accept`, { key });
+        if (!j.ok) { Office.toast(Office.errorText(j.error, ID), true); if (j.error && j.error.key === 'part_stale') load(true); return true; }
+        if (j.state) state = j.state;
+        Office.toast(T(j.back ? 'parts.back' : 'parts.accepted', { name: h.name }));
+        render();
+        return true;
+      } },
+    ],
+  });
+  d.buttons[0].focus();           // safe default: Enter cancels
+}
+
+/** «That's intended…» at folders no snapshot can hold: says what it means — in no backup, and only the warning ends. One: it alone;
+ *  several: each with a tick, none ticked. The safe default «Cancel»; only for those the page still shows */
+async function unheldAccept(keys) {
+  if (!(await Office.freshState(ID))) return;
+  const list = unheldOpen().filter((u) => u.key && keys.includes(u.key));
+  if (!list.length) { render(); return; }
+  const one = list.length === 1;
+  const ticked = new Set(one ? [list[0].key] : []);
+  const box = el('div');
+  let d = null;
+  box.appendChild(el('p', '', T(one ? 'unheld.text' : 'unheld.text_more')));
+  if (!one) {
+    const rows = el('div', 'bk-orphans-list');
+    list.forEach((u) => rows.appendChild(checkbox(unheldNames([u]), false, (v) => {
+      if (v) ticked.add(u.key); else ticked.delete(u.key);
+      d.buttons[1].disabled = !ticked.size;
+    })));
+    box.appendChild(rows);
+  }
+  d = Office.dialog({
+    title: one ? T('unheld.title', { name: unheldNames(list) }) : T('unheld.title_more'),
+    body: box,
+    buttons: [
+      { text: Office.t('common.cancel') },
+      { text: T('unheld.go'), kind: 'danger', act: () => (ticked.size ? unheldSend('unheld_accept', list.filter((u) => ticked.has(u.key)), 'unheld.accepted') : false) },
+    ],
+  });
+  d.buttons[1].disabled = !ticked.size;
+  d.buttons[0].focus();           // safe default: Enter cancels
+}
+/** … taken back: the runs warn about it again (nothing to ask, nothing is lost by it) */
+async function unheldUndo(key) {
+  if (!(await Office.freshState(ID))) return;
+  const list = truth().unheld.filter((u) => u.accepted && u.key === key);
+  if (list.length) await unheldSend('unheld_undo', list, 'unheld.undone');
+  else render();
+}
+async function unheldSend(action, list, said) {
+  const j = await Office.api.post(`${ID}.${action}`, { keys: list.map((u) => u.key) });
+  if (!j.ok) { Office.toast(Office.errorText(j.error, ID), true); if (j.error && j.error.key === 'part_stale') load(true); return true; }
+  if (j.state) state = j.state;
+  Office.toast(j.back ? T('errors.part_stale') : T(said, { names: unheldNames(list) }));
+  render();
+  return true;
 }
 
 /** Engine 2.68: the offsite storage takes nothing since … (agent backupKopiaWrites()) - else null (also an older agent) */
@@ -4546,7 +4706,7 @@ function setupTileData(plan) {
     kProblem ? T('setup.tile.kopia_problem') : tBad ? T('setup.tile.targets_problem', { n: tBad }) : ''], alert: !!kProblem || tBad > 0, fresh: 0 });
   // 1 VMs, 2 apps: how many the plan has, how many are backed up (at least local)
   // backed up: at least local where a snapshot can hold it — «local» on a file system without snapshots holds nothing (T08)
-  const vmsOn = m.vms.filter((x) => levelOf('vm:' + x.name) > 1 || (levelOf('vm:' + x.name) === 1 && (x.v || {}).snap === 'yes')).length;
+  const vmsOn = m.vms.filter((x) => levelOf('vm:' + x.name) > 1 || (levelOf('vm:' + x.name) === 1 && (x.v || {}).snap === 'yes')).filter((x) => !(x.v || {}).unheld).length;
   out.push(plan.vm_service
     ? { id: 'vms', key: 'setup.vms', value: String(m.vms.length), sub: [T('setup.tile.on', { n: vmsOn })], alert: false, fresh: fresh.vms }
     : { id: 'vms', key: 'setup.vms', value: '–', sub: [T('setup.tile.vm_off')], alert: false, fresh: 0 });
@@ -6159,6 +6319,7 @@ function setupVms(plan) {
     const pNames = vp.withShare.map((p) => p.name).join(', ');
     const kShare = (x.folders[0] || {}).share || vp.share;
     const kVia = l === 2 && setup.viaShare.has('vm:' + v.name);
+    if (v.unheld) meta.appendChild(chip(T('setup.vm_cannot.subvol'), 'danger', T('setup.vm_cannot_hint')));      // engine 2.86.3: only said - it is held as before
     if (v.snap !== 'yes') meta.appendChild(chip(T('setup.vm_cannot.' + v.snap), 'danger', T('setup.vm_cannot_hint')));
     else if (x.own) meta.appendChild(el('span', 'mono', v.own.join(', ')));
     else if ((vp.withShare.length || kVia) && l > 0) meta.appendChild(viaChip('vm:' + v.name, vp.withShare.length ? vp.share : kShare, pNames, kVia));
@@ -8061,7 +8222,7 @@ if (globalThis.OFFICE_DESK_TESTS) {
     silentMinutes, runningCard, setupFits, setupFirstNew, setupFocus, setupTileData, setupTileList, setupNewCounts, setupSwitcher, SETUP_TILES, STEP_TILE,
     driftText, driftParams, messageText, orderText, scheduleSection, retentionTile, retentionCells, retentionView, retLocalText, retUnitName, retentionSection,
     overviewTiles, retireOn, foreignSource, oldSourceWords, asleepChip, runHint, missedRun, waitingUnsure, vmUnset, tileNode, tileList, protRows, protView, protTileCounts, protPartners, protChip, protSum, vmLevel, viaText, historyRows, PROT_TILES, PROT_ID, TILES,
-    truth, levelTruth, kopiaTruth, protPartnerTruth, unitTry, shareLeftOut, setupDeriveItems, appNoSnap,
+    truth, levelTruth, heldPartly, kopiaTruth, protPartnerTruth, unitTry, shareLeftOut, setupDeriveItems, appNoSnap,
     setState: (s) => { state = s; },
     setupDraftFromPlan, setupNewLines, setupNewRows, setupChanges, setupSaved, waitingFolders, waitChoice, waitSet, levelOf, waitingText, appSharesText,
     placeLines, placeVerdict, placeOffsite, placeNotes, placeFitting, placeOfferLines, setupPlaceMade, setupDraftKeep, setupDerive, dset, setupEdits,
@@ -8070,7 +8231,7 @@ if (globalThis.OFFICE_DESK_TESTS) {
     partnerNowText, partnerRateOf, runModeOf, progress, partnerUnits, partnerSectionRows, partnerApplyLines, setupChangeItems, listChangeText, knownText, diffMark, whyFold, folderOf, ownDataset, setupMakeDataset, setupMakeFolder, ownFold, appPartner, vmPartner, shareGoesTo, placeGoesTo, unitVia, levelWord, viaChip, offChip, partnerShareLines, appDepGaps, depCovered, depTicked, depClick, depGain, depPartners, setupInitLevels, setupDeclinedApply, declinedList, ownFoldersOf, setupModel, partnerApplyText, setupDecline, setupApplyChanges, minuteTaken, bubbleText, deskActions,
     presetKopiaMode, presetKopiaVm, draftMode, draftVm, setupNewItems, presetApplyNew, presetNow, presetChosen, presetNewMode, presetNewVm,
     letGoPart, letGoLines, letGoDoneLines, letGoResult, setLetGoClock: (c) => { letGoClock = c; }, setupUnfold, UNFOLD_OWN, setupDecisions, setupApplyChanges, changeLabel, valueText, valueChange, setupSplit, setupDecline,
-    warnLines, bubbleText, setupBarSpec, setupNoPlace, setupPlaceStart, bubblePlace, placeFirst, placeFirstNeeded, setupSearchItems, brakeLine, brakeGaps, snapSeconds,
+    warnLines, unheldNames, unheldAccept, unheldUndo, protectionDetail, notices, bubbleText, setupBarSpec, setupNoPlace, setupPlaceStart, bubblePlace, placeFirst, placeFirstNeeded, setupSearchItems, brakeLine, brakeGaps, snapSeconds,
     oldSourceWords, oldUnit, orphansPick, goneCallout, unknownKey, droppedKey, engineKnows, goneShares, goneShareKey,
     targetRows, targetsTile, targetKind, targetNowText, targetLastText, kopiaTargets, mainLevel, twFormattable, twVerdictKey, twFound, twDiskName, LEVEL_RANK,
   };

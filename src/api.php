@@ -746,9 +746,18 @@ function apiFlashPlaceShare(string $file): string
 }
 
 /**
+ * The share apiFlashDownload() checks the archive's path against: the settings' — no settings.ini at all and Mr. Restori's
+ * state found the packages in the office's own share (a new server, `place.from` packages): exactly that share, no other.
+ */
+function apiFlashShare(?array $restore, string $file): string
+{
+    return !file_exists($file) && ($restore['place']['from'] ?? null) === 'packages' ? 'UnraidSecretaryOffice' : apiFlashPlaceShare($file);
+}
+
+/**
  * The flash archive to hand out (2026-10-25, a user: «where is my flash backup?»), or null: refused. Only the file Mr.
  * Restori's state names (`flash.path`), and only when it is exactly <the backup place>/flash/flash.tar.gz — the place
- * from the engine's settings (the office's share: …/backup, any other: …/unraid-backup, as backupDumpsPath()) —, a
+ * from the engine's settings (apiFlashShare(); the office's share: …/backup, any other: …/unraid-backup, as backupDumpsPath()) —, a
  * regular file, no link, and resolved (realpath) exactly there: no link on the way out of the place, nothing else of the
  * host. $root for the tests.
  */
@@ -777,7 +786,8 @@ function apiFlashFile(?array $restore, string $share, string $root = '/mnt/user'
  */
 function apiFlashDownload(): never
 {
-    $file = apiFlashFile(officeReadJson(OFFICE_DATA . '/restore.json'), apiFlashPlaceShare(OFFICE_DATA . '/unraid-backup/settings.ini'));
+    $restore = officeReadJson(OFFICE_DATA . '/restore.json');
+    $file = apiFlashFile($restore, apiFlashShare($restore, OFFICE_DATA . '/unraid-backup/settings.ini'));
     $fh = $file !== null ? @fopen($file, 'rb') : false;
     $st = $fh ? fstat($fh) : false;
     if (!$fh || !$st || ($st['mode'] & 0170000) !== 0100000) {

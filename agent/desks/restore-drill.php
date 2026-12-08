@@ -770,7 +770,7 @@ function drillEstimate(array $s, array $set): int
 
 /**
  * The dumps a drill plays from Kopia: per app whose package goes to Kopia — through a source of its own (its package is
- * then left out of the share's), else with the backup place's share — its newest dump (a dump kept from an earlier
+ * in there), else with the backup place's share — its newest dump (a dump kept from an earlier
  * night is older), Postgres, MariaDB or MongoDB. Steps like the local ones, with copy «kopia» and the Kopia source.
  */
 function drillKopiaDumpSteps(array $apps, array $settings, string $placeShare): array

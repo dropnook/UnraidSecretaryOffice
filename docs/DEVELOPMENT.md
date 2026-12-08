@@ -679,12 +679,27 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   is offsite only with a good Kopia copy and the repository not held (`kopia_held`; storage taking nothing or unreachable:
   said beside it), local only where a run took a snapshot (drift `share_snapshot_no_fs` / the plan's method live: not
   backed up), «+ partner» only for units the partner received (`unit_last`; skipped, failed, never: said); a new share is a
-  row «not backed up» until the setup takes it. An app whose folder is a dataset of its own keeps `[app] folder` while its
+  row «not backed up» until the setup takes it. **A part that isn't there (engine 2.87, `backup/lib/parts.sh`)** — a dataset
+  locked or not mounted, a pool or disk away, or a new one of the old name without the noted files: the engine holds what it
+  belongs to (no upload, no transfer, nothing thinned, an error) instead of backing up the rest; `state/parts-held.json` →
+  `state.parts_held` (`backupPartsHeld()`), one callout per part with «That's intended…» (`backup.part_accept`; none for one
+  that can't be read), the rows and the Team Lead's finding
+  say `part_missing` — never «changed since the setup». While one is held `backupPartsTick()` has the engine look again once the
+  mounts or settings.ini changed (`--part-look`), so the page says when it is solved. **A folder no snapshot can hold (engine
+  2.86.3, `unheld_scan` in `backup/lib/common.sh`)** — a btrfs subvolume inside a share: in no backup, so never shown as
+  protected (`not_held`; what it lies in: `held_partly`), also while its share is held for a missing part (then both are
+  said). `state/unheld.json` → `state.truth.unheld`, one callout for all, the Team Lead's finding `not_held`; a warning of its
+  own in the run (`not_held_subvol`), never «changed since the setup» either. «That's intended…» there too (`backup.unheld_accept`,
+  taken back with `backup.unheld_undo` in the share's details; the engine's `--part-accept`/`--part-undo` with `sub:<pool or
+  disk>:<uuid>`, kept in `parts.json` with the VMs and apps that use the folder then — one that comes later ends the yes, `later`,
+  the callout says who; one that goes changes nothing): only the warning, the callout and the finding end, the levels stay. An app whose folder is a dataset of its own keeps `[app] folder` while its
   share goes to a partner (else the engine sends the share nowhere, `children`). **Settings gone (B42, engine 2.82):** a
   scheduled start runs nothing (`backup.sh --scheduled` from job.sh; the night order doesn't wait for her run then) — one
   «skipped» history line `settings_missing` that counts on (`count`, `first`), no alert; the Team Lead's must «set up» says
   it. **The backup place has ONE rule for its readers** (`backupPlaceShare()`, lib/backupscript.php: settings.ini, else where
-  the last runs wrote, else the office's share — `from`): his packages tile («found without settings», read only: nothing set
+  the last runs wrote, else the office's share — `from`; never set up and never run: none, unless an engine's `server/run.json`
+  lies in the office's share, `from` packages — a new server whose share came back from offsite, `backupPlaceHere()`, awake
+  pools and disks only): his packages tile («found without settings», read only: nothing set
   aside from there), Mr. Restori's place, the shares that aren't the place, Ms. Dustdevil's kept names, the Night Watchman's
   office shares; what writes there, and what describes the setup (`backupProtectionSet()`, the partner units), go by the
   settings alone.
@@ -842,7 +857,14 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   binary finish only the file in work (it writes `<name>.partial` and renames it when whole; on SIGTERM it finishes that file and stops —
   tried on Tower; never SIGKILL mid-file before JACK_RUN_MOVE_FINISH), result stopped, `stopped_by: array` (his run list: «the array is being
   stopped»); right before acting it asks the servers once more what plays and only adds that to what stays; a file name that is no UTF-8
-  stays on the array and out of the list; a run that ends in an error never writes an empty list. The footer names PHP; the Night Watchman
+  stays on the array and out of the list; a run that ends in an error never writes an empty list. **A copy is synced before its source
+  goes** (2026-12-07, `syncStart()`/`syncEnd()`): the file and its folders by name, never a global sync, on the storage itself (through
+  /mnt/user0 the disk's own path, `syncPlace()`); confirmed and neither changed since the copy (`asCopied()`: inode, size, mtime
+  to the ns) — the source goes; changed — both stay, a failed file; not confirmed, or an array stop or hard stop during it — the source stays
+  and the unconfirmed copy goes (`dropCopy()`, only if neither changed); a stop never waits for a sync, also not for one that outlives its
+  SIGKILL (an fsync does). The gather: a copy bears its real name only once synced, and no duplicate goes before the kept file is
+  synced (gather/README.md); after the move binary each file is synced where it
+  went (`syncMoved()`); the tests' stand-in is `MEDIACACHE_SYNC` (mediacache/README.md). The footer names PHP; the Night Watchman
   names jack-run.php as Jack Streamer's run. The tests feed both recorded answers (`--tape`, JackPlanTape) and read the plan acted on
   (`--plan-out`): `testJackPlan`, `testJackRun` (rsync for real: GNU rsync, as on Unraid — macOS's openrsync lacks `-A`).
   **No disk woken for nothing** (2026-12-05): the plan never reads /mnt/user0 or /mnt/diskN — what is not on the pool is sized by

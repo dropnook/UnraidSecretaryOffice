@@ -19,6 +19,8 @@ define('BACKUP_DATA_DIR_USER', DATA_DIR_USER . '/unraid-backup');
 define('BACKUP_OFFICE_SHARE', 'UnraidSecretaryOffice');   // the office's share: one folder per desk (lib/common.sh UB_OFFICE_SHARE)
 define('BACKUP_DESK_DIR', 'backup');
 const BACKUP_STAGE_DIR = '/run/unraid-backup-stage';   // its private staging area
+const BACKUP_PART_KEY  = '/^(base:[A-Za-z0-9._-]{1,64}|ds:[0-9]{1,20})$/D';     // a part a source misses (engine 2.87, parts-held.json)
+const BACKUP_UNHELD_KEY = '/^sub:[A-Za-z0-9._-]{1,64}:[0-9a-f][0-9a-f-]{31,35}$/D';            // a folder no snapshot can hold (unheld.json): pool or disk and uuid
 // the engine's ZFS snapshots: <snap_prefix>YYYYMMDD-HHMM (lib/common.sh UB_SNAP_PREFIX, section 10)
 const BACKUP_SNAP_PREFIX        = 'uso-backup-';      // the default since engine 2.20
 const BACKUP_SNAP_PREFIX_LEGACY = 'unraidbackup-';    // the default of engines 2.9-2.19: still the engine's
@@ -220,20 +222,22 @@ function backupDumpsPath(string $share): ?string
  * Which share holds the backup place: settings.ini's dumps_share — or, when the settings are gone (B42: settings.ini
  * deleted; a scheduled start then starts no run, engine 2.82) but the engine has run here, where its last runs wrote their
  * packages (status.json, last-run.json, then the newest of history.jsonl's last lines: packages.base, only in exactly the
- * shape backupDumpsPath() makes), else the office's own share. Never set up (no run either): none, as before. The one
+ * shape backupDumpsPath() makes), else the office's own share. Never set up (no settings, no run): the office's own share
+ * when an engine's packages lie there (backupPlaceHere(): a new server whose share was fetched back from offsite first, as
+ * «Onto a new server» says), else none. The one
  * rule for every reader of the place (Mr. Backupsy's packages, Mr. Restori's place, the shares the place isn't, Ms.
  * Dustdevil's kept names, the Night Watchman's office shares); what writes there (setting a package aside, a let-go) and
  * what describes the setup (backupProtectionSet(): what the engine does as set; the partner units it sends) still go by
  * the settings alone. $data: the engine's data folder.
  *
- * @return array{share: string, from: string}  from: settings | last_run | office_share
+ * @return array{share: string, from: string}  from: settings | last_run | office_share | packages
  */
 function backupPlaceShare(array $settings, string $data = BACKUP_DATA_DIR): array
 {
     $share = (string) backupSetting($settings, 'general', 'dumps_share', '');
     $st = "$data/state";
     if ($share !== '' || (!is_file("$st/history.jsonl") && !is_file("$st/last-run.json"))) {
-        return ['share' => $share, 'from' => 'settings'];
+        return !$settings && backupPlaceHere() ? ['share' => BACKUP_OFFICE_SHARE, 'from' => 'packages'] : ['share' => $share, 'from' => 'settings'];
     }
     $bases = [readJson("$st/status.json")['packages']['base'] ?? null, readJson("$st/last-run.json")['packages']['base'] ?? null];
     $size = (int) @filesize("$st/history.jsonl");
@@ -252,6 +256,36 @@ function backupPlaceShare(array $settings, string $data = BACKUP_DATA_DIR): arra
         }
     }
     return ['share' => BACKUP_OFFICE_SHARE, 'from' => 'office_share'];
+}
+
+/**
+ * Do an engine's packages lie in the office's own share? Told by server/run.json in exactly the engine's shape: a run swaps
+ * server/ in last, so it stands for a place a run wrote to its end — never a folder's name, an empty place or one whose
+ * server/ isn't back yet. Looked for on the awake pools and disks themselves (a path through /mnt/user may wake every disk
+ * of the share). Not found while one sleeps: as the two desks that show the packages last saw it (their state files), so a
+ * disk falling asleep takes nothing off the page. OFFICE_PLACE_MNT: the tests' (never the live server's own place).
+ */
+function backupPlaceHere(): bool
+{
+    $mnt = getenv('OFFICE_PLACE_MNT') ?: '/mnt';
+    $asleep = sleepingDisks();
+    $unseen = false;
+    foreach (mountTable() as $m) {
+        $base = dirname($m['mount']) === $mnt ? basename($m['mount']) : '';
+        if ($base === '' || in_array($base, ['user', 'user0', 'disks', 'remotes', 'addons', 'rootshare'], true)) {
+            continue;
+        }
+        if (baseAsleep($base, $asleep)) {
+            $unseen = true;
+            continue;
+        }
+        $run = readJson("$mnt/$base/" . BACKUP_OFFICE_SHARE . '/' . BACKUP_DESK_DIR . '/server/run.json');
+        if (($run['interface'] ?? null) === 1 && ($run['kind'] ?? null) === 'server' && is_string($run['engine'] ?? null)
+            && is_string($run['run'] ?? null) && preg_match('/^\d{8}-\d{4}$/D', $run['run'])) {
+            return true;
+        }
+    }
+    return $unseen && in_array('packages', [readJson(deskFile('restore'))['place']['from'] ?? null, readJson(deskFile('backup'))['packages']['from'] ?? null], true);
 }
 
 /** Where the backup script mounts things */
@@ -752,7 +786,9 @@ function backupProtection(string $path, int $depth = 0, ?array $settings = null,
  *             yet), kopia_gone (Kopia's container is gone), kopia_docker_off (Docker switched off: no new copies),
  *             kopia_stuck / kopia_away (the storage takes nothing /
  *             can't be reached since `since`), kopia_failed (its last upload failed: an older copy is there),
- *             target_old (2.0.0: its copy on a backup target is older than the newest run - `since` is that copy's time)
+ *             target_old (2.0.0: its copy on a backup target is older than the newest run - `since` is that copy's time), part_missing
+ *             (engine 2.87: a part of it isn't there — held, nothing new is backed up; the earlier copies stay), not_held (engine
+ *             2.86.3: no snapshot can hold it, so Kopia has nothing of it either), held_partly (a folder in it is not_held)
  *   partners  the partner offices whose newest try received the unit it lies in (names)
  *   missed    the partner offices that should have it and don't: {name, why: never|skipped|failed, code: the engine's why}
  *   targets   2.0.0: each extra target (targets.ini) {id, name, level: usb|offsite|local, ok: a good copy of its source
@@ -846,8 +882,79 @@ function backupProtectionInfo(string $path, ?array $settings = null, ?array $app
             $out['since'] = $old['when'];
         }
     }
+    $held = $share !== null ? backupUnheld($truth['unheld'] ?? [], $share, (string) $at['rel']) : null;
+    if ($held === 'not_held') {
+        $out['level'] = 'none';
+        $out['why'] = ['not_held'];         // the reason that counts: whatever its share has offsite, or keeps while it is held, is without it
+        $out['since'] = null;
+        $out['missed'] = [];
+    } elseif ($share !== null && $out['level'] !== 'none') {
+        if (isset($truth['parts']["share:$share"]) || isset($truth['parts'][$at['source'] ?? ''])) {
+            $out['why'][] = 'part_missing';
+        }
+        if ($held !== null) {
+            $out['why'][] = $held;
+        }
+    }
     if ($out['level'] === 'none') {
         $out['partners'] = [];
+    }
+    return $out;
+}
+
+/**
+ * Engine 2.86.3: is a path in a share among what no snapshot can hold (backupTruth()'s unheld)? not_held: it is one of
+ * them or lies in one · held_partly: one lies in it · null: neither.
+ */
+function backupUnheld(array $unheld, string $share, string $rel): ?string
+{
+    $partly = null;
+    foreach ($unheld as $u) {
+        if ($u['share'] === $share) {
+            if (under($rel, $u['path'])) {
+                return 'not_held';
+            }
+            $partly = $rel === '' || under($u['path'], $rel) ? 'held_partly' : $partly;
+        }
+    }
+    return $partly;
+}
+
+/** What no snapshot can hold in one line, as the engine's warning names it (unheld_say): the VMs' first, at most five */
+function backupUnheldNames(array $unheld): string
+{
+    $vms = $rest = [];
+    foreach ($unheld as $u) {
+        $u['vms'] ? $vms[] = 'VM ' . implode(', VM ', $u['vms']) . " ({$u['share']}/{$u['path']})" : $rest[] = "{$u['share']}/{$u['path']}";
+    }
+    $all = array_merge($vms, $rest);
+    return implode(', ', array_slice($all, 0, 5)) . (count($all) > 5 ? ' + ' . (count($all) - 5) : '');
+}
+
+/**
+ * The parts of sources the engine misses and holds them for (2.87, state/parts-held.json, backup/lib/parts.sh) — a locked or
+ * unmounted dataset, a pool or disk that is away — in exactly its shape: `key` («that's intended», backup.sh
+ * --part-accept), `why` gone | new | unreadable | locked | unmounted, `name` the pool, disk or dataset, `accept` whether the click
+ * is offered (never for the backup place's own dataset), `sources` the names of what isn't backed up, `rows` the same as
+ * share:<s> | app:<n> | vm:<n>.
+ *
+ * @return list<array{key: string, why: string, name: string, accept: bool, sources: list<string>, rows: list<string>, time: int}>
+ */
+function backupPartsHeld(?string $file = null): array
+{
+    $file ??= BACKUP_DATA_DIR . '/state/parts-held.json';
+    $j = is_file($file) && !is_link($file) && (int) @filesize($file) < (1 << 20) ? readJson($file) : null;
+    if (!is_array($j) || ($j['v'] ?? null) !== 1 || !is_int($j['time'] ?? null) || !is_array($j['held'] ?? null)) {
+        return [];
+    }
+    $names = fn (mixed $l): array => array_values(array_filter(is_array($l) ? $l : [], fn ($n) => is_string($n) && preg_match('/^[^\x00-\x1f]{1,255}$/uD', $n)));
+    $out = [];
+    foreach (array_slice($j['held'], 0, 100) as $h) {
+        if (is_array($h) && is_string($h['key'] ?? null) && preg_match(BACKUP_PART_KEY, $h['key'])
+            && in_array($h['why'] ?? null, ['gone', 'new', 'unreadable', 'locked', 'unmounted'], true) && $names([$h['name'] ?? null])) {
+            $out[] = ['key' => $h['key'], 'why' => $h['why'], 'name' => $h['name'], 'accept' => ($h['accept'] ?? null) === true,
+                      'sources' => $names($h['sources'] ?? null), 'rows' => $names($h['rows'] ?? null), 'time' => $j['time']];
+        }
     }
     return $out;
 }
@@ -1085,6 +1192,11 @@ function backupZfsChildren(): array
  *             before the first setup (no settings: everything is still to be set up, nothing is new) — known at once, not
  *             only at the next drift check, also while it is still empty
  *   partner   id => unit => {ok, why: skipped|failed, code: the engine's why, time} — its newest try
+ *   unheld    engine 2.86.3 (state/unheld.json): what should be in the backup and no snapshot can hold —
+ *             list of {reason: subvol, share, path (in the share), vms: names, key (engine 2.87: for «that's intended», ''
+ *             without one), accepted (the user said so: no warning, the folder is in no backup all the same), later
+ *             (vm:<n>, app:<n>: who uses it and wasn't there at the click — the yes no longer counts)}; unheld_time: when that
+ *             was looked at (null: no such file)
  *   cleared   when his let-go cleared the engine's snapshots away (backupLetGoCleared()), as long as no backup run came
  *             after — no local snapshot holds anything then, whatever the runs before made (else null)
  *   targets   2.0.0: id => {name, level (backupTargetLevel()), good: source => when its newest good copy arrived there}
@@ -1097,8 +1209,8 @@ function backupTruth(?string $data = null, string $sharesIni = OFFICE_SHARES_INI
     static $cache = [];
     $data ??= BACKUP_DATA_DIR;
     $f = ['history' => "$data/state/history.jsonl", 'drift' => "$data/state/drift.json", 'plan' => "$data/state/setup-plan.json",
-          'held' => "$data/state/kopia-held.json", 'watch' => "$data/state/kopia-watch.json", 'reach' => "$data/state/kopia-reach.json",
-          'results' => "$data/state/results.json", 'settings' => "$data/settings.ini", 'targets' => "$data/targets.ini",
+          'held' => "$data/state/kopia-held.json", 'parts' => "$data/state/parts-held.json", 'watch' => "$data/state/kopia-watch.json", 'reach' => "$data/state/kopia-reach.json",
+          'unheld' => "$data/state/unheld.json", 'results' => "$data/state/results.json", 'settings' => "$data/settings.ini", 'targets' => "$data/targets.ini",
           'count' => "$data/state/kopia-count.json"];
     clearstatcache();
     $letgo = backupLetGoJournalDir($data);
@@ -1111,7 +1223,7 @@ function backupTruth(?string $data = null, string $sharesIni = OFFICE_SHARES_INI
     }
     $t = ['runs' => 0, 'kopia' => ['good' => [], 'last' => [], 'held' => false, 'gone' => false, 'docker_off' => false, 'stuck' => null, 'away' => null,
           'storage' => '', 'level' => null],
-          'no_snaps' => [], 'new' => [], 'partner' => [], 'cleared' => null, 'targets' => []];
+          'no_snaps' => [], 'new' => [], 'partner' => [], 'parts' => [], 'cleared' => null, 'unheld' => [], 'unheld_time' => null, 'targets' => []];
     $lastRun = 0;
     $lastStart = 0;
     $targetGood = [];
@@ -1222,6 +1334,9 @@ function backupTruth(?string $data = null, string $sharesIni = OFFICE_SHARES_INI
     $t['kopia']['level'] = backupMainLevel($t['kopia']['storage'], $str('path_host'));
     $held = readJson($f['held']);
     $t['kopia']['held'] = is_array($held) && ($held['v'] ?? null) === 1 && is_string($held['repo'] ?? null);
+    foreach (backupPartsHeld($f['parts']) as $p) {      // engine 2.87: a part of it isn't there
+        $t['parts'] += array_fill_keys($p['rows'], true);
+    }
     $watch = readJson($f['watch']);
     if (is_array($watch) && ($watch['v'] ?? null) === 1 && ($watch['state'] ?? '') === 'stuck' && is_int($watch['since'] ?? null) && $watch['since'] > 0) {
         $t['kopia']['stuck'] = $watch['since'];
@@ -1232,6 +1347,18 @@ function backupTruth(?string $data = null, string $sharesIni = OFFICE_SHARES_INI
     }
     foreach (backupReadTargets($f['targets']) as $id => $tg) {
         $t['targets'][(string) $id] = ['name' => (string) $tg['name'], 'level' => backupTargetLevel($tg), 'good' => $targetGood[(string) $id] ?? []];
+    }
+    $unheld = readJson($f['unheld']);
+    $unheld = is_array($unheld) && ($unheld['v'] ?? null) === 1 && is_array($unheld['items'] ?? null) ? $unheld : null;
+    $t['unheld_time'] = $unheld !== null && is_int($unheld['time'] ?? null) ? $unheld['time'] : null;
+    foreach ($unheld['items'] ?? [] as $u) {
+        if (is_array($u) && is_string($u['reason'] ?? null) && is_string($u['share'] ?? null) && is_string($u['path'] ?? null) && $u['share'] !== '' && $u['path'] !== '') {
+            $key = is_string($u['key'] ?? null) && preg_match(BACKUP_UNHELD_KEY, $u['key']) ? $u['key'] : '';
+            $t['unheld'][] = ['reason' => $u['reason'], 'share' => $u['share'], 'path' => $u['path'],
+                              'vms' => array_values(array_filter(is_array($u['vms'] ?? null) ? $u['vms'] : [], 'is_string')),
+                              'key' => $key, 'accepted' => $key !== '' && ($u['accepted'] ?? null) === true,
+                              'later' => array_values(array_filter(is_array($u['later'] ?? null) ? $u['later'] : [], fn ($n) => is_string($n) && preg_match('/^(vm|app):[^\x00-\x1f]{1,255}$/uD', $n)))];
+        }
     }
     $cleared = backupLetGoCleared($letgo, $journals);
     $t['cleared'] = $t['runs'] && $cleared !== null && $cleared >= $lastRun ? $cleared : null;

@@ -88,8 +88,16 @@ function pageTree(tag) {
     run('tar', ['-x', '-C', tmp], { input: tar, stdio: ['pipe', 'pipe', 'pipe'] });
     fs.copyFileSync(path.join(REPO, 'tests', 'ui', 'harness.mjs'), path.join(tmp, 'tests', 'ui', 'harness.mjs'));
     fs.writeFileSync(path.join(tmp, '.complete'), `${tag}\n`);
-    fs.rmSync(dir, { recursive: true, force: true });
-    fs.renameSync(tmp, dir);
+    // several checks may unpack the same tag at once: the first one's folder stays, nobody removes a complete one
+    for (let i = 0; ; i++) {
+      try { fs.renameSync(tmp, dir); break; } catch (e) {
+        if (fs.existsSync(path.join(dir, '.complete'))) { fs.rmSync(tmp, { recursive: true, force: true }); break; }
+        if (i >= 5) throw e;
+        const old = `${tmp}.old${i}`; // a half one left behind: out of the way in one move
+        try { fs.renameSync(dir, old); } catch (e2) { if (e2.code !== 'ENOENT') throw e2; }
+        fs.rmSync(old, { recursive: true, force: true });
+      }
+    }
   }
   return dir;
 }

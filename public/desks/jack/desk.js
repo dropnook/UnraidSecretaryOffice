@@ -295,7 +295,8 @@ function runSummaryBase(r) {
     const notes = [];
     if (s.result === 'stopped') {
       const n = { done: s.folders_done || 0, total: s.folders || 0 };
-      notes.push(r.why === 'mover' ? T('gather_stopped_mover', n) : r.why === 'user' ? T('gather_stopped_user', n) : T('gather_stopped', n) + whoText(r.who));
+      notes.push(r.why === 'mover' ? T('gather_stopped_mover', n) : r.why === 'user' ? T('gather_stopped_user', n)
+        : r.why === 'array' ? T('stopped_array_summary') : T('gather_stopped', n) + whoText(r.who));
     }
     notes.push(gatherSummary(s));
     if (r.waited) notes.push(T('watch_note.waited', { min: Math.round(r.waited / 60) }));
