@@ -732,7 +732,7 @@ TXT
 
     # From here on the proposals apply to inventory and plan
     _apply_P
-    inv_scan
+    inv_scan; parts_zfs_whole
     docker_load
     vm_load
     parts_look_old                       # 2.87: what is missing keeps its entry, where it lay and its folders
@@ -2841,7 +2841,7 @@ step_kopia_sources() {
     while IFS='|' read -r kind hpath share; do
         [[ "$kind" == "root" || -z "$kind" ]] && continue
         cpath="$(k_path "$hpath")" && want_paths+="$cpath"$'\n'
-    done < <(kopia_targets)
+    done < <(kopia_targets; parts_targets | while IFS= read -r share; do printf 'share|%s|%s\n' "$(share_kopia_hostpath "$share")" "$share"; done)   # 2.87: the held ones too
     local croot; croot="$(k_path "$MOUNT_ROOT")"
     local -a retire=()
     KOPIA_SOURCES=()
@@ -3002,7 +3002,7 @@ summary() {
 run_check() {
     hdr "Check against settings.ini"
     load_settings || { bad "settings.ini is missing - run setup.sh without --check first"; return 1; }
-    inv_scan; docker_load; vm_load; parts_look; plan_build
+    inv_scan; parts_zfs_whole; docker_load; vm_load; parts_look; plan_build
     drift_check_settings
     drift_check_shares
     drift_check_containers
@@ -3607,7 +3607,7 @@ case "$MODE" in
         for k in "${!CFG[@]}"; do P[$k]="${CFG[$k]}"; done
         HAVE_SETTINGS="yes"
         mapfile -t SH < <(cfg_names share)
-        inv_scan; docker_load; vm_load; parts_look
+        inv_scan; parts_zfs_whole; docker_load; vm_load; parts_look
         step_kopia && { write_settings; apply_kopia_policies; step_kopia_sources; } ;;
     plan)
         STEP_ID=environment; step_environment

@@ -894,15 +894,26 @@ mounts_below() {
 # --- ZFS datasets (one single zfs call) --------------------------------------
 declare -gA ZDS_MP=() ZDS_CAN=() ZDS_GUID=() ZDS_REF=() ZDS_KEY=()
 HAVE_ZFS="no"
+ZFS_BAD=""                  # a pool of which `zfs list` didn't say everything: nothing may be decided from this inventory
 zfs_load() {
-    ZDS_MP=(); ZDS_CAN=(); ZDS_GUID=(); ZDS_REF=(); ZDS_KEY=()
+    ZDS_MP=(); ZDS_CAN=(); ZDS_GUID=(); ZDS_REF=(); ZDS_KEY=(); ZFS_BAD=""
     command -v zfs >/dev/null 2>&1 || { HAVE_ZFS="no"; return 0; }
     HAVE_ZFS="yes"
-    local n mp can guid ref ks
+    local n mp can guid ref ks out rc i d
+    out="$(zfs list -H -p -t filesystem -o name,mountpoint,canmount,guid,referenced,keystatus 2>/dev/null)"; rc=$?
     while IFS=$'\t' read -r n mp can guid ref ks; do
         [[ -z "$n" ]] && continue
         ZDS_MP[$n]="$mp"; ZDS_CAN[$n]="$can"; ZDS_GUID[$n]="$guid"; ZDS_REF[$n]="$ref"; ZDS_KEY[$n]="$ks"
-    done < <(zfs list -H -p -t filesystem -o name,mountpoint,canmount,guid,referenced,keystatus 2>/dev/null)
+    done <<<"$out"
+    # 2.87: the list is whole? Not when a dataset is mounted below /mnt and isn't in it, or zfs failed while a pool is imported
+    for i in "${!MT_TARGET[@]}"; do
+        [[ "${MT_FSTYPE[$i]}" == "zfs" && "${MT_TARGET[$i]}" == "$UB_MNT"/* && "${MT_SOURCE[$i]}" != *@* && -z "${ZDS_GUID[${MT_SOURCE[$i]}]:-}" ]] \
+            && { ZFS_BAD="${MT_SOURCE[$i]%%/*}"; return 0; }
+    done
+    (( rc )) || return 0
+    d="${UB_ZFS_KSTAT:-}"; [[ -z "$d" && "$UB_MNT" == /mnt ]] && d=/proc/spl/kstat/zfs
+    [[ -n "$d" ]] && for i in "$d"/*/; do [[ -d "$i" ]] && { i="${i%/}"; ZFS_BAD="${i##*/}"; return 0; }; done
+    return 0
 }
 
 # --- Bases (pools and array disks) and shares --------------------------------
@@ -927,6 +938,7 @@ declare -gA INV_LOCS=() INV_CHILDREN=() INV_METHOD=() INV_LAYOUT=() INV_ID=() IN
 inv_scan() {
     mounts_load
     zfs_load
+    [[ -n "$ZFS_BAD" ]] && { sleep "${UB_ZFS_WAIT:-5}"; mounts_load; zfs_load; }      # 2.87: busy for a moment, or a dataset just destroyed
     INV_BASES=(); INV_SHARES=()
     INV_BASE_PATH=(); INV_BASE_FS=(); INV_BASE_KIND=(); INV_BASE_SRC=()
     INV_LOCS=(); INV_CHILDREN=(); INV_METHOD=(); INV_LAYOUT=(); INV_ID=(); INV_GB=(); INV_BYTES=(); INV_NOTE=()

@@ -680,9 +680,10 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   said beside it), local only where a run took a snapshot (drift `share_snapshot_no_fs` / the plan's method live: not
   backed up), «+ partner» only for units the partner received (`unit_last`; skipped, failed, never: said); a new share is a
   row «not backed up» until the setup takes it. **A part that isn't there (engine 2.87, `backup/lib/parts.sh`)** — a dataset
-  locked or not mounted, a pool or disk away: the engine holds what it belongs to (no upload, no transfer, nothing thinned,
-  an error) instead of backing up the rest; `state/parts-held.json` → `state.parts_held` (`backupPartsHeld()`), one callout
-  per part with «That's intended…» (`backup.part_accept`; none for one that can't be read), the rows and the Team Lead's finding
+  locked or not mounted, a pool or disk away, or a new one of the old name without the noted files: the engine holds what it
+  belongs to (no upload, no transfer, nothing thinned, an error) instead of backing up the rest; `state/parts-held.json` →
+  `state.parts_held` (`backupPartsHeld()`), one callout per part with «That's intended…» (`backup.part_accept`; none for one
+  that can't be read), the rows and the Team Lead's finding
   say `part_missing` — never «changed since the setup». While one is held `backupPartsTick()` has the engine look again once the
   mounts or settings.ini changed (`--part-look`), so the page says when it is solved. An app whose folder is a dataset of its own keeps `[app] folder` while its
   share goes to a partner (else the engine sends the share nowhere, `children`). **Settings gone (B42, engine 2.82):** a

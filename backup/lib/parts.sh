@@ -9,21 +9,24 @@
 # to a partner, its older states not thinned, its package left as it was; the run ends with an error that names it and
 # why. Everything else goes on. Once the part is back, the next run goes on by itself.
 #
-# How the engine knows that a part was there: state/parts.json, written by every real run on this server -
-#   {v: 1, run, time, sign: {flash, hw},
-#    shares: {<share>: {on: {<pool or disk>: {n: <entries at its top>, g: <guid of its dataset, ''>}}}},
+# How the engine knows that a part was there: state/parts.json, written by every real run -
+#   {v: 1, run, time,
+#    shares: {<share>: {on: {<pool or disk>: {n: <entries at its top, -1: not looked>, g: <guid of its dataset, ''>,
+#                                             id: <the pool's guid or the file system's UUID, ''>, s: [<some of its files>]}}}},
 #    paths: {"<share>/<folder>": [<pool or disk>…]},              the folders of apps, VMs and the backup place
-#    ds: {<guid>: {name, share, rel}},                            the datasets that were mounted in the shares
+#    ds: {<guid>: {name, share, rel, on}},                        the datasets that were mounted in the shares (on: the pool or
+#                                                                 disk it is mounted into, when it is of another pool)
 #    accepted: {"ds:<guid>": <time>},                             «that's intended» (backup.sh --part-accept)
 #    copies: {<guid>: <guid of the original>}}                    unmounted datasets that are copies made with zfs send (parts_copy)
-# Only a pool or disk that held at least one file of the share is in it. Without it (the first run after the update):
-# settings.ini's id and locations, and the engine's own snapshots on the dataset.
+# One rule: what is noted and not provably empty or gone on purpose is missing. A pool or disk loses its note only when it is
+# mounted, awake, read without an error and has no file of the share - or by the click. Without notes (the first run after the
+# update): settings.ini's id and locations, and the engine's own snapshots on the dataset.
 #
 # Missing is, for a share that is backed up:
-#   base:<name>  a pool or disk the last run found files of it on is not mounted, or can't be read - also when it was taken
-#                out of Unraid since: one click says that it was meant so (held until then)
-#   ds:<guid>    a dataset that belongs into the share is here but not mounted (its key not loaded, not mounted) and was
-#                backed up before
+#   base:<name>  a noted pool or disk is not mounted, or can't be read - also when it was taken out of Unraid since -, or it is
+#                another one of the same name (its id) without the noted files: one click says that it was meant so
+#   ds:<guid>    a dataset that belongs into the share is not mounted (its key not loaded, not mounted, its pool - another one
+#                than the share's - not imported) and was backed up before
 # Never missing: a pool, disk or dataset that is there without the files (moved, deleted, emptied by the mover), a dataset
 # that was destroyed or renamed, canmount=off, a mountpoint elsewhere, what the setup leaves out, a pool or disk without a
 # file of the share. And a pool that was renamed: the share's dataset is mounted on another one (its guid). Files moved to
@@ -32,107 +35,64 @@
 # good state.
 # Nor a copy made with zfs send that stays unmounted or locked, once it is sure and as long as its original is mounted (parts_copy).
 #
-# The memory counts only on the server that wrote it: sign holds two short hashes, of the flash drive's GUID (var.ini
-# flashGUID) and of the mainboard's UUID (DMI product_uuid). Both survive an Unraid update, a new pool, new disks. Another
-# server is one where both can be read, then and now, and BOTH differ: the memory doesn't count there - the run goes on with
-# what is here, says so once if something of it isn't here, and writes its own. One of them different is this server with a
-# new flash drive or mainboard - the very moment a disk isn't plugged in or a pool not imported: it counts. One that can't be
-# read (then or now; a board's placeholder is none) proves nothing: it counts too (a hold too many costs a click, going on
-# can cost every good state). Every run writes today's, also one that ends early (parts_sign_keep): a new flash drive and a
-# new mainboard one after the other stay this server.
+# The notes always count, also when the settings came to another server: there a missing pool is a rescue, the very moment the
+# earlier states are needed. It costs one click per pool or disk the new server doesn't have.
 ###############################################################################
 
 PARTS_FILE="$UB_STATE/parts.json"
 PARTS_HELD="$UB_STATE/parts-held.json"      # what is held now, for the page: {v: 1, time, run, held: [{key, kind, why, name, accept, sources: […]}]}
-UB_DMI_UUID="${UB_DMI_UUID:-/sys/class/dmi/id/product_uuid}"
 
 # the memory (parts_load)
-declare -gA PM_SHARE=() PM_ON=() PM_G=() PM_PATH=() PM_DS=() PM_ACC=() PM_COPY=()
+declare -gA PM_SHARE=() PM_ON=() PM_G=() PM_ID=() PM_S=() PM_PATH=() PM_DS=() PM_ACC=() PM_COPY=()
 PM_RUN=""                                   # the run that wrote it
-PM_STATE="none"                             # none | ours | foreign
-PM_SIGN=""                                  # the memory's sign "flash|hw"
+PM_STATE="none"                             # none | ours (there are notes)
 # what is missing (parts_look)
 declare -ga PART_LIST=()                    # keys held, sorted
-declare -gA PART_KIND=() PART_WHY=() PART_NAME=()   # key -> base|ds, gone|unreadable|locked|unmounted, pool/disk or dataset
+declare -gA PART_KIND=() PART_WHY=() PART_NAME=()   # key -> base|ds, gone|new|unreadable|locked|unmounted, pool/disk or dataset
 declare -gA PART_IN=()                      # key -> lines "share<US>base<US>folder in the share ('' = all of it there)"
 declare -gA PART_OK=()                      # key -> 1: missing, but accepted
+declare -gA PART_DS=()                      # guid of every missing dataset (also one below another) -> name<US>share<US>folder<US>on
 declare -gA PART_AWAY=()                    # dataset not mounted -> its mountpoint (every one: nothing is written below it, nothing thinned)
 declare -gA PART_SHARE=() PART_ITEM=()      # share, app:<n>, vm:<n> held -> key
 declare -gA PART_SRC=()                     # key -> lines: the names of what is held for it
 declare -gA PART_PKG=()                     # app package folder -> key: stays as it was
 declare -gA PARTS_COPY=()                   # guid of an unmounted dataset that is a copy -> guid of its original (parts_copy)
 declare -gA PARTS_ON=()                     # datasets mounted now (parts_unmounted)
-PARTS_FOREIGN=""                            # the pools and disks another server's memory names that aren't here
-
-# parts_sign -> PS_FLASH, PS_HW: this server's sign ('' = can't be read)
-parts_sign() {
-    local v h
-    PS_FLASH=""; PS_HW=""
-    v="$(sed -n 's/^flashGUID="\{0,1\}\([^"]*\)"\{0,1\}[[:space:]]*$/\1/p' "${UB_VAR_INI:-/var/local/emhttp/var.ini}" 2>/dev/null)"
-    v="${v%%$'\n'*}"
-    [[ -n "${v//[0-]/}" ]] && PS_FLASH="$(printf 'uso-flash %s' "${v,,}" | sha256sum | cut -c1-16)"
-    v=""; [[ -r "$UB_DMI_UUID" ]] && { IFS= read -r v <"$UB_DMI_UUID"; } 2>/dev/null
-    v="${v,,}"; v="${v//[[:space:]]/}"
-    # boards that were never given one carry a placeholder, the same on many: no UUID at all ("Not Settable"), one byte over and
-    # over (all 0, all f), only 0 and f, the counting ones (in both byte orders) and a Dell without its service tag
-    [[ "$v" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || v=""
-    case "$v" in
-        03000200-0400-0500-0006-000700080009|00020003-0004-0005-0006-000700080009) v="" ;;
-        00010203-0405-0607-0809-0a0b0c0d0e0f|03020100-0504-0706-0809-0a0b0c0d0e0f) v="" ;;
-        12345678-1234-5678-90ab-cddeefaabbcc|78563412-3412-7856-90ab-cddeefaabbcc) v="" ;;
-        4c4c4544-0000-2010-8020-80c04f202020) v="" ;;
-    esac
-    h="${v//-/}"
-    [[ -n "${h//[0f]/}" && -n "${h//${h:0:2}/}" ]] && PS_HW="$(printf 'uso-hw %s' "$v" | sha256sum | cut -c1-16)"
-    return 0
-}
 
 # parts_load -> the memory into PM_*; PM_STATE
 PARTS_READ_JQ='
 def str: type == "string" and (test("[\u0000-\u001f]") | not);
 def num: type == "number";
 select(type == "object" and .v == 1 and (.shares | type) == "object")
-| (["H", (.sign.flash? // "" | tostring), (.sign.hw? // "" | tostring), (.run? // "" | tostring)] | join("\u001f")),
+| (["H", (.run? // "" | tostring)] | join("\u001f")),
   (.shares | to_entries[] | select(.key | str) | .key as $s | (["S", $s] | join("\u001f")),
     (.value.on? // {} | objects | to_entries[] | select(.key | str) | .key as $b | .value | objects
-      | ["B", $s, $b, (.n // -1 | tostring), (.g // "" | tostring)] | join("\u001f"))),
+      | (["B", $s, $b, (.n // -1 | tostring), (.g // "" | tostring), (.id // "" | tostring)] | join("\u001f")),
+        (.s? // [] | arrays | .[] | select(str) | ["F", $s, $b, .] | join("\u001f")))),
   (.paths? // {} | objects | to_entries[] | select(.key | str) | .key as $p | .value | arrays | .[] | select(str) | ["P", $p, .] | join("\u001f")),
   (.ds? // {} | objects | to_entries[] | select((.key | test("^[0-9]+$")) and (.value | type) == "object" and (.value.name | str) and (.value.share | str) and (.value.rel | str))
-    | ["D", .key, .value.name, .value.share, .value.rel] | join("\u001f")),
+    | ["D", .key, .value.name, .value.share, .value.rel, (.value.on? // "" | tostring)] | join("\u001f")),
   (.accepted? // {} | objects | to_entries[] | select((.key | test("^ds:[0-9]+$")) and (.value | num)) | ["A", .key, (.value | floor | tostring)] | join("\u001f")),
   (.copies? // {} | objects | to_entries[] | select((.key | test("^[0-9]+$")) and (.value | str) and (.value | test("^[0-9]+$"))) | ["C", .key, .value] | join("\u001f"))'
 parts_load() {
-    local t a b c d out
-    PM_SHARE=(); PM_ON=(); PM_G=(); PM_PATH=(); PM_DS=(); PM_ACC=(); PM_COPY=(); PM_STATE="none"; PM_SIGN=""; PM_RUN=""
-    parts_sign
+    local t a b c d e out
+    PM_SHARE=(); PM_ON=(); PM_G=(); PM_ID=(); PM_S=(); PM_PATH=(); PM_DS=(); PM_ACC=(); PM_COPY=(); PM_STATE="none"; PM_RUN=""
     [[ -f "$PARTS_FILE" && ! -L "$PARTS_FILE" ]] || return 0
     out="$(jq -r "$PARTS_READ_JQ" "$PARTS_FILE" 2>/dev/null)" || out=""
     [[ -n "$out" ]] || return 0                 # not readable or of another version: as if there were none
     PM_STATE="ours"
-    while IFS=$'\x1f' read -r t a b c d; do
+    while IFS=$'\x1f' read -r t a b c d e; do
         case "$t" in
-            H) PM_SIGN="$a|$b"; PM_RUN="$c"
-               if [[ -n "$a" && -n "$PS_FLASH" && "$a" != "$PS_FLASH" && -n "$b" && -n "$PS_HW" && "$b" != "$PS_HW" ]]; then PM_STATE="foreign"; fi ;;
+            H) PM_RUN="$a" ;;
             S) PM_SHARE[$a]=1 ;;
-            B) PM_ON[$a$'\x1f'$b]="$c"; PM_G[$a$'\x1f'$b]="$d" ;;
+            B) PM_ON[$a$'\x1f'$b]="$c"; PM_G[$a$'\x1f'$b]="$d"; PM_ID[$a$'\x1f'$b]="$e" ;;
+            F) PM_S[$a$'\x1f'$b]+="$c"$'\n' ;;
             P) PM_PATH[$a]+="$b"$'\n' ;;
-            D) PM_DS[$a]="$b"$'\x1f'"$c"$'\x1f'"$d" ;;
+            D) PM_DS[$a]="$b"$'\x1f'"$c"$'\x1f'"$d"$'\x1f'"$e" ;;
             A) PM_ACC[$a]="$b" ;;
             C) PM_COPY[$a]="$b" ;;
         esac
     done <<<"$out"
-    return 0
-}
-
-# parts_sign_keep - our memory with another sign than today's (a new flash drive or mainboard): today's at once, not only at
-#   the end of a run that may end early (the backup place away, no room) - the other one may be next
-parts_sign_keep() {
-    local tmp="$UB_STATE/.parts.json.$$"
-    [[ "$PM_STATE" == "ours" && "$PM_SIGN" != "$PS_FLASH|$PS_HW" ]] || return 0
-    if jq -c --arg flash "$PS_FLASH" --arg hw "$PS_HW" '.sign = {flash: $flash, hw: $hw}' "$PARTS_FILE" >"$tmp" 2>/dev/null && [[ -s "$tmp" ]]; then
-        chmod 600 "$tmp"; mv -f "$tmp" "$PARTS_FILE"
-    fi
-    rm -f "$tmp"
     return 0
 }
 
@@ -175,15 +135,43 @@ parts_filled() {
 }
 # parts_skip <base> -> 0 when it sleeps and the run must not wake it (asleep_pools = skip)
 parts_skip() { [[ "${ASLEEP_POOLS:-wake}" == "skip" ]] && ub_base_sleeps "$1"; }
-# parts_here <share> <folder> [without this base] [wake] -> 0 when a pool or disk that is here has something there (one
-#   that sleeps is looked at only with wake)
+# parts_here <share> <folder> -> 0 when a pool or disk that is here has something there (the page's own look wakes none)
 parts_here() {
     local b
     for b in "${INV_BASES[@]}"; do
-        [[ "$b" == "${3:-}" ]] && continue
-        [[ -z "${4:-}" || "${UB_MODE:-}" == "part_look" ]] && ub_base_sleeps "$b" && continue
+        [[ "${UB_MODE:-}" == "part_look" ]] && ub_base_sleeps "$b" && continue
         parts_filled "${INV_BASE_PATH[$b]}/$1${2:+/$2}" && return 0
     done
+    return 1
+}
+# parts_read <base> <path in it> -> 0 when it can be read, or surely isn't there (never for a disk that gives errors)
+parts_read() {
+    local r="${INV_BASE_PATH[$1]}"
+    if [[ -e "$r/$2" ]]; then r="$r/$2"; fi
+    ls -A -- "$r" >/dev/null 2>&1
+}
+# parts_id <base> -> PID: what tells a pool or disk from another one of the same name ('' = not known): the ZFS pool's guid (its
+#   topmost dataset's), else the file system's UUID. Asked of one that is awake only
+declare -gA PARTS_ID=()
+parts_id() {
+    local src="${INV_BASE_SRC[$1]:-}"
+    if [[ -z "${PARTS_ID[$1]+x}" ]]; then
+        if [[ "${INV_BASE_FS[$1]:-}" == "zfs" ]]; then PARTS_ID[$1]="${ZDS_GUID[$src]:-}"
+        else PARTS_ID[$1]="$(timeout 10 blkid -o value -s UUID -- "$src" 2>/dev/null)"; fi
+        [[ "${PARTS_ID[$1]}" =~ ^[A-Za-z0-9-]+$ ]] || PARTS_ID[$1]=""
+    fi
+    PID="${PARTS_ID[$1]}"
+}
+# parts_new <share> <base> -> 0 when that is another pool or disk of the same name, not filled again: not every noted file is there
+#   (some prove nothing, a restore may be going on)
+parts_new() {
+    local k="$1"$'\x1f'"$2" f
+    [[ -n "${PM_ID[$k]:-}" ]] || return 1
+    parts_id "$2"; [[ -n "$PID" && "$PID" != "${PM_ID[$k]}" ]] || return 1
+    [[ -n "${PM_S[$k]:-}" ]] || { ! parts_filled "${INV_BASE_PATH[$2]}/$1"; return; }
+    while IFS= read -r f; do
+        [[ -z "$f" || -e "${INV_BASE_PATH[$2]}/$1/$f" || -L "${INV_BASE_PATH[$2]}/$1/$f" ]] || return 0
+    done <<<"${PM_S[$k]}"
     return 1
 }
 
@@ -304,22 +292,14 @@ parts_add() { # parts_add <key> <kind> <why> <name> <share> <base> <folder>
 #   own dataset isn't mounted doesn't lie in the empty folder that shows there, one wholly away stays a share. Reads only;
 #   in a normal night one jq call and one find
 parts_look() {
-    local s b k ds l p g id src why t n f sh rel top cover own
+    local s b k ds l p g id src why t n f sh rel top cover own on
     local -a paths=() excl=() locs=() keys=()
-    local -A cand=() off=() md=()
-    PART_LIST=(); PART_KIND=(); PART_WHY=(); PART_NAME=(); PART_IN=(); PART_OK=(); PART_SHARE=(); PART_ITEM=(); PART_SRC=(); PART_PKG=()
-    PARTS_FOREIGN=""; PARTS_COPY=()
+    local -A cand=() off=() md=() dg=() have=() pool=()
+    PART_LIST=(); PART_KIND=(); PART_WHY=(); PART_NAME=(); PART_IN=(); PART_OK=(); PART_DS=(); PART_SHARE=(); PART_ITEM=(); PART_SRC=(); PART_PKG=()
+    PARTS_COPY=(); PARTS_ID=()
     parts_load
     parts_unmounted
     while IFS= read -r s; do [[ -n "$s" ]] && share_name_ok "$s" && md[$s]="$(share_mode "$s")"; done < <(cfg_names share)
-    if [[ "$PM_STATE" == "foreign" ]]; then
-        # said only when something of it isn't here - once, this run writes its own memory
-        for k in "${!PM_ON[@]}"; do
-            s="${k%$'\x1f'*}"; b="${k#*$'\x1f'}"
-            [[ "${md[$s]:-off}" != "off" && -z "${INV_BASE_PATH[$b]:-}" && ", $PARTS_FOREIGN, " != *", $b, "* ]] && PARTS_FOREIGN+="${PARTS_FOREIGN:+, }$b"
-        done
-        PM_SHARE=(); PM_ON=(); PM_G=(); PM_PATH=(); PM_DS=(); PM_ACC=(); PM_COPY=()
-    fi
 
     # --- pools and disks
     for k in "${!PM_ON[@]}"; do
@@ -327,7 +307,9 @@ parts_look() {
         [[ "${md[$s]:-off}" != "off" ]] || continue
         if [[ -z "${INV_BASE_PATH[$b]:-}" ]]; then
             parts_renamed "$s" "$b" || parts_add "base:$b" base "$(parts_why "$b")" "$b" "$s" "$b" ""
-        elif ! ub_base_sleeps "$b"; then paths+=( "${INV_BASE_PATH[$b]}/$s" ); fi
+        elif ! ub_base_sleeps "$b"; then
+            if parts_new "$s" "$b"; then parts_add "base:$b" base new "$b" "$s" "$b" ""; else paths+=( "${INV_BASE_PATH[$b]}/$s" ); fi
+        fi
     done
     if (( ${#paths[@]} )) && ! find "${paths[@]}" -maxdepth 0 -empty >/dev/null 2>&1; then
         for p in "${paths[@]}"; do
@@ -335,19 +317,23 @@ parts_look() {
             parts_unreadable "$s" "$b" && parts_add "base:$b" base unreadable "$b" "$s" "$b" ""
         done
     fi
-    # no memory of the share on this server (the first run after the update): where settings.ini says it lay
-    if [[ "$PM_STATE" != "foreign" ]]; then
-        for s in "${!md[@]}"; do
-            [[ -z "${PM_SHARE[$s]:-}" && "${md[$s]}" != "off" ]] || continue
-            IFS=',' read -r -a locs <<<"$(parts_cfg "share|$s|locations")"
-            for b in "${locs[@]}"; do
-                b="${b//[[:space:]]/}"
-                [[ "$b" =~ ^[A-Za-z0-9._-]+$ && -z "${INV_BASE_PATH[$b]:-}" ]] && parts_assigned "$b" && parts_add "base:$b" base "$(parts_why "$b")" "$b" "$s" "$b" ""
-            done
+    # no notes of the share (the first run after the update): where settings.ini says it lay
+    for s in "${!md[@]}"; do
+        [[ -z "${PM_SHARE[$s]:-}" && "${md[$s]}" != "off" ]] || continue
+        IFS=',' read -r -a locs <<<"$(parts_cfg "share|$s|locations")"
+        for b in "${locs[@]}"; do
+            b="${b//[[:space:]]/}"
+            [[ "$b" =~ ^[A-Za-z0-9._-]+$ && -z "${INV_BASE_PATH[$b]:-}" ]] && parts_assigned "$b" && parts_add "base:$b" base "$(parts_why "$b")" "$b" "$s" "$b" ""
         done
-    fi
+    done
 
-    # --- datasets here but not mounted
+    # --- datasets not mounted: here, or noted and of a pool that isn't imported (one whose pool is here was destroyed)
+    for ds in "${!ZDS_GUID[@]}"; do have[${ZDS_GUID[$ds]:-x}]=1; pool[${ds%%/*}]=1; done
+    for g in "${!PM_DS[@]}"; do
+        IFS=$'\x1f' read -r ds s rel on <<<"${PM_DS[$g]}"
+        [[ -n "$on" && -n "${INV_BASE_PATH[$on]:-}" && -z "${have[$g]:-}" && -z "${pool[${ds%%/*}]:-}" ]] || continue
+        PART_AWAY[$ds]="${INV_BASE_PATH[$on]}/$s${rel:+/$rel}"; dg[$ds]="$g"
+    done
     if (( ${#PART_AWAY[@]} )); then
         for n in "${VM_NAMES[@]}"; do            # a VM left out of the snapshots: its folder is nobody's loss
             [[ "$(vm_mode "$n")" == "off" ]] || continue
@@ -361,7 +347,7 @@ parts_look() {
             mapfile -t excl < <(cfg_list "share|$s|exclude_dataset")
             in_list "$ds" "${excl[@]}" || _parent_excluded "$ds" "${excl[@]}" && continue
             [[ -n "$rel" && ( -n "${off[${PART_AWAY[$ds]}]:-}" || -n "${off[$UB_MNT/user/$s/$rel]:-}" ) ]] && continue
-            g="${ZDS_GUID[$ds]:-}"; [[ "$g" =~ ^[0-9]+$ ]] || continue
+            g="${dg[$ds]:-${ZDS_GUID[$ds]:-}}"; [[ "$g" =~ ^[0-9]+$ ]] || continue
             # backed up before? the memory, the share's id, or a snapshot of the engine's on it
             if [[ -z "${PM_DS[$g]:-}" && "$(parts_cfg "share|$s|id")" != "zfs:$g" ]]; then
                 parts_copy "$ds" && continue
@@ -371,16 +357,18 @@ parts_look() {
                     parts_copy "$ds" "${own##*$'\n'}" && continue
                 fi
             fi
-            cand[$ds]="$s"$'\x1f'"$b"$'\x1f'"$rel"
+            cand[$ds]="$s"$'\x1f'"$b"$'\x1f'"$rel"$'\x1f'"$g"
+            on=""; [[ -n "${dg[$ds]:-}" || "${ds%%/*}" != "${INV_BASE_SRC[$b]%%/*}" ]] && on="$b"
+            PART_DS[$g]="$ds"$'\x1f'"$s"$'\x1f'"$rel"$'\x1f'"$on"
         done
         for ds in "${!cand[@]}"; do
             p="${PART_AWAY[$ds]}"; top=1         # the upmost one is enough
             for k in "${!cand[@]}"; do [[ "$p" == "${PART_AWAY[$k]}/"* ]] && { top=0; break; }; done
             (( top )) || continue
-            IFS=$'\x1f' read -r s b rel <<<"${cand[$ds]}"
-            k="ds:${ZDS_GUID[$ds]}"
+            IFS=$'\x1f' read -r s b rel g <<<"${cand[$ds]}"
+            k="ds:$g"
             [[ -n "${PM_ACC[$k]:-}" ]] && PART_OK[$k]=1
-            why=unmounted; [[ "${ZDS_KEY[$ds]:-}" == "unavailable" ]] && why=locked
+            why=unmounted; [[ "${ZDS_KEY[$ds]:-}" == "unavailable" ]] && why=locked; [[ -n "${dg[$ds]:-}" ]] && why=gone
             parts_add "$k" ds "$why" "$ds" "$s" "$b" "$rel"
         done
     fi
@@ -448,7 +436,8 @@ parts_unlist() {
 }
 
 # parts_touch <path> [key] -> 0 when what lay at that path (/mnt/user/... or /mnt/<pool>/...) is on a missing part (held, not
-#   accepted; only that one with a key): PT_KEY. Known from the memory's paths; without: nothing of it is here now
+#   accepted; only that one with a key): PT_KEY. Known from the noted paths; a folder not noted may have lain there (what
+#   another pool has of it now can be what an app made anew), so it counts
 parts_touch() {
     local B S R k s b rel known
     local -a ks=( "${PART_LIST[@]}" )
@@ -461,8 +450,7 @@ parts_touch() {
         while IFS=$'\x1f' read -r s b rel; do
             [[ "$s" == "$S" && ( -z "$B" || "$B" == "$b" ) ]] || continue
             parts_over "$R" "$rel" || continue
-            if [[ -n "$known" ]]; then grep -Fxq -- "$b" <<<"$known" || continue
-            elif [[ -z "$rel" && -n "$R" ]]; then parts_here "$S" "$R" "$b" && continue; fi
+            [[ -z "$known" ]] || grep -Fxq -- "$b" <<<"$known" || continue
             PT_KEY="$k"; return 0
         done <<<"${PART_IN[$k]}"
     done
@@ -487,7 +475,8 @@ parts_text() {
         locked)     t="The encrypted dataset $n is locked, its content can't be read. So not backed up: $of. The earlier backups stay. Unlock it, and the next backup goes on by itself." ;;
         unmounted)  t="The dataset $n is not mounted, its content isn't there. So not backed up: $of. The earlier backups stay. Mount it, and the next backup goes on by itself." ;;
         unreadable) t="$n is there but can't be read. So not backed up: $of. The earlier backups stay. Look at it on Unraid's page Main. Once it can be read again, the next backup goes on by itself." ;;
-        *)          t="$n is missing, and files of these were on it: $of. So they aren't backed up; the earlier backups stay. Once $n is back, the next backup goes on by itself. If you removed or renamed $n, or moved the files, say so on Mr. Backupsy's page («That's intended…»)." ;;
+        new)        t="$n is another one than before, and not all files are on it that were on the old one, of: $of. So they aren't backed up; the earlier backups stay. Bring the files back onto $n, and the next backup goes on by itself. If you don't need them there any more, say so on Mr. Backupsy's page («That's intended…»)." ;;
+        *)          t="$n is missing, and files of these were on it: $of. So they aren't backed up; the earlier backups stay. Once $n is back, the next backup goes on by itself. Not coming back (removed, renamed, a new server)? Bring back first what you still need of it, then say so on Mr. Backupsy's page («That's intended…»)." ;;
     esac
     printf '%s' "$t"
 }
@@ -504,7 +493,7 @@ parts_place() {
     done
     parts_touch "$UB_MNT/user/$DUMPS_SHARE/$(dumps_rel)" || return 1
     [[ "${PART_KIND[$PT_KEY]}" == "ds" ]] && return 0
-    ! parts_here "$DUMPS_SHARE" "$(dumps_rel)" "" wake       # the place's pool is woken by every run
+    ! parts_here "$DUMPS_SHARE" "$(dumps_rel)"               # the place's pool is woken by every run
 }
 
 # parts_held_write - state/parts-held.json for the page; none held: no file
@@ -551,12 +540,8 @@ parts_say() {
     for k in "${PART_LIST[@]}"; do
         err_code "part_${PART_WHY[$k]}" "$(parts_text "$k")" sources="$(parts_names "$k")" part="${PART_NAME[$k]}" key="$k"
     done
-    for k in "${!PART_OK[@]}"; do log "  ${PART_NAME[$k]} is not mounted - you said that's intended: the backup goes on without it (until it is mounted again)"; done
-    if [[ -n "$PARTS_FOREIGN" && "${UB_MODE:-backup}" == "backup" ]]; then
-        warn_code part_other_server "The backup's notes were written on another server and name pools or disks that aren't here: $PARTS_FOREIGN - the backup goes on with what is here, from now on with notes of its own" parts="$PARTS_FOREIGN"
-    fi
+    for k in "${!PART_OK[@]}"; do log "  ${PART_NAME[$k]} is not mounted - you said that's intended: the backup goes on without it (until a run finds it mounted)"; done
     if [[ "${DRY:-0}" != "1" ]] && [[ "${UB_MODE:-}" == "backup" || "${UB_MODE:-}" == "check" ]]; then parts_held_write; fi
-    [[ "${UB_MODE:-}" == "backup" && "${DRY:-0}" != "1" ]] && parts_sign_keep
     if [[ "${UB_MODE:-}" == "backup" ]] && parts_place; then
         die_code place_part_missing "The backup place '$DUMPS_SHARE' isn't there: ${PART_NAME[$PT_KEY]} is missing or not mounted - nothing was stopped, nothing backed up. Bring it back, or choose another place in Mr. Backupsy's setup" \
             share="$DUMPS_SHARE" part="${PART_NAME[$PT_KEY]}"
@@ -615,6 +600,25 @@ parts_unit() {
     return 1
 }
 
+# parts_keep -> PK_DS (datasets), PK_BASE (btrfs pools and disks) whose snapshots stay this run: everything of a share a part of
+#   which is held - the part that is here may have what the mover took to the other one since. btrfs snapshots hold a whole disk
+declare -gA PK_DS=() PK_BASE=()
+parts_keep() {
+    local k s b m ds
+    PK_DS=(); PK_BASE=()
+    for k in "${PART_LIST[@]}"; do
+        while IFS=$'\x1f' read -r s _; do
+            [[ -n "$s" ]] || continue
+            while IFS='|' read -r b m ds _; do
+                case "$m" in zfs) PK_DS[$ds]=1 ;; btrfs) PK_BASE[$b]=1 ;; esac
+            done <<<"${INV_LOCS[$s]:-}"
+            while IFS='|' read -r _ ds _; do [[ -n "$ds" ]] && PK_DS[$ds]=1; done <<<"${INV_CHILDREN[$s]:-}"
+        done <<<"${PART_IN[$k]}"
+    done
+    for ds in "${!PART_AWAY[@]}"; do PK_DS[$ds]=1; done      # not mounted: no new snapshot, the old ones stay
+    return 0
+}
+
 # parts_local -> lines "share:<s><US>skipped<US>part_missing" for results.json (results_local_json), every held share
 parts_local() {
     local s
@@ -657,63 +661,116 @@ parts_pkg_keep() {
 }
 
 # --- the memory written -------------------------------------------------------
-# parts_files <share> <base> -> PN (entries at its top), 1 when no file lies there (nothing the engine writes itself counts).
-#   Looks only at that pool or disk
+# parts_files <share> <base> -> 0: files of the share lie there (PN entries at its top; nothing the engine writes itself counts),
+#   1: surely none, 2: not known (an error, too slow). Looks only at that pool or disk
 parts_files() {
-    local p="${INV_BASE_PATH[$2]}/$1" x
+    local p="${INV_BASE_PATH[$2]}/$1" x rc
     local -a all=()
     PN=0
+    [[ -d "$p" ]] || { parts_read "$2" "$1" && return 1; return 2; }
     mapfile -d '' -t all < <(find "$p" -mindepth 1 -maxdepth 1 -printf '%f\0' 2>/dev/null)
+    wait $! || return 2
     for x in "${all[@]}"; do
         [[ "$x" == .zfs || "$x" == lost+found || "$x" == "$UB_INSIDE_DIR"* ]] || ub_storeroom "$x" || PN=$((PN+1))
     done
-    (( PN > 0 )) && [[ -n "$(timeout 20 find "$p" -name "$UB_INSIDE_DIR*" -prune -o -type f -print -quit 2>/dev/null)" ]]
+    (( PN > 0 )) || return 1
+    x="$(timeout 20 find "$p" -name "$UB_INSIDE_DIR*" -prune -o -type f -print -quit 2>/dev/null)"; rc=$?
+    [[ -n "$x" ]] && return 0
+    (( rc == 0 )) && return 1
+    return 2
+}
+# parts_some <folder> -> PS: up to 8 of its files, spread over the first level with more than one entry (a restore that goes on in
+#   the order of the names has the last one last). Only names, no command
+parts_some() {
+    local p="$1" x d n i
+    local -a e=() at=()
+    PS=()
+    for (( d = 0; d < 12; d++ )); do
+        e=( "$p"/* )
+        [[ ${#e[@]} -eq 1 && -d "${e[0]}" && ! -L "${e[0]}" ]] || break
+        p="${e[0]}"
+    done
+    n=${#e[@]}
+    for (( i = 0; i < 8 && i < n; i++ )); do
+        if (( n > 8 )); then x="${e[i * (n - 1) / 7]}"; else x="${e[i]}"; fi
+        for (( d = 0; d < 12; d++ )); do
+            [[ -d "$x" && ! -L "$x" ]] || break
+            at=( "$x"/* ); x="${at[0]}"
+        done
+        [[ -f "$x" && "$x" != *[[:cntrl:]]* ]] && PS+=( "${x#"$1"/}" )
+    done
+    return 0
 }
 
 # parts_remember - state/parts.json from what is here now (a real run, after the snapshots and the restart; again at its
-#   end when a disk slept the first time and Kopia has read it since). What is held keeps what was noted of it, and so does
-#   a pool or disk that sleeps: nothing is woken for this
+#   end when a disk slept the first time and Kopia has read it since). The kernel's table is read anew: a pool, disk or dataset
+#   that dropped out since the inventory keeps its note, like what is held, what sleeps and what gives an error
 declare -gA PARTS_SLEPT=()
 parts_remember() {
-    local s b m ds sub k c l g mp src r x t n f tmp="$UB_STATE/.parts.json.$$"
-    local -A slept=() held=() path=() old=()
+    local s b m ds sub k c l g mp src r x t n f on rc tmp="$UB_STATE/.parts.json.$$"
+    local -A slept=() held=() path=() old=() here=() mnt=() loc=() have=()
     local -a lines=()
     parts_load
-    if [[ "$PM_STATE" == "foreign" ]]; then PM_SHARE=(); PM_ON=(); PM_G=(); PM_PATH=(); PM_DS=(); PM_ACC=(); PM_COPY=(); fi
-    for b in "${INV_BASES[@]}"; do ub_base_asleep "$b" && slept[$b]=1; done
+    mounts_load
+    for x in "${!MT_SOURCE[@]}"; do [[ "${MT_FSTYPE[$x]}" == "zfs" ]] && mnt[${MT_SOURCE[$x]}]=1; done
+    for b in "${INV_BASES[@]}"; do
+        x="${MT_SET[${INV_BASE_PATH[$b]}]:-}"
+        [[ -n "$x" && "${MT_SOURCE[$x]}" == "${INV_BASE_SRC[$b]}" ]] && here[$b]=1
+        ub_base_asleep "$b" && slept[$b]=1
+    done
     for k in "${PART_LIST[@]}"; do
         while IFS=$'\x1f' read -r s b r; do [[ -n "$s" && -z "$r" ]] && held[$s$'\x1f'$b]=1; done <<<"${PART_IN[$k]}"
     done
-    note_old() { # <share> <base> - as it was noted; never noted: only that it belongs there
-        local k="$1"$'\x1f'"$2"
-        lines+=( "B"$'\x1f'"$k"$'\x1f'"${PM_ON[$k]:--1}"$'\x1f'"${PM_G[$k]:-}" )
+    note_old() { # <share> <base> - as it was noted; never noted: only that something of it may lie there
+        local k="$1"$'\x1f'"$2" f
+        lines+=( "B"$'\x1f'"$k"$'\x1f'"${PM_ON[$k]:--1}"$'\x1f'"${PM_G[$k]:-}"$'\x1f'"${PM_ID[$k]:-}" )
+        while IFS= read -r f; do [[ -n "$f" ]] && lines+=( "F"$'\x1f'"$k"$'\x1f'"$f" ); done <<<"${PM_S[$k]:-}"
+    }
+    note_ds() { # <dataset> <share> <folder> <pool or disk it is mounted into>
+        local on="" g="${ZDS_GUID[$1]:-}"
+        [[ "$g" =~ ^[0-9]+$ ]] || return 0
+        [[ "${1%%/*}" == "${INV_BASE_SRC[$4]%%/*}" ]] || on="$4"
+        lines+=( "D"$'\x1f'"$g"$'\x1f'"$1"$'\x1f'"$2"$'\x1f'"$3"$'\x1f'"$on" )
     }
     while IFS= read -r s; do
         [[ -n "$s" && "$(share_mode "$s")" != "off" ]] && share_name_ok "$s" || continue
         in_list "$s" "${PLAN_DELETED[@]}" && continue
         lines+=( "S"$'\x1f'"$s" )
-        for k in "${!held[@]}"; do [[ "${k%%$'\x1f'*}" == "$s" ]] && note_old "$s" "${k#*$'\x1f'}"; done
+        # where it lies, where it was noted, where something of it is held
+        loc=()
+        for k in "${!PM_ON[@]}" "${!held[@]}"; do [[ "${k%%$'\x1f'*}" == "$s" ]] && loc[${k#*$'\x1f'}]="-"; done
         while IFS='|' read -r b m ds sub; do
-            [[ -n "$b" && -z "${held[$s$'\x1f'$b]:-}" ]] || continue
-            g=""; [[ "$m" == "zfs" && -z "$sub" ]] && { g="${ZDS_GUID[$ds]:-}"; [[ "$g" =~ ^[0-9]+$ ]] && lines+=( "D"$'\x1f'"$g"$'\x1f'"$ds"$'\x1f'"$s"$'\x1f' ) || g=""; }
-            if [[ -n "${slept[$b]:-}" ]]; then
-                [[ -n "${PM_ON[$s$'\x1f'$b]:-}" ]] && note_old "$s" "$b"
-                continue
-            fi
-            parts_files "$s" "$b" || continue
-            lines+=( "B"$'\x1f'"$s"$'\x1f'"$b"$'\x1f'"$PN"$'\x1f'"$g" )
+            [[ -n "$b" ]] || continue
+            loc[$b]="-"; [[ "$m" == "zfs" && -z "$sub" ]] && loc[$b]="$ds"
         done <<<"${INV_LOCS[$s]:-}"
+        for b in "${!loc[@]}"; do
+            ds="${loc[$b]}"; g=""
+            [[ "$ds" != "-" ]] && { g="${ZDS_GUID[$ds]:-}"; note_ds "$ds" "$s" "" "$b"; }
+            if [[ -n "${held[$s$'\x1f'$b]:-}" ]]; then note_old "$s" "$b"; continue; fi
+            [[ -n "${INV_BASE_PATH[$b]:-}" ]] || continue            # not here and not held: the pool was renamed
+            if [[ -z "${here[$b]:-}" || -n "${slept[$b]:-}" || ( "$ds" != "-" && -z "${mnt[$ds]:-}" ) ]]; then note_old "$s" "$b"; continue; fi
+            parts_files "$s" "$b"; rc=$?
+            case "$rc" in
+                0) parts_id "$b"; parts_some "${INV_BASE_PATH[$b]}/$s"
+                   lines+=( "B"$'\x1f'"$s"$'\x1f'"$b"$'\x1f'"$PN"$'\x1f'"$g"$'\x1f'"$PID" )
+                   for x in "${PS[@]}"; do lines+=( "F"$'\x1f'"$s"$'\x1f'"$b"$'\x1f'"$x" ); done ;;
+                2) note_old "$s" "$b" ;;
+            esac
+        done
         while IFS='|' read -r b ds mp; do
-            [[ -n "$ds" && "${ZDS_GUID[$ds]:-}" =~ ^[0-9]+$ ]] && lines+=( "D"$'\x1f'"${ZDS_GUID[$ds]}"$'\x1f'"$ds"$'\x1f'"$s"$'\x1f'"${mp#"${INV_BASE_PATH[$b]}/$s/"}" )
+            [[ -n "$ds" ]] && note_ds "$ds" "$s" "${mp#"${INV_BASE_PATH[$b]}/$s/"}" "$b"
         done < <(plan_children "$s")
     done < <(cfg_names share)
-    for k in "${!PART_KIND[@]}"; do
-        [[ "${PART_KIND[$k]}" == "ds" ]] || continue
-        IFS=$'\x1f' read -r s b r <<<"${PART_IN[$k]%%$'\n'*}"
+    for g in "${!PART_DS[@]}"; do
         # a copy held because its original isn't mounted stays noted as a copy: the original back, it is one again
-        if [[ -n "${PM_COPY[${k#ds:}]:-}" ]]; then lines+=( "C"$'\x1f'"${k#ds:}"$'\x1f'"${PM_COPY[${k#ds:}]}" )
-        else lines+=( "D"$'\x1f'"${k#ds:}"$'\x1f'"${PART_NAME[$k]}"$'\x1f'"$s"$'\x1f'"$r" ); fi
-        [[ -n "${PART_OK[$k]:-}" ]] && lines+=( "A"$'\x1f'"$k"$'\x1f'"${PM_ACC[$k]:-0}" )
+        if [[ -n "${PM_COPY[$g]:-}" ]]; then lines+=( "C"$'\x1f'"$g"$'\x1f'"${PM_COPY[$g]}" ); else lines+=( "D"$'\x1f'"$g"$'\x1f'"${PART_DS[$g]}" ); fi
+        [[ -n "${PART_OK[ds:$g]:-}" ]] && lines+=( "A"$'\x1f'"ds:$g"$'\x1f'"${PM_ACC[ds:$g]:-0}" )
+    done
+    # noted, its pool not imported: nobody knows - the note stays (first, what was found now is written over it)
+    for ds in "${!ZDS_GUID[@]}"; do have[${ds%%/*}]=1; done
+    for g in "${!PM_DS[@]}"; do
+        IFS=$'\x1f' read -r ds s _ <<<"${PM_DS[$g]}"
+        [[ -z "${have[${ds%%/*}]:-}" && "$(share_mode "$s")" != "off" ]] && lines=( "D"$'\x1f'"$g"$'\x1f'"${PM_DS[$g]}" "${lines[@]}" )
     done
     for g in "${!PARTS_COPY[@]}"; do lines+=( "C"$'\x1f'"$g"$'\x1f'"${PARTS_COPY[$g]}" ); done
     # the folders of apps and VMs with a source of their own, what parts_pkgs asks for, the backup place
@@ -737,23 +794,26 @@ parts_remember() {
         s="${r%%/*}"; x=""; [[ "$r" == */* ]] && x="${r#*/}"
         old=(); while IFS= read -r b; do [[ -n "$b" ]] && old[$b]=1; done <<<"${PM_PATH[$r]:-}"
         for b in "${INV_BASES[@]}"; do
-            if [[ -n "${slept[$b]:-}" ]]; then [[ -n "${old[$b]:-}" ]] && lines+=( "P"$'\x1f'"$r"$'\x1f'"$b" )
-            elif parts_filled "${INV_BASE_PATH[$b]}/$r" || { [[ -n "${old[$b]:-}" ]] && parts_touch "${INV_BASE_PATH[$b]}/$r"; }; then lines+=( "P"$'\x1f'"$r"$'\x1f'"$b" ); fi
+            if [[ -n "${slept[$b]:-}" || -z "${here[$b]:-}" ]]; then x="${old[$b]:-}"
+            elif parts_filled "${INV_BASE_PATH[$b]}/$r"; then x=1
+            else x=""; [[ -n "${old[$b]:-}" ]] && { parts_touch "${INV_BASE_PATH[$b]}/$r" || ! parts_read "$b" "$r"; } && x=1; fi
+            [[ -n "$x" ]] && lines+=( "P"$'\x1f'"$r"$'\x1f'"$b" )
         done
-        for b in "${!old[@]}"; do            # on a pool or disk that is away and held
-            [[ -z "${INV_BASE_PATH[$b]:-}" && -n "${held[$s$'\x1f'$b]:-}" ]] && lines+=( "P"$'\x1f'"$r"$'\x1f'"$b" )
+        for k in "${!held[@]}"; do           # on a pool or disk that is away; a folder not noted before may have lain there
+            b="${k#*$'\x1f'}"
+            [[ "${k%%$'\x1f'*}" == "$s" && -z "${INV_BASE_PATH[$b]:-}" && ( -n "${old[$b]:-}" || -z "${PM_PATH[$r]:-}" ) ]] && lines+=( "P"$'\x1f'"$r"$'\x1f'"$b" )
         done
     done
-    unset -f note_old
-    parts_sign
-    if printf '%s\n' "${lines[@]}" | jq -Rnc --arg flash "$PS_FLASH" --arg hw "$PS_HW" --arg run "${TS:-}" --argjson time "$(date +%s)" '
+    unset -f note_old note_ds
+    if printf '%s\n' "${lines[@]}" | jq -Rnc --arg run "${TS:-}" --argjson time "$(date +%s)" '
             def n: tonumber? // 0;
             reduce (inputs | select(length > 0) | split("\u001f")) as $l
-              ({v: 1, run: $run, time: $time, sign: {flash: $flash, hw: $hw}, shares: {}, paths: {}, ds: {}, accepted: {}, copies: {}};
+              ({v: 1, run: $run, time: $time, shares: {}, paths: {}, ds: {}, accepted: {}, copies: {}};
                if   $l[0] == "S" then .shares[$l[1]] = {on: {}}
-               elif $l[0] == "B" then .shares[$l[1]].on[$l[2]] = {n: ($l[3] | n), g: $l[4]}
+               elif $l[0] == "B" then .shares[$l[1]].on[$l[2]] = {n: ($l[3] | n), g: $l[4], id: $l[5], s: []}
+               elif $l[0] == "F" then .shares[$l[1]].on[$l[2]].s += [$l[3]]
                elif $l[0] == "P" then .paths[$l[1]] += [$l[2]]
-               elif $l[0] == "D" then .ds[$l[1]] = {name: $l[2], share: $l[3], rel: $l[4]}
+               elif $l[0] == "D" then .ds[$l[1]] = {name: $l[2], share: $l[3], rel: $l[4], on: $l[5]}
                elif $l[0] == "A" then .accepted[$l[1]] = ($l[2] | n)
                elif $l[0] == "C" then .copies[$l[1]] = $l[2]
                else . end)' >"$tmp" 2>/dev/null && [[ -s "$tmp" ]]; then
@@ -784,19 +844,18 @@ parts_net() {
 }
 
 # parts_accept <key> (backup.sh --part-accept, behind the lock): «that's intended» - only for a part that is missing now.
-#   A pool or disk: forgotten (it is noted again once files are found there); a dataset: accepted until it is mounted again
+#   A pool or disk: forgotten (it is noted again once files are found there); a dataset: accepted until a run finds it mounted
 parts_accept() {
-    local key="$1" tmp="$UB_STATE/.parts.json.$$" cur="" s
+    local key="$1" tmp="$UB_STATE/.parts.json.$$" cur=/dev/null s
     local -a k=()
     # it is back, or nothing that is backed up needs it any more: the page's file says so from now on
     in_list "$key" "${PART_LIST[@]}" || { parts_held_write; jq -nc '{ok: false, why: "not_missing"}'; return 0; }
     if [[ "${PART_KIND[$key]}" == "ds" ]] && parts_place && [[ "$PT_KEY" == "$key" ]]; then jq -nc '{ok: false, why: "place"}'; return 0; fi
     if [[ "${PART_WHY[$key]}" == "unreadable" ]]; then jq -nc '{ok: false, why: "unreadable"}'; return 0; fi     # nobody means a read error
-    [[ "$PM_STATE" == "ours" ]] && cur="$(jq -c 'select(type == "object" and .v == 1)' "$PARTS_FILE" 2>/dev/null)"
-    [[ -n "$cur" ]] || cur="$(jq -nc --arg f "$PS_FLASH" --arg h "$PS_HW" --argjson t "$(date +%s)" '{v: 1, run: "", time: $t, sign: {flash: $f, hw: $h}, shares: {}, paths: {}, ds: {}, accepted: {}}')"
+    [[ "$PM_STATE" == "ours" ]] && cur="$PARTS_FILE"
     if while IFS=$'\x1f' read -r s _; do if [[ -n "$s" ]]; then printf '%s\n' "$s"; fi; done <<<"${PART_IN[$key]}" \
-        | jq -Rnc --argjson cur "$cur" --arg key "$key" --argjson now "$(date +%s)" '[inputs | select(length > 0)] as $sh
-            | ($key | sub("^[a-z]+:"; "")) as $n | $cur
+        | jq -Rnc --slurpfile cur "$cur" --arg key "$key" --argjson now "$(date +%s)" '[inputs | select(length > 0)] as $sh
+            | ($key | sub("^[a-z]+:"; "")) as $n | ($cur[0] // {v: 1, run: "", time: $now, shares: {}, paths: {}, ds: {}, accepted: {}, copies: {}})
             | if ($key | startswith("ds:")) then .accepted[$key] = $now
               else .shares |= with_entries(.value.on |= ((. // {}) | del(.[$n])))
                  | .paths |= ((. // {}) | map_values(map(select(. != $n))) | with_entries(select(.value | length > 0)))
@@ -821,7 +880,8 @@ parts_relook() {
     was="$(stat -c '%i %Y' -- "$PARTS_HELD" 2>/dev/null)"
     mapfile -t old < <(jq -r '.held[]?.key | strings' "$PARTS_HELD" 2>/dev/null)
     (( ${#old[@]} )) || { jq -nc '{ok: true, held: 0, solved: 0}'; return 0; }
-    inv_scan; docker_load; vm_load; parts_look
+    inv_scan; [[ -n "$ZFS_BAD" ]] && { jq -nc '{ok: false, why: "zfs"}'; return 0; }
+    docker_load; vm_load; parts_look
     for k in "${PART_LIST[@]}"; do in_list "$k" "${old[@]}" && l+=( "$k" ); done
     n=$(( ${#old[@]} - ${#l[@]} ))
     if (( n > 0 )); then
@@ -853,6 +913,18 @@ parts_setup_say() {
             part "${PART_NAME[$k]}" sources "$(parts_names "$k")"
     done
     return 0
+}
+# parts_zfs_whole - the setup: no look, no proposal, nothing written from a list of datasets that isn't whole (inv_scan)
+parts_zfs_whole() {
+    [[ -z "$ZFS_BAD" ]] && return 0
+    bad_as zfs_silent "ZFS did not name all datasets of the pool $ZFS_BAD - nothing was changed. Look at the pool (Main, or zpool status), then look again" pool "$ZFS_BAD"
+    exit 1
+}
+# parts_targets -> the shares that go to Kopia and miss a part, one per line: their sources are nobody's leftovers, also when
+#   nothing of them is here and so they aren't in the plan
+parts_targets() {
+    local k s
+    for k in "${!PART_IN[@]}"; do while IFS=$'\x1f' read -r s _; do [[ -n "$s" ]] && printf '%s\n' "$s"; done <<<"${PART_IN[$k]}"; done | LC_ALL=C sort -u
 }
 # parts_render <share> -> 0 when Apply must write its id and locations as they were (a part of it is missing)
 parts_render() { [[ -n "$(old "share|$1|id")$(old "share|$1|locations")" ]] && parts_share_away "$1"; }

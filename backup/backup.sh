@@ -4,10 +4,11 @@
 #   2.87 A source (share, app, VM, backup place) of which a part isn't there tonight - a dataset locked or not mounted, a
 #        pool or disk away - is recognised before the upload (lib/parts.sh; state/parts.json, the notes of what lies where):
 #        not uploaded, not sent to a partner, its older states not thinned, its app's package left as it was, an error that
-#        names it and why (part_locked, part_unmounted, part_gone, part_unreadable); up to 2.86 the run backed up the empty
-#        folder, said ok, and the good states aged out behind it. Everything else goes on; the part back, the next run goes
-#        on by itself. Gone for good: --part-accept. The backup place itself: the run ends before anything is stopped
-#        (place_part_missing). Nothing is written below a dataset that isn't mounted
+#        names it and why (part_locked, part_unmounted, part_gone, part_new, part_unreadable); up to 2.86 the run backed up
+#        the empty folder, said ok, and the good states aged out behind it. Everything else goes on; the part back, the next
+#        run goes on by itself. Gone for good: --part-accept. The backup place itself: the run ends before anything is
+#        stopped (place_part_missing), also when zfs doesn't name every dataset (zfs_silent). Nothing is written below a
+#        dataset that isn't mounted; one inside a share that can't be mounted for the upload keeps the share from going
 #   2.86.2 Fixed (lib/common.sh kopia_derived_ignores): the backup place's Kopia copy left out the packages of apps and VMs
 #        with a source of their own - on a new server Mr. Restori, who knows only what he finds in the place, didn't list
 #        them. They go with the place too now (Kopia stores the same content once), except for what the item's own rules,
@@ -635,7 +636,8 @@ if [[ "$UB_MODE" == "part_accept" ]]; then
     exec 9>>"$UB_STATE/lock"
     flock -n 9 || { jq -nc '{ok: false, why: "busy"}'; exit 0; }
     load_settings >/dev/null 2>&1 || { jq -nc '{ok: false, why: "no_settings"}'; exit 0; }
-    inv_scan; docker_load; vm_load; parts_look
+    inv_scan; [[ -n "$ZFS_BAD" ]] && { jq -nc '{ok: false, why: "zfs"}'; exit 0; }
+    docker_load; vm_load; parts_look
     parts_accept "$PA_KEY"
     exit 0
 fi
@@ -1258,18 +1260,18 @@ mount_location() { # mount_location <share> <location line> <target>
         [[ -d "$src" ]] || return 1
         ro_bind "$src" "$target" || return 1
     fi
-    local cb cds cmp rel base="${INV_BASE_PATH[$b]}/$s"
+    local cb cds cmp rel bad=0 base="${INV_BASE_PATH[$b]}/$s"
     while IFS='|' read -r cb cds cmp; do
         [[ "$cb" == "$b" ]] || continue
         rel="${cmp#"$base"/}"
         if [[ -d "$target/$rel" ]]; then
             mount -t zfs -o ro "$cds@$SNAP_NAME" "$target/$rel" 2>>"$LOG_FILE" \
-                || warn "Child dataset $cds could not be mounted"
+                || { warn "Child dataset $cds could not be mounted"; bad=1; }
         else
-            warn "Child dataset $cds: mount point '$rel' is missing in the snapshot of $s"
+            warn "Child dataset $cds: mount point '$rel' is missing in the snapshot of $s"; bad=1
         fi
     done < <(plan_children "$s")
-    return 0
+    return $bad          # 2.87: never an empty folder in its place - the share isn't uploaded, its earlier states stay
 }
 
 mount_share() { # mount_share <share>
@@ -2988,8 +2990,9 @@ prune_btrfs() {
         [[ -n "${NOT_LOOKED[$b]:-}" ]] && { log "  btrfs $b: asleep - its snapshots wait for a night it is awake"; ST_BTRFS+=( "$b|asleep" ); continue; }   # 2.28
         base="${INV_BASE_PATH[$b]}"; sdir="$base/$BTRFS_SNAP_DIR"
         [[ -d "$sdir" ]] || continue
+        [[ -n "${PK_BASE[$b]:-}" ]] && log "  btrfs $b: a share on it misses a part - its snapshots stay (only the emergency brake releases one)"     # 2.87
         for s in "$sdir"/*/; do
-            [[ -d "$s" ]] || continue
+            [[ -d "$s" && -z "${PK_BASE[$b]:-}" ]] || continue
             name="$(basename "$s")"
             [[ "$name" =~ ^[0-9]{8}-[0-9]{4}$ && "$name" != "$TS" ]] || continue
             if [[ "${name%%-*}" < "$cutoff" ]]; then
@@ -4443,6 +4446,8 @@ if [[ "$UB_MODE" != "check" ]]; then
 fi
 next_phase "inventory"
 inv_scan
+# 2.87: an incomplete list of datasets would take what isn't on it for destroyed - the run ends before anything is stopped or written
+[[ -n "$ZFS_BAD" ]] && die_code zfs_silent "ZFS did not name all datasets of the pool $ZFS_BAD, twice - nothing was stopped, nothing backed up. Look at the pool (Main, or zpool status); once it is well, start the run again. If it stays so, restart the server" pool="$ZFS_BAD"
 docker_load
 vm_load
 parts_look                           # 2.87: a part that was there and isn't tonight - before anything is planned around it
@@ -4959,6 +4964,7 @@ fi
 
 next_phase "cleanup"                 # never prunes while the array is being stopped
 log "Cleaning up ..."
+parts_keep                           # 2.87: of a share that is held nothing is thinned
 if command -v zfs >/dev/null 2>&1; then
     if (( ${#NOT_LOOKED[@]} )); then
         # asleep_pools = skip (2.28): the snapshots of the pools asleep (left out, or asleep and not in the plan) are not
@@ -4974,8 +4980,7 @@ if command -v zfs >/dev/null 2>&1; then
     for ds in "${OWNERS[@]}"; do
         # 2.48: a partner's copy here (the door's retention keeps it) and the storeroom are never thinned by this one
         ub_prune_own "$ds" || continue
-        # 2.87: not mounted, so it gets no new snapshot - its old ones stay (up to 2.86 thinned by the default retention)
-        [[ -n "${PART_AWAY[$ds]:-}" ]] && { log "  $ds is not mounted - its snapshots stay"; continue; }
+        [[ -n "${PK_DS[$ds]:-}" ]] && { log "  $ds: not mounted, or a part of its share is missing - its snapshots stay"; continue; }
         array_stop_check "while pruning"
         prune_zfs "$ds" "${PLAN_ZFS_RET[$ds]:-$ZFS_RETENTION}"
     done

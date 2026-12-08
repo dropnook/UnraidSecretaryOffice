@@ -2571,8 +2571,8 @@ async function partAccept(key) {
   const h = partsHeld().find((x) => x.key === key && x.accept);
   if (!h) { render(); return; }
   const d = Office.dialog({
-    title: T('parts.accept_title', { name: h.name }),
-    body: el('p', '', T(key.startsWith('ds:') ? 'parts.accept_text_ds' : 'parts.accept_text', { name: h.name, sources: h.sources.join(', ') || h.name })),
+    title: T(h.why === 'new' ? 'parts.accept_title_new' : 'parts.accept_title', { name: h.name }),
+    body: el('p', '', T(key.startsWith('ds:') ? 'parts.accept_text_ds' : h.why === 'new' ? 'parts.accept_text_new' : 'parts.accept_text', { name: h.name, sources: h.sources.join(', ') || h.name })),
     buttons: [
       { text: Office.t('common.cancel') },
       { text: T('parts.accept_go'), kind: 'danger', act: async () => {
