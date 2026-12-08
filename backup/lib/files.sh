@@ -936,8 +936,8 @@ files_disks() { local r; r="$(files_ini)" || return 1; awk -F'\037' 'NF && $3 !=
 # disks.ini has a uuid for pools only (a ZFS pool's guid). An array disk's comes from udev's notes in RAM, which wakes nothing; only when there is none from
 # the disk itself, if it is awake. Without an id the name alone counts.
 # WITHOUT THIS FILE (the first time) what Unraid shows must do: mounted, or formatted once (by: status). Never formatted is only what says «no file
-# system» and has no type, and then an array disk whose device (deviceSb) was read and is blank - its missing uuid says nothing -, or a pool without
-# a uuid (and blank, when it names its device). In doubt: formatted once
+# system», has no uuid and whose device (deviceSb) was read and is blank. Its fsType says nothing then: that is what the user chose for it, also before
+# formatting. An array disk without a deviceSb can't be told; a pool without one is new if no type was chosen either. In doubt: formatted once
 UB_FILES_SEEN="$UB_STATE/disks-seen.json"
 UB_DEV="${UB_DEV:-/dev}"; UB_UDEV_DATA="${UB_UDEV_DATA:-/run/udev/data}"
 # files_state_edit <file in state/> <jq program> [jq options] - {v: 1, …} changed in place: one at a time (the office's look has no engine's lock), written beside
@@ -998,7 +998,7 @@ files_fs_id() {
     [[ -n "$1" ]] && tmp="$(mktemp /tmp/uso-disk.XXXXXX)" || return 1
     if [[ "$1" == /* ]]; then ub_left_run 20 "$tmp" _fl_fs_id "$1"; rc=$?
     else ub_left_run 20 "$tmp" zpool get -H -o value guid "$1"; rc=$?; (( rc != 2 )) || rc=1; fi
-    FI="$(head -n 1 "$tmp")"; rm -f -- "$tmp"
+    FI="$(grep -xE '[A-Za-z0-9-]{4,64}' "$tmp" | tail -n 1)"; rm -f -- "$tmp"      # a warning may stand there too
     (( rc == 0 )) && [[ "$FI" =~ ^[A-Za-z0-9-]{4,64}$ ]] && return 0
     FI=""
     (( rc == 2 )) && return 2
@@ -1032,9 +1032,9 @@ files_seen_look() {
                 if [[ -n "$mem" ]]; then                   # a name nobody knows: the filesystem may be known, from another slot
                     [[ -n "$id" || -z "$dev" ]] || { files_udev_id "$UB_DEV/$dev" || [[ "$asleep" == "1" ]] || files_fs_id "$UB_DEV/$dev"; id="$FI"; }
                     [[ -n "$id" && " ${FL_SEEN[*]} " == *" $id "* ]] || continue
-                elif [[ "${st,,}" == *"no file system"* && -z "$id" && ( -z "$ft" || "$ft" == "auto" ) ]]; then
+                elif [[ "${st,,}" == *"no file system"* && -z "$id" ]]; then
                     if [[ -n "$dev" ]]; then files_fs_id "$UB_DEV/$dev"; (( $? != 2 )) || continue; id="$FI"
-                    elif [[ "$t" == "Cache" ]]; then continue; fi
+                    elif [[ "$t" == "Cache" && ( -z "$ft" || "$ft" == "auto" ) ]]; then continue; fi
                 fi ;;
             *)                                             # being started, mounted or formatted: nobody knows yet
                 settled=""

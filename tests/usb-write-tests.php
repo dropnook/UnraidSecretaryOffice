@@ -91,7 +91,7 @@ final class UsbWrite
     }
 
     /**
-     * disks.ini as a real server has it (USOTest4, 2026-12-08): an array disk has a deviceSb and no uuid, a pool a uuid (a ZFS pool's guid), the empty
+     * disks.ini as a real server has it (USOTest4, 2026-12-08): an array disk has a deviceSb and no uuid, a pool both (the uuid: a ZFS pool's guid), the empty
      * second parity says DISK_NP_DSBL. maple mounted, and these as given (name => fsStatus, or ['fsStatus' => ..., further keys; null: not there])
      */
     public function disks(array $more): void
@@ -100,7 +100,7 @@ final class UsbWrite
         foreach (['maple' => 'Mounted'] + $more as $n => $st) {
             $array = (bool) preg_match('/^disk(\d+)$/', $n, $m);
             $keys = ['name' => $n, 'device' => "uso-$n", 'id' => "USO_TEST_$n", 'status' => 'DISK_OK', 'rotational' => '1', 'spundown' => '0', 'type' => $array ? 'Data' : 'Cache', 'fsType' => $array ? 'xfs' : 'zfs']
-                + ($array ? ['deviceSb' => "md{$m[1]}p1"] : ['uuid' => '1105628310' . sprintf('%010d', crc32($n))]);
+                + ($array ? ['deviceSb' => "md{$m[1]}p1"] : ['deviceSb' => "nvme-{$n}p1", 'uuid' => '1105628310' . sprintf('%010d', crc32($n))]);
             $ini .= "[\"$n\"]\n";
             foreach (array_filter(array_merge($keys, is_array($st) ? $st : ['fsStatus' => $st]), fn ($v) => $v !== null) as $k => $v) {
                 $ini .= "$k=\"$v\"\n";
@@ -1799,7 +1799,7 @@ function testUsbWriteSeen(): void
     $w->md('md1p1', 'aaaa1111-0001');
     $w->md('md6p1', null, $blank);
     // whoever reads a device is noted: a sleeping one never is
-    $ask = 'blkid() { echo "$*" >>"$T/asked"; command blkid "$@"; }';
+    $ask = 'blkid() { echo "$*" >>"$T/asked"; echo "blkid: a warning" >&2; command blkid "$@"; }';
 
     $w->disks($on);
     $w->night($ask);
@@ -1874,15 +1874,18 @@ function testUsbWriteSeen(): void
         'an array disk without a filesystem, but not blank' => ['disk6', $new, $dirty, true, true],
         'an array disk that can\'t be read' => ['disk6', $new, '', true, true],
         'an array disk whose device Unraid doesn\'t name (no uuid is no sign)' => ['disk6', ['deviceSb' => null] + $new, $blank, true, true],
-        'an array disk whose type is known' => ['disk6', ['fsType' => 'xfs'] + $new, $blank, true, true],
+        'a new array disk, blank, its type chosen already' => ['disk6', ['fsType' => 'zfs'] + $new, $blank, false, true],
         'unmountable for another reason' => ['disk6', ['fsStatus' => 'Unmountable: Unsupported partition layout'] + $new, $blank, true, true],
-        'a new pool' => ['oak', $pool, '', false, true],
-        'a pool whose uuid Unraid knows' => ['oak', ['uuid' => '11056283100434325373'] + $pool, '', true, true],
+        'a new pool, blank, its type chosen already' => ['oak', ['fsType' => 'zfs'] + $pool, $blank, false, true],
+        'a pool without a filesystem, but not blank' => ['oak', $pool, $dirty, true, true],
+        'a new pool whose device Unraid doesn\'t name' => ['oak', ['deviceSb' => null] + $pool, '', false, true],
+        'one whose type is known' => ['oak', ['deviceSb' => null, 'fsType' => 'zfs'] + $pool, '', true, true],
+        'a pool whose uuid Unraid knows' => ['oak', ['uuid' => '11056283100434325373'] + $pool, $blank, true, true],
         'Unraid is still at it' => ['disk6', ['fsStatus' => 'Mounting'] + $new, $blank, true, false],
     ];
     foreach ($cases as $what => [$name, $disk, $device, $held, $noted]) {
         @unlink($file);
-        $w->md('md6p1', null, $device);
+        $w->md($name === 'oak' ? 'nvme-oakp1' : 'md6p1', null, $device);
         $w->disks([$name => $disk]);
         $w->src('date +%N >a/night');
         $w->night();
@@ -1893,15 +1896,18 @@ function testUsbWriteSeen(): void
         $want = $held ? ['held', 'disk_missing', $name] : ['ok', null, null];
         same("usb write: no memory yet, $what: " . ($held ? 'held' : 'nobody waits for it') . ', in the next night too', [$want, $want, $noted], [$l1, $last(), $f1], $w->log);
     }
+    $w->md('md6p1', null, $blank);
     $w->disks(['disk6' => $new]);
     $w->night();
     same('usb write: ... once Unraid is through: a new disk', ['ok', null, null], $last(), $w->log);
     // a file nobody can read is no memory; one that can't be written ends nothing
     file_put_contents($file, '{"v":1,"disks":');
-    $w->disks(['disk6' => ['fsType' => 'xfs'] + $new]);
+    $w->md('md6p1', null, $dirty);
+    $w->disks(['disk6' => $new]);
     $w->night();
     same('usb write: a memory that can\'t be read counts as none, and is written anew', [['held', 'disk_missing', 'disk6'], ['disk6', 'maple']], [$last(), $seen()], $w->log);
     @unlink($file);
+    $w->md('md6p1', null, $blank);
     $w->disks(['disk6' => $new]);
     $r = $w->night('files_state_edit() { return 1; }');
     same('usb write: one that can\'t be written: said, the share is copied', ['ok', true], [$r['result'], str_contains($r['out'], 'could not be noted')], $w->log);
