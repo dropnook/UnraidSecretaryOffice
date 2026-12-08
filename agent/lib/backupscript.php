@@ -591,6 +591,17 @@ function backupUnheld(array $unheld, string $share, string $rel): ?string
     return $partly;
 }
 
+/** What no snapshot can hold in one line, as the engine's warning names it (unheld_say): the VMs' first, at most five */
+function backupUnheldNames(array $unheld): string
+{
+    $vms = $rest = [];
+    foreach ($unheld as $u) {
+        $u['vms'] ? $vms[] = 'VM ' . implode(', VM ', $u['vms']) . " ({$u['share']}/{$u['path']})" : $rest[] = "{$u['share']}/{$u['path']}";
+    }
+    $all = array_merge($vms, $rest);
+    return implode(', ', array_slice($all, 0, 5)) . (count($all) > 5 ? ' + ' . (count($all) - 5) : '');
+}
+
 /**
  * The parts of sources the engine misses and holds them for (2.87, state/parts-held.json, backup/lib/parts.sh) — a locked or
  * unmounted dataset, a pool or disk that is away — in exactly its shape: `key` («that's intended», backup.sh
@@ -843,8 +854,8 @@ function backupZfsChildren(): array
  *             only at the next drift check, also while it is still empty
  *   partner   id => unit => {ok, why: skipped|failed, code: the engine's why, time} — its newest try
  *   unheld    engine 2.86.3 (state/unheld.json): what should be in the backup and no snapshot can hold —
- *             list of {reason: subvol | old (renamed, an ordinary folder is at its old place `first` now), share, path (in the
- *             share), vms: names}; unheld_time: when that was looked at (null: no such file)
+ *             list of {reason: subvol, share, path (in the share), vms: names}; unheld_time: when that was looked at (null:
+ *             no such file)
  *   cleared   when his let-go cleared the engine's snapshots away (backupLetGoCleared()), as long as no backup run came
  *             after — no local snapshot holds anything then, whatever the runs before made (else null)
  * Engine 2.80: state/results.json (backupResults()) fills in what the history no longer holds (it keeps 200 runs): a

@@ -864,6 +864,7 @@ parts_accept() {
         k=(); for s in "${PART_LIST[@]}"; do [[ "$s" == "$key" ]] || k+=( "$s" ); done
         PART_LIST=( "${k[@]}" )
         parts_held_write
+        [[ "$key" == base:* ]] && unheld_scan        # nobody waits for the folders on it any more
         jq -nc --arg k "$key" --arg n "${PART_NAME[$key]}" '{ok: true, key: $k, name: $n}'
     else
         rm -f "$tmp"; jq -nc '{ok: false, why: "write"}'

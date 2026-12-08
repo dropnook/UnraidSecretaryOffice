@@ -14366,27 +14366,25 @@ function testBackupUnheld(): void
     $sh = "export PATH=$tmp/bin:\$PATH UB_DATA=$tmp UB_MNT=$tmp/mnt UB_BOOT=$tmp/boot UB_SHARES_CFG=$tmp/boot/config/shares UB_MOUNTS_FILE=$tmp/mounts UB_DISKS_INI=$tmp/disks.ini; . "
         . escapeshellarg(OFFICE_DIR . '/backup/lib/common.sh') . " >/dev/null 2>&1; cfg_load $tmp/s.ini; cfg_validate >/dev/null; apply_settings; inv_scan; vm_load; plan_build; ";
     $ask = fn (string $code): string => (string) shell_exec('bash -c ' . escapeshellarg($sh . $code) . ' 2>&1');
-    $say = fn (string $how): string => $ask("unheld_scan; unheld_say $how; printf '%s\\n' \"\${DRIFT[@]}\" \"\${DRIFT_PARAMS[@]}\" \"\${WARN_ITEMS[@]}\"");
+    $say = fn (string $pre = ''): string => $ask("{$pre}unheld_scan; unheld_say; printf '%s\\n' \"\${DRIFT[@]}\" \"\${DRIFT_PARAMS[@]}\" \"\${WARN_ITEMS[@]}\"");
     $items = fn (): array => array_map(fn ($i) => "{$i['reason']} {$i['base']}:{$i['share']}/{$i['path']} " . implode('+', $i['vms']), json_decode((string) @file_get_contents("$tmp/state/unheld.json"), true)['items'] ?? ['?']);
     same('unheld: a VM in a subvolume is treated as ever (VM_SNAP, vm_snapshotted), but never said to be in the snapshot (vm_in_snap), with a blank in its name and on an array disk too',
         [[6, 'yes'], 6, 'Plain,'], [[(int) $ask('echo ${#VM_NAMES[@]}'), trim($ask('printf "%s\n" "${VM_SNAP[@]}" | sort -u'))], (int) $ask('i=0; for n in "${VM_NAMES[@]}"; do vm_snapshotted "$n" && ((i++)); done; echo $i'),
          $ask('for n in "${VM_NAMES[@]}"; do vm_in_snap "$n" && printf "%s," "$n"; done')]);
     same('unheld: not in the backup — never one in a share that is a subvolume itself: Kopia reads that one live, its disk is there', 'Debian,Debian 2,Off,On Array 1,',
         $ask('for n in "${VM_NAMES[@]}"; do vm_unheld "$n" && printf "%s," "$n"; done'));
-    $drift = $say('drift');
+    $warn = $say();
     $want = ['subvol fast:appdata/app1 ', 'subvol fast:domains/Debian Debian', 'subvol fast:domains/Debian 2 Debian 2', 'subvol disk1:films/a/b ', 'subvol disk1:vms2/On Array 1 On Array 1'];
-    same('unheld: the list — the uppermost ones only; never Docker\'s layers, snapshots, what the office put away, an empty one, a VM left out, a share that is off, read live or a subvolume itself', $want, $items(), $drift);
-    check('unheld: the check says it once for all, the VMs first', substr_count($drift, 'warn|Not in the backup') === 1
-        && str_contains($drift, "\nlist=VM Debian (domains/Debian), VM Debian 2 (domains/Debian 2), VM On Array 1 (vms2/On Array 1), appdata/app1, films/a/b\n"), $drift);
+    same('unheld: the list — the uppermost ones only; never Docker\'s layers, snapshots, what the office put away, an empty one, a VM left out, a share that is off, read live or a subvolume itself', $want, $items(), $warn);
+    check('unheld: said once for all, the VMs first — a warning, never «changed since the setup» (there is nothing to apply)', substr_count($warn, 'WARNING: Not in the backup') === 1
+        && !str_contains($warn, 'warn|') && str_contains($warn, "\nnot_held_subvol\x1flist=VM Debian (domains/Debian), VM Debian 2 (domains/Debian 2), VM On Array 1 (vms2/On Array 1), appdata/app1, films/a/b\n"), $warn);
     $news = $ask('drift_check_vms; printf "%s\n" "${DRIFT_CODE[@]}"');
     same('unheld: a new VM in a subvolume is never «in the snapshot of its share», nor one set to off', [1, 4, 0],
         [substr_count($news, "new_vm\x1f"), substr_count($news, "new_vm_unheld\x1f"), substr_count($news, 'vm_off_shared')], $news);
-    $warn = $say('warn');
-    check('unheld: the run warns the same', substr_count($warn, 'WARNING: Not in the backup') === 1 && str_contains($warn, "\nnot_held_subvol\x1flist=VM Debian (domains/Debian), VM Debian 2 (domains/Debian 2), VM On Array 1 (vms2/On Array 1), appdata/app1, films/a/b\n"), $warn);
     // asleep: never asked, what was found last stays; a VM's own was looked at with its disk
     file_put_contents("$tmp/disks.ini", "[\"disk1\"]\nname=\"disk1\"\nspundown=\"1\"\n");
     @unlink("$tmp/asked");
-    $say('drift');
+    $say();
     same('unheld: a sleeping disk isn\'t asked, its folders stay in the list', [$want, 0], [$items(), substr_count((string) file_get_contents("$tmp/asked"), '/disk1')]);
     // an SSD in standby isn't asleep, nor is a disk the run has just snapshotted: both are asked, and the run's own list stays
     $asked = function (string $ini, string $pre) use ($tmp, $ask): array {
@@ -14401,33 +14399,49 @@ function testBackupUnheld(): void
         [$asked($hdd, ''), $asked(str_replace('rotational="1"', 'rotational="0"', $hdd), ''), $asked($hdd, "BTRFS_OK[$tmp/mnt/disk1]=x;"), $asked($hdd, ": >$tmp/disks.ini;")]);
     file_put_contents("$tmp/disks.ini", '');
     touch("$tmp/broken");
-    $say('drift');
+    $say();
     same('unheld: btrfs doesn\'t answer — the list stays', $want, $items());
     unlink("$tmp/state/unheld.json");
-    $say('drift');
+    $say();
     same('unheld: … and nothing known from before — the VMs at least', [$want[1], $want[2], $want[4]], $items());
     unlink("$tmp/broken");
+    // 2.87: the pool is missing and its shares are held for it — nobody can ask it, so what was found there stays named with its VMs:
+    // the earlier states that are kept don't have it. Not a VM left out since; all of it goes once the user says the pool is gone
+    $say();
+    file_put_contents("$tmp/s.ini", preg_replace('/^\[share "(domains|appdata)"\]\n/m', "$0locations = fast\n", $ini));
+    rename("$tmp/mnt/fast", "$tmp/fast.away");
+    file_put_contents("$tmp/mounts", "/dev/b1 $tmp/mnt/disk1 btrfs rw 0 0\n");
+    $here = array_slice($want, 3);
+    $said = $say('parts_look; ');
+    same('unheld: a pool that is missing and held for — its folders stay in the list, with their VMs', array_merge($here, array_slice($want, 0, 3)), $items(), $said);
+    $ask("parts_look; VM_SNAP['Debian 2']=yes; CFG['vm|Debian|mode']=off; unheld_scan");
+    same('unheld: … a VM left out since is not named, one that has its disks elsewhere now only with its old folder', array_merge($here, [$want[0], 'subvol fast:domains/Debian 2 ']), $items());
+    $ask('parts_look; PART_LIST=(); unheld_scan');
+    same('unheld: … the pool said to be gone for good — its folders with it', $here, $items());
+    rename("$tmp/fast.away", "$tmp/mnt/fast");
+    file_put_contents("$tmp/mounts", "/dev/a1 $tmp/mnt/fast btrfs rw 0 0\n/dev/b1 $tmp/mnt/disk1 btrfs rw 0 0\n");
+    file_put_contents("$tmp/s.ini", $ini);
     // the way out: both renamed, nothing at the old places yet; then ordinary folders there with one file each — whether that is a
     // whole copy nobody knows, so the renamed ones stay named until they are deleted, the new ones never are (review N1)
-    $say('drift');
+    $say();
     $uuid = ['appdata/app1-old' => md5('fast/appdata/app1'), 'domains/Debian-alt' => md5('fast/domains/Debian')];
     $subs = ['fast' => ['domains/Debian-alt', 'appdata/app1-old'], 'disk1' => ['films/a/b']];
     foreach (['appdata/app1' => 'appdata/app1-old', 'domains/Debian' => 'domains/Debian-alt'] as $from => $to) {
         rename("$tmp/mnt/fast/$from", "$tmp/mnt/fast/$to");
     }
     $write();
-    $only = fn (string $d): string => preg_match('/^list=(.*)$/m', $d, $m) ? $m[1] : '';
-    $way = [$only($say('drift'))];
+    $only = fn (string $d): string => preg_match('/^not_held_subvol\x1flist=(.*)$/m', $d, $m) ? $m[1] : '';
+    $way = [$only($say())];
     foreach (['appdata/app1', 'domains/Debian'] as $d) {
         @mkdir("$tmp/mnt/fast/$d");
         file_put_contents("$tmp/mnt/fast/$d/vdisk1.img", 'half');
     }
-    $way[] = $only($say('drift'));
+    $way[] = $only($say());
     $vm = $ask('vm_unheld Debian || vm_in_snap Debian && echo held');
     touch("$tmp/broken");
-    $way[] = $only($say('drift'));
+    $way[] = $only($say());
     unlink("$tmp/broken");
-    $run = $say('warn');
+    $run = $say();
     same('unheld: the way out — the renamed folders are named, whatever lies at the old places, also while btrfs doesn\'t answer; the VM itself is in the snapshot again',
         [array_fill(0, 3, 'appdata/app1-old, domains/Debian-alt, films/a/b'), "held\n", 1], [$way, $vm, substr_count($run, "not_held_subvol\x1flist=appdata/app1-old, domains/Debian-alt, films/a/b\n")], $run);
     same('unheld: … a subvolume keeps its uuid in the list when it is renamed', [['app1-old', md5('fast/appdata/app1')], ['Debian-alt', md5('fast/domains/Debian')]],
@@ -14435,20 +14449,22 @@ function testBackupUnheld(): void
     exec('rm -rf ' . escapeshellarg("$tmp/mnt/fast/domains/Debian-alt") . ' ' . escapeshellarg("$tmp/mnt/fast/appdata/app1-old"));
     $subs = ['fast' => [], 'disk1' => ['films/a/b']];
     $write();
-    same('unheld: … the old ones deleted — gone from the list', 'films/a/b', $only($say('drift')));
+    same('unheld: … the old ones deleted — gone from the list', 'films/a/b', $only($say()));
     $uuid = [];
     // the remedy: ordinary folders of the same names; more than five — the rest counted
     $subs = ['fast' => array_map(fn ($i) => "appdata/x$i", range(1, 7)), 'disk1' => []];
     $write();
-    $drift = $say('drift');
-    check('unheld: copied into an ordinary folder — gone from the list; more than five: the rest as a number', str_contains($drift, "\nlist=appdata/x1, appdata/x2, appdata/x3, appdata/x4, appdata/x5 + 2\n"), $drift);
+    $drift = $say();
+    check('unheld: copied into an ordinary folder — gone from the list; more than five: the rest as a number', str_contains($drift, "\nnot_held_subvol\x1flist=appdata/x1, appdata/x2, appdata/x3, appdata/x4, appdata/x5 + 2\n"), $drift);
     $subs = ['fast' => [], 'disk1' => []];
     $write();
-    $drift = $say('drift');
+    $drift = $say();
     same('unheld: nothing left — no word, an empty list', [false, []], [str_contains($drift, 'Not in the backup'), $items()]);
     $engine = (string) file_get_contents(OFFICE_DIR . '/backup/backup.sh');
     $snaps = strpos($engine, 'btrfs_snap "$base" "after the restart"; done');
-    check('unheld: the run looks after its snapshots, the check before', $snaps !== false && strpos($engine, "\nunheld_scan; unheld_say warn", $snaps) !== false && preg_match('/^drift_check_unheld\b/m', $engine) === 1);
+    check('unheld: the run looks and says it after its snapshots, a check and a dry run before — once the missing parts are said',
+        $snaps !== false && strpos($engine, "\nunheld_scan; unheld_say  ", $snaps) !== false
+        && preg_match('/^parts_look\b.*^unheld_scan\b.*^parts_say\b.*\n\[\[ "\$UB_MODE" == "check" \|\| "\$DRY" == "1" \]\] && unheld_say\b.*^report_drift$/ms', $engine) === 1);
     hardeningRm($tmp);
 }
 
@@ -74351,7 +74367,7 @@ function testBackupTruthProtection(): void
         return !isset($w['protect.why.not_held'], $w['protect.why.held_partly'], $w['protect.why_text.not_held'], $w['protect.why_text.held_partly'], $b['notify_item.not_held_subvol'], $b['setup.vm_cannot.subvol'], $b['help.subvol'], $b['help.subvol_text'],
                 $b['pd.unheld'], $b['pd.unheld_hint'])
             || !str_contains($b['warn_code.not_held_subvol'], $b['help.subvol']) || !str_contains($b['warn_code.not_held_subvol'], $w['common.page_help'])
-            || $b['warn_code.not_held_subvol'] !== $b['drift_code.not_held_subvol'] || !str_contains($b['warn_code.not_held_subvol'], '{list}');
+            || isset($b['drift_code.not_held_subvol']) || !str_contains($b['warn_code.not_held_subvol'], '{list}');
     })));
     unlink("$tmp/data/state/unheld.json");
     // INV-TRUTH 2026-10-27 (backup-letgo-snapshots-packages): «Also clear away» at his let-go deletes the engine's snapshots -
@@ -79092,7 +79108,7 @@ $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlan
                        'testFanboyDashTile', 'testFanboyDashSource', 'testFanboyDashSetting', 'testFanboyDashHistory', 'testFanboyDashFans', 'testFanboyDashCards', 'testFanboyDashAsleep', 'testFanboyDashSplitter', 'testFanboyDashDefault', 'testFanboyDashCpuRest', 'testFanboyZoneSources', 'testFanboyCpuOwnWheel', 'testFanboySetupWaits', 'testFanboySetupPlaces', 'testFanboyArtClipped', 'testFanboySetupFlow', 'testFanboyEmptyOutput', 'testFanboyZonesDraft', 'testFanboyWarmOverride', 'testFanboyStartWait', 'testFanboyKindGoal',
                        'testFanboyLookReverse', 'testFanboyLookDash', 'testFanboyLookKeys', 'testFanboyLookGap', 'testFanboyLookTipAir', 'testFanboyZoneStacks', 'testFanboyChipTable', 'testFanboyChipRead', 'testFanboyChipState', 'testFanboyChipReport', 'testFanboyChipRisk', 'testFanboyNoFanChip', 'testFanboyTempsMissing', 'testFanboyDoctor', 'testFanboyUsbStick', 'testFanboyCurveFloorKinds', 'testFanboyCurvePush'],
           'alwayson' => ['testAlwaysOnStopWhy', 'testAlwaysOnBackCheck', 'testAlwaysOnMissedRuns', 'testAlwaysOnHoldBarred', 'testAlwaysOnHoldJudge', 'testAlwaysOnHoldLook', 'testAlwaysOnMirror', 'testAlwaysOnAgentKeeps', 'testAlwaysOnRamJob', 'testAlwaysOnControlRam', 'testAlwaysOnControlProc', 'testAlwaysOnSaveReachesControl', 'testAlwaysOnLaunch', 'testAlwaysOnReleaseSteps', 'testAlwaysOnNight', 'testAlwaysOnHandBack', 'testAlwaysOnUnknown', 'testAlwaysOnThroughStop', 'testAlwaysOnBoot', 'testAlwaysOnStoppedView'],
-          'parts' => ['testPartsFaults', 'testPartsNotStopped', 'testPartsLoss', 'testPartsKept', 'testPartsDoubt', 'testPartsSleep', 'testPartsCopy', 'testPartsAccept', 'testPartsSetup', 'testPartsOffice', 'testPartsNet', 'testPartsFortyNights'],
+          'parts' => ['testPartsFaults', 'testPartsNotStopped', 'testPartsLoss', 'testPartsKept', 'testPartsDoubt', 'testPartsSleep', 'testPartsCopy', 'testPartsAccept', 'testPartsSetup', 'testPartsOffice', 'testPartsUnheld', 'testPartsNet', 'testPartsFortyNights'],
           'tools' => ['testReleaseHashes', 'testReleaseState', 'testReleaseClicksRetry', 'testReleaseGdbAssets', 'testScenarioToolsSafe']];
 // php tests/run.php [<part>|<test> …] — no name: everything; else every named part and test, each once, in the order of
 // $parts (a part names its tests); one sum at the end. A name nobody knows: said, exit 2, nothing run.

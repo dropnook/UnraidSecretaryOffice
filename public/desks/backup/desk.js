@@ -493,11 +493,13 @@ function bubbleText(pg) {
     else if (last.result === 'errors' && last.errors > 0 && last.errors === partsMissed(last, true).length + partsMissed(last, false).length) out.push(T('bubble.last_parts', { when }));
     else out.push(T('bubble.last_' + last.result, { when, errors: last.errors, warnings: last.warnings, n: last.result === 'errors' ? last.errors : last.warnings }));
     if (partsMissed(last, false).length) out.push(T('bubble.part_solved', { parts: partsMissed(last, false).join(', ') }));
+    const gap = unheldMissed(last);
+    if (gap && !truth().unheld.length) out.push(T('bubble.part_solved', { parts: gap }));
     const lines = warnLines(last, true);
     out.push(...lines);
     // a warning without a code of its own (an older engine, a plain warn line): which one, its log says - never left unnamed (B12)
-    // (Nextcloud's open folder has its own callout)
-    if (last.result === 'warnings' && !lines.length && !(last.warning_items || []).some((w) => w && w.code === 'nc_datadir_readable')) out.push(T('bubble.warn_in_log'));
+    // (Nextcloud's open folder and what no snapshot can hold have their own callouts)
+    if (last.result === 'warnings' && !lines.length && !gap && !(last.warning_items || []).some((w) => w && w.code === 'nc_datadir_readable')) out.push(T('bubble.warn_in_log'));
     if (asleepUnits(last)) out.push(T('bubble.asleep_left', { n: asleepUnits(last), pools: (last.asleep.pools || []).join(', ') }));
     if (state.kopia_held) out.push(T('bubble.kopia_held'));
     else if (kopiaStuck()) out.push(T('bubble.kopia_stuck', { when: fmt.date(kopiaStuck().since) }));
@@ -681,6 +683,9 @@ function notices() {
     }
     callout([partText(h), partLast(h)].filter(Boolean).join(' '), true, ok);
   });
+  // engine 2.86.3: a folder that should be in the backup and that no snapshot can hold, as the last look found it
+  const unheld = truth().unheld;
+  if (unheld.length) callout(T('warn_code.not_held_subvol', { list: unheldNames(unheld) }), true);
   // engine 2.68: the offsite storage takes nothing (Kopia's server log, or a run's upload ended by its stall watchdog) -
   // what to look at, and «Restart Kopia…» after a confirmation (never by himself)
   const stuck = kopiaStuck();
@@ -2099,6 +2104,8 @@ function warnLines(r, now) {
     // now (the bubble): Nextcloud's open data folder is said by its callout with «Close the folder…» while open, and not
     // at all once closed - the run's row keeps it (an agent before 1.66.8 lists no nc_open: said as before)
     if (now && w.code === 'nc_datadir_readable' && state && Array.isArray(state.nc_open)) return '';
+    // … a folder no snapshot can hold by its own (engine 2.86.3; an agent before it lists none: said as before)
+    if (now && w.code === 'not_held_subvol' && unheldKnown()) return '';
     // … and a missing part by its callout with «That's intended…» while it is held, else the bubble says it is settled (engine 2.87)
     if (now && w.code.startsWith('part_') && w.params && w.params.key) return '';
     const p = {};
@@ -2580,6 +2587,20 @@ const partLast = (h) => {
 const partsMissed = (r, held) => [...new Set(((r && r.warning_items) || [])
   .filter((w) => w && typeof w.code === 'string' && w.code.startsWith('part_') && w.params && typeof w.params.key === 'string' && typeof w.params.part === 'string'
     && partsHeld().some((h) => h.key === w.params.key) === held).map((w) => w.params.part))];
+
+/** Engine 2.86.3: what no snapshot can hold - does the agent list it, its names as the engine's warning has them (the VMs'
+ *  first, at most five), and what the run `r` named of it ('' when nothing) */
+const unheldKnown = () => !!(state && state.truth && Array.isArray(state.truth.unheld));
+const unheldNames = (l) => {
+  const name = (u) => `${u.share}/${u.path}`;
+  const vm = (u) => Array.isArray(u.vms) && u.vms.length > 0;
+  const all = [...l.filter(vm).map((u) => `VM ${u.vms.join(', VM ')} (${name(u)})`), ...l.filter((u) => !vm(u)).map(name)];
+  return all.slice(0, 5).join(', ') + (all.length > 5 ? ` + ${all.length - 5}` : '');
+};
+const unheldMissed = (r) => {
+  const w = unheldKnown() && ((r && r.warning_items) || []).find((x) => x && x.code === 'not_held_subvol' && x.params && typeof x.params.list === 'string');
+  return w ? w.params.list : '';
+};
 
 /** «That's intended…»: asked once more, the safe default «Cancel»; only for the part the page showed */
 async function partAccept(key) {
@@ -7523,7 +7544,7 @@ if (globalThis.OFFICE_DESK_TESTS) {
     partnerNowText, partnerRateOf, runModeOf, progress, partnerUnits, partnerSectionRows, partnerApplyLines, setupChangeItems, listChangeText, knownText, diffMark, whyFold, folderOf, ownDataset, setupMakeDataset, setupMakeFolder, ownFold, appPartner, vmPartner, shareGoesTo, placeGoesTo, unitVia, levelWord, viaChip, offChip, partnerShareLines, appDepGaps, depCovered, depTicked, depClick, depGain, depPartners, setupInitLevels, setupDeclinedApply, declinedList, ownFoldersOf, setupModel, partnerApplyText, setupDecline, setupApplyChanges, minuteTaken, bubbleText, deskActions,
     presetKopiaMode, presetKopiaVm, draftMode, draftVm, setupNewItems, presetApplyNew, presetNow, presetChosen, presetNewMode, presetNewVm,
     letGoPart, letGoLines, letGoDoneLines, letGoResult, setLetGoClock: (c) => { letGoClock = c; }, setupUnfold, UNFOLD_OWN, setupDecisions, setupApplyChanges, changeLabel, valueText, valueChange, setupSplit, setupDecline,
-    warnLines, bubbleText, setupBarSpec, setupNoPlace, setupPlaceStart, bubblePlace, placeFirst, placeFirstNeeded, setupSearchItems, brakeLine, brakeGaps, snapSeconds,
+    warnLines, unheldNames, notices, bubbleText, setupBarSpec, setupNoPlace, setupPlaceStart, bubblePlace, placeFirst, placeFirstNeeded, setupSearchItems, brakeLine, brakeGaps, snapSeconds,
     oldSourceWords, oldUnit, orphansPick, goneCallout, unknownKey, droppedKey, engineKnows, goneShares, goneShareKey,
   };
 }

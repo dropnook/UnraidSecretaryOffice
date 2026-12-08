@@ -1067,6 +1067,85 @@ JS);
     exec('rm -rf ' . escapeshellarg($tmp));
 }
 
+/**
+ * A missing part (engine 2.87) and a folder no snapshot can hold (2.86.3) at once: what each is called on the page, the Team
+ * Lead's finding beside his others, the page's callout and bubble - each said once
+ */
+function testPartsUnheld(): void
+{
+    $tmp = sys_get_temp_dir() . '/office-tests-parts-unheld-' . getmypid();
+    exec('rm -rf ' . escapeshellarg($tmp));
+    @mkdir("$tmp/state", 0700, true);
+    file_put_contents("$tmp/settings.ini", "[general]\nsnap_prefix = uso-backup-\n[kopia]\nenabled = yes\ncontainer = kopia\nidentity = root@kopia\n[share \"two\"]\nmode = kopia\n[share \"docs\"]\nmode = kopia\n");
+    $s = backupReadSettings("$tmp/settings.ini");
+    $un = fn (string $share, string $path, array $vms = []) => ['reason' => 'subvol', 'share' => $share, 'path' => $path, 'vms' => $vms];
+    $truth = ['runs' => 1, 'kopia' => ['good' => ['two' => 900, 'docs' => 900], 'last' => [], 'held' => false, 'gone' => false, 'docker_off' => false, 'stuck' => null, 'away' => null],
+              'no_snaps' => [], 'new' => [], 'partner' => [], 'parts' => ['share:two' => true], 'cleared' => null, 'unheld' => [$un('two', 'vm/Debian', ['Debian']), $un('docs', 'x')]];
+    $i = fn (string $p) => (fn ($x) => [$x['level'], $x['why']])(backupProtectionInfo($p, $s, [], $truth));
+    same('parts unheld: a held share with such a folder says both; the folder itself is in no backup, also while its share is held; beside it only the missing part',
+        [['offsite', ['part_missing', 'held_partly']], ['none', ['not_held']], ['offsite', ['part_missing']], ['offsite', ['held_partly']]],
+        [$i('/mnt/user/two'), $i('/mnt/user/two/vm/Debian/disk.img'), $i('/mnt/user/two/photos'), $i('/mnt/user/docs')]);
+    same('parts unheld: in one line as the engine names them - the VMs\' first, at most five',
+        ['VM Debian, VM Two (two/vm/Debian), docs/x', '', 'docs/1, docs/2, docs/3, docs/4, docs/5 + 2'],
+        [backupUnheldNames([$un('docs', 'x'), $un('two', 'vm/Debian', ['Debian', 'Two'])]), backupUnheldNames([]), backupUnheldNames(array_map(fn ($n) => $un('docs', (string) $n), range(1, 7)))]);
+    $php = (string) file_get_contents(OFFICE_DIR . '/agent/desks/backup.php');
+    check('parts unheld: the Team Lead has a finding of its own for each, both lead to the page, not to the setup',
+        (bool) preg_match("/finding\('not_held', 'recommended', !\\\$unheld,.{0,120}'#\/backup'\)/s", $php) && str_contains($php, "finding('part_missing', 'required', !\$parts,"));
+    $bad = [];
+    foreach (['en', 'de', 'it', 'fr', 'es'] as $l) {
+        $d = langFile(OFFICE_WEB . "/desks/backup/lang/$l.json");
+        isset($d['check.not_held'], $d['check.not_held_how']) && str_contains($d['check.not_held_how'], '{names}') || $bad[] = $l;
+    }
+    same('parts unheld: the finding\'s words ×5', [], $bad);
+    $node = testsNode();
+    if ($node === '') {
+        check('parts unheld: node not here — not run', true);
+        exec('rm -rf ' . escapeshellarg($tmp));
+        return;
+    }
+    file_put_contents("$tmp/u.js", <<<'JS'
+const fs = require('fs');
+globalThis.OFFICE_DESK_TESTS = {};
+const T = (k, p) => k + (p ? ' ' + JSON.stringify(p) : '');
+const strings = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
+const el = (tag, cls, text) => ({ tag, cls: cls || '', text: text == null ? '' : String(text), kids: [], dataset: {}, style: {}, classList: { add() {}, toggle() {} },
+  appendChild(c) { this.kids.push(c); return c; }, append(...c) { this.kids.push(...c); }, replaceChildren(...c) { this.kids = c; }, setAttribute() {}, addEventListener() {} });
+const all = {}; Object.entries(strings).forEach(([k, v]) => { all['backup.' + k] = v; });
+globalThis.Office = { scope: () => T, t: T, el, strings: all, fmt: { relative: () => 'W', date: (t) => 'D' + t, time: () => 'T' }, desk: () => {}, desks: new Map(), places: () => {}, placesFrom: () => {}, placesTook: () => {}, selbar: () => {},
+  has: (k) => k in all, store: () => null, storeJson: () => null, agent: { running: true }, place: (k, n) => n, keepInPlace: () => {} };
+(0, eval)(fs.readFileSync(process.argv[2], 'utf8'));
+const b = OFFICE_DESK_TESTS.backup;
+const now = Math.floor(Date.now() / 1000);
+const part = { key: 'base:hazel', why: 'gone', name: 'hazel', accept: true, sources: ['two'], rows: ['share:two'] };
+const u = (share, path, vms) => ({ reason: 'subvol', share, path, vms: vms || [] });
+const base = (o) => ({ found: true, compatible: true, settings_found: true, running: false, drift: { items: [] }, shares: [], settings: {}, schedule: {}, ...o });
+const run = (codes) => ({ run: 'r', started: now - 9, finished: now - 5, result: codes.some((c) => c.startsWith('part_')) ? 'errors' : 'warnings', errors: codes.filter((c) => c.startsWith('part_')).length, warnings: 1,
+  warning_items: codes.map((c) => ({ code: c, params: c.startsWith('part_') ? { key: 'base:hazel', part: 'hazel', sources: 'two' } : { list: 'two/a' } })) });
+const look = (s) => { b.setState(base(s)); return [b.notices().map((n) => n.text), b.bubbleText().filter((x) => !/last_|no_schedule/.test(x))]; };
+const out = {};
+out.names = b.unheldNames([u('docs', 'x'), u('two', 'v', ['Debian', 'Two'])]) + ' | ' + b.unheldNames([1, 2, 3, 4, 5, 6, 7].map((n) => u('docs', n)));
+out.both = look({ parts_held: [part], truth: { runs: 1, unheld: [u('two', 'a')] }, history: [run(['part_gone', 'not_held_subvol'])] });
+out.one = look({ parts_held: [], truth: { runs: 1, unheld: [u('two', 'a')] }, history: [run(['not_held_subvol'])] });
+out.solved = look({ parts_held: [], truth: { runs: 1, unheld: [] }, history: [run(['not_held_subvol'])] });
+out.old = look({ parts_held: [], truth: { runs: 1 }, history: [run(['not_held_subvol'])] });
+out.other = look({ parts_held: [], truth: { runs: 1, unheld: [] }, history: [{ ...run([]), warnings: 1 }] });
+const t = { runs: 1, cleared: null, held: false, noSnaps: new Set(), parts: new Set(['app:web']), unheld: [u('two', 'web/cache')] };
+out.row = b.heldPartly(b.levelTruth('offsite', t, 'two', { ok: true, good: 9 }, 'app:web'), t, ['two/web']);
+console.log(JSON.stringify(out));
+JS);
+    [, $o, $e] = run([$node, "$tmp/u.js", OFFICE_WEB . '/desks/backup/desk.js', OFFICE_WEB . '/desks/backup/lang/en.json'], 20);
+    $r = json_decode(trim($o), true) ?? [];
+    $gone = 'warn_code.part_gone {"sources":"two","part":"hazel"}';
+    $sub = 'warn_code.not_held_subvol {"list":"two/a"}';
+    same('parts unheld page: the names as the engine has them', 'VM Debian, VM Two (two/v), docs/x | docs/1, docs/2, docs/3, docs/4, docs/5 + 2', $r['names'] ?? null, $o . $e);
+    same('parts unheld page: both at once - a callout each, not once more in the bubble', [[$gone, $sub], []], $r['both'] ?? null, $o . $e);
+    same('parts unheld page: only the folder - its callout, no «its log says which»', [[$sub], []], $r['one'] ?? null);
+    same('parts unheld page: solved since the run - said so; an older agent - the run\'s warning as before; a warning without a code - its log says it',
+        [[[], ['bubble.part_solved {"parts":"two/a"}']], [[], [$sub]], [[], ['bubble.warn_in_log']]], [$r['solved'] ?? null, $r['old'] ?? null, $r['other'] ?? null]);
+    same('parts unheld page: an app that is both - held and «not all of it», its level stays', ['offsite', ['part_missing', 'held_partly']], [$r['row']['level'] ?? null, $r['row']['why'] ?? null]);
+    exec('rm -rf ' . escapeshellarg($tmp));
+}
+
 /** The net: a source that went up empty while its state before had files is a warning, once - and only that */
 function testPartsNet(): void
 {

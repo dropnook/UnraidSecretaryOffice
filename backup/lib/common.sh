@@ -3720,9 +3720,9 @@ drift_check_containers() {
 }
 
 # --- Not in the backup, though it should be (2.86.3) -----------------------------------------------------------------
-# What the plan means to hold and no snapshot can, in one list with a reason each - told as one warning per reason (the run:
-# warn_code, the check: drift, code not_held_<reason>) and written down for the office (state/unheld.json), which then shows none of
-# it as protected. One reason so far:
+# What the plan means to hold and no snapshot can, in one list with a reason each - told as one warning per reason (run and check:
+# warn_code not_held_<reason>; like a missing part never as «changed since the setup»: there is nothing to apply) and written down
+# for the office (state/unheld.json), which then shows none of it as protected. One reason so far:
 #   subvol   a btrfs subvolume inside a share. A snapshot of the disk shows it as an empty folder, so neither the snapshot nor
 #            Kopia, which reads it, has what is in it. Unraid's VM manager makes the folder of a new VM one. Up to 2.86.2 only
 #            the share's own folder was looked at, and the run said ok. Not here: a share read live (Kopia has it, drift share_live)
@@ -3758,11 +3758,15 @@ btrfs_subvols() {
     done < <(sed "$path" <<<"$list" | LC_ALL=C sort -t'|' -k2)
     return 0
 }
-# unheld_scan  - fills UNHELD and writes it down. After inv_scan, vm_load and plan_build. A sleeping disk is never asked: what
-#   was found on it last stays
+# unheld_away <base> <share>  -> 0: that pool or disk is missing and the share held for it (lib/parts.sh, not accepted)
+unheld_away() {
+    [[ -z "${INV_BASE_PATH[$1]:-}" && $'\n'"${PART_IN[base:$1]:-}" == *$'\n'"$2"$'\x1f'* ]] && in_list "base:$1" "${PART_LIST[@]}"
+}
+# unheld_scan  - fills UNHELD and writes it down. After inv_scan, vm_load and parts_look. A sleeping disk is never asked, a missing
+#   one can't be: what was found on it last stays (the earlier states its share keeps are without that folder)
 unheld_scan() {
-    local b p n l id f="$UB_STATE/unheld.json" was="" found
-    local -A vms=() off=() seen=() known=() have
+    local b p n l id v meant f="$UB_STATE/unheld.json" was="" found
+    local -A vms=() off=() seen=() known=() knownvm=() have
     UNHELD=()
     for n in "${VM_NAMES[@]}"; do
         while IFS= read -r l; do
@@ -3770,11 +3774,11 @@ unheld_scan() {
             if [[ "$(vm_mode "$n")" == "off" ]]; then off[$l]=1; else vms[$l]+="${vms[$l]:+$'\x1e'}$n"; fi
         done < <(LC_ALL=C sort -u <<<"${VM_SUBVOL[$n]:-}")
     done
-    # what the last look found: the uuid per "base|share/folder"
+    # what the last look found: the uuid per "base|share/folder", and its VMs
     [[ -s "$f" ]] && was="$(jq -r 'select(.v == 1) | .items[]? | select(.reason == "subvol")
-        | [.base, .share + "/" + .path, .id // ""] | join("\u001f")' "$f" 2>/dev/null)"
-    while IFS=$'\x1f' read -r b p id; do
-        [[ -n "$b" && -n "$p" ]] && known["$b|$p"]="$id"
+        | [.base, .share + "/" + .path, .id // "", (.vms? // [] | join("\u001e"))] | join("\u001f")' "$f" 2>/dev/null)"
+    while IFS=$'\x1f' read -r b p id v; do
+        [[ -n "$b" && -n "$p" ]] && { known["$b|$p"]="$id"; knownvm["$b|$p"]="$v"; }
     done <<<"$was"
     for b in "${INV_BASES[@]}"; do
         [[ "${INV_BASE_FS[$b]}" == "btrfs" ]] || continue
@@ -3794,13 +3798,26 @@ unheld_scan() {
             seen[$l]=1; UNHELD+=( "subvol"$'\x1f'"$b"$'\x1f'"${p%%/*}"$'\x1f'"${p#*/}"$'\x1f'"${vms[$l]:-}"$'\x1f'"$id" )
         done < <(LC_ALL=C sort -t'|' -k2 <<<"$found")
     done
+    while IFS= read -r l; do
+        b="${l%%|*}"; p="${l#*|}"
+        [[ -n "$l" ]] && unheld_away "$b" "${p%%/*}" || continue
+        # its VMs can't be looked at either: as they were, without one that is left out or has all its disks here now
+        v=""; meant=""
+        while IFS= read -r -d $'\x1e' n; do
+            [[ -n "$n" ]] || continue
+            [[ "$(vm_mode "$n")" == "off" ]] && { meant=1; continue; }
+            [[ "${VM_SNAP[$n]:-}" == "yes" ]] || v+="${v:+$'\x1e'}$n"
+        done <<<"${knownvm[$l]}"$'\x1e'
+        [[ -n "$meant" && -z "$v" ]] && continue
+        UNHELD+=( "subvol"$'\x1f'"$b"$'\x1f'"${p%%/*}"$'\x1f'"${p#*/}"$'\x1f'"$v"$'\x1f'"${known[$l]}" )
+    done < <(printf '%s\n' "${!known[@]}" | LC_ALL=C sort)
     [[ "${DRY:-0}" == "1" ]] && return 0
     printf '%s\n' "${UNHELD[@]}" | jq -Rn --argjson t "$(date +%s)" '{v: 1, time: $t, items: [inputs | select(length > 0) | split("\u001f")
         | {reason: .[0], base: .[1], share: .[2], path: .[3], vms: (.[4] | split("\u001e") | map(select(length > 0))), id: .[5]}]}' >"$f.new" 2>/dev/null \
         && mv -f "$f.new" "$f" || rm -f "$f.new"
     return 0
 }
-# unheld_say <warn|drift>  - one warning per reason with a short list: a VM by its name with the folder, else share/folder; at most five
+# unheld_say  - one warning per reason with a short list: a VM by its name with the folder, else share/folder; at most five
 unheld_say() {
     local x r b s p v k t list
     local -i n i
@@ -3819,14 +3836,11 @@ unheld_say() {
         case "$r" in
             subvol)
                 t="Not in the backup, neither here nor offsite: $list - the folder is a btrfs subvolume, which a snapshot leaves out. Copied into an ordinary folder, it gets into the backup - step by step on Mr. Backupsy's page, in 'How to read this page' under 'btrfs subvolumes'. Delete the old one only once you have ticked off everything there"
-                if [[ "$1" == "drift" ]]; then drift_add warn "$t" not_held_subvol "" list="$list"
-                else warn_code not_held_subvol "$t" list="$list"; fi ;;
+                warn_code not_held_subvol "$t" list="$list" ;;
         esac
     done
     return 0
 }
-# drift_check_unheld  - the check's part
-drift_check_unheld() { unheld_scan; unheld_say drift; }
 
 # vm_live_kopia <name> -> the shares (", ") of its disks on a file system without snapshots, when Kopia is on and every one
 #   of them goes offsite with Kopia (read live, without a snapshot); 1 when one of them doesn't (2.65)

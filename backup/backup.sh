@@ -3104,6 +3104,7 @@ drift_report() {
     echo; echo "Please run setup.sh (Mr. Backupsy's setup) to bring settings.ini up to date. All of it: $UB_STATE/drift.txt"
 }
 report_drift() {
+    local fp last_fp="" last_t=0 now nw ne lvl
     drift_text >"$UB_STATE/drift.txt"
     drift_json_write
     status_write
@@ -3114,14 +3115,6 @@ report_drift() {
     fi
     log "Drift from settings.ini:"
     while IFS= read -r l; do log "  $l"; done <"$UB_STATE/drift.txt"
-    drift_tell
-}
-drift_tell() { # the notification: what the setup can bring up to date
-    local fp last_fp="" last_t=0 now nw ne lvl i
-    # 2.86.3: not what no snapshot can hold (not_held_*): the server didn't change, and Apply doesn't help. The run warns of it itself
-    local -a all=( "${DRIFT[@]}" )
-    local -a DRIFT=()
-    for i in "${!all[@]}"; do [[ "${DRIFT_CODE[$i]:-}" == not_held_* ]] || DRIFT+=( "${all[$i]}" ); done
     nw=$(drift_count warn); ne=$(drift_count error)
     (( nw + ne == 0 )) && return 0
     fp="$(drift_fingerprint)"
@@ -4474,7 +4467,7 @@ plan_build
 drift_check_shares
 drift_check_containers
 drift_check_vms
-drift_check_unheld                   # 2.86.3: what should be in the backup and no snapshot can hold
+unheld_scan                          # 2.86.3: what should be in the backup and no snapshot can hold
 drift_check_items
 drift_check_new_local                # what the last run left out as new and is still undecided (section 11)
 if [[ "$SKIPK" != "1" ]]; then drift_check_kopia; else KOPIA_OK="skip"; fi
@@ -4484,6 +4477,7 @@ if [[ "$KOPIA_OK" == "docker_off" ]]; then
     warn_code docker_off_offsite "Docker is switched off (Settings > Docker) - Kopia runs in a container, so nothing goes offsite in this run; local snapshots, packages and partners as usual"
 fi
 parts_say                            # 2.87: ... named, and the run ends here when it is the backup place itself
+[[ "$UB_MODE" == "check" || "$DRY" == "1" ]] && unheld_say        # a run says it after its snapshots, looked at again
 [[ "$KOPIA_OK" == "no" ]] && kopia_gone_check      # 2.53: Kopia can't open the repository - its format blob deleted with all the rest
 
 # The backup place: a share of its own, backed up - otherwise no run (nothing is paused up to here)
@@ -4527,7 +4521,7 @@ fi
 report_drift
 
 if [[ "$UB_MODE" == "check" ]]; then
-    log "Check done: $(drift_count error) errors, $(drift_count warn) warnings, $(drift_count info) notes."
+    log "Check done: $(( $(drift_count error) + ERRORS )) errors, $(( $(drift_count warn) + WARNINGS )) warnings, $(drift_count info) notes."
     if (( $(drift_count error) > 0 || ERRORS > 0 )); then status_finish errors
     elif (( $(drift_count warn) > 0 || WARNINGS > 0 )); then status_finish warnings
     else status_finish ok; fi
@@ -4755,7 +4749,7 @@ status_write
 log "Normal operation restored - downtime ${DOWNTIME} s"
 array_stop_check "after the restart"
 for base in "${PLAN_BTRFS[@]}"; do [[ -z "${BTRFS_NEED[$base]:-}" ]] && btrfs_snap "$base" "after the restart"; done
-unheld_scan; unheld_say warn         # 2.86.3: again now that the disks are awake - the run isn't «ok» while something is missing
+unheld_scan; unheld_say              # 2.86.3: again now that the disks are awake - the run isn't «ok» while something is missing
 # the nights in a row each share was left out asleep (2.28): the UB_ASLEEP_NIGHTS-th warns once; a night it was
 # snapshotted - every night with asleep_pools = wake - takes it out of state/asleep.json
 asleep_nights "${ST_ASLEEP_SHARES[@]}"

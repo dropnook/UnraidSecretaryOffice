@@ -3138,6 +3138,9 @@ function backupChecks(): array
         $sources = array_values(array_unique(array_merge(...array_column($parts, 'sources'))));
         $out[] = finding('part_missing', 'required', !$parts, $parts ? ['parts' => implode(', ', array_slice(array_column($parts, 'name'), 0, 8)),
             'sources' => implode(', ', array_slice($sources, 0, 12)) . (count($sources) > 12 ? ', …' : '')] : [], '#/backup');
+        // engine 2.86.3: a folder that should be in the backup and that no snapshot can hold — nothing for the setup either
+        $unheld = backupTruth()['unheld'];
+        $out[] = finding('not_held', 'recommended', !$unheld, $unheld ? ['names' => backupUnheldNames($unheld)] : [], '#/backup');
         $drift = array_filter(backupDrift()['items'], fn ($d) => in_array($d['level'] ?? '', ['warn', 'error'], true));
         $out[] = finding('drift', 'recommended', !$drift, ['n' => count($drift)], '#/backup/setup');
 

@@ -3011,11 +3011,11 @@ run_check() {
     drift_check_shares
     drift_check_containers
     drift_check_vms
-    drift_check_unheld
+    unheld_scan
     drift_check_items
     drift_check_new_local
     drift_check_kopia
-    parts_say
+    parts_say; unheld_say
     if [[ ${#DRIFT[@]} -eq 0 ]]; then ok "No drift"
     else drift_text | while IFS= read -r l; do say "  $l"; done; fi
     if [[ "$KOPIA_OK" == "yes" ]]; then
