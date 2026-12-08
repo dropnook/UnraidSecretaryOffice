@@ -81,6 +81,7 @@ require_once __DIR__ . '/restore-dataset.php';      // «Make it a dataset of it
 require_once __DIR__ . '/restore-paths.php';        // 1.72: every share, one path out of Kopia, Kopia's packages as earlier versions
 require_once __DIR__ . '/restore-browse.php';       // files and folders at any depth of a moment, local or kept for a partner (matrix gap 4)
 require_once __DIR__ . '/restore-libvirt.php';      // all of libvirt.img back from its archive, the VM service off (matrix gap 7)
+require_once __DIR__ . '/restore-offsite.php';      // what «Onto a new server» knows of Kopia: from this server's settings or the old one's packages
 require_once __DIR__ . '/restore-mounts.php';       // a ZFS snapshot read through a mount of the office's own, never .zfs (the 7.4.0 panic)
 
 function rsSizesFile(): string
@@ -330,7 +331,7 @@ function rsKeptLook(string $live, string $base, array $ctx): ?array
  */
 function rsShareSettings(array $cfg, array $ctx): array
 {
-    $word = fn (string $k, string $re = '/^[\w.-]{1,64}$/D'): string => preg_match($re, (string) ($cfg[$k] ?? '')) ? (string) $cfg[$k] : '';
+    $word = fn (string $k, string $re = '/^[\w.-]{1,64}$/D'): string => preg_match($re, (string) ($cfg[$k] ?? '')) ? (string) ($cfg[$k] ?? '') : '';
     $p1 = $word('shareCachePool') ?: 'cache';
     $p2 = $word('shareCachePool2') ?: 'array';
     [$primary, $secondary, $mover] = match ($word('shareUseCache')) {
@@ -362,7 +363,7 @@ function rsShareSettings(array $cfg, array $ctx): array
 function rsShareOld(string $share, array $ctx): ?array
 {
     $dir = $ctx['old_shares'] ?? null;
-    if (!is_string($dir) || !preg_match('/^[\w .-]+$/D', $share)) {
+    if (!is_string($dir) || !preg_match(RS_SHARE_NAME, $share)) {
         return null;
     }
     $file = "$dir/$share.cfg";
@@ -1177,7 +1178,7 @@ function rsKopiaLast(): array
  */
 function rsKopia(array $engine, array $settings): array
 {
-    $out = ['enabled' => $engine['kopia'], 'container' => null, 'running' => false, 'root' => null, 'restore' => null];
+    $out = ['enabled' => $engine['kopia'], 'container' => null, 'running' => false, 'root' => null, 'restore' => null, 'repo' => null];
     if (!$engine['kopia']) {
         return $out;
     }
@@ -1211,6 +1212,9 @@ function rsKopia(array $engine, array $settings): array
     foreach ((array) ($inspect['Mounts'] ?? []) as $m) {
         $src = rtrim((string) ($m['Source'] ?? ''), '/');
         $dst = rtrim((string) ($m['Destination'] ?? ''), '/');
+        if ($dst === '/config' && $out['running']) {
+            $out['repo'] = kopiaRepoFacts("$src/repository.config");        // its storage without the secrets, for the printed «Onto a new server»;
+        }                                                                   // only while it runs: then its folder is awake (it writes its log there)
         if ($src === rtrim($engine['mount_root'], '/')) {
             $out['root'] ??= $dst;
         } elseif (!empty($m['RW']) && ($m['Type'] ?? '') === 'bind' && str_starts_with($src, '/mnt/')
@@ -1788,6 +1792,7 @@ function rsScan(): array
         'pools_asleep' => $ctx['pools_asleep'], // ZFS pools asleep (never asked) => when he last looked at them (null: not since the agent started)
         'shares'   => [],
         'shares_back' => [],                   // every share that can come back (rsSharesBack) — his «Shares» tile
+        'offsite'  => null,                    // Kopia and the shares for «Onto a new server» (rsOffsite)
         'apps'     => [],
         'vms'      => [],
         'server'   => null,
@@ -1804,7 +1809,7 @@ function rsScan(): array
     ];
     if ($place['asleep']) {
         // the backup place's disk sleeps: what was read before
-        foreach (['apps', 'vms', 'server', 'flash', 'run', 'run_time', 'shares', 'shares_back'] as $k) {
+        foreach (['apps', 'vms', 'server', 'flash', 'run', 'run_time', 'shares', 'shares_back', 'offsite'] as $k) {
             $state[$k] = $old[$k] ?? $state[$k];
         }
         return rsWrite($state);
@@ -1914,7 +1919,14 @@ function rsScan(): array
         $state['shares'][] = ['name' => '_flash', 'mode' => 'kopia', 'last' => $kopiaLast['flash'] ?? null, 'flash' => true];
     }
     usort($state['shares'], fn ($a, $b) => strnatcasecmp($a['name'], $b['name']));
-    $state['shares_back'] = rsSharesBack($state, $ctx, $settings, $engine, $kopiaLast);
+    $state['offsite'] = rsOffsite($settings, $engine, $state['kopia'], $place, $pk, $kopiaLast, $ctx);
+    $oldSet = $state['offsite']['from'] === 'packages' ? rsOldSettings($place['base']) : [];
+    // the shares the old server had offsite are rows too, also while they aren't here yet
+    $oldShares = array_values(array_filter(array_column($state['offsite']['shares'], 'name'), fn ($n) => $oldSet && rsOffsiteParts($n, '', $oldSet, []) !== []));
+    $state['shares_back'] = rsSharesBack($state, $ctx, $settings, $engine, $kopiaLast, $oldShares);
+    if ($oldSet) {
+        $state = rsOffsiteMark($state, $oldSet, $pk);
+    }
     rsKeptWrite($ctx['zfs_kept']);          // again, with what held each folder he located (rsLocate: `held`)
     return rsWrite($state);
 }

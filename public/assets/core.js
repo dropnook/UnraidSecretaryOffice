@@ -935,6 +935,111 @@ Office.copy = function copy(text) {
   Office.toast(ok ? t('common.copied') : t('common.copy_failed'), !ok);
 };
 
+// ------------------------------------------------------------------ out of Kopia by hand (a new server)
+/**
+ * The way back out of Kopia while Mr. Backupsy isn't set up — one set of words and commands for Mr. Restori's «Onto a new
+ * server» and the Consultant's Kopia guide (office strings `kback.*`; docs/GUIDE.md has the same with example values).
+ *
+ * command(o): one line that brings a folder back; o: client, root (null: a placeholder in angle brackets), path (below the
+ * root), to (<share>/<path>), container, maps (share → its ⟦Container Path⟧, default /restore/<share>), sparse (a VM's
+ * disk). It never overwrites and never deletes: Kopia's own flags make it stop when the target folder has something in it
+ * (0.23.1, snapshot/restore/local_fs_output.go createDirectory()). Every name is one quoted word for the shell; one with a
+ * control character (no share or folder of Unraid's has one) gives null — then no command is shown.
+ */
+const kbQuote = (s) => `'${String(s).replace(/'/g, "'\\''")}'`;
+const kbName = (s) => (/^[\w.-]+$/.test(s) ? s : kbQuote(s));          // a container's name needs no quotes
+const kbTarget = (to, maps) => {
+  const [share, ...rest] = String(to).split('/');
+  return [(maps && maps[share]) || `/restore/${share}`, ...rest].join('/');
+};
+Office.kopiaBack = {
+  quote: kbQuote,
+  target: kbTarget,
+  source: (o, path) => `${o.client || t('kback.ph_client')}:${o.root === null || o.root === undefined ? t('kback.ph_root') : o.root}/${path}`,
+  list: (container) => `docker exec ${kbName(container || 'kopia')} kopia snapshot list --all --max-results 1`,
+  command(o) {
+    const words = [o.container || 'kopia', this.source(o, o.path), kbTarget(o.to, o.maps)];
+    // eslint-disable-next-line no-control-regex
+    if (words.some((w) => /[\x00-\x1f\x7f]/.test(w)) || /(^|\/)\.\.(\/|$)/.test(`${o.path}/${o.to}`)) return null;
+    return `docker exec ${kbName(words[0])} kopia snapshot restore --mode=local --no-overwrite-directories --no-overwrite-files --no-overwrite-symlinks${o.sparse ? ' --write-sparse-files' : ''} ${kbQuote(words[1])} ${kbQuote(words[2])}`;
+  },
+  /** A command with its copy button; printed, it wraps */
+  code(text) {
+    const wrap = el('div', 'kback-code');
+    const b = el('button', 'btn small plain', t('common.copy'));
+    b.type = 'button';
+    b.onclick = () => Office.copy(text);
+    wrap.append(el('pre', 'code', text), b);
+    return wrap;
+  },
+  /** «Something doesn't work?»: what goes wrong at a step, folded, open on paper (data-print-open). fold(key, title, …kids): the desk's own */
+  trouble(fold, key, ...texts) {
+    const kids = texts.filter(Boolean).map((x) => el('p', 'role', x));
+    const d = fold ? fold(`kback:${key}`, t('kback.trouble'), ...kids) : el('details', 'kback-trouble');
+    if (!fold) d.append(el('summary', '', t('kback.trouble')), ...kids);
+    d.dataset.printOpen = '1';
+    return d;
+  },
+  /**
+   * The five parts a) to e): Kopia installed, a path per share, connected, the source found, the backup place fetched.
+   * f: client, root, repo, last, container, place {share, dir, split, parts}, shares (the ones that need a path, each
+   * once), maps, fold. What isn't known is a placeholder, with an example beside it.
+   */
+  parts(f) {
+    const p = (key, params) => el('p', 'role', t(`kback.${key}`, params));
+    const list = (...items) => { const u = el('ul', 'kback-list'); items.filter(Boolean).forEach((x) => u.appendChild(typeof x === 'string' ? el('li', '', x) : x)); return u; };
+    const part = (key, ...kids) => { const b = el('div', 'kback-part'); b.append(el('div', 'kback-title', t(`kback.${key}`)), ...kids.filter(Boolean)); return b; };
+    const place = f.place;
+    const known = !!(f.client && f.root !== null && f.root !== undefined);
+    const ex = { client: f.client || 'root@kopia', root: f.root || '/uso' };
+    const paths = el('table', 'kback-table');
+    const row = (tag, a, b) => { const r = el('tr'); r.append(el(tag, '', a), el(tag, '', b)); paths.appendChild(r); };
+    row('th', t('kback.b_container'), t('kback.b_host'));
+    f.shares.forEach((s) => row('td', `/restore/${s}`, `/mnt/user/${s}`));
+    const back = { client: f.client, root: f.root, maps: f.maps, path: `${place.share}/${place.dir}`, to: 'UnraidSecretaryOffice/backup' };
+    const cmd = this.command(back);
+    return [
+      part('a', p('a_text'), list(t('kback.a_name'), t('kback.a_appdata'), t('kback.a_cache'), t('kback.a_source'), t('kback.a_password'), t('kback.a_root'))),
+      part('b', p('b_text'), paths, p('b_not_all'), p('b_first'), p('b_apply')),
+      part('c', p('c_text'), f.client ? p('c_client', { client: f.client }) : null, p('c_go'), this.trouble(f.fold, 'c', t('kback.c_new'))),
+      part('d', p('d_text'), this.code(this.list()), p('d_look', { share: place.share }), el('pre', 'code', `${ex.client}:${ex.root}/${place.share}`),
+        p('d_read', { root: ex.root, share: place.share }), p('d_own')),
+      part('e', p(known ? 'e_text' : 'e_text_unknown'), cmd ? this.code(cmd) : null,
+        place.split ? p('e_split', { share: place.share, parts: place.parts.join(', ') }) : null,
+        p('e_wait'), this.code('ls /mnt/user/UnraidSecretaryOffice/backup'), p('e_there'),
+        this.trouble(f.fold, 'e', t('kback.e_not_empty'), t('kback.e_nothing'), t('kback.e_no_data', { share: place.share, dir: place.dir }))),
+    ];
+  },
+  /** «What you need for it»: what this server knows, never a secret; null when it knows nothing */
+  need(f) {
+    if (!f.client && !f.repo && !f.last) return null;
+    const r = f.repo && f.repo.connected !== false ? f.repo : null;
+    const dl = el('dl', 'kv');
+    const add = (key, value) => { if (value) dl.append(el('dt', '', t(`kback.${key}`)), el('dd', '', value)); };
+    if (f.client && f.root !== null && f.root !== undefined) add('n_source', `${f.client}:${f.root}/${f.place.share}`);
+    add('n_client', f.client);
+    if (r && r.type) add('n_storage', [r.type, ...['endpoint', 'region', 'bucket', 'prefix', 'path'].map((k) => (r[k] ? t(`kback.st_${k}`, { value: r[k] }) : ''))].filter(Boolean).join(' · '));
+    add('n_last', f.last ? Office.fmt.date(f.last) : '');
+    add('n_secret', t('kback.n_secret_text'));
+    const b = el('div', 'kback-part');
+    b.append(el('div', 'kback-title', t('kback.need')), dl);
+    return b;
+  },
+};
+
+// on paper every fold of a guide is open (data-print-open), afterwards as it was
+let printFolds = [];
+if (typeof window !== 'undefined' && window.addEventListener) {
+  window.addEventListener('beforeprint', () => {
+    printFolds = [...printFolds, ...document.querySelectorAll('#sso details[data-print-open]:not([open])')];      // twice in a row: the first ones stay known
+    printFolds.forEach((d) => { d.open = true; });
+  });
+  window.addEventListener('afterprint', () => {
+    printFolds.forEach((d) => { d.open = false; });
+    printFolds = [];
+  });
+}
+
 // ------------------------------------------------------------------ dialog
 let closeDialog = null;
 Office.dialogOpen = () => !!closeDialog;

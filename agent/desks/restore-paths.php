@@ -28,10 +28,10 @@ const RS_SHARE_NAME = '/^[\w .-]{1,64}$/uD';
 /**
  * Every share that can come back, for his «Shares» tile: emhttp's shares, the ones the engine knows and the ones a
  * partner keeps — never the office's own share or the backup place (their packages come back as earlier versions of
- * each app and VM). Per share what step 4 looks at (rsFolder of /mnt/user/<share>: its parts, their snapshots, its
+ * each app and VM) — and $old, those the gone server had offsite (a new server, rsOffsite()). Per share what step 4 looks at (rsFolder of /mnt/user/<share>: its parts, their snapshots, its
  * protection), whether it is there, its Kopia source, its units at partners and who uses it.
  */
-function rsSharesBack(array $state, array &$ctx, array $settings, array $engine, array $kopiaLast): array
+function rsSharesBack(array $state, array &$ctx, array $settings, array $engine, array $kopiaLast, array $old = []): array
 {
     $names = [];
     foreach (array_keys((array) ($ctx['shares_ini'] ?? [])) as $n) {
@@ -53,6 +53,9 @@ function rsSharesBack(array $state, array &$ctx, array $settings, array $engine,
                 $names[substr((string) $u['unit'], 6)] = true;
             }
         }
+    }
+    foreach ($old as $n) {
+        $names[(string) $n] = true;
     }
     $place = rsPlaceShare($settings)['share'];
     unset($names[BACKUP_OFFICE_SHARE], $names[$place]);

@@ -2289,76 +2289,130 @@ function ticketBlock(box, p) {
 }
 
 // ------------------------------------------------------------------ onto a new server
+// what he knows of Kopia and the shares for it (agent: rsOffsite(); an older agent: nothing)
+const offsite = () => (state && state.offsite) || { from: null, place: {}, shares: [], maps: {} };
+/** Kopia's place of the packages: what Office.kopiaBack needs, with placeholders where he doesn't know */
+const kopiaBackFacts = () => {
+  const o = offsite();
+  return { client: o.client || null, root: o.root || null, repo: o.repo || null, maps: o.maps || {}, container: o.container || 'kopia',
+    place: { share: 'UnraidSecretaryOffice', dir: 'backup', split: false, parts: [], ...o.place }, last: (o.place || {}).last || null, fold };
+};
+
 /**
- * What this server's shares and VMs leave on a new one. Here (settings of its own): what its backups made — a share or
- * VM comes back when a copy lives outside (offsite after a Kopia copy, a partner's newest copy, or what a partner keeps
- * of it); else it «comes back empty». On a new server that pulled the gone one's backup place (no settings here): its
- * shares as that server had them set (state.server.set — settings, said so), a restore ticket's units and a VM's own
- * offsite source (set.vm_kopia) counting as kept.
- * The backup place and the office's own share are step 3, never in the list.
+ * What this server's shares and VMs leave on a new one. Here (settings of its own): what its backups made — a share, an
+ * app's folder or a VM comes back when a copy lives outside (offsite after a Kopia copy, a partner's newest copy, or what a
+ * partner keeps of it). On a new server with the gone one's backup place (no settings here): as that server had them set
+ * (state.server.set, each folder's `offsite`) — settings, said so; a restore ticket's units count as kept.
+ *   known      false: nothing is known of the old server — then nothing may be said to be lost, nor that everything is safe
+ *   shares     every share, with its storage as it was · first: the ones step 2 creates, the office's own and those an app
+ *              or VM gets data back into (and appdata: Kopia lives there) · paths: those of them Kopia writes into
+ *   lostShares no copy outside at all · partShares: only what some apps and VMs have in it ({name, units}) · lostVms
+ * The backup place and the office's own share are step 3, never in the lists of what is lost.
  */
 function moveFacts() {
+  const o = offsite();
   const here = (state.shares || []).filter((x) => !x.flash);
   const set = (state.server && state.server.set) || null;
-  if (here.length || !set || !(set.shares || []).length) {
-    const back = sharesBack();
-    const outside = (f) => !!f && (f.protection === 'offsite' || ((f.protection_note || {}).partners || []).length > 0 || (f.at_partner || []).length > 0);
-    const shares = here.map((x) => x.name);
-    return {
-      shares, kopia: !!engine().kopia, asSet: null,
-      lostShares: shares.filter((n) => { const b = back.find((x) => x.name === n); return !!b && !outside(b); }),
-      lostVms: vms().filter((v) => !(v.at_partner || []).length && !(v.folders || []).some(outside)).map((v) => v.name),
-    };
-  }
+  const useHere = here.length > 0 || !set || !(set.shares || []).length;
   const ticket = new Set(partners().filter((p) => p.kind === 'ticket').flatMap((p) => (p.units || []).map((u) => u.unit)));
-  const kept = (x) => !!x && ((x.mode === 'kopia' && set.kopia) || x.partner || ticket.has(`share:${x.name}`));
-  const byName = new Map(set.shares.map((x) => [x.name, x]));
+  const byKopia = useHere ? (f) => f.protection === 'offsite' : (f) => (f.offsite || []).length > 0;
+  const noted = (f) => ((f.protection_note || {}).partners || []).length > 0 || (f.at_partner || []).length > 0;
+  const byName = new Map(useHere ? sharesBack().map((x) => [x.name, x]) : set.shares.map((x) => [x.name, x]));
+  const shareKept = useHere ? (x) => !!x && (byKopia(x) || noted(x))
+    : (x) => !!x && ((x.mode === 'kopia' && !!set.kopia) || !!x.partner || ticket.has(`share:${x.name}`));
+  const folderKept = (f) => byKopia(f) || (useHere ? noted(f) : shareKept(byName.get(f.share)));
+  const vmKept = (v) => (useHere ? (v.at_partner || []).length > 0 || ((v.folders || []).length > 0 && v.folders.every(folderKept))
+    : (set.vm_partner || []).includes(v.name) || (set.vm_kopia || []).includes(v.name) || ticket.has(`vm:${v.name}`) || (v.folders || []).some((f) => shareKept(byName.get(f.share))));
+  const places = ['UnraidSecretaryOffice', useHere ? state.place.share : set.place];
+  const names = useHere ? here.map((x) => x.name) : set.shares.map((x) => x.name);
+  // what apps and VMs get back, share by share
+  const units = new Map();
+  const kopiaShares = new Set();
+  const note = (share, name) => { if (share && !places.includes(share)) units.set(share, [...new Set([...(units.get(share) || []), name])]); };
+  apps().forEach((a) => [...(a.folders || []), ...(a.shares || [])].filter(folderKept).forEach((f) => { note(f.share, a.name); if (byKopia(f)) kopiaShares.add(f.share); }));
+  vms().filter(vmKept).forEach((v) => (v.folders || []).forEach((f) => { note(f.share, v.name); if (byKopia(f)) kopiaShares.add(f.share); }));
+  const lost = names.filter((n) => !places.includes(n) && byName.has(n) && !shareKept(byName.get(n)));
+  const sorted = (list) => [...list].filter((n) => n && !places.includes(n)).sort((a, b) => a.localeCompare(b));
+  const stores = new Map((o.shares || []).map((x) => [x.name, x]));
   return {
-    shares: set.shares.map((x) => x.name), kopia: !!set.kopia, asSet: { name: set.host || '?', when: state.run_time },
-    lostShares: set.shares.filter((x) => x.name !== set.place && x.name !== 'UnraidSecretaryOffice' && !kept(x)).map((x) => x.name),
-    lostVms: vms().filter((v) => !(set.vm_partner || []).includes(v.name) && !(set.vm_kopia || []).includes(v.name) && !ticket.has(`vm:${v.name}`)
-      && !(v.folders || []).some((f) => kept(byName.get(f.share)))).map((v) => v.name),
+    known: names.length > 0,
+    shares: names.map((n) => ({ name: n, primary: null, secondary: null, ...stores.get(n) })),
+    first: ['UnraidSecretaryOffice', ...sorted(new Set([...units.keys(), ...names.filter((n) => n === 'appdata')]))], paths: ['UnraidSecretaryOffice', ...sorted(kopiaShares)],
+    kopia: useHere ? !!engine().kopia : !!set.kopia,
+    asSet: useHere ? null : { name: set.host || '?', when: state.run_time },
+    lostShares: lost.filter((n) => !units.has(n)), partShares: lost.filter((n) => units.has(n)).map((n) => ({ name: n, units: units.get(n) })),
+    lostVms: vms().filter((v) => !vmKept(v)).map((v) => v.name),
   };
 }
 
 /**
- * Onto a new server (this one burnt, was stolen or retired): only what Mr. Restori can't do himself — Unraid and the
- * licence, the shares first, the backup place back (a partner's restore ticket or Kopia); then everything the normal
- * way through his rows; and by name what comes back empty. The same short guide is in docs/GUIDE.md «Onto a new server».
+ * Onto a new server (this one burnt, was stolen or retired): the whole way, in the order it has to go — Unraid, the first
+ * shares, the backup place (Kopia by hand: the shared parts of core.js Office.kopiaBack; a partner's restore ticket), the
+ * office, the data, only then the backup — and by name what doesn't come back. Printed on the old server it has that
+ * server's own values in every command, never a password or key. The same steps are in docs/GUIDE.md «Onto a new server».
  */
 function moveSection() {
-  const s = sectionBox(T('move.title'), T('move.sub'), { place: 'move.title' });
-  const e = engine();
+  const print = button(T('move.print'), 'small plain', () => { openSection('move'); setTimeout(() => window.print(), 100); });
+  const s = sectionBox(T('move.title'), T(engine().settings === false ? 'move.sub_new' : 'move.sub'), print, { place: 'move.title' });
+  const o = offsite();
   const f = moveFacts();
+  const kb = kopiaBackFacts();
   const box = el('div', 'box rs-guide');
-  const holder = (cls, ...kids) => { const d = el('div', cls); kids.forEach((k) => d.append(k)); return d; };
   const role = (key, params) => el('div', 'role', T(key, params));
-  const step = (title, text, ...extra) => {
-    const st = rstep(title, text);
-    extra.filter(Boolean).forEach((x) => st.appendChild(x));
+  const list = (items) => { const u = el('ul', 'kback-list'); items.forEach((x) => u.appendChild(el('li', '', x))); return u; };
+  const step = (title, ...kids) => {
+    const st = rstep(title);
+    kids.flat().filter(Boolean).forEach((x) => st.appendChild(x));
     box.appendChild(st);
   };
-  const base = state.place.base || `<${T('move.place')}>`;
-  const flash = state.flash ? state.flash.path : `${base}/flash/flash.tar.gz`;
+  const store = (n) => (n === 'array' ? T('needs.array') : n);
+  const was = (x) => (x.primary ? T('move.was', { name: x.name, settings: [T('needs.o_primary', { name: store(x.primary) }), x.secondary ? T('needs.o_secondary', { name: store(x.secondary) }) : ''].filter(Boolean).join(', ') }) : x.name);
+  const shareOf = (n) => f.shares.find((x) => x.name === n) || { name: n };
+  const old = f.asSet ? f.asSet.name : state.host || '?';
+  const isBack = !!f.asSet;                                   // the gone server's backup place is here already
   // the partner offices that keep the backup place (a pair's or a ticket's unit with a moment)
   const placeAt = [...new Set(partners().filter((p) => (p.units || []).some((u) => u.unit === 'place' && (u.snaps || []).length)).map((p) => p.name))];
 
-  step(T('move.s1'), T('move.s1_text'), role(e.flash === 'snapshot' ? 'move.s1_flash_snapshot' : 'move.s1_flash_tar', { path: flash }));
-  step(T('move.s2'), T('move.s2_text', { n: f.shares.length }), f.shares.length ? holder('rs-rules', ...f.shares.flatMap((n) => [el('code', '', n), ' '])) : null,
-    state.server && state.server.shares ? role('move.s2_cfg', { path: state.server.shares }) : null);
-  step(T('move.s3'), T('move.s3_text'),
+  if (!f.known) box.appendChild(el('p', 'callout', T('move.unknown')));
+  else if (isBack) box.appendChild(el('p', 'callout', T(f.kopia ? 'move.back' : 'move.back_no_kopia', { name: old })));
+
+  const flash = () => {
+    const mode = o.from ? o.flash : null;
+    if (mode === 'tar') return isBack && !state.flash ? null : role('move.s1_flash_tar', { path: state.flash && isBack ? state.flash.path : '/mnt/user/UnraidSecretaryOffice/backup/flash/flash.tar.gz' });
+    if (mode === 'snapshot') return role(f.kopia ? 'move.s1_flash_snapshot' : 'move.s1_flash_local');
+    return role(mode === null ? 'move.s1_flash_unknown' : 'move.s1_flash_off');
+  };
+  step(T('move.s1'), role('move.s1_text'), flash());
+
+  step(T('move.s2'), role('move.s2_text'), list(f.known ? f.first.map((n) => was(shareOf(n))) : ['UnraidSecretaryOffice', 'appdata', T('move.s2_domains')]),
+    role('move.s2_pools'), role('move.s2_docker'));
+
+  const how = isBack ? (o.enabled ? 'ok' : 'none') : o.from ? (o.place || {}).how : null;
+  const guide = how !== 'local' && how !== 'none' && !(how === 'off' && !kb.last);
+  step(T('move.s3'), role('move.s3_text'),
     state.place.partner ? role('move.s3_partner_done', { name: state.place.partner.name, when: date(state.place.partner.time) })
-      : role(placeAt.length ? 'move.s3_partner' : 'move.s3_partner_none', { names: andList(placeAt) }),
-    role(f.kopia ? 'move.s3_kopia' : 'move.s3_nokopia', { root: kopiaRoot(), place: (state.server && state.server.set && state.server.set.place) || state.place.share || 'UnraidSecretaryOffice' }),
-    f.kopia ? kopiaRootNote() : null, f.kopia ? adviserLink() : null);
+      : placeAt.length ? role('move.s3_partner', { names: andList(placeAt) }) : !f.known ? role('move.s3_partner_ask') : null,
+    how === 'local' && !isBack ? (placeAt.length ? role('move.s3_local_partner') : el('p', 'callout warn', T('move.s3_local', { place: kb.place.share }))) : null,
+    how === 'never' ? el('p', 'callout warn', T('move.s3_never')) : null,
+    how === 'off' ? el('p', placeAt.length ? 'role' : 'callout warn', T('move.s3_off')) : null,
+    guide ? [role('move.s3_kopia'), Office.kopiaBack.need(kb), ...Office.kopiaBack.parts({ ...kb, shares: f.known ? f.paths : ['UnraidSecretaryOffice', 'appdata', 'domains'] })] : null);
   partners().filter((p) => p.kind === 'ticket').forEach((p) => ticketBlock(box, p));
-  // without a setup here he can't look into Kopia: the data from offsite comes back there
-  step(T('move.s4'), T('move.s4_text'), e.settings === false && f.kopia ? role('kg.unset') : null);
-  const lost = f.lostShares.length || f.lostVms.length;
-  step(T('move.s5'), T(lost ? 'move.s5_text' : 'move.s5_none', { name: f.asSet ? f.asSet.name : state.host || '?' }),
-    f.asSet ? role('move.s5_as_set', { name: f.asSet.name, when: date(f.asSet.when) }) : null,
-    f.lostShares.length ? holder('rs-rules', el('span', '', T('move.s5_shares', { n: f.lostShares.length })), ' ', ...f.lostShares.flatMap((n) => [el('code', '', n), ' '])) : null,
-    f.lostVms.length ? holder('rs-rules', el('span', '', T('move.s5_vms', { n: f.lostVms.length })), ' ', ...f.lostVms.flatMap((n) => [el('code', '', n), ' '])) : null);
+
+  step(T('move.s4'), role('move.s4_text'), role('move.s4_not_yet'));
+
+  const rest = f.shares.filter((x) => !f.first.includes(x.name));
+  step(T('move.s5'), !f.known ? role('move.s5_shares_unknown') : rest.length ? [role('move.s5_shares'), list(rest.map(was))] : null,
+    guide ? role('move.s5_path') : null, role('move.s5_apps'), role('move.s5_vms'), role('move.s5_data'), role('move.s5_appdata'));
+
+  step(T('move.s6'), guide ? [role('move.s6_path', { root: kb.root || Office.t('kback.ph_root'), host: '/mnt/addons/UnraidSecretaryOffice/snapshots' }), role('move.s6_root'), role('move.s6_go')] : role('move.s6_go_only'));
+
+  const lost = f.lostShares.length + f.partShares.length + f.lostVms.length;
+  step(T('move.s7'), !f.known ? role('move.s7_unknown') : [
+    !lost ? role('move.s7_none', { name: old }) : null,
+    f.lostShares.length ? [role('move.s7_shares', { name: old }), list(f.lostShares)] : null,
+    f.partShares.length ? [role('move.s7_part'), list(f.partShares.map((x) => T('move.s7_part_row', { share: x.name, names: x.units.join(', ') })))] : null,
+    f.lostVms.length ? [role('move.s7_vms', { name: old }), list(f.lostVms)] : null,
+    f.asSet ? role('move.s7_as_set', { name: old, when: date(f.asSet.when) }) : null].flat());
   s.appendChild(box);
   return s;
 }
@@ -3767,6 +3821,7 @@ Office.placesFrom(ID, (s, part) => {
 // tests/run.php runs the databases tile's logic and the preview's sizes under node
 if (globalThis.OFFICE_DESK_TESTS) {
   globalThis.OFFICE_DESK_TESTS.restore = { setState: (s) => { state = s; }, greetOk, shareFromKopia, kopiaFetched, dbGroups, dbName, dbRequest, earlierOf, tileLine, sizesDone,
-    noPackagesText, noPackages, bootSnapsPart, placesBack, placesPart, swapPart, swappable, vmAllFold, putbackHint, kopiaBlock, partnerPart, fetchLead, atPartnerChip, ownerPlaces, setJob: (j) => { job = j; }, runCardData, runCard, shortStep, liveJob, runCardShort, bubbleText, snapsChip, moveFacts, silentMinutes, drillHelpers };
+    noPackagesText, noPackages, bootSnapsPart, placesBack, placesPart, swapPart, swappable, vmAllFold, putbackHint, kopiaBlock, partnerPart, fetchLead, atPartnerChip, ownerPlaces, setJob: (j) => { job = j; }, runCardData, runCard, shortStep, liveJob, runCardShort, bubbleText, snapsChip, moveFacts, silentMinutes, drillHelpers,
+    moveSection, notices, kopiaSection, appDetail, vmDetail, shareDetail };
 }
 })();

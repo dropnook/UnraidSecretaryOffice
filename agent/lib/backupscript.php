@@ -288,6 +288,25 @@ function backupPlaceHere(): bool
     return $unseen && in_array('packages', [readJson(deskFile('restore'))['place']['from'] ?? null, readJson(deskFile('backup'))['packages']['from'] ?? null], true);
 }
 
+/** The non-secret facts of a Kopia repository.config, ['connected' => false] without one — the Consultant and Mr. Restori show them */
+function kopiaRepoFacts(string $file): array
+{
+    clearstatcache(true, $file);
+    if (!is_file($file)) {
+        return ['connected' => false];
+    }
+    $j = json_decode((string) @file_get_contents($file, false, null, 0, 1 << 16), true);
+    $s = is_array($j['storage']['config'] ?? null) ? $j['storage']['config'] : [];
+    $str = fn ($v) => is_string($v) && $v !== '' && strlen($v) <= 512 && !preg_match('/[\x00-\x1f\x7f]/', $v) ? $v : null;
+    $user = $str($j['username'] ?? null);
+    $host = $str($j['hostname'] ?? null);
+    return ['connected' => true, 'type' => $str($j['storage']['type'] ?? null)] + array_filter([
+        'bucket' => $str($s['bucket'] ?? null), 'endpoint' => $str($s['endpoint'] ?? null), 'region' => $str($s['region'] ?? null),
+        'prefix' => $str($s['prefix'] ?? null), 'path' => $str($s['path'] ?? null),
+        'client' => $user !== null && $host !== null ? "$user@$host" : null,
+    ], fn ($v) => $v !== null);
+}
+
 /** Where the backup script mounts things */
 function backupScriptRoots(array $state): array
 {
