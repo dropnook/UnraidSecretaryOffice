@@ -10576,9 +10576,10 @@ SH);
     // 2.93: Kopia reads no rule from above beside this one - without an app or VM with a source of its own the global ones come along, as they held before it
     $has = fn (string ...$r) => "$single $office kopia_items() { :; }; k_path() { printf %s \"\$1\"; }; kopia_policy_ignores() { printf '%s\\n' " . implode(' ', array_map('escapeshellarg', $r)) . '; }; ';
     $wants = fn (string $pre, string $how) => str_replace("\n", ' ', $sh("$pre INV_LAYOUT[UnraidSecretaryOffice]=$how; kopia_want_ignores share UnraidSecretaryOffice"));
-    same('the place (2.93): the global rules come along with it; not split, where the list had those per base and never the others; not beside a rule set by hand; once there they stay, whatever comes besides',
-        ['.DS_Store /lost+found/ /restore/', '/master/lost+found/ /master/restore/ /mother/lost+found/ /mother/restore/', '/restore/', '.DS_Store /lost+found/ /restore/'],
-        [$wants($has(''), 'single'), $wants($has(''), 'split'), $wants($has('/mine/'), 'single'), $wants($has('.DS_Store', '/lost+found/', '/restore/', '/new/'), 'single')]);
+    same('the place (2.93): the global rules come along with it; not split, where the list had those per base and never the others; not beside a rule set by hand, nor with a VM that has a source of its own; once there they stay, whatever comes besides',
+        ['.DS_Store /lost+found/ /restore/', '/master/lost+found/ /master/restore/ /mother/lost+found/ /mother/restore/', '/restore/',
+         '/backup/.ub-nothing/ /backup/vms/Windows11_Gaming/**/*.tmp /backup/vms/Windows11_Gaming/**/.DS_Store /restore/', '.DS_Store /lost+found/ /restore/'],
+        [$wants($has(''), 'single'), $wants($has(''), 'split'), $wants($has('/mine/'), 'single'), $wants(str_replace('kopia_items() { :; };', '', $has('')), 'single'), $wants($has('.DS_Store', '/lost+found/', '/restore/', '/new/'), 'single')]);
     same('the place (2.90): the rule is the engine\'s own (the check reports nothing missing, the run sets it), its shapes for another layout are known as stale; the folder is never «new»',
         ['1', '1', '1'],
         [$sh("$single $office INV_LAYOUT[UnraidSecretaryOffice]=single; kopia_layout_ignores share UnraidSecretaryOffice | grep -Fx /restore/ >/dev/null && echo 1"),
