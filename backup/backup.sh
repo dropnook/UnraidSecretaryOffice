@@ -8,7 +8,8 @@
 #        the empty folder, said ok, and the good states aged out behind it. Everything else goes on; the part back, the next
 #        run goes on by itself. Gone for good: --part-accept. The backup place itself: the run ends before anything is
 #        stopped (place_part_missing), also when zfs doesn't name every dataset (zfs_silent). Nothing is written below a
-#        dataset that isn't mounted; one inside a share that can't be mounted for the upload keeps the share from going
+#        dataset that isn't mounted. One inside a share that can't be mounted for the upload keeps the share and every app and VM
+#        in it from going (share_unmounted). What lies inside something left out on purpose is left out too
 #   2.86.3 A rule for folders at any depth ("cache/", "disk*/") that also fits the name of a pool or disk leaves out of Kopia
 #        all that lies there, while the source is one subfolder per pool - the run said ok. Now the check and the run warn, for
 #        shares, apps, VMs and the rules for all (lib/common.sh rules_on_bases_say). What goes offsite doesn't change
@@ -1257,6 +1258,16 @@ loc_snap_path() { # loc_snap_path <share> <location line>
     esac
 }
 
+# child_in_gap <share folder> <mount point> <plan's mount points> -> 0 when between the two something is mounted that is in no snapshot of
+# ours (canmount=noauto, say): the share's snapshot has an empty folder there, so no place for what lies inside - and never had (CG)
+child_in_gap() {
+    local up="${2%/*}"
+    while [[ "$up" == "$1"/* ]]; do
+        [[ -n "${MT_SET[$up]+x}" && $'\n'"$3"$'\n' != *$'\n'"$up"$'\n'* ]] && { CG="$up"; return 0; }
+        up="${up%/*}"
+    done
+    return 1
+}
 # Mount one location of a share, child datasets included, at <target>
 mount_location() { # mount_location <share> <location line> <target>
     local s="$1" line="$2" target="$3" b m layer sub src
@@ -1273,13 +1284,16 @@ mount_location() { # mount_location <share> <location line> <target>
         [[ -d "$src" ]] || return 1
         ro_bind "$src" "$target" || return 1
     fi
-    local cb cds cmp rel bad=0 base="${INV_BASE_PATH[$b]}/$s"
+    local cb cds cmp rel bad=0 base="${INV_BASE_PATH[$b]}/$s" kids
+    kids="$(plan_children "$s" | cut -d'|' -f3-)"
     while IFS='|' read -r cb cds cmp; do
         [[ "$cb" == "$b" ]] || continue
         rel="${cmp#"$base"/}"
         if [[ -d "$target/$rel" ]]; then
             mount -t zfs -o ro "$cds@$SNAP_NAME" "$target/$rel" 2>>"$LOG_FILE" \
                 || { warn "Child dataset $cds could not be mounted"; bad=1; }
+        elif child_in_gap "$base" "$cmp" "$kids"; then
+            warn "Child dataset $cds: only in its local snapshot - it lies inside $CG, which is not backed up itself"
         else
             warn "Child dataset $cds: mount point '$rel' is missing in the snapshot of $s"; bad=1
         fi
@@ -1295,7 +1309,13 @@ mount_share() { # mount_share <share>
     [[ "$(share_method "$s")" == "live" ]] && layout="live"
 
     if [[ "$layout" == "live" ]]; then
-        # No snapshot possible: the live share, bound read-only
+        # No snapshot possible: the live share, bound read-only - while every pool and disk of it is still there (2.87: one that
+        # dropped out since the inventory would go up as deleted)
+        mounts_load
+        for line in "${locs[@]}"; do
+            p="${line%%|*}"
+            [[ -n "${MT_SET[${INV_BASE_PATH[$p]}]+x}" ]] || { warn "Share '$s': $p isn't mounted any more"; return 1; }
+        done
         ro_bind "$UB_MNT/user/$s" "$target" && { SHARE_MOUNTED[$s]="live"; return 0; }
         return 1
     fi
@@ -1344,20 +1364,21 @@ share_mount_points() { # mount points that must exist for a share
 # shares' mounted snapshots - and of whatever is mounted below them (child datasets)
 declare -A ITEM_MPS=()        # "kind:name" -> its mount points (lines)
 declare -A ITEM_PARTS=()      # "kind:name" -> how many of its parts are in
-item_bind() { # item_bind <key> <source> <target>  - 0 bound, 1 not there or failed, 2 empty
-    local key="$1" src="$2" dst="$3" mp
+item_bind() { # item_bind <key> <source> <target>  - 0 bound, 1 not there, 2 empty, 3 failed (2.87: then the whole source stays out)
+    local key="$1" src="$2" dst="$3" mp all
     [[ -d "$src" ]] || return 1
     # never an empty folder (a child dataset left out shows as one): Kopia would keep it as a state and
     # age out the good ones. An app whose folder is simply empty (a tunnel with a token) is no problem:
     # a note in the log, not a warning
-    if [[ -z "$(ls -A "$src" 2>/dev/null)" ]]; then log "  Kopia source of ${key/:/ }: $src is empty in this run's snapshot - nothing to back up there"; return 2; fi
-    ro_bind "$src" "$dst" || { warn "Kopia source of ${key/:/ }: $src could not be bound"; return 1; }
+    all="$(ls -A "$src" 2>/dev/null)" || { warn "Kopia source of ${key/:/ }: $src can't be read"; return 3; }
+    if [[ -z "$all" ]]; then log "  Kopia source of ${key/:/ }: $src is empty in this run's snapshot - nothing to back up there"; return 2; fi
+    ro_bind "$src" "$dst" || { warn "Kopia source of ${key/:/ }: $src could not be bound"; return 3; }
     ITEM_MPS[$key]+="$dst"$'\n'
     # the binds are not recursive: the child datasets below the folder are bound one by one, the upper first
     while IFS= read -r mp; do
         [[ -z "$mp" ]] && continue
         if ro_bind "$mp" "$dst/${mp#"$src"/}"; then ITEM_MPS[$key]+="$dst/${mp#"$src"/}"$'\n'
-        else warn "Kopia source of ${key/:/ }: $mp (mounted below $src) could not be bound"; fi
+        else warn "Kopia source of ${key/:/ }: $mp (mounted below $src) could not be bound"; return 3; fi
     done < <(mounts_below "$src" | awk '{print length($0) "\t" $0}' | sort -n | cut -f2-)
     return 0
 }
@@ -1368,13 +1389,16 @@ item_pkg() {
     else for f in "${PKG_VMS[@]}"; do [[ "${PKG_VM_NAME[$f]}" == "$2" ]] && { printf '%s' "$f"; return; }; done; fi
     printf -- '-'
 }
-mount_item() { # mount_item <kind> <name> <folder>
-    local t="$1" n="$2" f="$3" key="$1:$2" root sh rel b got empty rc
+# 2.87: whole or not at all - with only its package, or without one of its folders, the good states would age out behind it.
+# Left out as ever: a folder in a share that isn't backed up, one that isn't there any more, an empty one
+mount_item() { # mount_item <kind> <name> <folder>  - 1: not put together, 2: a share it lies in isn't mounted (said with the share)
+    local t="$1" n="$2" f="$3" key="$1:$2" root sh rel b got empty rc=0
     root="$(item_hostpath "$t" "$f")"
     ITEM_MPS[$key]=""; ITEM_PARTS[$key]=0
     while IFS='|' read -r sh rel; do
         [[ -z "$sh" ]] && continue
         if [[ -z "${SHARE_MOUNTED[$sh]:-}" ]]; then
+            if in_list "$sh" "${PLAN_MOUNT[@]}"; then ITEM_MPS[$key]=""; ITEM_PARTS[$key]=0; return 2; fi
             warn "Kopia source of $t '$n': share '$sh' is not mounted - $sh/$rel is left out"; continue
         fi
         got=0; empty=0
@@ -1382,17 +1406,29 @@ mount_item() { # mount_item <kind> <name> <folder>
             while IFS='|' read -r b _; do
                 [[ -n "$b" ]] || continue
                 item_bind "$key" "$MOUNT_ROOT/$sh/$b/$rel" "$root/$sh/$b/$rel"; rc=$?
-                if (( rc == 0 )); then got=1; elif (( rc == 2 )); then empty=1; fi
+                if (( rc == 0 )); then got=1; elif (( rc == 2 )); then empty=1; elif (( rc == 3 )); then break 2; fi
             done <<<"${INV_LOCS[$sh]:-}"
         else
             item_bind "$key" "$MOUNT_ROOT/$sh/$rel" "$root/$sh/$rel"; rc=$?
-            if (( rc == 0 )); then got=1; elif (( rc == 2 )); then empty=1; fi
+            if (( rc == 0 )); then got=1; elif (( rc == 2 )); then empty=1; elif (( rc == 3 )); then break; fi
         fi
         # an empty folder was said above, once
         if (( got )); then ITEM_PARTS[$key]=$(( ${ITEM_PARTS[$key]} + 1 ))
         elif (( ! empty )); then warn "Kopia source of $t '$n': $sh/$rel is not in this run's snapshot"; fi
     done < <(kopia_item_parts "$t" "$n" "$(item_pkg "$t" "$n")")
+    (( rc == 3 )) && { ITEM_MPS[$key]=""; ITEM_PARTS[$key]=0; return 1; }
     (( ${ITEM_PARTS[$key]} > 0 ))
+}
+
+# share_sources <share> -> SS: the Kopia sources of this run with something in it, ", " between them
+share_sources() {
+    local it t n f sh
+    SS=""; in_list "$1" "${PLAN_KOPIA[@]}" && SS="$1"
+    for it in "${PLAN_KITEMS[@]}"; do
+        IFS='|' read -r t n f <<<"$it"
+        while IFS='|' read -r sh _; do [[ "$sh" == "$1" ]] && { SS+="${SS:+, }$n"; break; }; done < <(kopia_item_parts "$t" "$n" "$(item_pkg "$t" "$n")")
+    done
+    return 0
 }
 
 ##############################################################################
@@ -4774,12 +4810,18 @@ if [[ "$KOPIA_OK" == "yes" && "$SKIPK" != "1" ]]; then
     # PLAN_MOUNT: the shares that go to Kopia and those holding parts of an app's or VM's own source
     for s in "${PLAN_MOUNT[@]}"; do
         if mount_share "$s"; then log "  $s (${SHARE_MOUNTED[$s]})"
-        elif in_list "$s" "${PLAN_KOPIA[@]}"; then err "Share '$s' could not be mounted - it is not backed up"
-        else warn "Share '$s' could not be mounted - the apps' and VMs' parts in it are left out"; fi
+        else
+            # 2.87: one error with all that isn't uploaded for it - the share, and every app and VM with a folder or its package in it
+            share_sources "$s"
+            err_code share_unmounted "The share $s could not be mounted in full for the upload. So not sent offsite this time: $SS. The earlier backups stay. The lines above say what it was" \
+                share="$s" sources="$SS"
+        fi
     done
     for it in "${PLAN_KITEMS[@]}"; do
         IFS='|' read -r it_t it_n it_f <<<"$it"
-        if mount_item "$it_t" "$it_n" "$it_f"; then log "  .${it_t}s/$it_f ($it_t '$it_n': ${ITEM_PARTS[$it_t:$it_n]} part(s))"
+        mount_item "$it_t" "$it_n" "$it_f"; it_rc=$?
+        if (( it_rc == 0 )); then log "  .${it_t}s/$it_f ($it_t '$it_n': ${ITEM_PARTS[$it_t:$it_n]} part(s))"
+        elif (( it_rc == 2 )); then log "  .${it_t}s/$it_f ($it_t '$it_n'): not put together, a share it lies in isn't mounted (its earlier states stay)"
         else err "The Kopia source of $it_t '$it_n' could not be put together - it is not backed up"; fi
     done
     if [[ "$PLAN_FLASH" == "snapshot" ]]; then

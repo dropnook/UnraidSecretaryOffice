@@ -293,12 +293,23 @@ parts_add() { # parts_add <key> <kind> <why> <name> <share> <base> <folder>
     PART_IN[$1]+="$5"$'\x1f'"$6"$'\x1f'"$7"$'\n'
 }
 
+# parts_vm_off (parts_look's own: s, b, rel, off, vmon) -> 0 when it is, or lies inside, the folder of a VM that isn't backed up, and
+#   no VM that is has a disk in it
+parts_vm_off() {
+    local f="$rel" x
+    for x in "${vmon[@]}"; do [[ "$x" == "$s/$rel/"* ]] && return 1; done
+    while [[ -n "$f" ]]; do
+        [[ -n "${off[${INV_BASE_PATH[$b]}/$s/$f]:-}" || -n "${off[$UB_MNT/user/$s/$f]:-}" ]] && return 0
+        [[ "$f" == */* ]] && f="${f%/*}" || f=""
+    done
+    return 1
+}
 # parts_look - after inv_scan (docker_load, vm_load): what is missing (PART_*), and the inventory put right - a share whose
 #   own dataset isn't mounted doesn't lie in the empty folder that shows there, one wholly away stays a share. Reads only;
 #   in a normal night one jq call and one find
 parts_look() {
     local s b k ds l p g id src why t n f sh rel top cover own on
-    local -a paths=() excl=() locs=() keys=()
+    local -a paths=() excl=() locs=() keys=() vmon=()
     local -A cand=() off=() md=() dg=() have=() pool=()
     PART_LIST=(); PART_KIND=(); PART_WHY=(); PART_NAME=(); PART_IN=(); PART_OK=(); PART_DS=(); PART_SHARE=(); PART_ITEM=(); PART_SRC=(); PART_PKG=()
     PARTS_COPY=(); PARTS_ID=()
@@ -340,18 +351,22 @@ parts_look() {
         PART_AWAY[$ds]="${INV_BASE_PATH[$on]}/$s${rel:+/$rel}"; dg[$ds]="$g"
     done
     if (( ${#PART_AWAY[@]} )); then
-        for n in "${VM_NAMES[@]}"; do            # a VM left out of the snapshots: its folder is nobody's loss
-            [[ "$(vm_mode "$n")" == "off" ]] || continue
-            while IFS='|' read -r t src _; do [[ -n "$src" ]] && off[${src%/*}]=1; done <<<"${VM_DISKS[$n]:-}"
+        for n in "${VM_NAMES[@]}"; do            # a VM left out of the snapshots: its folder, and what is inside, is nobody's loss
+            [[ "$(vm_mode "$n")" == "off" ]] && k=1 || k=""
+            while IFS='|' read -r t src _; do
+                [[ -n "$src" ]] && parts_split "$src" || continue
+                if [[ -n "$k" ]]; then off[${src%/*}]=1; else vmon+=( "$PR_S/$PR_R" ); fi
+            done <<<"${VM_DISKS[$n]:-}"
         done
         for ds in "${!PART_AWAY[@]}"; do
             parts_split "${PART_AWAY[$ds]}" || continue
             s="$PR_S"; b="$PR_B"; rel="$PR_R"
             [[ -n "${INV_BASE_PATH[$b]:-}" && "${md[$s]:-off}" != "off" ]] || continue
             ub_prune_own "$ds" || continue       # a partner's copy here, the storeroom
+            [[ "/$ds/" =~ \.(aside|putback)-[0-9]{8}-[0-9]{6}/ ]] && continue       # what Mr. Restori put aside
             mapfile -t excl < <(cfg_list "share|$s|exclude_dataset")
             in_list "$ds" "${excl[@]}" || _parent_excluded "$ds" "${excl[@]}" && continue
-            [[ -n "$rel" && ( -n "${off[${PART_AWAY[$ds]}]:-}" || -n "${off[$UB_MNT/user/$s/$rel]:-}" ) ]] && continue
+            parts_vm_off && continue
             g="${dg[$ds]:-${ZDS_GUID[$ds]:-}}"; [[ "$g" =~ ^[0-9]+$ ]] || continue
             # backed up before? the memory, the share's id, or a snapshot of the engine's on it
             if [[ -z "${PM_DS[$g]:-}" && "$(parts_cfg "share|$s|id")" != "zfs:$g" ]]; then
@@ -684,27 +699,26 @@ parts_files() {
     (( rc == 0 )) && return 1
     return 2
 }
-# parts_some <folder> -> PS: up to 8 of its files, spread over the first level with more than one entry (a restore that goes on in
-#   the order of the names has the last one last). Only names, no command
+# parts_some <folder> [how many] -> PS: up to 8 of its files, spread over its folders: those with more than one entry share the number,
+#   and of each the last by name is among them (a restore that goes on in the order of the names has that one last). Only names,
+#   no command, at most 12 levels down
 parts_some() {
-    local p="$1" x d n i
-    local -a e=() at=()
-    PS=()
-    for (( d = 0; d < 12; d++ )); do
-        e=( "$p"/* )
-        [[ ${#e[@]} -eq 1 && -d "${e[0]}" && ! -L "${e[0]}" ]] || break
-        p="${e[0]}"
-    done
-    n=${#e[@]}
-    for (( i = 0; i < 8 && i < n; i++ )); do
-        if (( n > 8 )); then x="${e[i * (n - 1) / 7]}"; else x="${e[i]}"; fi
-        for (( d = 0; d < 12; d++ )); do
-            [[ -d "$x" && ! -L "$x" ]] || break
-            at=( "$x"/* ); x="${at[0]}"
-        done
-        [[ -f "$x" && "$x" != *[[:cntrl:]]* ]] && PS+=( "${x#"$1"/}" )
-    done
+    PS=(); PS_TOP="$1"
+    local nullglob=0; shopt -q nullglob && nullglob=1
+    shopt -s nullglob; _parts_some "$1" "${2:-8}" 0; (( nullglob )) || shopt -u nullglob
     return 0
+}
+_parts_some() { # <folder> <how many> <level>
+    local x i k n="$2" m
+    local -a e=( "$1"/* )
+    m=${#e[@]}
+    (( m && $3 < 12 )) || return 0
+    if (( m <= n )); then k=$m; else k=$n; fi
+    for (( i = 0; i < k; i++ )); do
+        if (( m <= n )); then x="${e[i]}"; elif (( k == 1 )); then x="${e[m - 1]}"; else x="${e[i * (m - 1) / (k - 1)]}"; fi
+        if [[ -d "$x" && ! -L "$x" ]]; then _parts_some "$x" $(( n / k + (i >= k - n % k ? 1 : 0) )) $(( $3 + 1 ))
+        elif [[ -f "$x" && "$x" != *[[:cntrl:]]* ]]; then PS+=( "${x#"$PS_TOP"/}" ); fi
+    done
 }
 
 # parts_remember - state/parts.json from what is here now (a real run, after the snapshots and the restart; again at its
@@ -809,6 +823,9 @@ parts_remember() {
             if [[ -n "${slept[$b]:-}" || -z "${here[$b]:-}" ]]; then x="${old[$b]:-}"
             elif parts_filled "${INV_BASE_PATH[$b]}/$r"; then x=1
             else x=""; [[ -n "${old[$b]:-}" ]] && { parts_touch "${INV_BASE_PATH[$b]}/$r" || ! parts_read "$b" "$r"; } && x=1; fi
+            # no note of the folder yet (the first night): it may have lain in the dataset that isn't mounted there - also when another
+            # pool or disk has a folder of that name with something in it, else that one alone would be known from now on
+            [[ -z "$x" && -z "${PM_PATH[$r]:-}" ]] && parts_touch "${INV_BASE_PATH[$b]}/$r" && x=1
             [[ -n "$x" ]] && lines+=( "P"$'\x1f'"$r"$'\x1f'"$b" )
         done
         for k in "${!held[@]}"; do           # on a pool or disk that is away; a folder not noted before may have lain there
