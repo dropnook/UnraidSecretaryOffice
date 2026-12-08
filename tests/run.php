@@ -71219,7 +71219,8 @@ function testCleanupOrphanDatasets(): void
     // putting a dataset of appdata away needs the page's preview ticked; without it nothing is touched
     $GLOBALS['clScanStub'] = fn (): array => ['templates' => ['list' => []], 'stacks' => ['list' => [], 'root' => '/nonexistent'], 'scripts' => ['list' => []],
         'appdata' => ['list' => [['id' => 'appdata:old-app', 'kind' => 'appdata', 'name' => 'old-app', 'why' => null, 'force' => false, 'category' => 'unused',
-                                'vms' => ['list' => []], 'leftovers' => ['list' => []], 'partners' => ['list' => []], 'backup_running' => false, 'restore_running' => false, 'trash' => ['runs' => []]];
+                                  'parts' => [['root' => 'tank', 'path' => '/nonexistent/old-app', 'dataset' => 'tank/appdata/old-app', 'zfs' => true, 'bytes' => 1]]]]],
+        'vms' => ['list' => []], 'leftovers' => ['list' => []], 'partners' => ['list' => []], 'backup_running' => false, 'restore_running' => false, 'trash' => ['runs' => []]];
     $GLOBALS['clZfsStub'] = $zfs;
     $key = function (callable $f): ?string { try { $f(); return null; } catch (Problem $p) { return $p->key; } };
     same('orphan datasets: «Into the storeroom» without the ticked preview is refused', 'cleanup_zfs_confirm', $key(fn () => clPark(['appdata:old-app'], false)));
@@ -76141,6 +76142,7 @@ require __DIR__ . '/fanboy-chipid-tests.php';
 require __DIR__ . '/fanboy-doctor-tests.php';
 require __DIR__ . '/fanboy-look-tests.php';
 require __DIR__ . '/caretaker-newcomer-tests.php';
+require __DIR__ . '/parts-tests.php';               // engine 2.87: a part of a source that isn't there tonight
 require __DIR__ . '/office-update-tests.php';       // «The office» panel: the release's day, the last releases' notes (2026-12-06)
 require __DIR__ . '/always-on-tests.php';       // «always on» (2026-11-22): its part `alwayson`
 
@@ -78435,6 +78437,7 @@ $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlan
                        'testFanboyDashTile', 'testFanboyDashSource', 'testFanboyDashSetting', 'testFanboyDashHistory', 'testFanboyDashFans', 'testFanboyDashCards', 'testFanboyDashAsleep', 'testFanboyDashSplitter', 'testFanboyDashDefault', 'testFanboyDashCpuRest', 'testFanboyZoneSources', 'testFanboyCpuOwnWheel', 'testFanboySetupWaits', 'testFanboySetupPlaces', 'testFanboyArtClipped', 'testFanboySetupFlow', 'testFanboyEmptyOutput', 'testFanboyZonesDraft', 'testFanboyWarmOverride', 'testFanboyStartWait', 'testFanboyKindGoal',
                        'testFanboyLookReverse', 'testFanboyLookDash', 'testFanboyLookKeys', 'testFanboyLookGap', 'testFanboyLookTipAir', 'testFanboyZoneStacks', 'testFanboyChipTable', 'testFanboyChipRead', 'testFanboyChipState', 'testFanboyChipReport', 'testFanboyChipRisk', 'testFanboyNoFanChip', 'testFanboyTempsMissing', 'testFanboyDoctor', 'testFanboyUsbStick', 'testFanboyCurveFloorKinds', 'testFanboyCurvePush'],
           'alwayson' => ['testAlwaysOnStopWhy', 'testAlwaysOnBackCheck', 'testAlwaysOnMissedRuns', 'testAlwaysOnHoldBarred', 'testAlwaysOnHoldJudge', 'testAlwaysOnHoldLook', 'testAlwaysOnMirror', 'testAlwaysOnAgentKeeps', 'testAlwaysOnRamJob', 'testAlwaysOnControlRam', 'testAlwaysOnControlProc', 'testAlwaysOnSaveReachesControl', 'testAlwaysOnLaunch', 'testAlwaysOnReleaseSteps', 'testAlwaysOnNight', 'testAlwaysOnHandBack', 'testAlwaysOnUnknown', 'testAlwaysOnThroughStop', 'testAlwaysOnBoot', 'testAlwaysOnStoppedView'],
+          'parts' => ['testPartsFaults', 'testPartsNotStopped', 'testPartsDoubt', 'testPartsAccept', 'testPartsSetup', 'testPartsOffice', 'testPartsFortyNights'],
           'tools' => ['testReleaseHashes', 'testReleaseState', 'testReleaseClicksRetry', 'testReleaseGdbAssets', 'testScenarioToolsSafe']];
 // php tests/run.php [<part>|<test> …] — no name: everything; else every named part and test, each once, in the order of
 // $parts (a part names its tests); one sum at the end. A name nobody knows: said, exit 2, nothing run.
