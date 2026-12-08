@@ -691,7 +691,8 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   said). `state/unheld.json` → `state.truth.unheld`, one callout for all, the Team Lead's finding `not_held`; a warning of its
   own in the run (`not_held_subvol`), never «changed since the setup» either. «That's intended…» there too (`backup.unheld_accept`,
   taken back with `backup.unheld_undo` in the share's details; the engine's `--part-accept`/`--part-undo` with `sub:<pool or
-  disk>:<uuid>`, kept in `parts.json`): only the warning, the callout and the finding end, the levels stay. An app whose folder is a dataset of its own keeps `[app] folder` while its
+  disk>:<uuid>`, kept in `parts.json` with the VMs and apps that use the folder then — one that comes later ends the yes, `later`,
+  the callout says who; one that goes changes nothing): only the warning, the callout and the finding end, the levels stay. An app whose folder is a dataset of its own keeps `[app] folder` while its
   share goes to a partner (else the engine sends the share nowhere, `children`). **Settings gone (B42, engine 2.82):** a
   scheduled start runs nothing (`backup.sh --scheduled` from job.sh; the night order doesn't wait for her run then) — one
   «skipped» history line `settings_missing` that counts on (`count`, `first`), no alert; the Team Lead's must «set up» says

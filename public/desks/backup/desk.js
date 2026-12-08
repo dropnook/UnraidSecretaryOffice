@@ -689,7 +689,7 @@ function notices() {
   if (unheld.length) {
     const ok = unheld.some((u) => u.key) ? button(T('parts.accept'), 'small plain', () => unheldAccept(unheld.map((u) => u.key))) : null;
     if (ok) ok.disabled = !canAct() || live() || restoring();
-    callout(T('warn_code.not_held_subvol', { list: unheldNames(unheld) }), true, ok);
+    callout([T('warn_code.not_held_subvol', { list: unheldNames(unheld) }), unheldLater(unheld)].filter(Boolean).join(' '), true, ok);
   }
   // engine 2.68: the offsite storage takes nothing (Kopia's server log, or a run's upload ended by its stall watchdog) -
   // what to look at, and «Restart Kopia…» after a confirmation (never by himself)
@@ -1313,7 +1313,7 @@ function truth() {
     gone: drift.some((d) => ['kopia_no_container', 'kopia_container_gone'].includes(d.code)),
     dockerOff: t.docker_off === true,      // engine 2.75 kopia.state docker_off in the newest look at Kopia (review L9)
     cleared: typeof t.cleared === 'number' ? t.cleared : null,     // his let-go cleared the engine's snapshots, no run since
-    unheld: Array.isArray(t.unheld) ? t.unheld : [],       // engine 2.86.3: what no snapshot can hold [{share, path, vms, key, accepted}]
+    unheld: Array.isArray(t.unheld) ? t.unheld : [],       // engine 2.86.3: what no snapshot can hold [{share, path, vms, key, accepted, later}]
     stuck: stuck ? stuck.since : null,
     away: state && state.offsite && state.offsite.unreachable_since ? state.offsite.unreachable_since : null,
   };
@@ -2610,6 +2610,11 @@ const unheldNames = (l) => {
   return all.slice(0, 5).join(', ') + (all.length > 5 ? ` + ${all.length - 5}` : '');
 };
 const unheldOpen = () => truth().unheld.filter((u) => !u.accepted);
+/** Why one is named again after «That's intended…»: a VM or app uses it that wasn't there at the click ('' when none) */
+const unheldLater = (l) => {
+  const names = [...new Set(l.flatMap((u) => (Array.isArray(u.later) ? u.later : [])))].map((n) => n.replace(/^vm:/, 'VM ').replace(/^app:/, ''));
+  return names.length ? T('unheld.later', { names: names.join(', ') }) : '';
+};
 const unheldMissed = (r) => {
   const w = unheldKnown() && ((r && r.warning_items) || []).find((x) => x && x.code === 'not_held_subvol' && x.params && typeof x.params.list === 'string');
   return w ? w.params.list : '';

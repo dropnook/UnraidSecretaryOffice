@@ -14438,6 +14438,32 @@ function testBackupUnheld(): void
     $no = $meant('undo', $key('appdata/app1'), $key('domains/Debian'));
     same('unheld intended: taken back — nothing noted any more, all five said', [$rest, 2, [], [], 'VM Debian (domains/Debian), VM Debian 2 (domains/Debian 2), VM On Array 1 (vms2/On Array 1), appdata/app1, films/a/b'],
         [$named($said), count($no['keys'] ?? []), $notes()['accepted'] ?? null, $acc(), $named($say('parts_look; '))]);
+    // the yes holds for who uses the folder at the click: its VMs, and the apps with a path that is the folder, lies in it or holds it.
+    // Another one later ends it, one that goes doesn't; one that came after the look the page shows is shown first
+    $ct = fn (array $a): string => "CT_NAMES=( '" . implode("' '", array_keys($a)) . "' ); " . implode('', array_map(fn ($n, $p) => "CT_BINDS['$n']='$tmp/mnt/$p|/c|true'; ", array_keys($a), $a)) . 'parts_look; ';
+    $of = fn (string $f): array => array_column(json_decode((string) @file_get_contents("$tmp/state/unheld.json"), true)['items'] ?? [], $f, 'path');
+    $web = ['web' => 'user/appdata/app1/db', 'all' => 'user', 'pool' => 'fast', 'beside' => 'user/appdata/app10', 'elsewhere' => 'disk1/appdata/app1'];
+    $say($ct($web));
+    same('unheld users: the VM, the app in the folder; not who has all of /mnt/user or the pool, a name that only begins alike, another disk',
+        [['app:web'], ['vm:Debian'], []], [$of('users')['app1'] ?? null, $of('users')['Debian'] ?? null, $of('users')['a/b'] ?? null]);
+    $two = $key('appdata/app1') . ',' . $key('domains/Debian');
+    $late = json_decode(trim($ask($ct($web + ['late' => 'fast/appdata/app1']) . 'parts_meant accept ' . $key('appdata/app1'))), true);
+    same('unheld users: one that came since the last look isn\'t covered by the click — refused, the list shows it now', [['ok' => false, 'why' => 'not_missing'], ['app:web', 'app:late'], []],
+        [$late, $of('users')['app1'] ?? null, $acc()]);
+    $say($ct($web));
+    $ask($ct($web) . "parts_meant accept $two");
+    same('unheld users: noted with the yes', [['app:web'], ['vm:Debian']], array_column(array_values($notes()['accepted'] ?? []), 'users'));
+    $quiet = [$named($say($ct($web))), $named($say('CT_NAMES=(); parts_look; ')), $named($say("VM_SUBVOL[Debian]=''; " . $ct($web)))];
+    same('unheld users: the same ones, the apps gone, the VM gone — the yes holds', [[$rest, $rest, $rest], ['app1', 'Debian']], [$quiet, $acc()]);
+    $said = $say($ct($web + ['new' => 'user/appdata']));
+    same('unheld users: another app has the whole share — named again, with who it is; the VM\'s folder stays quiet',
+        ['VM Debian 2 (domains/Debian 2), VM On Array 1 (vms2/On Array 1), appdata/app1, films/a/b', ['Debian'], ['app:new'], true],
+        [$named($said), $acc(), $of('later')['app1'] ?? null, str_contains($said, 'appdata/app1: you said that\'s intended, but not yet known then: app:new')], $said);
+    $blk = (string) file_get_contents("$tmp/data/Debian 2.blk");
+    file_put_contents("$tmp/data/Debian 2.blk", $blk . "file disk hdd $tmp/mnt/user/domains/Debian/vdisk1.img\n");
+    $said = $say($ct($web));
+    same('unheld users: another VM has a disk in the folder — named again', [true, ['app1'], ['vm:Debian 2']], [str_contains($named($said), 'VM Debian, VM Debian 2 (domains/Debian)'), $acc(), $of('later')['Debian'] ?? null], $said);
+    file_put_contents("$tmp/data/Debian 2.blk", $blk);
     @unlink("$tmp/state/parts.json");
     // 2.87: the pool is missing and its shares are held for it — nobody can ask it, so what was found there stays named with its VMs:
     // the earlier states that are kept don't have it. Not a VM left out since; all of it goes once the user says the pool is gone
@@ -14696,6 +14722,27 @@ SH);
             [$steps($ev), array_map(fn ($n) => $vm[$n]['snapshot'] ?? null, $vms), $st['result'] ?? null, $st['warning_items'] ?? null, str_contains($told, 'domains/') || str_contains($told, 'appdata/c1'), $n,
              count(array_filter(json_decode((string) @file_get_contents("$data/state/unheld.json"), true)['items'] ?? [], fn ($i) => $i['accepted'] === true))], $out);
     }
+    // a VM goes: nothing changes. Another app gets the app's folder too: warned about from then on, also once it is gone again (the
+    // run noted it) - until the next click
+    $sub = fn (array $st): ?string => array_column($st['warning_items'] ?? [], 'params', 'code')['not_held_subvol']['list'] ?? null;
+    $later = fn (): ?array => json_decode((string) @file_get_contents("$data/state/parts.json"), true)['accepted'][$key('appdata/c1')]['later'] ?? null;
+    rename("$fake/blk/Frz", "$fake/Frz.gone");
+    [, $st, , $out] = $run($subs);
+    same('unheld intended: a VM is gone — still not a word about its folder', [null, []], [$sub($st), $later()], $out);
+    rename("$fake/Frz.gone", "$fake/blk/Frz");
+    $in = (string) file_get_contents("$fake/inspect.json");
+    $cts = json_decode($in, true);
+    $cts[1]['Mounts'][] = ['Type' => 'bind', 'Source' => "$mnt/user/appdata/c1", 'Destination' => '/other', 'RW' => true];
+    $cts = array_map(fn ($c) => ['Config' => ['Labels' => new stdClass()] + $c['Config']] + $c, $cts);
+    file_put_contents("$fake/inspect.json", json_encode($cts));
+    [, $st, , $out] = $run($subs);
+    same('unheld intended: another app uses the folder — warned about again, noted who', ['appdata/c1', ['app:c2'], 'warnings'], [$sub($st), $later(), $st['result'] ?? null], $out);
+    file_put_contents("$fake/inspect.json", $in);
+    [, $st, , $out] = $run($subs);
+    same('unheld intended: … that app no longer — the yes doesn\'t come back by itself', ['appdata/c1', ['app:c2']], [$sub($st), $later()], $out);
+    $again = $tell('--part-accept=' . $key('appdata/c1'));
+    [, $st, , $out] = $run($subs);
+    same('unheld intended: … a new click — quiet again', [[$key('appdata/c1')], null, []], [$again['keys'] ?? null, $sub($st), $later()], $out);
     // the app's folder made anew (another subvolume at the same place), then one taken back
     @mkdir("$fake/anew");
     file_put_contents("$fake/anew/c1", 'anew');
@@ -74427,7 +74474,7 @@ function testBackupTruthProtection(): void
     file_put_contents("$tmp/data/state/unheld.json", json_encode(['v' => 1, 'time' => 1, 'items' => [['reason' => 'subvol', 'base' => 'fast', 'share' => 'appdata', 'path' => 'web', 'vms' => ['Debian', 7]],
         ['reason' => 'subvol', 'base' => 'fast', 'share' => 'media', 'path' => 'x-old', 'vms' => [], 'id' => 'u'], ['reason' => 'subvol', 'share' => 'appdata'], 'odd']]));
     $un = backupTruth("$tmp/data")['unheld'];
-    same('truth unheld: read in its shape, the summary carries it', [[['reason' => 'subvol', 'share' => 'appdata', 'path' => 'web', 'vms' => ['Debian'], 'key' => '', 'accepted' => false], ['reason' => 'subvol', 'share' => 'media', 'path' => 'x-old', 'vms' => [], 'key' => '', 'accepted' => false]], $un], [$un, backupTruthSummary(backupTruth("$tmp/data"), $s)['unheld']]);
+    same('truth unheld: read in its shape, the summary carries it', [[['reason' => 'subvol', 'share' => 'appdata', 'path' => 'web', 'vms' => ['Debian'], 'key' => '', 'accepted' => false, 'later' => []], ['reason' => 'subvol', 'share' => 'media', 'path' => 'x-old', 'vms' => [], 'key' => '', 'accepted' => false, 'later' => []]], $un], [$un, backupTruthSummary(backupTruth("$tmp/data"), $s)['unheld']]);
     same('truth unheld: the folder and what is in it — not backed up, no partner; a name that only begins alike — as before; the share above it — its level, «not all of it»',
         [['none', 'offsite', ['not_held'], [], []], ['none', 'offsite', ['not_held'], [], []], ['offsite', 'offsite', [], ['Vault'], []], ['offsite', 'offsite', ['held_partly'], ['Vault'], []]],
         array_map(fn ($p) => $info($p, $truth(['unheld' => $un])), ['/mnt/user/appdata/web', '/mnt/fast/appdata/web/x', '/mnt/user/appdata/web2', '/mnt/user/appdata']));

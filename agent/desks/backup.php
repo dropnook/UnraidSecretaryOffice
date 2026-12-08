@@ -3585,7 +3585,7 @@ function backupUnheldPick(array $unheld, array $keys, bool $accept): array
 
 /**
  * «That's intended…» at the warning about folders no snapshot can hold (engine 2.87, state/unheld.json), or taken back: the runs
- * stop warning about exactly these (pool or disk and the subvolume's uuid), or warn again. What is backed up stays the same,
+ * stop warning about exactly these (pool or disk and the subvolume's uuid) until another VM or app uses one, or warn again. What is backed up stays the same,
  * they are in no backup. Only for what the page showed; changed since → part_stale, nothing passed on.
  *
  * @param list<string> $keys
@@ -3594,12 +3594,15 @@ function backupUnheldMeant(array $keys, bool $accept): array
 {
     $dir = backupCheckReady();
     $picked = backupUnheldPick(backupTruth()['unheld'], $keys, $accept);
-    if (backupPartSay($dir, $accept ? '--part-accept' : '--part-undo', implode(',', $keys)) === null) {
+    $did = backupPartSay($dir, $accept ? '--part-accept' : '--part-undo', implode(',', $keys))['keys'] ?? [];
+    $done = array_values(array_filter($picked, fn ($u) => is_array($did) && in_array($u['key'], $did, true)));
+    if (!$done) {
         return ['ok' => true, 'back' => true, 'state' => backupScan()];
     }
-    $names = backupUnheldNames($picked);
+    $names = backupUnheldNames($done);
     logLine($accept ? "Backup: the user said it is intended that this is in no backup - no more warnings about it: $names" : "Backup: the user wants to be warned again about what is in no backup: $names");
-    return ['ok' => true, 'state' => backupScan()];
+    // one of them gone or used by another VM or app since the page's look: the page says «changed» and shows what is so now
+    return ['ok' => true, 'state' => backupScan()] + (count($done) < count($picked) ? ['back' => true] : []);
 }
 
 /**

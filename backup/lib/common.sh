@@ -3728,7 +3728,8 @@ drift_check_containers() {
 #            the share's own folder was looked at, and the run said ok. Not here: a share read live (Kopia has it, drift share_live)
 #            Every one with something in it is named, whatever it is called: the folder renamed on the way out of the warning too,
 #            until it is deleted - whether a copy of it is complete, the office can't know
-# UNHELD   lines "reason<US>base<US>share<US>folder in the share<US>VMs with a disk in it, joined by <RS><US>the subvolume's uuid"
+# UNHELD   lines "reason<US>base<US>share<US>folder in the share<US>VMs with a disk in it, joined by <RS><US>the subvolume's uuid<US>who
+#          uses it (unheld_users), joined by <RS>"
 declare -ga UNHELD=()
 declare -gA BTRFS_OK=()                  # the run's btrfs snapshots (backup.sh); none in a check
 # unheld_meant <base> <share>  -> 0: the snapshot of this btrfs base should hold the share (also on a night the base is left out)
@@ -3739,9 +3740,43 @@ unheld_key() {
     UK="sub:$1:$2"
     [[ "$UK" =~ ^sub:[A-Za-z0-9._-]{1,64}:[0-9a-f][0-9a-f-]{31,35}$ ]]
 }
-# unheld_ok <base> <uuid>  -> 0: the user said that's intended (PM_ACC, parts_look). Only the warning ends with it, nothing is
-#   backed up otherwise, and the office goes on showing the folder as «not in the backup»
-unheld_ok() { unheld_key "$1" "$2" && [[ -n "${PM_ACC[$UK]:-}" ]]; }
+# unheld_ok <base> <uuid> <who uses it>  -> 0: the user said that's intended (PM_ACC, parts_look) and nobody uses the folder who
+#   wasn't there at the click (PM_USE); else ULATER, those who came later (<RS>; a run notes them, PM_LATER: the yes stays void until
+#   the next click, also when they are gone again). Only the warning ends with it, nothing is backed up otherwise, and the office
+#   goes on showing the folder as «not in the backup»
+unheld_ok() {
+    local u had
+    ULATER=""
+    unheld_key "$1" "$2" && [[ -n "${PM_ACC[$UK]:-}" ]] || return 1
+    ULATER="${PM_LATER[$UK]:-}"; had=$'\x1e'"${PM_USE[$UK]:-}"$'\x1e'"$ULATER"$'\x1e'
+    while IFS= read -r -d $'\x1e' u; do
+        [[ -n "$u" && "$had" != *$'\x1e'"$u"$'\x1e'* ]] && ULATER+="${ULATER:+$'\x1e'}$u"
+    done <<<"$3"$'\x1e'
+    [[ -z "$ULATER" ]]
+}
+# unheld_users  - who uses each of UNHELD, as "vm:<name>", "app:<name>": the VMs with a disk in it, and the apps with a path that is the
+#   folder, lies in it or holds it (the whole share too; not a pool or /mnt/user as a whole: that is no word about the folder)
+unheld_users() {
+    local i x b s p v n src u bb bs br
+    local -a binds=()
+    (( ${#UNHELD[@]} )) || return 0
+    for n in "${CT_NAMES[@]}"; do
+        while IFS='|' read -r src _; do
+            [[ -n "$src" ]] && parts_split "$src" && binds+=( "$n"$'\x1f'"$PR_B"$'\x1f'"$PR_S"$'\x1f'"$PR_R" )
+        done <<<"${CT_BINDS[$n]:-}"
+    done
+    for i in "${!UNHELD[@]}"; do
+        IFS=$'\x1f' read -r _ b s p v _ <<<"${UNHELD[$i]}"
+        u="${v:+vm:${v//$'\x1e'/$'\x1e'vm:}}"
+        for x in "${binds[@]}"; do
+            IFS=$'\x1f' read -r n bb bs br <<<"$x"
+            [[ "$bs" == "$s" && ( -z "$bb" || "$bb" == "$b" ) ]] && parts_over "$br" "$p" || continue
+            [[ $'\x1e'"$u"$'\x1e' == *$'\x1e'"app:$n"$'\x1e'* ]] || u+="${u:+$'\x1e'}app:$n"
+        done
+        UNHELD[$i]+=$'\x1f'"$u"
+    done
+    return 0
+}
 # unheld_asleep <base>  -> 0: it sleeps now, so it isn't asked. A disk this run has just snapshotted is awake, whatever disks.ini
 #   still says. Read anew, but not for the run, which goes by what it read when it made its plan
 unheld_asleep() { [[ -z "${BTRFS_OK[${INV_BASE_PATH[$1]}]:-}" ]] && ( ub_asleep_load; ub_base_sleeps "$1" ); }
@@ -3820,35 +3855,39 @@ unheld_scan() {
         [[ -n "$meant" && -z "$v" ]] && continue
         UNHELD+=( "subvol"$'\x1f'"$b"$'\x1f'"${p%%/*}"$'\x1f'"${p#*/}"$'\x1f'"$v"$'\x1f'"${known[$l]}" )
     done < <(printf '%s\n' "${!known[@]}" | LC_ALL=C sort)
-    unheld_write
+    unheld_users; unheld_write
 }
-# unheld_write  - UNHELD into state/unheld.json, each with its key («» without a uuid) and whether the user said that's intended
+# unheld_write  - UNHELD into state/unheld.json, each with its key («» without a uuid), who uses it, whether the user said that's
+#   intended, and who came later, when that is why it no longer counts
 unheld_write() {
-    local x b id ok f="$UB_STATE/unheld.json"
+    local x b id u ok f="$UB_STATE/unheld.json"
     [[ "${DRY:-0}" == "1" ]] && return 0
     for x in "${UNHELD[@]}"; do
-        IFS=$'\x1f' read -r _ b _ _ _ id <<<"$x"
-        ok=""; unheld_ok "$b" "$id" && ok=1
+        IFS=$'\x1f' read -r _ b _ _ _ id u <<<"$x"
+        ok=""; unheld_ok "$b" "$id" "$u" && ok=1
         unheld_key "$b" "$id" || UK=""
-        printf '%s\x1f%s\x1f%s\n' "$x" "$UK" "$ok"
-    done | jq -Rn --argjson t "$(date +%s)" '{v: 1, time: $t, items: [inputs | select(length > 0) | split("\u001f")
-        | {reason: .[0], base: .[1], share: .[2], path: .[3], vms: (.[4] | split("\u001e") | map(select(length > 0))), id: .[5], key: .[6], accepted: (.[7] == "1")}]}' >"$f.new" 2>/dev/null \
+        printf '%s\x1f%s\x1f%s\x1f%s\n' "$x" "$UK" "$ok" "$ULATER"
+    done | jq -Rn --argjson t "$(date +%s)" 'def names: split("\u001e") | map(select(length > 0));
+        {v: 1, time: $t, items: [inputs | select(length > 0) | split("\u001f")
+        | {reason: .[0], base: .[1], share: .[2], path: .[3], vms: (.[4] | names), id: .[5], users: (.[6] | names), key: .[7], accepted: (.[8] == "1"), later: (.[9] | names)}]}' >"$f.new" 2>/dev/null \
         && mv -f "$f.new" "$f" || rm -f "$f.new"
     return 0
 }
 # unheld_say  - one warning per reason with a short list: a VM by its name with the folder, else share/folder; at most five. What the
 #   user said is intended only stands in the log
 unheld_say() {
-    local x r b s p v k t id list
+    local x r b s p v k t id u list
     local -i n i
     local -a names
     for r in subvol; do
         names=()
         for x in "${UNHELD[@]}"; do
-            IFS=$'\x1f' read -r k b s p v id <<<"$x"
+            IFS=$'\x1f' read -r k b s p v id u <<<"$x"
             [[ "$k" == "$r" ]] || continue
             x="${v:+VM ${v//$'\x1e'/, VM } (}$s/$p${v:+)}"
-            if unheld_ok "$b" "$id"; then log "  Not in the backup: $x - you said that's intended (a btrfs subvolume)"; else names+=( "$x" ); fi
+            if unheld_ok "$b" "$id" "$u"; then log "  Not in the backup: $x - you said that's intended (a btrfs subvolume)"; continue; fi
+            [[ -n "$ULATER" ]] && log "  $x: you said that's intended, but not yet known then: ${ULATER//$'\x1e'/, } - so it is said again"
+            names+=( "$x" )
         done
         n=${#names[@]}; (( n )) || continue
         mapfile -t names < <(printf '%s\n' "${names[@]}" | grep '^VM '; printf '%s\n' "${names[@]}" | grep -v '^VM ')

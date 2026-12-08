@@ -856,8 +856,9 @@ function backupZfsChildren(): array
  *   partner   id => unit => {ok, why: skipped|failed, code: the engine's why, time} — its newest try
  *   unheld    engine 2.86.3 (state/unheld.json): what should be in the backup and no snapshot can hold —
  *             list of {reason: subvol, share, path (in the share), vms: names, key (engine 2.87: for «that's intended», ''
- *             without one), accepted (the user said so: no warning, the folder is in no backup all the same)}; unheld_time:
- *             when that was looked at (null: no such file)
+ *             without one), accepted (the user said so: no warning, the folder is in no backup all the same), later
+ *             (vm:<n>, app:<n>: who uses it and wasn't there at the click — the yes no longer counts)}; unheld_time: when that
+ *             was looked at (null: no such file)
  *   cleared   when his let-go cleared the engine's snapshots away (backupLetGoCleared()), as long as no backup run came
  *             after — no local snapshot holds anything then, whatever the runs before made (else null)
  * Engine 2.80: state/results.json (backupResults()) fills in what the history no longer holds (it keeps 200 runs): a
@@ -991,7 +992,8 @@ function backupTruth(?string $data = null, string $sharesIni = OFFICE_SHARES_INI
             $key = is_string($u['key'] ?? null) && preg_match(BACKUP_UNHELD_KEY, $u['key']) ? $u['key'] : '';
             $t['unheld'][] = ['reason' => $u['reason'], 'share' => $u['share'], 'path' => $u['path'],
                               'vms' => array_values(array_filter(is_array($u['vms'] ?? null) ? $u['vms'] : [], 'is_string')),
-                              'key' => $key, 'accepted' => $key !== '' && ($u['accepted'] ?? null) === true];
+                              'key' => $key, 'accepted' => $key !== '' && ($u['accepted'] ?? null) === true,
+                              'later' => array_values(array_filter(is_array($u['later'] ?? null) ? $u['later'] : [], fn ($n) => is_string($n) && preg_match('/^(vm|app):[^\x00-\x1f]{1,255}$/uD', $n)))];
         }
     }
     $cleared = backupLetGoCleared($letgo, $journals);

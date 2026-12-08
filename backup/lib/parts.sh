@@ -17,7 +17,8 @@
 #    ds: {<guid>: {name, share, rel, on}},                        the datasets that were mounted in the shares (on: the pool or
 #                                                                 disk it is mounted into, when it is of another pool)
 #    accepted: {"ds:<guid>": <time>,                              «that's intended» (backup.sh --part-accept)
-#               "sub:<pool or disk>:<uuid>": <time>},             … of a btrfs subvolume no snapshot can hold (common.sh unheld_key)
+#               "sub:<pool or disk>:<uuid>":                      … of a btrfs subvolume no snapshot can hold (common.sh unheld_ok):
+#                  {time, users: [vm:…, app:…], later: […]}},     who used it at the click, and who came later (then it no longer counts)
 #    copies: {<guid>: <guid of the original>}}                    unmounted datasets that are copies made with zfs send (parts_copy)
 # One rule: what is noted and not provably empty or gone on purpose is missing. A pool or disk loses its note only when it is
 # mounted, awake, read without an error and has no file of the share - or by the click. Without notes (the first run after the
@@ -44,7 +45,7 @@ PARTS_FILE="$UB_STATE/parts.json"
 PARTS_HELD="$UB_STATE/parts-held.json"      # what is held now, for the page: {v: 1, time, run, held: [{key, kind, why, name, accept, sources: […]}]}
 
 # the memory (parts_load)
-declare -gA PM_SHARE=() PM_ON=() PM_G=() PM_ID=() PM_S=() PM_PATH=() PM_DS=() PM_ACC=() PM_COPY=()
+declare -gA PM_SHARE=() PM_ON=() PM_G=() PM_ID=() PM_S=() PM_PATH=() PM_DS=() PM_ACC=() PM_USE=() PM_LATER=() PM_COPY=()
 PM_RUN=""                                   # the run that wrote it
 PM_STATE="none"                             # none | ours (there are notes)
 # what is missing (parts_look)
@@ -73,11 +74,14 @@ select(type == "object" and .v == 1 and (.shares | type) == "object")
   (.paths? // {} | objects | to_entries[] | select(.key | str) | .key as $p | .value | arrays | .[] | select(str) | ["P", $p, .] | join("\u001f")),
   (.ds? // {} | objects | to_entries[] | select((.key | test("^[0-9]+$")) and (.value | type) == "object" and (.value.name | str) and (.value.share | str) and (.value.rel | str))
     | ["D", .key, .value.name, .value.share, .value.rel, (.value.on? // "" | tostring)] | join("\u001f")),
-  (.accepted? // {} | objects | to_entries[] | select((.key | test("^(ds:[0-9]+|sub:[A-Za-z0-9._-]+:[0-9a-f][0-9a-f-]{31,35})$")) and (.value | num)) | ["A", .key, (.value | floor | tostring)] | join("\u001f")),
+  (.accepted? // {} | objects | to_entries[] | select((.key | test("^ds:[0-9]+$")) and (.value | num)) | ["A", .key, (.value | floor | tostring)] | join("\u001f")),
+  (.accepted? // {} | objects | to_entries[] | select((.key | test("^sub:[A-Za-z0-9._-]+:[0-9a-f][0-9a-f-]{31,35}$")) and (.value | type) == "object" and (.value.time | num)
+      and (.value.users | type) == "array" and (.value.later | type) == "array" and all(.value.users[], .value.later[]; str))
+    | ["A", .key, (.value.time | floor | tostring), (.value.users | join("\u001e")), (.value.later | join("\u001e"))] | join("\u001f")),
   (.copies? // {} | objects | to_entries[] | select((.key | test("^[0-9]+$")) and (.value | str) and (.value | test("^[0-9]+$"))) | ["C", .key, .value] | join("\u001f"))'
 parts_load() {
     local t a b c d e out
-    PM_SHARE=(); PM_ON=(); PM_G=(); PM_ID=(); PM_S=(); PM_PATH=(); PM_DS=(); PM_ACC=(); PM_COPY=(); PM_STATE="none"; PM_RUN=""
+    PM_SHARE=(); PM_ON=(); PM_G=(); PM_ID=(); PM_S=(); PM_PATH=(); PM_DS=(); PM_ACC=(); PM_USE=(); PM_LATER=(); PM_COPY=(); PM_STATE="none"; PM_RUN=""
     [[ -f "$PARTS_FILE" && ! -L "$PARTS_FILE" ]] || return 0
     out="$(jq -r "$PARTS_READ_JQ" "$PARTS_FILE" 2>/dev/null)" || out=""
     [[ -n "$out" ]] || return 0                 # not readable or of another version: as if there were none
@@ -90,7 +94,7 @@ parts_load() {
             F) PM_S[$a$'\x1f'$b]+="$c"$'\n' ;;
             P) PM_PATH[$a]+="$b"$'\n' ;;
             D) PM_DS[$a]="$b"$'\x1f'"$c"$'\x1f'"$d"$'\x1f'"$e" ;;
-            A) PM_ACC[$a]="$b" ;;
+            A) PM_ACC[$a]="$b"; PM_USE[$a]="$c"; PM_LATER[$a]="$d" ;;
             C) PM_COPY[$a]="$b" ;;
         esac
     done <<<"$out"
@@ -767,8 +771,13 @@ parts_remember() {
         if [[ -n "${PM_COPY[$g]:-}" ]]; then lines+=( "C"$'\x1f'"$g"$'\x1f'"${PM_COPY[$g]}" ); else lines+=( "D"$'\x1f'"$g"$'\x1f'"${PART_DS[$g]}" ); fi
         [[ -n "${PART_OK[ds:$g]:-}" ]] && lines+=( "A"$'\x1f'"ds:$g"$'\x1f'"${PM_ACC[ds:$g]:-0}" )
     done
-    # a folder no snapshot can hold, said to be intended: until it is taken back (its uuid never comes again)
-    for k in "${!PM_ACC[@]}"; do [[ "$k" == sub:* ]] && lines+=( "A"$'\x1f'"$k"$'\x1f'"${PM_ACC[$k]}" ); done
+    # a folder no snapshot can hold, said to be intended: until it is taken back (its uuid never comes again); with those who use
+    # it now and weren't there at the click
+    for x in "${UNHELD[@]}"; do
+        IFS=$'\x1f' read -r _ b _ _ _ g r <<<"$x"
+        unheld_ok "$b" "$g" "$r" || { [[ -n "$ULATER" ]] && PM_LATER[$UK]="$ULATER"; }
+    done
+    for k in "${!PM_ACC[@]}"; do [[ "$k" == sub:* ]] && lines+=( "U"$'\x1f'"$k"$'\x1f'"${PM_ACC[$k]}"$'\x1f'"${PM_USE[$k]:-}"$'\x1f'"${PM_LATER[$k]:-}" ); done
     # noted, its pool not imported: nobody knows - the note stays (first, what was found now is written over it)
     for ds in "${!ZDS_GUID[@]}"; do have[${ds%%/*}]=1; done
     for g in "${!PM_DS[@]}"; do
@@ -810,6 +819,7 @@ parts_remember() {
     unset -f note_old note_ds
     if printf '%s\n' "${lines[@]}" | jq -Rnc --arg run "${TS:-}" --argjson time "$(date +%s)" '
             def n: tonumber? // 0;
+            def names: split("\u001e") | map(select(length > 0));
             reduce (inputs | select(length > 0) | split("\u001f")) as $l
               ({v: 1, run: $run, time: $time, shares: {}, paths: {}, ds: {}, accepted: {}, copies: {}};
                if   $l[0] == "S" then .shares[$l[1]] = {on: {}}
@@ -818,6 +828,7 @@ parts_remember() {
                elif $l[0] == "P" then .paths[$l[1]] += [$l[2]]
                elif $l[0] == "D" then .ds[$l[1]] = {name: $l[2], share: $l[3], rel: $l[4], on: $l[5]}
                elif $l[0] == "A" then .accepted[$l[1]] = ($l[2] | n)
+               elif $l[0] == "U" then .accepted[$l[1]] = {time: ($l[2] | n), users: ($l[3] | names), later: ($l[4] | names)}
                elif $l[0] == "C" then .copies[$l[1]] = $l[2]
                else . end)' >"$tmp" 2>/dev/null && [[ -s "$tmp" ]]; then
         chmod 600 "$tmp"; mv -f "$tmp" "$PARTS_FILE"
@@ -876,25 +887,34 @@ parts_accept() {
 }
 
 # parts_meant <accept|undo> <sub:… key[,key…]> (backup.sh --part-accept, --part-undo, behind the lock, after parts_look) - the same
-#   word for folders no snapshot can hold (common.sh unheld_scan), or taken back; only for those that are there now. What is
+#   word for folders no snapshot can hold (common.sh unheld_scan), or taken back; only for those that are there now. The yes holds
+#   for who uses the folder at the click - not for one who came since the look the page shows: that one is shown first. What is
 #   backed up stays the same either way: they are in no backup, the run only stops, or starts again, to warn about them
 parts_meant() {
-    local x b id tmp="$UB_STATE/.parts.json.$$" cur=/dev/null
+    local x b id u n tmp="$UB_STATE/.parts.json.$$" cur=/dev/null
     local -a want=() keys=()
+    local -A seen=()
     IFS=',' read -r -a want <<<"$2"
+    while IFS=$'\x1f' read -r x u; do [[ -n "$x" ]] && seen[$x]=$'\x1e'"$u"$'\x1e'; done \
+        < <(jq -r 'select(.v == 1) | .items[]? | select((.key? // "") != "") | [.key, (.users? // [] | join("\u001e"))] | join("\u001f")' "$UB_STATE/unheld.json" 2>/dev/null)
     unheld_scan
     for x in "${UNHELD[@]}"; do
-        IFS=$'\x1f' read -r _ b _ _ _ id <<<"$x"
-        unheld_key "$b" "$id" && in_list "$UK" "${want[@]}" && keys+=( "$UK" )
+        IFS=$'\x1f' read -r _ b _ _ _ id u <<<"$x"
+        unheld_key "$b" "$id" && in_list "$UK" "${want[@]}" || continue
+        if [[ "$1" == "accept" ]]; then
+            while IFS= read -r -d $'\x1e' n; do [[ -z "$n" || "${seen[$UK]:-}" == *$'\x1e'"$n"$'\x1e'* ]] || continue 2; done <<<"$u"$'\x1e'
+        fi
+        keys+=( "$UK"$'\x1f'"$u" )
     done
     (( ${#keys[@]} )) || { jq -nc '{ok: false, why: "not_missing"}'; return 0; }
     [[ "$PM_STATE" == "ours" ]] && cur="$PARTS_FILE"
-    if printf '%s\n' "${keys[@]}" | jq -Rnc --slurpfile cur "$cur" --arg how "$1" --argjson now "$(date +%s)" '[inputs | select(length > 0)] as $k
+    if printf '%s\n' "${keys[@]}" | jq -Rnc --slurpfile cur "$cur" --arg how "$1" --argjson now "$(date +%s)" '[inputs | select(length > 0) | split("\u001f")] as $k
             | ($cur[0] // {v: 1, run: "", time: $now, shares: {}, paths: {}, ds: {}, accepted: {}, copies: {}})
-            | .accepted = reduce $k[] as $x ((if (.accepted | type) == "object" then .accepted else {} end); if $how == "undo" then del(.[$x]) else .[$x] = $now end)' >"$tmp" 2>/dev/null && [[ -s "$tmp" ]]; then
+            | .accepted = reduce $k[] as $x ((if (.accepted | type) == "object" then .accepted else {} end);
+                if $how == "undo" then del(.[$x[0]]) else .[$x[0]] = {time: $now, users: ($x[1] | split("\u001e") | map(select(length > 0))), later: []} end)' >"$tmp" 2>/dev/null && [[ -s "$tmp" ]]; then
         chmod 600 "$tmp"; mv -f "$tmp" "$PARTS_FILE"
         parts_load; unheld_write
-        printf '%s\n' "${keys[@]}" | jq -Rnc '{ok: true, keys: [inputs | select(length > 0)]}'
+        printf '%s\n' "${keys[@]}" | jq -Rnc '{ok: true, keys: [inputs | select(length > 0) | split("\u001f")[0]]}'
     else
         rm -f "$tmp"; jq -nc '{ok: false, why: "write"}'
     fi
