@@ -5,7 +5,7 @@
 #        unit (share, app, VM, flash) and night, a reflink clone of the last one with tonight's changes in it; retention,
 #        guards, missed files, suspicious losses, a full, pulled or stalled disk: its header. cleanup ends its writers
 #        before the disk is let go (files_stop). --target-forget=<id>: the states of a unit nobody backs up any more
-#        deleted, on the user's word. --part-accept=empty:<folder>: emptied on purpose. Without Kopia tonight the apps' and
+#        deleted, on the user's word. --part-accept=empty:<folder> | base:<disk>: meant so. --seen. Without Kopia tonight the apps' and
 #        VMs' Kopia sources are not put together.
 #   2.92 The ground for unencrypted copies on a USB disk (kind usb, mode files; lib/common.sh section 14) - nothing writes
 #        them yet: targets.ini knows such a target by fs_uuid and folder (pool_guid is gone), its units are planned without
@@ -548,7 +548,9 @@
 #                     --kopia-accept=<repo>  «yes, this repository is new»: the hold of the Kopia step ends (2.56;
 #                                  since 2.87 also an extra target's, by its recorded repository)
 #                     --part-accept=empty:<share or share/folder>  «that's intended»: emptied on purpose, an unencrypted USB
-#                                  disk no longer waits for it (2.93); --part-undo=empty:… takes it back. One line of JSON
+#                                  disk no longer waits for it (2.93); --part-undo=… takes it back. One line of JSON
+#                     --part-accept=base:<disk or pool>  the same for one that is assigned and not mounted, until it is again
+#                     --seen       which disks and pools are mounted now, noted in state/disks-seen.json (2.93; the plugin's look)
 #                     --target-forget=<id> --unit=<Shares/x|Apps/x|VMs/x|Flash> [--folder=<another server's folder>]
 #                                  (2.93) an unencrypted USB disk: that unit's states deleted (with --folder and no --unit all
 #                                  of it), the disk plugged in; refused while the unit is still backed up. One line of JSON
@@ -592,6 +594,7 @@ for a in "$@"; do
         --kopia-accept=*) UB_MODE="kopia_accept"; KA_REPO="${a#--kopia-accept=}" ;;
         --part-accept=*) UB_MODE="part_accept"; PA_KEY="${a#--part-accept=}" ;;
         --part-undo=*) UB_MODE="part_undo"; PA_KEY="${a#--part-undo=}" ;;
+        --seen)     UB_MODE="seen" ;;
         --dry-run)  UB_DRY_RUN=1 ;;
         --no-kopia) UB_SKIP_KOPIA=1 ;;
         --scheduled) UB_SCHEDULED=1 ;;
@@ -609,7 +612,7 @@ UB_MODE="${UB_MODE:-backup}"
 DRY="${UB_DRY_RUN:-0}"
 UB_SCHEDULED="${UB_SCHEDULED:-0}"      # 2.82: started by the plugin's cron (job.sh) - skip_unset
 SKIPK="${UB_SKIP_KOPIA:-0}"
-case "$UB_MODE" in backup|check|unmount|recover|kopia_count|kopia_lock|kopia_watch|kopia_accept|part_accept|part_undo|target_forget) ;; *) echo "UB_MODE=$UB_MODE is unknown"; exit 2 ;; esac
+case "$UB_MODE" in backup|check|unmount|recover|kopia_count|kopia_lock|kopia_watch|kopia_accept|part_accept|part_undo|target_forget|seen) ;; *) echo "UB_MODE=$UB_MODE is unknown"; exit 2 ;; esac
 # 2.87: --target=<id|main> - an id of targets.ini (whatever state it is in tonight), or main; anything else starts nothing
 if [[ -n "$TGT_ONLY" ]]; then
     [[ "$TGT_ONLY" =~ ^([0-9a-f]{8}|main)$ ]] || { echo "--target=$TGT_ONLY: an 8-hex id of targets.ini or main"; exit 2; }
@@ -622,6 +625,14 @@ fi
 [[ $EUID -eq 0 ]] || { echo "Please run as root."; exit 1; }
 # --recover (2.25): no note of an interrupted run - nothing to do, nothing written; the array being
 # stopped - not now (the notes stay for after the array start), exit 3 like a run the stop ends
+# --seen (2.93): what is mounted now, for lib/files.sh's memory (files_seen_look) - the plugin asks for it when that has changed (scripts/agent.sh
+# disks_seen). No lock, no log, nothing made where nothing is; exit 1: to be asked again. A folder not to be trusted is the runs' to say
+if [[ "$UB_MODE" == "seen" ]]; then
+    LOG_FILE=""
+    [[ -f "$UB_SETTINGS" && -d "$UB_STATE" ]] && ub_data_trusted && declare -F files_seen_look >/dev/null || exit 0
+    array_stopping && exit 1
+    files_seen_look; exit
+fi
 ub_data_trusted || ub_untrusted_refuse     # 2.49: nothing read or written in a folder others can write or replace
 # --kopia-count (2.53): how many snapshots and sources of this identity the offsite repository holds now, one line of
 # JSON ({ok: true, repo, identity, storage, time, snapshots, sources, by: "watch"} or {ok: false, why}) - read only: no
@@ -690,20 +701,21 @@ if [[ "$UB_MODE" == "kopia_accept" ]]; then
     kopia_accept "$KA_REPO"
     exit 0
 fi
-# --part-accept=empty:<share or share/folder> (2.93): «that's intended» - a folder an unencrypted USB disk holds because it is empty was emptied
-# on purpose (lib/files.sh files_meant_say); --part-undo takes it back. Behind the engine's lock, one line of JSON. The other keys (base:, ds:,
-# sub:) are lib/parts.sh's
+# --part-accept=empty:<share or share/folder> | base:<disk or pool> (2.93): «that's intended» - a folder an unencrypted USB disk holds because it is empty
+# was emptied on purpose; a disk or pool that is assigned and not mounted is nothing to wait for (lib/files.sh files_meant_say). --part-undo takes it
+# back. Behind the engine's lock, one line of JSON. The other keys (ds:, sub:) are lib/parts.sh's
 if [[ "$UB_MODE" == "part_accept" || "$UB_MODE" == "part_undo" ]]; then
     LOG_FILE=""
     PA_KEY="${PA_KEY:-}"; PA_PATH="${PA_KEY#empty:}"
-    [[ "$PA_KEY" == empty:?* && "/$PA_PATH/" != *//* && "/$PA_PATH/" != */../* && "/$PA_PATH/" != */./* && "$PA_PATH" != *[[:cntrl:]]* && ${#PA_PATH} -lt 4096 ]] \
-        && declare -F files_meant_say >/dev/null || { jq -nc '{ok: false, why: "key"}'; exit 0; }
+    [[ "$PA_KEY" =~ ^base:[A-Za-z0-9._~-]{1,64}$ ]] \
+        || [[ "$PA_KEY" == empty:?* && "/$PA_PATH/" != *//* && "/$PA_PATH/" != */../* && "/$PA_PATH/" != */./* && "$PA_PATH" != *[[:cntrl:]]* && ${#PA_PATH} -lt 4096 ]] || PA_KEY=""
+    [[ -n "$PA_KEY" ]] && declare -F files_meant_say >/dev/null || { jq -nc '{ok: false, why: "key"}'; exit 0; }
     ub_data_dirs || { echo "Cannot create folders in $UB_DATA"; exit 1; }
     exec 9>>"$UB_STATE/lock"
     flock -n 9 || { jq -nc '{ok: false, why: "busy"}'; exit 0; }
     load_settings >/dev/null 2>&1 || { jq -nc '{ok: false, why: "no_settings"}'; exit 0; }
     inv_scan >/dev/null 2>&1
-    files_meant_say "${UB_MODE#part_}" "$PA_PATH"
+    files_meant_say "${UB_MODE#part_}" "$PA_KEY"
     exit 0
 fi
 if [[ "$UB_MODE" == "recover" ]]; then
@@ -724,6 +736,8 @@ case "$UB_MODE" in
 esac
 [[ "$DRY" == "1" && "$UB_MODE" == "backup" ]] && LOG_FILE="$UB_LOGS/dryrun-$TSS.log"
 # latest.log points at this run's log only once it has the lock (Start, at the end)
+# 2.93: which disks and pools are mounted - noted before anything that can end the run
+if [[ "$UB_MODE" == "backup" && "$DRY" != "1" ]] && declare -F files_seen_look >/dev/null; then files_seen_look; fi
 
 STOPPED=()                  # containers actually stopped
 declare -A NC_ON=()         # Nextclouds whose maintenance mode WE switched on

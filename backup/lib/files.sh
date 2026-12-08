@@ -43,7 +43,7 @@
 # ON THE SERVER, state/target-<id>/: writer (the writers' lock, files_lock), session.json (above), states.json (what is on the disk - the pages read it, the disk lies
 # in a drawer), confirm.json (the office writes it: «that loss is right», unit -> seq), told.json (when a loss was last said),
 # forget.json (target_forget), noroom.json (the units that did not fit: what they needed, what was free, when they were last tried).
-# state/meant-empty.json: the folders the user emptied on purpose, for every disk (files_meant).
+# state/meant-empty.json: the user's «That's intended…», state/disks-seen.json: which disks and pools were ever mounted here (files_meant, files_seen_look).
 
 UB_FILES_ODD="1971-03-05 07:11:13.271828183 UTC"           # a time no file has (with «1970», files dated 1970 stayed wrong)
 UB_FILES_ODD_BEFORE="1971-03-05 07:11:13.271828182 UTC"
@@ -75,7 +75,8 @@ FL_CONFIRM='{}'; FL_UNCLEAN='[]'; FL_NORECORD=false; FL_SESSION=""   # confirm.j
 FL_CP_NEW=0; FL_CP_MOVES=""; FL_CP_AT=0                    # the time of the checkpoint going on; what the disk had done, and when that last changed
 FL_KEPT=""                                                 # the first unit something old of which could not be deleted
 FL_FORGET=""; FL_DOING=""; FL_UNSURE=""                    # 1: target_forget, no run; the short thing going on; 1: a sync was ended, nobody heard its answer
-declare -gA FL_MEANT=()                                    # folders emptied on purpose (files_meant_read)
+declare -gA FL_MEANT=()                                    # «That's intended…»: empty:<folder>, base:<disk or pool> (files_meant_read)
+declare -gA FL_SEEN=()                                     # disks and pools that were mounted on this server once -> their filesystems' ids (files_seen_look)
 declare -gA FL_SAID=()                                     # unit -> what became of it in this run (states.json)
 # The unit at work: kind, name, its name in the status (<share>, app:<n>, vm:<n>, flash), its folder (Shares/<n> ...) and path on the disk
 FU_KIND=""; FU_NAME=""; FU_KEY=""; FU_DIR=""; FU_PATH=""; FU_PLACE=false; FU_U='{}'; FU_N=""; FU_NJ=null
@@ -911,16 +912,133 @@ files_let_go() {
 # Asked before the clone AND before the commit: a mount that vanished while rsync ran gives exit 0 and a copy without its files.
 # FU_HELD = why the unit waits (a code), FU_HELD_V = the share, folder, disk or rule it is about
 files_hold() { FU_HELD="$1"; FU_HELD_V="${2:-}"; FU_HELD_T="$3"; return 1; }
-# files_disks -> lines «name|type» of the array disks and pools Unraid has assigned and that are NOT mounted (disks.ini); 1: not to
-# be read. A pool's further members have no fsStatus of their own, an empty slot says DISK_NP
-files_disks() {
+# files_ini -> a line for each array disk and pool Unraid has assigned (disks.ini): name, type, fsStatus, fsType, uuid, deviceSb, spundown, with \x1f
+# between them; 1: not to be read. A pool's further members have no fsStatus of their own, an empty slot says DISK_NP
+files_ini() {
     [[ -s "$UB_DISKS_INI" ]] || return 1
     awk -F= '
-        function out() { if (name != "" && (type == "Data" || type == "Cache") && fs != "" && fs != "Mounted" && st != "DISK_NP") print name "|" type }
-        /^\[/ { out(); name = type = fs = st = ""; next }
-        { v = $0; sub(/^[^=]*=/, "", v); gsub(/^"|"[[:space:]]*$/, "", v) }
-        $1 == "name" { name = v } $1 == "type" { type = v } $1 == "fsStatus" { fs = v } $1 == "status" { st = v }
+        function out() { if (name != "" && (type == "Data" || type == "Cache") && v["fsStatus"] != "" && v["status"] != "DISK_NP")
+            printf "%s\037%s\037%s\037%s\037%s\037%s\037%s\n", name, type, v["fsStatus"], v["fsType"], v["uuid"], v["deviceSb"], v["spundown"] }
+        /^\[/ { out(); name = type = ""; split("", v); next }
+        { x = $0; sub(/^[^=]*=/, "", x); gsub(/^"|"[[:space:]]*$/, "", x); gsub(/\037/, "", x); v[$1] = x }
+        $1 == "name" { name = x } $1 == "type" { type = x }
         END { out() }' "$UB_DISKS_INI"
+}
+# files_disks -> lines «name|type» of those that are NOT mounted; 1: the list can't be read
+files_disks() { local r; r="$(files_ini)" || return 1; awk -F'\037' 'NF && $3 != "Mounted" { print $1 "|" $2 }' <<<"$r"; }
+
+# CAN SOMETHING OF A SHARE LIE THERE? On a disk or pool that was mounted on this server once: yes, whatever the last state knew - the mover may have
+# been there yesterday. On one that never was (a new disk, not formatted yet): no, and a backup that waits for it would wait for ever.
+#   state/disks-seen.json {v: 1, disks: {<name>: {ids: [<its filesystem's UUID, a ZFS pool's guid>], since, by: mounted|status}}}
+# written by every real run at its very start (also one that ends early or finds another at work), by the step itself, and by the office every time
+# what is mounted changes (agent.sh disks_seen -> backup.sh --seen). A name never goes again: an empty or other filesystem under a known name looks the
+# same as a broken one - held, and the user's word ends that. A known filesystem under a new name is known too.
+# WITHOUT THIS FILE (the first time) what Unraid shows must do: mounted, or formatted once (by: status). Never formatted is only what says
+# «no file system», with no UUID and no type, and where blkid finds nothing either. In doubt: formatted once
+UB_FILES_SEEN="$UB_STATE/disks-seen.json"
+# files_state_edit <file in state/> <jq program> [jq options] - {v: 1, …} changed in place: one at a time (the office's look has no engine's lock), written beside
+files_state_edit() {
+    local f="$1" p="$2"
+    shift 2
+    (
+        old=""; tmp="$f.new"
+        exec 6>>"$UB_STATE/disks-seen.lock" && flock -w 30 6 || exit 1
+        [[ ! -f "$f" || -L "$f" ]] || old="$(jq -c 'select(type == "object" and .v == 1)' "$f" 2>/dev/null)"
+        [[ -n "$old" ]] || old='{}'
+        new="$(jq -c "$@" "$p" <<<"$old" 2>/dev/null)" && [[ -n "$new" ]] || exit 1
+        [[ "$new" != "$old" ]] || exit 0
+        rm -f -- "$tmp" && printf '%s\n' "$new" >"$tmp" 2>/dev/null && chmod 600 "$tmp" && timeout 60 sync -- "$tmp" && mv -fT -- "$tmp" "$f" && exit 0
+        rm -f -- "$tmp"; exit 1
+    )
+}
+# files_seen_read -> FL_SEEN; 1: there is no such memory
+files_seen_read() {
+    local out l n
+    FL_SEEN=()
+    [[ -f "$UB_FILES_SEEN" && ! -L "$UB_FILES_SEEN" ]] || return 1
+    out="$(jq -r 'select(type == "object" and .v == 1 and (.disks | type) == "object") | "ours",
+        (.disks | to_entries[] | select((.key | test("^[^\u0000-\u001f]{1,64}$")) and (.value | type) == "object")
+         | "\(.key)\u001f\([.value.ids? // [] | arrays | .[] | strings | select(test("^[A-Za-z0-9-]{4,64}$"))] | join(" "))")' "$UB_FILES_SEEN" 2>/dev/null)"
+    [[ "${out%%$'\n'*}" == "ours" ]] || return 1
+    while IFS= read -r l; do
+        n="${l%%$'\x1f'*}"
+        [[ "$l" != *$'\x1f'* || -z "$n" ]] || FL_SEEN[$n]="${l#*$'\x1f'}"
+    done <<<"$out"
+    return 0
+}
+_fl_fs_id() { [[ -b "$1" ]] && head -c 131072 -- "$1" >/dev/null || return 1; blkid -p -o value -s UUID -- "$1"; }      # (blkid says 2 for a disk it can't open, too)
+# files_fs_id <device, or a ZFS pool's name> -> FI: its filesystem's id. 0: told; 2: there is none on it; 1: not to be told
+files_fs_id() {
+    local tmp rc
+    FI=""
+    [[ -n "$1" ]] && tmp="$(mktemp /tmp/uso-disk.XXXXXX)" || return 1
+    if [[ "$1" == /* ]]; then ub_left_run 20 "$tmp" _fl_fs_id "$1"; rc=$?
+    else ub_left_run 20 "$tmp" zpool get -H -o value guid "$1"; rc=$?; (( rc != 2 )) || rc=1; fi
+    FI="$(head -n 1 "$tmp")"; rm -f -- "$tmp"
+    (( rc == 0 )) && [[ "$FI" =~ ^[A-Za-z0-9-]{4,64}$ ]] && return 0
+    FI=""
+    (( rc == 2 )) && return 2
+    return 1
+}
+# files_seen_look -> FL_SEEN, the memory brought up to date; the user's yes for a disk ends once it is mounted. 1: it could not be noted.
+# A sleeping disk is asked nothing (but the first time, one that is not mounted)
+files_seen_look() {
+    local rows n st ft id dev asleep mem=1 settled=1 how add="" new="" x rc=0
+    local -a over=()
+    files_meant_read
+    files_seen_read || mem=""
+    rows="$(files_ini)" || return 1
+    while IFS=$'\x1f' read -r n _ st ft id dev asleep; do
+        [[ -n "$n" ]] || continue
+        [[ "$id" =~ ^[A-Za-z0-9-]{4,64}$ ]] || id=""
+        [[ "$dev" =~ ^[A-Za-z0-9_-]+$ ]] || dev=""
+        case "$st" in
+            Mounted)
+                how=mounted
+                ! files_meant "base:$n" || over+=( "base:$n" )
+                if [[ -z "$id" && -z "${FL_SEEN[$n]:-}" && "$asleep" != "1" ]]; then files_fs_id "$(findmnt -rvno SOURCE --mountpoint "$UB_MNT/$n" 2>/dev/null | tail -n 1)"; id="$FI"; fi ;;
+            Unmountable*)
+                how=status
+                [[ -z "${FL_SEEN[$n]+x}" ]] || continue
+                if [[ -n "$mem" ]]; then                   # a name nobody knows: the filesystem may be known, from another slot
+                    [[ -n "$id" || -z "$dev" || "$asleep" == "1" ]] || { files_fs_id "/dev/$dev"; id="$FI"; }
+                    [[ -n "$id" && " ${FL_SEEN[*]} " == *" $id "* ]] || continue
+                elif [[ "${st,,}" == *"no file system"* && -z "$id" && ( -z "$ft" || "$ft" == "auto" ) ]]; then
+                    [[ -n "$dev" ]] || continue
+                    files_fs_id "/dev/$dev"; (( $? != 2 )) || continue
+                    id="$FI"
+                fi ;;
+            *)                                             # being started, mounted or formatted: nobody knows yet
+                settled=""
+                [[ -n "$mem" ]] || FL_SEEN[$n]=""
+                continue ;;
+        esac
+        x="${FL_SEEN[$n]-none}"
+        [[ "$x" != "none" && ( -z "$id" || " $x " == *" $id "* ) ]] || { new=1; add+="$n"$'\x1f'"$id"$'\x1f'"$how"$'\n'; }
+        [[ "$x" != "none" ]] || x=""
+        [[ -z "$id" || " $x " == *" $id "* ]] || x+="${x:+ }$id"
+        FL_SEEN[$n]="$x"
+    done <<<"$rows"
+    if [[ -n "$new" || -z "$mem" ]] && [[ -n "$mem$settled" ]]; then
+        files_state_edit "$UB_FILES_SEEN" '.v = 1 | .disks = (reduce ($add | split("\n")[] | select(length > 0) | split("\u001f")) as $r (.disks | if type == "object" then . else {} end;
+            .[$r[0]] = ((.[$r[0]] | if type == "object" and (.ids | type) == "array" then . else {ids: [], since: $now, by: $r[2]} end) | if $r[1] == "" then . else .ids = (.ids + [$r[1]] | unique) end)))' \
+            --arg add "$add" --argjson now "$(date +%s)" || { rc=1; log "  (which disks this server has could not be noted)"; }
+    fi
+    if (( ${#over[@]} )); then
+        log "  ${over[*]#base:} mounted again - «That's intended…» for it is over"
+        files_meant_note del "${over[@]}" || rc=1
+    fi
+    return "$rc"
+}
+# files_seen_say - the hints of a run: what is assigned and not mounted, and nobody waits for
+files_seen_say() {
+    local l
+    while IFS='|' read -r l _; do
+        [[ -n "$l" ]] || continue
+        if files_meant "base:$l"; then log "  ($l is not mounted - you said that's intended)"
+        elif [[ -z "${FL_SEEN[$l]+x}" ]]; then log "  ($l has no file system yet: it was never mounted on this server, nothing of a share can lie there - nobody waits for it)"; fi
+    done <<<"$(files_disks)"
+    return 0
 }
 # files_disk_may <share> <disk or pool> <type> - Unraid may keep files of the share there (its cfg)
 files_disk_may() {
@@ -960,8 +1078,8 @@ files_mounted() {
 # WHAT IS MISSING TONIGHT is one question with two answers, and either holds the unit:
 #   * lib/parts.sh (2.87): it remembers on which pools, disks and datasets the files lay at the last run - also those taken out of Unraid
 #     since -, and the user's «That's intended…» counts there. Asked, never asked again here: files_part
-#   * files_disks_there: every disk or pool Unraid has assigned, that is not mounted and that the share MAY use, whoever remembers it.
-#     The mover can bring files to a disk nobody ever saw a file of the share on, and the next night that disk is the one that broke
+#   * files_disks_there: every disk or pool Unraid has assigned, that is not mounted, was once (FL_SEEN) and that the share may use, whoever
+#     remembers a file of it there. The mover can bring files to a disk nobody ever saw one on, and the next night that disk is the one that broke
 # files_parts - the memory is there and was read in this run. Without it (an engine before 2.87, its first run) the last state's
 # record speaks for it: its bases
 files_parts() { [[ "${PM_STATE:-none}" == "ours" ]]; }
@@ -979,46 +1097,50 @@ files_part() {
     return 1
 }
 # files_disks_there <share ...> - whatever the share is read from: a disk or pool that did not come up is simply not in the plan, and its
-# files would be taken for deleted
+# files would be taken for deleted. The hold names all of them (with commas): each has its own yes, base:<name>, until it is mounted again
 files_disks_there() {
-    local away l t s
+    local away l t s miss="" are=is
     away="$(files_disks)" || { files_hold disks_unknown "" "Unraid's list of disks can't be read"; return 1; }
     while IFS='|' read -r l t; do
-        [[ -n "$l" ]] || continue
-        if [[ -n "$FU_N" ]] && ! files_parts && jq -e --arg b "$l" '.bases | index([$b]) != null' <<<"$FU_NJ" >/dev/null; then
-            files_hold disk_missing "$l" "$l is not mounted and held a part of it"; return 1
-        fi
-        for s in "$@"; do
-            files_disk_may "$s" "$l" "$t" || continue
-            files_hold disk_missing "$l" "$l is not mounted, and the share '$s' may have files there. Bring it back (Unraid's page Main), or take it out of the share's settings"; return 1
-        done
+        [[ -n "$l" ]] && ! files_meant "base:$l" || continue
+        if [[ -n "$FU_N" ]] && ! files_parts && jq -e --arg b "$l" '.bases | index([$b]) != null' <<<"$FU_NJ" >/dev/null; then miss+="${miss:+,}$l"; continue; fi
+        [[ -n "${FL_SEEN[$l]+x}" ]] || continue
+        for s in "$@"; do if files_disk_may "$s" "$l" "$t"; then miss+="${miss:+,}$l"; break; fi; done
     done <<<"$away"
-    return 0
+    [[ -n "$miss" ]] || return 0
+    [[ "$miss" != *,* ]] || are=are
+    files_hold disk_missing "$miss" "${miss//,/, } $are not mounted, and a part of it may lie there. Bring it back (Unraid's page Main). Gone for good, or nothing of it was there? $UB_FILES_MEANT_S"
+    return 1
 }
-# EMPTIED ON PURPOSE. A share, or an app's or VM's folder, that had files and is empty tonight is held: the same picture as a dataset that did
-# not come up. Only the user knows better - backup.sh --part-accept=empty:<share or share/folder>, the same word and the same click as for a
-# part that is gone for good (lib/parts.sh, «That's intended…»), kept in a file of its own (parts.sh drops what it doesn't know):
-#   state/meant-empty.json {v: 1, paths: {<share or share/folder>: <when>}}
-# With it the empty state is made, nothing is suspicious, and the older states age as ever. It ends by itself once something is in the folder
-# again (files_meant_look, in every run, disk plugged in or not): the next time it is empty somebody has to say so again
+# THE USER'S YES («That's intended…»), backup.sh --part-accept=<key>, taken back with --part-undo=<key>. Two keys are ours:
+#   empty:<share or share/folder>  a share, or an app's or VM's folder, that had files and is empty tonight is held: the same picture as a
+#                                  dataset that did not come up. With the yes the empty state is made, nothing is suspicious, and the older
+#                                  states age as ever. Over once something is in the folder again (files_meant_look, in every run)
+#   base:<disk or pool>            assigned and not mounted: nobody waits for it. Over once it is mounted again (files_seen_look)
+#   state/meant-empty.json {v: 1, accepted: {<key>: <when>}}
+# TO MOVE when this meets lib/parts.sh (1.99.4) - there must be one place for a yes, its parts.json .accepted (the same shape, on purpose):
+#   1. PARTS_READ_JQ and parts_remember take the keys empty:… and base:… (number = when) and keep them; they drop what they don't know today
+#   2. files_meant_read reads PM_ACC, files_meant_note writes there. --seen ends a base: yes without the engine's lock, parts.json is
+#      written behind it: both need the lock of files_state_edit
+#   3. one handler in backup.sh: empty: -> files_meant_say; base: -> parts_accept for what its notes hold AND files_meant_say for a disk that is
+#      assigned and not mounted; ok when one of them is. --part-undo=base: is only here
+#   4. files_holes asks the accepted sub:… (unheld_ok) as well
+#   5. meant-empty.json was never released: nothing to take over
 UB_FILES_MEANT="$UB_STATE/meant-empty.json"
 files_meant_read() {
     local p
     FL_MEANT=()
     [[ -f "$UB_FILES_MEANT" && ! -L "$UB_FILES_MEANT" ]] || return 0
     while IFS= read -r p; do [[ -z "$p" ]] || FL_MEANT[$p]=1; done \
-        < <(jq -r 'select(type == "object" and .v == 1) | .paths | objects | keys[] | select(test("[\u0000-\u001f]") | not)' "$UB_FILES_MEANT" 2>/dev/null)
+        < <(jq -r 'select(type == "object" and .v == 1) | .accepted | objects | keys[] | select(test("^(empty|base):[^\u0000-\u001f]+$"))' "$UB_FILES_MEANT" 2>/dev/null)
     return 0
 }
-files_meant_write() { # FL_MEANT as it is now; those that were there keep their time
-    local tmp="$UB_STATE/.meant-empty.json.$$" old=/dev/null p
-    if (( ${#FL_MEANT[@]} == 0 )); then rm -f -- "$UB_FILES_MEANT"; return; fi
-    [[ ! -f "$UB_FILES_MEANT" || -L "$UB_FILES_MEANT" ]] || old="$UB_FILES_MEANT"
-    for p in "${!FL_MEANT[@]}"; do printf '%s\n' "$p"; done | jq -Rnc --rawfile old "$old" --argjson now "$(date +%s)" \
-        '((if $old == "" then {} else $old | try fromjson catch {} end) | .paths? // {} | if type == "object" then . else {} end) as $o | {v: 1, paths: (reduce inputs as $p ({}; .[$p] = ($o[$p] // $now)))}' >"$tmp" 2>/dev/null \
-        && [[ -s "$tmp" ]] && chmod 600 "$tmp" && mv -fT -- "$tmp" "$UB_FILES_MEANT" && return 0
-    rm -f -- "$tmp"
-    return 1
+files_meant_note() { # files_meant_note <add|del> <key ...> - and FL_MEANT as it is then
+    local how="$1" rc; shift
+    files_state_edit "$UB_FILES_MEANT" '.v = 1 | .accepted = (reduce $k[] as $x (.accepted | if type == "object" then . else {} end; if $how == "add" then .[$x] //= $now else del(.[$x]) end))' \
+        --arg how "$how" --argjson now "$(date +%s)" --argjson k "$(files_json_list "$@")"; rc=$?
+    files_meant_read
+    return "$rc"
 }
 files_meant() { [[ -n "${FL_MEANT[$1]:-}" ]]; }
 # files_filled <share or share/folder> - something is in it, on a pool or disk that is awake (a sleeping one is never woken for this)
@@ -1031,40 +1153,36 @@ files_filled() {
     return 1
 }
 files_meant_look() {
-    local p had=0
+    local p
+    local -a over=()
     files_meant_read
     for p in "${!FL_MEANT[@]}"; do
-        files_filled "$p" || continue
-        log "  '$p' has something in it again - «That's intended…» for its being empty is over"
-        FL_MEANT[$p]=""; had=1
+        [[ "$p" == empty:* ]] && files_filled "${p#empty:}" || continue
+        log "  '${p#empty:}' has something in it again - «That's intended…» for its being empty is over"
+        over+=( "$p" )
     done
-    (( had )) || return 0
-    local -A left=()
-    for p in "${!FL_MEANT[@]}"; do [[ -z "${FL_MEANT[$p]}" ]] || left[$p]=1; done
-    FL_MEANT=(); for p in "${!left[@]}"; do FL_MEANT[$p]=1; done
-    files_meant_write || log "  (it could not be noted)"
-}
-# files_meant_say <accept|undo> <share or share/folder> - the click (behind the engine's lock, after inv_scan): one line of JSON, as parts_accept. Only
-# for what a disk's last run held because it was empty, and only while it is
-files_meant_say() {
-    local how="$1" p="$2" f held=""
-    files_meant_read
-    if [[ "$how" == "undo" ]]; then
-        files_meant "$p" || { jq -nc '{ok: false, why: "not_missing"}'; return 0; }
-        local -A left=()
-        for f in "${!FL_MEANT[@]}"; do [[ "$f" == "$p" ]] || left[$f]=1; done
-        FL_MEANT=(); for f in "${!left[@]}"; do FL_MEANT[$f]=1; done
-    else
-        for f in "$UB_STATE"/target-*/states.json; do
-            [[ -f "$f" && ! -L "$f" ]] && jq -e --arg p "$p" 'any(.units[]?; .dir != "Flash" and .last.result == "held" and .last.code == "empty" and .last.value == $p)' "$f" >/dev/null 2>&1 && held=1
-        done
-        [[ -n "$held" ]] && ! files_filled "$p" || { jq -nc '{ok: false, why: "not_missing"}'; return 0; }
-        FL_MEANT[$p]=1
-    fi
-    if files_meant_write; then jq -nc --arg p "$p" '{ok: true, key: "empty:\($p)", name: $p}'; else jq -nc '{ok: false, why: "write"}'; fi
+    (( ${#over[@]} == 0 )) || files_meant_note del "${over[@]}" || log "  (it could not be noted)"
     return 0
 }
-UB_FILES_MEANT_T="Emptied on purpose? Say so on Mr. Backupsy's page («That's intended…»)"
+# files_meant_say <accept|undo> <key> - the click (behind the engine's lock, after inv_scan): one line of JSON, as parts_accept. Only for what is so now: a
+# folder a disk's last run held because it was empty, and that still is; a disk or pool that is assigned and not mounted
+files_meant_say() {
+    local how="$1" key="$2" p="${2#*:}" f ok="" x
+    files_meant_read
+    if [[ "$how" == "undo" ]]; then ! files_meant "$key" || ok=1
+    elif [[ "$key" == base:* ]]; then x=$'\n'"$(files_disks)"$'\n'; [[ "$x" != *$'\n'"$p|"* ]] || ok=1
+    else
+        for f in "$UB_STATE"/target-*/states.json; do
+            [[ -f "$f" && ! -L "$f" ]] && jq -e --arg p "$p" 'any(.units[]?; .dir != "Flash" and .last.result == "held" and .last.code == "empty" and .last.value == $p)' "$f" >/dev/null 2>&1 && ok=1
+        done
+        [[ -z "$ok" ]] || ! files_filled "$p" || ok=""
+    fi
+    [[ -n "$ok" ]] || { jq -nc '{ok: false, why: "not_missing"}'; return 0; }
+    if files_meant_note "$([[ "$how" == "undo" ]] && echo del || echo add)" "$key"; then jq -nc --arg k "$key" --arg p "$p" '{ok: true, key: $k, name: $p}'; else jq -nc '{ok: false, why: "write"}'; fi
+    return 0
+}
+UB_FILES_MEANT_S="Say so on Mr. Backupsy's page («That's intended…»)"
+UB_FILES_MEANT_T="Emptied on purpose? $UB_FILES_MEANT_S"
 files_empty() { [[ -z "$(find "$1" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]]; }
 
 # files_source - the unit's sources put together -> FL_LAYERS, FU_PARTS (an app's or VM's folders and its package, relative), FU_EMPTY,
@@ -1093,7 +1211,7 @@ files_source() {
             done < <(share_mount_points "$FU_NAME")
             (( ${#FL_LAYERS[@]} )) || { files_hold not_mounted "$FU_NAME" "the share '$FU_NAME' is not mounted"; return 1; }
             if [[ -z "$full" && -n "$FU_N" ]] && (( $(jq -r .files <<<"$FU_NJ") > 0 )); then
-                files_meant "$FU_NAME" || { files_hold empty "$FU_NAME" "the share '$FU_NAME' is empty tonight and was not before. $UB_FILES_MEANT_T"; return 1; }
+                files_meant "empty:$FU_NAME" || { files_hold empty "$FU_NAME" "the share '$FU_NAME' is empty tonight and was not before. $UB_FILES_MEANT_T"; return 1; }
                 FU_MEANT=1; log "  (it is empty - you said that's intended)"
             fi
             [[ "${SHARE_MOUNTED[$FU_NAME]}" == "live" ]] && FU_LIVE=( "$FU_NAME" )
@@ -1131,7 +1249,7 @@ files_source() {
         fi
         if [[ -z "$full" ]]; then
             if [[ "$n_had" == "full" ]]; then
-                files_meant "$sh/$rel" || { files_hold empty "$sh/$rel" "$sh/$rel is empty tonight and was not before. $UB_FILES_MEANT_T"; return 1; }
+                files_meant "empty:$sh/$rel" || { files_hold empty "$sh/$rel" "$sh/$rel is empty tonight and was not before. $UB_FILES_MEANT_T"; return 1; }
                 FU_MEANT=1; log "  ($sh/$rel is empty - you said that's intended)"
             fi
             FU_EMPTY+=( "$sh/$rel" )
@@ -1532,7 +1650,7 @@ files_suspect() {
     [[ -n "$FU_MEANT" ]] || ! (( FU_BYTES * 2 < ob && ob - FU_BYTES >= UB_FILES_LOST )) || why="$(jq -c '. + ["bytes"]' <<<"$why")"
     if (( FU_FILES < of )) && ! files_parts; then
         while IFS= read -r x; do
-            [[ -z "$x" || -n "${INV_BASE_PATH[$x]:-}" ]] || { why="$(jq -c '. + ["disk"]' <<<"$why")"; log "  ($x held a part of $FU_KEY and is no longer there)"; break; }
+            [[ -z "$x" || -n "${INV_BASE_PATH[$x]:-}" ]] || files_meant "base:$x" || { why="$(jq -c '. + ["disk"]' <<<"$why")"; log "  ($x held a part of $FU_KEY and is no longer there)"; break; }
         done <<<"$(jq -r '.bases[]' <<<"$FU_NJ")"
     fi
     if [[ "$FU_KIND" == "vm" && -n "$FU_PKG" ]]; then
@@ -2357,7 +2475,7 @@ files_open() {
     if ! files_do "$UB_FILES_DO" _fl_facts "$FL_MP" "${TGT[$id|folder]}" "$FL_TMP/marker" "$FL_TMP/others"; then files_open_failed; return 1; fi
     FL_IDS="$(jq -c --arg me "$FL_SERVER" '[$me] + [.heir_of // empty | if type == "array" then .[] else . end | strings | select(test("^[0-9a-f]{16}$"))] | unique' "$FL_TMP/marker" 2>/dev/null)"
     [[ -n "$FL_IDS" ]] || FL_IDS="[\"$FL_SERVER\"]"
-    files_confirm_read; files_session_read; files_meant_read
+    files_confirm_read; files_session_read; files_seen_look
     files_free && files_look || { files_open_failed; return 1; }
     while IFS=$'\t' read -r _ _ l; do [[ -z "$l" ]] || FL_ODD[$l]=1; done <<<"$(grep -P '^X\t(Shares|Apps|VMs|Flash)\t' "$FL_TMP/scan.list")"
     files_session_open || { TGT_OK[$id]="disk_error"; err "Target '$name': its session could not be noted in $UB_STATE (no room there?) - nothing is written to the disk"; return 1; }
@@ -2383,6 +2501,7 @@ target_files_phase() {
         [[ "$FL_UNCLEAN" == '[]' ]] || log "  (its last time did not end cleanly - what that run wrote is compared with the server)"
         l="$(jq -r '[.[] | .dir as $d | .unclear[] | "\($d)/\(.)"] | join(", ")' "$FL_TMP/units.json")"
         [[ -z "$l" ]] || log "  (dated folders without a valid record - never used, never deleted: ${l:0:1000})"
+        files_seen_say
         # what earlier runs left, then the retention, and only then the room: fewer states must free room on a full disk too
         files_prune; [[ -n "$FL_GIVE" ]] || files_look || files_open_failed
         mapfile -t order < <(files_order); FL_UNITS=${#order[@]}

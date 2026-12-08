@@ -3,7 +3,7 @@
 # calls it as `unshare -m --propagation private bash usb-write-night.sh`. The engine's own libraries and, taken out of
 # backup.sh, the functions the step borrows there; the shares' «snapshots» are bind mounts of $T/src/<base>/<share>.
 #   T        the test's folder: src/<base>/<share>, disk.img on $DEV, data/, settings.ini, pre.sh (read last: a test's own faults)
-#   RUN      the run's id (YYYYMMDD-HHMM);  SHARES  «share|base[,base]|single|split|live» per word;  MODE  step | forget | meant (HOW accept|undo, UNIT the path)
+#   RUN      the run's id (YYYYMMDD-HHMM);  SHARES  «share|base[,base]|single|split|live» per word;  MODE  step | forget | meant (HOW accept|undo, UNIT the key) | seen
 # In pre.sh: boom <kill|power> - the engine killed outright, with «power» the disk's filesystem shut down first (nothing more is written)
 set -uo pipefail
 E="${ENGINE_DIR:?}"
@@ -63,7 +63,10 @@ if [[ "${MODE:-step}" == "forget" ]]; then
     target_forget "$ID" "$UNIT" "${FOLDER:-}"; echo "forget rc=$? why=$FG_WHY n=$FG_N left=$FG_LEFT"
 elif [[ "${MODE:-step}" == "meant" ]]; then
     files_meant_say "$HOW" "$UNIT"
+elif [[ "${MODE:-step}" == "seen" ]]; then
+    files_seen_look; echo "seen rc=$?"
 else
+    [[ -n "${NO_SEEN:-}" ]] || files_seen_look
     files_meant_look
     target_files_phase "$ID"
 fi

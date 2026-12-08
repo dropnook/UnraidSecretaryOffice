@@ -8,7 +8,8 @@
 #                      waiting (emhttp runs event scripts and waits for them)
 #   agent.sh restart
 #   agent.sh status
-#   agent.sh watch     is the agent at work? (cron, every 5 minutes: job.sh watch)
+#   agent.sh watch     is the agent at work? (cron, every 5 minutes: job.sh watch) - and what is mounted, for the
+#                      backup engine's memory, when that has changed (disks_seen)
 #   agent.sh array stopping|started   from the event scripts: a line for the night
 #                      watchman's book, then the agent goes and the night shift
 #                      comes (stopping) or the other way round (started); Fanboy's
@@ -57,6 +58,8 @@ WATCH_CRON=$FLASH/agent-watch.cron
 WATCH_LINE="*/5 * * * * bash $DIR/scripts/job.sh watch > /dev/null 2>&1"
 WATCH_DOWN=$RUN/watch-down        # since when the agent hasn't checked in (array started)
 WATCH_TOLD=$RUN/watch-told        # this outage was reported
+DISKS_INI=/var/local/emhttp/disks.ini
+DISKS_SEEN=$RUN/disks-seen        # what was mounted when the backup engine last heard of it (disks_seen)
 WATCH_AFTER=600                   # seconds without a sign of life before Unraid hears of it
 # Fanboy's journal in RAM: what holds a fan output (agent/fanboy-guard.php gives them back at every stop). His guard's
 # cron line lives in a file of his own (fanboy-guard.cron), there only while he is armed - the agent writes it at «Take
@@ -403,6 +406,24 @@ watch() {
     echo "$(date '+%F %T') watch: the agent hasn't checked in for $minutes minutes - Unraid's notifications told" >>"$LOG"
 }
 
+# The array disks and pools that are mounted now, for the backup engine's memory (backup.sh --seen, lib/files.sh files_seen_look): a disk that was mounted
+# once and is missing later holds the copies on an unencrypted USB disk, one that never was does not. A disk formatted by day and broken by night
+# was seen by no run. Only Unraid's list in RAM is read; the engine hears of it when it has changed, and once after a boot
+disks_seen() {
+    local now ub
+    array_started || return 0
+    now=$(awk -F= '/^\[/ { if (on) print n, u; n = u = ""; on = 0; next }
+        { v = $0; sub(/^[^=]*=/, "", v); gsub(/"/, "", v) } $1 == "name" { n = v } $1 == "uuid" { u = v } $1 == "fsStatus" { on = (v == "Mounted") }
+        END { if (on) print n, u }' "$DISKS_INI" 2>/dev/null)
+    [[ -n "$now" && "$now" != "$(cat "$DISKS_SEEN" 2>/dev/null)" ]] || return 0
+    ub="$(data_dir)/unraid-backup"
+    if [[ -f "$DIR/backup/backup.sh" && -f "$ub/settings.ini" ]]; then
+        UB_DATA="$ub" timeout -k 2 120 "${CLEAN_ENV[@]}" bash "$DIR/backup/backup.sh" --seen >/dev/null 2>&1 </dev/null
+        case $? in 1|124|137) return 0 ;; esac          # not noted: asked again in five minutes
+    fi
+    mkdir -p "$RUN" && chmod 700 "$RUN" && printf '%s\n' "$now" >"$DISKS_SEEN"
+}
+
 # One word for the shell, quoted
 shq() { printf "'%s'" "${1//\'/\'\\\'\'}"; }
 
@@ -689,6 +710,6 @@ case "$1" in
     nightshift) night_start ;;
     release)   release ;;
     array)     array_event "$2" ;;
-    watch)     watch ;;
+    watch)     watch; disks_seen ;;
     *)         echo "Usage: bash $0 start|stop|restart|status|watch|array stopping|started|nightshift|release"; exit 2 ;;
 esac

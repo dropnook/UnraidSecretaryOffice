@@ -90,13 +90,16 @@ final class UsbWrite
             . "[zfs]\nretention = 1 0 0\n[kopia]\nenabled = no\n$kopia$more");
     }
 
-    /** disks.ini: maple mounted, and these as given (name => fsStatus) */
+    /** disks.ini: maple mounted, and these as given (name => fsStatus, or ['fsStatus' => ..., further keys]) */
     public function disks(array $more): void
     {
         $ini = '';
         foreach (['maple' => 'Mounted'] + $more as $n => $st) {
             $type = str_starts_with($n, 'disk') ? 'Data' : 'Cache';
-            $ini .= "[\"$n\"]\nname=\"$n\"\ntype=\"$type\"\nstatus=\"DISK_OK\"\nfsStatus=\"$st\"\n";
+            $ini .= "[\"$n\"]\nname=\"$n\"\ntype=\"$type\"\nstatus=\"DISK_OK\"\n";
+            foreach (is_array($st) ? $st : ['fsStatus' => $st] as $k => $v) {
+                $ini .= "$k=\"$v\"\n";
+            }
         }
         file_put_contents("{$this->t}/disks.ini", $ini);
     }
@@ -1751,6 +1754,172 @@ function testUsbWriteNewDisk(): void
     $w->close('usb write: a disk nobody knew');
 }
 
+/** Can something of a share lie there? Only on a disk that was mounted once: a new one, not formatted yet, holds nothing up; the user's yes for one that is gone; what counts the first time, without a memory */
+function testUsbWriteSeen(): void
+{
+    if (($no = usbWriteNeeds()) !== '') {
+        check("usb write: a disk that never was - not run here ($no)", true);
+        return;
+    }
+    $w = new UsbWrite('seen', 400, ['keep' => '60 0 0']);
+    $w->src('mkdir a; for i in $(seq 1 20); do echo "a $i" >a/$i; done');
+    $file = "{$w->t}/data/state/disks-seen.json";
+    $seen = function () use ($file): array {
+        $l = array_keys((json_decode((string) @file_get_contents($file), true) ?: [])['disks'] ?? []);
+        sort($l);
+        return $l;
+    };
+    $yes = fn () => array_keys((json_decode((string) @file_get_contents("{$w->t}/data/state/meant-empty.json"), true) ?: [])['accepted'] ?? []);
+    $say = fn (string $how, string $k) => json_decode((string) strtok((string) preg_replace('/^(?!\{).*\n/m', '', $w->night('', ['MODE' => 'meant', 'HOW' => $how, 'UNIT' => $k], 'Fotos|maple|single', 0)['out']), "\n"), true) ?: [];
+    $last = fn () => (fn ($l) => [$l['result'] ?? null, $l['code'] ?? null, $l['value'] ?? null])($w->json('states.json')['units'][0]['last'] ?? []);
+    $new = ['fsStatus' => 'Unmountable: Unsupported or no file system', 'fsType' => 'auto', 'uuid' => ''];
+    $gone = 'Unmountable: Wrong or no file system';
+    $on = ['disk1' => ['fsStatus' => 'Mounted', 'fsType' => 'xfs', 'uuid' => 'aaaa1111-0001']];
+
+    $w->disks($on);
+    $w->night();
+    same('usb write: what is mounted is noted, with its filesystem\'s id', [['disk1', 'maple'], ['aaaa1111-0001']], [$seen(), (json_decode((string) @file_get_contents($file), true) ?: [])['disks']['disk1']['ids'] ?? null], $w->log);
+    $got = [];
+    for ($i = 1; $i <= 3; $i++) {
+        $w->src("echo $i >a/night");
+        $w->disks($on + ['disk6' => $new]);
+        $r = $w->night();
+        $got[] = [$r['result'], $r['codes'], $w->diff("Shares/Fotos/{$r['state']}", 'maple/Fotos'), str_contains($r['out'], 'disk6 has no file system yet')];
+    }
+    same('usb write: a new disk in the array, not formatted yet, three nights: the share is copied every night, nothing but a hint in the run', [array_fill(0, 3, ['ok', [], '', true]), ['disk1', 'maple']], [$got, $seen()], $w->log);
+    // formatted, and the next night it is the one that is broken. Beside it another one
+    $w->disks($on + ['disk6' => 'Mounted']);
+    $w->night();
+    $s = $w->sums();
+    $w->disks($on + ['disk6' => $new]);
+    $r = $w->night();
+    same('usb write: ... formatted and mounted once, then not any more, with the very same words of Unraid\'s: held, its state untouched', [['held', 'disk_missing', 'disk6'], ['target_files_held'], $s], [$last(), $r['codes'], $w->sums()], $w->log);
+    $w->disks(['disk1' => $gone, 'disk6' => $new]);
+    $r = $w->night();
+    same('usb write: ... two that are missing: both named, with the way out', [['held', 'disk_missing', 'disk1,disk6'], true], [$last(), str_contains($r['out'], 'disk1, disk6 are not mounted') && str_contains($r['out'], 'That\'s intended')], $w->log);
+    // the user's yes, while the disk is still assigned
+    same('usb write: «That\'s intended…» for a disk that is there, or that nobody knows: refused', ['not_missing', 'not_missing', []], [$say('accept', 'base:maple')['why'] ?? null, $say('accept', 'base:disk9')['why'] ?? null, $yes()], $w->log);
+    same('usb write: ... for one of the two', [true, 'base:disk6', 'disk6'], (fn ($j) => [$j['ok'] ?? null, $j['key'] ?? null, $j['name'] ?? null])($say('accept', 'base:disk6')), $w->log);
+    $w->night();
+    $one = $last();
+    $say('accept', 'base:disk1');
+    $w->src('echo yes >a/night');
+    $r1 = $w->night();
+    $r2 = $w->night();
+    same('usb write: ... the other one still holds it; with both the share is copied, night after night, nothing said but a hint', [['held', 'disk_missing', 'disk1'], 'ok', [], 'ok', [], '', true],
+        [$one, $r1['result'], $r1['codes'], $r2['result'], $r2['codes'], $w->diff("Shares/Fotos/{$r2['state']}", 'maple/Fotos'), str_contains($r2['out'], 'disk6 is not mounted - you said')], $w->log);
+    same('usb write: ... taken back: held again', [true, ['held', 'disk_missing', 'disk1']], [$say('undo', 'base:disk1')['ok'] ?? null, ($w->night() ? $last() : null)], $w->log);
+    $say('accept', 'base:disk1');
+    $w->disks(['disk1' => $gone, 'disk6' => 'Mounted']);
+    $w->night('', ['MODE' => 'seen']);                      // the plugin's look, by day; no run sees it mounted
+    $after = $yes();
+    $w->disks(['disk1' => $gone, 'disk6' => $new]);
+    $w->night();
+    same('usb write: ... mounted again for a moment, seen by the office alone: the yes for that disk is over, the other one\'s is not', [['base:disk1'], ['held', 'disk_missing', 'disk6']], [$after, $last()], $w->log);
+    // seen by the office alone, never by a run
+    $w->disks($on + ['disk6' => 'Mounted', 'disk7' => 'Mounted']);
+    $w->night('', ['MODE' => 'seen']);
+    $w->disks($on + ['disk6' => 'Mounted', 'disk7' => $new]);
+    $w->night();
+    same('usb write: a disk only the office ever saw mounted, gone at night: held', ['held', 'disk_missing', 'disk7'], $last(), $w->log);
+    // the filesystem that was disk1's, in another slot
+    $w->disks(['disk6' => 'Mounted', 'disk7' => 'Mounted', 'disk9' => ['fsStatus' => $gone, 'fsType' => 'auto', 'uuid' => 'aaaa1111-0001']]);
+    $w->night();
+    $a = $last();
+    $w->disks(['disk6' => 'Mounted', 'disk7' => 'Mounted', 'disk9' => ['fsStatus' => $gone, 'fsType' => 'auto', 'uuid' => 'bbbb1111-0001']]);
+    file_put_contents($file, json_encode(['v' => 1, 'disks' => array_diff_key((json_decode((string) file_get_contents($file), true) ?: [])['disks'] ?? [], ['disk9' => 1])]));
+    $w->night();
+    same('usb write: a known filesystem under a name nobody knows: held; an unknown one there: not', [['held', 'disk_missing', 'disk9'], ['ok', null, null]], [$a, $last()], $w->log);
+
+    // without a memory: formatted once, as far as Unraid and the disk itself can tell - in doubt yes. And it stays so in the nights after
+    $blank = trim((string) shell_exec("truncate -s 300M {$w->t}/blank.img; losetup -f --show {$w->t}/blank.img"));
+    $cases = [
+        // what => [the disk, held, noted]
+        'a new disk' => [$new, false, true],
+        'a new disk, and the disk itself is blank' => [$new + ['deviceSb' => basename($blank)], false, true],
+        'the disk itself has a filesystem' => [$new + ['deviceSb' => basename($w->dev)], true, true],
+        'the disk can\'t be asked' => [$new + ['deviceSb' => 'uso-no-such-disk'], true, true],
+        'its type is known' => [['fsType' => 'xfs'] + $new, true, true],
+        'its filesystem\'s id is known' => [['uuid' => 'cccc1111-0001'] + $new, true, true],
+        'unmountable for another reason' => [['fsStatus' => 'Unmountable: Unsupported partition layout'] + $new, true, true],
+        'Unraid is still at it' => [['fsStatus' => 'Mounting'] + $new, true, false],
+    ];
+    foreach ($cases as $what => [$disk, $held, $noted]) {
+        @unlink($file);
+        $w->disks(['disk6' => $disk]);
+        $w->src('date +%N >a/night');
+        $w->night();
+        $l1 = $last();
+        $f1 = is_file($file);
+        $w->src('date +%N >a/night');
+        $w->night();
+        $want = $held ? ['held', 'disk_missing', 'disk6'] : ['ok', null, null];
+        same("usb write: no memory yet, $what: " . ($held ? 'held' : 'nobody waits for it') . ', in the next night too', [$want, $want, $noted], [$l1, $last(), $f1], $w->log);
+    }
+    $w->disks(['disk6' => $new]);
+    $w->night();
+    same('usb write: ... once Unraid is through: a new disk', ['ok', null, null], $last(), $w->log);
+    // a file nobody can read is no memory; one that can't be written ends nothing
+    file_put_contents($file, '{"v":1,"disks":');
+    $w->disks(['disk6' => ['fsType' => 'xfs'] + $new]);
+    $w->night();
+    same('usb write: a memory that can\'t be read counts as none, and is written anew', [['held', 'disk_missing', 'disk6'], ['disk6', 'maple']], [$last(), $seen()], $w->log);
+    @unlink($file);
+    $w->disks(['disk6' => $new]);
+    $r = $w->night('files_state_edit() { return 1; }');
+    same('usb write: one that can\'t be written: said, the share is copied', ['ok', true], [$r['result'], str_contains($r['out'], 'could not be noted')], $w->log);
+    shell_exec("losetup -d $blank");
+    $w->close('usb write: a disk that never was');
+}
+
+/** agent.sh's look at what is mounted: the engine hears of it when it has changed, not every five minutes */
+function testUsbWriteLook(): void
+{
+    $t = (string) realpath(sys_get_temp_dir()) . '/office-tests-usbwrite-look-' . getmypid();
+    exec('rm -rf ' . escapeshellarg($t));
+    foreach (['plugin/backup', 'run', 'bin', 'data/unraid-backup'] as $d) {
+        mkdir("$t/$d", 0700, true);
+    }
+    file_put_contents("$t/bin/timeout", "#!/bin/bash\nshift 3\nexec \"\$@\"\n");
+    chmod("$t/bin/timeout", 0755);
+    file_put_contents("$t/plugin/backup/backup.sh", "echo \"\$* \$UB_DATA\" >>$t/asked\nexit \$(cat $t/rc)\n");
+    file_put_contents("$t/rc", '0');
+    $state = fn (string $s) => file_put_contents("$t/var.ini", "fsState=\"$s\"\n");
+    $disks = fn (array $l) => file_put_contents("$t/disks.ini", implode('', array_map(fn ($n, $s) => "[\"$n\"]\nname=\"$n\"\nfsStatus=\"$s\"\nuuid=\"id-$n\"\ntemp=\"" . random_int(20, 40) . "\"\n", array_keys($l), $l)));
+    $look = function () use ($t): int {
+        @unlink("$t/asked");
+        exec('bash -c ' . escapeshellarg("export PATH=$t/bin:\$PATH; source " . escapeshellarg(OFFICE_DIR . '/plugin/scripts/agent.sh') . "; DIR=$t/plugin; RUN=$t/run; DISKS_SEEN=$t/run/disks-seen; DISKS_INI=$t/disks.ini; VAR_INI=$t/var.ini; data_dir() { echo $t/data; }; disks_seen") . ' 2>&1');
+        $l = @file("$t/asked", FILE_IGNORE_NEW_LINES) ?: [];
+        return array_unique($l) === ["--seen $t/data/unraid-backup"] ? count($l) : -count($l);
+    };
+    $got = [];
+    $state('Stopped');
+    $disks(['maple' => 'Mounted', 'disk1' => 'Mounted']);
+    touch("$t/data/unraid-backup/settings.ini");
+    $got['the array is stopped'] = $look();
+    $state('Started');
+    $got['the first look after a boot'] = $look();
+    $disks(['maple' => 'Mounted', 'disk1' => 'Mounted']);
+    $got['only its temperatures changed'] = $look();
+    $disks(['maple' => 'Mounted', 'disk1' => 'Mounted', 'disk6' => 'Unmountable: Unsupported or no file system']);
+    $got['a disk that is not mounted'] = $look();
+    $disks(['maple' => 'Mounted', 'disk1' => 'Mounted', 'disk6' => 'Mounted']);
+    file_put_contents("$t/rc", '1');
+    $got['mounted, the engine can\'t note it'] = $look();
+    file_put_contents("$t/rc", '0');
+    $got['... asked again'] = $look();
+    $got['... and then no more'] = $look();
+    $disks(['maple' => 'Mounted', 'disk6' => 'Mounted']);
+    $got['one is gone'] = $look();
+    unlink("$t/data/unraid-backup/settings.ini");
+    $disks(['maple' => 'Mounted']);
+    $got['the engine is not set up'] = $look();
+    same('usb look: the engine is asked to note what is mounted exactly when that has changed',
+        ['the array is stopped' => 0, 'the first look after a boot' => 1, 'only its temperatures changed' => 0, 'a disk that is not mounted' => 0, 'mounted, the engine can\'t note it' => 1, '... asked again' => 1, '... and then no more' => 0, 'one is gone' => 1, 'the engine is not set up' => 0], $got);
+    check('usb look: agent.sh watch does it, every five minutes', (bool) preg_match('/^    watch\)     watch; disks_seen ;;$/m', (string) file_get_contents(OFFICE_DIR . '/plugin/scripts/agent.sh')));
+    exec('rm -rf ' . escapeshellarg($t));
+}
+
 /** One unit that does not fit: named, with what it needs and what is free; the ones behind it are copied every night; not written to the limit night after night */
 function testUsbWriteTooBig(): void
 {
@@ -1837,9 +2006,9 @@ function testUsbWriteMeant(): void
     $w->src('mkdir -p backup/apps/db; echo "{}" >backup/apps/db/manifest.json', 'maple/UnraidSecretaryOffice');
     $w->src('mkdir db db-cache; echo d >db/d; echo c >db-cache/c', 'maple/appdata');
     $all = 'Fotos|maple|single UnraidSecretaryOffice|maple|single appdata|maple|single';
-    $say = fn (string $how, string $p) => json_decode((string) strtok((string) preg_replace('/^(?!\{).*\n/m', '', $w->night('', ['MODE' => 'meant', 'HOW' => $how, 'UNIT' => $p], $all, 0)['out']), "\n"), true) ?: [];
+    $say = fn (string $how, string $p) => json_decode((string) strtok((string) preg_replace('/^(?!\{).*\n/m', '', $w->night('', ['MODE' => 'meant', 'HOW' => $how, 'UNIT' => "empty:$p"], $all, 0)['out']), "\n"), true) ?: [];
     $file = function () use ($w): array {
-        $l = array_keys((json_decode((string) @file_get_contents("{$w->t}/data/state/meant-empty.json"), true) ?: [])['paths'] ?? []);
+        $l = array_map(fn ($k) => preg_replace('/^empty:/', '', $k), array_keys((json_decode((string) @file_get_contents("{$w->t}/data/state/meant-empty.json"), true) ?: [])['accepted'] ?? []));
         sort($l);
         return $l;
     };
@@ -1883,7 +2052,7 @@ function testUsbWriteMeant(): void
     $r = $w->night();
     $w->src('rm -f *');
     $w->night();
-    file_put_contents("{$w->t}/data/state/meant-empty.json", json_encode(['v' => 1, 'paths' => ['Fotos' => time()]]));
+    file_put_contents("{$w->t}/data/state/meant-empty.json", json_encode(['v' => 1, 'accepted' => ['empty:Fotos' => time()]]));
     $w->night();
     $n = $w->night();
     same('usb write: a suspicion open, then the share empty and meant so: nothing stays frozen, the states age', [['target_files_suspect'], [], 2, 0],
@@ -2201,7 +2370,7 @@ function testUsbWriteRun(): void
     $last = array_column($w->json('states.json')['units'] ?? [], 'last', 'dir')['Shares/Fotos'] ?? [];
     same('usb run: a share emptied - the disk waits for it, its newest state stays the newest', ['held', 'empty', $was], [$last['result'] ?? null, $last['code'] ?? null, end($now)], $o);
     $bad = [];
-    foreach (['Fotos', 'empty:', 'empty:/etc', 'empty:../x', 'empty:a//b', "empty:a\nb", 'base:disk1', 'ds:12'] as $k) {
+    foreach (['Fotos', 'empty:', 'empty:/etc', 'empty:../x', 'empty:a//b', "empty:a\nb", 'base:', 'base:a/b', "base:a\nb", 'ds:12'] as $k) {
         [$j] = $forget(escapeshellarg("--part-accept=$k"));
         $bad[$k] = $j['why'] ?? $j;
     }
@@ -2213,14 +2382,32 @@ function testUsbWriteRun(): void
     proc_close($lock);
     [$j, $x] = $forget('--part-accept=empty:Fotos');
     [$j2] = $forget('--part-undo=empty:Film');
-    $f = fn () => array_keys((json_decode((string) @file_get_contents("$t/data/state/meant-empty.json"), true) ?: [])['paths'] ?? []);
-    same('usb run: ... «that\'s intended»: noted, the key said; nothing to take back for another share', [true, 'empty:Fotos', ['Fotos'], 'not_missing'], [$j['ok'] ?? null, $j['key'] ?? null, $f(), $j2['why'] ?? null], $x);
+    $f = fn () => array_keys((json_decode((string) @file_get_contents("$t/data/state/meant-empty.json"), true) ?: [])['accepted'] ?? []);
+    same('usb run: ... «that\'s intended»: noted, the key said; nothing to take back for another share', [true, 'empty:Fotos', ['empty:Fotos'], 'not_missing'], [$j['ok'] ?? null, $j['key'] ?? null, $f(), $j2['why'] ?? null], $x);
     $in("mv $t/mnt/maple/Film/old/* $t/mnt/maple/Fotos/; rmdir $t/mnt/maple/Film/old");
     $copy();
     sleep(61 - (int) date('s'));
     $o = $run();
     $fotos = $w->unit('Shares/Fotos')['states'];
     same('usb run: ... something is in it again: the next run ends the word by itself and has the share', [[], true, ''], [$f(), end($fotos) !== $was, $w->diff('Shares/Fotos/' . end($fotos), 'maple/Fotos')], $o);
+    // what is mounted is noted by a run that ends at once, and by the plugin's own look
+    $seen = fn () => array_keys((json_decode((string) @file_get_contents("$t/data/state/disks-seen.json"), true) ?: [])['disks'] ?? []);
+    $had = $seen();
+    $w->disks(['disk3' => 'Mounted']);
+    file_put_contents("$t/data/settings.ini", "[general]\nthis is nothing\n");
+    $o = $run();
+    $early = $seen();
+    $w->disks(['disk3' => 'Mounted', 'disk4' => 'Mounted', 'disk6' => 'Unmountable: Unsupported or no file system']);
+    [, $x] = $forget('--seen; echo "seen=$?"');
+    same('usb run: every run notes which disks are mounted - also one that ends at its start; --seen does, without a word; a disk without a file system is not among them', [['maple'], 0, ['disk3', 'maple'], "seen=0\n", ['disk3', 'disk4', 'maple']],
+        [$had, preg_match('/^exit=0$/m', $o), (function (array $l) { sort($l); return $l; })($early), $x, (function (array $l) { sort($l); return $l; })($seen())], $o);
+    unlink("$t/data/settings.ini");
+    [$j] = $forget('--part-accept=base:disk6');
+    $settings("[share \"Fotos\"]\nmode = kopia\n");
+    [$j2] = $forget('--part-accept=base:disk4');
+    [$j3] = $forget('--part-accept=base:disk6');
+    [$j4] = $forget('--part-undo=base:disk6');
+    same('usb run: --part-accept=base:<disk> - not without settings; only for one that is not mounted; taken back', ['no_settings', 'not_missing', [true, 'base:disk6'], true, []], [$j['why'] ?? null, $j2['why'] ?? null, [$j3['ok'] ?? null, $j3['key'] ?? null], $j4['ok'] ?? null, $f()]);
     $w->close('usb run');
 }
 
