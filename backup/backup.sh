@@ -546,6 +546,8 @@
 #                     --kopia-watch does the offsite storage still take writes? -> state/kopia-watch.json (2.68; Kopia's server log only)
 #                     --kopia-accept=<repo>  «yes, this repository is new»: the hold of the Kopia step ends (2.56;
 #                                  since 2.87 also an extra target's, by its recorded repository)
+#                     --part-accept=empty:<share or share/folder>  «that's intended»: emptied on purpose, an unencrypted USB
+#                                  disk no longer waits for it (2.93); --part-undo=empty:… takes it back. One line of JSON
 #                     --target-forget=<id> --unit=<Shares/x|Apps/x|VMs/x|Flash> [--folder=<another server's folder>]
 #                                  (2.93) an unencrypted USB disk: that unit's states deleted (with --folder and no --unit all
 #                                  of it), the disk plugged in; refused while the unit is still backed up. One line of JSON
@@ -587,6 +589,8 @@ for a in "$@"; do
         --kopia-lock) UB_MODE="kopia_lock" ;;
         --kopia-watch) UB_MODE="kopia_watch" ;;
         --kopia-accept=*) UB_MODE="kopia_accept"; KA_REPO="${a#--kopia-accept=}" ;;
+        --part-accept=*) UB_MODE="part_accept"; PA_KEY="${a#--part-accept=}" ;;
+        --part-undo=*) UB_MODE="part_undo"; PA_KEY="${a#--part-undo=}" ;;
         --dry-run)  UB_DRY_RUN=1 ;;
         --no-kopia) UB_SKIP_KOPIA=1 ;;
         --scheduled) UB_SCHEDULED=1 ;;
@@ -604,7 +608,7 @@ UB_MODE="${UB_MODE:-backup}"
 DRY="${UB_DRY_RUN:-0}"
 UB_SCHEDULED="${UB_SCHEDULED:-0}"      # 2.82: started by the plugin's cron (job.sh) - skip_unset
 SKIPK="${UB_SKIP_KOPIA:-0}"
-case "$UB_MODE" in backup|check|unmount|recover|kopia_count|kopia_lock|kopia_watch|kopia_accept|target_forget) ;; *) echo "UB_MODE=$UB_MODE is unknown"; exit 2 ;; esac
+case "$UB_MODE" in backup|check|unmount|recover|kopia_count|kopia_lock|kopia_watch|kopia_accept|part_accept|part_undo|target_forget) ;; *) echo "UB_MODE=$UB_MODE is unknown"; exit 2 ;; esac
 # 2.87: --target=<id|main> - an id of targets.ini (whatever state it is in tonight), or main; anything else starts nothing
 if [[ -n "$TGT_ONLY" ]]; then
     [[ "$TGT_ONLY" =~ ^([0-9a-f]{8}|main)$ ]] || { echo "--target=$TGT_ONLY: an 8-hex id of targets.ini or main"; exit 2; }
@@ -683,6 +687,22 @@ if [[ "$UB_MODE" == "kopia_accept" ]]; then
         [[ -z "${TGT_PROBLEM[$ka_id]:-}" && "${TGT[$ka_id|repo]:-}" == "$KA_REPO" ]] && { kopia_target_use "$ka_id"; break; }
     done
     kopia_accept "$KA_REPO"
+    exit 0
+fi
+# --part-accept=empty:<share or share/folder> (2.93): «that's intended» - a folder an unencrypted USB disk holds because it is empty was emptied
+# on purpose (lib/files.sh files_meant_say); --part-undo takes it back. Behind the engine's lock, one line of JSON. The other keys (base:, ds:,
+# sub:) are lib/parts.sh's
+if [[ "$UB_MODE" == "part_accept" || "$UB_MODE" == "part_undo" ]]; then
+    LOG_FILE=""
+    PA_KEY="${PA_KEY:-}"; PA_PATH="${PA_KEY#empty:}"
+    [[ "$PA_KEY" == empty:?* && "/$PA_PATH/" != *//* && "/$PA_PATH/" != */../* && "/$PA_PATH/" != */./* && "$PA_PATH" != *[[:cntrl:]]* && ${#PA_PATH} -lt 4096 ]] \
+        && declare -F files_meant_say >/dev/null || { jq -nc '{ok: false, why: "key"}'; exit 0; }
+    ub_data_dirs || { echo "Cannot create folders in $UB_DATA"; exit 1; }
+    exec 9>>"$UB_STATE/lock"
+    flock -n 9 || { jq -nc '{ok: false, why: "busy"}'; exit 0; }
+    load_settings >/dev/null 2>&1 || { jq -nc '{ok: false, why: "no_settings"}'; exit 0; }
+    inv_scan >/dev/null 2>&1
+    files_meant_say "${UB_MODE#part_}" "$PA_PATH"
     exit 0
 fi
 if [[ "$UB_MODE" == "recover" ]]; then
@@ -5228,6 +5248,7 @@ if [[ "$KOPIA_OK" == "yes" ]] || targets_any_ok; then
 fi
 # 2.87: «main» and the extra targets in their order (targets_order; no targets.ini: «main» alone, as ever). 2.92: without
 # Kopia only the unencrypted ones
+if declare -F files_meant_look >/dev/null; then files_meant_look; fi        # 2.93: what was emptied on purpose and has something in it again
 for tg in "${TGT_ORDER[@]}"; do
     if [[ "$tg" != "main" ]] && target_files "$tg"; then
         if [[ "${TGT_OK[$tg]:-}" == "yes" ]]; then target_files_phase "$tg"

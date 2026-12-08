@@ -55,6 +55,7 @@ UB_FILES_STALL="${UB_FILES_STALL:-1800}"                   # nothing read, writt
 UB_FILES_ROOM="${UB_FILES_ROOM:-2147483648}"               # less free while a copy runs: ended - never to the last block
 UB_FILES_TRIES="${UB_FILES_TRIES:-3}"                      # an unfinished copy with an older state: so many runs, then anew
 UB_FILES_MISSED="${UB_FILES_MISSED:-100}"                  # more names not read than this: the copy failed
+UB_FILES_LOST="${UB_FILES_LOST:-104857600}"                # less than this gone is no suspicious loss, however little there was before (bytes)
 UB_FILES_TELL="${UB_FILES_TELL:-604800}"                   # a suspicious loss nobody answered: said again after so long
 UB_FILES_RETRY="${UB_FILES_RETRY:-604800}"                 # a unit that did not fit is tried again after so long, whatever the numbers say (s)
 UB_FILES_LOCK="${UB_FILES_LOCK:-30}"                       # a writer an earlier run left behind is given so long to end (s)
@@ -74,12 +75,14 @@ FL_CONFIRM='{}'; FL_UNCLEAN='[]'; FL_NORECORD=false; FL_SESSION=""   # confirm.j
 FL_CP_NEW=0; FL_CP_MOVES=""; FL_CP_AT=0                    # the time of the checkpoint going on; what the disk had done, and when that last changed
 FL_KEPT=""                                                 # the first unit something old of which could not be deleted
 FL_FORGET=""; FL_DOING=""; FL_UNSURE=""                    # 1: target_forget, no run; the short thing going on; 1: a sync was ended, nobody heard its answer
+declare -gA FL_MEANT=()                                    # folders emptied on purpose (files_meant_read)
 declare -gA FL_SAID=()                                     # unit -> what became of it in this run (states.json)
 # The unit at work: kind, name, its name in the status (<share>, app:<n>, vm:<n>, flash), its folder (Shares/<n> ...) and path on the disk
 FU_KIND=""; FU_NAME=""; FU_KEY=""; FU_DIR=""; FU_PATH=""; FU_PLACE=false; FU_U='{}'; FU_N=""; FU_NJ=null
 FU_HELD=""; FU_HELD_V=""; FU_HELD_T=""; FU_HELD_SAID=""; FU_FAIL=""; FU_FAIL_V=""; FU_FAIL_T=""; FU_RULE=""      # _SAID: the run has said it already
 FU_BASE=""; FU_SEQ=1; FU_STARTED=0; FU_TRIES=1; FU_COMPARE=""; FU_DOUBT=""; FU_STATE=""; FU_PRINT=""; FU_PKG=""; FU_BASES=""; FU_SOURCE_T=0
 FU_FILES=0; FU_BYTES=0; FU_BYTES_FROM=0; FU_MISSED='[]'; FU_VANISHED=0; FU_SUSPECT=null
+FU_MEANT=""                                                # 1: a folder of it is empty tonight and meant to be
 FU_NEED=""                                                 # a unit that did not fit: the bytes it needs at most
 FL_UNITS=0                                                 # how many units tonight
 declare -ga FU_PARTS=() FU_EMPTY=() FU_LIVE=() FU_SHARES=() FU_OFF=(); FU_OFF_AT=0     # FU_OFF: folders of a VM read live while it is off, since when
@@ -992,6 +995,76 @@ files_disks_there() {
     done <<<"$away"
     return 0
 }
+# EMPTIED ON PURPOSE. A share, or an app's or VM's folder, that had files and is empty tonight is held: the same picture as a dataset that did
+# not come up. Only the user knows better - backup.sh --part-accept=empty:<share or share/folder>, the same word and the same click as for a
+# part that is gone for good (lib/parts.sh, «That's intended…»), kept in a file of its own (parts.sh drops what it doesn't know):
+#   state/meant-empty.json {v: 1, paths: {<share or share/folder>: <when>}}
+# With it the empty state is made, nothing is suspicious, and the older states age as ever. It ends by itself once something is in the folder
+# again (files_meant_look, in every run, disk plugged in or not): the next time it is empty somebody has to say so again
+UB_FILES_MEANT="$UB_STATE/meant-empty.json"
+files_meant_read() {
+    local p
+    FL_MEANT=()
+    [[ -f "$UB_FILES_MEANT" && ! -L "$UB_FILES_MEANT" ]] || return 0
+    while IFS= read -r p; do [[ -z "$p" ]] || FL_MEANT[$p]=1; done \
+        < <(jq -r 'select(type == "object" and .v == 1) | .paths | objects | keys[] | select(test("[\u0000-\u001f]") | not)' "$UB_FILES_MEANT" 2>/dev/null)
+    return 0
+}
+files_meant_write() { # FL_MEANT as it is now; those that were there keep their time
+    local tmp="$UB_STATE/.meant-empty.json.$$" old=/dev/null p
+    if (( ${#FL_MEANT[@]} == 0 )); then rm -f -- "$UB_FILES_MEANT"; return; fi
+    [[ ! -f "$UB_FILES_MEANT" || -L "$UB_FILES_MEANT" ]] || old="$UB_FILES_MEANT"
+    for p in "${!FL_MEANT[@]}"; do printf '%s\n' "$p"; done | jq -Rnc --rawfile old "$old" --argjson now "$(date +%s)" \
+        '((if $old == "" then {} else $old | try fromjson catch {} end) | .paths? // {} | if type == "object" then . else {} end) as $o | {v: 1, paths: (reduce inputs as $p ({}; .[$p] = ($o[$p] // $now)))}' >"$tmp" 2>/dev/null \
+        && [[ -s "$tmp" ]] && chmod 600 "$tmp" && mv -fT -- "$tmp" "$UB_FILES_MEANT" && return 0
+    rm -f -- "$tmp"
+    return 1
+}
+files_meant() { [[ -n "${FL_MEANT[$1]:-}" ]]; }
+# files_filled <share or share/folder> - something is in it, on a pool or disk that is awake (a sleeping one is never woken for this)
+files_filled() {
+    local b
+    for b in "${!INV_BASE_PATH[@]}"; do
+        ub_base_sleeps "$b" && continue
+        [[ -d "${INV_BASE_PATH[$b]}/$1" ]] && ! files_empty "${INV_BASE_PATH[$b]}/$1" && return 0
+    done
+    return 1
+}
+files_meant_look() {
+    local p had=0
+    files_meant_read
+    for p in "${!FL_MEANT[@]}"; do
+        files_filled "$p" || continue
+        log "  '$p' has something in it again - «That's intended…» for its being empty is over"
+        FL_MEANT[$p]=""; had=1
+    done
+    (( had )) || return 0
+    local -A left=()
+    for p in "${!FL_MEANT[@]}"; do [[ -z "${FL_MEANT[$p]}" ]] || left[$p]=1; done
+    FL_MEANT=(); for p in "${!left[@]}"; do FL_MEANT[$p]=1; done
+    files_meant_write || log "  (it could not be noted)"
+}
+# files_meant_say <accept|undo> <share or share/folder> - the click (behind the engine's lock, after inv_scan): one line of JSON, as parts_accept. Only
+# for what a disk's last run held because it was empty, and only while it is
+files_meant_say() {
+    local how="$1" p="$2" f held=""
+    files_meant_read
+    if [[ "$how" == "undo" ]]; then
+        files_meant "$p" || { jq -nc '{ok: false, why: "not_missing"}'; return 0; }
+        local -A left=()
+        for f in "${!FL_MEANT[@]}"; do [[ "$f" == "$p" ]] || left[$f]=1; done
+        FL_MEANT=(); for f in "${!left[@]}"; do FL_MEANT[$f]=1; done
+    else
+        for f in "$UB_STATE"/target-*/states.json; do
+            [[ -f "$f" && ! -L "$f" ]] && jq -e --arg p "$p" 'any(.units[]?; .dir != "Flash" and .last.result == "held" and .last.code == "empty" and .last.value == $p)' "$f" >/dev/null 2>&1 && held=1
+        done
+        [[ -n "$held" ]] && ! files_filled "$p" || { jq -nc '{ok: false, why: "not_missing"}'; return 0; }
+        FL_MEANT[$p]=1
+    fi
+    if files_meant_write; then jq -nc --arg p "$p" '{ok: true, key: "empty:\($p)", name: $p}'; else jq -nc '{ok: false, why: "write"}'; fi
+    return 0
+}
+UB_FILES_MEANT_T="Emptied on purpose? Say so on Mr. Backupsy's page («That's intended…»)"
 files_empty() { [[ -z "$(find "$1" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]]; }
 
 # files_source - the unit's sources put together -> FL_LAYERS, FU_PARTS (an app's or VM's folders and its package, relative), FU_EMPTY,
@@ -1002,7 +1075,7 @@ files_empty() { [[ -z "$(find "$1" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/n
 files_source() {
     local s b k mp line rel sh pf x n_had src got full role dst l
     local -a parts=()
-    FL_LAYERS=(); FU_PARTS=(); FU_EMPTY=(); FU_LIVE=(); FU_OFF=(); FU_SHARES=(); FU_PRINT=""; FU_PKG=""
+    FL_LAYERS=(); FU_PARTS=(); FU_EMPTY=(); FU_LIVE=(); FU_OFF=(); FU_SHARES=(); FU_PRINT=""; FU_PKG=""; FU_MEANT=""
     case "$FU_KIND" in
         flash)
             mp="$MOUNT_ROOT/$FLASH_SOURCE_NAME"
@@ -1020,7 +1093,8 @@ files_source() {
             done < <(share_mount_points "$FU_NAME")
             (( ${#FL_LAYERS[@]} )) || { files_hold not_mounted "$FU_NAME" "the share '$FU_NAME' is not mounted"; return 1; }
             if [[ -z "$full" && -n "$FU_N" ]] && (( $(jq -r .files <<<"$FU_NJ") > 0 )); then
-                files_hold empty "$FU_NAME" "the share '$FU_NAME' is empty tonight and was not before"; return 1
+                files_meant "$FU_NAME" || { files_hold empty "$FU_NAME" "the share '$FU_NAME' is empty tonight and was not before. $UB_FILES_MEANT_T"; return 1; }
+                FU_MEANT=1; log "  (it is empty - you said that's intended)"
             fi
             [[ "${SHARE_MOUNTED[$FU_NAME]}" == "live" ]] && FU_LIVE=( "$FU_NAME" )
             FU_BASES="$(share_bases "$FU_NAME")"
@@ -1056,7 +1130,10 @@ files_source() {
             files_hold part_missing "$sh/$rel" "$sh/$rel is not there tonight"; return 1
         fi
         if [[ -z "$full" ]]; then
-            [[ "$n_had" != "full" ]] || { files_hold empty "$sh/$rel" "$sh/$rel is empty tonight and was not before"; return 1; }
+            if [[ "$n_had" == "full" ]]; then
+                files_meant "$sh/$rel" || { files_hold empty "$sh/$rel" "$sh/$rel is empty tonight and was not before. $UB_FILES_MEANT_T"; return 1; }
+                FU_MEANT=1; log "  ($sh/$rel is empty - you said that's intended)"
+            fi
             FU_EMPTY+=( "$sh/$rel" )
         fi
         FU_PARTS+=( "$sh/$rel" ); [[ "$role" == "pkg" ]] && FU_PKG="$sh/$rel"
@@ -1123,7 +1200,7 @@ files_source_again() {
     if (( ${#FU_OFF[@]} )) && ! files_vm_stayed; then FU_LIVE=( "${FU_OFF[@]}" ); FU_OFF=(); fi
     [[ "$FU_KIND" != "share" || "${#FL_LAYERS[@]}" -eq 0 ]] && return 0
     for l in "${FL_LAYERS[@]}"; do files_empty "$l" || return 0; done
-    [[ -z "$FU_N" ]] || (( $(jq -r .files <<<"$FU_NJ") == 0 )) || { files_hold empty "$FU_NAME" "the share '$FU_NAME' was empty after the copy"; return 1; }
+    [[ -z "$FU_N" || -n "$FU_MEANT" ]] || (( $(jq -r .files <<<"$FU_NJ") == 0 )) || { files_hold empty "$FU_NAME" "the share '$FU_NAME' was empty after the copy"; return 1; }
     return 0
 }
 
@@ -1434,9 +1511,10 @@ files_stats() {
 }
 
 # files_suspect -> FU_SUSPECT: null, or why this state looks like a loss, against the newest one: more than half of the files
-# gone and at least 1000, the bytes below half, a disk of the VM gone that its definition still names, or a pool or disk that held a
+# gone and at least 1000, the bytes below half and at least UB_FILES_LOST gone (a log that was rotated is no loss), a disk of the VM gone that its definition still names, or a pool or disk that held a
 # part of it no longer known at all (assigned and not mounted: held, files_disks_there) and fewer files than before, however few - that
-# last one only while parts.sh has no memory: with it such a unit is held until the user's word, and after it nothing is suspicious
+# last one only while parts.sh has no memory: with it such a unit is held until the user's word, and after it nothing is suspicious.
+# Emptied on purpose (files_meant): files and bytes say nothing new
 _fl_lost() { local N="$1" neu="$2" x; shift 2; for x in "$@"; do [[ -f "$N/$x" && ! -e "$neu/$x" ]] && printf '%s\n' "$x"; done >"$FL_TMP/lost"; return 0; }
 files_suspect() {
     local of ob why='[]' x l disks='[]'
@@ -1444,8 +1522,8 @@ files_suspect() {
     FU_SUSPECT=null
     [[ -n "$FU_N" ]] || return 0
     read -r of ob <<<"$(jq -r '"\(.files) \(.bytes)"' <<<"$FU_NJ")"
-    (( FU_FILES * 2 < of && of - FU_FILES >= 1000 )) && why="$(jq -c '. + ["files"]' <<<"$why")"
-    (( FU_BYTES * 2 < ob )) && why="$(jq -c '. + ["bytes"]' <<<"$why")"
+    [[ -n "$FU_MEANT" ]] || ! (( FU_FILES * 2 < of && of - FU_FILES >= 1000 )) || why="$(jq -c '. + ["files"]' <<<"$why")"
+    [[ -n "$FU_MEANT" ]] || ! (( FU_BYTES * 2 < ob && ob - FU_BYTES >= UB_FILES_LOST )) || why="$(jq -c '. + ["bytes"]' <<<"$why")"
     if (( FU_FILES < of )) && ! files_parts; then
         while IFS= read -r x; do
             [[ -z "$x" || -n "${INV_BASE_PATH[$x]:-}" ]] || { why="$(jq -c '. + ["disk"]' <<<"$why")"; log "  ($x held a part of $FU_KEY and is no longer there)"; break; }
@@ -1504,6 +1582,8 @@ files_commit() {
     [[ "$FU_STATE" =~ $UB_FILES_STATE_RE ]] || { files_why name "" "no free name for the new state"; return 1; }
     bases="$(printf '%s\n' "$FU_BASES" | jq -Rsc 'split("\n") | map(select(length > 0))')"
     conf="$(jq -r '.confirmed' <<<"$FU_U")"; is_uint "$conf" || conf=0
+    # a share emptied on purpose: the same word for every loss before - its older states age as ever (an app has more folders than that one)
+    [[ -z "$FU_MEANT" || "$FU_KIND" != "share" ]] || conf="$FU_SEQ"
     printf '%s\n' "$FU_MISSED" >"$FL_TMP/missed.json"
     jq -nc --arg state "$FU_STATE" --argjson seq "$FU_SEQ" --arg kind "$FU_KIND" --arg name "$FU_NAME" --argjson place "$FU_PLACE" --arg run "$TS" \
         --argjson started "$FU_STARTED" --argjson copy "$FL_COPY" --argjson finished "$(date +%s)" --argjson src "$FU_SOURCE_T" --arg engine "$UB_VERSION" \
@@ -2266,7 +2346,7 @@ files_open() {
     if ! files_do "$UB_FILES_DO" _fl_facts "$FL_MP" "${TGT[$id|folder]}" "$FL_TMP/marker" "$FL_TMP/others"; then files_open_failed; return 1; fi
     FL_IDS="$(jq -c --arg me "$FL_SERVER" '[$me] + [.heir_of // empty | if type == "array" then .[] else . end | strings | select(test("^[0-9a-f]{16}$"))] | unique' "$FL_TMP/marker" 2>/dev/null)"
     [[ -n "$FL_IDS" ]] || FL_IDS="[\"$FL_SERVER\"]"
-    files_confirm_read; files_session_read
+    files_confirm_read; files_session_read; files_meant_read
     files_free && files_look || { files_open_failed; return 1; }
     while IFS=$'\t' read -r _ _ l; do [[ -z "$l" ]] || FL_ODD[$l]=1; done <<<"$(grep -P '^X\t(Shares|Apps|VMs|Flash)\t' "$FL_TMP/scan.list")"
     files_session_open || { TGT_OK[$id]="disk_error"; err "Target '$name': its session could not be noted in $UB_STATE (no room there?) - nothing is written to the disk"; return 1; }
