@@ -45111,7 +45111,7 @@ function testApiLook(): void
     // the page: only the desk shown looks, everyone else (the reception's cards, the badges) reads as stored
     $core = (string) file_get_contents(OFFICE_WEB . '/assets/core.js');
     check('api look: core.js asks stored unless the desk is shown, fresh when asked',
-        str_contains($core, "const how = fresh ? 'fresh' : Office.current && Office.current.id === desk ? '' : 'stored';"));
+        str_contains($core, "const how = fresh ? 'fresh' : stored ? 'stored' : Office.current && Office.current.id === desk ? '' : 'stored';"));
     $direct = [];
     foreach (glob(OFFICE_WEB . '/desks/*/desk.js') ?: [] as $f) {
         if (preg_match("/a: 'state'/", (string) file_get_contents($f))) {

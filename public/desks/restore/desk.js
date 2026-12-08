@@ -77,9 +77,11 @@ function watchFirst() {
   firstTimer = null;
   if (!view || !state || !neverSet()) return;
   firstTimer = setTimeout(async () => {
-    const j = document.hidden || looking ? null : await Office.api.get({ a: 'state', desk: ID, stored: 1 });
-    if (view && j && j.ok && j.state && j.state.time !== state.time) Office.keepInPlace(null, () => took(j));
-    else watchFirst();
+    if (document.hidden || looking) { watchFirst(); return; }
+    await Office.loadState(ID, { stored: true }, (j) => {
+      if (view && j.ok && j.state && j.state.time !== state.time) Office.keepInPlace(null, () => took(j));
+    });
+    watchFirst();
   }, FIRST_POLL);
 }
 

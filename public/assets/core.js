@@ -493,6 +493,7 @@ async function postOnce(action, data) {
  * background; the page then asks once more (`wait`) and shows the new state when it is there. Who asks how:
  *   the desk whose page is shown   at once, the new look follows (its mount, its poll)
  *   anyone else                    as kept, never a look (the reception's cards, the badges every page shows)
+ *   stored                         as kept on the page shown too (Mr. Restori's, while the agent looks for packages itself)
  *   fresh                          wait for a new look (the Tour / «Look again» buttons, live views)
  * The same question while one is on its way gets the same answer (the reception and started() ask together: each desk
  * once). took(j, later) gets every answer worth showing — j as from Office.api.get (j.state, or j.part); later = the
@@ -540,14 +541,14 @@ function noteLook(look, j) {
 }
 
 Office.loadState = async function loadState(desk, opts, took) {
-  const { fresh, part } = opts || {};
+  const { fresh, part, stored } = opts || {};
   const key = lookKey(desk, part);
   const look = looks.get(key) || {};
   looks.set(key, look);
-  look.took = took;
+  if (!stored) look.took = took;          // stored: the page only asks whether the agent looked meanwhile, never for a look
   look.part = part || null;
   const base = part ? { a: 'part', desk, part } : { a: 'state', desk };
-  const how = fresh ? 'fresh' : Office.current && Office.current.id === desk ? '' : 'stored';
+  const how = fresh ? 'fresh' : stored ? 'stored' : Office.current && Office.current.id === desk ? '' : 'stored';
   const j = await getOnce(how ? { ...base, [how]: 1 } : base);
   const seen = noteLook(look, j);
   // the very state the page has, and the new look on its way: nothing to draw now. A render that throws (a kept
@@ -972,11 +973,10 @@ Office.kopiaBack = {
     wrap.append(el('pre', 'code', text), b);
     return wrap;
   },
-  /** «Something doesn't work?»: what goes wrong at a step, folded, open on paper (data-print-open). fold(key, title, …kids): the desk's own */
+  /** «Something doesn't work?»: what goes wrong at a step, folded, open on paper (data-print-open). fold(key, title, …kids): the desk's own, it keeps what the user chose */
   trouble(fold, key, ...texts) {
     const kids = texts.filter(Boolean).map((x) => el('p', 'role', x));
-    const d = fold ? fold(`kback:${key}`, t('kback.trouble'), ...kids) : el('details', 'kback-trouble');
-    if (!fold) d.append(el('summary', '', t('kback.trouble')), ...kids);
+    const d = fold(`kback:${key}`, t('kback.trouble'), ...kids);
     d.dataset.printOpen = '1';
     return d;
   },
