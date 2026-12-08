@@ -2098,7 +2098,7 @@ function testUsbWriteMeant(): void
     $w->night('', [], $all);
     $n2 = $w->night('', [], $all);
     same('usb write: «That\'s intended…» for a share nobody waits for: refused, nothing noted', [['ok' => false, 'why' => 'not_missing'], []], [$say('accept', 'Fotos'), $file()], $w->log);
-    $w->src('rm -f *');
+    $w->src('find . -maxdepth 1 -type f -delete');
     $w->src('rm db-cache/c', 'maple/appdata');
     $r = $w->night('', [], $all);
     same('usb write: a share and a folder of an app are empty: both held, with the way out', [['held', 'empty', 'Fotos'], ['held', 'empty', 'appdata/db-cache'], true], [$last('Shares/Fotos'), $last('Apps/db'), str_contains($r['out'], 'Emptied on purpose? Say so')], $w->log);
@@ -2132,7 +2132,7 @@ function testUsbWriteMeant(): void
     $w->night();
     $w->src('rm -f 1* 2*');
     $r = $w->night();
-    $w->src('rm -f *');
+    $w->src('find . -maxdepth 1 -type f -delete');
     $w->night();
     file_put_contents("{$w->t}/data/state/meant-empty.json", json_encode(['v' => 1, 'accepted' => ['empty:Fotos' => time()]]));
     $w->night();
