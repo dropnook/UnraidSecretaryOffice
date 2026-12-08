@@ -135,8 +135,8 @@ SH);
     file_put_contents("$tmp/bin/zfs", <<<'SH'
 #!/bin/bash
 case "$1" in
-  list) if [[ "$*" == *'-o name,guid '* ]]; then      # named snapshots with their guid: snapguid's (a copy has the original's), else one of their own
-          for a in "$@"; do [[ "$a" == *@* ]] && grep -Fxq -- "$a" "$FAKE/snaps.txt" || continue
+  list) if [[ "$*" == *'-o name,guid '* ]]; then      # snapshots with their guid (named, or all of the named datasets): snapguid's (a copy has the original's), else one of their own
+          for a in "$@"; do if [[ "$a" == *@* ]]; then grep -Fx -- "$a" "$FAKE/snaps.txt"; elif [[ "$*" == *' -d 1 '* && "$a" == [a-z]* ]]; then grep "^$a@" "$FAKE/snaps.txt"; fi; done | while IFS= read -r a; do
             g="$(awk -F'\t' -v a="$a" '$1 == a { print $2 }' "$FAKE/snapguid" 2>/dev/null)"; printf '%s\t%s\n' "$a" "${g:-$(cksum <<<"$a" | cut -d' ' -f1)}"; done
         elif [[ "$*" == *'-t snapshot'* ]]; then
           if [[ "$*" == *'-d 1'* ]]; then grep "^${@: -1}@" "$FAKE/snaps.txt"
@@ -183,9 +183,8 @@ if [[ -s "$FAKE/eio" ]]; then
 fi
 exec @REAL@ "$@"
 SH));
-    foreach (['zpool', 'virsh'] as $b) {
-        file_put_contents("$tmp/bin/$b", "#!/bin/bash\nexit 0\n");
-    }
+    file_put_contents("$tmp/bin/virsh", "#!/bin/bash\nexit 0\n");
+    file_put_contents("$tmp/bin/zpool", "#!/bin/bash\n[[ \"\$1 \$2\" == 'status -x' ]] && echo \"pool '\$3' is healthy\"\nexit 0\n");
     file_put_contents("$tmp/bin/df", "#!/bin/bash\n[[ -f \"\$FAKE/df\" && \"\${@: -1}\" == */disk2 ]] && { cat \"\$FAKE/df\"; exit 0; }\nexec /bin/df \"\$@\"\n");
     file_put_contents("$tmp/bin/blkid", "#!/bin/bash\nawk -v d=\"\${@: -1}\" '\$1 == d { print \$2 }' \"\$FAKE/blkid\"\n");
     file_put_contents("$tmp/bin/btrfs", "#!/bin/bash\n[[ \"\$1 \$2\" == 'subvolume snapshot' ]] && mkdir -p \"\${@: -1}\"\n[[ \"\$1 \$2\" == 'subvolume delete' && \"\$3\" == \"\$FAKE_TMP\"/?* ]] && rm -rf \"\$3\"\nexit 0\n");
@@ -2371,5 +2370,46 @@ function testPartsRoot(): void
     [, $out] = $run();
     same('root: the datasets maple_a/b and maple/a_b of two shares - each with its own files', [['ok', 0, 0, []], '3', '5', []], [$errs(), $kopia('b'), $kopia('a_b'), $left()], $out);
     same('root: the tests\' clock knew every date call', '', testsClockUnsupported($f['clock']));
+    exec('rm -rf ' . escapeshellarg($tmp));
+}
+
+/** The engine's snapshots on copies that stay unmounted and are filled by zfs send after every run (README «A part that isn't there»): none goes
+ *  from one with a mount point below /mnt, though its original is well and has let them go; one without such a place has the general retention */
+function testPartsCopyStays(): void
+{
+    if (posix_getuid() !== 0) {
+        check('parts copy stays: backup.sh runs as root only — not run here', true);
+        return;
+    }
+    // the general retention keeps 2, the original's own 4
+    $f = partsFixture('copystays', ['retention' => '2 0 0', 'shares' => ['docs' => "kopia\nretention = 4 0 0", 'store' => 'off']]);
+    ['run' => $run, 'errs' => $errs, 'mnt' => $mnt, 'fake' => $fake, 'st' => $st, 'tmp' => $tmp, 'data' => $data] = $f;
+    @mkdir("$mnt/hazel/store", 0700);
+    touch("$tmp/boot/config/shares/store.cfg");
+    // in a share of the user's for his copies, unmounted and locked; at the original's own mount point — and three without a place below /mnt that could be mounted
+    $copies = ['hazel/store/docs' => ["$mnt/hazel/store/docs", 'noauto', '-'], 'hazel/store/locked' => ["$mnt/hazel/store/locked", 'on', 'unavailable'], 'hazel/whole' => ["$mnt/maple/docs", 'noauto', '-'],
+               'hazel/none' => ['none', 'on', '-'], 'hazel/legacy' => ['legacy', 'on', '-'], 'hazel/off' => ["$mnt/hazel/off", 'off', '-']];
+    foreach ($copies as $n => [$mp, $can, $key]) {
+        $st->zfs[$n] = ['mp' => $mp, 'can' => $can, 'guid' => (string) crc32($n), 'key' => $key, 'on' => false];
+    }
+    $of = fn (string $ds) => array_values(array_map(fn ($l) => explode('@', $l)[1], preg_grep('/^' . preg_quote($ds, '/') . '@/', file("$fake/snaps.txt", FILE_IGNORE_NEW_LINES))));
+    $out = '';
+    $all = [];
+    for ($i = 0; $i < 8; $i++) {
+        [, $out] = $run();
+        $s = $of('maple/docs');
+        $all[] = $s = end($s);
+        $guid = trim((string) shell_exec('cksum <<<' . escapeshellarg("maple/docs@$s") . " | cut -d' ' -f1"));
+        foreach (array_keys($copies) as $c) {        // zfs send -i: the run's snapshot with its guid
+            file_put_contents("$fake/snaps.txt", "$c@$s\n", FILE_APPEND);
+            file_put_contents("$fake/snapguid", "$c@$s\t$guid\n", FILE_APPEND);
+        }
+    }
+    $last = array_slice($all, -3);      // the two the general retention keeps, and the one sent since
+    same('copy stays: eight nights - an unmounted copy with a mount point below /mnt keeps all eight, one with none, legacy or canmount=off what the general retention keeps; the original its own',
+        [['ok', 0, 0, []], [$all, $all, $all, $last, $last, $last], array_slice($all, -4)], [$errs(), array_map($of, array_keys($copies)), $of('maple/docs')], $out);
+    $gone = array_merge(...array_column(json_decode((string) file_get_contents("$data/state/pruned.json"), true)['runs'], 'zfs'));
+    same('copy stays: … and none of theirs is in the list of what the retention removed', [], array_values(preg_grep('#^hazel/(store/|whole@)#', $gone)));
+    same('copy stays: the tests\' clock knew every date call', '', testsClockUnsupported($f['clock']));
     exec('rm -rf ' . escapeshellarg($tmp));
 }
