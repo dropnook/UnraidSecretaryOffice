@@ -14319,14 +14319,15 @@ function testBackupUnheld(): void
     foreach (['bin', 'state', 'boot/config/shares', 'mnt/fast/domains/Plain', 'data'] as $d) {
         @mkdir("$tmp/$d", 0700, true);
     }
-    $uuid = [];                // a folder renamed keeps the uuid of its old name
-    $write = function () use (&$subs, &$uuid, $tmp): void {
+    /** @var array<string, string> $uuid a folder renamed keeps the uuid of its old name */
+    $uuid = [];
+    $write = function (array $anew = []) use (&$subs, &$uuid, $tmp): void {
         $all = '';
         foreach ($subs as $b => $paths) {
             $id = 256;
             $out = $ro = '';
             foreach ($paths as $p) {
-                $line = 'ID ' . $id++ . ' gen 9 top level 5 uuid ' . ($uuid[$p] ?? md5("$b/$p")) . " path $p\n";
+                $line = 'ID ' . $id++ . ' gen 9 top level 5 uuid ' . ($anew[$p] ?? $uuid[$p] ?? md5("$b/$p")) . " path $p\n";
                 $out .= $line;
                 $ro .= preg_match('#^\.btrfs-snap/|/ro$#', $p) ? $line : '';
                 $all .= "$tmp/mnt/$b/$p\n";
@@ -14405,6 +14406,39 @@ function testBackupUnheld(): void
     $say();
     same('unheld: … and nothing known from before — the VMs at least', [$want[1], $want[2], $want[4]], $items());
     unlink("$tmp/broken");
+    // 2.87 «that's intended» (backup.sh --part-accept, lib/parts.sh parts_meant): by pool and uuid, kept in parts.json — only the
+    // warning ends; also while btrfs doesn't answer (the uuid of the last look); a new subvolume at the same place is said again,
+    // and one whose uuid nobody knows
+    $say();
+    $named = fn (string $d): string => preg_match('/^not_held_subvol\x1flist=(.*)$/m', $d, $m) ? $m[1] : '';
+    $key = fn (string $p, string $b = 'fast') => "sub:$b:" . md5("$b/$p");
+    $meant = fn (string $how, string ...$k) => json_decode(trim($ask("parts_look; parts_meant $how " . implode(',', $k))), true);
+    $acc = fn (): array => array_values(array_map(fn ($i) => $i['path'], array_filter(json_decode((string) @file_get_contents("$tmp/state/unheld.json"), true)['items'] ?? [], fn ($i) => $i['accepted'] === true)));
+    $notes = fn () => json_decode((string) @file_get_contents("$tmp/state/parts.json"), true);
+    same('unheld intended: nobody said so — every folder has its key, none accepted', [[$key('appdata/app1'), $key('domains/Debian'), $key('domains/Debian 2'), $key('films/a/b', 'disk1'), $key('vms2/On Array 1', 'disk1')], []],
+        [array_column(json_decode((string) file_get_contents("$tmp/state/unheld.json"), true)['items'], 'key'), $acc()]);
+    same('unheld intended: a uuid that isn\'t there — refused, nothing noted', [['ok' => false, 'why' => 'not_missing'], null], [$meant('accept', 'sub:fast:' . md5('x')), $notes()]);
+    $yes = $meant('accept', $key('appdata/app1'), $key('domains/Debian'), 'sub:fast:' . md5('x'));
+    $rest = 'VM Debian 2 (domains/Debian 2), VM On Array 1 (vms2/On Array 1), films/a/b';
+    $said = $say('parts_look; ');
+    same('unheld intended: two of five — noted by pool and uuid, no share\'s notes made up; the list stays whole, the warning names the other three, the log the two',
+        [[$key('appdata/app1'), $key('domains/Debian')], [$key('appdata/app1'), $key('domains/Debian')], [], ['app1', 'Debian'], $want, $rest, 2],
+        [$yes['keys'] ?? $yes, array_keys($notes()['accepted'] ?? []), $notes()['shares'] ?? null, $acc(), $items(), $named($said), substr_count($said, "you said that's intended")], $said);
+    touch("$tmp/broken");
+    $quiet = [$named($say('parts_look; ')), $acc()];
+    unlink("$tmp/state/unheld.json");
+    $blind = $named($say('parts_look; '));
+    unlink("$tmp/broken");
+    same('unheld intended: btrfs doesn\'t answer — as before; its uuid known to nobody — the VM is said all the same',
+        [[$rest, ['app1', 'Debian']], 'VM Debian (domains/Debian), VM Debian 2 (domains/Debian 2), VM On Array 1 (vms2/On Array 1)'], [$quiet, $blind]);
+    $write(['domains/Debian' => md5('a new one')]);
+    same('unheld intended: a new subvolume at the same place — said again', ['VM Debian (domains/Debian), ' . $rest, ['app1']], [$named($say('parts_look; ')), $acc()]);
+    $write();
+    $said = $say('parts_look; ');
+    $no = $meant('undo', $key('appdata/app1'), $key('domains/Debian'));
+    same('unheld intended: taken back — nothing noted any more, all five said', [$rest, 2, [], [], 'VM Debian (domains/Debian), VM Debian 2 (domains/Debian 2), VM On Array 1 (vms2/On Array 1), appdata/app1, films/a/b'],
+        [$named($said), count($no['keys'] ?? []), $notes()['accepted'] ?? null, $acc(), $named($say('parts_look; '))]);
+    @unlink("$tmp/state/parts.json");
     // 2.87: the pool is missing and its shares are held for it — nobody can ask it, so what was found there stays named with its VMs:
     // the earlier states that are kept don't have it. Not a VM left out since; all of it goes once the user says the pool is gone
     $say();
@@ -14558,7 +14592,7 @@ SH);
 case "$1 $2" in
   "subvolume snapshot") mkdir -p "${@: -1}"; echo "btrfs snapshot" >>"$FAKE/events" ;;
   "subvolume delete") rm -rf -- "${@: -1}" ;;
-  "subvolume list") [[ " $* " == *" -r "* ]] && exit 0; i=256; b="${@: -1}"; while IFS= read -r p; do echo "ID $((i++)) gen 9 top level 5 uuid $(md5sum <<<"$p" | cut -c1-32) path ${p#"$b"/}"; done <"$SUBS" ;;
+  "subvolume list") [[ " $* " == *" -r "* ]] && exit 0; i=256; b="${@: -1}"; while IFS= read -r p; do echo "ID $((i++)) gen 9 top level 5 uuid $(md5sum <<<"$p$(cat "$FAKE/anew/${p##*/}" 2>/dev/null)" | cut -c1-32) path ${p#"$b"/}"; done <"$SUBS" ;;
 esac
 exit 0
 SH);
@@ -14598,7 +14632,7 @@ SH);
         return [$ev, $st, array_column($st['vms'] ?? [], null, 'name'), $out, (string) @file_get_contents("$fake/notify.log")];
     };
     $vms = ['Frz', 'Paus', 'Plain', 'Shut', 'Two'];
-    [$ev0, , $vm0, $out0] = $run([]);
+    [$ev0, $st0, $vm0, $out0] = $run([]);
     // 2.86.2 on the same server: shut down first, the apps stopped, the others held, ZFS, then btrfs, each released after the last snapshot of its disks
     $did = ['shutdown Shut', 'stop c1', 'stop c2', 'freeze Frz', 'suspend Paus', 'suspend Plain', 'suspend Two', 'zfs snapshot', 'btrfs snapshot', 'resume Paus', 'resume Plain', 'resume Two', 'start Shut', 'start c1', 'start c2', 'thaw Frz'];
     // the order within one step isn't promised (a list by name): sorted between the steps
@@ -14632,6 +14666,44 @@ SH);
     }
     $pd = array_column($pkg['vm']['disks'] ?? $pkg['disks'] ?? [], 'snapshot', 'target');
     same('unheld vms: its package names a snapshot only for the disk that is in one (review L1)', ['', true], [$pd['vd0'] ?? null, str_starts_with($pd['vd1'] ?? '', 'maple/vmdata@uso-backup-')], json_encode($pkg));
+    // 2.87 «that's intended» with the engine itself: the same is done to everything, only the warning ends — over the nights
+    $subs = ['domains/Paus', 'domains/Two', 'domains/Frz', 'domains/Shut', 'appdata/c1'];
+    $key = fn (string $p) => 'sub:fast:' . md5("$mnt/fast/$p\n");
+    $tell = fn (string $arg): ?array => json_decode(trim((string) shell_exec('bash -c ' . escapeshellarg("$env; bash " . escapeshellarg(OFFICE_DIR . '/backup/backup.sh') . ' ' . escapeshellarg($arg) . ' </dev/null') . ' 2>/dev/null')), true);
+    $notes = fn (): array => json_decode((string) @file_get_contents("$data/state/parts.json"), true)['accepted'] ?? ['?'];
+    $was = (string) file_get_contents("$data/state/parts.json");
+    $lk = fopen("$data/state/lock", 'c');
+    flock($lk, LOCK_EX);
+    $busy = $tell('--part-accept=' . $key('appdata/c1'));
+    flock($lk, LOCK_UN);
+    fclose($lk);
+    same('unheld intended: never while a run holds the lock; not a key; a missing part can\'t be taken back — nothing written',
+        [['ok' => false, 'why' => 'busy'], 'key', 'key', 'key', 'key', true],
+        [$busy, $tell('--part-accept=sub:fast:')['why'] ?? null, $tell('--part-accept=' . $key('appdata/c1') . ',base:fast')['why'] ?? null, $tell('--part-undo=base:fast')['why'] ?? null,
+         $tell('--part-undo=sub:../x:' . md5('x'))['why'] ?? null, $was === file_get_contents("$data/state/parts.json")]);
+    $yes = $tell('--part-accept=' . implode(',', array_map($key, $subs)));
+    $all = array_map($key, $subs);
+    $got = $yes['keys'] ?? [];
+    sort($all);
+    sort($got);
+    same('unheld intended: all five — noted', [true, $all], [$yes['ok'] ?? null, $got]);
+    foreach (['the next night', 'the one after'] as $night) {
+        [$ev, $st, $vm, $out, $told] = $run($subs);
+        $n = array_keys($notes());
+        sort($n);
+        same("unheld intended: $night — everything done as before, «in the snapshot» only Plain, the run ends as one without such folders, not a word in the notification; still noted, still in the list",
+            [$want, [false, false, true, false, false], $st0['result'] ?? '?', [], false, $all, 5],
+            [$steps($ev), array_map(fn ($n) => $vm[$n]['snapshot'] ?? null, $vms), $st['result'] ?? null, $st['warning_items'] ?? null, str_contains($told, 'domains/') || str_contains($told, 'appdata/c1'), $n,
+             count(array_filter(json_decode((string) @file_get_contents("$data/state/unheld.json"), true)['items'] ?? [], fn ($i) => $i['accepted'] === true))], $out);
+    }
+    // the app's folder made anew (another subvolume at the same place), then one taken back
+    @mkdir("$fake/anew");
+    file_put_contents("$fake/anew/c1", 'anew');
+    [, $st, , $out] = $run($subs);
+    same('unheld intended: a new subvolume at the same place — warned about', ['warnings', ['not_held_subvol' => ['list' => 'appdata/c1']]], [$st['result'] ?? null, array_column($st['warning_items'] ?? [], 'params', 'code')], $out);
+    $no = $tell('--part-undo=' . $key('domains/Paus'));
+    [, $st, , $out] = $run($subs);
+    same('unheld intended: one taken back — warned about again', [true, ['not_held_subvol' => ['list' => 'VM Paus (domains/Paus), appdata/c1']]], [$no['ok'] ?? null, array_column($st['warning_items'] ?? [], 'params', 'code')], $out);
     hardeningRm($tmp);
 }
 
@@ -74355,7 +74427,7 @@ function testBackupTruthProtection(): void
     file_put_contents("$tmp/data/state/unheld.json", json_encode(['v' => 1, 'time' => 1, 'items' => [['reason' => 'subvol', 'base' => 'fast', 'share' => 'appdata', 'path' => 'web', 'vms' => ['Debian', 7]],
         ['reason' => 'subvol', 'base' => 'fast', 'share' => 'media', 'path' => 'x-old', 'vms' => [], 'id' => 'u'], ['reason' => 'subvol', 'share' => 'appdata'], 'odd']]));
     $un = backupTruth("$tmp/data")['unheld'];
-    same('truth unheld: read in its shape, the summary carries it', [[['reason' => 'subvol', 'share' => 'appdata', 'path' => 'web', 'vms' => ['Debian']], ['reason' => 'subvol', 'share' => 'media', 'path' => 'x-old', 'vms' => []]], $un], [$un, backupTruthSummary(backupTruth("$tmp/data"), $s)['unheld']]);
+    same('truth unheld: read in its shape, the summary carries it', [[['reason' => 'subvol', 'share' => 'appdata', 'path' => 'web', 'vms' => ['Debian'], 'key' => '', 'accepted' => false], ['reason' => 'subvol', 'share' => 'media', 'path' => 'x-old', 'vms' => [], 'key' => '', 'accepted' => false]], $un], [$un, backupTruthSummary(backupTruth("$tmp/data"), $s)['unheld']]);
     same('truth unheld: the folder and what is in it — not backed up, no partner; a name that only begins alike — as before; the share above it — its level, «not all of it»',
         [['none', 'offsite', ['not_held'], [], []], ['none', 'offsite', ['not_held'], [], []], ['offsite', 'offsite', [], ['Vault'], []], ['offsite', 'offsite', ['held_partly'], ['Vault'], []]],
         array_map(fn ($p) => $info($p, $truth(['unheld' => $un])), ['/mnt/user/appdata/web', '/mnt/fast/appdata/web/x', '/mnt/user/appdata/web2', '/mnt/user/appdata']));

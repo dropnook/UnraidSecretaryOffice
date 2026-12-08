@@ -494,7 +494,7 @@ function bubbleText(pg) {
     else out.push(T('bubble.last_' + last.result, { when, errors: last.errors, warnings: last.warnings, n: last.result === 'errors' ? last.errors : last.warnings }));
     if (partsMissed(last, false).length) out.push(T('bubble.part_solved', { parts: partsMissed(last, false).join(', ') }));
     const gap = unheldMissed(last);
-    if (gap && !truth().unheld.length) out.push(T('bubble.part_solved', { parts: gap }));
+    if (gap && !unheldOpen().length) out.push(T('bubble.part_solved', { parts: gap }));
     const lines = warnLines(last, true);
     out.push(...lines);
     // a warning without a code of its own (an older engine, a plain warn line): which one, its log says - never left unnamed (B12)
@@ -684,8 +684,13 @@ function notices() {
     callout([partText(h), partLast(h)].filter(Boolean).join(' '), true, ok);
   });
   // engine 2.86.3: a folder that should be in the backup and that no snapshot can hold, as the last look found it
-  const unheld = truth().unheld;
-  if (unheld.length) callout(T('warn_code.not_held_subvol', { list: unheldNames(unheld) }), true);
+  // (not one he was told is intended: that only stands in its share's details)
+  const unheld = unheldOpen();
+  if (unheld.length) {
+    const ok = unheld.some((u) => u.key) ? button(T('parts.accept'), 'small plain', () => unheldAccept(unheld.map((u) => u.key))) : null;
+    if (ok) ok.disabled = !canAct() || live() || restoring();
+    callout(T('warn_code.not_held_subvol', { list: unheldNames(unheld) }), true, ok);
+  }
   // engine 2.68: the offsite storage takes nothing (Kopia's server log, or a run's upload ended by its stall watchdog) -
   // what to look at, and «Restart Kopia…» after a confirmation (never by himself)
   const stuck = kopiaStuck();
@@ -1308,7 +1313,7 @@ function truth() {
     gone: drift.some((d) => ['kopia_no_container', 'kopia_container_gone'].includes(d.code)),
     dockerOff: t.docker_off === true,      // engine 2.75 kopia.state docker_off in the newest look at Kopia (review L9)
     cleared: typeof t.cleared === 'number' ? t.cleared : null,     // his let-go cleared the engine's snapshots, no run since
-    unheld: Array.isArray(t.unheld) ? t.unheld : [],       // engine 2.86.3: what no snapshot can hold [{share, path, vms}]
+    unheld: Array.isArray(t.unheld) ? t.unheld : [],       // engine 2.86.3: what no snapshot can hold [{share, path, vms, key, accepted}]
     stuck: stuck ? stuck.since : null,
     away: state && state.offsite && state.offsite.unreachable_since ? state.offsite.unreachable_since : null,
   };
@@ -1925,7 +1930,14 @@ function protectionDetail(s, kopiaOn) {
   if (s.excluded.length) add(T('pd.excluded'), rules(s.excluded));
   // every folder in it no snapshot can hold (the warning names five)
   const un = truth().unheld.filter((u) => !s.flash && u.share === s.name);
-  if (un.length) add(T('pd.unheld'), rules(un.map((u) => u.path)), ' ', el('span', 'role', T('pd.unheld_hint')));
+  if (un.length) {
+    const open = un.filter((u) => !u.accepted);
+    const meant = un.filter((u) => u.accepted);
+    const click = (text, act) => { const b = button(text, 'small plain', act); b.disabled = !canAct() || live() || restoring(); return b; };
+    if (open.length) add(T('pd.unheld'), rules(open.map((u) => u.path)), ' ', el('span', 'role', T('pd.unheld_hint')),
+      ...(open.some((u) => u.key) ? [' ', click(T('parts.accept'), () => unheldAccept(open.map((u) => u.key)))] : []));
+    meant.forEach((u) => add(T('pd.unheld'), rules([u.path]), ' ', el('span', 'role', T('pd.unheld_ok')), ' ', click(T('unheld.undo'), () => unheldUndo(u.key))));
+  }
 
   if (s.mode === 'kopia' && kopiaOn) {
     const pol = policyOf(s);
@@ -2597,6 +2609,7 @@ const unheldNames = (l) => {
   const all = [...l.filter(vm).map((u) => `VM ${u.vms.join(', VM ')} (${name(u)})`), ...l.filter((u) => !vm(u)).map(name)];
   return all.slice(0, 5).join(', ') + (all.length > 5 ? ` + ${all.length - 5}` : '');
 };
+const unheldOpen = () => truth().unheld.filter((u) => !u.accepted);
 const unheldMissed = (r) => {
   const w = unheldKnown() && ((r && r.warning_items) || []).find((x) => x && x.code === 'not_held_subvol' && x.params && typeof x.params.list === 'string');
   return w ? w.params.list : '';
@@ -2623,6 +2636,52 @@ async function partAccept(key) {
     ],
   });
   d.buttons[0].focus();           // safe default: Enter cancels
+}
+
+/** «That's intended…» at folders no snapshot can hold: says what it means — in no backup, and only the warning ends. One: it alone;
+ *  several: each with a tick, none ticked. The safe default «Cancel»; only for those the page still shows */
+async function unheldAccept(keys) {
+  if (!(await Office.freshState(ID))) return;
+  const list = unheldOpen().filter((u) => u.key && keys.includes(u.key));
+  if (!list.length) { render(); return; }
+  const one = list.length === 1;
+  const ticked = new Set(one ? [list[0].key] : []);
+  const box = el('div');
+  let d = null;
+  box.appendChild(el('p', '', T(one ? 'unheld.text' : 'unheld.text_more')));
+  if (!one) {
+    const rows = el('div', 'bk-orphans-list');
+    list.forEach((u) => rows.appendChild(checkbox(unheldNames([u]), false, (v) => {
+      if (v) ticked.add(u.key); else ticked.delete(u.key);
+      d.buttons[1].disabled = !ticked.size;
+    })));
+    box.appendChild(rows);
+  }
+  d = Office.dialog({
+    title: one ? T('unheld.title', { name: unheldNames(list) }) : T('unheld.title_more'),
+    body: box,
+    buttons: [
+      { text: Office.t('common.cancel') },
+      { text: T('unheld.go'), kind: 'danger', act: () => (ticked.size ? unheldSend('unheld_accept', list.filter((u) => ticked.has(u.key)), 'unheld.accepted') : false) },
+    ],
+  });
+  d.buttons[1].disabled = !ticked.size;
+  d.buttons[0].focus();           // safe default: Enter cancels
+}
+/** … taken back: the runs warn about it again (nothing to ask, nothing is lost by it) */
+async function unheldUndo(key) {
+  if (!(await Office.freshState(ID))) return;
+  const list = truth().unheld.filter((u) => u.accepted && u.key === key);
+  if (list.length) await unheldSend('unheld_undo', list, 'unheld.undone');
+  else render();
+}
+async function unheldSend(action, list, said) {
+  const j = await Office.api.post(`${ID}.${action}`, { keys: list.map((u) => u.key) });
+  if (!j.ok) { Office.toast(Office.errorText(j.error, ID), true); if (j.error && j.error.key === 'part_stale') load(true); return true; }
+  if (j.state) state = j.state;
+  Office.toast(j.back ? T('errors.part_stale') : T(said, { names: unheldNames(list) }));
+  render();
+  return true;
 }
 
 /** Engine 2.68: the offsite storage takes nothing since … (agent backupKopiaWrites()) - else null (also an older agent) */
@@ -7544,7 +7603,7 @@ if (globalThis.OFFICE_DESK_TESTS) {
     partnerNowText, partnerRateOf, runModeOf, progress, partnerUnits, partnerSectionRows, partnerApplyLines, setupChangeItems, listChangeText, knownText, diffMark, whyFold, folderOf, ownDataset, setupMakeDataset, setupMakeFolder, ownFold, appPartner, vmPartner, shareGoesTo, placeGoesTo, unitVia, levelWord, viaChip, offChip, partnerShareLines, appDepGaps, depCovered, depTicked, depClick, depGain, depPartners, setupInitLevels, setupDeclinedApply, declinedList, ownFoldersOf, setupModel, partnerApplyText, setupDecline, setupApplyChanges, minuteTaken, bubbleText, deskActions,
     presetKopiaMode, presetKopiaVm, draftMode, draftVm, setupNewItems, presetApplyNew, presetNow, presetChosen, presetNewMode, presetNewVm,
     letGoPart, letGoLines, letGoDoneLines, letGoResult, setLetGoClock: (c) => { letGoClock = c; }, setupUnfold, UNFOLD_OWN, setupDecisions, setupApplyChanges, changeLabel, valueText, valueChange, setupSplit, setupDecline,
-    warnLines, unheldNames, notices, bubbleText, setupBarSpec, setupNoPlace, setupPlaceStart, bubblePlace, placeFirst, placeFirstNeeded, setupSearchItems, brakeLine, brakeGaps, snapSeconds,
+    warnLines, unheldNames, unheldAccept, unheldUndo, protectionDetail, notices, bubbleText, setupBarSpec, setupNoPlace, setupPlaceStart, bubblePlace, placeFirst, placeFirstNeeded, setupSearchItems, brakeLine, brakeGaps, snapSeconds,
     oldSourceWords, oldUnit, orphansPick, goneCallout, unknownKey, droppedKey, engineKnows, goneShares, goneShareKey,
   };
 }

@@ -1,6 +1,11 @@
 {
  "time": 1791551073,
  "kopia_writes": {"state": "stuck", "why": "quiet", "since": 1791543873, "by": "server", "storage": "s3 · s4.example.net", "time": 1791551073},
+ "parts_held": [{"key": "base:usb", "why": "gone", "name": "usb", "accept": true, "sources": ["media"], "rows": ["share:media"], "time": 1791551073, "good": null}],
+ "truth": {"runs": 12, "no_snaps": [], "new": [], "docker_off": false, "cleared": null, "unheld": [
+  {"reason": "subvol", "share": "isos", "path": "build-cache", "vms": [], "key": "sub:disk1:11111111-2222-3333-4444-555555555555", "accepted": false},
+  {"reason": "subvol", "share": "isos", "path": "lab", "vms": ["uso-lab-chr"], "key": "sub:disk1:21111111-2222-3333-4444-555555555555", "accepted": false},
+  {"reason": "subvol", "share": "isos", "path": "old", "vms": [], "key": "sub:disk1:31111111-2222-3333-4444-555555555555", "accepted": true}]},
  "found": true,
  "dir": "/usr/local/emhttp/plugins/unraid-secretary-office/backup",
  "data": "/mnt/cache/appdata/UnraidSecretaryOffice/data/unraid-backup",

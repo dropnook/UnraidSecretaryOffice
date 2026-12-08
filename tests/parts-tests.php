@@ -1078,7 +1078,7 @@ function testPartsUnheld(): void
     @mkdir("$tmp/state", 0700, true);
     file_put_contents("$tmp/settings.ini", "[general]\nsnap_prefix = uso-backup-\n[kopia]\nenabled = yes\ncontainer = kopia\nidentity = root@kopia\n[share \"two\"]\nmode = kopia\n[share \"docs\"]\nmode = kopia\n");
     $s = backupReadSettings("$tmp/settings.ini");
-    $un = fn (string $share, string $path, array $vms = []) => ['reason' => 'subvol', 'share' => $share, 'path' => $path, 'vms' => $vms];
+    $un = fn (string $share, string $path, array $vms = [], string $key = '', bool $ok = false) => ['reason' => 'subvol', 'share' => $share, 'path' => $path, 'vms' => $vms, 'key' => $key, 'accepted' => $ok];
     $truth = ['runs' => 1, 'kopia' => ['good' => ['two' => 900, 'docs' => 900], 'last' => [], 'held' => false, 'gone' => false, 'docker_off' => false, 'stuck' => null, 'away' => null],
               'no_snaps' => [], 'new' => [], 'partner' => [], 'parts' => ['share:two' => true], 'cleared' => null, 'unheld' => [$un('two', 'vm/Debian', ['Debian']), $un('docs', 'x')]];
     $i = fn (string $p) => (fn ($x) => [$x['level'], $x['why']])(backupProtectionInfo($p, $s, [], $truth));
@@ -1090,13 +1090,37 @@ function testPartsUnheld(): void
         [backupUnheldNames([$un('docs', 'x'), $un('two', 'vm/Debian', ['Debian', 'Two'])]), backupUnheldNames([]), backupUnheldNames(array_map(fn ($n) => $un('docs', (string) $n), range(1, 7)))]);
     $php = (string) file_get_contents(OFFICE_DIR . '/agent/desks/backup.php');
     check('parts unheld: the Team Lead has a finding of its own for each, both lead to the page, not to the setup',
-        (bool) preg_match("/finding\('not_held', 'recommended', !\\\$unheld,.{0,120}'#\/backup'\)/s", $php) && str_contains($php, "finding('part_missing', 'required', !\$parts,"));
+        str_contains($php, "\$unheld = array_values(array_filter(backupTruth()['unheld'], fn (\$u) => !\$u['accepted']));")
+        && (bool) preg_match("/finding\('not_held', 'recommended', !\\\$unheld,.{0,120}'#\/backup'\)/s", $php) && str_contains($php, "finding('part_missing', 'required', !\$parts,"));
+    // «that's intended» of such a folder: the key and the yes only in the engine's shape; the levels stay as they are
+    $k = 'sub:fast:0a1b2c3d-0000-1111-2222-333344445555';
+    file_put_contents("$tmp/state/unheld.json", json_encode(['v' => 1, 'time' => 1, 'items' => array_map(fn ($x) => $x + ['reason' => 'subvol', 'share' => 'docs', 'path' => 'x', 'vms' => []],
+        [['key' => $k, 'accepted' => true], ['key' => $k, 'accepted' => 'yes'], ['key' => 'sub:../x:' . md5('x'), 'accepted' => true], ['key' => "$k\n", 'accepted' => true], ['accepted' => true], []])]));
+    same('parts unheld: accepted only with a key in its shape and a plain true', [[$k, true], [$k, false], ['', false], ['', false], ['', false], ['', false]],
+        array_map(fn ($u) => [$u['key'], $u['accepted']], backupTruth($tmp)['unheld']));
+    $levels = fn (bool $ok) => array_map(fn ($p) => (fn ($x) => [$x['level'], $x['why']])(backupProtectionInfo($p, $s, [], ['parts' => [], 'unheld' => [$un('docs', 'x', [], $k, $ok)]] + $truth)), ['/mnt/user/docs', '/mnt/user/docs/x/a']);
+    same('parts unheld: said to be intended — it is «not in the backup» all the same', [[['offsite', ['held_partly']], ['none', ['not_held']]], $levels(false)], [$levels(true), $levels(true)]);
     $bad = [];
     foreach (['en', 'de', 'it', 'fr', 'es'] as $l) {
         $d = langFile(OFFICE_WEB . "/desks/backup/lang/$l.json");
-        isset($d['check.not_held'], $d['check.not_held_how']) && str_contains($d['check.not_held_how'], '{names}') || $bad[] = $l;
+        isset($d['check.not_held'], $d['check.not_held_how'], $d['unheld.text'], $d['unheld.text_more'], $d['unheld.title_more'], $d['unheld.go'], $d['unheld.undo'], $d['pd.unheld_ok'])
+            && str_contains($d['check.not_held_how'], '{names}') && str_contains($d['unheld.title'], '{name}') && str_contains($d['unheld.accepted'], '{names}') && str_contains($d['unheld.undone'], '{names}')
+            && str_contains($d['help.subvol_text'], $d['parts.accept']) && str_contains($d['help.subvol_text'], $d['unheld.undo']) || $bad[] = $l;
     }
-    same('parts unheld: the finding\'s words ×5', [], $bad);
+    same('parts unheld: the finding\'s and the click\'s words ×5, the help names both buttons as they are', [], $bad);
+    // only what the page showed goes to the engine
+    $list = [$un('docs', 'x', [], $k), $un('docs', 'y', [], 'sub:fast:' . md5('y'), true), $un('docs', 'z')];
+    $pick = function (array $keys, bool $accept) use ($list): string {
+        try {
+            return backupUnheldNames(backupUnheldPick($list, $keys, $accept));
+        } catch (Problem $p) {
+            return $p->key;
+        }
+    };
+    same('parts unheld: the open one to accept, the accepted one to take back; the other way round, another key, one among others, none, one without a key — nothing is passed on',
+        ['docs/x', 'docs/y', ...array_fill(0, 7, 'part_stale')],
+        [$pick([$k], true), $pick(['sub:fast:' . md5('y')], false), $pick([$k], false), $pick(['sub:fast:' . md5('y')], true), $pick(["$k;x"], true), $pick([$k, 'base:hazel'], true), $pick([], true), $pick([''], true),
+         $pick([$k, ...array_map(fn ($i) => 'sub:fast:' . md5((string) $i), range(1, 500))], true)]);
     $node = testsNode();
     if ($node === '') {
         check('parts unheld: node not here — not run', true);
@@ -1129,9 +1153,37 @@ out.one = look({ parts_held: [], truth: { runs: 1, unheld: [u('two', 'a')] }, hi
 out.solved = look({ parts_held: [], truth: { runs: 1, unheld: [] }, history: [run(['not_held_subvol'])] });
 out.old = look({ parts_held: [], truth: { runs: 1 }, history: [run(['not_held_subvol'])] });
 out.other = look({ parts_held: [], truth: { runs: 1, unheld: [] }, history: [{ ...run([]), warnings: 1 }] });
+// «That's intended…»: the button at the callout, what it asks and sends, the share's details
+(async () => {
+const key = (n) => 'sub:fast:' + String(n).repeat(32);
+const k = (path, n, accepted, vms) => ({ ...u('two', path, vms), key: n ? key(n) : '', accepted: !!accepted });
+const posts = [], toasts = [];
+let dlg = null;
+Object.assign(Office, { freshState: async () => true, toast: (x) => toasts.push(x), go: () => {}, errorText: (e) => 'E ' + e.key, api: { post: async (a, p) => { posts.push([a, p]); return { ok: true }; } },
+  dialog: (o) => { dlg = o; o.ui = { buttons: o.buttons.map(() => ({ disabled: false, focused: false, focus() { this.focused = true; } })) }; return o.ui; } });
+const btn = (n) => n.kids.filter((x) => x && x.tag === 'button').map((x) => x.text);
+const callout = (list) => { b.setState(base({ parts_held: [], truth: { runs: 1, unheld: list }, history: [] })); return b.notices().map((n) => [n.text, btn(n)]); };
+out.click = [callout([k('a', 1), k('b', 2, true)]), callout([k('b', 2, true)]), callout([k('a', 0)])];
+const ask = () => [dlg.title, dlg.body.kids.map((x) => x.text || x.kids.map((l) => [l.kids[1].text, l.kids[0].checked])), dlg.buttons.map((x) => x.text), dlg.ui.buttons.map((x) => x.disabled), dlg.ui.buttons[0].focused];
+const quiet = async (f) => { try { await f(); } catch (e) { if (!/render|document|root|null|undefined/.test(String(e))) throw e; } };     // the page isn't drawn here
+callout([k('a', 1, false, ['Debian']), k('b', 2, true)]);
+await b.unheldAccept([key(1), key(2)]);
+out.ask1 = ask(); await quiet(() => dlg.buttons[1].act());
+callout([k('a', 1), k('c', 3), k('d', 0)]);
+await b.unheldAccept([key(1), key(3), '']);
+out.ask2 = ask(); out.none = await dlg.buttons[1].act();
+const tick = dlg.body.kids[1].kids[1].kids[0]; tick.checked = true; tick.onchange();
+out.ticked = dlg.ui.buttons[1].disabled; await quiet(() => dlg.buttons[1].act());
+callout([k('b', 2, true)]); dlg = null;
+await quiet(() => b.unheldUndo(key(2)));
+out.undo = dlg; out.posts = posts; out.toasts = toasts;
+callout([k('a', 1), k('b', 2, true), { ...u('docs', 'z'), key: key(4), accepted: true }]);
+const det = b.protectionDetail({ name: 'two', mode: 'snapshot', method: 'auto', fs: [], excluded: [], ignores: [] }, true).kids[0].kids;
+out.detail = det.map((x, i) => (x.tag === 'dt' && x.text === 'pd.unheld' ? det[i + 1].kids.filter((y) => y && y.tag).map((y) => y.text || y.kids.filter((z) => z.tag).map((z) => z.text).join()) : null)).filter(Boolean);
 const t = { runs: 1, cleared: null, held: false, noSnaps: new Set(), parts: new Set(['app:web']), unheld: [u('two', 'web/cache')] };
 out.row = b.heldPartly(b.levelTruth('offsite', t, 'two', { ok: true, good: 9 }, 'app:web'), t, ['two/web']);
 console.log(JSON.stringify(out));
+})().catch((e) => { console.log(String(e && e.stack)); });
 JS);
     [, $o, $e] = run([$node, "$tmp/u.js", OFFICE_WEB . '/desks/backup/desk.js', OFFICE_WEB . '/desks/backup/lang/en.json'], 20);
     $r = json_decode(trim($o), true) ?? [];
@@ -1142,6 +1194,19 @@ JS);
     same('parts unheld page: only the folder - its callout, no «its log says which»', [[$sub], []], $r['one'] ?? null);
     same('parts unheld page: solved since the run - said so; an older agent - the run\'s warning as before; a warning without a code - its log says it',
         [[[], ['bubble.part_solved {"parts":"two/a"}']], [[], [$sub]], [[], ['bubble.warn_in_log']]], [$r['solved'] ?? null, $r['old'] ?? null, $r['other'] ?? null]);
+    $c = fn (string $l) => "warn_code.not_held_subvol {\"list\":\"$l\"}";
+    same('parts unheld page: the click at the callout, which names only what nobody said is intended; nothing left - no callout; no uuid - no click',
+        [[[$c('two/a'), ['parts.accept']]], [], [[$c('two/a'), []]]], $r['click'] ?? null, $o . $e);
+    same('parts unheld page: one folder - the dialog names it and says what the click means, «Cancel» focused; several - each with a tick, none ticked, nothing sent without one',
+        [['unheld.title {"name":"VM Debian (two/a)"}', ['unheld.text'], ['common.cancel', 'unheld.go'], [false, false], true],
+         ['unheld.title_more', ['unheld.text_more', [['two/a', false], ['two/c', false]]], ['common.cancel', 'unheld.go'], [false, true], true], false, false],
+        [$r['ask1'] ?? null, $r['ask2'] ?? null, $r['none'] ?? null, $r['ticked'] ?? null], $o . $e);
+    $key = fn (int $n) => 'sub:fast:' . str_repeat((string) $n, 32);
+    same('parts unheld page: exactly the chosen ones are sent; taken back at once, without a question',
+        [[['backup.unheld_accept', ['keys' => [$key(1)]]], ['backup.unheld_accept', ['keys' => [$key(3)]]], ['backup.unheld_undo', ['keys' => [$key(2)]]]],
+         ['unheld.accepted {"names":"VM Debian (two/a)"}', 'unheld.accepted {"names":"two/c"}', 'unheld.undone {"names":"two/b"}'], null], [$r['posts'] ?? null, $r['toasts'] ?? null, $r['undo'] ?? null], $o . $e);
+    same('parts unheld page: the share\'s details say both «not in the backup» - with the click, or why there is no warning and the way back',
+        [['a', 'pd.unheld_hint', 'parts.accept'], ['b', 'pd.unheld_ok', 'unheld.undo']], $r['detail'] ?? null, $o . $e);
     same('parts unheld page: an app that is both - held and «not all of it», its level stays', ['offsite', ['part_missing', 'held_partly']], [$r['row']['level'] ?? null, $r['row']['why'] ?? null]);
     exec('rm -rf ' . escapeshellarg($tmp));
 }

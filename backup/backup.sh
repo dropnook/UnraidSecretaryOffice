@@ -15,6 +15,7 @@
 #        A btrfs subvolume inside a share - Unraid makes a new VM's folder one - is an empty folder in the disk's snapshot, so it was
 #        neither local nor in Kopia, and the run said ok. Now such a VM or folder is never called held: one warning names them
 #        (not_held_subvol), and state/unheld.json tells the office (lib/common.sh unheld_scan). It is not in the backup yet
+#        (2.87: meant so - --part-accept with its key, taken back with --part-undo: only the warning ends)
 #   2.86.2 Fixed (lib/common.sh kopia_derived_ignores): the backup place's Kopia copy left out the packages of apps and VMs
 #        with a source of their own - on a new server Mr. Restori, who knows only what he finds in the place, didn't list
 #        them. They go with the place too now (Kopia stores the same content once), except for what the item's own rules,
@@ -513,6 +514,8 @@
 #                     --kopia-watch does the offsite storage still take writes? -> state/kopia-watch.json (2.68; Kopia's server log only)
 #                     --kopia-accept=<repo>  «yes, this repository is new»: the hold of the Kopia step ends (2.56)
 #                     --part-accept=<key>  «that's intended»: a missing part is gone for good, the backup goes on without it (2.87)
+#                     --part-accept=<sub:… key,…>  the same for folders no snapshot can hold (btrfs subvolumes): in no backup, no warning (2.87)
+#                     --part-undo=<sub:… key,…>    takes that back: the runs warn about them again (2.87)
 #                     --part-look  is a part the page shows as missing back? Only state/parts-held.json, no run (2.87)
 #   UB_DATA=/path                  another data folder (default <office>/data/unraid-backup)
 #   UB_SETTINGS=/path/settings.ini another settings file
@@ -551,6 +554,7 @@ for a in "$@"; do
         --kopia-watch) UB_MODE="kopia_watch" ;;
         --kopia-accept=*) UB_MODE="kopia_accept"; KA_REPO="${a#--kopia-accept=}" ;;
         --part-accept=*) UB_MODE="part_accept"; PA_KEY="${a#--part-accept=}" ;;
+        --part-undo=*) UB_MODE="part_undo"; PA_KEY="${a#--part-undo=}" ;;
         --part-look) UB_MODE="part_look" ;;
         --dry-run)  UB_DRY_RUN=1 ;;
         --no-kopia) UB_SKIP_KOPIA=1 ;;
@@ -565,7 +569,7 @@ UB_MODE="${UB_MODE:-backup}"
 DRY="${UB_DRY_RUN:-0}"
 UB_SCHEDULED="${UB_SCHEDULED:-0}"      # 2.82: started by the plugin's cron (job.sh) - skip_unset
 SKIPK="${UB_SKIP_KOPIA:-0}"
-case "$UB_MODE" in backup|check|unmount|recover|kopia_count|kopia_lock|kopia_watch|kopia_accept|part_accept|part_look) ;; *) echo "UB_MODE=$UB_MODE is unknown"; exit 2 ;; esac
+case "$UB_MODE" in backup|check|unmount|recover|kopia_count|kopia_lock|kopia_watch|kopia_accept|part_accept|part_undo|part_look) ;; *) echo "UB_MODE=$UB_MODE is unknown"; exit 2 ;; esac
 
 [[ $EUID -eq 0 ]] || { echo "Please run as root."; exit 1; }
 # --recover (2.25): no note of an interrupted run - nothing to do, nothing written; the array being
@@ -634,17 +638,19 @@ if [[ "$UB_MODE" == "kopia_accept" ]]; then
     exit 0
 fi
 # --part-accept=<key> (2.87): «that's intended» - a part of a source is gone for good, the backup goes on without it
-# (lib/parts.sh parts_accept); behind the engine's lock, only for a part that is missing now
-if [[ "$UB_MODE" == "part_accept" ]]; then
+# (lib/parts.sh parts_accept); behind the engine's lock, only for a part that is missing now. Folders no snapshot can hold
+# (sub:…, one or several with commas; parts_meant): the runs stop warning about them, --part-undo takes it back
+if [[ "$UB_MODE" == "part_accept" || "$UB_MODE" == "part_undo" ]]; then
     LOG_FILE=""
-    [[ "${PA_KEY:-}" =~ ^(base:[A-Za-z0-9._-]{1,64}|ds:[0-9]{1,20})$ ]] || { jq -nc '{ok: false, why: "key"}'; exit 0; }
+    PA_SUB='sub:[A-Za-z0-9._-]{1,64}:[0-9a-f][0-9a-f-]{31,35}'
+    [[ "${PA_KEY:-}" =~ ^$PA_SUB(,$PA_SUB)*$ ]] || { [[ "$UB_MODE" == "part_accept" && "${PA_KEY:-}" =~ ^(base:[A-Za-z0-9._-]{1,64}|ds:[0-9]{1,20})$ ]]; } || { jq -nc '{ok: false, why: "key"}'; exit 0; }
     ub_data_dirs || { echo "Cannot create folders in $UB_DATA"; exit 1; }
     exec 9>>"$UB_STATE/lock"
     flock -n 9 || { jq -nc '{ok: false, why: "busy"}'; exit 0; }
     load_settings >/dev/null 2>&1 || { jq -nc '{ok: false, why: "no_settings"}'; exit 0; }
     inv_scan; [[ -n "$ZFS_BAD" ]] && { jq -nc '{ok: false, why: "zfs"}'; exit 0; }
     docker_load; vm_load; parts_look
-    parts_accept "$PA_KEY"
+    if [[ "$PA_KEY" == sub:* ]]; then parts_meant "${UB_MODE#part_}" "$PA_KEY"; else parts_accept "$PA_KEY"; fi
     exit 0
 fi
 # --part-look (2.87): the office's own look while a part is held and the mounts or settings.ini changed (lib/parts.sh

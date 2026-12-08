@@ -88,6 +88,8 @@ desk('backup', [
         'orphans_get'    => fn (array $r) => ['ok' => true, 'orphans' => backupOrphans()],
         'orphans_delete' => fn (array $r) => backupOrphansDelete(idList($r, 'sources'), optText($r, 'listed')),
         'part_accept'    => fn (array $r) => backupPartAccept(textField($r, 'key')),       // engine 2.87: «that's intended», a part is gone for good
+        'unheld_accept'  => fn (array $r) => backupUnheldMeant(idList($r, 'keys'), true),  // … and folders no snapshot can hold are in no backup on purpose
+        'unheld_undo'    => fn (array $r) => backupUnheldMeant(idList($r, 'keys'), false),
         'kopia_accept'   => fn (array $r) => backupKopiaAccept(textField($r, 'repo')),     // engine 2.56: «yes, this repository is new»
         'kopia_restart'  => fn (array $r) => backupKopiaRestart(),     // engine 2.68: the offsite storage takes nothing - «Restart Kopia…» after a confirmation
         'setup_decline' => fn (array $r) => backupDecline(textField($r, 'key'), $r['value'] ?? null),          // 1.60.1: a declined proposal stays declined
@@ -3138,8 +3140,9 @@ function backupChecks(): array
         $sources = array_values(array_unique(array_merge(...array_column($parts, 'sources'))));
         $out[] = finding('part_missing', 'required', !$parts, $parts ? ['parts' => implode(', ', array_slice(array_column($parts, 'name'), 0, 8)),
             'sources' => implode(', ', array_slice($sources, 0, 12)) . (count($sources) > 12 ? ', …' : '')] : [], '#/backup');
-        // engine 2.86.3: a folder that should be in the backup and that no snapshot can hold — nothing for the setup either
-        $unheld = backupTruth()['unheld'];
+        // engine 2.86.3: a folder that should be in the backup and that no snapshot can hold — nothing for the setup either; not
+        // one the user said is intended
+        $unheld = array_values(array_filter(backupTruth()['unheld'], fn ($u) => !$u['accepted']));
         $out[] = finding('not_held', 'recommended', !$unheld, $unheld ? ['names' => backupUnheldNames($unheld)] : [], '#/backup');
         $drift = array_filter(backupDrift()['items'], fn ($d) => in_array($d['level'] ?? '', ['warn', 'error'], true));
         $out[] = finding('drift', 'recommended', !$drift, ['n' => count($drift)], '#/backup/setup');
@@ -3543,20 +3546,59 @@ function backupPartAccept(string $key): array
     if (!$held) {
         throw new Problem('part_stale');
     }
-    [, $out] = run(['env', 'UB_DATA=' . BACKUP_DATA_DIR_USER, 'bash', "$dir/backup.sh", "--part-accept=$key"], 120);
-    $j = json_decode(trim((string) $out), true);
-    if (!is_array($j) || ($j['ok'] ?? null) !== true) {
-        $why = is_array($j) && is_string($j['why'] ?? null) && preg_match('/^[a-z_]{1,20}$/D', $j['why']) ? $j['why'] : 'no_answer';
-        if ($why === 'not_missing') {       // back meanwhile, or nothing needs it any more: the engine's file says so now, the page too
-            return ['ok' => true, 'back' => true, 'state' => backupScan()];
-        }
-        throw match ($why) {
-            'busy'        => new Problem('backup_running'),
-            'unreadable'  => new Problem('part_stale'),
-            default       => new Problem('command_failed', ['detail' => "backup.sh --part-accept: $why"]),
-        };
+    if (backupPartSay($dir, '--part-accept', $key) === null) {
+        return ['ok' => true, 'back' => true, 'state' => backupScan()];
     }
     logLine("Backup: the user said {$held[0]['name']} is gone on purpose - the backup goes on without it (" . implode(', ', $held[0]['sources']) . ')');
+    return ['ok' => true, 'state' => backupScan()];
+}
+
+/**
+ * The click passed on to the engine (backup.sh --part-accept, --part-undo; behind its lock) → its answer; null: not there any
+ * more — back meanwhile, or nothing needs it: the engine's file says so now, the page's state anew too.
+ */
+function backupPartSay(string $dir, string $option, string $keys): ?array
+{
+    [, $out] = run(['env', 'UB_DATA=' . BACKUP_DATA_DIR_USER, 'bash', "$dir/backup.sh", "$option=$keys"], 120);
+    $j = json_decode(trim((string) $out), true);
+    if (is_array($j) && ($j['ok'] ?? null) === true) {
+        return $j;
+    }
+    $why = is_array($j) && is_string($j['why'] ?? null) && preg_match('/^[a-z_]{1,20}$/D', $j['why']) ? $j['why'] : 'no_answer';
+    return match ($why) {
+        'not_missing' => null,
+        'busy'        => throw new Problem('backup_running'),
+        'unreadable'  => throw new Problem('part_stale'),
+        default       => throw new Problem('command_failed', ['detail' => "backup.sh $option: $why"]),
+    };
+}
+
+/** Those of $unheld (backupTruth()) the keys name, not yet (accept) or already (undo) said to be intended; another key, or too many for one call: part_stale */
+function backupUnheldPick(array $unheld, array $keys, bool $accept): array
+{
+    $known = array_column(array_filter($unheld, fn ($u) => $u['key'] !== '' && $u['accepted'] !== $accept), null, 'key');
+    if (!$keys || count($keys) > 500 || array_filter($keys, fn ($k) => !isset($known[$k]))) {
+        throw new Problem('part_stale');
+    }
+    return array_map(fn ($k) => $known[$k], $keys);
+}
+
+/**
+ * «That's intended…» at the warning about folders no snapshot can hold (engine 2.87, state/unheld.json), or taken back: the runs
+ * stop warning about exactly these (pool or disk and the subvolume's uuid), or warn again. What is backed up stays the same,
+ * they are in no backup. Only for what the page showed; changed since → part_stale, nothing passed on.
+ *
+ * @param list<string> $keys
+ */
+function backupUnheldMeant(array $keys, bool $accept): array
+{
+    $dir = backupCheckReady();
+    $picked = backupUnheldPick(backupTruth()['unheld'], $keys, $accept);
+    if (backupPartSay($dir, $accept ? '--part-accept' : '--part-undo', implode(',', $keys)) === null) {
+        return ['ok' => true, 'back' => true, 'state' => backupScan()];
+    }
+    $names = backupUnheldNames($picked);
+    logLine($accept ? "Backup: the user said it is intended that this is in no backup - no more warnings about it: $names" : "Backup: the user wants to be warned again about what is in no backup: $names");
     return ['ok' => true, 'state' => backupScan()];
 }
 

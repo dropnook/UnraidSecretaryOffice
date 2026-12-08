@@ -16,7 +16,8 @@
 #    paths: {"<share>/<folder>": [<pool or disk>…]},              the folders of apps, VMs and the backup place
 #    ds: {<guid>: {name, share, rel, on}},                        the datasets that were mounted in the shares (on: the pool or
 #                                                                 disk it is mounted into, when it is of another pool)
-#    accepted: {"ds:<guid>": <time>},                             «that's intended» (backup.sh --part-accept)
+#    accepted: {"ds:<guid>": <time>,                              «that's intended» (backup.sh --part-accept)
+#               "sub:<pool or disk>:<uuid>": <time>},             … of a btrfs subvolume no snapshot can hold (common.sh unheld_key)
 #    copies: {<guid>: <guid of the original>}}                    unmounted datasets that are copies made with zfs send (parts_copy)
 # One rule: what is noted and not provably empty or gone on purpose is missing. A pool or disk loses its note only when it is
 # mounted, awake, read without an error and has no file of the share - or by the click. Without notes (the first run after the
@@ -72,7 +73,7 @@ select(type == "object" and .v == 1 and (.shares | type) == "object")
   (.paths? // {} | objects | to_entries[] | select(.key | str) | .key as $p | .value | arrays | .[] | select(str) | ["P", $p, .] | join("\u001f")),
   (.ds? // {} | objects | to_entries[] | select((.key | test("^[0-9]+$")) and (.value | type) == "object" and (.value.name | str) and (.value.share | str) and (.value.rel | str))
     | ["D", .key, .value.name, .value.share, .value.rel, (.value.on? // "" | tostring)] | join("\u001f")),
-  (.accepted? // {} | objects | to_entries[] | select((.key | test("^ds:[0-9]+$")) and (.value | num)) | ["A", .key, (.value | floor | tostring)] | join("\u001f")),
+  (.accepted? // {} | objects | to_entries[] | select((.key | test("^(ds:[0-9]+|sub:[A-Za-z0-9._-]+:[0-9a-f][0-9a-f-]{31,35})$")) and (.value | num)) | ["A", .key, (.value | floor | tostring)] | join("\u001f")),
   (.copies? // {} | objects | to_entries[] | select((.key | test("^[0-9]+$")) and (.value | str) and (.value | test("^[0-9]+$"))) | ["C", .key, .value] | join("\u001f"))'
 parts_load() {
     local t a b c d e out
@@ -766,6 +767,8 @@ parts_remember() {
         if [[ -n "${PM_COPY[$g]:-}" ]]; then lines+=( "C"$'\x1f'"$g"$'\x1f'"${PM_COPY[$g]}" ); else lines+=( "D"$'\x1f'"$g"$'\x1f'"${PART_DS[$g]}" ); fi
         [[ -n "${PART_OK[ds:$g]:-}" ]] && lines+=( "A"$'\x1f'"ds:$g"$'\x1f'"${PM_ACC[ds:$g]:-0}" )
     done
+    # a folder no snapshot can hold, said to be intended: until it is taken back (its uuid never comes again)
+    for k in "${!PM_ACC[@]}"; do [[ "$k" == sub:* ]] && lines+=( "A"$'\x1f'"$k"$'\x1f'"${PM_ACC[$k]}" ); done
     # noted, its pool not imported: nobody knows - the note stays (first, what was found now is written over it)
     for ds in "${!ZDS_GUID[@]}"; do have[${ds%%/*}]=1; done
     for g in "${!PM_DS[@]}"; do
@@ -866,6 +869,32 @@ parts_accept() {
         parts_held_write
         [[ "$key" == base:* ]] && unheld_scan        # nobody waits for the folders on it any more
         jq -nc --arg k "$key" --arg n "${PART_NAME[$key]}" '{ok: true, key: $k, name: $n}'
+    else
+        rm -f "$tmp"; jq -nc '{ok: false, why: "write"}'
+    fi
+    return 0
+}
+
+# parts_meant <accept|undo> <sub:… key[,key…]> (backup.sh --part-accept, --part-undo, behind the lock, after parts_look) - the same
+#   word for folders no snapshot can hold (common.sh unheld_scan), or taken back; only for those that are there now. What is
+#   backed up stays the same either way: they are in no backup, the run only stops, or starts again, to warn about them
+parts_meant() {
+    local x b id tmp="$UB_STATE/.parts.json.$$" cur=/dev/null
+    local -a want=() keys=()
+    IFS=',' read -r -a want <<<"$2"
+    unheld_scan
+    for x in "${UNHELD[@]}"; do
+        IFS=$'\x1f' read -r _ b _ _ _ id <<<"$x"
+        unheld_key "$b" "$id" && in_list "$UK" "${want[@]}" && keys+=( "$UK" )
+    done
+    (( ${#keys[@]} )) || { jq -nc '{ok: false, why: "not_missing"}'; return 0; }
+    [[ "$PM_STATE" == "ours" ]] && cur="$PARTS_FILE"
+    if printf '%s\n' "${keys[@]}" | jq -Rnc --slurpfile cur "$cur" --arg how "$1" --argjson now "$(date +%s)" '[inputs | select(length > 0)] as $k
+            | ($cur[0] // {v: 1, run: "", time: $now, shares: {}, paths: {}, ds: {}, accepted: {}, copies: {}})
+            | .accepted = reduce $k[] as $x ((if (.accepted | type) == "object" then .accepted else {} end); if $how == "undo" then del(.[$x]) else .[$x] = $now end)' >"$tmp" 2>/dev/null && [[ -s "$tmp" ]]; then
+        chmod 600 "$tmp"; mv -f "$tmp" "$PARTS_FILE"
+        parts_load; unheld_write
+        printf '%s\n' "${keys[@]}" | jq -Rnc '{ok: true, keys: [inputs | select(length > 0)]}'
     else
         rm -f "$tmp"; jq -nc '{ok: false, why: "write"}'
     fi

@@ -20,6 +20,7 @@ define('BACKUP_OFFICE_SHARE', 'UnraidSecretaryOffice');   // the office's share:
 define('BACKUP_DESK_DIR', 'backup');
 const BACKUP_STAGE_DIR = '/run/unraid-backup-stage';   // its private staging area
 const BACKUP_PART_KEY  = '/^(base:[A-Za-z0-9._-]{1,64}|ds:[0-9]{1,20})$/D';     // a part a source misses (engine 2.87, parts-held.json)
+const BACKUP_UNHELD_KEY = '/^sub:[A-Za-z0-9._-]{1,64}:[0-9a-f][0-9a-f-]{31,35}$/D';            // a folder no snapshot can hold (unheld.json): pool or disk and uuid
 // the engine's ZFS snapshots: <snap_prefix>YYYYMMDD-HHMM (lib/common.sh UB_SNAP_PREFIX, section 10)
 const BACKUP_SNAP_PREFIX        = 'uso-backup-';      // the default since engine 2.20
 const BACKUP_SNAP_PREFIX_LEGACY = 'unraidbackup-';    // the default of engines 2.9-2.19: still the engine's
@@ -854,8 +855,9 @@ function backupZfsChildren(): array
  *             only at the next drift check, also while it is still empty
  *   partner   id => unit => {ok, why: skipped|failed, code: the engine's why, time} — its newest try
  *   unheld    engine 2.86.3 (state/unheld.json): what should be in the backup and no snapshot can hold —
- *             list of {reason: subvol, share, path (in the share), vms: names}; unheld_time: when that was looked at (null:
- *             no such file)
+ *             list of {reason: subvol, share, path (in the share), vms: names, key (engine 2.87: for «that's intended», ''
+ *             without one), accepted (the user said so: no warning, the folder is in no backup all the same)}; unheld_time:
+ *             when that was looked at (null: no such file)
  *   cleared   when his let-go cleared the engine's snapshots away (backupLetGoCleared()), as long as no backup run came
  *             after — no local snapshot holds anything then, whatever the runs before made (else null)
  * Engine 2.80: state/results.json (backupResults()) fills in what the history no longer holds (it keeps 200 runs): a
@@ -986,8 +988,10 @@ function backupTruth(?string $data = null, string $sharesIni = OFFICE_SHARES_INI
     $t['unheld_time'] = $unheld !== null && is_int($unheld['time'] ?? null) ? $unheld['time'] : null;
     foreach ($unheld['items'] ?? [] as $u) {
         if (is_array($u) && is_string($u['reason'] ?? null) && is_string($u['share'] ?? null) && is_string($u['path'] ?? null) && $u['share'] !== '' && $u['path'] !== '') {
+            $key = is_string($u['key'] ?? null) && preg_match(BACKUP_UNHELD_KEY, $u['key']) ? $u['key'] : '';
             $t['unheld'][] = ['reason' => $u['reason'], 'share' => $u['share'], 'path' => $u['path'],
-                              'vms' => array_values(array_filter(is_array($u['vms'] ?? null) ? $u['vms'] : [], 'is_string'))];
+                              'vms' => array_values(array_filter(is_array($u['vms'] ?? null) ? $u['vms'] : [], 'is_string')),
+                              'key' => $key, 'accepted' => $key !== '' && ($u['accepted'] ?? null) === true];
         }
     }
     $cleared = backupLetGoCleared($letgo, $journals);

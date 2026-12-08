@@ -3733,6 +3733,15 @@ declare -ga UNHELD=()
 declare -gA BTRFS_OK=()                  # the run's btrfs snapshots (backup.sh); none in a check
 # unheld_meant <base> <share>  -> 0: the snapshot of this btrfs base should hold the share (also on a night the base is left out)
 unheld_meant() { [[ "$(share_mode "$2")" != "off" && "$(share_method "$2")" == "snap" ]] && grep -Fxq -- "$1|btrfs|${INV_BASE_PATH[$1]}|$2" <<<"${INV_LOCS[$2]:-}"; }
+# unheld_key <base> <uuid>  -> UK, the key of its «that's intended» (backup.sh --part-accept, kept in state/parts.json beside the
+#   datasets': the pool or disk and the uuid, so a new subvolume at the same place is said again); 1 without a uuid: no click
+unheld_key() {
+    UK="sub:$1:$2"
+    [[ "$UK" =~ ^sub:[A-Za-z0-9._-]{1,64}:[0-9a-f][0-9a-f-]{31,35}$ ]]
+}
+# unheld_ok <base> <uuid>  -> 0: the user said that's intended (PM_ACC, parts_look). Only the warning ends with it, nothing is
+#   backed up otherwise, and the office goes on showing the folder as «not in the backup»
+unheld_ok() { unheld_key "$1" "$2" && [[ -n "${PM_ACC[$UK]:-}" ]]; }
 # unheld_asleep <base>  -> 0: it sleeps now, so it isn't asked. A disk this run has just snapshotted is awake, whatever disks.ini
 #   still says. Read anew, but not for the run, which goes by what it read when it made its plan
 unheld_asleep() { [[ -z "${BTRFS_OK[${INV_BASE_PATH[$1]}]:-}" ]] && ( ub_asleep_load; ub_base_sleeps "$1" ); }
@@ -3811,23 +3820,35 @@ unheld_scan() {
         [[ -n "$meant" && -z "$v" ]] && continue
         UNHELD+=( "subvol"$'\x1f'"$b"$'\x1f'"${p%%/*}"$'\x1f'"${p#*/}"$'\x1f'"$v"$'\x1f'"${known[$l]}" )
     done < <(printf '%s\n' "${!known[@]}" | LC_ALL=C sort)
+    unheld_write
+}
+# unheld_write  - UNHELD into state/unheld.json, each with its key («» without a uuid) and whether the user said that's intended
+unheld_write() {
+    local x b id ok f="$UB_STATE/unheld.json"
     [[ "${DRY:-0}" == "1" ]] && return 0
-    printf '%s\n' "${UNHELD[@]}" | jq -Rn --argjson t "$(date +%s)" '{v: 1, time: $t, items: [inputs | select(length > 0) | split("\u001f")
-        | {reason: .[0], base: .[1], share: .[2], path: .[3], vms: (.[4] | split("\u001e") | map(select(length > 0))), id: .[5]}]}' >"$f.new" 2>/dev/null \
+    for x in "${UNHELD[@]}"; do
+        IFS=$'\x1f' read -r _ b _ _ _ id <<<"$x"
+        ok=""; unheld_ok "$b" "$id" && ok=1
+        unheld_key "$b" "$id" || UK=""
+        printf '%s\x1f%s\x1f%s\n' "$x" "$UK" "$ok"
+    done | jq -Rn --argjson t "$(date +%s)" '{v: 1, time: $t, items: [inputs | select(length > 0) | split("\u001f")
+        | {reason: .[0], base: .[1], share: .[2], path: .[3], vms: (.[4] | split("\u001e") | map(select(length > 0))), id: .[5], key: .[6], accepted: (.[7] == "1")}]}' >"$f.new" 2>/dev/null \
         && mv -f "$f.new" "$f" || rm -f "$f.new"
     return 0
 }
-# unheld_say  - one warning per reason with a short list: a VM by its name with the folder, else share/folder; at most five
+# unheld_say  - one warning per reason with a short list: a VM by its name with the folder, else share/folder; at most five. What the
+#   user said is intended only stands in the log
 unheld_say() {
-    local x r b s p v k t list
+    local x r b s p v k t id list
     local -i n i
     local -a names
     for r in subvol; do
         names=()
         for x in "${UNHELD[@]}"; do
-            IFS=$'\x1f' read -r k b s p v _ <<<"$x"
+            IFS=$'\x1f' read -r k b s p v id <<<"$x"
             [[ "$k" == "$r" ]] || continue
-            names+=( "${v:+VM ${v//$'\x1e'/, VM } (}$s/$p${v:+)}" )
+            x="${v:+VM ${v//$'\x1e'/, VM } (}$s/$p${v:+)}"
+            if unheld_ok "$b" "$id"; then log "  Not in the backup: $x - you said that's intended (a btrfs subvolume)"; else names+=( "$x" ); fi
         done
         n=${#names[@]}; (( n )) || continue
         mapfile -t names < <(printf '%s\n' "${names[@]}" | grep '^VM '; printf '%s\n' "${names[@]}" | grep -v '^VM ')
