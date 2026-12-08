@@ -153,37 +153,55 @@ function newServerState(array $more = []): array
 }
 
 /** The ready commands: one word per name for a real shell, whatever is in it - and none ever overwrites or deletes */
+/** The printed command's end for a folder inside a source: the newest snapshot's ID out of the list, the folder in it, the target */
+function newServerInside(string $source, string $path, string $to): string
+{
+    return "\"\$(docker exec kopia kopia snapshot list --json --max-results 1 '$source' | jq -r '.[0].id')\"'/$path' '/restore/$to'";
+}
+
 function testNewServerCommands(): void
 {
     $tmp = hardeningTmp('newcmd');
-    $odd = ['Fotos Ärger', "it's mine", 'a "b" c', '$HOME `id` $(id)', 'x; rm -rf ~', 'back\\slash', '-dash', '*?[a]', '<user@host>'];
-    $cmds = array_map(fn ($n) => ['client' => 'root@kopia', 'root' => '/uso', 'path' => "$n/sub $n", 'to' => "$n/sub $n"], $odd);
-    $bad = [['client' => 'root@kopia', 'root' => '/uso', 'path' => "a\nb", 'to' => 'a/b'], ['client' => 'root@kopia', 'root' => '/uso', 'path' => 'a/../b', 'to' => 'a/b'], ['client' => 'root@kopia', 'root' => '/uso', 'path' => 'a', 'to' => 'a/..']];
-    $more = [['client' => null, 'root' => null, 'path' => 'UnraidSecretaryOffice/backup', 'to' => 'UnraidSecretaryOffice/backup'],
-             ['client' => 'root@kopia', 'root' => '/uso', 'path' => '.vms/w/domains/w', 'to' => 'domains/w', 'sparse' => true, 'container' => 'my-kopia', 'maps' => ['domains' => '/mein Pfad']]];
+    $odd = ['Fotos Ärger', "it's mine", 'a "b" c', '$HOME `id` $(id)', 'x; touch hit', 'back\\slash', '-dash', '*?[a]', '<user@host>'];
+    $cmds = [];
+    foreach ($odd as $n) {
+        array_push($cmds, ['client' => 'root@kopia', 'root' => '/uso', 'source' => $n, 'path' => "sub $n", 'to' => "$n/sub $n"], ['client' => 'root@kopia', 'root' => '/uso', 'source' => $n, 'path' => '', 'to' => $n]);
+    }
+    $k = ['client' => 'root@kopia', 'root' => '/uso'];
+    $bad = [$k + ['source' => "a\nb", 'path' => '', 'to' => 'a/b'], $k + ['source' => 'a', 'path' => '../b', 'to' => 'a/b'], $k + ['source' => 'a', 'path' => "b\r", 'to' => 'a/b'], $k + ['source' => 'a', 'path' => '', 'to' => 'a/..'], $k + ['source' => '..', 'path' => 'a', 'to' => 'a']];
+    $more = [['client' => null, 'root' => null, 'source' => 'UnraidSecretaryOffice', 'path' => 'backup', 'to' => 'UnraidSecretaryOffice/backup'],
+             $k + ['source' => '.vms/w', 'path' => 'domains/w', 'to' => 'domains/w', 'sparse' => true, 'container' => 'my-kopia', 'maps' => ['domains' => '/mein Pfad']]];
     $r = newServerNode($tmp, ['commands' => [...$cmds, ...$bad, ...$more]]);
     if ($r === null) {
         return;
     }
-    // a real shell hands each command to a «docker» that writes down its words
+    // a real shell hands each command to a «docker» that writes down its words, a line per call; asked for the list it answers like Kopia
     @mkdir("$tmp/bin");
-    file_put_contents("$tmp/bin/docker", "#!/bin/sh\nfor a in \"\$@\"; do printf '%s\\0' \"\$a\"; done > " . escapeshellarg("$tmp/words") . "\n");
+    @mkdir("$tmp/room");
+    file_put_contents("$tmp/bin/docker", "#!/bin/sh\n{ for a in \"\$@\"; do printf '%s\\0' \"\$a\"; done; printf '\\n'; } >> " . escapeshellarg("$tmp/words") . "\n[ \"\$5\" = list ] && echo '[{\"id\":\"4711abcd\"}]'\nexit 0\n");
+    file_put_contents("$tmp/bin/jq", "#!/bin/sh\n[ \"\$1 \$2\" = '-r .[0].id' ] && /usr/bin/env PATH=/usr/bin:/bin sed 's/.*\"id\":\"//; s/\".*//'\n");          // Unraid has the real one
     chmod("$tmp/bin/docker", 0755);
+    chmod("$tmp/bin/jq", 0755);
     $words = function (string $cmd) use ($tmp): array {
         @unlink("$tmp/words");
-        file_put_contents("$tmp/c.sh", "PATH=" . escapeshellarg("$tmp/bin") . ":/usr/bin:/bin\n$cmd\n");
-        exec('/bin/bash ' . escapeshellarg("$tmp/c.sh") . ' 2>&1');
-        return explode("\0", rtrim((string) @file_get_contents("$tmp/words"), "\0"));
+        // a shell that finds nothing but the two stand-ins, in an empty folder that is its home too: what a broken quoting lets out meets nothing
+        file_put_contents("$tmp/c.sh", "$cmd\n");
+        exec('cd ' . escapeshellarg("$tmp/room") . ' && /usr/bin/env -i PATH=' . escapeshellarg("$tmp/bin") . ' HOME=' . escapeshellarg("$tmp/room") . ' /bin/bash --noprofile --norc ' . escapeshellarg("$tmp/c.sh") . ' 2>&1');
+        return array_map(fn ($l) => explode("\0", rtrim($l, "\0")), explode("\n", rtrim((string) @file_get_contents("$tmp/words"), "\n")));
     };
     $flags = ['--mode=local', '--no-overwrite-directories', '--no-overwrite-files', '--no-overwrite-symlinks'];
+    $list = fn (string $source, string $ct = 'kopia'): array => ['exec', $ct, 'kopia', 'snapshot', 'list', '--json', '--max-results', '1', $source];
     foreach ($odd as $i => $n) {
-        same("command: «{$n}» reaches Kopia as it is, source and target one word each", ['exec', 'kopia', 'kopia', 'snapshot', 'restore', ...$flags, "root@kopia:/uso/$n/sub $n", "/restore/$n/sub $n"], $words((string) $r['commands'][$i]));
+        // by the source's name Kopia gives a folder inside it root, r-xr-xr-x and 1970 instead of its own owner, rights and time
+        same("command: «{$n}», a folder inside a source - by the newest snapshot's ID, every name one word", [$list("root@kopia:/uso/$n"), ['exec', 'kopia', 'kopia', 'snapshot', 'restore', ...$flags, "4711abcd/sub $n", "/restore/$n/sub $n"]], $words((string) $r['commands'][2 * $i]));
+        same("command: «{$n}», the whole source - by its name", [['exec', 'kopia', 'kopia', 'snapshot', 'restore', ...$flags, "root@kopia:/uso/$n", "/restore/$n"]], $words((string) $r['commands'][2 * $i + 1]));
     }
-    same('command: a name with a line break or a way out of the folder: no command', [null, null, null], array_slice($r['commands'], count($odd), 3));
-    $place = $words((string) $r['commands'][count($odd) + 3]);
-    same('command: nothing known - placeholders, still one word each (a shell would take < for a file)', ['<user@host>:<container path>/UnraidSecretaryOffice/backup', '/restore/UnraidSecretaryOffice/backup'], array_slice($place, -2));
-    same('command: a VM\'s disks stay small; the container\'s name and the path it really has', ['exec', 'my-kopia', 'kopia', 'snapshot', 'restore', ...$flags, '--write-sparse-files', 'root@kopia:/uso/.vms/w/domains/w', '/mein Pfad/w'],
-        $words((string) $r['commands'][count($odd) + 4]));
+    same('command: a name with a line break or a way out of the folder: no command', array_fill(0, count($bad), null), array_slice($r['commands'], count($cmds), count($bad)));
+    $at = count($cmds) + count($bad);
+    $place = $words((string) $r['commands'][$at]);
+    same('command: nothing known - placeholders, still one word each (a shell would take < for a file)', ['<user@host>:<container path>/UnraidSecretaryOffice', ['4711abcd/backup', '/restore/UnraidSecretaryOffice/backup']], [end($place[0]), array_slice($place[1] ?? [], -2)]);
+    same('command: a VM\'s disks stay small; the container\'s name, in both places, and the path it really has', [$list('root@kopia:/uso/.vms/w', 'my-kopia'), ['exec', 'my-kopia', 'kopia', 'snapshot', 'restore', ...$flags, '--write-sparse-files', '4711abcd/domains/w', '/mein Pfad/w']],
+        $words((string) $r['commands'][$at + 1]));
     exec('rm -rf ' . escapeshellarg($tmp));
 }
 
@@ -398,12 +416,13 @@ function testNewServerDataFirst(): void
         'compose' => null, 'nextcloud' => [], 'sqlite' => [], 'own_backups' => [], 'stale' => false, 'immich' => false, 'db_only' => true, 'present' => false, 'folders' => [$f('appdata', $name)], 'shares' => [], 'needs' => [], 'kopia' => [], 'at_partner' => [], 'offsite_kopia' => false], $more);
     $vm = fn (string $name, array $more = []): array => array_replace(['id' => $name, 'name' => $name, 'path' => "$base/vms/$name", 'time' => 5, 'xml' => "$name.xml", 'uuid' => 'u', 'nvram' => [], 'tpm' => false, 'snapshotdb' => false, 'autostart' => false, 'hostdev' => 0, 'stale' => false,
         'disks' => [['source' => "/mnt/user/domains/$name/vdisk1.img", 'snapshot' => '']], 'folders' => [$f('domains', $name, ['offsite' => [['source' => ".vms/$name", 'path' => "domains/$name", 'to' => "domains/$name"]]])], 'needs' => [], 'kopia' => [], 'at_partner' => [], 'state' => 'missing'], $more);
+    $on = fn (string ...$fs): array => ['places' => array_map(fn ($x) => ['base' => "on$x", 'fs' => $x], $fs), 'offsite' => [['source' => '.vms/x', 'path' => 'domains/x', 'to' => 'domains/x']]];
     $share = fn (string $n, array $more): array => array_replace(['name' => $n, 'path' => "/mnt/user/$n", 'exists' => true, 'protection' => null, 'protection_note' => null, 'at_partner' => [], 'places' => [], 'snaps' => 0, 'offsite' => [], 'offsite_whole' => true], $more);
     $new = newServerState(['place' => ['share' => 'UnraidSecretaryOffice', 'base' => $base, 'asleep' => false, 'found' => true, 'from' => 'packages', 'snaps' => 0], 'run_time' => 5, 'vm_service' => false,
         'offsite' => ['from' => 'packages', 'enabled' => true, 'client' => 'root@kopia', 'root' => '/uso', 'repo' => null, 'container' => 'kopia', 'running' => true, 'maps' => ['appdata' => '/restore/appdata'], 'place' => ['share' => 'UnraidSecretaryOffice', 'dir' => 'backup', 'how' => 'ok'], 'shares' => [], 'flash' => 'tar'],
         'apps' => [$app('db'), $app('stack', ['type' => 'compose', 'templates' => [], 'compose' => ['dir' => 'stack', 'files' => ['c.yml'], 'now' => [['file' => 'c.yml', 'now' => 'missing']]], 'dumps' => []]), $app('none', ['folders' => [$f('appdata', 'none', ['offsite' => []])]]),
             $app('pool', ['folders' => [$f('appdata', 'pool', ['old_pools' => ['cache']])]]), $app('early', ['present' => true, 'folders' => [$f('appdata', 'early', ['exists' => true])]]), $app('back', ['folders' => [$f('appdata', 'back', ['exists' => true])]]), $app('kopia', ['offsite_kopia' => true, 'folders' => [$f('appdata', 'kopia', ['offsite' => []])]])],
-        'vms' => [$vm('w'), $vm('raw', ['disks' => [['source' => '/dev/disk/by-id/x', 'snapshot' => '']], 'folders' => []]), $vm('here', ['state' => 'shut off']), $vm('dark', ['state' => null])],
+        'vms' => [$vm('w'), $vm('raw', ['disks' => [['source' => '/dev/disk/by-id/x', 'snapshot' => '']], 'folders' => []]), $vm('xfs', ['folders' => [$f('domains', 'xfs', $on('xfs'))]]), $vm('zfs', ['folders' => [$f('domains', 'zfs', $on('zfs'))]]), $vm('both', ['folders' => [$f('domains', 'both', $on('btrfs', 'zfs'))]]), $vm('here', ['state' => 'shut off']), $vm('dark', ['state' => null])],
         'shares_back' => [$share('photos', ['offsite' => [['source' => 'photos', 'path' => '', 'to' => 'photos']]]), $share('appdata', ['offsite' => [['source' => 'appdata', 'path' => '', 'to' => 'appdata']], 'offsite_whole' => false]), $share('domains', ['vms' => ['w']]), $share('media', [])]]);
     $set = array_replace($new, ['engine' => ['found' => true, 'settings' => true], 'place' => ['from' => 'settings'] + $new['place']]);
     $r = null;
@@ -424,20 +443,25 @@ function testNewServerDataFirst(): void
     same('data first: a gone app - data, template, start, the database last', ['1. Bring the data folder back', '2. Bring the template back', '3. Start the app', '4. The database, only if needed'], $titles($s['apps']['db']));
     same('data first: … a stack: its compose files; no dump, no step for it', ['1. Bring the data folder back', '2. Bring the compose files back', '3. Start the app'], $titles($s['apps']['stack']));
     $p = fn (array $l, string $what): int => (int) (array_key_first(array_filter($l, fn ($x) => str_contains($x, $what))) ?? -1);
-    check('data first: … the ready command comes before «Add Container», the dump after it', str_contains($txt($s['apps']['db']), "'root@kopia:/uso/.apps/db/appdata/db' '/restore/appdata/db'") && $p($s['apps']['db'], 'docker exec kopia') < $p($s['apps']['db'], 'Add Container')
+    check('data first: … the ready command comes before «Add Container», the dump after it', str_contains($txt($s['apps']['db']), newServerInside('root@kopia:/uso/.apps/db', 'appdata/db', 'appdata/db')) && $p($s['apps']['db'], 'docker exec kopia') < $p($s['apps']['db'], 'Add Container')
         && $p($s['apps']['db'], 'Add Container') < $p($s['apps']['db'], 'x.sql.gz') && substr_count($txt($s['apps']['db']), 'Add Container') === 1 && str_contains($txt($s['apps']['db']), 'Otherwise it starts empty.'));
     check('data first: no copy in Kopia by the old settings - that, no command', str_contains($txt($s['apps']['none']), 'there is no copy of /mnt/user/appdata/none in Kopia') && !preg_grep('/^\$ docker exec kopia/', $s['apps']['none']));
     check('data first: bound to a pool that isn\'t here - said beside the folder; others don\'t say it', str_contains($txt($s['apps']['pool']), 'This server has no pool cache') && !str_contains($txt($s['apps']['db']), 'has no pool'));
     check('data first: started too early - stop it, the folder another name, then the command; nothing is overwritten', str_contains($txt($s['apps']['early']), 'is already there') && str_contains($txt($s['apps']['early']), 'give the folder another name') && $titles($s['apps']['early']) === []);
     check('data first: Kopia itself - set up anew, no command for its folder', str_contains($txt($s['apps']['kopia']), 'This is Kopia itself') && !preg_grep('/^\$ docker exec kopia/', $s['apps']['kopia']));
-    same('data first: a VM - disks (sparse), definition with the VM service on, start', [['1. Bring the disks back', '2. Bring the definition back', '3. Start the VM'], true, true],
-        [$titles($s['vms']['w']), in_array("\$ docker exec kopia kopia snapshot restore $flags --write-sparse-files 'root@kopia:/uso/.vms/w/domains/w' '/restore/domains/w'", $s['vms']['w'], true), str_contains($txt($s['vms']['w']), 'The VM service must run for that: Settings')]);
+    same('data first: a VM - disks, definition with the VM service on, start', [['1. Bring the disks back', '2. Bring the definition back', '3. Start the VM'], true, true],
+        [$titles($s['vms']['w']), in_array("\$ docker exec kopia kopia snapshot restore $flags " . newServerInside('root@kopia:/uso/.vms/w', 'domains/w', 'domains/w'), $s['vms']['w'], true), str_contains($txt($s['vms']['w']), 'The VM service must run for that: Settings')]);
+    // Kopia 0.23.1 breaks off with --write-sparse-files on ZFS's 128 KiB blocks and leaves an empty disk
+    same('data first: … its disk stays small on XFS and Btrfs; on ZFS, on both, or not known where: without that flag, and the room it needs is said',
+        ['xfs' => [true, false], 'zfs' => [false, true], 'both' => [false, true], 'w' => [false, true], 'db' => [false, false]], array_map(fn ($l) => [str_contains($txt($l), "$flags --write-sparse-files "), str_contains($txt($l), 'can take up their full size')],
+            ['xfs' => $s['vms']['xfs'], 'zfs' => $s['vms']['zfs'], 'both' => $s['vms']['both'], 'w' => $s['vms']['w'], 'db' => $s['apps']['db']]));
     same('data first: … the VM service is off, whether it exists isn\'t known: the same order', $titles($s['vms']['w']), $titles($s['vms']['dark']));
     check('data first: … a disk outside a share is named: it doesn\'t come back; a VM in its folder isn\'t', str_contains($txt($s['vms']['raw']), "don't come back with it: /dev/disk/by-id/x") && !str_contains($txt($s['vms']['w']), "don't come back with it") && !str_contains($txt($s['vms']['raw']), 'None of its containers'));
     check('data first: the shares - a command; appdata never as a whole; only VMs of it offsite; no copy', str_contains($txt($s['shares']['photos']), "'root@kopia:/uso/photos' '/restore/photos'") && str_contains($txt($s['shares']['photos']), 'bring single folders back instead') === false
-        && str_contains($txt($s['shares']['photos']), 'Bring single folders back instead') && !preg_grep('/^\$/', [...$s['shares']['appdata'], ...$s['shares']['domains'], ...$s['shares']['media']]) && str_contains($txt($s['shares']['appdata']), 'never comes back as a whole')
+        && str_contains($txt($s['shares']['photos']), 'Bring single folders back instead')
+        && str_contains($txt($s['shares']['photos']), "$flags " . newServerInside('root@kopia:/uso/photos', '<folder>', 'photos/<folder>')) && !preg_grep('/^\$/', [...$s['shares']['appdata'], ...$s['shares']['domains'], ...$s['shares']['media']]) && str_contains($txt($s['shares']['appdata']), 'never comes back as a whole')
         && str_contains($txt($s['shares']['domains']), 'as a whole in Kopia') && str_contains($txt($s['shares']['media']), 'no copy of media in Kopia'));
-    same('data first: the chip - where a folder is missing and could come back, nowhere else', ['db' => true, 'stack' => true, 'none' => false, 'pool' => true, 'early' => false, 'back' => false, 'kopia' => false, 'w' => true, 'raw' => false, 'here' => false, 'dark' => true],
+    same('data first: the chip - where a folder is missing and could come back, nowhere else', ['db' => true, 'stack' => true, 'none' => false, 'pool' => true, 'early' => false, 'back' => false, 'kopia' => false, 'w' => true, 'raw' => false, 'xfs' => true, 'zfs' => true, 'both' => true, 'here' => false, 'dark' => true],
         array_map(fn ($m) => in_array('data first', $m, true), $s['metas']));
     check('data first: on a server that is set up nothing of it - the page as ever', !preg_grep('/^\d\. /', [...$old['apps']['db'], ...$old['vms']['w']]) && !array_filter($old['metas'], fn ($m) => in_array('data first', $m, true)) && !preg_grep('/^\$ docker exec kopia/', array_merge(...array_values($old['apps']), ...array_values($old['shares']))));
     if ($fs !== null) { $GLOBALS['rs']['fs'] = $fs; }
@@ -467,7 +491,7 @@ function testNewServerPage(): void
         $all = array_merge(...array_map(fn ($s) => $s['move'], array_values($r['states'])));
         same("new server page ($lang): no placeholder of ours is left on it", [], array_values(array_unique(preg_grep('/\{\w+\}|\bundefined\b|\bnull\b|\bNaN\b/', $all))));
         $cmds = fn (string $s): array => array_values(preg_grep('/^\$ docker exec .* snapshot restore /', $r['states'][$s]['move']));
-        same("new server page ($lang): the old server has its own values in the command", ["\$ docker exec kopia kopia snapshot restore --mode=local --no-overwrite-directories --no-overwrite-files --no-overwrite-symlinks 'root@tower:/data/UnraidSecretaryOffice/backup' '/restore/UnraidSecretaryOffice/backup'"], $cmds('old'));
+        same("new server page ($lang): the old server has its own values in the command", ["\$ docker exec kopia kopia snapshot restore --mode=local --no-overwrite-directories --no-overwrite-files --no-overwrite-symlinks " . newServerInside('root@tower:/data/UnraidSecretaryOffice', 'backup', 'UnraidSecretaryOffice/backup')], $cmds('old'));
         check("new server page ($lang): no command on it deletes, and each fetch has the flags that keep what is there", !preg_grep('/^\$.*(\brm\b|--delete|--overwrite|--skip-existing)/', $all)
             && !array_filter(preg_grep('/^\$.*snapshot restore/', $all), fn ($l) => substr_count($l, '--no-overwrite-') !== 3));
         if ($lang !== 'en') {
@@ -512,7 +536,7 @@ function testNewServerConsultant(): void
         // a) to e) are the very lines of «Onto a new server» where nothing is known of the old one
         $part = function (array $lines): array {
             $from = array_key_first(preg_grep('/^a\) /', $lines));
-            $to = array_key_last(preg_grep('/no snapshots contain data/', $lines));
+            $to = array_key_last(preg_grep('/entry not found/', $lines));
             return $from === null || $to === null ? ['not found'] : array_slice($lines, $from, $to - $from + 1);
         };
         $mine = $part($r['lost']);
@@ -520,7 +544,7 @@ function testNewServerConsultant(): void
         $noPaths = fn (array $l): array => array_values(preg_grep('#^/(restore|mnt/user)/[^/]+$#', $l, PREG_GREP_INVERT));
         check("consultant ($lang): a) to e) are there", count($mine) > 30);
         same("consultant ($lang): a) to e) in the same words as Mr. Restori's, his placeholders too", $noPaths($his), $noPaths($mine));
-        $cmd = "docker exec kopia kopia snapshot restore --mode=local --no-overwrite-directories --no-overwrite-files --no-overwrite-symlinks 'root@tower:/data/UnraidSecretaryOffice/backup' '/restore/UnraidSecretaryOffice/backup'";
+        $cmd = "docker exec kopia kopia snapshot restore --mode=local --no-overwrite-directories --no-overwrite-files --no-overwrite-symlinks " . newServerInside('root@tower:/data/UnraidSecretaryOffice', 'backup', 'UnraidSecretaryOffice/backup');
         foreach ($r['sheets'] as $i => $sheet) {
             $order = [$at($sheet, '/restore/<'), $at($sheet, 'Connect To Repository'), $at($sheet, $cmd), $at($sheet, 'Restori'), $at($sheet, 'Read Only - Slave')];
             $sorted = $order;
@@ -531,9 +555,68 @@ function testNewServerConsultant(): void
         if ($lang === 'en') {
             $first = array_key_first(preg_grep('/^> - /', $r['howto']));
             check('consultant: the guide says before its first step that a gone server goes another way', $at($r['howto'], 'Is your old server gone?') > -1 && $at($r['howto'], 'Is your old server gone?') < $first);
-            check('consultant: a place in another share is told where the share isn\'t known', $at($mine, 'No such line?') > -1 && $at($mine, '/<share>/unraid-backup') > -1);
+            check('consultant: a place in another share is told where the share isn\'t known', $at($mine, 'No such line?') > -1 && $at($mine, '/<share> instead of the first /UnraidSecretaryOffice, and /unraid-backup instead of the first /backup') > -1);
         }
     }
+    exec('rm -rf ' . escapeshellarg($tmp));
+}
+
+/**
+ * What the trial with a real Kopia on Unraid 7.4.1 showed (2026-12-08): the KopiaUI's user name, «Appdata» behind ⟦Show more
+ * settings⟧, names Unraid refuses, a share that was on several pools, Kopia's own words when a source or folder isn't there.
+ */
+function testNewServerTried(): void
+{
+    $tmp = hardeningTmp('newtried');
+    $share = fn (string $n, array $on = []): array => ['name' => $n, 'primary' => 'cache', 'secondary' => null, 'on' => $on];
+    $two = ['cache', 'disk1'];
+    $off = ['from' => 'packages', 'enabled' => true, 'client' => 'root@kopia', 'root' => '/uso', 'repo' => null, 'container' => 'kopia', 'running' => true, 'maps' => ['Fotos_Aerger' => '/restore/Fotos Ärger'],
+        'place' => ['share' => 'UnraidSecretaryOffice', 'dir' => 'backup', 'how' => 'ok', 'last' => null, 'split' => false, 'parts' => []], 'shares' => [$share('Fotos Ärger'), $share('big', $two), $share('one', ['cache']), $share('appdata', $two), $share('2025.')], 'flash' => 'tar'];
+    $back = fn (string $n): array => ['name' => $n, 'path' => "/mnt/user/$n", 'exists' => true, 'protection' => null, 'protection_note' => null, 'at_partner' => [], 'places' => [], 'snaps' => 0, 'offsite' => [['source' => $n, 'path' => '', 'to' => $n]], 'offsite_whole' => true];
+    $app = fn (string $n, string $source, string $path): array => ['id' => $n, 'name' => $n, 'type' => 'template', 'path' => "/x/$n", 'time' => 5, 'result' => 'ok', 'containers' => [], 'dumps' => [], 'templates' => [], 'compose' => null, 'nextcloud' => [], 'sqlite' => [], 'own_backups' => [], 'stale' => false, 'immich' => false, 'db_only' => false, 'present' => false,
+        'folders' => [['path' => "/mnt/user/appdata/$n", 'share' => 'appdata', 'whole' => false, 'containers' => [], 'exists' => false, 'asleep' => false, 'protection' => null, 'protection_note' => null, 'places' => [], 'snaps' => 0, 'offsite' => [['source' => $source, 'path' => $path, 'to' => "appdata/$n"]]]],
+        'shares' => [], 'needs' => [], 'kopia' => [], 'at_partner' => [], 'offsite_kopia' => false];
+    $new = newServerState(['place' => ['share' => 'UnraidSecretaryOffice', 'base' => '/mnt/user/UnraidSecretaryOffice/backup', 'asleep' => false, 'found' => true, 'from' => 'packages', 'snaps' => 0], 'run_time' => 5, 'offsite' => $off,
+        'server' => ['set' => ['host' => 'Old', 'kopia' => true, 'place' => 'UnraidSecretaryOffice', 'shares' => array_map(fn ($n) => ['name' => $n, 'mode' => 'kopia', 'partner' => false], ['Fotos Ärger', 'big', 'one', 'appdata', '2025.']), 'vm_kopia' => [], 'vm_partner' => []]],
+        'apps' => [$app('own', '.apps/own', 'appdata/own'), $app('with', 'appdata', 'with')], 'shares_back' => array_map($back, ['Fotos Ärger', 'big', 'one'])]);
+    $plain = $new;
+    $plain['server']['set']['shares'] = array_slice($new['server']['set']['shares'], 1, 3);
+    $s3 = array_replace_recursive($new, ['offsite' => ['repo' => ['type' => 's3', 'connected' => true]]]);
+    foreach (['de', 'it', 'fr', 'es', 'en'] as $lang) {
+        $r = newServerNode($tmp, ['states' => ['new' => $new, 'plain' => $plain, 's3' => $s3], 'sheets' => [['server' => 'T', 'time' => 1, 'storage' => 's3', 'provider' => 's3', 'bucket' => 'b', 'client' => 'root@tower', 'lock' => null]]], $lang);
+        if ($r === null) {
+            return;
+        }
+        $s = $r['states'];
+        $o = array_map(fn ($x) => is_string($x) ? str_replace(['⟦', '⟧'], '', $x) : $x, langFile(OFFICE_WEB . "/lang/$lang.json"));
+        $w = array_map(fn ($x) => is_string($x) ? str_replace(['⟦', '⟧'], '', $x) : $x, langFile(OFFICE_WEB . "/desks/restore/lang/$lang.json"));
+        $fill = fn (string $text, array $p): string => str_replace(array_map(fn ($k) => '{' . $k . '}', array_keys($p)), array_values($p), $text);
+        $all = array_merge($s['new']['move'], $s['new']['kopia'], ...array_values($s['new']['apps']), ...array_values($s['new']['shares']));
+        same("tried ($lang): every word is there, no placeholder of ours left", [[], []], [$r['missing'], array_values(preg_grep('/\{\w+\}|\bundefined\b|\bNaN\b/', $all))]);
+        $at = fn (string $l): int => (int) (array_search($l, $s['new']['move'], true) ?: -1);
+        check("tried ($lang): the form in its order - what is seen at once, then what is behind «Show more settings», all of it", $at('- ' . $o['kback.a_password']) > 0 && $at('- ' . $o['kback.a_password']) < $at('- ' . $o['kback.a_appdata'])
+            && $at('- ' . $o['kback.a_appdata']) + 1 === $at('- ' . $o['kback.a_root']) && str_contains($o['kback.a_appdata'], 'Show more settings') && str_contains($o['kback.a_root'], 'PUID 0'));
+        check("tried ($lang): the KopiaUI asks for a user name: it is said, on the recovery sheet too", (bool) preg_match('/WebUI\. [^.]* kopia,/u', $o['kback.c_text']) && (bool) preg_grep('/WebUI \([^)]* kopia,[^)]*PASSWORD/u', $r['sheets'][0]));
+        check("tried ($lang): «no such file or directory» - told where the repository can be in a folder, not for S3", in_array('> ' . $o['kback.c_no_dir'], $s['new']['move'], true) && !in_array('> ' . $o['kback.c_no_dir'], $s['s3']['move'], true));
+        $names = $fill($w['move.odd_name'], ['names' => '2025., Fotos Ärger']);
+        $names2 = $fill($w['move.odd_name'], ['names' => 'Fotos Ärger, 2025.']);
+        same("tried ($lang): names Unraid refuses are named, once, with the way round; names it takes aren't", [1, 0], array_map(fn ($x) => count(array_intersect($s[$x]['move'], [$names, $names2])) + count(preg_grep('/' . preg_quote(explode('{', $w['move.odd_name'])[0], '/') . '(?!.*Fotos)/u', $s[$x]['move'])), ['new', 'plain']));
+        $txt = fn (array $l): string => implode("\n", $l);
+        $need = fn (string $n): string => $fill($w['ob.path'], ['paths' => "/restore/$n"]);
+        check("tried ($lang): … its old name in the container, a new one on the server: the path counts as there", !str_contains($txt($s['new']['shares']['Fotos Ärger']), $need('Fotos Ärger')) && str_contains($txt($s['new']['shares']['big']), $need('big')));
+        // a share on several pools: whole, it comes with a folder per pool; a folder of it needs the pool's name
+        $whole = $fill($w['ob.split_whole'], ['share' => 'big', 'on' => 'cache, disk1']);
+        same("tried ($lang): a share that was on two pools, as a whole - said beside the command, what to do with the pools' folders; one on one pool: nothing", [true, false, true],
+            [in_array($whole, $s['new']['shares']['big'], true), str_contains($txt($s['new']['shares']['one']), explode('}', explode('{', $w['ob.split_whole'])[1])[1]), in_array($whole, $s['new']['kopia'], true)]);
+        $split = fn (string $to, string $from): string => '> ' . $fill($w['ob.split'], ['share' => 'appdata', 'on' => 'cache, disk1', 'to' => $to, 'from' => $from]);
+        same("tried ($lang): … an app's folder of it - the pool's name where it belongs: after the share in a source of its own, first in the share's", [true, true],
+            [in_array($split('/appdata/cache/own', '/appdata/own'), $s['new']['apps']['own'], true), in_array($split('/cache/with', '/with'), $s['new']['apps']['with'], true)]);
+        check("tried ($lang): Kopia's own words for a source and for a folder that isn't there", str_contains($w['ob.no_data'], 'no snapshots contain data') && str_contains($w['ob.no_data'], 'entry not found') && str_contains($o['kback.e_no_data'], 'no snapshots contain data') && str_contains($o['kback.e_no_entry'], 'entry not found')
+            && in_array('> ' . $fill($o['kback.e_no_entry'], ['dir' => 'backup']), $s['new']['move'], true));
+        check("tried ($lang): the placeholder for a folder is the one its sentence names", str_contains($w['ob.share_part'], $w['ob.ph_folder']) && substr_count($txt(preg_grep('/^\$/', $s['new']['shares']['one'])), $w['ob.ph_folder']) === 2);
+    }
+    $guide = (string) file_get_contents(OFFICE_DIR . '/docs/GUIDE.md');
+    check('tried: the guide has the very command, with example values, and the user name', str_contains($guide, 'docker exec kopia kopia snapshot restore --mode=local --no-overwrite-directories --no-overwrite-files --no-overwrite-symlinks ' . newServerInside('root@kopia:/uso/UnraidSecretaryOffice', 'backup', 'UnraidSecretaryOffice/backup') . "\n") && str_contains($guide, 'Its user name is `kopia`'));
     exec('rm -rf ' . escapeshellarg($tmp));
 }
 

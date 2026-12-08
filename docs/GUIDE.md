@@ -154,13 +154,14 @@ on it, they belong in your password manager. This is the same way with example v
 3. **Get the backup place back.** It holds your apps' templates and database dumps, your VMs' definitions and your shares'
    settings. From a partner office you install the office first, then at the Team Lead's *Start from a partner's copy…*.
    From Kopia you fetch it before you install the office:
-   - **a) Install Kopia:** *Apps* → «kopia» by imagegenius. Leave the name `kopia`, *Remove* «Path: /source», set PUID and
-     PGID to 0.
+   - **a) Install Kopia:** *Apps* → «kopia» by imagegenius. Leave the name `kopia`, *Remove* «Path: /source», give it
+     a PASSWORD of your own. Under *Show more settings* set PUID and PGID to 0.
    - **b) A path for each share:** *Container Path* `/restore/appdata`, *Host Path* `/mnt/user/appdata`, *Access Mode*
      *Read/Write*, and the same for the other shares. Don't take `/mnt/user` as a whole. Is your repository in a folder
      and not with a storage provider? Then Kopia needs a path to that folder too.
-   - **c) Connect to the old repository** in the KopiaUI: the same storage, its keys, the repository password. Does it
-     offer «Create New Repository»? Then don't go on: Kopia found no repository there.
+   - **c) Connect to the old repository** in the KopiaUI. Its user name is `kopia`, the password is your PASSWORD. Choose
+     the same storage, enter its keys and the repository password. Does it offer «Create New Repository»?
+     Then don't go on: Kopia found no repository there.
    - **d) Find the source** in Unraid's terminal. Look for the line that ends in `/UnraidSecretaryOffice`, for example
      `root@kopia:/uso/UnraidSecretaryOffice`:
 
@@ -171,10 +172,11 @@ on it, they belong in your password manager. This is the same way with example v
      nothing and deletes nothing:
 
      ```
-     docker exec kopia kopia snapshot restore --mode=local --no-overwrite-directories --no-overwrite-files --no-overwrite-symlinks 'root@kopia:/uso/UnraidSecretaryOffice/backup' '/restore/UnraidSecretaryOffice/backup'
+     docker exec kopia kopia snapshot restore --mode=local --no-overwrite-directories --no-overwrite-files --no-overwrite-symlinks "$(docker exec kopia kopia snapshot list --json --max-results 1 'root@kopia:/uso/UnraidSecretaryOffice' | jq -r '.[0].id')"'/backup' '/restore/UnraidSecretaryOffice/backup'
      ```
 
-     Was the backup place in another share? Then the first path is `/uso/<share>/unraid-backup`. The last one stays.
+     Was the backup place in another share? Then write `/<share>` instead of the first `/UnraidSecretaryOffice`, and
+     `/unraid-backup` instead of the first `/backup`. The last part stays.
 4. **Install the office** and hire Mr. Restori. He looks for the packages himself. Don't set up Mr. Backupsy yet: his first
    backup can overwrite the packages.
 5. **Bring everything else back.** First the other shares. Then the apps, for each one first the data folder, then the

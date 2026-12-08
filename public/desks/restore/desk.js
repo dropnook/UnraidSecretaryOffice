@@ -868,7 +868,8 @@ function dataBlock(title, x, isHere) {
     else if (!f.exists && !isHere) say(vm ? 'ob.missing_vm' : 'ob.missing');
     if (off.length) {
       say(f.exists ? (vm ? 'ob.there_vm' : 'ob.there') : 'ob.where');
-      part.append(...offsiteCommands(off, vm), ...offsiteNeeds(off));
+      const holes = vm && keepsHoles(f);
+      part.append(...offsiteCommands(off, holes), ...(vm && !holes ? [el('p', 'role', T('ob.full_size'))] : []), ...offsiteNeeds(off));
     } else {
       const whole = f.whole && (sharesBack().find((s) => s.name === f.share) || {}).offsite_whole === false;
       say(whole ? 'ob.not_whole' : f.snaps ? 'ob.snaps' : (x.at_partner || []).length ? 'ob.partner' : f.exists ? 'ob.none_there' : 'ob.none', { share: f.share });
@@ -876,8 +877,8 @@ function dataBlock(title, x, isHere) {
     (f.old_pools || []).forEach((pool) => say('ob.old_pool', { pool }, 'callout warn'));
     b.appendChild(part);
   });
-  const shares = list.filter((f) => (f.offsite || []).length).map((f) => f.share);
-  if (shares.length) b.appendChild(offsiteTrouble(`${vm ? 'vm' : 'app'}:${x.id}`, shares));
+  const parts = list.flatMap((f) => f.offsite || []);
+  if (parts.length) b.appendChild(offsiteTrouble(`${vm ? 'vm' : 'app'}:${x.id}`, parts));
   return b;
 }
 
@@ -1731,7 +1732,8 @@ function shareFirst(x) {
   say('ob.where');
   b.append(...offsiteCommands(off), ...offsiteNeeds(off));
   say('ob.share_part');
-  b.appendChild(offsiteTrouble(`share:${x.name}`, [x.name]));
+  const one = T('ob.ph_folder');
+  b.append(...offsiteCommands([{ source: off[0].source, path: one, to: `${x.name}/${one}` }]), offsiteTrouble(`share:${x.name}`, off));
   return b;
 }
 
@@ -2087,7 +2089,7 @@ function kopiaUnset() {
       part.append(...offsiteCommands(x.offsite));
       box.appendChild(part);
     });
-    box.append(...offsiteNeeds(list.flatMap((x) => x.offsite)), offsiteTrouble('shares', list.map((x) => x.name)));
+    box.append(...offsiteNeeds(list.flatMap((x) => x.offsite)), offsiteTrouble('shares', list.flatMap((x) => x.offsite)));
     out.push(box);
   }
   return out;
@@ -2105,12 +2107,22 @@ function moveLink() {
 }
 
 // ---- the ready commands out of Kopia, from the old server's settings (agent: rsOffsiteMark(); core.js Office.kopiaBack)
+/**
+ * Whether Kopia may leave a VM disk's empty parts out (--write-sparse-files): only where its share lies on XFS or Btrfs. On
+ * ZFS with its usual record size of 128 KiB Kopia 0.23.1 breaks off with «panic: slice bounds out of range» and leaves an
+ * empty disk behind (tried on Unraid 7.4.1); not known counts as ZFS. Without it the disk is whole, only bigger.
+ */
+const keepsHoles = (f) => (f.places || []).length > 0 && f.places.every((p) => ['xfs', 'btrfs'].includes(p.fs));
+/** The pools and disks a share was on, when it was more than one: Kopia can have a folder for each of them in its source */
+const wasOn = (share) => { const on = ((offsite().shares || []).find((x) => x.name === share) || {}).on || []; return on.length > 1 ? on : []; };
+
 /** One command per part; a name no command may carry: said, and its source (nothing shown that isn't safe to paste) */
 function offsiteCommands(parts, sparse) {
   const o = offsite();
-  return parts.map((p) => {
-    const cmd = Office.kopiaBack.command({ client: o.client, root: o.root, maps: o.maps, container: o.container, path: [p.source, p.path].filter(Boolean).join('/'), to: p.to, sparse });
-    return cmd ? Office.kopiaBack.code(cmd) : el('p', 'role', T('ob.no_command'));
+  return parts.flatMap((p) => {
+    const cmd = Office.kopiaBack.command({ client: o.client, root: o.root, maps: o.maps, container: o.container, source: p.source, path: p.path, to: p.to, sparse });
+    const on = p.path === '' ? wasOn(p.source) : [];
+    return [cmd ? Office.kopiaBack.code(cmd) : el('p', 'role', T('ob.no_command')), ...(cmd && on.length ? [el('p', 'role', T('ob.split_whole', { share: p.source, on: on.join(', ') }))] : [])];
   });
 }
 
@@ -2120,18 +2132,26 @@ function offsiteNeeds(parts) {
   const out = [];
   const say = (key, params) => out.push(el('p', 'role', T(key, params)));
   if (!o.client || o.root === null || o.root === undefined) say('ob.placeholders');
-  const paths = [...new Set(parts.map((p) => p.to.split('/')[0]))].filter((s) => !(o.maps || {})[s]).map((s) => `/restore/${s}`);
+  const paths = [...new Set(parts.map((p) => p.to.split('/')[0]))].filter((s) => !(o.maps || {})[s]).map((s) => `/restore/${s}`)
+    .filter((p) => !Object.values(o.maps || {}).includes(p));        // a share Unraid takes only under another name: its path is there
+
   if (!o.container && state.docker === 'up') say('ob.no_kopia');
   else if (paths.length) say('ob.path', { paths: paths.join(', ') });
   if (o.container && !o.running) say('ob.stopped', { name: o.container });
   return out;
 }
 
-/** «Something doesn't work?» under such commands: something in the folder already, nothing on the server, a share that was split */
-function offsiteTrouble(key, shares) {
-  const split = [...new Set(shares)].map((n) => (offsite().shares || []).find((x) => x.name === n)).find((x) => x && (x.on || []).length > 1);
-  return Office.kopiaBack.trouble(fold, `row:${key}`, Office.t('kback.e_not_empty'), T('ob.nothing'),
-    split ? T('ob.split', { share: split.name, on: split.on.join(', '), first: split.on[0] }) : T('ob.no_data'));
+/** «Something doesn't work?» under such commands: something in the folder already, nothing on the server, no such source or folder, a share that was split */
+function offsiteTrouble(key, parts) {
+  const p = parts.find((x) => x.path !== '' && wasOn(x.to.split('/')[0]).length);
+  const split = () => {
+    const share = p.to.split('/')[0];
+    const on = wasOn(share);
+    const own = p.source !== share;                               // an app's or VM's own source has the share's name first
+    const rel = own ? p.path.split('/').slice(1).join('/') : p.path;
+    return T('ob.split', { share, on: on.join(', '), from: `/${p.path}`, to: [own ? `/${share}` : '', on[0], rel].join('/') });
+  };
+  return Office.kopiaBack.trouble(fold, `row:${key}`, Office.t('kback.e_not_empty'), T('ob.nothing'), p ? split() : null, T('ob.no_data'));
 }
 
 function adviserLink() {
@@ -2595,6 +2615,8 @@ function moveSection() {
   const store = (n) => (n === 'array' ? T('needs.array') : n);
   const was = (x) => (x.primary ? T('move.was', { name: x.name, settings: [T('needs.o_primary', { name: store(x.primary) }), x.secondary ? T('needs.o_secondary', { name: store(x.secondary) }) : ''].filter(Boolean).join(', ') }) : x.name);
   const wasOr = (x) => (x.primary ? was(x) : T('move.was_unknown', { name: x.name }));
+  // Unraid 7.4's ⟦Add Share⟧ takes only these names (ShareEdit.page); an old share, or one made by hand, can have another
+  const odd = (names) => { const n = names.filter((x) => !/^[A-Za-z][A-Za-z0-9._-]*$/.test(x) || x.endsWith('.')); return n.length ? role('move.odd_name', { names: n.join(', ') }) : null; };
   const shareOf = (n) => f.shares.find((x) => x.name === n) || { name: n };
   const old = f.asSet ? f.asSet.name : state.host || '?';
   const isBack = !!f.asSet;                                   // the gone server's backup place is here already
@@ -2619,7 +2641,7 @@ function moveSection() {
   step(T('move.s1'), role('move.s1_text'), flash());
 
   step(T('move.s2'), role('move.s2_text'), list(f.known ? f.first.map((n) => was(shareOf(n))) : ['UnraidSecretaryOffice', 'appdata', T('move.s2_domains')]),
-    role('move.s2_pools'), role('move.s2_docker'));
+    f.known ? odd(f.first) : null, role('move.s2_pools'), role('move.s2_docker'));
 
   // Kopia's five parts: open where a copy lies there or nothing is known; Kopia switched off here: only a question to unfold
   // (an old copy that is the only one stays open); the place only local, but something else in Kopia: a) to c), for step 5
@@ -2642,7 +2664,7 @@ function moveSection() {
 
   const rest = f.shares.filter((x) => !f.first.includes(x.name));
   step(T('move.s5'), !f.known ? role('move.s5_shares_unknown') : !rest.length ? null : rest.some((x) => x.primary) ? [role('move.s5_shares'), list(rest.map(wasOr))] : [role('move.s5_shares_none'), list(rest.map((x) => x.name))],
-    guide || others.length ? role('move.s5_path') : null, role('move.s5_apps'), role('move.s5_vms'), role('move.s5_data'), role('move.s5_appdata'));
+    f.known ? odd(rest.map((x) => x.name)) : null, guide || others.length ? role('move.s5_path') : null, role('move.s5_apps'), role('move.s5_vms'), role('move.s5_data'), role('move.s5_appdata'));
 
   step(T('move.s6'), guide || others.length ? [role('move.s6_path', { root: kb.root || Office.t('kback.ph_root'), host: '/mnt/addons/UnraidSecretaryOffice/snapshots' }), role('move.s6_root'), role('move.s6_go')] : role('move.s6_go_only'));
 

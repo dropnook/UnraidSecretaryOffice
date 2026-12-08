@@ -1147,7 +1147,9 @@ the last 60 history lines only for a source the file has none for. **Onto a new 
   lies there or nothing is known. The
   words and commands are one block for his page and the Consultant (`Office.kopiaBack`, strings `kback.*`): every word quoted,
   `--mode=local` and the three `--no-overwrite-…` flags always, nothing that deletes; docs/GUIDE.md says the same way with
-  example values. Data before the first start: `firstBack()`, `appFirst()`, the plan's `after.data_first`; never `appdata` as a
+  example values. Tried with Kopia 0.23.1 on Unraid 7.4.1: a folder inside a source goes by the newest snapshot's ID (by the source's
+  name that folder itself comes as root, r-xr-xr-x, 1970), a VM's disk gets `--write-sparse-files` only on XFS and Btrfs
+  (`keepsHoles()`: on ZFS's 128 KiB blocks Kopia panics and leaves an empty disk). Data before the first start: `firstBack()`, `appFirst()`, the plan's `after.data_first`; never `appdata` as a
   whole, never the Kopia app. `rsFirstTick()` (every 3 s hired, 60 s not) and Mr. Backupsy's `backupFirstTick()` look for
   packages that come, on awake pools and disks only (`backupPlaceStamp()`), and end once he is set up; with packages here he says
   `setup_after` (to Mr. Restori) instead of `setup`. On paper `data-print-open` opens a fold (core.js, beforeprint). Tests:

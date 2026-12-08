@@ -1385,8 +1385,8 @@ function sheetInto(w, form, f) {
   const hostPath = (f.sources && f.sources.host) || '/mnt/addons/UnraidSecretaryOffice/snapshots';
   // the backup place before the office: with this server's own source, into the path from step 2
   const place = mk('li', '', T('sheet.step4'));
-  place.append(mk('pre', '', Office.kopiaBack.command({ client: f.client || 'root@kopia', root: target, path: 'UnraidSecretaryOffice/backup', to: 'UnraidSecretaryOffice/backup' }) || ''),
-    mk('p', '', T('sheet.step4_other', { root: target })));
+  place.append(mk('pre', '', Office.kopiaBack.command({ client: f.client || 'root@kopia', root: target, source: 'UnraidSecretaryOffice', path: 'backup', to: 'UnraidSecretaryOffice/backup' }) || ''),
+    mk('p', '', T('sheet.step4_other')));
   [T('sheet.step1'), T('sheet.step2', { image: f.image || 'ghcr.io/imagegenius/kopia' }),
    !s3 && T('sheet.step_fs', { path: f.path, host: f.path_host }),
    T('sheet.step3', { client: f.client || 'root@kopia' }), place, T('sheet.step5'), T('sheet.step6', { target, host: hostPath }),
