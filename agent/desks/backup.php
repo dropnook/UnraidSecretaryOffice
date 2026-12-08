@@ -3600,7 +3600,7 @@ function backupUnheldMeant(array $keys, bool $accept): array
         return ['ok' => true, 'back' => true, 'state' => backupScan()];
     }
     $names = backupUnheldNames($done);
-    logLine($accept ? "Backup: the user said it is intended that this is in no backup - no more warnings about it: $names" : "Backup: the user wants to be warned again about what is in no backup: $names");
+    logLine('Backup: ' . ($accept ? 'the user said it is intended that this is in no backup - no more warnings about it: ' : 'the user wants to be warned again about what is in no backup: ') . $names);
     // one of them gone or used by another VM or app since the page's look: the page says «changed» and shows what is so now
     return ['ok' => true, 'state' => backupScan()] + (count($done) < count($picked) ? ['back' => true] : []);
 }
