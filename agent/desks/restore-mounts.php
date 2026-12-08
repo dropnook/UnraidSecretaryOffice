@@ -260,7 +260,8 @@ function rsSnapReadTick(): void
  * A restore step with every path into a ZFS snapshot (`<mountpoint>/.zfs/snapshot/<name>/…`, in any field, also in a
  * list) under a mount of the office's own, held for `job` (let go when the step ends); $back maps those mounts to the
  * snapshots' folders as planned (rsSnapReadBack()); $gone: the first path that can't be read now (its pool asleep, the
- * snapshot gone — nothing mounted for it).
+ * snapshot gone — nothing mounted for it). `from` beside `sources` stays: only their text for the log and the page, «A + B» for
+ * a folder on two places — taken for a path, it ended the step with «gone» (1.94.1 to 1.99.3).
  *
  * @param-out array<string, string> $back
  */
@@ -286,7 +287,7 @@ function rsSnapReadStep(array $s, ?array &$back, ?string &$gone): array
         }
         return $real . ($m[3] ?? '');
     };
-    return $walk($s);
+    return array_replace($s, $walk(isset($s['sources']) ? array_diff_key($s, ['from' => true]) : $s));
 }
 
 /** Paths under the office's snapshot mounts named again as his plans name them (the snapshot's `.zfs` folder) */
