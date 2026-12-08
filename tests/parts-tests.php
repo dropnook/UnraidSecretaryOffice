@@ -813,6 +813,9 @@ function testPartsAccept(): void
     $sub = $unheld();
     same('accept: a pool and a dataset missing - two errors, two entries with the click', [['errors', 2, 1, ['not_held_subvol', 'part_gone hazel: two', 'part_locked maple/kids/secret: kids']], ['base:hazel', $ds], [true, true]],
         [$errs(), array_column($held(), 'key'), array_column($held(), 'accept')]);
+    [$rc, $o, $e] = runEnv(['bash', OFFICE_DIR . '/backup/setup.sh', '--check'], $f['env'], 120);
+    check('accept: the setup\'s check in the terminal says the same - what is missing, then the folder no snapshot holds', $rc === 0
+        && preg_match('#ERROR: hazel is missing.*WARNING: Not in the backup, neither here nor offsite: two/Sub - #s', $o . $e) === 1, "rc $rc\n$o$e");
     foreach (['base:../x', 'ds:12a', 'base:', 'hazel', 'base:a/b'] as $bad) {
         same("accept: $bad - not a key", ['ok' => false, 'why' => 'key'], $acc($bad));
     }
