@@ -1142,7 +1142,9 @@ its top — then never swapped in (`restore_kopia_split_guess`); the drill finds
 the last 60 history lines only for a source the file has none for. **Onto a new server**
   (agent/desks/restore-offsite.php, state `offsite`): not set up here, he fetches nothing from Kopia himself — the page has
   ready commands. Their values come from this server's settings, on the new one from the old settings.ini and packages in the
-  backup place (what was set, never what Kopia really copied); not known = a placeholder, never a guess, never a secret. The
+  backup place (what was set, never what Kopia really copied); not known = a placeholder, never a guess, never a secret. Set up here with Kopia off,
+  its parts are only a question to unfold (no partner either: the place is lost with the server, said so); open where a copy
+  lies there or nothing is known. The
   words and commands are one block for his page and the Consultant (`Office.kopiaBack`, strings `kback.*`): every word quoted,
   `--mode=local` and the three `--no-overwrite-…` flags always, nothing that deletes; docs/GUIDE.md says the same way with
   example values. Data before the first start: `firstBack()`, `appFirst()`, the plan's `after.data_first`; never `appdata` as a

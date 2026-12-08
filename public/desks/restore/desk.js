@@ -2594,18 +2594,25 @@ function moveSection() {
   };
   const store = (n) => (n === 'array' ? T('needs.array') : n);
   const was = (x) => (x.primary ? T('move.was', { name: x.name, settings: [T('needs.o_primary', { name: store(x.primary) }), x.secondary ? T('needs.o_secondary', { name: store(x.secondary) }) : ''].filter(Boolean).join(', ') }) : x.name);
+  const wasOr = (x) => (x.primary ? was(x) : T('move.was_unknown', { name: x.name }));
   const shareOf = (n) => f.shares.find((x) => x.name === n) || { name: n };
   const old = f.asSet ? f.asSet.name : state.host || '?';
   const isBack = !!f.asSet;                                   // the gone server's backup place is here already
   // the partner offices that keep the backup place (a pair's or a ticket's unit with a moment)
   const placeAt = [...new Set(partners().filter((p) => (p.units || []).some((u) => u.unit === 'place' && (u.snaps || []).length)).map((p) => p.name))];
 
+  // a partner that wasn't asked yet, or whose answer says nothing of the backup place: nothing is claimed lost
+  const placeMaybe = partners().filter((p) => p.kind === 'pair' && !placeAt.includes(p.name) && (p.looked === null || p.why === 'no_pair' || (p.units || []).some((u) => u.unit === 'place' && !u.known))).map((p) => p.name);
+  const here = !isBack && engine().settings === true;         // Mr. Backupsy is set up here: what goes offsite is known
+  const how = isBack ? (o.enabled ? 'ok' : 'none') : o.from ? (o.place || {}).how : here && !engine().kopia ? 'off' : null;
+  const onlyHere = here && (how === 'local' || (how === 'off' && !kb.last)) && !placeAt.length && !placeMaybe.length;       // no copy of the backup place outside
+
   if (!f.known) box.appendChild(el('p', 'callout', T('move.unknown')));
   else if (isBack) box.appendChild(el('p', 'callout', T(f.kopia ? 'move.back' : 'move.back_no_kopia', { name: old })));
 
   const flash = () => {
-    const mode = o.from ? o.flash : null;
-    if (mode === 'tar') return isBack && !state.flash ? null : role('move.s1_flash_tar', { path: state.flash && isBack ? state.flash.path : '/mnt/user/UnraidSecretaryOffice/backup/flash/flash.tar.gz' });
+    const mode = o.from ? o.flash : (here && engine().flash) || null;
+    if (mode === 'tar') return onlyHere || (isBack && !state.flash) ? null : role('move.s1_flash_tar', { path: state.flash && isBack ? state.flash.path : '/mnt/user/UnraidSecretaryOffice/backup/flash/flash.tar.gz' });
     if (mode === 'snapshot') return role(f.kopia ? 'move.s1_flash_snapshot' : 'move.s1_flash_local');
     return role(mode === null ? 'move.s1_flash_unknown' : 'move.s1_flash_off');
   };
@@ -2614,24 +2621,30 @@ function moveSection() {
   step(T('move.s2'), role('move.s2_text'), list(f.known ? f.first.map((n) => was(shareOf(n))) : ['UnraidSecretaryOffice', 'appdata', T('move.s2_domains')]),
     role('move.s2_pools'), role('move.s2_docker'));
 
-  const how = isBack ? (o.enabled ? 'ok' : 'none') : o.from ? (o.place || {}).how : null;
-  const guide = how !== 'local' && how !== 'none' && !(how === 'off' && !kb.last);
+  // Kopia's five parts: open where a copy lies there or nothing is known; Kopia switched off here: only a question to unfold
+  // (an old copy that is the only one stays open); the place only local, but something else in Kopia: a) to c), for step 5
+  const guide = how !== 'local' && how !== 'none' && !(how === 'off' && (!kb.last || placeAt.length > 0));
+  const others = how === 'local' && here ? f.paths.filter((n) => n !== 'UnraidSecretaryOffice') : [];
+  const parts = () => [role('move.s3_kopia'), Office.kopiaBack.need(kb), ...Office.kopiaBack.parts({ ...kb, shares: f.known ? f.paths : ['UnraidSecretaryOffice', 'appdata', 'domains'] })];
+  const folded = (key, ...kids) => { const d = fold(`move:${key}`, T(`move.${key}`), ...kids); d.dataset.printOpen = '1'; return d; };
+  const off = how !== 'off' ? null : kb.last ? el('p', placeAt.length ? 'role' : 'callout warn', T('move.s3_off')) : onlyHere ? el('p', 'callout warn', T('move.s3_only_here')) : null;
   step(T('move.s3'), role('move.s3_text'),
     state.place.partner ? role('move.s3_partner_done', { name: state.place.partner.name, when: date(state.place.partner.time) })
       : placeAt.length ? role('move.s3_partner', { names: andList(placeAt) }) : !f.known ? role('move.s3_partner_ask') : null,
-    how === 'local' && !isBack ? (placeAt.length ? role('move.s3_local_partner') : el('p', 'callout warn', T('move.s3_local', { place: kb.place.share }))) : null,
+    here && placeMaybe.length && !placeAt.length ? role('move.s3_partner_unsure', { names: andList(placeMaybe) }) : null,
+    how === 'local' && !isBack ? (placeAt.length || placeMaybe.length ? role('move.s3_local_partner') : el('p', 'callout warn', T('move.s3_local', { place: kb.place.share }))) : null,
     how === 'never' ? el('p', 'callout warn', T('move.s3_never')) : null,
-    how === 'off' ? el('p', placeAt.length ? 'role' : 'callout warn', T('move.s3_off')) : null,
-    guide ? [role('move.s3_kopia'), Office.kopiaBack.need(kb), ...Office.kopiaBack.parts({ ...kb, shares: f.known ? f.paths : ['UnraidSecretaryOffice', 'appdata', 'domains'] })] : null);
+    off, guide ? parts() : how === 'off' ? folded('s3_earlier', ...parts()) : null,
+    others.length ? folded('s3_rest', Office.kopiaBack.need({ ...kb, root: null, last: null }), ...Office.kopiaBack.parts({ ...kb, shares: others }).slice(0, 3)) : null);
   partners().filter((p) => p.kind === 'ticket').forEach((p) => ticketBlock(box, p));
 
   step(T('move.s4'), role('move.s4_text'), role('move.s4_not_yet'));
 
   const rest = f.shares.filter((x) => !f.first.includes(x.name));
-  step(T('move.s5'), !f.known ? role('move.s5_shares_unknown') : rest.length ? [role('move.s5_shares'), list(rest.map(was))] : null,
-    guide ? role('move.s5_path') : null, role('move.s5_apps'), role('move.s5_vms'), role('move.s5_data'), role('move.s5_appdata'));
+  step(T('move.s5'), !f.known ? role('move.s5_shares_unknown') : !rest.length ? null : rest.some((x) => x.primary) ? [role('move.s5_shares'), list(rest.map(wasOr))] : [role('move.s5_shares_none'), list(rest.map((x) => x.name))],
+    guide || others.length ? role('move.s5_path') : null, role('move.s5_apps'), role('move.s5_vms'), role('move.s5_data'), role('move.s5_appdata'));
 
-  step(T('move.s6'), guide ? [role('move.s6_path', { root: kb.root || Office.t('kback.ph_root'), host: '/mnt/addons/UnraidSecretaryOffice/snapshots' }), role('move.s6_root'), role('move.s6_go')] : role('move.s6_go_only'));
+  step(T('move.s6'), guide || others.length ? [role('move.s6_path', { root: kb.root || Office.t('kback.ph_root'), host: '/mnt/addons/UnraidSecretaryOffice/snapshots' }), role('move.s6_root'), role('move.s6_go')] : role('move.s6_go_only'));
 
   const lost = f.lostShares.length + f.partShares.length + f.lostVms.length;
   step(T('move.s7'), !f.known ? role('move.s7_unknown') : [

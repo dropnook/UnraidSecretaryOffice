@@ -81,6 +81,13 @@ function testNewServerOffsite(): void
     same('new server: … the old shares with their storage, also one with an umlaut; without a cfg it isn\'t known, never «array»',
         ['appdata' => ['cache', null], 'Fotos Ärger' => ['cache', 'array'], 'nextcloud' => [null, null]],
         array_intersect_key(array_combine(array_column($o['shares'], 'name'), array_map(fn ($x) => [$x['primary'], $x['secondary']], $o['shares'])), ['appdata' => 1, 'Fotos Ärger' => 1, 'nextcloud' => 1]));
+    file_put_contents("$tmp/here.ini", newServerSettings());
+    @mkdir("$tmp/cfgs");
+    file_put_contents("$tmp/cfgs/appdata.cfg", "shareUseCache=\"only\"\nshareCachePool=\"cache\"\n");
+    $ini = ['appdata' => ['useCache' => 'no'], 'loose' => ['useCache' => 'no', 'cachePool' => ''], 'moved' => ['useCache' => 'yes', 'cachePool' => 'cache', 'cachePool2' => ''], 'odd' => []];
+    $mine = rsOffsite(backupReadSettings("$tmp/here.ini"), [], ['root' => '/uso'], ['base' => null], null, [], ['shares_ini' => $ini] + $ctx, ['cfgs' => "$tmp/cfgs"])['shares'];
+    same('new server: this server\'s shares - by their cfg; one without (a folder never saved as a share) as Unraid lists it; neither: not known', ['appdata' => ['cache', null], 'loose' => ['array', null], 'moved' => ['cache', 'array'], 'odd' => [null, null]],
+        array_intersect_key(array_combine(array_column($mine, 'name'), array_map(fn ($x) => [$x['primary'], $x['secondary']], $mine)), $ini));
     $none = rsOffsite([], [], ['root' => null], ['base' => null], null, [], $ctx, ['containers' => []]);
     same('new server: nothing is known - nothing is claimed', [null, false, null, null, null, [], null], [$none['from'], $none['enabled'], $none['client'], $none['root'], $none['place']['how'], $none['shares'], $none['flash']]);
     // the place in another share, only local, never copied, Kopia off
@@ -474,7 +481,7 @@ function testNewServerPage(): void
         check('new server page: the place only local: the guide isn\'t shown as if it helped; a partner keeps it: that way, no alarm', $cmds('local') === [] && $has('local', "doesn't go offsite. If this server is gone") && $cmds('local_partner') === []
             && $has('local_partner', 'From a partner office (Vault)') && !$has('local_partner', 'If this server is gone, so are'));
         check('new server page: set but no copy yet — said', $has('never', 'there is no copy yet') && count($cmds('never')) === 1);
-        check('new server page: offsite off: no new copies — with an old copy the way stays, without one it goes', $has('off', 'No new copies are made') && $cmds('off') === [] && count($cmds('off_kept')) === 1);
+        check('new server page: offsite off - with an old copy: no new ones, the way stays; without one: only here, the way folded', $has('off', 'is only on this server') && !$has('off', 'No new copies are made') && $cmds('off') === [] && $has('off_kept', 'No new copies are made') && count($cmds('off_kept')) === 1);
         check('new server page: the place split over pools: said beside the command', $has('split', 'was on several pools or disks (cache, disk1)') && !$has('old', 'was on several pools or disks'));
         $pos = fn (string $text): int => (int) array_key_first(array_filter($en['old']['move'], fn ($l) => str_contains($l, $text)));
         check('new server page: the order - shares, the place, the office, the data, only then the backup', $pos('2. Docker') < $pos('e) Fetch') && $pos('e) Fetch') < $pos('4. Install the office') && $pos('4. Install the office') < $pos('5. Bring') && $pos('5. Bring') < $pos('6. Only now'));
@@ -527,5 +534,66 @@ function testNewServerConsultant(): void
             check('consultant: a place in another share is told where the share isn\'t known', $at($mine, 'No such line?') > -1 && $at($mine, '/<share>/unraid-backup') > -1);
         }
     }
+    exec('rm -rf ' . escapeshellarg($tmp));
+}
+
+/** «Onto a new server» printed on a running one: step 3 shows only the ways there are, step 5 never promises settings that don't follow */
+function testNewServerWays(): void
+{
+    $tmp = hardeningTmp('newways');
+    $row = fn (string $n, string $prot = 'local'): array => ['name' => $n, 'path' => "/mnt/user/$n", 'exists' => true, 'protection' => $prot, 'protection_note' => null, 'at_partner' => [], 'places' => [], 'snaps' => 0];
+    $place = fn (string $how, ?int $last = null): array => ['share' => 'UnraidSecretaryOffice', 'dir' => 'backup', 'how' => $how, 'last' => $last, 'split' => false, 'parts' => []];
+    $share = fn (string $n, ?string $p): array => ['name' => $n, 'primary' => $p, 'secondary' => null, 'on' => []];
+    $off = ['from' => 'here', 'enabled' => false, 'client' => null, 'root' => null, 'repo' => null, 'container' => null, 'running' => false, 'maps' => [], 'place' => $place('off'), 'shares' => [$share('isos', 'array'), $share('media', null)], 'flash' => 'tar'];
+    $base = newServerState(['host' => 'Tower', 'engine' => ['found' => true, 'settings' => true, 'kopia' => false, 'flash' => 'tar'], 'place' => ['share' => 'UnraidSecretaryOffice', 'base' => '/mnt/user/UnraidSecretaryOffice/backup', 'asleep' => false, 'found' => true, 'from' => 'settings'],
+        'shares' => [['name' => 'appdata', 'mode' => 'snapshot'], ['name' => 'isos', 'mode' => 'off'], ['name' => 'media', 'mode' => 'snapshot'], ['name' => 'UnraidSecretaryOffice', 'mode' => 'snapshot']], 'shares_back' => [$row('appdata'), $row('isos', 'none'), $row('media')], 'offsite' => $off]);
+    $pair = fn (array $more = [], array $unit = []): array => [array_replace(['id' => 'p', 'name' => 'Vault', 'kind' => 'pair', 'looked' => 5, 'why' => null, 'units' => [array_replace(['unit' => 'place', 'known' => true, 'snaps' => [['name' => 's', 'creation' => 1]]], $unit)]], $more)];
+    $with = fn (array $o, array $more = []): array => $more + ['offsite' => array_replace($off, $o)] + $base;
+    $older = $base;                                             // a look from before this version: no `offsite` yet
+    unset($older['offsite']);
+    $on = ['engine' => ['kopia' => true] + $base['engine']];
+    $cases = ['alone' => $base, 'partner' => ['partners' => $pair()] + $base, 'asked' => ['partners' => $pair(['looked' => null], ['known' => false, 'snaps' => []])] + $base, 'empty' => ['partners' => $pair([], ['snaps' => []])] + $base,
+        'older' => ['partners' => $pair()] + $older, 'kept' => $with(['place' => $place('off', 77)]), 'kept_partner' => $with(['place' => $place('off', 77)], ['partners' => $pair()]),
+        'on' => $with(['enabled' => true, 'client' => 'root@kopia', 'root' => '/uso', 'place' => $place('ok', 77)], $on),
+        'local' => $with(['enabled' => true, 'client' => 'root@kopia', 'root' => '/uso', 'place' => $place('local')], $on + ['apps' => [['id' => 'db', 'name' => 'db', 'folders' => [['share' => 'appdata', 'containers' => []] + $row('db', 'offsite')], 'shares' => [], 'containers' => [], 'dumps' => [], 'templates' => [], 'sqlite' => [], 'compose' => null, 'present' => true, 'needs' => [], 'nextcloud' => [], 'own_backups' => [], 'kopia' => [], 'at_partner' => [], 'time' => 5, 'type' => 'template', 'path' => '/x', 'result' => 'ok', 'stale' => false, 'immich' => false, 'db_only' => false]]]),
+        'local_only' => $with(['enabled' => true, 'place' => $place('local')], $on), 'fresh' => newServerState(),
+        'no_settings' => $with(['shares' => [$share('isos', null), $share('media', null)]]), 'all_settings' => $with(['shares' => [$share('isos', 'array'), $share('media', 'cache')]])];
+    foreach (['en', 'de', 'it', 'fr', 'es'] as $lang) {
+        $r = newServerNode($tmp, ['states' => $cases], $lang);
+        if ($r === null) {
+            return;
+        }
+        $w = array_map(fn ($x) => is_string($x) ? str_replace(['⟦', '⟧'], '', $x) : $x, langFile(OFFICE_WEB . "/desks/restore/lang/$lang.json"));
+        $all = array_merge(...array_map(fn ($s) => $s['move'], array_values($r['states'])));
+        same("ways ($lang): every word is there, no placeholder of ours left", [[], []], [$r['missing'], array_values(array_unique(preg_grep('/\{\w+\}|\bundefined\b|\bnull\b|\bNaN\b/', $all)))]);
+        // per case: are the parts a) to e) open, folded or not there; which sentences stand there
+        $part = fn (string $s, string $p): string => (bool) preg_grep("/^$p\\) /", $r['states'][$s]['move']) ? 'open' : ((bool) preg_grep("/^> $p\\) /", $r['states'][$s]['move']) ? 'folded' : '-');
+        $says = fn (string $s, string $key): bool => (bool) array_filter($r['states'][$s]['move'], fn ($l) => str_starts_with(preg_replace('/^> /', '', $l), explode('{', (string) $w[$key])[0]));
+        $open = fn (string $s, string $key): bool => in_array($w[$key], $r['states'][$s]['move'], true);
+        same("ways ($lang): step 3 - Kopia off here: only a question to unfold; an old copy that is the only one, a copy, nothing known: open; the place only local: a) to c) for what is in Kopia, else nothing",
+            ['alone' => ['folded', 'folded'], 'partner' => ['folded', 'folded'], 'asked' => ['folded', 'folded'], 'empty' => ['folded', 'folded'], 'older' => ['folded', 'folded'], 'kept' => ['open', 'open'], 'kept_partner' => ['folded', 'folded'],
+             'on' => ['open', 'open'], 'local' => ['folded', '-'], 'local_only' => ['-', '-'], 'fresh' => ['open', 'open']],
+            array_combine($k = ['alone', 'partner', 'asked', 'empty', 'older', 'kept', 'kept_partner', 'on', 'local', 'local_only', 'fresh'], array_map(fn ($s) => [$part($s, 'a'), $part($s, 'e')], $k)));
+        same("ways ($lang): … «From Kopia you fetch it … before you install the office» only where its parts are open", ['alone' => false, 'partner' => false, 'older' => false, 'kept' => true, 'on' => true, 'local' => false, 'fresh' => true],
+            array_combine($k = ['alone', 'partner', 'older', 'kept', 'on', 'local', 'fresh'], array_map(fn ($s) => $open($s, 'move.s3_kopia'), $k)));
+        same("ways ($lang): … neither partner nor Kopia: only here, lost with the server, where to set up a copy; a partner that wasn't asked: not known, no alarm; one without the place: the alarm",
+            ['alone' => [true, false], 'partner' => [false, false], 'asked' => [false, true], 'empty' => [true, false], 'older' => [false, false], 'kept' => [false, false], 'on' => [false, false], 'fresh' => [false, false]],
+            array_combine($k = ['alone', 'partner', 'asked', 'empty', 'older', 'kept', 'on', 'fresh'], array_map(fn ($s) => [$says($s, 'move.s3_only_here'), (bool) array_filter($r['states'][$s]['move'], fn ($l) => $l === str_replace('{names}', 'Vault', (string) $w['move.s3_partner_unsure']))], $k)));
+        same("ways ($lang): steps 5 and 6 speak of Kopia's paths only where something comes out of it", ['alone' => [false, false], 'partner' => [false, false], 'on' => [true, true], 'local' => [true, true], 'local_only' => [false, false]],
+            array_combine($k = ['alone', 'partner', 'on', 'local', 'local_only'], array_map(fn ($s) => [$open($s, 'move.s5_path'), $says($s, 'move.s6_path')], $k)));
+        check("ways ($lang): … a look from before this version: the flash archive is known from the settings", $says('older', 'move.s1_flash_tar') && !$says('older', 'move.s1_flash_unknown'));
+        same("ways ($lang): … no copy of the backup place outside: step 1 doesn't promise the flash archive out of it", [false, false, true, true], array_map(fn ($s) => $says($s, 'move.s1_flash_tar'), ['alone', 'local_only', 'partner', 'on']));
+        // step 5: the sentence and what follows it
+        $row5 = fn (string $s, string $n): string => (string) (array_values(array_filter(preg_grep('/^- ' . $n . '\b/', $r['states'][$s]['move'])))[0] ?? '');
+        same("ways ($lang): step 5 - «this is how they were set before» only where a setting follows; none known: that", [[true, false], [true, false], [false, true], [false, true]],
+            array_map(fn ($s) => [$open($s, 'move.s5_shares'), $open($s, 'move.s5_shares_none')], ['alone', 'all_settings', 'no_settings', 'older']));
+        $unknown = '- ' . str_replace('{name}', 'media', (string) $w['move.was_unknown']);
+        check("ways ($lang): … a share without one among others says so itself, never a bare name", $row5('alone', 'media') === $unknown && $row5('alone', 'isos') !== '- isos' && $row5('all_settings', 'media') !== $unknown && $row5('no_settings', 'media') === '- media', $row5('alone', 'media'));
+        if ($lang === 'en') {
+            check('ways: … the button names are the pages\' own', str_contains((string) $w['move.s3_only_here'], (string) langFile(OFFICE_WEB . '/desks/caretaker/lang/en.json')['partner.add']) && str_contains((string) $w['move.s3_only_here'], (string) langFile(OFFICE_WEB . '/desks/backup/lang/en.json')['setup.kopia_on']));
+        }
+    }
+    $demo = (array) readJson(OFFICE_DIR . '/tests/ui/demo/restore.json');
+    same('ways: the demo server has every share\'s setting (the pictures show the normal case)', [], array_values(array_diff(array_column($demo['shares'], 'name'), array_column(array_filter($demo['offsite']['shares'] ?? [], fn ($x) => $x['primary'] !== null), 'name'))));
     exec('rm -rf ' . escapeshellarg($tmp));
 }

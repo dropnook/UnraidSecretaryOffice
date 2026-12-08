@@ -204,7 +204,11 @@ function rsOffsite(array $settings, array $engine, array $kopia, array $place, ?
         }
         $file = "$cfgs/$n.cfg";
         $cfg = is_file($file) && !is_link($file) && (int) @filesize($file) <= 65536 ? readCfg($file) : [];
-        $s = $cfg ? rsShareSettings($cfg, $ctx) : null;         // no cfg: not known, never «array»
+        $ini = $listed ? (array) ($ctx['shares_ini'][$n] ?? []) : [];
+        if (!$cfg && isset($ini['useCache'])) {                 // a folder at a disk's top never saved as a share has no cfg: as emhttp lists it
+            $cfg = ['shareUseCache' => $ini['useCache'], 'shareCachePool' => $ini['cachePool'] ?? '', 'shareCachePool2' => $ini['cachePool2'] ?? ''];
+        }
+        $s = $cfg ? rsShareSettings($cfg, $ctx) : null;         // neither: not known, never «array»
         $out['shares'][] = ['name' => $n, 'primary' => $s['primary'] ?? null, 'secondary' => $s['secondary'] ?? null, 'on' => $here ? [] : rsOffsiteOn($set, $n)];
     }
     return $out;
