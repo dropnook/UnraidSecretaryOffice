@@ -78202,6 +78202,75 @@ function testScenarioAsides(): void
     exec('rm -rf ' . escapeshellarg($tmp));
 }
 
+/** The undo of a pairing made for a scenario: an id that isn't one never gets into a root shell there, what couldn't be removed isn't forgotten, and the rest is undone all the same */
+function testScenarioUndoIds(): void
+{
+    $tmp = sys_get_temp_dir() . '/uso-undoids-' . getmypid();
+    foreach (['bin', 'home', 'keep'] as $d) {
+        mkdir("$tmp/$d", 0700, true);
+    }
+    foreach (['bash', 'cat', 'grep', 'sed', 'touch'] as $c) {
+        symlink(trim((string) shell_exec("command -v $c")), "$tmp/bin/$c");
+    }
+    file_put_contents("$tmp/bin/rm", "#!/bin/bash\n[[ \$# == 2 && \$1 == -f && \$2 == \"\$T\"/keep/?* && \$2 != */../* ]] && exec /bin/rm \"\$@\"\nprintf 'rm %s\\n' \"\$*\" >>\"\$T/log\"; exit 1\n");
+    file_put_contents("$tmp/bin/jq", "#!/bin/bash\necho '{}'\n");
+    // zfs: the lists of USOPartner's two pools; busy: one that can't be destroyed
+    file_put_contents("$tmp/bin/zfs", <<<'SH'
+#!/bin/bash
+if [[ $1 == list ]]; then if [[ $* == *' -d 1 '* ]]; then grep -E "^${@: -1}(/[^/]+)?$" "$T/sets"; else cat "$T/sets"; fi; exit; fi
+grep -Fxq -- "${@: -1}" "$T/busy" 2>/dev/null && exit 1
+printf 'zfs %s\n' "$*" >>"$T/log"
+SH);
+    array_map(fn ($f) => chmod("$tmp/bin/$f", 0755), ['rm', 'jq', 'zfs']);
+    // the real function; what it calls in the libraries is a stand-in that notes it, the far root shell a shell here
+    $undo = function (string $file, string $fn) use ($tmp): array {
+        @unlink("$tmp/log");
+        [$e, $out, $err] = run(['env', '-i', "PATH=$tmp/bin", "HOME=$tmp/home", 'LC_ALL=C.UTF-8', "T=$tmp", "KEEP=$tmp/keep", 'SRC=' . OFFICE_DIR . "/tools/scenarios/$file", '/bin/bash', '-c', 'cd "$HOME" || exit 9
+            n() { printf "%s\n" "$*" >>"$T/log"; }; say() { printf "%s\n" "$*"; }; _st_dir() { printf %s "$KEEP"; }; pt_back() { n "pt_back $1"; }
+            pt_in() { n ssh; bash -c "$*"; }; un_peer_sh() { n "ssh $*"; bash -c "$*"; }; ask() { n "here $1"; }; un_peer_ask() { n "there $1"; }; un_peer_card() { echo true; }
+            wait_for() { n "wait $1"; }; undo_un_joined() { n left; }
+            eval "$(sed -n "/^' . $fn . '() {/,/^}/p" "$SRC")"; ' . $fn], 60);
+        return [$e, $out . $err, is_file("$tmp/log") ? file("$tmp/log", FILE_IGNORE_NEW_LINES) : []];
+    };
+    $hit = fn (): array => array_values(array_diff(scandir("$tmp/home"), ['.', '..']));
+    $put = fn (string $f, string $text) => file_put_contents("$tmp/keep/$f", "$text\n");
+    $bad = ['0a1b2c3d; touch hit', '$(touch hit)', "0a1b2c3d\ntouch hit", '0a1b2c3', '0A1B2C3D', '..', 'null'];
+    $p = ['cache/UnraidSecretaryOffice-partners/0a1b2c3d', 'tank/UnraidSecretaryOffice-partners/0a1b2c3d'];
+    file_put_contents("$tmp/sets", "cache\n$p[0]\n$p[0]/share-uso-wip-a b\ncache/UnraidSecretaryOffice-partners/ffffffff\ntank\n$p[1]\n$p[1]/share-uso-wip-c\n");
+
+    $got = [];
+    foreach ($bad as $id) {
+        $put('new', $id);
+        $put('id', 'ffffffff');
+        [$e, $out, $log] = $undo('states-partner.sh', 'undo_pt_anew');
+        $got[] = [$e, str_contains($out, 'is no partnership\'s id'), $log, is_file("$tmp/keep/new"), is_file("$tmp/keep/id"), $hit()];
+    }
+    same('undo PT-ANEW: what is no id never goes to the far root shell (no ssh at all); the files are put back, the undo fails', array_fill(0, count($bad), [1, true, ['pt_back PT-ANEW'], true, true, []]), $got);
+    $put('new', '0a1b2c3d');
+    file_put_contents("$tmp/busy", "$p[0]\n");
+    [$e, $out, $log] = $undo('states-partner.sh', 'undo_pt_anew');
+    same('undo PT-ANEW: something stays there (the first of two) - the undo fails and still knows the id', [1, ['pt_back PT-ANEW', 'ssh', "zfs destroy -r $p[0]/share-uso-wip-a b", "zfs destroy -r $p[1]/share-uso-wip-c", "zfs destroy $p[1]"], "0a1b2c3d\n", true],
+        [$e, $log, (string) @file_get_contents("$tmp/keep/new"), is_file("$tmp/keep/id")], $out);
+    unlink("$tmp/busy");
+    [$e, $out, $log] = $undo('states-partner.sh', 'undo_pt_anew');
+    $again = $undo('states-partner.sh', 'undo_pt_anew');
+    same('undo PT-ANEW: … the next one removes it and forgets the id; a third asks nothing there', [0, 'zfs destroy ' . $p[0], [false, false], [0, ['pt_back PT-ANEW']]],
+        [$e, $log[3] ?? null, [is_file("$tmp/keep/new"), is_file("$tmp/keep/id")], [$again[0], $again[2]]], $out);
+
+    $rest = ['there caretaker.usonet_leave', 'wait 120', 'left'];
+    $got = [];
+    foreach ($bad as $id) {
+        $put('un-pair.id', $id);
+        [$e, $out, $log] = $undo('states-usonet.sh', 'undo_un_paired');
+        $got[] = [$e, str_contains($out, 'is no partnership\'s id'), $log, $hit()];
+    }
+    same('undo UN-PAIRED: what is no id - nothing destroyed, no partnership ended, but both servers leave the lab\'s network; the undo fails', array_fill(0, count($bad), [1, true, $rest, []]), $got);
+    $put('un-pair.id', '0a1b2c3d');
+    [$e, $out, $log] = $undo('states-usonet.sh', 'undo_un_paired');
+    same('undo UN-PAIRED: an id - its copies there, the partnership on both sides, the network', [0, ["ssh zfs destroy -r $p[0]", "zfs destroy -r $p[0]", 'here caretaker.partner_end', 'there caretaker.partner_end', ...$rest]], [$e, $log], $out);
+    exec('rm -rf ' . escapeshellarg($tmp));
+}
+
 /** The scenarios' runner looks how full the test server's pools are before anything on it is touched (from 80 % Ms. Moverelli moves the base's young files too) */
 function testScenarioPoolFull(): void
 {
@@ -79449,7 +79518,7 @@ $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlan
                        'testFanboyLookReverse', 'testFanboyLookDash', 'testFanboyLookKeys', 'testFanboyLookGap', 'testFanboyLookTipAir', 'testFanboyZoneStacks', 'testFanboyChipTable', 'testFanboyChipRead', 'testFanboyChipState', 'testFanboyChipReport', 'testFanboyChipRisk', 'testFanboyNoFanChip', 'testFanboyTempsMissing', 'testFanboyDoctor', 'testFanboyUsbStick', 'testFanboyCurveFloorKinds', 'testFanboyCurvePush'],
           'alwayson' => ['testAlwaysOnStopWhy', 'testAlwaysOnBackCheck', 'testAlwaysOnMissedRuns', 'testAlwaysOnHoldBarred', 'testAlwaysOnHoldJudge', 'testAlwaysOnHoldLook', 'testAlwaysOnMirror', 'testAlwaysOnAgentKeeps', 'testAlwaysOnRamJob', 'testAlwaysOnControlRam', 'testAlwaysOnControlProc', 'testAlwaysOnSaveReachesControl', 'testAlwaysOnLaunch', 'testAlwaysOnReleaseSteps', 'testAlwaysOnNight', 'testAlwaysOnHandBack', 'testAlwaysOnUnknown', 'testAlwaysOnThroughStop', 'testAlwaysOnBoot', 'testAlwaysOnStoppedView'],
           'parts' => ['testPartsFaults', 'testPartsNotStopped', 'testPartsLoss', 'testPartsKept', 'testPartsWhole', 'testPartsVmOff', 'testPartsTaken', 'testPartsInstead', 'testPartsRoot', 'testPartsCopyStays', 'testPartsDoubt', 'testPartsSleep', 'testPartsCopy', 'testPartsAccept', 'testPartsSetup', 'testPartsOffice', 'testPartsUnheld', 'testPartsNet', 'testPartsFortyNights'],
-          'tools' => ['testReleaseHashes', 'testReleaseState', 'testReleaseClicksRetry', 'testReleaseGdbAssets', 'testScenarioToolsSafe', 'testScenarioAsides', 'testScenarioPoolFull']];
+          'tools' => ['testReleaseHashes', 'testReleaseState', 'testReleaseClicksRetry', 'testReleaseGdbAssets', 'testScenarioToolsSafe', 'testScenarioAsides', 'testScenarioUndoIds', 'testScenarioPoolFull']];
 // php tests/run.php [<part>|<test> …] — no name: everything; else every named part and test, each once, in the order of
 // $parts (a part names its tests); one sum at the end. A name nobody knows: said, exit 2, nothing run.
 $only = array_values(array_unique(array_slice($argv, 1)));
