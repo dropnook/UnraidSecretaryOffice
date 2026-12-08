@@ -5,7 +5,8 @@
 #        unit (share, app, VM, flash) and night, a reflink clone of the last one with tonight's changes in it; retention,
 #        guards, missed files, suspicious losses, a full, pulled or stalled disk: its header. cleanup ends its writers
 #        before the disk is let go (files_stop). --target-forget=<id>: the states of a unit nobody backs up any more
-#        deleted, on the user's word. Without Kopia tonight the apps' and VMs' Kopia sources are not put together.
+#        deleted, on the user's word. --part-accept=empty:<folder>: emptied on purpose. Without Kopia tonight the apps' and
+#        VMs' Kopia sources are not put together.
 #   2.92 The ground for unencrypted copies on a USB disk (kind usb, mode files; lib/common.sh section 14) - nothing writes
 #        them yet: targets.ini knows such a target by fs_uuid and folder (pool_guid is gone), its units are planned without
 #        Kopia and without Docker (copies_any), a run without Kopia (--no-kopia) leaves it in, and the phase loop gives it

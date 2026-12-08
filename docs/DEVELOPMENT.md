@@ -1862,7 +1862,7 @@ The same thing has the same word on every desk and text; grammar follows the wor
     what was half deleted, the retention, and only then the room → the units (the place, flash, apps, VMs, shares; the smallest first) →
     `states.json` → `files_let_go` (one last sync, `target_end`, the session closed). `files_stop` (backup.sh `cleanup`) ends its
     writers and does the same. **One unit:** the source's guard → `cp -a --no-preserve=links --reflink=always` of the base into `.uso/neu` → `sync -f` →
-    3 s → one rsync over all layers (`FL_RS`) → the guard again → what was missed put back → suspicion → commit.
+    3 s → one rsync over all layers (`FL_RS`, up to three passes: `files_pass`) → the guard again → what was missed put back → suspicion → commit.
   * **Never break:** no writer gets a dated path (cp and rsync write into `.uso/neu`, rm into `.uso/weg-…`; a dated folder is only ever renamed).
     `sync -f` says a lost write ONCE: never tried again, a failed one = no checkpoint, no commit, the end of the step. Never a global
     `sync`. The engine's own shell never touches the disk: questions through `files_do` (a limit), whatever writes or syncs through `files_write` (`ub_left_wait`:
@@ -1875,7 +1875,21 @@ The same thing has the same word on every desk and text; grammar follows the wor
     mounted in a share is an empty folder in what the copy reads, and rsync copies that without a word. Asked of the mount table, `btrfs subvolume list` and `zfs list`, not of the inventory. A share:
     the folder is named in `missed` with `why`, its last copy is put back into every new state (so the retention can't take it). An app or a VM: no new state, `not_in_snapshot`; a share whose own dataset is
     locked too (with files before: held, `empty`). No hole: what the inventory mounted, an empty one, read-only subvolumes (other tools' snapshots), Docker's own folder (`docker.cfg`), overlay and RAM mounts, `exclude_dataset`, what an ignore rule leaves out (rsync
-    itself is asked). Not seen: `canmount=noauto` that is not mounted, a pool with a filesystem the inventory doesn't know (exFAT, NTFS). A pool that held a part and is no longer assigned: with one file fewer a suspicion (`disk`).
+    itself is asked). Not seen: `canmount=noauto` that is not mounted, a pool with a filesystem the inventory doesn't know (exFAT, NTFS).
+  * **What is missing tonight holds the unit** (no new state, said): two questions. `files_part` asks `lib/parts.sh` (engine 2.87: `PM_STATE`, `PART_SHARE`, `PART_ITEM`, `PART_NAME`, `PART_OK`) — its
+    memory, its message, its «That's intended…»; nothing of that is kept here a second time. `files_disks_there`: every disk or pool Unraid has assigned, that is not mounted and that the share MAY use by its
+    settings (`files_disk_may`), whether a file of it was ever seen there or not: the mover can have brought one yesterday. Only while `parts.sh` has no memory (`files_parts` false) the last state's `bases` speak:
+    not mounted = held, no longer assigned and one file fewer = a suspicion (`disk`).
+  * **rsync's «IO error encountered, skipping file deletion»:** a folder that can't be listed stops ALL deleting. For a share a second pass with `--ignore-errors` deletes; what it did not see is known by
+    name and put back from the state before (`missed`). Still not deleted: no state (`not_deleted`). In the folder that can't be listed itself everything stays as in the base, also what a new ignore rule names.
+  * **After an unclean end nothing written is believed.** Not only the states of that run (`doubt`), also its unfinished copy: its run stands in `session.json`'s `unclean`, and `files_continue` marks every file
+    written into it since it was begun (`copy_from`), not since the last checkpoint — a checkpoint says «clean» only about what a working disk was asked. The base in doubt as well: dropped, begun anew.
+  * **A unit that doesn't fit never stops the ones behind it** (`files_no_room`): its unfinished copy goes (a first one only when there are other units), the room is asked again, the next unit follows. `target_files_no_room`
+    names it, what it needs (an upper bound: the changed files in full) and what is free. `state/target-<id>/noroom.json` `{<unit>: {need, free, at}}`: tried again when it needs less, with a tenth more room, or after a week
+    (`UB_FILES_RETRY`) — not filled to the limit every night. Only a disk that is short without it ends the step (`TGT_OK = full`, `target_full`).
+  * **Emptied on purpose:** `backup.sh --part-accept=empty:<share or share/folder>` (`--part-undo=empty:…` takes it back), the same option as for `parts.sh`'s keys; one line of JSON, `{ok: true, key, name}` or `{ok: false, why}` (`key`, `busy`,
+    `no_settings`, `not_missing`, `write`). Only for what a disk's last run held as `empty` (the path is `last.value` in `states.json`) and that is still empty. Kept in `state/meant-empty.json` `{v: 1, paths: {<path>: time}}` (`parts.sh` drops keys it
+    doesn't know). The empty state is then made; of a share it carries `confirmed` with its own `seq`, so the older states age as ever. Over by itself once something is in the folder again (`files_meant_look`, every real run; a sleeping disk isn't woken).
   * **A full disk must still delete:** XFS without a free block refuses the rename a delete begins with (measured: at 120 KB free). `<mount>/.uso-reserve`
     (16 MB) is made by every run with room; `files_rename` removes it when a rename says «No space left» and tries once more. `files_free` takes its 16 MB off while it
     isn't there: the room is the same number with it and without it. Ours is only a plain file of exactly that size (empty or without its blocks: made again); a link, a folder
@@ -1886,6 +1900,7 @@ The same thing has the same word on every desk and text; grammar follows the wor
   * **A state's record** `<unit>/.uso/<YYYY-MM-DD_HHMM>.json` (one line): `{v: 1, state, seq, unit: {kind: share|app|vm|flash, name, place: bool}, run, started, copy_from,
     finished, source_time, engine, base: state|null, files, bytes, parts: [rel], empty: [rel], bases: [disk or pool], missed: [{path, from: state|null, dir?: true, escaped?: true, why?: subvolume|dataset|mount}],
     vanished: n, live: [rel], suspect: null | {why: [files|bytes|vm_disk|disk], against, files: [before, now], bytes: [before, now], disks: [rel]}, confirmed: seq|null, server_id, complete: true}`.
+    `suspect`: `files` = fewer than half and at least 1000 gone; `bytes` = less than half and at least 100 MB gone (`UB_FILES_LOST`).
     Times are epoch seconds; `source_time` is when the snapshots were made. `parts` = an app's or a VM's folders and its package, as `<share>/<path>`; `empty` = those
     that are empty in the source. `missed`: not readable that night — `from` names the state its content really comes from, null = it isn't there.
     `escaped`: bytes that are no text stand as `\#ooo`. **A dated folder counts only with a valid record** (`good` in `UB_FILES_JUDGE`, the one definition: the reader asks
@@ -1893,9 +1908,9 @@ The same thing has the same word on every desk and text; grammar follows the wor
     **Order is `seq`, never the name** (a night with a wrong clock). `.uso/neu.json`: `{v, phase: clone|copy, base, run, seq, started, copy_from, checkpoint, clean, tries, server_id}`.
   * **On the server, `state/target-<id>/`** (0600, written beside and renamed): `states.json` = what is on the disk, for the pages while it lies in a drawer: `{v: 1, id, fs_uuid, folder, server_id,
     run, time, size, free, keep, odd: n, others: [folders of other servers on it], units: [{dir, kind, name, place, current: bool (still backed up), newest, confirmed,
-    missed: [the newest state's, as above], unclear: [names], unfinished: null | {since, tries}, last: null | {run, result: ok|held|failed, code, value},
+    missed: [the newest state's, as above], unclear: [names], unfinished: null | {since, tries}, last: null | {run, result: ok|held|failed, code, value, free? (only with `no_room`: `value` = what it needs, "" = not to be told)},
     states: [newest first: {state, seq, run, finished, source_time, files, bytes, missed: n, vanished, live, suspect, open, frozen, doubt}]}]}`.
-    `session.json {v, fs_uuid, run, open, unclean: [runs]}`: still open at the next begin = that run's states are in doubt, what they wrote is compared by content.
+    `session.json {v, fs_uuid, run, open, unclean: [runs]}`: still open at the next begin = that run's states and its unfinished copies are in doubt, what they wrote is compared by content.
     `told.json` (when a loss was last said; again after a week).
     **`confirm.json` is the OFFICE's, the engine only reads it:** `{v: 1, units: {"Shares/Fotos": <seq>}}` — «that loss is right», for every loss up to that state's `seq`. Until then
     the states before it are `frozen`: no retention takes them — nor the first and the last state with an open loss (`UB_FILES_JUDGE`): only they say that something is frozen.
@@ -1904,11 +1919,11 @@ The same thing has the same word on every desk and text; grammar follows the wor
     `state/target-<id>/forget.json`: `{v: 1, id, unit, folder, state: running|done|failed, why, states, left, free_before, free_after, started, finished}`; the same with `ok` as one line
     of JSON on stdout. `why`: `busy`, `target`, `no_settings`, `unit`, `folder`, `still_backed_up`, `unknown`, `left` (dated folders without a valid record stay), `yanked`, `disk_error`, `array_stopping`, `stopped`.
   * **Codes whose words are still to be written (F6; until then the engine's English shows):** errors `target_files_held {id, name, unit, why, value}` — why `not_mounted`, `disks_unknown`,
-    `disk_missing`, `empty`, `no_parts`, `part_missing`, `source_changed`, `rule`, `odd`, `other_name`, `writer`; `target_files_incomplete {…the same}` — why `stopped`, `changed`,
-    `sync`, `stuck`, `unreadable`, `unreadable_many`, `not_in_snapshot`, `vanished`, `rsync`, `disk`, `compare`, `clone`, `drop`, `folder`, `record`, `mark`, `links`, `putback`, `name`, `commit`
-    (in `states.json`'s `last.code` also `yanked` and `full`, said once for the disk by `target_yanked` and `target_full`);
-    `target_files_sync {id, name}`. Warnings `target_files_missed {id, name, unit, state, n, path}`, `target_files_suspect {id, name, unit, state, was, files_before, files,
-    bytes_before, bytes, frozen}`, `target_full` with `mode=files` and `gone`, `frozen` (what could go).
+    `disk_missing`, `empty`, `no_parts`, `part_missing`, `source_changed`, `rule`, `odd`, `other_name`, `stage`, `writer` (`part_missing` from `parts.sh` stands only in `states.json`: the run has said it); `target_files_incomplete {…the same}` — why `stopped`, `changed`,
+    `sync`, `stuck`, `unreadable`, `unreadable_many`, `not_in_snapshot`, `not_deleted`, `vanished`, `room`, `rsync`, `disk`, `compare`, `clone`, `drop`, `folder`, `record`, `mark`, `links`, `putback`, `name`, `commit`
+    (in `states.json`'s `last.code` also `yanked`, said once for the disk by `target_yanked`, and `no_room`);
+    `target_files_no_room {id, name, unit, need, free, room, gone, frozen}` (bytes; `gone`, `frozen`: units that could go); `target_files_sync {id, name}`. Warnings `target_files_missed {id, name, unit, state, n, path}`, `target_files_suspect {id, name, unit, state, was, files_before, files,
+    bytes_before, bytes, frozen}`, `target_files_undeleted {id, name, unit}` (something old can't be deleted), `target_full` with `mode=files` and `gone`, `frozen` (what could go).
   * **A slow, stalled, cloned or still used disk** (both modes; engine `ub_left_wait`, `target_unmount`, `target_released`, `target_twins`; office
     `targetRunMoving()`, `targetUnmount()`, `targetReleased()`, `targetTwins()`; `testUsbFilesStalled`, `testUsbFilesOffice`):
     * **«Moves»** = another value in the COMPLETED counters of the partition's and its disk's `/sys/class/block/<x>/stat`: requests and sectors read, written,
