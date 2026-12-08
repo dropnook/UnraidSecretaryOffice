@@ -80863,20 +80863,20 @@ SH);
     $settings('yes');
     $repos('aaaa000011112222', 'bbbb000011112222');
     $targets($one);
-    @mkdir("$m/UnraidSecretaryOffice/extra");
-    file_put_contents("$m/UnraidSecretaryOffice/extra/x", 'x');
-    file_put_contents("$fake/zfs.txt", $zfs . "maple/UnraidSecretaryOffice/extra\t$m/UnraidSecretaryOffice/extra\ton\t99\t1000\t-\n");
-    $knob('mounts-more', "maple/UnraidSecretaryOffice/extra $m/UnraidSecretaryOffice/extra zfs rw 0 0\n");
+    @mkdir("$mnt/maple/UnraidSecretaryOffice/extra");
+    file_put_contents("$mnt/maple/UnraidSecretaryOffice/extra/x", 'x');
+    file_put_contents("$fake/zfs.txt", $zfs . "maple/UnraidSecretaryOffice/extra\t$mnt/maple/UnraidSecretaryOffice/extra\ton\t99\t1000\t-\n");
+    $knob('mounts-more', "maple/UnraidSecretaryOffice/extra $mnt/maple/UnraidSecretaryOffice/extra zfs rw 0 0\n");
     $run();
     $whole = $sorted($uploads());
     $knob('mounts-more', null);
-    unlink("$m/UnraidSecretaryOffice/extra/x");
+    unlink("$mnt/maple/UnraidSecretaryOffice/extra/x");
     [, $out] = $run();
     same('targets: a part of the backup place\'s share is missing - an extra target doesn\'t get the place either (its good states stay the newest), the rest goes on; said',
         [['kopia main /uso/appdata', 'kopia uso-1a2b3c4d /uso/UnraidSecretaryOffice', 'kopia uso-1a2b3c4d /uso/appdata'], ['kopia main /uso/appdata', 'kopia uso-1a2b3c4d /uso/appdata'], 1],
         [$whole, $sorted($uploads()), count(array_filter($status()['warning_items'] ?? [], fn ($w) => str_starts_with((string) $w['code'], 'part_')))], $out . $log());
     file_put_contents("$fake/zfs.txt", $zfs);
-    rmdir("$m/UnraidSecretaryOffice/extra");
+    rmdir("$mnt/maple/UnraidSecretaryOffice/extra");
     @unlink("$data/state/parts.json");
     // ... and a source without a single file: the same one on «main» and on the target, one warning
     $stamp = date('Ymd-Hi', intdiv(testsClockNow($clock), 60) * 60 + 60);
