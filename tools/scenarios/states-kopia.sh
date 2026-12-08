@@ -298,11 +298,12 @@ kopia_orphans_make() {
     say "kopia_orphans_make: old sources ${ST_KOPIA_ORPHANS[*]} (one snapshot each)"
 }
 kopia_orphans_remove() {
-    local dir s src rc=0; dir=$(_st_dir "$1")
+    local dir s src srcs rc=0; dir=$(_st_dir "$1")
     [[ -f $dir/kopia.orphans ]] || return 0
-    while read -r s; do
+    while IFS= read -r s; do
         [[ -z $s ]] && continue
-        for src in $(_st_kx snapshot list --all --json 2>/dev/null | jq -r --arg p "$s" '[.[].source | select(.path == $p) | "\(.userName)@\(.host):\(.path)"] | unique[]'); do
+        mapfile -t srcs < <(_st_kx snapshot list --all --json 2>/dev/null | jq -r --arg p "$s" '[.[].source | select(.path == $p) | "\(.userName)@\(.host):\(.path)"] | unique[]')
+        for src in "${srcs[@]}"; do
             _st_kx snapshot delete --all-snapshots-for-source "$src" --delete >/dev/null 2>&1 || rc=1
         done
     done < "$dir/kopia.orphans"

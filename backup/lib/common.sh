@@ -26,7 +26,7 @@
 
 # shellcheck disable=SC2034   # many variables are only used in the scripts
 
-UB_VERSION="2.87"
+UB_VERSION="2.87.1"
 UB_NAME="unraid-backup"
 UB_USER_SCRIPT="unraid-secretary-office_backup"   # the User Scripts entry setup.sh offers outside the plugin (was unraid-backup)
 # What the office creates in numbers is named uso-... (Unraid Secretary Office); places keep the long
@@ -850,7 +850,7 @@ matches_any() { # matches_any <value> <glob...>
 
 # --- Mount table -----------------------------------------------------------
 declare -ga MT_TARGET=() MT_SOURCE=() MT_FSTYPE=() MT_OPTS=()
-declare -gA MT_SET=()
+declare -gA MT_SET=() MT_ZFS=()     # target -> its last mount's index; target -> the datasets mounted right there, one per line, whatever lies on top
 # Test helper: UB_TEST_FSMAP = file with lines "target type source"; overrides
 # type and source of these mounts (trial run without real ZFS/btrfs)
 declare -gA _FSMAP_T=() _FSMAP_S=()
@@ -858,16 +858,20 @@ if [[ -n "${UB_TEST_FSMAP:-}" && -r "${UB_TEST_FSMAP}" ]]; then
     while read -r _a _b _c; do [[ -n "$_a" ]] && { _FSMAP_T[$_a]="$_b"; _FSMAP_S[$_a]="$_c"; }; done <"$UB_TEST_FSMAP"
 fi
 mounts_load() {
-    MT_TARGET=(); MT_SOURCE=(); MT_FSTYPE=(); MT_OPTS=(); MT_SET=()
+    MT_TARGET=(); MT_SOURCE=(); MT_FSTYPE=(); MT_OPTS=(); MT_SET=(); MT_ZFS=()
     local src tgt fs opts rest MI
     while read -r src tgt fs opts rest; do
         mi_unescape "$src"; src="$MI"
         mi_unescape "$tgt"; tgt="$MI"
         if [[ -n "${_FSMAP_T[$tgt]:-}" ]]; then fs="${_FSMAP_T[$tgt]}"; src="${_FSMAP_S[$tgt]}"; fi
         MT_SET[$tgt]=${#MT_TARGET[@]}
+        [[ "$fs" == "zfs" ]] && MT_ZFS[$tgt]+="$src"$'\n'
         MT_SOURCE+=( "$src" ); MT_TARGET+=( "$tgt" ); MT_FSTYPE+=( "$fs" ); MT_OPTS+=( "$opts" )
     done <"$UB_MOUNTS_FILE"
 }
+
+# mounted_at <dataset> <path>  -> 0 when that very dataset is mounted right there (something else may lie on top)
+mounted_at() { [[ $'\n'"${MT_ZFS[$2]:-}" == *$'\n'"$1"$'\n'* ]]; }
 
 # mount_of <path>  -> MO_IDX = index of the mount the path lies on
 MO_IDX=-1
@@ -1049,7 +1053,7 @@ inv_scan() {
                     [[ "$cmp" == "$p/"* ]] || continue
                     [[ "${ZDS_CAN[$ds]}" == "on" ]] || continue
                     [[ "${ZDS_KEY[$ds]}" == "unavailable" ]] && continue
-                    [[ -n "${MT_SET[$cmp]+x}" ]] || continue      # not mounted
+                    mounted_at "$ds" "$cmp" || continue           # not mounted (2.87: itself - not a copy whose mount point is the original's)
                     INV_CHILDREN[$s]+="$b|$ds|$cmp"$'\n'
                     refsum+=$(( ${ZDS_REF[$ds]:-0} ))
                     anychild=1
@@ -1696,13 +1700,13 @@ plan_build() {
     local -A seen_b=() seen_ds=()
     local -a excl
     # VMs with datasets of their own: left out (mode = off) or kept by their own retention
-    local -A vm_excl=() vm_ret=() vm_on=()
+    local -A vm_excl=() vm_ret=()
     local vn
-    local -a out=() out_mp=() vm_mp=()
+    local -a out=() out_mp=()
     for vn in "${VM_NAMES[@]}"; do
         while IFS= read -r ds; do
             [[ -z "$ds" ]] && continue
-            if [[ "$(vm_mode "$vn")" == "off" ]]; then vm_excl[$ds]=1; else vm_on[$ds]=1; fi
+            [[ "$(vm_mode "$vn")" == "off" ]] && vm_excl[$ds]=1
             [[ -n "$(cfg "vm|$vn|retention")" ]] && vm_ret[$ds]="$(cfg "vm|$vn|retention")"
         done <<<"${VM_OWN_DS[$vn]:-}"
     done
@@ -1734,22 +1738,19 @@ plan_build() {
         done <<<"${INV_LOCS[$s]}"
         # left out on purpose: what the user said, a VM set to off with a dataset of its own, Ms. Dustdevil's storeroom (datasets put
         # away as <storeroom>-<stamp>-<name>: .UnraidSecretaryOffice-trash, hidden since 2.36, and its old name) - and, since 2.87,
-        # everything inside such a one, by its name and by where it is mounted: the share's snapshot has no place for it. Never the
-        # dataset of a VM that is backed up, inside the one of a VM that isn't
-        out=( "${excl[@]}" ); out_mp=(); vm_mp=()
+        # everything inside such a one, by its name and by where it is mounted: the share's snapshot has no place for it. Not what is
+        # inside a VM's dataset: that can be the pool's root (domains a plain folder there), and then the whole pool is inside. It
+        # keeps its local snapshot, with a warning when the share goes up without it (backup.sh child_in_gap)
+        out=( "${excl[@]}" ); out_mp=()
         while IFS='|' read -r b ds mp; do
             [[ -n "$ds" ]] || continue
             if in_list "$ds" "${excl[@]}" || _in_storeroom "$ds"; then out+=( "$ds" ); out_mp+=( "$mp" )
-            elif [[ -n "${vm_excl[$ds]:-}" ]]; then vm_mp+=( "$mp" )
-            else continue; fi
+            elif [[ -z "${vm_excl[$ds]:-}" ]]; then continue; fi
             PLAN_EXCL[$ds]=1
         done <<<"${INV_CHILDREN[$s]}"
         while IFS='|' read -r b ds mp; do
             [[ -n "$ds" && -z "${PLAN_EXCL[$ds]:-}" ]] || continue
-            if _parent_excluded "$ds" "${out[@]}" || _parent_excluded "$mp" "${out_mp[@]}" \
-               || { [[ -z "${vm_on[$ds]:-}" ]] && { _parent_excluded "$ds" "${!vm_excl[@]}" || _parent_excluded "$mp" "${vm_mp[@]}"; }; }; then
-                PLAN_EXCL[$ds]=1; continue
-            fi
+            if _parent_excluded "$ds" "${out[@]}" || _parent_excluded "$mp" "${out_mp[@]}"; then PLAN_EXCL[$ds]=1; continue; fi
             if [[ -z "${seen_ds[$ds]:-}" ]]; then seen_ds[$ds]=1; PLAN_ZFS+=( "$ds" ); PLAN_ZFS_RET[$ds]="$ret"
             else PLAN_ZFS_RET[$ds]="$(_ret_max "${PLAN_ZFS_RET[$ds]}" "$ret")"; fi
         done <<<"${INV_CHILDREN[$s]}"

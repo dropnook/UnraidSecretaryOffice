@@ -84,6 +84,11 @@ lists run it after every other one, the higher `n` the later (R22: 9, the last),
 (run.sh and run-local.sh alike); `--only` keeps the order given. Today: M19 pending (1), B49 let-go (2), B43 clock back
 (3), the clock-ahead cells year roll and both DST cells (4), B39's 6 h of silence (5), R22 (9).
 
+**A full pool.** `run.sh` doesn't start on a server where more than 70 % of a pool is used (`pool-full.sh`): from 80 % Ms.
+Moverelli's fill rule moves the base's young files too, and scenarios get red for the wrong reason. Mostly it is what
+base.sh set aside: `base.sh --prune --dry`, then without `--dry` (the newest 3 of each kind stay; `asides.sh` removes only
+what has exactly the form base.sh makes and says what it refused).
+
 ## Self-test
 
 `flock -o /tmp/uso-scenarios.lock bash tools/scenarios/lib.sh --self-test` — makes a `uso-wip-h1-st` share (files on the

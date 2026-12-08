@@ -219,11 +219,10 @@ pt_drop_received() {
     local share=$1
     [[ $share == uso-wip-* ]] || { say "pt_drop_received: only a uso-wip-* share's copies, not $share"; return 1; }
     pt_in "bash -s -- $(printf %q "share-$share")" <<'EOF'
-for top in $(zfs list -H -o name | grep -E '/UnraidSecretaryOffice-partners$'); do
-    for pair in $(zfs list -H -d 1 -o name "$top" | sed 1d); do
-        zfs list -H "$pair/$1" >/dev/null 2>&1 || continue
-        zfs destroy -r "$pair/$1" && echo "destroyed $pair/$1"
-    done
+mapfile -t pairs < <(zfs list -H -o name | grep -E '^[^/]+/UnraidSecretaryOffice-partners/[0-9a-f]{8}$')
+for pair in "${pairs[@]}"; do
+    zfs list -H "$pair/$1" >/dev/null 2>&1 || continue
+    zfs destroy -r "$pair/$1" && echo "destroyed $pair/$1"
 done
 EOF
 }
@@ -353,9 +352,12 @@ undo_pt_anew() {
         # what the new pairing received there: only scratch units (a base has none under a new id), then its empty parent
         pt_in "bash -s -- $new" <<'EOF' || rc=1
 new=$1
-for p in $(zfs list -H -o name | grep -E "/UnraidSecretaryOffice-partners/$new\$"); do
-    for u in $(zfs list -H -d 1 -o name "$p" | sed 1d); do
-        [[ ${u##*/} == share-uso-wip-* ]] || { echo "left $u: not a scratch unit"; exit 1; }
+[[ $new =~ ^[0-9a-f]{8}$ ]] || { echo "«$new» is no partnership's id - nothing removed"; exit 1; }
+mapfile -t ps < <(zfs list -H -o name | grep -E "^[^/]+/UnraidSecretaryOffice-partners/$new\$")
+for p in "${ps[@]}"; do
+    mapfile -t us < <(zfs list -H -d 1 -o name "$p" | sed 1d)      # a unit's name can have blanks
+    for u in "${us[@]}"; do
+        [[ $u == "$p"/share-uso-wip-* ]] || { echo "left $u: not a scratch unit"; exit 1; }
         zfs destroy -r "$u" && echo "destroyed $u"
     done
     zfs destroy "$p" && echo "destroyed $p"

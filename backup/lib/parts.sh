@@ -35,7 +35,8 @@
 # another pool or disk and the old one taken out before a run saw it empty: held, one click - that some of them lie elsewhere
 # proves nothing about the others (a mover stopped half-way, a restore going on look the same), and a wrong yes costs every
 # good state.
-# Nor a copy made with zfs send that stays unmounted or locked, once it is sure and as long as its original is mounted (parts_copy).
+# Nor a copy made with zfs send that stays unmounted or locked, once it is sure and as long as its original is mounted (parts_copy),
+# nor any dataset at whose mount point another one is mounted that belongs there (PARTS_AT: a copy of the whole pool has the original's).
 #
 # The notes always count, also when the settings came to another server: there a missing pool is a rescue, the very moment the
 # earlier states are needed. It costs one click per pool or disk the new server doesn't have.
@@ -60,6 +61,8 @@ declare -gA PART_SRC=()                     # key -> lines: the names of what is
 declare -gA PART_PKG=()                     # app package folder -> key: stays as it was
 declare -gA PARTS_COPY=()                   # guid of an unmounted dataset that is a copy -> guid of its original (parts_copy)
 declare -gA PARTS_ON=()                     # datasets mounted now (parts_unmounted)
+declare -gA PARTS_AT=()                     # mount points with the dataset they belong to mounted: nothing is missing there
+declare -gA PARTS_LEFT=()                   # datasets not mounted whose mount point is one of those (a copy): nothing to wait for
 
 # parts_load -> the memory into PM_*; PM_STATE
 PARTS_READ_JQ='
@@ -190,14 +193,18 @@ parts_renamed() {
     return 1
 }
 
-# parts_unmounted -> PART_AWAY: every dataset with a place below /mnt that isn't mounted (the kernel's table; one zfs call, inv_scan's)
+# parts_unmounted -> PART_AWAY: every dataset with a place below /mnt that isn't mounted (the kernel's table; one zfs call, inv_scan's),
+#   unless another one is mounted there that has this mount point too (PARTS_LEFT). Not for a tmpfs or a bind of some folder there:
+#   below it the dataset's content still isn't there
 parts_unmounted() {
     local i ds
-    PART_AWAY=(); PARTS_ON=()
+    PART_AWAY=(); PARTS_ON=(); PARTS_AT=(); PARTS_LEFT=()
     (( ${#ZDS_MP[@]} )) || return 0
     for i in "${!MT_SOURCE[@]}"; do [[ "${MT_FSTYPE[$i]}" == "zfs" ]] && PARTS_ON[${MT_SOURCE[$i]}]=1; done
+    for ds in "${!ZDS_MP[@]}"; do [[ "${ZDS_MP[$ds]}" == "$UB_MNT"/* ]] && mounted_at "$ds" "${ZDS_MP[$ds]}" && PARTS_AT[${ZDS_MP[$ds]}]=1; done
     for ds in "${!ZDS_MP[@]}"; do
-        [[ "${ZDS_MP[$ds]}" == "$UB_MNT"/* && "${ZDS_CAN[$ds]}" != "off" && -z "${PARTS_ON[$ds]:-}" ]] && PART_AWAY[$ds]="${ZDS_MP[$ds]}"
+        [[ "${ZDS_MP[$ds]}" == "$UB_MNT"/* && "${ZDS_CAN[$ds]}" != "off" && -z "${PARTS_ON[$ds]:-}" ]] || continue
+        if [[ -n "${PARTS_AT[${ZDS_MP[$ds]}]:-}" ]]; then PARTS_LEFT[$ds]=1; else PART_AWAY[$ds]="${ZDS_MP[$ds]}"; fi
     done
     return 0
 }
@@ -227,15 +234,13 @@ parts_below() {
 # parts_data_away -> 0 when the engine's data folder belongs on a dataset that isn't mounted (no settings.ini there): a new,
 #   empty one below it would be hidden later. PART_BELOW: the dataset
 parts_data_away() {
-    local n mp can a b t
-    local -A on=()
+    local n mp can
+    local -A ZDS_MP=() ZDS_CAN=()        # parts_unmounted's, only here: no inventory yet
     [[ -e "$UB_SETTINGS" || "$UB_DATA" != "$UB_MNT"/* ]] && return 1
     command -v zfs >/dev/null 2>&1 || return 1
-    while read -r a b t _; do [[ "$t" == "zfs" ]] && { mi_unescape "$a"; on[$MI]=1; }; done <"$UB_MOUNTS_FILE"
-    PART_AWAY=()
-    while IFS=$'\t' read -r n mp can; do
-        [[ -n "$n" && "$mp" == "$UB_MNT"/* && "$can" != "off" && -z "${on[$n]:-}" ]] && PART_AWAY[$n]="$mp"
-    done < <(zfs list -H -t filesystem -o name,mountpoint,canmount 2>/dev/null)
+    mounts_load
+    while IFS=$'\t' read -r n mp can; do [[ -n "$n" ]] && { ZDS_MP[$n]="$mp"; ZDS_CAN[$n]="$can"; }; done < <(zfs list -H -t filesystem -o name,mountpoint,canmount 2>/dev/null)
+    parts_unmounted
     parts_below "$UB_DATA"
 }
 
@@ -293,13 +298,14 @@ parts_add() { # parts_add <key> <kind> <why> <name> <share> <base> <folder>
     PART_IN[$1]+="$5"$'\x1f'"$6"$'\x1f'"$7"$'\n'
 }
 
-# parts_vm_off (parts_look's own: s, b, rel, off, vmon) -> 0 when it is, or lies inside, the folder of a VM that isn't backed up, and
-#   no VM that is has a disk in it
+# parts_vm_off (parts_look's own: s, b, rel, off, offds, vmon) -> 0 when it is the folder of a VM that isn't backed up, or lies inside a
+#   dataset that is (a plain folder holds nothing back: what is in it is backed up as ever) - and no VM that is has a disk in it
 parts_vm_off() {
-    local f="$rel" x
+    local f="$rel" x p
     for x in "${vmon[@]}"; do [[ "$x" == "$s/$rel/"* ]] && return 1; done
     while [[ -n "$f" ]]; do
-        [[ -n "${off[${INV_BASE_PATH[$b]}/$s/$f]:-}" || -n "${off[$UB_MNT/user/$s/$f]:-}" ]] && return 0
+        p="${INV_BASE_PATH[$b]}/$s/$f"
+        [[ ( -n "${off[$p]:-}" || -n "${off[$UB_MNT/user/$s/$f]:-}" ) && ( "$f" == "$rel" || -n "${offds[$p]:-}" ) ]] && return 0
         [[ "$f" == */* ]] && f="${f%/*}" || f=""
     done
     return 1
@@ -310,7 +316,7 @@ parts_vm_off() {
 parts_look() {
     local s b k ds l p g id src why t n f sh rel top cover own on
     local -a paths=() excl=() locs=() keys=() vmon=()
-    local -A cand=() off=() md=() dg=() have=() pool=()
+    local -A cand=() off=() offds=() md=() dg=() have=() pool=()
     PART_LIST=(); PART_KIND=(); PART_WHY=(); PART_NAME=(); PART_IN=(); PART_OK=(); PART_DS=(); PART_SHARE=(); PART_ITEM=(); PART_SRC=(); PART_PKG=()
     PARTS_COPY=(); PARTS_ID=()
     parts_load
@@ -348,7 +354,8 @@ parts_look() {
     for g in "${!PM_DS[@]}"; do
         IFS=$'\x1f' read -r ds s rel on <<<"${PM_DS[$g]}"
         [[ -n "$on" && -n "${INV_BASE_PATH[$on]:-}" && -z "${have[$g]:-}" && -z "${pool[${ds%%/*}]:-}" ]] || continue
-        PART_AWAY[$ds]="${INV_BASE_PATH[$on]}/$s${rel:+/$rel}"; dg[$ds]="$g"
+        p="${INV_BASE_PATH[$on]}/$s${rel:+/$rel}"
+        [[ -n "${PARTS_AT[$p]:-}" ]] || { PART_AWAY[$ds]="$p"; dg[$ds]="$g"; }
     done
     if (( ${#PART_AWAY[@]} )); then
         for n in "${VM_NAMES[@]}"; do            # a VM left out of the snapshots: its folder, and what is inside, is nobody's loss
@@ -357,7 +364,9 @@ parts_look() {
                 [[ -n "$src" ]] && parts_split "$src" || continue
                 if [[ -n "$k" ]]; then off[${src%/*}]=1; else vmon+=( "$PR_S/$PR_R" ); fi
             done <<<"${VM_DISKS[$n]:-}"
+            [[ -n "$k" ]] && while IFS= read -r ds; do [[ -n "$ds" && -n "${ZDS_MP[$ds]:-}" ]] && { off[${ZDS_MP[$ds]}]=1; offds[${ZDS_MP[$ds]}]=1; }; done <<<"${VM_OWN_DS[$n]:-}"
         done
+        for ds in "${!PART_AWAY[@]}"; do offds[${PART_AWAY[$ds]}]=1; done       # not mounted: nobody knows whose it is
         for ds in "${!PART_AWAY[@]}"; do
             parts_split "${PART_AWAY[$ds]}" || continue
             s="$PR_S"; b="$PR_B"; rel="$PR_R"
@@ -401,7 +410,9 @@ parts_look() {
     for k in "${keys[@]}"; do
         while IFS=$'\x1f' read -r s b rel; do
             [[ -n "$s" ]] || continue
-            [[ "${PART_KIND[$k]}" == "ds" && -z "$rel" ]] && parts_unlist "$s" "$b"
+            # never when something is mounted there, nor once accepted when files lie there: that is the share now, else it would be in no plan
+            [[ "${PART_KIND[$k]}" == "ds" && -z "$rel" && -z "${MT_SET[${INV_BASE_PATH[$b]}/$s]+x}" ]] \
+                && { [[ -z "${PART_OK[$k]:-}" ]] || ! parts_instead "$s" "$b"; } && parts_unlist "$s" "$b"
             inv_has_share "$s" || { INV_SHARES+=( "$s" ); INV_LOCS[$s]=""; INV_CHILDREN[$s]=""; INV_NOTE[$s]=""; INV_ID[$s]=""; INV_GB[$s]=""; INV_BYTES[$s]=""
                                     INV_METHOD[$s]="none"; INV_LAYOUT[$s]="none"; }
         done <<<"${PART_IN[$k]}"
@@ -437,6 +448,13 @@ parts_look() {
     return 0
 }
 
+# parts_instead <share> <base> -> 0 when files lie in the folder at whose place the share's dataset isn't mounted; not known counts as yes.
+#   A pool that sleeps is asked only by a run that wakes it anyway
+parts_instead() {
+    ub_base_sleeps "$2" && { [[ "${UB_MODE:-}" != "backup" ]] || parts_skip "$2"; } && return 0
+    parts_files "$1" "$2"
+    (( $? != 1 ))
+}
 # parts_unlist <share> <base> - the share doesn't lie there now (its dataset isn't mounted, only the empty folder shows)
 parts_unlist() {
     local s="$1" b m rest out="" n=0 live=0
@@ -491,9 +509,11 @@ parts_names() {
 parts_text() {
     local n="${PART_NAME[$1]}" t
     local of; of="$(parts_names "$1")"
+    local copy=" Is it a copy or not needed? Click «That's intended…» on Mr. Backupsy's page."
+    [[ "${PART_KIND[$1]}" == "ds" ]] && parts_place && [[ "$PT_KEY" == "$1" ]] && copy=""       # no click for the backup place's own (parts_held_write)
     case "${PART_WHY[$1]}" in
-        locked)     t="The encrypted dataset $n is locked, its content can't be read. So not backed up: $of. The earlier backups stay. Unlock it, and the next backup goes on by itself." ;;
-        unmounted)  t="The dataset $n is not mounted, its content isn't there. So not backed up: $of. The earlier backups stay. Mount it, and the next backup goes on by itself." ;;
+        locked)     t="The encrypted dataset $n is locked, its content can't be read. So not backed up: $of. The earlier backups stay. Unlock it, and the next backup goes on by itself.$copy" ;;
+        unmounted)  t="The dataset $n is not mounted, its content isn't there. So not backed up: $of. The earlier backups stay. Mount it, and the next backup goes on by itself.$copy" ;;
         unreadable) t="$n is there but can't be read. So not backed up: $of. The earlier backups stay. Look at it on Unraid's page Main. Once it can be read again, the next backup goes on by itself." ;;
         new)        t="$n is another one than before, and not all files are on it that were on the old one, of: $of. So they aren't backed up; the earlier backups stay. Bring the files back onto $n, and the next backup goes on by itself. If you don't need them there any more, say so on Mr. Backupsy's page («That's intended…»)." ;;
         *)          t="$n is missing, and files of these were on it: $of. So they aren't backed up; the earlier backups stay. Once $n is back, the next backup goes on by itself. Not coming back (removed, renamed, a new server)? Bring back first what you still need of it, then say so on Mr. Backupsy's page («That's intended…»)." ;;
@@ -635,7 +655,52 @@ parts_keep() {
             while IFS='|' read -r _ ds _; do [[ -n "$ds" ]] && PK_DS[$ds]=1; done <<<"${INV_CHILDREN[$s]:-}"
         done <<<"${PART_IN[$k]}"
     done
-    for ds in "${!PART_AWAY[@]}"; do PK_DS[$ds]=1; done      # not mounted: no new snapshot, the old ones stay
+    for ds in "${!PART_AWAY[@]}" "${!PARTS_LEFT[@]}"; do PK_DS[$ds]=1; done      # not mounted: no new snapshot, the old ones stay (but parts_copy_old)
+    return 0
+}
+
+# parts_copy_old <dataset of PK_DS> (2.87.1) -> PG: snapshots on a copy that stays unmounted which may go, PG_OF: its original. Without
+#   it a copy filled by zfs send every night keeps one more each night for good. In doubt none goes. One of them goes only when
+#   - the copy isn't mounted nor put aside (a partner's and the storeroom's never come here), and nothing of the share at its place is held
+#   - the original is sure and well: another dataset has the very same snapshot (its guid, only zfs send does that), is in tonight's
+#     plan, mounted, with tonight's snapshot, nothing of it held, and ZFS calls its pool healthy
+#   - the original has this very state too, or had it and our own retention let it go there (pruned.json): never one only the copy had
+#   - the retention of the original and the general one both let it go, and a newer state that both have stays on the copy
+declare -ga PG=(); PG_OF=""
+declare -gA PG_ON=() PG_LET=(); PG_READ=0       # "guid" -> original, "original<US>guid"; "original@name" let go; read once a run
+parts_copy_old() {
+    local ds="$1" o k n g i seen=0
+    local -a all=() os=()
+    local -A out=() both=() good=() night=()
+    PG=(); PG_OF=""
+    [[ -n "${PART_AWAY[$ds]:-}${PARTS_LEFT[$ds]:-}" && ! "/$ds/" =~ \.(aside|putback)-[0-9]{8}-[0-9]{6}/ ]] || return 0
+    parts_split "${ZDS_MP[$ds]:-}" && for k in "${PART_LIST[@]}"; do [[ $'\n'"${PART_IN[$k]}" == *$'\n'"$PR_S"$'\x1f'* ]] && return 0; done
+    if (( ! PG_READ )); then
+        PG_READ=1; mounts_load
+        for o in "${PLAN_ZFS[@]}"; do
+            k="${o%%/*}"
+            [[ -z "${PK_DS[$o]:-}" ]] && mounted_at "$o" "${ZDS_MP[$o]:-}" || continue
+            [[ -n "${good[$k]:-}" ]] || good[$k]="$(timeout 20 zpool status -x "$k" 2>/dev/null)"
+            [[ "${good[$k]}" == "pool '$k' is healthy" ]] && os+=( "$o" )
+        done
+        (( ${#os[@]} )) && mapfile -t all < <(zfs list -H -p -t snapshot -o name,guid -s creation -d 1 "${os[@]}" 2>/dev/null)
+        for i in "${all[@]}"; do [[ "${i%%$'\t'*}" == *"@$SNAP_NAME" ]] && night[${i%%@*}]=1; done
+        for i in "${all[@]}"; do
+            o="${i%%@*}"; g="${i##*$'\t'}"
+            [[ -n "${night[$o]:-}" ]] && { PG_ON[$g]="$o"; PG_ON[$o$'\x1f'$g]=1; }
+        done
+        while IFS= read -r n; do [[ -n "$n" ]] && PG_LET[$n]=1; done < <(jq -r '.runs[]?.zfs[]? | strings' "$UB_STATE/pruned.json" 2>/dev/null)
+    fi
+    mapfile -t all < <(zfs list -H -p -t snapshot -o name,guid -s creation -d 1 "$ds" 2>/dev/null)
+    for (( i = ${#all[@]} - 1; i >= 0; i-- )); do PG_OF="${PG_ON[${all[i]##*$'\t'}]:-}"; [[ -n "$PG_OF" ]] && break; done
+    [[ -n "$PG_OF" ]] || return 0
+    while IFS= read -r n; do out[$n]=1; done < <(printf '%s\n' "${all[@]%%$'\t'*}" | zfs_prune_select "$ZFS_RETENTION")
+    while IFS= read -r n; do [[ -n "${out[$n]:-}" ]] && both[$n]=1; done < <(printf '%s\n' "${all[@]%%$'\t'*}" | zfs_prune_select "${PLAN_ZFS_RET[$PG_OF]:-$ZFS_RETENTION}")
+    for (( i = ${#all[@]} - 1; i >= 0; i-- )); do        # the newest first
+        n="${all[i]%%$'\t'*}"; k="${PG_ON[$PG_OF$'\x1f'${all[i]##*$'\t'}]:-}"
+        if [[ -z "${both[$n]:-}" ]]; then [[ -n "$k" ]] && seen=1
+        elif (( seen )) && [[ -n "$k" || -n "${PG_LET[$PG_OF@${n##*@}]:-}" ]]; then PG+=( "$n" ); fi
+    done
     return 0
 }
 
