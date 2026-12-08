@@ -2166,6 +2166,7 @@
   "writes.restarted": "Il container di Kopia {name} è stato riavviato.",
   "held.accepted": "Annotato — il prossimo backup va di nuovo fuori sede.",
   "parts.accept": "È voluto così…",
+  "parts.copy": "È una copia o non serve? Clicca «È voluto così…».",
   "parts.accept_title": "Proseguire senza «{name}»?",
   "parts.accept_text": "Sì, se «{name}» non torna o se i file ora stanno altrove. Riguarda: {sources}. Ciò che era solo su «{name}» col tempo sparisce anche dai backup precedenti. Nel dubbio: Annulla.",
   "parts.accept_text_ds": "Vale finché un backup non trova «{name}» di nuovo montato. Riguarda: {sources}. Il suo contenuto col tempo sparisce dai backup fuori sede. Nel dubbio: Annulla.",

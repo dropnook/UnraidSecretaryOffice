@@ -2181,6 +2181,7 @@
   "writes.restarted": "El contenedor de Kopia {name} se reinició.",
   "held.accepted": "Anotado — la próxima copia vuelve a salir fuera de casa.",
   "parts.accept": "Es intencionado…",
+  "parts.copy": "¿Es una copia o no hace falta? Haz clic en «Es intencionado…».",
   "parts.accept_title": "¿Seguir sin «{name}»?",
   "parts.accept_text": "Sí, si «{name}» no vuelve o si los archivos están ahora en otro sitio. Afecta a: {sources}. Lo que solo estaba en «{name}» desaparece con el tiempo también de las copias anteriores. En la duda: Cancelar.",
   "parts.accept_text_ds": "Vale hasta que una copia encuentre «{name}» montado de nuevo. Afecta a: {sources}. Su contenido desaparece con el tiempo de las copias fuera de casa. En la duda: Cancelar.",

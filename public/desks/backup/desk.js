@@ -2588,7 +2588,9 @@ async function heldAccept() {
 
 /** Engine 2.87: the parts that aren't there and what isn't backed up because of them (agent backupPartsHeld()) - an older agent: none */
 const partsHeld = () => (state && Array.isArray(state.parts_held) ? state.parts_held : []);
-const partText = (h) => T('warn_code.part_' + h.why, { sources: h.sources.join(', ') || h.name, part: h.name });
+// a dataset locked or not mounted can be a copy the user leaves so: the way out is the button beside it (none for the backup place's own)
+const partText = (h) => [T('warn_code.part_' + h.why, { sources: h.sources.join(', ') || h.name, part: h.name }),
+  h.accept && (h.why === 'locked' || h.why === 'unmounted') ? T('parts.copy') : ''].filter(Boolean).join(' ');
 /** The last good backup of what is held (agent: good [oldest, newest], null when one isn't known) - one date, or between two */
 const partLast = (h) => {
   if (!Array.isArray(h.good) || !(h.good[0] > 0)) return '';

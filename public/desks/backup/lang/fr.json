@@ -2181,6 +2181,7 @@
   "writes.restarted": "Le conteneur de Kopia {name} a été redémarré.",
   "held.accepted": "Noté — la prochaine sauvegarde repart hors site.",
   "parts.accept": "C'est voulu…",
+  "parts.copy": "C'est une copie ou inutile ? Clique sur «C'est voulu…».",
   "parts.accept_title": "Continuer sans «{name}» ?",
   "parts.accept_text": "Oui, si «{name}» ne revient pas ou si les fichiers sont ailleurs maintenant. Concerné : {sources}. Ce qui n'était que sur «{name}» disparaît avec le temps aussi des sauvegardes précédentes. Dans le doute : Annuler.",
   "parts.accept_text_ds": "Cela vaut jusqu'à ce qu'une sauvegarde trouve «{name}» de nouveau monté. Concerné : {sources}. Son contenu disparaît avec le temps des sauvegardes hors site. Dans le doute : Annuler.",

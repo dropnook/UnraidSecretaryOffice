@@ -2160,6 +2160,7 @@
   "writes.restarted": "Kopias Container {name} wurde neu gestartet.",
   "held.accepted": "Notiert — das nächste Backup geht wieder ausser Haus.",
   "parts.accept": "Das ist so gewollt…",
+  "parts.copy": "Ist es eine Kopie oder nicht nötig? Klick auf «Das ist so gewollt…».",
   "parts.accept_title": "Ohne «{name}» weitersichern?",
   "parts.accept_text": "Ja, wenn «{name}» nicht zurückkommt oder die Dateien jetzt woanders liegen. Betroffen: {sources}. Was nur auf «{name}» lag, verschwindet mit der Zeit auch aus den früheren Ständen. Im Zweifel: Abbrechen.",
   "parts.accept_text_ds": "Das gilt, bis ein Backup «{name}» wieder eingehängt vorfindet. Betroffen: {sources}. Sein Inhalt verschwindet mit der Zeit aus den Ständen ausser Haus. Im Zweifel: Abbrechen.",

@@ -35,7 +35,8 @@
 # another pool or disk and the old one taken out before a run saw it empty: held, one click - that some of them lie elsewhere
 # proves nothing about the others (a mover stopped half-way, a restore going on look the same), and a wrong yes costs every
 # good state.
-# Nor a copy made with zfs send that stays unmounted or locked, once it is sure and as long as its original is mounted (parts_copy).
+# Nor a copy made with zfs send that stays unmounted or locked, once it is sure and as long as its original is mounted (parts_copy),
+# nor any dataset at whose mount point another one is mounted (parts_taken: a copy of the whole pool has the original's).
 #
 # The notes always count, also when the settings came to another server: there a missing pool is a rescue, the very moment the
 # earlier states are needed. It costs one click per pool or disk the new server doesn't have.
@@ -190,14 +191,18 @@ parts_renamed() {
     return 1
 }
 
-# parts_unmounted -> PART_AWAY: every dataset with a place below /mnt that isn't mounted (the kernel's table; one zfs call, inv_scan's)
+# parts_taken <path> -> 0 when a dataset is mounted right there now: nothing is missing at that place, whatever else has it as its mount
+#   point. Only ZFS: below anything else the dataset's content still isn't there
+parts_taken() { local i="${MT_SET[$1]:-}"; [[ -n "$i" && "${MT_FSTYPE[$i]}" == "zfs" ]]; }
+# parts_unmounted -> PART_AWAY: every dataset with a place below /mnt that isn't mounted (the kernel's table; one zfs call, inv_scan's),
+#   unless another one is mounted there
 parts_unmounted() {
     local i ds
     PART_AWAY=(); PARTS_ON=()
     (( ${#ZDS_MP[@]} )) || return 0
     for i in "${!MT_SOURCE[@]}"; do [[ "${MT_FSTYPE[$i]}" == "zfs" ]] && PARTS_ON[${MT_SOURCE[$i]}]=1; done
     for ds in "${!ZDS_MP[@]}"; do
-        [[ "${ZDS_MP[$ds]}" == "$UB_MNT"/* && "${ZDS_CAN[$ds]}" != "off" && -z "${PARTS_ON[$ds]:-}" ]] && PART_AWAY[$ds]="${ZDS_MP[$ds]}"
+        [[ "${ZDS_MP[$ds]}" == "$UB_MNT"/* && "${ZDS_CAN[$ds]}" != "off" && -z "${PARTS_ON[$ds]:-}" ]] && ! parts_taken "${ZDS_MP[$ds]}" && PART_AWAY[$ds]="${ZDS_MP[$ds]}"
     done
     return 0
 }
@@ -227,14 +232,15 @@ parts_below() {
 # parts_data_away -> 0 when the engine's data folder belongs on a dataset that isn't mounted (no settings.ini there): a new,
 #   empty one below it would be hidden later. PART_BELOW: the dataset
 parts_data_away() {
-    local n mp can a b t
+    local n mp can i
     local -A on=()
     [[ -e "$UB_SETTINGS" || "$UB_DATA" != "$UB_MNT"/* ]] && return 1
     command -v zfs >/dev/null 2>&1 || return 1
-    while read -r a b t _; do [[ "$t" == "zfs" ]] && { mi_unescape "$a"; on[$MI]=1; }; done <"$UB_MOUNTS_FILE"
+    mounts_load
+    for i in "${!MT_SOURCE[@]}"; do [[ "${MT_FSTYPE[$i]}" == "zfs" ]] && on[${MT_SOURCE[$i]}]=1; done
     PART_AWAY=()
     while IFS=$'\t' read -r n mp can; do
-        [[ -n "$n" && "$mp" == "$UB_MNT"/* && "$can" != "off" && -z "${on[$n]:-}" ]] && PART_AWAY[$n]="$mp"
+        [[ -n "$n" && "$mp" == "$UB_MNT"/* && "$can" != "off" && -z "${on[$n]:-}" ]] && ! parts_taken "$mp" && PART_AWAY[$n]="$mp"
     done < <(zfs list -H -t filesystem -o name,mountpoint,canmount 2>/dev/null)
     parts_below "$UB_DATA"
 }
@@ -349,7 +355,8 @@ parts_look() {
     for g in "${!PM_DS[@]}"; do
         IFS=$'\x1f' read -r ds s rel on <<<"${PM_DS[$g]}"
         [[ -n "$on" && -n "${INV_BASE_PATH[$on]:-}" && -z "${have[$g]:-}" && -z "${pool[${ds%%/*}]:-}" ]] || continue
-        PART_AWAY[$ds]="${INV_BASE_PATH[$on]}/$s${rel:+/$rel}"; dg[$ds]="$g"
+        p="${INV_BASE_PATH[$on]}/$s${rel:+/$rel}"
+        parts_taken "$p" || { PART_AWAY[$ds]="$p"; dg[$ds]="$g"; }
     done
     if (( ${#PART_AWAY[@]} )); then
         for n in "${VM_NAMES[@]}"; do            # a VM left out of the snapshots: its folder, and what is inside, is nobody's loss
@@ -404,7 +411,8 @@ parts_look() {
     for k in "${keys[@]}"; do
         while IFS=$'\x1f' read -r s b rel; do
             [[ -n "$s" ]] || continue
-            [[ "${PART_KIND[$k]}" == "ds" && -z "$rel" ]] && parts_unlist "$s" "$b"
+            # never when something is mounted there: the share does lie in it, and accepted it would be in no plan any more
+            [[ "${PART_KIND[$k]}" == "ds" && -z "$rel" && -z "${MT_SET[${INV_BASE_PATH[$b]}/$s]+x}" ]] && parts_unlist "$s" "$b"
             inv_has_share "$s" || { INV_SHARES+=( "$s" ); INV_LOCS[$s]=""; INV_CHILDREN[$s]=""; INV_NOTE[$s]=""; INV_ID[$s]=""; INV_GB[$s]=""; INV_BYTES[$s]=""
                                     INV_METHOD[$s]="none"; INV_LAYOUT[$s]="none"; }
         done <<<"${PART_IN[$k]}"
@@ -494,9 +502,11 @@ parts_names() {
 parts_text() {
     local n="${PART_NAME[$1]}" t
     local of; of="$(parts_names "$1")"
+    local copy=" Is it a copy or not needed? Click «That's intended…» on Mr. Backupsy's page."
+    [[ "${PART_KIND[$1]}" == "ds" ]] && parts_place && [[ "$PT_KEY" == "$1" ]] && copy=""       # no click for the backup place's own (parts_held_write)
     case "${PART_WHY[$1]}" in
-        locked)     t="The encrypted dataset $n is locked, its content can't be read. So not backed up: $of. The earlier backups stay. Unlock it, and the next backup goes on by itself." ;;
-        unmounted)  t="The dataset $n is not mounted, its content isn't there. So not backed up: $of. The earlier backups stay. Mount it, and the next backup goes on by itself." ;;
+        locked)     t="The encrypted dataset $n is locked, its content can't be read. So not backed up: $of. The earlier backups stay. Unlock it, and the next backup goes on by itself.$copy" ;;
+        unmounted)  t="The dataset $n is not mounted, its content isn't there. So not backed up: $of. The earlier backups stay. Mount it, and the next backup goes on by itself.$copy" ;;
         unreadable) t="$n is there but can't be read. So not backed up: $of. The earlier backups stay. Look at it on Unraid's page Main. Once it can be read again, the next backup goes on by itself." ;;
         new)        t="$n is another one than before, and not all files are on it that were on the old one, of: $of. So they aren't backed up; the earlier backups stay. Bring the files back onto $n, and the next backup goes on by itself. If you don't need them there any more, say so on Mr. Backupsy's page («That's intended…»)." ;;
         *)          t="$n is missing, and files of these were on it: $of. So they aren't backed up; the earlier backups stay. Once $n is back, the next backup goes on by itself. Not coming back (removed, renamed, a new server)? Bring back first what you still need of it, then say so on Mr. Backupsy's page («That's intended…»)." ;;

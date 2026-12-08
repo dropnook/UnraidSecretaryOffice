@@ -2160,6 +2160,7 @@
   "writes.restarted": "Kopia's container {name} was restarted.",
   "held.accepted": "Noted — the next backup goes offsite again.",
   "parts.accept": "That's intended…",
+  "parts.copy": "Is it a copy or not needed? Click «That's intended…».",
   "parts.accept_title": "Go on without «{name}»?",
   "parts.accept_text": "Yes, if «{name}» isn't coming back or the files are somewhere else now. Affected: {sources}. What was only on «{name}» disappears from the earlier backups too, in time. If in doubt: Cancel.",
   "parts.accept_text_ds": "This holds until a backup finds «{name}» mounted again. Affected: {sources}. Its content disappears from the offsite backups in time. If in doubt: Cancel.",

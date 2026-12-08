@@ -9,7 +9,7 @@
 #        run goes on by itself. Gone for good: --part-accept. The backup place itself: the run ends before anything is
 #        stopped (place_part_missing), also when zfs doesn't name every dataset (zfs_silent). Nothing is written below a
 #        dataset that isn't mounted. One inside a share that can't be mounted for the upload keeps the share and every app and VM
-#        in it from going (share_unmounted). What lies inside something left out on purpose is left out too
+#        in it from going (share_unmounted). What lies inside something left out on purpose is left out too (not inside a VM's)
 #   2.86.3 A rule for folders at any depth ("cache/", "disk*/") that also fits the name of a pool or disk leaves out of Kopia
 #        all that lies there, while the source is one subfolder per pool - the run said ok. Now the check and the run warn, for
 #        shares, apps, VMs and the rules for all (lib/common.sh rules_on_bases_say). What goes offsite doesn't change
