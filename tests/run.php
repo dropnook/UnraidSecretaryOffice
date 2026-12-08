@@ -61857,9 +61857,19 @@ function testHiddenStoreroom(): void
     same('hidden: engine — who leaves out the old name leaves out the new one too (before the setup wrote it); once; nobody else',
         ['_UnraidSecretaryOffice-trash*/|.DS_Store|.UnraidSecretaryOffice-trash*/', '_UnraidSecretaryOffice-trash*/|.UnraidSecretaryOffice-trash*/', '.DS_Store'],
         array_map(fn ($f) => $sh("cfg_load $tmp/$f.ini; apply_settings; IFS='|'; echo \"\${KOPIA_IGNORE[*]}\""), ['old', 'both', 'none']));
-    check('hidden: engine — a share\'s storeroom datasets are left out by both names (plan, partner units, 2.76: inside an app\'s own dataset)',
-        substr_count((string) file_get_contents(OFFICE_DIR . '/backup/lib/common.sh'), 'ub_storeroom "${ds##*/}"') === 3
-        && !str_contains((string) file_get_contents(OFFICE_DIR . '/backup/lib/common.sh'), '== _UnraidSecretaryOffice-trash*'));
+    // run, not read: what each of the three makes of datasets put away under either name, with one inside them (2.87), beside and inside an app's own
+    file_put_contents("$tmp/share.ini", "[share \"appdata\"]\nmode = snapshot\n");
+    $kids = ['web', 'web/sub'];
+    foreach (['.UnraidSecretaryOffice-trash-20261009-101010-', '_UnraidSecretaryOffice-trash-20261008-101010-'] as $t) {
+        array_push($kids, "{$t}old", "{$t}old/db", "web/{$t}in", "web/{$t}in/db");
+    }
+    sort($kids);
+    $inv = "cfg_load $tmp/share.ini; apply_settings; UB_BOOT=$tmp/noboot; UB_MNT=$tmp/nomnt; INV_SHARES=( appdata ); INV_METHOD[appdata]=snap; INV_LAYOUT[appdata]=single; INV_BASES=( tank ); INV_BASE_PATH[tank]=/mnt/tank; "
+        . "INV_LOCS[appdata]='tank|zfs|tank/appdata|'; INV_CHILDREN[appdata]=" . escapeshellarg(implode("\n", array_map(fn ($k) => "tank|tank/appdata/$k|/mnt/tank/appdata/$k", $kids))) . '; ';
+    same('hidden: engine — a share\'s storeroom datasets are left out by both names, with what is inside them (plan, partner units, 2.76: inside an app\'s own dataset)',
+        ["tank/appdata tank/appdata/web tank/appdata/web/sub\n8", '0 tank/appdata tank/appdata/web|web|', 'tank/appdata/web/sub|web/sub|'],
+        [$sh($inv . 'plan_build; echo "${PLAN_ZFS[*]}"; echo "${#PLAN_EXCL[@]}"'), $sh($inv . 'partner_unit_dataset share:appdata; echo "$? $PU_DS $PU_LEFT"'),
+         $sh($inv . 'PU_LEFT=""; partner_left_inside appdata tank/appdata/web; echo "$PU_LEFT"')]);
     $setupSrc = (string) file_get_contents(OFFICE_DIR . '/backup/setup.sh');
     check('hidden: setup — the plan adds both of Kopia\'s rules for the storeroom', str_contains($setupSrc, 'plist_add "kopia|ignore" "$UB_STOREROOM*/"')
         && str_contains($setupSrc, 'plist_add "kopia|ignore" "$UB_STOREROOM_OLD*/"'));
