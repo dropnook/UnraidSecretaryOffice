@@ -775,6 +775,8 @@ function appMeta(a) {
   const meta = el('div', 'row-meta');
   meta.appendChild(el('span', '', T('type.' + (a.type || 'container'))));
   if (a.present === false) meta.appendChild(chip(T('chip.gone'), 'danger', T('chip.gone_hint')));
+  const first = a.present === true ? null : firstChip(a);
+  if (first) meta.appendChild(first);
   rowChips(meta, a, a.dumps.length ? [chip(T('chip.dumps', { n: a.dumps.length }), '', T('chip.dumps_hint'))] : [], []);
   const drilled = Office.restoreDrill && Office.restoreDrill.appChip('app', a.id);
   if (drilled) meta.appendChild(drilled);
@@ -802,8 +804,14 @@ function appDetail(a) {
   ]));
   const needs = needsBlock(a);
   if (needs) box.appendChild(needs);
-  box.appendChild(packageBlock(a));
-  box.appendChild(snapshotsBlock(a.folders, a.shares, a));
+  const first = firstBack() && a.present !== true && !a.offsite_kopia;
+  if (first) box.append(...appFirst(a));
+  else {
+    if (a.offsite_kopia) box.appendChild(el('p', 'callout', T('ob.kopia_app')));
+    else if (firstBack()) box.appendChild(dataBlock(T('from_kopia'), a, true));
+    box.appendChild(packageBlock(a));
+  }
+  if (!first || [...a.folders, ...a.shares].some((f) => f.snaps || f.asleep)) box.appendChild(snapshotsBlock(a.folders, a.shares, a));
   if (kopia().enabled) box.appendChild(kopiaBlock(a.kopia));
   const pa = partnerPart(a, 'app');
   if (pa) box.appendChild(pa);
@@ -812,6 +820,72 @@ function appDetail(a) {
 }
 
 /** What the package holds and how it goes back: dumps, database copies, templates, compose files; earlier nights */
+/** Another server's packages, found here without Mr. Backupsy ever set up: an app or VM that isn't here comes back data first */
+const firstBack = () => neverSet() && (state.place || {}).from === 'packages';
+
+/**
+ * An app that isn't on this new server, in the order that works (the tester's findings f, h, l): its data, its template or
+ * compose files, only then the first start, and its database dump only if that is still needed
+ */
+function appFirst(a) {
+  const steps = [];
+  const step = (key, ...kids) => {
+    const s = block(`${steps.length + 1}. ${T(key)}`);
+    s.append(...kids.filter(Boolean));
+    steps.push(s);
+  };
+  const tpl = a.templates.length > 0;
+  const cmp = !!a.compose && a.compose.files.length > 0;
+  if (a.folders.length || a.shares.length) step('first.data', dataBlock(null, a, false));
+  if (tpl || cmp) {
+    const p = el('div', 'rs-part rs-act');
+    p.append(restoreButton(T('cfg.button'), { kind: 'config', app: a.id }, T('rd.title.config', { what: a.name })), ' ', el('span', 'role', T('cfg.button_hint')));
+    step(tpl ? 'first.template' : 'first.compose', p, tpl ? templatesPart(a, true) : null, cmp ? composePart(a, true) : null);
+    step('first.start', el('p', 'role', T('first.start_text')), ...a.containers.filter((c) => tpl && c.template).map((c) => el('p', 'role', T('after.tpl_add', { container: c.name, template: c.template }))),
+      tpl && !a.containers.some((c) => c.template) ? el('p', 'role', T('tpl.after')) : null, cmp ? el('p', 'role', T('cmp.after')) : null);
+  }
+  if (a.dumps.length || (a.sqlite || []).length) step('first.db', el('p', 'role', T('first.db_text')), a.dumps.length ? dumpsPart(a) : null, (a.sqlite || []).length ? sqlitePart(a) : null);
+  if (!steps.length) steps.push(el('p', 'role', T('pk_nothing')));
+  steps.push(earlierPart('app', a));
+  return steps;
+}
+
+/** The folders of an app or VM: which aren't here, and the ready commands out of Kopia by the old server's settings */
+function dataBlock(title, x, isHere) {
+  const b = title ? block(title) : el('div');
+  const list = [...x.folders, ...(x.shares || [])];
+  const vm = vms().includes(x);
+  if (!list.length && !vm) b.appendChild(el('p', 'role', T('snaps.none')));
+  list.forEach((f) => {
+    const part = el('div', 'rs-part');
+    const say = (key, params, cls) => part.appendChild(el('p', cls || 'role', T(key, { path: f.path, ...params })));
+    const t = el('div', 'rs-part-title rs-folder');
+    t.append(copyCode(f.path));
+    part.appendChild(t);
+    const off = f.offsite || [];
+    if (f.asleep) say('ob.asleep');
+    else if (!f.exists && !isHere) say(vm ? 'ob.missing_vm' : 'ob.missing');
+    if (off.length) {
+      say(f.exists ? (vm ? 'ob.there_vm' : 'ob.there') : 'ob.where');
+      part.append(...offsiteCommands(off, vm), ...offsiteNeeds(off));
+    } else {
+      const whole = f.whole && (sharesBack().find((s) => s.name === f.share) || {}).offsite_whole === false;
+      say(whole ? 'ob.not_whole' : f.snaps ? 'ob.snaps' : (x.at_partner || []).length ? 'ob.partner' : f.exists ? 'ob.none_there' : 'ob.none', { share: f.share });
+    }
+    (f.old_pools || []).forEach((pool) => say('ob.old_pool', { pool }, 'callout warn'));
+    b.appendChild(part);
+  });
+  const shares = list.filter((f) => (f.offsite || []).length).map((f) => f.share);
+  if (shares.length) b.appendChild(offsiteTrouble(`${vm ? 'vm' : 'app'}:${x.id}`, shares));
+  return b;
+}
+
+/** «data first» in the row: a folder isn't here and could come back — starting the app now would begin empty */
+function firstChip(x) {
+  const open = firstBack() && !x.offsite_kopia && [...(x.folders || []), ...(x.shares || [])].some((f) => !f.exists && !f.asleep && ((f.offsite || []).length || f.snaps));
+  return open ? chip(T('first.chip'), 'warn', T('first.chip_hint')) : null;
+}
+
 function packageBlock(a) {
   const b = block(T('from_package', { when: date(a.time) }), a.stale ? T('chip.stale_hint', { when: date(a.time) }) : null);
   if (a.dumps.length) b.appendChild(dumpsPart(a));
@@ -967,7 +1041,7 @@ function nowChip(now) {
   return chip(T('now.' + now), now === 'same' ? 'ok' : now === 'differs' ? 'warn' : 'danger', T('now.' + now + '_hint'));
 }
 
-function templatesPart(a) {
+function templatesPart(a, later) {
   const part = el('div', 'rs-part');
   part.appendChild(el('div', 'rs-part-title', T('tpl.title')));
   part.appendChild(el('p', 'role', T('tpl.text', { dir: TPL })));
@@ -980,11 +1054,11 @@ function templatesPart(a) {
   part.appendChild(rows);
   const missing = a.templates.filter((t) => t.now === 'missing');
   if (missing.length) part.appendChild(codeBlock(missing.map((t) => `cp -n ${q(`${a.path}/${t.file}`)} ${TPL}/`).join('\n')));
-  part.appendChild(el('p', 'role', T('tpl.after')));
+  if (!later) part.appendChild(el('p', 'role', T('tpl.after')));          // later: the start is a step of its own (appFirst())
   return part;
 }
 
-function composePart(a) {
+function composePart(a, later) {
   const c = a.compose;
   const root = state.compose_root;
   const part = el('div', 'rs-part');
@@ -1001,7 +1075,7 @@ function composePart(a) {
     part.appendChild(codeBlock(`mkdir -p ${q(`${root}/${c.dir}`)} && cp -rn ${q(`${a.path}/compose/.`)} ${q(`${root}/${c.dir}/`)}`));
   }
   if (c.indirect) part.appendChild(el('p', 'role', T('cmp.indirect')));
-  part.appendChild(el('p', 'role', T('cmp.after')));
+  if (!later) part.appendChild(el('p', 'role', T('cmp.after')));
   return part;
 }
 
@@ -1510,9 +1584,14 @@ function vmStateChip(v) {
   return chip(v.state === 'running' ? T('vm.running') : v.state === 'shut off' ? T('vm.off') : v.state, v.state === 'running' ? 'ok' : '', T('vm.state_hint'));
 }
 
+/** Is the VM here? (the VM service off: nobody knows) */
+const vmHere = (v) => v.state !== null && v.state !== undefined && v.state !== 'missing';
+
 function vmMeta(v) {
   const meta = el('div', 'row-meta');
   meta.appendChild(vmStateChip(v));
+  const first = vmHere(v) ? null : firstChip(v);
+  if (first) meta.appendChild(first);
   rowChips(meta, v, v.tpm ? [chip(T('vm.tpm'), 'quiet', T('vm.tpm_hint'))] : [], []);
   const drilled = Office.restoreDrill && Office.restoreDrill.appChip('vm', v.id);
   if (drilled) meta.appendChild(drilled);
@@ -1530,7 +1609,19 @@ function vmDetail(v) {
     v.disks.length ? [T('d.disks'), v.disks.map((d) => (d.snapshot ? `${d.source} (${d.snapshot})` : d.source)).join(', ')] : null,
     v.hostdev ? [T('d.hostdev'), T('vm.hostdev', { n: v.hostdev })] : null,
   ]));
-  const b = block(T('from_package', { when: date(v.time) }), v.stale ? T('chip.stale_hint', { when: date(v.time) }) : null);
+  // not here, or nobody knows (the VM service off), on a new server: its disks first, then its definition
+  const first = firstBack() && !vmHere(v);
+  const needs = needsBlock(v);
+  if (first) {
+    if (needs) box.appendChild(needs);
+    const d = block(`1. ${T('first.disks')}`);
+    d.appendChild(dataBlock(null, v, false));
+    const out = v.disks.filter((x) => !v.folders.some((f) => `${x.source.replace(/^\/mnt\/[^/]+\//, '/mnt/user/')}/`.startsWith(f.path + '/')));
+    if (out.length) d.appendChild(el('p', 'role', T('first.disks_out', { list: out.map((x) => x.source).join(', ') })));
+    box.appendChild(d);
+  } else if (firstBack()) box.appendChild(dataBlock(T('from_kopia'), v, true));
+  const b = block(first ? `2. ${T('first.definition')}` : T('from_package', { when: date(v.time) }), v.stale ? T('chip.stale_hint', { when: date(v.time) }) : null);
+  if (first && !state.vm_service) b.appendChild(el('p', 'role', T('first.vm_service')));
   const files = el('div', 'rs-files');
   const add = (text, hint) => {
     const line = el('div', 'rs-file');
@@ -1551,9 +1642,12 @@ function vmDetail(v) {
   b.appendChild(vmCommands(v));
   b.appendChild(earlierPart('vm', v));
   box.appendChild(b);
-  const needs = needsBlock(v);
-  if (needs) box.appendChild(needs);
-  box.appendChild(snapshotsBlock(v.folders, [], v));
+  if (first) {
+    const s = block(`3. ${T('first.vm_start')}`);
+    s.appendChild(el('p', 'role', T('after.vm_start', { name: v.name })));
+    box.appendChild(s);
+  } else if (needs) box.appendChild(needs);
+  if (!first || v.folders.some((f) => f.snaps || f.asleep)) box.appendChild(snapshotsBlock(v.folders, [], v));
   if (kopia().enabled) box.appendChild(kopiaBlock(v.kopia));
   const pa = partnerPart(v, 'vm');
   if (pa) box.appendChild(pa);
@@ -1572,7 +1666,7 @@ function vmCommands(v) {
   const how = fold(`vm:${v.id}`, T('vm.one', { name: v.name }),
     el('p', 'role', T('vm.one_text', { name: v.name, when: date(v.time) })),
     cmds.length ? codeBlock(cmds.join('\n')) : null,
-    el('p', 'role', [v.state === null || v.state === undefined ? T('vm.one_unknown') : v.state !== 'missing' ? T('vm.one_after') : '', v.tpm ? T('vm.one_tpm') : ''].filter(Boolean).join(' ')));
+    el('p', 'role', [v.state === null || v.state === undefined ? T('vm.one_unknown') : vmHere(v) ? T('vm.one_after') : '', v.tpm ? T('vm.one_tpm') : ''].filter(Boolean).join(' ')));
   if (v.disks.length) how.appendChild(el('p', 'role', T('vm.disks', { list: v.disks.map((d) => (d.snapshot ? `${d.source} (${d.snapshot})` : d.source)).join(', ') })));
   // Unraid's own VM snapshots (a chain of disk files): their list and UEFI variables, only if that chain comes back too
   if (v.snapshotdb || snapVars.length) {
@@ -1625,6 +1719,20 @@ function shareFromKopia(x) {
     && (r.target.path ? String(r.target.live || '').startsWith(`${x.path}/`) : r.target.source === x.name || String(r.target.source || '').startsWith('.')));
 }
 
+/** A share's data out of Kopia on a new server, by the old server's settings: the ready command, or why there is none */
+function shareFirst(x) {
+  const b = block(T('from_kopia'));
+  const off = x.offsite || [];
+  const say = (key) => b.appendChild(el('p', 'role', T(key, { share: x.name, path: x.path })));
+  if (x.offsite_whole === false) { say('ob.not_whole'); return b; }
+  if (!off.length) { say((x.folders_of || []).length || (x.vms || []).length ? 'ob.share_units' : 'ob.share_none'); return b; }
+  say('ob.where');
+  b.append(...offsiteCommands(off), ...offsiteNeeds(off));
+  say('ob.share_part');
+  b.appendChild(offsiteTrouble(`share:${x.name}`, [x.name]));
+  return b;
+}
+
 function shareDetail(x) {
   const box = el('div');
   if (!x.exists) {
@@ -1636,6 +1744,7 @@ function shareDetail(x) {
     box.appendChild(el('p', 'role', [users.length ? T('sh.used_by', { names: users.join(', ') }) : '', (x.vms || []).length ? T('sh.vms', { names: x.vms.join(', ') }) : '']
       .filter(Boolean).join(' ')));
   }
+  if (firstBack()) box.appendChild(shareFirst(x));
   // local: the whole share, or folders at its top (step 4's dialog, the share its owner)
   const b = block(T('from_snapshots'), x.snaps ? T('sh.snaps_text') : x.asleep ? T('sh.snaps_asleep') : x.pulled || shareFromKopia(x) ? T('sh.snaps_other') : T('sh.snaps_none'));
   const part = unitPart({ ...x, whole: false, containers: [], exists: x.exists }, null);
@@ -2019,7 +2128,7 @@ function offsiteNeeds(parts) {
 /** «Something doesn't work?» under such commands: something in the folder already, nothing on the server, a share that was split */
 function offsiteTrouble(key, shares) {
   const split = [...new Set(shares)].map((n) => (offsite().shares || []).find((x) => x.name === n)).find((x) => x && (x.on || []).length > 1);
-  return Office.kopiaBack.trouble(fold, `row:${key}`, Office.t('kback.e_not_empty'), Office.t('kback.e_nothing'),
+  return Office.kopiaBack.trouble(fold, `row:${key}`, Office.t('kback.e_not_empty'), T('ob.nothing'),
     split ? T('ob.split', { share: split.name, on: split.on.join(', '), first: split.on[0] }) : T('ob.no_data'));
 }
 
@@ -3937,7 +4046,7 @@ Office.placesFrom(ID, (s, part) => {
 // tests/run.php runs the databases tile's logic and the preview's sizes under node
 if (globalThis.OFFICE_DESK_TESTS) {
   globalThis.OFFICE_DESK_TESTS.restore = { setState: (s) => { state = s; }, greetOk, shareFromKopia, kopiaFetched, dbGroups, dbName, dbRequest, earlierOf, tileLine, sizesDone,
-    noPackagesText, noPackages, bootSnapsPart, placesBack, placesPart, swapPart, swappable, vmAllFold, putbackHint, kopiaBlock, partnerPart, fetchLead, atPartnerChip, ownerPlaces, setJob: (j) => { job = j; }, setLooking: (x) => { looking = x; }, runCardData, runCard, shortStep, liveJob, runCardShort, bubbleText, snapsChip, moveFacts, silentMinutes, drillHelpers,
+    noPackagesText, noPackages, bootSnapsPart, placesBack, placesPart, swapPart, swappable, vmAllFold, putbackHint, kopiaBlock, partnerPart, fetchLead, atPartnerChip, ownerPlaces, setJob: (j) => { job = j; }, appMeta, vmMeta, setLooking: (x) => { looking = x; }, runCardData, runCard, shortStep, liveJob, runCardShort, bubbleText, snapsChip, moveFacts, silentMinutes, drillHelpers,
     moveSection, notices, kopiaSection, appDetail, vmDetail, shareDetail };
 }
 })();

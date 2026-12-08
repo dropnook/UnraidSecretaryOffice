@@ -56,6 +56,7 @@ for (const [name, st] of Object.entries(cases.states || {})) {
   x.kopia = lines(r.kopiaSection());
   x.apps = Object.fromEntries((st.apps || []).map((a) => [a.name, lines(r.appDetail(a))]));
   x.vms = Object.fromEntries((st.vms || []).map((v) => [v.name, lines(r.vmDetail(v))]));
+  x.metas = Object.fromEntries([...(st.apps || []).map((a) => [a.name, lines(r.appMeta(a))]), ...(st.vms || []).map((v) => [v.name, lines(r.vmMeta(v))])]);
   x.shares = Object.fromEntries((st.shares_back || []).map((s) => [s.name, lines(r.shareDetail(s))]));
 }
 out.missing = [...missing];

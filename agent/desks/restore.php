@@ -573,6 +573,23 @@ function rsSharePath(string $path, array $ctx): ?array
 }
 
 /**
+ * As rsSharePath(), for a path out of another server's package ($ctx old_bases): a pool that server had and this one
+ * doesn't is a pool all the same - without it an app bound to /mnt/<pool>/appdata/<app> would seem to keep no data. The
+ * fourth value names that pool. Only to say where the data belongs, never to write there.
+ *
+ * @return array{0: string, 1: string, 2: ?string, 3?: string}|null
+ */
+function rsOldSharePath(string $path, array $ctx): ?array
+{
+    $sp = rsSharePath($path, $ctx);
+    if ($sp || empty($ctx['old_bases']) || !preg_match('#^/mnt/([A-Za-z][\w.-]{0,62})/#D', $path, $m) || in_array($m[1], RS_NOT_BASES, true)) {
+        return $sp;
+    }
+    $sp = rsSharePath($path, ['fs' => [$m[1] => '']]);
+    return $sp ? [$sp[0], $sp[1], null, $m[1]] : null;
+}
+
+/**
  * Where a share path really lies and which local snapshots hold it: per pool or disk the live
  * path (/mnt/<base>/<share>/<rel>), whether it is there, and its snapshots, newest first. ZFS:
  * the dataset holding it (a folder may be a dataset of its own; datasets inside it are named —
@@ -1643,33 +1660,40 @@ function rsAppFolders(array $app, array &$ctx): array
 {
     $units = [];
     $shares = [];
+    $pools = [];            // path => the old server's pools a container looks for it on, which this server doesn't have
+    $gone = function (string $path) use (&$pools): array {
+        $g = array_values(array_filter(array_map('strval', array_keys($pools[$path] ?? []))));
+        return $g ? ['old_pools' => $g] : [];
+    };
     $placeShare = rsPlaceShare($ctx['settings'])['share'];
     foreach ($app['containers'] as $c) {
         foreach ($c['binds'] as $b) {
-            $sp = rsSharePath($b['source'], $ctx);
+            $sp = rsOldSharePath($b['source'], $ctx);
             if (!$sp || $sp[0] === $placeShare || $sp[0] === BACKUP_OFFICE_SHARE) {
                 continue;                           // not in a share, or the backup place's / the office's own share
             }
             [$share, $rel] = $sp;
             if ($rel === '') {
                 $shares[$share][$c['name']] = true;
+                $pools["/mnt/user/$share"][$sp[3] ?? ''] = true;
                 continue;
             }
             $first = explode('/', $rel)[0];
             $key = "/mnt/user/$share/$first";
             $units[$key] ??= ['path' => $key, 'share' => $share, 'rel' => $first, 'containers' => []];
             $units[$key]['containers'][$c['name']] = true;
+            $pools[$key][$sp[3] ?? ''] = true;
         }
     }
     $out = [];
     foreach ($units as $u) {
-        $out[] = rsFolder($u['path'], array_keys($u['containers']), $ctx) + ['share' => $u['share'], 'whole' => false];
+        $out[] = rsFolder($u['path'], array_keys($u['containers']), $ctx) + ['share' => $u['share'], 'whole' => false] + $gone($u['path']);
     }
     usort($out, fn ($a, $b) => strnatcasecmp($a['path'], $b['path']));
     $whole = [];
     ksort($shares, SORT_NATURAL | SORT_FLAG_CASE);
     foreach ($shares as $share => $cts) {
-        $whole[] = rsFolder("/mnt/user/$share", array_keys($cts), $ctx) + ['share' => (string) $share, 'whole' => true];
+        $whole[] = rsFolder("/mnt/user/$share", array_keys($cts), $ctx) + ['share' => (string) $share, 'whole' => true] + $gone("/mnt/user/$share");
     }
     return [$out, $whole];
 }
@@ -1825,6 +1849,7 @@ function rsScan(): array
     }
     $pk = $place['found'] ? rsPackages($place['base'], ($place['from'] ?? '') === 'packages') : null;
     $ctx['old_shares'] = $pk['server']['shares'] ?? null;
+    $ctx['old_bases'] = ($place['from'] ?? '') === 'packages';         // another server's packages: its pools may be gone (rsOldSharePath)
     $kopiaLast = rsKopiaLast();
     $known = houseContainersKnown();          // null: Docker didn't answer — an app is «unknown», never «gone» (T12)
     $containers = $known ?? [];
@@ -1898,13 +1923,14 @@ function rsScan(): array
     foreach ($pk['vms'] ?? [] as $v) {
         $units = [];
         foreach ($v['disks'] as $d) {
-            $sp = rsSharePath($d['source'], $ctx);
+            $sp = rsOldSharePath($d['source'], $ctx);
             if ($sp && $sp[1] !== '') {
                 $first = explode('/', $sp[1])[0];
-                $units["/mnt/user/{$sp[0]}/$first"] = true;
+                $units["/mnt/user/{$sp[0]}/$first"][$sp[3] ?? ''] = true;
             }
         }
-        $v['folders'] = rsVmNoSnap(array_map(fn ($p) => rsFolder($p, [], $ctx) + ['share' => explode('/', $p)[3], 'whole' => false], array_keys($units)),
+        $v['folders'] = rsVmNoSnap(array_map(fn ($p) => rsFolder($p, [], $ctx) + ['share' => explode('/', $p)[3], 'whole' => false]
+                + (($g = array_values(array_filter(array_map('strval', array_keys($units[$p]))))) ? ['old_pools' => $g] : []), array_keys($units)),
             $vmSnap[$v['name']] ?? null);
         $v['needs'] = rsNeeds($v['folders'], [], $ctx);
         $v['state'] = $vmStates === null ? null : ($vmStates[$v['name']] ?? 'missing');
@@ -2079,7 +2105,33 @@ function rsFirstTick(?float $now = null, ?array $h = null): ?array
 function rsServicesStamp(): string
 {
     clearstatcache();
-    return houseDockerGeneration() . '|' . (int) @filemtime(RS_DOCKER_DIR) . '|' . (file_exists(RS_LIBVIRT_SOCK) ? 'vms' : '-');
+    return houseDockerGeneration() . '|' . (int) @filemtime(RS_DOCKER_DIR) . '|' . (file_exists(RS_LIBVIRT_SOCK) ? 'vms' : '-') . '|' . rsBackStamp($GLOBALS['rs']['state'] ?? []);
+}
+
+/**
+ * The folders of apps and VMs his last look didn't find: which are here by now (fetched from Kopia by hand), as a stamp - a
+ * stat each on the awake pools and disks, so the row says so without a click. $spots: the tests' (backupPlaceSpots()).
+ */
+function rsBackStamp(array $state, ?array $spots = null): string
+{
+    $want = [];
+    foreach ([...$state['apps'] ?? [], ...$state['vms'] ?? []] as $x) {
+        foreach ([...$x['folders'] ?? [], ...$x['shares'] ?? []] as $f) {
+            if (empty($f['exists']) && preg_match('#^/mnt/user/(.+)$#Ds', (string) ($f['path'] ?? ''), $m)) {
+                $want[$m[1]] = true;
+            }
+        }
+    }
+    $here = [];
+    foreach ($want ? ($spots ?? backupPlaceSpots())['awake'] : [] as $dir) {
+        foreach (array_keys($want) as $rel) {
+            if (is_dir(dirname($dir, 2) . "/$rel")) {
+                $here[$rel] = true;
+            }
+        }
+    }
+    ksort($here);
+    return md5(implode('|', array_keys($here)));
 }
 
 /**
@@ -3925,12 +3977,17 @@ function rsConfigItems(array $pkg, string $composeRoot, string $templates): arra
  */
 function rsPlanConfig(array $r, string $stamp): array
 {
-    [, , , $app, $pkg, $version] = rsPlanApp($r);
-    return rsPlanConfigFor($app, $pkg, $version, rsConfigItems($pkg, rsComposeRoot(), RS_TEMPLATES), $stamp);
+    [, $ctx, $place, $app, $pkg, $version] = rsPlanApp($r);
+    $ctx['old_bases'] = ($place['from'] ?? '') === 'packages';
+    $missing = array_column(array_filter(array_merge(...rsAppFolders($app, $ctx)), fn ($f) => !$f['exists'] && !$f['asleep']), 'path');
+    return rsPlanConfigFor($app, $pkg, $version, rsConfigItems($pkg, rsComposeRoot(), RS_TEMPLATES), $stamp, missing: $missing);
 }
 
-/** The plan for the files of a package (rsConfigItems()); on the flash what he replaces goes to $flashRoot */
-function rsPlanConfigFor(array $app, array $pkg, ?array $version, array $items, string $stamp, string $flashRoot = RS_FLASH_ASIDE): array
+/**
+ * The plan for the files of a package (rsConfigItems()); on the flash what he replaces goes to $flashRoot. $missing: the app's
+ * folders that aren't here - said before the first start of an app that is gone, or it would begin empty
+ */
+function rsPlanConfigFor(array $app, array $pkg, ?array $version, array $items, string $stamp, string $flashRoot = RS_FLASH_ASIDE, array $missing = []): array
 {
     $plan = rsPlanBase('config', $app['name'], ['app' => $app['id'], 'version' => $version['snap'] ?? null]);
     if (!$items) {          // nothing of the kind in this package (a renamed container's has no template): never «the same»
@@ -3972,6 +4029,9 @@ function rsPlanConfigFor(array $app, array $pkg, ?array $version, array $items, 
         $plan['blockers'][] = ['key' => 'restore_config_same', 'params' => []];
     }
     $now = rsContainersNow() ?? [];       // Docker off: a template still goes back; the hint as for a container not there yet
+    if ($missing && !array_intersect_key($now, array_flip(array_column($pkg['containers'], 'name')))) {
+        $plan['after'][] = ['key' => 'after.data_first', 'params' => ['paths' => implode(', ', $missing)]];
+    }
     foreach ($pkg['containers'] as $c) {
         if ($c['template'] !== '' && array_filter($items, fn ($it) => $it['what'] === 'template' && basename($it['to']) === $c['template'] && $it['now'] !== 'same')) {
             $plan['after'][] = isset($now[$c['name']]) ? ['key' => 'after.tpl_apply', 'params' => ['container' => $c['name']]]

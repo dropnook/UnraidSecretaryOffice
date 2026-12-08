@@ -350,6 +350,90 @@ function testNewServerWords(): void
     exec('rm -rf ' . escapeshellarg($tmp));
 }
 
+/** A gone app or VM on a new server: its data before the first start, the database last — with ready commands (findings f, h, l) */
+function testNewServerDataFirst(): void
+{
+    $tmp = hardeningTmp('newfirst');
+    // an app bound to a pool the old server had and this one doesn't: its folder is still its folder
+    $fs = $GLOBALS['rs']['fs'] ?? null;
+    $ctx = ['fs' => ['tank' => 'zfs'], 'old_bases' => true];
+    same('data first: a path out of another server\'s package - by the share, on a pool here, on a pool only the old one had; never an unassigned disk or an addon',
+        [['appdata', 'db', null], ['appdata', 'db', 'tank'], ['appdata', 'db', null, 'cache'], null, null, null],
+        array_map(fn ($p) => rsOldSharePath($p, $ctx), ['/mnt/user/appdata/db', '/mnt/tank/appdata/db', '/mnt/cache/appdata/db', '/mnt/disks/appdata/db', '/mnt/addons/x/y', '/mnt/cache/.x/y']));
+    same('data first: … this server\'s own packages: as ever, a pool that isn\'t here is no share', null, rsOldSharePath('/mnt/cache/appdata/db', ['fs' => ['tank' => 'zfs']]));
+
+    // the plan of «Restore…» for the template: «don't start yet» stands before «Add Container»
+    @mkdir("$tmp/p", 0700, true);
+    file_put_contents("$tmp/p/my-db.xml", '<Container/>');
+    $pkg = ['path' => "$tmp/p", 'compose' => null, 'containers' => [['name' => 'usot-no-such-app', 'template' => 'my-db.xml']]];
+    $items = [['from' => "$tmp/p/my-db.xml", 'to' => "$tmp/flash/my-db.xml", 'what' => 'template', 'now' => 'missing']];
+    $after = fn (array $missing): array => rsPlanConfigFor(['id' => 'db', 'name' => 'db'], $pkg, null, $items, '20261208-120000', "$tmp/flash", missing: $missing)['after'];
+    same('data first: the plan - a folder isn\'t here: don\'t start it yet, then how; all here: only how', [['after.data_first', 'after.tpl_add'], '/mnt/user/appdata/db, /mnt/user/x', ['after.tpl_add']],
+        [array_column($after(['/mnt/user/appdata/db', '/mnt/user/x']), 'key'), $after(['/mnt/user/appdata/db', '/mnt/user/x'])[0]['params']['paths'], array_column($after([]), 'key')]);
+
+    // his tick: a folder that came back is seen
+    @mkdir("$tmp/mnt/cache/appdata/there", 0700, true);
+    $spots = ['awake' => ['cache' => "$tmp/mnt/cache/UnraidSecretaryOffice/backup"], 'asleep' => ['disk1']];
+    $st = fn (array $f): array => ['apps' => [['folders' => $f, 'shares' => []]], 'vms' => []];
+    $miss = [['path' => '/mnt/user/appdata/db', 'exists' => false], ['path' => '/mnt/user/appdata/there', 'exists' => true]];
+    $was = rsBackStamp($st($miss), $spots);
+    @mkdir("$tmp/mnt/cache/appdata/db");
+    check('data first: … the folder fetched from Kopia changes his stamp; one that was there all along doesn\'t', $was === rsBackStamp(['apps' => [], 'vms' => []], $spots) && rsBackStamp($st($miss), $spots) !== $was);
+
+    // the rows
+    $base = '/mnt/user/UnraidSecretaryOffice/backup';
+    $f = fn (string $share, string $name, array $more = []): array => array_replace(['path' => "/mnt/user/$share" . ($name === '' ? '' : "/$name"), 'share' => $share, 'whole' => $name === '', 'containers' => ['db'], 'exists' => false, 'asleep' => false,
+        'protection' => null, 'protection_note' => null, 'places' => [], 'snaps' => 0, 'offsite' => [['source' => '.apps/db', 'path' => "$share/$name", 'to' => "$share/$name"]]], $more);
+    $app = fn (string $name, array $more = []): array => array_replace(['id' => $name, 'name' => $name, 'type' => 'template', 'path' => "$base/apps/$name", 'time' => 5, 'result' => 'ok', 'containers' => [['name' => $name, 'image' => 'mariadb:11', 'digest' => '', 'template' => "my-$name.xml", 'db' => 'mariadb', 'now' => 'missing']],
+        'dumps' => [['file' => 'db/x.sql.gz', 'container' => $name, 'type' => 'mariadb', 'bytes' => 5, 'time' => 5, 'kept' => false, 'login' => 'root', 'user_var' => '', 'password_var' => 'P', 'client' => 'mariadb', 'db' => 'x']], 'templates' => [['file' => "my-$name.xml", 'now' => 'missing']],
+        'compose' => null, 'nextcloud' => [], 'sqlite' => [], 'own_backups' => [], 'stale' => false, 'immich' => false, 'db_only' => true, 'present' => false, 'folders' => [$f('appdata', $name)], 'shares' => [], 'needs' => [], 'kopia' => [], 'at_partner' => [], 'offsite_kopia' => false], $more);
+    $vm = fn (string $name, array $more = []): array => array_replace(['id' => $name, 'name' => $name, 'path' => "$base/vms/$name", 'time' => 5, 'xml' => "$name.xml", 'uuid' => 'u', 'nvram' => [], 'tpm' => false, 'snapshotdb' => false, 'autostart' => false, 'hostdev' => 0, 'stale' => false,
+        'disks' => [['source' => "/mnt/user/domains/$name/vdisk1.img", 'snapshot' => '']], 'folders' => [$f('domains', $name, ['offsite' => [['source' => ".vms/$name", 'path' => "domains/$name", 'to' => "domains/$name"]]])], 'needs' => [], 'kopia' => [], 'at_partner' => [], 'state' => 'missing'], $more);
+    $share = fn (string $n, array $more): array => array_replace(['name' => $n, 'path' => "/mnt/user/$n", 'exists' => true, 'protection' => null, 'protection_note' => null, 'at_partner' => [], 'places' => [], 'snaps' => 0, 'offsite' => [], 'offsite_whole' => true], $more);
+    $new = newServerState(['place' => ['share' => 'UnraidSecretaryOffice', 'base' => $base, 'asleep' => false, 'found' => true, 'from' => 'packages', 'snaps' => 0], 'run_time' => 5, 'vm_service' => false,
+        'offsite' => ['from' => 'packages', 'enabled' => true, 'client' => 'root@kopia', 'root' => '/uso', 'repo' => null, 'container' => 'kopia', 'running' => true, 'maps' => ['appdata' => '/restore/appdata'], 'place' => ['share' => 'UnraidSecretaryOffice', 'dir' => 'backup', 'how' => 'ok'], 'shares' => [], 'flash' => 'tar'],
+        'apps' => [$app('db'), $app('stack', ['type' => 'compose', 'templates' => [], 'compose' => ['dir' => 'stack', 'files' => ['c.yml'], 'now' => [['file' => 'c.yml', 'now' => 'missing']]], 'dumps' => []]), $app('none', ['folders' => [$f('appdata', 'none', ['offsite' => []])]]),
+            $app('pool', ['folders' => [$f('appdata', 'pool', ['old_pools' => ['cache']])]]), $app('early', ['present' => true, 'folders' => [$f('appdata', 'early', ['exists' => true])]]), $app('back', ['folders' => [$f('appdata', 'back', ['exists' => true])]]), $app('kopia', ['offsite_kopia' => true, 'folders' => [$f('appdata', 'kopia', ['offsite' => []])]])],
+        'vms' => [$vm('w'), $vm('raw', ['disks' => [['source' => '/dev/disk/by-id/x', 'snapshot' => '']], 'folders' => []]), $vm('here', ['state' => 'shut off'])],
+        'shares_back' => [$share('photos', ['offsite' => [['source' => 'photos', 'path' => '', 'to' => 'photos']]]), $share('appdata', ['offsite' => [['source' => 'appdata', 'path' => '', 'to' => 'appdata']], 'offsite_whole' => false]), $share('domains', ['vms' => ['w']]), $share('media', [])]]);
+    $set = array_replace($new, ['engine' => ['found' => true, 'settings' => true], 'place' => ['from' => 'settings'] + $new['place']]);
+    $r = null;
+    foreach (['de', 'it', 'fr', 'es', 'en'] as $lang) {
+        $r = newServerNode($tmp, ['states' => ['new' => $new, 'set' => $set]], $lang);
+        if ($r === null) {
+            return;
+        }
+        $s = $r['states']['new'];
+        $all = array_merge(...array_values($s['apps']), ...array_values($s['vms']), ...array_values($s['shares']), ...array_values($s['metas']));
+        same("data first ($lang): every word is there, no placeholder of ours left", [[], []], [$r['missing'], array_values(array_unique(preg_grep('/\{\w+\}|\bundefined\b|\bnull\b|\bNaN\b/', $all)))]);
+    }
+    $s = $r['states']['new'];
+    $old = $r['states']['set'];
+    $titles = fn (array $l): array => array_values(preg_grep('/^\d\. /', $l));
+    $txt = fn (array $l): string => implode("\n", $l);
+    $flags = '--mode=local --no-overwrite-directories --no-overwrite-files --no-overwrite-symlinks';
+    same('data first: a gone app - data, template, start, the database last', ['1. Bring the data folder back', '2. Bring the template back', '3. Start the app', '4. The database, only if needed'], $titles($s['apps']['db']));
+    same('data first: … a stack: its compose files; no dump, no step for it', ['1. Bring the data folder back', '2. Bring the compose files back', '3. Start the app'], $titles($s['apps']['stack']));
+    $p = fn (array $l, string $what): int => (int) (array_key_first(array_filter($l, fn ($x) => str_contains($x, $what))) ?? -1);
+    check('data first: … the ready command comes before «Add Container», the dump after it', str_contains($txt($s['apps']['db']), "'root@kopia:/uso/.apps/db/appdata/db' '/restore/appdata/db'") && $p($s['apps']['db'], 'docker exec kopia') < $p($s['apps']['db'], 'Add Container')
+        && $p($s['apps']['db'], 'Add Container') < $p($s['apps']['db'], 'x.sql.gz') && substr_count($txt($s['apps']['db']), 'Add Container') === 1 && str_contains($txt($s['apps']['db']), 'Otherwise it starts empty.'));
+    check('data first: no copy in Kopia by the old settings - that, no command', str_contains($txt($s['apps']['none']), 'there is no copy of /mnt/user/appdata/none in Kopia') && !preg_grep('/^\$ docker exec kopia/', $s['apps']['none']));
+    check('data first: bound to a pool that isn\'t here - said beside the folder; others don\'t say it', str_contains($txt($s['apps']['pool']), 'This server has no pool cache') && !str_contains($txt($s['apps']['db']), 'has no pool'));
+    check('data first: started too early - stop it, the folder another name, then the command; nothing is overwritten', str_contains($txt($s['apps']['early']), 'is already there') && str_contains($txt($s['apps']['early']), 'give the folder another name') && $titles($s['apps']['early']) === []);
+    check('data first: Kopia itself - set up anew, no command for its folder', str_contains($txt($s['apps']['kopia']), 'This is Kopia itself') && !preg_grep('/^\$ docker exec kopia/', $s['apps']['kopia']));
+    same('data first: a VM - disks (sparse), definition with the VM service on, start', [['1. Bring the disks back', '2. Bring the definition back', '3. Start the VM'], true, true],
+        [$titles($s['vms']['w']), in_array("\$ docker exec kopia kopia snapshot restore $flags --write-sparse-files 'root@kopia:/uso/.vms/w/domains/w' '/restore/domains/w'", $s['vms']['w'], true), str_contains($txt($s['vms']['w']), 'The VM service must run for that: Settings')]);
+    check('data first: … a disk outside a share is named: it doesn\'t come back; a VM in its folder isn\'t', str_contains($txt($s['vms']['raw']), "don't come back with it: /dev/disk/by-id/x") && !str_contains($txt($s['vms']['w']), "don't come back with it") && !str_contains($txt($s['vms']['raw']), 'None of its containers'));
+    check('data first: the shares - a command; appdata never as a whole; only VMs of it offsite; no copy', str_contains($txt($s['shares']['photos']), "'root@kopia:/uso/photos' '/restore/photos'") && str_contains($txt($s['shares']['photos']), 'bring single folders back instead') === false
+        && str_contains($txt($s['shares']['photos']), 'Bring single folders back instead') && !preg_grep('/^\$/', [...$s['shares']['appdata'], ...$s['shares']['domains'], ...$s['shares']['media']]) && str_contains($txt($s['shares']['appdata']), 'never comes back as a whole')
+        && str_contains($txt($s['shares']['domains']), 'as a whole in Kopia') && str_contains($txt($s['shares']['media']), 'no copy of media in Kopia'));
+    same('data first: the chip - where a folder is missing and could come back, nowhere else', ['db' => true, 'stack' => true, 'none' => false, 'pool' => true, 'early' => false, 'back' => false, 'kopia' => false, 'w' => true, 'raw' => false, 'here' => false],
+        array_map(fn ($m) => in_array('data first', $m, true), $s['metas']));
+    check('data first: on a server that is set up nothing of it - the page as ever', !preg_grep('/^\d\. /', [...$old['apps']['db'], ...$old['vms']['w']]) && !array_filter($old['metas'], fn ($m) => in_array('data first', $m, true)) && !preg_grep('/^\$ docker exec kopia/', array_merge(...array_values($old['apps']), ...array_values($old['shares']))));
+    if ($fs !== null) { $GLOBALS['rs']['fs'] = $fs; }
+    exec('rm -rf ' . escapeshellarg($tmp));
+}
+
 /** «Onto a new server»: fresh, with the old one's place back, printed on the old one - in five languages, nothing false in any */
 function testNewServerPage(): void
 {
