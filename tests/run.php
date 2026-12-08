@@ -80062,7 +80062,7 @@ SH);
         }
         @mkdir("$fake/ct", 0700, true);
         file_put_contents("$fake/mounts", $mounts0 . (string) @file_get_contents("$fake/mounts-more"));      // mounts-more: what else is mounted tonight
-        file_put_contents("$fake/snaps.txt", "maple/appdata@uso-backup-20200101-0100\n");
+        file_put_contents("$fake/snaps.txt", "maple/appdata@uso-backup-20200101-0100\n" . (string) @file_get_contents("$fake/snaps-more"));
         file_put_contents("$fake/var.ini", "mdState=\"STARTED\"\nfsState=\"Started\"\nflashGUID=\"0000-0000-0000-000000000000\"\nregGUID=\"1234-5678-abcd-0123456789AB\"\n");
         file_put_contents("$fake/disks.ini", "[\"maple\"]\nname=\"maple\"\nspundown=\"0\"\n" . (string) @file_get_contents("$fake/disks-more"));
     };
@@ -80869,19 +80869,17 @@ SH);
     $settings('yes');
     $repos('aaaa000011112222', 'bbbb000011112222');
     $targets($one);
-    @mkdir("$mnt/maple/UnraidSecretaryOffice/extra");
-    file_put_contents("$mnt/maple/UnraidSecretaryOffice/extra/x", 'x');
-    file_put_contents("$fake/zfs.txt", $zfs . "maple/UnraidSecretaryOffice/extra\t$mnt/maple/UnraidSecretaryOffice/extra\ton\t99\t1000\t-\n");
-    $knob('mounts-more', "maple/UnraidSecretaryOffice/extra $mnt/maple/UnraidSecretaryOffice/extra zfs rw 0 0\n");
     $run();
     $whole = $sorted($uploads());
-    $knob('mounts-more', null);
-    unlink("$mnt/maple/UnraidSecretaryOffice/extra/x");
+    @mkdir("$mnt/maple/UnraidSecretaryOffice/extra");
+    file_put_contents("$fake/zfs.txt", $zfs . "maple/UnraidSecretaryOffice/extra\t$mnt/maple/UnraidSecretaryOffice/extra\ton\t99\t1000\t-\n");
+    $knob('snaps-more', "maple/UnraidSecretaryOffice/extra@uso-backup-20200101-0100\n");        // it was in a backup once
     [, $out] = $run();
     same('targets: a part of the backup place\'s share is missing - an extra target doesn\'t get the place either (its good states stay the newest), the rest goes on; said',
         [['kopia main /uso/appdata', 'kopia uso-1a2b3c4d /uso/UnraidSecretaryOffice', 'kopia uso-1a2b3c4d /uso/appdata'], ['kopia main /uso/appdata', 'kopia uso-1a2b3c4d /uso/appdata'], 1],
         [$whole, $sorted($uploads()), count(array_filter($status()['warning_items'] ?? [], fn ($w) => str_starts_with((string) $w['code'], 'part_')))], $out . $log());
     file_put_contents("$fake/zfs.txt", $zfs);
+    $knob('snaps-more', null);
     rmdir("$mnt/maple/UnraidSecretaryOffice/extra");
     @unlink("$data/state/parts.json");
     // ... and a source without a single file: the same one on «main» and on the target, one warning

@@ -1077,11 +1077,11 @@ const fmt = { date: (t) => 'd' + Math.floor(t / 100) };
 const block = (a) => { const i = src.indexOf(a); if (i < 0) throw new Error('not found: ' + a); const j = a.includes('partLast') ? src.indexOf('\n};\n', i) + 4 : src.indexOf(';\n', i) + 2; return src.slice(i, j).replace('const ', 'var '); };
 let state = { parts_held: [{ key: 'base:hazel', why: 'gone', name: 'hazel', accept: true, sources: ['two', 'web'], rows: ['share:two', 'app:web'] }] };
 const T = (k, p) => k + (p ? ' ' + JSON.stringify(p) : '');
-eval(cut('function kopiaTruth(') + line('const partsHeld =').replace('const ', 'var ') + block('const partText =') + block('const partLast =') + block('const partsMissed =') + cut('function levelTruth(') + 'globalThis.lt = levelTruth;');
+eval(cut('function kopiaTruth(') + line('const mainProtLevel =').replace('const ', 'var ') + line('const partsHeld =').replace('const ', 'var ') + block('const partText =') + block('const partLast =') + block('const partsMissed =') + cut('function levelTruth(') + 'globalThis.lt = levelTruth;');
 const t = { runs: 1, cleared: 0, held: false, noSnaps: new Set(), parts: new Set(partsHeld().flatMap((h) => h.rows || [])) };
 const out = [partText(partsHeld()[0])];
 for (const [share, row] of [['two'], ['docs'], ['docs', 'app:web'], ['docs', 'app:other']]) {
-  try { out.push(lt('offsite', t, share, { ok: true, good: 9 }, row).why.includes('part_missing')); } catch (e) { out.push(String(e)); }
+  try { out.push(lt('offsite', t, share, { ok: true, good: 9 }, null, row).why.includes('part_missing')); } catch (e) { out.push(String(e)); }
 }
 const run = { warning_items: [{ code: 'part_gone', params: { key: 'base:hazel', part: 'hazel' } }, { code: 'part_locked', params: { key: 'ds:1', part: 'maple/x' } }, { code: 'source_now_empty', params: { sources: 'y' } }, null] };
 out.push([partsMissed(run, true), partsMissed(run, false)], [partLast({ good: [510, 520] }), partLast({ good: [110, 520] }), partLast({ good: null }), partLast({})]);
@@ -1229,7 +1229,7 @@ callout([k('a', 1), k('b', 2, true), { ...u('docs', 'z'), key: key(4), accepted:
 const det = b.protectionDetail({ name: 'two', mode: 'snapshot', method: 'auto', fs: [], excluded: [], ignores: [] }, true).kids[0].kids;
 out.detail = det.map((x, i) => (x.tag === 'dt' && x.text === 'pd.unheld' ? det[i + 1].kids.filter((y) => y && y.tag).map((y) => y.text || y.kids.filter((z) => z.tag).map((z) => z.text).join()) : null)).filter(Boolean);
 const t = { runs: 1, cleared: null, held: false, noSnaps: new Set(), parts: new Set(['app:web']), unheld: [u('two', 'web/cache')] };
-out.row = b.heldPartly(b.levelTruth('offsite', t, 'two', { ok: true, good: 9 }, 'app:web'), t, ['two/web']);
+out.row = b.heldPartly(b.levelTruth('offsite', t, 'two', { ok: true, good: 9 }, null, 'app:web'), t, ['two/web']);
 console.log(JSON.stringify(out));
 })().catch((e) => { console.log(String(e && e.stack)); });
 JS);
