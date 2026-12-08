@@ -1233,9 +1233,14 @@ files_room_gone() { [[ -n "$FL_GIVE" ]] || ! grep -q 'No space left on device' "
 #   FE_GONE    what vanished while it was read, FE_NGONE how many
 #   FE_BAD     the first line that fits none of these - never taken for harmless;  FE_DISK the first error on the disk's side
 #   FE_FULL    no space left
+#   FE_NODEL   rsync deleted nothing from some moment on: what it could not read might still be there (--delete without --ignore-errors).
+#              It says that on its normal output; looked for in both. FE_LIST: something could not be listed - then it may come
+#   FE_AGAIN   a folder became a second name of a file: rsync asks for the folder's default ACL afterwards, and it is a file by then
+#              (3.5.2, generator). The disk is fine, the next pass has nothing to say
 files_errs() {
     local l p kind x end=""
-    FE_FILES=(); FE_DIRS=(); FE_GONE=(); FE_NGONE=0; FE_BAD=""; FE_DISK=""; FE_FULL=""
+    FE_FILES=(); FE_DIRS=(); FE_GONE=(); FE_NGONE=0; FE_BAD=""; FE_DISK=""; FE_FULL=""; FE_NODEL=""; FE_LIST=""; FE_AGAIN=""
+    grep -qsxF 'IO error encountered -- skipping file deletion' "$1" "$FL_TMP/out" && FE_NODEL=1
     while IFS= read -r l || [[ -n "$l" ]]; do
         kind=""; p=""
         [[ "$l" != *'No space left on device'* ]] || FE_FULL=1
@@ -1247,8 +1252,9 @@ files_errs() {
             'file has vanished: "'*'"'|'directory has vanished: "'*'"') kind=gone; p="${l#*\"}"; p="${p%\"*}" ;;
             'rsync: [sender] '*)
                 if [[ "$l" =~ ^rsync:\ \[sender\]\ (read\ errors\ mapping|send_files\ failed\ to\ open)\ \"(.*)\":\ [A-Z] ]]; then kind=file; p="${BASH_REMATCH[2]}"
-                elif [[ "$l" =~ ^rsync:\ \[sender\]\ readlink_stat\(\"(.*)\"\)\ failed:\ [A-Z] ]]; then kind=file; p="${BASH_REMATCH[1]}"
-                elif [[ "$l" =~ ^rsync:\ \[sender\]\ readdir\(\"(.*)\"\):\ [A-Z] || "$l" =~ ^rsync:\ \[sender\]\ opendir\ \"(.*)\"\ failed:\ [A-Z] ]]; then kind=dir; p="${BASH_REMATCH[1]}"; fi ;;
+                elif [[ "$l" =~ ^rsync:\ \[sender\]\ readlink_stat\(\"(.*)\"\)\ failed:\ [A-Z] ]]; then kind=file; p="${BASH_REMATCH[1]}"; FE_LIST=1
+                elif [[ "$l" =~ ^rsync:\ \[sender\]\ readdir\(\"(.*)\"\):\ [A-Z] || "$l" =~ ^rsync:\ \[sender\]\ opendir\ \"(.*)\"\ failed:\ [A-Z] ]]; then kind=dir; p="${BASH_REMATCH[1]}"; FE_LIST=1; fi ;;
+            'rsync: [generator] get_acl: sys_acl_get_file('*', ACL_TYPE_DEFAULT): Permission denied (13)') FE_AGAIN="${FE_AGAIN:-$l}"; continue ;;
             'rsync: ['*) FE_DISK="${FE_DISK:-$l}"; continue ;;
         esac
         [[ -n "$kind" ]] || { FE_BAD="${FE_BAD:-$l}"; continue; }
@@ -1269,15 +1275,15 @@ files_errs() {
 }
 declare -gA FE_FILES=() FE_DIRS=() FE_GONE=() FM_FILES=() FM_DIRS=() FU_GONE=()
 files_below_dir() { local p="$1"; while [[ "$p" == */* ]]; do p="${p%/*}"; [[ -n "${FE_DIRS[$p]:-}" ]] && return 0; done; return 1; }
-# files_same - a share read from a snapshot, after exit 23: the same copy as a dry run must name exactly what was missed (rsync
-# gives a file it could not read another time than the source's) - more or less, and nobody knows what is in .uso/neu
+# files_same - a share read from a snapshot, after exit 23: the same copy as a dry run, deletions included, must name exactly what was missed
+# (rsync gives a file it could not read another time than the source's) - more or less, and nobody knows what is in .uso/neu
 files_same() {
     local l i rel x rc ino
-    local -A seen=() inos=()
-    files_job "checking $FU_KEY" _fl_rsync -n '--out-format=%i %n' "${FL_RS[@]}" "${FL_LAYERS[@]}" "$FL_NEU/"; rc=$?
+    local -A seen=() inos=() late=()
+    files_job "checking $FU_KEY" _fl_rsync -n --ignore-errors '--out-format=%i %n' "${FL_RS[@]}" "${FL_LAYERS[@]}" "$FL_NEU/"; rc=$?
     (( rc == 0 || rc == 23 )) || { files_failed compare "" "what was not read could not be checked (exit $rc)"; return 1; }
     files_errs "$FL_TMP/err"
-    [[ -z "$FE_BAD$FE_DISK" && "$FE_NGONE" == 0 ]] || { files_why compare "" "what was not read could not be checked ($FE_BAD$FE_DISK)"; return 1; }
+    [[ -z "$FE_BAD$FE_DISK$FE_AGAIN$FE_NODEL" && "$FE_NGONE" == 0 ]] || { files_why compare "" "what was not read could not be checked ($FE_BAD$FE_DISK$FE_AGAIN${FE_NODEL:+nothing was deleted})"; return 1; }
     for x in "${!FE_DIRS[@]}"; do [[ -n "${FM_DIRS[$x]:-}" ]] || { files_why compare "$x" "another folder than before could not be listed: $x"; return 1; }; done
     for x in "${!FM_DIRS[@]}"; do [[ -n "${FE_DIRS[$x]:-}${FU_HOLES[$x]:-}" ]] || { files_why compare "$x" "a folder could be listed this time and not before: $x"; return 1; }; done
     for x in "${!FE_FILES[@]}"; do seen[$x]=1; done
@@ -1285,18 +1291,39 @@ files_same() {
         [[ "$l" =~ ^([.\<\>ch*][^\ ]*)\ +(.+)$ ]] || continue
         i="${BASH_REMATCH[1]}"; files_unesc "${BASH_REMATCH[2]}"; rel="${FE%/}"
         [[ "$i" != .* && ${#i} -ge 9 ]] || continue        # an attribute alone is no content; the statistics below are no items
+        files_below_dir "$rel" && continue                 # in a folder that can't be listed: put back as a whole
         seen[$rel]=1
+        [[ "$i" =~ ^[^*]f\.\.[tT]\.+$ ]] && late[$rel]=1
     done <"$FL_TMP/out"
+    if (( ${#late[@]} )); then                             # the time alone differs: one the disk can't hold?
+        files_times_kept "${!late[@]}" || { files_failed compare "" "what was not read could not be checked (times)"; return 1; }
+        while IFS= read -r -d '' x; do [[ -n "${FM_FILES[$x]:-}" ]] || seen[$x]=""; done <"$FL_TMP/kept"
+    fi
     for x in "${!FM_FILES[@]}"; do [[ -n "${seen[$x]:-}" ]] || { files_why compare "$x" "a file that could not be read looks whole now: $x"; return 1; }; done
     # another name of a file that could not be read (a hardlink) belongs to it
     for x in "${!FM_FILES[@]}"; do ino="$(files_src_ino "$x")"; [[ -n "$ino" ]] && inos[$ino]=1; done
     for x in "${!seen[@]}"; do
-        [[ -z "${FM_FILES[$x]:-}" ]] || continue
+        [[ -n "${seen[$x]}" && -z "${FM_FILES[$x]:-}" ]] || continue
         ino="$(files_src_ino "$x")"
         [[ -n "$ino" && -n "${inos[$ino]:-}" ]] || { files_why compare "$x" "something else than what could not be read differs from the source: $x"; return 1; }
         FM_FILES[$x]=1
     done
     return 0
+}
+# files_times_kept <file ...> -> $FL_TMP/kept (NUL after each): those whose time in the source is beyond what XFS holds (1901 to 2486; ZFS and
+# btrfs hold 1601 from Windows) and that have the nearest one on the disk - rsync names them as different for ever
+UB_FILES_T_MIN=-2147483648; UB_FILES_T_MAX=16299260424
+_fl_time_is() { local w p; while IFS= read -r -d '' w && IFS= read -r -d '' p; do [[ "$(stat -c %Y -- "$1/$p")" != "$w" ]] || printf '%s\0' "$p"; done <"$2" >"$3"; }
+files_times_kept() {
+    local x l t
+    : >"$FL_TMP/late"; : >"$FL_TMP/kept"
+    for x in "$@"; do
+        for l in "${FL_LAYERS[@]}"; do [[ -e "$l$x" || -L "$l$x" ]] && break; done
+        t="$(stat -c %Y -- "$l$x" 2>/dev/null)"
+        [[ "$t" =~ ^-?[0-9]{1,18}$ ]] || continue
+        if (( t < UB_FILES_T_MIN )); then printf '%s\0%s\0' "$UB_FILES_T_MIN" "$x"; elif (( t > UB_FILES_T_MAX )); then printf '%s\0%s\0' "$UB_FILES_T_MAX" "$x"; fi
+    done >"$FL_TMP/late"
+    [[ ! -s "$FL_TMP/late" ]] || files_do "$UB_FILES_DO" _fl_time_is "$FL_NEU" "$FL_TMP/late" "$FL_TMP/kept"
 }
 files_src_ino() { local l; for l in "${FL_LAYERS[@]}"; do [[ -e "$l$1" || -L "$l$1" ]] && { stat -c '%d:%i' -- "$l$1" 2>/dev/null; return 0; }; done; return 0; }
 # _fl_linked <neu> <list, NUL> <output> - the list, and every further name in neu of the same files
@@ -1576,6 +1603,7 @@ files_read_judge() {
     for x in "${!FE_DIRS[@]}"; do FM_DIRS[$x]=1; done
     for x in "${!FE_GONE[@]}"; do FU_GONE[$x]=1; done
     n=$(( ${#FM_FILES[@]} + ${#FM_DIRS[@]} ))
+    [[ -z "$FE_AGAIN" ]] || { files_why rsync "" "${FE_AGAIN:0:300}"; return 1; }
     (( rc != 23 || n > 0 )) || { files_why rsync "" "rsync ended with exit code 23 and named nothing"; return 1; }
     files_holes || { files_why not_in_snapshot "" "what its snapshot does not hold could not be asked (btrfs, zfs)"; return 1; }
     for x in "${!FU_HOLES[@]}"; do
@@ -1596,6 +1624,7 @@ files_read_judge() {
         fi
         (( n <= UB_FILES_MISSED )) || { files_esc "$x"; files_why unreadable_many "$n" "$n files can't be read, $FE among them"; return 1; }
     fi
+    [[ -z "$FE_NODEL" ]] || { files_why not_deleted "" "rsync did not delete what is gone on the server - the copy would have had more than the share"; return 1; }
     if (( FU_VANISHED > 0 )); then
         case "$FU_KIND" in
             share)  [[ "${SHARE_MOUNTED[$FU_NAME]:-}" == "live" ]] || { files_why vanished "$FU_VANISHED" "$FU_VANISHED files vanished from a snapshot - something was unmounted"; return 1; } ;;
@@ -1613,9 +1642,33 @@ files_read_judge() {
     fi
     return 0
 }
+# files_pass -> FP_RC: the copy itself, with its errors sorted. A second pass where the first can't be enough:
+#   * rsync deletes nothing more once something could not be listed (FE_NODEL): what is gone on the server, moved or left out by a new rule
+#     would stay in the copy. Again with --ignore-errors: then also what it did not see goes - every name of that is known (FE_FILES, FE_DIRS)
+#     and put back from the state before (files_put_back). Not in the first pass: of a source that breaks down as a whole nothing is deleted
+#   * FE_AGAIN. 1: ended (files_failed has the reason)
+FP_RC=0
+files_pass() {
+    local i
+    for i in 1 2 3; do
+        FL_PHASE="copy"
+        files_job "copying $FU_KEY" _fl_rsync "${FL_RS[@]}" "${FL_LAYERS[@]}" "$FL_NEU/"; FP_RC=$?
+        FL_PHASE=""
+        grep -v '^@end ' "$FL_TMP/err" >>"${LOG_FILE:-/dev/null}"
+        if (( FP_RC == 125 )) && [[ -n "$FL_WHY" ]]; then files_failed stopped; return 1; fi
+        files_errs "$FL_TMP/err"
+        [[ -z "$FE_BAD$FE_DISK$FE_FULL" ]] && (( FP_RC == 0 || FP_RC == 23 || FP_RC == 24 )) || return 0
+        if [[ "$FU_KIND" == "share" ]] && ! in_list --ignore-errors "${FL_RS[@]}" && [[ -n "$FE_NODEL$FE_LIST" ]] \
+            && (( ${#FE_FILES[@]} + ${#FE_DIRS[@]} <= UB_FILES_MISSED )); then
+            log "  (something can't be read: rsync then deletes nothing more - once more, with what is gone on the server)"
+            FL_RS+=( --ignore-errors )
+        elif [[ -z "$FE_AGAIN" ]]; then return 0; fi
+    done
+    return 0
+}
 # files_unit_copy - 0: a new state. 1: none - FU_HELD (nothing on the disk was touched) or FU_FAIL says why
 files_unit_copy() {
-    local rc ph tries
+    local ph tries
     # what the unit before left mounted there would be read as a part of this one (a share and the flash are read where they are)
     files_unbind || [[ "$FU_KIND" =~ ^(share|flash)$ ]] || { files_hold stage "" "something of the unit before is still mounted in $UB_STAGE/files"; return 1; }
     files_rules "$FU_KIND" "$FU_NAME" || { files_hold rule "$FU_RULE" "its ignore rule '$FU_RULE' can't be followed for certain on this disk"; return 1; }
@@ -1642,12 +1695,8 @@ files_unit_copy() {
     # «-x» counts for the sender only, and rsync takes the ACLs away again from the second night on (seen with 3.5.1)
     FL_RS=( -aHAX --numeric-ids --inplace --no-whole-file --sparse --delete --delete-excluded --modify-window=-1 '--filter=-xsr trusted.SGI_ACL_*'
             --from0 "--filter=. $FL_TMP/rules" --no-h --stats )
-    files_job "copying $FU_KEY" _fl_rsync "${FL_RS[@]}" "${FL_LAYERS[@]}" "$FL_NEU/"; rc=$?
-    FL_PHASE=""
-    grep -v '^@end ' "$FL_TMP/err" >>"${LOG_FILE:-/dev/null}"
-    if (( rc == 125 )) && [[ -n "$FL_WHY" ]]; then files_failed stopped; return 1; fi
-    files_errs "$FL_TMP/err"
-    files_read_judge "$rc" || { files_keep; return 1; }
+    files_pass || return 1
+    files_read_judge "$FP_RC" || { files_keep; return 1; }
     files_stats || { files_why rsync "" "rsync's statistics could not be read"; files_keep; return 1; }
     files_source_again || { files_keep; return 1; }
     if (( ${#FM_FILES[@]} + ${#FM_DIRS[@]} > ${#FU_HOLES[@]} )) && [[ "${SHARE_MOUNTED[$FU_NAME]:-}" != "live" ]]; then files_same || { files_keep; return 1; }; fi
