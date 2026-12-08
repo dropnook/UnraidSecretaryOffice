@@ -766,7 +766,9 @@ function testUsbWriteFull(): void
     $w->src('head -c 190000000 /dev/urandom >v', 'maple/Voll');
     $r = $w->night('rsync() { command rsync --bwlimit=40000 "$@"; }', $env, 'Voll|maple|single');
     $rest = $w->unit('Shares/Voll');
-    same('usb write: a first copy that did not fit stays, unfinished and no dated folder', ['full', [], ['neu', 'neu.json']], [$r['why'], $rest['states'], $rest['rest']], $w->log);
+    // (XFS takes room ahead for a file that grows and gives it back: whether the disk is still below the limit afterwards is chance)
+    same('usb write: a first copy that did not fit stays, unfinished and no dated folder', ['failed', true, [], ['neu', 'neu.json']],
+        [$r['result'], $r['why'] === 'full' || ($r['why'] === 'yes' && $r['codes'] === ['target_files_no_room']), $rest['states'], $rest['rest']], $w->log);
     $w->disk('rm fill');
     $w->src('rm v; head -c 1000000 /dev/urandom >v', 'maple/Voll');
     $r = $w->night('', $env, 'Voll|maple|single Fotos|maple|single');
@@ -1463,11 +1465,13 @@ function testUsbWriteForget(): void
         [preg_match('/forget rc=0 why= n=1 left=0/', $r['out']), trim($w->disk('ls -d Test/Shares/Alt 2>/dev/null')), array_column($w->json('states.json')['units'], 'dir')], $w->log);
     $w->same('usb forget: the others', $keep);
     // a disk taken over: another server's folder, as a whole or a unit of it; a dated folder without a valid record stays and is said
-    $w->disk('cp -a Test Alt-Server; for f in Alt-Server/Shares/Fotos/.uso/2*.json; do jq -c \'.server_id = "00112233445566ff"\' $f >t && mv t $f; done; mkdir -p Alt-Server/Shares/Hand/2020-01-01_0000; echo mine >Alt-Server/Shares/Hand/2020-01-01_0000/x; mkdir -p Privat; echo p >Privat/p');
+    $w->disk('cp -a Test Alt-Server; for f in Alt-Server/Shares/Fotos/.uso/2*.json; do jq -c \'.server_id = "00112233445566ff"\' $f >t && mv t $f; done; mkdir -p Alt-Server/Shares/Hand/2020-01-01_0000; echo mine >Alt-Server/Shares/Hand/2020-01-01_0000/x; mkdir -p Privat; echo p >Privat/p; ln -s Test Link');
     $r = $w->night('', [], 'Fotos|maple|single');
     same('usb forget: another server\'s folder is named, a folder of the user\'s own is not', ['Alt-Server'], $w->json('states.json')['others'] ?? null);
-    $o = [$forget('', 'Privat')['out'], $forget('', '../x')['out']];
-    same('usb forget: only a folder that is another server\'s', [1, 1], [preg_match('/rc=1 why=unknown/', $o[0]), preg_match('/rc=1 why=folder/', $o[1])], json_encode($o));
+    $s = $w->sums();
+    $o = [$forget('', 'Privat')['out'], $forget('', '../x')['out'], $forget('', 'Link')['out']];
+    same('usb forget: only a folder that is another server\'s, never a link (here to this server\'s own)', [1, 1, 1], [preg_match('/rc=1 why=unknown n=0/', $o[0]), preg_match('/rc=1 why=folder/', $o[1]), preg_match('/rc=1 why=unknown n=0/', $o[2])], json_encode($o));
+    $w->same('usb forget: ... nothing is touched', $s);
     $r = $forget('', 'Alt-Server');
     same('usb forget: ... deleted but for a dated folder nobody can vouch for - that one is said', [1, "Alt-Server/Shares/Hand/2020-01-01_0000/x", 'p'],
         [preg_match('/forget rc=1 why=left n=\d+ left=1/', $r['out']), trim($w->disk('find Alt-Server -type f')), trim($w->disk('cat Privat/p'))], $w->log);
@@ -2203,6 +2207,16 @@ function testUsbWriteSecondLines(): void
         same('usb write: sixty names of 3400 letters that can\'t be read: a state, all of them named', [60, true, ''], [count($m), strlen((string) json_encode($m)) > 200000, $w->diff("Shares/Fotos/{$r['state']}", 'maple/Fotos')], substr($w->log, 0, 3000));
     }
     $w->close('usb write: long names');
+
+    // two names of one file, and rsync complains about one of them only (it names each itself as a rule)
+    $w = new UsbWrite('onename', 400);
+    $w->src('mkdir a b; echo one >a/x; ln a/x b/y; echo z >z');
+    $n1 = $w->night('', [], 'Fotos|maple|live');
+    $w->src('echo two, longer >a/x; echo zz >z');
+    $r = $w->night('rsync() { command rsync "$@"; local rc=$?; printf \'rsync: [sender] send_files failed to open "%s": Permission denied (13)\n\' "${FL_LAYERS[0]}a/x" >&2; return 23; }', [], 'Fotos|maple|live');
+    same('usb write: rsync names one of two names of a file: both are put back, both named', [['a/x' => $n1['state'], 'b/y' => $n1['state']], "one\none\nzz"],
+        [array_column($w->record('Shares/Fotos', $r['state'])['missed'] ?? [], 'from', 'path'), trim($w->disk("cd Test/Shares/Fotos/{$r['state']} && cat a/x b/y z"))], $w->log);
+    $w->close('usb write: one of two names');
 }
 
 /** The layout a share on several pools or disks without child datasets has: an overlay of their snapshots; one night it could not be mounted; a bad sector in it */
