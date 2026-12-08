@@ -27,10 +27,11 @@
 # A COPY CUT OFF (power, the disk pulled, a stop, the array) goes on in the next run. .uso/neu.json holds the last checkpoint
 # (the time a sync that went well BEGAN); every file touched since may be half there with the right size and time - it gets a
 # time no file has (UB_FILES_ODD), so rsync compares its content. Then every hardlink in .uso/neu is broken: they are those of
-# its first try, not tonight's.
+# its first try, not tonight's. When the SESSION that wrote it did not end cleanly (below), its checkpoints count for nothing:
+# everything ever written into it is compared. What was only cloned was not written: its blocks are the older state's.
 #
-# A SESSION THAT DID NOT END CLEANLY also leaves the states committed in it in doubt: a USB bridge may have confirmed a flush
-# it never did. state/target-<id>/session.json on the SERVER says which run that was; the next copy compares the content of
+# A SESSION THAT DID NOT END CLEANLY leaves the states committed in it, and the copy it was making, in doubt: a USB bridge may
+# have confirmed a flush it never did. state/target-<id>/session.json on the SERVER says which run that was; the next copy compares the content of
 # what those states wrote. disk.json can't say it: it speaks of the disk's last moment, whoever used it.
 #
 # NOTHING HERE WAITS FOR EVER, AND THE ENGINE'S OWN SHELL NEVER TOUCHES THE DISK: a call into a filesystem whose disk stalls
@@ -69,14 +70,15 @@ FL_SERVER=""; FL_IDS='[]'                                  # this server's id; t
 declare -ga FL_LAYERS=() FL_RS=()                          # rsync's sources of the unit, the first wins; its arguments
 FL_CONFIRM='{}'; FL_UNCLEAN='[]'; FL_NORECORD=false; FL_SESSION=""   # confirm.json; session.json (files_session_read); 1: ours is open
 FL_CP_NEW=0; FL_CP_MOVES=""; FL_CP_AT=0                    # the time of the checkpoint going on; what the disk had done, and when that last changed
+FL_KEPT=""                                                 # the first unit something old of which could not be deleted
 FL_FORGET=""; FL_DOING=""; FL_UNSURE=""                    # 1: target_forget, no run; the short thing going on; 1: a sync was ended, nobody heard its answer
 declare -gA FL_SAID=()                                     # unit -> what became of it in this run (states.json)
 # The unit at work: kind, name, its name in the status (<share>, app:<n>, vm:<n>, flash), its folder (Shares/<n> ...) and path on the disk
 FU_KIND=""; FU_NAME=""; FU_KEY=""; FU_DIR=""; FU_PATH=""; FU_PLACE=false; FU_U='{}'; FU_N=""; FU_NJ=null
 FU_HELD=""; FU_HELD_V=""; FU_HELD_T=""; FU_FAIL=""; FU_FAIL_V=""; FU_FAIL_T=""; FU_RULE=""
-FU_BASE=""; FU_SEQ=1; FU_STARTED=0; FU_TRIES=1; FU_COMPARE=""; FU_STATE=""; FU_PRINT=""; FU_PKG=""; FU_BASES=""; FU_SOURCE_T=0
+FU_BASE=""; FU_SEQ=1; FU_STARTED=0; FU_TRIES=1; FU_COMPARE=""; FU_DOUBT=""; FU_STATE=""; FU_PRINT=""; FU_PKG=""; FU_BASES=""; FU_SOURCE_T=0
 FU_FILES=0; FU_BYTES=0; FU_BYTES_FROM=0; FU_MISSED='[]'; FU_VANISHED=0; FU_SUSPECT=null
-declare -ga FU_PARTS=() FU_EMPTY=() FU_LIVE=() FU_SHARES=()
+declare -ga FU_PARTS=() FU_EMPTY=() FU_LIVE=() FU_SHARES=() FU_OFF=(); FU_OFF_AT=0     # FU_OFF: folders of a VM read live while it is off, since when
 
 # --- The disk's side: short things --------------------------------------------------------------------------------------
 files_mono() { local up _; read -r up _ </proc/uptime; printf '%s' "${up%.*}"; }
@@ -590,7 +592,8 @@ files_rules_packages() {
     files_unbind
     return 0
 }
-files_unbind() { [[ -z "$(mounts_below "$UB_STAGE/files")" ]] || umount_tree "$UB_STAGE/files"; return 0; }
+# files_unbind - the private staging area empty again; 1: something is still mounted there
+files_unbind() { [[ -z "$(mounts_below "$UB_STAGE/files")" ]] || umount_tree "$UB_STAGE/files"; [[ -z "$(mounts_below "$UB_STAGE/files")" ]]; }
 # files_unesc <name as rsync prints it> -> FE: the name («\#012» is a byte in octal)
 files_unesc() {
     local LC_ALL=C s="$1" pre c
@@ -649,8 +652,7 @@ _fl_scan() {
     done
     (( ${#js[@]} )) || return 0
     printf '%s\0' "${js[@]}" | xargs -0r -n 500 jq -ncR 'reduce inputs as $l ({}; .[input_filename] = ((.[input_filename] // "") + $l + "\n"))
-        | to_entries[] | {f: .key, j: (.value | try fromjson catch null)}' >>"$out.json"
-    return 0
+        | to_entries[] | {f: .key, j: (.value | try fromjson catch null)}' >>"$out.json" || return 1       # a record not read is no state without one
 }
 # files_judge - the one place that says what a state is worth, what stays and what goes: a plain calculation on what _fl_scan
 # read (tested on its own). Order is the running number (seq), never the name: a night with a wrong clock must not stay «newest».
@@ -717,7 +719,7 @@ def keep($d; $w; $m):
               | select($neu or any($weg[]; . == "weg-\($n)" or startswith("weg-\($n).")))
               | select($rec[$n] | good($dir; $n)) | select($rec[$n].server_id as $s | any($ids[]; . == $s or . == "*"))],
       neu: (if $neu | not then null else ($rec.neu | if type == "object" and .v == 1 and (.phase == "clone" or .phase == "copy") and (.checkpoint | whole)
-            and (.copy_from | whole) and (.started | whole) and (.tries | whole) and (.seq | whole) and (.clean | type == "boolean") and (.base == null or (.base | stname))
+            and (.copy_from | whole) and (.started | whole) and (.tries | whole) and (.seq | whole) and (.run | clean_name) and (.clean | type == "boolean") and (.base == null or (.base | stname))
             and (.server_id as $s | any($ids[]; . == $s or . == "*")) then . else {phase: "unknown"} end) end),
       neu_record: ($rec | has("neu"))}]'
 # files_look [<unit>] -> $FL_TMP/units.json (all units, or the one read anew and put back among the others); 1: not to be read
@@ -796,14 +798,14 @@ files_rm() { # files_rm <unit dir> <weg-...>
     [[ -n "$FL_ROOT" && "$1" =~ ^((Shares|Apps|VMs)/[^/]+|Flash)$ && "$1" != */. && "$1" != */.. && "$w" =~ ^weg-[0-9a-z_.-]+$ ]] || return 1
     files_there || return 1
     files_job "deleting old copies on the USB disk" _fl_rm "$U/.uso/$w" && return 0
-    [[ -n "$FL_GIVE" ]] || log "  $1: something old could not be deleted as a whole (see $LOG_FILE) - the next run goes on: $(head -n 1 "$FL_TMP/err")"
+    [[ -n "$FL_GIVE" ]] || { log "  $1: something old could not be deleted as a whole (see $LOG_FILE) - the next run goes on: $(head -n 1 "$FL_TMP/err")"; FL_KEPT="${FL_KEPT:-$1}"; }
     return 1
 }
 # files_drop <unit dir> <date> - one state deleted
 files_drop() {
     files_there && files_weg_name "$FL_ROOT/$1" "weg-$2" || return 1
     if ! files_rename _fl_away "$FL_ROOT/$1" "$2" "$FW"; then
-        [[ -n "$FL_GIVE" ]] || files_gone || log "  $1: the state $2 could not be put away - it stays"
+        [[ -n "$FL_GIVE" ]] || files_gone || { log "  $1: the state $2 could not be put away - it stays"; FL_KEPT="${FL_KEPT:-$1}"; }
         return 1
     fi
     files_rm "$1" "$FW"
@@ -836,8 +838,8 @@ files_prune() {
 # --- The session: did the disk's last time end cleanly? -------------------------------------------------------------------
 # state/target-<id>/session.json {v: 1, fs_uuid, run, open, unclean: [runs]}: written (and fsynced) before anything on the disk
 # changes, closed only after a real unmount of a disk that was there. One still open when the next begins: that run's states
-# are in doubt. unclean keeps the runs whose states are still on the disk. No such file (a data folder set back, a new server)
-# but states on the disk: the newest of each unit is in doubt
+# are in doubt. unclean keeps the runs whose states, or unfinished copies, are still on the disk. No such file (a data folder set
+# back, a new server) but states on the disk: the newest of each unit and its unfinished copy are in doubt
 files_session_write() { # files_session_write <open true|false> <unclean>
     local d="$UB_STATE/target-$FL_ID" tmp
     tmp="$d/.session.json.$$"
@@ -860,7 +862,8 @@ files_session_read() { # -> FL_UNCLEAN, FL_NORECORD
 # files_session_open - after the first look at the disk (files_look): the runs in doubt kept, this one entered. 1 = not written
 files_session_open() {
     FL_UNCLEAN="$(jq -c --argjson old "$FL_UNCLEAN" --argjson no "$FL_NORECORD" \
-        '([.[].states[].run] | unique) as $on | (if $no then [.[].states[0].run // empty] else [] end + $old | unique) | [.[] | . as $r | select(any($on[]; . == $r))]' "$FL_TMP/units.json")" || return 1
+        '([.[] | .neu.run? // empty | strings]) as $neu | ([.[].states[].run] + $neu | unique) as $on
+         | (if $no then [.[].states[0].run // empty] + $neu else [] end + $old | unique) | [.[] | . as $r | select(any($on[]; . == $r))]' "$FL_TMP/units.json")" || return 1
     [[ -n "$FL_UNCLEAN" ]] || return 1
     FL_NORECORD=false
     files_session_write true "$FL_UNCLEAN"
@@ -973,7 +976,7 @@ files_empty() { [[ -z "$(find "$1" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/n
 files_source() {
     local s b k mp line rel sh pf x n_had src got full role dst l
     local -a parts=()
-    FL_LAYERS=(); FU_PARTS=(); FU_EMPTY=(); FU_LIVE=(); FU_SHARES=(); FU_PRINT=""; FU_PKG=""
+    FL_LAYERS=(); FU_PARTS=(); FU_EMPTY=(); FU_LIVE=(); FU_OFF=(); FU_SHARES=(); FU_PRINT=""; FU_PKG=""
     case "$FU_KIND" in
         flash)
             mp="$MOUNT_ROOT/$FLASH_SOURCE_NAME"
@@ -1033,10 +1036,23 @@ files_source() {
         FU_PARTS+=( "$sh/$rel" ); [[ "$role" == "pkg" ]] && FU_PKG="$sh/$rel"
         [[ "${SHARE_MOUNTED[$sh]}" == "live" && "$role" == "folder" ]] && FU_LIVE+=( "$sh/$rel" )
     done
-    # a VM that is off has nobody writing to its disks: read live all the same, but not torn
-    [[ "$FU_KIND" != "vm" ]] || ! files_vm_off || FU_LIVE=()
+    # a VM that is off has nobody writing to its disks: read live all the same, but not torn - as long as it stays off (files_vm_stayed)
+    FU_OFF_AT="$(date +%s)"
+    if [[ "$FU_KIND" == "vm" ]] && (( ${#FU_LIVE[@]} )) && files_vm_off; then FU_OFF=( "${FU_LIVE[@]}" ); FU_LIVE=(); fi
     FU_BASES="$(for s in "${FU_SHARES[@]}"; do share_bases "$s"; done | awk '!seen[$0]++')"
     mapfile -t FL_LAYERS < <(printf '%s\n' "${FL_LAYERS[@]}" | LC_ALL=C sort -V)
+    return 0
+}
+# files_vm_stayed - still off, and nothing in its folders was changed since it was asked first (started and off again in between)
+files_vm_stayed() {
+    local p mp x
+    files_vm_off || return 1
+    for p in "${FU_OFF[@]}"; do
+        while IFS= read -r mp; do
+            [[ -n "$mp" && -d "$mp/${p#*/}" ]] || continue
+            x="$(find "$mp/${p#*/}" -type f -newerct "@$FU_OFF_AT" -print -quit 2>/dev/null)" && [[ -z "$x" ]] || return 1
+        done < <(share_mount_points "${p%%/*}")
+    done
     return 0
 }
 files_vm_off() { local st; st="$(LC_ALL=C timeout -k 2 20 virsh domstate "$FU_NAME" 2>/dev/null | head -n 1)"; [[ "$st" == "shut off" ]]; }
@@ -1078,6 +1094,7 @@ files_source_again() {
         [[ -n "$ok" ]] || { files_hold part_missing "$p" "$p went away while it was copied"; return 1; }
     done
     for l in "${FL_LAYERS[@]}"; do [[ -d "$l" ]] || { files_hold source_changed "" "what it is read from was unmounted while it was copied"; return 1; }; done
+    if (( ${#FU_OFF[@]} )) && ! files_vm_stayed; then FU_LIVE=( "${FU_OFF[@]}" ); FU_OFF=(); fi
     [[ "$FU_KIND" != "share" || "${#FL_LAYERS[@]}" -eq 0 ]] && return 0
     for l in "${FL_LAYERS[@]}"; do files_empty "$l" || return 0; done
     [[ -z "$FU_N" ]] || (( $(jq -r .files <<<"$FU_NJ") == 0 )) || { files_hold empty "$FU_NAME" "the share '$FU_NAME' was empty after the copy"; return 1; }
@@ -1186,7 +1203,11 @@ files_continue() {
     FU_BASE="$(jq -r --arg n "$FU_N" '.neu.base as $b | if any(.states[]; .state == $b) then $b else $n end' <<<"$FU_U")"; FU_COMPARE=1
     log "  (goes on where an earlier run was cut off, try $FU_TRIES)"
     FL_PHASE="back"
-    if [[ "$(jq -r .clean <<<"$nj")" == "true" ]]; then
+    if [[ -n "$FU_DOUBT" ]]; then
+        # its record stays as it is until everything is marked: it names the run in doubt, and only that brings the next run here again
+        log "  (the run that wrote it did not end cleanly - all it copied is compared)"
+        files_job "marking $FU_KEY" _fl_touch_back "$FL_NEU" "$(( FL_COPY - 2 ))" || { files_failed mark "" "what is to be compared could not be marked"; return 1; }
+    elif [[ "$(jq -r .clean <<<"$nj")" == "true" ]]; then
         # synced and noted at its end: nothing to compare. From here on it isn't clean any more - said before the first change
         FL_CHECK="$(date +%s)"; (( FL_CHECK < FL_COPY )) && FL_COPY="$FL_CHECK"
         FL_PHASE="copy"; files_neu_put || { FL_PHASE=""; files_failed record "" "its record on the disk could not be written"; return 1; }
@@ -1312,7 +1333,7 @@ _fl_back() {
 }
 # files_put_back - FM_FILES, FM_DIRS (named in the record) and what vanished (only counted) -> FU_MISSED
 files_put_back() {
-    local x from old base="" dir esc
+    local x from base="" dir esc
     local -A named=()
     [[ -z "$FU_BASE" ]] || base="$FU_PATH/$FU_BASE"
     : >"$FL_TMP/miss"
@@ -1327,14 +1348,15 @@ files_put_back() {
     [[ -s "$FL_TMP/miss" ]] || return 0
     files_job "putting back in $FU_KEY" _fl_back "$FL_NEU" "$base" "$FL_TMP/miss" "$FL_TMP" "$FL_TMP/back" \
         || { log_file "  ($(head -n 2 "$FL_TMP/err" | tr '\n' ' '))"; files_failed putback "" "what could not be read could not be put back"; return 1; }
-    old="$(jq -c --arg s "$FU_BASE" '[.states[] | select(.state == $s) | .missed[] | {key: .path, value: .from}] | from_entries' <<<"$FU_U")"; [[ -n "$old" ]] || old='{}'
+    # (through files, never as an argument: a hundred long names are more than one argument may be)
+    jq -c --arg s "$FU_BASE" '[.states[] | select(.state == $s) | .missed[] | {key: .path, value: .from}] | from_entries' <<<"$FU_U" >"$FL_TMP/missed.old" && [[ -s "$FL_TMP/missed.old" ]] || echo '{}' >"$FL_TMP/missed.old"
     while IFS= read -r -d '' x; do
         from=""; [[ "${x:0:1}" == "1" ]] && from="$FU_BASE"
         x="${x:1}"; [[ -n "${named[$x]:-}" ]] || continue
         dir=""; [[ -n "${FM_DIRS[$x]:-}" ]] && dir=1
         files_esc "$x"; esc=""; [[ "$FE" == "$x" ]] || esc=1
-        jq -nc --arg p "$FE" --arg from "$from" --arg dir "$dir" --arg esc "$esc" --arg why "${FU_HOLES[$x]:-}" --argjson old "$old" \
-            '{path: $p, from: (if $from == "" then null elif $old | has($p) then $old[$p] else $from end)} + (if $dir == "" then {} else {dir: true} end) + (if $esc == "" then {} else {escaped: true} end) + (if $why == "" then {} else {why: $why} end)'
+        jq -nc --arg p "$FE" --arg from "$from" --arg dir "$dir" --arg esc "$esc" --arg why "${FU_HOLES[$x]:-}" --slurpfile o "$FL_TMP/missed.old" \
+            '$o[0] as $old | {path: $p, from: (if $from == "" then null elif $old | has($p) then $old[$p] else $from end)} + (if $dir == "" then {} else {dir: true} end) + (if $esc == "" then {} else {escaped: true} end) + (if $why == "" then {} else {why: $why} end)'
     done <"$FL_TMP/back" >"$FL_TMP/missed.l"
     FU_MISSED="$(jq -sc 'sort_by(.path)' "$FL_TMP/missed.l")"
     return 0
@@ -1426,15 +1448,19 @@ files_commit() {
     [[ "$FU_STATE" =~ $UB_FILES_STATE_RE ]] || { files_why name "" "no free name for the new state"; return 1; }
     bases="$(printf '%s\n' "$FU_BASES" | jq -Rsc 'split("\n") | map(select(length > 0))')"
     conf="$(jq -r '.confirmed' <<<"$FU_U")"; is_uint "$conf" || conf=0
+    printf '%s\n' "$FU_MISSED" >"$FL_TMP/missed.json"
     jq -nc --arg state "$FU_STATE" --argjson seq "$FU_SEQ" --arg kind "$FU_KIND" --arg name "$FU_NAME" --argjson place "$FU_PLACE" --arg run "$TS" \
         --argjson started "$FU_STARTED" --argjson copy "$FL_COPY" --argjson finished "$(date +%s)" --argjson src "$FU_SOURCE_T" --arg engine "$UB_VERSION" \
         --argjson files "$FU_FILES" --argjson bytes "$FU_BYTES" --argjson parts "$(files_json_list "${FU_PARTS[@]}")" --argjson empty "$(files_json_list "${FU_EMPTY[@]}")" \
-        --argjson bases "$bases" --argjson missed "$FU_MISSED" --argjson vanished "$FU_VANISHED" --argjson live "$(files_json_list "${FU_LIVE[@]}")" \
+        --argjson bases "$bases" --slurpfile missed "$FL_TMP/missed.json" --argjson vanished "$FU_VANISHED" --argjson live "$(files_json_list "${FU_LIVE[@]}")" \
         --argjson suspect "$FU_SUSPECT" --argjson conf "$conf" --arg base "$FU_BASE" --arg server "$FL_SERVER" \
         '{v: 1, state: $state, seq: $seq, unit: {kind: $kind, name: $name, place: $place}, run: $run, started: $started, copy_from: $copy, finished: $finished,
           source_time: $src, engine: $engine, base: (if $base == "" then null else $base end), files: $files, bytes: $bytes, parts: $parts, empty: $empty, bases: $bases,
-          missed: $missed, vanished: $vanished, live: $live, suspect: $suspect, confirmed: (if $conf == 0 then null else $conf end), server_id: $server, complete: true}' \
+          missed: $missed[0], vanished: $vanished, live: $live, suspect: $suspect, confirmed: (if $conf == 0 then null else $conf end), server_id: $server, complete: true}' \
         >"$FL_TMP/state.json" && [[ -s "$FL_TMP/state.json" ]] || { files_why record "" "the new state's record could not be made"; return 1; }
+    # what _fl_scan and files_judge would not take back must not become a state
+    (( $(stat -c %s -- "$FL_TMP/state.json") <= 1048576 )) && jq -e 'all(.missed[]; (.path | length) < 5000)' "$FL_TMP/state.json" >/dev/null \
+        || { files_why record "" "the names of what could not be read are too long for its record"; return 1; }
     files_write _fl_commit "$FU_PATH" "$FU_STATE" "$FL_TMP/state.json"; rc=$?
     (( rc == 0 )) && return 0
     files_room_gone; [[ -n "$FL_GIVE" ]] || files_gone
@@ -1590,6 +1616,8 @@ files_read_judge() {
 # files_unit_copy - 0: a new state. 1: none - FU_HELD (nothing on the disk was touched) or FU_FAIL says why
 files_unit_copy() {
     local rc ph tries
+    # what the unit before left mounted there would be read as a part of this one (a share and the flash are read where they are)
+    files_unbind || [[ "$FU_KIND" =~ ^(share|flash)$ ]] || { files_hold stage "" "something of the unit before is still mounted in $UB_STAGE/files"; return 1; }
     files_rules "$FU_KIND" "$FU_NAME" || { files_hold rule "$FU_RULE" "its ignore rule '$FU_RULE' can't be followed for certain on this disk"; return 1; }
     files_source || return 1
     files_there || { files_failed changed; return 1; }
@@ -1598,6 +1626,16 @@ files_unit_copy() {
         [[ "$ph" != "copy" ]] || log "  (an unfinished copy did not become whole in $tries runs - dropped and begun anew from the state $FU_N)"
         files_neu_drop "$FU_DIR" || { files_failed drop "" "an unfinished copy could not be put away"; return 1; }
         ph=""
+    fi
+    FU_DOUBT=""
+    if [[ -n "$ph" ]] && jq -e --argjson un "$FL_UNCLEAN" '.neu.run as $r | any($un[]; . == $r)' <<<"$FU_U" >/dev/null; then
+        FU_DOUBT=1
+        # the state it was cloned from is in doubt as well: what it took over from there is marked only while it is cloned (_fl_doubt)
+        if jq -e '.neu.base as $b | any(.states[]; .state == $b and .doubt)' <<<"$FU_U" >/dev/null; then
+            log "  (an unfinished copy and the state it began with are both in doubt - begun anew, compared)"
+            files_neu_drop "$FU_DIR" || { files_failed drop "" "an unfinished copy could not be put away"; return 1; }
+            ph=""
+        fi
     fi
     if [[ -n "$ph" ]]; then files_continue || return 1; else files_clone || return 1; fi
     # -xsr: the ACLs' second face (XFS shows root each ACL as a trusted.* xattr too) hidden on BOTH sides - with --delete-excluded a plain
@@ -2048,7 +2086,7 @@ files_order() {
 # files_open <id> - the target taken, its disk open, everything on it read and judged. 1: nothing may be written there (said, TGT_OK)
 files_open() {
     local id="$1" name="${TGT[$1|name]:-$1}" l
-    FL_GIVE=""; FL_PID=""; FL_CP_PID=""; FL_PHASE=""; FL_SESSION=""; FL_DOING=""; FL_UNSURE=""; FL_SIZE=0; FL_AVAIL=0; FL_SAID=(); FL_ODD=()
+    FL_GIVE=""; FL_PID=""; FL_CP_PID=""; FL_PHASE=""; FL_SESSION=""; FL_DOING=""; FL_UNSURE=""; FL_KEPT=""; FL_SIZE=0; FL_AVAIL=0; FL_SAID=(); FL_ODD=()
     FL_TMP="$(mktemp -d /tmp/uso-files.XXXXXX)" || { FL_TMP=""; TGT_OK[$id]="disk_error"; err "Target '$name': no folder in /tmp - nothing goes there"; return 1; }
     FL_ID="$id"
     if ! files_lock "$id"; then
@@ -2124,6 +2162,11 @@ target_files_phase() {
                     TGT_OK[$id]="disk_error"; TGT_RESULT[$id]="failed" ;;
         esac
         files_suspects_say
+        if [[ -n "$FL_KEPT" && -z "$FL_GIVE" ]]; then
+            warn_code target_files_undeleted "Target '$name': something old of $FL_KEPT on its disk can't be deleted - the room it takes does not come back. The states are not touched by it. If it goes on, check the disk" \
+                id="$id" name="$name" unit="$FL_KEPT"
+            [[ "${TGT_RESULT[$id]}" == "ok" ]] && TGT_RESULT[$id]="warnings"
+        fi
         if [[ -z "$FL_GIVE" ]] && target_place_missing "$id"; then
             warn "The backup place '$DUMPS_SHARE' did not go to $name tonight - a new server could not be set up from it"
             [[ "${TGT_RESULT[$id]}" == "ok" ]] && TGT_RESULT[$id]="warnings"
