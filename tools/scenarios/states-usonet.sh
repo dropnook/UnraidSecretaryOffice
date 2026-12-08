@@ -163,14 +163,17 @@ state_un_paired() {
     say "UN-PAIRED: paired $id over $me ↔ $peer"
 }
 undo_un_paired() {
-    local id
+    local id rc=0
     id=$(cat "$KEEP/un-pair.id" 2>/dev/null)
-    if [[ -n $id ]]; then
-        [[ $id =~ ^[0-9a-f]{8}$ ]] || { say "UN-PAIRED: «$id» is no partnership's id - nothing removed"; return 1; }
+    if [[ -n $id && ! $id =~ ^[0-9a-f]{8}$ ]]; then
+        say "UN-PAIRED: «$id» is no partnership's id - nothing removed, no partnership ended"
+        rc=1
+    elif [[ -n $id ]]; then
         un_peer_sh "zfs destroy -r cache/UnraidSecretaryOffice-partners/$id" >/dev/null 2>&1
         ask caretaker.partner_end "$(jq -cn --arg i "$id" '{id:$i}')" >/dev/null
         un_peer_ask caretaker.partner_end "$(jq -cn --arg i "$id" '{id:$i}')" >/dev/null
     fi
     [[ $(un_peer_card .joined) == true ]] && { un_peer_ask caretaker.usonet_leave >/dev/null; wait_for 120 "the peer «off»" _un_peer_is off; }
-    undo_un_joined
+    undo_un_joined || rc=1
+    return $rc
 }

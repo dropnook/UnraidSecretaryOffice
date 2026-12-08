@@ -348,10 +348,14 @@ undo_pt_anew() {
     dir=$(_st_dir PT-ANEW)
     new=$(cat "$dir/new" 2>/dev/null)
     pt_back PT-ANEW || rc=1
-    if [[ -n $new ]]; then
+    if [[ -n $new && ! $new =~ ^[0-9a-f]{8}$ ]]; then        # it goes into a root shell there
+        say "PT-ANEW: «$new» is no partnership's id - nothing removed at USOPartner"
+        rc=1
+    elif [[ -n $new ]]; then
         # what the new pairing received there: only scratch units (a base has none under a new id), then its empty parent
-        pt_in "bash -s -- $new" <<'EOF' || rc=1
-new=$1
+        # (one that stays: $dir/new stays too, the next undo tries again)
+        pt_in "bash -s -- $new" <<'EOF' && rm -f "$dir/new" || rc=1
+new=$1 rc=0
 [[ $new =~ ^[0-9a-f]{8}$ ]] || { echo "«$new» is no partnership's id - nothing removed"; exit 1; }
 mapfile -t ps < <(zfs list -H -o name | grep -E "^[^/]+/UnraidSecretaryOffice-partners/$new\$")
 for p in "${ps[@]}"; do
@@ -360,10 +364,10 @@ for p in "${ps[@]}"; do
         [[ $u == "$p"/share-uso-wip-* ]] || { echo "left $u: not a scratch unit"; exit 1; }
         zfs destroy -r "$u" && echo "destroyed $u"
     done
-    zfs destroy "$p" && echo "destroyed $p"
+    zfs destroy "$p" && echo "destroyed $p" || rc=1
 done
+exit $rc
 EOF
-        rm -f "$dir/new"
     fi
     ((rc == 0)) && rm -f "$dir/id"
     return $rc
