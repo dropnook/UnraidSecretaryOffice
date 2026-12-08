@@ -38,7 +38,7 @@ final class UsbWrite
     {
         $this->t = (string) realpath(sys_get_temp_dir()) . "/office-tests-usbwrite-$name-" . getmypid();
         exec('rm -rf ' . escapeshellarg($this->t));
-        foreach (['bin', 'data/state', 'data/logs', 'mnt', 'stage', 'by-uuid', 'by-id', 'targets', 'shares', 'boot', 'src/maple', 'ref', 'look', 'sys'] as $d) {
+        foreach (['bin', 'data/state', 'data/logs', 'mnt', 'stage', 'by-uuid', 'by-id', 'targets', 'shares', 'boot', 'src/maple', 'ref', 'look', 'sys', 'dev', 'udev'] as $d) {
             mkdir("{$this->t}/$d", 0755, true);
         }
         $q = escapeshellarg("{$this->t}/disk.img");
@@ -90,18 +90,36 @@ final class UsbWrite
             . "[zfs]\nretention = 1 0 0\n[kopia]\nenabled = no\n$kopia$more");
     }
 
-    /** disks.ini: maple mounted, and these as given (name => fsStatus, or ['fsStatus' => ..., further keys]) */
+    /**
+     * disks.ini as a real server has it (USOTest4, 2026-12-08): an array disk has a deviceSb and no uuid, a pool a uuid (a ZFS pool's guid), the empty
+     * second parity says DISK_NP_DSBL. maple mounted, and these as given (name => fsStatus, or ['fsStatus' => ..., further keys; null: not there])
+     */
     public function disks(array $more): void
     {
-        $ini = '';
+        $ini = "[\"parity2\"]\nname=\"parity2\"\ndevice=\"\"\nid=\"\"\nstatus=\"DISK_NP_DSBL\"\ntype=\"Parity\"\n";
         foreach (['maple' => 'Mounted'] + $more as $n => $st) {
-            $type = str_starts_with($n, 'disk') ? 'Data' : 'Cache';
-            $ini .= "[\"$n\"]\nname=\"$n\"\ntype=\"$type\"\nstatus=\"DISK_OK\"\n";
-            foreach (is_array($st) ? $st : ['fsStatus' => $st] as $k => $v) {
+            $array = (bool) preg_match('/^disk(\d+)$/', $n, $m);
+            $keys = ['name' => $n, 'device' => "uso-$n", 'id' => "USO_TEST_$n", 'status' => 'DISK_OK', 'rotational' => '1', 'spundown' => '0', 'type' => $array ? 'Data' : 'Cache', 'fsType' => $array ? 'xfs' : 'zfs']
+                + ($array ? ['deviceSb' => "md{$m[1]}p1"] : ['uuid' => '1105628310' . sprintf('%010d', crc32($n))]);
+            $ini .= "[\"$n\"]\n";
+            foreach (array_filter(array_merge($keys, is_array($st) ? $st : ['fsStatus' => $st]), fn ($v) => $v !== null) as $k => $v) {
                 $ini .= "$k=\"$v\"\n";
             }
         }
         file_put_contents("{$this->t}/disks.ini", $ini);
+    }
+
+    /** An array disk's device: what udev noted of it (null: nothing), and the device itself ('' = not there) */
+    public function md(string $name, ?string $udev, string $device = ''): void
+    {
+        @mkdir("{$this->t}/sys/$name");
+        $n = crc32($name) % 1000;
+        file_put_contents("{$this->t}/sys/$name/dev", "9:$n\n");
+        file_put_contents("{$this->t}/udev/b9:$n", "S:disk/by-x\nE:ID_FS_TYPE=xfs\n" . ($udev === null ? '' : "E:ID_FS_UUID=$udev\nE:ID_FS_UUID_ENC=$udev\n"));
+        @unlink("{$this->t}/dev/$name");
+        if ($device !== '') {
+            symlink($device, "{$this->t}/dev/$name");
+        }
     }
 
     /** A script in the source's folder of a share */
@@ -1772,13 +1790,28 @@ function testUsbWriteSeen(): void
     $yes = fn () => array_keys((json_decode((string) @file_get_contents("{$w->t}/data/state/meant-empty.json"), true) ?: [])['accepted'] ?? []);
     $say = fn (string $how, string $k) => json_decode((string) strtok((string) preg_replace('/^(?!\{).*\n/m', '', $w->night('', ['MODE' => 'meant', 'HOW' => $how, 'UNIT' => $k], 'Fotos|maple|single', 0)['out']), "\n"), true) ?: [];
     $last = fn () => (fn ($l) => [$l['result'] ?? null, $l['code'] ?? null, $l['value'] ?? null])($w->json('states.json')['units'][0]['last'] ?? []);
-    $new = ['fsStatus' => 'Unmountable: Unsupported or no file system', 'fsType' => 'auto', 'uuid' => ''];
+    $new = ['fsStatus' => 'Unmountable: Unsupported or no file system', 'fsType' => 'auto'];
     $gone = 'Unmountable: Wrong or no file system';
-    $on = ['disk1' => ['fsStatus' => 'Mounted', 'fsType' => 'xfs', 'uuid' => 'aaaa1111-0001']];
+    $on = ['disk1' => 'Mounted'];
+    $blank = trim((string) shell_exec("truncate -s 300M {$w->t}/blank.img; losetup -f --show {$w->t}/blank.img"));
+    $dirty = trim((string) shell_exec("truncate -s 300M {$w->t}/dirty.img; printf remains | dd of={$w->t}/dirty.img bs=1 seek=40000 conv=notrunc 2>/dev/null; losetup -f --show {$w->t}/dirty.img"));
+    $ids = fn (string $n) => (json_decode((string) @file_get_contents($file), true) ?: [])['disks'][$n]['ids'] ?? null;
+    $w->md('md1p1', 'aaaa1111-0001');
+    $w->md('md6p1', null, $blank);
+    // whoever reads a device is noted: a sleeping one never is
+    $ask = 'blkid() { echo "$*" >>"$T/asked"; command blkid "$@"; }';
 
     $w->disks($on);
-    $w->night();
-    same('usb write: what is mounted is noted, with its filesystem\'s id', [['disk1', 'maple'], ['aaaa1111-0001']], [$seen(), (json_decode((string) @file_get_contents($file), true) ?: [])['disks']['disk1']['ids'] ?? null], $w->log);
+    $w->night($ask);
+    same('usb write: what is mounted is noted, with its filesystem\'s id: an array disk\'s from udev, the disk itself is not read; a pool\'s from Unraid', [['disk1', 'maple'], ['aaaa1111-0001'], 1, false], [$seen(), $ids('disk1'), preg_match('/^\d{20}$/', $ids('maple')[0] ?? ''), file_exists("{$w->t}/asked")], $w->log);
+    $w->md('md2p1', null, $w->dev);
+    $w->disks($on + ['disk2' => ['fsStatus' => 'Mounted', 'spundown' => '1']]);
+    $w->night($ask, ['MODE' => 'seen']);
+    $a = [$ids('disk2'), file_exists("{$w->t}/asked")];
+    $w->disks($on + ['disk2' => 'Mounted']);
+    $w->night($ask, ['MODE' => 'seen']);
+    $real = trim((string) shell_exec("blkid -p -o value -s UUID {$w->dev}"));
+    same('usb write: ... udev has no note of one: asleep it is noted by its name alone and not read, awake the disk itself is asked', [[[], false], [$real], true], [$a, $ids('disk2'), file_exists("{$w->t}/asked")], $w->log);
     $got = [];
     for ($i = 1; $i <= 3; $i++) {
         $w->src("echo $i >a/night");
@@ -1786,7 +1819,7 @@ function testUsbWriteSeen(): void
         $r = $w->night();
         $got[] = [$r['result'], $r['codes'], $w->diff("Shares/Fotos/{$r['state']}", 'maple/Fotos'), str_contains($r['out'], 'disk6 has no file system yet')];
     }
-    same('usb write: a new disk in the array, not formatted yet, three nights: the share is copied every night, nothing but a hint in the run', [array_fill(0, 3, ['ok', [], '', true]), ['disk1', 'maple']], [$got, $seen()], $w->log);
+    same('usb write: a new disk in the array, not formatted yet, three nights: the share is copied every night, nothing but a hint in the run', [array_fill(0, 3, ['ok', [], '', true]), ['disk1', 'disk2', 'maple']], [$got, $seen()], $w->log);
     // formatted, and the next night it is the one that is broken. Beside it another one
     $w->disks($on + ['disk6' => 'Mounted']);
     $w->night();
@@ -1823,37 +1856,41 @@ function testUsbWriteSeen(): void
     $w->night();
     same('usb write: a disk only the office ever saw mounted, gone at night: held', ['held', 'disk_missing', 'disk7'], $last(), $w->log);
     // the filesystem that was disk1's, in another slot
-    $w->disks(['disk6' => 'Mounted', 'disk7' => 'Mounted', 'disk9' => ['fsStatus' => $gone, 'fsType' => 'auto', 'uuid' => 'aaaa1111-0001']]);
+    $w->md('md9p1', 'aaaa1111-0001');
+    $w->disks(['disk6' => 'Mounted', 'disk7' => 'Mounted', 'disk9' => ['fsStatus' => $gone, 'fsType' => 'auto', 'spundown' => '1']]);
     $w->night();
     $a = $last();
-    $w->disks(['disk6' => 'Mounted', 'disk7' => 'Mounted', 'disk9' => ['fsStatus' => $gone, 'fsType' => 'auto', 'uuid' => 'bbbb1111-0001']]);
+    $w->md('md9p1', 'bbbb1111-0001');
     file_put_contents($file, json_encode(['v' => 1, 'disks' => array_diff_key((json_decode((string) file_get_contents($file), true) ?: [])['disks'] ?? [], ['disk9' => 1])]));
     $w->night();
     same('usb write: a known filesystem under a name nobody knows: held; an unknown one there: not', [['held', 'disk_missing', 'disk9'], ['ok', null, null]], [$a, $last()], $w->log);
 
     // without a memory: formatted once, as far as Unraid and the disk itself can tell - in doubt yes. And it stays so in the nights after
-    $blank = trim((string) shell_exec("truncate -s 300M {$w->t}/blank.img; losetup -f --show {$w->t}/blank.img"));
+    $pool = ['fsStatus' => 'Unmountable: Unsupported or no file system', 'fsType' => 'auto', 'uuid' => ''];
     $cases = [
-        // what => [the disk, held, noted]
-        'a new disk' => [$new, false, true],
-        'a new disk, and the disk itself is blank' => [$new + ['deviceSb' => basename($blank)], false, true],
-        'the disk itself has a filesystem' => [$new + ['deviceSb' => basename($w->dev)], true, true],
-        'the disk can\'t be asked' => [$new + ['deviceSb' => 'uso-no-such-disk'], true, true],
-        'its type is known' => [['fsType' => 'xfs'] + $new, true, true],
-        'its filesystem\'s id is known' => [['uuid' => 'cccc1111-0001'] + $new, true, true],
-        'unmountable for another reason' => [['fsStatus' => 'Unmountable: Unsupported partition layout'] + $new, true, true],
-        'Unraid is still at it' => [['fsStatus' => 'Mounting'] + $new, true, false],
+        // what => [its name, as Unraid has it, its device, held, noted]
+        'a new array disk, blank' => ['disk6', $new, $blank, false, true],
+        'an array disk with a filesystem Unraid can\'t use' => ['disk6', $new, $w->dev, true, true],
+        'an array disk without a filesystem, but not blank' => ['disk6', $new, $dirty, true, true],
+        'an array disk that can\'t be read' => ['disk6', $new, '', true, true],
+        'an array disk whose device Unraid doesn\'t name (no uuid is no sign)' => ['disk6', ['deviceSb' => null] + $new, $blank, true, true],
+        'an array disk whose type is known' => ['disk6', ['fsType' => 'xfs'] + $new, $blank, true, true],
+        'unmountable for another reason' => ['disk6', ['fsStatus' => 'Unmountable: Unsupported partition layout'] + $new, $blank, true, true],
+        'a new pool' => ['oak', $pool, '', false, true],
+        'a pool whose uuid Unraid knows' => ['oak', ['uuid' => '11056283100434325373'] + $pool, '', true, true],
+        'Unraid is still at it' => ['disk6', ['fsStatus' => 'Mounting'] + $new, $blank, true, false],
     ];
-    foreach ($cases as $what => [$disk, $held, $noted]) {
+    foreach ($cases as $what => [$name, $disk, $device, $held, $noted]) {
         @unlink($file);
-        $w->disks(['disk6' => $disk]);
+        $w->md('md6p1', null, $device);
+        $w->disks([$name => $disk]);
         $w->src('date +%N >a/night');
         $w->night();
         $l1 = $last();
         $f1 = is_file($file);
         $w->src('date +%N >a/night');
         $w->night();
-        $want = $held ? ['held', 'disk_missing', 'disk6'] : ['ok', null, null];
+        $want = $held ? ['held', 'disk_missing', $name] : ['ok', null, null];
         same("usb write: no memory yet, $what: " . ($held ? 'held' : 'nobody waits for it') . ', in the next night too', [$want, $want, $noted], [$l1, $last(), $f1], $w->log);
     }
     $w->disks(['disk6' => $new]);
@@ -1868,7 +1905,7 @@ function testUsbWriteSeen(): void
     $w->disks(['disk6' => $new]);
     $r = $w->night('files_state_edit() { return 1; }');
     same('usb write: one that can\'t be written: said, the share is copied', ['ok', true], [$r['result'], str_contains($r['out'], 'could not be noted')], $w->log);
-    shell_exec("losetup -d $blank");
+    shell_exec("losetup -d $blank; losetup -d $dirty");
     $w->close('usb write: a disk that never was');
 }
 
@@ -1885,7 +1922,7 @@ function testUsbWriteLook(): void
     file_put_contents("$t/plugin/backup/backup.sh", "echo \"\$* \$UB_DATA\" >>$t/asked\nexit \$(cat $t/rc)\n");
     file_put_contents("$t/rc", '0');
     $state = fn (string $s) => file_put_contents("$t/var.ini", "fsState=\"$s\"\n");
-    $disks = fn (array $l) => file_put_contents("$t/disks.ini", implode('', array_map(fn ($n, $s) => "[\"$n\"]\nname=\"$n\"\nfsStatus=\"$s\"\nuuid=\"id-$n\"\ntemp=\"" . random_int(20, 40) . "\"\n", array_keys($l), $l)));
+    $disks = fn (array $l, string $serial = 'A_') => file_put_contents("$t/disks.ini", implode('', array_map(fn ($n, $s) => "[\"$n\"]\nname=\"$n\"\nid=\"$serial$n\"\n" . (str_starts_with($n, 'disk') ? '' : "uuid=\"11056283100434325373\"\n") . "fsStatus=\"$s\"\ntemp=\"" . random_int(20, 40) . "\"\n", array_keys($l), $l)));
     $look = function () use ($t): int {
         @unlink("$t/asked");
         exec('bash -c ' . escapeshellarg("export PATH=$t/bin:\$PATH; source " . escapeshellarg(OFFICE_DIR . '/plugin/scripts/agent.sh') . "; DIR=$t/plugin; RUN=$t/run; DISKS_SEEN=$t/run/disks-seen; DISKS_INI=$t/disks.ini; VAR_INI=$t/var.ini; data_dir() { echo $t/data; }; disks_seen") . ' 2>&1');
@@ -1911,11 +1948,13 @@ function testUsbWriteLook(): void
     $got['... and then no more'] = $look();
     $disks(['maple' => 'Mounted', 'disk6' => 'Mounted']);
     $got['one is gone'] = $look();
+    $disks(['maple' => 'Mounted', 'disk6' => 'Mounted'], 'B_');
+    $got['another disk in the same place'] = $look();
     unlink("$t/data/unraid-backup/settings.ini");
     $disks(['maple' => 'Mounted']);
     $got['the engine is not set up'] = $look();
     same('usb look: the engine is asked to note what is mounted exactly when that has changed',
-        ['the array is stopped' => 0, 'the first look after a boot' => 1, 'only its temperatures changed' => 0, 'a disk that is not mounted' => 0, 'mounted, the engine can\'t note it' => 1, '... asked again' => 1, '... and then no more' => 0, 'one is gone' => 1, 'the engine is not set up' => 0], $got);
+        ['the array is stopped' => 0, 'the first look after a boot' => 1, 'only its temperatures changed' => 0, 'a disk that is not mounted' => 0, 'mounted, the engine can\'t note it' => 1, '... asked again' => 1, '... and then no more' => 0, 'one is gone' => 1, 'another disk in the same place' => 1, 'the engine is not set up' => 0], $got);
     check('usb look: agent.sh watch does it, every five minutes', (bool) preg_match('/^    watch\)     watch; disks_seen ;;$/m', (string) file_get_contents(OFFICE_DIR . '/plugin/scripts/agent.sh')));
     exec('rm -rf ' . escapeshellarg($t));
 }
@@ -2305,7 +2344,7 @@ function testUsbWriteRun(): void
     $settings = fn (string $more) => file_put_contents("$t/data/settings.ini", $set . $more);
     $settings("[share \"Fotos\"]\nmode = kopia\n[share \"Film\"]\nmode = kopia\n");
     $env = "export PATH=$t/bin:\$PATH UB_DATA=$t/data UB_MNT=$t/mnt UB_BOOT=$t/boot UB_SHARES_CFG=$t/shares UB_STAGE=$t/stage UB_LIBVIRT=$t/lv UB_DISKS_INI=$t/disks.ini UB_NOTIFY_BIN=$t/bin/notify UB_VAR_INI=$t/var.ini"
-         . " UB_TGT_UUID_DIR=$t/by-uuid UB_TGT_ID_DIR=$t/by-id UB_TGT_ROOT=$t/targets UB_ARRAY_LOOK=1 UB_FILES_ROOM=8388608 UB_TGT_MIN_FREE_PCT=2";
+         . " UB_TGT_UUID_DIR=$t/by-uuid UB_TGT_ID_DIR=$t/by-id UB_TGT_ROOT=$t/targets UB_ARRAY_LOOK=1 UB_FILES_ROOM=8388608 UB_TGT_MIN_FREE_PCT=2 UB_DEV=$t/dev UB_UDEV_DATA=$t/udev";
     $engine = getenv('USB_WRITE_ENGINE') ?: OFFICE_DIR . '/backup';
     shell_exec("truncate -s 400M $t/pool.img; mkfs.btrfs -q $t/pool.img 2>&1; truncate -s 0 $t/out");
     // one namespace per call: the pool, its «user» share view, the command, everything gone with it

@@ -408,13 +408,13 @@ watch() {
 
 # The array disks and pools that are mounted now, for the backup engine's memory (backup.sh --seen, lib/files.sh files_seen_look): a disk that was mounted
 # once and is missing later holds the copies on an unencrypted USB disk, one that never was does not. A disk formatted by day and broken by night
-# was seen by no run. Only Unraid's list in RAM is read; the engine hears of it when it has changed, and once after a boot
+# was seen by no run. Only Unraid's list in RAM is read (its uuid is there for pools only, hence the disk's own id too); the engine hears of it when it has changed, and once after a boot
 disks_seen() {
     local now ub
     array_started || return 0
-    now=$(awk -F= '/^\[/ { if (on) print n, u; n = u = ""; on = 0; next }
-        { v = $0; sub(/^[^=]*=/, "", v); gsub(/"/, "", v) } $1 == "name" { n = v } $1 == "uuid" { u = v } $1 == "fsStatus" { on = (v == "Mounted") }
-        END { if (on) print n, u }' "$DISKS_INI" 2>/dev/null)
+    now=$(awk -F= '/^\[/ { if (on) print n, u, d; n = u = d = ""; on = 0; next }
+        { v = $0; sub(/^[^=]*=/, "", v); gsub(/"/, "", v) } $1 == "name" { n = v } $1 == "uuid" { u = v } $1 == "id" { d = v } $1 == "fsStatus" { on = (v == "Mounted") }
+        END { if (on) print n, u, d }' "$DISKS_INI" 2>/dev/null)
     [[ -n "$now" && "$now" != "$(cat "$DISKS_SEEN" 2>/dev/null)" ]] || return 0
     ub="$(data_dir)/unraid-backup"
     if [[ -f "$DIR/backup/backup.sh" && -f "$ub/settings.ini" ]]; then

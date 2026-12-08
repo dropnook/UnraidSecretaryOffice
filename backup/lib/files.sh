@@ -933,9 +933,13 @@ files_disks() { local r; r="$(files_ini)" || return 1; awk -F'\037' 'NF && $3 !=
 # written by every real run at its very start (also one that ends early or finds another at work), by the step itself, and by the office every time
 # what is mounted changes (agent.sh disks_seen -> backup.sh --seen). A name never goes again: an empty or other filesystem under a known name looks the
 # same as a broken one - held, and the user's word ends that. A known filesystem under a new name is known too.
-# WITHOUT THIS FILE (the first time) what Unraid shows must do: mounted, or formatted once (by: status). Never formatted is only what says
-# «no file system», with no UUID and no type, and where blkid finds nothing either. In doubt: formatted once
+# disks.ini has a uuid for pools only (a ZFS pool's guid). An array disk's comes from udev's notes in RAM, which wakes nothing; only when there is none from
+# the disk itself, if it is awake. Without an id the name alone counts.
+# WITHOUT THIS FILE (the first time) what Unraid shows must do: mounted, or formatted once (by: status). Never formatted is only what says «no file
+# system» and has no type, and then an array disk whose device (deviceSb) was read and is blank - its missing uuid says nothing -, or a pool without
+# a uuid (and blank, when it names its device). In doubt: formatted once
 UB_FILES_SEEN="$UB_STATE/disks-seen.json"
+UB_DEV="${UB_DEV:-/dev}"; UB_UDEV_DATA="${UB_UDEV_DATA:-/run/udev/data}"
 # files_state_edit <file in state/> <jq program> [jq options] - {v: 1, …} changed in place: one at a time (the office's look has no engine's lock), written beside
 files_state_edit() {
     local f="$1" p="$2"
@@ -966,8 +970,28 @@ files_seen_read() {
     done <<<"$out"
     return 0
 }
-_fl_fs_id() { [[ -b "$1" ]] && head -c 131072 -- "$1" >/dev/null || return 1; blkid -p -o value -s UUID -- "$1"; }      # (blkid says 2 for a disk it can't open, too)
-# files_fs_id <device, or a ZFS pool's name> -> FI: its filesystem's id. 0: told; 2: there is none on it; 1: not to be told
+# files_udev_id <device> -> FI: its filesystem's id as udev noted it - the disk itself is not touched. 1: no such note
+files_udev_id() {
+    local b d
+    FI=""
+    [[ "$1" == /* ]] || return 1
+    b="$(readlink -f -- "$1")"; b="${b##*/}"              # /dev/mapper/md1p1 is dm-0
+    d="$(cat "$UB_SYS_BLOCK/${b:-none}/dev" 2>/dev/null)"
+    [[ "$d" =~ ^[0-9]+:[0-9]+$ ]] || return 1
+    FI="$(sed -n 's/^E:ID_FS_UUID=//p' "$UB_UDEV_DATA/b$d" 2>/dev/null | tail -n 1)"
+    [[ "$FI" =~ ^[A-Za-z0-9-]{4,64}$ ]] || { FI=""; return 1; }
+}
+# _fl_fs_id <device> - 2 only for one that could be read, where blkid finds nothing and the first 128 KB are blank (blkid says 2 for a disk it can't
+# open, too, and for a filesystem whose first block is broken)
+_fl_fs_id() {
+    local rc
+    [[ -b "$1" ]] && head -c 131072 -- "$1" >/dev/null || return 1
+    blkid -p -o value -s UUID -- "$1"; rc=$?
+    (( rc == 2 )) || return "$rc"
+    [[ "$(head -c 131072 -- "$1" | LC_ALL=C tr -d '\000' | wc -c)" =~ ^[[:space:]]*0$ ]] && return 2
+    return 1
+}
+# files_fs_id <device, or a ZFS pool's name> -> FI: its filesystem's id, from the disk. 0: told; 2: it is blank; 1: not to be told
 files_fs_id() {
     local tmp rc
     FI=""
@@ -983,12 +1007,12 @@ files_fs_id() {
 # files_seen_look -> FL_SEEN, the memory brought up to date; the user's yes for a disk ends once it is mounted. 1: it could not be noted.
 # A sleeping disk is asked nothing (but the first time, one that is not mounted)
 files_seen_look() {
-    local rows n st ft id dev asleep mem=1 settled=1 how add="" new="" x rc=0
+    local rows n t st ft id dev asleep mem=1 settled=1 how add="" new="" x rc=0
     local -a over=()
     files_meant_read
     files_seen_read || mem=""
     rows="$(files_ini)" || return 1
-    while IFS=$'\x1f' read -r n _ st ft id dev asleep; do
+    while IFS=$'\x1f' read -r n t st ft id dev asleep; do
         [[ -n "$n" ]] || continue
         [[ "$id" =~ ^[A-Za-z0-9-]{4,64}$ ]] || id=""
         [[ "$dev" =~ ^[A-Za-z0-9_-]+$ ]] || dev=""
@@ -996,17 +1020,21 @@ files_seen_look() {
             Mounted)
                 how=mounted
                 ! files_meant "base:$n" || over+=( "base:$n" )
-                if [[ -z "$id" && -z "${FL_SEEN[$n]:-}" && "$asleep" != "1" ]]; then files_fs_id "$(findmnt -rvno SOURCE --mountpoint "$UB_MNT/$n" 2>/dev/null | tail -n 1)"; id="$FI"; fi ;;
+                if [[ -z "$id" ]]; then
+                    x="$(findmnt -rvno SOURCE --mountpoint "$UB_MNT/$n" 2>/dev/null | tail -n 1)"
+                    [[ -n "$x" || -z "$dev" || "$ft" == luks* ]] || x="$UB_DEV/$dev"
+                    files_udev_id "$x" || [[ -n "${FL_SEEN[$n]:-}" || "$asleep" == "1" ]] || files_fs_id "$x"
+                    id="$FI"
+                fi ;;
             Unmountable*)
                 how=status
                 [[ -z "${FL_SEEN[$n]+x}" ]] || continue
                 if [[ -n "$mem" ]]; then                   # a name nobody knows: the filesystem may be known, from another slot
-                    [[ -n "$id" || -z "$dev" || "$asleep" == "1" ]] || { files_fs_id "/dev/$dev"; id="$FI"; }
+                    [[ -n "$id" || -z "$dev" ]] || { files_udev_id "$UB_DEV/$dev" || [[ "$asleep" == "1" ]] || files_fs_id "$UB_DEV/$dev"; id="$FI"; }
                     [[ -n "$id" && " ${FL_SEEN[*]} " == *" $id "* ]] || continue
                 elif [[ "${st,,}" == *"no file system"* && -z "$id" && ( -z "$ft" || "$ft" == "auto" ) ]]; then
-                    [[ -n "$dev" ]] || continue
-                    files_fs_id "/dev/$dev"; (( $? != 2 )) || continue
-                    id="$FI"
+                    if [[ -n "$dev" ]]; then files_fs_id "$UB_DEV/$dev"; (( $? != 2 )) || continue; id="$FI"
+                    elif [[ "$t" == "Cache" ]]; then continue; fi
                 fi ;;
             *)                                             # being started, mounted or formatted: nobody knows yet
                 settled=""
