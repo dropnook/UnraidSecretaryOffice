@@ -1,8 +1,8 @@
 #!/bin/bash
 ###############################################################################
 # unraid-backup - setup.sh                      Version 2.86.3 - 2026-12-08
-#   2.86.3 A VM whose folder is a btrfs subvolume has no snapshot (vms[].snap "subvol", vm_no_snapshot_subvol). The check says it,
-#        and a rule that also fits the name of a pool or disk (see backup.sh)
+#   2.86.3 A VM whose folder is a btrfs subvolume is said (vms[].unheld, vm_no_snapshot_subvol); what is proposed for it stays. The check
+#        says it, and a rule that also fits the name of a pool or disk (see backup.sh)
 #   2.86.2 The backup place's Kopia policy no longer leaves out the packages of apps and VMs with a source of their own
 #        (lib/common.sh kopia_derived_ignores), only what a rule leaves out of them (place_pkg_rules)
 #   2.86.1 The Kopia policies it writes carry the ignore rules in the shape the source needs (lib/common.sh
@@ -1670,6 +1670,7 @@ TXT
             while IFS='|' read -r t s b fs ds share; do [[ -n "$t" ]] && where+="${ds:-${b:-?}} "; done <<<"${VM_DISKS[$n]}"
             [[ -z "${VM_OWN_DS[$n]}" ]] && where+="(shared dataset) "
             [[ "${VM_SNAP[$n]}" != "yes" ]] && where+="(no snapshot: ${VM_SNAP[$n]}) "
+            vm_unheld "$n" && where+="(no snapshot: btrfs subvolume) "
             trow "$(printf '  %-3s %-24s %-9s %-7s %-9s %-9s %s' "$i" "${n:0:24}" "${VM_STATE[$n]:0:9}" "${VM_AGENT[$n]}" \
                 "$(pget "vm|$n|mode")" "$(pget "vm|$n|prepare")" "$where")"
         done
@@ -1695,8 +1696,9 @@ TXT
     for n in "${VM_NAMES[@]}"; do
         [[ "$(vm_share_mode "$n")" == "off" && "$(pget "vm|$n|mode")" != "off" ]] \
             && hint_as vm_share_off "VM '$n': its share is not backed up (mode=off) - the VM isn't either" vm "$n"
-        [[ "${VM_SNAP[$n]}" == "yes" ]] || wrn_as "vm_no_snapshot_$(case "${VM_SNAP[$n]}" in block|live|missing|subvol) echo "${VM_SNAP[$n]}";; *) echo none;; esac)" \
-            "VM '$n': $(case "${VM_SNAP[$n]}" in block) echo "a whole device as a disk";; live) echo "a disk on a file system without snapshots";; missing) echo "a disk file was not found";; subvol) echo "its folder is a btrfs subvolume of its own, which the snapshot leaves out";; *) echo "no disk";; esac) - no snapshot holds it" vm "$n"
+        [[ "${VM_SNAP[$n]}" == "yes" ]] || wrn_as "vm_no_snapshot_$(case "${VM_SNAP[$n]}" in block|live|missing) echo "${VM_SNAP[$n]}";; *) echo none;; esac)" \
+            "VM '$n': $(case "${VM_SNAP[$n]}" in block) echo "a whole device as a disk";; live) echo "a disk on a file system without snapshots";; missing) echo "a disk file was not found";; *) echo "no disk";; esac) - no snapshot holds it" vm "$n"
+        [[ "$(pget "vm|$n|mode")" != "off" ]] && vm_unheld "$n" && wrn_as vm_no_snapshot_subvol "VM '$n': the folder of a disk is a btrfs subvolume of its own, which the snapshot leaves out - not in the backup" vm "$n"
         # 2.60: a VM not running can't answer for its guest agent - freeze stays as it was set, checked when it runs
         [[ "$(pget "vm|$n|prepare")" == "freeze" && "${VM_STATE[$n]}" != "running" ]] && old_has "vm|$n" \
             && hint_as stopped_kept "$n: not running right now - checked when it runs; its settings stay as they are" name "$n"
@@ -3225,11 +3227,13 @@ plan_write() {
     vms="$(for n in "${VM_NAMES[@]}"; do
         printf '%s\x1f' "$n" "${VM_STATE[$n]:-}" "${VM_AUTOSTART[$n]:-}" "${VM_AGENT[$n]:-}" "${VM_HOSTDEV[$n]:-0}" "${VM_TPM[$n]:-}" \
             "${VM_SNAP[$n]:-}" "$(printf '%s' "${VM_OWN_DS[$n]:-}" | tr '\n' $'\x1e')" "$(printf '%s' "${VM_DISKS[$n]:-}" | tr '\n' $'\x1e')" \
-            "${VM_WHY[$n]:-}" "$(vm_share_mode "$n")" "$(old_has "vm|$n" && echo 1)" "${VM_BYTES[$n]:-}" "${VM_APPARENT[$n]:-}"
+            "${VM_WHY[$n]:-}" "$(vm_share_mode "$n")" "$(old_has "vm|$n" && echo 1)" "${VM_BYTES[$n]:-}" "${VM_APPARENT[$n]:-}" "$(vm_unheld "$n" && echo 1)"
         echo
-    done | us_json name state autostart agent hostdev tpm snap own disks why share_mode previous bytes apparent \
+    done | us_json name state autostart agent hostdev tpm snap own disks why share_mode previous bytes apparent unheld \
          | jq 'map(select(.name != "") | .hostdev = ((.hostdev // "0") | tonumber) | .tpm = (.tpm == "yes") | .autostart = (.autostart == "yes")
                    | .previous = (.previous == "1")
+                   # since 2.86.3: a disk lies in a btrfs subvolume and is not in the backup (snap stays what the run goes by)
+                   | .unheld = (.unheld == "1")
                    # since 2.26: what its disk files take (allocated) and what they are (apparent - what Kopia reads at a first upload)
                    | .bytes = (if (.bytes // "") == "" then null else (.bytes | tonumber) end)
                    | .apparent = (if (.apparent // "") == "" then null else (.apparent | tonumber) end)

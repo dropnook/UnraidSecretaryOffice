@@ -578,7 +578,7 @@ function backupUnheld(array $unheld, string $share, string $rel): ?string
             if (under($rel, $u['path'])) {
                 return 'not_held';
             }
-            $partly = $rel === '' || under($u['path'], $rel) ? 'held_partly' : $partly;
+            $partly = $u['reason'] !== 'old' && ($rel === '' || under($u['path'], $rel)) ? 'held_partly' : $partly;      // old: a copy the user still has to delete
         }
     }
     return $partly;
@@ -808,7 +808,8 @@ function backupZfsChildren(): array
  *             only at the next drift check, also while it is still empty
  *   partner   id => unit => {ok, why: skipped|failed, code: the engine's why, time} — its newest try
  *   unheld    engine 2.86.3 (state/unheld.json): what should be in the backup and no snapshot can hold —
- *             list of {reason: subvol, share, path (in the share), vms: names}
+ *             list of {reason: subvol | old (renamed, an ordinary folder is at its old place `first` now), share, path (in the
+ *             share), vms: names}; unheld_time: when that was looked at (null: no such file)
  *   cleared   when his let-go cleared the engine's snapshots away (backupLetGoCleared()), as long as no backup run came
  *             after — no local snapshot holds anything then, whatever the runs before made (else null)
  * Engine 2.80: state/results.json (backupResults()) fills in what the history no longer holds (it keeps 200 runs): a
@@ -831,7 +832,7 @@ function backupTruth(?string $data = null, string $sharesIni = OFFICE_SHARES_INI
         return $cache['truth'];
     }
     $t = ['runs' => 0, 'kopia' => ['good' => [], 'last' => [], 'held' => false, 'gone' => false, 'docker_off' => false, 'stuck' => null, 'away' => null],
-          'no_snaps' => [], 'new' => [], 'partner' => [], 'cleared' => null, 'unheld' => []];
+          'no_snaps' => [], 'new' => [], 'partner' => [], 'cleared' => null, 'unheld' => [], 'unheld_time' => null];
     $lastRun = 0;
     foreach (@file($f['history'], FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $line) {      // oldest first
         $j = json_decode($line, true);
@@ -932,10 +933,13 @@ function backupTruth(?string $data = null, string $sharesIni = OFFICE_SHARES_INI
         $t['kopia']['away'] = $reach['since'];
     }
     $unheld = readJson($f['unheld']);
-    foreach (is_array($unheld) && ($unheld['v'] ?? null) === 1 && is_array($unheld['items'] ?? null) ? $unheld['items'] : [] as $u) {
+    $unheld = is_array($unheld) && ($unheld['v'] ?? null) === 1 && is_array($unheld['items'] ?? null) ? $unheld : null;
+    $t['unheld_time'] = $unheld !== null && is_int($unheld['time'] ?? null) ? $unheld['time'] : null;
+    foreach ($unheld['items'] ?? [] as $u) {
         if (is_array($u) && is_string($u['reason'] ?? null) && is_string($u['share'] ?? null) && is_string($u['path'] ?? null) && $u['share'] !== '' && $u['path'] !== '') {
             $t['unheld'][] = ['reason' => $u['reason'], 'share' => $u['share'], 'path' => $u['path'],
-                              'vms' => array_values(array_filter(is_array($u['vms'] ?? null) ? $u['vms'] : [], 'is_string'))];
+                              'vms' => array_values(array_filter(is_array($u['vms'] ?? null) ? $u['vms'] : [], 'is_string'))]
+                + ($u['reason'] === 'old' ? ['first' => is_string($u['first'] ?? null) ? $u['first'] : ''] : []);
         }
     }
     $cleared = backupLetGoCleared($letgo, $journals);

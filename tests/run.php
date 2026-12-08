@@ -14248,7 +14248,8 @@ function testBackupMountNames(): void
  * stand-ins: the subvolumes are the folders listed in $tmp/subs (a «ro» one is a snapshot). On a pool and an array disk: VMs
  * (one left out on purpose, one in an ordinary folder), appdata, names with blanks, nested ones, Docker's layers, an empty one,
  * a share that is off, one read live, one that is a subvolume itself. Then: the list and the one warning, the same while the disk
- * sleeps or btrfs doesn't answer, gone once the folder is an ordinary one.
+ * sleeps or btrfs doesn't answer (an SSD never sleeps, nor does a disk just snapshotted), gone once the folder is an ordinary one —
+ * the renamed old one isn't warned of. How a VM is treated: testBackupUnheldVms().
  */
 function testBackupUnheld(): void
 {
@@ -14259,14 +14260,14 @@ function testBackupUnheld(): void
     foreach (['bin', 'state', 'boot/config/shares', 'mnt/fast/domains/Plain', 'data'] as $d) {
         @mkdir("$tmp/$d", 0700, true);
     }
-    $list = [];
-    $write = function () use (&$subs, $tmp, &$list): void {
+    $uuid = [];                // a folder renamed keeps the uuid of its old name
+    $write = function () use (&$subs, &$uuid, $tmp): void {
         $all = '';
         foreach ($subs as $b => $paths) {
             $id = 256;
             $out = $ro = '';
             foreach ($paths as $p) {
-                $line = 'ID ' . $id++ . " gen 9 top level 5 path $p\n";
+                $line = 'ID ' . $id++ . ' gen 9 top level 5 uuid ' . ($uuid[$p] ?? md5("$b/$p")) . " path $p\n";
                 $out .= $line;
                 $ro .= preg_match('#^\.btrfs-snap/|/ro$#', $p) ? $line : '';
                 $all .= "$tmp/mnt/$b/$p\n";
@@ -14282,18 +14283,18 @@ function testBackupUnheld(): void
     };
     $write();
     touch("$tmp/mnt/fast/domains/Plain/vdisk1.img");
-    file_put_contents("$tmp/bin/btrfs", "#!/bin/bash\necho \"\$*\" >>$tmp/asked\n[[ -e $tmp/broken ]] && exit 1\n[[ \"\$1 \$2\" == 'subvolume list' ]] || exit 1\nb=\"\${@: -1}\"; [[ \"\$3\" == -r ]] && r=.ro\ncat \"$tmp/list.\${b##*/}\$r\"\n");
-    // the real inode, 256 for the listed ones
-    file_put_contents("$tmp/bin/stat", "#!/bin/bash\nif [[ \"\$2\" == '%i'* ]]; then s=0; for a in \"\$@\"; do if [[ \"\$a\" == $tmp/* ]]; then i=\$(/usr/bin/stat -c %i -- \"\$a\") || continue; "
-        . "grep -Fxq -- \"\$a\" $tmp/subs && i=256; if [[ \"\$2\" == '%i %n' ]]; then echo \"\$i \$a\"; else echo \"\$i\"; fi; fi; done; else exec /usr/bin/stat \"\$@\"; fi\n");
+    @mkdir("$tmp/mnt/fast/whole/InWhole");
+    touch("$tmp/mnt/fast/whole/InWhole/vdisk1.img");
+    file_put_contents("$tmp/bin/btrfs", "#!/bin/bash\necho \"\$*\" >>$tmp/asked\n[[ -e $tmp/broken ]] && exit 1\n[[ \"\$1 \$2\" == 'subvolume list' ]] || exit 1\nb=\"\${@: -1}\"; [[ \"\$3 \$4\" == '-u -r' ]] && r=.ro\ncat \"$tmp/list.\${b##*/}\$r\"\n");
+    unheldStat($tmp);
     $vms = ['Debian' => "$tmp/mnt/user/domains/Debian/vdisk1.img", 'Debian 2' => "$tmp/mnt/user/domains/Debian 2/vdisk1.img", 'Off' => "$tmp/mnt/user/domains/Off/vdisk1.img",
-            'Plain' => "$tmp/mnt/user/domains/Plain/vdisk1.img", 'On Array 1' => "$tmp/mnt/disk1/vms2/On Array 1/vdisk1.img"];
+            'Plain' => "$tmp/mnt/user/domains/Plain/vdisk1.img", 'In Whole' => "$tmp/mnt/user/whole/InWhole/vdisk1.img", 'On Array 1' => "$tmp/mnt/disk1/vms2/On Array 1/vdisk1.img"];
     foreach ($vms as $n => $f) {
         file_put_contents("$tmp/data/$n.blk", "Type Device Target Source\n-------\nfile disk hdc $f\n");
     }
     file_put_contents("$tmp/bin/virsh", "#!/bin/bash\ncase \"\$1\" in list) printf '%s\\n' " . implode(' ', array_map('escapeshellarg', array_keys($vms))) . ";; domstate) echo 'shut off';; dumpxml) echo '<domain/>';;"
         . " domblklist) cat \"$tmp/data/\${@: -1}.blk\";; *) exit 1;; esac\n");
-    foreach (['btrfs', 'stat', 'virsh'] as $b) {
+    foreach (['btrfs', 'virsh'] as $b) {
         chmod("$tmp/bin/$b", 0755);
     }
     file_put_contents("$tmp/mounts", "/dev/a1 $tmp/mnt/fast btrfs rw 0 0\n/dev/b1 $tmp/mnt/disk1 btrfs rw 0 0\n");
@@ -14308,21 +14309,37 @@ function testBackupUnheld(): void
     $ask = fn (string $code): string => (string) shell_exec('bash -c ' . escapeshellarg($sh . $code) . ' 2>&1');
     $say = fn (string $how): string => $ask("unheld_scan; unheld_say $how; printf '%s\\n' \"\${DRIFT[@]}\" \"\${DRIFT_PARAMS[@]}\" \"\${WARN_ITEMS[@]}\"");
     $items = fn (): array => array_map(fn ($i) => "{$i['reason']} {$i['base']}:{$i['share']}/{$i['path']} " . implode('+', $i['vms']), json_decode((string) @file_get_contents("$tmp/state/unheld.json"), true)['items'] ?? ['?']);
-    same('unheld: a VM whose folder is a subvolume has no snapshot, with a blank in its name and on an array disk too; one in an ordinary folder has',
-        "Debian=subvol,Debian 2=subvol,Off=subvol,Plain=yes,On Array 1=subvol,", $ask('for n in "${VM_NAMES[@]}"; do printf "%s=%s," "$n" "${VM_SNAP[$n]}"; done'));
-    same('unheld: … the run doesn\'t count it as snapshotted', "Plain,", $ask('for n in "${VM_NAMES[@]}"; do vm_snapshotted "$n" && printf "%s," "$n"; done'));
+    same('unheld: a VM in a subvolume is treated as ever (VM_SNAP, vm_snapshotted), but never said to be in the snapshot (vm_in_snap), with a blank in its name and on an array disk too',
+        [[6, 'yes'], 6, 'Plain,'], [[(int) $ask('echo ${#VM_NAMES[@]}'), trim($ask('printf "%s\n" "${VM_SNAP[@]}" | sort -u'))], (int) $ask('i=0; for n in "${VM_NAMES[@]}"; do vm_snapshotted "$n" && ((i++)); done; echo $i'),
+         $ask('for n in "${VM_NAMES[@]}"; do vm_in_snap "$n" && printf "%s," "$n"; done')]);
+    same('unheld: not in the backup — never one in a share that is a subvolume itself: Kopia reads that one live, its disk is there', 'Debian,Debian 2,Off,On Array 1,',
+        $ask('for n in "${VM_NAMES[@]}"; do vm_unheld "$n" && printf "%s," "$n"; done'));
     $drift = $say('drift');
     $want = ['subvol fast:appdata/app1 ', 'subvol fast:domains/Debian Debian', 'subvol fast:domains/Debian 2 Debian 2', 'subvol disk1:films/a/b ', 'subvol disk1:vms2/On Array 1 On Array 1'];
     same('unheld: the list — the uppermost ones only; never Docker\'s layers, snapshots, what the office put away, an empty one, a VM left out, a share that is off, read live or a subvolume itself', $want, $items(), $drift);
     check('unheld: the check says it once for all, the VMs first', substr_count($drift, 'warn|Not in the backup') === 1
-        && str_contains($drift, "\nlist=VM Debian, VM Debian 2, VM On Array 1, appdata/app1, films/a/b\n"), $drift);
+        && str_contains($drift, "\nlist=VM Debian (domains/Debian), VM Debian 2 (domains/Debian 2), VM On Array 1 (vms2/On Array 1), appdata/app1, films/a/b\n"), $drift);
+    $news = $ask('drift_check_vms; printf "%s\n" "${DRIFT_CODE[@]}"');
+    same('unheld: a new VM in a subvolume is never «in the snapshot of its share», nor one set to off', [1, 4, 0],
+        [substr_count($news, "new_vm\x1f"), substr_count($news, "new_vm_unheld\x1f"), substr_count($news, 'vm_off_shared')], $news);
     $warn = $say('warn');
-    check('unheld: the run warns the same', substr_count($warn, 'WARNING: Not in the backup') === 1 && str_contains($warn, "\nnot_held_subvol\x1flist=VM Debian, VM Debian 2, VM On Array 1, appdata/app1, films/a/b\n"), $warn);
+    check('unheld: the run warns the same', substr_count($warn, 'WARNING: Not in the backup') === 1 && str_contains($warn, "\nnot_held_subvol\x1flist=VM Debian (domains/Debian), VM Debian 2 (domains/Debian 2), VM On Array 1 (vms2/On Array 1), appdata/app1, films/a/b\n"), $warn);
     // asleep: never asked, what was found last stays; a VM's own was looked at with its disk
     file_put_contents("$tmp/disks.ini", "[\"disk1\"]\nname=\"disk1\"\nspundown=\"1\"\n");
     @unlink("$tmp/asked");
     $say('drift');
     same('unheld: a sleeping disk isn\'t asked, its folders stay in the list', [$want, 0], [$items(), substr_count((string) file_get_contents("$tmp/asked"), '/disk1')]);
+    // an SSD in standby isn't asleep, nor is a disk the run has just snapshotted: both are asked, and the run's own list stays
+    $asked = function (string $ini, string $pre) use ($tmp, $ask): array {
+        file_put_contents("$tmp/disks.ini", $ini);
+        @unlink("$tmp/asked");
+        $said = trim($ask("ub_asleep_load; $pre unheld_scan; ub_base_sleeps disk1 && echo asleep"));
+        return [substr_count((string) file_get_contents("$tmp/asked"), '/disk1') > 0, $said];
+    };
+    $hdd = "[\"disk1\"]\nname=\"disk1\"\nspundown=\"1\"\nrotational=\"1\"\n";
+    same('unheld: asked — a rotating disk asleep: no; an SSD in standby: yes; a disk just snapshotted: yes, and what the run took for asleep stays so',
+        [[false, 'asleep'], [true, ''], [true, 'asleep'], [true, 'asleep']],
+        [$asked($hdd, ''), $asked(str_replace('rotational="1"', 'rotational="0"', $hdd), ''), $asked($hdd, "BTRFS_OK[$tmp/mnt/disk1]=x;"), $asked($hdd, ": >$tmp/disks.ini;")]);
     file_put_contents("$tmp/disks.ini", '');
     touch("$tmp/broken");
     $say('drift');
@@ -14331,6 +14348,29 @@ function testBackupUnheld(): void
     $say('drift');
     same('unheld: … and nothing known from before — the VMs at least', [$want[1], $want[2], $want[4]], $items());
     unlink("$tmp/broken");
+    // the way out, half gone: app1 renamed, nothing at its old place yet — still said; then an ordinary folder is there — the old
+    // one stays in the list, with its place from before, but isn't warned of, also while the disk sleeps; a subvolume of that name: said
+    $say('drift');
+    $uuid = ['appdata/app1-old' => md5('fast/appdata/app1')];
+    $subs = ['fast' => ['appdata/app1-old'], 'disk1' => ['films/a/b']];
+    exec('mv ' . escapeshellarg("$tmp/mnt/fast/appdata/app1") . ' ' . escapeshellarg("$tmp/mnt/fast/appdata/app1-old"));
+    $write();
+    $only = fn (string $d): string => preg_match('/^list=(.*)$/m', $d, $m) ? $m[1] : '';
+    $way = [$only($say('drift'))];
+    @mkdir("$tmp/mnt/fast/appdata/app1");
+    $way[] = $only($say('drift'));
+    touch("$tmp/mnt/fast/appdata/app1/vdisk1.img");
+    $way[] = $only($say('drift'));
+    $old = array_values(array_filter(json_decode((string) file_get_contents("$tmp/state/unheld.json"), true)['items'], fn ($i) => $i['reason'] === 'old'));
+    touch("$tmp/broken");
+    $way[] = $only($say('drift'));
+    unlink("$tmp/broken");
+    $subs['fast'][] = 'appdata/app1';
+    $write();
+    $way[] = $only($say('drift'));
+    same('unheld: the way out — the renamed folder is said until an ordinary one with something in it is at its old place', ['appdata/app1-old, films/a/b', 'appdata/app1-old, films/a/b', 'films/a/b', 'films/a/b', 'appdata/app1, appdata/app1-old, films/a/b'], $way);
+    same('unheld: … then it is the old one, and the list says of what', [['appdata', 'app1-old', 'appdata/app1']], array_map(fn ($i) => [$i['share'], $i['path'], $i['first']], $old));
+    $uuid = [];
     // the remedy: ordinary folders of the same names; more than five — the rest counted
     $subs = ['fast' => array_map(fn ($i) => "appdata/x$i", range(1, 7)), 'disk1' => []];
     $write();
@@ -14343,6 +14383,173 @@ function testBackupUnheld(): void
     $engine = (string) file_get_contents(OFFICE_DIR . '/backup/backup.sh');
     $snaps = strpos($engine, 'btrfs_snap "$base" "after the restart"; done');
     check('unheld: the run looks after its snapshots, the check before', $snaps !== false && strpos($engine, "\nunheld_scan; unheld_say warn", $snaps) !== false && preg_match('/^drift_check_unheld\b/m', $engine) === 1);
+    hardeningRm($tmp);
+}
+
+/** `stat` for the engine: the real inode, 256 for the folders listed in $tmp/subs (btrfs subvolumes); anything else the real stat */
+function unheldStat(string $tmp): void
+{
+    file_put_contents("$tmp/bin/stat", "#!/bin/bash\nif [[ \"\$2\" == '%i'* ]]; then s=0; for a in \"\$@\"; do if [[ \"\$a\" == $tmp/* ]]; then i=\$(/usr/bin/stat -c %i -- \"\$a\") || continue; "
+        . "grep -Fxq -- \"\$a\" $tmp/subs && i=256; if [[ \"\$2\" == '%i %n' ]]; then echo \"\$i \$a\"; else echo \"\$i\"; fi; fi; done; else exec /usr/bin/stat \"\$@\"; fi\n");
+    chmod("$tmp/bin/stat", 0755);
+}
+
+/**
+ * Engine 2.86.3 changes only what is said (review H2): a whole run on a fixture server with stand-ins, once with ordinary folders
+ * and once with the same folders as btrfs subvolumes. What it does to the VMs and apps, and when it snapshots, is the same list
+ * both times, and the list 2.86.2 (78d60469), which knew no subvolumes, gave in the same test. The VMs: one to pause in a subvolume;
+ * one with a second disk on ZFS; one to freeze; one to shut down; one in an ordinary folder; an app in a subvolume is stopped. Then what
+ * is said: no snapshot of those VMs in the status nor in their package, one warning, no notice about a setup out of date.
+ */
+function testBackupUnheldVms(): void
+{
+    if (posix_getuid() !== 0) {
+        check('unheld vms: backup.sh runs as root only — not run here', true);
+        return;
+    }
+    $tmp = hardeningTmp('unheldvms');
+    [$mnt, $fake, $data] = ["$tmp/mnt", "$tmp/fake", "$tmp/data/unraid-backup"];
+    $disks = ['Paus' => ["$mnt/user/domains/Paus/vdisk1.img"], 'Two' => ["$mnt/user/domains/Two/vdisk1.img", "$mnt/user/vmdata/Two/vdisk2.img"], 'Frz' => ["$mnt/user/domains/Frz/vdisk1.img"],
+              'Shut' => ["$mnt/user/domains/Shut/vdisk1.img"], 'Plain' => ["$mnt/user/domains/Plain/vdisk1.img"]];
+    foreach (["$tmp/bin", "$fake/vm", "$fake/ct", "$fake/blk", "$data/state", "$tmp/boot/config/shares", "$mnt/user/UnraidSecretaryOffice", "$mnt/fast/appdata/c1", "$mnt/fast/appdata/c2", "$mnt/maple/vmdata/Two",
+              "$mnt/maple/UnraidSecretaryOffice/backup", "$tmp/stage"] as $d) {
+        @mkdir($d, 0700, true);
+    }
+    touch("$mnt/fast/appdata/c1/db");
+    touch("$mnt/fast/appdata/c2/db");
+    touch("$mnt/maple/vmdata/Two/vdisk2.img");
+    foreach ($disks as $n => $files) {
+        @mkdir("$mnt/fast/domains/$n", 0700, true);
+        touch("$mnt/fast/domains/$n/vdisk1.img");
+        file_put_contents("$fake/blk/$n", "Type Device Target Source\n----\n" . implode('', array_map(fn ($i, $f) => "file disk vd$i $f\n", array_keys($files), $files)));
+    }
+    foreach (['appdata', 'domains', 'vmdata', 'UnraidSecretaryOffice'] as $n) {
+        touch("$tmp/boot/config/shares/$n.cfg");
+    }
+    file_put_contents("$fake/mounts", "/dev/a1 $mnt/fast btrfs rw 0 0\nmaple $mnt/maple zfs rw 0 0\nmaple/vmdata $mnt/maple/vmdata zfs rw 0 0\nmaple/UnraidSecretaryOffice $mnt/maple/UnraidSecretaryOffice zfs rw 0 0\nshfs $mnt/user fuse.shfs rw 0 0\n");
+    $z = fn ($n, $mp) => "$n\t$mp\ton\t" . crc32($n) . "\t1000\t-\n";
+    file_put_contents("$fake/zfs.txt", $z('maple', "$mnt/maple") . $z('maple/vmdata', "$mnt/maple/vmdata") . $z('maple/UnraidSecretaryOffice', "$mnt/maple/UnraidSecretaryOffice"));
+    file_put_contents("$fake/inspect.json", json_encode(array_map(fn ($n) => ['Name' => "/$n", 'Id' => "id-$n", 'Config' => ['Image' => 'nginx', 'Env' => [], 'Labels' => new stdClass()],
+        'State' => ['Running' => true], 'HostConfig' => ['NetworkMode' => 'bridge'], 'Mounts' => [['Type' => 'bind', 'Source' => "$mnt/user/appdata/$n", 'Destination' => '/config', 'RW' => true]]], ['c1', 'c2'])));
+    file_put_contents("$tmp/bin/docker", <<<'SH'
+#!/bin/bash
+st() { cat "$FAKE/ct/$1" 2>/dev/null || echo running; }
+case "$1" in
+  info|version) exit 0 ;;
+  ps) [[ "$*" == *q* ]] && printf 'id-c1\nid-c2\n' || printf 'c1\tnginx\tUp\nc2\tnginx\tUp\n'; exit 0 ;;
+  inspect) shift
+    if [[ "$1" == -f ]]; then
+      case "$2" in *Health*) [[ "$(st "$3")" == running ]] && echo "true " || echo "false " ;; *State.Running*) [[ "$(st "$3")" == running ]] && echo true || echo false ;; esac
+      exit 0
+    fi
+    [[ "$1" == --format ]] && { echo "/c1  nginx  sha256:1"; exit 0; }
+    cat "$FAKE/inspect.json"; exit 0 ;;
+  stop) shift; while [[ "$1" == -* ]]; do shift 2; done
+        for c in "$@"; do echo stopped >"$FAKE/ct/$c"; echo "stop $c" >>"$FAKE/events"; done; exit 0 ;;
+  start) shift; for c in "$@"; do echo running >"$FAKE/ct/$c"; echo "start $c" >>"$FAKE/events"; done; exit 0 ;;
+esac
+exit 1
+SH);
+    file_put_contents("$tmp/bin/virsh", <<<'SH'
+#!/bin/bash
+n="${2:-}"; [[ "$2" == --* ]] && n="${@: -1}"
+f="$FAKE/vm/$n"; s="$(cat "$f" 2>/dev/null || echo running)"
+case "$1" in
+  list) ls "$FAKE/blk" ;;
+  domstate) echo "$s" ;;
+  dominfo) echo "Autostart:      disable" ;;
+  dumpxml) echo "<domain><name>$n</name><uuid>uuid-$n</uuid></domain>" ;;
+  domblklist) cat "$FAKE/blk/$n" ;;
+  qemu-agent-command) [[ "$n" == Frz ]] ;;
+  domfsfreeze) [[ "$n" == Frz ]] && echo "freeze $n" >>"$FAKE/events" ;;
+  domfsthaw) echo "thaw $n" >>"$FAKE/events" ;;
+  shutdown) echo "shutdown $n" >>"$FAKE/events"; echo "shut off" >"$f" ;;
+  suspend) echo paused >"$f"; echo "suspend $n" >>"$FAKE/events" ;;
+  resume) echo running >"$f"; echo "resume $n" >>"$FAKE/events" ;;
+  start) echo running >"$f"; echo "start $n" >>"$FAKE/events" ;;
+esac
+SH);
+    file_put_contents("$tmp/bin/zfs", "#!/bin/bash\ncase \"\$*\" in *'-t filesystem'*) cat \"\$FAKE/zfs.txt\" ;; snapshot*) echo 'zfs snapshot' >>\"\$FAKE/events\" ;; esac\nexit 0\n");
+    // btrfs: a snapshot is a folder; the list as in $tmp/subs ($tmp/subs empty: no subvolume)
+    file_put_contents("$tmp/bin/btrfs", <<<'SH'
+#!/bin/bash
+case "$1 $2" in
+  "subvolume snapshot") mkdir -p "${@: -1}"; echo "btrfs snapshot" >>"$FAKE/events" ;;
+  "subvolume delete") rm -rf -- "${@: -1}" ;;
+  "subvolume list") [[ " $* " == *" -r "* ]] && exit 0; i=256; b="${@: -1}"; while IFS= read -r p; do echo "ID $((i++)) gen 9 top level 5 uuid $(md5sum <<<"$p" | cut -c1-32) path ${p#"$b"/}"; done <"$SUBS" ;;
+esac
+exit 0
+SH);
+    foreach (['zpool', 'umount'] as $b) {
+        file_put_contents("$tmp/bin/$b", "#!/bin/bash\nexit 0\n");
+    }
+    file_put_contents("$tmp/bin/df", "#!/bin/bash\n[[ \"\${@: -1}\" == \"\$MNT/\"* ]] || exec /usr/bin/df \"\$@\"\nprintf 'Filesystem 1048576-blocks Used Available Capacity Mounted on\\nfake 900000000000 0 800000000000 0%% x\\n'\n");      // room enough: no brake
+    file_put_contents("$tmp/bin/mount", "#!/bin/bash\nexit 1\n");
+    file_put_contents("$tmp/bin/mountpoint", "#!/bin/bash\n[[ \"\${@: -1}\" == */user ]]\n");
+    file_put_contents("$tmp/bin/notify", "#!/bin/bash\nprintf '%s ' \"\$@\" >>\"\$FAKE/notify.log\"; echo >>\"\$FAKE/notify.log\"\n");
+    foreach (glob("$tmp/bin/*") as $f) {
+        chmod($f, 0755);
+    }
+    unheldStat($tmp);
+    $clock = "$fake/clock";
+    testsClock("$tmp/bin", $clock);
+    $ini = "[general]\nserver = Test\nmount_root = $mnt/addons/UnraidSecretaryOffice/snapshots\nview_root = $mnt/addons/UnraidSecretaryOffice/btrfs-snap\nsnap_prefix = uso-backup-\n"
+         . "dumps_share = UnraidSecretaryOffice\nmin_free_gb = 0\nbtrfs_snap_dir = .btrfs-snap\n[docker]\nstop = all\nknown = c1\nknown = c2\n[flash]\nmode = off\n[libvirt]\nmode = off\n[kopia]\nenabled = no\n";
+    foreach (['appdata', 'domains', 'vmdata', 'UnraidSecretaryOffice'] as $n) {
+        $ini .= "[share \"$n\"]\nmode = snapshot\n";
+    }
+    foreach (['Paus' => 'pause', 'Two' => 'pause', 'Frz' => 'freeze', 'Shut' => 'shutdown', 'Plain' => 'pause'] as $n => $p) {
+        $ini .= "[vm \"$n\"]\nmode = snapshot\nprepare = $p\n";
+    }
+    file_put_contents("$data/settings.ini", $ini);
+    $env = "export PATH=$tmp/bin:\$PATH UB_DATA=$data UB_MNT=$mnt UB_BOOT=$tmp/boot UB_SHARES_CFG=$tmp/boot/config/shares UB_STAGE=$tmp/stage UB_DISKS_INI=$fake/disks.ini UB_MOUNTS_FILE=$fake/mounts"
+         . " UB_NOTIFY_BIN=$tmp/bin/notify UB_NO_NOTIFY=0 FAKE=$fake MNT=$mnt SUBS=$tmp/subs UB_VM_SHUTDOWN_TIMEOUT=4 UB_VM_SHUTDOWN_RETRY=2";
+    $run = function (array $subs) use ($tmp, $fake, $data, $env, $clock, $mnt): array {
+        file_put_contents("$tmp/subs", implode('', array_map(fn ($p) => "$mnt/fast/$p\n", $subs)));
+        @unlink("$fake/events");
+        @unlink("$fake/notify.log");
+        @unlink("$data/state/unheld.json");
+        testsClockRun($clock);
+        $out = testsClockRan('unheld vms', (string) shell_exec('bash -c ' . escapeshellarg("$env; bash " . escapeshellarg(OFFICE_DIR . '/backup/backup.sh') . ' </dev/null') . ' 2>&1'));
+        $ev = file("$fake/events", FILE_IGNORE_NEW_LINES) ?: [];
+        $st = json_decode((string) @file_get_contents("$data/state/status.json"), true) ?: [];
+        return [$ev, $st, array_column($st['vms'] ?? [], null, 'name'), $out, (string) @file_get_contents("$fake/notify.log")];
+    };
+    $vms = ['Frz', 'Paus', 'Plain', 'Shut', 'Two'];
+    [$ev0, , $vm0, $out0] = $run([]);
+    // 2.86.2 on the same server: shut down first, the apps stopped, the others held, ZFS, then btrfs, each released after the last snapshot of its disks
+    $did = ['shutdown Shut', 'stop c1', 'stop c2', 'freeze Frz', 'suspend Paus', 'suspend Plain', 'suspend Two', 'zfs snapshot', 'btrfs snapshot', 'resume Paus', 'resume Plain', 'resume Two', 'start Shut', 'start c1', 'start c2', 'thaw Frz'];
+    // the order within one step isn't promised (a list by name): sorted between the steps
+    $steps = function (array $ev): array {
+        $out = [[]];
+        $kind = fn (string $e): string => match (explode(' ', $e)[0]) { 'freeze', 'suspend' => 'hold', 'thaw', 'resume' => 'let go', 'start' => in_array($e, ['start c1', 'start c2'], true) ? 'apps' : 'let go', 'stop' => 'stop', default => $e };
+        $last = null;
+        foreach ($ev as $e) {
+            if ($kind($e) !== $last) {
+                $out[] = [];
+            }
+            $last = $kind($e);
+            $out[array_key_last($out)][] = $e;
+        }
+        return array_map(function ($x) { sort($x); return implode(', ', $x); }, array_values(array_filter($out)));
+    };
+    $want = ['shutdown Shut', 'stop c1, stop c2', 'freeze Frz, suspend Paus, suspend Plain, suspend Two', 'zfs snapshot', 'btrfs snapshot', 'resume Paus, resume Plain, resume Two, start Shut, thaw Frz', 'start c1, start c2'];
+    same('unheld vms: ordinary folders — each VM held as set up, the apps stopped, as 2.86.2', [$want, count($did)], [$steps($ev0), count($ev0)], $out0);
+    [$ev1, $st, $vm1, $out1, $told] = $run(['domains/Paus', 'domains/Two', 'domains/Frz', 'domains/Shut', 'appdata/c1']);
+    same('unheld vms: the same folders as btrfs subvolumes — exactly the same is done to the VMs and apps (review H2: one with a disk elsewhere is paused too)', [$want, count($did)], [$steps($ev1), count($ev1)], $out1);
+    $done = fn (array $by): array => array_map(fn ($n) => ($by[$n]['prepare'] ?? '?') . '/' . ($by[$n]['done'] ?? '?'), $vms);
+    same('unheld vms: … and the status says the same of how', [['freeze/frozen', 'pause/paused', 'pause/paused', 'shutdown/shutdown', 'pause/paused'], $done($vm0)], [$done($vm1), $done($vm1)]);
+    same('unheld vms: «in the snapshot» — all with ordinary folders, only «Plain» otherwise', [[true, true, true, true, true], [false, false, true, false, false]],
+        [array_map(fn ($n) => $vm0[$n]['snapshot'] ?? null, $vms), array_map(fn ($n) => $vm1[$n]['snapshot'] ?? null, $vms)]);
+    $items = array_column($st['warning_items'] ?? [], 'params', 'code');
+    same('unheld vms: one warning for all, with the folders', ['warnings', ['not_held_subvol' => ['list' => 'VM Frz (domains/Frz), VM Paus (domains/Paus), VM Shut (domains/Shut), VM Two (domains/Two), appdata/c1']]], [$st['result'] ?? null, $items], $out1);
+    check('unheld vms: no notice about a setup out of date — the server didn\'t change, and Apply doesn\'t help (review L2)', $told !== '' && !str_contains($told, 'out of date'), $told);
+    $pkg = [];
+    foreach (glob("$mnt/{user,maple}/UnraidSecretaryOffice/backup/vms/Two/manifest.json", GLOB_BRACE) ?: [] as $f) {
+        $pkg = json_decode((string) file_get_contents($f), true) ?: [];
+    }
+    $pd = array_column($pkg['vm']['disks'] ?? $pkg['disks'] ?? [], 'snapshot', 'target');
+    same('unheld vms: its package names a snapshot only for the disk that is in one (review L1)', ['', true], [$pd['vd0'] ?? null, str_starts_with($pd['vd1'] ?? '', 'maple/vmdata@uso-backup-')], json_encode($pkg));
     hardeningRm($tmp);
 }
 
@@ -21741,6 +21948,89 @@ function testRestoreShares(): void
 }
 
 /**
+ * A btrfs subvolume's empty place in a snapshot (rsSubvolGap(), review H1), asked of the real file systems where there is root and
+ * mkfs.btrfs: a subvolume inside a snapshot, an ordinary empty folder beside it, and a folder with inode 2 on a file system that isn't
+ * btrfs (a tmpfs gives its first folder that number, as ZFS does). What finds them inside a copied folder (rsSubvolGaps()) and what the
+ * copy step says is tested everywhere: the inode `find` looks for is the real folder's.
+ */
+function testRestoreSubvolGap(): void
+{
+    $tmp = sys_get_temp_dir() . '/office-tests-rsgap-' . getmypid();
+    $q = escapeshellarg(...);
+    exec('rm -rf ' . $q($tmp));
+    @mkdir("$tmp/data", 0700, true);
+    $saved = $GLOBALS['rs'] ?? [];
+    $GLOBALS['rs'] = ['data' => "$tmp/data/restore", 'job_file' => "$tmp/data/restore-job.json"] + $saved;
+    rsPrivateDir(rsData());
+    $id = '20261208-030000-9a92';
+    rsPrivateDir(rsDir($id));
+    $copy = function (string $from, string $to) use ($id): array {
+        $plan = rsPlanBase('files', 'zz', ['path' => $to]);
+        $plan['stamp'] = '20261208-030000';
+        $plan['steps'] = [['do' => 'copy', 'from' => $from, 'sources' => [$from], 'to' => $to, 'dataset' => null]];
+        $j = rsJournalNew($id, $plan);
+        $r = rsStep($j, 0);
+        return [$r['state'], $r['note'] ?? null, $r['params']['names'] ?? null, is_file("$to/a.txt")];
+    };
+    // everywhere: `find` as it is, only the number it looks for is the one of the folder «nest» — and one that doesn't come to an end
+    $src = "$tmp/snap/plain";
+    @mkdir("$src/nest", 0700, true);
+    @mkdir("$src/empty", 0700, true);
+    @mkdir("$tmp/bin");
+    file_put_contents("$src/a.txt", 'a');
+    $find = trim((string) shell_exec('command -v find'));
+    $path = (string) getenv('PATH');
+    $put = function (string $tail) use ($tmp, $find): void {
+        file_put_contents("$tmp/bin/find", "#!/bin/bash\na=( \"\$@\" ); for i in \"\${!a[@]}\"; do [[ \"\${a[i]}\" == -inum && \"\${a[i+1]}\" == 2 ]] && { a[i+1]=" . fileinode("$tmp/snap/plain/nest") . "; gap=1; }; done\n$tail\nexec $find \"\${a[@]}\"\n");
+        chmod("$tmp/bin/find", 0755);
+    };
+    $put('');
+    putenv("PATH=$tmp/bin:$path");
+    $fs = 'btrfs';
+    $GLOBALS['rs']['fs_type'] = function () use (&$fs): string { return $fs; };
+    $got = [rsSubvolGaps([$src]), $copy($src, "$tmp/one")];
+    $put('[[ -n "$gap" ]] && exit 1');
+    array_push($got, rsSubvolGaps([$src]), $copy($src, "$tmp/two"));
+    $fs = 'zfs';
+    array_push($got, rsSubvolGaps([$src]), $copy($src, "$tmp/three"));
+    putenv("PATH=$path");
+    unset($GLOBALS['rs']['fs_type']);
+    same('restore gap: a copy from btrfs with a subvolume\'s empty place inside — a warning that names it; not all looked at — said; from ZFS — ok',
+        [['nest'], ['warning', 'copy_gaps', 'nest', true], null, ['warning', 'copy_gaps_unknown', null, true], [], ['ok', null, null, true]], $got);
+    same('restore gap: the words in all five languages', [], array_values(array_filter(['en', 'de', 'it', 'fr', 'es'], function ($l) {
+        $r = json_decode((string) file_get_contents(OFFICE_DIR . "/public/desks/restore/lang/$l.json"), true);
+        return !isset($r['sn.copy_gaps'], $r['sn.copy_gaps_unknown'], $r['sn.kopia_empty'], $r['note.files_gaps'], $r['note.files_gaps_part']);
+    })));
+    if (PHP_OS_FAMILY !== 'Linux' || posix_geteuid() !== 0 || !is_executable('/sbin/mkfs.btrfs') || !is_executable('/sbin/losetup')) {
+        check('restore gap: no loop device here (root and mkfs.btrfs needed) — the real file systems not looked at', true);
+        $GLOBALS['rs'] = $saved;
+        exec('rm -rf ' . $q($tmp));
+        return;
+    }
+    @mkdir("$tmp/b");
+    @mkdir("$tmp/t");
+    $cmd = 'truncate -s 130M ' . $q("$tmp/b.img") . ' && /sbin/mkfs.btrfs -q ' . $q("$tmp/b.img") . ' && mount -o loop ' . $q("$tmp/b.img") . ' ' . $q("$tmp/b")
+        . ' && cd ' . $q("$tmp/b") . ' && mkdir -p s/plain s/both && btrfs subvolume create s/vm >/dev/null && btrfs subvolume create s/plain/nest >/dev/null && echo x >s/vm/disk && echo x >s/plain/nest/f && echo a >s/plain/a.txt'
+        . ' && mkdir s/empty && btrfs subvolume snapshot -r . snap >/dev/null && mount -t tmpfs -o size=1m uso-tests-gap ' . $q("$tmp/t") . ' && mkdir ' . $q("$tmp/t/first");
+    exec("( $cmd ) 2>&1", $o, $rc);
+    try {
+        if ($rc !== 0) {
+            check('restore gap: the btrfs image can be mounted', false, implode("\n", $o));
+        } else {
+            same('restore gap: on real btrfs — only the subvolume\'s place, never an ordinary empty folder, the live subvolume or one with files; inode 2 elsewhere is a folder like any',
+                [[true, true, false, false, false, false], [2, false, true]],
+                [array_map(fn ($p) => rsSubvolGap("$tmp/b/$p"), ['snap/s/vm', 'snap/s/plain/nest', 'snap/s/empty', 'snap/s/plain', 's/vm', 'snap/s']),
+                 [fileinode("$tmp/t/first"), rsSubvolGap("$tmp/t/first"), rsThere("$tmp/t/first")]]);
+            same('restore gap: … inside a copy', [['nest'], ['warning', 'copy_gaps', 'nest', true]], [rsSubvolGaps(["$tmp/b/snap/s/plain"]), $copy("$tmp/b/snap/s/plain", "$tmp/real")]);
+        }
+    } finally {
+        exec('umount ' . $q("$tmp/t") . ' 2>/dev/null; umount ' . $q("$tmp/b") . ' 2>/dev/null');       // mount -o loop: the device goes with the mount
+        $GLOBALS['rs'] = $saved;
+        exec('rm -rf --one-file-system ' . $q($tmp));
+    }
+}
+
+/**
  * W4-1 (wave 4, R17 on test3): a share on two places — a btrfs pool with the app's folder, a ZFS pool whose dataset of
  * the share holds only another folder. A place's snapshot counts for a folder only when it holds that folder (the btrfs
  * moment's folder, ZFS's .zfs/snapshot/<name>/<rel>), looked into only on an awake place: his count, its «newest», each
@@ -21808,22 +22098,51 @@ function testRestoreSnapsHold(): void
         [array_map(fn ($x) => [$x['id'], $x['bases'], $x['holds']], $p['options']['moments']), $p['target']['snap'], array_column($p['blockers'], 'key')]);
     // a btrfs subvolume is an empty folder in the disk's snapshot (engine 2.86.3): no moment of the folder, never offered, left as
     // it is when the whole share comes back
-    $GLOBALS['rs']['gap'] = fn (string $real): bool => str_ends_with($real, '/zzapp/gap');
+    // (the real rsSubvolGap(); only the inode numbers and the file systems are given: no btrfs here)
+    $GLOBALS['rs']['inode'] = fn (string $real, int $ino): int => preg_match('#/(gap|both|first)$#', $real) && !str_contains($real, "$mnt/cachy/zzapp/") ? 2 : 1000;
+    $GLOBALS['rs']['fs_type'] = fn (string $path): string => str_contains($path, '/cachy/') || str_contains($path, '/alone/') ? 'btrfs' : 'zfs';
     $put("$mnt/cachy/.btrfs-snap/20261030-1245/zzapp/gap");
     $put("$mnt/cachy/zzapp/gap/vdisk1.img", 'disk');
+    // «both»: the empty place on btrfs, its files on the ZFS pool · «first»: the first folder of the dataset, really empty on ZFS
+    $put("$mnt/cachy/.btrfs-snap/20261030-1245/zzapp/both");
+    $put("$mnt/cachy/zzapp/both/live.img", 'live');
+    $put($zsnap('uso-backup-20261030-1245') . '/both/film.mkv', 'film');
+    $put($zsnap('uso-backup-20261030-1245') . '/first');
+    $put("$mnt/cachy/.btrfs-snap/20261030-1245/zzapp/plain");              // an ordinary empty folder on btrfs
     $c = $ctx;
     same('restore snaps: a subvolume\'s empty place in the moment — no moment of the folder, nothing to restore «ok»', [0, ['restore_no_snapshot'], ['restore_not_in_snapshot']],
         [rsFolder('/mnt/user/zzapp/gap', [], $c)['snaps'], array_column(rsPlanFilesFor('/mnt/user/zzapp/gap', '', 'copy', false, $owner, '20261030-130000', $c)['blockers'], 'key'),
          array_column(rsPlanFilesFor('/mnt/user/zzapp/gap', 'run:20261030-1245', 'copy', false, $owner, '20261030-130000', $c)['blockers'], 'key')]);
     $mo = array_values(array_filter(rsMoments(rsLocate('/mnt/user/zzapp', $c)), fn ($x) => $x['id'] === 'run:20261030-1245'))[0];
     $e = rsMomentEntries($mo);
-    same('restore snaps: … the whole share — it is named, not among what comes back, and not picked by hand', [['emby', 'office'], 2, ['gap'], [], 1],
-        [array_keys($e['names']), $e['count'], $e['gaps'], rsMomentItem($mo, '/gap'), count(rsMomentItem($mo, '/emby'))]);
+    same('restore snaps: … the whole share — it is named, not among what comes back, and not picked by hand', [['gap'], [], 1],
+        [$e['gaps'], rsMomentItem($mo, '/gap'), count(rsMomentItem($mo, '/emby'))]);
+    same('restore snaps: … inode 2 on ZFS is any first folder, an empty one on btrfs is one: both come back; a folder another pool has comes back from there, and is named',
+        [['both', 'emby', 'first', 'office', 'plain'], 5, ['both (cachy)'], ['fastz']], [array_keys($e['names']), $e['count'], $e['gaps_part'], array_map('strval', $e['names']['both']['bases'] ?? [])]);
+    $p = rsPlanFilesFor('/mnt/user/zzapp', 'run:20261030-1245', 'copy', false, $owner, '20261030-130000', $c);
+    $n = array_column($p['notes'], 'params', 'key');
+    same('restore snaps: … the plan: «both» from the ZFS pool; what isn\'t in the snapshot is said, and that the live part there is not covered',
+        [[], ['both', 'emby', 'first', 'office', 'plain'], 'gap', 'both (cachy)', ['cachy', 'both']],
+        [array_column($p['blockers'], 'key'), array_column($p['options']['entries'], 'name'), $n['note.files_gaps']['names'] ?? null, $n['note.files_gaps_part']['names'] ?? null,
+         [$n['note.files_uncovered']['bases'] ?? null, $n['note.files_uncovered']['names'] ?? null]]);
+    same('restore snaps: … one folder: «both» and the empty «first» have their moment', [[1, []], [1, []]], array_map(function ($x) use ($ctx, $owner) {
+        $c = $ctx;
+        return [rsFolder("/mnt/user/zzapp/$x", [], $c)['snaps'], array_column(rsPlanFilesFor("/mnt/user/zzapp/$x", '', 'copy', false, $owner, '20261030-130000', $c)['blockers'], 'key')];
+    }, ['both', 'first']));
+    rsHoldsFlush();
+    $kept = array_filter(readJson("$tmp/data/restore/holds.json")['holds'] ?? [], fn ($k) => preg_match('#@uso-backup-20261030-1245\|.*/(both|first)$#', $k) === 1, ARRAY_FILTER_USE_KEY);
+    same('restore snaps: … what is remembered for good says they are there', [2, [true]], [count($kept), array_values(array_unique($kept))]);
     $put("$mnt/alone/zzapp/gap");
     same('restore snaps: … a share with nothing else in the moment — nothing there', [false, true], [rsDirHasEntries("$mnt/alone/zzapp"), rsDirHasEntries("$mnt/cachy/.btrfs-snap/20261030-1245/zzapp")]);
     exec('rm -rf ' . escapeshellarg("$mnt/alone"));
-    unset($GLOBALS['rs']['gap']);
-    exec('rm -rf ' . escapeshellarg("$mnt/cachy/.btrfs-snap/20261030-1245/zzapp/gap") . ' ' . escapeshellarg("$mnt/cachy/zzapp/gap"));
+    unset($GLOBALS['rs']['inode'], $GLOBALS['rs']['fs_type']);
+    foreach (["$mnt/cachy/.btrfs-snap/20261030-1245/zzapp", "$mnt/cachy/zzapp", $zsnap('uso-backup-20261030-1245')] as $d) {
+        exec('rm -rf ' . implode(' ', array_map(fn ($x) => escapeshellarg("$d/$x"), ['gap', 'both', 'first', 'plain'])));
+    }
+    @unlink("$tmp/data/restore/holds.json");
+    $memo = &rsHoldsMemo();
+    $memo['holds'] = [];
+    unset($memo);
     // a moment of the share that doesn't hold the folder, asked for by its id (a browse of the share): said, not unknown
     $c = $ctx;
     same('restore snaps: a moment of the share without the folder — «holds nothing of it»', ['restore_not_in_snapshot'],
@@ -73906,18 +74225,50 @@ function testBackupTruthProtection(): void
         [['mixed' => true, 'other' => true], true, 4500, 4600], [$t['no_snaps'], $t['kopia']['held'], $t['kopia']['stuck'], $t['kopia']['away']]);
     same('truth: Mr. Backupsy\'s summary — no snapshots (also [share] method = live), new shares not in settings.ini, the runs; L9: Docker switched off',
         ['runs' => 2, 'no_snaps' => ['live', 'mixed', 'other'], 'new' => ['photos'], 'docker_off' => false, 'cleared' => null, 'unheld' => []], backupTruthSummary($t, $s));
+    // a VM with a disk in a subvolume (engine 2.86.3): the plan says it, or the last check or run — whichever is newer, so that it
+    // is gone once the user went the way out (review M5)
+    $bd = BACKUP_DATA_DIR . '/state';
+    $had = is_dir($bd);
+    @mkdir($bd, 0700, true);
+    $keep = array_map(fn ($f) => @file_get_contents("$bd/$f"), $files = ['setup-plan.json', 'unheld.json']);
+    @mkdir("$tmp/vbin");
+    file_put_contents("$tmp/vbin/virsh", "#!/bin/sh\ncase \"\$*\" in 'list --all --name') echo Debian; echo Plain;; esac\n");
+    chmod("$tmp/vbin/virsh", 0755);
+    $path = (string) getenv('PATH');
+    putenv("PATH=$tmp/vbin:$path");
+    $vmSays = function (array $plan, ?array $unheld) use ($bd): array {
+        file_put_contents("$bd/setup-plan.json", json_encode(['vms' => array_map(fn ($n) => ['name' => $n, 'snap' => 'yes', 'unheld' => in_array($n, $plan, true)], ['Debian', 'Plain'])]));
+        touch("$bd/setup-plan.json", 5000);
+        @unlink("$bd/unheld.json");
+        if ($unheld) {
+            file_put_contents("$bd/unheld.json", json_encode(['v' => 1, 'time' => $unheld[0], 'items' => $unheld[1] ? [['reason' => 'subvol', 'base' => 'fast', 'share' => 'domains', 'path' => 'x', 'vms' => $unheld[1]]] : []]));
+        }
+        return array_map(fn ($v) => [$v['snap'], $v['unheld']], backupVms([]));
+    };
+    $got = [$vmSays(['Debian'], null), $vmSays([], [6000, ['Debian']]), $vmSays(['Debian'], [6000, []]), $vmSays([], [4000, ['Debian']])];
+    putenv("PATH=$path");
+    foreach ($files as $i => $f) {
+        $keep[$i] === false ? @unlink("$bd/$f") : file_put_contents("$bd/$f", $keep[$i]);
+    }
+    $had || @rmdir($bd);
+    same('truth unheld: a VM — from the plan alone, from a newer check, gone in a newer check, gone in a newer plan; how it is held stays the plan\'s',
+        [[['yes', true], ['yes', false]], [['yes', true], ['yes', false]], [['yes', false], ['yes', false]], [['yes', false], ['yes', false]]], $got);
     // engine 2.86.3 (state/unheld.json): what no snapshot can hold is not protected, whatever its share's copies say
     file_put_contents("$tmp/data/state/unheld.json", json_encode(['v' => 1, 'time' => 1, 'items' => [['reason' => 'subvol', 'base' => 'fast', 'share' => 'appdata', 'path' => 'web', 'vms' => ['Debian', 7]],
-        ['reason' => 'subvol', 'share' => 'appdata'], 'odd']]));
+        ['reason' => 'old', 'base' => 'fast', 'share' => 'media', 'path' => 'x-old', 'vms' => [], 'id' => 'u', 'first' => 'media/x'], ['reason' => 'subvol', 'share' => 'appdata'], 'odd']]));
     $un = backupTruth("$tmp/data")['unheld'];
-    same('truth unheld: read in its shape, the summary carries it', [[['reason' => 'subvol', 'share' => 'appdata', 'path' => 'web', 'vms' => ['Debian']]], $un], [$un, backupTruthSummary(backupTruth("$tmp/data"), $s)['unheld']]);
+    same('truth unheld: read in its shape, the summary carries it', [[['reason' => 'subvol', 'share' => 'appdata', 'path' => 'web', 'vms' => ['Debian']], ['reason' => 'old', 'share' => 'media', 'path' => 'x-old', 'vms' => [], 'first' => 'media/x']], $un], [$un, backupTruthSummary(backupTruth("$tmp/data"), $s)['unheld']]);
     same('truth unheld: the folder and what is in it — not backed up, no partner; a name that only begins alike — as before; the share above it — its level, «not all of it»',
         [['none', 'offsite', ['not_held'], [], []], ['none', 'offsite', ['not_held'], [], []], ['offsite', 'offsite', [], ['Vault'], []], ['offsite', 'offsite', ['held_partly'], ['Vault'], []]],
         array_map(fn ($p) => $info($p, $truth(['unheld' => $un])), ['/mnt/user/appdata/web', '/mnt/fast/appdata/web/x', '/mnt/user/appdata/web2', '/mnt/user/appdata']));
+    same('truth unheld: a renamed old folder — itself not in the backup, its share isn\'t called incomplete for it', ['not_held', null, null],
+        [backupUnheld($un, 'media', 'x-old/a'), backupUnheld($un, 'media', ''), backupUnheld($un, 'media', 'x')]);
     same('truth unheld: the words in all five languages', [], array_values(array_filter(['en', 'de', 'it', 'fr', 'es'], function ($l) {
         $w = json_decode((string) file_get_contents(OFFICE_DIR . "/public/lang/$l.json"), true);
         $b = json_decode((string) file_get_contents(OFFICE_DIR . "/public/desks/backup/lang/$l.json"), true);
-        return !isset($w['protect.why.not_held'], $w['protect.why.held_partly'], $w['protect.why_text.not_held'], $w['protect.why_text.held_partly'], $b['notify_item.not_held_subvol'], $b['setup.vm_cannot.subvol'])
+        return !isset($w['protect.why.not_held'], $w['protect.why.held_partly'], $w['protect.why_text.not_held'], $w['protect.why_text.held_partly'], $b['notify_item.not_held_subvol'], $b['setup.vm_cannot.subvol'], $b['help.subvol'], $b['help.subvol_text'],
+                $b['pd.unheld'], $b['pd.unheld_hint'], $b['pd.unheld_old'], $b['pd.unheld_old_hint'])
+            || !str_contains($b['warn_code.not_held_subvol'], $b['help.subvol']) || !str_contains($b['warn_code.not_held_subvol'], $w['common.page_help'])
             || $b['warn_code.not_held_subvol'] !== $b['drift_code.not_held_subvol'] || !str_contains($b['warn_code.not_held_subvol'], '{list}');
     })));
     unlink("$tmp/data/state/unheld.json");
@@ -73955,11 +74306,12 @@ const b = OFFICE_DESK_TESTS.backup;
 const t = { held: false, gone: false, stuck: null, away: null };
 console.log(JSON.stringify([b.kopiaTruth({ ...t, dockerOff: true }, { ok: true, good: 1 }).why, b.kopiaTruth(t, { ok: true, good: 1 }).why,
   b.levelTruth('local', { ...t, runs: 2, noSnaps: new Set(), cleared: 2600 }, 'appdata', null), b.levelTruth('local', { ...t, runs: 2, noSnaps: new Set(), cleared: null }, 'appdata', null).level,
-  [['appdata'], ['appdata/web/x'], ['appdata/web2', 'media'], []].map((p) => b.heldPartly({ level: 'offsite', why: [] }, { unheld: [{ share: 'appdata', path: 'web' }] }, p).why.length)]));
+  [['appdata'], ['appdata/web/x'], ['appdata/web2', 'media'], []].map((p) => b.heldPartly({ level: 'offsite', why: [] }, { unheld: [{ share: 'appdata', path: 'web' }, { reason: 'old', share: 'media', path: 'x-old' }] }, p).why.length),
+  [false, true].map((unheld) => { b.setState({ shares: [], items: [] }); return b.vmLevel({ name: 'v', snap: 'yes', unheld, mode: 'snapshot', own: [], share_mode: 'kopia', disks: [] }, true); })]));
 JS);
         $raw = (string) shell_exec(escapeshellarg($node) . ' ' . escapeshellarg("$tmp/k.js") . ' ' . escapeshellarg(OFFICE_WEB . '/desks/backup/desk.js') . ' 2>&1');
         same('truth L9: Mr. Backupsy\'s rows - kopia_docker_off with Docker switched off, nothing without; cleared: no local level (the agent\'s code)',
-            ['kopia_docker_off', null, ['level' => 'none', 'set' => 'local', 'why' => ['cleared'], 'since' => null], 'local', [1, 1, 0, 0]], json_decode($raw, true) ?? $raw);
+            ['kopia_docker_off', null, ['level' => 'none', 'set' => 'local', 'why' => ['cleared'], 'since' => null], 'local', [1, 1, 0, 0], ['offsite', 'none']], json_decode($raw, true) ?? $raw);
         check('truth cleared: … his truth() takes it from the summary', str_contains((string) file_get_contents(OFFICE_WEB . '/desks/backup/desk.js'), "cleared: typeof t.cleared === 'number'"));
         check('truth L9: … his truth() takes it from the summary', str_contains((string) file_get_contents(OFFICE_WEB . '/desks/backup/desk.js'), 'dockerOff: t.docker_off === true'));
     }
@@ -78644,7 +78996,7 @@ $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlan
                       'testLogsFlood',
                       'testWatchmanHandMore',
                       'testMoverelliFit', 'testMoverelliIni', 'testMoverelliIniTolerant', 'testMoverelliMoveBin', 'testMoverelliRun', 'testMoverelliGates', 'testMoverelliForeign', 'testMoverelliPage', 'testRefusedRowWords', 'testMoverelliImport', 'testNightPlan', 'testNightRun', 'testJackChaos', 'testNightOrder', 'testNightHerPool', 'testNightPicture', 'testMoverelliRunPicture', 'testNightJackCard', 'testNightJackInHerCard', 'testNightSteps', 'testNightReserve', 'testNightSnaps', 'testPoolJackOutside', 'testPoolNonZfs', 'testMoverelliSharesGone', 'testMoverelliTiles', 'testMoverelliSuggestJack', 'testMoverelliUnraid', 'testMoverelliUnraidProgress', 'testMoverelliStop', 'testMoverelliArrayStop', 'testMoverelliPowerCut', 'testMoverelliNothingMoved', 'testMoverelliCardLag', 'testMoverelliCardFile', 'testMoverelliLeftWhy', 'testMoverelliSyncMoved', 'testMoverelliTwins', 'testMoverelliEta', 'testMoverelliPreferDisks', 'testMoverelliTidy', 'testMoverelliShareRoot', 'testMoverelliTrailingSpace', 'testMoverelliFuture', 'testMoverelliLeftCodesPage', 'testOfficeFmtSize', 'testMoverelliIdleRules', 'testMoverelliPageTruth', 'testMoverJackTruthRest', 'testGreetTruth', 'testMoverelliFill', 'testPoolLevel', 'testPoolBytes', 'testStreamerTab', 'testJackRemoveServer', 'testJackSaveReconnect', 'testJackConnectNoChange', 'testJackByWords', 'testStreamerBudget', 'testStreamerReset', 'testStreamerFix3', 'testDialogSeen', 'testStreamerShares', 'testJackYield',
-                      'testBackupPackages', 'testBackupKopiaItems', 'testBackupKopiaSplitTags', 'testBackupLayoutRules', 'testBackupUnheld', 'testBackupPlaceLike1992', 'testBackupKopiaWord', 'testBackupNewLocal', 'testBackupNewLocalOffice', 'testBackupPlace', 'testSetupUnfold', 'testSetupFilter', 'testSetupTiles', 'testSetupFirstPlace', 'testBackupPlaceOffer', 'testSetupAsleepKept', 'testSetupGoneApp', 'testSetupStoppedKept', 'testSetupNoDocker', 'testSetupBom', 'testSetupDupKey', 'testSetupUntrusted', 'testSetupKopiaGone', 'testSetupDockerOffKeeps', 'testSetupOldUserScript', 'testSetupPoolGone', 'testBackupPresets', 'testBackupSkip', 'testBackupVmOrder', 'testBackupVmWarn', 'testBackupBtrfsBrake', 'testPartnerAtOnce', 'testBackupArrayStop', 'testBackupPruneOwn', 'testBackupKopiaAutostart', 'testBackupKopiaOrder', 'testAgentBackupHooks', 'testBackupRecoverNotes', 'testDataTrust', 'testBackupScheduledUnset', 'testBackupNotifyLang', 'testBackupNotifyItems', 'testNotifyPlain', 'testJackStreamerName', 'testRetentionPartner', 'testOfficeHome', 'testBackupEpipe', 'testBackupPartnerPhase', 'testBackupMountNames', 'testBackupInside', 'testBackupPartnerOffice', 'testBackupReview172', 'testBackupFlashNever', 'testPartnerEnded', 'testBackupAnewChoice', 'testPartnerStaleName', 'testBackupAsleep', 'testBackupAsleepOffice', 'testIcons', 'testIconSquare', 'testRestore', 'testRestoreJobs', 'testRestoreRunCard', 'testJobStale', 'testJobSilentRuns', 'testNoWallWaits', 'testRestoreVmFit', 'testRestoreVmForeign', 'testRestoreStack', 'testSetupMakeDataset', 'testSetupMakeFolder', 'testRestoreShares', 'testRestoreSnapsHold', 'testRestorePaths', 'testRestoreBrowse', 'testRestoreNextcloud', 'testRestoreFindings', 'testRestoreDatabases', 'testRestoreDbStopped', 'testRestoreNames', 'testRestoreInUse', 'testRestoreSettled', 'testRestoreUnfinished', 'testRestoreAcls', 'testRestoreArrayStopWhy', 'testRestoreMeasuring', 'testRestorePutbackDb', 'testRestoreConfigNoTemplate', 'testRestoreDrill', 'testDrillSqliteAppIndex', 'testDrillShareFile', 'testDrillImageData', 'testSnapRead', 'testDrillSnapRead', 'testRenameFree', 'testRestorePartner', 'testRestoreMoveGuide', 'testPartnerTicket', 'testPartnerDoorDocs', 'testPartnerRepair', 'testPartnerStart', 'testWatchmanTicket', 'testPartnerSendBack', 'testWatchmanPartner', 'testWatchmanNet', 'testWatchmanNetIpsFamilies', 'testWatchmanNetMikrotik', 'testSnapshotPartner', 'testSnapshotBusy', 'testVmOrphans', 'testCleanupPartner', 'testLogsPartner', 'testAdvisor', 'testAdvisorDockerOff', 'testAdvisorInstall', 'testAdvisorOldTemplate', 'testAdvisorRecord', 'testAdvisorObjectLock', 'testAdvisorPartnerGuide', 'testLogsTour', 'testTruthLogsWatch', 'testLogsRules', 'testLogsPlugins', 'testLogsMine', 'testLogsFilters', 'testLogsFiltersPage', 'testWatchWakesPage', 'testWatchmanWakes', 'testWatchmanWakeExpected', 'testWatchmanWakeTrail', 'testMetrics', 'testWatchmanCats', 'testWatchmanTiles', 'testWatchmanScope', 'testWatchmanGreet', 'testWatchmanRules', 'testWatchmanKnown', 'testWatchmanSettings', 'testWatchmanRules6a', 'testWatchmanRules6b', 'testWatchmanRules6c', 'testWatchmanRules6d', 'testWatchmanRules6e', 'testWatchmanRules6f', 'testWatchmanRules6g', 'testWatchmanFrom195', 'testWatchmanRelearn', 'testWatchmanStandRender', 'testWatchmanPageBars', 'testWatchmanRulesNew', 'testWatchmanJournal', 'testWatchmanBookMore', 'testWatchmanVuln', 'testWatchmanVulnRanges', 'testWatchmanVulnPhp', 'testWatchmanVulnNvd', 'testWatchmanVulnBackoff', 'testWatchmanVulnRouters', 'testWatchmanVulnSoftware', 'testWatchmanVulnHonest', 'testWatchmanVulnLetters', 'testWatchmanVulnLook', 'testWatchmanVulnHome', 'testWatchmanVulnAdvisories', 'testWatchmanVulnAdvisoryLines', 'testWatchmanVulnPacing', 'testWatchmanVulnCredits', 'testWatchmanHot', 'testLogsigns', 'testWatchmanSigns', 'testWatchmanHw', 'testWatchmanCpuFaults', 'testWatchmanWear', 'testWatchmanHwBookMore', 'testWatchman', 'testWatchmanGone', 'testWatchmanSerious', 'testWatchmanTeamLeadOne', 'testWatchmanSeriousUndo', 'testWatchmanAtUserScript', 'testWatchmanSched', 'testWatchmanOffice', 'testWatchmanOwnCron', 'testWatchmanFlow', 'testWatchmanFlowPull', 'testWatchmanFlowGone', 'testWatchmanFlowFiles', 'testWatchmanPosture', 'testWatchmanPrivilegedStopped', 'testWatchmanSnaps', 'testWatchmanHost', 'testWatchmanStartFiles', 'testWatchmanGateway', 'testWatchmanNight', 'testWatchmanBoot', 'testNightUi', 'testJobGuard', 'testComposeBuilds', 'testUnraidPath', 'testExclusive', 'testWatchmanGoLines', 'testWatchmanFlowSources', 'testWatchmanNetMikrotikBook', 'testAdvisorMikrotikGuide', 'testDashboardJobs', 'testBackupKopiaOrphans', 'testBackupOldSourcesPage', 'testKopiaEmptied', 'testKopiaEmptiedCache', 'testBackupFutureFiles', 'testKopiaLockGuard', 'testBackup74Polish', 'testBackupAppShare', 'testSetupLeftUnsaved', 'testTipNeverKept', 'testSilentControlsMore', 'testBackupAsleepNoMust', 'testSetupUnknownKey', 'testBackupVolumeCache', 'testBackupGonePackage', 'testBackupMovedPackage', 'testSetupApplyHonest', 'testSetupViaShare', 'testSetupTravelPicture', 'testBackupTruthProtection', 'testBackupTruthShares', 'testBackupResults', 'testRestoreTruthChips', 'testSetupOwnDatasetApply', 'testBackupNcOpen', 'testBackupPausedStopped', 'testSetupSearch', 'testBackupPlaceVerdict', 'testWatchmanFlowGuess', 'testWatchmanGuessMore', 'testBackupLastRunEnded', 'testOffsiteReach', 'testDockerSilent', 'testKopiaHang', 'testKopiaWatch', 'testWatchmanHold', 'testBackupBatchH', 'testBackupRetention',
+                      'testBackupPackages', 'testBackupKopiaItems', 'testBackupKopiaSplitTags', 'testBackupLayoutRules', 'testBackupUnheld', 'testBackupUnheldVms', 'testBackupPlaceLike1992', 'testBackupKopiaWord', 'testBackupNewLocal', 'testBackupNewLocalOffice', 'testBackupPlace', 'testSetupUnfold', 'testSetupFilter', 'testSetupTiles', 'testSetupFirstPlace', 'testBackupPlaceOffer', 'testSetupAsleepKept', 'testSetupGoneApp', 'testSetupStoppedKept', 'testSetupNoDocker', 'testSetupBom', 'testSetupDupKey', 'testSetupUntrusted', 'testSetupKopiaGone', 'testSetupDockerOffKeeps', 'testSetupOldUserScript', 'testSetupPoolGone', 'testBackupPresets', 'testBackupSkip', 'testBackupVmOrder', 'testBackupVmWarn', 'testBackupBtrfsBrake', 'testPartnerAtOnce', 'testBackupArrayStop', 'testBackupPruneOwn', 'testBackupKopiaAutostart', 'testBackupKopiaOrder', 'testAgentBackupHooks', 'testBackupRecoverNotes', 'testDataTrust', 'testBackupScheduledUnset', 'testBackupNotifyLang', 'testBackupNotifyItems', 'testNotifyPlain', 'testJackStreamerName', 'testRetentionPartner', 'testOfficeHome', 'testBackupEpipe', 'testBackupPartnerPhase', 'testBackupMountNames', 'testBackupInside', 'testBackupPartnerOffice', 'testBackupReview172', 'testBackupFlashNever', 'testPartnerEnded', 'testBackupAnewChoice', 'testPartnerStaleName', 'testBackupAsleep', 'testBackupAsleepOffice', 'testIcons', 'testIconSquare', 'testRestore', 'testRestoreJobs', 'testRestoreRunCard', 'testJobStale', 'testJobSilentRuns', 'testNoWallWaits', 'testRestoreVmFit', 'testRestoreVmForeign', 'testRestoreStack', 'testSetupMakeDataset', 'testSetupMakeFolder', 'testRestoreShares', 'testRestoreSnapsHold', 'testRestoreSubvolGap', 'testRestorePaths', 'testRestoreBrowse', 'testRestoreNextcloud', 'testRestoreFindings', 'testRestoreDatabases', 'testRestoreDbStopped', 'testRestoreNames', 'testRestoreInUse', 'testRestoreSettled', 'testRestoreUnfinished', 'testRestoreAcls', 'testRestoreArrayStopWhy', 'testRestoreMeasuring', 'testRestorePutbackDb', 'testRestoreConfigNoTemplate', 'testRestoreDrill', 'testDrillSqliteAppIndex', 'testDrillShareFile', 'testDrillImageData', 'testSnapRead', 'testDrillSnapRead', 'testRenameFree', 'testRestorePartner', 'testRestoreMoveGuide', 'testPartnerTicket', 'testPartnerDoorDocs', 'testPartnerRepair', 'testPartnerStart', 'testWatchmanTicket', 'testPartnerSendBack', 'testWatchmanPartner', 'testWatchmanNet', 'testWatchmanNetIpsFamilies', 'testWatchmanNetMikrotik', 'testSnapshotPartner', 'testSnapshotBusy', 'testVmOrphans', 'testCleanupPartner', 'testLogsPartner', 'testAdvisor', 'testAdvisorDockerOff', 'testAdvisorInstall', 'testAdvisorOldTemplate', 'testAdvisorRecord', 'testAdvisorObjectLock', 'testAdvisorPartnerGuide', 'testLogsTour', 'testTruthLogsWatch', 'testLogsRules', 'testLogsPlugins', 'testLogsMine', 'testLogsFilters', 'testLogsFiltersPage', 'testWatchWakesPage', 'testWatchmanWakes', 'testWatchmanWakeExpected', 'testWatchmanWakeTrail', 'testMetrics', 'testWatchmanCats', 'testWatchmanTiles', 'testWatchmanScope', 'testWatchmanGreet', 'testWatchmanRules', 'testWatchmanKnown', 'testWatchmanSettings', 'testWatchmanRules6a', 'testWatchmanRules6b', 'testWatchmanRules6c', 'testWatchmanRules6d', 'testWatchmanRules6e', 'testWatchmanRules6f', 'testWatchmanRules6g', 'testWatchmanFrom195', 'testWatchmanRelearn', 'testWatchmanStandRender', 'testWatchmanPageBars', 'testWatchmanRulesNew', 'testWatchmanJournal', 'testWatchmanBookMore', 'testWatchmanVuln', 'testWatchmanVulnRanges', 'testWatchmanVulnPhp', 'testWatchmanVulnNvd', 'testWatchmanVulnBackoff', 'testWatchmanVulnRouters', 'testWatchmanVulnSoftware', 'testWatchmanVulnHonest', 'testWatchmanVulnLetters', 'testWatchmanVulnLook', 'testWatchmanVulnHome', 'testWatchmanVulnAdvisories', 'testWatchmanVulnAdvisoryLines', 'testWatchmanVulnPacing', 'testWatchmanVulnCredits', 'testWatchmanHot', 'testLogsigns', 'testWatchmanSigns', 'testWatchmanHw', 'testWatchmanCpuFaults', 'testWatchmanWear', 'testWatchmanHwBookMore', 'testWatchman', 'testWatchmanGone', 'testWatchmanSerious', 'testWatchmanTeamLeadOne', 'testWatchmanSeriousUndo', 'testWatchmanAtUserScript', 'testWatchmanSched', 'testWatchmanOffice', 'testWatchmanOwnCron', 'testWatchmanFlow', 'testWatchmanFlowPull', 'testWatchmanFlowGone', 'testWatchmanFlowFiles', 'testWatchmanPosture', 'testWatchmanPrivilegedStopped', 'testWatchmanSnaps', 'testWatchmanHost', 'testWatchmanStartFiles', 'testWatchmanGateway', 'testWatchmanNight', 'testWatchmanBoot', 'testNightUi', 'testJobGuard', 'testComposeBuilds', 'testUnraidPath', 'testExclusive', 'testWatchmanGoLines', 'testWatchmanFlowSources', 'testWatchmanNetMikrotikBook', 'testAdvisorMikrotikGuide', 'testDashboardJobs', 'testBackupKopiaOrphans', 'testBackupOldSourcesPage', 'testKopiaEmptied', 'testKopiaEmptiedCache', 'testBackupFutureFiles', 'testKopiaLockGuard', 'testBackup74Polish', 'testBackupAppShare', 'testSetupLeftUnsaved', 'testTipNeverKept', 'testSilentControlsMore', 'testBackupAsleepNoMust', 'testSetupUnknownKey', 'testBackupVolumeCache', 'testBackupGonePackage', 'testBackupMovedPackage', 'testSetupApplyHonest', 'testSetupViaShare', 'testSetupTravelPicture', 'testBackupTruthProtection', 'testBackupTruthShares', 'testBackupResults', 'testRestoreTruthChips', 'testSetupOwnDatasetApply', 'testBackupNcOpen', 'testBackupPausedStopped', 'testSetupSearch', 'testBackupPlaceVerdict', 'testWatchmanFlowGuess', 'testWatchmanGuessMore', 'testBackupLastRunEnded', 'testOffsiteReach', 'testDockerSilent', 'testKopiaHang', 'testKopiaWatch', 'testWatchmanHold', 'testBackupBatchH', 'testBackupRetention',
                       'testWhereAfterWatchman', 'testWhereVmStop', 'testWhereVmMigratable', 'testWhereTunables', 'testBackupSparse', 'testWhereTakeOver', 'testWhereDesk', 'testWhereProtectionTruth', 'testWhereCronTruth', 'testWhereMoverAdvice', 'testSpace', 'testWhereMap', 'testCleanupSizesUnknown', 'testArrayStoppedDataDir', 'testWhereBuilding', 'testCleanupTick', 'testCleanupJobCap', 'testCleanupJobSameResult', 'testStaffMerged', 'testStaffOrder', 'testHireWith', 'testHireNeeds', 'testMovedDesk', 'testMigrateJackId', 'testMigrateMediaCache', 'testMigrateWakes', 'testSupporter', 'testLeftovers', 'testOfficeLanguage', 'testThemeSwitch', 'testSizeSwitch', 'testApiLook', 'testLookPage', 'testLookOldRun', 'testUpdateNotice', 'testReportDialog', 'testSearchPlaces', 'testSearchItems', 'testSearchGuides', 'testApiGzip', 'testFlashDownload', 'testWatchmanApiDoor', 'testCaretakerApi', 'testCaretakerNetworks', 'testSetupMessages', 'testDriftCodes', 'testIconStacks', 'testPartnerPairing', 'testPartnerUsonetSimple', 'testPartnerAddress', 'testPartnerWatch', 'testPartnerGone', 'testPartnerRelease', 'testPartnerUnits', 'testPartnerTolerant', 'testMigrate', 'testBackupReplan', 'testBackupPairsReplan', 'testUnraidTested', 'testCronBack', 'testPlgGuard', 'testCleanEnv', 'testPlgInstall', 'testWatchmanRoundWait', 'testPlgRemove', 'testBackupLetGo', 'testBackupAbortAsked', 'testJackSetupFresh', 'testApiGetOffline', 'testSupporterList', 'testReportDialogImages', 'testReportDialogDiagnostics', 'testReportDialogOwnWords', 'testReportDialogDesk',
                       'testRestoreReviewPaths', 'testRestoreSharesTick', 'testBackupSharesTick', 'testBackupRunEnded', 'testRestoreGapsPage', 'testRestoreGapsAgent', 'testRestoreGapsSwap', 'testRestoreShareUnlisted', 'testRestoreGapsLibvirt', 'testRestoreReviewJob', 'testRestoreReviewForeign', 'testRestoreReviewPeek',
                       'testFlockShfs', 'testBackupOneMinute', 'testStrictSettings', 'testRestoreClientEcho', 'testWatchBookView', 'testWatchFilter', 'testWatchBookNoteSome', 'testWatchmanAtPlugin', 'testWatchmanAtLeft', 'testWatchmanBootNoise', 'testWatchmanAtOnce', 'testWatchmanAtTold', 'testWatchmanAtWhat', 'testParityWhy', 'testCleanupVolumes', 'testHiddenStoreroom', 'testFilterWords', 'testFilterBar', 'testOfficeJobScheduleNext', 'testBackupTiles', 'testBackupPartnerEta', 'testJackLastRunDuringRun', 'testJackListLost', 'testJackPoolTileBudget', 'testJackThemes', 'testSnapPoolSplit', 'testTruthRestPages', 'testSnapArrayDisks', 'testTilesMediaPages', 'testCleanupInUseLocked', 'testCleanupOrphanDatasets', 'testPlaceReadersNoSettings', 'testPlaceNewServer', 'testCleanupSnapOnly', 'testCleanupSnapKept', 'testCleanupDrillCopies', 'testStaleShares', 'testSkipPlaces', 'testCleanupSkipGreeting', 'testCleanupTiles', 'testRestoreTiles', 'testTilesConvention', 'testSections', 'testLights', 'testDeskPages', 'testScheduleTile', 'testTourSchedules', 'testUsoNetPin', 'testUsoNetRule', 'testUsoNetStatus', 'testFanboyLook'],

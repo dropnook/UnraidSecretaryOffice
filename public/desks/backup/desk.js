@@ -558,6 +558,7 @@ function render() {
     ...['offsite', 'local', 'none'].map((l) => [Office.backupChip(l), Office.t('protect.' + l + '_text')]),
     [T('help.rules'), T('help.rules_text')],
     [T('help.vms'), T('help.vms_text')],
+    [T('help.subvol'), T('help.subvol_text')],
     [T('help.packages'), T('help.packages_text')],
     [T('help.items'), T('help.items_text')],
     [T('help.waiting'), T('help.waiting_text')],
@@ -1320,7 +1321,7 @@ function levelTruth(set, t, share, last) {
 }
 /** A row whose share or folders hold something no snapshot can hold (engine 2.86.3): said beside its level */
 function heldPartly(lt, t, paths) {
-  const hit = paths.some((p) => t.unheld.some((u) => { const x = `${u.share}/${u.path}/`; return x.startsWith(p + '/') || (p + '/').startsWith(x); }));
+  const hit = paths.some((p) => t.unheld.some((u) => { if (u.reason === 'old') return false; const x = `${u.share}/${u.path}/`; return x.startsWith(p + '/') || (p + '/').startsWith(x); }));
   return hit && lt.level && lt.level !== 'none' ? { ...lt, why: [...lt.why, 'held_partly'] } : lt;
 }
 /** A share's newest Kopia result as the state keeps it ({ok, good, time}) — the flash's own, the backup place's */
@@ -1784,7 +1785,7 @@ function pkDetail(p) {
 
 /** A VM's protection: its share's, unless it is left out or no snapshot can hold its disks */
 function vmLevel(v, kopiaOn) {
-  if ((v.snap && v.snap !== 'yes') || (v.mode === 'off' && v.own.length) || !v.share_mode || v.share_mode === 'off') return 'none';
+  if ((v.snap && v.snap !== 'yes') || v.unheld || (v.mode === 'off' && v.own.length) || !v.share_mode || v.share_mode === 'off') return 'none';
   // in its share's Kopia source unless its folder is left out of it (kopia_ignore: a VM only local in a share at Kopia)
   const f = folderOf(((v.disks || [])[0] || {}).source);
   const sh = f && (state.shares || []).find((x) => x.name === f.share);
@@ -1811,6 +1812,7 @@ function vmDetail(v) {
     add(T('vm.d_disks'), ul);
   }
   if (v.snap && v.snap !== 'yes') add(T('vm.d_problem'), T('setup.vm_cannot.' + v.snap));
+  else if (v.unheld) add(T('vm.d_problem'), T('setup.vm_cannot.subvol'));
   else if (v.own.length) {
     const sh = (state.shares || []).find((x) => x.name === v.share);
     add(T('vm.d_keeps'), v.retention ? T('vm.keeps_own', { r: v.retention }) : T('vm.keeps_share', { r: (sh && sh.retention) || set.zfs_retention || '?' }));
@@ -1896,6 +1898,11 @@ function protectionDetail(s, kopiaOn) {
   if (s.method !== 'live' && fs.includes('btrfs') && set.btrfs_days) localParts.push(T('local.btrfs', { n: Number(set.btrfs_days) }));
   add(T('pd.local'), localParts.length ? localParts.join(' · ') : el('span', 'role', T('local.none')));
   if (s.excluded.length) add(T('pd.excluded'), rules(s.excluded));
+  // every folder in it no snapshot can hold (the warning names five), and the old ones the way out leaves behind
+  const un = truth().unheld.filter((u) => !s.flash && u.share === s.name);
+  const gone = un.filter((u) => u.reason !== 'old');
+  if (gone.length) add(T('pd.unheld'), rules(gone.map((u) => u.path)), ' ', el('span', 'role', T('pd.unheld_hint')));
+  un.filter((u) => u.reason === 'old').forEach((u) => add(T('pd.unheld_old'), el('code', '', u.path), ' ', el('span', 'role', T('pd.unheld_old_hint', { first: u.first }))));
 
   if (s.mode === 'kopia' && kopiaOn) {
     const pol = policyOf(s);
@@ -4496,7 +4503,7 @@ function setupTileData(plan) {
     kProblem ? T('setup.tile.kopia_problem') : ''], alert: !ds || !!kProblem, fresh: 0, tip: ds ? T('setup.tile.place', { share: ds }) : '' });
   // 1 VMs, 2 apps: how many the plan has, how many are backed up (at least local)
   // backed up: at least local where a snapshot can hold it — «local» on a file system without snapshots holds nothing (T08)
-  const vmsOn = m.vms.filter((x) => levelOf('vm:' + x.name) > 1 || (levelOf('vm:' + x.name) === 1 && (x.v || {}).snap === 'yes')).length;
+  const vmsOn = m.vms.filter((x) => levelOf('vm:' + x.name) > 1 || (levelOf('vm:' + x.name) === 1 && (x.v || {}).snap === 'yes')).filter((x) => !(x.v || {}).unheld).length;
   out.push(plan.vm_service
     ? { id: 'vms', key: 'setup.vms', value: String(m.vms.length), sub: [T('setup.tile.on', { n: vmsOn })], alert: false, fresh: fresh.vms }
     : { id: 'vms', key: 'setup.vms', value: '–', sub: [T('setup.tile.vm_off')], alert: false, fresh: 0 });
@@ -6093,6 +6100,7 @@ function setupVms(plan) {
     const pNames = vp.withShare.map((p) => p.name).join(', ');
     const kShare = (x.folders[0] || {}).share || vp.share;
     const kVia = l === 2 && setup.viaShare.has('vm:' + v.name);
+    if (v.unheld) meta.appendChild(chip(T('setup.vm_cannot.subvol'), 'danger', T('setup.vm_cannot_hint')));      // engine 2.86.3: only said - it is held as before
     if (v.snap !== 'yes') meta.appendChild(chip(T('setup.vm_cannot.' + v.snap), 'danger', T('setup.vm_cannot_hint')));
     else if (x.own) meta.appendChild(el('span', 'mono', v.own.join(', ')));
     else if ((vp.withShare.length || kVia) && l > 0) meta.appendChild(viaChip('vm:' + v.name, vp.withShare.length ? vp.share : kShare, pNames, kVia));

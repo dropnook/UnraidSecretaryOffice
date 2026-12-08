@@ -1221,7 +1221,10 @@ function backupVms(array $s): array
                                           'snapshot' => !empty($v['snapshot']), 'time' => (int) ($lastRun['started'] ?? 0)];
         }
     }
-    $unheld = array_merge([], ...array_column(array_filter(backupTruth()['unheld'], fn ($u) => $u['reason'] === 'subvol'), 'vms'));     // newer than the plan
+    // a disk of it lies in a btrfs subvolume (engine 2.86.3): the plan says so, or the last check or run — whichever is newer
+    $truth = backupTruth();
+    $unheld = $truth['unheld_time'] !== null && $truth['unheld_time'] >= (int) @filemtime(BACKUP_DATA_DIR . '/state/setup-plan.json')
+        ? array_merge([], ...array_column($truth['unheld'], 'vms')) : null;
     $vms = [];
     foreach ($names as $n) {
         $p = $plan[$n] ?? [];
@@ -1241,7 +1244,8 @@ function backupVms(array $s): array
             'retention'  => backupSetting($s, "vm|$n", 'retention'),
             'share'      => $share,
             'share_mode' => $share !== '' ? backupSetting($s, "share|$share", 'mode', 'off') : null,
-            'snap'       => in_array($n, $unheld, true) ? 'subvol' : ($p['snap'] ?? null),    // yes | block | live | missing | none | subvol - null: no plan yet
+            'snap'       => $p['snap'] ?? null,         // yes | block | live | missing | none - null: no plan yet
+            'unheld'     => $unheld !== null ? in_array($n, $unheld, true) : !empty($p['unheld']),
             'own'        => array_values($p['own'] ?? []),
             'disks'      => array_values(array_map(fn ($d) => ['target' => (string) ($d['target'] ?? ''), 'source' => (string) ($d['source'] ?? ''),
                                 'fs' => (string) ($d['fs'] ?? ''), 'dataset' => (string) ($d['dataset'] ?? '')], $p['disks'] ?? [])),

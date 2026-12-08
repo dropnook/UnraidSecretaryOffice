@@ -766,7 +766,7 @@ declare -A VM_SHUT_ASKED=()  # name -> 1: the shutdown request went out (vm_hold
 declare -A VM_SHUT_DOWN=()   # name -> 1: seen shut off (vm_shutdown_wait, vm_hold)
 
 vm_plan() {
-    local n p
+    local n p in
     VM_TODO=(); ST_VMS=()
     for n in "${VM_NAMES[@]}"; do
         p="$(vm_prepare "$n")"
@@ -774,16 +774,17 @@ vm_plan() {
         # a disk on a pool left out this run (2.28): not snapshotted tonight - so neither frozen, paused nor shut down
         if asleep_vm "$n"; then ST_VMS+=( "$n|$p|asleep|0|0" ); ST_ASLEEP_VMS+=( "$n" ); continue; fi
         if ! vm_snapshotted "$n"; then ST_VMS+=( "$n|$p|kept_running|0|0" ); continue; fi
-        if [[ "${VM_STATE[$n]}" != "running" ]]; then ST_VMS+=( "$n|$p|not_running|0|1" ); continue; fi
-        if [[ "$p" == "none" ]]; then ST_VMS+=( "$n|$p|kept_running|0|1" ); continue; fi
-        VM_TODO+=( "$n" ); ST_VMS+=( "$n|$p|planned|0|1" )
+        vm_in_snap "$n" && in=1 || in=0      # 2.86.3: only what is said - one with a disk in a btrfs subvolume is treated as ever
+        if [[ "${VM_STATE[$n]}" != "running" ]]; then ST_VMS+=( "$n|$p|not_running|0|$in" ); continue; fi
+        if [[ "$p" == "none" ]]; then ST_VMS+=( "$n|$p|kept_running|0|$in" ); continue; fi
+        VM_TODO+=( "$n" ); ST_VMS+=( "$n|$p|planned|0|$in" )
     done
 }
 
 vm_note() { # vm_note <name> <prepare> <done> <seconds>  - replaces the VM's line in ST_VMS
     local -a keep=(); local l
     for l in "${ST_VMS[@]}"; do [[ "${l%%|*}" == "$1" ]] || keep+=( "$l" ); done
-    ST_VMS=( "${keep[@]}" "$1|$2|$3|$4|1" ); status_write
+    ST_VMS=( "${keep[@]}" "$1|$2|$3|$4|$(vm_in_snap "$1" && echo 1 || echo 0)" ); status_write
 }
 
 vm_domstate() { timeout 10 virsh domstate "$1" 2>/dev/null | head -1; }
@@ -2245,7 +2246,9 @@ pkg_vm() {
             snap=""
             case "$fs" in
                 zfs)   in_list "$ds" "${PLAN_ZFS[@]}" && snap="$ds@$SNAP_NAME" ;;
-                btrfs) in_list "${INV_BASE_PATH[$b]:-?}" "${PLAN_BTRFS[@]}" && snap="${INV_BASE_PATH[$b]}/$BTRFS_SNAP_DIR/$TS" ;;
+                btrfs) in_list "${INV_BASE_PATH[$b]:-?}" "${PLAN_BTRFS[@]}" && snap="${INV_BASE_PATH[$b]}/$BTRFS_SNAP_DIR/$TS"
+                       # 2.86.3: never claimed for a disk in a btrfs subvolume - the snapshot has only the empty folder
+                       while IFS= read -r sub; do [[ "${sub%%|*}" == "$b" && "$pth" == "${INV_BASE_PATH[$b]}/${sub#*|}/"* ]] && snap=""; done <<<"${VM_SUBVOL[$n]:-}" ;;
             esac
             printf '%s\x1f' "$t" "$s" "$b" "$fs" "$ds" "$share" "$sz" "$snap"; echo
         done <<<"${VM_DISKS[$n]:-}" | jq -Rn '[inputs | split("\u001f") | {target: .[0], source: .[1], base: .[2], fs: .[3],
@@ -3052,7 +3055,6 @@ drift_report() {
     echo; echo "Please run setup.sh (Mr. Backupsy's setup) to bring settings.ini up to date. All of it: $UB_STATE/drift.txt"
 }
 report_drift() {
-    local fp last_fp="" last_t=0 now nw ne lvl
     drift_text >"$UB_STATE/drift.txt"
     drift_json_write
     status_write
@@ -3063,6 +3065,14 @@ report_drift() {
     fi
     log "Drift from settings.ini:"
     while IFS= read -r l; do log "  $l"; done <"$UB_STATE/drift.txt"
+    drift_tell
+}
+drift_tell() { # the notification: what the setup can bring up to date
+    local fp last_fp="" last_t=0 now nw ne lvl i
+    # 2.86.3: not what no snapshot can hold (not_held_*): the server didn't change, and Apply doesn't help. The run warns of it itself
+    local -a all=( "${DRIFT[@]}" )
+    local -a DRIFT=()
+    for i in "${!all[@]}"; do [[ "${DRIFT_CODE[$i]:-}" == not_held_* ]] || DRIFT+=( "${all[$i]}" ); done
     nw=$(drift_count warn); ne=$(drift_count error)
     (( nw + ne == 0 )) && return 0
     fp="$(drift_fingerprint)"

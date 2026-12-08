@@ -1441,9 +1441,9 @@ is_kopia_image() { [[ "${1,,}" == *kopia* ]]; }
 #   VM_TPM[n]            yes | no
 #   VM_DISKS[n]          lines "target|source|base|fs|dataset|share" (device=disk only)
 #   VM_SNAP[n]           yes = every disk lies on ZFS or btrfs; otherwise the reason:
-#                        block (a whole device) | live (no snapshots there) | missing | none (no disk) |
-#                        subvol (2.86.3: its folder is a btrfs subvolume of its own, empty in the disk's snapshot)
-#   VM_SUBVOL[n]         (2.86.3) lines "base|folder from there" of those subvolumes
+#                        block (a whole device) | live (no snapshots there) | missing | none (no disk)
+#   VM_SUBVOL[n]         (2.86.3) lines "base|folder from there": the btrfs subvolumes its disks lie in, empty in the disk's
+#                        snapshot. Only for what is said (vm_unheld, vm_in_snap): how the VM is treated goes by VM_SNAP
 #   VM_OWN_DS[n]         its own datasets, one per line - empty if a disk shares its dataset
 #                        with the share or another VM (then it can't be left out or kept apart)
 #   VM_BYTES[n]          what its disk files take on their pool or disk (allocated blocks - a sparse
@@ -1526,7 +1526,7 @@ vm_load() {
                     case "$fs" in
                         zfs)   ds="${MT_SOURCE[$MO_IDX]}" ;;
                         btrfs) if sub="$(btrfs_subvol_above "$p" "${INV_BASE_PATH[$b]:-}")"; then
-                                   VM_SUBVOL[$n]+="$b|$sub"$'\n'; [[ "$snap" == "yes" ]] && snap="subvol"
+                                   VM_SUBVOL[$n]+="$b|$sub"$'\n'
                                fi ;;
                         *)     [[ "$snap" == "yes" ]] && snap="live" ;;
                     esac
@@ -1569,6 +1569,18 @@ vm_snapshotted() {
         esac
     done <<<"${VM_DISKS[$n]}"
     return 0
+}
+# vm_in_snap <name>  -> 0 when the snapshots of this run really have all of its disks (vm_snapshotted, and none of them in a btrfs
+#   subvolume): what the status says. Pausing and shutting down go by vm_snapshotted, as before 2.86.3
+vm_in_snap() { [[ -z "${VM_SUBVOL[$1]:-}" ]] && vm_snapshotted "$1"; }
+# vm_unheld <name>  -> 0 when a disk of it is not in the backup, because its folder is a btrfs subvolume (not for a share that is
+#   off, nor for one Kopia reads live - the share itself a subvolume -: Kopia has the disk)
+vm_unheld() {
+    local l p
+    while IFS= read -r l; do
+        p="${l#*|}"; [[ "$p" == */* ]] && unheld_meant "${l%%|*}" "${p%%/*}" && return 0
+    done <<<"${VM_SUBVOL[$1]:-}"
+    return 1
 }
 # vm_on_btrfs <name>  -> 0 when one of its disks lies on btrfs (released after the btrfs snapshots)
 vm_on_btrfs() { local t s b fs r; while IFS='|' read -r t s b fs r; do [[ "$fs" == "btrfs" ]] && return 0; done <<<"${VM_DISKS[$1]:-}"; return 1; }
@@ -3692,41 +3704,53 @@ drift_check_containers() {
 # --- Not in the backup, though it should be (2.86.3) -----------------------------------------------------------------
 # What the plan means to hold and no snapshot can, in one list with a reason each - told as one warning per reason (the run:
 # warn_code, the check: drift, code not_held_<reason>) and written down for the office (state/unheld.json), which then shows none of
-# it as protected. One reason so far:
+# it as protected. The reasons:
 #   subvol   a btrfs subvolume inside a share. A snapshot of the disk shows it as an empty folder, so neither the snapshot nor
 #            Kopia, which reads it, has what is in it. Unraid's VM manager makes the folder of a new VM one. Up to 2.86.2 only
 #            the share's own folder was looked at, and the run said ok. Not here: a share read live (Kopia has it, drift share_live)
-# UNHELD   lines "reason<US>base<US>share<US>folder in the share<US>VMs with a disk in it, joined by <RS>"
+#   old      such a subvolume, renamed, with an ordinary folder now at its old place (the way out: unheld_old). Not warned of
+# UNHELD   lines "reason<US>base<US>share<US>folder in the share<US>VMs with a disk in it, joined by <RS><US>the subvolume's uuid
+#          <US>where it lay when first seen, share/folder"
 declare -ga UNHELD=()
+declare -gA BTRFS_OK=()                  # the run's btrfs snapshots (backup.sh); none in a check
 # unheld_meant <base> <share>  -> 0: the snapshot of this btrfs base should hold the share (also on a night the base is left out)
 unheld_meant() { [[ "$(share_mode "$2")" != "off" && "$(share_method "$2")" == "snap" ]] && grep -Fxq -- "$1|btrfs|${INV_BASE_PATH[$1]}|$2" <<<"${INV_LOCS[$2]:-}"; }
-# btrfs_subvols <base>  -> the uppermost subvolumes with something in them inside such shares: "share/folder". Not the
+# unheld_asleep <base>  -> 0: it sleeps now, so it isn't asked. A disk this run has just snapshotted is awake, whatever disks.ini
+#   still says. Read anew, but not for the run, which goes by what it read when it made its plan
+unheld_asleep() { [[ -z "${BTRFS_OK[${INV_BASE_PATH[$1]}]:-}" ]] && ( ub_asleep_load; ub_base_sleeps "$1" ); }
+# btrfs_subvols <base>  -> the uppermost subvolumes with something in them inside such shares: "uuid|share/folder". Not the
 #   read-only ones (snapshots), what the office put away, and never Docker's own layers. 1 when btrfs doesn't answer
 btrfs_subvols() {
-    local b="$1" base="${INV_BASE_PATH[$1]}" list ro p s up
-    local path='s/^ID [0-9]* gen [0-9]* top level [0-9]* path //'
+    local b="$1" base="${INV_BASE_PATH[$1]}" list ro p s up id
+    local path='s/^ID [0-9]* gen [0-9]* top level [0-9]* uuid \([0-9a-f-]*\) *path /\1|/'
     local -A meant=() got=()
-    list="$(timeout 60 btrfs subvolume list "$base" 2>/dev/null)" && ro="$(timeout 60 btrfs subvolume list -r "$base" 2>/dev/null)" || return 1
+    list="$(timeout 60 btrfs subvolume list -u "$base" 2>/dev/null)" && ro="$(timeout 60 btrfs subvolume list -u -r "$base" 2>/dev/null)" || return 1
     ro=$'\n'"$(sed "$path" <<<"$ro")"$'\n'
     while IFS= read -r p; do
-        s="${p%%/*}"
+        id="${p%%|*}"; p="${p#*|}"; s="${p%%/*}"
         [[ "$p" == */* && "/$p/" != */btrfs/subvolumes/* && "/$p/" != */io.containerd.snapshotter.v1.btrfs/* ]] || continue
         [[ -n "${meant[$s]:-}" ]] || { unheld_meant "$b" "$s" && meant[$s]=yes || meant[$s]=no; }
-        [[ "${meant[$s]}" == yes && "$ro" != *$'\n'"$p"$'\n'* ]] || continue
+        [[ "${meant[$s]}" == yes && "$ro" != *$'\n'"$id|$p"$'\n'* ]] || continue
         # put away: Ms. Dustdevil's storeroom, what Mr. Restori set aside
         [[ "/$p/" == */"$UB_STOREROOM"* || "/$p/" == */"$UB_STOREROOM_OLD"* || "/$p/" =~ \.(aside|putback)-[0-9]{8}-[0-9]{6}/ ]] && continue
         up="${p%/*}"; while [[ "$up" == */* && -z "${got[$up]:-}" ]]; do up="${up%/*}"; done
         [[ -n "${got[$up]:-}" ]] && continue                              # inside one already named
         [[ "$(stat -c %i -- "$base/$p" 2>/dev/null)" == 256 && -n "$(find "$base/$p" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]] || continue
-        got[$p]=1; printf '%s\n' "$p"
-    done < <(sed "$path" <<<"$list" | LC_ALL=C sort)
+        got[$p]=1; printf '%s|%s\n' "$id" "$p"
+    done < <(sed "$path" <<<"$list" | LC_ALL=C sort -t'|' -k2)
     return 0
+}
+# unheld_old <base's path> <folder now> <folder when first seen>  -> 0: it was renamed, and at its old place lies an ordinary folder
+#   with something in it: the user is on the way out of the warning, and this is the old copy
+unheld_old() {
+    local was="$1/$3"
+    [[ "$2" != "$3" && -d "$was" && ! -L "$was" && "$(stat -c %i -- "$was" 2>/dev/null)" != 256 && -n "$(find "$was" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]]
 }
 # unheld_scan  - fills UNHELD and writes it down. After inv_scan, vm_load and plan_build. A sleeping disk is never asked: what
 #   was found on it last stays
 unheld_scan() {
-    local b p n l f="$UB_STATE/unheld.json" was="" found
-    local -A vms=() off=() seen=()
+    local b p n l id r f="$UB_STATE/unheld.json" was="" found asked
+    local -A vms=() off=() seen=() first=() known=() kind=() have
     UNHELD=()
     for n in "${VM_NAMES[@]}"; do
         while IFS= read -r l; do
@@ -3734,31 +3758,44 @@ unheld_scan() {
             if [[ "$(vm_mode "$n")" == "off" ]]; then off[$l]=1; else vms[$l]+="${vms[$l]:+$'\x1e'}$n"; fi
         done < <(LC_ALL=C sort -u <<<"${VM_SUBVOL[$n]:-}")
     done
-    [[ -s "$f" ]] && was="$(jq -r 'select(.v == 1) | .items[]? | select(.reason == "subvol") | "\(.base)|\(.share)/\(.path)"' "$f" 2>/dev/null)"
+    # what the last look found: reason and uuid per "base|share/folder", and where it lay first per "base|uuid"
+    [[ -s "$f" ]] && was="$(jq -r 'select(.v == 1) | .items[]? | select(.reason == "subvol" or .reason == "old")
+        | [.reason, .base, .share + "/" + .path, .id // "", .first // (.share + "/" + .path)] | join("\u001f")' "$f" 2>/dev/null)"
+    while IFS=$'\x1f' read -r r b p id n; do
+        [[ -n "$b" && -n "$p" ]] || continue
+        known["$b|$p"]="$id"; kind["$b|$p"]="$r"; first["$b|${id:-/$p}"]="$n"
+    done <<<"$was"
     for b in "${INV_BASES[@]}"; do
         [[ "${INV_BASE_FS[$b]}" == "btrfs" ]] || continue
-        if ub_base_asleep "$b" || ! found="$(btrfs_subvols "$b")"; then
-            found="$(while IFS= read -r l; do p="${l#*|}"; [[ "${l%%|*}" == "$b" ]] && unheld_meant "$b" "${p%%/*}" && printf '%s\n' "$p"; done <<<"$was")"
+        asked=1
+        if unheld_asleep "$b" || ! found="$(btrfs_subvols "$b")"; then
+            asked=0
+            found="$(for l in "${!known[@]}"; do p="${l#*|}"; [[ "${l%%|*}" == "$b" ]] && unheld_meant "$b" "${p%%/*}" && printf '%s|%s\n' "${known[$l]}" "$p"; done)"
         fi
         # a VM's own, looked at with its disk (vm_load), also when the list couldn't be had
+        have=(); while IFS= read -r l; do [[ -n "$l" ]] && have["${l#*|}"]=1; done <<<"$found"
         for l in "${!vms[@]}"; do
             p="${l#*|}"
-            [[ "${l%%|*}" == "$b" && "$p" == */* ]] && unheld_meant "$b" "${p%%/*}" && found+=$'\n'"$p"
+            [[ "${l%%|*}" == "$b" && "$p" == */* && -z "${have[$p]:-}" ]] && unheld_meant "$b" "${p%%/*}" && found+=$'\n'"${known[$l]:-}|$p"
         done
-        while IFS= read -r p; do
-            l="$b|$p"
+        while IFS= read -r l; do
+            id="${l%%|*}"; p="${l#*|}"; l="$b|$p"
             [[ -n "$p" && -z "${seen[$l]:-}" ]] || continue
             [[ -n "${off[$l]:-}" && -z "${vms[$l]:-}" ]] && continue          # the VM is left out on purpose
-            seen[$l]=1; UNHELD+=( "subvol"$'\x1f'"$b"$'\x1f'"${p%%/*}"$'\x1f'"${p#*/}"$'\x1f'"${vms[$l]:-}" )
-        done < <(LC_ALL=C sort -u <<<"$found")
+            seen[$l]=1; n="${first["$b|${id:-/$p}"]:-$p}"; r="subvol"
+            if [[ -z "${vms[$l]:-}" ]]; then
+                if (( asked )); then unheld_old "${INV_BASE_PATH[$b]}" "$p" "$n" && r="old"; else r="${kind[$l]:-subvol}"; fi
+            fi
+            UNHELD+=( "$r"$'\x1f'"$b"$'\x1f'"${p%%/*}"$'\x1f'"${p#*/}"$'\x1f'"${vms[$l]:-}"$'\x1f'"$id"$'\x1f'"$n" )
+        done < <(LC_ALL=C sort -t'|' -k2 <<<"$found")
     done
     [[ "${DRY:-0}" == "1" ]] && return 0
     printf '%s\n' "${UNHELD[@]}" | jq -Rn --argjson t "$(date +%s)" '{v: 1, time: $t, items: [inputs | select(length > 0) | split("\u001f")
-        | {reason: .[0], base: .[1], share: .[2], path: .[3], vms: (.[4] | split("\u001e") | map(select(length > 0)))}]}' >"$f.new" 2>/dev/null \
+        | {reason: .[0], base: .[1], share: .[2], path: .[3], vms: (.[4] | split("\u001e") | map(select(length > 0))), id: .[5], first: .[6]}]}' >"$f.new" 2>/dev/null \
         && mv -f "$f.new" "$f" || rm -f "$f.new"
     return 0
 }
-# unheld_say <warn|drift>  - one warning per reason with a short list: a VM by its name, a folder as share/folder, at most five
+# unheld_say <warn|drift>  - one warning per reason with a short list: a VM by its name with the folder, else share/folder; at most five
 unheld_say() {
     local x r b s p v k t list
     local -i n i
@@ -3766,10 +3803,9 @@ unheld_say() {
     for r in subvol; do
         names=()
         for x in "${UNHELD[@]}"; do
-            IFS=$'\x1f' read -r k b s p v <<<"$x"
+            IFS=$'\x1f' read -r k b s p v _ <<<"$x"
             [[ "$k" == "$r" ]] || continue
-            if [[ -z "$v" ]]; then names+=( "$s/$p" ); continue; fi
-            while IFS= read -r t; do in_list "VM $t" "${names[@]}" || names+=( "VM $t" ); done <<<"${v//$'\x1e'/$'\n'}"
+            names+=( "${v:+VM ${v//$'\x1e'/, VM } (}$s/$p${v:+)}" )
         done
         n=${#names[@]}; (( n )) || continue
         mapfile -t names < <(printf '%s\n' "${names[@]}" | grep '^VM '; printf '%s\n' "${names[@]}" | grep -v '^VM ')
@@ -3777,7 +3813,7 @@ unheld_say() {
         (( n > 5 )) && list+=" + $(( n - 5 ))"
         case "$r" in
             subvol)
-                t="Not in the backup, neither here nor offsite: $list - the folder is a btrfs subvolume, which a snapshot leaves out. Shut the VM or app down, rename the folder, make a new one with the old name on the same pool or disk and copy everything into it. Delete the old folder once all works"
+                t="Not in the backup, neither here nor offsite: $list - the folder is a btrfs subvolume, which a snapshot leaves out. Shut the VM or app down, rename the folder and copy everything into a new one with the old name, on the same pool or disk. The copy may need as much room as the disk's full size. Start it and run a backup. Delete the old folder only once this warning is gone. The steps are in the help on Mr. Backupsy's page"
                 if [[ "$1" == "drift" ]]; then drift_add warn "$t" not_held_subvol "" list="$list"
                 else warn_code not_held_subvol "$t" list="$list"; fi ;;
         esac
@@ -3807,14 +3843,14 @@ drift_check_vms() {
         if ! cfg_has "vm|$n"; then
             # 2.65: «in the snapshot of their share» only where a snapshot can hold its disks (ZFS, btrfs) - up to 2.64 also
             # said of a disk on xfs; a disk without a snapshot is said as it is, as for a VM set up (vm_disk_live …)
-            if [[ "${VM_SNAP[$n]}" == "yes" ]]; then
+            if [[ "${VM_SNAP[$n]}" == "yes" && -z "${VM_SUBVOL[$n]:-}" ]]; then
                 drift_add info "New VM '$n' - not set up yet: its disks are in the snapshot of their share, but it is not prepared for it (keeps running) until you decide" \
                     new_vm "$n" name="$n"
                 continue
             fi
             drift_add info "New VM '$n' - not set up yet: it keeps running until you decide" new_vm_unheld "" name="$n"
         elif [[ "$(vm_mode "$n")" == "off" ]]; then
-            [[ -n "${VM_OWN_DS[$n]}" ]] || drift_add info "VM '$n' is set to off, but its disks share a dataset - they are in the share's snapshot anyway" \
+            [[ -n "${VM_OWN_DS[$n]}${VM_SUBVOL[$n]:-}" ]] || drift_add info "VM '$n' is set to off, but its disks share a dataset - they are in the share's snapshot anyway" \
                 vm_off_shared "" name="$n"
             continue
         fi
