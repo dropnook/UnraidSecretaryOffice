@@ -777,14 +777,14 @@ function testUsbWriteFull(): void
     $w->target(['keep' => '1 0 0']);
     $r = $w->night('', $short, 'Fotos|maple|single');
     same('usb write: ... the numbers lowered: the next run deletes first, has the room and goes on', ['ok', '', true], [$r['result'], $w->diff("Shares/Fotos/{$r['state']}", 'maple/Fotos'), count($w->unit('Shares/Fotos')['states']) <= 2], $w->log);
-    // a first copy on a full disk stays when it is the only unit: nobody else needs the room
+    // a first copy on a full disk stays when it is the only unit that writes: nobody else needs the room (Fotos is nowhere tonight: held)
     $w->disk('fallocate -l 100M fill');
     $w->src('head -c 190000000 /dev/urandom >v', 'maple/Voll');
     $r = $w->night('rsync() { command rsync --bwlimit=40000 "$@"; }', $env, 'Voll|maple|single');
     $rest = $w->unit('Shares/Voll');
     // (XFS takes room ahead for a file that grows and gives it back: whether the disk is still below the limit afterwards is chance)
     same('usb write: a first copy that did not fit stays, unfinished and no dated folder', ['failed', true, [], ['neu', 'neu.json']],
-        [$r['result'], $r['why'] === 'full' || ($r['why'] === 'yes' && $r['codes'] === ['target_files_no_room']), $rest['states'], $rest['rest']], $w->log);
+        [$r['result'], $r['why'] === 'full' || ($r['why'] === 'yes' && array_values(array_diff($r['codes'], ['target_files_held'])) === ['target_files_no_room']), $rest['states'], $rest['rest']], $w->log);
     $w->disk('rm fill');
     $w->src('rm v; head -c 1000000 /dev/urandom >v', 'maple/Voll');
     $r = $w->night('', $env, 'Voll|maple|single Fotos|maple|single');
