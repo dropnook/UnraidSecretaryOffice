@@ -69556,17 +69556,17 @@ function testJackShareDataset(): void
     same('share root (ZFS): a plain folder already there — used as it is (said), never rebuilt', [true, ['cache/Filme']], [$root('Docs'), $calls()]);
     check('share root (ZFS): … said in the log', str_contains((string) file_get_contents("$sr/log.txt"), "Share-Wurzel $sr/cache/Docs ist auf dem ZFS-Pool ein normaler Ordner"));
 
-    // such a folder has no snapshots as the share's own dataset has, but the backup has it (the engine takes the pool's dataset, testPartsRoot): said so in every language
+    // such a folder has no snapshots as the share's own dataset has, but the backup has it (the engine takes the pool's dataset, testPartsRoot): Jack speaks only of his snapshots, never of the backups
     $said = [];
     foreach (['en', 'de', 'it', 'fr', 'es'] as $l) {
         $t = langFile(OFFICE_WEB . "/desks/jack/lang/$l.json");
         foreach (['root_plain_tip', 'disk_plain_tip', 'check.share_dataset_how'] as $k) {
-            if (!preg_match('/\bBackups(i|y)\b/', (string) $t[$k]) || preg_match('/\b(and backups|und Backups|e nei backup|et les sauvegardes|(y|ni en) las copias)\b/', (string) $t[$k])) {
+            if (preg_match('/\bBackups(i|y)\b/', (string) $t[$k]) || preg_match('/\b(and backups|und Backups|e nei backup|et les sauvegardes|(y|ni en) las copias)\b/', (string) $t[$k])) {
                 $said[] = "$l $k";
             }
         }
     }
-    same('share dataset: a plain folder is never said to be missing from the backups — Mr. Backupsy has it', [], $said);
+    same('share dataset: a plain folder is never said to be missing from the backups, nor are the backups his topic', [], $said);
 
     // his page and the Team Lead: «made at the next run» is no fault; a plain folder is a warning with the way to fix it by hand
     $js = (string) file_get_contents(dirname(__DIR__) . '/public/desks/jack/desk.js');
