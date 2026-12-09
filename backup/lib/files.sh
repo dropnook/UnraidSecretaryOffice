@@ -2441,12 +2441,14 @@ files_states_write() {
             --argjson size "$FL_SIZE" --argjson free "$FL_AVAIL" --arg keep "${TGT[$FL_ID|keep]:-$UB_TGT_KEEP}" --arg conf "$(files_configured)" \
             --argjson said "${said:-{\}}" --argjson odd "$(cat "$FL_TMP/odd" 2>/dev/null || echo 0)" --argjson others "$others" '
         ($conf | split("\n")) as $c
-        | {v: 1, id: $id, fs_uuid: $uuid, folder: $folder, server_id: $server, run: $run, time: $time, size: $size, free: $free, keep: $keep, odd: $odd, others: $others,
+        | . as $u | ([$c[] | select(length > 0) | . as $d | {unit: $d, time: ([$u[] | select(.dir == $d) | .states[0].source_time // 0][0] // 0)}] | sort_by(.time, .unit) | .[0]) as $oldest
+        | {v: 1, id: $id, fs_uuid: $uuid, folder: $folder, server_id: $server, run: $run, time: $time, size: $size, free: $free, keep: $keep, odd: $odd, others: $others, oldest: $oldest,
            units: [.[] | .dir as $d | {dir, kind, name, place, current: any($c[]; . == $d), newest, confirmed, missed: (.states[0].missed // []), hidden: (.states[0].hidden // []), unclear,
                unfinished: (if .neu == null then null else {since: .neu.started, tries: .neu.tries} end), last: $said[$d],
                states: [.states[] | {state, seq, run, finished, source_time, files, bytes, missed: (.missed | length), hidden: (.hidden // [] | length), vanished, live, suspect, open, frozen, doubt}]}]}' \
             "$FL_TMP/units.json" >"$tmp" 2>>"${LOG_FILE:-/dev/null}" && [[ -s "$tmp" ]]; then
         chmod 600 "$tmp"; mv -fT -- "$tmp" "$d/states.json"
+        TGT_DISK[$FL_ID|oldest]="$(jq -r '.oldest | select(type == "object") | "\(.time | floor) \(.unit)"' "$d/states.json" 2>/dev/null)"
     else
         rm -f "$tmp"; log "  (the list of what is on the disk could not be written)"
     fi
@@ -2919,8 +2921,11 @@ target_files_phase() {
             [[ "${TGT_RESULT[$id]}" == "ok" ]] && TGT_RESULT[$id]="warnings"
         fi
         files_free
-        log "Target $name: $nd copied, $nf not, $(human "$FL_AVAIL") free"
+        (( nf == 0 )) && [[ -z "$FL_GIVE" ]] && TGT_DISK[$id|whole]=1
         files_states_write
+        l="${TGT_DISK[$id|oldest]:-}"
+        log "Target $name: $nd copied, $nf not, $(human "$FL_AVAIL") free$( [[ -z "$l" ]] || { [[ "${l%% *}" == 0 ]] && echo " - ${l#* } has no copy on it yet" || echo " - the oldest copy on it: ${l#* } of $(date -d "@${l%% *}" '+%Y-%m-%d %H:%M')"; } )"
+        [[ -n "${TGT_DISK[$id|whole]:-}" ]] || (( nd == 0 )) || log "  (not every unit got its copy tonight: the disk's «last copy» stays at its last whole one)"
     fi
     ST_TGT_ID=""; ST_TGT_CUR=""
     files_let_go

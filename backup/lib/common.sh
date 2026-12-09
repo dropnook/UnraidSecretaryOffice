@@ -7255,7 +7255,7 @@ target_mounted_elsewhere() {
 
 # target_disk_note <id> [key=value ...] - state/target-<id>/disk.json rewritten with these facts (a real run only; the
 # keys it doesn't name stay): present, mounted, safe (booleans), dev, device, seen, copy, absent, told (unix; told: the
-# list emptied by told=0, a time added by told=<unix>)
+# list emptied by told=0, a time added by told=<unix>); (files mode) oldest -> oldest_copy, oldest_unit
 target_disk_note() {
     local id="$1" d="$UB_STATE/target-$1" old='{}' tmp kv
     shift
@@ -7273,7 +7273,7 @@ target_disk_note() {
             {present: false, mounted: false, safe_to_unplug: false, dev: "", device: "", last_seen: 0, last_copy: 0, absent_since: 0, told: []}
             + $old + {v: 1, id: $id, time: $time}
             | b("present"; "present") | b("mounted"; "mounted") | b("safe"; "safe_to_unplug") | s("dev"; "dev") | s("device"; "device")
-            | n("seen"; "last_seen") | n("copy"; "last_copy") | n("absent"; "absent_since")
+            | n("seen"; "last_seen") | n("copy"; "last_copy") | n("absent"; "absent_since") | n("oldest"; "oldest_copy") | s("oldest_unit"; "oldest_unit")
             | if $ARGS.named.told == null then . elif $ARGS.named.told == "0" then .told = []
               else .told = (((.told // []) | map(select(type == "number"))) + [($ARGS.named.told | tonumber)])[-20:] end' >"$tmp" 2>/dev/null; then
         chmod 600 "$tmp"; mv -f "$tmp" "$d/disk.json"
@@ -7672,12 +7672,15 @@ target_storage_close() {
     local mounted="no"; [[ -n "$(target_mount_src "$mp")" ]] && mounted="yes"
     if [[ "$yanked" == "yes" ]]; then
         target_disk_note "$id" present=no "mounted=$mounted" safe=no
-    elif [[ "${TGT_RESULT[$id]:-}" =~ ^(ok|warnings)$ ]]; then
-        target_disk_note "$id" present=yes "mounted=$mounted" "safe=$safe" "copy=$now" "seen=$now"
     else
-        target_disk_note "$id" present=yes "mounted=$mounted" "safe=$safe" "seen=$now"
+        # files mode: a copy is «the last copy» only when every unit got its state (TGT_DISK whole) - one unit copied and the
+        # others held or failed is not; beside it the oldest unit's newest state (oldest_copy, oldest_unit: what the page shows as its age)
+        local -a more=()
+        [[ "${TGT_RESULT[$id]:-}" =~ ^(ok|warnings)$ ]] && { ! target_files "$id" || [[ -n "${TGT_DISK[$id|whole]:-}" ]]; } && more+=( "copy=$now" )
+        [[ -n "${TGT_DISK[$id|oldest]:-}" ]] && more+=( "oldest=${TGT_DISK[$id|oldest]%% *}" "oldest_unit=${TGT_DISK[$id|oldest]#* }" )
+        target_disk_note "$id" present=yes "mounted=$mounted" "safe=$safe" "seen=$now" "${more[@]}"
     fi
-    TGT_DISK[$id|opened]=""; TGT_DISK[$id|mounted]=""; TGT_DISK[$id|last_ok]=""; TGT_DISK[$id|yanked]=""; TGT_DISK[$id|lost]=""
+    TGT_DISK[$id|opened]=""; TGT_DISK[$id|mounted]=""; TGT_DISK[$id|last_ok]=""; TGT_DISK[$id|yanked]=""; TGT_DISK[$id|lost]=""; TGT_DISK[$id|whole]=""; TGT_DISK[$id|oldest]=""
     return 0
 }
 # target_twins_say <id> - two disks with its UUID are plugged in: neither is touched, said once a run
@@ -8058,9 +8061,12 @@ target_result_write() {
     tmp="$d/.result.json.$$"
     if jq -nc --arg id "$id" --arg run "${TS:-}" --arg result "${TGT_RESULT[$id]}" --arg why "${TGT_OK[$id]:-}" \
             --argjson started "${TGT_STARTED[$id]:-0}" --argjson finished "${TGT_FINISHED[$id]:-0}" \
-            --argjson done "$nd" --argjson failed "$nf" --argjson first "$first" \
+            --argjson done "$nd" --argjson failed "$nf" --argjson first "$first" --arg files "$(target_files "$id" && echo 1)" \
+            --arg whole "${TGT_DISK[$id|whole]:-}" --arg oldest "${TGT_DISK[$id|oldest]:-}" \
             '{v: 1, id: $id, run: $run, result: $result, why: (if $why == "yes" then null else $why end), started: $started,
-              finished: $finished, done: $done, failed: $failed, first_done: $first}' >"$tmp" 2>/dev/null; then
+              finished: $finished, done: $done, failed: $failed, first_done: $first}
+             + if $files == "" then {} else {whole: ($whole != ""), oldest_copy: (if $oldest == "" then null else ($oldest | split(" ")[0] | tonumber) end),
+                 oldest_unit: (if $oldest == "" then null else ($oldest | sub("^[0-9]+ "; "")) end)} end' >"$tmp" 2>/dev/null; then
         mv -f "$tmp" "$d/result.json"
     else
         rm -f "$tmp"

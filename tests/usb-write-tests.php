@@ -2681,3 +2681,44 @@ function testUsbWriteTwins(): void
     $w->close('usb write: two disks, copies of each other');
 }
 
+/** M8: one unit copied and the others held or failed is no «last copy» - the disk's record keeps its last whole one, and names the oldest unit's newest state */
+function testUsbWriteOldest(): void
+{
+    if (($no = usbWriteNeeds()) !== '') {
+        check("usb write: the oldest copy on the disk - not run here ($no)", true);
+        return;
+    }
+    $w = new UsbWrite('oldest', 400, [], "[share \"Fotos\"]\nmode = kopia\n[share \"Zwei\"]\nmode = kopia\n");
+    $two = 'Fotos|maple|single Zwei|maple|single';
+    $w->src('echo a >a');
+    $w->src('echo b >b', 'maple/Zwei');
+    $n1 = $w->night('', [], $two);
+    $t1 = $w->record('Shares/Zwei', $n1['state'])['source_time'] ?? -1;
+    $d1 = $w->json('disk.json');
+    $r1 = $w->json('result.json');
+    same('usb write: both shares copied - the last copy is now, the oldest is tonight\'s, the run whole', ['ok', true, $t1, 'Shares/Fotos', true, $t1, 'Shares/Fotos', $t1],
+        [$n1['result'], ($d1['last_copy'] ?? 0) > 0, $d1['oldest_copy'] ?? null, $d1['oldest_unit'] ?? null, $r1['whole'] ?? null, $r1['oldest_copy'] ?? null, $r1['oldest_unit'] ?? null, $w->json('states.json')['oldest']['time'] ?? null], $w->log);
+    // the next night only Fotos gets its state: Zwei fails
+    $w->src('echo a2 >a');
+    $w->src('echo b2 >b', 'maple/Zwei');
+    $n2 = $w->night('files_hidden() { FU_HIDDEN=(); [[ "$FU_KEY" != Zwei ]] || { files_failed hidden "" "the test says no"; return 1; }; }', [], $two);
+    $d2 = $w->json('disk.json');
+    $r2 = $w->json('result.json');
+    same('usb write: ... one share copied, the other failed - no new «last copy», the oldest is Zwei of the night before, the run not whole, and the log says so', [
+        'warnings', $d1['last_copy'] ?? -1, $t1, 'Shares/Zwei', false, $t1, 'Shares/Zwei', true, true],
+        [$n2['result'], $d2['last_copy'] ?? null, $d2['oldest_copy'] ?? null, $d2['oldest_unit'] ?? null, $r2['whole'] ?? null, $r2['oldest_copy'] ?? null, $r2['oldest_unit'] ?? null,
+         str_contains($n2['out'], 'the oldest copy on it: Shares/Zwei of '), str_contains($n2['out'], 'stays at its last whole one')], $w->log);
+    $n3 = $w->night('', [], $two);
+    $t3 = $w->record('Shares/Zwei', $n3['state'])['source_time'] ?? -1;
+    $d3 = $w->json('disk.json');
+    same('usb write: ... both again: the last copy moves on, the oldest is tonight\'s', ['ok', true, $t3, true, $t3 > $t1],
+        [$n3['result'], ($d3['last_copy'] ?? 0) > ($d1['last_copy'] ?? 0), $d3['oldest_copy'] ?? null, $w->json('result.json')['whole'] ?? null, true], $w->log);
+    // a share new in the setup with no copy yet: the oldest is «none»
+    $w->settings("[share \"Fotos\"]\nmode = kopia\n[share \"Zwei\"]\nmode = kopia\n[share \"Drei\"]\nmode = kopia\n");
+    $w->src('echo c >c', 'maple/Drei');
+    $n4 = $w->night('files_hidden() { FU_HIDDEN=(); [[ "$FU_KEY" != Drei ]] || { files_failed hidden "" "the test says no"; return 1; }; }', [], "$two Drei|maple|single");
+    $d4 = $w->json('disk.json');
+    same('usb write: ... a share that never got a copy there: the oldest is none (0), and named', ['warnings', 0, 'Shares/Drei', true],
+        [$n4['result'], $d4['oldest_copy'] ?? null, $d4['oldest_unit'] ?? null, str_contains($n4['out'], 'Shares/Drei has no copy on it yet')], $w->log);
+    $w->close('usb write: the oldest copy on the disk');
+}

@@ -1954,7 +1954,11 @@ The same thing has the same word on every desk and text; grammar follows the wor
     `tokens` first, then written into the marker, then `tokens` = only the new one). A marker whose token is not in its disk's `tokens` is a block-by-block copy of
     that disk: it gets an id of its own, its newest states are in doubt, the other disk's entry is not touched (warning `target_files_twin {id, name, disk, was}`).
     A disk without `disk_id` while another disk of the target has one: in doubt the same way. The top level is the last disk's (an older engine reads only that).
-    `told.json` (when a loss was last said; again after a week).
+    `told.json` (when a loss was last said; again after a week). `states.json` also has `oldest: {unit, time}`: of the units still backed up, the one
+    whose newest state is oldest, `time` its `source_time` (0 = no state there yet). **A files target's «last copy»**: `disk.json` `last_copy` moves only
+    when every unit got its state (not when one unit was copied and others were held or failed), and carries `oldest_copy`, `oldest_unit` (the same as `oldest`);
+    `result.json` carries `whole: bool`, `oldest_copy`, `oldest_unit` for a files target. **The page should read `disk.json` `oldest_copy` / `oldest_unit` beside
+    `last_copy`** (and `rstLastCopy()` should take a files target's `finished` only with `whole`).
     **`confirm.json` is the OFFICE's, the engine only reads it:** `{v: 1, units: {"Shares/Fotos": <seq>}}` — «that loss is right», for every loss up to that state's `seq`. Until then
     the states before it are `frozen`: no retention takes them — nor the first and the last state with an open loss (`UB_FILES_JUDGE`): only they say that something is frozen.
   * **`backup.sh --target-forget=<id> --unit=<Shares/x|Apps/x|VMs/x|Flash> [--folder=<another server's folder>]`** deletes a unit's states on the user's word (with `--folder`
