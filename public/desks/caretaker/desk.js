@@ -1430,6 +1430,6 @@ Office.placesFrom(ID, (s) => {
 
 // tests/run.php draws a candidate's row under node (the «Hire together with …» button)
 if (globalThis.OFFICE_DESK_TESTS) {
-  globalThis.OFFICE_DESK_TESTS.caretaker = { setState: (s) => { state = s; }, staff, teamRow };
+  globalThis.OFFICE_DESK_TESTS.caretaker = { setState: (s) => { state = s; }, staff, teamRow, colleague };
 }
 })();

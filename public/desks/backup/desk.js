@@ -2852,17 +2852,18 @@ const FORMER_UNIT = { share: ['mode', 'retention', 'kopia_retention', 'kopia_ign
   vm: ['mode', 'prepare', 'kopia', 'folder', 'retention', 'kopia_retention', 'kopia_ignore'] };
 const formerVal = (f, k) => (f.keys[k] === undefined || f.keys[k] === null ? undefined : f.keys[k]);
 const formerList = (f, k) => (Array.isArray(f.keys[k]) ? f.keys[k].map(String) : []);
-/** The apps of the old settings: an [app] section, or a container it knew ([docker] known) — by app name here */
-function formerAppNames(f) {
-  return new Set(Object.keys(f.keys).filter((k) => /^app\|.+\|[a-z_]+$/.test(k)).map((k) => k.slice(4, k.lastIndexOf('|'))));
+/** The apps or VMs the old settings have a section for ([app "x"], [vm "x"]: a mode of their own is not needed) */
+function formerUnits(f, kind) {
+  return new Set(Object.keys(f.keys).filter((k) => k.startsWith(kind + '|') && /\|[a-z_]+$/.test(k)).map((k) => k.slice(kind.length + 1, k.lastIndexOf('|'))));
 }
+const formerAppNames = (f) => formerUnits(f, 'app');
 /** Did the old server decide about this unit (app:<name>, vm:<name>, share:<name>)? */
 function formerHas(key) {
   const f = formerOf(setup.plan);
   if (!f) return false;
   const m = /^(app|vm|share):(.+)$/.exec(key);
   if (!m) return false;
-  if (m[1] === 'vm') return formerVal(f, `vm|${m[2]}|mode`) !== undefined;
+  if (m[1] === 'vm') return formerUnits(f, 'vm').has(m[2]);
   if (m[1] === 'share') return formerVal(f, `share|${m[2]}|mode`) !== undefined;
   const known = formerList(f, 'docker|known');
   const members = (setup.plan.containers || []).filter((c) => (c.project || c.name) === m[2]).map((c) => c.name);
@@ -2892,8 +2893,9 @@ function formerApply() {
     if (!appsHere.has(n)) return;
     FORMER_UNIT.app.forEach((x) => put(`app|${n}|${x}`, x === 'folder' ? inShares(formerList(f, `app|${n}|folder`)) : formerVal(f, `app|${n}|${x}`)));
   });
+  const vmsThere = formerUnits(f, 'vm');
   (plan.vms || []).forEach((v) => {
-    if (formerVal(f, `vm|${v.name}|mode`) === undefined) return;
+    if (!vmsThere.has(v.name)) return;
     FORMER_UNIT.vm.forEach((x) => put(`vm|${v.name}|${x}`, x === 'folder' ? inShares(formerList(f, `vm|${v.name}|folder`)) : formerVal(f, `vm|${v.name}|${x}`)));
   });
   // apps not backed up and those kept running: as the old server had its containers that are here again
@@ -2915,10 +2917,10 @@ function formerGone() {
   const vms = new Set((plan.vms || []).map((v) => v.name));
   const out = [];
   Object.keys(f.keys).forEach((k) => {
-    const m = /^(share|vm)\|(.+)\|mode$/.exec(k);
-    if (m && m[1] === 'share' && !shares.has(m[2]) && f.keys[k] !== 'off') out.push(T('setup.former.gone_share', { name: m[2] }));
-    if (m && m[1] === 'vm' && !vms.has(m[2]) && f.keys[k] !== 'off') out.push(T('setup.former.gone_vm', { name: m[2] }));
+    const m = /^share\|(.+)\|mode$/.exec(k);
+    if (m && !shares.has(m[1]) && f.keys[k] !== 'off') out.push(T('setup.former.gone_share', { name: m[1] }));
   });
+  formerUnits(f, 'vm').forEach((n) => { if (!vms.has(n) && f.keys[`vm|${n}|mode`] !== 'off') out.push(T('setup.former.gone_vm', { name: n })); });
   formerAppNames(f).forEach((n) => { if (!apps.has(n)) out.push(T('setup.former.gone_app', { name: n })); });
   return out;
 }
@@ -7071,7 +7073,7 @@ function setupSources(old) {
   // engine 2.51: the office's own sources under its mount root («orphan»; never «gone» - not the office's) can go in Kopia
   // Only on a server set up here: before its first Apply (a new server) the sources are the old server's copies, the ones it
   // brings things back from — none of them has ended yet (2026-12-09, the restore tester: «Delete in Kopia…» beside them)
-  if (old.some((o) => o.state === 'orphan') && dget('kopia|enabled') === 'yes' && setup.plan.have_settings) {
+  if (orphansOffered(old)) {
     const b = button(T('setup.orphans.button'), 'small', orphansDialog);
     b.title = T('setup.orphans.button_hint');
     b.disabled = !canAct() || !!(setup.status && setup.status.running);
@@ -7081,6 +7083,9 @@ function setupSources(old) {
   }
   return s;
 }
+
+/** «Delete in Kopia…» beside the old sources: one of the office's own, Kopia on, and this server set up here (setupSources()) */
+const orphansOffered = (old) => old.some((o) => o.state === 'orphan') && dget('kopia|enabled') === 'yes' && !!setup.plan.have_settings;
 
 // ---- old Kopia sources (engine 2.51): the office's own sources of shares, apps and VMs that are gone — and (2.59) of
 // units still there that no longer go offsite (the flash too). The engine lists them (setup.sh --orphans: snapshots, the
@@ -7749,6 +7754,7 @@ if (globalThis.OFFICE_DESK_TESTS) {
     letGoPart, letGoLines, letGoDoneLines, letGoResult, setLetGoClock: (c) => { letGoClock = c; }, setupUnfold, UNFOLD_OWN, setupDecisions, setupApplyChanges, changeLabel, valueText, valueChange, setupSplit, setupDecline,
     warnLines, unheldNames, unheldAccept, unheldUndo, protectionDetail, notices, bubbleText, setupBarSpec, setupNoPlace, setupPlaceStart, bubblePlace, placeFirst, placeFirstNeeded, setupSearchItems, brakeLine, brakeGaps, snapSeconds,
     oldSourceWords, oldUnit, orphansPick, goneCallout, unknownKey, droppedKey, engineKnows, goneShares, goneShareKey,
+    formerOf, formerHas, formerGone, formerNotes, oldSources, sourceTakenOver, itemChip, orphansOffered,
   };
 }
 })();

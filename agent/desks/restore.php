@@ -1869,14 +1869,11 @@ function rsScan(): array
         if ($own($kind, $name)) {
             // its own source holds all of it only with every folder among its folder lines (2026-12-09, the restore tester: an
             // app's source of its package alone was «its folders and its package»): else the package, the data by its shares
-            $lines = array_map(fn ($f) => '/mnt/user/' . trim((string) $f, '/'), (array) ($settings["$kind|$name"]['folder'] ?? []));
-            $held = fn (array $f): bool => (bool) array_filter($lines, fn ($l) => rtrim((string) $f['path'], '/') === $l || str_starts_with((string) $f['path'], "$l/"));
-            $all = !array_filter($folders, fn ($f) => !$held($f));
-            $sources[] = ['source' => ".{$kind}s/$id", 'own' => true, 'covers' => $all ? 'all' : 'package', 'last' => $kopiaLast["$kind:$name"] ?? null];
-            if ($all) {
+            $folders = rsOwnLeftOut($folders, (array) ($settings["$kind|$name"]['folder'] ?? []));
+            $sources[] = ['source' => ".{$kind}s/$id", 'own' => true, 'covers' => $folders ? 'package' : 'all', 'last' => $kopiaLast["$kind:$name"] ?? null];
+            if (!$folders) {
                 return $sources;
             }
-            $folders = array_values(array_filter($folders, fn ($f) => !$held($f)));
         }
         $data = array_merge(array_map(fn ($f) => $f['protection'] === 'offsite' ? (explode('/', $f['path'])[3] ?? '') : '', $folders), array_column($whole, 'share'));
         foreach (array_unique(array_filter($data)) as $share) {
@@ -1975,6 +1972,17 @@ function rsScan(): array
     }
     rsKeptWrite($ctx['zfs_kept']);          // again, with what held each folder he located (rsLocate: `held`)
     return rsWrite($state);
+}
+
+/**
+ * The folders of an app or VM that its own Kopia source doesn't hold: none of its folder lines ([app|vm] folder =
+ * <share>/<folder>) is the folder or lies above it. $folders: his ({path: /mnt/user/…}).
+ */
+function rsOwnLeftOut(array $folders, array $lines): array
+{
+    $lines = array_map(fn ($f) => '/mnt/user/' . trim((string) $f, '/'), $lines);
+    return array_values(array_filter($folders, fn ($f) => !array_filter($lines,
+        fn ($l) => rtrim((string) ($f['path'] ?? ''), '/') === $l || str_starts_with((string) ($f['path'] ?? ''), "$l/"))));
 }
 
 /**
@@ -6387,12 +6395,12 @@ function rsSizesSave(array $changed): void
  * it — last-run.json), Mr. Backupsy set up but no packages yet, or nothing yet where ZFS/btrfs lets Mr. Backupsy work
  * (worth hiring together with him). Without packages his page has nothing to show — snapshots alone are no reason.
  */
-function rsFit(?array $state = null, ?array $lastRun = null, ?array $settings = null, ?array $fs = null): array
+function rsFit(?array $state = null, ?array $lastRun = null, ?array $settings = null, ?array $fs = null, ?array $place = null): array
 {
     $settings ??= backupReadSettings(rsUbData() . '/settings.ini');
     $state ??= $GLOBALS['rs']['state'] ?? null;
     $lastRun ??= readJson(rsUbData() . '/state/last-run.json');
-    ['share' => $share, 'from' => $from] = rsPlaceShare($settings);
+    ['share' => $share, 'from' => $from] = $place ?? rsPlaceShare($settings);
     $base = backupDumpsPath($share);
     $n = count($state['apps'] ?? []) + count($state['vms'] ?? []);
     // he looks at the agent's start and when asked: a real run that wrote packages since then counts too
@@ -6401,7 +6409,8 @@ function rsFit(?array $state = null, ?array $lastRun = null, ?array $settings = 
         $n = max($n, (int) ($pk['apps'] ?? 0) + (int) ($pk['vms'] ?? 0));
     }
     if ($base !== null && ($n || $from !== 'packages')) {        // never set up, no app or VM in what lies there: never «he is set up»
-        return $n ? fit(true, 'packages', ['n' => $n]) : fit(true, 'no_packages');
+        // never set up here (the packages fetched from offsite): he comes alone — Mr. Backupsy only once all is back
+        return $n ? fit(true, 'packages', ['n' => $n] + ($from === 'packages' ? ['alone' => true] : [])) : fit(true, 'no_packages');
     }
     // never set up here, but an engine's packages lie in the office's share (fetched from offsite, backupPlaceHere()): his
     // look may not have run yet (not hired) — they are there all the same, and he comes alone (2026-12-09, the restore
