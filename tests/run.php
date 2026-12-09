@@ -17623,7 +17623,8 @@ SH);
     $had === null ? @unlink($mine) : file_put_contents($mine, $had);
     $js = (string) file_get_contents(OFFICE_DIR . '/public/desks/backup/desk.js');
     check('kopia orphans: the page offers it only for the office\'s own old sources («orphan»), never «gone» ones',
-        str_contains($js, "if (old.some((o) => o.state === 'orphan') && dget('kopia|enabled') === 'yes') {"));
+        str_contains($js, "const orphansOffered = (old) => old.some((o) => o.state === 'orphan') && dget('kopia|enabled') === 'yes' && !!setup.plan.have_settings;")
+        && str_contains($js, 'if (orphansOffered(old)) {'));
     exec('rm -rf ' . escapeshellarg($tmp));
 }
 
