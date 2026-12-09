@@ -177,8 +177,16 @@ kx_secret() {   # stdin: repository password, access key, secret key - then kopi
 }
 k_secrets() { ( . "$LAB/secret/s3.env"; printf '%s\n%s\n%s\n' "$(cat "$LAB/secret/kopia.pw")" "$ROOT_ACCESS_KEY_ID" "$ROOT_SECRET_ACCESS_KEY" ); }
 k_up() { timeout 10 docker exec "$KC" sh -c 'nc -z 127.0.0.1 51515' >/dev/null 2>&1; }
-k_container() {
-    docker inspect "$KC" >/dev/null 2>&1 || die "the container $KC is missing (see the head of this file)"
+k_container() {  # the lab's Kopia: imagegenius/kopia as root, the one mapping (Read Only - Slave), a restore folder of the lab
+    if ! docker inspect "$KC" >/dev/null 2>&1; then
+        [[ -f $LAB/secret/ui.env ]] || die "no $LAB/secret/ui.env (USERNAME=, PASSWORD= for the container's own UI)"
+        mkdir -p "$MROOT" "$LAB/kopia/config" "$LAB/kopia/cache" "$LAB/kopia/logs" "$LAB/restore"; chmod 700 "$LAB/kopia"
+        docker run -d --name "$KC" --restart no --env-file "$LAB/secret/ui.env" -e PUID=0 -e PGID=0 -e TZ=Europe/Zurich \
+            -e KOPIA_PERSIST_CREDENTIALS_ON_CONNECT=true -v "$LAB/kopia/config:/config" -v "$LAB/kopia/cache:/cache" \
+            -v "$LAB/kopia/logs:/logs" -v "$MROOT:/uso:ro,slave" -v "$LAB/restore:/labrestore" --label uso.lab=real-lab \
+            ghcr.io/imagegenius/kopia >/dev/null || die "$KC: docker run failed"
+    fi
+    mkdir -p "$MROOT"
     [[ $(docker inspect -f '{{.State.Running}}' "$KC") == true ]] || docker start "$KC" >/dev/null || die "$KC doesn't start"
 }
 repo_new() {    # repo_new <prefix>: a new repository in the bucket, Kopia connected to it, the container restarted
