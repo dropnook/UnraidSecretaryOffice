@@ -1112,9 +1112,13 @@ files_mounted() {
 #     since -, and the user's «That's intended…» counts there. Asked, never asked again here: files_part
 #   * files_disks_there: every disk or pool Unraid has assigned, that is not mounted, was once (FL_SEEN) and that the share may use, whoever
 #     remembers a file of it there. The mover can bring files to a disk nobody ever saw one on, and the next night that disk is the one that broke
-# files_parts - its notes are there. Without them (the first run after an update) it asks settings.ini and the snapshots, and here the last state's
-# record speaks too: its bases
-files_parts() { [[ "${PM_STATE:-none}" == "ours" ]]; }
+# files_parts <share ...> - its notes are there, of every one of these shares. Without them (the first run after an update, a share that was set to off
+# for a while) it asks settings.ini and the snapshots, and here the last state's record speaks too: its bases
+files_parts() {
+    local s
+    [[ "${PM_STATE:-none}" == "ours" ]] || return 1
+    for s in "$@"; do [[ -n "${PM_SHARE[$s]:-}" ]] || return 1; done
+}
 # files_part - 1: a part of the unit is missing, parts.sh says (the run has said it already, with its reason and what to do). An app or VM
 # does not wait for the rest of the backup place's share, as in Kopia: its package is tonight's (or files_source misses it)
 files_part() {
@@ -1135,7 +1139,7 @@ files_disks_there() {
     away="$(files_disks)" || { files_hold disks_unknown "" "Unraid's list of disks can't be read"; return 1; }
     while IFS='|' read -r l t; do
         [[ -n "$l" ]] && ! files_meant "base:$l" || continue
-        if [[ -n "$FU_N" ]] && ! files_parts && jq -e --arg b "$l" '.bases | index([$b]) != null' <<<"$FU_NJ" >/dev/null; then miss+="${miss:+,}$l"; continue; fi
+        if [[ -n "$FU_N" ]] && ! files_parts "$@" && jq -e --arg b "$l" '.bases | index([$b]) != null' <<<"$FU_NJ" >/dev/null; then miss+="${miss:+,}$l"; continue; fi
         [[ -n "${FL_SEEN[$l]+x}" ]] || continue
         for s in "$@"; do if files_disk_may "$s" "$l" "$t"; then miss+="${miss:+,}$l"; break; fi; done
     done <<<"$away"
@@ -1784,7 +1788,7 @@ files_stats() {
 # files_suspect -> FU_SUSPECT: null, or why this state looks like a loss, against the newest one: more than half of the files
 # gone and at least 1000, the bytes below half and at least UB_FILES_LOST gone (a log that was rotated is no loss), a disk of the VM gone that its definition still names, or a pool or disk that held a
 # part of it no longer known at all (assigned and not mounted: held, files_disks_there) and fewer files than before, however few - that
-# last one only while parts.sh has no memory: with it such a unit is held until the user's word, and after it nothing is suspicious.
+# last one only while parts.sh has no memory of its shares: with it such a unit is held until the user's word, and after it nothing is suspicious.
 # Emptied on purpose (files_meant): files and bytes say nothing new
 _fl_lost() { local N="$1" neu="$2" x; shift 2; for x in "$@"; do [[ -f "$N/$x" && ! -e "$neu/$x" ]] && printf '%s\n' "$x"; done >"$FL_TMP/lost"; return 0; }
 files_suspect() {
@@ -1795,7 +1799,7 @@ files_suspect() {
     read -r of ob <<<"$(jq -r '"\(.files) \(.bytes)"' <<<"$FU_NJ")"
     [[ -n "$FU_MEANT" ]] || ! (( FU_FILES * 2 < of && of - FU_FILES >= 1000 )) || why="$(jq -c '. + ["files"]' <<<"$why")"
     [[ -n "$FU_MEANT" ]] || ! (( FU_BYTES * 2 < ob && ob - FU_BYTES >= UB_FILES_LOST )) || why="$(jq -c '. + ["bytes"]' <<<"$why")"
-    if (( FU_FILES < of )) && ! files_parts; then
+    if (( FU_FILES < of )) && ! files_parts "${FU_SHARES[@]}"; then
         while IFS= read -r x; do
             [[ -z "$x" || -n "${INV_BASE_PATH[$x]:-}" ]] || files_meant "base:$x" || { why="$(jq -c '. + ["disk"]' <<<"$why")"; log "  ($x held a part of $FU_KEY and is no longer there)"; break; }
         done <<<"$(jq -r '.bases[]' <<<"$FU_NJ")"

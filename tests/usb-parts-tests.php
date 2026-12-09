@@ -618,3 +618,31 @@ function testUsbPartsMeantOver(): void
     same('usb parts: ... emptied once more: asked anew, the states with files stay', [['held empty Fotos', 'held empty appdata/two'], $was], [$last(), array_map(fn ($u) => $f->states($u), $units)], $f->out);
     $f->close('usb parts: a yes that is over');
 }
+
+/** A share set to off has no notes any more: a pool taken out meanwhile is told by the last state's own record - the new state is suspicious, the whole ones stay */
+function testUsbPartsOffMeanwhile(): void
+{
+    if (($no = UsbParts::needs()) !== '') {
+        check("usb parts: off meanwhile - not run here ($no)", true);
+        return;
+    }
+    $set = fn (string $m) => "[share \"Both\"]\nmode = $m\n[share \"Fotos\"]\nmode = kopia\n";
+    $f = new UsbParts('off', $set('kopia'));
+    $f->sh('zfs create $OAK/Fotos && zfs create $OAK/Both && zfs create $ELM/Both && cd $M/oak && echo f >Fotos/f; for i in 1 2 3 4 5 6; do echo $i >Both/o$i; done; echo e >../elm/Both/e');
+    $f->night(2);
+    $was = $f->states('Shares/Both');
+    $f->settings($set('off'));
+    $f->night();
+    $f->sh('zpool export $ELM');
+    $f->disks(null);
+    $f->night();
+    $f->settings($set('kopia'));
+    $f->night(3);
+    $now = $f->states('Shares/Both');
+    $new = array_values(array_diff($now, $was));
+    sort($new);
+    same('usb parts: a share off for a while, its second pool taken out meanwhile, on again for three nights - the first state without it is suspicious, and the whole ones are all there',
+        [2, [], ['disk'], 'ok'], [count($was), array_values(array_diff($was, $now)), $f->w->record('Shares/Both', $new[0] ?? '-')['suspect']['why'] ?? null, $f->last('Shares/Both')[0] ?? null], json_encode([$was, $now]) . $f->out);
+    $f->sh("zpool import -d {$f->t} -o cachefile=none \$ELM");
+    $f->close('usb parts: off meanwhile');
+}
