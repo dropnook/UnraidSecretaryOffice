@@ -2865,7 +2865,74 @@ rules_on_bases_say() {
     done
     return 0
 }
-# drift_check_rule_readings  - the check's part: per share going to Kopia, on its awake bases
+# --- (2.87.2) The flash's and libvirt's archives in the backup place, left out by a rule ---------------------------------
+# With [flash] mode = tar (a flash that isn't on ZFS: the usual USB stick) flash/flash.tar.gz in the backup place's Kopia source is
+# the flash's only offsite copy, server/libvirt.tar.gz ([libvirt] mode = tar) the one of every VM's configuration. A rule for
+# files Kopia reads for the place ("*.gz", meant for logs) leaves them out, and the run said ok while the page said offsite.
+# Nothing is sent anyway (the owner decides): the check and the run say it (flash_archive_out / libvirt_archive_out {rule,
+# share}, a drift warning and the run's warning), and the page no longer says offsite for /boot or /etc/libvirt (drift.json).
+# The list looked at is the one Kopia reads: the place's own, else the global one; a negation that fits the archive takes it
+# back. Not looked at: a .kopiaignore of the user's in the share, a rule set by hand in Kopia.
+# rule_takes_file <rule as Kopia gets it> <file, its path from the source's top>  -> 0: the rule leaves the file out - the file
+#   itself (a rule ending in "/" is for folders only) or a folder it lies in. Read as rule_takes_dir does, except that a rule read
+#   from the top without "**" has as many parts as the path ("*" never crosses a "/"); "*" alone leaves out everything
+rule_takes_file() {
+    local r="$1" p="$2" d b
+    [[ -n "$r" && "$r" != '!'* && "$r" != '#'* ]] || return 1
+    b="${r%/}"; b="${b%'/**'}"; b="${b#/}"
+    [[ -n "${b//[\/*]/}" ]] || return 0
+    d="$p"
+    while [[ -n "$d" ]]; do
+        if [[ "$d" != "$p" || "$r" != */ ]]; then
+            if [[ "$b" == */* && "$b" != *'**'* ]]; then [[ "${b//[!\/]/}" == "${d//[!\/]/}" ]] && rule_takes_dir "$r" "$d" && return 0
+            else rule_takes_dir "$r" "$d" && return 0; fi
+        fi
+        if [[ "$d" == */* ]]; then d="${d%/*}"; else d=""; fi
+    done
+    return 1
+}
+# place_archives_out  -> lines "flash|libvirt<US>rule": the archives that go to Kopia with the backup place and a rule leaves out
+place_archives_out() {
+    local s="${DUMPS_SHARE:-}" a f r b n
+    local -a rules=() paths=()
+    [[ -n "$s" ]] && is_yes "${KOPIA_ENABLED:-no}" && [[ "$(share_mode "$s")" == "kopia" ]] || return 0
+    mapfile -t rules < <(kopia_want_ignores share "$s")
+    (( ${#rules[@]} )) || rules=( "${KOPIA_IGNORE[@]}" )
+    for a in flash libvirt; do
+        if [[ "$a" == flash ]]; then [[ "${PLAN_FLASH:-}" == "tar" ]] || continue; f="$(dumps_rel)/flash/flash.tar.gz"
+        else [[ "${LIBVIRT_MODE:-}" == "tar" ]] || continue; f="$(dumps_rel)/server/libvirt.tar.gz"; fi
+        paths=( "$f" )
+        if [[ "$(share_layout "$s")" == "split" ]]; then
+            paths=(); while IFS= read -r b; do [[ -n "$b" ]] && paths+=( "$b/$f" ); done < <(share_bases "$s")
+        fi
+        n=""
+        for r in "${rules[@]}"; do
+            [[ "$r" == '!'* ]] || continue
+            for f in "${paths[@]}"; do rule_takes_file "${r:1}" "$f" && n=1; done
+        done
+        [[ -z "$n" ]] || continue
+        for r in "${rules[@]}"; do
+            for f in "${paths[@]}"; do rule_takes_file "$r" "$f" && { printf '%s\x1f%s\n' "$a" "$r"; continue 3; }; done
+        done
+    done
+    return 0
+}
+# place_archives_say <warn|drift>  - the run's warning or the check's drift item
+place_archives_say() {
+    local a r t s="${DUMPS_SHARE:-}"
+    while IFS=$'\x1f' read -r a r; do
+        if [[ "$a" == flash ]]; then
+            t="Kopia: the rule $r also leaves the flash's archive (flash.tar.gz) out of the offsite copy of the backup place '$s' - the flash has no offsite copy. If the rule isn't meant for it, change it in the setup"
+            if [[ "$1" == "drift" ]]; then drift_add warn "$t" flash_archive_out "" rule="$r" share="$s"; else warn_code flash_archive_out "$t" rule="$r" share="$s"; fi
+        elif [[ "$a" == libvirt ]]; then
+            t="Kopia: the rule $r also leaves the archive of the VMs' configuration (libvirt.tar.gz) out of the offsite copy of the backup place '$s'. If the rule isn't meant for it, change it in the setup"
+            if [[ "$1" == "drift" ]]; then drift_add warn "$t" libvirt_archive_out "" rule="$r" share="$s"; else warn_code libvirt_archive_out "$t" rule="$r" share="$s"; fi
+        fi
+    done < <(place_archives_out)
+    return 0
+}
+
+# drift_check_rule_readings  - the check's part: rules that fit a base's name, on the awake bases
 drift_check_rule_readings() {
     is_yes "${KOPIA_ENABLED:-no}" || return 0
     rules_on_bases_say live drift
@@ -5600,7 +5667,8 @@ drift_check_new_local() {
     done
     [[ -n "$missing" ]] && drift_add info "Every folder of these shares goes to Kopia, new ones too, until the setup is applied once and records their folders: $missing" \
         known_missing "$missing" shares="$missing"
-    drift_check_rule_readings          # (2.86.1) a rule that can be read two ways and leaves both out
+    drift_check_rule_readings          # (2.86.3) a rule for folders at any depth that also fits a base's name
+    place_archives_say drift           # (2.87.2) a rule that leaves the flash's or libvirt's archive out of the place's offsite copy
     return 0
 }
 

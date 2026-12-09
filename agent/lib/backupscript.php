@@ -546,12 +546,16 @@ function backupProtectionInfo(string $path, ?array $settings = null, ?array $app
     $out['level'] = $local ? 'local' : 'none';
     if ($set === 'offsite' && $truth['runs']) {
         $k = backupKopiaTruth($truth, $at['source'] ?? null);
-        if ($k['why'] !== null) {
-            $out['why'][] = $k['why'];
-        }
-        $out['since'] = $k['since'];
-        if ($k['offsite']) {
-            $out['level'] = 'offsite';
+        if (isset($truth['archive_out'][$at['archive'] ?? ''])) {
+            $out['why'][] = 'archive_out';      // engine 2.87.2: a rule Kopia reads for the place leaves the archive out
+        } else {
+            if ($k['why'] !== null) {
+                $out['why'][] = $k['why'];
+            }
+            $out['since'] = $k['since'];
+            if ($k['offsite']) {
+                $out['level'] = 'offsite';
+            }
         }
     }
     $held = $share !== null ? backupUnheld($truth['unheld'] ?? [], $share, (string) $at['rel']) : null;
@@ -686,9 +690,14 @@ function backupProtectionSet(string $path, int $depth, array $s, ?array $appShar
     $place = backupDumpsPath((string) backupSetting($s, 'general', 'dumps_share', ''));
     if ($path === '/boot' || str_starts_with($path, '/boot/')) {
         $at['source'] = 'flash';
-        return match (backupSetting($s, 'flash', 'mode', 'off')) {
+        $mode = backupSetting($s, 'flash', 'mode', 'off');
+        if ($mode === 'tar' && $place) {
+            $level = backupProtectionSet($place, $depth + 1, $s, $appShares, $at);
+            $at['archive'] = 'flash';         // 1.99.6: a rule may leave the archive out of the place's copy (backupProtectionInfo)
+            return $level;
+        }
+        return match ($mode) {
             'snapshot' => $kopia ? 'offsite' : 'local',
-            'tar'      => $place ? backupProtectionSet($place, $depth + 1, $s, $appShares, $at) : 'none',
             default    => 'none',
         };
     }
@@ -696,7 +705,9 @@ function backupProtectionSet(string $path, int $depth, array $s, ?array $appShar
         // the engine puts every VM's configuration into its package and all of libvirt.img into server/
         // (libvirt mode tar, the default); else only the image's share counts
         if ($place && backupSetting($s, 'libvirt', 'mode', 'tar') === 'tar') {
-            return backupProtectionSet($place, $depth + 1, $s, $appShares, $at);
+            $level = backupProtectionSet($place, $depth + 1, $s, $appShares, $at);
+            $at['archive'] = 'libvirt';
+            return $level;
         }
         $img = readCfg('/boot/config/domain.cfg')['IMAGE_FILE'] ?? null;
         return $img ? backupProtectionSet($img, $depth + 1, $s, $appShares, $at) : null;
@@ -848,6 +859,8 @@ function backupZfsChildren(): array
  *             storage takes nothing / can't be reached, else null)
  *   no_snaps  share => true: its file system takes no snapshot (drift share_live / share_snapshot_no_fs; a newer plan's
  *             method decides for the shares it lists)
+ *   archive_out  flash|libvirt => true: a rule Kopia reads for the backup place leaves that archive out of its offsite copy
+ *             (engine 2.87.2, drift flash_archive_out / libvirt_archive_out)
  *   new       share => true: new or renamed, not in settings.ini (drift share_new / share_renamed; what the engine says
  *             stays, also for a share no longer listed) · 2026-11-07: every share Unraid lists (shares.ini) that settings.ini has
  *             no section for, as the engine's drift check says it: not the office's own, not one [drift] ignore names, none
@@ -881,7 +894,7 @@ function backupTruth(?string $data = null, string $sharesIni = OFFICE_SHARES_INI
         return $cache['truth'];
     }
     $t = ['runs' => 0, 'kopia' => ['good' => [], 'last' => [], 'held' => false, 'gone' => false, 'docker_off' => false, 'stuck' => null, 'away' => null],
-          'no_snaps' => [], 'new' => [], 'partner' => [], 'parts' => [], 'cleared' => null, 'unheld' => [], 'unheld_time' => null];
+          'no_snaps' => [], 'new' => [], 'partner' => [], 'parts' => [], 'cleared' => null, 'unheld' => [], 'unheld_time' => null, 'archive_out' => []];
     $lastRun = 0;
     foreach (@file($f['history'], FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $line) {      // oldest first
         $j = json_decode($line, true);
@@ -947,6 +960,8 @@ function backupTruth(?string $data = null, string $sharesIni = OFFICE_SHARES_INI
             $t['new'][$name] = true;
         } elseif (in_array($code, ['kopia_no_container', 'kopia_container_gone'], true)) {
             $t['kopia']['gone'] = true;
+        } elseif (in_array($code, ['flash_archive_out', 'libvirt_archive_out'], true)) {
+            $t['archive_out'][substr($code, 0, -12)] = true;      // engine 2.87.2: left out of the place's offsite copy by a rule
         }
     }
     $settings = backupReadSettings($f['settings']);

@@ -5006,6 +5006,7 @@ elif [[ "$KOPIA_OK" == "yes" ]]; then
     next_phase "kopia"
     kopia_mountinfo_load
     # new folders of the shares going to Kopia stay local until the user decided (section 11)
+    place_archives_say warn              # 2.87.2: a rule that leaves the flash's or libvirt's archive out of the place's offsite copy
     new_local_run
     rules_on_bases_say mounted warn      # 2.86.3: a rule that also fits a pool's or disk's name leaves out all that lies there
     # in the plan's order (kopia_order, 2.25): the flash, the apps, then the shares and VMs, the smallest first
