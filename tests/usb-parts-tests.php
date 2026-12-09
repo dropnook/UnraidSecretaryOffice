@@ -684,3 +684,26 @@ function testUsbPartsNotMounted(): void
     unlink("{$f->t}/nomount");
     $f->close('usb parts: not mounted');
 }
+
+/** Shares that are plain folders in the root dataset of the same pool (engine 2.87.1): its snapshot is mounted once, and the copy of each of them is whole */
+function testUsbPartsRoot(): void
+{
+    if (($no = UsbParts::needs()) !== '') {
+        check("usb parts: root - not run here ($no)", true);
+        return;
+    }
+    $f = new UsbParts('root', "[share \"docs\"]\nmode = kopia\n[share \"kids\"]\nmode = kopia\n[share \"more\"]\nmode = kopia\n[app \"notes\"]\nkopia = yes\nfolder = kids/notes\n");
+    foreach (['docs' => '', 'kids' => '', 'more' => 'elm'] as $s => $second) {
+        file_put_contents("{$f->t}/shares/$s.cfg", "shareUseCache=\"prefer\"\nshareCachePool=\"oak\"\nshareCachePool2=\"$second\"\n");
+    }
+    $f->sh('cd $M/oak && mkdir -p docs/deep kids/notes more ../elm/more && echo 1 >docs/d1; echo 2 >docs/deep/d2; echo k >kids/k; echo n >kids/notes/n; echo o >more/o; echo e >../elm/more/e');
+    $units = ['Shares/docs', 'Shares/kids', 'Shares/more', 'Apps/notes'];
+    $all = fn () => array_map(fn ($u) => [$f->last($u)[0] ?? null, preg_replace('# ?UnraidSecretaryOffice/backup/\S+#', '', (string) $f->has($u)), count($f->states($u))], $units);
+    $want = fn (int $n, string $new) => [['ok', "d1 deep/d2$new", $n], ['ok', 'k notes/n', $n], ['ok', 'e o', $n], ['ok', 'kids/notes/n', $n]];
+    $f->night();
+    same('usb parts: two shares that are plain folders in the pool\'s root dataset, a third with a part in each of two pools\' roots, an app in the second - all whole', [$want(1, ''), 'ok'], [$all(), $f->result()], $f->out);
+    $f->sh('echo 3 >$M/oak/docs/e3');
+    $f->night();
+    same('usb parts: ... and the night after, with a new file', [$want(2, ' e3'), 'ok'], [$all(), $f->result()], $f->out);
+    $f->close('usb parts: root');
+}

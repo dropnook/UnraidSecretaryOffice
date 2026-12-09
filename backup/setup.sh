@@ -14,6 +14,7 @@
 #   2.87 Kopia's direct snapshot lists carry the context's config argument (lib/common.sh KOPIA_CFG_ARGS - «main»: none);
 #        snap_prefix uso-usb- is refused (the USB targets' copies). The extra targets (targets.ini) are the run's alone
 #   (2.87 to 2.92 above were never released: engines of the branch that led to 2.93. The 2.87 from here on is 1.99.4's)
+#   2.87.1 No change here (backup.sh: several shares in the root dataset of the same pool)
 #   2.87 A share of which a part is missing now (a dataset locked or not mounted, a pool or disk away, lib/parts.sh) keeps
 #        its entry as it is: the setup says what is missing, Apply doesn't write what is left as where the share lies
 #   2.86.3 A VM whose folder is a btrfs subvolume is said (vms[].unheld, vm_no_snapshot_subvol); what is proposed for it stays. The check
