@@ -584,3 +584,37 @@ function testUsbPartsPoolGone(): void
     }
     $f->close('usb parts: the pool gone');
 }
+
+/** The yes for an emptied share or folder ends with the first state that has files of it, also when the disk slept at the run's start: the next emptying is asked about */
+function testUsbPartsMeantOver(): void
+{
+    if (($no = UsbParts::needs()) !== '') {
+        check("usb parts: a yes that is over - not run here ($no)", true);
+        return;
+    }
+    $f = new UsbParts('over', "[share \"Fotos\"]\nmode = kopia\n[share \"appdata\"]\nmode = snapshot\n[app \"duo\"]\nkopia = yes\nfolder = appdata/duo\nfolder = appdata/two\n");
+    $units = ['Shares/Fotos', 'Apps/duo'];
+    $last = fn () => array_map(fn ($x) => rtrim(implode(' ', $f->last($x))), $units);
+    $f->sh('zfs create $OAK/Fotos && zfs create $OAK/appdata && cd $M/oak && mkdir appdata/duo appdata/two && for i in 1 2 3; do echo $i >Fotos/$i; echo $i >appdata/duo/$i; echo $i >appdata/two/$i; done');
+    $out = 'mkdir -p $M/x/f $M/x/t; mv $M/oak/Fotos/* $M/x/f; mv $M/oak/appdata/two/* $M/x/t';
+    $in = 'mv $M/x/f/* $M/oak/Fotos; mv $M/x/t/* $M/oak/appdata/two';
+    $f->night();
+    $f->sh($out);
+    $f->night();
+    $held = $last();
+    $said = [$f->click('--part-accept=empty:Fotos')['ok'] ?? null, $f->click('--part-accept=empty:appdata/two')['ok'] ?? null];
+    $f->night();
+    same('usb parts: a share and an app\'s folder emptied - held, meant so, copied empty', [['held empty Fotos', 'held empty appdata/two'], [true, true], ['ok', 'ok'], '', ['empty:Fotos', 'empty:appdata/two']],
+        [$held, $said, $last(), $f->has('Shares/Fotos'), $f->yes()], $f->out);
+    $sleep = fn (bool $s) => $f->w->disks(['oak' => ['fsStatus' => 'Mounted', 'spundown' => $s ? '1' : '0'], 'birch' => 'Mounted', 'elm' => 'Mounted']);
+    $f->sh($in);
+    $sleep(true);
+    $f->night();
+    same('usb parts: ... full again while the pool sleeps at the run\'s start: copied, and the yes is over', [['ok', 'ok'], '1 2 3', []], [$last(), $f->has('Shares/Fotos'), $f->yes()], $f->out);
+    $f->sh($out);
+    $sleep(false);
+    $was = array_map(fn ($u) => $f->states($u), $units);
+    $f->night(2);
+    same('usb parts: ... emptied once more: asked anew, the states with files stay', [['held empty Fotos', 'held empty appdata/two'], $was], [$last(), array_map(fn ($u) => $f->states($u), $units)], $f->out);
+    $f->close('usb parts: a yes that is over');
+}

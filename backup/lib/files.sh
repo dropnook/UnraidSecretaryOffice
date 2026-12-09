@@ -1150,7 +1150,8 @@ files_disks_there() {
 #                                  renamed, its dataset destroyed (code gone; the share when nothing of it is left, else the folder). With the yes
 #                                  the empty state is made, or the one without the folder; nothing is suspicious, and the older states
 #                                  age as ever. Of a share that is nowhere, or an app with nothing else, no state is made. Over once
-#                                  something is in the folder again (files_meant_look, in every run)
+#                                  something is in the folder again (files_meant_look, in every run; at the latest with the
+#                                  first state that has files of it, files_meant_over)
 #   base:<disk or pool>            assigned and not mounted: nobody waits for it. Over once it is mounted again (files_seen_look). The same click
 #                                  is the yes for what lay there alone, by parts.sh's notes (files_base_only), and these end with it
 #   state/meant-empty.json {v: 1, accepted: {<key>: <when>, or {at: <when>, with: <the base: key it came with>}}}
@@ -1194,6 +1195,23 @@ files_meant_look() {
         over+=( "$p" )
     done
     (( ${#over[@]} == 0 )) || files_meant_note del "${over[@]}" || log "  (it could not be noted)"
+    return 0
+}
+# files_meant_over - a state with files in it was made: whatever was said about its being empty is over. files_meant_look can't see it on a disk that
+# slept when the run began, and the next emptying would go by without a question
+files_meant_over() {
+    local p k
+    local -a over=()
+    if [[ "$FU_KIND" == "share" ]]; then (( FU_FILES == 0 )) || ! files_meant "empty:$FU_NAME" || over=( "empty:$FU_NAME" )
+    else
+        for p in "${FU_PARTS[@]}"; do
+            in_list "$p" "${FU_EMPTY[@]}" && continue
+            for k in "empty:$p" "empty:${p%%/*}"; do ! files_meant "$k" || in_list "$k" "${over[@]}" || over+=( "$k" ); done
+        done
+    fi
+    (( ${#over[@]} )) || return 0
+    for k in "${over[@]}"; do log "  '${k#empty:}' has files again - «That's intended…» for its being empty is over"; done
+    files_meant_note del "${over[@]}" || log "  (it could not be noted)"
     return 0
 }
 # files_base_only <disk or pool> -> empty:<…> keys, one per line: what parts.sh's notes know there and nowhere else, of what goes to a USB disk - the
@@ -2551,6 +2569,7 @@ files_unit() { # files_unit <kind> <name> <folder> - 0: a new state. 1: none. 2:
     if (( res == 0 )); then
         TGT_DONE_L[$FL_ID]+="$FU_KEY|1|$(( t1 - t0 ))|$t1"$'\n'
         files_noroom_note
+        files_meant_over
         TGT_DISK[$FL_ID|last_ok]="$t1"                     # the disk proved fine until now (target_expected_write)
         FL_SAID[$FU_DIR]="$(jq -nc --arg run "$TS" '{run: $run, result: "ok", code: null, value: null}')"
         n="$(jq 'length' <<<"$FU_MISSED")"
