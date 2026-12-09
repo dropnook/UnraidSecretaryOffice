@@ -6451,8 +6451,9 @@ function rsFit(?array $state = null, ?array $lastRun = null, ?array $settings = 
     }
     // never set up here, but an engine's packages lie in the office's share (fetched from offsite, backupPlaceHere()): his
     // look may not have run yet (not hired) — they are there all the same, and he comes alone (2026-12-09, the restore
-    // tester: «no packages yet» and only «Hire together with Mr. Backupsy», against the page's «don't set him up yet»)
-    if ($from === 'packages') {
+    // tester: «no packages yet» and only «Hire together with Mr. Backupsy», against the page's «don't set him up yet»);
+    // looked and none of them an app or VM: never «he is set up» (below)
+    if ($from === 'packages' && !isset($state['time'])) {
         return fit(true, 'found', ['alone' => true]);
     }
     // a new server with a restore ticket: a gone server's copies wait at its partner — he pulls them
