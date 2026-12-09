@@ -10580,6 +10580,9 @@ SH);
         ['.DS_Store /lost+found/ /restore/', '/master/lost+found/ /master/restore/ /mother/lost+found/ /mother/restore/', '/restore/',
          '/backup/.ub-nothing/ /backup/vms/Windows11_Gaming/**/*.tmp /backup/vms/Windows11_Gaming/**/.DS_Store /restore/', '.DS_Store /lost+found/ /restore/'],
         [$wants($has(''), 'single'), $wants($has(''), 'split'), $wants($has('/mine/'), 'single'), $wants(str_replace('kopia_items() { :; };', '', $has('')), 'single'), $wants($has('.DS_Store', '/lost+found/', '/restore/', '/new/'), 'single')]);
+    $per = ['/master/lost+found/', '/master/restore/', '/mother/lost+found/', '/mother/restore/'];
+    same('the place (2.93): put together in one piece again, its list still per base: the global rules come along the same night; not beside one set by hand',
+        ['.DS_Store /lost+found/ /restore/', '/restore/'], [$wants($has(...$per), 'single'), $wants($has('/mine/', ...$per), 'single')]);
     same('the place (2.90): the rule is the engine\'s own (the check reports nothing missing, the run sets it), its shapes for another layout are known as stale; the folder is never «new»',
         ['1', '1', '1'],
         [$sh("$single $office INV_LAYOUT[UnraidSecretaryOffice]=single; kopia_layout_ignores share UnraidSecretaryOffice | grep -Fx /restore/ >/dev/null && echo 1"),
