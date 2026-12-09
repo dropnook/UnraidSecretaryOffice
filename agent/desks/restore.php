@@ -1287,7 +1287,9 @@ function rsPackageSettings(string $dir, array $packages = []): ?array
 /**
  * Whether a VM's disks, as its package names them, all lie in the folders of its own offsite source and no ignore rule could
  * leave one out (read generously: «*» over folders too; a rule with «[» or «\» might). In doubt not. A share on several
- * pools can be one subfolder per pool in the source («domains/cache/Win 11/…»): a rule «cache/» fits that one too.
+ * pools can be one subfolder per pool in the source («domains/cache/Win 11/…»): a rule «cache/» fits that one too. A rule
+ * read from the top is read as the engine does since 2.87.2 (1.99.6): from the share's top only - «/domains/cache/Win 11/»
+ * is a folder of that path, not the pool cache's «Win 11».
  *
  * @param ?callable(string): list<string> $locations the pools and disks a share lay on
  */
@@ -1307,9 +1309,9 @@ function rsVmDisksGo(array $packages, string $name, array $folders, array $rules
             if ($x === '' || $x[0] === '!') {
                 continue;
             }
-            $re = '#' . (str_contains($x, '/') || str_starts_with((string) $r, '/') ? '^' : '(^|/)') . strtr(preg_quote($x, '#'), ['\*\*/' => '(.*/)?', '\*' => '.*', '\?' => '.{1,4}']) . '(/|$)#s';
-            $split = preg_replace('#^([^/]+)/#', '$1/' . addcslashes(explode('/', $x)[1] ?? '-', '\\$') . '/', $path);   // a share in one subfolder per pool
-            if (strpbrk($x, '[\\') !== false || preg_match($re, $path) || preg_match($re, (string) $split) || preg_grep($re, $perPool)) {
+            $top = (str_contains($x, '/') || str_starts_with((string) $r, '/')) && !str_starts_with($x, '**/');    // read from the top (engine rule_anchored)
+            $re = '#' . ($top ? '^' : '(^|/)') . strtr(preg_quote($x, '#'), ['\*\*/' => '(.*/)?', '\*' => '.*', '\?' => '.{1,4}']) . '(/|$)#s';
+            if (strpbrk($x, '[\\') !== false || preg_match($re, $path) || (!$top && preg_grep($re, $perPool))) {
                 return false;
             }
         }

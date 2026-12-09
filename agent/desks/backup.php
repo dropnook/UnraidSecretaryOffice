@@ -3568,7 +3568,7 @@ function backupPartSay(string $dir, string $option, string $keys): ?array
     return match ($why) {
         'not_missing' => null,
         'busy'        => throw new Problem('backup_running'),
-        'unreadable'  => throw new Problem('part_stale'),
+        'unreadable', 'covered' => throw new Problem('part_stale'),
         default       => throw new Problem('command_failed', ['detail' => "backup.sh $option: $why"]),
     };
 }

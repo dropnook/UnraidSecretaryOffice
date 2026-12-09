@@ -1,6 +1,9 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - setup.sh                      Version 2.87.1 - 2026-12-08
+# unraid-backup - setup.sh                      Version 2.87.2 - 2026-12-09
+#   2.87.2 A dataset the notes know with another one mounted on top of it is missing (part_covered, lib/parts.sh); a rule is read
+#        from the share's top only (lib/common.sh rule_for_layout); «ZFS did not name all datasets» names the pool zfs names, else
+#        none (zfs_silent_some); the check says a rule that leaves the flash's or libvirt's archive out of the place's offsite copy
 #   2.87.1 No change here (backup.sh: several shares in the root dataset of the same pool)
 #   2.87 A share of which a part is missing now (a dataset locked or not mounted, a pool or disk away, lib/parts.sh) keeps
 #        its entry as it is: the setup says what is missing, Apply doesn't write what is left as where the share lies

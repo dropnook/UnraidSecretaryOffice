@@ -1,6 +1,17 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - backup.sh                     Version 2.87.1 - 2026-12-08
+# unraid-backup - backup.sh                     Version 2.87.2 - 2026-12-09
+#   2.87.2 Fixed (lib/parts.sh, audit engine-parts F1): a stale copy mounted at a share's place - on top of the original or alone -
+#        went up as the share, result ok. A dataset the notes know is never a copy left alone: not mounted it is missing, mounted
+#        under another dataset at its place too (part_covered); the share is held, «That's intended…» goes on with what is there.
+#        Fixed (lib/common.sh rule_for_layout, audit engine-rest F1): a rule whose first part is also a base's name was read two
+#        ways and left a whole pool's part of a split share out of Kopia; now it is read from the share's top only (the warnings
+#        warnings that said the second reading gone). A rule Kopia reads for the backup place that leaves flash.tar.gz or
+#        libvirt.tar.gz out of its offsite copy is said by the check and the run (flash_archive_out, libvirt_archive_out);
+#        nothing more is sent; a "!" rule never takes it back. «ZFS did not name all datasets» names the imported pool zfs names,
+#        else the pool of a mounted dataset missing from the list, else none (zfs_silent_some). Review: a whole-pool copy at a
+#        pool's place holds the pool's part (part_covered, base); over the backup place the run ends (place_part_covered); a
+#        share's own rule written per base by hand is said once (rule_names_base).
 #   2.87.1 Fixed: of several shares that are plain folders in the root dataset of the same pool only the first went to Kopia, the
 #        others and the apps and VMs in them failed every night (its snapshot is mounted once now, zfs_layer_mount). The same for
 #        shares on several pools with such a folder
@@ -38,8 +49,8 @@
 #        a VM with a source of its own twice. The rules get the shape tonight's source needs (per base when split); the
 #        run sets them right before a share's, app's or VM's upload and takes the other layout's shapes away in the same
 #        change (layout_policy_align) - Kopia refusing: not uploaded. No snapshot is deleted.
-#        A rule whose first part is also one of the share's bases leaves out both readings - said as a warning when
-#        both are there (rules_readings_say; the check: drift rule_also_base / rule_also_folder). The first look that
+#        (Up to 2.87.1 a rule whose first part is also one of the share's bases left out both readings, said as a
+#        warning; since 2.87.2 a rule is read from the share's top only.) The first look that
 #        finds the rules in another layout's shape only notes it (state/layout-rules.json) and warns once
 #        (rules_not_in_force): what they leave out may lie offsite from earlier runs.
 #   2.86 A run that waited for a live fetch of the office's Jack Streamer says so (UB_ORDER "waited_live:<seconds>",
@@ -4507,6 +4518,7 @@ fi
 next_phase "inventory"
 inv_scan
 # 2.87: an incomplete list of datasets would take what isn't on it for destroyed - the run ends before anything is stopped or written
+[[ "$ZFS_BAD" == "-" ]] && die_code zfs_silent_some "ZFS did not name all datasets of a pool, twice, and did not say which pool - nothing was stopped, nothing backed up. Look at the pools (Main, or zpool status); once they are well, start the run again. If it stays so, restart the server"
 [[ -n "$ZFS_BAD" ]] && die_code zfs_silent "ZFS did not name all datasets of the pool $ZFS_BAD, twice - nothing was stopped, nothing backed up. Look at the pool (Main, or zpool status); once it is well, start the run again. If it stays so, restart the server" pool="$ZFS_BAD"
 docker_load
 vm_load
@@ -4968,7 +4980,6 @@ kopia_share_one() {
         err "Kopia: '$s' skipped - its ignore rules could not be set for how it is put together now (${SHARE_MOUNTED[$s]}); what they leave out would have gone offsite (see $LOG_FILE)"
         kopia_skip "$s"; return 0
     fi
-    rules_readings_say "$s" mounted warn       # a rule that can be read two ways leaves both out - said when both are there
     [[ "${SHARE_MOUNTED[$s]}" == "live" ]] && log "  (live: '$s' is read without a snapshot)"
     kopia_share_tags "$s" "${SHARE_MOUNTED[$s]}"           # 2.80: how it was put together (Mr. Restori needn't guess)
     kopia_one "$s" "$cp" "${KT_ARGS[@]}"
@@ -5006,6 +5017,7 @@ elif [[ "$KOPIA_OK" == "held" ]]; then
 elif [[ "$KOPIA_OK" == "yes" ]]; then
     next_phase "kopia"
     kopia_mountinfo_load
+    place_archives_say warn              # 2.87.2: a rule that leaves the flash's or libvirt's archive out of the place's offsite copy
     # new folders of the shares going to Kopia stay local until the user decided (section 11)
     new_local_run
     rules_on_bases_say mounted warn      # 2.86.3: a rule that also fits a pool's or disk's name leaves out all that lies there

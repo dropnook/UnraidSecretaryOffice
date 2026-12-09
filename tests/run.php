@@ -10400,6 +10400,126 @@ final class KopiaRule
  * (layout_policy_align: the missing shapes in, the other layout's out, in one change; Kopia refusing: no upload).
  * Stand-ins for docker (Kopia inside: «policy set» only noted, fails on a mark) - no Kopia, no mount, nothing real.
  */
+/** 1.99.6 (audit engine-rest F2): on a flash that isn't on ZFS (flash mode tar) flash/flash.tar.gz in the backup place's Kopia
+ *  source is the flash's only offsite copy, server/libvirt.tar.gz the one of the VMs' configuration. A rule Kopia reads for the
+ *  place ("*.gz", meant for logs) left them out while the run said ok and the page said offsite. Nothing is sent anyway: the
+ *  check and the run say it, the page no longer says offsite for /boot or /etc/libvirt */
+function testBackupPlaceArchives(): void
+{
+    $tmp = hardeningTmp('place-archives');
+    $lib = escapeshellarg(OFFICE_DIR . '/backup/lib/common.sh');
+    $ini = fn (string $global, string $own = '', string $flash = 'tar', string $libvirt = 'tar') => file_put_contents("$tmp/s.ini",
+        "[general]\ndumps_share = UnraidSecretaryOffice\nmount_root = /mnt/addons/UnraidSecretaryOffice/snapshots\n[kopia]\nenabled = yes\n"
+        . implode('', array_map(fn ($r) => "ignore = $r\n", array_filter(explode(' ', $global))))
+        . "[flash]\nmode = $flash\n[libvirt]\nmode = $libvirt\n[share \"UnraidSecretaryOffice\"]\nmode = kopia\n"
+        . implode('', array_map(fn ($r) => "kopia_ignore = $r\n", array_filter(explode(' ', $own)))));
+    $out = function (string $more = '') use ($tmp, $lib): string {
+        $o = (string) shell_exec('bash -c ' . escapeshellarg("UB_DATA=$tmp/data; source $lib >/dev/null 2>&1; cfg_load $tmp/s.ini; cfg_validate >/dev/null; apply_settings;"
+            . ' INV_LOCS[UnraidSecretaryOffice]="cache|zfs|cache/UnraidSecretaryOffice|"$\'\\n\'; INV_LAYOUT[UnraidSecretaryOffice]=single; INV_METHOD[UnraidSecretaryOffice]=snap;'
+            . " PLAN_FLASH=\$FLASH_MODE; $more place_archives_out") . ' 2>&1');
+        return trim(str_replace("\x1f", '|', $o));
+    };
+    $cases = [
+        ['*.gz', '', 'flash|*.gz libvirt|*.gz'],                     // the global rule, the place without rules of its own
+        ['*.log *.tmp', '', ''],
+        ['*.gz !flash.tar.gz', '', 'flash|*.gz libvirt|*.gz'],       // review C1: never taken back - Kopia sorts its rules, the "!" comes first
+        ['', '/backup/flash/ !/backup/flash/flash.tar.gz', 'flash|/backup/flash/'],   // … nor out of a folder left out: never looked into
+        ['*.gz', '/backup/flash/', 'flash|/backup/flash/'],          // the place's own list: Kopia reads that one, not the global one
+        ['', '/backup/*.gz', ''],                                    // read from the top, "*" never crosses a "/"
+        ['', '/backup/*/*.gz', 'flash|/backup/*/*.gz libvirt|/backup/*/*.gz'],
+        ['', 'flash/', 'flash|flash/'],                              // its folder
+        ['', 'flash.tar.gz/', ''],                                   // a rule for folders only
+        ['', '**/server/**', 'libvirt|**/server/**'],
+        ['', '*', 'flash|* libvirt|*'],
+    ];
+    $got = [];
+    foreach ($cases as [$g, $own, $want]) {
+        $ini($g, $own);
+        $got[] = str_replace("\n", ' ', $out());
+    }
+    same('place archives: which rules Kopia reads for the place leave the flash\'s or libvirt\'s archive out', array_column($cases, 2), $got);
+    $ini('*.gz', '', 'off', 'off');
+    same('place archives: flash and libvirt not sent as archives - nothing to say', '', $out());
+    $ini('*.gz', '', 'snapshot');
+    same('place archives: the flash on ZFS goes as its own source - only libvirt\'s archive', 'libvirt|*.gz', $out());
+    $ini('*.gz');
+    same('place archives: split - the archive below each base', 'flash|*.gz libvirt|*.gz',
+        str_replace("\n", ' ', $out('INV_LOCS[UnraidSecretaryOffice]+="disk1|zfs|disk1/UnraidSecretaryOffice|"$\'\\n\'; INV_LAYOUT[UnraidSecretaryOffice]=split;')));
+    $ini('', '/backup/flash/');
+    same('place archives: … the place\'s own rule in its shape per base', 'flash|/cache/backup/flash/', $out('INV_LOCS[UnraidSecretaryOffice]+="disk1|zfs|disk1/UnraidSecretaryOffice|"$\'\\n\'; INV_LAYOUT[UnraidSecretaryOffice]=split;'));
+    $ini('*.gz');
+    same('place archives: the check - a drift warning each, with a code, the rule and the place', "warn|flash_archive_out|rule=*.gz share=UnraidSecretaryOffice\nwarn|libvirt_archive_out|rule=*.gz share=UnraidSecretaryOffice",
+        $out('DRIFT=(); DRIFT_CODE=(); DRIFT_PARAMS=(); place_archives_say drift; for i in "${!DRIFT[@]}"; do printf "%s|%s|%s\n" "${DRIFT[$i]%%|*}" "${DRIFT_CODE[$i]%%$\'\x1f\'*}" "${DRIFT_PARAMS[$i]//$\'\x1f\'/ }"; done; exit 0;'));
+    $o = $out('WARN_ITEMS=(); place_archives_say warn; echo "w=$WARNINGS"; printf "%s\n" "${WARN_ITEMS[@]//$\'\x1f\'/ }"; exit 0;');
+    check('place archives: the run - a warning each with the same code', str_contains($o, 'w=2') && str_contains($o, 'flash_archive_out rule=*.gz share=UnraidSecretaryOffice')
+        && str_contains($o, "WARNING: Kopia: the rule *.gz also leaves the flash's archive (flash.tar.gz) out of the offsite copy of the backup place 'UnraidSecretaryOffice'"), $o);
+    check('place archives: the check and the run say it (drift_check_new_local, the run before its first upload)',
+        (bool) preg_match('/\n    place_archives_say drift[^\n]*\n    return 0\n\}/', (string) file_get_contents(OFFICE_DIR . '/backup/lib/common.sh'))
+        && str_contains((string) file_get_contents(OFFICE_DIR . '/backup/backup.sh'), "    kopia_mountinfo_load\n    place_archives_say warn"));
+
+    // the page: the truth from drift.json; /boot and /etc/libvirt then never offsite
+    @mkdir("$tmp/data/state", 0700, true);
+    file_put_contents("$tmp/data/state/history.jsonl", json_encode(['run' => '20261209-0300', 'result' => 'warnings', 'started' => 1000, 'finished' => 1100,
+        'kopia' => ['done' => [['name' => 'UnraidSecretaryOffice', 'ok' => true, 'finished' => 1090]]]]) . "\n");
+    file_put_contents("$tmp/data/state/drift.json", json_encode(['time' => 1050, 'items' => [['level' => 'warn', 'code' => 'flash_archive_out', 'params' => ['rule' => '*.gz', 'share' => 'UnraidSecretaryOffice']]]]));
+    file_put_contents("$tmp/s2.ini", "[general]\ndumps_share = UnraidSecretaryOffice\n[kopia]\nenabled = yes\n[flash]\nmode = tar\n[libvirt]\nmode = tar\n[share \"UnraidSecretaryOffice\"]\nmode = kopia\n");
+    copy("$tmp/s2.ini", "$tmp/data/settings.ini");
+    $s = backupReadSettings("$tmp/s2.ini");
+    $truth = backupTruth("$tmp/data", "$tmp/none", "$tmp/shares");
+    $lv = fn (string $p, array $t) => (fn ($i) => [$i['level'], $i['set'], $i['why']])(backupProtectionInfo($p, $s, [], $t));
+    same('place archives (page): the truth knows it from drift.json', ['flash' => true], $truth['archive_out'] ?? null);
+    same('place archives (page): the flash left out by a rule - local, said why; the VMs\' configuration and the place\'s other packages offsite as ever',
+        [['local', 'offsite', ['archive_out']], ['offsite', 'offsite', []], ['offsite', 'offsite', []]],
+        [$lv('/boot', $truth), $lv('/etc/libvirt/qemu', $truth), $lv('/mnt/user/UnraidSecretaryOffice/backup/apps/x', $truth)]);
+    $truth['archive_out'] = ['libvirt' => true];
+    same('place archives (page): … the same for libvirt\'s archive', [['offsite', 'offsite', []], ['local', 'offsite', ['archive_out']]], [$lv('/boot', $truth), $lv('/etc/libvirt/qemu', $truth)]);
+    $bad = [];
+    foreach (['en', 'de', 'it', 'fr', 'es'] as $l) {
+        $d = json_decode((string) file_get_contents(OFFICE_WEB . "/desks/backup/lang/$l.json"), true) ?: [];
+        $c = json_decode((string) file_get_contents(OFFICE_WEB . "/lang/$l.json"), true) ?: [];
+        foreach (['drift_code.', 'warn_code.'] as $k) {
+            foreach (['flash_archive_out', 'libvirt_archive_out'] as $code) {
+                foreach (['{rule}', '{share}'] as $ph) {
+                    str_contains((string) ($d[$k . $code] ?? ''), $ph) || $bad[] = "$l $k$code $ph";
+                }
+            }
+        }
+        isset($c['protect.why.archive_out'], $c['protect.why_text.archive_out']) || $bad[] = "$l protect.why.archive_out";
+    }
+    same('place archives: the words x5', [], $bad);
+    hardeningRm($tmp);
+}
+
+/** Review C5 (1.99.6, engine 2.87.2): a rule written per base by hand (/cache/movies/) in a split share is read from the share's top
+ *  now - it leaves out a folder of that path, nothing on the pool. A run says it once per share and rule (state/layout-rules.json) */
+function testBackupBaseNamedRules(): void
+{
+    $tmp = hardeningTmp('base-named');
+    @mkdir("$tmp/data/state", 0700, true);
+    $lib = escapeshellarg(OFFICE_DIR . '/backup/lib/common.sh');
+    file_put_contents("$tmp/s.ini", "[general]\ndumps_share = UnraidSecretaryOffice\n[kopia]\nenabled = yes\n[share \"Media\"]\nmode = kopia\n"
+        . "kopia_ignore = /cache/movies/\nkopia_ignore = /disk1/\nkopia_ignore = /docs/\nkopia_ignore = *.tmp\nkopia_ignore = !/cache/keep/\n");
+    $say = function (string $layout = 'split') use ($tmp, $lib): string {
+        $o = (string) shell_exec('bash -c ' . escapeshellarg("UB_DATA=$tmp/data; source $lib >/dev/null 2>&1; cfg_load $tmp/s.ini; cfg_validate >/dev/null; apply_settings;"
+            . ' INV_LOCS[Media]="cache|zfs|cache/Media|"$\'\n\'"disk1|zfs|disk1/Media|"$\'\n\'; INV_LAYOUT[Media]=' . $layout . '; INV_METHOD[Media]=snap;'
+            . ' WARN_ITEMS=(); layout_base_rules_say Media; printf "%s\n" "${WARN_ITEMS[@]//$\'\x1f\'/ }"; exit 0') . ' 2>&1');
+        return trim($o);
+    };
+    $o = $say();
+    check('base-named rules: split - each own rule that starts with a base\'s name said once, with the base and an example from the share\'s top; others not',
+        str_contains($o, 'rule_names_base name=Media rule=/cache/movies/ base=cache example=/movies/')
+        && str_contains($o, 'rule_names_base name=Media rule=/disk1/ base=disk1 example=/folder/') && substr_count($o, 'rule_names_base ') === 2
+        && str_contains($o, "WARNING: Kopia: the rule /cache/movies/ of 'Media' starts with the name of the pool or disk cache"), $o);
+    $j = json_decode((string) @file_get_contents("$tmp/data/state/layout-rules.json"), true) ?: [];
+    same('base-named rules: noted in layout-rules.json', [['Media', '/cache/movies/'], ['Media', '/disk1/']], array_map(fn ($x) => [$x['share'] ?? null, $x['rule'] ?? null], $j['base_named'] ?? []));
+    same('base-named rules: the next run - nothing', '', preg_replace('/^(?!.*rule_names_base).*$\n?/m', '', $say()));
+    @unlink("$tmp/data/state/layout-rules.json");
+    same('base-named rules: in one piece - nothing (a share on one base has no other reading)', 0, substr_count($say('single'), 'rule_names_base'));
+    check('base-named rules: the run says it right before a share\'s upload (layout_policy_align)',
+        str_contains((string) file_get_contents(OFFICE_DIR . '/backup/lib/common.sh'), "    layout_state_load\n    [[ \"\$kind\" == \"share\" ]] && layout_base_rules_say \"\$n\""));
+    hardeningRm($tmp);
+}
+
 function testBackupLayoutRules(): void
 {
     $tmp = sys_get_temp_dir() . '/office-tests-layoutrules-' . getmypid();
@@ -10477,11 +10597,11 @@ SH);
     same('layout rules: split - a rule relative to the share gets one shape per base (a negation and a path without a leading slash too); what matches at any depth stays as written',
         ['/master/A/ /mother/A/', '/master/a/b /mother/a/b', '!/master/A/keep/ !/mother/A/keep/', 'A/', '*.iso', '**/A/'],
         array_map(fn ($r) => $shape($split, $r), ['/A/', 'a/b', '!/A/keep/', 'A/', '*.iso', '**/A/']));
-    same('layout rules: split - a rule written per base by hand keeps its meaning (as written), and the folder of that name is left out too; a pattern that matches a base the same; a base as a whole',
-        ['/master/A/ /master/master/A/ /mother/master/A/', '/*/A/ /master/*/A/ /mother/*/A/', '/mother/ /master/mother/ /mother/mother/'],
+    same('layout rules (1.99.6): split - a rule whose first part is a base\'s name is a folder of that name, per base like any other; a pattern the same; never the base as a whole',
+        ['/master/master/A/ /mother/master/A/', '/master/*/A/ /mother/*/A/', '/master/mother/ /mother/mother/'],
         array_map(fn ($r) => $shape($split, $r), ['/master/A/', '/*/A/', '/mother/']));
-    same('layout rules: in one piece - as written; a rule written per base while it was split still leaves its folder out (its own base only); a folder named like the base stays one',
-        ['/A/', '/master/A/ /A/', '/mother/A/', '/master/', '!/master/A/keep !/A/keep'],
+    same('layout rules (1.99.6): in one piece - as written, a first part named like a base too (its folder of that name, never also the rest)',
+        ['/A/', '/master/A/', '/mother/A/', '/master/', '!/master/A/keep'],
         array_map(fn ($r) => $shape($single, $r), ['/A/', '/master/A/', '/mother/A/', '/master/', '!/master/A/keep']));
     same('layout rules: a third base - one shape more; the bases unknown (no inventory) - as written, never nothing',
         ['/master/A/ /mother/A/ /third/A/', '/A/'], [$shape($third, '/A/'), $shape("$pre INV_LAYOUT[domains]=split;", '/A/')]);
@@ -10568,7 +10688,7 @@ SH);
     $mark = fn () => json_decode((string) @file_get_contents("$tmp/data/unraid-backup/state/layout-rules.json"), true) ?: [];
     $m = $mark();
     same('layout rules (M2): the first look finds the user\'s rules in another layout\'s shape only - a lasting mark: the source, the rules as written, when; the source counts as looked at',
-        [['share:domains'], [['share:domains', 'share', 'domains', ['/USO-Test-Server/', '/Unraid-Test-3/', '/lost+found/'], '20261207-0100', true]], '2.87.1'],
+        [['share:domains'], [['share:domains', 'share', 'domains', ['/USO-Test-Server/', '/Unraid-Test-3/', '/lost+found/'], '20261207-0100', true]], '2.87.2'],
         [$m['seen'] ?? null, array_map(fn ($x) => [$x['source'], $x['kind'], $x['name'], $x['rules'], $x['run'], is_int($x['time'] ?? null)], $m['not_in_force'] ?? []), $m['version'] ?? null]);
     check('layout rules (M2): … and one warning in plain words, with a code the office says (the share, the rules)',
         substr_count($out, 'WARNING:') === 1 && str_contains($out, "WARNING: Kopia: the rules that leave folders of 'domains' out were not in force for how it is put together now (/USO-Test-Server/ /Unraid-Test-3/ /lost+found/)")
@@ -10610,9 +10730,10 @@ SH);
     $sh($single . sprintf($align, 'single') . ' layout_policy_align share domains /uso/domains >/dev/null');
     same('layout rules: in one piece - a rule written per base by hand stays in the policy (the settings name it), a rule set by hand in Kopia is not the run\'s to take away', '', $sets());
 
-    // --- review M1: a rule whose first part is also one of the share's bases leaves out both readings - said aloud
-    // whenever the second reading really leaves something out that is there (the check: drift, on the awake bases;
-    // the run: a warning, in the mounted snapshot), and never when nothing is affected
+    // --- 1.99.6 (audit engine-rest F1): a rule is read from the share's top, period. Up to 2.87.1 a rule whose first part is
+    // also one of the share's bases left out both readings - «/mother/», as the office writes it for a folder named mother,
+    // took everything of a split share that lay on the pool mother out of Kopia, with only a warning (rules_two_readings,
+    // drift rule_also_*). The second reading and what only said it are gone
     $live = "$tmp/live";
     $ini0 = (string) file_get_contents("$tmp/s.ini");
     $rules = fn (string ...$r) => file_put_contents("$tmp/s.ini", str_replace("kopia_ignore = *.iso\n", "kopia_ignore = *.iso\n" . implode('', array_map(fn ($x) => "kopia_ignore = $x\n", $r)), $ini0));
@@ -10624,38 +10745,36 @@ SH);
     };
     file_put_contents("$tmp/fake/disks.ini", "[\"master\"]\nname=\"master\"\nspundown=\"0\"\n[\"mother\"]\nname=\"mother\"\nspundown=\"0\"\n");
     $inv = "INV_BASE_PATH[master]=$live/master; INV_BASE_PATH[mother]=$live/mother; PLAN_KOPIA=(domains); ";
-    $two = fn (string $how, string $mode) => str_replace("\x1f", '|', $sh("$how $inv rules_two_readings domains $mode"));
-    $rules('/mother/', '/master/Linux/', '/master/gone/', '/*/cache/', '!/mother/x/');
-    $dirs($live, ['master/domains/Linux', 'master/domains/mother', 'mother/domains/agentur']);
-    same('two readings (M1): split, the check - «/<base>/» as the office writes it for a folder of that name also leaves out the whole part on that base; a rule per base with nothing of the other reading there, a folder that is gone, a negation: not said',
-        'also_base|/mother/|mother|mother', $two($split, 'live'));
-    $dirs($live, ['master/domains/Linux', 'master/domains/master/Linux', 'mother/domains/cache', 'mother/domains/app/cache']);
-    $rules('/master/Linux/', '/*/cache/');
-    same('two readings (M1): split - «/<base>/<folder>/» with a folder of the base\'s name holding the same: both folders named; a pattern that matches a base the same',
-        "also_folder|/master/Linux/|master/Linux|Linux\nalso_folder|/*/cache/|*/cache|cache", $two($split, 'live'));
-    same('two readings (M1): … a sleeping base is not looked at (nothing said about it)', 'also_folder|/master/Linux/|master/Linux|Linux',
-        $two("printf '[\"mother\"]\\nname=\"mother\"\\nspundown=\"1\"\\n' >$tmp/fake/asleep.ini; UB_DISKS_INI=$tmp/fake/asleep.ini; $split", 'live'));
-    $dirs($live, ['master/domains/master/thumbs', 'master/domains/thumbs', 'master/domains/Linux']);
-    $rules('/master/thumbs/', '/master/Linux/', '/master/');
-    same('two readings (M1): in one piece - «/<base>/<folder>/» also leaves out the top folder of that name, said when both are there; one of them missing, or the base\'s name alone (a folder then): not',
-        'also_folder|/master/thumbs/|master/thumbs|thumbs', $two($single, 'live'));
-    // the check puts it on the page (drift, a warning with a code); the run warns from what Kopia is about to read
-    $out = $sh("$single $inv DRIFT=(); DRIFT_CODE=(); DRIFT_PARAMS=(); drift_check_rule_readings; printf '%s|%s|%s' \"\${DRIFT[0]%%|*}\" \"\${DRIFT_CODE[0]%%\$'\\x1f'*}\" \"\${DRIFT_PARAMS[0]//\$'\\x1f'/ }\"");
-    same('two readings (M1): the check - a drift warning with a code, the share, the rule and both folders', 'warn|rule_also_folder|share=domains rule=/master/thumbs/ first=master/thumbs second=thumbs', $out);
-    $dirs("$root/domains", ['master/Linux', 'master/mother', 'mother/agentur']);
-    $rules('/mother/');
-    $out = $sh("$split SHARE_MOUNTED[domains]=split; rules_readings_say domains mounted warn; echo \"warnings=\$WARNINGS\"");
-    check('two readings (M1): the run - a warning naming the share, the rule and what stays out (everything on that base, besides the folder)',
-        str_contains($out, "WARNING: Share 'domains': the rule /mother/ leaves out of Kopia everything of the share that lies on mother") && str_contains($out, "besides a folder 'mother'") && str_contains($out, 'warnings=1'), $out);
-    $rules('/Linux/');
-    same('two readings (M1): nothing that can be read two ways - nothing said, by the check or the run', ['', 'warnings=0'],
-        [$two($split, 'live'), $sh("$split SHARE_MOUNTED[domains]=split; rules_readings_say domains mounted warn; echo \"warnings=\$WARNINGS\"")]);
-    check('two readings (M1): the run says it right before the share\'s upload, the check with the other drift',
-        str_contains((string) file_get_contents(OFFICE_DIR . '/backup/backup.sh'), 'rules_readings_say "$s" mounted warn') && (bool) preg_match('/\n    drift_check_rule_readings[^\n]*\n    return 0\n\}/', (string) file_get_contents(OFFICE_DIR . '/backup/lib/common.sh')));
+    $engine = (string) file_get_contents(OFFICE_DIR . '/backup/lib/common.sh') . (string) file_get_contents(OFFICE_DIR . '/backup/backup.sh') . (string) file_get_contents(OFFICE_DIR . '/backup/setup.sh');
+    $gone = [];
+    foreach (['rules_two_readings', 'rules_readings_say', 'rule_hit ', 'rule_hit(', 'layout_roots', 'rule_also_'] as $w) {
+        str_contains($engine, $w) && $gone[] = $w;
+    }
+    foreach (['en', 'de', 'it', 'fr', 'es'] as $lg) {
+        foreach (array_keys(json_decode((string) file_get_contents(OFFICE_WEB . "/desks/backup/lang/$lg.json"), true) ?: []) as $k) {
+            str_contains((string) $k, 'rule_also_') && $gone[] = "$lg $k";
+        }
+    }
+    same('one reading (1.99.6): the second reading and what only said it are gone, in the engine and in the page\'s words', [], $gone);
+    $rules('/mother/', '/master/Linux/');
+    $w = $want($split, 'share', 'domains');
+    same('one reading (1.99.6): split - «/mother/» and «/master/Linux/» are folders of those names on every base; nothing of the pool\'s part as a whole',
+        [['/master/master/Linux/', '/master/mother/', '/mother/master/Linux/', '/mother/mother/'], []],
+        [array_values(array_intersect($w, ['/master/mother/', '/mother/mother/', '/master/master/Linux/', '/mother/master/Linux/'])), array_values(array_intersect($w, ['/mother/', '/master/Linux/', '/master/', '/Linux/']))]);
+    same('one reading (1.99.6): in one piece - «/master/Linux/» is the folder master/Linux, never also Linux',
+        [true, false], [in_array('/master/Linux/', $want($single, 'share', 'domains'), true), in_array('/Linux/', $want($single, 'share', 'domains'), true)]);
+    // a policy an engine up to 2.87.1 aligned for the split share: the reading «everything on mother» goes before the upload
+    $pol([...$splitPol, '/mother/', '/master/mother/', '/mother/mother/', '/master/master/Linux/', '/mother/master/Linux/', '/master/Linux/'], $oldVm);
+    $sets();
+    $out = $sh($split . sprintf($align, 'split') . ' layout_policy_align share domains /uso/domains; echo "rc=$?"');
+    $set = $sets();
+    same('one reading (1.99.6): … a policy 2.87.1 aligned - the rules «/mother/» (all of the pool\'s part) and «/master/Linux/» (the second reading) are taken away right before the upload, the folders\' shapes stay',
+        [true, true, true, false, false], [str_contains($out, 'rc=0'), (bool) preg_match('#--remove-ignore /mother/( |$)#m', $set), (bool) preg_match('#--remove-ignore /master/Linux/( |$)#m', $set),
+         str_contains($set, '--remove-ignore /master/mother/'), str_contains($set, '--remove-ignore /mother/mother/')], $set . $out);
     $bad = [];
     foreach (['en', 'de', 'it', 'fr', 'es'] as $lg) {
         $l = json_decode((string) file_get_contents(OFFICE_WEB . "/desks/backup/lang/$lg.json"), true) ?: [];
-        foreach (['drift_code.rule_also_folder' => ['share', 'rule', 'first', 'second'], 'drift_code.rule_also_base' => ['share', 'rule', 'folder', 'base'], 'warn_code.rules_not_in_force' => ['name', 'rules'], 'notify_item.rules_not_in_force' => ['name']] as $k => $need) {
+        foreach (['warn_code.rules_not_in_force' => ['name', 'rules'], 'notify_item.rules_not_in_force' => ['name']] as $k => $need) {
             foreach ($need as $ph) {
                 if (!str_contains((string) ($l[$k] ?? ''), '{' . $ph . '}')) {
                     $bad[] = "$lg $k {{$ph}}";
@@ -10663,7 +10782,7 @@ SH);
             }
         }
     }
-    same('two readings (M1), not in force (M2): the page\'s words x5 name what the engine hands over', [], $bad);
+    same('not in force (M2): the page\'s words x5 name what the engine hands over', [], $bad);
     // --- 2.86.3: a rule for folders at any depth that also fits a pool's or disk's name leaves out all that lies there -
     // said by the check and the run, for a share, an app, a VM and the rules for all; the policy stays as it is
     $takes = fn (string $dir, array $list): array => array_values(array_filter($list, fn ($r) => $sh('rule_takes_dir ' . escapeshellarg($r) . ' ' . escapeshellarg($dir) . ' && printf yes') === 'yes'));
@@ -11537,7 +11656,7 @@ SH);
     $st = json_decode((string) @file_get_contents("$st0/new-local.json"), true);
     $ks = json_decode((string) @file_get_contents("$st0/kept-local.json"), true);
     same('kept (2.38): state - new-local.json only the new app\'s folder; kept-local.json the local app\'s two with their rules',
-        [[['appdata', 'newappdir']], [['appdata', 'locnew', ['/locnew/']], ['appdata', 'locold', ['/locold/']]], '2.87.1'],
+        [[['appdata', 'newappdir']], [['appdata', 'locnew', ['/locnew/']], ['appdata', 'locold', ['/locold/']]], '2.87.2'],
         [array_map(fn ($f) => [$f['share'], $f['folder']], $st['folders'] ?? []), array_map(fn ($f) => [$f['share'], $f['folder'], $f['rules']], $ks['folders'] ?? []), $ks['version'] ?? null]);
     $notes = (string) @file_get_contents("$tmp/fake/notify.log");
     check('kept (2.38): one notification - only the new app\'s folder', substr_count($notes, "\n") === 1 && str_contains($notes, 'appdata/newappdir') && !str_contains($notes, 'locnew') && !str_contains($notes, 'locold'), $notes);
@@ -11647,7 +11766,7 @@ SH);
     $sh("$runK CFG[app|loc|kopia]=yes; drift_check_new_local; new_local_run");
     $hj = json_decode((string) @file_get_contents("$st0/new-healed.json"), true);
     same('healing (2.86.1): the rules an earlier run left behind on folders that go to Kopia are taken away - only those; the share noted, the log says which',
-        ['exec -u 0 kopia kopia --no-progress policy set root@kopia:/uso/appdata --remove-ignore /b/ --remove-ignore /locold/', ['appdata'], '2.87.1', 1],
+        ['exec -u 0 kopia kopia --no-progress policy set root@kopia:/uso/appdata --remove-ignore /b/ --remove-ignore /locold/', ['appdata'], '2.87.2', 1],
         [$calls(), $hj['shares'] ?? null, $hj['version'] ?? null,
          preg_match('#an earlier run left behind.*: /b/ /locold/$#m', (string) @file_get_contents("$tmp/run.log"))], (string) @file_get_contents("$tmp/run.log"));
     $sh("$runK CFG[app|loc|kopia]=yes; drift_check_new_local; new_local_run");
@@ -13775,9 +13894,9 @@ function testDataTrust(): void
         [$e1, $e2, str_contains($err1, "REFUSED: $tmp/nobody is not root's own"), str_contains($err2, 'REFUSED'),
          array_values(array_diff(scandir("$tmp/nobody"), ['.', '..'])), str_contains((string) @file_get_contents("$tmp/notified"), 'alert')]);
     $ver = fn (string $f) => preg_match('/Version (\d+(?:\.\d+)+)/', (string) file_get_contents(OFFICE_DIR . "/backup/$f"), $m) ? $m[1] : null;
-    same('data trust: the engine\'s version 2.87.1 everywhere it is named', ['2.87.1', '2.87.1', true, true],
-        [$ver('backup.sh'), $ver('setup.sh'), str_contains((string) file_get_contents($lib), 'UB_VERSION="2.87.1"'),
-         str_contains((string) file_get_contents(OFFICE_DIR . '/backup/README.md'), '- **2.87.1** –')]);
+    same('data trust: the engine\'s version 2.87.2 everywhere it is named', ['2.87.2', '2.87.2', true, true],
+        [$ver('backup.sh'), $ver('setup.sh'), str_contains((string) file_get_contents($lib), 'UB_VERSION="2.87.2"'),
+         str_contains((string) file_get_contents(OFFICE_DIR . '/backup/README.md'), '- **2.87.2** –')]);
     // 2.81 (B42): a run with settings.ini gone ends with a code the office says in its own words - never the script's name
     $gone = $mk('nosettings', 0700);
     @unlink("$tmp/notified");
@@ -15842,7 +15961,7 @@ SH);
 
     // --- --about keeps interface 1
     $about = json_decode((string) shell_exec('bash -c ' . escapeshellarg("$env; bash " . escapeshellarg(OFFICE_DIR . '/backup/backup.sh') . ' --about')), true) ?: [];
-    same('partner phase: --about - interface 1, version 2.87.1', [1, '2.87.1'], [$about['interface'] ?? null, $about['version'] ?? null]);
+    same('partner phase: --about - interface 1, version 2.87.2', [1, '2.87.2'], [$about['interface'] ?? null, $about['version'] ?? null]);
 
     // --- setup.sh: the plan lists the partners (from the Team Lead's pairs; never connects) and per unit whether it can travel
     $settings(0);
@@ -16712,7 +16831,7 @@ SH);
         [['UnraidSecretaryOffice' => 'ok:', 'app:c2' => 'skipped:asleep', 'appdata' => 'ok:', 'media' => 'skipped:asleep'], ['share:appdata' => 'skipped:unreachable', 'share:media' => 'skipped:asleep']],
         [$kr, $pr], json_encode($res));
     same('asleep skip 2.80: results.json - v 1, the engine, this run; a good upload\'s good is its time, a skipped one has none yet',
-        [1, '2.87.1', $s['run'] ?? null, $res['kopia']['appdata']['time'] ?? -1, 0],
+        [1, '2.87.2', $s['run'] ?? null, $res['kopia']['appdata']['time'] ?? -1, 0],
         [$res['v'] ?? null, $res['engine'] ?? null, $res['run'] ?? null, $res['kopia']['appdata']['good'] ?? null, $res['kopia']['media']['good'] ?? null]);
     check('asleep skip: the log - one line for the pool', str_contains($l, 'ZFS hazel: asleep - left out this run (asleep_pools = skip)') && substr_count($l, 'ZFS hazel: asleep - left out') === 1, $l);
     check('asleep skip: last-run asleep=4, history asleep.units 4', str_contains((string) @file_get_contents("$data/state/last-run"), "asleep=4\n") && ($lastHistory()['asleep']['units'] ?? null) === 4);
@@ -16789,7 +16908,7 @@ SH);
 
     // --- --about keeps interface 1
     $about = json_decode((string) shell_exec('bash -c ' . escapeshellarg("$env; bash " . escapeshellarg(OFFICE_DIR . '/backup/backup.sh') . ' --about')), true) ?: [];
-    same('asleep: --about - interface 1, version 2.87.1', [1, '2.87.1'], [$about['interface'] ?? null, $about['version'] ?? null]);
+    same('asleep: --about - interface 1, version 2.87.2', [1, '2.87.2'], [$about['interface'] ?? null, $about['version'] ?? null]);
 
     // --- setup.sh: the plan carries the key and what sleeps right now; Apply writes the key
     $setup = fn (string $args) => (string) shell_exec('bash -c ' . escapeshellarg("$env UB_SIZE_TIMEOUT=0 UB_EXPLAIN=0; bash " . escapeshellarg(OFFICE_DIR . '/backup/setup.sh') . " $args </dev/null") . ' 2>&1');
@@ -50134,16 +50253,21 @@ function testRestoreMoveGuide(): void
             . "[share \"isos\"]\nmode = snapshot\n[vm \"Win 11\"]\nkopia = yes\nfolder = domains/Win 11\n$own");
         return (rsPackageSettings("$tmp/server", $pk ?? $vmp)['vm_kopia'] ?? []) === ['Win 11'];
     };
-    $fits = ['*.img', 'vdisk?.img', '/domains/Win 11/', '/domains/*/vdisk*', '**/Win 11/**', '**/domains/Win 11/', '/domains/maple/Win 11/', 'Win*', '[a-w]*.img', 'vdisk1\\.img', '*'];
+    $fits = ['*.img', 'vdisk?.img', '/domains/Win 11/', '/domains/*/vdisk*', '**/Win 11/**', '**/domains/Win 11/', 'Win*', '[a-w]*.img', 'vdisk1\\.img', '*'];
     same('move guide: a VM\'s own offsite source counts only with its disks in it - not with a rule of its own or a global one that could fit one', array_fill_keys($fits, [false, false]),
         array_combine($fits, array_map(fn ($r) => [$goes("kopia_ignore = $r\n"), $goes('', "ignore = $r\n")], $fits)));
     same('move guide: … the default rules and those for something else don\'t matter; a disk in another folder, one that is no file, no package: not', [true, true, true, false, false, false, false],
         [$goes(), $goes("kopia_ignore = /domains/Win 11/scratch/\nkopia_ignore = *.tmp\n", "ignore = *.log\nignore = !*.img\nignore = /lost+found/\n"), $goes('', '', [$disk('Win 11', '/mnt/cache/domains/Win 11/a.img', '/mnt/user/domains/Win 11/b/c.img')]),
          $goes('', '', [$disk('Win 11', '/mnt/user/domains/Win 11/a.img', '/mnt/user/isos/Win 11/b.img')]), $goes('', '', [$disk('Win 11', '/dev/zvol/maple/win')]), $goes('', '', [$disk('Win 11')]), $goes('', '', [])]);
     // the share lay on several pools: its source can be one subfolder per pool, a rule with a pool's name leaves out all that lay there
-    $pool = ['cache/', 'cache', 'ca*/'];
+    $pool = ['cache/', 'cache', 'ca*/', '**/cache/**'];
     same('move guide: … a rule that fits the name of a pool the share lay on: not (its own or a global one); on one pool only it fits nothing there', array_fill_keys($pool, [false, false, true]),
         array_combine($pool, array_map(fn ($r) => [$goes("kopia_ignore = $r\n", '', null, 'cache, maple'), $goes('', "ignore = $r\n", null, 'cache, maple'), $goes("kopia_ignore = $r\n", '', null, 'maple')], $pool)));
+    // review I4 (1.99.6): a rule is read from the share's top only, as the engine does since 2.87.2 - one written per pool by hand
+    // fits a folder of that path, not the VM's disks: they go (on one pool or on several)
+    same('move guide: one reading - «/domains/maple/Win 11/» is a folder of that path, the VM\'s disks go', [true, true, true, true],
+        [$goes("kopia_ignore = /domains/maple/Win 11/\n"), $goes('', "ignore = /domains/maple/Win 11/\n"), $goes("kopia_ignore = /domains/maple/Win 11/\n", '', null, 'cache, maple'),
+         $goes('', "ignore = /domains/maple/Win 11/\n", null, 'cache, maple')]);
     unlink("$tmp/server/settings.ini");
     same('move guide: only the cfg files — every share «off», Kopia unknown as off', [['appdata', 'domains', 'Filme', 'Fotos Ärger'], ['off'], false, null],
         [array_column(rsPackageSettings("$tmp/server")['shares'], 'name'), array_values(array_unique(array_column(rsPackageSettings("$tmp/server")['shares'], 'mode'))),
@@ -74231,7 +74355,7 @@ function testBackupResults(): void
     $local = json_encode([['key' => 'share:appdata', 'result' => 'ok', 'code' => ''], ['key' => 'share:media', 'result' => 'skipped', 'code' => 'asleep']]);
     [$out, $r] = $run($c, $local);
     $pick = fn (?array $e) => $e === null ? null : [$e['result'], $e['code'], $e['time'], $e['good']];
-    same('results 2.80: written - v 1, the engine, the run that wrote it', ['rc=0', 1, '2.87.1', '20261003-0100', true], [$out, $r['v'] ?? null, $r['engine'] ?? null, $r['run'] ?? null, is_int($r['updated'] ?? null)]);
+    same('results 2.80: written - v 1, the engine, the run that wrote it', ['rc=0', 1, '2.87.2', '20261003-0100', true], [$out, $r['v'] ?? null, $r['engine'] ?? null, $r['run'] ?? null, is_int($r['updated'] ?? null)]);
     same('results 2.80: none yet - the history folded in first: appdata\'s Kopia failed in B, its newest good copy A\'s; the skipped run nothing',
         [['failed', '', 1990, 990], ['ok', '', 995, 995]], [$pick($r['kopia']['appdata'] ?? null), $pick($r['kopia']['app:Emby'] ?? null)]);
     same('results 2.80: this run - docs uploaded, media skipped asleep, films skipped by the array stop (no why)',
@@ -79504,7 +79628,7 @@ $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlan
                       'testLogsFlood',
                       'testWatchmanHandMore',
                       'testMoverelliFit', 'testMoverelliIni', 'testMoverelliIniTolerant', 'testMoverelliMoveBin', 'testMoverelliRun', 'testMoverelliGates', 'testMoverelliForeign', 'testMoverelliPage', 'testRefusedRowWords', 'testMoverelliImport', 'testNightPlan', 'testNightRun', 'testJackChaos', 'testNightOrder', 'testNightHerPool', 'testNightPicture', 'testMoverelliRunPicture', 'testNightJackCard', 'testNightJackInHerCard', 'testNightSteps', 'testNightReserve', 'testNightSnaps', 'testPoolJackOutside', 'testPoolNonZfs', 'testMoverelliSharesGone', 'testMoverelliTiles', 'testMoverelliSuggestJack', 'testMoverelliUnraid', 'testMoverelliUnraidProgress', 'testMoverelliStop', 'testMoverelliArrayStop', 'testMoverelliPowerCut', 'testMoverelliNothingMoved', 'testMoverelliCardLag', 'testMoverelliCardFile', 'testMoverelliLeftWhy', 'testMoverelliSyncMoved', 'testMoverelliTwins', 'testMoverelliEta', 'testMoverelliPreferDisks', 'testMoverelliTidy', 'testMoverelliShareRoot', 'testMoverelliTrailingSpace', 'testMoverelliFuture', 'testMoverelliLeftCodesPage', 'testOfficeFmtSize', 'testMoverelliIdleRules', 'testMoverelliPageTruth', 'testMoverJackTruthRest', 'testGreetTruth', 'testMoverelliFill', 'testPoolLevel', 'testPoolBytes', 'testStreamerTab', 'testJackRemoveServer', 'testJackSaveReconnect', 'testJackConnectNoChange', 'testJackByWords', 'testStreamerBudget', 'testStreamerReset', 'testStreamerFix3', 'testDialogSeen', 'testStreamerShares', 'testJackYield',
-                      'testBackupPackages', 'testBackupKopiaItems', 'testBackupKopiaSplitTags', 'testBackupLayoutRules', 'testBackupUnheld', 'testBackupUnheldVms', 'testBackupPlaceLike1992', 'testBackupKopiaWord', 'testBackupNewLocal', 'testBackupNewLocalOffice', 'testBackupPlace', 'testSetupUnfold', 'testSetupFilter', 'testSetupTiles', 'testSetupFirstPlace', 'testBackupPlaceOffer', 'testSetupAsleepKept', 'testSetupGoneApp', 'testSetupStoppedKept', 'testSetupNoDocker', 'testSetupBom', 'testSetupDupKey', 'testSetupUntrusted', 'testSetupKopiaGone', 'testSetupDockerOffKeeps', 'testSetupOldUserScript', 'testSetupPoolGone', 'testBackupPresets', 'testBackupSkip', 'testBackupVmOrder', 'testBackupVmWarn', 'testBackupBtrfsBrake', 'testPartnerAtOnce', 'testBackupArrayStop', 'testBackupPruneOwn', 'testBackupKopiaAutostart', 'testBackupKopiaOrder', 'testAgentBackupHooks', 'testBackupRecoverNotes', 'testDataTrust', 'testBackupScheduledUnset', 'testBackupNotifyLang', 'testBackupNotifyItems', 'testNotifyPlain', 'testJackStreamerName', 'testRetentionPartner', 'testOfficeHome', 'testBackupEpipe', 'testBackupPartnerPhase', 'testBackupMountNames', 'testBackupInside', 'testBackupPartnerOffice', 'testBackupReview172', 'testBackupFlashNever', 'testPartnerEnded', 'testBackupAnewChoice', 'testPartnerStaleName', 'testBackupAsleep', 'testBackupAsleepOffice', 'testIcons', 'testIconSquare', 'testRestore', 'testRestoreJobs', 'testRestoreRunCard', 'testJobStale', 'testJobSilentRuns', 'testNoWallWaits', 'testRestoreVmFit', 'testRestoreVmForeign', 'testRestoreStack', 'testSetupMakeDataset', 'testSetupMakeFolder', 'testRestoreShares', 'testRestoreSnapsHold', 'testRestoreSubvolGap', 'testRestoreTwoParts', 'testRestorePaths', 'testRestoreBrowse', 'testRestoreNextcloud', 'testRestoreFindings', 'testRestoreDatabases', 'testRestoreDbStopped', 'testRestoreNames', 'testRestoreInUse', 'testRestoreSettled', 'testRestoreUnfinished', 'testRestoreAcls', 'testRestoreArrayStopWhy', 'testRestoreMeasuring', 'testRestorePutbackDb', 'testRestoreConfigNoTemplate', 'testRestoreDrill', 'testDrillSqliteAppIndex', 'testDrillShareFile', 'testDrillImageData', 'testSnapRead', 'testDrillSnapRead', 'testRenameFree', 'testRestorePartner', 'testRestoreMoveGuide', 'testPartnerTicket', 'testPartnerDoorDocs', 'testPartnerRepair', 'testPartnerStart', 'testWatchmanTicket', 'testPartnerSendBack', 'testWatchmanPartner', 'testWatchmanNet', 'testWatchmanNetIpsFamilies', 'testWatchmanNetMikrotik', 'testSnapshotPartner', 'testSnapshotBusy', 'testVmOrphans', 'testCleanupPartner', 'testLogsPartner', 'testAdvisor', 'testAdvisorDockerOff', 'testAdvisorInstall', 'testAdvisorOldTemplate', 'testAdvisorRecord', 'testAdvisorObjectLock', 'testAdvisorPartnerGuide', 'testLogsTour', 'testTruthLogsWatch', 'testLogsRules', 'testLogsPlugins', 'testLogsMine', 'testLogsFilters', 'testLogsFiltersPage', 'testWatchWakesPage', 'testWatchmanWakes', 'testWatchmanWakeExpected', 'testWatchmanWakeTrail', 'testMetrics', 'testWatchmanCats', 'testWatchmanTiles', 'testWatchmanScope', 'testWatchmanGreet', 'testWatchmanRules', 'testWatchmanKnown', 'testWatchmanSettings', 'testWatchmanRules6a', 'testWatchmanRules6b', 'testWatchmanRules6c', 'testWatchmanRules6d', 'testWatchmanRules6e', 'testWatchmanRules6f', 'testWatchmanRules6g', 'testWatchmanFrom195', 'testWatchmanRelearn', 'testWatchmanStandRender', 'testWatchmanPageBars', 'testWatchmanRulesNew', 'testWatchmanJournal', 'testWatchmanBookMore', 'testWatchmanVuln', 'testWatchmanVulnRanges', 'testWatchmanVulnPhp', 'testWatchmanVulnNvd', 'testWatchmanVulnBackoff', 'testWatchmanVulnRouters', 'testWatchmanVulnSoftware', 'testWatchmanVulnHonest', 'testWatchmanVulnLetters', 'testWatchmanVulnLook', 'testWatchmanVulnHome', 'testWatchmanVulnAdvisories', 'testWatchmanVulnAdvisoryLines', 'testWatchmanVulnPacing', 'testWatchmanVulnCredits', 'testWatchmanHot', 'testLogsigns', 'testWatchmanSigns', 'testWatchmanHw', 'testWatchmanCpuFaults', 'testWatchmanWear', 'testWatchmanHwBookMore', 'testWatchman', 'testWatchmanGone', 'testWatchmanSerious', 'testWatchmanTeamLeadOne', 'testWatchmanSeriousUndo', 'testWatchmanAtUserScript', 'testWatchmanSched', 'testWatchmanOffice', 'testWatchmanOwnCron', 'testWatchmanFlow', 'testWatchmanFlowPull', 'testWatchmanFlowGone', 'testWatchmanFlowFiles', 'testWatchmanPosture', 'testWatchmanPrivilegedStopped', 'testWatchmanSnaps', 'testWatchmanHost', 'testWatchmanStartFiles', 'testWatchmanGateway', 'testWatchmanNight', 'testWatchmanBoot', 'testNightUi', 'testJobGuard', 'testComposeBuilds', 'testUnraidPath', 'testExclusive', 'testWatchmanGoLines', 'testWatchmanFlowSources', 'testWatchmanNetMikrotikBook', 'testAdvisorMikrotikGuide', 'testDashboardJobs', 'testBackupKopiaOrphans', 'testBackupOldSourcesPage', 'testKopiaEmptied', 'testKopiaEmptiedCache', 'testBackupFutureFiles', 'testKopiaLockGuard', 'testBackup74Polish', 'testBackupAppShare', 'testSetupLeftUnsaved', 'testTipNeverKept', 'testSilentControlsMore', 'testBackupAsleepNoMust', 'testSetupUnknownKey', 'testBackupVolumeCache', 'testBackupGonePackage', 'testBackupMovedPackage', 'testSetupApplyHonest', 'testSetupViaShare', 'testSetupTravelPicture', 'testBackupTruthProtection', 'testBackupTruthShares', 'testBackupResults', 'testRestoreTruthChips', 'testSetupOwnDatasetApply', 'testBackupNcOpen', 'testBackupPausedStopped', 'testSetupSearch', 'testBackupPlaceVerdict', 'testWatchmanFlowGuess', 'testWatchmanGuessMore', 'testBackupLastRunEnded', 'testOffsiteReach', 'testDockerSilent', 'testKopiaHang', 'testKopiaWatch', 'testWatchmanHold', 'testBackupBatchH', 'testBackupRetention',
+                      'testBackupPackages', 'testBackupKopiaItems', 'testBackupKopiaSplitTags', 'testBackupLayoutRules', 'testBackupPlaceArchives', 'testBackupBaseNamedRules', 'testBackupUnheld', 'testBackupUnheldVms', 'testBackupPlaceLike1992', 'testBackupKopiaWord', 'testBackupNewLocal', 'testBackupNewLocalOffice', 'testBackupPlace', 'testSetupUnfold', 'testSetupFilter', 'testSetupTiles', 'testSetupFirstPlace', 'testBackupPlaceOffer', 'testSetupAsleepKept', 'testSetupGoneApp', 'testSetupStoppedKept', 'testSetupNoDocker', 'testSetupBom', 'testSetupDupKey', 'testSetupUntrusted', 'testSetupKopiaGone', 'testSetupDockerOffKeeps', 'testSetupOldUserScript', 'testSetupPoolGone', 'testBackupPresets', 'testBackupSkip', 'testBackupVmOrder', 'testBackupVmWarn', 'testBackupBtrfsBrake', 'testPartnerAtOnce', 'testBackupArrayStop', 'testBackupPruneOwn', 'testBackupKopiaAutostart', 'testBackupKopiaOrder', 'testAgentBackupHooks', 'testBackupRecoverNotes', 'testDataTrust', 'testBackupScheduledUnset', 'testBackupNotifyLang', 'testBackupNotifyItems', 'testNotifyPlain', 'testJackStreamerName', 'testRetentionPartner', 'testOfficeHome', 'testBackupEpipe', 'testBackupPartnerPhase', 'testBackupMountNames', 'testBackupInside', 'testBackupPartnerOffice', 'testBackupReview172', 'testBackupFlashNever', 'testPartnerEnded', 'testBackupAnewChoice', 'testPartnerStaleName', 'testBackupAsleep', 'testBackupAsleepOffice', 'testIcons', 'testIconSquare', 'testRestore', 'testRestoreJobs', 'testRestoreRunCard', 'testJobStale', 'testJobSilentRuns', 'testNoWallWaits', 'testRestoreVmFit', 'testRestoreVmForeign', 'testRestoreStack', 'testSetupMakeDataset', 'testSetupMakeFolder', 'testRestoreShares', 'testRestoreSnapsHold', 'testRestoreSubvolGap', 'testRestoreTwoParts', 'testRestorePaths', 'testRestoreBrowse', 'testRestoreNextcloud', 'testRestoreFindings', 'testRestoreDatabases', 'testRestoreDbStopped', 'testRestoreNames', 'testRestoreInUse', 'testRestoreSettled', 'testRestoreUnfinished', 'testRestoreAcls', 'testRestoreArrayStopWhy', 'testRestoreMeasuring', 'testRestorePutbackDb', 'testRestoreConfigNoTemplate', 'testRestoreDrill', 'testDrillSqliteAppIndex', 'testDrillShareFile', 'testDrillImageData', 'testSnapRead', 'testDrillSnapRead', 'testRenameFree', 'testRestorePartner', 'testRestoreMoveGuide', 'testPartnerTicket', 'testPartnerDoorDocs', 'testPartnerRepair', 'testPartnerStart', 'testWatchmanTicket', 'testPartnerSendBack', 'testWatchmanPartner', 'testWatchmanNet', 'testWatchmanNetIpsFamilies', 'testWatchmanNetMikrotik', 'testSnapshotPartner', 'testSnapshotBusy', 'testVmOrphans', 'testCleanupPartner', 'testLogsPartner', 'testAdvisor', 'testAdvisorDockerOff', 'testAdvisorInstall', 'testAdvisorOldTemplate', 'testAdvisorRecord', 'testAdvisorObjectLock', 'testAdvisorPartnerGuide', 'testLogsTour', 'testTruthLogsWatch', 'testLogsRules', 'testLogsPlugins', 'testLogsMine', 'testLogsFilters', 'testLogsFiltersPage', 'testWatchWakesPage', 'testWatchmanWakes', 'testWatchmanWakeExpected', 'testWatchmanWakeTrail', 'testMetrics', 'testWatchmanCats', 'testWatchmanTiles', 'testWatchmanScope', 'testWatchmanGreet', 'testWatchmanRules', 'testWatchmanKnown', 'testWatchmanSettings', 'testWatchmanRules6a', 'testWatchmanRules6b', 'testWatchmanRules6c', 'testWatchmanRules6d', 'testWatchmanRules6e', 'testWatchmanRules6f', 'testWatchmanRules6g', 'testWatchmanFrom195', 'testWatchmanRelearn', 'testWatchmanStandRender', 'testWatchmanPageBars', 'testWatchmanRulesNew', 'testWatchmanJournal', 'testWatchmanBookMore', 'testWatchmanVuln', 'testWatchmanVulnRanges', 'testWatchmanVulnPhp', 'testWatchmanVulnNvd', 'testWatchmanVulnBackoff', 'testWatchmanVulnRouters', 'testWatchmanVulnSoftware', 'testWatchmanVulnHonest', 'testWatchmanVulnLetters', 'testWatchmanVulnLook', 'testWatchmanVulnHome', 'testWatchmanVulnAdvisories', 'testWatchmanVulnAdvisoryLines', 'testWatchmanVulnPacing', 'testWatchmanVulnCredits', 'testWatchmanHot', 'testLogsigns', 'testWatchmanSigns', 'testWatchmanHw', 'testWatchmanCpuFaults', 'testWatchmanWear', 'testWatchmanHwBookMore', 'testWatchman', 'testWatchmanGone', 'testWatchmanSerious', 'testWatchmanTeamLeadOne', 'testWatchmanSeriousUndo', 'testWatchmanAtUserScript', 'testWatchmanSched', 'testWatchmanOffice', 'testWatchmanOwnCron', 'testWatchmanFlow', 'testWatchmanFlowPull', 'testWatchmanFlowGone', 'testWatchmanFlowFiles', 'testWatchmanPosture', 'testWatchmanPrivilegedStopped', 'testWatchmanSnaps', 'testWatchmanHost', 'testWatchmanStartFiles', 'testWatchmanGateway', 'testWatchmanNight', 'testWatchmanBoot', 'testNightUi', 'testJobGuard', 'testComposeBuilds', 'testUnraidPath', 'testExclusive', 'testWatchmanGoLines', 'testWatchmanFlowSources', 'testWatchmanNetMikrotikBook', 'testAdvisorMikrotikGuide', 'testDashboardJobs', 'testBackupKopiaOrphans', 'testBackupOldSourcesPage', 'testKopiaEmptied', 'testKopiaEmptiedCache', 'testBackupFutureFiles', 'testKopiaLockGuard', 'testBackup74Polish', 'testBackupAppShare', 'testSetupLeftUnsaved', 'testTipNeverKept', 'testSilentControlsMore', 'testBackupAsleepNoMust', 'testSetupUnknownKey', 'testBackupVolumeCache', 'testBackupGonePackage', 'testBackupMovedPackage', 'testSetupApplyHonest', 'testSetupViaShare', 'testSetupTravelPicture', 'testBackupTruthProtection', 'testBackupTruthShares', 'testBackupResults', 'testRestoreTruthChips', 'testSetupOwnDatasetApply', 'testBackupNcOpen', 'testBackupPausedStopped', 'testSetupSearch', 'testBackupPlaceVerdict', 'testWatchmanFlowGuess', 'testWatchmanGuessMore', 'testBackupLastRunEnded', 'testOffsiteReach', 'testDockerSilent', 'testKopiaHang', 'testKopiaWatch', 'testWatchmanHold', 'testBackupBatchH', 'testBackupRetention',
                       'testWhereAfterWatchman', 'testWhereVmStop', 'testWhereVmMigratable', 'testWhereTunables', 'testBackupSparse', 'testWhereTakeOver', 'testWhereDesk', 'testWhereProtectionTruth', 'testWhereCronTruth', 'testWhereMoverAdvice', 'testSpace', 'testWhereMap', 'testCleanupSizesUnknown', 'testArrayStoppedDataDir', 'testWhereBuilding', 'testCleanupTick', 'testCleanupJobCap', 'testCleanupJobSameResult', 'testStaffMerged', 'testStaffOrder', 'testHireWith', 'testHireNeeds', 'testMovedDesk', 'testMigrateJackId', 'testMigrateMediaCache', 'testMigrateWakes', 'testSupporter', 'testLeftovers', 'testOfficeLanguage', 'testThemeSwitch', 'testSizeSwitch', 'testApiLook', 'testLookPage', 'testLookOldRun', 'testUpdateNotice', 'testReportDialog', 'testSearchPlaces', 'testSearchItems', 'testSearchGuides', 'testApiGzip', 'testFlashDownload', 'testWatchmanApiDoor', 'testCaretakerApi', 'testCaretakerNetworks', 'testSetupMessages', 'testDriftCodes', 'testIconStacks', 'testPartnerPairing', 'testPartnerUsonetSimple', 'testPartnerAddress', 'testPartnerWatch', 'testPartnerGone', 'testPartnerRelease', 'testPartnerUnits', 'testPartnerTolerant', 'testMigrate', 'testBackupReplan', 'testBackupPairsReplan', 'testUnraidTested', 'testCronBack', 'testPlgGuard', 'testCleanEnv', 'testPlgInstall', 'testWatchmanRoundWait', 'testPlgRemove', 'testBackupLetGo', 'testBackupAbortAsked', 'testJackSetupFresh', 'testApiGetOffline', 'testSupporterList', 'testReportDialogImages', 'testReportDialogDiagnostics', 'testReportDialogOwnWords', 'testReportDialogDesk',
                       'testRestoreReviewPaths', 'testRestoreSharesTick', 'testBackupSharesTick', 'testBackupRunEnded', 'testRestoreGapsPage', 'testRestoreGapsAgent', 'testRestoreGapsSwap', 'testRestoreShareUnlisted', 'testRestoreGapsLibvirt', 'testRestoreReviewJob', 'testRestoreReviewForeign', 'testRestoreReviewPeek',
                       'testFlockShfs', 'testBackupOneMinute', 'testStrictSettings', 'testRestoreClientEcho', 'testWatchBookView', 'testWatchFilter', 'testWatchBookNoteSome', 'testWatchmanAtPlugin', 'testWatchmanAtLeft', 'testWatchmanBootNoise', 'testWatchmanAtOnce', 'testWatchmanAtTold', 'testWatchmanAtWhat', 'testParityWhy', 'testCleanupVolumes', 'testHiddenStoreroom', 'testFilterWords', 'testFilterBar', 'testOfficeJobScheduleNext', 'testBackupTiles', 'testBackupPartnerEta', 'testJackLastRunDuringRun', 'testJackListLost', 'testJackPoolTileBudget', 'testJackThemes', 'testSnapPoolSplit', 'testTruthRestPages', 'testSnapArrayDisks', 'testTilesMediaPages', 'testCleanupInUseLocked', 'testCleanupOrphanDatasets', 'testPlaceReadersNoSettings', 'testPlaceNewServer', 'testCleanupSnapOnly', 'testCleanupSnapKept', 'testCleanupDrillCopies', 'testStaleShares', 'testSkipPlaces', 'testCleanupSkipGreeting', 'testCleanupTiles', 'testRestoreTiles', 'testTilesConvention', 'testSections', 'testLights', 'testDeskPages', 'testScheduleTile', 'testTourSchedules', 'testUsoNetPin', 'testUsoNetRule', 'testUsoNetStatus', 'testFanboyLook'],
@@ -79517,7 +79641,7 @@ $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlan
                        'testFanboyDashTile', 'testFanboyDashSource', 'testFanboyDashSetting', 'testFanboyDashHistory', 'testFanboyDashFans', 'testFanboyDashCards', 'testFanboyDashAsleep', 'testFanboyDashSplitter', 'testFanboyDashDefault', 'testFanboyDashCpuRest', 'testFanboyZoneSources', 'testFanboyCpuOwnWheel', 'testFanboySetupWaits', 'testFanboySetupPlaces', 'testFanboyArtClipped', 'testFanboySetupFlow', 'testFanboyEmptyOutput', 'testFanboyZonesDraft', 'testFanboyWarmOverride', 'testFanboyStartWait', 'testFanboyKindGoal',
                        'testFanboyLookReverse', 'testFanboyLookDash', 'testFanboyLookKeys', 'testFanboyLookGap', 'testFanboyLookTipAir', 'testFanboyZoneStacks', 'testFanboyChipTable', 'testFanboyChipRead', 'testFanboyChipState', 'testFanboyChipReport', 'testFanboyChipRisk', 'testFanboyNoFanChip', 'testFanboyTempsMissing', 'testFanboyDoctor', 'testFanboyUsbStick', 'testFanboyCurveFloorKinds', 'testFanboyCurvePush'],
           'alwayson' => ['testAlwaysOnStopWhy', 'testAlwaysOnBackCheck', 'testAlwaysOnMissedRuns', 'testAlwaysOnHoldBarred', 'testAlwaysOnHoldJudge', 'testAlwaysOnHoldLook', 'testAlwaysOnMirror', 'testAlwaysOnAgentKeeps', 'testAlwaysOnRamJob', 'testAlwaysOnControlRam', 'testAlwaysOnControlProc', 'testAlwaysOnSaveReachesControl', 'testAlwaysOnLaunch', 'testAlwaysOnReleaseSteps', 'testAlwaysOnNight', 'testAlwaysOnHandBack', 'testAlwaysOnUnknown', 'testAlwaysOnThroughStop', 'testAlwaysOnBoot', 'testAlwaysOnStoppedView'],
-          'parts' => ['testPartsFaults', 'testPartsNotStopped', 'testPartsLoss', 'testPartsKept', 'testPartsWhole', 'testPartsVmOff', 'testPartsTaken', 'testPartsInstead', 'testPartsRoot', 'testPartsCopyStays', 'testPartsDoubt', 'testPartsSleep', 'testPartsCopy', 'testPartsAccept', 'testPartsSetup', 'testPartsOffice', 'testPartsUnheld', 'testPartsNet', 'testPartsFortyNights'],
+          'parts' => ['testPartsFaults', 'testPartsNotStopped', 'testPartsLoss', 'testPartsKept', 'testPartsWhole', 'testPartsVmOff', 'testPartsTaken', 'testPartsInstead', 'testPartsRoot', 'testPartsCopyStays', 'testPartsCover', 'testPartsDoubt', 'testPartsSleep', 'testPartsCopy', 'testPartsAccept', 'testPartsSetup', 'testPartsOffice', 'testPartsUnheld', 'testPartsNet', 'testPartsFortyNights'],
           'tools' => ['testReleaseHashes', 'testReleaseState', 'testReleaseClicksRetry', 'testReleaseGdbAssets', 'testScenarioToolsSafe', 'testScenarioAsides', 'testScenarioUndoIds', 'testScenarioPoolFull']];
 // php tests/run.php [<part>|<test> …] — no name: everything; else every named part and test, each once, in the order of
 // $parts (a part names its tests); one sum at the end. A name nobody knows: said, exit 2, nothing run.

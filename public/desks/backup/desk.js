@@ -2588,9 +2588,10 @@ async function heldAccept() {
 
 /** Engine 2.87: the parts that aren't there and what isn't backed up because of them (agent backupPartsHeld()) - an older agent: none */
 const partsHeld = () => (state && Array.isArray(state.parts_held) ? state.parts_held : []);
-// a dataset locked or not mounted can be a copy the user leaves so: the way out is the button beside it (none for the backup place's own)
-const partText = (h) => [T('warn_code.part_' + h.why, { sources: h.sources.join(', ') || h.name, part: h.name }),
-  h.accept && (h.why === 'locked' || h.why === 'unmounted') ? T('parts.copy') : ''].filter(Boolean).join(' ');
+// a dataset locked or not mounted can be a copy the user leaves so, one with another on top (1.99.6) may be meant to be replaced by
+// it: the way out is the button beside it (none for the backup place's own)
+const partText = (h) => [T('warn_code.part_' + h.why, { sources: h.sources.join(', ') || h.name, part: h.name, ...(h.why === 'covered' ? { over: h.over || '?' } : {}) }),
+  h.accept && (h.why === 'locked' || h.why === 'unmounted') ? T('parts.copy') : h.accept && h.why === 'covered' ? T('parts.copy_covered') : ''].filter(Boolean).join(' ');
 /** The last good backup of what is held (agent: good [oldest, newest], null when one isn't known) - one date, or between two */
 const partLast = (h) => {
   if (!Array.isArray(h.good) || !(h.good[0] > 0)) return '';
@@ -2629,7 +2630,7 @@ async function partAccept(key) {
   if (!h) { render(); return; }
   const d = Office.dialog({
     title: T(h.why === 'new' ? 'parts.accept_title_new' : 'parts.accept_title', { name: h.name }),
-    body: el('p', '', T(key.startsWith('ds:') ? 'parts.accept_text_ds' : h.why === 'new' ? 'parts.accept_text_new' : 'parts.accept_text', { name: h.name, sources: h.sources.join(', ') || h.name })),
+    body: el('p', '', T(h.why === 'covered' ? 'parts.accept_text_covered' : key.startsWith('ds:') ? 'parts.accept_text_ds' : h.why === 'new' ? 'parts.accept_text_new' : 'parts.accept_text', { name: h.name, sources: h.sources.join(', ') || h.name })),
     buttons: [
       { text: Office.t('common.cancel') },
       { text: T('parts.accept_go'), kind: 'danger', act: async () => {
