@@ -745,7 +745,8 @@ function testNewServerFormer(): void
         [$f['host'] ?? null, $f['run'] ?? null, $f['keys']['app|db|kopia'] ?? null, $f['keys']['app|db|folder'] ?? null, $f['keys']['share|appdata|mode'] ?? null,
          $f['keys']['share|Fotos Ärger|mode'] ?? null, $f['keys']['docker|known'] ?? null, $f['keys']['zfs|retention'] ?? null, $f['keys']['kopia|identity'] ?? null]);
     $run(['interface' => 1, 'kind' => 'server', 'run' => '20261209-0502', 'host' => '../evil host']);
-    same('former: a host name not in a name\'s shape is not taken', null, backupFormer($spots)['host'] ?? 'x');
+    $odd = backupFormer($spots);
+    same('former: a host name not in a name\'s shape is not taken', [true, null], [is_array($odd) && array_key_exists('host', $odd), $odd['host'] ?? null]);
     $refused = [];
     foreach (['another interface' => ['interface' => 2, 'kind' => 'server', 'run' => '20261209-0502'], 'another kind' => ['interface' => 1, 'kind' => 'app', 'run' => '20261209-0502'],
               'no run' => ['interface' => 1, 'kind' => 'server', 'run' => 'yesterday'], 'not JSON' => null] as $what => $r) {
@@ -807,7 +808,7 @@ const el = (tag, cls, text) => ({ tag, className: cls || '', textContent: text =
 let dialog = null;
 globalThis.Office = { scope: () => T, t: T, el, fmt: { size: (b) => b + ' B', relative: () => 'now', date: (t) => 'D' + t, duration: (s) => s + ' s' },
   desk: () => {}, places: () => {}, placesFrom: () => {}, placesTook: () => {}, selbar: () => {}, has: () => false, store: () => null, storeJson: () => null, agent: { running: true },
-  dialog: (o) => { dialog = o; return o; } };
+  dialog: (o) => { dialog = { ...o, buttons: (o.buttons || []).map((x) => ({ ...x, textContent: x.text, focus() {} })) }; return dialog; } };
 (0, eval)(fs.readFileSync(process.argv[2], 'utf8'));
 const b = OFFICE_DESK_TESTS.backup;
 const S = b.setup;
@@ -856,7 +857,7 @@ JS);
     $fm = $r['former'];
     same('former: the app and the VM that went offsite there go offsite again, with their folders; a new app stays local',
         [2, 1, 2, ['yes', ['appdata/db']], ['yes', ['domains/Win 11']]],
-        [$fm['levels']['app:db'] ?? null, $fm['levels']['app:web'] ?? null, $fm['levels']['vm:Win 11'] ?? null, $fm['db'], $fm['vm']]);
+        [$fm['levels']['app:ct:db'] ?? null, $fm['levels']['app:ct:web'] ?? null, $fm['levels']['vm:Win 11'] ?? null, $fm['db'], $fm['vm']]);
     same('former: the shares as there (appdata raised by its app, as on any server), its retention, the flash, the place offsite',
         [['kopia', 'kopia', 'kopia', 'off'], '14 8 6', 'tar'], [$fm['modes'], $fm['retention'], $fm['flash']]);
     same('former: the old sources the setup takes over are never «old», never offered for deleting; a gone share\'s source stays listed', [['Fotos Ärger'], false],
@@ -868,9 +869,9 @@ JS);
     same('former: … said under the proposal; Kopia connected as another user@host: a warning', [1, 'role', true,
         ['callout warn', 'setup.former.identity {"name":"OldBox","was":"root@kopia","now":"root@newbox"}']],
         [count($r['notes']), $r['notes'][0][0] ?? null, str_starts_with($r['notes'][0][1] ?? '', 'setup.former.gone {"name":"OldBox","list":"setup.former.gone_share'), $r['identity'][1] ?? null]);
-    same('former: without the old settings the proposal stays local - nothing offsite unasked', [1, 1, 1], [$r['bare']['levels']['app:db'], $r['bare']['levels']['app:web'], $r['bare']['levels']['vm:Win 11']]);
+    same('former: without the old settings the proposal stays local - nothing offsite unasked', [1, 1, 1], [$r['bare']['levels']['app:ct:db'] ?? null, $r['bare']['levels']['app:ct:web'] ?? null, $r['bare']['levels']['vm:Win 11']]);
     same('former: … and the old sources are listed as before', ['db', 'Win 11', 'UnraidSecretaryOffice', 'Fotos Ärger'], $r['bare']['old']);
-    same('app share: set up here, «local + offsite» at an app keeps its folder in its own source (one app in appdata)', [2, ['yes', ['appdata/db']], true], [$r['set']['levels']['app:db'], $r['set']['db'], $r['set']['offered']]);
+    same('app share: set up here, «local + offsite» at an app keeps its folder in its own source (one app in appdata)', [2, ['yes', ['appdata/db']], true], [$r['set']['levels']['app:ct:db'] ?? null, $r['set']['db'], $r['set']['offered']]);
     same('item chip: an app\'s own source without a folder is «package offsite»; with one, or a VM, «offsite»',
         [['item.chip_pkg {"when":"now"}', 'item.chip_hint_pkg {"path":".apps/db"}'], ['item.chip {"when":"now"}', 'item.chip_hint {"path":".apps/db"}'],
          ['item.chip_never_pkg', 'item.chip_hint_pkg {"path":".apps/db"}'], ['item.chip {"when":"now"}', 'item.chip_hint {"path":".vms/v"}']], $r['chips']);
@@ -940,7 +941,9 @@ const fs = require('fs');
 globalThis.OFFICE_DESK_TESTS = {};
 const T = (k, p) => k + (p ? ' ' + JSON.stringify(p) : '');
 const desks = new Map([['backup', { id: 'backup' }], ['restore', { id: 'restore', with: 'backup' }]]);
-globalThis.Office = { scope: () => T, t: T, el: () => ({}), desks, has: () => false, desk: () => {}, places: () => {}, placesFrom: () => {}, agent: { running: true } };
+globalThis.document = { currentScript: null };
+const any = new Proxy(function () {}, { get: (t, k) => (k === Symbol.toPrimitive ? () => '' : any), apply: () => any });
+globalThis.Office = new Proxy({ scope: () => T, t: T, el: () => ({}), desks, has: () => false, agent: { running: true } }, { get: (t, k) => (k in t ? t[k] : any) });
 (0, eval)(fs.readFileSync(process.argv[2], 'utf8'));
 const c = OFFICE_DESK_TESTS.caretaker;
 const of = (params) => {
