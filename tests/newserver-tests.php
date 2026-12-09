@@ -791,7 +791,8 @@ const db = () => S.model.apps.find((a) => a.name === 'db');
 S.plan = read(3);
 b.setupDraftFromPlan();
 out.mine = b.setupSplit().mine;
-out.setFolder = S.draft['app|db|folder'] ?? null;
+out.setFolder = S.draft['app|db|folder'] ?? [];
+out.setShare = S.draft['share|appdata|mode'];
 // the tester's new server: the app at «local», its box «also back up appdata» shown ticked (appdata goes as far)
 S.plan = read(4);
 b.setupDraftFromPlan();
@@ -805,7 +806,8 @@ out.offered = b.orphansOffered(b.oldSources(S.plan));
 // the delete dialog after the first Apply: copies older than this server's first run apart, said plainly
 S.plan.have_settings = true;
 b.setState({ first_run: Date.parse('2026-12-09T05:05:00Z') / 1000 });
-b.orphansPick({ started: 1, sources: S.plan.kopia.sources.map((o) => ({ ...o })) });
+const gone = { state: 'orphan', source: 'root@kopia:/uso/old', path: '/uso/old', kind: 'share', name: 'old', why: 'gone', snapshots: 1, bytes: 1, newest: '2026-12-10T03:00:00Z' };
+b.orphansPick({ started: 1, sources: [...S.plan.kopia.sources.map((o) => ({ ...o })), gone] });
 out.dialog = dialog.body.children.map((n) => (n.className === 'bk-orphans-list' ? 'list:' + n.children.map((l) => l.title).join(',') : n.className + ':' + n.textContent.split(' ')[0]));
 b.setState({ first_run: null });
 b.orphansPick({ started: 2, sources: S.plan.kopia.sources.map((o) => ({ ...o })) });
@@ -823,14 +825,14 @@ JS);
         exec('rm -rf ' . escapeshellarg($tmp));
         return;
     }
-    same('set up with two apps in appdata: opened, no proposal of mine - nothing about the app\'s folder or appdata', [[], null], [$r['mine'], $r['setFolder']]);
+    same('set up with two apps in appdata: opened, no proposal of mine - no folder line for the app, appdata as it was', [[], [], 'snapshot'], [$r['mine'], $r['setFolder'], $r['setShare']]);
     same('«local + offsite» at an app: the box «also back up appdata» it showed ticked stays ticked, appdata follows it offsite',
         [[1, true], [2, true, 'kopia', 'yes']], [$r['before'], $r['after']]);
     same('old sources: appdata offsite again (taken over) is never old; the app web left local is; no deleting before this server\'s first Apply',
         [['web'], false], [$r['old'], $r['offered']]);
-    same('delete dialog: a copy older than this server\'s first run apart, said plainly first; a newer one as before',
+    same('delete dialog: a copy older than this server\'s first run apart, said plainly first; a newer one as before; appdata offsite again not at all',
         ['p:setup.orphans.intro', 'bk-orphans-head:setup.orphans.before_head', 'callout warn:setup.orphans.before_warn', 'list:root@kopia:/uso/.apps/web',
-         'bk-orphans-head:setup.orphans.offsite_head', 'callout warn:setup.orphans.offsite_warn', 'list:root@kopia:/uso/appdata', 'callout warn:setup.orphans.warn'],
+         'bk-orphans-head:setup.orphans.gone_head', 'list:root@kopia:/uso/old', 'callout warn:setup.orphans.warn'],
         array_values(array_map(fn ($x) => str_starts_with($x, ':') ? 'p' . $x : $x, $r['dialog'])));
     check('delete dialog: … the first run not known (a long history): no such part', !preg_grep('/before_head/', $r['dialogUnknown']), json_encode($r['dialogUnknown']));
     same('item chip: an app\'s own source without a folder is «package offsite»; with one, or a VM, «offsite»',
@@ -857,6 +859,21 @@ function testNewServerAfterRun(): void
         && str_contains($src, "'own' => true, 'covers' => \$covers, 'holds' => \$holds,"));
     $paths = (string) file_get_contents(OFFICE_DIR . '/agent/desks/restore-paths.php');
     check('own source: its package\'s versions come from it whatever it holds', str_contains($paths, "['all', 'some', 'package']"));
+    $rdesk = (string) file_get_contents(OFFICE_WEB . '/desks/restore/desk.js');
+    check('own source: «Restore…» for it whatever it holds (4051377a); its folders named where it holds some',
+        str_contains($rdesk, "if (kopia().restore && (s.own || s.covers !== 'package')) {") && str_contains($rdesk, "x.covers === 'some' ? 'kg.own_note_some'")
+        && str_contains($rdesk, "some ? 'some' :"));
+    $bad = [];
+    foreach (['en', 'de', 'it', 'fr', 'es'] as $lang) {
+        $l = json_decode((string) file_get_contents(OFFICE_WEB . "/desks/restore/lang/$lang.json"), true);
+        foreach (['kp.covers_own_package', 'chip.kopia_hint_own_package', 'kg.own_note_package'] as $k) {
+            if (preg_match('/not all|nicht alle|non tutte|pas tous|no todas/u', (string) ($l[$k] ?? ''))) { $bad[] = "$lang $k"; }
+        }
+        foreach (['kp.covers_some', 'chip.kopia_hint_some', 'kg.own_note_some'] as $k) {
+            if (!str_contains((string) ($l[$k] ?? ''), '{list}')) { $bad[] = "$lang $k"; }
+        }
+    }
+    same('own source: only its package is never «not all its folders»; some of them are named ({list}), in every language', [], $bad);
 
     // his look after a run or an Apply: only marked outdated in the tick, the page's next look takes it anew
     $tmp = hardeningTmp('afterrun');
@@ -886,14 +903,14 @@ function testNewServerAfterRun(): void
     $a[] = $ticks(331, 370);
     $fresh(3);
     $asleep = true;
-    file_put_contents("$tmp/ub/state/last-run.json", '{"finished":2}');
+    file_put_contents("$tmp/ub/state/last-run.json", '{"finished":22}');      // another size: the same second, the same inode
     $a[] = $ticks(371, 430);
     $asleep = false;
     $a[] = $ticks(431, 470);
     $fresh(4);
     $hired = false;
     file_put_contents("$tmp/staff.json", '{"hired":[]}');
-    file_put_contents("$tmp/ub/state/last-run.json", '{"finished":3}');
+    file_put_contents("$tmp/ub/state/last-run.json", '{"finished":333}');
     $a[] = $ticks(471, 530);
     same('after a run: nothing changes - none; a run ended - marked once within 30 s, outdated, never twice; the setup applying - none until its lock is free; '
         . 'the disk asleep - none, awake - marked; not hired - none',
