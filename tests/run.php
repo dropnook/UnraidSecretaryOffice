@@ -10568,7 +10568,7 @@ SH);
     $mark = fn () => json_decode((string) @file_get_contents("$tmp/data/unraid-backup/state/layout-rules.json"), true) ?: [];
     $m = $mark();
     same('layout rules (M2): the first look finds the user\'s rules in another layout\'s shape only - a lasting mark: the source, the rules as written, when; the source counts as looked at',
-        [['share:domains'], [['share:domains', 'share', 'domains', ['/USO-Test-Server/', '/Unraid-Test-3/', '/lost+found/'], '20261207-0100', true]], '2.87'],
+        [['share:domains'], [['share:domains', 'share', 'domains', ['/USO-Test-Server/', '/Unraid-Test-3/', '/lost+found/'], '20261207-0100', true]], '2.87.1'],
         [$m['seen'] ?? null, array_map(fn ($x) => [$x['source'], $x['kind'], $x['name'], $x['rules'], $x['run'], is_int($x['time'] ?? null)], $m['not_in_force'] ?? []), $m['version'] ?? null]);
     check('layout rules (M2): … and one warning in plain words, with a code the office says (the share, the rules)',
         substr_count($out, 'WARNING:') === 1 && str_contains($out, "WARNING: Kopia: the rules that leave folders of 'domains' out were not in force for how it is put together now (/USO-Test-Server/ /Unraid-Test-3/ /lost+found/)")
@@ -11537,7 +11537,7 @@ SH);
     $st = json_decode((string) @file_get_contents("$st0/new-local.json"), true);
     $ks = json_decode((string) @file_get_contents("$st0/kept-local.json"), true);
     same('kept (2.38): state - new-local.json only the new app\'s folder; kept-local.json the local app\'s two with their rules',
-        [[['appdata', 'newappdir']], [['appdata', 'locnew', ['/locnew/']], ['appdata', 'locold', ['/locold/']]], '2.87'],
+        [[['appdata', 'newappdir']], [['appdata', 'locnew', ['/locnew/']], ['appdata', 'locold', ['/locold/']]], '2.87.1'],
         [array_map(fn ($f) => [$f['share'], $f['folder']], $st['folders'] ?? []), array_map(fn ($f) => [$f['share'], $f['folder'], $f['rules']], $ks['folders'] ?? []), $ks['version'] ?? null]);
     $notes = (string) @file_get_contents("$tmp/fake/notify.log");
     check('kept (2.38): one notification - only the new app\'s folder', substr_count($notes, "\n") === 1 && str_contains($notes, 'appdata/newappdir') && !str_contains($notes, 'locnew') && !str_contains($notes, 'locold'), $notes);
@@ -11647,7 +11647,7 @@ SH);
     $sh("$runK CFG[app|loc|kopia]=yes; drift_check_new_local; new_local_run");
     $hj = json_decode((string) @file_get_contents("$st0/new-healed.json"), true);
     same('healing (2.86.1): the rules an earlier run left behind on folders that go to Kopia are taken away - only those; the share noted, the log says which',
-        ['exec -u 0 kopia kopia --no-progress policy set root@kopia:/uso/appdata --remove-ignore /b/ --remove-ignore /locold/', ['appdata'], '2.87', 1],
+        ['exec -u 0 kopia kopia --no-progress policy set root@kopia:/uso/appdata --remove-ignore /b/ --remove-ignore /locold/', ['appdata'], '2.87.1', 1],
         [$calls(), $hj['shares'] ?? null, $hj['version'] ?? null,
          preg_match('#an earlier run left behind.*: /b/ /locold/$#m', (string) @file_get_contents("$tmp/run.log"))], (string) @file_get_contents("$tmp/run.log"));
     $sh("$runK CFG[app|loc|kopia]=yes; drift_check_new_local; new_local_run");
@@ -13775,9 +13775,9 @@ function testDataTrust(): void
         [$e1, $e2, str_contains($err1, "REFUSED: $tmp/nobody is not root's own"), str_contains($err2, 'REFUSED'),
          array_values(array_diff(scandir("$tmp/nobody"), ['.', '..'])), str_contains((string) @file_get_contents("$tmp/notified"), 'alert')]);
     $ver = fn (string $f) => preg_match('/Version (\d+(?:\.\d+)+)/', (string) file_get_contents(OFFICE_DIR . "/backup/$f"), $m) ? $m[1] : null;
-    same('data trust: the engine\'s version 2.87 everywhere it is named', ['2.87', '2.87', true, true],
-        [$ver('backup.sh'), $ver('setup.sh'), str_contains((string) file_get_contents($lib), 'UB_VERSION="2.87"'),
-         str_contains((string) file_get_contents(OFFICE_DIR . '/backup/README.md'), '- **2.87** –')]);
+    same('data trust: the engine\'s version 2.87.1 everywhere it is named', ['2.87.1', '2.87.1', true, true],
+        [$ver('backup.sh'), $ver('setup.sh'), str_contains((string) file_get_contents($lib), 'UB_VERSION="2.87.1"'),
+         str_contains((string) file_get_contents(OFFICE_DIR . '/backup/README.md'), '- **2.87.1** –')]);
     // 2.81 (B42): a run with settings.ini gone ends with a code the office says in its own words - never the script's name
     $gone = $mk('nosettings', 0700);
     @unlink("$tmp/notified");
@@ -15842,7 +15842,7 @@ SH);
 
     // --- --about keeps interface 1
     $about = json_decode((string) shell_exec('bash -c ' . escapeshellarg("$env; bash " . escapeshellarg(OFFICE_DIR . '/backup/backup.sh') . ' --about')), true) ?: [];
-    same('partner phase: --about - interface 1, version 2.87', [1, '2.87'], [$about['interface'] ?? null, $about['version'] ?? null]);
+    same('partner phase: --about - interface 1, version 2.87.1', [1, '2.87.1'], [$about['interface'] ?? null, $about['version'] ?? null]);
 
     // --- setup.sh: the plan lists the partners (from the Team Lead's pairs; never connects) and per unit whether it can travel
     $settings(0);
@@ -16712,7 +16712,7 @@ SH);
         [['UnraidSecretaryOffice' => 'ok:', 'app:c2' => 'skipped:asleep', 'appdata' => 'ok:', 'media' => 'skipped:asleep'], ['share:appdata' => 'skipped:unreachable', 'share:media' => 'skipped:asleep']],
         [$kr, $pr], json_encode($res));
     same('asleep skip 2.80: results.json - v 1, the engine, this run; a good upload\'s good is its time, a skipped one has none yet',
-        [1, '2.87', $s['run'] ?? null, $res['kopia']['appdata']['time'] ?? -1, 0],
+        [1, '2.87.1', $s['run'] ?? null, $res['kopia']['appdata']['time'] ?? -1, 0],
         [$res['v'] ?? null, $res['engine'] ?? null, $res['run'] ?? null, $res['kopia']['appdata']['good'] ?? null, $res['kopia']['media']['good'] ?? null]);
     check('asleep skip: the log - one line for the pool', str_contains($l, 'ZFS hazel: asleep - left out this run (asleep_pools = skip)') && substr_count($l, 'ZFS hazel: asleep - left out') === 1, $l);
     check('asleep skip: last-run asleep=4, history asleep.units 4', str_contains((string) @file_get_contents("$data/state/last-run"), "asleep=4\n") && ($lastHistory()['asleep']['units'] ?? null) === 4);
@@ -16789,7 +16789,7 @@ SH);
 
     // --- --about keeps interface 1
     $about = json_decode((string) shell_exec('bash -c ' . escapeshellarg("$env; bash " . escapeshellarg(OFFICE_DIR . '/backup/backup.sh') . ' --about')), true) ?: [];
-    same('asleep: --about - interface 1, version 2.87', [1, '2.87'], [$about['interface'] ?? null, $about['version'] ?? null]);
+    same('asleep: --about - interface 1, version 2.87.1', [1, '2.87.1'], [$about['interface'] ?? null, $about['version'] ?? null]);
 
     // --- setup.sh: the plan carries the key and what sleeps right now; Apply writes the key
     $setup = fn (string $args) => (string) shell_exec('bash -c ' . escapeshellarg("$env UB_SIZE_TIMEOUT=0 UB_EXPLAIN=0; bash " . escapeshellarg(OFFICE_DIR . '/backup/setup.sh') . " $args </dev/null") . ' 2>&1');
@@ -69556,6 +69556,18 @@ function testJackShareDataset(): void
     same('share root (ZFS): a plain folder already there — used as it is (said), never rebuilt', [true, ['cache/Filme']], [$root('Docs'), $calls()]);
     check('share root (ZFS): … said in the log', str_contains((string) file_get_contents("$sr/log.txt"), "Share-Wurzel $sr/cache/Docs ist auf dem ZFS-Pool ein normaler Ordner"));
 
+    // such a folder has no snapshots as the share's own dataset has, but the backup has it (the engine takes the pool's dataset, testPartsRoot): Jack speaks only of his snapshots, never of the backups
+    $said = [];
+    foreach (['en', 'de', 'it', 'fr', 'es'] as $l) {
+        $t = langFile(OFFICE_WEB . "/desks/jack/lang/$l.json");
+        foreach (['root_plain_tip', 'disk_plain_tip', 'check.share_dataset_how'] as $k) {
+            if (preg_match('/\bBackups(i|y)\b/', (string) $t[$k]) || preg_match('/\b(and backups|und Backups|e nei backup|et les sauvegardes|(y|ni en) las copias)\b/', (string) $t[$k])) {
+                $said[] = "$l $k";
+            }
+        }
+    }
+    same('share dataset: a plain folder is never said to be missing from the backups, nor are the backups his topic', [], $said);
+
     // his page and the Team Lead: «made at the next run» is no fault; a plain folder is a warning with the way to fix it by hand
     $js = (string) file_get_contents(dirname(__DIR__) . '/public/desks/jack/desk.js');
     check('share dataset: his page — «made at the next run» quiet, «not its own dataset» a warning, both counted right',
@@ -74219,7 +74231,7 @@ function testBackupResults(): void
     $local = json_encode([['key' => 'share:appdata', 'result' => 'ok', 'code' => ''], ['key' => 'share:media', 'result' => 'skipped', 'code' => 'asleep']]);
     [$out, $r] = $run($c, $local);
     $pick = fn (?array $e) => $e === null ? null : [$e['result'], $e['code'], $e['time'], $e['good']];
-    same('results 2.80: written - v 1, the engine, the run that wrote it', ['rc=0', 1, '2.87', '20261003-0100', true], [$out, $r['v'] ?? null, $r['engine'] ?? null, $r['run'] ?? null, is_int($r['updated'] ?? null)]);
+    same('results 2.80: written - v 1, the engine, the run that wrote it', ['rc=0', 1, '2.87.1', '20261003-0100', true], [$out, $r['v'] ?? null, $r['engine'] ?? null, $r['run'] ?? null, is_int($r['updated'] ?? null)]);
     same('results 2.80: none yet - the history folded in first: appdata\'s Kopia failed in B, its newest good copy A\'s; the skipped run nothing',
         [['failed', '', 1990, 990], ['ok', '', 995, 995]], [$pick($r['kopia']['appdata'] ?? null), $pick($r['kopia']['app:Emby'] ?? null)]);
     same('results 2.80: this run - docs uploaded, media skipped asleep, films skipped by the array stop (no why)',
@@ -78052,6 +78064,252 @@ function testScenarioToolsSafe(): void
     check('the full run\'s plist: weekly (a Weekday in its StartCalendarInterval)', (bool) preg_match('#<key>StartCalendarInterval</key>\s*<dict>\s*<key>Weekday</key>\s*<integer>[0-7]</integer>#', $plist));
 }
 
+/**
+ * The scenario tools' own deleting (2026-12-08: base.sh --prune split «Fotos Ärger» at its blank and would have removed the share
+ * «Fotos»): the real functions in an invented tree, with an rm that refuses everything outside of it
+ */
+function testScenarioAsides(): void
+{
+    $tmp = sys_get_temp_dir() . '/uso-asides-' . getmypid();
+    $mnt = "$tmp/mnt";
+    foreach (['bin', 'home', 'mnt', 'cfg'] as $d) {
+        mkdir("$tmp/$d", 0700, true);
+    }
+    $bin = function (string $name, string $body) use ($tmp): void {
+        file_put_contents("$tmp/bin/$name", "#!/bin/bash\n$body\n");
+        chmod("$tmp/bin/$name", 0755);
+    };
+    foreach (['cat', 'grep', 'ls', 'sed', 'sort'] as $c) {
+        symlink(trim((string) shell_exec("command -v $c")), "$tmp/bin/$c");
+    }
+    $bin('rm', 'for a in "$@"; do [[ $a == -rf || $a == -- || ( $a == "$ASIDES"/?*/?* && $a != */../* ) ]] || { printf "%s\n" "$a" >>"$ASIDES.rm-outside"; exit 1; }; done; printf "%s\n" "${@: -1}" >>"$ASIDES.rm"; exec /bin/rm "$@"');
+    $bin('btrfs', 'printf "%s\n" "$*" >>"$ASIDES.btrfs"');
+    $bin('zfs', 'if [[ $1 == list ]]; then cat "$ASIDES.snaps" 2>/dev/null; else printf "%s\n" "$*" >>"$ASIDES.zfs"; fi');
+    $sh = function (string $code, array $args) use ($tmp, $mnt): array {
+        [$e, $out, $err] = run(array_merge(['env', '-i', "PATH=$tmp/bin", "HOME=$tmp/home", 'LC_ALL=C.UTF-8', "ASIDES=$mnt", 'SC=' . OFFICE_DIR . '/tools/scenarios', '/bin/bash', '-c',
+            'cd "$HOME" || exit 9; dry=$1 fails=0; shift; eval "$(sed -n "/^warn() /p; /^act() {/,/^}/p" "$SC/base.sh")"; . "$SC/asides.sh" || exit 8; ' . $code, '_'], $args), 60);
+        return [$e, $out . $err];
+    };
+    $tree = function () use ($mnt): array {
+        $l = [];
+        foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($mnt, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::SELF_FIRST) as $f) {
+            $l[] = substr((string) $f->getPathname(), strlen($mnt));
+        }
+        sort($l);
+        return $l;
+    };
+    $stamp = ['20261029-235959', '20261101-101010', '20261102-101010', '20261103-000000', '20261203-101010'];       // the first two are old
+    $old = [];
+    $make = function (string $start, string $end = '') use ($mnt, $stamp, &$old): void {
+        foreach ($stamp as $i => $s) {
+            mkdir("$mnt$start$s$end/~a b~", 0700, true);
+            file_put_contents("$mnt$start$s$end/~a b~/file", 'x');
+            if ($i < 2) {
+                $old[] = "$start$s$end";
+            }
+        }
+    };
+    $shares = ['Fotos', 'Fotos Ärger', 'it\'s "mine"', '*', ' lead', 'trail ', '$(touch hit)', 'plain'];
+    foreach ($shares as $s) {
+        mkdir("$mnt/disk1/$s", 0700, true);
+        file_put_contents("$mnt/disk1/$s/own file", 'x');
+        if ($s !== 'Fotos') {
+            $make("/disk1/$s/.uso-base-aside/");
+        }
+    }
+    $make('/cache/.uso-base-aside/');
+    mkdir("$mnt/cache/.uso-base-aside/$stamp[0]/btrfs-snap/run 1", 0700, true);
+    symlink("$mnt/disk1/Fotos", "$mnt/cache/.uso-base-aside/$stamp[0]/btrfs-snap/view");
+    $make('/cache/app data/office/data.aside-');
+    mkdir("$mnt/cache/app data/office/data");
+    $make('/cache/app data/office/data.base.aside-');
+    mkdir("$mnt/flash");
+    $make('/flash/');
+    // nothing base.sh made, though it looks like it: its names with something more, a file, links
+    $not = ["/cache/app data/office/data.aside-keep", "/cache/app data/office/data.aside-$stamp[0] copy", "/cache/app data/office/data.base.aside-$stamp[0]-mixed",
+            "/disk1/Fotos Ärger/.uso-base-aside/2026", "/disk1/Fotos Ärger/.uso-base-aside/$stamp[0] Fotos", "/disk1/plain/.uso-base-aside/$stamp[0].bak", "/flash/20261028-1010", "/flash/old"];
+    foreach ($not as $n) {
+        mkdir("$mnt$n");
+    }
+    file_put_contents("$mnt" . ($not[] = '/flash/20261001-000000'), 'a file');
+    symlink("$mnt/disk1/Fotos", "$mnt" . ($not[] = '/cache/.uso-base-aside/20261001-000000'));
+    mkdir("$mnt/disk1/linked");
+    foreach (array_slice($stamp, 0, 5) as $s) {
+        mkdir("$mnt/elsewhere/$s", 0700, true);
+        $not[] = "/disk1/linked/.uso-base-aside/$s";
+    }
+    symlink("$mnt/elsewhere", "$mnt/disk1/linked/.uso-base-aside");
+    symlink("$mnt/disk1/plain", "$mnt/cache/shortcut");
+    // a data folder aside of another profile is one of the five kinds, with its end
+    mkdir("$mnt/cache/app data/office/data.aside-20261028-101010-mixed");
+    $old[] = '/cache/app data/office/data.aside-20261028-101010-mixed';
+    $snaps = [];
+    foreach ($stamp as $s) {
+        foreach (['cache/Fotos Ärger', 'cache', 'disk2/x'] as $ds) {
+            $snaps[] = "$ds@uso-aside-$s-uso-backup-20261001-0300";
+        }
+    }
+    file_put_contents("$mnt.snaps", implode("\n", array_merge($snaps, ["cache/UnraidSecretaryOffice-partners/0a1b2c3d/share-a b@uso-aside-$stamp[0]-x", 'cache/x@uso-aside-keep', "cache/x@uso-aside-$stamp[0]", 'cache/x@uso-backup-20261001-0300'])) . "\n");
+    $args = ["$mnt/cache/app data/office/data", "$mnt/cache/app data/office/data.base", "$mnt/flash", "$mnt/cache", "$mnt/disk1"];
+    $before = $tree();
+    sort($old);
+    sort($not);
+    $said = function (string $out, string $re) use ($mnt): array {
+        preg_match_all($re, $out, $m);
+        $l = array_map(fn ($p) => str_replace($mnt, '', $p), $m[1]);
+        sort($l);
+        return $l;
+    };
+    $doomed = [];
+    foreach (array_slice($snaps, 0, 6) as $s) {
+        $doomed[] = "destroy $s";
+    }
+    sort($doomed);
+
+    [$e, $out] = $sh('asides_prune "$@"; echo "fails $fails"', array_merge(['1'], $args));
+    same('asides: the dry run names the old ones whole, and what it would refuse; nothing is touched',
+        [0, $old, $not, $before, false, false], [$e, $said($out, '/^base: would remove the old [a-z ]+? (\/.*)$/mu'), $said($out, '/^base: ! refused - (.*) is no aside of base\.sh\'s, left alone$/mu'), $tree(), is_file("$mnt.rm"), is_file("$mnt.zfs")], $out);
+    [$e, $out] = $sh('asides_prune "$@"; echo "fails $fails"', array_merge(['0'], $args));
+    $left = array_values(array_filter($before, fn ($p) => !array_filter($old, fn ($o) => $p === $o || str_starts_with($p, "$o/"))));
+    same('asides: the old ones go, whole names with blanks, quotes, «*» and umlauts; the newest three of each kind and every other file stay', [0, $left, false], [$e, $tree(), is_file("$mnt.rm-outside")], $out);
+    same('asides: … each one refused is said and counted', [$not, true], [$said($out, '/^base: ! refused - (.*) is no aside of base\.sh\'s, left alone$/mu'), str_contains($out, 'fails ' . count($not) . "\n")], $out);
+    $z = array_filter(explode("\n", (string) @file_get_contents("$mnt.zfs")));
+    sort($z);
+    same('asides: … the snapshots of the old resets, never a partner\'s nor another name; the engine\'s btrfs snapshots first', [$doomed, "subvolume delete $mnt/cache/.uso-base-aside/$stamp[0]/btrfs-snap/run 1\n"], [$z, (string) @file_get_contents("$mnt.btrfs")], $out);
+    same('asides: … and no name was run', [], array_values(array_diff(scandir("$tmp/home"), ['.', '..'])));
+    $was = $tree();
+    $wrong = [];
+    foreach ([["$mnt/disk1/Fotos", "$mnt/disk1/Fotos"], ["$mnt/disk1/Fotos", "$mnt/disk1/Fotos Ärger/.uso-base-aside/"], ["$mnt/disk1/Fotos", "$mnt/disk1/"], ["$mnt/flash/old", "$mnt/flash/"],
+              ["$mnt/cache/../flash/$stamp[4]", "$mnt/cache/../flash/"], ["$mnt/flash/$stamp[4]/", "$mnt/flash/"], ["$mnt/flash/$stamp[4]/~a b~", "$mnt/flash/"], ['', ''], ["$mnt/flash/$stamp[4]-mixed", "$mnt/flash/"], ["$mnt/flash/$stamp[4]", "$mnt/disk2/"]] as $w) {
+        [$e, $o] = $sh('aside_rm "$@"', array_merge(['0'], $w));
+        $wrong[] = [$e, str_contains($o, 'refused - ')];
+    }
+    same('asides: the one place that removes refuses every path that isn\'t exactly its start and a stamp', [array_fill(0, 10, [1, true]), $was, false], [$wrong, $tree(), is_file("$mnt.rm-outside")]);
+    $b = (string) file_get_contents(OFFICE_DIR . '/tools/scenarios/base.sh');
+    check('base.sh --prune: goes through it, with its roots one by one', str_contains($b, "    mapfile -t rs < <(roots)\n    asides_prune \"\$D\" \"\$DB\" \"\$FLASH_ASIDE\" \"\${rs[@]}\"\n"));
+    // the tools that delete never take a list of datasets, files or Kopia sources apart at blanks
+    $split = [];
+    foreach (array_merge(glob(OFFICE_DIR . '/tools/*.sh'), glob(OFFICE_DIR . '/tools/scenarios/*.sh')) as $f) {
+        $src = (string) file_get_contents($f);
+        preg_match_all('/\bfor (\w+) in \\\\?\$\(((?:ls|find|zfs list|_st_kx|grep|btrfs)\b[^\n]*)\n?((?:[^\n]*\n){0,3})/', $src, $m, PREG_SET_ORDER);
+        foreach ($m as $x) {
+            if (preg_match('/\b(rm -r?f?|zfs destroy|delete)\b/', $x[2] . $x[3])) {
+                $split[] = basename($f) . ": for $x[1] in $x[2]";
+            }
+        }
+    }
+    same('tools: no loop that deletes over the words of a list', [], $split);
+    exec('rm -rf ' . escapeshellarg($tmp));
+}
+
+/** The undo of a pairing made for a scenario: an id that isn't one never gets into a root shell there, what couldn't be removed isn't forgotten, and the rest is undone all the same */
+function testScenarioUndoIds(): void
+{
+    $tmp = sys_get_temp_dir() . '/uso-undoids-' . getmypid();
+    foreach (['bin', 'home', 'keep'] as $d) {
+        mkdir("$tmp/$d", 0700, true);
+    }
+    foreach (['bash', 'cat', 'grep', 'sed', 'touch'] as $c) {
+        symlink(trim((string) shell_exec("command -v $c")), "$tmp/bin/$c");
+    }
+    file_put_contents("$tmp/bin/rm", "#!/bin/bash\n[[ \$# == 2 && \$1 == -f && \$2 == \"\$T\"/keep/?* && \$2 != */../* ]] && exec /bin/rm \"\$@\"\nprintf 'rm %s\\n' \"\$*\" >>\"\$T/log\"; exit 1\n");
+    file_put_contents("$tmp/bin/jq", "#!/bin/bash\necho '{}'\n");
+    // zfs: the lists of USOPartner's two pools; busy: one that can't be destroyed
+    file_put_contents("$tmp/bin/zfs", <<<'SH'
+#!/bin/bash
+if [[ $1 == list ]]; then if [[ $* == *' -d 1 '* ]]; then grep -E "^${@: -1}(/[^/]+)?$" "$T/sets"; else cat "$T/sets"; fi; exit; fi
+grep -Fxq -- "${@: -1}" "$T/busy" 2>/dev/null && exit 1
+printf 'zfs %s\n' "$*" >>"$T/log"
+SH);
+    array_map(fn ($f) => chmod("$tmp/bin/$f", 0755), ['rm', 'jq', 'zfs']);
+    // the real function; what it calls in the libraries is a stand-in that notes it, the far root shell a shell here
+    $undo = function (string $file, string $fn) use ($tmp): array {
+        @unlink("$tmp/log");
+        [$e, $out, $err] = run(['env', '-i', "PATH=$tmp/bin", "HOME=$tmp/home", 'LC_ALL=C.UTF-8', "T=$tmp", "KEEP=$tmp/keep", 'SRC=' . OFFICE_DIR . "/tools/scenarios/$file", '/bin/bash', '-c', 'cd "$HOME" || exit 9
+            n() { printf "%s\n" "$*" >>"$T/log"; }; say() { printf "%s\n" "$*"; }; _st_dir() { printf %s "$KEEP"; }; pt_back() { n "pt_back $1"; }
+            pt_in() { n ssh; bash -c "$*"; }; un_peer_sh() { n "ssh $*"; bash -c "$*"; }; ask() { n "here $1"; }; un_peer_ask() { n "there $1"; }; un_peer_card() { echo true; }
+            wait_for() { n "wait $1"; }; undo_un_joined() { n left; }
+            eval "$(sed -n "/^' . $fn . '() {/,/^}/p" "$SRC")"; ' . $fn], 60);
+        return [$e, $out . $err, is_file("$tmp/log") ? file("$tmp/log", FILE_IGNORE_NEW_LINES) : []];
+    };
+    $hit = fn (): array => array_values(array_diff(scandir("$tmp/home"), ['.', '..']));
+    $put = fn (string $f, string $text) => file_put_contents("$tmp/keep/$f", "$text\n");
+    $bad = ['0a1b2c3d; touch hit', '$(touch hit)', "0a1b2c3d\ntouch hit", '0a1b2c3', '0A1B2C3D', '..', 'null'];
+    $p = ['cache/UnraidSecretaryOffice-partners/0a1b2c3d', 'tank/UnraidSecretaryOffice-partners/0a1b2c3d'];
+    file_put_contents("$tmp/sets", "cache\n$p[0]\n$p[0]/share-uso-wip-a b\ncache/UnraidSecretaryOffice-partners/ffffffff\ntank\n$p[1]\n$p[1]/share-uso-wip-c\n");
+
+    $got = [];
+    foreach ($bad as $id) {
+        $put('new', $id);
+        $put('id', 'ffffffff');
+        [$e, $out, $log] = $undo('states-partner.sh', 'undo_pt_anew');
+        $got[] = [$e, str_contains($out, 'is no partnership\'s id'), $log, is_file("$tmp/keep/new"), is_file("$tmp/keep/id"), $hit()];
+    }
+    same('undo PT-ANEW: what is no id never goes to the far root shell (no ssh at all); the files are put back, the undo fails', array_fill(0, count($bad), [1, true, ['pt_back PT-ANEW'], true, true, []]), $got);
+    $put('new', '0a1b2c3d');
+    file_put_contents("$tmp/busy", "$p[0]\n");
+    [$e, $out, $log] = $undo('states-partner.sh', 'undo_pt_anew');
+    same('undo PT-ANEW: something stays there (the first of two) - the undo fails and still knows the id', [1, ['pt_back PT-ANEW', 'ssh', "zfs destroy -r $p[0]/share-uso-wip-a b", "zfs destroy -r $p[1]/share-uso-wip-c", "zfs destroy $p[1]"], "0a1b2c3d\n", true],
+        [$e, $log, (string) @file_get_contents("$tmp/keep/new"), is_file("$tmp/keep/id")], $out);
+    unlink("$tmp/busy");
+    [$e, $out, $log] = $undo('states-partner.sh', 'undo_pt_anew');
+    $again = $undo('states-partner.sh', 'undo_pt_anew');
+    same('undo PT-ANEW: … the next one removes it and forgets the id; a third asks nothing there', [0, 'zfs destroy ' . $p[0], [false, false], [0, ['pt_back PT-ANEW']]],
+        [$e, $log[3] ?? null, [is_file("$tmp/keep/new"), is_file("$tmp/keep/id")], [$again[0], $again[2]]], $out);
+
+    $rest = ['there caretaker.usonet_leave', 'wait 120', 'left'];
+    $got = [];
+    foreach ($bad as $id) {
+        $put('un-pair.id', $id);
+        [$e, $out, $log] = $undo('states-usonet.sh', 'undo_un_paired');
+        $got[] = [$e, str_contains($out, 'is no partnership\'s id'), $log, $hit()];
+    }
+    same('undo UN-PAIRED: what is no id - nothing destroyed, no partnership ended, but both servers leave the lab\'s network; the undo fails', array_fill(0, count($bad), [1, true, $rest, []]), $got);
+    $put('un-pair.id', '0a1b2c3d');
+    [$e, $out, $log] = $undo('states-usonet.sh', 'undo_un_paired');
+    same('undo UN-PAIRED: an id - its copies there, the partnership on both sides, the network', [0, ["ssh zfs destroy -r $p[0]", "zfs destroy -r $p[0]", 'here caretaker.partner_end', 'there caretaker.partner_end', ...$rest]], [$e, $log], $out);
+    exec('rm -rf ' . escapeshellarg($tmp));
+}
+
+/** The scenarios' runner looks how full the test server's pools are before anything on it is touched (from 80 % Ms. Moverelli moves the base's young files too) */
+function testScenarioPoolFull(): void
+{
+    $tmp = sys_get_temp_dir() . '/uso-poolfull-' . getmypid();
+    $mnt = "$tmp/mnt";
+    foreach (['bin', 'home', 'mnt', 'cfg'] as $d) {
+        mkdir("$tmp/$d", 0700, true);
+    }
+    $bin = function (string $name, string $body) use ($tmp): void {
+        file_put_contents("$tmp/bin/$name", "#!/bin/bash\n$body\n");
+        chmod("$tmp/bin/$name", 0755);
+    };
+    foreach (['cat', 'sed', 'grep', 'awk', 'cut', 'tail', 'dirname', 'basename', 'date', 'mkdir', 'bash'] as $c) {
+        symlink(trim((string) shell_exec("command -v $c")), "$tmp/bin/$c");
+    }
+    // how full the pools are: cache 71 % (ZFS, all of the pool - its root dataset alone shows nothing), fast exactly 70 %, big 83 % (df), away not mounted, sick without numbers
+    foreach (['cache', 'fast', 'big', 'away', 'sick'] as $p) {
+        touch("$tmp/cfg/$p.cfg");
+    }
+    $bin('mountpoint', '[[ ${@: -1} != */away ]]');
+    $bin('zfs', 'case "$*" in "list -H -o name $ASIDES/cache") echo cache/root;; "list -Hp -o used,avail cache") printf "7100\t2900\n";; *) exit 1;; esac');
+    $bin('df', 'case "${@: -1}" in */fast) printf "Used Avail\n7000 3000\n";; */big) printf "Used Avail\n8201 1799\n";; */away) printf "Used Avail\n9900 100\n";; */cache) printf "Used Avail\n1 2900\n";; *) exit 1;; esac');
+    $full = fn (string $max): array => run(['env', '-i', "PATH=$tmp/bin", "HOME=$tmp/home", "ASIDES=$mnt", '/bin/bash', OFFICE_DIR . '/tools/scenarios/pool-full.sh', $max, "$tmp/cfg", $mnt], 30);
+    same('pool-full: the pools above the limit, the whole ZFS pool counted; one not mounted or without numbers isn\'t named', [[0, "big 83\ncache 71\n"], [0, '']], [array_slice($full('70'), 0, 2), array_slice($full('90'), 0, 2)]);
+    // run.sh before it starts: ssh answers the address and how full the pools are, nothing else
+    $bin('ssh', 'printf "%s\n" "${*: -1}" >>"$ASIDES.ssh"; case "${*: -1}" in "ip -4"*) echo 192.168.7.111;; "bash -s 70") cat >"$ASIDES.sent"; cat "$ASIDES.full"; exit "${SSH_RC:-0}";; *) exit 1;; esac');
+    $start = function (string $answer, string $rc = '0') use ($tmp, $mnt): array {
+        file_put_contents("$mnt.full", $answer);
+        file_put_contents("$mnt.ssh", '');
+        [$e, $out] = run(['env', '-i', "PATH=$tmp/bin", "HOME=$tmp/home", "ASIDES=$mnt", "SSH_RC=$rc", '/bin/bash', OFFICE_DIR . '/tools/scenarios/run.sh', 'tower', '--only', 'x'], 60);
+        return [$e, trim($out), count(file("$mnt.ssh")), is_dir("$tmp/home/Claude")];
+    };
+    same('run.sh: a pool above 70 % - not started, said which and how full, nothing else asked or made', [2, 'run: not started: on tower more than 70 % of a pool is used (big 83 %, cache 71 %) - make room first (what base.sh set aside: base.sh --prune --dry)', 2, false], $start("big 83\ncache 71\n"));
+    same('run.sh: … no answer - not started either', [4, 'run: tower: could not ask how full its pools are', 2, false], $start('', '255'));
+    same('run.sh: … room enough - it goes on (here: to the copy of the tree, which the stand-in refuses), and what it asked with is pool-full.sh',
+        [[4, 'run: could not copy the tree to tower', 3, true], true], [$start(''), file_get_contents("$mnt.sent") === file_get_contents(OFFICE_DIR . '/tools/scenarios/pool-full.sh')]);
+    exec('rm -rf ' . escapeshellarg($tmp));
+}
+
 /*
  * The office's RAM folder (2026-11-19, a user's /run full: Ms. Dustdevil's flash search wrote ~1.2 × the flash's text
  * that names /mnt into RUN_DIR — 128 MB in 0.4 s on Tower —, clJobDone() then ran out of memory and every restart under
@@ -79259,8 +79517,8 @@ $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlan
                        'testFanboyDashTile', 'testFanboyDashSource', 'testFanboyDashSetting', 'testFanboyDashHistory', 'testFanboyDashFans', 'testFanboyDashCards', 'testFanboyDashAsleep', 'testFanboyDashSplitter', 'testFanboyDashDefault', 'testFanboyDashCpuRest', 'testFanboyZoneSources', 'testFanboyCpuOwnWheel', 'testFanboySetupWaits', 'testFanboySetupPlaces', 'testFanboyArtClipped', 'testFanboySetupFlow', 'testFanboyEmptyOutput', 'testFanboyZonesDraft', 'testFanboyWarmOverride', 'testFanboyStartWait', 'testFanboyKindGoal',
                        'testFanboyLookReverse', 'testFanboyLookDash', 'testFanboyLookKeys', 'testFanboyLookGap', 'testFanboyLookTipAir', 'testFanboyZoneStacks', 'testFanboyChipTable', 'testFanboyChipRead', 'testFanboyChipState', 'testFanboyChipReport', 'testFanboyChipRisk', 'testFanboyNoFanChip', 'testFanboyTempsMissing', 'testFanboyDoctor', 'testFanboyUsbStick', 'testFanboyCurveFloorKinds', 'testFanboyCurvePush'],
           'alwayson' => ['testAlwaysOnStopWhy', 'testAlwaysOnBackCheck', 'testAlwaysOnMissedRuns', 'testAlwaysOnHoldBarred', 'testAlwaysOnHoldJudge', 'testAlwaysOnHoldLook', 'testAlwaysOnMirror', 'testAlwaysOnAgentKeeps', 'testAlwaysOnRamJob', 'testAlwaysOnControlRam', 'testAlwaysOnControlProc', 'testAlwaysOnSaveReachesControl', 'testAlwaysOnLaunch', 'testAlwaysOnReleaseSteps', 'testAlwaysOnNight', 'testAlwaysOnHandBack', 'testAlwaysOnUnknown', 'testAlwaysOnThroughStop', 'testAlwaysOnBoot', 'testAlwaysOnStoppedView'],
-          'parts' => ['testPartsFaults', 'testPartsNotStopped', 'testPartsLoss', 'testPartsKept', 'testPartsWhole', 'testPartsVmOff', 'testPartsTaken', 'testPartsInstead', 'testPartsDoubt', 'testPartsSleep', 'testPartsCopy', 'testPartsAccept', 'testPartsSetup', 'testPartsOffice', 'testPartsUnheld', 'testPartsNet', 'testPartsFortyNights'],
-          'tools' => ['testReleaseHashes', 'testReleaseState', 'testReleaseClicksRetry', 'testReleaseGdbAssets', 'testScenarioToolsSafe']];
+          'parts' => ['testPartsFaults', 'testPartsNotStopped', 'testPartsLoss', 'testPartsKept', 'testPartsWhole', 'testPartsVmOff', 'testPartsTaken', 'testPartsInstead', 'testPartsRoot', 'testPartsCopyStays', 'testPartsDoubt', 'testPartsSleep', 'testPartsCopy', 'testPartsAccept', 'testPartsSetup', 'testPartsOffice', 'testPartsUnheld', 'testPartsNet', 'testPartsFortyNights'],
+          'tools' => ['testReleaseHashes', 'testReleaseState', 'testReleaseClicksRetry', 'testReleaseGdbAssets', 'testScenarioToolsSafe', 'testScenarioAsides', 'testScenarioUndoIds', 'testScenarioPoolFull']];
 // php tests/run.php [<part>|<test> …] — no name: everything; else every named part and test, each once, in the order of
 // $parts (a part names its tests); one sum at the end. A name nobody knows: said, exit 2, nothing run.
 $only = array_values(array_unique(array_slice($argv, 1)));

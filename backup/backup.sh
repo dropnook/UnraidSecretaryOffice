@@ -1,6 +1,9 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - backup.sh                     Version 2.87 - 2026-12-08
+# unraid-backup - backup.sh                     Version 2.87.1 - 2026-12-08
+#   2.87.1 Fixed: of several shares that are plain folders in the root dataset of the same pool only the first went to Kopia, the
+#        others and the apps and VMs in them failed every night (its snapshot is mounted once now, zfs_layer_mount). The same for
+#        shares on several pools with such a folder
 #   2.87 A source (share, app, VM, backup place) of which a part isn't there tonight - a dataset locked or not mounted, a
 #        pool or disk away - is recognised before the upload (lib/parts.sh; state/parts.json, the notes of what lies where):
 #        not uploaded, not sent to a partner, its older states not thinned, its app's package left as it was, an error that
@@ -698,7 +701,7 @@ declare -A NC_DIR=()        # (2.65) container -> "<folder>\t<uid>\t<gid>\t<mode
 declare -A BTRFS_OK=()     # btrfs base -> snapshot path
 declare -A BTRFS_TRIED=()  # 2.80: btrfs base -> 1 once its snapshot was tried
 SNAPS_TAKEN="no"            # 2.80: the run took its ZFS snapshots (results_local_json: a share's local result)
-declare -A LAYER_MNT=()     # ZFS dataset -> mount point under .layers
+declare -A LAYER_MNT=()     # ZFS dataset -> its mount point in the staging area
 declare -A SHARE_MOUNTED=() # share -> single|overlay|split
 declare -A ZFS_FAILED=()    # pool -> 1
 MOUNTED="no"
@@ -1235,25 +1238,27 @@ ro_bind() { # ro_bind <source> <target>
     return 0
 }
 
-zfs_layer_mount() { # mounts <dataset>@SNAP in the staging area, prints the path
+# mounts <dataset>@SNAP in the staging area, once a run -> LAYER_MNT[dataset]. Never called in $( ): up to 2.87 it was, the mount was
+# forgotten there, and the second share that is a plain folder in the same dataset failed at it (ZFS doesn't mount it twice at one place)
+zfs_layer_mount() {
     local ds="$1" mp
-    if [[ -n "${LAYER_MNT[$ds]:-}" ]]; then printf '%s' "${LAYER_MNT[$ds]}"; return 0; fi
-    mp="$UB_STAGE/layers/${ds//\//_}"
+    [[ -n "${LAYER_MNT[$ds]:-}" ]] && return 0
+    mp="$UB_STAGE/layers/${ds//\//+}"                    # "+" is in no dataset's name: a/b_c and a_b/c never get the same place
     mkdir -p "$mp" || return 1
     mount -t zfs -o ro "$ds@$SNAP_NAME" "$mp" 2>>"$LOG_FILE" || return 1
     LAYER_MNT[$ds]="$mp"
-    printf '%s' "$mp"
 }
 
-# Path of one location of a share inside the snapshot (for overlay)
+# Path of one location of a share inside the snapshot (for overlay) -> LSP; not in $( ), see zfs_layer_mount
 loc_snap_path() { # loc_snap_path <share> <location line>
-    local s="$1" b m layer sub lp
+    local b m layer sub
+    LSP=""
     IFS='|' read -r b m layer sub <<<"$2"
     case "$m" in
-        zfs)   lp="$(zfs_layer_mount "$layer")" || return 1
-               if [[ -z "$sub" ]]; then printf '%s' "$lp"; else printf '%s' "$lp/$sub"; fi ;;
+        zfs)   zfs_layer_mount "$layer" || return 1
+               LSP="${LAYER_MNT[$layer]}${sub:+/$sub}" ;;
         btrfs) [[ -n "${BTRFS_OK[$layer]:-}" ]] || return 1
-               printf '%s' "${BTRFS_OK[$layer]}/$sub" ;;
+               LSP="${BTRFS_OK[$layer]}/$sub" ;;
         *)     return 1 ;;
     esac
 }
@@ -1280,7 +1285,8 @@ mount_location() { # mount_location <share> <location line> <target>
         # of a pool's root dataset -> bind from there. The snapshot itself
         # cannot change, binding weakens nothing.
         [[ "$m" == "zfs" && -n "${ZFS_FAILED[${layer%%/*}]:-}" ]] && return 1
-        src="$(loc_snap_path "$s" "$line")" || return 1
+        loc_snap_path "$s" "$line" || return 1
+        src="$LSP"
         [[ -d "$src" ]] || return 1
         ro_bind "$src" "$target" || return 1
     fi
@@ -1324,7 +1330,8 @@ mount_share() { # mount_share <share>
 
     if [[ "$layout" == "overlay" ]]; then
         for line in "${locs[@]}"; do
-            p="$(loc_snap_path "$s" "$line")" || { lowers=(); break; }
+            loc_snap_path "$s" "$line" || { lowers=(); break; }
+            p="$LSP"
             [[ -d "$p" ]] || { lowers=(); break; }
             lowers+=( "$(ovl_escape "$p")" )
         done

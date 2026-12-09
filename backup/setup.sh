@@ -1,6 +1,7 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - setup.sh                      Version 2.87 - 2026-12-08
+# unraid-backup - setup.sh                      Version 2.87.1 - 2026-12-08
+#   2.87.1 No change here (backup.sh: several shares in the root dataset of the same pool)
 #   2.87 A share of which a part is missing now (a dataset locked or not mounted, a pool or disk away, lib/parts.sh) keeps
 #        its entry as it is: the setup says what is missing, Apply doesn't write what is left as where the share lies
 #   2.86.3 A VM whose folder is a btrfs subvolume is said (vms[].unheld, vm_no_snapshot_subvol); what is proposed for it stays. The check

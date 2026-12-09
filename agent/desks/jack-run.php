@@ -496,7 +496,7 @@ function jackRunShareRoot(array $cfg, string $cache, string $array, string $shar
                     return $state["s$share"] = false;
                 }
                 $log->warning("Share-Wurzel $root ist auf dem ZFS-Pool ein normaler Ordner im Dataset $pool[0], kein eigenes Dataset (keine eigenen "
-                    . "Snapshots/Quota/Backups je Share; Unraid wandelt ihn nie um). MediaCache baut nichts um. Lösung: den Teil des Shares auf $cache leeren lassen "
+                    . "Snapshots/Quota je Share; Unraid wandelt ihn nie um). MediaCache baut nichts um. Lösung: den Teil des Shares auf $cache leeren lassen "
                     . "(Mover bzw. MediaCache-Cleanup) und den leeren Ordner entfernen – der nächste Lauf legt dann das Dataset $pool[0]/$share an.");
             }
         }
