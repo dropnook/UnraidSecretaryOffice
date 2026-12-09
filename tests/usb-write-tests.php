@@ -917,7 +917,7 @@ function testUsbWriteStops(): void
     same('usb write: ... the next night is right', ['ok', ''], [$r['result'], $w->diff("Shares/Fotos/{$r['state']}", 'maple/Fotos')], $w->log);
     // udev takes the disk's link away for a moment, right before the commit: the disk is still there
     $w->src('echo link >a/link');
-    $r = $w->night('rsync() { command rsync "$@"; local rc=$?; command rm -f "$T/by-uuid/aaaa-0001"; ( sleep 1.5; ln -s ' . $w->dev . ' "$T/by-uuid/aaaa-0001" ) >/dev/null 2>&1 7>&- & return $rc; }', ['UB_TGT_GONE_CONFIRM' => 6]);
+    $r = $w->night('rsync() { command rsync "$@"; local rc=$?; [[ "$*" == *Shares/Fotos/* ]] || return $rc; command rm -f "$T/by-uuid/aaaa-0001"; ( sleep 1.5; ln -s ' . $w->dev . ' "$T/by-uuid/aaaa-0001" ) >/dev/null 2>&1 7>&- & return $rc; }', ['UB_TGT_GONE_CONFIRM' => 6], $two);
     $w->plug();
     same('usb write: the disk\'s link gone for a moment - no pulled disk, the night is whole', ['ok', ''], [$r['result'], $w->diff("Shares/Fotos/{$r['state']}", 'maple/Fotos')], $w->log);
     // only the engine is killed: its rsync goes on writing. The next run ends that one first and says so - two never write in one copy
@@ -1805,7 +1805,7 @@ function testUsbWriteNewDisk(): void
     $cfg('Fotos', 'only');
     $w->disks(['disk1' => 'Unmountable: Wrong or no file system', 'disk2' => 'Mounted']);
     $w->src('rm -r b');
-    $r = $w->night('PM_STATE=ours; declare -gA PART_SHARE=() PART_ITEM=() PART_NAME=() PART_OK=(); unset "INV_BASE_PATH[disk1]";', [], $all);
+    $r = $w->night('PM_STATE=ours; declare -gA PM_SHARE=([Fotos]=1 [Zwei]=1 [appdata]=1 [UnraidSecretaryOffice]=1) PART_SHARE=() PART_ITEM=() PART_NAME=() PART_OK=(); unset "INV_BASE_PATH[disk1]";', [], $all);
     same('usb write: ... it holds nothing («That\'s intended…»): the share goes on although the last state had files there, and nothing is suspicious', [['ok', null, null], $n1 + 1, null],
         [$last('Shares/Fotos'), count($w->unit('Shares/Fotos')['states']), $w->record('Shares/Fotos', $r['state'])['suspect'] ?? null], $w->log);
     $w->close('usb write: a disk nobody knew');

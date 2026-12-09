@@ -86,7 +86,7 @@ FU_FILES=0; FU_BYTES=0; FU_BYTES_FROM=0; FU_MISSED='[]'; FU_VANISHED=0; FU_SUSPE
 FU_MEANT=""                                                # 1: a folder of it is empty tonight and meant to be
 FU_LEFT=""; FU_LEFT_T=""; FO=""                            # an app or VM the user left out altogether: its (first) folder, why; files_out's answer
 FU_NEED=""                                                 # a unit that did not fit: the bytes it needs at most
-FL_UNITS=0                                                 # how many units tonight
+FL_UNITS=0                                                 # how many units tonight that may need room (not those held before they begin, files_order_held)
 declare -ga FU_PARTS=() FU_EMPTY=() FU_LIVE=() FU_SHARES=() FU_OFF=(); FU_OFF_AT=0     # FU_OFF: folders of a VM read live while it is off, since when
 
 # --- The disk's side: short things --------------------------------------------------------------------------------------
@@ -2683,7 +2683,7 @@ target_files_phase() {
         files_seen_say
         # what earlier runs left, then the retention, and only then the room: fewer states must free room on a full disk too
         files_prune; [[ -n "$FL_GIVE" ]] || files_look || files_open_failed
-        mapfile -t order < <(files_order); FL_UNITS=${#order[@]}
+        mapfile -t order < <(files_order); FL_UNITS="$(files_order_plan | LC_ALL=C sort -u | grep -c .)"
         if [[ -z "$FL_GIVE" ]] && files_low_still; then
             files_unfinished_drop && files_look
             [[ -n "$FL_GIVE" ]] || ! files_low_still || full=1
