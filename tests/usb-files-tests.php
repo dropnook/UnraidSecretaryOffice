@@ -324,12 +324,13 @@ function testUsbFilesSeam(): void
     };
     $opts = TARGET_MOUNT_OPTS;
     [$out, $ev] = $run('target_begin $id; echo "begin=$? ${TGT_OK[$id]} open=$TGT_OPEN"; target_busy $id && echo busy; ls -A "$(target_mount_point $id)" | paste -sd,; target_storage_there $id; echo "there=$?";'
-        . ' TGT_RESULT[$id]=ok; target_end $id; echo "end=$? open=$TGT_OPEN"; target_busy $id || echo free; [[ -e "$(target_mount_point $id)" ]] || echo gone');
+        . ' TGT_RESULT[$id]=ok; TGT_DISK[$id|whole]=1; target_end $id; echo "end=$? open=$TGT_OPEN"; target_busy $id || echo free; [[ -e "$(target_mount_point $id)" ]] || echo gone');
     same('files seam: target_begin opens the disk (the one set of options), holds the target; its folder is there; target_storage_there looks at the server; target_end unmounts, lets go - '
         . 'no Docker, and no look at the room: a full disk opens (its step prunes first)',
         [['begin=0 yes open=a0000001', 'busy', '.uso-target.json,Tower', 'there=0', 'end=0 open=', 'free', 'gone'],
          ["mount -t xfs -o $opts /sdx1 /targets/a0000001", 'umount /targets/a0000001']], [explode("\n", $out), $ev]);
     $d = json_decode((string) file_get_contents("$tmp/data/state/target-a0000001/disk.json"), true);
+    // (files mode: a last copy only when every unit got its state - target_files_phase's TGT_DISK whole, set by hand here)
     same('files seam: disk.json as a Kopia disk\'s - present, unmounted, may be unplugged', [true, false, true, true], [$d['present'] ?? null, $d['mounted'] ?? null, $d['safe_to_unplug'] ?? null, ($d['last_copy'] ?? 0) > 0]);
     // the kernel did not give an option, or the disk is write-protected: nothing on it is read
     $bad = [];
