@@ -525,7 +525,7 @@
   },
   "remove.volumes": {"one": "{names}: ein Volume eines anderen Treibers oder von anderswo eingebunden (NFS, CIFS …) — ich kann es nicht kopieren, darum ist Entfernen endgültig.", "other": "{names}: {n} Volumes eines anderen Treibers oder von anderswo eingebunden (NFS, CIFS …) — ich kann sie nicht kopieren, darum ist Entfernen endgültig."},
   "remove.images": "Images lassen sich wieder herunterladen, wenn du sie brauchst.",
-  "remove.drill": "Was eine Übung liegen liess: Entfernen geht über Herrn Restoris eigenen Kehrer.",
+  "remove.drill": "Was eine Übung liegen liess: Entfernen geht über Herrn Restoris eigenen Aufräumer.",
   "remove.go": "Endgültig entfernen",
   "remove.done": {
     "one": "Entfernt.",
@@ -632,7 +632,7 @@
   "dl.name_kopia_dump": "{name} (im RAM)",
   "dl.of": "von einer Übung {when}",
   "dl.drill": "Übung",
-  "dl.text": "Das liess eine unterbrochene Übung von Herrn Restori zurück; sein eigener Kehrer entfernt es. Hier entfernen ist endgültig — nichts davon gehört zu deinen Daten.",
+  "dl.text": "Das liess eine unterbrochene Übung von Herrn Restori zurück; sein eigener Aufräumer entfernt es. Hier entfernen ist endgültig — nichts davon gehört zu deinen Daten.",
   "csv": "CSV",
   "csv_title": "Was hier gezeigt wird (mit dem Filter) als CSV-Datei herunterladen",
   "csv.group": "Gruppe",
