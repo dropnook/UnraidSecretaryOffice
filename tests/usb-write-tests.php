@@ -2523,3 +2523,39 @@ function testUsbWriteText(): void
     check('usb text: rsync hides the ACLs\' second face on both sides', substr_count((string) $code, "'--filter=-xsr trusted.SGI_ACL_*'") === 2 && substr_count((string) $code, 'trusted.SGI_ACL_') === 2);
     check('usb text: backup.sh ends the writers before the disk is let go', (bool) preg_match('/files_stop\b/', (string) file_get_contents(OFFICE_DIR . '/backup/backup.sh')));
 }
+
+/** M4: a share on two pools, a file on the first and a folder of the same name on the second - the first wins, as /mnt/user shows it, and the folder is named */
+function testUsbWriteHidden(): void
+{
+    if (($no = usbWriteNeeds()) !== '') {
+        check("usb write: a folder behind a file - not run here ($no)", true);
+        return;
+    }
+    $w = new UsbWrite('hidden');
+    $two = 'Fotos|maple,disk1|split';
+    $w->disks(['disk1' => 'Mounted']);
+    $w->src('echo first >x; mkdir -p deep both; echo first >deep/y; ln -s nowhere lnk; echo a >both/a');
+    $w->src('mkdir -p x/sub deep/y lnk both; echo in >x/in; echo in >x/sub/in; echo in >deep/y/in; echo in >lnk/in; echo b >both/b; echo b2 >x2', 'disk1/Fotos');
+    $look = fn (string $st) => trim($w->disk("cd Test/Shares/Fotos/$st && find . | LC_ALL=C sort | xargs; cat x deep/y 2>/dev/null | xargs"));
+    $r = $w->night('', [], $two);
+    $rec = $w->record('Shares/Fotos', $r['state']);
+    same('usb write: a file on the first pool, a folder of its name on the second - the file is copied, the folder named, beside it everything of both', [
+        'ok', '. ./both ./both/a ./both/b ./deep ./deep/y ./lnk ./x ./x2' . "\nfirst first", ['deep/y', 'lnk', 'x'], true],
+        [$r['result'], $look($r['state']), $rec['hidden'] ?? null, in_array('target_files_hidden', $r['codes'], true)], $w->log);
+    same('usb write: ... states.json names them for the page', [['deep/y', 'lnk', 'x'], 3], [$w->json('states.json')['units'][0]['hidden'] ?? null, $w->json('states.json')['units'][0]['states'][0]['hidden'] ?? null]);
+    $old = $w->sums();
+    // the file goes: the folder behind it is there now, whole
+    $w->src('rm x', 'maple/Fotos');
+    $r = $w->night('', [], $two);
+    same('usb write: ... the file deleted on the first pool: the folder of the second is copied, the others still named', [
+        'ok', '. ./both ./both/a ./both/b ./deep ./deep/y ./lnk ./x ./x/in ./x/sub ./x/sub/in ./x2' . "\nfirst", ['deep/y', 'lnk']],
+        [$r['result'], $look($r['state']), $w->record('Shares/Fotos', $r['state'])['hidden'] ?? null], $w->log);
+    $w->same('usb write: ... a folder behind a file', $old);
+    // the other way round (a folder first, a file behind it) is what rsync does anyway: the folder, nothing named
+    $w->src('rm -r deep/y lnk; mkdir deep/y; echo first-dir >deep/y/f', 'maple/Fotos');
+    $w->src('rm -r deep/y lnk; echo behind >deep/y', 'disk1/Fotos');
+    $r = $w->night('', [], $two);
+    same('usb write: ... a folder on the first pool, a file behind it on the second: the folder, nothing named', ['ok', true, [], false],
+        [$r['result'], str_contains($look($r['state']), './deep/y ./deep/y/f ./x'), $w->record('Shares/Fotos', $r['state'])['hidden'] ?? null, in_array('target_files_hidden', $r['codes'], true)], $w->log);
+    $w->close('usb write: a folder behind a file');
+}

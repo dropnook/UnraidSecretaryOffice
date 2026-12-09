@@ -84,6 +84,7 @@ FU_HELD=""; FU_HELD_V=""; FU_HELD_T=""; FU_HELD_SAID=""; FU_FAIL=""; FU_FAIL_V="
 FU_BASE=""; FU_SEQ=1; FU_STARTED=0; FU_TRIES=1; FU_COMPARE=""; FU_DOUBT=""; FU_STATE=""; FU_PRINT=""; FU_PKG=""; FU_BASES=""; FU_SOURCE_T=0
 FU_FILES=0; FU_BYTES=0; FU_BYTES_FROM=0; FU_MISSED='[]'; FU_VANISHED=0; FU_SUSPECT=null
 FU_MEANT=""                                                # 1: a folder of it is empty tonight and meant to be
+declare -ga FU_HIDDEN=()                                   # folders behind a file of the same name on an earlier disk or pool: not copied (files_hidden)
 FU_LEFT=""; FU_LEFT_T=""; FO=""                            # an app or VM the user left out altogether: its (first) folder, why; files_out's answer
 FU_NEED=""                                                 # a unit that did not fit: the bytes it needs at most
 FL_UNITS=0                                                 # how many units tonight that may need room (not those held before they begin, files_order_held)
@@ -1448,6 +1449,43 @@ files_bind() {
     done < <(mounts_below "$src" | awk '{ print length($0) "\t" $0 }' | sort -n | cut -f2-)
     return 0
 }
+# WHAT ONE DISK HIDES OF ANOTHER. A unit on several disks or pools is ONE rsync over its layers (one per base, in the share's order);
+# where two have the same name, the first layer's wins - as /mnt/user and the overlay show it. Only a folder against a file (or
+# a link) does it differently: rsync keeps the folder, whatever the order, and the file is missing without a word (seen with
+# 3.5.2). So such a folder of a later layer is left out by a rule of its own (`- /<path>/`: folders only), the file of the first
+# layer is copied, and the folder is named: in the state's record (hidden) and in a warning. The look reads folders only (find
+# -type d: no file is asked for), and per folder the layers before it
+UB_FILES_HIDDEN_MAX="${UB_FILES_HIDDEN_MAX:-1000}"        # more such folders: something else is wrong - no new state
+# _fl_hidden <layer ...> -> the folders of a later layer behind a file of an earlier one, NUL after each (relative to the layers)
+_fl_hidden() {
+    local k j rel x
+    for (( k = 2; k <= $#; k++ )); do
+        while IFS= read -r -d '' rel; do
+            for (( j = 1; j < k; j++ )); do
+                x="${!j}$rel"
+                if [[ -L "$x" ]] || { [[ -e "$x" ]] && [[ ! -d "$x" ]]; }; then printf '%s\0' "$rel"; break; fi
+                [[ ! -d "$x" ]] || break
+            done
+        done < <(cd -- "${!k}" && find . -mindepth 1 \( -type d -name .zfs -prune \) -o -type d -printf '%P\0')
+    done
+}
+# files_hidden - FU_HIDDEN, and a rule for each into the unit's rules; 1: not to be told (files_why says why)
+files_hidden() {
+    local x p
+    local -A seen=()
+    FU_HIDDEN=()
+    (( ${#FL_LAYERS[@]} > 1 )) || return 0
+    files_job "looking at $FU_KEY" _fl_hidden "${FL_LAYERS[@]}" || { files_failed hidden "" "what one of its disks hides of another could not be looked at"; return 1; }
+    while IFS= read -r -d '' x; do
+        p="$x"; while [[ "$p" == */* && -z "${seen[$p]:-}" ]]; do p="${p%/*}"; done
+        [[ -n "${seen[$p]:-}" || -n "${seen[$x]:-}" ]] && continue          # below one of them: it goes with it
+        seen[$x]=1; FU_HIDDEN+=( "$x" )
+    done < <(LC_ALL=C sort -z "$FL_TMP/out")
+    (( ${#FU_HIDDEN[@]} <= UB_FILES_HIDDEN_MAX )) || { files_esc "${FU_HIDDEN[0]}"; files_why hidden_many "${#FU_HIDDEN[@]}" "${#FU_HIDDEN[@]} folders lie behind a file of the same name on another disk or pool, $FE among them"; return 1; }
+    for x in "${FU_HIDDEN[@]}"; do printf -- '- /%s/\0' "$(files_lit "$x")" >>"$FL_TMP/rules"; done
+    for x in "${FU_HIDDEN[@]}"; do files_esc "$x"; log "  ('$FE' is a folder on a later disk or pool, a file on an earlier one: the file is copied, the folder is not)"; done
+    return 0
+}
 # files_source_again - right before the commit: the same mounts, the same disks, every folder still there
 files_source_again() {
     local was="$FU_PRINT" p sh rel mp ok x l
@@ -1848,7 +1886,8 @@ _fl_commit() {
 }
 files_json_list() { if (( $# )); then printf '%s\0' "$@" | jq -Rsc 'split("\u0000")[:-1]'; else printf '[]'; fi; }
 files_commit() {
-    local rc bases conf
+    local rc bases conf x
+    local -a hid=()
     FL_PHASE=""                                            # no checkpoint of the loop meanwhile; a stop here leaves .uso/neu and its last one
     files_sync || { files_failed sync; return 1; }
     files_there || { files_failed changed; return 1; }
@@ -1861,17 +1900,19 @@ files_commit() {
     # a share emptied on purpose: the same word for every loss before - its older states age as ever (an app has more folders than that one)
     [[ -z "$FU_MEANT" || "$FU_KIND" != "share" ]] || conf="$FU_SEQ"
     printf '%s\n' "$FU_MISSED" >"$FL_TMP/missed.json"
+    for x in "${FU_HIDDEN[@]}"; do files_esc "$x"; hid+=( "$FE" ); done
+    files_json_list "${hid[@]}" >"$FL_TMP/hidden.json"
     jq -nc --arg state "$FU_STATE" --argjson seq "$FU_SEQ" --arg kind "$FU_KIND" --arg name "$FU_NAME" --argjson place "$FU_PLACE" --arg run "$TS" \
         --argjson started "$FU_STARTED" --argjson copy "$FL_COPY" --argjson finished "$(date +%s)" --argjson src "$FU_SOURCE_T" --arg engine "$UB_VERSION" \
         --argjson files "$FU_FILES" --argjson bytes "$FU_BYTES" --argjson parts "$(files_json_list "${FU_PARTS[@]}")" --argjson empty "$(files_json_list "${FU_EMPTY[@]}")" \
         --argjson bases "$bases" --slurpfile missed "$FL_TMP/missed.json" --argjson vanished "$FU_VANISHED" --argjson live "$(files_json_list "${FU_LIVE[@]}")" \
-        --argjson suspect "$FU_SUSPECT" --argjson conf "$conf" --arg base "$FU_BASE" --arg server "$FL_SERVER" \
+        --slurpfile hidden "$FL_TMP/hidden.json" --argjson suspect "$FU_SUSPECT" --argjson conf "$conf" --arg base "$FU_BASE" --arg server "$FL_SERVER" \
         '{v: 1, state: $state, seq: $seq, unit: {kind: $kind, name: $name, place: $place}, run: $run, started: $started, copy_from: $copy, finished: $finished,
           source_time: $src, engine: $engine, base: (if $base == "" then null else $base end), files: $files, bytes: $bytes, parts: $parts, empty: $empty, bases: $bases,
-          missed: $missed[0], vanished: $vanished, live: $live, suspect: $suspect, confirmed: (if $conf == 0 then null else $conf end), server_id: $server, complete: true}' \
+          missed: $missed[0], hidden: $hidden[0], vanished: $vanished, live: $live, suspect: $suspect, confirmed: (if $conf == 0 then null else $conf end), server_id: $server, complete: true}' \
         >"$FL_TMP/state.json" && [[ -s "$FL_TMP/state.json" ]] || { files_why record "" "the new state's record could not be made"; return 1; }
     # what _fl_scan and files_judge would not take back must not become a state
-    (( $(stat -c %s -- "$FL_TMP/state.json") <= 1048576 )) && jq -e 'all(.missed[]; (.path | length) < 5000)' "$FL_TMP/state.json" >/dev/null \
+    (( $(stat -c %s -- "$FL_TMP/state.json") <= 1048576 )) && jq -e 'all(.missed[]; (.path | length) < 5000) and all(.hidden[]; length < 5000)' "$FL_TMP/state.json" >/dev/null \
         || { files_why record "" "the names of what could not be read are too long for its record"; return 1; }
     files_write _fl_commit "$FU_PATH" "$FU_STATE" "$FL_TMP/state.json"; rc=$?
     (( rc == 0 )) && return 0
@@ -2075,6 +2116,7 @@ files_unit_copy() {
     files_part || return 1
     files_rules "$FU_KIND" "$FU_NAME" || { files_hold rule "$FU_RULE" "its ignore rule '$FU_RULE' can't be followed for certain on this disk"; return 1; }
     files_source || return 1
+    files_hidden || return 1
     files_there || { files_failed changed; return 1; }
     ph="$(jq -r '.neu.phase // ""' <<<"$FU_U")"; tries="$(jq -r '.neu.tries // 0' <<<"$FU_U")"
     if [[ -n "$ph" ]] && { [[ "$ph" != "copy" ]] || { [[ -n "$FU_N" ]] && (( tries >= UB_FILES_TRIES )); }; }; then
@@ -2262,9 +2304,9 @@ files_states_write() {
             --argjson said "${said:-{\}}" --argjson odd "$(cat "$FL_TMP/odd" 2>/dev/null || echo 0)" --argjson others "$others" '
         ($conf | split("\n")) as $c
         | {v: 1, id: $id, fs_uuid: $uuid, folder: $folder, server_id: $server, run: $run, time: $time, size: $size, free: $free, keep: $keep, odd: $odd, others: $others,
-           units: [.[] | .dir as $d | {dir, kind, name, place, current: any($c[]; . == $d), newest, confirmed, missed: (.states[0].missed // []), unclear,
+           units: [.[] | .dir as $d | {dir, kind, name, place, current: any($c[]; . == $d), newest, confirmed, missed: (.states[0].missed // []), hidden: (.states[0].hidden // []), unclear,
                unfinished: (if .neu == null then null else {since: .neu.started, tries: .neu.tries} end), last: $said[$d],
-               states: [.states[] | {state, seq, run, finished, source_time, files, bytes, missed: (.missed | length), vanished, live, suspect, open, frozen, doubt}]}]}' \
+               states: [.states[] | {state, seq, run, finished, source_time, files, bytes, missed: (.missed | length), hidden: (.hidden // [] | length), vanished, live, suspect, open, frozen, doubt}]}]}' \
             "$FL_TMP/units.json" >"$tmp" 2>>"${LOG_FILE:-/dev/null}" && [[ -s "$tmp" ]]; then
         chmod 600 "$tmp"; mv -fT -- "$tmp" "$d/states.json"
     else
@@ -2543,7 +2585,7 @@ files_unit() { # files_unit <kind> <name> <folder> - 0: a new state. 1: none. 2:
     FU_DIR="$(files_unit_dir "$1" "$2" "$3")"; FU_PATH="$FL_ROOT/$FU_DIR"; FL_NEU="$FU_PATH/.uso/neu"; FL_PHASE=""
     FU_PLACE=false; [[ "$1" == "share" && "$2" == "${DUMPS_SHARE:-}" ]] && FU_PLACE=true
     FU_HELD=""; FU_HELD_V=""; FU_HELD_T=""; FU_HELD_SAID=""; FU_FAIL=""; FU_FAIL_V=""; FU_FAIL_T=""; FU_STATE=""; FU_COMPARE=""; FU_LEFT=""; FU_LEFT_T=""
-    FU_MISSED='[]'; FU_VANISHED=0; FU_SUSPECT=null; FU_FILES=0; FU_BYTES=0; FU_NEED=""; FM_FILES=(); FM_DIRS=(); FU_GONE=(); FU_HOLES=()
+    FU_MISSED='[]'; FU_VANISHED=0; FU_SUSPECT=null; FU_FILES=0; FU_BYTES=0; FU_NEED=""; FM_FILES=(); FM_DIRS=(); FU_GONE=(); FU_HOLES=(); FU_HIDDEN=()
     array_stop_check "before $name: $FU_KEY"
     t0="$(date +%s)"
     ST_TGT_ID="$FL_ID"; ST_TGT_CUR="$FU_KEY"; ST_TGT_CUR_T="$t0"; status_write
@@ -2582,6 +2624,11 @@ files_unit() { # files_unit <kind> <name> <folder> - 0: a new state. 1: none. 2:
         if (( n > 0 )); then
             warn_code target_files_missed "Target '$name': $n file(s) or folder(s) of $FU_KEY can't be read on the server, or are not in its snapshot - the copy has them as they last could be read, or not at all: $(jq -r '[.[0:5][].path] | join(", ")' <<<"$FU_MISSED")$( (( n <= 5 )) || echo " ...")" \
                 id="$FL_ID" name="$name" unit="$FU_DIR" state="$FU_STATE" n="$n" path="$(jq -r '.[0].path' <<<"$FU_MISSED")"
+        fi
+        if (( ${#FU_HIDDEN[@]} > 0 )); then
+            files_esc "${FU_HIDDEN[0]}"
+            warn_code target_files_hidden "Target '$name': ${#FU_HIDDEN[@]} folder(s) of $FU_KEY not copied - each lies on one of its disks or pools under the name of a file on another one that comes first, and the file is in the copy (as the share shows it): $(jq -r '.hidden[0:5] | join(", ")' "$FL_TMP/state.json")$( (( ${#FU_HIDDEN[@]} <= 5 )) || echo " ...")" \
+                id="$FL_ID" name="$name" unit="$FU_DIR" state="$FU_STATE" n="${#FU_HIDDEN[@]}" path="$FE"
         fi
         files_look "$FU_DIR" && files_prune "$FU_DIR" && files_look "$FU_DIR"
         return 0

@@ -1932,17 +1932,19 @@ The same thing has the same word on every desk and text; grammar follows the wor
     never detached (below).
   * **A state's record** `<unit>/.uso/<YYYY-MM-DD_HHMM>.json` (one line): `{v: 1, state, seq, unit: {kind: share|app|vm|flash, name, place: bool}, run, started, copy_from,
     finished, source_time, engine, base: state|null, files, bytes, parts: [rel], empty: [rel], bases: [disk or pool], missed: [{path, from: state|null, dir?: true, escaped?: true, why?: subvolume|dataset|mount}],
-    vanished: n, live: [rel], suspect: null | {why: [files|bytes|vm_disk|disk], against, files: [before, now], bytes: [before, now], disks: [rel]}, confirmed: seq|null, server_id, complete: true}`.
+    hidden: [rel], vanished: n, live: [rel], suspect: null | {why: [files|bytes|vm_disk|disk], against, files: [before, now], bytes: [before, now], disks: [rel]}, confirmed: seq|null, server_id, complete: true}`.
     `suspect`: `files` = fewer than half and at least 1000 gone; `bytes` = less than half and at least 100 MB gone (`UB_FILES_LOST`).
     Times are epoch seconds; `source_time` is when the snapshots were made. `parts` = an app's or a VM's folders and its package, as `<share>/<path>`; `empty` = those
     that are empty in the source. `missed`: not readable that night — `from` names the state its content really comes from, null = it isn't there.
+    `hidden` (newer records; missing = none): folders of a later disk or pool that lie under the name of a file (or link) on an earlier one — the file is in the
+    state, as /mnt/user and the overlay show it, the folder is not (rsync alone would keep the folder and drop the file without a word).
     `escaped`: bytes that are no text stand as `\#ooo`. **A dated folder counts only with a valid record** (`good` in `UB_FILES_JUDGE`, the one definition: the reader asks
     the same) whose `server_id` is ours or in the marker's `heir_of`; else it is `unclear`: never a base, never offered, never deleted.
     **Order is `seq`, never the name** (a night with a wrong clock). `.uso/neu.json`: `{v, phase: clone|copy, base, run, seq, started, copy_from, checkpoint, clean, tries, server_id}`.
   * **On the server, `state/target-<id>/`** (0600, written beside and renamed): `states.json` = what is on the disk, for the pages while it lies in a drawer: `{v: 1, id, fs_uuid, folder, server_id,
     run, time, size, free, keep, odd: n, others: [folders of other servers on it], units: [{dir, kind, name, place, current: bool (still backed up), newest, confirmed,
-    missed: [the newest state's, as above], unclear: [names], unfinished: null | {since, tries}, last: null | {run, result: ok|held|failed|left_out, code, value, free? (only with `no_room`: `value` = what it needs, "" = not to be told)},
-    states: [newest first: {state, seq, run, finished, source_time, files, bytes, missed: n, vanished, live, suspect, open, frozen, doubt}]}]}`.
+    missed: [the newest state's, as above], hidden: [the newest state's], unclear: [names], unfinished: null | {since, tries}, last: null | {run, result: ok|held|failed|left_out, code, value, free? (only with `no_room`: `value` = what it needs, "" = not to be told)},
+    states: [newest first: {state, seq, run, finished, source_time, files, bytes, missed: n, hidden: n, vanished, live, suspect, open, frozen, doubt}]}]}`.
     `session.json {v, fs_uuid, run, open, unclean: [runs]}`: still open at the next begin = that run's states and its unfinished copies are in doubt, what they wrote is compared by content.
     `told.json` (when a loss was last said; again after a week).
     **`confirm.json` is the OFFICE's, the engine only reads it:** `{v: 1, units: {"Shares/Fotos": <seq>}}` — «that loss is right», for every loss up to that state's `seq`. Until then
@@ -1953,9 +1955,9 @@ The same thing has the same word on every desk and text; grammar follows the wor
     of JSON on stdout. `why`: `busy`, `target`, `no_settings`, `unit`, `folder`, `still_backed_up`, `unknown`, `left` (dated folders without a valid record stay), `yanked`, `disk_error`, `array_stopping`, `stopped`.
   * **Codes whose words are still to be written (F6; until then the engine's English shows):** errors `target_files_held {id, name, unit, why, value}` — why `not_mounted`, `disks_unknown`,
     `disk_missing`, `empty`, `gone`, `no_parts`, `part_missing`, `source_changed`, `rule`, `odd`, `other_name`, `stage`, `writer` (`part_missing` from `parts.sh` stands only in `states.json`: the run has said it); `target_files_incomplete {…the same}` — why `stopped`, `changed`,
-    `sync`, `stuck`, `unreadable`, `unreadable_many`, `not_in_snapshot`, `not_deleted`, `vanished`, `room`, `rsync`, `disk`, `compare`, `clone`, `drop`, `folder`, `record`, `mark`, `links`, `putback`, `name`, `commit`
+    `sync`, `stuck`, `unreadable`, `unreadable_many`, `hidden_many`, `hidden`, `not_in_snapshot`, `not_deleted`, `vanished`, `room`, `rsync`, `disk`, `compare`, `clone`, `drop`, `folder`, `record`, `mark`, `links`, `putback`, `name`, `commit`
     (in `states.json`'s `last.code` also `yanked`, said once for the disk by `target_yanked`, and `no_room`);
-    `target_files_no_room {id, name, unit, need, free, room, gone, frozen}` (bytes; `gone`, `frozen`: units that could go); `target_files_sync {id, name}`. Warnings `target_files_missed {id, name, unit, state, n, path}`, `target_files_suspect {id, name, unit, state, was, files_before, files,
+    `target_files_no_room {id, name, unit, need, free, room, gone, frozen}` (bytes; `gone`, `frozen`: units that could go); `target_files_sync {id, name}`. Warnings `target_files_missed {id, name, unit, state, n, path}`, `target_files_hidden {id, name, unit, state, n, path}` (folders behind a file, `hidden` above), `target_files_suspect {id, name, unit, state, was, files_before, files,
     bytes_before, bytes, frozen}`, `target_files_undeleted {id, name, unit}` (something old can't be deleted), `target_full` with `mode=files` and `gone`, `frozen` (what could go).
   * **A slow, stalled, cloned or still used disk** (both modes; engine `ub_left_wait`, `target_unmount`, `target_released`, `target_twins`; office
     `targetRunMoving()`, `targetUnmount()`, `targetReleased()`, `targetTwins()`; `testUsbFilesStalled`, `testUsbFilesOffice`):
