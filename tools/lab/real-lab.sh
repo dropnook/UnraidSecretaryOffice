@@ -230,9 +230,10 @@ EOF
     chmod 755 "$LAB/bin/notify"
 }
 LAST_MIN=""
-minute_next() { # one real run a minute: wait for a minute no run of the lab started in
-    while [[ $(date +%Y%m%d%H%M) == "$LAST_MIN" ]]; do sleep 2; done
-}
+minute_next() { # one real run a minute: wait for a minute no run started in (this one, or any run whose snapshots are
+    while [[ $(date +%Y%m%d%H%M) == "$LAST_MIN" ]] \
+        || zfs list -H -t snapshot -o name 2>/dev/null | grep -q "@uso-backup-$(date +%Y%m%d-%H%M)$"; do sleep 2; done
+}                 # there - the place on cache keeps them from story to story)
 
 decisions() {   # decisions <plan> -> the lab's decisions: the lab shares to Kopia, everything else of Tower off
     jq --arg place "$PLACE" --arg mroot "$MROOT" --arg kc "$KC" --argjson lab "$(printf '%s\n' "${SHARES[@]}" | jq -R . | jq -s .)" '
@@ -260,12 +261,17 @@ run_one() {     # run_one <label>: a real run, then the evidence and the invaria
     snaps_all > "$dir/snaps-before"
     minute_next
     LAST_MIN=$(date +%Y%m%d%H%M)
+    local t0; t0=$(date +%s)
     eng backup.sh > "$dir/run.out" 2>&1; rc=$?
     zpool list -H -o name | LC_ALL=C sort > "$dir/pools-after"
     snaps_all > "$dir/snaps-after"
     cp -f "$DATA/state/status.json" "$dir/status.json" 2>/dev/null
     cp -f "$DATA/state/parts-held.json" "$dir/parts-held.json" 2>/dev/null
     res=$(jq -r '.result // "?"' "$dir/status.json" 2>/dev/null)
+    if (( $(jq -r '.started // 0' "$dir/status.json" 2>/dev/null || echo 0) < t0 - 5 )); then
+        echo "INVALID run $RUN_N ($label) did not start: $(tail -1 "$dir/run.out")" >> "$OUT/red"
+        say "  INVALID: the run did not start ($(tail -1 "$dir/run.out" | cut -c1-120))"
+    fi
     say "run $RUN_N ($label): exit $rc, result $res, $(jq -r '[.errors, .warnings] | "errors \(.[0]) warnings \(.[1])"' "$dir/status.json" 2>/dev/null)"
     jq -r '.warning_items[]? | "  item \(.code) \(.params | tostring)"' "$dir/status.json" 2>/dev/null | head -20 | tee -a "$dir/items" >&2
     # SNAP: what vanished in pools imported before and after, not named uso-backup-*
