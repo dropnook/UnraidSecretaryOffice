@@ -792,7 +792,8 @@ function testNewServerFormer(): void
         'kopia' => ['container' => 'kopia', 'candidates' => ['kopia'], 'problem' => null, 'identity' => 'root@kopia', 'mappings' => [],
                     'sources' => [$src('app', 'db', '.apps/db'), $src('vm', 'Win 11', '.vms/Win_11'), $src('share', 'UnraidSecretaryOffice', 'UnraidSecretaryOffice'),
                                   ['state' => 'orphan', 'source' => 'root@kopia:/uso/Fotos Ärger', 'path' => '/uso/Fotos Ärger', 'kind' => 'share', 'name' => 'Fotos Ärger', 'why' => 'gone', 'snapshots' => 2, 'bytes' => 1, 'newest' => '']]],
-        'former' => ['host' => 'OldBox', 'run' => '20261209-0502', 'keys' => $f['keys']]];
+        // the app's own source also held a folder outside appdata there (a folder line of the old server: kept, its share is here)
+        'former' => ['host' => 'OldBox', 'run' => '20261209-0502', 'keys' => ['app|db|folder' => ['appdata/db', 'media/db-extra', 'gone/x']] + $f['keys']]];
     $set = $plan;          // the same server set up here, an app with its own source and folder line (finding: the folder dropped at Apply)
     $set['have_settings'] = true;
     unset($set['former']);
@@ -856,7 +857,7 @@ JS);
     }
     $fm = $r['former'];
     same('former: the app and the VM that went offsite there go offsite again, with their folders; a new app stays local',
-        [2, 1, 2, ['yes', ['appdata/db']], ['yes', ['domains/Win 11']]],
+        [2, 1, 2, ['yes', ['appdata/db', 'media/db-extra']], ['yes', ['domains/Win 11']]],
         [$fm['levels']['app:ct:db'] ?? null, $fm['levels']['app:ct:web'] ?? null, $fm['levels']['vm:Win 11'] ?? null, $fm['db'], $fm['vm']]);
     same('former: the shares as there (appdata raised by its app, as on any server), its retention, the flash, the place offsite',
         [['kopia', 'kopia', 'kopia', 'off'], '14 8 6', 'tar'], [$fm['modes'], $fm['retention'], $fm['flash']]);
