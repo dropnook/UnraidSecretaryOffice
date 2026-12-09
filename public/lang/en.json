@@ -510,6 +510,7 @@
   "kback.st_bucket": "Bucket {value}",
   "kback.st_prefix": "Prefix {value}",
   "kback.st_path": "Folder {value}",
+  "kback.st_http": "plain HTTP: in the KopiaUI tick «Use HTTP connection (insecure)»",
   "kback.ph_client": "<user@host>",
   "kback.ph_root": "<container path>",
   "kback.trouble": "Something doesn't work?",

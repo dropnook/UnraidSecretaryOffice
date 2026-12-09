@@ -516,6 +516,7 @@
   "kback.st_bucket": "Bucket {value}",
   "kback.st_prefix": "Prefijo {value}",
   "kback.st_path": "Carpeta {value}",
+  "kback.st_http": "solo HTTP: en la KopiaUI marca «Use HTTP connection (insecure)»",
   "kback.ph_client": "<usuario@host>",
   "kback.ph_root": "<ruta del contenedor>",
   "kback.trouble": "¿Algo no funciona?",

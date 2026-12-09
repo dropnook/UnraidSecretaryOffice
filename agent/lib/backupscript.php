@@ -366,6 +366,8 @@ function kopiaRepoFacts(string $file): array
         'bucket' => $str($s['bucket'] ?? null), 'endpoint' => $str($s['endpoint'] ?? null), 'region' => $str($s['region'] ?? null),
         'prefix' => $str($s['prefix'] ?? null), 'path' => $str($s['path'] ?? null),
         'client' => $user !== null && $host !== null ? "$user@$host" : null,
+        // plain HTTP to the storage (S3 «doNotUseTLS»): the KopiaUI needs its tick for it when connecting again
+        'http' => ($s['doNotUseTLS'] ?? null) === true ? true : null,
     ], fn ($v) => $v !== null);
 }
 

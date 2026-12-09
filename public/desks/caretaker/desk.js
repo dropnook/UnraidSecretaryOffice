@@ -1279,6 +1279,7 @@ function teamRow(x) {
 
 /** The colleague a candidate asks to come with (desk.json "with"), while he isn't hired and would come; else null */
 function colleague(x) {
+  if (x.params && x.params.alone === true) return null;      // his fit says he comes alone this time (Mr. Restori on a new server)
   const id = x.desk && x.desk.with;
   if (!id || id === x.id) return null;
   const w = staff().find((s) => s.id === id);

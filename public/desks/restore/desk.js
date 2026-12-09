@@ -276,7 +276,8 @@ function kopiaChip(sources, covers) {
   const list = (sources || []).filter((s) => covers.includes(s.covers || 'data'));
   if (!kopia().enabled || !list.length) return null;
   const t = kopiaNewest(list);
-  const hint = T('chip.kopia_hint_' + (list.some((s) => s.covers === 'all') ? 'all' : covers[0] === 'package' ? 'package' : 'data'),
+  // its own source with only its package in it (no folder line, 2026-12-09): said so, never «its folders and its package»
+  const hint = T('chip.kopia_hint_' + (list.some((s) => s.covers === 'all') ? 'all' : covers[0] === 'package' ? (list.some((s) => s.own) ? 'own_package' : 'package') : 'data'),
     { source: list.map((s) => `${kopiaRoot()}/${s.source}`).join(', ') });
   return t ? chip(T('chip.kopia', { when: fmt.relative(t) }), 'ok', hint) : chip(T('chip.kopia_never'), 'warn', T('chip.kopia_never_hint') + ' ' + hint);
 }
@@ -1401,7 +1402,7 @@ function kopiaBlock(sources) {
   sources.forEach((s) => {
     const line = el('div', 'rs-place');
     line.append(copyCode(`${kopiaRoot()}/${s.source}`), ' ');
-    line.appendChild(el('span', '', T('kp.covers_' + (s.covers || (s.own ? 'all' : 'data')))));
+    line.appendChild(el('span', '', T('kp.covers_' + (s.own && s.covers === 'package' ? 'own_package' : s.covers || (s.own ? 'all' : 'data')))));
     line.appendChild(s.last ? chip(T('chip.kopia', { when: fmt.relative(s.last) }), 'ok', fmt.date(s.last)) : chip(T('chip.kopia_never'), 'warn', T('chip.kopia_never_hint')));
     // 1.72: straight into that source's snapshots — browsed, a folder or a file of it, or all of it; the source's own
     // «Restore…», as on the Offsite tile (the restore matrix's gap 9: one hop, never the general guide first)
@@ -2057,7 +2058,7 @@ function kopiaSection() {
     ...vms().flatMap((v) => v.kopia.filter((x) => x.own).map((x) => ({ ...x, name: v.name })))];
   if (own.length) {
     head(T('kg.own'));
-    own.forEach((x) => row(`${kopiaRoot()}/${x.source}`, x.last, T('kg.own_note', { name: x.name }), x.source));
+    own.forEach((x) => row(`${kopiaRoot()}/${x.source}`, x.last, T(x.covers === 'package' ? 'kg.own_note_package' : 'kg.own_note', { name: x.name }), x.source));
   }
   const shares = (state.shares || []).filter((x) => x.mode === 'kopia');
   if (shares.length) {
@@ -2666,7 +2667,7 @@ function moveSection() {
   step(T('move.s5'), !f.known ? role('move.s5_shares_unknown') : !rest.length ? null : rest.some((x) => x.primary) ? [role('move.s5_shares'), list(rest.map(wasOr))] : [role('move.s5_shares_none'), list(rest.map((x) => x.name))],
     f.known ? odd(rest.map((x) => x.name)) : null, guide || others.length ? role('move.s5_path') : null, role('move.s5_apps'), role('move.s5_vms'), role('move.s5_data'), role('move.s5_appdata'));
 
-  step(T('move.s6'), guide || others.length ? [role('move.s6_path', { root: kb.root || Office.t('kback.ph_root'), host: '/mnt/addons/UnraidSecretaryOffice/snapshots' }), role('move.s6_root'), role('move.s6_go')] : role('move.s6_go_only'));
+  step(T('move.s6'), guide || others.length ? [role('move.s6_path', { root: kb.root || Office.t('kback.ph_root'), host: '/mnt/addons/UnraidSecretaryOffice/snapshots' }), role('move.s6_root'), role('move.s6_go', { name: old })] : role('move.s6_go_only', { name: old }));
 
   const lost = f.lostShares.length + f.partShares.length + f.lostVms.length;
   step(T('move.s7'), !f.known ? role('move.s7_unknown') : [

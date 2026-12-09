@@ -1026,7 +1026,8 @@ Office.kopiaBack = {
     const add = (key, value) => { if (value) dl.append(el('dt', '', t(`kback.${key}`)), el('dd', '', value)); };
     if (f.client && f.root !== null && f.root !== undefined) add('n_source', `${f.client}:${f.root}/${f.place.share}`);
     add('n_client', f.client);
-    if (r && r.type) add('n_storage', [r.type, ...['endpoint', 'region', 'bucket', 'prefix', 'path'].map((k) => (r[k] ? t(`kback.st_${k}`, { value: r[k] }) : ''))].filter(Boolean).join(' · '));
+    if (r && r.type) add('n_storage', [r.type, ...['endpoint', 'region', 'bucket', 'prefix', 'path'].map((k) => (r[k] ? t(`kback.st_${k}`, { value: r[k] }) : '')),
+      r.http === true ? t('kback.st_http') : ''].filter(Boolean).join(' · '));
     add('n_last', f.last ? Office.fmt.date(f.last) : '');
     add('n_secret', t('kback.n_secret_text'));
     const b = el('div', 'kback-part');

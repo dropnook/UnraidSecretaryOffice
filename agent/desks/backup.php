@@ -3806,6 +3806,42 @@ function backupSetupPlan(bool $measure): array
     return ['ok' => true, 'started' => backupSetupWait(), 'state' => backupScan()];
 }
 
+/**
+ * A new server (no settings.ini here) whose backup place came back from offsite: the old server's settings.ini, which each
+ * run copies into the place's server/ (the engine's pkg_server), in the plan's shape (P: "section|key", lists as in
+ * plan_kv) — the page proposes its decisions for what is still here (desk.js formerApply()). Read only on awake pools and
+ * disks, only where server/run.json is the engine's (backupPlaceHere()'s rule); never a link, never a big file. $spots: the
+ * tests' (backupPlaceSpots()). Null: none found.
+ *
+ * @return array{host: ?string, run: string, keys: array<string, string|list<string>>}|null
+ */
+function backupFormer(?array $spots = null): ?array
+{
+    foreach (($spots ?? backupPlaceSpots())['awake'] as $dir) {
+        $run = readJson("$dir/server/run.json");
+        $file = "$dir/server/settings.ini";
+        clearstatcache(true, $file);
+        if (($run['interface'] ?? null) !== 1 || ($run['kind'] ?? null) !== 'server' || !is_string($run['run'] ?? null)
+            || !preg_match('/^\d{8}-\d{4}$/D', $run['run']) || !is_file($file) || is_link($file) || (int) @filesize($file) > 1 << 20) {
+            continue;
+        }
+        $keys = [];
+        foreach (backupReadSettings($file) as $section => $values) {
+            foreach ($values as $key => $list) {
+                $k = "$section|$key";
+                $keys[$k] = preg_match('/\|(ignore|no_stop|known|skip|kopia_ignore|kopia_known|exclude_dataset|tar_exclude|folder|partner|partner_place)$/D', $k)
+                    ? array_values(array_filter(array_map('strval', $list), fn ($v) => $v !== '')) : (string) end($list);
+            }
+        }
+        if (!$keys) {
+            continue;
+        }
+        $host = $run['host'] ?? null;
+        return ['host' => is_string($host) && preg_match('/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/D', $host) ? $host : null, 'run' => $run['run'], 'keys' => $keys];
+    }
+    return null;
+}
+
 /** The last plan plus progress and messages of the last plan/apply — planned anew once after an engine update */
 function backupSetupGet(): array
 {
@@ -3876,6 +3912,8 @@ function backupSetupGet(): array
         $plan['migrated'] = function_exists('partnerMigratedPending') ? (object) partnerMigratedPending() : (object) [];
         $plan['declined'] = (object) backupDeclined();     // 1.60.1: the proposals the user declined, with the value proposed
         $plan = backupPlanPartnerChoice($plan);
+        // a new server: the old server's decisions, from its backup place (proposed for what is still here)
+        $plan['former'] = empty($plan['have_settings']) && !backupEverSet($data) ? backupFormer() : null;
     }
     if (is_array($run)) {
         $run['notes'] = backupSetupNotes($run['messages'] ?? null);
