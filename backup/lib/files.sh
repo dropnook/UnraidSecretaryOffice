@@ -923,7 +923,14 @@ files_session_open() {
     FL_NORECORD=false
     files_session_write true "$FL_UNCLEAN" "$(jq -c --arg t "$tok" '. + [$t]' <<<"$old")" || return 1
     jq -c --arg d "$FL_DISK" --arg t "$tok" '. + {disk_id: $d, token: $t}' "$FL_TMP/marker" >"$FL_TMP/marker.new" 2>/dev/null \
-        && (( $(stat -c %s -- "$FL_TMP/marker.new") <= 4096 )) && files_write _fl_put "$FL_TMP/marker.new" "$FL_MP/$UB_TGT_MARKER" || return 2
+        && (( $(stat -c %s -- "$FL_TMP/marker.new") <= 4096 )) || return 1
+    if ! files_write _fl_put "$FL_TMP/marker.new" "$FL_MP/$UB_TGT_MARKER"; then
+        [[ -z "$FL_GIVE" ]] || return 2
+        # a full disk (the reserve is for deleting): the old token stays good beside the new one - told apart again once it is written
+        log "  (the disk's marker could not be renewed: $(head -c 200 "$FL_TMP/do" | tr '\n' ' ') - it keeps its token for now)"
+        rm -f "$FL_TMP/marker.new"                      # a .tmp it left on the disk goes with the next write (_fl_put)
+        return 0
+    fi
     files_session_write true "$FL_UNCLEAN" "[\"$tok\"]" || return 1
     return 0
 }
@@ -1851,6 +1858,25 @@ files_clamped_keep() {
     (( FU_CLAMP_N == 0 )) || log "  ($FU_CLAMP_N file(s) with a time the disk can't hold, unchanged in the source: taken from the state $FU_BASE as they are)"
     return 0
 }
+# files_clamped_check - after the copy: what was taken as it was is in the copy with its size and the nearest time (hidden from rsync, nothing
+# else would look at it). 1: it is not (files_why)
+_fl_times_size() { cd -- "$1" && { xargs -0r stat --printf '%Y %s %n\0' -- <"$2" 2>/dev/null || :; }; }
+files_clamped_check() {
+    local x p s t
+    local -A want=() got=()
+    (( FU_CLAMP_N > 0 )) || return 0
+    : >"$FL_TMP/cc.list"
+    while IFS=$'\t' read -r p s t; do
+        if [[ "$t" == -* ]]; then want[$p]="$UB_FILES_T_MIN $s"; else want[$p]="$UB_FILES_T_MAX $s"; fi
+        printf '%s\0' "$p" >>"$FL_TMP/cc.list"
+    done < <(jq -r '.[] | "\(.path)\t\(.size)\t\(.mtime)"' <<<"$FU_CLAMP_KEPT")
+    files_job "checking $FU_KEY" _fl_times_size "$FL_NEU" "$FL_TMP/cc.list" || { files_failed compare "" "its copy could not be looked at"; return 1; }
+    while IFS= read -r -d '' x; do t="${x%% *}"; x="${x#* }"; s="${x%% *}"; x="${x#* }"; got[$x]="$t $s"; done <"$FL_TMP/out"
+    for p in "${!want[@]}"; do
+        [[ "${got[$p]:-}" == "${want[$p]}" ]] || { files_esc "$p"; files_why compare "$FE" "a file taken as it was from the state before is not so in the copy: $FE"; return 1; }
+    done
+    return 0
+}
 # files_clamped_find - after the copy (its output still in $FL_TMP/out): what was sent for its time alone and has the nearest time the disk holds -> FU_CLAMP_NEW
 files_clamped_find() {
     local x p l sz mt ct
@@ -2283,6 +2309,7 @@ files_unit_copy() {
         return 1
     fi
     files_stats || { files_why rsync "" "rsync's statistics could not be read"; files_keep; return 1; }
+    files_clamped_check || { files_keep; return 1; }
     FU_FILES=$((FU_FILES + FU_CLAMP_N)); FU_BYTES=$((FU_BYTES + FU_CLAMP_B))       # taken as they were: rsync did not count them
     files_clamped_find
     files_source_again || { files_keep; return 1; }
