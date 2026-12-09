@@ -3112,7 +3112,7 @@ function testJackLive(): void
     $env = $liveWorld();
     [$exit, $st, $list, $out] = $fetch($env + $liveTools($liveSays), ['--live', 'Filme/A/a.mkv', '--disk', 'disk2']);
     same('live fetch, sync: the copy and its folders synced by name while the source is still on the disk — then the source goes, the file on his list',
-        [0, true, "there|-- $w/pool/Filme/A/a.mkv $w/pool/Filme/A $w/pool/Filme\n", false, 3000, true],
+        [0, true, 'there|-- ' . jackRunCopyTmp("$w/pool/Filme/A/a.mkv") . " $w/pool/Filme/A $w/pool/Filme\nthere|-- $w/pool/Filme/A/a.mkv $w/pool/Filme/A $w/pool/Filme\n", false, 3000, true],
         [$exit, $st['live']['done'] ?? null, (string) @file_get_contents("$w/side/sync.log"), is_file("$w/disk2/Filme/A/a.mkv"), @filesize("$w/pool/Filme/A/a.mkv"), str_contains($list, "$w/pool/Filme/A/a.mkv")], $out);
     $env = $liveWorld();
     [$exit, $st, $list, $out] = $fetch($env + $liveTools("echo \"sync: error syncing '\$2': Input/output error\"; exit 1"), ['--live', 'Filme/A/a.mkv', '--disk', 'disk2']);
@@ -3131,13 +3131,14 @@ function testJackLive(): void
         [$exit, $st['result'] ?? null, $st['stopped_by'] ?? null, $st['live']['done'] ?? null, $st['live']['why'] ?? null, is_file("$w/disk2/Filme/A/a.mkv"),
          is_file("$w/pool/Filme/A/a.mkv"), str_contains($list, 'Filme/A/a.mkv'), $st['failed']['fill'] ?? null, $secs < 10], $out . " ($secs s)");
 
-    foreach (['the copy rewritten during the sync' => ["n=\$(stat -c %s \"\$2\"); head -c \$n /dev/zero | tr '\\0' N > \"\$2\"", true],
-              'the source gone during it, then it fails' => ["rm \"$w/disk2/Filme/A/a.mkv\"; exit 1", false]] as $what => [$do, $there]) {
+    // (the copy rewritten: it stays under its temporary name, A1; the source gone: the only copy gets its real name)
+    foreach (['the copy rewritten during the sync' => ["n=\$(stat -c %s \"\$2\"); head -c \$n /dev/zero | tr '\\0' N > \"\$2\"", true, jackRunCopyTmp("$w/pool/Filme/A/a.mkv")],
+              'the source gone during it, then it fails' => ["rm \"$w/disk2/Filme/A/a.mkv\"; exit 1", false, "$w/pool/Filme/A/a.mkv"]] as $what => [$do, $there, $copyAt]) {
         $env = $liveWorld();
         [, $st, $list, $out] = $fetch($env + $liveTools($do), ['--live', 'Filme/A/a.mkv', '--disk', 'disk2']);
-        same("live fetch, sync: $what — nothing deleted, not switched to, and the copy on his list (no gather takes it for a duplicate, no mover for its own)",
-            [false, 'copy', $there, true, true, 1], [$st['live']['done'] ?? null, $st['live']['why'] ?? null, is_file("$w/disk2/Filme/A/a.mkv"), is_file("$w/pool/Filme/A/a.mkv"),
-             str_contains($list, "$w/pool/Filme/A/a.mkv\n"), $st['failed']['fill'] ?? null], $out);
+        same("live fetch, sync: $what — nothing deleted, not switched to, and the copy on his list where it lies (no gather takes it for a duplicate, no mover for its own)",
+            [false, 'copy', $there, true, true, 1], [$st['live']['done'] ?? null, $st['live']['why'] ?? null, is_file("$w/disk2/Filme/A/a.mkv"), is_file($copyAt),
+             str_contains($list, "$copyAt\n"), $st['failed']['fill'] ?? null], $out);
     }
     $env = $liveWorld();
     @unlink("$w/side/hstop");
@@ -16973,7 +16974,7 @@ function testKopiaEmptied(): void
     $f = explode("\x1f", $n[0] ?? '');
     same('kopia held: … an alert right away, in the office\'s words', [1, true, 'alert', true],
         [count($n), in_array('Unraid Secretary Office: Mr. Backupsy: The offsite copy is suddenly empty', $f, true), $f[array_search('-i', $f, true) + 1] ?? null,
-         in_array("On $when there were 4 snapshots, now 0: an attack or the wrong repository? Nothing goes offsite until you decide. If that wasn't you: delete nothing, Object Lock may still hold the data; the Consultant shows how to get it back. If the repository is new, tell Mr. Backupsy.", $f, true)]);
+         in_array("On $when there were 4 snapshots, now 0: an attack or the wrong repository? Nothing goes offsite until you decide. If that wasn't you: delete nothing, Object Lock may still hold the data; the way back: the Consultant's guide «Ransomware protection with Object Lock». If the repository is new, tell Mr. Backupsy.", $f, true)]);
     $h = $held();
     same('kopia held: the hold kept (repository, identity, before, now, when = the count compared with), 0600', [1, $repo, 'root@kopia', 4, 0, 2, 0, (int) ($record()['time'] ?? 0), false, '600'],
         [$h['v'] ?? null, $h['repo'] ?? null, $h['identity'] ?? null, $h['before'] ?? null, $h['now'] ?? null, $h['sources_before'] ?? null, $h['sources_now'] ?? null,
@@ -17147,8 +17148,8 @@ function testKopiaEmptied(): void
     $whenDe = date('Y-m-d H:i', $now);
     same('watchman kopia: the notification — an alert in the office\'s words, the way back, the Consultant\'s page', [true, 'alert', true, true, true],
         [$sent, $at('-i'), str_contains((string) $at('-s'), 'Nachtwächter: Die Kopie ausser Haus ist fast leer'),
-         $at('-d') === "Die Kopie ausser Haus ist fast leer — Snapshots am $whenDe: 48, jetzt: 0. Wenn du das nicht selbst warst: nichts löschen, Object Lock hält die Daten womöglich noch; Herr Restori und der Berater zeigen, wie du sie zurückholst.",
-         str_contains((string) $at('-m'), '--point-in-time') && str_ends_with((string) $at('-l'), '#/advisor')]);
+         $at('-d') === "Die Kopie ausser Haus ist fast leer — Snapshots am $whenDe: 48, jetzt: 0. Wenn du das nicht selbst warst: nichts löschen, Object Lock hält die Daten womöglich noch; die Anleitung des Beraters «Schutz vor Ransomware mit Object Lock» zeigt den Weg zurück.",
+         str_contains((string) $at('-m'), '«Schutz vor Ransomware mit Object Lock»') && str_ends_with((string) $at('-l'), '#/advisor')]);
     same('watchman kopia: the page\'s words and the Team Lead\'s finding', ['before' => '48', 'now' => '0', 'when' => $whenDe],
         watchmanText($book[0]));
     same('watchman kopia: Inhibit System Recovery, like snapshots that vanish', 'T1490', WATCH_ATTACK['kopia_emptied']);

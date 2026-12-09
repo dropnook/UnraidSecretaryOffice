@@ -1925,7 +1925,7 @@ final class JackRunner
 
     public string $liveDisk = '';
 
-    /** @var array<string, true> "r<rel>" => a copy that stayed on the pool though it was not confirmed or something changed (the live fetch lists it) */
+    /** @var array<string, string> "r<rel>" => where a copy lies that stayed on the pool though it was not confirmed or something changed (the live fetch lists it) */
     private array $leftThere = [];
 
     /** @param ?JackPlanHost $tape the tests' recorded answers (or null: the live servers) */
@@ -3194,7 +3194,7 @@ final class JackRunner
             $this->fillFailures++;
             $this->log->error("Kopie bekam ihren Namen nicht (es gibt ihn inzwischen, oder das Umbenennen ging nicht) – Quelle bleibt auf dem Array: $to");
             if (!$this->dropCopy($c['dst'], $c['src'], $f->rel, $c['was'], $c['copy'])) {
-                $this->leftThere["r$f->rel"] = true;
+                $this->leftThere["r$f->rel"] = $this->leftAt($c);
             }
             $this->failed('fill', $f->rel);
             return $this->copyClose($c, $count, false);
@@ -3221,7 +3221,7 @@ final class JackRunner
                 $this->log->error("Kopie nicht als sicher auf dem Datenträger bestätigt ($sync) – Quelle bleibt auf dem Array: $dst");
             }
             if (!($gone = $this->dropCopy($dst, $src, $f->rel, $c['was'], $c['copy'], $c['to']))) {
-                $this->leftThere["r$f->rel"] = true;
+                $this->leftThere["r$f->rel"] = $this->leftAt($c);
             }
             if (!$gone || $sync !== 'stop') {
                 $this->failed('fill', $f->rel);
@@ -3229,7 +3229,7 @@ final class JackRunner
         } elseif (!$this->asCopied($src, $c['was'], $dst, $c['copy'])) {
             clearstatcache();
             $this->log->error(is_file($src) ? JACK_RUN_CHANGED_SAID . $dst : 'Die Quelle ist während der Kopie verschwunden – die Kopie bleibt: ' . $this->copyNamed($dst, $c['to']));
-            $this->leftThere["r$f->rel"] = true;
+            $this->leftThere["r$f->rel"] = $this->leftAt($c);
             $this->failed('fill', $f->rel);
         } elseif (!isset($c['named'])) {
             return $this->copyName($loc, $c, $count);
@@ -3251,6 +3251,13 @@ final class JackRunner
             }
         }
         return $this->copyClose($c, $count, $ok);
+    }
+
+    /** Where a copy that stays lies: under its temporary name, or its real one (copyName(), copyNamed()) — for his list */
+    private function leftAt(array $c): string
+    {
+        clearstatcache();
+        return is_file($c['dst']) ? $c['dst'] : $c['to'];
     }
 
     /** A copy's last step: its job and progress closed, said; false — no longer in flight */
@@ -3953,15 +3960,16 @@ final class JackRunner
                 $from = $fdisk !== '?' ? $fdisk : jackRunLiveDiskOf($cfg, $f->rel);
                 $this->copyAll($loc, [[$f, $fsrc, $fdisk]], 1, 1, true);
                 $fdst = $loc->onCache($f->rel);
-                $list = function () use ($fdst): void {
+                $list = function (?string $at = null) use ($fdst): void {
                     [$files, $themes] = jackRunExcludeSections($this->paths->exclude);
-                    $files["e$fdst"] = $fdst;
+                    $at ??= $fdst;
+                    $files["e$at"] = $at;
                     jackRunWriteExclude($this->paths->exclude, array_merge(array_values($files), array_values($themes)), array_values($themes));
                 };
                 if (!$f->onCache) {
                     $all = false;
                     if (isset($this->leftThere["r$f->rel"])) {
-                        $list();             // maybe the newer one, or the only one: on his list no gather takes it for a duplicate of the same size
+                        $list($this->leftThere["r$f->rel"]);   // maybe the newer one, or the only one (under its temporary name, too): on his list no gather takes it for a duplicate of the same size, no mover for its own
                     }
                     if ($gi === 0 && $ji === 0) {
                         $this->result['live']['why'] = $this->hardStop ? 'run_next' : ($this->arrayStop ? 'array' : 'copy');
