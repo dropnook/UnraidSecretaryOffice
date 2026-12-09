@@ -1411,6 +1411,9 @@ function testUsbWriteTimes(): void
     check('usb write: a damaged file is there, with its size and time', str_contains($w->diff("Shares/Fotos/{$n2['state']}", 'maple/Fotos'), 'a/new'));
     $f = "{$w->t}/data/state/target-a0000001/session.json";
     $j = json_decode((string) file_get_contents($f), true);
+    foreach (array_keys($j['disks'] ?? []) as $k) {         // per disk (the review, M6); the top level is the last disk's for an older engine
+        $j['disks'][$k]['open'] = true;
+    }
     file_put_contents($f, json_encode(['open' => true] + $j));
     $r = $w->night();
     $st = $w->json('states.json')['units'][0]['states'];
@@ -2611,3 +2614,70 @@ function testUsbWriteClamped(): void
     $w->same('usb write: ... times the disk can\'t hold', $old);
     $w->close('usb write: times the disk can\'t hold');
 }
+
+/** M6: two disks that are copies of each other (cloned block by block), used in turn - each has an id of its own, and the doubt of the one in the drawer is never dropped */
+function testUsbWriteTwins(): void
+{
+    if (($no = usbWriteNeeds()) !== '') {
+        check("usb write: two disks, copies of each other - not run here ($no)", true);
+        return;
+    }
+    $w = new UsbWrite('twins');
+    $marker = fn () => json_decode($w->disk('cat ' . TARGET_MARKER), true) ?: [];
+    $a = $w->dev;
+    $use = function (string $dev) use ($w): void {
+        @unlink("{$w->t}/by-uuid/aaaa-0001");
+        $w->dev = $dev;
+        $w->plug();
+    };
+    $w->src('mkdir a; for i in 1 2 3 4 5 6; do head -c 100000 /dev/urandom >a/$i; done');
+    $n1 = $w->night();
+    $m1 = $marker();
+    $se = $w->json('session.json');
+    same('usb write: the first night gives the disk an id and a token of its own, noted on the server', ['ok', 1, 1, [$m1['token'] ?? '-'], false, 'a0000001', 'Test'],
+        [$n1['result'], preg_match('/^[0-9a-f]{16}$/D', $m1['disk_id'] ?? ''), preg_match('/^[0-9a-f]{16}$/D', $m1['token'] ?? ''), $se['disks'][$m1['disk_id'] ?? '-']['tokens'] ?? null,
+         $se['disks'][$m1['disk_id'] ?? '-']['open'] ?? null, $m1['id'] ?? null, $m1['folder'] ?? null], $w->log);
+    // disk B: a copy of A, block by block, taken now (the same filesystem UUID, the same marker)
+    exec('cp --sparse=always ' . escapeshellarg("{$w->t}/disk.img") . ' ' . escapeshellarg("{$w->t}/disk-b.img"));
+    $b = trim((string) shell_exec('losetup -f --show ' . escapeshellarg("{$w->t}/disk-b.img")));
+    @symlink('/sys/class/block/' . basename($b), "{$w->t}/sys/" . basename($b));
+    // A's next night does not end cleanly (a bridge that lied): a file it wrote has the right size and time and other bytes
+    $w->src('head -c 120000 /dev/urandom >a/new; head -c 110000 /dev/urandom >a/2');
+    $n2 = $w->night();
+    $w->disk("cd Test/Shares/Fotos/{$n2['state']}/a; touch -r new {$w->t}/ref/t; dd if=/dev/zero of=new bs=4096 count=3 seek=2 conv=notrunc 2>/dev/null; touch -r {$w->t}/ref/t new");
+    $f = "{$w->t}/data/state/target-a0000001/session.json";
+    $j = json_decode((string) file_get_contents($f), true);
+    $j['disks'][$m1['disk_id']]['open'] = true;
+    file_put_contents($f, json_encode(['open' => true] + $j));
+    $sa = $w->sums();
+    // B is plugged in instead: told apart, its own newest state compared; A's doubt stays where it is
+    $use($b);
+    $w->src('echo b >a/b');
+    $n3 = $w->night();
+    $mb = $marker();
+    $se = $w->json('session.json');
+    same('usb write: the copy is plugged in instead - told apart (an id of its own, said), its state is the share, the other disk\'s doubt kept on the server', [
+        'ok', true, true, '', true, ($j['disks'][$m1['disk_id']]['tokens'] ?? null), true],
+        [$n3['result'], in_array('target_files_twin', $n3['codes'], true), ($mb['disk_id'] ?? '') !== ($m1['disk_id'] ?? '') && preg_match('/^[0-9a-f]{16}$/D', $mb['disk_id'] ?? ''),
+         $w->diff("Shares/Fotos/{$n3['state']}", 'maple/Fotos'), ($se['disks'][$m1['disk_id']]['open'] ?? null) === true, $se['disks'][$m1['disk_id']]['tokens'] ?? null,
+         ($se['disks'][$mb['disk_id'] ?? '-']['open'] ?? null) === false], $w->log);
+    $sb = $w->sums();
+    // A again: what its session that did not end cleanly wrote is compared - the damaged file is right in the new state
+    $use($a);
+    $n4 = $w->night();
+    same('usb write: ... the first disk again: its doubt was not dropped - what its unclean run wrote is compared, the new state is the share, no word of a copy', [
+        'ok', true, '', false, $m1['disk_id'] ?? '-'],
+        [$n4['result'], str_contains($n4['out'], 'did not end cleanly'), $w->diff("Shares/Fotos/{$n4['state']}", 'maple/Fotos'), in_array('target_files_twin', $n4['codes'], true), $marker()['disk_id'] ?? null], $w->log);
+    $w->same('usb write: ... the first disk', $sa);
+    // B again: the same disk as last time, nothing to compare, nothing said
+    $use($b);
+    $w->src('echo c >a/c');
+    $n5 = $w->night();
+    same('usb write: ... the copy again: known as itself (its id kept), nothing said', ['ok', false, true, ''],
+        [$n5['result'], in_array('target_files_twin', $n5['codes'], true), ($marker()['disk_id'] ?? null) === ($mb['disk_id'] ?? ''), $w->diff("Shares/Fotos/{$n5['state']}", 'maple/Fotos')], $w->log);
+    $w->same('usb write: ... the copy', $sb);
+    $use($a);
+    exec('losetup -d ' . escapeshellarg($b));
+    $w->close('usb write: two disks, copies of each other');
+}
+

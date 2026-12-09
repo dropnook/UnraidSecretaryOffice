@@ -1948,7 +1948,12 @@ The same thing has the same word on every desk and text; grammar follows the wor
     run, time, size, free, keep, odd: n, others: [folders of other servers on it], units: [{dir, kind, name, place, current: bool (still backed up), newest, confirmed,
     missed: [the newest state's, as above], hidden: [the newest state's], unclear: [names], unfinished: null | {since, tries}, last: null | {run, result: ok|held|failed|left_out, code, value, free? (only with `no_room`: `value` = what it needs, "" = not to be told)},
     states: [newest first: {state, seq, run, finished, source_time, files, bytes, missed: n, hidden: n, vanished, live, suspect, open, frozen, doubt}]}]}`.
-    `session.json {v, fs_uuid, run, open, unclean: [runs]}`: still open at the next begin = that run's states and its unfinished copies are in doubt, what they wrote is compared by content.
+    `session.json {v, fs_uuid, run, open, unclean: [runs], disks: {<disk_id>: {run, open, unclean, tokens, seen}}}`: still open at the next begin = that run's states and its unfinished copies are in doubt, what they wrote is compared by content.
+    Kept **per disk** (`files_session_read`): the marker of a files disk carries `disk_id` (16 hex; made by `targetMarkerWrite()` when the office formats it,
+    kept when it writes the marker again for the same target, else by the first run of this engine) and `token` (16 hex, new each time a run opens the disk: noted in
+    `tokens` first, then written into the marker, then `tokens` = only the new one). A marker whose token is not in its disk's `tokens` is a block-by-block copy of
+    that disk: it gets an id of its own, its newest states are in doubt, the other disk's entry is not touched (warning `target_files_twin {id, name, disk, was}`).
+    A disk without `disk_id` while another disk of the target has one: in doubt the same way. The top level is the last disk's (an older engine reads only that).
     `told.json` (when a loss was last said; again after a week).
     **`confirm.json` is the OFFICE's, the engine only reads it:** `{v: 1, units: {"Shares/Fotos": <seq>}}` — «that loss is right», for every loss up to that state's `seq`. Until then
     the states before it are `frozen`: no retention takes them — nor the first and the last state with an open loss (`UB_FILES_JUDGE`): only they say that something is frozen.

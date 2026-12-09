@@ -271,8 +271,16 @@ function testUsbFilesMarker(): void
     if (posix_getuid() === 0) {
         $w = targetMarkerWrite('a0000001', "$tmp/m", null, $ctx, 'Tower');
         same('files marker, written by the office: mode and folder, no repository, no secret - the engine takes it',
-            [['v', 'id', 'mode', 'server_id', 'server_name', 'created', 'folder'], 'files', 'Tower', '0 yes', 'mine'],
-            [array_keys($w), $w['mode'], $w['folder'], $engine(), targetMarkerWhose(targetMarkerRead("$tmp/m"), 'a0000001', $ctx)]);
+            [['v', 'id', 'mode', 'server_id', 'server_name', 'created', 'folder', 'disk_id'], 'files', 'Tower', '0 yes', 'mine', 1],
+            [array_keys($w), $w['mode'], $w['folder'], $engine(), targetMarkerWhose(targetMarkerRead("$tmp/m"), 'a0000001', $ctx), preg_match('/^[0-9a-f]{16}$/D', $w['disk_id'])]);
+        // the engine gave it a token; written again for the same target: the disk keeps its id and its token; for another one: a new id
+        file_put_contents($file, json_encode(['token' => '0123456789abcdef'] + json_decode((string) file_get_contents($file), true)));
+        $again = targetMarkerWrite('a0000001', "$tmp/m", null, $ctx, 'Tower');
+        $read = targetMarkerRead("$tmp/m");
+        $other = targetMarkerWrite('a0000002', "$tmp/m", null, $ctx, 'Tower');
+        same('files marker: written again for the same target it keeps the disk\'s id and token (read back as they are), for another target the disk gets a new id',
+            [$w['disk_id'], '0123456789abcdef', $w['disk_id'], '0123456789abcdef', true, false],
+            [$again['disk_id'], $again['token'] ?? null, $read['disk_id'] ?? null, $read['token'] ?? null, $other['disk_id'] !== $w['disk_id'], isset($other['token'])]);
         $w = targetMarkerWrite('b0000001', "$tmp/m", null, $ctx);
         same('kopia marker, written by the office: the same keys as before', ['v', 'id', 'mode', 'server_id', 'server_name', 'created'], array_keys($w));
     }

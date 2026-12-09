@@ -229,7 +229,7 @@ function targetFolderEmpty(string $mount, string $dir): bool
  * a disk that does not answer). In files mode also: at most 4096 bytes, and `folder` is one name (TARGET_FOLDER_RE) - a
  * path is built from it.
  *
- * @return array{v: int, id: string, mode: string, server_id: string, server_name: string, created: string, repo: ?string, folder: ?string}|null
+ * @return array{v: int, id: string, mode: string, server_id: string, server_name: string, created: string, repo: ?string, folder: ?string, disk_id: ?string, token: ?string}|null
  */
 function targetMarkerRead(string $mount): ?array
 {
@@ -259,8 +259,9 @@ function targetMarkerHere(string $mount): ?array
     }
     $text = fn ($v) => is_string($v) && strlen($v) <= 200 && !preg_match('/[\x00-\x1f\x7f]/', $v) ? $v : '';
     $repo = $folder === null && is_string($j['repo'] ?? null) && preg_match('/^[0-9a-f]{16,128}$/D', $j['repo']) ? $j['repo'] : null;
+    $hex = fn ($v) => $folder !== null && is_string($v) && preg_match('/^[0-9a-f]{16}$/D', $v) ? $v : null;
     return ['v' => 1, 'id' => $j['id'], 'mode' => $j['mode'], 'server_id' => $j['server_id'], 'server_name' => $text($j['server_name'] ?? null),
-            'created' => $text($j['created'] ?? null), 'repo' => $repo, 'folder' => $folder];
+            'created' => $text($j['created'] ?? null), 'repo' => $repo, 'folder' => $folder, 'disk_id' => $hex($j['disk_id'] ?? null), 'token' => $hex($j['token'] ?? null)];
 }
 
 /** This server's folder on an unencrypted disk: its name, made one safe name (TARGET_FOLDER_RE) - never the repository's folder */
@@ -277,7 +278,9 @@ function targetFolderName(string $server): string
 /**
  * Writes this server's marker onto a mounted target disk (a new file + rename, root's, readable by all — no secret in
  * it). Only onto a real mount point: never into the RAM folder underneath. $repo: the Kopia repository's id, once known.
- * $folder: the disk is in files mode, this its server's folder (one name) - the marker then never names a repository.
+ * $folder: the disk is in files mode, this its server's folder (one name) - the marker then never names a repository, and it
+ * carries the disk's own id (disk_id, 16 hex: two disks cloned from each other are told apart by it and by the token the engine
+ * changes each time it opens the disk) - kept from the marker there for the same target, else made new.
  */
 function targetMarkerWrite(string $id, string $mount, ?string $repo = null, array $ctx = [], ?string $folder = null): array
 {
@@ -299,6 +302,11 @@ function targetMarkerWrite(string $id, string $mount, ?string $repo = null, arra
     }
     if ($folder !== null) {
         $m['folder'] = $folder;
+        $same = $old !== null && $old['id'] === $id && $old['disk_id'] !== null;
+        $m['disk_id'] = $same ? $old['disk_id'] : bin2hex(random_bytes(8));
+        if ($same && $old['token'] !== null) {
+            $m['token'] = $old['token'];
+        }
     }
     targetApart($mount, function () use ($mount, $m): void {
         writeAtomic("$mount/" . TARGET_MARKER, json_encode($m, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n", 0644, 0, 0);
