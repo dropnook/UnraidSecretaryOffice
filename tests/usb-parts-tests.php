@@ -699,9 +699,9 @@ function testUsbPartsRoot(): void
     $f->sh('cd $M/oak && mkdir -p docs/deep kids/notes more ../elm/more && echo 1 >docs/d1; echo 2 >docs/deep/d2; echo k >kids/k; echo n >kids/notes/n; echo o >more/o; echo e >../elm/more/e');
     $units = ['Shares/docs', 'Shares/kids', 'Shares/more', 'Apps/notes'];
     $all = fn () => array_map(fn ($u) => [$f->last($u)[0] ?? null, preg_replace('# ?UnraidSecretaryOffice/backup/\S+#', '', (string) $f->has($u)), count($f->states($u))], $units);
-    $want = fn (int $n, string $new) => [['ok', "d1 deep/d2$new", $n], ['ok', 'k notes/n', $n], ['ok', 'e o', $n], ['ok', 'kids/notes/n', $n]];
+    $want = fn (int $n, string $new) => [['ok', "d1 deep/d2$new", $n], ['ok', 'k', $n], ['ok', 'e o', $n], ['ok', 'kids/notes/n', $n]];
     $f->night();
-    same('usb parts: two shares that are plain folders in the pool\'s root dataset, a third with a part in each of two pools\' roots, an app in the second - all whole', [$want(1, ''), 'ok'], [$all(), $f->result()], $f->out);
+    same('usb parts: two shares that are plain folders in the pool\'s root dataset, a third with a part in each of two pools\' roots, an app in the second with a copy of its own - all whole', [$want(1, ''), 'ok'], [$all(), $f->result()], $f->out);
     $f->sh('echo 3 >$M/oak/docs/e3');
     $f->night();
     same('usb parts: ... and the night after, with a new file', [$want(2, ' e3'), 'ok'], [$all(), $f->result()], $f->out);
