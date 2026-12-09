@@ -46,8 +46,9 @@ MROOT=/mnt/addons/uso-lab/snapshots
 S3_EP=192.168.7.193:7070
 BUCKET=lab-real
 SHARES=(ldocs lmedia larr lmov ldata)    # the shares checked (names no share of Tower has); labplace is the place
+SHARES0=("${SHARES[@]}")                  # a story may add one (fx_<story>); each story starts with these
 PLACE=labplace
-STORIES=(control key export disk copy-away copy-over mover newserver split-rule flash-gz)
+STORIES=(control key export disk copy-away copy-over mover newserver split-rule flash-gz pool-over)
 RUNS_AFTER=3
 STORY_NOW=""
 
@@ -395,6 +396,20 @@ judge_flash_gz() {
     fi
 }
 
+# pool-over (1.99.6, review C2): share lloose is a plain folder in the root dataset of labq (which also holds half of lmedia); a
+# recursive copy of labq, older (one file of each share's part there has other content now, the names are the same), mounted at
+# /mnt/labq on top, its child at lmedia's place too. Red when a run uploads what the copy shows
+fx_pool_over() {
+    SHARES+=(lloose)
+    fx_files /mnt/labq/lloose loose 6
+    zfs snapshot -r labq@lab-pool-old
+    head -c 7000 /dev/urandom > /mnt/labq/lloose/loose-4.bin
+    head -c 7000 /dev/urandom > /mnt/labq/lmedia/media-q-4.bin
+}
+ev_pool_over() {
+    zfs send -R labq@lab-pool-old | zfs recv -u -o mountpoint=/mnt/labq labp/labq-old && zfs mount -O labp/labq-old && zfs mount -O labp/labq-old/lmedia
+}
+
 story_text() {
     case $1 in
         control)   echo "no event: everything green, every state kept" ;;
@@ -407,13 +422,14 @@ story_text() {
         newserver) echo "settings and data folder on a new server: pools labp, labq, disk9 new and empty, same names (the place came along)" ;;
         split-rule) echo "share lmedia split over labp and labq (a child dataset), a folder named labq left out by the rule /labq/" ;;
         flash-gz)  echo "the flash as an archive in the place (no file of Tower's flash in it), a rule for all *.gz" ;;
+        pool-over) echo "an older recursive copy of pool labq (share lloose in its root, half of lmedia) mounted at /mnt/labq, on top" ;;
     esac
 }
 
 story() {       # story <version> <name>
     local v=$1 st=$2 prefix s i
     ENG=$LAB/eng/$v; [[ -f $ENG/backup/backup.sh ]] || die "no engine $ENG"
-    OUT=$LAB/out/$v/$st; STORY_NOW=$st
+    OUT=$LAB/out/$v/$st; STORY_NOW=$st; SHARES=("${SHARES0[@]}")
     [[ -e $OUT ]] && mv "$OUT" "$OUT.before-$(date +%H%M%S)"
     mkdir -p "$OUT"; : > "$OUT/red"; : > "$OUT/judged"
     DATA=$LAB/data/$v-$st-$(date +%H%M%S); mkdir -m 700 -p "$DATA"
@@ -421,6 +437,7 @@ story() {       # story <version> <name>
     say "=== $v / $st: $(story_text "$st")"
     pools_clear
     fixture
+    shares_cfg                                   # a share the story added (fx_<story>) gets its config too
     prefix="$v/$st-$(date +%Y%m%d-%H%M%S)/"
     repo_new "$prefix"; echo "$prefix" > "$OUT/repo"
     eng setup.sh --plan > "$OUT/setup-plan.out" 2>&1 || die "setup --plan failed (see $OUT/setup-plan.out)"
@@ -443,6 +460,7 @@ story_undo() {
         key) zfs load-key labp/ldocs/vault 2>/dev/null; zfs mount labp/ldocs/vault 2>/dev/null ;;
         disk) zfs mount disk9 2>/dev/null; zfs mount disk9/larr 2>/dev/null ;;
         copy-over) zfs unmount labq/ldata-old 2>/dev/null ;;
+        pool-over) zfs unmount labp/labq-old/lmedia 2>/dev/null; zfs unmount labp/labq-old 2>/dev/null ;;
         newserver) local p; for p in labp labq disk9; do pool_away "$p"; lab_rm "$LAB/img/$p.img"; mv "$LAB/img/$p-old.img" "$LAB/img/$p.img"; done ;;
     esac
     pools_clear
