@@ -389,7 +389,7 @@ function testPartsFaults(): void
     $lost = [];
     foreach (['en', 'de', 'it', 'fr', 'es'] as $l) {
         foreach (['gone', 'locked', 'unmounted', 'unreadable', 'covered'] as $w) {
-            [, $o, $e] = runEnv(['bash', '-c', 'source ' . escapeshellarg(OFFICE_DIR . '/backup/lib/common.sh') . ' >/dev/null 2>&1; ub_notify_lang() { echo ' . $l . "; }; err_code part_$w x 'sources=$many' part=cache key=base:cache >/dev/null; ub_run_items; echo \"\$UB_ITEMS_DESC\""], $f['env'], 60);
+            [, $o, $e] = runEnv(['bash', '-c', 'source ' . escapeshellarg(OFFICE_DIR . '/backup/lib/common.sh') . ' >/dev/null 2>&1; ub_notify_lang() { echo ' . $l . "; }; err_code part_$w x 'sources=$many' part=cache key=base:cache" . ($w === 'covered' ? ' over=birch' : '') . " >/dev/null; ub_run_items; echo \"\$UB_ITEMS_DESC\""], $f['env'], 60);
             if (!preg_match('/^cache .*Dokumente.*…$/u', trim($o))) {
                 $lost[] = "$l $w: $o$e";
             }
