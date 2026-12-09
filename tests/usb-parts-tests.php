@@ -650,10 +650,10 @@ function testUsbPartsOffMeanwhile(): void
     $f->settings($set('kopia'));
     $f->night(3);
     $now = $f->states('Shares/Both');
-    $new = array_values(array_diff($now, $was));
+    $new = array_map('basename', array_keys(array_diff_key($now, $was)));
     sort($new);
     same('usb parts: a share off for a while, its second pool taken out meanwhile, on again for three nights - the first state without it is suspicious, and the whole ones are all there',
-        [2, [], ['disk'], 'ok'], [count($was), array_values(array_diff($was, $now)), $f->w->record('Shares/Both', $new[0] ?? '-')['suspect']['why'] ?? null, $f->last('Shares/Both')[0] ?? null], json_encode([$was, $now]) . $f->out);
+        [2, [], ['disk'], 'ok'], [count($was), array_diff_assoc($was, $now), $f->w->record('Shares/Both', $new[0] ?? '-')['suspect']['why'] ?? null, $f->last('Shares/Both')[0] ?? null], json_encode([$was, $now]) . $f->out);
     $f->sh("zpool import -d {$f->t} -o cachefile=none \$ELM");
     $f->close('usb parts: off meanwhile');
 }
