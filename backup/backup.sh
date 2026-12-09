@@ -794,8 +794,11 @@ case "$UB_MODE" in
 esac
 [[ "$DRY" == "1" && "$UB_MODE" == "backup" ]] && LOG_FILE="$UB_LOGS/dryrun-$TSS.log"
 # latest.log points at this run's log only once it has the lock (Start, at the end)
-# 2.93: which disks and pools are mounted - noted before anything that can end the run
-if [[ "$UB_MODE" == "backup" && "$DRY" != "1" ]] && declare -F files_seen_look >/dev/null; then files_seen_look; fi
+# 2.93: which disks and pools are mounted - noted before anything that can end the run. The log's name is not ours yet: a line in it now
+# and the run would take itself for a second one of this minute (run_name_taken). So the look has no log and a shell of its own, and what it
+# says goes into the log once the run has its name and the lock
+SEEN_SAID=""
+if [[ "$UB_MODE" == "backup" && "$DRY" != "1" ]] && declare -F files_seen_look >/dev/null; then SEEN_SAID="$(LOG_FILE=""; files_seen_look 2>/dev/null)"; fi
 
 STOPPED=()                  # containers actually stopped
 declare -A NC_ON=()         # Nextclouds whose maintenance mode WE switched on
@@ -4621,6 +4624,7 @@ tmp_files_sweep                        # 2.85: what a run killed outright left i
 CLEANUP_ARMED="yes"
 
 log "===================== $UB_NAME $UB_VERSION - $UB_MODE $TS ====================="
+[[ -z "$SEEN_SAID" ]] || _log_line "$SEEN_SAID"
 array_stop_check "at its start"      # before anything - also before an earlier run's containers are started again
 recover_interrupted_run
 targets_stale_release                # 2.88: a backup target's disk an earlier run left mounted (nobody holding it)

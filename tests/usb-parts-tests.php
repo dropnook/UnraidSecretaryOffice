@@ -443,3 +443,38 @@ function testUsbPartsSubvolumes(): void
     same('usb parts: ... taken back: named again', [['sub'], true], [$miss(), isset($f->said()['target_files_missed'])], $f->out);
     $f->close('usb parts: subvolumes');
 }
+
+/** The look at the disks comes before the run has its name and its log: whatever it says or can't write, the run is made - also on a server without a USB disk */
+function testUsbPartsLook(): void
+{
+    if (($no = UsbParts::needs()) !== '') {
+        check("usb parts: the look - not run here ($no)", true);
+        return;
+    }
+    $f = new UsbParts('look', "[share \"Both\"]\nmode = kopia\n");
+    $f->sh('zfs create $OAK/Both && zfs create $ELM/Both && echo o >$M/oak/Both/o && echo e >$M/elm/Both/e');
+    unlink("{$f->t}/data/targets.ini");
+    // a night's run: was it made (its id, its result), does its log hold the line once, after the run's own first one
+    $night = function (string $line) use ($f): array {
+        [$rc] = $f->night();
+        $s = json_decode((string) @file_get_contents("{$f->t}/data/state/status.json"), true) ?: [];
+        $log = (string) @file_get_contents("{$f->t}/data/logs/run-" . ($s['run'] ?? '-') . '.log');
+        $snap = trim($f->sh('zfs list -H -t snapshot -o name -s creation -d 1 $OAK/Both | tail -n 1'));
+        return [$rc, $s['result'] ?? null, $snap === "{$f->oak}/Both@uso-backup-" . ($s['run'] ?? '-'), substr_count($log, $line), (int) strpos($log, $line) > (int) strpos($log, '====')];
+    };
+    $made = fn (int $n) => [0, 'ok', true, $n, $n > 0];
+    $first = $night('nothing of this kind');
+    $f->sh('zpool export $ELM');
+    $f->disks('Unmounted');
+    $f->night();
+    $yes = $f->click('--part-accept=base:elm')['ok'] ?? null;
+    $gone = $night('nothing of this kind');
+    $f->sh("zpool import -d {$f->t} -o cachefile=none \$ELM");
+    $f->disks();
+    $line = 'elm mounted again - «That\'s intended…» for it is over';
+    same('usb parts: without a USB disk, a pool the user said is meant to be away is mounted again right before the run - it is made and says so', [$made(0), true, $made(0), $made(1)], [$first, $yes, $gone, $night($line)], $f->out);
+    $line = '(which disks this server has could not be noted)';
+    $f->sh("cd {$f->t}/data/state && rm -f disks-seen.* && mkdir disks-seen.lock");
+    same('usb parts: ... its memory of the disks can\'t be written: every night is made, with a line in its log', [$made(1), $made(1)], [$night($line), $night($line)], $f->out);
+    $f->close('usb parts: the look');
+}
