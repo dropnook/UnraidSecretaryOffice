@@ -251,7 +251,8 @@ function apiLook(string $file, string $action, int $after, string $key, string $
 {
     $agent = agentInfo();
     $state = officeReadJson($file);
-    $old = static fn (?array $s): bool => $s === null || time() - (int) ($s['time'] ?? 0) > $after;
+    // `outdated`: the desk knows its state no longer holds (Mr. Restori's after a backup run, rsRunTick()) - looked at anew
+    $old = static fn (?array $s): bool => $s === null || !empty($s['outdated']) || time() - (int) ($s['time'] ?? 0) > $after;
     $out = static function (?array $s, bool $refreshing = false) use (&$agent, $old, $after): array {
         return ['agent' => $agent, 'state' => $s, 'age' => $s === null ? null : max(0, time() - (int) ($s['time'] ?? 0)),
                 'stale' => $old($s), 'refreshing' => $refreshing, 'refresh_after' => $after];

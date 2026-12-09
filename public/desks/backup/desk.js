@@ -2836,114 +2836,6 @@ function dset(k, v) {
 const shareNoSnap = (sh) => !!sh && sh.exists !== false && sh.method === 'live';
 const shareLocal = (name) => (shareNoSnap(((setup.plan && setup.plan.shares) || []).find((sh) => sh.name === name)) ? 'off' : 'snapshot');
 
-// ---- a new server whose backup place came back from offsite (2026-12-09, the restore tester: the proposal was «local» for
-// all that went offsite before, and an Apply ended that silently). The old server's settings.ini lies in the place's
-// server/ (the agent's backupFormer(), the plan's `former` only while this server has no settings): its decisions are the
-// proposal for what is still here — offsite or local per share, app and VM, an app's or VM's own source with its folders,
-// retention and rules. What isn't here any more is named (formerGone()), never proposed.
-/** The old server's settings as the plan carries them ({host, run, keys}), or null (settings here, or none found) */
-const formerOf = (plan) => {
-  const f = plan && !plan.have_settings ? plan.former : null;
-  return f && typeof f === 'object' && f.keys && typeof f.keys === 'object' && !Array.isArray(f.keys) ? f : null;
-};
-const FORMER_GLOBAL = ['zfs|retention', 'btrfs|keep_days', 'docker|stop', 'docker|stop_timeout', 'kopia|keep_latest', 'kopia|keep_hourly',
-  'kopia|keep_daily', 'kopia|keep_weekly', 'kopia|keep_monthly', 'kopia|keep_annual', 'kopia|compression', 'kopia|ignore', 'libvirt|mode'];
-const FORMER_UNIT = { share: ['mode', 'retention', 'kopia_retention', 'kopia_ignore'], app: ['kopia', 'folder', 'kopia_retention', 'kopia_ignore'],
-  vm: ['mode', 'prepare', 'kopia', 'folder', 'retention', 'kopia_retention', 'kopia_ignore'] };
-const formerVal = (f, k) => (f.keys[k] === undefined || f.keys[k] === null ? undefined : f.keys[k]);
-const formerList = (f, k) => (Array.isArray(f.keys[k]) ? f.keys[k].map(String) : []);
-/** The apps or VMs the old settings have a section for ([app "x"], [vm "x"]: a mode of their own is not needed) */
-function formerUnits(f, kind) {
-  return new Set(Object.keys(f.keys).filter((k) => k.startsWith(kind + '|') && /\|[a-z_]+$/.test(k)).map((k) => k.slice(kind.length + 1, k.lastIndexOf('|'))));
-}
-const formerAppNames = (f) => formerUnits(f, 'app');
-/** Did the old server decide about this unit (app:<name>, vm:<name>, share:<name>)? */
-function formerHas(key) {
-  const f = formerOf(setup.plan);
-  if (!f) return false;
-  const m = /^(app|vm|share):(.+)$/.exec(key);
-  if (!m) return false;
-  if (m[1] === 'vm') return formerUnits(f, 'vm').has(m[2]);
-  if (m[1] === 'share') return formerVal(f, `share|${m[2]}|mode`) !== undefined;
-  const known = formerList(f, 'docker|known');
-  const members = (setup.plan.containers || []).filter((c) => (c.project || c.name) === m[2]).map((c) => c.name);
-  return formerAppNames(f).has(m[2]) || (members.length > 0 && members.every((n) => known.includes(n)));
-}
-/** The old server's decisions laid over the plan's proposal, for what is still here (setupDraftFromPlan(), a new server only) */
-function formerApply() {
-  const plan = setup.plan;
-  const f = formerOf(plan);
-  if (!f) return;
-  const P = plan.P || {};
-  const put = (k, v) => { if (v !== undefined) setup.draft[k] = Array.isArray(v) ? [...v] : String(v); };
-  FORMER_GLOBAL.forEach((k) => { if (k in P) put(k, formerVal(f, k)); });
-  const flash = formerVal(f, 'flash|mode');           // a snapshot of the flash needs a boot pool here too
-  if ('flash|mode' in P && (flash === 'tar' || flash === 'off' || (flash === 'snapshot' && plan.flash && plan.flash.dataset))) put('flash|mode', flash);
-  const shares = new Set((plan.shares || []).filter((sh) => sh.exists !== false && sh.why !== 'gone').map((sh) => sh.name));
-  const inShares = (list) => list.filter((x) => shares.has(String(x).split('/')[0]));
-  shares.forEach((n) => {
-    const mode = formerVal(f, `share|${n}|mode`);
-    if (mode === undefined) return;
-    FORMER_UNIT.share.forEach((x) => put(`share|${n}|${x}`, formerVal(f, `share|${n}|${x}`)));
-    if (mode !== 'off' && shareLocal(n) === 'off') put(`share|${n}|mode`, 'off');      // no snapshot possible here
-    else if (mode === 'kopia' && P['kopia|enabled'] !== 'yes') put(`share|${n}|mode`, 'snapshot');   // no Kopia here (yet)
-  });
-  const appsHere = new Set((plan.containers || []).map((c) => c.project || c.name));
-  formerAppNames(f).forEach((n) => {
-    if (!appsHere.has(n)) return;
-    FORMER_UNIT.app.forEach((x) => put(`app|${n}|${x}`, x === 'folder' ? inShares(formerList(f, `app|${n}|folder`)) : formerVal(f, `app|${n}|${x}`)));
-  });
-  const vmsThere = formerUnits(f, 'vm');
-  (plan.vms || []).forEach((v) => {
-    if (!vmsThere.has(v.name)) return;
-    FORMER_UNIT.vm.forEach((x) => put(`vm|${v.name}|${x}`, x === 'folder' ? inShares(formerList(f, `vm|${v.name}|folder`)) : formerVal(f, `vm|${v.name}|${x}`)));
-  });
-  // apps not backed up and those kept running: as the old server had its containers that are here again
-  const here = new Set((plan.containers || []).map((c) => c.name));
-  const known = formerList(f, 'docker|known').filter((n) => here.has(n));
-  ['skip', 'no_stop'].forEach((x) => {
-    const was = formerList(f, `docker|${x}`);
-    const now = (setup.draft[`docker|${x}`] || []).filter((n) => !known.includes(n));
-    setup.draft[`docker|${x}`] = [...new Set([...now, ...known.filter((n) => was.includes(n))])];
-  });
-}
-/** What the old server backed up that isn't here: its shares (not off), apps and VMs — named on the page, never proposed */
-function formerGone() {
-  const plan = setup.plan;
-  const f = formerOf(plan);
-  if (!f) return [];
-  const shares = new Set((plan.shares || []).filter((sh) => sh.exists !== false && sh.why !== 'gone').map((sh) => sh.name));
-  const apps = new Set((plan.containers || []).map((c) => c.project || c.name));
-  const vms = new Set((plan.vms || []).map((v) => v.name));
-  const out = [];
-  Object.keys(f.keys).forEach((k) => {
-    const m = /^share\|(.+)\|mode$/.exec(k);
-    if (m && !shares.has(m[1]) && f.keys[k] !== 'off') out.push(T('setup.former.gone_share', { name: m[1] }));
-  });
-  formerUnits(f, 'vm').forEach((n) => { if (!vms.has(n) && f.keys[`vm|${n}|mode`] !== 'off') out.push(T('setup.former.gone_vm', { name: n })); });
-  formerAppNames(f).forEach((n) => { if (!apps.has(n)) out.push(T('setup.former.gone_app', { name: n })); });
-  return out;
-}
-/** The old server's name as its packages have it, else «the old server» */
-const formerName = (f) => f.host || T('setup.former.old_server');
-/** Under «as on the old server»: what isn't here any more, and a Kopia that names its sources otherwise */
-function formerNotes(f) {
-  const out = [];
-  const gone = formerGone();
-  if (gone.length) out.push(el('p', 'role', T('setup.former.gone', { name: formerName(f), list: gone.join(', ') })));
-  const was = typeof f.keys['kopia|identity'] === 'string' ? f.keys['kopia|identity'] : '';
-  const now = (setup.plan.kopia || {}).identity || '';
-  if (was && now && was !== now) out.push(el('p', 'callout warn', T('setup.former.identity', { name: formerName(f), was, now })));
-  return out;
-}
-/** The old server's folder lines of an app here (its own source), as far as their shares are here */
-function formerFolders(name) {
-  const f = formerOf(setup.plan);
-  if (!f) return [];
-  const shares = new Set((setup.plan.shares || []).filter((sh) => sh.exists !== false).map((sh) => sh.name));
-  return formerList(f, `app|${name}|folder`).filter((x) => shares.has(x.split('/')[0]));
-}
-
 /** A fresh draft from the plan, with the apps' and VMs' levels read from it */
 function setupDraftFromPlan() {
   setup.draft = clone(setup.plan.P);
@@ -2951,7 +2843,6 @@ function setupDraftFromPlan() {
   if (!setup.plan.have_settings) {
     // a new setup sends nothing to Kopia unasked: every share starts local, the user picks what goes to Kopia
     Object.keys(setup.draft).forEach((k) => { if (/^share\|.+\|mode$/.test(k) && setup.draft[k] === 'kopia') setup.draft[k] = shareLocal(k.slice(6, -5)); });
-    formerApply();                         // … unless the old server's backup place is back: then as that server had it
   } else {
     // a share new since the last setup goes to Kopia only when asked, like a new app or VM (the engine proposes «new»
     // as kopia): unasked, the backup place followed it to Kopia too (setupDerive()) - two changes nobody chose
@@ -4136,10 +4027,8 @@ function presetCards(current, onPick, measure, newOnly) {
     if (on) head.appendChild(chip(T('setup.preset.chosen'), 'accent'));
     if (on && kind === presetNow() && presetChanged()) head.appendChild(chip(T('setup.preset.changed'), 'quiet'));
     c.appendChild(head);
-    const former = kind === 'auto' && !plan.have_settings ? formerOf(plan) : null;
-    c.appendChild(el('p', '', T(kind === 'auto' ? (plan.have_settings ? 'setup.preset.auto_have' : former ? 'setup.preset.auto_former' : 'setup.preset.auto_new')
-      : newOnly ? `setup.preset.${kind}_new_text` : `setup.preset.${kind}_text`, { partners: partnerNames, name: former ? formerName(former) : '' })));
-    if (former) formerNotes(former).forEach((n) => c.appendChild(n));
+    c.appendChild(el('p', '', T(kind === 'auto' ? (plan.have_settings ? 'setup.preset.auto_have' : 'setup.preset.auto_new')
+      : newOnly ? `setup.preset.${kind}_new_text` : `setup.preset.${kind}_text`, { partners: partnerNames })));
     presetNotes(kind, kst, measure, newOnly).forEach((n) => c.appendChild(n));
     // the offsite card with a pair: one line «also to {partner}» (on) — the default is then kopia_partner (2.42)
     const kindOf = () => (kind === 'kopia' && partnerNames && presetCards.partnerTick ? 'kopia_partner' : kind);
@@ -5532,11 +5421,8 @@ function ownFoldersOf(apps) {
 /** Apps (a compose stack or a single container) and VMs with the shares and folders they use */
 function setupModel(plan) {
   const names = new Set(plan.shares.map((x) => x.name));
-  // container shares (appdata & co.): folders of three or more containers - an app's home. Also the share Unraid names as the
-  // place for app configs (the plan's app_share, engine 2.37) whatever lives there yet: on a new server with one app back
-  // its folder was only a «… mitsichern» box, so «local + offsite» made a source of its package alone (the tester, 2026-12-09)
-  const homes = new Set(plan.shares.filter((x) => new Set((x.folders || []).map((f) => f.container)).size >= 3
-    || (Array.isArray(x.app_share) && x.app_share.includes('docker'))).map((x) => x.name));
+  // container shares (appdata & co.): folders of three or more containers - an app's home
+  const homes = new Set(plan.shares.filter((x) => new Set((x.folders || []).map((f) => f.container)).size >= 3).map((x) => x.name));
   const groups = new Map();
   const skipped = [];
   plan.containers.forEach((c) => {
@@ -5604,8 +5490,7 @@ function setupInitLevels() {
   const m = setup.model;
   const ignored = (share, dir) => (dget(`share|${share}|kopia_ignore`, []) || []).includes(`/${dir}/`);
   const onKopia = (folders) => folders.length > 0 && folders.every((f) => dget(`share|${f.share}|mode`) === 'kopia' && !ignored(f.share, f.dir));
-  // a new setup sends nothing to Kopia unasked - but what the old server did (formerHas(): its backup place is back here)
-  const fresh = (key) => !setup.plan.have_settings && !formerHas(key);
+  const fresh = !setup.plan.have_settings;          // a new setup sends nothing to Kopia unasked
   const nostop = dget('docker|no_stop', []) || [];
   const skip = dget('docker|skip', []) || [];
   setup.levels = {};
@@ -5622,7 +5507,7 @@ function setupInitLevels() {
     // every app has at least its template or compose file: "not" only when the user said so (docker|skip)
     // a Kopia source of its own (engine 2.19) says "local + Kopia" also for an app without folders of its own
     let l = a.members.every((n) => skip.includes(n)) ? 0 : onKopia(a.folders) || dget(`app|${a.name}|kopia`) === 'yes' ? 2 : 1;
-    if (fresh('app:' + a.name) || a.isNew) l = Math.min(l, 1);           // new: never Kopia unasked
+    if (fresh || a.isNew) l = Math.min(l, 1);           // new: never Kopia unasked
     if (l === 2 && dget(`app|${a.name}|kopia`) !== 'yes') setup.viaShare.add('app:' + a.id);
     setup.levels['app:' + a.id] = l;      // an app's further shares are never ticked unasked (they grow fast)
     // during the snapshot: the engine's proposal - media servers and apps without changing data keep running
@@ -5635,7 +5520,7 @@ function setupInitLevels() {
     // local and keep running (engine 2.21 proposes that for a new VM) - "not" is mode off there
     const unheld = dget(k('prepare')) === 'none' && !x.own;
     let l = shareOff || dget(k('mode')) === 'off' || unheld ? 0 : onKopia(x.folders) || dget(k('kopia')) === 'yes' ? 2 : 1;
-    if (fresh('vm:' + x.name) || x.isNew) l = Math.min(l, 1);
+    if (fresh || x.isNew) l = Math.min(l, 1);
     if (l === 2 && dget(k('kopia')) !== 'yes') setup.viaShare.add('vm:' + x.name);
     setup.levels['vm:' + x.name] = l;
   });
@@ -5789,8 +5674,7 @@ function setupDeriveItems() {
     const ownDs = ap.own ? (own.length ? own : [`${ap.f.share}/${ap.f.dir}`]) : [];
     const keep = (dget(`app|${a.name}|partner`, []) || []).length > 0
       || (ap.own && dget(`share|${ap.f.share}|mode`, 'off') !== 'off' && (dget(`share|${ap.f.share}|partner`, []) || []).length > 0);
-    // a new server: the old server's folder lines of its own source too (formerFolders(): those whose share is here)
-    set('app', a.name, yes, yes ? [...new Set([...mine, ...formerFolders(a.name)])] : keep ? (own.length ? own : ownDs) : []);
+    set('app', a.name, yes, yes ? mine : keep ? (own.length ? own : ownDs) : []);
   });
   m.vms.forEach((x) => {
     const yes = on && levelOf('vm:' + x.name) === 2 && !setup.viaShare.has('vm:' + x.name);
@@ -5900,6 +5784,20 @@ const depTicked = (a, share, plan) => {
   const key = `${a.id}|${share}`;
   return setup.deps.has(key) || (!setup.depsOff.has(key) && depCovered(a, share, plan));
 };
+
+/**
+ * An app raised to a higher level: a «… mitsichern» box shown ticked without a click (depTicked(): its share already went as
+ * far as the app) becomes the user's tick, so the share follows the app (2026-12-09, the restore tester: «local + offsite»
+ * at an app whose folder lies in appdata took the box away, and the app's folder went offsite nowhere — only its package)
+ */
+function depsHold(key) {
+  const a = key.startsWith('app:') && setup.model ? setup.model.apps.find((x) => 'app:' + x.id === key) : null;
+  if (!a) return;
+  a.deps.forEach((d) => {
+    const k = `${a.id}|${d.share}`;
+    if (!setup.deps.has(k) && depTicked(a, d.share, setup.plan)) setup.deps.add(k);
+  });
+}
 
 /**
  * A «… mitsichern» box clicked. Ticked: a share already as far as the app only says so (`same`, nothing changes, so no
@@ -6292,6 +6190,7 @@ function levelPick(key, onPick, partner, kopiaShare) {
     else if (f.id === nowId && kVia) b.title = viaText(key, kopiaShare, '', true);
     b.onclick = () => {
       if (f.id === nowId) return;
+      if (now > 0 && f.lv > now) depsHold(key);    // a «… mitsichern» box it showed ticked stays ticked at the higher level
       setup.levels[key] = f.lv;
       setup.viaShare.delete(key);            // a level picked here: «local + Kopia» is then a source of its own (engine 2.19)
       if (withPartner && !via) partnerListSet(partner.key, f.partner);
@@ -7158,8 +7057,12 @@ function orphansPick(o) {
     d.buttons[1].textContent = T('setup.orphans.go', { n: ticked.size });
     d.buttons[1].disabled = !ticked.size || !Office.agent.running;
   };
+  // newest copy older than this server's first backup run (state.first_run, while its history goes back that far): the old
+  // server's copies — maybe the only ones of what isn't back here yet (the review of 2026-12-09, L6): apart, said plainly
+  const first = state && Number.isInteger(state.first_run) ? state.first_run : null;
+  const before = (x) => first !== null && !!x.newest && Date.parse(x.newest) / 1000 < first;
   const part = (why, head, warn) => {
-    const xs = o.sources.filter((x) => (x.why || 'gone') === why);
+    const xs = o.sources.filter((x) => (why === 'before' ? before(x) : !before(x) && (x.why || 'gone') === why));
     if (!xs.length) return;
     box.appendChild(el('p', 'bk-orphans-head', T(head)));
     if (warn) box.appendChild(el('p', 'callout warn', T(warn)));
@@ -7173,6 +7076,7 @@ function orphansPick(o) {
     });
     box.appendChild(list);
   };
+  part('before', 'setup.orphans.before_head', 'setup.orphans.before_warn');
   part('gone', 'setup.orphans.gone_head', '');
   part('not_offsite', 'setup.orphans.offsite_head', 'setup.orphans.offsite_warn');
   box.appendChild(el('p', 'callout warn', T('setup.orphans.warn')));
@@ -7754,7 +7658,7 @@ if (globalThis.OFFICE_DESK_TESTS) {
     letGoPart, letGoLines, letGoDoneLines, letGoResult, setLetGoClock: (c) => { letGoClock = c; }, setupUnfold, UNFOLD_OWN, setupDecisions, setupApplyChanges, changeLabel, valueText, valueChange, setupSplit, setupDecline,
     warnLines, unheldNames, unheldAccept, unheldUndo, protectionDetail, notices, bubbleText, setupBarSpec, setupNoPlace, setupPlaceStart, bubblePlace, placeFirst, placeFirstNeeded, setupSearchItems, brakeLine, brakeGaps, snapSeconds,
     oldSourceWords, oldUnit, orphansPick, goneCallout, unknownKey, droppedKey, engineKnows, goneShares, goneShareKey,
-    formerOf, formerHas, formerGone, formerNotes, oldSources, sourceTakenOver, itemChip, orphansOffered,
+    oldSources, sourceTakenOver, itemChip, orphansOffered, depsHold,
   };
 }
 })();

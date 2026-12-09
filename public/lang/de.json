@@ -510,7 +510,7 @@
   "kback.st_bucket": "Bucket {value}",
   "kback.st_prefix": "Prefix {value}",
   "kback.st_path": "Ordner {value}",
-  "kback.st_http": "nur HTTP: im KopiaUI «Use HTTP connection (insecure)» ankreuzen",
+  "kback.st_http": "nur HTTP: in der KopiaUI «Use HTTP connection (insecure)» ankreuzen",
   "kback.ph_client": "<Benutzer@Host>",
   "kback.ph_root": "<Container-Pfad>",
   "kback.trouble": "Klappt etwas nicht?",

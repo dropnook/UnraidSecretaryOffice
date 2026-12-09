@@ -642,7 +642,7 @@ function rsVersionsKopia(string $kind, string $id): array
         throw new Problem('unknown_target', ['target' => $id]);
     }
     $k = $state['kopia'];
-    $sources = array_values(array_filter((array) ($item['kopia'] ?? []), fn ($s) => in_array($s['covers'] ?? '', ['all', 'package'], true)
+    $sources = array_values(array_filter((array) ($item['kopia'] ?? []), fn ($s) => in_array($s['covers'] ?? '', ['all', 'some', 'package'], true)
         && in_array($s['source'], rsKopiaSources($state) ?: [], true)));
     $place = backupDumpsPath((string) ($state['place']['share'] ?? '')) ?? '';
     if (!$sources || !$k['enabled']) {

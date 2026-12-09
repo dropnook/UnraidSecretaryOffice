@@ -71,7 +71,7 @@ const RS_FIRST_PAUSE  = 10.0;        // s: between two looks of that tick (a lon
 const RS_DOCKER_DIR   = '/var/lib/docker/containers';        // a folder per container: its time changes when one comes or goes
 const RS_LIBVIRT_SOCK = '/var/run/libvirt/libvirt-sock';     // there while the VM service runs (RAM)
 const RS_SHARES_EVERY = 1.0;         // s: how often his tick compares the share files' stamp (officeSharesStamp(), lib/house.php)
-const RS_RUN_EVERY    = 5.0;         // s: how often his tick looks whether a backup run ended or the setup was applied (rsRunTick())
+const RS_RUN_EVERY    = 30.0;        // s: how often his tick looks whether a backup run ended or the setup was applied (rsRunTick())
 
 define('RS_DATA', DATA_DIR . '/restore');
 define('RS_JOB_FILE', DATA_DIR . '/restore-job.json');       // the running (or last) restore, polled by the page (api part "job")
@@ -147,7 +147,7 @@ desk('restore', [
         rsSharesTick();         // a share changed in Unraid (its cfg on the flash, shares.ini): his state looked at again at once
         rsFirstTick();          // Mr. Backupsy never set up here: packages that come are seen within seconds
         rsDockerBackTick();     // his look said Docker was silent and it answers again: his state looked at again at once
-        rsRunTick();            // a backup run ended or the setup was applied: «Onto a new server» from the new copies at once
+        rsRunTick();            // a backup run ended or the setup was applied: his page looks anew when it is opened
         rsDuTick();
         drillTick();
         rspTick();
@@ -1867,13 +1867,15 @@ function rsScan(): array
     $sourcesOf = function (string $kind, string $name, string $id, array $folders, array $whole) use ($own, $kopiaShare, $kopiaLast, $place, $settings): array {
         $sources = [];
         if ($own($kind, $name)) {
-            // its own source holds all of it only with every folder among its folder lines (2026-12-09, the restore tester: an
-            // app's source of its package alone was «its folders and its package»): else the package, the data by its shares
-            $folders = rsOwnLeftOut($folders, (array) ($settings["$kind|$name"]['folder'] ?? []));
-            $sources[] = ['source' => ".{$kind}s/$id", 'own' => true, 'covers' => $folders ? 'package' : 'all', 'last' => $kopiaLast["$kind:$name"] ?? null];
-            if (!$folders) {
+            // what its own source holds (2026-12-09, the restore tester: an app's source of its package alone was «its folders
+            // and its package»): all its folders, some (Plex: appdata/plex, not the media bind), or only the package; the
+            // folders it leaves out go by their shares
+            ['covers' => $covers, 'holds' => $holds, 'left' => $left] = rsOwnCovers($folders, (array) ($settings["$kind|$name"]['folder'] ?? []));
+            $sources[] = ['source' => ".{$kind}s/$id", 'own' => true, 'covers' => $covers, 'holds' => $holds, 'last' => $kopiaLast["$kind:$name"] ?? null];
+            if (!$left) {
                 return $sources;
             }
+            $folders = $left;
         }
         $data = array_merge(array_map(fn ($f) => $f['protection'] === 'offsite' ? (explode('/', $f['path'])[3] ?? '') : '', $folders), array_column($whole, 'share'));
         foreach (array_unique(array_filter($data)) as $share) {
@@ -1983,6 +1985,21 @@ function rsOwnLeftOut(array $folders, array $lines): array
     $lines = array_map(fn ($f) => '/mnt/user/' . trim((string) $f, '/'), $lines);
     return array_values(array_filter($folders, fn ($f) => !array_filter($lines,
         fn ($l) => rtrim((string) ($f['path'] ?? ''), '/') === $l || str_starts_with((string) ($f['path'] ?? ''), "$l/"))));
+}
+
+/**
+ * What an app's or VM's own Kopia source holds of it: `all` its folders (and its package), `some` of them (Plex: its
+ * appdata folder, not the media it binds) or only its `package` (no folder line holds one — the restore tester's
+ * source, 2026-12-09); `holds` the folders it has (<share>/<folder>), `left` those it leaves to their shares.
+ *
+ * @return array{covers: string, holds: list<string>, left: list<array>}
+ */
+function rsOwnCovers(array $folders, array $lines): array
+{
+    $left = rsOwnLeftOut($folders, $lines);
+    $held = array_values(array_filter($folders, fn ($f) => !in_array($f, $left, true)));
+    return ['covers' => !$left ? 'all' : ($held ? 'some' : 'package'), 'left' => $left,
+            'holds' => array_values(array_map(fn ($f) => (string) preg_replace('#^/mnt/user/#', '', (string) ($f['path'] ?? '')), $held))];
 }
 
 /**
@@ -2123,42 +2140,62 @@ function rsFirstTick(?float $now = null, ?array $h = null): ?array
 /**
  * A backup run ended or the setup was applied (2026-12-09, the restore tester: «Onto a new server» — the page to print for
  * the next fire — still had the copies of the run before, a share gone offsite since missing from its path table and named
- * as lost, also after a reload, since his look was younger than refresh_after): every RS_RUN_EVERY the engine's
- * settings.ini and last-run.json as a stamp (two stats in the office's data folder, which the agent reads all the time);
- * changed and the engine's lock free → his look taken anew. The first call only notes the stamp. Not hired, or never looked
- * yet: nothing. $now, $h (data, hired, state_file, held, scan) for the tests; the new state or null.
+ * as lost, also after a reload, since his look was younger than refresh_after). Every RS_RUN_EVERY, only while he is hired
+ * (staff.json's stat, read again only when it changed) and never while the engine's data folder lies on a sleeping disk:
+ * the times of the engine's settings.ini and last-run.json. Changed and the engine's lock free → his state is marked
+ * `outdated`: the page's next look takes his look anew (src/api.php apiLook()), never this tick. The first call only notes
+ * the stamp. $now, $h (data, staff, hired, asleep, held, state_file) for the tests; true when it marked his state.
  */
-function rsRunTick(?float $now = null, ?array $h = null): ?array
+function rsRunTick(?float $now = null, ?array $h = null): bool
 {
-    $GLOBALS['rs']['run_memo'] ??= ['next' => 0.0, 'stamp' => null];
+    $GLOBALS['rs']['run_memo'] ??= ['next' => 0.0, 'stamp' => null, 'staff' => null, 'hired' => false];
     $m = &$GLOBALS['rs']['run_memo'];
     $now ??= hrtime(true) / 1e9;
     if ($now < $m['next']) {
-        return null;
+        return false;
     }
     $m['next'] = $now + RS_RUN_EVERY;
+    $staffFile = $h['staff'] ?? $GLOBALS['agentStaffFile'] ?? DATA_DIR . '/office/staff.json';
+    clearstatcache(true, $staffFile);
+    $st = @stat($staffFile);
+    $staff = $st ? $st['mtime'] . ':' . $st['size'] . ':' . $st['ino'] : '-';
+    if ($staff !== $m['staff']) {
+        $m['staff'] = $staff;
+        $m['hired'] = ($h['hired'] ?? fn (): bool => in_array('restore', staffHired($staffFile), true))();
+    }
+    if (!$m['hired']) {
+        $m['stamp'] = null;                             // hired again: his first look is new anyway, this one only notes
+        return false;
+    }
     $data = $h['data'] ?? rsUbData();
+    if (($h['asleep'] ?? fn (): bool => function_exists('backupHomeAsleep') && backupHomeAsleep($data))()) {
+        return false;                                   // never a stat on a sleeping disk: once it is awake, against the old stamp
+    }
     $parts = [];
     foreach (["$data/settings.ini", "$data/state/last-run.json"] as $f) {
         clearstatcache(true, $f);
-        $st = @stat($f);
-        $parts[] = $st ? $st['mtime'] . ':' . $st['size'] . ':' . $st['ino'] : '-';
+        $s = @stat($f);
+        $parts[] = $s ? $s['mtime'] . ':' . $s['size'] . ':' . $s['ino'] : '-';
     }
     $stamp = implode('|', $parts);
     if ($m['stamp'] === null || $m['stamp'] === $stamp) {
         $m['stamp'] = $stamp;
-        return null;
+        return false;
     }
     if (($h['held'] ?? fn (): bool => flockHeld("$data/state/lock"))()) {
-        return null;                                    // a run or the setup still at work: once it ends
+        return false;                                   // a run or the setup still at work: once it ends
     }
-    $hired = $h['hired'] ?? fn (): bool => in_array('restore', staffHired($GLOBALS['agentStaffFile'] ?? null), true);
     $m['stamp'] = $stamp;
-    if (!$hired() || !is_file($h['state_file'] ?? deskFile('restore'))) {
-        return null;
+    $file = $h['state_file'] ?? deskFile('restore');
+    $state = $GLOBALS['rs']['state'] ?? null;
+    if (!is_array($state) || !is_file($file) || !empty($state['outdated'])) {
+        return false;
     }
-    logLine('Mr. Restori: a backup run ended or the setup was applied - his look taken anew');
-    return ($h['scan'] ?? 'rsScan')();
+    $state['outdated'] = true;
+    $GLOBALS['rs']['state'] = $state;
+    writeAtomic($file, jsonEncode($state));
+    logLine('Mr. Restori: a backup run ended or the setup was applied - his page looks anew when it is opened');
+    return true;
 }
 
 /** Which containers there are and whether the VM service runs, as a stamp: one read and three stats, nothing asked */
