@@ -27,14 +27,14 @@
   },
   "check.snap_only": "Aucun partage n'est vide pendant que ses snapshots occupent encore de la place",
   "check.snap_only_how": {
-    "one": "Le partage {shares} est vide ici, mais ses snapshots occupent encore {size} — les anciens fichiers restent sur le pool tant qu'ils sont là. Ils partent avec la rétention de leur planification ou de la sauvegarde, ou à la main chez Madame Snapshotini. Je ne supprime rien moi-même.",
-    "other": "{n} partages sont vides ici, mais leurs snapshots occupent encore {size} : {shares}. Les anciens fichiers restent sur le pool tant que ces snapshots sont là — ils partent avec la rétention de leur planification ou de la sauvegarde, ou à la main chez Madame Snapshotini. Je ne supprime rien moi-même."
+    "one": "Le partage {shares} est vide ici, mais ses snapshots occupent encore {size} — les anciens fichiers restent sur le pool tant que ces snapshots sont là ; Madame Snapshotini les montre. Je ne supprime rien moi-même.",
+    "other": "{n} partages sont vides ici, mais leurs snapshots occupent encore {size} : {shares}. Les anciens fichiers restent sur le pool tant que ces snapshots sont là ; Madame Snapshotini les montre. Je ne supprime rien moi-même."
   },
   "check.snap_only_link": "Voir chez Madame Snapshotini",
   "check.snap_kept": {"one": "{shares} : dataset vide retenu par ses snapshots", "other": "{n} datasets vides retenus par leurs snapshots"},
   "check.snap_kept_how": {
-    "one": "Le partage {shares} est vide, mais son dataset reste parce que des snapshots le retiennent — l'exécution de Madame Moverelli ne peut pas l'enlever tant qu'ils sont là. Si tu n'en as pas besoin, supprime-les chez Madame Snapshotini ; Madame Moverelli enlève ensuite le dataset vide à sa prochaine exécution. Le laisser convient aussi : un dataset vide peut être voulu.",
-    "other": "{n} partages sont vides, mais leurs datasets restent parce que des snapshots les retiennent : {shares}. L'exécution de Madame Moverelli ne peut pas les enlever tant qu'ils sont là. Si tu n'en as pas besoin, supprime-les chez Madame Snapshotini ; Madame Moverelli enlève ensuite les datasets vides à sa prochaine exécution. Les laisser convient aussi : un dataset vide peut être voulu."
+    "one": "Le partage {shares} est vide, mais des snapshots retiennent son dataset. Pas besoin d'eux ? Supprime-les chez Madame Snapshotini. Le laisser convient aussi : un dataset vide peut être voulu.",
+    "other": "{n} partages sont vides, mais des snapshots retiennent leurs datasets : {shares}. Pas besoin d'eux ? Supprime-les chez Madame Snapshotini. Les laisser convient aussi : un dataset vide peut être voulu."
   },
   "check.snap_kept_link": "Voir chez Madame Snapshotini",
   "scan": "Tournée",
@@ -525,7 +525,7 @@
   },
   "remove.volumes": {"one": "{names} : {n} volume d'un autre pilote ou monté d'ailleurs (NFS, CIFS …) — je ne peux pas le copier, donc le retirer est définitif.", "other": "{names} : {n} volumes d'un autre pilote ou montés d'ailleurs (NFS, CIFS …) — je ne peux pas les copier, donc les retirer est définitif."},
   "remove.images": "Les images peuvent être retéléchargées quand tu en as besoin.",
-  "remove.drill": "Ce qu'un exercice a laissé est retiré par le balayeur de Monsieur Restori lui-même — seulement ce qui appartient exactement à son exercice.",
+  "remove.drill": "Ce qu'un exercice a laissé : le retrait passe par le propre balayeur de Monsieur Restori.",
   "remove.go": "Retirer définitivement",
   "remove.done": {
     "one": "Retiré.",
@@ -632,7 +632,7 @@
   "dl.name_kopia_dump": "{name} (en RAM)",
   "dl.of": "d'un exercice {when}",
   "dl.drill": "Exercice",
-  "dl.text": "L'exercice de Monsieur Restori a été interrompu avant de pouvoir le retirer ; son balayeur le prend au prochain démarrage du coursier (ou dans l'heure, tant qu'il est engagé). Retirer est définitif — cela ne contient rien à toi.",
+  "dl.text": "Un exercice interrompu de Monsieur Restori a laissé ceci ; son propre balayeur le retire. Le retirer ici est définitif — cela ne contient rien à toi.",
   "csv": "CSV",
   "csv_title": "Télécharger ce qui est affiché ici (avec le filtre) sous forme de fichier CSV",
   "csv.group": "Groupe",
@@ -923,7 +923,7 @@
   "errors.cleanup_icon_fallback_not_needed": "Pas besoin de remplaçant — Unraid a son question.png, ou cette version n'en a pas besoin.",
   "errors.cleanup_icon_fallback_failed": "Impossible de mettre un remplaçant à {path}.",
   "section.leftovers": "Les restes de Monsieur Restori",
-  "section.leftovers_sub": "Ce que Monsieur Restori a laissé à côté de ce qu'il a restauré — lui non plus ne jette jamais rien. Par restauration, tout droit de ses notes.",
+  "section.leftovers_sub": "Ce que Monsieur Restori a laissé à côté de ce qu'il a restauré — par restauration, tout droit de ses notes.",
   "lo.where": {
     "one": "D'après les notes de Monsieur Restori sur {n} restauration — je ne regarde que là où il dit avoir mis quelque chose, jamais sur un disque endormi.",
     "other": "D'après les notes de Monsieur Restori sur {n} restaurations — je ne regarde que là où il dit avoir mis quelque chose, jamais sur un disque endormi."
@@ -956,7 +956,7 @@
   "lo.what.pulled_text": "Un dataset qu'il a rapatrié d'un secrétariat partenaire à côté de celui en service (<dataset>.restored-<heure>), monté en lecture seule sous /mnt/addons. Je le liste seulement — il reste jusqu'à ce que tu le supprimes avec son « Supprimer ce qui a été rapatrié… ».",
   "lo.pulled_link": "Vers « Supprimer ce qui a été rapatrié… » →",
   "why.pulled": "c'est à lui",
-  "why.pulled_text": "Ce que Monsieur Restori a rapatrié d'un partenaire, il le supprime lui-même : « Supprimer ce qui a été rapatrié… » sous « Restaurés » sur sa page supprime exactement ce dataset, rien d'autre. Je ne le déplace jamais.",
+  "why.pulled_text": "Une copie que Monsieur Restori a rapatriée d'un partenaire — pour la supprimer : « Supprimer ce qui a été rapatrié… » sous « Restaurés » sur sa page. Je ne la déplace jamais.",
   "lo.way_back": "son chemin de retour",
   "lo.way_back_text": "Le « Remettre en place » de cette restauration de Monsieur Restori en a encore besoin. Dans mon débarras il ne le trouve pas — remets-le d'abord en place depuis là si tu veux annuler la restauration.",
   "lo.unknown": "impossible de regarder",
@@ -993,7 +993,7 @@
     "one": "{n} reste de Monsieur Restori · {size}",
     "other": "{n} restes de Monsieur Restori · {size}"
   },
-  "help.leftovers_text": "Monsieur Restori ne supprime jamais rien non plus : ce qu'une restauration remplace, il le renomme de côté (.aside-…, .putback-…, .restored-…), et des bases de données il fait des dumps de sécurité. Je trouve ces restes dans ses journaux, jamais en fouillant les disques. Ce dont son « Remettre en place » a encore besoin est marqué « son chemin de retour ».",
+  "help.leftovers_text": "Ce que les journaux de Monsieur Restori nomment comme resté à côté d'une restauration (.aside-…, .putback-…, .restored-…, dumps de sécurité des bases). Je regarde seulement là où ils le disent, jamais en fouillant les disques. Ce dont son « Remettre en place » a encore besoin est marqué « son chemin du retour ».",
   "item.leftover": "reste de Monsieur Restori",
   "where.bubble.no_tour": "Je ne suis pas encore passée dans chaque recoin — une tournée prend quelques secondes, après je saurai où tout se trouve.",
   "where.bubble.no_data": "Je n'arrive pas à joindre le serveur et je n'ai encore rien à montrer.",
@@ -1859,7 +1859,7 @@
   "zp.owner.manual_text": "Pas du secrétariat : pris à la main ou par un autre outil.",
   "zp.list": {"one": "Montrer {n} snapshot", "other": "Montrer les {n} snapshots"},
   "zp.more": {"one": "… et {n} de plus", "other": "… et {n} de plus"},
-  "zp.retention": "Les snapshots de Madame Snapshotini et de Monsieur Backupsi suivent et restent jusqu'à ce que tu vides le débarras — leur rétention laisse le débarras tranquille.",
+  "zp.retention": "Les snapshots de Madame Snapshotini et de Monsieur Backupsi suivent et restent jusqu'à ce que tu vides le débarras.",
   "zp.time": "L'heure dans le nouveau nom est le moment de ton clic. « Remettre en place » le renomme comme avant.",
   "tile.schedule": "Planification",
   "schedule.sub": "Ma tournée planifiée : où tout se trouve et ce qui traîne — comme quand tu cliques sur «Tournée».",
