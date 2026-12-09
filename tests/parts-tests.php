@@ -2146,6 +2146,15 @@ function testPartsCover(): void
     unset($st->zfs['hazel/secretold']);
     [, $out] = $run();
     same('cover (review C3): … the copy unmounted - on again', $ok, $errs(), $out);
+
+    // second review: a new pool of the same name (another root guid, the files there); the old one imported beside it but not
+    // mounted (zpool import -N), its root's mount point still the pool's place - nothing covers anything: as any other pool of the
+    // same name with the files there, the run goes on (the place lies on it too)
+    $st->zfs['maple']['guid'] = '9400';
+    $st->zfs['maple_old'] = ['mp' => "$mnt/maple", 'can' => 'on', 'guid' => (string) crc32('maple'), 'key' => '-', 'on' => false];
+    [$code, $out] = $run();
+    same('cover (second review): the old pool imported, not mounted, beside a new one of the same name - nothing covered, the run goes on',
+        [0, $ok, []], [$code, $errs(), $held()], $out);
     exec('rm -rf ' . escapeshellarg($tmp));
 }
 
