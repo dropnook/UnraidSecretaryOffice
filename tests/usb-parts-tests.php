@@ -205,6 +205,14 @@ final class UsbParts
         return (json_decode((string) @file_get_contents("{$this->t}/data/state/status.json"), true) ?: [])['targets'][0]['result'] ?? null;
     }
 
+    /** The yeses on record in meant-empty.json */
+    public function yes(): array
+    {
+        $k = array_keys((json_decode((string) @file_get_contents("{$this->t}/data/state/meant-empty.json"), true) ?: [])['accepted'] ?? []);
+        sort($k);
+        return $k;
+    }
+
     public function codes(): array
     {
         return array_keys($this->said());
@@ -304,12 +312,12 @@ function testUsbPartsHeld(): void
         [$last()['Apps/web'], str_contains($f->has('Apps/web'), 'appdata/web/anew'), array_intersect_key($app, $f->states('Apps/web')) !== []], $f->out);
 
     // the pool: one click for both who may wait for it
-    $meant = fn () => array_keys((json_decode((string) @file_get_contents("{$f->t}/data/state/meant-empty.json"), true) ?: [])['accepted'] ?? []);
+    $meant = fn () => $f->yes();
     $f->disks('Unmountable: Wrong or no file system');
     same('usb parts: a pool that can\'t be read - no click for it, neither kind', [[false, 'unreadable'], []], [(fn ($j) => [$j['ok'] ?? null, $j['why'] ?? null])($f->click('--part-accept=base:elm')), $meant()], $f->out);
     $f->disks('Unmounted');
     $j = $f->click('--part-accept=base:elm');
-    same('usb parts: a pool assigned and not mounted - one click, one line, noted for both', [['ok' => true, 'key' => 'base:elm', 'name' => 'elm'], ['base:elm'], []],
+    same('usb parts: a pool assigned and not mounted - one click, one line, noted for both, and for the share that lay there alone', [['ok' => true, 'key' => 'base:elm', 'name' => 'elm'], ['base:elm', 'empty:Elmo'], []],
         [$j, $meant(), array_keys((json_decode((string) file_get_contents("{$f->t}/data/state/parts.json"), true) ?: [])['shares']['Both']['on'] ?? ['?' => 1]) === ['oak'] ? [] : 'still noted'], $f->out);
     $f->night();
     $duo = $f->has('Apps/duo');
@@ -477,4 +485,102 @@ function testUsbPartsLook(): void
     $f->sh("cd {$f->t}/data/state && rm -f disks-seen.* && mkdir disks-seen.lock");
     same('usb parts: ... its memory of the disks can\'t be written: every night is made, with a line in its log', [$made(1), $made(1)], [$night($line), $night($line)], $f->out);
     $f->close('usb parts: the look');
+}
+
+/** A share deleted or renamed in Unraid, its dataset destroyed, an app's folder deleted: nobody said anything - held, by name, until the click; the others go on */
+function testUsbPartsGone(): void
+{
+    if (($no = UsbParts::needs()) !== '') {
+        check("usb parts: gone - not run here ($no)", true);
+        return;
+    }
+    $fotos = "[share \"Fotos\"]\nmode = kopia\n[share \"appdata\"]\nmode = kopia\n[share \"Both\"]\nmode = kopia\n[app \"duo\"]\nkopia = yes\nfolder = appdata/duo\nfolder = Elmo/duo\n[app \"tri\"]\nkopia = yes\nfolder = appdata/tri\nfolder = Both/tri\n";
+    $f = new UsbParts('gone', "{$fotos}[share \"Elmo\"]\nmode = snapshot\nid = zfs:1\n[share \"Solo\"]\nmode = kopia\nid = zfs:2\n");
+    $make = 'zfs create $ELM/Solo; for i in 1 2 3; do echo $i >$M/elm/Solo/s$i; done';
+    $made = $f->sh("zfs create \$OAK/Fotos && zfs create \$OAK/appdata && zfs create \$OAK/Both && zfs create \$ELM/Elmo && $make; cd \$M/oak && mkdir appdata/duo appdata/tri Both/tri ../elm/Elmo/duo"
+        . ' && for i in 1 2 3 4 5 6; do echo $i >appdata/duo/c$i; done; echo l >../elm/Elmo/duo/l; echo c >appdata/tri/c; echo t >Both/tri/t; echo b >Both/b; echo f >Fotos/f');
+    file_put_contents("{$f->t}/shares/Solo.cfg", "shareUseCache=\"only\"\nshareCachePool=\"elm\"\n");
+    $apps = ['Apps/duo', 'Apps/tri', 'Shares/Solo'];
+    $last = fn (array $u) => array_map(fn ($x) => rtrim(implode(' ', $f->last($x))), $u);
+    $has = fn (string $u) => preg_replace('# ?UnraidSecretaryOffice/backup/\S+#', '', $f->has($u));
+    $f->night(2);
+    $was = array_map(fn ($u) => $f->states($u), $apps);
+    same('usb parts: two good nights, the apps with both their folders', [['ok', 'ok', 'ok'], [2, 2, 2], 'Elmo/duo/l appdata/duo/c1 appdata/duo/c2 appdata/duo/c3 appdata/duo/c4 appdata/duo/c5 appdata/duo/c6', 'Both/tri/t appdata/tri/c'],
+        [$last($apps), array_map('count', $was), $has('Apps/duo'), $has('Apps/tri')], $made . $f->out);
+
+    $f->sh('zfs rename $ELM/Elmo $ELM/Elmo2; zfs destroy -r $ELM/Solo; rm -r $M/oak/Both/tri; rmdir $M/elm/Elmo $M/elm/Solo');
+    rename("{$f->t}/shares/Elmo.cfg", "{$f->t}/shares/Elmo2.cfg");
+    $runs = [];
+    for ($i = 0; $i < 3; $i++) {
+        $runs[] = [$f->night()[0], $f->result(), count($f->said()['target_files_held'] ?? [])];
+    }
+    same('usb parts: a share renamed, another one\'s dataset destroyed, an app\'s folder deleted, three nights with two states kept - held with what is gone; the other shares and the place are copied, the run goes to its end',
+        [array_fill(0, 3, [1, 'warnings', 3]), ['held gone Elmo', 'held gone Both/tri', 'held gone Solo'], ['ok', 'ok', 'ok', 'ok']],
+        [$runs, $last($apps), $last(['Shares/Fotos', 'Shares/appdata', 'Shares/Both', 'Shares/UnraidSecretaryOffice'])], $f->out);
+    same('usb parts: ... their whole states are all there, untouched', $was, array_map(fn ($u) => $f->states($u), $apps), $f->out);
+
+    $click = fn (string $k) => (fn ($j) => ($j['ok'] ?? null) === true ? $j['name'] ?? null : $j['why'] ?? $j)($f->click("--part-accept=empty:$k"));
+    same('usb parts: the click takes what was named, and nothing else', ['Elmo', 'Both/tri', 'Solo', 'not_missing', 'not_missing', ['empty:Both/tri', 'empty:Elmo', 'empty:Solo']],
+        [$click('Elmo'), $click('Both/tri'), $click('Solo'), $click('Elmo/duo'), $click('Fotos'), $f->yes()], $f->out);
+    $f->night();
+    same('usb parts: ... the apps go on with their other folders, nothing is suspicious or said; the share that is nowhere gets no state, its whole ones stay',
+        [['ok', 'ok', 'left_out  Solo'], 'appdata/duo/c1 appdata/duo/c2 appdata/duo/c3 appdata/duo/c4 appdata/duo/c5 appdata/duo/c6', 'appdata/tri/c', $was[2], 'ok', false, null],
+        [$last($apps), $has('Apps/duo'), $has('Apps/tri'), $f->states('Shares/Solo'), $f->result(), isset($f->said()['target_files_held']), $f->w->record('Apps/duo', max($f->w->unit('Apps/duo')['states']))['suspect'] ?? null], $f->out);
+
+    $f->sh("zfs rename \$ELM/Elmo2 \$ELM/Elmo; $make; mkdir \$M/oak/Both/tri; echo t2 >\$M/oak/Both/tri/t2");
+    rename("{$f->t}/shares/Elmo2.cfg", "{$f->t}/shares/Elmo.cfg");
+    $f->night();
+    same('usb parts: all of it there again - copied, and each yes is over', [['ok', 'ok', 'ok'], true, 'Both/tri/t2 appdata/tri/c', 's1 s2 s3', []],
+        [$last($apps), str_starts_with((string) $has('Apps/duo'), 'Elmo/duo/l '), $has('Apps/tri'), $f->has('Shares/Solo'), $f->yes()], $f->out);
+    $f->sh('zfs destroy -r $ELM/Elmo; zfs destroy -r $ELM/Solo; rmdir $M/elm/Elmo $M/elm/Solo');
+    unlink("{$f->t}/shares/Elmo.cfg");
+    unlink("{$f->t}/shares/Solo.cfg");
+    $f->night();
+    $held = $last($apps);
+    $solo = $f->states('Shares/Solo');
+    $f->settings($fotos);
+    $f->night();
+    same('usb parts: both shares deleted in Unraid: held anew - and taken out of the setup too: nothing is held, no click asked for; the share\'s states stay',
+        [['held gone Elmo', 'ok', 'held gone Solo'], 'ok', 'ok', false, [], $solo], [$held, $last(['Apps/duo'])[0], $f->result(), isset($f->said()['target_files_held']), $f->yes(), $f->states('Shares/Solo')], $f->out);
+    $f->close('usb parts: gone');
+}
+
+/** The one click for a pool that is gone is the yes for what lay there alone - an app's folder in a share that lies elsewhere too - and ends with it */
+function testUsbPartsPoolGone(): void
+{
+    if (($no = UsbParts::needs()) !== '') {
+        check("usb parts: the pool gone - not run here ($no)", true);
+        return;
+    }
+    $f = new UsbParts('pool', "[share \"Both\"]\nmode = kopia\n[share \"Elmo\"]\nmode = kopia\n[share \"appdata\"]\nmode = kopia\n[app \"duo\"]\nkopia = yes\nfolder = appdata/duo\nfolder = Both/duo\n[app \"two\"]\nkopia = yes\nfolder = Both/two\n");
+    $f->sh('zfs create $OAK/Both && zfs create $ELM/Both && zfs create $ELM/Elmo && zfs create $OAK/appdata && cd $M/oak && mkdir appdata/duo ../elm/Both/duo Both/two ../elm/Both/two && for i in 1 2 3 4 5 6; do echo $i >Both/o$i; echo $i >appdata/duo/c$i; done; echo l >../elm/Both/duo/l; echo x >../elm/Elmo/x; echo o >Both/two/o; echo e >../elm/Both/two/e');
+    $units = ['Shares/Both', 'Shares/Elmo', 'Apps/duo', 'Apps/two'];
+    $last = fn () => array_map(fn ($x) => rtrim(implode(' ', $f->last($x))), $units);
+    $has = fn (string $u) => preg_replace('# ?UnraidSecretaryOffice/backup/\S+#', '', $f->has($u));
+    $f->night(2);
+    $whole = [$has('Apps/duo'), $has('Apps/two')];
+    foreach ([null => 'taken out of Unraid', 'Unmounted' => 'assigned and not mounted'] as $how => $say) {
+        $f->sh('zpool export $ELM');
+        $f->disks($how === '' ? null : $how);
+        $f->night();
+        $held = $last();
+        $elmo = $f->states('Shares/Elmo');
+        $j = $f->click('--part-accept=base:elm');
+        $yes = $f->yes();
+        $f->night();
+        same("usb parts: a pool $say - one click, and the share and both apps go on without it, also the one whose second folder was only there; the share that lay there alone keeps its states",
+            [array_fill(0, 4, 'held part_missing elm'), ['ok' => true, 'key' => 'base:elm', 'name' => 'elm'], ['base:elm', 'empty:Both/duo', 'empty:Elmo'], ['ok', 'left_out  Elmo', 'ok', 'ok'], ['appdata/duo/c1 appdata/duo/c2 appdata/duo/c3 appdata/duo/c4 appdata/duo/c5 appdata/duo/c6', 'Both/two/o'], $elmo, 'ok'],
+            [$held, $j, $yes, $last(), [$has('Apps/duo'), $has('Apps/two')], $f->states('Shares/Elmo'), $f->result()], $f->out);
+        if ($how === '') {
+            $back = $f->click('--part-undo=base:elm')['ok'] ?? null;
+            $was = $f->states('Apps/duo');
+            $f->night();
+            same('usb parts: ... taken back: the app waits for its folder, by name', [true, [], 'held gone Both/duo', $was], [$back, $f->yes(), $last()[2], $f->states('Apps/duo')], $f->out);
+        }
+        $f->sh("zpool import -d {$f->t} -o cachefile=none \$ELM");
+        $f->disks();
+        $f->night();
+        same("usb parts: ... the pool is back: whole again by itself, no yes left", [array_fill(0, 4, 'ok'), $whole, []], [$last(), [$has('Apps/duo'), $has('Apps/two')], $f->yes()], $f->out);
+    }
+    $f->close('usb parts: the pool gone');
 }

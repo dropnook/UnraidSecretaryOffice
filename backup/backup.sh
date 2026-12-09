@@ -578,7 +578,7 @@
 #                                  for good, the backup goes on without it (2.87); base: also one that is assigned and not mounted: an
 #                                  unencrypted USB disk doesn't wait for it, until it is mounted again (2.93)
 #                     --part-accept=<sub:… key,…>  the same for folders no snapshot can hold (btrfs subvolumes): in no backup, no warning (2.87)
-#                     --part-accept=empty:<share or share/folder>  emptied on purpose: an unencrypted USB disk no longer waits for it (2.93)
+#                     --part-accept=empty:<share or share/folder>  emptied or deleted on purpose: an unencrypted USB disk no longer waits for it (2.93)
 #                     --part-undo=<sub:… key,…> | empty:… | base:…  takes that back (base: only for the USB disk)
 #                     --part-look  is a part the page shows as missing back? Only state/parts-held.json, no run (2.87)
 #                     --seen       which disks and pools are mounted now, noted in state/disks-seen.json (2.93; the plugin's look)
@@ -736,7 +736,7 @@ fi
 # --part-accept=<key> (2.87): «that's intended» - a part of a source is gone for good, the backup goes on without it
 # (lib/parts.sh parts_accept); behind the engine's lock, only for a part that is missing now. Folders no snapshot can hold
 # (sub:…, one or several with commas; parts_meant): the runs stop warning about them, --part-undo takes it back.
-# 2.93, for the unencrypted USB disks (lib/files.sh files_meant_say): empty:<share or share/folder> - emptied on purpose; base:<disk
+# 2.93, for the unencrypted USB disks (lib/files.sh files_meant_say): empty:<share or share/folder> - emptied or deleted on purpose; base:<disk
 # or pool> also for one that is assigned and not mounted. One click for base: asks both, and it counts when one of them has waited for it
 if [[ "$UB_MODE" == "part_accept" || "$UB_MODE" == "part_undo" ]]; then
     LOG_FILE=""; PA_KEY="${PA_KEY:-}"; PA_HOW="${UB_MODE#part_}"; PA_PATH="${PA_KEY#empty:}"

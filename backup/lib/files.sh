@@ -1144,12 +1144,16 @@ files_disks_there() {
     files_hold disk_missing "$miss" "${miss//,/, } $are not mounted, and a part of it may lie there. Bring it back (Unraid's page Main). Gone for good, or nothing of it was there? $UB_FILES_MEANT_S"
     return 1
 }
-# THE USER'S YES («That's intended…»), backup.sh --part-accept=<key>, taken back with --part-undo=<key>. Two keys are ours:
-#   empty:<share or share/folder>  a share, or an app's or VM's folder, that had files and is empty tonight is held: the same picture as a
-#                                  dataset that did not come up. With the yes the empty state is made, nothing is suspicious, and the older
-#                                  states age as ever. Over once something is in the folder again (files_meant_look, in every run)
-#   base:<disk or pool>            assigned and not mounted: nobody waits for it. Over once it is mounted again (files_seen_look)
-#   state/meant-empty.json {v: 1, accepted: {<key>: <when>}}
+# THE USER'S YES («That's intended…»), backup.sh --part-accept=<key>, taken back with --part-undo=<key>. NO YES ON RECORD, NOTHING LEFT OUT: what was
+# copied and isn't there holds its unit, however it went. Two keys are ours:
+#   empty:<share or share/folder>  a share, or an app's or VM's folder, that had files and is empty tonight (code empty), or is nowhere any more - deleted,
+#                                  renamed, its dataset destroyed (code gone; the share when nothing of it is left, else the folder). With the yes
+#                                  the empty state is made, or the one without the folder; nothing is suspicious, and the older states
+#                                  age as ever. Of a share that is nowhere, or an app with nothing else, no state is made. Over once
+#                                  something is in the folder again (files_meant_look, in every run)
+#   base:<disk or pool>            assigned and not mounted: nobody waits for it. Over once it is mounted again (files_seen_look). The same click
+#                                  is the yes for what lay there alone, by parts.sh's notes (files_base_only), and these end with it
+#   state/meant-empty.json {v: 1, accepted: {<key>: <when>, or {at: <when>, with: <the base: key it came with>}}}
 # The other yeses (ds:, sub:) are lib/parts.sh's, in parts.json, and count here too: files_away. One click, one handler (backup.sh); base: asks both
 # (parts_base_accept). Two files on purpose: --seen ends a base: yes without the engine's lock while parts.json is written anew behind it
 # by every run, and an engine that doesn't know these keys (1.99.4) would drop them there
@@ -1162,9 +1166,10 @@ files_meant_read() {
         < <(jq -r 'select(type == "object" and .v == 1) | .accepted | objects | keys[] | select(test("^(empty|base):[^\u0000-\u001f]+$"))' "$UB_FILES_MEANT" 2>/dev/null)
     return 0
 }
-files_meant_note() { # files_meant_note <add|del> <key ...> - and FL_MEANT as it is then
+files_meant_note() { # files_meant_note <add|del> <key ...> - and FL_MEANT as it is then. add: what comes after a base: key came with it; del: goes with it
     local how="$1" rc; shift
-    files_state_edit "$UB_FILES_MEANT" '.v = 1 | .accepted = (reduce $k[] as $x (.accepted | if type == "object" then . else {} end; if $how == "add" then .[$x] //= $now else del(.[$x]) end))' \
+    files_state_edit "$UB_FILES_MEANT" '($k[0] | if startswith("base:") then . else "" end) as $b | .v = 1 | .accepted = (reduce $k[] as $x (.accepted | if type == "object" then . else {} end;
+            if $how == "add" then .[$x] //= (if $b == "" or $x == $b then $now else {at: $now, with: $b} end) else del(.[$x]) | with_entries(select(.value | type != "object" or .with != $x)) end))' \
         --arg how "$how" --argjson now "$(date +%s)" --argjson k "$(files_json_list "$@")"; rc=$?
     files_meant_read
     return "$rc"
@@ -1191,25 +1196,54 @@ files_meant_look() {
     (( ${#over[@]} == 0 )) || files_meant_note del "${over[@]}" || log "  (it could not be noted)"
     return 0
 }
-# files_meant_say <accept|undo> <key> - the click (behind the engine's lock, after inv_scan): one line of JSON, as parts_accept. Only for what is so now: a
-# folder a disk's last run held because it was empty, and that still is; a disk or pool that is assigned and not mounted
+# files_base_only <disk or pool> -> empty:<…> keys, one per line: what parts.sh's notes know there and nowhere else, of what goes to a USB disk - the
+# shares, and the folders of apps and VMs in others. Asked before parts.sh forgets it (parts_accept)
+files_base_only() {
+    local b="$1" id k s t n rel any=""
+    local -A one=()
+    for id in "${TGT_IDS[@]}"; do ! target_files "$id" || any=1; done
+    [[ -n "$any" ]] || return 0
+    for k in "${!PM_ON[@]}"; do s="${k%$'\x1f'*}"; [[ "${k#*$'\x1f'}" == "$b" && -n "${one[$s]-x}" ]] && one[$s]=1 || one[$s]=""; done
+    for s in "${!one[@]}"; do
+        [[ -n "${one[$s]}" && "$(share_mode "$s")" != "off" ]] && ! files_filled "$s" || { one[$s]=""; continue; }
+        printf 'empty:%s\n' "$s"
+    done
+    while IFS='|' read -r t n _; do
+        [[ -n "$n" ]] || continue
+        while IFS='|' read -r s rel; do
+            [[ -n "$s" && -z "${one[$s]:-}" && "${PM_PATH[$s/$rel]:-}" == "$b"$'\n' ]] && ! files_filled "$s/$rel" && printf 'empty:%s/%s\n' "$s" "$rel"
+        done < <(kopia_item_parts "$t" "$n" -)
+    done < <(kopia_items)
+    return 0
+}
+# files_meant_say <accept|undo> <key> - the click (behind the engine's lock, after inv_scan and parts_look): one line of JSON, as parts_accept. Only for what
+# is so now: a share or folder a disk's last run held because it was empty or gone, and that still is; a disk or pool that is assigned and not
+# mounted, or that parts.sh misses, with something that lay there alone
 files_meant_say() {
     local how="$1" key="$2" p="${2#*:}" f ok="" x
+    local -a keys=( "$2" ) with=()
     files_meant_read
     if [[ "$how" == "undo" ]]; then ! files_meant "$key" || ok=1
-    elif [[ "$key" == base:* ]]; then x=$'\n'"$(files_disks)"$'\n'; [[ "$x" != *$'\n'"$p|"* ]] || ok=1
+    elif [[ "$key" == base:* ]]; then
+        mapfile -t with < <(files_base_only "$p")
+        x=$'\n'"$(files_disks)"$'\n'; [[ "$x" != *$'\n'"$p|"* ]] || ok=1
+        if [[ -z "$ok" ]] && (( ${#with[@]} )) && in_list "$key" "${PART_LIST[@]}"; then
+            ok=1; [[ -z "${INV_BASE_PATH[$p]:-}" ]] || keys=()           # another one under its name is mounted: nobody waits for that one, but for what lay on the old one
+        fi
+        keys+=( "${with[@]}" )
     else
         for f in "$UB_STATE"/target-*/states.json; do
-            [[ -f "$f" && ! -L "$f" ]] && jq -e --arg p "$p" 'any(.units[]?; .dir != "Flash" and .last.result == "held" and .last.code == "empty" and .last.value == $p)' "$f" >/dev/null 2>&1 && ok=1
+            [[ -f "$f" && ! -L "$f" ]] && jq -e --arg p "$p" 'any(.units[]?; .dir != "Flash" and .last.result == "held" and (.last.code == "empty" or .last.code == "gone") and .last.value == $p)' "$f" >/dev/null 2>&1 && ok=1
         done
         [[ -z "$ok" ]] || ! files_filled "$p" || ok=""
     fi
     [[ -n "$ok" ]] || { jq -nc '{ok: false, why: "not_missing"}'; return 0; }
-    if files_meant_note "$([[ "$how" == "undo" ]] && echo del || echo add)" "$key"; then jq -nc --arg k "$key" --arg p "$p" '{ok: true, key: $k, name: $p}'; else jq -nc '{ok: false, why: "write"}'; fi
+    if files_meant_note "$([[ "$how" == "undo" ]] && echo del || echo add)" "${keys[@]}"; then jq -nc --arg k "$key" --arg p "$p" '{ok: true, key: $k, name: $p}'; else jq -nc '{ok: false, why: "write"}'; fi
     return 0
 }
 UB_FILES_MEANT_S="Say so on Mr. Backupsy's page («That's intended…»)"
 UB_FILES_MEANT_T="Emptied on purpose? $UB_FILES_MEANT_S"
+UB_FILES_GONE_T="Renamed, or no longer used? Set that right in Mr. Backupsy's setup. Deleted on purpose? $UB_FILES_MEANT_S"
 files_empty() { [[ -z "$(find "$1" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]]; }
 
 # files_source - the unit's sources put together -> FL_LAYERS, FU_PARTS (an app's or VM's folders and its package, relative), FU_EMPTY,
@@ -1232,19 +1266,36 @@ files_away() {
     done
     return 1
 }
+# files_nowhere <share> - nothing of it is on any pool or disk (deleted, renamed, its dataset destroyed or left out), and the plan doesn't have it
+files_nowhere() { local l="${INV_LOCS[$1]:-}"; [[ -z "${l//[[:space:]]/}${SHARE_MOUNTED[$1]:-}" ]] && ! in_list "$1" "${PLAN_MOUNT[@]}"; }
+# files_gone_from <share> [folder] - that share, or the folder in it, is nowhere: 0 when the user said so (FO), else held. The share when nothing of it is
+# left, else the folder: one yes for all that lay in the share
+files_gone_from() {
+    local p="$1${2:+/$2}" mp void=1
+    files_disks_there "$1" || return 1                     # it may lie on one that isn't mounted (a yes taken back too)
+    while IFS= read -r mp; do [[ -z "$mp" ]] || files_empty "$mp" || void=""; done < <(share_mount_points "$1")
+    if files_meant "empty:$p" || { [[ -n "$void" ]] && files_meant "empty:$1"; }; then FO="it is gone - you said that's intended"; return 0; fi
+    if files_nowhere "$1"; then files_hold gone "$1" "${2:+$p is not there: }the share '$1' is nowhere any more. $UB_FILES_GONE_T"
+    else files_hold gone "$p" "$p is nowhere any more. $UB_FILES_GONE_T"; fi
+}
+# files_had <share/folder> - what the newest state has of it: no | empty | full
+files_had() { jq -r --arg p "$1" 'if (.parts // [] | index([$p])) == null then "no" elif (.empty // [] | index([$p])) == null then "full" else "empty" end' <<<"${FU_NJ:-null}"; }
 # files_out <share> <folder> - a folder of the app or VM at work that the user left out, with nothing at its place tonight: FO says why. Something lies there
-# (Docker started the app anew, say): that is the folder now. Nobody's word: files_source holds the unit
+# (Docker started the app anew, say): that is the folder now. Nobody's word: held, here or in files_source
 files_out() {
-    local mp full=""
+    local mp there="" full=""
     FO=""
-    while IFS= read -r mp; do [[ -z "$mp" || ! -d "$mp/$2" ]] || files_empty "$mp/$2" || full=1; done < <(share_mount_points "$1")
+    while IFS= read -r mp; do
+        [[ -n "$mp" && -d "$mp/$2" && ! -L "$mp/$2" ]] || continue
+        there=1; files_empty "$mp/$2" || full=1
+    done < <(share_mount_points "$1")
     [[ -z "$full" ]] || return 1
     if files_away "$1" "$2"; then FO="you said that's intended"
     elif [[ "$FU_KIND" == "vm" && "$(vm_mode "$FU_NAME")" == "off" ]]; then FO="the VM is left out of the backup"
-    elif [[ -z "${SHARE_MOUNTED[$1]:-}" ]] && ! in_list "$1" "${PLAN_MOUNT[@]}"; then
-        # parts.sh knows the share and misses nothing of it: gone with a pool the user said is gone for good
-        if [[ "$(share_mode "$1")" == "off" ]]; then FO="the share '$1' is left out of the backup"
-        elif [[ -n "${PM_SHARE[$1]:-}" && -z "${INV_LOCS[$1]//[[:space:]]/}" ]]; then files_disks_there "$1" && FO="the share '$1' is nowhere any more"; fi      # a yes taken back: held
+    elif [[ -z "${SHARE_MOUNTED[$1]:-}" && "$(share_mode "$1")" == "off" ]] && ! in_list "$1" "${PLAN_MOUNT[@]}"; then FO="the share '$1' is left out of the backup"
+    elif [[ -z "$there" ]] && { [[ -n "${SHARE_MOUNTED[$1]:-}" ]] || files_nowhere "$1"; }; then
+        files_gone_from "$1" "$2" || return 1
+        [[ "$(files_had "$1/$2")" != "full" ]] || FU_MEANT=1
     fi
     [[ -n "$FO" ]]
 }
@@ -1261,6 +1312,11 @@ files_source() {
             return 0 ;;
         share)
             FU_SHARES=( "$FU_NAME" )
+            if files_nowhere "$FU_NAME"; then
+                if files_away "$FU_NAME" ""; then FO="you said that's intended"; else files_gone_from "$FU_NAME" || return 1; fi
+                FU_LEFT="$FU_NAME"; FU_LEFT_T="$FO"
+                return 1
+            fi
             files_mounted "$FU_NAME" && files_disks_there "$FU_NAME" || return 1
             full=""
             while IFS= read -r mp; do
@@ -1297,7 +1353,7 @@ files_source() {
     files_mounted "${FU_SHARES[@]}" && files_disks_there "${FU_SHARES[@]}" || return 1
     for line in "${parts[@]}"; do
         IFS='|' read -r role sh rel <<<"$line"
-        n_had="$(jq -r --arg p "$sh/$rel" 'if (.parts // [] | index([$p])) == null then "no" elif (.empty // [] | index([$p])) == null then "full" else "empty" end' <<<"${FU_NJ:-null}")"
+        n_had="$(files_had "$sh/$rel")"
         got=""; full=""; k=0
         while IFS= read -r mp; do
             [[ -n "$mp" ]] || continue
@@ -1315,7 +1371,10 @@ files_source() {
         done < <(share_mount_points "$sh")
         if [[ -z "$got" ]]; then
             [[ "$role" == "pkg" && "$n_had" == "no" ]] && continue            # it never had one (its container is gone): its folders alone
-            files_hold part_missing "$sh/$rel" "$sh/$rel is not there tonight"; return 1
+            files_gone_from "$sh" "$rel" || return 1
+            log "  (without $sh/$rel ($FO))"
+            [[ "$n_had" != "full" ]] || FU_MEANT=1
+            continue
         fi
         if [[ -z "$full" ]]; then
             if [[ "$n_had" == "full" ]]; then
@@ -2523,11 +2582,16 @@ files_unit() { # files_unit <kind> <name> <folder> - 0: a new state. 1: none. 2:
 declare -gA FL_ODD=()
 # files_order -> lines «kind<TAB>name<TAB>folder»: the backup place first - after minutes the disk carries what a new server needs -, the flash, the
 # apps, the VMs and the shares, the smallest first (as large as on the disk, else as on the server; unknown: last). Last what parts.sh took
-# out of the plan because a part of it is missing: held here too, with its reason in states.json
+# out of the plan because a part of it is missing, and the shares that are nowhere any more and have files on the disk: held here too, with the
+# reason in states.json
 files_order() { { files_order_plan; files_order_held; } | awk '!seen[$0]++'; }
 files_order_held() {
     local s t n f
     for s in "${!PART_SHARE[@]}"; do if [[ "$s" == "${DUMPS_SHARE:-}" || "$(share_mode "$s")" == "kopia" ]]; then printf 'share\t%s\t\n' "$s"; fi; done | LC_ALL=C sort
+    while IFS= read -r s; do
+        [[ -n "$s" && "$(share_mode "$s")" == "kopia" ]] && share_name_ok "$s" && files_nowhere "$s" || continue
+        if jq -e --arg d "Shares/$s" 'any(.[]; .dir == $d and (.states[0].files // 0) > 0)' "$FL_TMP/units.json" >/dev/null; then printf 'share\t%s\t\n' "$s"; fi
+    done < <(cfg_names share | LC_ALL=C sort)
     while IFS='|' read -r t n f; do if [[ -n "$f" && -n "${PART_ITEM[$t:$n]:-}" ]]; then printf '%s\t%s\t%s\n' "$t" "$n" "$f"; fi; done < <(kopia_items)
 }
 files_order_plan() {
