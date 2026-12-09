@@ -2104,6 +2104,8 @@
   "notify_item.part_locked": "{part} è bloccato, non salvato: {sources}",
   "notify_item.part_unmounted": "{part} non è montato, non salvato: {sources}",
   "notify_item.part_covered": "{part} è coperto da un altro dataset, non salvato: {sources}",
+  "notify_item.flash_archive_out": "La regola {rule} lascia fuori l'archivio del flash dal backup fuori sede di {share}",
+  "notify_item.libvirt_archive_out": "La regola {rule} lascia fuori l'archivio della configurazione delle VM dal backup fuori sede di {share}",
   "notify_item.part_gone": "{part} manca, non salvato: {sources}",
   "notify_item.part_new": "{part} è nuovo e non ancora riempito, non salvato: {sources}",
   "notify_item.part_unreadable": "{part} non si può leggere, non salvato: {sources}",

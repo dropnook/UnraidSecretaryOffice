@@ -2119,6 +2119,8 @@
   "notify_item.part_locked": "{part} est verrouillé, non sauvegardé : {sources}",
   "notify_item.part_unmounted": "{part} n'est pas monté, non sauvegardé : {sources}",
   "notify_item.part_covered": "{part} est recouvert par un autre dataset, non sauvegardé : {sources}",
+  "notify_item.flash_archive_out": "La règle {rule} laisse l'archive du flash hors de la sauvegarde hors site de {share}",
+  "notify_item.libvirt_archive_out": "La règle {rule} laisse l'archive de la configuration des VM hors de la sauvegarde hors site de {share}",
   "notify_item.part_gone": "{part} manque, non sauvegardé : {sources}",
   "notify_item.part_new": "{part} est nouveau et pas encore rempli, non sauvegardé : {sources}",
   "notify_item.part_unreadable": "{part} est illisible, non sauvegardé : {sources}",

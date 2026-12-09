@@ -2119,6 +2119,8 @@
   "notify_item.part_locked": "{part} está bloqueado, no copiado: {sources}",
   "notify_item.part_unmounted": "{part} no está montado, no copiado: {sources}",
   "notify_item.part_covered": "{part} está tapado por otro dataset, no copiado: {sources}",
+  "notify_item.flash_archive_out": "La regla {rule} deja el archivo del flash fuera de la copia fuera de casa de {share}",
+  "notify_item.libvirt_archive_out": "La regla {rule} deja el archivo de la configuración de las VM fuera de la copia fuera de casa de {share}",
   "notify_item.part_gone": "{part} falta, no copiado: {sources}",
   "notify_item.part_new": "{part} es nuevo y aún no está lleno de nuevo, no copiado: {sources}",
   "notify_item.part_unreadable": "{part} no se puede leer, no copiado: {sources}",

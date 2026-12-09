@@ -909,12 +909,18 @@ zfs_load() {
         [[ -z "$n" ]] && continue
         ZDS_MP[$n]="$mp"; ZDS_CAN[$n]="$can"; ZDS_GUID[$n]="$guid"; ZDS_REF[$n]="$ref"; ZDS_KEY[$n]="$ks"
     done <<<"$out"
-    # 2.87: the list is whole? Not when a dataset is mounted below /mnt and isn't in it, or zfs failed while a pool is imported
+    # 2.87: the list is whole? Not when a dataset is mounted below /mnt and isn't in it, or zfs failed while a pool is imported.
+    # 2.87.2: zfs failed - the pool is the one zfs names (zfs_bad_pool), not the first one mounted or imported
+    if (( rc == 0 )); then
+        for i in "${!MT_TARGET[@]}"; do
+            [[ "${MT_FSTYPE[$i]}" == "zfs" && "${MT_TARGET[$i]}" == "$UB_MNT"/* && "${MT_SOURCE[$i]}" != *@* && -z "${ZDS_GUID[${MT_SOURCE[$i]}]:-}" ]] \
+                && { ZFS_BAD="${MT_SOURCE[$i]%%/*}"; return 0; }
+        done
+        return 0
+    fi
     for i in "${!MT_TARGET[@]}"; do
-        [[ "${MT_FSTYPE[$i]}" == "zfs" && "${MT_TARGET[$i]}" == "$UB_MNT"/* && "${MT_SOURCE[$i]}" != *@* && -z "${ZDS_GUID[${MT_SOURCE[$i]}]:-}" ]] \
-            && { ZFS_BAD="${MT_SOURCE[$i]%%/*}"; return 0; }
+        [[ "${MT_FSTYPE[$i]}" == "zfs" && "${MT_TARGET[$i]}" == "$UB_MNT"/* && "${MT_SOURCE[$i]}" != *@* ]] && { zfs_bad_pool; return 0; }
     done
-    (( rc )) || return 0
     d="${UB_ZFS_KSTAT:-}"; [[ -z "$d" && "$UB_MNT" == /mnt ]] && d=/proc/spl/kstat/zfs
     [[ -n "$d" ]] && for i in "$d"/*/; do [[ -d "$i" ]] && { zfs_bad_pool; return 0; }; done
     return 0

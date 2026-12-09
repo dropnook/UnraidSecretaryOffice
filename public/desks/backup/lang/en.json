@@ -2098,6 +2098,8 @@
   "notify_item.part_locked": "{part} is locked, not backed up: {sources}",
   "notify_item.part_unmounted": "{part} isn't mounted, not backed up: {sources}",
   "notify_item.part_covered": "{part} has another dataset on top, not backed up: {sources}",
+  "notify_item.flash_archive_out": "Rule {rule} leaves the flash's archive out of the offsite backup of {share}",
+  "notify_item.libvirt_archive_out": "Rule {rule} leaves the VMs' configuration archive out of the offsite backup of {share}",
   "notify_item.part_gone": "{part} is missing, not backed up: {sources}",
   "notify_item.part_new": "{part} is new and not filled again yet, not backed up: {sources}",
   "notify_item.part_unreadable": "{part} can't be read, not backed up: {sources}",

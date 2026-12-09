@@ -49,7 +49,7 @@ PARTS_FILE="$UB_STATE/parts.json"
 PARTS_HELD="$UB_STATE/parts-held.json"      # what is held now, for the page: {v: 1, time, run, held: [{key, kind, why, name, accept, sources: […]}]}
 
 # the memory (parts_load)
-declare -gA PM_SHARE=() PM_ON=() PM_G=() PM_ID=() PM_S=() PM_PATH=() PM_DS=() PM_ACC=() PM_USE=() PM_LATER=() PM_COPY=()
+declare -gA PM_SHARE=() PM_ON=() PM_G=() PM_ID=() PM_S=() PM_PATH=() PM_DS=() PM_ACC=() PM_USE=() PM_LATER=() PM_COPY=() PM_HELD=()
 PM_RUN=""                                   # the run that wrote it
 PM_STATE="none"                             # none | ours (there are notes)
 # what is missing (parts_look)
@@ -81,6 +81,7 @@ select(type == "object" and .v == 1 and (.shares | type) == "object")
   (.paths? // {} | objects | to_entries[] | select(.key | str) | .key as $p | .value | arrays | .[] | select(str) | ["P", $p, .] | join("\u001f")),
   (.ds? // {} | objects | to_entries[] | select((.key | test("^[0-9]+$")) and (.value | type) == "object" and (.value.name | str) and (.value.share | str) and (.value.rel | str))
     | ["D", .key, .value.name, .value.share, .value.rel, (.value.on? // "" | tostring)] | join("\u001f")),
+  (.ds? // {} | objects | to_entries[] | select((.key | test("^[0-9]+$")) and (.value | type) == "object" and .value.held? == true) | ["W", .key] | join("\u001f")),
   (.accepted? // {} | objects | to_entries[] | select((.key | test("^ds:[0-9]+$")) and (.value | num)) | ["A", .key, (.value | floor | tostring)] | join("\u001f")),
   (.accepted? // {} | objects | to_entries[] | select((.key | test("^sub:[A-Za-z0-9._-]+:[0-9a-f][0-9a-f-]{31,35}$")) and (.value | type) == "object" and (.value.time | num)
       and (.value.users | type) == "array" and (.value.later | type) == "array" and all(.value.users[], .value.later[]; str))
@@ -88,7 +89,7 @@ select(type == "object" and .v == 1 and (.shares | type) == "object")
   (.copies? // {} | objects | to_entries[] | select((.key | test("^[0-9]+$")) and (.value | str) and (.value | test("^[0-9]+$"))) | ["C", .key, .value] | join("\u001f"))'
 parts_load() {
     local t a b c d e out
-    PM_SHARE=(); PM_ON=(); PM_G=(); PM_ID=(); PM_S=(); PM_PATH=(); PM_DS=(); PM_ACC=(); PM_USE=(); PM_LATER=(); PM_COPY=(); PM_STATE="none"; PM_RUN=""
+    PM_SHARE=(); PM_ON=(); PM_G=(); PM_ID=(); PM_S=(); PM_PATH=(); PM_DS=(); PM_ACC=(); PM_USE=(); PM_LATER=(); PM_COPY=(); PM_HELD=(); PM_STATE="none"; PM_RUN=""
     [[ -f "$PARTS_FILE" && ! -L "$PARTS_FILE" ]] || return 0
     out="$(jq -r "$PARTS_READ_JQ" "$PARTS_FILE" 2>/dev/null)" || out=""
     [[ -n "$out" ]] || return 0                 # not readable or of another version: as if there were none
@@ -103,6 +104,7 @@ parts_load() {
             D) PM_DS[$a]="$b"$'\x1f'"$c"$'\x1f'"$d"$'\x1f'"$e" ;;
             A) PM_ACC[$a]="$b"; PM_USE[$a]="$c"; PM_LATER[$a]="$d" ;;
             C) PM_COPY[$a]="$b" ;;
+            W) PM_HELD[$a]=1 ;;
         esac
     done <<<"$out"
     return 0
@@ -207,7 +209,7 @@ parts_unmounted() {
     local -A known=()
     PART_AWAY=(); PARTS_ON=(); PARTS_AT=(); PARTS_LEFT=(); PARTS_OVER=()
     (( ${#ZDS_MP[@]} )) || return 0
-    for g in "${!PM_DS[@]}"; do known[$g]=1; done
+    for g in "${!PM_DS[@]}"; do [[ -n "${PM_HELD[$g]:-}" ]] || known[$g]=1; done      # noted only while held: never backed up
     while IFS= read -r s; do
         [[ -n "$s" ]] || continue
         g="$(parts_cfg "share|$s|id")"; [[ "$g" =~ ^zfs:[0-9]+$ ]] && known[${g#zfs:}]=1
@@ -789,10 +791,11 @@ parts_remember() {
     note_ds() { # <dataset> <share> <folder> <pool or disk it is mounted into>
         local on="" g="${ZDS_GUID[$1]:-}" x y
         [[ "$g" =~ ^[0-9]+$ ]] || return 0
-        # (1.99.6) never backed up there, so never a part of the share: one with another dataset mounted on top of it, and one mounted
-        # at the place of a dataset that is held (covered, or not mounted with this one there) - unless the user said that's intended
+        # (1.99.6) never backed up there, so never a part of the share: one whose place another dataset holds (on top of it, or
+        # mounted there while it isn't: a copy beside the original), and one mounted at the place of a dataset that is held
+        # (covered, or not mounted with this one there) - unless the user said that's intended. What is held stays noted below
         x="${MT_SET[${ZDS_MP[$1]:-}]:-}"
-        [[ -n "$x" && "${MT_FSTYPE[$x]}" == "zfs" && "${MT_SOURCE[$x]}" != "$1" ]] && mounted_at "$1" "${ZDS_MP[$1]}" && return 0
+        [[ -n "$x" && "${MT_FSTYPE[$x]}" == "zfs" && "${MT_SOURCE[$x]}" != "$1" ]] && return 0
         for x in "${!PART_AWAY[@]}"; do
             [[ "$x" != "$1" && "${PART_AWAY[$x]}" == "${ZDS_MP[$1]:-}" ]] || continue
             y="${ZDS_GUID[$x]:-x}"; [[ -n "${PART_DS[$y]:-}" && -z "${PART_OK[ds:$y]:-}" ]] && return 0
@@ -832,6 +835,8 @@ parts_remember() {
     for g in "${!PART_DS[@]}"; do
         # a copy held because its original isn't mounted stays noted as a copy: the original back, it is one again
         if [[ -n "${PM_COPY[$g]:-}" ]]; then lines+=( "C"$'\x1f'"$g"$'\x1f'"${PM_COPY[$g]}" ); else lines+=( "D"$'\x1f'"$g"$'\x1f'"${PART_DS[$g]}" ); fi
+        # (1.99.6) noted first while held, never backed up since: «held» - a note of it doesn't make it a dataset the share had
+        [[ -z "${PM_COPY[$g]:-}" ]] && { [[ -z "${PM_DS[$g]:-}" || -n "${PM_HELD[$g]:-}" ]] && lines+=( "W"$'\x1f'"$g" ); }
         [[ -n "${PART_OK[ds:$g]:-}" ]] && lines+=( "A"$'\x1f'"ds:$g"$'\x1f'"${PM_ACC[ds:$g]:-0}" )
     done
     # a folder no snapshot can hold, said to be intended: until it is taken back (its uuid never comes again); with those who use
@@ -845,7 +850,8 @@ parts_remember() {
     for ds in "${!ZDS_GUID[@]}"; do have[${ds%%/*}]=1; done
     for g in "${!PM_DS[@]}"; do
         IFS=$'\x1f' read -r ds s _ <<<"${PM_DS[$g]}"
-        [[ -z "${have[${ds%%/*}]:-}" && "$(share_mode "$s")" != "off" ]] && lines=( "D"$'\x1f'"$g"$'\x1f'"${PM_DS[$g]}" "${lines[@]}" )
+        [[ -z "${have[${ds%%/*}]:-}" && "$(share_mode "$s")" != "off" ]] || continue
+        lines=( "D"$'\x1f'"$g"$'\x1f'"${PM_DS[$g]}" "${lines[@]}" ); [[ -n "${PM_HELD[$g]:-}" ]] && lines+=( "W"$'\x1f'"$g" )
     done
     for g in "${!PARTS_COPY[@]}"; do lines+=( "C"$'\x1f'"$g"$'\x1f'"${PARTS_COPY[$g]}" ); done
     # the folders of apps and VMs with a source of their own, what parts_pkgs asks for, the backup place
@@ -896,6 +902,7 @@ parts_remember() {
                elif $l[0] == "A" then .accepted[$l[1]] = ($l[2] | n)
                elif $l[0] == "U" then .accepted[$l[1]] = {time: ($l[2] | n), users: ($l[3] | names), later: ($l[4] | names)}
                elif $l[0] == "C" then .copies[$l[1]] = $l[2]
+               elif $l[0] == "W" then (if .ds[$l[1]] then .ds[$l[1]].held = true else . end)
                else . end)' >"$tmp" 2>/dev/null && [[ -s "$tmp" ]]; then
         chmod 600 "$tmp"; mv -f "$tmp" "$PARTS_FILE"
     else

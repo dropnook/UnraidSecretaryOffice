@@ -2098,6 +2098,8 @@
   "notify_item.part_locked": "{part} ist gesperrt, nicht gesichert: {sources}",
   "notify_item.part_unmounted": "{part} ist nicht eingehängt, nicht gesichert: {sources}",
   "notify_item.part_covered": "{part} ist von einem anderen Dataset verdeckt, nicht gesichert: {sources}",
+  "notify_item.flash_archive_out": "Regel {rule} lässt das Flash-Archiv aus der Sicherung ausser Haus von {share} weg",
+  "notify_item.libvirt_archive_out": "Regel {rule} lässt das Archiv der VM-Konfiguration aus der Sicherung ausser Haus von {share} weg",
   "notify_item.part_gone": "{part} fehlt, nicht gesichert: {sources}",
   "notify_item.part_new": "{part} ist neu und noch nicht wieder gefüllt, nicht gesichert: {sources}",
   "notify_item.part_unreadable": "{part} ist nicht lesbar, nicht gesichert: {sources}",

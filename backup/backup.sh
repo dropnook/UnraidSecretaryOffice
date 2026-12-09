@@ -6,7 +6,7 @@
 #        under another dataset at its place too (part_covered); the share is held, «That's intended…» goes on with what is there.
 #        Fixed (lib/common.sh rule_for_layout, audit engine-rest F1): a rule whose first part is also a base's name was read two
 #        ways and left a whole pool's part of a split share out of Kopia; now it is read from the share's top only (the warnings
-#        rule_also_base / rule_also_folder gone). A rule Kopia reads for the backup place that leaves flash.tar.gz or
+#        warnings that said the second reading gone). A rule Kopia reads for the backup place that leaves flash.tar.gz or
 #        libvirt.tar.gz out of its offsite copy is said by the check and the run (flash_archive_out, libvirt_archive_out);
 #        nothing more is sent. «ZFS did not name all datasets» names the pool zfs names, else none (zfs_silent_some).
 #   2.87.1 Fixed: of several shares that are plain folders in the root dataset of the same pool only the first went to Kopia, the
