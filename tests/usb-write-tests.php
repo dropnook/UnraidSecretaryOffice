@@ -1294,7 +1294,7 @@ function testUsbWriteGuards(): void
         'every base is empty' => ['mkdir -p $T/none; for b in maple tank disk1; do umount "$MOUNT_ROOT/Fotos/$b"; mount --bind $T/none "$MOUNT_ROOT/Fotos/$b"; done', [], $all, 'Shares/Fotos', 'empty'],
         'a base goes away while it is copied' => ['rsync() { umount -l "$MOUNT_ROOT/Fotos/tank"; command rsync "$@"; }', [], 'Fotos|maple,tank,disk1|split', 'Shares/Fotos', 'not_mounted'],
         'a child dataset of the share is missing' => ['INV_CHILDREN[Fotos]="maple|maple/Fotos/kid|$T/src/maple/Fotos/kid"', [], $all, 'Shares/Fotos', 'not_mounted'],
-        'the app\'s folder is gone' => ['mkdir -p $T/none; umount "$MOUNT_ROOT/appdata/tank"; mount --bind $T/none "$MOUNT_ROOT/appdata/tank"', [], $all, 'Apps/db', 'part_missing'],
+        'the app\'s folder is gone' => ['mkdir -p $T/none; umount "$MOUNT_ROOT/appdata/tank"; mount --bind $T/none "$MOUNT_ROOT/appdata/tank"', [], $all, 'Apps/db', 'gone'],
         'the app\'s folder is empty' => ['mkdir -p $T/hollow/db $T/hollow/db-cache; umount "$MOUNT_ROOT/appdata/tank"; mount --bind $T/hollow "$MOUNT_ROOT/appdata/tank"', [], $all, 'Apps/db', 'empty'],
         'a rule that can\'t be translated for certain' => ['CFG["share|Fotos|kopia_ignore"]="!/x/"', [], $all, 'Shares/Fotos', 'rule'],
         'a disk drops out while it is copied' => ['rsync() { command rsync "$@"; local rc=$?; [[ "$*" != *Shares/Fotos/* ]] || sed -i "/^name=.disk1/,/^fsStatus/s/^fsStatus=.*/fsStatus=\"Unmountable: no file system\"/" "$UB_DISKS_INI"; return $rc; }', [], $all, 'Shares/Fotos', 'disk_missing'],
