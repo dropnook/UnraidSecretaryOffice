@@ -894,7 +894,8 @@ function testNewServerAfterRun(): void
     file_put_contents("$tmp/ub/state/last-run.json", '{"finished":1}');
     $a[] = $ticks(161, 200);
     $a[] = !empty(json_decode((string) file_get_contents("$tmp/restore.json"), true)['outdated']);
-    $a[] = $ticks(201, 260);                                   // still outdated: never marked twice
+    file_put_contents("$tmp/ub/settings.ini", "[kopia]\n");
+    $a[] = $ticks(201, 260);                                   // still outdated, the setup applied too: never marked twice
     $fresh(2);
     $held = true;
     file_put_contents("$tmp/ub/settings.ini", "[kopia]\nenabled = yes\n");
