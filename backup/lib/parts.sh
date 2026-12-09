@@ -787,8 +787,16 @@ parts_remember() {
         while IFS= read -r f; do [[ -n "$f" ]] && lines+=( "F"$'\x1f'"$k"$'\x1f'"$f" ); done <<<"${PM_S[$k]:-}"
     }
     note_ds() { # <dataset> <share> <folder> <pool or disk it is mounted into>
-        local on="" g="${ZDS_GUID[$1]:-}"
+        local on="" g="${ZDS_GUID[$1]:-}" x y
         [[ "$g" =~ ^[0-9]+$ ]] || return 0
+        # (1.99.6) never backed up there, so never a part of the share: one with another dataset mounted on top of it, and one mounted
+        # at the place of a dataset that is held (covered, or not mounted with this one there) - unless the user said that's intended
+        x="${MT_SET[${ZDS_MP[$1]:-}]:-}"
+        [[ -n "$x" && "${MT_FSTYPE[$x]}" == "zfs" && "${MT_SOURCE[$x]}" != "$1" ]] && mounted_at "$1" "${ZDS_MP[$1]}" && return 0
+        for x in "${!PART_AWAY[@]}"; do
+            [[ "$x" != "$1" && "${PART_AWAY[$x]}" == "${ZDS_MP[$1]:-}" ]] || continue
+            y="${ZDS_GUID[$x]:-x}"; [[ -n "${PART_DS[$y]:-}" && -z "${PART_OK[ds:$y]:-}" ]] && return 0
+        done
         [[ "${1%%/*}" == "${INV_BASE_SRC[$4]%%/*}" ]] || on="$4"
         lines+=( "D"$'\x1f'"$g"$'\x1f'"$1"$'\x1f'"$2"$'\x1f'"$3"$'\x1f'"$on" )
     }

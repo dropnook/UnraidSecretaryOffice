@@ -1102,7 +1102,7 @@ JS);
     $js = (string) file_get_contents(OFFICE_WEB . '/desks/backup/desk.js');
     check('parts page: the click asks first (Cancel focused) and posts the key; said once', str_contains($js, "Office.api.post(`\${ID}.part_accept`, { key })")
         && str_contains($js, "ok = button(T('parts.accept'), 'small plain', () => partAccept(h.key));") && str_contains($js, "w.code.startsWith('part_') && w.params && w.params.key) return '';")
-        && str_contains($js, "T(key.startsWith('ds:') ? 'parts.accept_text_ds' : h.why === 'new' ? 'parts.accept_text_new' : 'parts.accept_text'") && str_contains($js, "T(j.back ? 'parts.back' : 'parts.accepted'")
+        && str_contains($js, "T(h.why === 'covered' ? 'parts.accept_text_covered' : key.startsWith('ds:') ? 'parts.accept_text_ds' : h.why === 'new' ? 'parts.accept_text_new' : 'parts.accept_text'") && str_contains($js, "T(j.back ? 'parts.back' : 'parts.accepted'")
         && str_contains($js, "out.push(T('bubble.part_solved', { parts: partsMissed(last, false).join(', ') }));"));
     try {
         $r = backupPartAccept('base:../x');
@@ -2203,7 +2203,9 @@ function testPartsTaken(): void
         [, $out, $ts] = $run();
         $both[] = [$errs(), substr($kopia('kids'), -1), $newest('maple/kids/secret') === "maple/kids/secret@uso-backup-$ts", substr_count($out, 'could not be mounted')];
     }
-    same('taken: the copy and the original both mounted there, in either order - the share goes up with one of them, a warning names the other, nothing is held', array_fill(0, 2, [['warnings', 0, 1, []], '3', true, 1]), $both, $out);
+    // 1.99.6 (audit engine-parts F1): the copy on top - what shows there isn't the original's content: held (covered); the original on top - as before
+    same('taken: the copy and the original both mounted there - the copy on top: held, the original\'s snapshot taken, nothing uploaded; the original on top: it goes up, a warning names the other',
+        [[['errors', 1, 0, ['part_covered maple/kids/secret: kids']], '3', true, 0], [['warnings', 0, 1, []], '3', true, 1]], $both, $out);
     $st->zfs = $zfs;
     $run();
     // a folder of another dataset bound over the place of a locked one: that is not the dataset
