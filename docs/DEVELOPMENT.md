@@ -680,7 +680,8 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   said beside it), local only where a run took a snapshot (drift `share_snapshot_no_fs` / the plan's method live: not
   backed up), «+ partner» only for units the partner received (`unit_last`; skipped, failed, never: said); a new share is a
   row «not backed up» until the setup takes it. **A part that isn't there (engine 2.87, `backup/lib/parts.sh`)** — a dataset
-  locked or not mounted, a pool or disk away, or a new one of the old name without the noted files: the engine holds what it
+  locked or not mounted, a pool or disk away, a new one of the old name without the noted files, or (engine 2.87.2) one covered
+  by another dataset mounted at its place (why `covered`, `over` the one on top): the engine holds what it
   belongs to (no upload, no transfer, nothing thinned, an error) instead of backing up the rest; `state/parts-held.json` →
   `state.parts_held` (`backupPartsHeld()`), one callout per part with «That's intended…» (`backup.part_accept`; none for one
   that can't be read), the rows and the Team Lead's finding
@@ -688,7 +689,9 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   mounts or settings.ini changed (`--part-look`), so the page says when it is solved. **A folder no snapshot can hold (engine
   2.86.3, `unheld_scan` in `backup/lib/common.sh`)** — a btrfs subvolume inside a share: in no backup, so never shown as
   protected (`not_held`; what it lies in: `held_partly`), also while its share is held for a missing part (then both are
-  said). `state/unheld.json` → `state.truth.unheld`, one callout for all, the Team Lead's finding `not_held`; a warning of its
+  said). **The flash's or libvirt's archive left out by a rule (engine 2.87.2)** — drift `flash_archive_out` /
+  `libvirt_archive_out` → `backupTruth()['archive_out']`: /boot or /etc/libvirt `local`, why `archive_out`, never offsite.
+  `state/unheld.json` → `state.truth.unheld`, one callout for all, the Team Lead's finding `not_held`; a warning of its
   own in the run (`not_held_subvol`), never «changed since the setup» either. «That's intended…» there too (`backup.unheld_accept`,
   taken back with `backup.unheld_undo` in the share's details; the engine's `--part-accept`/`--part-undo` with `sub:<pool or
   disk>:<uuid>`, kept in `parts.json` with the VMs and apps that use the folder then — one that comes later ends the yes, `later`,

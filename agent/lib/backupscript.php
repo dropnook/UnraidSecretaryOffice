@@ -612,9 +612,9 @@ function backupUnheldNames(array $unheld): string
  * unmounted dataset, a pool or disk that is away — in exactly its shape: `key` («that's intended», backup.sh
  * --part-accept), `why` gone | new | unreadable | locked | unmounted | covered (1.99.6: another dataset on top of it), `name` the pool, disk or dataset, `accept` whether the click
  * is offered (never for the backup place's own dataset), `sources` the names of what isn't backed up, `rows` the same as
- * share:<s> | app:<n> | vm:<n>.
+ * share:<s> | app:<n> | vm:<n>; `over` (1.99.6, why covered) the dataset mounted on top, else null.
  *
- * @return list<array{key: string, why: string, name: string, accept: bool, sources: list<string>, rows: list<string>, time: int}>
+ * @return list<array{key: string, why: string, name: string, accept: bool, sources: list<string>, rows: list<string>, time: int, over: ?string}>
  */
 function backupPartsHeld(?string $file = null): array
 {
@@ -629,7 +629,8 @@ function backupPartsHeld(?string $file = null): array
         if (is_array($h) && is_string($h['key'] ?? null) && preg_match(BACKUP_PART_KEY, $h['key'])
             && in_array($h['why'] ?? null, ['gone', 'new', 'unreadable', 'locked', 'unmounted', 'covered'], true) && $names([$h['name'] ?? null])) {
             $out[] = ['key' => $h['key'], 'why' => $h['why'], 'name' => $h['name'], 'accept' => ($h['accept'] ?? null) === true,
-                      'sources' => $names($h['sources'] ?? null), 'rows' => $names($h['rows'] ?? null), 'time' => $j['time']];
+                      'sources' => $names($h['sources'] ?? null), 'rows' => $names($h['rows'] ?? null), 'time' => $j['time'],
+                      'over' => $names([$h['over'] ?? null])[0] ?? null];      // 1.99.6: the dataset mounted on top (why covered)
         }
     }
     return $out;

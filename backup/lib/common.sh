@@ -910,27 +910,33 @@ zfs_load() {
         ZDS_MP[$n]="$mp"; ZDS_CAN[$n]="$can"; ZDS_GUID[$n]="$guid"; ZDS_REF[$n]="$ref"; ZDS_KEY[$n]="$ks"
     done <<<"$out"
     # 2.87: the list is whole? Not when a dataset is mounted below /mnt and isn't in it, or zfs failed while a pool is imported.
-    # 2.87.2: zfs failed - the pool is the one zfs names (zfs_bad_pool), not the first one mounted or imported
-    if (( rc == 0 )); then
-        for i in "${!MT_TARGET[@]}"; do
-            [[ "${MT_FSTYPE[$i]}" == "zfs" && "${MT_TARGET[$i]}" == "$UB_MNT"/* && "${MT_SOURCE[$i]}" != *@* && -z "${ZDS_GUID[${MT_SOURCE[$i]}]:-}" ]] \
-                && { ZFS_BAD="${MT_SOURCE[$i]%%/*}"; return 0; }
-        done
-        return 0
-    fi
+    # 2.87.2: zfs failed - first the pool zfs names (zfs_bad_pool), then, as before, the pool of a mounted dataset missing from
+    # the list; neither: "-" («a pool»). The first pool imported is never named for it
+    local -A imp=()
     for i in "${!MT_TARGET[@]}"; do
-        [[ "${MT_FSTYPE[$i]}" == "zfs" && "${MT_TARGET[$i]}" == "$UB_MNT"/* && "${MT_SOURCE[$i]}" != *@* ]] && { zfs_bad_pool; return 0; }
+        [[ "${MT_FSTYPE[$i]}" == "zfs" && "${MT_TARGET[$i]}" == "$UB_MNT"/* && "${MT_SOURCE[$i]}" != *@* ]] || continue
+        imp[${MT_SOURCE[$i]%%/*}]=1
+        [[ -z "${ZDS_GUID[${MT_SOURCE[$i]}]:-}" && -z "$ZFS_BAD" ]] && ZFS_BAD="${MT_SOURCE[$i]%%/*}"
     done
+    (( rc )) || return 0
     d="${UB_ZFS_KSTAT:-}"; [[ -z "$d" && "$UB_MNT" == /mnt ]] && d=/proc/spl/kstat/zfs
-    [[ -n "$d" ]] && for i in "$d"/*/; do [[ -d "$i" ]] && { zfs_bad_pool; return 0; }; done
+    [[ -n "$d" ]] && for i in "$d"/*/; do [[ -d "$i" ]] && { i="${i%/}"; imp[${i##*/}]=1; }; done
+    (( ${#imp[@]} )) || return 0
+    zfs_bad_pool imp
     return 0
 }
-# zfs_bad_pool - (2.87.2) ZFS_BAD from what zfs says when asked once more ("cannot open 'tank': pool I/O is currently
-#   suspended"); it names none: "-". Up to 2.87.1 the first pool imported was named, whichever had failed
+# zfs_bad_pool <name of the array of imported pools> - (2.87.2) the pool zfs names when asked once more ("cannot open 'tank':
+#   pool I/O is currently suspended"), only an imported pool's name; none: ZFS_BAD as it is (from the mount table), else "-".
+#   Up to 2.87.1 the first pool imported was named, whichever had failed
 zfs_bad_pool() {
-    local e re="'([A-Za-z0-9][A-Za-z0-9_.:-]*)[^']*'"
+    local -n _imp="$1"
+    local e w re="'([A-Za-z0-9][A-Za-z0-9_.:-]*)[^']*'"
     e="$(timeout 30 zfs list -H -p -t filesystem -o name,mountpoint,canmount,guid,referenced,keystatus 2>&1 >/dev/null)"
-    if [[ "$e" =~ $re ]]; then ZFS_BAD="${BASH_REMATCH[1]}"; else ZFS_BAD="-"; fi
+    while [[ "$e" =~ $re ]]; do
+        w="${BASH_REMATCH[1]}"; e="${e#*"${BASH_REMATCH[0]}"}"
+        [[ -n "${_imp[$w]:-}" ]] && { ZFS_BAD="$w"; return 0; }
+    done
+    [[ -n "$ZFS_BAD" ]] || ZFS_BAD="-"
     return 0
 }
 
@@ -2885,8 +2891,9 @@ rules_on_bases_say() {
 # files Kopia reads for the place ("*.gz", meant for logs) leaves them out, and the run said ok while the page said offsite.
 # Nothing is sent anyway (the owner decides): the check and the run say it (flash_archive_out / libvirt_archive_out {rule,
 # share}, a drift warning and the run's warning), and the page no longer says offsite for /boot or /etc/libvirt (drift.json).
-# The list looked at is the one Kopia reads: the place's own, else the global one; a negation that fits the archive takes it
-# back. Not looked at: a .kopiaignore of the user's in the share, a rule set by hand in Kopia.
+# The list looked at is the one Kopia reads: the place's own, else the global one. A negation never takes it back: Kopia keeps
+# the rules sorted, a "!" rule lands before the rule it would undo (the last match wins), and a folder left out is never
+# looked into. Not looked at: a .kopiaignore of the user's in the share, a rule set by hand in Kopia.
 # rule_takes_file <rule as Kopia gets it> <file, its path from the source's top>  -> 0: the rule leaves the file out - the file
 #   itself (a rule ending in "/" is for folders only) or a folder it lies in. Read as rule_takes_dir does, except that a rule read
 #   from the top without "**" has as many parts as the path ("*" never crosses a "/"); "*" alone leaves out everything
@@ -2907,7 +2914,7 @@ rule_takes_file() {
 }
 # place_archives_out  -> lines "flash|libvirt<US>rule": the archives that go to Kopia with the backup place and a rule leaves out
 place_archives_out() {
-    local s="${DUMPS_SHARE:-}" a f r b n
+    local s="${DUMPS_SHARE:-}" a f r b
     local -a rules=() paths=()
     [[ -n "$s" ]] && is_yes "${KOPIA_ENABLED:-no}" && [[ "$(share_mode "$s")" == "kopia" ]] || return 0
     mapfile -t rules < <(kopia_want_ignores share "$s")
@@ -2919,12 +2926,6 @@ place_archives_out() {
         if [[ "$(share_layout "$s")" == "split" ]]; then
             paths=(); while IFS= read -r b; do [[ -n "$b" ]] && paths+=( "$b/$f" ); done < <(share_bases "$s")
         fi
-        n=""
-        for r in "${rules[@]}"; do
-            [[ "$r" == '!'* ]] || continue
-            for f in "${paths[@]}"; do rule_takes_file "${r:1}" "$f" && n=1; done
-        done
-        [[ -z "$n" ]] || continue
         for r in "${rules[@]}"; do
             for f in "${paths[@]}"; do rule_takes_file "$r" "$f" && { printf '%s\x1f%s\n' "$a" "$r"; continue 3; }; done
         done
@@ -2960,15 +2961,55 @@ drift_check_rule_readings() {
 # them matching nothing, what they leave out may lie offsite. Noted before the old shapes go (they are the only
 # evidence), said once as a warning (rules_not_in_force). A later change of the layout is aligned before anything is
 # uploaded - the source is "seen", nothing is marked then. Unknown keys of the file are kept.
-declare -gA LAYOUT_SEEN=()
+# (2.87.2, review C5) "base_named": [{share, rule, time, run}] - a share's own rule that starts with one of its bases' names,
+# said once (layout_base_rules_say).
+declare -gA LAYOUT_SEEN=() LAYOUT_BASE=()
 LAYOUT_SEEN_LOADED=""
 layout_state_load() {
     local k
     [[ -z "$LAYOUT_SEEN_LOADED" ]] || return 0
-    LAYOUT_SEEN_LOADED=1; LAYOUT_SEEN=()
+    LAYOUT_SEEN_LOADED=1; LAYOUT_SEEN=(); LAYOUT_BASE=()
     [[ -s "$UB_STATE/layout-rules.json" ]] || return 0
     while IFS= read -r k; do [[ -n "$k" ]] && LAYOUT_SEEN[$k]=1; done \
         < <(jq -r '.seen[]? | select(type == "string") | select(test("[\u0000-\u001f]") | not)' "$UB_STATE/layout-rules.json" 2>/dev/null)
+    while IFS= read -r k; do [[ -n "$k" ]] && LAYOUT_BASE[$k]=1; done \
+        < <(jq -r '.base_named[]? | objects | select((.share | type) == "string" and (.rule | type) == "string")
+                   | select((.share + .rule) | test("[\u0000-\u001f]") | not) | "\(.share)\u001f\(.rule)"' "$UB_STATE/layout-rules.json" 2>/dev/null)
+    return 0
+}
+# layout_base_note <share> <rule>  -> 0 when the file holds it now
+layout_base_note() {
+    local tmp="$UB_STATE/.layout-rules.json.$$" old='{}' rc=1
+    [[ -s "$UB_STATE/layout-rules.json" ]] && jq -e 'type == "object"' "$UB_STATE/layout-rules.json" >/dev/null 2>&1 && old="$UB_STATE/layout-rules.json"
+    if jq -n --arg share "$1" --arg rule "$2" --arg run "${TS:-}" --argjson time "$(date +%s)" \
+            --slurpfile old <([[ "$old" == '{}' ]] && echo '{}' || cat "$old") \
+            '($old[0] // {}) | .base_named = (((.base_named // []) | map(objects)) + [{share: $share, rule: $rule, time: $time, run: $run}])' \
+            >"$tmp" 2>/dev/null && [[ -s "$tmp" ]]; then
+        mv -f "$tmp" "$UB_STATE/layout-rules.json" 2>/dev/null && rc=0
+    fi
+    rm -f "$tmp"
+    return "$rc"
+}
+# layout_base_rules_say <share>  - (2.87.2, review C5) up to 2.87.1 a rule written per base by hand (/cache/movies/ in a share split
+# over cache and disk1) left out that base's folder; since 2.87.2 a rule is read from the share's top: it leaves out a folder
+# cache/movies, nothing of the pool - what lies there goes offsite from now on, maybe a lot. Said once per share and rule
+# (a warning, noted in layout-rules.json); only while the share is split, only its own rules
+layout_base_rules_say() {
+    local n="$1" r body first ex
+    local -a bases=()
+    [[ "$(share_layout "$n")" == "split" ]] || return 0
+    layout_state_load
+    mapfile -t bases < <(share_bases "$n")
+    while IFS= read -r r; do
+        [[ -n "$r" && "$r" != '!'* ]] && rule_anchored "$r" || continue
+        body="${r#/}"; first="${body%%/*}"
+        [[ -n "$first" ]] && in_list "$first" "${bases[@]}" || continue
+        [[ -z "${LAYOUT_BASE[$n$'\x1f'$r]:-}" ]] || continue
+        layout_base_note "$n" "$r" && LAYOUT_BASE[$n$'\x1f'$r]=1
+        ex="/folder/"; [[ "$body" == */?* ]] && ex="/${body#*/}"
+        warn_code rule_names_base "Kopia: the rule $r of '$n' starts with the name of the pool or disk $first. Since 2.87.2 a rule is read from the share's top: it leaves out a folder of that path in the share, nothing of $first - what lies there of '$n' goes offsite from this run on. If only a folder on $first was meant, write the rule from the share's top, for example $ex (said once)" \
+            name="$n" rule="$r" base="$first" example="$ex"
+    done < <(cfg_list "share|$n|kopia_ignore")
     return 0
 }
 # layout_state_note <kind> <name> [the rules not in force, one per line]  -> 0 when the file holds it now
@@ -3019,6 +3060,7 @@ layout_policy_align() {
     local -A seen=() wasin=()
     what="$([[ "$kind" == "share" ]] && printf "'%s'" "$n" || printf "%s '%s'" "$kind" "$n")"
     layout_state_load
+    [[ "$kind" == "share" ]] && layout_base_rules_say "$n"
     new_policy_listed "$cpath" && listed=1
     cur="$(kopia_policy_ignores "$cpath")"
     want="$(kopia_want_ignores "$kind" "$n")"

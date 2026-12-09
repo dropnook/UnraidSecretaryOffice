@@ -8,7 +8,10 @@
 #        ways and left a whole pool's part of a split share out of Kopia; now it is read from the share's top only (the warnings
 #        warnings that said the second reading gone). A rule Kopia reads for the backup place that leaves flash.tar.gz or
 #        libvirt.tar.gz out of its offsite copy is said by the check and the run (flash_archive_out, libvirt_archive_out);
-#        nothing more is sent. «ZFS did not name all datasets» names the pool zfs names, else none (zfs_silent_some).
+#        nothing more is sent; a "!" rule never takes it back. «ZFS did not name all datasets» names the imported pool zfs names,
+#        else the pool of a mounted dataset missing from the list, else none (zfs_silent_some). Review: a whole-pool copy at a
+#        pool's place holds the pool's part (part_covered, base); over the backup place the run ends (place_part_covered); a
+#        share's own rule written per base by hand is said once (rule_names_base).
 #   2.87.1 Fixed: of several shares that are plain folders in the root dataset of the same pool only the first went to Kopia, the
 #        others and the apps and VMs in them failed every night (its snapshot is mounted once now, zfs_layer_mount). The same for
 #        shares on several pools with such a folder

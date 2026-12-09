@@ -976,8 +976,8 @@ function testPartsOffice(): void
     $write([$good, ['key' => 'ds:12', 'why' => 'locked', 'name' => 'maple/x', 'accept' => 'yes', 'sources' => ['x', 5, "a\nb"], 'rows' => ['share:x']],
             ['key' => '../x'] + $good, ['why' => 'melted'] + $good, ['name' => ''] + $good, 'text']);
     same('parts office: only entries in the engine\'s shape, only names in the lists; the click only for a plain true',
-        [['key' => 'base:hazel', 'why' => 'gone', 'name' => 'hazel', 'accept' => true, 'sources' => ['two', 'web'], 'rows' => ['share:two', 'app:web'], 'time' => 1000],
-         ['key' => 'ds:12', 'why' => 'locked', 'name' => 'maple/x', 'accept' => false, 'sources' => ['x'], 'rows' => ['share:x'], 'time' => 1000]], backupPartsHeld($file));
+        [['key' => 'base:hazel', 'why' => 'gone', 'name' => 'hazel', 'accept' => true, 'sources' => ['two', 'web'], 'rows' => ['share:two', 'app:web'], 'time' => 1000, 'over' => null],
+         ['key' => 'ds:12', 'why' => 'locked', 'name' => 'maple/x', 'accept' => false, 'sources' => ['x'], 'rows' => ['share:x'], 'time' => 1000, 'over' => null]], backupPartsHeld($file));
     $write([$good], ['v' => 2]);
     same('parts office: another version\'s file - nothing held', [], backupPartsHeld($file));
 
@@ -1432,13 +1432,25 @@ function testPartsLoss(): void
         [$ok, [1, 'failed', 'zfs_silent', 'maple'], $snaps, $n0, false], [$a, [$code, $s['result'] ?? null, $s['message_code'] ?? $s['message'] ?? null, $s['message_params']['pool'] ?? null],
          file_get_contents("$fake/snaps.txt"), $notes(), is_file("$fake/events")], $out . $out2);
     unlink("$fake/zfsfail");
-    unlink("$fake/zfserr");
-    file_put_contents("$fake/zfsfail", "1\n2\n3\n4\n");
-    [$code, $out] = $run();
-    $s = $f['status']();
-    same('loss L6: … zfs names no pool - the run says «a pool», never one it guessed', [1, 'failed', 'zfs_silent_some', null, false],
-        [$code, $s['result'] ?? null, $s['message_code'] ?? $s['message'] ?? null, $s['message_params']['pool'] ?? null, str_contains($out, 'birch')], $out);
-    @unlink("$fake/zfsfail");
+    // review C6: zfs names no pool, or a word that is no imported pool's name - a mounted dataset missing from the list names its
+    // pool, as in 1.99.5; nothing mounted either: «a pool», never one guessed
+    $pool = function (string $err, bool $mounted = true) use ($fake, $st, $run, $f): array {
+        $on = array_map(fn ($z) => $z['on'], $st->zfs);
+        $mounted || array_walk($st->zfs, function (&$z) { $z['on'] = false; });
+        $err === '' ? @unlink("$fake/zfserr") : file_put_contents("$fake/zfserr", $err);
+        file_put_contents("$fake/zfsfail", "1\n2\n3\n4\n");
+        [$code, $out] = $run();
+        foreach ($on as $n => $v) {
+            $st->zfs[$n]['on'] = $v;
+        }
+        @unlink("$fake/zfsfail");
+        @unlink("$fake/zfserr");
+        $s = $f['status']();
+        return [$code, $s['message_code'] ?? $s['message'] ?? null, $s['message_params']['pool'] ?? null, str_contains($out, 'birch') || str_contains($out, 'nosuch')];
+    };
+    same('loss L6: … zfs names no pool, or one not imported - the pool of a mounted dataset missing from the list; nothing mounted: «a pool»',
+        [[1, 'zfs_silent', 'maple', false], [1, 'zfs_silent', 'maple', false], [1, 'zfs_silent_some', null, false]],
+        [$pool(''), $pool("cannot open 'nosuch': no such pool\n"), $pool("cannot open 'nosuch': no such pool\n", false)]);
     rmdir("$fake/kstat/birch");
     $st->hide['maple/docs'] = true;
     [$code, $out] = $run();
@@ -2039,7 +2051,8 @@ function testPartsCover(): void
         return;
     }
     $f = partsFixture('cover');
-    ['run' => $run, 'errs' => $errs, 'mnt' => $mnt, 'st' => $st, 'tmp' => $tmp, 'kopia' => $kopia, 'held' => $held, 'snaps' => $snaps] = $f;
+    ['run' => $run, 'errs' => $errs, 'mnt' => $mnt, 'st' => $st, 'tmp' => $tmp, 'kopia' => $kopia, 'held' => $held, 'snaps' => $snaps, 'put' => $put, 'notes' => $notes,
+     'status' => $status, 'data' => $data] = $f;
     $ok = ['ok', 0, 0, []];
     [, $out] = $run();
     same('cover: the share whole before', [$ok, '3'], [$errs(), $kopia('docs')], $out);
@@ -2053,6 +2066,8 @@ function testPartsCover(): void
         [['errors', 1, 0, ['part_covered maple/docs: docs']], '3', $before, ['covered', true, ['docs']]],
         [$errs(), $kopia('docs'), $snaps('maple/docs'), [$h[0]['why'] ?? null, $h[0]['accept'] ?? null, $h[0]['sources'] ?? null]], $out);
     check('cover: … the log names the dataset on top of it', str_contains($out, 'Another dataset, hazel/docsold, is mounted over the dataset maple/docs'), $out);
+    $w = array_values(array_filter($status()['warning_items'] ?? [], fn ($x) => $x['code'] === 'part_covered'));
+    same('cover (review I3): the one on top named for the page and the warning (over)', ['hazel/docsold', 'hazel/docsold'], [$h[0]['over'] ?? null, $w[0]['params']['over'] ?? null], $out);
     // only the copy mounted: the original is known, so not a copy left alone
     $st->zfs['maple/docs']['on'] = false;
     [, $out] = $run();
@@ -2073,6 +2088,64 @@ function testPartsCover(): void
     $run('--part-accept=ds:9101');
     [, $out] = $run();
     same('cover: … the click - the original goes up whole', [$ok, '2 2 3'], [$errs(), $kopia('docs')], $out);
+
+    // review C2: a share that is a plain folder in the pool's root dataset (hazel: also half of share two); a whole-pool copy mounted
+    // at the pool's place, on top - what the pool's path shows is the copy's
+    $put('hazel/loose/l1');
+    $put('hazel/loose/l2');
+    touch("{$f['tmp']}/boot/config/shares/loose.cfg");
+    $f['settings']('', ['loose' => 'kopia']);
+    [, $out] = $run();
+    $a = [$errs(), $kopia('loose'), $kopia('two'), $kopia('docs')];
+    $st->zfs['birch'] = ['mp' => "$mnt/hazel", 'can' => 'on', 'guid' => '9200', 'key' => '-', 'on' => true];
+    [, $out] = $run();
+    $h = $held();
+    same('cover (review C2): a whole-pool copy mounted at the pool\'s place - the pool\'s part of its shares held (covered, the one on top named, no click), nothing of them uploaded; the others go on',
+        [['errors', 1, 0, ['part_covered hazel: loose, two']], [$a[1], $a[2]], ['base:hazel', 'covered', false, 'birch', ['loose', 'two']], true],
+        [$errs(), [$kopia('loose'), $kopia('two')], [$h[0]['key'] ?? null, $h[0]['why'] ?? null, $h[0]['accept'] ?? null, $h[0]['over'] ?? null, $h[0]['sources'] ?? null], $kopia('docs') !== $a[3]], $out);
+    check('cover (review C2): … the log names the pool and the one on top', str_contains($out, 'Another dataset, birch, is mounted at the place of the pool hazel'), $out);
+    unset($st->zfs['birch']);
+    [, $out] = $run();
+    same('cover (review C2): … the copy unmounted - goes on by itself', [$ok, true], [$errs(), $kopia('loose') !== $a[1]], $out);
+
+    // review C4: a stale copy mounted over the backup place - the run ends, saying which one is on top
+    $st->zfs['hazel/placeold'] = ['mp' => "$mnt/maple/UnraidSecretaryOffice", 'can' => 'on', 'guid' => '9250', 'key' => '-', 'on' => true];
+    [$code, $out] = $run();
+    $s = $status();
+    same('cover (review C4): a dataset over the backup place - the run ends before anything is written, its own reason with the one on top',
+        [1, 'place_part_covered', ['share' => 'UnraidSecretaryOffice', 'part' => 'maple/UnraidSecretaryOffice', 'over' => 'hazel/placeold']],
+        [$code, $s['message_code'] ?? $s['message'] ?? null, $s['message_params'] ?? null], $out);
+    unset($st->zfs['hazel/placeold']);
+    [, $out] = $run();
+    same('cover (review C4): … unmounted - on again', $ok, $errs(), $out);
+    $st->zfs['birch'] = ['mp' => "$mnt/maple", 'can' => 'on', 'guid' => '9200', 'key' => '-', 'on' => true];
+    [$code, $out] = $run();
+    $s = $status();
+    same('cover (review C4): … a whole-pool copy over the place\'s pool - the same', [1, 'place_part_covered', ['share' => 'UnraidSecretaryOffice', 'part' => 'maple', 'over' => 'birch']],
+        [$code, $s['message_code'] ?? $s['message'] ?? null, $s['message_params'] ?? null], $out);
+    unset($st->zfs['birch']);
+    [, $out] = $run();
+    same('cover (review C4): … unmounted - on again', $ok, $errs(), $out);
+
+    // review C3: the notes lost (an update from 1.99.3 or older); a child not mounted that night is held and noted only so (held);
+    // later mounted again with a stale copy on top - held as covered, never the copy taken for the share
+    unlink("$data/state/parts.json");
+    $f['lock']('maple/kids/secret', 'unmounted');
+    [, $out] = $run();
+    $g = (string) crc32('maple/kids/secret');
+    $a = [$errs(), $notes()['ds'][$g]['held'] ?? null];
+    $f['unlock']('maple/kids/secret');
+    $st->zfs['hazel/secretold'] = ['mp' => "$mnt/maple/kids/secret", 'can' => 'on', 'guid' => '9300', 'key' => '-', 'on' => true];
+    $k = $kopia('kids');
+    [, $o1] = $run();
+    $b = [$errs(), $kopia('kids'), isset($notes()['ds']['9300'])];
+    [, $o2] = $run();
+    same('cover (review C3): noted only while held, then mounted under a stale copy - held (covered) both nights, the copy never noted, nothing uploaded',
+        [[['errors', 1, 0, ['part_unmounted maple/kids/secret: kids']], true], [['errors', 1, 0, ['part_covered maple/kids/secret: kids']], $k, false], ['errors', 1, 0, ['part_covered maple/kids/secret: kids']]],
+        [$a, $b, $errs()], $out . $o1 . $o2);
+    unset($st->zfs['hazel/secretold']);
+    [, $out] = $run();
+    same('cover (review C3): … the copy unmounted - on again', $ok, $errs(), $out);
     exec('rm -rf ' . escapeshellarg($tmp));
 }
 
