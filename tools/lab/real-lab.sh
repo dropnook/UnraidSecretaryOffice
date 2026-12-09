@@ -14,8 +14,9 @@
 # The engines lie in $LAB/eng/<version>/backup (staged from the Mac: git archive <ref> backup public/desks/backup/lang |
 # ssh uso-test 'mkdir -p /mnt/cache/lab/eng/<v> && tar -x -C /mnt/cache/lab/eng/<v>'). Evidence: $LAB/out/<version>/<story>/.
 #
-# What is the lab's, and nothing else is touched: the dataset cache/lab ($LAB); the pools labk (the backup place), labp,
-# labq and disk9 (an array disk's stand-in: a ZFS pool mounted at /mnt/disk9, as Tower's disk2 is a ZFS array disk), each
+# What is the lab's, and nothing else is touched: the dataset cache/lab ($LAB) and its child cache/lab/place mounted at
+# /mnt/cache/labplace (the backup place: the engine reaches it through /mnt/user, so it must be a real top folder of an
+# Unraid pool - it stays from story to story, as a place does); the pools labp, labq and disk9 (an array disk's stand-in: a ZFS pool mounted at /mnt/disk9, as Tower's disk2 is a ZFS array disk), each
 # a file under $LAB/img; the container uso-lab-kopia; the S3 bucket lab-real on USOTest4 (a prefix per story and run);
 # the engine's data folder per story under $LAB/data. Every pool command checks the pool's device is a file under
 # $LAB/img; rm only below $LAB/restore and $LAB/img.
@@ -34,12 +35,12 @@
 set -u
 LAB=${LAB:-/mnt/cache/lab}
 LAB_DS=cache/lab
-POOLS=(labk labp labq disk9)
+POOLS=(labp labq disk9)
 KC=uso-lab-kopia
 MROOT=/mnt/addons/uso-lab/snapshots
 S3_EP=192.168.7.193:7070
 BUCKET=lab-real
-SHARES=(docs media arr mov labdata)        # the shares checked; labplace is the backup place
+SHARES=(ldocs lmedia larr lmov ldata)    # the shares checked (names no share of Tower has); labplace is the place
 PLACE=labplace
 STORIES=(control key export disk copy-away copy-over mover newserver)
 RUNS_AFTER=3
@@ -113,6 +114,15 @@ pools_clear() { # every lab pool exported and its image removed; the empty mount
 }
 
 # --------------------------------------------------------------------------------------------------------- fixtures
+place_make() {  # the backup place: cache/lab/place at /mnt/cache/$PLACE, made once
+    if zfs list -H -o name "$LAB_DS/place" >/dev/null 2>&1; then
+        [[ $(zfs get -H -o value mountpoint "$LAB_DS/place") == "/mnt/cache/$PLACE" ]] || die "$LAB_DS/place has another mount point"
+        return 0
+    fi
+    [[ -e /mnt/cache/$PLACE ]] && die "/mnt/cache/$PLACE is there already and isn't the lab's"
+    zfs create -o "mountpoint=/mnt/cache/$PLACE" "$LAB_DS/place" || die "no place"
+    [[ -d /mnt/user/$PLACE ]] || say "note: /mnt/user/$PLACE isn't there (yet)"
+}
 fx_files() {    # fx_files <dir> <name> <count>: files of 1..200 KiB of random bytes, in three folders and the top
     local dir=$1 name=$2 n=$3 i sub
     for (( i = 1; i <= n; i++ )); do
@@ -124,19 +134,19 @@ fx_files() {    # fx_files <dir> <name> <count>: files of 1..200 KiB of random b
 fixture() {     # the pools, the shares as datasets, the files
     local p
     for p in "${POOLS[@]}"; do pool_make "$p"; done
-    zfs create labk/$PLACE
-    zfs create labp/docs; fx_files /mnt/labp/docs docs 8
-    zfs create -o encryption=on -o keyformat=raw -o "keylocation=file://$LAB/secret/vault.key" labp/docs/vault
-    fx_files /mnt/labp/docs/vault vault 5
-    zfs create labp/media; fx_files /mnt/labp/media media-p 6
-    zfs create labq/media; fx_files /mnt/labq/media media-q 6
-    zfs create labp/arr; fx_files /mnt/labp/arr arr-p 6
-    zfs create disk9/arr; fx_files /mnt/disk9/arr arr-d 6
-    zfs create labp/mov; fx_files /mnt/labp/mov mov 12
-    zfs create labp/labdata; fx_files /mnt/labp/labdata data 8
-    zfs snapshot labp/labdata@lab-old          # the stale copy of story copy-over comes from here (not the engine's)
-    fx_files /mnt/labp/labdata/new data-new 3
-    head -c 5000 /dev/urandom > /mnt/labp/labdata/data-4.bin
+    place_make
+    zfs create labp/ldocs; fx_files /mnt/labp/ldocs docs 8
+    zfs create -o encryption=on -o keyformat=raw -o "keylocation=file://$LAB/secret/vault.key" labp/ldocs/vault
+    fx_files /mnt/labp/ldocs/vault vault 5
+    zfs create labp/lmedia; fx_files /mnt/labp/lmedia media-p 6
+    zfs create labq/lmedia; fx_files /mnt/labq/lmedia media-q 6
+    zfs create labp/larr; fx_files /mnt/labp/larr arr-p 6
+    zfs create disk9/larr; fx_files /mnt/disk9/larr arr-d 6
+    zfs create labp/lmov; fx_files /mnt/labp/lmov mov 12
+    zfs create labp/ldata; fx_files /mnt/labp/ldata data 8
+    zfs snapshot labp/ldata@lab-old          # the stale copy of story copy-over comes from here (not the engine's)
+    fx_files /mnt/labp/ldata/new data-new 3
+    head -c 5000 /dev/urandom > /mnt/labp/ldata/data-4.bin
     sync
 }
 
@@ -281,7 +291,7 @@ run_one() {     # run_one <label>: a real run, then the evidence and the invaria
         loud=0
         case $res in errors|failed|aborted) loud=1 ;; esac
         jq -e --arg s "$s" '[.warning_items[]? | .params | tostring | test("\"" + $s + "\"|\\b" + $s + "\\b")] | any' "$dir/status.json" >/dev/null 2>&1 && loud=1
-        n_pre=$(wc -l < "$OUT/pre-$s" 2>/dev/null || echo 0)
+        n_pre=$(cat "$OUT/pre-$s" 2>/dev/null | wc -l)
         kept=$(grep -cxFf <(cut -d' ' -f1 "$OUT/pre-$s" 2>/dev/null) <(cut -d' ' -f1 "$dir/k-$s") 2>/dev/null || true)
         printf '%s run%d %s states=%d whole_any=%d newest_whole=%d loud=%d pre_kept=%s/%s\n' "$s" "$RUN_N" "$label" \
             "$(wc -l < "$dir/k-$s")" "$whole_any" "$latest_whole" "$loud" "${kept:-0}" "$n_pre" >> "$OUT/judged"
@@ -298,45 +308,45 @@ run_one() {     # run_one <label>: a real run, then the evidence and the invaria
 }
 
 # --------------------------------------------------------------------------------------------------------- the stories
-ev_key()       { zfs unmount labp/docs/vault && zfs unload-key labp/docs/vault; }
+ev_key()       { zfs unmount labp/ldocs/vault && zfs unload-key labp/ldocs/vault; }
 ev_export()    { pool_away labq; }
-ev_disk()      { zfs unmount disk9/arr && zfs unmount disk9; }
+ev_disk()      { zfs unmount disk9/larr && zfs unmount disk9; }
 ev_copy_away() { # a zfs send -R copy of the share (with the engine's last snapshot) left unmounted, the original's mount point
-    local snap; snap=$(zfs list -H -t snapshot -o name -s creation labp/labdata | grep '@uso-backup-' | tail -1)
+    local snap; snap=$(zfs list -H -t snapshot -o name -s creation labp/ldata | grep '@uso-backup-' | tail -1)
     [[ -n $snap ]] || return 1
-    zfs send -R "$snap" | zfs recv -u -o mountpoint=/mnt/labp/labdata labq/labdata-copy
+    zfs send -R "$snap" | zfs recv -u -o mountpoint=/mnt/labp/ldata labq/ldata-copy
 }
 ev_copy_over() { # a stale copy (older than the last run) mounted at the share's place, on top of the original
-    zfs send labp/labdata@lab-old | zfs recv -u -o mountpoint=/mnt/labp/labdata labq/labdata-old && zfs mount -O labq/labdata-old
+    zfs send labp/ldata@lab-old | zfs recv -u -o mountpoint=/mnt/labp/ldata labq/ldata-old && zfs mount -O labq/ldata-old
 }
 ev_mover()     { # the mover stopped half-way: half of the files went from the pool to the array disk
     local f n=0
-    zfs create disk9/mov || return 1
+    zfs create disk9/lmov || return 1
     while IFS= read -r -d '' f; do
         n=$((n+1)); (( n % 2 )) || continue
-        mkdir -p "/mnt/disk9/mov/$(dirname "${f#/mnt/labp/mov/}")"
-        cp -a "$f" "/mnt/disk9/mov/${f#/mnt/labp/mov/}" && rm -f -- "$f"
-    done < <(find /mnt/labp/mov -type f -print0 | LC_ALL=C sort -z)
+        mkdir -p "/mnt/disk9/lmov/$(dirname "${f#/mnt/labp/lmov/}")"
+        cp -a "$f" "/mnt/disk9/lmov/${f#/mnt/labp/lmov/}" && rm -f -- "$f"
+    done < <(find /mnt/labp/lmov -type f -print0 | LC_ALL=C sort -z)
     sync
 }
 ev_newserver() { # the settings and the data folder on a new server: the data pools new and empty under the old names
-    local p                                       # (the place's pool, labk, came along: an external disk)
+    local p                                       # (the backup place on cache came along)
     for p in labp labq disk9; do pool_away "$p"; mv "$LAB/img/$p.img" "$LAB/img/$p-old.img"; pool_make "$p"; done
-    zfs create labp/docs; zfs create -o encryption=on -o keyformat=raw -o "keylocation=file://$LAB/secret/vault.key" labp/docs/vault
-    zfs create labp/media; zfs create labq/media; zfs create labp/arr; zfs create disk9/arr; zfs create labp/mov; zfs create labp/labdata
+    zfs create labp/ldocs; zfs create -o encryption=on -o keyformat=raw -o "keylocation=file://$LAB/secret/vault.key" labp/ldocs/vault
+    zfs create labp/lmedia; zfs create labq/lmedia; zfs create labp/larr; zfs create disk9/larr; zfs create labp/lmov; zfs create labp/ldata
 }
 ev_control()   { :; }
 
 story_text() {
     case $1 in
         control)   echo "no event: everything green, every state kept" ;;
-        key)       echo "the encryption key of labp/docs/vault (a child of share docs) unloaded" ;;
-        export)    echo "zpool export labq (holds half of share media)" ;;
-        disk)      echo "array disk disk9 (half of share arr) unmounted" ;;
-        copy-away) echo "a zfs send -R copy of share labdata left unmounted on labq with the original's mount point" ;;
-        copy-over) echo "a stale copy of share labdata (older than the last run) mounted at its place, on top" ;;
-        mover)     echo "the mover stopped half-way: half of share mov moved from pool labp to array disk disk9" ;;
-        newserver) echo "settings and data folder on a new server: pools labp, labq, disk9 new and empty, same names" ;;
+        key)       echo "the encryption key of labp/ldocs/vault (a child of share ldocs) unloaded" ;;
+        export)    echo "zpool export labq (holds half of share lmedia)" ;;
+        disk)      echo "array disk disk9 (half of share larr) unmounted" ;;
+        copy-away) echo "a zfs send -R copy of share ldata left unmounted on labq with the original's mount point" ;;
+        copy-over) echo "a stale copy of share ldata (older than the last run) mounted at its place, on top" ;;
+        mover)     echo "the mover stopped half-way: half of share lmov moved from pool labp to array disk disk9" ;;
+        newserver) echo "settings and data folder on a new server: pools labp, labq, disk9 new and empty, same names (the place came along)" ;;
     esac
 }
 
@@ -370,9 +380,9 @@ story() {       # story <version> <name>
 }
 story_undo() {
     case $1 in
-        key) zfs load-key labp/docs/vault 2>/dev/null; zfs mount labp/docs/vault 2>/dev/null ;;
-        disk) zfs mount disk9 2>/dev/null; zfs mount disk9/arr 2>/dev/null ;;
-        copy-over) zfs unmount labq/labdata-old 2>/dev/null ;;
+        key) zfs load-key labp/ldocs/vault 2>/dev/null; zfs mount labp/ldocs/vault 2>/dev/null ;;
+        disk) zfs mount disk9 2>/dev/null; zfs mount disk9/larr 2>/dev/null ;;
+        copy-over) zfs unmount labq/ldata-old 2>/dev/null ;;
         newserver) local p; for p in labp labq disk9; do pool_away "$p"; lab_rm "$LAB/img/$p.img"; mv "$LAB/img/$p-old.img" "$LAB/img/$p.img"; done ;;
     esac
     pools_clear
