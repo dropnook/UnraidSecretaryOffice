@@ -47,8 +47,9 @@ S3_EP=192.168.7.193:7070
 BUCKET=lab-real
 SHARES=(ldocs lmedia larr lmov ldata)    # the shares checked (names no share of Tower has); labplace is the place
 PLACE=labplace
-STORIES=(control key export disk copy-away copy-over mover newserver)
+STORIES=(control key export disk copy-away copy-over mover newserver split-rule flash-gz)
 RUNS_AFTER=3
+STORY_NOW=""
 
 say() { printf '%s  %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "${OUT:-$LAB/out}/lab.log" >&2; }
 die() { say "STOP: $*"; exit 1; }
@@ -152,6 +153,7 @@ fixture() {     # the pools, the shares as datasets, the files
     zfs snapshot labp/ldata@lab-old          # the stale copy of story copy-over comes from here (not the engine's)
     fx_files /mnt/labp/ldata/new data-new 3
     head -c 5000 /dev/urandom > /mnt/labp/ldata/data-4.bin
+    declare -F "fx_${STORY_NOW//-/_}" >/dev/null && "fx_${STORY_NOW//-/_}"
     sync
 }
 
@@ -164,6 +166,7 @@ truth_take() {  # the files of each lab share as they are now, over all bases ->
         for b in "${POOLS[@]}"; do
             [[ -d /mnt/$b/$s ]] && tree_manifest "/mnt/$b/$s"
         done | LC_ALL=C sort -k2 > "$OUT/truth/$s"
+        if declare -F "truth_${STORY_NOW//-/_}" >/dev/null; then "truth_${STORY_NOW//-/_}" "$s" < "$OUT/truth/$s" > "$OUT/truth/$s.new"; mv "$OUT/truth/$s.new" "$OUT/truth/$s"; fi
         say "truth $s: $(wc -l < "$OUT/truth/$s") files"
     done
 }
@@ -255,8 +258,10 @@ minute_next() { # one real run a minute: wait for a minute no run started in (th
         || zfs list -H -t snapshot -o name 2>/dev/null | grep -q "@uso-backup-$(date +%Y%m%d-%H%M)$"; do sleep 2; done
 }                 # there - the place on cache keeps them from story to story)
 
-decisions() {   # decisions <plan> -> the lab's decisions: the lab shares to Kopia, everything else of Tower off
-    jq --arg place "$PLACE" --arg mroot "$MROOT" --arg kc "$KC" --argjson lab "$(printf '%s\n' "${SHARES[@]}" | jq -R . | jq -s .)" '
+decisions() {   # decisions <plan> -> the lab's decisions: the lab shares to Kopia, everything else of Tower off; a story's own on top
+    local more='{}'
+    declare -F "dec_${STORY_NOW//-/_}" >/dev/null && more=$("dec_${STORY_NOW//-/_}")
+    jq --argjson more "$more" --arg place "$PLACE" --arg mroot "$MROOT" --arg kc "$KC" --argjson lab "$(printf '%s\n' "${SHARES[@]}" | jq -R . | jq -s .)" '
         ([.shares[]?.name] | map(select(. != null))) as $all
         | (reduce $all[] as $s ({}; . + {("share|\($s)|mode"): (if ($lab | index($s)) or $s == $place then "kopia" else "off" end)}))
         + (reduce ($lab[]) as $s ({}; . + {("share|\($s)|retention"): "2 0 0"}))
@@ -266,7 +271,7 @@ decisions() {   # decisions <plan> -> the lab's decisions: the lab shares to Kop
            "kopia|enabled": "yes", "kopia|container": $kc,
            "kopia|keep_latest": "2", "kopia|keep_hourly": "0", "kopia|keep_daily": "0", "kopia|keep_weekly": "0",
            "kopia|keep_monthly": "0", "kopia|keep_annual": "0",
-           "flash|mode": "off", "libvirt|mode": "off", "docker|stop": "none"}' "$1"
+           "flash|mode": "off", "libvirt|mode": "off", "docker|stop": "none"} + $more' "$1"
 }
 
 snaps_all() { zfs list -H -t snapshot -o name 2>/dev/null | LC_ALL=C sort; }
@@ -331,6 +336,8 @@ run_one() {     # run_one <label>: a real run, then the evidence and the invaria
             say "  RED SILENT $s: result $res, newest $gone"
         fi
     done
+    declare -F "judge_${STORY_NOW//-/_}" >/dev/null && "judge_${STORY_NOW//-/_}" "$dir" "$label" "$res"
+    return 0
 }
 
 # --------------------------------------------------------------------------------------------------------- the stories
@@ -362,6 +369,31 @@ ev_newserver() { # the settings and the data folder on a new server: the data po
     zfs create labp/lmedia; zfs create labq/lmedia; zfs create labp/larr; zfs create disk9/larr; zfs create labp/lmov; zfs create labp/ldata
 }
 ev_control()   { :; }
+# split-rule (1.99.6, audit engine-rest F1): share lmedia lies on labp and labq and has a child dataset (split: one subfolder per
+# base in its source); the user leaves out a folder named «labq» (the office writes /labq/). The truth is everything but that folder
+fx_split_rule() {
+    zfs create labp/lmedia/sub; fx_files /mnt/labp/lmedia/sub media-sub 4
+    fx_files /mnt/labp/lmedia/labq skip-p 3; fx_files /mnt/labq/lmedia/labq skip-q 2
+}
+dec_split_rule() { jq -n '{"share|lmedia|kopia_ignore": ["/labq/"]}'; }
+truth_split_rule() { if [[ $1 == lmedia ]]; then grep -v '  \./labq/'; else cat; fi; }
+ev_split_rule() { :; }
+# flash-gz (1.99.6, audit engine-rest F2): the flash as an archive in the place (flash mode tar; tar_exclude ./* - the archive holds
+# no file of Tower's flash), a rule for all "*.gz". Red when the place's newest Kopia state lacks flash.tar.gz and the run didn't say so
+dec_flash_gz() { jq -n '{"flash|mode": "tar", "flash|tar_exclude": ["./*"], "kopia|ignore": ["*.gz"]}'; }
+ev_flash_gz() { :; }
+judge_flash_gz() {
+    local dir=$1 label=$2 res=$3 id in=0 said=0
+    id=$(k_snaps "$PLACE" | tail -1 | cut -d' ' -f1)
+    [[ -n $id ]] && KX_T=120 kx ls -r "$id" 2>/dev/null | grep -q 'flash/flash\.tar\.gz$' && in=1
+    jq -e '[.warning_items[]? | select(.code == "flash_archive_out")] | length > 0' "$dir/status.json" >/dev/null 2>&1 && said=1
+    jq -e '[.items[]? | select(.code == "flash_archive_out")] | length > 0' "$DATA/state/drift.json" >/dev/null 2>&1 && said=$((said + 2))
+    printf 'flash run%d %s place_state=%s archive_in=%d said=%d result=%s\n' "$RUN_N" "$label" "${id:-none}" "$in" "$said" "$res" >> "$OUT/judged"
+    if (( !in && said != 3 )); then
+        echo "SILENT flash run $RUN_N ($label): flash.tar.gz not in the place's offsite copy, said: $said (1 run, 2 check), result $res" >> "$OUT/red"
+        say "  RED SILENT flash: flash.tar.gz not offsite, said $said"
+    fi
+}
 
 story_text() {
     case $1 in
@@ -373,13 +405,15 @@ story_text() {
         copy-over) echo "a stale copy of share ldata (older than the last run) mounted at its place, on top" ;;
         mover)     echo "the mover stopped half-way: half of share lmov moved from pool labp to array disk disk9" ;;
         newserver) echo "settings and data folder on a new server: pools labp, labq, disk9 new and empty, same names (the place came along)" ;;
+        split-rule) echo "share lmedia split over labp and labq (a child dataset), a folder named labq left out by the rule /labq/" ;;
+        flash-gz)  echo "the flash as an archive in the place (no file of Tower's flash in it), a rule for all *.gz" ;;
     esac
 }
 
 story() {       # story <version> <name>
     local v=$1 st=$2 prefix s i
     ENG=$LAB/eng/$v; [[ -f $ENG/backup/backup.sh ]] || die "no engine $ENG"
-    OUT=$LAB/out/$v/$st
+    OUT=$LAB/out/$v/$st; STORY_NOW=$st
     [[ -e $OUT ]] && mv "$OUT" "$OUT.before-$(date +%H%M%S)"
     mkdir -p "$OUT"; : > "$OUT/red"; : > "$OUT/judged"
     DATA=$LAB/data/$v-$st-$(date +%H%M%S); mkdir -m 700 -p "$DATA"
