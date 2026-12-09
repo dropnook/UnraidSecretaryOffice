@@ -4507,6 +4507,7 @@ fi
 next_phase "inventory"
 inv_scan
 # 2.87: an incomplete list of datasets would take what isn't on it for destroyed - the run ends before anything is stopped or written
+[[ "$ZFS_BAD" == "-" ]] && die_code zfs_silent_some "ZFS did not name all datasets of a pool, twice, and did not say which pool - nothing was stopped, nothing backed up. Look at the pools (Main, or zpool status); once they are well, start the run again. If it stays so, restart the server"
 [[ -n "$ZFS_BAD" ]] && die_code zfs_silent "ZFS did not name all datasets of the pool $ZFS_BAD, twice - nothing was stopped, nothing backed up. Look at the pool (Main, or zpool status); once it is well, start the run again. If it stays so, restart the server" pool="$ZFS_BAD"
 docker_load
 vm_load
@@ -5005,8 +5006,8 @@ elif [[ "$KOPIA_OK" == "held" ]]; then
 elif [[ "$KOPIA_OK" == "yes" ]]; then
     next_phase "kopia"
     kopia_mountinfo_load
-    # new folders of the shares going to Kopia stay local until the user decided (section 11)
     place_archives_say warn              # 2.87.2: a rule that leaves the flash's or libvirt's archive out of the place's offsite copy
+    # new folders of the shares going to Kopia stay local until the user decided (section 11)
     new_local_run
     rules_on_bases_say mounted warn      # 2.86.3: a rule that also fits a pool's or disk's name leaves out all that lies there
     # in the plan's order (kopia_order, 2.25): the flash, the apps, then the shares and VMs, the smallest first

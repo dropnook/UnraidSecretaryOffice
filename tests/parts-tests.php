@@ -143,7 +143,7 @@ case "$1" in
           elif [[ "$*" == *' -r '* ]]; then grep "^${@: -1}[/@]" "$FAKE/snaps.txt"
           else cat "$FAKE/snaps.txt"; fi
         elif [[ "$*" == *'-o name,mountpoint,canmount,guid'* && -s "$FAKE/zfsfail" ]]; then      # fails as often as zfsfail has lines
-          sed -i 1d "$FAKE/zfsfail"; echo 'cannot iterate filesystems: I/O error' >&2; exit 1
+          sed -i 1d "$FAKE/zfsfail"; cat "$FAKE/zfserr" >&2 2>/dev/null || echo 'cannot iterate filesystems: I/O error' >&2; exit 1
         elif [[ "$*" == *'-o name,mountpoint,canmount'* ]]; then cut -f1-3 "$FAKE/zfs.txt"
           [[ "$*" == *guid* ]] && exec cat "$FAKE/zfs.txt"
         elif [[ "$*" == *'-t filesystem'* ]]; then cat "$FAKE/zfs.txt"; fi
@@ -1415,8 +1415,10 @@ function testPartsLoss(): void
     same('loss L5: … its pool is here without it: destroyed, as before', $ok, $errs(), $out);
     unset($st->zfs['birch']);
 
-    // L6: zfs list fails
+    // L6: zfs list fails. 1.99.6 (audit engine-rest F3): the pool named is the one zfs names, not the first one imported (birch)
     @mkdir("$fake/kstat/maple", 0700, true);
+    @mkdir("$fake/kstat/birch", 0700, true);
+    file_put_contents("$fake/zfserr", "cannot open 'maple/docs': pool I/O is currently suspended\n");
     file_put_contents("$fake/zfsfail", "1\n");
     [, $out] = $run();
     $a = $errs();
@@ -1430,6 +1432,14 @@ function testPartsLoss(): void
         [$ok, [1, 'failed', 'zfs_silent', 'maple'], $snaps, $n0, false], [$a, [$code, $s['result'] ?? null, $s['message_code'] ?? $s['message'] ?? null, $s['message_params']['pool'] ?? null],
          file_get_contents("$fake/snaps.txt"), $notes(), is_file("$fake/events")], $out . $out2);
     unlink("$fake/zfsfail");
+    unlink("$fake/zfserr");
+    file_put_contents("$fake/zfsfail", "1\n2\n3\n4\n");
+    [$code, $out] = $run();
+    $s = $f['status']();
+    same('loss L6: … zfs names no pool - the run says «a pool», never one it guessed', [1, 'failed', 'zfs_silent_some', null, false],
+        [$code, $s['result'] ?? null, $s['message_code'] ?? $s['message'] ?? null, $s['message_params']['pool'] ?? null, str_contains($out, 'birch')], $out);
+    @unlink("$fake/zfsfail");
+    rmdir("$fake/kstat/birch");
     $st->hide['maple/docs'] = true;
     [$code, $out] = $run();
     same('loss L6: a dataset mounted below /mnt isn\'t in the list - the same', [1, 'zfs_silent'], [$code, $f['status']()['message_code'] ?? $f['status']()['message'] ?? null], $out);
@@ -2019,16 +2029,6 @@ function testPartsCopy(): void
     exec('rm -rf ' . escapeshellarg($f['tmp']));
 }
 
-/** A VM set to «off» (the third review of 1.99.4: B1). Its own dataset is the pool's root when domains is a plain folder there: nothing
- *  else of the pool goes with it. What lies inside its dataset is as in 1.99.3: a local snapshot, a warning, the share goes up - and
- *  never held, mounted or not */
-function testPartsVmOff(): void
-{
-    if (posix_getuid() !== 0) {
-        check('parts vm off: backup.sh runs as root only — not run here', true);
-        return;
-    }
-    $f = partsFixture('vmoff');
 /** 1.99.6 (audit engine-parts F1): a stale copy of a share mounted at its place - on top of the original (zfs mount -O, a second
  *  pool's datasets mounted at boot), or alone - went up as the share with the result «ok». A dataset the notes know is never a copy
  *  left alone: covered or not mounted, its share is held, and the click still lets the user go on with what is mounted there */
@@ -2076,6 +2076,16 @@ function testPartsCover(): void
     exec('rm -rf ' . escapeshellarg($tmp));
 }
 
+/** A VM set to «off» (the third review of 1.99.4: B1). Its own dataset is the pool's root when domains is a plain folder there: nothing
+ *  else of the pool goes with it. What lies inside its dataset is as in 1.99.3: a local snapshot, a warning, the share goes up - and
+ *  never held, mounted or not */
+function testPartsVmOff(): void
+{
+    if (posix_getuid() !== 0) {
+        check('parts vm off: backup.sh runs as root only — not run here', true);
+        return;
+    }
+    $f = partsFixture('vmoff');
     ['run' => $run, 'errs' => $errs, 'mnt' => $mnt, 'fake' => $fake, 'st' => $st, 'kopia' => $kopia, 'snaps' => $snaps, 'put' => $put, 'held' => $held] = $f;
     $ok = ['ok', 0, 0, []];
     $ds = fn (string $n, string $mp = '') => $st->zfs[$n] = ['mp' => "$mnt/" . ($mp ?: $n), 'can' => 'on', 'guid' => (string) crc32($n), 'key' => '-', 'on' => true];

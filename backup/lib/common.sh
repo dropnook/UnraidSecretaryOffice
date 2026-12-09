@@ -898,7 +898,7 @@ mounts_below() {
 # --- ZFS datasets (one single zfs call) --------------------------------------
 declare -gA ZDS_MP=() ZDS_CAN=() ZDS_GUID=() ZDS_REF=() ZDS_KEY=()
 HAVE_ZFS="no"
-ZFS_BAD=""                  # a pool of which `zfs list` didn't say everything: nothing may be decided from this inventory
+ZFS_BAD=""                  # a pool of which `zfs list` didn't say everything ("-": it didn't say which): nothing may be decided from this inventory
 zfs_load() {
     ZDS_MP=(); ZDS_CAN=(); ZDS_GUID=(); ZDS_REF=(); ZDS_KEY=(); ZFS_BAD=""
     command -v zfs >/dev/null 2>&1 || { HAVE_ZFS="no"; return 0; }
@@ -916,7 +916,15 @@ zfs_load() {
     done
     (( rc )) || return 0
     d="${UB_ZFS_KSTAT:-}"; [[ -z "$d" && "$UB_MNT" == /mnt ]] && d=/proc/spl/kstat/zfs
-    [[ -n "$d" ]] && for i in "$d"/*/; do [[ -d "$i" ]] && { i="${i%/}"; ZFS_BAD="${i##*/}"; return 0; }; done
+    [[ -n "$d" ]] && for i in "$d"/*/; do [[ -d "$i" ]] && { zfs_bad_pool; return 0; }; done
+    return 0
+}
+# zfs_bad_pool - (2.87.2) ZFS_BAD from what zfs says when asked once more ("cannot open 'tank': pool I/O is currently
+#   suspended"); it names none: "-". Up to 2.87.1 the first pool imported was named, whichever had failed
+zfs_bad_pool() {
+    local e re="'([A-Za-z0-9][A-Za-z0-9_.:-]*)[^']*'"
+    e="$(timeout 30 zfs list -H -p -t filesystem -o name,mountpoint,canmount,guid,referenced,keystatus 2>&1 >/dev/null)"
+    if [[ "$e" =~ $re ]]; then ZFS_BAD="${BASH_REMATCH[1]}"; else ZFS_BAD="-"; fi
     return 0
 }
 

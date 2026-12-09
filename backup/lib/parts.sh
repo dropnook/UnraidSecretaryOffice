@@ -1025,6 +1025,7 @@ parts_setup_say() {
 # parts_zfs_whole - the setup: no look, no proposal, nothing written from a list of datasets that isn't whole (inv_scan)
 parts_zfs_whole() {
     [[ -z "$ZFS_BAD" ]] && return 0
+    [[ "$ZFS_BAD" == "-" ]] && { bad_as zfs_silent_some "ZFS did not name all datasets of a pool, and did not say which pool - nothing was changed. Look at the pools (Main, or zpool status), then look again"; exit 1; }
     bad_as zfs_silent "ZFS did not name all datasets of the pool $ZFS_BAD - nothing was changed. Look at the pool (Main, or zpool status), then look again" pool "$ZFS_BAD"
     exit 1
 }
