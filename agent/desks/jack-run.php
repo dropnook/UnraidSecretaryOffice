@@ -2202,11 +2202,14 @@ final class JackRunner
     }
 
     /** One copy's sync, waited for (the rsync cleanup, theme.mp3, after the move binary); the array's state looked at meanwhile — as syncEnd() */
-    public function syncBlocking(string $path, string $top, string $rel, int $size, bool $moved = false): ?string
+    public function syncBlocking(string $path, string $top, string $rel, int $size, bool $moved = false, ?int $max = null): ?string
     {
         $s = $this->syncStart($path, $top, $rel, $size, $moved);
         if (is_string($s)) {
             return $s;
+        }
+        if ($max !== null) {        // a shorter wait than a copy's (copyNamed(): after a sync that already failed)
+            $s['until'] = min($s['until'], hrtime(true) + $max * 1_000_000_000);
         }
         $nap = 1_000;
         while ($s['proc']->poll() && !$this->arrayStop && hrtime(true) < $s['until']) {
@@ -2269,7 +2272,7 @@ final class JackRunner
             return true;
         }
         if (!is_file($src)) {
-            $this->log->error("Kopie nicht bestätigt, aber die Quelle ist nicht mehr da – die Kopie bleibt: " . $this->copyNamed($dst, $name));
+            $this->log->error("Kopie nicht bestätigt, aber die Quelle ist nicht mehr da – die Kopie bleibt: " . $this->copyNamed($dst, $name, $rel));
             return false;
         }
         if (!$this->asCopied($src, $was, $dst, $copy) || $copy[1] !== $was[1] || (int) $copy[2] !== (int) $was[2]) {
@@ -2291,18 +2294,42 @@ final class JackRunner
 
     /**
      * A copy under its temporary name ($name: its real one) that stays because its source is gone: it is the only one now, so it
-     * gets its real name, as the gather does (never over a file there meanwhile) — the path it lies at
+     * gets its real name, as the gather does (never over a file there meanwhile, claimName()), and that name is synced — at most a
+     * minute (the copy's own sync may just have failed), said either way. The path it lies at
      */
-    public function copyNamed(string $dst, ?string $name): string
+    public function copyNamed(string $dst, ?string $name, string $rel = ''): string
     {
-        if ($name === null || $name === $dst) {
+        if ($name === null || $name === $dst || !$this->claimName($dst, $name)) {
             return $dst;
         }
+        $said = $this->syncBlocking($name, jpNorm($this->cfg['cache_path']), $rel, (int) @filesize($name), false, 60);
+        $this->log->warning('Einzige Kopie (die Quelle ist weg) unter ihrem Namen, ihr Inhalt nicht als sicher bestätigt'
+            . ($said === null ? '' : " – der Name nicht gesynct ($said)") . ": $name");
+        return $name;
+    }
+
+    /**
+     * A copy's real name taken without ever replacing a file there: a hard link (refused when the name exists — as `mv -n`
+     * with renameat2 for the gather), then the temporary name gone; where the filesystem has no hard links, rename() after a look
+     * (the moment between them stays there). True: the copy has its name
+     */
+    public function claimName(string $tmp, string $name): bool
+    {
         clearstatcache(true, $name);
-        if (!file_exists($name) && !is_link($name) && @rename($dst, $name)) {
-            return $name;
+        if (file_exists($name) || is_link($name)) {
+            return false;
         }
-        return $dst;
+        if (@link($tmp, $name)) {
+            if (!@unlink($tmp)) {
+                $this->log->warning("Kopie hat ihren Namen, der vorläufige blieb daneben (dieselbe Datei, der nächste Lauf räumt ihn weg): $tmp");
+            }
+            return true;
+        }
+        clearstatcache(true, $name);
+        if (file_exists($name) || is_link($name)) {
+            return false;
+        }
+        return @rename($tmp, $name);
     }
 
     /**
@@ -3189,8 +3216,7 @@ final class JackRunner
     {
         $f = $c['f'];
         $to = $c['to'];
-        clearstatcache(true, $to);
-        if (file_exists($to) || is_link($to) || !@rename($c['dst'], $to)) {
+        if (!$this->claimName($c['dst'], $to)) {
             $this->fillFailures++;
             $this->log->error("Kopie bekam ihren Namen nicht (es gibt ihn inzwischen, oder das Umbenennen ging nicht) – Quelle bleibt auf dem Array: $to");
             if (!$this->dropCopy($c['dst'], $c['src'], $f->rel, $c['was'], $c['copy'])) {
@@ -3228,7 +3254,7 @@ final class JackRunner
             }
         } elseif (!$this->asCopied($src, $c['was'], $dst, $c['copy'])) {
             clearstatcache();
-            $this->log->error(is_file($src) ? JACK_RUN_CHANGED_SAID . $dst : 'Die Quelle ist während der Kopie verschwunden – die Kopie bleibt: ' . $this->copyNamed($dst, $c['to']));
+            $this->log->error(is_file($src) ? JACK_RUN_CHANGED_SAID . $dst : 'Die Quelle ist während der Kopie verschwunden – die Kopie bleibt: ' . $this->copyNamed($dst, $c['to'], $f->rel));
             $this->leftThere["r$f->rel"] = $this->leftAt($c);
             $this->failed('fill', $f->rel);
         } elseif (!isset($c['named'])) {
@@ -3606,7 +3632,10 @@ final class JackRunner
                 // no list yet and the plan incomplete: what lies on the pool is unknown, an empty list would give it all free — none written
                 $this->log->warning('Planung unvollständig und noch keine Exclude-Liste – sie wird nicht angelegt; der nächste vollständige Lauf schreibt sie');
             } else {
-                $this->writeList(array_merge($onCache, array_values($protected)));
+                // a copy that stayed (not confirmed, or something changed — under its temporary name too): listed where it lies, so no
+                // gather takes it for a duplicate and no mover moves it
+                $left = array_values(array_filter($this->leftThere, fn (string $p): bool => file_exists($p)));
+                $this->writeList(array_merge($onCache, array_values($protected), $left));
             }
             if (!$noFill) {
                 $this->writeLook($d['planner']->look, $files, $loc, $incomplete, $d['planner']->seed, $d['back_why']);

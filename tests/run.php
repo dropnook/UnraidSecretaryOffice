@@ -2333,8 +2333,38 @@ function testJackRun(): void
     // … the plan never takes a temporary copy for one of an item's files (a film's folder is listed whole with movie_mode folder)
     [$t] = $world(['pool' => ['Filme/A/a.mkv' => 1000], 'array' => []]);
     file_put_contents($tmpOf("$t/pool/Filme/A/b.mkv"), 'x');
+    file_put_contents("$t/pool/Filme/A/." . basename($tmpOf('c.mkv')) . '.Ab12Cd', 'x');      // rsync's own temporary file of one (review L3)
     $loc = new JackPlanLocations(['cache_path' => "$t/pool", 'array_path' => "$t/user0", 'user_path' => "$t/user"], []);
-    same('sync, fill (A1): an item\'s files never include a temporary copy', [['Filme/A/a.mkv'], ['Filme/A/a.mkv']], [$loc->listFiles('Filme/A', true), $loc->listFiles('Filme/A', false)]);
+    same('sync, fill (A1): an item\'s files never include a temporary copy, nor rsync\'s temporary file of one', [['Filme/A/a.mkv'], ['Filme/A/a.mkv']], [$loc->listFiles('Filme/A', true), $loc->listFiles('Filme/A', false)]);
+    // review M1: a copy left under its temporary name and on his list (a live fetch lists it there) — the next run never gives it
+    // back (it would land on the array as a hidden orphan): it stays on the pool and listed; what else goes back still goes
+    foreach (['mover', 'rsync'] as $tool) {
+        $left = 'Filme/Old/' . basename($tmpOf('old2.mkv'));
+        [$t, $env, $tape] = $world(['array' => [], 'pool' => ['Filme/Old/old.mkv' => 500, $left => 700], 'list' => ['Filme/Old/old.mkv', $left], 'settings' => ['cleanup_tool' => $tool], 'answers' => $one]);
+        [$exit, $st, , $list, $out, $pool, $array] = $run($t, $env, $tape);
+        same("sync, next run (A1 review M1, cleanup by $tool): a listed copy under its temporary name is never given back — it stays on the pool and on his list; the other entry goes back",
+            [0, 700, false, true, 500, null], [$exit, $pool[$left] ?? null, (bool) preg_grep('/uso-jack-copy/', array_keys($array)), str_contains((string) $list, "$t/pool/$left\n"),
+             $array['Filme/Old/old.mkv'] ?? null, $pool['Filme/Old/old.mkv'] ?? null], $out);
+    }
+    // … a regular run's own leftover (the copy changed during its sync: it stays under its temporary name) is on the final list too
+    [$t, $env, $tape] = $world($oneFilm);
+    [$exit, $st, , $list, $out, $pool] = $run($t, $env + $tools($t, "case \"\$2\" in */.uso-jack-copy-*) printf tail >> \"\$2\";; esac"), $tape);
+    same('sync, fill (A1 review M1): a copy that stayed under its temporary name (changed during its sync) — on his list where it lies, the real name not there, one failed file',
+        [true, true, false, 1], [isset($pool['Filme/A/' . basename($tmpOf('a.mkv'))]), str_contains((string) $list, $tmpOf("$t/pool/Filme/A/a.mkv") . "\n"), isset($pool['Filme/A/a.mkv']),
+         $st['failed']['fill'] ?? null], $out);
+    // review L1: the real name taken meanwhile (here during the first sync) — never replaced: the source stays, the temporary copy goes
+    [$t, $env, $tape] = $world($oneFilm);
+    [$exit, $st, , , $out, $pool, $array] = $run($t, $env + $tools($t, "case \"\$2\" in */.uso-jack-copy-*) printf other > \"$t/pool/Filme/A/a.mkv\";; esac"), $tape);
+    same('sync, fill (A1 review L1): the real name taken during the sync — never replaced (its content stays), the source stays on the array, the temporary copy goes, one failed file, said',
+        ['other', ['Filme/A/a.mkv' => 1000], ['Filme/A/a.mkv' => 5], 1, true], [(string) @file_get_contents("$t/pool/Filme/A/a.mkv"), $array, $pool, $st['failed']['fill'] ?? null,
+         str_contains($out, 'Kopie bekam ihren Namen nicht')], $out);
+    // review L2: the source gone during the sync, which fails — the only copy gets its real name, that name is synced (here: it fails
+    // too), said in one line
+    [$t, $env, $tape] = $world($oneFilm);
+    [$exit, $st, , , $out, $pool] = $run($t, $env + $tools($t, $syncSays($t) . "\nrm -f $t/user0/Filme/A/a.mkv; exit 1"), $tape);
+    same('sync, fill (A1 review L2): the source gone, the sync failed — the only copy under its real name, the name synced afterwards, said',
+        [['Filme/A/a.mkv' => 1000], "gone|-- $t/pool/Filme/A/a.mkv $t/pool/Filme/A $t/pool/Filme", true],
+        [$pool, $synced($t)[1] ?? null, str_contains($out, 'Einzige Kopie (die Quelle ist weg) unter ihrem Namen, ihr Inhalt nicht als sicher bestätigt – der Name nicht gesynct (sync endete mit Code 1')], $out);
     [$t, $env, $tape] = $world($oneFilm);
     [$exit, $st, , $list, $out, $pool, $array] = $run($t, $env + $tools($t, $syncSays($t) . "\necho \"sync: error syncing '\$2': Input/output error\"; exit 1"), $tape);
     same('sync, fill: a failing sync — the source stays, the unconfirmed copy goes (the next run begins anew), not on his list, one failed file, not counted as copied, said with sync\'s own words',
