@@ -1,6 +1,14 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - backup.sh                     Version 2.87.1 - 2026-12-08
+# unraid-backup - backup.sh                     Version 2.87.2 - 2026-12-09
+#   2.87.2 Fixed (lib/parts.sh, audit engine-parts F1): a stale copy mounted at a share's place - on top of the original or alone -
+#        went up as the share, result ok. A dataset the notes know is never a copy left alone: not mounted it is missing, mounted
+#        under another dataset at its place too (part_covered); the share is held, «That's intended…» goes on with what is there.
+#        Fixed (lib/common.sh rule_for_layout, audit engine-rest F1): a rule whose first part is also a base's name was read two
+#        ways and left a whole pool's part of a split share out of Kopia; now it is read from the share's top only (the warnings
+#        rule_also_base / rule_also_folder gone). A rule Kopia reads for the backup place that leaves flash.tar.gz or
+#        libvirt.tar.gz out of its offsite copy is said by the check and the run (flash_archive_out, libvirt_archive_out);
+#        nothing more is sent. «ZFS did not name all datasets» names the pool zfs names, else none (zfs_silent_some).
 #   2.87.1 Fixed: of several shares that are plain folders in the root dataset of the same pool only the first went to Kopia, the
 #        others and the apps and VMs in them failed every night (its snapshot is mounted once now, zfs_layer_mount). The same for
 #        shares on several pools with such a folder
