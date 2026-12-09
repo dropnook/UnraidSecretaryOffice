@@ -38,8 +38,8 @@
 #        a VM with a source of its own twice. The rules get the shape tonight's source needs (per base when split); the
 #        run sets them right before a share's, app's or VM's upload and takes the other layout's shapes away in the same
 #        change (layout_policy_align) - Kopia refusing: not uploaded. No snapshot is deleted.
-#        A rule whose first part is also one of the share's bases leaves out both readings - said as a warning when
-#        both are there (rules_readings_say; the check: drift rule_also_base / rule_also_folder). The first look that
+#        (Up to 2.87.1 a rule whose first part is also one of the share's bases left out both readings, said as a
+#        warning; since 2.87.2 a rule is read from the share's top only.) The first look that
 #        finds the rules in another layout's shape only notes it (state/layout-rules.json) and warns once
 #        (rules_not_in_force): what they leave out may lie offsite from earlier runs.
 #   2.86 A run that waited for a live fetch of the office's Jack Streamer says so (UB_ORDER "waited_live:<seconds>",
@@ -4968,7 +4968,6 @@ kopia_share_one() {
         err "Kopia: '$s' skipped - its ignore rules could not be set for how it is put together now (${SHARE_MOUNTED[$s]}); what they leave out would have gone offsite (see $LOG_FILE)"
         kopia_skip "$s"; return 0
     fi
-    rules_readings_say "$s" mounted warn       # a rule that can be read two ways leaves both out - said when both are there
     [[ "${SHARE_MOUNTED[$s]}" == "live" ]] && log "  (live: '$s' is read without a snapshot)"
     kopia_share_tags "$s" "${SHARE_MOUNTED[$s]}"           # 2.80: how it was put together (Mr. Restori needn't guess)
     kopia_one "$s" "$cp" "${KT_ARGS[@]}"

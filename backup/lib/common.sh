@@ -2630,29 +2630,20 @@ rule_anchored() {
 }
 # rule_for_layout <share> <rule relative to the share> [prefix] [the rule as written]  -> the rule as the source needs
 # it now, one per line. Not anchored (or the share's bases unknown): as written.
-#   split:  one per base, "/<base>/<rule>" - and as written too when its first part is (or, a pattern, matches) one of
-#           the bases: a rule someone wrote per base by hand ("/<base>/x/", "/*/x/") keeps its meaning
-#   else:   as written - and, when its first part is one of the share's bases, without it too: a rule written per base
-#           while the share was split still leaves its folder out
-# Where a first part can mean a base or a folder of that name, both readings are left out - at worst a look-alike
-# stays local too, never less. prefix: what lies above the share in the source (an app's or VM's: "/<share>").
+#   split:  one per base, "/<base>/<rule>"
+#   else:   as written
+# Rules are relative to the share, period (1.99.6): a first part that is also a base's name is a folder of that name.
+# Up to 2.87.1 both readings were left out - "/cache/" meant for a folder named cache took everything of a split share
+# that lay on the pool cache out of Kopia, with only a warning. prefix: what lies above the share in the source (an
+# app's or VM's: "/<share>").
 rule_for_layout() {
-    local s="$1" r="$2" pre="${3:-}" raw="${4:-$2}" neg="" body seg rest="" b isbase=""
+    local s="$1" r="$2" pre="${3:-}" raw="${4:-$2}" neg="" body b
     local -a bases=()
     mapfile -t bases < <(share_bases "$s")
-    if (( ${#bases[@]} == 0 )) || ! rule_anchored "$r"; then printf '%s\n' "$raw"; return 0; fi
+    if (( ${#bases[@]} == 0 )) || ! rule_anchored "$r" || [[ "$(share_layout "$s")" != "split" ]]; then printf '%s\n' "$raw"; return 0; fi
     [[ "$r" == '!'* ]] && { neg='!'; r="${r:1}"; }
-    body="${r#/}"; seg="${body%%/*}"
-    [[ "$body" == */?* ]] && rest="${body#*/}"
-    if [[ "$(share_layout "$s")" == "split" ]]; then
-        # shellcheck disable=SC2053   # a pattern on purpose
-        for b in "${bases[@]}"; do [[ "$b" == $seg ]] && isbase=1; done
-        [[ -z "$isbase" ]] || printf '%s\n' "$raw"
-        for b in "${bases[@]}"; do printf '%s%s/%s/%s\n' "$neg" "$pre" "$b" "$body"; done
-    else
-        printf '%s\n' "$raw"
-        in_list "$seg" "${bases[@]}" && [[ -n "$rest" ]] && printf '%s%s/%s\n' "$neg" "$pre" "$rest"
-    fi
+    body="${r#/}"
+    for b in "${bases[@]}"; do printf '%s%s/%s/%s\n' "$neg" "$pre" "$b" "$body"; done
     return 0
 }
 # rule_other_shapes <share> <rule> [prefix] [as written]  -> every shape the rule has, had or would have however the
@@ -2767,88 +2758,13 @@ layout_diff_sort() {
     done
     return 0
 }
-# --- A rule that can be read two ways, said aloud (review of 2.86.1, M1) ---------------------------------------
-# rule_for_layout leaves out both readings of a rule whose first part is also one of the share's bases - never less
-# goes offsite than the user asked, but more may stay local than meant. Whenever the second reading really leaves
-# something out that is there, the check and the run say so (drift warn rule_also_folder / rule_also_base; the run's
-# warning), naming the share, the rule and what stays out:
-#   split, "/<base>/" (what the office writes for a folder of that name): everything of the share on that base stays
-#       out too - said whenever the share has a part there
-#   split, "/<base>/<rest>" or a pattern that matches a base: <rest> on that base and the folder <base>/<rest> - said
-#       when both are there
-#   in one piece, "/<base>/<rest>": the folder <base>/<rest> and the folder <rest> - said when both are there
-# Looked up where Kopia is about to read (mounted: the run's snapshot) or on the share's awake bases (live: the
-# check - never a sleeping disk). Negations leave nothing out; an app's or VM's own rules are not looked at.
-# rule_hit <folder> <path pattern below it; "" = the folder itself>
-rule_hit() {
-    [[ -d "$1" ]] || return 1
-    [[ -n "$2" ]] || return 0
-    ( cd "$1" 2>/dev/null && compgen -G "./$2" >/dev/null 2>&1 )
-}
-# layout_roots <share> <mounted|live>  -> lines "base|folder": where the share's parts can be looked at
-layout_roots() {
-    local s="$1" b
-    if [[ "$2" == "mounted" && "$(share_layout "$s")" != "split" ]]; then printf '|%s\n' "$MOUNT_ROOT/$s"; return 0; fi
-    while IFS= read -r b; do
-        [[ -n "$b" ]] || continue
-        if [[ "$2" == "mounted" ]]; then printf '%s|%s\n' "$b" "$MOUNT_ROOT/$s/$b"
-        elif [[ -n "${INV_BASE_PATH[$b]:-}" ]] && ! ub_base_asleep "$b"; then printf '%s|%s\n' "$b" "${INV_BASE_PATH[$b]}/$s"; fi
-    done < <(share_bases "$s")
-    return 0
-}
-# rules_two_readings <share> <mounted|live>  -> lines "also_base<US>rule<US>folder<US>base" and
-# "also_folder<US>rule<US>first<US>second" (folders relative to the share)
-rules_two_readings() {
-    local s="$1" how="$2" r body seg rest l l2 b a p
-    local -a own roots bases
-    mapfile -t own < <(cfg_list "share|$s|kopia_ignore")
-    mapfile -t roots < <(layout_roots "$s" "$how")
-    mapfile -t bases < <(share_bases "$s")
-    (( ${#own[@]} && ${#roots[@]} && ${#bases[@]} )) || return 0
-    for r in "${own[@]}"; do
-        [[ -n "$r" && "$r" != '!'* ]] && rule_anchored "$r" || continue
-        body="${r#/}"; body="${body%/}"; seg="${body%%/*}"; rest=""
-        [[ "$body" == */?* ]] && rest="${body#*/}"
-        if [[ "$(share_layout "$s")" == "split" ]]; then
-            for l in "${roots[@]}"; do
-                b="${l%%|*}"
-                # shellcheck disable=SC2053   # a pattern on purpose
-                [[ "$b" == $seg ]] && rule_hit "${l#*|}" "$rest" || continue
-                if [[ -z "$rest" ]]; then printf 'also_base\x1f%s\x1f%s\x1f%s\n' "$r" "$seg" "$b"; break; fi
-                p=""; for l2 in "${roots[@]}"; do rule_hit "${l2#*|}" "$body" && p=1; done
-                [[ -n "$p" ]] && { printf 'also_folder\x1f%s\x1f%s\x1f%s\n' "$r" "$body" "$rest"; break; }
-            done
-        else
-            in_list "$seg" "${bases[@]}" && [[ -n "$rest" ]] || continue
-            a=""; p=""
-            for l in "${roots[@]}"; do rule_hit "${l#*|}" "$body" && a=1; rule_hit "${l#*|}" "$rest" && p=1; done
-            [[ -n "$a" && -n "$p" ]] && printf 'also_folder\x1f%s\x1f%s\x1f%s\n' "$r" "$body" "$rest"
-        fi
-    done
-    return 0
-}
-# rules_readings_say <share> <mounted|live> <warn|drift>  - the run's warning (mounted) or the check's drift item (live)
-rules_readings_say() {
-    local s="$1" c r x y t
-    while IFS=$'\x1f' read -r c r x y; do
-        [[ -n "$c" ]] || continue
-        if [[ "$c" == "also_base" ]]; then
-            t="Share '$s': the rule $r leaves out of Kopia everything of the share that lies on $y (the share lies on a disk or pool of that name) besides a folder '$x' - if only the folder was meant, rename the folder or the pool"
-            if [[ "$3" == "drift" ]]; then drift_add warn "$t" rule_also_base "" share="$s" rule="$r" folder="$x" base="$y"; else warn "$t"; fi
-        else
-            t="Share '$s': the rule $r fits two folders and both stay out of Kopia: $x and $y (the rule begins with the name of a disk or pool the share lies on) - if only one was meant, rename that folder or change the rule"
-            if [[ "$3" == "drift" ]]; then drift_add warn "$t" rule_also_folder "" share="$s" rule="$r" first="$x" second="$y"; else warn "$t"; fi
-        fi
-    done < <(rules_two_readings "$s" "$2")
-    return 0
-}
 # --- A rule for folders at any depth that also fits a pool's or disk's name, said aloud (2.86.3) ---------------------
 # A source put together split holds one subfolder per base ("cache/…", an app's or VM's "<share>/cache/…"). A rule without
 # a slash before its end ("cache/", "disk*/", "**/cache/") fits a folder at any depth, so it fits that subfolder too, and
 # everything that lies on that base stays out of Kopia. The run said ok (up to 2.86.2). Nothing is rewritten here: the check
 # (drift rule_takes_base, rule_all_takes_base) and the run (a warning of the same code) name the rule, the base and what
 # is affected. The list looked at is the one Kopia reads: the source's own, else the global one. A share's own anchored
-# rules are rules_two_readings' ones.
+# rules are read from the share's top (rule_for_layout): they never fit a base.
 # rule_takes_dir <rule as Kopia gets it> <folder, its path from the source's top>  -> 0: it leaves that folder out.
 # "*" alone isn't meant: it leaves out everything however the source is put together
 rule_takes_dir() {
@@ -2876,7 +2792,12 @@ source_split_dirs() {
     local kind="$1" n="$2" f="$3" how="$4" l sh rel b
     if [[ "$kind" == "share" ]]; then
         [[ "$(share_layout "$n")" == "split" ]] || return 0
-        while IFS= read -r l; do [[ -d "${l#*|}" ]] && printf '%s|%s\n' "${l%%|*}" "${l%%|*}"; done < <(layout_roots "$n" "$how")
+        while IFS= read -r b; do
+            [[ -n "$b" ]] || continue
+            if [[ "$how" == "mounted" ]]; then [[ -d "$MOUNT_ROOT/$n/$b" ]] || continue
+            else [[ -n "${INV_BASE_PATH[$b]:-}" ]] && ! ub_base_asleep "$b" && [[ -d "${INV_BASE_PATH[$b]}/$n" ]] || continue; fi
+            printf '%s|%s\n' "$b" "$b"
+        done < <(share_bases "$n")
         return 0
     fi
     while IFS='|' read -r sh rel; do
@@ -2946,9 +2867,7 @@ rules_on_bases_say() {
 }
 # drift_check_rule_readings  - the check's part: per share going to Kopia, on its awake bases
 drift_check_rule_readings() {
-    local s
     is_yes "${KOPIA_ENABLED:-no}" || return 0
-    for s in "${PLAN_KOPIA[@]}"; do rules_readings_say "$s" live drift; done
     rules_on_bases_say live drift
     return 0
 }

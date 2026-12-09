@@ -10477,11 +10477,11 @@ SH);
     same('layout rules: split - a rule relative to the share gets one shape per base (a negation and a path without a leading slash too); what matches at any depth stays as written',
         ['/master/A/ /mother/A/', '/master/a/b /mother/a/b', '!/master/A/keep/ !/mother/A/keep/', 'A/', '*.iso', '**/A/'],
         array_map(fn ($r) => $shape($split, $r), ['/A/', 'a/b', '!/A/keep/', 'A/', '*.iso', '**/A/']));
-    same('layout rules: split - a rule written per base by hand keeps its meaning (as written), and the folder of that name is left out too; a pattern that matches a base the same; a base as a whole',
-        ['/master/A/ /master/master/A/ /mother/master/A/', '/*/A/ /master/*/A/ /mother/*/A/', '/mother/ /master/mother/ /mother/mother/'],
+    same('layout rules (1.99.6): split - a rule whose first part is a base\'s name is a folder of that name, per base like any other; a pattern the same; never the base as a whole',
+        ['/master/master/A/ /mother/master/A/', '/master/*/A/ /mother/*/A/', '/master/mother/ /mother/mother/'],
         array_map(fn ($r) => $shape($split, $r), ['/master/A/', '/*/A/', '/mother/']));
-    same('layout rules: in one piece - as written; a rule written per base while it was split still leaves its folder out (its own base only); a folder named like the base stays one',
-        ['/A/', '/master/A/ /A/', '/mother/A/', '/master/', '!/master/A/keep !/A/keep'],
+    same('layout rules (1.99.6): in one piece - as written, a first part named like a base too (its folder of that name, never also the rest)',
+        ['/A/', '/master/A/', '/mother/A/', '/master/', '!/master/A/keep'],
         array_map(fn ($r) => $shape($single, $r), ['/A/', '/master/A/', '/mother/A/', '/master/', '!/master/A/keep']));
     same('layout rules: a third base - one shape more; the bases unknown (no inventory) - as written, never nothing',
         ['/master/A/ /mother/A/ /third/A/', '/A/'], [$shape($third, '/A/'), $shape("$pre INV_LAYOUT[domains]=split;", '/A/')]);
@@ -10610,9 +10610,10 @@ SH);
     $sh($single . sprintf($align, 'single') . ' layout_policy_align share domains /uso/domains >/dev/null');
     same('layout rules: in one piece - a rule written per base by hand stays in the policy (the settings name it), a rule set by hand in Kopia is not the run\'s to take away', '', $sets());
 
-    // --- review M1: a rule whose first part is also one of the share's bases leaves out both readings - said aloud
-    // whenever the second reading really leaves something out that is there (the check: drift, on the awake bases;
-    // the run: a warning, in the mounted snapshot), and never when nothing is affected
+    // --- 1.99.6 (audit engine-rest F1): a rule is read from the share's top, period. Up to 2.87.1 a rule whose first part is
+    // also one of the share's bases left out both readings - «/mother/», as the office writes it for a folder named mother,
+    // took everything of a split share that lay on the pool mother out of Kopia, with only a warning (rules_two_readings,
+    // drift rule_also_*). The second reading and what only said it are gone
     $live = "$tmp/live";
     $ini0 = (string) file_get_contents("$tmp/s.ini");
     $rules = fn (string ...$r) => file_put_contents("$tmp/s.ini", str_replace("kopia_ignore = *.iso\n", "kopia_ignore = *.iso\n" . implode('', array_map(fn ($x) => "kopia_ignore = $x\n", $r)), $ini0));
@@ -10624,38 +10625,36 @@ SH);
     };
     file_put_contents("$tmp/fake/disks.ini", "[\"master\"]\nname=\"master\"\nspundown=\"0\"\n[\"mother\"]\nname=\"mother\"\nspundown=\"0\"\n");
     $inv = "INV_BASE_PATH[master]=$live/master; INV_BASE_PATH[mother]=$live/mother; PLAN_KOPIA=(domains); ";
-    $two = fn (string $how, string $mode) => str_replace("\x1f", '|', $sh("$how $inv rules_two_readings domains $mode"));
-    $rules('/mother/', '/master/Linux/', '/master/gone/', '/*/cache/', '!/mother/x/');
-    $dirs($live, ['master/domains/Linux', 'master/domains/mother', 'mother/domains/agentur']);
-    same('two readings (M1): split, the check - «/<base>/» as the office writes it for a folder of that name also leaves out the whole part on that base; a rule per base with nothing of the other reading there, a folder that is gone, a negation: not said',
-        'also_base|/mother/|mother|mother', $two($split, 'live'));
-    $dirs($live, ['master/domains/Linux', 'master/domains/master/Linux', 'mother/domains/cache', 'mother/domains/app/cache']);
-    $rules('/master/Linux/', '/*/cache/');
-    same('two readings (M1): split - «/<base>/<folder>/» with a folder of the base\'s name holding the same: both folders named; a pattern that matches a base the same',
-        "also_folder|/master/Linux/|master/Linux|Linux\nalso_folder|/*/cache/|*/cache|cache", $two($split, 'live'));
-    same('two readings (M1): … a sleeping base is not looked at (nothing said about it)', 'also_folder|/master/Linux/|master/Linux|Linux',
-        $two("printf '[\"mother\"]\\nname=\"mother\"\\nspundown=\"1\"\\n' >$tmp/fake/asleep.ini; UB_DISKS_INI=$tmp/fake/asleep.ini; $split", 'live'));
-    $dirs($live, ['master/domains/master/thumbs', 'master/domains/thumbs', 'master/domains/Linux']);
-    $rules('/master/thumbs/', '/master/Linux/', '/master/');
-    same('two readings (M1): in one piece - «/<base>/<folder>/» also leaves out the top folder of that name, said when both are there; one of them missing, or the base\'s name alone (a folder then): not',
-        'also_folder|/master/thumbs/|master/thumbs|thumbs', $two($single, 'live'));
-    // the check puts it on the page (drift, a warning with a code); the run warns from what Kopia is about to read
-    $out = $sh("$single $inv DRIFT=(); DRIFT_CODE=(); DRIFT_PARAMS=(); drift_check_rule_readings; printf '%s|%s|%s' \"\${DRIFT[0]%%|*}\" \"\${DRIFT_CODE[0]%%\$'\\x1f'*}\" \"\${DRIFT_PARAMS[0]//\$'\\x1f'/ }\"");
-    same('two readings (M1): the check - a drift warning with a code, the share, the rule and both folders', 'warn|rule_also_folder|share=domains rule=/master/thumbs/ first=master/thumbs second=thumbs', $out);
-    $dirs("$root/domains", ['master/Linux', 'master/mother', 'mother/agentur']);
-    $rules('/mother/');
-    $out = $sh("$split SHARE_MOUNTED[domains]=split; rules_readings_say domains mounted warn; echo \"warnings=\$WARNINGS\"");
-    check('two readings (M1): the run - a warning naming the share, the rule and what stays out (everything on that base, besides the folder)',
-        str_contains($out, "WARNING: Share 'domains': the rule /mother/ leaves out of Kopia everything of the share that lies on mother") && str_contains($out, "besides a folder 'mother'") && str_contains($out, 'warnings=1'), $out);
-    $rules('/Linux/');
-    same('two readings (M1): nothing that can be read two ways - nothing said, by the check or the run', ['', 'warnings=0'],
-        [$two($split, 'live'), $sh("$split SHARE_MOUNTED[domains]=split; rules_readings_say domains mounted warn; echo \"warnings=\$WARNINGS\"")]);
-    check('two readings (M1): the run says it right before the share\'s upload, the check with the other drift',
-        str_contains((string) file_get_contents(OFFICE_DIR . '/backup/backup.sh'), 'rules_readings_say "$s" mounted warn') && (bool) preg_match('/\n    drift_check_rule_readings[^\n]*\n    return 0\n\}/', (string) file_get_contents(OFFICE_DIR . '/backup/lib/common.sh')));
+    $engine = (string) file_get_contents(OFFICE_DIR . '/backup/lib/common.sh') . (string) file_get_contents(OFFICE_DIR . '/backup/backup.sh') . (string) file_get_contents(OFFICE_DIR . '/backup/setup.sh');
+    $gone = [];
+    foreach (['rules_two_readings', 'rules_readings_say', 'rule_hit ', 'rule_hit(', 'layout_roots', 'rule_also_'] as $w) {
+        str_contains($engine, $w) && $gone[] = $w;
+    }
+    foreach (['en', 'de', 'it', 'fr', 'es'] as $lg) {
+        foreach (array_keys(json_decode((string) file_get_contents(OFFICE_WEB . "/desks/backup/lang/$lg.json"), true) ?: []) as $k) {
+            str_contains((string) $k, 'rule_also_') && $gone[] = "$lg $k";
+        }
+    }
+    same('one reading (1.99.6): the second reading and what only said it are gone, in the engine and in the page\'s words', [], $gone);
+    $rules('/mother/', '/master/Linux/');
+    $w = $want($split, 'share', 'domains');
+    same('one reading (1.99.6): split - «/mother/» and «/master/Linux/» are folders of those names on every base; nothing of the pool\'s part as a whole',
+        [['/master/master/Linux/', '/master/mother/', '/mother/master/Linux/', '/mother/mother/'], []],
+        [array_values(array_intersect($w, ['/master/mother/', '/mother/mother/', '/master/master/Linux/', '/mother/master/Linux/'])), array_values(array_intersect($w, ['/mother/', '/master/Linux/', '/master/', '/Linux/']))]);
+    same('one reading (1.99.6): in one piece - «/master/Linux/» is the folder master/Linux, never also Linux',
+        [true, false], [in_array('/master/Linux/', $want($single, 'share', 'domains'), true), in_array('/Linux/', $want($single, 'share', 'domains'), true)]);
+    // a policy an engine up to 2.87.1 aligned for the split share: the reading «everything on mother» goes before the upload
+    $pol([...$splitPol, '/mother/', '/master/mother/', '/mother/mother/', '/master/master/Linux/', '/mother/master/Linux/', '/master/Linux/'], $oldVm);
+    $sets();
+    $out = $sh($split . sprintf($align, 'split') . ' layout_policy_align share domains /uso/domains; echo "rc=$?"');
+    $set = $sets();
+    same('one reading (1.99.6): … a policy 2.87.1 aligned - the rules «/mother/» (all of the pool\'s part) and «/master/Linux/» (the second reading) are taken away right before the upload, the folders\' shapes stay',
+        [true, true, true, false, false], [str_contains($out, 'rc=0'), (bool) preg_match('#--remove-ignore /mother/( |$)#m', $set), (bool) preg_match('#--remove-ignore /master/Linux/( |$)#m', $set),
+         str_contains($set, '--remove-ignore /master/mother/'), str_contains($set, '--remove-ignore /mother/mother/')], $set . $out);
     $bad = [];
     foreach (['en', 'de', 'it', 'fr', 'es'] as $lg) {
         $l = json_decode((string) file_get_contents(OFFICE_WEB . "/desks/backup/lang/$lg.json"), true) ?: [];
-        foreach (['drift_code.rule_also_folder' => ['share', 'rule', 'first', 'second'], 'drift_code.rule_also_base' => ['share', 'rule', 'folder', 'base'], 'warn_code.rules_not_in_force' => ['name', 'rules'], 'notify_item.rules_not_in_force' => ['name']] as $k => $need) {
+        foreach (['warn_code.rules_not_in_force' => ['name', 'rules'], 'notify_item.rules_not_in_force' => ['name']] as $k => $need) {
             foreach ($need as $ph) {
                 if (!str_contains((string) ($l[$k] ?? ''), '{' . $ph . '}')) {
                     $bad[] = "$lg $k {{$ph}}";
@@ -10663,7 +10662,7 @@ SH);
             }
         }
     }
-    same('two readings (M1), not in force (M2): the page\'s words x5 name what the engine hands over', [], $bad);
+    same('not in force (M2): the page\'s words x5 name what the engine hands over', [], $bad);
     // --- 2.86.3: a rule for folders at any depth that also fits a pool's or disk's name leaves out all that lies there -
     // said by the check and the run, for a share, an app, a VM and the rules for all; the policy stays as it is
     $takes = fn (string $dir, array $list): array => array_values(array_filter($list, fn ($r) => $sh('rule_takes_dir ' . escapeshellarg($r) . ' ' . escapeshellarg($dir) . ' && printf yes') === 'yes'));
