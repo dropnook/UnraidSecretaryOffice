@@ -74,6 +74,8 @@ final class UsbParts
         $mnt = trim((string) shell_exec('command -v mount'));
         file_put_contents("$t/bin/mount", "#!/bin/bash\n[[ -s $t/nomount && \"\$*\" == *\"\$(cat $t/nomount)\"* ]] && { echo 'mount: not tonight' >&2; exit 32; }\nexec $mnt \"\$@\"\n");
         chmod("$t/bin/mount", 0755);
+        file_put_contents("$t/bin/mv", "#!/bin/bash\n[[ -s $t/nomv && \"\${@: -1}\" == *\"/\$(cat $t/nomv)\" ]] && exit 1\nexec " . trim((string) shell_exec('command -v mv')) . " \"\$@\"\n");
+        chmod("$t/bin/mv", 0755);
         $this->clock = "$t/clock";
         testsClock("$t/bin", $this->clock);
         $made = $this->sh("truncate -s 300M $t/oak.img $t/elm.img; truncate -s 200M $t/birch.img; echo 12345678 >$t/key; mkfs.btrfs -q $t/birch.img; mount -o loop $t/birch.img \$M/birch"
@@ -565,6 +567,15 @@ function testUsbPartsPoolGone(): void
         $f->night();
         $held = $last();
         $elmo = $f->states('Shares/Elmo');
+        $now = fn () => [md5((string) @file_get_contents("{$f->t}/data/state/parts.json")), array_column((json_decode((string) @file_get_contents("{$f->t}/data/state/parts-held.json"), true) ?: [])['held'] ?? [], 'key'), $f->yes()];
+        $before = $now();
+        $no = [];
+        foreach (['meant-empty.json', 'parts.json'] as $file) {
+            file_put_contents("{$f->t}/nomv", $file);
+            $no[] = [$f->click('--part-accept=base:elm'), $now() === $before];
+            unlink("{$f->t}/nomv");
+        }
+        same("usb parts: a pool $say, and one of the two notes of the click can't be written - «write», and nothing is taken by either", [['base:elm'], [], array_fill(0, 2, [['ok' => false, 'why' => 'write'], true])], [$before[1], $before[2], $no], $f->out);
         $j = $f->click('--part-accept=base:elm');
         $yes = $f->yes();
         $f->night();

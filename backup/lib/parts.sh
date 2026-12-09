@@ -914,8 +914,7 @@ parts_accept() {
             | if ($key | startswith("ds:")) then .accepted[$key] = $now
               else .shares |= with_entries(.value.on |= ((. // {}) | del(.[$n])))
                  | .paths |= ((. // {}) | map_values(map(select(. != $n))) | with_entries(select(.value | length > 0)))
-                 | reduce $sh[] as $s (.; .shares[$s] //= {on: {}}) end' >"$tmp" 2>/dev/null && [[ -s "$tmp" ]]; then
-        chmod 600 "$tmp"; mv -f "$tmp" "$PARTS_FILE"
+                 | reduce $sh[] as $s (.; .shares[$s] //= {on: {}}) end' >"$tmp" 2>/dev/null && [[ -s "$tmp" ]] && chmod 600 "$tmp" && mv -f "$tmp" "$PARTS_FILE" 2>/dev/null; then
         k=(); for s in "${PART_LIST[@]}"; do [[ "$s" == "$key" ]] || k+=( "$s" ); done
         PART_LIST=( "${k[@]}" )
         parts_held_write
@@ -929,12 +928,22 @@ parts_accept() {
 
 # parts_base_accept <base:key> (2.93) - one click, two that may wait for a disk or pool: this file (what its notes or settings.ini know
 #   there) and the unencrypted USB disks (lib/files.sh files_meant_say: assigned, not mounted, and the share may use it - no file there
-#   has to be known). One line of JSON; the yes counts when one of them waited for it. A disk that can't be read is refused for both
+#   has to be known). One line of JSON; the yes counts when one of them waited for it. A disk that can't be read is refused for both.
+#   «write» means that nothing was taken, by neither: the USB disks' first, and back again when this file can't be written
 parts_base_accept() {
-    local a b=""
+    local a b="" k
+    local -A was=()
+    local -a new=()
+    if declare -F files_meant_say >/dev/null && [[ "${PART_WHY[$1]:-}" != "unreadable" ]]; then
+        files_meant_read; for k in "${!FL_MEANT[@]}"; do was[$k]=1; done
+        b="$(files_meant_say accept "$1")"
+        if jq -e '.why? == "write"' <<<"$b" >/dev/null; then printf '%s\n' "$b"; return 0; fi
+    fi
     a="$(parts_accept "$1")"
-    if declare -F files_meant_say >/dev/null && ! jq -e '.why? == "unreadable" or .why? == "write"' <<<"$a" >/dev/null; then b="$(files_meant_say accept "$1")"; fi
-    if [[ -n "$b" ]] && jq -e '.ok == true or .why? == "write"' <<<"$b" >/dev/null; then a="$b"; fi
+    if [[ -n "$b" ]] && jq -e '.why? == "write"' <<<"$a" >/dev/null; then
+        files_meant_read; for k in "${!FL_MEANT[@]}"; do [[ -n "${was[$k]:-}" ]] || new+=( "$k" ); done
+        (( ${#new[@]} == 0 )) || files_meant_note del "${new[@]}"
+    elif [[ -n "$b" ]] && jq -e '.ok == true' <<<"$b" >/dev/null; then a="$b"; fi
     printf '%s\n' "$a"
     return 0
 }
