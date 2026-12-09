@@ -194,12 +194,14 @@ parts_new() {
 
 # parts_base_covered <share> <base> -> 0 (1.99.6) when the noted pool's root dataset is still there, at the pool's place, but another
 #   dataset is mounted there on top (a whole-pool copy mounted at /mnt/<pool>): what the pool's path shows is the other one's, also
-#   where its own datasets are mounted below (hidden by it) - packages and dumps written there would go into the copy
+#   where its own datasets are mounted below (hidden by it) - packages and dumps written there would go into the copy. The noted root
+#   must be mounted there, under the other one: one that is only imported (zpool import -N: the old pool beside a new one of the same
+#   name, or a copy noted while it was on top) covers nothing - that is another pool of the same name (parts_new), with its click
 parts_base_covered() {
     local k="$1"$'\x1f'"$2" ds top="${INV_BASE_SRC[$2]:-}" hit=""
     [[ "${INV_BASE_FS[$2]:-}" == "zfs" && -n "${PM_ID[$k]:-}" && -n "$top" && "${ZDS_GUID[$top]:-}" != "${PM_ID[$k]}" ]] || return 1
     for ds in "${!ZDS_GUID[@]}"; do
-        [[ "${ZDS_GUID[$ds]}" == "${PM_ID[$k]}" && "${ZDS_MP[$ds]:-}" == "${INV_BASE_PATH[$2]}" ]] && { hit=1; break; }
+        [[ "${ZDS_GUID[$ds]}" == "${PM_ID[$k]}" && "${ZDS_MP[$ds]:-}" == "${INV_BASE_PATH[$2]}" ]] && mounted_at "$ds" "${INV_BASE_PATH[$2]}" && { hit=1; break; }
     done
     [[ -n "$hit" ]]
 }
