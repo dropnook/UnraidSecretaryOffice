@@ -28,7 +28,8 @@
 #   base:<name>  a noted pool or disk is not mounted, or can't be read - also when it was taken out of Unraid since -, or it is
 #                another one of the same name (its id) without the noted files: one click says that it was meant so
 #   ds:<guid>    a dataset that belongs into the share is not mounted (its key not loaded, not mounted, its pool - another one
-#                than the share's - not imported) and was backed up before
+#                than the share's - not imported) and was backed up before; or (1.99.6) the notes know it and it is mounted at its
+#                place, but another dataset is mounted on top of it there (why covered): what the share shows isn't its content
 # Never missing: a pool, disk or dataset that is there without the files (moved, deleted, emptied by the mover), a dataset
 # that was destroyed or renamed, canmount=off, a mountpoint elsewhere, what the setup leaves out, a pool or disk without a
 # file of the share. And a pool that was renamed: the share's dataset is mounted on another one (its guid). Files moved to
@@ -36,7 +37,9 @@
 # proves nothing about the others (a mover stopped half-way, a restore going on look the same), and a wrong yes costs every
 # good state.
 # Nor a copy made with zfs send that stays unmounted or locked, once it is sure and as long as its original is mounted (parts_copy),
-# nor any dataset at whose mount point another one is mounted that belongs there (PARTS_AT: a copy of the whole pool has the original's).
+# nor a dataset the notes don't know at whose mount point another one is mounted that belongs there (PARTS_AT: a copy of the whole
+# pool has the original's). One the notes know is never such a copy (1.99.6): a stale copy mounted at the share's place went up
+# as the share, with the result «ok».
 #
 # The notes always count, also when the settings came to another server: there a missing pool is a rescue, the very moment the
 # earlier states are needed. It costs one click per pool or disk the new server doesn't have.
@@ -63,6 +66,7 @@ declare -gA PARTS_COPY=()                   # guid of an unmounted dataset that 
 declare -gA PARTS_ON=()                     # datasets mounted now (parts_unmounted)
 declare -gA PARTS_AT=()                     # mount points with the dataset they belong to mounted: nothing is missing there
 declare -gA PARTS_LEFT=()                   # datasets not mounted whose mount point is one of those (a copy): nothing to wait for, nothing thinned
+declare -gA PARTS_OVER=()                   # (1.99.6) a dataset the notes know, mounted at its place under another one -> that one (it is in PART_AWAY)
 
 # parts_load -> the memory into PM_*; PM_STATE
 PARTS_READ_JQ='
@@ -194,17 +198,32 @@ parts_renamed() {
 }
 
 # parts_unmounted -> PART_AWAY: every dataset with a place below /mnt that isn't mounted (the kernel's table; one zfs call, inv_scan's),
-#   unless another one is mounted there that has this mount point too (PARTS_LEFT). Not for a tmpfs or a bind of some folder there:
-#   below it the dataset's content still isn't there
+#   unless another one is mounted there that has this mount point too and the notes don't know it (PARTS_LEFT: a copy). Not for a tmpfs
+#   or a bind of some folder there: below it the dataset's content still isn't there. (1.99.6) A dataset the notes know (or the share's
+#   id in the settings) is never a copy left alone: not mounted, it is away; mounted at its place with another dataset on top of it
+#   (zfs mount -O, a second pool's datasets mounted at boot), it is away too - what shows there isn't its content (PARTS_OVER)
 parts_unmounted() {
-    local i ds
-    PART_AWAY=(); PARTS_ON=(); PARTS_AT=(); PARTS_LEFT=()
+    local i ds g s top
+    local -A known=()
+    PART_AWAY=(); PARTS_ON=(); PARTS_AT=(); PARTS_LEFT=(); PARTS_OVER=()
     (( ${#ZDS_MP[@]} )) || return 0
+    for g in "${!PM_DS[@]}"; do known[$g]=1; done
+    while IFS= read -r s; do
+        [[ -n "$s" ]] || continue
+        g="$(parts_cfg "share|$s|id")"; [[ "$g" =~ ^zfs:[0-9]+$ ]] && known[${g#zfs:}]=1
+    done < <(cfg_names share 2>/dev/null)
     for i in "${!MT_SOURCE[@]}"; do [[ "${MT_FSTYPE[$i]}" == "zfs" ]] && PARTS_ON[${MT_SOURCE[$i]}]=1; done
     for ds in "${!ZDS_MP[@]}"; do [[ "${ZDS_MP[$ds]}" == "$UB_MNT"/* ]] && mounted_at "$ds" "${ZDS_MP[$ds]}" && PARTS_AT[${ZDS_MP[$ds]}]=1; done
     for ds in "${!ZDS_MP[@]}"; do
-        [[ "${ZDS_MP[$ds]}" == "$UB_MNT"/* && "${ZDS_CAN[$ds]}" != "off" && -z "${PARTS_ON[$ds]:-}" ]] || continue
-        if [[ -n "${PARTS_AT[${ZDS_MP[$ds]}]:-}" ]]; then PARTS_LEFT[$ds]=1; else PART_AWAY[$ds]="${ZDS_MP[$ds]}"; fi
+        [[ "${ZDS_MP[$ds]}" == "$UB_MNT"/* && "${ZDS_CAN[$ds]}" != "off" ]] || continue
+        g="${ZDS_GUID[$ds]:-x}"
+        if [[ -n "${PARTS_ON[$ds]:-}" ]]; then
+            [[ -n "${known[$g]:-}" ]] && mounted_at "$ds" "${ZDS_MP[$ds]}" || continue
+            top="${MT_SET[${ZDS_MP[$ds]}]:-}"
+            [[ -n "$top" && "${MT_FSTYPE[$top]}" == "zfs" && "${MT_SOURCE[$top]}" != "$ds" ]] || continue
+            PART_AWAY[$ds]="${ZDS_MP[$ds]}"; PARTS_OVER[$ds]="${MT_SOURCE[$top]}"
+        elif [[ -n "${PARTS_AT[${ZDS_MP[$ds]}]:-}" && -z "${known[$g]:-}" ]]; then PARTS_LEFT[$ds]=1
+        else PART_AWAY[$ds]="${ZDS_MP[$ds]}"; fi
     done
     return 0
 }
@@ -398,6 +417,7 @@ parts_look() {
             k="ds:$g"
             [[ -n "${PM_ACC[$k]:-}" ]] && PART_OK[$k]=1
             why=unmounted; [[ "${ZDS_KEY[$ds]:-}" == "unavailable" ]] && why=locked; [[ -n "${dg[$ds]:-}" ]] && why=gone
+            [[ -n "${PARTS_OVER[$ds]:-}" ]] && why=covered
             parts_add "$k" ds "$why" "$ds" "$s" "$b" "$rel"
         done
     fi
@@ -514,6 +534,7 @@ parts_text() {
     case "${PART_WHY[$1]}" in
         locked)     t="The encrypted dataset $n is locked, its content can't be read. So not backed up: $of. The earlier backups stay. Unlock it, and the next backup goes on by itself.$copy" ;;
         unmounted)  t="The dataset $n is not mounted, its content isn't there. So not backed up: $of. The earlier backups stay. Mount it, and the next backup goes on by itself.$copy" ;;
+        covered)    t="Another dataset, ${PARTS_OVER[$n]:-}, is mounted over the dataset $n, at its place: what shows there isn't its content. So not backed up: $of. The earlier backups stay. Unmount the one on top, and the next backup goes on by itself.${copy:+ Is the one on top meant to be backed up instead? Click «That's intended…» on Mr. Backupsy's page.}" ;;
         unreadable) t="$n is there but can't be read. So not backed up: $of. The earlier backups stay. Look at it on Unraid's page Main. Once it can be read again, the next backup goes on by itself." ;;
         new)        t="$n is another one than before, and not all files are on it that were on the old one, of: $of. So they aren't backed up; the earlier backups stay. Bring the files back onto $n, and the next backup goes on by itself. If you don't need them there any more, say so on Mr. Backupsy's page («That's intended…»)." ;;
         *)          t="$n is missing, and files of these were on it: $of. So they aren't backed up; the earlier backups stay. Once $n is back, the next backup goes on by itself. Not coming back (removed, renamed, a new server)? Bring back first what you still need of it, then say so on Mr. Backupsy's page («That's intended…»)." ;;

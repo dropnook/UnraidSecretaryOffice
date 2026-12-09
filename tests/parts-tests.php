@@ -388,7 +388,7 @@ function testPartsFaults(): void
     $many = 'Dokumente, Familienfilme, Fotos, Musik, Nextcloud, Projekte, Rechnungen, Steuern';
     $lost = [];
     foreach (['en', 'de', 'it', 'fr', 'es'] as $l) {
-        foreach (['gone', 'locked', 'unmounted', 'unreadable'] as $w) {
+        foreach (['gone', 'locked', 'unmounted', 'unreadable', 'covered'] as $w) {
             [, $o, $e] = runEnv(['bash', '-c', 'source ' . escapeshellarg(OFFICE_DIR . '/backup/lib/common.sh') . ' >/dev/null 2>&1; ub_notify_lang() { echo ' . $l . "; }; err_code part_$w x 'sources=$many' part=cache key=base:cache >/dev/null; ub_run_items; echo \"\$UB_ITEMS_DESC\""], $f['env'], 60);
             if (!preg_match('/^cache .*Dokumente.*…$/u', trim($o))) {
                 $lost[] = "$l $w: $o$e";
@@ -1029,7 +1029,7 @@ function testPartsOffice(): void
     $m2[1] = array_merge($m2[1], $m2[2]);
     $whys = array_values(array_unique(array_filter(array_merge($m[1], $m2[1]))));
     sort($whys);
-    same('parts words: the engine\'s reasons', ['gone', 'locked', 'new', 'unmounted', 'unreadable'], $whys);
+    same('parts words: the engine\'s reasons', ['covered', 'gone', 'locked', 'new', 'unmounted', 'unreadable'], $whys);
     $missing = [];
     foreach (['en', 'de', 'it', 'fr', 'es'] as $l) {
         $d = langFile(OFFICE_WEB . "/desks/backup/lang/$l.json");
@@ -1043,7 +1043,7 @@ function testPartsOffice(): void
             }
         }
         foreach (['message.place_part_missing', 'message.zfs_silent', 'setup.msg.zfs_silent', 'parts.accept_title_new', 'parts.accept_text_new', 'setup.msg.part_missing', 'notify.data_part_missing', 'notify.data_part_missing.subject',
-                  'errors.part_stale', 'parts.accept', 'parts.accept_title', 'parts.accept_text', 'parts.accept_text_ds', 'parts.accept_go', 'parts.accepted', 'parts.back',
+                  'errors.part_stale', 'parts.accept', 'parts.accept_title', 'parts.accept_text', 'parts.accept_text_ds', 'parts.accept_text_covered', 'parts.copy_covered', 'parts.accept_go', 'parts.accepted', 'parts.back',
                   'parts.last', 'parts.last_between', 'bubble.part_solved', 'bubble.last_parts', 'check.part_missing', 'check.part_missing_how', 'partner.why_short.part_missing'] as $k) {
             isset($d[$k]) || $missing[] = "$l $k";
         }
@@ -1085,13 +1085,15 @@ for (const [share, row] of [['two'], ['docs'], ['docs', 'app:web'], ['docs', 'ap
 const run = { warning_items: [{ code: 'part_gone', params: { key: 'base:hazel', part: 'hazel' } }, { code: 'part_locked', params: { key: 'ds:1', part: 'maple/x' } }, { code: 'source_now_empty', params: { sources: 'y' } }, null] };
 out.push([partsMissed(run, true), partsMissed(run, false)], [partLast({ good: [510, 520] }), partLast({ good: [110, 520] }), partLast({ good: null }), partLast({})]);
 state = {}; out.push(partsHeld().length);
-out.push(['locked', 'unmounted', 'gone', 'new', 'unreadable'].map((why) => [true, false].map((accept) => partText({ why, accept, name: 'x', sources: ['y'] }).endsWith(' parts.copy'))));
+out.push([true, false].map((accept) => partText({ why: 'covered', accept, name: 'x', sources: ['y'] }).endsWith(' parts.copy_covered')));
+out.push(['locked', 'unmounted', 'gone', 'new', 'unreadable', 'covered'].map((why) => [true, false].map((accept) => partText({ why, accept, name: 'x', sources: ['y'] }).endsWith(' parts.copy'))));
 console.log(JSON.stringify(out));
 JS);
         [$code, $o, $e] = run([$node, "$tmp/t.js", OFFICE_WEB . '/desks/backup/desk.js'], 20);
         $copy = json_decode(trim($o), true);
         same('parts page: «is it a copy …» only for a dataset locked or not mounted, and only where the button is (not for the backup place\'s own)',
-            [[true, false], [true, false], [false, false], [false, false], [false, false]], is_array($copy) ? array_pop($copy) : null, $o . $e);
+            [[true, false], [true, false], [false, false], [false, false], [false, false], [false, false]], is_array($copy) ? array_pop($copy) : null, $o . $e);
+        same('parts page (1.99.6): a dataset with another on top - «is the one on top meant…» where the button is', [true, false], is_array($copy) ? array_pop($copy) : null, $o . $e);
         $o = json_encode($copy);
         same('parts page: the sentence with part and sources; the reason at the share\'s, the app\'s row, at no other; an older agent: none',
             ['warn_code.part_gone {"sources":"two, web","part":"hazel"}', true, false, true, false, [['hazel'], ['maple/x']],
@@ -2027,6 +2029,53 @@ function testPartsVmOff(): void
         return;
     }
     $f = partsFixture('vmoff');
+/** 1.99.6 (audit engine-parts F1): a stale copy of a share mounted at its place - on top of the original (zfs mount -O, a second
+ *  pool's datasets mounted at boot), or alone - went up as the share with the result «ok». A dataset the notes know is never a copy
+ *  left alone: covered or not mounted, its share is held, and the click still lets the user go on with what is mounted there */
+function testPartsCover(): void
+{
+    if (posix_getuid() !== 0) {
+        check('parts cover: backup.sh runs as root only — not run here', true);
+        return;
+    }
+    $f = partsFixture('cover');
+    ['run' => $run, 'errs' => $errs, 'mnt' => $mnt, 'st' => $st, 'tmp' => $tmp, 'kopia' => $kopia, 'held' => $held, 'snaps' => $snaps] = $f;
+    $ok = ['ok', 0, 0, []];
+    [, $out] = $run();
+    same('cover: the share whole before', [$ok, '3'], [$errs(), $kopia('docs')], $out);
+    // the stale copy (two of the three files) mounted on top of the original, at its place: what shows there is the copy's
+    rename("$mnt/maple/docs/3", "$tmp/aside/docs-3");
+    $st->zfs['hazel/docsold'] = ['mp' => "$mnt/maple/docs", 'can' => 'on', 'guid' => '9101', 'key' => '-', 'on' => true];
+    $before = $snaps('maple/docs');
+    [, $out] = $run();
+    $h = $held();
+    same('cover: the original mounted under a stale copy - the share is held (covered), nothing of it uploaded, its snapshots kept; the click offered',
+        [['errors', 1, 0, ['part_covered maple/docs: docs']], '3', $before, ['covered', true, ['docs']]],
+        [$errs(), $kopia('docs'), $snaps('maple/docs'), [$h[0]['why'] ?? null, $h[0]['accept'] ?? null, $h[0]['sources'] ?? null]], $out);
+    check('cover: … the log names the dataset on top of it', str_contains($out, 'Another dataset, hazel/docsold, is mounted over the dataset maple/docs'), $out);
+    // only the copy mounted: the original is known, so not a copy left alone
+    $st->zfs['maple/docs']['on'] = false;
+    [, $out] = $run();
+    same('cover: only the stale copy mounted there - held (not mounted), nothing uploaded', [['errors', 1, 0, ['part_unmounted maple/docs: docs']], '3'], [$errs(), $kopia('docs')], $out);
+    // the click: the copy is meant to be the share now
+    $st->zfs['maple/docs']['on'] = true;
+    [, $out] = $run('--part-accept=ds:' . crc32('maple/docs'));
+    [, $out2] = $run();
+    $a = [$errs(), $kopia('docs')];
+    [, $out3] = $run();
+    same('cover: «that\'s intended» - what is mounted there goes up as the share, and stays so while the original lies under it', [[$ok, '3 2'], [$ok, '3 2 2']], [$a, [$errs(), $kopia('docs')]], $out . $out2 . $out3);
+    // the copy unmounted: the original at its place again - the copy the notes know since the click is missing now, one click
+    unset($st->zfs['hazel/docsold']['on']);
+    $st->zfs['hazel/docsold']['on'] = false;
+    rename("$tmp/aside/docs-3", "$mnt/maple/docs/3");
+    [, $out] = $run();
+    same('cover: … the stale copy taken away again - the one the run backed up last is held (one click), the original\'s yes gone', ['errors', 1, 0, ['part_unmounted hazel/docsold: docs']], $errs(), $out);
+    $run('--part-accept=ds:9101');
+    [, $out] = $run();
+    same('cover: … the click - the original goes up whole', [$ok, '2 2 3'], [$errs(), $kopia('docs')], $out);
+    exec('rm -rf ' . escapeshellarg($tmp));
+}
+
     ['run' => $run, 'errs' => $errs, 'mnt' => $mnt, 'fake' => $fake, 'st' => $st, 'kopia' => $kopia, 'snaps' => $snaps, 'put' => $put, 'held' => $held] = $f;
     $ok = ['ok', 0, 0, []];
     $ds = fn (string $n, string $mp = '') => $st->zfs[$n] = ['mp' => "$mnt/" . ($mp ?: $n), 'can' => 'on', 'guid' => (string) crc32($n), 'key' => '-', 'on' => true];
