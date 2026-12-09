@@ -36,6 +36,7 @@ declare(strict_types=1);
 const JACK_PLAN_SOURCE = '7.4.0 (2026-10-15)';      // the MediaCache this was ported from
 const JACK_PLAN_TAPE_V = 1;                         // the recorded answers' version (JackPlanTape)
 const JACK_PLAN_THEME  = 'theme.mp3';
+const JACK_PLAN_COPY_TMP = '.uso-jack-copy-';     // USO (2026-12-09): a fill's copy is named so until it is sure on the pool (jackRunCopyTmp()); never an item's file
 const JACK_PLAN_TYPES  = ['emby', 'jellyfin', 'plex'];
 // MediaSources (USO, 2026-12-05): the size the server knows of an item's file — what is not on the pool is planned by it, no disk read
 const JACK_PLAN_FIELDS = 'Path,SeriesId,ParentIndexNumber,IndexNumber,LocationType,MediaSources';
@@ -1771,6 +1772,13 @@ function jackPlanShareRoot(array $cfg, string $cache, string $share, array $env,
 // ===================================================================== where things lie (Locations)
 
 /** Docker path → host path → relative to the share level; finding it on the pool and the array view */
+/** A fill's copy under its temporary name (JACK_PLAN_COPY_TMP), or rsync's own temporary file of one (`.<name>.XXXXXX`) */
+function jackPlanCopyTmp(string $path): bool
+{
+    $n = basename($path);
+    return str_starts_with($n, JACK_PLAN_COPY_TMP) || str_starts_with($n, '.' . JACK_PLAN_COPY_TMP);
+}
+
 final class JackPlanLocations
 {
     public string $cache;
@@ -1876,7 +1884,7 @@ final class JackPlanLocations
                 continue;
             }
             foreach ($recursive ? self::walk($base) : self::entries($base, true) as $f) {
-                if (is_file($f)) {
+                if (is_file($f) && !jackPlanCopyTmp($f)) {
                     $found[(string) jpRelative($f, $root)] = true;
                 }
             }
@@ -3061,6 +3069,14 @@ function jackPlanCleanup(array $cfg, JackPlanLocations $loc, array $list, array 
             continue;
         }
         if ($keepThemes && jpName($path) === JACK_PLAN_THEME) {
+            $protected["p$p"] = $p;
+            continue;
+        }
+        // USO (A1 review, 2026-12-09): a copy left under its temporary name is never given back (it would land on the array as a hidden
+        // orphan); it stays listed. The next fill of its file removes it (copyStart()); whether its source is still there is not looked
+        // at here (that would mean a look at the array, maybe a sleeping disk)
+        if (jackPlanCopyTmp($path)) {
+            $say && $say('INFO', "[BLEIBT: Kopie unter vorläufigem Namen, wird nie zurückgegeben] $p");
             $protected["p$p"] = $p;
             continue;
         }
