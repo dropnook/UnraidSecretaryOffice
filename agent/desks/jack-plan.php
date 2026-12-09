@@ -36,6 +36,7 @@ declare(strict_types=1);
 const JACK_PLAN_SOURCE = '7.4.0 (2026-10-15)';      // the MediaCache this was ported from
 const JACK_PLAN_TAPE_V = 1;                         // the recorded answers' version (JackPlanTape)
 const JACK_PLAN_THEME  = 'theme.mp3';
+const JACK_PLAN_COPY_TMP = '.uso-jack-copy-';     // USO (2026-12-09): a fill's copy is named so until it is sure on the pool (jackRunCopyTmp()); never an item's file
 const JACK_PLAN_TYPES  = ['emby', 'jellyfin', 'plex'];
 // MediaSources (USO, 2026-12-05): the size the server knows of an item's file — what is not on the pool is planned by it, no disk read
 const JACK_PLAN_FIELDS = 'Path,SeriesId,ParentIndexNumber,IndexNumber,LocationType,MediaSources';
@@ -1876,7 +1877,7 @@ final class JackPlanLocations
                 continue;
             }
             foreach ($recursive ? self::walk($base) : self::entries($base, true) as $f) {
-                if (is_file($f)) {
+                if (is_file($f) && !str_starts_with(basename($f), JACK_PLAN_COPY_TMP)) {
                     $found[(string) jpRelative($f, $root)] = true;
                 }
             }
