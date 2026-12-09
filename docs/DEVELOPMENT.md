@@ -1932,12 +1932,15 @@ The same thing has the same word on every desk and text; grammar follows the wor
     never detached (below).
   * **A state's record** `<unit>/.uso/<YYYY-MM-DD_HHMM>.json` (one line): `{v: 1, state, seq, unit: {kind: share|app|vm|flash, name, place: bool}, run, started, copy_from,
     finished, source_time, engine, base: state|null, files, bytes, parts: [rel], empty: [rel], bases: [disk or pool], missed: [{path, from: state|null, dir?: true, escaped?: true, why?: subvolume|dataset|mount}],
-    hidden: [rel], vanished: n, live: [rel], suspect: null | {why: [files|bytes|vm_disk|disk], against, files: [before, now], bytes: [before, now], disks: [rel]}, confirmed: seq|null, server_id, complete: true}`.
+    hidden: [rel], clamped: null | {rules: sha256 of the unit's rules, files: [{path, size, mtime, ctime}]}, vanished: n, live: [rel], suspect: null | {why: [files|bytes|vm_disk|disk], against, files: [before, now], bytes: [before, now], disks: [rel]}, confirmed: seq|null, server_id, complete: true}`.
     `suspect`: `files` = fewer than half and at least 1000 gone; `bytes` = less than half and at least 100 MB gone (`UB_FILES_LOST`).
     Times are epoch seconds; `source_time` is when the snapshots were made. `parts` = an app's or a VM's folders and its package, as `<share>/<path>`; `empty` = those
     that are empty in the source. `missed`: not readable that night — `from` names the state its content really comes from, null = it isn't there.
     `hidden` (newer records; missing = none): folders of a later disk or pool that lie under the name of a file (or link) on an earlier one — the file is in the
     state, as /mnt/user and the overlay show it, the folder is not (rsync alone would keep the folder and drop the file without a word).
+    `clamped` (newer records): files with a time XFS can't hold (1901-12-13 .. 2486-07-02), found the night after their first copy (sent for their time alone, the
+    disk holding the nearest time; at most `UB_FILES_CLAMP_MAX` 1000 and 200 000 bytes of names); the next fresh clone with the same rules takes each as it is
+    (rsync `H` + `P`) while the source has one name, the same size, mtime and ctime (to the ns) — never in a copy that goes on, is compared or is in doubt.
     `escaped`: bytes that are no text stand as `\#ooo`. **A dated folder counts only with a valid record** (`good` in `UB_FILES_JUDGE`, the one definition: the reader asks
     the same) whose `server_id` is ours or in the marker's `heir_of`; else it is `unclear`: never a base, never offered, never deleted.
     **Order is `seq`, never the name** (a night with a wrong clock). `.uso/neu.json`: `{v, phase: clone|copy, base, run, seq, started, copy_from, checkpoint, clean, tries, server_id}`.

@@ -84,6 +84,7 @@ FU_HELD=""; FU_HELD_V=""; FU_HELD_T=""; FU_HELD_SAID=""; FU_FAIL=""; FU_FAIL_V="
 FU_BASE=""; FU_SEQ=1; FU_STARTED=0; FU_TRIES=1; FU_COMPARE=""; FU_DOUBT=""; FU_STATE=""; FU_PRINT=""; FU_PKG=""; FU_BASES=""; FU_SOURCE_T=0
 FU_FILES=0; FU_BYTES=0; FU_BYTES_FROM=0; FU_MISSED='[]'; FU_VANISHED=0; FU_SUSPECT=null
 FU_MEANT=""                                                # 1: a folder of it is empty tonight and meant to be
+FU_RULES_SUM=""; FU_CLAMP_KEPT='[]'; FU_CLAMP_NEW='[]'; FU_CLAMP_N=0; FU_CLAMP_B=0   # files_clamped_keep, files_clamped_find
 declare -ga FU_HIDDEN=()                                   # folders behind a file of the same name on an earlier disk or pool: not copied (files_hidden)
 FU_LEFT=""; FU_LEFT_T=""; FO=""                            # an app or VM the user left out altogether: its (first) folder, why; files_out's answer
 FU_NEED=""                                                 # a unit that did not fit: the bytes it needs at most
@@ -1744,6 +1745,87 @@ files_times_kept() {
     while IFS= read -r -d '' x; do t="${x%% *}"; x="${x#* }"; [[ "${want[$x]:-}" != "$t" ]] || printf '%s\0' "$x"; done <"$FL_TMP/out" >"$FL_TMP/kept"
     return 0
 }
+# A TIME THE DISK CAN'T HOLD, night after night. XFS keeps 1901-12-13 to 2486-07-02; a file of 1601 (Windows' «no date») or of 2600
+# gets the nearest time there, and rsync sees a different time every night: it reads the file on both sides again and writes some of
+# its blocks anew (20 MB: 3.6 MB written each night, the clone's sharing lost). So such a file is noted in the state's record
+# (clamped: the rules it was made with, and per file its size and its times in the source) and the next clone takes it as it is:
+# hidden from rsync and protected in the copy (H and P) - only while the source holds the very same file (one name, the same size,
+# modification and change time, to the nanosecond: any write, chmod, chown or xattr changes the change time) and the rules are the
+# same, never in a copy that goes on or is compared. Found from the night after its first copy on: rsync names it then as sent for
+# its time alone (>f..t......), and the disk holds the nearest time
+UB_FILES_CLAMP_MAX="${UB_FILES_CLAMP_MAX:-1000}"           # so many are noted per state (more: compared again, nothing worse)
+# _fl_src_stat <list, NUL> <layer ...> -> «<links> <size> <mtime> <ctime> <name>», NUL after each: a plain file in the first layer that has the name
+_fl_src_stat() {
+    local list="$1" rel l s
+    shift
+    while IFS= read -r -d '' rel; do
+        for l in "$@"; do
+            [[ -e "$l$rel" || -L "$l$rel" ]] || continue
+            if [[ -f "$l$rel" && ! -L "$l$rel" ]] && s="$(stat --printf '%h %s %.9Y %.9Z' -- "$l$rel" 2>/dev/null)"; then printf '%s %s\0' "$s" "$rel"; fi
+            break
+        done
+    done <"$list"
+}
+# _fl_four <a line of _fl_src_stat> -> l sz mt ct p (the caller's): the name as it is, blanks at its end too
+_fl_four() { l="${1%% *}"; p="${1#* }"; sz="${p%% *}"; p="${p#* }"; mt="${p%% *}"; p="${p#* }"; ct="${p%% *}"; p="${p#* }"; }
+# _fl_rsync_items - _fl_rsync with --out-format='%i %n': of its items only those sent for their time alone, at most 20000 (a first copy names every file)
+_fl_rsync_items() {
+    local rc
+    _fl_rsync "$@" | LC_ALL=C awk '/^\*deleting / { next } /^[<>ch.*][fdLDS][^ ]{9} / { if (substr($0, 1, 11) == ">f..t......" && n++ < 20000) print; next } { print }'
+    rc="${PIPESTATUS[0]}"
+    return "$rc"
+}
+# files_clamped_keep - (a new clone, nothing to compare) what the base noted and the source still has as it was: H and P rules -> FU_CLAMP_KEPT, _N, _B
+files_clamped_keep() {
+    local p sz mt ct x l
+    local -A src=() dsk=()
+    FU_CLAMP_KEPT='[]'; FU_CLAMP_N=0; FU_CLAMP_B=0
+    [[ -n "$FU_BASE" ]] || return 0
+    jq -r --arg s "$FU_BASE" --arg r "$FU_RULES_SUM" --argjson max "$UB_FILES_CLAMP_MAX" '[.states[] | select(.state == $s) | .clamped | select(type == "object" and .rules == $r) | .files
+        | select(type == "array") | .[] | select(type == "object" and (.path | type == "string" and length > 0 and length < 1000 and (startswith("/") | not)
+          and (split("/") | all(. != "" and . != "." and . != "..")) and (test("[\u0000-\u001f\u007f]") | not))
+          and (.size | type == "number") and (.mtime | type == "string") and (.ctime | type == "string"))][0:$max][] | "\(.path)\t\(.size)\t\(.mtime)\t\(.ctime)"' <<<"$FU_U" >"$FL_TMP/ck" 2>/dev/null || return 0
+    [[ -s "$FL_TMP/ck" ]] || return 0
+    cut -f1 "$FL_TMP/ck" | tr '\n' '\0' >"$FL_TMP/ck.list"
+    _fl_src_stat "$FL_TMP/ck.list" "${FL_LAYERS[@]}" >"$FL_TMP/ck.src"
+    while IFS= read -r -d '' x; do _fl_four "$x"; [[ "$l" == 1 ]] && src[$p]="$sz $mt $ct"; done <"$FL_TMP/ck.src"
+    (( ${#src[@]} )) || return 0
+    files_job "checking $FU_KEY" _fl_times "$FL_NEU" "$FL_TMP/ck.list" || { files_failed compare "" "its copy could not be looked at"; return 1; }
+    while IFS= read -r -d '' x; do dsk[${x#* }]="${x%% *}"; done <"$FL_TMP/out"
+    : >"$FL_TMP/ck.kept"
+    while IFS=$'\t' read -r p sz mt ct; do
+        [[ "${src[$p]:-}" == "$sz $mt $ct" ]] && [[ "${dsk[$p]:-}" == "$UB_FILES_T_MIN" || "${dsk[$p]:-}" == "$UB_FILES_T_MAX" ]] || continue
+        printf -- 'H /%s\0P /%s\0' "$(files_lit "$p")" "$(files_lit "$p")" >>"$FL_TMP/rules"
+        jq -nc --arg p "$p" --argjson s "$sz" --arg m "$mt" --arg c "$ct" '{path: $p, size: $s, mtime: $m, ctime: $c}' >>"$FL_TMP/ck.kept"
+        FU_CLAMP_N=$((FU_CLAMP_N + 1)); FU_CLAMP_B=$((FU_CLAMP_B + sz))
+    done <"$FL_TMP/ck"
+    FU_CLAMP_KEPT="$(jq -sc . "$FL_TMP/ck.kept")"
+    (( FU_CLAMP_N == 0 )) || log "  ($FU_CLAMP_N file(s) with a time the disk can't hold, unchanged in the source: taken from the state $FU_BASE as they are)"
+    return 0
+}
+# files_clamped_find - after the copy (its output still in $FL_TMP/out): what was sent for its time alone and has the nearest time the disk holds -> FU_CLAMP_NEW
+files_clamped_find() {
+    local x p l sz mt ct
+    local -A src=() dsk=()
+    FU_CLAMP_NEW='[]'
+    : >"$FL_TMP/cf.list"
+    while IFS= read -r x; do files_unesc "${x:12}"; [[ "$FE" != *[[:cntrl:]]* ]] && printf '%s\0' "$FE" >>"$FL_TMP/cf.list"; done < <(grep -a '^>f\.\.t\.\.\.\.\.\. ' "$FL_TMP/out")
+    [[ -s "$FL_TMP/cf.list" ]] || return 0
+    _fl_src_stat "$FL_TMP/cf.list" "${FL_LAYERS[@]}" >"$FL_TMP/cf.src"
+    while IFS= read -r -d '' x; do
+        _fl_four "$x"
+        [[ "$l" == 1 && "${mt%.*}" =~ ^-?[0-9]+$ ]] && (( ${mt%.*} < UB_FILES_T_MIN || ${mt%.*} > UB_FILES_T_MAX )) && src[$p]="$sz $mt $ct"
+    done <"$FL_TMP/cf.src"
+    (( ${#src[@]} )) || return 0
+    files_job "checking $FU_KEY" _fl_times "$FL_NEU" "$FL_TMP/cf.list" || return 0          # only a note for the next night
+    while IFS= read -r -d '' x; do dsk[${x#* }]="${x%% *}"; done <"$FL_TMP/out"
+    FU_CLAMP_NEW="$(for p in "${!src[@]}"; do
+        [[ "${dsk[$p]:-}" == "$UB_FILES_T_MIN" || "${dsk[$p]:-}" == "$UB_FILES_T_MAX" ]] || continue
+        read -r sz mt ct <<<"${src[$p]}"
+        jq -nc --arg p "$p" --argjson s "$sz" --arg m "$mt" --arg c "$ct" '{path: $p, size: $s, mtime: $m, ctime: $c}'
+    done | jq -sc 'sort_by(.path)')"
+    return 0
+}
 files_src_ino() { local l; for l in "${FL_LAYERS[@]}"; do [[ -e "$l$1" || -L "$l$1" ]] && { stat -c '%d:%i' -- "$l$1" 2>/dev/null; return 0; }; done; return 0; }
 # _fl_linked <neu> <list, NUL> <output> - the list, and every further name in neu of the same files
 _fl_linked() {
@@ -1902,14 +1984,18 @@ files_commit() {
     printf '%s\n' "$FU_MISSED" >"$FL_TMP/missed.json"
     for x in "${FU_HIDDEN[@]}"; do files_esc "$x"; hid+=( "$FE" ); done
     files_json_list "${hid[@]}" >"$FL_TMP/hidden.json"
+    # the times the disk can't hold: what was taken as it was and what was found tonight, as many as fit
+    jq -nc --argjson k "$FU_CLAMP_KEPT" --argjson n "$FU_CLAMP_NEW" --arg r "$FU_RULES_SUM" --argjson max "$UB_FILES_CLAMP_MAX" \
+        '($k + $n | unique_by(.path)) as $f | if ($f | length) == 0 or $r == "" then null
+         else {rules: $r, files: (reduce $f[] as $x ([]; if length < $max and ([.[].path | length] | add // 0) + ($x.path | length) < 200000 then . + [$x] else . end))} end' >"$FL_TMP/clamped.json"
     jq -nc --arg state "$FU_STATE" --argjson seq "$FU_SEQ" --arg kind "$FU_KIND" --arg name "$FU_NAME" --argjson place "$FU_PLACE" --arg run "$TS" \
         --argjson started "$FU_STARTED" --argjson copy "$FL_COPY" --argjson finished "$(date +%s)" --argjson src "$FU_SOURCE_T" --arg engine "$UB_VERSION" \
         --argjson files "$FU_FILES" --argjson bytes "$FU_BYTES" --argjson parts "$(files_json_list "${FU_PARTS[@]}")" --argjson empty "$(files_json_list "${FU_EMPTY[@]}")" \
         --argjson bases "$bases" --slurpfile missed "$FL_TMP/missed.json" --argjson vanished "$FU_VANISHED" --argjson live "$(files_json_list "${FU_LIVE[@]}")" \
-        --slurpfile hidden "$FL_TMP/hidden.json" --argjson suspect "$FU_SUSPECT" --argjson conf "$conf" --arg base "$FU_BASE" --arg server "$FL_SERVER" \
+        --slurpfile hidden "$FL_TMP/hidden.json" --slurpfile clamped "$FL_TMP/clamped.json" --argjson suspect "$FU_SUSPECT" --argjson conf "$conf" --arg base "$FU_BASE" --arg server "$FL_SERVER" \
         '{v: 1, state: $state, seq: $seq, unit: {kind: $kind, name: $name, place: $place}, run: $run, started: $started, copy_from: $copy, finished: $finished,
           source_time: $src, engine: $engine, base: (if $base == "" then null else $base end), files: $files, bytes: $bytes, parts: $parts, empty: $empty, bases: $bases,
-          missed: $missed[0], hidden: $hidden[0], vanished: $vanished, live: $live, suspect: $suspect, confirmed: (if $conf == 0 then null else $conf end), server_id: $server, complete: true}' \
+          missed: $missed[0], hidden: $hidden[0], clamped: $clamped[0], vanished: $vanished, live: $live, suspect: $suspect, confirmed: (if $conf == 0 then null else $conf end), server_id: $server, complete: true}' \
         >"$FL_TMP/state.json" && [[ -s "$FL_TMP/state.json" ]] || { files_why record "" "the new state's record could not be made"; return 1; }
     # what _fl_scan and files_judge would not take back must not become a state
     (( $(stat -c %s -- "$FL_TMP/state.json") <= 1048576 )) && jq -e 'all(.missed[]; (.path | length) < 5000) and all(.hidden[]; length < 5000)' "$FL_TMP/state.json" >/dev/null \
@@ -2094,7 +2180,7 @@ files_pass() {
     local i
     for i in 1 2 3; do
         FL_PHASE="copy"
-        files_job "copying $FU_KEY" _fl_rsync "${FL_RS[@]}" "${FL_LAYERS[@]}" "$FL_NEU/"; FP_RC=$?
+        files_job "copying $FU_KEY" _fl_rsync_items "${FL_RS[@]}" '--out-format=%i %n' "${FL_LAYERS[@]}" "$FL_NEU/"; FP_RC=$?
         FL_PHASE=""
         grep -v '^@end ' "$FL_TMP/err" >>"${LOG_FILE:-/dev/null}"
         if (( FP_RC == 125 )) && [[ -n "$FL_WHY" ]]; then files_failed stopped; return 1; fi
@@ -2136,6 +2222,8 @@ files_unit_copy() {
     fi
     files_room_again || return 1
     if [[ -n "$ph" ]]; then files_continue || return 1; else files_clone || return 1; fi
+    FU_RULES_SUM="$(sha256sum <"$FL_TMP/rules")"; FU_RULES_SUM="${FU_RULES_SUM%% *}"
+    if [[ -z "$ph$FU_COMPARE$FU_DOUBT" ]]; then files_clamped_keep || return 1; fi
     # -xsr: the ACLs' second face (XFS shows root each ACL as a trusted.* xattr too) hidden on BOTH sides - with --delete-excluded a plain
     # «-x» counts for the sender only, and rsync takes the ACLs away again from the second night on (seen with 3.5.1)
     FL_RS=( -aHAX --numeric-ids --inplace --no-whole-file --sparse --delete --delete-excluded --modify-window=-1 '--filter=-xsr trusted.SGI_ACL_*'
@@ -2147,6 +2235,8 @@ files_unit_copy() {
         return 1
     fi
     files_stats || { files_why rsync "" "rsync's statistics could not be read"; files_keep; return 1; }
+    FU_FILES=$((FU_FILES + FU_CLAMP_N)); FU_BYTES=$((FU_BYTES + FU_CLAMP_B))       # taken as they were: rsync did not count them
+    files_clamped_find
     files_source_again || { files_keep; return 1; }
     if (( ${#FM_FILES[@]} + ${#FM_DIRS[@]} > ${#FU_HOLES[@]} )) && [[ "${SHARE_MOUNTED[$FU_NAME]:-}" != "live" ]]; then files_same || { files_keep; return 1; }; fi
     if (( ${#FM_FILES[@]} + ${#FM_DIRS[@]} + ${#FU_GONE[@]} > 0 )); then files_put_back || { files_keep; return 1; }; fi
@@ -2585,7 +2675,7 @@ files_unit() { # files_unit <kind> <name> <folder> - 0: a new state. 1: none. 2:
     FU_DIR="$(files_unit_dir "$1" "$2" "$3")"; FU_PATH="$FL_ROOT/$FU_DIR"; FL_NEU="$FU_PATH/.uso/neu"; FL_PHASE=""
     FU_PLACE=false; [[ "$1" == "share" && "$2" == "${DUMPS_SHARE:-}" ]] && FU_PLACE=true
     FU_HELD=""; FU_HELD_V=""; FU_HELD_T=""; FU_HELD_SAID=""; FU_FAIL=""; FU_FAIL_V=""; FU_FAIL_T=""; FU_STATE=""; FU_COMPARE=""; FU_LEFT=""; FU_LEFT_T=""
-    FU_MISSED='[]'; FU_VANISHED=0; FU_SUSPECT=null; FU_FILES=0; FU_BYTES=0; FU_NEED=""; FM_FILES=(); FM_DIRS=(); FU_GONE=(); FU_HOLES=(); FU_HIDDEN=()
+    FU_MISSED='[]'; FU_VANISHED=0; FU_SUSPECT=null; FU_FILES=0; FU_BYTES=0; FU_NEED=""; FM_FILES=(); FM_DIRS=(); FU_GONE=(); FU_HOLES=(); FU_HIDDEN=(); FU_CLAMP_KEPT='[]'; FU_CLAMP_NEW='[]'; FU_CLAMP_N=0; FU_CLAMP_B=0; FU_RULES_SUM=""
     array_stop_check "before $name: $FU_KEY"
     t0="$(date +%s)"
     ST_TGT_ID="$FL_ID"; ST_TGT_CUR="$FU_KEY"; ST_TGT_CUR_T="$t0"; status_write

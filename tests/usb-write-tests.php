@@ -2559,3 +2559,55 @@ function testUsbWriteHidden(): void
         [$r['result'], str_contains($look($r['state']), './deep/y ./deep/y/f ./x'), $w->record('Shares/Fotos', $r['state'])['hidden'] ?? null, in_array('target_files_hidden', $r['codes'], true)], $w->log);
     $w->close('usb write: a folder behind a file');
 }
+
+/** M5: a time XFS can't hold (1601, 2600) is not compared again every night: noted once, then taken from the state before while the source holds the very same file */
+function testUsbWriteClamped(): void
+{
+    if (($no = usbWriteNeeds()) !== '') {
+        check("usb write: times the disk can't hold - not run here ($no)", true);
+        return;
+    }
+    $w = new UsbWrite('clamped');
+    $w->src('head -c 8000000 /dev/urandom >win; touch -d "1601-01-01 UTC" win; echo far >far; touch -d "2600-01-01 UTC" far; echo n >norm; mkdir d; echo m >d/more');
+    if (trim($w->src('stat -c %Y win')) !== '-11644473600') {
+        check('usb write: times the disk can\'t hold - not run here (the test\'s folder can\'t hold them)', true);
+        $w->close('usb write: times the disk can\'t hold');
+        return;
+    }
+    $ext = fn (string $st) => trim($w->disk("xfs_io -r -c 'fiemap' Test/Shares/Fotos/$st/win | tail -n +2 | awk '{ print \$3 }' | xargs"));
+    $rec = fn (array $r) => $w->record('Shares/Fotos', $r['state']);
+    // the share to the last attribute but for the two times the disk can't hold (the diff compares contents: «.f..t» is the time alone)
+    $diff = fn (array $r) => trim((string) preg_replace('/^\.f\.\.t\.{6} (far|win)$/m', '', $w->diff("Shares/Fotos/{$r['state']}", 'maple/Fotos')));
+    $n1 = $w->night();
+    $n2 = $w->night();
+    same('usb write: a file of 1601 and one of 2600 - the night after their first copy they are noted (the disk holds the nearest time), the copy is the share', [
+        'ok', ['far', 'win'], 64, ''],
+        [$n2['result'], array_column($rec($n2)['clamped']['files'] ?? [], 'path'), strlen($rec($n2)['clamped']['rules'] ?? ''), $diff($n2)], $w->log);
+    $n3 = $w->night();
+    same('usb write: ... the third night they are taken from the state before as they are: not read again, not one block written anew, counted all the same; still noted', [
+        'ok', true, $ext($n2['state']), [4, 8000008], ['far', 'win'], ''],
+        [$n3['result'], str_contains($w->log, '2 file(s) with a time the disk can\'t hold, unchanged in the source'), $ext($n3['state']), [$rec($n3)['files'] ?? 0, $rec($n3)['bytes'] ?? 0],
+         array_column($rec($n3)['clamped']['files'] ?? [], 'path'), $diff($n3)], $w->log);
+    $old = $w->sums();
+    // a mode changed (the change time with it): read again, the state has the new mode; the other one is still taken as it was
+    $w->src('chmod 600 win');
+    $n4 = $w->night();
+    same('usb write: ... its mode changed in the source: compared again, the copy is the share, the other one taken as it was', ['ok', true, '600', ''],
+        [$n4['result'], str_contains($w->log, '1 file(s) with a time the disk can\'t hold'), trim($w->disk("stat -c %a Test/Shares/Fotos/{$n4['state']}/win")), $diff($n4)], $w->log);
+    // the same size, written anew and set back to 1601 by hand: never taken from the state before
+    $w->src('head -c 8000000 /dev/urandom >win; touch -d "1601-01-01 UTC" win; echo FAR >far; touch -d "2600-01-01 UTC" far');
+    $n5 = $w->night();
+    same('usb write: ... both written anew with the same size and set back to their old time: the new contents are in the copy', ['ok', ''],
+        [$n5['result'], $diff($n5)], $w->log);
+    // a rule changed since the state before: nothing is taken as it was that night
+    $w->src('echo x >skip.tmp');
+    $w->settings("[share \"Fotos\"]\nmode = kopia\nkopia_ignore = *.tmp\n");
+    $n6 = $w->night();
+    $l6 = $w->log;
+    $n7 = $w->night();
+    same('usb write: ... a new rule: the first night under it nothing is taken as it was, the next one again', ['ok', false, 'ok', true, ['far', 'win']],
+        [$n6['result'], str_contains($l6, 'unchanged in the source'), $n7['result'], str_contains($w->log, '2 file(s) with a time the disk can\'t hold'),
+         array_column($rec($n7)['clamped']['files'] ?? [], 'path')], $w->log);
+    $w->same('usb write: ... times the disk can\'t hold', $old);
+    $w->close('usb write: times the disk can\'t hold');
+}
