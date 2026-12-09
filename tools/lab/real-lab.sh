@@ -21,6 +21,11 @@
 # the engine's data folder per story under $LAB/data. Every pool command checks the pool's device is a file under
 # $LAB/img; rm only below $LAB/restore and $LAB/img.
 #
+# Deviations from a real «Back up now», each for the lab's isolation: UB_DATA is a fresh folder per story; Unraid's notify
+# is a stub writing $LAB/out/notify.log; the engine's staging folder is /run/uso-lab-stage; UB_SHARES_CFG is
+# $LAB/shares-cfg = Tower's share configs plus one per lab share (the lab's pools aren't Unraid's, so Unraid has no
+# config for their shares - without one the engine takes an emptied share for one deleted in Unraid, rule 2.69).
+#
 # Secrets: $LAB/secret (0700): s3.env (the gateway's keys, piped there), kopia.pw, vault.key, ui.env. They go into Kopia
 # only on stdin; never on a command line, never in a log of the lab.
 #
@@ -219,8 +224,15 @@ ENG=""; DATA=""
 eng() {         # eng <script> [args]: as the office's backupLaunch() starts it (atd: cwd /, stdin /dev/null)
     local script=$1; shift
     (cd / && env -i PATH=/usr/local/sbin:/usr/sbin:/sbin:/usr/local/bin:/usr/bin:/bin HOME=/root TERM=dumb \
-        UB_DATA="$DATA" UB_NOTIFY_BIN="$LAB/bin/notify" UB_STAGE=/run/uso-lab-stage \
+        UB_DATA="$DATA" UB_NOTIFY_BIN="$LAB/bin/notify" UB_STAGE=/run/uso-lab-stage UB_SHARES_CFG="$LAB/shares-cfg" \
         /bin/bash "$ENG/backup/$script" "$@" </dev/null)
+}
+shares_cfg() {  # Unraid's share configs as the engine reads them: Tower's own, and one for each lab share (a real share
+    local s      # has one; without it the engine's 2.69 rule takes an emptied share for one deleted in Unraid)
+    rm -rf --one-file-system "$LAB/shares-cfg.new"; mkdir -p "$LAB/shares-cfg.new"
+    cp -p /boot/config/shares/*.cfg "$LAB/shares-cfg.new/" 2>/dev/null
+    for s in "${SHARES[@]}"; do printf 'shareComment="real lab"\nshareUseCache="yes"\n' > "$LAB/shares-cfg.new/$s.cfg"; done
+    rm -rf --one-file-system "$LAB/shares-cfg"; mv "$LAB/shares-cfg.new" "$LAB/shares-cfg"
 }
 notify_stub() {  # Unraid's notify, replaced for the lab: what the engine would have told, in a file
     cat > "$LAB/bin/notify" <<EOF
@@ -419,7 +431,7 @@ clean() {
 case ${1:-} in
     run)
         guard_host; [[ -n ${2:-} && -n ${3:-} ]] || die "run <version> <story|all>"
-        mkdir -p "$LAB/out"; notify_stub; k_container
+        mkdir -p "$LAB/out"; notify_stub; shares_cfg; k_container
         if [[ $3 == all ]]; then for st in "${STORIES[@]}"; do story "$2" "$st"; done
         else story "$2" "$3"; fi
         OUT=$LAB/out; table ;;
@@ -429,7 +441,7 @@ case ${1:-} in
     plan)   # plan <version>: the fixture and the setup's plan only (to look at the decisions), then cleared
         guard_host; mkdir -p "$LAB/out/plan"; OUT=$LAB/out/plan; ENG=$LAB/eng/$2
         DATA=$LAB/data/plan-$(date +%H%M%S); mkdir -m 700 -p "$DATA"
-        pools_clear; fixture; eng setup.sh --plan > "$OUT/setup-plan.out" 2>&1
+        shares_cfg; pools_clear; fixture; eng setup.sh --plan > "$OUT/setup-plan.out" 2>&1
         cp "$DATA/state/setup-plan.json" "$OUT/"; decisions "$OUT/setup-plan.json" > "$OUT/decisions.json"; pools_clear ;;
     *) sed -n '2,12p' "$0"; exit 2 ;;
 esac
