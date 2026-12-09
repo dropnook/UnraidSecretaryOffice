@@ -185,9 +185,9 @@ on it, they belong in your password manager. This is the same way with example v
    template, then the first start. Then the VMs, first the disks, then the definition. Mr. Restori's rows have the commands.
    Never bring `appdata` back as a whole: the new folders of Kopia and the office are in there too.
 6. **Only now the backup.** Give Kopia its old path to read from again, with the same *Container Path* as before
-   (`/uso` ← `/mnt/addons/UnraidSecretaryOffice/snapshots`, *Read Only - Slave*). Then Mr. Backupsy → *Set up…*. Nothing
-   goes offsite there until you choose it. Choose it only for what is back here — otherwise its old copies age out — and
-   check that each app's folder goes along.
+   (`/uso` ← `/mnt/addons/UnraidSecretaryOffice/snapshots`, *Read Only - Slave*). Then Mr. Backupsy → *Set up…*. Choose
+   offsite only for what is back: whatever goes offsite before that loses its old copies over time. With a ZFS boot pool he
+   proposes the flash offsite himself.
 7. **What does not come back:** a share or VM with only local snapshots comes back empty. The section names them.
    ACLs and extended attributes aren't in Kopia. Did you set some yourself? Then set them again.
 

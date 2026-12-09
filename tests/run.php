@@ -17672,6 +17672,8 @@ globalThis.Office = { scope: () => T, t: T, el, fmt: { size: (b) => b + ' B', da
 const b = OFFICE_DESK_TESTS.backup;
 b.setup.draft = { 'flash|mode': 'tar' };
 b.setup.retire = false;          // «Set them to manual» unticked: not the office's «stays as it is» (ticked: tests/backuptiles.js T27)
+// a server whose first backup run came before these copies (no run known at all: every copy older, newserver-tests.php)
+b.setState({ first_run: Date.parse('2026-08-01T00:00:00Z') / 1000, first_run_all: true });
 const o = (x) => ({ state: 'orphan', source: 'root@kopia:/uso/x', ...x });
 const out = {};
 out.rows = [

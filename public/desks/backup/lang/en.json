@@ -630,7 +630,8 @@
   "setup.orphans.kind_flash": "Flash",
   "setup.orphans.gone_head": "No longer there",
   "setup.orphans.before_head": "Older than this server's first backup",
-  "setup.orphans.before_warn": "These copies were made before this server's first backup — by the old server, if you moved. They may be the only copies of what isn't back here yet. Delete only what you will never need again.",
+  "setup.orphans.before_head_kept": "Older than the oldest backup this server still knows",
+  "setup.orphans.before_warn": "Maybe from the old server, if you moved, and the only copies of what isn't back yet. Delete only what you will never need again.",
   "setup.orphans.offsite_head": "No longer offsite",
   "setup.orphans.offsite_warn": "The thing itself stays, and so do its local backups. Only its older snapshots offsite are deleted — afterwards there is no copy of it offsite any more.",
   "setup.orphans.snapshots": {

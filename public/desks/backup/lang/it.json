@@ -636,7 +636,8 @@
   "setup.orphans.kind_flash": "Unità flash",
   "setup.orphans.gone_head": "Non c'è più",
   "setup.orphans.before_head": "Più vecchie del primo backup di questo server",
-  "setup.orphans.before_warn": "Queste copie sono più vecchie del primo backup di questo server — del vecchio server, se hai traslocato. Forse sono le uniche copie di ciò che qui non è ancora tornato. Elimina solo ciò che non ti servirà mai più.",
+  "setup.orphans.before_head_kept": "Più vecchie del backup più vecchio che questo server conosce ancora",
+  "setup.orphans.before_warn": "Forse del vecchio server, se hai traslocato, e le uniche copie di ciò che non è ancora tornato. Elimina solo ciò che non ti servirà mai più.",
   "setup.orphans.offsite_head": "Non più fuori sede",
   "setup.orphans.offsite_warn": "La cosa stessa resta, e restano anche i suoi backup locali. Vengono eliminati solo i suoi stati più vecchi fuori sede — dopo non ce n'è più nessuna copia fuori sede.",
   "setup.orphans.snapshots": {

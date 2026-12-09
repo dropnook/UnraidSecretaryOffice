@@ -529,9 +529,9 @@ function testNewServerPage(): void
         check('new server page: the order - shares, the place, the office, the data, only then the backup', $pos('2. Docker') < $pos('e) Fetch') && $pos('e) Fetch') < $pos('4. Install the office') && $pos('4. Install the office') < $pos('5. Bring') && $pos('5. Bring') < $pos('6. Only now'));
         check('new server page: plain HTTP to the storage is on the storage line, with the KopiaUI\'s tick; not otherwise',
             $has('http', 'Use HTTP connection (insecure)') && !$has('old', 'Use HTTP connection'));
-        check('new server page: step 6 says only what is so - nothing offsite until chosen, only for what is back, each app\'s folder along',
-            $has('old', 'Nothing goes offsite there until you choose it. Choose it only for what is back here') && $has('old', "check that each app's folder goes along")
-            && !$has('old', 'He proposes'));
+        check('new server page: step 6 says only what is so - offsite only for what is back, the flash on a ZFS boot pool proposed offsite; no «nothing goes offsite until chosen»',
+            $has('old', 'Choose offsite only for what is back: whatever goes offsite before that loses its old copies over time.') && $has('old', 'With a ZFS boot pool he proposes the flash offsite himself.')
+            && !$has('old', 'Nothing goes offsite') && !$has('old', 'He proposes'));
         check('new server page: what goes wrong is folded, the straight way isn\'t', (bool) preg_grep('/^> .*non-empty directory/', $en['old']['move']) && !preg_grep('/^> .*Connect To Repository/', $en['old']['move']));
     }
     // on paper: every fold of a guide open, no command cut off
@@ -739,8 +739,11 @@ function testNewServerSetup(): void
     $line = fn (string $run, int $started, string $result = 'ok') => json_encode(['run' => $run, 'started' => $started, 'finished' => $started + 60, 'result' => $result]);
     file_put_contents("$tmp/h.jsonl", implode("\n", [$line('20261209-0517', 300), $line('20261209-0505', 200), json_encode(['result' => 'skipped', 'time' => 100]), $line('20261210-0300', 900)]) . "\n");
     file_put_contents("$tmp/full.jsonl", str_repeat($line('20261209-0517', 300) . "\n", 200));
-    same('first run: the oldest run of a history that goes back that far; a skipped attempt never counts; a full one or none: not known',
-        [200, null, null], [backupFirstRun("$tmp/h.jsonl"), backupFirstRun("$tmp/full.jsonl"), backupFirstRun("$tmp/none.jsonl")]);
+    // the second review (N2): a full history still names its oldest run (only «all» says it may not be the first); no run
+    // yet is null — the page counts every copy older then, never as this server's own
+    $first = function (string $f): array { $all = true; return [backupFirstRun($f, $all), $all]; };
+    same('first run: the oldest run of the history, a skipped attempt never counts; a full history its oldest kept (not all); none: null',
+        [[200, true], [300, false], [null, true]], [$first("$tmp/h.jsonl"), $first("$tmp/full.jsonl"), $first("$tmp/none.jsonl")]);
     check('first run: the lines the engine keeps are the agent\'s (UB_HISTORY_MAX)', str_contains((string) file_get_contents(OFFICE_DIR . '/backup/lib/common.sh'), 'UB_HISTORY_MAX=' . BACKUP_HISTORY_KEPT . "\n"));
     $node = testsNode();
     if ($node === '') {
@@ -751,19 +754,19 @@ function testNewServerSetup(): void
     $sh = fn (string $name, array $more = []) => $more + ['name' => $name, 'exists' => true, 'why' => 'previous', 'method' => 'snap', 'gb' => 1, 'folders' => [], 'waiting' => [], 'notes' => [], 'children' => []];
     $ct = fn (string $name, array $binds, string $why = 'writes') => ['name' => $name, 'image' => "some/$name", 'why' => $why, 'previous' => true, 'running' => true, 'media' => '', 'kopia' => false, 'volumes' => [],
         'binds' => array_map(fn ($b) => ['share' => explode('/', $b, 2)[0], 'path' => explode('/', $b, 2)[1] ?? '', 'rw' => true], $binds)];
-    $src = fn (string $kind, string $name, string $path, string $newest = '2026-12-08T02:14:07Z') => ['state' => 'orphan', 'source' => "root@kopia:/uso/$path", 'path' => "/uso/$path",
+    $src = fn (string $kind, string $name, string $path, string $newest = '2026-12-08T02:14:07.512839104Z') => ['state' => 'orphan', 'source' => "root@kopia:/uso/$path", 'path' => "/uso/$path",
         'kind' => $kind, 'name' => $name, 'why' => 'not_offsite', 'snapshots' => 3, 'bytes' => 10, 'newest' => $newest];
     // a server set up with two apps in appdata (no home by three apps): one with a source of its package alone, one local;
     // Unraid names appdata the place for app configs (app_share) — what the reverted change 2 made a home
     $saved = ['kopia|enabled' => 'yes', 'kopia|container' => 'kopia', 'general|dumps_share' => 'UnraidSecretaryOffice', 'flash|mode' => 'tar', 'zfs|retention' => '7 4 3',
         'docker|known' => ['db', 'web'], 'docker|no_stop' => [], 'docker|skip' => [], 'share|appdata|mode' => 'snapshot', 'share|appdata|kopia_ignore' => [],
-        'share|UnraidSecretaryOffice|mode' => 'kopia', 'share|UnraidSecretaryOffice|kopia_ignore' => [], 'app|db|kopia' => 'yes'];
+        'share|Media|mode' => 'snapshot', 'share|Media|kopia_ignore' => [], 'share|UnraidSecretaryOffice|mode' => 'kopia', 'share|UnraidSecretaryOffice|kopia_ignore' => [], 'app|db|kopia' => 'yes'];
     $plan = ['time' => 1000, 'have_settings' => true, 'mount_root' => '/mnt/addons/UnraidSecretaryOffice/snapshots', 'P' => $saved, 'O' => $saved,
-        'shares' => [$sh('appdata', ['app_share' => ['docker'], 'folders' => [['dir' => 'db', 'container' => 'db'], ['dir' => 'web', 'container' => 'web']]]), $sh('UnraidSecretaryOffice')],
-        'containers' => [$ct('db', ['appdata/db']), $ct('web', ['appdata/web'])], 'vms' => [],
+        'shares' => [$sh('appdata', ['app_share' => ['docker'], 'folders' => [['dir' => 'db', 'container' => 'db'], ['dir' => 'web', 'container' => 'web']]]), $sh('Media'), $sh('UnraidSecretaryOffice')],
+        'containers' => [$ct('db', ['appdata/db', 'Media/movies']), $ct('web', ['appdata/web', 'Media/movies'])], 'vms' => [],
         'databases' => [], 'nextcloud' => [], 'missing_databases' => [], 'bases' => [['name' => 'cache', 'fs' => 'zfs', 'kind' => 'pool']], 'flash' => ['dataset' => '', 'fs' => 'vfat'],
         'kopia' => ['container' => 'kopia', 'candidates' => ['kopia'], 'problem' => null, 'identity' => 'root@kopia', 'mappings' => [],
-                    'sources' => [$src('app', 'web', '.apps/web'), $src('share', 'appdata', 'appdata', '2026-12-10T03:00:00Z')]]];
+                    'sources' => [$src('app', 'web', '.apps/web'), $src('share', 'appdata', 'appdata', '2026-12-10T03:00:00.512839104Z')]]];
     // a new server, the tester's: nothing set up, both apps back, Kopia connected to the old repository
     $fresh = $plan;
     $fresh['have_settings'] = false;
@@ -793,25 +796,36 @@ b.setupDraftFromPlan();
 out.mine = b.setupSplit().mine;
 out.setFolder = S.draft['app|db|folder'] ?? [];
 out.setShare = S.draft['share|appdata|mode'];
+// … «local + offsite» at its local app: appdata's box (Unraid's place for app configs) held, Media's not (N1: never offsite unasked)
+const web = () => S.model.apps.find((a) => a.name === 'web');
+b.levelPick('app:ct:web', null, null, 'appdata').children.find((x) => x.textContent === 'setup.level.2').onclick();
+out.setRaised = [b.depTicked(web(), 'appdata', S.plan), b.depTicked(web(), 'Media', S.plan), S.draft['share|appdata|mode'], S.draft['share|Media|mode']];
 // the tester's new server: the app at «local», its box «also back up appdata» shown ticked (appdata goes as far)
 S.plan = read(4);
 b.setupDraftFromPlan();
-out.before = [S.levels['app:ct:db'], b.depTicked(db(), 'appdata', S.plan)];
+out.before = [S.levels['app:ct:db'], b.depTicked(db(), 'appdata', S.plan), b.depTicked(db(), 'Media', S.plan)];
 const pick = b.levelPick('app:ct:db', null, null, 'appdata');
 pick.children.find((x) => x.textContent === 'setup.level.2').onclick();
-out.after = [S.levels['app:ct:db'], b.depTicked(db(), 'appdata', S.plan), S.draft['share|appdata|mode'], S.draft['app|db|kopia'] ?? null];
+out.after = [S.levels['app:ct:db'], b.depTicked(db(), 'appdata', S.plan), S.draft['share|appdata|mode'], S.draft['app|db|kopia'] ?? null,
+  b.depTicked(db(), 'Media', S.plan), S.draft['share|Media|mode']];
 // a source the draft sends offsite again is never old, nor offered for deleting; set back, it is
 out.old = b.oldSources(S.plan).map((o) => o.name);
 out.offered = b.orphansOffered(b.oldSources(S.plan));
 // the delete dialog after the first Apply: copies older than this server's first run apart, said plainly
 S.plan.have_settings = true;
-b.setState({ first_run: Date.parse('2026-12-09T05:05:00Z') / 1000 });
-const gone = { state: 'orphan', source: 'root@kopia:/uso/old', path: '/uso/old', kind: 'share', name: 'old', why: 'gone', snapshots: 1, bytes: 1, newest: '2026-12-10T03:00:00Z' };
-b.orphansPick({ started: 1, sources: [...S.plan.kopia.sources.map((o) => ({ ...o })), gone] });
-out.dialog = dialog.body.children.map((n) => (n.className === 'bk-orphans-list' ? 'list:' + n.children.map((l) => l.title).join(',') : n.className + ':' + n.textContent.split(' ')[0]));
-b.setState({ first_run: null });
-b.orphansPick({ started: 2, sources: S.plan.kopia.sources.map((o) => ({ ...o })) });
-out.dialogUnknown = dialog.body.children.map((n) => n.className + ':' + n.textContent.split(' ')[0]);
+// Kopia's times carry nanoseconds: a browser that parses only milliseconds (as kopiaWhen() expects) must still sort them
+const parse = Date.parse;
+Date.parse = (x) => (/\.\d{4,}/.test(String(x)) ? NaN : parse(x));
+const first = Date.parse('2026-12-09T05:05:00Z') / 1000;
+const gone = { state: 'orphan', source: 'root@kopia:/uso/old', path: '/uso/old', kind: 'share', name: 'old', why: 'gone', snapshots: 1, bytes: 1, newest: '2026-12-10T03:00:00.123456789Z' };
+const lines = () => dialog.body.children.map((n) => (n.className === 'bk-orphans-list' ? 'list:' + n.children.map((l) => l.title).join(',') : n.className + ':' + n.textContent.split(' ')[0]));
+const pickWith = (st, n) => { b.setState(st); b.orphansPick({ started: n, sources: [...S.plan.kopia.sources.map((o) => ({ ...o })), { ...gone }] }); return lines(); };
+out.dialog = pickWith({ first_run: first, first_run_all: true }, 1);
+// no run of this server yet (the first Apply made, the first run not ended): every copy older, warned
+out.dialogNone = pickWith({ first_run: null, first_run_all: true }, 2);
+// a history longer than the engine keeps: older than its oldest run kept, said so; a newer one as before
+out.dialogKept = pickWith({ first_run: first, first_run_all: false }, 3);
+Date.parse = parse;
 // an app's own source without a folder: its package goes offsite, never «offsite» as if its data did
 out.chips = [b.itemChip({ kind: 'app', name: 'db', folders: [], last: { ok: true, time: 5 } }), b.itemChip({ kind: 'app', name: 'db', folders: ['appdata/db'], last: { ok: true, time: 5 } }),
   b.itemChip({ kind: 'app', name: 'db', folders: [], last: null }), b.itemChip({ kind: 'vm', name: 'v', folders: [], last: { ok: true, time: 5 } })].map((c) => [c.textContent, c.title]);
@@ -826,15 +840,23 @@ JS);
         return;
     }
     same('set up with two apps in appdata: opened, no proposal of mine - no folder line for the app, appdata as it was', [[], [], 'snapshot'], [$r['mine'], $r['setFolder'], $r['setShare']]);
-    same('«local + offsite» at an app: the box «also back up appdata» it showed ticked stays ticked, appdata follows it offsite',
-        [[1, true], [2, true, 'kopia', 'yes']], [$r['before'], $r['after']]);
+    same('«local + offsite» at an app: the box «also back up appdata» it showed ticked stays ticked, appdata follows it offsite; Media\'s box (ticked at «local») does not, Media stays local',
+        [[1, true, true], [2, true, 'kopia', 'yes', false, 'snapshot']], [$r['before'], $r['after']]);
+    same('set up: «local + offsite» at its local app holds only appdata\'s box (Unraid\'s place for app configs), never Media\'s: Media stays local',
+        [true, false, 'kopia', 'snapshot'], $r['setRaised']);
     same('old sources: appdata offsite again (taken over) is never old; the app web left local is; no deleting before this server\'s first Apply',
         [['web'], false], [$r['old'], $r['offered']]);
     same('delete dialog: a copy older than this server\'s first run apart, said plainly first; a newer one as before; appdata offsite again not at all',
         ['p:setup.orphans.intro', 'bk-orphans-head:setup.orphans.before_head', 'callout warn:setup.orphans.before_warn', 'list:root@kopia:/uso/.apps/web',
          'bk-orphans-head:setup.orphans.gone_head', 'list:root@kopia:/uso/old', 'callout warn:setup.orphans.warn'],
         array_values(array_map(fn ($x) => str_starts_with($x, ':') ? 'p' . $x : $x, $r['dialog'])));
-    check('delete dialog: … the first run not known (a long history): no such part', !preg_grep('/before_head/', $r['dialogUnknown']), json_encode($r['dialogUnknown']));
+    $p = fn (array $l) => array_values(array_map(fn ($x) => str_starts_with($x, ':') ? 'p' . $x : $x, $l));
+    same('delete dialog: no run of this server yet - every copy older, apart and warned (never as this server\'s own)',
+        ['p:setup.orphans.intro', 'bk-orphans-head:setup.orphans.before_head', 'callout warn:setup.orphans.before_warn', 'list:root@kopia:/uso/.apps/web,root@kopia:/uso/old',
+         'callout warn:setup.orphans.warn'], $p($r['dialogNone']));
+    same('delete dialog: a history longer than kept - older than its oldest run kept, apart and said so; a newer one as before',
+        ['p:setup.orphans.intro', 'bk-orphans-head:setup.orphans.before_head_kept', 'callout warn:setup.orphans.before_warn', 'list:root@kopia:/uso/.apps/web',
+         'bk-orphans-head:setup.orphans.gone_head', 'list:root@kopia:/uso/old', 'callout warn:setup.orphans.warn'], $p($r['dialogKept']));
     same('item chip: an app\'s own source without a folder is «package offsite»; with one, or a VM, «offsite»',
         [['item.chip_pkg {"when":"now"}', 'item.chip_hint_pkg {"path":".apps/db"}'], ['item.chip {"when":"now"}', 'item.chip_hint {"path":".apps/db"}'],
          ['item.chip_never_pkg', 'item.chip_hint_pkg {"path":".apps/db"}'], ['item.chip {"when":"now"}', 'item.chip_hint {"path":".vms/v"}']], $r['chips']);

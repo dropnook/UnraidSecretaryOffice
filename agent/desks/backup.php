@@ -391,6 +391,8 @@ function backupScan(): array
 
     $logs = backupLogs();
     $history = backupHistory($logs, $running ? ($status['run'] ?? null) : null, $skips);
+    $firstAll = true;
+    $firstRun = backupFirstRun("$data/state/history.jsonl", $firstAll);
 
     $state += [
         'version'    => $about['version'] ?? null,
@@ -411,7 +413,8 @@ function backupScan(): array
         // a run the array stop ended leaves what it stopped noted for the next run (engine 2.24)
         'left'       => !$running && ($status['result'] ?? '') === 'aborted' && ($status['message'] ?? '') === 'array_stopping' ? backupPaused($data) : null,
         'history'    => $history,
-        'first_run'  => backupFirstRun("$data/state/history.jsonl"),
+        'first_run'  => $firstRun,
+        'first_run_all' => $firstAll,
         'skips'      => $skips,
         // a backup waits for a live fetch of Jack Streamer (jack-live.php: the backup's hold is held only while it waits)
         'live_wait'  => function_exists('jackLiveHolds') && jackLiveHolds('backup'),
@@ -1338,16 +1341,16 @@ function backupKopiaLastWord(string $file): ?string
  * the lock was busy (engine 2.20) are no runs: they go to $skips (newest first).
  */
 /**
- * When this server's first backup run started — known only while history.jsonl still has every line (the engine keeps the
- * last UB_HISTORY_MAX = 200): older Kopia copies than that are another server's, e.g. the old one's before a move (the
- * delete dialog of old sources says so, desk.js orphansPick()). Null: no run yet, or the history doesn't go back that far.
+ * When the oldest backup run history.jsonl knows started (a skipped attempt is no run): older Kopia copies than that may be
+ * another server's, e.g. the old one's before a move (the delete dialog of old sources says so, desk.js orphansPick()).
+ * $all: the history still has every line (fewer than the engine's UB_HISTORY_MAX = 200), so that run is this server's first;
+ * else it is only the oldest one kept. Null: no run of this server yet (between the first Apply and the end of the first run)
+ * — every copy is then older (the second review, N2: the dialog lost its warning exactly then).
  */
-function backupFirstRun(string $file): ?int
+function backupFirstRun(string $file, bool &$all = false): ?int
 {
     $lines = @file($file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [];
-    if (count($lines) >= BACKUP_HISTORY_KEPT) {
-        return null;
-    }
+    $all = count($lines) < BACKUP_HISTORY_KEPT;
     $first = null;
     foreach ($lines as $line) {
         $j = json_decode($line, true);

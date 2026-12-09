@@ -636,7 +636,8 @@
   "setup.orphans.kind_flash": "Flash",
   "setup.orphans.gone_head": "N'existe plus",
   "setup.orphans.before_head": "Plus anciennes que la première sauvegarde de ce serveur",
-  "setup.orphans.before_warn": "Ces copies sont plus anciennes que la première sauvegarde de ce serveur — celles de l'ancien serveur, si tu as déménagé. Ce sont peut-être les seules copies de ce qui n'est pas encore revenu ici. Ne supprime que ce dont tu n'auras plus jamais besoin.",
+  "setup.orphans.before_head_kept": "Plus anciennes que la plus ancienne sauvegarde que ce serveur connaît encore",
+  "setup.orphans.before_warn": "Peut-être celles de l'ancien serveur, si tu as déménagé, et les seules copies de ce qui n'est pas encore revenu. Ne supprime que ce dont tu n'auras plus jamais besoin.",
   "setup.orphans.offsite_head": "Plus hors site",
   "setup.orphans.offsite_warn": "La chose elle-même reste, et ses sauvegardes locales aussi. Seuls ses états plus anciens hors site sont supprimés — ensuite il n'en existe plus aucune copie hors site.",
   "setup.orphans.snapshots": {

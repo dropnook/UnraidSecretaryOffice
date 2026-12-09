@@ -5786,16 +5786,20 @@ const depTicked = (a, share, plan) => {
 };
 
 /**
- * An app raised to a higher level: a «… mitsichern» box shown ticked without a click (depTicked(): its share already went as
- * far as the app) becomes the user's tick, so the share follows the app (2026-12-09, the restore tester: «local + offsite»
- * at an app whose folder lies in appdata took the box away, and the app's folder went offsite nowhere — only its package)
+ * An app raised to a higher level: the «… mitsichern» box of the share Unraid names for app configs (the plan's app_share
+ * ["docker"], appdata) shown ticked without a click (depTicked(): it already went as far as the app) becomes the user's
+ * tick, so the app's config folder follows the app (2026-12-09, the restore tester: «local + offsite» at an app whose folder
+ * lies in appdata took the box away, and the app's folder went offsite nowhere — only its package). Every other share's box
+ * (media, photos …) goes as before: unticked at the higher level, the share stays where it is — never offsite unasked (the
+ * second review, N1: Media followed Plex offsite and continued the old server's source).
  */
+const appConfigShare = (plan, share) => ((plan && plan.shares) || []).some((x) => x.name === share && Array.isArray(x.app_share) && x.app_share.includes('docker'));
 function depsHold(key) {
   const a = key.startsWith('app:') && setup.model ? setup.model.apps.find((x) => 'app:' + x.id === key) : null;
   if (!a) return;
   a.deps.forEach((d) => {
     const k = `${a.id}|${d.share}`;
-    if (!setup.deps.has(k) && depTicked(a, d.share, setup.plan)) setup.deps.add(k);
+    if (appConfigShare(setup.plan, d.share) && !setup.deps.has(k) && depTicked(a, d.share, setup.plan)) setup.deps.add(k);
   });
 }
 
@@ -6926,9 +6930,11 @@ function setupItems(plan) {
   return wrap;
 }
 
+/** Kopia's time (nanoseconds) in milliseconds, NaN when there is none */
+const kopiaMs = (t) => Date.parse(String(t || '').replace(/(\.\d{3})\d+/, '$1'));      // Kopia's nanoseconds: milliseconds for every browser
 /** Kopia's start time (nanoseconds) as the page's date, or «–» */
 function kopiaWhen(t) {
-  const at = Date.parse(String(t || '').replace(/(\.\d{3})\d+/, '$1'));      // Kopia's nanoseconds: milliseconds for every browser
+  const at = kopiaMs(t);
   return isNaN(at) ? '–' : fmt.date(Math.round(at / 1000));
 }
 const OLD_KINDS = ['share', 'app', 'vm', 'flash'];
@@ -7057,10 +7063,13 @@ function orphansPick(o) {
     d.buttons[1].textContent = T('setup.orphans.go', { n: ticked.size });
     d.buttons[1].disabled = !ticked.size || !Office.agent.running;
   };
-  // newest copy older than this server's first backup run (state.first_run, while its history goes back that far): the old
-  // server's copies — maybe the only ones of what isn't back here yet (the review of 2026-12-09, L6): apart, said plainly
-  const first = state && Number.isInteger(state.first_run) ? state.first_run : null;
-  const before = (x) => first !== null && !!x.newest && Date.parse(x.newest) / 1000 < first;
+  // newest copy older than this server's first backup run (state.first_run): the old server's copies — maybe the only ones
+  // of what isn't back here yet (the review of 2026-12-09, L6): apart, said plainly. In doubt older, never this server's
+  // own (the second review, N2): no run here yet (or an agent that doesn't say) → every copy; a copy without a time too;
+  // a history longer than the engine keeps (first_run_all false) → older than its oldest run kept, said so
+  const first = state && Number.isInteger(state.first_run) ? state.first_run : Infinity;
+  const before = (x) => { const at = kopiaMs(x.newest); return isNaN(at) || at / 1000 < first; };
+  const beforeHead = state && state.first_run_all === false && first !== Infinity ? 'setup.orphans.before_head_kept' : 'setup.orphans.before_head';
   const part = (why, head, warn) => {
     const xs = o.sources.filter((x) => (why === 'before' ? before(x) : !before(x) && (x.why || 'gone') === why));
     if (!xs.length) return;
@@ -7076,7 +7085,7 @@ function orphansPick(o) {
     });
     box.appendChild(list);
   };
-  part('before', 'setup.orphans.before_head', 'setup.orphans.before_warn');
+  part('before', beforeHead, 'setup.orphans.before_warn');
   part('gone', 'setup.orphans.gone_head', '');
   part('not_offsite', 'setup.orphans.offsite_head', 'setup.orphans.offsite_warn');
   box.appendChild(el('p', 'callout warn', T('setup.orphans.warn')));

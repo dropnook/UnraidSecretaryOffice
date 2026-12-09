@@ -636,7 +636,8 @@
   "setup.orphans.kind_flash": "Flash",
   "setup.orphans.gone_head": "Ya no existe",
   "setup.orphans.before_head": "Más antiguas que la primera copia de este servidor",
-  "setup.orphans.before_warn": "Estas copias son más antiguas que la primera copia de este servidor — del servidor anterior, si te has mudado. Quizá sean las únicas copias de lo que aún no ha vuelto aquí. Borra solo lo que no vayas a necesitar nunca más.",
+  "setup.orphans.before_head_kept": "Más antiguas que la copia más antigua que este servidor aún conoce",
+  "setup.orphans.before_warn": "Quizá del servidor anterior, si te has mudado, y las únicas copias de lo que aún no ha vuelto. Borra solo lo que no vayas a necesitar nunca más.",
   "setup.orphans.offsite_head": "Ya no fuera de casa",
   "setup.orphans.offsite_warn": "La cosa en sí se queda, y sus copias locales también. Solo se borran sus estados más antiguos fuera de casa — después ya no hay ninguna copia de ella fuera de casa.",
   "setup.orphans.snapshots": {
