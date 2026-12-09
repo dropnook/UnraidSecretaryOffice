@@ -1307,6 +1307,7 @@ files_had() { jq -r --arg p "$1" 'if (.parts // [] | index([$p])) == null then "
 files_out() {
     local mp there="" full=""
     FO=""
+    [[ -n "${SHARE_MOUNTED[$1]:-}" ]] || ! in_list "$1" "${PLAN_MOUNT[@]}" || return 1        # it should be mounted and isn't: nobody knows what lies there (files_mounted holds)
     while IFS= read -r mp; do
         [[ -n "$mp" && -d "$mp/$2" && ! -L "$mp/$2" ]] || continue
         there=1; files_empty "$mp/$2" || full=1

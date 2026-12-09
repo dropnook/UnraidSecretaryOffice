@@ -646,3 +646,30 @@ function testUsbPartsOffMeanwhile(): void
     $f->sh("zpool import -d {$f->t} -o cachefile=none \$ELM");
     $f->close('usb parts: off meanwhile');
 }
+
+/** An accepted part with new files at its place, and its share can't be mounted one night: nobody sees what lies there - the app waits, no state without them */
+function testUsbPartsNotMounted(): void
+{
+    if (($no = UsbParts::needs()) !== '') {
+        check("usb parts: not mounted - not run here ($no)", true);
+        return;
+    }
+    $f = new UsbParts('nomount', "[share \"Fotos\"]\nmode = snapshot\n[share \"appdata\"]\nmode = snapshot\n[app \"duo\"]\nkopia = yes\nfolder = appdata/duo\nfolder = Fotos/pics\n");
+    $has = fn () => preg_replace('# ?UnraidSecretaryOffice/backup/\S+#', '', $f->has('Apps/duo'));
+    $f->sh("zfs create \$OAK/Fotos && zfs create {$f->enc()} \$OAK/Fotos/pics && zfs create \$OAK/appdata && mkdir \$M/oak/appdata/duo && cd \$M/oak && for i in 1 2 3 4 5 6; do echo \$i >appdata/duo/c\$i; done; echo f >Fotos/f; echo p >Fotos/pics/p");
+    $f->night();
+    $f->sh('zfs unmount $OAK/Fotos/pics && zfs unload-key $OAK/Fotos/pics');
+    $f->night();
+    $held = $f->last('Apps/duo')[0] ?? null;
+    $ok = $f->click('--part-accept=' . $f->key("{$f->oak}/Fotos/pics"))['ok'] ?? null;
+    $f->sh('echo n >$M/oak/Fotos/pics/new');
+    $f->night(2);
+    $want = 'Fotos/pics/new appdata/duo/c1 appdata/duo/c2 appdata/duo/c3 appdata/duo/c4 appdata/duo/c5 appdata/duo/c6';
+    same('usb parts: a locked part accepted, new files at its place - copied', ['held', true, 'ok', $want], [$held, $ok, $f->last('Apps/duo')[0] ?? null, $has()], $f->out);
+    $was = $f->states('Apps/duo');
+    file_put_contents("{$f->t}/nomount", "{$f->oak}/Fotos@");
+    $f->night(2);
+    same('usb parts: ... the share can\'t be mounted for two nights: the app waits, its states stay', [['held', 'not_mounted', 'Fotos'], $was, $want], [$f->last('Apps/duo'), $f->states('Apps/duo'), $has()], $f->out);
+    unlink("{$f->t}/nomount");
+    $f->close('usb parts: not mounted');
+}
