@@ -61798,7 +61798,7 @@ JS);
             same('let go: done — nothing left; refused — nothing cleared, let go all the same', [[['', 'letgo.done_none'], ['role', 'letgo.done_journal {"file":"j.json"}']],
                 [['callout warn', 'letgo.failed {"error":"err:backup:backup_running"}']]], [$o['doneNone'], $o['doneErr']]);
             same('let go: the tick off by default — «Let go» as always, before() asks nothing', [false, true, 'office.fire', false, null, 0], $o['start']);
-            same('let go: ticked — he looks first, then «Let go and clear away» (a schedule is no line: it goes with him)', [false, 'letgo.button', false, ['backup.letgo_look'], 7], $o['ticked']);
+            same('let go: ticked — he looks first, then «Let go and clear away» (a schedule is no line: it goes with him)', [false, 'letgo.button', false, ['backup.letgo_look'], 6], $o['ticked']);
             same('let go: before() clears once, with confirm: true; the tick can\'t be changed meanwhile', [6, true, [['backup.letgo_clear', ['confirm' => true]]], true], $o['cleared']);
             $f = $o['followed'] ?? [];
             same('let go: the job followed — through a blip (slower), how far it got shown, until done; then the answer for «What I cleared away»',

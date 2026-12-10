@@ -751,15 +751,15 @@ function officeAsidesLetGo(?callable $launch = null): array
 
 /**
  * A let-go's background job alone at a time (two sweeps may each start one): its lock in RAM (RUN_DIR/letgo-<name>.lock),
- * held until the job ends; null when another holds it. $dir: the tests'.
+ * held until the job ends; null when another holds it. $runDir: the tests'.
  *
  * @return resource|null
  */
-function officeLetGoLock(string $name, ?string $dir = null)
+function officeLetGoLock(string $name, ?string $runDir = null)
 {
-    $dir ??= RUN_DIR;
-    @mkdir($dir, 0700, true);
-    $h = @fopen("$dir/letgo-$name.lock", 'c');
+    $runDir ??= RUN_DIR;
+    @mkdir($runDir, 0700, true);
+    $h = @fopen("$runDir/letgo-$name.lock", 'c');
     if ($h && flock($h, LOCK_EX | LOCK_NB)) {
         return $h;
     }
