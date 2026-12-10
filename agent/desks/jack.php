@@ -178,9 +178,11 @@ desk('jack', [
     // What lies on the pool stays: with his list empty Unraid's mover (or Ms. Moverelli) takes it back like any cache file
     'letgo'   => [
         'busy'  => fn (): ?string => jackLetGoRunning() ?? (jackLiveRunning() ? 'live' : (jackLetGoReleasePending() ? 'release' : null)),
+        // what an interrupted run of his left in his shares (agent/lib/leftovers.php) looked for first: his settings name them
         'clear' => function (): array {
+            $swept = officeLeftoversLetGo('jack');
             $gone = jackReset(['running' => fn (): bool => false, 'schedule' => fn (string $j) => null])['gone'];
-            return $gone ? ['his settings and runs (' . implode(', ', $gone) . ')'] : [];
+            return array_merge($swept, $gone ? ['his settings and runs (' . implode(', ', $gone) . ')'] : []);
         },
         'files' => fn (): array => [JACK_DATA . '/' . JACK_LETGO_NOTE, JACK_DATA . '/' . JACK_LIVE_LOG, JACK_DATA . '/' . JACK_LIVE_STATUS, JACK_DATA . '/office-list.json',
                                     JACK_DATA . '/themes-floor.json', JACK_DATA . '/logs', GATHER_DATA . '/consolidate.log', GATHER_DATA . '/consolidate.log.1', JACK_GDB_FLASH,

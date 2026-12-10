@@ -3,7 +3,7 @@
   "role": "Déménageuse — porte sur l'array ce qui est resté assez longtemps sur le pool, laisse en place ce qui doit rester et garde un œil sur le stagiaire",
   "role_solo": "Déménageuse — porte sur l'array ce qui est resté assez longtemps sur le pool et laisse en place ce qui doit rester",
   "visit": "Aller voir Madame Moverelli",
-  "fire_note": "Si tu me congédies, j'éteins ma planification et je rallume l'ancienne d'Unraid, et mes réglages sont rangés. Ce que j'ai déplacé reste où il est. Une exécution en cours termine d'abord son partage. Tant que Jack Streamer est ici, je reste : un stagiaire a besoin de quelqu'un qui garde un œil sur lui.",
+  "fire_note": "Si tu me congédies, j'éteins ma planification et je rallume l'ancienne d'Unraid, et mes réglages sont rangés. Ce que j'ai déplacé reste où il est. Ce qu'une exécution interrompue a laissé (un fichier en double, une copie à moitié faite) s'en va aussi — seulement sur les disques réveillés, et seulement là où l'original est sûrement encore là ; ce qui n'est pas clair reste et est nommé dans le journal du secrétariat. Une exécution en cours termine d'abord son partage. Tant que Jack Streamer est ici, je reste : un stagiaire a besoin de quelqu'un qui garde un œil sur lui.",
   "greet.1": "Vieux fichiers emballés et étiquetés — direction l'array !",
   "greet.2": "Ce qui est vieux part sur l'array, le neuf reste tout près sur le pool rapide.",
   "greet.3": "Attention à ce fichier — on en a encore besoin, il reste sur le pool rapide !",

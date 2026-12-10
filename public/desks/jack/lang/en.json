@@ -511,7 +511,7 @@
   "errors.jack_bad_share": "\"{share}\" isn't a share.",
   "fit.yes": "Jack Streamer is happy to come — he spotted «{name}» and couldn't be stopped. Being an intern he comes only with Ms. Moverelli: she keeps an eye on him, and on what he lays out on the pool.",
   "fit.no_emby": "I asked Jack Streamer, but as there's no media server on this server (Emby, Jellyfin, Plex), he didn't want to come.",
-  "fire_note": "Letting me go switches off both of my schedules (laying out and consolidating) and clears my settings away — hired again, I start fresh. A run that is going finishes first — I never stop a copy halfway.",
+  "fire_note": "Letting me go switches off both of my schedules (laying out and consolidating) and clears my settings away — hired again, I start fresh. What an interrupted run of mine left behind (a film twice, a half-done copy) goes too — only on disks that are awake, and only where the original is surely still there; anything unclear stays and is named in the office's log. A run that is going finishes first — I never stop a copy halfway.",
   "gather_unset": "Not set up yet: choose which shares I consolidate — for example just the films.",
   "gather_cfg_open": "Settings…",
   "gather_cfg_title": "Consolidate folders: settings",

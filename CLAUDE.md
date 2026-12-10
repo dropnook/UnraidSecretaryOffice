@@ -158,9 +158,10 @@ exact-shape files (pairs.json, the watchman's mirror, the drill's certificate, s
 `v`/`interface`; engine defaults for settings.ini keys don't change. **Tolerant writers:** readers use only entries in exactly
 their shape, writers keep entries they don't know (`testPartnerTolerant`). **Install swaps** (`testPlgInstall`): unpacked
 beside, checked first; update/remove refused while a run, setup, restore, drill or Jack Streamer's/Ms. Moverelli's run is active
-(one `pgrep -f` pattern, `testPlgGuard`); remove runs `agent.sh release`, sweeps interrupted moves' leftovers
-(lib/leftovers.php), deletes the cron files and the office's waiting atd jobs, its authorized_keys lines, flash folder, data
-folder and RAM; keeps snapshots and backup copies, the share only while not empty (`testPlgRemove`). A new agent version → «Reload» offered, never forced (`testLookPage`).
+(one `pgrep -f` pattern, `testPlgGuard`); remove runs `agent.sh release`, sweeps interrupted moves' leftovers, releases the
+office's snapshot holds, deletes storerooms and set-aside folders (lib/leftovers.php), the cron files and the office's waiting
+atd jobs, its authorized_keys lines, flash folder, RAM and in the data folder only the office's names (`known`, `testDataKnown`);
+keeps snapshots and backup copies, the share only while not empty (`testPlgRemove`). A new agent version → «Reload» offered, never forced (`testLookPage`).
 
 ## The desks
 
@@ -193,7 +194,8 @@ only through shared libraries (`backupProtection()`, `finding()`, `partnerlook.p
   the pairing unchanged, the partner code asks only `usonetWrap()`/`usonet_peer`; nothing of the host's network, the user's
   Tailscale or Unraid's sshd touched; the helper pinned by SHA-256; the auth key a secret; leave/remove leaves nothing.
 * **Staff:** unhired desks get no write actions (`testAgentHired`) and start nothing on their own (`deskHired()`); letting a
-  desk go clears it away (agent/lib/letgo.php: settings, schedules, marks; snapshots, backup copies, the storeroom stay). **Supporter key:** nothing
+  desk go clears it away (agent/lib/letgo.php: settings, schedules, marks; Jack Streamer's and Ms. Moverelli's leftovers of
+  interrupted moves by the remove's sweep; snapshots, backup copies, the storeroom stay). **Supporter key:** nothing
   ever locked, never a modal. **Reports:** never a request without the user's click on «Send», `reportScrub()` over all.
 * **Characters and names:** each desk's `name` key; **always «Jack Streamer», never just «Jack»**; chatty bubbles may carry
   character, warnings and errors stay plain; the desks speak for themselves (tool names only in thanks, import, log titles).

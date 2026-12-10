@@ -57198,7 +57198,7 @@ function plgScript(string $method, string $root): string
     $s = preg_match($re, $plg, $m) ? $m[1] : '';
     return strtr($s, ['dir=/usr/local/emhttp/plugins/$name' => "dir=$root/plugins/\$name", 'flash=/boot/config/plugins/$name' => "flash=$root/flash",
                       'run=/var/run/$name' => "run=$root/run", 'docker=/boot/config/docker.cfg' => "docker=$root/docker.cfg", 'keys=/boot/config/ssh/root/authorized_keys' => "keys=$root/authorized_keys",
-                      '/usr/local/sbin/update_cron' => "$root/update_cron", 'atspool=/var/spool/atjobs' => "atspool=$root/atjobs", 'emcmd=/usr/local/sbin/emcmd' => "emcmd=$root/emcmd", 'mnt=/mnt' => "mnt=$root/mnt",
+                      '/usr/local/sbin/update_cron' => "$root/update_cron", 'atspool=/var/spool/atjobs' => "atspool=$root/atjobs", 'emcmd=/usr/local/sbin/emcmd' => "emcmd=$root/emcmd", 'mnt=/mnt' => "mnt=$root/mnt", 'sharecfg=/boot/config/share.cfg' => "sharecfg=$root/share.cfg",
                       'stage=/run/unraid-backup-stage' => "stage=$root/stage", 'ram=/tmp/$name' => "ram=$root/tmp", 'log=/var/log/$name.log' => "log=$root/office.log", '@VERSION@' => '2026.10.08', '@OFFICE_VERSION@' => '1.42.0']);
 }
 
@@ -57256,7 +57256,9 @@ function testPlgRemove(): void
         file_put_contents("$dir/scripts/usonet.sh", "echo \"\$(cat \"\$(dirname \"\$0\")/../marker\") usonet \$*\" >>\"\$USO_PLG_LOG\"\n");
         // the leftovers' job: said whether the data folder is still there when it runs
         file_put_contents("$dir/agent/agent.php", '<?php file_put_contents(getenv("USO_PLG_LOG"), "old " . implode(" ", array_slice($argv, 1)) . (is_dir(' . var_export($data, true)
-            . ') ? " (data there)" : " (no data)") . "\n", FILE_APPEND); echo "removed gather /mnt/disk1/Filme/A/.uso-gather-copy\nsummary removed=1 unsure=0 cut=0 asleep=disk2\n";');
+            . ') ? " (data there)" : " (no data)") . "\n", FILE_APPEND); echo "removed gather /mnt/disk1/Filme/A/.uso-gather-copy\nunclear /mnt/cache/Filme/E/film.mkv\n'
+            . 'hidden /boot/config/.UnraidSecretaryOffice-trash\nhidden cache/appdata/.UnraidSecretaryOffice-trash-20261201-120000-plex\nhidden-left /mnt/cache/appdata/.UnraidSecretaryOffice-trash\n'
+            . 'hold-left cache/Filme@keep\nsummary removed=1 unsure=1 cut=0 moving=0 released=2 hidden=2 asleep=disk2\n";');
         @mkdir("$flash/usonet", 0700, true);
         file_put_contents("$dir/backup/backup.sh", "sleep 20\ntrue\n");
         file_put_contents("$flash/$name.cfg", "DATA_DIR=\"$data\"\n");
@@ -57288,6 +57290,10 @@ function testPlgRemove(): void
         mkdir("$data/unraid-backup/state", 0700, true);
         file_put_contents("$data/office.json", '{}');
         file_put_contents("$data/agent.log", 'log');
+        file_put_contents("$data/.office-update.json.1a2b3c4d5e6f.tmp", '{');        // a temporary file of writeAtomic()
+        file_put_contents("$data/cleanup.json.before-1.99.7", '{}');                  // a migration step's copy
+        mkdir("$data/moverelli", 0700, true);                                         // Ms. Moverelli set up here
+        file_put_contents("$tmp/share.cfg", "shareMoverSchedule=\"\"\nshareMoverLogging=\"no\"\n");
         mkdir("$home/data.mine", 0700, true);
         mkdir("$share/backup/apps/app1", 0755, true);
         file_put_contents("$share/backup/apps/app1/manifest.json", '{}');
@@ -57329,11 +57335,26 @@ function testPlgRemove(): void
         [false, true, true], [file_exists($data), is_dir("$home/data.mine"), is_file("$share/backup/apps/app1/manifest.json")]);
     same('plg remove: atd\'s queue as the stand-in left it (atrm only asked for job 10)', ['=0000c01c8b2f40', 'a0000a01c8b2f40', 'a0000b01c8b2f40'],
         array_values(array_diff(scandir("$tmp/atjobs") ?: [], ['.', '..'])));
-    foreach (['Its data folder is deleted: ' . $data, '1 leftover(s) of interrupted moves removed', 'on sleeping', 'disks: disk2', 'partnerships with other offices have ended',
-              'It left the USO network', 'Kopia offsite, partner copies), the share UnraidSecretaryOffice.'] as $said) {
+    foreach (['Its data folder is deleted: ' . $data, 'Leftovers of interrupted moves removed from the shares: 1.', "look at them yourself:\n   /mnt/cache/Filme/E/film.mkv",
+              'set-aside folders are deleted: 2.', "delete them yourself:\n   /mnt/cache/appdata/.UnraidSecretaryOffice-trash", 'Snapshots the office held are released: 2 (they stay).',
+              "release them yourself (zfs release unraid-secretary-office):\n   cache/Filme@keep", 'held snapshots): disk2', 'partnerships with other offices have ended',
+              'It left the USO network', 'Kopia offsite, partner copies), the share UnraidSecretaryOffice.', "Unraid's own mover schedule is still off (Ms. Moverelli",
+              'Settings > Scheduler > Mover Settings.'] as $said) {
         check("plg remove: it says «{$said}»", str_contains($out, $said), $out);
     }
+    check('plg remove: nothing said of a move going on', !str_contains($out, 'a move was going'), $out);
     check('plg remove: no word of schedules put aside or coming back', !str_contains($out, 'put aside') && !str_contains($out, 'puts them back'), $out);
+
+    // the data folder with something that isn't the office's: only the office's entries go, the rest named; Unraid's mover on:
+    // nothing said of it
+    $installed();
+    file_put_contents("$data/videos.txt", 'mine');
+    mkdir("$data/Plex", 0700);
+    file_put_contents("$tmp/share.cfg", "shareMoverSchedule=\"40 3 * * *\"\n");
+    [$code, $out, $calls] = $run();
+    same('plg remove: in the data folder only what isn\'t the office\'s stays', ['Plex', 'videos.txt'], array_values(array_diff(scandir($data) ?: [], ['.', '..'])));
+    check('plg remove: … named, and where', $code === 0 && str_contains($out, "isn't its own and stays: Plex videos.txt - in $data"), $out);
+    check('plg remove: Unraid\'s mover on — not a word of it', !str_contains($out, 'mover schedule is still off'), $out);
 
     // the share empty (an empty folder, macOS' .DS_Store): deleted through Unraid's form; the uploaded pictures kept on the flash;
     // a data folder without the office's files is never deleted; nothing waiting in atd's queue
@@ -57460,7 +57481,10 @@ function testRemoveLeftovers(): void
     same('leftovers: everything else stays — originals, other mtimes or sizes, the pool\'s only copy, what is being written, the storeroom, a sleeping disk, another\'s share',
         [], array_values(array_filter($left, fn ($p) => !is_file("$mnt/$p"))));
     check('leftovers: a link is never one', is_link("$mnt/disk1/Filme/B/.uso-gather-copy"));
-    same('leftovers: the sleeping disk named, what only it could tell counted, not cut', [['disk2'], 1, false], [$r['asleep'], $r['unsure'], $r['cut']]);
+    $unclear = array_map(fn ($p) => substr($p, strlen($mnt) + 1), $r['unclear']);
+    sort($unclear);
+    same('leftovers: the sleeping disk named, not cut; unclear named — what only it could tell, a film on both sides that differs (mtime, size)',
+        [['disk2'], 3, ['cache/Filme/E/film.mkv', 'cache/Filme/E2/film.mkv', 'cache/Filme/H/x.mkv.partial'], false], [$r['asleep'], $r['unsure'], $unclear, $r['cut']]);
     $set();
     $r = officeRemoveLeftovers(['Filme' => 'cache'], ['mnt' => $mnt, 'asleep' => [], 'budget' => 0]);
     same('leftovers: past its time nothing more, said', [true, []], [$r['cut'], $r['removed']]);
@@ -57468,6 +57492,206 @@ function testRemoveLeftovers(): void
     $src = (string) file_get_contents(OFFICE_DIR . '/agent/agent.php');
     check('leftovers: `job remove-leftovers` runs them, 3 without the data folder', str_contains($src, "=== 'remove-leftovers'") && str_contains($src, 'is_dir(DATA_DIR) ? officeRemoveLeftoversJob() : 3'));
     hardeningRm($tmp);
+}
+
+/**
+ * Jack Streamer's and Ms. Moverelli's let-go (2026-12-10, the owner): the same sweep as the plugin's remove
+ * (agent/lib/leftovers.php), started in the background by their clearing before their settings go; it waits while a move
+ * goes; what it did and what stays unclear in one line of the office's log
+ */
+function testLeftoversLetGo(): void
+{
+    $tmp = hardeningTmp('leftovers-letgo');
+    $mnt = "$tmp/mnt";
+    $old = time() - 3600;
+    $put = function (string $path, string $content = 'film', ?int $mtime = null) use ($old): void {
+        @mkdir(dirname($path), 0755, true);
+        file_put_contents($path, $content);
+        touch($path, $mtime ?? $old);
+    };
+    // the start: nothing set up — nothing; set up — the job with the desk and its shares; atd off — the clearing goes on
+    $asked = [];
+    $launch = function (array $a) use (&$asked): void { $asked[] = $a; };
+    same('letgo leftovers: nothing set up — nothing started, nothing for the clearing to say', [[], []], [officeLeftoversLetGo('jack', $launch, []), $asked]);
+    $said = officeLeftoversLetGo('jack', $launch, ['Filme' => 'cache', 'Serien' => 'cache']);
+    same('letgo leftovers: set up — the job started with the desk and its shares (share => his pool)',
+        [[PHP_BINARY, OFFICE_DIR . '/agent/agent.php', 'job', 'letgo-leftovers', 'jack', '{"Filme":"cache","Serien":"cache"}']], $asked);
+    same('letgo leftovers: … the clearing\'s log line names the shares', ['leftovers of interrupted moves looked for in the background (Filme, Serien)'], $said);
+    same('letgo leftovers: atd off — nothing for the clearing (it goes on, said in the log)', [],
+        officeLeftoversLetGo('moverelli', function (): void { throw new Problem('atd_off'); }, ['Filme' => '']));
+
+    // the job: a move going — it waits; then the sweep, one line: what went, what stays unclear, sleeping disks
+    $put("$mnt/disk1/Filme/D/film.mkv");
+    $put("$mnt/cache/Filme/D/film.mkv");                         // the same film on both sides: the pool's goes
+    $put("$mnt/disk1/Filme/E/film.mkv", 'film!');
+    $put("$mnt/cache/Filme/E/film.mkv");                         // both sides, not the same: unclear, stays
+    $put("$mnt/cache/Filme/F/only.mkv");                         // only on the pool: what he laid out, stays
+    @mkdir("$mnt/disk2/Filme", 0755, true);
+    $lines = [];
+    $moving = 2;
+    $slept = 0;
+    $o = ['mnt' => $mnt, 'asleep' => ['disk2' => true], 'log' => function (string $l) use (&$lines): void { $lines[] = $l; },
+          'moving' => function () use (&$moving): bool { return $moving-- > 0; }, 'sleep' => function (int $s) use (&$slept): void { $slept += $s; }];
+    $rc = officeLetGoLeftoversJob('jack', '{"Filme":"cache"}', $o);
+    same('letgo leftovers: the job — waited for the move (two minutes), the pool\'s side of the duplicate gone, the rest kept',
+        [0, 120, false, true, true, true, true], [$rc, $slept, is_file("$mnt/cache/Filme/D/film.mkv"), is_file("$mnt/disk1/Filme/D/film.mkv"),
+         is_file("$mnt/cache/Filme/E/film.mkv"), is_file("$mnt/disk1/Filme/E/film.mkv"), is_file("$mnt/cache/Filme/F/only.mkv")]);
+    same('letgo leftovers: … one line: removed, unclear (named), the sleeping disk', ["Let go: jack — leftovers of interrupted moves: removed 1: $mnt/cache/Filme/D/film.mkv (duplicate); "
+        . "left, unclear (1): $mnt/cache/Filme/E/film.mkv; not looked at on sleeping disks: disk2"], $lines);
+    $lines = [];
+    $slept = 0;
+    same('letgo leftovers: a move that never ends — given up after its time, said, nothing touched', [0, LEFTOVER_WAIT, true, 1],
+        [officeLetGoLeftoversJob('jack', '{"Filme":"cache"}', ['moving' => fn (): bool => true] + $o), $slept, is_file("$mnt/cache/Filme/E/film.mkv"),
+         count(array_filter($lines, fn ($l) => str_contains($l, 'a move kept going')))]);
+    $lines = [];
+    same('letgo leftovers: a request not in the office\'s shape — nothing done (exit 2), said', [2, 2, 2, 3],
+        [officeLetGoLeftoversJob('Jack!', '{}', $o), officeLetGoLeftoversJob('jack', '{"Filme": 1}', $o), officeLetGoLeftoversJob('jack', 'nope', $o), count($lines)]);
+    hardeningRm($mnt);
+    $lines = [];
+    officeLetGoLeftoversJob('moverelli', '{"Filme":""}', ['moving' => fn (): bool => false] + $o);
+    same('letgo leftovers: nothing found, nothing asleep — nothing said', [], $lines);
+
+    // who starts it: their clearing, before their settings go; the job's entry
+    $jack = (string) file_get_contents(OFFICE_DIR . '/agent/desks/jack.php');
+    $at = fn (string $s) => strpos($jack, $s);
+    check('letgo leftovers: Jack Streamer\'s clearing starts it before his reset', $at("\$swept = officeLeftoversLetGo('jack');") !== false
+        && $at("\$swept = officeLeftoversLetGo('jack');") < $at("\$gone = jackReset(['running' => fn (): bool => false"));
+    check('letgo leftovers: Ms. Moverelli\'s clearing starts it (before her files go: letGoClear() clears, then removes)',
+        str_contains((string) file_get_contents(OFFICE_DIR . '/agent/desks/moverelli.php'), "'clear' => fn (): array => officeLeftoversLetGo('moverelli'),")
+        && ($l = (string) file_get_contents(OFFICE_DIR . '/agent/lib/letgo.php')) !== '' && strpos($l, "(\$part['clear'])()") < strpos($l, "(\$part['files'])()"));
+    check('letgo leftovers: `job letgo-leftovers <desk> <shares>` runs it', str_contains((string) file_get_contents(OFFICE_DIR . '/agent/agent.php'),
+        "officeLetGoLeftoversJob((string) (\$argv[3] ?? ''), (string) (\$argv[4] ?? ''))"));
+    hardeningRm($tmp);
+}
+
+/**
+ * The plugin's remove (2026-12-10, the owner and the coordinator): the office's holds on snapshots released (the snapshots
+ * stay), Ms. Dustdevil's storerooms and Mr. Restori's set-aside folders deleted for good — never on a sleeping disk, never
+ * through a link or across a mount; what can't go is named (officeReleaseHolds(), officeRemoveHidden(), the job's lines)
+ */
+function testRemoveHidden(): void
+{
+    $tmp = hardeningTmp('remove-hidden');
+    $mnt = "$tmp/mnt";
+    $flash = "$tmp/flash";
+    $libvirt = "$tmp/libvirt";
+    $put = function (string $path, string $c = 'x'): void {
+        @mkdir(dirname($path), 0755, true);
+        file_put_contents($path, $c);
+    };
+
+    // the holds: only the office's tags, only snapshots with a hold, never a sleeping pool; one that won't go named
+    $calls = [];
+    $zfs = function (array $a) use (&$calls): array {
+        $calls[] = implode(' ', $a);
+        return match ($a[0]) {
+            'get'     => [0, "cache/Filme@a\t0\ncache/Filme@b\t2\ncache/Filme@c\t1\ncache/appdata@d\t1\n", ''],
+            'holds'   => [0, "cache/Filme@b\tunraid-secretary-office\tWed Dec  9 10:00 2026\ncache/Filme@b\tmy-own\tWed Dec  9 10:00 2026\n"
+                           . "cache/Filme@c\tsnapshots-webseite\tWed Dec  9 10:00 2026\ncache/appdata@d\tunraid-secretary-office\tWed Dec  9 10:00 2026\n", ''],
+            'release' => [$a[2] === 'cache/appdata@d' ? 1 : 0, '', ''],
+            default   => [1, '', ''],
+        };
+    };
+    $h = officeReleaseHolds(['zfs' => $zfs, 'zpool' => ['cache', 'disk2'], 'asleep' => ['disk2' => true]]);
+    same('remove hidden: holds — ours released (the old tag too), one that won\'t go named, the sleeping pool never asked',
+        [2, ['cache/appdata@d'], ['disk2']], [$h['released'], $h['failed'], $h['asleep']]);
+    same('remove hidden: … asked: the held ones\' holds only; never another\'s tag', ['get -H -p -r -t snapshot -o name,value userrefs cache',
+        'holds -H cache/Filme@b cache/Filme@c cache/appdata@d', 'release unraid-secretary-office cache/Filme@b', 'release snapshots-webseite cache/Filme@c',
+        'release unraid-secretary-office cache/appdata@d'], $calls);
+
+    // the storerooms and set-aside folders
+    $put("$flash/.UnraidSecretaryOffice-trash/20261201-120000/templates/my-plex.xml");
+    $put("$flash/_UnraidSecretaryOffice-trash/20261001-120000/templates/my-old.xml");     // the old name
+    $put("$flash/.UnraidSecretaryOffice-restore/20261201-120000/my-plex.xml");
+    $put("$flash/plugins/dockerMan/templates-user/my-plex.xml");                           // the flash's own: stays
+    $put("$libvirt/.UnraidSecretaryOffice-trash/20261201-120000/nvram/vm.fd");
+    $put("$libvirt/.UnraidSecretaryOffice-restore/20261201-120000/vm/vm.xml");
+    $put("$libvirt/qemu/vm.xml");
+    $put("$mnt/cache/appdata/.UnraidSecretaryOffice-trash/20261201-120000/appdata/plex/x");  // a share's, on a pool
+    $put("$mnt/disk1/isos/.UnraidSecretaryOffice-trash/20261201-120000/isos/a.iso");         // on an array disk
+    $put("$mnt/disk2/isos/.UnraidSecretaryOffice-trash/x");                                   // a sleeping disk: never looked at
+    $put("$mnt/cache/appdata/compose/.UnraidSecretaryOffice-trash/20261201-120000/compose/x"); // beside Compose Manager's projects
+    $put("$mnt/cache/appdata/plex/keep");                                                      // the share's own: stays
+    $put("$mnt/cache/appdata/.UnraidSecretaryOffice-trashcan/keep");                           // another name: stays
+    $put("$mnt/user/appdata/.UnraidSecretaryOffice-trash/x");                                  // /mnt/user never looked into
+    $put("$tmp/outside/keep");
+    symlink("$tmp/outside", "$mnt/cache/appdata/.UnraidSecretaryOffice-trash/20261201-120000/link");   // a link inside: goes itself
+    @mkdir("$mnt/cache/Filme", 0755, true);
+    symlink("$tmp/outside", "$mnt/cache/Filme/.UnraidSecretaryOffice-trash");                  // a link as a storeroom: never followed
+    $calls = [];
+    $zfs = function (array $a) use (&$calls): array {
+        $calls[] = implode(' ', $a);
+        if ($a[0] === 'list') {
+            return [0, "cache\ncache/appdata\ncache/appdata/.UnraidSecretaryOffice-trash-20261201-120000-plex\ncache/appdata/.UnraidSecretaryOffice-trash-20261201-120000-plex/sub\n"
+                     . "cache/.UnraidSecretaryOffice-restore-20261201-120000-Filme\ncache/UnraidSecretaryOffice-partners/.UnraidSecretaryOffice-trash-20261201-120000-u1-a1b2c3d4\n"
+                     . "cache/UnraidSecretaryOffice-partners/a1b2c3d4/u2\ncache/Filme.restored-20261201-120000\ncache/UnraidSecretaryOffice-restored/u3\n", ''];
+        }
+        return [$a[0] === 'destroy' && str_contains($a[2], 'partners') ? 1 : 0, '', ''];
+    };
+    $r = officeRemoveHidden(['mnt' => $mnt, 'flash' => $flash, 'libvirt' => $libvirt, 'compose' => "$mnt/user/appdata/compose/projects", 'zfs' => $zfs,
+                             'zpool' => ['cache', 'disk2'], 'asleep' => ['disk2' => true]]);
+    $gone = $r['gone'];
+    sort($gone);
+    same('remove hidden: gone — the datasets put away or aside (with what is inside them), the storerooms and set-aside folders on the flash, in libvirt, in shares on pools and array disks, beside the projects',
+        ["$flash/.UnraidSecretaryOffice-restore", "$flash/.UnraidSecretaryOffice-trash", "$flash/_UnraidSecretaryOffice-trash", "$libvirt/.UnraidSecretaryOffice-restore",
+         "$libvirt/.UnraidSecretaryOffice-trash", "$mnt/cache/appdata/.UnraidSecretaryOffice-trash", "$mnt/cache/appdata/compose/.UnraidSecretaryOffice-trash",
+         "$mnt/disk1/isos/.UnraidSecretaryOffice-trash", 'cache/.UnraidSecretaryOffice-restore-20261201-120000-Filme',
+         'cache/appdata/.UnraidSecretaryOffice-trash-20261201-120000-plex'], $gone);
+    same('remove hidden: one that won\'t go (zfs said no) named; the sleeping disk named, never asked',
+        [['cache/UnraidSecretaryOffice-partners/.UnraidSecretaryOffice-trash-20261201-120000-u1-a1b2c3d4'], ['disk2']], [$r['left'], $r['asleep']]);
+    same('remove hidden: zfs asked to destroy only those three (a dataset inside one goes with it); a partner\'s copies and restored data never', [
+        'list -H -o name -r -t filesystem,volume cache', 'destroy -r cache/appdata/.UnraidSecretaryOffice-trash-20261201-120000-plex',
+        'destroy -r cache/.UnraidSecretaryOffice-restore-20261201-120000-Filme', 'destroy -r cache/UnraidSecretaryOffice-partners/.UnraidSecretaryOffice-trash-20261201-120000-u1-a1b2c3d4'], $calls);
+    same('remove hidden: what isn\'t theirs stays — the flash\'s own, libvirt\'s, the share\'s, another name, /mnt/user, the sleeping disk, what a link points at', [],
+        array_values(array_filter(["$flash/plugins/dockerMan/templates-user/my-plex.xml", "$libvirt/qemu/vm.xml", "$mnt/cache/appdata/plex/keep",
+            "$mnt/cache/appdata/.UnraidSecretaryOffice-trashcan/keep", "$mnt/user/appdata/.UnraidSecretaryOffice-trash/x", "$mnt/disk2/isos/.UnraidSecretaryOffice-trash/x",
+            "$tmp/outside/keep"], fn ($p) => !is_file($p))));
+    check('remove hidden: a link as a storeroom is never followed', is_link("$mnt/cache/Filme/.UnraidSecretaryOffice-trash"));
+    $again = officeRemoveHidden(['mnt' => $mnt, 'flash' => $flash, 'libvirt' => $libvirt, 'compose' => '', 'zfs' => fn (array $a): array => [0, '', ''],
+                                 'zpool' => ['cache'], 'asleep' => ['disk2' => true]]);
+    same('remove hidden: a second time — nothing left to do', [[], []], [$again['gone'], $again['left']]);
+
+    // the job's lines, as the .plg reads them
+    ob_start();
+    $rc = officeRemoveLeftoversJob([
+        'leftovers' => fn (): array => ['removed' => [['path' => '/mnt/cache/F/a.mkv.partial', 'why' => 'partial']], 'unsure' => 1, 'unclear' => ['/mnt/cache/F/b.mkv'],
+                                        'asleep' => ['disk2'], 'cut' => false],
+        'holds'     => fn (): array => ['released' => 2, 'failed' => ['cache/appdata@d'], 'asleep' => ['disk3']],
+        'hidden'    => fn (): array => ['gone' => ['/boot/config/.UnraidSecretaryOffice-trash'], 'left' => ['cache/x'], 'asleep' => ['disk2']]]);
+    $out = (string) ob_get_clean();
+    same('remove hidden: the job\'s lines', [0, "removed partial /mnt/cache/F/a.mkv.partial\nunclear /mnt/cache/F/b.mkv\nhidden /boot/config/.UnraidSecretaryOffice-trash\n"
+        . "hidden-left cache/x\nhold-left cache/appdata@d\nsummary removed=1 unsure=1 cut=0 moving=0 released=2 hidden=1 asleep=disk2,disk3\n"], [$rc, $out]);
+    $src = (string) file_get_contents(OFFICE_DIR . '/agent/lib/leftovers.php');
+    check('remove hidden: the holds released before the datasets are destroyed (a held snapshot keeps its dataset)',
+        strpos($src, "\$h = (\$o['holds'] ?? fn () => officeReleaseHolds())();") < strpos($src, "\$x = (\$o['hidden'] ?? fn () => officeRemoveHidden())();"));
+    hardeningRm($tmp);
+}
+
+/**
+ * The remove deletes only what is the office's in its data folder (the coordinator, 2026-12-10): every name the code
+ * writes there is one the .plg's pattern knows — and none of another's
+ */
+function testDataKnown(): void
+{
+    $plg = (string) file_get_contents(OFFICE_DIR . '/plugin/unraid-secretary-office.plg');
+    $re = preg_match("/^known='([^']+)'$/m", $plg, $m) ? '/' . $m[1] . '/' : null;
+    check('data known: the remove\'s pattern found', $re !== null && @preg_match($re, '') !== false);
+    $re ??= '/^$/';
+    $names = [];
+    foreach (glob(OFFICE_DIR . '/{agent,agent/lib,agent/desks,src}/*.php', GLOB_BRACE) ?: [] as $f) {
+        preg_match_all('#(?<![A-Z_])DATA_DIR(?:_USER)? ?\. ?[\'"]/([^/\'"$]+)#', (string) file_get_contents($f), $mm);
+        $names = array_merge($names, $mm[1]);
+    }
+    foreach (array_keys(desks()) as $id) {
+        $names[] = "$id.json";                                   // deskFile()
+    }
+    $names = array_values(array_unique(array_merge($names, [SPACE_FILE, SPACE_HISTORY_FILE, WHERE_FILE, WHERE_SIZES_FILE, WHERE_MAP_FILE, WHERE_MAP_DIR,
+        OFFICE_MARK_FILE, explode('/', WATCH_WAKE_FILE)[0], basename(JACK_DATA), basename(GATHER_DATA), basename(MOVERELLI_DATA), basename(BACKUP_DATA_DIR_USER),
+        'fanboy', 'agent.log', 'agent.log.1', '.agent.json.1a2b3c4d5e6f.tmp', 'cleanup.json.before-1.99.7'])));
+    check('data known: the names found in the code', count($names) > 40, (string) count($names));
+    same('data known: every name the office writes into its data folder is one the remove deletes', [], array_values(array_filter($names, fn ($n) => !preg_match($re, $n))));
+    same('data known: … never another\'s', [], array_values(array_filter(['Plex', 'videos.txt', 'data.mine', 'backups', 'my-office.json', 'restored', '.', '..', '.DS_Store'],
+        fn ($n) => preg_match($re, $n))));
 }
 
 function testPlgInstall(): void
@@ -80079,7 +80303,7 @@ $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlan
                       'testWatchmanHandMore',
                       'testMoverelliFit', 'testMoverelliIni', 'testMoverelliIniTolerant', 'testMoverelliMoveBin', 'testMoverelliRun', 'testMoverelliGates', 'testMoverelliForeign', 'testMoverelliPage', 'testRefusedRowWords', 'testMoverelliImport', 'testNightPlan', 'testNightRun', 'testJackChaos', 'testNightOrder', 'testLetGoStartsNothing', 'testLetGoClears', 'testNightHerPool', 'testNightPicture', 'testMoverelliRunPicture', 'testNightJackCard', 'testNightJackInHerCard', 'testNightSteps', 'testNightReserve', 'testNightSnaps', 'testPoolJackOutside', 'testPoolNonZfs', 'testMoverelliSharesGone', 'testMoverelliTiles', 'testMoverelliSuggestJack', 'testMoverelliUnraid', 'testMoverelliUnraidProgress', 'testMoverelliStop', 'testMoverelliArrayStop', 'testMoverelliPowerCut', 'testMoverelliNothingMoved', 'testMoverelliCardLag', 'testMoverelliCardFile', 'testMoverelliLeftWhy', 'testMoverelliSyncMoved', 'testMoverelliTwins', 'testMoverelliEta', 'testMoverelliPreferDisks', 'testMoverelliTidy', 'testMoverelliShareRoot', 'testMoverelliTrailingSpace', 'testMoverelliFuture', 'testMoverelliLeftCodesPage', 'testOfficeFmtSize', 'testMoverelliIdleRules', 'testMoverelliPageTruth', 'testMoverJackTruthRest', 'testGreetTruth', 'testMoverelliFill', 'testPoolLevel', 'testPoolBytes', 'testStreamerTab', 'testJackRemoveServer', 'testJackSaveReconnect', 'testJackConnectNoChange', 'testJackByWords', 'testStreamerBudget', 'testStreamerReset', 'testStreamerFix3', 'testDialogSeen', 'testStreamerShares', 'testJackYield',
                       'testBackupPackages', 'testBackupKopiaItems', 'testBackupKopiaSplitTags', 'testBackupLayoutRules', 'testBackupPlaceArchives', 'testBackupBaseNamedRules', 'testBackupUnheld', 'testBackupUnheldVms', 'testBackupPlaceLike1992', 'testBackupKopiaWord', 'testBackupNewLocal', 'testBackupNewLocalOffice', 'testBackupPlace', 'testSetupUnfold', 'testSetupFilter', 'testSetupTiles', 'testSetupFirstPlace', 'testBackupPlaceOffer', 'testSetupAsleepKept', 'testSetupGoneApp', 'testSetupStoppedKept', 'testSetupNoDocker', 'testSetupBom', 'testSetupDupKey', 'testSetupUntrusted', 'testSetupKopiaGone', 'testSetupDockerOffKeeps', 'testSetupOldUserScript', 'testSetupPoolGone', 'testBackupPresets', 'testBackupSkip', 'testBackupVmOrder', 'testBackupVmWarn', 'testBackupBtrfsBrake', 'testPartnerAtOnce', 'testBackupArrayStop', 'testBackupPruneOwn', 'testBackupKopiaAutostart', 'testBackupKopiaOrder', 'testAgentBackupHooks', 'testBackupRecoverNotes', 'testDataTrust', 'testBackupScheduledUnset', 'testBackupNotifyLang', 'testBackupNotifyItems', 'testNotifyPlain', 'testJackStreamerName', 'testRetentionPartner', 'testOfficeHome', 'testBackupEpipe', 'testBackupPartnerPhase', 'testBackupMountNames', 'testBackupInside', 'testBackupPartnerOffice', 'testBackupReview172', 'testBackupFlashNever', 'testPartnerEnded', 'testBackupAnewChoice', 'testPartnerStaleName', 'testBackupAsleep', 'testBackupAsleepOffice', 'testIcons', 'testIconSquare', 'testRestore', 'testRestoreJobs', 'testRestoreRunCard', 'testJobStale', 'testJobSilentRuns', 'testNoWallWaits', 'testRestoreVmFit', 'testRestoreVmForeign', 'testRestoreStack', 'testSetupMakeDataset', 'testSetupMakeFolder', 'testRestoreShares', 'testRestoreSnapsHold', 'testRestoreSubvolGap', 'testRestoreTwoParts', 'testRestorePaths', 'testRestoreBrowse', 'testRestoreNextcloud', 'testRestoreFindings', 'testRestoreDatabases', 'testRestoreDbStopped', 'testRestoreNames', 'testRestoreInUse', 'testRestoreSettled', 'testRestoreUnfinished', 'testRestoreAcls', 'testRestoreArrayStopWhy', 'testRestoreMeasuring', 'testRestorePutbackDb', 'testRestoreConfigNoTemplate', 'testRestoreDrill', 'testDrillSqliteAppIndex', 'testDrillShareFile', 'testDrillImageData', 'testSnapRead', 'testDrillSnapRead', 'testRenameFree', 'testRestorePartner', 'testRestoreMoveGuide', 'testPartnerTicket', 'testPartnerDoorDocs', 'testPartnerRepair', 'testPartnerStart', 'testWatchmanTicket', 'testPartnerSendBack', 'testWatchmanPartner', 'testWatchmanNet', 'testWatchmanNetIpsFamilies', 'testWatchmanNetMikrotik', 'testSnapshotPartner', 'testSnapshotBusy', 'testVmOrphans', 'testCleanupPartner', 'testLogsPartner', 'testAdvisor', 'testAdvisorDockerOff', 'testAdvisorInstall', 'testAdvisorOldTemplate', 'testAdvisorRecord', 'testAdvisorObjectLock', 'testAdvisorPartnerGuide', 'testLogsTour', 'testTruthLogsWatch', 'testLogsRules', 'testLogsPlugins', 'testLogsMine', 'testLogsFilters', 'testLogsFiltersPage', 'testWatchWakesPage', 'testWatchmanWakes', 'testWatchmanWakeExpected', 'testWatchmanWakeTrail', 'testMetrics', 'testWatchmanCats', 'testWatchmanTiles', 'testWatchmanScope', 'testWatchmanGreet', 'testWatchmanRules', 'testWatchmanKnown', 'testWatchmanSettings', 'testWatchmanRules6a', 'testWatchmanRules6b', 'testWatchmanRules6c', 'testWatchmanRules6d', 'testWatchmanRules6e', 'testWatchmanRules6f', 'testWatchmanRules6g', 'testWatchmanFrom195', 'testWatchmanRelearn', 'testWatchmanStandRender', 'testWatchmanPageBars', 'testWatchmanRulesNew', 'testWatchmanJournal', 'testWatchmanBookMore', 'testWatchmanVuln', 'testWatchmanVulnRanges', 'testWatchmanVulnPhp', 'testWatchmanVulnNvd', 'testWatchmanVulnBackoff', 'testWatchmanVulnRouters', 'testWatchmanVulnSoftware', 'testWatchmanVulnHonest', 'testWatchmanVulnLetters', 'testWatchmanVulnLook', 'testWatchmanVulnHome', 'testWatchmanVulnAdvisories', 'testWatchmanVulnAdvisoryLines', 'testWatchmanVulnPacing', 'testWatchmanVulnCredits', 'testWatchmanHot', 'testLogsigns', 'testWatchmanSigns', 'testWatchmanHw', 'testWatchmanCpuFaults', 'testWatchmanWear', 'testWatchmanHwBookMore', 'testWatchman', 'testWatchmanGone', 'testWatchmanSerious', 'testWatchmanTeamLeadOne', 'testWatchmanSeriousUndo', 'testWatchmanAtUserScript', 'testWatchmanSched', 'testWatchmanOffice', 'testWatchmanOwnCron', 'testWatchmanFlow', 'testWatchmanFlowPull', 'testWatchmanFlowGone', 'testWatchmanFlowFiles', 'testWatchmanPosture', 'testWatchmanPrivilegedStopped', 'testWatchmanSnaps', 'testWatchmanHost', 'testWatchmanStartFiles', 'testWatchmanGateway', 'testWatchmanNight', 'testWatchmanBoot', 'testNightUi', 'testJobGuard', 'testComposeBuilds', 'testUnraidPath', 'testExclusive', 'testWatchmanGoLines', 'testWatchmanFlowSources', 'testWatchmanNetMikrotikBook', 'testAdvisorMikrotikGuide', 'testDashboardJobs', 'testBackupKopiaOrphans', 'testBackupOldSourcesPage', 'testKopiaEmptied', 'testKopiaEmptiedCache', 'testBackupFutureFiles', 'testKopiaLockGuard', 'testBackup74Polish', 'testBackupAppShare', 'testSetupLeftUnsaved', 'testTipNeverKept', 'testSilentControlsMore', 'testBackupAsleepNoMust', 'testSetupUnknownKey', 'testBackupVolumeCache', 'testBackupGonePackage', 'testBackupMovedPackage', 'testSetupApplyHonest', 'testSetupViaShare', 'testSetupTravelPicture', 'testBackupTruthProtection', 'testBackupTruthShares', 'testBackupResults', 'testRestoreTruthChips', 'testSetupOwnDatasetApply', 'testBackupNcOpen', 'testBackupPausedStopped', 'testSetupSearch', 'testBackupPlaceVerdict', 'testWatchmanFlowGuess', 'testWatchmanGuessMore', 'testBackupLastRunEnded', 'testOffsiteReach', 'testDockerSilent', 'testKopiaHang', 'testKopiaWatch', 'testWatchmanHold', 'testBackupBatchH', 'testBackupRetention',
-                      'testWhereAfterWatchman', 'testWhereVmStop', 'testWhereVmMigratable', 'testWhereTunables', 'testBackupSparse', 'testWhereTakeOver', 'testWhereDesk', 'testWhereProtectionTruth', 'testWhereCronTruth', 'testWhereMoverAdvice', 'testSpace', 'testWhereMap', 'testCleanupSizesUnknown', 'testArrayStoppedDataDir', 'testWhereBuilding', 'testCleanupTick', 'testCleanupJobCap', 'testCleanupJobSameResult', 'testStaffMerged', 'testStaffOrder', 'testHireWith', 'testHireNeeds', 'testMovedDesk', 'testMigrateJackId', 'testMigrateMediaCache', 'testMigrateWakes', 'testSupporter', 'testLeftovers', 'testOfficeLanguage', 'testThemeSwitch', 'testSizeSwitch', 'testApiLook', 'testLookPage', 'testLookOldRun', 'testUpdateNotice', 'testReportDialog', 'testSearchPlaces', 'testSearchItems', 'testSearchGuides', 'testApiGzip', 'testFlashDownload', 'testWatchmanApiDoor', 'testCaretakerApi', 'testCaretakerNetworks', 'testSetupMessages', 'testDriftCodes', 'testIconStacks', 'testPartnerPairing', 'testPartnerUsonetSimple', 'testPartnerAddress', 'testPartnerWatch', 'testPartnerGone', 'testPartnerRelease', 'testPartnerUnits', 'testPartnerTolerant', 'testMigrate', 'testBackupReplan', 'testBackupPairsReplan', 'testUnraidTested', 'testCronBack', 'testPlgGuard', 'testCleanEnv', 'testPlgInstall', 'testWatchmanRoundWait', 'testPlgRemove', 'testRemoveLeftovers', 'testBackupLetGo', 'testBackupAbortAsked', 'testJackSetupFresh', 'testApiGetOffline', 'testSupporterList', 'testReportDialogImages', 'testReportDialogDiagnostics', 'testReportDialogOwnWords', 'testReportDialogDesk',
+                      'testWhereAfterWatchman', 'testWhereVmStop', 'testWhereVmMigratable', 'testWhereTunables', 'testBackupSparse', 'testWhereTakeOver', 'testWhereDesk', 'testWhereProtectionTruth', 'testWhereCronTruth', 'testWhereMoverAdvice', 'testSpace', 'testWhereMap', 'testCleanupSizesUnknown', 'testArrayStoppedDataDir', 'testWhereBuilding', 'testCleanupTick', 'testCleanupJobCap', 'testCleanupJobSameResult', 'testStaffMerged', 'testStaffOrder', 'testHireWith', 'testHireNeeds', 'testMovedDesk', 'testMigrateJackId', 'testMigrateMediaCache', 'testMigrateWakes', 'testSupporter', 'testLeftovers', 'testOfficeLanguage', 'testThemeSwitch', 'testSizeSwitch', 'testApiLook', 'testLookPage', 'testLookOldRun', 'testUpdateNotice', 'testReportDialog', 'testSearchPlaces', 'testSearchItems', 'testSearchGuides', 'testApiGzip', 'testFlashDownload', 'testWatchmanApiDoor', 'testCaretakerApi', 'testCaretakerNetworks', 'testSetupMessages', 'testDriftCodes', 'testIconStacks', 'testPartnerPairing', 'testPartnerUsonetSimple', 'testPartnerAddress', 'testPartnerWatch', 'testPartnerGone', 'testPartnerRelease', 'testPartnerUnits', 'testPartnerTolerant', 'testMigrate', 'testBackupReplan', 'testBackupPairsReplan', 'testUnraidTested', 'testCronBack', 'testPlgGuard', 'testCleanEnv', 'testPlgInstall', 'testWatchmanRoundWait', 'testPlgRemove', 'testRemoveLeftovers', 'testLeftoversLetGo', 'testRemoveHidden', 'testDataKnown', 'testBackupLetGo', 'testBackupAbortAsked', 'testJackSetupFresh', 'testApiGetOffline', 'testSupporterList', 'testReportDialogImages', 'testReportDialogDiagnostics', 'testReportDialogOwnWords', 'testReportDialogDesk',
                       'testRestoreReviewPaths', 'testRestoreSharesTick', 'testBackupSharesTick', 'testBackupRunEnded', 'testRestoreGapsPage', 'testRestoreGapsAgent', 'testRestoreGapsSwap', 'testRestoreShareUnlisted', 'testRestoreGapsLibvirt', 'testRestoreReviewJob', 'testRestoreReviewForeign', 'testRestoreReviewPeek',
                       'testFlockShfs', 'testBackupOneMinute', 'testStrictSettings', 'testRestoreClientEcho', 'testWatchBookView', 'testWatchFilter', 'testWatchBookNoteSome', 'testWatchmanAtPlugin', 'testWatchmanAtLeft', 'testWatchmanBootNoise', 'testWatchmanAtOnce', 'testWatchmanAtTold', 'testWatchmanAtWhat', 'testParityWhy', 'testCleanupVolumes', 'testHiddenStoreroom', 'testFilterWords', 'testFilterBar', 'testOfficeJobScheduleNext', 'testBackupTiles', 'testBackupPartnerEta', 'testJackLastRunDuringRun', 'testJackListLost', 'testJackPoolTileBudget', 'testJackThemes', 'testSnapPoolSplit', 'testTruthRestPages', 'testSnapArrayDisks', 'testTilesMediaPages', 'testCleanupInUseLocked', 'testCleanupOrphanDatasets', 'testPlaceReadersNoSettings', 'testPlaceNewServer', 'testCleanupSnapOnly', 'testCleanupSnapKept', 'testCleanupDrillCopies', 'testStaleShares', 'testSkipPlaces', 'testCleanupSkipGreeting', 'testCleanupTiles', 'testRestoreTiles', 'testTilesConvention', 'testSections', 'testLights', 'testDeskPages', 'testScheduleTile', 'testTourSchedules', 'testUsoNetPin', 'testUsoNetRule', 'testUsoNetStatus', 'testFanboyLook'],
           'hardening' => ['testRequestTypes', 'testRunDirLeftovers', 'testRunDirCrashLoop', 'testRunDirLink', 'testRunDirBudget', 'testDeskLoadOrder', 'testRunDirAudit', 'testRunDirRunCap', 'testRunDirReport', 'testFirstHome', 'testSafeWrites', 'testAgentRestarted', 'testHeartbeat', 'testDoorbell', 'testAgentClock', 'testAgentZone', 'testAgentZoneChange', 'testHostAtRequeue', 'testHouseDockerSilent', 'testDockerBackLook', 'testDockerGeneration', 'testDockerOffSaid', 'testBackupTruthRest', 'testUncheckedIsNeither', 'testDoneOnlyWhenDone', 'testStaleSaid', 'testDockerGuard', 'testNotifyToldLately', 'testHostLaunchAtd', 'testCleanupStoreroomDisks', 'testCleanupPurgeEnds', 'testSnapshotRecord', 'testTrashManifest', 'testJackPaths', 'testAnchors', 'testUpdateClean', 'testOfficeReleaseNotes', 'testOfficeAutoUpdate', 'testAdvisorSecrets', 'testSupporterKeys', 'testPartnerDoor', 'testPartnerQuota', 'testPartnerAside', 'testReport', 'testReportImages', 'testReportDiagnostics', 'testReportSlots', 'testReportDiagScrub', 'testReportStatus', 'testReportWatch', 'testReportInbox', 'testRunnerNames', 'testSnapshotIds', 'testAgentHired', 'testSupporterClaim', 'testUsoNetKeys', 'testUsoNetScript', 'testUsoNetJoin', 'testHostShell', 'testOnlyOfficeCron'],

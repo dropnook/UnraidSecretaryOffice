@@ -511,7 +511,7 @@
   "errors.jack_bad_share": "«{share}» non è una condivisione.",
   "fit.yes": "Jack Streamer viene volentieri — ha visto «{name}» e non c'era più modo di tenerlo. Da stagista viene solo con la signora Moverelli: lei lo tiene d'occhio, e con lui ciò che prepara sul pool.",
   "fit.no_emby": "Ho chiesto a Jack Streamer, ma siccome su questo server non c'è un media server (Emby, Jellyfin, Plex), non ha voluto venire.",
-  "fire_note": "Se mi licenzi, disattivo entrambe le mie pianificazioni (preparazione e consolidamento) e le mie impostazioni vengono tolte — se mi riassumi, ricomincio da capo. Un'esecuzione in corso arriva prima alla fine — non interrompo mai una copia a metà.",
+  "fire_note": "Se mi licenzi, disattivo entrambe le mie pianificazioni (preparazione e consolidamento) e le mie impostazioni vengono tolte — se mi riassumi, ricomincio da capo. Ciò che un'esecuzione interrotta ha lasciato (un film due volte, una copia a metà) se ne va anche — solo sui dischi svegli e solo dove l'originale c'è sicuramente ancora; ciò che non è chiaro resta ed è nominato nel registro della segreteria. Un'esecuzione in corso arriva prima alla fine — non interrompo mai una copia a metà.",
   "gather_unset": "Non ancora impostato: scegli quali condivisioni consolido — per esempio solo i film.",
   "gather_cfg_open": "Impostazioni…",
   "gather_cfg_title": "Consolida cartelle: impostazioni",

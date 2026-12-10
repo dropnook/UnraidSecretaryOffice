@@ -32,6 +32,9 @@ Each desk is one person with one job. Hire only the ones your server needs.
   on a pool, Ms. Dustdevil's storeroom, and what the Consultant installed.
 - Mr. Backupsy's *Let go* can also clear away his packages (into the storeroom) and his local snapshots.
 - Letting Jack Streamer go can bring what he laid out back to the array.
+- Letting Jack Streamer or Ms. Moverelli go also clears away what an interrupted run of theirs left in a share (a film on
+  both sides, a half-done copy): only on disks that are awake, only where the original is surely still there. Anything
+  unclear stays, named in the office's log.
 
 Every desk that works on its own has a tile *Schedule*: the next run, the schedule in words, how the last run ended.
 
@@ -556,12 +559,16 @@ You need Unraid **7.3.2 or a newer 7.x**. Nothing else to install.
 
 - The code, its schedules and the jobs still waiting, its settings on the flash, its data folder in appdata and what it
   kept in RAM go. A new install starts fresh, without old jobs.
+- In the data folder only what is the office's goes; anything else in it stays, and the last lines name it.
 - What an interrupted move left in a share goes too (a copy before it was sure, a film on both sides of the pool and the
-  array); sleeping disks are not woken for it, the last lines name them. Files the office moved stay where they are.
+  array); anything unclear stays, named in the last lines. Files the office moved stay where they are.
+- Ms. Dustdevil's storerooms and Mr. Restori's set-aside folders are deleted for good, wherever they are.
+- Snapshots the office held are released: they stay, and you can delete them.
+- Sleeping disks are never woken for any of this; the last lines name them.
 - Partnerships end; pair again after a new install.
-- These stay: your snapshots and your backup copies (the backup place, Kopia offsite, partner copies). The share
-  `UnraidSecretaryOffice` stays while something is in it, and goes when it is empty. Ms. Dustdevil's storeroom and Mr.
-  Restori's aside folders stay, and so do the pictures uploaded for containers; the last lines say where.
+- These stay: your snapshots and your backup copies (the backup place, Kopia offsite, partner copies), and the pictures
+  uploaded for containers. The share `UnraidSecretaryOffice` stays while something is in it, and goes when it is empty.
+- Unraid's own mover schedule stays off if Ms. Moverelli switched it off; the last lines say where to switch it on.
 
 ## What it keeps where
 

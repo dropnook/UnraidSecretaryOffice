@@ -511,7 +511,7 @@
   "errors.jack_bad_share": "«{share}» ist kein Share.",
   "fit.yes": "Jack Streamer kommt gern — er hat «{name}» entdeckt und war nicht mehr zu halten. Als Praktikant kommt er nur mit Frau Moverelli: Sie behält ihn im Auge, und was er auf dem Pool bereitlegt, gleich mit.",
   "fit.no_emby": "Ich habe Jack Streamer angefragt, aber da es auf dem Server keinen Medienserver gibt (Emby, Jellyfin, Plex), wollte er nicht kommen.",
-  "fire_note": "Wenn du mich entlässt, schalte ich meine beiden Zeitpläne aus (Bereitlegen und Zusammenführen), und meine Einstellungen werden weggeräumt — stellst du mich wieder ein, fange ich neu an. Ein Lauf, der gerade geht, läuft zu Ende — ich breche nie eine Kopie mittendrin ab.",
+  "fire_note": "Wenn du mich entlässt, schalte ich meine beiden Zeitpläne aus (Bereitlegen und Zusammenführen), und meine Einstellungen werden weggeräumt — stellst du mich wieder ein, fange ich neu an. Was ein abgebrochener Lauf von mir liegen liess (ein Film doppelt, eine halbe Kopie), geht auch — nur auf Disks, die wach sind, und nur wo das Original sicher noch da ist; Unklares bleibt und steht im Protokoll des Sekretariats. Ein Lauf, der gerade geht, läuft zu Ende — ich breche nie eine Kopie mittendrin ab.",
   "gather_unset": "Noch nicht eingestellt: Wähle, welche Shares ich zusammenführe — zum Beispiel nur Filme.",
   "gather_cfg_open": "Einstellen…",
   "gather_cfg_title": "Ordner zusammenführen: Einstellungen",

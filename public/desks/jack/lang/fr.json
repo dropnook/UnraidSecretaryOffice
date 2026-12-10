@@ -511,7 +511,7 @@
   "errors.jack_bad_share": "« {share} » n'est pas un partage.",
   "fit.yes": "Jack Streamer vient volontiers — il a repéré « {name} » et plus rien ne l'arrêtait. Stagiaire, il ne vient qu'avec Madame Moverelli : elle garde un œil sur lui, et sur ce qu'il prépare sur le pool.",
   "fit.no_emby": "J'ai demandé à Jack Streamer, mais comme il n'y a pas de serveur multimédia sur ce serveur (Emby, Jellyfin, Plex), il n'a pas voulu venir.",
-  "fire_note": "Si tu me congédies, je désactive mes deux planifications (préparation et regroupement) et mes réglages sont rangés — réengagé, je recommence à zéro. Une exécution en cours va d'abord jusqu'au bout — je n'interromps jamais une copie à mi-chemin.",
+  "fire_note": "Si tu me congédies, je désactive mes deux planifications (préparation et regroupement) et mes réglages sont rangés — réengagé, je recommence à zéro. Ce qu'une exécution interrompue a laissé (un film en double, une copie à moitié faite) s'en va aussi — seulement sur les disques réveillés, et seulement là où l'original est sûrement encore là ; ce qui n'est pas clair reste et est nommé dans le journal du secrétariat. Une exécution en cours va d'abord jusqu'au bout — je n'interromps jamais une copie à mi-chemin.",
   "gather_unset": "Pas encore configuré : choisis quels partages je regroupe — par exemple juste les films.",
   "gather_cfg_open": "Réglages…",
   "gather_cfg_title": "Regrouper les dossiers : réglages",

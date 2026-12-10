@@ -78,13 +78,13 @@ function letGoUnhired(array $hired): array
 }
 
 /**
- * $path removed — a file, a link (the link itself) or a folder with all in it, never following a link — only strictly
- * below one of $roots (default: the data folder, the RAM folder, the plugin's flash folder) and never a root itself.
+ * $path removed — a file, a link (the link itself) or a folder with all in it, never following a link, never across a
+ * mount inside it ($dev: the filesystem it must be on; the recursion's) — only strictly below one of $roots (default: the data folder, the RAM folder, the plugin's flash folder) and never a root itself.
  * True when something was there and is gone now.
  *
  * @param list<string>|null $roots
  */
-function letGoRemove(string $path, ?array $roots = null): bool
+function letGoRemove(string $path, ?array $roots = null, ?int $dev = null): bool
 {
     $roots ??= [DATA_DIR, RUN_DIR, LETGO_FLASH];
     if ($path === '' || $path[0] !== '/' || preg_match('#(^|/)\.\.?(/|$)#', $path)
@@ -93,15 +93,15 @@ function letGoRemove(string $path, ?array $roots = null): bool
     }
     clearstatcache(true, $path);
     $st = @lstat($path);
-    if ($st === false) {
-        return false;
+    if ($st === false || ($dev !== null && $st['dev'] !== $dev)) {
+        return false;          // gone — or a mount inside (another filesystem): never crossed
     }
     if (($st['mode'] & 0170000) !== 0040000) {
         return @unlink($path);
     }
     foreach (scandir($path) ?: [] as $name) {
         if ($name !== '.' && $name !== '..') {
-            letGoRemove("$path/$name", [$path]);
+            letGoRemove("$path/$name", [$path], $st['dev']);
         }
     }
     return @rmdir($path);

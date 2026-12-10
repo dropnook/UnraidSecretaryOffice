@@ -511,7 +511,7 @@
   "errors.jack_bad_share": "«{share}» no es un recurso compartido.",
   "fit.yes": "Jack Streamer viene encantado — ha visto «{name}» y ya no había quien lo parara. Como becario solo viene con la señora Moverelli: ella lo vigila, y de paso lo que prepara en el pool.",
   "fit.no_emby": "Le pregunté a Jack Streamer, pero como en este servidor no hay ningún servidor multimedia (Emby, Jellyfin, Plex), no quiso venir.",
-  "fire_note": "Si me despides, desactivo mis dos programaciones (preparación y agrupación) y mis ajustes se retiran — si me vuelves a contratar, empiezo de cero. Una ejecución en curso termina primero — nunca interrumpo una copia a medias.",
+  "fire_note": "Si me despides, desactivo mis dos programaciones (preparación y agrupación) y mis ajustes se retiran — si me vuelves a contratar, empiezo de cero. Lo que dejó una ejecución mía interrumpida (una película dos veces, una copia a medias) también se va — solo en discos despiertos y solo donde el original sigue ahí con seguridad; lo que no está claro se queda y se nombra en el registro de la secretaría. Una ejecución en curso termina primero — nunca interrumpo una copia a medias.",
   "gather_unset": "Todavía sin configurar: elige qué recursos compartidos agrupo — por ejemplo, solo las películas.",
   "gather_cfg_open": "Ajustes…",
   "gather_cfg_title": "Agrupar carpetas: ajustes",
