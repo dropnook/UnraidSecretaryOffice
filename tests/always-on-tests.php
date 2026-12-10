@@ -2155,8 +2155,10 @@ function testAlwaysOnBoot(): void
             [fanboyInitialKeep(FANBOY_T_KEY, fanboyTId(4), ['value' => 60, 'enable' => 2]), array_intersect_key(fanboyInitialRead()['boards'][FANBOY_T_KEY][fanboyTId(4)], ['value' => 1, 'enable' => 1]),
              isset(fanboyInitialRead()['boards'][FANBOY_T_KEY][fanboyTId(4)]['left'])]);
         // 7. the plugin's removal takes the copy and the mark's copy off the flash
+        // since 2026-12-10 the removal takes the whole folder (only uploaded container pictures stay: icons/)
+        $plgText = (string) file_get_contents(OFFICE_DIR . '/plugin/unraid-secretary-office.plg');
         check('always on S6b: the plugin\'s removal takes his mirror\'s copy and the hand-back mark\'s copy off the flash',
-            str_contains((string) file_get_contents(OFFICE_DIR . '/plugin/unraid-secretary-office.plg'), 'rm -f "$flash"/$name-*.txz "$flash/watchman-mirror.json" "$flash/fanboy-mirror.json" "$flash/fanboy-handback.json"')
+            str_contains($plgText, "        rm -rf \"\$flash\"\n") && str_contains($plgText, 'find "$flash" -mindepth 1 -maxdepth 1 ! -name icons -exec rm -rf {} +')
             && FANBOY_MIRROR_FLASH === '/boot/config/plugins/unraid-secretary-office/fanboy-mirror.json' && FANBOY_HANDBACK_FLASH === '/boot/config/plugins/unraid-secretary-office/fanboy-handback.json');
     } finally {
         unset($GLOBALS['fanboyRamMode'], $GLOBALS['fanboyFlashSeen'], $GLOBALS['fanboyNightBootSaid'], $GLOBALS['fanboyInitialDone']);

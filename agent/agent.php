@@ -99,6 +99,7 @@ require __DIR__ . '/lib/letgo.php';        // a desk let go: what it left cleare
 require __DIR__ . '/lib/missedruns.php';    // scheduled runs that did not start because the array wasn't started (job.sh's marks)
 require __DIR__ . '/lib/holdsnothing.php';   // «holds nothing»: the self-check of what outlives the array's stop
 require __DIR__ . '/lib/rundir.php';        // the RAM folder: a real folder, nothing left behind, within its budget (/run is shared)
+require __DIR__ . '/lib/leftovers.php';     // what an interrupted move can leave in a share: swept by the .plg's remove
 // require_once: a desk's parts (watchman-rules.php …) are require_once'd by its main file too, and glob's order follows
 // the locale's collation — Unraid's ignores '-' and '.', so watchman.php may come before watchman-rules.php; a plain
 // require then declared its functions twice (1.96 on test4). OFFICE_TEST_DESK_ORDER=reverse: the tests' check of exactly that.
@@ -121,6 +122,10 @@ function main(array $argv): int
             // jobs the host runs on its own (the plugin's cron file, atd), e.g. Ms. Snapshotini's schedules
             if (($argv[2] ?? '') === 'snapshot-plans' && is_dir(DATA_DIR)) {
                 return snapPlansRunDue();
+            }
+            // the .plg's remove: what an interrupted move of the office's left in a share (lib/leftovers.php); 3: no data folder
+            if (($argv[2] ?? '') === 'remove-leftovers') {
+                return is_dir(DATA_DIR) ? officeRemoveLeftoversJob() : 3;
             }
             if (($argv[2] ?? '') === 'report-diag-scrub') {
                 return reportDiagScrubJob((string) ($argv[3] ?? ''));     // a report's diagnostics, right after Unraid's tool
@@ -645,7 +650,7 @@ function setUp(): void
     // the data folder's version (office.json) and what an update has to change in it — before anything reads state and
     // before writeInfo() puts this version into agent.json (which tells the version before) — lib/migrate.php
     officeMigrateStart();
-    // the schedules a remove put aside, back after a new install — before Ms. Snapshotini's start writes her line
+    // schedules an older remove put aside: deleted, never back (lib/leftovers.php)
     officeCronBack();
     writeInfo(true);
     // up to 1.27 a PIN could guard changes (office/auth.json, left as it is): said once in the log

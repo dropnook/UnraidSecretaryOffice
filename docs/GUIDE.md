@@ -552,12 +552,16 @@ You need Unraid **7.3.2 or a newer 7.x**. Nothing else to install.
 - Your data stays and is brought up to date at the first start. What is rewritten is put aside.
 - A page left open offers to reload.
 
-**Removing** (*Plugins → Remove*, refused the same way) takes the code away.
+**Removing** (*Plugins → Remove*, refused the same way) leaves nothing of the office behind.
 
-- Your schedules are put aside on the flash and come back when you install the office again.
+- The code, its schedules and the jobs still waiting, its settings on the flash, its data folder in appdata and what it
+  kept in RAM go. A new install starts fresh, without old jobs.
+- What an interrupted move left in a share goes too (a copy before it was sure, a film on both sides of the pool and the
+  array); sleeping disks are not woken for it, the last lines name them. Files the office moved stay where they are.
 - Partnerships end; pair again after a new install.
-- These stay, delete them yourself if you like: appdata, the share `UnraidSecretaryOffice`, the settings on the flash,
-  your snapshots, Ms. Dustdevil's storeroom (the hidden folders `.UnraidSecretaryOffice-trash`).
+- These stay: your snapshots and your backup copies (the backup place, Kopia offsite, partner copies). The share
+  `UnraidSecretaryOffice` stays while something is in it, and goes when it is empty. Ms. Dustdevil's storeroom and Mr.
+  Restori's aside folders stay, and so do the pictures uploaded for containers; the last lines say where.
 
 ## What it keeps where
 

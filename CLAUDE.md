@@ -158,8 +158,9 @@ exact-shape files (pairs.json, the watchman's mirror, the drill's certificate, s
 `v`/`interface`; engine defaults for settings.ini keys don't change. **Tolerant writers:** readers use only entries in exactly
 their shape, writers keep entries they don't know (`testPartnerTolerant`). **Install swaps** (`testPlgInstall`): unpacked
 beside, checked first; update/remove refused while a run, setup, restore, drill or Jack Streamer's/Ms. Moverelli's run is active
-(one `pgrep -f` pattern, `testPlgGuard`); remove runs `agent.sh release`, puts the cron file aside (`officeCronBack()`), removes
-the office's authorized_keys lines. A new agent version → «Reload» offered, never forced (`testLookPage`).
+(one `pgrep -f` pattern, `testPlgGuard`); remove runs `agent.sh release`, sweeps interrupted moves' leftovers
+(lib/leftovers.php), deletes the cron files and the office's waiting atd jobs, its authorized_keys lines, flash folder, data
+folder and RAM; keeps snapshots and backup copies, the share only while not empty (`testPlgRemove`). A new agent version → «Reload» offered, never forced (`testLookPage`).
 
 ## The desks
 
