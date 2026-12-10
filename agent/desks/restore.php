@@ -167,12 +167,16 @@ desk('restore', [
         'share_folder' => fn (array $r) => rspShareFolder($r) + ['state' => rsScan()],   // a share off Unraid's list after a put back: its empty folder
     ],
     'jobs'    => ['restore' => fn (array $args) => rsJob($args), 'restore-drill' => fn (array $args) => drillJob($args),
-                  'restore-partner-look' => fn (array $args) => rspLookJob($args)],
-    // let go (agent/lib/letgo.php): his drill's settings (the only schedule he has) and its last note, his caches and the
-    // partners' «look again» mark go — not while a restore or a drill runs. His restore journals stay (the only record of
-    // what he pulled from a partner, put back or set aside — the user's data now), the drill's record and certificate too
+                  'restore-partner-look' => fn (array $args) => rspLookJob($args), 'letgo-asides' => fn (array $args) => officeLetGoAsidesJob()],
+    // let go (agent/lib/letgo.php): everything of his goes (1.99.7, the owner) — his drill's settings (the only schedule he
+    // has), his caches and the partners' «look again» mark at once; his set-aside places for good (folders, datasets with
+    // their snapshots) and then his journals, records and the drill's in the background (lib/leftovers.php: the journals
+    // name the places — read first, deleted last), started while his journals are there — not while a restore or a drill
+    // runs. What he put back is the user's now
     'letgo'   => [
         'busy'  => fn (): ?string => rsRunningJob() !== null ? 'restore_running' : (drillRunning() !== null ? 'drill_running' : null),
+        'clear' => fn (): array => letGoDataPaths('restore') ? officeAsidesLetGo() : [],
+        'data'  => false,
         'files' => fn (): array => [drillData() . '/settings.json', drillData() . '/auto.json', DATA_DIR . '/restore-zfs.json',
                                     DATA_DIR . '/restore-sizes.json', RUN_DIR . '/restore-partner.want'],
     ],

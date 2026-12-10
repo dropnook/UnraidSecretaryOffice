@@ -292,8 +292,9 @@ desk('cleanup', [
         // «leave these places out» (agent/lib/skipplaces.php): the user's list, then every look of hers anew with it
         'skip_set'      => fn (array $r) => clSkipSet(officeSkipRequest($r)),
     ],
-    // let go (agent/lib/letgo.php): her looks and their caches, the maps, the Storage history, her schedule's record and the
-    // places left out — not while a look of hers measures or scans. Her storerooms go too, for good, with everything in
+    // let go (agent/lib/letgo.php): her looks and their caches, the maps, the Storage history, her schedule's record (her
+    // folder and every cleanup-* entry in the data folder: LETGO_DATA) and the places left out — not while a look of hers
+    // measures or scans. Her storerooms go too, for good, with everything in
     // them (1.99.7, the owner's rule 7: agent/lib/leftovers.php, the remove's code, in the background — started once,
     // while her files are still there). The pictures she hung stay (containers point at them)
     'letgo'   => [

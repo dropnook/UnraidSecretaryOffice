@@ -136,6 +136,7 @@ case "${CUSTOMMOVER_FORCE:-}" in age) FORCE_AGE=true ;; all) FORCE_AGE=true; FOR
 STATUS_FILE="${CUSTOMMOVER_STATUS:-}"
 STOP_FILE="${CUSTOMMOVER_STOP:-}"
 EXCL_REQUIRED="${CUSTOMMOVER_EXCLUDES_REQUIRED:-0}"
+EXCL_GONE_OK="${CUSTOMMOVER_EXCLUDES_GONE_OK:-}"     # USO: lists that may be missing (one a line): then empty
 DISKS_INI="${CUSTOMMOVER_DISKS_INI:-}"
 FILL_MAX_B="${CUSTOMMOVER_FILL_MAX_BYTES:-}"       # USO: the fill's cap (empty: none)
 [[ -z "$FILL_MAX_B" || "$FILL_MAX_B" =~ ^[0-9]+$ ]] || FILL_MAX_B=0
@@ -445,8 +446,10 @@ build_excludes() {  # share_name source_root(s) exclude_files(comma list)...
         f="${f#"${f%%[![:space:]]*}"}"; f="${f%"${f##*[![:space:]]}"}"
         [[ -z "$f" ]] && continue
         if [[ ! -f "$f" ]]; then
-            # office: on a real run a list that is gone must not let its files move
-            if [[ "$EXCL_REQUIRED" == "1" && "$DRY_RUN" == false ]]; then log ERROR "  exclude file not found: $f"; EXCL_MISSING="$f"
+            # office: on a real run a list that is gone must not let its files move — unless the office says it may be
+            # gone (Jack Streamer's list while he isn't hired: nothing of his kept on the pool any more)
+            if [[ -n "$EXCL_GONE_OK" && $'\n'"$EXCL_GONE_OK"$'\n' == *$'\n'"$f"$'\n'* ]]; then log INFO "  exclude file not there (counts as empty): $f"
+            elif [[ "$EXCL_REQUIRED" == "1" && "$DRY_RUN" == false ]]; then log ERROR "  exclude file not found: $f"; EXCL_MISSING="$f"
             else log WARN "  exclude file not found: $f"; fi
             continue
         fi

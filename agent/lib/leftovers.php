@@ -711,11 +711,93 @@ function officeLetGoStoreroomsJob(array $o = []): int
         $log('Let go: cleanup — her storerooms not deleted: hired again (or the staff list can\'t be read cleanly)');
         return 0;
     }
+    $lock = officeLetGoLock('storerooms', $o['run_dir'] ?? null);
+    if ($lock === null) {
+        return 0;                       // another sweep's job at it
+    }
     $r = officeRemoveHidden(['names' => [OFFICE_STOREROOM, OFFICE_STOREROOM_OLD]] + $o);
     $said = ['deleted for good: ' . count($r['gone']) . ($r['gone'] ? ' (' . implode(', ', $r['gone']) . ')' : '')];
     $r['unclear'] && $said[] = 'kept, maybe not the office\'s own (a copy, a replica): ' . implode(', ', $r['unclear']);
     $r['left'] && $said[] = 'could not be deleted: ' . implode(', ', $r['left']);
     $log('Let go: cleanup — her storerooms ' . implode('; ', $said));
+    flock($lock, LOCK_UN);
+    fclose($lock);
+    return 0;
+}
+
+/**
+ * Mr. Restori's let-go (1.99.7, the owner: everything of his goes, his set-aside places too, for good): his set-aside places
+ * (`.UnraidSecretaryOffice-restore` on the flash, in libvirt.img, a share's dataset his pull put aside — with its
+ * snapshots) deleted by the remove's own code (officeRemoveHidden() with only the set-aside names: Ms. Dustdevil's
+ * storerooms are hers), then his journals and records in the data folder (LETGO_DATA: they name the datasets — read
+ * first, deleted last). His clearing starts it in the background (atd: it walks the shares and may wake a sleeping disk —
+ * his let-go is one click of the owner's) while his journals are still there. What it says for the clearing's log line;
+ * atd off: said in the log, nothing started (the next sweep tries again; the remove deletes them all the same).
+ * $launch: the tests'.
+ *
+ * @return list<string>
+ */
+function officeAsidesLetGo(?callable $launch = null): array
+{
+    $args = [PHP_BINARY, OFFICE_DIR . '/agent/agent.php', 'job', 'letgo-asides'];
+    try {
+        ($launch ?? $GLOBALS['asideLaunch'] ?? fn (array $a) => hostLaunch('letgo-asides', $a))($args);
+    } catch (Throwable $e) {
+        logLine('Let go: restore — his set-aside places not deleted: ' . $e->getMessage());
+        return [];
+    }
+    return ['his set-aside places and journals deleted in the background'];
+}
+
+/**
+ * A let-go's background job alone at a time (two sweeps may each start one): its lock in RAM (RUN_DIR/letgo-<name>.lock),
+ * held until the job ends; null when another holds it. $dir: the tests'.
+ *
+ * @return resource|null
+ */
+function officeLetGoLock(string $name, ?string $dir = null)
+{
+    $dir ??= RUN_DIR;
+    @mkdir($dir, 0700, true);
+    $h = @fopen("$dir/letgo-$name.lock", 'c');
+    if ($h && flock($h, LOCK_EX | LOCK_NB)) {
+        return $h;
+    }
+    $h && fclose($h);
+    return null;
+}
+
+/**
+ * `php agent.php job letgo-asides` (officeAsidesLetGo()): Mr. Restori still let go (hired again, or the staff list
+ * unreadable: nothing), his set-aside places deleted for good — read by his journals first (officeHiddenRecorded()) —,
+ * then his journals and records (letGoDataPaths('restore')). A place that couldn't be deleted keeps his journals (they
+ * name it: the next sweep tries again). One line in the office's log. $o: officeRemoveHidden()'s (the tests'), log,
+ * hired, data (the data folder), run_dir.
+ */
+function officeLetGoAsidesJob(array $o = []): int
+{
+    $log = $o['log'] ?? 'logLine';
+    if (($o['hired'] ?? fn (): bool => ($h = letGoStaffHired()) === null || in_array('restore', $h, true))()) {
+        $log('Let go: restore — his set-aside places not deleted: hired again (or the staff list can\'t be read cleanly)');
+        return 0;
+    }
+    $lock = officeLetGoLock('asides', $o['run_dir'] ?? null);
+    if ($lock === null) {
+        return 0;                       // another sweep's job at it
+    }
+    $data = rtrim((string) ($o['data'] ?? DATA_DIR), '/');
+    $r = officeRemoveHidden(['names' => [OFFICE_ASIDE, OFFICE_ASIDE_OLD], 'restore' => "$data/restore"] + $o);
+    $said = ['deleted for good: ' . count($r['gone']) . ($r['gone'] ? ' (' . implode(', ', $r['gone']) . ')' : '')];
+    $r['unclear'] && $said[] = 'kept, maybe not the office\'s own (a copy, a replica): ' . implode(', ', $r['unclear']);
+    if ($r['left']) {
+        $said[] = 'could not be deleted: ' . implode(', ', $r['left']) . ' — his journals kept (they name them), tried again at the next sweep';
+    } else {
+        $gone = array_values(array_filter(letGoDataPaths('restore', $data), fn (string $p): bool => letGoRemove($p, [$data])));
+        $said[] = 'his journals and records deleted (' . ($gone ? implode(', ', array_map('basename', $gone)) : 'none there') . ')';
+    }
+    $log('Let go: restore — his set-aside places ' . implode('; ', $said));
+    flock($lock, LOCK_UN);
+    fclose($lock);
     return 0;
 }
 

@@ -1,5 +1,6 @@
 {
   "name": "Frau Snapshotini",
+  "name_object": "Frau Snapshotini",
   "role": "Gebürtige Italienerin — behält jeden Snapshot im Blick: ZFS, btrfs und VMs. Con amore.",
   "default_prefix": "manuell-",
   "keep_prefix": "behalten-",

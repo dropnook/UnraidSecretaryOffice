@@ -1,5 +1,6 @@
 {
   "name": "The Team Lead",
+  "name_object": "the Team Lead",
   "role": "Leads the team — whom to hire, what the office needs from your server, and what's left for you to do",
   "visit": "Visit the team lead",
   "bubble.loading": "One moment, I'm on my tour…",
@@ -937,7 +938,7 @@
   "errors.usonet_flash": "The office couldn't write on the flash.",
   "errors.usonet_checksum": "The helper downloaded isn't the one this version of the office trusts — removed, not run.",
   "newcomer.title": "New in the office: {name}",
-  "bubble.newcomer": "New in the office: {name} can be hired now.",
+  "bubble.newcomer": "New in the office: you can hire {name} now.",
   "newcomer.fanboy": "He runs your fans by what actually gets warm. Until you have set him up and handed him the fans he runs nothing — you can hire him in my team.",
   "newcomer.go": "Go to hiring",
   "newcomer.away": "Put away",

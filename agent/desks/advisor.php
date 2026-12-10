@@ -228,9 +228,10 @@ desk('advisor', [
         in_array('system', array_column(homeMissing()['missing'], 'share'), true)
             ? [finding('docker_system', 'recommended', false, ['share' => 'system'], '#/caretaker/todo')] : [],
     ),
-    // let go (agent/lib/letgo.php): what he prepared and noted — the forms in RAM, a plugin install's marks, the router
-    // guide seen — not while a plugin install he started goes. What he installed stays (the user's now), his record of
-    // it too: the night watchman reads it so that it doesn't count as foreign (data/advisor/installs.json)
+    // let go (agent/lib/letgo.php): everything of his — his folder in the data folder whole (the router guide seen, his
+    // record of what he installed: LETGO_DATA; the night watchman reads that one, without it he knows of nothing), the
+    // forms in RAM, a plugin install's marks — not while a plugin install he started goes. What he installed stays (the
+    // user's now)
     'letgo'   => [
         'busy'  => fn (): ?string => is_file(ADVISOR_JOB . '.json') && !is_file(ADVISOR_JOB . '.done') && advisorPluginManagerBusy() ? 'advisor_plugin_running' : null,
         'files' => fn (): array => [DATA_DIR . '/advisor/network.json', ADVISOR_PREPARED_DIR, ADVISOR_JOB . '.json', ADVISOR_JOB . '.out', ADVISOR_JOB . '.done', ADVISOR_JOB . '.sh'],

@@ -25,6 +25,9 @@
 > * `CUSTOMMOVER_EXCLUDES_REQUIRED=1`: on a real run (`--run`) an exclude file that is missing skips its share with an
 >   ERROR (counted in `errors`, state `error`) instead of a WARN — a list that is gone never lets its files move. Dry runs
 >   still only warn. Ms. Moverelli sets it for real runs.
+> * `CUSTOMMOVER_EXCLUDES_GONE_OK` (paths, one a line): an exclude file named here that is missing counts as an empty one
+>   (an INFO line), even with `CUSTOMMOVER_EXCLUDES_REQUIRED=1`. Ms. Moverelli names Jack Streamer's list there while he
+>   isn't hired or set up: letting him go deletes it, and nothing of his on the pool is kept from moving any more.
 > * `CUSTOMMOVER_DISKS_INI` (emhttpd's disks.ini): on a real run a share that reaches the array names its array disks
 >   that sleep (its `shareInclude`, else all, less `shareExclude`) in one INFO line — a prefer share before its scan of
 >   its disks, a share moving to the array before the move binary starts. Nothing else changes.

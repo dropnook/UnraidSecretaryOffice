@@ -1,5 +1,6 @@
 {
   "name": "The Night Watchman",
+  "name_object": "the Night Watchman",
   "role": "The office's security: how it stands, and what is unusually different",
   "visit": "To the night watchman",
   "greet.1": "Evening.",
@@ -8,7 +9,6 @@
   "greet.4": "Hear, you people, and let me tell you …",
   "greet.5": "I keep watch. You sleep.",
   "fit.yes": "Every server can use a watch at night. His first check records what is there — from then on it is known.",
-  "fire_note": "Nothing keeps running: he stops checking, and his watch book and settings are cleared away. Hire him again and he learns afresh what is there.",
   "bubble.loading": "Lighting the lantern…",
   "bubble.first": "My first round is still to come. Then I note what is normal.",
   "bubble.quiet": "All quiet. Last round {when}.",

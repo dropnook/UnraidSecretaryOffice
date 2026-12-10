@@ -1,5 +1,6 @@
 {
   "name": "Il consulente",
+  "name_object": "il consulente",
   "role": "Viene da fuori — conosce gli esterni su cui conta la segreteria, e come portarli in casa",
   "visit": "Dal consulente",
   "greet.1": "Un quick sync?",

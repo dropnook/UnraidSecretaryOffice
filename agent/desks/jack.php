@@ -172,26 +172,25 @@ desk('jack', [
     ],
     'checks'  => fn () => jackChecks(),
     'metrics' => fn (): array => jackMetrics(),
-    // let go (agent/lib/letgo.php, jack-letgo.php): set up from scratch as his «Set up from scratch» does (jackReset():
-    // settings, gather settings, origin, runs, his list emptied — the file stays, Ms. Moverelli's ini names it), his notes,
-    // logs, «live» memory and gdb's packages on the flash — not while a run of his, a live fetch or his let-go's release goes.
-    // What lies on the pool stays: with his list empty Unraid's mover (or Ms. Moverelli) takes it back like any cache file
+    // let go (agent/lib/letgo.php, jack-letgo.php): everything of his goes (1.99.7, the owner) — his folders in the data
+    // folder whole (mediacache/, gather/, the old names' copies: LETGO_DATA), his «live» memory and progress in RAM, gdb's
+    // switch and packages on the flash — not while a run of his, a live fetch or his let-go's release goes. What lies on
+    // the pool stays: with his list gone Unraid's mover (or Ms. Moverelli: a missing list of his counts as empty while he
+    // isn't hired — moverelliRun()) takes it back like any cache file
     'letgo'   => [
         'busy'  => fn (): ?string => jackLetGoRunning() ?? (jackLiveRunning() ? 'live' : (jackLetGoReleasePending() ? 'release' : null)),
         // what an interrupted run of his left in his shares (agent/lib/leftovers.php) looked for first: his settings name them;
-        // his reset only while something of his is there (every sweep asks: an agent start, a change of the staff list)
+        // gdb's switch inside Unraid off while something of his is there (every sweep asks: an agent start, a change of the staff list)
         'clear' => function (): array {
             $swept = officeLeftoversLetGo('jack');
-            $there = array_filter(array_merge(array_map(fn (string $f): string => JACK_DATA . "/$f", JACK_RESET_GONE), glob(JACK_DATA . '/*.before-*') ?: [],
-                                              array_map(fn (string $f): string => GATHER_DATA . "/$f", GATHER_RESET_GONE)), fn (string $p): bool => is_file($p) || is_link($p));
-            $gone = $there ? jackReset(['running' => fn (): bool => false, 'schedule' => fn (string $j) => null])['gone'] : [];
-            return array_merge($swept, $gone ? ['his settings and runs (' . implode(', ', $gone) . ')'] : []);
+            if (letGoDataPaths('jack')) {
+                jackGdbApply(false);
+            }
+            return $swept;
         },
-        // his let-go's note too (1.99.7, the owner: everything of his goes — his page says it only when he is hired again
-        // before the clearing; his busy part reads it first: a release going)
-        'files' => fn (): array => [JACK_DATA . '/' . JACK_LETGO_NOTE, JACK_DATA . '/' . JACK_LIVE_LOG, JACK_DATA . '/' . JACK_LIVE_STATUS, JACK_DATA . '/office-list.json',
-                                    JACK_DATA . '/themes-floor.json', JACK_DATA . '/logs', GATHER_DATA . '/consolidate.log', GATHER_DATA . '/consolidate.log.1', JACK_GDB_FLASH,
-                                    RUN_DIR . '/' . JACK_LIVE_SEEN, RUN_DIR . '/' . JACK_LIVE_TRIED, RUN_DIR . '/' . JACK_LIVE_ASK],
+        'files' => fn (): array => [JACK_GDB_FLASH, RUN_DIR . '/' . JACK_LIVE_SEEN, RUN_DIR . '/' . JACK_LIVE_TRIED, RUN_DIR . '/' . JACK_LIVE_ASK,
+                                    RUN_DIR . '/' . JACK_LIVE_RUN, RUN_DIR . '/' . JACK_LIVE_STOP, RUN_DIR . '/' . JACK_STRUCTURE_RUN, RUN_DIR . '/jack-live-status.json',
+                                    ...array_values(jackProgressPaths())],
     ],
 ]);
 

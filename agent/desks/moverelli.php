@@ -141,6 +141,8 @@ function moverelliHost(): array
         'proc'          => $h['proc'] ?? '/proc',
         'jack_busy'     => $h['jack_busy'] ?? fn (): bool => jackAnyRunning(),
         'jack_desk'          => $h['jack_desk'] ?? fn (): ?array => moverelliJackLists(),
+        // Jack Streamer not hired, or not set up: nothing of his to keep on the pool — a missing list of his is an empty one
+        'jack_free'          => $h['jack_free'] ?? fn (): bool => moverelliJackLists() === null || !jackConfigured(jackReadSettings()),
         'scheduled'     => $h['scheduled'] ?? fn (): bool => officeJobSchedule('moverelli', $h['cron_file'] ?? OFFICE_CRON)['enabled'],
         'gate'          => $h['gate'] ?? [],         // jackRunGate()'s options (the tests: sleep, now, array, max)
         'look_every'    => $h['look_every'] ?? JACK_MOVER_LOOK,     // during a real run: is Unraid's mover at work? every … s
@@ -1641,6 +1643,9 @@ function moverelliJob(array $args, ?array $h = null): int
          // a real run: a list that is gone skips its share; a share whose array disks sleep says it wakes them (her log)
          // … and every file it moves to the array, every array disk it moves from (Jack Streamer's sleep after the joint run)
          + ($real ? ['CUSTOMMOVER_EXCLUDES_REQUIRED' => '1', 'CUSTOMMOVER_DISKS_INI' => disksIniFile(), 'CUSTOMMOVER_MOVED' => "$dir/" . MOVERELLI_MOVED] : [])
+         // Jack Streamer's list while he isn't hired or set up (1.99.7: his let-go deletes it): missing counts as empty —
+         // nothing of his kept on the pool any more, her ini may still name it (her setup's «Add Jack Streamer's list»)
+         + (isset($h['jack_free'], $h['jack_lists']) && ($h['jack_free'])() ? ['CUSTOMMOVER_EXCLUDES_GONE_OK' => implode("\n", ($h['jack_lists'])())] : [])
          // the night run: Jack Emby's GB first — her fill makes room for his fetch below X (only on his pool)
          + ($room !== null && $roomPool !== null ? ['CUSTOMMOVER_FILL_UNTIL_BYTES' => $room, 'CUSTOMMOVER_FILL_UNTIL_POOL' => $roomPool] : [])
          + $h['env']

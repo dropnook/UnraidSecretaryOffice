@@ -84,8 +84,9 @@ desk('snapshot', [
     ],
     'checks'  => fn () => snapPlanChecks(),
     'metrics' => fn (): array => snapshotMetrics(),
-    // let go (agent/lib/letgo.php): her plans, their state and their line go — not while a round of them takes snapshots.
-    // Every snapshot stays (hers and anyone's), and her record of what she removed (the night watchman reads it)
+    // let go (agent/lib/letgo.php): her plans, their state, their line and her folder in the data folder (her record of what
+    // she removed: LETGO_DATA — the night watchman reads it, without it he knows of nothing) go — not while a round of them
+    // takes snapshots. Every snapshot stays (hers and anyone's)
     'letgo'   => [
         'busy'  => function (): ?string {
             $h = @fopen(RUN_DIR . '/snapshot-plans.lock', 'c');

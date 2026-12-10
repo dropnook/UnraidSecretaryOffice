@@ -1,5 +1,6 @@
 {
   "name": "Ms. Dustdevil",
+  "name_object": "Ms. Dustdevil",
   "role": "Knows every corner of the server and sees dust in all of them — tidies up, but never throws anything away at once",
   "visit": "Visit Ms. Dustdevil",
   "greet.1": "Oh dear, the dust!",
@@ -10,7 +11,7 @@
   "greet.6": "A container without a picture? That simply won't do!",
   "greet.7": "Where there's dust, there's me — and there's dust everywhere.",
   "fit.yes": "Ms. Dustdevil is already rolling up her sleeves: \"I know every corner of your server — and where there's a corner, there's dust!\"",
-  "fire_note": "Everything of hers goes — her storerooms too, with everything in them, for good.",
+  "fire_note": "Her storerooms go too, with everything in them — for good.",
   "check.docker": "Docker is running (Ms. Dustdevil compares templates, stacks and folders with the containers)",
   "check.docker_how": "Start Docker under ⟦Settings⟧ → ⟦Docker⟧. Without an answer from Docker every template would look unused, so she changes nothing.",
   "check.trash_old": "Nothing has been waiting in Ms. Dustdevil's storeroom for more than 30 days",

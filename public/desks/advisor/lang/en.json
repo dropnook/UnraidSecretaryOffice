@@ -1,5 +1,6 @@
 {
   "name": "The Consultant",
+  "name_object": "the Consultant",
   "role": "From outside — knows the externals the office relies on, and how to get them in",
   "visit": "To the consultant",
   "greet.1": "Quick sync?",

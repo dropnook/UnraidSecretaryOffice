@@ -1,5 +1,6 @@
 {
   "name": "Le veilleur de nuit",
+  "name_object": "le veilleur de nuit",
   "role": "La sécurité du secrétariat : où il en est, et ce qui sort inhabituellement de l'ordinaire",
   "visit": "Aller voir le veilleur de nuit",
   "greet.1": "Bonsoir.",
@@ -8,7 +9,6 @@
   "greet.4": "Oyez, oyez …",
   "greet.5": "Je veille. Tu dors.",
   "fit.yes": "Tout serveur a besoin d'une veille la nuit. À sa première vérification, il note ce qui est là — c'est alors connu.",
-  "fire_note": "Rien ne continue de tourner : il ne vérifie plus, sa main courante et ses réglages sont rangés. Si tu le réembauches, il réapprend ce qui est là.",
   "bubble.loading": "J'allume la lanterne …",
   "bubble.first": "Ma première ronde est encore à venir. Ensuite je note ce qui est normal.",
   "bubble.quiet": "Tout est calme. Dernière ronde {when}.",

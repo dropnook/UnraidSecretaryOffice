@@ -1,11 +1,12 @@
 {
   "name": "Señor Restori",
+  "name_object": "al señor Restori",
   "role": "Trae de vuelta lo que se ha perdido — cuidadoso como un restaurador con guantes blancos",
   "visit": "Ir con el señor Restori",
   "greet.1": "Piano, piano — primero veamos qué falta exactamente.",
   "greet.2": "¿Qué estado quieres? Lo traigo tal como era.",
   "greet.3": "Guantes blancos puestos. Lo que todavía está no se sobrescribe sin preguntar.",
-  "fire_note": "Las copias del señor Backupsi se quedan exactamente como están — yo solo las leo.",
+  "fire_note": "Todo lo mío se va, también lo que aparté, para siempre — las copias del señor Backupsi se quedan como están.",
   "fit.packages": {"one": "En los paquetes del señor Backupsi hay 1 app o VM que puedo traer de vuelta.", "other": "En los paquetes del señor Backupsi hay {n} apps y VMs que puedo traer de vuelta."},
   "fit.no_packages": "El señor Backupsi está configurado, pero todavía no hay paquetes — llegan con su próxima copia de seguridad. Entonces podré traer de vuelta apps y VMs.",
   "fit.with_backup": "Todavía no hay nada que yo pueda traer de vuelta: traigo apps y VMs desde los paquetes del señor Backupsi y sus instantáneas, y por ahora no hay ninguno. Conviene contratarme junto con él.",

@@ -1,5 +1,6 @@
 {
   "name": "Señora Plumero",
+  "name_object": "a la señora Plumero",
   "role": "Conoce cada rincón del servidor y ve polvo por todas partes — ordena, pero nunca tira nada a la primera",
   "visit": "Ir a ver a la señora Plumero",
   "greet.1": "¡Ay, madre, el polvo!",
@@ -10,7 +11,7 @@
   "greet.6": "¿Un contenedor sin imagen? ¡Eso no puede ser!",
   "greet.7": "Donde hay polvo, estoy yo — y hay polvo por todas partes.",
   "fit.yes": "La señora Plumero ya se está remangando: «Conozco cada rincón de tu servidor — ¡y donde hay un rincón, hay polvo!»",
-  "fire_note": "Todo lo suyo se va — también sus trasteros, con todo lo que contienen, para siempre.",
+  "fire_note": "También se van sus trasteros, con todo lo que contienen — para siempre.",
   "check.docker": "Docker se está ejecutando (la señora Plumero compara plantillas, stacks y carpetas con los contenedores)",
   "check.docker_how": "Inicia Docker en ⟦Settings⟧ → ⟦Docker⟧. Sin respuesta de Docker cada plantilla parecería sin usar, así que no cambia nada.",
   "check.trash_old": "Nada lleva más de 30 días esperando en el trastero de la señora Plumero",

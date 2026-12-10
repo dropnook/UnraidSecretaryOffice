@@ -1,5 +1,6 @@
 {
   "name": "El jefe de equipo",
+  "name_object": "al jefe de equipo",
   "role": "Dirige el equipo — a quién contratar, lo que la secretaría necesita de tu servidor, y lo que te queda por hacer",
   "visit": "Ir a ver al jefe de equipo",
   "bubble.loading": "Un momento, estoy haciendo mi ronda…",
@@ -174,7 +175,7 @@
   },
   "fire": "Despedir",
   "hired": "Bienvenidos: {names}",
-  "fit.yes": "A {name} le gustaría venir.",
+  "fit.yes": "{name} vendría con gusto.",
   "fit.no": "{name} no encaja con este servidor.",
   "help.team": "Quién trabaja en la secretaría. Contratar muestra un escritorio, despedir lo oculta y no borra nada. Quienes no encajan con tu servidor declinan.",
   "help.supporter": "La secretaría es gratis, nunca se bloquea nada. Una propina por el bote trae una clave de apoyo, que la secretaría recoge sola. Detiene los recordatorios y muestra un agradecimiento que crece con la propina: ☕ un café, ☕☕ una ronda, 🍰 un pastel, 🥂 un aumento.",
@@ -937,9 +938,9 @@
   "errors.usonet_flash": "La secretaría no pudo escribir en el flash.",
   "errors.usonet_checksum": "El ayudante descargado no es el que esta versión de la secretaría acepta — eliminado, no ejecutado.",
   "newcomer.title": "Nuevo en la secretaría: {name}",
-  "bubble.newcomer": "Nuevo en la secretaría: ya puedes contratar a {name}.",
+  "bubble.newcomer": "Nuevo en la secretaría: ya puedes contratar {name}.",
   "newcomer.fanboy": "Regula tus ventiladores según lo que de verdad se calienta. Hasta que lo configures y le entregues los ventiladores no regula nada — puedes contratarlo en mi equipo.",
   "newcomer.go": "Ir a contratar",
   "newcomer.away": "Quitar",
-  "newcomer.away_title": "La tarjeta no volverá — puedes contratar a {name} en el equipo cuando quieras."
+  "newcomer.away_title": "La tarjeta no volverá — puedes contratar {name} en el equipo cuando quieras."
 }

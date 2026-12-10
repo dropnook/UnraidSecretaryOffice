@@ -1,5 +1,6 @@
 {
   "name": "Der Teamchef",
+  "name_object": "den Teamchef",
   "role": "Führt das Team — wen du einstellen kannst, was das Sekretariat von deinem Server braucht und was du noch selbst tun musst",
   "visit": "Zum Teamchef",
   "bubble.loading": "Einen Moment, ich mache meinen Rundgang…",
@@ -937,7 +938,7 @@
   "errors.usonet_flash": "Das Sekretariat konnte nicht auf den Flash schreiben.",
   "errors.usonet_checksum": "Der heruntergeladene Helfer ist nicht der, dem diese Version des Sekretariats vertraut — entfernt, nicht gestartet.",
   "newcomer.title": "Neu im Sekretariat: {name}",
-  "bubble.newcomer": "Neu im Sekretariat: {name} kann jetzt eingestellt werden.",
+  "bubble.newcomer": "Neu im Sekretariat: Du kannst jetzt {name} einstellen.",
   "newcomer.fanboy": "Er regelt deine Lüfter nach dem, was wirklich warm wird. Bis du ihn eingerichtet und ihm die Lüfter übergeben hast, regelt er nichts — einstellen kannst du ihn bei mir im Team.",
   "newcomer.go": "Zum Einstellen",
   "newcomer.away": "Weglegen",

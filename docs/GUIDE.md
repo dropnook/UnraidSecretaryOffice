@@ -31,8 +31,11 @@ Each desk is one person with one job. Hire only the ones your server needs.
   notes. Hired again, it starts fresh. The one exception: Mr. Backupsy's settings stay — Mr. Restori finds the backups
   with them. What isn't the desk's stays too: snapshots, the backup copies, what lies on a pool, what the Consultant
   installed.
+- Nothing of a desk that was let go stays in the office's data folder — its folders, its notes, the copies updates kept.
 - Letting Ms. Dustdevil go deletes her storerooms for good, with everything in them — the same places and checks as
   the plugin's remove.
+- Letting Mr. Restori go deletes what he set aside for good (folders, and a share's dataset with its snapshots) — the
+  same places and checks as the plugin's remove — then his records of his restores.
 - Letting Ms. Moverelli go puts Unraid's own mover schedule back as it was.
 - Mr. Backupsy's *Let go* can also clear away his packages (into the storeroom) and his local snapshots.
 - Letting Jack Streamer go can bring what he laid out back to the array.

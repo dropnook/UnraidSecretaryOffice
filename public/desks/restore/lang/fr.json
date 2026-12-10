@@ -1,11 +1,12 @@
 {
   "name": "Monsieur Restori",
+  "name_object": "Monsieur Restori",
   "role": "Ramène ce qui a disparu — soigneux comme un restaurateur en gants blancs",
   "visit": "Chez Monsieur Restori",
   "greet.1": "Piano, piano — voyons d'abord ce qui manque exactement.",
   "greet.2": "Quel état veux-tu ? Je le ramène tel qu'il était.",
   "greet.3": "Gants blancs enfilés. Ce qui est encore là n'est pas écrasé sans demander.",
-  "fire_note": "Les sauvegardes de Monsieur Backupsi restent exactement comme elles sont — je ne fais que les lire.",
+  "fire_note": "Tout ce qui est à moi s'en va, ce que j'ai mis de côté aussi, pour de bon — les sauvegardes de Monsieur Backupsi restent comme elles sont.",
   "fit.packages": {"one": "Les paquets de Monsieur Backupsi contiennent {n} appli ou VM que je peux ramener.", "other": "Les paquets de Monsieur Backupsi contiennent {n} applis et VM que je peux ramener."},
   "fit.no_packages": "Monsieur Backupsi est configuré, mais il n'y a pas encore de paquets — ils arrivent avec sa prochaine sauvegarde. Alors je pourrai ramener applis et VM.",
   "fit.with_backup": "Rien à ramener pour moi pour l'instant : je ramène les applis et les VM depuis les paquets de Monsieur Backupsi et leurs snapshots, et il n'y en a pas encore. Mieux vaut m'embaucher avec lui.",

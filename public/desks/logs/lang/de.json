@@ -1,5 +1,6 @@
 {
   "name": "Frau Protokolli",
+  "name_object": "Frau Protokolli",
   "role": "Liest jedes Protokoll vor — verstehen tut sie davon leider nichts",
   "visit": "Zu Frau Protokolli",
   "greet.1": "Ich habe wieder ganz viel mitgeschrieben!",

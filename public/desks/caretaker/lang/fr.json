@@ -1,5 +1,6 @@
 {
   "name": "Le chef d'équipe",
+  "name_object": "le chef d'équipe",
   "role": "Dirige l'équipe — qui embaucher, ce dont le secrétariat a besoin de ton serveur, et ce qu'il te reste à faire",
   "visit": "Aller voir le chef d'équipe",
   "bubble.loading": "Un instant, je fais ma tournée…",

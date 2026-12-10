@@ -8,9 +8,11 @@ declare(strict_types=1);
  * again, it starts fresh. What stays: snapshots
  * (anyone's), Mr. Backupsy's backup copies (the packages in the backup place, Kopia's offsite copies, the partners'), the
  * files Jack Streamer and Ms. Moverelli put onto a pool (Unraid's mover takes them on from there), and what is the user's
- * now (the pictures Ms. Dustdevil hung, what the Consultant installed, what Mr. Restori put back or aside). Ms.
- * Dustdevil's storerooms go with her (the owner's rule 7: agent/lib/leftovers.php, officeLetGoStoreroomsJob()). Besides, a desk that isn't hired starts nothing on its own (deskHired(), agent/lib/house.php) — the clearing
- * comes on top, it never stands in for that guard.
+ * now (the pictures Ms. Dustdevil hung, what the Consultant installed, what Mr. Restori put back). Ms. Dustdevil's
+ * storerooms go with her (the owner's rule 7: agent/lib/leftovers.php, officeLetGoStoreroomsJob()), Mr. Restori's
+ * set-aside places with him, then his journals (officeLetGoAsidesJob()). Nothing of a let-go desk stays in the data folder
+ * (LETGO_DATA). Besides, a desk that isn't hired starts nothing on its own (deskHired(), agent/lib/house.php) — the
+ * clearing comes on top, it never stands in for that guard.
  *
  * Who clears: the Team Lead (caretakerLetGoTick(), agent/desks/caretaker.php) — at his first tick after the agent's start
  * and whenever staff.json changes (any let-go: his own «Let go…», a desk's ⋯ menu, a desk's own let-go dialog, which does
@@ -24,20 +26,80 @@ declare(strict_types=1);
  *     that went into another one counts as that one (staffHired(): STAFF_MERGED);
  *   - a desk at work (its 'letgo' part's `busy`: a run, a tour, a round, a control steering, a release going) is left for
  *     the next minute;
- *   - what goes: the lines of LETGO_CRON_JOBS, then the desk's `clear` (what needs its own code), then its `files` (paths
- *     under the data folder, the RAM folder or the plugin's flash folder only — letGoRemove(): never through a link,
- *     never outside them), then its page state (deskFile());
+ *   - what goes: the lines of LETGO_CRON_JOBS, then the desk's `clear` (what needs its own code), then its entries in the
+ *     data folder (LETGO_DATA — unless its part says `data` false: its own job takes them) and its `files` (paths under
+ *     the data folder, the RAM folder or the plugin's flash folder only — letGoRemove(): never through a link, never
+ *     outside them), then its page state (deskFile());
  *   - idempotent: what is gone stays gone, a second sweep finds nothing and says nothing; one log line per desk that had
  *     something to clear.
  *
  * A desk's part (desk(…, ['letgo' => […]])): busy (): ?string — why not now; clear (): list<string> — what it cleared;
- * files (): list<string> — paths that go (files or folders). All optional.
+ * files (): list<string> — paths that go (files or folders); data: false — its LETGO_DATA entries left to its own job.
+ * All optional.
  */
 
 // the jobs of each desk in the office's cron file (OFFICE_JOBS, agent/lib/house.php)
 const LETGO_CRON_JOBS = ['backup' => ['backup'], 'snapshot' => ['snapshots'], 'jack' => ['embycache', 'gather'], 'moverelli' => ['moverelli'],
                          'cleanup' => ['cleanup'], 'logs' => ['logs']];
 const LETGO_FLASH = '/boot/config/plugins/' . OFFICE_PLUGIN;
+
+/*
+ * Each desk's own entries in the data folder (1.99.7, the owner: nothing of a let-go desk stays there — its folders whole,
+ * its files at the top, the migration steps' copies <name>.before-<version> and the asides <name>.aside-<time>, locks,
+ * empty folders): the first part of every top-level name that is the desk's (an entry is NAME, NAME.<anything> or
+ * NAME-<anything>, a writeAtomic() temporary file .NAME… too) — the same way the .plg's remove knows the office's names.
+ * Read from the code (testLetGoData: every name the code writes there has its owner here or in LETGO_DATA_KEPT):
+ *   advisor    advisor/ (network.json, installs.json)
+ *   cleanup    cleanup/, cleanup-where*.json, cleanup-map/, cleanup-space*.json(l); whereabouts*.json (her files up to 1.30)
+ *   fanboy     fanboy/
+ *   jack       mediacache/, gather/; his folder and page state before 1.65 / 1.63 (embycache, emby.json, emby-update.json)
+ *   logs       logs-*.json (her rules, filters, tour, schedule; logs-wakes.json up to 1.95)
+ *   moverelli  moverelli/
+ *   restore    restore/ (his journals), restore-drill/, restore-*.json — by his own job after his set-aside places
+ *              (officeLetGoAsidesJob(): the journals name them)
+ *   snapshot   snapshot/ (deletes.jsonl), snapshot-plans*.json
+ *   watchman   watchman/
+ * A desk's page state (<id>.json) is deskFile()'s: removed by letGoClear() without saying it. Mr. Backupsy has none here:
+ * his engine's folder, his let-go journals and the let-go's record stay (LETGO_DATA_KEPT) — what of his goes is his part's.
+ */
+const LETGO_DATA = [
+    'advisor'   => ['advisor'],
+    'cleanup'   => ['cleanup', 'whereabouts'],
+    'fanboy'    => ['fanboy'],
+    'jack'      => ['mediacache', 'gather', 'embycache', 'emby', 'jack'],
+    'logs'      => ['logs'],
+    'moverelli' => ['moverelli'],
+    'restore'   => ['restore'],
+    'snapshot'  => ['snapshot'],
+    'watchman'  => ['watchman'],
+];
+// what is no desk's to clear away: the office's own (the agent, the Team Lead, the messenger, the partners, the version
+// marker) and Mr. Backupsy's exception (the engine's folder, his let-go journals and record, his page state)
+const LETGO_DATA_KEPT = ['agent', 'office', 'caretaker', 'mailbox', 'partner', 'unraid-backup', 'backup'];
+
+/**
+ * Desk $id's entries in the data folder ($dir; the tests') by LETGO_DATA — its page state (<id>.json) left out (deskFile():
+ * letGoClear() removes it without a word). Only what is there; never a name another desk's or the office's list holds
+ * by a longer start (none does: testLetGoData).
+ *
+ * @return list<string>
+ */
+function letGoDataPaths(string $id, ?string $dir = null): array
+{
+    $dir = rtrim($dir ?? DATA_DIR, '/');
+    $starts = LETGO_DATA[$id] ?? [];
+    if (!$starts) {
+        return [];
+    }
+    $re = '/^\.?(?:' . implode('|', array_map(fn (string $s): string => preg_quote($s, '/'), $starts)) . ')(?:[.-].*)?$/sD';
+    $out = [];
+    foreach (@scandir($dir) ?: [] as $name) {
+        if ($name !== '.' && $name !== '..' && $name !== "$id.json" && preg_match($re, $name)) {
+            $out[] = "$dir/$name";
+        }
+    }
+    return $out;
+}
 
 /**
  * The hired desks by a staff list read cleanly — a plain file, JSON with `hired` a list or an object — or null when that
@@ -116,7 +178,7 @@ function letGoShow(string $path): string
 }
 
 /**
- * One desk cleared away (see the head of this file). $o (the tests): cron (the cron file), apply (update_cron), roots.
+ * One desk cleared away (see the head of this file). $o (the tests): cron (the cron file), apply (update_cron), roots, data (the data folder).
  *
  * @return array{busy: ?string, cleared: list<string>}
  */
@@ -141,7 +203,10 @@ function letGoClear(string $id, array $o = []): array
     }
     // job.sh's marks of those jobs (the minute it last started, a start the stopped array missed)
     $marks = array_merge(...array_map(fn (string $job): array => [RUN_DIR . "/job-$job.minute", RUN_DIR . "/missed-$job"], LETGO_CRON_JOBS[$id] ?? []));
-    foreach (array_merge(isset($part['files']) ? ($part['files'])() : [], $marks) as $path) {
+    // its entries in the data folder first (LETGO_DATA: folders whole — what of its files lies inside goes with them),
+    // unless its own job takes them (`data` false: Mr. Restori's journals name his set-aside places — read first)
+    $data = ($part['data'] ?? true) !== false ? letGoDataPaths($id, $o['data'] ?? null) : [];
+    foreach (array_merge($data, isset($part['files']) ? ($part['files'])() : [], $marks) as $path) {
         if (is_string($path) && letGoRemove($path, $o['roots'] ?? null)) {
             $cleared[] = letGoShow($path);
         }

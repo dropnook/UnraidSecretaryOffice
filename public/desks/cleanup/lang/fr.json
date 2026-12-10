@@ -1,5 +1,6 @@
 {
   "name": "Madame Plumeau",
+  "name_object": "Madame Plumeau",
   "role": "Connaît chaque recoin du serveur et voit de la poussière partout — range, mais ne jette jamais rien tout de suite",
   "visit": "Aller voir Madame Plumeau",
   "greet.1": "Oh là là, la poussière !",
@@ -10,7 +11,7 @@
   "greet.6": "Un conteneur sans image ? Ça ne va pas du tout !",
   "greet.7": "Là où il y a de la poussière, je suis là — et il y en a partout.",
   "fit.yes": "Madame Plumeau retrousse déjà ses manches : « Je connais chaque recoin de ton serveur — et là où il y a un recoin, il y a de la poussière ! »",
-  "fire_note": "Tout ce qui est à elle s'en va — ses débarras aussi, avec tout ce qu'ils contiennent, pour de bon.",
+  "fire_note": "Ses débarras s'en vont aussi, avec tout ce qu'ils contiennent — pour de bon.",
   "check.docker": "Docker tourne (Madame Plumeau compare les modèles, les stacks et les dossiers aux conteneurs)",
   "check.docker_how": "Démarre Docker sous ⟦Settings⟧ → ⟦Docker⟧. Sans réponse de Docker, chaque modèle paraîtrait inutilisé, donc elle ne change rien.",
   "check.trash_old": "Rien n'attend dans le débarras de Madame Plumeau depuis plus de 30 jours",

@@ -1,5 +1,6 @@
 {
   "name": "Signora Spolverina",
+  "name_object": "la signora Spolverina",
   "role": "Conosce ogni angolo del server e vede polvere dappertutto — mette in ordine, ma non butta mai via niente subito",
   "visit": "Dalla signora Spolverina",
   "greet.1": "Oh santo cielo, la polvere!",
@@ -10,7 +11,7 @@
   "greet.6": "Un contenitore senza immagine? Così proprio non va!",
   "greet.7": "Dove c'è polvere, ci sono io — e la polvere è dappertutto.",
   "fit.yes": "La signora Spolverina si sta già rimboccando le maniche: «Conosco ogni angolo del tuo server — e dove c'è un angolo, c'è polvere!»",
-  "fire_note": "Tutto ciò che è suo se ne va — anche i suoi ripostigli, con tutto ciò che contengono, per sempre.",
+  "fire_note": "Anche i suoi ripostigli se ne vanno, con tutto ciò che contengono — per sempre.",
   "check.docker": "Docker è in esecuzione (la signora Spolverina confronta template, stack e cartelle con i contenitori)",
   "check.docker_how": "Avvia Docker in ⟦Settings⟧ → ⟦Docker⟧. Senza una risposta da Docker ogni template sembrerebbe inutilizzato — per questo allora lei non cambia niente.",
   "check.trash_old": "Niente aspetta nel ripostiglio della signora Spolverina da più di 30 giorni",
