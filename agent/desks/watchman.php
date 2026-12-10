@@ -448,6 +448,16 @@ desk('watchman', [
                   'watchman-wake-name' => fn (array $args) => watchmanWakeNameRun(), 'watchman-feeds' => fn (array $args) => watchmanVulnFetchRun()],
     'checks'  => fn (): array => watchmanChecks(),
     'metrics' => fn (): array => array_merge(watchmanMetrics(), watchmanWakeMetrics()),
+    // let go (agent/lib/letgo.php): his whole folder — the watch book, the baseline, his rules and switches, his journal,
+    // the feeds — his rules' copies in RAM and on the flash, his marks in RAM (his tick dropped the mirror already) — not
+    // while a round, a look or the night shift goes. Hired again he learns afresh what is there
+    'letgo'   => [
+        'busy'  => fn (): ?string => !empty($GLOBALS['wmRound']) || !empty($GLOBALS['wmHold']) || watchmanRoundBusy(watchmanDir()) || watchmanNightOn()
+                                     ? 'watchman_round' : null,
+        'files' => fn (): array => [watchmanDir(), WATCH_RULES_RAM, WATCH_RULES_FLASH, WATCH_MIRROR_RAM, WATCH_MIRROR_FLASH, WATCH_HW_RAM, ARRAYHOLD_FILE,
+                                    RUN_DIR . '/' . WATCH_WAKE_MEM, RUN_DIR . '/watchman-wake-names.json', RUN_DIR . '/watchman-round.err', RUN_DIR . '/watchman-hold.err',
+                                    watchmanFlowCountersFile(watchmanDir())],
+    ],
 ]);
 
 /** Where he reads — fixed; the tests hand in copies */

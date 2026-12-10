@@ -290,6 +290,18 @@ desk('cleanup', [
         // «leave these places out» (agent/lib/skipplaces.php): the user's list, then every look of hers anew with it
         'skip_set'      => fn (array $r) => clSkipSet(officeSkipRequest($r)),
     ],
+    // let go (agent/lib/letgo.php): her looks and their caches, the maps, the Storage history, her schedule's record and the
+    // places left out — not while a look of hers measures or scans. Her storeroom stays (the user's things, put back or
+    // emptied on her page), the pictures she hung too (containers point at them)
+    'letgo'   => [
+        'busy'  => fn (): ?string => clLetGoBusy(),
+        'clear' => function (): array {
+            $GLOBALS['clJobs']['queue'] = $GLOBALS['waJobs']['queue'] = $GLOBALS['whereMapJobs']['queue'] = [];
+            return [];
+        },
+        'files' => fn (): array => [clCacheFile(), clScheduleFile(), DATA_DIR . '/' . WHERE_FILE, DATA_DIR . '/' . WHERE_SIZES_FILE, DATA_DIR . '/' . WHERE_MAP_FILE,
+                                    DATA_DIR . '/' . WHERE_MAP_DIR, spaceFile(), spaceHistoryFile(), officeSkipFile(), RUN_DIR . '/' . CL_TOUR_DUE],
+    ],
 ]);
 
 /**
@@ -311,6 +323,18 @@ function clSkipSet(array $list): array
                                     array_map(fn ($s) => "share $s", $saved['shares'])))));
     $where = whereScan();
     return ['ok' => true, 'skip' => $where['skip'], 'where' => $where, 'space' => spaceScan(), 'state' => clScan()];
+}
+
+/** Her let-go waits while a look of hers measures, scans or reads the Storage (agent/lib/letgo.php) */
+function clLetGoBusy(): ?string
+{
+    foreach (['clJobs', 'waJobs', 'whereMapJobs'] as $k) {
+        $jobs = $GLOBALS[$k] ?? null;
+        if (is_array($jobs) && !empty($jobs['running'])) {
+            return 'cleanup_looking';
+        }
+    }
+    return ($GLOBALS['spaceLook'] ?? null) !== null ? 'cleanup_looking' : null;
 }
 
 function clTickParts(): array

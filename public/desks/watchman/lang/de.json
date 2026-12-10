@@ -8,7 +8,7 @@
   "greet.4": "Hört, ihr Leut', und lasst euch sagen …",
   "greet.5": "Ich wache. Du schläfst.",
   "fit.yes": "Jeder Server kann nachts eine Wache brauchen. Beim ersten Prüfen hält er fest, was da ist — das ist ihm dann bekannt.",
-  "fire_note": "Nichts läuft weiter: Er prüft nicht mehr, sein Wachbuch bleibt. Stellst du ihn wieder ein, lernt er neu, was da ist.",
+  "fire_note": "Nichts läuft weiter: Er prüft nicht mehr, sein Wachbuch und seine Einstellungen werden weggeräumt. Stellst du ihn wieder ein, lernt er neu, was da ist.",
   "bubble.loading": "Zünde die Laterne an …",
   "bubble.first": "Mein erster Rundgang kommt noch. Dann notiere ich, was normal ist.",
   "bubble.quiet": "Alles ruhig. Letzter Rundgang {when}.",

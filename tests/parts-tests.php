@@ -1003,7 +1003,7 @@ function testPartsOffice(): void
     $held = $h(['share:two']);
     $tick = function (array $o) use (&$did, $held): array {
         $did = [];
-        $r = backupPartsTick(0, $o + ['held' => $held, 'file' => $held, 'busy' => fn () => false, 'launch' => function () use (&$did) { $did[] = 'launch'; }, 'scan' => function () use (&$did) { $did[] = 'scan'; }]);
+        $r = backupPartsTick(0, $o + ['held' => $held, 'file' => $held, 'busy' => fn () => false, 'hired' => fn () => true, 'launch' => function () use (&$did) { $did[] = 'launch'; }, 'scan' => function () use (&$did) { $did[] = 'scan'; }]);
         return [$r, $did];
     };
     $no = [null, []];

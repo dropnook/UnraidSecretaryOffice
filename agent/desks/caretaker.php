@@ -216,6 +216,11 @@ function caretakerTick(): void
         return;
     }
     $GLOBALS['ctNextLook'] = $now + 60;
+    try {
+        caretakerLetGoTick();           // a desk let go: what it left cleared away (agent/lib/letgo.php)
+    } catch (Throwable $e) {
+        logLine('Let go: ' . $e->getMessage());
+    }
     caretakerWatchCron($now);
     caretakerPartnerTick($now);
     caretakerReportTick($now);
@@ -230,6 +235,27 @@ function caretakerTick(): void
         $GLOBALS['ctLastScan'] = $now;          // a tour that fails isn't tried again every minute
         caretakerScan();
     }
+}
+
+/**
+ * He hires and lets go — and clears away what a desk let go left (agent/lib/letgo.php): once a minute the staff list's
+ * stamp (one stat); at his first look after the agent's start and whenever it changed, a sweep; a desk that was at work
+ * then is looked at again every minute (quietly) until it is cleared. True when he swept. $file, $sweep: the tests'.
+ */
+function caretakerLetGoTick(?string $file = null, ?callable $sweep = null): bool
+{
+    $file ??= $GLOBALS['agentStaffFile'] ?? DATA_DIR . '/office/staff.json';
+    clearstatcache(true, $file);
+    $st = @stat($file);
+    $stamp = $st ? "{$st['ino']}.{$st['size']}.{$st['mtime']}" : 'none';
+    $changed = $stamp !== ($GLOBALS['ctLetGoStamp'] ?? null);
+    if (!$changed && !($GLOBALS['ctLetGoPending'] ?? [])) {
+        return false;
+    }
+    $GLOBALS['ctLetGoStamp'] = $stamp;
+    $r = ($sweep ?? 'letGoSweep')(['staff' => $file, 'quiet' => !$changed]);
+    $GLOBALS['ctLetGoPending'] = array_keys(array_filter((array) $r, fn ($x): bool => is_array($x) && ($x['busy'] ?? null) !== null));
+    return true;
 }
 
 /**

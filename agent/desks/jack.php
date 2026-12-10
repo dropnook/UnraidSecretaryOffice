@@ -152,7 +152,15 @@ desk('jack', [
     ],
     'jobs'    => [
         // `embycache live` (jack-live.php): the fetch of what plays right now — the plugin-update guard's pattern covers it
-        'embycache' => fn (array $args) => ($args[0] ?? '') === 'live' ? jackLiveJob() : jackJob('embycache', $args),
+        'embycache' => function (array $args): int {
+            try {
+                return ($args[0] ?? '') === 'live' ? jackLiveJob() : jackJob('embycache', $args);
+            } finally {
+                if (in_array('--letgo', $args, true)) {
+                    jackLetGoReleaseDone();        // his let-go's release ended, however: the clearing away may go on (agent/lib/letgo.php)
+                }
+            }
+        },
         'gather'    => fn (array $args) => jackJob('gather', $args),
         'jack-structure' => fn (array $args) => jackStructureJob(),   // its part loads after this file on Linux: no constant of it here
         'jack-playing'   => fn (array $args) => jackLiveLookJob(),     // «live»'s look, a child of his tick (jack-live.php)
@@ -164,6 +172,20 @@ desk('jack', [
     ],
     'checks'  => fn () => jackChecks(),
     'metrics' => fn (): array => jackMetrics(),
+    // let go (agent/lib/letgo.php, jack-letgo.php): set up from scratch as his «Set up from scratch» does (jackReset():
+    // settings, gather settings, origin, runs, his list emptied — the file stays, Ms. Moverelli's ini names it), his notes,
+    // logs, «live» memory and gdb's packages on the flash — not while a run of his, a live fetch or his let-go's release goes.
+    // What lies on the pool stays: with his list empty Unraid's mover (or Ms. Moverelli) takes it back like any cache file
+    'letgo'   => [
+        'busy'  => fn (): ?string => jackLetGoRunning() ?? (jackLiveRunning() ? 'live' : (jackLetGoReleasePending() ? 'release' : null)),
+        'clear' => function (): array {
+            $gone = jackReset(['running' => fn (): bool => false, 'schedule' => fn (string $j) => null])['gone'];
+            return $gone ? ['his settings and runs (' . implode(', ', $gone) . ')'] : [];
+        },
+        'files' => fn (): array => [JACK_DATA . '/' . JACK_LETGO_NOTE, JACK_DATA . '/' . JACK_LIVE_LOG, JACK_DATA . '/' . JACK_LIVE_STATUS, JACK_DATA . '/office-list.json',
+                                    JACK_DATA . '/themes-floor.json', JACK_DATA . '/logs', GATHER_DATA . '/consolidate.log', GATHER_DATA . '/consolidate.log.1', JACK_GDB_FLASH,
+                                    RUN_DIR . '/' . JACK_LIVE_SEEN, RUN_DIR . '/' . JACK_LIVE_TRIED, RUN_DIR . '/' . JACK_LIVE_ASK],
+    ],
 ]);
 
 /**
@@ -3241,9 +3263,18 @@ function jackJobInfo(string $tool): array
  * (job.sh) and the page's runs call. Never both at once: a real
  * run holds the other tool's lock while it works. EmbyCache's real run waits
  * for the gather's first one. Returns the tool's exit code.
+ * Let go (or never hired): nothing starts — his let-go takes his schedules away, but a line left behind (a let-go whose
+ * part failed, a line come back) moves nothing; one line in the log, nothing in his list of runs. Only his let-go's own
+ * last cleanup (`release --letgo`, jack-letgo.php) runs then — it is started while he is let go. $hired: the tests'.
  */
-function jackJob(string $tool, array $args): int
+function jackJob(string $tool, array $args, ?bool $hired = null): int
 {
+    if (!in_array('--letgo', $args, true) && !($hired ?? deskHired('jack'))) {
+        $mode = array_values(array_filter($args, fn ($a) => !str_starts_with($a, '--')))[0] ?? 'run';
+        logLine("Jack Streamer: $tool ($mode) not started — he isn't hired (a schedule left behind does nothing)");
+        fwrite(STDERR, "$tool: not started (not hired)\n");
+        return 1;
+    }
     // a live fetch copying (jack-live.php): a run that moves files waits for it — never skipped — and no new fetch starts
     // until it is done. A dry run or a list doesn't wait.
     $mode = array_values(array_filter($args, fn ($a) => !str_starts_with($a, '--')))[0] ?? 'run';

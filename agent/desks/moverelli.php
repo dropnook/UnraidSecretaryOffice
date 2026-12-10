@@ -108,6 +108,13 @@ desk('moverelli', [
         moverelliTick();
         moverelliSilentTick();        // a real run of hers gone silent: the page's sentence, a hint, one warning
     },
+    // let go (agent/lib/letgo.php): her whole folder — Smart Mover's ini, her lists, her runs and the joint run's, her
+    // note of Unraid's mover schedule (her let-go dialog put it back first; left off it may stay, the owner) — not while a
+    // run of hers or the joint run goes. What she moved stays where it is
+    'letgo'   => [
+        'busy'  => fn (): ?string => moverelliBusy() ? 'moverelli_running' : (nightRunning(MOVERELLI_DATA) ? 'night_running' : null),
+        'files' => fn (): array => [MOVERELLI_DATA, RUN_DIR . '/moverelli-silent.json'],
+    ],
 ]);
 
 /** Where she reads and writes, what she asks — the tests' stand-ins in $GLOBALS['moverelliHost'] */

@@ -8,7 +8,7 @@
   "greet.4": "Udite, udite …",
   "greet.5": "Io veglio. Tu dormi.",
   "fit.yes": "Ogni server ha bisogno di una guardia di notte. Al primo controllo annota ciò che c'è — da allora gli è noto.",
-  "fire_note": "Non resta nulla in funzione: smette di controllare, il suo registro di guardia resta. Se lo riassumi, impara di nuovo ciò che c'è.",
+  "fire_note": "Non resta nulla in funzione: smette di controllare, il suo registro di guardia e le sue impostazioni vengono tolti. Se lo riassumi, impara di nuovo ciò che c'è.",
   "bubble.loading": "Accendo la lanterna …",
   "bubble.first": "Il mio primo giro deve ancora venire. Poi annoto ciò che è normale.",
   "bubble.quiet": "Tutto tranquillo. Ultimo giro {when}.",

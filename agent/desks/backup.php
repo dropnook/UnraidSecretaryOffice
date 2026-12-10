@@ -126,6 +126,23 @@ desk('backup', [
     },
     'checks' => fn () => backupChecks(),
     'metrics' => fn (): array => backupMetrics(),
+    // let go (agent/lib/letgo.php): his schedule's line, a start queued for the next minute, his marks in RAM and his
+    // declined proposals go. The engine's folder stays as it is (settings.ini and its records are what Mr. Restori finds
+    // and restores the kept backups by — the owner decides what of it goes), his let-go journals stay (Ms. Dustdevil finds
+    // her storerooms by them), every backup copy stays: the packages, Kopia's offsite copies, the partners'
+    'letgo'   => [
+        'busy'  => fn (): ?string => backupLetGoBusy() ?? (backupLetGoRunning() ? 'backup_letgo_running' : null),
+        'clear' => function (): array {
+            if (backupQueued() === null) {
+                return [];
+            }
+            @touch(RUN_DIR . '/backup-queued.cancel');
+            @unlink(RUN_DIR . '/' . BACKUP_QUEUE_FILE);
+            return ['the start queued for the next minute'];
+        },
+        'files' => fn (): array => [DATA_DIR . '/backup/declined.json', RUN_DIR . '/backup-silent.json', RUN_DIR . '/' . BACKUP_PARTNER_RATE_FILE,
+                                    RUN_DIR . '/backup-upload.json', RUN_DIR . '/backup-rough.json'],
+    ],
 ]);
 
 /**
@@ -3368,9 +3385,10 @@ const BACKUP_WATCH_EVERY  = 600;         // the Kopia server's log looked at (ba
 /**
  * His tick (engine 2.68): every 10 minutes the engine reads the Kopia server's own log (backup.sh --kopia-watch through
  * atd: one docker exec, the repository never opened) — only while Kopia is on, never with the engine's folder on a sleeping
- * disk; a run going on doesn't matter (nothing is locked or written in the repository).
+ * disk; a run going on doesn't matter (nothing is locked or written in the repository). Not while he isn't hired: a let-go
+ * Mr. Backupsy looks at nothing on his own (the look can tell Unraid «the offsite storage takes nothing»). $hired: the tests'.
  */
-function backupWatchTick(?int $now = null): ?string
+function backupWatchTick(?int $now = null, ?bool $hired = null): ?string
 {
     static $launched = 0;
     $now ??= time();
@@ -3378,6 +3396,9 @@ function backupWatchTick(?int $now = null): ?string
         return null;
     }
     $launched = $now;
+    if (!($hired ?? deskHired('backup'))) {
+        return 'not_hired';
+    }
     $dir = BACKUP_SCRIPT_DIR;
     $data = BACKUP_DATA_DIR;
     if (!is_file("$dir/backup.sh") || !is_file("$data/settings.ini") || backupHomeAsleep($data) || backupDockerSilent()
@@ -3499,7 +3520,8 @@ function backupPartsStamp(?array $mounts = null, ?int $settings = null): string
  * His tick (engine 2.87), only while his state shows a missing part: the mounts or settings.ini are others than at the last
  * look, and calm since the tick before → the engine looks again (backup.sh --part-look through atd: what is back goes out of
  * parts-held.json; no run; on a sleeping disk only the names at its top, as every check); the file says another thing than
- * his state → his state anew. Not while a run goes (it says it itself). $h (held, file, stamp, busy, launch, scan) for the tests; what it did, or null.
+ * his state → his state anew. Not while a run goes (it says it itself), nor while he isn't hired (a let-go Mr. Backupsy
+ * starts no look of the engine's on his own). $h (held, file, stamp, busy, launch, scan, hired) for the tests; what it did, or null.
  */
 function backupPartsTick(?int $now = null, ?array $h = null): ?string
 {
@@ -3514,6 +3536,9 @@ function backupPartsTick(?int $now = null, ?array $h = null): ?string
         return null;
     }
     $last = $now;
+    if (!($h['hired'] ?? fn (): bool => deskHired('backup'))()) {
+        return null;
+    }
     if ($h === null && (backupHomeAsleep(BACKUP_DATA_DIR) || !is_file(BACKUP_SCRIPT_DIR . '/backup.sh'))) {
         return null;
     }
@@ -3703,8 +3728,9 @@ function backupLockDue(?array $j, int $now): bool
  * His tick: a few times a day the engine asks Kopia about Object Lock and its maintenance (backup.sh --kopia-lock through
  * atd, read only for Kopia) — only while Kopia is on, never while the engine's lock is held (a run asks itself after its
  * Kopia phase), never with the engine's folder on a sleeping disk. Looked at every 10 minutes, launched at most hourly.
+ * Not while he isn't hired (a let-go Mr. Backupsy asks Kopia nothing on his own). $hired: the tests'.
  */
-function backupLockTick(?int $now = null): ?string
+function backupLockTick(?int $now = null, ?bool $hired = null): ?string
 {
     static $looked = 0, $launched = 0;
     $now ??= time();
@@ -3712,6 +3738,9 @@ function backupLockTick(?int $now = null): ?string
         return null;
     }
     $looked = $now;
+    if (!($hired ?? deskHired('backup'))) {
+        return 'not_hired';
+    }
     $dir = BACKUP_SCRIPT_DIR;
     $data = BACKUP_DATA_DIR;
     if (!is_file("$dir/backup.sh") || backupHomeAsleep($data) || !is_file("$data/settings.ini")

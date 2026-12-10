@@ -62,9 +62,11 @@ function spaceFresh(int $age): array
  * Her tick (cheap: a time compared, a process asked): once the last look is older than SPACE_EVERY a new one — without
  * Docker's df (that one only with the page) — so the history gets its point a day without a browser. The look runs as a
  * process of its own (`zfs list -r` over every pool can take a second on a big server; the tick stays cheap); when it
- * is over, its file is read back. A look that failed waits as long. $running: the array's state, for the tests.
+ * is over, its file is read back. A look that failed waits as long. Ms. Dustdevil let go (or never hired): no look of her
+ * own (her page's look still answers once she is hired again), asked again after as long. $running: the array's state,
+ * $hired: whether she works here — for the tests.
  */
-function spaceTick(?bool $running = null): void
+function spaceTick(?bool $running = null, ?bool $hired = null): void
 {
     $look = $GLOBALS['spaceLook'];
     if ($look !== null) {
@@ -84,6 +86,9 @@ function spaceTick(?bool $running = null): void
         return;
     }
     $GLOBALS['spaceTried'] = time();
+    if (!($hired ?? deskHired('cleanup'))) {
+        return;
+    }
     $pipes = [];
     $process = proc_open(spaceCommand(), [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, '/');
     if (is_resource($process)) {

@@ -1241,6 +1241,18 @@ function staffHired(?string $file = null): array
     return array_values(array_unique(array_filter($hired, fn ($id) => is_string($id) && isset(desks()[$id]))));
 }
 
+/**
+ * Does $desk work here now — hired (or always there) and not in training? What a desk starts on its own (a line of its
+ * schedule in the office's cron file, a look its tick starts) asks this first: one that was let go does nothing on its
+ * own any more. Its schedule stays (hired again, its plan is there), a line left behind starts nothing (2026-12-10: a
+ * let-go Mr. Backupsy's run at 01:26, containers stopped, Unraid told). $staffFile: the tests' list.
+ */
+function deskHired(string $desk, ?string $staffFile = null): bool
+{
+    return empty(readJson(OFFICE_WEB . "/desks/$desk/desk.json")['training'])
+        && in_array($desk, staffHired($staffFile ?? ($GLOBALS['agentStaffFile'] ?? null)), true);
+}
+
 /** Hired ids with each desk that went into another one (and is gone) as that one — STAFF_MERGED */
 function staffMergedIds(array $ids, array $desks): array
 {

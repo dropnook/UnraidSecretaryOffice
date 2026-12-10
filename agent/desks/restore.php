@@ -168,6 +168,14 @@ desk('restore', [
     ],
     'jobs'    => ['restore' => fn (array $args) => rsJob($args), 'restore-drill' => fn (array $args) => drillJob($args),
                   'restore-partner-look' => fn (array $args) => rspLookJob($args)],
+    // let go (agent/lib/letgo.php): his drill's settings (the only schedule he has) and its last note, his caches and the
+    // partners' «look again» mark go — not while a restore or a drill runs. His restore journals stay (the only record of
+    // what he pulled from a partner, put back or set aside — the user's data now), the drill's record and certificate too
+    'letgo'   => [
+        'busy'  => fn (): ?string => rsRunningJob() !== null ? 'restore_running' : (drillRunning() !== null ? 'drill_running' : null),
+        'files' => fn (): array => [drillData() . '/settings.json', drillData() . '/auto.json', DATA_DIR . '/restore-zfs.json',
+                                    DATA_DIR . '/restore-sizes.json', RUN_DIR . '/restore-partner.want'],
+    ],
 ]);
 
 // ===================================================================== the server, once per look
