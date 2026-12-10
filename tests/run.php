@@ -57292,8 +57292,9 @@ function testPlgRemove(): void
         file_put_contents("$data/agent.log", 'log');
         file_put_contents("$data/.office-update.json.1a2b3c4d5e6f.tmp", '{');        // a temporary file of writeAtomic()
         file_put_contents("$data/cleanup.json.before-1.99.7", '{}');                  // a migration step's copy
-        mkdir("$data/moverelli", 0700, true);                                         // Ms. Moverelli set up here
-        file_put_contents("$tmp/share.cfg", "shareMoverSchedule=\"\"\nshareMoverLogging=\"no\"\n");
+        mkdir("$data/moverelli", 0700, true);                                         // Ms. Moverelli set up here …
+        file_put_contents("$data/moverelli/office-unraid-mover.json", '{"v":1,"was":"40 3 * * *"}');   // … she switched Unraid's mover off
+        file_put_contents("$tmp/share.cfg", "shareMoverSchedule=\"\"\r\nshareMoverLogging=\"no\"\r\n");     // as Unraid writes it: CRLF
         mkdir("$home/data.mine", 0700, true);
         mkdir("$share/backup/apps/app1", 0755, true);
         file_put_contents("$share/backup/apps/app1/manifest.json", '{}');
@@ -57350,7 +57351,7 @@ function testPlgRemove(): void
     $installed();
     file_put_contents("$data/videos.txt", 'mine');
     mkdir("$data/Plex", 0700);
-    file_put_contents("$tmp/share.cfg", "shareMoverSchedule=\"40 3 * * *\"\n");
+    file_put_contents("$tmp/share.cfg", "shareMoverSchedule=\"40 3 * * *\"\r\n");
     [$code, $out, $calls] = $run();
     same('plg remove: in the data folder only what isn\'t the office\'s stays', ['Plex', 'videos.txt'], array_values(array_diff(scandir($data) ?: [], ['.', '..'])));
     check('plg remove: … named, and where', $code === 0 && str_contains($out, "isn't its own and stays: Plex videos.txt - in $data"), $out);
@@ -57364,6 +57365,7 @@ function testPlgRemove(): void
     mkdir("$flash/icons", 0700, true);
     file_put_contents("$flash/icons/plex.png", 'png');
     unlink("$data/office.json");
+    unlink("$data/moverelli/office-unraid-mover.json");
     unlink("$tmp/atjobs/a0000a01c8b2f40");
     [$code, $out, $calls] = $run();
     check('plg remove: the empty share deleted the way Unraid\'s page does', $code === 0 && !file_exists($share)
@@ -57372,6 +57374,8 @@ function testPlgRemove(): void
     same('plg remove: on the flash only the pictures the containers name', ['icons'], array_values(array_diff(scandir($flash) ?: [], ['.', '..'])));
     check('plg remove: it says where the pictures stay', str_contains($out, "Kept: $flash/icons (your containers' pictures)."), $out);
     check('plg remove: a data folder without the office\'s files stays, said', is_file("$data/agent.log") && str_contains($out, 'could not be deleted'), $out);
+    check('plg remove: Unraid\'s mover off, but not by her (no note) — said plainly', str_contains($out, "Unraid's own mover schedule is off: switch it on under")
+        && !str_contains($out, 'Ms. Moverelli'), $out);
     check('plg remove: nothing waiting in atd\'s queue — no atrm', !preg_grep('/^atrm/', $calls), json_encode($calls));
 
     // the array not started: no data folder, no share — nothing of them done, said
@@ -57555,7 +57559,7 @@ function testLeftoversLetGo(): void
     $jack = (string) file_get_contents(OFFICE_DIR . '/agent/desks/jack.php');
     $at = fn (string $s) => strpos($jack, $s);
     check('letgo leftovers: Jack Streamer\'s clearing starts it before his reset', $at("\$swept = officeLeftoversLetGo('jack');") !== false
-        && $at("\$swept = officeLeftoversLetGo('jack');") < $at("\$gone = jackReset(['running' => fn (): bool => false"));
+        && $at("\$swept = officeLeftoversLetGo('jack');") < $at("jackReset(['running' => fn (): bool => false"));
     check('letgo leftovers: Ms. Moverelli\'s clearing starts it (before her files go: letGoClear() clears, then removes)',
         str_contains((string) file_get_contents(OFFICE_DIR . '/agent/desks/moverelli.php'), "'clear' => fn (): array => officeLeftoversLetGo('moverelli'),")
         && ($l = (string) file_get_contents(OFFICE_DIR . '/agent/lib/letgo.php')) !== '' && strpos($l, "(\$part['clear'])()") < strpos($l, "(\$part['files'])()"));

@@ -178,10 +178,13 @@ desk('jack', [
     // What lies on the pool stays: with his list empty Unraid's mover (or Ms. Moverelli) takes it back like any cache file
     'letgo'   => [
         'busy'  => fn (): ?string => jackLetGoRunning() ?? (jackLiveRunning() ? 'live' : (jackLetGoReleasePending() ? 'release' : null)),
-        // what an interrupted run of his left in his shares (agent/lib/leftovers.php) looked for first: his settings name them
+        // what an interrupted run of his left in his shares (agent/lib/leftovers.php) looked for first: his settings name them;
+        // his reset only while something of his is there (every sweep asks: an agent start, a change of the staff list)
         'clear' => function (): array {
             $swept = officeLeftoversLetGo('jack');
-            $gone = jackReset(['running' => fn (): bool => false, 'schedule' => fn (string $j) => null])['gone'];
+            $there = array_filter(array_merge(array_map(fn (string $f): string => JACK_DATA . "/$f", JACK_RESET_GONE), glob(JACK_DATA . '/*.before-*') ?: [],
+                                              array_map(fn (string $f): string => GATHER_DATA . "/$f", GATHER_RESET_GONE)), fn (string $p): bool => is_file($p) || is_link($p));
+            $gone = $there ? jackReset(['running' => fn (): bool => false, 'schedule' => fn (string $j) => null])['gone'] : [];
             return array_merge($swept, $gone ? ['his settings and runs (' . implode(', ', $gone) . ')'] : []);
         },
         'files' => fn (): array => [JACK_DATA . '/' . JACK_LETGO_NOTE, JACK_DATA . '/' . JACK_LIVE_LOG, JACK_DATA . '/' . JACK_LIVE_STATUS, JACK_DATA . '/office-list.json',
