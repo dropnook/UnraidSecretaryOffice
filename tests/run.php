@@ -68994,6 +68994,14 @@ function testLetGoClears(): void
     same('letgo clears: the Team Lead — first look sweeps; a desk at work: again (quietly); done: nothing more; the list changed: a sweep',
         [[true, true, false, true], [false, true, false]], [$t, $calls]);
     unset($GLOBALS['ctLetGoStamp'], $GLOBALS['ctLetGoPending']);
+    $calls = [];
+    @unlink($staff);
+    clearstatcache();
+    $t = [caretakerLetGoTick($staff, $sweep), caretakerLetGoTick($staff, $sweep)];
+    same('letgo clears: the Team Lead — no staff list (a fresh office): no sweep, nothing said', [[false, false], []], [$t, $calls]);
+    $hire([]);
+    clearstatcache();
+    unset($GLOBALS['ctLetGoStamp'], $GLOBALS['ctLetGoPending']);
 
     // the migration step: desks let go before this version, once — no list: nothing to do; garbled: tried again (throws)
     $keepStaff = $GLOBALS['agentStaffFile'] ?? null;

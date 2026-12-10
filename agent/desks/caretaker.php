@@ -253,6 +253,11 @@ function caretakerLetGoTick(?string $file = null, ?callable $sweep = null): bool
         return false;
     }
     $GLOBALS['ctLetGoStamp'] = $stamp;
+    if ($st === false) {
+        // no staff list at all: nobody was ever hired here (a fresh office) — nothing to sweep, nothing to say
+        $GLOBALS['ctLetGoPending'] = [];
+        return false;
+    }
     $r = ($sweep ?? 'letGoSweep')(['staff' => $file, 'quiet' => !$changed]);
     $GLOBALS['ctLetGoPending'] = array_keys(array_filter((array) $r, fn ($x): bool => is_array($x) && ($x['busy'] ?? null) !== null));
     return true;
