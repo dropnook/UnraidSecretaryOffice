@@ -519,21 +519,77 @@ function officeHiddenOurs(string $p, string $mnt, string $base, string $share, a
 }
 
 /**
+ * The datasets the office's own records name as put away or set aside — dataset => true: the `as` «@<dataset>» of every
+ * item in Ms. Dustdevil's manifests (each run's manifest.json in a storeroom or set-aside folder of $places: the flash
+ * for a partner's unit, a share's top, beside the projects) and the `to_dataset` of every set-aside in Mr. Restori's
+ * journals ($restore/<id>/journal.json: a share his pull put aside). Only plain files, no links, in the office's shape.
+ *
+ * @param list<string> $places
+ * @param list<string> $names
+ * @return array<string, true>
+ */
+function officeHiddenRecorded(array $places, array $names, string $restore): array
+{
+    $out = [];
+    $read = function (string $file): ?array {
+        clearstatcache(true, $file);
+        $st = @lstat($file);
+        $j = $st !== false && ($st['mode'] & 0170000) === 0100000 && $st['size'] <= (4 << 20) ? json_decode((string) @file_get_contents($file), true) : null;
+        return is_array($j) ? $j : null;
+    };
+    foreach ($places as $place) {
+        foreach ($names as $n) {
+            $dir = "$place/$n";
+            if (is_link($dir) || !is_dir($dir)) {
+                continue;
+            }
+            foreach (@scandir($dir) ?: [] as $run) {
+                if (!preg_match(LEFTOVER_RUN, $run) || is_link("$dir/$run") || ($j = $read("$dir/$run/manifest.json")) === null
+                    || !str_starts_with((string) ($j['written_by'] ?? ''), 'Unraid Secretary Office') || !is_array($j['items'] ?? null)) {
+                    continue;
+                }
+                foreach ($j['items'] as $it) {
+                    $as = is_array($it) ? ($it['as'] ?? null) : null;
+                    if (is_string($as) && str_starts_with($as, '@') && str_contains($as, '/') && preg_match(LEFTOVER_HIDDEN_DS, basename($as))) {
+                        $out[substr($as, 1)] = true;
+                    }
+                }
+            }
+        }
+    }
+    foreach (@scandir($restore) ?: [] as $id) {
+        if (!preg_match('/^\d{8}-\d{6}-[0-9a-f]{4}$/D', $id) || is_link("$restore/$id") || ($j = $read("$restore/$id/journal.json")) === null) {
+            continue;
+        }
+        foreach ((array) ($j['aside'] ?? []) as $a) {
+            $to = is_array($a) ? ($a['to_dataset'] ?? null) : null;
+            if (is_string($to) && str_contains($to, '/') && preg_match(LEFTOVER_HIDDEN_DS, basename($to))) {
+                $out[$to] = true;
+            }
+        }
+    }
+    return $out;
+}
+
+/**
  * Ms. Dustdevil's storerooms and Mr. Restori's set-aside folders deleted for good (the plugin's remove — the owner,
  * 2026-12-10: permanent; 1.99.7: «Alles löschen, auch Snapshots»), under either name (OFFICE_STOREROOM*, OFFICE_ASIDE*)
  * — only on Unraid's own disks and pools (officeUnraidBases(): never an Unassigned Devices pool), a sleeping one too
  * (it wakes: the remove is one click of the owner's), only what is the office's own (1.99.7, the review):
  *   datasets   named exactly as they name them (LEFTOVER_HIDDEN_DS: put away next to a storeroom, a partner's unit put
- *              away, a share Mr. Restori's pull put aside): destroyed with its snapshots and what is inside it
- *              (`zfs destroy -r` on exactly that dataset — never one above it, never -R: a clone elsewhere makes zfs
- *              refuse); one that `zfs receive` made, or that lies in such a tree or holds one, stays, named
- *              (`unclear`); one zfs refuses stays (`left`)
+ *              away, a share Mr. Restori's pull put aside) and named so by the office's own records here
+ *              (officeHiddenRecorded(): a replica of the user's carries the same last name, but under another path —
+ *              and `zfs send -R` of a dataset without properties of its own leaves no sign of `zfs receive`, Tower
+ *              2026-12-10): destroyed with its snapshots and what is inside it (`zfs destroy -r` on exactly that
+ *              dataset — never one above it, never -R: a clone elsewhere makes zfs refuse); one without a record, or
+ *              one that `zfs receive` made, that lies in such a tree or holds one, stays, named (`unclear`); one zfs
+ *              refuses stays (`left`)
  *   folders    in a share's top folder on every disk and pool (shares, Docker's volumes beside its data), beside
  *              Compose Manager's projects — only when it is the office's own here (officeHiddenOurs(), else `unclear`) —
  *              on the flash, in libvirt.img while it is mounted: removed with all in it, never through a link, never
  *              across a mount (letGoRemove()); a snapshot of the share above may keep its old state — that is the share's
- * $o: mnt, flash, libvirt, compose (the projects' folder), zfs, zpool, bases, mounts (the tests').
- * {gone: [path], left: [path], unclear: [path]}
+ * $o: mnt, flash, libvirt, compose (the projects' folder), zfs, zpool, bases, mounts, restore (Mr. Restori's journals'
+ * folder), recorded (the tests'). {gone: [path], left: [path], unclear: [path]}
  */
 function officeRemoveHidden(array $o = []): array
 {
@@ -545,24 +601,6 @@ function officeRemoveHidden(array $o = []): array
     };
     $names = [OFFICE_STOREROOM, OFFICE_STOREROOM_OLD, OFFICE_ASIDE, OFFICE_ASIDE_OLD];
     $out = ['gone' => [], 'left' => [], 'unclear' => []];
-    foreach (array_intersect($o['zpool'] ?? officeZpools(), $bases) as $pool) {
-        [$exit, $list] = $zfs(['list', '-H', '-o', 'name', '-r', '-t', 'filesystem,volume', $pool]);
-        $all = $exit === 0 ? array_values(array_filter(explode("\n", trim((string) $list)), fn ($l) => $l !== '')) : [];
-        $done = [];
-        foreach ($all as $ds) {
-            if (!str_contains($ds, '/') || !preg_match(LEFTOVER_HIDDEN_DS, basename($ds)) || array_filter($done, fn ($d) => str_starts_with($ds, "$d/"))) {
-                continue;          // a pool itself never; one inside another goes (or stays) with it
-            }
-            $done[] = $ds;
-            $inside = array_values(array_filter($all, fn ($d) => str_starts_with($d, "$ds/")));
-            if (officeZfsReceived($ds, $inside, $zfs) !== false) {
-                $out['unclear'][] = $ds;
-                continue;
-            }
-            [$e] = $zfs(['destroy', '-r', $ds]);                  // with its snapshots and what is inside it
-            $out[$e === 0 ? 'gone' : 'left'][] = $ds;
-        }
-    }
     // the folders: where Ms. Dustdevil and Mr. Restori make them — the flash and libvirt.img are this server's own; a
     // share's top (and beside the projects) only when its records say it is the office's here: place => [base, share]
     $places = [rtrim((string) ($o['flash'] ?? '/boot/config'), '/') => null];
@@ -588,6 +626,26 @@ function officeRemoveHidden(array $o = []): array
     if ($compose !== '' && preg_match('#^' . preg_quote($mnt, '#') . '/(user0?|[^/]+)/(([^/]+).*)$#D', dirname($compose), $m) && !str_contains($m[2], '..')) {
         foreach (in_array($m[1], ['user', 'user0'], true) ? $tops : array_intersect_key($tops, [$m[1] => 1]) as $name => $base) {
             $places["$base/$m[2]"] ??= [$name, $m[3]];
+        }
+    }
+    // the datasets the office's own records name (read before any folder goes): Ms. Dustdevil's manifests, Mr. Restori's journals
+    $recorded = $o['recorded'] ?? officeHiddenRecorded(array_keys($places), $names, (string) ($o['restore'] ?? DATA_DIR . '/restore'));
+    foreach (array_intersect($o['zpool'] ?? officeZpools(), $bases) as $pool) {
+        [$exit, $list] = $zfs(['list', '-H', '-o', 'name', '-r', '-t', 'filesystem,volume', $pool]);
+        $all = $exit === 0 ? array_values(array_filter(explode("\n", trim((string) $list)), fn ($l) => $l !== '')) : [];
+        $done = [];
+        foreach ($all as $ds) {
+            if (!str_contains($ds, '/') || !preg_match(LEFTOVER_HIDDEN_DS, basename($ds)) || array_filter($done, fn ($d) => str_starts_with($ds, "$d/"))) {
+                continue;          // a pool itself never; one inside another goes (or stays) with it
+            }
+            $done[] = $ds;
+            $inside = array_values(array_filter($all, fn ($d) => str_starts_with($d, "$ds/")));
+            if (!isset($recorded[$ds]) || officeZfsReceived($ds, $inside, $zfs) !== false) {
+                $out['unclear'][] = $ds;        // no record of the office's names it here (a copy, a replica: its records name the source), or received
+                continue;
+            }
+            [$e] = $zfs(['destroy', '-r', $ds]);                  // with its snapshots and what is inside it
+            $out[$e === 0 ? 'gone' : 'left'][] = $ds;
         }
     }
     $mounts = null;

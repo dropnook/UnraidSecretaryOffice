@@ -57748,7 +57748,13 @@ function testRemoveHidden(): void
 
     // the storerooms and set-aside folders
     $put("$flash/.UnraidSecretaryOffice-trash/20261201-120000/templates/my-plex.xml");
+    $put("$flash/.UnraidSecretaryOffice-trash/20261201-120000/manifest.json", $manifest([       // a partner's unit put away: its record on the flash
+        ['kind' => 'partner', 'from' => '/mnt/cache/UnraidSecretaryOffice-partners/a1b2c3d4/u1', 'as' => '@cache/UnraidSecretaryOffice-partners/.UnraidSecretaryOffice-trash-20261201-120000-u1-a1b2c3d4']]));
     $put("$flash/_UnraidSecretaryOffice-trash/20261001-120000/templates/my-old.xml");     // the old name
+    // Mr. Restori's journal: the share his pull put aside
+    $put("$tmp/restore/20261201-120000-ab12/journal.json", json_encode(['id' => '20261201-120000-ab12', 'aside' => [['from' => "$mnt/cache/Filme", 'to' => "$mnt/cache/.UnraidSecretaryOffice-restore-20261201-120000-Filme",
+        'dataset' => 'cache/Filme', 'to_dataset' => 'cache/.UnraidSecretaryOffice-restore-20261201-120000-Filme']]]));
+    $put("$tmp/restore/notajournal/journal.json", json_encode(['aside' => [['to_dataset' => 'cache/appdata/.UnraidSecretaryOffice-trash-20261201-120000-norecord']]]));
     $put("$flash/.UnraidSecretaryOffice-restore/20261201-120000/my-plex.xml");
     $put("$flash/plugins/dockerMan/templates-user/my-plex.xml");                           // the flash's own: stays
     $put("$libvirt/.UnraidSecretaryOffice-trash/20261201-120000/nvram/vm.fd");
@@ -57759,6 +57765,9 @@ function testRemoveHidden(): void
     $put("$mnt/cache/appdata/.UnraidSecretaryOffice-trash/20261201-120000/manifest.json", $manifest([
         ['kind' => 'appdata', 'from' => "$mnt/cache/appdata/plex", 'as' => 'appdata/plex'],
         ['kind' => 'appdata', 'from' => "$mnt/cache/appdata/old", 'as' => '@cache/appdata/.UnraidSecretaryOffice-trash-20261201-120000-old'],
+        ['kind' => 'appdata', 'from' => "$mnt/cache/appdata/plex2", 'as' => '@cache/appdata/.UnraidSecretaryOffice-trash-20261201-120000-plex'],
+        ['kind' => 'appdata', 'from' => "$mnt/cache/appdata/snap", 'as' => '@cache/appdata/.UnraidSecretaryOffice-trash-20261201-120000-2-withsnap'],
+        ['kind' => 'appdata', 'from' => "$mnt/cache/appdata/res", 'as' => '@cache/appdata/.UnraidSecretaryOffice-trash-20261101-120000-resuming'],
         ['kind' => 'volume', 'from' => '/var/lib/docker/volumes/v/_data', 'as' => 'volumes/v']]));
     $put("$mnt/cache/appdata/.UnraidSecretaryOffice-trash/20261202-120000-2.purging/x");    // a run being emptied: no manifest
     $put("$mnt/disk1/isos/.UnraidSecretaryOffice-trash/20261201-120000/isos/a.iso");         // on an array disk
@@ -57797,7 +57806,9 @@ function testRemoveHidden(): void
                      . "cache/UnraidSecretaryOffice-partners/a1b2c3d4/u2\ncache/Filme.restored-20261201-120000\ncache/UnraidSecretaryOffice-restored/u3\ncache/.UnraidSecretaryOffice-trashcan\n"
                      . "cache/appdata/.UnraidSecretaryOffice-trash-20261201-120000-2-withsnap\ncache/appdata/.UnraidSecretaryOffice-trash-20261201-120000-2-withsnap/inner\n"
                      . "cache/replica\ncache/replica/appdata\ncache/replica/appdata/.UnraidSecretaryOffice-trash-20261001-120000-foo\n"
-                     . "cache/appdata/.UnraidSecretaryOffice-trash-20261101-120000-resuming\ncache/appdata/.UnraidSecretaryOffice-trash-nostamp\n", ''];
+                     . "cache/appdata/.UnraidSecretaryOffice-trash-20261101-120000-resuming\ncache/appdata/.UnraidSecretaryOffice-trash-nostamp\n"
+                     . "cache/copy\ncache/copy/appdata\ncache/copy/appdata/.UnraidSecretaryOffice-trash-20261201-120000-plex\n"     // a replica without receive's signs
+                     . "cache/appdata/.UnraidSecretaryOffice-trash-20261201-120000-norecord\n", ''];
         }
         if ($a[0] === 'get' && in_array('received', $a, true)) {          // a property received: the replica's tree
             return [0, implode('', array_map(fn ($n) => "$n\n", array_filter(array_slice($a, 7), fn ($n) => $n === 'cache/replica'))), ''];
@@ -57807,8 +57818,9 @@ function testRemoveHidden(): void
         }
         return [$a[0] === 'destroy' && str_contains((string) end($a), 'partners') ? 1 : 0, '', ''];
     };
+    $rec = officeHiddenRecorded([$flash, "$mnt/cache/appdata", "$mnt/cache/appdata/compose", "$mnt/disk1/isos"], [OFFICE_STOREROOM, OFFICE_ASIDE], "$tmp/restore");                // read before the remove deletes the storerooms
     $r = officeRemoveHidden(['mnt' => $mnt, 'flash' => $flash, 'libvirt' => $libvirt, 'compose' => "$mnt/user/appdata/compose/projects", 'zfs' => $zfs,
-                             'zpool' => ['cache', 'disk2', 'usb'], 'bases' => $bases, 'mounts' => $mounts]);
+                             'zpool' => ['cache', 'disk2', 'usb'], 'bases' => $bases, 'mounts' => $mounts, 'restore' => "$tmp/restore"]);
     $sorted = function (array $l): array { sort($l); return $l; };
     same('remove hidden: gone — the datasets put away or aside, with their snapshots and what is inside them, the storerooms and set-aside folders on the flash, in libvirt, in shares on pools and array disks (a sleeping one too), beside the projects',
         ["$flash/.UnraidSecretaryOffice-restore", "$flash/.UnraidSecretaryOffice-trash", "$flash/_UnraidSecretaryOffice-trash", "$libvirt/.UnraidSecretaryOffice-restore",
@@ -57816,10 +57828,16 @@ function testRemoveHidden(): void
          "$mnt/disk1/isos/.UnraidSecretaryOffice-trash", "$mnt/disk2/isos/.UnraidSecretaryOffice-trash", 'cache/.UnraidSecretaryOffice-restore-20261201-120000-Filme',
          'cache/appdata/.UnraidSecretaryOffice-trash-20261201-120000-2-withsnap', 'cache/appdata/.UnraidSecretaryOffice-trash-20261201-120000-plex'], $sorted($r['gone']));
     check('remove hidden: nothing kept for its snapshots, nothing said of sleep (the owner: «Alles löschen, auch Snapshots»)', !isset($r['kept']) && !isset($r['asleep']), json_encode($r));
-    same('remove hidden: kept and named, maybe not the office\'s — a received tree, a receive cut short, an rsync copy, a received share, another pool\'s record, not a run of hers, another\'s manifest',
+    same('remove hidden: kept and named, maybe not the office\'s — a received tree, a receive cut short, a replica without receive\'s signs (no record names it there), one no record names, an rsync copy, a received share, another pool\'s record, not a run of hers, another\'s manifest',
         $sorted(["$mnt/cache/replica/.UnraidSecretaryOffice-trash", "$mnt/disk1/Bilder/.UnraidSecretaryOffice-trash", "$mnt/disk1/Musik/.UnraidSecretaryOffice-trash",
          "$mnt/disk1/appdata_backup/.UnraidSecretaryOffice-trash", "$mnt/disk1/domains/.UnraidSecretaryOffice-trash",
-         'cache/appdata/.UnraidSecretaryOffice-trash-20261101-120000-resuming', 'cache/replica/appdata/.UnraidSecretaryOffice-trash-20261001-120000-foo']), $sorted($r['unclear']));
+         'cache/appdata/.UnraidSecretaryOffice-trash-20261101-120000-resuming', 'cache/appdata/.UnraidSecretaryOffice-trash-20261201-120000-norecord',
+         'cache/copy/appdata/.UnraidSecretaryOffice-trash-20261201-120000-plex', 'cache/replica/appdata/.UnraidSecretaryOffice-trash-20261001-120000-foo']), $sorted($r['unclear']));
+    same('remove hidden: the office\'s records — her manifests\' datasets (a share\'s storeroom, the flash\'s), his journals\' set-asides; never a folder that isn\'t a journal\'s',
+        ['cache/.UnraidSecretaryOffice-restore-20261201-120000-Filme', 'cache/UnraidSecretaryOffice-partners/.UnraidSecretaryOffice-trash-20261201-120000-u1-a1b2c3d4',
+         'cache/appdata/.UnraidSecretaryOffice-trash-20261101-120000-resuming', 'cache/appdata/.UnraidSecretaryOffice-trash-20261201-120000-2-withsnap',
+         'cache/appdata/.UnraidSecretaryOffice-trash-20261201-120000-old', 'cache/appdata/.UnraidSecretaryOffice-trash-20261201-120000-plex'],
+        $sorted(array_keys($rec)));
     same('remove hidden: one that won\'t go (zfs said no) named',
         ['cache/UnraidSecretaryOffice-partners/.UnraidSecretaryOffice-trash-20261201-120000-u1-a1b2c3d4'], $r['left']);
     same('remove hidden: zfs destroys each exactly by its name with -r (its snapshots, what is inside it), never -R, never one above it; a partner\'s copies, restored data, another name, a name without its stamp, a received tree never',
@@ -57838,11 +57856,11 @@ function testRemoveHidden(): void
             "$tmp/outside/keep"], fn ($p) => !is_file($p))));
     check('remove hidden: a link as a storeroom is never followed', is_link("$mnt/cache/Filme/.UnraidSecretaryOffice-trash"));
     $again = officeRemoveHidden(['mnt' => $mnt, 'flash' => $flash, 'libvirt' => $libvirt, 'compose' => '', 'zfs' => fn (array $a): array => $a[0] === 'list' ? [0, '', ''] : $zfs($a),
-                                 'zpool' => ['cache'], 'bases' => $bases, 'mounts' => $mounts]);
+                                 'zpool' => ['cache'], 'bases' => $bases, 'mounts' => $mounts, 'restore' => "$tmp/restore"]);
     same('remove hidden: a second time — nothing left to do but what stays named', [[], []], [$again['gone'], $again['left']]);
     $unknown = officeRemoveHidden(['mnt' => $mnt, 'flash' => "$tmp/noflash", 'libvirt' => "$tmp/nolibvirt", 'compose' => '',
                                    'zfs' => fn (array $a): array => [$a[0] === 'get' ? 1 : 0, "cache/x/.UnraidSecretaryOffice-trash-20261201-120000-y\n", ''],
-                                   'zpool' => ['cache'], 'bases' => ['cache'], 'mounts' => []]);
+                                   'zpool' => ['cache'], 'bases' => ['cache'], 'mounts' => [], 'recorded' => ['cache/x/.UnraidSecretaryOffice-trash-20261201-120000-y' => true]]);
     same('remove hidden: zfs can\'t say whether it was received — not touched, named', ['cache/x/.UnraidSecretaryOffice-trash-20261201-120000-y'], $unknown['unclear']);
 
     // the job's lines, as the .plg reads them
@@ -57859,6 +57877,8 @@ function testRemoveHidden(): void
     check('remove hidden: the holds released before the datasets are destroyed',
         strpos($src, "\$h = (\$o['holds'] ?? fn () => officeReleaseHolds())();") < strpos($src, "\$x = (\$o['hidden'] ?? fn () => officeRemoveHidden())();"));
     check('remove hidden: `zfs destroy -r` on exactly the dataset found, never -R', str_contains($src, "\$zfs(['destroy', '-r', \$ds]);") && !str_contains($src, "'-R'"));
+    check('remove hidden: the records read before any folder goes (the storerooms hold the manifests)',
+        strpos($src, "\$recorded = \$o['recorded'] ?? officeHiddenRecorded(") < strpos($src, 'letGoRemove($p, [$place]);'));
     hardeningRm($tmp);
 }
 

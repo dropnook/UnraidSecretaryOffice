@@ -162,9 +162,10 @@ beside, checked first; update/remove refused while a run, setup, restore, drill 
 (one `pgrep -f` pattern, `testPlgGuard`); remove deletes the cron files and the office's waiting atd jobs first, runs
 `agent.sh release`, sweeps interrupted moves' leftovers, releases the office's snapshot holds, deletes storerooms and set-aside
 folders (lib/leftovers.php: only Unraid's own disks and pools, a sleeping one too; only the office's own — never a received
-tree; a dataset with its snapshots, `zfs destroy -r` on exactly it), looks with the guard again, then its authorized_keys
-lines, flash folder, RAM and in the data folder only the office's names (`known`, `testDataKnown`); keeps snapshots and
-backup copies, the share only while not empty (never looked at through /mnt/user, `testPlgRemove`). A new agent version → «Reload» offered, never forced (`testLookPage`).
+tree, a dataset only when its records name it; with its snapshots, `zfs destroy -r` on exactly it), looks with the guard
+again, then its authorized_keys lines, flash folder, RAM and in the data folder only the office's names (`known`,
+`testDataKnown`); keeps snapshots and backup copies, the share only while not empty (never looked at through /mnt/user,
+`testPlgRemove`). A new agent version → «Reload» offered, never forced (`testLookPage`).
 
 ## The desks
 

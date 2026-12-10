@@ -566,7 +566,8 @@ You need Unraid **7.3.2 or a newer 7.x**. Nothing else to install.
   array); anything unclear stays, named in the last lines. Files the office moved stay where they are.
 - Ms. Dustdevil's storerooms and Mr. Restori's set-aside folders are deleted for good — on Unraid's own disks and pools,
   the flash and libvirt; a put-away dataset with its snapshots. One that may be a copy (a replica, a folder copied from
-  another share) stays; the last lines name it. Never on an Unassigned Devices pool.
+  another share) or that no record of the office's names stays; the last lines name it. Never on an Unassigned Devices
+  pool.
 - Snapshots the office held are released: they stay, and you can delete them.
 - A sleeping disk may wake once for this — the remove is your one click.
 - Partnerships end; pair again after a new install.
