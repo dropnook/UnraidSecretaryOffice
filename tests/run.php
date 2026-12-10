@@ -57695,7 +57695,7 @@ function testLeftoversLetGo(): void
     check('letgo leftovers: Jack Streamer\'s clearing starts it before his reset', $at("\$swept = officeLeftoversLetGo('jack');") !== false
         && $at("\$swept = officeLeftoversLetGo('jack');") < $at("jackReset(['running' => fn (): bool => false"));
     check('letgo leftovers: Ms. Moverelli\'s clearing starts it (before her files go: letGoClear() clears, then removes)',
-        str_contains((string) file_get_contents(OFFICE_DIR . '/agent/desks/moverelli.php'), "'clear' => fn (): array => officeLeftoversLetGo('moverelli'),")
+        str_contains((string) file_get_contents(OFFICE_DIR . '/agent/desks/moverelli.php'), "'clear' => fn (): array => [...officeLeftoversLetGo('moverelli'), ...moverelliLetGoUnraid()],")
         && ($l = (string) file_get_contents(OFFICE_DIR . '/agent/lib/letgo.php')) !== '' && strpos($l, "(\$part['clear'])()") < strpos($l, "(\$part['files'])()"));
     check('letgo leftovers: `job letgo-leftovers <desk> <shares>` runs it', str_contains((string) file_get_contents(OFFICE_DIR . '/agent/agent.php'),
         "officeLetGoLeftoversJob((string) (\$argv[3] ?? ''), (string) (\$argv[4] ?? ''))"));
