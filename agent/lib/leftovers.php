@@ -342,7 +342,7 @@ function officeRemoveHidden(array $o = []): array
         return $bin === null ? [127, '', 'no zfs'] : run(array_merge([$bin], $args), 300);
     };
     $names = [OFFICE_STOREROOM, OFFICE_STOREROOM_OLD, OFFICE_ASIDE, OFFICE_ASIDE_OLD];
-    $hidden = '/^[._]UnraidSecretaryOffice-(?:trash|restore)/';
+    $hidden = '/^[._]UnraidSecretaryOffice-(?:trash|restore)(?:-|$)/D';      // <storeroom>-<stamp>-<name>, <set-aside>-<stamp>-<share>
     $out = ['gone' => [], 'left' => [], 'asleep' => []];
     $pools = $o['zpool'] ?? (function (): array {
         $bin = bin('zpool');

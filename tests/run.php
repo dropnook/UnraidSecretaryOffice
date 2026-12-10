@@ -57628,7 +57628,7 @@ function testRemoveHidden(): void
         if ($a[0] === 'list') {
             return [0, "cache\ncache/appdata\ncache/appdata/.UnraidSecretaryOffice-trash-20261201-120000-plex\ncache/appdata/.UnraidSecretaryOffice-trash-20261201-120000-plex/sub\n"
                      . "cache/.UnraidSecretaryOffice-restore-20261201-120000-Filme\ncache/UnraidSecretaryOffice-partners/.UnraidSecretaryOffice-trash-20261201-120000-u1-a1b2c3d4\n"
-                     . "cache/UnraidSecretaryOffice-partners/a1b2c3d4/u2\ncache/Filme.restored-20261201-120000\ncache/UnraidSecretaryOffice-restored/u3\n", ''];
+                     . "cache/UnraidSecretaryOffice-partners/a1b2c3d4/u2\ncache/Filme.restored-20261201-120000\ncache/UnraidSecretaryOffice-restored/u3\ncache/.UnraidSecretaryOffice-trashcan\n", ''];
         }
         return [$a[0] === 'destroy' && str_contains($a[2], 'partners') ? 1 : 0, '', ''];
     };
@@ -57643,7 +57643,7 @@ function testRemoveHidden(): void
          'cache/appdata/.UnraidSecretaryOffice-trash-20261201-120000-plex'], $gone);
     same('remove hidden: one that won\'t go (zfs said no) named; the sleeping disk named, never asked',
         [['cache/UnraidSecretaryOffice-partners/.UnraidSecretaryOffice-trash-20261201-120000-u1-a1b2c3d4'], ['disk2']], [$r['left'], $r['asleep']]);
-    same('remove hidden: zfs asked to destroy only those three (a dataset inside one goes with it); a partner\'s copies and restored data never', [
+    same('remove hidden: zfs asked to destroy only those three (a dataset inside one goes with it); a partner\'s copies, restored data, another name never', [
         'list -H -o name -r -t filesystem,volume cache', 'destroy -r cache/appdata/.UnraidSecretaryOffice-trash-20261201-120000-plex',
         'destroy -r cache/.UnraidSecretaryOffice-restore-20261201-120000-Filme', 'destroy -r cache/UnraidSecretaryOffice-partners/.UnraidSecretaryOffice-trash-20261201-120000-u1-a1b2c3d4'], $calls);
     same('remove hidden: what isn\'t theirs stays — the flash\'s own, libvirt\'s, the share\'s, another name, /mnt/user, the sleeping disk, what a link points at', [],
