@@ -56738,10 +56738,10 @@ function testPlgGuard(): void
     $remove = plgScript('remove', '/x');
     same('plg remove: the same pattern as the install', [$line], preg_match('/^jobs="([^"\n]+)"$/m', $remove, $m) ? [$m[1]] : []);
     $at = fn (string $what) => strpos($remove, $what);
-    check('plg remove: the guard first, agent.sh release, the leftovers swept, the schedules deleted, the folder, then the data folder', $at('pgrep -f "$jobs"') !== false
+    check('plg remove: the guard first, agent.sh release, the leftovers swept, the schedules deleted, the folder, then the data folder\'s own entries (never the folder whole)', $at('pgrep -f "$jobs"') !== false
         && $at('pgrep -f "$jobs"') < $at('bash "$dir/scripts/agent.sh" release') && $at('bash "$dir/scripts/agent.sh" release') < $at('job remove-leftovers')
         && $at('job remove-leftovers') < $at('rm -f "$flash/$name.cron" "$flash/$name.cron".removed-*') && $at('rm -f "$flash/$name.cron" "$flash/$name.cron".removed-*') < $at('rm -rf "$dir"')
-        && $at('rm -rf "$dir"') < $at('rm -rf "$data"') && !str_contains($remove, '.cron.removed-$stamp'));
+        && $at('rm -rf "$dir"') < $at('rm -rf --one-file-system -- "$f"') && !str_contains($remove, 'rm -rf "$data"') && !str_contains($remove, '.cron.removed-$stamp'));
 }
 
 /**
