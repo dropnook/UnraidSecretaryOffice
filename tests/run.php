@@ -68311,8 +68311,10 @@ function testLetGoStartsNothing(): void
 
     // (7) Mr. Restori's look at the partners (ssh to each source): not while he is let go; asked last, after everything else
     $asked = [];
-    $look = fn (bool $hired) => rspLookStart(true, true, false, 1000, 0, function () use (&$asked) { $asked[] = 'looking'; return false; },
-        function () use (&$asked, $hired) { $asked[] = 'hired'; return $hired; });
+    $look = function (bool $hired) use (&$asked): bool {
+        return rspLookStart(true, true, false, 1000, 0, function () use (&$asked) { $asked[] = 'looking'; return false; },
+            function () use (&$asked, $hired) { $asked[] = 'hired'; return $hired; });
+    };
     same('let go: his look at the partners — not hired: none; hired: one; nothing due: not even asked whether he is hired',
         [false, true, false, ['looking', 'hired', 'looking', 'hired']], [$look(false), $look(true), rspLookStart(true, false, false, 1000, 0, fn () => false, fn () => throw new RuntimeException('asked')), $asked]);
 
