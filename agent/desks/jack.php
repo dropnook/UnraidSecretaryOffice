@@ -184,7 +184,7 @@ desk('jack', [
         },
         'files' => fn (): array => [JACK_DATA . '/' . JACK_LETGO_NOTE, JACK_DATA . '/' . JACK_LIVE_LOG, JACK_DATA . '/' . JACK_LIVE_STATUS, JACK_DATA . '/office-list.json',
                                     JACK_DATA . '/themes-floor.json', JACK_DATA . '/logs', GATHER_DATA . '/consolidate.log', GATHER_DATA . '/consolidate.log.1', JACK_GDB_FLASH,
-                                    ...array_map(fn (string $f): string => RUN_DIR . "/$f", [JACK_LIVE_SEEN, JACK_LIVE_TRIED, JACK_LIVE_ASK])],
+                                    RUN_DIR . '/' . JACK_LIVE_SEEN, RUN_DIR . '/' . JACK_LIVE_TRIED, RUN_DIR . '/' . JACK_LIVE_ASK],
     ],
 ]);
 

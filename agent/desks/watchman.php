@@ -456,7 +456,7 @@ desk('watchman', [
                                      ? 'watchman_round' : null,
         'files' => fn (): array => [watchmanDir(), WATCH_RULES_RAM, WATCH_RULES_FLASH, WATCH_MIRROR_RAM, WATCH_MIRROR_FLASH, WATCH_HW_RAM, ARRAYHOLD_FILE,
                                     RUN_DIR . '/' . WATCH_WAKE_MEM, RUN_DIR . '/watchman-wake-names.json', RUN_DIR . '/watchman-round.err', RUN_DIR . '/watchman-hold.err',
-                                    ...(glob(RUN_DIR . '/watchman-flow-*.json') ?: [])],
+                                    watchmanFlowCountersFile(watchmanDir())],
     ],
 ]);
 

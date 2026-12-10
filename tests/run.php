@@ -9899,8 +9899,8 @@ function testMenuName(): void
         [officeMenuName("$mt/a.cfg"), officeMenuName("$mt/b.cfg"), officeMenuPlace("$mt/a.cfg"), officeMenuPlace("$mt/b.cfg")]);
 
     // the update (agent/lib/migrate.php, step menu-name): an office from before 1.96.1 keeps the word it showed
-    $st = officeMigrateSteps();
-    check('menu migrate: a step of the agent\'s migrations, 1.96.1, the last one, only for the office\'s own data folder',
+    $st = array_values(array_filter(officeMigrateSteps(), fn ($s) => $s['id'] === 'menu-name'));
+    check('menu migrate: a step of the agent\'s migrations, 1.96.1, only for the office\'s own data folder',
         ($st[count($st) - 1]['id'] ?? '') === 'menu-name' && $st[count($st) - 1]['version'] === '1.96.1'
         && str_contains((string) file_get_contents(OFFICE_DIR . '/agent/lib/migrate.php'), "=> \$dir === DATA_DIR ? officeMigrateMenuName() : 'not the office\\'s data folder — the plugin .cfg left alone'],"));
     same('menu migrate: a test\'s data folder never reaches the flash\'s .cfg', 'not the office\'s data folder — the plugin .cfg left alone',
@@ -60952,7 +60952,7 @@ JS);
             same('let go: done — nothing left; refused — nothing cleared, let go all the same', [[['', 'letgo.done_none'], ['role', 'letgo.done_journal {"file":"j.json"}']],
                 [['callout warn', 'letgo.failed {"error":"err:backup:backup_running"}']]], [$o['doneNone'], $o['doneErr']]);
             same('let go: the tick off by default — «Let go» as always, before() asks nothing', [false, true, 'office.fire', false, null, 0], $o['start']);
-            same('let go: ticked — he looks first, then «Let go and clear away»', [false, 'letgo.button', false, ['backup.letgo_look'], 8], $o['ticked']);
+            same('let go: ticked — he looks first, then «Let go and clear away» (a schedule is no line: it goes with him)', [false, 'letgo.button', false, ['backup.letgo_look'], 7], $o['ticked']);
             same('let go: before() clears once, with confirm: true; the tick can\'t be changed meanwhile', [6, true, [['backup.letgo_clear', ['confirm' => true]]], true], $o['cleared']);
             $f = $o['followed'] ?? [];
             same('let go: the job followed — through a blip (slower), how far it got shown, until done; then the answer for «What I cleared away»',

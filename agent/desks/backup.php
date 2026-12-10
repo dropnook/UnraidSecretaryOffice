@@ -140,8 +140,8 @@ desk('backup', [
             @unlink(RUN_DIR . '/' . BACKUP_QUEUE_FILE);
             return ['the start queued for the next minute'];
         },
-        'files' => fn (): array => [DATA_DIR . '/backup/declined.json',
-            ...array_map(fn (string $f): string => RUN_DIR . "/$f", ['backup-silent.json', BACKUP_PARTNER_RATE_FILE, 'backup-upload.json', 'backup-rough.json'])],
+        'files' => fn (): array => [DATA_DIR . '/backup/declined.json', RUN_DIR . '/backup-silent.json', RUN_DIR . '/' . BACKUP_PARTNER_RATE_FILE,
+                                    RUN_DIR . '/backup-upload.json', RUN_DIR . '/backup-rough.json'],
     ],
 ]);
 
