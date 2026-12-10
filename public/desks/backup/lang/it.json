@@ -953,7 +953,7 @@
   "fit.yes": "Il signor Backupsi arriva — ha solo chiesto tre volte se Kopia («{kopia}») c'è davvero.",
   "fit.no_kopia": "Il signor Backupsi verrebbe, ma è nervoso: senza Kopia non può salvare niente fuori sede. Kopia puoi installarlo più tardi — ti dirò io come.",
   "fit.no_cow": "Il signor Backupsi ha rinunciato: senza ZFS o btrfs non può fare snapshot. «Mi gira la testa», ha detto.",
-  "fire_note": "La sua pianificazione se ne va, non parte più nessun backup. Ogni copia di backup resta — i pacchetti, le copie fuori sede di Kopia, quelle dei partner — e anche le sue impostazioni, così il signor Restori può ancora ripristinare da esse.",
+  "fire_note": "Tutto ciò che è suo se ne va, anche la sua pianificazione — non parte più nessun backup — tranne le sue impostazioni: con esse il signor Restori trova i backup. Ogni copia di backup resta: i pacchetti, le copie fuori sede di Kopia, quelle dei partner.",
   "setup.apply_again": "Applica di nuovo",
   "setup.ct_office": "Segreteria — resta sempre attiva",
   "setup.ctwhy.office": "Unraid Secretary Office — scrive solo file piccoli, mai a metà",

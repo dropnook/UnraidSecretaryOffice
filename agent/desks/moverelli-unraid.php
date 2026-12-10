@@ -102,28 +102,28 @@ function moverelliUnraidBack(?array $moverHost = null, string $dir = MOVERELLI_D
 }
 
 /**
- * What her clearing away removes (agent/lib/letgo.php — her let-go, the Team Lead's sweep, the migration step): her whole
- * folder — but her note of Unraid's mover schedule (MOVERELLI_UNRAID_NOTE) while that schedule is still off (1.99.7, the
- * review: her let-go's switch-back failed, was skipped — the agent away, a let-go through the ⋯ menu — and the note was
- * the only record of what it was; the plugin's remove names it). Then the folder's entries without it. Unraid's
- * schedule unreadable: off for this (the note stays). $moverHost: jackMoverHost()'s (the tests').
+ * Her clearing away (agent/lib/letgo.php — her let-go, the Team Lead's sweep, the migration step) and Unraid's own mover
+ * schedule (1.99.7, the owner's final rules: everything of hers goes, her note too): her let-go dialog put it back
+ * already (the note is gone then). When it couldn't — failed, or skipped (the agent away, a let-go without her dialog) —
+ * it is tried once more here (moverelliUnraidBack()); fails that too, the office's log keeps what it was and where to
+ * switch it on, and the note goes with her folder all the same. What it says for the clearing's log line.
+ * $moverHost: jackMoverHost()'s (the tests').
  *
  * @return list<string>
  */
-function moverelliLetGoFiles(string $dir = MOVERELLI_DATA, ?array $moverHost = null): array
+function moverelliLetGoUnraid(string $dir = MOVERELLI_DATA, ?array $moverHost = null): array
 {
-    if (moverelliUnraidNote($dir) === null) {
-        return [$dir];
+    $note = moverelliUnraidNote($dir);
+    if ($note === null) {
+        return [];
     }
     try {
-        $off = jackMoverScheduleOff(jackMoverOwn($moverHost ?? jackMoverHost()));
-    } catch (Throwable) {
-        $off = true;
+        $r = moverelliUnraidBack($moverHost, $dir);
+    } catch (Throwable $e) {
+        $why = $e instanceof Problem ? (string) ($e->params['detail'] ?? $e->key) : $e->getMessage();
+        return ["Unraid's mover schedule couldn't be switched back on ($why) — it was «{$note['was']}» before her: switch it on under Settings > Scheduler > Mover Settings"];
     }
-    if (!$off) {
-        return [$dir];
-    }
-    return array_values(array_map(fn (string $n): string => "$dir/$n", array_diff(@scandir($dir) ?: [], ['.', '..', MOVERELLI_UNRAID_NOTE])));
+    return isset($r['back']) ? ["Unraid's mover schedule back on («{$r['was']}»)"] : [];
 }
 
 /** moverelli.letgo_look — what letting her go does: Jack Emby still hired (then she can't go), her schedule, Unraid's schedule back */

@@ -3,7 +3,7 @@
   "role": "Traslocatrice — porta sull'array ciò che è rimasto abbastanza a lungo sul pool, lascia stare ciò che deve restare e tiene d'occhio lo stagista",
   "role_solo": "Traslocatrice — porta sull'array ciò che è rimasto abbastanza a lungo sul pool e lascia stare ciò che deve restare",
   "visit": "Dalla Signora Moverelli",
-  "fire_note": "Se mi licenzi spengo la mia pianificazione e riaccendo quella vecchia di Unraid, e le mie impostazioni vengono tolte. Ciò che ho spostato resta dov'è. Ciò che un'esecuzione interrotta ha lasciato (un file due volte, una copia a metà) se ne va anche — solo sui dischi svegli e solo dove l'originale c'è sicuramente ancora; ciò che non è chiaro resta ed è nominato nel registro della segreteria. Un'esecuzione in corso finisce prima la sua condivisione. Finché Jack Streamer è qui, resto: uno stagista ha bisogno di qualcuno che lo tenga d'occhio.",
+  "fire_note": "Se mi licenzi spengo la mia pianificazione e riaccendo quella vecchia di Unraid, e le mie impostazioni vengono tolte. Ciò che ho spostato resta dov'è. Ciò che un'esecuzione interrotta ha lasciato (un file due volte, una copia a metà) se ne va anche — solo dove è sicuramente mio: ogni suo byte è nell'originale, che c'è ancora; per guardare, un disco addormentato può svegliarsi una volta. Ciò che non è chiaro resta ed è nominato nel registro della segreteria. Un'esecuzione in corso finisce prima la sua condivisione. Finché Jack Streamer è qui, resto: uno stagista ha bisogno di qualcuno che lo tenga d'occhio.",
   "greet.1": "File vecchi impacchettati ed etichettati — via sull'array!",
   "greet.2": "Quello che è vecchio va sull'array, il nuovo resta vicino sul pool veloce.",
   "greet.3": "Attenzione a quel file — serve ancora, resta sul pool veloce!",

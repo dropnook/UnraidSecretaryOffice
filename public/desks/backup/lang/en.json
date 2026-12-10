@@ -947,7 +947,7 @@
   "fit.yes": "Mr. Backupsy is coming — he only asked three times whether Kopia (\"{kopia}\") is really there.",
   "fit.no_kopia": "Mr. Backupsy would come, but he's nervous: without Kopia he can't save anything offsite. You can install Kopia later — I'll tell you how.",
   "fit.no_cow": "Mr. Backupsy declined: without ZFS or btrfs he can't take snapshots. \"That makes me dizzy\", he said.",
-  "fire_note": "His schedule goes, no backup starts any more. Every backup copy stays — the packages, Kopia's offsite copies, the partners' — and so do his settings, so that Mr. Restori can still restore from them.",
+  "fire_note": "Everything of his goes, his schedule too — no backup starts any more — except his settings: Mr. Restori finds the backups with them. Every backup copy stays: the packages, Kopia's offsite copies, the partners'.",
   "setup.apply_again": "Apply again",
   "setup.ct_office": "Office — always keeps running",
   "setup.ctwhy.office": "Unraid Secretary Office — only writes small files, never half of one",

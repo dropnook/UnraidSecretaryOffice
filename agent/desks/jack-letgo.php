@@ -24,9 +24,10 @@ declare(strict_types=1);
  *     she brings it back when she is let go. He never switches it back on.
  *   - Mover Tuning: nothing (up to 1.60 he kept his list entered there; since he works only under Ms. Moverelli he
  *     never touches it).
- *   - His settings stay. What he switched off is noted in data/embycache/office-letgo.json: hired again, his page says
- *     once that the schedules stay off until switched on (jackLetGoNote(); seen → the note goes, also when a schedule is
- *     set). The clearing away of a let-go desk leaves the note for that (1.99.7).
+ *   - What he switched off is noted in data/embycache/office-letgo.json: hired again before the clearing away, his page
+ *     says once that the schedules stay off until switched on (jackLetGoNote(); seen → the note goes, also when a
+ *     schedule is set). The clearing away (agent/lib/letgo.php) takes it with his settings (1.99.7, the owner: everything
+ *     of his goes) — after his busy part read it (a release going).
  */
 
 const JACK_LETGO_NOTE  = 'office-letgo.json';

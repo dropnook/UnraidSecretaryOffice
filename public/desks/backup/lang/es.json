@@ -953,7 +953,7 @@
   "fit.yes": "El señor Backupsi viene — solo ha preguntado tres veces si Kopia («{kopia}») está de verdad.",
   "fit.no_kopia": "El señor Backupsi vendría, pero está nervioso: sin Kopia no puede poner nada a salvo fuera de casa. Puedes instalar Kopia más tarde — ya te diré cómo.",
   "fit.no_cow": "El señor Backupsi ha declinado: sin ZFS ni btrfs no puede tomar instantáneas. «Me mareo solo de pensarlo», dijo.",
-  "fire_note": "Su programación se va, ya no empieza ninguna copia de seguridad. Cada copia se queda — los paquetes, las copias externas de Kopia, las de los socios — y sus ajustes también, para que el Sr. Restori pueda seguir restaurando desde ellas.",
+  "fire_note": "Todo lo suyo se va, también su programación — ya no empieza ninguna copia de seguridad —, salvo sus ajustes: con ellos el Sr. Restori encuentra las copias. Cada copia se queda: los paquetes, las copias externas de Kopia, las de los socios.",
   "setup.apply_again": "Volver a aplicar",
   "setup.ct_office": "Secretaría — siempre sigue funcionando",
   "setup.ctwhy.office": "Unraid Secretary Office — solo escribe archivos pequeños, nunca a medias",

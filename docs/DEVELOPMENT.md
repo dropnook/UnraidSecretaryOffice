@@ -1465,9 +1465,12 @@ the last 60 history lines only for a source the file has none for. **The file
   (agent/lib/letgo.php, the owner 2026-12-10): its schedule's lines, settings, marks and state go — its `'letgo'` part
   (`busy`, `clear`, `files`) says what; the Team Lead sweeps at his first look and whenever staff.json changes, the
   migration step `letgo-clear` once for desks let go before; only on a staff list read cleanly, never the Team Lead or a
-  desk in training, a desk at work later (`testLetGoClears`). What stays: snapshots, Mr. Backupsy's backup copies and his
-  engine's folder (what restores them), files on a pool, Ms. Dustdevil's storeroom, what the Consultant installed, Mr.
-  Restori's journals. **Unhired desks get no write actions** (web side and agent, `testAgentHired`) **and start nothing on
+  desk in training, a desk at work later (`testLetGoClears`). Everything of the desk goes (1.99.7, the owner's final
+  rules), the one exception Mr. Backupsy's engine folder (settings.ini and its records: Mr. Restori finds the backups by
+  them); Ms. Moverelli's let-go tries once more to put Unraid's mover schedule back (the log keeps what it was). What
+  isn't the desk's stays: snapshots, the backup copies, files on a pool, what is in Ms. Dustdevil's storeroom, what the
+  Consultant installed, Mr. Restori's journals and the watchman's evidence (Ms. Snapshotini's and the Consultant's
+  root-only records). A let-go's leftover sweep may wake a sleeping disk (one click of the owner's). **Unhired desks get no write actions** (web side and agent, `testAgentHired`) **and start nothing on
   their own**: every scheduled start and every look or launch from a tick asks `deskHired()` first (one log line, no history
   entry, no notification — `testLetGoStartsNothing`). Safety work stays on regardless (Fanboy's give-back, the drill's
   sweeper, the backup engine's recover/unmount at the array's start/stop). Tips: a share to helmi1987, beyond the

@@ -27,14 +27,16 @@ Each desk is one person with one job. Hire only the ones your server needs.
 
 - A fresh office has only the Team Lead. He looks at your server and suggests whom to hire.
 - Jack Streamer comes only with Ms. Moverelli. Mr. Restori asks to come with Mr. Backupsy.
-- Letting a desk go clears away what it set up and kept here: its settings, its schedule, its notes. Hired again, it starts
-  fresh. What stays: snapshots, Mr. Backupsy's backup copies (and his settings, so they can still be restored), what lies
-  on a pool, Ms. Dustdevil's storeroom, and what the Consultant installed.
+- Letting a desk go clears away everything it set up and kept here: its settings, its schedule, its waiting jobs, its
+  notes. Hired again, it starts fresh. The one exception: Mr. Backupsy's settings stay — Mr. Restori finds the backups
+  with them. What isn't the desk's stays too: snapshots, the backup copies, what lies on a pool, what is in Ms.
+  Dustdevil's storeroom, what the Consultant installed.
+- Letting Ms. Moverelli go puts Unraid's own mover schedule back as it was.
 - Mr. Backupsy's *Let go* can also clear away his packages (into the storeroom) and his local snapshots.
 - Letting Jack Streamer go can bring what he laid out back to the array.
 - Letting Jack Streamer or Ms. Moverelli go also clears away what an interrupted run of theirs left in a share (a film on
-  both sides, a half-done copy): only on disks that are awake, only where the original is surely still there and the
-  copy holds nothing else (compared byte for byte). Anything unclear stays, named in the office's log.
+  both sides, a half-done copy): only where the original is surely still there and the copy holds nothing else
+  (compared byte for byte). A sleeping disk may wake once for this. Anything unclear stays, named in the office's log.
 
 Every desk that works on its own has a tile *Schedule*: the next run, the schedule in words, how the last run ended.
 
@@ -563,14 +565,13 @@ You need Unraid **7.3.2 or a newer 7.x**. Nothing else to install.
 - What an interrupted move left in a share goes too (a copy before it was sure, a film on both sides of the pool and the
   array); anything unclear stays, named in the last lines. Files the office moved stay where they are.
 - Ms. Dustdevil's storerooms and Mr. Restori's set-aside folders are deleted for good — on Unraid's own disks and pools,
-  the flash and libvirt. One that may be a copy (a replica, a folder copied from another share) stays, and so does a
-  put-away dataset that has snapshots; the last lines name both.
+  the flash and libvirt; a put-away dataset with its snapshots. One that may be a copy (a replica, a folder copied from
+  another share) stays; the last lines name it. Never on an Unassigned Devices pool.
 - Snapshots the office held are released: they stay, and you can delete them.
-- Sleeping disks are never woken for any of this; the last lines name them.
+- A sleeping disk may wake once for this — the remove is your one click.
 - Partnerships end; pair again after a new install.
 - These stay: your snapshots and your backup copies (the backup place, Kopia offsite, partner copies), and the pictures
-  uploaded for containers. The share `UnraidSecretaryOffice` stays while something is in it, and goes when it is empty
-  (with a disk asleep it isn't looked at, and stays).
+  uploaded for containers. The share `UnraidSecretaryOffice` stays while something is in it, and goes when it is empty.
 - Unraid's own mover schedule stays off if it is off; the last lines say so and where to switch it on.
 
 ## What it keeps where

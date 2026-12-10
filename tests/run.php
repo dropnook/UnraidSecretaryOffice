@@ -57274,8 +57274,8 @@ function testPlgRemove(): void
             . ' if (getenv("USO_LATE")) { exec("setsid bash " . escapeshellarg(' . var_export("$dir/backup/backup.sh", true) . ') . " </dev/null >/dev/null 2>&1 &"); usleep(300000); }'
             . ' echo "removed gather /mnt/disk1/Filme/A/.uso-gather-copy\nunclear /mnt/cache/Filme/E/film.mkv\n'
             . 'hidden /boot/config/.UnraidSecretaryOffice-trash\nhidden cache/appdata/.UnraidSecretaryOffice-trash-20261201-120000-plex\nhidden-left /mnt/cache/appdata/.UnraidSecretaryOffice-trash\n'
-            . 'hidden-kept cache/appdata/.UnraidSecretaryOffice-trash-20261201-120000-plex2\nhidden-unclear /mnt/backup/appdata/.UnraidSecretaryOffice-trash\n'
-            . 'hold-left cache/Filme@keep\nsummary removed=1 unsure=1 cut=0 moving=0 released=2 hidden=2 asleep=disk2\n";');
+            . 'hidden-unclear /mnt/backup/appdata/.UnraidSecretaryOffice-trash\n'
+            . 'hold-left cache/Filme@keep\nsummary removed=1 unsure=1 cut=0 moving=0 released=2 hidden=2\n";');
         @mkdir("$flash/usonet", 0700, true);
         file_put_contents("$dir/backup/backup.sh", "sleep 20\ntrue\n");
         file_put_contents("$flash/$name.cfg", "DATA_DIR=\"$data\"\n");
@@ -57370,16 +57370,17 @@ function testPlgRemove(): void
         array_values(array_diff(scandir("$tmp/atjobs") ?: [], ['.', '..'])));
     same('plg remove: the share\'s empty pool part as it was (the share keeps a backup copy: not deleted, emcmd not asked)', [true, false],
         [is_dir("$mnt/cache/UnraidSecretaryOffice"), (bool) preg_grep('/^emcmd/', $calls)]);
-    foreach (['Its data folder is deleted: ' . $data, 'Leftovers of interrupted moves removed from the shares: 1.', "look at them yourself:\n   /mnt/cache/Filme/E/film.mkv",
-              'set-aside folders are deleted: 2.', "delete them yourself:\n   /mnt/cache/appdata/.UnraidSecretaryOffice-trash", 'Snapshots the office held are released: 2 (they stay).',
-              "release them yourself (zfs release unraid-secretary-office):\n   cache/Filme@keep", 'held snapshots): disk2', 'partnerships with other offices have ended',
-              "Kept, they have snapshots (yours to delete):\n   cache/appdata/.UnraidSecretaryOffice-trash-20261201-120000-plex2",
+    foreach (['Its data folder is deleted: ' . $data, 'Leftovers of interrupted moves removed from the shares: 1.', "look at them\n yourself:\n   /mnt/cache/Filme/E/film.mkv",
+              "folders are deleted (a dataset with its snapshots): 2.", "delete them yourself:\n   /mnt/cache/appdata/.UnraidSecretaryOffice-trash", 'Snapshots the office held are released: 2 (they stay).',
+              "release them yourself (zfs release unraid-secretary-office):\n   cache/Filme@keep", 'partnerships with other offices have ended',
               "maybe not the office's own (a copy, a replica) -\n look at them yourself:\n   /mnt/backup/appdata/.UnraidSecretaryOffice-trash",
               'It left the USO network', 'Kopia offsite, partner copies), the share UnraidSecretaryOffice.', "Unraid's own mover schedule is still off (Ms. Moverelli",
               'Settings > Scheduler > Mover Settings.'] as $said) {
         check("plg remove: it says «{$said}»", str_contains($out, $said), $out);
     }
     check('plg remove: nothing said of a move going on', !str_contains($out, 'a move was going'), $out);
+    check('plg remove: no word of sleeping disks, nothing kept for its snapshots (1.99.7, the owner: the remove may wake a disk, a storeroom goes with its snapshots)',
+        !preg_match('/sleeping|asleep|Kept, they have snapshots/', $out) && !str_contains($script, 'spundown'), $out);
     check('plg remove: no word of schedules put aside or coming back', !str_contains($out, 'put aside') && !str_contains($out, 'puts them back'), $out);
 
     // the data folder with something that isn't the office's: only the office's entries go, the rest named; Unraid's mover on:
@@ -57415,14 +57416,15 @@ function testPlgRemove(): void
         && !str_contains($out, 'Ms. Moverelli'), $out);
     check('plg remove: nothing waiting in atd\'s queue — no atrm', !preg_grep('/^atrm/', $calls), json_encode($calls));
 
-    // the share empty, but a disk that may hold it asleep: never looked at (nothing through /mnt/user, no disk woken) — kept, said
+    // the share empty, a disk of it asleep (1.99.7, the owner: the remove is one click of his — a disk woken once is
+    // harmless): looked at all the same, on the disk itself (never through /mnt/user) — deleted
     $installed();
     hardeningRm("$share/backup/apps");
-    file_put_contents("$tmp/disks.ini", str_replace("[\"disk2\"]\nname=\"disk2\"\ntype=\"Data\"\nspundown=\"1\"\nrotational=\"0\"", "[\"disk2\"]\nname=\"disk2\"\ntype=\"Data\"\nspundown=\"1\"",
+    file_put_contents("$tmp/disks.ini", str_replace("[\"disk1\"]\nname=\"disk1\"\ntype=\"Data\"\nspundown=\"0\"", "[\"disk1\"]\nname=\"disk1\"\ntype=\"Data\"\nspundown=\"1\"",
         (string) file_get_contents("$tmp/disks.ini")));
     [$code, $out, $calls] = $run();
-    check('plg remove: a disk asleep — the share kept, not asked of Unraid, said with the disk', $code === 0 && is_dir($share) && !preg_grep('/^emcmd/', $calls)
-        && str_contains($out, "The share UnraidSecretaryOffice stays, not looked at: disks\n asleep (disk2)."), $out);
+    check('plg remove: the share\'s disk asleep — looked at all the same, the empty share deleted', $code === 0 && !file_exists($share)
+        && (bool) preg_grep('/^emcmd .*cmdEditShare=Delete/', $calls) && str_contains($out, 'was empty and is deleted'), json_encode($calls) . $out);
     // a look that fails counts as «not empty»
     $installed();
     hardeningRm("$share/backup/apps");
@@ -57529,9 +57531,11 @@ function testRemoveLeftovers(): void
         $put("$mnt/cache/Filme/F/only.mkv");                          // only on the pool: stays
         $put("$mnt/disk1/Filme/G/new.mkv");
         $put("$mnt/cache/Filme/G/new.mkv.partial", 'n', time());      // written just now: stays
-        $put("$mnt/cache/Filme/H/x.mkv.partial");                     // no source awake, disk2 asleep: stays, unsure
+        $put("$mnt/cache/Filme/H/x.mkv.partial");                     // its original nowhere: stays, unsure
         $put("$mnt/cache/Filme/.UnraidSecretaryOffice-trash/.uso-gather-copy");   // Ms. Dustdevil's storeroom: never entered
-        $put("$mnt/disk2/Filme/.uso-gather-copy");                    // a sleeping disk: never looked into
+        $put("$mnt/disk2/Filme/.uso-gather-copy");                    // a sleeping disk: looked at all the same (1.99.7, the owner) — goes
+        $put("$mnt/disk2/Filme/N/film.mkv");
+        $put("$mnt/cache/Filme/N/film.mkv.partial", 'fil');          // … its original on the sleeping disk: proven, goes
         symlink("$mnt/disk1/Filme/B/film.mkv", "$mnt/disk1/Filme/B/.uso-gather-copy");   // a link: stays
         $put("$mnt/disk1/other/x.mkv");
         $put("$mnt/cache/other/x.mkv");                               // not Jack Streamer's share: no duplicate looked for
@@ -57546,39 +57550,39 @@ function testRemoveLeftovers(): void
         $put("$mnt/cache/Filme/J/film.mkv.partial", 'xx');            // not the start of its original: another tool's — stays
         $put("$mnt/disk1/Filme/K/film.mkv", 'film');
         $put("$mnt/cache/Filme/K/.film.mkv.Zz99Yy", 'fx');           // rsync's shape, not the start of its source — stays
-        $put("$mnt/cache/Filme/L/.hidden.backup");                    // rsync's shape, no source awake, an array disk asleep (disk2): named
+        $put("$mnt/cache/Filme/L/.hidden.backup");                    // rsync's shape, no source on any array disk: not rsync's — stays, not named
         $put("$mnt/disk1/Filme/M/film.mkv", 'film');
         $put("$mnt/cache/Filme/M/film.mkv.partial", 'filmfilm');      // longer than its original — stays
         $put("$mnt/usb/Filme/A/.uso-gather-copy");                    // an Unassigned Devices pool: never the office's place
         $put("$mnt/usb/Filme/B/film.mkv.partial", 'fi');
     };
     $set();
-    $r = officeRemoveLeftovers(['Filme' => 'cache', 'other' => ''], ['mnt' => $mnt, 'asleep' => ['disk1' => false, 'disk2' => true, 'cache' => false],
-                                                                   'bases' => ['disk1', 'disk2', 'cache']]);
+    $r = officeRemoveLeftovers(['Filme' => 'cache', 'other' => ''], ['mnt' => $mnt, 'bases' => ['disk1', 'disk2', 'cache']]);
     $got = array_map(fn ($x) => [substr($x['path'], strlen($mnt) + 1), $x['why']], $r['removed']);
     sort($got);
     same('leftovers: the gather\'s copy, a partial and rsync\'s file with their files elsewhere, the pool\'s side of a duplicate',
         [['cache/Filme/B/film.mkv.partial', 'partial'], ['cache/Filme/C/.film.mkv.Ab12Cd', 'rsync'], ['cache/Filme/D/film.mkv', 'duplicate'],
-         ['cache/other/z.mkv.partial', 'partial'], ['disk1/Filme/A/.uso-gather-copy', 'gather']], $got);
+         ['cache/Filme/N/film.mkv.partial', 'partial'], ['cache/other/z.mkv.partial', 'partial'], ['disk1/Filme/A/.uso-gather-copy', 'gather'],
+         ['disk2/Filme/.uso-gather-copy', 'gather']], $got);
     $left = ['user/Filme/A/.uso-gather-copy', 'disk1/Filme/B/film.mkv', 'disk1/Filme/C/film.mkv', 'disk1/Filme/D/film.mkv', 'disk1/Filme/E/film.mkv',
              'cache/Filme/E/film.mkv', 'disk1/Filme/E2/film.mkv', 'cache/Filme/E2/film.mkv', 'cache/Filme/F/only.mkv', 'cache/Filme/G/new.mkv.partial',
-             'cache/Filme/H/x.mkv.partial', 'cache/Filme/.UnraidSecretaryOffice-trash/.uso-gather-copy', 'disk2/Filme/.uso-gather-copy', 'cache/other/x.mkv',
+             'cache/Filme/H/x.mkv.partial', 'cache/Filme/.UnraidSecretaryOffice-trash/.uso-gather-copy', 'disk2/Filme/N/film.mkv', 'cache/other/x.mkv',
              'cache/other/.y.mkv.Ab12Cd', 'disk1/other/z.mkv', 'cache/Filme/I/film.mkv', 'disk1/Filme/I/film.mkv', 'cache/Filme/J/film.mkv.partial',
              'cache/Filme/K/.film.mkv.Zz99Yy', 'cache/Filme/L/.hidden.backup', 'cache/Filme/M/film.mkv.partial', 'usb/Filme/A/.uso-gather-copy', 'usb/Filme/B/film.mkv.partial'];
-    same('leftovers: everything else stays — originals, other mtimes, sizes or bytes, the pool\'s only copy, what is being written, the storeroom, a sleeping disk, another\'s share, an Unassigned Devices pool',
+    same('leftovers: everything else stays — originals (a sleeping disk\'s too), other mtimes, sizes or bytes, the pool\'s only copy, what is being written, the storeroom, another\'s share, an Unassigned Devices pool',
         [], array_values(array_filter($left, fn ($p) => !is_file("$mnt/$p"))));
     check('leftovers: a link is never one', is_link("$mnt/disk1/Filme/B/.uso-gather-copy"));
     $unclear = array_map(fn ($p) => substr($p, strlen($mnt) + 1), $r['unclear']);
     sort($unclear);
-    same('leftovers: the sleeping disk named, not cut; unclear named, always — what only it could tell, a film on both sides that differs (mtime, size, bytes), a partial or rsync\'s file that isn\'t its original\'s start',
-        [['disk2'], 8, ['cache/Filme/E/film.mkv', 'cache/Filme/E2/film.mkv', 'cache/Filme/H/x.mkv.partial', 'cache/Filme/I/film.mkv', 'cache/Filme/J/film.mkv.partial',
-          'cache/Filme/K/.film.mkv.Zz99Yy', 'cache/Filme/L/.hidden.backup', 'cache/Filme/M/film.mkv.partial'], false], [$r['asleep'], $r['unsure'], $unclear, $r['cut']]);
+    same('leftovers: not cut, nothing said of sleep; unclear named, always — a partial without its original, a film on both sides that differs (mtime, size, bytes), a partial or rsync\'s file that isn\'t its original\'s start',
+        [false, 7, ['cache/Filme/E/film.mkv', 'cache/Filme/E2/film.mkv', 'cache/Filme/H/x.mkv.partial', 'cache/Filme/I/film.mkv', 'cache/Filme/J/film.mkv.partial',
+          'cache/Filme/K/.film.mkv.Zz99Yy', 'cache/Filme/M/film.mkv.partial'], false], [isset($r['asleep']), $r['unsure'], $unclear, $r['cut']]);
     $set();
-    $r = officeRemoveLeftovers(['Filme' => 'cache'], ['mnt' => $mnt, 'asleep' => [], 'budget' => 0, 'bases' => ['disk1', 'cache']]);
+    $r = officeRemoveLeftovers(['Filme' => 'cache'], ['mnt' => $mnt, 'budget' => 0, 'bases' => ['disk1', 'cache']]);
     same('leftovers: past its time nothing more, said', [true, []], [$r['cut'], $r['removed']]);
-    same('leftovers: a share name that is a path is none', [], officeRemoveLeftovers(['../x' => '', 'a/b' => '', '..' => ''], ['mnt' => $mnt, 'asleep' => [], 'bases' => ['disk1']])['removed']);
+    same('leftovers: a share name that is a path is none', [], officeRemoveLeftovers(['../x' => '', 'a/b' => '', '..' => ''], ['mnt' => $mnt, 'bases' => ['disk1']])['removed']);
     $set();
-    $r = officeRemoveLeftovers(['Filme' => 'cache'], ['mnt' => $mnt, 'asleep' => [], 'bases' => ['nas']]);
+    $r = officeRemoveLeftovers(['Filme' => 'cache'], ['mnt' => $mnt, 'bases' => ['nas']]);
     same('leftovers: only Unraid\'s own disks and pools — none of them here: nothing looked at', [[], 0], [$r['removed'], $r['unsure']]);
     // the comparison itself: the start of the other, all of it, longer, other bytes, out of time, unreadable
     $put("$tmp/a", 'abc');
@@ -57600,6 +57604,8 @@ function testRemoveLeftovers(): void
     }
     same('leftovers: Unraid\'s own disks and pools — disks.ini\'s data disks, the pools of its configs (a member like cache2 isn\'t one)', ['disk1', 'disk3', 'cache', 'fast'],
         officeUnraidBases(['disks_ini' => "$tmp/disks.ini", 'pools_dir' => "$tmp/pools"]));
+    check('leftovers: the sweep, the holds and the storerooms never ask which disk sleeps (1.99.7, the owner: a let-go and the remove may wake one)',
+        !preg_match('/sleepingDisks|baseAsleep/', (string) file_get_contents(OFFICE_DIR . '/agent/lib/leftovers.php')));
     $src = (string) file_get_contents(OFFICE_DIR . '/agent/agent.php');
     check('leftovers: `job remove-leftovers` runs them, 3 without the data folder', str_contains($src, "=== 'remove-leftovers'") && str_contains($src, 'is_dir(DATA_DIR) ? officeRemoveLeftoversJob() : 3'));
     hardeningRm($tmp);
@@ -57631,25 +57637,29 @@ function testLeftoversLetGo(): void
     same('letgo leftovers: atd off — nothing for the clearing (it goes on, said in the log)', [],
         officeLeftoversLetGo('moverelli', function (): void { throw new Problem('atd_off'); }, ['Filme' => '']));
 
-    // the job: a move going — it waits; then the sweep, one line: what went, what stays unclear, sleeping disks
+    // the job: a move going — it waits; then the sweep, one line: what went, what stays unclear
     $put("$mnt/disk1/Filme/D/film.mkv");
     $put("$mnt/cache/Filme/D/film.mkv");                         // the same film on both sides: the pool's goes
     $put("$mnt/disk1/Filme/E/film.mkv", 'film!');
     $put("$mnt/cache/Filme/E/film.mkv");                         // both sides, not the same: unclear, stays
     $put("$mnt/cache/Filme/F/only.mkv");                         // only on the pool: what he laid out, stays
-    @mkdir("$mnt/disk2/Filme", 0755, true);
+    $put("$mnt/disk2/Filme/G/film.mkv");
+    $put("$mnt/cache/Filme/G/film.mkv.partial", 'fi');          // its original on disk2 (asleep or not, looked at — 1.99.7): goes
     $lines = [];
     $moving = 2;
     $slept = 0;
-    $o = ['mnt' => $mnt, 'asleep' => ['disk2' => true], 'bases' => ['disk1', 'disk2', 'cache'], 'log' => function (string $l) use (&$lines): void { $lines[] = $l; },
+    $o = ['mnt' => $mnt, 'bases' => ['disk1', 'disk2', 'cache'], 'log' => function (string $l) use (&$lines): void { $lines[] = $l; },
           'moving' => function () use (&$moving): bool { return $moving-- > 0; }, 'sleep' => function (int $s) use (&$slept): void { $slept += $s; },
           'hired' => fn (): bool => false, 'installed' => fn (): bool => true];
     $rc = officeLetGoLeftoversJob('jack', '{"Filme":"cache"}', $o);
-    same('letgo leftovers: the job — waited for the move (two minutes), the pool\'s side of the duplicate gone, the rest kept',
-        [0, 120, false, true, true, true, true], [$rc, $slept, is_file("$mnt/cache/Filme/D/film.mkv"), is_file("$mnt/disk1/Filme/D/film.mkv"),
-         is_file("$mnt/cache/Filme/E/film.mkv"), is_file("$mnt/disk1/Filme/E/film.mkv"), is_file("$mnt/cache/Filme/F/only.mkv")]);
-    same('letgo leftovers: … one line: removed, unclear (named), the sleeping disk', ["Let go: jack — leftovers of interrupted moves: removed 1: $mnt/cache/Filme/D/film.mkv (duplicate); "
-        . "left, unclear (1): $mnt/cache/Filme/E/film.mkv; not looked at on sleeping disks: disk2"], $lines);
+    same('letgo leftovers: the job — waited for the move (two minutes), the pool\'s side of the duplicate gone, the partial of a file on disk2 gone, the rest kept',
+        [0, 120, false, true, true, true, true, false, true], [$rc, $slept, is_file("$mnt/cache/Filme/D/film.mkv"), is_file("$mnt/disk1/Filme/D/film.mkv"),
+         is_file("$mnt/cache/Filme/E/film.mkv"), is_file("$mnt/disk1/Filme/E/film.mkv"), is_file("$mnt/cache/Filme/F/only.mkv"),
+         is_file("$mnt/cache/Filme/G/film.mkv.partial"), is_file("$mnt/disk2/Filme/G/film.mkv")]);
+    check('letgo leftovers: … one line: removed (in the order found), unclear (named) — no word of sleeping disks', count($lines) === 1
+        && str_starts_with($lines[0], 'Let go: jack — leftovers of interrupted moves: removed 2: ') && str_contains($lines[0], "$mnt/cache/Filme/D/film.mkv (duplicate)")
+        && str_contains($lines[0], "$mnt/cache/Filme/G/film.mkv.partial (partial)") && str_ends_with($lines[0], "; left, unclear (1): $mnt/cache/Filme/E/film.mkv")
+        && !str_contains($lines[0], 'sleeping'), json_encode($lines));
     $lines = [];
     $slept = 0;
     same('letgo leftovers: a move that never ends — given up after its time, said, nothing touched', [0, LEFTOVER_WAIT, true, 1],
@@ -57677,7 +57687,7 @@ function testLeftoversLetGo(): void
     hardeningRm($mnt);
     $lines = [];
     officeLetGoLeftoversJob('moverelli', '{"Filme":""}', ['moving' => fn (): bool => false] + $o);
-    same('letgo leftovers: nothing found, nothing asleep — nothing said', [], $lines);
+    same('letgo leftovers: nothing found — nothing said', [], $lines);
 
     // who starts it: their clearing, before their settings go; the job's entry
     $jack = (string) file_get_contents(OFFICE_DIR . '/agent/desks/jack.php');
@@ -57694,11 +57704,12 @@ function testLeftoversLetGo(): void
 
 /**
  * The plugin's remove (2026-12-10, the owner and the coordinator): the office's holds on snapshots released (the snapshots
- * stay), Ms. Dustdevil's storerooms and Mr. Restori's set-aside folders deleted for good — never on a sleeping disk, never
- * through a link or across a mount; what can't go is named (officeReleaseHolds(), officeRemoveHidden(), the job's lines).
- * 1.99.7 (the review): only on Unraid's own disks and pools, only what is the office's own here — a replica or a copy of
- * the user's (`zfs receive`'s signs, the storeroom's records naming another place) stays and is named; a dataset with
- * snapshots stays and is named (snapshots stay); never `zfs destroy -r`
+ * stay), Ms. Dustdevil's storerooms and Mr. Restori's set-aside folders deleted for good — never through a link or across
+ * a mount; what can't go is named (officeReleaseHolds(), officeRemoveHidden(), the job's lines). 1.99.7 (the review):
+ * only on Unraid's own disks and pools, only what is the office's own here — a replica or a copy of the user's (`zfs
+ * receive`'s signs, the storeroom's records naming another place) stays and is named. 1.99.7 (the owner's final rules):
+ * a sleeping disk or pool is looked at too (the remove may wake it), a storeroom's dataset goes with its snapshots
+ * (`zfs destroy -r` on exactly that dataset)
  */
 function testRemoveHidden(): void
 {
@@ -57713,25 +57724,27 @@ function testRemoveHidden(): void
     };
     $manifest = fn (array $items): string => json_encode(['written_by' => 'Unraid Secretary Office (Ms. Dustdevil)', 'version' => 1, 'time' => 1, 'host' => 'Tower', 'items' => $items]);
 
-    // the holds: only the office's tags, only snapshots with a hold, never a sleeping pool, never one Unraid doesn't know
-    // (an Unassigned Devices pool); one that won't go named
+    // the holds: only the office's tags, only snapshots with a hold, a sleeping pool too (disk2 — the remove may wake it),
+    // never one Unraid doesn't know (an Unassigned Devices pool); one that won't go named
     $calls = [];
     $zfs = function (array $a) use (&$calls): array {
         $calls[] = implode(' ', $a);
         return match ($a[0]) {
-            'get'     => [0, "cache/Filme@a\t0\ncache/Filme@b\t2\ncache/Filme@c\t1\ncache/appdata@d\t1\n", ''],
-            'holds'   => [0, "cache/Filme@b\tunraid-secretary-office\tWed Dec  9 10:00 2026\ncache/Filme@b\tmy-own\tWed Dec  9 10:00 2026\n"
+            'get'     => [0, end($a) === 'cache' ? "cache/Filme@a\t0\ncache/Filme@b\t2\ncache/Filme@c\t1\ncache/appdata@d\t1\n" : "disk2/Bilder@e\t1\n", ''],
+            'holds'   => [0, end($a) === 'disk2/Bilder@e' ? "disk2/Bilder@e\tunraid-secretary-office\tWed Dec  9 10:00 2026\n"
+                           : "cache/Filme@b\tunraid-secretary-office\tWed Dec  9 10:00 2026\ncache/Filme@b\tmy-own\tWed Dec  9 10:00 2026\n"
                            . "cache/Filme@c\tsnapshots-webseite\tWed Dec  9 10:00 2026\ncache/appdata@d\tunraid-secretary-office\tWed Dec  9 10:00 2026\n", ''],
             'release' => [$a[2] === 'cache/appdata@d' ? 1 : 0, '', ''],
             default   => [1, '', ''],
         };
     };
-    $h = officeReleaseHolds(['zfs' => $zfs, 'zpool' => ['cache', 'disk2', 'usb'], 'asleep' => ['disk2' => true], 'bases' => $bases]);
-    same('remove hidden: holds — ours released (the old tag too), one that won\'t go named, the sleeping pool never asked',
-        [2, ['cache/appdata@d'], ['disk2']], [$h['released'], $h['failed'], $h['asleep']]);
+    $h = officeReleaseHolds(['zfs' => $zfs, 'zpool' => ['cache', 'disk2', 'usb'], 'bases' => $bases]);
+    same('remove hidden: holds — ours released (the old tag too, the sleeping pool\'s too), one that won\'t go named',
+        [3, ['cache/appdata@d'], false], [$h['released'], $h['failed'], isset($h['asleep'])]);
     same('remove hidden: … asked: the held ones\' holds only; never another\'s tag; the Unassigned Devices pool never', ['get -H -p -r -t snapshot -o name,value userrefs cache',
         'holds -H cache/Filme@b cache/Filme@c cache/appdata@d', 'release unraid-secretary-office cache/Filme@b', 'release snapshots-webseite cache/Filme@c',
-        'release unraid-secretary-office cache/appdata@d'], $calls);
+        'release unraid-secretary-office cache/appdata@d', 'get -H -p -r -t snapshot -o name,value userrefs disk2', 'holds -H disk2/Bilder@e',
+        'release unraid-secretary-office disk2/Bilder@e'], $calls);
 
     // the storerooms and set-aside folders
     $put("$flash/.UnraidSecretaryOffice-trash/20261201-120000/templates/my-plex.xml");
@@ -57749,7 +57762,7 @@ function testRemoveHidden(): void
         ['kind' => 'volume', 'from' => '/var/lib/docker/volumes/v/_data', 'as' => 'volumes/v']]));
     $put("$mnt/cache/appdata/.UnraidSecretaryOffice-trash/20261202-120000-2.purging/x");    // a run being emptied: no manifest
     $put("$mnt/disk1/isos/.UnraidSecretaryOffice-trash/20261201-120000/isos/a.iso");         // on an array disk
-    $put("$mnt/disk2/isos/.UnraidSecretaryOffice-trash/x");                                   // a sleeping disk: never looked at
+    $put("$mnt/disk2/isos/.UnraidSecretaryOffice-trash/20261201-120000/isos/b.iso");          // a sleeping disk: looked at too, goes
     $put("$mnt/cache/appdata/compose/.UnraidSecretaryOffice-trash/20261201-120000/compose/x"); // beside Compose Manager's projects
     $put("$mnt/cache/appdata/compose/.UnraidSecretaryOffice-trash/20261201-120000/manifest.json",
         $manifest([['kind' => 'stack', 'from' => "$mnt/user/appdata/compose/projects/x", 'as' => 'compose/x']]));
@@ -57775,9 +57788,8 @@ function testRemoveHidden(): void
     $calls = [];
     $zfs = function (array $a) use (&$calls): array {
         $calls[] = implode(' ', $a);
-        if ($a[0] === 'list' && in_array('snapshot', $a, true)) {
-            $ds = (string) end($a);
-            return [0, str_contains($ds, 'withsnap') ? "$ds/inner@uso-plan-1\n" : '', ''];
+        if ($a[0] === 'list' && end($a) !== 'cache') {
+            return [0, end($a) . "\n", ''];                                 // the sleeping pool disk2: nothing put away there
         }
         if ($a[0] === 'list') {
             return [0, "cache\ncache/appdata\ncache/appdata/.UnraidSecretaryOffice-trash-20261201-120000-plex\ncache/appdata/.UnraidSecretaryOffice-trash-20261201-120000-plex/sub\n"
@@ -57793,59 +57805,60 @@ function testRemoveHidden(): void
         if ($a[0] === 'get') {                                              // a receive cut short: its resume token
             return [0, implode('', array_map(fn ($n) => "$n\t" . (str_contains($n, 'resuming') ? '1-c0ffee' : '-') . "\n", array_slice($a, 5))), ''];
         }
-        return [$a[0] === 'destroy' && str_contains($a[1], 'partners') ? 1 : 0, '', ''];
+        return [$a[0] === 'destroy' && str_contains((string) end($a), 'partners') ? 1 : 0, '', ''];
     };
     $r = officeRemoveHidden(['mnt' => $mnt, 'flash' => $flash, 'libvirt' => $libvirt, 'compose' => "$mnt/user/appdata/compose/projects", 'zfs' => $zfs,
-                             'zpool' => ['cache', 'disk2', 'usb'], 'asleep' => ['disk2' => true], 'bases' => $bases, 'mounts' => $mounts]);
+                             'zpool' => ['cache', 'disk2', 'usb'], 'bases' => $bases, 'mounts' => $mounts]);
     $sorted = function (array $l): array { sort($l); return $l; };
-    same('remove hidden: gone — the datasets put away or aside without snapshots (with what is inside them), the storerooms and set-aside folders on the flash, in libvirt, in shares on pools and array disks, beside the projects',
+    same('remove hidden: gone — the datasets put away or aside, with their snapshots and what is inside them, the storerooms and set-aside folders on the flash, in libvirt, in shares on pools and array disks (a sleeping one too), beside the projects',
         ["$flash/.UnraidSecretaryOffice-restore", "$flash/.UnraidSecretaryOffice-trash", "$flash/_UnraidSecretaryOffice-trash", "$libvirt/.UnraidSecretaryOffice-restore",
          "$libvirt/.UnraidSecretaryOffice-trash", "$mnt/cache/appdata/.UnraidSecretaryOffice-trash", "$mnt/cache/appdata/compose/.UnraidSecretaryOffice-trash",
-         "$mnt/disk1/isos/.UnraidSecretaryOffice-trash", 'cache/.UnraidSecretaryOffice-restore-20261201-120000-Filme',
-         'cache/appdata/.UnraidSecretaryOffice-trash-20261201-120000-plex'], $sorted($r['gone']));
-    same('remove hidden: kept and named — a dataset with snapshots (the owner: snapshots stay)', ['cache/appdata/.UnraidSecretaryOffice-trash-20261201-120000-2-withsnap'], $r['kept']);
+         "$mnt/disk1/isos/.UnraidSecretaryOffice-trash", "$mnt/disk2/isos/.UnraidSecretaryOffice-trash", 'cache/.UnraidSecretaryOffice-restore-20261201-120000-Filme',
+         'cache/appdata/.UnraidSecretaryOffice-trash-20261201-120000-2-withsnap', 'cache/appdata/.UnraidSecretaryOffice-trash-20261201-120000-plex'], $sorted($r['gone']));
+    check('remove hidden: nothing kept for its snapshots, nothing said of sleep (the owner: «Alles löschen, auch Snapshots»)', !isset($r['kept']) && !isset($r['asleep']), json_encode($r));
     same('remove hidden: kept and named, maybe not the office\'s — a received tree, a receive cut short, an rsync copy, a received share, another pool\'s record, not a run of hers, another\'s manifest',
         $sorted(["$mnt/cache/replica/.UnraidSecretaryOffice-trash", "$mnt/disk1/Bilder/.UnraidSecretaryOffice-trash", "$mnt/disk1/Musik/.UnraidSecretaryOffice-trash",
          "$mnt/disk1/appdata_backup/.UnraidSecretaryOffice-trash", "$mnt/disk1/domains/.UnraidSecretaryOffice-trash",
          'cache/appdata/.UnraidSecretaryOffice-trash-20261101-120000-resuming', 'cache/replica/appdata/.UnraidSecretaryOffice-trash-20261001-120000-foo']), $sorted($r['unclear']));
-    same('remove hidden: one that won\'t go (zfs said no) named; the sleeping disk named, never asked',
-        [['cache/UnraidSecretaryOffice-partners/.UnraidSecretaryOffice-trash-20261201-120000-u1-a1b2c3d4'], ['disk2']], [$r['left'], $r['asleep']]);
-    same('remove hidden: zfs destroys one by one, deepest first, never -r; a partner\'s copies, restored data, another name, a name without its stamp never',
-        ['destroy cache/appdata/.UnraidSecretaryOffice-trash-20261201-120000-plex/sub', 'destroy cache/appdata/.UnraidSecretaryOffice-trash-20261201-120000-plex',
-         'destroy cache/.UnraidSecretaryOffice-restore-20261201-120000-Filme', 'destroy cache/UnraidSecretaryOffice-partners/.UnraidSecretaryOffice-trash-20261201-120000-u1-a1b2c3d4'],
+    same('remove hidden: one that won\'t go (zfs said no) named',
+        ['cache/UnraidSecretaryOffice-partners/.UnraidSecretaryOffice-trash-20261201-120000-u1-a1b2c3d4'], $r['left']);
+    same('remove hidden: zfs destroys each exactly by its name with -r (its snapshots, what is inside it), never -R, never one above it; a partner\'s copies, restored data, another name, a name without its stamp, a received tree never',
+        ['destroy -r cache/appdata/.UnraidSecretaryOffice-trash-20261201-120000-plex', 'destroy -r cache/.UnraidSecretaryOffice-restore-20261201-120000-Filme',
+         'destroy -r cache/UnraidSecretaryOffice-partners/.UnraidSecretaryOffice-trash-20261201-120000-u1-a1b2c3d4',
+         'destroy -r cache/appdata/.UnraidSecretaryOffice-trash-20261201-120000-2-withsnap'],
         array_values(preg_grep('/^destroy/', $calls)));
-    same('remove hidden: … datasets listed on Unraid\'s awake pools only — never the sleeping one, never the Unassigned Devices pool', [['list -H -o name -r -t filesystem,volume cache'], []],
-        [array_values(preg_grep('/^list .*filesystem/', $calls)), array_values(preg_grep('/\b(usb|disk2)\b/', $calls))]);
-    same('remove hidden: what isn\'t theirs stays — the flash\'s own, libvirt\'s, the share\'s, another name, /mnt/user, the sleeping disk, an Unassigned Devices pool, the copies, what a link points at', [],
+    same('remove hidden: … datasets listed on Unraid\'s pools, the sleeping one too — never the Unassigned Devices pool',
+        [['list -H -o name -r -t filesystem,volume cache', 'list -H -o name -r -t filesystem,volume disk2'], []],
+        [array_values(preg_grep('/^list .*filesystem/', $calls)), array_values(preg_grep('/\busb\b/', $calls))]);
+    same('remove hidden: what isn\'t theirs stays — the flash\'s own, libvirt\'s, the share\'s, another name, /mnt/user, an Unassigned Devices pool, the copies, what a link points at', [],
         array_values(array_filter(["$flash/plugins/dockerMan/templates-user/my-plex.xml", "$libvirt/qemu/vm.xml", "$mnt/cache/appdata/plex/keep",
-            "$mnt/cache/appdata/.UnraidSecretaryOffice-trashcan/keep", "$mnt/user/appdata/.UnraidSecretaryOffice-trash/x", "$mnt/disk2/isos/.UnraidSecretaryOffice-trash/x",
+            "$mnt/cache/appdata/.UnraidSecretaryOffice-trashcan/keep", "$mnt/user/appdata/.UnraidSecretaryOffice-trash/x",
             "$mnt/usb/appdata/.UnraidSecretaryOffice-trash/20261201-120000/x", "$mnt/disk1/appdata_backup/.UnraidSecretaryOffice-trash/20261201-120000/appdata/plex/x",
             "$mnt/cache/replica/.UnraidSecretaryOffice-trash/20261001-120000/x", "$mnt/disk1/Musik/.UnraidSecretaryOffice-trash/my-own-folder/x",
             "$tmp/outside/keep"], fn ($p) => !is_file($p))));
     check('remove hidden: a link as a storeroom is never followed', is_link("$mnt/cache/Filme/.UnraidSecretaryOffice-trash"));
     $again = officeRemoveHidden(['mnt' => $mnt, 'flash' => $flash, 'libvirt' => $libvirt, 'compose' => '', 'zfs' => fn (array $a): array => $a[0] === 'list' ? [0, '', ''] : $zfs($a),
-                                 'zpool' => ['cache'], 'asleep' => ['disk2' => true], 'bases' => $bases, 'mounts' => $mounts]);
+                                 'zpool' => ['cache'], 'bases' => $bases, 'mounts' => $mounts]);
     same('remove hidden: a second time — nothing left to do but what stays named', [[], []], [$again['gone'], $again['left']]);
     $unknown = officeRemoveHidden(['mnt' => $mnt, 'flash' => "$tmp/noflash", 'libvirt' => "$tmp/nolibvirt", 'compose' => '',
                                    'zfs' => fn (array $a): array => [$a[0] === 'get' ? 1 : 0, "cache/x/.UnraidSecretaryOffice-trash-20261201-120000-y\n", ''],
-                                   'zpool' => ['cache'], 'asleep' => [], 'bases' => ['cache'], 'mounts' => []]);
+                                   'zpool' => ['cache'], 'bases' => ['cache'], 'mounts' => []]);
     same('remove hidden: zfs can\'t say whether it was received — not touched, named', ['cache/x/.UnraidSecretaryOffice-trash-20261201-120000-y'], $unknown['unclear']);
 
     // the job's lines, as the .plg reads them
     ob_start();
     $rc = officeRemoveLeftoversJob([
         'leftovers' => fn (): array => ['removed' => [['path' => '/mnt/cache/F/a.mkv.partial', 'why' => 'partial']], 'unsure' => 1, 'unclear' => ['/mnt/cache/F/b.mkv'],
-                                        'asleep' => ['disk2'], 'cut' => false],
-        'holds'     => fn (): array => ['released' => 2, 'failed' => ['cache/appdata@d'], 'asleep' => ['disk3']],
-        'hidden'    => fn (): array => ['gone' => ['/boot/config/.UnraidSecretaryOffice-trash'], 'left' => ['cache/x'], 'kept' => ['cache/y'], 'unclear' => ['/mnt/z'],
-                                        'asleep' => ['disk2']]]);
+                                        'cut' => false],
+        'holds'     => fn (): array => ['released' => 2, 'failed' => ['cache/appdata@d']],
+        'hidden'    => fn (): array => ['gone' => ['/boot/config/.UnraidSecretaryOffice-trash'], 'left' => ['cache/x'], 'unclear' => ['/mnt/z']]]);
     $out = (string) ob_get_clean();
     same('remove hidden: the job\'s lines', [0, "removed partial /mnt/cache/F/a.mkv.partial\nunclear /mnt/cache/F/b.mkv\nhidden /boot/config/.UnraidSecretaryOffice-trash\n"
-        . "hidden-left cache/x\nhidden-kept cache/y\nhidden-unclear /mnt/z\nhold-left cache/appdata@d\nsummary removed=1 unsure=1 cut=0 moving=0 released=2 hidden=1 asleep=disk2,disk3\n"], [$rc, $out]);
+        . "hidden-left cache/x\nhidden-unclear /mnt/z\nhold-left cache/appdata@d\nsummary removed=1 unsure=1 cut=0 moving=0 released=2 hidden=1\n"], [$rc, $out]);
     $src = (string) file_get_contents(OFFICE_DIR . '/agent/lib/leftovers.php');
     check('remove hidden: the holds released before the datasets are destroyed',
         strpos($src, "\$h = (\$o['holds'] ?? fn () => officeReleaseHolds())();") < strpos($src, "\$x = (\$o['hidden'] ?? fn () => officeRemoveHidden())();"));
-    check('remove hidden: never `zfs destroy -r`', !str_contains($src, "'destroy', '-r'"));
+    check('remove hidden: `zfs destroy -r` on exactly the dataset found, never -R', str_contains($src, "\$zfs(['destroy', '-r', \$ds]);") && !str_contains($src, "'-R'"));
     hardeningRm($tmp);
 }
 
@@ -69038,27 +69051,39 @@ function testLetGoClears(): void
     check('letgo clears: … his job notes its end whatever happened (the job\'s own finally)',
         str_contains((string) file_get_contents(OFFICE_DIR . '/agent/desks/jack.php'), "            } finally {\n                if (in_array('--letgo', \$args, true)) {\n                    jackLetGoReleaseDone();"));
 
-    // Ms. Moverelli's clearing (1.99.7, the review): her note of Unraid's mover schedule stays while that schedule is off —
-    // her switch-back failed or was skipped, the note is its only record (the remove names it) — the rest of her folder goes;
-    // Unraid's schedule on again: all of it
+    // Ms. Moverelli's clearing (1.99.7, the owner's final rules: everything of hers goes, her note of Unraid's mover schedule
+    // too): Unraid's schedule her let-go dialog couldn't put back is tried once more — back on, said; fails again: the log
+    // line keeps what it was; on already, or no note: nothing said. Her whole folder goes, always
     $md = "$tmp/moverelli";
     @mkdir("$md/logs", 0700, true);
     file_put_contents("$md/smart_mover.ini", 'x');
-    $mh = ['share_cfg' => "$tmp/share.cfg", 'mover_cron' => "$tmp/mover.cron"];
+    $emcmd = "$tmp/emcmd-moverelli";
+    file_put_contents($emcmd, "#!/bin/sh\nprintf 'shareMoverSchedule=\"40 3 * * *\"\\n' >" . escapeshellarg("$tmp/share.cfg")
+        . "\necho '40 3 * * * /usr/local/sbin/mover start |& logger -t move' >" . escapeshellarg("$tmp/mover.cron") . "\n");
+    chmod($emcmd, 0755);
+    $mh = ['share_cfg' => "$tmp/share.cfg", 'mover_cron' => "$tmp/mover.cron", 'var_ini' => "$tmp/var.ini", 'emcmd' => "$tmp/no-emcmd", 'wait' => function (int $ms): void {}];
+    $noted = fn () => file_put_contents("$md/" . MOVERELLI_UNRAID_NOTE, json_encode(['v' => 1, 'was' => '40 3 * * *', 'logging' => 'no', 'at' => 1]));
     file_put_contents("$tmp/share.cfg", "shareMoverSchedule=\"\"\r\nshareMoverLogging=\"no\"\r\n");
     file_put_contents("$tmp/mover.cron", '');
-    $mf = [moverelliLetGoFiles($md, $mh)];
-    file_put_contents("$md/" . MOVERELLI_UNRAID_NOTE, json_encode(['v' => 1, 'was' => '40 3 * * *', 'logging' => 'no', 'at' => 1]));
-    $mf[] = (function (array $l): array { sort($l); return $l; })(moverelliLetGoFiles($md, $mh));
-    file_put_contents("$tmp/share.cfg", "shareMoverSchedule=\"40 3 * * *\"\r\n");
-    $mf[] = moverelliLetGoFiles($md, $mh);
-    same('letgo clears: Ms. Moverelli — no note: her folder; her note while Unraid\'s mover is off: everything but it; on again: her folder',
-        [[$md], ["$md/logs", "$md/smart_mover.ini"], [$md]], $mf);
-    check('letgo clears: … her part clears by it (the let-go, the Team Lead\'s sweep, the migration step: one rule)',
-        str_contains((string) file_get_contents(OFFICE_DIR . '/agent/desks/moverelli.php'), "'files' => fn (): array => [...moverelliLetGoFiles(), RUN_DIR . '/moverelli-silent.json'],"));
+    $mf = [moverelliLetGoUnraid($md, $mh)];
+    $noted();
+    $mf[] = moverelliLetGoUnraid($md, $mh);
+    $mf[] = is_file("$md/" . MOVERELLI_UNRAID_NOTE);
+    $mf[] = moverelliLetGoUnraid($md, ['emcmd' => $emcmd] + $mh);
+    $mf[] = is_file("$md/" . MOVERELLI_UNRAID_NOTE);
+    $noted();
+    $mf[] = moverelliLetGoUnraid($md, $mh);          // on already (set meanwhile): the note goes, nothing to say
+    $mf[] = is_file("$md/" . MOVERELLI_UNRAID_NOTE);
+    same('letgo clears: Ms. Moverelli — no note: nothing; her note, Unraid\'s mover off, the switch fails: said with what it was; it works: back on, said; on already: nothing',
+        [[], ["Unraid's mover schedule couldn't be switched back on ($tmp/no-emcmd not found) — it was «40 3 * * *» before her: switch it on under Settings > Scheduler > Mover Settings"],
+         true, ["Unraid's mover schedule back on («40 3 * * *»)"], false, [], false], $mf);
+    $mv = (string) file_get_contents(OFFICE_DIR . '/agent/desks/moverelli.php');
+    check('letgo clears: … her part tries it, then her whole folder goes, the note in it (the let-go, the Team Lead\'s sweep, the migration step: one rule)',
+        str_contains($mv, "'clear' => fn (): array => [...officeLeftoversLetGo('moverelli'), ...moverelliLetGoUnraid()],")
+        && str_contains($mv, "'files' => fn (): array => [MOVERELLI_DATA, RUN_DIR . '/moverelli-silent.json'],"));
 
-    // Jack Streamer's note of his let-go (1.99.7, the review): it stays for his page — said once when he is hired again, then
-    // it goes (jack.letgo_seen); one with nothing left to say (shown in an earlier round, nothing switched off) goes
+    // Jack Streamer's note of his let-go (1.99.7, the owner's final rules: everything of his goes): cleared away with the
+    // rest — his page says it only when he is hired again before the clearing; shown there, it goes (jack.letgo_seen)
     $jn = JACK_DATA . '/' . JACK_LETGO_NOTE;
     $had = @file_get_contents($jn);
     @mkdir(JACK_DATA, 0700, true);
@@ -69072,7 +69097,7 @@ function testLetGoClears(): void
     jackLetGoSeen();
     $jj[] = file_exists($jn);
     $had === false ? @unlink($jn) : file_put_contents($jn, $had);
-    same('letgo clears: Jack Streamer\'s note — something to say: kept; shown, nothing to say: cleared; his page showed it: gone', [false, true, true, false], $jj);
+    same('letgo clears: Jack Streamer\'s note — cleared away, whatever it says; his page showed it: gone', [true, true, true, false], $jj);
 
     // every desk's part: what it clears lies in the office's own places only; every scheduled job has its desk
     $roots = [DATA_DIR, RUN_DIR, LETGO_FLASH];

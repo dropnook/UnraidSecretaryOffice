@@ -947,7 +947,7 @@
   "fit.yes": "Herr Backupsi kommt — er hat nur dreimal gefragt, ob Kopia («{kopia}») auch wirklich da ist.",
   "fit.no_kopia": "Herr Backupsi würde kommen, ist aber nervös: Ohne Kopia kann er nichts ausser Haus sichern. Kopia kannst du später installieren — ich sage dir dann, wie.",
   "fit.no_cow": "Herr Backupsi hat abgesagt: Ohne ZFS oder btrfs kann er keine Snapshots machen. «Da wird mir schwindlig», hat er gesagt.",
-  "fire_note": "Sein Zeitplan geht, es startet kein Backup mehr. Jede Backup-Kopie bleibt — die Pakete, die Kopien ausser Haus bei Kopia, die der Partner — und seine Einstellungen auch, damit Herr Restori weiter daraus zurückholen kann.",
+  "fire_note": "Alles von ihm geht, sein Zeitplan auch — es startet kein Backup mehr —, nur seine Einstellungen nicht: Mit ihnen findet Herr Restori die Backups. Jede Backup-Kopie bleibt: die Pakete, die Kopien ausser Haus bei Kopia, die der Partner.",
   "setup.apply_again": "Nochmals übernehmen",
   "setup.ct_office": "Sekretariat — läuft immer weiter",
   "setup.ctwhy.office": "Unraid Secretary Office — schreibt nur kleine Dateien, nie eine halbe",

@@ -76,9 +76,10 @@ tests/ tools/          run.php, node tests, ui/ (harness, stubs, demo/); release
   JSON elsewhere. `testApiGzip`.
 
 ### Data, disks, shares
-* **Never wake sleeping disks on your own.** Check `sleepingDisks()` before reading array disks; offer an explicit «wake». Only
-  a **rotating** disk counts as asleep (`diskAsleep()`, engine `ub_asleep_load`; `rotational` missing = rotating); a pool sleeps
-  when any of its HDDs does (`cache`, `cache2` … in disks.ini; `disk1` is not `disk10`). Every reader of disks.ini goes through
+* **Never wake sleeping disks on your own.** Check `sleepingDisks()` before reading array disks; offer an explicit «wake».
+  Exception (the owner): a let-go's and the plugin remove's sweep (one click of his) may wake a disk. Only a **rotating**
+  disk counts as asleep (`diskAsleep()`, engine `ub_asleep_load`; `rotational` missing = rotating); a pool sleeps when any of
+  its HDDs does (`cache`, `cache2` … in disks.ini; `disk1` is not `disk10`). Every reader of disks.ini goes through
   those helpers. A path through /mnt/user may touch every disk of the share — check all its parts first.
 * **Nothing directly in /mnt** (Fix Common Problems): mounts under `/mnt/addons/UnraidSecretaryOffice/…` (RAM), desk data in the
   share `UnraidSecretaryOffice/<desk>/`. **The office never creates (or deletes) a share** — the user does (⟦Shares⟧); the
@@ -160,10 +161,10 @@ their shape, writers keep entries they don't know (`testPartnerTolerant`). **Ins
 beside, checked first; update/remove refused while a run, setup, restore, drill or Jack Streamer's/Ms. Moverelli's run is active
 (one `pgrep -f` pattern, `testPlgGuard`); remove deletes the cron files and the office's waiting atd jobs first, runs
 `agent.sh release`, sweeps interrupted moves' leftovers, releases the office's snapshot holds, deletes storerooms and set-aside
-folders (lib/leftovers.php: only Unraid's own disks and pools, only the office's own — never a received tree, one with
-snapshots kept), looks with the guard again, then its authorized_keys lines, flash folder, RAM and in the data folder only the
-office's names (`known`, `testDataKnown`); keeps snapshots and backup copies, the share only while not empty (never looked at
-through /mnt/user, `testPlgRemove`). A new agent version → «Reload» offered, never forced (`testLookPage`).
+folders (lib/leftovers.php: only Unraid's own disks and pools, a sleeping one too; only the office's own — never a received
+tree; a dataset with its snapshots, `zfs destroy -r` on exactly it), looks with the guard again, then its authorized_keys
+lines, flash folder, RAM and in the data folder only the office's names (`known`, `testDataKnown`); keeps snapshots and
+backup copies, the share only while not empty (never looked at through /mnt/user, `testPlgRemove`). A new agent version → «Reload» offered, never forced (`testLookPage`).
 
 ## The desks
 
@@ -196,9 +197,10 @@ only through shared libraries (`backupProtection()`, `finding()`, `partnerlook.p
   the pairing unchanged, the partner code asks only `usonetWrap()`/`usonet_peer`; nothing of the host's network, the user's
   Tailscale or Unraid's sshd touched; the helper pinned by SHA-256; the auth key a secret; leave/remove leaves nothing.
 * **Staff:** unhired desks get no write actions (`testAgentHired`) and start nothing on their own (`deskHired()`); letting a
-  desk go clears it away (agent/lib/letgo.php: settings, schedules, marks; Jack Streamer's and Ms. Moverelli's leftovers of
-  interrupted moves by the remove's sweep; snapshots, backup copies, the storeroom stay). **Supporter key:** nothing
-  ever locked, never a modal. **Reports:** never a request without the user's click on «Send», `reportScrub()` over all.
+  desk go clears away everything of it (agent/lib/letgo.php: settings, schedules, at jobs, marks, RAM state; Jack
+  Streamer's and Ms. Moverelli's leftovers of interrupted moves by the remove's sweep) — the one exception: Mr. Backupsy's
+  settings.ini and records (Mr. Restori finds the backups by them); snapshots, backup copies, the storeroom's contents
+  stay. **Supporter key:** nothing ever locked, never a modal. **Reports:** never a request without the user's click on «Send», `reportScrub()` over all.
 * **Characters and names:** each desk's `name` key; **always «Jack Streamer», never just «Jack»**; chatty bubbles may carry
   character, warnings and errors stay plain; the desks speak for themselves (tool names only in thanks, import, log titles).
 

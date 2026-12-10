@@ -3,7 +3,7 @@
   "role": "Experta en mudanzas — lleva al array lo que ha estado bastante tiempo en el pool, deja en paz lo que debe quedarse y vigila al becario",
   "role_solo": "Experta en mudanzas — lleva al array lo que ha estado bastante tiempo en el pool y deja en paz lo que debe quedarse",
   "visit": "Ir a ver a la Señora Moverelli",
-  "fire_note": "Si me despides, apago mi programación y vuelvo a encender la antigua de Unraid, y mis ajustes se retiran. Lo que moví se queda donde está. Lo que dejó una ejecución mía interrumpida (un archivo dos veces, una copia a medias) también se va — solo en discos despiertos y solo donde el original sigue ahí con seguridad; lo que no está claro se queda y se nombra en el registro de la secretaría. Una ejecución en curso termina primero su recurso compartido. Mientras Jack Streamer esté aquí, me quedo: un becario necesita a alguien que lo vigile.",
+  "fire_note": "Si me despides, apago mi programación y vuelvo a encender la antigua de Unraid, y mis ajustes se retiran. Lo que moví se queda donde está. Lo que dejó una ejecución mía interrumpida (un archivo dos veces, una copia a medias) también se va — solo donde es seguro que es mío: cada byte suyo está en el original, que sigue ahí; para mirarlo, un disco dormido puede despertarse una vez. Lo que no está claro se queda y se nombra en el registro de la secretaría. Una ejecución en curso termina primero su recurso compartido. Mientras Jack Streamer esté aquí, me quedo: un becario necesita a alguien que lo vigile.",
   "greet.1": "Archivos viejos empaquetados y etiquetados — ¡al array con ellos!",
   "greet.2": "Lo viejo se va al array, lo nuevo se queda cerca en el pool rápido.",
   "greet.3": "Cuidado con ese archivo — todavía se usa, ¡se queda en el pool rápido!",

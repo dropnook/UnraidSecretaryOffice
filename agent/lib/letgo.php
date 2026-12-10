@@ -2,8 +2,10 @@
 declare(strict_types=1);
 
 /*
- * Letting a desk go clears it away (the owner, 2026-12-10): its settings, its schedule's lines in the office's cron file,
- * what it queued, its marks in RAM and on the flash, its own state — hired again, it starts fresh. What stays: snapshots
+ * Letting a desk go clears it away (the owner, 2026-12-10; final rules 1.99.7: everything of the desk goes, the one
+ * exception Mr. Backupsy's settings.ini and records — Mr. Restori finds the backups by them): its settings, its
+ * schedule's lines in the office's cron file, what it queued, its marks in RAM and on the flash, its own state — hired
+ * again, it starts fresh. What stays: snapshots
  * (anyone's), Mr. Backupsy's backup copies (the packages in the backup place, Kopia's offsite copies, the partners'), the
  * files Jack Streamer and Ms. Moverelli put onto a pool (Unraid's mover takes them on from there), and what is the user's
  * now (Ms. Dustdevil's storeroom and the pictures she hung, what the Consultant installed, what Mr. Restori put back or
