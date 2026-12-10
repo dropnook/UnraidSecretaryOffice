@@ -484,7 +484,7 @@ scenario is committed red. Cells marked «helper» need a helper branch not merg
 | B43 | `backup-tm-utc-broken-schedule-run` | red: «next run» 2 h before crond's | 80 s | pre-release |
 | B43 | `backup-tm-clock-back-run-sched` | red: MariaDB dump fails after the clock jump; «last run» by name | 93 s | pre-release |
 | B43 | `backup-tm-year-roll-run-sched` | needs a licence past 2027-01-01 (test3 runs a trial) | — | nightly |
-| O2 | `office-of-remove-reinstall-running` | green (the remove of ≤ 1.99.6; since 1.99.7: nothing of the office left, a fresh office, the old one put back) | 108 s | pre-release |
+| O2 | `office-of-remove-reinstall-running` | green (2026-12-10, this tree's 1.99.7 remove on Tower and USOTest3VM: nothing of the office left, a fresh office, the office of before put back) | 84–115 s | pre-release |
 | R18 | `restore-kp-disconnected-kopia-drill` | red: the drill fails (kopia_list_failed) | 2 min | pre-release |
 | R18 | `restore-kp-s3-unreachable-kopia-drill` | red: the drill fails (kopia_list_failed) | 2 min | pre-release |
 | R23 | `restore-sv-docker-off-scan-drill` | red: INV-REPLAN (as B26) | 37 s | pre-release |
