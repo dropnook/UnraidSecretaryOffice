@@ -70,5 +70,8 @@ else
     [[ $(jq -r .others <<<"$rm_note") == "${others%% *}" ]] && cell partner-lines 1 "the partner line gone, every line not the office's byte for byte" \
         || cell partner-lines 0 "the partner line gone, but the other lines changed"
 fi
+# the flow put the office of before back — the keys file with it, the throwaway line too: out again as the remove took it
+# (a partner line without its pairing is a «?» on the Team Lead's page)
+[[ ! -L $KEYS ]] && grep -q ' uso-partner:00e0e0e0$' "$KEYS" && sed -i '/ uso-partner:00e0e0e0$/d' "$KEYS"
 check standard
 scenario_end
