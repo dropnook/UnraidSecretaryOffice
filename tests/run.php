@@ -35248,7 +35248,7 @@ function testHostShell(): void
 /**
  * HARDENING.md «the schedule tile»: only officeJobSetSchedule() writes cron, only into the office's own file. The office
  * never runs `crontab` but `crontab -l` (a read); the shell scripts write only their own one-line files (agent-watch.cron,
- * usonet.cron) and the .plg only puts the office's file aside; no PHP write call names a cron file but the one in
+ * usonet.cron) and the .plg only deletes the office's own (2026-12-10: no more aside); no PHP write call names a cron file but the one in
  * officeJobSetSchedule(). What it writes is exactly the office's lines - a foreign line in the file is dropped, a job or
  * a cron line of another shape refused before anything is written.
  */
@@ -35288,8 +35288,8 @@ function testOnlyOfficeCron(): void
         }
     }
     ksort($shWrites);
-    same('office cron: the shell scripts write only their own files (agent-watch.cron, usonet.cron), the .plg only puts the office\'s aside',
-        ['agent.sh' => ['own'], 'unraid-secretary-office.plg' => ['own', 'own', 'own'], 'usonet.sh' => ['own', 'own']], $shWrites);
+    same('office cron: the shell scripts write only their own files (agent-watch.cron, usonet.cron), the .plg only deletes the office\'s',
+        ['agent.sh' => ['own'], 'unraid-secretary-office.plg' => ['own', 'own'], 'usonet.sh' => ['own', 'own']], $shWrites);
 
     // for real, on a file of the tests: exactly the office's lines, a foreign one dropped, bad shapes refused before any write
     $tmp = sys_get_temp_dir() . '/office-tests-onlycron-' . getmypid();
@@ -56740,7 +56740,7 @@ function testPlgGuard(): void
     $at = fn (string $what) => strpos($remove, $what);
     check('plg remove: the guard first, agent.sh release, the leftovers swept, the schedules deleted, the folder, then the data folder', $at('pgrep -f "$jobs"') !== false
         && $at('pgrep -f "$jobs"') < $at('bash "$dir/scripts/agent.sh" release') && $at('bash "$dir/scripts/agent.sh" release') < $at('job remove-leftovers')
-        && $at('job remove-leftovers') < $at('rm -f "$f" && cron=yes') && $at('rm -f "$f" && cron=yes') < $at('rm -rf "$dir"')
+        && $at('job remove-leftovers') < $at('rm -f "$flash/$name.cron" "$flash/$name.cron".removed-*') && $at('rm -f "$flash/$name.cron" "$flash/$name.cron".removed-*') < $at('rm -rf "$dir"')
         && $at('rm -rf "$dir"') < $at('rm -rf "$data"') && !str_contains($remove, '.cron.removed-$stamp'));
 }
 

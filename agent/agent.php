@@ -649,7 +649,7 @@ function setUp(): void
     // the data folder's version (office.json) and what an update has to change in it — before anything reads state and
     // before writeInfo() puts this version into agent.json (which tells the version before) — lib/migrate.php
     officeMigrateStart();
-    // schedules an older remove put aside: deleted, never back (lib/migrate.php)
+    // schedules an older remove put aside: deleted, never back (lib/leftovers.php)
     officeCronBack();
     writeInfo(true);
     // up to 1.27 a PIN could guard changes (office/auth.json, left as it is): said once in the log

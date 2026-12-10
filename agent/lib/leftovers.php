@@ -181,3 +181,27 @@ function officeRemoveLeftoversJob(): int
     echo 'summary removed=' . count($r['removed']) . " unsure={$r['unsure']} cut=" . (int) $r['cut'] . ' asleep=' . implode(',', $r['asleep']) . "\n";
     return 0;
 }
+
+/**
+ * The schedules an earlier remove put aside (2026-10-08 to 1.99.6: <file>.removed-<YYYYMMDD-HHMMSS> on the flash, put back
+ * by the next install's agent). Since 2026-12-10 (the owner: a removed office leaves nothing behind, a new install never
+ * brings old jobs back) the remove deletes the cron file, and an aside an older remove left is deleted here at the agent's
+ * start (setUp(), after the migration steps) — never put back; one line in agent.log. Not a migration step (lib/migrate.php
+ * never deletes): it runs at every start. Only plain files named exactly so (a link is none). $log for the tests.
+ *
+ * @return list<string>  the asides deleted
+ */
+function officeCronBack(string $file = OFFICE_CRON, ?callable $log = null): array
+{
+    $gone = [];
+    foreach (glob($file . '.removed-*') ?: [] as $f) {
+        clearstatcache(true, $f);
+        if (preg_match('/\.removed-\d{8}-\d{6}\z/', $f) && is_file($f) && !is_link($f) && @unlink($f)) {
+            $gone[] = basename($f);
+        }
+    }
+    if ($gone) {
+        ($log ?? 'logLine')('Schedules: what an earlier remove of the plugin put aside is deleted, never put back (' . implode(', ', $gone) . ')');
+    }
+    return $gone;
+}
