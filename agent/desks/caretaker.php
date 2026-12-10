@@ -239,9 +239,9 @@ function caretakerTick(): void
  * into /etc/cron.d/root only when someone runs update_cron, and only for
  * plugins listed in /var/log/plugins/*.plg — during a fresh `plugin install`
  * that link appears only after the install script (which starts the agent)
- * ended, so agent.sh's update_cron and officeCronBack()'s skip the office's
- * files then. A plugin update or a boot (plugins registered before the array
- * starts) are not affected. So the caretaker looks every minute (two small
+ * ended, so agent.sh's update_cron skips the office's files then. A plugin
+ * update or a boot (plugins registered before the array starts) are not
+ * affected. So the caretaker looks every minute (two small
  * files, both in RAM: the flash's page cache and /etc) and runs update_cron
  * once a line is missing and the plugin is registered — at most every
  * CARETAKER_CRON_RETRY, should a line stay missing for another reason.

@@ -27,8 +27,8 @@ declare(strict_types=1);
  * downgrade and back): $from is that one and the steps newer than it run again. A step's `version` is the first
  * version that carries it: a folder last used by an older one needs it.
  *
- * Also at every start, beside the steps: officeCronBack() — the schedules the .plg's remove put aside, back after a
- * new install.
+ * Also at every start, beside the steps: officeCronBack() — schedules an older remove put aside are deleted, never put
+ * back.
  *
  * The steps (officeMigrateSteps()): `marker` (1.42.0, nothing), `where-files` (1.44.0: Ms. Whereabouts' files taken
  * over and put aside — her start did it up to 1.43, deleting them), `staff-merged` (1.44.0: staff.json's merged desks
@@ -540,42 +540,27 @@ function officeMigrateKeep(string $path, string $content, string $to): string
 }
 
 /**
- * The office's schedules after a remove and a new install (2026-10-08): the .plg's remove puts the cron file aside
- * (<file>.removed-<YYYYMMDD-HHMMSS>, an earlier aside making way) instead of deleting it. At the agent's start
- * (setUp(), after the steps, before Ms. Snapshotini writes her line): no cron file but an aside → the aside back in
- * its place (renamed: byte for byte, nothing deleted), Unraid's crontab told (update_cron — right after a fresh
- * install the plugin may not be registered yet: the caretaker's watch-cron look runs update_cron again then), said in
- * agent.log. A cron file there (schedules set since) or no aside: nothing. $apply and $log for the tests.
+ * The schedules an earlier remove put aside (2026-10-08 to 1.99.6: <file>.removed-<YYYYMMDD-HHMMSS> on the flash, put back
+ * by the next install's agent). Since 2026-12-10 (the owner: a removed office leaves nothing behind, a new install never
+ * brings old jobs back) the remove deletes the cron file, and an aside an older remove left is deleted here at the agent's
+ * start (setUp(), after the steps) — never put back; one line in agent.log. Only plain files named exactly so (a link is
+ * none). $log for the tests.
  *
- * @return ?string  the aside put back, else null
+ * @return list<string>  the asides deleted
  */
-function officeCronBack(string $file = OFFICE_CRON, ?callable $apply = null, ?callable $log = null): ?string
+function officeCronBack(string $file = OFFICE_CRON, ?callable $log = null): array
 {
-    $log ??= 'logLine';
-    clearstatcache();
-    if (@lstat($file) !== false) {
-        return null;
+    $gone = [];
+    foreach (glob($file . '.removed-*') ?: [] as $f) {
+        clearstatcache(true, $f);
+        if (preg_match('/\.removed-\d{8}-\d{6}\z/', $f) && is_file($f) && !is_link($f) && @unlink($f)) {
+            $gone[] = basename($f);
+        }
     }
-    $asides = array_values(array_filter(glob($file . '.removed-*') ?: [], fn (string $f): bool
-        => (bool) preg_match('/\.removed-\d{8}-\d{6}\z/', $f) && is_file($f) && !is_link($f)));
-    if (!$asides) {
-        return null;
+    if ($gone) {
+        ($log ?? 'logLine')('Schedules: what an earlier remove of the plugin put aside is deleted, never put back (' . implode(', ', $gone) . ')');
     }
-    sort($asides);
-    $back = $asides[count($asides) - 1];
-    if (!@rename($back, $file)) {
-        $log('Schedules: ' . basename($back) . ' (put aside when the plugin was removed) could not be put back');
-        return null;
-    }
-    try {
-        ($apply ?? fn () => run(['/bin/bash', '/usr/local/sbin/update_cron'], 30))();      // its first line is no shebang
-    } catch (Throwable $e) {
-        $log('Schedules: update_cron failed: ' . $e->getMessage());
-    }
-    $jobs = array_keys(officeCronLines($file));
-    $log('Schedules: the plugin was installed again — its schedules from before the removal are back ('
-        . basename($back) . ': ' . ($jobs ? implode(', ', $jobs) : 'none the office knows') . ')');
-    return $back;
+    return $gone;
 }
 
 /**

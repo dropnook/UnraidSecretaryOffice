@@ -579,12 +579,6 @@ parameters:
 			path: tests/run.php
 
 		-
-			message: '#^Call to preg_quote\(\) is missing delimiter / to be effective\.$#'
-			identifier: argument.invalidPregQuote
-			count: 1
-			path: tests/run.php
-
-		-
 			message: '#^Comparison operation "\<\=" between 5000 and 10000 is always true\.$#'
 			identifier: smallerOrEqual.alwaysTrue
 			count: 1
