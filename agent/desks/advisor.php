@@ -327,7 +327,8 @@ function advisorNetworkSeen(?string $file = null, ?int $now = null): array
 
 /**
  * Every 60 s: secrets nobody took within two minutes go (the web side removes its own; this is for a
- * request cut off half-way). Every ADVISOR_DASHBOARD_EVERY: the office's dashboard in Grafana kept current.
+ * request cut off half-way). Every ADVISOR_DASHBOARD_EVERY: the office's dashboard in Grafana kept current (only while he is
+ * hired — advisorDashboardLook()).
  */
 function advisorTick(): void
 {
@@ -350,12 +351,26 @@ function advisorTick(): void
     advisorInboxSweep(officeInboxDir(), 120);
     if ($dash === null || $now - $dash >= ADVISOR_DASHBOARD_EVERY) {
         $dash = $now;
-        $found = advisorFindContainer(ADVISOR_EXTERNALS['grafana'], houseContainers());
-        $inspect = $found !== null && $found['running'] ? houseInspect($found['name']) : null;
-        if ($inspect !== null) {
-            advisorDashboardCurrent(advisorGrafanaInfo($found, $inspect));
-        }
+        advisorDashboardLook();
     }
+}
+
+/**
+ * His tick's look at Grafana: the office's dashboard there kept current (advisorDashboardCurrent()). Let go (or never hired):
+ * nothing — he writes into Grafana's folder on his own only while he works here; hired again, his next look brings it up to
+ * date. True when he looked. $hired, $containers: the tests' stand-ins.
+ */
+function advisorDashboardLook(?bool $hired = null, ?callable $containers = null): bool
+{
+    if (!($hired ?? deskHired('advisor'))) {
+        return false;
+    }
+    $found = advisorFindContainer(ADVISOR_EXTERNALS['grafana'], ($containers ?? 'houseContainers')());
+    $inspect = $found !== null && $found['running'] ? houseInspect($found['name']) : null;
+    if ($inspect !== null) {
+        advisorDashboardCurrent(advisorGrafanaInfo($found, $inspect));
+    }
+    return true;
 }
 
 /**

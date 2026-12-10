@@ -467,8 +467,10 @@ function jackLiveLookCommand(): array
 /**
  * His tick: while a look goes only its end is taken up; otherwise once every JACK_LIVE_EVERY s (the monotonic clock) his
  * settings are read and — «live» on, none of his runs and no fetch at work — ONE look started as a child of its own.
+ * Let go (or never hired): no look, so no fetch — his let-go leaves «live» as it is set (hired again, it is there). $hired:
+ * the tests'.
  */
-function jackLiveTick(?callable $settings = null, ?callable $busy = null): void
+function jackLiveTick(?callable $settings = null, ?callable $busy = null, ?bool $hired = null): void
 {
     $look = $GLOBALS['jackLiveLook'];
     if ($look !== null) {
@@ -489,7 +491,7 @@ function jackLiveTick(?callable $settings = null, ?callable $busy = null): void
         return;
     }
     $GLOBALS['jackLiveLast'] = $now;
-    if (!jackLiveSettings(($settings ?? 'jackReadSettings')())['on'] || ($busy ?? fn (): bool => jackAnyRunning() || jackLiveRunning() || jackLiveHolder() !== null)()) {
+    if (!($hired ?? deskHired('jack')) || !jackLiveSettings(($settings ?? 'jackReadSettings')())['on'] || ($busy ?? fn (): bool => jackAnyRunning() || jackLiveRunning() || jackLiveHolder() !== null)()) {
         return;
     }
     $pipes = [];

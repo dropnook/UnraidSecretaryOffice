@@ -8,8 +8,8 @@ declare(strict_types=1);
  * "always": true — the caretaker). He looks around and suggests whom to
  * hire; hiring shows a desk at the reception and in the tabs, firing hides
  * it again. A fired desk keeps its data and settings, so hiring it again
- * picks up where it left off — and whatever it set up on the server (a
- * nightly backup, say) keeps running until you switch it off there.
+ * picks up where it left off. Its schedules stay, but while it is let go
+ * nothing of it starts on its own (the agent's deskHired(), agent/lib/house.php).
  *
  * data/office/staff.json: {"hired": {"<desk>": <since>, …}, "order": ["<desk>", …]}
  *

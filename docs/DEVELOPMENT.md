@@ -1462,7 +1462,10 @@ the last 60 history lines only for a source the file has none for. **The file
   `partners/` out; copies stay.
 * **Pictures:** each desk has `avatar.svg` (64×64, flat); **never an emoji where a drawing exists**.
 * **Staff:** a fresh office has only the Team Lead; every desk declares `'fit'`. Firing hides a desk — data and what it set up
-  stay. **Unhired desks get no write actions** (web side and agent, `testAgentHired`). Tips: a share to helmi1987, beyond the
+  stay. **Unhired desks get no write actions** (web side and agent, `testAgentHired`) **and start nothing on their own**: every
+  scheduled start and every look or launch from a tick asks `deskHired()` first (a schedule's line left behind starts nothing,
+  one log line, no history entry, no notification — `testLetGoStartsNothing`); the schedule itself stays. Safety work stays
+  on regardless (Fanboy's give-back, the drill's sweeper, the backup engine's recover/unmount at the array's start/stop). Tips: a share to helmi1987, beyond the
   work's cost to animal shelters.
 * **Supporter key** (`src/supporter.php`): **nothing ever locked** — it only silences reminders. The GUID never leaves the
   server; the page never gets a key; one ask 7 days after first seen, **never a modal**; claims by the agent, never the browser;

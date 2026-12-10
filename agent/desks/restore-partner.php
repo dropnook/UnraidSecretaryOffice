@@ -293,6 +293,16 @@ function rspLookOne(array $src): array
 }
 
 /**
+ * Is his look at the partners to be handed to atd now? Something to ask ($any) that is due ($due), no look going, the last
+ * one started long enough ago (asked for: RSP_WANT_EVERY, else 10 min) — and he is hired: let go, Mr. Restori asks the
+ * partners nothing on his own (his state still follows what the door received). $looking, $hired asked last, in this order.
+ */
+function rspLookStart(bool $any, bool $due, bool $want, int $now, int $launched, callable $looking, callable $hired): bool
+{
+    return $any && $due && $now - $launched >= ($want ? RSP_WANT_EVERY : 600) && !$looking() && $hired();
+}
+
+/**
  * From his tick, once a minute: the look job handed to atd when a source wasn't asked for RSP_LOOK_EVERY (after a
  * silence RSP_RETRY_EVERY) or «Look again» asked (a file in RAM) — and when a held.json changed, his state's
  * `partners` anew (files only).
@@ -339,7 +349,7 @@ function rspTick(): void
             $peekDue = $peekDue || (($u['unit'] ?? 'place') !== 'place' && array_filter((array) ($u['snaps'] ?? []), fn ($sn) => ($sn['inside'] ?? null) === null && empty($sn['unread'])));
         }
     }
-    if (($sources || $peekDue) && ($due || $want || $peekDue) && !rspLooking() && $now - (int) ($GLOBALS['rspLaunched'] ?? 0) >= ($want ? RSP_WANT_EVERY : 600)) {
+    if (rspLookStart($sources || $peekDue, $due || $want || $peekDue, $want, $now, (int) ($GLOBALS['rspLaunched'] ?? 0), 'rspLooking', fn (): bool => deskHired('restore'))) {
         $GLOBALS['rspLaunched'] = $now;
         try {
             hostLaunch('restore-partner-look', [PHP_BINARY, OFFICE_DIR . '/agent/agent.php', 'job', 'restore-partner-look']);

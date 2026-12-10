@@ -3422,7 +3422,7 @@ function testJackLive(): void
         [$hs['hard'], $hs['stuck']]);
     $GLOBALS['jackLiveHoldTest'] = ['run_dir' => $hr, 'running' => fn (): bool => true, 'array' => fn (): bool => true, 'sleep' => function (int $s) {},
         'now' => (function () { $c = 0; return function () use (&$c) { return $c++; }; })(), 'max' => 2, 'stop_max' => 2, 'end_max' => 2];
-    $rcJ = jackJob('embycache', ['run']);
+    $rcJ = jackJob('embycache', ['run'], true);
     unset($GLOBALS['jackLiveHoldTest']);
     @unlink("$hr/" . JACK_LIVE_STOP);
     $rowJ = jackHistory()[0] ?? [];
@@ -14032,7 +14032,7 @@ function testBackupScheduledUnset(): void
         str_contains($src('plugin/scripts/job.sh'), 'exec bash "$DIR/backup/backup.sh" --scheduled ;;')
         && str_contains($src('backup/backup.sh'), "[[ \"\$UB_MODE\" == \"backup\" && \"\$DRY\" != \"1\" && \"\$UB_SCHEDULED\" == \"1\" && ! -f \"\$UB_SETTINGS\" ]] && skip_unset\nexec 9>>\"\$UB_STATE/lock\""));
     // the night order: without settings nothing waits for her run (the engine only counts its line)
-    $GLOBALS['nightOrderHost'] = ['waitdir' => "$tmp/run", 'backup_data' => $d, 'night_dir' => "$tmp/mov", 'night_running' => fn () => true,
+    $GLOBALS['nightOrderHost'] = ['waitdir' => "$tmp/run", 'backup_data' => $d, 'night_dir' => "$tmp/mov", 'night_running' => fn () => true, 'hired' => fn () => true,
         'array' => fn () => true, 'now' => fn () => 0, 'sleep' => function (int $s) { throw new RuntimeException('waited'); }];
     ob_start();
     $rc = nightOrderBackupJob();
@@ -43120,12 +43120,12 @@ function testSpace(): void
     $look = $tmp . '/space-look.json';
     $GLOBALS['spaceFile'] = $look;
     $GLOBALS['spaceCommand'] = ['/bin/sh', '-c', 'echo \'{"time":' . (time() + 5) . ',"from":"the job"}\' > ' . escapeshellarg($look)];
-    spaceTick(true);
+    spaceTick(true, true);
     check('space: an old look starts the job as a process of its own (the tick does not wait)', $GLOBALS['spaceTried'] > 0 && is_resource($GLOBALS['spaceLook']));
     $same = $GLOBALS['spaceTried'];
     for ($i = 0; $i < 100 && $GLOBALS['spaceLook'] !== null; $i++) {
         usleep(20000);
-        spaceTick(true);
+        spaceTick(true, true);
     }
     same('space: the job over, its file read back, no second job while one runs', [null, 'the job', $same], [$GLOBALS['spaceLook'], $GLOBALS['space']['from'] ?? null, $GLOBALS['spaceTried']]);
     unset($GLOBALS['spaceFile'], $GLOBALS['spaceCommand']);
@@ -60941,9 +60941,9 @@ JS);
         if (!is_array($o) || isset($o['error'])) {
             check('let go: dialog ran under node', false, $raw);
         } else {
-            same('let go: the look\'s lines — packages with names (more: «…»), snapshots and what they free, btrfs unknown, his kept ones, only his own, what stays, Kopia and partners, the schedule',
+            same('let go: the look\'s lines — packages with names (more: «…»), snapshots and what they free, btrfs unknown, his kept ones, only his own, what stays, Kopia and partners; a schedule is no warning (it starts nothing while he is let go)',
                 [['', 'letgo.packages {"n":14,"names":"apps/a, apps/b, …"}'], ['', 'letgo.snaps {"n":3,"size":"2048 B"}'], ['role', 'letgo.snaps_unknown {"n":1}'],
-                 ['role', 'letgo.snaps_kept {"n":1}'], ['role', 'letgo.not_others'], ['role', 'letgo.stays'], ['callout', 'letgo.remote'], ['callout warn', 'letgo.schedule {"cron":"0 2 * * *"}']],
+                 ['role', 'letgo.snaps_kept {"n":1}'], ['role', 'letgo.not_others'], ['role', 'letgo.stays'], ['callout', 'letgo.remote']],
                 $o['lines']);
             same('let go: nothing of his — the place asleep, no snapshots, no schedule', [['', 'letgo.packages_asleep'], ['', 'letgo.snaps_none'], ['role', 'letgo.not_others'], ['role', 'letgo.stays'], ['callout', 'letgo.remote']], $o['none']);
             same('let go: busy — said with the engine\'s words', [['callout warn', 'letgo.busy {"why":"err:backup:restore_running"}']], $o['busy']);
@@ -68179,6 +68179,164 @@ function testNightPlan(): void
 }
 
 /**
+ * A desk that was let go starts nothing on its own (2026-12-10, forum: a let-go Mr. Backupsy's run at 01:26 stopped the
+ * containers and told Unraid). Every scheduled start and every look or launch a tick makes asks deskHired() first: a line
+ * left behind starts nothing, one log line, no history entry, no notification — hired, it starts as ever.
+ */
+function testLetGoStartsNothing(): void
+{
+    $tmp = hardeningTmp('letgo-nothing');
+    foreach (['run', 'engine/state', 'mov', 'jack-run'] as $d) {
+        @mkdir("$tmp/$d", 0700, true);
+    }
+    $logAt = (int) @filesize(AGENT_LOG);
+    $said = fn (string $what): int => substr_count((string) @file_get_contents(AGENT_LOG, false, null, $logAt), $what);
+
+    // the one rule: the staff list (and the desks always there); a desk in training never
+    file_put_contents("$tmp/staff.json", json_encode(['hired' => ['backup' => 1, 'moverelli' => 1]]));
+    same('let go: deskHired() — hired yes, not hired no, the Team Lead always',
+        [true, false, false, true], [deskHired('backup', "$tmp/staff.json"), deskHired('snapshot', "$tmp/staff.json"), deskHired('jack', "$tmp/staff.json"), deskHired('caretaker', "$tmp/staff.json")]);
+
+    // (1) Mr. Backupsy on schedule (job.sh → job backup-order): not hired — exit 3 before the engine, said once in the log
+    file_put_contents("$tmp/engine/settings.ini", "[general]\n");
+    $order = function (bool $hired, bool $settings = true) use ($tmp): array {
+        $settings || rename("$tmp/engine/settings.ini", "$tmp/engine/settings.gone");
+        $GLOBALS['nightOrderHost'] = ['waitdir' => "$tmp/run", 'backup_data' => "$tmp/engine", 'night_dir' => "$tmp/mov", 'hired' => fn () => $hired,
+            'night_running' => fn () => false, 'array' => fn () => true, 'now' => fn () => 0, 'sleep' => function (int $s) { throw new RuntimeException('waited'); },
+            'live_hold' => fn (): array => ['waited' => 0, 'stopped' => false, 'lock' => null], 'tell_stuck' => fn (): bool => throw new RuntimeException('told')];
+        ob_start();
+        $rc = nightOrderBackupJob();
+        $out = (string) ob_get_clean();
+        unset($GLOBALS['nightOrderHost']);
+        $settings || rename("$tmp/engine/settings.gone", "$tmp/engine/settings.ini");
+        return [$rc, $out];
+    };
+    same('let go: the backup on schedule — not hired: exit 3 (job.sh ends quietly, the engine never starts), even without settings.ini (no «skipped» line in his history); hired: starts',
+        [[3, ''], [3, ''], [0, ''], 2], [$order(false), $order(false, false), $order(true), $said("Backup on schedule: not started — Mr. Backupsy isn't hired (a schedule left behind does nothing)")]);
+    $job = (string) file_get_contents(OFFICE_DIR . '/plugin/scripts/job.sh');
+    check('let go: … job.sh asks the office before the engine and ends on 3 without starting it',
+        (bool) preg_match('/order=\$\(php "\$DIR\/agent\/agent\.php" job backup-order 2>\/dev\/null\); rc=\$\?\n\s+\(\( rc == 3 \)\) && exit 0\n.*exec bash "\$DIR\/backup\/backup\.sh" --scheduled ;;/s', $job));
+
+    // (2) Ms. Snapshotini's plans (job.sh snapshots, every 5 minutes): not hired — nothing runs or is caught up, her state
+    // untouched; said once per plan when its time comes, never every round
+    $keep = [$GLOBALS['snapPlanFile'] ?? null, $GLOBALS['snapPlanStateFile'] ?? null];
+    $GLOBALS['snapPlanFile'] = "$tmp/plans.json";
+    $GLOBALS['snapPlanStateFile'] = "$tmp/plans-state.json";
+    file_put_contents("$tmp/plans.json", json_encode(['plans' => [['id' => 'hourly', 'cron' => '0 * * * *', 'targets' => ['zfs:cache/a'], 'keep' => 3],
+        ['id' => 'resting', 'cron' => '0 * * * *', 'targets' => ['zfs:cache/a'], 'enabled' => false]]]));
+    $now = mktime(14, 2, 0, 12, 10, 2026);
+    $ran = [];
+    $run = function (array $p, int $at) use (&$ran): array { $ran[] = $p['id']; return []; };
+    $rc = [snapPlansRunDue(false, $now, $run), snapPlansRunDue(false, $now + 300, $run)];
+    same('let go: her plans — not hired: nothing runs, her state untouched, one line for the plan due now (not for the one switched off, not again at the next round)',
+        [[0, 0], [], false, 1, 0], [$rc, $ran, is_file("$tmp/plans-state.json"), $said("Ms. Snapshotini: plan hourly not started — she isn't hired"), $said('plan resting not started')]);
+    same('let go: … hired: the plan that is due runs', [0, ['hourly']], [snapPlansRunDue(true, $now, $run), $ran]);
+    [$GLOBALS['snapPlanFile'], $GLOBALS['snapPlanStateFile']] = $keep;
+    foreach (['snapPlanFile', 'snapPlanStateFile'] as $i => $k) {
+        if ($keep[$i] === null) {
+            unset($GLOBALS[$k]);
+        }
+    }
+
+    // (3) Jack Streamer's runs (job.sh embycache|gather): not hired — nothing starts, nothing in his list; his let-go's own last
+    // cleanup (release --letgo) passes; hired — on to his usual gates (here: a live fetch that never ends, so «stuck»)
+    $runs = count(jackHistory());
+    same('let go: Jack Streamer\'s gather on schedule — not hired: exit 1, nothing in his list of runs, said',
+        [1, $runs, 1], [jackJob('gather', ['run'], false), count(jackHistory()), $said("Jack Streamer: gather (run) not started — he isn't hired")]);
+    $stuck = function (array $args, bool $hired) use ($tmp): array {
+        $GLOBALS['jackLiveHoldTest'] = ['run_dir' => "$tmp/jack-run", 'running' => fn (): bool => true, 'array' => fn (): bool => true, 'sleep' => function (int $s) {},
+            'now' => (function () { $c = 0; return function () use (&$c) { return $c++; }; })(), 'max' => 2, 'stop_max' => 2, 'end_max' => 2];
+        $rc = jackJob('embycache', $args, $hired);
+        unset($GLOBALS['jackLiveHoldTest']);
+        @unlink("$tmp/jack-run/" . JACK_LIVE_STOP);
+        $row = jackHistory()[0] ?? [];
+        return [$rc, $row['why'] ?? null, $row['by'] ?? null];
+    };
+    same('let go: … his let-go\'s release (--letgo) passes the guard while he is let go; hired, a scheduled run passes it — both meet the next gate',
+        [[1, 'jack_live_stuck', 'letgo'], [1, 'jack_live_stuck', 'schedule']], [$stuck(['release', '--letgo'], false), $stuck(['run'], true)]);
+
+    // (4) Jack Streamer «live»: not hired — his tick starts no look (so no fetch); hired — one look
+    $keepLive = [$GLOBALS['jackLiveLast'], $GLOBALS['jackLiveLook']];
+    $GLOBALS['jackLiveLookCommand'] = ['/bin/true'];
+    $GLOBALS['jackLiveLast'] = 0;
+    $GLOBALS['jackLiveLook'] = null;
+    jackLiveTick(fn () => ['live' => true], fn () => false, false);
+    $off = $GLOBALS['jackLiveLook'];
+    $GLOBALS['jackLiveLast'] = 0;
+    jackLiveTick(fn () => ['live' => true], fn () => false, true);
+    $on = $GLOBALS['jackLiveLook'] !== null;
+    for ($i = 0; $i < 100 && $GLOBALS['jackLiveLook'] !== null; $i++) {
+        usleep(20000);
+        jackLiveTick(fn () => ['live' => true], fn () => false, true);
+    }
+    unset($GLOBALS['jackLiveLookCommand']);
+    [$GLOBALS['jackLiveLast'], $GLOBALS['jackLiveLook']] = $keepLive;
+    same('let go: Jack Streamer live — not hired: no look; hired: one look', [null, true], [$off, $on]);
+
+    // (5) Ms. Dustdevil's «Storage»: not hired — no look of her own (and not asked again every tick); hired — the look
+    $keepSpace = [$GLOBALS['space'], $GLOBALS['spaceTried']];
+    $GLOBALS['space'] = ['time' => time() - SPACE_EVERY - 1];
+    $GLOBALS['spaceTried'] = 0;
+    $GLOBALS['spaceCommand'] = ['/bin/true'];
+    $GLOBALS['spaceFile'] = "$tmp/space.json";
+    spaceTick(true, false);
+    $off = [$GLOBALS['spaceLook'], $GLOBALS['spaceTried'] > 0];
+    $GLOBALS['spaceTried'] = 0;
+    spaceTick(true, true);
+    $on = is_resource($GLOBALS['spaceLook']);
+    for ($i = 0; $i < 100 && $GLOBALS['spaceLook'] !== null; $i++) {
+        usleep(20000);
+        spaceTick(true, true);
+    }
+    unset($GLOBALS['spaceCommand'], $GLOBALS['spaceFile']);
+    [$GLOBALS['space'], $GLOBALS['spaceTried']] = $keepSpace;
+    same('let go: her Storage look — not hired: none, asked again only after SPACE_EVERY; hired: the look starts', [[null, true], true], [$off, $on]);
+
+    // (6) Mr. Backupsy's ticks: the engine's looks at Kopia (Object Lock, the offsite storage's writes — it can tell Unraid) and at
+    // a missing part: not while he is let go
+    $t = time() + 30 * 86400;
+    same('let go: his Kopia looks — not hired: not started; hired: on to their usual conditions (here: no Kopia, nothing started)',
+        ['not_hired', 'not_hired', null, null], [backupWatchTick($t, false), backupLockTick($t, false), backupWatchTick($t + 7200, true), backupLockTick($t + 7200, true)]);
+    $held = [['key' => 'base:hazel', 'rows' => ['share:two']]];
+    $parts = function (bool $hired) use ($held): array {
+        $GLOBALS['backupPartsMemo'] = [];
+        $did = [];
+        $o = ['held' => $held, 'file' => $held, 'stamp' => 'a', 'busy' => fn () => false, 'hired' => fn () => $hired,
+              'launch' => function () use (&$did) { $did[] = 'launch'; }, 'scan' => function () use (&$did) { $did[] = 'scan'; }];
+        return [backupPartsTick(0, $o), backupPartsTick(0, $o), $did];
+    };
+    same('let go: his look at a missing part — not hired: nothing; hired: the engine looks once the mounts are calm',
+        [[null, null, []], [null, 'launched', ['launch']]], [$parts(false), $parts(true)]);
+    $GLOBALS['backupPartsMemo'] = [];
+
+    // (7) Mr. Restori's look at the partners (ssh to each source): not while he is let go; asked last, after everything else
+    $asked = [];
+    $look = fn (bool $hired) => rspLookStart(true, true, false, 1000, 0, function () use (&$asked) { $asked[] = 'looking'; return false; },
+        function () use (&$asked, $hired) { $asked[] = 'hired'; return $hired; });
+    same('let go: his look at the partners — not hired: none; hired: one; nothing due: not even asked whether he is hired',
+        [false, true, false, ['looking', 'hired', 'looking', 'hired']], [$look(false), $look(true), rspLookStart(true, false, false, 1000, 0, fn () => false, fn () => throw new RuntimeException('asked')), $asked]);
+
+    // (8) the Consultant's dashboard in Grafana: he writes there on his own only while he is hired
+    same('let go: the Consultant — not hired: Grafana not even looked for; hired: looked (no Grafana here)',
+        [false, true], [advisorDashboardLook(false, fn () => throw new RuntimeException('looked')), advisorDashboardLook(true, fn () => [])]);
+
+    // the desks' ticks call them as they are (no stand-in left in the live path)
+    $src = fn (string $f) => (string) file_get_contents(OFFICE_DIR . "/$f");
+    check('let go: the live paths ask deskHired() — the backup order, the plans, Jack Streamer\'s job and live tick, her Storage, his Kopia and part looks, the partners\' look, Grafana, Fanboy\'s drivers',
+        str_contains($src('agent/lib/nightorder.php'), "'hired'         => fn (): bool => deskHired('backup'),")
+        && str_contains($src('agent/agent.php'), 'return snapPlansRunDue();')
+        && str_contains($src('agent/lib/snapshotplans.php'), "if (!(\$hired ?? deskHired('snapshot'))) {")
+        && str_contains($src('agent/desks/jack.php'), "if (!in_array('--letgo', \$args, true) && !(\$hired ?? deskHired('jack'))) {")
+        && str_contains($src('agent/desks/jack-live.php'), "if (!(\$hired ?? deskHired('jack')) || !jackLiveSettings(")
+        && str_contains($src('agent/lib/space.php'), "if (!(\$hired ?? deskHired('cleanup'))) {")
+        && substr_count($src('agent/desks/backup.php'), "if (!(\$hired ?? deskHired('backup'))) {") === 2
+        && str_contains($src('agent/desks/backup.php'), "if (!(\$h['hired'] ?? fn (): bool => deskHired('backup'))()) {")
+        && str_contains($src('agent/desks/restore-partner.php'), "'rspLooking', fn (): bool => deskHired('restore'))) {")
+        && str_contains($src('agent/desks/advisor.php'), "        advisorDashboardLook();\n")
+        && str_contains($src('agent/desks/fanboy-drivers.php'), "if (\$mods === null && !(\$hired ?? deskHired('fanboy'))) {"));
+}
+
+/**
  * The scheduled backup and Ms. Moverelli's run (agent/lib/nightorder.php, 2026-10-21; seen on a real server: both at 02:00,
  * side by side): never the same minute on save; whoever starts first runs to the end, the other waits (the backup for her
  * whole run, she for the backup's local part — the whole run with a live share she moves); started by hand: refused.
@@ -68195,7 +68353,7 @@ function testNightOrder(): void
     $told = 0;
     $job = function (callable $busy, ?callable $array = null, ?array $live = null) use ($tmp, $t0, &$told): array {
         $t = $t0;
-        $GLOBALS['nightOrderHost'] = ['waitdir' => "$tmp/run", 'backup_data' => "$tmp/engine", 'night_dir' => "$tmp/mov",
+        $GLOBALS['nightOrderHost'] = ['waitdir' => "$tmp/run", 'backup_data' => "$tmp/engine", 'night_dir' => "$tmp/mov", 'hired' => fn () => true,
             'night_running' => function () use (&$t, $t0, $busy) { return $busy($t - $t0); },
             'array' => function () use (&$t, $t0, $array) { return $array === null || $array($t - $t0); },
             'now' => function () use (&$t) { return $t; }, 'sleep' => function (int $s) use (&$t) { $t += $s; },
@@ -79627,7 +79785,7 @@ function testSkipPlaces(): void
 $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlansTolerant', 'testSnapPlanIdNeverReused', 'testSleepingPools', 'testSnapshotNames', 'testJack', 'testJackPlan', 'testJackNoPython', 'testJackRun', 'testJackNoWake', 'testJackStructure', 'testJackLive', 'testJackReserveSleep', 'testJackLiveGdb', 'testJackWatch', 'testGatherSync', 'testJackSizes', 'testJackShareDataset', 'testJackPool', 'testJackImport', 'testJackForeign', 'testOfficeCron', 'testCaretakerCronLook', 'testMenuName', 'testSetupListDiff', 'testNoScriptNames', 'testPhpVarNames', 'testDetailsKept', 'testSetupDiscard', 'testWhereArrayZfs', 'testEstimates', 'testBackupFirstUpload', 'testBackupRough', 'testNotify', 'testNotifyLayout', 'testNotifyCenter', 'testCaretakerAcks', 'testAckContent', 'testCaretakerAckDrift', 'testJackLetGo', 'testJackMover', 'testJackGatherCache', 'testJackRsync', 'testJackTidyDisks', 'testJackUpstream', 'testJackPersons', 'testJackNotInBudget', 'testJackProgress', 'testJackReadyShares',
                       'testLogsFlood',
                       'testWatchmanHandMore',
-                      'testMoverelliFit', 'testMoverelliIni', 'testMoverelliIniTolerant', 'testMoverelliMoveBin', 'testMoverelliRun', 'testMoverelliGates', 'testMoverelliForeign', 'testMoverelliPage', 'testRefusedRowWords', 'testMoverelliImport', 'testNightPlan', 'testNightRun', 'testJackChaos', 'testNightOrder', 'testNightHerPool', 'testNightPicture', 'testMoverelliRunPicture', 'testNightJackCard', 'testNightJackInHerCard', 'testNightSteps', 'testNightReserve', 'testNightSnaps', 'testPoolJackOutside', 'testPoolNonZfs', 'testMoverelliSharesGone', 'testMoverelliTiles', 'testMoverelliSuggestJack', 'testMoverelliUnraid', 'testMoverelliUnraidProgress', 'testMoverelliStop', 'testMoverelliArrayStop', 'testMoverelliPowerCut', 'testMoverelliNothingMoved', 'testMoverelliCardLag', 'testMoverelliCardFile', 'testMoverelliLeftWhy', 'testMoverelliSyncMoved', 'testMoverelliTwins', 'testMoverelliEta', 'testMoverelliPreferDisks', 'testMoverelliTidy', 'testMoverelliShareRoot', 'testMoverelliTrailingSpace', 'testMoverelliFuture', 'testMoverelliLeftCodesPage', 'testOfficeFmtSize', 'testMoverelliIdleRules', 'testMoverelliPageTruth', 'testMoverJackTruthRest', 'testGreetTruth', 'testMoverelliFill', 'testPoolLevel', 'testPoolBytes', 'testStreamerTab', 'testJackRemoveServer', 'testJackSaveReconnect', 'testJackConnectNoChange', 'testJackByWords', 'testStreamerBudget', 'testStreamerReset', 'testStreamerFix3', 'testDialogSeen', 'testStreamerShares', 'testJackYield',
+                      'testMoverelliFit', 'testMoverelliIni', 'testMoverelliIniTolerant', 'testMoverelliMoveBin', 'testMoverelliRun', 'testMoverelliGates', 'testMoverelliForeign', 'testMoverelliPage', 'testRefusedRowWords', 'testMoverelliImport', 'testNightPlan', 'testNightRun', 'testJackChaos', 'testNightOrder', 'testLetGoStartsNothing', 'testNightHerPool', 'testNightPicture', 'testMoverelliRunPicture', 'testNightJackCard', 'testNightJackInHerCard', 'testNightSteps', 'testNightReserve', 'testNightSnaps', 'testPoolJackOutside', 'testPoolNonZfs', 'testMoverelliSharesGone', 'testMoverelliTiles', 'testMoverelliSuggestJack', 'testMoverelliUnraid', 'testMoverelliUnraidProgress', 'testMoverelliStop', 'testMoverelliArrayStop', 'testMoverelliPowerCut', 'testMoverelliNothingMoved', 'testMoverelliCardLag', 'testMoverelliCardFile', 'testMoverelliLeftWhy', 'testMoverelliSyncMoved', 'testMoverelliTwins', 'testMoverelliEta', 'testMoverelliPreferDisks', 'testMoverelliTidy', 'testMoverelliShareRoot', 'testMoverelliTrailingSpace', 'testMoverelliFuture', 'testMoverelliLeftCodesPage', 'testOfficeFmtSize', 'testMoverelliIdleRules', 'testMoverelliPageTruth', 'testMoverJackTruthRest', 'testGreetTruth', 'testMoverelliFill', 'testPoolLevel', 'testPoolBytes', 'testStreamerTab', 'testJackRemoveServer', 'testJackSaveReconnect', 'testJackConnectNoChange', 'testJackByWords', 'testStreamerBudget', 'testStreamerReset', 'testStreamerFix3', 'testDialogSeen', 'testStreamerShares', 'testJackYield',
                       'testBackupPackages', 'testBackupKopiaItems', 'testBackupKopiaSplitTags', 'testBackupLayoutRules', 'testBackupPlaceArchives', 'testBackupBaseNamedRules', 'testBackupUnheld', 'testBackupUnheldVms', 'testBackupPlaceLike1992', 'testBackupKopiaWord', 'testBackupNewLocal', 'testBackupNewLocalOffice', 'testBackupPlace', 'testSetupUnfold', 'testSetupFilter', 'testSetupTiles', 'testSetupFirstPlace', 'testBackupPlaceOffer', 'testSetupAsleepKept', 'testSetupGoneApp', 'testSetupStoppedKept', 'testSetupNoDocker', 'testSetupBom', 'testSetupDupKey', 'testSetupUntrusted', 'testSetupKopiaGone', 'testSetupDockerOffKeeps', 'testSetupOldUserScript', 'testSetupPoolGone', 'testBackupPresets', 'testBackupSkip', 'testBackupVmOrder', 'testBackupVmWarn', 'testBackupBtrfsBrake', 'testPartnerAtOnce', 'testBackupArrayStop', 'testBackupPruneOwn', 'testBackupKopiaAutostart', 'testBackupKopiaOrder', 'testAgentBackupHooks', 'testBackupRecoverNotes', 'testDataTrust', 'testBackupScheduledUnset', 'testBackupNotifyLang', 'testBackupNotifyItems', 'testNotifyPlain', 'testJackStreamerName', 'testRetentionPartner', 'testOfficeHome', 'testBackupEpipe', 'testBackupPartnerPhase', 'testBackupMountNames', 'testBackupInside', 'testBackupPartnerOffice', 'testBackupReview172', 'testBackupFlashNever', 'testPartnerEnded', 'testBackupAnewChoice', 'testPartnerStaleName', 'testBackupAsleep', 'testBackupAsleepOffice', 'testIcons', 'testIconSquare', 'testRestore', 'testRestoreJobs', 'testRestoreRunCard', 'testJobStale', 'testJobSilentRuns', 'testNoWallWaits', 'testRestoreVmFit', 'testRestoreVmForeign', 'testRestoreStack', 'testSetupMakeDataset', 'testSetupMakeFolder', 'testRestoreShares', 'testRestoreSnapsHold', 'testRestoreSubvolGap', 'testRestoreTwoParts', 'testRestorePaths', 'testRestoreBrowse', 'testRestoreNextcloud', 'testRestoreFindings', 'testRestoreDatabases', 'testRestoreDbStopped', 'testRestoreNames', 'testRestoreInUse', 'testRestoreSettled', 'testRestoreUnfinished', 'testRestoreAcls', 'testRestoreArrayStopWhy', 'testRestoreMeasuring', 'testRestorePutbackDb', 'testRestoreConfigNoTemplate', 'testRestoreDrill', 'testDrillSqliteAppIndex', 'testDrillShareFile', 'testDrillImageData', 'testSnapRead', 'testDrillSnapRead', 'testRenameFree', 'testRestorePartner', 'testRestoreMoveGuide', 'testPartnerTicket', 'testPartnerDoorDocs', 'testPartnerRepair', 'testPartnerStart', 'testWatchmanTicket', 'testPartnerSendBack', 'testWatchmanPartner', 'testWatchmanNet', 'testWatchmanNetIpsFamilies', 'testWatchmanNetMikrotik', 'testSnapshotPartner', 'testSnapshotBusy', 'testVmOrphans', 'testCleanupPartner', 'testLogsPartner', 'testAdvisor', 'testAdvisorDockerOff', 'testAdvisorInstall', 'testAdvisorOldTemplate', 'testAdvisorRecord', 'testAdvisorObjectLock', 'testAdvisorPartnerGuide', 'testLogsTour', 'testTruthLogsWatch', 'testLogsRules', 'testLogsPlugins', 'testLogsMine', 'testLogsFilters', 'testLogsFiltersPage', 'testWatchWakesPage', 'testWatchmanWakes', 'testWatchmanWakeExpected', 'testWatchmanWakeTrail', 'testMetrics', 'testWatchmanCats', 'testWatchmanTiles', 'testWatchmanScope', 'testWatchmanGreet', 'testWatchmanRules', 'testWatchmanKnown', 'testWatchmanSettings', 'testWatchmanRules6a', 'testWatchmanRules6b', 'testWatchmanRules6c', 'testWatchmanRules6d', 'testWatchmanRules6e', 'testWatchmanRules6f', 'testWatchmanRules6g', 'testWatchmanFrom195', 'testWatchmanRelearn', 'testWatchmanStandRender', 'testWatchmanPageBars', 'testWatchmanRulesNew', 'testWatchmanJournal', 'testWatchmanBookMore', 'testWatchmanVuln', 'testWatchmanVulnRanges', 'testWatchmanVulnPhp', 'testWatchmanVulnNvd', 'testWatchmanVulnBackoff', 'testWatchmanVulnRouters', 'testWatchmanVulnSoftware', 'testWatchmanVulnHonest', 'testWatchmanVulnLetters', 'testWatchmanVulnLook', 'testWatchmanVulnHome', 'testWatchmanVulnAdvisories', 'testWatchmanVulnAdvisoryLines', 'testWatchmanVulnPacing', 'testWatchmanVulnCredits', 'testWatchmanHot', 'testLogsigns', 'testWatchmanSigns', 'testWatchmanHw', 'testWatchmanCpuFaults', 'testWatchmanWear', 'testWatchmanHwBookMore', 'testWatchman', 'testWatchmanGone', 'testWatchmanSerious', 'testWatchmanTeamLeadOne', 'testWatchmanSeriousUndo', 'testWatchmanAtUserScript', 'testWatchmanSched', 'testWatchmanOffice', 'testWatchmanOwnCron', 'testWatchmanFlow', 'testWatchmanFlowPull', 'testWatchmanFlowGone', 'testWatchmanFlowFiles', 'testWatchmanPosture', 'testWatchmanPrivilegedStopped', 'testWatchmanSnaps', 'testWatchmanHost', 'testWatchmanStartFiles', 'testWatchmanGateway', 'testWatchmanNight', 'testWatchmanBoot', 'testNightUi', 'testJobGuard', 'testComposeBuilds', 'testUnraidPath', 'testExclusive', 'testWatchmanGoLines', 'testWatchmanFlowSources', 'testWatchmanNetMikrotikBook', 'testAdvisorMikrotikGuide', 'testDashboardJobs', 'testBackupKopiaOrphans', 'testBackupOldSourcesPage', 'testKopiaEmptied', 'testKopiaEmptiedCache', 'testBackupFutureFiles', 'testKopiaLockGuard', 'testBackup74Polish', 'testBackupAppShare', 'testSetupLeftUnsaved', 'testTipNeverKept', 'testSilentControlsMore', 'testBackupAsleepNoMust', 'testSetupUnknownKey', 'testBackupVolumeCache', 'testBackupGonePackage', 'testBackupMovedPackage', 'testSetupApplyHonest', 'testSetupViaShare', 'testSetupTravelPicture', 'testBackupTruthProtection', 'testBackupTruthShares', 'testBackupResults', 'testRestoreTruthChips', 'testSetupOwnDatasetApply', 'testBackupNcOpen', 'testBackupPausedStopped', 'testSetupSearch', 'testBackupPlaceVerdict', 'testWatchmanFlowGuess', 'testWatchmanGuessMore', 'testBackupLastRunEnded', 'testOffsiteReach', 'testDockerSilent', 'testKopiaHang', 'testKopiaWatch', 'testWatchmanHold', 'testBackupBatchH', 'testBackupRetention',
                       'testWhereAfterWatchman', 'testWhereVmStop', 'testWhereVmMigratable', 'testWhereTunables', 'testBackupSparse', 'testWhereTakeOver', 'testWhereDesk', 'testWhereProtectionTruth', 'testWhereCronTruth', 'testWhereMoverAdvice', 'testSpace', 'testWhereMap', 'testCleanupSizesUnknown', 'testArrayStoppedDataDir', 'testWhereBuilding', 'testCleanupTick', 'testCleanupJobCap', 'testCleanupJobSameResult', 'testStaffMerged', 'testStaffOrder', 'testHireWith', 'testHireNeeds', 'testMovedDesk', 'testMigrateJackId', 'testMigrateMediaCache', 'testMigrateWakes', 'testSupporter', 'testLeftovers', 'testOfficeLanguage', 'testThemeSwitch', 'testSizeSwitch', 'testApiLook', 'testLookPage', 'testLookOldRun', 'testUpdateNotice', 'testReportDialog', 'testSearchPlaces', 'testSearchItems', 'testSearchGuides', 'testApiGzip', 'testFlashDownload', 'testWatchmanApiDoor', 'testCaretakerApi', 'testCaretakerNetworks', 'testSetupMessages', 'testDriftCodes', 'testIconStacks', 'testPartnerPairing', 'testPartnerUsonetSimple', 'testPartnerAddress', 'testPartnerWatch', 'testPartnerGone', 'testPartnerRelease', 'testPartnerUnits', 'testPartnerTolerant', 'testMigrate', 'testBackupReplan', 'testBackupPairsReplan', 'testUnraidTested', 'testCronBack', 'testPlgGuard', 'testCleanEnv', 'testPlgInstall', 'testWatchmanRoundWait', 'testPlgRemove', 'testBackupLetGo', 'testBackupAbortAsked', 'testJackSetupFresh', 'testApiGetOffline', 'testSupporterList', 'testReportDialogImages', 'testReportDialogDiagnostics', 'testReportDialogOwnWords', 'testReportDialogDesk',
                       'testRestoreReviewPaths', 'testRestoreSharesTick', 'testBackupSharesTick', 'testBackupRunEnded', 'testRestoreGapsPage', 'testRestoreGapsAgent', 'testRestoreGapsSwap', 'testRestoreShareUnlisted', 'testRestoreGapsLibvirt', 'testRestoreReviewJob', 'testRestoreReviewForeign', 'testRestoreReviewPeek',

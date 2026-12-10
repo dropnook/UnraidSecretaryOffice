@@ -3241,9 +3241,18 @@ function jackJobInfo(string $tool): array
  * (job.sh) and the page's runs call. Never both at once: a real
  * run holds the other tool's lock while it works. EmbyCache's real run waits
  * for the gather's first one. Returns the tool's exit code.
+ * Let go (or never hired): nothing starts — his let-go takes his schedules away, but a line left behind (a let-go whose
+ * part failed, a line come back) moves nothing; one line in the log, nothing in his list of runs. Only his let-go's own
+ * last cleanup (`release --letgo`, jack-letgo.php) runs then — it is started while he is let go. $hired: the tests'.
  */
-function jackJob(string $tool, array $args): int
+function jackJob(string $tool, array $args, ?bool $hired = null): int
 {
+    if (!in_array('--letgo', $args, true) && !($hired ?? deskHired('jack'))) {
+        $mode = array_values(array_filter($args, fn ($a) => !str_starts_with($a, '--')))[0] ?? 'run';
+        logLine("Jack Streamer: $tool ($mode) not started — he isn't hired (a schedule left behind does nothing)");
+        fwrite(STDERR, "$tool: not started (not hired)\n");
+        return 1;
+    }
     // a live fetch copying (jack-live.php): a run that moves files waits for it — never skipped — and no new fetch starts
     // until it is done. A dry run or a list doesn't wait.
     $mode = array_values(array_filter($args, fn ($a) => !str_starts_with($a, '--')))[0] ?? 'run';

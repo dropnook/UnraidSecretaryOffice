@@ -28,8 +28,8 @@ declare(strict_types=1);
  *     (backupLetGoRestored()), never Docker's layers, never a parked dataset's in the storeroom; a held or cloned one
  *     and one on a sleeping pool stay (counted). Each deletion goes into her record
  *     (snapshotRecord()), so the night watchman knows it was the office.
- *   - settings.ini, the decisions and the schedule stay: hired again, his plan is there. Kopia's copies and the
- *     partners' are never touched.
+ *   - settings.ini, the decisions and the schedule stay: hired again, his plan is there. While he is let go his schedule's
+ *     line starts nothing (nightOrderBackupJob(): exit 3 before the engine). Kopia's copies and the partners' are never touched.
  *
  * Nothing while the engine's lock is held (a run, the setup, a restore or drill) — and the clearing holds it itself
  * from the first move to the last deletion (review 2026-10-09): taken without waiting like Mr. Restori's jobs, noted in
