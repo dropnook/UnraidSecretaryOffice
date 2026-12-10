@@ -13,22 +13,27 @@ declare(strict_types=1);
  * (officeLeftoversLetGo(): `php agent.php job letgo-leftovers <desk> <shares>`) — one implementation for both.
  *
  * What a run that was killed (SIGKILL, a power cut) can leave, and what goes (only a plain file, not changed for
- * LEFTOVER_QUIET s — nobody is writing it):
- *   gather       `.uso-gather-copy` in a folder on an array disk: the gather's copy before it is sure — its original is
- *                deleted only after the copy got its real name, so it is still there (gather/README.md)
+ * LEFTOVER_QUIET s — nobody is writing it). A copy goes only when it is proven to hold nothing the original doesn't
+ * (1.99.7, the review: size and mtime were a guess — a file retagged in place keeps its mtime): its bytes read side by
+ * side with the original's (officeLeftoverSame(), like `cmp`):
+ *   gather       `.uso-gather-copy` in a folder on an array disk: the gather's own name for its copy before it is sure —
+ *                its original is deleted only after the copy got its real name, so it is still there (gather/README.md)
  *   partial      `<name>.partial`: Unraid's move binary's (Ms. Moverelli's runs, Jack Streamer's way back) and Smart Mover's
  *                own copy before its rename — only while `<name>` is still a file on another disk or pool of the share
- *                (Smart Mover's office_partial_leftovers(), the same rule)
+ *                (Smart Mover's office_partial_leftovers(), the same place) and the partial is the start of it, byte for byte
  *   rsync        `.<name>.XXXXXX` on Jack Streamer's pool: rsync's temporary file of a fill — only while `<name>` is still
- *                on an array disk (its source)
- *   duplicate    a file on Jack Streamer's pool that is also on an array disk under the same path, same size and same mtime
- *                (rsync -a keeps it): a fill killed after the copy and before the source went — the pool's copy goes, the
- *                array's original stays (what his own dropCopy() does)
- * Never a sleeping disk or pool woken: those are left out and named (`asleep`). Unclear stays and is named (`unsure`, the
- * paths in `unclear`, at most LEFTOVER_NAMED): a partial or rsync's file whose original could only lie on a sleeping disk,
- * and a file on Jack Streamer's pool that is on an array disk too but with another size or mtime (changed during the copy:
- * neither side is sure). Mounts are not crossed, links never followed, `.zfs`, the storerooms and the restore asides
- * never entered. At most LEFTOVER_BUDGET s (`cut`).
+ *                on an array disk (its source) and the temporary file is the start of it, byte for byte
+ *   duplicate    a file on Jack Streamer's pool that is also on an array disk under the same path, same size, same mtime
+ *                (rsync -a keeps it) and the same bytes: a fill killed after the copy and before the source went — the
+ *                pool's copy goes, the array's original stays (what his own dropCopy() does)
+ * Never a sleeping disk or pool woken: those are left out and named (`asleep`). Only Unraid's own disks and pools
+ * (officeUnraidBases(): disks.ini's data disks, the pools' configs on the flash — never an Unassigned Devices pool).
+ * Unclear stays and is named, always (`unsure`, the paths in `unclear`, at most LEFTOVER_NAMED): every `.partial` that
+ * isn't proven (its original elsewhere with other bytes, nowhere awake, or only maybe on a sleeping disk — another tool's
+ * stays), rsync's shape whose source is there with other bytes or could lie on a sleeping disk, and a file on Jack
+ * Streamer's pool that is on an array disk too but not the same (neither side is sure). Mounts are not crossed, links
+ * never followed, `.zfs`, the storerooms and the restore asides never entered. At most LEFTOVER_BUDGET s (`cut`; a
+ * comparison cut short leaves its file, the sweep stops).
  *
  * The plugin's remove goes further (officeRemoveLeftoversJob()): the office's holds on snapshots released
  * (officeReleaseHolds() — the snapshots stay, deletable), Ms. Dustdevil's storerooms and Mr. Restori's set-aside folders
@@ -39,23 +44,94 @@ const LEFTOVER_GATHER  = '.uso-gather-copy';
 const LEFTOVER_QUIET   = 600;
 const LEFTOVER_BUDGET  = 120;
 const LEFTOVER_NAMED   = 20;       // unclear ones named at most (the rest counted)
-const LEFTOVER_WAIT    = 43200;    // a let-go's sweep waits at most this long for a move going on (s)
+const LEFTOVER_WAIT    = 10800;    // a let-go's sweep waits at most this long for a move going on (s) — the remove looks again
 const LEFTOVER_SKIP_TOP = ['user', 'user0', 'addons', 'disks', 'remotes', 'rootshare'];   // under /mnt: no disk or pool of its own
 const LEFTOVER_SKIP_DIR = '/^(?:\.zfs|[._]UnraidSecretaryOffice-(?:trash|restore).*)$/D';
+const LEFTOVER_CHUNK   = 1 << 20;  // the comparison reads this much of each side at a time
 
 /**
- * A share's places on the disks and pools: base => path, awake and asleep apart (never looked into while asleep)
+ * Unraid's own disks and pools by name — the only places the remove and a mover's let-go touch (1.99.7, the review: an
+ * Unassigned Devices ZFS pool, a replica of the user's, is none of the office's): the data disks of disks.ini (`type`
+ * Data, or named disk<N>) and the pools Unraid keeps a config of on the flash (/boot/config/pools/<name>.cfg). Read from
+ * Unraid's bookkeeping only, never from a disk. $o: disks_ini, pools_dir (the tests').
+ *
+ * @return list<string>
+ */
+function officeUnraidBases(array $o = []): array
+{
+    $out = [];
+    foreach (readCfg((string) ($o['disks_ini'] ?? disksIniFile()), true) as $section => $d) {
+        $name = (string) ($d['name'] ?? $section);
+        if ((trim((string) ($d['type'] ?? ''), '"') === 'Data' || preg_match('/^disk\d+$/D', $name)) && preg_match('/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/D', $name)) {
+            $out[] = $name;
+        }
+    }
+    foreach (glob(rtrim((string) ($o['pools_dir'] ?? '/boot/config/pools'), '/') . '/*.cfg') ?: [] as $file) {
+        $name = basename($file, '.cfg');
+        if (preg_match('/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/D', $name) && !preg_match('/^disk\d+$/D', $name)) {
+            $out[] = $name;
+        }
+    }
+    return array_values(array_unique($out));
+}
+
+/**
+ * Is file $a, all of it, the start of file $b — byte for byte, read side by side ($b at least as long; equal sizes: the
+ * same file)? Null: can't be told — unreadable, or past $until (hrtime) — then the file stays.
+ */
+function officeLeftoverSame(string $a, string $b, int $until): ?bool
+{
+    $fa = @fopen($a, 'rb');
+    $fb = $fa ? @fopen($b, 'rb') : false;
+    try {
+        if (!$fa || !$fb) {
+            return null;
+        }
+        while (true) {
+            if (hrtime(true) > $until) {
+                return null;
+            }
+            $x = fread($fa, LEFTOVER_CHUNK);
+            if ($x === false) {
+                return null;
+            }
+            if ($x === '') {
+                return feof($fa) ? true : null;
+            }
+            $y = '';
+            while (strlen($y) < strlen($x) && !feof($fb)) {
+                $more = fread($fb, strlen($x) - strlen($y));
+                if ($more === false) {
+                    return null;
+                }
+                $y .= $more;
+            }
+            if ($x !== $y) {
+                return false;
+            }
+        }
+    } finally {
+        $fa && fclose($fa);
+        $fb && fclose($fb);
+    }
+}
+
+/**
+ * A share's places on the disks and pools: base => path, awake and asleep apart (never looked into while asleep) — only
+ * Unraid's own ($bases: officeUnraidBases())
  *
  * @param array<string, bool> $asleep  sleepingDisks()
+ * @param list<string>|null   $bases
  * @return array{awake: array<string, string>, asleep: list<string>}
  */
-function officeLeftoverRoots(string $mnt, string $share, array $asleep): array
+function officeLeftoverRoots(string $mnt, string $share, array $asleep, ?array $bases = null): array
 {
+    $bases ??= officeUnraidBases();
     $out = ['awake' => [], 'asleep' => []];
     foreach (glob(rtrim($mnt, '/') . '/*', GLOB_ONLYDIR) ?: [] as $base) {
         $name = basename($base);
         $path = "$base/$share";
-        if (in_array($name, LEFTOVER_SKIP_TOP, true) || is_link($base)) {
+        if (in_array($name, LEFTOVER_SKIP_TOP, true) || is_link($base) || !in_array($name, $bases, true)) {
             continue;
         }
         if (baseAsleep($name, $asleep)) {
@@ -79,6 +155,7 @@ function officeRemoveLeftovers(array $shares, array $o = []): array
 {
     $mnt = rtrim((string) ($o['mnt'] ?? '/mnt'), '/');
     $asleep = $o['asleep'] ?? sleepingDisks();
+    $bases = $o['bases'] ?? officeUnraidBases();
     $now = (int) ($o['now'] ?? time());
     $until = hrtime(true) + (int) ($o['budget'] ?? LEFTOVER_BUDGET) * 1_000_000_000;
     $out = ['removed' => [], 'unsure' => 0, 'unclear' => [], 'asleep' => [], 'cut' => false];
@@ -98,7 +175,7 @@ function officeRemoveLeftovers(array $shares, array $o = []): array
         if (!preg_match('/^[^\/\x00]{1,64}$/D', $share) || $share === '.' || $share === '..') {
             continue;
         }
-        $roots = officeLeftoverRoots($mnt, $share, $asleep);
+        $roots = officeLeftoverRoots($mnt, $share, $asleep, $bases);
         $out['asleep'] = array_values(array_unique([...$out['asleep'], ...$roots['asleep']]));
         $arrayAsleep = (bool) preg_grep('/^disk\d+$/D', $roots['asleep']);
         $arrays = array_filter($roots['awake'], fn ($b) => (bool) preg_match('/^disk\d+$/D', (string) $b), ARRAY_FILTER_USE_KEY);
@@ -107,14 +184,21 @@ function officeRemoveLeftovers(array $shares, array $o = []): array
             $dirs = new RecursiveCallbackFilterIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS),
                 fn (SplFileInfo $f) => !($f->isDir() && !$f->isLink() && preg_match(LEFTOVER_SKIP_DIR, $f->getFilename())));
             $dev = @stat($root)['dev'] ?? null;
-            // the same path as a plain file on another disk or pool of the share (awake ones only)
+            // the same path as a plain file on another disk or pool of the share (awake ones only): [path, stat]
             $elsewhere = function (string $rel, array $in) use ($plain, $base): ?array {
                 foreach ($in as $b => $r) {
                     if ($b !== $base && ($s = $plain("$r/$rel")) !== null) {
-                        return $s;
+                        return ["$r/$rel", $s];
                     }
                 }
                 return null;
+            };
+            // $p holds nothing its original $orig doesn't (the start of it; $equal: all of it)? null: out of time or unreadable
+            $proven = function (string $p, array $st, array $orig, bool $equal) use ($until): ?bool {
+                if ($equal ? $orig[1]['size'] !== $st['size'] || $orig[1]['mtime'] !== $st['mtime'] : $st['size'] > $orig[1]['size']) {
+                    return false;
+                }
+                return officeLeftoverSame($p, $orig[0], $until);
             };
             try {
                 foreach (new RecursiveIteratorIterator($dirs, RecursiveIteratorIterator::LEAVES_ONLY, RecursiveIteratorIterator::CATCH_GET_CHILD) as $f) {
@@ -130,28 +214,39 @@ function officeRemoveLeftovers(array $shares, array $o = []): array
                     $rel = substr($p, strlen($root) + 1);
                     $name = $f->getFilename();
                     $why = null;
+                    $orig = null;
+                    $kind = null;
                     if ($name === LEFTOVER_GATHER) {
                         $why = 'gather';
                     } elseif (str_ends_with($name, '.partial') && strlen($name) > 8) {
-                        if ($elsewhere(substr($rel, 0, -8), $roots['awake']) !== null) {
-                            $why = 'partial';
-                        } elseif ($roots['asleep']) {
-                            $unclear($p);
+                        [$kind, $orig] = ['partial', $elsewhere(substr($rel, 0, -8), $roots['awake'])];
+                        if ($orig === null) {
+                            $unclear($p);       // not proven: its original nowhere awake (another tool's, or on a sleeping disk)
+                            continue;
                         }
                     } elseif ($mine && preg_match('/^\.(.+)\.[A-Za-z0-9]{6}$/sD', $name, $m)) {
-                        $src = (dirname($rel) === '.' ? '' : dirname($rel) . '/') . $m[1];
-                        if ($elsewhere($src, $arrays) !== null) {
-                            $why = 'rsync';
-                        } elseif ($arrayAsleep) {
-                            $unclear($p);
+                        [$kind, $orig] = ['rsync', $elsewhere((dirname($rel) === '.' ? '' : dirname($rel) . '/') . $m[1], $arrays)];
+                        if ($orig === null) {
+                            $arrayAsleep && $unclear($p);     // its source could only be on a sleeping disk; else not rsync's (a dotfile)
+                            continue;
                         }
                     } elseif ($mine && $st['nlink'] === 1) {
-                        $twin = $elsewhere($rel, $arrays);
-                        if ($twin !== null && $twin['size'] === $st['size'] && $twin['mtime'] === $st['mtime']) {
-                            $why = 'duplicate';
-                        } elseif ($twin !== null) {
-                            $unclear($p);       // both sides, but not the same: neither is sure
+                        [$kind, $orig] = ['duplicate', $elsewhere($rel, $arrays)];
+                        if ($orig === null) {
+                            continue;           // only on the pool: what he laid out
                         }
+                    }
+                    if ($kind !== null && $orig !== null) {
+                        $same = $proven($p, $st, $orig, $kind === 'duplicate');
+                        if ($same === null && hrtime(true) > $until) {
+                            $out['cut'] = true;
+                            return $out;
+                        }
+                        if ($same !== true) {
+                            $unclear($p);       // both there, but not proven the same: neither is sure
+                            continue;
+                        }
+                        $why = $kind;
                     }
                     if ($why !== null && @unlink($p)) {
                         $out['removed'][] = ['path' => $p, 'why' => $why];
@@ -236,7 +331,11 @@ function officeLeftoversMoving(): bool
 /**
  * `php agent.php job letgo-leftovers <desk> <shares as JSON>` (officeLeftoversLetGo()): the sweep — once no move goes (at
  * most LEFTOVER_WAIT s, looked at every minute) — and one line in the office's log when there is something to say: what
- * went, what stays unclear (named), sleeping disks not looked at. $o: the sweep's (the tests'), log, moving, sleep.
+ * went, what stays unclear (named), sleeping disks not looked at. Every minute of the wait and right before the sweep
+ * (1.99.7, the review): the desk still let go (hired again: its shares are its own again — nothing done; the staff list
+ * not read cleanly: nothing done either) and the plugin still the one that started it (agent.php the same file: removed
+ * or updated — nothing done, the new code or the remove looks itself; the remove also ends this job). $o: the sweep's
+ * (the tests'), log, moving, sleep, hired (still hired? — a callable), installed (still there? — a callable).
  */
 function officeLetGoLeftoversJob(string $desk, string $json, array $o = []): int
 {
@@ -246,6 +345,18 @@ function officeLetGoLeftoversJob(string $desk, string $json, array $o = []): int
         $log("Let go: leftovers of interrupted moves — a request not in the office's shape ($desk), nothing done");
         return 2;
     }
+    $agent = OFFICE_DIR . '/agent/agent.php';
+    $ino = @fileinode($agent);
+    $hired = $o['hired'] ?? fn (): bool => ($h = letGoStaffHired()) === null || in_array($desk, $h, true);
+    $installed = $o['installed'] ?? function () use ($agent, $ino): bool {
+        clearstatcache(true, $agent);
+        return $ino !== false && @fileinode($agent) === $ino;
+    };
+    $gone = function () use ($hired, $installed, $log, $desk): bool {
+        $why = $hired() ? 'hired again (or the staff list can\'t be read cleanly)' : (!$installed() ? 'the plugin was removed or updated meanwhile' : null);
+        $why !== null && $log("Let go: $desk — leftovers of interrupted moves not looked for: $why");
+        return $why !== null;
+    };
     $moving = $o['moving'] ?? 'officeLeftoversMoving';
     for ($waited = 0; $moving(); $waited += 60) {
         if ($waited >= LEFTOVER_WAIT) {
@@ -253,6 +364,12 @@ function officeLetGoLeftoversJob(string $desk, string $json, array $o = []): int
             return 0;
         }
         ($o['sleep'] ?? 'sleep')(60);
+        if ($gone()) {
+            return 0;
+        }
+    }
+    if ($gone()) {
+        return 0;
     }
     $r = officeRemoveLeftovers($shares, $o);
     $said = [];
@@ -276,9 +393,10 @@ function officeLetGoLeftoversJob(string $desk, string $json, array $o = []): int
 
 /**
  * The office's holds on snapshots released (the plugin's remove — coordinator's decision 2026-12-10): Ms. Snapshotini's
- * tags (SNAPSHOT_HOLD_TAGS, the old name too) on every snapshot of an awake pool; the snapshots stay, deletable now.
+ * tags (SNAPSHOT_HOLD_TAGS, the old name too) on every snapshot of an awake pool of Unraid's own (officeUnraidBases():
+ * an Unassigned Devices pool is never asked — its disks' sleep is unknown); the snapshots stay, deletable now.
  * A sleeping pool is never woken (named). $o: zfs (a callable like run(), given zfs's arguments), zpool (the pools'
- * names), asleep (the tests'). {released: n, failed: [snap], asleep: [pools]}
+ * names), asleep, bases (the tests'). {released: n, failed: [snap], asleep: [pools]}
  */
 function officeReleaseHolds(array $o = []): array
 {
@@ -288,11 +406,7 @@ function officeReleaseHolds(array $o = []): array
     };
     $asleep = $o['asleep'] ?? sleepingDisks();
     $out = ['released' => 0, 'failed' => [], 'asleep' => []];
-    $pools = $o['zpool'] ?? (function (): array {
-        $bin = bin('zpool');
-        [$exit, $list] = $bin === null ? [127, ''] : run([$bin, 'list', '-H', '-o', 'name'], 30);
-        return $exit === 0 ? array_values(array_filter(explode("\n", trim($list)), fn ($l) => $l !== '')) : [];
-    })();
+    $pools = array_values(array_intersect($o['zpool'] ?? officeZpools(), $o['bases'] ?? officeUnraidBases()));
     $tags = defined('SNAPSHOT_HOLD_TAGS') ? SNAPSHOT_HOLD_TAGS : ['unraid-secretary-office', 'snapshots-webseite'];
     foreach ($pools as $pool) {
         if (baseAsleep($pool, $asleep)) {
@@ -321,61 +435,177 @@ function officeReleaseHolds(array $o = []): array
     return $out;
 }
 
+/** The ZFS pools `zpool list` names (none without zfs) */
+function officeZpools(): array
+{
+    $bin = bin('zpool');
+    [$exit, $list] = $bin === null ? [127, ''] : run([$bin, 'list', '-H', '-o', 'name'], 30);
+    return $exit === 0 ? array_values(array_filter(explode("\n", trim($list)), fn ($l) => $l !== '')) : [];
+}
+
+// a dataset Ms. Dustdevil put away (<storeroom>-<run>-<name>, a partner's unit too) or Mr. Restori's pull put aside
+// (<set-aside>-<stamp>-<share>) — exactly the names they give, either spelling
+const LEFTOVER_HIDDEN_DS = '/^[._]UnraidSecretaryOffice-(?:trash|restore)-\d{8}-\d{6}(?:-\d+)?-.+$/sD';
+// a run in a storeroom or set-aside folder (clRunCreate(): <stamp>, <stamp>-<n>, being emptied: .purging)
+const LEFTOVER_RUN = '/^\d{8}-\d{6}(?:-\d+)?(?:\.purging)?$/D';
+
+/**
+ * Did `zfs receive` make $ds, one above it or one of $inside (a replica, a copy sent from elsewhere — 1.99.7, the
+ * review: a replica of the user's may hold a storeroom's dataset by the same name)? ZFS's signs: a property whose source
+ * is `received`, a `receive_resume_token`. Null: zfs couldn't say — then it isn't touched either.
+ *
+ * @param list<string> $inside
+ */
+function officeZfsReceived(string $ds, array $inside, callable $zfs): ?bool
+{
+    $names = [];
+    for ($n = $ds; str_contains($n, '/'); $n = dirname($n)) {
+        $names[] = $n;
+    }
+    $names = array_values(array_unique(array_merge($names, [$n], $inside)));
+    [$e1, $received] = $zfs(array_merge(['get', '-H', '-o', 'name', '-s', 'received', 'all'], $names));
+    [$e2, $tokens] = $zfs(array_merge(['get', '-H', '-o', 'name,value', 'receive_resume_token'], $names));
+    if ($e1 !== 0 || $e2 !== 0) {
+        return null;
+    }
+    if (trim((string) $received) !== '') {
+        return true;
+    }
+    foreach (explode("\n", trim((string) $tokens)) as $line) {
+        $f = explode("\t", $line);
+        if (count($f) === 2 && !in_array(trim($f[1]), ['', '-'], true)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * A storeroom or set-aside folder in a share's top on $base (or beside Compose Manager's projects there): is it the
+ * office's own, here — not a copy of one (1.99.7, the review: a replica of `cache` on another pool, an rsync of a share
+ * into another holds the same names)? Yes only when nothing says otherwise:
+ *   - the filesystem it lies on (a ZFS dataset) and those above it carry no sign of `zfs receive` (officeZfsReceived());
+ *   - Ms. Dustdevil's own records (each run's manifest.json): every entry is a run of hers (LEFTOVER_RUN), every manifest
+ *     there is hers, and none names another place: an item's `from` under /mnt lies in this share (on this disk or pool,
+ *     or through /mnt/user), a dataset it put away (`as` «@…») on this pool. A run without a manifest says nothing
+ *     against it (being written or emptied).
+ * Anything unreadable or of another shape: not the office's (it stays, named). $mounts: mountTable()'s entries.
+ */
+function officeHiddenOurs(string $p, string $mnt, string $base, string $share, array $mounts, callable $zfs): bool
+{
+    $best = null;
+    foreach ($mounts as $m) {
+        $at = rtrim((string) ($m['mount'] ?? ''), '/');
+        if ($at !== '' && under($p, $at) && ($best === null || strlen($at) > strlen((string) $best['mount']))) {
+            $best = $m + ['mount' => $at];
+        }
+    }
+    if ($best !== null && ($best['fs'] ?? '') === 'zfs' && officeZfsReceived((string) ($best['source'] ?? ''), [], $zfs) !== false) {
+        return false;
+    }
+    $here = '#^' . preg_quote($mnt, '#') . '/(?:user0?|' . preg_quote($base, '#') . ')/' . preg_quote($share, '#') . '(?:/|$)#';
+    foreach (@scandir($p) ?: [] as $run) {
+        if ($run === '.' || $run === '..') {
+            continue;
+        }
+        clearstatcache(true, "$p/$run");
+        $st = @lstat("$p/$run");
+        if (!preg_match(LEFTOVER_RUN, $run) || $st === false || ($st['mode'] & 0170000) !== 0040000) {
+            return false;
+        }
+        $file = "$p/$run/manifest.json";
+        $mf = @lstat($file);
+        if ($mf === false) {
+            continue;
+        }
+        $j = ($mf['mode'] & 0170000) === 0100000 && $mf['size'] <= (4 << 20) ? json_decode((string) @file_get_contents($file), true) : null;
+        if (!is_array($j) || !str_starts_with((string) ($j['written_by'] ?? ''), 'Unraid Secretary Office') || !is_array($j['items'] ?? null)) {
+            return false;
+        }
+        foreach ($j['items'] as $it) {
+            $from = is_array($it) ? ($it['from'] ?? null) : null;
+            $as = is_array($it) ? ($it['as'] ?? null) : null;
+            if (!is_array($it) || (is_string($from) && under($from, $mnt) && !preg_match($here, $from))
+                || (is_string($as) && str_starts_with($as, '@') && explode('/', substr($as, 1))[0] !== $base)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 /**
  * Ms. Dustdevil's storerooms and Mr. Restori's set-aside folders deleted for good (the plugin's remove — the owner,
- * 2026-12-10: permanent), under either name (OFFICE_STOREROOM*, OFFICE_ASIDE*):
- *   datasets   on an awake pool, named <storeroom>… or <set-aside>… (put away next to a storeroom, a partner's unit put
- *              away, a share Mr. Restori's pull put aside): `zfs destroy -r` — one with a clone elsewhere, a foreign hold
- *              or something using it stays (left)
+ * 2026-12-10: permanent), under either name (OFFICE_STOREROOM*, OFFICE_ASIDE*) — only on Unraid's own disks and pools
+ * (officeUnraidBases(): never an Unassigned Devices pool), only what is the office's own (1.99.7, the review):
+ *   datasets   on an awake pool, named exactly as they name them (LEFTOVER_HIDDEN_DS: put away next to a storeroom, a
+ *              partner's unit put away, a share Mr. Restori's pull put aside): with no snapshot in it or below it, it and
+ *              what is inside it destroyed one by one, deepest first (`zfs destroy`, never -r: one that got a snapshot
+ *              meanwhile stays) — one with snapshots stays, named (`kept`: snapshots stay, the owner's rule); one that
+ *              `zfs receive` made, or that lies in such a tree, stays, named (`unclear`); one zfs refuses stays (`left`)
  *   folders    in a share's top folder on every awake disk and pool (shares, Docker's volumes beside its data), beside
- *              Compose Manager's projects, on the flash, in libvirt.img while it is mounted: removed with all in it,
- *              never through a link, never across a mount (letGoRemove())
+ *              Compose Manager's projects — only when it is the office's own here (officeHiddenOurs(), else `unclear`) —
+ *              on the flash, in libvirt.img while it is mounted: removed with all in it, never through a link, never
+ *              across a mount (letGoRemove())
  * Sleeping disks and pools are never woken (named). $o: mnt, flash, libvirt, compose (the projects' folder), zfs, zpool,
- * asleep (the tests'). {gone: [path], left: [path], asleep: [bases]}
+ * asleep, bases, mounts (the tests'). {gone: [path], left: [path], kept: [dataset], unclear: [path], asleep: [bases]}
  */
 function officeRemoveHidden(array $o = []): array
 {
     $mnt = rtrim((string) ($o['mnt'] ?? '/mnt'), '/');
     $asleep = $o['asleep'] ?? sleepingDisks();
+    $bases = $o['bases'] ?? officeUnraidBases();
     $zfs = $o['zfs'] ?? function (array $args): array {
         $bin = bin('zfs');
         return $bin === null ? [127, '', 'no zfs'] : run(array_merge([$bin], $args), 300);
     };
     $names = [OFFICE_STOREROOM, OFFICE_STOREROOM_OLD, OFFICE_ASIDE, OFFICE_ASIDE_OLD];
-    $hidden = '/^[._]UnraidSecretaryOffice-(?:trash|restore)(?:-|$)/D';      // <storeroom>-<stamp>-<name>, <set-aside>-<stamp>-<share>
-    $out = ['gone' => [], 'left' => [], 'asleep' => []];
-    $pools = $o['zpool'] ?? (function (): array {
-        $bin = bin('zpool');
-        [$exit, $list] = $bin === null ? [127, ''] : run([$bin, 'list', '-H', '-o', 'name'], 30);
-        return $exit === 0 ? array_values(array_filter(explode("\n", trim($list)), fn ($l) => $l !== '')) : [];
-    })();
-    foreach ($pools as $pool) {
+    $out = ['gone' => [], 'left' => [], 'kept' => [], 'unclear' => [], 'asleep' => []];
+    foreach (array_intersect($o['zpool'] ?? officeZpools(), $bases) as $pool) {
         if (baseAsleep($pool, $asleep)) {
             $out['asleep'][] = $pool;
             continue;
         }
         [$exit, $list] = $zfs(['list', '-H', '-o', 'name', '-r', '-t', 'filesystem,volume', $pool]);
+        $all = $exit === 0 ? array_values(array_filter(explode("\n", trim((string) $list)), fn ($l) => $l !== '')) : [];
         $done = [];
-        foreach ($exit === 0 ? explode("\n", trim($list)) : [] as $ds) {
-            if ($ds === '' || !str_contains($ds, '/') || !preg_match($hidden, basename($ds))
-                || array_filter($done, fn ($d) => str_starts_with($ds, "$d/"))) {
-                continue;          // a pool itself never; one inside another already destroyed with it
+        foreach ($all as $ds) {
+            if (!str_contains($ds, '/') || !preg_match(LEFTOVER_HIDDEN_DS, basename($ds)) || array_filter($done, fn ($d) => str_starts_with($ds, "$d/"))) {
+                continue;          // a pool itself never; one inside another goes (or stays) with it
             }
             $done[] = $ds;
-            [$e] = $zfs(['destroy', '-r', $ds]);
-            $out[$e === 0 ? 'gone' : 'left'][] = $ds;
+            $inside = array_values(array_filter($all, fn ($d) => str_starts_with($d, "$ds/")));
+            if (officeZfsReceived($ds, $inside, $zfs) !== false) {
+                $out['unclear'][] = $ds;
+                continue;
+            }
+            [$e, $snaps] = $zfs(['list', '-H', '-o', 'name', '-t', 'snapshot', '-r', $ds]);
+            if ($e !== 0 || trim((string) $snaps) !== '') {
+                $out[$e !== 0 ? 'left' : 'kept'][] = $ds;
+                continue;
+            }
+            $ok = true;
+            foreach (array_reverse(array_merge([$ds], $inside)) as $d) {      // zfs list names a parent first: deepest first
+                [$e] = $zfs(['destroy', $d]);
+                if ($e !== 0) {
+                    $ok = false;
+                    break;
+                }
+            }
+            $out[$ok ? 'gone' : 'left'][] = $ds;
         }
     }
-    // the folders: where Ms. Dustdevil and Mr. Restori make them
-    $places = [rtrim((string) ($o['flash'] ?? '/boot/config'), '/')];
+    // the folders: where Ms. Dustdevil and Mr. Restori make them — the flash and libvirt.img are this server's own; a
+    // share's top (and beside the projects) only when its records say it is the office's here: place => [base, share]
+    $places = [rtrim((string) ($o['flash'] ?? '/boot/config'), '/') => null];
     $libvirt = rtrim((string) ($o['libvirt'] ?? '/etc/libvirt'), '/');
     if (is_dir("$libvirt/qemu") || isset($o['libvirt'])) {
-        $places[] = $libvirt;                  // libvirt.img mounted (the VM service runs): else nothing of it to reach
+        $places[$libvirt] = null;              // libvirt.img mounted (the VM service runs): else nothing of it to reach
     }
     $tops = [];
     foreach (glob("$mnt/*", GLOB_ONLYDIR) ?: [] as $base) {
         $name = basename($base);
-        if (in_array($name, LEFTOVER_SKIP_TOP, true) || is_link($base)) {
+        if (in_array($name, LEFTOVER_SKIP_TOP, true) || is_link($base) || !in_array($name, $bases, true)) {
             continue;
         }
         if (baseAsleep($name, $asleep)) {
@@ -385,18 +615,20 @@ function officeRemoveHidden(array $o = []): array
         $tops[$name] = $base;
         foreach (glob("$base/*", GLOB_ONLYDIR) ?: [] as $share) {
             if (!is_link($share)) {
-                $places[] = $share;
+                $places[$share] = [$name, basename($share)];
             }
         }
     }
     // beside Compose Manager's projects (clComposeRoot(): its trash is next to that folder) — through a share: on its disks
     $compose = rtrim((string) ($o['compose'] ?? trim((string) (readCfg('/boot/config/plugins/compose.manager/compose.manager.cfg')['PROJECTS_FOLDER'] ?? ''))), '/');
-    if ($compose !== '' && preg_match('#^' . preg_quote($mnt, '#') . '/(user0?|[^/]+)/(.+)$#D', dirname($compose), $m) && !str_contains($m[2], '..')) {
-        foreach (in_array($m[1], ['user', 'user0'], true) ? $tops : array_intersect_key($tops, [$m[1] => 1]) as $base) {
-            $places[] = "$base/$m[2]";
+    if ($compose !== '' && preg_match('#^' . preg_quote($mnt, '#') . '/(user0?|[^/]+)/(([^/]+).*)$#D', dirname($compose), $m) && !str_contains($m[2], '..')) {
+        foreach (in_array($m[1], ['user', 'user0'], true) ? $tops : array_intersect_key($tops, [$m[1] => 1]) as $name => $base) {
+            $places["$base/$m[2]"] ??= [$name, $m[3]];
         }
     }
-    foreach (array_unique($places) as $place) {
+    $mounts = null;
+    foreach ($places as $place => $where) {
+        $place = (string) $place;
         foreach ($names as $n) {
             $p = "$place/$n";
             clearstatcache(true, $p);
@@ -407,6 +639,11 @@ function officeRemoveHidden(array $o = []): array
             $parent = @stat($place);
             if ($parent === false || $parent['dev'] !== $st['dev']) {
                 $out['left'][] = $p;           // a mount of its own (a dataset left above, something mounted): never crossed
+                continue;
+            }
+            $mounts ??= $o['mounts'] ?? mountTable();
+            if ($where !== null && !officeHiddenOurs($p, $mnt, $where[0], $where[1], $mounts, $zfs)) {
+                $out['unclear'][] = $p;
                 continue;
             }
             letGoRemove($p, [$place]);
@@ -422,7 +659,8 @@ function officeRemoveHidden(array $o = []): array
  * `php agent.php job remove-leftovers` (the .plg's remove, while the plugin's scripts and the data folder are still there):
  * the leftovers of Jack Streamer's and Ms. Moverelli's shares swept, the office's holds released, the storerooms and
  * set-aside folders deleted. Lines: «removed <why> <path>», «unclear <path>», «hidden <path>» (deleted), «hidden-left
- * <path>», «hold-left <snapshot>» (a hold that couldn't be released), then «summary removed=<n> unsure=<n> cut=<0|1>
+ * <path>», «hidden-kept <dataset>» (has snapshots: stays), «hidden-unclear <path>» (maybe not the office's: stays),
+ * «hold-left <snapshot>» (a hold that couldn't be released), then «summary removed=<n> unsure=<n> cut=<0|1>
  * moving=<0|1> released=<n> hidden=<n> asleep=<bases>». $o: each part's (the
  * tests': leftovers, holds, hidden — callables standing in for them).
  */
@@ -444,6 +682,12 @@ function officeRemoveLeftoversJob(array $o = []): int
     }
     foreach ($x['left'] as $p) {
         echo "hidden-left $p\n";
+    }
+    foreach ($x['kept'] ?? [] as $p) {
+        echo "hidden-kept $p\n";
+    }
+    foreach ($x['unclear'] ?? [] as $p) {
+        echo "hidden-unclear $p\n";
     }
     foreach ($h['failed'] as $p) {
         echo "hold-left $p\n";

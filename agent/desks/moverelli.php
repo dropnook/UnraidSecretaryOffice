@@ -108,14 +108,15 @@ desk('moverelli', [
         moverelliTick();
         moverelliSilentTick();        // a real run of hers gone silent: the page's sentence, a hint, one warning
     },
-    // let go (agent/lib/letgo.php): her whole folder — Smart Mover's ini, her lists, her runs and the joint run's, her
-    // note of Unraid's mover schedule (her let-go dialog put it back first; left off it may stay, the owner) — not while a
-    // run of hers or the joint run goes. What she moved stays where it is; what an interrupted run left in her shares
-    // (agent/lib/leftovers.php) is looked for first — her settings name them
+    // let go (agent/lib/letgo.php): her whole folder — Smart Mover's ini, her lists, her runs and the joint run's — not
+    // while a run of hers or the joint run goes; her note of Unraid's mover schedule only once that schedule is on again
+    // (moverelliLetGoFiles(): her let-go dialog put it back first — failed or skipped, the note is the only record of it).
+    // What she moved stays where it is; what an interrupted run left in her shares (agent/lib/leftovers.php) is looked
+    // for first — her settings name them
     'letgo'   => [
         'busy'  => fn (): ?string => moverelliBusy() ? 'moverelli_running' : (nightRunning(MOVERELLI_DATA) ? 'night_running' : null),
         'clear' => fn (): array => officeLeftoversLetGo('moverelli'),
-        'files' => fn (): array => [MOVERELLI_DATA, RUN_DIR . '/moverelli-silent.json'],
+        'files' => fn (): array => [...moverelliLetGoFiles(), RUN_DIR . '/moverelli-silent.json'],
     ],
 ]);
 

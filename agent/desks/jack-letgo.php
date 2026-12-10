@@ -25,7 +25,8 @@ declare(strict_types=1);
  *   - Mover Tuning: nothing (up to 1.60 he kept his list entered there; since he works only under Ms. Moverelli he
  *     never touches it).
  *   - His settings stay. What he switched off is noted in data/embycache/office-letgo.json: hired again, his page says
- *     once that the schedules stay off until switched on (jackLetGoNote(); seen → `shown`, also when a schedule is set).
+ *     once that the schedules stay off until switched on (jackLetGoNote(); seen → the note goes, also when a schedule is
+ *     set). The clearing away of a let-go desk leaves the note for that (1.99.7).
  */
 
 const JACK_LETGO_NOTE  = 'office-letgo.json';
@@ -274,14 +275,16 @@ function jackLetGoNote(?string $dir = null): ?array
                    'was' => array_combine($off, array_map(fn ($j) => is_string($was[$j] ?? null) ? $was[$j] : null, $off))] : null;
 }
 
-/** jack.letgo_seen — his page showed the note (or a schedule was set): it isn't said again */
+/**
+ * jack.letgo_seen — his page showed the note (or a schedule was set): it isn't said again, the note goes (1.99.7: the
+ * clearing away of a let-go desk leaves it for exactly this — agent/desks/jack.php's 'letgo' part)
+ */
 function jackLetGoSeen(?string $dir = null): array
 {
     $file = ($dir ?? JACK_DATA) . '/' . JACK_LETGO_NOTE;
-    $n = readJson($file);
-    if ($n && empty($n['shown'])) {
-        $n['shown'] = true;
-        writeAtomic($file, jsonEncode($n), 0600, 0, 0);
+    clearstatcache(true, $file);
+    if (is_file($file) && !is_link($file)) {
+        @unlink($file);
     }
     return ['ok' => true];
 }

@@ -115,6 +115,8 @@ desk('backup', [
     'jobs'    => ['backup-letgo' => fn (array $args) => backupLetGoJob($args),
                   // the scheduled backup (job.sh, before the engine): waits while Ms. Moverelli's run goes (agent/lib/nightorder.php)
                   'backup-order' => fn (array $args) => nightOrderBackupJob(),
+                  // the start queued for the next minute (backupQueue()'s script) asks first: 3 — he isn't hired, not started
+                  'backup-hired' => fn (array $args) => backupHiredJob(),
                   // a backup started by hand while a live fetch of Jack Streamer copies: waits for it first (backupStart())
                   'backup-live'  => function (array $args): int { $w = nightOrderLiveWait(); echo $w ?? ''; return $w === null ? 3 : 0; }],
     'tick'    => function (): void {
@@ -2706,11 +2708,24 @@ function backupQueue(string $mode, string $dir, int $wait): array
     @unlink($cancel);
     writeAtomic($file, jsonEncode(['at' => $at, 'mode' => $mode]), 0600, 0, 0);
     $cmd = implode(' ', array_map('escapeshellarg', array_merge(['/bin/bash', "$dir/backup.sh"], BACKUP_MODES[$mode])));
+    // still hired? (1.99.7, the review: let go within that minute, the cancel his clearing writes may come only at the Team
+    // Lead's next tick) — exit 3 of `job backup-hired`: not started; the office not answering: it starts as asked
+    $hired = implode(' ', array_map('escapeshellarg', [PHP_BINARY, OFFICE_DIR . '/agent/agent.php', 'job', 'backup-hired']));
     $script = 'sleep ' . ($wait + 1) . '; if [ -e ' . escapeshellarg($cancel) . ' ]; then rm -f ' . escapeshellarg($cancel) . '; exit 0; fi; rm -f '
-        . escapeshellarg($file) . "; exec $cmd";
+        . escapeshellarg($file) . "; $hired; [ \$? -eq 3 ] && exit 0; exec $cmd";
     hostLaunch('backup-queued', ['/bin/sh', '-c', $script], ['UB_DATA' => BACKUP_DATA_DIR_USER]);
     logLine("Backup: $mode asked for within a taken minute - queued for " . date('H:i', $at));
     return ['ok' => true, 'started' => false, 'queued' => ['at' => $at, 'mode' => $mode], 'state' => backupScan()];
+}
+
+/** `job backup-hired` (backupQueue()'s script, right before it starts the engine): 0 hired, 3 not (said in the log) */
+function backupHiredJob(?string $staff = null): int
+{
+    if (deskHired('backup', $staff)) {
+        return 0;
+    }
+    logLine("Backup: the start queued for the next minute not started — Mr. Backupsy isn't hired");
+    return 3;
 }
 
 /** «Cancel»: the queued start won't run */

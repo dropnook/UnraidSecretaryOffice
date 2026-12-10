@@ -187,7 +187,9 @@ desk('jack', [
             $gone = $there ? jackReset(['running' => fn (): bool => false, 'schedule' => fn (string $j) => null])['gone'] : [];
             return array_merge($swept, $gone ? ['his settings and runs (' . implode(', ', $gone) . ')'] : []);
         },
-        'files' => fn (): array => [JACK_DATA . '/' . JACK_LETGO_NOTE, JACK_DATA . '/' . JACK_LIVE_LOG, JACK_DATA . '/' . JACK_LIVE_STATUS, JACK_DATA . '/office-list.json',
+        // his let-go's note stays for his page when he is hired again (said once, then it goes — jackLetGoSeen()); one
+        // with nothing left to say (shown in an earlier round, nothing switched off) goes
+        'files' => fn (): array => [...(jackLetGoNote() === null ? [JACK_DATA . '/' . JACK_LETGO_NOTE] : []), JACK_DATA . '/' . JACK_LIVE_LOG, JACK_DATA . '/' . JACK_LIVE_STATUS, JACK_DATA . '/office-list.json',
                                     JACK_DATA . '/themes-floor.json', JACK_DATA . '/logs', GATHER_DATA . '/consolidate.log', GATHER_DATA . '/consolidate.log.1', JACK_GDB_FLASH,
                                     RUN_DIR . '/' . JACK_LIVE_SEEN, RUN_DIR . '/' . JACK_LIVE_TRIED, RUN_DIR . '/' . JACK_LIVE_ASK],
     ],

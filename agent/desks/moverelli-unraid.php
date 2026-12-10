@@ -101,6 +101,31 @@ function moverelliUnraidBack(?array $moverHost = null, string $dir = MOVERELLI_D
     return ['back' => true, 'was' => $was];
 }
 
+/**
+ * What her clearing away removes (agent/lib/letgo.php — her let-go, the Team Lead's sweep, the migration step): her whole
+ * folder — but her note of Unraid's mover schedule (MOVERELLI_UNRAID_NOTE) while that schedule is still off (1.99.7, the
+ * review: her let-go's switch-back failed, was skipped — the agent away, a let-go through the ⋯ menu — and the note was
+ * the only record of what it was; the plugin's remove names it). Then the folder's entries without it. Unraid's
+ * schedule unreadable: off for this (the note stays). $moverHost: jackMoverHost()'s (the tests').
+ *
+ * @return list<string>
+ */
+function moverelliLetGoFiles(string $dir = MOVERELLI_DATA, ?array $moverHost = null): array
+{
+    if (moverelliUnraidNote($dir) === null) {
+        return [$dir];
+    }
+    try {
+        $off = jackMoverScheduleOff(jackMoverOwn($moverHost ?? jackMoverHost()));
+    } catch (Throwable) {
+        $off = true;
+    }
+    if (!$off) {
+        return [$dir];
+    }
+    return array_values(array_map(fn (string $n): string => "$dir/$n", array_diff(@scandir($dir) ?: [], ['.', '..', MOVERELLI_UNRAID_NOTE])));
+}
+
 /** moverelli.letgo_look — what letting her go does: Jack Emby still hired (then she can't go), her schedule, Unraid's schedule back */
 function moverelliLetGoLook(?array $h = null): array
 {

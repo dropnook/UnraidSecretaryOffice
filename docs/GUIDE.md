@@ -33,8 +33,8 @@ Each desk is one person with one job. Hire only the ones your server needs.
 - Mr. Backupsy's *Let go* can also clear away his packages (into the storeroom) and his local snapshots.
 - Letting Jack Streamer go can bring what he laid out back to the array.
 - Letting Jack Streamer or Ms. Moverelli go also clears away what an interrupted run of theirs left in a share (a film on
-  both sides, a half-done copy): only on disks that are awake, only where the original is surely still there. Anything
-  unclear stays, named in the office's log.
+  both sides, a half-done copy): only on disks that are awake, only where the original is surely still there and the
+  copy holds nothing else (compared byte for byte). Anything unclear stays, named in the office's log.
 
 Every desk that works on its own has a tile *Schedule*: the next run, the schedule in words, how the last run ended.
 
@@ -562,13 +562,16 @@ You need Unraid **7.3.2 or a newer 7.x**. Nothing else to install.
 - In the data folder only what is the office's goes; anything else in it stays, and the last lines name it.
 - What an interrupted move left in a share goes too (a copy before it was sure, a film on both sides of the pool and the
   array); anything unclear stays, named in the last lines. Files the office moved stay where they are.
-- Ms. Dustdevil's storerooms and Mr. Restori's set-aside folders are deleted for good, wherever they are.
+- Ms. Dustdevil's storerooms and Mr. Restori's set-aside folders are deleted for good — on Unraid's own disks and pools,
+  the flash and libvirt. One that may be a copy (a replica, a folder copied from another share) stays, and so does a
+  put-away dataset that has snapshots; the last lines name both.
 - Snapshots the office held are released: they stay, and you can delete them.
 - Sleeping disks are never woken for any of this; the last lines name them.
 - Partnerships end; pair again after a new install.
 - These stay: your snapshots and your backup copies (the backup place, Kopia offsite, partner copies), and the pictures
-  uploaded for containers. The share `UnraidSecretaryOffice` stays while something is in it, and goes when it is empty.
-- Unraid's own mover schedule stays off if Ms. Moverelli switched it off; the last lines say where to switch it on.
+  uploaded for containers. The share `UnraidSecretaryOffice` stays while something is in it, and goes when it is empty
+  (with a disk asleep it isn't looked at, and stays).
+- Unraid's own mover schedule stays off if it is off; the last lines say so and where to switch it on.
 
 ## What it keeps where
 

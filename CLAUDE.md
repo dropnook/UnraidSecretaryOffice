@@ -158,10 +158,12 @@ exact-shape files (pairs.json, the watchman's mirror, the drill's certificate, s
 `v`/`interface`; engine defaults for settings.ini keys don't change. **Tolerant writers:** readers use only entries in exactly
 their shape, writers keep entries they don't know (`testPartnerTolerant`). **Install swaps** (`testPlgInstall`): unpacked
 beside, checked first; update/remove refused while a run, setup, restore, drill or Jack Streamer's/Ms. Moverelli's run is active
-(one `pgrep -f` pattern, `testPlgGuard`); remove runs `agent.sh release`, sweeps interrupted moves' leftovers, releases the
-office's snapshot holds, deletes storerooms and set-aside folders (lib/leftovers.php), the cron files and the office's waiting
-atd jobs, its authorized_keys lines, flash folder, RAM and in the data folder only the office's names (`known`, `testDataKnown`);
-keeps snapshots and backup copies, the share only while not empty (`testPlgRemove`). A new agent version → «Reload» offered, never forced (`testLookPage`).
+(one `pgrep -f` pattern, `testPlgGuard`); remove deletes the cron files and the office's waiting atd jobs first, runs
+`agent.sh release`, sweeps interrupted moves' leftovers, releases the office's snapshot holds, deletes storerooms and set-aside
+folders (lib/leftovers.php: only Unraid's own disks and pools, only the office's own — never a received tree, one with
+snapshots kept), looks with the guard again, then its authorized_keys lines, flash folder, RAM and in the data folder only the
+office's names (`known`, `testDataKnown`); keeps snapshots and backup copies, the share only while not empty (never looked at
+through /mnt/user, `testPlgRemove`). A new agent version → «Reload» offered, never forced (`testLookPage`).
 
 ## The desks
 
