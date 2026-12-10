@@ -588,7 +588,8 @@ function officeHiddenRecorded(array $places, array $names, string $restore): arr
  *              Compose Manager's projects — only when it is the office's own here (officeHiddenOurs(), else `unclear`) —
  *              on the flash, in libvirt.img while it is mounted: removed with all in it, never through a link, never
  *              across a mount (letGoRemove()); a snapshot of the share above may keep its old state — that is the share's
- * $o: mnt, flash, libvirt, compose (the projects' folder), zfs, zpool, bases, mounts, restore (Mr. Restori's journals'
+ * $o: names (whose places: default all four; Ms. Dustdevil's let-go only her storerooms' — officeLetGoStoreroomsJob()),
+ * mnt, flash, libvirt, compose (the projects' folder), zfs, zpool, bases, mounts, restore (Mr. Restori's journals'
  * folder), recorded (the tests'). {gone: [path], left: [path], unclear: [path]}
  */
 function officeRemoveHidden(array $o = []): array
@@ -599,7 +600,7 @@ function officeRemoveHidden(array $o = []): array
         $bin = bin('zfs');
         return $bin === null ? [127, '', 'no zfs'] : run(array_merge([$bin], $args), 300);
     };
-    $names = [OFFICE_STOREROOM, OFFICE_STOREROOM_OLD, OFFICE_ASIDE, OFFICE_ASIDE_OLD];
+    $names = $o['names'] ?? [OFFICE_STOREROOM, OFFICE_STOREROOM_OLD, OFFICE_ASIDE, OFFICE_ASIDE_OLD];
     $out = ['gone' => [], 'left' => [], 'unclear' => []];
     // the folders: where Ms. Dustdevil and Mr. Restori make them — the flash and libvirt.img are this server's own; a
     // share's top (and beside the projects) only when its records say it is the office's here: place => [base, share]
@@ -635,7 +636,8 @@ function officeRemoveHidden(array $o = []): array
         $all = $exit === 0 ? array_values(array_filter(explode("\n", trim((string) $list)), fn ($l) => $l !== '')) : [];
         $done = [];
         foreach ($all as $ds) {
-            if (!str_contains($ds, '/') || !preg_match(LEFTOVER_HIDDEN_DS, basename($ds)) || array_filter($done, fn ($d) => str_starts_with($ds, "$d/"))) {
+            if (!str_contains($ds, '/') || !preg_match(LEFTOVER_HIDDEN_DS, basename($ds)) || !array_filter($names, fn ($n) => str_starts_with(basename($ds), "$n-"))
+                || array_filter($done, fn ($d) => str_starts_with($ds, "$d/"))) {
                 continue;          // a pool itself never; one inside another goes (or stays) with it
             }
             $done[] = $ds;
@@ -674,6 +676,47 @@ function officeRemoveHidden(array $o = []): array
         }
     }
     return $out;
+}
+
+/**
+ * Ms. Dustdevil's let-go (1.99.7, the owner's rule 7): her storerooms deleted for good, with everything in them, by the
+ * remove's own code (officeRemoveHidden() with only the storerooms' names: Mr. Restori's set-aside places are his). Her
+ * clearing starts it in the background (atd: it walks the shares and may wake a sleeping disk — her let-go is one click
+ * of the owner's), once: while her own files are still there (a let-go not cleared yet). What it says for the clearing's
+ * log line; atd off: said in the log, nothing started (the remove deletes them all the same). $launch: the tests'.
+ *
+ * @return list<string>
+ */
+function officeStoreroomsLetGo(?callable $launch = null): array
+{
+    $args = [PHP_BINARY, OFFICE_DIR . '/agent/agent.php', 'job', 'letgo-storerooms'];
+    try {
+        ($launch ?? $GLOBALS['storeroomLaunch'] ?? fn (array $a) => hostLaunch('letgo-storerooms', $a))($args);
+    } catch (Throwable $e) {
+        logLine('Let go: cleanup — her storerooms not deleted: ' . $e->getMessage());
+        return [];
+    }
+    return ['her storerooms deleted in the background'];
+}
+
+/**
+ * `php agent.php job letgo-storerooms` (officeStoreroomsLetGo()): Ms. Dustdevil still let go (hired again, or the staff
+ * list unreadable: nothing), her storerooms deleted; one line in the office's log: how many went, what stays (maybe not
+ * the office's, couldn't go). $o: officeRemoveHidden()'s (the tests'), log, hired.
+ */
+function officeLetGoStoreroomsJob(array $o = []): int
+{
+    $log = $o['log'] ?? 'logLine';
+    if (($o['hired'] ?? fn (): bool => ($h = letGoStaffHired()) === null || in_array('cleanup', $h, true))()) {
+        $log('Let go: cleanup — her storerooms not deleted: hired again (or the staff list can\'t be read cleanly)');
+        return 0;
+    }
+    $r = officeRemoveHidden(['names' => [OFFICE_STOREROOM, OFFICE_STOREROOM_OLD]] + $o);
+    $said = ['deleted for good: ' . count($r['gone']) . ($r['gone'] ? ' (' . implode(', ', $r['gone']) . ')' : '')];
+    $r['unclear'] && $said[] = 'kept, maybe not the office\'s own (a copy, a replica): ' . implode(', ', $r['unclear']);
+    $r['left'] && $said[] = 'could not be deleted: ' . implode(', ', $r['left']);
+    $log('Let go: cleanup — her storerooms ' . implode('; ', $said));
+    return 0;
 }
 
 /**

@@ -200,8 +200,8 @@ only through shared libraries (`backupProtection()`, `finding()`, `partnerlook.p
 * **Staff:** unhired desks get no write actions (`testAgentHired`) and start nothing on their own (`deskHired()`); letting a
   desk go clears away everything of it (agent/lib/letgo.php: settings, schedules, at jobs, marks, RAM state; Jack
   Streamer's and Ms. Moverelli's leftovers of interrupted moves by the remove's sweep) — the one exception: Mr. Backupsy's
-  settings.ini and records (Mr. Restori finds the backups by them); snapshots, backup copies, the storeroom's contents
-  stay. **Supporter key:** nothing ever locked, never a modal. **Reports:** never a request without the user's click on «Send», `reportScrub()` over all.
+  settings.ini and records (Mr. Restori finds the backups by them); snapshots, backup copies stay. Ms. Dustdevil's let-go
+  deletes her storerooms for good (lib/leftovers.php, the remove's code, storerooms only). **Supporter key:** nothing ever locked, never a modal. **Reports:** never a request without the user's click on «Send», `reportScrub()` over all.
 * **Characters and names:** each desk's `name` key; **always «Jack Streamer», never just «Jack»**; chatty bubbles may carry
   character, warnings and errors stay plain; the desks speak for themselves (tool names only in thanks, import, log titles).
 

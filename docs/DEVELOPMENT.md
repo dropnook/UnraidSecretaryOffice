@@ -1467,8 +1467,9 @@ the last 60 history lines only for a source the file has none for. **The file
   migration step `letgo-clear` once for desks let go before; only on a staff list read cleanly, never the Team Lead or a
   desk in training, a desk at work later (`testLetGoClears`). Everything of the desk goes (1.99.7, the owner's final
   rules), the one exception Mr. Backupsy's engine folder (settings.ini and its records: Mr. Restori finds the backups by
-  them); Ms. Moverelli's let-go tries once more to put Unraid's mover schedule back (the log keeps what it was). What
-  isn't the desk's stays: snapshots, the backup copies, files on a pool, what is in Ms. Dustdevil's storeroom, what the
+  them); Ms. Moverelli's let-go tries once more to put Unraid's mover schedule back (the log keeps what it was); Ms.
+  Dustdevil's let-go deletes her storerooms for good (rule 7: `officeLetGoStoreroomsJob()`, the remove's
+  `officeRemoveHidden()` with the storerooms' names only, in the background). What isn't the desk's stays: snapshots, the backup copies, files on a pool, what the
   Consultant installed, Mr. Restori's journals and the watchman's evidence (Ms. Snapshotini's and the Consultant's
   root-only records). A let-go's leftover sweep may wake a sleeping disk (one click of the owner's). **Unhired desks get no write actions** (web side and agent, `testAgentHired`) **and start nothing on
   their own**: every scheduled start and every look or launch from a tick asks `deskHired()` first (one log line, no history

@@ -8,8 +8,8 @@ declare(strict_types=1);
  * again, it starts fresh. What stays: snapshots
  * (anyone's), Mr. Backupsy's backup copies (the packages in the backup place, Kopia's offsite copies, the partners'), the
  * files Jack Streamer and Ms. Moverelli put onto a pool (Unraid's mover takes them on from there), and what is the user's
- * now (Ms. Dustdevil's storeroom and the pictures she hung, what the Consultant installed, what Mr. Restori put back or
- * aside). Besides, a desk that isn't hired starts nothing on its own (deskHired(), agent/lib/house.php) — the clearing
+ * now (the pictures Ms. Dustdevil hung, what the Consultant installed, what Mr. Restori put back or aside). Ms.
+ * Dustdevil's storerooms go with her (the owner's rule 7: agent/lib/leftovers.php, officeLetGoStoreroomsJob()). Besides, a desk that isn't hired starts nothing on its own (deskHired(), agent/lib/house.php) — the clearing
  * comes on top, it never stands in for that guard.
  *
  * Who clears: the Team Lead (caretakerLetGoTick(), agent/desks/caretaker.php) — at his first tick after the agent's start

@@ -10,7 +10,7 @@
   "greet.6": "Ein Container ohne Bild? So kann man das doch nicht lassen!",
   "greet.7": "Wo Staub ist, bin ich — und Staub ist überall.",
   "fit.yes": "Frau Putzteufel krempelt schon die Ärmel hoch: «Ich kenne jeden Winkel deines Servers — und wo ein Winkel ist, ist auch Staub!»",
-  "fire_note": "Was in ihrer Abstellkammer liegt, bleibt dort, bis du sie leerst — in den Ordnern .UnraidSecretaryOffice-trash auf dem Flash und in appdata. Die Bilder, die sie aufgehängt hat, bleiben auch.",
+  "fire_note": "Alles von ihr geht — auch ihre Abstellkammern, mit allem darin, endgültig.",
   "check.docker": "Docker läuft (Frau Putzteufel vergleicht Templates, Stacks und Ordner mit den Containern)",
   "check.docker_how": "Starte Docker unter ⟦Settings⟧ → ⟦Docker⟧. Ohne Antwort von Docker sähe jedes Template ungenutzt aus — darum ändert sie dann nichts.",
   "check.trash_old": "In Frau Putzteufels Abstellkammer wartet nichts länger als 30 Tage",

@@ -29,8 +29,10 @@ Each desk is one person with one job. Hire only the ones your server needs.
 - Jack Streamer comes only with Ms. Moverelli. Mr. Restori asks to come with Mr. Backupsy.
 - Letting a desk go clears away everything it set up and kept here: its settings, its schedule, its waiting jobs, its
   notes. Hired again, it starts fresh. The one exception: Mr. Backupsy's settings stay — Mr. Restori finds the backups
-  with them. What isn't the desk's stays too: snapshots, the backup copies, what lies on a pool, what is in Ms.
-  Dustdevil's storeroom, what the Consultant installed.
+  with them. What isn't the desk's stays too: snapshots, the backup copies, what lies on a pool, what the Consultant
+  installed.
+- Letting Ms. Dustdevil go deletes her storerooms for good, with everything in them — the same places and checks as
+  the plugin's remove.
 - Letting Ms. Moverelli go puts Unraid's own mover schedule back as it was.
 - Mr. Backupsy's *Let go* can also clear away his packages (into the storeroom) and his local snapshots.
 - Letting Jack Streamer go can bring what he laid out back to the array.
