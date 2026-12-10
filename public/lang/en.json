@@ -209,7 +209,7 @@
   "office.fire": "Let go",
   "office.fire_menu": "Let {name} go…",
   "office.fire_title": "Let {name} go?",
-  "office.fire_text": "{name} leaves the reception and the tabs. Data and settings stay — hired again, they pick up where they left off. The team lead can hire them again.",
+  "office.fire_text": "{name} leaves the reception and the tabs. What they set up and kept here is cleared away — hired again, they start fresh. Snapshots and backup copies stay. The team lead can hire them again.",
   "office.fired": "{name} has been let go.",
   "office.order_change": "Change the order",
   "office.order_change_title": "Choose who comes first at the reception and in the tabs — kept on the server, the same in every browser.",

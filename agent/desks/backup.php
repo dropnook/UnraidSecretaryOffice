@@ -126,6 +126,23 @@ desk('backup', [
     },
     'checks' => fn () => backupChecks(),
     'metrics' => fn (): array => backupMetrics(),
+    // let go (agent/lib/letgo.php): his schedule's line, a start queued for the next minute, his marks in RAM and his
+    // declined proposals go. The engine's folder stays as it is (settings.ini and its records are what Mr. Restori finds
+    // and restores the kept backups by — the owner decides what of it goes), his let-go journals stay (Ms. Dustdevil finds
+    // her storerooms by them), every backup copy stays: the packages, Kopia's offsite copies, the partners'
+    'letgo'   => [
+        'busy'  => fn (): ?string => backupLetGoBusy() ?? (backupLetGoRunning() ? 'backup_letgo_running' : null),
+        'clear' => function (): array {
+            if (backupQueued() === null) {
+                return [];
+            }
+            @touch(RUN_DIR . '/backup-queued.cancel');
+            @unlink(RUN_DIR . '/' . BACKUP_QUEUE_FILE);
+            return ['the start queued for the next minute'];
+        },
+        'files' => fn (): array => [DATA_DIR . '/backup/declined.json',
+            ...array_map(fn (string $f): string => RUN_DIR . "/$f", ['backup-silent.json', BACKUP_PARTNER_RATE_FILE, 'backup-upload.json', 'backup-rough.json'])],
+    ],
 ]);
 
 /**

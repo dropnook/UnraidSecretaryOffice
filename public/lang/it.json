@@ -209,7 +209,7 @@
   "office.fire": "Licenzia",
   "office.fire_menu": "Licenzia {name}…",
   "office.fire_title": "Licenziare {name}?",
-  "office.fire_text": "{name} sparisce dalla reception e dalle schede. Dati e impostazioni restano — chi viene riassunto riprende da dove aveva lasciato. Puoi riassumere dal capoufficio.",
+  "office.fire_text": "{name} sparisce dalla reception e dalle schede. Ciò che ha impostato e conservato qui viene tolto — chi viene riassunto ricomincia da capo. Snapshot e copie di backup restano. Puoi riassumere dal capoufficio.",
   "office.fired": "{name} non lavora più qui.",
   "office.order_change": "Cambia l'ordine",
   "office.order_change_title": "Scegli chi viene prima alla reception e nelle schede — salvato sul server, uguale in ogni browser.",

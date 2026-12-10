@@ -98,7 +98,37 @@ function officeMigrateSteps(): array
         // Only for the office's own data folder: the .cfg is the flash's (a test's folder never reaches it)
         ['id' => 'menu-name', 'version' => '1.96.1', 'run' => fn (string $dir, string $to): string
             => $dir === DATA_DIR ? officeMigrateMenuName() : 'not the office\'s data folder — the plugin .cfg left alone'],
+        // a desk let go before this version kept its settings, schedule and marks (and its schedule still started runs:
+        // forum 2026-12-10). Letting go clears a desk away now (agent/lib/letgo.php) — the desks let go before, once, with
+        // the same rules. Deleting on purpose (the owner's decision): hired again, a desk starts fresh
+        ['id' => 'letgo-clear', 'version' => '1.99.7', 'run' => fn (string $dir, string $to): string => officeMigrateLetGo($dir)],
     ];
+}
+
+/**
+ * Step `letgo-clear` (1.99.7): every desk that isn't hired cleared away as a let-go does now (letGoSweep(): only on a staff
+ * list read cleanly; never the Team Lead, a desk in training or one at work — that one at the Team Lead's next sweep).
+ * No staff list at all: nobody was ever hired here — nothing to clear. One that can't be read cleanly: nothing touched,
+ * the step tried again at the next start (it throws). Only for the office's own data folder. What it cleared, for the log.
+ */
+function officeMigrateLetGo(string $dir, ?callable $sweep = null): string
+{
+    if ($dir !== DATA_DIR) {
+        return 'not the office\'s data folder — nothing cleared away';
+    }
+    $staff = $GLOBALS['agentStaffFile'] ?? "$dir/office/staff.json";
+    if (@lstat($staff) === false) {
+        return 'no staff list — nobody was let go here';
+    }
+    $said = [];
+    $r = ($sweep ?? 'letGoSweep')(['staff' => $staff, 'log' => function (string $line) use (&$said): void { $said[] = $line; logLine($line); }]);
+    if ($r === null) {
+        throw new RuntimeException('the staff list can\'t be read cleanly — nothing cleared away, tried again at the next start');
+    }
+    $done = array_keys(array_filter($r, fn (array $x): bool => $x['cleared'] !== []));
+    $busy = array_keys(array_filter($r, fn (array $x): bool => $x['busy'] !== null));
+    return ($done ? 'cleared away: ' . implode(', ', $done) : 'nothing left by a desk let go')
+        . ($busy ? ' — at work, cleared at the Team Lead\'s sweep: ' . implode(', ', $busy) : '');
 }
 
 /**

@@ -8,7 +8,7 @@
   "greet.4": "¡Las doce en punto y sereno!",
   "greet.5": "Yo vigilo. Tú duermes.",
   "fit.yes": "A todo servidor le viene bien una guardia de noche. En su primera comprobación anota lo que hay — desde entonces le es conocido.",
-  "fire_note": "No queda nada en marcha: deja de comprobar, su libro de guardia se queda. Si lo vuelves a contratar, aprende de nuevo lo que hay.",
+  "fire_note": "No queda nada en marcha: deja de comprobar, su libro de guardia y sus ajustes se retiran. Si lo vuelves a contratar, aprende de nuevo lo que hay.",
   "bubble.loading": "Enciendo el farol …",
   "bubble.first": "Mi primera ronda todavía está por llegar. Después anoto lo que es normal.",
   "bubble.quiet": "Todo tranquilo. Última ronda {when}.",

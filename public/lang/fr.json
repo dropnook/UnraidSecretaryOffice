@@ -209,7 +209,7 @@
   "office.fire": "Renvoyer",
   "office.fire_menu": "Renvoyer {name}…",
   "office.fire_title": "Renvoyer {name} ?",
-  "office.fire_text": "{name} quitte l'accueil et les onglets. Les données et les réglages restent — réembauché, on reprend là où on s'était arrêté. Le chef d'équipe peut réembaucher.",
+  "office.fire_text": "{name} quitte l'accueil et les onglets. Ce qui a été réglé et gardé ici est rangé — réembauché, on recommence à zéro. Les snapshots et les copies de sauvegarde restent. Le chef d'équipe peut réembaucher.",
   "office.fired": "{name} a été renvoyé(e).",
   "office.order_change": "Changer l'ordre",
   "office.order_change_title": "Choisis qui vient en premier à l'accueil et dans les onglets — enregistré sur le serveur, le même dans chaque navigateur.",

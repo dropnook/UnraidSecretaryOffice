@@ -7382,7 +7382,7 @@ function letGoLines(j) {
     if (sn.unknown) out.push(['role', T('letgo.snaps_unknown', { n: Number(sn.unknown) })]);
   } else out.push(['', T('letgo.snaps_none')]);
   if (sn.held || sn.asleep) out.push(['role', T('letgo.snaps_kept', { n: (sn.held || 0) + (sn.asleep || 0) })]);
-  // (his schedule stays — while he isn't hired it starts nothing, so no warning about new packages: letgo.stays says it)
+  // (his schedule goes once he is let go — agent/lib/letgo.php — so no warning about new packages: letgo.stays says it)
   out.push(['role', T('letgo.not_others')], ['role', T('letgo.stays')], ['callout', T('letgo.remote')]);
   return out;
 }

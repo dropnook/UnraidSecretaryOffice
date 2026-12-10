@@ -30,6 +30,7 @@ declare(strict_types=1);
 
 const JACK_LETGO_NOTE  = 'office-letgo.json';
 const JACK_LETGO_JOBS  = ['embycache', 'gather'];
+const JACK_LETGO_RELEASE_MAX = 6 * 3600;     // a release not ended after this long (atd lost it, a reboot): the clearing goes on
 
 /**
  * Where the let-go reads and writes, and what it asks — the tests put stand-ins into $GLOBALS['jackLetGoHost']: cron (the
@@ -186,7 +187,8 @@ function jackLetGo(array $r): array
         $rel = jackLetGoRelease($h, $running);
     }
     // the note for his page when he is hired again — an earlier one not yet shown stays when nothing was on this time
-    if ($off || jackLetGoNote($h['dir']) === null) {
+    // (a release started is always noted: the clearing away waits for it — jackLetGoReleasePending())
+    if ($off || $rel !== null || jackLetGoNote($h['dir']) === null) {
         jackLetGoNoteWrite($h['dir'], ['time' => time(), 'at' => time(), 'was' => $was, 'off' => $off, 'left' => $left,
                                         'release' => $rel === null ? null : ['started' => $rel['started'], 'why' => $rel['error']['key'] ?? null], 'shown' => false]);
     }
@@ -221,6 +223,28 @@ function jackLetGoRelease(array $h, ?string $running): array
                           'why' => $p->key] + ($p->key === 'jack_release_watching' ? ['who' => $p->params['who'] ?? []] : []), $h['dir']);
         }
         return ['started' => false, 'error' => $error];
+    }
+}
+
+/**
+ * His let-go's release handed to atd and not ended yet (the note says started, not done, within JACK_LETGO_RELEASE_MAX):
+ * the clearing away waits for it (agent/lib/letgo.php) — the release reads his settings and his list
+ */
+function jackLetGoReleasePending(?string $dir = null, ?int $now = null): bool
+{
+    $n = readJson(($dir ?? JACK_DATA) . '/' . JACK_LETGO_NOTE);
+    return ($n['release']['started'] ?? null) === true && empty($n['release']['done'])
+        && ($now ?? time()) - (int) ($n['time'] ?? 0) < JACK_LETGO_RELEASE_MAX;
+}
+
+/** The release (`job embycache release --letgo`) ended, however: the note says so — the clearing away may go on */
+function jackLetGoReleaseDone(?string $dir = null): void
+{
+    $file = ($dir ?? JACK_DATA) . '/' . JACK_LETGO_NOTE;
+    $n = readJson($file);
+    if (is_array($n) && is_array($n['release'] ?? null) && empty($n['release']['done'])) {
+        $n['release']['done'] = true;
+        jackLetGoNoteWrite($dir ?? JACK_DATA, $n);
     }
 }
 

@@ -1461,11 +1461,16 @@ the last 60 history lines only for a source the file has none for. **The file
   reads RAM and flash only. Tickets never send or receive and are never in pairs.json. The .plg remove takes the lines and
   `partners/` out; copies stay.
 * **Pictures:** each desk has `avatar.svg` (64×64, flat); **never an emoji where a drawing exists**.
-* **Staff:** a fresh office has only the Team Lead; every desk declares `'fit'`. Firing hides a desk — data and what it set up
-  stay. **Unhired desks get no write actions** (web side and agent, `testAgentHired`) **and start nothing on their own**: every
-  scheduled start and every look or launch from a tick asks `deskHired()` first (a schedule's line left behind starts nothing,
-  one log line, no history entry, no notification — `testLetGoStartsNothing`); the schedule itself stays. Safety work stays
-  on regardless (Fanboy's give-back, the drill's sweeper, the backup engine's recover/unmount at the array's start/stop). Tips: a share to helmi1987, beyond the
+* **Staff:** a fresh office has only the Team Lead; every desk declares `'fit'`. **Letting a desk go clears it away**
+  (agent/lib/letgo.php, the owner 2026-12-10): its schedule's lines, settings, marks and state go — its `'letgo'` part
+  (`busy`, `clear`, `files`) says what; the Team Lead sweeps at his first look and whenever staff.json changes, the
+  migration step `letgo-clear` once for desks let go before; only on a staff list read cleanly, never the Team Lead or a
+  desk in training, a desk at work later (`testLetGoClears`). What stays: snapshots, Mr. Backupsy's backup copies and his
+  engine's folder (what restores them), files on a pool, Ms. Dustdevil's storeroom, what the Consultant installed, Mr.
+  Restori's journals. **Unhired desks get no write actions** (web side and agent, `testAgentHired`) **and start nothing on
+  their own**: every scheduled start and every look or launch from a tick asks `deskHired()` first (one log line, no history
+  entry, no notification — `testLetGoStartsNothing`). Safety work stays on regardless (Fanboy's give-back, the drill's
+  sweeper, the backup engine's recover/unmount at the array's start/stop). Tips: a share to helmi1987, beyond the
   work's cost to animal shelters.
 * **Supporter key** (`src/supporter.php`): **nothing ever locked** — it only silences reminders. The GUID never leaves the
   server; the page never gets a key; one ask 7 days after first seen, **never a modal**; claims by the agent, never the browser;

@@ -8,7 +8,7 @@
   "greet.4": "Oyez, oyez …",
   "greet.5": "Je veille. Tu dors.",
   "fit.yes": "Tout serveur a besoin d'une veille la nuit. À sa première vérification, il note ce qui est là — c'est alors connu.",
-  "fire_note": "Rien ne continue de tourner : il ne vérifie plus, sa main courante reste. Si tu le réembauches, il réapprend ce qui est là.",
+  "fire_note": "Rien ne continue de tourner : il ne vérifie plus, sa main courante et ses réglages sont rangés. Si tu le réembauches, il réapprend ce qui est là.",
   "bubble.loading": "J'allume la lanterne …",
   "bubble.first": "Ma première ronde est encore à venir. Ensuite je note ce qui est normal.",
   "bubble.quiet": "Tout est calme. Dernière ronde {when}.",

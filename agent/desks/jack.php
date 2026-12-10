@@ -152,7 +152,15 @@ desk('jack', [
     ],
     'jobs'    => [
         // `embycache live` (jack-live.php): the fetch of what plays right now — the plugin-update guard's pattern covers it
-        'embycache' => fn (array $args) => ($args[0] ?? '') === 'live' ? jackLiveJob() : jackJob('embycache', $args),
+        'embycache' => function (array $args): int {
+            try {
+                return ($args[0] ?? '') === 'live' ? jackLiveJob() : jackJob('embycache', $args);
+            } finally {
+                if (in_array('--letgo', $args, true)) {
+                    jackLetGoReleaseDone();        // his let-go's release ended, however: the clearing away may go on (agent/lib/letgo.php)
+                }
+            }
+        },
         'gather'    => fn (array $args) => jackJob('gather', $args),
         'jack-structure' => fn (array $args) => jackStructureJob(),   // its part loads after this file on Linux: no constant of it here
         'jack-playing'   => fn (array $args) => jackLiveLookJob(),     // «live»'s look, a child of his tick (jack-live.php)
@@ -164,6 +172,17 @@ desk('jack', [
     ],
     'checks'  => fn () => jackChecks(),
     'metrics' => fn (): array => jackMetrics(),
+    // let go (agent/lib/letgo.php, jack-letgo.php): set up from scratch as his «Set up from scratch» does (jackReset():
+    // settings, gather settings, origin, runs, his list emptied — the file stays, Ms. Moverelli's ini names it), his notes,
+    // logs, «live» memory and gdb's packages on the flash — not while a run of his, a live fetch or his let-go's release goes.
+    // What lies on the pool stays: with his list empty Unraid's mover (or Ms. Moverelli) takes it back like any cache file
+    'letgo'   => [
+        'busy'  => fn (): ?string => jackLetGoRunning() ?? (jackLiveRunning() ? 'live' : (jackLetGoReleasePending() ? 'release' : null)),
+        'clear' => fn (): array => ['his settings and runs (' . count(jackReset(['running' => fn (): bool => false, 'schedule' => fn (string $j) => null])['gone']) . ' files), his list emptied'],
+        'files' => fn (): array => [JACK_DATA . '/' . JACK_LETGO_NOTE, JACK_DATA . '/' . JACK_LIVE_LOG, JACK_DATA . '/' . JACK_LIVE_STATUS, JACK_DATA . '/office-list.json',
+                                    JACK_DATA . '/themes-floor.json', JACK_DATA . '/logs', GATHER_DATA . '/consolidate.log', GATHER_DATA . '/consolidate.log.1', JACK_GDB_FLASH,
+                                    ...array_map(fn (string $f): string => RUN_DIR . "/$f", [JACK_LIVE_SEEN, JACK_LIVE_TRIED, JACK_LIVE_ASK])],
+    ],
 ]);
 
 /**

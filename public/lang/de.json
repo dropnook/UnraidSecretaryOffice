@@ -209,7 +209,7 @@
   "office.fire": "Entlassen",
   "office.fire_menu": "{name} entlassen…",
   "office.fire_title": "{name} entlassen?",
-  "office.fire_text": "{name} verschwindet vom Empfang und aus den Reitern. Die Daten und Einstellungen bleiben — wer wieder eingestellt wird, macht dort weiter, wo er aufgehört hat. Wieder einstellen kannst du beim Teamchef.",
+  "office.fire_text": "{name} verschwindet vom Empfang und aus den Reitern. Was hier eingerichtet und aufbewahrt wurde, wird weggeräumt — wer wieder eingestellt wird, fängt neu an. Snapshots und Backup-Kopien bleiben. Wieder einstellen kannst du beim Teamchef.",
   "office.fired": "{name} ist entlassen.",
   "office.order_change": "Reihenfolge ändern",
   "office.order_change_title": "Bestimme, wer am Empfang und in den Reitern zuerst kommt — auf dem Server gespeichert, in jedem Browser gleich.",

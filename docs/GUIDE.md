@@ -27,8 +27,9 @@ Each desk is one person with one job. Hire only the ones your server needs.
 
 - A fresh office has only the Team Lead. He looks at your server and suggests whom to hire.
 - Jack Streamer comes only with Ms. Moverelli. Mr. Restori asks to come with Mr. Backupsy.
-- Letting a desk go keeps its data and settings. While it is gone nothing of it starts on its own, not even on schedule.
-  Hired again, it goes on with its plan — Jack Streamer's and Ms. Moverelli's schedules stay off until you switch them on.
+- Letting a desk go clears away what it set up and kept here: its settings, its schedule, its notes. Hired again, it starts
+  fresh. What stays: snapshots, Mr. Backupsy's backup copies (and his settings, so they can still be restored), what lies
+  on a pool, Ms. Dustdevil's storeroom, and what the Consultant installed.
 - Mr. Backupsy's *Let go* can also clear away his packages (into the storeroom) and his local snapshots.
 - Letting Jack Streamer go can bring what he laid out back to the array.
 

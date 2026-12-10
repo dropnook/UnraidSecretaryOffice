@@ -228,6 +228,13 @@ desk('advisor', [
         in_array('system', array_column(homeMissing()['missing'], 'share'), true)
             ? [finding('docker_system', 'recommended', false, ['share' => 'system'], '#/caretaker/todo')] : [],
     ),
+    // let go (agent/lib/letgo.php): what he prepared and noted — the forms in RAM, a plugin install's marks, the router
+    // guide seen — not while a plugin install he started goes. What he installed stays (the user's now), his record of
+    // it too: the night watchman reads it so that it doesn't count as foreign (data/advisor/installs.json)
+    'letgo'   => [
+        'busy'  => fn (): ?string => is_file(ADVISOR_JOB . '.json') && !is_file(ADVISOR_JOB . '.done') && advisorPluginManagerBusy() ? 'advisor_plugin_running' : null,
+        'files' => fn (): array => [DATA_DIR . '/advisor/network.json', ADVISOR_PREPARED_DIR, ADVISOR_JOB . '.json', ADVISOR_JOB . '.out', ADVISOR_JOB . '.done', ADVISOR_JOB . '.sh'],
+    ],
 ]);
 
 /** The media server that runs here (Emby, Jellyfin, Plex — by container image or name), or null */
@@ -288,7 +295,9 @@ function advisorScan(): array
             } elseif ($id === 'grafana' && $inspect) {
                 $g = advisorGrafanaInfo($found, $inspect);
                 $x['grafana'] = advisorGrafanaPublic($g);
-                advisorDashboardCurrent($g);
+                if (deskHired('advisor')) {
+                    advisorDashboardCurrent($g);        // only while he works here: his look (at the start, a refresh) of a let-go one writes nothing
+                }
             }
         } elseif (isset($how['template']) && empty($how['later'])) {
             // an old template of that name: not a refusal any more, his card offers it or putting it away (the flash only)
