@@ -57962,9 +57962,18 @@ function testAsidesLetGo(): void
         file_put_contents($path, $c);
     };
     $asked = [];
-    same('asides letgo: the job started, the clearing says so; atd off — nothing for the clearing', [['his set-aside places and journals deleted in the background'],
-        [[PHP_BINARY, OFFICE_DIR . '/agent/agent.php', 'job', 'letgo-asides']], []],
-        [officeAsidesLetGo(function (array $a) use (&$asked): void { $asked[] = $a; }), $asked, officeAsidesLetGo(function (): void { throw new Problem('atd_off'); })]);
+    $ask = function (array $a) use (&$asked): void { $asked[] = $a; };
+    unset($GLOBALS['officeAsidesStarted']);
+    @mkdir($data, 0700, true);
+    file_put_contents("$data/staff.json", '{"hired": {}}');
+    $first = officeAsidesLetGo($ask, "$data/staff.json");
+    $again = officeAsidesLetGo($ask, "$data/staff.json");
+    file_put_contents("$data/staff.json", '{"hired": {"logs": 1}}');
+    $off = officeAsidesLetGo(function (): void { throw new Problem('atd_off'); }, "$data/staff.json");
+    same('asides letgo: the job started, the clearing says so; again for the same staff list (the minute\'s retry for another desk) — not again; atd off — nothing for the clearing',
+        [['his set-aside places and journals deleted in the background'], [[PHP_BINARY, OFFICE_DIR . '/agent/agent.php', 'job', 'letgo-asides']], [], []],
+        [$first, $asked, $again, $off]);
+    unset($GLOBALS['officeAsidesStarted']);
 
     // his set-aside folder on the flash, the dataset his pull put aside (named by his journal) with a snapshot; her storeroom;
     // his journals and records in the data folder beside the office's own and Mr. Backupsy's
@@ -57972,6 +57981,7 @@ function testAsidesLetGo(): void
         $put("$flash/.UnraidSecretaryOffice-restore/20261201-120000/templates-user/my-plex.xml");
         $put("$flash/.UnraidSecretaryOffice-trash/20261201-120000/templates/my-plex.xml");
         $put("$mnt/cache/appdata/.UnraidSecretaryOffice-trash/20261201-120000/x");
+        $put("$mnt/cache/appdata/.UnraidSecretaryOffice-restore/20261201-120000/x");
         $put("$data/restore/20261201-120000-ab12/journal.json", json_encode(['id' => '20261201-120000-ab12', 'aside' => [['from' => "$mnt/cache/Filme",
             'to' => "$mnt/cache/.UnraidSecretaryOffice-restore-20261201-120000-Filme", 'dataset' => 'cache/Filme', 'to_dataset' => 'cache/.UnraidSecretaryOffice-restore-20261201-120000-Filme']]]));
         $put("$data/restore-drill/holds.json", '{}');
@@ -57988,6 +57998,7 @@ function testAsidesLetGo(): void
         return match ($a[0]) {
             'list'    => [0, "cache\ncache/Filme\ncache/.UnraidSecretaryOffice-restore-20261201-120000-Filme\ncache/.UnraidSecretaryOffice-restore-20261130-100000-Serien\n"
                             . "cache/appdata\ncache/appdata/.UnraidSecretaryOffice-trash-20261201-120000-plex\n", ''],
+            'get'     => is_file("$tmp/nosay") ? [1, '', 'zfs: no answer'] : [0, '', ''],
             'destroy' => is_file("$tmp/refuse") ? [1, '', 'dataset is busy'] : [0, '', ''],
             default   => [0, '', ''],
         };
@@ -58004,17 +58015,30 @@ function testAsidesLetGo(): void
     officeLetGoAsidesJob(['hired' => fn (): bool => false] + $o);
     same('asides letgo: a dataset that couldn\'t go — his journals kept, said', [true, true],
         [is_file("$data/restore/20261201-120000-ab12/journal.json"), str_contains(implode("\n", $lines), 'his journals kept (they name them)')]);
+    unlink("$tmp/refuse");
+    $lines = [];
+    touch("$tmp/nosay");
+    $calls = [];
+    officeLetGoAsidesJob(['hired' => fn (): bool => false] + $o);
+    unlink("$tmp/nosay");
+    same('asides letgo: zfs couldn\'t say whether it was received — not destroyed, his journals kept, said', [[], true, true],
+        [array_values(preg_grep('/^destroy/', $calls)), is_file("$data/restore/20261201-120000-ab12/journal.json"),
+         str_contains(implode("\n", $lines), 'zfs could not say for: cache/.UnraidSecretaryOffice-restore-20261201-120000-Filme; his journals kept')]);
+    $lines = [];
+    $asks = 0;
+    officeLetGoAsidesJob(['hired' => function () use (&$asks): bool { return $asks++ > 0; }] + $o);
+    same('asides letgo: hired again while it ran — his journals kept, said', [true, true],
+        [is_file("$data/restore/20261201-120000-ab12/journal.json"), str_contains(implode("\n", $lines), 'his journals kept: hired again meanwhile')]);
 
     // the job: his places gone — the flash's folder, the dataset his journal names (with its snapshots: -r); one his journals
     // don't name stays (a copy, a replica); her storerooms stay; then his journals and records, never anyone else's
     $plant();
     $lines = [];
     $calls = [];
-    unlink("$tmp/refuse");
     $rc = officeLetGoAsidesJob(['hired' => fn (): bool => false] + $o);
-    same('asides letgo: his set-aside places gone, her storerooms stay', [0, false, true, true],
+    same('asides letgo: his set-aside places gone, her storerooms stay; the shares\' tops never walked (he puts nothing there — the remove looks)', [0, false, true, true, true],
         [$rc, file_exists("$flash/.UnraidSecretaryOffice-restore"), is_file("$flash/.UnraidSecretaryOffice-trash/20261201-120000/templates/my-plex.xml"),
-         is_file("$mnt/cache/appdata/.UnraidSecretaryOffice-trash/20261201-120000/x")]);
+         is_file("$mnt/cache/appdata/.UnraidSecretaryOffice-trash/20261201-120000/x"), is_file("$mnt/cache/appdata/.UnraidSecretaryOffice-restore/20261201-120000/x")]);
     same('asides letgo: … the dataset his journal names destroyed with its snapshots — never one without a record, never hers',
         ['destroy -r cache/.UnraidSecretaryOffice-restore-20261201-120000-Filme'], array_values(preg_grep('/^destroy/', $calls)));
     same('asides letgo: … then his journals and records gone, the office\'s and Mr. Backupsy\'s stay (his page state is the sweep\'s)',
@@ -58062,10 +58086,10 @@ function testLetGoData(): void
               'mailbox', 'mediacache', 'moverelli', 'office', 'office-update.json', 'office.json', 'partner', 'restore', 'restore-drill', 'restore-drill-job.json',
               'restore-drill.json', 'restore-job.json', 'restore-sizes.json', 'restore-zfs.json', 'restore.json', 'snapshot', 'snapshot-plans-state.json',
               'snapshot-plans.json', 'snapshot.json', 'stack-leftovers', 'stack-rollback-20261004', 'unraid-backup', 'watchman', 'watchman.json',
-              'whereabouts.json.before-1.44.0', '.restore-job.json.0123456789ab.tmp'];
+              'whereabouts.json.before-1.44.0', '.restore-job.json.0123456789ab.tmp', 'logs', 'emby', 'jack', 'snapshot.json.before-1.63.0'];
     @mkdir($data, 0700, true);
     foreach ($names as $n) {
-        str_contains($n, '.') && !in_array($n, ['embycache.before-1.65.0'], true) ? file_put_contents("$data/$n", '{}') : @mkdir("$data/$n", 0700);
+        str_contains($n, '.') && $n !== 'embycache.before-1.65.0' ? file_put_contents("$data/$n", '{}') : @mkdir("$data/$n", 0700);
     }
     @mkdir("$data/mediacache/shadow", 0700, true);
     file_put_contents("$data/mediacache/test-flags.aside-20261121", 'x');
@@ -58082,13 +58106,14 @@ function testLetGoData(): void
         'logs'      => ['logs-tour.json', 'logs-wakes.json.before-1.95.5'],
         'moverelli' => ['moverelli'],
         'restore'   => ['.restore-job.json.0123456789ab.tmp', 'restore', 'restore-drill', 'restore-drill-job.json', 'restore-drill.json', 'restore-job.json', 'restore-sizes.json', 'restore-zfs.json'],
-        'snapshot'  => ['snapshot', 'snapshot-plans-state.json', 'snapshot-plans.json'],
+        'snapshot'  => ['snapshot', 'snapshot-plans-state.json', 'snapshot-plans.json', 'snapshot.json.before-1.63.0'],
         'watchman'  => ['watchman'],
     ], $got);
     $all = array_merge(...array_values($got));
-    same('letgo data: … what no desk\'s is stays: the office\'s, Mr. Backupsy\'s, the owner\'s own folders from before the plugin', [],
+    same('letgo data: … what no desk\'s is stays: the office\'s, Mr. Backupsy\'s, the owner\'s own folders from before the plugin, a word of someone else\'s', [],
         array_values(array_intersect($all, ['agent.json', 'agent.log', 'backup', 'backup.json', 'backup-letgo-job.json', 'caretaker', 'mailbox', 'office', 'office.json',
-            'office-update.json', 'partner', 'unraid-backup', 'stack-leftovers', 'stack-rollback-20261004', 'before-kopia-restore-mapping'])));
+            'office-update.json', 'partner', 'unraid-backup', 'stack-leftovers', 'stack-rollback-20261004', 'before-kopia-restore-mapping', 'logs', 'emby',
+            'jack'])));
     same('letgo data: Mr. Backupsy and the Team Lead have no entries to clear (his exception; the office\'s own)', [[], []], [letGoDataPaths('backup', $data), letGoDataPaths('caretaker', $data)]);
 
     // the sweep with a desk's part: its entries first (a folder whole — its files inside go with it, not named twice), then its
@@ -58115,7 +58140,7 @@ function testLetGoData(): void
     $owner = function (string $name) use ($owners): array {
         $out = [];
         foreach ($owners as $who => $starts) {
-            if (preg_match('/^\.?(?:' . implode('|', array_map(fn ($x) => preg_quote($x, '/'), $starts)) . ')(?:[.-].*)?$/sD', $name)) {
+            if (preg_match(letGoDataRe($starts), $name)) {
                 $out[] = $who;
             }
         }
@@ -58137,9 +58162,8 @@ function testLetGoData(): void
         }
     }
     foreach (array_keys(desks()) as $id) {
-        $o2 = $owner("$id.json");
-        if ($o2 !== [isset(LETGO_DATA[$id]) ? $id : 'kept']) {
-            $bad[] = "$id.json: " . implode('+', $o2);
+        if (array_diff($owner("$id.json"), [$id, 'kept'])) {
+            $bad[] = "$id.json: " . implode('+', $owner("$id.json"));     // a desk's page state: its own (deskFile()), never another's
         }
     }
     check('letgo data: the names found in the code', count($code) > 40, (string) count($code));

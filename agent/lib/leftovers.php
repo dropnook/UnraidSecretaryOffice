@@ -589,8 +589,10 @@ function officeHiddenRecorded(array $places, array $names, string $restore): arr
  *              on the flash, in libvirt.img while it is mounted: removed with all in it, never through a link, never
  *              across a mount (letGoRemove()); a snapshot of the share above may keep its old state — that is the share's
  * $o: names (whose places: default all four; Ms. Dustdevil's let-go only her storerooms' — officeLetGoStoreroomsJob()),
+ * tops (false: not the shares' tops nor beside the projects — Mr. Restori's let-go: he never makes his places there),
  * mnt, flash, libvirt, compose (the projects' folder), zfs, zpool, bases, mounts, restore (Mr. Restori's journals'
- * folder), recorded (the tests'). {gone: [path], left: [path], unclear: [path]}
+ * folder), recorded (the tests'). {gone: [path], left: [path], unclear: [path], unknown: [pool or dataset zfs couldn't
+ * answer for — among `unclear` too, or not looked at]}
  */
 function officeRemoveHidden(array $o = []): array
 {
@@ -601,7 +603,7 @@ function officeRemoveHidden(array $o = []): array
         return $bin === null ? [127, '', 'no zfs'] : run(array_merge([$bin], $args), 300);
     };
     $names = $o['names'] ?? [OFFICE_STOREROOM, OFFICE_STOREROOM_OLD, OFFICE_ASIDE, OFFICE_ASIDE_OLD];
-    $out = ['gone' => [], 'left' => [], 'unclear' => []];
+    $out = ['gone' => [], 'left' => [], 'unclear' => [], 'unknown' => []];
     // the folders: where Ms. Dustdevil and Mr. Restori make them — the flash and libvirt.img are this server's own; a
     // share's top (and beside the projects) only when its records say it is the office's here: place => [base, share]
     $places = [rtrim((string) ($o['flash'] ?? '/boot/config'), '/') => null];
@@ -610,7 +612,7 @@ function officeRemoveHidden(array $o = []): array
         $places[$libvirt] = null;              // libvirt.img mounted (the VM service runs): else nothing of it to reach
     }
     $tops = [];
-    foreach (glob("$mnt/*", GLOB_ONLYDIR) ?: [] as $base) {
+    foreach (($o['tops'] ?? true) ? glob("$mnt/*", GLOB_ONLYDIR) ?: [] : [] as $base) {
         $name = basename($base);
         if (in_array($name, LEFTOVER_SKIP_TOP, true) || is_link($base) || !in_array($name, $bases, true)) {
             continue;
@@ -624,7 +626,7 @@ function officeRemoveHidden(array $o = []): array
     }
     // beside Compose Manager's projects (clComposeRoot(): its trash is next to that folder) — through a share: on its disks
     $compose = rtrim((string) ($o['compose'] ?? trim((string) (readCfg('/boot/config/plugins/compose.manager/compose.manager.cfg')['PROJECTS_FOLDER'] ?? ''))), '/');
-    if ($compose !== '' && preg_match('#^' . preg_quote($mnt, '#') . '/(user0?|[^/]+)/(([^/]+).*)$#D', dirname($compose), $m) && !str_contains($m[2], '..')) {
+    if ($compose !== '' && ($o['tops'] ?? true) && preg_match('#^' . preg_quote($mnt, '#') . '/(user0?|[^/]+)/(([^/]+).*)$#D', dirname($compose), $m) && !str_contains($m[2], '..')) {
         foreach (in_array($m[1], ['user', 'user0'], true) ? $tops : array_intersect_key($tops, [$m[1] => 1]) as $name => $base) {
             $places["$base/$m[2]"] ??= [$name, $m[3]];
         }
@@ -633,6 +635,7 @@ function officeRemoveHidden(array $o = []): array
     $recorded = $o['recorded'] ?? officeHiddenRecorded(array_keys($places), $names, (string) ($o['restore'] ?? DATA_DIR . '/restore'));
     foreach (array_intersect($o['zpool'] ?? officeZpools(), $bases) as $pool) {
         [$exit, $list] = $zfs(['list', '-H', '-o', 'name', '-r', '-t', 'filesystem,volume', $pool]);
+        $exit === 0 || $out['unknown'][] = $pool;
         $all = $exit === 0 ? array_values(array_filter(explode("\n", trim((string) $list)), fn ($l) => $l !== '')) : [];
         $done = [];
         foreach ($all as $ds) {
@@ -642,8 +645,10 @@ function officeRemoveHidden(array $o = []): array
             }
             $done[] = $ds;
             $inside = array_values(array_filter($all, fn ($d) => str_starts_with($d, "$ds/")));
-            if (!isset($recorded[$ds]) || officeZfsReceived($ds, $inside, $zfs) !== false) {
+            $received = isset($recorded[$ds]) ? officeZfsReceived($ds, $inside, $zfs) : true;
+            if ($received !== false) {
                 $out['unclear'][] = $ds;        // no record of the office's names it here (a copy, a replica: its records name the source), or received
+                $received === null && $out['unknown'][] = $ds;      // zfs couldn't say
                 continue;
             }
             [$e] = $zfs(['destroy', '-r', $ds]);                  // with its snapshots and what is inside it
@@ -730,15 +735,23 @@ function officeLetGoStoreroomsJob(array $o = []): int
  * (`.UnraidSecretaryOffice-restore` on the flash, in libvirt.img, a share's dataset his pull put aside — with its
  * snapshots) deleted by the remove's own code (officeRemoveHidden() with only the set-aside names: Ms. Dustdevil's
  * storerooms are hers), then his journals and records in the data folder (LETGO_DATA: they name the datasets — read
- * first, deleted last). His clearing starts it in the background (atd: it walks the shares and may wake a sleeping disk —
- * his let-go is one click of the owner's) while his journals are still there. What it says for the clearing's log line;
- * atd off: said in the log, nothing started (the next sweep tries again; the remove deletes them all the same).
- * $launch: the tests'.
+ * first, deleted last). His clearing starts it in the background (atd: zfs looks at every pool of Unraid's and may wake a
+ * sleeping one — his let-go is one click of the owner's) while his journals are still there — once per staff list as it
+ * stands in this agent (a sweep again at the agent's next start or the list's next change: the Team Lead's minute retry
+ * for another desk at work doesn't start it anew). What it says for the clearing's log line; atd off: said in the log,
+ * nothing started (the remove deletes them all the same). $launch, $staff: the tests'.
  *
  * @return list<string>
  */
-function officeAsidesLetGo(?callable $launch = null): array
+function officeAsidesLetGo(?callable $launch = null, ?string $staff = null): array
 {
+    $staff ??= $GLOBALS['agentStaffFile'] ?? DATA_DIR . '/office/staff.json';
+    clearstatcache(true, $staff);
+    $st = @stat($staff);
+    $stamp = $st === false ? 'none' : "{$st['ino']}:{$st['mtime']}:{$st['size']}";
+    if (($GLOBALS['officeAsidesStarted'] ?? null) === $stamp) {
+        return [];
+    }
     $args = [PHP_BINARY, OFFICE_DIR . '/agent/agent.php', 'job', 'letgo-asides'];
     try {
         ($launch ?? $GLOBALS['asideLaunch'] ?? fn (array $a) => hostLaunch('letgo-asides', $a))($args);
@@ -746,6 +759,7 @@ function officeAsidesLetGo(?callable $launch = null): array
         logLine('Let go: restore — his set-aside places not deleted: ' . $e->getMessage());
         return [];
     }
+    $GLOBALS['officeAsidesStarted'] = $stamp;
     return ['his set-aside places and journals deleted in the background'];
 }
 
@@ -767,17 +781,25 @@ function officeLetGoLock(string $name, ?string $runDir = null)
     return null;
 }
 
+/** Mr. Restori hired again — or the staff list can't be read cleanly (then nothing of his is touched) */
+function officeAsidesHired(): bool
+{
+    return ($h = letGoStaffHired()) === null || in_array('restore', $h, true);
+}
+
 /**
  * `php agent.php job letgo-asides` (officeAsidesLetGo()): Mr. Restori still let go (hired again, or the staff list
  * unreadable: nothing), his set-aside places deleted for good — read by his journals first (officeHiddenRecorded()) —,
- * then his journals and records (letGoDataPaths('restore')). A place that couldn't be deleted keeps his journals (they
- * name it: the next sweep tries again). One line in the office's log. $o: officeRemoveHidden()'s (the tests'), log,
+ * then his journals and records (letGoDataPaths('restore')). His journals stay while anything they name might still be
+ * there: a place that couldn't be deleted, a pool or dataset zfs couldn't answer for (they name it: the next sweep tries
+ * again), or he was hired again meanwhile. One line in the office's log. $o: officeRemoveHidden()'s (the tests'), log,
  * hired, data (the data folder), run_dir.
  */
 function officeLetGoAsidesJob(array $o = []): int
 {
     $log = $o['log'] ?? 'logLine';
-    if (($o['hired'] ?? fn (): bool => ($h = letGoStaffHired()) === null || in_array('restore', $h, true))()) {
+    $hired = $o['hired'] ?? 'officeAsidesHired';
+    if ($hired()) {
         $log('Let go: restore — his set-aside places not deleted: hired again (or the staff list can\'t be read cleanly)');
         return 0;
     }
@@ -786,11 +808,16 @@ function officeLetGoAsidesJob(array $o = []): int
         return 0;                       // another sweep's job at it
     }
     $data = rtrim((string) ($o['data'] ?? DATA_DIR), '/');
-    $r = officeRemoveHidden(['names' => [OFFICE_ASIDE, OFFICE_ASIDE_OLD], 'restore' => "$data/restore"] + $o);
+    // never the shares' tops: he puts nothing there (the flash, libvirt.img, a pool's dataset)
+    $r = officeRemoveHidden(['names' => [OFFICE_ASIDE, OFFICE_ASIDE_OLD], 'restore' => "$data/restore", 'tops' => false] + $o);
     $said = ['deleted for good: ' . count($r['gone']) . ($r['gone'] ? ' (' . implode(', ', $r['gone']) . ')' : '')];
     $r['unclear'] && $said[] = 'kept, maybe not the office\'s own (a copy, a replica): ' . implode(', ', $r['unclear']);
-    if ($r['left']) {
-        $said[] = 'could not be deleted: ' . implode(', ', $r['left']) . ' — his journals kept (they name them), tried again at the next sweep';
+    $r['left'] && $said[] = 'could not be deleted: ' . implode(', ', $r['left']);
+    $r['unknown'] && $said[] = 'zfs could not say for: ' . implode(', ', $r['unknown']);
+    if ($r['left'] || $r['unknown']) {
+        $said[] = 'his journals kept (they name them), tried again at the next sweep';
+    } elseif (($o['hired'] ?? 'officeAsidesHired')()) {      // asked again: he may be hired again while it ran
+        $said[] = 'his journals kept: hired again meanwhile';
     } else {
         $gone = array_values(array_filter(letGoDataPaths('restore', $data), fn (string $p): bool => letGoRemove($p, [$data])));
         $said[] = 'his journals and records deleted (' . ($gone ? implode(', ', array_map('basename', $gone)) : 'none there') . ')';

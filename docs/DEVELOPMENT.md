@@ -1472,7 +1472,8 @@ the last 60 history lines only for a source the file has none for. **The file
   Dustdevil's let-go deletes her storerooms for good (rule 7: `officeLetGoStoreroomsJob()`, the remove's
   `officeRemoveHidden()` with the storerooms' names only, in the background); Mr. Restori's deletes his set-aside places
   the same way (`officeLetGoAsidesJob()`: the set-aside names only, read from his journals first, then the journals and
-  his records — kept while a place couldn't go). Jack Streamer's whole folder goes, his list too: Ms. Moverelli's real run
+  his records — kept while a place couldn't go or zfs couldn't say, or he was hired again; never the shares' tops, once per
+  staff list in an agent). Jack Streamer's whole folder goes, his list too: Ms. Moverelli's real run
   takes a list of his that is gone as empty while he isn't hired or set up (`CUSTOMMOVER_EXCLUDES_GONE_OK`). What isn't
   the desk's stays: snapshots, the backup copies, files on a pool, what the Consultant installed; the night watchman
   without Ms. Snapshotini's or the Consultant's record knows of nothing of theirs. A let-go's leftover sweep may wake a sleeping disk (one click of the owner's). **Unhired desks get no write actions** (web side and agent, `testAgentHired`) **and start nothing on

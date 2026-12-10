@@ -46,13 +46,16 @@ const LETGO_FLASH = '/boot/config/plugins/' . OFFICE_PLUGIN;
 /*
  * Each desk's own entries in the data folder (1.99.7, the owner: nothing of a let-go desk stays there — its folders whole,
  * its files at the top, the migration steps' copies <name>.before-<version> and the asides <name>.aside-<time>, locks,
- * empty folders): the first part of every top-level name that is the desk's (an entry is NAME, NAME.<anything> or
- * NAME-<anything>, a writeAtomic() temporary file .NAME… too) — the same way the .plg's remove knows the office's names.
- * Read from the code (testLetGoData: every name the code writes there has its owner here or in LETGO_DATA_KEPT):
+ * empty folders), by the names the office gives them: an entry NAME is NAME itself, NAME.<anything> or NAME-<anything>;
+ * one ending in «-» or «.» is a start only (logs- : every logs-<…>); a writeAtomic() temporary file .NAME… too; and every
+ * desk's <id>.json.<anything> (its page state's copies). Exact enough that a word of someone else's (a folder «logs»,
+ * «emby») is never one of them. Read from the code (testLetGoData: every name the code writes there has exactly one
+ * owner, here or in LETGO_DATA_KEPT):
  *   advisor    advisor/ (network.json, installs.json)
  *   cleanup    cleanup/, cleanup-where*.json, cleanup-map/, cleanup-space*.json(l); whereabouts*.json (her files up to 1.30)
  *   fanboy     fanboy/
- *   jack       mediacache/, gather/; his folder and page state before 1.65 / 1.63 (embycache, emby.json, emby-update.json)
+ *   jack       mediacache/, gather/; his folder and page state before 1.65 / 1.63 (embycache/ and its copies, emby.json*,
+ *              emby-update.json)
  *   logs       logs-*.json (her rules, filters, tour, schedule; logs-wakes.json up to 1.95)
  *   moverelli  moverelli/
  *   restore    restore/ (his journals), restore-drill/, restore-*.json — by his own job after his set-aside places
@@ -64,10 +67,10 @@ const LETGO_FLASH = '/boot/config/plugins/' . OFFICE_PLUGIN;
  */
 const LETGO_DATA = [
     'advisor'   => ['advisor'],
-    'cleanup'   => ['cleanup', 'whereabouts'],
+    'cleanup'   => ['cleanup', 'whereabouts.json', 'whereabouts-sizes.json'],
     'fanboy'    => ['fanboy'],
-    'jack'      => ['mediacache', 'gather', 'embycache', 'emby', 'jack'],
-    'logs'      => ['logs'],
+    'jack'      => ['mediacache', 'gather', 'embycache', 'emby.json', 'emby-update.json'],
+    'logs'      => ['logs-'],
     'moverelli' => ['moverelli'],
     'restore'   => ['restore'],
     'snapshot'  => ['snapshot'],
@@ -77,21 +80,26 @@ const LETGO_DATA = [
 // marker) and Mr. Backupsy's exception (the engine's folder, his let-go journals and record, his page state)
 const LETGO_DATA_KEPT = ['agent', 'office', 'caretaker', 'mailbox', 'partner', 'unraid-backup', 'backup'];
 
+/** The pattern of top-level names $starts give (LETGO_DATA's rule above) */
+function letGoDataRe(array $starts): string
+{
+    $alt = array_map(fn (string $s): string => preg_quote($s, '/') . (preg_match('/[.-]$/D', $s) ? '.+' : '(?:[.-].*)?'), $starts);
+    return '/^\.?(?:' . implode('|', $alt) . ')$/sD';
+}
+
 /**
- * Desk $id's entries in the data folder ($dir; the tests') by LETGO_DATA — its page state (<id>.json) left out (deskFile():
- * letGoClear() removes it without a word). Only what is there; never a name another desk's or the office's list holds
- * by a longer start (none does: testLetGoData).
+ * Desk $id's entries in the data folder ($dir; the tests') by LETGO_DATA and its page state's copies (none for a desk
+ * LETGO_DATA doesn't name) — its page state (<id>.json) itself left out (deskFile(): letGoClear() removes it without a word). Only what is there.
  *
  * @return list<string>
  */
 function letGoDataPaths(string $id, ?string $dir = null): array
 {
     $dir = rtrim($dir ?? DATA_DIR, '/');
-    $starts = LETGO_DATA[$id] ?? [];
-    if (!$starts) {
-        return [];
+    if (!isset(LETGO_DATA[$id])) {
+        return [];                      // Mr. Backupsy's exception, the Team Lead
     }
-    $re = '/^\.?(?:' . implode('|', array_map(fn (string $s): string => preg_quote($s, '/'), $starts)) . ')(?:[.-].*)?$/sD';
+    $re = letGoDataRe([...LETGO_DATA[$id], "$id.json."]);
     $out = [];
     foreach (@scandir($dir) ?: [] as $name) {
         if ($name !== '.' && $name !== '..' && $name !== "$id.json" && preg_match($re, $name)) {
