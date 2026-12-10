@@ -189,7 +189,7 @@ desk('jack', [
             return $swept;
         },
         'files' => fn (): array => [JACK_GDB_FLASH, RUN_DIR . '/' . JACK_LIVE_SEEN, RUN_DIR . '/' . JACK_LIVE_TRIED, RUN_DIR . '/' . JACK_LIVE_ASK,
-                                    RUN_DIR . '/' . JACK_LIVE_RUN, RUN_DIR . '/' . JACK_LIVE_STOP, RUN_DIR . '/' . JACK_STRUCTURE_RUN, RUN_DIR . '/jack-live-status.json',
+                                    RUN_DIR . '/' . JACK_LIVE_RUN, RUN_DIR . '/' . JACK_LIVE_STOP, jackStructureRunFile(), RUN_DIR . '/jack-live-status.json',
                                     ...array_values(jackProgressPaths())],
     ],
 ]);

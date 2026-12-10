@@ -34,7 +34,8 @@ declare(strict_types=1);
  *     something to clear.
  *
  * A desk's part (desk(…, ['letgo' => […]])): busy (): ?string — why not now; clear (): list<string> — what it cleared;
- * files (): list<string> — paths that go (files or folders); data: false — its LETGO_DATA entries left to its own job.
+ * files (): list<string> — paths that go (files or folders); data: false — its LETGO_DATA entries left to its own job;
+ * data: list<string> — its entries' names, for a desk LETGO_DATA doesn't name (the same rule).
  * All optional.
  */
 
@@ -53,7 +54,6 @@ const LETGO_FLASH = '/boot/config/plugins/' . OFFICE_PLUGIN;
  * owner, here or in LETGO_DATA_KEPT):
  *   advisor    advisor/ (network.json, installs.json)
  *   cleanup    cleanup/, cleanup-where*.json, cleanup-map/, cleanup-space*.json(l); whereabouts*.json (her files up to 1.30)
- *   fanboy     fanboy/
  *   jack       mediacache/, gather/; his folder and page state before 1.65 / 1.63 (embycache/ and its copies, emby.json*,
  *              emby-update.json)
  *   logs       logs-*.json (her rules, filters, tour, schedule; logs-wakes.json up to 1.95)
@@ -62,13 +62,13 @@ const LETGO_FLASH = '/boot/config/plugins/' . OFFICE_PLUGIN;
  *              (officeLetGoAsidesJob(): the journals name them)
  *   snapshot   snapshot/ (deletes.jsonl), snapshot-plans*.json
  *   watchman   watchman/
- * A desk's page state (<id>.json) is deskFile()'s: removed by letGoClear() without saying it. Mr. Backupsy has none here:
+ * A desk the core never names (a desk of its own, apart) gives its names in its part instead (`data`: a list of them, the
+ * same rule). A desk's page state (<id>.json) is deskFile()'s: removed by letGoClear() without saying it. Mr. Backupsy has none here:
  * his engine's folder, his let-go journals and the let-go's record stay (LETGO_DATA_KEPT) — what of his goes is his part's.
  */
 const LETGO_DATA = [
     'advisor'   => ['advisor'],
     'cleanup'   => ['cleanup', 'whereabouts.json', 'whereabouts-sizes.json'],
-    'fanboy'    => ['fanboy'],
     'jack'      => ['mediacache', 'gather', 'embycache', 'emby.json', 'emby-update.json'],
     'logs'      => ['logs-'],
     'moverelli' => ['moverelli'],
@@ -88,18 +88,20 @@ function letGoDataRe(array $starts): string
 }
 
 /**
- * Desk $id's entries in the data folder ($dir; the tests') by LETGO_DATA and its page state's copies (none for a desk
- * LETGO_DATA doesn't name) — its page state (<id>.json) itself left out (deskFile(): letGoClear() removes it without a word). Only what is there.
+ * Desk $id's entries in the data folder ($dir; the tests') by LETGO_DATA — or $starts, its part's own names — and its
+ * page state's copies (none for a desk named by neither) — its page state (<id>.json) itself left out (deskFile(): letGoClear() removes it without a word). Only what is there.
  *
+ * @param list<string>|null $starts
  * @return list<string>
  */
-function letGoDataPaths(string $id, ?string $dir = null): array
+function letGoDataPaths(string $id, ?string $dir = null, ?array $starts = null): array
 {
     $dir = rtrim($dir ?? DATA_DIR, '/');
-    if (!isset(LETGO_DATA[$id])) {
+    $starts ??= LETGO_DATA[$id] ?? null;
+    if ($starts === null || in_array($id, LETGO_DATA_KEPT, true)) {
         return [];                      // Mr. Backupsy's exception, the Team Lead
     }
-    $re = letGoDataRe([...LETGO_DATA[$id], "$id.json."]);
+    $re = letGoDataRe([...$starts, "$id.json."]);
     $out = [];
     foreach (@scandir($dir) ?: [] as $name) {
         if ($name !== '.' && $name !== '..' && $name !== "$id.json" && preg_match($re, $name)) {
@@ -213,7 +215,8 @@ function letGoClear(string $id, array $o = []): array
     $marks = array_merge(...array_map(fn (string $job): array => [RUN_DIR . "/job-$job.minute", RUN_DIR . "/missed-$job"], LETGO_CRON_JOBS[$id] ?? []));
     // its entries in the data folder first (LETGO_DATA: folders whole — what of its files lies inside goes with them),
     // unless its own job takes them (`data` false: Mr. Restori's journals name his set-aside places — read first)
-    $data = ($part['data'] ?? true) !== false ? letGoDataPaths($id, $o['data'] ?? null) : [];
+    $own = $part['data'] ?? true;
+    $data = $own !== false ? letGoDataPaths($id, $o['data'] ?? null, is_array($own) ? array_values(array_filter($own, 'is_string')) : null) : [];
     foreach (array_merge($data, isset($part['files']) ? ($part['files'])() : [], $marks) as $path) {
         if (is_string($path) && letGoRemove($path, $o['roots'] ?? null)) {
             $cleared[] = letGoShow($path);

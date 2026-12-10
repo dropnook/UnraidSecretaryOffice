@@ -58093,9 +58093,15 @@ function testLetGoData(): void
     }
     @mkdir("$data/mediacache/shadow", 0700, true);
     file_put_contents("$data/mediacache/test-flags.aside-20261121", 'x');
+    // the names: LETGO_DATA's, or a desk's own in its part (`data` a list: a desk the core never names)
+    $starts = LETGO_DATA;
+    foreach (desks() as $id => $d) {
+        is_array($d['letgo']['data'] ?? null) && $starts[$id] = $d['letgo']['data'];
+    }
+    ksort($starts);
     $got = [];
-    foreach (array_keys(LETGO_DATA) as $id) {
-        $got[$id] = array_map('basename', letGoDataPaths($id, $data));
+    foreach ($starts as $id => $st) {
+        $got[$id] = array_map('basename', letGoDataPaths($id, $data, $st));
         sort($got[$id]);
     }
     same('letgo data: each desk\'s entries — its folders, its files, the updates\' copies, a temporary file; never its page state, never another\'s', [
@@ -58136,7 +58142,7 @@ function testLetGoData(): void
 
     // every name the code writes into the data folder (testDataKnown's look) has exactly one owner: a desk's LETGO_DATA or
     // the office's / Mr. Backupsy's (LETGO_DATA_KEPT); a desk's page state its own
-    $owners = ['kept' => LETGO_DATA_KEPT] + LETGO_DATA;
+    $owners = ['kept' => LETGO_DATA_KEPT] + $starts;
     $owner = function (string $name) use ($owners): array {
         $out = [];
         foreach ($owners as $who => $starts) {
@@ -58168,7 +58174,7 @@ function testLetGoData(): void
     }
     check('letgo data: the names found in the code', count($code) > 40, (string) count($code));
     same('letgo data: every name the office writes into its data folder has exactly one owner — a desk\'s or the office\'s', [], $bad);
-    same('letgo data: every desk but the Team Lead and Mr. Backupsy has its entries', [], array_values(array_diff(array_keys(desks()), array_keys(LETGO_DATA), ['caretaker', 'backup'])));
+    same('letgo data: every desk but the Team Lead and Mr. Backupsy has its entries', [], array_values(array_diff(array_keys(desks()), array_keys($starts), ['caretaker', 'backup'])));
     hardeningRm($tmp);
 }
 

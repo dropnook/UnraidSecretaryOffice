@@ -130,7 +130,8 @@ desk('fanboy', [
             fanboyGuardCron(false);
             return ['his guard\'s cron line'];
         },
-        'files' => fn (): array => [FANBOY_DIR, fanboyMirrorFlashFile(), FANBOY_HANDBACK_FLASH],
+        'files' => fn (): array => [fanboyMirrorFlashFile(), FANBOY_HANDBACK_FLASH],
+        'data'  => [basename(FANBOY_DIR)],     // his folder and what else carries his name there (agent/lib/letgo.php; the core never names him)
     ],
 ]);
 
