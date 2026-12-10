@@ -376,11 +376,33 @@ state_in_downgrade() { plugin_install IN-DOWNGRADE "${1:-previous}"; }
 undo_in_downgrade() { office_back IN-DOWNGRADE; }
 
 # IN-UPDATE-OLD [1.60] — v1.60.0 installed with its own data folder (the fixture); the flow updates to the tree
+# The office's cron file is the flash's, not the fixture's: the base's lines of desks the fixture's office never hired
+# (Ms. Moverelli was in training in 1.60, Jack Streamer not hired there) go — such an office never had them, and since
+# 1.99.7 the update's step letgo-clear rightly clears them (2026-12-10: INV-SETTINGS red on the base's moverelli line).
+# office_keep has the cron file in its flash tar: the undo puts it back.
 state_in_update_old() {
     local n=${1:-1.60}
     _st_fixture "$n" >/dev/null || { say "needs the data fixture $n (data_fixture_make on USOTest3VM)"; return 2; }
-    plugin_install IN-UPDATE-OLD "v$n.0" && _st_agent_stop && data_fixture IN-UPDATE-OLD "$n" && _st_agent_start || return 1
+    plugin_install IN-UPDATE-OLD "v$n.0" && _st_agent_stop && data_fixture IN-UPDATE-OLD "$n" && _st_cron_fixture && _st_agent_start || return 1
     _st_keep_env IN-UPDATE-OLD FIXTURE="$n"
+}
+# the cron file's job lines of desks the data folder's staff list doesn't hire (agent/lib/letgo.php LETGO_CRON_JOBS; old
+# ids as house.php STAFF_MERGED) taken out, said
+_st_cron_fixture() {
+    local f=$ST_PLG_FLASH/$ST_PLG_NAME.cron hired desk jobs job gone=()
+    [[ -f $f ]] || return 0
+    hired=" $(jq -r '(.hired // {}) | keys | map(if . == "emby" then "jack" elif . == "whereabouts" then "cleanup" else . end) | join(" ")' "$D/office/staff.json" 2>/dev/null) "
+    for desk in backup:backup snapshot:snapshots jack:embycache,gather moverelli:moverelli; do
+        [[ $hired == *" ${desk%%:*} "* ]] && continue
+        jobs=${desk#*:}
+        for job in ${jobs//,/ }; do
+            grep -q "job\.sh $job\( \|\$\)" "$f" || continue
+            sed -i "/job\.sh $job\( \|\$\)/d" "$f" && gone+=("$job")
+        done
+    done
+    ((${#gone[@]})) || return 0
+    /usr/local/sbin/update_cron >/dev/null 2>&1
+    say "IN-UPDATE-OLD: the base's schedules of desks the fixture didn't hire taken out of the cron file: ${gone[*]}"
 }
 undo_in_update_old() { office_back IN-UPDATE-OLD; }
 
