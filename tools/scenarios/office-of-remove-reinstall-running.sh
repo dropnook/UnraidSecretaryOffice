@@ -71,7 +71,10 @@ else
         || cell partner-lines 0 "the partner line gone, but the other lines changed"
 fi
 # the flow put the office of before back — the keys file with it, the throwaway line too: out again as the remove took it
-# (a partner line without its pairing is a «?» on the Team Lead's page)
-[[ ! -L $KEYS ]] && grep -q ' uso-partner:00e0e0e0$' "$KEYS" && sed -i '/ uso-partner:00e0e0e0$/d' "$KEYS"
+# and the Team Lead looks again (the put-back agent's first look saw it: «a partnership 00e0e0e0, from ?» on his page)
+if [[ ! -L $KEYS ]] && grep -q ' uso-partner:00e0e0e0$' "$KEYS"; then
+    sed -i '/ uso-partner:00e0e0e0$/d' "$KEYS"
+    ask caretaker.refresh '{}' 120 >/dev/null
+fi
 check standard
 scenario_end
