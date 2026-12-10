@@ -892,7 +892,7 @@ _of_run() {
 OF_KEYS=/boot/config/ssh/root/authorized_keys
 flow_of_remove_reinstall() {
     _fl_args "$@" || return 1
-    local id=OF-REMOVE-REINSTALL plg=${FL[plg]:-} bad=() fresh=() x known left gone pl others rc
+    local id=OF-REMOVE-REINSTALL plg=${FL[plg]:-} bad=() fresh=() x known left gone pl others rc pkg
     office_keep "$id" || { say "$id: the office could not be kept"; return 1; }
     undo_push office_back "$id"
     if [[ -z $plg ]]; then
@@ -901,6 +901,10 @@ flow_of_remove_reinstall() {
         cp -p /boot/config/plugins/unraid-secretary-office.plg "$plg"
     fi
     known=$(sed -n "s/^known='\(.*\)'\$/\1/p" /boot/config/plugins/unraid-secretary-office.plg | head -1)
+    # the .plg's package as it lies on the flash (this tree's build is nowhere else — _st_build_tree; a release's is
+    # downloaded again): the remove deletes the flash folder, it is laid there again before the install
+    pkg=$OFFICE_FLASH/unraid-secretary-office-$(sed -n 's/^<!ENTITY version *"\([^"]*\)">.*/\1/p' "$plg").txz
+    if [[ -f $pkg ]]; then cp -p "$pkg" "$KEEP/" || return 1; else pkg=; fi
     _of_kept >"$KEEP/of-kept-before.txt"
     say "$id: $(_of_versions), .plg $(basename "$plg"), $(grep -c . "$KEEP/of-kept-before.txt") backup files and snapshots"
     agent_mark_restart
@@ -936,6 +940,7 @@ flow_of_remove_reinstall() {
     _fl_note removed "$(jq -cn --arg l "${bad[*]-}" --argjson p "${pl:-0}" --arg o "$others" '{left: $l, partner_lines: $p, others: $o}')"
     ((${#bad[@]})) && say "$id: after the remove — ${bad[*]}" || say "$id: nothing of the office left after the remove; every backup file and snapshot still there"
     # ---- installed anew: a fresh office
+    if [[ -n $pkg ]]; then mkdir -p "$OFFICE_FLASH" && cp -p "$KEEP/${pkg##*/}" "$pkg" || return 1; fi
     _of_run "plugin install $(printf %q "$plg")" || { say "$id: the install failed"; return 1; }
     agent_wait 300 || { say "$id: no agent at work after the install"; return 1; }
     [[ -f $OFFICE_CFG ]] || fresh+=("no .cfg")
