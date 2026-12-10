@@ -28,16 +28,17 @@ miss=$(for s in $want; do jq -e --arg s "$s" '.done | index($s)' <<<"$m" >/dev/n
 [[ -n $want && -z $miss ]] && jq -e '(.pending | length) == 0' <<<"$m" >/dev/null && cell steps-done 1 "the marker: $m" \
     || cell steps-done 0 "steps missing: ${miss:-?} (this version's: ${want:-unknown}); marker $m"
 agent_log_since update | grep -E 'Data folder|→|[Mm]igrat' | head -20 >"$KEEP/migration.log"; evidence "$KEEP/migration.log" >/dev/null
-# Jack Streamer hired: his data under jack.json. Not hired (the 1.60 fixture: never set up): the step renamed it, and
-# letgo-clear (1.99.7) then cleared his page state away — the renamed file gone, the old one kept as emby.json.before-*
+# Jack Streamer hired: his data under jack.json. Not hired (the 1.60 fixture: never set up): the step renamed it, the old
+# one kept as emby.json.before-*; jack.json is then only his page state, which letgo-clear (1.99.7) clears away and the
+# agent may write again — there or not, both fine (2026-12-10: gone in one run, there in the next)
 if jq -e '(.hired // {}) | has("jack") or has("emby")' "$D/office/staff.json" >/dev/null 2>&1; then
     [[ -f $D/jack.json ]] && cell jack-id 1 "Jack Streamer (hired) has his data under jack.json" \
         || cell jack-id 0 "Jack Streamer is hired, but no jack.json after the update"
 else
     renamed=$(grep -c 'step jack-id .*emby\.json → jack\.json' "$KEEP/migration.log" 2>/dev/null)
     aside=$(compgen -G "$D/emby.json.before-*" | head -1)
-    [[ $renamed -ge 1 && -n $aside && ! -e $D/emby.json && ! -e $D/jack.json ]] \
-        && cell jack-id 1 "emby.json → jack.json by the step, the old one kept as ${aside##*/}; Jack Streamer isn't hired: letgo-clear cleared his page state away" \
+    [[ $renamed -ge 1 && -n $aside && ! -e $D/emby.json ]] \
+        && cell jack-id 1 "emby.json → jack.json by the step, the old one kept as ${aside##*/}; Jack Streamer isn't hired (his page state $( [[ -e $D/jack.json ]] && echo 'written again' || echo 'cleared away'))" \
         || cell jack-id 0 "step jack-id: renamed ${renamed:-0}× in the log, aside ${aside:-missing}, emby.json $( [[ -e $D/emby.json ]] && echo there || echo gone), jack.json $( [[ -e $D/jack.json ]] && echo there || echo gone)"
 fi
 expect_changes '*'                         # the fixture's settings are Tower's: what differs from this server is listed
