@@ -56742,9 +56742,9 @@ function testPlgGuard(): void
     // 1.99.7 (the review): the schedules and waiting jobs go right after the guard — nothing of the office starts while the
     // remove sweeps — and the guard looks once more before the code and the data folder go
     $last = fn (string $what) => strrpos($remove, $what);
-    check('plg remove: the guard first, the schedules deleted (and a let-go\'s sweep ended), agent.sh release, the leftovers swept, the schedules once more, the guard again, the folder, then the data folder\'s own entries (never the folder whole)',
+    check('plg remove: the guard first, the schedules deleted (and a let-go\'s sweep of leftovers or storerooms ended), agent.sh release, the leftovers swept, the schedules once more, the guard again, the folder, then the data folder\'s own entries (never the folder whole)',
         $at('pgrep -f "$jobs"') !== false && $at('pgrep -f "$jobs"') < $at('rm -f "$flash/$name.cron" "$flash/$name.cron".removed-*')
-        && $at('rm -f "$flash/$name.cron" "$flash/$name.cron".removed-*') < $at('job letgo-leftovers') && $at('job letgo-leftovers') < $at("\nschedules_off\n")
+        && $at('rm -f "$flash/$name.cron" "$flash/$name.cron".removed-*') < $at('job letgo-(leftovers|storerooms)') && $at('job letgo-(leftovers|storerooms)') < $at("\nschedules_off\n")
         && $at("\nschedules_off\n") < $at('bash "$dir/scripts/agent.sh" release') && $at('bash "$dir/scripts/agent.sh" release') < $at('job remove-leftovers')
         && $at('job remove-leftovers') < $last("\nschedules_off\n") && $at("\nschedules_off\n") !== $last("\nschedules_off\n")
         && $last("\nschedules_off\n") < $last('if pgrep -f "$jobs"') && $at('if pgrep -f "$jobs"') !== $last('if pgrep -f "$jobs"')
