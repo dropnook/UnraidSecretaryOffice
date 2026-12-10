@@ -27,14 +27,14 @@
   },
   "check.snap_only": "No share is empty while its snapshots still hold space",
   "check.snap_only_how": {
-    "one": "The share {shares} is empty here, but its snapshots still hold {size} — the old files stay on the pool until they go. They go by their plan's or the backup's retention, or by hand at Ms. Snapshotini. I delete nothing myself.",
-    "other": "{n} shares are empty here, but their snapshots still hold {size}: {shares}. The old files stay on the pool until those snapshots go — by their plan's or the backup's retention, or by hand at Ms. Snapshotini. I delete nothing myself."
+    "one": "The share {shares} is empty here, but its snapshots still hold {size} — the old files stay on the pool as long as these snapshots are there; Ms. Snapshotini shows them. I delete nothing myself.",
+    "other": "{n} shares are empty here, but their snapshots still hold {size}: {shares}. The old files stay on the pool as long as these snapshots are there; Ms. Snapshotini shows them. I delete nothing myself."
   },
   "check.snap_only_link": "Show at Ms. Snapshotini",
   "check.snap_kept": {"one": "{shares}: empty dataset kept by its snapshots", "other": "{n} empty datasets kept by their snapshots"},
   "check.snap_kept_how": {
-    "one": "The share {shares} is empty, but its dataset stays because snapshots hold it — Ms. Moverelli's run can't take it away while they are there. If you don't need them, delete them at Ms. Snapshotini; Ms. Moverelli then removes the empty dataset at her next run. Leaving it is fine too: an empty dataset may be wanted.",
-    "other": "{n} shares are empty, but their datasets stay because snapshots hold them: {shares}. Ms. Moverelli's run can't take them away while they are there. If you don't need them, delete them at Ms. Snapshotini; Ms. Moverelli then removes the empty datasets at her next run. Leaving them is fine too: an empty dataset may be wanted."
+    "one": "The share {shares} is empty, but snapshots keep its dataset. Don't need them? Delete them at Ms. Snapshotini. Leaving it is fine too: an empty dataset may be wanted.",
+    "other": "{n} shares are empty, but snapshots keep their datasets: {shares}. Don't need them? Delete them at Ms. Snapshotini. Leaving them is fine too: an empty dataset may be wanted."
   },
   "check.snap_kept_link": "Show at Ms. Snapshotini",
   "scan": "Tour",
@@ -525,7 +525,7 @@
   },
   "remove.volumes": {"one": "{names}: a volume of another driver or mounted from elsewhere (NFS, CIFS …) — I can't copy it, so removing it is for good.", "other": "{names}: {n} volumes of another driver or mounted from elsewhere (NFS, CIFS …) — I can't copy them, so removing them is for good."},
   "remove.images": "Images can be pulled again when you need them.",
-  "remove.drill": "What a drill left goes through Mr. Restori's own sweeper — only exactly his drill's things.",
+  "remove.drill": "What a drill left: removing it goes through Mr. Restori's own sweeper.",
   "remove.go": "Remove for good",
   "remove.done": {
     "one": "Removed.",
@@ -632,7 +632,7 @@
   "dl.name_kopia_dump": "{name} (in RAM)",
   "dl.of": "from a drill {when}",
   "dl.drill": "Drill",
-  "dl.text": "Mr. Restori's drill was interrupted before it could clear this away; his sweeper takes it at the next agent start (or within the hour while he is hired). Removing is for good — it holds nothing of yours.",
+  "dl.text": "An interrupted drill of Mr. Restori's left this; his own sweeper removes it. Removing it here is for good — it holds nothing of yours.",
   "csv": "CSV",
   "csv_title": "Download what is shown here (with the filter) as a CSV file",
   "csv.group": "Group",
@@ -923,7 +923,7 @@
   "errors.cleanup_icon_fallback_not_needed": "No stand-in needed — Unraid has its question.png, or this version doesn't need one.",
   "errors.cleanup_icon_fallback_failed": "Could not put a stand-in at {path}.",
   "section.leftovers": "Mr. Restori's leftovers",
-  "section.leftovers_sub": "What Mr. Restori left next to what he brought back — he never throws anything away either. Per restore, straight from his records.",
+  "section.leftovers_sub": "What Mr. Restori left next to what he brought back — per restore, straight from his records.",
   "lo.where": {
     "one": "From Mr. Restori's records of 1 restore — I only look where he says he put something, never on a sleeping disk.",
     "other": "From Mr. Restori's records of {n} restores — I only look where he says he put something, never on a sleeping disk."
@@ -956,7 +956,7 @@
   "lo.what.pulled_text": "A dataset he brought back from a partner office next to the live one (<dataset>.restored-<time>), mounted read-only under /mnt/addons. I only list it — it stays until you remove it with his «Remove what was pulled…».",
   "lo.pulled_link": "To «Remove what was pulled…» →",
   "why.pulled": "his to remove",
-  "why.pulled_text": "Mr. Restori removes what he pulled from a partner: «Remove what was pulled…» under «Restored» on his page removes exactly this dataset, nothing else. I never move it.",
+  "why.pulled_text": "A copy Mr. Restori pulled from a partner — removing it: «Remove what was pulled…» under «Restored» on his page. I never move it.",
   "lo.way_back": "his way back",
   "lo.way_back_text": "Mr. Restori's «Put back» of this restore still needs it. In my storeroom he can't find it — put it back from there first if you want to undo the restore.",
   "lo.unknown": "can't look",
@@ -993,7 +993,7 @@
     "one": "1 of Mr. Restori's leftovers · {size}",
     "other": "{n} of Mr. Restori's leftovers · {size}"
   },
-  "help.leftovers_text": "Mr. Restori never deletes either: what a restore replaces he renames aside (.aside-…, .putback-…, .restored-…), and of databases he makes safety dumps. I find these leftovers in his journals, never by searching the disks. What his «Put back» still needs is marked «his way back».",
+  "help.leftovers_text": "What Mr. Restori's journals name as left beside a restore (.aside-…, .putback-…, .restored-…, safety dumps of databases). I look only where they say, never by searching the disks. What his «Put back» still needs is marked «his way back».",
   "item.leftover": "Mr. Restori's leftover",
   "where.bubble.no_tour": "I haven't been round every corner yet — a tour takes a few seconds, then I'll know where everything lies.",
   "where.bubble.no_data": "I can't reach the server and have nothing to show yet.",
@@ -1859,7 +1859,7 @@
   "zp.owner.manual_text": "Not the office's: taken by hand or by another tool.",
   "zp.list": {"one": "Show the snapshot", "other": "Show the {n} snapshots"},
   "zp.more": {"one": "… and {n} more", "other": "… and {n} more"},
-  "zp.retention": "Ms. Snapshotini's and Mr. Backupsy's snapshots go along and stay until you empty the storeroom — their retention leaves the storeroom alone.",
+  "zp.retention": "Ms. Snapshotini's and Mr. Backupsy's snapshots go along and stay until you empty the storeroom.",
   "zp.time": "The time in the new name is the moment you click. «Put back» renames it back.",
   "tile.schedule": "Schedule",
   "schedule.sub": "My tour on schedule: where everything is and what lies around — as when you click «Tour».",

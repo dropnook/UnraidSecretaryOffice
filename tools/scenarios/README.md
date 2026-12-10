@@ -96,6 +96,15 @@ first pool and the first array disk), a container (Docker only), fake notificati
 the quiet state and red on its violation; undoes all and checks INV-LEFTOVER on itself. `office-smoke-refresh.sh` is the
 toy scenario: the three desks' fresh looks, standard checks.
 
+## The real lab (tools/lab/real-lab.sh)
+
+Not a scenario: real file-backed ZFS pools, a real Kopia in an S3 bucket, the engine's real `backup.sh` of any version,
+and one question — after N runs, are the old Kopia states still there, and is what went up whole? Each story makes its
+own pools and repository, runs `run → event → run → run → run`, and checks after every run, per share: a whole state
+(every file with its sha256) is still listed (else LOSS), the newest state is whole or the run said why not (else
+SILENT), and only `uso-backup-*` snapshots vanished (else SNAP). Its head names what it owns and how it is run; the
+results of 2026-12-09 are in the briefs folder (`lab/real-lab-report.md`). Tower only, not beside the scenarios.
+
 ## Before a release and every week (wave 3)
 
 * **Release step 6b** (`tools/release.sh`, beside the click test and the suite since 2026-11-14 - the three run at the

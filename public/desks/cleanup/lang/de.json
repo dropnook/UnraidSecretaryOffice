@@ -27,14 +27,14 @@
   },
   "check.snap_only": "Kein Share ist leer, während seine Snapshots noch Platz belegen",
   "check.snap_only_how": {
-    "one": "Der Share {shares} ist hier leer, seine Snapshots belegen aber noch {size} — die alten Dateien bleiben auf dem Pool, bis sie gehen. Sie gehen mit der Aufbewahrung ihres Plans oder des Backups, oder von Hand bei Frau Snapshotini. Ich selbst lösche nichts.",
-    "other": "{n} Shares sind hier leer, ihre Snapshots belegen aber noch {size}: {shares}. Die alten Dateien bleiben auf dem Pool, bis diese Snapshots gehen — mit der Aufbewahrung ihres Plans oder des Backups, oder von Hand bei Frau Snapshotini. Ich selbst lösche nichts."
+    "one": "Der Share {shares} ist hier leer, seine Snapshots belegen aber noch {size} — die alten Dateien bleiben auf dem Pool, solange diese Snapshots da sind; Frau Snapshotini zeigt sie. Ich selbst lösche nichts.",
+    "other": "{n} Shares sind hier leer, ihre Snapshots belegen aber noch {size}: {shares}. Die alten Dateien bleiben auf dem Pool, solange diese Snapshots da sind; Frau Snapshotini zeigt sie. Ich selbst lösche nichts."
   },
   "check.snap_only_link": "Bei Frau Snapshotini zeigen",
   "check.snap_kept": {"one": "{shares}: leeres Dataset bleibt wegen Snapshots stehen", "other": "{n} leere Datasets bleiben wegen Snapshots stehen"},
   "check.snap_kept_how": {
-    "one": "Der Share {shares} ist leer, sein Dataset bleibt aber stehen, weil Snapshots es halten — Frau Moverellis Lauf kann es nicht wegräumen, solange sie da sind. Brauchst du sie nicht, lösche sie bei Frau Snapshotini; Frau Moverelli räumt das leere Dataset dann beim nächsten Lauf weg. Stehen lassen ist auch in Ordnung: ein leeres Dataset kann gewollt sein.",
-    "other": "{n} Shares sind leer, ihre Datasets bleiben aber stehen, weil Snapshots sie halten: {shares}. Frau Moverellis Lauf kann sie nicht wegräumen, solange sie da sind. Brauchst du sie nicht, lösche sie bei Frau Snapshotini; Frau Moverelli räumt die leeren Datasets dann beim nächsten Lauf weg. Stehen lassen ist auch in Ordnung: ein leeres Dataset kann gewollt sein."
+    "one": "Der Share {shares} ist leer, Snapshots halten aber sein Dataset. Brauchst du sie nicht, lösche sie bei Frau Snapshotini. Stehen lassen ist auch in Ordnung: ein leeres Dataset kann gewollt sein.",
+    "other": "{n} Shares sind leer, Snapshots halten aber ihre Datasets: {shares}. Brauchst du sie nicht, lösche sie bei Frau Snapshotini. Stehen lassen ist auch in Ordnung: ein leeres Dataset kann gewollt sein."
   },
   "check.snap_kept_link": "Bei Frau Snapshotini zeigen",
   "scan": "Rundgang",
@@ -525,7 +525,7 @@
   },
   "remove.volumes": {"one": "{names}: ein Volume eines anderen Treibers oder von anderswo eingebunden (NFS, CIFS …) — ich kann es nicht kopieren, darum ist Entfernen endgültig.", "other": "{names}: {n} Volumes eines anderen Treibers oder von anderswo eingebunden (NFS, CIFS …) — ich kann sie nicht kopieren, darum ist Entfernen endgültig."},
   "remove.images": "Images lassen sich wieder herunterladen, wenn du sie brauchst.",
-  "remove.drill": "Was eine Übung liegen liess, räumt Herrn Restoris eigener Kehrer weg — nur genau das, was seiner Übung gehört.",
+  "remove.drill": "Was eine Übung liegen liess: Entfernen geht über Herrn Restoris eigenen Aufräumer.",
   "remove.go": "Endgültig entfernen",
   "remove.done": {
     "one": "Entfernt.",
@@ -632,7 +632,7 @@
   "dl.name_kopia_dump": "{name} (im RAM)",
   "dl.of": "von einer Übung {when}",
   "dl.drill": "Übung",
-  "dl.text": "Herrn Restoris Übung wurde unterbrochen, bevor sie das wegräumen konnte; sein Kehrer nimmt es beim nächsten Start des Hausboten mit (oder innert einer Stunde, solange er angestellt ist). Entfernen ist endgültig — nichts davon gehört zu deinen Daten.",
+  "dl.text": "Das liess eine unterbrochene Übung von Herrn Restori zurück; sein eigener Aufräumer entfernt es. Hier entfernen ist endgültig — nichts davon gehört zu deinen Daten.",
   "csv": "CSV",
   "csv_title": "Was hier gezeigt wird (mit dem Filter) als CSV-Datei herunterladen",
   "csv.group": "Gruppe",
@@ -923,7 +923,7 @@
   "errors.cleanup_icon_fallback_not_needed": "Kein Platzhalter nötig — Unraid hat sein question.png, oder diese Version braucht keinen.",
   "errors.cleanup_icon_fallback_failed": "Konnte keinen Platzhalter nach {path} legen.",
   "section.leftovers": "Herrn Restoris Reste",
-  "section.leftovers_sub": "Was Herr Restori neben dem liegen liess, was er zurückgeholt hat — auch er wirft nie etwas weg. Pro Rückholung, direkt aus seinen Aufzeichnungen.",
+  "section.leftovers_sub": "Was Herr Restori neben dem liegen liess, was er zurückgeholt hat — pro Rückholung, direkt aus seinen Aufzeichnungen.",
   "lo.where": {
     "one": "Aus Herrn Restoris Aufzeichnungen zu 1 Rückholung — ich schaue nur dort, wo er sagt, dass er etwas hingelegt hat, nie auf einer schlafenden Disk.",
     "other": "Aus Herrn Restoris Aufzeichnungen zu {n} Rückholungen — ich schaue nur dort, wo er sagt, dass er etwas hingelegt hat, nie auf einer schlafenden Disk."
@@ -956,7 +956,7 @@
   "lo.what.pulled_text": "Ein Dataset, das er vom Partner-Sekretariat neben das lebende zurückgeholt hat (<dataset>.restored-<zeit>), schreibgeschützt eingehängt unter /mnt/addons. Ich liste es nur — es bleibt, bis du es mit seinem «Zurückgeholtes entfernen…» entfernst.",
   "lo.pulled_link": "Zu «Zurückgeholtes entfernen…» →",
   "why.pulled": "entfernt er selbst",
-  "why.pulled_text": "Was Herr Restori vom Partner zurückgeholt hat, entfernt er selbst: «Zurückgeholtes entfernen…» unter «Zurückgeholt» auf seiner Seite entfernt genau dieses Dataset, sonst nichts. Ich verschiebe es nie.",
+  "why.pulled_text": "Eine Kopie, die Herr Restori vom Partner zurückgeholt hat — entfernen: «Zurückgeholtes entfernen…» unter «Zurückgeholt» auf seiner Seite. Ich verschiebe sie nie.",
   "lo.way_back": "sein Rückweg",
   "lo.way_back_text": "Herrn Restoris «Zurücklegen» dieser Rückholung braucht es noch. In meiner Abstellkammer findet er es nicht — leg es zuerst von dort zurück, wenn du die Rückholung rückgängig machen willst.",
   "lo.unknown": "kann nicht schauen",
@@ -993,7 +993,7 @@
     "one": "1 Rest von Herrn Restori · {size}",
     "other": "{n} Reste von Herrn Restori · {size}"
   },
-  "help.leftovers_text": "Auch Herr Restori löscht nie: Was eine Rückholung ersetzt, benennt er beiseite um (.aside-…, .putback-…, .restored-…), und von Datenbanken macht er Sicherheits-Dumps. Ich finde diese Reste in seinen Journalen, nie durch Suchen auf den Disks. Was sein «Zurücklegen» noch braucht, ist als «sein Rückweg» markiert.",
+  "help.leftovers_text": "Was Herrn Restoris Journale als Rest neben einer Rückholung nennen (.aside-…, .putback-…, .restored-…, Sicherheits-Dumps von Datenbanken). Ich schaue nur dort, wo sie es sagen, nie durch Suchen auf den Disks. Was sein «Zurücklegen» noch braucht, ist als «sein Rückweg» markiert.",
   "item.leftover": "Rest von Herrn Restori",
   "where.bubble.no_tour": "Ich war noch nicht in jedem Winkel — ein Rundgang dauert ein paar Sekunden, dann weiss ich, wo alles liegt.",
   "where.bubble.no_data": "Ich komme nicht an den Server heran und habe noch nichts zu zeigen.",
@@ -1859,7 +1859,7 @@
   "zp.owner.manual_text": "Nicht vom Sekretariat: von Hand oder von einem anderen Werkzeug gemacht.",
   "zp.list": {"one": "Den Snapshot zeigen", "other": "Die {n} Snapshots zeigen"},
   "zp.more": {"one": "… und {n} weiterer", "other": "… und {n} weitere"},
-  "zp.retention": "Die Snapshots von Frau Snapshotini und Herrn Backupsi gehen mit und bleiben, bis du die Abstellkammer leerst — ihr Aufräumen lässt die Abstellkammer in Ruhe.",
+  "zp.retention": "Die Snapshots von Frau Snapshotini und Herrn Backupsi gehen mit und bleiben, bis du die Abstellkammer leerst.",
   "zp.time": "Die Zeit im neuen Namen ist der Moment deines Klicks. «Zurücklegen» benennt es zurück.",
   "tile.schedule": "Zeitplan",
   "schedule.sub": "Mein Rundgang nach Zeitplan: wo alles ist und was herumliegt — wie wenn du «Rundgang» klickst.",
