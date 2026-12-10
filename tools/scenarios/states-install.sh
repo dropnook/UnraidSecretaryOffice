@@ -2,16 +2,22 @@
 # tools/scenarios/states-install.sh — the office's version, install and hand-edited files, the J states (OS-*, IN-*) of
 # zustaende.md (H4, resilience wave 1b). Sourced by lib.sh; uses states-common.sh. Tower and USOTest3VM (never USOPartner).
 #
-#   office_keep <id> / office_back <id>   everything an install touches kept first — the data folder, the plugin's RAM
-#                         folder (dev-synced code too), its flash folder (but scenarios.env), the installed .plg, root's
-#                         authorized_keys (a remove takes the partner lines away) — and put back exactly: the kept .plg
-#                         installed again (`forced`), the folders over it, the data folder as kept (the state's own is
-#                         removed — never set aside as <data>.aside-*: base.sh's CARRY takes the newest of those),
-#                         cron rebuilt, the agent started
+#   office_keep <id> / office_back <id>   everything an install or a remove touches kept first — the data folder, the
+#                         plugin's RAM folder (dev-synced code too), its flash folder (but the harness's own files), the
+#                         installed .plg, root's authorized_keys (a remove takes the partner lines away), Ms. Dustdevil's
+#                         storerooms and Mr. Restori's set-aside places on the flash and in libvirt.img (a remove since
+#                         1.99.7 deletes them) — and put back exactly: the kept .plg installed again (`forced`), the
+#                         folders over it (the flash folder made again: a remove since 1.99.7 deletes it), the data
+#                         folder as kept (the state's own is removed — never set aside as <data>.aside-*: base.sh's CARRY
+#                         takes the newest of those), cron rebuilt, the agent started
+#   office_remove <cmd…>  every `plugin remove` of the office by the harness runs through it (the command: _st_plugin's or a
+#                         flow's _of_run): the harness's own files of the flash folder (scenarios.env, scenarios-*) kept
+#                         aside and put back, the office's share kept (below); the command's exit, 3 nothing removed
+#                         (they couldn't be kept aside), 4 they couldn't be put back (they wait in $ST_HARNESS_ASIDE)
 #   plugin_install <id> <url|latest|previous|vX.Y.Z|worktree>   Unraid's `plugin install … forced` (a lower version too);
 #                         previous = the release before the newest on GitHub; worktree = this tree built by plugin/build.sh
 #                         (plugin version <today>z) with its package laid on the flash first, so nothing is downloaded
-#   plugin_remove <id>    Unraid's `plugin remove` (the office's own remove script runs)
+#   plugin_remove <id>    Unraid's `plugin remove` (the office's own remove script runs; through office_remove)
 #   data_fixture <id> <name>   the data folder of an old install (scenarios-cache/fixtures/data-<name>.tar beside the
 #                         data folder) in place of the current one, the agent stopped
 #   data_fixture_make <name> <tag>   (Tower: 1.60's engine can't plan with Docker off) that release installed, a fresh data folder, desks hired, Mr. Backupsy's
@@ -27,6 +33,16 @@ ST_PLG_NAME=unraid-secretary-office
 ST_PLG_FLASH=/boot/config/plugins/$ST_PLG_NAME
 ST_PLG_REPO=dropnook/UnraidSecretaryOffice
 ST_KEYS=(/root/.ssh/authorized_keys /boot/config/ssh/root/authorized_keys)
+# the harness's own files in the office's flash folder — never the office's: scenarios.env (the secrets, 0600) and
+# scenarios-* (the USO network's and the partner test bed's keys, base.sh's asides and profile, the pairing carried, the
+# mixed profile's objects)
+ST_HARNESS_FILES='^scenarios(\.env|-.+)$'
+# where office_remove keeps them while a remove runs: RAM, root only — never under $KEEP (the reports and INV-NO-SECRET
+# read it), never in the flash folder the remove deletes
+ST_HARNESS_ASIDE=/root/.uso-scenarios-flash
+# Ms. Dustdevil's storerooms and Mr. Restori's set-aside places on the flash and in libvirt.img (agent/lib/util.php
+# OFFICE_STOREROOM…, OFFICE_ASIDE…): a remove since 1.99.7 deletes them (agent/lib/leftovers.php officeRemoveHidden())
+ST_OFFICE_HIDDEN=(/boot/config/{.,_}UnraidSecretaryOffice-{trash,restore} /etc/libvirt/{.,_}UnraidSecretaryOffice-{trash,restore})
 
 declare -F _st_fp_add >/dev/null || _st_fp_add() { [[ " ${ST_FP_EXTRA[*]-} " == *" $1 "* ]] || ST_FP_EXTRA+=("$1"); }
 declare -F _st_keep_env >/dev/null || _st_keep_env() {
@@ -38,7 +54,7 @@ _st_fp_install() {
     echo "## office install"
     echo "plg $(_st_plg_version) office $(_st_office_version)"
     ls /var/log/plugins/"$ST_PLG_NAME".plg 2>/dev/null
-    (cd "$ST_PLG_FLASH" 2>/dev/null && ls | grep -vx scenarios.env | while read -r f; do [[ -f $f ]] && md5sum "$f" || echo "$f/"; done)
+    (cd "$ST_PLG_FLASH" 2>/dev/null && ls | grep -vE "$ST_HARNESS_FILES" | while read -r f; do [[ -f $f ]] && md5sum "$f" || echo "$f/"; done)
     (cd "$P" 2>/dev/null && find . -type f -not -path './data/*' -print0 | sort -z | xargs -0 md5sum | md5sum | sed 's/^/code /')
     for f in "${ST_KEYS[@]}"; do [[ -f $f ]] && echo "keys $f $(grep -c 'uso-' "$f") $(md5sum < "$f" | cut -c1-12)"; done
     md5sum "$UB/settings.ini" "$D/moverelli/smart_mover.ini" 2>/dev/null | sed "s|$D/||"
@@ -60,20 +76,31 @@ office_keep() {
     mkdir -p "$dir" || return 1
     tar -C "$(dirname "$D")" -cf "$dir/data.tar" "$(basename "$D")" || return 1
     tar -C "$P" -cf "$dir/plugin.tar" . || return 1
-    tar -C "$ST_PLG_FLASH" --exclude ./scenarios.env -cf "$dir/flash.tar" . || return 1
+    tar -C "$ST_PLG_FLASH" --exclude ./scenarios.env --exclude './scenarios-*' -cf "$dir/flash.tar" . || return 1
     cp -p "/boot/config/plugins/$ST_PLG_NAME.plg" "$dir/plg" || return 1
+    local hidden=()
+    for f in "${ST_OFFICE_HIDDEN[@]}"; do [[ -d $f && ! -L $f ]] && hidden+=("${f#/}"); done
+    if ((${#hidden[@]})); then tar -C / -cf "$dir/hidden.tar" -- "${hidden[@]}" || return 1; fi
     for f in "${ST_KEYS[@]}"; do [[ -f $f ]] && cp -p "$f" "$dir/keys.$(md5sum <<<"$f" | cut -c1-8)"; done
     printf '%s %s\n' "$(_st_plg_version)" "$(_st_office_version)" > "$dir/kept"
     say "office_keep: the office as it is kept (plugin $(_st_plg_version), office $(_st_office_version))"
 }
 office_back() {
-    local id=$1 dir f k; dir=$(_st_dir "$id")/office
+    local id=$1 dir f k rc; dir=$(_st_dir "$id")/office
     [[ -f $dir/kept ]] || return 0
     _st_agent_stop
-    [[ -f /var/log/plugins/$ST_PLG_NAME.plg ]] && _st_plugin remove "$ST_PLG_NAME.plg"
-    # the flash folder as it was (what the state's installs left there goes; scenarios.env stays)
-    find "$ST_PLG_FLASH" -mindepth 1 -maxdepth 1 ! -name scenarios.env -exec rm -rf -- {} + 2>/dev/null
+    if [[ -f /var/log/plugins/$ST_PLG_NAME.plg ]]; then
+        office_remove _st_plugin remove "$ST_PLG_NAME.plg"
+        rc=$?
+        ((rc == 3 || rc == 4)) && { say "office_back: the harness's own files kept aside or put back wrong (office_remove $rc) — stopped"; return 1; }
+    fi
+    # the flash folder as it was: a remove since 1.99.7 deletes it (made again), an older one left the office's files
+    # there — what the state's installs left goes; the harness's own files stay (office_remove put them back)
+    mkdir -p "$ST_PLG_FLASH" || return 1
+    find "$ST_PLG_FLASH" -mindepth 1 -maxdepth 1 ! -name scenarios.env ! -name 'scenarios-*' -exec rm -rf -- {} + 2>/dev/null
     tar -C "$ST_PLG_FLASH" -xpf "$dir/flash.tar" || return 1
+    # the storerooms and set-aside places the remove deleted (what is there now stays as it is)
+    if [[ -f $dir/hidden.tar ]]; then tar -C / --skip-old-files -xpf "$dir/hidden.tar" || return 1; fi
     cp -p "$dir/plg" "/boot/config/plugins/$ST_PLG_NAME.plg" || return 1
     _st_plugin install "/boot/config/plugins/$ST_PLG_NAME.plg" forced
     [[ -f /var/log/plugins/$ST_PLG_NAME.plg ]] || { say "office_back: the kept .plg didn't install: $(tail -3 "$KEEP/plugin.out" | tr '\n' ' ')"; return 1; }
@@ -99,6 +126,61 @@ office_back() {
     _st_agent_start || { say "office_back: no heartbeat after the restore"; return 1; }
     say "office_back: the office back (plugin $(_st_plg_version), office $(_st_office_version))"
     rm -rf -- "$dir"
+}
+
+# ------------------------------------------------------------------------------------ a plugin remove by the harness
+# The remove since 1.99.7 leaves nothing of the office (the .plg's remove): its flash folder goes whole — with it the
+# harness's own files there (scenarios.env, scenarios-*: release 1.99.7's step 6b lost them on USOTest3VM) — and an
+# empty share UnraidSecretaryOffice goes by Unraid's Delete (with its ZFS dataset; Tower's base has an empty one).
+# _st_harness_aside: the harness's files into $ST_HARNESS_ASIDE/flash.tar (0600, folder 0700) — a put-aside a killed
+# run left put back first. _st_harness_back: what of it is missing in the flash folder put back (the folder made when
+# gone; a file there now stays as it is), then the put-aside deleted — kept, and said, when anything couldn't go back.
+_st_harness_names() { (cd "$ST_PLG_FLASH" 2>/dev/null && ls -A | grep -E "$ST_HARNESS_FILES"); }
+_st_harness_back() {
+    local t=$ST_HARNESS_ASIDE/flash.tar n miss=()
+    [[ -f $t ]] || return 0
+    mkdir -p "$ST_PLG_FLASH" && tar -C "$ST_PLG_FLASH" --skip-old-files --no-same-owner -xf "$t" 2>/dev/null
+    while IFS= read -r n; do [[ -e $ST_PLG_FLASH/${n%/} ]] || miss+=("${n%/}"); done < <(tar -tf "$t")
+    if ((${#miss[@]})); then say "the harness's own flash files NOT all put back — they wait in $t: ${miss[*]:0:5}"; return 1; fi
+    rm -rf -- "$ST_HARNESS_ASIDE"
+}
+_st_harness_aside() {
+    local names
+    _st_harness_back || return 1
+    mapfile -t names < <(_st_harness_names)
+    ((${#names[@]})) || return 0
+    (umask 077 && mkdir -p "$ST_HARNESS_ASIDE" && chmod 700 "$ST_HARNESS_ASIDE" \
+        && tar -C "$ST_PLG_FLASH" -cf "$ST_HARNESS_ASIDE/flash.tar.new" -- "${names[@]}" \
+        && mv -f "$ST_HARNESS_ASIDE/flash.tar.new" "$ST_HARNESS_ASIDE/flash.tar") \
+        || { rm -f "$ST_HARNESS_ASIDE/flash.tar.new"; return 1; }
+}
+# _st_share_hold → the path of a file of the harness's put into the office's share for the remove's moment (on the pool
+# shares.ini names for it, else the first awake base that has its folder), so the remove sees it not empty and keeps it;
+# nothing printed when there is no folder to put it in (the share isn't there, or only on a disk asleep or a real one)
+_st_share_hold() {
+    local s=UnraidSecretaryOffice b f cands=()
+    b=$(awk -v s="[\"$s\"]" '$0==s{f=1; next} /^\[/{f=0} f && /^cachePool=/' "$ST_SHARES_INI" 2>/dev/null | sed -n 's/^cachePool="\(.*\)"$/\1/p')
+    [[ -n $b ]] && cands+=("$b")
+    declare -F bases >/dev/null && cands+=($(bases))
+    for b in "${cands[@]}"; do
+        declare -F base_asleep >/dev/null && base_asleep "$b" && continue
+        [[ -d /mnt/$b/$s && ! -L /mnt/$b/$s ]] || continue
+        f=/mnt/$b/$s/.uso-scenarios-keep-share
+        : >"$f" 2>/dev/null && { printf '%s' "$f"; return 0; }
+    done
+    return 0
+}
+# office_remove <cmd…> — the one way the harness runs a `plugin remove` of the office (see the header)
+office_remove() {
+    local rc hold
+    _st_harness_aside || { say "office_remove: the harness's own flash files could not be kept aside — nothing removed"; return 3; }
+    hold=$(_st_share_hold)
+    [[ -n $hold ]] && say "office_remove: the office's share kept through the remove by a file of the harness's (${hold%/*}: an empty one goes)"
+    "$@"
+    rc=$?
+    [[ -n $hold ]] && rm -f -- "$hold"
+    _st_harness_back || return 4
+    return "$rc"
 }
 
 # the office's jobs (base.sh's pattern) and atd's queue of them: none
@@ -156,9 +238,11 @@ plugin_install() {
     say "plugin_install: $what → plugin $(_st_plg_version), office $(_st_office_version)"
 }
 plugin_remove() {
-    local id=$1
+    local id=$1 rc
     office_keep "$id" || return 1
-    _st_plugin remove "$ST_PLG_NAME.plg"
+    office_remove _st_plugin remove "$ST_PLG_NAME.plg"
+    rc=$?
+    ((rc == 3 || rc == 4)) && return 1
     [[ -f /var/log/plugins/$ST_PLG_NAME.plg ]] && { say "plugin_remove: still installed: $(tail -3 "$KEEP/plugin.out" | tr '\n' ' ')"; return 1; }
     say "plugin_remove: the office removed (its own remove script ran)"
 }
@@ -273,12 +357,12 @@ undo_os_73() { :; }
 state_os_74() { [[ $(_st_unraid) == 7.4.* ]] || { say "needs Unraid 7.4.x (this is $(_st_unraid))"; return 2; }; _st_keep_env OS-74 UNRAID="$(_st_unraid)"; }
 undo_os_74() { :; }
 
-# IN-FRESH [latest|vX.Y.Z] — removed, data folder and the flash folder's files away (scenarios.env stays), installed anew
+# IN-FRESH [latest|vX.Y.Z] — removed and installed anew: a fresh office. The remove since 1.99.7 deletes the data folder
+# and the flash folder itself; what an older .plg's remove left there goes here (the harness's own files stay)
 state_in_fresh() {
     plugin_remove IN-FRESH || return 1
     [[ -e $D ]] && { rm -rf -- "$D" || return 1; }       # it is in office_keep's tar
-    find "$ST_PLG_FLASH" -mindepth 1 -maxdepth 1 ! -name scenarios.env ! -name "$ST_PLG_NAME.cfg" -exec rm -rf -- {} +
-    rm -f "$ST_PLG_FLASH/$ST_PLG_NAME.cfg"
+    find "$ST_PLG_FLASH" -mindepth 1 -maxdepth 1 ! -name scenarios.env ! -name 'scenarios-*' -exec rm -rf -- {} + 2>/dev/null
     plugin_install IN-FRESH "${1:-latest}" || return 1
     _st_keep_env IN-FRESH FRESH=yes
 }
