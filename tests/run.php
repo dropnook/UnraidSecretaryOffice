@@ -57277,7 +57277,8 @@ function testPlgRemove(): void
         mkdir("$mnt/addons/UnraidSecretaryOffice/metrics", 0755, true);
         mkdir("$mnt/addons/UnraidSecretaryOffice/snapshots", 0755, true);
         file_put_contents("$mnt/addons/UnraidSecretaryOffice/metrics/uso_office.prom", 'uso_office_info 1');
-        mkdir("$tmp/stage", 0700, true);
+        mkdir("$tmp/stage/layers", 0700, true);         // the engine's empty folders in it (backup.sh stage_ready())
+        mkdir("$tmp/stage/bind", 0700, true);
         // atd's queue: one of the office's waiting (job 10), another's (11), one of the office's running (12)
         mkdir("$tmp/atjobs", 0770, true);
         file_put_contents("$tmp/atjobs/a0000a01c8b2f40", $ours);
@@ -57318,9 +57319,11 @@ function testPlgRemove(): void
         [$code, $calls]);
     same('plg remove: every cron file of the office gone — the schedules, an older aside, the watch and the guard lines', [],
         array_merge(array_values(array_filter(scandir($tmp) ?: [], fn ($f) => str_contains($f, '.cron'))), array_map('basename', glob("$flash/*.cron*") ?: [])));
-    same('plg remove: the code, the flash folder, the RAM folder, the work folder, the log, the metrics and mount points, the staging folder gone',
+    same('plg remove: the code, the flash folder, the RAM folder, the work folder, the log, the metrics, the staging folder gone',
         [false, false, false, false, false, false, false], [file_exists($dir), file_exists($flash), file_exists("$tmp/run"), file_exists("$tmp/tmp"),
-        file_exists("$tmp/office.log"), file_exists("$mnt/addons/UnraidSecretaryOffice"), file_exists("$tmp/stage")]);
+        file_exists("$tmp/office.log"), file_exists("$mnt/addons/UnraidSecretaryOffice/metrics/uso_office.prom"), file_exists("$tmp/stage")]);
+    same('plg remove: the empty folders under /mnt/addons stay (a container may bind them; RAM, gone at the next boot)', [true, true],
+        [is_dir("$mnt/addons/UnraidSecretaryOffice/metrics"), is_dir("$mnt/addons/UnraidSecretaryOffice/snapshots")]);
     same('plg remove: the partners\' lines out of authorized_keys, every other line kept', $benj, file_get_contents("$tmp/authorized_keys"));
     same('plg remove: the data folder gone, its folder kept while something else is in it; the share with a backup copy kept',
         [false, true, true], [file_exists($data), is_dir("$home/data.mine"), is_file("$share/backup/apps/app1/manifest.json")]);
