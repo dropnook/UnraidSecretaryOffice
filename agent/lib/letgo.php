@@ -139,11 +139,12 @@ function letGoClear(string $id, array $o = []): array
     }
     // job.sh's marks of those jobs (the minute it last started, a start the stopped array missed)
     $marks = array_merge(...array_map(fn (string $job): array => [RUN_DIR . "/job-$job.minute", RUN_DIR . "/missed-$job"], LETGO_CRON_JOBS[$id] ?? []));
-    foreach (array_merge(isset($part['files']) ? ($part['files'])() : [], $marks, [deskFile($id)]) as $path) {
+    foreach (array_merge(isset($part['files']) ? ($part['files'])() : [], $marks) as $path) {
         if (is_string($path) && letGoRemove($path, $o['roots'] ?? null)) {
             $cleared[] = letGoShow($path);
         }
     }
+    letGoRemove(deskFile($id), $o['roots'] ?? null);     // its page state: a cache every start and refresh writes again — not said
     return ['busy' => null, 'cleared' => array_values(array_unique($cleared))];
 }
 
