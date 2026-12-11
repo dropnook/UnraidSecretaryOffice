@@ -2,7 +2,8 @@
 # Cell O5 of matrix.md (wave 3): the office installed anew on Unraid 7.3.x (OS-73) with a container that has no icon
 # (CT-NEW: uso-new, alpine, no Icon in its template). 7.3.2's Dashboard/Docker page loops on question.png for such a
 # container and fills /var/log in minutes (CLAUDE.md «Server facts»). What must hold:
-#   installed    the plugin manager's remove + install (OF-REMOVE-REINSTALL) ends with the office at work
+#   installed    the plugin manager's remove + install (OF-REMOVE-REINSTALL — of this tree's .plg, installed first:
+#                plugin_install O5 worktree) ends with a fresh office at work; the flow puts the office of before back
 #   no-flood     the office never asks Unraid's Docker page for a container's icon: /var/log grows by less than 1 MB in the
 #                two minutes after, and no question.png line is written by the office's own requests
 # OS-73 is a look only: runs on USOTest4 (7.3.3); skipped on the 7.4 VMs.
@@ -12,6 +13,8 @@ needs tower docker
 cell() { local n=$1 ok=$2; shift 2; _row cell "$n" "$( ((ok)) && echo green || echo red)" "$*"; say "cell $n: $( ((ok)) && echo ok || echo RED) — $*"; }
 state OS-73
 state CT-NEW
+undo_push office_back O5
+plugin_install O5 worktree || _row state plugin_install red "this tree's .plg could not be installed"
 snap_before
 v0=$(du -sk /var/log | cut -f1)
 q0=$(grep -rc 'question.png' /var/log/nginx 2>/dev/null | awk -F: '{s += $2} END {print s + 0}')

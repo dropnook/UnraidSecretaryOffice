@@ -5,7 +5,8 @@
 # until 2026-10-21 the release's address, which proved only what GitHub had, never a fix before its release). Every
 # migration step runs once (the data folder's marker lists all of this version's steps, none pending — cell
 # steps-done), the old files are kept as <name>.before-<version> where a step changed one, Jack Streamer's data under
-# its new id (jack-id: emby.json → jack.json — cell jack-id), and a second update changes nothing
+# its new id (jack-id: emby.json → jack.json — cell jack-id; Jack Streamer not hired in the fixture: letgo-clear then
+# clears his page state, the old file kept as emby.json.before-<version>), and a second update changes nothing
 # (INV-MIGRATE-IDEMPOTENT). «Look at the server again» afterwards works on the old settings: its Apply list names only
 # what differs between Tower (the fixture) and this server — announced as a whole (expect_changes '*': the fixture is
 # another server's), no settings_error. The undo puts the office back as it was. Nightly (~8 min: two installs and the
@@ -27,8 +28,19 @@ miss=$(for s in $want; do jq -e --arg s "$s" '.done | index($s)' <<<"$m" >/dev/n
 [[ -n $want && -z $miss ]] && jq -e '(.pending | length) == 0' <<<"$m" >/dev/null && cell steps-done 1 "the marker: $m" \
     || cell steps-done 0 "steps missing: ${miss:-?} (this version's: ${want:-unknown}); marker $m"
 agent_log_since update | grep -E 'Data folder|→|[Mm]igrat' | head -20 >"$KEEP/migration.log"; evidence "$KEEP/migration.log" >/dev/null
-[[ -f $D/jack.json ]] && cell jack-id 1 "Jack Streamer's data under jack.json (emby.json $( [[ -f $D/emby.json ]] && echo kept || echo gone))" \
-    || cell jack-id 0 "no jack.json after the update (emby.json $( [[ -f $D/emby.json ]] && echo there || echo missing))"
+# Jack Streamer hired: his data under jack.json. Not hired (the 1.60 fixture: never set up): the step renamed it, the old
+# one kept as emby.json.before-*; jack.json is then only his page state, which letgo-clear (1.99.7) clears away and the
+# agent may write again — there or not, both fine (2026-12-10: gone in one run, there in the next)
+if jq -e '(.hired // {}) | has("jack") or has("emby")' "$D/office/staff.json" >/dev/null 2>&1; then
+    [[ -f $D/jack.json ]] && cell jack-id 1 "Jack Streamer (hired) has his data under jack.json" \
+        || cell jack-id 0 "Jack Streamer is hired, but no jack.json after the update"
+else
+    renamed=$(grep -c 'step jack-id .*emby\.json → jack\.json' "$KEEP/migration.log" 2>/dev/null)
+    aside=$(compgen -G "$D/emby.json.before-*" | head -1)
+    [[ $renamed -ge 1 && -n $aside && ! -e $D/emby.json ]] \
+        && cell jack-id 1 "emby.json → jack.json by the step, the old one kept as ${aside##*/}; Jack Streamer isn't hired (his page state $( [[ -e $D/jack.json ]] && echo 'written again' || echo 'cleared away'))" \
+        || cell jack-id 0 "step jack-id: renamed ${renamed:-0}× in the log, aside ${aside:-missing}, emby.json $( [[ -e $D/emby.json ]] && echo there || echo gone), jack.json $( [[ -e $D/jack.json ]] && echo there || echo gone)"
+fi
 expect_changes '*'                         # the fixture's settings are Tower's: what differs from this server is listed
 flow BK-REPLAN
 jq -e '[.messages[]? | .code] | index("settings_error") | not' "$KEEP/plan-replan.json" >/dev/null 2>&1 \

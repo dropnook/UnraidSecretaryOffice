@@ -7,8 +7,9 @@
 # $OFFICE_FLASH/scenarios-partner.key (0600, its host key pinned in scenarios-partner.known) — USOPartner's
 # authorized_keys carries its line `from="192.168.7.111" ssh-ed25519 … uso-scenarios-tower` (never a uso-partner: line:
 # the office there never writes or removes it). Tower's half of the pairing (flash partners/<id>.key, .key.pub, .known
-# and the door line for USOPartner) is carried in $OFFICE_FLASH/scenarios-partner-base/ (0600): a plugin remove takes it
-# away by design (OF-REMOVE-REINSTALL), pt_ok puts it back. Without the test bed every PT state answers «needs» (2).
+# and the door line for USOPartner) is carried in $OFFICE_FLASH/scenarios-partner-base/ (0600): a plugin remove takes the
+# pairing away by design (OF-REMOVE-REINSTALL; the carry itself survives: office_remove keeps the harness's scenarios-*
+# aside), pt_ok puts it back. Without the test bed every PT state answers «needs» (2).
 #
 #   pt_sh <cmd…>              a command on USOPartner as root (ssh joins the words: quote with printf %q), its output;
 #                             stdin never read (ssh -n) — pt_in <cmd…> hands its stdin over (a here-doc, a file)

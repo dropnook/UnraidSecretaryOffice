@@ -154,6 +154,15 @@ Apply's body is desk.js's own `setupDecisions()` under node (`decisions_from_pla
 | Ms. Moverelli | `MV-SETUP [x=] [rule=<share>:<days>…] [mover_off=1]` · `MV-RESAVE` · `MV-LIST` · `MV-DRY` · `MV-RUN` · `MV-RUN-SCHED` · `MV-STOP-AFTER-FILE` · `MV-SCHEDULE cron=…` · `MV-MOVER-OFF` · `MV-IMPORT folder=` · `MV-LETGO` |
 | The office | `OF-UPDATE plg=<file\|url>\|update\|worktree\|tree` · `OF-REMOVE-REINSTALL [plg=]` · `OF-ARRAY-STOP-START` · `OF-REBOOT` (pre half) / `OF-REBOOT-BACK` (post half) · `OF-AGENT-RESTART` · `OF-HIRE desk=` · `OF-FIRE desk=` |
 
+**A plugin remove by the harness** (since 1.99.7 the remove leaves nothing of the office: its flash folder goes whole,
+an empty share UnraidSecretaryOffice too): every `plugin remove` of the office runs through `office_remove`
+(states-install.sh) — the harness's own flash files (`scenarios.env`, `scenarios-*`) kept aside in RAM
+(`/root/.uso-scenarios-flash`, root only, never under `$KEEP`) and put back after, the office's share kept by a file of the
+harness's for the remove's moment; a put-aside a killed run left is put back by the next remove or by base.sh.
+`OF-REMOVE-REINSTALL` checks the new truth (nothing of the office after the remove, backups and snapshots still there, a
+fresh office after the install) and then puts the office of before back (office_keep/office_back); a scenario using it
+installs this tree's .plg first (`plugin_install <id> worktree`) — the installed release's remove is not the code under test.
+
 Checks added to the standard set (n/a where they don't apply): INV-SETUP-MSGS, INV-STOPPED-KEEPS, INV-NC-MAINT-OFF,
 INV-MOUNTS-GONE, INV-NO-MNT-OPEN, INV-COMPARE, INV-MIGRATE-IDEMPOTENT; INV-REPLAN (the Apply list = the base's
 `base/<host>/plan-changes.known` + `expect_changes`, a trailing `*` matching the rest; Ms. Moverelli's settings saved
@@ -475,7 +484,7 @@ scenario is committed red. Cells marked «helper» need a helper branch not merg
 | B43 | `backup-tm-utc-broken-schedule-run` | red: «next run» 2 h before crond's | 80 s | pre-release |
 | B43 | `backup-tm-clock-back-run-sched` | red: MariaDB dump fails after the clock jump; «last run» by name | 93 s | pre-release |
 | B43 | `backup-tm-year-roll-run-sched` | needs a licence past 2027-01-01 (test3 runs a trial) | — | nightly |
-| O2 | `office-of-remove-reinstall-running` | green | 108 s | pre-release |
+| O2 | `office-of-remove-reinstall-running` | green (2026-12-10, this tree's 1.99.7 remove on Tower and USOTest3VM: nothing of the office left, a fresh office, the office of before put back) | 84–115 s | pre-release |
 | R18 | `restore-kp-disconnected-kopia-drill` | red: the drill fails (kopia_list_failed) | 2 min | pre-release |
 | R18 | `restore-kp-s3-unreachable-kopia-drill` | red: the drill fails (kopia_list_failed) | 2 min | pre-release |
 | R23 | `restore-sv-docker-off-scan-drill` | red: INV-REPLAN (as B26) | 37 s | pre-release |
@@ -597,8 +606,9 @@ their logs, flash `partners/`, the door lines, every dataset and snapshot under 
 
 The test bed: Tower reaches USOPartner's root shell with its own key (`scenarios-partner.key` beside scenarios.env; the
 line on USOPartner ends `uso-scenarios-tower`, never `uso-partner:`). Tower's half of the pairing (flash key, known_hosts,
-door line) is carried in `scenarios-partner-base/` — a plugin remove takes it by design (OF-REMOVE-REINSTALL did on
-2026-10-18: Tower couldn't send any more until batch G put it back from Tower's own flash backup).
+door line) is carried in `scenarios-partner-base/` — a plugin remove takes the pairing by design (OF-REMOVE-REINSTALL did on
+2026-10-18: Tower couldn't send any more until batch G put it back from Tower's own flash backup); the carry itself
+survives every remove of the harness's (`office_remove` keeps `scenarios-*` aside).
 
 | Cell | Scenario | Verdict on 1.67.1 (Tower ↔ USOPartner) | Time on Tower | Run |
 |---|---|---|---|---|
