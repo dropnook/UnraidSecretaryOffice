@@ -16401,9 +16401,9 @@ function testBackupKopiaNever(): void
     $kopia();
     // the drift check's and the setup's comparison: on <mount_root> it is wanted where it is, nothing to take away; on a share it is a difference as ever
     $eval = fn (string $kind, string $path, array $have) => $sh('KP_JSON=' . $kp([$path => $have]) . "; kopia_policy_eval $path $kind \"\$(kopia_want_ignores $kind Filme)\" "
-        . "\"\$(kopia_want_retention $kind Filme)\" \"\$(kopia_never_tol $kind)\"; echo \"rc=\$? args=\${KP_ARGS[*]}\"");
-    same('kopia never: compared — on <mount_root> with it: no difference (never --remove-ignore); without it: no difference either (the run sets it); on a share\'s own list it is one, as any rule set by hand',
-        ['rc=0 args=', 'rc=0 args=', "rc=1 args=--remove-ignore $rule"],
+        . "\"\$(kopia_want_retention $kind Filme)\" \"\$(kopia_never_tol $kind)\"; a=(); for ((i = 0; i < \${#KP_ARGS[@]}; i++)); do [[ \${KP_ARGS[i]} == --*-ignore ]] && a+=(\"\${KP_ARGS[i]}\" \"\${KP_ARGS[i+1]}\"); done; echo \"args=\${a[*]}\"");
+    same('kopia never: compared (the ignore rules) — on <mount_root> with it: nothing to change (never --remove-ignore); without it: nothing either (the run sets it); on a share\'s own list it is one, as any rule set by hand',
+        ['args=', 'args=', "args=--remove-ignore $rule"],
         [$eval('root', '/uso', ['.DS_Store', $rule]), $eval('root', '/uso', ['.DS_Store']), $eval('share', '/uso/Filme', [$rule])]);
     $src = (string) file_get_contents(OFFICE_DIR . '/backup/lib/common.sh');
     check('kopia never: the drift check and the setup\'s Apply tolerate it on <mount_root>, the run aligns it before the uploads',

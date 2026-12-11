@@ -87,7 +87,11 @@ check_end() {
             echo "LOSS $1: $p not whole under its name anywhere" >> "$OUT/red"; bad=1
         fi
         n=$(awk -F'\t' -v s="$sha" '$1 == "disk1" && $3 == s' "$f" | wc -l)
-        (( n > 1 )) && { echo "DOUBLE-ARRAY $1: $p's content $n times on disk1 ($(awk -F'\t' -v s="$sha" '$1 == "disk1" && $3 == s {print $4}' "$f" | tr '\n' ' '))" >> "$OUT/red"; bad=1; }
+        if (( n > 1 )) && [[ $mode == between ]]; then      # Unraid's mover carried the temp beside its original: his next run decides
+            echo "DOUBLE-ARRAY (Unraid's mover, his next run cleans) $1: $p's content $n times on disk1" >> "$OUT/notes"
+        elif (( n > 1 )); then
+            echo "DOUBLE-ARRAY $1: $p's content $n times on disk1 ($(awk -F'\t' -v s="$sha" '$1 == "disk1" && $3 == s {print $4}' "$f" | tr '\n' ' '))" >> "$OUT/red"; bad=1
+        fi
         n=$(awk -F'\t' -v s="$sha" '$3 == s' "$f" | wc -l)
         (( n > 1 )) && echo "TWICE $1: $p's content on $(awk -F'\t' -v s="$sha" '$3 == s {print $1":"$4}' "$f" | tr '\n' ' ')" >> "$OUT/notes"
     done < "$OUT/truth"
