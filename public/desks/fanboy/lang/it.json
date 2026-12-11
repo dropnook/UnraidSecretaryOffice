@@ -1408,5 +1408,12 @@
   "errors.fanboy_aside_gone": "{source} al momento non è su questo server.",
   "errors.fanboy_aside_in_zone": "{source} ora è una fonte di calore di {zones} — guarda di nuovo e conferma che ne esca.",
   "errors.fanboy_aside_last": "{source} è l'unica fonte di calore di «{zone}» — aggiungi prima un'altra a questa zona.",
-  "errors.fanboy_aside_max": "Si possono ignorare al massimo {max} fonti di calore."
+  "errors.fanboy_aside_max": "Si possono ignorare al massimo {max} fonti di calore.",
+  "react.runon": "Post-funzionamento",
+  "react.runon_tip": "Prima che le ventole di questa zona si fermino o scendano all’inizio della curva, continuano a girare per questi minuti. Vale solo con «Salva le zone».",
+  "react.runon_minutes": {"one": "{n} minuto", "other": "{n} minuti"},
+  "react.runon_line": {"one": "Post-funzionamento: prima che le ventole si fermino o scendano all’inizio della curva, girano ancora per {n} minuto, rallentando piano piano. Se prima una fonte di calore chiede di nuovo di più, il post-funzionamento finisce subito.", "other": "Post-funzionamento: prima che le ventole si fermino o scendano all’inizio della curva, girano ancora per {n} minuti, rallentando piano piano. Se prima una fonte di calore chiede di nuovo di più, il post-funzionamento finisce subito."},
+  "src.usb": "USB",
+  "src.usb_title": "Collegato al server via USB — probabilmente un disco USB esterno o un altro dispositivo USB.",
+  "zones.uncovered_usb": {"one": "{list} è collegato al server via USB — probabilmente un disco USB esterno.", "other": "{list} sono collegati al server via USB — probabilmente dischi USB esterni."}
 }
