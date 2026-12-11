@@ -1654,7 +1654,7 @@
   "partner.why.no_dataset": "No está en ZFS, o no tiene dataset propio — solo los datasets ZFS van a un socio",
   "partner.why.children": "Contiene datasets propios que se quedarían atrás — no cubierto",
   "partner.why.name": "Su nombre no puede llegar al socio (solo letras, cifras, . _ -)",
-  "partner.why.not_agreed": "El socio tiene una secretaría más antigua y solo acepta lo que su jefe de equipo aceptó. Su próxima ronda lo pide; tras una actualización allí acepta cualquier unidad",
+  "partner.why.not_agreed": "El socio tiene una secretaría más antigua y solo acepta lo que su jefe de equipo aceptó; tras una actualización allí acepta cualquier unidad",
   "partner.setup_line": "Socios: {names} — el nivel «local + socio» por VM y recurso compartido abajo dice qué va allí (solo datasets ZFS propios; emparejados en el jefe de equipo).",
   "partner.no_key": "falta la clave — empareja de nuevo en el jefe de equipo",
   "partner.place": "El lugar de las copias (paquetes, volcados, server/, flash/):",

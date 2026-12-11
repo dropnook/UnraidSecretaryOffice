@@ -1639,7 +1639,7 @@
   "partner.why.no_dataset": "Non su ZFS, o senza un dataset a sé — solo i dataset ZFS vanno a un partner",
   "partner.why.children": "Contiene dataset propri che resterebbero indietro — non coperto",
   "partner.why.name": "Il suo nome non può arrivare al partner (solo lettere, cifre, . _ -)",
-  "partner.why.not_agreed": "Il partner ha una segreteria più vecchia e accetta solo ciò che il suo capoufficio ha accettato. Il suo prossimo giro lo chiede; dopo un aggiornamento lì accetta ogni unità",
+  "partner.why.not_agreed": "Il partner ha una segreteria più vecchia e accetta solo ciò che il suo capoufficio ha accettato; dopo un aggiornamento lì accetta ogni unità",
   "partner.setup_line": "Partner: {names} — il livello «locale + partner» per VM e condivisione qui sotto dice cosa va lì (solo dataset ZFS propri; abbinati dal capoufficio).",
   "partner.no_key": "chiave mancante — abbina di nuovo dal capoufficio",
   "partner.place": "Il deposito dei backup (pacchetti, dump, server/, flash/):",
