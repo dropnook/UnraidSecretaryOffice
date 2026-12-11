@@ -2787,7 +2787,7 @@ apply_kopia_policies() {
     while IFS='|' read -r kind hpath share; do
         [[ -z "$kind" ]] && continue
         cpath="$(k_path "$hpath")" || { wrn_as policy_unmapped "$hpath is not mapped into the container" path "$hpath"; continue; }
-        if kopia_policy_eval "$cpath" "$kind" "$(kopia_want_ignores "$kind" "$share")" "$(kopia_want_retention "$kind" "$share")"; then
+        if kopia_policy_eval "$cpath" "$kind" "$(kopia_want_ignores "$kind" "$share")" "$(kopia_want_retention "$kind" "$share")" "$(kopia_never_tol "$kind")"; then
             ok_as policy_ok "$cpath" path "$cpath"
         else
             say "  ${C_Y}change${C_0} $cpath"; printf '%s' "$KP_DIFF" | while IFS= read -r l; do say "    $l"; done

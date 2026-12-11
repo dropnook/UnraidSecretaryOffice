@@ -16365,24 +16365,23 @@ function testBackupFlashNever(): void
 /**
  * Office 1.99.8 (the real lab on Tower: a fill copy of Jack Streamer's under its temporary name, left by a hard kill, went to
  * Kopia as content): what never goes to Kopia is ONE rule (lib/common.sh KOPIA_NEVER, `*.uso-jack-copy-*`: his name and
- * rsync's `..uso-jack-copy-*.XXXXXX` of one, at any depth) — on <mount_root>'s policy whatever [kopia] ignore says (the list
- * every source without rules of its own reads) and among the own rules of a source that has some (Kopia takes the nearest
- * list that isn't empty, so the global one is not read there); never the only rule of a source (it would hide the global
- * list). The run sets both itself right before the uploads (kopia_root_align, layout_policy_align): no drift, nothing held.
+ * rsync's `..uso-jack-copy-*.XXXXXX` of one, at any depth) on <mount_root>'s policy — the global list every source without
+ * rules of its own reads. Not a setting: the run sets it right before the uploads (kopia_root_align); the drift check and the
+ * setup's Apply take it there as wanted, never as a difference to report or to take away; the wanted lists stay as they were.
  */
 function testBackupKopiaNever(): void
 {
     $tmp = hardeningTmp('backup-kopia-never');
     @mkdir("$tmp/unraid-backup/state", 0700, true);
     file_put_contents("$tmp/s.ini", "[general]\ndumps_share = UnraidSecretaryOffice\nmount_root = /x\n[kopia]\nenabled = yes\ncontainer = kopia\nignore = .DS_Store\n"
-        . "[share \"Filme\"]\nmode = kopia\n[share \"Fotos\"]\nmode = kopia\nkopia_ignore = /tmp/\n"
-        . "[vm \"Win\"]\nkopia = yes\nfolder = domains/Win\nkopia_ignore = *.tmp\n");
+        . "[share \"Filme\"]\nmode = kopia\n");
     $lib = escapeshellarg(OFFICE_DIR . '/backup/lib/common.sh');
     $rule = '*.uso-jack-copy-*';
-    $kp = fn (array $pol) => escapeshellarg(json_encode(array_map(fn ($p, $ign) => ['target' => ['path' => $p, 'userName' => 'root', 'host' => 'kopia'], 'files' => ['ignore' => $ign]],
+    $kp = fn (array $pol) => escapeshellarg(json_encode(array_map(fn ($p, $ign) => ['target' => ['path' => $p, 'userName' => 'root', 'host' => 'kopia'], 'files' => ['ignore' => $ign],
+        'retention' => ['keepLatest' => 7, 'keepHourly' => 0, 'keepDaily' => 7, 'keepWeekly' => 4, 'keepMonthly' => 12, 'keepAnnual' => 3], 'scheduling' => ['manual' => true]],
         array_keys($pol), array_values($pol))));
     $sh = fn (string $code) => trim((string) shell_exec('bash -c ' . escapeshellarg("UB_DATA=$tmp/unraid-backup; source $lib >/dev/null 2>&1; LOG_FILE=/dev/null; cfg_load $tmp/s.ini; "
-        . 'cfg_validate >/dev/null; apply_settings; INV_LAYOUT[Filme]=single; INV_LAYOUT[Fotos]=single; KOPIA_ID=root@kopia; KOPIA_USER=root; KOPIA_HOST=kopia; '
+        . 'cfg_validate >/dev/null; apply_settings; KOPIA_ID=root@kopia; KOPIA_USER=root; KOPIA_HOST=kopia; log() { :; }; '
         . 'k_path() { printf /uso; }; kopia_x() { echo "kopia $*" >>' . escapeshellarg("$tmp/kopia.log") . '; [[ -e ' . escapeshellarg("$tmp/kopia-no") . ' ]] && return 1; return 0; }; '
         . $code) . ' 2>&1'));
     $kopia = function () use ($tmp): string {
@@ -16390,10 +16389,7 @@ function testBackupKopiaNever(): void
         @unlink("$tmp/kopia.log");
         return $l;
     };
-    same('kopia never: the wanted lists — the global one always holds it (once); a share without rules of its own none (it reads the global one); a share and a VM with rules of their own beside them',
-        ["$rule\n.DS_Store", '', "$rule\n/tmp/", "*.tmp\n$rule", "$rule\n.DS_Store"],
-        explode('|', $sh('printf "%s|%s|%s|%s|" "$(kopia_want_ignores root)" "$(kopia_want_ignores share Filme)" "$(kopia_want_ignores share Fotos)" "$(kopia_want_ignores vm Win)"; '
-            . 'apply_settings; printf "%s" "$(kopia_want_ignores root)"')));
+    same('kopia never: not a setting — the wanted lists stay as they were (the global one, a share\'s)', ".DS_Store|", $sh('printf "%s|%s" "$(kopia_want_ignores root)" "$(kopia_want_ignores share Filme)"'));
     // the run, right before the uploads: onto <mount_root>'s policy only when missing; Kopia refusing: 1 (backup.sh warns)
     $out = $sh('KP_JSON=' . $kp(['/uso' => ['.DS_Store']]) . '; kopia_root_align; echo rc=$?');
     same('kopia never: the run sets it on <mount_root>\'s policy (only it, --add-ignore)', ["kopia policy set root@kopia:/uso --add-ignore $rule", 'rc=0'], [$kopia(), $out]);
@@ -16403,25 +16399,20 @@ function testBackupKopiaNever(): void
     same('kopia never: … Kopia refusing: 1', 'rc=1', $sh('KP_JSON=' . $kp(['/uso' => []]) . '; kopia_root_align; echo rc=$?'));
     unlink("$tmp/kopia-no");
     $kopia();
-    // a source with rules of its own: the run adds it beside them; a source whose own rules are gone: it goes too (alone it would hide the global list)
-    $out = $sh('LAYOUT_SEEN_LOADED=1; declare -A LAYOUT_SEEN=([share:Fotos]=1 [share:Filme]=1); KP_JSON=' . $kp(['/uso/Fotos' => ['/tmp/'], '/uso/Filme' => [$rule]])
-        . '; layout_policy_align share Fotos /uso/Fotos; echo a=$?; layout_policy_align share Filme /uso/Filme; echo b=$?');
-    same('kopia never: before a source\'s upload — added beside its own rules; taken away where it would be alone', ["kopia policy set root@kopia:/uso/Fotos --add-ignore $rule\nkopia policy set root@kopia:/uso/Filme --remove-ignore $rule", "a=0\nb=0"],
-        [$kopia(), implode("\n", array_filter(explode("\n", $out), fn ($l) => preg_match('/^[ab]=/', $l)))]);
-    // the drift check: only it missing (the global list or a source's own) is no difference to report — the run sets it
-    $out = $sh('KP_CODES=("ignore_missing"$\'\x1f\'' . escapeshellarg($rule) . '$\'\x1f\x1f\'); flash_never_only_missing "$(printf "%s\n" "${KOPIA_NEVER[@]}")"; echo a=$?; '
-        . 'KP_CODES+=("ignore_missing"$\'\x1f/x/\x1f\x1f\'); flash_never_only_missing "$(printf "%s\n" "${KOPIA_NEVER[@]}")"; echo b=$?; '
-        . 'KP_JSON=' . $kp(['/uso/Fotos' => ['/tmp/']]) . '; KP_MISSING=' . escapeshellarg("$rule\n") . '; KP_CODES=("ignore_missing"$\'\x1f\'' . escapeshellarg($rule) . '$\'\x1f\x1f\'); '
-        . 'layout_diff_sort share Fotos /uso/Fotos; echo "held=$LD_HELD rest=$LD_REST"');
-    same('kopia never: the drift check — only it missing on the global policy is none, with another rule it is; on a source\'s: neither held nor left to the setup', "a=0\nb=1\nheld= rest=", $out);
+    // the drift check's and the setup's comparison: on <mount_root> it is wanted where it is, nothing to take away; on a share it is a difference as ever
+    $eval = fn (string $kind, string $path, array $have) => $sh('KP_JSON=' . $kp([$path => $have]) . "; kopia_policy_eval $path $kind \"\$(kopia_want_ignores $kind Filme)\" "
+        . "\"\$(kopia_want_retention $kind Filme)\" \"\$(kopia_never_tol $kind)\"; echo \"rc=\$? args=\${KP_ARGS[*]}\"");
+    same('kopia never: compared — on <mount_root> with it: no difference (never --remove-ignore); without it: no difference either (the run sets it); on a share\'s own list it is one, as any rule set by hand',
+        ['rc=0 args=', 'rc=0 args=', "rc=1 args=--remove-ignore $rule"],
+        [$eval('root', '/uso', ['.DS_Store', $rule]), $eval('root', '/uso', ['.DS_Store']), $eval('share', '/uso/Filme', [$rule])]);
     $src = (string) file_get_contents(OFFICE_DIR . '/backup/lib/common.sh');
-    check('kopia never: the drift check takes that path for <mount_root>, the run aligns it before the uploads',
-        str_contains($src, 'elif [[ "$kind" == "root" ]] && flash_never_only_missing "$(printf \'%s\n\' "${KOPIA_NEVER[@]}")"; then')
+    check('kopia never: the drift check and the setup\'s Apply tolerate it on <mount_root>, the run aligns it before the uploads',
+        str_contains($src, '"$([[ "$kind" == "share" ]] && printf \'%s\' "${NEW_GOING[$share]:-}"; kopia_never_tol "$kind")"; then')
+        && str_contains((string) file_get_contents(OFFICE_DIR . '/backup/setup.sh'), '"$(kopia_want_retention "$kind" "$share")" "$(kopia_never_tol "$kind")"; then')
         && str_contains((string) file_get_contents(OFFICE_DIR . '/backup/backup.sh'), "    kopia_root_align || warn \"Kopia: the global policy would not take the rule for what never goes to Kopia"));
-    // the rule's reach, as Kopia reads a pattern without a slash (a name at any depth; bash's glob stands in for Kopia's)
     $names = ['.uso-jack-copy-0123456789ab', '..uso-jack-copy-0123456789ab.Ab12Cd', 'film.mkv', '.uso-gather-copy', 'uso-jack-copy-x'];
-    same('kopia never: the rule takes his temporary name and rsync\'s of one, nothing else', [true, true, false, false, false],
-        array_map(fn ($n) => fnmatch($rule, $n), $names));
+    same('kopia never: the rule takes his temporary name and rsync\'s of one, nothing else (fnmatch for Kopia\'s name match; the real Kopia: the lab)',
+        [true, true, false, false, false], array_map(fn ($n) => fnmatch($rule, $n), $names));
     hardeningRm($tmp);
 }
 

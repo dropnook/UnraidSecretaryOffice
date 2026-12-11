@@ -827,8 +827,6 @@ apply_settings() {
     if in_list "$UB_STOREROOM_OLD*/" "${KOPIA_IGNORE[@]}" && ! in_list "$UB_STOREROOM*/" "${KOPIA_IGNORE[@]}"; then
         KOPIA_IGNORE+=( "$UB_STOREROOM*/" )
     fi
-    # what never goes to Kopia (KOPIA_NEVER): in the global list whatever [kopia] ignore says - the run sets it itself
-    local never; for never in "${KOPIA_NEVER[@]}"; do in_list "$never" "${KOPIA_IGNORE[@]}" || KOPIA_IGNORE+=( "$never" ); done
 }
 
 in_list() { # in_list <value> <entry...>
@@ -2607,32 +2605,17 @@ FLASH_SOURCE_NAME="_flash"
 #   config/plugins/unraid-secretary-office/usonet/authkey   the USO network's auth key: lies on the flash only until its
 #       node is in (a join that died leaves it there) - a secret that never leaves the server (CLAUDE.md «USO network»)
 FLASH_NEVER=( "config/plugins/unraid-secretary-office/usonet/authkey" )
-# --- What never goes to Kopia from a share (office 1.99.8) ------------------------------------------------------------
+# --- What never goes to Kopia (office 1.99.8) -------------------------------------------------------------------------
 # A copy of Jack Streamer's under its temporary name (.uso-jack-copy-<hex>, rsync's ..uso-jack-copy-<hex>.XXXXXX of one):
 # a file on its way to the pool, maybe short (a run killed before its rename; the real lab on Tower saw one uploaded as
-# content). One rule, at any depth: on <mount_root>'s policy - the global list every source without rules of its own
-# reads - and, since Kopia takes the nearest list that isn't empty, among the own rules of a source that has some
-# (kopia_want_ignores). The run sets both itself right before the uploads (kopia_root_align, layout_policy_align): no
-# drift, never a held source for it.
+# content). One rule, at any depth, on <mount_root>'s policy - the global list every source without rules of its own
+# reads. Not a setting: the run puts it there itself right before the uploads (kopia_root_align); the drift check and
+# the setup's Apply take it there as wanted (kopia_never_tol), never as a difference. A source with ignore rules of its
+# own reads no global list in Kopia (README «Policies per share»): there it does not hold, as [kopia] ignore doesn't.
 KOPIA_NEVER=( '*.uso-jack-copy-*' )
-flash_never_tar()   { local x; for x in "${FLASH_NEVER[@]}"; do printf -- '--exclude=./%s\n' "$x"; done; }   # tar's, from .
-flash_never_kopia() { local x; for x in "${FLASH_NEVER[@]}"; do printf '/%s\n' "$x"; done; }                # Kopia's, anchored
-flash_never_present() { local x; for x in "${FLASH_NEVER[@]}"; do [[ -e "$1/$x" ]] && return 0; done; return 1; }   # <flash root>
-# The never-rules missing from the flash's Kopia policy are no drift (drift_check_kopia): the run sets them itself right
-# before the upload (flash_policy_align) - 0 when every difference the eval found (KP_CODES) is one of them
-flash_never_only_missing() {
-    local c rule never="${1:-$(flash_never_kopia)}"
-    (( ${#KP_CODES[@]} )) || return 1
-    for c in "${KP_CODES[@]}"; do
-        [[ "$c" == "ignore_missing"$'\x1f'* ]] || return 1
-        rule="${c#*$'\x1f'}"; rule="${rule%%$'\x1f'*}"
-        grep -Fxq -- "$rule" <<<"$never" || return 1
-    done
-    return 0
-}
-# kopia_root_align  - what never goes to Kopia (KOPIA_NEVER) onto <mount_root>'s policy, the global list every source
-# without rules of its own reads: right before the uploads (backup.sh), only what is missing (kopia policy set
-# --add-ignore). 0 when it is there now; 1 when Kopia said no or <mount_root> isn't mapped (the caller warns)
+kopia_never_tol() { [[ "$1" == "root" ]] && printf '%s\n' "${KOPIA_NEVER[@]}"; return 0; }   # <kind> -> rules Kopia may have on top
+# kopia_root_align  - KOPIA_NEVER onto <mount_root>'s policy right before the uploads (backup.sh), only what is missing
+# (kopia policy set --add-ignore). 0 when it is there now; 1 when Kopia said no or <mount_root> isn't mapped (the caller warns)
 kopia_root_align() {
     local cp cur x
     local -a args=()
@@ -2642,6 +2625,21 @@ kopia_root_align() {
     (( ${#args[@]} )) || return 0
     kopia_x policy set "$KOPIA_ID:$cp" "${args[@]}" >>"${LOG_FILE:-/dev/null}" 2>&1 || return 1
     log "  Kopia policy of $cp: ${args[*]} (what never goes to Kopia)"
+    return 0
+}
+flash_never_tar()   { local x; for x in "${FLASH_NEVER[@]}"; do printf -- '--exclude=./%s\n' "$x"; done; }   # tar's, from .
+flash_never_kopia() { local x; for x in "${FLASH_NEVER[@]}"; do printf '/%s\n' "$x"; done; }                # Kopia's, anchored
+flash_never_present() { local x; for x in "${FLASH_NEVER[@]}"; do [[ -e "$1/$x" ]] && return 0; done; return 1; }   # <flash root>
+# The never-rules missing from the flash's Kopia policy are no drift (drift_check_kopia): the run sets them itself right
+# before the upload (flash_policy_align) - 0 when every difference the eval found (KP_CODES) is one of them
+flash_never_only_missing() {
+    local c rule
+    (( ${#KP_CODES[@]} )) || return 1
+    for c in "${KP_CODES[@]}"; do
+        [[ "$c" == "ignore_missing"$'\x1f'* ]] || return 1
+        rule="${c#*$'\x1f'}"; rule="${rule%%$'\x1f'*}"
+        grep -Fxq -- "$rule" <<<"$(flash_never_kopia)" || return 1
+    done
     return 0
 }
 FLASH_NEVER_OK=""           # the flash's policy carries the never-rules (flash_policy_align said so in this process)
@@ -2747,7 +2745,6 @@ kopia_layout_ignores() { [[ "$1" == "share" ]] || return 0; kopia_global_split_i
 kopia_stale_ignores() {
     local kind="$1" n="$2" g r
     kopia_rule_lines "$kind" "$n" other | sed $'s/^[^\x1f]*\x1f//'
-    printf '%s\n' "${KOPIA_NEVER[@]}"        # what never goes to Kopia: in a source's own list only while it has others (kopia_want_ignores)
     [[ "$kind" == "share" ]] || return 0
     for g in "${KOPIA_IGNORE[@]}"; do
         rule_anchored "$g" && rule_other_shapes "$n" "$g" | grep -Fxv -- "$g"
@@ -2779,7 +2776,7 @@ layout_diff_sort() {
     LD_HELD=""; LD_REST=""
     cur="$(kopia_policy_ignores "$3")"
     now="$(kopia_rule_lines "$kind" "$n" now)"; other="$(kopia_rule_lines "$kind" "$n" other)"
-    eng="$(kopia_layout_ignores "$kind" "$n"; printf '%s\n' "${KOPIA_NEVER[@]}")"; stale="$(kopia_stale_ignores "$kind" "$n")"
+    eng="$(kopia_layout_ignores "$kind" "$n")"; stale="$(kopia_stale_ignores "$kind" "$n")"
     while IFS=$'\x1f' read -r u x; do      # each rule once, in settings.ini's order (the message names them in it)
         [[ -n "$u" && -z "${had[$u]:-}" ]] && { had[$u]=1; raws+=( "$u" ); }
     done <<<"$now"
@@ -3105,11 +3102,6 @@ layout_policy_align() {
         seen[$r]=1
         grep -Fxq -- "$r" <<<"$cur" || args+=( --add-ignore "$r" )
     done < <([[ "$kind" == "share" ]] && kopia_derived_ignores "$n")
-    for r in "${KOPIA_NEVER[@]}"; do        # what never goes to Kopia, while the source has rules of its own (kopia_want_ignores)
-        [[ -z "${seen[$r]:-}" ]] && grep -Fxq -- "$r" <<<"$want" || continue
-        seen[$r]=1
-        grep -Fxq -- "$r" <<<"$cur" || args+=( --add-ignore "$r" )
-    done
     while IFS= read -r r; do
         [[ -n "$r" && -z "${seen[$r]:-}" ]] || continue
         seen[$r]=1
@@ -3159,15 +3151,11 @@ layout_policy_align() {
 #              local (NEW_RULES, section 11), and (since 2.38) those for the folders of existing apps/VMs set only local (KEPT_RULES, section 11)
 #   app/vm  -> only its own rules (relative to its source: /<share>/<path>/ - 2.86.1: per base of a share put together split)
 kopia_want_ignores() {
-    local kind="$1" s="${2:-}" own=""
-    case "$kind" in
-        share)  own="$(kopia_own_ignores share "$s"; kopia_layout_ignores share "$s"; printf '%s\n' "${NEW_RULES[$s]:-}" "${KEPT_RULES[$s]:-}")" ;;
-        app|vm) own="$(kopia_own_ignores "$kind" "$s")" ;;
-    esac
+    local kind="$1" s="${2:-}"
     case "$kind" in
         root)   printf '%s\n' "${KOPIA_IGNORE[@]}" ;;
-        # what never goes to Kopia (KOPIA_NEVER) besides rules of its own: Kopia then reads no global list for it
-        share|app|vm) if [[ -n "${own//$'\n'/}" ]]; then printf '%s\n' "$own" "${KOPIA_NEVER[@]}"; fi ;;
+        share)  kopia_own_ignores share "$s"; kopia_layout_ignores share "$s"; printf '%s\n' "${NEW_RULES[$s]:-}" "${KEPT_RULES[$s]:-}" ;;
+        app|vm) kopia_own_ignores "$kind" "$s" ;;
         flash)  printf '%s\n' "${FLASH_KOPIA_IGNORE[@]}"; flash_never_kopia ;;     # 2.84: and what never leaves the flash
     esac | sed '/^$/d' | LC_ALL=C sort -u
 }
@@ -4118,7 +4106,7 @@ drift_check_kopia() {
         [[ -z "$kind" ]] && continue
         cpath="$(k_path "$hpath")" || continue
         if kopia_policy_eval "$cpath" "$kind" "$(kopia_want_ignores "$kind" "$share")" "$(kopia_want_retention "$kind" "$share")" \
-                "$([[ "$kind" == "share" ]] && printf '%s' "${NEW_GOING[$share]:-}")"; then
+                "$([[ "$kind" == "share" ]] && printf '%s' "${NEW_GOING[$share]:-}"; kopia_never_tol "$kind")"; then
             kp_status_add "$kind" "$share" "$cpath" 1 0
         else
             # If one of the share's (app's, VM's) own ignore rules is missing, Kopia would upload more
@@ -4142,11 +4130,6 @@ drift_check_kopia() {
             elif [[ "$kind" == "flash" ]] && flash_never_only_missing; then
                 # 2.84: only what never leaves the flash is missing - the run sets it right before the upload (flash_policy_align)
                 log_file "  Kopia policy $cpath: the rules for what never leaves the flash are set before its upload"
-                kp_status_add "$kind" "$share" "$cpath" 1 0
-            elif [[ "$kind" == "root" ]] && flash_never_only_missing "$(printf '%s\n' "${KOPIA_NEVER[@]}")"; then
-                # only what never goes to Kopia is missing - the run sets it right before the uploads (kopia_root_align)
-                log_file "  Kopia policy $cpath: the rules for what never goes to Kopia are set before the uploads"
-                KP_CODES=()
                 kp_status_add "$kind" "$share" "$cpath" 1 0
             elif [[ -z "$rest" ]]; then
                 log_file "  Kopia policy $cpath: the ignore rules for how $what is put together now are set before its upload"
