@@ -77,10 +77,11 @@ tests/ tools/          run.php, node tests, ui/ (harness, stubs, demo/); release
 
 ### Data, disks, shares
 * **Never wake sleeping disks on your own.** Check `sleepingDisks()` before reading array disks; offer an explicit «wake».
-  Exception (the owner): a let-go's and the plugin remove's sweep (one click of his) may wake a disk. Only a **rotating**
-  disk counts as asleep (`diskAsleep()`, engine `ub_asleep_load`; `rotational` missing = rotating); a pool sleeps when any of
-  its HDDs does (`cache`, `cache2` … in disks.ini; `disk1` is not `disk10`). Every reader of disks.ini goes through
-  those helpers. A path through /mnt/user may touch every disk of the share — check all its parts first.
+  Exception (the owner): a let-go and the plugin remove may wake disks — including everything they start afterwards (the
+  sweep, the holds, the storerooms, Mr. Restori's retries). The work needs the disks; a step that skips a sleeping disk is
+  never done. Only a **rotating** disk counts as asleep (`diskAsleep()`, engine `ub_asleep_load`; `rotational` missing =
+  rotating); a pool sleeps when any of its HDDs does (`cache`, `cache2` … in disks.ini; `disk1` is not `disk10`). Every
+  reader of disks.ini goes through those helpers. A path through /mnt/user may touch every disk of the share — check all its parts first.
 * **Nothing directly in /mnt** (Fix Common Problems): mounts under `/mnt/addons/UnraidSecretaryOffice/…` (RAM), desk data in the
   share `UnraidSecretaryOffice/<desk>/`. **The office never creates (or deletes) a share** — the user does (⟦Shares⟧); the
   office says which and why. Exceptions, only on the user's click, by Unraid's own «Add Share» (agent/lib/firsthome.php):

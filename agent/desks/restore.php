@@ -167,7 +167,8 @@ desk('restore', [
         'share_folder' => fn (array $r) => rspShareFolder($r) + ['state' => rsScan()],   // a share off Unraid's list after a put back: its empty folder
     ],
     'jobs'    => ['restore' => fn (array $args) => rsJob($args), 'restore-drill' => fn (array $args) => drillJob($args),
-                  'restore-partner-look' => fn (array $args) => rspLookJob($args), 'letgo-asides' => fn (array $args) => officeLetGoAsidesJob(['quiet' => in_array('--quiet', $args, true)])],
+                  'restore-partner-look' => fn (array $args) => rspLookJob($args), 'letgo-asides' => fn (array $args) => officeLetGoAsidesJob(['quiet' => in_array('--quiet', $args, true),
+                                                                                       'retry' => in_array('--retry', $args, true)])],
     // let go (agent/lib/letgo.php): everything of his goes (1.99.7, the owner) — his drill's settings (the only schedule he
     // has), his caches and the partners' «look again» mark at once; his set-aside places for good (folders, datasets with
     // their snapshots), what he left beside what he brought back (1.99.8: <x>.aside-/.putback-/.restored-aside-/.before-
@@ -4456,6 +4457,9 @@ function rsJob(array $args): int
     }
     rsLog($id, "Restore $id ({$j['kind']}: {$j['what']}), " . count($j['steps']) . ' steps');
     $failed = $warn = false;
+    // a put back waits while his let-go's job deletes what his journals name (1.99.8, the code review's F5: let go, hired
+    // again, «Put back» while that job still ran) — and holds its lock shared meanwhile, so none starts while it runs
+    $letgo = ($j['kind'] ?? '') === 'putback' ? rsLetGoWait($j, $id) : null;
     // the journal can't be written (its folder gone or full): no further step without it — and the containers this
     // restore stopped start again right away, since no «Put back» can find them (review 1.72.0, H4)
     $lost = null;
@@ -4532,11 +4536,34 @@ function rsJob(array $args): int
             }
         }
         rsLockRelease($lock);
+        if (is_resource($letgo)) {
+            flock($letgo, LOCK_UN);
+            fclose($letgo);
+        }
         drillMarker('restore', null);
         rsLog($id, "Done: {$j['result']}");
     }
     logLine("Mr. Restori: $id ({$j['kind']}: {$j['what']}) - {$j['result']}");
     return $j['result'] === 'failed' ? 1 : 0;
+}
+
+/**
+ * A put back's wait for Mr. Restori's let-go job (officeLetGoWait(): its lock, shared): said in his log when it has to wait,
+ * the heartbeat goes on meanwhile; asked to stop while waiting, nothing is done (every step skipped). The lock's handle, or
+ * null. $GLOBALS['rs']['letgo_run_dir']: the tests'.
+ *
+ * @return resource|null
+ */
+function rsLetGoWait(array &$j, string $id)
+{
+    $said = false;
+    return officeLetGoWait('asides', function () use (&$j, &$said, $id): bool {
+        if (!$said) {
+            $said = true;
+            rsLog($id, 'Waiting: his let-go is still deleting what his journals name');
+        }
+        return rsBeat($j);
+    }, $GLOBALS['rs']['letgo_run_dir'] ?? null);
 }
 
 /** A step in one line, for the log */
