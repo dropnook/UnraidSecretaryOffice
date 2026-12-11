@@ -460,6 +460,8 @@ function backupScan(): array
         'offsite'    => backupOffsiteReach($settings),    // engine 2.66: «offsite unreachable since …» (B16)
         'kopia_writes' => backupKopiaWrites($settings),   // engine 2.68: does the offsite storage still take writes?
         'truth'      => backupTruthSummary(backupTruth(), $settings),   // what the results say beside settings.ini (the truth review P2)
+        // 1.99.8 (F2): each row of «Is everything protected?» as every desk says it - his page only draws them
+        'protection' => backupProtectionRows($settings, $shares, $vms, $pk['apps']),
         'retention'  => backupRetention($settings, $shares, $vms),       // 2026-10-30: what is kept how long, per unit (settings and pairs only)
     ];
     $state['found'] = true;
@@ -2329,7 +2331,9 @@ function backupPackagesRead(string $base): array
     $last = $str($server['run'] ?? '');
     $out = ['base' => $base, 'asleep' => false, 'found' => is_dir("$base/apps") || is_dir("$base/vms") || $server !== null,
             'run' => $last ?: null, 'time' => $last ? $time($last) : null, 'result' => $server['result'] ?? null,
-            'apps' => [], 'vms' => [], 'flash' => null, 'server' => null, 'old_runs' => 0];
+            'apps' => [], 'vms' => [], 'flash' => null, 'server' => null, 'old_runs' => 0,
+            // 1.99.8 (F1): what the engine's first run here found and moved aside whole (found-<day>/) - Mr. Restori offers it
+            'found_aside' => array_map(fn ($n) => "$base/$n", backupFoundSets($base))];
     // stale: written by a run before the last one that wrote packages
     $stale = fn (string $run) => $last !== '' && $run !== '' && strcmp($run, $last) < 0;
     foreach (['apps', 'vms'] as $sub) {

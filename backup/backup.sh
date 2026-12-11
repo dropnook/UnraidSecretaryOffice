@@ -2792,6 +2792,59 @@ pkg_swap() {
     return 1
 }
 
+# place_found_aside [move|list]  - (office 1.99.8, the audit's F1) packages this engine never wrote lie in its backup place:
+# a new server whose place came back from offsite or from a partner first (the office's «found without settings»). Before
+# anything is written there they move aside whole into found-<day>/ beside them (a rename in the same folder, never a
+# copy) - so no swap overwrites them and nothing of them is deleted; Mr. Restori offers them from there. Moved: server/,
+# flash/, apps/, vms/ and the run folders of engines before 2.18 (else the end of the run would remove them). The place is
+# this engine's own once state/place-own names it - written here, after the look (so a run that dies later never takes
+# its own new packages for found ones) - or, for the places of an engine before it, once its history (or last-run.json)
+# says a run of its own wrote packages there: those are never moved. found-* is never touched again (no swap, no
+# retention, no tidying matches the name). list: a dry run - only says what would move.
+PLACE_OWN_FILE="$UB_STATE/place-own"
+place_found_aside() {
+    local how="${1:-move}" f d dest olds n=0
+    local -a found=()
+    [[ -n "$UB_DUMPS" && -d "$UB_DUMPS" && ! -L "$UB_DUMPS" ]] || return 0
+    [[ "$(head -n 1 "$PLACE_OWN_FILE" 2>/dev/null)" == "$UB_DUMPS" ]] && return 0
+    if ! place_written_before; then
+        for f in server flash apps vms; do
+            [[ -e "$UB_DUMPS/$f" || -L "$UB_DUMPS/$f" ]] && found+=( "$f" )
+        done
+        olds="$(old_runs_list "$UB_DUMPS")"
+        while IFS= read -r d; do [[ -n "$d" ]] && found+=( "${d##*/}" ); done <<<"$olds"
+    fi
+    if (( ${#found[@]} )); then
+        dest="$UB_DUMPS/found-${TS%%-*}"
+        [[ -e "$dest" || -L "$dest" ]] && dest="$UB_DUMPS/found-$TS"
+        while [[ -e "$dest" || -L "$dest" ]]; do n=$((n+1)); dest="$UB_DUMPS/found-$TS-$n"; done
+        if [[ "$how" == "list" ]]; then
+            log "  would first move what lies in the backup place and was never written here aside into ${dest##*/}/: ${found[*]}"
+            return 0
+        fi
+        log "Backup place: ${found[*]} lie there and were never written by this server - moved aside whole into ${dest##*/}/ first (nothing of them is overwritten; Mr. Restori offers them from there)"
+        mkdir -m 700 -- "$dest" 2>>"$LOG_FILE" \
+            || die_code place_found_stuck "The packages found in the backup place could not be moved aside into $dest - nothing was backed up, they stay as they are" place="$UB_DUMPS" to="$dest"
+        for f in "${found[@]}"; do
+            mv -- "$UB_DUMPS/$f" "$dest/" 2>>"$LOG_FILE" \
+                || die_code place_found_stuck "The packages found in the backup place could not be moved aside into $dest ($f) - nothing was backed up, what is left stays as it is" place="$UB_DUMPS" to="$dest"
+        done
+    fi
+    [[ "$how" == "move" ]] || return 0
+    { printf '%s\n' "$UB_DUMPS" >"$PLACE_OWN_FILE.$$" && mv -f -- "$PLACE_OWN_FILE.$$" "$PLACE_OWN_FILE"; } 2>>"$LOG_FILE" \
+        || { rm -f -- "$PLACE_OWN_FILE.$$"; warn "state/place-own could not be written - the next run looks at the backup place again"; }
+    return 0
+}
+# a real run of this engine wrote (or meant to write) its packages to this place: its history or last-run.json says so
+place_written_before() {
+    local f
+    for f in "$UB_STATE/history.jsonl" "$UB_STATE/last-run.json"; do
+        [[ -s "$f" ]] || continue
+        [[ "$(jq -nR --arg b "$UB_DUMPS" '[inputs | fromjson? | select(type == "object" and (.packages | type) == "object" and .packages.base == $b)] | length' "$f" 2>/dev/null)" =~ ^[1-9] ]] && return 0
+    done
+    return 1
+}
+
 # after the swap: files and bytes of a package, and what this run wrote into it
 pkg_count() { # pkg_count <key> <dir> <kept bytes>
     local b
@@ -4565,6 +4618,9 @@ if [[ -z "$DUMPS_PROBLEM" && "$DRY" != "1" && "$UB_MODE" != "check" ]]; then
     mkdir -p "$UB_DUMPS" && chmod 700 "$UB_DUMPS" || die "Backup place $UB_DUMPS cannot be created"
     # what a killed run left half swapped in or half built
     n="$(pkg_recover "$UB_DUMPS")"; (( n > 0 )) && log "  Backup place: $n package folder(s) of an interrupted run tidied up"
+    # office 1.99.8 (F1): packages this server never wrote (a place that came back from offsite or a partner) go aside whole
+    # into found-<day>/ before anything is written there
+    place_found_aside move
     # the packages of the place before the last setup come along once (setup.sh notes it in
     # state/dumps-previous) - those of apps and VMs this place doesn't know; the run folders of
     # engines before 2.18 there go at the end of the run, like the ones here
@@ -4580,6 +4636,8 @@ if [[ -z "$DUMPS_PROBLEM" && "$DRY" != "1" && "$UB_MODE" != "check" ]]; then
     fi
     [[ -n "$prev" && ! -d "$prev" ]] && rm -f "$UB_STATE/dumps-previous"
 fi
+# a dry run says what the first real run would move aside (office 1.99.8, F1)
+[[ -z "$DUMPS_PROBLEM" && "$DRY" == "1" && "$UB_MODE" != "check" ]] && place_found_aside list
 
 report_drift
 
