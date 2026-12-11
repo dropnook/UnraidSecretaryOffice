@@ -5018,6 +5018,8 @@ elif [[ "$KOPIA_OK" == "yes" ]]; then
     next_phase "kopia"
     kopia_mountinfo_load
     place_archives_say warn              # 2.87.2: a rule that leaves the flash's or libvirt's archive out of the place's offsite copy
+    # what never goes to Kopia (lib/common.sh KOPIA_NEVER) on <mount_root>'s policy, the list of every source without rules of its own
+    kopia_root_align || warn "Kopia: the global policy would not take the rule for what never goes to Kopia (${KOPIA_NEVER[*]}) - such files may go offsite tonight; 'setup.sh --kopia' sets it"
     # new folders of the shares going to Kopia stay local until the user decided (section 11)
     new_local_run
     rules_on_bases_say mounted warn      # 2.86.3: a rule that also fits a pool's or disk's name leaves out all that lies there

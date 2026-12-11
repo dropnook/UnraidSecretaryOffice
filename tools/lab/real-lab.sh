@@ -179,15 +179,19 @@ kx_secret() {   # stdin: repository password, access key, secret key - then kopi
         IFS= read -r AWS_SECRET_ACCESS_KEY; export KOPIA_PASSWORD AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
         exec kopia --no-progress "$@"' sh "$@"
 }
-k_secrets() { ( . "$LAB/secret/s3.env"; printf '%s\n%s\n%s\n' "$(cat "$LAB/secret/kopia.pw")" "$ROOT_ACCESS_KEY_ID" "$ROOT_SECRET_ACCESS_KEY" ); }
+# without $LAB/secret/s3.env (no gateway's keys): a filesystem repository under $LAB/repo (the container's /labrepo), the password alone
+k_secrets() {
+    if [[ -f $LAB/secret/s3.env ]]; then ( . "$LAB/secret/s3.env"; printf '%s\n%s\n%s\n' "$(cat "$LAB/secret/kopia.pw")" "$ROOT_ACCESS_KEY_ID" "$ROOT_SECRET_ACCESS_KEY" )
+    else printf '%s\n\n\n' "$(cat "$LAB/secret/kopia.pw")"; fi
+}
 k_up() { timeout 10 docker exec "$KC" sh -c 'nc -z 127.0.0.1 51515' >/dev/null 2>&1; }
 k_container() {  # the lab's Kopia: imagegenius/kopia as root, the one mapping (Read Only - Slave), a restore folder of the lab
     if ! docker inspect "$KC" >/dev/null 2>&1; then
         [[ -f $LAB/secret/ui.env ]] || die "no $LAB/secret/ui.env (USERNAME=, PASSWORD= for the container's own UI)"
-        mkdir -p "$MROOT" "$LAB/kopia/config" "$LAB/kopia/cache" "$LAB/kopia/logs" "$LAB/restore"; chmod 700 "$LAB/kopia"
+        mkdir -p "$MROOT" "$LAB/kopia/config" "$LAB/kopia/cache" "$LAB/kopia/logs" "$LAB/restore" "$LAB/repo"; chmod 700 "$LAB/kopia" "$LAB/repo"
         docker run -d --name "$KC" --restart no --env-file "$LAB/secret/ui.env" -e PUID=0 -e PGID=0 -e TZ=Europe/Zurich \
             -e KOPIA_PERSIST_CREDENTIALS_ON_CONNECT=true -v "$LAB/kopia/config:/config" -v "$LAB/kopia/cache:/cache" \
-            -v "$LAB/kopia/logs:/logs" -v "$MROOT:/uso:ro,slave" -v "$LAB/restore:/labrestore" --label uso.lab=real-lab \
+            -v "$LAB/kopia/logs:/logs" -v "$MROOT:/uso:ro,slave" -v "$LAB/restore:/labrestore" -v "$LAB/repo:/labrepo" --label uso.lab=real-lab \
             ghcr.io/imagegenius/kopia >/dev/null || die "$KC: docker run failed"
     fi
     mkdir -p "$MROOT"
@@ -197,13 +201,20 @@ repo_new() {    # repo_new <prefix>: a new repository in the bucket, Kopia conne
     local prefix=$1 i
     k_container
     kx repository disconnect >/dev/null 2>&1
-    k_secrets | kx_secret repository create s3 --bucket="$BUCKET" --endpoint="$S3_EP" --disable-tls --prefix="$prefix" \
-        --override-username=root --override-hostname=uso-lab >/dev/null 2>"$OUT/repo-create.err" \
-        || die "no repository at s3:$BUCKET/$prefix ($(tail -1 "$OUT/repo-create.err"))"
+    if [[ -f $LAB/secret/s3.env ]]; then
+        k_secrets | kx_secret repository create s3 --bucket="$BUCKET" --endpoint="$S3_EP" --disable-tls --prefix="$prefix" \
+            --override-username=root --override-hostname=uso-lab >/dev/null 2>"$OUT/repo-create.err" \
+            || die "no repository at s3:$BUCKET/$prefix ($(tail -1 "$OUT/repo-create.err"))"
+    else
+        mkdir -p "$LAB/repo/$prefix"
+        k_secrets | kx_secret repository create filesystem --path="/labrepo/$prefix" \
+            --override-username=root --override-hostname=uso-lab >/dev/null 2>"$OUT/repo-create.err" \
+            || die "no repository at $LAB/repo/$prefix ($(tail -1 "$OUT/repo-create.err"))"
+    fi
     timeout 120 docker restart "$KC" >/dev/null || die "$KC: restart failed"
     for (( i = 0; i < 45; i++ )); do k_up && break; sleep 2; done
     k_up || die "$KC: its server isn't up after the restart"
-    say "kopia: repository s3:$BUCKET/$prefix"
+    say "kopia: repository $([[ -f $LAB/secret/s3.env ]] && echo "s3:$BUCKET" || echo "$LAB/repo")/$prefix"
 }
 # the snapshots of a share's source, oldest first: "<id> <startTime>"
 k_snaps() { KX_T=120 kx snapshot list --json "/uso/$1" 2>/dev/null | jq -r 'sort_by(.startTime)[] | "\(.id) \(.startTime)"'; }

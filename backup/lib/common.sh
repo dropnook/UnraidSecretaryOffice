@@ -2605,6 +2605,28 @@ FLASH_SOURCE_NAME="_flash"
 #   config/plugins/unraid-secretary-office/usonet/authkey   the USO network's auth key: lies on the flash only until its
 #       node is in (a join that died leaves it there) - a secret that never leaves the server (CLAUDE.md «USO network»)
 FLASH_NEVER=( "config/plugins/unraid-secretary-office/usonet/authkey" )
+# --- What never goes to Kopia (office 1.99.8) -------------------------------------------------------------------------
+# A copy of Jack Streamer's under its temporary name (.uso-jack-copy-<hex>, rsync's ..uso-jack-copy-<hex>.XXXXXX of one):
+# a file on its way to the pool, maybe short (a run killed before its rename; the real lab on Tower saw one uploaded as
+# content). One rule, at any depth, on <mount_root>'s policy - the global list every source without rules of its own
+# reads. Not a setting: the run puts it there itself right before the uploads (kopia_root_align); the drift check and
+# the setup's Apply take it there as wanted (kopia_never_tol), never as a difference. A source with ignore rules of its
+# own reads no global list in Kopia (README «Policies per share»): there it does not hold, as [kopia] ignore doesn't.
+KOPIA_NEVER=( '*.uso-jack-copy-*' )
+kopia_never_tol() { [[ "$1" == "root" ]] && printf '%s\n' "${KOPIA_NEVER[@]}"; return 0; }   # <kind> -> rules Kopia may have on top
+# kopia_root_align  - KOPIA_NEVER onto <mount_root>'s policy right before the uploads (backup.sh), only what is missing
+# (kopia policy set --add-ignore). 0 when it is there now; 1 when Kopia said no or <mount_root> isn't mapped (the caller warns)
+kopia_root_align() {
+    local cp cur x
+    local -a args=()
+    cp="$(k_path "$MOUNT_ROOT" 2>/dev/null)" || return 1
+    cur="$(kopia_policy_ignores "$cp")"
+    for x in "${KOPIA_NEVER[@]}"; do grep -Fxq -- "$x" <<<"$cur" || args+=( --add-ignore "$x" ); done
+    (( ${#args[@]} )) || return 0
+    kopia_x policy set "$KOPIA_ID:$cp" "${args[@]}" >>"${LOG_FILE:-/dev/null}" 2>&1 || return 1
+    log "  Kopia policy of $cp: ${args[*]} (what never goes to Kopia)"
+    return 0
+}
 flash_never_tar()   { local x; for x in "${FLASH_NEVER[@]}"; do printf -- '--exclude=./%s\n' "$x"; done; }   # tar's, from .
 flash_never_kopia() { local x; for x in "${FLASH_NEVER[@]}"; do printf '/%s\n' "$x"; done; }                # Kopia's, anchored
 flash_never_present() { local x; for x in "${FLASH_NEVER[@]}"; do [[ -e "$1/$x" ]] && return 0; done; return 1; }   # <flash root>
@@ -4084,7 +4106,7 @@ drift_check_kopia() {
         [[ -z "$kind" ]] && continue
         cpath="$(k_path "$hpath")" || continue
         if kopia_policy_eval "$cpath" "$kind" "$(kopia_want_ignores "$kind" "$share")" "$(kopia_want_retention "$kind" "$share")" \
-                "$([[ "$kind" == "share" ]] && printf '%s' "${NEW_GOING[$share]:-}")"; then
+                "$([[ "$kind" == "share" ]] && printf '%s' "${NEW_GOING[$share]:-}"; kopia_never_tol "$kind")"; then
             kp_status_add "$kind" "$share" "$cpath" 1 0
         else
             # If one of the share's (app's, VM's) own ignore rules is missing, Kopia would upload more

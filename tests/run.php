@@ -2303,7 +2303,10 @@ function testJackRun(): void
         return "$t/side/$name";
     };
     $cp = 'for a; do :; done; dst="$a"; src="${@: -2:1}"; cp -p "$src" "$dst"';
-    $syncSays = fn (string $t): string => "f=\"\$2\"; s=; case \"\$f\" in \"$t/pool/\"*) s=\"$t/user0/\${f#$t/pool/}\";; \"$t/user0/\"*) s=\"$t/pool/\${f#$t/user0/}\";; \"$t/disk1/\"*) s=\"$t/pool/\${f#$t/disk1/}\";; esac\n"
+    // a fill's copy is synced first under its temporary name (USO A1, jackRunCopyTmp()): mapped to its source by name here
+    $tmpCases = fn (string $t): string => implode(' ', array_map(fn (string $rel): string => '"' . jackRunCopyTmp("$t/pool/$rel") . "\") s=\"$t/user0/$rel\";;", array_keys($files + ['Filme/A/theme.mp3' => 0])));
+    $tmpOf = fn (string $p): string => jackRunCopyTmp($p);
+    $syncSays = fn (string $t): string => "f=\"\$2\"; s=; case \"\$f\" in {$tmpCases($t)} \"$t/pool/\"*) s=\"$t/user0/\${f#$t/pool/}\";; \"$t/user0/\"*) s=\"$t/pool/\${f#$t/user0/}\";; \"$t/disk1/\"*) s=\"$t/pool/\${f#$t/disk1/}\";; esac\n"
         . "echo \"\$([ -n \"\$s\" ] && [ -e \"\$s\" ] && echo there || echo gone)|\$*\" >> \"$t/side/sync.log\"";
     $synced = fn (string $t): array => array_values(array_filter(explode("\n", (string) @file_get_contents("$t/side/sync.log")), fn (string $l): bool => $l !== ''));
     $tools = fn (string $t, string $sync, string $rsync = '') => ['MEDIACACHE_RSYNC' => $standIn($t, 'rsync', $rsync !== '' ? $rsync : $cp), 'MEDIACACHE_SYNC' => $standIn($t, 'sync', $sync)];
@@ -2311,9 +2314,103 @@ function testJackRun(): void
     // the fill
     [$t, $env, $tape] = $world($oneFilm);
     [$exit, $st, , $list, $out, $pool, $array] = $run($t, $env + $tools($t, $syncSays($t)), $tape);
-    same('sync, fill: the copy, its folder and the folders above it synced by name while the source is still there — then the source goes; listed',
-        [0, ["there|-- $t/pool/Filme/A/a.mkv $t/pool/Filme/A $t/pool/Filme"], ['Filme/A/a.mkv' => 1000], [], "$t/pool/Filme/A/a.mkv\n", 0],
+    same('sync, fill: the copy, its folder and the folders above it synced by name while the source is still there — first under its temporary name, then under its real one — then the source goes; listed',
+        [0, ["there|-- {$tmpOf("$t/pool/Filme/A/a.mkv")} $t/pool/Filme/A $t/pool/Filme", "there|-- $t/pool/Filme/A/a.mkv $t/pool/Filme/A $t/pool/Filme"], ['Filme/A/a.mkv' => 1000], [], "$t/pool/Filme/A/a.mkv\n", 0],
         [$exit, $synced($t), $pool, $array, $list, $st['failed']['fill'] ?? null], $out);
+    // A1 (audit 2026-12-09): until its sync is confirmed the copy has no real name — a power cut then leaves no short file under it that
+    // the next run would take as fetched and never copy again; the real name comes only after the sync, and is synced before the source goes
+    [$t, $env, $tape] = $world($oneFilm);
+    [$exit, $st, , , $out, $pool, $array] = $run($t, $env + $tools($t, "[ -e $t/pool/Filme/A/a.mkv ] && w=named || w=unnamed; echo \"\$w \$2\" >> $t/side/sync.log"), $tape);
+    same('sync, fill (A1): during the first sync the real name doesn\'t exist yet, only the hidden temporary one; then the real name, synced; the source goes, no temporary name left',
+        [0, ["unnamed {$tmpOf("$t/pool/Filme/A/a.mkv")}", "named $t/pool/Filme/A/a.mkv"], ['Filme/A/a.mkv' => 1000], []], [$exit, $synced($t), $pool, $array], $out);
+    // … a temporary copy a crash left (the same size and time as the source, other content): removed before the copy, never trusted
+    [$t, $env, $tape] = $world($oneFilm);
+    file_put_contents($tmpOf("$t/pool/Filme/A/a.mkv"), str_repeat("\0", 1000));
+    touch($tmpOf("$t/pool/Filme/A/a.mkv"), 1700000000);
+    [$exit, , , , $out, $pool] = $run($t, $env + $tools($t, $syncSays($t)), $tape);
+    same('sync, fill (A1): a temporary copy left by a crash — removed first, the file copied anew (the source\'s content), nothing else left',
+        [0, ['Filme/A/a.mkv' => 1000], str_repeat('x', 1000)], [$exit, $pool, (string) @file_get_contents("$t/pool/Filme/A/a.mkv")], $out);
+    // … the plan never takes a temporary copy for one of an item's files (a film's folder is listed whole with movie_mode folder)
+    [$t] = $world(['pool' => ['Filme/A/a.mkv' => 1000], 'array' => []]);
+    file_put_contents($tmpOf("$t/pool/Filme/A/b.mkv"), 'x');
+    file_put_contents("$t/pool/Filme/A/." . basename($tmpOf('c.mkv')) . '.Ab12Cd', 'x');      // rsync's own temporary file of one (review L3)
+    $loc = new JackPlanLocations(['cache_path' => "$t/pool", 'array_path' => "$t/user0", 'user_path' => "$t/user"], []);
+    same('sync, fill (A1): an item\'s files never include a temporary copy, nor rsync\'s temporary file of one', [['Filme/A/a.mkv'], ['Filme/A/a.mkv']], [$loc->listFiles('Filme/A', true), $loc->listFiles('Filme/A', false)]);
+    // review M1: a copy left under its temporary name and on his list (a live fetch lists it there) — the next run never gives it
+    // back (it would land on the array as a hidden orphan): it stays on the pool and listed; what else goes back still goes
+    foreach (['mover', 'rsync'] as $tool) {
+        $left = 'Filme/Old/' . basename($tmpOf('old2.mkv'));
+        [$t, $env, $tape] = $world(['array' => [], 'pool' => ['Filme/Old/old.mkv' => 500, $left => 700], 'list' => ['Filme/Old/old.mkv', $left], 'settings' => ['cleanup_tool' => $tool], 'answers' => $one]);
+        [$exit, $st, , $list, $out, $pool, $array] = $run($t, $env, $tape);
+        same("sync, next run (A1 review M1, cleanup by $tool): a listed copy under its temporary name is never given back — it stays on the pool and on his list; the other entry goes back",
+            [0, 700, false, true, 500, null], [$exit, $pool[$left] ?? null, (bool) preg_grep('/uso-jack-copy/', array_keys($array)), str_contains((string) $list, "$t/pool/$left\n"),
+             $array['Filme/Old/old.mkv'] ?? null, $pool['Filme/Old/old.mkv'] ?? null], $out);
+    }
+    // … a regular run's own leftover (the copy changed during its sync: it stays under its temporary name) is on the final list too
+    [$t, $env, $tape] = $world($oneFilm);
+    [$exit, $st, , $list, $out, $pool] = $run($t, $env + $tools($t, "case \"\$2\" in */.uso-jack-copy-*) printf tail >> \"\$2\";; esac"), $tape);
+    same('sync, fill (A1 review M1): a copy that stayed under its temporary name (changed during its sync) — on his list where it lies, the real name not there, one failed file',
+        [true, true, false, 1], [isset($pool['Filme/A/' . basename($tmpOf('a.mkv'))]), str_contains((string) $list, $tmpOf("$t/pool/Filme/A/a.mkv") . "\n"), isset($pool['Filme/A/a.mkv']),
+         $st['failed']['fill'] ?? null], $out);
+    // review L1: the real name taken meanwhile (here during the first sync) — never replaced: the source stays, the temporary copy goes
+    [$t, $env, $tape] = $world($oneFilm);
+    [$exit, $st, , , $out, $pool, $array] = $run($t, $env + $tools($t, "case \"\$2\" in */.uso-jack-copy-*) printf other > \"$t/pool/Filme/A/a.mkv\";; esac"), $tape);
+    same('sync, fill (A1 review L1): the real name taken during the sync — never replaced (its content stays), the source stays on the array, the temporary copy goes, one failed file, said',
+        ['other', ['Filme/A/a.mkv' => 1000], ['Filme/A/a.mkv' => 5], 1, true], [(string) @file_get_contents("$t/pool/Filme/A/a.mkv"), $array, $pool, $st['failed']['fill'] ?? null,
+         str_contains($out, 'Kopie bekam ihren Namen nicht')], $out);
+    // review L2: the source gone during the sync, which fails — the only copy gets its real name, that name is synced (here: it fails
+    // too), said in one line
+    [$t, $env, $tape] = $world($oneFilm);
+    [$exit, $st, , , $out, $pool] = $run($t, $env + $tools($t, $syncSays($t) . "\nrm -f $t/user0/Filme/A/a.mkv; exit 1"), $tape);
+    same('sync, fill (A1 review L2): the source gone, the sync failed — the only copy under its real name, the name synced afterwards, said',
+        [['Filme/A/a.mkv' => 1000], "gone|-- $t/pool/Filme/A/a.mkv $t/pool/Filme/A $t/pool/Filme", true],
+        [$pool, $synced($t)[1] ?? null, str_contains($out, 'Einzige Kopie (die Quelle ist weg) unter ihrem Namen, ihr Inhalt nicht als sicher bestätigt – der Name nicht gesynct (sync endete mit Code 1')], $out);
+    // 1.99.8 (the real lab on Tower): a fill's copy left under its temporary name by a hard kill in its sync, then carried beside its source
+    // by a mover (Ms. Moverelli's before 1.99.8, Unraid's Move button always) — a hidden duplicate for good. The next fill of that file
+    // removes it while it holds nothing the source doesn't (the same bytes, or the start of them: a power cut); one with other bytes or
+    // longer stays (it may be the only copy of something), said. A dry run touches nothing
+    $tmpSrc = fn (string $t): string => jackRunCopyTmp("$t/user0/Filme/A/a.mkv");
+    foreach (['the same bytes' => [str_repeat('x', 1000), false], 'the start of them' => [str_repeat('x', 400), false],
+              'other bytes' => [str_repeat('y', 1000), true], 'longer' => [str_repeat('x', 1001), true]] as $what => [$bytes, $stays]) {
+        [$t, $env, $tape] = $world($oneFilm);
+        file_put_contents($tmpSrc($t), $bytes);
+        [$exit, , , $list, $out, $pool, $array] = $run($t, $env + $tools($t, $syncSays($t)), $tape);
+        same("tmp beside (1.99.8), fill: a copy under its temporary name beside its source, $what — " . ($stays ? 'it stays, said' : 'removed, said')
+            . '; the film fetched, its source gone, only the film on his list',
+            [0, ['Filme/A/a.mkv' => 1000], $stays ? ['Filme/A/' . basename($tmpSrc($t)) => strlen($bytes)] : [], "$t/pool/Filme/A/a.mkv\n", true],
+            [$exit, $pool, $array, $list, str_contains($out, $stays ? 'Kopie unter vorläufigem Namen ist nicht dieselbe wie ihr Original daneben – beide bleiben: ' . $tmpSrc($t)
+                : 'Rest einer Kopie unter vorläufigem Namen entfernt (nichts darin, was ihr Original daneben nicht hat): ' . $tmpSrc($t))], $out);
+    }
+    [$t, $env, $tape] = $world($oneFilm);
+    file_put_contents($tmpSrc($t), str_repeat('x', 1000));
+    [$exit, , , , $out, $pool, $array] = $run($t, $env, $tape, []);
+    same('tmp beside (1.99.8): a dry run touches it not', [0, [], ['Filme/A/' . basename($tmpSrc($t)) => 1000, 'Filme/A/a.mkv' => 1000]], [$exit, $pool, $array], $out);
+    // … on the pool, beside a planned file that is there already (a kill between claimName()'s link and its unlink: the same file) —
+    // removed, the film stays; one whose real name lies nowhere beside it, met where the plan reads (his list), stays, named
+    [$t, $env, $tape] = $world(['array' => [], 'pool' => ['Filme/A/a.mkv' => 1000], 'list' => ['Filme/A/a.mkv', 'Filme/A/' . basename($tmpOf('gone.mkv'))], 'answers' => $one]);
+    link("$t/pool/Filme/A/a.mkv", $tmpOf("$t/pool/Filme/A/a.mkv"));
+    file_put_contents($tmpOf("$t/pool/Filme/A/gone.mkv"), 'z');
+    [$exit, , , $list, $out, $pool, $array] = $run($t, $env, $tape);
+    same('tmp beside (1.99.8), plan: on the pool — the one beside its real name (the same file) removed, the film stays; a listed one without its real name stays, named, listed',
+        [0, ['Filme/A/' . basename($tmpOf('gone.mkv')) => 1, 'Filme/A/a.mkv' => 1000], [], true, true, true],
+        [$exit, $pool, $array, str_contains((string) $list, "$t/pool/Filme/A/a.mkv\n") && str_contains((string) $list, $tmpOf("$t/pool/Filme/A/gone.mkv") . "\n"),
+         str_contains($out, 'Rest einer Kopie unter vorläufigem Namen entfernt (nichts darin, was ihr Original daneben nicht hat): ' . $tmpOf("$t/pool/Filme/A/a.mkv")),
+         str_contains($out, 'Kopie unter vorläufigem Namen, ihr Original liegt nicht daneben – sie bleibt (vielleicht die einzige Kopie): ' . $tmpOf("$t/pool/Filme/A/gone.mkv"))], $out);
+    // … beside a file that goes back (by the move binary, by rsync): removed first, the file goes back alone
+    foreach (['mover', 'rsync'] as $tool) {
+        [$t, $env, $tape] = $world(['array' => [], 'pool' => ['Filme/Old/old.mkv' => 500], 'list' => ['Filme/Old/old.mkv'], 'settings' => ['cleanup_tool' => $tool], 'answers' => $one]);
+        link("$t/pool/Filme/Old/old.mkv", $tmpOf("$t/pool/Filme/Old/old.mkv"));
+        [$exit, , , , $out, $pool, $array] = $run($t, $env, $tape);
+        same("tmp beside (1.99.8), give-back by $tool: the copy under its temporary name beside the file removed first, the file back on the array alone",
+            [0, [], 500, false], [$exit, array_filter($pool, fn ($k) => str_starts_with((string) $k, 'Filme/Old/'), ARRAY_FILTER_USE_KEY), $array['Filme/Old/old.mkv'] ?? null,
+             (bool) preg_grep('/uso-jack-copy/', array_keys($array))], $out);
+    }
+    // jackRunTmpReal(): the real name a temporary one stands for, in the same folder (rsync's own temporary file of one too)
+    [$t] = $world(['array' => [], 'pool' => ['Filme/A/a.mkv' => 1]]);
+    same('tmp beside (1.99.8): jackRunTmpReal() — the real name beside it, rsync\'s shape too; none beside, another name, not such a name: null',
+        ["$t/pool/Filme/A/a.mkv", "$t/pool/Filme/A/a.mkv", null, null],
+        [jackRunTmpReal($tmpOf("$t/pool/Filme/A/a.mkv")), jackRunTmpReal("$t/pool/Filme/A/." . basename($tmpOf('a.mkv')) . '.Ab12Cd'), jackRunTmpReal($tmpOf("$t/pool/Filme/A/b.mkv")),
+         jackRunTmpReal("$t/pool/Filme/A/.uso-jack-copy-xyz")]);
     [$t, $env, $tape] = $world($oneFilm);
     [$exit, $st, , $list, $out, $pool, $array] = $run($t, $env + $tools($t, $syncSays($t) . "\necho \"sync: error syncing '\$2': Input/output error\"; exit 1"), $tape);
     same('sync, fill: a failing sync — the source stays, the unconfirmed copy goes (the next run begins anew), not on his list, one failed file, not counted as copied, said with sync\'s own words',
@@ -2338,7 +2435,8 @@ function testJackRun(): void
     [$t, $env, $tape] = $world();
     [$exit, $st, , $list, $out, $pool, $array] = $run($t, $env + $tools($t, "touch $t/side/stop.json; sleep 0.3\n" . $syncSays($t)), $tape);
     same('sync, fill: a plain stop asked during the sync («after this file») — that sync finishes, its source goes, the file is listed; nothing after it, stopped',
-        [3, ['Filme/A/a.mkv' => 1000], 5, "$t/pool/Filme/A/a.mkv\n", ["there|-- $t/pool/Filme/A/a.mkv $t/pool/Filme/A $t/pool/Filme"]], [$exit, $pool, count($array), $list, $synced($t)], $out);
+        [3, ['Filme/A/a.mkv' => 1000], 5, "$t/pool/Filme/A/a.mkv\n", ["there|-- {$tmpOf("$t/pool/Filme/A/a.mkv")} $t/pool/Filme/A $t/pool/Filme", "there|-- $t/pool/Filme/A/a.mkv $t/pool/Filme/A $t/pool/Filme"]],
+        [$exit, $pool, count($array), $list, $synced($t)], $out);
     // parallel copies: a sync is in flight like a copy — the next copy and its sync begin meanwhile, every file arrives
     [$t, $env, $tape] = $world(['disks' => ['disk1' => ['Filme/A/a.mkv' => 1000, 'Filme/A/a.srt' => 10, 'Serien/S/S01/e1.mkv' => 300], 'disk2' => ['Filme/B/b.mkv' => 2000, 'Serien/S/S01/e2.mkv' => 310, 'Serien/S/S01/e3.mkv' => 320]],
         'env' => ['MEDIACACHE_PARALLEL_TOTAL' => '2']]);
@@ -2348,8 +2446,8 @@ function testJackRun(): void
     foreach ($marks as $i => $m) {
         $overlap = $overlap || ($m === 'start' && ($marks[$i + 1] ?? '') === 'start');
     }
-    same('sync, parallel: two copies at once — their syncs overlap (the loop is not held by one), all six files arrive, each synced once, the progress complete',
-        [0, 6, 12, true, 6, 6], [$exit, count($pool), count($marks), $overlap, $st['fill']['done'] ?? null, $pr['fill']['done_files'] ?? null], $out);
+    same('sync, parallel: two copies at once — their syncs overlap (the loop is not held by one), all six files arrive, each synced twice (its temporary name, then its real one), the progress complete',
+        [0, 6, 24, true, 6, 6], [$exit, count($pool), count($marks), $overlap, $st['fill']['done'] ?? null, $pr['fill']['done_files'] ?? null], $out);
     // the way back by rsync (through the array's view)
     $oldBack = ['array' => [], 'pool' => ['Filme/Old/old.mkv' => 500], 'list' => ['Filme/Old/old.mkv'], 'settings' => ['cleanup_tool' => 'rsync'], 'answers' => $one];
     [$t, $env, $tape] = $world($oldBack);
@@ -2426,7 +2524,8 @@ function testJackRun(): void
     mkdir("$t/pool/Filme");                 // his own share folders are only made on a filesystem he knows
     [$exit, $st, , , $out, $pool, $array] = $run($t, $env + $tools($t, $syncSays($t)), $tape);
     same('sync, fill: a pool on fuseblk (no shfs) — synced on its own path, the source goes',
-        [["there|-- $t/pool/Filme/A/a.mkv $t/pool/Filme/A $t/pool/Filme"], ['Filme/A/a.mkv' => 1000], [], 0], [$synced($t), $pool, $array, $st['failed']['fill'] ?? null], $out);
+        [["there|-- {$tmpOf("$t/pool/Filme/A/a.mkv")} $t/pool/Filme/A $t/pool/Filme", "there|-- $t/pool/Filme/A/a.mkv $t/pool/Filme/A $t/pool/Filme"], ['Filme/A/a.mkv' => 1000], [], 0],
+        [$synced($t), $pool, $array, $st['failed']['fill'] ?? null], $out);
 
     // (9t) the review of it (2026-12-07). M1: failing syncs in a row end the fill and the way back as failing rsyncs do — never the whole plan
     [$t, $env, $tape] = $world();
@@ -2434,8 +2533,8 @@ function testJackRun(): void
     same('sync, fill: three failing syncs in a row end it — three copies and syncs of six, the sources all there, nothing left on the pool, said',
         [3, 6, [], 3, true], [count($synced($t)), count($array), $pool, $st['failed']['fill'] ?? null, str_contains($out, 'Fehler in Folge – Befüllen abgebrochen')], $out);
     [$t, $env, $tape] = $world();
-    [$exit, $st, , , $out, $pool, $array] = $run($t, $env + $tools($t, $syncSays($t) . "\nn=\$(wc -l < \"$t/side/sync.log\"); [ \$((n % 3)) -eq 0 ]"), $tape);
-    same('sync, fill: … two failing ones, one that works, again — no row of three: it goes through the plan', [6, 2, 4], [count($synced($t)), count($pool), $st['failed']['fill'] ?? null], $out);
+    [$exit, $st, , , $out, $pool, $array] = $run($t, $env + $tools($t, $syncSays($t) . "\ncase \"\$2\" in */.uso-jack-copy-*) ;; *) exit 0;; esac; n=\$(grep -c uso-jack-copy \"$t/side/sync.log\"); [ \$((n % 3)) -eq 0 ]"), $tape);
+    same('sync, fill: … two failing ones, one that works, again — no row of three: it goes through the plan (six first syncs, two second ones)', [8, 2, 4], [count($synced($t)), count($pool), $st['failed']['fill'] ?? null], $out);
     $five = [];
     for ($i = 1; $i <= 5; $i++) {
         $five["Filme/O$i/o$i.mkv"] = 500;
@@ -2447,7 +2546,7 @@ function testJackRun(): void
 
     // M2: the source changed during the sync (it grew; the same size and second, only the nanoseconds differ) — nothing is deleted
     $sides = [
-        'fill' => [$oneFilm, 'user0/Filme/A/a.mkv', 'pool/Filme/A/a.mkv', ['--run'], 'fill'],
+        'fill' => [$oneFilm, 'user0/Filme/A/a.mkv', jackRunCopyTmp('pool/Filme/A/a.mkv'), ['--run'], 'fill', 'pool/Filme/A/a.mkv'],
         'rsync back' => [$oldBack, 'pool/Filme/Old/old.mkv', 'user0/Filme/Old/old.mkv', ['--run'], 'back'],
         'theme.mp3' => [$themeWorld, 'user0/Filme/A/theme.mp3', 'pool/Filme/A/theme.mp3', ['--run'], null],
     ];
@@ -2469,6 +2568,7 @@ function testJackRun(): void
     // M3: a stop or a failing sync after a change, or with the source gone — the copy is no longer only a copy: it stays
     $stopNow = fn (string $t): string => "printf 'fsState=\"Stopping\"\\n' > $t/side/var.ini";
     foreach ($sides as $what => [$over, $s, $d, $args, $phase]) {
+        $only = $sides[$what][5] ?? $d;          // the fill: the only copy gets its real name (as the gather does)
         foreach (['the array stops' => fn (string $t): string => $stopNow($t) . "\nexec sleep 30", 'the sync fails' => fn (string $t): string => 'exit 1'] as $end => $then) {
             [$t, $env, $tape] = $world($over);
             [, $st, , , $out] = $run($t, $env + $tools($t, $changes['the same size in the same second']("$t/$d") . "\n" . $then($t)), $tape, $args, $phase === null ? $themeLib($t) : null);
@@ -2477,8 +2577,8 @@ function testJackRun(): void
                  $phase === null ? null : ($st['failed'][$phase] ?? null), str_contains($out, 'inzwischen verändert – beide bleiben')], $out);
             [$t, $env, $tape] = $world($over);
             [, $st, , , $out] = $run($t, $env + $tools($t, "rm \"$t/$s\"\n" . $then($t)), $tape, $args, $phase === null ? $themeLib($t) : null);
-            same("sync, $what: the source gone during it, then $end — the copy, now the only one, stays; said as it is (nothing doubled)",
-                [false, true, true, false], [is_file("$t/$s"), is_file("$t/$d"), str_contains($out, 'die Quelle ist nicht mehr da – die Kopie bleibt'), str_contains($out, 'liegt jetzt doppelt')], $out);
+            same("sync, $what: the source gone during it, then $end — the copy, now the only one, stays (under its real name); said as it is (nothing doubled)",
+                [false, true, false, true, false], [is_file("$t/$s"), is_file("$t/$only"), $only !== $d && file_exists("$t/$d"), str_contains($out, 'die Quelle ist nicht mehr da – die Kopie bleibt'), str_contains($out, 'liegt jetzt doppelt')], $out);
         }
     }
 
@@ -2528,8 +2628,8 @@ function testJackRun(): void
     }
     $secs = (hrtime(true) - $t0) / 1e9;
     @unlink("$t/side/deaf");
-    same('sync, fill: the array stops and the disk doesn\'t answer the look at the file — not waited for, both stay, one failed file, said',
-        [3, ['Filme/A/a.mkv' => 1000], ['Filme/A/a.mkv' => 1000], 1, true, true],
+    same('sync, fill: the array stops and the disk doesn\'t answer the look at the file — not waited for, both stay (the copy under its temporary name), one failed file, said',
+        [3, ['Filme/A/a.mkv' => 1000], ['Filme/A/' . basename($tmpOf('a.mkv')) => 1000], 1, true, true],
         [$exit, $array, $pool, $st['failed']['fill'] ?? null, str_contains($out, 'beide bleiben'), $secs < 8], sprintf('%.1f s', $secs) . "\n$out");
 
     $src = (string) file_get_contents(OFFICE_DIR . '/agent/desks/jack-run.php');
@@ -3088,7 +3188,7 @@ function testJackLive(): void
     $env = $liveWorld();
     [$exit, $st, $list, $out] = $fetch($env + $liveTools($liveSays), ['--live', 'Filme/A/a.mkv', '--disk', 'disk2']);
     same('live fetch, sync: the copy and its folders synced by name while the source is still on the disk — then the source goes, the file on his list',
-        [0, true, "there|-- $w/pool/Filme/A/a.mkv $w/pool/Filme/A $w/pool/Filme\n", false, 3000, true],
+        [0, true, 'there|-- ' . jackRunCopyTmp("$w/pool/Filme/A/a.mkv") . " $w/pool/Filme/A $w/pool/Filme\nthere|-- $w/pool/Filme/A/a.mkv $w/pool/Filme/A $w/pool/Filme\n", false, 3000, true],
         [$exit, $st['live']['done'] ?? null, (string) @file_get_contents("$w/side/sync.log"), is_file("$w/disk2/Filme/A/a.mkv"), @filesize("$w/pool/Filme/A/a.mkv"), str_contains($list, "$w/pool/Filme/A/a.mkv")], $out);
     $env = $liveWorld();
     [$exit, $st, $list, $out] = $fetch($env + $liveTools("echo \"sync: error syncing '\$2': Input/output error\"; exit 1"), ['--live', 'Filme/A/a.mkv', '--disk', 'disk2']);
@@ -3107,13 +3207,14 @@ function testJackLive(): void
         [$exit, $st['result'] ?? null, $st['stopped_by'] ?? null, $st['live']['done'] ?? null, $st['live']['why'] ?? null, is_file("$w/disk2/Filme/A/a.mkv"),
          is_file("$w/pool/Filme/A/a.mkv"), str_contains($list, 'Filme/A/a.mkv'), $st['failed']['fill'] ?? null, $secs < 10], $out . " ($secs s)");
 
-    foreach (['the copy rewritten during the sync' => ["n=\$(stat -c %s \"\$2\"); head -c \$n /dev/zero | tr '\\0' N > \"\$2\"", true],
-              'the source gone during it, then it fails' => ["rm \"$w/disk2/Filme/A/a.mkv\"; exit 1", false]] as $what => [$do, $there]) {
+    // (the copy rewritten: it stays under its temporary name, A1; the source gone: the only copy gets its real name)
+    foreach (['the copy rewritten during the sync' => ["n=\$(stat -c %s \"\$2\"); head -c \$n /dev/zero | tr '\\0' N > \"\$2\"", true, jackRunCopyTmp("$w/pool/Filme/A/a.mkv")],
+              'the source gone during it, then it fails' => ["rm \"$w/disk2/Filme/A/a.mkv\"; exit 1", false, "$w/pool/Filme/A/a.mkv"]] as $what => [$do, $there, $copyAt]) {
         $env = $liveWorld();
         [, $st, $list, $out] = $fetch($env + $liveTools($do), ['--live', 'Filme/A/a.mkv', '--disk', 'disk2']);
-        same("live fetch, sync: $what — nothing deleted, not switched to, and the copy on his list (no gather takes it for a duplicate, no mover for its own)",
-            [false, 'copy', $there, true, true, 1], [$st['live']['done'] ?? null, $st['live']['why'] ?? null, is_file("$w/disk2/Filme/A/a.mkv"), is_file("$w/pool/Filme/A/a.mkv"),
-             str_contains($list, "$w/pool/Filme/A/a.mkv\n"), $st['failed']['fill'] ?? null], $out);
+        same("live fetch, sync: $what — nothing deleted, not switched to, and the copy on his list where it lies (no gather takes it for a duplicate, no mover for its own)",
+            [false, 'copy', $there, true, true, 1], [$st['live']['done'] ?? null, $st['live']['why'] ?? null, is_file("$w/disk2/Filme/A/a.mkv"), is_file($copyAt),
+             str_contains($list, "$copyAt\n"), $st['failed']['fill'] ?? null], $out);
     }
     $env = $liveWorld();
     @unlink("$w/side/hstop");
@@ -16259,6 +16360,60 @@ function testBackupFlashNever(): void
         str_contains($src, 'elif [[ "$kind" == "flash" ]] && flash_never_only_missing; then')
         && !str_contains((string) file_get_contents(OFFICE_DIR . '/backup/backup.sh'), 'ex+=( "--exclude=./config/plugins/unraid-secretary-office/usonet/authkey" )'));
     exec('rm -rf ' . escapeshellarg($tmp));
+}
+
+/**
+ * Office 1.99.8 (the real lab on Tower: a fill copy of Jack Streamer's under its temporary name, left by a hard kill, went to
+ * Kopia as content): what never goes to Kopia is ONE rule (lib/common.sh KOPIA_NEVER, `*.uso-jack-copy-*`: his name and
+ * rsync's `..uso-jack-copy-*.XXXXXX` of one, at any depth) on <mount_root>'s policy — the global list every source without
+ * rules of its own reads. Not a setting: the run sets it right before the uploads (kopia_root_align); the drift check and the
+ * setup's Apply take it there as wanted, never as a difference to report or to take away; the wanted lists stay as they were.
+ */
+function testBackupKopiaNever(): void
+{
+    $tmp = hardeningTmp('backup-kopia-never');
+    @mkdir("$tmp/unraid-backup/state", 0700, true);
+    file_put_contents("$tmp/s.ini", "[general]\ndumps_share = UnraidSecretaryOffice\nmount_root = /x\n[kopia]\nenabled = yes\ncontainer = kopia\nignore = .DS_Store\n"
+        . "[share \"Filme\"]\nmode = kopia\n");
+    $lib = escapeshellarg(OFFICE_DIR . '/backup/lib/common.sh');
+    $rule = '*.uso-jack-copy-*';
+    $kp = fn (array $pol) => escapeshellarg(json_encode(array_map(fn ($p, $ign) => ['target' => ['path' => $p, 'userName' => 'root', 'host' => 'kopia'], 'files' => ['ignore' => $ign],
+        'retention' => ['keepLatest' => 7, 'keepHourly' => 0, 'keepDaily' => 7, 'keepWeekly' => 4, 'keepMonthly' => 12, 'keepAnnual' => 3], 'scheduling' => ['manual' => true]],
+        array_keys($pol), array_values($pol))));
+    $sh = fn (string $code) => trim((string) shell_exec('bash -c ' . escapeshellarg("UB_DATA=$tmp/unraid-backup; source $lib >/dev/null 2>&1; LOG_FILE=/dev/null; cfg_load $tmp/s.ini; "
+        . 'cfg_validate >/dev/null; apply_settings; KOPIA_ID=root@kopia; KOPIA_USER=root; KOPIA_HOST=kopia; log() { :; }; '
+        . 'k_path() { printf /uso; }; kopia_x() { echo "kopia $*" >>' . escapeshellarg("$tmp/kopia.log") . '; [[ -e ' . escapeshellarg("$tmp/kopia-no") . ' ]] && return 1; return 0; }; '
+        . $code) . ' 2>&1'));
+    $kopia = function () use ($tmp): string {
+        $l = trim((string) @file_get_contents("$tmp/kopia.log"));
+        @unlink("$tmp/kopia.log");
+        return $l;
+    };
+    same('kopia never: not a setting — the wanted lists stay as they were (the global one, a share\'s)', ".DS_Store|", $sh('printf "%s|%s" "$(kopia_want_ignores root)" "$(kopia_want_ignores share Filme)"'));
+    // the run, right before the uploads: onto <mount_root>'s policy only when missing; Kopia refusing: 1 (backup.sh warns)
+    $out = $sh('KP_JSON=' . $kp(['/uso' => ['.DS_Store']]) . '; kopia_root_align; echo rc=$?');
+    same('kopia never: the run sets it on <mount_root>\'s policy (only it, --add-ignore)', ["kopia policy set root@kopia:/uso --add-ignore $rule", 'rc=0'], [$kopia(), $out]);
+    $out = $sh('KP_JSON=' . $kp(['/uso' => ['.DS_Store', $rule]]) . '; kopia_root_align; echo rc=$?');
+    same('kopia never: … there already: Kopia not asked', ['', 'rc=0'], [$kopia(), $out]);
+    touch("$tmp/kopia-no");
+    same('kopia never: … Kopia refusing: 1', 'rc=1', $sh('KP_JSON=' . $kp(['/uso' => []]) . '; kopia_root_align; echo rc=$?'));
+    unlink("$tmp/kopia-no");
+    $kopia();
+    // the drift check's and the setup's comparison: on <mount_root> it is wanted where it is, nothing to take away; on a share it is a difference as ever
+    $eval = fn (string $kind, string $path, array $have) => $sh('KP_JSON=' . $kp([$path => $have]) . "; kopia_policy_eval $path $kind \"\$(kopia_want_ignores $kind Filme)\" "
+        . "\"\$(kopia_want_retention $kind Filme)\" \"\$(kopia_never_tol $kind)\"; a=(); for ((i = 0; i < \${#KP_ARGS[@]}; i++)); do [[ \${KP_ARGS[i]} == --*-ignore ]] && a+=(\"\${KP_ARGS[i]}\" \"\${KP_ARGS[i+1]}\"); done; echo \"args=\${a[*]}\"");
+    same('kopia never: compared (the ignore rules) — on <mount_root> with it: nothing to change (never --remove-ignore); without it: nothing either (the run sets it); on a share\'s own list it is one, as any rule set by hand',
+        ['args=', 'args=', "args=--remove-ignore $rule"],
+        [$eval('root', '/uso', ['.DS_Store', $rule]), $eval('root', '/uso', ['.DS_Store']), $eval('share', '/uso/Filme', [$rule])]);
+    $src = (string) file_get_contents(OFFICE_DIR . '/backup/lib/common.sh');
+    check('kopia never: the drift check and the setup\'s Apply tolerate it on <mount_root>, the run aligns it before the uploads',
+        str_contains($src, '"$([[ "$kind" == "share" ]] && printf \'%s\' "${NEW_GOING[$share]:-}"; kopia_never_tol "$kind")"; then')
+        && str_contains((string) file_get_contents(OFFICE_DIR . '/backup/setup.sh'), '"$(kopia_want_retention "$kind" "$share")" "$(kopia_never_tol "$kind")"; then')
+        && str_contains((string) file_get_contents(OFFICE_DIR . '/backup/backup.sh'), "    kopia_root_align || warn \"Kopia: the global policy would not take the rule for what never goes to Kopia"));
+    $names = ['.uso-jack-copy-0123456789ab', '..uso-jack-copy-0123456789ab.Ab12Cd', 'film.mkv', '.uso-gather-copy', 'uso-jack-copy-x'];
+    same('kopia never: the rule takes his temporary name and rsync\'s of one, nothing else (fnmatch for Kopia\'s name match; the real Kopia: the lab)',
+        [true, true, false, false, false], array_map(fn ($n) => fnmatch($rule, $n), $names));
+    hardeningRm($tmp);
 }
 
 /**
@@ -57612,6 +57767,56 @@ function testRemoveLeftovers(): void
 }
 
 /**
+ * Jack Streamer's let-go (and the plugin's remove: the same sweep) and his fill copies under a temporary name (1.99.8, the lab's
+ * «not covered» case): `.uso-jack-copy-<hex>` (rsync's `..uso-jack-copy-<hex>.XXXXXX` too) goes only where provably his — its real
+ * name beside it (the name whose hash it carries, the same folder, the same disk or pool) and its bytes the start of that file's;
+ * else it stays, named (it may be the only copy)
+ */
+function testLeftoversJackCopy(): void
+{
+    $tmp = hardeningTmp('leftovers-jackcopy');
+    $mnt = "$tmp/mnt";
+    $old = time() - 3600;
+    $put = function (string $path, string $content = 'film', ?int $mtime = null) use ($old): void {
+        @mkdir(dirname($path), 0755, true);
+        file_put_contents($path, $content);
+        touch($path, $mtime ?? $old);
+    };
+    $tmpName = '.uso-jack-copy-' . substr(sha1('film.mkv'), 0, 12);
+    same('jack copy: the sweep knows his temporary name as his run makes it (jackRunCopyTmp())', $tmpName, basename(jackRunCopyTmp('/mnt/cache/Filme/A/film.mkv')));
+    foreach (['A', 'B', 'C', 'G', 'I'] as $d) {
+        $put("$mnt/disk1/Filme/$d/film.mkv");
+    }
+    $put("$mnt/disk1/Filme/A/$tmpName");                          // carried to the array by a mover, the same bytes: goes
+    $put("$mnt/disk1/Filme/B/$tmpName", 'fi');                    // the start of it (a power cut): goes
+    $put("$mnt/disk1/Filme/C/$tmpName", 'FILM');                  // other bytes: stays, unclear
+    $put("$mnt/disk1/Filme/D/$tmpName");                          // its real name nowhere beside it: stays, unclear (maybe the only copy)
+    $put("$mnt/disk1/Filme/G/$tmpName", 'filmfilm');              // longer than the real file: stays, unclear
+    $put("$mnt/disk1/Filme/I/$tmpName", 'film', time());          // written just now: stays, not looked at
+    $put("$mnt/disk2/Filme/H/film.mkv");
+    $put("$mnt/disk1/Filme/H/$tmpName");                          // its real name on another disk, not beside it: stays, unclear
+    $put("$mnt/cache/Filme/E/film.mkv");
+    link("$mnt/cache/Filme/E/film.mkv", "$mnt/cache/Filme/E/$tmpName");   // the same file (claimName() killed between link and unlink): goes
+    $put("$mnt/cache/Filme/F/film.mkv");
+    $put("$mnt/cache/Filme/F/.$tmpName.Ab12Cd", 'fil');           // rsync's own temporary file of one, the start of the real file: goes
+    $put("$mnt/disk1/Filme/J/other.mkv");
+    $put("$mnt/disk1/Filme/J/$tmpName");                          // another name beside it, not its own: stays, unclear
+    $r = officeRemoveLeftovers(['Filme' => 'cache'], ['mnt' => $mnt, 'bases' => ['disk1', 'disk2', 'cache']]);
+    $got = array_map(fn ($x) => [substr($x['path'], strlen($mnt) + 1), $x['why']], $r['removed']);
+    sort($got);
+    same('jack copy: gone where provably his — the same bytes or their start, beside its real name, on a disk or the pool, rsync\'s shape too',
+        [['cache/Filme/E/' . $tmpName, 'jack-copy'], ['cache/Filme/F/.' . $tmpName . '.Ab12Cd', 'jack-copy'], ['disk1/Filme/A/' . $tmpName, 'jack-copy'],
+         ['disk1/Filme/B/' . $tmpName, 'jack-copy']], $got);
+    $unclear = array_map(fn ($p) => substr($p, strlen($mnt) + 1), $r['unclear']);
+    sort($unclear);
+    same('jack copy: … every other one stays, named (other bytes, longer, no real name beside it — on another disk or none, another name)',
+        ['disk1/Filme/C/' . $tmpName, 'disk1/Filme/D/' . $tmpName, 'disk1/Filme/G/' . $tmpName, 'disk1/Filme/H/' . $tmpName, 'disk1/Filme/J/' . $tmpName], $unclear);
+    $stays = ['disk1/Filme/A/film.mkv', 'disk1/Filme/B/film.mkv', 'cache/Filme/E/film.mkv', 'cache/Filme/F/film.mkv', 'disk1/Filme/I/' . $tmpName, 'disk2/Filme/H/film.mkv'];
+    same('jack copy: … the real files stay, one written just now too', [], array_values(array_filter($stays, fn ($p) => !is_file("$mnt/$p"))));
+    hardeningRm($tmp);
+}
+
+/**
  * Jack Streamer's and Ms. Moverelli's let-go (2026-12-10, the owner): the same sweep as the plugin's remove
  * (agent/lib/leftovers.php), started in the background by their clearing before their settings go; it waits while a move
  * goes; what it did and what stays unclear in one line of the office's log
@@ -66932,6 +67137,47 @@ function testMoverelliTwins(): void
         [$docs['files'] ?? null, $docs['moved'] ?? null, $docs['left'] ?? null, $docs['left_why'] ?? null]);
     check('twins: said in her log', str_contains($log, "the same file was at the destination already (a move cut short, by a power cut?) – its source removed: $c/t1.txt")
         && str_contains($log, "$c/t2.txt – File exists"), $log);
+    unset($GLOBALS['moverelliHost']);
+    hardeningRm($tmp);
+}
+
+/**
+ * USO «never moved» (1.99.8, the real lab on Tower: a fill copy of Jack Streamer's left under its temporary name by a hard kill
+ * went to the array as a hidden duplicate for good): Smart Mover never hands a `.uso-jack-copy-*` (nor rsync's own temporary file
+ * of one) to the move binary, never counts it, and a folder holding one stays — with --force-all too
+ */
+function testMoverelliNeverMoves(): void
+{
+    $tmp = hardeningTmp('moverelli-never');
+    $v = [];
+    moverelliFixture($tmp, $v);
+    $dir = "$tmp/data";
+    moverelliSave(moverelliTestSettings(), moverelliHost());
+    $c = "$tmp/mnt/cache/Docs";
+    $temps = ['.uso-jack-copy-0123456789ab', 'sub/..uso-jack-copy-0123456789ab.Ab12Cd', 'only/.uso-jack-copy-ba9876543210'];
+    foreach ($temps as $f) {
+        @mkdir(dirname("$c/$f"), 0700, true);
+        file_put_contents("$c/$f", 'copy');
+        touch("$c/$f", 1700000000);
+    }
+    file_put_contents("$c/sub/s.txt", 'sub');
+    touch("$c/sub/s.txt", 1700000000);
+    $GLOBALS['moverelliHost']['env'] += ['MOVE_LOG' => "$tmp/moved", 'MOVE_ROOT' => "$tmp/mnt"];
+    foreach (['her run' => [], 'with --force-all' => ['CUSTOMMOVER_FORCE' => 'all']] as $what => $env) {
+        $GLOBALS['moverelliHost']['env'] = $env + $GLOBALS['moverelliHost']['env'];
+        @unlink("$tmp/moved");
+        moverelliJob(['run', '--office'], moverelliHost());
+        $st = readJson("$dir/status.json") ?? [];
+        $docs = array_values(array_filter($st['shares'] ?? [], fn ($x) => $x['share'] === 'Docs'))[0] ?? [];
+        $handed = (string) @file_get_contents("$tmp/moved");
+        same("never moved, $what: Jack Streamer's copies under a temporary name stay on the pool (their folders too), never handed to the move binary, never counted",
+            [[true, true, true], [false, false, false], false, true, 0],
+            [array_map(fn ($f) => is_file("$c/$f"), $temps), array_map(fn ($f) => file_exists("$tmp/mnt/disk1/Docs/$f"), $temps), str_contains($handed, 'uso-jack-copy'),
+             is_dir("$c/only"), $what === 'her run' ? ($docs['files'] ?? 0) - 2 : 0], $handed);
+        if ($what === 'her run') {
+            check('never moved: … what else is there moves (c.txt, sub/s.txt)', is_file("$tmp/mnt/disk1/Docs/c.txt") && is_file("$tmp/mnt/disk1/Docs/sub/s.txt"), $handed);
+        }
+    }
     unset($GLOBALS['moverelliHost']);
     hardeningRm($tmp);
 }
@@ -81297,9 +81543,9 @@ function testSkipPlaces(): void
 $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlansTolerant', 'testSnapPlanIdNeverReused', 'testSleepingPools', 'testSnapshotNames', 'testJack', 'testJackPlan', 'testJackNoPython', 'testJackRun', 'testJackNoWake', 'testJackStructure', 'testJackLive', 'testJackReserveSleep', 'testJackLiveGdb', 'testJackWatch', 'testGatherSync', 'testJackSizes', 'testJackShareDataset', 'testJackPool', 'testJackImport', 'testJackForeign', 'testOfficeCron', 'testCaretakerCronLook', 'testMenuName', 'testSetupListDiff', 'testNoScriptNames', 'testPhpVarNames', 'testDetailsKept', 'testSetupDiscard', 'testWhereArrayZfs', 'testEstimates', 'testBackupFirstUpload', 'testBackupRough', 'testNotify', 'testNotifyLayout', 'testNotifyCenter', 'testCaretakerAcks', 'testAckContent', 'testCaretakerAckDrift', 'testJackLetGo', 'testJackMover', 'testJackGatherCache', 'testJackRsync', 'testJackTidyDisks', 'testJackUpstream', 'testJackPersons', 'testJackNotInBudget', 'testJackProgress', 'testJackReadyShares',
                       'testLogsFlood',
                       'testWatchmanHandMore',
-                      'testMoverelliFit', 'testMoverelliIni', 'testMoverelliIniTolerant', 'testMoverelliMoveBin', 'testMoverelliRun', 'testMoverelliGates', 'testMoverelliForeign', 'testMoverelliPage', 'testRefusedRowWords', 'testMoverelliImport', 'testNightPlan', 'testNightRun', 'testJackChaos', 'testNightOrder', 'testLetGoStartsNothing', 'testLetGoClears', 'testNightHerPool', 'testNightPicture', 'testMoverelliRunPicture', 'testNightJackCard', 'testNightJackInHerCard', 'testNightSteps', 'testNightReserve', 'testNightSnaps', 'testPoolJackOutside', 'testPoolNonZfs', 'testMoverelliSharesGone', 'testMoverelliTiles', 'testMoverelliSuggestJack', 'testMoverelliUnraid', 'testMoverelliUnraidProgress', 'testMoverelliStop', 'testMoverelliArrayStop', 'testMoverelliPowerCut', 'testMoverelliNothingMoved', 'testMoverelliCardLag', 'testMoverelliCardFile', 'testMoverelliLeftWhy', 'testMoverelliSyncMoved', 'testMoverelliTwins', 'testMoverelliEta', 'testMoverelliPreferDisks', 'testMoverelliTidy', 'testMoverelliShareRoot', 'testMoverelliTrailingSpace', 'testMoverelliFuture', 'testMoverelliLeftCodesPage', 'testOfficeFmtSize', 'testMoverelliIdleRules', 'testMoverelliPageTruth', 'testMoverJackTruthRest', 'testGreetTruth', 'testMoverelliFill', 'testPoolLevel', 'testPoolBytes', 'testStreamerTab', 'testJackRemoveServer', 'testJackSaveReconnect', 'testJackConnectNoChange', 'testJackByWords', 'testStreamerBudget', 'testStreamerReset', 'testStreamerFix3', 'testDialogSeen', 'testStreamerShares', 'testJackYield',
-                      'testBackupPackages', 'testBackupKopiaItems', 'testBackupKopiaSplitTags', 'testBackupLayoutRules', 'testBackupPlaceArchives', 'testBackupBaseNamedRules', 'testBackupUnheld', 'testBackupUnheldVms', 'testBackupPlaceLike1992', 'testBackupKopiaWord', 'testBackupNewLocal', 'testBackupNewLocalOffice', 'testBackupPlace', 'testSetupUnfold', 'testSetupFilter', 'testSetupTiles', 'testSetupFirstPlace', 'testBackupPlaceOffer', 'testSetupAsleepKept', 'testSetupGoneApp', 'testSetupStoppedKept', 'testSetupNoDocker', 'testSetupBom', 'testSetupDupKey', 'testSetupUntrusted', 'testSetupKopiaGone', 'testSetupDockerOffKeeps', 'testSetupOldUserScript', 'testSetupPoolGone', 'testBackupPresets', 'testBackupSkip', 'testBackupVmOrder', 'testBackupVmWarn', 'testBackupBtrfsBrake', 'testPartnerAtOnce', 'testBackupArrayStop', 'testBackupPruneOwn', 'testBackupKopiaAutostart', 'testBackupKopiaOrder', 'testAgentBackupHooks', 'testBackupRecoverNotes', 'testDataTrust', 'testBackupScheduledUnset', 'testBackupNotifyLang', 'testBackupNotifyItems', 'testNotifyPlain', 'testJackStreamerName', 'testRetentionPartner', 'testOfficeHome', 'testBackupEpipe', 'testBackupPartnerPhase', 'testBackupMountNames', 'testBackupInside', 'testBackupPartnerOffice', 'testBackupReview172', 'testBackupFlashNever', 'testPartnerEnded', 'testBackupAnewChoice', 'testPartnerStaleName', 'testBackupAsleep', 'testBackupAsleepOffice', 'testIcons', 'testIconSquare', 'testRestore', 'testRestoreJobs', 'testRestoreRunCard', 'testJobStale', 'testJobSilentRuns', 'testNoWallWaits', 'testRestoreVmFit', 'testRestoreVmForeign', 'testRestoreStack', 'testSetupMakeDataset', 'testSetupMakeFolder', 'testRestoreShares', 'testRestoreSnapsHold', 'testRestoreSubvolGap', 'testRestoreTwoParts', 'testRestorePaths', 'testRestoreBrowse', 'testRestoreNextcloud', 'testRestoreFindings', 'testRestoreDatabases', 'testRestoreDbStopped', 'testRestoreNames', 'testRestoreInUse', 'testRestoreSettled', 'testRestoreUnfinished', 'testRestoreAcls', 'testRestoreArrayStopWhy', 'testRestoreMeasuring', 'testRestorePutbackDb', 'testRestoreConfigNoTemplate', 'testRestoreDrill', 'testDrillSqliteAppIndex', 'testDrillShareFile', 'testDrillImageData', 'testSnapRead', 'testDrillSnapRead', 'testRenameFree', 'testRestorePartner', 'testRestoreMoveGuide', 'testPartnerTicket', 'testPartnerDoorDocs', 'testPartnerRepair', 'testPartnerStart', 'testWatchmanTicket', 'testPartnerSendBack', 'testWatchmanPartner', 'testWatchmanNet', 'testWatchmanNetIpsFamilies', 'testWatchmanNetMikrotik', 'testSnapshotPartner', 'testSnapshotBusy', 'testVmOrphans', 'testCleanupPartner', 'testLogsPartner', 'testAdvisor', 'testAdvisorDockerOff', 'testAdvisorInstall', 'testAdvisorOldTemplate', 'testAdvisorRecord', 'testAdvisorObjectLock', 'testAdvisorPartnerGuide', 'testLogsTour', 'testTruthLogsWatch', 'testLogsRules', 'testLogsPlugins', 'testLogsMine', 'testLogsFilters', 'testLogsFiltersPage', 'testWatchWakesPage', 'testWatchmanWakes', 'testWatchmanWakeExpected', 'testWatchmanWakeTrail', 'testMetrics', 'testWatchmanCats', 'testWatchmanTiles', 'testWatchmanScope', 'testWatchmanGreet', 'testWatchmanRules', 'testWatchmanKnown', 'testWatchmanSettings', 'testWatchmanRules6a', 'testWatchmanRules6b', 'testWatchmanRules6c', 'testWatchmanRules6d', 'testWatchmanRules6e', 'testWatchmanRules6f', 'testWatchmanRules6g', 'testWatchmanFrom195', 'testWatchmanRelearn', 'testWatchmanStandRender', 'testWatchmanPageBars', 'testWatchmanRulesNew', 'testWatchmanJournal', 'testWatchmanBookMore', 'testWatchmanVuln', 'testWatchmanVulnRanges', 'testWatchmanVulnPhp', 'testWatchmanVulnNvd', 'testWatchmanVulnBackoff', 'testWatchmanVulnRouters', 'testWatchmanVulnSoftware', 'testWatchmanVulnHonest', 'testWatchmanVulnLetters', 'testWatchmanVulnLook', 'testWatchmanVulnHome', 'testWatchmanVulnAdvisories', 'testWatchmanVulnAdvisoryLines', 'testWatchmanVulnPacing', 'testWatchmanVulnCredits', 'testWatchmanHot', 'testLogsigns', 'testWatchmanSigns', 'testWatchmanHw', 'testWatchmanCpuFaults', 'testWatchmanWear', 'testWatchmanHwBookMore', 'testWatchman', 'testWatchmanGone', 'testWatchmanSerious', 'testWatchmanTeamLeadOne', 'testWatchmanSeriousUndo', 'testWatchmanAtUserScript', 'testWatchmanSched', 'testWatchmanOffice', 'testWatchmanOwnCron', 'testWatchmanFlow', 'testWatchmanFlowPull', 'testWatchmanFlowGone', 'testWatchmanFlowFiles', 'testWatchmanPosture', 'testWatchmanPrivilegedStopped', 'testWatchmanSnaps', 'testWatchmanHost', 'testWatchmanStartFiles', 'testWatchmanGateway', 'testWatchmanNight', 'testWatchmanBoot', 'testNightUi', 'testJobGuard', 'testComposeBuilds', 'testUnraidPath', 'testExclusive', 'testWatchmanGoLines', 'testWatchmanFlowSources', 'testWatchmanNetMikrotikBook', 'testAdvisorMikrotikGuide', 'testDashboardJobs', 'testBackupKopiaOrphans', 'testBackupOldSourcesPage', 'testKopiaEmptied', 'testKopiaEmptiedCache', 'testBackupFutureFiles', 'testKopiaLockGuard', 'testBackup74Polish', 'testBackupAppShare', 'testSetupLeftUnsaved', 'testTipNeverKept', 'testSilentControlsMore', 'testBackupAsleepNoMust', 'testSetupUnknownKey', 'testBackupVolumeCache', 'testBackupGonePackage', 'testBackupMovedPackage', 'testSetupApplyHonest', 'testSetupViaShare', 'testSetupTravelPicture', 'testBackupTruthProtection', 'testBackupTruthShares', 'testBackupResults', 'testRestoreTruthChips', 'testSetupOwnDatasetApply', 'testBackupNcOpen', 'testBackupPausedStopped', 'testSetupSearch', 'testBackupPlaceVerdict', 'testWatchmanFlowGuess', 'testWatchmanGuessMore', 'testBackupLastRunEnded', 'testOffsiteReach', 'testDockerSilent', 'testKopiaHang', 'testKopiaWatch', 'testWatchmanHold', 'testBackupBatchH', 'testBackupRetention',
-                      'testWhereAfterWatchman', 'testWhereVmStop', 'testWhereVmMigratable', 'testWhereTunables', 'testBackupSparse', 'testWhereTakeOver', 'testWhereDesk', 'testWhereProtectionTruth', 'testWhereCronTruth', 'testWhereMoverAdvice', 'testSpace', 'testWhereMap', 'testCleanupSizesUnknown', 'testArrayStoppedDataDir', 'testWhereBuilding', 'testCleanupTick', 'testCleanupJobCap', 'testCleanupJobSameResult', 'testStaffMerged', 'testStaffOrder', 'testHireWith', 'testHireNeeds', 'testMovedDesk', 'testMigrateJackId', 'testMigrateMediaCache', 'testMigrateWakes', 'testSupporter', 'testLeftovers', 'testOfficeLanguage', 'testThemeSwitch', 'testSizeSwitch', 'testApiLook', 'testLookPage', 'testLookOldRun', 'testUpdateNotice', 'testReportDialog', 'testSearchPlaces', 'testSearchItems', 'testSearchGuides', 'testApiGzip', 'testFlashDownload', 'testWatchmanApiDoor', 'testCaretakerApi', 'testCaretakerNetworks', 'testSetupMessages', 'testDriftCodes', 'testIconStacks', 'testPartnerPairing', 'testPartnerUsonetSimple', 'testPartnerAddress', 'testPartnerWatch', 'testPartnerGone', 'testPartnerRelease', 'testPartnerUnits', 'testPartnerTolerant', 'testMigrate', 'testBackupReplan', 'testBackupPairsReplan', 'testUnraidTested', 'testCronBack', 'testPlgGuard', 'testCleanEnv', 'testPlgInstall', 'testWatchmanRoundWait', 'testPlgRemove', 'testRemoveLeftovers', 'testLeftoversLetGo', 'testRemoveHidden', 'testStoreroomsLetGo', 'testAsidesLetGo', 'testRestoreAsidesLetGo', 'testAsidesRetry', 'testMoverelliJackGone', 'testWatchmanLetGoRecords', 'testLetGoData', 'testDataKnown', 'testBackupLetGo', 'testBackupAbortAsked', 'testJackSetupFresh', 'testApiGetOffline', 'testSupporterList', 'testReportDialogImages', 'testReportDialogDiagnostics', 'testReportDialogOwnWords', 'testReportDialogDesk',
+                      'testMoverelliFit', 'testMoverelliIni', 'testMoverelliIniTolerant', 'testMoverelliMoveBin', 'testMoverelliRun', 'testMoverelliGates', 'testMoverelliForeign', 'testMoverelliPage', 'testRefusedRowWords', 'testMoverelliImport', 'testNightPlan', 'testNightRun', 'testJackChaos', 'testNightOrder', 'testLetGoStartsNothing', 'testLetGoClears', 'testNightHerPool', 'testNightPicture', 'testMoverelliRunPicture', 'testNightJackCard', 'testNightJackInHerCard', 'testNightSteps', 'testNightReserve', 'testNightSnaps', 'testPoolJackOutside', 'testPoolNonZfs', 'testMoverelliSharesGone', 'testMoverelliTiles', 'testMoverelliSuggestJack', 'testMoverelliUnraid', 'testMoverelliUnraidProgress', 'testMoverelliStop', 'testMoverelliArrayStop', 'testMoverelliPowerCut', 'testMoverelliNothingMoved', 'testMoverelliCardLag', 'testMoverelliCardFile', 'testMoverelliLeftWhy', 'testMoverelliSyncMoved', 'testMoverelliTwins', 'testMoverelliNeverMoves', 'testMoverelliEta', 'testMoverelliPreferDisks', 'testMoverelliTidy', 'testMoverelliShareRoot', 'testMoverelliTrailingSpace', 'testMoverelliFuture', 'testMoverelliLeftCodesPage', 'testOfficeFmtSize', 'testMoverelliIdleRules', 'testMoverelliPageTruth', 'testMoverJackTruthRest', 'testGreetTruth', 'testMoverelliFill', 'testPoolLevel', 'testPoolBytes', 'testStreamerTab', 'testJackRemoveServer', 'testJackSaveReconnect', 'testJackConnectNoChange', 'testJackByWords', 'testStreamerBudget', 'testStreamerReset', 'testStreamerFix3', 'testDialogSeen', 'testStreamerShares', 'testJackYield',
+                      'testBackupPackages', 'testBackupKopiaItems', 'testBackupKopiaSplitTags', 'testBackupLayoutRules', 'testBackupPlaceArchives', 'testBackupBaseNamedRules', 'testBackupUnheld', 'testBackupUnheldVms', 'testBackupPlaceLike1992', 'testBackupKopiaWord', 'testBackupNewLocal', 'testBackupNewLocalOffice', 'testBackupPlace', 'testSetupUnfold', 'testSetupFilter', 'testSetupTiles', 'testSetupFirstPlace', 'testBackupPlaceOffer', 'testSetupAsleepKept', 'testSetupGoneApp', 'testSetupStoppedKept', 'testSetupNoDocker', 'testSetupBom', 'testSetupDupKey', 'testSetupUntrusted', 'testSetupKopiaGone', 'testSetupDockerOffKeeps', 'testSetupOldUserScript', 'testSetupPoolGone', 'testBackupPresets', 'testBackupSkip', 'testBackupVmOrder', 'testBackupVmWarn', 'testBackupBtrfsBrake', 'testPartnerAtOnce', 'testBackupArrayStop', 'testBackupPruneOwn', 'testBackupKopiaAutostart', 'testBackupKopiaOrder', 'testAgentBackupHooks', 'testBackupRecoverNotes', 'testDataTrust', 'testBackupScheduledUnset', 'testBackupNotifyLang', 'testBackupNotifyItems', 'testNotifyPlain', 'testJackStreamerName', 'testRetentionPartner', 'testOfficeHome', 'testBackupEpipe', 'testBackupPartnerPhase', 'testBackupMountNames', 'testBackupInside', 'testBackupPartnerOffice', 'testBackupReview172', 'testBackupFlashNever', 'testBackupKopiaNever', 'testPartnerEnded', 'testBackupAnewChoice', 'testPartnerStaleName', 'testBackupAsleep', 'testBackupAsleepOffice', 'testIcons', 'testIconSquare', 'testRestore', 'testRestoreJobs', 'testRestoreRunCard', 'testJobStale', 'testJobSilentRuns', 'testNoWallWaits', 'testRestoreVmFit', 'testRestoreVmForeign', 'testRestoreStack', 'testSetupMakeDataset', 'testSetupMakeFolder', 'testRestoreShares', 'testRestoreSnapsHold', 'testRestoreSubvolGap', 'testRestoreTwoParts', 'testRestorePaths', 'testRestoreBrowse', 'testRestoreNextcloud', 'testRestoreFindings', 'testRestoreDatabases', 'testRestoreDbStopped', 'testRestoreNames', 'testRestoreInUse', 'testRestoreSettled', 'testRestoreUnfinished', 'testRestoreAcls', 'testRestoreArrayStopWhy', 'testRestoreMeasuring', 'testRestorePutbackDb', 'testRestoreConfigNoTemplate', 'testRestoreDrill', 'testDrillSqliteAppIndex', 'testDrillShareFile', 'testDrillImageData', 'testSnapRead', 'testDrillSnapRead', 'testRenameFree', 'testRestorePartner', 'testRestoreMoveGuide', 'testPartnerTicket', 'testPartnerDoorDocs', 'testPartnerRepair', 'testPartnerStart', 'testWatchmanTicket', 'testPartnerSendBack', 'testWatchmanPartner', 'testWatchmanNet', 'testWatchmanNetIpsFamilies', 'testWatchmanNetMikrotik', 'testSnapshotPartner', 'testSnapshotBusy', 'testVmOrphans', 'testCleanupPartner', 'testLogsPartner', 'testAdvisor', 'testAdvisorDockerOff', 'testAdvisorInstall', 'testAdvisorOldTemplate', 'testAdvisorRecord', 'testAdvisorObjectLock', 'testAdvisorPartnerGuide', 'testLogsTour', 'testTruthLogsWatch', 'testLogsRules', 'testLogsPlugins', 'testLogsMine', 'testLogsFilters', 'testLogsFiltersPage', 'testWatchWakesPage', 'testWatchmanWakes', 'testWatchmanWakeExpected', 'testWatchmanWakeTrail', 'testMetrics', 'testWatchmanCats', 'testWatchmanTiles', 'testWatchmanScope', 'testWatchmanGreet', 'testWatchmanRules', 'testWatchmanKnown', 'testWatchmanSettings', 'testWatchmanRules6a', 'testWatchmanRules6b', 'testWatchmanRules6c', 'testWatchmanRules6d', 'testWatchmanRules6e', 'testWatchmanRules6f', 'testWatchmanRules6g', 'testWatchmanFrom195', 'testWatchmanRelearn', 'testWatchmanStandRender', 'testWatchmanPageBars', 'testWatchmanRulesNew', 'testWatchmanJournal', 'testWatchmanBookMore', 'testWatchmanVuln', 'testWatchmanVulnRanges', 'testWatchmanVulnPhp', 'testWatchmanVulnNvd', 'testWatchmanVulnBackoff', 'testWatchmanVulnRouters', 'testWatchmanVulnSoftware', 'testWatchmanVulnHonest', 'testWatchmanVulnLetters', 'testWatchmanVulnLook', 'testWatchmanVulnHome', 'testWatchmanVulnAdvisories', 'testWatchmanVulnAdvisoryLines', 'testWatchmanVulnPacing', 'testWatchmanVulnCredits', 'testWatchmanHot', 'testLogsigns', 'testWatchmanSigns', 'testWatchmanHw', 'testWatchmanCpuFaults', 'testWatchmanWear', 'testWatchmanHwBookMore', 'testWatchman', 'testWatchmanGone', 'testWatchmanSerious', 'testWatchmanTeamLeadOne', 'testWatchmanSeriousUndo', 'testWatchmanAtUserScript', 'testWatchmanSched', 'testWatchmanOffice', 'testWatchmanOwnCron', 'testWatchmanFlow', 'testWatchmanFlowPull', 'testWatchmanFlowGone', 'testWatchmanFlowFiles', 'testWatchmanPosture', 'testWatchmanPrivilegedStopped', 'testWatchmanSnaps', 'testWatchmanHost', 'testWatchmanStartFiles', 'testWatchmanGateway', 'testWatchmanNight', 'testWatchmanBoot', 'testNightUi', 'testJobGuard', 'testComposeBuilds', 'testUnraidPath', 'testExclusive', 'testWatchmanGoLines', 'testWatchmanFlowSources', 'testWatchmanNetMikrotikBook', 'testAdvisorMikrotikGuide', 'testDashboardJobs', 'testBackupKopiaOrphans', 'testBackupOldSourcesPage', 'testKopiaEmptied', 'testKopiaEmptiedCache', 'testBackupFutureFiles', 'testKopiaLockGuard', 'testBackup74Polish', 'testBackupAppShare', 'testSetupLeftUnsaved', 'testTipNeverKept', 'testSilentControlsMore', 'testBackupAsleepNoMust', 'testSetupUnknownKey', 'testBackupVolumeCache', 'testBackupGonePackage', 'testBackupMovedPackage', 'testSetupApplyHonest', 'testSetupViaShare', 'testSetupTravelPicture', 'testBackupTruthProtection', 'testBackupTruthShares', 'testBackupResults', 'testRestoreTruthChips', 'testSetupOwnDatasetApply', 'testBackupNcOpen', 'testBackupPausedStopped', 'testSetupSearch', 'testBackupPlaceVerdict', 'testWatchmanFlowGuess', 'testWatchmanGuessMore', 'testBackupLastRunEnded', 'testOffsiteReach', 'testDockerSilent', 'testKopiaHang', 'testKopiaWatch', 'testWatchmanHold', 'testBackupBatchH', 'testBackupRetention',
+                      'testWhereAfterWatchman', 'testWhereVmStop', 'testWhereVmMigratable', 'testWhereTunables', 'testBackupSparse', 'testWhereTakeOver', 'testWhereDesk', 'testWhereProtectionTruth', 'testWhereCronTruth', 'testWhereMoverAdvice', 'testSpace', 'testWhereMap', 'testCleanupSizesUnknown', 'testArrayStoppedDataDir', 'testWhereBuilding', 'testCleanupTick', 'testCleanupJobCap', 'testCleanupJobSameResult', 'testStaffMerged', 'testStaffOrder', 'testHireWith', 'testHireNeeds', 'testMovedDesk', 'testMigrateJackId', 'testMigrateMediaCache', 'testMigrateWakes', 'testSupporter', 'testLeftovers', 'testOfficeLanguage', 'testThemeSwitch', 'testSizeSwitch', 'testApiLook', 'testLookPage', 'testLookOldRun', 'testUpdateNotice', 'testReportDialog', 'testSearchPlaces', 'testSearchItems', 'testSearchGuides', 'testApiGzip', 'testFlashDownload', 'testWatchmanApiDoor', 'testCaretakerApi', 'testCaretakerNetworks', 'testSetupMessages', 'testDriftCodes', 'testIconStacks', 'testPartnerPairing', 'testPartnerUsonetSimple', 'testPartnerAddress', 'testPartnerWatch', 'testPartnerGone', 'testPartnerRelease', 'testPartnerUnits', 'testPartnerTolerant', 'testMigrate', 'testBackupReplan', 'testBackupPairsReplan', 'testUnraidTested', 'testCronBack', 'testPlgGuard', 'testCleanEnv', 'testPlgInstall', 'testWatchmanRoundWait', 'testPlgRemove', 'testRemoveLeftovers', 'testLeftoversJackCopy', 'testLeftoversLetGo', 'testRemoveHidden', 'testStoreroomsLetGo', 'testAsidesLetGo', 'testRestoreAsidesLetGo', 'testAsidesRetry', 'testMoverelliJackGone', 'testWatchmanLetGoRecords', 'testLetGoData', 'testDataKnown', 'testBackupLetGo', 'testBackupAbortAsked', 'testJackSetupFresh', 'testApiGetOffline', 'testSupporterList', 'testReportDialogImages', 'testReportDialogDiagnostics', 'testReportDialogOwnWords', 'testReportDialogDesk',
                       'testRestoreReviewPaths', 'testRestoreSharesTick', 'testBackupSharesTick', 'testBackupRunEnded', 'testRestoreGapsPage', 'testRestoreGapsAgent', 'testRestoreGapsSwap', 'testRestoreShareUnlisted', 'testRestoreGapsLibvirt', 'testRestoreReviewJob', 'testRestoreReviewForeign', 'testRestoreReviewPeek',
                       'testFlockShfs', 'testBackupOneMinute', 'testStrictSettings', 'testRestoreClientEcho', 'testWatchBookView', 'testWatchFilter', 'testWatchBookNoteSome', 'testWatchmanAtPlugin', 'testWatchmanAtLeft', 'testWatchmanBootNoise', 'testWatchmanAtOnce', 'testWatchmanAtTold', 'testWatchmanAtWhat', 'testParityWhy', 'testCleanupVolumes', 'testHiddenStoreroom', 'testFilterWords', 'testFilterBar', 'testOfficeJobScheduleNext', 'testBackupTiles', 'testBackupPartnerEta', 'testJackLastRunDuringRun', 'testJackListLost', 'testJackPoolTileBudget', 'testJackThemes', 'testSnapPoolSplit', 'testTruthRestPages', 'testSnapArrayDisks', 'testTilesMediaPages', 'testCleanupInUseLocked', 'testCleanupOrphanDatasets', 'testPlaceReadersNoSettings', 'testPlaceNewServer', 'testCleanupSnapOnly', 'testCleanupSnapKept', 'testCleanupDrillCopies', 'testStaleShares', 'testSkipPlaces', 'testCleanupSkipGreeting', 'testCleanupTiles', 'testRestoreTiles', 'testTilesConvention', 'testSections', 'testLights', 'testDeskPages', 'testScheduleTile', 'testTourSchedules', 'testUsoNetPin', 'testUsoNetRule', 'testUsoNetStatus', 'testFanboyLook'],
           'hardening' => ['testRequestTypes', 'testRunDirLeftovers', 'testRunDirCrashLoop', 'testRunDirLink', 'testRunDirBudget', 'testDeskLoadOrder', 'testRunDirAudit', 'testRunDirRunCap', 'testRunDirReport', 'testFirstHome', 'testSafeWrites', 'testAgentRestarted', 'testHeartbeat', 'testDoorbell', 'testAgentClock', 'testAgentZone', 'testAgentZoneChange', 'testHostAtRequeue', 'testHouseDockerSilent', 'testDockerBackLook', 'testDockerGeneration', 'testDockerOffSaid', 'testBackupTruthRest', 'testUncheckedIsNeither', 'testDoneOnlyWhenDone', 'testStaleSaid', 'testDockerGuard', 'testNotifyToldLately', 'testHostLaunchAtd', 'testCleanupStoreroomDisks', 'testCleanupPurgeEnds', 'testSnapshotRecord', 'testTrashManifest', 'testJackPaths', 'testAnchors', 'testUpdateClean', 'testOfficeReleaseNotes', 'testOfficeAutoUpdate', 'testAdvisorSecrets', 'testSupporterKeys', 'testPartnerDoor', 'testPartnerQuota', 'testPartnerAside', 'testReport', 'testReportImages', 'testReportDiagnostics', 'testReportSlots', 'testReportDiagScrub', 'testReportStatus', 'testReportWatch', 'testReportInbox', 'testRunnerNames', 'testSnapshotIds', 'testAgentHired', 'testSupporterClaim', 'testUsoNetKeys', 'testUsoNetScript', 'testUsoNetJoin', 'testHostShell', 'testOnlyOfficeCron'],
