@@ -58460,7 +58460,7 @@ function testAsidesLetGo(): void
     };
     $lines = [];
     $o = ['mnt' => $mnt, 'flash' => $flash, 'libvirt' => "$tmp/libvirt", 'compose' => '', 'zfs' => $zfs, 'zpool' => ['cache'], 'bases' => ['cache'], 'mounts' => [],
-          'data' => $data, 'run_dir' => "$tmp/run", 'log' => function (string $l) use (&$lines): void { $lines[] = $l; }];
+          'data' => $data, 'run_dir' => "$tmp/run", 'record' => fn (array $e): bool => true, 'log' => function (string $l) use (&$lines): void { $lines[] = $l; }];
     same('asides letgo: hired again (or the list unreadable) — nothing touched, said', [0, true, true, 1],
         [officeLetGoAsidesJob(['hired' => fn (): bool => true] + $o), is_dir("$flash/.UnraidSecretaryOffice-restore"), is_dir("$data/restore"), count($lines)]);
 
@@ -58602,7 +58602,8 @@ function testRestoreAsidesLetGo(): void
     };
     $lines = [];
     $o = ['mnt' => $mnt, 'flash' => "$tmp/flash", 'libvirt' => "$tmp/libvirt", 'compose' => '', 'zfs' => $zfs, 'zpool' => ['cache'], 'bases' => ['cache', 'disk1'],
-          'mounts' => [], 'data' => $data, 'run_dir' => "$tmp/run", 'hired' => fn (): bool => false, 'log' => function (string $l) use (&$lines): void { $lines[] = $l; }];
+          'mounts' => [], 'data' => $data, 'run_dir' => "$tmp/run", 'hired' => fn (): bool => false, 'record' => fn (array $e): bool => true,
+          'log' => function (string $l) use (&$lines): void { $lines[] = $l; }];
 
     // what his journals name, with each journal's own time — his set-aside place left to officeRemoveHidden()
     $named = officeAsidesNamed("$data/restore");
@@ -58644,7 +58645,7 @@ function testRestoreAsidesLetGo(): void
         && str_contains($l, 'beside what he brought back, deleted for good: 6 (')
         && str_contains($l, "kept, not exactly as his journals name them: cache/appdata/rx.aside-$s1, $mnt/user/Docs/old.txt.aside-20261111-111111, "
             . "$mnt/disks/ud/Docs/u.txt.aside-$s1, $mnt/cache/linked/y.aside-$s1")
-        && str_contains($l, "kept, no journal of his names them: $mnt/disk1/Docs/other.txt.aside-20261130-090000")
+        && str_contains($l, "kept, no journal of a finished restore of his names them: $mnt/disk1/Docs/other.txt.aside-20261130-090000")
         && str_contains($l, 'his journals and records deleted (restore)') && !file_exists("$data/restore"), json_encode($lines));
 
     // the parts on their own: a path elsewhere is no place of his; /mnt/user on each of Unraid's own
@@ -58726,7 +58727,8 @@ function testAsidesRetry(): void
     };
     $lines = [];
     $o = ['mnt' => "$tmp/mnt", 'flash' => "$tmp/flash", 'libvirt' => "$tmp/libvirt", 'compose' => '', 'zfs' => $zfs, 'zpool' => ['cache'], 'bases' => ['cache'],
-          'mounts' => [], 'data' => $data, 'run_dir' => "$tmp/run", 'hired' => fn (): bool => false, 'log' => function (string $l) use (&$lines): void { $lines[] = $l; }];
+          'mounts' => [], 'data' => $data, 'run_dir' => "$tmp/run", 'hired' => fn (): bool => false, 'record' => fn (array $e): bool => true,
+          'log' => function (string $l) use (&$lines): void { $lines[] = $l; }];
     $day = strtotime('2026-12-11 10:00:00');              // one try a day (testAsidesRetryEnds)
     officeLetGoAsidesJob(['quiet' => true, 'now' => $day] + $o);
     $quiet = count($lines);
