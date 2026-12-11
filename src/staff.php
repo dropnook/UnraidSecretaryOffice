@@ -102,6 +102,7 @@ function officeStaffAction(string $action, array $data): array
             if ($action === 'office.hire') {
                 $hired[$id] ??= time();
             } else {
+                $id === 'restore' && array_key_exists($id, $hired) && officeStaffRestoreClick();
                 unset($hired[$id]);
             }
         }
@@ -109,6 +110,21 @@ function officeStaffAction(string $action, array $data): array
         return $staff;
     });
     return ['ok' => true, 'hired' => array_keys(officeHired())];
+}
+
+/**
+ * Mr. Restori let go by this click (1.99.8, the second reviews' N3): noted beside his journals before the list changes —
+ * data/restore/letgo-click.json, the shape the agent's officeAsidesClickWrite() writes (agent/lib/leftovers.php: only such
+ * a let-go deletes his ordinary set-asides; the Team Lead's tick notes it too, for a list changed elsewhere). Only into his
+ * journals' folder while it is a real folder (none: nothing of his to delete).
+ */
+function officeStaffRestoreClick(): void
+{
+    $dir = OFFICE_DATA . '/restore';
+    clearstatcache(true, $dir);
+    if (!is_link($dir) && is_dir($dir)) {
+        officeWriteAtomic("$dir/letgo-click.json", (string) json_encode(['v' => 1, 't' => time(), 'id' => bin2hex(random_bytes(6))]), 0600);
+    }
 }
 
 /**

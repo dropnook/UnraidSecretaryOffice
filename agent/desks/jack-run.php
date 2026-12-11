@@ -89,11 +89,10 @@ function jackRunCopyTmp(string $dst): string
 }
 
 /**
- * USO (1.99.8, review F4): said after a copy that stays under its temporary name and may be the only copy of something — the
- * engine's rule for what never goes to Kopia (backup/lib/common.sh KOPIA_NEVER) leaves exactly these names out of every source
- * without ignore rules of its own
+ * USO (1.99.8, review F4): said after a copy that stays under its temporary name — that it stays so, and why: it may be the
+ * only copy of something. Only his own work (the second interaction review's N6: what goes to Kopia is Mr. Backupsy's)
  */
-const JACK_RUN_TMP_NOT_OFFSITE = ' (unter diesem Namen geht sie nicht zu Kopia, ausser in einem Share mit eigenen Kopia-Regeln)';
+const JACK_RUN_TMP_NOT_OFFSITE = ' (sie bleibt unter diesem vorläufigen Namen: sie kann die einzige Kopie sein)';
 
 /** USO (1.99.8, review F4): a path in a log line — the note when the copy there stays under its temporary name */
 function jackRunTmpSaid(string $path): string

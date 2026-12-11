@@ -497,6 +497,7 @@ function watchmanPaths(): array
         'agent_log'  => AGENT_LOG,
         'snap_record' => DATA_DIR . '/snapshot/deletes.jsonl',     // Ms. Snapshotini's own record (root only)
         'letgo_record' => DATA_DIR . '/office/letgo/deletes.jsonl',  // what Mr. Restori's let-go deleted (root only, officeLetGoRecord())
+        'letgo_lock' => RUN_DIR . '/letgo-asides.lock',             // … held while its job runs (officeLetGoLock())
         'engine'     => BACKUP_DATA_DIR,
         // the office's own moving (watchmanFlowOfficeRuns()): Jack Streamer's and the gather's run records, Ms. Moverelli's
         // run record and her night (night.json), Unraid's mover's pid file
@@ -6235,7 +6236,7 @@ const WATCH_FLOW_MIN      = 2 * 1024 ** 3;      // … and at least this much in
 const WATCH_FLOW_NEW      = 50 * 1024 ** 3;     // still learning: one round over this (50 GB) …
 const WATCH_FLOW_PART     = 0.2;                // … or into a share over this part of its size,
 const WATCH_FLOW_WRITE    = 1024 ** 3;          //     at least this much (1 GB)
-const WATCH_FLOW_LETGO    = 7200;               // what Mr. Restori's let-go named and no round saw vanish yet: kept this long (a deletion going on)
+const WATCH_FLOW_LETGO    = 3600;               // what Mr. Restori's let-go named and no round saw vanish yet: kept while its job runs, then this long
 const WATCH_FLOW_TINY     = 1024 ** 2;          // a past hour under this (1 MB) isn't kept
 const WATCH_FLOW_GOING    = 2 * WATCH_EVERY + 120;   // rounds this close: the same pull going on
 const WATCH_FLOW_TRICKLE  = 16;                 // … unless a round brings under 1/16 of the floor per hour (128 MB, 125 files): a trickle ends it
@@ -6391,7 +6392,8 @@ function watchmanFlowLook(array $paths, ?array $containers): array
             'store_disks' => watchmanFlowStoreDisks($paths['proc'] ?? '/proc'), 'moved_off' => watchmanFlowMovedOff($paths),
             'partner' => watchmanFlowPartner($paths, $holder['holder'] ?? null),
             'letgo' => isset($paths['letgo_record']) ? fn (?array $pos, bool $fresh): ?array
-                => watchmanLetGoDeletes((string) $paths['letgo_record'], $pos, $fresh, (string) ($paths['mnt'] ?? '/mnt')) : null];
+                => watchmanLetGoDeletes((string) $paths['letgo_record'], $pos, $fresh, (string) ($paths['mnt'] ?? '/mnt')) : null,
+            'letgo_busy' => isset($paths['letgo_lock']) && flockHeld((string) $paths['letgo_lock'])];
 }
 
 /**
@@ -8045,18 +8047,23 @@ function watchmanFlowCompare(?array &$bf, array $flow, ?array $prev, array $look
     $pairIps = $door || !empty($pl['sending']) ? array_flip(array_map('strval', (array) ($pl['ips'] ?? []))) : [];
     // what Mr. Restori's let-go deleted (its root-only record, 1.99.8 — watchmanLetGoDeletes()): no loss, but only as much as
     // it names, per share (ZFS) or disk (XFS/btrfs) — anything beyond, or elsewhere, is still told; what it named and no
-    // round saw vanish yet waits for the next rounds (a deletion going on), at most WATCH_FLOW_LETGO
+    // round saw vanish yet waits for the next rounds while its job runs (its lock held: a large folder may take hours —
+    // the second reviews' N5), then at most WATCH_FLOW_LETGO more
     $lg = is_callable($look['letgo'] ?? null) ? ($look['letgo'])(is_array($prev['letgo'] ?? null) ? $prev['letgo'] : null, $prev === null) : null;
     $next['letgo'] = $lg !== null ? $lg[2] : ($prev['letgo'] ?? null);
+    $letgoBusy = !empty($look['letgo_busy']);
     $letgo = [];
     foreach (is_array($prev['letgo_left'] ?? null) ? $prev['letgo_left'] : [] as $k => $v) {
-        if (is_array($v) && count($v) === 3 && (int) $v[2] >= $now - WATCH_FLOW_LETGO) {
+        if (is_array($v) && count($v) === 3 && ($letgoBusy || (int) $v[2] >= $now - WATCH_FLOW_LETGO)) {
             $letgo[(string) $k] = [(int) $v[0], (int) $v[1], (int) $v[2]];
         }
     }
     foreach ($lg[1] ?? [] as $k => $v) {
         $g = $letgo[$k] ?? [0, 0, 0];
         $letgo[(string) $k] = [$g[0] + (int) $v[0], $g[1] + (int) $v[1], max($g[2], (int) $v[2])];
+    }
+    foreach ($letgoBusy ? array_keys($letgo) : [] as $k) {
+        $letgo[$k][2] = max($letgo[$k][2], $now);      // its job still at it: the time after it counts from this round
     }
     // … taken off a loss (bytes, a filesystem's own count a little above: 10 % and 1 GB) or files deleted (1 % and 100)
     $letgoTake = function (string $key, int $amount, int $i) use (&$letgo): int {

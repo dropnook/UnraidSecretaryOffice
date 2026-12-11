@@ -178,7 +178,7 @@ desk('restore', [
     // Lead's round (caretakerLetGoRetry()). What he put back is the user's now
     'letgo'   => [
         'busy'  => fn (): ?string => rsRunningJob() !== null ? 'restore_running' : (drillRunning() !== null ? 'drill_running' : null),
-        'clear' => fn (): array => letGoDataPaths('restore') ? officeAsidesLetGo() : [],
+        'clear' => fn (): array => letGoDataPaths('restore') && !officeAsidesEnded(RS_DATA) ? officeAsidesLetGo() : [],
         'data'  => false,
         'files' => fn (): array => [drillData() . '/settings.json', drillData() . '/auto.json', DATA_DIR . '/restore-zfs.json',
                                     DATA_DIR . '/restore-sizes.json', RUN_DIR . '/restore-partner.want'],
