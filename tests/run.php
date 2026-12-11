@@ -58176,7 +58176,7 @@ function testRestoreAsidesLetGo(): void
         [is_file("$mnt/disk1/Docs/report.txt"), is_file("$mnt/cache/appdata/plex/db/library.db"), is_file("$mnt/disk1/Docs/old.txt.aside-20261111-111111"),
          is_file("$mnt/disks/ud/Docs/u.txt.aside-$s1"), is_file("$tmp/outside/y.aside-$s1"), is_link("$mnt/cache/linked"), is_file("$mnt/cache/appdata/rx.aside-$s1/x"),
          is_file("$mnt/disk1/Docs/other.txt.aside-20261130-090000"), is_dir("$mnt/cache/UnraidSecretaryOffice/backup")]);
-    $l = $lines[0] ?? '';
+    $l = implode("\n", $lines);
     check('restore asides: … one line in the log: what went, what stays and why, then his journals deleted', count($lines) === 1
         && str_contains($l, 'beside what he brought back, deleted for good: 6 (')
         && str_contains($l, "kept, not exactly as his journals name them: cache/appdata/rx.aside-$s1, $mnt/user/Docs/old.txt.aside-20261111-111111, "
@@ -58250,11 +58250,11 @@ function testAsidesRetry(): void
         ['from' => "$tmp/mnt/cache/appdata/pg", 'to' => "$tmp/mnt/cache/appdata/pg.aside-20261201-120000", 'dataset' => 'cache/appdata/pg',
          'to_dataset' => 'cache/appdata/pg.aside-20261201-120000']]]));
     @mkdir("$tmp/mnt/cache/appdata/pg.aside-20261201-120000", 0700, true);
-    $refuse = true;
-    $zfs = function (array $a) use (&$refuse, $tmp): array {
+    touch("$tmp/refuse");
+    $zfs = function (array $a) use ($tmp): array {
         return match ($a[0]) {
             'list'    => [0, in_array('name,mountpoint', $a, true) ? "cache\t$tmp/mnt/cache\ncache/appdata/pg.aside-20261201-120000\t$tmp/mnt/cache/appdata/pg.aside-20261201-120000\n" : "cache\n", ''],
-            'destroy' => $refuse ? [1, '', 'dataset is busy'] : [0, '', ''],
+            'destroy' => is_file("$tmp/refuse") ? [1, '', 'dataset is busy'] : [0, '', ''],
             default   => [0, '', ''],
         };
     };
@@ -58265,7 +58265,7 @@ function testAsidesRetry(): void
     $quiet = count($lines);
     officeLetGoAsidesJob($o);
     $loud = count($lines);
-    $refuse = false;
+    unlink("$tmp/refuse");
     officeLetGoAsidesJob(['quiet' => true] + $o);
     same('asides retry: the job — quiet and nothing went: no line; asked to speak: its line; quiet but it went: its line, his journals gone',
         [0, 1, 2, false], [$quiet, $loud, count($lines), file_exists("$data/restore")]);
