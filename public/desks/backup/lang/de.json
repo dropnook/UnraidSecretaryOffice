@@ -1633,7 +1633,7 @@
   "partner.why.no_dataset": "Nicht auf ZFS oder kein eigenes Dataset — nur ZFS-Datasets gehen zu einem Partner",
   "partner.why.children": "Enthält eigene Datasets, die zurückbleiben würden — nicht abgedeckt",
   "partner.why.name": "Sein Name kann nicht zum Partner (nur Buchstaben, Ziffern, . _ -)",
-  "partner.why.not_agreed": "Der Partner hat ein älteres Sekretariat und nimmt nur, was sein Teamchef zugesagt hat. Dessen nächster Rundgang fragt danach; nach einem Update nimmt er jede Einheit",
+  "partner.why.not_agreed": "Der Partner hat ein älteres Sekretariat und nimmt nur, was sein Teamchef zugesagt hat; nach einem Update dort nimmt er jede Einheit",
   "partner.setup_line": "Partner: {names} — die Stufe «lokal + Partner» pro VM und Share unten sagt, was dorthin geht (nur eigene ZFS-Datasets; verbunden beim Teamchef).",
   "partner.no_key": "Schlüssel fehlt — beim Teamchef neu koppeln",
   "partner.place": "Die Backup-Ablage (Pakete, Dumps, server/, flash/):",

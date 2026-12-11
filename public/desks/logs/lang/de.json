@@ -284,7 +284,7 @@
   "help.since": "Seit wann",
   "help.since_text": "Seit meinem vorigen Rundgang — beim ersten die letzten 24 Stunden (soweit die Zeilen eine Zeit tragen). Von einer Datei höchstens die neusten 4 MB, von einem Container höchstens 3000 Zeilen; Container nur, solange sie laufen.",
   "help.space": "/var/log",
-  "help.space_text": "/var/log ist eine kleine RAM-Disk. Ist sie voll, wird nichts mehr protokolliert. Über 60 % sage ich es dem Teamchef, über 80 % steht es bei ihm unter «Noch zu tun». Die Grösse der Container-Protokolle begrenzt du unter ⟦Settings⟧ → ⟦Docker⟧ → «⟦Docker LOG rotation⟧».",
+  "help.space_text": "/var/log ist eine kleine RAM-Disk. Ist sie voll, wird nichts mehr protokolliert. Über 60 % sage ich es dem Teamchef, über 80 % steht es bei ihm unter «Noch zu tun».",
   "check.varlog": "/var/log hat Platz (jetzt {used} von {total}, {pct} %)",
   "check.varlog_how": "/var/log ist eine kleine RAM-Disk für Unraids eigene Protokolle. Ist sie voll, wird nichts mehr protokolliert — und was dann schiefgeht, hinterlässt keine Spur. Frau Protokollis Rundgang zeigt, welche Dateien dort am grössten sind und wie schnell sie wachsen; meist schreibt ein Programm dieselbe Zeile immer wieder — das beheben oder stoppen. Eine einzelne Datei leert man im Terminal mit truncate -s 0 <Datei>; ein Neustart leert /var/log.",
   "fit.yes": "Frau Protokolli kommt gern: «Ich kann zwar nichts, aber vorlesen kann ich alles!»",

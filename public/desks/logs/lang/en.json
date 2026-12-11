@@ -284,7 +284,7 @@
   "help.since": "Since when",
   "help.since_text": "Since my previous tour — on my first one, the last 24 hours (as far as the lines carry a time). Of a file at most the newest 4 MB, of a container at most 3000 lines; containers only while they run.",
   "help.space": "/var/log",
-  "help.space_text": "/var/log is a small RAM disk. When it is full, nothing more is logged. Over 60 % I tell the team lead, over 80 % it is on his «Still to do». You limit the containers' logs under ⟦Settings⟧ → ⟦Docker⟧ → ⟦Docker LOG rotation⟧.",
+  "help.space_text": "/var/log is a small RAM disk. When it is full, nothing more is logged. Over 60 % I tell the Team Lead, over 80 % it is on his «Still to do».",
   "check.varlog": "/var/log has room (now {used} of {total}, {pct} %)",
   "check.varlog_how": "/var/log is a small RAM disk for Unraid's own logs. When it is full, nothing more gets logged — and whatever goes wrong then leaves no trace. Ms. Protocolli's tour shows which files there are biggest and how fast they grow; usually one program writes the same line again and again — fix or stop it. A single file can be emptied in a terminal with truncate -s 0 <file>; a reboot empties /var/log.",
   "fit.yes": "Ms. Protocolli would love to come: \"I can't do anything, but I can read everything out!\"",

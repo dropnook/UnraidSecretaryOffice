@@ -1654,7 +1654,7 @@
   "partner.why.no_dataset": "Pas sur ZFS, ou pas de dataset à lui — seuls les datasets ZFS vont vers un partenaire",
   "partner.why.children": "Contient des datasets qui resteraient en arrière — non couvert",
   "partner.why.name": "Son nom ne peut pas aller chez le partenaire (lettres, chiffres, . _ - seulement)",
-  "partner.why.not_agreed": "Le partenaire a un secrétariat plus ancien et ne prend que ce que son chef d'équipe a accepté. Sa prochaine ronde le lui demande ; après une mise à jour là-bas, il accepte chaque unité",
+  "partner.why.not_agreed": "Le partenaire a un secrétariat plus ancien et ne prend que ce que son chef d'équipe a accepté ; après une mise à jour là-bas, il accepte chaque unité",
   "partner.setup_line": "Partenaires : {names} — le niveau « local + partenaire » par VM et partage ci-dessous dit ce qui y va (seulement des datasets ZFS à part ; appairés chez le chef d'équipe).",
   "partner.no_key": "clé manquante — associer à nouveau chez le chef d'équipe",
   "partner.place": "L'emplacement des sauvegardes (paquets, dumps, server/, flash/) :",
