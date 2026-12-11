@@ -34,8 +34,10 @@ Each desk is one person with one job. Hire only the ones your server needs.
 - Nothing of a desk that was let go stays in the office's data folder — its folders, its notes, the copies updates kept.
 - Letting Ms. Dustdevil go deletes her storerooms for good, with everything in them — the same places and checks as
   the plugin's remove.
-- Letting Mr. Restori go deletes what he set aside for good (folders, and a share's dataset with its snapshots) — the
-  same places and checks as the plugin's remove — then his records of his restores.
+- Letting Mr. Restori go deletes what he set aside for good: his hidden set-aside places, and the earlier versions he
+  put aside beside what he restored (folders, a share's dataset with its snapshots) — only those of restores that went
+  through; one that failed or was cut keeps its set-aside, and a dataset that carries Mr. Backupsy's snapshots stays.
+  Then his records of his restores. So it deletes more than the plugin's remove, which keeps those earlier versions.
 - Letting Ms. Moverelli go puts Unraid's own mover schedule back as it was.
 - Mr. Backupsy's *Let go* can also clear away his packages (into the storeroom) and his local snapshots.
 - Letting Jack Streamer go can bring what he laid out back to the array.
@@ -169,8 +171,10 @@ When a server is gone or replaced, Mr. Restori's *Onto a new server* lists the s
      in the share `UnraidSecretaryOffice` (folder `backup`) without any setup. In another share he finds them only once
      Mr. Backupsy is set up with that share as his backup place.
 4. **Then the normal way.** Everything else comes back through Mr. Restori's rows. As long as Mr. Backupsy isn't set up
-   here, data from offsite comes back in Kopia itself. Bring back what you need before his first backup: it can
-   overwrite the packages.
+   here, data from offsite comes back in Kopia itself. His first backup here moves the packages it finds aside, whole,
+   into a folder `found-<day>` in the backup place — nothing of them is overwritten or deleted. From there Mr. Restori
+   offers their apps and VMs; the old flash archive, the VMs' configuration (`server/libvirt.tar.gz`) and the list of
+   shares lie there without being offered: take what you need of them before, or from that folder.
 5. **What does not come back:** a share or VM with only local snapshots comes back empty. The section names them.
 
 ## Partner offices
