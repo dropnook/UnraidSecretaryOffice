@@ -276,6 +276,8 @@ nostromo is real; USOPartner stays on the last release (only `tools/release.sh` 
    `plugin/event/*`, `backup/`.
 2. **JS syntax:** `node --check <file>` (or `osascript -l JavaScript` with `new Function(src)`).
 3. **Suite** on the host: `php tests/run.php` — must end with 0 failed; `php tests/run.php <part|test> …` runs only those.
+   Between steps run only your topic: `--only letgo,remove` (name parts, any case; `--list` shows them); the full suite
+   runs in release.sh. Each run prints its 15 slowest tests; all times go to tests/.timing.json.
    Tests use their own RAM folder, never the live agent's. **Engine fixtures run on the tests' clock** (`testsClock()`,
    docs/DEVELOPMENT.md «Tests on the clock»); never `time()`, **never remove logs between runs to dodge the minute.**
 4. On the server (coordinator): `bash plugin/dev-sync.sh`; the agent restarts itself on changed files (`data/agent.log`).
