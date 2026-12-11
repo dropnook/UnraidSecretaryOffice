@@ -3203,6 +3203,8 @@ function testJackLive(): void
         [$calls, jackLiveEntries("$t/data")[0]['switch'] ?? null, jackLiveEntries("$t/data")[0]['sleep'] ?? null, is_file("$t/ram/" . JACK_LIVE_RUN)]);
     check('live job: no players list any more (round 8) — nothing written beside live.json', !is_file("$t/data/live-players.json"));
     // 2026-12-11 (turbo write): the array as the fetch finds it — noted before the fetch copies, handed to the sleep afterwards
+    // (his list and the tried marks put back afterwards: the counts below go on from here)
+    $kept = array_map(fn (string $f): ?string => is_file($f) ? (string) file_get_contents($f) : null, ['log' => "$t/data/" . JACK_LIVE_LOG, 'tried' => "$t/ram/" . JACK_LIVE_TRIED]);
     $order = [];
     file_put_contents($askFile, json_encode($askOf(4990)));
     $job(['start' => function () use (&$order): array { $order[] = 'start'; return ['asleep' => ['disk1', 'disk3'], 'turbo' => true]; },
@@ -3220,6 +3222,9 @@ function testJackLive(): void
     same('live job (turbo write): «afterwards put to sleep» off — nothing noted at the start', ['fetch', ['sleep', null]], $order);
     unset($settings['live_sleep']);
     file_put_contents("$t/data/mediacache_settings.json", json_encode($settings, JSON_UNESCAPED_SLASHES));
+    foreach (['log' => "$t/data/" . JACK_LIVE_LOG, 'tried' => "$t/ram/" . JACK_LIVE_TRIED] as $k => $f) {
+        $kept[$k] === null ? @unlink($f) : file_put_contents($f, $kept[$k]);
+    }
     // round 6: the fetch says the playing file is on the pool (its callback) — the switch then, while the rest still copies
     $calls = [];
     file_put_contents($askFile, json_encode($askOf(4990)));
