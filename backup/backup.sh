@@ -2835,7 +2835,7 @@ place_found_aside() {
             log "  would first move what lies in the backup place and was never written here aside into ${dest##*/}/: ${found[*]}"
             return 0
         fi
-        log "Backup place: ${found[*]} lie there and were never written by this server - moved aside whole into ${dest##*/}/ first (nothing of them is overwritten; Mr. Restori offers them from there)"
+        log "Backup place: ${found[*]} lie there and were never written by this server - moved aside whole into ${dest##*/}/ first (nothing of them is overwritten or deleted; Mr. Restori offers their apps and VMs from there)"
         mkdir -m 700 -- "$dest" 2>>"$LOG_FILE" \
             || die_code place_found_stuck "The packages found in the backup place could not be moved aside into $dest - nothing was backed up, they stay as they are" place="$UB_DUMPS" to="$dest"
         for f in "${found[@]}"; do
