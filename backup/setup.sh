@@ -1,6 +1,7 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - setup.sh                      Version 2.87.2 - 2026-12-09
+# unraid-backup - setup.sh                      Version 2.87.3 - 2026-12-11
+#   2.87.3 Parts (lib/parts.sh) as backup.sh; the check and Apply leave the rules for what never goes to Kopia on <mount_root>
 #   2.87.2 A dataset the notes know with another one mounted on top of it is missing (part_covered, lib/parts.sh); a rule is read
 #        from the share's top only (lib/common.sh rule_for_layout); «ZFS did not name all datasets» names the pool zfs names, else
 #        none (zfs_silent_some); the check says a rule that leaves the flash's or libvirt's archive out of the place's offsite copy

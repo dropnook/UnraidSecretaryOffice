@@ -88,6 +88,19 @@ function jackRunCopyTmp(string $dst): string
     return jpJoin(jpPyParent($dst), JACK_PLAN_COPY_TMP . substr(sha1(basename($dst)), 0, 12));
 }
 
+/**
+ * USO (1.99.8, review F4): said after a copy that stays under its temporary name and may be the only copy of something — the
+ * engine's rule for what never goes to Kopia (backup/lib/common.sh KOPIA_NEVER) leaves exactly these names out of every source
+ * without ignore rules of its own
+ */
+const JACK_RUN_TMP_NOT_OFFSITE = ' (unter diesem Namen geht sie nicht zu Kopia, ausser in einem Share mit eigenen Kopia-Regeln)';
+
+/** USO (1.99.8, review F4): a path in a log line — the note when the copy there stays under its temporary name */
+function jackRunTmpSaid(string $path): string
+{
+    return jackPlanCopyTmp($path) ? $path . JACK_RUN_TMP_NOT_OFFSITE : $path;
+}
+
 /** USO (1.99.8): what a run spends at most on reading leftover copies side by side with their originals (tmpBeside()), s */
 const JACK_RUN_TMP_BUDGET = 900;
 
@@ -2302,7 +2315,7 @@ final class JackRunner
             return true;
         }
         if (!is_file($src)) {
-            $this->log->error("Kopie nicht bestätigt, aber die Quelle ist nicht mehr da – die Kopie bleibt: " . $this->copyNamed($dst, $name, $rel));
+            $this->log->error("Kopie nicht bestätigt, aber die Quelle ist nicht mehr da – die Kopie bleibt: " . jackRunTmpSaid($this->copyNamed($dst, $name, $rel)));
             return false;
         }
         if (!$this->asCopied($src, $was, $dst, $copy) || $copy[1] !== $was[1] || (int) $copy[2] !== (int) $was[2]) {
@@ -2384,7 +2397,7 @@ final class JackRunner
         }
         $r = @lstat($real);
         if ($r === false || ($r['mode'] & 0170000) !== 0100000) {
-            $this->log->warning("Kopie unter vorläufigem Namen, ihr Original liegt nicht daneben – sie bleibt (vielleicht die einzige Kopie): $tmp");
+            $this->log->warning("Kopie unter vorläufigem Namen, ihr Original liegt nicht daneben – sie bleibt (vielleicht die einzige Kopie): $tmp" . JACK_RUN_TMP_NOT_OFFSITE);
             return false;
         }
         $same = $t['dev'] === $r['dev'] && $t['ino'] === $r['ino'];
@@ -2392,12 +2405,12 @@ final class JackRunner
             $this->tmpUntil ??= hrtime(true) + JACK_RUN_TMP_BUDGET * 1_000_000_000;
             $same = officeLeftoverSame($tmp, $real, $this->tmpUntil);
             if ($same === null) {
-                $this->log->warning("Kopie unter vorläufigem Namen nicht mit ihrem Original verglichen (keine Zeit mehr oder nicht lesbar) – sie bleibt: $tmp");
+                $this->log->warning("Kopie unter vorläufigem Namen nicht mit ihrem Original verglichen (keine Zeit mehr oder nicht lesbar) – sie bleibt: $tmp" . JACK_RUN_TMP_NOT_OFFSITE);
                 return false;
             }
         }
         if (!$same) {
-            $this->log->warning("Kopie unter vorläufigem Namen ist nicht dieselbe wie ihr Original daneben – beide bleiben: $tmp");
+            $this->log->warning("Kopie unter vorläufigem Namen ist nicht dieselbe wie ihr Original daneben – beide bleiben: $tmp" . JACK_RUN_TMP_NOT_OFFSITE);
             return false;
         }
         if (!@unlink($tmp)) {
@@ -2447,7 +2460,7 @@ final class JackRunner
             $this->tmpSeen[$tmp] = true;
             clearstatcache(true, $tmp);
             if (is_file($tmp) && !is_link($tmp)) {
-                $this->log->warning("Kopie unter vorläufigem Namen, ihr Original liegt nicht daneben – sie bleibt (vielleicht die einzige Kopie): $tmp");
+                $this->log->warning("Kopie unter vorläufigem Namen, ihr Original liegt nicht daneben – sie bleibt (vielleicht die einzige Kopie): $tmp" . JACK_RUN_TMP_NOT_OFFSITE);
             }
         }
     }
@@ -3377,7 +3390,7 @@ final class JackRunner
             }
         } elseif (!$this->asCopied($src, $c['was'], $dst, $c['copy'])) {
             clearstatcache();
-            $this->log->error(is_file($src) ? JACK_RUN_CHANGED_SAID . $dst : 'Die Quelle ist während der Kopie verschwunden – die Kopie bleibt: ' . $this->copyNamed($dst, $c['to'], $f->rel));
+            $this->log->error(is_file($src) ? JACK_RUN_CHANGED_SAID . $dst : 'Die Quelle ist während der Kopie verschwunden – die Kopie bleibt: ' . jackRunTmpSaid($this->copyNamed($dst, $c['to'], $f->rel)));
             $this->leftThere["r$f->rel"] = $this->leftAt($c);
             $this->failed('fill', $f->rel);
         } elseif (!isset($c['named'])) {

@@ -2010,13 +2010,16 @@ function testPartsCopy(): void
     };
     [, , $ts] = $run();
     $copy($ts);
-    // a parts.json of 2.87.2 that names it a copy: read without an error, the guess no longer counts
+    // a parts.json of 2.87.2 that names it a copy (1.99.7 let it through without a click): the first run after the update takes
+    // it as clicked (interaction review 6: no new hold after the update), says so once, and writes the notes without «copies»
     $old = $notes();
     file_put_contents("$data/state/parts.json", json_encode($old + ['copies' => ['9001' => (string) crc32('maple/docs')]]));
+    $said = fn (string $o) => substr_count($o . (string) @file_get_contents("$data/logs/latest.log"), 'made with zfs send, which an older version let through without a click');
     [$code, $out] = $run();
-    $h = $f['held']();
-    same('copy (2.87.3, was «no click»): last night\'s snapshot is the original\'s own (zfs send) - held until the click, nothing of two uploaded; the old notes\' «copies» read and dropped',
-        [1, $held, [true], '3', false], [$code, $errs(), array_column($h, 'accept'), $f['kopia']('two'), array_key_exists('copies', $notes())], $out);
+    $first = [$code, $errs(), $f['held'](), $f['kopia']('two') !== '3', array_keys($notes()['accepted'] ?? []), array_key_exists('copies', $notes()), $said($out) > 0];
+    [, $out2] = $run();
+    same('copy (2.87.3, interaction review 6): the old notes\' «copies» of a copy 1.99.7 let through (its original mounted) - accepted as if clicked on the first run: no hold, no error, two uploaded; said once in the log, the notes without «copies»',
+        [[0, $ok, [], true, ['ds:9001'], false, true], $ok, 0], [$first, $errs(), $said($out2)], $out . $out2);
     $run('--part-accept=ds:9001');
     $a = [];
     for ($i = 0; $i < 4; $i++) {
@@ -2059,8 +2062,10 @@ function testPartsCopy(): void
     $ts = $fresh();
     $copy($ts);
     $f['lock']('maple/docs');
+    // … an old file's «copies» naming it count only while the original is mounted (as 1.99.7 asked): not now
+    file_put_contents("$data/state/parts.json", json_encode($notes() + ['copies' => ['9001' => (string) crc32('maple/docs')]]));
     [, $out] = $run();
-    same('copy: the original isn\'t mounted either - both held', ['errors', 2, 0, ['part_locked hazel/two/copy: two', 'part_locked maple/docs: docs']], $errs(), $out);
+    same('copy: the original isn\'t mounted either - both held (also with an old file\'s «copies»)', ['errors', 2, 0, ['part_locked hazel/two/copy: two', 'part_locked maple/docs: docs']], $errs(), $out);
     // known from the notes alone
     $f['unlock']('maple/docs');
     $fresh();

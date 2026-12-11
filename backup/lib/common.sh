@@ -26,7 +26,7 @@
 
 # shellcheck disable=SC2034   # many variables are only used in the scripts
 
-UB_VERSION="2.87.2"
+UB_VERSION="2.87.3"
 UB_NAME="unraid-backup"
 UB_USER_SCRIPT="unraid-secretary-office_backup"   # the User Scripts entry setup.sh offers outside the plugin (was unraid-backup)
 # What the office creates in numbers is named uso-... (Unraid Secretary Office); places keep the long
@@ -2606,22 +2606,28 @@ FLASH_SOURCE_NAME="_flash"
 #       node is in (a join that died leaves it there) - a secret that never leaves the server (CLAUDE.md «USO network»)
 FLASH_NEVER=( "config/plugins/unraid-secretary-office/usonet/authkey" )
 # --- What never goes to Kopia (office 1.99.8) -------------------------------------------------------------------------
-# A copy of Jack Streamer's under its temporary name (.uso-jack-copy-<hex>, rsync's ..uso-jack-copy-<hex>.XXXXXX of one):
+# A copy of Jack Streamer's under its temporary name (.uso-jack-copy-<12 hex>, rsync's ..uso-jack-copy-<12 hex>.XXXXXX of one):
 # a file on its way to the pool, maybe short (a run killed before its rename; the real lab on Tower saw one uploaded as
-# content). One rule, at any depth, on <mount_root>'s policy - the global list every source without rules of its own
-# reads. Not a setting: the run puts it there itself right before the uploads (kopia_root_align); the drift check and
-# the setup's Apply take it there as wanted (kopia_never_tol), never as a difference. A source with ignore rules of its
-# own reads no global list in Kopia (README «Policies per share»): there it does not hold, as [kopia] ignore doesn't.
-KOPIA_NEVER=( '*.uso-jack-copy-*' )
-kopia_never_tol() { [[ "$1" == "root" ]] && printf '%s\n' "${KOPIA_NEVER[@]}"; return 0; }   # <kind> -> rules Kopia may have on top
+# content). Exactly his names (2.87.3, review F4: up to 2.87.2 '*.uso-jack-copy-*' also took a user's file or folder with
+# that string anywhere in its name), at any depth, on <mount_root>'s policy - the global list every source without rules of
+# its own reads. Not a setting: the run puts them there itself right before the uploads (kopia_root_align, which also takes
+# the old shape away); the drift check and the setup's Apply take them there as wanted (kopia_never_tol), never as a
+# difference. A source with ignore rules of its own reads no global list in Kopia (README «Policies per share»): there they
+# do not hold, as [kopia] ignore doesn't - a known limit. Never followed into the place's packages (pkg_shared_load): no
+# package holds such a name, and a class there would make a package with a non-ASCII name «unsure».
+KOPIA_NEVER=( ".uso-jack-copy-$(printf '[0-9a-f]%.0s' {1..12})" "..uso-jack-copy-$(printf '[0-9a-f]%.0s' {1..12}).$(printf '[A-Za-z0-9]%.0s' {1..6})" )
+KOPIA_NEVER_OLD=( '*.uso-jack-copy-*' )      # what 1.99.8's test builds put there: taken away by the run, tolerated until then
+kopia_never_tol() { [[ "$1" == "root" ]] && printf '%s\n' "${KOPIA_NEVER[@]}" "${KOPIA_NEVER_OLD[@]}"; return 0; }   # <kind> -> rules Kopia may have on top
 # kopia_root_align  - KOPIA_NEVER onto <mount_root>'s policy right before the uploads (backup.sh), only what is missing
-# (kopia policy set --add-ignore). 0 when it is there now; 1 when Kopia said no or <mount_root> isn't mapped (the caller warns)
+# (kopia policy set --add-ignore), the old shape away (--remove-ignore). 0 when they are there now; 1 when Kopia said no or
+# <mount_root> isn't mapped (the caller warns)
 kopia_root_align() {
     local cp cur x
     local -a args=()
     cp="$(k_path "$MOUNT_ROOT" 2>/dev/null)" || return 1
     cur="$(kopia_policy_ignores "$cp")"
     for x in "${KOPIA_NEVER[@]}"; do grep -Fxq -- "$x" <<<"$cur" || args+=( --add-ignore "$x" ); done
+    for x in "${KOPIA_NEVER_OLD[@]}"; do grep -Fxq -- "$x" <<<"$cur" && args+=( --remove-ignore "$x" ); done
     (( ${#args[@]} )) || return 0
     kopia_x policy set "$KOPIA_ID:$cp" "${args[@]}" >>"${LOG_FILE:-/dev/null}" 2>&1 || return 1
     log "  Kopia policy of $cp: ${args[*]} (what never goes to Kopia)"
@@ -5043,7 +5049,9 @@ pkg_shared_load() {
     in="$(dumps_rel)"
     for t in app vm; do
         PKG_SHARED[$t]="$( { printf '%s\n' "${KOPIA_IGNORE[@]}"
-            cp="$(k_path "$MOUNT_ROOT/.${t}s/-" 2>/dev/null)" && kopia_above_ignores "$cp"; } | awk 'NF && !seen[$0]++')"
+            cp="$(k_path "$MOUNT_ROOT/.${t}s/-" 2>/dev/null)" && kopia_above_ignores "$cp"; } \
+            | UB_NEVER="$(kopia_never_tol root)" awk 'BEGIN { n = split(ENVIRON["UB_NEVER"], a, "\n"); for (i = 1; i <= n; i++) skip[a[i]] = 1 }
+                NF && !seen[$0]++ && !($0 in skip)')"       # what never goes to Kopia: no package holds such a name
         while IFS= read -r r; do [[ -n "$r" && "$r" != '!'* ]] && pkg_rule_head "$r" "$in/${t}s" "$1"; done <<<"${PKG_SHARED[$t]}"
     done
     return 0

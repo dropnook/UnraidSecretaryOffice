@@ -1,6 +1,10 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - backup.sh                     Version 2.87.2 - 2026-12-09
+# unraid-backup - backup.sh                     Version 2.87.3 - 2026-12-11
+#   2.87.3 Parts (lib/parts.sh): no copy guess - a zfs-send copy is held until the click (1.99.7's «copies» taken as clicked once),
+#        a dataset that held no file and is away is a warning, the net below relative. Found packages: what a new server finds in
+#        its backup place is moved aside whole into found-<day>/ before the first run writes there; whose the place is goes by
+#        this server's identity (place-own, packages.server). Kopia: exactly Jack Streamer's temporary names never go offsite.
 #   2.87.2 Fixed (lib/parts.sh, audit engine-parts F1): a stale copy mounted at a share's place - on top of the original or alone -
 #        went up as the share, result ok. A dataset the notes know is never a copy left alone: not mounted it is missing, mounted
 #        under another dataset at its place too (part_covered); the share is held, «That's intended…» goes on with what is there.
@@ -2796,23 +2800,32 @@ pkg_swap() {
 # a new server whose place came back from offsite or from a partner first (the office's «found without settings»). Before
 # anything is written there they move aside whole into found-<day>/ beside them (mv in the same folder: a rename, as
 # pkg_swap's) - so no swap overwrites them and nothing of them is deleted; Mr. Restori offers them from there. Moved: server/,
-# flash/, apps/, vms/ and the run folders of engines before 2.18 (else the end of the run would remove them). The place is
-# this engine's own once state/place-own names it - written here, after the look (so a run that dies later never takes
-# its own new packages for found ones) - or, for the places of an engine before it, once its history (or last-run.json)
-# says a run of its own wrote packages there: those are never moved. found-* is never touched again (no swap, no
-# retention, no tidying matches the name). list: a dry run - only says what would move.
+# flash/, apps/, vms/ and the run folders of engines before 2.18 (else the end of the run would remove them). found-* is never
+# touched again (no swap, no retention, no tidying matches the name). list: a dry run - only says what would move.
+# Whose the place is (2.87.3, review F3): the engine's state lives in the data folder, which can come back on a NEW server
+# (appdata restored, disks moved over) before its first run - its notes then name the place, but another server wrote it.
+# So every note carries this server's identity (place_server_ids: hashes of Unraid's GUIDs) and counts only with the same
+# one: state/place-own, one line per place this server has written to ("<ids><TAB><place>", kept - a place used again after
+# more than history.jsonl's 200 runs is still its own), and history.jsonl / last-run.json "packages.server". The place is
+# its own when such a note of its own names it (written here, after the look, so a run that dies later never takes its own
+# new packages for found ones). A note without an identity (an engine before 2.87.3, or 1.99.8's test builds' one-line
+# place-own) still counts - the update of a server keeps its packages where they are - but only while no note of the state
+# carries ANOTHER server's identity: then the state came from elsewhere and only notes of its own count. When in doubt the
+# packages move aside (kept, never overwritten).
 PLACE_OWN_FILE="$UB_STATE/place-own"
 place_found_aside() {
-    local how="${1:-move}" f d dest olds n=0
+    local how="${1:-move}" f d dest olds n=0 ids lines
     local -a found=()
     [[ -n "$UB_DUMPS" && -d "$UB_DUMPS" && ! -L "$UB_DUMPS" ]] || return 0
-    [[ "$(head -n 1 "$PLACE_OWN_FILE" 2>/dev/null)" == "$UB_DUMPS" ]] && return 0
-    if ! place_written_before; then
+    ids="$(place_server_ids)"; PLACE_IDS="$ids"
+    if ! place_is_own "$ids"; then
         for f in server flash apps vms; do
             [[ -e "$UB_DUMPS/$f" || -L "$UB_DUMPS/$f" ]] && found+=( "$f" )
         done
         olds="$(old_runs_list "$UB_DUMPS")"
         while IFS= read -r d; do [[ -n "$d" ]] && found+=( "${d##*/}" ); done <<<"$olds"
+    elif [[ "$(place_own_line "$ids")" == "yes" ]]; then
+        return 0                                    # its own line is there already: nothing to look at, nothing to write
     fi
     if (( ${#found[@]} )); then
         dest="$UB_DUMPS/found-${TS%%-*}"
@@ -2831,17 +2844,64 @@ place_found_aside() {
         done
     fi
     [[ "$how" == "move" ]] || return 0
-    { printf '%s\n' "$UB_DUMPS" >"$PLACE_OWN_FILE.$$" && mv -f -- "$PLACE_OWN_FILE.$$" "$PLACE_OWN_FILE"; } 2>>"$LOG_FILE" \
+    # its own line for this place, the others kept (another server's too: they are what tells a state that came from
+    # elsewhere); at most 100 lines
+    lines="$(awk -F '\t' -v i="$ids" -v p="$UB_DUMPS" 'NF == 2 && !($1 == i && $2 == p)' "$PLACE_OWN_FILE" 2>/dev/null | tail -n 99)"
+    { { [[ -n "$lines" ]] && printf '%s\n' "$lines"; printf '%s\t%s\n' "$ids" "$UB_DUMPS"; } >"$PLACE_OWN_FILE.$$" \
+        && mv -f -- "$PLACE_OWN_FILE.$$" "$PLACE_OWN_FILE"; } 2>>"$LOG_FILE" \
         || { rm -f -- "$PLACE_OWN_FILE.$$"; warn "state/place-own could not be written - the next run looks at the backup place again"; }
     return 0
 }
-# a real run of this engine wrote (or meant to write) its packages to this place: its history or last-run.json says so
-place_written_before() {
-    local f
+# place_server_ids  - (2.87.3) this server's identity for the place's notes: per GUID Unraid names in var.ini (regGUID, the
+# licence's - a TPM's or the stick's -, and flashGUID, the boot stick's) the first 16 hex of sha256("uso-backup-place:<GUID>"),
+# sorted, comma-separated; "-" when var.ini names none. Hashed: the GUID itself never lands in the state. A new stick with
+# the licence moved to it is another identity: the place's packages are moved aside once (kept).
+place_server_ids() {
+    local k g out=""
+    for k in regGUID flashGUID; do
+        g="$(sed -n "s/^$k=\"\{0,1\}\([^\"]*\)\"\{0,1\}[[:space:]]*\$/\1/p" "$UB_VAR_INI" 2>/dev/null | tail -n 1)"
+        [[ "$g" =~ ^[A-Za-z0-9][A-Za-z0-9-]{2,62}[A-Za-z0-9]$ ]] || continue
+        out+="$(printf 'uso-backup-place:%s' "${g^^}" | sha256sum | cut -c1-16)"$'\n'
+    done
+    out="$(printf '%s' "$out" | LC_ALL=C sort -u | paste -sd, -)"
+    printf '%s\n' "${out:--}"
+}
+# place_own_line <ids>  - yes when state/place-own has this server's line for this place
+place_own_line() {
+    awk -F '\t' -v i="$1" -v p="$UB_DUMPS" 'NF == 2 && $2 == p { n = split($1, a, ","); m = split(i, b, ",");
+        for (x = 1; x <= n; x++) for (y = 1; y <= m; y++) if (a[x] == b[y]) { print "yes"; exit } }' "$PLACE_OWN_FILE" 2>/dev/null
+}
+# place_is_own <ids>  - the place is this server's (see above): a note of its own names it, or one without an identity does
+# while no note carries another server's identity
+place_is_own() {
+    local ids="$1" f v own=0 foreign=0 bare=0
+    [[ "$(place_own_line "$ids")" == "yes" ]] && return 0
+    if [[ -s "$PLACE_OWN_FILE" ]]; then
+        v="$(awk -F '\t' -v i="$ids" -v p="$UB_DUMPS" '
+            NF == 1 && $1 == p { bare = 1; next }
+            NF == 2 { n = split($1, a, ","); m = split(i, b, ","); hit = 0
+                      for (x = 1; x <= n; x++) for (y = 1; y <= m; y++) if (a[x] == b[y]) hit = 1
+                      if (!hit) foreign = 1 }
+            END { printf "%d %d", foreign, bare }' "$PLACE_OWN_FILE" 2>/dev/null)"
+        [[ "${v%% *}" == "1" ]] && foreign=1
+        [[ "${v##* }" == "1" ]] && bare=1
+    fi
+    # history.jsonl and last-run.json: a run that wrote packages (a dry run's are none) - its identity, if it carries one
     for f in "$UB_STATE/history.jsonl" "$UB_STATE/last-run.json"; do
         [[ -s "$f" ]] || continue
-        [[ "$(jq -nR --arg b "$UB_DUMPS" '[inputs | fromjson? | select(type == "object" and (.packages | type) == "object" and .packages.base == $b)] | length' "$f" 2>/dev/null)" =~ ^[1-9] ]] && return 0
+        v="$(jq -nRr --arg b "$UB_DUMPS" --arg i "$ids" '($i | split(",")) as $mine
+            | [inputs | fromjson? | select(type == "object" and (.packages | type) == "object" and .packages.written != false)
+               | .packages | {here: (.base == $b), ids: (if (.server | type) == "array" then [.server[] | strings] else null end)}]
+            | [ (map(select(.here and .ids != null and (.ids - (.ids - $mine) | length) > 0)) | length),
+                (map(select(.ids != null and (.ids - (.ids - $mine) | length) == 0)) | length),
+                (map(select(.here and .ids == null)) | length) ] | map(tostring) | join(" ")' "$f" 2>/dev/null)"
+        [[ "$v" =~ ^([0-9]+)\ ([0-9]+)\ ([0-9]+)$ ]] || continue
+        (( BASH_REMATCH[1] > 0 )) && own=1
+        (( BASH_REMATCH[2] > 0 )) && foreign=1
+        (( BASH_REMATCH[3] > 0 )) && bare=1
     done
+    (( own )) && return 0
+    (( bare && ! foreign )) && return 0
     return 1
 }
 
@@ -2981,7 +3041,8 @@ pkg_result() { # pkg_result <key>  - after its swap: its result; errors when it 
 }
 
 # status.json "packages": what this run packed (or would pack: a dry run), and the packages of apps and
-# VMs it left out (stale - never deleted). written: yes = swapped in, no = a dry run
+# VMs it left out (stale - never deleted). written: yes = swapped in, no = a dry run; server (2.87.3): this server's
+# identity (place_server_ids), so a history that comes back on another server names its packages as not its own
 pkg_status() {
     local written="$1" f k sub d nm rn ty fl by lines="" r
     local -A here=()
@@ -3011,11 +3072,12 @@ pkg_status() {
             done
         done
     fi
-    ST_PACKAGES="$(printf '%s' "$lines" | jq -Rn --arg base "$UB_DUMPS" --arg written "$written" \
+    [[ -n "${PLACE_IDS:-}" ]] || PLACE_IDS="$(place_server_ids)"
+    ST_PACKAGES="$(printf '%s' "$lines" | jq -Rn --arg base "$UB_DUMPS" --arg written "$written" --arg ids "$PLACE_IDS" \
         --argjson old "${PKG_OLD_RUNS:-0}" --arg old_action "$PKG_OLD_ACTION" --argjson wb "${PKG_WRITTEN_BYTES:-0}" '
         [inputs | select(length > 0) | split("\u001f") | {kind: .[0], name: .[1], folder: .[2], type: .[3], result: .[4],
             files: (.[5] | tonumber), bytes: (.[6] | tonumber), kept: (.[7] | tonumber), stale: (.[8] == "1"), run: .[9]}] as $l
-        | {base: $base, written: ($written == "yes"), written_bytes: $wb,
+        | {base: $base, server: ($ids | split(",")), written: ($written == "yes"), written_bytes: $wb,
            apps: ([$l[] | select(.kind == "app" and (.stale | not))] | length),
            vms: ([$l[] | select(.kind == "vm" and (.stale | not))] | length),
            errors: ([$l[] | select(.result == "errors")] | length),
@@ -5077,7 +5139,7 @@ elif [[ "$KOPIA_OK" == "yes" ]]; then
     kopia_mountinfo_load
     place_archives_say warn              # 2.87.2: a rule that leaves the flash's or libvirt's archive out of the place's offsite copy
     # what never goes to Kopia (lib/common.sh KOPIA_NEVER) on <mount_root>'s policy, the list of every source without rules of its own
-    kopia_root_align || warn "Kopia: the global policy would not take the rule for what never goes to Kopia (${KOPIA_NEVER[*]}) - such files may go offsite tonight; 'setup.sh --kopia' sets it"
+    kopia_root_align || warn "Kopia: the global policy would not take the rules for what never goes to Kopia (Jack Streamer's copies under a temporary name: ${KOPIA_NEVER[*]}) - such files may go offsite tonight; the next run tries again"
     # new folders of the shares going to Kopia stay local until the user decided (section 11)
     new_local_run
     rules_on_bases_say mounted warn      # 2.86.3: a rule that also fits a pool's or disk's name leaves out all that lies there
