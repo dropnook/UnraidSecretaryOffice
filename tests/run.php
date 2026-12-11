@@ -81062,7 +81062,7 @@ arsort($times);
 printf("Slowest tests (%d of %d; the run %.1f s, all of them in tests/.timing.json):\n", min(15, count($times)), count($times),
     (hrtime(true) - $GLOBALS['testsStarted']) / 1e9);
 foreach (array_slice($times, 0, 15, true) as $t => $s) {
-    printf("  %8.1f s  %s\n", $s, $t);
+    printf("  %8.2f s  %s\n", $s, $t);
 }
 exec('rm -rf ' . escapeshellarg(TESTS_RUN_DIR));
 $fail = $GLOBALS['results']['fail'];
