@@ -218,6 +218,7 @@ function caretakerTick(): void
     $GLOBALS['ctNextLook'] = $now + 60;
     try {
         caretakerLetGoTick();           // a desk let go: what it left cleared away (agent/lib/letgo.php)
+        caretakerLetGoRetry($now);      // … and Mr. Restori's places that couldn't go, tried again (hourly)
     } catch (Throwable $e) {
         logLine('Let go: ' . $e->getMessage());
     }
@@ -260,6 +261,38 @@ function caretakerLetGoTick(?string $file = null, ?callable $sweep = null): bool
     }
     $r = ($sweep ?? 'letGoSweep')(['staff' => $file, 'quiet' => !$changed]);
     $GLOBALS['ctLetGoPending'] = array_keys(array_filter((array) $r, fn ($x): bool => is_array($x) && ($x['busy'] ?? null) !== null));
+    return true;
+}
+
+const CARETAKER_LETGO_RETRY = 3600;      // s: Mr. Restori's set-asides that couldn't go are tried again this often
+
+/**
+ * Mr. Restori let go, and his journals still there (his let-go's job keeps them while something they name couldn't go —
+ * a dataset zfs refused, a file that stayed, a pool zfs didn't answer for; or the job never started): his job started
+ * again (officeAsidesLetGo(), lib/leftovers.php) — on his round, at most every CARETAKER_LETGO_RETRY (1.99.8: before,
+ * only at the agent's next start or the staff list's next change). The first look an hour after the agent's start (the
+ * start's own sweep starts it then). Its log line once a day at most while nothing changes: the day's first try speaks,
+ * the others ask the job to be quiet (it still says what went). Nothing on a staff list not read cleanly. True when it
+ * started the job. $start (given again, quiet), $staff, $data: the tests'.
+ */
+function caretakerLetGoRetry(int $now, ?callable $start = null, ?string $staff = null, ?string $data = null): bool
+{
+    if (!isset($GLOBALS['ctLetGoRetryAt'])) {
+        $GLOBALS['ctLetGoRetryAt'] = $now + CARETAKER_LETGO_RETRY;
+        return false;
+    }
+    if ($now < $GLOBALS['ctLetGoRetryAt']) {
+        return false;
+    }
+    $GLOBALS['ctLetGoRetryAt'] = $now + CARETAKER_LETGO_RETRY;
+    $hired = letGoStaffHired($staff);
+    if ($hired === null || in_array('restore', $hired, true) || !letGoDataPaths('restore', $data)) {
+        return false;
+    }
+    $day = date('Ymd', $now);
+    $quiet = ($GLOBALS['ctLetGoRetryDay'] ?? '') === $day;
+    $GLOBALS['ctLetGoRetryDay'] = $day;
+    $start !== null ? $start(true, $quiet) : officeAsidesLetGo(null, null, true, $quiet);
     return true;
 }
 
