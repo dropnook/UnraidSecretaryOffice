@@ -57914,8 +57914,17 @@ function testRemoveLeftovers(): void
     }
     same('leftovers: Unraid\'s own disks and pools — disks.ini\'s data disks, the pools of its configs (a member like cache2 isn\'t one)', ['disk1', 'disk3', 'cache', 'fast'],
         officeUnraidBases(['disks_ini' => "$tmp/disks.ini", 'pools_dir' => "$tmp/pools"]));
-    check('leftovers: the sweep, the holds and the storerooms never ask which disk sleeps (1.99.7, the owner: a let-go and the remove may wake one)',
-        !preg_match('/sleepingDisks|baseAsleep/', (string) file_get_contents(OFFICE_DIR . '/agent/lib/leftovers.php')));
+    // only Mr. Restori's retry asks (1.99.8, the owner: a retry never looks at a sleeping disk); the first let-go and the remove may wake one
+    $lsrc = implode('', array_map(fn ($t): string => is_array($t) ? (in_array($t[0], [T_COMMENT, T_DOC_COMMENT], true) ? '' : $t[1]) : $t,
+        token_get_all((string) file_get_contents(OFFICE_DIR . '/agent/lib/leftovers.php'))));
+    foreach (['officeAsidesRetryDue', 'officeLetGoAsidesJob'] as $fn) {
+        $at = (int) strpos($lsrc, "\nfunction $fn(");
+        $end = strpos($lsrc, "\nfunction ", $at + 1);
+        $lsrc = substr($lsrc, 0, $at) . substr($lsrc, $end === false ? strlen($lsrc) : $end);
+    }
+    check('leftovers: the sweep, the holds and the storerooms never ask which disk sleeps (1.99.7, the owner: a let-go and the remove may wake one; '
+        . '1.99.8: only his retry asks)',
+        !str_contains($lsrc, 'sleepingDisks') && str_contains((string) file_get_contents(OFFICE_DIR . '/agent/lib/leftovers.php'), "\$asleep = \$again || !empty(\$o['retry']) ? (\$o['asleep'] ?? sleepingDisks()) : null;"));
     $src = (string) file_get_contents(OFFICE_DIR . '/agent/agent.php');
     check('leftovers: `job remove-leftovers` runs them, 3 without the data folder', str_contains($src, "=== 'remove-leftovers'") && str_contains($src, 'is_dir(DATA_DIR) ? officeRemoveLeftoversJob() : 3'));
     hardeningRm($tmp);
