@@ -800,6 +800,9 @@ function jackLiveJob(array $o = []): int
         return 1;
     }
     try {
+        // the array as the fetch finds it (2026-12-11): the data disks asleep, whether Unraid may write with reconstruct write —
+        // for the sleep afterwards (jackLiveSleepAfter()); nothing looked at while that is off
+        $start = $live['sleep'] ? ($o['start'] ?? fn (): array => jackLiveSleepStart())() : null;
         // the switch as soon as the playing file is on the pool and checked — not after the rest (round 6)
         $switched = null;
         $onFirst = function () use (&$switched, $live, $dir, $ask, $settings, $o): void {
@@ -845,8 +848,8 @@ function jackLiveJob(array $o = []): int
         if ($done) {
             // round 13: the whole set fetched — the disks read from and parity put to sleep when nothing else needs them
             // (his marker stays meanwhile: no new fetch, a run due waits; the entry gets the outcome afterwards)
-            $sleep = ($o['sleep'] ?? fn (array $a, array $g, array $sw, array $lv): array => jackLiveSleepAfter($a, $g, $sw, $lv, $settings, $dir, $runDir))(
-                $ask, $got, is_array($switched) ? $switched : [], $live);
+            $sleep = ($o['sleep'] ?? fn (array $a, array $g, array $sw, array $lv, ?array $st): array => jackLiveSleepAfter($a, $g, $sw, $lv, $settings, $dir, $runDir, [], $st))(
+                $ask, $got, is_array($switched) ? $switched : [], $live, $start);
             jackLiveEntrySet($entry, ['sleep' => $sleep], $dir);
         }
         return $done ? 0 : 1;
@@ -954,8 +957,12 @@ function jackLiveSwitch(array $ask, ?array $settings, string $dir = JACK_DATA, a
  *     don't move and nothing is in flight, waited for up to JACK_LIVE_SLEEP_MAX s. Parity only when its own counters stayed
  *     still and every data disk of the set did.
  * Data disks first, then parity; afterwards disks.ini must say spun down within JACK_LIVE_SLEEP_SETTLE s (else `emcmd`).
+ * Reconstruct write («Turbo Write», the owner's nostromo 2026-12-11): the fetch's deletes on the source disk read every other
+ * data disk to compute parity, so they all spin up. With Unraid writing that way (or maybe so: jackLiveTurbo()) every data disk
+ * asleep when the fetch started (disks.ini `spundown`, jackLiveSleepStart()) and awake now goes with the disks read, under
+ * every check above (`woke` in the answer); one awake before the fetch is never touched (someone else uses it).
  * The answer for live.json: {result: slept|partly|busy|off|never, disks: [the ones put to sleep], why?, left?: {name: why},
- * asked?: [the ones Unraid was asked to spin down]}.
+ * asked?: [the ones Unraid was asked to spin down], woke?: [after a live fetch: the ones added for reconstruct write]}.
  */
 const JACK_LIVE_SLEEP_QUIET  = 30;         // s a disk must stay still before it is put to sleep
 const JACK_LIVE_SLEEP_STEP   = 5;          // s between two looks at the counters (and for a stop) while waiting
@@ -1339,11 +1346,46 @@ function jackLiveSleepLog(array $r, string $what = 'live'): string
 }
 
 /**
+ * Whether Unraid may write the array with reconstruct write («Turbo Write»): ⟦Tunable (md_write_method)⟧ in var.ini — `1`
+ * reconstruct write, `0` read/modify/write, `auto` (Unraid's default; the key missing reads the same). Unraid 7.4.0's own help
+ * says «Auto selects read/modify/write» and its md driver held md_write_method=0 under auto (Tower, `mdcmd dump`, 2026-12-11) —
+ * but the driver's value shows only in the kernel log, and a plugin may switch the driver behind var.ini's back: «auto» (and
+ * anything not a plain `0`) counts as «may be turbo». Only `0` says no.
+ */
+function jackLiveTurbo(array $var): bool
+{
+    return trim((string) ($var['md_write_method'] ?? 'auto')) !== '0';
+}
+
+/**
+ * The array as a live fetch finds it (2026-12-11): {asleep: the data disks asleep (jackRunSleepAsleep(); null: disks.ini not
+ * readable), turbo: jackLiveTurbo()} — kept for the sleep afterwards. $disks, $var (the tests): disks.ini's and var.ini's readers.
+ */
+function jackLiveSleepStart(?callable $disks = null, ?callable $var = null): array
+{
+    return ['asleep' => jackRunSleepAsleep($disks), 'turbo' => jackLiveTurbo(($var ?? jackLiveSleepHost()['var'])())];
+}
+
+/**
+ * The data disks asleep at a start ($asleep, jackRunSleepAsleep()) and awake now ($now: disks.ini by name) — woken meanwhile,
+ * whatever read them. One awake at the start is never among them.
+ *
+ * @return list<string>
+ */
+function jackSleepWoke(?array $asleep, array $now): array
+{
+    return array_values(array_filter(is_array($asleep) ? $asleep : [], fn ($n): bool => is_string($n)
+        && preg_match('/^disk\d{1,3}$/D', $n) === 1 && is_array($now[$n] ?? null) && ($now[$n]['spundown'] ?? '0') !== '1'));
+}
+
+/**
  * After a fetch that is done (the playing file and the rest): `live_sleep` off (or the switch off) → off; the playback
  * still reading the array copy → busy (array_playback), nothing looked at; else jackLiveSleep() for the disks read from
  * (the fetch's `disks`, else the playing file's) and parity — logged in one line. $h: jackLiveSleepHost()'s stand-ins.
+ * $start (jackLiveSleepStart(), taken when the fetch began): with reconstruct write then or now (jackLiveTurbo()) the data
+ * disks asleep at the start and awake now go with them (`woke`) — the same checks; without it nothing more (2026-12-11).
  */
-function jackLiveSleepAfter(array $ask, array $got, array $switched, array $live, ?array $settings, string $dir, string $runDir, array $h = []): array
+function jackLiveSleepAfter(array $ask, array $got, array $switched, array $live, ?array $settings, string $dir, string $runDir, array $h = [], ?array $start = null): array
 {
     if (empty($live['sleep'])) {
         return ['result' => 'off', 'disks' => []];
@@ -1354,12 +1396,22 @@ function jackLiveSleepAfter(array $ask, array $got, array $switched, array $live
         return $r;
     }
     $read = is_array($got['disks'] ?? null) && $got['disks'] ? array_values(array_filter($got['disks'], 'is_string')) : [$ask['disk']];
-    $r = jackLiveSleep($read, true, jackLiveSleepHost($h + [
+    $host = jackLiveSleepHost($h + [
         'plays' => fn (): ?array => jackLiveSleepPlays($settings, $dir),
         // a run waits for the fetch (its hold), or asked it to stop: the window ends at once, nothing is put to sleep
         'stop'  => fn (): bool => is_file("$runDir/" . JACK_LIVE_STOP) || jackLiveHolder($runDir) !== null,
-    ]));
-    logLine('Jack Streamer: ' . jackLiveSleepLog($r));
+    ]);
+    // reconstruct write: the deletes read every other data disk — the ones asleep when the fetch began and awake now go too
+    $woke = [];
+    if (is_array($start['asleep'] ?? null) && (($start['turbo'] ?? null) === true || jackLiveTurbo(($host['var'])()))) {
+        $woke = array_values(array_diff(jackSleepWoke($start['asleep'], jackLiveSleepIni(($host['disks'])())), $read));
+    }
+    if ($woke) {
+        $read = array_values(array_unique([...$read, ...$woke]));
+        natsort($read);                                    // data disks in their order (disk1 … disk5), then parity
+    }
+    $r = jackLiveSleep(array_values($read), true, $host) + ($woke ? ['woke' => $woke] : []);
+    logLine('Jack Streamer: ' . jackLiveSleepLog($r) . ($woke ? ' (reconstruct write: ' . jackLiveSleepNames($woke) . ' asleep when the fetch began, woken since)' : ''));
     return $r;
 }
 
@@ -1464,9 +1516,7 @@ function jackRunSleep(array $due, ?array $settings, string $dir = JACK_DATA, str
         'stop' => $h['stop'] ?? $fetch, 'plays' => $h['plays'] ?? fn (): ?array => jackLiveSleepPlays($settings, $dir)] + $h);
     // `asleep` (the run's start, jackRunSleepAsleep()): a data disk asleep then and awake now — woken by the run, whatever read
     // it — goes with the disks it used; one awake before and not used stays as it is (something else woke it)
-    $now = is_array($due['asleep'] ?? null) ? jackLiveSleepIni(($host['disks'])()) : [];
-    $woke = array_values(array_filter(is_array($due['asleep'] ?? null) ? $due['asleep'] : [], fn ($n): bool => is_string($n)
-        && preg_match('/^disk\d{1,3}$/D', $n) === 1 && is_array($now[$n] ?? null) && ($now[$n]['spundown'] ?? '0') !== '1'));
+    $woke = is_array($due['asleep'] ?? null) ? jackSleepWoke($due['asleep'], jackLiveSleepIni(($host['disks'])())) : [];
     $read = array_values(array_unique([...$due['disks'], ...$woke]));
     natsort($read);
     if ($read === [] && !$due['parity']) {

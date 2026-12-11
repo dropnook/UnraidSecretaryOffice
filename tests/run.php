@@ -3202,6 +3202,24 @@ function testJackLive(): void
         [[['Filme/A/a.mkv', true], 'switch', ['sleep', 'unraid', true, true]], ['result' => 'unraid', 'fds' => 1, 'ms' => 40, 'plays' => 'pool'], ['result' => 'slept', 'disks' => ['disk2', 'parity']], false],
         [$calls, jackLiveEntries("$t/data")[0]['switch'] ?? null, jackLiveEntries("$t/data")[0]['sleep'] ?? null, is_file("$t/ram/" . JACK_LIVE_RUN)]);
     check('live job: no players list any more (round 8) — nothing written beside live.json', !is_file("$t/data/live-players.json"));
+    // 2026-12-11 (turbo write): the array as the fetch finds it — noted before the fetch copies, handed to the sleep afterwards
+    $order = [];
+    file_put_contents($askFile, json_encode($askOf(4990)));
+    $job(['start' => function () use (&$order): array { $order[] = 'start'; return ['asleep' => ['disk1', 'disk3'], 'turbo' => true]; },
+        'fetch' => function (array $a) use (&$order): array { $order[] = 'fetch'; return [0, ['live' => ['done' => true]]]; },
+        'sleep' => function (array $a, array $g, array $sw, array $lv, ?array $st = null) use (&$order): array { $order[] = ['sleep', $st]; return ['result' => 'slept', 'disks' => []]; }]);
+    same('live job (turbo write): the data disks asleep and the write method noted before the fetch, handed to the sleep afterwards',
+        ['start', 'fetch', ['sleep', ['asleep' => ['disk1', 'disk3'], 'turbo' => true]]], $order);
+    $order = [];
+    $settings['live_sleep'] = false;
+    file_put_contents("$t/data/mediacache_settings.json", json_encode($settings, JSON_UNESCAPED_SLASHES));
+    file_put_contents($askFile, json_encode($askOf(4990)));
+    $job(['start' => function () use (&$order): array { $order[] = 'start'; return ['asleep' => [], 'turbo' => false]; },
+        'fetch' => function (array $a) use (&$order): array { $order[] = 'fetch'; return [0, ['live' => ['done' => true]]]; },
+        'sleep' => function (array $a, array $g, array $sw, array $lv, ?array $st = null) use (&$order): array { $order[] = ['sleep', $st]; return ['result' => 'off', 'disks' => []]; }]);
+    same('live job (turbo write): «afterwards put to sleep» off — nothing noted at the start', ['fetch', ['sleep', null]], $order);
+    unset($settings['live_sleep']);
+    file_put_contents("$t/data/mediacache_settings.json", json_encode($settings, JSON_UNESCAPED_SLASHES));
     // round 6: the fetch says the playing file is on the pool (its callback) — the switch then, while the rest still copies
     $calls = [];
     file_put_contents($askFile, json_encode($askOf(4990)));
@@ -3581,6 +3599,87 @@ function testJackLive(): void
         'live — disk2 and parity left awake: another playback reads it'],
         [jackLiveSleepLog(['result' => 'slept', 'disks' => ['disk2', 'parity']]), jackLiveSleepLog(['result' => 'partly', 'disks' => ['disk2'], 'left' => ['parity' => 'io']]),
          jackLiveSleepLog(['result' => 'busy', 'disks' => [], 'left' => ['disk2' => 'playback', 'parity' => 'playback']])]);
+    // (15) 2026-12-11 (the owner's nostromo): reconstruct write («Turbo Write», var.ini md_write_method 1) — the fetch's deletes
+    // on disk5 read disks 1–4 to compute parity, so they all spin up. The data disks asleep when the fetch began and awake now go
+    // to sleep with disk5 and parity, under every check of the source disk; one awake before the fetch is never touched.
+    $tw = function (array $over = []) use ($askJ, $settings, $t): array {
+        $d = fn (string $n, string $dev, string $type = 'Data'): array => ['name' => $n, 'device' => $dev, 'type' => $type, 'status' => 'DISK_OK', 'rotational' => '1', 'spundown' => '0', 'spindownDelay' => '-1'];
+        $w = ['ini' => ['parity' => $d('parity', 'sda', 'Parity'), 'disk1' => $d('disk1', 'sdb'), 'disk2' => $d('disk2', 'sdc'), 'disk3' => $d('disk3', 'sdd'),
+                'disk4' => $d('disk4', 'sde'), 'disk5' => $d('disk5', 'sdf'), 'cache' => ['name' => 'cache', 'device' => 'nvme0n1', 'type' => 'Cache', 'rotational' => '0', 'spundown' => '0']],
+              'var' => ['mdState' => 'STARTED', 'spindownDelay' => '15', 'mdResync' => '0', 'mdResyncPos' => '0', 'md_write_method' => '1', 'md_write_method_status' => 'user-set'],
+              'asleep' => ['disk1', 'disk2', 'disk3', 'disk4'], 'turbo' => true, 'moving' => [], 'open' => [], 'plays' => [], 'busy' => null, 'calls' => [], 'clock' => 0];
+        foreach ($over as $k => $v) {
+            if ($k === 'ini') {
+                foreach ($v as $n => $vals) {
+                    $w['ini'][$n] = $vals + $w['ini'][$n];
+                }
+            } else {
+                $w[$k] = $v;
+            }
+        }
+        // what the fetch noted when it began (jackLiveSleepStart()): disks.ini then, var.ini then
+        $start = array_key_exists('start', $w) ? $w['start'] : ['asleep' => $w['asleep'], 'turbo' => $w['turbo']];
+        $h = [
+            'disks'    => function () use (&$w): array { return $w['ini']; },
+            'var'      => function () use (&$w): array { return $w['var']; },
+            'stat'     => function (string $dev) use (&$w): array { return [100 + (in_array($dev, $w['moving'], true) ? $w['clock'] : 0), 50, 0]; },
+            'open'     => function (array $m) use (&$w): array { return $w['open'] + array_fill_keys(array_keys($m), 0); },
+            'busy'     => function () use (&$w): ?string { return $w['busy']; },
+            'plays'    => function () use (&$w): ?array { return $w['plays']; },
+            'sync'     => function (string $m) use (&$w): int { $w['calls'][] = ['sync', $m]; return 0; },
+            'spindown' => function (string $name) use (&$w): int { $w['calls'][] = ['emcmd', $name]; $w['ini'][$name]['spundown'] = '1'; return 0; },
+            'sleep'    => function (int $s) use (&$w): void { $w['clock'] += $s; },
+            'mono'     => function () use (&$w): int { return $w['clock']; },
+            'stop'     => fn (): bool => false,
+        ];
+        $r = jackLiveSleepAfter($askJ, ['done' => true, 'disks' => ['disk5']], ['result' => 'unraid', 'plays' => 'pool'], ['sleep' => true], $settings, "$t/data", "$t/ram", $h, $start);
+        unset($r['asked']);
+        return [$r, array_column(array_filter($w['calls'], fn ($c) => $c[0] === 'emcmd'), 1), $w];
+    };
+    [$r, $em, $w] = $tw();
+    same('live sleep, turbo write: disks 1–4 asleep when the fetch began, woken by the deletes — put to sleep with disk5 and parity (data disks first), the same wait, said as «woke»',
+        [['result' => 'slept', 'disks' => ['disk1', 'disk2', 'disk3', 'disk4', 'disk5', 'parity'], 'woke' => ['disk1', 'disk2', 'disk3', 'disk4']],
+         ['disk1', 'disk2', 'disk3', 'disk4', 'disk5', 'parity'], ['/mnt/disk1', '/mnt/disk2', '/mnt/disk3', '/mnt/disk4', '/mnt/disk5'], true],
+        [$r, $em, array_column(array_filter($w['calls'], fn ($c) => $c[0] === 'sync'), 1), $w['clock'] >= JACK_LIVE_SLEEP_QUIET]);
+    [$r, $em] = $tw(['asleep' => ['disk1', 'disk2', 'disk4']]);
+    same('live sleep, turbo write: disk3 was awake before the fetch (someone else uses it) — never touched: not put to sleep, not named, no emcmd',
+        [['disk1', 'disk2', 'disk4', 'disk5', 'parity'], ['disk1', 'disk2', 'disk4'], null, false], [$r['disks'], $r['woke'] ?? null, $r['left'] ?? null, in_array('disk3', $em, true)]);
+    [$r, $em] = $tw(['ini' => ['disk2' => ['spundown' => '1'], 'disk4' => ['spundown' => '1']]]);
+    same('live sleep, turbo write: disks asleep before and still asleep (not woken) — nothing to do for them', [['disk1', 'disk3', 'disk5', 'parity'], ['disk1', 'disk3']], [$r['disks'], $r['woke'] ?? null]);
+    [$r, $em] = $tw(['var' => ['mdState' => 'STARTED', 'spindownDelay' => '15', 'md_write_method' => '0', 'md_write_method_status' => 'user-set'], 'turbo' => false]);
+    same('live sleep, read/modify/write (md_write_method 0, then and now): unchanged — only the disk read and parity, disks 1–4 as they are',
+        [['result' => 'slept', 'disks' => ['disk5', 'parity']], ['disk5', 'parity']], [$r, $em]);
+    [$r] = $tw(['var' => ['mdState' => 'STARTED', 'spindownDelay' => '15', 'md_write_method' => '0'], 'turbo' => true]);
+    same('live sleep, turbo write when the fetch began, switched off since — the disks it woke go to sleep all the same', ['disk1', 'disk2', 'disk3', 'disk4'], $r['woke'] ?? null);
+    [$r] = $tw(['var' => ['mdState' => 'STARTED', 'spindownDelay' => '15', 'md_write_method' => 'auto', 'md_write_method_default' => 'auto', 'md_write_method_status' => 'default'], 'turbo' => false]);
+    same('live sleep, «Auto» (Unraid\'s default; a plugin may switch the driver behind var.ini): counts as «may be turbo» — the woken disks go to sleep', ['disk1', 'disk2', 'disk3', 'disk4', 'disk5', 'parity'], $r['disks']);
+    [$r, $em] = $tw(['start' => ['asleep' => null, 'turbo' => true]]);
+    same('live sleep, turbo write: disks.ini not readable when the fetch began — nothing added', [['disk5', 'parity'], null], [$r['disks'], $r['woke'] ?? null]);
+    [$r, $em] = $tw(['start' => null]);
+    same('live sleep, turbo write: no start noted (an older caller) — unchanged', [['disk5', 'parity'], null], [$r['disks'], $r['woke'] ?? null]);
+    [$r, $em] = $tw(['open' => ['disk2' => 1], 'plays' => ['disk3']]);
+    same('live sleep, turbo write: a file open on disk2, another playback from disk3 — both left with their reason, parity with them (a data disk in use); disks 1, 4, 5 sleep',
+        [['result' => 'partly', 'disks' => ['disk1', 'disk4', 'disk5'], 'why' => 'open', 'left' => ['disk2' => 'open', 'disk3' => 'playback', 'parity' => 'data_busy'], 'woke' => ['disk1', 'disk2', 'disk3', 'disk4']],
+         ['disk1', 'disk4', 'disk5']], [$r, $em]);
+    [$r, $em] = $tw(['moving' => ['sdc']]);
+    same('live sleep, turbo write: disk2 read or written in the window (in use) — left (io), parity with it', [['disk2' => 'io', 'parity' => 'data_busy'], false], [$r['left'] ?? null, in_array('disk2', $em, true)]);
+    [$r, $em] = $tw(['ini' => ['disk4' => ['spindownDelay' => '0'], 'disk1' => ['rotational' => '0']]]);
+    same('live sleep, turbo write: disk4\'s spin-down delay «Never» — left (never); an SSD in the array — never put to sleep', [['disk2', 'disk3', 'disk5', 'parity'], ['disk4' => 'never']],
+        [$r['disks'], $r['left'] ?? null]);
+    [$r, $em] = $tw(['busy' => 'mover']);
+    same('live sleep, turbo write: Unraid\'s mover (or a run of the office) at work — every disk left, no emcmd', [['disk1' => 'mover', 'disk2' => 'mover', 'disk3' => 'mover', 'disk4' => 'mover', 'disk5' => 'mover', 'parity' => 'mover'], []],
+        [$r['left'] ?? null, $em]);
+    [$r, $em] = $tw(['var' => ['mdState' => 'STARTED', 'spindownDelay' => '15', 'mdResync' => '1', 'mdResyncPos' => '99', 'md_write_method' => '1']]);
+    same('live sleep, turbo write: a parity check running — nothing', ['parity_check', []], [$r['why'] ?? null, $em]);
+    // the pieces: Unraid's tunable read, the start noted from disks.ini and var.ini
+    same('live sleep: md_write_method — 1 reconstruct write, 0 read/modify/write, «auto» or missing: may be turbo',
+        [true, false, false, true, true, true], [jackLiveTurbo(['md_write_method' => '1']), jackLiveTurbo(['md_write_method' => '0']), jackLiveTurbo(['md_write_method' => ' 0 ']),
+         jackLiveTurbo(['md_write_method' => 'auto']), jackLiveTurbo([]), jackLiveTurbo(['md_write_method' => ''])]);
+    $ini0 = ['"disk1"' => ['name' => 'disk1', 'type' => 'Data', 'spundown' => '1'], '"disk2"' => ['name' => 'disk2', 'type' => 'Data', 'spundown' => '0'],
+        '"disk10"' => ['name' => 'disk10', 'type' => 'Data', 'spundown' => '1'], '"parity"' => ['name' => 'parity', 'type' => 'Parity', 'spundown' => '1'], '"cache"' => ['name' => 'cache', 'type' => 'Cache', 'spundown' => '1']];
+    same('live sleep: the start noted — the array data disks asleep (no parity, no pool), and the write method; disks.ini empty: null',
+        [['asleep' => ['disk1', 'disk10'], 'turbo' => true], ['asleep' => null, 'turbo' => false]],
+        [jackLiveSleepStart(fn (): array => $ini0, fn (): array => ['md_write_method' => '1']), jackLiveSleepStart(fn (): array => [], fn (): array => ['md_write_method' => '0'])]);
     // the pieces that read the host: a device's counters, the open files, the office's jobs — in a stand-in /sys and /proc
     @mkdir("$t/sys/sdc", 0777, true);
     file_put_contents("$t/sys/sdc/stat", "    3803    20778   204272     1690     6331    24566   244368     1532        0     2156     4066        0        0        0        0      351      843\n");
