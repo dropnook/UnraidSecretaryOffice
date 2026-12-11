@@ -4404,21 +4404,24 @@ function reactPart(z, i) {
     seg.appendChild(b);
   });
   box.appendChild(seg);
-  box.appendChild(runonPart(z, i));
+  // the run-on only where a fan of the zone may stand (the owner: else they keep turning anyway — no box at all)
+  const stands = zoneMayStand(z);
+  if (stands) box.appendChild(runonPart(z, i));
   // one line per way: kinds with the same profile share it («NVMe, RAM: …»)
   const ways = new Map();
   zoneKinds(z).forEach((k) => { const w = downWords(k, cur); ways.set(w, [...(ways.get(w) || []), T(`kind.${k}`)]); });
   ways.forEach((names, w) => box.appendChild(el('p', 'fb-hint-text', `${names.join(', ')}: ${w}`)));
   // 2026-12-11: the run-on said under them while ticked, with its minutes
-  const ro = runonLine(z);
+  const ro = stands ? runonLine(z) : '';
   if (ro) box.appendChild(el('p', 'fb-hint-text fb-runon-line', ro));
   // how often he looks, under the reaction it belongs to (2026-11-22, the owner: it hung in the air below the panel)
   box.appendChild(el('p', 'fb-hint-text', howOften()));
   return box;
 }
 /**
- * The run-on («Nachlauf», 2026-12-11, the owner): per zone, off by default; ticked the fans keep running that many minutes
- * before they would stand (the curve's start), slowly going down (agent: fanboyRunon()). Stored `runon` minutes, 0 off.
+ * The run-on («Nachlauf», 2026-12-11, the owner): per zone, off by default; ticked, a fan that would stop keeps turning at
+ * its last level that many minutes first (agent: fanboyRunonFan()). Stored `runon` minutes, 0 off. Only where a fan of
+ * the zone may stand (zoneMayStand()) — fans with a floor or a curve starting above 0 keep turning anyway.
  */
 const RUNON_DEFAULT = 5;        // the minutes when ticked
 const RUNON_MAX = 20;           // the agent's FANBOY_RUNON_MAX (a test compares)
@@ -4426,6 +4429,18 @@ const RUNON_MAX = 20;           // the agent's FANBOY_RUNON_MAX (a test compares
 function runonOf(z) {
   const m = z ? z.runon : null;
   return Number.isInteger(m) && m >= 1 && m <= RUNON_MAX ? m : 0;
+}
+/**
+ * May a fan of this zone stand (the run-on acts only then; never a CPU cooler — its own rule)? As the agent says it
+ * (`may_stand`) — or, its «darf stehen» changed on this page and not saved yet, the box with nothing against it (standWhy())
+ */
+function zoneMayStand(z) {
+  return (z.fans || []).some((id) => {
+    const s = setupFan(id);
+    if (!s || s.role === 'cpu') return false;
+    const d = zfans ? zfans[id] : null;
+    return d && d.off_ok !== undefined ? d.off_ok === true && standWhy(zfanNow(s)) === '' : s.may_stand === true;
+  });
 }
 /** The line under the buttons while ticked — '' when off */
 function runonLine(z) {

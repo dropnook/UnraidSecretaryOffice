@@ -14,18 +14,27 @@ declare(strict_types=1);
  * disk fan's output value, the status' seconds left of a run-on. disks.ini is read at 1000, 1010, 1020 … (every 10 s):
  * each step of whole tens is seen at its first round.
  */
-function fanboyRunonTrace(string $name, int $runon, string $react, array $steps, ?array $curve = null): array
+/** The fake board's settings for the run-on: the disk zone's curve (0 % up to 40 °C), its fan allowed to stand ($stand) or not (its floor) */
+function fanboyRunonSettings(int $runon, string $react = 'quick', ?array $curve = null, bool $stand = true): array
+{
+    $s = fanboyTSettings();
+    if ($stand) {
+        $s['fans'][fanboyTId(4)]['off_ok'] = true;
+        $s['fans'][fanboyTId(4)]['measured'] += ['stops' => true, 'floor_rpm' => null, 'start_from_stop' => 30, 'kick_start' => null, 'stops_safe' => true];
+    }
+    $s['zones'][0]['target'] = ['points' => $curve ?? [[30, 0], [40, 0], [45, 60], [50, 100]]];
+    $s['zones'][0]['react'] = $react;
+    if ($runon > 0) {
+        $s['zones'][0]['runon'] = $runon;
+    }
+    return $s;
+}
+
+function fanboyRunonTrace(string $name, int $runon, string $react, array $steps, ?array $curve = null, bool $stand = true): array
 {
     $t = fanboyT("runon-$name");
     try {
-        $s = fanboyTSettings();
-        $s['fans'][fanboyTId(4)]['off_ok'] = true;
-        $s['fans'][fanboyTId(4)]['measured'] += ['stops' => true, 'floor_rpm' => null, 'start_from_stop' => 30, 'kick_start' => null, 'stops_safe' => true];
-        $s['zones'][0]['target'] = ['points' => $curve ?? [[30, 0], [40, 0], [45, 60], [50, 100]]];
-        $s['zones'][0]['react'] = $react;
-        if ($runon > 0) {
-            $s['zones'][0]['runon'] = $runon;
-        }
+        $s = fanboyRunonSettings($runon, $react, $curve, $stand);
         fanboyTStore($s);
         $spec = fanboyTSpec();
         fanboyTSettle($t, $spec);
@@ -50,45 +59,50 @@ function fanboyRunonTrace(string $name, int $runon, string $react, array $steps,
 }
 
 /**
- * 2026-12-11 (the owner): the run-on («Nachlauf»), per zone under «Wie er reagiert» — off by default; ticked (1–20
- * minutes) it acts only before the fans would stand: the zone's target goes to its curve's start (all disks asleep, or the
- * curve asks its lowest) — the level then goes down from where it was in a straight line over N minutes, then on as
- * today; between two levels above the start nothing changes; a rise ends it at once; never lower than today (Langsam's
- * hold of 30 s first). The status says the seconds left.
+ * 2026-12-11 (the owner, corrected twice the same day): the run-on («Nachlauf»), per zone under «Wie er reagiert» — off by
+ * default. It slows nothing down: Langsam/Schnell exactly as before until the moment a fan would stop by the settings;
+ * then, instead of stopping, it keeps turning at its last level (at least its floor) for N minutes, then stops. A rise
+ * meanwhile ends it at once (normal control; a later stop starts a new one). A curve starting above 0 or a fan with a
+ * floor never stops: no run-on. The status says the seconds left. (Schnell from 76 %: 3 % a round from the first look at
+ * the sleeping disks at 1020 — at 1068 1 % (the fan at its floor 30 %, 77), at 1070 0 %: the stop.)
  */
 function testFanboyRunonControl(): void
 {
     $warm = [[35, null, 47], 20];        // 47 °C: 76 % — Schnell up at once, Langsam too from nothing (the first round)
-    $sleep = [[null, null, null], 20];   // every disk asleep: the curve's start (0 %) — the fan would stand
+    $sleep = [[null, null, null], 20];   // every disk asleep: the curve says 0 % — the fan would stand once the zone is there
     $off = fanboyRunonTrace('off', 0, 'quick', [$warm, $sleep, [null, 100]]);
-    $on = fanboyRunonTrace('on', 5, 'quick', [$warm, $sleep, [null, 100], [null, 120], [null, 80]]);
-    same('fanboy run-on: off (the default) — Schnell as today: every disk asleep, 3 % a round down to the curve\'s start (after 18 s: 46 %), standing after two minutes; the status says no run-on',
+    $on = fanboyRunonTrace('on', 5, 'quick', [$warm, $sleep, [null, 100], [null, 220], [null, 20]]);
+    same('fanboy run-on: off (the default) — as before: every disk asleep, Schnell 3 % a round (after 18 s: 46 %), the fan stands once the zone is at 0; the status says no run-on',
         [['cur' => 76.0, 'value' => 194, 'left' => null], ['cur' => 46.0, 'value' => 117, 'left' => null], ['cur' => 0.0, 'value' => 0, 'left' => null]], $off);
-    same('fanboy run-on: 5 minutes — before the stop the level goes down from 76 % in a straight line over 5 minutes (18 s: 71.4 %, 118 s: 46.1 %, 238 s: 15.7 % — the fan at its floor 30 %, 77), then stands as today; the seconds left in the status',
-        [['cur' => 76.0, 'value' => 194, 'left' => null], ['cur' => 71.4, 'value' => 181, 'left' => 282], ['cur' => 46.1, 'value' => 117, 'left' => 182],
-         ['cur' => 15.7, 'value' => 77, 'left' => 62], ['cur' => 0.0, 'value' => 0, 'left' => null]], $on);
+    same('fanboy run-on: 5 minutes — nothing changes before the stop (46 % after 18 s); at the stop the fan keeps turning at its last level (its floor 30 %, 77) for 5 minutes (left 232 s, then 12 s), the zone at 0 as before; then it stands',
+        [['cur' => 76.0, 'value' => 194, 'left' => null], ['cur' => 46.0, 'value' => 117, 'left' => null], ['cur' => 0.0, 'value' => 77, 'left' => 232],
+         ['cur' => 0.0, 'value' => 77, 'left' => 12], ['cur' => 0.0, 'value' => 0, 'left' => null]], $on);
 
-    // never lower than today: Langsam holds 30 s before going down — the run-on's line under it does not pull it down
-    $slowOff = fanboyRunonTrace('slow-off', 0, 'balanced', [$warm, $sleep, [null, 100]]);
-    $slowOn = fanboyRunonTrace('slow-on', 5, 'balanced', [$warm, $sleep, [null, 100]]);
-    same('fanboy run-on: Langsam — after 18 s 76 % as today (its hold of 30 s; the line would be at 71.4 %), after 118 s the run-on\'s line (46.1 %) where today is at 31 %',
-        [[76.0, 76.0], [46.1, 31.0]], [[$slowOn[1]['cur'], $slowOff[1]['cur']], [$slowOn[2]['cur'], $slowOff[2]['cur']]]);
+    // nothing slowed down: Langsam on its way down (not at the stop yet) — the same levels and values, ticked or not
+    $slow = [$warm, $sleep, [null, 100]];
+    same('fanboy run-on: Langsam on its way down (76 % held 30 s, then 1 % a round: 31 % after 118 s) — the same with and without, no run-on before the stop',
+        [fanboyRunonTrace('slow-off', 0, 'balanced', $slow), 31.0, null], [$s2 = fanboyRunonTrace('slow-on', 5, 'balanced', $slow), $s2[2]['cur'], $s2[2]['left']]);
 
-    // between two levels above the curve's start: exactly as without it
+    // between two levels above 0: exactly as without it
     $steps = [$warm, [[35, null, 44], 20], [[35, null, 42], 20], [[35, null, 41], 30]];
-    same('fanboy run-on: between two levels above the start (76 → 48 → 24 → 12 %) nothing changes — the same levels, values and no run-on, ticked or not',
+    same('fanboy run-on: between two levels above 0 (76 → 48 → 24 → 12 %) nothing changes — the same levels, values and no run-on, ticked or not',
         fanboyRunonTrace('between-off', 0, 'quick', $steps), fanboyRunonTrace('between-on', 5, 'quick', $steps));
 
-    // a rise during the run-on ends it at once — normal control from where it stood; asleep again: a new run-on from there
-    $rise = fanboyRunonTrace('rise', 5, 'quick', [$warm, [[null, null, null], 60], [[35, null, 44], 20], [[null, null, null], 20]]);
-    same('fanboy run-on: a disk awake again asking 48 % ends it at once (no seconds left; Schnell down from 61.3 % to 48 %), asleep again: a new run-on from 48 % (18 s: 45.1 %)',
-        [['cur' => 61.3, 'left' => 242], ['cur' => 48.0, 'left' => null], ['cur' => 45.1, 'left' => 282]],
-        array_map(fn ($x) => ['cur' => $x['cur'], 'left' => $x['left']], array_slice($rise, 1)));
+    // a rise during the run-on ends it at once — normal control; the next stop starts a new run-on
+    $rise = fanboyRunonTrace('rise', 5, 'quick', [$warm, [[null, null, null], 80], [[35, null, 44], 20], [[null, null, null], 80]]);
+    same('fanboy run-on: during it (77, 272 s left) a disk awake asking 48 % — normal control at once (48 %: 122, no seconds left); asleep again: down as before, at the next stop a new run-on (77, 252 s left)',
+        [['cur' => 0.0, 'value' => 77, 'left' => 272], ['cur' => 48.0, 'value' => 122, 'left' => null], ['cur' => 0.0, 'value' => 77, 'left' => 252]], array_slice($rise, 1));
 
-    // the curve's start above 0 (a curve beginning at 20 %): the run-on goes down to it, not further
-    $start20 = fanboyRunonTrace('start20', 5, 'quick', [$warm, $sleep, [null, 300]], [[30, 20], [40, 20], [45, 60], [50, 100]]);
-    same('fanboy run-on: a curve starting at 20 % — down from 76 % to 20 % over the 5 minutes (18 s: 72.6 %), then 20 %',
-        [72.6, 20.0, null], [$start20[1]['cur'], $start20[2]['cur'], $start20[2]['left']]);
+    // only before a real standstill — a curve starting at 20 % (the fans never stand) or a fan with a floor (not allowed
+    // to stand): exactly as without it, never a run-on
+    $c20 = [[30, 20], [40, 20], [45, 60], [50, 100]];
+    $start20 = fanboyRunonTrace('start20', 5, 'quick', [$warm, $sleep, [null, 100]], $c20);
+    same('fanboy run-on: a curve starting at 20 % — no run-on (Schnell down to 20 % as before: 46 % after 18 s, no seconds left)',
+        [fanboyRunonTrace('start20-off', 0, 'quick', [$warm, $sleep, [null, 100]], $c20), 46.0, null], [$start20, $start20[1]['cur'], $start20[1]['left']]);
+    $floor = fanboyRunonTrace('floor', 5, 'quick', [$warm, $sleep, [null, 100]], null, false);
+    same('fanboy run-on: the fan not allowed to stand (its floor 30 %) — no run-on (the zone down to 0 as before, the fan kept at its floor 77, no seconds left)',
+        [fanboyRunonTrace('floor-off', 0, 'quick', [$warm, $sleep, [null, 100]], null, false), [0.0, 77, null]],
+        [$floor, [$floor[2]['cur'], $floor[2]['value'], $floor[2]['left']]]);
 }
 
 /**
@@ -138,8 +152,7 @@ function testFanboyRunonSaved(): void
             ['disks' => 0, 'case' => 0, 'case2' => 0], array_map(fn ($zz) => $zz['runon'], $oc['zones']));
 
         // a save while a run-on goes on keeps it; unticked, it ends at the next round; a new control starts without one
-        $s = fanboyTSettings();
-        $s['zones'][0]['runon'] = 5;
+        $s = fanboyRunonSettings(5);
         $spec = fanboyTSpec();
         fanboyTSettle($t, $spec);
         fanboyBeat();
@@ -147,10 +160,10 @@ function testFanboyRunonSaved(): void
         $now = 1000.0;
         fanboyTRounds($c, $now, $t, $spec, 10);
         fanboyTDisks($t, null, null, null);
-        fanboyTRounds($c, $now, $t, $spec, 10);
-        $going = $c['zones']['disks']['runon_at'] ?? null;
+        fanboyTRounds($c, $now, $t, $spec, 30);           // (the stop at the 26th round: the run-on begins)
+        $going = $c['fans'][fanboyTId(4)]['runon_at'] ?? null;
         fanboyControlReload($c, $s, FANBOY_T_KEY, fanboyMe('control'));
-        $kept = $c['zones']['disks']['runon_at'] ?? null;
+        $kept = $c['fans'][fanboyTId(4)]['runon_at'] ?? null;
         $s0 = $s;
         $s0['zones'][0]['runon'] = 0;
         fanboyControlReload($c, $s0, FANBOY_T_KEY, fanboyMe('control'));
@@ -158,8 +171,8 @@ function testFanboyRunonSaved(): void
         $key = fn (array $a, string $k) => array_key_exists($k, $a) ? $a[$k] : 'no key';
         same('fanboy run-on saved: a zones save keeps a run-on going (the same start); unticked it ends at the next round; a new control has none',
             [true, true, null, null, null],
-            [is_array($going), $kept === $going, $key($c['zones']['disks'], 'runon_at'), $key(fanboyStatus($c)['zones'][0], 'runon_left'),
-             $key(fanboyControlNew($s, FANBOY_T_KEY, fanboyMe('control'))['zones']['disks'], 'runon_at')]);
+            [is_array($going), $kept === $going, $key($c['fans'][fanboyTId(4)], 'runon_at'), $key(fanboyStatus($c)['zones'][0], 'runon_left'),
+             $key(fanboyControlNew($s, FANBOY_T_KEY, fanboyMe('control'))['fans'][fanboyTId(4)], 'runon_at')]);
         fanboyLetGo($c, 'end');
     } finally {
         fanboyTEnd();
@@ -178,19 +191,19 @@ function testFanboyRunonPage(): void
     same('fanboy run-on page: the German words', [
         'Nachlauf',
         ['one' => '{n} Minute', 'other' => '{n} Minuten'],
-        ['one' => 'Nachlauf: Bevor die Lüfter stehen bleiben oder auf den Anfang der Kurve gehen, laufen sie noch {n} Minute nach und werden dabei langsam leiser. Verlangt eine Wärmequelle vorher wieder mehr, endet der Nachlauf sofort.',
-         'other' => 'Nachlauf: Bevor die Lüfter stehen bleiben oder auf den Anfang der Kurve gehen, laufen sie noch {n} Minuten nach und werden dabei langsam leiser. Verlangt eine Wärmequelle vorher wieder mehr, endet der Nachlauf sofort.'],
+        ['one' => 'Nachlauf: Würden die Lüfter stehen bleiben, drehen sie noch {n} Minute weiter und bleiben erst dann stehen. Verlangt eine Wärmequelle vorher wieder mehr, regelt Fanboy sofort normal.',
+         'other' => 'Nachlauf: Würden die Lüfter stehen bleiben, drehen sie noch {n} Minuten weiter und bleiben erst dann stehen. Verlangt eine Wärmequelle vorher wieder mehr, regelt Fanboy sofort normal.'],
     ], [$de['react.runon'] ?? null, $de['react.runon_minutes'] ?? null, $de['react.runon_line'] ?? null]);
-    check('fanboy run-on page: the box under «Wie er reagiert» (reactPart → runonPart), the zone sent with runonOf(), 5 minutes when ticked, at most the agent\'s FANBOY_RUNON_MAX',
-        str_contains($js, "box.appendChild(runonPart(z, i));") && str_contains($js, 'out.runon = runonOf(z);') && str_contains($js, 'const RUNON_DEFAULT = 5;')
+    check('fanboy run-on page: the box under «Wie er reagiert» only where a fan of the zone may stand (reactPart → zoneMayStand → runonPart, the line too), the zone sent with runonOf(), 5 minutes when ticked, at most the agent\'s FANBOY_RUNON_MAX',
+        str_contains($js, "const stands = zoneMayStand(z);\n  if (stands) box.appendChild(runonPart(z, i));") && str_contains($js, "const ro = stands ? runonLine(z) : '';") && str_contains($js, 'out.runon = runonOf(z);') && str_contains($js, 'const RUNON_DEFAULT = 5;')
         && str_contains($js, 'const RUNON_MAX = ' . FANBOY_RUNON_MAX . ';') && str_contains($js, 'for (let n = 1; n <= RUNON_MAX; n++)'));
     $fns = '';
-    foreach (['runonOf', 'runonLine'] as $f) {
+    foreach (['runonOf', 'runonLine', 'zoneMayStand'] as $f) {
         $fns .= preg_match('~\nfunction ' . $f . '\(z\) \{\n.*?\n\}\n~s', $js, $m) ? $m[0] : '';
     }
     $node = trim((string) shell_exec('command -v node 2>/dev/null')) ?: (is_executable('/usr/local/bin/node') ? '/usr/local/bin/node' : '');
-    if (substr_count($fns, "\nfunction ") !== 2) {
-        check('fanboy run-on page: runonOf() and runonLine() are there', false);
+    if (substr_count($fns, "\nfunction ") !== 3) {
+        check('fanboy run-on page: runonOf(), runonLine() and zoneMayStand() are there', false);
         return;
     }
     if ($node === '') {
@@ -200,13 +213,20 @@ function testFanboyRunonPage(): void
     $tmp = sys_get_temp_dir() . '/uso-fanboy-runon-' . getmypid() . '.js';
     file_put_contents($tmp, 'const DE = ' . json_encode($de, JSON_UNESCAPED_UNICODE) . ";\nconst num = (v) => (typeof v === 'number' && isFinite(v) ? v : null);\n"
         . 'const RUNON_MAX = ' . FANBOY_RUNON_MAX . ";\n"
+        // zoneMayStand()'s world: the state's fans (a: may stand, b: a floor, cpu: a CPU cooler that may stand), the page's draft of «darf stehen»
+        . "const FANS = { a: { id: 'a', role: 'case', may_stand: true }, b: { id: 'b', role: 'case', may_stand: false, off_ok: false }, cpu: { id: 'cpu', role: 'cpu', may_stand: true } };\n"
+        . "const setupFan = (id) => FANS[id] || null; let zfans = null; const zfanNow = (f) => ({ ...f, ...((zfans || {})[f.id] || {}) });\n"
+        . "const standWhy = (f) => (f.id === 'b' ? 'never' : '');\n"
         . "function T(k, p = {}) { let s = DE[k]; if (s && typeof s === 'object') s = p.n === 1 ? s.one : s.other; return String(s).replace(/\\{(\\w+)\\}/g, (_, x) => p[x]); }\n"
         . $fns . "\nconsole.log(JSON.stringify({ of: [{}, { runon: 0 }, { runon: 7 }, { runon: 1 }, { runon: 20 }, { runon: 21 }, { runon: '5' }, { runon: 5.5 }].map(runonOf),"
-        . " line: [runonLine({}), runonLine({ runon: 1 }), runonLine({ runon: 7 })] }));\n");
+        . " line: [runonLine({}), runonLine({ runon: 1 }), runonLine({ runon: 7 })],"
+        . " stands: [zoneMayStand({ fans: ['a'] }), zoneMayStand({ fans: ['b'] }), zoneMayStand({ fans: ['cpu'] }), zoneMayStand({ fans: ['b', 'a'] }), zoneMayStand({}),"
+        . " (zfans = { a: { off_ok: false } }, zoneMayStand({ fans: ['a'] })), (zfans = { b: { off_ok: true } }, zoneMayStand({ fans: ['b'] })), (zfans = { b: { off_ok: true } }, zoneMayStand({ fans: ['a', 'b'] }))] }));\n");
     $got = json_decode((string) shell_exec(escapeshellarg($node) . ' ' . escapeshellarg($tmp) . ' 2>&1'), true);
     @unlink($tmp);
-    same('fanboy run-on page: runonOf() — off unless 1–20 whole minutes; runonLine() — nothing when off, the minutes said when ticked',
-        ['of' => [0, 0, 7, 1, 20, 0, 0, 0], 'line' => ['', str_replace('{n}', '1', $de['react.runon_line']['one'] ?? '?'), str_replace('{n}', '7', $de['react.runon_line']['other'] ?? '?')]], $got);
+    same('fanboy run-on page: runonOf() — off unless 1–20 whole minutes; runonLine() — nothing when off, the minutes said when ticked; zoneMayStand() — the box only with a fan that may stand (never for a floor or a CPU cooler; «darf stehen» unticked on the page hides it, ticked where something speaks against it does not show it)',
+        ['of' => [0, 0, 7, 1, 20, 0, 0, 0], 'line' => ['', str_replace('{n}', '1', $de['react.runon_line']['one'] ?? '?'), str_replace('{n}', '7', $de['react.runon_line']['other'] ?? '?')],
+         'stands' => [true, false, false, true, false, false, false, true]], $got);
 }
 
 /**
