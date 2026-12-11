@@ -958,7 +958,7 @@ function jackLiveSwitch(array $ask, ?array $settings, string $dir = JACK_DATA, a
  *     still and every data disk of the set did.
  * Data disks first, then parity; afterwards disks.ini must say spun down within JACK_LIVE_SLEEP_SETTLE s (else `emcmd`).
  * Reconstruct write («Turbo Write», the owner's nostromo 2026-12-11): the fetch's deletes on the source disk read every other
- * data disk to compute parity, so they all spin up. With Unraid writing that way (or maybe so: jackLiveTurbo()) every data disk
+ * data disk to compute parity, so they all spin up. With Unraid writing that way (md_write_method 1, jackLiveTurbo()) every data disk
  * asleep when the fetch started (disks.ini `spundown`, jackLiveSleepStart()) and awake now goes with the disks read, under
  * every check above (`woke` in the answer); one awake before the fetch is never touched (someone else uses it).
  * The answer for live.json: {result: slept|partly|busy|off|never, disks: [the ones put to sleep], why?, left?: {name: why},
@@ -1346,15 +1346,14 @@ function jackLiveSleepLog(array $r, string $what = 'live'): string
 }
 
 /**
- * Whether Unraid may write the array with reconstruct write («Turbo Write»): ⟦Tunable (md_write_method)⟧ in var.ini — `1`
- * reconstruct write, `0` read/modify/write, `auto` (Unraid's default; the key missing reads the same). Unraid 7.4.0's own help
- * says «Auto selects read/modify/write» and its md driver held md_write_method=0 under auto (Tower, `mdcmd dump`, 2026-12-11) —
- * but the driver's value shows only in the kernel log, and a plugin may switch the driver behind var.ini's back: «auto» (and
- * anything not a plain `0`) counts as «may be turbo». Only `0` says no.
+ * Whether Unraid writes the array with reconstruct write («Turbo Write»): ⟦Tunable (md_write_method)⟧ in var.ini set to `1`
+ * (reconstruct write) — only then. `0` read/modify/write; `auto` (Unraid's default) and a missing key are not: Unraid 7.4.0's
+ * own help says «Auto selects read/modify/write», its md driver held md_write_method=0 under auto (Tower, `mdcmd dump`,
+ * 2026-12-11), and putting to sleep a disk someone else woke is worse than leaving it to Unraid's timer (coordinator 2026-12-11).
  */
 function jackLiveTurbo(array $var): bool
 {
-    return trim((string) ($var['md_write_method'] ?? 'auto')) !== '0';
+    return trim((string) ($var['md_write_method'] ?? '')) === '1';
 }
 
 /**

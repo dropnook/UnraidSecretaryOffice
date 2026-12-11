@@ -821,6 +821,9 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   the fetch checks the whole budget (`jackLiveRoom()`, the run's `fetchLive()`). The joint run keeps making room for the
   whole budget (the reserve needs pool room too). A fetched film counts on his list until the next real run keeps it (it
   plays, or the plan wants it — inside the run's share then) or gives it back: the reserve never fills for good.
+  With reconstruct write (⟦Tunable (md_write_method)⟧ 1, `jackLiveTurbo()`; «auto» is read/modify/write) the live fetch's sleep
+  also puts to sleep the data disks that were asleep when his fetch began and woke since (`jackLiveSleepStart()`, `woke`), with the
+  same checks; one awake before the fetch is never touched.
   **After the run, the disks back to sleep** (`run_sleep`, on unless a real false; 1.97.4): after a real run (exit 0, result
   ok) that moved something, the disks it read from or wrote to (the run's result `array`) and parity go through
   `jackLiveSleep()` with every guard of the live sleep, plus a live fetch at work or starting (`jackRunSleep()`); his own run

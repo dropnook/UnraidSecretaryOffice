@@ -3657,7 +3657,7 @@ function testJackLive(): void
     [$r] = $tw(['var' => ['mdState' => 'STARTED', 'spindownDelay' => '15', 'md_write_method' => '0'], 'turbo' => true]);
     same('live sleep, turbo write when the fetch began, switched off since — the disks it woke go to sleep all the same', ['disk1', 'disk2', 'disk3', 'disk4'], $r['woke'] ?? null);
     [$r] = $tw(['var' => ['mdState' => 'STARTED', 'spindownDelay' => '15', 'md_write_method' => 'auto', 'md_write_method_default' => 'auto', 'md_write_method_status' => 'default'], 'turbo' => false]);
-    same('live sleep, «Auto» (Unraid\'s default; a plugin may switch the driver behind var.ini): counts as «may be turbo» — the woken disks go to sleep', ['disk1', 'disk2', 'disk3', 'disk4', 'disk5', 'parity'], $r['disks']);
+    same('live sleep, «Auto» (Unraid\'s default — its help: auto selects read/modify/write): not turbo — unchanged, the disks woken meanwhile left to Unraid\'s timer', [['disk5', 'parity'], null], [$r['disks'], $r['woke'] ?? null]);
     [$r, $em] = $tw(['start' => ['asleep' => null, 'turbo' => true]]);
     same('live sleep, turbo write: disks.ini not readable when the fetch began — nothing added', [['disk5', 'parity'], null], [$r['disks'], $r['woke'] ?? null]);
     [$r, $em] = $tw(['start' => null]);
@@ -3677,8 +3677,8 @@ function testJackLive(): void
     [$r, $em] = $tw(['var' => ['mdState' => 'STARTED', 'spindownDelay' => '15', 'mdResync' => '1', 'mdResyncPos' => '99', 'md_write_method' => '1']]);
     same('live sleep, turbo write: a parity check running — nothing', ['parity_check', []], [$r['why'] ?? null, $em]);
     // the pieces: Unraid's tunable read, the start noted from disks.ini and var.ini
-    same('live sleep: md_write_method — 1 reconstruct write, 0 read/modify/write, «auto» or missing: may be turbo',
-        [true, false, false, true, true, true], [jackLiveTurbo(['md_write_method' => '1']), jackLiveTurbo(['md_write_method' => '0']), jackLiveTurbo(['md_write_method' => ' 0 ']),
+    same('live sleep: md_write_method — only 1 (reconstruct write) is turbo; 0, «auto», empty or missing are not',
+        [true, false, false, false, false, false], [jackLiveTurbo(['md_write_method' => '1']), jackLiveTurbo(['md_write_method' => '0']), jackLiveTurbo(['md_write_method' => ' 0 ']),
          jackLiveTurbo(['md_write_method' => 'auto']), jackLiveTurbo([]), jackLiveTurbo(['md_write_method' => ''])]);
     $ini0 = ['"disk1"' => ['name' => 'disk1', 'type' => 'Data', 'spundown' => '1'], '"disk2"' => ['name' => 'disk2', 'type' => 'Data', 'spundown' => '0'],
         '"disk10"' => ['name' => 'disk10', 'type' => 'Data', 'spundown' => '1'], '"parity"' => ['name' => 'parity', 'type' => 'Parity', 'spundown' => '1'], '"cache"' => ['name' => 'cache', 'type' => 'Cache', 'spundown' => '1']];
