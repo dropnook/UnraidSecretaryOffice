@@ -681,7 +681,9 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   backed up), «+ partner» only for units the partner received (`unit_last`; skipped, failed, never: said); a new share is a
   row «not backed up» until the setup takes it. **A part that isn't there (engine 2.87, `backup/lib/parts.sh`)** — a dataset
   locked or not mounted, a pool or disk away, a new one of the old name without the noted files, or (engine 2.87.2) one covered
-  by another dataset mounted at its place (why `covered`, `over` the one on top): the engine holds what it
+  by another dataset mounted at its place (why `covered`, `over` the one on top) — the rule (engine 2.87.3): what the last good run had
+  at a place, by id, must be there tonight, else hold until it is back or the user clicks («had»: a file of the share in it; a
+  dataset that held none and is away is the warning `part_empty_away`; a copy made with `zfs send` costs one click): the engine holds what it
   belongs to (no upload, no transfer, nothing thinned, an error) instead of backing up the rest; `state/parts-held.json` →
   `state.parts_held` (`backupPartsHeld()`), one callout per part with «That's intended…» (`backup.part_accept`; none for one
   that can't be read), the rows and the Team Lead's finding
