@@ -58328,6 +58328,7 @@ function testMoverelliJackGone(): void
 
     // her run takes them out itself (a tick that missed it: her lock held by a run then)
     moverelliSave(moverelliTestSettings(['patterns' => ['*.nfo']], ['Docs' => $one([$old])]), $h);
+    @mkdir("$tmp/mnt/cache/Docs", 0700, true);           // the run before took the emptied folder away, as Unraid's mover does
     file_put_contents("$tmp/mnt/cache/Docs/o.txt", 'o');
     moverelliJob(['run', '--office'], $h);
     same('moverelli jack gone: … her run takes them out before Smart Mover reads her settings, and moves', [false, true, false],
