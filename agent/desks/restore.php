@@ -2065,7 +2065,7 @@ function rsVersions(string $kind, string $id): array
     if (!$current) {
         throw new Problem('unknown_target', ['target' => $id]);
     }
-    return ['ok' => true, 'kind' => $kind, 'id' => $id, 'versions' => rsVersionList($place, $kind, $id, $current['run'], $current['path'])];
+    return ['ok' => true, 'kind' => $kind, 'id' => $id, 'versions' => rsVersionList($place, $kind, $id, $current['run'], (string) ($current['path'] ?? ''))];
 }
 
 /** @return list<array{snap:string, time:int, run:string, run_time:?int, path:string, kopia:bool, found:bool, dumps:list<array>, sqlite:list<array>, files:int}> */
@@ -2689,7 +2689,7 @@ function rsPlanVersion(array $r, array $place, string $kind, array $current): ar
     if (!is_string($want) || $want === '') {
         return [$current, null];
     }
-    foreach (rsVersionList($place, $kind, $current['id'], $current['run'], $current['path']) as $v) {
+    foreach (rsVersionList($place, $kind, $current['id'], $current['run'], (string) ($current['path'] ?? '')) as $v) {
         if ($v['snap'] === $want) {
             // in a ZFS snapshot: read under a mount of the office's own while the plan is made (rsPlan() names it back)
             $dir = rsSnapReal((string) $v['path'], 'plan');
