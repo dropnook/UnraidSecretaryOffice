@@ -25,7 +25,9 @@
 # mounted, awake, read without an error and has no file of the share - or by the click; a dataset that held none and is away
 # now is a warning, not a hold. A dataset the notes don't know that carries the engine's snapshots (the first run after the
 # update; a copy made with zfs send) is held like a noted one: a copy costs one click. Without notes: settings.ini's id and
-# locations too. (2.87.3: the notes' «copies», a guess which saved that click, are gone; an old file's are read and dropped.)
+# locations too. (2.87.3: the notes' «copies», a guess which saved that click, are gone; an old file's are read once: a copy
+# 1.99.7 let through - its original mounted now, as 1.99.7 asked - is accepted as if clicked, said once in the log, and the
+# notes are written without them.)
 #
 # Missing is, for a share that is backed up:
 #   base:<name>  a noted pool or disk is not mounted, or can't be read - also when it was taken out of Unraid since -, or it is
@@ -54,6 +56,8 @@ PARTS_HELD="$UB_STATE/parts-held.json"      # what is held now, for the page: {v
 
 # the memory (parts_load)
 declare -gA PM_SHARE=() PM_ON=() PM_G=() PM_ID=() PM_S=() PM_PATH=() PM_DS=() PM_ACC=() PM_USE=() PM_LATER=() PM_HELD=() PM_EMPTY=()
+declare -gA PM_COPY=()                      # (2.87.3) an older engine's «copies»: guid of the copy -> guid of its original (read once)
+declare -gA PARTS_COPY_OK=()                # (2.87.3) ds:<guid> -> time: such a copy taken as clicked this run (parts_copy_was; kept over a parts_load)
 PM_RUN=""                                   # the run that wrote it
 PM_STATE="none"                             # none | ours (there are notes)
 # what is missing (parts_look)
@@ -91,10 +95,11 @@ select(type == "object" and .v == 1 and (.shares | type) == "object")
   (.accepted? // {} | objects | to_entries[] | select((.key | test("^ds:[0-9]+$")) and (.value | num)) | ["A", .key, (.value | floor | tostring)] | join("\u001f")),
   (.accepted? // {} | objects | to_entries[] | select((.key | test("^sub:[A-Za-z0-9._-]+:[0-9a-f][0-9a-f-]{31,35}$")) and (.value | type) == "object" and (.value.time | num)
       and (.value.users | type) == "array" and (.value.later | type) == "array" and all(.value.users[], .value.later[]; str))
-    | ["A", .key, (.value.time | floor | tostring), (.value.users | join("\u001e")), (.value.later | join("\u001e"))] | join("\u001f"))'
+    | ["A", .key, (.value.time | floor | tostring), (.value.users | join("\u001e")), (.value.later | join("\u001e"))] | join("\u001f")),
+  (.copies? // {} | objects | to_entries[] | select((.key | test("^[0-9]+$")) and (.value | str) and (.value | test("^[0-9]+$"))) | ["C", .key, .value] | join("\u001f"))'
 parts_load() {
     local t a b c d e out
-    PM_SHARE=(); PM_ON=(); PM_G=(); PM_ID=(); PM_S=(); PM_PATH=(); PM_DS=(); PM_ACC=(); PM_USE=(); PM_LATER=(); PM_HELD=(); PM_EMPTY=(); PM_STATE="none"; PM_RUN=""
+    PM_SHARE=(); PM_ON=(); PM_G=(); PM_ID=(); PM_S=(); PM_PATH=(); PM_DS=(); PM_ACC=(); PM_USE=(); PM_LATER=(); PM_HELD=(); PM_EMPTY=(); PM_COPY=(); PM_STATE="none"; PM_RUN=""
     [[ -f "$PARTS_FILE" && ! -L "$PARTS_FILE" ]] || return 0
     out="$(jq -r "$PARTS_READ_JQ" "$PARTS_FILE" 2>/dev/null)" || out=""
     [[ -n "$out" ]] || return 0                 # not readable or of another version: as if there were none
@@ -110,8 +115,10 @@ parts_load() {
             A) PM_ACC[$a]="$b"; PM_USE[$a]="$c"; PM_LATER[$a]="$d" ;;
             W) PM_HELD[$a]=1 ;;
             E) PM_EMPTY[$a]=1 ;;
+            C) PM_COPY[$a]="$b" ;;
         esac
     done <<<"$out"
+    for a in "${!PARTS_COPY_OK[@]}"; do [[ -n "${PM_ACC[$a]:-}" ]] || PM_ACC[$a]="${PARTS_COPY_OK[$a]}"; done
     return 0
 }
 
@@ -407,6 +414,7 @@ parts_look() {
             (( top )) || continue
             IFS=$'\x1f' read -r s b rel g <<<"${cand[$ds]}"
             k="ds:$g"
+            parts_copy_was "$ds" "$g"
             [[ -n "${PM_ACC[$k]:-}" ]] && PART_OK[$k]=1
             why=unmounted; [[ "${ZDS_KEY[$ds]:-}" == "unavailable" ]] && why=locked; [[ -n "${dg[$ds]:-}" ]] && why=gone
             [[ -n "${PARTS_OVER[$ds]:-}" ]] && { why=covered; PART_OVER[$k]="${PARTS_OVER[$ds]}"; }
@@ -456,6 +464,24 @@ parts_look() {
             PART_SRC[$k]+="$s"$'\n'
         done <<<"${PART_IN[$k]}"
         PART_SRC[$k]="$(printf '%s' "${PART_SRC[$k]:-}" | LC_ALL=C sort -u)"
+    done
+    return 0
+}
+
+# parts_copy_was <dataset> <guid>  - (2.87.3, interaction review 6) a copy made with zfs send that 1.99.7's guess let through
+#   (its notes' «copies», while the original was mounted) is accepted as if clicked on the first run that reads those notes:
+#   no new hold after the update. Only while its original is mounted now - else 1.99.7 held it too. Said once in the log (a
+#   real run writes the notes without «copies»); the yes then lasts as any click's, until the copy is mounted or destroyed.
+parts_copy_was() {
+    local ds="$1" g="$2" o e
+    o="${PM_COPY[$g]:-}"
+    [[ -n "$o" && -z "${PM_ACC[ds:$g]:-}" && -z "${PM_DS[$g]:-}" ]] || return 0
+    for e in "${!PARTS_ON[@]}"; do
+        [[ "${ZDS_GUID[$e]:-}" == "$o" ]] || continue
+        PM_ACC[ds:$g]="$(date +%s)"; PARTS_COPY_OK[ds:$g]="${PM_ACC[ds:$g]}"
+        [[ "${UB_MODE:-}" == "backup" && "${DRY:-0}" != "1" ]] \
+            && log "  The dataset $ds is a copy of $e made with zfs send, which an older version let through without a click - taken as «That's intended…» (said once)"
+        return 0
     done
     return 0
 }

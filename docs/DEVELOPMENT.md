@@ -707,7 +707,16 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   pools and disks only): his packages tile («found without settings», read only: nothing set
   aside from there), Mr. Restori's place, the shares that aren't the place, Ms. Dustdevil's kept names, the Night Watchman's
   office shares; what writes there, and what describes the setup (`backupProtectionSet()`, the partner units), go by the
-  settings alone.
+  settings alone. **Found packages (1.99.8, engine 2.87.3):** the engine's first real run at a place it never wrote moves
+  what lies there (server/, flash/, apps/, vms/, run folders before 2.18) aside whole into `found-<day>/` before writing;
+  nothing touches `found-*` again (no swap, retention or tidying). «Its own» goes by this server's identity (hashes of
+  var.ini's regGUID/flashGUID): `state/place-own` keeps one line per place it wrote, the history's `packages.server` the
+  same; a note without one (an engine before 2.87.3) counts only while no note carries another server's — so a data
+  folder that came back on a new server never makes the old packages «own». `backupFoundSets()`: Mr. Backupsy names the
+  sets (`packages.found_aside`), Mr. Restori offers their apps and VMs (`rsPackages(…, true)`), not their flash or libvirt
+  archive. **«Is everything protected?» is the agent's** (`backupProtectionRows()` → `state.protection`, one place with
+  `backupProtectionTruth()`); desk.js only draws it. **Parts:** an older engine's notes' `copies` (1.99.7 let a copy made
+  with `zfs send` through while its original was mounted) are taken as «That's intended…» once, said in the log.
   **A new share at once** (1.89.0): `backupTruth()`'s `new` also takes the shares Unraid lists (shares.ini) that settings.ini has
   no section for, and his tick (`backupSharesTick()`, the share files' stamp once a second) looks again when that list changes — never
   a disk woken, never the engine asked; its drift check keeps its day.
@@ -1475,8 +1484,12 @@ the last 60 history lines only for a source the file has none for. **The file
   `officeRemoveHidden()` with the storerooms' names only, in the background); Mr. Restori's deletes his set-aside places
   the same way (`officeLetGoAsidesJob()`: the set-aside names only, read from his journals first, then the journals and
   his records — kept while a place couldn't go or zfs couldn't say, or he was hired again; never the shares' tops, once per
-  staff list in an agent). Jack Streamer's whole folder goes, his list too: Ms. Moverelli's real run
-  takes a list of his that is gone as empty while he isn't hired or set up (`CUSTOMMOVER_EXCLUDES_GONE_OK`). What isn't
+  staff list in an agent, retried on the Team Lead's round), and since 1.99.8 his ordinary set-asides too (`.aside-`,
+  `.putback-` & co., safety dumps), only those named in journals of restores that went through; an aside dataset carrying
+  backup snapshots stays — so his let-go deletes more than the plugin's remove. Jack Streamer's whole folder goes, his list
+  too: Ms. Moverelli drops his entries from her settings right after his let-go (`moverelliJackDrop()`), so her runs carry
+  what he laid out back to the array by her rules; her real run takes a list of his that is gone as empty while he isn't
+  hired or set up (`CUSTOMMOVER_EXCLUDES_GONE_OK`). What isn't
   the desk's stays: snapshots, the backup copies, files on a pool, what the Consultant installed; the night watchman
   without Ms. Snapshotini's or the Consultant's record knows of nothing of theirs. A let-go's leftover sweep may wake a sleeping disk (one click of the owner's). **Unhired desks get no write actions** (web side and agent, `testAgentHired`) **and start nothing on
   their own**: every scheduled start and every look or launch from a tick asks `deskHired()` first (one log line, no history

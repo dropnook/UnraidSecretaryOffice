@@ -2378,7 +2378,7 @@ function testJackRun(): void
         same("tmp beside (1.99.8), fill: a copy under its temporary name beside its source, $what — " . ($stays ? 'it stays, said' : 'removed, said')
             . '; the film fetched, its source gone, only the film on his list',
             [0, ['Filme/A/a.mkv' => 1000], $stays ? ['Filme/A/' . basename($tmpSrc($t)) => strlen($bytes)] : [], "$t/pool/Filme/A/a.mkv\n", true],
-            [$exit, $pool, $array, $list, str_contains($out, $stays ? 'Kopie unter vorläufigem Namen ist nicht dieselbe wie ihr Original daneben – beide bleiben: ' . $tmpSrc($t)
+            [$exit, $pool, $array, $list, str_contains($out, $stays ? 'Kopie unter vorläufigem Namen ist nicht dieselbe wie ihr Original daneben – beide bleiben: ' . $tmpSrc($t) . JACK_RUN_TMP_NOT_OFFSITE
                 : 'Rest einer Kopie unter vorläufigem Namen entfernt (nichts darin, was ihr Original daneben nicht hat): ' . $tmpSrc($t))], $out);
     }
     [$t, $env, $tape] = $world($oneFilm);
@@ -2395,7 +2395,11 @@ function testJackRun(): void
         [0, ['Filme/A/' . basename($tmpOf('gone.mkv')) => 1, 'Filme/A/a.mkv' => 1000], [], true, true, true],
         [$exit, $pool, $array, str_contains((string) $list, "$t/pool/Filme/A/a.mkv\n") && str_contains((string) $list, $tmpOf("$t/pool/Filme/A/gone.mkv") . "\n"),
          str_contains($out, 'Rest einer Kopie unter vorläufigem Namen entfernt (nichts darin, was ihr Original daneben nicht hat): ' . $tmpOf("$t/pool/Filme/A/a.mkv")),
-         str_contains($out, 'Kopie unter vorläufigem Namen, ihr Original liegt nicht daneben – sie bleibt (vielleicht die einzige Kopie): ' . $tmpOf("$t/pool/Filme/A/gone.mkv"))], $out);
+         str_contains($out, 'Kopie unter vorläufigem Namen, ihr Original liegt nicht daneben – sie bleibt (vielleicht die einzige Kopie): ' . $tmpOf("$t/pool/Filme/A/gone.mkv") . JACK_RUN_TMP_NOT_OFFSITE)], $out);
+    // review F4: … and says that under that name it doesn't go to Kopia (the engine's rule for exactly these names)
+    same('tmp beside (review F4): a copy that stays under its temporary name — the line says it doesn\'t go to Kopia under that name, where and where not',
+        [true, true], [str_contains(JACK_RUN_TMP_NOT_OFFSITE, 'nicht zu Kopia') && str_contains(JACK_RUN_TMP_NOT_OFFSITE, 'eigenen Kopia-Regeln'),
+         jackRunTmpSaid($tmpOf("$t/pool/Filme/A/gone.mkv")) === $tmpOf("$t/pool/Filme/A/gone.mkv") . JACK_RUN_TMP_NOT_OFFSITE && jackRunTmpSaid("$t/pool/Filme/A/a.mkv") === "$t/pool/Filme/A/a.mkv"]);
     // … beside a file that goes back (by the move binary, by rsync): removed first, the file goes back alone
     foreach (['mover', 'rsync'] as $tool) {
         [$t, $env, $tape] = $world(['array' => [], 'pool' => ['Filme/Old/old.mkv' => 500], 'list' => ['Filme/Old/old.mkv'], 'settings' => ['cleanup_tool' => $tool], 'answers' => $one]);
@@ -5299,6 +5303,24 @@ function testGatherSync(): void
     usleep(300_000);
     same('gather stop: SIGTERM during such a sync — ended at once, the source stays, no copy left', [130, 'aborted', ['big.mkv'], ['n.mkv'], true],
         [$exit, $st['result'] ?? null, $names($a), $names($b), $secs < 8], sprintf('%.1f s', $secs) . "\n$out\n$log");
+
+    // interaction review 9 (1.99.8): with the cache switched on (MOVE_CACHE=true) the gather carries pool files to the array — never a
+    // copy of Jack Streamer's under its temporary name (nor rsync's own of one): never indexed, so never moved, never a duplicate
+    // deleted, never counted (the same rule as Smart Mover's NEVER_MOVE); a user's file with the string elsewhere goes as any file
+    $cache = "$tmp/mnt/cache/Filme/A";
+    $jt = ['.uso-jack-copy-0123456789ab', '..uso-jack-copy-0123456789ab.Ab12Cd'];
+    $world(["$b/n.mkv" => $good, "$b/$jt[0]" => $good]);
+    @mkdir($cache, 0700, true);
+    foreach ([$jt[0] => $good, $jt[1] => 'half', 'c.mkv' => 'cache', 'Urlaub.uso-jack-copy-x.mkv' => 'mine'] as $n => $c) {
+        file_put_contents("$cache/$n", $c);
+    }
+    $ini = (string) file_get_contents("$tmp/c.ini");
+    file_put_contents("$tmp/c.ini", $ini . "MOVE_CACHE=true\nCACHE_ONLY_TARGET='most-free'\n");
+    [$exit, $st, $out, $log] = $gather('');
+    file_put_contents("$tmp/c.ini", $ini);
+    same('gather cache (interaction review 9): with MOVE_CACHE=true his temporary copies stay where they are (pool and disk2: never moved, never a duplicate deleted), the pool\'s other files go to the target',
+        [0, ['Urlaub.uso-jack-copy-x.mkv', 'big.mkv', 'c.mkv', 'n.mkv'], [$jt[1], $jt[0]], [$jt[0]], 3, 0, false],
+        [$exit, $names($a), $names($cache), $names($b), $st['moved'] ?? null, $st['duplicates'] ?? null, str_contains($out . $log, 'uso-jack-copy-0123456789ab')], "$out\n$log");
     hardeningRm($tmp);
 }
 
@@ -10354,7 +10376,11 @@ SH);
     $clock = "$fake/clock";
     testsClock("$tmp/bin", $clock);
     $env = "export PATH=$tmp/bin:\$PATH UB_DATA=$data UB_MNT=$mnt UB_BOOT=$tmp/boot UB_SHARES_CFG=$tmp/boot/config/shares UB_STAGE=$tmp/stage"
-         . " UB_DISKS_INI=$fake/disks.ini UB_MOUNTS_FILE=$fake/mounts UB_NOTIFY_BIN=$tmp/bin/notify UB_NO_NOTIFY=1 FAKE=$fake MNT=$mnt";
+         . " UB_DISKS_INI=$fake/disks.ini UB_MOUNTS_FILE=$fake/mounts UB_NOTIFY_BIN=$tmp/bin/notify UB_NO_NOTIFY=1 UB_VAR_INI=$fake/var.ini FAKE=$fake MNT=$mnt";
+    // this server's GUIDs (var.ini as Unraid writes it: quoted); its identity in the place's notes is their hashes (review F3)
+    file_put_contents("$fake/var.ini", "fsState=\"Started\"\nflashGUID=\"0781-5571-AAAA-BBBBCCCCDDDD\"\nregGUID=\"0781-5571-aaaa-bbbbccccdddd\"\ntpmGUID=\"\"\n");
+    $idOf = fn (string ...$g) => implode(',', array_values(array_unique(array_map(fn ($x) => substr(hash('sha256', 'uso-backup-place:' . strtoupper($x)), 0, 16), $g))));
+    $myIds = $idOf('0781-5571-AAAA-BBBBCCCCDDDD');
     file_put_contents("$data/settings.ini", "[general]\nserver = Test\nmount_root = $mnt/addons/UnraidSecretaryOffice/snapshots\n"
         . "view_root = $mnt/addons/UnraidSecretaryOffice/btrfs-snap\nsnap_prefix = uso-backup-\ndumps_share = UnraidSecretaryOffice\nmin_free_gb = 0\n"
         . "[docker]\nstop = all\nknown = c1\n[flash]\nmode = off\n[libvirt]\nmode = off\n[kopia]\nenabled = no\n"
@@ -10370,18 +10396,21 @@ SH);
         @mkdir(dirname("$place/$file"), 0700, true);
         file_put_contents("$place/$file", $text);
     };
-    $put('server/run.json', json_encode(['interface' => 1, 'engine' => '2.87.2', 'kind' => 'server', 'run' => '20261101-0200', 'time' => 1, 'host' => 'oldbox', 'result' => 'ok', 'files' => []]));
-    $put('server/shares/appdata.cfg', 'old');
-    $put('flash/flash.tar.gz', 'old flash');
-    $put('flash/manifest.json', json_encode(['interface' => 1, 'kind' => 'flash', 'run' => '20261101-0200', 'files' => []]));
-    $app = fn (string $f) => json_encode(['interface' => 1, 'engine' => '2.87.2', 'kind' => 'app', 'type' => 'template', 'name' => $f, 'folder' => $f,
-        'run' => '20261101-0200', 'time' => 1, 'host' => 'oldbox', 'result' => 'ok', 'containers' => [], 'dumps' => [], 'files' => [['path' => 'old.txt', 'bytes' => 3, 'run' => '20261101-0200', 'what' => 'other']]]);
-    $put('apps/c1/manifest.json', $app('c1'));
-    $put('apps/c1/old.txt', 'old');
-    $put('apps/gone/manifest.json', $app('gone'));
-    $put('apps/gone/old.txt', 'old');
-    $put('vms/oldvm/manifest.json', json_encode(['interface' => 1, 'kind' => 'vm', 'name' => 'oldvm', 'folder' => 'oldvm', 'run' => '20261101-0200', 'files' => []]));
-    $put('20250101-0200/db/postgres_x.sql.gz', 'old dump');
+    $putOld = function () use ($put): void {
+        $put('server/run.json', json_encode(['interface' => 1, 'engine' => '2.87.2', 'kind' => 'server', 'run' => '20261101-0200', 'time' => 1, 'host' => 'oldbox', 'result' => 'ok', 'files' => []]));
+        $put('server/shares/appdata.cfg', 'old');
+        $put('flash/flash.tar.gz', 'old flash');
+        $put('flash/manifest.json', json_encode(['interface' => 1, 'kind' => 'flash', 'run' => '20261101-0200', 'files' => []]));
+        $app = fn (string $f) => json_encode(['interface' => 1, 'engine' => '2.87.2', 'kind' => 'app', 'type' => 'template', 'name' => $f, 'folder' => $f,
+            'run' => '20261101-0200', 'time' => 1, 'host' => 'oldbox', 'result' => 'ok', 'containers' => [], 'dumps' => [], 'files' => [['path' => 'old.txt', 'bytes' => 3, 'run' => '20261101-0200', 'what' => 'other']]]);
+        $put('apps/c1/manifest.json', $app('c1'));
+        $put('apps/c1/old.txt', 'old');
+        $put('apps/gone/manifest.json', $app('gone'));
+        $put('apps/gone/old.txt', 'old');
+        $put('vms/oldvm/manifest.json', json_encode(['interface' => 1, 'kind' => 'vm', 'name' => 'oldvm', 'folder' => 'oldvm', 'run' => '20261101-0200', 'files' => []]));
+        $put('20250101-0200/db/postgres_x.sql.gz', 'old dump');
+    };
+    $putOld();
     $sum = fn (string $dir) => trim((string) shell_exec('cd ' . escapeshellarg($dir) . ' && find . -type f -print0 | sort -z | xargs -0 md5sum | md5sum'));
     $before = $sum($place);
     $found = fn () => array_values(array_filter(scandir($place) ?: [], fn ($n) => str_starts_with($n, 'found-')));
@@ -10401,8 +10430,8 @@ SH);
         [count($f), $sum($fd), array_values(array_diff(scandir($fd) ?: [], ['.', '..']))], $out . $log());
     $m = json_decode((string) @file_get_contents("$place/apps/c1/manifest.json"), true) ?? [];
     $srv = json_decode((string) @file_get_contents("$place/server/run.json"), true) ?? [];
-    same('found aside: … and this server\'s packages are written beside it (c1 anew, server/ anew, no old file in them); the place is noted as its own',
-        [true, true, false, false, $place],
+    same('found aside: … and this server\'s packages are written beside it (c1 anew, server/ anew, no old file in them); the place is noted as its own, with this server\'s identity (review F3)',
+        [true, true, false, false, "$myIds\t$place"],
         [($m['run'] ?? '20261101-0200') !== '20261101-0200', ($srv['run'] ?? '20261101-0200') !== '20261101-0200', is_file("$place/apps/c1/old.txt"),
          is_dir("$place/apps/gone"), trim((string) @file_get_contents("$data/state/place-own"))], $out . $log());
     check('found aside: … said in the log', str_contains($log(), 'were never written by this server - moved aside whole into found-'), $log());
@@ -10417,8 +10446,8 @@ SH);
     unlink("$data/state/place-own");
     $own = $sum("$place/apps");
     $out = $run();
-    same('found aside: no marker, but the history says a run of its own wrote here (an engine before it) — nothing moved, the marker written',
-        [$f, true, $place], [$found(), is_file("$place/apps/c1/manifest.json") && $own !== '', trim((string) @file_get_contents("$data/state/place-own"))], $out . $log());
+    same('found aside: no marker, but the history says a run of its own wrote here — nothing moved, the marker written',
+        [$f, true, "$myIds\t$place"], [$found(), is_file("$place/apps/c1/manifest.json") && $own !== '', trim((string) @file_get_contents("$data/state/place-own"))], $out . $log());
 
     // the office: Mr. Backupsy names the set, Mr. Restori offers it
     same('found aside: the readers see the set (backupFoundSets: real folders of that name only, newest first)', [$f, [$fd]],
@@ -10440,6 +10469,50 @@ SH);
         [["found:$f[0]"], [true], ["$fd/apps/c1"], []],
         [array_column($v, 'snap'), array_column($v, 'found'), array_column($v, 'path'),
          rsVersionList(['places' => [], 'share' => '', 'base' => $place], 'app', 'gone', '', "$fd/apps/gone")]);
+
+    // review F3 (engine 2.87.3): the engine's state lives in the data folder, which can come back on a NEW server (appdata
+    // restored, disks moved over) before its first run there - its notes name the place, but another server wrote it. A note
+    // counts only with this server's identity; one without any (an engine before 2.87.3) only while no note carries another's
+    $last = json_decode((string) @file_get_contents("$data/state/last-run.json"), true) ?? [];
+    same('found aside (review F3): a run notes this server\'s identity with its packages (status, last-run, history) — hashes, never the GUID itself',
+        [[$myIds], false], [$last['packages']['server'] ?? null, str_contains((string) file_get_contents("$data/state/history.jsonl") . file_get_contents("$data/state/place-own"), '0781-5571')]);
+    $oldIds = $idOf('1111-2222-3333-444455556666');
+    $hist = fn (?string $ids, string $base) => json_encode(['run' => '20261101-0200', 'result' => 'ok', 'packages' => ['base' => $base, 'written' => true]
+        + ($ids === null ? [] : ['server' => explode(',', $ids)])]) . "\n";
+    $case = function (string $what, ?string $own, string $history, bool $moved) use ($place, $data, $putOld, $found, $run, $log, $myIds): void {
+        foreach (array_diff(scandir($place) ?: [], ['.', '..']) as $n) {
+            if (!str_starts_with($n, 'found-')) {
+                exec('rm -rf ' . escapeshellarg("$place/$n"));
+            }
+        }
+        $putOld();
+        foreach (['place-own', 'history.jsonl', 'last-run.json'] as $n) {
+            @unlink("$data/state/$n");
+        }
+        if ($own !== null) {
+            file_put_contents("$data/state/place-own", $own);
+        }
+        if ($history !== '') {
+            file_put_contents("$data/state/history.jsonl", $history);
+        }
+        $n = count($found());
+        $out = $run();
+        $lines = @file("$data/state/place-own", FILE_IGNORE_NEW_LINES) ?: [];
+        // a line of its own for the place: its identity among the line's (a line with both stick and TPM ids is one)
+        $mine = (bool) array_filter($lines, fn ($l) => str_ends_with($l, "\t$place") && in_array($myIds, explode(',', strstr($l, "\t", true) ?: ''), true));
+        same("found aside (review F3): $what — " . ($moved ? 'moved aside whole, nothing overwritten' : 'its own, nothing moved') . '; its own line noted, the others kept',
+            [$moved ? $n + 1 : $n, !$moved, true, array_values(array_filter(explode("\n", (string) $own), fn ($l) => str_contains($l, "\t") && $l !== "$myIds\t$place"))],
+            [count($found()), is_file("$place/apps/gone/manifest.json"), $mine, array_values(array_filter($lines, fn ($l) => $l !== "$myIds\t$place"))],
+            $out . $log());
+    };
+    $case('the old server\'s state came back with appdata: place-own and its history name the place with ITS identity', "$oldIds\t$place\n", $hist($oldIds, $place), true);
+    $case('… place-own lost: its history alone, another identity', null, $hist($oldIds, $place), true);
+    $case('… a note without an identity (its runs before 2.87.3) beside one of the old server\'s, for another place', "$oldIds\t$mnt/user/other/unraid-backup\n", $hist(null, $place), true);
+    $case('an engine before 2.87.3 updated here: its history names the place without an identity, nothing names another', null, $hist(null, $place), false);
+    $case('… the one-line place-own of 1.99.8\'s test builds', "$place\n", '', false);
+    $case('back to an earlier place after more than 200 runs (the history names only the other one): its own line kept for each place',
+        "$myIds\t$place\n$myIds\t$mnt/user/other/unraid-backup\n", str_repeat($hist($myIds, "$mnt/user/other/unraid-backup"), 3), false);
+    $case('… the stick\'s GUID one of two (licence on the TPM, a new stick): still its own', "$myIds,$oldIds\t$place\n", '', false);
     exec('rm -rf ' . escapeshellarg($tmp));
 }
 
@@ -10944,7 +11017,7 @@ SH);
     $mark = fn () => json_decode((string) @file_get_contents("$tmp/data/unraid-backup/state/layout-rules.json"), true) ?: [];
     $m = $mark();
     same('layout rules (M2): the first look finds the user\'s rules in another layout\'s shape only - a lasting mark: the source, the rules as written, when; the source counts as looked at',
-        [['share:domains'], [['share:domains', 'share', 'domains', ['/USO-Test-Server/', '/Unraid-Test-3/', '/lost+found/'], '20261207-0100', true]], '2.87.2'],
+        [['share:domains'], [['share:domains', 'share', 'domains', ['/USO-Test-Server/', '/Unraid-Test-3/', '/lost+found/'], '20261207-0100', true]], '2.87.3'],
         [$m['seen'] ?? null, array_map(fn ($x) => [$x['source'], $x['kind'], $x['name'], $x['rules'], $x['run'], is_int($x['time'] ?? null)], $m['not_in_force'] ?? []), $m['version'] ?? null]);
     check('layout rules (M2): … and one warning in plain words, with a code the office says (the share, the rules)',
         substr_count($out, 'WARNING:') === 1 && str_contains($out, "WARNING: Kopia: the rules that leave folders of 'domains' out were not in force for how it is put together now (/USO-Test-Server/ /Unraid-Test-3/ /lost+found/)")
@@ -11912,7 +11985,7 @@ SH);
     $st = json_decode((string) @file_get_contents("$st0/new-local.json"), true);
     $ks = json_decode((string) @file_get_contents("$st0/kept-local.json"), true);
     same('kept (2.38): state - new-local.json only the new app\'s folder; kept-local.json the local app\'s two with their rules',
-        [[['appdata', 'newappdir']], [['appdata', 'locnew', ['/locnew/']], ['appdata', 'locold', ['/locold/']]], '2.87.2'],
+        [[['appdata', 'newappdir']], [['appdata', 'locnew', ['/locnew/']], ['appdata', 'locold', ['/locold/']]], '2.87.3'],
         [array_map(fn ($f) => [$f['share'], $f['folder']], $st['folders'] ?? []), array_map(fn ($f) => [$f['share'], $f['folder'], $f['rules']], $ks['folders'] ?? []), $ks['version'] ?? null]);
     $notes = (string) @file_get_contents("$tmp/fake/notify.log");
     check('kept (2.38): one notification - only the new app\'s folder', substr_count($notes, "\n") === 1 && str_contains($notes, 'appdata/newappdir') && !str_contains($notes, 'locnew') && !str_contains($notes, 'locold'), $notes);
@@ -12022,7 +12095,7 @@ SH);
     $sh("$runK CFG[app|loc|kopia]=yes; drift_check_new_local; new_local_run");
     $hj = json_decode((string) @file_get_contents("$st0/new-healed.json"), true);
     same('healing (2.86.1): the rules an earlier run left behind on folders that go to Kopia are taken away - only those; the share noted, the log says which',
-        ['exec -u 0 kopia kopia --no-progress policy set root@kopia:/uso/appdata --remove-ignore /b/ --remove-ignore /locold/', ['appdata'], '2.87.2', 1],
+        ['exec -u 0 kopia kopia --no-progress policy set root@kopia:/uso/appdata --remove-ignore /b/ --remove-ignore /locold/', ['appdata'], '2.87.3', 1],
         [$calls(), $hj['shares'] ?? null, $hj['version'] ?? null,
          preg_match('#an earlier run left behind.*: /b/ /locold/$#m', (string) @file_get_contents("$tmp/run.log"))], (string) @file_get_contents("$tmp/run.log"));
     $sh("$runK CFG[app|loc|kopia]=yes; drift_check_new_local; new_local_run");
@@ -14150,9 +14223,9 @@ function testDataTrust(): void
         [$e1, $e2, str_contains($err1, "REFUSED: $tmp/nobody is not root's own"), str_contains($err2, 'REFUSED'),
          array_values(array_diff(scandir("$tmp/nobody"), ['.', '..'])), str_contains((string) @file_get_contents("$tmp/notified"), 'alert')]);
     $ver = fn (string $f) => preg_match('/Version (\d+(?:\.\d+)+)/', (string) file_get_contents(OFFICE_DIR . "/backup/$f"), $m) ? $m[1] : null;
-    same('data trust: the engine\'s version 2.87.2 everywhere it is named', ['2.87.2', '2.87.2', true, true],
-        [$ver('backup.sh'), $ver('setup.sh'), str_contains((string) file_get_contents($lib), 'UB_VERSION="2.87.2"'),
-         str_contains((string) file_get_contents(OFFICE_DIR . '/backup/README.md'), '- **2.87.2** –')]);
+    same('data trust: the engine\'s version 2.87.3 everywhere it is named', ['2.87.3', '2.87.3', true, true],
+        [$ver('backup.sh'), $ver('setup.sh'), str_contains((string) file_get_contents($lib), 'UB_VERSION="2.87.3"'),
+         str_contains((string) file_get_contents(OFFICE_DIR . '/backup/README.md'), '- **2.87.3** –')]);
     // 2.81 (B42): a run with settings.ini gone ends with a code the office says in its own words - never the script's name
     $gone = $mk('nosettings', 0700);
     @unlink("$tmp/notified");
@@ -16217,7 +16290,7 @@ SH);
 
     // --- --about keeps interface 1
     $about = json_decode((string) shell_exec('bash -c ' . escapeshellarg("$env; bash " . escapeshellarg(OFFICE_DIR . '/backup/backup.sh') . ' --about')), true) ?: [];
-    same('partner phase: --about - interface 1, version 2.87.2', [1, '2.87.2'], [$about['interface'] ?? null, $about['version'] ?? null]);
+    same('partner phase: --about - interface 1, version 2.87.3', [1, '2.87.3'], [$about['interface'] ?? null, $about['version'] ?? null]);
 
     // --- setup.sh: the plan lists the partners (from the Team Lead's pairs; never connects) and per unit whether it can travel
     $settings(0);
@@ -16519,10 +16592,12 @@ function testBackupFlashNever(): void
 
 /**
  * Office 1.99.8 (the real lab on Tower: a fill copy of Jack Streamer's under its temporary name, left by a hard kill, went to
- * Kopia as content): what never goes to Kopia is ONE rule (lib/common.sh KOPIA_NEVER, `*.uso-jack-copy-*`: his name and
- * rsync's `..uso-jack-copy-*.XXXXXX` of one, at any depth) on <mount_root>'s policy — the global list every source without
- * rules of its own reads. Not a setting: the run sets it right before the uploads (kopia_root_align); the drift check and the
- * setup's Apply take it there as wanted, never as a difference to report or to take away; the wanted lists stay as they were.
+ * Kopia as content): what never goes to Kopia is TWO rules (lib/common.sh KOPIA_NEVER, exactly his name `.uso-jack-copy-<12 hex>`
+ * and rsync's `..uso-jack-copy-<12 hex>.XXXXXX` of one, at any depth — review F4, 2.87.3: `*.uso-jack-copy-*` also took a user's
+ * file with that string elsewhere in its name) on <mount_root>'s policy — the global list every source without rules of its own
+ * reads. Not a setting: the run sets them right before the uploads and takes the old shape away (kopia_root_align); the drift
+ * check and the setup's Apply take them there as wanted, never as a difference to report or to take away; the wanted lists stay
+ * as they were; never followed into the place's packages.
  */
 function testBackupKopiaNever(): void
 {
@@ -16531,7 +16606,10 @@ function testBackupKopiaNever(): void
     file_put_contents("$tmp/s.ini", "[general]\ndumps_share = UnraidSecretaryOffice\nmount_root = /x\n[kopia]\nenabled = yes\ncontainer = kopia\nignore = .DS_Store\n"
         . "[share \"Filme\"]\nmode = kopia\n");
     $lib = escapeshellarg(OFFICE_DIR . '/backup/lib/common.sh');
-    $rule = '*.uso-jack-copy-*';
+    $hex = str_repeat('[0-9a-f]', 12);
+    $rules = [".uso-jack-copy-$hex", "..uso-jack-copy-$hex." . str_repeat('[A-Za-z0-9]', 6)];
+    $rule = $rules[0];
+    $old = '*.uso-jack-copy-*';
     $kp = fn (array $pol) => escapeshellarg(json_encode(array_map(fn ($p, $ign) => ['target' => ['path' => $p, 'userName' => 'root', 'host' => 'kopia'], 'files' => ['ignore' => $ign],
         'retention' => ['keepLatest' => 7, 'keepHourly' => 0, 'keepDaily' => 7, 'keepWeekly' => 4, 'keepMonthly' => 12, 'keepAnnual' => 3], 'scheduling' => ['manual' => true]],
         array_keys($pol), array_values($pol))));
@@ -16547,9 +16625,11 @@ function testBackupKopiaNever(): void
     same('kopia never: not a setting — the wanted lists stay as they were (the global one, a share\'s)', ".DS_Store|", $sh('printf "%s|%s" "$(kopia_want_ignores root)" "$(kopia_want_ignores share Filme)"'));
     // the run, right before the uploads: onto <mount_root>'s policy only when missing; Kopia refusing: 1 (backup.sh warns)
     $out = $sh('KP_JSON=' . $kp(['/uso' => ['.DS_Store']]) . '; kopia_root_align; echo rc=$?');
-    same('kopia never: the run sets it on <mount_root>\'s policy (only it, --add-ignore)', ["kopia policy set root@kopia:/uso --add-ignore $rule", 'rc=0'], [$kopia(), $out]);
-    $out = $sh('KP_JSON=' . $kp(['/uso' => ['.DS_Store', $rule]]) . '; kopia_root_align; echo rc=$?');
+    same('kopia never: the run sets them on <mount_root>\'s policy (only it, --add-ignore)', ["kopia policy set root@kopia:/uso --add-ignore $rules[0] --add-ignore $rules[1]", 'rc=0'], [$kopia(), $out]);
+    $out = $sh('KP_JSON=' . $kp(['/uso' => ['.DS_Store', ...$rules]]) . '; kopia_root_align; echo rc=$?');
     same('kopia never: … there already: Kopia not asked', ['', 'rc=0'], [$kopia(), $out]);
+    $out = $sh('KP_JSON=' . $kp(['/uso' => ['.DS_Store', $old, $rules[1]]]) . '; kopia_root_align; echo rc=$?');
+    same('kopia never (review F4): … the old wide shape of 1.99.8\'s test builds taken away, the missing one added', ["kopia policy set root@kopia:/uso --add-ignore $rules[0] --remove-ignore $old", 'rc=0'], [$kopia(), $out]);
     touch("$tmp/kopia-no");
     same('kopia never: … Kopia refusing: 1', 'rc=1', $sh('KP_JSON=' . $kp(['/uso' => []]) . '; kopia_root_align; echo rc=$?'));
     unlink("$tmp/kopia-no");
@@ -16559,15 +16639,24 @@ function testBackupKopiaNever(): void
         . "\"\$(kopia_want_retention $kind Filme)\" \"\$(kopia_never_tol $kind)\"; a=(); for ((i = 0; i < \${#KP_ARGS[@]}; i++)); do [[ \${KP_ARGS[i]} == --*-ignore ]] && a+=(\"\${KP_ARGS[i]}\" \"\${KP_ARGS[i+1]}\"); done; echo \"args=\${a[*]}\"");
     same('kopia never: compared (the ignore rules) — on <mount_root> with it: nothing to change (never --remove-ignore); without it: nothing either (the run sets it); on a share\'s own list it is one, as any rule set by hand',
         ['args=', 'args=', "args=--remove-ignore $rule"],
-        [$eval('root', '/uso', ['.DS_Store', $rule]), $eval('root', '/uso', ['.DS_Store']), $eval('share', '/uso/Filme', [$rule])]);
+        [$eval('root', '/uso', ['.DS_Store', ...$rules, $old]), $eval('root', '/uso', ['.DS_Store']), $eval('share', '/uso/Filme', [$rule])]);
     $src = (string) file_get_contents(OFFICE_DIR . '/backup/lib/common.sh');
     check('kopia never: the drift check and the setup\'s Apply tolerate it on <mount_root>, the run aligns it before the uploads',
         str_contains($src, '"$([[ "$kind" == "share" ]] && printf \'%s\' "${NEW_GOING[$share]:-}"; kopia_never_tol "$kind")"; then')
         && str_contains((string) file_get_contents(OFFICE_DIR . '/backup/setup.sh'), '"$(kopia_want_retention "$kind" "$share")" "$(kopia_never_tol "$kind")"; then')
-        && str_contains((string) file_get_contents(OFFICE_DIR . '/backup/backup.sh'), "    kopia_root_align || warn \"Kopia: the global policy would not take the rule for what never goes to Kopia"));
-    $names = ['.uso-jack-copy-0123456789ab', '..uso-jack-copy-0123456789ab.Ab12Cd', 'film.mkv', '.uso-gather-copy', 'uso-jack-copy-x'];
-    same('kopia never: the rule takes his temporary name and rsync\'s of one, nothing else (fnmatch for Kopia\'s name match; the real Kopia: the lab)',
-        [true, true, false, false, false], array_map(fn ($n) => fnmatch($rule, $n), $names));
+        && str_contains((string) file_get_contents(OFFICE_DIR . '/backup/backup.sh'), "    kopia_root_align || warn \"Kopia: the global policy would not take the rules for what never goes to Kopia"));
+    check('kopia never (interaction review 7): the run\'s warning says the next run sets them (the setup never adds them)',
+        str_contains((string) file_get_contents(OFFICE_DIR . '/backup/backup.sh'), 'such files may go offsite tonight; the next run tries again"')
+        && !str_contains((string) file_get_contents(OFFICE_DIR . '/backup/backup.sh'), "'setup.sh --kopia' sets it\""));
+    $names = ['.uso-jack-copy-0123456789ab', '..uso-jack-copy-0123456789ab.Ab12Cd', 'film.mkv', '.uso-gather-copy', 'uso-jack-copy-x',
+              'Urlaub.uso-jack-copy-2024.mkv', '.uso-jack-copy-notes', '.uso-jack-copy-0123456789abc', '.uso-jack-copy-0123456789AB', '..uso-jack-copy-0123456789ab.Ab12C',
+              'x.uso-jack-copy-0123456789ab'];
+    same('kopia never (review F4): the rules take exactly his temporary name and rsync\'s of one, nothing else — no user file with the string elsewhere (fnmatch for Kopia\'s name match; the real Kopia: the lab)',
+        [true, true, false, false, false, false, false, false, false, false, false], array_map(fn ($n) => fnmatch($rules[0], $n) || fnmatch($rules[1], $n), $names));
+    same('kopia never: the engine\'s list is exactly these two', implode("\n", $rules), $sh('printf "%s\n" "${KOPIA_NEVER[@]}"'));
+    // never followed into the place's packages: a package with a non-ASCII name would be «unsure» (left out whole) by a class
+    same('kopia never (review F4): never among the rules followed into the place\'s packages, also when Kopia lists them on <mount_root>',
+        '.DS_Store', $sh('KP_JSON=' . $kp(['/uso' => ['.DS_Store', ...$rules, $old]]) . '; k_path() { [[ "$1" == "$MOUNT_ROOT" ]] && printf /uso || printf /uso/.apps/-; }; KOPIA_IGNORE=(); declare -gA PKG_SHARED=() PKG_HEAD=(); pkg_shared_load tonight 2>/dev/null; printf "%s" "${PKG_SHARED[app]}"'));
     hardeningRm($tmp);
 }
 
@@ -17141,7 +17230,7 @@ SH);
         [['UnraidSecretaryOffice' => 'ok:', 'app:c2' => 'skipped:asleep', 'appdata' => 'ok:', 'media' => 'skipped:asleep'], ['share:appdata' => 'skipped:unreachable', 'share:media' => 'skipped:asleep']],
         [$kr, $pr], json_encode($res));
     same('asleep skip 2.80: results.json - v 1, the engine, this run; a good upload\'s good is its time, a skipped one has none yet',
-        [1, '2.87.2', $s['run'] ?? null, $res['kopia']['appdata']['time'] ?? -1, 0],
+        [1, '2.87.3', $s['run'] ?? null, $res['kopia']['appdata']['time'] ?? -1, 0],
         [$res['v'] ?? null, $res['engine'] ?? null, $res['run'] ?? null, $res['kopia']['appdata']['good'] ?? null, $res['kopia']['media']['good'] ?? null]);
     check('asleep skip: the log - one line for the pool', str_contains($l, 'ZFS hazel: asleep - left out this run (asleep_pools = skip)') && substr_count($l, 'ZFS hazel: asleep - left out') === 1, $l);
     check('asleep skip: last-run asleep=4, history asleep.units 4', str_contains((string) @file_get_contents("$data/state/last-run"), "asleep=4\n") && ($lastHistory()['asleep']['units'] ?? null) === 4);
@@ -17218,7 +17307,7 @@ SH);
 
     // --- --about keeps interface 1
     $about = json_decode((string) shell_exec('bash -c ' . escapeshellarg("$env; bash " . escapeshellarg(OFFICE_DIR . '/backup/backup.sh') . ' --about')), true) ?: [];
-    same('asleep: --about - interface 1, version 2.87.2', [1, '2.87.2'], [$about['interface'] ?? null, $about['version'] ?? null]);
+    same('asleep: --about - interface 1, version 2.87.3', [1, '2.87.3'], [$about['interface'] ?? null, $about['version'] ?? null]);
 
     // --- setup.sh: the plan carries the key and what sleeps right now; Apply writes the key
     $setup = fn (string $args) => (string) shell_exec('bash -c ' . escapeshellarg("$env UB_SIZE_TIMEOUT=0 UB_EXPLAIN=0; bash " . escapeshellarg(OFFICE_DIR . '/backup/setup.sh') . " $args </dev/null") . ' 2>&1');
@@ -76896,7 +76985,7 @@ function testBackupResults(): void
     $local = json_encode([['key' => 'share:appdata', 'result' => 'ok', 'code' => ''], ['key' => 'share:media', 'result' => 'skipped', 'code' => 'asleep']]);
     [$out, $r] = $run($c, $local);
     $pick = fn (?array $e) => $e === null ? null : [$e['result'], $e['code'], $e['time'], $e['good']];
-    same('results 2.80: written - v 1, the engine, the run that wrote it', ['rc=0', 1, '2.87.2', '20261003-0100', true], [$out, $r['v'] ?? null, $r['engine'] ?? null, $r['run'] ?? null, is_int($r['updated'] ?? null)]);
+    same('results 2.80: written - v 1, the engine, the run that wrote it', ['rc=0', 1, '2.87.3', '20261003-0100', true], [$out, $r['v'] ?? null, $r['engine'] ?? null, $r['run'] ?? null, is_int($r['updated'] ?? null)]);
     same('results 2.80: none yet - the history folded in first: appdata\'s Kopia failed in B, its newest good copy A\'s; the skipped run nothing',
         [['failed', '', 1990, 990], ['ok', '', 995, 995]], [$pick($r['kopia']['appdata'] ?? null), $pick($r['kopia']['app:Emby'] ?? null)]);
     same('results 2.80: this run - docs uploaded, media skipped asleep, films skipped by the array stop (no why)',
