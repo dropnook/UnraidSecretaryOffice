@@ -617,11 +617,11 @@ function officeHiddenRecorded(array $places, array $names, string $restore): arr
  * the one it was: it goes only while that one is there, else `held`), snaps (true: a dataset with the engine's backup
  * snapshots stays — `backups` —, one with a held snapshot stays at once — `holds`), record (each dataset written into the
  * Night Watchman's record before it goes), stop (asked before each deletion: true — `stopped`, nothing more), only (keys:
- * a dataset, a folder, `pool:<name>` — a retry of what couldn't go) and asleep (sleepingDisks(): a retry never wakes a
- * pool — `waiting`); `retry` names the keys of what couldn't go.
+ * a dataset, a folder, `pool:<name>` — a retry of what couldn't go); `retry` names the keys of what couldn't go. A
+ * sleeping disk or pool may wake, on a retry too (the owner: a let-go needs the disks).
  *
  * @return array{gone: list<string>, left: list<string>, unclear: list<string>, unknown: list<string>, held: list<string>, backups: list<string>,
- *               holds: list<string>, waiting: list<string>, retry: list<string>, stopped: bool}
+ *               holds: list<string>, retry: list<string>, stopped: bool}
  */
 function officeRemoveHidden(array $o = []): array
 {
@@ -632,12 +632,11 @@ function officeRemoveHidden(array $o = []): array
         return $bin === null ? [127, '', 'no zfs'] : run(array_merge([$bin], $args), 300);
     };
     $names = $o['names'] ?? [OFFICE_STOREROOM, OFFICE_STOREROOM_OLD, OFFICE_ASIDE, OFFICE_ASIDE_OLD];
-    $out = ['gone' => [], 'left' => [], 'unclear' => [], 'unknown' => [], 'held' => [], 'backups' => [], 'holds' => [], 'waiting' => [], 'retry' => [],
+    $out = ['gone' => [], 'left' => [], 'unclear' => [], 'unknown' => [], 'held' => [], 'backups' => [], 'holds' => [], 'retry' => [],
             'stopped' => false];
     $held = (array) ($o['held'] ?? []);
     $live = (array) ($o['live'] ?? []);
     $only = isset($o['only']) && is_array($o['only']) ? $o['only'] : null;
-    $asleep = isset($o['asleep']) && is_array($o['asleep']) ? $o['asleep'] : null;
     $stop = function () use (&$out, $o): bool {
         return $out['stopped'] = $out['stopped'] || (isset($o['stop']) && (bool) ($o['stop'])());
     };
@@ -675,10 +674,6 @@ function officeRemoveHidden(array $o = []): array
         $mine = $only === null ? null : array_values(array_filter(array_keys($only), fn ($k) => $k === "pool:$pool" || str_starts_with((string) $k, "$pool/")));
         if ($mine === [] || $out['stopped']) {
             continue;                   // a retry: only the pools where something stayed
-        }
-        if ($asleep !== null && baseAsleep($pool, $asleep)) {
-            array_push($out['waiting'], ...($mine ?? []));      // a retry never wakes a pool: another day
-            continue;
         }
         [$exit, $list] = $zfs(['list', '-H', '-o', 'name', '-r', '-t', 'filesystem,volume', $pool]);
         if ($exit !== 0) {
@@ -1136,16 +1131,15 @@ function officeLetGoRecord(array $e, ?string $file = null): bool
  * place it was put aside from is empty now (nothing there on any part: `from`), stay (`held`); a dataset carrying the
  * engine's backup snapshots stays with them (`backups`); one with a held snapshot stays at once (`holds`: zfs would
  * refuse). Each thing that goes is written into the Night Watchman's record first ($o['record']). A sleeping disk may wake
- * (his let-go is one click of the owner's) — a retry never wakes one: $o['asleep'] (sleepingDisks()) given, what lies on a
- * sleeping disk or pool is left for another day (`waiting`); $o['only'] (keys: what his journals name) the retry's.
+ * (his let-go is one click of the owner's — its retries too); $o['only'] (keys: what his journals name) the retry's.
  * What his journals name in another shape, or where zfs can't say, stays (`unclear`, `unknown`); what is beside them with
  * one of his names but no journal names stays too (`unnamed` — looked for only in the folders his journals name, never
  * by walking a share; not on a retry). $o['stop'] asked before each deletion (hired again meanwhile: nothing more —
  * `stopped`). $o: restore (his journals' folder), mnt, libvirt, bases, zpool, zfs, mounts, prefixes (the tests').
- * {gone, left, unclear, unnamed, unknown, held, backups, holds, waiting: [path or key], retry: [key — tried again], stopped}
+ * {gone, left, unclear, unnamed, unknown, held, backups, holds: [path or key], retry: [key — tried again], stopped}
  *
  * @return array{gone: list<string>, left: list<string>, unclear: list<string>, unnamed: list<string>, unknown: list<string>, held: list<string>,
- *               backups: list<string>, holds: list<string>, waiting: list<string>, retry: list<string>, stopped: bool}
+ *               backups: list<string>, holds: list<string>, retry: list<string>, stopped: bool}
  */
 function officeRemoveAsides(array $o = []): array
 {
@@ -1157,10 +1151,9 @@ function officeRemoveAsides(array $o = []): array
         return $bin === null ? [127, '', 'no zfs'] : run(array_merge([$bin], $args), 300);
     };
     $only = isset($o['only']) && is_array($o['only']) ? $o['only'] : null;
-    $asleep = isset($o['asleep']) && is_array($o['asleep']) ? $o['asleep'] : null;
     $stop = $o['stop'] ?? null;
     $record = $o['record'] ?? null;
-    $out = ['gone' => [], 'left' => [], 'unclear' => [], 'unnamed' => [], 'unknown' => [], 'held' => [], 'backups' => [], 'holds' => [], 'waiting' => [],
+    $out = ['gone' => [], 'left' => [], 'unclear' => [], 'unnamed' => [], 'unknown' => [], 'held' => [], 'backups' => [], 'holds' => [],
             'retry' => [], 'stopped' => false];
     $named = officeAsidesNamed((string) ($o['restore'] ?? DATA_DIR . '/restore'));
     if (!$named) {
@@ -1199,8 +1192,6 @@ function officeRemoveAsides(array $o = []): array
         }
         return $best;
     };
-    // the disk or pool a part lies on (libvirt.img: none — never asleep)
-    $baseOf = fn (string $root): ?string => str_starts_with($root, "$mnt/") ? explode('/', substr($root, strlen($mnt) + 1))[0] : null;
     $stopped = function () use (&$out, $stop): bool {
         return $out['stopped'] = $out['stopped'] || ($stop !== null && (bool) $stop());
     };
@@ -1237,13 +1228,6 @@ function officeRemoveAsides(array $o = []): array
         $pool = $u['ds'] !== null ? explode('/', $u['ds'])[0] : null;
         // the place it was put aside from: on the dataset's own pool, else on every part of its share
         $live = $u['from'] === null ? null : officeAsideParts($u['from'], $mnt, $pool !== null ? [$pool] : $bases, $libvirt);
-        if ($asleep !== null) {
-            $on = $pool !== null ? [$pool] : array_map(fn (array $x): ?string => $baseOf($x[0]), array_merge($parts, $live ?? []));
-            if (array_filter($on, fn (?string $b): bool => $b !== null && baseAsleep($b, $asleep))) {
-                $out['waiting'][] = $key;            // a retry never wakes a disk: another day
-                continue;
-            }
-        }
         if ($u['kind'] !== 'dump') {
             $there = false;
             foreach ($live ?? [] as [, $lp]) {
@@ -1360,7 +1344,7 @@ function officeRemoveAsides(array $o = []): array
             }
         }
     }
-    foreach (['unclear', 'unknown', 'held', 'retry', 'waiting'] as $k) {
+    foreach (['unclear', 'unknown', 'held', 'retry'] as $k) {
         $out[$k] = array_values(array_unique($out[$k]));
     }
     return $out;
@@ -1468,21 +1452,16 @@ function officeAsidesTries(string $restore): ?array
 
 /**
  * Is a retry of his let-go's job due (the Team Lead's round, caretakerLetGoRetry())? Not when what stayed was tried today
- * already, and — while no try is recorded yet — not while any of Unraid's disks or pools sleeps (a retry never wakes one).
- * $asleep, $bases: the tests'.
- *
- * @param array<string, bool>|null $asleep
- * @param list<string>|null $bases
+ * already; while no try is recorded yet, yes. Never asks which disk sleeps (the owner: a let-go may wake one, its retry too).
  */
-function officeAsidesRetryDue(string $restore, int $now, ?array $asleep = null, ?array $bases = null): bool
+function officeAsidesRetryDue(string $restore, int $now): bool
 {
     $t = officeAsidesTries($restore);
     if ($t !== null && $t['click'] === (officeAsidesClick($restore)['id'] ?? null)) {
         $old = $t['first'] !== null && $now - $t['first'] >= LEFTOVER_LETGO_DAYS * 86400;
         return $old || (bool) array_filter($t['items'], fn (array $x): bool => $x['day'] !== date('Ymd', $now));
     }
-    $asleep ??= sleepingDisks();
-    return !array_filter($bases ?? officeUnraidBases(), fn (string $b): bool => baseAsleep($b, $asleep));
+    return true;
 }
 
 /**
@@ -1544,11 +1523,11 @@ function officeAsidesHired(): bool
  * with the engine's backup snapshots stays; a held snapshot keeps its dataset at once. Each thing deleted is written into
  * the Night Watchman's record first (officeLetGoRecord()).
  * What couldn't go (zfs refused, a file stayed, zfs couldn't say) is tried again on another day, by the Team Lead's round
- * (caretakerLetGoRetry()) — only that, never on a sleeping disk or pool — on at most LEFTOVER_LETGO_TRIES days and not
+ * (caretakerLetGoRetry()) — only that, a sleeping disk may wake — on at most LEFTOVER_LETGO_TRIES days and not
  * after LEFTOVER_LETGO_DAYS: then kept, named once; his journals stay only meanwhile (LEFTOVER_LETGO_STATE beside them),
  * then they go and the job ends for good. One line in the office's log — with $o['quiet'] only when something changed.
  * $o: officeRemoveHidden()'s and officeRemoveAsides()'s (the tests'), log, hired, data (the data folder), run_dir, quiet,
- * retry (the Team Lead's round: no try recorded yet — only while no disk sleeps), now, asleep, record.
+ * retry (the Team Lead's round), now, record.
  */
 function officeLetGoAsidesJob(array $o = []): int
 {
@@ -1574,11 +1553,6 @@ function officeLetGoAsidesJob(array $o = []): int
     $click = officeAsidesClick($restore);
     $tries = officeAsidesTries($restore);
     $again = $tries !== null && $tries['click'] === ($click['id'] ?? null);      // what stayed at this let-go's first run
-    $asleep = $again || !empty($o['retry']) ? ($o['asleep'] ?? sleepingDisks()) : null;
-    $bases = $o['bases'] ?? officeUnraidBases();
-    if (!$again && $asleep !== null && array_filter($bases, fn (string $b): bool => baseAsleep($b, $asleep))) {
-        return $release();             // the round's retry before any run of this let-go: not while a disk sleeps
-    }
     $only = null;
     $expired = false;
     if ($again) {
@@ -1589,9 +1563,8 @@ function officeLetGoAsidesJob(array $o = []): int
         }
         $only = $expired ? [] : array_fill_keys(array_keys($due), true);
     }
-    $with = ['stop' => fn (): bool => (bool) $hired(), 'record' => $o['record'] ?? fn (array $e): bool => officeLetGoRecord($e), 'only' => $only, 'asleep' => $asleep,
-             'bases' => $bases];
-    $none = ['gone' => [], 'left' => [], 'unclear' => [], 'unnamed' => [], 'unknown' => [], 'held' => [], 'backups' => [], 'holds' => [], 'waiting' => [],
+    $with = ['stop' => fn (): bool => (bool) $hired(), 'record' => $o['record'] ?? fn (array $e): bool => officeLetGoRecord($e), 'only' => $only];
+    $none = ['gone' => [], 'left' => [], 'unclear' => [], 'unnamed' => [], 'unknown' => [], 'held' => [], 'backups' => [], 'holds' => [],
              'retry' => [], 'stopped' => false];
     // what he left beside what he brought back (1.99.8): only what his journals name, exactly so — only for a let-go clicked
     // under 1.99.8 or later; an older let-go's are named once and stay (as that version said)
@@ -1617,8 +1590,8 @@ function officeLetGoAsidesJob(array $o = []): int
         }
     }
     foreach ($items as $k => $t) {
-        if (!isset($next[$k]) && !in_array($k, $kept, true) && (!isset($only[$k]) || in_array($k, array_merge($a['waiting'], $r['waiting']), true))) {
-            $next[$k] = $t;            // not due today, or its disk asleep: as it was
+        if (!isset($next[$k]) && !in_array($k, $kept, true) && !isset($only[$k])) {
+            $next[$k] = $t;            // not due today: as it was
         }
     }
     if ($expired || ($first !== null && $now - $first >= LEFTOVER_LETGO_DAYS * 86400)) {
@@ -1651,7 +1624,7 @@ function officeLetGoAsidesJob(array $o = []): int
         } catch (Throwable $e) {
             $said[] = 'what stays not noted: ' . $e->getMessage();
         }
-        $said[] = 'his journals kept (they name what is tried again on another day, never on a sleeping disk — at most '
+        $said[] = 'his journals kept (they name what is tried again on another day — at most '
             . LEFTOVER_LETGO_TRIES . ' days): ' . $names(array_keys($next));
     } else {
         $gone = array_values(array_filter(letGoDataPaths('restore', $data), fn (string $p): bool => letGoRemove($p, [$data])));

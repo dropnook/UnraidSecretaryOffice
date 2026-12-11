@@ -281,8 +281,8 @@ const CARETAKER_LETGO_RETRY = 3600;      // s: whether Mr. Restori's set-asides 
  * a dataset zfs refused, a file that stayed, a pool zfs didn't answer for; or the job never started): his job started
  * again (officeAsidesLetGo(), lib/leftovers.php, `--retry`) — on his round, looked at every CARETAKER_LETGO_RETRY (1.99.8:
  * before, only at the agent's next start or the staff list's next change), started only when a retry is due
- * (officeAsidesRetryDue(): what stayed not tried today yet — once a day, at most LEFTOVER_LETGO_TRIES days —, never while
- * a disk it would look at sleeps). The first look an hour after the agent's start (the start's own sweep starts it then).
+ * (officeAsidesRetryDue(): what stayed not tried today yet — once a day, at most LEFTOVER_LETGO_TRIES days; a sleeping
+ * disk may wake, the owner: a let-go needs the disks). The first look an hour after the agent's start (the start's own sweep starts it then).
  * Its log line once a day at most while nothing changes: the day's first try speaks, the others ask the job to be quiet
  * (it still says what went). Nothing on a staff list not read cleanly. True when it started the job. $start (given again,
  * quiet), $staff, $data, $due: the tests'.

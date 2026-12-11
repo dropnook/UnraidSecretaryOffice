@@ -57914,16 +57914,12 @@ function testRemoveLeftovers(): void
     }
     same('leftovers: Unraid\'s own disks and pools — disks.ini\'s data disks, the pools of its configs (a member like cache2 isn\'t one)', ['disk1', 'disk3', 'cache', 'fast'],
         officeUnraidBases(['disks_ini' => "$tmp/disks.ini", 'pools_dir' => "$tmp/pools"]));
-    // only Mr. Restori's retry asks (1.99.8, the owner: a retry never looks at a sleeping disk); the first let-go and the remove may wake one
-    $lsrc = (string) preg_replace(['~/\*.*?\*/~s', '~(^|\s)//[^\n]*~'], ['', '$1'], (string) file_get_contents(OFFICE_DIR . '/agent/lib/leftovers.php'));  // code only (Unraid's PHP has no tokenizer)
-    foreach (['officeAsidesRetryDue', 'officeLetGoAsidesJob'] as $fn) {
-        $at = (int) strpos($lsrc, "\nfunction $fn(");
-        $end = strpos($lsrc, "\nfunction ", $at + 1);
-        $lsrc = substr($lsrc, 0, $at) . substr($lsrc, $end === false ? strlen($lsrc) : $end);
-    }
-    check('leftovers: the sweep, the holds and the storerooms never ask which disk sleeps (1.99.7, the owner: a let-go and the remove may wake one; '
-        . '1.99.8: only his retry asks)',
-        !str_contains($lsrc, 'sleepingDisks') && str_contains((string) file_get_contents(OFFICE_DIR . '/agent/lib/leftovers.php'), "\$asleep = \$again || !empty(\$o['retry']) ? (\$o['asleep'] ?? sleepingDisks()) : null;"));
+    $ct = (string) file_get_contents(OFFICE_DIR . '/agent/desks/caretaker.php');
+    $at = (int) strpos($ct, "\nfunction caretakerLetGoRetry(");
+    $ctRetry = substr($ct, $at, (strpos($ct, "\nfunction ", $at + 1) ?: strlen($ct)) - $at);
+    check('leftovers: the let-go, its retry, the sweep, the holds and the storerooms never ask which disk sleeps (1.99.7, the owner: a let-go and '
+        . 'the remove may wake one; 1.99.8: its retry too)',
+        $ctRetry !== '' && !preg_match('/sleepingDisks|baseAsleep/', (string) file_get_contents(OFFICE_DIR . '/agent/lib/leftovers.php') . $ctRetry));
     $src = (string) file_get_contents(OFFICE_DIR . '/agent/agent.php');
     check('leftovers: `job remove-leftovers` runs them, 3 without the data folder', str_contains($src, "=== 'remove-leftovers'") && str_contains($src, 'is_dir(DATA_DIR) ? officeRemoveLeftoversJob() : 3'));
     hardeningRm($tmp);
@@ -58643,10 +58639,10 @@ function testAsidesRetry(): void
     $day = strtotime('2026-12-11 10:00:00');              // one try a day (testAsidesRetryEnds)
     officeLetGoAsidesJob(['quiet' => true, 'now' => $day] + $o);
     $quiet = count($lines);
-    officeLetGoAsidesJob(['now' => $day + 86400, 'asleep' => []] + $o);
+    officeLetGoAsidesJob(['now' => $day + 86400] + $o);
     $loud = count($lines);
     unlink("$tmp/refuse");
-    officeLetGoAsidesJob(['quiet' => true, 'now' => $day + 2 * 86400, 'asleep' => []] + $o);
+    officeLetGoAsidesJob(['quiet' => true, 'now' => $day + 2 * 86400] + $o);
     same('asides retry: the job — quiet and nothing went: no line; asked to speak: its line; quiet but it went: its line, his journals gone',
         [0, 1, 2, false], [$quiet, $loud, count($lines), file_exists("$data/restore")]);
     check('asides retry: … the job takes «quiet» and «retry» from its arguments', str_contains((string) file_get_contents(OFFICE_DIR . '/agent/desks/restore.php'),
@@ -58896,7 +58892,7 @@ function testRestoreAsidesLetGoOlder(): void
 /**
  * The retry of his let-go ends (the interaction review, 2): a dataset with a held snapshot (Ms. Snapshotini's «Keep») is
  * kept at once — no destroy tried, named once, his journals go; anything else that couldn't go is tried on at most 3 days
- * (once a day, never on a sleeping disk or pool — skipped, another day) and not after 7, then kept, named once, and the
+ * (once a day; a sleeping disk may wake — the owner) and not after 7, then kept, named once, and the
  * job ends for good
  */
 function testAsidesRetryEnds(): void
@@ -58946,28 +58942,24 @@ function testAsidesRetryEnds(): void
          str_contains(implode("\n", $lines), "kept: a snapshot of it is held (zfs hold) — cache/appdata/kept.aside-$T")]);
     hardeningRm("$mnt/cache/appdata/kept.aside-$T");
 
-    // another failure: day 1 tried; again that day — not; day 2 the pool asleep — not looked at; day 2 awake, day 3 — kept, ended
+    // another failure: day 1 tried; again that day — not; day 2 tried again; day 3 — the last try, kept, ended
     $plant('busy');
     $lines = [];
     officeLetGoAsidesJob(['now' => $day] + $o);
     $d1 = [$destroys(), officeAsidesTries("$data/restore")['items'] ?? null];
-    officeLetGoAsidesJob(['now' => $day + 3600, 'asleep' => []] + $o);
+    officeLetGoAsidesJob(['now' => $day + 3600] + $o);
     $d1b = $calls;
     $calls = [];
-    $due = [officeAsidesRetryDue("$data/restore", $day + 3600, [], ['cache']), officeAsidesRetryDue("$data/restore", $day + 86400, [], ['cache'])];
-    officeLetGoAsidesJob(['now' => $day + 86400, 'asleep' => ['cache' => true]] + $o);
-    $asleep = [$calls, officeAsidesTries("$data/restore")['items'] ?? null];
-    $calls = [];
-    officeLetGoAsidesJob(['now' => $day + 86400 + 7200, 'asleep' => ['cache' => false]] + $o);
+    $due = [officeAsidesRetryDue("$data/restore", $day + 3600), officeAsidesRetryDue("$data/restore", $day + 86400)];
+    officeLetGoAsidesJob(['now' => $day + 86400] + $o);
     $d2 = [$destroys(), is_file("$data/restore/$T-ab12/journal.json")];
-    officeLetGoAsidesJob(['now' => $day + 2 * 86400, 'asleep' => []] + $o);
+    officeLetGoAsidesJob(['now' => $day + 2 * 86400] + $o);
     $d3 = [$destroys(), file_exists("$data/restore"), is_dir("$mnt/cache/appdata/busy.aside-$T")];
     $l = implode("\n", $lines);
     $key = "$mnt/cache/appdata/busy.aside-$T";          // what his journal names
     same('asides retry ends: day 1 — tried, noted once', [["destroy -r cache/appdata/busy.aside-$T"], [$key => ['n' => 1, 'day' => '20261211']]], $d1);
     same('asides retry ends: … the same day again — nothing (not even a look); a retry due only the next day', [[], [false, true]], [$d1b, $due]);
-    same('asides retry ends: … day 2, its pool asleep — not looked at, nothing counted', [[], [$key => ['n' => 1, 'day' => '20261211']]], $asleep);
-    same('asides retry ends: … day 2 awake — tried again, his journals kept', [["destroy -r cache/appdata/busy.aside-$T"], true], $d2);
+    same('asides retry ends: … day 2 — tried again, his journals kept', [["destroy -r cache/appdata/busy.aside-$T"], true], $d2);
     same('asides retry ends: … day 3 — the last try, then kept for good: his journals gone, the job ends', [["destroy -r cache/appdata/busy.aside-$T"], false, true], $d3);
     check('asides retry ends: … named once as kept', substr_count($l, "kept for good, no more tries: $key") === 1, $l);
 
@@ -58976,12 +58968,11 @@ function testAsidesRetryEnds(): void
     $calls = [];
     writeAtomic("$data/restore/letgo-tries.json", jsonEncode(['v' => 1, 'click' => officeAsidesClick("$data/restore")['id'] ?? null, 'first' => $day - 8 * 86400,
         'items' => ["$mnt/cache/appdata/busy.aside-$T" => ['n' => 1, 'day' => date('Ymd', $day - 86400)]]]), 0600);
-    officeLetGoAsidesJob(['now' => $day, 'asleep' => []] + $o);
+    officeLetGoAsidesJob(['now' => $day] + $o);
     same('asides retry ends: 7 days after the first failed try — kept, no try, his journals gone', [[], false], [$destroys(), file_exists("$data/restore")]);
-    // the round's retry before any try is noted: only while no disk sleeps
+    // the round's retry before any try is noted: due (never asks which disk sleeps — the owner: a let-go may wake one)
     $plant('busy');
-    same('asides retry ends: no try noted yet — due only while no disk or pool sleeps', [true, false],
-        [officeAsidesRetryDue("$data/restore", $day, [], ['cache', 'disk1']), officeAsidesRetryDue("$data/restore", $day, ['disk1' => true], ['cache', 'disk1'])]);
+    check('asides retry ends: no try noted yet — due', officeAsidesRetryDue("$data/restore", $day));
     hardeningRm($tmp);
 }
 
