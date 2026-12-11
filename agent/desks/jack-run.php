@@ -37,6 +37,9 @@ if (!interface_exists('JackPlanHost', false)) {        // on its own (the run's 
 if (!function_exists('diskAsleep')) {
     require_once dirname(__DIR__) . '/lib/mounts.php';     // diskAsleep(): the one rule for a sleeping disk
 }
+if (!function_exists('officeLeftoverSame')) {
+    require_once dirname(__DIR__) . '/lib/leftovers.php';  // officeLeftoverSame(): a leftover's bytes read side by side with its original's
+}
 
 const JACK_RUN_SOURCE = '7.4.0 (2026-10-15)';   // the MediaCache this was ported from (its __version__)
 const JACK_RUN_THEME = 'theme.mp3';
@@ -83,6 +86,28 @@ const JACK_RUN_LEVELS = ['DEBUG' => 10, 'INFO' => 20, 'WARNING' => 30, 'ERROR' =
 function jackRunCopyTmp(string $dst): string
 {
     return jpJoin(jpPyParent($dst), JACK_PLAN_COPY_TMP . substr(sha1(basename($dst)), 0, 12));
+}
+
+/** USO (1.99.8): what a run spends at most on reading leftover copies side by side with their originals (tmpBeside()), s */
+const JACK_RUN_TMP_BUDGET = 900;
+
+/**
+ * USO (1.99.8): the real name a fill's copy under its temporary name ($tmp: jackRunCopyTmp()'s, or rsync's own `.<that>.XXXXXX`) stands
+ * for — the file in the same folder whose name gives that temporary name; null: none lies there (or $tmp is no such name)
+ */
+function jackRunTmpReal(string $tmp): ?string
+{
+    $n = basename($tmp);
+    if (!preg_match('/^\.?' . preg_quote(JACK_PLAN_COPY_TMP, '/') . '([0-9a-f]{12})(?:\.[A-Za-z0-9]{6})?$/D', $n, $m)) {
+        return null;
+    }
+    $dir = dirname($tmp);
+    foreach (@scandir($dir, SCANDIR_SORT_NONE) ?: [] as $name) {
+        if ($name !== '.' && $name !== '..' && !jackPlanCopyTmp($name) && substr(sha1($name), 0, 12) === $m[1]) {
+            return "$dir/$name";
+        }
+    }
+    return null;
 }
 
 /** vanished(): rsync's temporary file was deleted in the target before its rename (code 23) */
@@ -1928,6 +1953,11 @@ final class JackRunner
     /** @var array<string, string> "r<rel>" => where a copy lies that stayed on the pool though it was not confirmed or something changed (the live fetch lists it) */
     private array $leftThere = [];
 
+    /** @var array<string, true> USO (1.99.8): the copies under a temporary name this run looked at (tmpBeside()), and its time for reading them */
+    private array $tmpSeen = [];
+
+    private ?int $tmpUntil = null;
+
     /** @param ?JackPlanHost $tape the tests' recorded answers (or null: the live servers) */
     public function __construct(public array $cfg, public string $mode, public array $env, public JackRunPaths $paths, public JackRunLog $log,
                                 ?JackPlanHost $tape = null, public ?array $userFilter = null, public bool $showFiles = true,
@@ -2333,6 +2363,85 @@ final class JackRunner
     }
 
     /**
+     * USO (1.99.8, the real lab on Tower): a fill's copy left under its temporary name ($tmp) in the folder where its real name ($real)
+     * lies — a hard kill before its rename, then carried to an array disk by a mover (Unraid's own Move button too, which nobody can
+     * stop), or its temporary name left beside the real one (claimName()). It goes only when it holds nothing the real file doesn't: the
+     * same file (a hard link), or its bytes the start of the real file's, read side by side (officeLeftoverSame(); at most
+     * JACK_RUN_TMP_BUDGET s a run). Otherwise it stays and is said: it may be the only copy of something. Only in a real run, only a plain
+     * file (never a link), each once a run. True: it is gone
+     */
+    public function tmpBeside(string $tmp, string $real): bool
+    {
+        if (!$this->runMode || isset($this->tmpSeen[$tmp])) {
+            return false;
+        }
+        $this->tmpSeen[$tmp] = true;
+        clearstatcache(true, $tmp);
+        clearstatcache(true, $real);
+        $t = @lstat($tmp);
+        if ($t === false || ($t['mode'] & 0170000) !== 0100000) {
+            return false;
+        }
+        $r = @lstat($real);
+        if ($r === false || ($r['mode'] & 0170000) !== 0100000) {
+            $this->log->warning("Kopie unter vorläufigem Namen, ihr Original liegt nicht daneben – sie bleibt (vielleicht die einzige Kopie): $tmp");
+            return false;
+        }
+        $same = $t['dev'] === $r['dev'] && $t['ino'] === $r['ino'];
+        if (!$same && $t['size'] <= $r['size']) {
+            $this->tmpUntil ??= hrtime(true) + JACK_RUN_TMP_BUDGET * 1_000_000_000;
+            $same = officeLeftoverSame($tmp, $real, $this->tmpUntil);
+            if ($same === null) {
+                $this->log->warning("Kopie unter vorläufigem Namen nicht mit ihrem Original verglichen (keine Zeit mehr oder nicht lesbar) – sie bleibt: $tmp");
+                return false;
+            }
+        }
+        if (!$same) {
+            $this->log->warning("Kopie unter vorläufigem Namen ist nicht dieselbe wie ihr Original daneben – beide bleiben: $tmp");
+            return false;
+        }
+        if (!@unlink($tmp)) {
+            $this->log->warning("Rest einer Kopie unter vorläufigem Namen liess sich nicht entfernen: $tmp");
+            return false;
+        }
+        $this->log->info("Rest einer Kopie unter vorläufigem Namen entfernt (nichts darin, was ihr Original daneben nicht hat): $tmp");
+        return true;
+    }
+
+    /**
+     * USO (1.99.8): the copies under a temporary name the plan's listings passed over ($loc->tmps) and those on his list — each with its
+     * real name beside it goes by tmpBeside()'s rule; one without stays and, with $say (after the fill: a fill of its file removes one
+     * on the pool first, copyStart()), is named — it may be the only copy. Real run only
+     *
+     * @param list<string> $listed
+     */
+    public function tmpsLook(JackPlanLocations $loc, array $listed, bool $say): void
+    {
+        if (!$this->runMode) {
+            return;
+        }
+        foreach (array_merge(array_map('strval', array_keys($loc->tmps)), $listed) as $tmp) {
+            $tmp = jpNorm($tmp);
+            if (isset($this->tmpSeen[$tmp]) || !jackPlanCopyTmp($tmp)) {
+                continue;
+            }
+            $real = jackRunTmpReal($tmp);
+            if ($real !== null) {
+                $this->tmpBeside($tmp, $real);
+                continue;
+            }
+            if (!$say) {
+                continue;
+            }
+            $this->tmpSeen[$tmp] = true;
+            clearstatcache(true, $tmp);
+            if (is_file($tmp) && !is_link($tmp)) {
+                $this->log->warning("Kopie unter vorläufigem Namen, ihr Original liegt nicht daneben – sie bleibt (vielleicht die einzige Kopie): $tmp");
+            }
+        }
+    }
+
+    /**
      * After Unraid's move binary: shfs copies to <rel>.partial, renames it and removes the source itself, without any fsync
      * (custommover_run.sh «sync») — the moved file is synced on its destination as soon as its source is seen gone. What stays
      * open: the time from shfs's removal to the end of this sync (the look every 2 s, then the sync itself); Unraid's own mover
@@ -2644,6 +2753,9 @@ final class JackRunner
         }
         $this->progress->planBack(count($candidates), $toArray);
         $this->progress->phase('back');
+        foreach ($candidates as $p) {       // USO (1.99.8): a copy under its temporary name beside a file that goes back (claimName() left it)
+            $this->tmpBeside(jackRunCopyTmp(jpNorm($p)), jpNorm($p));
+        }
         if ($this->halt()) {
             foreach ($candidates as $p) {
                 $protected["p$p"] = $p;
@@ -3260,6 +3372,9 @@ final class JackRunner
         } elseif (!isset($c['named'])) {
             return $this->copyName($loc, $c, $count);
         } else {
+            // USO (1.99.8): a copy of this file a mover carried beside its source under the temporary name (a run killed before the
+            // rename) — gone while the source it holds nothing more than is still there
+            $this->tmpBeside(jackRunCopyTmp($src), $src);
             if (!@unlink($src)) {
                 $this->log->error("Quelle konnte nicht gelöscht werden (Datei liegt jetzt doppelt!): $src");
                 $this->failed('fill', $f->rel);
@@ -3589,6 +3704,9 @@ final class JackRunner
         [$playing, $sessionsLive] = $this->playingNow($d['playing'], $d['sessions_ok']);
         $cleanup = $this->stillMayGoBack($loc, $d['cleanup'], $d['cleanup_sizes'], $protected, $playing);
         $decided['sessions_live'] = $sessionsLive;
+        // USO (1.99.8): copies under a temporary name the plan passed over or his list holds — gone where their real name lies beside
+        // them and they hold nothing more, the others named
+        $this->tmpsLook($loc, array_values(array_filter(array_map('strval', $d['list']), 'jackPlanCopyTmp')), false);
         try {
             if (!$incomplete) {
                 $this->cleanup($loc, $cleanup, array_sum(array_map(fn (string $p): int => (int) @filesize($p), $cleanup)), $d['cleanup_sizes'], $protected, $d['back_why']);
@@ -3611,6 +3729,7 @@ final class JackRunner
                 $this->progress->phase('fill');
                 $fill = $this->fill($loc, $files, $playing);
             }
+            $this->tmpsLook($loc, [], true);   // those the fill's listings passed over too; the ones still without their real name named
         } catch (Throwable $e) {
             // beyond Python (whose list then holds only what it got to): an error midway keeps every entry still on the pool listed
             foreach ($d['list'] as $p) {
@@ -4158,7 +4277,11 @@ final class JackRunner
     {
         $listed = [];
         $bad = 0;
+        clearstatcache();
         foreach ($paths as $p) {
+            if (jackPlanCopyTmp((string) $p) && !file_exists(jpNorm((string) $p))) {
+                continue;               // USO (1.99.8): a copy under a temporary name that went this run (tmpBeside()) leaves the list
+            }
             if (mb_check_encoding((string) $p, 'UTF-8')) {
                 $listed[(string) $p] = true;
             } else {

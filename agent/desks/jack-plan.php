@@ -1789,6 +1789,12 @@ final class JackPlanLocations
 
     private array $libraryRoots = [];
 
+    /**
+     * @var array<string, true> USO (1.99.8): a fill's copy under its temporary name (jackPlanCopyTmp()) a listing passed over — the path
+     * as listed (the pool, or the array view a fill reads): the real run looks whether its real name lies beside it (JackRunner::tmpsLook())
+     */
+    public array $tmps = [];
+
     /** @param list<array{string, string}> $mappings [docker, host] */
     public function __construct(array $cfg, private array $mappings, private array $skip = [])
     {
@@ -1884,7 +1890,12 @@ final class JackPlanLocations
                 continue;
             }
             foreach ($recursive ? self::walk($base) : self::entries($base, true) as $f) {
-                if (is_file($f) && !jackPlanCopyTmp($f)) {
+                if (!is_file($f)) {
+                    continue;
+                }
+                if (jackPlanCopyTmp($f)) {
+                    $this->tmps[$f] = true;
+                } else {
                     $found[(string) jpRelative($f, $root)] = true;
                 }
             }

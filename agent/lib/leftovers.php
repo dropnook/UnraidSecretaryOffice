@@ -23,6 +23,10 @@ declare(strict_types=1);
  *                (Smart Mover's office_partial_leftovers(), the same place) and the partial is the start of it, byte for byte
  *   rsync        `.<name>.XXXXXX` on Jack Streamer's pool: rsync's temporary file of a fill — only while `<name>` is still
  *                on an array disk (its source) and the temporary file is the start of it, byte for byte
+ *   jack-copy    `.uso-jack-copy-<hex>` (or rsync's `..uso-jack-copy-<hex>.XXXXXX`) on any disk or pool of the share: Jack
+ *                Streamer's fill copy under its temporary name (1.99.8; a mover may have carried it to an array disk) — only
+ *                while its real name lies beside it (the name whose hash it carries, in the same folder) and the copy is the
+ *                start of that file, byte for byte (all of it: the same file). Without its real name beside it: unclear
  *   duplicate    a file on Jack Streamer's pool that is also on an array disk under the same path, same size, same mtime
  *                (rsync -a keeps it) and the same bytes: a fill killed after the copy and before the source went — the
  *                pool's copy goes, the array's original stays (what his own dropCopy() does)
@@ -42,6 +46,7 @@ declare(strict_types=1);
  */
 
 const LEFTOVER_GATHER  = '.uso-gather-copy';
+const LEFTOVER_JACK_COPY = '/^\.?\.uso-jack-copy-([0-9a-f]{12})(?:\.[A-Za-z0-9]{6})?$/D';   // Jack Streamer's fill copy (jackRunCopyTmp()), rsync's of one
 const LEFTOVER_QUIET   = 600;
 const LEFTOVER_BUDGET  = 120;
 const LEFTOVER_NAMED   = 20;       // unclear ones named at most (the rest counted)
@@ -211,6 +216,20 @@ function officeRemoveLeftovers(array $shares, array $o = []): array
                     $kind = null;
                     if ($name === LEFTOVER_GATHER) {
                         $why = 'gather';
+                    } elseif (preg_match(LEFTOVER_JACK_COPY, $name, $m)) {
+                        // its real name: the name in the same folder whose hash it carries — never another copy of that kind
+                        $kind = 'jack-copy';
+                        foreach (@scandir(dirname($p), SCANDIR_SORT_NONE) ?: [] as $n) {
+                            if (!preg_match(LEFTOVER_JACK_COPY, (string) $n) && substr(sha1((string) $n), 0, 12) === $m[1]
+                                && ($sn = $plain(dirname($p) . "/$n")) !== null) {
+                                $orig = [dirname($p) . "/$n", $sn];
+                                break;
+                            }
+                        }
+                        if ($orig === null) {
+                            $unclear($p);       // not proven: its real name not beside it (maybe the only copy)
+                            continue;
+                        }
                     } elseif (str_ends_with($name, '.partial') && strlen($name) > 8) {
                         [$kind, $orig] = ['partial', $elsewhere(substr($rel, 0, -8), $roots)];
                         if ($orig === null) {
