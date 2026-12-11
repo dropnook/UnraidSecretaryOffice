@@ -1299,8 +1299,8 @@ function officeRemoveAsides(array $o = []): array
                 break;
             }
             $record !== null && $record(['do' => 'destroyed', 'ds' => $u['ds'], 'snaps' => $snaps['snaps'], 'bytes' => $snaps['bytes']]);
-            [$e] = $zfs(['destroy', '-r', $u['ds']]);
-            $out[$e === 0 ? 'gone' : 'left'][] = $u['ds'];
+            [$e, , $err] = $zfs(['destroy', '-r', $u['ds']]) + [2 => ''];
+            $out[$e === 0 ? 'gone' : 'left'][] = $u['ds'] . ($e === 0 ? '' : ' (zfs: ' . mb_substr(trim((string) $err), 0, 200) . ')');
             if ($e === 0) {
                 clearstatcache(true, $all[$u['ds']]);
                 @rmdir($all[$u['ds']]);            // the empty folder ZFS may leave at its mountpoint
