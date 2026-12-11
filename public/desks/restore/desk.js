@@ -696,6 +696,8 @@ function rowChips(meta, x, extraPackage, extraData) {
   const own = (x.kopia || []).some((s) => s.covers === 'all');
   const pkg = chipGroup(T('chip.label_package'), [
     chip(T('chip.package', { when: date(x.time) }), x.stale ? 'warn' : '', T(x.stale ? 'chip.stale_hint' : 'chip.package_hint', { path: x.path, when: date(x.time) })),
+    // 1.99.8: from what Mr. Backupsy's first backup here found and moved aside whole (found-…), not one of his
+    x.found ? chip(T('chip.found'), 'quiet', T('chip.found_hint', { path: x.path })) : null,
     ...extraPackage,
     own ? null : kopiaChip(x.kopia, ['package']),
   ]);
@@ -1108,7 +1110,9 @@ function earlierPart(kind, p) {
       main.appendChild(el('div', 'row-name text', T('earlier.from', { when: date(x.run_time) })));
       const meta = el('div', 'row-meta');
       if (x.kopia) meta.appendChild(chip(T('earlier.kopia_chip'), 'ok', T('earlier.kopia_got_hint', { path: x.path })));
-      meta.appendChild(el('span', '', T(x.kopia ? 'earlier.kopia_snap' : 'earlier.snap', { when: date(x.time) })));
+      // 1.99.8: a package of what Mr. Backupsy's first backup here found and moved aside (found-…) - no snapshot
+      if (x.found) meta.appendChild(chip(T('chip.found'), 'quiet', T('chip.found_hint', { path: x.path })));
+      else meta.appendChild(el('span', '', T(x.kopia ? 'earlier.kopia_snap' : 'earlier.snap', { when: date(x.time) })));
       const dbs = [...x.dumps, ...(x.sqlite || [])];
       if (dbs.length) meta.appendChild(el('span', '', dbs.map((d) => `${d.file.split('/').pop()} (${fmt.size(d.bytes)}, ${date(d.time)})`).join(', ')));
       meta.appendChild(copyCode(x.path));

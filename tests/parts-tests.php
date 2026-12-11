@@ -1076,12 +1076,8 @@ const fmt = { date: (t) => 'd' + Math.floor(t / 100) };
 const block = (a) => { const i = src.indexOf(a); if (i < 0) throw new Error('not found: ' + a); const j = a.includes('partLast') ? src.indexOf('\n};\n', i) + 4 : src.indexOf(';\n', i) + 2; return src.slice(i, j).replace('const ', 'var '); };
 let state = { parts_held: [{ key: 'base:hazel', why: 'gone', name: 'hazel', accept: true, sources: ['two', 'web'], rows: ['share:two', 'app:web'] }] };
 const T = (k, p) => k + (p ? ' ' + JSON.stringify(p) : '');
-eval(cut('function kopiaTruth(') + line('const partsHeld =').replace('const ', 'var ') + block('const partText =') + block('const partLast =') + block('const partsMissed =') + cut('function levelTruth(') + 'globalThis.lt = levelTruth;');
-const t = { runs: 1, cleared: 0, held: false, noSnaps: new Set(), parts: new Set(partsHeld().flatMap((h) => h.rows || [])) };
+eval(line('const partsHeld =').replace('const ', 'var ') + block('const partText =') + block('const partLast =') + block('const partsMissed ='));
 const out = [partText(partsHeld()[0])];
-for (const [share, row] of [['two'], ['docs'], ['docs', 'app:web'], ['docs', 'app:other']]) {
-  try { out.push(lt('offsite', t, share, { ok: true, good: 9 }, row).why.includes('part_missing')); } catch (e) { out.push(String(e)); }
-}
 const run = { warning_items: [{ code: 'part_gone', params: { key: 'base:hazel', part: 'hazel' } }, { code: 'part_locked', params: { key: 'ds:1', part: 'maple/x' } }, { code: 'source_now_empty', params: { sources: 'y' } }, null] };
 out.push([partsMissed(run, true), partsMissed(run, false)], [partLast({ good: [510, 520] }), partLast({ good: [110, 520] }), partLast({ good: null }), partLast({})]);
 state = {}; out.push(partsHeld().length);
@@ -1095,10 +1091,16 @@ JS);
             [[true, false], [true, false], [false, false], [false, false], [false, false], [false, false]], is_array($copy) ? array_pop($copy) : null, $o . $e);
         same('parts page (1.99.6): a dataset with another on top - «is the one on top meant…» where the button is', [true, false], is_array($copy) ? array_pop($copy) : null, $o . $e);
         $o = json_encode($copy);
-        same('parts page: the sentence with part and sources; the reason at the share\'s, the app\'s row, at no other; an older agent: none',
-            ['warn_code.part_gone {"sources":"two, web","part":"hazel"}', true, false, true, false, [['hazel'], ['maple/x']],
+        same('parts page: the sentence with part and sources; an older agent: none',
+            ['warn_code.part_gone {"sources":"two, web","part":"hazel"}', [['hazel'], ['maple/x']],
              ['parts.last {"when":"d5"}', 'parts.last_between {"from":"d1","to":"d5"}', '', ''], 0], json_decode(trim($o), true), $o . $e);
     }
+    // the reason at the share's row and the app's, at no other — the agent's since 1.99.8 (F2: backupProtectionTruth())
+    $t = ['runs' => 1, 'cleared' => null, 'no_snaps' => [], 'partner' => [], 'parts' => ['share:two' => true, 'app:web' => true], 'unheld' => [],
+          'kopia' => ['held' => false, 'good' => ['two' => 9, 'docs' => 9], 'last' => [], 'gone' => false, 'stuck' => null, 'away' => null]];
+    same('parts page: the reason at the share\'s, the app\'s row, at no other',
+        [true, false, true, false], array_map(fn ($c) => in_array('part_missing', backupProtectionTruth('offsite', ['share' => $c[0], 'rel' => '', 'source' => $c[0]], [], $t, $c[1] ?? null)['why'], true),
+            [['two'], ['docs'], ['docs', 'app:web'], ['docs', 'app:other']]));
     $js = (string) file_get_contents(OFFICE_WEB . '/desks/backup/desk.js');
     check('parts page: the click asks first (Cancel focused) and posts the key; said once', str_contains($js, "Office.api.post(`\${ID}.part_accept`, { key })")
         && str_contains($js, "ok = button(T('parts.accept'), 'small plain', () => partAccept(h.key));") && str_contains($js, "w.code.startsWith('part_') && w.params && w.params.key) return '';")
@@ -1229,8 +1231,6 @@ out.undo = dlg; out.posts = posts; out.toasts = toasts;
 callout([k('a', 1), k('b', 2, true), { ...u('docs', 'z'), key: key(4), accepted: true }]);
 const det = b.protectionDetail({ name: 'two', mode: 'snapshot', method: 'auto', fs: [], excluded: [], ignores: [] }, true).kids[0].kids;
 out.detail = det.map((x, i) => (x.tag === 'dt' && x.text === 'pd.unheld' ? det[i + 1].kids.filter((y) => y && y.tag).map((y) => y.text || y.kids.filter((z) => z.tag).map((z) => z.text).join()) : null)).filter(Boolean);
-const t = { runs: 1, cleared: null, held: false, noSnaps: new Set(), parts: new Set(['app:web']), unheld: [u('two', 'web/cache')] };
-out.row = b.heldPartly(b.levelTruth('offsite', t, 'two', { ok: true, good: 9 }, 'app:web'), t, ['two/web']);
 console.log(JSON.stringify(out));
 })().catch((e) => { console.log(String(e && e.stack)); });
 JS);
@@ -1257,7 +1257,11 @@ JS);
          ['unheld.accepted {"names":"VM Debian (two/a)"}', 'unheld.accepted {"names":"two/c"}', 'unheld.undone {"names":"two/b"}'], null], [$r['posts'] ?? null, $r['toasts'] ?? null, $r['undo'] ?? null], $o . $e);
     same('parts unheld page: the share\'s details say both «not in the backup» - with the click, or why there is no warning and the way back',
         [['a', 'pd.unheld_hint', 'parts.accept'], ['b', 'pd.unheld_ok', 'unheld.undo']], $r['detail'] ?? null, $o . $e);
-    same('parts unheld page: an app that is both - held and «not all of it», its level stays', ['offsite', ['part_missing', 'held_partly']], [$r['row']['level'] ?? null, $r['row']['why'] ?? null]);
+    // the rows' reasons are the agent's since 1.99.8 (F2: backupProtectionTruth(), the one place)
+    $t = ['runs' => 1, 'cleared' => null, 'no_snaps' => [], 'partner' => [], 'parts' => ['app:web' => true], 'unheld' => [['share' => 'two', 'path' => 'web/cache']],
+          'kopia' => ['held' => false, 'good' => ['two' => 9], 'last' => [], 'gone' => false, 'stuck' => null, 'away' => null]];
+    $row = backupProtectionTruth('offsite', ['share' => 'two', 'rel' => 'web', 'source' => 'two'], [], $t, 'app:web');
+    same('parts unheld page: an app that is both - held and «not all of it», its level stays (the agent\'s row)', ['offsite', ['part_missing', 'held_partly']], [$row['level'], $row['why']]);
     exec('rm -rf ' . escapeshellarg($tmp));
 }
 

@@ -1139,7 +1139,7 @@ function rsPlace(array $settings, array &$ctx): array
     }
     $out['places'] = rsLocate($base, $ctx);
     $out['asleep'] = (bool) array_filter($out['places'], fn ($p) => $p['asleep']);
-    $out['found'] = !$out['asleep'] && (is_dir("$base/apps") || is_dir("$base/vms") || is_file("$base/server/run.json"));
+    $out['found'] = !$out['asleep'] && (is_dir("$base/apps") || is_dir("$base/vms") || is_file("$base/server/run.json") || backupFoundSets($base) !== []);
     return rsPlacePulled($out);
 }
 
@@ -1338,13 +1338,40 @@ function rsVmDisksGo(array $packages, string $name, array $folders, array $rules
  * containers with the folders they bind, files, dumps with the credentials' variable names,
  * templates, compose files; per VM its XML, NVRAM, TPM state and disks. Cached by mtimes.
  */
-function rsPackages(string $base): array
+function rsPackages(string $base, bool $found = false): array
 {
     static $cache = [];
-    $stamp = implode(':', array_map(fn ($p) => (int) @filemtime("$base/$p"), ['', 'apps', 'vms', 'server', 'server/run.json', 'flash']));
-    if (($cache[$base][0] ?? null) === $stamp) {
-        return $cache[$base][1];
+    $sets = $found ? backupFoundSets($base) : [];
+    $stamp = implode(':', array_map(fn ($p) => (int) @filemtime("$base/$p"), ['', 'apps', 'vms', 'server', 'server/run.json', 'flash',
+        ...array_merge(...array_map(fn ($n) => [$n, "$n/apps", "$n/vms", "$n/server/run.json"], $sets))])) . '|' . implode(',', $sets);
+    if (($cache["$base|$found"][0] ?? null) === $stamp) {
+        return $cache["$base|$found"][1];
     }
+    $out = rsPackagesRead($base);
+    // 1.99.8 (F1): what Mr. Backupsy's first run here found and moved aside whole (found-<day>/) - offered beside his own: an
+    // app or VM that has no package of his here comes from the newest set that holds it (`found`: the set's name); the
+    // same app's or VM's in a set is an earlier version (rsVersionList()). The sets' server/ and flash/ stay where they
+    // are (the flash's «Download…» hands out only the place's own archive)
+    foreach ($sets as $n) {
+        $f = rsPackagesRead("$base/$n");
+        foreach (['apps', 'vms'] as $sub) {
+            $have = array_column($out[$sub], 'id');
+            foreach ($f[$sub] as $p) {
+                if (!in_array($p['id'], $have, true)) {
+                    $out[$sub][] = $p + ['found' => $n];
+                }
+            }
+        }
+    }
+    usort($out['apps'], fn ($a, $b) => strnatcasecmp($a['name'], $b['name']));
+    usort($out['vms'], fn ($a, $b) => strnatcasecmp($a['name'], $b['name']));
+    $cache = ["$base|$found" => [$stamp, $out]];
+    return $out;
+}
+
+/** The packages in one folder of the engine's shape (apps/, vms/, server/, flash/) — rsPackages() */
+function rsPackagesRead(string $base): array
+{
     $server = readJson("$base/server/run.json");
     $last = is_string($server['run'] ?? null) ? $server['run'] : '';
     $out = ['run' => $last ?: null, 'time' => rsRunTime($last), 'apps' => [], 'vms' => [], 'server' => null, 'flash' => null];
@@ -1362,8 +1389,6 @@ function rsPackages(string $base): array
             $out[$sub][] = $p;
         }
     }
-    usort($out['apps'], fn ($a, $b) => strnatcasecmp($a['name'], $b['name']));
-    usort($out['vms'], fn ($a, $b) => strnatcasecmp($a['name'], $b['name']));
     if ($server) {
         $files = rsFiles($server);
         $lv = array_values(array_filter($files, fn ($f) => $f['path'] === 'libvirt.tar.gz'))[0] ?? null;
@@ -1386,7 +1411,6 @@ function rsPackages(string $base): array
         $out['flash'] = ['path' => "$base/flash/flash.tar.gz", 'time' => $f['time'] ?? rsRunTime((string) ($flash['run'] ?? '')),
                          'bytes' => (int) @filesize("$base/flash/flash.tar.gz")];
     }
-    $cache = [$base => [$stamp, $out]];
     return $out;
 }
 
@@ -1825,7 +1849,7 @@ function rsScan(): array
         }
         return rsWrite($state);
     }
-    $pk = $place['found'] ? rsPackages($place['base']) : null;
+    $pk = $place['found'] ? rsPackages($place['base'], true) : null;
     $ctx['old_shares'] = $pk['server']['shares'] ?? null;
     $kopiaLast = rsKopiaLast();
     $known = houseContainersKnown();          // null: Docker didn't answer — an app is «unknown», never «gone» (T12)
@@ -1950,27 +1974,7 @@ function rsPackageProtection(string $path, bool $ownKopia, ?array $settings = nu
  */
 function rsPackageProtectionInfo(string $path, ?string $own, ?array $settings = null, ?array $truth = null): array
 {
-    $info = backupProtectionInfo($path, $settings, null, $truth);
-    if ($own === null || $info['set'] === null) {
-        return $info;
-    }
-    $truth ??= $settings === null ? backupTruth() : null;
-    $info['set'] = 'offsite';
-    $info['why'] = array_values(array_filter($info['why'], fn ($w) => !str_starts_with($w, 'kopia_')));
-    $info['since'] = null;
-    if ($truth === null || !$truth['runs']) {
-        $info['level'] = $truth === null ? 'offsite' : $info['level'];
-        return $info;
-    }
-    $k = backupKopiaTruth($truth, $own);
-    if ($k['why'] !== null) {
-        $info['why'][] = $k['why'];
-    }
-    $info['since'] = $k['since'];
-    if ($k['offsite']) {
-        $info['level'] = 'offsite';
-    }
-    return $info;
+    return backupPackageProtectionInfo($path, $own, $settings, $truth);       // office 1.99.8: one place, Mr. Backupsy's app rows too
 }
 
 /** Does a folder of an app or VM lie in a ZFS dataset of its own on every place it has (rsLocate())? */
@@ -2058,23 +2062,32 @@ function rsVersions(string $kind, string $id): array
     if ($place['asleep']) {
         throw new Problem('restore_place_asleep');
     }
-    $list = $place['found'] ? rsPackages($place['base'])[$kind . 's'] : [];
+    $list = $place['found'] ? rsPackages($place['base'], true)[$kind . 's'] : [];
     $current = array_values(array_filter($list, fn ($p) => $p['id'] === $id))[0] ?? null;
     if (!$current) {
         throw new Problem('unknown_target', ['target' => $id]);
     }
-    return ['ok' => true, 'kind' => $kind, 'id' => $id, 'versions' => rsVersionList($place, $kind, $id, $current['run'])];
+    return ['ok' => true, 'kind' => $kind, 'id' => $id, 'versions' => rsVersionList($place, $kind, $id, $current['run'], (string) ($current['path'] ?? ''))];
 }
 
-/** @return list<array{snap:string, time:int, run:string, run_time:?int, path:string, kopia:bool, dumps:list<array>, sqlite:list<array>, files:int}> */
-function rsVersionList(array $place, string $kind, string $id, string $currentRun): array
+/** @return list<array{snap:string, time:int, run:string, run_time:?int, path:string, kopia:bool, found:bool, dumps:list<array>, sqlite:list<array>, files:int}> */
+function rsVersionList(array $place, string $kind, string $id, string $currentRun, string $currentPath = ''): array
 {
     $out = [];
     $seen = [$currentRun => true];
     // a backup place pulled from a partner office is a night's packages too (its mount: rspPlaceSnaps()); so is a package
     // Kopia brought back (1.72, rsKopiaPackages(): its folder is the package itself — listed even when the same as another)
     $kopia = rsKopiaPackages($kind, $id, backupDumpsPath((string) ($place['share'] ?? '')) ?? '');
-    foreach (array_merge($place['places'], [['snaps' => array_map(fn ($x) => $x + ['partner_path' => true], rspPlaceSnaps())]], [['snaps' => $kopia]]) as $p) {
+    // 1.99.8 (F1): so is the same app's or VM's package in what Mr. Backupsy's first run here found and moved aside whole
+    // (found-<day>/, backupFoundSets()) — never the one the row itself comes from
+    $found = [];
+    $base = empty($place['partner']) ? (string) ($place['base'] ?? '') : '';
+    foreach ($base !== '' ? backupFoundSets($base) : [] as $n) {
+        if ("$base/$n/{$kind}s/$id" !== $currentPath) {
+            $found[] = ['id' => "found:$n", 'time' => rsRunTime((string) (readJson("$base/$n/server/run.json")['run'] ?? '')) ?? (int) @filemtime("$base/$n"), 'path' => "$base/$n"];
+        }
+    }
+    foreach (array_merge($place['places'], [['snaps' => array_map(fn ($x) => $x + ['partner_path' => true], rspPlaceSnaps())]], [['snaps' => $kopia]], [['snaps' => $found]]) as $p) {
         foreach ($p['snaps'] as $s) {
             $dir = !empty($s['kopia']) ? $s['path'] : "{$s['path']}/{$kind}s/$id";
             // a ZFS snapshot's package read under a mount of the office's own, one at a time (restore-mounts.php)
@@ -2093,6 +2106,7 @@ function rsVersionList(array $place, string $kind, string $id, string $currentRu
             }
             $seen[$key] = true;
             $out[] = ['snap' => $s['id'], 'time' => $s['time'], 'run' => $pkg['run'], 'run_time' => $pkg['time'], 'path' => $dir, 'kopia' => !empty($s['kopia']),
+                      'found' => str_starts_with((string) $s['id'], 'found:'),        // 1.99.8: in a set found here and moved aside, no snapshot
                       'dumps' => $kind === 'app' ? array_map(fn ($d) => array_intersect_key($d, array_flip(['file', 'container', 'type', 'bytes', 'time', 'kept'])), $pkg['dumps']) : [],
                       // a media server's database copies: that night's go back together (kind sqlite with this version)
                       'sqlite' => $kind === 'app' ? array_map(fn ($q) => array_intersect_key($q, array_flip(['file', 'container', 'bytes', 'time', 'kept'])), $pkg['sqlite']) : [],
@@ -2649,7 +2663,7 @@ function rsPlanApp(array $r): array
 {
     $id = textField($r, 'app');
     [$settings, $ctx, $place] = rsPlanPlace();
-    $list = $place['found'] ? rsPackages($place['base'])['apps'] : [];
+    $list = $place['found'] ? rsPackages($place['base'], true)['apps'] : [];
     $app = array_values(array_filter($list, fn ($p) => $p['id'] === $id))[0] ?? null;
     if (!$app) {
         throw new Problem('unknown_target', ['target' => $id]);
@@ -2677,7 +2691,7 @@ function rsPlanVersion(array $r, array $place, string $kind, array $current): ar
     if (!is_string($want) || $want === '') {
         return [$current, null];
     }
-    foreach (rsVersionList($place, $kind, $current['id'], $current['run']) as $v) {
+    foreach (rsVersionList($place, $kind, $current['id'], $current['run'], (string) ($current['path'] ?? '')) as $v) {
         if ($v['snap'] === $want) {
             // in a ZFS snapshot: read under a mount of the office's own while the plan is made (rsPlan() names it back)
             $dir = rsSnapReal((string) $v['path'], 'plan');
@@ -3930,7 +3944,7 @@ function rsPlanVm(array $r, string $stamp): array
 {
     $id = textField($r, 'vm');
     [, , $place] = rsPlanPlace();
-    $list = $place['found'] ? rsPackages($place['base'])['vms'] : [];
+    $list = $place['found'] ? rsPackages($place['base'], true)['vms'] : [];
     $vm = array_values(array_filter($list, fn ($p) => $p['id'] === $id))[0] ?? null;
     if (!$vm) {
         throw new Problem('unknown_target', ['target' => $id]);
