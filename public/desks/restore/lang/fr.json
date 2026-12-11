@@ -6,7 +6,7 @@
   "greet.1": "Piano, piano — voyons d'abord ce qui manque exactement.",
   "greet.2": "Quel état veux-tu ? Je le ramène tel qu'il était.",
   "greet.3": "Gants blancs enfilés. Ce qui est encore là n'est pas écrasé sans demander.",
-  "fire_note": "Ce que j'ai mis de côté pour mes restaurations s'en va aussi, pour de bon — ce que j'ai restauré reste.",
+  "fire_note": "Ce que j'ai mis de côté pour mes restaurations s'en va aussi, pour de bon — sauf ce qui pourrait être la seule copie ou contient des snapshots de sauvegarde ou protégés. Ce que j'ai restauré reste.",
   "fit.packages": {"one": "Les paquets de Monsieur Backupsi contiennent {n} appli ou VM que je peux ramener.", "other": "Les paquets de Monsieur Backupsi contiennent {n} applis et VM que je peux ramener."},
   "fit.no_packages": "Monsieur Backupsi est configuré, mais il n'y a pas encore de paquets — il en écrit un pour chaque appli et VM qu'il sauvegarde. Alors je pourrai les ramener.",
   "fit.with_backup": "Rien à ramener pour moi pour l'instant : je ramène les applis et les VM depuis les paquets de Monsieur Backupsi et leurs snapshots, et il n'y en a pas encore. Mieux vaut m'embaucher avec lui.",

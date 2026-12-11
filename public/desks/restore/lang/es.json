@@ -6,7 +6,7 @@
   "greet.1": "Piano, piano — primero veamos qué falta exactamente.",
   "greet.2": "¿Qué estado quieres? Lo traigo tal como era.",
   "greet.3": "Guantes blancos puestos. Lo que todavía está no se sobrescribe sin preguntar.",
-  "fire_note": "Lo que aparté para mis restauraciones también se va, para siempre — lo restaurado se queda.",
+  "fire_note": "Lo que aparté para mis restauraciones también se va, para siempre — salvo lo que podría ser la única copia o contiene instantáneas de copias o protegidas. Lo restaurado se queda.",
   "fit.packages": {"one": "En los paquetes del señor Backupsi hay 1 app o VM que puedo traer de vuelta.", "other": "En los paquetes del señor Backupsi hay {n} apps y VMs que puedo traer de vuelta."},
   "fit.no_packages": "El señor Backupsi está configurado, pero todavía no hay paquetes — escribe uno por cada app y VM que copia. Entonces podré traerlas de vuelta.",
   "fit.with_backup": "Todavía no hay nada que yo pueda traer de vuelta: traigo apps y VMs desde los paquetes del señor Backupsi y sus instantáneas, y por ahora no hay ninguno. Conviene contratarme junto con él.",
