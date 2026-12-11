@@ -91,7 +91,7 @@
   "stopped_user": "Nach {file} angehalten, wie gewünscht",
   "stopped_array": "Nach {file} angehalten: das Array wurde gestoppt",
   "interrupted_restart": "Abgebrochen: der Server ist während des Laufs neu gestartet (ein Stromausfall?) — der nächste Lauf verschiebt den Rest",
-  "interrupted_ended": "Abgebrochen: der Lauf wurde von außen beendet — der nächste Lauf verschiebt den Rest",
+  "interrupted_ended": "Abgebrochen: der Lauf wurde von aussen beendet — der nächste Lauf verschiebt den Rest",
   "waited": "{min} Min. auf Unraids Mover gewartet",
   "night.order.waited_backup": "{min} Min. auf Herrn Backupsi gewartet",
   "refused": "nicht gestartet: {why}",
