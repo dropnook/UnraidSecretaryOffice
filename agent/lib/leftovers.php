@@ -730,6 +730,251 @@ function officeLetGoStoreroomsJob(array $o = []): int
     return 0;
 }
 
+// what Mr. Restori leaves beside what he brings back (agent/desks/restore*.php): <x>.aside-<stamp> (rsDoAside(): a folder,
+// a file, a share's or a database's dataset, libvirt.img; mfDoAside()), <x>.putback-<stamp> (a put back's), <file>.restored-
+// aside-<stamp> (rsAsideFor() off the flash), <folder>.before-dataset-<stamp> (mdDoAside()) — <stamp> his restore's own time
+const LEFTOVER_ASIDE_NAME = '/\.(aside|putback|restored-aside|before-dataset)-(\d{8}-\d{6})$/D';
+const LEFTOVER_ASIDE_ID   = '/^(\d{8}-\d{6})-[0-9a-f]{4}$/D';      // a journal's folder: <time>-<random> (RS_ID_PATTERN)
+
+/**
+ * What Mr. Restori's journals ($restore/<id>/journal.json — only plain files, no links, at most 4 MB) name beside what he
+ * brought back: every `aside` entry whose `to` has one of his names (LEFTOVER_ASIDE_NAME — `to_dataset`, `dataset` with
+ * it when he renamed a dataset), the dataset a «make it a dataset» put aside (`mf_aside`), the folder it renamed first
+ * (its `md_aside` step), and the folder of each safety dump (`what` safety_dump: <place>/restore/<app>/<stamp>). Each with
+ * its journal's own time. Anything else they name (his set-aside places, Ms. Dustdevil's storerooms, a VM's definition) is
+ * not of this kind: officeRemoveHidden() and her let-go take those.
+ *
+ * @return array<string, array{path: string, ds: ?string, from_ds: ?string, kind: string, stamp: string}>  path => what
+ */
+function officeAsidesNamed(string $restore): array
+{
+    $out = [];
+    foreach (@scandir($restore) ?: [] as $id) {
+        $file = "$restore/$id/journal.json";
+        clearstatcache(true, $file);
+        $st = preg_match(LEFTOVER_ASIDE_ID, $id, $m) && !is_link("$restore/$id") ? @lstat($file) : false;
+        $j = $st !== false && ($st['mode'] & 0170000) === 0100000 && $st['size'] <= (4 << 20) ? json_decode((string) @file_get_contents($file), true) : null;
+        if (!is_array($j)) {
+            continue;
+        }
+        $stamp = $m[1];
+        $add = function (mixed $to, mixed $ds, mixed $from, string $kind) use (&$out, $stamp): void {
+            if (is_string($to) && $to !== '' && $to[0] === '/' && !str_contains($to, '{') && !isset($out[$to])) {
+                $out[$to] = ['path' => $to, 'ds' => is_string($ds) && $ds !== '' ? $ds : null, 'from_ds' => is_string($from) && $from !== '' ? $from : null,
+                             'kind' => $kind, 'stamp' => $stamp];
+            }
+        };
+        foreach ((array) ($j['aside'] ?? []) as $a) {
+            $to = is_array($a) ? ($a['to'] ?? null) : null;
+            if (!is_string($to)) {
+                continue;
+            }
+            if (($a['what'] ?? '') === 'safety_dump') {
+                $add(dirname($to), null, null, 'dump');
+            } elseif (preg_match(LEFTOVER_ASIDE_NAME, $to)) {
+                $add($to, $a['to_dataset'] ?? null, $a['dataset'] ?? null, 'aside');
+            }
+        }
+        $mf = is_array($j['mf_aside'] ?? null) ? $j['mf_aside'] : [];
+        $add($mf['aside'] ?? null, $mf['to'] ?? null, $mf['dataset'] ?? null, 'aside');
+        foreach ((array) ($j['steps'] ?? []) as $s) {
+            if (is_array($s) && ($s['do'] ?? '') === 'md_aside' && ($s['state'] ?? '') === 'ok') {
+                $add($s['to'] ?? null, null, null, 'aside');
+            }
+        }
+    }
+    return $out;
+}
+
+/**
+ * Where a path of his lies on Unraid's own disks and pools (a path through /mnt/user or /mnt/user0: on each of them that
+ * has its share), or in libvirt.img while it is mounted: [the folder it must stay inside (the share's top on that disk or
+ * pool, libvirt's folder), the path there] — null for any other place (an Unassigned Devices pool, the flash, a path not
+ * clean): never touched.
+ *
+ * @param list<string> $bases
+ * @return list<array{0: string, 1: string}>|null
+ */
+function officeAsideParts(string $path, string $mnt, array $bases, string $libvirt): ?array
+{
+    if (preg_match('#(^|/)\.\.?(/|$)|//|[\x00-\x1f]#', $path)) {
+        return null;
+    }
+    if (str_starts_with($path, "$libvirt/")) {
+        return is_dir("$libvirt/qemu") ? [[$libvirt, $path]] : null;          // libvirt.img mounted (the VM service runs)
+    }
+    if (!preg_match('#^' . preg_quote($mnt, '#') . '/([^/]+)/([^/]+)/(.+)$#sD', $path, $m)) {
+        return null;
+    }
+    $on = in_array($m[1], ['user', 'user0'], true) ? $bases : (in_array($m[1], $bases, true) ? [$m[1]] : []);
+    if (!$on || in_array($m[1], array_diff(LEFTOVER_SKIP_TOP, ['user', 'user0']), true)) {
+        return null;
+    }
+    return array_map(fn (string $b): array => ["$mnt/$b/$m[2]", "$mnt/$b/$m[2]/$m[3]"], array_values($on));
+}
+
+/**
+ * What Mr. Restori left beside what he brought back, deleted for good at his let-go (1.99.8, the owner 2026-12-11: «his
+ * ordinary set-asides go with his let-go too») — ONLY what his journals name (officeAsidesNamed()) and only while it still
+ * is exactly that: his name with his restore's own time, on Unraid's own disks and pools or in libvirt.img (officeAsideParts()),
+ *   a dataset  (he renamed one aside): named <dataset>.<his suffix>-<time> beside the one it was (same parent, so the same
+ *              pool), still mounted where his journal says, no sign of `zfs receive` on it, above or inside it
+ *              (officeZfsReceived()) — `zfs destroy -r` on exactly it, its snapshots with it, as his set-aside places go;
+ *   a file or folder  on the filesystem of the folder it lies in (never a mount of its own, no mount inside it, no link on
+ *              the way, not on a received dataset) — removed through letGoRemove() (never following a link, never
+ *              across a mount);
+ *   a safety dump's folder  <place>/restore/<app>/<time> holding only files — then its emptied <app> and restore folders.
+ * A sleeping disk may wake (his let-go is one click of the owner's). What his journals name in another shape, or where
+ * zfs can't say, stays (`unclear`, `unknown`); what is beside them with one of his names but no journal names stays too
+ * (`unnamed` — looked for only in the folders his journals name, never by walking a share). $o: restore (his journals'
+ * folder), mnt, libvirt, bases, zpool, zfs, mounts (the tests'). {gone, left, unclear, unnamed, unknown: [path]}
+ */
+function officeRemoveAsides(array $o = []): array
+{
+    $mnt = rtrim((string) ($o['mnt'] ?? '/mnt'), '/');
+    $libvirt = rtrim((string) ($o['libvirt'] ?? '/etc/libvirt'), '/');
+    $bases = $o['bases'] ?? officeUnraidBases();
+    $zfs = $o['zfs'] ?? function (array $args): array {
+        $bin = bin('zfs');
+        return $bin === null ? [127, '', 'no zfs'] : run(array_merge([$bin], $args), 300);
+    };
+    $out = ['gone' => [], 'left' => [], 'unclear' => [], 'unnamed' => [], 'unknown' => []];
+    $named = officeAsidesNamed((string) ($o['restore'] ?? DATA_DIR . '/restore'));
+    if (!$named) {
+        return $out;
+    }
+    $mounts = $o['mounts'] ?? mountTable();
+    $pools = null;
+    $lists = [];                       // pool => [dataset => mountpoint] (null: zfs couldn't say)
+    $list = function (string $pool) use (&$lists, &$pools, $o, $bases, $zfs): ?array {
+        $pools ??= array_values(array_intersect($o['zpool'] ?? officeZpools(), $bases));
+        if (!in_array($pool, $pools, true)) {
+            return [];
+        }
+        if (!array_key_exists($pool, $lists)) {
+            [$e, $text] = $zfs(['list', '-H', '-o', 'name,mountpoint', '-r', '-t', 'filesystem', $pool]);
+            $lists[$pool] = null;
+            if ($e === 0) {
+                $lists[$pool] = [];
+                foreach (explode("\n", trim((string) $text)) as $line) {
+                    $f = explode("\t", $line);
+                    count($f) === 2 && $lists[$pool][$f[0]] = $f[1];
+                }
+            }
+        }
+        return $lists[$pool];
+    };
+    // the filesystem a path lies on: its mount (mountTable()'s longest one above it)
+    $fsOf = function (string $p) use ($mounts): ?array {
+        $best = null;
+        foreach ($mounts as $m) {
+            $at = rtrim((string) ($m['mount'] ?? ''), '/');
+            if ($at !== '' && under($p, $at) && ($best === null || strlen($at) > strlen((string) $best['mount']))) {
+                $best = $m + ['mount' => $at];
+            }
+        }
+        return $best;
+    };
+    $mine = [];                         // every place the journals name (to tell the unnamed ones apart)
+    $folders = [];                      // the folders they lie in (looked into for unnamed ones)
+    foreach ($named as $u) {
+        $parts = officeAsideParts($u['path'], $mnt, $bases, $libvirt) ?? [];
+        foreach ($parts as [$root, $p]) {
+            $mine[$p] = true;
+            $folders[dirname($p)] = $u['kind'];
+        }
+    }
+    foreach ($named as $u) {
+        $parts = officeAsideParts($u['path'], $mnt, $bases, $libvirt);
+        $nm = [];
+        $ok = $u['kind'] === 'dump'
+            ? $parts !== null && basename($u['path']) === $u['stamp'] && preg_match('#/(?:backup|unraid-backup)/restore/[^/]+/\d{8}-\d{6}$#D', $u['path'])
+            : $parts !== null && preg_match(LEFTOVER_ASIDE_NAME, $u['path'], $nm) && $nm[2] === $u['stamp'];
+        if (!$ok) {
+            $out['unclear'][] = $u['path'];        // not his shape, his time or a place of Unraid's own: it stays
+            continue;
+        }
+        // a dataset he renamed aside: <dataset>.<suffix>-<time> beside the one it was, where his journal says it is mounted
+        if ($u['ds'] !== null) {
+            $tail = '.' . $nm[1] . '-' . $nm[2];
+            $pool = explode('/', $u['ds'])[0];
+            if ($u['from_ds'] === null || !str_contains($u['ds'], '/') || $u['ds'] !== $u['from_ds'] . $tail || preg_match('/[\s@#%]/', $u['ds'])) {
+                $out['unclear'][] = $u['ds'];
+                continue;
+            }
+            $all = $list($pool);
+            if ($all === null) {
+                $out['unknown'][] = $u['ds'];
+                continue;
+            }
+            if (!isset($all[$u['ds']])) {
+                continue;                            // gone already (put back, put away into Ms. Dustdevil's storeroom)
+            }
+            if (!in_array($all[$u['ds']], array_column($parts, 1), true)) {
+                $out['unclear'][] = $u['ds'];        // mounted elsewhere than his journal says
+                continue;
+            }
+            $inside = array_values(array_filter(array_keys($all), fn ($d) => str_starts_with((string) $d, $u['ds'] . '/')));
+            $received = officeZfsReceived($u['ds'], $inside, $zfs);
+            if ($received !== false) {
+                $out['unclear'][] = $u['ds'];
+                $received === null && $out['unknown'][] = $u['ds'];
+                continue;
+            }
+            [$e] = $zfs(['destroy', '-r', $u['ds']]);
+            $out[$e === 0 ? 'gone' : 'left'][] = $u['ds'];
+            if ($e === 0) {
+                clearstatcache(true, $all[$u['ds']]);
+                @rmdir($all[$u['ds']]);            // the empty folder ZFS may leave at its mountpoint
+            }
+            continue;
+        }
+        foreach ($parts as [$root, $p]) {
+            clearstatcache(true, $p);
+            $st = @lstat($p);
+            if ($st === false) {
+                continue;                            // not on this disk or pool (or gone already)
+            }
+            $parent = dirname($p);
+            $pst = @stat($parent);
+            $fs = $fsOf($p);
+            $inner = array_filter($mounts, fn ($m) => under(rtrim((string) ($m['mount'] ?? ''), '/'), $p));
+            $real = @realpath($parent);
+            $dump = $u['kind'] !== 'dump' || ($st['mode'] & 0170000) === 0040000 && !array_filter(@scandir($p) ?: [], function (string $n) use ($p): bool {
+                if ($n === '.' || $n === '..') {
+                    return false;
+                }
+                $x = @lstat("$p/$n");
+                return $x === false || ($x['mode'] & 0170000) !== 0100000;      // only plain files in a dump's folder
+            });
+            if ($pst === false || $pst['dev'] !== $st['dev'] || $real !== $parent || $inner || !$dump
+                || ($fs !== null && ($fs['fs'] ?? '') === 'zfs' && officeZfsReceived((string) ($fs['source'] ?? ''), [], $zfs) !== false)) {
+                $out['unclear'][] = $p;              // a mount of its own or inside it, a link on the way, a received copy, not his dump
+                continue;
+            }
+            letGoRemove($p, [$root]);
+            clearstatcache(true, $p);
+            $gone = !file_exists($p) && !is_link($p);
+            $out[$gone ? 'gone' : 'left'][] = $p;
+            if ($gone && $u['kind'] === 'dump' && @rmdir(dirname($p))) {
+                @rmdir(dirname($p, 2));            // its app's folder, then restore/, once empty
+            }
+        }
+    }
+    // beside them: what has one of his names (a dump's folder: a time) and no journal names — it stays, named
+    foreach ($folders as $dir => $kind) {
+        foreach (is_dir((string) $dir) && !is_link((string) $dir) ? @scandir((string) $dir) ?: [] : [] as $n) {
+            $p = "$dir/$n";
+            if (!isset($mine[$p]) && ($kind === 'dump' ? preg_match('/^\d{8}-\d{6}$/D', $n) : preg_match(LEFTOVER_ASIDE_NAME, $n))) {
+                $out['unnamed'][] = $p;
+            }
+        }
+    }
+    $out['unclear'] = array_values(array_unique($out['unclear']));
+    $out['unknown'] = array_values(array_unique($out['unknown']));
+    return $out;
+}
+
 /**
  * Mr. Restori's let-go (1.99.7, the owner: everything of his goes, his set-aside places too, for good): his set-aside places
  * (`.UnraidSecretaryOffice-restore` on the flash, in libvirt.img, a share's dataset his pull put aside — with its
@@ -738,21 +983,23 @@ function officeLetGoStoreroomsJob(array $o = []): int
  * first, deleted last). His clearing starts it in the background (atd: zfs looks at every pool of Unraid's and may wake a
  * sleeping one — his let-go is one click of the owner's) while his journals are still there — once per staff list as it
  * stands in this agent (a sweep again at the agent's next start or the list's next change: the Team Lead's minute retry
- * for another desk at work doesn't start it anew). What it says for the clearing's log line; atd off: said in the log,
- * nothing started (the remove deletes them all the same). $launch, $staff: the tests'.
+ * for another desk at work doesn't start it anew; 1.99.8: the Team Lead's round tries again — caretakerLetGoRetry(), $again
+ * true — while his journals are still there, and asks for $quiet: the job then logs only what changed). What it says for
+ * the clearing's log line; atd off: said in the log, nothing started (the remove deletes them all the same). $launch,
+ * $staff: the tests'. Also beside what he brought back (officeRemoveAsides(): what his journals name).
  *
  * @return list<string>
  */
-function officeAsidesLetGo(?callable $launch = null, ?string $staff = null): array
+function officeAsidesLetGo(?callable $launch = null, ?string $staff = null, bool $again = false, bool $quiet = false): array
 {
     $staff ??= $GLOBALS['agentStaffFile'] ?? DATA_DIR . '/office/staff.json';
     clearstatcache(true, $staff);
     $st = @stat($staff);
     $stamp = $st === false ? 'none' : "{$st['ino']}:{$st['mtime']}:{$st['size']}";
-    if (($GLOBALS['officeAsidesStarted'] ?? null) === $stamp) {
+    if (!$again && ($GLOBALS['officeAsidesStarted'] ?? null) === $stamp) {
         return [];
     }
-    $args = [PHP_BINARY, OFFICE_DIR . '/agent/agent.php', 'job', 'letgo-asides'];
+    $args = [PHP_BINARY, OFFICE_DIR . '/agent/agent.php', 'job', 'letgo-asides', ...($quiet ? ['--quiet'] : [])];
     try {
         ($launch ?? $GLOBALS['asideLaunch'] ?? fn (array $a) => hostLaunch('letgo-asides', $a))($args);
     } catch (Throwable $e) {
@@ -792,8 +1039,11 @@ function officeAsidesHired(): bool
  * unreadable: nothing), his set-aside places deleted for good — read by his journals first (officeHiddenRecorded()) —,
  * then his journals and records (letGoDataPaths('restore')). His journals stay while anything they name might still be
  * there: a place that couldn't be deleted, a pool or dataset zfs couldn't answer for (they name it: the next sweep tries
- * again), or he was hired again meanwhile. One line in the office's log. $o: officeRemoveHidden()'s (the tests'), log,
- * hired, data (the data folder), run_dir.
+ * again — the Team Lead's round, caretakerLetGoRetry()), or he was hired again meanwhile. 1.99.8 (the owner): first what
+ * he left beside what he brought back, as his journals name it (officeRemoveAsides() — same rule: what couldn't go keeps
+ * his journals). One line in the office's log — with $o['quiet'] (a retry of the Team Lead's round, not the day's first)
+ * only when something went. $o: officeRemoveHidden()'s and officeRemoveAsides()'s (the tests'), log, hired, data (the
+ * data folder), run_dir, quiet.
  */
 function officeLetGoAsidesJob(array $o = []): int
 {
@@ -808,21 +1058,35 @@ function officeLetGoAsidesJob(array $o = []): int
         return 0;                       // another sweep's job at it
     }
     $data = rtrim((string) ($o['data'] ?? DATA_DIR), '/');
+    // what he left beside what he brought back (1.99.8): only what his journals name, exactly so
+    $a = officeRemoveAsides(['restore' => "$data/restore"] + $o);
     // never the shares' tops: he puts nothing there (the flash, libvirt.img, a pool's dataset)
     $r = officeRemoveHidden(['names' => [OFFICE_ASIDE, OFFICE_ASIDE_OLD], 'restore' => "$data/restore", 'tops' => false] + $o);
+    $names = function (array $l): string {
+        return implode(', ', array_slice($l, 0, LEFTOVER_NAMED)) . (count($l) > LEFTOVER_NAMED ? ' … (' . count($l) . ')' : '');
+    };
     $said = ['deleted for good: ' . count($r['gone']) . ($r['gone'] ? ' (' . implode(', ', $r['gone']) . ')' : '')];
+    $a['gone'] && $said[] = 'beside what he brought back, deleted for good: ' . count($a['gone']) . ' (' . $names($a['gone']) . ')';
     $r['unclear'] && $said[] = 'kept, maybe not the office\'s own (a copy, a replica): ' . implode(', ', $r['unclear']);
-    $r['left'] && $said[] = 'could not be deleted: ' . implode(', ', $r['left']);
-    $r['unknown'] && $said[] = 'zfs could not say for: ' . implode(', ', $r['unknown']);
-    if ($r['left'] || $r['unknown']) {
-        $said[] = 'his journals kept (they name them), tried again at the next sweep';
+    $a['unclear'] && $said[] = 'kept, not exactly as his journals name them: ' . $names($a['unclear']);
+    $a['unnamed'] && $said[] = 'kept, no journal of his names them: ' . $names($a['unnamed']);
+    $left = array_merge($r['left'], $a['left']);
+    $unknown = array_values(array_unique(array_merge($r['unknown'], $a['unknown'])));
+    $left && $said[] = 'could not be deleted: ' . $names($left);
+    $unknown && $said[] = 'zfs could not say for: ' . implode(', ', $unknown);
+    $changed = $r['gone'] || $a['gone'];
+    if ($left || $unknown) {
+        $said[] = 'his journals kept (they name them), tried again at the Team Lead\'s next round';
     } elseif (($o['hired'] ?? 'officeAsidesHired')()) {      // asked again: he may be hired again while it ran
         $said[] = 'his journals kept: hired again meanwhile';
     } else {
         $gone = array_values(array_filter(letGoDataPaths('restore', $data), fn (string $p): bool => letGoRemove($p, [$data])));
         $said[] = 'his journals and records deleted (' . ($gone ? implode(', ', array_map('basename', $gone)) : 'none there') . ')';
+        $changed = true;
     }
-    $log('Let go: restore — his set-aside places ' . implode('; ', $said));
+    if ($changed || empty($o['quiet'])) {
+        $log('Let go: restore — his set-aside places ' . implode('; ', $said));
+    }
     flock($lock, LOCK_UN);
     fclose($lock);
     return 0;

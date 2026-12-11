@@ -163,6 +163,7 @@ const WATCH_CODE_HOSTS   = ['github.com', 'raw.githubusercontent.com', 'gitlab.c
 const WATCH_OFFICE_PLUGIN = 900;             // a plugin he installed: its link in /var/log/plugins (and a cron.d file of its name) this soon after his job started
 const WATCH_OFFICE_FORM   = 7200;            // a container from Unraid's form he prepared: created this soon after
 const WATCH_OFFICE_KEEP   = 7 * 86400;       // his records older than this are left out
+const WATCH_OFFICE_KEPT   = 200;             // his record's entries remembered at most (the newest)
 // Mr. Restori's drill (its record, watchmanDrillRecord()): a throwaway of exactly the recorded name, label uso.drill=<its
 // drill> and image, created this soon after the record, no rights — the office's own
 const WATCH_DRILL_NAME    = '/^uso-drill-(\d{8}-\d{6}-[0-9a-f]{4})-\d{1,3}$/D';
@@ -484,6 +485,7 @@ function watchmanPaths(): array
         'update_helper' => WATCH_UPDATE_HELPER,                    // ich777's Plugin-Update-Helper, as his plugins put it there (watchmanUpdateHelper())
         'emhttpd'    => '/proc',                                    // is emhttpd up — at boot: the plugins installed (watchmanBootPluginsDone())
         'office_installs' => DATA_DIR . '/advisor/installs.json',    // the consultant's record of what he installed (root only)
+        'staff'      => DATA_DIR . '/office/staff.json',             // who is hired: a let-go desk's record gone is «nothing known» (watchmanLetGo())
         'drill_record' => DATA_DIR . '/restore-drill/record.json',  // Mr. Restori's drill: the throwaways it made (root only)
         'agents'     => '/boot/config/plugins/dynamix/notifications/agents',
         'var_ini'    => '/var/local/emhttp/var.ini',
@@ -1015,7 +1017,7 @@ const WATCH_MERGE_COUNTS = ['unknown', 'held'];      // the numbers in an entry'
 function watchmanNightPaths(): array
 {
     // libvirt is left alone too (while the array stops it shuts the VMs down; his VM count for a posture tip keeps the day's word)
-    return array_diff_key(watchmanPaths(), array_flip(['office_installs', 'drill_record', 'zfs', 'zpool', 'mnt', 'agent_log', 'snap_record', 'engine',
+    return array_diff_key(watchmanPaths(), array_flip(['office_installs', 'staff', 'drill_record', 'zfs', 'zpool', 'mnt', 'agent_log', 'snap_record', 'engine',
         'sec', 'sec_nfs', 'share_cfg', 'libvirt_sock', 'virsh', 'partner_pairs', 'partner_tickets', 'partner_data',
         'rsyslog_cfg', 'shares_ini', 'parity_log', 'parity_cron', 'pct_dir', 'boot_logs', 'domain_cfg', 'docker_cfg',
         'docker_autostart', 'compose_cfg', 'compose_projects', 'office_runs', 'jack_settings', 'gather_settings', 'mover_pid',
@@ -1644,7 +1646,7 @@ function watchmanRound(array $paths, string $dir, int $hired, ?int $now = null, 
     }
     // the server's own router and DNS (agent/lib/watchnet.php): no router log needed — the night shift too
     $seen['lan'] = watchnetGateway($paths);
-    $office = watchmanOfficeLook($paths, $now);
+    $office = watchmanOfficeLook($paths, $now, is_array($snap['state']['office_installs'] ?? null) ? $snap['state']['office_installs'] : []);
     $facts = watchmanPostureLook($paths);
     // known vulnerabilities: switched on, the day's rounds (the night has no lists) — the lists against what is here
     $vulnOn = ($snap['state']['vuln_on'] ?? false) === true && isset($paths['unraid_version']);
@@ -1913,6 +1915,7 @@ function watchmanRound(array $paths, string $dir, int $hired, ?int $now = null, 
             $book = watchmanJournalMove($dir, $book, $st, $now);
         }
         $st['hired'] = $hired;
+        $st['office_installs'] = $office['installs'];      // the consultant's record as last read (watchmanOfficeLook())
         $st['syslog'] = $pos;
         $st['open'] = watchmanOpenCounts($book);
         $st['round'] = ['time' => $now, 'duration_ms' => (int) round((microtime(true) - $t0) * 1000), 'failed' => false,
@@ -2747,8 +2750,14 @@ function watchmanOfficeInstalls(?string $file, int $now): array
     if (!$own(dirname($file), true) || !$own($file, false)) {
         return [];
     }
+    return watchmanOfficeEntries((array) ((readJson($file) ?? [])['installs'] ?? []), $now);
+}
+
+/** The consultant's record's entries in exactly the shape he writes, none older than WATCH_OFFICE_KEEP */
+function watchmanOfficeEntries(array $list, int $now): array
+{
     $out = [];
-    foreach ((array) ((readJson($file) ?? [])['installs'] ?? []) as $r) {
+    foreach ($list as $r) {
         if (!is_array($r) || !in_array($r['kind'] ?? null, ['plugin', 'container'], true) || !is_string($r['name'] ?? null)
             || !preg_match('/^[A-Za-z0-9._+-]{1,100}$/D', $r['name']) || !is_int($r['t'] ?? null) || $r['t'] > $now + 60 || $r['t'] < $now - WATCH_OFFICE_KEEP
             || ($r['kind'] === 'container' && (!is_string($r['image'] ?? null) || $r['image'] === ''))) {
@@ -2756,21 +2765,55 @@ function watchmanOfficeInstalls(?string $file, int $now): array
         }
         $out[] = ['kind' => $r['kind'], 'name' => $r['name'], 't' => $r['t']] + ($r['kind'] === 'container' ? ['image' => $r['image']] : []);
     }
-    return $out;
+    return array_slice($out, -WATCH_OFFICE_KEPT);
+}
+
+/**
+ * A desk let go — the staff list ($paths['staff']) read cleanly and the desk not on it (letGoStaffHired()): its records
+ * went with it (letGoClear(): LETGO_DATA), so a record of it that is gone says nothing new — never «not the office's».
+ * No staff list among the paths (the night shift), or one that can't be read: false.
+ */
+function watchmanLetGo(array $paths, string $desk): bool
+{
+    return isset($paths['staff']) && ($h = letGoStaffHired((string) $paths['staff'])) !== null && !in_array($desk, $h, true);
+}
+
+/**
+ * The consultant's record as this round counts it (1.99.8): read — and remembered in his state (office_installs) — while
+ * it is there; gone while the consultant is let go (his let-go deletes it): what was read of it before still counts
+ * (nothing new known — a container from his form made before he went is still the office's), the old ones leaving after
+ * WATCH_OFFICE_KEEP. Gone while he is hired, or not a record (open to others, a link): nothing, as before. No record among
+ * the paths (the night shift): what was remembered, kept as it is.
+ *
+ * @return list<array{kind: string, name: string, t: int, image?: string}>
+ */
+function watchmanOfficeRecord(array $paths, int $now, array $kept): array
+{
+    $file = $paths['office_installs'] ?? null;
+    if ($file === null) {
+        return watchmanOfficeEntries($kept, $now);
+    }
+    clearstatcache();
+    if (!file_exists($file) && !is_link($file) && watchmanLetGo($paths, 'advisor')) {
+        return watchmanOfficeEntries($kept, $now);
+    }
+    return watchmanOfficeInstalls($file, $now);
 }
 
 /**
  * What of this round's look the office installed itself: plugins the consultant installed (exactly
  * that name, its link in /var/log/plugins made within WATCH_OFFICE_PLUGIN after his job started) and
  * the /etc/cron.d file of that plugin's name made then too; the containers whose form he prepared
- * (matched in watchmanOfficeContainer()).
+ * (matched in watchmanOfficeContainer()); Mr. Restori's drill's throwaways; `installs`: the consultant's record as counted
+ * (watchmanOfficeRecord() — $kept: what the last round remembered of it).
  *
- * @return array{plugins: array<string,int>, cron_d: array<string,int>, containers: array<string, list<array{image: string, t: int}>>}
+ * @return array{plugins: array<string,int>, cron_d: array<string,int>, containers: array<string, list<array{image: string, t: int}>>, drills: array, installs: list<array>}
  */
-function watchmanOfficeLook(array $paths, int $now): array
+function watchmanOfficeLook(array $paths, int $now, array $kept = []): array
 {
-    $out = ['plugins' => [], 'cron_d' => [], 'containers' => [], 'drills' => watchmanDrillRecord($paths['drill_record'] ?? null, $now)];
-    foreach (watchmanOfficeInstalls($paths['office_installs'] ?? null, $now) as $r) {
+    $installs = watchmanOfficeRecord($paths, $now, $kept);
+    $out = ['plugins' => [], 'cron_d' => [], 'containers' => [], 'drills' => watchmanDrillRecord($paths['drill_record'] ?? null, $now), 'installs' => $installs];
+    foreach ($installs as $r) {
         if ($r['kind'] === 'container') {
             $out['containers'][$r['name']][] = ['image' => $r['image'], 't' => $r['t']];
             continue;
@@ -8892,11 +8935,22 @@ function watchmanSnaps(array $paths, ?array $known, array $series, int $now): ar
     $hadRecord = is_array($known['record'] ?? null);
     $record = isset($paths['snap_record']) ? watchmanSnapRecord($paths['snap_record'], $hadRecord ? $known['record'] : null, $known === null) : null;
     $recPos = $hadRecord ? $known['record'] : null;
+    $recLetGo = false;
     if ($record !== null) {
         [$recEvents, $recPos] = $record;
         $events = $hadRecord ? $recEvents : watchmanSnapEventsAdd($events, $recEvents);
     } elseif ($hadRecord) {
-        $events = ['d' => [], 'r' => [], 'm' => []];
+        // her record gone with her let-go (1.99.8: letGoClear() deletes data/snapshot — what she did since his last round is
+        // in no record any more): nothing known of her, never «not the office's» — the one round it went, her log lines of
+        // that time count, as before she kept a record; after it (still gone) they prove nothing again. Gone while she is
+        // hired, or not a record any more (open to others): her lines prove nothing at once
+        $file = (string) $paths['snap_record'];
+        clearstatcache();
+        $gone = !file_exists($file) && !is_link($file) && !file_exists("$file.1") && !is_link("$file.1");
+        $recLetGo = !empty($known['record_letgo']) || ($gone && watchmanLetGo($paths, 'snapshot'));
+        if (!$gone || !empty($known['record_letgo']) || !$recLetGo) {
+            $events = ['d' => [], 'r' => [], 'm' => []];
+        }
     }
     $office = watchmanSnapOfficeMerge((array) ($known['office'] ?? []), $events, $now);
     // what the partner door's retention destroyed of the copies it keeps (data/partner/deletes.jsonl, root only)
@@ -8920,7 +8974,7 @@ function watchmanSnaps(array $paths, ?array $known, array $series, int $now): ar
     foreach ($diff['released'] as $g) {
         $released[] = $g + watchmanSnapEvidence($paths, $g, $now, 'release|destroy');
     }
-    $diff['known'] += ['office' => $office, 'log' => $pos, 'record' => $recPos, 'partner' => $partnerPos];
+    $diff['known'] += ['office' => $office, 'log' => $pos, 'record' => $recPos, 'partner' => $partnerPos] + ($recLetGo ? ['record_letgo' => true] : []);
     $count = fn (array $lists) => array_map('count', $lists);
     return ['known' => $diff['known'], 'gone' => $gone, 'released' => $released, 'summary' => [
         'time'     => $now,
