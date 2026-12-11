@@ -80915,9 +80915,32 @@ $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlan
           'alwayson' => ['testAlwaysOnStopWhy', 'testAlwaysOnBackCheck', 'testAlwaysOnMissedRuns', 'testAlwaysOnHoldBarred', 'testAlwaysOnHoldJudge', 'testAlwaysOnHoldLook', 'testAlwaysOnMirror', 'testAlwaysOnAgentKeeps', 'testAlwaysOnRamJob', 'testAlwaysOnControlRam', 'testAlwaysOnControlProc', 'testAlwaysOnSaveReachesControl', 'testAlwaysOnLaunch', 'testAlwaysOnReleaseSteps', 'testAlwaysOnNight', 'testAlwaysOnHandBack', 'testAlwaysOnUnknown', 'testAlwaysOnThroughStop', 'testAlwaysOnBoot', 'testAlwaysOnStoppedView'],
           'parts' => ['testPartsFaults', 'testPartsNotStopped', 'testPartsLoss', 'testPartsKept', 'testPartsWhole', 'testPartsVmOff', 'testPartsTaken', 'testPartsInstead', 'testPartsRoot', 'testPartsCopyStays', 'testPartsCover', 'testPartsDoubt', 'testPartsSleep', 'testPartsCopy', 'testPartsAccept', 'testPartsSetup', 'testPartsOffice', 'testPartsUnheld', 'testPartsNet', 'testPartsFortyNights'],
           'tools' => ['testReleaseHashes', 'testReleaseState', 'testReleaseClicksRetry', 'testReleaseGdbAssets', 'testScenarioToolsSafe', 'testScenarioAsides', 'testScenarioUndoIds', 'testScenarioPoolFull']];
-// php tests/run.php [<part>|<test> …] — no name: everything; else every named part and test, each once, in the order of
-// $parts (a part names its tests); one sum at the end. A name nobody knows: said, exit 2, nothing run.
-$only = array_values(array_unique(array_slice($argv, 1)));
+// php tests/run.php [--only <words>] [--list] [<part>|<test> …] — no name: everything; else every named part and test, each
+// once, in the order of $parts (a part names its tests); one sum at the end. A name nobody knows: said, exit 2, nothing run.
+// --only a,b (or --only=a,b): of those, only the tests whose name holds one of the words (any case: «letgo» → testJackLetGo…);
+// a word that matches none: said, exit 2, nothing run — never a green run of zero tests. --list: the names it would run, one
+// per line, and nothing run. Each test's wall time: the 15 slowest before the sum, all of them in tests/.timing.json.
+$only = [];
+$words = null;
+$listOnly = false;
+for ($i = 1; $i < count($argv); $i++) {
+    $a = (string) $argv[$i];
+    if ($a === '--list') {
+        $listOnly = true;
+    } elseif ($a === '--only' || str_starts_with($a, '--only=')) {
+        $w = $a === '--only' ? (string) ($argv[++$i] ?? '') : substr($a, 7);
+        $w = array_values(array_filter(array_map(fn ($x) => strtolower(trim($x)), explode(',', $w)), fn ($x) => $x !== ''));
+        if (!$w) {
+            fwrite(STDERR, "--only needs words, e.g. --only letgo,remove\n");
+            exec('rm -rf ' . escapeshellarg(TESTS_RUN_DIR));
+            exit(2);
+        }
+        $words = array_values(array_unique(array_merge($words ?? [], $w)));
+    } else {
+        $only[] = $a;
+    }
+}
+$only = array_values(array_unique($only));
 $known = array_merge(array_keys($parts), ...array_values($parts));
 $unknown = array_values(array_diff($only, $known));
 if ($unknown) {
@@ -80926,6 +80949,70 @@ if ($unknown) {
     exec('rm -rf ' . escapeshellarg(TESTS_RUN_DIR));
     exit(2);
 }
+$chosen = [];
+foreach ($parts as $name => $fns) {
+    foreach ($fns as $t) {
+        if (!$only || in_array($name, $only, true) || in_array($t, $only, true)) {      // everything, its part, or the test by its name
+            $chosen[$t] = true;
+        }
+    }
+}
+$chosen = array_keys($chosen);
+if ($words !== null) {
+    $none = array_values(array_filter($words, fn ($w) => !array_filter($chosen, fn ($t) => str_contains(strtolower($t), $w))));
+    $chosen = array_values(array_filter($chosen, function ($t) use ($words) {
+        foreach ($words as $w) {
+            if (str_contains(strtolower($t), $w)) {
+                return true;
+            }
+        }
+        return false;
+    }));
+    if ($none) {
+        fwrite(STDERR, '--only: no test' . ($only ? ' of ' . implode(', ', $only) : '') . ' has ' . implode(', ', $none)
+            . ' in its name — nothing run (php tests/run.php --list names them all)' . "\n");
+        exec('rm -rf ' . escapeshellarg(TESTS_RUN_DIR));
+        exit(2);
+    }
+}
+if ($listOnly) {
+    echo $chosen ? implode("\n", $chosen) . "\n" : '';
+    exec('rm -rf ' . escapeshellarg(TESTS_RUN_DIR));
+    exit(0);
+}
+/**
+ * Each test's wall time into tests/.timing.json (ignored by git): merged under a lock with what is there, so runs side by
+ * side (parts in several processes, a child run of testRunnerNames) each add theirs — per test the newest measurement.
+ *
+ * @param array<string, float> $times
+ */
+function testsTimingSave(array $times): void
+{
+    if (!$times) {
+        return;
+    }
+    $file = __DIR__ . '/.timing.json';
+    $h = @fopen($file, 'c+');
+    if ($h === false || !flock($h, LOCK_EX)) {
+        fwrite(STDERR, "(tests/.timing.json not written)\n");
+        return;
+    }
+    $old = json_decode((string) stream_get_contents($h), true);
+    $all = is_array($old) && is_array($old['tests'] ?? null) ? $old['tests'] : [];
+    $at = date('c');
+    foreach ($times as $t => $s) {
+        $all[$t] = ['seconds' => round($s, 3), 'at' => $at, 'pid' => getmypid()];
+    }
+    uasort($all, fn ($a, $b) => ($b['seconds'] ?? 0) <=> ($a['seconds'] ?? 0));
+    ftruncate($h, 0);
+    rewind($h);
+    fwrite($h, (string) json_encode(['updated' => $at, 'tests' => $all], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");
+    fflush($h);
+    flock($h, LOCK_UN);
+    fclose($h);
+}
+$GLOBALS['testsTimes'] = [];
+$GLOBALS['testsStarted'] = hrtime(true);
 // A test that throws is red and the run goes on; a run that ends anyway (a fatal error, an exit()) says where and what it
 // had — Unraid's PHP shows no errors (display_errors=0, they go to /var/log/phplog), so before it ended in silence
 register_shutdown_function(function (): void {
@@ -80941,30 +81028,42 @@ register_shutdown_function(function (): void {
         fwrite(STDERR, "FAIL  $f\n");
     }
     fprintf(STDERR, "%d passed, %d failed before it ended\n", $GLOBALS['results']['pass'], count($GLOBALS['results']['fail']));
-});
-foreach ($parts as $name => $fns) {
-    foreach ($fns as $t) {
-        if (!$only || in_array($name, $only, true) || in_array($t, $only, true)) {      // everything, its part, or the test by its name
-            $GLOBALS['testsNow'] = $t;
-            $notifyBin = getenv('OFFICE_NOTIFY_BIN');       // a test's stand-in notify (Ms. Moverelli's fixture's) ends with it
-            try {
-                $t();
-            } catch (Throwable $e) {
-                check("$t: ended by an uncaught " . get_class($e) . ': ' . $e->getMessage() . ' (' . $e->getFile() . ':' . $e->getLine() . ')', false);
-            } finally {
-                testsTmpGone();         // its temp folders, whatever happened
-            }
-            foreach (array_diff(testsTmpLeft(), array_keys($GLOBALS['testsTmpLeft'] ?? [])) as $dir) {
-                $GLOBALS['testsTmpLeft'][$dir] = $t;         // made around hardeningTmp(), or not removable: said at the end
-            }
-            putenv($notifyBin === false ? 'OFFICE_NOTIFY_BIN' : "OFFICE_NOTIFY_BIN=$notifyBin");
-        }
+    if (isset($GLOBALS['testsStart'], $GLOBALS['testsNow'])) {
+        $GLOBALS['testsTimes'][$GLOBALS['testsNow']] = (hrtime(true) - $GLOBALS['testsStart']) / 1e9;    // the one it ended in, as far as it got
     }
+    testsTimingSave($GLOBALS['testsTimes'] ?? []);
+});
+foreach ($chosen as $t) {
+    $GLOBALS['testsNow'] = $t;
+    $GLOBALS['testsStart'] = hrtime(true);
+    $notifyBin = getenv('OFFICE_NOTIFY_BIN');       // a test's stand-in notify (Ms. Moverelli's fixture's) ends with it
+    try {
+        $t();
+    } catch (Throwable $e) {
+        check("$t: ended by an uncaught " . get_class($e) . ': ' . $e->getMessage() . ' (' . $e->getFile() . ':' . $e->getLine() . ')', false);
+    } finally {
+        testsTmpGone();         // its temp folders, whatever happened
+    }
+    $GLOBALS['testsTimes'][$t] = (hrtime(true) - $GLOBALS['testsStart']) / 1e9;
+    foreach (array_diff(testsTmpLeft(), array_keys($GLOBALS['testsTmpLeft'] ?? [])) as $dir) {
+        $GLOBALS['testsTmpLeft'][$dir] = $t;         // made around hardeningTmp(), or not removable: said at the end
+    }
+    putenv($notifyBin === false ? 'OFFICE_NOTIFY_BIN' : "OFFICE_NOTIFY_BIN=$notifyBin");
 }
 $GLOBALS['testsNow'] = 'testLiveRunUntouched';
+$GLOBALS['testsStart'] = hrtime(true);
 testLiveRunUntouched();         // last: nothing of all the above reached the live agent's RAM folder
 testsTmpGone();
+$GLOBALS['testsTimes']['testLiveRunUntouched'] = (hrtime(true) - $GLOBALS['testsStart']) / 1e9;
 $GLOBALS['testsDone'] = true;
+testsTimingSave($GLOBALS['testsTimes']);
+$times = $GLOBALS['testsTimes'];
+arsort($times);
+printf("Slowest tests (%d of %d; the run %.1f s, all of them in tests/.timing.json):\n", min(15, count($times)), count($times),
+    (hrtime(true) - $GLOBALS['testsStarted']) / 1e9);
+foreach (array_slice($times, 0, 15, true) as $t => $s) {
+    printf("  %8.1f s  %s\n", $s, $t);
+}
 exec('rm -rf ' . escapeshellarg(TESTS_RUN_DIR));
 $fail = $GLOBALS['results']['fail'];
 foreach ($fail as $f) {

@@ -13,3 +13,6 @@ dist/
 _*/
 
 mediacache/logs/
+
+# The suite's per-test wall times (tests/run.php, on the host that ran it)
+tests/.timing.json
