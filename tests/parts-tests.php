@@ -1294,15 +1294,36 @@ function testPartsNet(): void
     same('net: empty now, files before - one warning naming both; a few files fewer (5 to 3), or empty before too: nothing', [0, ['warnings', 0, 1, ['source_now_empty']], [['code' => 'source_now_empty', 'params' => ['sources' => 'pg, docs']]], []],
         [$code, $errs(), $it, $f['held']()], $out);
     // 2.87.3 (audit 1990, engine-parts F7): the net is relative - less than half the files, or the bytes, of the state before is said
-    // with both numbers, per source; never a hold
-    $list([['/uso/two', 5, 2], ['/uso/docs', 3, 3, null, [4000000, 1900000]], ['/uso/kids', 4, 2, null, [1000, 1000]], ['/uso/plain', 4, 3, null, [1000, 600]]]);
+    // with both numbers, per source; never a hold. Not for a small source (before: under 20 files and under 100 MiB); said once - again
+    // only after the source was back at what it had before the drop last said. $hist: source => its states [files, bytes], the last this run's
+    $hist = function (array $sources) use ($fake, $clock): void {
+        $ts = date('Ymd-Hi', intdiv(testsClockNow($clock), 60) * 60 + 60);
+        $l = [];
+        foreach ($sources as $path => $states) {
+            foreach (array_values($states) as $i => [$n, $size]) {
+                $l[] = ['source' => ['host' => 'kopia', 'userName' => 'root', 'path' => $path], 'description' => $i === count($states) - 1 ? "run $ts" : sprintf('run 202601%02d-0300', $i + 1),
+                        'startTime' => sprintf('2026-01-%02dT03:00:00Z', $i + 1), 'rootEntry' => ['summ' => ['files' => $n, 'size' => $size]]];
+            }
+        }
+        file_put_contents("$fake/kopia.json", json_encode($l));
+    };
+    $shrank = function () use ($f): array {
+        $it = array_values(array_filter($f['status']()['warning_items'] ?? [], fn ($w) => $w['code'] === 'source_shrank'));
+        usort($it, fn ($x, $y) => strcmp($x['params']['source'], $y['params']['source']));
+        return array_map(fn ($w) => [$w['params']['source'], $w['params']['files_was'], $w['params']['files'], $w['params']['size_was'], $w['params']['size']], $it);
+    };
+    $mib = 1048576;
+    $hist(['/uso/two' => [[40, 0], [40, 0], [15, 0]], '/uso/docs' => [[3, 400 * $mib], [3, 400 * $mib], [3, 190 * $mib]], '/uso/kids' => [[40, 0], [40, 0], [20, 0]],
+           '/uso/plain' => [[19, 90 * $mib], [19, 90 * $mib], [2, $mib]]]);
     [$code, $out] = $run();
-    $it = array_values(array_filter($f['status']()['warning_items'] ?? [], fn ($w) => $w['code'] === 'source_shrank'));
-    usort($it, fn ($x, $y) => strcmp($x['params']['source'], $y['params']['source']));
-    same('net (2.87.3, was «nothing» for 5 to 1): less than half the files (two: 5 to 2) or the bytes (docs) - a warning each, naming the source and both numbers; half or more (kids 4 to 2, plain): nothing; nothing held',
-        [0, 'warnings', [['docs', '3', '3', '3.9MB', '1.9MB'], ['two', '5', '2', '0B', '0B']], [], true],
-        [$code, $errs()[0], array_map(fn ($w) => [$w['params']['source'], $w['params']['files_was'], $w['params']['files'], $w['params']['size_was'], $w['params']['size']], $it), $f['held'](),
-         str_contains($out, 'Far fewer files or bytes in this backup than in the one before: two - files 5 -> 2')], $out);
+    same('net (2.87.3, was «nothing» for 5 to 1): less than half the files (two: 40 to 15) or the bytes (docs) - a warning each, naming the source and both numbers; half or more (kids 40 to 20) or a small source (plain: 19 files, 90 MiB): nothing; nothing held',
+        [0, 'warnings', [['docs', '3', '3', '400MB', '190MB'], ['two', '40', '15', '0B', '0B']], [], true],
+        [$code, $errs()[0], $shrank(), $f['held'](), str_contains($out, 'Far fewer files or bytes in this backup than in the one before: two - files 40 -> 15')], $out);
+    // said once: an inbox emptied every night
+    $hist(['/uso/two' => [[100, 0], [30, 0], [90, 0], [20, 0]], '/uso/docs' => [[100, 0], [30, 0], [10, 0]], '/uso/kids' => [[100, 0], [30, 0], [100, 0], [20, 0]]]);
+    [, $out] = $run();
+    same('net: said once - a second drop without the source back at what it had before the first (two: 100, 30, 90, 20; docs: 100, 30, 10) is not said again; back at 100 first (kids) it is',
+        [['kids', '100', '20', '0B', '0B']], $shrank(), $out);
     $list([['/uso/docs', 0, 0], ['/uso/two', 5, 5]]);
     [, $out] = $run();
     same('net: said once - the next run the state before is empty too', ['ok', 0, 0, []], $errs(), $out);
@@ -2609,5 +2630,61 @@ function testPartsEmpty(): void
     [, $o1] = $run();
     same('empty: … emptied and seen so by a run - empty again; then away: a warning', [[$ok, true], ['warnings', 0, 1, ['part_empty_away maple/appdata/empty: appdata']]], [$a, $errs()], $out . $o1);
     same('empty: the tests\' clock knew every date call', '', testsClockUnsupported($f['clock']));
+    exec('rm -rf ' . escapeshellarg($f['tmp']));
+}
+
+/** 2.87.3 (audit 1990, engine-parts F3): «that's intended…» for a dataset is kept while the dataset is there and not mounted at its place
+ *  - also while the one above it is away too - or while its pool isn't imported; it goes only once a run sees it mounted, or destroyed
+ *  while its pool is imported. Up to 2.87.2 such a night dropped it, and the same question came again (now every copy costs a click) */
+function testPartsYesKept(): void
+{
+    if (posix_getuid() !== 0) {
+        check('parts yes kept: backup.sh runs as root only — not run here', true);
+        return;
+    }
+    $f = partsFixture('yeskept');
+    ['run' => $run, 'errs' => $errs, 'mnt' => $mnt, 'st' => $st, 'notes' => $notes, 'put' => $put] = $f;
+    $ok = ['ok', 0, 0, []];
+    $acc = fn () => array_keys($notes()['accepted'] ?? []);
+    $run();
+    $run();
+    // nested: the child accepted, then its parent away for a night
+    $g = 'ds:' . crc32('maple/kids/secret');
+    $f['lock']('maple/kids/secret');
+    $run();
+    $run("--part-accept=$g");
+    [, $out] = $run();
+    $a = [$errs(), $acc()];
+    $f['lock']('maple/kids', 'unmounted');
+    [, $o1] = $run();
+    $b = [$errs(), $acc()];
+    $f['unlock']('maple/kids');
+    [, $o2] = $run();
+    same('yes kept: a child accepted, its parent not mounted for a night (held) - the child\'s yes stays; the parent back, no new click',
+        [[$ok, [$g]], [['errors', 1, 0, ['part_unmounted maple/kids: kids']], [$g]], [$ok, [$g]]], [$a, $b, [$errs(), $acc()]], $out . $o1 . $o2);
+    $f['unlock']('maple/kids/secret');
+    [, $out] = $run();
+    same('yes kept: … the child mounted again - its yes goes', [$ok, []], [$errs(), $acc()], $out);
+    // a dataset of another pool mounted into a share, locked and accepted; its pool not imported for a night
+    $st->zfs['birch'] = ['mp' => 'none', 'can' => 'on', 'guid' => '7000', 'key' => '-', 'on' => false];
+    $st->zfs['birch/vault'] = ['mp' => "$mnt/maple/docs/vault", 'can' => 'on', 'guid' => '7001', 'key' => '-', 'on' => true];
+    $put('maple/docs/vault/v1');
+    $run();
+    $f['lock']('birch/vault');
+    $run();
+    $run('--part-accept=ds:7001');
+    [, $out] = $run();
+    $a = [$errs(), $acc()];
+    $st->gone['birch'] = 1;
+    [, $o1] = $run();
+    $b = [$errs(), $acc()];
+    unset($st->gone['birch']);
+    [, $o2] = $run();
+    same('yes kept: a dataset of another pool, accepted - its pool not imported for a night: the yes stays; imported again, still locked: no new click',
+        [[$ok, ['ds:7001']], [$ok, ['ds:7001']], [$ok, ['ds:7001']]], [$a, $b, [$errs(), $acc()]], $out . $o1 . $o2);
+    unset($st->zfs['birch/vault']);
+    [, $out] = $run();
+    same('yes kept: … destroyed while its pool is imported - the yes goes', [$ok, []], [$errs(), $acc()], $out);
+    same('yes kept: the tests\' clock knew every date call', '', testsClockUnsupported($f['clock']));
     exec('rm -rf ' . escapeshellarg($f['tmp']));
 }

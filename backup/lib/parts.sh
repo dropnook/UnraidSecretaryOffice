@@ -855,7 +855,20 @@ parts_remember() {
         lines+=( "D"$'\x1f'"$g"$'\x1f'"${PART_DS[$g]}" )
         # (1.99.6) noted first while held, never backed up since: «held» - a note of it doesn't make it a dataset the share had
         [[ -z "${PM_DS[$g]:-}" || -n "${PM_HELD[$g]:-}" ]] && lines+=( "W"$'\x1f'"$g" )
-        [[ -n "${PART_OK[ds:$g]:-}" ]] && lines+=( "A"$'\x1f'"ds:$g"$'\x1f'"${PM_ACC[ds:$g]:-0}" )
+    done
+    # «that's intended» for a dataset (2.87.3, audit F3): kept while it is there and not mounted at its place (also below another
+    # one that isn't, or covered) or while its pool isn't imported - with its note; gone once a run sees it mounted at its place, or
+    # destroyed while its pool is imported
+    local -A gds=()
+    for ds in "${!ZDS_GUID[@]}"; do gds[${ZDS_GUID[$ds]}]="$ds"; have[${ds%%/*}]=1; done
+    for k in "${!PM_ACC[@]}"; do
+        [[ "$k" == ds:* ]] || continue
+        g="${k#ds:}"; ds="${gds[$g]:-}"
+        if [[ -n "$ds" ]]; then [[ -n "${mnt[$ds]:-}" && -z "${PART_AWAY[$ds]:-}" ]] && continue
+        else IFS=$'\x1f' read -r ds _ <<<"${PM_DS[$g]:-}"; [[ -z "$ds" || -n "${have[${ds%%/*}]:-}" ]] && continue; fi
+        lines+=( "A"$'\x1f'"$k"$'\x1f'"${PM_ACC[$k]}" )
+        [[ -n "${PART_DS[$g]:-}" || -z "${PM_DS[$g]:-}" ]] && continue
+        lines=( "D"$'\x1f'"$g"$'\x1f'"${PM_DS[$g]}" "${lines[@]}" ); [[ -n "${PM_HELD[$g]:-}" ]] && lines+=( "W"$'\x1f'"$g" )
     done
     for g in "${!PART_EMPTY[@]}"; do lines+=( "D"$'\x1f'"$g"$'\x1f'"${PART_EMPTY[$g]}" "E"$'\x1f'"$g" ); done     # away, empty when noted: stays so
     # a folder no snapshot can hold, said to be intended: until it is taken back (its uuid never comes again); with those who use
@@ -866,7 +879,6 @@ parts_remember() {
     done
     for k in "${!PM_ACC[@]}"; do [[ "$k" == sub:* ]] && lines+=( "U"$'\x1f'"$k"$'\x1f'"${PM_ACC[$k]}"$'\x1f'"${PM_USE[$k]:-}"$'\x1f'"${PM_LATER[$k]:-}" ); done
     # noted, its pool not imported: nobody knows - the note stays (first, what was found now is written over it)
-    for ds in "${!ZDS_GUID[@]}"; do have[${ds%%/*}]=1; done
     for g in "${!PM_DS[@]}"; do
         IFS=$'\x1f' read -r ds s _ <<<"${PM_DS[$g]}"
         [[ -z "${have[${ds%%/*}]:-}" && "$(share_mode "$s")" != "off" ]] || continue
@@ -932,22 +944,33 @@ parts_remember() {
     return 0
 }
 
-# parts_net (Kopia's list of snapshots on stdin) - the net below all this, for what nobody thought of: a source whose state of this
-#   run has less than half the files or the bytes of the state before it is said, with both numbers (2.87.3; up to 2.87.2 only
-#   none at all). None at all while every state before had some keeps its own words, once (the next time there is an empty one
-#   before it; a share full and empty by turns, an inbox, is known by that too). Only a warning: nothing is held, deleted or
-#   kept for it - a share its user emptied looks the same
+# parts_net (Kopia's list of snapshots on stdin) - the net below all this, for what nobody thought of (2.87.3; up to 2.87.2 only none
+#   at all): a source whose state of this run has less than half the files or the bytes of the state before is said, with both
+#   numbers - not for a small one (before: under 20 files and under 100 MiB), and once: said again only after the source was back
+#   at the files or bytes it had before the drop last said (a new high), so an inbox emptied every night is said seldom. None at all
+#   while every state before had some keeps its own words, once. Only a warning: nothing is held, deleted or kept for it - a share
+#   its user emptied looks the same
 parts_net() {
     local l t n fw fn sw sn out=""
     [[ -n "${TS:-}" ]] || return 0
     l="$(jq -r --arg u "$KOPIA_USER" --arg h "$KOPIA_HOST" --arg run "$TS" '
+        def size: .size? | if type == "number" then . else 0 end;
+        def big: .files >= 20 or (.size >= 104857600);
+        # walk the states in order: a drop below half is said when no drop was said yet, or the source has been back at the
+        # files or bytes it had before the last one said (hf, hb) since - the maxima since then (mf, mb) include the state before
+        def said: reduce (.[1:] | to_entries[]) as $e ({prev: .[0], hf: null, hb: null, mf: 0, mb: 0, last: false};
+            .prev as $p | $e.value as $s
+            | (($p | big) and ($s.files * 2 < $p.files or $s.size * 2 < $p.size)) as $drop
+            | ([.mf, $p.files] | max) as $mf | ([.mb, $p.size] | max) as $mb
+            | if $drop and (.hf == null or (.hf > 0 and $mf >= .hf) or (.hb > 0 and $mb >= .hb))
+              then {prev: $s, hf: $p.files, hb: $p.size, mf: 0, mb: 0, last: true}
+              else {prev: $s, hf, hb, mf: $mf, mb: $mb, last: false} end) | .last;
         [.[]? | select(.source.userName == $u and .source.host == $h and (.incompleteReason // "") == "" and (.rootEntry.summ.files | type) == "number")]
         | group_by(.source.path)[] | sort_by(.startTime // "") | select(length > 1 and (.[-1].description // "" | tostring | endswith($run)))
         | (.[-1].source.path | split("/")[-1]) as $n | select($n | test("[\u0000-\u001f]") | not)
-        | def size: .size? | if type == "number" then . else 0 end;
-        .[-1].rootEntry.summ as $is | .[-2].rootEntry.summ as $was | ($is | size) as $sn | ($was | size) as $sw
+        | [.[].rootEntry.summ | {files, size: size}] as $st | $st[-1] as $is | $st[-2] as $was
         | if $is.files == 0 then select(all(.[:-1][]; .rootEntry.summ.files > 0)) | ["E", $n]
-          elif $is.files * 2 < $was.files or $sn * 2 < $sw then ["S", $n, $was.files, $is.files, $sw, $sn]
+          elif ($st | said) then ["S", $n, $was.files, $is.files, $was.size, $is.size]
           else empty end | map(tostring) | join("\u001f")' 2>/dev/null)" || l=""
     while IFS=$'\x1f' read -r t n fw fn sw sn; do
         case "$t" in
