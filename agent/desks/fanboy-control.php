@@ -118,8 +118,8 @@ function fanboyDownProfile(string $kind, string $react): array
 /*
  * The run-on («Nachlauf», 2026-12-11, the owner — a user's idea, corrected twice the same day): per zone `runon`, minutes
  * 1–FANBOY_RUNON_MAX, 0 = off (the default; a zone stored without it is off). It slows nothing down: Langsam/Schnell work
- * exactly as before until the moment a fan would stop by the settings (its zone at 0, the fan allowed to stand — `off_ok`
- * in effect; never a CPU cooler, whose own rule decides by the CPU). Only then, instead of stopping, the fan keeps
+ * exactly as before until the moment a fan would stop by the settings — ONE rule for every fan that may stand (`off_ok`
+ * in effect): its zone at 0, or for a CPU cooler its own rule by the CPU (fanboyCpuStand()). Only then, instead of stopping, the fan keeps
  * turning at the level it had the round before — at least its floor, so it really turns — for N minutes, then it stops
  * as before. A curve starting above 0 or a fan with a floor never stops: no run-on. A heat source asking for more meanwhile
  * (the fan would turn again by the curve) ends it at once — normal control; a later stop starts a new one. A disk of
@@ -1434,7 +1434,13 @@ function fanboyZoneRound(array &$c, string $zid, float $now, array &$reasons): v
         if ($f['off_ok'] && $f['cpu']) {
             // round 12: a CPU cooler that may stand — by the CPU itself, read every round, never by the curve's way down
             // (2026-11-22: never while a disk of its zone is of unknown temperature — as every fan below)
-            $pct = !$unknown && fanboyCpuStand($c, $z, $id, $now, isset($c['full_since'][$zid])) ? 0.0 : max($pct, (float) $f['floor']);
+            // (2026-12-11: the run-on as for every fan — it would stop now: its last level for the zone's minutes first)
+            if (!$unknown && fanboyCpuStand($c, $z, $id, $now, isset($c['full_since'][$zid]))) {
+                $pct = fanboyRunonFan($c['fans'][$id], $z['runon'] ?? 0, $now);
+            } else {
+                $pct = max($pct, (float) $f['floor']);
+                $c['fans'][$id]['runon_at'] = null;
+            }
         } elseif ($pct < 0.5 && $f['off_ok'] && !$unknown) {
             // 2026-12-11: it would stop now — with a run-on it keeps turning at its last level for the zone's minutes first
             $pct = fanboyRunonFan($c['fans'][$id], $z['runon'] ?? 0, $now);

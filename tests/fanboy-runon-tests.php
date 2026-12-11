@@ -106,6 +106,59 @@ function testFanboyRunonControl(): void
 }
 
 /**
+ * 2026-12-11 (the owner): ONE rule for every fan — a CPU cooler that may stand (round 12: its own tick, it stops after 60 s
+ * cool by the CPU, fanboyCpuStand()) gets the run-on too: where it would stop it keeps turning at its last level (its floor
+ * 15 %: 38) for the zone's minute, then stands; a rise (the CPU at its «ab») starts it as before. Round 12's CPU zone
+ * (tests/fanboy-r6-tests.php fanboyR12CpuControl()), with and without a run-on of 1 minute.
+ */
+function testFanboyRunonCpu(): void
+{
+    $run = function (int $runon): array {
+        $t = fanboyT("runon-cpu$runon");
+        try {
+            $spec = fanboyR12Spec();
+            fanboyTDisks($t, 30, null, 30);
+            fanboyR12CpuTemp($t, 30);
+            fanboyR12CpuControl($t, $spec);
+            $s = fanboyBoardRaw();
+            if ($runon > 0) {
+                $s['zones'][0]['runon'] = $runon;
+                fanboyTStore($s);
+            }
+            $c = fanboyControlNew($s, FANBOY_T_KEY, fanboyMe('control'));
+            $now = 1000.0;
+            $out = [];
+            $look = function () use (&$c, $t): array {
+                $z = fanboyStatus($c)['zones'][0] ?? [];
+                return ['value' => fanboyTOut($t, 2)[0], 'left' => array_key_exists('runon_left', $z) ? $z['runon_left'] : 'no key'];
+            };
+            fanboyTRounds($c, $now, $t, $spec, 32);             // round 12: after 60 s cool it would stop (as testFanboyR12CpuControl)
+            $out[] = $look();
+            fanboyTRounds($c, $now, $t, $spec, 20);
+            $out[] = $look();
+            fanboyTRounds($c, $now, $t, $spec, 12);
+            $out[] = $look();
+            fanboyR12CpuTemp($t, 45);                           // «ab»: it starts as before
+            fanboyTRounds($c, $now, $t, $spec, 3);
+            $out[] = $look()['value'] >= 102;
+            fanboyLetGo($c, 'end');
+            return $out;
+        } finally {
+            fanboyTEnd();
+        }
+    };
+    $off = $run(0);
+    $on = $run(1);
+    same('fanboy run-on cpu: without it — the CPU cooler stands after 60 s cool (as round 12), no run-on',
+        [['value' => 0, 'left' => null], ['value' => 0, 'left' => null], ['value' => 0, 'left' => null], true], $off);
+    check('fanboy run-on cpu: with 1 minute — at the moment it would stop it keeps turning at its floor (38) for the minute (seconds left said), then stands; at its «ab» it starts as before: '
+        . json_encode($on),
+        $on[0]['value'] === 38 && is_int($on[0]['left']) && $on[0]['left'] > 50 && $on[0]['left'] <= 60
+        && $on[1]['value'] === 38 && is_int($on[1]['left']) && $on[1]['left'] > 10 && $on[1]['left'] <= 20
+        && $on[2] === ['value' => 0, 'left' => null] && $on[3] === true);
+}
+
+/**
  * 2026-12-11: the run-on saved and loaded per zone — zones_save reads `runon` strictly (absent: 0 = off; 1–20; anything
  * else refused, never taken as off), the store keeps it, the control reads it (an older store without it, or a value out
  * of shape: off), a save of the zones keeps a run-on going (unticked: it ends at the next round), a new control starts
@@ -213,7 +266,7 @@ function testFanboyRunonPage(): void
     $tmp = sys_get_temp_dir() . '/uso-fanboy-runon-' . getmypid() . '.js';
     file_put_contents($tmp, 'const DE = ' . json_encode($de, JSON_UNESCAPED_UNICODE) . ";\nconst num = (v) => (typeof v === 'number' && isFinite(v) ? v : null);\n"
         . 'const RUNON_MAX = ' . FANBOY_RUNON_MAX . ";\n"
-        // zoneMayStand()'s world: the state's fans (a: may stand, b: a floor, cpu: a CPU cooler that may stand), the page's draft of «darf stehen»
+        // zoneMayStand()'s world: the state's fans (a: may stand, b: a floor, cpu: a CPU cooler that may stand — counts too), the page's draft of «darf stehen»
         . "const FANS = { a: { id: 'a', role: 'case', may_stand: true }, b: { id: 'b', role: 'case', may_stand: false, off_ok: false }, cpu: { id: 'cpu', role: 'cpu', may_stand: true } };\n"
         . "const setupFan = (id) => FANS[id] || null; let zfans = null; const zfanNow = (f) => ({ ...f, ...((zfans || {})[f.id] || {}) });\n"
         . "const standWhy = (f) => (f.id === 'b' ? 'never' : '');\n"
@@ -224,9 +277,9 @@ function testFanboyRunonPage(): void
         . " (zfans = { a: { off_ok: false } }, zoneMayStand({ fans: ['a'] })), (zfans = { b: { off_ok: true } }, zoneMayStand({ fans: ['b'] })), (zfans = { b: { off_ok: true } }, zoneMayStand({ fans: ['a', 'b'] }))] }));\n");
     $got = json_decode((string) shell_exec(escapeshellarg($node) . ' ' . escapeshellarg($tmp) . ' 2>&1'), true);
     @unlink($tmp);
-    same('fanboy run-on page: runonOf() — off unless 1–20 whole minutes; runonLine() — nothing when off, the minutes said when ticked; zoneMayStand() — the box only with a fan that may stand (never for a floor or a CPU cooler; «darf stehen» unticked on the page hides it, ticked where something speaks against it does not show it)',
+    same('fanboy run-on page: runonOf() — off unless 1–20 whole minutes; runonLine() — nothing when off, the minutes said when ticked; zoneMayStand() — the box only with a fan that may stand (a CPU cooler that may stand too, never a floor; «darf stehen» unticked on the page hides it, ticked where something speaks against it does not show it)',
         ['of' => [0, 0, 7, 1, 20, 0, 0, 0], 'line' => ['', str_replace('{n}', '1', $de['react.runon_line']['one'] ?? '?'), str_replace('{n}', '7', $de['react.runon_line']['other'] ?? '?')],
-         'stands' => [true, false, false, true, false, false, false, true]], $got);
+         'stands' => [true, false, true, true, false, false, false, true]], $got);
 }
 
 /**

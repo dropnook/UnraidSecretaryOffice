@@ -4431,13 +4431,13 @@ function runonOf(z) {
   return Number.isInteger(m) && m >= 1 && m <= RUNON_MAX ? m : 0;
 }
 /**
- * May a fan of this zone stand (the run-on acts only then; never a CPU cooler — its own rule)? As the agent says it
+ * May a fan of this zone stand (the run-on acts only then — every fan, a CPU cooler too)? As the agent says it
  * (`may_stand`) — or, its «darf stehen» changed on this page and not saved yet, the box with nothing against it (standWhy())
  */
 function zoneMayStand(z) {
   return (z.fans || []).some((id) => {
     const s = setupFan(id);
-    if (!s || s.role === 'cpu') return false;
+    if (!s) return false;
     const d = zfans ? zfans[id] : null;
     return d && d.off_ok !== undefined ? d.off_ok === true && standWhy(zfanNow(s)) === '' : s.may_stand === true;
   });
