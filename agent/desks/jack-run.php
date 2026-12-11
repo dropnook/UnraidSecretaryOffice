@@ -2411,14 +2411,25 @@ final class JackRunner
     /**
      * USO (1.99.8): the copies under a temporary name the plan's listings passed over ($loc->tmps) and those on his list — each with its
      * real name beside it goes by tmpBeside()'s rule; one without stays and, with $say (after the fill: a fill of its file removes one
-     * on the pool first, copyStart()), is named — it may be the only copy. Real run only
+     * on the pool first, copyStart()), is named — it may be the only copy. $files: the plan's — beside each one on the pool its own
+     * temporary name is looked for too (one look each: the plan lists no folder of a file already there). Real run only
      *
      * @param list<string> $listed
+     * @param list<JackPlanFile> $files
      */
-    public function tmpsLook(JackPlanLocations $loc, array $listed, bool $say): void
+    public function tmpsLook(JackPlanLocations $loc, array $listed, bool $say, array $files = []): void
     {
         if (!$this->runMode) {
             return;
+        }
+        foreach ($files as $f) {
+            if ($f->onCache) {
+                $real = $loc->onCache($f->rel);
+                $tmp = jackRunCopyTmp($real);
+                if (!isset($this->tmpSeen[$tmp]) && @lstat($tmp) !== false) {
+                    $this->tmpBeside($tmp, $real);
+                }
+            }
         }
         foreach (array_merge(array_map('strval', array_keys($loc->tmps)), $listed) as $tmp) {
             $tmp = jpNorm($tmp);
@@ -3706,7 +3717,8 @@ final class JackRunner
         $decided['sessions_live'] = $sessionsLive;
         // USO (1.99.8): copies under a temporary name the plan passed over or his list holds — gone where their real name lies beside
         // them and they hold nothing more, the others named
-        $this->tmpsLook($loc, array_values(array_filter(array_map('strval', $d['list']), 'jackPlanCopyTmp')), false);
+        $listedTmps = array_values(array_filter(array_map('strval', $d['list']), 'jackPlanCopyTmp'));
+        $this->tmpsLook($loc, $listedTmps, false, $files);
         try {
             if (!$incomplete) {
                 $this->cleanup($loc, $cleanup, array_sum(array_map(fn (string $p): int => (int) @filesize($p), $cleanup)), $d['cleanup_sizes'], $protected, $d['back_why']);
@@ -3729,7 +3741,7 @@ final class JackRunner
                 $this->progress->phase('fill');
                 $fill = $this->fill($loc, $files, $playing);
             }
-            $this->tmpsLook($loc, [], true);   // those the fill's listings passed over too; the ones still without their real name named
+            $this->tmpsLook($loc, $listedTmps, true);   // those the fill's listings passed over too; the ones still without their real name named
         } catch (Throwable $e) {
             // beyond Python (whose list then holds only what it got to): an error midway keeps every entry still on the pool listed
             foreach ($d['list'] as $p) {
