@@ -2794,8 +2794,8 @@ pkg_swap() {
 
 # place_found_aside [move|list]  - (office 1.99.8, the audit's F1) packages this engine never wrote lie in its backup place:
 # a new server whose place came back from offsite or from a partner first (the office's «found without settings»). Before
-# anything is written there they move aside whole into found-<day>/ beside them (a rename in the same folder, never a
-# copy) - so no swap overwrites them and nothing of them is deleted; Mr. Restori offers them from there. Moved: server/,
+# anything is written there they move aside whole into found-<day>/ beside them (mv in the same folder: a rename, as
+# pkg_swap's) - so no swap overwrites them and nothing of them is deleted; Mr. Restori offers them from there. Moved: server/,
 # flash/, apps/, vms/ and the run folders of engines before 2.18 (else the end of the run would remove them). The place is
 # this engine's own once state/place-own names it - written here, after the look (so a run that dies later never takes
 # its own new packages for found ones) - or, for the places of an engine before it, once its history (or last-run.json)
