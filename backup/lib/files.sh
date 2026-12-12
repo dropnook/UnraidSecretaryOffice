@@ -1877,7 +1877,7 @@ files_clamped_check() {
     done
     return 0
 }
-# files_clamped_find - after the copy (its output still in $FL_TMP/out): what was sent for its time alone and has the nearest time the disk holds -> FU_CLAMP_NEW
+# files_clamped_find - right after the copy, before any other files_job (its output still in $FL_TMP/out): what was sent for its time alone and has the nearest time the disk holds -> FU_CLAMP_NEW
 files_clamped_find() {
     local x p l sz mt ct
     local -A src=() dsk=()
@@ -2309,9 +2309,9 @@ files_unit_copy() {
         return 1
     fi
     files_stats || { files_why rsync "" "rsync's statistics could not be read"; files_keep; return 1; }
+    files_clamped_find                                                               # first: it reads the copy's own list, and the check below writes over it
     files_clamped_check || { files_keep; return 1; }
     FU_FILES=$((FU_FILES + FU_CLAMP_N)); FU_BYTES=$((FU_BYTES + FU_CLAMP_B))       # taken as they were: rsync did not count them
-    files_clamped_find
     files_source_again || { files_keep; return 1; }
     if (( ${#FM_FILES[@]} + ${#FM_DIRS[@]} > ${#FU_HOLES[@]} )) && [[ "${SHARE_MOUNTED[$FU_NAME]:-}" != "live" ]]; then files_same || { files_keep; return 1; }; fi
     if (( ${#FM_FILES[@]} + ${#FM_DIRS[@]} + ${#FU_GONE[@]} > 0 )); then files_put_back || { files_keep; return 1; }; fi
