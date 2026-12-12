@@ -100,6 +100,7 @@ function officeStaffAction(string $action, array $data): array
         officeStaffNeeds($ids, $action, $hired, $desks);
         foreach ($ids as $id) {
             if ($action === 'office.hire') {
+                $id === 'restore' && !array_key_exists($id, $hired) && officeStaffRestoreHired();
                 $hired[$id] ??= time();
             } else {
                 $id === 'restore' && array_key_exists($id, $hired) && officeStaffRestoreClick();
@@ -118,6 +119,26 @@ function officeStaffAction(string $action, array $data): array
  * a let-go deletes his ordinary set-asides; the Team Lead's tick notes it too, for a list changed elsewhere). Only into his
  * journals' folder while it is a real folder (none: nothing of his to delete).
  */
+/**
+ * Mr. Restori hired (again): his let-go's click and its job's state (letgo-click.json, letgo-tries.json beside his
+ * journals) go — the third review's F4: an earlier let-go's click must never stand for a later one (the agent's
+ * officeAsidesHiredAgain() the same, for a list changed elsewhere). Only plain files there, never through a link.
+ */
+function officeStaffRestoreHired(): void
+{
+    $dir = OFFICE_DATA . '/restore';
+    clearstatcache(true, $dir);
+    if (is_link($dir) || !is_dir($dir)) {
+        return;
+    }
+    foreach (['letgo-click.json', 'letgo-tries.json'] as $f) {
+        clearstatcache(true, "$dir/$f");
+        if (is_file("$dir/$f") && !is_link("$dir/$f")) {
+            @unlink("$dir/$f");
+        }
+    }
+}
+
 function officeStaffRestoreClick(): void
 {
     $dir = OFFICE_DATA . '/restore';

@@ -1490,12 +1490,17 @@ the last 60 history lines only for a source the file has none for. **The file
   `.putback-` & co., safety dumps), only those named in journals of restores that went through; an aside dataset carrying
   backup snapshots stays — so his let-go deletes more than the plugin's remove. His place on the flash and in libvirt.img
   goes per `<stamp>` folder, only one a finished restore's journal names (never one an unfinished restore names — every
-  step's `to` counts: a cut between a rename and the journal's write); any other stays, named. What his let-go keeps
-  (maybe the only copy, backup snapshots, a held snapshot) keeps its journals, noted as ended (`officeAsidesEnded()`: no
-  retry): hired again, he offers «Put back» for it, and a later let-go still keeps it. The let-go action itself notes the
-  click (`officeStaffRestoreClick()`, src/staff.php; the Team Lead's tick only when none is there since he saw him hired).
-  A deletion the Night Watchman's record can't take stays (tried again); he excuses what the record names while the job
-  runs (its lock), then `WATCH_FLOW_LETGO` more. Jack Streamer's whole folder goes, his list
+  step's `to` counts: a cut between a rename and the journal's write); any other stays, named. The journals naming what
+  his let-go keeps (maybe the only copy, backup snapshots, a held snapshot) and every journal of a restore that didn't
+  finish stay, noted as ended (`officeAsidesKeptJournals()`, `officeAsidesEnded()`: no retry), so that a later let-go and
+  the plugin's remove still know what stays; «Put back» works only while everything such a journal names is still there
+  (a failed restore's journal: all its set-asides stayed). The let-go action itself notes the click
+  (`officeStaffRestoreClick()`, src/staff.php; the Team Lead's tick only when none is there since he saw him hired); a
+  hire deletes the click and the job's state (`officeStaffRestoreHired()`, `officeAsidesHiredAgain()`). A deletion the
+  Night Watchman's record can't take stays (tried again) — the record covers only what he watches (shares, disks, pools),
+  not the flash or libvirt.img; he excuses what it names while the job holds its lock exclusively (`watchmanLetGoBusy()`:
+  a «Put back»'s shared hold doesn't count), then `WATCH_FLOW_LETGO` more. A retry not found on its day (gone, or its place
+  not there) is no more tried, said. Jack Streamer's whole folder goes, his list
   too: Ms. Moverelli drops his entries from her settings right after his let-go (`moverelliJackDrop()`), so her runs carry
   what he laid out back to the array by her rules; her real run takes a list of his that is gone as empty while he isn't
   hired or set up (`CUSTOMMOVER_EXCLUDES_GONE_OK`). What isn't

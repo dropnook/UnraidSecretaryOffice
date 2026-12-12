@@ -245,7 +245,8 @@ function caretakerTick(): void
  * this agent runs (1.99.8): the click noted beside his journals first (officeAsidesClickWrite() — only such a let-go
  * deletes his ordinary set-asides; never one found at the agent's start) — unless the let-go action noted it already
  * (src/staff.php, officeStaffRestoreClick(): a click since he was last seen hired is kept as it is — the second reviews'
- * N3: a let-go in the agent's first minute is noted there). True when he swept. $file, $sweep, $data: the tests'.
+ * N3: a let-go in the agent's first minute is noted there); seen going from let go to hired: the click and his let-go
+ * job's state go (officeAsidesHiredAgain()). True when he swept. $file, $sweep, $data: the tests'.
  */
 function caretakerLetGoTick(?string $file = null, ?callable $sweep = null, ?string $data = null): bool
 {
@@ -270,6 +271,9 @@ function caretakerLetGoTick(?string $file = null, ?callable $sweep = null, ?stri
         if ($hired !== null && is_array($was) && in_array('restore', $was, true) && !in_array('restore', $hired, true)
             && (officeAsidesClick($restore)['t'] ?? PHP_INT_MIN) < (int) ($GLOBALS['ctLetGoSeen'] ?? 0)) {
             officeAsidesClickWrite($restore);          // the let-go action noted none since he was seen hired (src/staff.php notes its own)
+        }
+        if ($hired !== null && is_array($was) && !in_array('restore', $was, true) && in_array('restore', $hired, true)) {
+            officeAsidesHiredAgain($restore);          // hired anew: an earlier let-go's click and state go (the web side's hire does it too)
         }
         if ($hired !== null) {
             $GLOBALS['ctLetGoHired'] = $hired;
