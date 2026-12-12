@@ -2039,6 +2039,7 @@ function driftText(d) {
  */
 function warnLines(r, now) {
   const items = (r && r.warning_items) || [];
+  let moved = false;      // engine 2.87.4: why a source shrank on a new server is said once, the next ones say «… either» (warn_again.*)
   return items.map((w) => {
     const key = `${ID}.warn_code.${w && w.code}`;
     if (!w || typeof w.code !== 'string' || !Office.has(key)) return '';
@@ -2053,9 +2054,12 @@ function warnLines(r, now) {
     const p = {};
     Object.entries(w.params && typeof w.params === 'object' ? w.params : {}).forEach(([k, v]) => { if (typeof v === 'string') p[k] = v; });
     if (p.why !== undefined) p.why = partnerWhyShort(p.why);      // engine 2.46 partner_missed: the reason in the office's words
-    const raw = Office.strings[key];
+    const again = (w.code === 'source_shrank_other' || w.code === 'source_empty_other') && moved && Office.has(`${ID}.warn_again.${w.code}`);
+    const raw = Office.strings[again ? `${ID}.warn_again.${w.code}` : key];
     const need = typeof raw === 'string' ? [...raw.matchAll(/\{(\w+)\}/g)].map((m) => m[1]) : [];
-    return need.every((k) => p[k] !== undefined) ? T('warn_code.' + w.code, p) : '';
+    if (!need.every((k) => p[k] !== undefined)) return '';
+    if (w.code === 'source_shrank_other' || w.code === 'source_empty_other') moved = true;
+    return T((again ? 'warn_again.' : 'warn_code.') + w.code, p);
   }).filter(Boolean);
 }
 

@@ -12722,6 +12722,12 @@ out.lines = b.warnLines(run);
 // a code unknown here, a sentence missing its parameter, an older run: nothing said (the count stays)
 out.unknown = b.warnLines({ warning_items: [{ code: 'vm_new_thing', params: { name: 'x' } }, { code: 'vm_not_frozen', params: {} }] });
 out.none = b.warnLines({});
+// engine 2.87.4 on a new server: a source shrank and one is empty, the one before not this server's - why is said once
+const shrank = { code: 'source_shrank_other', params: { source: 'uso-dead-db', files_was: '219', files: '3', size_was: '9 MB', size: '1 MB' } };
+const empty = { code: 'source_empty_other', params: { sources: 'docs' } };
+out.moved = b.warnLines({ warning_items: [shrank, empty] });
+out.movedBack = b.warnLines({ warning_items: [empty, shrank, shrank] });
+out.movedOne = b.warnLines({ warning_items: [{ code: 'source_shrank_other', params: { source: 'x' } }, empty] });
 console.log(JSON.stringify(out));
 JS);
     $raw = (string) shell_exec(escapeshellarg($node) . ' ' . escapeshellarg("$tmp/t.js") . ' ' . escapeshellarg(OFFICE_WEB . '/desks/backup/desk.js') . ' '
@@ -12737,6 +12743,17 @@ JS);
         array_slice($r['bubble'] ?? [], 0, 2));
     same('vm warn: the run\'s line', [$want], $r['lines'] ?? null);
     same('vm warn: an unknown code, a missing parameter, an older run — nothing said', [[], []], [$r['unknown'] ?? null, $r['none'] ?? null]);
+    $de = json_decode((string) file_get_contents(OFFICE_WEB . '/desks/backup/lang/de.json'), true);
+    $tl = substr((string) $de['warn_code.source_empty_other'], -60);      // the why, the same at the end of both
+    check('moved: the long why is the same sentence in both codes (said once below)', str_ends_with((string) $de['warn_code.source_shrank_other'], $tl), $tl);
+    $m = $r['moved'] ?? [];
+    check('moved: shrink and empty together - the why once, the second line short', count($m) === 2 && str_ends_with($m[0], $tl) && !str_contains($m[1], $tl)
+        && str_contains($m[1], 'docs') && str_contains($m[1], 'auch nicht von diesem Server'), json_encode($m));
+    $mb = $r['movedBack'] ?? [];
+    check('moved: whichever comes first says why, every later one short', count($mb) === 3 && str_ends_with($mb[0], $tl) && !str_contains($mb[1] . $mb[2], $tl)
+        && str_contains($mb[1], '219 → 3'), json_encode($mb));
+    $mo = $r['movedOne'] ?? [];
+    check('moved: a line left out (a parameter missing) does not count as said', count($mo) === 1 && str_ends_with($mo[0], $tl), json_encode($mo));
 }
 
 /**
