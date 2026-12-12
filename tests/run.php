@@ -82853,7 +82853,8 @@ if ($listOnly) {
 /**
  * Each test's wall time into tests/.timing.json (ignored by git): merged under a lock with what is there, so runs side by
  * side (parts in several processes, a child run of testRunnerNames) each add theirs — per test the newest measurement, with
- * its checks passed and failed (two runs compared test by test: `--jobs 1` against `--jobs N`).
+ * its checks passed and failed (two runs compared test by test: `--jobs 1` against `--jobs N`) and, of --jobs, its worker
+ * (pid) and the how-manyth test there it was (what ran before it in the same process: a test red only side by side).
  *
  * @param array<string, float> $times
  */
@@ -82873,7 +82874,8 @@ function testsTimingSave(array $times): void
     $at = date('c');
     foreach ($times as $t => $s) {
         $all[$t] = ['seconds' => round($s, 3), 'at' => $at, 'pid' => getmypid()]
-            + (isset($GLOBALS['testsChecks'][$t]) ? ['passed' => $GLOBALS['testsChecks'][$t][0], 'failed' => $GLOBALS['testsChecks'][$t][1]] : []);
+            + (isset($GLOBALS['testsChecks'][$t]) ? ['passed' => $GLOBALS['testsChecks'][$t][0], 'failed' => $GLOBALS['testsChecks'][$t][1]] : [])
+            + (isset($GLOBALS['testsWhere'][$t]) ? ['worker' => $GLOBALS['testsWhere'][$t][0], 'nth' => $GLOBALS['testsWhere'][$t][1]] : []);
     }
     uasort($all, fn ($a, $b) => ($b['seconds'] ?? 0) <=> ($a['seconds'] ?? 0));
     ftruncate($h, 0);
@@ -82979,6 +82981,7 @@ function testsWorkerDone(string $t, array $before, array $more = []): array
     $r = $GLOBALS['results'];
     return ['t' => $t, 'pass' => $r['pass'] - $before['pass'], 'fail' => array_merge(array_slice($r['fail'], $before['fail']), $more),
             'skip' => array_diff_key($r['skip'], $before['skip']), 's' => $GLOBALS['testsTimes'][$t] ?? (hrtime(true) - $GLOBALS['testsStart']) / 1e9,
+            'w' => getmypid(), 'n' => $GLOBALS['testsWorker']['n'] ?? 0,
             'left' => array_values(array_diff(array_keys($GLOBALS['testsTmpLeft'] ?? []), $before['left']))];
 }
 
@@ -83019,6 +83022,7 @@ function testsWorker(string $dir): void
         $before = ['pass' => $GLOBALS['results']['pass'], 'fail' => count($GLOBALS['results']['fail']), 'skip' => $GLOBALS['results']['skip'],
                    'left' => array_keys($GLOBALS['testsTmpLeft'] ?? [])];
         $GLOBALS['testsWorker']['before'] = $before;
+        $GLOBALS['testsWorker']['n'] = ($GLOBALS['testsWorker']['n'] ?? 0) + 1;
         testsWorkerSay(['start' => $t]);
         testsRunOne($t);
         testsWorkerSay(testsWorkerDone($t, $before));
@@ -83109,6 +83113,7 @@ function testsParallel(array $tests, int $jobs): void
         }
         $GLOBALS['testsTimes'][$t] = (float) ($r['s'] ?? 0);
         $GLOBALS['testsChecks'][$t] = [(int) ($r['pass'] ?? 0), count((array) ($r['fail'] ?? []))];
+        $GLOBALS['testsWhere'][$t] = [(int) ($r['w'] ?? 0), (int) ($r['n'] ?? 0)];
         foreach ((array) ($r['left'] ?? []) as $d) {
             $GLOBALS['testsTmpLeftJobs'][] = basename((string) $d) . " ($t)";
         }
