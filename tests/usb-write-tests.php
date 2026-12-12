@@ -2612,6 +2612,15 @@ function testUsbWriteClamped(): void
         [$n6['result'], str_contains($l6, 'unchanged in the source'), $n7['result'], str_contains($w->log, '2 file(s) with a time the disk can\'t hold'),
          array_column($rec($n7)['clamped']['files'] ?? [], 'path')], $w->log);
     $w->same('usb write: ... times the disk can\'t hold', $old);
+    // one more such file while two are already taken as they were: the check of those two must not eat the copy's list (review F1)
+    $w->src('echo t >third; touch -d "1601-01-01 UTC" third');
+    $n8 = $w->night();
+    $n9 = $w->night();
+    $n10 = $w->night();
+    same('usb write: ... a third file of 1601 beside two already noted: noted the night after its first copy too, and taken as it was from then on', [
+        'ok', 'ok', ['far', 'third', 'win'], 'ok', true, ''],
+        [$n8['result'], $n9['result'], array_column($rec($n9)['clamped']['files'] ?? [], 'path'), $n10['result'], str_contains($w->log, '3 file(s) with a time the disk can\'t hold'),
+         trim((string) preg_replace('/^\.f\.\.t\.{6} (far|win|third)$/m', '', $w->diff("Shares/Fotos/{$n10['state']}", 'maple/Fotos')))], $w->log);
     $w->close('usb write: times the disk can\'t hold');
 }
 
@@ -2713,6 +2722,13 @@ function testUsbWriteOldest(): void
     $d3 = $w->json('disk.json');
     same('usb write: ... both again: the last copy moves on, the oldest is tonight\'s', ['ok', true, $t3, true, $t3 > $t1],
         [$n3['result'], ($d3['last_copy'] ?? 0) > ($d1['last_copy'] ?? 0), $d3['oldest_copy'] ?? null, $w->json('result.json')['whole'] ?? null, true], $w->log);
+    // Zwei is still set up and is not in tonight's plan (a pool left asleep): nothing failed, and still no «last copy» (review F2)
+    $w->src('echo a3 >a');
+    $n3b = $w->night('INV_LOCS[Zwei]="maple|zfs||"$\'\n\'', [], 'Fotos|maple|single');
+    $d3b = $w->json('disk.json');
+    same('usb write: ... one share copied, the other not in the plan (left asleep) - nothing failed, no new «last copy», the run not whole, the oldest is Zwei', [
+        'ok', $d3['last_copy'] ?? -1, $t3, 'Shares/Zwei', false, true],
+        [$n3b['result'], $d3b['last_copy'] ?? null, $d3b['oldest_copy'] ?? null, $d3b['oldest_unit'] ?? null, $w->json('result.json')['whole'] ?? null, str_contains($n3b['out'], 'stays at its last whole one')], $w->log);
     // a share new in the setup with no copy yet: the oldest is «none»
     $w->settings("[share \"Fotos\"]\nmode = kopia\n[share \"Zwei\"]\nmode = kopia\n[share \"Drei\"]\nmode = kopia\n");
     $w->src('echo c >c', 'maple/Drei');
