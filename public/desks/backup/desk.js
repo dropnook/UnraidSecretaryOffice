@@ -3913,10 +3913,12 @@ function presetNotes(kind, kst, measure, newOnly) {
  * The ⟦Container Path⟧ the repository's sources of this identity were made under (2026-12-12, the tester of 1.99.8: on a new
  * server the setup asked for /mnt/addons/… → /mnt/addons/…, which would start every old source anew). From the plan's
  * sources of the same user@host: a unit's path without its last part (and .apps/.vms), the most common one; null when
- * there are none, or the repository has no such sources. Only a proposal on the page — the engine's checks stay its own.
+ * there are none, or the repository has no such sources. Engine 2.87.4 says it itself (`kopia.old_root`), also when no
+ * mapping is there yet and the plan lists no sources: that one first.
  */
 function kopiaOldRoot(plan) {
   const k = plan && plan.kopia;
+  if (k && typeof k.old_root === 'string' && /^\/[^\u0000-\u001f\u007f]{1,200}$/.test(k.old_root)) return k.old_root;
   if (!k || !k.identity || !Array.isArray(k.sources)) return null;
   const count = new Map();
   k.sources.forEach((o) => {

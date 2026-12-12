@@ -975,9 +975,11 @@ parts_remember() {
 #   numbers - not for a small one (before: under 20 files and under 100 MiB), and once: said again only after the source was back
 #   at the files or bytes it had before the drop last said (a new high), so an inbox emptied every night is said seldom. None at all
 #   while every state before had some keeps its own words, once. Only a warning: nothing is held, deleted or kept for it - a share
-#   its user emptied looks the same
+#   its user emptied looks the same. 2.87.4 (the move page): when the state before isn't one of this server's (parts_prev_other:
+#   the old server's, its sources going on under the same names after a move, or from before this server's records), the drop
+#   has words of its own (source_shrank_other, source_empty_other) - what isn't back here yet isn't in this backup
 parts_net() {
-    local l t n fw fn sw sn out=""
+    local l t n fw fn sw sn pr out="" other=""
     [[ -n "${TS:-}" ]] || return 0
     l="$(jq -r --arg u "$KOPIA_USER" --arg h "$KOPIA_HOST" --arg run "$TS" '
         def size: .size? | if type == "number" then . else 0 end;
@@ -995,18 +997,51 @@ parts_net() {
         | group_by(.source.path)[] | sort_by(.startTime // "") | select(length > 1 and (.[-1].description // "" | tostring | endswith($run)))
         | (.[-1].source.path | split("/")[-1]) as $n | select($n | test("[\u0000-\u001f]") | not)
         | [.[].rootEntry.summ | {files, size: size}] as $st | $st[-1] as $is | $st[-2] as $was
-        | if $is.files == 0 then select(all(.[:-1][]; .rootEntry.summ.files > 0)) | ["E", $n]
-          elif ($st | said) then ["S", $n, $was.files, $is.files, $was.size, $is.size]
+        | (.[-2].description // "" | tostring | split(" ") | .[-1]) as $prev
+        | if $is.files == 0 then select(all(.[:-1][]; .rootEntry.summ.files > 0)) | ["E", $n, 0, 0, 0, 0, $prev]
+          elif ($st | said) then ["S", $n, $was.files, $is.files, $was.size, $is.size, $prev]
           else empty end | map(tostring) | join("\u001f")' 2>/dev/null)" || l=""
-    while IFS=$'\x1f' read -r t n fw fn sw sn; do
+    while IFS=$'\x1f' read -r t n fw fn sw sn pr; do
         case "$t" in
-            E) out+="${out:+, }$n" ;;
-            S) warn_code source_shrank "Far fewer files or bytes in this backup than in the one before: $n - files $fw -> $fn, size $(human "$sw") -> $(human "$sn"). Meant so: nothing to do; else look where they are, the earlier backups still have them" \
-                   source="$n" files_was="$fw" files="$fn" size_was="$(human "$sw")" size="$(human "$sn")" ;;
+            E) if parts_prev_other "$pr"; then other+="${other:+, }$n"; else out+="${out:+, }$n"; fi ;;
+            S) if parts_prev_other "$pr"; then
+                   warn_code source_shrank_other "Far fewer files or bytes in this backup than in the one before: $n - files $fw -> $fn, size $(human "$sw") -> $(human "$sn"). The one before is not one of this server's backups (another server's - a move - or from before this server's records): what is not back on this server yet is not in this one, the earlier backups still have it" \
+                       source="$n" files_was="$fw" files="$fn" size_was="$(human "$sw")" size="$(human "$sn")"
+               else
+                   warn_code source_shrank "Far fewer files or bytes in this backup than in the one before: $n - files $fw -> $fn, size $(human "$sw") -> $(human "$sn"). Meant so: nothing to do; else look where they are, the earlier backups still have them" \
+                       source="$n" files_was="$fw" files="$fn" size_was="$(human "$sw")" size="$(human "$sn")"
+               fi ;;
         esac
     done <<<"$l"
     [[ -n "$out" ]] && warn_code source_now_empty "Without a single file in this backup, the one before had some: $out - meant so: nothing to do; else look where the files are, the earlier backups still have them" sources="$out"
+    [[ -n "$other" ]] && warn_code source_empty_other "Without a single file in this backup: $other - the one before is not one of this server's backups (another server's - a move - or from before this server's records): what is not back on this server yet is not in this one, the earlier backups still have it" sources="$other"
     return 0
+}
+
+# parts_prev_other <run>  - (2.87.4, the move page) yes when the state before of a source was made by no run of this server's:
+#   the old server's (a new server whose Kopia goes on with the old sources under the same names) or one from before this
+#   server's records. <run> is the id in that state's description («uso-backup <run>»). By history.jsonl's real runs (a skipped
+#   one is none): a run with that id counts by its identity (packages.server: this server's - place_server_ids -, or none
+#   noted, an engine before 2.87.3: this server's); an id it doesn't have is another's - unless a run of this server's is older
+#   (then one of its own died before its line) or the history is full and begins after it (not known). Not known is never
+#   another's: a description in another shape, a history that can't be read - the warning stays as before
+parts_prev_other() {
+    local r="$1" ids v f="$UB_STATE/history.jsonl"
+    [[ "$r" =~ ^[0-9]{8}-[0-9]{4}$ ]] || return 1
+    ids="${PLACE_IDS:-}"
+    [[ -n "$ids" ]] || { declare -F place_server_ids >/dev/null && ids="$(place_server_ids)"; }
+    [[ -n "$ids" ]] || return 1
+    [[ -e "$f" ]] || return 0                # no record of a run here at all: the state before is another's
+    v="$(jq -nRr --arg r "$r" --arg i "$ids" --argjson max "${UB_HISTORY_MAX:-200}" '($i | split(",")) as $mine
+        | [inputs | fromjson? | select(type == "object" and (.run | type) == "string" and .result != "skipped")
+           | {run, own: ((.packages | if type == "object" then .server else null end) as $s
+                         | if ($s | type) == "array" then ([$s[] | strings] as $x | ($x - ($x - $mine)) | length) > 0 else true end)}] as $h
+        | ($h | map(select(.run == $r))) as $hit
+        | if ($hit | length) > 0 then (if $hit[0].own then "here" else "other" end)
+          elif any($h[]; .own and .run < $r) then "here"
+          elif ($h | length) >= $max and ($h | map(.run) | min) > $r then "here"
+          else "other" end' "$f" 2>/dev/null)" || return 1
+    [[ "$v" == "other" ]]
 }
 
 # parts_accept <key> (backup.sh --part-accept, behind the lock): «that's intended» - only for a part that is missing now.

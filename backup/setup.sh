@@ -1,6 +1,9 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - setup.sh                      Version 2.87.3 - 2026-12-11
+# unraid-backup - setup.sh                      Version 2.87.4 - 2026-12-12
+#   2.87.4 The plan's old sources carry the size and files of their newest complete snapshot (bytes, files) and the plan the
+#        Container Path the repository's sources of this identity were made under (kopia.old_root) - also without a mapping,
+#        whose help in the terminal proposes it; what a snapshot of the flash does is said only when /boot is on ZFS
 #   2.87.3 Parts (lib/parts.sh) as backup.sh; the check and Apply leave the rules for what never goes to Kopia on <mount_root>
 #   2.87.2 A dataset the notes know with another one mounted on top of it is missing (part_covered, lib/parts.sh); a rule is read
 #        from the share's top only (lib/common.sh rule_for_layout); «ZFS did not name all datasets» names the pool zfs names, else
@@ -2084,14 +2087,16 @@ TXT
     if [[ -n "$FLASH_DATASET" ]]; then
         say "  $UB_BOOT lies on ZFS ($FLASH_DATASET) - snapshot possible"
         fm="$(old "flash|mode" snapshot)"
+        # 2.87.4: what a snapshot of the flash does - only where there can be one (up to 2.87.3 also beside «/boot is vfat -
+        # an archive», the two contradicting each other: the tester of 1.99.8)
+        if is_yes "$KOPIA_ENABLED"; then
+            hint_as flash_snapshot_kopia "snapshot = ZFS snapshot of $UB_BOOT, goes to Kopia as the source '_flash'"
+        else
+            hint_as flash_snapshot_local "snapshot = local ZFS snapshot only (Kopia is off); tar = archive in the backup place"
+        fi
     else
         say "  $UB_BOOT is ${FLASH_FS:-?} - backed up as an archive in the backup place"
         fm="$(old "flash|mode" tar)"; [[ "$fm" == "snapshot" ]] && fm="tar"
-    fi
-    if is_yes "$KOPIA_ENABLED"; then
-        hint_as flash_snapshot_kopia "snapshot = ZFS snapshot of $UB_BOOT, goes to Kopia as the source '_flash'"
-    else
-        hint_as flash_snapshot_local "snapshot = local ZFS snapshot only (Kopia is off); tar = archive in the backup place"
     fi
     ask "  Back up the flash: snapshot | tar | off" "$fm"
     case "$REPLY" in snapshot|tar|off) fm="$REPLY" ;; esac
@@ -2348,6 +2353,7 @@ TXT
     fi
     if ! k_map "$MOUNT_ROOT"; then
         KOPIA_FAIL="no_mapping"; bad_as kopia_no_mapping "No mapping covers $MOUNT_ROOT" root "$MOUNT_ROOT"
+        kopia_old_root_load                 # 2.87.4: the Container Path of the repository's sources so far (the plan's old_root)
         mapping_help; return 1
     fi
     KOPIA_MAIN=$KMAP_IDX
@@ -2454,14 +2460,26 @@ TXT
     KOPIA_POLICY_READY="yes"
 }
 
+# (2.87.4) the Container Path: the one the repository's sources of this identity were made under (kopia_old_root_load - a
+# new server with the old repository), else the mapping's there (its access mode is what's wrong), else /uso
 mapping_help() {
+    local cp="/uso"
     say ""
     say "  ${C_B}How to set up the mapping (Unraid > Docker > $KOPIA_CONTAINER > Edit):${C_0}"
     say "    Add another Path, Port, Variable, Label or Device > Config Type: Path"
-    say "      Container Path:  /uso   (any path - Kopia names its sources after it: /uso/<share>, /uso/.apps/<app>;"
-    say "                       changing it later makes new sources - in the same repository nothing is uploaded"
-    say "                       twice, but every file is read once more, and the old sources keep their history"
-    say "                       under the old names until you remove them in Kopia)"
+    if [[ -n "${KOPIA_OLD_ROOT:-}" ]]; then
+        cp="$KOPIA_OLD_ROOT"
+        say "      Container Path:  $cp   (the sources in your repository were made under it: $cp/<share>,"
+        say "                       $cp/.apps/<app> - with another path every source starts anew beside the old ones)"
+    elif (( KOPIA_MAIN >= 0 )) && [[ -n "${KM_DST[$KOPIA_MAIN]:-}" ]]; then
+        cp="${KM_DST[$KOPIA_MAIN]}"
+        say "      Container Path:  $cp   (as it is - Kopia's sources are named after it)"
+    else
+        say "      Container Path:  $cp   (any path - Kopia names its sources after it: $cp/<share>, $cp/.apps/<app>;"
+        say "                       changing it later makes new sources - in the same repository nothing is uploaded"
+        say "                       twice, but every file is read once more, and the old sources keep their history"
+        say "                       under the old names until you remove them in Kopia)"
+    fi
     say "      Host Path:       $MOUNT_ROOT"
     say "      Access Mode:     Read Only - Slave   (not just 'Read Only' - without slave"
     say "                       the running container sees no new snapshot mounts)"
@@ -2808,16 +2826,17 @@ apply_kopia_policies() {
     done
 }
 declare -A KPA=()
-declare -a KOPIA_SOURCES=()   # "state<US>source" - active foreign orphan own gone; an orphan also "<US>kind<US>name<US>why<US>snapshots<US>newest"
+declare -a KOPIA_SOURCES=()   # "state<US>source" - active foreign orphan own gone; an orphan also "<US>kind<US>name<US>why<US>snapshots<US>newest<US>bytes<US>files"
 SOURCES_UNITS="no"; SOURCES_COUNTED=0
 
-# sources_old_unit <path> <source>  -> "kind<US>name<US>why<US>snapshots<US>newest" of an old source under the mount root
-# (2.59, for the page's words): kind share|app|vm|flash and its name when the path is in exactly the office's shape (else
-# kind empty, why other); why gone | not_offsite (the unit is there - it just no longer goes to Kopia) | unknown (Docker,
+# sources_old_unit <path> <source>  -> "kind<US>name<US>why<US>snapshots<US>newest<US>bytes<US>files" of an old source under the
+# mount root (2.59, for the page's words): kind share|app|vm|flash and its name when the path is in exactly the office's shape
+# (else kind empty, why other); why gone | not_offsite (the unit is there - it just no longer goes to Kopia) | unknown (Docker,
 # libvirt or Unraid's share list couldn't be asked); its snapshots and the newest one's start (the first 30 such sources
-# counted; else 0 and empty)
+# counted; else 0 and empty); 2.87.4 (the move page) the size and files of its newest complete snapshot - what came back on a
+# new server can be held against it («not back yet?») - empty when not counted or none is complete
 sources_old_unit() {
-    local p="$1" src="$2" u kind="" name="" there why="other" n=0 t="" js e=()
+    local p="$1" src="$2" u kind="" name="" there why="other" n=0 t="" b="" f="" js e=()
     if [[ "$SOURCES_UNITS" != "yes" ]]; then
         SOURCES_UNITS="yes"; ORPH_ROOT="$(k_path "$MOUNT_ROOT")" || ORPH_ROOT=""
         orphans_units_load
@@ -2832,12 +2851,20 @@ sources_old_unit() {
         js="$(timeout "${UB_KOPIA_LIST_TIMEOUT:-60}" docker exec -u "$KOPIA_RUN_UID" "${e[@]}" "$KOPIA_CONTAINER" \
                   kopia --no-progress snapshot list "$src" --json 2>>"$LOG_FILE")"
         if jq -e 'type == "array"' >/dev/null 2>&1 <<<"$js"; then
-            IFS=$'\t' read -r n t <<<"$(jq -r --arg p "$p" --arg u "$KOPIA_USER" --arg h "$KOPIA_HOST" '[.[]? | select(.source.path == $p
-                and .source.userName == $u and .source.host == $h)] | [length, (map(.startTime // "") | max // "")] | @tsv' <<<"$js" 2>/dev/null)"
+            # (the size as --orphans counts it: Kopia's stats, else the root's summary; - when none is complete)
+            IFS=$'\t' read -r n t b f <<<"$(jq -r --arg p "$p" --arg u "$KOPIA_USER" --arg h "$KOPIA_HOST" '[.[]? | select(.source.path == $p
+                and .source.userName == $u and .source.host == $h)]
+                | ((map(select((.incompleteReason // "") == "")) | max_by(.startTime // "")) // null) as $c
+                | def num: if type == "number" and . >= 0 then floor | tostring else "-" end;
+                  [length, (map(.startTime // "") | max // ""),
+                   (if $c == null then "-" else ($c.stats.totalSize // $c.rootEntry.summ.size) | num end),
+                   (if $c == null then "-" else ($c.stats.fileCount // $c.rootEntry.summ.files) | num end)] | @tsv' <<<"$js" 2>/dev/null)"
             [[ "$n" =~ ^[0-9]+$ ]] || { n=0; t=""; }
+            [[ "$b" =~ ^[0-9]+$ ]] || b=""
+            [[ "$f" =~ ^[0-9]+$ ]] || f=""
         fi
     fi
-    printf '%s\x1f%s\x1f%s\x1f%s\x1f%s' "$kind" "$name" "$why" "$n" "$t"
+    printf '%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s' "$kind" "$name" "$why" "$n" "$t" "$b" "$f"
 }
 DECIDE_RETIRE="no"
 
@@ -2853,6 +2880,9 @@ step_kopia_sources() {
     done < <(kopia_targets; parts_targets | while IFS= read -r share; do printf 'share|%s|%s\n' "$(share_kopia_hostpath "$share")" "$share"; done)   # 2.87: the held ones too
     local croot; croot="$(k_path "$MOUNT_ROOT")"
     local -a retire=()
+    local list; list="$(kopia_sources)"
+    # 2.87.4: the Container Path of this identity's sources so far (the plan's old_root; the page holds the mapping against it)
+    KOPIA_OLD_ROOT="$(kopia_old_root <<<"$list")"; KOPIA_OLD_ROOT_LOADED="yes"
     KOPIA_SOURCES=()
     while IFS= read -r src; do
         [[ -z "$src" ]] && continue
@@ -2873,7 +2903,7 @@ step_kopia_sources() {
             hint_as more "          add it again or take the share in here with mode=kopia."
             retire+=( "$src" )
         fi
-    done < <(kopia_sources)
+    done <<<"$list"
 
     [[ "$MODE" == "check" || "$MODE" == "plan" ]] && return 0
     [[ ${#retire[@]} -eq 0 ]] && return 0
@@ -3302,9 +3332,12 @@ plan_write() {
     ncs="$(printf '%s\n' "${NC_ROWS[@]}" | us_json members occ preexisting running \
          | jq 'map(select(.members != "") | .members = (.members | split(" ")) | .running = (.running != "false"))')"
     bases="$(for b in "${INV_BASES[@]}"; do printf '%s\x1f%s\x1f%s\n' "$b" "${INV_BASE_FS[$b]:-}" "${INV_BASE_KIND[$b]:-}"; done | us_json name fs kind)"
-    srcs="$(printf '%s\n' "${KOPIA_SOURCES[@]}" | us_json state source kind name why snapshots newest \
+    # (2.87.4: bytes and files of the newest complete snapshot, only when counted)
+    srcs="$(printf '%s\n' "${KOPIA_SOURCES[@]}" | us_json state source kind name why snapshots newest bytes files \
          | jq 'map(select(.source != "") | if .state == "orphan" then .snapshots = ((.snapshots | tonumber?) // 0)
-                                           else del(.kind, .name, .why, .snapshots, .newest) end)')"
+                                                | .bytes = ((.bytes | tonumber?) // null) | .files = ((.files | tonumber?) // null)
+                                                | with_entries(select(.value != null))
+                                           else del(.kind, .name, .why, .snapshots, .newest, .bytes, .files) end)')"
     maps="$(for k in "${!KM_SRC[@]}"; do printf '%s\x1f' "${KM_SRC[$k]}" "${KM_DST[$k]}" "${KM_RW[$k]}" "${KM_PROP[$k]:-}" "$([[ $k -eq $KOPIA_MAIN ]] && echo 1)"; echo; done \
          | us_json source target rw propagation main | jq 'map(select(.source != "") | .rw = (.rw == "true") | .main = (.main == "1"))')"
     # the [app] sections of settings.ini (2.40): each with its keys and whether its app is gone (then Apply removes it)
@@ -3336,7 +3369,7 @@ plan_write() {
         --arg k_fail "$KOPIA_FAIL" --arg k_probe "$KOPIA_PROBE" --argjson k_maps "$maps" \
         --arg k_connected "${KOPIA_CONNECTED:-no}" --arg k_id "${KOPIA_ID:-}" --arg k_version "${KOPIA_VERSION:-}" \
         --arg k_storage "${KOPIA_STORAGE:-}" --arg k_host "${KOPIA_HOST:-}" --arg k_uid "${KOPIA_SERVER_UID:-}" \
-        --argjson k_sources "$srcs" --arg mount_root "$MOUNT_ROOT" \
+        --argjson k_sources "$srcs" --arg k_old_root "${KOPIA_OLD_ROOT:-}" --arg mount_root "$MOUNT_ROOT" \
         --argjson partners "${partners:-[]}" --argjson place_partner "${place_partner:-null}" \
         --arg asleep_pools "$(pget "general|asleep_pools" wake)" --argjson asleep_nights "$UB_ASLEEP_NIGHTS" \
         --arg preset_new "$(pget "general|preset_new" auto)" --argjson known_keys "${known:-null}" \
@@ -3352,7 +3385,8 @@ plan_write() {
                   problem: (if $k_fail == "" then null else $k_fail end),
                   probe: (if $k_probe == "" then null else ($k_probe | tonumber) end), mappings: $k_maps,
                   connected: ($k_connected == "yes"), identity: $k_id, version: $k_version, storage: $k_storage,
-                  host_is_container_id: ($k_host | test("^[0-9a-f]{12}$")), server_uid: $k_uid, sources: $k_sources},
+                  host_is_container_id: ($k_host | test("^[0-9a-f]{12}$")), server_uid: $k_uid, sources: $k_sources,
+                  old_root: (if $k_old_root == "" then null else $k_old_root end)},
           messages: map(select(.text != ""))}' >"$tmp" \
         && mv -f "$tmp" "$UB_STATE/setup-plan.json" && ok_as plan_written "Plan written: $UB_STATE/setup-plan.json" path "$UB_STATE/setup-plan.json" \
         || { rm -f "$tmp"; bad_as plan_write_failed "The plan could not be written" path "$UB_STATE/setup-plan.json"; return 1; }

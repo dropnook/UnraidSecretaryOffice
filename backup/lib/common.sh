@@ -26,7 +26,7 @@
 
 # shellcheck disable=SC2034   # many variables are only used in the scripts
 
-UB_VERSION="2.87.3"
+UB_VERSION="2.87.4"
 UB_NAME="unraid-backup"
 UB_USER_SCRIPT="unraid-secretary-office_backup"   # the User Scripts entry setup.sh offers outside the plugin (was unraid-backup)
 # What the office creates in numbers is named uso-... (Unraid Secretary Office); places keep the long
@@ -3267,6 +3267,30 @@ kopia_sources() {
     kopia_x snapshot list --all --json -n 1 2>/dev/null \
         | jq -r '.[]? | "\(.source.userName)@\(.source.host):\(.source.path)"' 2>/dev/null | LC_ALL=C sort -u
 }
+# kopia_old_root (stdin: kopia_sources' lines)  - (2.87.4, the move page) the Container Path this identity's sources were made
+#   under: of each path of KOPIA_ID with two parts or more the part before its last (before .apps / .vms for an app's or VM's
+#   own source), the most common one (the first by name of equals); nothing when there is none. A new server whose Kopia goes
+#   on with the old repository maps the snapshots there - under another Container Path every source would start anew
+kopia_old_root() {
+    local r
+    [[ -n "${KOPIA_ID:-}" ]] || return 0
+    r="$(jq -Rnr --arg id "$KOPIA_ID" '[inputs | select(startswith($id + ":/")) | .[($id | length) + 1:]
+            | select(test("[\u0000-\u001f\\\\]") | not) | split("/") | map(select(length > 0)) | select(length >= 2) | .[:-1]
+            | (if (.[-1] | IN(".apps", ".vms")) then .[:-1] else . end) | select(length > 0) | "/" + join("/")]
+        | group_by(.) | map({r: .[0], n: length}) | sort_by(-.n, .r) | (.[0].r // "")' 2>/dev/null)" || r=""
+    [[ "$r" =~ ^/[^[:cntrl:]]{1,200}$ ]] && printf '%s\n' "$r"
+    return 0
+}
+# kopia_old_root_load  - KOPIA_OLD_ROOT (once): Kopia asked for its repository first when that wasn't done yet (a mapping
+#   missing is found before it). Empty when Kopia doesn't answer or has no source of this identity
+KOPIA_OLD_ROOT=""; KOPIA_OLD_ROOT_LOADED="no"
+kopia_old_root_load() {
+    [[ "$KOPIA_OLD_ROOT_LOADED" == "yes" ]] && return 0
+    KOPIA_OLD_ROOT_LOADED="yes"; KOPIA_OLD_ROOT=""
+    [[ "${KOPIA_CONNECTED:-no}" == "yes" ]] || kopia_status_load || return 0
+    KOPIA_OLD_ROOT="$(kopia_sources | kopia_old_root)"
+    return 0
+}
 
 # Mountinfo inside the container -> KMI[path]=options
 declare -gA KMI=()
@@ -4073,6 +4097,13 @@ drift_check_kopia() {
     fi
     kopia_mounts_load
     if ! k_map "$MOUNT_ROOT"; then
+        # 2.87.4: the repository's sources of this identity were made under another Container Path (a new server, the old
+        # repository): that one, never $MOUNT_ROOT -> $MOUNT_ROOT, which would start every source anew
+        kopia_old_root_load
+        if [[ -n "$KOPIA_OLD_ROOT" && "$KOPIA_OLD_ROOT" != "$MOUNT_ROOT" ]]; then
+            drift_add error "The Kopia container does not map $MOUNT_ROOT (expected: $MOUNT_ROOT -> $KOPIA_OLD_ROOT, the Container Path of its sources so far, Read Only - Slave)" \
+                kopia_no_mount_old "" path="$MOUNT_ROOT" container="$KOPIA_OLD_ROOT"; return 1
+        fi
         drift_add error "The Kopia container does not map $MOUNT_ROOT (expected: $MOUNT_ROOT -> $MOUNT_ROOT, Read Only - Slave)" \
             kopia_no_mount "" path="$MOUNT_ROOT"; return 1
     fi

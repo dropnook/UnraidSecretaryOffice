@@ -234,6 +234,20 @@ function backupMetrics(?string $state = null): array
     return $out;
 }
 
+/**
+ * The ⟦Container Path⟧ the check's «how» proposes for the snapshots (2026-12-12, the tester of 1.99.8: «e.g. /uso» on a new
+ * server whose repository's sources were made under another path - every source would start anew): the mapping's there (only
+ * its access mode is wrong), else the one the repository's sources of this identity were made under (the setup's plan,
+ * engine 2.87.4 `kopia.old_root`), else /uso
+ *
+ * @param array<mixed>|null $mapping
+ */
+function backupKopiaContainerPath(?array $mapping, string $data): string
+{
+    $ok = fn ($p) => is_string($p) && preg_match('#^/[^\x00-\x1f\x7f]{1,200}$#D', $p) ? (rtrim($p, '/') ?: '/') : null;
+    return $ok($mapping['Destination'] ?? null) ?? $ok(readJson("$data/state/setup-plan.json")['kopia']['old_root'] ?? null) ?? '/uso';
+}
+
 /** The end of the newest real backup run in history.jsonl that went well (ok or with warnings), 0 when there is none */
 function backupMetricsLastSuccess(string $file): int
 {
@@ -3203,7 +3217,7 @@ function backupChecks(): array
                 }
             }
             $ok = $mapping && empty($mapping['RW']) && in_array($mapping['Propagation'] ?? '', ['slave', 'rslave'], true);
-            $out[] = finding('kopia_mapping', $level, $ok, ['name' => $name, 'path' => $root,
+            $out[] = finding('kopia_mapping', $level, $ok, ['name' => $name, 'path' => $root, 'container' => backupKopiaContainerPath($mapping, $data),
                 'now' => $mapping ? (($mapping['RW'] ? 'rw' : 'ro') . ',' . ($mapping['Propagation'] ?: 'private')) : '–'], 'docker');
             $auto = backupKopiaAutostart($summary, $name, $inspect);
             if ($auto !== null) {

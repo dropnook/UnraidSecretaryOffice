@@ -1274,9 +1274,19 @@ function testPartsNet(): void
     }
     $f = partsFixture('net');
     ['run' => $run, 'errs' => $errs, 'fake' => $fake, 'clock' => $clock, 'kopia' => $kopia] = $f;
+    // the states before are this server's runs (2.87.4: history.jsonl names them, with this server's identity - the fixture's
+    // var.ini names no GUID: «-»); $whose: run id => identity (null: none noted, an engine before 2.87.3), also another's
+    $hl = "{$f['data']}/state/history.jsonl";
+    $whose = function (array $runs) use ($hl): void {
+        foreach ($runs as $r => $ids) {
+            file_put_contents($hl, json_encode(['run' => $r, 'result' => 'ok', 'packages' => $ids === null ? ['base' => '/x'] : ['base' => '/x', 'server' => $ids]]) . "\n", FILE_APPEND);
+        }
+    };
+    $ours = fn (array $runs) => $whose(array_fill_keys($runs, ['-']));
     // Kopia's list after the upload: [source, files before, files now, (files of the first state), (bytes before, bytes now)] - «now»
     // carries the id of the run that is about to start
-    $list = function (array $sources) use ($fake, $clock): void {
+    $list = function (array $sources) use ($fake, $clock, $ours): void {
+        $ours(['20251231-0300', '20260101-0300']);
         $ts = date('Ymd-Hi', intdiv(testsClockNow($clock), 60) * 60 + 60);
         $l = [];
         foreach ($sources as $x) {
@@ -1300,9 +1310,12 @@ function testPartsNet(): void
     // 2.87.3 (audit 1990, engine-parts F7): the net is relative - less than half the files, or the bytes, of the state before is said
     // with both numbers, per source; never a hold. Not for a small source (before: under 20 files and under 100 MiB); said once - again
     // only after the source was back at what it had before the drop last said. $hist: source => its states [files, bytes], the last this run's
-    $hist = function (array $sources) use ($fake, $clock): void {
+    $hist = function (array $sources, bool $mine = true) use ($fake, $clock, $ours): void {
         $ts = date('Ymd-Hi', intdiv(testsClockNow($clock), 60) * 60 + 60);
         $l = [];
+        if ($mine) {
+            $ours(array_map(fn ($i) => sprintf('202601%02d-0300', $i), range(1, 9)));
+        }
         foreach ($sources as $path => $states) {
             foreach (array_values($states) as $i => [$n, $size]) {
                 $l[] = ['source' => ['host' => 'kopia', 'userName' => 'root', 'path' => $path], 'description' => $i === count($states) - 1 ? "run $ts" : sprintf('run 202601%02d-0300', $i + 1),
@@ -1339,6 +1352,41 @@ function testPartsNet(): void
     testsClockRun($clock);
     [, $out] = $run();
     same('net: an empty state of another run - not said by this one', ['ok', 0, 0, []], $errs(), $out);
+
+    // 2.87.4 (the move page; the tester of 1.99.8 on a new server: «uso-dead-db — files 219 → 3» without a word why): the state
+    // before was made by no run of this server's - the old server's sources go on under the same names - and the drop says so
+    $other = function () use ($f): array {
+        $it = array_values(array_filter($f['status']()['warning_items'] ?? [], fn ($w) => in_array($w['code'], ['source_shrank_other', 'source_empty_other'], true)));
+        return array_map(fn ($w) => [$w['code'], $w['params']['source'] ?? $w['params']['sources'], $w['params']['files_was'] ?? null, $w['params']['files'] ?? null], $it);
+    };
+    $big = [[219, 162 * $mib], [3, 54 * 1024]];
+    file_put_contents($hl, '');
+    $hist(['/uso/.apps/uso-dead-db' => $big, '/uso/docs' => [[40, 0], [0, 0]]], false);
+    [, $out] = $run();
+    same('net (2.87.4): the state before no run of this server\'s made (history.jsonl doesn\'t name it, no run here is older) - its own words: the drop and the empty one; never «source_shrank»',
+        [[['source_shrank_other', 'uso-dead-db', '219', '3'], ['source_empty_other', 'docs', null, null]], [], 'warnings', true],
+        [$other(), $shrank(), $errs()[0], str_contains($out, 'The one before is not one of this server\'s backups')], $out);
+    // the data folder came back from the old server first (its history.jsonl): the run named there, with the old server's identity
+    $hist(['/uso/.apps/uso-dead-db' => [[219, 162 * $mib], [219, 162 * $mib], [3, 54 * 1024]]], false);
+    $whose(['20260101-0300' => ['0123456789abcdef'], '20260102-0300' => ['0123456789abcdef']]);
+    [, $out] = $run();
+    same('net (2.87.4): … the state before is a run of the old server\'s in the history that came back - its own words',
+        [['source_shrank_other', 'uso-dead-db', '219', '3']], $other(), $out);
+    // this server's own: a real shrink warns as before - its run named with this server's identity, or none (an engine before
+    // 2.87.3), or not named but a run of this server's is older (one died before its line)
+    foreach (['its identity' => fn () => $whose(['20260102-0300' => ['-']]), 'none noted' => fn () => $whose(['20260102-0300' => null]),
+              'an older run here' => fn () => $whose(['20251201-0300' => ['-']])] as $why => $mark) {
+        file_put_contents($hl, '');
+        $hist(['/uso/.apps/uso-dead-db' => [[219, 162 * $mib], [219, 162 * $mib], [3, 54 * 1024]]], false);
+        $mark();
+        [, $out] = $run();
+        same("net (2.87.4): the state before this server's ($why) - «source_shrank» as before", [[], [['uso-dead-db', '219', '3', '162MB', '54KB']]], [$other(), $shrank()], $out);
+    }
+    // not known: the history full and beginning after the state before - as before
+    file_put_contents($hl, implode('', array_map(fn ($i) => json_encode(['run' => sprintf('20260301-%04d', $i), 'result' => 'ok', 'packages' => ['server' => ['-']]]) . "\n", range(1, 200))));
+    $hist(['/uso/.apps/uso-dead-db' => [[219, 162 * $mib], [219, 162 * $mib], [3, 54 * 1024]]], false);
+    [, $out] = $run();
+    same('net (2.87.4): a full history that begins after the state before - not known, «source_shrank» as before', [[], [['uso-dead-db', '219', '3', '162MB', '54KB']]], [$other(), $shrank()], $out);
     exec('rm -rf ' . escapeshellarg($f['tmp']));
 }
 

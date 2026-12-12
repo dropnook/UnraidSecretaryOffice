@@ -1,6 +1,11 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - backup.sh                     Version 2.87.3 - 2026-12-11
+# unraid-backup - backup.sh                     Version 2.87.4 - 2026-12-12
+#   2.87.4 A new server (lib/parts.sh parts_net): a source far smaller or empty while the state before isn't one of this server's
+#        (the old server's, its sources going on under the same names, or from before this server's records - history.jsonl)
+#        is said in words of its own (source_shrank_other, source_empty_other). The drift check without a mapping of the
+#        snapshots names the Container Path the repository's sources were made under (kopia_no_mount_old, lib/common.sh
+#        kopia_old_root) instead of mount_root -> mount_root, which would start every source anew
 #   2.87.3 Parts (lib/parts.sh): no copy guess - a zfs-send copy is held until the click (1.99.7's «copies» taken as clicked once),
 #        a dataset that held no file and is away is a warning, the net below relative. Found packages: what a new server finds in
 #        its backup place is moved aside whole into found-<day>/ before the first run writes there; whose the place is goes by

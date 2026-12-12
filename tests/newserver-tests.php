@@ -891,6 +891,13 @@ kp.have_settings = true;
 out.kroot.push(b.kopiaRootMismatch(kp), b.kopiaProblemText('propagation', 'kopia', kp));
 kp.kopia.sources = [{ state: 'foreign', source: 'anna@laptop:/home/anna/Bilder' }];
 out.kroot.push(b.kopiaOldRoot(kp), b.kopiaProblemText('no_mapping', 'kopia', kp));
+// engine 2.87.4: the plan says the old sources' path itself - a missing mapping lists no sources (the engine asks Kopia anyway)
+kp.have_settings = false;
+kp.kopia.sources = [];
+kp.kopia.old_root = '/old root';
+out.kroot2 = [b.kopiaOldRoot(kp), b.kopiaProblemText('no_mapping', 'kopia', kp), b.kopiaRootMismatch(kp)];
+kp.kopia.old_root = 'not/a path';
+out.kroot2.push(b.kopiaOldRoot(kp));
 // an app's own source without a folder: its package goes offsite, never «offsite» as if its data did
 out.chips = [b.itemChip({ kind: 'app', name: 'db', folders: [], last: { ok: true, time: 5 } }), b.itemChip({ kind: 'app', name: 'db', folders: ['appdata/db'], last: { ok: true, time: 5 } }),
   b.itemChip({ kind: 'app', name: 'db', folders: [], last: null }), b.itemChip({ kind: 'vm', name: 'v', folders: [], last: { ok: true, time: 5 } })].map((c) => [c.textContent, c.title]);
@@ -929,6 +936,8 @@ JS);
         . 'not under the same (a trailing slash is the same) nor once set up here; another identity\'s sources never count',
         ['/uso', 'setup.k_problem.no_mapping_old {"name":"kopia","root":"' . $mr . '","old":"/uso"}', ['now' => $mr, 'old' => '/uso', 'host' => $mr], null, null,
          'setup.k_problem.propagation {"name":"kopia","root":"' . $mr . '"}', null, 'setup.k_problem.no_mapping {"name":"kopia","root":"' . $mr . '"}'], $r['kroot']);
+    same('Kopia\'s container path (engine 2.87.4): the plan\'s old_root counts without any source listed - proposed for a missing mapping, said against another; one that is no path is none',
+        ['/old root', 'setup.k_problem.no_mapping_old {"name":"kopia","root":"' . $mr . '","old":"/old root"}', ['now' => $mr, 'old' => '/old root', 'host' => $mr], null], $r['kroot2'] ?? null);
     same('old sources: the old appdata source is no longer continued by one app (old, apart, never offered before the first Apply); the app web left local is old too',
         [['web', 'appdata'], false], [$r['old'], $r['offered']]);
     same('old sources: appdata chosen offsite by hand goes on under its old source - never old', ['web'], $r['oldTaken']);
@@ -1064,5 +1073,38 @@ console.log(JSON.stringify([of({ alone: true }), of({}), of(undefined)]));
 JS);
     $raw = (string) shell_exec(escapeshellarg($node) . ' ' . escapeshellarg("$tmp/t.js") . ' ' . escapeshellarg(OFFICE_WEB . '/desks/caretaker/desk.js') . ' 2>&1');
     same('hire: Mr. Restori who comes alone is hired alone; otherwise with Mr. Backupsy as before', [null, 'backup', 'backup'], json_decode($raw, true), $raw);
+    exec('rm -rf ' . escapeshellarg($tmp));
+}
+
+/**
+ * Kopia's ⟦Container Path⟧ in the engine's and the Team Lead's words (engine 2.87.4; the tester of 1.99.8: «e.g. /uso» and
+ * «map it as {path} → {path}» on a new server whose repository's sources were made under /uso): the mapping's own, else the
+ * repository's old sources' (the plan's old_root), else /uso
+ */
+function testNewServerKopiaPath(): void
+{
+    $tmp = sys_get_temp_dir() . '/office-tests-nskp-' . getmypid();
+    exec('rm -rf ' . escapeshellarg($tmp));
+    @mkdir("$tmp/state", 0700, true);
+    $none = backupKopiaContainerPath(null, $tmp);
+    file_put_contents("$tmp/state/setup-plan.json", json_encode(['kopia' => ['old_root' => '/old root']]));
+    $plan = [backupKopiaContainerPath(null, $tmp), backupKopiaContainerPath(['Destination' => '/uso/', 'Source' => '/x'], $tmp), backupKopiaContainerPath(['Destination' => ''], $tmp)];
+    file_put_contents("$tmp/state/setup-plan.json", json_encode(['kopia' => ['old_root' => "bad\npath"]]));
+    $bad = backupKopiaContainerPath(null, $tmp);
+    same('Kopia path (check): none known - /uso; the plan\'s old sources\' path; the mapping\'s own first (its access mode is what\'s wrong); a path that is none never counts',
+        ['/uso', ['/old root', '/uso', '/old root'], '/uso'], [$none, $plan, $bad]);
+    $bad = [];
+    foreach (['en', 'de', 'it', 'fr', 'es'] as $l) {
+        $t = langFile(OFFICE_WEB . "/desks/backup/lang/$l.json");
+        $how = (string) ($t['check.kopia_mapping_how'] ?? '');
+        if (substr_count($how, '{container}') !== 2 || str_contains($how, '/uso') || !str_contains($how, '{path}')) {
+            $bad[] = "$l check.kopia_mapping_how";
+        }
+        $d = (string) ($t['drift_code.kopia_no_mount_old'] ?? '');
+        if (!str_contains($d, '{path} → {container}') || !str_contains($d, '⟦Container Path⟧')) {
+            $bad[] = "$l drift_code.kopia_no_mount_old";
+        }
+    }
+    same('Kopia path (words ×5): the check\'s «how» proposes the path it was given, never «e.g. /uso»; the drift without a mapping names the old sources\' path', [], $bad);
     exec('rm -rf ' . escapeshellarg($tmp));
 }
