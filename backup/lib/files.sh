@@ -2448,6 +2448,16 @@ files_configured() {
     [[ "${FLASH_MODE:-}" != "snapshot" ]] || printf 'Flash\n'
     return 0
 }
+# files_whole - 0: every unit settings.ini wants copied got its state in this run, or the user left all of it out. A unit that was not in
+# tonight's plan (its pool left asleep, the flash snapshot failed) failed nothing and still has no copy of tonight: no «last copy» then
+files_whole() {
+    local d
+    while IFS= read -r d; do
+        [[ -n "$d" ]] || continue
+        case "$(jq -r '.result // ""' <<<"${FL_SAID[$d]:-null}" 2>/dev/null)" in ok|left_out) ;; *) return 1 ;; esac
+    done <<<"$(files_configured)"
+    return 0
+}
 files_unit_dir() { case "$1" in share) printf 'Shares/%s\n' "$2" ;; app) printf 'Apps/%s\n' "$3" ;; vm) printf 'VMs/%s\n' "$3" ;; flash) printf 'Flash\n' ;; esac; }
 files_old_units() { # -> «Shares/Alt, Apps/weg»: units with states on the disk that nobody copies any more
     jq -r --arg c "$(files_configured)" '($c | split("\n")) as $c | [.[] | select((.states | length) > 0) | .dir | select(. as $d | any($c[]; . == $d) | not)] | join(", ")' "$FL_TMP/units.json" 2>/dev/null
@@ -2948,7 +2958,7 @@ target_files_phase() {
             [[ "${TGT_RESULT[$id]}" == "ok" ]] && TGT_RESULT[$id]="warnings"
         fi
         files_free
-        (( nf == 0 )) && [[ -z "$FL_GIVE" ]] && TGT_DISK[$id|whole]=1
+        (( nf == 0 )) && [[ -z "$FL_GIVE" ]] && files_whole && TGT_DISK[$id|whole]=1
         files_states_write
         l="${TGT_DISK[$id|oldest]:-}"
         log "Target $name: $nd copied, $nf not, $(human "$FL_AVAIL") free$( [[ -z "$l" ]] || { [[ "${l%% *}" == 0 ]] && echo " - ${l#* } has no copy on it yet" || echo " - the oldest copy on it: ${l#* } of $(date -d "@${l%% *}" '+%Y-%m-%d %H:%M')"; } )"
