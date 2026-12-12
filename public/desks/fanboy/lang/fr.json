@@ -1408,5 +1408,12 @@
   "errors.fanboy_aside_gone": "{source} n'est pas sur ce serveur en ce moment.",
   "errors.fanboy_aside_in_zone": "{source} est désormais une source de chaleur de {zones} — regarde à nouveau et confirme qu'elle en sort.",
   "errors.fanboy_aside_last": "{source} est la seule source de chaleur de «{zone}» — ajoute d'abord une autre à cette zone.",
-  "errors.fanboy_aside_max": "On peut ignorer au plus {max} sources de chaleur."
+  "errors.fanboy_aside_max": "On peut ignorer au plus {max} sources de chaleur.",
+  "react.runon": "Post-ventilation",
+  "react.runon_tip": "Quand les ventilateurs de cette zone s’arrêteraient, ils tournent encore ce nombre de minutes. Pris en compte avec « Enregistrer les zones ».",
+  "react.runon_minutes": {"one": "{n} minute", "other": "{n} minutes"},
+  "react.runon_line": {"one": "Post-ventilation : quand les ventilateurs s’arrêteraient, ils tournent encore {n} minute et ne s’arrêtent qu’ensuite. Si une source de chaleur demande davantage avant, Fanboy régule aussitôt normalement.", "other": "Post-ventilation : quand les ventilateurs s’arrêteraient, ils tournent encore {n} minutes et ne s’arrêtent qu’ensuite. Si une source de chaleur demande davantage avant, Fanboy régule aussitôt normalement."},
+  "src.usb": "USB",
+  "src.usb_title": "Branché au serveur en USB — probablement un disque USB externe ou un autre périphérique USB.",
+  "zones.uncovered_usb": {"one": "{list} est branché au serveur en USB — probablement un disque USB externe.", "other": "{list} sont branchés au serveur en USB — probablement des disques USB externes."}
 }

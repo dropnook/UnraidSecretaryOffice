@@ -488,6 +488,12 @@ His fans' biggest fan: he steers the fans on the mainboard's fan connectors by w
   *Count again* undoes it, and so does putting it into a zone and saving the zones.
 - **How he reacts:** *React slowly* (up a little every 2 s, down only once it is 3 °C cooler and after 30 s) or *React
   quickly* (up at once, down soon).
+- **Run-on** (per zone, off by default, 1–20 minutes; offered only where a fan of the zone may stand): it slows nothing
+  down. When a fan would stop by your settings, it keeps turning at the level it had just before (at least its lowest
+  steady speed) for that many minutes, then stops. A heat source asking for more meanwhile: normal control at once.
+  Restarting his steering (stopping or updating the office, a reboot) ends a run-on.
+- **Disks on USB** stay heat sources he offers, marked *USB*: probably an external USB disk (found by the port the disk
+  hangs on, never by its name).
 - **Take over** hands the fans to him. The CPU cooler and pumps stay with the BIOS, unless you give him the cooler at
   your own risk.
 - Too warm during a test or the measuring: everything goes back at once. *Start anyway* (a tick) runs the next step

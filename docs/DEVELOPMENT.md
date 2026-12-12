@@ -1347,6 +1347,18 @@ the last 60 history lines only for a source the file has none for. **The file
   disks.ini value counts +1 °C per started 10 minutes (≤ +3, `fanboyPollAllowance()`) in the zone logic, the measuring's
   «too warm» and the watch. IPMI thresholds and NVIDIA temperatures stay out (the owner, 2026-11-15: until a user asks).
   Tests: tests/fanboy-r6-tests.php.
+  **Run-on and USB** (2026-12-11, the owner, corrected twice the same day): per zone `runon` minutes (0 off, the default;
+  1–`FANBOY_RUNON_MAX` 20; zones_save reads it strictly, the control takes only 1–20, an older store none = off). It slows
+  nothing down: Langsam/Schnell as before until a fan that may stand (`off_ok` in effect, a CPU cooler too) would stop by the
+  settings (its zone at 0, a CPU cooler by its own rule); then it keeps turning at its level of the round before (at least its floor) for N minutes, then stops
+  (`fanboyRunonFan()`, the fan's `runon_at`, memory only — carried over a zones save, ended by a new control). A rise ends
+  it at once; a curve starting above 0 or a fan with a floor: never one. The status says `runon` / `runon_left` per zone.
+  The page: a box «Nachlauf» and its minutes under «Wie er reagiert», only where a fan of the zone may stand
+  (`zoneMayStand()`, `runonPart()`, `RUNON_MAX` = the agent's), the line under the buttons while ticked.
+  A disk on USB (`fanboyDevUsb()`: `/sys/block/<dev>/device` resolving through a
+  `usbN` segment — never a name or Unraid's `transport`) carries `usb` on the disk and the source; the page marks it
+  «USB» with «probably an external USB disk» (zone chips, sensors, the line for heat sources in no zone, the take-over
+  dialog). Tests: tests/fanboy-runon-tests.php.
   **Round 7** (the owner's Z890, it87): a fixed full that reads back «full on» (enable 0) obeys (`fanboyObeys()`, every
   read-back); outputs left on a fixed value someone left: «nobody steers» (who `nobody`, why `fixed`); a controller only by
   its own program and only while its plugin is installed (`fanboyProgram()`). **Round 8:** the test holds full for

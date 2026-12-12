@@ -391,9 +391,35 @@ function fanboyZoneSourcesClean(array $zone, array $sticks): array
     return $zone;
 }
 
+/**
+ * Is this disk attached over USB? (2026-12-11, the owner: Fanboy keeps offering a disk on USB as a heat source, but says it
+ * is probably an external USB disk.) By its device in sysfs only — `/sys/block/<dev>/device` resolving through a USB
+ * port (a path segment `usbN`, the bus' root hub) — never by a name, an id or a field of Unraid's; no entry, nothing that
+ * resolves: not USB (never guessed). Read only, one realpath. $root: the tree around it ('' on the host, the tests' fake one).
+ */
+function fanboyDevUsb(string $root, string $dev): bool
+{
+    if (!preg_match('/^[a-z][a-z0-9]{0,15}$/D', $dev)) {
+        return false;
+    }
+    $real = @realpath("$root/sys/block/$dev/device");
+    $base = $root === '' ? '' : (string) @realpath($root);
+    if ($real === false || ($base !== '' && !str_starts_with($real, "$base/"))) {
+        return false;
+    }
+    return (bool) preg_match('#/usb\d+/#', substr($real, strlen($base)) . '/');
+}
+
+/** The tree around Unraid's disks.ini ('' on the host, the tests' fake root) — null where it doesn't lie where Unraid keeps it */
+function fanboyIniRoot(string $ini): ?string
+{
+    return str_ends_with($ini, '/var/local/emhttp/disks.ini') ? substr($ini, 0, -strlen('/var/local/emhttp/disks.ini')) : null;
+}
+
 /** The disks of array and pools (disks.ini) */
 function fanboyArrayDisks(string $ini, ?array $limits = null): array
 {
+    $root = fanboyIniRoot($ini);
     $out = [];
     $deg = fn ($v) => is_string($v) && preg_match('/^\d{1,3}$/D', $v) ? (int) $v : null;
     foreach (readCfg($ini, true) as $section => $d) {
@@ -410,6 +436,9 @@ function fanboyArrayDisks(string $ini, ?array $limits = null): array
             'temp'       => !$asleep && ctype_digit((string) ($d['temp'] ?? '')) ? (int) $d['temp'] : null,
             'device'     => (string) $d['device'],     // round 5: an NVMe chip's pool by it (nvme0 ↔ nvme0n1) — never shown
         ];
+        if ($root !== null && fanboyDevUsb($root, (string) $d['device'])) {
+            $out[count($out) - 1]['usb'] = true;        // 2026-12-11: attached over USB (only said when so)
+        }
         if ($limits !== null) {
             // Unraid's warning and critical temperature for this disk: its own, else the global one of its kind
             $ssd = ($d['rotational'] ?? '1') === '0';
@@ -448,7 +477,7 @@ function fanboyDevDisks(string $ini, ?array $limits = null): array
         return [];
     }
     // the tree around it (the tests' fake one, or the host's): only when disks.ini lies where Unraid keeps it
-    $root = str_ends_with($ini, '/var/local/emhttp/disks.ini') ? substr($ini, 0, -strlen('/var/local/emhttp/disks.ini')) : null;
+    $root = fanboyIniRoot($ini);
     $ud = $root === null ? null : "$root/var/state/unassigned.devices/disk_names.json";
     $names = $ud !== null && is_file($ud) && !is_link($ud) && (int) @filesize($ud) <= 65536 ? (readJson($ud) ?? []) : [];
     $deg = fn ($v) => is_string($v) && preg_match('/^\d{1,3}$/D', $v) ? (int) $v : null;
@@ -476,7 +505,7 @@ function fanboyDevDisks(string $ini, ?array $limits = null): array
         $out[] = [
             'name' => fanboyDevId($id), 'type' => 'unassigned', 'rotational' => $rot, 'asleep' => $asleep,
             'temp' => !$down ? $temp : null, 'device' => $dev, 'label' => $label, 'size' => $sectors * $sector, 'in_use' => $inUse && $down,
-        ];
+        ] + ($root !== null && fanboyDevUsb($root, $dev) ? ['usb' => true] : []);      // 2026-12-11: attached over USB
         if ($limits !== null) {
             $out[count($out) - 1] += ['warn' => $deg($d['hotTemp'] ?? null) ?? $limits[$rot ? 'hot' : 'hotssd'] ?? null,
                                       'crit' => $deg($d['maxTemp'] ?? null) ?? $limits[$rot ? 'max' : 'maxssd'] ?? null];
