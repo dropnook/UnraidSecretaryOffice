@@ -3739,7 +3739,9 @@ function testJackLive(): void
         // what the fetch noted when it began (jackLiveSleepStart()): disks.ini then, var.ini then
         $start = array_key_exists('start', $w) ? $w['start'] : ['asleep' => $w['asleep'], 'turbo' => $w['turbo']];
         $h = [
-            'disks'    => function () use (&$w): array { return $w['ini']; },
+            // `late` {name: s}: a disk still asleep right after the fetch that Unraid shows awake from that second on (its
+            // delete written out under reconstruct write — 5 to 12 s later on the owner's server, 2026-12-12)
+            'disks'    => function () use (&$w): array { foreach ($w['late'] ?? [] as $n => $at) { if ($w['clock'] >= $at) { $w['ini'][$n]['spundown'] = '0'; unset($w['late'][$n]); } } return $w['ini']; },
             'var'      => function () use (&$w): array { return $w['var']; },
             'stat'     => function (string $dev) use (&$w): array { return [100 + (in_array($dev, $w['moving'], true) ? $w['clock'] : 0), 50, 0]; },
             'open'     => function (array $m) use (&$w): array { return $w['open'] + array_fill_keys(array_keys($m), 0); },
@@ -3793,6 +3795,35 @@ function testJackLive(): void
         [$r['left'] ?? null, $em]);
     [$r, $em] = $tw(['var' => ['mdState' => 'STARTED', 'spindownDelay' => '15', 'mdResync' => '1', 'mdResyncPos' => '99', 'md_write_method' => '1']]);
     same('live sleep, turbo write: a parity check running — nothing', ['parity_check', []], [$r['why'] ?? null, $em]);
+    // (16) 2026-12-12 (the owner's nostromo, 13:35): disks 1–4 and parity were still asleep when the fetch of disk5 ended and woke
+    // 5–12 s later (the delete written out under reconstruct write) — the look right after the fetch missed them, they stayed
+    // awake. Looked at again through the window, up to the spin-down: the ones woken by then go to sleep with the rest
+    $late = ['ini' => ['disk1' => ['spundown' => '1'], 'disk2' => ['spundown' => '1'], 'disk3' => ['spundown' => '1'], 'disk4' => ['spundown' => '1'], 'parity' => ['spundown' => '1']],
+        'late' => ['disk1' => 10, 'disk2' => 10, 'disk3' => 10, 'disk4' => 10, 'parity' => 10]];
+    [$r, $em, $w] = $tw($late);
+    same('live sleep, turbo write, woken late: disks 1–4 and parity asleep right after the fetch, awake 10 s later — put to sleep with disk5 (data disks first), named as «woke», 30 s still after they woke',
+        [['result' => 'slept', 'disks' => ['disk1', 'disk2', 'disk3', 'disk4', 'disk5', 'parity'], 'woke' => ['disk1', 'disk2', 'disk3', 'disk4']],
+         ['disk1', 'disk2', 'disk3', 'disk4', 'disk5', 'parity'], true],
+        [$r, $em, $w['clock'] >= 10 + JACK_LIVE_SLEEP_QUIET]);
+    $logged = jackLiveSleepLog($r) . ' (reconstruct write: ' . jackLiveSleepNames($r['woke'] ?? []) . ' asleep when the fetch began, woken since)';
+    same('live sleep, turbo write, woken late: the log line names them', 'live — disk1, disk2, disk3, disk4, disk5 and parity put to sleep (reconstruct write: disk1, disk2, disk3 and disk4 asleep when the fetch began, woken since)', $logged);
+    [$r, $em] = $tw(['asleep' => ['disk1', 'disk2', 'disk4'], 'ini' => ['disk1' => ['spundown' => '1'], 'disk2' => ['spundown' => '1'], 'disk4' => ['spundown' => '1']],
+        'late' => ['disk1' => 10, 'disk2' => 10, 'disk4' => 10]]);
+    same('live sleep, turbo write, woken late: disk3 awake before the fetch — still never touched; disks 1, 2, 4 woken late go',
+        [['disk1', 'disk2', 'disk4', 'disk5', 'parity'], ['disk1', 'disk2', 'disk4'], null, false], [$r['disks'], $r['woke'] ?? null, $r['left'] ?? null, in_array('disk3', $em, true)]);
+    [$r, $em] = $tw(['turbo' => false] + $late);
+    same('live sleep, read/modify/write when the fetch began, disks woken late: unchanged — only disk5 and parity, disks 1–4 left to Unraid\'s timer',
+        [['result' => 'slept', 'disks' => ['disk5', 'parity']], ['disk5', 'parity']], [$r, $em]);
+    [$r, $em, $w] = $tw(['late' => ['disk1' => 25, 'disk2' => 10, 'disk3' => 10, 'disk4' => 10, 'parity' => 10]] + $late);
+    same('live sleep, turbo write, woken late: disk1 wakes only after 25 s — the window waits until it too was still 30 s, then all sleep',
+        [['disk1', 'disk2', 'disk3', 'disk4', 'disk5', 'parity'], true], [$r['disks'], $w['clock'] >= 25 + JACK_LIVE_SLEEP_QUIET]);
+    [$r, $em] = $tw(['open' => ['disk2' => 1], 'moving' => ['sde']] + $late);
+    same('live sleep, turbo write, woken late: the same checks — a file open on disk2, disk4 not still: both left, parity with them; disks 1, 3, 5 sleep',
+        [['disk1', 'disk3', 'disk5'], ['disk2' => 'open', 'disk4' => 'io', 'parity' => 'data_busy'], ['disk1', 'disk2', 'disk3', 'disk4']], [$r['disks'], $r['left'] ?? null, $r['woke'] ?? null]);
+    [$r, $em] = $tw(['ini' => ['disk3' => ['spundown' => '1', 'spindownDelay' => '0']] + $late['ini'], 'late' => $late['late']]);
+    same('live sleep, turbo write, woken late: disk3\'s spin-down delay «Never» — left (never)', [['disk1', 'disk2', 'disk4', 'disk5', 'parity'], ['disk3' => 'never']], [$r['disks'], $r['left'] ?? null]);
+    [$r, $em] = $tw(['late' => ['disk1' => JACK_LIVE_SLEEP_MAX + 60]] + $late);
+    same('live sleep, turbo write: a disk still asleep at the spin-down — nothing to do for it, not named', [['disk5'], null], [$r['disks'], $r['woke'] ?? null]);
     // the pieces: Unraid's tunable read, the start noted from disks.ini and var.ini
     same('live sleep: md_write_method — only 1 (reconstruct write) is turbo; 0, «auto», empty or missing are not',
         [true, false, false, false, false, false], [jackLiveTurbo(['md_write_method' => '1']), jackLiveTurbo(['md_write_method' => '0']), jackLiveTurbo(['md_write_method' => ' 0 ']),
@@ -4023,7 +4054,7 @@ function testJackReserveSleep(): void
     $live = (string) file_get_contents(OFFICE_DIR . '/agent/desks/jack-live.php');
     check('run sleep: no second copy — jackRunSleep() hands over to jackLiveSleep(), emcmd only in jackLiveSleepHost()',
         str_contains($live, "\$host = jackLiveSleepHost(['busy' => fn (): ?string => \$fetch() ? 'run' : \$busy(),")
-        && str_contains($live, "\$r = jackLiveSleep(array_values(\$read), \$due['parity'], \$host);") && substr_count($live, '"cmdSpindown=$name"') === 1);
+        && str_contains($live, "\$r = jackLiveSleep(array_values(\$read), \$due['parity'], \$host, \$asleep);") && substr_count($live, '"cmdSpindown=$name"') === 1);
 
     // (G5) the joint run (seen on the owner's server, 2026-12-05): Ms. Moverelli's Smart Mover gave back 34 files to disk1,
     // disk2 and disk4, his step only knew disk2 — only disk2 and parity went to sleep. Her moves are in her moved list
@@ -4115,6 +4146,26 @@ function testJackReserveSleep(): void
     $r = jackRunSleep(['disks' => ['disk2'], 'parity' => true, 'unknown' => false, 'asleep' => ['disk1']], [], "$t/data", "$t/ram", $host());
     same('run sleep, woken: the guards hold for it too — its spin-down delay «Never»: left', ['never', ['disk2', 'parity']], [$r['left']['disk1'] ?? null, $w['calls']]);
     $w['ini']['disk1']['spindownDelay'] = '-1';
+    // (G6b) 2026-12-12: a disk the run woke may show awake only seconds after the run ended (its deletes written out under
+    // reconstruct write) — looked at again through the window, up to the spin-down
+    $w['calls'] = [];
+    $w['ini']['disk1']['spundown'] = '1';
+    $w['ini']['disk2']['spundown'] = $w['ini']['parity']['spundown'] = '0';
+    $lateDisks = function () use (&$w): array { if ($w['clock'] >= 10 && empty($w['woken'])) { $w['ini']['disk1']['spundown'] = '0'; $w['woken'] = true; } return $w['ini']; };
+    $w['clock'] = 0;
+    $w['woken'] = false;
+    $r = jackRunSleep(['disks' => ['disk2'], 'parity' => true, 'unknown' => false, 'asleep' => ['disk1']], [], "$t/data", "$t/ram", $host(['disks' => $lateDisks]));
+    same('run sleep, woken late: disk1 asleep at the start and right after the run, awake 10 s later — put to sleep with disk2 and parity (data disks first); his entry\'s shape as before',
+        [['result' => 'slept', 'disks' => ['disk1', 'disk2', 'parity'], 'asked' => ['disk1', 'disk2', 'parity']], ['disk1', 'disk2', 'parity'], true],
+        [$r, $w['calls'], ($host()['mono'])() >= 10 + JACK_LIVE_SLEEP_QUIET]);
+    $w['calls'] = [];
+    $w['ini']['disk1']['spundown'] = '1';
+    $w['ini']['disk2']['spundown'] = $w['ini']['parity']['spundown'] = $w['ini']['disk4']['spundown'] = '0';
+    $w['clock'] = 0;
+    $w['woken'] = false;
+    $r = jackRunSleep(['disks' => ['disk2'], 'parity' => true, 'unknown' => false, 'asleep' => []], [], "$t/data", "$t/ram", $host(['disks' => $lateDisks]));
+    same('run sleep, woken late: disk1 awake (late) but not asleep at the start\'s look, disk4 awake before — neither touched', [['disk2', 'parity'], ['disk2', 'parity']], [$r['disks'], $w['calls']]);
+    $w['ini']['disk1']['spundown'] = '0';
     // the start's look reaches the sleep: his own run (jackJob() hands it over), the joint run (its start)
     $calls = [];
     $GLOBALS['jackRunSleepDue'] = ['due' => ['disks' => ['disk2'], 'parity' => true, 'unknown' => false], 'entry' => ['tool' => 'embycache', 'mode' => 'run', 'started' => 1000]];
