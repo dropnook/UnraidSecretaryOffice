@@ -2722,6 +2722,7 @@ const LIST_KEY = /\|(ignore|no_stop|known|skip|kopia_ignore|kopia_known|exclude_
 let setup = { plan: null, draft: null, status: null, run: null, applied: null, open: new Set(), retire: null, asked: false, focus: null,
   model: null, levels: {}, held: {}, deps: new Set(), locks: {}, itemKeep: {},
   depsOff: new Set(), depNote: new Map(),   // «… mitsichern» unticked by the user, and the word a click left on its row
+  ownCfg: new Set(),                        // apps whose config folder goes into their own source (appCfgFolders())
   viaShare: new Set(),       // apps and VMs offsite inside their share's Kopia source, as saved (setupInitLevels()), as item keys
   choice: null,             // the default chosen on this page, not applied yet: {kind: auto | local | kopia, all, items}
   newItems: new Set() };     // what is new since the last setup (setupNewItems()), as item keys
@@ -2797,6 +2798,7 @@ function setupDraftFromPlan() {
   setup.baseLevels = { ...setup.levels };
   setup.baseHeld = { ...setup.held };
   setup.baseViaShare = new Set(setup.viaShare);
+  setup.baseOwnCfg = new Set(setup.ownCfg);
 }
 
 /**
@@ -2833,7 +2835,7 @@ function setupMigrated() {
 function setupDraftKeep() {
   const old = setup.draft && setup.base ? { draft: setup.draft, base: setup.base, levels: setup.levels, held: setup.held,
     baseLevels: setup.baseLevels || {}, baseHeld: setup.baseHeld || {}, deps: setup.deps, depsOff: setup.depsOff, depNote: setup.depNote,
-    viaShare: setup.viaShare, baseViaShare: setup.baseViaShare || new Set() } : null;
+    viaShare: setup.viaShare, baseViaShare: setup.baseViaShare || new Set(), ownCfg: setup.ownCfg, baseOwnCfg: setup.baseOwnCfg || new Set() } : null;
   setupDraftFromPlan();
   if (!old) return;
   const keys = new Set([...Object.keys(old.base), ...Object.keys(old.draft)]);
@@ -2857,6 +2859,10 @@ function setupDraftKeep() {
   old.deps.forEach((k) => { if (there.has(k)) { setup.deps.add(k); kept++; } });
   old.depsOff.forEach((k) => { if (there.has(k)) setup.depsOff.add(k); });
   old.depNote.forEach((v, k) => { if (there.has(k)) setup.depNote.set(k, v); });
+  // an app's config folder taken into its own source by a click, or let go by one: kept while the app is there
+  const apps = new Set(setup.model.apps.map((a) => a.id));
+  old.ownCfg.forEach((id) => { if (!old.baseOwnCfg.has(id) && apps.has(id) && !setup.ownCfg.has(id)) { setup.ownCfg.add(id); kept++; } });
+  old.baseOwnCfg.forEach((id) => { if (!old.ownCfg.has(id) && setup.ownCfg.delete(id)) kept++; });
   if (kept) setupDerive();
 }
 
@@ -5423,6 +5429,7 @@ function setupInitLevels() {
   setup.deps = new Set();
   setup.depsOff = new Set();
   setup.depNote = new Map();
+  setup.ownCfg = new Set();
   // at "local + Kopia" only through its share (its folders in a share at Kopia, no [app|vm] section of its own saved - a
   // settings.ini of an older office or of the terminal): it stays in the share's source until its level is clicked here.
   // Made a source of its own unasked, Apply listed its kopia and folder keys as changes nobody made (2026-10-22, the
@@ -5434,7 +5441,10 @@ function setupInitLevels() {
     let l = a.members.every((n) => skip.includes(n)) ? 0 : onKopia(a.folders) || dget(`app|${a.name}|kopia`) === 'yes' ? 2 : 1;
     if (fresh || a.isNew) l = Math.min(l, 1);           // new: never Kopia unasked
     if (l === 2 && dget(`app|${a.name}|kopia`) !== 'yes') setup.viaShare.add('app:' + a.id);
-    setup.levels['app:' + a.id] = l;      // an app's further shares are never ticked unasked (they grow fast)
+    setup.levels['app:' + a.id] = l;
+    // its config folder saved in its own source (a folder line of an earlier Apply here): stays so, never a change
+    const lines = dget(`app|${a.name}|folder`, []) || [];
+    if (l === 2 && appCfgFolders(a).some((f) => lines.includes(`${f.share}/${f.dir}`))) setup.ownCfg.add(a.id);      // an app's further shares are never ticked unasked (they grow fast)
     // during the snapshot: the engine's proposal - media servers and apps without changing data keep running
     setup.held[a.id] = a.members.every((n) => nostop.includes(n) || skip.includes(n)) ? 'run' : 'stop';
   });
@@ -5483,6 +5493,8 @@ function setupDerive() {
       dset(k, l > 0 ? (dget(k) || n.preexisting || 'abort') : undefined);
     }));
     a.folders.forEach((f) => want(f.share, l, a.name));
+    // its config folder in its own source: the share only as far as local (its snapshot is what Kopia reads), never offsite
+    appOwnCfg(a).forEach((f) => want(f.share, Math.min(l, 1), a.name));
     // a share ticked to follow the app is raised to it, never lowered (it may go further than the app on its own)
     a.deps.forEach((d) => { if (setup.deps.has(`${a.id}|${d.share}`)) want(d.share, Math.max(l, LV.indexOf(dget(`share|${d.share}|mode`, 'off'))), a.name); });
   });
@@ -5527,7 +5539,7 @@ function setupDerive() {
       const key = `${f.share}|${f.dir}`;
       dirs.set(key, Math.max(dirs.get(key) ?? 0, l));
     };
-    m.apps.forEach((a) => a.folders.forEach((f) => note(f, levelOf('app:' + a.id))));
+    m.apps.forEach((a) => appFoldersAll(a).forEach((f) => note(f, levelOf('app:' + a.id))));
     m.vms.forEach((x) => x.folders.forEach((f) => note(f, levelOf('vm:' + x.name))));
     dirs.forEach((l, key) => {
       const [share, dir] = key.split('|');
@@ -5558,7 +5570,7 @@ function itemFolders() {
   const owner = new Map();
   m.apps.forEach((a) => {
     if (levelOf('app:' + a.id) < 2 || setup.viaShare.has('app:' + a.id)) return;     // in its share's source: none of its own
-    a.folders.forEach((f) => {
+    appFoldersAll(a).forEach((f) => {
       const key = `${f.share}|${f.dir}`;
       const named = [a.name, ...a.members].some((n) => n.toLowerCase() === f.dir.toLowerCase());
       const now = owner.get(key);
@@ -5590,7 +5602,7 @@ function setupDeriveItems() {
   m.apps.forEach((a) => {
     const yes = on && levelOf('app:' + a.id) === 2 && !setup.viaShare.has('app:' + a.id) && !names.has(a.name);
     names.add(a.name);
-    const mine = a.folders.filter((f) => (owner.get(`${f.share}|${f.dir}`) || {}).id === a.id).map((f) => `${f.share}/${f.dir}`);
+    const mine = appFoldersAll(a).filter((f) => (owner.get(`${f.share}|${f.dir}`) || {}).id === a.id).map((f) => `${f.share}/${f.dir}`);
     // a partner level: its own folders (ownFoldersOf()), the first being the unit's dataset. Its folder a dataset of its
     // own in a share going to a partner: kept at any level, so the engine knows the dataset as the app's from its section
     // too (engine 2.74 also knows it from Docker's binds; the share goes either way — the truth review T04)
@@ -5707,24 +5719,44 @@ function depGain(a, share, sh, plan) {
 /** The box as shown: ticked by the user, or the share already as far as the app and not unticked here */
 const depTicked = (a, share, plan) => {
   const key = `${a.id}|${share}`;
+  if (appConfigShare(plan, share) && appOwnCfg(a).length) return true;     // its folder in its own source
   return setup.deps.has(key) || (!setup.depsOff.has(key) && depCovered(a, share, plan));
 };
 
 /**
  * An app raised to a higher level: the «… mitsichern» box of the share Unraid names for app configs (the plan's app_share
- * ["docker"], appdata) shown ticked without a click (depTicked(): it already went as far as the app) becomes the user's
- * tick, so the app's config folder follows the app (2026-12-09, the restore tester: «local + offsite» at an app whose folder
- * lies in appdata took the box away, and the app's folder went offsite nowhere — only its package). Every other share's box
- * (media, photos …) goes as before: unticked at the higher level, the share stays where it is — never offsite unasked (the
- * second review, N1: Media followed Plex offsite and continued the old server's source).
+ * ["docker"], appdata) shown ticked without a click (depTicked(): it already went as far as the app) stays ticked, so the
+ * app's config folder follows the app (2026-12-09, the restore tester: «local + offsite» at an app whose folder lies in
+ * appdata took the box away, and the app's folder went offsite nowhere — only its package). Raised to offsite, the folder
+ * goes into the app's own source (a folder line, appCfgFolders()) and the share stays where it is (2026-12-12, round 3's
+ * open point: the whole of appdata followed one app offsite, and on a new server it continued the old appdata source, so
+ * the apps not back yet lost their old copies). Every other share's box (media, photos …) goes as before: unticked at the
+ * higher level, the share stays where it is — never offsite unasked (the second review, N1).
  */
 const appConfigShare = (plan, share) => ((plan && plan.shares) || []).some((x) => x.name === share && Array.isArray(x.app_share) && x.app_share.includes('docker'));
-function depsHold(key) {
+/** The app's folders in the share for app configs (its binds' top folders there), each once: what a folder line can take */
+function appCfgFolders(a) {
+  const out = [];
+  (a.deps || []).filter((d) => appConfigShare(setup.plan, d.share)).forEach((d) => d.paths.forEach((p) => {
+    const dir = String(p).split('/')[0];
+    if (dir && !out.some((f) => f.share === d.share && f.dir === dir)) out.push({ share: d.share, dir });
+  }));
+  return out;
+}
+/** Its config folders while they go into its own source (offsite, clicked or saved so) */
+const appOwnCfg = (a) => (setup.ownCfg.has(a.id) && levelOf('app:' + a.id) === 2 && !setup.viaShare.has('app:' + a.id) ? appCfgFolders(a) : []);
+/** Its folders for its own source: those in a container share (homes) and its config folders taken in */
+const appFoldersAll = (a) => [...a.folders, ...appOwnCfg(a).filter((f) => !a.folders.some((x) => x.share === f.share && x.dir === f.dir))];
+/** The box of the share for app configs at «offsite» takes the folder in, never the whole share — unless that is offsite already */
+const cfgTakesFolder = (a, share, lv) => lv === 2 && appConfigShare(setup.plan, share) && dget(`share|${share}|mode`, 'off') !== 'kopia' && appCfgFolders(a).length > 0;
+function depsHold(key, lv) {
   const a = key.startsWith('app:') && setup.model ? setup.model.apps.find((x) => 'app:' + x.id === key) : null;
   if (!a) return;
   a.deps.forEach((d) => {
     const k = `${a.id}|${d.share}`;
-    if (appConfigShare(setup.plan, d.share) && !setup.deps.has(k) && depTicked(a, d.share, setup.plan)) setup.deps.add(k);
+    if (!appConfigShare(setup.plan, d.share) || setup.deps.has(k) || !depTicked(a, d.share, setup.plan)) return;
+    if (cfgTakesFolder(a, d.share, lv)) setup.ownCfg.add(a.id);
+    else setup.deps.add(k);
   });
 }
 
@@ -5739,6 +5771,7 @@ function depClick(a, share, v, sh, plan, row) {
   if (v) {
     setup.depsOff.delete(key);
     if (depCovered(a, share, plan)) setup.depNote.set(key, 'same');
+    else if (cfgTakesFolder(a, share, levelOf('app:' + a.id))) setup.ownCfg.add(a.id);    // its folder, not the whole share
     else {
       setup.deps.add(key);
       // 1.60.1 (a user, dropnook): ticked under an app that goes to partners, the share goes there too (when it can) —
@@ -5749,6 +5782,7 @@ function depClick(a, share, v, sh, plan, row) {
     }
   } else {
     setup.deps.delete(key);
+    if (appConfigShare(plan, share)) setup.ownCfg.delete(a.id);
     setup.depsOff.add(key);
     setup.depNote.set(key, 'kept');
   }
@@ -6119,7 +6153,7 @@ function levelPick(key, onPick, partner, kopiaShare) {
     else if (f.id === nowId && kVia) b.title = viaText(key, kopiaShare, '', true);
     b.onclick = () => {
       if (f.id === nowId) return;
-      if (now > 0 && f.lv > now) depsHold(key);    // a «… mitsichern» box it showed ticked stays ticked at the higher level
+      if (now > 0 && f.lv > now) depsHold(key, f.lv);    // a «… mitsichern» box it showed ticked stays ticked at the higher level
       setup.levels[key] = f.lv;
       setup.viaShare.delete(key);            // a level picked here: «local + Kopia» is then a source of its own (engine 2.19)
       if (withPartner && !via) partnerListSet(partner.key, f.partner);
@@ -6415,10 +6449,14 @@ function setupApps(plan) {
           list.appendChild(sub);
           return;
         }
+        // offsite, the share for app configs gives the app only its folder, into its own source (appCfgFolders())
+        const own = appConfigShare(plan, d.share) ? appOwnCfg(a) : [];
+        const ownList = own.map((f) => `${f.share}/${f.dir}`).join(', ');
         const box = checkbox(T('setup.app_dep', { share: d.share }), ticked, (v) => depClick(a, d.share, v, sh, plan, sub),
-          [step3, size, where, T('setup.app_dep_hint')].filter(Boolean).join(' · '));
+          [step3, own.length ? '' : size, where, T(own.length ? 'setup.app_dep_own_hint' : 'setup.app_dep_hint', { share: d.share })].filter(Boolean).join(' · '));
         // what the click did, said on the row at once (2026-10-17, the owner: three ticks, «nothing happened»)
-        if (note) box.lastChild.appendChild(el('small', 'bk-dep-note', T('setup.app_dep_' + note, { share: d.share, mode: modeText })));
+        if (own.length) box.lastChild.appendChild(el('small', 'bk-dep-note', T('setup.app_dep_own', { folders: ownList, share: d.share, mode: modeText })));
+        else if (note) box.lastChild.appendChild(el('small', 'bk-dep-note', T('setup.app_dep_' + note, { share: d.share, mode: modeText })));
         sub.appendChild(box);
         list.appendChild(sub);
       });

@@ -729,8 +729,10 @@ function testNewServerWays(): void
 
 /**
  * The setup after a move (the restore tester, 2026-12-09, and the review of the same day): «local + offsite» at an app keeps
- * the «… mitsichern» box it showed ticked; a server set up with one or two apps gets no proposal of mine on opening; an old
- * source the draft sends offsite again is never «old»; copies older than this server's first run are said plainly.
+ * the «… mitsichern» box it showed ticked and takes its config folder into its own source, never the whole share (round 3's
+ * open point, 2026-12-12); a server set up with one or two apps gets no proposal of mine on opening, a saved folder line
+ * included; an old source the draft sends offsite again is never «old»; copies older than this server's first run are said
+ * plainly.
  */
 function testNewServerSetup(): void
 {
@@ -772,6 +774,10 @@ function testNewServerSetup(): void
     $fresh['have_settings'] = false;
     $fresh['O'] = [];
     $fresh['P'] = array_diff_key($saved, ['app|db|kopia' => 1, 'docker|known' => 1]);
+    // the same server whose app db already keeps its config folder in its own source (a folder line saved here)
+    $lined = $plan;
+    $lined['P']['app|db|folder'] = $lined['O']['app|db|folder'] = ['appdata/db'];
+    file_put_contents("$tmp/lined.json", json_encode($lined));
     file_put_contents("$tmp/set.json", json_encode($plan));
     file_put_contents("$tmp/fresh.json", json_encode($fresh));
     file_put_contents("$tmp/t.js", <<<'JS'
@@ -799,7 +805,14 @@ out.setShare = S.draft['share|appdata|mode'];
 // … «local + offsite» at its local app: appdata's box (Unraid's place for app configs) held, Media's not (N1: never offsite unasked)
 const web = () => S.model.apps.find((a) => a.name === 'web');
 b.levelPick('app:ct:web', null, null, 'appdata').children.find((x) => x.textContent === 'setup.level.2').onclick();
-out.setRaised = [b.depTicked(web(), 'appdata', S.plan), b.depTicked(web(), 'Media', S.plan), S.draft['share|appdata|mode'], S.draft['share|Media|mode']];
+out.setRaised = [b.depTicked(web(), 'appdata', S.plan), b.depTicked(web(), 'Media', S.plan), S.draft['share|appdata|mode'], S.draft['share|Media|mode'],
+  S.draft['app|web|folder'] ?? [], S.draft['share|appdata|kopia_ignore'] ?? []];
+// a folder line saved here: opened, no proposal (the folder stays in its own source); lowered to «local», the line goes
+S.plan = read(5);
+b.setupDraftFromPlan();
+out.lined = [b.setupSplit().mine, S.draft['app|db|folder'] ?? [], S.draft['share|appdata|mode'], b.depTicked(db(), 'appdata', S.plan)];
+b.levelPick('app:ct:db', null, null, 'appdata').children.find((x) => x.textContent === 'setup.level.1').onclick();
+out.linedLow = [S.draft['app|db|folder'] ?? [], S.draft['app|db|kopia'] ?? null, S.draft['share|appdata|mode']];
 // the tester's new server: the app at «local», its box «also back up appdata» shown ticked (appdata goes as far)
 S.plan = read(4);
 b.setupDraftFromPlan();
@@ -807,10 +820,20 @@ out.before = [S.levels['app:ct:db'], b.depTicked(db(), 'appdata', S.plan), b.dep
 const pick = b.levelPick('app:ct:db', null, null, 'appdata');
 pick.children.find((x) => x.textContent === 'setup.level.2').onclick();
 out.after = [S.levels['app:ct:db'], b.depTicked(db(), 'appdata', S.plan), S.draft['share|appdata|mode'], S.draft['app|db|kopia'] ?? null,
-  b.depTicked(db(), 'Media', S.plan), S.draft['share|Media|mode']];
+  b.depTicked(db(), 'Media', S.plan), S.draft['share|Media|mode'], S.draft['app|db|folder'] ?? []];
+// its box unticked by hand: the folder leaves its source again, appdata stays; ticked again at «offsite»: the folder, not appdata
+const appdataDep = (a) => a.deps.find((d) => d.share === 'appdata');
+const row = { tag: 'div' };
+b.depClick(db(), 'appdata', false, null, S.plan, row);
+out.unticked = [b.depTicked(db(), 'appdata', S.plan), S.draft['app|db|folder'] ?? [], S.draft['share|appdata|mode']];
+b.depClick(db(), 'appdata', true, null, S.plan, row);
+out.reticked = [b.depTicked(db(), 'appdata', S.plan), S.draft['app|db|folder'] ?? [], S.draft['share|appdata|mode'], !!appdataDep(db())];
 // a source the draft sends offsite again is never old, nor offered for deleting; set back, it is
 out.old = b.oldSources(S.plan).map((o) => o.name);
 out.offered = b.orphansOffered(b.oldSources(S.plan));
+// appdata chosen offsite by hand (step 3): it goes on under its old source, so it is never old, nor in the dialog below
+S.draft['share|appdata|mode'] = 'kopia';
+out.oldTaken = b.oldSources(S.plan).map((o) => o.name);
 // the delete dialog after the first Apply: copies older than this server's first run apart, said plainly
 S.plan.have_settings = true;
 // Kopia's times carry nanoseconds: a browser that parses only milliseconds (as kopiaWhen() expects) must still sort them
@@ -832,7 +855,7 @@ out.chips = [b.itemChip({ kind: 'app', name: 'db', folders: [], last: { ok: true
 console.log(JSON.stringify(out));
 JS);
     $raw = (string) shell_exec(escapeshellarg($node) . ' ' . escapeshellarg("$tmp/t.js") . ' ' . escapeshellarg(OFFICE_WEB . '/desks/backup/desk.js') . ' '
-        . escapeshellarg("$tmp/set.json") . ' ' . escapeshellarg("$tmp/fresh.json") . ' 2>&1');
+        . escapeshellarg("$tmp/set.json") . ' ' . escapeshellarg("$tmp/fresh.json") . ' ' . escapeshellarg("$tmp/lined.json") . ' 2>&1');
     $r = json_decode($raw, true);
     check('setup after a move: ran under node', is_array($r), $raw);
     if (!is_array($r)) {
@@ -840,13 +863,18 @@ JS);
         return;
     }
     same('set up with two apps in appdata: opened, no proposal of mine - no folder line for the app, appdata as it was', [[], [], 'snapshot'], [$r['mine'], $r['setFolder'], $r['setShare']]);
-    same('«local + offsite» at an app: the box «also back up appdata» it showed ticked stays ticked, appdata follows it offsite; Media\'s box (ticked at «local») does not, Media stays local',
-        [[1, true, true], [2, true, 'kopia', 'yes', false, 'snapshot']], [$r['before'], $r['after']]);
-    same('set up: «local + offsite» at its local app holds only appdata\'s box (Unraid\'s place for app configs), never Media\'s: Media stays local',
-        [true, false, 'kopia', 'snapshot'], $r['setRaised']);
-    same('old sources: appdata offsite again (taken over) is never old; the app web left local is; no deleting before this server\'s first Apply',
-        [['web'], false], [$r['old'], $r['offered']]);
-    same('delete dialog: a copy older than this server\'s first run apart, said plainly first; a newer one as before; appdata offsite again not at all',
+    same('«local + offsite» at an app: the box «also back up appdata» it showed ticked stays ticked, its folder goes into its own source and appdata stays local (never the whole share); Media\'s box (ticked at «local») does not, Media stays local',
+        [[1, true, true], [2, true, 'snapshot', 'yes', false, 'snapshot', ['appdata/db']]], [$r['before'], $r['after']]);
+    same('its box unticked by hand: the folder leaves its source, appdata stays; ticked again at «offsite»: the folder again, never appdata',
+        [[false, [], 'snapshot'], [true, ['appdata/db'], 'snapshot', true]], [$r['unticked'], $r['reticked']]);
+    same('set up: «local + offsite» at its local app takes only its folder from appdata (Unraid\'s place for app configs), never Media\'s box: appdata and Media stay local, no ignore rule',
+        [true, false, 'snapshot', 'snapshot', ['appdata/web'], []], $r['setRaised']);
+    same('set up with a folder line saved: opened, no proposal of mine - the folder stays in its own source, appdata as it was; lowered to «local», the line goes',
+        [[[], ['appdata/db'], 'snapshot', true], [[], null, 'snapshot']], [$r['lined'], $r['linedLow']]);
+    same('old sources: the old appdata source is no longer continued by one app (old, apart, never offered before the first Apply); the app web left local is old too',
+        [['web', 'appdata'], false], [$r['old'], $r['offered']]);
+    same('old sources: appdata chosen offsite by hand goes on under its old source - never old', ['web'], $r['oldTaken']);
+    same('delete dialog: a copy older than this server\'s first run apart, said plainly first; a newer one as before; appdata offsite again (by hand) not at all',
         ['p:setup.orphans.intro', 'bk-orphans-head:setup.orphans.before_head', 'callout warn:setup.orphans.before_warn', 'list:root@kopia:/uso/.apps/web',
          'bk-orphans-head:setup.orphans.gone_head', 'list:root@kopia:/uso/old', 'callout warn:setup.orphans.warn'],
         array_values(array_map(fn ($x) => str_starts_with($x, ':') ? 'p' . $x : $x, $r['dialog'])));

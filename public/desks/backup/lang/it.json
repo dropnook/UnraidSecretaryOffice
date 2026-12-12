@@ -1125,6 +1125,8 @@
   "setup.app_dep_same": "{share} ha già un backup come l'app — niente da cambiare.",
   "setup.app_dep_cannot": "{share} non può andare da un partner: {why}. Ha già un backup — «{mode}»; spuntarlo qui non cambierebbe niente.",
   "setup.app_dep_kept": "{share} resta su «{mode}» al passo 3 — lo cambi lì.",
+  "setup.app_dep_own": "Fuori sede: {folders} va nella sorgente propria dell'app; {share} resta su «{mode}».",
+  "setup.app_dep_own_hint": "solo la cartella dell'app in {share} va fuori sede con lei, nella sua sorgente Kopia propria — non l'intera condivisione",
   "setup.app_dep_step3_hint": "Questa condivisione l'hai già scelta al passo 3. Spuntarla la lega all'app: poi segue la scelta dell'app.",
   "setup.level.0": "off",
   "setup.level.1": "locale",

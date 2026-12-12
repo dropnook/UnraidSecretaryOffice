@@ -1125,6 +1125,8 @@
   "setup.app_dep_same": "{share} ya se copia como la app — nada que cambiar.",
   "setup.app_dep_cannot": "{share} no puede ir a un socio: {why}. Ya se copia — «{mode}»; marcarlo aquí no cambiaría nada.",
   "setup.app_dep_kept": "{share} se queda en «{mode}» en el paso 3 — cámbialo allí.",
+  "setup.app_dep_own": "Fuera de casa: {folders} va a la fuente propia de la app; {share} se queda en «{mode}».",
+  "setup.app_dep_own_hint": "solo la carpeta de la app en {share} va fuera de casa con ella, en su propia fuente de Kopia — no el recurso compartido entero",
   "setup.app_dep_step3_hint": "Ya elegiste este recurso compartido en el paso 3. Marcarlo lo vincula a la app: entonces sigue la elección de la app.",
   "setup.level.0": "off",
   "setup.level.1": "local",
