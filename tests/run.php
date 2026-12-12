@@ -2662,7 +2662,10 @@ function testJackRun(): void
         [$exit, $pool, $array, $st['fill']['done'] ?? null, $list]);
     [$t, $env, $tape] = $world(['disks' => ['disk1' => ['Filme/A/a.mkv' => 1000, 'Filme/A/a.srt' => 10, 'Serien/S/S01/e1.mkv' => 300], 'disk2' => ['Filme/B/b.mkv' => 2000, 'Serien/S/S01/e2.mkv' => 310, 'Serien/S/S01/e3.mkv' => 320]],
         'env' => ['MEDIACACHE_PARALLEL_TOTAL' => '2']]);
-    $fakeRsync($t, "touch $t/side/stop.json; sleep 0.3; exec /usr/bin/rsync \"\$@\"");
+    // the stop once two copies are in flight (each waits up to 5 s for the other) — never before the second has begun, however
+    // busy the server (2026-12-12: eight tests side by side, the stop seen before the second copy began)
+    $fakeRsync($t, "touch $t/side/copying.\$\$; for i in {1..100}; do (( \$(ls $t/side/ | grep -c '^copying\\.') >= 2 )) && break; sleep 0.05; done;"
+        . " touch $t/side/stop.json; sleep 0.3; exec /usr/bin/rsync \"\$@\"");
     [$exit, $st, , , $out, $pool] = $run($t, $env, $tape);
     putenv("PATH=$pathBefore");
     same('run: a stop asked during parallel copies — the two in flight end, no new one begins; stopped', [3, 'stopped', 2], [$exit, $st['result'] ?? null, count($pool)], $out);
