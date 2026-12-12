@@ -373,7 +373,7 @@
   "setup.live_switch": "Laufende Wiedergabe in Unraid umstellen (lädt das Hilfsprogramm gdb, {size}, auf den Flash)",
   "setup.live_switch_hint": "Die Disk im Array kann danach schlafen.",
   "setup.live_sleep": "Danach Disk und Parität schlafen legen",
-  "setup.live_sleep_hint": "Sobald nichts anderes sie braucht — wie der Spin-down-Knopf in Unraid.",
+  "setup.live_sleep_hint": "Sobald nichts anderes sie braucht — wie der Spin-down-Knopf in Unraid. Mit ⟦reconstruct write⟧ auch die anderen Daten-Disks, die das Holen geweckt hat.",
   "setup.live_reserve": "Platz im Budget für die Wiedergabe (%)",
   "setup.live_reserve_size": "{pct} % · {size}",
   "setup.live_reserve_hint": "So viel vom Budget lässt jeder Lauf frei, geplant oder von Hand gestartet, für Filme, die gerade laufen.",

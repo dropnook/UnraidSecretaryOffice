@@ -196,9 +196,12 @@ SH));
     $clock = "$fake/clock";
     testsClock("$tmp/bin", $clock);
     touch("$fake/snaps.txt");
+    // UB_ARRAY_LOOK 0.2: the engine's look at the array between its waits for a Kopia upload (backup.sh kopia_one) - an
+    // upload of the stand-in ends at once, and the run often still waits out the look's sleep (at 1: a third of a run's
+    // time here, 2026-12-12). The array is never stopped in these fixtures; nothing here counts the looks
     $env = ['PATH' => "$tmp/bin:" . getenv('PATH'), 'UB_DATA' => $data, 'UB_MNT' => $mnt, 'UB_BOOT' => "$tmp/boot", 'UB_SHARES_CFG' => "$tmp/boot/config/shares",
             'UB_STAGE' => "$tmp/stage", 'UB_DISKS_INI' => "$fake/disks.ini", 'UB_MOUNTS_FILE' => "$fake/mounts", 'UB_NOTIFY_BIN' => "$tmp/bin/notify",
-            'UB_NOTIFY_STAMP' => "$tmp/notify.stamp", 'UB_VAR_INI' => "$fake/var.ini", 'UB_ZFS_WAIT' => '0', 'UB_ZFS_KSTAT' => "$fake/kstat", 'UB_ARRAY_LOOK' => '1', 'UB_LIBVIRT' => "$tmp/libvirt",
+            'UB_NOTIFY_STAMP' => "$tmp/notify.stamp", 'UB_VAR_INI' => "$fake/var.ini", 'UB_ZFS_WAIT' => '0', 'UB_ZFS_KSTAT' => "$fake/kstat", 'UB_ARRAY_LOOK' => '0.2', 'UB_LIBVIRT' => "$tmp/libvirt",
             'FAKE' => $fake, 'FAKE_ROOT' => $root, 'FAKE_TMP' => $tmp, 'MNT' => $mnt, 'KEEP' => (string) ($o['keep'] ?? 3)];
     @mkdir("$data/state", 0700, true);
     $share = fn (string $n, string $mode, string $more = '') => "[share \"$n\"]\nmode = $mode\nkopia_known = *\n$more";
