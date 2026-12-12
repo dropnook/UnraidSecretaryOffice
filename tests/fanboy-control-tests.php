@@ -946,6 +946,9 @@ function testFanboyProcesses(): void
         // 3. hung: there, but no beat for 40 s — ended for good, then given back
         $pid = $start();
         posix_kill((int) $pid, SIGSTOP);
+        // stopped for real first (state T): a beat it was writing in that moment is written by then, never after the old one
+        // below (2026-12-12: once with four tests side by side the control's own beat came after it — «alive», not hung)
+        fanboyTWait(fn () => (bool) preg_match('/\) T /', (string) @file_get_contents("/proc/$pid/stat")), 5);
         file_put_contents(fanboyRunDir() . "/beat-$pid", (string) (hrtime(true) - 40_000_000_000));     // an integer (see above)
         fanboyTGuard($t, $data, 'watch');
         $gone = fanboyTWait(fn () => !is_dir("/proc/$pid") || str_contains((string) @file_get_contents("/proc/$pid/stat"), ') Z'), 5);
