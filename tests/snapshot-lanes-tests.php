@@ -342,6 +342,8 @@ function testSnapshotLanes(): void
     check('page: a size that isn\'t known is left out — in the selection bar and in the dialog, never a dash',
         str_contains($js, "sub.textContent = sizeKnown(j, selection.size) ? reclaimText(j) : '';") && str_contains($js, 'if (!sizeKnown(j, list.length)) { reclaim.remove(); return; }')
         && !str_contains($js, 'delete.no_estimate'));
+    check('page: a stop the user asked for is said plainly, not as a warning',
+        str_contains($js, "const calm = !b.failed && (b.state === 'done' || (b.state === 'stopped' && b.why === 'user'));") && str_contains($js, "(b.running ? ' running' : calm ? '' : ' warn')"));
     same('page: its cap is the agent\'s', 1, preg_match('/const BULK_MAX = ' . SNAPSHOT_BULK_MAX . ';/', $js));
     foreach (['en', 'de', 'it', 'fr', 'es'] as $lang) {
         $t = (array) json_decode((string) file_get_contents(OFFICE_WEB . "/desks/snapshot/lang/$lang.json"), true);

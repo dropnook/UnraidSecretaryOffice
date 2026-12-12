@@ -1591,7 +1591,9 @@ function renderBulk() {
   view.bulk.hidden = !b;
   if (!b) return;
   const total = b.total || 0;
-  const c = el('div', 'callout sp-bulk' + (b.running ? ' running' : b.state === 'done' && !b.failed ? '' : ' warn'));
+  // a stop the user asked for is no trouble: plain, like «done» — the warning is for «interrupted», the array stopping, and what couldn't be deleted
+  const calm = !b.failed && (b.state === 'done' || (b.state === 'stopped' && b.why === 'user'));
+  const c = el('div', 'callout sp-bulk' + (b.running ? ' running' : calm ? '' : ' warn'));
   if (b.running) {
     c.append(el('span', 'spin'), el('span', '', T('bulk.running', { n: total, done: b.done || 0 })));
     // the way out: it ends before its next piece — what it had done is said then
