@@ -325,7 +325,7 @@
   "kr.go_connect": "Verbinden",
   "kr.done": "Erledigt: Kopia ist verbunden. Quick Win. Jetzt der wichtigste Schritt: das Notfallblatt.",
   "kr.sheet_hint": "Darauf steht alles, um deine Backups auf einem neuen Server zurückzuholen. Druck es aus und leg es in einen Tresor, nicht als Datei auf diesen Server. Ist dieses Fenster zu, gibt es kein neues.",
-  "kr.close_warn": "Ohne Notfallblatt schliessen? Es lässt sich später nicht mehr erstellen — das Sekretariat hat keines der Geheimnisse behalten. Noch einmal auf Schliessen klicken, um trotzdem zu schliessen.",
+  "kr.close_warn": "Bestätige zuerst unten, dass du das Passwort aufbewahrst. Das Notfallblatt lässt sich später nicht mehr erstellen — das Sekretariat hat keines der Geheimnisse behalten.",
   "kr.after": "Als Nächstes: Herr Backupsi entscheidet, was ausser Haus geht —",
   "kr.after_link": "Einrichten…",
   "sheet.title": "Kopia-Notfallblatt",
@@ -541,5 +541,14 @@
   "kr.after_target": "Als Nächstes: die erste Kopie — in der Zeile dieses Ziels bei Herrn Backupsi unter",
   "kr.after_target_link": "Ziele",
   "help.usb": "Auf eine USB-Disk sichern",
-  "help.usb_text": "Eine USB-Disk (eine externe Disk) am Server wird bei Herrn Backupsi unter «Einrichten…» → «Ziele» als Backup-Ziel hinzugefügt: Er prüft, ob sie leer ist, und formatiert sie, dann lege ich darauf Kopias Repository an — nur das Passwort wird getippt — und das Notfallblatt dazu. Sie schützt vor einem Disk-Defekt und vor versehentlichem Löschen, nicht vor Brand oder Diebstahl im selben Raum."
+  "help.usb_text": "Eine USB-Disk (eine externe Disk) am Server wird bei Herrn Backupsi unter «Einrichten…» → «Ziele» als Backup-Ziel hinzugefügt: Er prüft, ob sie leer ist, und formatiert sie, dann lege ich darauf Kopias Repository an — nur das Passwort wird getippt — und das Notfallblatt dazu. Sie schützt vor einem Disk-Defekt und vor versehentlichem Löschen, nicht vor Brand oder Diebstahl im selben Raum.",
+  "kr.saved_check": "Ich bewahre das Passwort dieses Repositorys auf: Das Notfallblatt ist gedruckt oder gespeichert, oder das Passwort ist in meinem Passwort-Manager.",
+  "kr.saved_title": "Passwort aufbewahrt?",
+  "kr.saved_intro": "Bei diesen hier eingerichteten Repositorys hast du noch nicht bestätigt, dass du das Passwort aufbewahrst. Das Sekretariat behält nichts davon, und ein Notfallblatt lässt sich nicht noch einmal erstellen. Ohne das Passwort kann niemand lesen, was im Repository liegt.",
+  "kr.saved_main": "Kopias eigenes Repository",
+  "kr.saved_target": "Backup-Ziel «{name}»",
+  "kr.saved_go": "Ich bewahre es auf",
+  "kr.saved_note": "Noch nicht bestätigt, dass du das Passwort aufbewahrst: {names}.",
+  "check.kopia_password": "Du bewahrst das Passwort jedes hier eingerichteten Kopia-Repositorys auf",
+  "check.kopia_password_how": "Bei einem hier eingerichteten Kopia-Repository hast du noch nicht bestätigt, dass du sein Passwort aufbewahrst (Notfallblatt oder Passwort-Manager). Das Sekretariat behält nichts davon: Ohne das Passwort kann niemand lesen, was im Repository liegt. Bestätige es beim Berater."
 }

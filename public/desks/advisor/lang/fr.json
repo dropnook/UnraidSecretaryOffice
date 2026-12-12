@@ -325,7 +325,7 @@
   "kr.go_connect": "Connecter",
   "kr.done": "C'est fait : Kopia est connecté. Quick win. Maintenant l'étape la plus importante : la fiche de secours.",
   "kr.sheet_hint": "Elle contient tout ce qu'il faut pour récupérer tes sauvegardes sur un nouveau serveur. Imprime-la et range-la dans un coffre, pas comme fichier sur ce serveur. Une fois cette fenêtre fermée, il n'y en a pas d'autre.",
-  "kr.close_warn": "Fermer sans la fiche de secours ? Elle ne pourra pas être créée plus tard — le secrétariat n'a gardé aucun des secrets. Clique encore une fois sur Fermer pour fermer quand même.",
+  "kr.close_warn": "Confirme d'abord ci-dessous que tu conserves le mot de passe. La fiche de secours ne pourra pas être créée plus tard — le secrétariat n'a gardé aucun des secrets.",
   "kr.after": "Ensuite : Monsieur Backupsi décide de ce qui part hors site —",
   "kr.after_link": "Configurer…",
   "sheet.title": "Fiche de secours Kopia",
@@ -541,5 +541,14 @@
   "kr.after_target": "Ensuite : la première copie — sur la ligne de cette destination chez Monsieur Backupsi, sous",
   "kr.after_target_link": "Destinations",
   "help.usb": "Sauvegarder sur un disque USB",
-  "help.usb_text": "Un disque USB (disque externe) branché au serveur s'ajoute comme destination de sauvegarde chez Monsieur Backupsi, «Configurer…» → «Destinations» : il vérifie qu'il est vide et le formate, puis j'y crée le dépôt de Kopia — on ne tape que le mot de passe — et sa fiche de secours. Il protège d'une panne de disque et d'une suppression par erreur, pas d'un incendie ni d'un vol dans la même pièce."
+  "help.usb_text": "Un disque USB (disque externe) branché au serveur s'ajoute comme destination de sauvegarde chez Monsieur Backupsi, «Configurer…» → «Destinations» : il vérifie qu'il est vide et le formate, puis j'y crée le dépôt de Kopia — on ne tape que le mot de passe — et sa fiche de secours. Il protège d'une panne de disque et d'une suppression par erreur, pas d'un incendie ni d'un vol dans la même pièce.",
+  "kr.saved_check": "Je conserve le mot de passe de ce dépôt : la fiche de secours est imprimée ou enregistrée, ou le mot de passe est dans mon gestionnaire de mots de passe.",
+  "kr.saved_title": "Mot de passe conservé ?",
+  "kr.saved_intro": "Pour ces dépôts configurés ici, tu n'as pas encore confirmé que tu conserves le mot de passe. Le secrétariat n'en garde rien, et une fiche de secours ne peut pas être créée une seconde fois. Sans le mot de passe, personne ne peut lire ce qui se trouve dans le dépôt.",
+  "kr.saved_main": "le dépôt de Kopia",
+  "kr.saved_target": "destination de sauvegarde « {name} »",
+  "kr.saved_go": "Je le conserve",
+  "kr.saved_note": "Pas encore confirmé que tu conserves le mot de passe : {names}.",
+  "check.kopia_password": "Tu conserves le mot de passe de chaque dépôt Kopia configuré ici",
+  "check.kopia_password_how": "Pour un dépôt Kopia configuré ici, tu n'as pas encore confirmé que tu conserves son mot de passe (fiche de secours ou gestionnaire de mots de passe). Le secrétariat n'en garde rien : sans le mot de passe, personne ne peut lire ce qui se trouve dans le dépôt. Confirme-le chez le consultant."
 }

@@ -325,7 +325,7 @@
   "kr.go_connect": "Conectar",
   "kr.done": "Hecho: Kopia está conectado. Quick win. Ahora el paso más importante: la hoja de emergencia.",
   "kr.sheet_hint": "Contiene todo lo necesario para recuperar tus copias en un servidor nuevo. Imprímela y guárdala en una caja fuerte, no como archivo en este servidor. Cerrada esta ventana, no hay otra.",
-  "kr.close_warn": "¿Cerrar sin la hoja de emergencia? No se podrá crear más tarde — la secretaría no guardó ninguno de los secretos. Haz clic otra vez en Cerrar para cerrar de todos modos.",
+  "kr.close_warn": "Confirma primero aquí abajo que guardas la contraseña. La hoja de emergencia no se podrá crear más tarde — la secretaría no guardó ninguno de los secretos.",
   "kr.after": "Lo siguiente: el señor Backupsi decide qué sale fuera de casa —",
   "kr.after_link": "Configurar…",
   "sheet.title": "Hoja de emergencia de Kopia",
@@ -541,5 +541,14 @@
   "kr.after_target": "Lo siguiente: la primera copia — en la fila de este destino en el señor Backupsi, en",
   "kr.after_target_link": "Destinos",
   "help.usb": "Copiar a un disco USB",
-  "help.usb_text": "Un disco USB (disco externo) conectado al servidor se añade como destino de copia en el señor Backupsi, «Configurar…» → «Destinos»: comprueba que esté vacío y lo formatea, luego creo en él el repositorio de Kopia — solo se teclea la contraseña — y su hoja de emergencia. Protege de un fallo de disco y de un borrado por error, no de un incendio ni de un robo en la misma habitación."
+  "help.usb_text": "Un disco USB (disco externo) conectado al servidor se añade como destino de copia en el señor Backupsi, «Configurar…» → «Destinos»: comprueba que esté vacío y lo formatea, luego creo en él el repositorio de Kopia — solo se teclea la contraseña — y su hoja de emergencia. Protege de un fallo de disco y de un borrado por error, no de un incendio ni de un robo en la misma habitación.",
+  "kr.saved_check": "Guardo la contraseña de este repositorio: la hoja de emergencia está impresa o guardada, o la contraseña está en mi gestor de contraseñas.",
+  "kr.saved_title": "¿Contraseña guardada?",
+  "kr.saved_intro": "De estos repositorios configurados aquí aún no has confirmado que guardas la contraseña. La secretaría no conserva nada de ella, y una hoja de emergencia no se puede crear de nuevo. Sin la contraseña nadie puede leer lo que hay en el repositorio.",
+  "kr.saved_main": "el repositorio de Kopia",
+  "kr.saved_target": "destino de copia «{name}»",
+  "kr.saved_go": "La guardo",
+  "kr.saved_note": "Aún sin confirmar que guardas la contraseña: {names}.",
+  "check.kopia_password": "Guardas la contraseña de cada repositorio Kopia configurado aquí",
+  "check.kopia_password_how": "De un repositorio Kopia configurado aquí aún no has confirmado que guardas su contraseña (hoja de emergencia o gestor de contraseñas). La secretaría no conserva nada de ella: sin la contraseña nadie puede leer lo que hay en el repositorio. Confírmalo con el consultor."
 }

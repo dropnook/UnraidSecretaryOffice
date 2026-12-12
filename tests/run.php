@@ -81,6 +81,9 @@ define('AGENT_LIBRARY_ONLY', 1);
 // the repository, not the plugin's folder: the web files in public/, a data folder of its own (never the plugin's DATA_DIR)
 define('OFFICE_WEB', dirname(__DIR__) . '/public');
 putenv('OFFICE_DATA_DIR=' . dirname(__DIR__) . '/data');
+// the Consultant's note «a repository's password not yet said to be kept»: every test's repository stand-in writes it - never into the copy's data
+$GLOBALS['advisorKopiaSavedFile'] = $GLOBALS['advisorKopiaSavedTests'] = sys_get_temp_dir() . '/uso-tests-kopia-unsaved-' . getmypid() . '/kopia-unsaved.json';
+register_shutdown_function(fn () => exec('rm -rf ' . escapeshellarg(dirname($GLOBALS['advisorKopiaSavedTests']))));
 // a RAM folder of the tests' own (removed at the end of the run)
 define('TESTS_RUN_DIR', sys_get_temp_dir() . '/office-tests-run-' . getmypid());
 @mkdir(TESTS_RUN_DIR, 0700, true);
@@ -84441,12 +84444,45 @@ function testAdvisorTarget(): void
         [null, null, '1a2b3c4d', 'ad_kopia_field'],
         [advisorKopiaTargetId([]), advisorKopiaTargetId(['target' => 'main']), advisorKopiaTargetId(['target' => '1a2b3c4d']),
          (function () { try { advisorKopiaTargetId(['target' => '../x']); return null; } catch (Problem $p) { return $p->key; } })()]);
+    // 2.0.0, the owner: a repository's password is the user's to keep (recovery sheet, password manager) - the office keeps none, only
+    // «not yet said to be kept», and he reminds until it is said. «main» and a target the same way
+    $st = hardeningTmp('advisor-saved');
+    $GLOBALS['advisorKopiaSavedFile'] = "$st/advisor/kopia-unsaved.json";
+    $tg = ['1a2b3c4d' => ['name' => 'Cloud B (renamed)'], '0badc0de' => ['name' => 'Expansion HDD']];
+    same('consultant password: nothing set up by him - nothing to remind of, saying «kept» is fine', [[], ['ok' => true], false],
+        [advisorKopiaUnsaved($tg), advisorKopiaSaved(['target' => 'main'], $tg), file_exists("$st/advisor/kopia-unsaved.json")]);
+    advisorKopiaUnsavedNote('1a2b3c4d', 'Cloud B', 1791300100);
+    advisorKopiaUnsavedNote('main', '', 1791300000);
+    advisorKopiaUnsavedNote('deadbeef', 'Gone', 1791300050);
+    same('consultant password: noted per repository - «main» and each target, oldest first, a target by today\'s name; one that is gone not named; the file root-only, no secret in it',
+        [[['id' => 'main', 'name' => '', 't' => 1791300000], ['id' => '1a2b3c4d', 'name' => 'Cloud B (renamed)', 't' => 1791300100]], 0600,
+         ['unsaved' => ['1a2b3c4d' => ['t' => 1791300100, 'name' => 'Cloud B'], 'main' => ['t' => 1791300000, 'name' => ''], 'deadbeef' => ['t' => 1791300050, 'name' => 'Gone']]]],
+        [advisorKopiaUnsaved($tg), fileperms("$st/advisor/kopia-unsaved.json") & 0777, json_decode((string) file_get_contents("$st/advisor/kopia-unsaved.json"), true)]);
+    advisorKopiaSaved(['target' => '1a2b3c4d'], $tg);
+    same('consultant password: «I keep it» for the target - only that one is done (and the gone one\'s entry); «main» still reminded',
+        [[['id' => 'main', 'name' => '', 't' => 1791300000]], ['main']],
+        [advisorKopiaUnsaved($tg), array_keys(json_decode((string) file_get_contents("$st/advisor/kopia-unsaved.json"), true)['unsaved'])]);
+    advisorKopiaSaved([], $tg);
+    same('consultant password: «I keep it» for «main» - nothing left; a bad target refused; a damaged file reminds of nothing and breaks nothing',
+        [[], 'ad_kopia_field', []],
+        [advisorKopiaUnsaved($tg), (function () use ($tg) { try { advisorKopiaSaved(['target' => 'x'], $tg); return null; } catch (Problem $p) { return $p->key; } })(),
+         (function () use ($st, $tg) { file_put_contents("$st/advisor/kopia-unsaved.json", '{"unsaved": {"../x": {"t": 1, "name": "a"}, "main": "yes", "0badc0de": {"t": "1", "name": "b"}}}'); return advisorKopiaUnsaved($tg); })()]);
+    $src = (string) file_get_contents(OFFICE_DIR . '/agent/desks/advisor.php');
+    check('consultant password: every repository he sets up is noted (create or connect, «main» or a target), his check reminds, his look carries it, the action is his',
+        str_contains($src, "advisorKopiaUnsavedNote(\$tid ?? 'main',") && str_contains($src, "advisorKopiaUnsaved() ? [finding('kopia_password', 'recommended', false, [], '#/advisor/saved')] : []")
+        && str_contains($src, "'kopia_unsaved' => advisorKopiaUnsaved()") && str_contains($src, "'kopia_saved'      => fn (array \$r) => advisorKopiaSaved(\$r) + ['state' => advisorScan()]"));
+    $js = (string) file_get_contents(OFFICE_DIR . '/public/desks/advisor/desk.js');
+    check('consultant password: the setup\'s last window closes only with the tick (Close disabled, Escape brings it back), told to the agent with the target',
+        str_contains($js, "if (!leaving) { setTimeout(() => kopiaDone(form, facts, true), 0); return; }") && str_contains($js, "d.buttons[0].disabled = true;\n  keptCb.onchange")
+        && str_contains($js, "Office.api.post('advisor.kopia_saved', { target: form.target || 'main' })"));
+    $GLOBALS['advisorKopiaSavedFile'] = $GLOBALS['advisorKopiaSavedTests'];
     if (posix_getuid() !== 0) {
         check('consultant target: the secrets\' inbox is root\'s — not run here', true);
         return;
     }
     $tmp = sys_get_temp_dir() . '/office-tests-advtarget-' . getmypid();
     exec('rm -rf ' . escapeshellarg($tmp));
+    $GLOBALS['advisorKopiaSavedFile'] = "$tmp/saved/kopia-unsaved.json";
     foreach (["$tmp/bin", "$tmp/config", "$tmp/inbox"] as $d) {
         @mkdir($d, 0700, true);
     }
@@ -84547,6 +84583,9 @@ function testAdvisorTarget(): void
         [$a['ok'] ?? null, $a['facts']['maintenance'] ?? null, array_values(preg_grep('/maintenance set --owner/', $calls())), array_values(preg_grep('/safety/', $calls()))]);
     same('consultant target (S1): own_maintenance is a switch - anything else refused', 'bad_request', $try(['mode' => 'connect', 'own_maintenance' => 'yes'] + $request)['error'] ?? null);
     putenv('OFFICE_ADVISOR_DOCKER');
+    same('consultant password: the target\'s repository he just set up is noted as «not yet said to be kept» - its id, its name, nothing of the secrets',
+        [[$tid], true], [array_keys(advisorKopiaUnsavedRead("$tmp/saved/kopia-unsaved.json")), !preg_match('/pass|secret|key/i', (string) file_get_contents("$tmp/saved/kopia-unsaved.json"))]);
+    $GLOBALS['advisorKopiaSavedFile'] = $GLOBALS['advisorKopiaSavedTests'];
 }
 
 /**

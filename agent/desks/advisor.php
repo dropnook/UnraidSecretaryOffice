@@ -216,6 +216,8 @@ desk('advisor', [
         'provision'        => fn (array $r) => advisorProvision(advisorEnv()) + ['state' => advisorScan()],
         'plugin_install'   => fn (array $r) => advisorPluginInstall(advisorId($r)),
         'kopia_repo'       => fn (array $r) => advisorKopiaRepo($r),
+        // «I keep this repository's password» (the recovery sheet, a password manager): his reminder of it ends
+        'kopia_saved'      => fn (array $r) => advisorKopiaSaved($r) + ['state' => advisorScan()],
         // his router guide was opened on the page: the Team Lead may say the syslog server is still off (a time, nothing else)
         'network_seen'     => fn (array $r) => advisorNetworkSeen(),
     ],
@@ -227,9 +229,11 @@ desk('advisor', [
         // what he installs runs in Docker, whose image lies in Unraid's share system: missing, the Team Lead says what to do
         in_array('system', array_column(homeMissing()['missing'], 'share'), true)
             ? [finding('docker_system', 'recommended', false, ['share' => 'system'], '#/caretaker/todo')] : [],
+        // a repository he set up whose password the user hasn't said is kept: he reminds until it is said (the office keeps none)
+        advisorKopiaUnsaved() ? [finding('kopia_password', 'recommended', false, [], '#/advisor/saved')] : [],
     ),
-    // let go (agent/lib/letgo.php): everything of his — his folder in the data folder whole (the router guide seen, his
-    // record of what he installed: LETGO_DATA; the night watchman reads that one, without it he knows of nothing), the
+    // let go (agent/lib/letgo.php): everything of his — his folder in the data folder whole (the router guide seen, the
+    // repositories whose password isn't said to be kept, his record of what he installed: LETGO_DATA; the night watchman reads that one, without it he knows of nothing), the
     // forms in RAM, a plugin install's marks — not while a plugin install he started goes. What he installed stays (the
     // user's now)
     'letgo'   => [
@@ -315,7 +319,9 @@ function advisorScan(): array
               'docker' => advisorDockerUp(),
               'metrics_there' => advisorMetricsThere(),
               'dashboard' => ADVISOR_DASHBOARD_URL, 'prometheus_yml' => ADVISOR_PROMETHEUS_YML, 'externals' => $externals,
-              'server' => hostname(), 'job' => advisorJob()];
+              'server' => hostname(), 'job' => advisorJob(),
+              // the repositories he set up whose password the user hasn't said is kept (id «main» or a target's, its name)
+              'kopia_unsaved' => advisorKopiaUnsaved()];
     writeAtomic(deskFile('advisor'), jsonEncode($state));
     return $state;
 }
@@ -1616,6 +1622,9 @@ function advisorKopiaRepo(array $r, ?string $inbox = null, ?array $target = null
         ] + ($tid !== null ? ['target' => $tid, 'repo' => $repoId, 'maintenance' => $maint, 'target_name' => (string) ($k['tinfo']['name'] ?? $tid),
                               'target_kind' => (string) ($k['tinfo']['kind'] ?? '')] : [])
           + ($disk !== null ? ['disk' => ['label' => $disk['label'], 'fs_uuid' => $disk['fs_uuid'], 'folder' => TARGET_REPO_DIR]] : []);
+        // the password is the user's to keep (the recovery sheet, a password manager) - the office keeps none: noted
+        // as not yet said to be kept, he reminds until the user says so (advisorKopiaSaved())
+        advisorKopiaUnsavedNote($tid ?? 'main', $tid !== null ? (string) ($k['tinfo']['name'] ?? $tid) : '');
         return ['ok' => true, 'facts' => $facts, 'state' => $target === null ? advisorScan() : null];
     } finally {
         if ($disk !== null && $tid !== null) {
@@ -1623,6 +1632,88 @@ function advisorKopiaRepo(array $r, ?string $inbox = null, ?array $target = null
         }
         unset($secret, $spec, $s3);    // as far as PHP lets go of them
     }
+}
+
+/** Where he notes the repositories whose password isn't said to be kept (tests set $GLOBALS['advisorKopiaSavedFile']) */
+function advisorKopiaSavedFile(): string
+{
+    return $GLOBALS['advisorKopiaSavedFile'] ?? DATA_DIR . '/advisor/kopia-unsaved.json';
+}
+
+/**
+ * A repository he just created or connected - «main» (Kopia's own) or a backup target's: its password is the user's to
+ * keep, exactly as «main»'s always was (the recovery sheet, a password manager); the office stores no copy and no
+ * word of it - only that the user hasn't yet said «it is kept» (the id, the target's name, the time). Root's file in
+ * his folder (0600); not written, he can't remind - logged, the setup itself is done.
+ */
+function advisorKopiaUnsavedNote(string $id, string $name, ?int $now = null): void
+{
+    $file = advisorKopiaSavedFile();
+    $all = advisorKopiaUnsavedRead($file);
+    $all[$id] = ['t' => $now ?? time(), 'name' => mb_substr($name, 0, 80)];
+    try {
+        is_dir(dirname($file)) || @mkdir(dirname($file), 0700, true);
+        writeAtomic($file, jsonEncode(['unsaved' => $all]), 0600);
+    } catch (Throwable) {
+        logLine("Consultant: could not note that a repository's password isn't said to be kept ($file)");
+    }
+}
+
+/** @return array<string, array{t: int, name: string}> the file's entries that are well-formed: «main» or a target's id */
+function advisorKopiaUnsavedRead(string $file): array
+{
+    $out = [];
+    foreach ((array) ((readJson($file) ?? [])['unsaved'] ?? []) as $id => $e) {
+        if (is_array($e) && preg_match('/^(main|[0-9a-f]{8})$/D', (string) $id) && is_int($e['t'] ?? null) && is_string($e['name'] ?? null)) {
+            $out[(string) $id] = ['t' => $e['t'], 'name' => $e['name']];
+        }
+    }
+    return $out;
+}
+
+/**
+ * The repositories he set up whose password the user hasn't said is kept, oldest first. A backup target that is no
+ * longer in targets.ini isn't named any more (its entry goes with the next confirmation). $targets: the tests' own.
+ *
+ * @return list<array{id: string, name: string, t: int}>
+ */
+function advisorKopiaUnsaved(?array $targets = null): array
+{
+    $all = advisorKopiaUnsavedRead(advisorKopiaSavedFile());
+    if (!$all) {
+        return [];
+    }
+    $targets ??= backupReadTargets();
+    $out = [];
+    foreach ($all as $id => $e) {
+        if ($id === 'main' || isset($targets[$id])) {
+            $out[] = ['id' => $id, 'name' => $id === 'main' ? '' : (string) ($targets[$id]['name'] ?? $e['name']), 't' => $e['t']];
+        }
+    }
+    usort($out, fn ($a, $b) => $a['t'] <=> $b['t']);
+    return $out;
+}
+
+/**
+ * The user says «I keep this repository's password» (`target`: none or «main», or a target's id - read as it comes,
+ * advisorKopiaTargetId()): its entry is taken out, and with it those of targets that are gone. Nothing else is
+ * touched - no Kopia, no file of the repository. Said for one that isn't noted: fine, nothing to do.
+ */
+function advisorKopiaSaved(array $r, ?array $targets = null): array
+{
+    $id = advisorKopiaTargetId($r) ?? 'main';
+    $file = advisorKopiaSavedFile();
+    $all = advisorKopiaUnsavedRead($file);
+    if (!$all) {
+        return ['ok' => true];
+    }
+    $targets ??= backupReadTargets();
+    $keep = array_filter($all, fn ($k) => $k !== $id && ($k === 'main' || isset($targets[$k])), ARRAY_FILTER_USE_KEY);
+    if (count($keep) !== count($all)) {
+        writeAtomic($file, jsonEncode(['unsaved' => $keep]), 0600);
+        logLine('Consultant: the password of ' . ($id === 'main' ? "Kopia's own repository" : "the backup target $id's repository") . ' is said to be kept');
+    }
+    return ['ok' => true];
 }
 
 /**

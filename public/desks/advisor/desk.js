@@ -220,6 +220,17 @@ function render() {
   ]));
   if (!state) { root.appendChild(el('p', 'empty', Office.t('common.loading'))); return; }
 
+  if (unsaved().length) {
+    // a repository he set up whose password isn't yet said to be kept: his reminder, until it is said
+    const note = callout(T('kr.saved_note', { names: unsaved().map(savedName).join(', ') }) + ' ', true);
+    const go = el('button', 'btn small', T('kr.saved_title'));
+    go.type = 'button';
+    go.disabled = !Office.agent.running;
+    go.onclick = () => savedDialog();
+    note.appendChild(go);
+    root.appendChild(note);
+  }
+
   const s = el('section', 'section');
   s.appendChild(Office.sectionHead(T('externals'), T('externals_sub'), { place: 'externals' }));
   group(null).forEach(([id, x]) => s.appendChild(external(id, x)));
@@ -1279,9 +1290,12 @@ function kopiaPreview(form) {
   });
 }
 
-/** Step 3: connected — now the recovery sheet; what was typed is forgotten when this closes */
+/**
+ * Step 3: connected — now the recovery sheet; what was typed is forgotten when this closes. The password is the user's
+ * to keep (the sheet, or a password manager): the office keeps none, so the setup only ends once the user says it is
+ * kept — until then this window comes back, and after a closed browser the Consultant reminds (his check, savedDialog())
+ */
 function kopiaDone(form, facts, warned = false) {
-  let printed = false;
   let leaving = false;
   const box = el('div');
   box.appendChild(callout(T('kr.done')));
@@ -1298,8 +1312,13 @@ function kopiaDone(form, facts, warned = false) {
   box.appendChild(el('p', '', T('kr.sheet_hint')));
   const sheet = el('button', 'btn', T('do.sheet'));
   sheet.type = 'button';
-  sheet.onclick = () => { recoverySheet(form, facts); printed = true; };
+  sheet.onclick = () => { recoverySheet(form, facts); };
   box.appendChild(el('p')).appendChild(sheet);
+  const kept = el('label', 'check');
+  const keptCb = el('input');
+  keptCb.type = 'checkbox';
+  kept.append(keptCb, el('span', '', T('kr.saved_check')));
+  box.appendChild(kept);
   const warn = callout(T('kr.close_warn'), true);
   warn.hidden = !warned;
   box.appendChild(warn);
@@ -1320,21 +1339,70 @@ function kopiaDone(form, facts, warned = false) {
     p.appendChild(a);
     box.appendChild(p);
   }
-  Office.dialog({
+  const d = Office.dialog({
     title: T('kr.title'),
     body: box,
     onClose: () => {
-      // Escape or a click beside it before the sheet was made: once more, with the warning
-      if (!printed && !warned && !leaving) { setTimeout(() => kopiaDone(form, facts, true), 0); return; }
+      // Escape or a click beside it before «I keep it» was said: once more, with the warning
+      if (!leaving) { setTimeout(() => kopiaDone(form, facts, true), 0); return; }
       wipe(form);
     },
-    buttons: [{ text: Office.t('common.close'), act: () => {
-      if (printed || warned) { leaving = true; return true; }
-      warned = true;
-      warn.hidden = false;
-      return false;
+    buttons: [{ text: Office.t('common.close'), kind: '', act: async () => {
+      if (!keptCb.checked) { warn.hidden = false; return false; }
+      const j = await Office.api.post('advisor.kopia_saved', { target: form.target || 'main' });
+      if (!j.ok) { Office.toast(errorOf(j), true); return false; }
+      leaving = true;
+      await afterAction(j);
+      return true;
     } }],
   });
+  d.buttons[0].disabled = true;
+  keptCb.onchange = () => { d.buttons[0].disabled = !keptCb.checked; if (keptCb.checked) warn.hidden = true; };
+}
+
+/** Whose repository: Kopia's own («main») or a backup target's, by its name */
+const savedName = (u) => (u.id === 'main' ? T('kr.saved_main') : T('kr.saved_target', { name: u.name || u.id }));
+const unsaved = () => (state && Array.isArray(state.kopia_unsaved) ? state.kopia_unsaved.filter((u) => u && typeof u.id === 'string') : []);
+
+/**
+ * #/advisor/saved (his check's link, the note on his page): the repositories he set up whose password isn't yet said
+ * to be kept — one box each; what is ticked is told to the agent (advisor.kopia_saved), the rest keeps its reminder.
+ * No sheet here: the office kept none of the secrets, a new one can't be made
+ */
+function savedDialog() {
+  const list = unsaved();
+  if (!list.length) return;
+  const box = el('div');
+  box.appendChild(callout(T('kr.saved_intro'), true));
+  const boxes = list.map((u) => {
+    const label = el('label', 'check');
+    const cb = el('input');
+    cb.type = 'checkbox';
+    label.append(cb, el('span', '', savedName(u)));
+    box.appendChild(label);
+    return [u, cb];
+  });
+  box.appendChild(el('p', 'ad-note', T('kr.saved_check')));
+  const d = Office.dialog({
+    title: T('kr.saved_title'),
+    body: box,
+    buttons: [
+      { text: Office.t('common.cancel') },
+      { text: T('kr.saved_go'), kind: '', act: async () => {
+        let last = null;
+        for (const [u, cb] of boxes) {
+          if (!cb.checked) continue;
+          const j = await Office.api.post('advisor.kopia_saved', { target: u.id });
+          if (!j.ok) { Office.toast(errorOf(j), true); return false; }
+          last = j;
+        }
+        if (last) await afterAction(last);
+        return true;
+      } },
+    ],
+  });
+  d.buttons[1].disabled = true;
+  boxes.forEach(([, cb]) => { cb.onchange = () => { d.buttons[1].disabled = !boxes.some(([, c]) => c.checked); }; });
 }
 
 // ------------------------------------------------------------------ the recovery sheet
@@ -1489,6 +1557,12 @@ Office.desk({
     // formatted). What waits for a repository must be today's: the formatting never asked him to look, so his kept state
     // doesn't know the new target yet - a fresh look first (review B1), and the dialog only on this very page
     const m = /^repo\/([0-9a-f]{8})$/.exec(sub || '');
+    if (sub === 'saved') {
+      // his check's link: a fresh look, then the boxes
+      await load(true);
+      if (view === root) savedDialog();
+      return;
+    }
     if (!m) { await load(false); return; }
     Office.toast(T('kr.target_looking'));
     await load(true);

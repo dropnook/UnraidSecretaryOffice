@@ -325,7 +325,7 @@
   "kr.go_connect": "Collega",
   "kr.done": "Fatto: Kopia è collegato. Quick win. Ora il passo più importante: il foglio di emergenza.",
   "kr.sheet_hint": "Contiene tutto ciò che serve per riavere i tuoi backup su un nuovo server. Stampalo e mettilo in una cassaforte, non come file su questo server. Chiusa questa finestra, non se ne crea un altro.",
-  "kr.close_warn": "Chiudere senza il foglio di emergenza? Non si potrà creare più tardi — la segreteria non ha tenuto nessuno dei segreti. Clicca ancora una volta su Chiudi per chiudere lo stesso.",
+  "kr.close_warn": "Prima conferma qui sotto che conservi la password. Il foglio di emergenza non si potrà creare più tardi — la segreteria non ha tenuto nessuno dei segreti.",
   "kr.after": "Prossimo passo: il signor Backupsi decide cosa va fuori sede —",
   "kr.after_link": "Configura…",
   "sheet.title": "Foglio di emergenza Kopia",
@@ -541,5 +541,14 @@
   "kr.after_target": "Prossimo passo: la prima copia — nella riga di questa destinazione dal signor Backupsi, sotto",
   "kr.after_target_link": "Destinazioni",
   "help.usb": "Backup su un disco USB",
-  "help.usb_text": "Un disco USB (disco esterno) collegato al server si aggiunge come destinazione di backup dal signor Backupsi, «Configura…» → «Destinazioni»: controlla che sia vuoto e lo formatta, poi vi creo il repository di Kopia — si digita solo la password — e il suo foglio di emergenza. Protegge da un guasto del disco e da una cancellazione per errore, non da un incendio o un furto nella stessa stanza."
+  "help.usb_text": "Un disco USB (disco esterno) collegato al server si aggiunge come destinazione di backup dal signor Backupsi, «Configura…» → «Destinazioni»: controlla che sia vuoto e lo formatta, poi vi creo il repository di Kopia — si digita solo la password — e il suo foglio di emergenza. Protegge da un guasto del disco e da una cancellazione per errore, non da un incendio o un furto nella stessa stanza.",
+  "kr.saved_check": "Conservo la password di questo repository: il foglio di emergenza è stampato o salvato, oppure la password è nel mio gestore di password.",
+  "kr.saved_title": "Password conservata?",
+  "kr.saved_intro": "Per questi repository configurati qui non hai ancora confermato di conservare la password. La segreteria non ne tiene nulla, e un foglio di emergenza non si può creare di nuovo. Senza la password nessuno può leggere ciò che c'è nel repository.",
+  "kr.saved_main": "il repository di Kopia",
+  "kr.saved_target": "destinazione di backup «{name}»",
+  "kr.saved_go": "La conservo",
+  "kr.saved_note": "Non ancora confermato che conservi la password: {names}.",
+  "check.kopia_password": "Conservi la password di ogni repository Kopia configurato qui",
+  "check.kopia_password_how": "Per un repository Kopia configurato qui non hai ancora confermato di conservarne la password (foglio di emergenza o gestore di password). La segreteria non ne tiene nulla: senza la password nessuno può leggere ciò che c'è nel repository. Confermalo dal consulente."
 }

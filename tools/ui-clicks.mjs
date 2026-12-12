@@ -2054,6 +2054,32 @@ async function usbWizard(browser) {
       if (!repoReq || repoReq.target !== '0badc0de' || repoReq.mode !== 'create' || !repoReq.secret || repoReq.secret.password !== 'correct-horse-battery') fail(`${at}: the repository request (${JSON.stringify(repoReq && { ...repoReq, secret: !!repoReq.secret })})`);
       if (!back.includes('#/backup/setup/targets')) fail(`${at}: the done dialog has no way back to «Targets» (${JSON.stringify(back)})`);
       repoReq = null;
+      // the password is the user's to keep: the setup ends only with «I keep this repository's password» - Close waits
+      // for the tick, Escape brings the window back, the tick is told to the agent with the target
+      const shut = await page.evaluate(() => document.querySelector('#sso-dialog-foot button:last-child').disabled);
+      await page.keyboard.press('Escape');
+      const again = await waitDlg(/First tick below that you keep the password/);
+      await page.check('#sso-dialog label.check:has-text("I keep this repository\'s password") input');
+      await page.click(lastBtn);
+      await page.waitForFunction(() => document.querySelector('#sso-dialog-backdrop').hidden, null, { timeout: 8000 }).catch(() => {});
+      const said = posted('advisor.kopia_saved').pop() || {};
+      res.tested++;
+      if (!shut || !again || said.target !== '0badc0de') fail(`${at}: the done dialog closes without «password kept» (close disabled ${shut}, back after Escape ${again}, told ${JSON.stringify(said)})`);
+      // his reminder: the note on his page, its dialog, the tick told for «main»
+      h.setState('advisor', ({ fresh }) => ({ ...advWith(fresh), kopia_unsaved: posted('advisor.kopia_saved').some((x) => x.target === 'main') ? [] : [{ id: 'main', name: '', t: 1 }, { id: '0badc0de', name: 'Expansion HDD', t: 2 }] }));
+      await page.goto('about:blank');
+      await page.goto(`${h.url}#/advisor/saved`, { waitUntil: 'load' });
+      const rem = await waitDlg(/Kopia's own repository[\s\S]*backup target «Expansion HDD»/);
+      const note = await page.evaluate(() => /Not yet said that you keep the password: Kopia's own repository, backup target «Expansion HDD»/.test(document.querySelector('#sso-desk').innerText));
+      await wide('the reminder «Password kept?»');
+      await page.check('#sso-dialog label.check >> nth=0');
+      await page.click(lastBtn);
+      await page.waitForFunction(() => document.querySelector('#sso-dialog-backdrop').hidden, null, { timeout: 8000 }).catch(() => {});
+      const told = posted('advisor.kopia_saved').pop() || {};
+      res.tested++;
+      if (!rem || !note || told.target !== 'main') fail(`${at}: the reminder «Password kept?» (dialog ${rem}, note ${note}, told ${JSON.stringify(told)})`);
+      h.setState('advisor', ({ fresh }) => advWith(fresh));
+      h.posts.splice(0, h.posts.length, ...h.posts.filter((x) => x.action !== 'advisor.kopia_saved'));
 
       // a leftover (the owner's word of 2026-12-07: allowed after its own sentence and tick), leftover_ok sent
       await openDisks();

@@ -325,7 +325,7 @@
   "kr.go_connect": "Connect",
   "kr.done": "Done: Kopia is connected. Quick win. Now the most important step: the recovery sheet.",
   "kr.sheet_hint": "It holds everything needed to get your backups back on a new server. Print it and keep it in a safe, not as a file on this server. Once this window is closed, there is no new one.",
-  "kr.close_warn": "Close without the recovery sheet? It can't be made later — the office kept none of the secrets. Click Close once more to close anyway.",
+  "kr.close_warn": "First tick below that you keep the password. The recovery sheet can't be made later — the office kept none of the secrets.",
   "kr.after": "Next: Mr. Backupsy decides what goes offsite —",
   "kr.after_link": "Set up…",
   "sheet.title": "Kopia recovery sheet",
@@ -541,5 +541,14 @@
   "kr.after_target": "Next: the first copy — on this target's row in Mr. Backupsy's",
   "kr.after_target_link": "Targets",
   "help.usb": "Backing up to a USB disk",
-  "help.usb_text": "A USB disk (external disk) on the server is added as a backup target in Mr. Backupsy's «Set up…» → «Targets»: he checks it is empty and formats it, then I create Kopia's repository on it — only the password is typed — and the recovery sheet for it. It protects against a broken disk and an accidental delete, not against fire or theft in the same room."
+  "help.usb_text": "A USB disk (external disk) on the server is added as a backup target in Mr. Backupsy's «Set up…» → «Targets»: he checks it is empty and formats it, then I create Kopia's repository on it — only the password is typed — and the recovery sheet for it. It protects against a broken disk and an accidental delete, not against fire or theft in the same room.",
+  "kr.saved_check": "I keep this repository's password: the recovery sheet is printed or saved, or the password is in my password manager.",
+  "kr.saved_title": "Password kept?",
+  "kr.saved_intro": "You haven't yet said that you keep the password of these repositories set up here. The office keeps none of it, and a recovery sheet can't be made again. Without the password nobody can read what is in the repository.",
+  "kr.saved_main": "Kopia's own repository",
+  "kr.saved_target": "backup target «{name}»",
+  "kr.saved_go": "I keep it",
+  "kr.saved_note": "Not yet said that you keep the password: {names}.",
+  "check.kopia_password": "You keep the password of every Kopia repository set up here",
+  "check.kopia_password_how": "For a Kopia repository set up here you haven't yet said that you keep its password (recovery sheet or password manager). The office keeps none of it: without the password nobody can read what is in the repository. Say it at the Consultant's."
 }

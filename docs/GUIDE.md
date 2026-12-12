@@ -527,6 +527,8 @@ He knows the tools the office relies on and installs them with you, a preview fi
 Kopia, Fix Common Problems, Files Viewer, Stream Viewer, unbalanced, Node Exporter, Prometheus, Grafana.
 
 - He sets up the Kopia repository if you like and prints a recovery sheet.
+  The password is yours to keep — on the sheet or in your password manager; the office stores no copy. The setup ends
+  only once you tick that you keep it, and he reminds you until you do. The same for a backup target's repository.
 - Guides: ransomware protection with Object Lock, encrypted Kopia to a partner, the router's log into Unraid.
 
 ### The search
