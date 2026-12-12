@@ -351,7 +351,9 @@ active, `backup/` is left alone.
 * **Tests:** on an Unraid host, `php tests/run.php` in a copy of the clone — must end with 0 failed. Parts `logic`,
   `strings`, `hardening`, or single tests by name (`php tests/run.php testStrings`). They use the clone's `data/` and
   `public/`, a RAM folder of their own and stand-ins for zfs, docker, ssh and Kopia — never the plugin's data folder,
-  never the live agent. PHP syntax with `php -l`, shell with `bash -n`; JS syntax goes through `osascript -l JavaScript`
+  never the live agent. Several tests run side by side in as many worker processes as the host has CPUs (`--jobs N`;
+  `--jobs 1`: one process, test after test, as before): each worker its own temp folder (TMPDIR) and data folder, the
+  longest tests first, one sum; a test that must not share the host goes into `TESTS_ALONE` (with why). PHP syntax with `php -l`, shell with `bash -n`; JS syntax goes through `osascript -l JavaScript`
   (CLAUDE.md, «Checklist for a change») — Node is needed only for the browser tools below.
 * **PHPStan:** `bash tools/phpstan.sh` on the Mac (bash, curl, php 8.4; ≈ 1 min, then seconds from its cache; not on an
   Unraid host — its PHP lacks the phar and tokenizer extensions) — static analysis of
