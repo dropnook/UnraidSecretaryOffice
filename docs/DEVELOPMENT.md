@@ -712,7 +712,9 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   nothing touches `found-*` again (no swap, retention or tidying). «Its own» goes by this server's identity (hashes of
   var.ini's regGUID/flashGUID): `state/place-own` keeps one line per place it wrote, the history's `packages.server` the
   same; a note without one (an engine before 2.87.3) counts only while no note carries another server's — so a data
-  folder that came back on a new server never makes the old packages «own». `backupFoundSets()`: Mr. Backupsy names the
+  folder that came back on a new server makes the old packages «own» only when it was written by engines before 2.87.3
+  alone (no identity anywhere): then nothing moves and the first run's swaps replace those packages of the same apps and
+  VMs (take what is needed from the place before that run). `backupFoundSets()`: Mr. Backupsy names the
   sets (`packages.found_aside`), Mr. Restori offers their apps and VMs (`rsPackages(…, true)`), not their flash or libvirt
   archive. **«Is everything protected?» is the agent's** (`backupProtectionRows()` → `state.protection`, one place with
   `backupProtectionTruth()`); desk.js only draws it. **Parts:** an older engine's notes' `copies` (1.99.7 let a copy made
@@ -1486,7 +1488,14 @@ the last 60 history lines only for a source the file has none for. **The file
   his records — kept while a place couldn't go or zfs couldn't say, or he was hired again; never the shares' tops, once per
   staff list in an agent, retried on the Team Lead's round), and since 1.99.8 his ordinary set-asides too (`.aside-`,
   `.putback-` & co., safety dumps), only those named in journals of restores that went through; an aside dataset carrying
-  backup snapshots stays — so his let-go deletes more than the plugin's remove. Jack Streamer's whole folder goes, his list
+  backup snapshots stays — so his let-go deletes more than the plugin's remove. His place on the flash and in libvirt.img
+  goes per `<stamp>` folder, only one a finished restore's journal names (never one an unfinished restore names — every
+  step's `to` counts: a cut between a rename and the journal's write); any other stays, named. What his let-go keeps
+  (maybe the only copy, backup snapshots, a held snapshot) keeps its journals, noted as ended (`officeAsidesEnded()`: no
+  retry): hired again, he offers «Put back» for it, and a later let-go still keeps it. The let-go action itself notes the
+  click (`officeStaffRestoreClick()`, src/staff.php; the Team Lead's tick only when none is there since he saw him hired).
+  A deletion the Night Watchman's record can't take stays (tried again); he excuses what the record names while the job
+  runs (its lock), then `WATCH_FLOW_LETGO` more. Jack Streamer's whole folder goes, his list
   too: Ms. Moverelli drops his entries from her settings right after his let-go (`moverelliJackDrop()`), so her runs carry
   what he laid out back to the array by her rules; her real run takes a list of his that is gone as empty while he isn't
   hired or set up (`CUSTOMMOVER_EXCLUDES_GONE_OK`). What isn't

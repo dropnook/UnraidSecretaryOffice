@@ -2396,9 +2396,10 @@ function testJackRun(): void
         [$exit, $pool, $array, str_contains((string) $list, "$t/pool/Filme/A/a.mkv\n") && str_contains((string) $list, $tmpOf("$t/pool/Filme/A/gone.mkv") . "\n"),
          str_contains($out, 'Rest einer Kopie unter vorläufigem Namen entfernt (nichts darin, was ihr Original daneben nicht hat): ' . $tmpOf("$t/pool/Filme/A/a.mkv")),
          str_contains($out, 'Kopie unter vorläufigem Namen, ihr Original liegt nicht daneben – sie bleibt (vielleicht die einzige Kopie): ' . $tmpOf("$t/pool/Filme/A/gone.mkv") . JACK_RUN_TMP_NOT_OFFSITE)], $out);
-    // review F4: … and says that under that name it doesn't go to Kopia (the engine's rule for exactly these names)
-    same('tmp beside (review F4): a copy that stays under its temporary name — the line says it doesn\'t go to Kopia under that name, where and where not',
-        [true, true], [str_contains(JACK_RUN_TMP_NOT_OFFSITE, 'nicht zu Kopia') && str_contains(JACK_RUN_TMP_NOT_OFFSITE, 'eigenen Kopia-Regeln'),
+    // review F4: … and says that it stays under that name, and why — nothing about Kopia (Mr. Backupsy's work: the second interaction review's N6)
+    same('tmp beside (review F4): a copy that stays under its temporary name — the line says it stays so and why, never what Kopia does',
+        [true, true], [str_contains(JACK_RUN_TMP_NOT_OFFSITE, 'bleibt unter diesem vorläufigen Namen') && str_contains(JACK_RUN_TMP_NOT_OFFSITE, 'einzige Kopie')
+                       && !str_contains(JACK_RUN_TMP_NOT_OFFSITE, 'Kopia'),
          jackRunTmpSaid($tmpOf("$t/pool/Filme/A/gone.mkv")) === $tmpOf("$t/pool/Filme/A/gone.mkv") . JACK_RUN_TMP_NOT_OFFSITE && jackRunTmpSaid("$t/pool/Filme/A/a.mkv") === "$t/pool/Filme/A/a.mkv"]);
     // … beside a file that goes back (by the move binary, by rsync): removed first, the file goes back alone
     foreach (['mover', 'rsync'] as $tool) {
@@ -58436,7 +58437,8 @@ function testAsidesLetGo(): void
         $put("$mnt/cache/appdata/.UnraidSecretaryOffice-trash/20261201-120000/x");
         $put("$mnt/cache/appdata/.UnraidSecretaryOffice-restore/20261201-120000/x");
         $put("$data/restore/20261201-120000-ab12/journal.json", json_encode(['id' => '20261201-120000-ab12', 'result' => 'ok', 'aside' => [['from' => "$mnt/cache/Filme",
-            'to' => "$mnt/cache/.UnraidSecretaryOffice-restore-20261201-120000-Filme", 'dataset' => 'cache/Filme', 'to_dataset' => 'cache/.UnraidSecretaryOffice-restore-20261201-120000-Filme']]]));
+            'to' => "$mnt/cache/.UnraidSecretaryOffice-restore-20261201-120000-Filme", 'dataset' => 'cache/Filme', 'to_dataset' => 'cache/.UnraidSecretaryOffice-restore-20261201-120000-Filme'],
+            ['from' => "$flash/plugins/dockerMan/templates-user/my-plex.xml", 'to' => "$flash/.UnraidSecretaryOffice-restore/20261201-120000/templates-user/my-plex.xml"]]]));
         $put("$data/restore-drill/holds.json", '{}');
         $put("$data/restore-drill.json", '{}');
         $put("$data/restore-job.json", '{}');
@@ -58458,7 +58460,7 @@ function testAsidesLetGo(): void
     };
     $lines = [];
     $o = ['mnt' => $mnt, 'flash' => $flash, 'libvirt' => "$tmp/libvirt", 'compose' => '', 'zfs' => $zfs, 'zpool' => ['cache'], 'bases' => ['cache'], 'mounts' => [],
-          'data' => $data, 'run_dir' => "$tmp/run", 'log' => function (string $l) use (&$lines): void { $lines[] = $l; }];
+          'data' => $data, 'run_dir' => "$tmp/run", 'record' => fn (array $e): bool => true, 'log' => function (string $l) use (&$lines): void { $lines[] = $l; }];
     same('asides letgo: hired again (or the list unreadable) — nothing touched, said', [0, true, true, 1],
         [officeLetGoAsidesJob(['hired' => fn (): bool => true] + $o), is_dir("$flash/.UnraidSecretaryOffice-restore"), is_dir("$data/restore"), count($lines)]);
 
@@ -58517,7 +58519,7 @@ function testAsidesLetGo(): void
     // who starts it: his clearing, while his journals are there; his data left to the job; the job is his; the remove ends it
     $rs = (string) file_get_contents(OFFICE_DIR . '/agent/desks/restore.php');
     check('asides letgo: his clearing starts it while his journals are there, his data left to it; the job is his',
-        str_contains($rs, "'clear' => fn (): array => letGoDataPaths('restore') ? officeAsidesLetGo() : [],") && str_contains($rs, "'data'  => false,")
+        str_contains($rs, "'clear' => fn (): array => letGoDataPaths('restore') && !officeAsidesEnded(RS_DATA) ? officeAsidesLetGo() : [],") && str_contains($rs, "'data'  => false,")
         && str_contains($rs, "'letgo-asides' => fn (array \$args) => officeLetGoAsidesJob(["));
     check('asides letgo: the remove ends a job still going', str_contains((string) file_get_contents(OFFICE_DIR . '/plugin/unraid-secretary-office.plg'),
         'job letgo-(leftovers|storerooms|asides)( |\\$)'));
@@ -58600,7 +58602,8 @@ function testRestoreAsidesLetGo(): void
     };
     $lines = [];
     $o = ['mnt' => $mnt, 'flash' => "$tmp/flash", 'libvirt' => "$tmp/libvirt", 'compose' => '', 'zfs' => $zfs, 'zpool' => ['cache'], 'bases' => ['cache', 'disk1'],
-          'mounts' => [], 'data' => $data, 'run_dir' => "$tmp/run", 'hired' => fn (): bool => false, 'log' => function (string $l) use (&$lines): void { $lines[] = $l; }];
+          'mounts' => [], 'data' => $data, 'run_dir' => "$tmp/run", 'hired' => fn (): bool => false, 'record' => fn (array $e): bool => true,
+          'log' => function (string $l) use (&$lines): void { $lines[] = $l; }];
 
     // what his journals name, with each journal's own time — his set-aside place left to officeRemoveHidden()
     $named = officeAsidesNamed("$data/restore");
@@ -58642,7 +58645,7 @@ function testRestoreAsidesLetGo(): void
         && str_contains($l, 'beside what he brought back, deleted for good: 6 (')
         && str_contains($l, "kept, not exactly as his journals name them: cache/appdata/rx.aside-$s1, $mnt/user/Docs/old.txt.aside-20261111-111111, "
             . "$mnt/disks/ud/Docs/u.txt.aside-$s1, $mnt/cache/linked/y.aside-$s1")
-        && str_contains($l, "kept, no journal of his names them: $mnt/disk1/Docs/other.txt.aside-20261130-090000")
+        && str_contains($l, "kept, no journal of a finished restore of his names them: $mnt/disk1/Docs/other.txt.aside-20261130-090000")
         && str_contains($l, 'his journals and records deleted (restore)') && !file_exists("$data/restore"), json_encode($lines));
 
     // the parts on their own: a path elsewhere is no place of his; /mnt/user on each of Unraid's own
@@ -58724,7 +58727,8 @@ function testAsidesRetry(): void
     };
     $lines = [];
     $o = ['mnt' => "$tmp/mnt", 'flash' => "$tmp/flash", 'libvirt' => "$tmp/libvirt", 'compose' => '', 'zfs' => $zfs, 'zpool' => ['cache'], 'bases' => ['cache'],
-          'mounts' => [], 'data' => $data, 'run_dir' => "$tmp/run", 'hired' => fn (): bool => false, 'log' => function (string $l) use (&$lines): void { $lines[] = $l; }];
+          'mounts' => [], 'data' => $data, 'run_dir' => "$tmp/run", 'hired' => fn (): bool => false, 'record' => fn (array $e): bool => true,
+          'log' => function (string $l) use (&$lines): void { $lines[] = $l; }];
     $day = strtotime('2026-12-11 10:00:00');              // one try a day (testAsidesRetryEnds)
     officeLetGoAsidesJob(['quiet' => true, 'now' => $day] + $o);
     $quiet = count($lines);
@@ -58773,7 +58777,10 @@ function testRestoreAsidesLetGoUnfinished(): void
     $u = "$mnt/user";
     // 1 failed (its move found the place taken), the place empty: the user's data only in the aside
     $put("$mnt/cache/appdata/plex.aside-{$t(1)}/db/library.db");
-    $put($j(1), asidesJournal("{$t(1)}-a001", 'failed', [$as("$u/appdata/plex", "$u/appdata/plex.aside-{$t(1)}")]));
+    $put($j(1), asidesJournal("{$t(1)}-a001", 'failed', [$as("$u/appdata/plex", "$u/appdata/plex.aside-{$t(1)}")], ['steps' => [
+        ['do' => 'aside', 'state' => 'ok', 'path' => "$u/appdata/plex", 'to' => "$u/appdata/plex.aside-{$t(1)}",
+         'undo' => [['do' => 'move', 'from' => "$u/appdata/plex.aside-{$t(1)}", 'to' => "$u/appdata/plex"]]],
+        ['do' => 'move', 'state' => 'failed']]]));
     // 2 cut off (a power cut: interrupted), something at its place already
     $put("$mnt/disk1/Docs/report.txt.aside-{$t(2)}");
     $put("$mnt/disk1/Docs/report.txt");
@@ -58818,6 +58825,18 @@ function testRestoreAsidesLetGoUnfinished(): void
     $put("$flash/.UnraidSecretaryOffice-restore/{$t(13)}/domain.xml");
     $put($j(13), asidesJournal("{$t(13)}-a013", 'failed', [['from' => 'vm:win', 'to' => "$flash/.UnraidSecretaryOffice-restore/{$t(13)}/domain.xml", 'what' => 'xml']],
         ['kind' => 'vm']));
+    // 15 (the second code review's N2): cut between rsDoAside()'s rename and the journal's write — its step `aside` running
+    // with its `to`, `aside` still empty: the VM's variables lie only in his place in libvirt.img
+    $lv = "$tmp/libvirt";
+    @mkdir("$lv/qemu", 0755, true);
+    $put("$lv/.UnraidSecretaryOffice-restore/{$t(15)}/nvram/win_VARS.fd");
+    $put($j(15), asidesJournal("{$t(15)}-a015", 'running', [], ['kind' => 'vm', 'steps' => [['do' => 'aside', 'state' => 'running',
+        'path' => "$lv/qemu/nvram/win_VARS.fd", 'to' => "$lv/.UnraidSecretaryOffice-restore/{$t(15)}/nvram/win_VARS.fd"], ['do' => 'put', 'state' => 'pending']]]));
+    // 16 finished: its definition aside in libvirt.img goes (its <stamp> folder), the place stays for 15
+    $put("$lv/.UnraidSecretaryOffice-restore/{$t(16)}/domain.xml");
+    $put($j(16), asidesJournal("{$t(16)}-a016", 'ok', [['from' => 'vm:lin', 'to' => "$lv/.UnraidSecretaryOffice-restore/{$t(16)}/domain.xml", 'what' => 'xml']],
+        ['kind' => 'vm']));
+    $put("$data/restore-drill.json", '{}');
     officeAsidesClickWrite("$data/restore");
     $calls = [];
     $zfs = function (array $a) use (&$calls, $mnt, $t, $hid): array {
@@ -58832,7 +58851,7 @@ function testRestoreAsidesLetGoUnfinished(): void
         };
     };
     $lines = [];
-    $o = ['mnt' => $mnt, 'flash' => $flash, 'libvirt' => "$tmp/libvirt", 'compose' => '', 'zfs' => $zfs, 'zpool' => ['cache'], 'bases' => ['cache', 'disk1'], 'mounts' => [],
+    $o = ['mnt' => $mnt, 'flash' => $flash, 'libvirt' => $lv, 'compose' => '', 'zfs' => $zfs, 'zpool' => ['cache'], 'bases' => ['cache', 'disk1'], 'mounts' => [],
           'data' => $data, 'run_dir' => "$tmp/run", 'hired' => fn (): bool => false, 'record' => fn (array $e): bool => true,
           'log' => function (string $l) use (&$lines): void { $lines[] = $l; }];
     officeLetGoAsidesJob($o);
@@ -58846,11 +58865,51 @@ function testRestoreAsidesLetGoUnfinished(): void
         [["destroy -r {$hid(12, 'Musik')}"], true, false],
         [array_values(preg_grep('/^destroy/', $calls)), is_file("$flash/.UnraidSecretaryOffice-restore/{$t(13)}/domain.xml"), file_exists("$mnt/cache/appdata/sonarr.aside-{$t(9)}")]);
     $l = implode("\n", $lines);
-    check('restore asides unfinished: … named in the log, maybe the only copy; then his journals go (nothing to try again)',
+    check('restore asides unfinished: … named in the log, maybe the only copy',
         str_contains($l, 'kept, maybe the only copy (its restore or put back did not finish, or its place is empty now): ')
         && str_contains($l, "$u/appdata/plex.aside-{$t(1)}") && str_contains($l, "cache/appdata/mdb.aside-{$t(5)}") && str_contains($l, "$u/Docs/memo.txt.putback-{$t(4)}")
         && str_contains($l, "$u/UnraidSecretaryOffice/backup/restore/mariadb/{$t(6)}") && str_contains($l, $hid(10, 'Filme')) && str_contains($l, $hid(11, 'Serien'))
-        && str_contains($l, "$flash/.UnraidSecretaryOffice-restore") && !file_exists("$data/restore"), $l);
+        && str_contains($l, "$flash/.UnraidSecretaryOffice-restore/{$t(13)}") && str_contains($l, "$lv/.UnraidSecretaryOffice-restore/{$t(15)}"), $l);
+    // the second code review's N2: a restore cut right after its aside's rename — what it put aside in libvirt.img stays; a
+    // finished one's <stamp> folder there goes
+    same('restore asides unfinished: a restore cut between its rename and its journal\'s write — its set-aside in libvirt.img stays; a finished one\'s folder there goes',
+        [true, false], [is_file("$lv/.UnraidSecretaryOffice-restore/{$t(15)}/nvram/win_VARS.fd"), file_exists("$lv/.UnraidSecretaryOffice-restore/{$t(16)}")]);
+    // the reviews' N1: the journals of what stays are kept (hired again, he offers «Put back» for it), noted as ended — no
+    // retry; the others and his records go
+    $kept = array_values(array_filter(range(1, 16), fn (int $i): bool => is_file($j($i))));
+    same('restore asides unfinished: … the journals naming what stays kept — never those of what went (9, 12, 16); his records gone; ended, no retry due',
+        [[1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 13, 15], false, true, false],
+        [$kept, file_exists("$data/restore-drill.json"), officeAsidesEnded("$data/restore"), officeAsidesRetryDue("$data/restore", time() + 86400)]);
+    check('restore asides unfinished: … said: his journals of what stays kept', str_contains($l, 'his journals of what stays kept (hired again, he offers «Put back» for it): ')
+        && str_contains($l, '; his other journals and records deleted (') && str_contains($l, "restore/{$t(9)}-a009") && str_contains($l, 'restore-drill.json'), $l);
+    $lines = [];
+    $calls = [];
+    officeLetGoAsidesJob($o);
+    same('restore asides unfinished: … the job again (the agent\'s next start) — nothing done, nothing said', [[], []], [$calls, $lines]);
+    // hired again: his journal of the failed restore is there — «Put back» offered for it
+    $rsWas = $GLOBALS['rs'] ?? null;
+    $GLOBALS['rs'] = ['data' => "$data/restore", 'job_file' => "$tmp/no-job.json"];
+    $rows = array_column(rsJournals(), null, 'id');
+    $GLOBALS['rs'] = $rsWas;
+    same('restore asides unfinished: hired again — the failed restore\'s row is there, «Put back» offered', [true, 'failed'],
+        [$rows["{$t(1)}-a001"]['can_putback'] ?? null, $rows["{$t(1)}-a001"]['result'] ?? null]);
+    // the second code review's N1: hired again, a restore that goes through, let go again (a new click) — the failed VM
+    // restore's definition on the flash stays (its journal kept), the new restore's folder goes, and a <stamp> folder no
+    // journal names (a kept copy whose journal an earlier build deleted) stays, named
+    $put("$flash/.UnraidSecretaryOffice-restore/{$t(14)}/templates-user/my-x.xml");
+    $put($j(14), asidesJournal("{$t(14)}-a014", 'ok', [['from' => '/boot/config/plugins/dockerMan/templates-user/my-x.xml',
+        'to' => "$flash/.UnraidSecretaryOffice-restore/{$t(14)}/templates-user/my-x.xml"]], ['kind' => 'app']));
+    $put("$flash/.UnraidSecretaryOffice-restore/20261120-120000/domain.xml");
+    officeAsidesClickWrite("$data/restore");
+    $lines = [];
+    officeLetGoAsidesJob($o);
+    $l = implode("\n", $lines);
+    same('restore asides unfinished: let go again — the failed VM restore\'s definition on the flash stays, the new restore\'s folder goes, one no journal names stays',
+        [true, false, true, true, false],
+        [is_file("$flash/.UnraidSecretaryOffice-restore/{$t(13)}/domain.xml"), file_exists("$flash/.UnraidSecretaryOffice-restore/{$t(14)}"),
+         is_file("$flash/.UnraidSecretaryOffice-restore/20261120-120000/domain.xml"), is_file($j(13)), is_file($j(14))]);
+    check('restore asides unfinished: … said: kept, no journal of a finished restore names it', str_contains($l, 'kept, no journal of a finished restore of his names them: '
+        . "$flash/.UnraidSecretaryOffice-restore/20261120-120000"), $l);
     // the rule on its own: the job's last word ok or warnings, no put back open
     same('restore asides unfinished: finished = ok or warnings, its put back none, done or refused — never queued, running, failed, interrupted, refused, missing',
         [true, true, false, false, false, false, false, false, true, true, false, false, false],
@@ -58911,6 +58970,8 @@ function testRestoreAsidesLetGoBackups(): void
     $l = implode("\n", $lines);
     check('restore asides backups: … named: kept, it holds backup snapshots', str_contains($l, 'kept: it holds backup snapshots — ')
         && str_contains($l, "cache/appdata/pg.aside-$T") && str_contains($l, "cache/appdata/old.aside-$T") && str_contains($l, $hid), $l);
+    same('restore asides backups: … its journal kept (the reviews\' N1: hired again, «Put back»), the job ended', [true, true],
+        [is_file("$data/restore/$T-ab12/journal.json"), officeAsidesEnded("$data/restore")]);
     $en = readJson(OFFICE_WEB . '/desks/restore/lang/en.json') ?? [];
     $de = readJson(OFFICE_WEB . '/desks/restore/lang/de.json') ?? [];
     check('restore asides backups: his let-go\'s text says what stays — what may be the only copy, what holds backup or held snapshots',
@@ -58949,7 +59010,8 @@ function testRestoreAsidesLetGoOlder(): void
     officeLetGoAsidesJob($o);
     same('restore asides older: a let-go before 1.99.8 — his ordinary set-aside stays, named once; his journals go', [true, false, true],
         [is_file("$mnt/cache/appdata/plex.aside-$T/db/library.db"), file_exists("$data/restore"),
-         str_contains(implode("\n", $lines), "kept, let go before this version (no let-go since): what his journals name beside what he brought back stays: $mnt/user/appdata/plex.aside-$T")]);
+         str_contains(implode("\n", $lines), 'kept, no let-go of his noted by this version (one of an older version, or the note could not be written): what his journals name '
+            . "beside what he brought back stays: $mnt/user/appdata/plex.aside-$T")]);
 
     // the Team Lead: hired at the agent's start, then let go — the click noted before his sweep; never at a start
     $staff = "$tmp/staff.json";
@@ -59023,12 +59085,12 @@ function testAsidesRetryEnds(): void
         return $d;
     };
 
-    // a held snapshot: kept at once, no destroy tried, his journals go — nothing to try again
+    // a held snapshot: kept at once, no destroy tried, its journal kept (the reviews' N1: «Put back» hired again) — nothing to try again
     $plant('kept');
     officeLetGoAsidesJob(['now' => $day] + $o);
-    same('asides retry ends: a held snapshot — no destroy tried, kept, named, his journals gone', [[], true, false, true],
-        [$destroys(), is_dir("$mnt/cache/appdata/kept.aside-$T"), file_exists("$data/restore"),
-         str_contains(implode("\n", $lines), "kept: a snapshot of it is held (zfs hold) — cache/appdata/kept.aside-$T")]);
+    same('asides retry ends: a held snapshot — no destroy tried, kept, named, its journal kept, nothing to try again', [[], true, true, true, false],
+        [$destroys(), is_dir("$mnt/cache/appdata/kept.aside-$T"), is_file("$data/restore/$T-ab12/journal.json"),
+         str_contains(implode("\n", $lines), "kept: a snapshot of it is held (zfs hold) — cache/appdata/kept.aside-$T"), officeAsidesRetryDue("$data/restore", $day + 86400)]);
     hardeningRm("$mnt/cache/appdata/kept.aside-$T");
 
     // another failure: day 1 tried; again that day — not; day 2 tried again; day 3 — the last try, kept, ended
@@ -59190,6 +59252,213 @@ function testRestoreAsidesPutbackWaits(): void
     same('restore asides putback: hired again after the first deletion — the second stays, his journals too, said', [false, true, true, true],
         [is_dir("$mnt/cache/appdata/a.aside-$T"), is_dir("$mnt/cache/appdata/b.aside-$T"), is_file("$data/restore/$T-ab12/journal.json"),
          str_contains(implode("\n", $lines), 'his journals kept: hired again meanwhile')]);
+    hardeningRm($tmp);
+}
+
+/**
+ * A deletion the Night Watchman's record can't take never happens (the second reviews' N5): it stays, tried again on another
+ * day; what an earlier run kept (maybe the only copy) keeps its journal through the retries
+ */
+function testRestoreAsidesLetGoRecord(): void
+{
+    $tmp = hardeningTmp('restore-asides-record');
+    $mnt = "$tmp/mnt";
+    $data = "$tmp/data";
+    $T = '20261201-120000';
+    $F = '20261202-120000';
+    $put = function (string $path, string $c = 'x'): void {
+        @mkdir(dirname($path), 0755, true);
+        file_put_contents($path, $c);
+    };
+    $put("$mnt/cache/appdata/plex.aside-$T/db/library.db");               // a finished restore's folder and dataset aside: both would go
+    $put("$mnt/cache/appdata/plex/db/library.db");
+    @mkdir("$mnt/cache/appdata/pg.aside-$T", 0755, true);
+    @mkdir("$mnt/cache/appdata/pg", 0755, true);
+    $put("$data/restore/$T-ab12/journal.json", asidesJournal("$T-ab12", 'ok', [
+        ['from' => "$mnt/cache/appdata/plex", 'to' => "$mnt/cache/appdata/plex.aside-$T"],
+        ['from' => "$mnt/cache/appdata/pg", 'to' => "$mnt/cache/appdata/pg.aside-$T", 'dataset' => 'cache/appdata/pg', 'to_dataset' => "cache/appdata/pg.aside-$T"]]));
+    $put("$mnt/cache/appdata/x.aside-$F/a");                              // a failed restore's: maybe the only copy
+    $put("$data/restore/$F-cd34/journal.json", asidesJournal("$F-cd34", 'failed', [['from' => "$mnt/cache/appdata/x", 'to' => "$mnt/cache/appdata/x.aside-$F"]]));
+    officeAsidesClickWrite("$data/restore");
+    $calls = [];
+    $zfs = function (array $a) use (&$calls, $mnt, $T): array {
+        $calls[] = implode(' ', $a);
+        $sets = ['cache' => "$mnt/cache", 'cache/appdata' => "$mnt/cache/appdata", "cache/appdata/pg.aside-$T" => "$mnt/cache/appdata/pg.aside-$T"];
+        $ds = (string) end($a);
+        return match (true) {
+            $a[0] === 'list' && in_array('name,mountpoint', $a, true) => [0, implode('', array_map(fn ($n, $m) => "$n\t$m\n", array_keys($sets), $sets)), ''],
+            $a[0] === 'list' && in_array('name,referenced,userrefs', $a, true) => [0, "$ds\t1000\t-\n", ''],
+            $a[0] === 'list' => [0, implode("\n", array_keys($sets)) . "\n", ''],
+            default => [0, '', ''],
+        };
+    };
+    $lines = [];
+    $noted = [];
+    $o = ['mnt' => $mnt, 'flash' => "$tmp/flash", 'libvirt' => "$tmp/libvirt", 'compose' => '', 'zfs' => $zfs, 'zpool' => ['cache'], 'bases' => ['cache'], 'mounts' => [],
+          'data' => $data, 'run_dir' => "$tmp/run", 'hired' => fn (): bool => false, 'prefixes' => ['uso-backup-'],
+          'record' => function (array $e) use (&$noted, $tmp): bool {
+              if (is_file("$tmp/norecord")) {
+                  return false;
+              }
+              $noted[] = $e['ds'] ?? $e['path'];
+              return true;
+          },
+          'log' => function (string $l) use (&$lines): void { $lines[] = $l; }];
+    $day = strtotime('2026-12-11 10:00:00');
+    touch("$tmp/norecord");
+    officeLetGoAsidesJob(['now' => $day] + $o);
+    $l = implode("\n", $lines);
+    same('restore asides record: the record can\'t be written — nothing deleted, both tried again, the journals kept',
+        [true, [], ["$mnt/cache/appdata/pg.aside-$T", "$mnt/cache/appdata/plex.aside-$T"], true, true],
+        [is_file("$mnt/cache/appdata/plex.aside-$T/db/library.db"), array_values(preg_grep('/^destroy/', $calls)),
+         (function () use ($data): array { $k = array_keys(officeAsidesTries("$data/restore")['items'] ?? []); sort($k); return $k; })(),
+         is_file("$data/restore/$T-ab12/journal.json"), is_file("$data/restore/$F-cd34/journal.json")]);
+    check('restore asides record: … said', str_contains($l, "cache/appdata/pg.aside-$T (not noted for the Night Watchman)")
+        && str_contains($l, "$mnt/cache/appdata/plex.aside-$T (not noted for the Night Watchman)"), $l);
+    unlink("$tmp/norecord");
+    $calls = [];
+    $lines = [];
+    officeLetGoAsidesJob(['now' => $day + 86400] + $o);
+    same('restore asides record: … the next day, noted first, then gone; the failed restore\'s aside stays and keeps its journal (kept on the first run), the other journal goes',
+        [["$mnt/cache/appdata/plex.aside-$T", "cache/appdata/pg.aside-$T"], ["destroy -r cache/appdata/pg.aside-$T"], false, true, true, false, true],
+        [$noted, array_values(preg_grep('/^destroy/', $calls)), file_exists("$mnt/cache/appdata/plex.aside-$T"), is_file("$mnt/cache/appdata/x.aside-$F/a"),
+         is_file("$data/restore/$F-cd34/journal.json"), is_file("$data/restore/$T-ab12/journal.json"), officeAsidesEnded("$data/restore")]);
+    hardeningRm($tmp);
+}
+
+/**
+ * The let-go action notes the click itself (the second reviews' N3): office.fire of Mr. Restori writes it beside his
+ * journals, so a let-go in the agent's first minute (or one the Team Lead's tick never saw) is a 1.99.8 let-go — his
+ * ordinary set-asides go; the tick keeps a click written since he was seen hired, and notes one only when there is none
+ */
+function testRestoreAsidesLetGoClick(): void
+{
+    $tmp = hardeningTmp('restore-asides-click');
+    $data = "$tmp/data";
+    $mnt = "$tmp/mnt";
+    $T = '20261201-120000';
+    $put = function (string $path, string $c = 'x'): void {
+        @mkdir(dirname($path), 0755, true);
+        file_put_contents($path, $c);
+    };
+    $put("$mnt/cache/appdata/plex.aside-$T/db/library.db");
+    $put("$mnt/cache/appdata/plex/db/library.db");
+    $put("$data/restore/$T-ab12/journal.json", asidesJournal("$T-ab12", 'ok', [['from' => "$mnt/user/appdata/plex", 'to' => "$mnt/user/appdata/plex.aside-$T"]]));
+    // the web side in a process of its own (testHireNeeds' way): hire him and the logs desk, let the logs desk go, then him, then him again
+    @mkdir("$tmp/plugin/src", 0700, true);
+    foreach (glob(OFFICE_DIR . '/src/*.php') ?: [] as $f) {
+        copy($f, "$tmp/plugin/src/" . basename($f));
+    }
+    symlink(OFFICE_DIR . '/public/desks', "$tmp/plugin/desks");
+    symlink(OFFICE_DIR . '/public/lang', "$tmp/plugin/lang");
+    @mkdir("$data/office", 0700, true);
+    $web = function (string $code) use ($tmp, $data): array {
+        file_put_contents("$tmp/web.php", '<?php require ' . var_export("$tmp/plugin/src/bootstrap.php", true) . '; '
+            . '$click = fn () => is_file(OFFICE_DATA . "/restore/letgo-click.json") ? json_decode((string) file_get_contents(OFFICE_DATA . "/restore/letgo-click.json"), true)["id"] ?? "?" : null; '
+            . $code);
+        $p = proc_open([PHP_BINARY, "$tmp/web.php"], [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null,
+            ['OFFICE_DATA_DIR' => $data, 'OFFICE_RUN_DIR' => TESTS_RUN_DIR, 'PATH' => getenv('PATH')]);
+        $raw = (string) stream_get_contents($pipes[1]) . (string) stream_get_contents($pipes[2]);
+        proc_close($p);
+        return [json_decode($raw, true), $raw];
+    };
+    [$w, $raw] = $web('$out = []; officeStaffAction("office.hire", ["desks" => ["restore", "logs"]]); $out[] = $click();'
+        . ' officeStaffAction("office.fire", ["desk" => "logs"]); $out[] = $click();'
+        . ' officeStaffAction("office.fire", ["desk" => "restore"]); $out[] = $click();'
+        . ' officeStaffAction("office.fire", ["desk" => "restore"]); $out[] = $click(); echo json_encode($out);');
+    same('restore asides click: the let-go action notes it — not at a hire, not for another desk, not when he wasn\'t hired', [null, null, true, true],
+        is_array($w) && count($w) === 4 ? [$w[0], $w[1], is_string($w[2]) && preg_match('/^[0-9a-f]{12}$/D', $w[2]) === 1, $w[3] === $w[2]] : $raw);
+    $web1 = officeAsidesClick("$data/restore");
+    same('restore asides click: … in the agent\'s shape', true, $web1 !== null && $web1['id'] === ($w[2] ?? null));
+
+    // the agent starts with him let go (the click in its first minute): the tick notes nothing, the click stays — his job takes it as this version's
+    $staff = "$tmp/staff.json";
+    file_put_contents($staff, '{"hired": {"logs": 1}}');
+    $sweep = fn (array $x): array => [];
+    unset($GLOBALS['ctLetGoStamp'], $GLOBALS['ctLetGoHired'], $GLOBALS['ctLetGoPending'], $GLOBALS['ctLetGoSeen']);
+    caretakerLetGoTick($staff, $sweep, $data);
+    $lines = [];
+    $o = ['mnt' => $mnt, 'flash' => "$tmp/flash", 'libvirt' => "$tmp/libvirt", 'compose' => '', 'zfs' => fn (array $a): array => [0, '', ''], 'zpool' => [], 'bases' => ['cache'],
+          'mounts' => [], 'data' => $data, 'run_dir' => "$tmp/run", 'hired' => fn (): bool => false, 'record' => fn (array $e): bool => true,
+          'log' => function (string $l) use (&$lines): void { $lines[] = $l; }];
+    officeLetGoAsidesJob($o);
+    same('restore asides click: let go in the agent\'s first minute — his ordinary set-aside goes, never «not noted by this version»', [$web1['id'] ?? null, false, false],
+        [$web1['id'] ?? null, file_exists("$mnt/cache/appdata/plex.aside-$T"), str_contains(implode("\n", $lines), 'no let-go of his noted')]);
+
+    // the tick: a click since he was seen hired (the let-go action's) is kept; only an older one is replaced
+    @mkdir("$data/restore", 0700, true);
+    unset($GLOBALS['ctLetGoStamp'], $GLOBALS['ctLetGoHired'], $GLOBALS['ctLetGoPending'], $GLOBALS['ctLetGoSeen']);
+    file_put_contents($staff, '{"hired": {"restore": 1, "logs": 1}}');
+    caretakerLetGoTick($staff, $sweep, $data);
+    officeAsidesClickWrite("$data/restore");                                // the let-go action's, after the tick saw him hired
+    $mine = officeAsidesClick("$data/restore");
+    file_put_contents($staff, '{"hired": {"logs": 1}}');
+    caretakerLetGoTick($staff, $sweep, $data);
+    $kept = officeAsidesClick("$data/restore");
+    unset($GLOBALS['ctLetGoStamp'], $GLOBALS['ctLetGoHired'], $GLOBALS['ctLetGoPending'], $GLOBALS['ctLetGoSeen']);
+    writeAtomic("$data/restore/letgo-click.json", jsonEncode(['v' => 1, 't' => time() - 3600, 'id' => 'aaaaaaaaaaaa']), 0600);    // an earlier let-go's
+    file_put_contents($staff, '{"hired": {"restore": 1, "logs": 1, "cleanup": 1}}');
+    caretakerLetGoTick($staff, $sweep, $data);
+    file_put_contents($staff, '{"hired": {"logs": 1, "cleanup": 1}}');
+    caretakerLetGoTick($staff, $sweep, $data);
+    $new = officeAsidesClick("$data/restore");
+    same('restore asides click: the tick keeps the let-go action\'s click, replaces only an older one', [true, true],
+        [($kept['id'] ?? null) === ($mine['id'] ?? 'x'), $new !== null && $new['id'] !== 'aaaaaaaaaaaa']);
+    unset($GLOBALS['ctLetGoStamp'], $GLOBALS['ctLetGoHired'], $GLOBALS['ctLetGoPending'], $GLOBALS['ctLetGoSeen']);
+    hardeningRm($tmp);
+}
+
+/**
+ * The Night Watchman excuses what Mr. Restori's let-go names while its job runs (its lock held — a large folder may take
+ * hours: the second interaction review's N5), then WATCH_FLOW_LETGO more — never for good
+ */
+function testWatchmanLetGoBusy(): void
+{
+    $tmp = hardeningTmp('watchman-letgo-busy');
+    $file = "$tmp/letgo/deletes.jsonl";
+    @mkdir("$tmp/letgo", 0700, true);
+    touch($file);
+    chmod($file, 0600);
+    $line = function (int $t, string $share) use ($file): void {
+        file_put_contents($file, json_encode(['t' => $t, 'do' => 'deleted', 'path' => "/mnt/tank/$share/y.aside-20261201-120000", 'fs' => 'zfs', 'files' => 250000,
+            'bytes' => 300 * 1024 ** 3]) . "\n", FILE_APPEND);
+    };
+    $gb = 1024 ** 3;
+    $busy = true;
+    $ds = fn (int $r, int $x = 0) => ['w' => 0, 'u' => $r, 's' => 1000, 'r' => $r, 'b' => 0, 'x' => $x];
+    $look = function (array $sets) use (&$busy, $file, $ds): array {
+        return ['conns' => [], 'smb' => ['on' => true, 'sessions' => []], 'containers' => null, 'nfs' => false, 'holder' => null, 'kopia' => 'kopia',
+                'office_shares' => ['UnraidSecretaryOffice'], 'disks' => null, 'moving' => [], 'zfs' => ['datasets' => ['tank' => $ds(1)] + $sets, 'pools' => ['tank'], 'asleep' => []],
+                'letgo' => fn (?array $pos, bool $fresh): ?array => watchmanLetGoDeletes($file, $pos, $fresh), 'letgo_busy' => $busy];
+    };
+    $bf = null;
+    $book = [];
+    $t0 = strtotime('2026-12-11 14:02:00');
+    // a share before (1000 GB, 10 files deleted so far) and after his let-go deleted 300 GB and 250 000 files there
+    $sets = fn (bool $filme, bool $serien) => ['tank/Filme' => $filme ? $ds(700 * $gb, 250010) : $ds(1000 * $gb, 10),
+                                               'tank/Serien' => $serien ? $ds(700 * $gb, 250010) : $ds(1000 * $gb, 10)];
+    [, $flow, $cnt] = watchmanFlowCompare($bf, [], null, $look($sets(false, false)), $book, $t0);
+    // its job runs for more than 3 hours on a large folder in Filme: what vanishes at its end is no loss
+    $line($t0 + 60, 'Filme');
+    for ($t = $t0 + 1200; $t <= $t0 + 10800; $t += 1200) {
+        [, $flow, $cnt] = watchmanFlowCompare($bf, $flow, $cnt, $look($sets(false, false)), $book, $t);
+    }
+    [, $flow, $cnt] = watchmanFlowCompare($bf, $flow, $cnt, $look($sets(true, false)), $book, $t0 + 12000);
+    $open = array_column(array_filter($book, 'watchmanOpen'), 'key');
+    same('watchman letgo busy: a deletion of his let-go that takes over 3 hours, its job still at it — nothing told', [], $open);
+    // the job ended: what its record names is excused WATCH_FLOW_LETGO more, not for good
+    $busy = false;
+    $line($t0 + 12100, 'Serien');
+    for ($t = $t0 + 13200; $t <= $t0 + 12100 + WATCH_FLOW_LETGO + 1200; $t += 1200) {
+        [, $flow, $cnt] = watchmanFlowCompare($bf, $flow, $cnt, $look($sets(true, false)), $book, $t);
+    }
+    [, $flow, $cnt] = watchmanFlowCompare($bf, $flow, $cnt, $look($sets(true, true)), $book, $t + 300);
+    $open = array_column(array_filter($book, 'watchmanOpen'), 'key');
+    check('watchman letgo busy: … its job ended, the time after it over — what vanishes then is told', (bool) array_filter($open, fn ($k) => str_contains((string) $k, 'Serien')),
+        json_encode($open));
+    check('watchman letgo busy: his round looks whether the job holds its lock', (watchmanPaths()['letgo_lock'] ?? null) === RUN_DIR . '/letgo-asides.lock'
+        && str_contains((string) file_get_contents(OFFICE_DIR . '/agent/desks/watchman.php'), "'letgo_busy' => isset(\$paths['letgo_lock']) && flockHeld((string) \$paths['letgo_lock'])")
+        && str_contains((string) file_get_contents(OFFICE_DIR . '/agent/lib/leftovers.php'), "\$h = @fopen(\"\$runDir/letgo-\$name.lock\", 'c');"));
     hardeningRm($tmp);
 }
 
@@ -82323,7 +82592,7 @@ $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlan
                       'testWatchmanHandMore',
                       'testMoverelliFit', 'testMoverelliIni', 'testMoverelliIniTolerant', 'testMoverelliMoveBin', 'testMoverelliRun', 'testMoverelliGates', 'testMoverelliForeign', 'testMoverelliPage', 'testRefusedRowWords', 'testMoverelliImport', 'testNightPlan', 'testNightRun', 'testJackChaos', 'testNightOrder', 'testLetGoStartsNothing', 'testLetGoClears', 'testNightHerPool', 'testNightPicture', 'testMoverelliRunPicture', 'testNightJackCard', 'testNightJackInHerCard', 'testNightSteps', 'testNightReserve', 'testNightSnaps', 'testPoolJackOutside', 'testPoolNonZfs', 'testMoverelliSharesGone', 'testMoverelliTiles', 'testMoverelliSuggestJack', 'testMoverelliUnraid', 'testMoverelliUnraidProgress', 'testMoverelliStop', 'testMoverelliArrayStop', 'testMoverelliPowerCut', 'testMoverelliNothingMoved', 'testMoverelliCardLag', 'testMoverelliCardFile', 'testMoverelliLeftWhy', 'testMoverelliSyncMoved', 'testMoverelliTwins', 'testMoverelliNeverMoves', 'testMoverelliEta', 'testMoverelliPreferDisks', 'testMoverelliTidy', 'testMoverelliShareRoot', 'testMoverelliTrailingSpace', 'testMoverelliFuture', 'testMoverelliLeftCodesPage', 'testOfficeFmtSize', 'testMoverelliIdleRules', 'testMoverelliPageTruth', 'testMoverJackTruthRest', 'testGreetTruth', 'testMoverelliFill', 'testPoolLevel', 'testPoolBytes', 'testStreamerTab', 'testJackRemoveServer', 'testJackSaveReconnect', 'testJackConnectNoChange', 'testJackByWords', 'testStreamerBudget', 'testStreamerReset', 'testStreamerFix3', 'testDialogSeen', 'testStreamerShares', 'testJackYield',
                       'testBackupPackages', 'testBackupFoundAside', 'testBackupKopiaItems', 'testBackupKopiaSplitTags', 'testBackupLayoutRules', 'testBackupPlaceArchives', 'testBackupBaseNamedRules', 'testBackupUnheld', 'testBackupUnheldVms', 'testBackupPlaceLike1992', 'testBackupKopiaWord', 'testBackupNewLocal', 'testBackupNewLocalOffice', 'testBackupPlace', 'testSetupUnfold', 'testSetupFilter', 'testSetupTiles', 'testSetupFirstPlace', 'testBackupPlaceOffer', 'testSetupAsleepKept', 'testSetupGoneApp', 'testSetupStoppedKept', 'testSetupNoDocker', 'testSetupBom', 'testSetupDupKey', 'testSetupUntrusted', 'testSetupKopiaGone', 'testSetupDockerOffKeeps', 'testSetupOldUserScript', 'testSetupPoolGone', 'testBackupPresets', 'testBackupSkip', 'testBackupVmOrder', 'testBackupVmWarn', 'testBackupBtrfsBrake', 'testPartnerAtOnce', 'testBackupArrayStop', 'testBackupPruneOwn', 'testBackupKopiaAutostart', 'testBackupKopiaOrder', 'testAgentBackupHooks', 'testBackupRecoverNotes', 'testDataTrust', 'testBackupScheduledUnset', 'testBackupNotifyLang', 'testBackupNotifyItems', 'testNotifyPlain', 'testJackStreamerName', 'testRetentionPartner', 'testOfficeHome', 'testBackupEpipe', 'testBackupPartnerPhase', 'testBackupMountNames', 'testBackupInside', 'testBackupPartnerOffice', 'testBackupReview172', 'testBackupFlashNever', 'testBackupKopiaNever', 'testPartnerEnded', 'testBackupAnewChoice', 'testPartnerStaleName', 'testBackupAsleep', 'testBackupAsleepOffice', 'testIcons', 'testIconSquare', 'testRestore', 'testRestoreJobs', 'testRestoreRunCard', 'testJobStale', 'testJobSilentRuns', 'testNoWallWaits', 'testRestoreVmFit', 'testRestoreVmForeign', 'testRestoreStack', 'testSetupMakeDataset', 'testSetupMakeFolder', 'testRestoreShares', 'testRestoreSnapsHold', 'testRestoreSubvolGap', 'testRestoreTwoParts', 'testRestorePaths', 'testRestoreBrowse', 'testRestoreNextcloud', 'testRestoreFindings', 'testRestoreDatabases', 'testRestoreDbStopped', 'testRestoreNames', 'testRestoreInUse', 'testRestoreSettled', 'testRestoreUnfinished', 'testRestoreAcls', 'testRestoreArrayStopWhy', 'testRestoreMeasuring', 'testRestorePutbackDb', 'testRestoreConfigNoTemplate', 'testRestoreDrill', 'testDrillSqliteAppIndex', 'testDrillShareFile', 'testDrillImageData', 'testSnapRead', 'testDrillSnapRead', 'testRenameFree', 'testRestorePartner', 'testRestoreMoveGuide', 'testPartnerTicket', 'testPartnerDoorDocs', 'testPartnerRepair', 'testPartnerStart', 'testWatchmanTicket', 'testPartnerSendBack', 'testWatchmanPartner', 'testWatchmanNet', 'testWatchmanNetIpsFamilies', 'testWatchmanNetMikrotik', 'testSnapshotPartner', 'testSnapshotBusy', 'testVmOrphans', 'testCleanupPartner', 'testLogsPartner', 'testAdvisor', 'testAdvisorDockerOff', 'testAdvisorInstall', 'testAdvisorOldTemplate', 'testAdvisorRecord', 'testAdvisorObjectLock', 'testAdvisorPartnerGuide', 'testLogsTour', 'testTruthLogsWatch', 'testLogsRules', 'testLogsPlugins', 'testLogsMine', 'testLogsFilters', 'testLogsFiltersPage', 'testWatchWakesPage', 'testWatchmanWakes', 'testWatchmanWakeExpected', 'testWatchmanWakeTrail', 'testMetrics', 'testWatchmanCats', 'testWatchmanTiles', 'testWatchmanScope', 'testWatchmanGreet', 'testWatchmanRules', 'testWatchmanKnown', 'testWatchmanSettings', 'testWatchmanRules6a', 'testWatchmanRules6b', 'testWatchmanRules6c', 'testWatchmanRules6d', 'testWatchmanRules6e', 'testWatchmanRules6f', 'testWatchmanRules6g', 'testWatchmanFrom195', 'testWatchmanRelearn', 'testWatchmanStandRender', 'testWatchmanPageBars', 'testWatchmanRulesNew', 'testWatchmanJournal', 'testWatchmanBookMore', 'testWatchmanVuln', 'testWatchmanVulnRanges', 'testWatchmanVulnPhp', 'testWatchmanVulnNvd', 'testWatchmanVulnBackoff', 'testWatchmanVulnRouters', 'testWatchmanVulnSoftware', 'testWatchmanVulnHonest', 'testWatchmanVulnLetters', 'testWatchmanVulnLook', 'testWatchmanVulnHome', 'testWatchmanVulnAdvisories', 'testWatchmanVulnAdvisoryLines', 'testWatchmanVulnPacing', 'testWatchmanVulnCredits', 'testWatchmanHot', 'testLogsigns', 'testWatchmanSigns', 'testWatchmanHw', 'testWatchmanCpuFaults', 'testWatchmanWear', 'testWatchmanHwBookMore', 'testWatchman', 'testWatchmanGone', 'testWatchmanSerious', 'testWatchmanTeamLeadOne', 'testWatchmanSeriousUndo', 'testWatchmanAtUserScript', 'testWatchmanSched', 'testWatchmanOffice', 'testWatchmanOwnCron', 'testWatchmanFlow', 'testWatchmanFlowPull', 'testWatchmanFlowGone', 'testWatchmanFlowFiles', 'testWatchmanPosture', 'testWatchmanPrivilegedStopped', 'testWatchmanSnaps', 'testWatchmanHost', 'testWatchmanStartFiles', 'testWatchmanGateway', 'testWatchmanNight', 'testWatchmanBoot', 'testNightUi', 'testJobGuard', 'testComposeBuilds', 'testUnraidPath', 'testExclusive', 'testWatchmanGoLines', 'testWatchmanFlowSources', 'testWatchmanNetMikrotikBook', 'testAdvisorMikrotikGuide', 'testDashboardJobs', 'testBackupKopiaOrphans', 'testBackupOldSourcesPage', 'testKopiaEmptied', 'testKopiaEmptiedCache', 'testBackupFutureFiles', 'testKopiaLockGuard', 'testBackup74Polish', 'testBackupAppShare', 'testSetupLeftUnsaved', 'testTipNeverKept', 'testSilentControlsMore', 'testBackupAsleepNoMust', 'testSetupUnknownKey', 'testBackupVolumeCache', 'testBackupGonePackage', 'testBackupMovedPackage', 'testSetupApplyHonest', 'testSetupViaShare', 'testSetupTravelPicture', 'testBackupTruthProtection', 'testBackupProtectionRows', 'testBackupTruthShares', 'testBackupResults', 'testRestoreTruthChips', 'testSetupOwnDatasetApply', 'testBackupNcOpen', 'testBackupPausedStopped', 'testSetupSearch', 'testBackupPlaceVerdict', 'testWatchmanFlowGuess', 'testWatchmanGuessMore', 'testBackupLastRunEnded', 'testOffsiteReach', 'testDockerSilent', 'testKopiaHang', 'testKopiaWatch', 'testWatchmanHold', 'testBackupBatchH', 'testBackupRetention',
-                      'testWhereAfterWatchman', 'testWhereVmStop', 'testWhereVmMigratable', 'testWhereTunables', 'testBackupSparse', 'testWhereTakeOver', 'testWhereDesk', 'testWhereProtectionTruth', 'testWhereCronTruth', 'testWhereMoverAdvice', 'testSpace', 'testWhereMap', 'testCleanupSizesUnknown', 'testArrayStoppedDataDir', 'testWhereBuilding', 'testCleanupTick', 'testCleanupJobCap', 'testCleanupJobSameResult', 'testStaffMerged', 'testStaffOrder', 'testHireWith', 'testHireNeeds', 'testMovedDesk', 'testMigrateJackId', 'testMigrateMediaCache', 'testMigrateWakes', 'testSupporter', 'testLeftovers', 'testOfficeLanguage', 'testThemeSwitch', 'testSizeSwitch', 'testApiLook', 'testLookPage', 'testLookOldRun', 'testUpdateNotice', 'testReportDialog', 'testSearchPlaces', 'testSearchItems', 'testSearchGuides', 'testApiGzip', 'testFlashDownload', 'testWatchmanApiDoor', 'testCaretakerApi', 'testCaretakerNetworks', 'testSetupMessages', 'testDriftCodes', 'testIconStacks', 'testPartnerPairing', 'testPartnerUsonetSimple', 'testPartnerAddress', 'testPartnerWatch', 'testPartnerGone', 'testPartnerRelease', 'testPartnerUnits', 'testPartnerTolerant', 'testMigrate', 'testBackupReplan', 'testBackupPairsReplan', 'testUnraidTested', 'testCronBack', 'testPlgGuard', 'testCleanEnv', 'testPlgInstall', 'testWatchmanRoundWait', 'testPlgRemove', 'testRemoveLeftovers', 'testLeftoversJackCopy', 'testLeftoversLetGo', 'testRemoveHidden', 'testStoreroomsLetGo', 'testAsidesLetGo', 'testRestoreAsidesLetGo', 'testAsidesRetry', 'testRestoreAsidesLetGoUnfinished', 'testRestoreAsidesLetGoBackups', 'testRestoreAsidesLetGoOlder', 'testAsidesRetryEnds', 'testWatchmanLetGoAsides', 'testRestoreAsidesPutbackWaits', 'testMoverelliJackGone', 'testWatchmanLetGoRecords', 'testLetGoData', 'testDataKnown', 'testBackupLetGo', 'testBackupAbortAsked', 'testJackSetupFresh', 'testApiGetOffline', 'testSupporterList', 'testReportDialogImages', 'testReportDialogDiagnostics', 'testReportDialogOwnWords', 'testReportDialogDesk',
+                      'testWhereAfterWatchman', 'testWhereVmStop', 'testWhereVmMigratable', 'testWhereTunables', 'testBackupSparse', 'testWhereTakeOver', 'testWhereDesk', 'testWhereProtectionTruth', 'testWhereCronTruth', 'testWhereMoverAdvice', 'testSpace', 'testWhereMap', 'testCleanupSizesUnknown', 'testArrayStoppedDataDir', 'testWhereBuilding', 'testCleanupTick', 'testCleanupJobCap', 'testCleanupJobSameResult', 'testStaffMerged', 'testStaffOrder', 'testHireWith', 'testHireNeeds', 'testMovedDesk', 'testMigrateJackId', 'testMigrateMediaCache', 'testMigrateWakes', 'testSupporter', 'testLeftovers', 'testOfficeLanguage', 'testThemeSwitch', 'testSizeSwitch', 'testApiLook', 'testLookPage', 'testLookOldRun', 'testUpdateNotice', 'testReportDialog', 'testSearchPlaces', 'testSearchItems', 'testSearchGuides', 'testApiGzip', 'testFlashDownload', 'testWatchmanApiDoor', 'testCaretakerApi', 'testCaretakerNetworks', 'testSetupMessages', 'testDriftCodes', 'testIconStacks', 'testPartnerPairing', 'testPartnerUsonetSimple', 'testPartnerAddress', 'testPartnerWatch', 'testPartnerGone', 'testPartnerRelease', 'testPartnerUnits', 'testPartnerTolerant', 'testMigrate', 'testBackupReplan', 'testBackupPairsReplan', 'testUnraidTested', 'testCronBack', 'testPlgGuard', 'testCleanEnv', 'testPlgInstall', 'testWatchmanRoundWait', 'testPlgRemove', 'testRemoveLeftovers', 'testLeftoversJackCopy', 'testLeftoversLetGo', 'testRemoveHidden', 'testStoreroomsLetGo', 'testAsidesLetGo', 'testRestoreAsidesLetGo', 'testAsidesRetry', 'testRestoreAsidesLetGoUnfinished', 'testRestoreAsidesLetGoBackups', 'testRestoreAsidesLetGoOlder', 'testAsidesRetryEnds', 'testWatchmanLetGoAsides', 'testRestoreAsidesPutbackWaits', 'testRestoreAsidesLetGoRecord', 'testRestoreAsidesLetGoClick', 'testWatchmanLetGoBusy', 'testMoverelliJackGone', 'testWatchmanLetGoRecords', 'testLetGoData', 'testDataKnown', 'testBackupLetGo', 'testBackupAbortAsked', 'testJackSetupFresh', 'testApiGetOffline', 'testSupporterList', 'testReportDialogImages', 'testReportDialogDiagnostics', 'testReportDialogOwnWords', 'testReportDialogDesk',
                       'testRestoreReviewPaths', 'testRestoreSharesTick', 'testBackupSharesTick', 'testBackupRunEnded', 'testRestoreGapsPage', 'testRestoreGapsAgent', 'testRestoreGapsSwap', 'testRestoreShareUnlisted', 'testRestoreGapsLibvirt', 'testRestoreReviewJob', 'testRestoreReviewForeign', 'testRestoreReviewPeek',
                       'testFlockShfs', 'testBackupOneMinute', 'testStrictSettings', 'testRestoreClientEcho', 'testWatchBookView', 'testWatchFilter', 'testWatchBookNoteSome', 'testWatchmanAtPlugin', 'testWatchmanAtLeft', 'testWatchmanBootNoise', 'testWatchmanAtOnce', 'testWatchmanAtTold', 'testWatchmanAtWhat', 'testParityWhy', 'testCleanupVolumes', 'testHiddenStoreroom', 'testFilterWords', 'testFilterBar', 'testOfficeJobScheduleNext', 'testBackupTiles', 'testBackupPartnerEta', 'testJackLastRunDuringRun', 'testJackListLost', 'testJackPoolTileBudget', 'testJackThemes', 'testSnapPoolSplit', 'testTruthRestPages', 'testSnapArrayDisks', 'testTilesMediaPages', 'testCleanupInUseLocked', 'testCleanupOrphanDatasets', 'testPlaceReadersNoSettings', 'testPlaceNewServer', 'testCleanupSnapOnly', 'testCleanupSnapKept', 'testCleanupDrillCopies', 'testStaleShares', 'testSkipPlaces', 'testCleanupSkipGreeting', 'testCleanupTiles', 'testRestoreTiles', 'testTilesConvention', 'testSections', 'testLights', 'testDeskPages', 'testScheduleTile', 'testTourSchedules', 'testUsoNetPin', 'testUsoNetRule', 'testUsoNetStatus', 'testFanboyLook'],
           'hardening' => ['testRequestTypes', 'testRunDirLeftovers', 'testRunDirCrashLoop', 'testRunDirLink', 'testRunDirBudget', 'testDeskLoadOrder', 'testRunDirAudit', 'testRunDirRunCap', 'testRunDirReport', 'testFirstHome', 'testSafeWrites', 'testAgentRestarted', 'testHeartbeat', 'testDoorbell', 'testAgentClock', 'testAgentZone', 'testAgentZoneChange', 'testHostAtRequeue', 'testHouseDockerSilent', 'testDockerBackLook', 'testDockerGeneration', 'testDockerOffSaid', 'testBackupTruthRest', 'testUncheckedIsNeither', 'testDoneOnlyWhenDone', 'testStaleSaid', 'testDockerGuard', 'testNotifyToldLately', 'testHostLaunchAtd', 'testCleanupStoreroomDisks', 'testCleanupPurgeEnds', 'testSnapshotRecord', 'testTrashManifest', 'testJackPaths', 'testAnchors', 'testUpdateClean', 'testOfficeReleaseNotes', 'testOfficeAutoUpdate', 'testAdvisorSecrets', 'testSupporterKeys', 'testPartnerDoor', 'testPartnerQuota', 'testPartnerAside', 'testReport', 'testReportImages', 'testReportDiagnostics', 'testReportSlots', 'testReportDiagScrub', 'testReportStatus', 'testReportWatch', 'testReportInbox', 'testRunnerNames', 'testSnapshotIds', 'testAgentHired', 'testSupporterClaim', 'testUsoNetKeys', 'testUsoNetScript', 'testUsoNetJoin', 'testHostShell', 'testOnlyOfficeCron'],
