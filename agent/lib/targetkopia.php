@@ -585,3 +585,71 @@ function targetAdopt(array $disk, string $password, string $name, array $k, arra
         targetBusyFree($lock);
     }
 }
+
+/**
+ * The .plg's remove (the owner, 2026-12-12: a removed office leaves nothing of its own behind - the repository's password
+ * is the user's to keep, like «main»'s: the recovery sheet or a password manager, confirmed in the Consultant's setup):
+ * what the office made for its backup targets in the Kopia container's own folders goes -
+ *   <config>/uso-<id>.config, uso-ro-<id>.config   the connection of a target, of Mr. Restori's read-only look
+ *   <the same>.kopia-password                      the password Kopia kept beside it (--persist-credentials)
+ *   <cache>/uso-<id>, uso-ro-<id>                  their caches
+ * - exactly these names (the office's own shape, TARGET_ID_RE), plain files and real folders only, never through a link,
+ * never anything else there: «main»'s repository.config, its password and its cache are the container's, not the
+ * office's. Nothing on a USB disk, in a bucket or in a repository's folder is touched: no Kopia is asked, no disk
+ * mounted. The folders are the container's binds of /config and /cache (docker inspect; Docker off or no Kopia container:
+ * not looked - `looked` false, the remove says so). $o (tests): config, cache (host folders), container.
+ *
+ * @return array{looked: bool, gone: list<string>, left: list<string>}
+ */
+function targetKopiaRemoveOffice(array $o = []): array
+{
+    $out = ['looked' => false, 'gone' => [], 'left' => []];
+    $config = $o['config'] ?? null;
+    $cache = $o['cache'] ?? null;
+    if (!array_key_exists('config', $o)) {
+        $name = $o['container'] ?? null;
+        if ($name === null) {
+            $s = is_file(BACKUP_DATA_DIR . '/settings.ini') ? backupReadSettings(BACKUP_DATA_DIR . '/settings.ini') : [];
+            $name = (string) backupSetting($s, 'kopia', 'container', '');
+            $all = houseContainersKnown() ?? [];
+            if ($name === '' || !isset($all[$name])) {
+                $name = '';
+                foreach ($all as $c) {
+                    if (stripos((string) ($c['image'] ?? ''), 'kopia') !== false) {
+                        $name = (string) $c['name'];
+                        break;
+                    }
+                }
+            }
+        }
+        $inspect = $name !== '' ? houseInspect($name) : null;
+        foreach ((array) ($inspect['Mounts'] ?? []) as $m) {
+            $dst = rtrim((string) ($m['Destination'] ?? ''), '/');
+            if (($m['Type'] ?? '') === 'bind' && ($dst === '/config' || $dst === '/cache')) {
+                ${$dst === '/config' ? 'config' : 'cache'} = rtrim((string) ($m['Source'] ?? ''), '/');
+            }
+        }
+    }
+    $real = fn (?string $d): bool => is_string($d) && str_starts_with($d, '/') && $d !== '/' && is_dir($d) && !is_link($d);
+    if (!$real($config)) {
+        return $out;                    // its config folder isn't known: nothing looked at, nothing deleted (the cache alone neither)
+    }
+    $out['looked'] = true;
+    foreach (scandir($config) ?: [] as $f) {
+        $path = "$config/$f";
+        if (!preg_match('/^uso-(?:ro-)?[0-9a-f]{8}\.config(?:\.kopia-password)?$/D', $f) || is_link($path) || !is_file($path)) {
+            continue;
+        }
+        $out[@unlink($path) ? 'gone' : 'left'][] = $path;
+    }
+    foreach ($real($cache) ? (scandir($cache) ?: []) : [] as $f) {
+        $path = "$cache/$f";
+        if (!preg_match('/^uso-(?:ro-)?[0-9a-f]{8}$/D', $f) || is_link($path) || !is_dir($path)) {
+            continue;
+        }
+        [$rc] = run(['rm', '-rf', '--one-file-system', '--', $path], 120);
+        clearstatcache(true, $path);
+        $out[$rc === 0 && !file_exists($path) ? 'gone' : 'left'][] = $path;
+    }
+    return $out;
+}

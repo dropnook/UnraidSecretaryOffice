@@ -1889,8 +1889,10 @@ function officeLetGoAsidesJob(array $o = []): int
  * the leftovers of Jack Streamer's and Ms. Moverelli's shares swept, the office's holds released, the storerooms and
  * set-aside folders deleted. Lines: «removed <why> <path>», «unclear <path>», «hidden <path>» (deleted), «hidden-left
  * <path>», «hidden-unclear <path>» (maybe not the office's: stays), «hold-left <snapshot>» (a hold that couldn't be
- * released), then «summary removed=<n> unsure=<n> cut=<0|1> moving=<0|1> released=<n> hidden=<n>». $o: each part's (the
- * tests': leftovers, holds, hidden — callables standing in for them).
+ * released), «target <path>» (2.0.0: a backup target's Kopia connection, its kept password or its cache in the Kopia container's
+ * folders — deleted, targetKopiaRemoveOffice()), «target-left <path>», «target-unlooked» (targets are set up, Kopia's config folder
+ * wasn't found), then «summary removed=<n> unsure=<n> cut=<0|1> moving=<0|1> released=<n> hidden=<n>». $o: each part's (the
+ * tests': leftovers, holds, hidden, targets — callables standing in for them).
  */
 function officeRemoveLeftoversJob(array $o = []): int
 {
@@ -1899,6 +1901,8 @@ function officeRemoveLeftoversJob(array $o = []): int
                                                                : officeRemoveLeftovers(officeLeftoverShares()))();
     $h = ($o['holds'] ?? fn () => officeReleaseHolds())();
     $x = ($o['hidden'] ?? fn () => officeRemoveHidden())();     // after the holds: a held snapshot keeps its dataset
+    // 2.0.0: the Kopia connections the office made for its backup targets (config, kept password, cache) - never a disk's data
+    $k = ($o['targets'] ?? fn () => targetKopiaRemoveOffice())();
     foreach ($r['removed'] as $y) {
         echo "removed {$y['why']} {$y['path']}\n";
     }
@@ -1916,6 +1920,15 @@ function officeRemoveLeftoversJob(array $o = []): int
     }
     foreach ($h['failed'] as $p) {
         echo "hold-left $p\n";
+    }
+    foreach ($k['gone'] as $p) {
+        echo "target $p\n";
+    }
+    foreach ($k['left'] as $p) {
+        echo "target-left $p\n";
+    }
+    if (!$k['looked'] && backupReadTargets()) {
+        echo "target-unlooked\n";          // targets are set up and Kopia's config folder couldn't be found (Docker off, no container)
     }
     echo 'summary removed=' . count($r['removed']) . " unsure={$r['unsure']} cut=" . (int) $r['cut'] . ' moving=' . (int) !empty($r['moving'])
         . " released={$h['released']} hidden=" . count($x['gone']) . "\n";

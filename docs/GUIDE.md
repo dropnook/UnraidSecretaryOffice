@@ -588,6 +588,9 @@ You need Unraid **7.3.2 or a newer 7.x**. Nothing else to install.
 - Snapshots the office held are released: they stay, and you can delete them.
 - A sleeping disk may wake once for this — the remove is your one click.
 - Partnerships end; pair again after a new install.
+- The connections the office made for its backup targets in the Kopia container go, with the passwords Kopia kept beside
+  them and their caches. What is on a target's disk or in its repository is not touched: to read it again you need its
+  password — from your recovery sheet or your password manager.
 - These stay: your snapshots and your backup copies (the backup place, Kopia offsite, partner copies), and the pictures
   uploaded for containers. The share `UnraidSecretaryOffice` stays while something is in it, and goes when it is empty.
 - Unraid's own mover schedule stays off if it is off; the last lines say so and where to switch it on.

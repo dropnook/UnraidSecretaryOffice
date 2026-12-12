@@ -57962,6 +57962,9 @@ function testPlgRemove(): void
     check('plg remove: nothing said of a move going on', !str_contains($out, 'a move was going'), $out);
     check('plg remove: no word of sleeping disks, nothing kept for its snapshots (1.99.7, the owner: the remove may wake a disk, a storeroom goes with its snapshots)',
         !preg_match('/sleeping|asleep|Kept, they have snapshots/', $out) && !str_contains($script, 'spundown'), $out);
+    check('plg remove: what the job says of the backup targets\' Kopia connections is passed on - deleted, left, not looked for (2.0.0)',
+        str_contains($script, "grep -c '^target '") && str_contains($script, "grep -q '^target-left '") && str_contains($script, "grep -q '^target-unlooked$'")
+        && str_contains($script, "What is on a\"\necho \" target's disk or in its repository is untouched"));
     check('plg remove: no word of schedules put aside or coming back', !str_contains($out, 'put aside') && !str_contains($out, 'puts them back'), $out);
 
     // the data folder with something that isn't the office's: only the office's entries go, the rest named; Unraid's mover on:
@@ -58504,10 +58507,42 @@ function testRemoveHidden(): void
         'leftovers' => fn (): array => ['removed' => [['path' => '/mnt/cache/F/a.mkv.partial', 'why' => 'partial']], 'unsure' => 1, 'unclear' => ['/mnt/cache/F/b.mkv'],
                                         'cut' => false],
         'holds'     => fn (): array => ['released' => 2, 'failed' => ['cache/appdata@d']],
-        'hidden'    => fn (): array => ['gone' => ['/boot/config/.UnraidSecretaryOffice-trash'], 'left' => ['cache/x'], 'unclear' => ['/mnt/z']]]);
+        'hidden'    => fn (): array => ['gone' => ['/boot/config/.UnraidSecretaryOffice-trash'], 'left' => ['cache/x'], 'unclear' => ['/mnt/z']],
+        'targets'   => fn (): array => ['looked' => true, 'gone' => ['/mnt/cache/appdata/kopia/uso-a0000001.config'], 'left' => ['/mnt/cache/appdata/kopia/cache/uso-a0000001']]]);
     $out = (string) ob_get_clean();
     same('remove hidden: the job\'s lines', [0, "removed partial /mnt/cache/F/a.mkv.partial\nunclear /mnt/cache/F/b.mkv\nhidden /boot/config/.UnraidSecretaryOffice-trash\n"
-        . "hidden-left cache/x\nhidden-unclear /mnt/z\nhold-left cache/appdata@d\nsummary removed=1 unsure=1 cut=0 moving=0 released=2 hidden=1\n"], [$rc, $out]);
+        . "hidden-left cache/x\nhidden-unclear /mnt/z\nhold-left cache/appdata@d\ntarget /mnt/cache/appdata/kopia/uso-a0000001.config\n"
+        . "target-left /mnt/cache/appdata/kopia/cache/uso-a0000001\nsummary removed=1 unsure=1 cut=0 moving=0 released=2 hidden=1\n"], [$rc, $out]);
+    // 2.0.0: the Kopia connections the office made for its backup targets go with the plugin - exactly its own names, nothing else there
+    $kc = "$tmp/kopia/config";
+    $kk = "$tmp/kopia/cache";
+    foreach (["$kc/sub", "$kk/uso-a0000001/x", "$kk/uso-ro-a0000001", "$kk/blobs", "$kk/uso-zzzz0001", "$tmp/elsewhere"] as $d) {
+        mkdir($d, 0700, true);
+    }
+    foreach (['uso-a0000001.config', 'uso-a0000001.config.kopia-password', 'uso-ro-a0000001.config', 'uso-ro-a0000001.config.kopia-password', 'repository.config',
+              'repository.config.kopia-password', 'uso-a0000001.config.bak', 'uso-A0000001.config', 'xuso-a0000001.config', 'sub/uso-a0000002.config'] as $f) {
+        file_put_contents("$kc/$f", 'x');
+    }
+    file_put_contents("$tmp/elsewhere/keep", 'x');
+    file_put_contents("$kk/uso-a0000001/x/blob", 'x');
+    symlink("$tmp/elsewhere/keep", "$kc/uso-b0000001.config");               // a link under one of its names: never followed, never deleted
+    symlink("$tmp/elsewhere", "$kk/uso-b0000001");
+    $ls = fn (string $d): array => array_values(array_diff(scandir($d) ?: [], ['.', '..']));
+    $r = targetKopiaRemoveOffice(['config' => $kc, 'cache' => $kk]);
+    sort($r['gone']);
+    same('remove targets: the connections, their kept passwords and their caches go - «main»\'s config and password, a link, another name and what lies deeper stay', [
+        true, ["$kk/uso-a0000001", "$kk/uso-ro-a0000001", "$kc/uso-a0000001.config", "$kc/uso-a0000001.config.kopia-password", "$kc/uso-ro-a0000001.config", "$kc/uso-ro-a0000001.config.kopia-password"], [],
+        ['repository.config', 'repository.config.kopia-password', 'sub', 'uso-A0000001.config', 'uso-a0000001.config.bak', 'uso-b0000001.config', 'xuso-a0000001.config'],
+        ['blobs', 'uso-b0000001', 'uso-zzzz0001'], true, true],
+        [$r['looked'], $r['gone'], $r['left'], $ls($kc), $ls($kk), is_file("$tmp/elsewhere/keep"), is_file("$kc/sub/uso-a0000002.config")]);
+    same('remove targets: the config folder not known, or a link - nothing looked at, nothing deleted (the cache alone neither)', [[false, [], []], [false, [], []], true],
+        [array_values(targetKopiaRemoveOffice(['config' => null, 'cache' => $kk])), array_values((function () use ($tmp, $kk) {
+            symlink("$tmp/kopia/config", "$tmp/kopia/link");
+            return targetKopiaRemoveOffice(['config' => "$tmp/kopia/link", 'cache' => $kk]);
+        })()), is_dir("$kk/uso-zzzz0001")]);
+    check('remove targets: the job never touches a disk - no mount, no Kopia call, only the container\'s /config and /cache binds',
+        (fn (string $f) => !str_contains($f, 'mount') && !str_contains($f, "'exec'") && str_contains($f, "\$dst === '/config' || \$dst === '/cache'"))(
+            (string) preg_replace('~/\*.*?\*/~s', '', substr($x = (string) file_get_contents(OFFICE_DIR . '/agent/lib/targetkopia.php'), (int) strpos($x, 'function targetKopiaRemoveOffice(')))));
     $src = (string) file_get_contents(OFFICE_DIR . '/agent/lib/leftovers.php');
     check('remove hidden: the holds released before the datasets are destroyed',
         strpos($src, "\$h = (\$o['holds'] ?? fn () => officeReleaseHolds())();") < strpos($src, "\$x = (\$o['hidden'] ?? fn () => officeRemoveHidden())();"));
