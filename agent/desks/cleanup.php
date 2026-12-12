@@ -261,7 +261,9 @@ desk('cleanup', [
         clScan();
     },
     'tick'    => fn () => clTickEach(clTickParts()),
-    'jobs'    => ['cleanup-tour-due' => fn (array $args) => clTourDue(), WHERE_MAP_JOB => fn (array $args) => whereMapJob($args), SPACE_JOB => fn (array $args) => spaceLookJob()],
+    'jobs'    => ['cleanup-tour-due' => fn (array $args) => clTourDue(), WHERE_MAP_JOB => fn (array $args) => whereMapJob($args), SPACE_JOB => fn (array $args) => spaceLookJob(),
+                  // her let-go: her storerooms deleted (agent/lib/leftovers.php, officeStoreroomsLetGo())
+                  'letgo-storerooms' => fn (array $args) => officeLetGoStoreroomsJob()],
     'checks'  => fn (): array => clChecks(),
     'metrics' => fn (): array => clMetrics(),
     'actions' => [
@@ -290,6 +292,19 @@ desk('cleanup', [
         // «leave these places out» (agent/lib/skipplaces.php): the user's list, then every look of hers anew with it
         'skip_set'      => fn (array $r) => clSkipSet(officeSkipRequest($r)),
     ],
+    // let go (agent/lib/letgo.php): her looks and their caches, the maps, the Storage history, her schedule's record (her
+    // folder and every cleanup-* entry in the data folder: LETGO_DATA) and the places left out — not while a look of hers
+    // measures or scans. Her storerooms go too, for good, with everything in
+    // them (1.99.7, the owner's rule 7: agent/lib/leftovers.php, the remove's code, in the background — started once,
+    // while her files are still there). The pictures she hung stay (containers point at them)
+    'letgo'   => [
+        'busy'  => fn (): ?string => clLetGoBusy(),
+        'clear' => function (): array {
+            $GLOBALS['clJobs']['queue'] = $GLOBALS['waJobs']['queue'] = $GLOBALS['whereMapJobs']['queue'] = [];
+            return array_filter(clLetGoFiles(), fn (string $p): bool => file_exists($p) || is_link($p)) ? officeStoreroomsLetGo() : [];
+        },
+        'files' => fn (): array => clLetGoFiles(),
+    ],
 ]);
 
 /**
@@ -311,6 +326,25 @@ function clSkipSet(array $list): array
                                     array_map(fn ($s) => "share $s", $saved['shares'])))));
     $where = whereScan();
     return ['ok' => true, 'skip' => $where['skip'], 'where' => $where, 'space' => spaceScan(), 'state' => clScan()];
+}
+
+/** Her let-go waits while a look of hers measures, scans or reads the Storage (agent/lib/letgo.php) */
+/** What her let-go clears of her own (agent/lib/letgo.php): her looks, caches, maps, history, schedule's record, places left out */
+function clLetGoFiles(): array
+{
+    return [clCacheFile(), clScheduleFile(), DATA_DIR . '/' . WHERE_FILE, DATA_DIR . '/' . WHERE_SIZES_FILE, DATA_DIR . '/' . WHERE_MAP_FILE,
+            DATA_DIR . '/' . WHERE_MAP_DIR, spaceFile(), spaceHistoryFile(), officeSkipFile(), RUN_DIR . '/' . CL_TOUR_DUE];
+}
+
+function clLetGoBusy(): ?string
+{
+    foreach (['clJobs', 'waJobs', 'whereMapJobs'] as $k) {
+        $jobs = $GLOBALS[$k] ?? null;
+        if (is_array($jobs) && !empty($jobs['running'])) {
+            return 'cleanup_looking';
+        }
+    }
+    return ($GLOBALS['spaceLook'] ?? null) !== null ? 'cleanup_looking' : null;
 }
 
 function clTickParts(): array

@@ -680,7 +680,10 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   said beside it), local only where a run took a snapshot (drift `share_snapshot_no_fs` / the plan's method live: not
   backed up), «+ partner» only for units the partner received (`unit_last`; skipped, failed, never: said); a new share is a
   row «not backed up» until the setup takes it. **A part that isn't there (engine 2.87, `backup/lib/parts.sh`)** — a dataset
-  locked or not mounted, a pool or disk away, or a new one of the old name without the noted files: the engine holds what it
+  locked or not mounted, a pool or disk away, a new one of the old name without the noted files, or (engine 2.87.2) one covered
+  by another dataset mounted at its place (why `covered`, `over` the one on top) — the rule (engine 2.87.3): what the last good run had
+  at a place, by id, must be there tonight, else hold until it is back or the user clicks («had»: a file of the share in it; a
+  dataset that held none and is away is the warning `part_empty_away`; a copy made with `zfs send` costs one click): the engine holds what it
   belongs to (no upload, no transfer, nothing thinned, an error) instead of backing up the rest; `state/parts-held.json` →
   `state.parts_held` (`backupPartsHeld()`), one callout per part with «That's intended…» (`backup.part_accept`; none for one
   that can't be read), the rows and the Team Lead's finding
@@ -688,7 +691,9 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   mounts or settings.ini changed (`--part-look`), so the page says when it is solved. **A folder no snapshot can hold (engine
   2.86.3, `unheld_scan` in `backup/lib/common.sh`)** — a btrfs subvolume inside a share: in no backup, so never shown as
   protected (`not_held`; what it lies in: `held_partly`), also while its share is held for a missing part (then both are
-  said). `state/unheld.json` → `state.truth.unheld`, one callout for all, the Team Lead's finding `not_held`; a warning of its
+  said). **The flash's or libvirt's archive left out by a rule (engine 2.87.2)** — drift `flash_archive_out` /
+  `libvirt_archive_out` → `backupTruth()['archive_out']`: /boot or /etc/libvirt `local`, why `archive_out`, never offsite.
+  `state/unheld.json` → `state.truth.unheld`, one callout for all, the Team Lead's finding `not_held`; a warning of its
   own in the run (`not_held_subvol`), never «changed since the setup» either. «That's intended…» there too (`backup.unheld_accept`,
   taken back with `backup.unheld_undo` in the share's details; the engine's `--part-accept`/`--part-undo` with `sub:<pool or
   disk>:<uuid>`, kept in `parts.json` with the VMs and apps that use the folder then — one that comes later ends the yes, `later`,
@@ -702,7 +707,18 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   pools and disks only): his packages tile («found without settings», read only: nothing set
   aside from there), Mr. Restori's place, the shares that aren't the place, Ms. Dustdevil's kept names, the Night Watchman's
   office shares; what writes there, and what describes the setup (`backupProtectionSet()`, the partner units), go by the
-  settings alone.
+  settings alone. **Found packages (1.99.8, engine 2.87.3):** the engine's first real run at a place it never wrote moves
+  what lies there (server/, flash/, apps/, vms/, run folders before 2.18) aside whole into `found-<day>/` before writing;
+  nothing touches `found-*` again (no swap, retention or tidying). «Its own» goes by this server's identity (hashes of
+  var.ini's regGUID/flashGUID): `state/place-own` keeps one line per place it wrote, the history's `packages.server` the
+  same; a note without one (an engine before 2.87.3) counts only while no note carries another server's — so a data
+  folder that came back on a new server makes the old packages «own» only when it was written by engines before 2.87.3
+  alone (no identity anywhere): then nothing moves and the first run's swaps replace those packages of the same apps and
+  VMs (take what is needed from the place before that run). `backupFoundSets()`: Mr. Backupsy names the
+  sets (`packages.found_aside`), Mr. Restori offers their apps and VMs (`rsPackages(…, true)`), not their flash or libvirt
+  archive. **«Is everything protected?» is the agent's** (`backupProtectionRows()` → `state.protection`, one place with
+  `backupProtectionTruth()`); desk.js only draws it. **Parts:** an older engine's notes' `copies` (1.99.7 let a copy made
+  with `zfs send` through while its original was mounted) are taken as «That's intended…» once, said in the log.
   **A new share at once** (1.89.0): `backupTruth()`'s `new` also takes the shares Unraid lists (shares.ini) that settings.ini has
   no section for, and his tick (`backupSharesTick()`, the share files' stamp once a second) looks again when that list changes — never
   a disk woken, never the engine asked; its drift check keeps its day.
@@ -1458,8 +1474,41 @@ the last 60 history lines only for a source the file has none for. **The file
   reads RAM and flash only. Tickets never send or receive and are never in pairs.json. The .plg remove takes the lines and
   `partners/` out; copies stay.
 * **Pictures:** each desk has `avatar.svg` (64×64, flat); **never an emoji where a drawing exists**.
-* **Staff:** a fresh office has only the Team Lead; every desk declares `'fit'`. Firing hides a desk — data and what it set up
-  stay. **Unhired desks get no write actions** (web side and agent, `testAgentHired`). Tips: a share to helmi1987, beyond the
+* **Staff:** a fresh office has only the Team Lead; every desk declares `'fit'`. **Letting a desk go clears it away**
+  (agent/lib/letgo.php, the owner 2026-12-10): its schedule's lines, settings, marks and state go — its `'letgo'` part
+  (`busy`, `clear`, `files`, `data`) says what, its entries in the data folder by `LETGO_DATA` (folders whole, files,
+  `*.before-*` copies; `testLetGoData`: every name the code writes there has exactly one owner); the Team Lead sweeps at his first look and whenever staff.json changes, the
+  migration step `letgo-clear` once for desks let go before; only on a staff list read cleanly, never the Team Lead or a
+  desk in training, a desk at work later (`testLetGoClears`). Everything of the desk goes (1.99.7, the owner's final
+  rules), the one exception Mr. Backupsy's engine folder (settings.ini and its records: Mr. Restori finds the backups by
+  them); Ms. Moverelli's let-go tries once more to put Unraid's mover schedule back (the log keeps what it was); Ms.
+  Dustdevil's let-go deletes her storerooms for good (rule 7: `officeLetGoStoreroomsJob()`, the remove's
+  `officeRemoveHidden()` with the storerooms' names only, in the background); Mr. Restori's deletes his set-aside places
+  the same way (`officeLetGoAsidesJob()`: the set-aside names only, read from his journals first, then the journals and
+  his records — kept while a place couldn't go or zfs couldn't say, or he was hired again; never the shares' tops, once per
+  staff list in an agent, retried on the Team Lead's round), and since 1.99.8 his ordinary set-asides too (`.aside-`,
+  `.putback-` & co., safety dumps), only those named in journals of restores that went through; an aside dataset carrying
+  backup snapshots stays — so his let-go deletes more than the plugin's remove. His place on the flash and in libvirt.img
+  goes per `<stamp>` folder, only one a finished restore's journal names (never one an unfinished restore names — every
+  step's `to` counts: a cut between a rename and the journal's write); any other stays, named. The journals naming what
+  his let-go keeps (maybe the only copy, backup snapshots, a held snapshot) and every journal of a restore that didn't
+  finish stay, noted as ended (`officeAsidesKeptJournals()`, `officeAsidesEnded()`: no retry), so that a later let-go and
+  the plugin's remove still know what stays; «Put back» works only while everything such a journal names is still there
+  (a failed restore's journal: all its set-asides stayed). The let-go action itself notes the click
+  (`officeStaffRestoreClick()`, src/staff.php; the Team Lead's tick only when none is there since he saw him hired); a
+  hire deletes the click and the job's state (`officeStaffRestoreHired()`, `officeAsidesHiredAgain()`). A deletion the
+  Night Watchman's record can't take stays (tried again) — the record covers only what he watches (shares, disks, pools),
+  not the flash or libvirt.img; he excuses what it names while the job holds its lock exclusively (`watchmanLetGoBusy()`:
+  a «Put back»'s shared hold doesn't count), then `WATCH_FLOW_LETGO` more. A retry not found on its day (gone, or its place
+  not there) is no more tried, said. Jack Streamer's whole folder goes, his list
+  too: Ms. Moverelli drops his entries from her settings right after his let-go (`moverelliJackDrop()`), so her runs carry
+  what he laid out back to the array by her rules; her real run takes a list of his that is gone as empty while he isn't
+  hired or set up (`CUSTOMMOVER_EXCLUDES_GONE_OK`). What isn't
+  the desk's stays: snapshots, the backup copies, files on a pool, what the Consultant installed; the night watchman
+  without Ms. Snapshotini's or the Consultant's record knows of nothing of theirs. A let-go's leftover sweep may wake a sleeping disk (one click of the owner's). **Unhired desks get no write actions** (web side and agent, `testAgentHired`) **and start nothing on
+  their own**: every scheduled start and every look or launch from a tick asks `deskHired()` first (one log line, no history
+  entry, no notification — `testLetGoStartsNothing`). Safety work stays on regardless (Fanboy's give-back, the drill's
+  sweeper, the backup engine's recover/unmount at the array's start/stop). Tips: a share to helmi1987, beyond the
   work's cost to animal shelters.
 * **Supporter key** (`src/supporter.php`): **nothing ever locked** — it only silences reminders. The GUID never leaves the
   server; the page never gets a key; one ask 7 days after first seen, **never a modal**; claims by the agent, never the browser;

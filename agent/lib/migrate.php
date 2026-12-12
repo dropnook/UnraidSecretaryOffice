@@ -27,8 +27,8 @@ declare(strict_types=1);
  * downgrade and back): $from is that one and the steps newer than it run again. A step's `version` is the first
  * version that carries it: a folder last used by an older one needs it.
  *
- * Also at every start, beside the steps: officeCronBack() — the schedules the .plg's remove put aside, back after a
- * new install.
+ * (Up to 1.99.6 officeCronBack() was here: it put the schedules an earlier remove had put aside back. Since 2026-12-10 it
+ * deletes them — agent/lib/leftovers.php: a migration never deletes.)
  *
  * The steps (officeMigrateSteps()): `marker` (1.42.0, nothing), `where-files` (1.44.0: Ms. Whereabouts' files taken
  * over and put aside — her start did it up to 1.43, deleting them), `staff-merged` (1.44.0: staff.json's merged desks
@@ -98,7 +98,37 @@ function officeMigrateSteps(): array
         // Only for the office's own data folder: the .cfg is the flash's (a test's folder never reaches it)
         ['id' => 'menu-name', 'version' => '1.96.1', 'run' => fn (string $dir, string $to): string
             => $dir === DATA_DIR ? officeMigrateMenuName() : 'not the office\'s data folder — the plugin .cfg left alone'],
+        // a desk let go before this version kept its settings, schedule and marks (and its schedule still started runs:
+        // forum 2026-12-10). Letting go clears a desk away now (agent/lib/letgo.php) — the desks let go before, once, with
+        // the same rules. Deleting on purpose (the owner's decision): hired again, a desk starts fresh
+        ['id' => 'letgo-clear', 'version' => '1.99.7', 'run' => fn (string $dir, string $to): string => officeMigrateLetGo($dir)],
     ];
+}
+
+/**
+ * Step `letgo-clear` (1.99.7): every desk that isn't hired cleared away as a let-go does now (letGoSweep(): only on a staff
+ * list read cleanly; never the Team Lead, a desk in training or one at work — that one at the Team Lead's next sweep).
+ * No staff list at all: nobody was ever hired here — nothing to clear. One that can't be read cleanly: nothing touched,
+ * the step tried again at the next start (it throws). Only for the office's own data folder. What it cleared, for the log.
+ */
+function officeMigrateLetGo(string $dir, ?callable $sweep = null): string
+{
+    if ($dir !== DATA_DIR) {
+        return 'not the office\'s data folder — nothing cleared away';
+    }
+    $staff = $GLOBALS['agentStaffFile'] ?? "$dir/office/staff.json";
+    if (@lstat($staff) === false) {
+        return 'no staff list — nobody was let go here';
+    }
+    $said = [];
+    $r = ($sweep ?? 'letGoSweep')(['staff' => $staff, 'log' => function (string $line) use (&$said): void { $said[] = $line; logLine($line); }]);
+    if ($r === null) {
+        throw new RuntimeException('the staff list can\'t be read cleanly — nothing cleared away, tried again at the next start');
+    }
+    $done = array_keys(array_filter($r, fn (array $x): bool => $x['cleared'] !== []));
+    $busy = array_keys(array_filter($r, fn (array $x): bool => $x['busy'] !== null));
+    return ($done ? 'cleared away: ' . implode(', ', $done) : 'nothing left by a desk let go')
+        . ($busy ? ' — at work, cleared at the Team Lead\'s sweep: ' . implode(', ', $busy) : '');
 }
 
 /**
@@ -537,45 +567,6 @@ function officeMigrateKeep(string $path, string $content, string $to): string
     }
     writeAtomic($aside, $content, 0644, 0, 0);
     return $aside;
-}
-
-/**
- * The office's schedules after a remove and a new install (2026-10-08): the .plg's remove puts the cron file aside
- * (<file>.removed-<YYYYMMDD-HHMMSS>, an earlier aside making way) instead of deleting it. At the agent's start
- * (setUp(), after the steps, before Ms. Snapshotini writes her line): no cron file but an aside → the aside back in
- * its place (renamed: byte for byte, nothing deleted), Unraid's crontab told (update_cron — right after a fresh
- * install the plugin may not be registered yet: the caretaker's watch-cron look runs update_cron again then), said in
- * agent.log. A cron file there (schedules set since) or no aside: nothing. $apply and $log for the tests.
- *
- * @return ?string  the aside put back, else null
- */
-function officeCronBack(string $file = OFFICE_CRON, ?callable $apply = null, ?callable $log = null): ?string
-{
-    $log ??= 'logLine';
-    clearstatcache();
-    if (@lstat($file) !== false) {
-        return null;
-    }
-    $asides = array_values(array_filter(glob($file . '.removed-*') ?: [], fn (string $f): bool
-        => (bool) preg_match('/\.removed-\d{8}-\d{6}\z/', $f) && is_file($f) && !is_link($f)));
-    if (!$asides) {
-        return null;
-    }
-    sort($asides);
-    $back = $asides[count($asides) - 1];
-    if (!@rename($back, $file)) {
-        $log('Schedules: ' . basename($back) . ' (put aside when the plugin was removed) could not be put back');
-        return null;
-    }
-    try {
-        ($apply ?? fn () => run(['/bin/bash', '/usr/local/sbin/update_cron'], 30))();      // its first line is no shebang
-    } catch (Throwable $e) {
-        $log('Schedules: update_cron failed: ' . $e->getMessage());
-    }
-    $jobs = array_keys(officeCronLines($file));
-    $log('Schedules: the plugin was installed again — its schedules from before the removal are back ('
-        . basename($back) . ': ' . ($jobs ? implode(', ', $jobs) : 'none the office knows') . ')');
-    return $back;
 }
 
 /**

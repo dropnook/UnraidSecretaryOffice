@@ -2515,6 +2515,15 @@ Office.fire = async function fire(id) {
   return true;
 };
 /**
+ * A desk's name as the object of a verb (its lang key name_object: «den Berater», «al consultor», «il signor Backupsi» —
+ * the case, the article and Spanish's «a» belong to the name), else its name
+ */
+Office.nameObject = function nameObject(id) {
+  return t(Office.has(`${id}.name_object`) ? `${id}.name_object` : `${id}.name`);
+};
+/** A text whose first word may be such a name: its first letter upper case, as every language starts a sentence */
+Office.sentence = (s) => (s ? s.charAt(0).toLocaleUpperCase(Office.lang) + s.slice(1) : s);
+/**
  * "Let X go?" — with what keeps running (the desk's fire_note); used by the caretaker and every desk's ⋯ menu. A desk
  * may add to it (its `letGo(box)`, Mr. Backupsy's «Also clear away what he kept here»): it fills the box and answers
  * {bind(button), before(), done(result)} — bind gets the «Let go» button, before() runs while the desk is still hired
@@ -2529,7 +2538,7 @@ Office.fireDialog = function fireDialog(id, after) {
   let extra = null;
   try { extra = desk && typeof desk.letGo === 'function' ? desk.letGo(box) : null; } catch (e) { extra = null; }
   const d = Office.dialog({
-    title: t('office.fire_title', { name }),
+    title: Office.sentence(t('office.fire_title', { name: Office.nameObject(id) })),
     body: box,
     buttons: [
       { text: t('common.cancel') },
@@ -4146,7 +4155,7 @@ function officeMenu(e) {
   // «Report a problem or a wish…» — about the desk shown (the reception: the office as a whole)
   if (CONFIG.report) items.push({ text: t('office.report_menu'), act: () => Office.reportDialog(Office.current ? Office.current.id : 'office') });
   if (Office.current && !Office.current.always) {
-    items.push({ separator: true }, { text: t('office.fire_menu', { name: t(`${Office.current.id}.name`) }), act: () => Office.fireDialog(Office.current.id) });
+    items.push({ separator: true }, { text: Office.sentence(t('office.fire_menu', { name: Office.nameObject(Office.current.id) })), act: () => Office.fireDialog(Office.current.id) });
   }
   if (Office.current && Office.current.menu) items.unshift(...Office.current.menu(), { separator: true });
   Office.menu(e, items);

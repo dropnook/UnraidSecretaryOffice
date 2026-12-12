@@ -121,6 +121,8 @@ desk('backup', [
                   'backup-format' => fn (array $args) => backupFormatJob($args),
                   // the scheduled backup (job.sh, before the engine): waits while Ms. Moverelli's run goes (agent/lib/nightorder.php)
                   'backup-order' => fn (array $args) => nightOrderBackupJob(),
+                  // the start queued for the next minute (backupQueue()'s script) asks first: 3 — he isn't hired, not started
+                  'backup-hired' => fn (array $args) => backupHiredJob(),
                   // a backup started by hand while a live fetch of Jack Streamer copies: waits for it first (backupStart())
                   'backup-live'  => function (array $args): int { $w = nightOrderLiveWait(); echo $w ?? ''; return $w === null ? 3 : 0; }],
     'tick'    => function (): void {
@@ -133,6 +135,23 @@ desk('backup', [
     },
     'checks' => fn () => backupChecks(),
     'metrics' => fn (): array => backupMetrics(),
+    // let go (agent/lib/letgo.php): his schedule's line, a start queued for the next minute, his marks in RAM and his
+    // declined proposals go. The engine's folder stays as it is (settings.ini and its records are what Mr. Restori finds
+    // and restores the kept backups by — the owner decides what of it goes), his let-go journals stay (Ms. Dustdevil finds
+    // her storerooms by them), every backup copy stays: the packages, Kopia's offsite copies, the partners'
+    'letgo'   => [
+        'busy'  => fn (): ?string => backupLetGoBusy() ?? (backupLetGoRunning() ? 'backup_letgo_running' : null),
+        'clear' => function (): array {
+            if (backupQueued() === null) {
+                return [];
+            }
+            @touch(RUN_DIR . '/backup-queued.cancel');
+            @unlink(RUN_DIR . '/' . BACKUP_QUEUE_FILE);
+            return ['the start queued for the next minute'];
+        },
+        'files' => fn (): array => [DATA_DIR . '/backup/declined.json', RUN_DIR . '/backup-silent.json', RUN_DIR . '/' . BACKUP_PARTNER_RATE_FILE,
+                                    RUN_DIR . '/backup-upload.json', RUN_DIR . '/backup-rough.json'],
+    ],
 ]);
 
 /**
@@ -448,6 +467,8 @@ function backupScan(): array
         'offsite'    => backupOffsiteReach($settings),    // engine 2.66: «offsite unreachable since …» (B16)
         'kopia_writes' => backupKopiaWrites($settings),   // engine 2.68: does the offsite storage still take writes?
         'truth'      => backupTruthSummary(backupTruth(), $settings),   // what the results say beside settings.ini (the truth review P2)
+        // 1.99.8 (F2): each row of «Is everything protected?» as every desk says it - his page only draws them
+        'protection' => backupProtectionRows($settings, $shares, $vms, $pk['apps']),
         'retention'  => backupRetention($settings, $shares, $vms),       // 2026-10-30: what is kept how long, per unit (settings and pairs only)
         // 2.0.0: the backup targets of targets.ini, the USB disks plugged in (device links and sysfs only), a formatting going on or the last
         'targets'    => backupTargetsState(),
@@ -2329,7 +2350,9 @@ function backupPackagesRead(string $base): array
     $last = $str($server['run'] ?? '');
     $out = ['base' => $base, 'asleep' => false, 'found' => is_dir("$base/apps") || is_dir("$base/vms") || $server !== null,
             'run' => $last ?: null, 'time' => $last ? $time($last) : null, 'result' => $server['result'] ?? null,
-            'apps' => [], 'vms' => [], 'flash' => null, 'server' => null, 'old_runs' => 0];
+            'apps' => [], 'vms' => [], 'flash' => null, 'server' => null, 'old_runs' => 0,
+            // 1.99.8 (F1): what the engine's first run here found and moved aside whole (found-<day>/) - Mr. Restori offers it
+            'found_aside' => array_map(fn ($n) => "$base/$n", backupFoundSets($base))];
     // stale: written by a run before the last one that wrote packages
     $stale = fn (string $run) => $last !== '' && $run !== '' && strcmp($run, $last) < 0;
     foreach (['apps', 'vms'] as $sub) {
@@ -2709,11 +2732,24 @@ function backupQueue(string $mode, string $dir, int $wait): array
     @unlink($cancel);
     writeAtomic($file, jsonEncode(['at' => $at, 'mode' => $mode]), 0600, 0, 0);
     $cmd = implode(' ', array_map('escapeshellarg', array_merge(['/bin/bash', "$dir/backup.sh"], BACKUP_MODES[$mode])));
+    // still hired? (1.99.7, the review: let go within that minute, the cancel his clearing writes may come only at the Team
+    // Lead's next tick) — exit 3 of `job backup-hired`: not started; the office not answering: it starts as asked
+    $hired = implode(' ', array_map('escapeshellarg', [PHP_BINARY, OFFICE_DIR . '/agent/agent.php', 'job', 'backup-hired']));
     $script = 'sleep ' . ($wait + 1) . '; if [ -e ' . escapeshellarg($cancel) . ' ]; then rm -f ' . escapeshellarg($cancel) . '; exit 0; fi; rm -f '
-        . escapeshellarg($file) . "; exec $cmd";
+        . escapeshellarg($file) . "; $hired; [ \$? -eq 3 ] && exit 0; exec $cmd";
     hostLaunch('backup-queued', ['/bin/sh', '-c', $script], ['UB_DATA' => BACKUP_DATA_DIR_USER]);
     logLine("Backup: $mode asked for within a taken minute - queued for " . date('H:i', $at));
     return ['ok' => true, 'started' => false, 'queued' => ['at' => $at, 'mode' => $mode], 'state' => backupScan()];
+}
+
+/** `job backup-hired` (backupQueue()'s script, right before it starts the engine): 0 hired, 3 not (said in the log) */
+function backupHiredJob(?string $staff = null): int
+{
+    if (deskHired('backup', $staff)) {
+        return 0;
+    }
+    logLine("Backup: the start queued for the next minute not started — Mr. Backupsy isn't hired");
+    return 3;
 }
 
 /** «Cancel»: the queued start won't run */
@@ -3388,9 +3424,10 @@ const BACKUP_WATCH_EVERY  = 600;         // the Kopia server's log looked at (ba
 /**
  * His tick (engine 2.68): every 10 minutes the engine reads the Kopia server's own log (backup.sh --kopia-watch through
  * atd: one docker exec, the repository never opened) — only while Kopia is on, never with the engine's folder on a sleeping
- * disk; a run going on doesn't matter (nothing is locked or written in the repository).
+ * disk; a run going on doesn't matter (nothing is locked or written in the repository). Not while he isn't hired: a let-go
+ * Mr. Backupsy looks at nothing on his own (the look can tell Unraid «the offsite storage takes nothing»). $hired: the tests'.
  */
-function backupWatchTick(?int $now = null): ?string
+function backupWatchTick(?int $now = null, ?bool $hired = null): ?string
 {
     static $launched = 0;
     $now ??= time();
@@ -3398,6 +3435,9 @@ function backupWatchTick(?int $now = null): ?string
         return null;
     }
     $launched = $now;
+    if (!($hired ?? deskHired('backup'))) {
+        return 'not_hired';
+    }
     $dir = BACKUP_SCRIPT_DIR;
     $data = BACKUP_DATA_DIR;
     if (!is_file("$dir/backup.sh") || !is_file("$data/settings.ini") || backupHomeAsleep($data) || backupDockerSilent()
@@ -3519,7 +3559,8 @@ function backupPartsStamp(?array $mounts = null, ?int $settings = null): string
  * His tick (engine 2.87), only while his state shows a missing part: the mounts or settings.ini are others than at the last
  * look, and calm since the tick before → the engine looks again (backup.sh --part-look through atd: what is back goes out of
  * parts-held.json; no run; on a sleeping disk only the names at its top, as every check); the file says another thing than
- * his state → his state anew. Not while a run goes (it says it itself). $h (held, file, stamp, busy, launch, scan) for the tests; what it did, or null.
+ * his state → his state anew. Not while a run goes (it says it itself), nor while he isn't hired (a let-go Mr. Backupsy
+ * starts no look of the engine's on his own). $h (held, file, stamp, busy, launch, scan, hired) for the tests; what it did, or null.
  */
 function backupPartsTick(?int $now = null, ?array $h = null): ?string
 {
@@ -3534,6 +3575,9 @@ function backupPartsTick(?int $now = null, ?array $h = null): ?string
         return null;
     }
     $last = $now;
+    if (!($h['hired'] ?? fn (): bool => deskHired('backup'))()) {
+        return null;
+    }
     if ($h === null && (backupHomeAsleep(BACKUP_DATA_DIR) || !is_file(BACKUP_SCRIPT_DIR . '/backup.sh'))) {
         return null;
     }
@@ -3588,7 +3632,7 @@ function backupPartSay(string $dir, string $option, string $keys): ?array
     return match ($why) {
         'not_missing' => null,
         'busy'        => throw new Problem('backup_running'),
-        'unreadable'  => throw new Problem('part_stale'),
+        'unreadable', 'covered' => throw new Problem('part_stale'),
         default       => throw new Problem('command_failed', ['detail' => "backup.sh $option: $why"]),
     };
 }
@@ -3723,8 +3767,9 @@ function backupLockDue(?array $j, int $now): bool
  * His tick: a few times a day the engine asks Kopia about Object Lock and its maintenance (backup.sh --kopia-lock through
  * atd, read only for Kopia) — only while Kopia is on, never while the engine's lock is held (a run asks itself after its
  * Kopia phase), never with the engine's folder on a sleeping disk. Looked at every 10 minutes, launched at most hourly.
+ * Not while he isn't hired (a let-go Mr. Backupsy asks Kopia nothing on his own). $hired: the tests'.
  */
-function backupLockTick(?int $now = null): ?string
+function backupLockTick(?int $now = null, ?bool $hired = null): ?string
 {
     static $looked = 0, $launched = 0;
     $now ??= time();
@@ -3732,6 +3777,9 @@ function backupLockTick(?int $now = null): ?string
         return null;
     }
     $looked = $now;
+    if (!($hired ?? deskHired('backup'))) {
+        return 'not_hired';
+    }
     $dir = BACKUP_SCRIPT_DIR;
     $data = BACKUP_DATA_DIR;
     if (!is_file("$dir/backup.sh") || backupHomeAsleep($data) || !is_file("$data/settings.ini")

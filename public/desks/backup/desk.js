@@ -1250,47 +1250,6 @@ const placeFirstNeeded = () => !!(state && state.found && (state.settings_found 
   || (!!state.settings && 'dumps_share' in state.settings && !state.settings.dumps_share)));
 
 // ---- «Is everything protected?»: the rows as data (pure: tests/backuptiles.js), the filter on them, then the table
-/**
- * The partners a row of the table should reach (settings.ini as the state's partners list their units): a share its own
- * unit (the backup place's share also as `place`); a VM its own unit or, its disks in no dataset of its own, inside its
- * share's (engine 2.44: its configuration in its folder); an app's package its own unit, the backup place it lies in, or
- * the share its folder lies in (2026-10-23, the owner: «nur lokal» for a VM that goes to Nostromo with domains) — and
- * whether they did (the truth review T05): {reached: names whose newest try received it, missed: [{name, why: never |
- * skipped | failed, code}]} — a unit skipped, failed or never sent is no copy at the partner
- */
-function protPartnerTruth(kind, x) {
-  const place = (state.settings || {}).dumps_share || '';
-  const units = kind === 'share' ? ['share:' + x.name, ...(place && x.name === place ? ['place'] : [])]
-    : kind === 'vm' ? ['vm:' + x.name, ...(!(x.own || []).length && x.share ? ['share:' + x.share] : [])]
-      : ['app:' + x.name, 'place', ...(x.dirs || []).map((d) => 'share:' + String(d).split('/')[0])];
-  const out = { reached: [], missed: [] };
-  (state.partners || []).filter((p) => !p.ended).forEach((p) => {
-    const mine = units.filter((u) => (p.units || []).includes(u));
-    if (!mine.length) return;
-    const tries = mine.map((u) => unitTry(p, u));
-    if (tries.some((t) => t && t.ok)) { out.reached.push(p.name); return; }
-    const t = tries.find(Boolean);
-    out.missed.push({ name: p.name, why: t ? t.why : 'never', code: (t && t.code) || '' });
-  });
-  return out;
-}
-/** The names of the partners a row really reaches (protPartnerTruth()) */
-const protPartners = (kind, x) => protPartnerTruth(kind, x).reached;
-/**
- * A unit's newest try at a partner: the agent's unit_last (over the whole history), else what the partner's last run
- * says of it → {ok, why: skipped | failed, code} or null (never tried)
- */
-function unitTry(p, u) {
-  if (p.unit_last && typeof p.unit_last === 'object') return p.unit_last[u] || null;
-  const l = p.last;
-  if (!l) return null;
-  if ((l.units || []).some((x) => x.unit === u)) return { ok: true };
-  for (const why of ['skipped', 'failed']) {
-    const hit = (l[why] || []).find((x) => x.unit === u);
-    if (hit) return { ok: false, why, code: hit.why || '' };
-  }
-  return null;
-}
 /** The words the filter bar meets for a row's partners: the chip's word and the partners' names */
 const partnerHay = (level, partners) => (partners.length && level !== 'none' ? [T(level === 'offsite' ? 'setup.level.partner_kopia' : 'setup.level.partner'), ...partners] : []);
 // (a row at a USB disk with partners: the chip says «local + partner + USB disk» - Office.backupChip(); its words are the level's)
@@ -1303,32 +1262,15 @@ function protChip(r) {
 }
 
 // ---- what is really there (the truth review P2): a row's level from the results, never from settings.ini alone
-/** The results the rows go by: the agent's state.truth — an older agent's state: what its drift and history say */
+/** The results the page reads itself: the agent's state.truth — new shares (an older agent's state: its drift says them),
+ *  what no snapshot can hold (its callouts). The rows' levels come from the agent (rowProt()) */
 function truth() {
   const t = (state && state.truth) || {};
   const drift = (state && state.drift && state.drift.items) || [];
   const named = (codes) => drift.filter((d) => codes.includes(d.code) && d.params && typeof d.params.name === 'string').map((d) => d.params.name);
-  const noSnaps = new Set(Array.isArray(t.no_snaps) ? t.no_snaps : named(['share_live', 'share_snapshot_no_fs']));
-  ((state && state.shares) || []).forEach((x) => { if (x.method === 'live' && !x.flash) noSnaps.add(x.name); });
-  const stuck = kopiaStuck();
   return {
-    runs: typeof t.runs === 'number' ? t.runs : ((state && state.history) || []).length,
-    noSnaps,
     fresh: (Array.isArray(t.new) ? t.new : named(['share_new', 'share_renamed'])).filter((n) => !((state && state.shares) || []).some((x) => x.name === n)),
-    held: !!(state && state.kopia_held),
-    parts: new Set(partsHeld().flatMap((h) => h.rows || [])),
-    gone: drift.some((d) => ['kopia_no_container', 'kopia_container_gone'].includes(d.code)),
-    dockerOff: t.docker_off === true,      // engine 2.75 kopia.state docker_off in the newest look at Kopia (review L9)
-    cleared: typeof t.cleared === 'number' ? t.cleared : null,     // his let-go cleared the engine's snapshots, no run since
     unheld: Array.isArray(t.unheld) ? t.unheld : [],       // engine 2.86.3: what no snapshot can hold [{share, path, vms, key, accepted, later}]
-    stuck: stuck ? stuck.since : null,
-    away: state && state.offsite && state.offsite.unreachable_since ? state.offsite.unreachable_since : null,
-    // 2.0.0: the extra targets - each with its level and what arrived there ({id, name, level, good: {source: time}})
-    targets: (Array.isArray(t.targets) ? t.targets : []).filter((x) => x && typeof x === 'object' && x.good && typeof x.good === 'object'),
-    // where «main» lies (S1: a folder on a USB disk is «USB disk», never offsite; null: not told yet) and its storage type
-    mainLevel: mainLevel(),
-    mainStorage: t.main && typeof t.main.storage === 'string' ? t.main.storage : '',
-    lastStart: typeof t.last_start === 'number' ? t.last_start : 0,      // the newest run's start (S5)
   };
 }
 /** Where «main»'s copies lie: usb | local | offsite, null while it can't be told (the agent's backupMainLevel()) */
@@ -1336,88 +1278,40 @@ function mainLevel() {
   const m = state && state.truth && state.truth.main;
   return m && ['usb', 'local', 'offsite'].includes(m.level) ? m.level : null;
 }
-/** «main»'s level for a row: where it lies, else as before - a folder whose place is unknown only local (backupMainProtLevel()) */
-const mainProtLevel = (t) => t.mainLevel || (t.mainStorage === 'filesystem' ? 'local' : 'offsite');
-/** Kopia's part of a row — a good copy of its source there (`last` as the state gives it: {ok, good}) → {offsite, why, since} */
-function kopiaTruth(t, last) {
-  if (t.held) return { offsite: false, why: 'kopia_held', since: null };
-  if (!last || !last.good) return { offsite: false, why: 'kopia_never', since: null };
-  const why = t.gone ? 'kopia_gone' : t.dockerOff ? 'kopia_docker_off' : t.stuck ? 'kopia_stuck' : t.away ? 'kopia_away' : last.ok === false ? 'kopia_failed' : null;
-  return { offsite: true, why, since: why === 'kopia_stuck' ? t.stuck : why === 'kopia_away' ? t.away : null };
-}
-/**
- * A level as set, lowered to what is there (the agent's backupProtectionInfo(), the same codes): local only once a run
- * took a snapshot of it — none before the first run, none after his let-go cleared the snapshots away until the next run,
- * none where its share's file system takes none —, offsite only with
- * a good Kopia copy of its source (`last`). A part of it isn't there (engine 2.87; row: app:<n>, vm:<n>): held, its
- * earlier copies stay. → {level, set, why: [codes], since}
- */
-function levelTruth(set, t, share, last, src, row) {
-  const out = { level: set, set, why: [], since: null };
-  if (!set || set === 'none') return out;
-  let local = true;
-  if (!t.runs) { out.why.push('no_run'); local = false; }
-  else if (t.cleared) { out.why.push('cleared'); local = false; }
-  else if (share && t.noSnaps.has(share)) { out.why.push('no_snaps'); local = false; }
-  out.level = local ? 'local' : 'none';
-  if (set === 'offsite' && t.runs) {
-    const k = kopiaTruth(t, last);
-    if (k.why) out.why.push(k.why);
-    out.since = k.since;
-    if (k.offsite) out.level = mainProtLevel(t);
-  }
-  // 2.0.0: what arrived at an extra target raises the level to the target's (a USB disk: «USB disk», never offsite);
-  // S5: a copy older than the newest run's start raises it too, but says so (target_old, since: that copy)
-  const srcs = (Array.isArray(src) ? src : [src]).filter(Boolean);          // the sources that hold it (an app's or VM's own, its share)
-  if (t.runs && srcs.length) {
-    let old = null;
-    (t.targets || []).forEach((tg) => {
-      const when = Math.max(0, ...srcs.map((x) => tg.good[x] || 0));
-      if (!when) return;
-      const r = LEVEL_RANK[tg.level] || 0;
-      if (t.lastStart && when < t.lastStart) {
-        if (!old || r > (LEVEL_RANK[old.level] || 0) || (tg.level === old.level && when > old.when)) old = { level: tg.level, when };
-      } else if (r > (LEVEL_RANK[out.level] || 0)) out.level = tg.level;
-    });
-    if (old && (LEVEL_RANK[old.level] || 0) > (LEVEL_RANK[out.level] || 0)) {
-      out.level = old.level;
-      if (out.since === null) { out.why.push('target_old'); out.since = old.when; }
-    }
-  }
-  if (out.level !== 'none' && t.parts && (t.parts.has('share:' + share) || t.parts.has(row))) out.why.push('part_missing');
-  return out;
-}
 /** The levels from the weakest up (2.0.0: usb between local and offsite) */
 const LEVEL_RANK = { none: 0, local: 1, usb: 2, offsite: 3 };
-/** A row whose share or folders hold something no snapshot can hold (engine 2.86.3): said beside its level */
-function heldPartly(lt, t, paths) {
-  const hit = paths.some((p) => t.unheld.some((u) => { const x = `${u.share}/${u.path}/`; return x.startsWith(p + '/') || (p + '/').startsWith(x); }));
-  return hit && lt.level && lt.level !== 'none' ? { ...lt, why: [...lt.why, 'held_partly'] } : lt;
+/**
+ * A row's protection as the agent works it out (1.99.8, the audit's F2: backupProtectionRows() — the one place, the same
+ * as every desk says it; this page reckoned it a second time before, and the two had drifted apart): {level (what is really
+ * there), set, why, since, partners (reached), missed}. key: share:<name> | flash | place | vm:<name> | app:<folder>. An
+ * older agent's state carries none: the level as set (`set`, from the settings), nothing said beside it
+ */
+function rowProt(key, set) {
+  const p = state && state.protection && typeof state.protection === 'object' ? state.protection[key] : null;
+  if (p && typeof p === 'object' && 'level' in p) {
+    return { level: p.level || null, set: p.set || null, why: Array.isArray(p.why) ? p.why : [], since: p.since || null,
+      partners: Array.isArray(p.partners) ? p.partners : [], missed: Array.isArray(p.missed) ? p.missed : [] };
+  }
+  return { level: set || null, set: set || null, why: [], since: null, partners: [], missed: [] };
 }
-/** A share's newest Kopia result as the state keeps it ({ok, good, time}) — the flash's own, the backup place's */
-const shareLast = (name) => { const x = ((state && state.shares) || []).find((y) => y.name === name); return x ? x.last : null; };
 
 /** Every row of the table: {kind share|vm|app, id, name, hay (the words the bar meets), off (unprotected), tiles (the
- *  PROT_TILES that count it), level (what is really there) with set, why, since (levelTruth()), partners (reached) and
- *  missed} in the table's order: shares (offsite, local, off; the flash among them; new shares at the end), VMs, apps */
+ *  PROT_TILES that count it), level (what is really there) with set, why, since, partners (reached) and missed — the
+ *  agent's (rowProt())} in the table's order: shares (offsite, local, off; the flash among them; new shares at the end), VMs, apps */
 function protRows() {
   const kopiaOn = !!(state.settings && state.settings.kopia_enabled);
   const order = { kopia: 0, snapshot: 1, off: 2 };
   const rows = [];
   const t = truth();
   const word = (level) => Office.t('protect.' + level);
-  const place = (state.settings || {}).dumps_share || '';
   [...(state.shares || [])].sort((a, b) => (order[a.mode] - order[b.mode]) || a.name.localeCompare(b.name)).forEach((s) => {
-    const set = shareLevel(s, kopiaOn);
-    const lt = heldPartly(levelTruth(set, t, s.flash ? null : s.name, s.last, s.flash ? 'flash' : s.name), t, s.flash ? [] : [s.name]);
+    const lt = rowProt(s.flash ? 'flash' : 'share:' + s.name, shareLevel(s, kopiaOn));
     const tiles = [];
     if (s.mode === 'kopia' && (kopiaOn || kopiaTargets().length)) tiles.push('kopia');
     if (s.flash) tiles.push('flash');
-    const pt = s.flash || lt.level === 'none' ? { reached: [], missed: [] } : protPartnerTruth('share', s);
     rows.push({ kind: 'share', id: s.flash ? '\u0000flash' : s.name, name: s.flash ? T('flash') : s.name, x: s, ...lt, off: lt.level === 'none', tiles,
-      partners: pt.reached, missed: pt.missed,
       hay: [s.flash ? T('flash') : s.name, word(lt.level), s.mode === 'kopia' && !kopiaOn && !kopiaTargets().length ? T('mode_kopia_off') : '', s.method === 'live' ? T('live') : '',
-        ...(s.locations || []), ...partnerHay(lt.level, pt.reached)] });
+        ...(s.locations || []), ...partnerHay(lt.level, lt.partners)] });
   });
   // a share new (or renamed) since the setup: not backed up at all until the setup takes it (the truth review T07)
   t.fresh.forEach((name) => {
@@ -1432,39 +1326,33 @@ function protRows() {
   if (!rows.some((r) => r.x.flash)) {
     const flash = (state.settings && state.settings.flash) || 'off';
     const set = flash === 'tar' ? placeLevel(kopiaOn) : 'none';
-    const lt = levelTruth(set, t, place, shareLast(place), place);
+    const lt = rowProt('flash', set);
     const rank = { offsite: 0, usb: 1, local: 2, none: 3 };
     rows.splice(rows.filter((r) => rank[r.level] <= rank[lt.level]).length, 0, { kind: 'share', id: '\u0000flash', name: T('flash'), ...lt, off: lt.level === 'none',
-      tiles: ['flash', ...(set === 'offsite' ? ['kopia'] : [])], partners: [], missed: [],
+      tiles: ['flash', ...(set === 'offsite' ? ['kopia'] : [])],
       x: { name: 'flash', flash: true, mode: flash, archive: true }, hay: [T('flash'), word(lt.level), flash === 'tar' ? T('stat.flash_tar') : ''] });
   }
   (state.vms || []).forEach((v) => {
     const set = vmLevel(v, kopiaOn);
-    const vi = kopiaOn ? itemOf('vm', v.name) : null;
-    // at the targets: its own source, or its share's unless its folder is left out there («main» off: the state names no
-    // own sources, either may have it - review B2)
-    const lt = levelTruth(set, t, v.share, vi ? vi.last : shareLast(v.share), vi ? 'vm:' + v.name : [...(kopiaOn ? [] : ['vm:' + v.name]), vmLeftOut(v) ? null : v.share], 'vm:' + v.name);
+    const lt = rowProt('vm:' + v.name, set);
     const pools = [...new Set((v.own || []).map((d) => String(d).split('/')[0]))];
-    const pt = lt.level === 'none' ? { reached: [], missed: [] } : protPartnerTruth('vm', v);
     rows.push({ kind: 'vm', id: 'vm:' + v.name, name: v.name, x: v, ...lt, off: !v.configured || lt.level === 'none', tiles: ['vms', ...(set === 'offsite' ? ['kopia'] : [])],
-      partners: pt.reached, missed: pt.missed,
-      hay: [v.name, word(lt.level), v.configured && v.mode !== 'off' ? T('vm.prep.' + v.prepare) : '', !v.configured ? T('vm.not_set_up') : '', v.share, ...pools, ...partnerHay(lt.level, pt.reached)] });
+      hay: [v.name, word(lt.level), v.configured && v.mode !== 'off' ? T('vm.prep.' + v.prepare) : '', !v.configured ? T('vm.not_set_up') : '', v.share, ...pools, ...partnerHay(lt.level, lt.partners)] });
   });
   const pk = packages();
   if (pk) {
     const placeSet = placeLevel(kopiaOn);
     pk.apps.forEach((a) => {
       const ai = kopiaOn ? itemOf('app', a.name) : null;
-      const set = ai && placeSet !== 'offsite' ? 'offsite' : placeSet;
       // its own Kopia source takes its package along; else it is the backup place's share
-      const lt = heldPartly(ai ? levelTruth(set, t, place, ai.last, 'app:' + a.name, 'app:' + a.name)
-        : levelTruth(set, t, place, shareLast(place), [...(kopiaOn ? [] : ['app:' + a.name]), place], 'app:' + a.name), t, a.dirs || []);
+      const set = ai && placeSet !== 'offsite' ? 'offsite' : placeSet;
+      // the agent's: the weakest of its package and the folders it binds — what its folders say on every desk
+      const lt = rowProt('app:' + a.folder, set);
       const tiles = ['apps'];
       if (a.files.some((f) => f.what === 'dump')) tiles.push('dumps');
       if (set === 'offsite') tiles.push('kopia');
-      const pt = lt.level === 'none' ? { reached: [], missed: [] } : protPartnerTruth('app', a);
-      rows.push({ kind: 'app', id: 'app:' + a.folder, name: a.name, x: a, ...lt, off: a.result === 'errors' || lt.level === 'none', tiles, partners: pt.reached, missed: pt.missed,
-        hay: [a.name, a.folder !== a.name ? a.folder : '', word(lt.level), T('pk.type.' + (a.type || 'container')), pkWord(a), ...partnerHay(lt.level, pt.reached)] });
+      rows.push({ kind: 'app', id: 'app:' + a.folder, name: a.name, x: a, ...lt, off: a.result === 'errors' || lt.level === 'none', tiles,
+        hay: [a.name, a.folder !== a.name ? a.folder : '', word(lt.level), T('pk.type.' + (a.type || 'container')), pkWord(a), ...partnerHay(lt.level, lt.partners)] });
     });
   }
   return rows;
@@ -1665,14 +1553,19 @@ function protection() {
   // the apps: what their package in the backup place holds (the data itself is in their shares above)
   const pk = packages();
   if (v.groups.app && pk) {
-    const placeName = (state.settings || {}).dumps_share || '';
-    const placeTruth = levelTruth(placeLevel(kopiaOn), truth(), placeName, shareLast(placeName), placeName);
-    const placePt = placeTruth.level === 'none' ? { reached: [], missed: [] } : protPartnerTruth('share', { name: placeName });
-    const placeRow = { ...placeTruth, partners: placePt.reached, missed: placePt.missed };
+    const placeRow = rowProt('place', placeLevel(kopiaOn));
     head('bk-apps', T('pk.group') + ' ', protChip(placeRow), T('pk.group_hint', { path: pk.base + '/apps' }));
     if (pkUnset()) {
       const tr = el('tr', 'bk-pk-unset');
       const td = el('td', 'role', pk.from === 'packages' ? T('pk.found_new', { path: pk.base }) : T('pk.found_unset', { path: pk.base }));
+      td.colSpan = 5;
+      tr.appendChild(td);
+      body.appendChild(tr);
+    }
+    // 1.99.8 (F1): what his first backup here found and moved aside whole - Mr. Restori offers it
+    if ((pk.found_aside || []).length) {
+      const tr = el('tr', 'bk-pk-unset');
+      const td = el('td', 'role', T('pk.found_aside', { path: pk.found_aside.join(', ') }));
       td.colSpan = 5;
       tr.appendChild(td);
       body.appendChild(tr);
@@ -1685,6 +1578,8 @@ function protection() {
       tr.appendChild(name);
       const st = el('td');
       st.appendChild(pkChip(a));
+      // its own level beside the group's (the backup place's) when it differs: a folder of it holds less (1.99.8, F2)
+      if (r.level !== placeRow.level || r.why.join() !== placeRow.why.join()) { const c = protChip(r); if (c) st.append(' ', c); }
       // a partner the group's head (the backup place) doesn't name already: its own unit, or its folder in a share that goes
       const more = r.partners.filter((n) => !placeRow.partners.includes(n));
       if (more.length) st.append(' ', chip(T('prot.at_partner', { partners: more.join(', ') }), 'ok', T('prot.partner_hint', { partners: more.join(', ') })));
@@ -2634,9 +2529,10 @@ async function heldAccept() {
 
 /** Engine 2.87: the parts that aren't there and what isn't backed up because of them (agent backupPartsHeld()) - an older agent: none */
 const partsHeld = () => (state && Array.isArray(state.parts_held) ? state.parts_held : []);
-// a dataset locked or not mounted can be a copy the user leaves so: the way out is the button beside it (none for the backup place's own)
-const partText = (h) => [T('warn_code.part_' + h.why, { sources: h.sources.join(', ') || h.name, part: h.name }),
-  h.accept && (h.why === 'locked' || h.why === 'unmounted') ? T('parts.copy') : ''].filter(Boolean).join(' ');
+// a dataset locked or not mounted can be a copy the user leaves so, one with another on top (1.99.6) may be meant to be replaced by
+// it: the way out is the button beside it (none for the backup place's own)
+const partText = (h) => [T('warn_code.part_' + h.why, { sources: h.sources.join(', ') || h.name, part: h.name, ...(h.why === 'covered' ? { over: h.over || '?' } : {}) }),
+  h.accept && (h.why === 'locked' || h.why === 'unmounted') ? T('parts.copy') : h.accept && h.why === 'covered' ? T('parts.copy_covered') : ''].filter(Boolean).join(' ');
 /** The last good backup of what is held (agent: good [oldest, newest], null when one isn't known) - one date, or between two */
 const partLast = (h) => {
   if (!Array.isArray(h.good) || !(h.good[0] > 0)) return '';
@@ -2675,7 +2571,7 @@ async function partAccept(key) {
   if (!h) { render(); return; }
   const d = Office.dialog({
     title: T(h.why === 'new' ? 'parts.accept_title_new' : 'parts.accept_title', { name: h.name }),
-    body: el('p', '', T(key.startsWith('ds:') ? 'parts.accept_text_ds' : h.why === 'new' ? 'parts.accept_text_new' : 'parts.accept_text', { name: h.name, sources: h.sources.join(', ') || h.name })),
+    body: el('p', '', T(h.why === 'covered' ? 'parts.accept_text_covered' : key.startsWith('ds:') ? 'parts.accept_text_ds' : h.why === 'new' ? 'parts.accept_text_new' : 'parts.accept_text', { name: h.name, sources: h.sources.join(', ') || h.name })),
     buttons: [
       { text: Office.t('common.cancel') },
       { text: T('parts.accept_go'), kind: 'danger', act: async () => {
@@ -7456,8 +7352,9 @@ function letGoLines(j) {
     if (sn.unknown) out.push(['role', T('letgo.snaps_unknown', { n: Number(sn.unknown) })]);
   } else out.push(['', T('letgo.snaps_none')]);
   if (sn.held || sn.asleep) out.push(['role', T('letgo.snaps_kept', { n: (sn.held || 0) + (sn.asleep || 0) })]);
-  out.push(['role', T('letgo.not_others')], ['role', T('letgo.stays')], ['callout', T('letgo.remote')]);
-  if (j.schedule) out.push(['callout warn', T('letgo.schedule', { cron: j.schedule })]);
+  // (his schedule goes once he is let go — agent/lib/letgo.php — so no warning about new packages; his settings staying
+  // is his fire_note's, the copies staying the dialog's own line)
+  out.push(['role', T('letgo.not_others')], ['callout', T('letgo.remote')]);
   return out;
 }
 
@@ -8221,8 +8118,8 @@ if (globalThis.OFFICE_DESK_TESTS) {
     setupFilter,
     silentMinutes, runningCard, setupFits, setupFirstNew, setupFocus, setupTileData, setupTileList, setupNewCounts, setupSwitcher, SETUP_TILES, STEP_TILE,
     driftText, driftParams, messageText, orderText, scheduleSection, retentionTile, retentionCells, retentionView, retLocalText, retUnitName, retentionSection,
-    overviewTiles, retireOn, foreignSource, oldSourceWords, asleepChip, runHint, missedRun, waitingUnsure, vmUnset, tileNode, tileList, protRows, protView, protTileCounts, protPartners, protChip, protSum, vmLevel, viaText, historyRows, PROT_TILES, PROT_ID, TILES,
-    truth, levelTruth, heldPartly, kopiaTruth, protPartnerTruth, unitTry, shareLeftOut, setupDeriveItems, appNoSnap,
+    overviewTiles, retireOn, foreignSource, oldSourceWords, asleepChip, runHint, missedRun, waitingUnsure, vmUnset, tileNode, tileList, protRows, protView, protTileCounts, protChip, protSum, vmLevel, viaText, historyRows, PROT_TILES, PROT_ID, TILES,
+    truth, rowProt, shareLeftOut, setupDeriveItems, appNoSnap,
     setState: (s) => { state = s; },
     setupDraftFromPlan, setupNewLines, setupNewRows, setupChanges, setupSaved, waitingFolders, waitChoice, waitSet, levelOf, waitingText, appSharesText,
     placeLines, placeVerdict, placeOffsite, placeNotes, placeFitting, placeOfferLines, setupPlaceMade, setupDraftKeep, setupDerive, dset, setupEdits,

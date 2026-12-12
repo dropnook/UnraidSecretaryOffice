@@ -76,7 +76,8 @@ array_started || { job_missed "$1"; exit 0; }
 case "$1" in
     backup)
         # Ms. Moverelli's run going (agent/lib/nightorder.php): the office waits here until it is done and names the wait
-        # (UB_ORDER, the run's log); exit 3: nothing to start now. The office not answering: the backup starts as ever
+        # (UB_ORDER, the run's log); exit 3: nothing to start now (also: Mr. Backupsy isn't hired - a line left behind
+        # starts nothing). The office not answering: the backup starts as ever
         order=$(php "$DIR/agent/agent.php" job backup-order 2>/dev/null); rc=$?
         (( rc == 3 )) && exit 0
         [[ "$order" =~ ^[a-z_]+:[0-9]+$ ]] && export UB_ORDER="$order"

@@ -24,12 +24,15 @@ declare(strict_types=1);
  *     she brings it back when she is let go. He never switches it back on.
  *   - Mover Tuning: nothing (up to 1.60 he kept his list entered there; since he works only under Ms. Moverelli he
  *     never touches it).
- *   - His settings stay. What he switched off is noted in data/embycache/office-letgo.json: hired again, his page says
- *     once that the schedules stay off until switched on (jackLetGoNote(); seen → `shown`, also when a schedule is set).
+ *   - What he switched off is noted in data/embycache/office-letgo.json: hired again before the clearing away, his page
+ *     says once that the schedules stay off until switched on (jackLetGoNote(); seen → the note goes, also when a
+ *     schedule is set). The clearing away (agent/lib/letgo.php) takes it with his settings (1.99.7, the owner: everything
+ *     of his goes) — after his busy part read it (a release going).
  */
 
 const JACK_LETGO_NOTE  = 'office-letgo.json';
 const JACK_LETGO_JOBS  = ['embycache', 'gather'];
+const JACK_LETGO_RELEASE_MAX = 6 * 3600;     // a release not ended after this long (atd lost it, a reboot): the clearing goes on
 
 /**
  * Where the let-go reads and writes, and what it asks — the tests put stand-ins into $GLOBALS['jackLetGoHost']: cron (the
@@ -186,7 +189,8 @@ function jackLetGo(array $r): array
         $rel = jackLetGoRelease($h, $running);
     }
     // the note for his page when he is hired again — an earlier one not yet shown stays when nothing was on this time
-    if ($off || jackLetGoNote($h['dir']) === null) {
+    // (a release started is always noted: the clearing away waits for it — jackLetGoReleasePending())
+    if ($off || $rel !== null || jackLetGoNote($h['dir']) === null) {
         jackLetGoNoteWrite($h['dir'], ['time' => time(), 'at' => time(), 'was' => $was, 'off' => $off, 'left' => $left,
                                         'release' => $rel === null ? null : ['started' => $rel['started'], 'why' => $rel['error']['key'] ?? null], 'shown' => false]);
     }
@@ -224,6 +228,28 @@ function jackLetGoRelease(array $h, ?string $running): array
     }
 }
 
+/**
+ * His let-go's release handed to atd and not ended yet (the note says started, not done, within JACK_LETGO_RELEASE_MAX):
+ * the clearing away waits for it (agent/lib/letgo.php) — the release reads his settings and his list
+ */
+function jackLetGoReleasePending(?string $dir = null, ?int $now = null): bool
+{
+    $n = readJson(($dir ?? JACK_DATA) . '/' . JACK_LETGO_NOTE);
+    return ($n['release']['started'] ?? null) === true && empty($n['release']['done'])
+        && ($now ?? time()) - (int) ($n['time'] ?? 0) < JACK_LETGO_RELEASE_MAX;
+}
+
+/** The release (`job embycache release --letgo`) ended, however: the note says so — the clearing away may go on */
+function jackLetGoReleaseDone(?string $dir = null): void
+{
+    $file = ($dir ?? JACK_DATA) . '/' . JACK_LETGO_NOTE;
+    $n = readJson($file);
+    if (is_array($n) && is_array($n['release'] ?? null) && empty($n['release']['done'])) {
+        $n['release']['done'] = true;
+        jackLetGoNoteWrite($dir ?? JACK_DATA, $n);
+    }
+}
+
 function jackLetGoNoteWrite(string $dir, array $note): void
 {
     try {
@@ -250,14 +276,16 @@ function jackLetGoNote(?string $dir = null): ?array
                    'was' => array_combine($off, array_map(fn ($j) => is_string($was[$j] ?? null) ? $was[$j] : null, $off))] : null;
 }
 
-/** jack.letgo_seen — his page showed the note (or a schedule was set): it isn't said again */
+/**
+ * jack.letgo_seen — his page showed the note (or a schedule was set): it isn't said again, the note goes (1.99.7: the
+ * clearing away of a let-go desk leaves it for exactly this — agent/desks/jack.php's 'letgo' part)
+ */
 function jackLetGoSeen(?string $dir = null): array
 {
     $file = ($dir ?? JACK_DATA) . '/' . JACK_LETGO_NOTE;
-    $n = readJson($file);
-    if ($n && empty($n['shown'])) {
-        $n['shown'] = true;
-        writeAtomic($file, jsonEncode($n), 0600, 0, 0);
+    clearstatcache(true, $file);
+    if (is_file($file) && !is_link($file)) {
+        @unlink($file);
     }
     return ['ok' => true];
 }

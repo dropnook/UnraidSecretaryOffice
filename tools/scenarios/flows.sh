@@ -821,10 +821,11 @@ _of_versions() { printf '%s agent %s' "$(sed -n -E "s/^const OFFICE_VERSION = '(
 # a release's .plg installed (plg=<address or file>; the manager installs only another version, never an older one),
 # the synced tree into the plugin (worktree: plugin/dev-sync.sh, the coordinator's deploy), this tree built as a
 # release (tree: plugin/build.sh, plugin version <today>z, the package on the flash — nothing downloaded) — or from=<version>: the
-# whole way a user goes, from that older release to the one installed now: `plugin remove`, `plugin install` of
-# v<version>'s .plg (an older office starts on the newer one's data folder), then the release installed before
-# installed again (its .plg by its tag — an update from the older one). Waited for until a new agent is at work. The
-# last command is kept for INV-MIGRATE-IDEMPOTENT (it runs it a second time).
+# whole way a user goes, from that older release to the one installed now: `plugin remove` (since 1.99.7 it leaves
+# nothing of the office: the older office starts FRESH, and the update from it is a fresh office's — the office kept
+# first, put back by the undo: office_keep/office_back OF-UPDATE-FROM), `plugin install` of v<version>'s .plg, then the
+# release installed before installed again (its .plg by its tag — an update from the older one). Waited for until a new
+# agent is at work. The last command is kept for INV-MIGRATE-IDEMPOTENT (it runs it a second time).
 OFFICE_RELEASES=https://github.com/dropnook/UnraidSecretaryOffice/releases/download
 flow_of_update() {
     _fl_args "$@" || return 1
@@ -833,8 +834,11 @@ flow_of_update() {
     say "OF-UPDATE: before $(_of_versions)"
     if [[ -n ${FL[from]:-} ]]; then
         [[ ${FL[from]} =~ ^[0-9]+\.[0-9]+\.[0-9]+[a-z]?$ && $was =~ ^[0-9]+\.[0-9]+\.[0-9]+[a-z]?$ ]] || { say "OF-UPDATE: from=<version> and an installed release (now ${was:-?})"; return 1; }
+        office_keep OF-UPDATE-FROM || return 1
+        undo_push office_back OF-UPDATE-FROM
         agent_mark_restart
-        _of_run 'plugin remove unraid-secretary-office.plg' || return 1
+        touch "$KEEP/.wake-sent"            # the remove's sweep may wake a disk (CLAUDE.md: the owner's one click)
+        office_remove _of_run 'plugin remove unraid-secretary-office.plg' || return 1
         _of_run "plugin install $OFFICE_RELEASES/v${FL[from]}/unraid-secretary-office.plg" || { _of_run "plugin install $OFFICE_RELEASES/v$was/unraid-secretary-office.plg"; return 1; }
         agent_wait 300 || return 1
         say "OF-UPDATE: on the older release $(_of_versions)"
@@ -874,36 +878,98 @@ _of_run() {
 }
 
 # OF-REMOVE-REINSTALL [plg=]: the monthly release step 4 — `plugin remove`, then `plugin install` of the same .plg
-# (default: the installed one, copied aside first — the remove takes it from the flash)
+# (default: the installed one, copied aside first — the remove takes it from the flash). The remove since 1.99.7 leaves
+# nothing of the office (the .plg's remove, CLAUDE.md «Updates») — after it: no cron line and no waiting at job of the
+# office, no flash folder (the harness's own files put back: states-install.sh office_remove), nothing of the office's
+# in its data folder (its `known` names, read from the .plg), no uso-partner:/uso-ticket: line in root's authorized_keys
+# — and every backup package in the place and every snapshot still there. The install starts a FRESH office: no
+# schedule (the agent's watch line only), no settings, nobody hired. Then the office as it was before put back (kept by
+# office_keep OF-REMOVE-REINSTALL first, office_back after — the undo's too when the flow stops halfway) and its schedules
+# live again, so the scenario's checks look at the office of before. Notes (flows.jsonl): removed {left, partner_lines,
+# others (md5 of the other lines)}, reinstall {version, fresh}. The remove's sweep may wake a disk (the owner's one
+# click, CLAUDE.md): INV-NO-WAKE is told. An older .plg's remove (≤ 1.99.6 kept the flash and data folder) fails it: a
+# scenario installs this tree first (plugin_install <id> worktree).
+OF_KEYS=/boot/config/ssh/root/authorized_keys
 flow_of_remove_reinstall() {
     _fl_args "$@" || return 1
-    local plg=${FL[plg]:-} keep=$KEEP_STASH/OF-REMOVE-REINSTALL listing
-    mkdir -p "$keep"
+    local id=OF-REMOVE-REINSTALL plg=${FL[plg]:-} bad=() fresh=() x known left gone pl others rc pkg
+    office_keep "$id" || { say "$id: the office could not be kept"; return 1; }
+    undo_push office_back "$id"
     if [[ -z $plg ]]; then
-        [[ -f /boot/config/plugins/unraid-secretary-office.plg ]] || { say "OF-REMOVE-REINSTALL: no installed .plg"; return 1; }
+        [[ -f /boot/config/plugins/unraid-secretary-office.plg ]] || { say "$id: no installed .plg"; return 1; }
         plg=$KEEP/unraid-secretary-office.plg
         cp -p /boot/config/plugins/unraid-secretary-office.plg "$plg"
     fi
-    # the data folder as it was (names, sizes, times — the agent's own log and heartbeat files left out)
-    # the data folder's files by name (their contents move on: the agent rewrites its state all the time)
-    listing=$(find "$D" -path "$D/mailbox" -prune -o -type f -printf '%P\n' 2>/dev/null | LC_ALL=C sort)
-    printf '%s\n' "$listing" >"$KEEP/of-data-before.txt"
-    say "OF-REMOVE-REINSTALL: $(_of_versions), .plg $(basename "$plg")"
+    known=$(sed -n "s/^known='\(.*\)'\$/\1/p" /boot/config/plugins/unraid-secretary-office.plg | head -1)
+    # the .plg's package as it lies on the flash (this tree's build is nowhere else — _st_build_tree; a release's is
+    # downloaded again): the remove deletes the flash folder, it is laid there again before the install
+    pkg=$OFFICE_FLASH/unraid-secretary-office-$(sed -n 's/^<!ENTITY version *"\([^"]*\)">.*/\1/p' "$plg").txz
+    if [[ -f $pkg ]]; then cp -p "$pkg" "$KEEP/" || return 1; else pkg=; fi
+    _of_kept >"$KEEP/of-kept-before.txt"
+    say "$id: $(_of_versions), .plg $(basename "$plg"), $(grep -c . "$KEEP/of-kept-before.txt") backup files and snapshots"
     agent_mark_restart
-    _of_run 'plugin remove unraid-secretary-office.plg' || return 1
-    [[ ! -f $P/agent/agent.php ]] || say "OF-REMOVE-REINSTALL: $P is still there after the remove"
-    _of_run "plugin install $(printf %q "$plg")" || return 1
-    agent_wait 300 || return 1
-    [[ -f $OFFICE_CFG ]] || { say "OF-REMOVE-REINSTALL: the .cfg is gone"; return 1; }
-    ls "$OFFICE_FLASH"/*.cron >/dev/null 2>&1 || { say "OF-REMOVE-REINSTALL: no cron file after the reinstall"; return 1; }
-    find "$D" -path "$D/mailbox" -prune -o -type f -printf '%P\n' 2>/dev/null | LC_ALL=C sort >"$KEEP/of-data-after.txt"
-    local gone
-    gone=$(comm -23 "$KEEP/of-data-before.txt" "$KEEP/of-data-after.txt" | head -5)
-    _fl_note reinstall "$(jq -cn --arg v "$(_of_versions)" --arg g "$gone" '{version: $v, gone: $g}')"
-    rmdir "$keep" 2>/dev/null
-    [[ -z $gone ]] || { say "OF-REMOVE-REINSTALL: files of the data folder gone: ${gone//$'\n'/ }"; return 1; }
-    # its schedules live again: every line of its cron file in crond's (Unraid's update_cron, a moment after the install)
-    wait_for 120 "the office's cron lines in /etc/cron.d/root" _of_cron_live
+    touch "$KEEP/.wake-sent"            # the remove's sweep may wake a disk (CLAUDE.md: the owner's one click)
+    office_remove _of_run 'plugin remove unraid-secretary-office.plg'
+    rc=$?
+    ((rc == 0)) || { say "$id: the remove ended $rc"; return 1; }
+    # ---- nothing of the office left
+    [[ -f /var/log/plugins/unraid-secretary-office.plg || -e $P ]] && bad+=("still installed ($P)")
+    x=$(grep -c 'unraid-secretary-office' /etc/cron.d/root 2>/dev/null)
+    ((x == 0)) || bad+=("$x cron line(s) of the office in /etc/cron.d/root")
+    x=$(_st_office_atq | paste -sd' ' -)
+    [[ -z $x ]] || bad+=("at jobs of the office still queued: $x")
+    x=$(ls -A "$OFFICE_FLASH" 2>/dev/null | grep -vE "$ST_HARNESS_FILES" | grep -vx icons | paste -sd' ' -)
+    [[ -z $x ]] || bad+=("the flash folder still holds: ${x:0:160}")
+    [[ -z $(_st_harness_names) ]] && bad+=("the harness's own flash files are not back")
+    if [[ -e $D ]]; then
+        left=$(ls -A "$D" 2>/dev/null)
+        if [[ -z $known ]]; then bad+=("the data folder is still there and the .plg names no known= (an older remove?)")
+        else
+            x=$(grep -E -- "$known" <<<"$left" | paste -sd' ' -)
+            [[ -z $x ]] || bad+=("the office's own in its data folder: ${x:0:160}")
+            x=$(grep -vE -- "$known" <<<"$left" | grep . | paste -sd' ' -)
+            [[ -n $x ]] && say "$id: not the office's, so kept in the data folder: ${x:0:160}"
+        fi
+    fi
+    pl=$(grep -cE '(^|[[:space:]])uso-(partner|ticket):[0-9a-f]{8}[[:space:]]*$' "$OF_KEYS" 2>/dev/null)
+    others=$(grep -v ' uso-partner:\| uso-ticket:' "$OF_KEYS" 2>/dev/null | md5sum | cut -c1-32)
+    ((pl == 0)) || bad+=("$pl partner line(s) still in $OF_KEYS")
+    _of_kept >"$KEEP/of-kept-after.txt"
+    gone=$(comm -23 "$KEEP/of-kept-before.txt" "$KEEP/of-kept-after.txt")
+    [[ -z $gone ]] || bad+=("$(grep -c . <<<"$gone") backup file(s) or snapshot(s) gone: $(head -3 <<<"$gone" | paste -sd' ' -)")
+    _fl_note removed "$(jq -cn --arg l "${bad[*]-}" --argjson p "${pl:-0}" --arg o "$others" '{left: $l, partner_lines: $p, others: $o}')"
+    ((${#bad[@]})) && say "$id: after the remove — ${bad[*]}" || say "$id: nothing of the office left after the remove; every backup file and snapshot still there"
+    # ---- installed anew: a fresh office
+    if [[ -n $pkg ]]; then mkdir -p "$OFFICE_FLASH" && cp -p "$KEEP/${pkg##*/}" "$pkg" || return 1; fi
+    _of_run "plugin install $(printf %q "$plg")" || { say "$id: the install failed"; return 1; }
+    agent_wait 300 || { say "$id: no agent at work after the install"; return 1; }
+    [[ -f $OFFICE_CFG ]] || fresh+=("no .cfg")
+    x=$(grep -h 'job\.sh' "$OFFICE_FLASH"/*.cron /etc/cron.d/root 2>/dev/null | grep -v '^#' | grep 'unraid-secretary-office' | grep -v 'job\.sh watch' | head -2)
+    [[ -z $x ]] || fresh+=("a schedule: ${x//$'\n'/ | }")
+    for x in "$UB/settings.ini" "$D/moverelli/smart_mover.ini" "$D/partner/pairs.json"; do [[ -e $x ]] && fresh+=("${x#"$D"/} is there"); done
+    x=$(jq -r '(.hired // {}) | keys | join(" ")' "$D/office/staff.json" 2>/dev/null)
+    [[ -z $x ]] || fresh+=("hired: $x")
+    _fl_note reinstall "$(jq -cn --arg v "$(_of_versions)" --arg f "${fresh[*]-}" '{version: $v, fresh: $f}')"
+    ((${#fresh[@]})) && bad+=("not a fresh office: ${fresh[*]}") || say "$id: a fresh office at work: $(_of_versions), no schedule, no settings, nobody hired"
+    # ---- the office as it was
+    office_back "$id" || { say "$id: the office could not be put back"; return 1; }
+    wait_for 120 "the office's cron lines in /etc/cron.d/root" _of_cron_live || bad+=("the put-back office's schedules not live")
+    ((${#bad[@]} == 0)) || { say "$id: ${bad[*]}"; return 1; }
+}
+# _of_kept: what a remove must leave — the backup place's files (unless a disk it may use sleeps) and every snapshot
+# (ZFS; btrfs snapshots on bases awake), one a line, sorted
+_of_kept() {
+    local b
+    {
+        [[ -n $PLACE && -d $PLACE ]] && ! share_asleep "$(basename "$(dirname "$PLACE")")" \
+            && find "$PLACE" -type f -printf 'place %P\n' 2>/dev/null
+        command -v zfs >/dev/null && zfs list -H -t snapshot -o name 2>/dev/null | sed 's/^/zfs /'
+        for b in $(bases); do
+            base_asleep "$b" && continue
+            [[ $(findmnt -rn -o FSTYPE "/mnt/$b" 2>/dev/null) == btrfs ]] || continue
+            btrfs subvolume list -s "/mnt/$b" 2>/dev/null | awk -v b="$b" '{print "btrfs " b " " $NF}'
+        done
+    } | LC_ALL=C sort
 }
 _of_cron_live() {
     local line

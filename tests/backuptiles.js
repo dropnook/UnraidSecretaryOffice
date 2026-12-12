@@ -59,8 +59,14 @@ const app = (name, files, more) => ({ name, folder: name, type: 'template', resu
   files: files.map((what) => ({ what, path: `${name}/${what}`, bytes: 10, run: 'r1', time: NOW - 3600 })), ...more });
 const run = (started, more) => ({ run: 'r' + started, started, finished: started + 14, result: 'ok', message: '', errors: 0, warnings: 0, downtime: 65,
   packages: null, kopia: [{ name: 'appdata', ok: true, seconds: 5 }], kopia_skipped: [], kopia_asleep: [], asleep: null, log: 'run.log', ...more });
+// a row's protection as the agent sends it (1.99.8, F2: backupProtectionRows() — tests/run.php testBackupProtectionRows reckons
+// it); a row the state names none of: its level as set (an older agent)
+const P = (level, more) => ({ level, set: level, why: [], since: null, partners: [], missed: [], ...more });
 const base = () => ({
   found: true, compatible: true, running: false,
+  // the backup place (media) goes to Vault: media, its packages and its flash … what the agent says of them
+  protection: { 'share:media': P('local', { partners: ['Vault'] }), place: P('local', { partners: ['Vault'] }), 'app:immich': P('local', { partners: ['Vault'] }),
+    'app:nextcloud': P('local', { partners: ['Vault'] }), 'app:emby': P('offsite', { partners: ['Vault'] }) },
   settings: { kopia_enabled: true, dumps: [{ container: 'immich_postgres', type: 'postgres' }], nextcloud: [], flash: 'snapshot', dumps_share: 'media',
     zfs_retention: '7 4 6', kopia_keep: {} },
   shares: [share('appdata', 'kopia'), share('Écoles', 'snapshot', { locations: ['hazel'] }), share('media', 'snapshot'), share('system', 'off'),
@@ -299,34 +305,33 @@ same('history: a word fits its rows only', h.filter((x) => Office.fits(W('warnin
 }
 
 // ---------------------------------------------------------------- 2026-10-23: a unit at a partner says so (the owner: a VM that goes to
-// Nostromo with domains read «only local» on the overview) - its share's partner, its own, the backup place for the packages
+// Nostromo with domains read «only local» on the overview) — which partner holds a row is the agent's word (1.99.8, F2:
+// backupProtectionRows(); tests/run.php testBackupTruthProtection T05/T06 and testBackupProtectionRows reckon it)
 {
   const s = base();
   s.shares.push(share('domains', 'snapshot'), share('docs', 'off'));
   s.vms = [vm('inshare', { own: [] }), vm('ownds'), vm('ownsent', { name: 'ownsent' }), vm('elsewhere', { own: [], share: 'isos' })];
-  s.partners = [{ id: 'p1', name: 'Vault', units: ['place', 'share:domains', 'share:docs', 'vm:ownsent'], current: null,
-    unit_last: { place: { ok: true }, 'share:domains': { ok: true }, 'share:docs': { ok: true }, 'vm:ownsent': { ok: true } }, last: null },
-    { id: 'p2', name: 'Gone', units: ['share:appdata'], ended: true, current: null, last: null }];
   s.packages = { found: true, base: '/mnt/maple/media/backup', apps: [app('web', ['template']), app('db', ['template'], { dirs: ['appdata/db'] })], vms: [] };
+  s.protection = { 'share:domains': P('local', { partners: ['Vault'] }), 'share:media': P('local', { partners: ['Vault'] }), 'share:appdata': P('offsite'), 'share:docs': P('none'),
+    'vm:inshare': P('local', { partners: ['Vault'] }), 'vm:ownds': P('local', { missed: [{ name: 'Vault', why: 'never', code: '' }] }), 'vm:ownsent': P('local', { partners: ['Vault'] }),
+    'vm:elsewhere': P('local'), place: P('local', { partners: ['Vault'] }), 'app:web': P('local', { partners: ['Vault'] }), 'app:db': P('local', { partners: ['Vault'] }) };
   B.setState(s);
   const rows = B.protRows();
   const by = (kind, name) => rows.find((r) => r.kind === kind && r.name === name);
-  same('travel: a share at a partner, the backup place\'s share by its place unit, an ended pair never, a share at «off» not protected (no partner word)',
-    [by('share', 'domains').partners, by('share', 'media').partners, by('share', 'appdata').partners, B.protChip(by('share', 'docs')) && by('share', 'docs').level],
-    [['Vault'], ['Vault'], [], 'none']);
-  same('travel: a VM in its share\'s dataset goes with the share; one in a dataset of its own only as its own unit; another share\'s VM not',
-    ['inshare', 'ownds', 'ownsent', 'elsewhere'].map((n) => by('vm', n).partners), [['Vault'], [], ['Vault'], []]);
-  same('travel: the packages lie in the backup place - every app at its partner', [by('app', 'web').partners, by('app', 'db').partners], [['Vault'], ['Vault']]);
+  same('travel: the rows carry the partners the agent names — shares, VMs, apps; one it calls missed has none; a share at «off» not protected (no partner word)',
+    [by('share', 'domains').partners, by('share', 'media').partners, by('share', 'appdata').partners, B.protChip(by('share', 'docs')) && by('share', 'docs').level,
+      ['inshare', 'ownds', 'ownsent', 'elsewhere'].map((n) => by('vm', n).partners), by('vm', 'ownds').missed.map((m) => m.why), [by('app', 'web').partners, by('app', 'db').partners]],
+    [['Vault'], ['Vault'], [], 'none', [['Vault'], [], ['Vault'], []], ['never'], [['Vault'], ['Vault']]]);
   const c = B.protChip(by('vm', 'inshare'));
   same('travel: the chip says «local + partner» (offsite: «… + offsite»), green, the partner named in its tip; the bar finds the word and the name',
     [c.text, c.note.partners, B.protChip(by('share', 'appdata')).text, by('vm', 'inshare').hay.includes('setup.level.partner') && by('vm', 'inshare').hay.includes('Vault')],
     ['protect.partner', ['Vault'], 'protect.offsite', true]);
-  s.shares = s.shares.map((x) => (x.name === 'domains' ? { ...x, mode: 'kopia', last: { ok: true, good: NOW - 3600 } } : x));
-  s.vms = s.vms.map((x) => (x.share === 'domains' ? { ...x, share_mode: 'kopia' } : x));
+  s.protection['vm:inshare'] = P('offsite', { partners: ['Vault'] });
   B.setState(s);
   same('travel: … its share offsite too: «local + partner + offsite»', B.protChip(B.protRows().find((r) => r.name === 'inshare')).text, 'protect.partner_offsite');
-  // a VM only local in a share at Kopia (its folder in kopia_ignore): «only local», never «offsite»
-  const vs = { ...s, shares: s.shares.map((x) => (x.name === 'domains' ? { ...x, ignores: ['/left/'] } : x)), partners: [],
+  // a VM only local in a share at Kopia (its folder in kopia_ignore): «only local», never «offsite» — the level as set (vmLevel),
+  // the row's level the agent's (an older agent: the level as set)
+  const vs = { ...s, shares: s.shares.map((x) => (x.name === 'domains' ? { ...x, ignores: ['/left/'] } : x)), partners: [], protection: undefined,
     vms: [vm('left', { own: [], share_mode: 'kopia', disks: [{ source: '/mnt/user/domains/left/vdisk1.img' }] }), vm('in', { own: [], share_mode: 'kopia', disks: [{ source: '/mnt/user/domains/in/vdisk1.img' }] })] };
   B.setState(vs);
   same('travel: a VM left out of its share\'s Kopia source is only local; one inside it offsite; no partner - the line as before',
@@ -334,21 +339,24 @@ same('history: a word fits its rows only', h.filter((x) => Office.fits(W('warnin
 }
 
 // ---------------------------------------------------------------- INV-TRUTH (the truth review 2026-10, P2): a row says what the
-// results show, never more than settings.ini — state files → the label
+// results show, never more than settings.ini — since 1.99.8 (F2) the agent works each row out (backupProtectionRows(), the
+// same as every desk: tests/run.php testBackupTruthProtection, testBackupProtectionRows); the page draws it, and its own
+// tiles and bubble go by the state as before
 {
   const rowOf = (rows, kind, name) => rows.find((r) => r.kind === kind && r.name === name);
-  // T02: the repository suddenly empty (kopia_held) — no row offsite, the Kopia and flash tiles alert, the bubble never «saved offsite»
+  // T02: the repository suddenly empty (kopia_held) — the agent's rows say «held», the Kopia and flash tiles alert, the bubble never «saved offsite»
   let s = base();
   s.kopia_held = { repo: 'r1', identity: 'root@tower', before: 48, now: 0, when: NOW - 600, time: NOW - 600, gone: false };
   s.status = null;
   s.history = [run(NOW - 3600), run(NOW - 90000)];
+  s.protection = { ...s.protection, 'share:appdata': P('local', { set: 'offsite', why: ['kopia_held'] }) };
   B.setState(s);
   let rows = B.protRows();
   tiles = B.overviewTiles();
-  same('truth T02: held — no row offsite; appdata only local with «held» beside it; the Kopia tile alerts and says so first; the flash tile alerts',
-    [rows.filter((r) => r.level === 'offsite').length, rowOf(rows, 'share', 'appdata').level, rowOf(rows, 'share', 'appdata').why,
+  same('truth T02: held — appdata only local with «held» beside it (the agent\'s); the Kopia tile alerts and says so first; the flash tile alerts',
+    [rowOf(rows, 'share', 'appdata').level, rowOf(rows, 'share', 'appdata').set, rowOf(rows, 'share', 'appdata').why,
       byKeyOf(tiles, 'targets').alert, byKeyOf(tiles, 'targets').sub[0].startsWith('stat.kopia_held'), byKeyOf(tiles, 'flash').alert, byKeyOf(tiles, 'flash').sub],
-    [0, 'local', ['kopia_held'], true, true, true, ['stat.kopia_held']]);
+    ['local', 'offsite', ['kopia_held'], true, true, true, ['stat.kopia_held']]);
   same('truth T02: held — the bubble says the last backup went, never «… saved offsite», and says the copy is empty',
     [B.bubbleText().some((x) => x.startsWith('bubble.last_ok_kopia')), B.bubbleText().some((x) => x.startsWith('bubble.last_ok ')), B.bubbleText().includes('bubble.kopia_held')],
     [false, true, true]);
@@ -357,37 +365,33 @@ same('history: a word fits its rows only', h.filter((x) => Office.fits(W('warnin
   s.kopia_writes = { state: 'stuck', since: NOW - 7200, by: 'server', storage: 's3', time: NOW };
   s.status = null;
   s.history = [run(NOW - 3600), run(NOW - 90000)];
+  s.protection = { ...s.protection, 'share:appdata': P('offsite', { why: ['kopia_stuck'], since: NOW - 7200 }) };
   B.setState(s);
   rows = B.protRows();
   tiles = B.overviewTiles();
   same('truth T10: stuck — appdata offsite with «takes nothing since» beside it (never green alone); the Kopia tile alerts',
-    [rowOf(rows, 'share', 'appdata').level, rowOf(rows, 'share', 'appdata').why, rowOf(rows, 'share', 'appdata').since, byKeyOf(tiles, 'targets').alert,
-      byKeyOf(tiles, 'targets').sub[0].startsWith('stat.kopia_stuck'), B.bubbleText().some((x) => x.startsWith('bubble.last_ok_kopia'))],
-    ['offsite', ['kopia_stuck'], NOW - 7200, true, true, false]);
+    [rowOf(rows, 'share', 'appdata').level, rowOf(rows, 'share', 'appdata').why, rowOf(rows, 'share', 'appdata').since, B.protChip(rowOf(rows, 'share', 'appdata')).note.since,
+      byKeyOf(tiles, 'targets').alert, byKeyOf(tiles, 'targets').sub[0].startsWith('stat.kopia_stuck'), B.bubbleText().some((x) => x.startsWith('bubble.last_ok_kopia'))],
+    ['offsite', ['kopia_stuck'], NOW - 7200, NOW - 7200, true, true, false]);
   // T09: set offsite, Kopia never made a copy — only local, «no copy yet»
   s = base();
-  s.shares = s.shares.map((x) => (x.name === 'appdata' ? { ...x, last: null } : x));
+  s.protection = { ...s.protection, 'share:appdata': P('local', { set: 'offsite', why: ['kopia_never'] }) };
   B.setState(s);
   rows = B.protRows();
-  same('truth T09: no copy yet — appdata only local, «set: offsite — no copy yet»; still in the Kopia tile\'s filter',
+  same('truth T09: no copy yet — appdata only local, «set: offsite — no copy yet»; still in the Kopia tile\'s filter (it goes there as set)',
     [rowOf(rows, 'share', 'appdata').level, rowOf(rows, 'share', 'appdata').set, rowOf(rows, 'share', 'appdata').why, rowOf(rows, 'share', 'appdata').tiles.includes('kopia')],
     ['local', 'offsite', ['kopia_never'], true]);
   same('truth T09: … the protection tile is not «all protected» while a row is less than set',
     [B.overviewTiles().find((t) => t.key === 'prot').value.startsWith('stat.prot_ok')], [false]);
   // T05: the partner skipped (or never received) a unit — no «local + partner», the partner named as missed, counted only local
   s = base();
-  s.partners = [{ id: 'p1', name: 'Vault', units: ['place', 'share:Écoles'], current: null,
-    last: { sent: 1, time: NOW - 600, units: [], skipped: [{ unit: 'place', why: 'asleep' }], failed: [] } }];
+  s.protection = { ...s.protection, 'share:media': P('local', { missed: [{ name: 'Vault', why: 'skipped', code: 'asleep' }] }),
+    'share:Écoles': P('local', { missed: [{ name: 'Vault', why: 'never', code: '' }] }), place: P('local'), 'app:immich': P('local'), 'app:nextcloud': P('local'), 'app:emby': P('offsite') };
   B.setState(s);
   rows = B.protRows();
   same('truth T05: skipped at the partner — media (the backup place) only local, Vault missed «skipped»; Écoles never sent — missed «never»; the sum counts no partner',
     [rowOf(rows, 'share', 'media').partners, rowOf(rows, 'share', 'media').missed, rowOf(rows, 'share', 'Écoles').missed, B.protSum(rows).startsWith('protection_sum ')],
     [[], [{ name: 'Vault', why: 'skipped', code: 'asleep' }], [{ name: 'Vault', why: 'never', code: '' }], true]);
-  s.partners[0].unit_last = { place: { ok: false, why: 'failed', code: 'partner_refused' }, 'share:Écoles': { ok: true } };
-  B.setState(s);
-  rows = B.protRows();
-  same('truth T05: the agent\'s unit_last (the whole history) decides over the last run: Écoles received earlier, the place failed',
-    [rowOf(rows, 'share', 'Écoles').partners, rowOf(rows, 'share', 'media').missed.map((m) => m.why)], [['Vault'], ['failed']]);
   // T07: a new share (drift share_new) is a row, not backed up; the protection tile never «all protected»
   s = base();
   s.shares = s.shares.filter((x) => x.name !== 'system');
@@ -404,26 +408,37 @@ same('history: a word fits its rows only', h.filter((x) => Office.fits(W('warnin
   same('truth T07: the agent\'s truth decides (a share it no longer calls new: no row)', B.protRows().some((r) => r.name === 'photos'), false);
   // T08: a share whose file system takes no snapshot — «local» holds nothing: not backed up, its reason beside it
   s = base();
-  s.truth = { runs: 2, no_snaps: ['Écoles'], new: [] };
+  s.protection = { ...s.protection, 'share:Écoles': P('none', { set: 'local', why: ['no_snaps'] }) };
   B.setState(s);
   rows = B.protRows();
   same('truth T08: no snapshot possible — Écoles at «snapshot» is not backed up («no snapshot possible»), counted unprotected',
     [rowOf(rows, 'share', 'Écoles').level, rowOf(rows, 'share', 'Écoles').set, rowOf(rows, 'share', 'Écoles').why, rowOf(rows, 'share', 'Écoles').off],
     ['none', 'local', ['no_snaps'], true]);
-  s.truth = undefined;
-  s.drift = { time: NOW - 60, items: [{ level: 'warn', code: 'share_snapshot_no_fs', params: { name: 'Écoles' } }], policies: null };
+  // an older agent's state (no rows of its): each row at its level as set, nothing said beside it — never «not backed up» unasked
+  s.protection = undefined;
   B.setState(s);
-  same('truth T08: an older agent — the engine\'s drift share_snapshot_no_fs says it', rowOf(B.protRows(), 'share', 'Écoles').level, 'none');
+  same('truth: an older agent — the level as set, no reason', [rowOf(B.protRows(), 'share', 'Écoles').level, rowOf(B.protRows(), 'share', 'Écoles').why], ['local', []]);
   // no backup run yet: nothing is protected, whatever is set
   s = base();
   s.history = [];
   s.truth = { runs: 0, no_snaps: [], new: [] };
+  s.protection = Object.fromEntries([...B.protRows().map((r) => [r.kind === 'share' ? (r.x.flash ? 'flash' : 'share:' + r.name) : r.id.startsWith('app:') ? r.id : 'vm:' + r.name,
+    P('none', { set: r.set, why: r.set === 'none' ? [] : ['no_run'] })]), ['place', P('none', { set: 'local', why: ['no_run'] })]]);
   B.setState(s);
-  same('truth: before the first backup no row is protected (each says «no backup yet»)',
+  same('truth: before the first backup no row is protected (each says «no backup yet»: the agent\'s)',
     [B.protRows().filter((r) => r.level !== 'none').length, rowOf(B.protRows(), 'share', 'appdata').why], [0, ['no_run']]);
   // T21: the section's line is the tile's line (both protSum(protRows()))
   B.setState(base());
   same('truth T21: the protection tile\'s line is protSum of the rows', B.overviewTiles().find((t) => t.key === 'prot').sub, [B.protSum(B.protRows())]);
+  // 1.99.8 (F2): an app whose folder no snapshot can hold — the agent's word (none, not_held) on this page too, its own label beside
+  // the backup place's in its row
+  s = base();
+  s.protection = { ...s.protection, 'app:immich': P('none', { set: 'local', why: ['not_held'] }) };
+  B.setState(s);
+  rows = B.protRows();
+  same('F2: an app the agent calls «not backed up» (its folder a btrfs subvolume) is that here too — counted unprotected, never «offsite / not all of it»',
+    [rowOf(rows, 'app', 'immich').level, rowOf(rows, 'app', 'immich').why, rowOf(rows, 'app', 'immich').off, B.protChip(rowOf(rows, 'app', 'immich')).text],
+    ['none', ['not_held'], true, 'protect.none']);
 }
 
 // ---------------------------------------------------------------- the truth review's rest (T22–T27, B12, B14, S9): what the

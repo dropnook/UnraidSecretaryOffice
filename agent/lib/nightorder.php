@@ -45,6 +45,7 @@ function nightOrderHost(?array $h = null): array
         'waitdir'       => RUN_DIR,
         'night_running' => fn (): bool => nightRunning($dir),
         'settings'      => fn (): bool => is_file("$data/settings.ini"),
+        'hired'         => fn (): bool => deskHired('backup'),
         'backup_holds'  => fn (): bool => nightOrderBackupHolds($data, $shares),
         'backup_cron'   => fn (): ?string => officeJobSchedule('backup', $cron)['custom'],
         'backup_locked' => fn (): bool => (backupLockHolder($data)['holder'] ?? '') === 'backup',
@@ -103,10 +104,16 @@ function nightOrderTie(array $h): int
  * engine's word («waited_night:1260»; nothing when it didn't wait). Exit 0: start the backup; 3: not now (the array
  * stopped, or another scheduled start waits already — its wait lock RUN_DIR/backup-wait.lock). Without the engine's
  * settings.ini nothing waits: the engine (2.82, --scheduled) starts no run then and only counts its «skipped» line.
+ * Mr. Backupsy let go (or never hired): 3 — his schedule's line left behind starts nothing, one line in the office's log,
+ * nothing in his history, no notification (his let-go keeps settings.ini and the schedule: hired again, his plan is there).
  */
 function nightOrderBackupJob(?array $h = null): int
 {
     $h = nightOrderHost($h);
+    if (!($h['hired'])()) {
+        logLine("Backup on schedule: not started — Mr. Backupsy isn't hired (a schedule left behind does nothing)");
+        return 3;
+    }
     if (!($h['settings'])()) {
         return 0;
     }

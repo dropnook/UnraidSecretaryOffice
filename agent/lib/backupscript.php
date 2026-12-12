@@ -812,6 +812,20 @@ function backupProtectionInfo(string $path, ?array $settings = null, ?array $app
     }
     $at = [];
     $set = backupProtectionSet($path, $depth, $settings, $appShares, $at);
+    return backupProtectionTruth($set, $at, $settings, $truth);
+}
+
+/**
+ * A level as set (backupProtectionSet(), or a row's own as backupProtectionRows() works it out), lowered to what the
+ * engine's results show — the one place for it (office 1.99.8, the audit's F2: Mr. Backupsy's page reckoned it a second
+ * time in its JS, and the two had drifted apart). $at as backupProtectionSet() leaves it (share, rel, source, archive);
+ * $row: app:<name> | vm:<name> — its own part may be the one held (parts-held.json's rows name it). The shape of
+ * backupProtectionInfo() - with the extra targets (2.0.0), raised here too: one place for every row.
+ *
+ * @return array{level: ?string, set: ?string, why: list<string>, since: ?int, partners: list<string>, missed: list<array{name: string, why: string, code: string}>, targets: list<array{id: string, name: string, level: string, ok: bool}>}
+ */
+function backupProtectionTruth(?string $set, array $at, array $settings, ?array $truth, ?string $row = null): array
+{
     $out = ['level' => $set, 'set' => $set, 'why' => [], 'since' => null, 'partners' => [], 'missed' => [], 'targets' => []];
     if ($set === null || $set === 'none') {
         return $out;
@@ -841,19 +855,24 @@ function backupProtectionInfo(string $path, ?array $settings = null, ?array $app
     $out['level'] = $local ? 'local' : 'none';
     if ($set === 'offsite' && $truth['runs']) {
         $k = backupKopiaTruth($truth, $at['source'] ?? null);
-        if ($k['why'] !== null) {
-            $out['why'][] = $k['why'];
-        }
-        $out['since'] = $k['since'];
-        if ($k['offsite']) {
-            $out['level'] = backupMainProtLevel($truth['kopia']);       // «main» in a folder on a USB disk: «USB disk» (S1)
+        if (isset($truth['archive_out'][$at['archive'] ?? ''])) {
+            $out['why'][] = 'archive_out';      // engine 2.87.2: a rule Kopia reads for the place leaves the archive out
+        } else {
+            if ($k['why'] !== null) {
+                $out['why'][] = $k['why'];
+            }
+            $out['since'] = $k['since'];
+            if ($k['offsite']) {
+                $out['level'] = backupMainProtLevel($truth['kopia']);       // «main» in a folder on a USB disk: «USB disk» (S1)
+            }
         }
     }
     // 2.0.0: the extra targets (targets.ini) - what ARRIVED at each, its level by what the target is (backupTargetLevel()):
     // a good copy on a USB disk makes it «USB disk», one in S3 or another computer's share «offsite» (results, not settings)
     // S5: a copy older than the newest run's start (that run should have written it: the disk unplugged, the tries
     // failed) still counts, but says so - «last copy on the backup target from …», the chip then never green
-    $src = $at['source'] ?? null;
+    // the sources that hold it: its own or its share's ($at source), and what else may ($at also: a VM's own source while «main» is off)
+    $srcs = array_values(array_filter(array_merge([$at['source'] ?? null], (array) ($at['also'] ?? [])), 'is_string'));
     $rank = ['none' => 0, 'local' => 1, 'usb' => 2, 'offsite' => 3];
     $lastStart = (int) ($truth['last_start'] ?? 0);
     $old = null;
@@ -861,12 +880,15 @@ function backupProtectionInfo(string $path, ?array $settings = null, ?array $app
         if (!is_array($tg) || !isset($rank[$tg['level'] ?? ''])) {
             continue;
         }
-        $ok = $truth['runs'] && $src !== null && isset($tg['good'][$src]);
+        $when = 0;
+        foreach ($truth['runs'] ? $srcs : [] as $src) {
+            $when = max($when, (int) ($tg['good'][$src] ?? 0));
+        }
+        $ok = $when > 0;
         $out['targets'][] = ['id' => (string) $id, 'name' => (string) ($tg['name'] ?? $id), 'level' => $tg['level'], 'ok' => $ok];
         if (!$ok) {
             continue;
         }
-        $when = (int) $tg['good'][$src];
         if ($lastStart > 0 && $when < $lastStart) {
             if ($old === null || $rank[$tg['level']] > $rank[$old['level']] || ($tg['level'] === $old['level'] && $when > $old['when'])) {
                 $old = ['level' => $tg['level'], 'when' => $when];
@@ -889,7 +911,7 @@ function backupProtectionInfo(string $path, ?array $settings = null, ?array $app
         $out['since'] = null;
         $out['missed'] = [];
     } elseif ($share !== null && $out['level'] !== 'none') {
-        if (isset($truth['parts']["share:$share"]) || isset($truth['parts'][$at['source'] ?? ''])) {
+        if (isset($truth['parts']["share:$share"]) || isset($truth['parts'][$at['source'] ?? '']) || ($row !== null && isset($truth['parts'][$row]))) {
             $out['why'][] = 'part_missing';
         }
         if ($held !== null) {
@@ -934,11 +956,11 @@ function backupUnheldNames(array $unheld): string
 /**
  * The parts of sources the engine misses and holds them for (2.87, state/parts-held.json, backup/lib/parts.sh) — a locked or
  * unmounted dataset, a pool or disk that is away — in exactly its shape: `key` («that's intended», backup.sh
- * --part-accept), `why` gone | new | unreadable | locked | unmounted, `name` the pool, disk or dataset, `accept` whether the click
+ * --part-accept), `why` gone | new | unreadable | locked | unmounted | covered (1.99.6: another dataset on top of it), `name` the pool, disk or dataset, `accept` whether the click
  * is offered (never for the backup place's own dataset), `sources` the names of what isn't backed up, `rows` the same as
- * share:<s> | app:<n> | vm:<n>.
+ * share:<s> | app:<n> | vm:<n>; `over` (1.99.6, why covered) the dataset mounted on top, else null.
  *
- * @return list<array{key: string, why: string, name: string, accept: bool, sources: list<string>, rows: list<string>, time: int}>
+ * @return list<array{key: string, why: string, name: string, accept: bool, sources: list<string>, rows: list<string>, time: int, over: ?string}>
  */
 function backupPartsHeld(?string $file = null): array
 {
@@ -951,9 +973,10 @@ function backupPartsHeld(?string $file = null): array
     $out = [];
     foreach (array_slice($j['held'], 0, 100) as $h) {
         if (is_array($h) && is_string($h['key'] ?? null) && preg_match(BACKUP_PART_KEY, $h['key'])
-            && in_array($h['why'] ?? null, ['gone', 'new', 'unreadable', 'locked', 'unmounted'], true) && $names([$h['name'] ?? null])) {
+            && in_array($h['why'] ?? null, ['gone', 'new', 'unreadable', 'locked', 'unmounted', 'covered'], true) && $names([$h['name'] ?? null])) {
             $out[] = ['key' => $h['key'], 'why' => $h['why'], 'name' => $h['name'], 'accept' => ($h['accept'] ?? null) === true,
-                      'sources' => $names($h['sources'] ?? null), 'rows' => $names($h['rows'] ?? null), 'time' => $j['time']];
+                      'sources' => $names($h['sources'] ?? null), 'rows' => $names($h['rows'] ?? null), 'time' => $j['time'],
+                      'over' => $names([$h['over'] ?? null])[0] ?? null];      // 1.99.6: the dataset mounted on top (why covered)
         }
     }
     return $out;
@@ -992,6 +1015,173 @@ function backupProtectionNote(array $info): ?array
 }
 
 /**
+ * An app's package (its dumps and database copies with it) as kept: protected like the backup place's share — or, with
+ * the app's own Kopia source ($own, app:<name>), offsite only once Kopia made a copy of it (the truth review T09). One
+ * place for Mr. Restori's package label and Mr. Backupsy's app rows (backupProtectionRows()). $truth for the tests.
+ *
+ * @return array{level: ?string, set: ?string, why: list<string>, since: ?int, partners: list<string>, missed: list<array{name: string, why: string, code: string}>}
+ */
+function backupPackageProtectionInfo(string $path, ?string $own, ?array $settings = null, ?array $truth = null, ?array $appShares = null): array
+{
+    $info = backupProtectionInfo($path, $settings, $appShares, $truth);
+    if ($own === null || $info['set'] === null) {
+        return $info;
+    }
+    $truth ??= $settings === null ? backupTruth() : null;
+    $info['set'] = 'offsite';
+    $info['why'] = array_values(array_filter($info['why'], fn ($w) => !str_starts_with($w, 'kopia_')));
+    $tgOld = in_array('target_old', $info['why'], true) ? $info['since'] : null;       // 2.0.0: an extra target's older copy keeps its date
+    $info['since'] = $tgOld;
+    if ($truth === null || !$truth['runs']) {
+        $info['level'] = $truth === null ? 'offsite' : $info['level'];
+        return $info;
+    }
+    $k = backupKopiaTruth($truth, $own);
+    if ($k['why'] !== null) {
+        $info['why'][] = $k['why'];
+    }
+    $info['since'] = $k['since'] ?? $tgOld;
+    if ($k['offsite']) {
+        // «main» in a folder on a USB disk: «USB disk» (S1) - and never below what an extra target already holds it at
+        $rank = ['none' => 0, 'local' => 1, 'usb' => 2, 'offsite' => 3];
+        $main = backupMainProtLevel($truth['kopia']);
+        if (($rank[$main] ?? 0) > ($rank[$info['level'] ?? ''] ?? 0)) {
+            $info['level'] = $main;
+        }
+    }
+    return $info;
+}
+
+/**
+ * Every row of Mr. Backupsy's «Is everything protected?» with its level and why (office 1.99.8, the audit's F2): worked out
+ * here, once, the way every desk says it (backupProtectionInfo()/backupProtectionTruth()) — his page only draws them
+ * (desk.js protRows()); before, it reckoned them a second time in JS, and an app whose folder no snapshot can hold read
+ * «offsite» there and «not backed up» everywhere else. Keys:
+ *   share:<name>  the share as a whole (/mnt/user/<name>)
+ *   flash         /boot as the engine keeps it (snapshot mode: its Kopia source «flash»; tar: an archive in the backup place)
+ *   place         the backup place's own folder (where the packages lie): the head of his apps group
+ *   vm:<name>     its level as set (vmLevel()'s rules: a disk no snapshot holds, its share at «off», left out of its share's
+ *                 Kopia source …) lowered to what is there at its folder; a disk in a btrfs subvolume: none, not_held
+ *   app:<folder>  the weakest of its package (backupPackageProtectionInfo()) and of each folder it binds (its manifest's
+ *                 dirs, <share>/<folder>) — what its folders say on every other desk (Mr. Restori's data label, «Where is
+ *                 what»); among equals a folder before the package, one that says why before one that doesn't
+ * No settings: none (nothing is judged). $shares, $vms, $apps: the scan's (backupShares(), backupVms(),
+ * backupPackages()['apps']); $truth and $appShares for the tests.
+ *
+ * @return array<string, array{level: ?string, set: ?string, why: list<string>, since: ?int, partners: list<string>, missed: list<array{name: string, why: string, code: string}>}>
+ */
+function backupProtectionRows(array $settings, array $shares, array $vms, array $apps, ?array $truth = null, ?array $appShares = null): array
+{
+    if (!$settings) {
+        return [];
+    }
+    $truth ??= backupTruth();
+    $appShares ??= backupAppShares();
+    $kopia = in_array(strtolower((string) backupSetting($settings, 'kopia', 'enabled', 'no')), ['yes', 'ja', '1', 'true'], true);
+    $info = function (string $path, ?string $row = null) use ($settings, $appShares, $truth): array {
+        $at = [];
+        $set = backupProtectionSet($path, 0, $settings, $appShares, $at);
+        return backupProtectionTruth($set, $at, $settings, $truth, $row);
+    };
+    $out = [];
+    foreach ($shares as $s) {
+        if (is_array($s) && is_string($s['name'] ?? null) && empty($s['flash'])) {
+            $out['share:' . $s['name']] = $info('/mnt/user/' . $s['name']);
+        }
+    }
+    $out['flash'] = $info('/boot/config');
+    $place = backupDumpsPath((string) backupSetting($settings, 'general', 'dumps_share', ''));
+    if ($place !== null) {
+        $out['place'] = $info($place);
+    }
+    foreach ($vms as $v) {
+        if (is_array($v) && is_string($v['name'] ?? null)) {
+            $out['vm:' . $v['name']] = backupVmProtection($v, $settings, $kopia, $truth);
+        }
+    }
+    $rank = ['none' => 0, 'local' => 1, 'usb' => 2, 'offsite' => 3];        // 2.0.0: usb between local and offsite
+    foreach ($apps as $a) {
+        if (!is_array($a) || !is_string($a['name'] ?? null) || !is_string($a['folder'] ?? null)) {
+            continue;
+        }
+        $row = 'app:' . $a['name'];
+        $own = $kopia && backupSetting($settings, "app|{$a['name']}", 'kopia', 'no') === 'yes' ? $row : null;
+        $all = [];
+        foreach ((array) ($a['dirs'] ?? []) as $d) {
+            if (is_string($d) && $d !== '' && !str_contains("/$d/", '/../')) {
+                $all[] = $info('/mnt/user/' . trim($d, '/'), $row);
+            }
+        }
+        if ($place !== null) {
+            $pkg = backupPackageProtectionInfo("$place/apps/{$a['folder']}", $own, $settings, $truth, $appShares);
+            if (isset($truth['parts'][$row]) && $pkg['level'] !== null && $pkg['level'] !== 'none' && !in_array('part_missing', $pkg['why'], true)) {
+                $pkg['why'][] = 'part_missing';         // its data isn't there: the engine keeps its package as it was
+            }
+            $all[] = $pkg;
+        }
+        // the weakest; among equals the first that says why (folders come first)
+        usort($all, fn ($x, $y) => (($rank[$x['level'] ?? ''] ?? 4) <=> ($rank[$y['level'] ?? ''] ?? 4))
+            ?: (($x['why'] || $x['missed'] ? 0 : 1) <=> ($y['why'] || $y['missed'] ? 0 : 1)));
+        $out['app:' . $a['folder']] = $all[0] ?? ['level' => null, 'set' => null, 'why' => [], 'since' => null, 'partners' => [], 'missed' => [], 'targets' => []];
+    }
+    return $out;
+}
+
+/**
+ * A VM's row (backupProtectionRows()): the level as set by the rules his page had (desk.js vmLevel(): none for a disk no
+ * snapshot holds — the plan's snap block | live | missing | none —, one in a btrfs subvolume, a VM at «off» in a dataset
+ * of its own, a share at «off» or none known; offsite with its share's Kopia source unless its folder is left out of it
+ * (kopia_ignore), or with a source of its own), lowered to what is there at its folder (its share, its own source vm:<name>).
+ * $v: a row of backupVms().
+ */
+function backupVmProtection(array $v, array $settings, bool $kopia, array $truth): array
+{
+    $name = (string) $v['name'];
+    $share = is_string($v['share'] ?? null) ? $v['share'] : '';
+    $src = (string) (((array) ($v['disks'] ?? []))[0]['source'] ?? '');
+    $dir = preg_match('#^/mnt/[^/]+/([^/]+)/([^/]+)/#', $src, $m) && ($share === '' || $m[1] === $share) ? $m[2] : '';
+    $share = $share !== '' ? $share : ($dir !== '' ? $m[1] : '');
+    $own = $kopia && backupSetting($settings, "vm|$name", 'kopia', 'no') === 'yes';
+    $shareMode = is_string($v['share_mode'] ?? null) ? $v['share_mode'] : '';
+    $set = 'local';
+    if ((($v['snap'] ?? null) !== null && $v['snap'] !== 'yes') || (($v['mode'] ?? '') === 'off' && !empty($v['own'])) || $shareMode === '' || $shareMode === 'off') {
+        $set = 'none';
+    } elseif ($kopia && (($shareMode === 'kopia' && !in_array("/$dir/", $dir !== '' ? (array) ($settings["share|$share"]['kopia_ignore'] ?? []) : [], true)) || $own)) {
+        $set = 'offsite';
+    }
+    if (!empty($v['unheld']) && $set !== 'none') {
+        return ['level' => 'none', 'set' => $set, 'why' => ['not_held'], 'since' => null, 'partners' => [], 'missed' => [], 'targets' => []];
+    }
+    // 2.0.0, at the extra targets: its own source, or its share's unless its folder is left out there. «main» off: an extra Kopia
+    // target or a USB disk still gets a source of its own for a VM set so (the engine's kopia_items) - either may have it (review B2)
+    $leftOut = $dir !== '' && in_array("/$dir/", (array) ($settings["share|$share"]['kopia_ignore'] ?? []), true);
+    $at = ['share' => $share !== '' ? $share : null, 'rel' => $dir, 'source' => $own ? "vm:$name" : ($share !== '' && !$leftOut ? $share : null)];
+    if (!$kopia && backupSetting($settings, "vm|$name", 'kopia', 'no') === 'yes') {
+        $at['also'] = ["vm:$name"];
+    }
+    return backupProtectionTruth($set, $at, $settings, $truth, "vm:$name");
+}
+
+/**
+ * The packages a backup place held before the engine's first run there and that it moved aside whole (office 1.99.8, the
+ * audit's F1; backup.sh place_found_aside: found-<day>, found-<run>, found-<run>-<n>) — their names, newest first; real
+ * folders only (never a link). Mr. Restori offers them, Mr. Backupsy names them; nothing ever deletes them.
+ *
+ * @return list<string>
+ */
+function backupFoundSets(string $base): array
+{
+    $out = [];
+    foreach (@scandir($base) ?: [] as $n) {
+        if (preg_match('/^found-\d{8}(?:-\d{4}(?:-\d{1,4})?)?$/D', $n) && !is_link("$base/$n") && is_dir("$base/$n")) {
+            $out[] = $n;
+        }
+    }
+    rsort($out, SORT_STRING);
+    return $out;
+}
+
+/**
  * The level settings.ini sets for a path - the same rules as the engine: share mode, Kopia ignore rules, a new top-level
  * folder of an app/VM share (not in kopia_known, engine 2.21; since 2.37 only there - in a data share it goes with the
  * share) only local, flash mode for /boot, and /etc/libvirt lives in libvirt.img. A new folder of an app or VM going
@@ -1014,9 +1204,14 @@ function backupProtectionSet(string $path, int $depth, array $s, ?array $appShar
     $place = backupDumpsPath((string) backupSetting($s, 'general', 'dumps_share', ''));
     if ($path === '/boot' || str_starts_with($path, '/boot/')) {
         $at['source'] = 'flash';
-        return match (backupSetting($s, 'flash', 'mode', 'off')) {
+        $mode = backupSetting($s, 'flash', 'mode', 'off');
+        if ($mode === 'tar' && $place) {
+            $level = backupProtectionSet($place, $depth + 1, $s, $appShares, $at);
+            $at['archive'] = 'flash';         // 1.99.6: a rule may leave the archive out of the place's copy (backupProtectionInfo)
+            return $level;
+        }
+        return match ($mode) {
             'snapshot' => $kopia ? 'offsite' : 'local',
-            'tar'      => $place ? backupProtectionSet($place, $depth + 1, $s, $appShares, $at) : 'none',
             default    => 'none',
         };
     }
@@ -1024,7 +1219,9 @@ function backupProtectionSet(string $path, int $depth, array $s, ?array $appShar
         // the engine puts every VM's configuration into its package and all of libvirt.img into server/
         // (libvirt mode tar, the default); else only the image's share counts
         if ($place && backupSetting($s, 'libvirt', 'mode', 'tar') === 'tar') {
-            return backupProtectionSet($place, $depth + 1, $s, $appShares, $at);
+            $level = backupProtectionSet($place, $depth + 1, $s, $appShares, $at);
+            $at['archive'] = 'libvirt';
+            return $level;
         }
         $img = readCfg('/boot/config/domain.cfg')['IMAGE_FILE'] ?? null;
         return $img ? backupProtectionSet($img, $depth + 1, $s, $appShares, $at) : null;
@@ -1186,6 +1383,8 @@ function backupZfsChildren(): array
  *             storage takes nothing / can't be reached, else null)
  *   no_snaps  share => true: its file system takes no snapshot (drift share_live / share_snapshot_no_fs; a newer plan's
  *             method decides for the shares it lists)
+ *   archive_out  flash|libvirt => true: a rule Kopia reads for the backup place leaves that archive out of its offsite copy
+ *             (engine 2.87.2, drift flash_archive_out / libvirt_archive_out)
  *   new       share => true: new or renamed, not in settings.ini (drift share_new / share_renamed; what the engine says
  *             stays, also for a share no longer listed) · 2026-11-07: every share Unraid lists (shares.ini) that settings.ini has
  *             no section for, as the engine's drift check says it: not the office's own, not one [drift] ignore names, none
@@ -1223,7 +1422,7 @@ function backupTruth(?string $data = null, string $sharesIni = OFFICE_SHARES_INI
     }
     $t = ['runs' => 0, 'kopia' => ['good' => [], 'last' => [], 'held' => false, 'gone' => false, 'docker_off' => false, 'stuck' => null, 'away' => null,
           'storage' => '', 'level' => null],
-          'no_snaps' => [], 'new' => [], 'partner' => [], 'parts' => [], 'cleared' => null, 'unheld' => [], 'unheld_time' => null, 'targets' => []];
+          'no_snaps' => [], 'new' => [], 'partner' => [], 'parts' => [], 'cleared' => null, 'unheld' => [], 'unheld_time' => null, 'archive_out' => [], 'targets' => []];
     $lastRun = 0;
     $lastStart = 0;
     $targetGood = [];
@@ -1303,6 +1502,8 @@ function backupTruth(?string $data = null, string $sharesIni = OFFICE_SHARES_INI
             $t['new'][$name] = true;
         } elseif (in_array($code, ['kopia_no_container', 'kopia_container_gone'], true)) {
             $t['kopia']['gone'] = true;
+        } elseif (in_array($code, ['flash_archive_out', 'libvirt_archive_out'], true)) {
+            $t['archive_out'][substr($code, 0, -12)] = true;      // engine 2.87.2: left out of the place's offsite copy by a rule
         }
     }
     $settings = backupReadSettings($f['settings']);

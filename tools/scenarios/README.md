@@ -96,6 +96,15 @@ first pool and the first array disk), a container (Docker only), fake notificati
 the quiet state and red on its violation; undoes all and checks INV-LEFTOVER on itself. `office-smoke-refresh.sh` is the
 toy scenario: the three desks' fresh looks, standard checks.
 
+## The real lab (tools/lab/real-lab.sh)
+
+Not a scenario: real file-backed ZFS pools, a real Kopia in an S3 bucket, the engine's real `backup.sh` of any version,
+and one question — after N runs, are the old Kopia states still there, and is what went up whole? Each story makes its
+own pools and repository, runs `run → event → run → run → run`, and checks after every run, per share: a whole state
+(every file with its sha256) is still listed (else LOSS), the newest state is whole or the run said why not (else
+SILENT), and only `uso-backup-*` snapshots vanished (else SNAP). Its head names what it owns and how it is run; the
+results of 2026-12-09 are in the briefs folder (`lab/real-lab-report.md`). Tower only, not beside the scenarios.
+
 ## Before a release and every week (wave 3)
 
 * **Release step 6b** (`tools/release.sh`, beside the click test and the suite since 2026-11-14 - the three run at the
@@ -144,6 +153,15 @@ Apply's body is desk.js's own `setupDecisions()` under node (`decisions_from_pla
 | Mr. Restori | `RS-SCAN` · `RS-FILES mode=beside\|replace path= [moment=]` (`RS-FILES-BESIDE`, `-REPLACE`) · `RS-DB app= file=` · `RS-SQLITE app= container=` · `RS-CONFIG app=` · `RS-VM vm=` · `RS-KOPIA source= [snapshot=]` · `RS-PUTBACK of=<id>\|last` · `RS-DRILL` |
 | Ms. Moverelli | `MV-SETUP [x=] [rule=<share>:<days>…] [mover_off=1]` · `MV-RESAVE` · `MV-LIST` · `MV-DRY` · `MV-RUN` · `MV-RUN-SCHED` · `MV-STOP-AFTER-FILE` · `MV-SCHEDULE cron=…` · `MV-MOVER-OFF` · `MV-IMPORT folder=` · `MV-LETGO` |
 | The office | `OF-UPDATE plg=<file\|url>\|update\|worktree\|tree` · `OF-REMOVE-REINSTALL [plg=]` · `OF-ARRAY-STOP-START` · `OF-REBOOT` (pre half) / `OF-REBOOT-BACK` (post half) · `OF-AGENT-RESTART` · `OF-HIRE desk=` · `OF-FIRE desk=` |
+
+**A plugin remove by the harness** (since 1.99.7 the remove leaves nothing of the office: its flash folder goes whole,
+an empty share UnraidSecretaryOffice too): every `plugin remove` of the office runs through `office_remove`
+(states-install.sh) — the harness's own flash files (`scenarios.env`, `scenarios-*`) kept aside in RAM
+(`/root/.uso-scenarios-flash`, root only, never under `$KEEP`) and put back after, the office's share kept by a file of the
+harness's for the remove's moment; a put-aside a killed run left is put back by the next remove or by base.sh.
+`OF-REMOVE-REINSTALL` checks the new truth (nothing of the office after the remove, backups and snapshots still there, a
+fresh office after the install) and then puts the office of before back (office_keep/office_back); a scenario using it
+installs this tree's .plg first (`plugin_install <id> worktree`) — the installed release's remove is not the code under test.
 
 Checks added to the standard set (n/a where they don't apply): INV-SETUP-MSGS, INV-STOPPED-KEEPS, INV-NC-MAINT-OFF,
 INV-MOUNTS-GONE, INV-NO-MNT-OPEN, INV-COMPARE, INV-MIGRATE-IDEMPOTENT; INV-REPLAN (the Apply list = the base's
@@ -466,7 +484,7 @@ scenario is committed red. Cells marked «helper» need a helper branch not merg
 | B43 | `backup-tm-utc-broken-schedule-run` | red: «next run» 2 h before crond's | 80 s | pre-release |
 | B43 | `backup-tm-clock-back-run-sched` | red: MariaDB dump fails after the clock jump; «last run» by name | 93 s | pre-release |
 | B43 | `backup-tm-year-roll-run-sched` | needs a licence past 2027-01-01 (test3 runs a trial) | — | nightly |
-| O2 | `office-of-remove-reinstall-running` | green | 108 s | pre-release |
+| O2 | `office-of-remove-reinstall-running` | green (2026-12-10, this tree's 1.99.7 remove on Tower and USOTest3VM: nothing of the office left, a fresh office, the office of before put back) | 84–115 s | pre-release |
 | R18 | `restore-kp-disconnected-kopia-drill` | red: the drill fails (kopia_list_failed) | 2 min | pre-release |
 | R18 | `restore-kp-s3-unreachable-kopia-drill` | red: the drill fails (kopia_list_failed) | 2 min | pre-release |
 | R23 | `restore-sv-docker-off-scan-drill` | red: INV-REPLAN (as B26) | 37 s | pre-release |
@@ -588,8 +606,9 @@ their logs, flash `partners/`, the door lines, every dataset and snapshot under 
 
 The test bed: Tower reaches USOPartner's root shell with its own key (`scenarios-partner.key` beside scenarios.env; the
 line on USOPartner ends `uso-scenarios-tower`, never `uso-partner:`). Tower's half of the pairing (flash key, known_hosts,
-door line) is carried in `scenarios-partner-base/` — a plugin remove takes it by design (OF-REMOVE-REINSTALL did on
-2026-10-18: Tower couldn't send any more until batch G put it back from Tower's own flash backup).
+door line) is carried in `scenarios-partner-base/` — a plugin remove takes the pairing by design (OF-REMOVE-REINSTALL did on
+2026-10-18: Tower couldn't send any more until batch G put it back from Tower's own flash backup); the carry itself
+survives every remove of the harness's (`office_remove` keeps `scenarios-*` aside).
 
 | Cell | Scenario | Verdict on 1.67.1 (Tower ↔ USOPartner) | Time on Tower | Run |
 |---|---|---|---|---|

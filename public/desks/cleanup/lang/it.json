@@ -1,5 +1,6 @@
 {
   "name": "Signora Spolverina",
+  "name_object": "la signora Spolverina",
   "role": "Conosce ogni angolo del server e vede polvere dappertutto — mette in ordine, ma non butta mai via niente subito",
   "visit": "Dalla signora Spolverina",
   "greet.1": "Oh santo cielo, la polvere!",
@@ -10,7 +11,7 @@
   "greet.6": "Un contenitore senza immagine? Così proprio non va!",
   "greet.7": "Dove c'è polvere, ci sono io — e la polvere è dappertutto.",
   "fit.yes": "La signora Spolverina si sta già rimboccando le maniche: «Conosco ogni angolo del tuo server — e dove c'è un angolo, c'è polvere!»",
-  "fire_note": "Ciò che c'è nel suo ripostiglio resta lì finché non lo svuoti — nelle cartelle .UnraidSecretaryOffice-trash sull'unità flash e in appdata. Anche le immagini che ha appeso restano.",
+  "fire_note": "Anche i suoi ripostigli se ne vanno, con tutto ciò che contengono — per sempre.",
   "check.docker": "Docker è in esecuzione (la signora Spolverina confronta template, stack e cartelle con i contenitori)",
   "check.docker_how": "Avvia Docker in ⟦Settings⟧ → ⟦Docker⟧. Senza una risposta da Docker ogni template sembrerebbe inutilizzato — per questo allora lei non cambia niente.",
   "check.trash_old": "Niente aspetta nel ripostiglio della signora Spolverina da più di 30 giorni",
@@ -27,14 +28,14 @@
   },
   "check.snap_only": "Nessuna condivisione è vuota mentre i suoi snapshot occupano ancora spazio",
   "check.snap_only_how": {
-    "one": "La condivisione {shares} qui è vuota, ma i suoi snapshot occupano ancora {size} — i vecchi file restano sul pool finché non se ne vanno. Se ne vanno con la conservazione del loro piano o del backup, o a mano dalla signora Snapshotini. Io non cancello niente.",
-    "other": "{n} condivisioni qui sono vuote, ma i loro snapshot occupano ancora {size}: {shares}. I vecchi file restano sul pool finché quegli snapshot non se ne vanno — con la conservazione del loro piano o del backup, o a mano dalla signora Snapshotini. Io non cancello niente."
+    "one": "La condivisione {shares} qui è vuota, ma i suoi snapshot occupano ancora {size} — i vecchi file restano sul pool finché ci sono questi snapshot; la signora Snapshotini li mostra. Io non cancello niente.",
+    "other": "{n} condivisioni qui sono vuote, ma i loro snapshot occupano ancora {size}: {shares}. I vecchi file restano sul pool finché ci sono questi snapshot; la signora Snapshotini li mostra. Io non cancello niente."
   },
   "check.snap_only_link": "Vedi dalla signora Snapshotini",
   "check.snap_kept": {"one": "{shares}: dataset vuoto trattenuto dai suoi snapshot", "other": "{n} dataset vuoti trattenuti dai loro snapshot"},
   "check.snap_kept_how": {
-    "one": "La condivisione {shares} è vuota, ma il suo dataset resta perché lo tengono degli snapshot — l'esecuzione della signora Moverelli non può toglierlo finché ci sono. Se non ti servono, cancellali dalla signora Snapshotini; la signora Moverelli toglie poi il dataset vuoto alla sua prossima esecuzione. Lasciarlo va bene lo stesso: un dataset vuoto può essere voluto.",
-    "other": "{n} condivisioni sono vuote, ma i loro dataset restano perché li tengono degli snapshot: {shares}. L'esecuzione della signora Moverelli non può toglierli finché ci sono. Se non ti servono, cancellali dalla signora Snapshotini; la signora Moverelli toglie poi i dataset vuoti alla sua prossima esecuzione. Lasciarli va bene lo stesso: un dataset vuoto può essere voluto."
+    "one": "La condivisione {shares} è vuota, ma degli snapshot tengono il suo dataset. Non ti servono? Cancellali dalla signora Snapshotini. Lasciarlo va bene lo stesso: un dataset vuoto può essere voluto.",
+    "other": "{n} condivisioni sono vuote, ma degli snapshot tengono i loro dataset: {shares}. Non ti servono? Cancellali dalla signora Snapshotini. Lasciarli va bene lo stesso: un dataset vuoto può essere voluto."
   },
   "check.snap_kept_link": "Vedi dalla signora Snapshotini",
   "scan": "Giro",
@@ -525,7 +526,7 @@
   },
   "remove.volumes": {"one": "{names}: un volume di un altro driver o montato da altrove (NFS, CIFS …) — non posso copiarlo, quindi rimuoverlo è definitivo.", "other": "{names}: {n} volumi di un altro driver o montati da altrove (NFS, CIFS …) — non posso copiarli, quindi rimuoverli è definitivo."},
   "remove.images": "Le immagini si possono riscaricare quando ti servono.",
-  "remove.drill": "Ciò che ha lasciato un'esercitazione lo toglie lo spazzino del signor Restori stesso — solo esattamente le cose della sua esercitazione.",
+  "remove.drill": "Ciò che un'esercitazione ha lasciato: la rimozione passa per lo spazzino del signor Restori.",
   "remove.go": "Rimuovi definitivamente",
   "remove.done": {
     "one": "Rimosso.",
@@ -632,7 +633,7 @@
   "dl.name_kopia_dump": "{name} (nella RAM)",
   "dl.of": "da un'esercitazione {when}",
   "dl.drill": "Esercitazione",
-  "dl.text": "L'esercitazione del signor Restori è stata interrotta prima di poterlo togliere; il suo spazzino lo prende al prossimo avvio del fattorino (o entro un'ora, finché è assunto). Rimuovere è definitivo — non contiene nulla di tuo.",
+  "dl.text": "L'ha lasciato un'esercitazione interrotta del signor Restori; il suo spazzino lo toglie. Rimuoverlo qui è definitivo — non contiene nulla di tuo.",
   "csv": "CSV",
   "csv_title": "Scarica ciò che è mostrato qui (con il filtro) come file CSV",
   "csv.group": "Gruppo",
@@ -923,7 +924,7 @@
   "errors.cleanup_icon_fallback_not_needed": "Nessun sostituto necessario — Unraid ha il suo question.png, oppure questa versione non ne ha bisogno.",
   "errors.cleanup_icon_fallback_failed": "Impossibile mettere un sostituto in {path}.",
   "section.leftovers": "Gli avanzi del signor Restori",
-  "section.leftovers_sub": "Quello che il signor Restori ha lasciato accanto a ciò che ha ripristinato — nemmeno lui butta mai via niente. Per ripristino, direttamente dalle sue note.",
+  "section.leftovers_sub": "Quello che il signor Restori ha lasciato accanto a ciò che ha ripristinato — per ripristino, direttamente dalle sue note.",
   "lo.where": {
     "one": "Dalle note del signor Restori su 1 ripristino — guardo solo dove dice di aver messo qualcosa, mai su un disco in standby.",
     "other": "Dalle note del signor Restori su {n} ripristini — guardo solo dove dice di aver messo qualcosa, mai su un disco in standby."
@@ -956,7 +957,7 @@
   "lo.what.pulled_text": "Un dataset che ha recuperato da una segreteria partner accanto a quello vivo (<dataset>.restored-<ora>), montato in sola lettura sotto /mnt/addons. Io lo elenco soltanto — resta finché non lo rimuovi con il suo «Rimuovi ciò che è stato recuperato…».",
   "lo.pulled_link": "A «Rimuovi ciò che è stato recuperato…» →",
   "why.pulled": "lo rimuove lui",
-  "why.pulled_text": "Ciò che il signor Restori ha recuperato da un partner lo rimuove lui: «Rimuovi ciò che è stato recuperato…» sotto «Ripristinati» nella sua pagina rimuove esattamente questo dataset, nient'altro. Io non lo sposto mai.",
+  "why.pulled_text": "Una copia che il signor Restori ha recuperato da un partner — per rimuoverla: «Rimuovi ciò che è stato recuperato…» sotto «Ripristinati» nella sua pagina. Io non la sposto mai.",
   "lo.way_back": "la sua via del ritorno",
   "lo.way_back_text": "Il «Rimetti a posto» di questo ripristino del signor Restori ne ha ancora bisogno. Nel mio ripostiglio non lo trova — rimettilo prima a posto da lì, se vuoi annullare il ripristino.",
   "lo.unknown": "non posso guardare",
@@ -973,7 +974,7 @@
   "cat.leftovers.unknown": "Non saprei",
   "cat.leftovers.unknown_text": "Su un disco in standby, o il servizio VM è spento",
   "cat.leftovers.pulled": "Recuperato dal partner",
-  "cat.leftovers.pulled_text": "Lo rimuove il signor Restori",
+  "cat.leftovers.pulled_text": "Si rimuove nella pagina del signor Restori: «Rimuovi ciò che è stato recuperato…»",
   "why.own_fs": "filesystem a sé",
   "why.own_fs_text": "Tra questo e la sua condivisione c'è un filesystem a sé — da lì rinominare non arriva al mio ripostiglio, quindi lo lascio stare.",
   "errors.cleanup_own_fs": "{name} sta su un filesystem a sé — rinominarlo non può portarlo nel mio ripostiglio.",
@@ -993,7 +994,7 @@
     "one": "1 avanzo del signor Restori · {size}",
     "other": "{n} avanzi del signor Restori · {size}"
   },
-  "help.leftovers_text": "Nemmeno il signor Restori cancella mai: quello che un ripristino sostituisce lo rinomina da parte (.aside-…, .putback-…, .restored-…), e dei database fa dei dump di sicurezza. Trovo questi resti nei suoi giornali, mai cercando sui dischi. Quello che il suo «Rimetti a posto» richiede ancora è segnato come «la sua via del ritorno».",
+  "help.leftovers_text": "Ciò che i registri del signor Restori indicano come rimasto accanto a un ripristino (.aside-…, .putback-…, .restored-…, dump di sicurezza dei database). Guardo solo dove dicono loro, mai cercando sui dischi. Ciò che il suo «Rimetti a posto» richiede ancora è segnato «la sua via del ritorno».",
   "item.leftover": "avanzo del signor Restori",
   "where.bubble.no_tour": "Non sono ancora passata in ogni angolo — un giro dura pochi secondi, poi saprò dove sta tutto.",
   "where.bubble.no_data": "Non riesco a raggiungere il server e non ho ancora niente da mostrare.",
@@ -1765,7 +1766,7 @@
   "where.adv.write_method_turbo.plugin": "Oppure lascia che il plugin «CA Auto Turbo Write Mode» (⟦Apps⟧) cambi per te: turbo write mentre tutti i dischi girano comunque, il modo lento mentre alcuni dormono. Oppure metti un pool davanti a queste condivisioni, e il Mover scrive più tardi.",
   "where.adv.write_method_turbo.plugin_off": "Il plugin «CA Auto Turbo Write Mode» è installato, ma il suo cambio automatico è spento. Attiva «Enable Automatic Turbo Mode» sulla sua pagina. Allora cambia per te: turbo write mentre tutti i dischi girano comunque, e il modo lento mentre alcuni dormono.",
   "where.adv.security.title": "Della sicurezza ora si occupa il guardiano notturno",
-  "where.adv.security.why": "Condivisioni aperte a tutti, Telnet, FTP, contenitori privilegiati, la protezione della CPU — adesso è il suo reparto, e si accorge anche quando qualcosa cambia. Solo che non lavora ancora qui. Il capoufficio può assumerlo. Se lo chiedi a me: io lo farei.",
+  "where.adv.security.why": "Non lavora ancora qui; il capoufficio può assumerlo. Se lo chiedi a me: io lo farei.",
   "section.partners": "Ciò che i partner hanno lasciato",
   "section.partners_sub": "Copie di segreterie partner la cui partnership è terminata — la porta le teneva in <pool>/UnraidSecretaryOffice-partners, nessuno ci riceve più.",
   "cat.partners.leftover": "Partnership terminata",
@@ -1860,7 +1861,7 @@
   "zp.owner.manual_text": "Non della segreteria: fatto a mano o da un altro strumento.",
   "zp.list": {"one": "Mostra lo snapshot", "other": "Mostra i {n} snapshot"},
   "zp.more": {"one": "… e ancora {n}", "other": "… e altri {n}"},
-  "zp.retention": "Gli snapshot della Signora Snapshotini e del Signor Backupsi vanno con lui e restano finché svuoti il ripostiglio — la loro pulizia lascia stare il ripostiglio.",
+  "zp.retention": "Gli snapshot della signora Snapshotini e del signor Backupsi vanno insieme e restano finché non svuoti il ripostiglio.",
   "zp.time": "L'ora nel nuovo nome è il momento del tuo clic. «Rimetti a posto» lo rinomina di nuovo.",
   "tile.schedule": "Pianificazione",
   "schedule.sub": "Il mio giro pianificato: dove si trova tutto e cosa è in giro — come quando clicchi «Giro».",

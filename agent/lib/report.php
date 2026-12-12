@@ -142,7 +142,7 @@ const REPORT_TLDS_LOCAL  = ['local', 'lan', 'home', 'internal', 'localdomain', '
 const REPORT_LOG_LABELS = [
     'office'    => ['Agent ', 'Error: ', 'PHP: ', 'Office: ', 'Metrics: ', 'Mailbox: ', 'The ', 'No doorbell', 'Created the data folder', 'Created the share',
                     'New agent code', 'Could not ', 'agent.json ', 'Notifications: '],
-    'caretaker' => ['Caretaker: ', 'Partner offices: ', 'USO network: ', 'Menu entry: ', 'Notifications: '],
+    'caretaker' => ['Caretaker: ', 'Partner offices: ', 'USO network: ', 'Menu entry: ', 'Notifications: ', 'Let go: '],
     'snapshot'  => ['Ms. Snapshotini: ', 'Snapshot schedules: ', 'Snapshot scan', 'Deleted: ', 'Released: ', 'Renamed: ', 'Held: '],
     'backup'    => ['Backup: ', 'Mr. Backup: '],
     'restore'   => ['Mr. Restori'],

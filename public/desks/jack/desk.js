@@ -3663,7 +3663,6 @@ function letGoView(j) {
     else if (rel.why) more.push(['callout warn', Office.errorText({ key: rel.why, params: rel.params || {} }, ID)]);
     more.push(['role', T('letgo.tick_off')]);
   }
-  more.push(['role', T('letgo.stays')]);
   if (j.mover_off) more.push(['role', T('letgo.mover_stays')]);       // Unraid's mover schedule stays off — Ms. Moverelli moves
   // the theme.mp3 kept for good go back with them (2026-10-29: only this tick takes them) — an older agent: not counted
   const themes = Number.isInteger(pool.themes) && pool.themes > 0 ? ' ' + T('letgo.themes', { n: pool.themes }) : '';

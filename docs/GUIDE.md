@@ -27,9 +27,23 @@ Each desk is one person with one job. Hire only the ones your server needs.
 
 - A fresh office has only the Team Lead. He looks at your server and suggests whom to hire.
 - Jack Streamer comes only with Ms. Moverelli. Mr. Restori asks to come with Mr. Backupsy.
-- Letting a desk go keeps its data and settings. Hired again, its schedules stay off until you switch them on.
+- Letting a desk go clears away everything it set up and kept here: its settings, its schedule, its waiting jobs, its
+  notes. Hired again, it starts fresh. The one exception: Mr. Backupsy's settings stay — Mr. Restori finds the backups
+  with them. What isn't the desk's stays too: snapshots, the backup copies, what lies on a pool, what the Consultant
+  installed.
+- Nothing of a desk that was let go stays in the office's data folder — its folders, its notes, the copies updates kept.
+- Letting Ms. Dustdevil go deletes her storerooms for good, with everything in them — the same places and checks as
+  the plugin's remove.
+- Letting Mr. Restori go deletes what he set aside for good: his hidden set-aside places, and the earlier versions he
+  put aside beside what he restored (folders, a share's dataset with its snapshots) — only those of restores that went
+  through; one that failed or was cut keeps its set-aside, and a dataset that carries Mr. Backupsy's snapshots stays.
+  Then his records of his restores. So it deletes more than the plugin's remove, which keeps those earlier versions.
+- Letting Ms. Moverelli go puts Unraid's own mover schedule back as it was.
 - Mr. Backupsy's *Let go* can also clear away his packages (into the storeroom) and his local snapshots.
 - Letting Jack Streamer go can bring what he laid out back to the array.
+- Letting Jack Streamer or Ms. Moverelli go also clears away what an interrupted run of theirs left in a share (a film on
+  both sides, a half-done copy): only where the original is surely still there and the copy holds nothing else
+  (compared byte for byte). A sleeping disk may wake once for this. Anything unclear stays, named in the office's log.
 
 Every desk that works on its own has a tile *Schedule*: the next run, the schedule in words, how the last run ended.
 
@@ -162,8 +176,13 @@ When a server is gone or replaced, Mr. Restori's *Onto a new server* lists the s
      While its row says *being read*, leave the disk plugged in.
      *Take over…* is a separate step for when this server shall write to the disk from now on.
 4. **Then the normal way.** Everything else comes back through Mr. Restori's rows. As long as Mr. Backupsy isn't set up
-   here, data from offsite comes back in Kopia itself. Bring back what you need before his first backup: it can
-   overwrite the packages.
+   here, data from offsite comes back in Kopia itself. His first backup here moves the packages it finds aside, whole,
+   into a folder `found-<day>` in the backup place — nothing of them is overwritten or deleted. One exception: if his
+   data folder came back with appdata and the old server never ran version 1.99.8, those packages count as this
+   server's own, and his first run replaces the ones of the same apps and VMs — bring back what you need before you set
+   him up. From there Mr. Restori
+   offers their apps and VMs; the old flash archive, the VMs' configuration (`server/libvirt.tar.gz`) and the list of
+   shares lie there without being offered: take what you need of them before, or from that folder.
 5. **What does not come back:** a share or VM with only local snapshots comes back empty. The section names them.
 
 ## Partner offices
@@ -555,12 +574,23 @@ You need Unraid **7.3.2 or a newer 7.x**. Nothing else to install.
 - Your data stays and is brought up to date at the first start. What is rewritten is put aside.
 - A page left open offers to reload.
 
-**Removing** (*Plugins → Remove*, refused the same way) takes the code away.
+**Removing** (*Plugins → Remove*, refused the same way) leaves nothing of the office behind.
 
-- Your schedules are put aside on the flash and come back when you install the office again.
+- The code, its schedules and the jobs still waiting, its settings on the flash, its data folder in appdata and what it
+  kept in RAM go. A new install starts fresh, without old jobs.
+- In the data folder only what is the office's goes; anything else in it stays, and the last lines name it.
+- What an interrupted move left in a share goes too (a copy before it was sure, a film on both sides of the pool and the
+  array); anything unclear stays, named in the last lines. Files the office moved stay where they are.
+- Ms. Dustdevil's storerooms and Mr. Restori's set-aside folders are deleted for good — on Unraid's own disks and pools,
+  the flash and libvirt; a put-away dataset with its snapshots. One that may be a copy (a replica, a folder copied from
+  another share) or that no record of the office's names stays; the last lines name it. Never on an Unassigned Devices
+  pool.
+- Snapshots the office held are released: they stay, and you can delete them.
+- A sleeping disk may wake once for this — the remove is your one click.
 - Partnerships end; pair again after a new install.
-- These stay, delete them yourself if you like: appdata, the share `UnraidSecretaryOffice`, the settings on the flash,
-  your snapshots, Ms. Dustdevil's storeroom (the hidden folders `.UnraidSecretaryOffice-trash`).
+- These stay: your snapshots and your backup copies (the backup place, Kopia offsite, partner copies), and the pictures
+  uploaded for containers. The share `UnraidSecretaryOffice` stays while something is in it, and goes when it is empty.
+- Unraid's own mover schedule stays off if it is off; the last lines say so and where to switch it on.
 
 ## What it keeps where
 

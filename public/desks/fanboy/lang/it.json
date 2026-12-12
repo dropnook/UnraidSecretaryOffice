@@ -1,5 +1,6 @@
 {
   "name": "Fanboy",
+  "name_object": "Fanboy",
   "role": "Il più grande fan delle sue ventole — tiene freschi i tuoi dischi e il case, proprio come piace a te",
   "fit.yes": "Regola le ventole in base a ciò che si scalda davvero — e non dimentica mai le sue impostazioni",
   "fit.other": "Qui le ventole le regola {who} — lui guarderebbe, lo direbbe e non comanderebbe nulla finché è attivo",

@@ -1,5 +1,6 @@
 {
  "time": 1791551073,
+ "protection": {"app:immich": {"level": "none", "set": "offsite", "why": ["not_held"], "since": null, "partners": [], "missed": []}},
  "kopia_writes": {"state": "stuck", "why": "quiet", "since": 1791543873, "by": "server", "storage": "s3 · s4.example.net", "time": 1791551073},
  "parts_held": [{"key": "base:usb", "why": "gone", "name": "usb", "accept": true, "sources": ["media"], "rows": ["share:media"], "time": 1791551073, "good": null}],
  "truth": {"runs": 12, "no_snaps": [], "new": [], "docker_off": false, "cleared": null, "unheld": [

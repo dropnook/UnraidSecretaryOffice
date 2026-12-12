@@ -76,10 +76,12 @@ tests/ tools/          run.php, node tests, ui/ (harness, stubs, demo/); release
   JSON elsewhere. `testApiGzip`.
 
 ### Data, disks, shares
-* **Never wake sleeping disks on your own.** Check `sleepingDisks()` before reading array disks; offer an explicit «wake». Only
-  a **rotating** disk counts as asleep (`diskAsleep()`, engine `ub_asleep_load`; `rotational` missing = rotating); a pool sleeps
-  when any of its HDDs does (`cache`, `cache2` … in disks.ini; `disk1` is not `disk10`). Every reader of disks.ini goes through
-  those helpers. A path through /mnt/user may touch every disk of the share — check all its parts first.
+* **Never wake sleeping disks on your own.** Check `sleepingDisks()` before reading array disks; offer an explicit «wake».
+  Exception (the owner): a let-go and the plugin remove may wake disks — including everything they start afterwards (the
+  sweep, the holds, the storerooms, Mr. Restori's retries). The work needs the disks; a step that skips a sleeping disk is
+  never done. Only a **rotating** disk counts as asleep (`diskAsleep()`, engine `ub_asleep_load`; `rotational` missing =
+  rotating); a pool sleeps when any of its HDDs does (`cache`, `cache2` … in disks.ini; `disk1` is not `disk10`). Every
+  reader of disks.ini goes through those helpers. A path through /mnt/user may touch every disk of the share — check all its parts first.
 * **Nothing directly in /mnt** (Fix Common Problems): mounts under `/mnt/addons/UnraidSecretaryOffice/…` (RAM), desk data in the
   share `UnraidSecretaryOffice/<desk>/`. **The office never creates (or deletes) a share** — the user does (⟦Shares⟧); the
   office says which and why. Exceptions, only on the user's click, by Unraid's own «Add Share» (agent/lib/firsthome.php):
@@ -158,8 +160,13 @@ exact-shape files (pairs.json, the watchman's mirror, the drill's certificate, s
 `v`/`interface`; engine defaults for settings.ini keys don't change. **Tolerant writers:** readers use only entries in exactly
 their shape, writers keep entries they don't know (`testPartnerTolerant`). **Install swaps** (`testPlgInstall`): unpacked
 beside, checked first; update/remove refused while a run, setup, restore, drill or Jack Streamer's/Ms. Moverelli's run is active
-(one `pgrep -f` pattern, `testPlgGuard`); remove runs `agent.sh release`, puts the cron file aside (`officeCronBack()`), removes
-the office's authorized_keys lines. A new agent version → «Reload» offered, never forced (`testLookPage`).
+(one `pgrep -f` pattern, `testPlgGuard`); remove deletes the cron files and the office's waiting atd jobs first, runs
+`agent.sh release`, sweeps interrupted moves' leftovers, releases the office's snapshot holds, deletes storerooms and set-aside
+folders (lib/leftovers.php: only Unraid's own disks and pools, a sleeping one too; only the office's own — never a received
+tree, a dataset only when its records name it; with its snapshots, `zfs destroy -r` on exactly it), looks with the guard
+again, then its authorized_keys lines, flash folder, RAM and in the data folder only the office's names (`known`,
+`testDataKnown`); keeps snapshots and backup copies, the share only while not empty (never looked at through /mnt/user,
+`testPlgRemove`). A new agent version → «Reload» offered, never forced (`testLookPage`).
 
 ## The desks
 
@@ -191,8 +198,15 @@ only through shared libraries (`backupProtection()`, `finding()`, `partnerlook.p
 * **USO network** (the office's own Tailscale node, agent/lib/usonet.php, scripts/usonet.sh): only the network underneath —
   the pairing unchanged, the partner code asks only `usonetWrap()`/`usonet_peer`; nothing of the host's network, the user's
   Tailscale or Unraid's sshd touched; the helper pinned by SHA-256; the auth key a secret; leave/remove leaves nothing.
-* **Staff:** unhired desks get no write actions (`testAgentHired`); firing hides a desk, data stays. **Supporter key:** nothing
-  ever locked, never a modal. **Reports:** never a request without the user's click on «Send», `reportScrub()` over all.
+* **Staff:** unhired desks get no write actions (`testAgentHired`) and start nothing on their own (`deskHired()`); letting a
+  desk go clears away everything of it (agent/lib/letgo.php: settings, schedules, at jobs, marks, RAM state; Jack
+  Streamer's and Ms. Moverelli's leftovers of interrupted moves by the remove's sweep) — the one exception: Mr. Backupsy's
+  settings.ini and records (Mr. Restori finds the backups by them); snapshots, backup copies stay; nothing of a let-go desk
+  stays in the data folder (`LETGO_DATA`). Ms. Dustdevil's let-go deletes her storerooms, Mr. Restori's his set-aside places,
+  his ordinary set-asides named in journals of restores that went through (an aside dataset carrying backup snapshots stays)
+  and then his journals, for good — except the journals naming what stays (only copy, backup snapshots, a hold) and those
+  of restores that didn't finish, so that a later let-go and the remove still know what stays («Put back» only while
+  everything a journal names is still there) (lib/leftovers.php, the remove's code, each only its own names). **Supporter key:** nothing ever locked, never a modal. **Reports:** never a request without the user's click on «Send», `reportScrub()` over all.
 * **Characters and names:** each desk's `name` key; **always «Jack Streamer», never just «Jack»**; chatty bubbles may carry
   character, warnings and errors stay plain; the desks speak for themselves (tool names only in thanks, import, log titles).
 
@@ -266,6 +280,8 @@ nostromo is real; USOPartner stays on the last release (only `tools/release.sh` 
    `plugin/event/*`, `backup/`.
 2. **JS syntax:** `node --check <file>` (or `osascript -l JavaScript` with `new Function(src)`).
 3. **Suite** on the host: `php tests/run.php` — must end with 0 failed; `php tests/run.php <part|test> …` runs only those.
+   Between steps run only your topic: `--only letgo,remove` (name parts, any case; `--list` shows them); the full suite
+   runs in release.sh. Each run prints its 15 slowest tests; all times go to tests/.timing.json.
    Tests use their own RAM folder, never the live agent's. **Engine fixtures run on the tests' clock** (`testsClock()`,
    docs/DEVELOPMENT.md «Tests on the clock»); never `time()`, **never remove logs between runs to dodge the minute.**
 4. On the server (coordinator): `bash plugin/dev-sync.sh`; the agent restarts itself on changed files (`data/agent.log`).

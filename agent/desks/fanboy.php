@@ -117,6 +117,22 @@ desk('fanboy', [
         'safety_back'   => fn (array $r) => fanboyRestoreStart($r),      // round 9 (H2): «Zurück auf den Wert von vorher»
         'stop_all'      => fn (array $r) => fanboyStopAll(),             // round 9 (H4): «Alles stoppen»
     ],
+    // let go (agent/lib/letgo.php): once his control has given every fan back (it does so by itself: not_hired) — his
+    // folder (the store with «armed», what the outputs were before him, his drivers' memory, the history), his guard's cron
+    // line, his mirror's copy and the hand-back mark on the flash. His RAM folder goes with the next boot; a driver he loaded
+    // stays loaded until then (nothing loads it again while he isn't hired)
+    'letgo'   => [
+        'busy'  => fn (): ?string => fanboyControlPid() !== null || fanboyStepRunning() || fanboyHeld() ? 'fanboy_steering' : null,
+        'clear' => function (): array {
+            if (!is_file(fanboyGuardCronFile())) {
+                return [];
+            }
+            fanboyGuardCron(false);
+            return ['his guard\'s cron line'];
+        },
+        'files' => fn (): array => [fanboyMirrorFlashFile(), FANBOY_HANDBACK_FLASH],
+        'data'  => [basename(FANBOY_DIR)],     // his folder and what else carries his name there (agent/lib/letgo.php; the core never names him)
+    ],
 ]);
 
 /**

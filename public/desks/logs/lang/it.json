@@ -1,5 +1,6 @@
 {
   "name": "Signora Protocolli",
+  "name_object": "la signora Protocolli",
   "role": "Legge ad alta voce ogni log — peccato che non ne capisca niente",
   "visit": "Dalla signora Protocolli",
   "greet.1": "Ho di nuovo preso un sacco di appunti!",
@@ -283,7 +284,7 @@
   "help.since": "Da quando",
   "help.since_text": "Dal mio giro precedente — al primo, le ultime 24 ore (per quanto le righe portino un'ora). Di un file al massimo gli ultimi 4 MB, di un container al massimo 3000 righe; i container solo mentre sono attivi.",
   "help.space": "/var/log",
-  "help.space_text": "/var/log è un piccolo disco RAM. Quando è pieno, non si registra più niente. Sopra il 60 % lo dico al capoufficio, sopra l'80 % finisce nel suo «Ancora da fare». I log dei container li limiti in ⟦Settings⟧ → ⟦Docker⟧ → «⟦Docker LOG rotation⟧».",
+  "help.space_text": "/var/log è un piccolo disco RAM. Quando è pieno, non si registra più niente. Sopra il 60 % lo dico al capoufficio, sopra l'80 % finisce nel suo «Ancora da fare».",
   "check.varlog": "/var/log ha spazio (ora {used} di {total}, {pct} %)",
   "check.varlog_how": "/var/log è un piccolo disco RAM per i log di Unraid. Quando è pieno non si registra più niente — e quello che va storto allora non lascia traccia. Il giro della signora Protocolli mostra quali file lì sono i più grandi e quanto in fretta crescono; di solito un programma scrive la stessa riga di continuo — correggilo o fermalo. Un singolo file si svuota in un terminale con truncate -s 0 <file>; un riavvio svuota /var/log.",
   "fit.yes": "La signora Protocolli viene volentieri: «Non so fare niente, ma so leggere tutto ad alta voce!»",

@@ -1,5 +1,6 @@
 {
   "name": "Ms. Dustdevil",
+  "name_object": "Ms. Dustdevil",
   "role": "Knows every corner of the server and sees dust in all of them — tidies up, but never throws anything away at once",
   "visit": "Visit Ms. Dustdevil",
   "greet.1": "Oh dear, the dust!",
@@ -10,7 +11,7 @@
   "greet.6": "A container without a picture? That simply won't do!",
   "greet.7": "Where there's dust, there's me — and there's dust everywhere.",
   "fit.yes": "Ms. Dustdevil is already rolling up her sleeves: \"I know every corner of your server — and where there's a corner, there's dust!\"",
-  "fire_note": "Whatever is in her storeroom stays there until you empty it — in the folders .UnraidSecretaryOffice-trash on the flash and in appdata. The pictures she hung stay too.",
+  "fire_note": "Her storerooms go too, with everything in them — for good.",
   "check.docker": "Docker is running (Ms. Dustdevil compares templates, stacks and folders with the containers)",
   "check.docker_how": "Start Docker under ⟦Settings⟧ → ⟦Docker⟧. Without an answer from Docker every template would look unused, so she changes nothing.",
   "check.trash_old": "Nothing has been waiting in Ms. Dustdevil's storeroom for more than 30 days",
@@ -27,14 +28,14 @@
   },
   "check.snap_only": "No share is empty while its snapshots still hold space",
   "check.snap_only_how": {
-    "one": "The share {shares} is empty here, but its snapshots still hold {size} — the old files stay on the pool until they go. They go by their plan's or the backup's retention, or by hand at Ms. Snapshotini. I delete nothing myself.",
-    "other": "{n} shares are empty here, but their snapshots still hold {size}: {shares}. The old files stay on the pool until those snapshots go — by their plan's or the backup's retention, or by hand at Ms. Snapshotini. I delete nothing myself."
+    "one": "The share {shares} is empty here, but its snapshots still hold {size} — the old files stay on the pool as long as these snapshots are there; Ms. Snapshotini shows them. I delete nothing myself.",
+    "other": "{n} shares are empty here, but their snapshots still hold {size}: {shares}. The old files stay on the pool as long as these snapshots are there; Ms. Snapshotini shows them. I delete nothing myself."
   },
   "check.snap_only_link": "Show at Ms. Snapshotini",
   "check.snap_kept": {"one": "{shares}: empty dataset kept by its snapshots", "other": "{n} empty datasets kept by their snapshots"},
   "check.snap_kept_how": {
-    "one": "The share {shares} is empty, but its dataset stays because snapshots hold it — Ms. Moverelli's run can't take it away while they are there. If you don't need them, delete them at Ms. Snapshotini; Ms. Moverelli then removes the empty dataset at her next run. Leaving it is fine too: an empty dataset may be wanted.",
-    "other": "{n} shares are empty, but their datasets stay because snapshots hold them: {shares}. Ms. Moverelli's run can't take them away while they are there. If you don't need them, delete them at Ms. Snapshotini; Ms. Moverelli then removes the empty datasets at her next run. Leaving them is fine too: an empty dataset may be wanted."
+    "one": "The share {shares} is empty, but snapshots keep its dataset. Don't need them? Delete them at Ms. Snapshotini. Leaving it is fine too: an empty dataset may be wanted.",
+    "other": "{n} shares are empty, but snapshots keep their datasets: {shares}. Don't need them? Delete them at Ms. Snapshotini. Leaving them is fine too: an empty dataset may be wanted."
   },
   "check.snap_kept_link": "Show at Ms. Snapshotini",
   "scan": "Tour",
@@ -525,7 +526,7 @@
   },
   "remove.volumes": {"one": "{names}: a volume of another driver or mounted from elsewhere (NFS, CIFS …) — I can't copy it, so removing it is for good.", "other": "{names}: {n} volumes of another driver or mounted from elsewhere (NFS, CIFS …) — I can't copy them, so removing them is for good."},
   "remove.images": "Images can be pulled again when you need them.",
-  "remove.drill": "What a drill left goes through Mr. Restori's own sweeper — only exactly his drill's things.",
+  "remove.drill": "What a drill left: removing it goes through Mr. Restori's own sweeper.",
   "remove.go": "Remove for good",
   "remove.done": {
     "one": "Removed.",
@@ -632,7 +633,7 @@
   "dl.name_kopia_dump": "{name} (in RAM)",
   "dl.of": "from a drill {when}",
   "dl.drill": "Drill",
-  "dl.text": "Mr. Restori's drill was interrupted before it could clear this away; his sweeper takes it at the next agent start (or within the hour while he is hired). Removing is for good — it holds nothing of yours.",
+  "dl.text": "An interrupted drill of Mr. Restori's left this; his own sweeper removes it. Removing it here is for good — it holds nothing of yours.",
   "csv": "CSV",
   "csv_title": "Download what is shown here (with the filter) as a CSV file",
   "csv.group": "Group",
@@ -923,7 +924,7 @@
   "errors.cleanup_icon_fallback_not_needed": "No stand-in needed — Unraid has its question.png, or this version doesn't need one.",
   "errors.cleanup_icon_fallback_failed": "Could not put a stand-in at {path}.",
   "section.leftovers": "Mr. Restori's leftovers",
-  "section.leftovers_sub": "What Mr. Restori left next to what he brought back — he never throws anything away either. Per restore, straight from his records.",
+  "section.leftovers_sub": "What Mr. Restori left next to what he brought back — per restore, straight from his records.",
   "lo.where": {
     "one": "From Mr. Restori's records of 1 restore — I only look where he says he put something, never on a sleeping disk.",
     "other": "From Mr. Restori's records of {n} restores — I only look where he says he put something, never on a sleeping disk."
@@ -956,7 +957,7 @@
   "lo.what.pulled_text": "A dataset he brought back from a partner office next to the live one (<dataset>.restored-<time>), mounted read-only under /mnt/addons. I only list it — it stays until you remove it with his «Remove what was pulled…».",
   "lo.pulled_link": "To «Remove what was pulled…» →",
   "why.pulled": "his to remove",
-  "why.pulled_text": "Mr. Restori removes what he pulled from a partner: «Remove what was pulled…» under «Restored» on his page removes exactly this dataset, nothing else. I never move it.",
+  "why.pulled_text": "A copy Mr. Restori pulled from a partner — removing it: «Remove what was pulled…» under «Restored» on his page. I never move it.",
   "lo.way_back": "his way back",
   "lo.way_back_text": "Mr. Restori's «Put back» of this restore still needs it. In my storeroom he can't find it — put it back from there first if you want to undo the restore.",
   "lo.unknown": "can't look",
@@ -973,7 +974,7 @@
   "cat.leftovers.unknown": "Can't tell",
   "cat.leftovers.unknown_text": "On a sleeping disk, or the VM service is off",
   "cat.leftovers.pulled": "Pulled from a partner",
-  "cat.leftovers.pulled_text": "Mr. Restori removes it himself",
+  "cat.leftovers.pulled_text": "Removed on Mr. Restori's page: «Remove what was pulled…»",
   "why.own_fs": "own filesystem",
   "why.own_fs_text": "Between it and its share lies a filesystem of its own — renaming can't reach my storeroom from there, so I leave it alone.",
   "errors.cleanup_own_fs": "{name} lies on a filesystem of its own — renaming can't move it into my storeroom.",
@@ -993,7 +994,7 @@
     "one": "1 of Mr. Restori's leftovers · {size}",
     "other": "{n} of Mr. Restori's leftovers · {size}"
   },
-  "help.leftovers_text": "Mr. Restori never deletes either: what a restore replaces he renames aside (.aside-…, .putback-…, .restored-…), and of databases he makes safety dumps. I find these leftovers in his journals, never by searching the disks. What his «Put back» still needs is marked «his way back».",
+  "help.leftovers_text": "What Mr. Restori's journals name as left beside a restore (.aside-…, .putback-…, .restored-…, safety dumps of databases). I look only where they say, never by searching the disks. What his «Put back» still needs is marked «his way back».",
   "item.leftover": "Mr. Restori's leftover",
   "where.bubble.no_tour": "I haven't been round every corner yet — a tour takes a few seconds, then I'll know where everything lies.",
   "where.bubble.no_data": "I can't reach the server and have nothing to show yet.",
@@ -1182,7 +1183,7 @@
   "where.access.r": "read",
   "where.access_legend": "Access via SMB. public: everybody may read and write · secure: everybody reads, the write list writes · private: only the read and write lists.",
   "where.not_exported_list": "Not exported via SMB: {names}",
-  "where.watchman_sees": "What changes here — a new user, a share opened to guests, who pulls how much — the night watchman sees:",
+  "where.watchman_sees": "What changes here — a new user, a share opened to guests, who pulls how much — the Night Watchman sees:",
   "where.watchman_sees_link": "his watch book",
   "where.smb_sessions": "SMB sessions",
   "where.session_count": {
@@ -1654,7 +1655,7 @@
   "where.adv.to_syslog": "⟦Syslog Server⟧",
   "where.adv.to_share_settings": "⟦Global Share Settings⟧",
   "where.adv.to_browse": "⟦Browse⟧ {path}",
-  "where.adv.to_team_lead": "To the team lead",
+  "where.adv.to_team_lead": "To the Team Lead",
   "where.adv.to_vm_settings": "⟦VM Manager⟧",
   "where.adv.to_vms": "⟦VMs⟧",
   "where.adv.system_array.title": "On the array: {names}",
@@ -1764,8 +1765,8 @@
   "where.adv.write_method_turbo.awake": "Your disks never spin down anyway — as long as that stays so, «⟦reconstruct write⟧» costs you nothing extra and makes those writes faster.",
   "where.adv.write_method_turbo.plugin": "Or let the plugin «CA Auto Turbo Write Mode» (⟦Apps⟧) switch for you: turbo write while all disks are spinning anyway, the slow way while some sleep. Or give those shares a pool in front, and the mover writes later.",
   "where.adv.write_method_turbo.plugin_off": "The plugin «CA Auto Turbo Write Mode» is installed, but its automatic switching is off. Switch on «Enable Automatic Turbo Mode» on its page. Then it switches for you: turbo write while all disks are spinning anyway, the slow way while some sleep.",
-  "where.adv.security.title": "Security is the night watchman's job now",
-  "where.adv.security.why": "Shares open to everyone, Telnet, FTP, privileged containers, the CPU's protection — that's his department now, and he notices when something changes, too. Only: he doesn't work here yet. The team lead can hire him. If you ask me: I would.",
+  "where.adv.security.title": "Security is the Night Watchman's job now",
+  "where.adv.security.why": "He doesn't work here yet; the Team Lead can hire him. If you ask me: I would.",
   "section.partners": "What partners left",
   "section.partners_sub": "Copies of partner offices whose partnership has ended — the door kept them under <pool>/UnraidSecretaryOffice-partners, nobody receives into them any more.",
   "cat.partners.leftover": "Partnership ended",
@@ -1860,7 +1861,7 @@
   "zp.owner.manual_text": "Not the office's: taken by hand or by another tool.",
   "zp.list": {"one": "Show the snapshot", "other": "Show the {n} snapshots"},
   "zp.more": {"one": "… and {n} more", "other": "… and {n} more"},
-  "zp.retention": "Ms. Snapshotini's and Mr. Backupsy's snapshots go along and stay until you empty the storeroom — their retention leaves the storeroom alone.",
+  "zp.retention": "Ms. Snapshotini's and Mr. Backupsy's snapshots go along and stay until you empty the storeroom.",
   "zp.time": "The time in the new name is the moment you click. «Put back» renames it back.",
   "tile.schedule": "Schedule",
   "schedule.sub": "My tour on schedule: where everything is and what lies around — as when you click «Tour».",

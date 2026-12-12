@@ -50,7 +50,7 @@ final class Problem extends RuntimeException
  */
 function desk(string $id, array $definition): void
 {
-    $GLOBALS['desks'][$id] = $definition + ['actions' => [], 'start' => null, 'tick' => null, 'checks' => null, 'fit' => null, 'metrics' => null, 'cron' => null];
+    $GLOBALS['desks'][$id] = $definition + ['actions' => [], 'start' => null, 'tick' => null, 'checks' => null, 'fit' => null, 'metrics' => null, 'cron' => null, 'letgo' => null];
 }
 
 function desks(): array
