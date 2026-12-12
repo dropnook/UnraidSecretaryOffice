@@ -1,5 +1,6 @@
 {
   "name": "Señora Protocoli",
+  "name_object": "a la señora Protocoli",
   "role": "Lee en voz alta cada registro — por desgracia no entiende nada",
   "visit": "Ir a ver a la señora Protocoli",
   "greet.1": "¡He vuelto a apuntar un montón de cosas!",
@@ -283,7 +284,7 @@
   "help.since": "Desde cuándo",
   "help.since_text": "Desde mi ronda anterior — en la primera, las últimas 24 horas (en cuanto las líneas llevan hora). De un archivo como mucho los últimos 4 MB, de un contenedor como mucho 3000 líneas; los contenedores solo mientras están en marcha.",
   "help.space": "/var/log",
-  "help.space_text": "/var/log es un pequeño disco RAM. Cuando está lleno, ya no se registra nada. Por encima del 60 % se lo digo al jefe de equipo; por encima del 80 % pasa a su «Pendiente». Los registros de los contenedores los limitas en ⟦Settings⟧ → ⟦Docker⟧ → «⟦Docker LOG rotation⟧».",
+  "help.space_text": "/var/log es un pequeño disco RAM. Cuando está lleno, ya no se registra nada. Por encima del 60 % se lo digo al jefe de equipo; por encima del 80 % pasa a su «Pendiente».",
   "check.varlog": "/var/log tiene espacio (ahora {used} de {total}, {pct} %)",
   "check.varlog_how": "/var/log es un pequeño disco RAM para los registros de Unraid. Cuando está lleno ya no se registra nada — y lo que falle entonces no deja rastro. La ronda de la señora Protocoli muestra qué archivos son ahí los más grandes y lo rápido que crecen; normalmente un programa escribe la misma línea una y otra vez — corrígelo o detenlo. Un solo archivo se vacía en una terminal con truncate -s 0 <archivo>; un reinicio vacía /var/log.",
   "fit.yes": "A la señora Protocoli le encantaría venir: «No sé hacer nada, ¡pero sé leerlo todo en voz alta!»",

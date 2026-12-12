@@ -1568,7 +1568,7 @@ async function askUnmount(s) {
     ul.appendChild(li);
   });
   box.appendChild(ul);
-  box.appendChild(el('p', 'callout', T('unmount.note') + (state.backup?.found ? ' ' + T('unmount.remount') : '')));
+  box.appendChild(el('p', 'callout', T('unmount.note')));
   if (s.asleep) box.appendChild(el('p', 'callout warn', T('unmount.asleep', { pool: s.pool }) + ' ' + T('wake_for.note')));
   Office.dialog({
     title: T('unmount'),

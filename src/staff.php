@@ -7,9 +7,9 @@ declare(strict_types=1);
  * A fresh office has only the desks that are always there (desk.json
  * "always": true — the caretaker). He looks around and suggests whom to
  * hire; hiring shows a desk at the reception and in the tabs, firing hides
- * it again. A fired desk keeps its data and settings, so hiring it again
- * picks up where it left off — and whatever it set up on the server (a
- * nightly backup, say) keeps running until you switch it off there.
+ * it again. The agent clears a fired desk away (agent/lib/letgo.php: its
+ * settings, schedules, marks — snapshots and backup copies stay), so hiring
+ * it again starts fresh; until then nothing of it starts on its own (deskHired()).
  *
  * data/office/staff.json: {"hired": {"<desk>": <since>, …}, "order": ["<desk>", …]}
  *
@@ -100,8 +100,10 @@ function officeStaffAction(string $action, array $data): array
         officeStaffNeeds($ids, $action, $hired, $desks);
         foreach ($ids as $id) {
             if ($action === 'office.hire') {
+                $id === 'restore' && !array_key_exists($id, $hired) && officeStaffRestoreHired();
                 $hired[$id] ??= time();
             } else {
+                $id === 'restore' && array_key_exists($id, $hired) && officeStaffRestoreClick();
                 unset($hired[$id]);
             }
         }
@@ -109,6 +111,41 @@ function officeStaffAction(string $action, array $data): array
         return $staff;
     });
     return ['ok' => true, 'hired' => array_keys(officeHired())];
+}
+
+/**
+ * Mr. Restori let go by this click (1.99.8, the second reviews' N3): noted beside his journals before the list changes —
+ * data/restore/letgo-click.json, the shape the agent's officeAsidesClickWrite() writes (agent/lib/leftovers.php: only such
+ * a let-go deletes his ordinary set-asides; the Team Lead's tick notes it too, for a list changed elsewhere). Only into his
+ * journals' folder while it is a real folder (none: nothing of his to delete).
+ */
+/**
+ * Mr. Restori hired (again): his let-go's click and its job's state (letgo-click.json, letgo-tries.json beside his
+ * journals) go — the third review's F4: an earlier let-go's click must never stand for a later one (the agent's
+ * officeAsidesHiredAgain() the same, for a list changed elsewhere). Only plain files there, never through a link.
+ */
+function officeStaffRestoreHired(): void
+{
+    $dir = OFFICE_DATA . '/restore';
+    clearstatcache(true, $dir);
+    if (is_link($dir) || !is_dir($dir)) {
+        return;
+    }
+    foreach (['letgo-click.json', 'letgo-tries.json'] as $f) {
+        clearstatcache(true, "$dir/$f");
+        if (is_file("$dir/$f") && !is_link("$dir/$f")) {
+            @unlink("$dir/$f");
+        }
+    }
+}
+
+function officeStaffRestoreClick(): void
+{
+    $dir = OFFICE_DATA . '/restore';
+    clearstatcache(true, $dir);
+    if (!is_link($dir) && is_dir($dir)) {
+        officeWriteAtomic("$dir/letgo-click.json", (string) json_encode(['v' => 1, 't' => time(), 'id' => bin2hex(random_bytes(6))]), 0600);
+    }
 }
 
 /**

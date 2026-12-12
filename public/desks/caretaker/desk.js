@@ -140,7 +140,7 @@ function newcomers() {
 }
 const newcomerLine = () => {
   const n = newcomers();
-  return n.length ? T('bubble.newcomer', { name: n.map((x) => Office.t(`${x.id}.name`)).join(', ') }) + ' ' : '';
+  return n.length ? T('bubble.newcomer', { name: n.map((x) => Office.nameObject(x.id)).join(', ') }) + ' ' : '';
 };
 
 /** «New in the office: …» — two sentences in his words, a button to his row in the team (with «Hire»), one to put it away */
@@ -157,7 +157,7 @@ function newcomerCard(x) {
   go.onclick = () => { Office.go(`#/${ID}/team`); Office.reveal(`staff:${x.id}`); };
   const away = el('button', 'btn small plain', T('newcomer.away'));
   away.type = 'button';
-  away.title = T('newcomer.away_title', { name });
+  away.title = T('newcomer.away_title', { name: Office.nameObject(x.id) });
   away.disabled = !Office.agent.running;
   away.onclick = () => newcomerAway(x, away);
   acts.append(go, away);

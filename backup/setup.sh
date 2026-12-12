@@ -1,6 +1,10 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - setup.sh                      Version 2.87.1 - 2026-12-08
+# unraid-backup - setup.sh                      Version 2.87.3 - 2026-12-11
+#   2.87.3 Parts (lib/parts.sh) as backup.sh; the check and Apply leave the rules for what never goes to Kopia on <mount_root>
+#   2.87.2 A dataset the notes know with another one mounted on top of it is missing (part_covered, lib/parts.sh); a rule is read
+#        from the share's top only (lib/common.sh rule_for_layout); «ZFS did not name all datasets» names the pool zfs names, else
+#        none (zfs_silent_some); the check says a rule that leaves the flash's or libvirt's archive out of the place's offsite copy
 #   2.87.1 No change here (backup.sh: several shares in the root dataset of the same pool)
 #   2.87 A share of which a part is missing now (a dataset locked or not mounted, a pool or disk away, lib/parts.sh) keeps
 #        its entry as it is: the setup says what is missing, Apply doesn't write what is left as where the share lies
@@ -2784,7 +2788,7 @@ apply_kopia_policies() {
     while IFS='|' read -r kind hpath share; do
         [[ -z "$kind" ]] && continue
         cpath="$(k_path "$hpath")" || { wrn_as policy_unmapped "$hpath is not mapped into the container" path "$hpath"; continue; }
-        if kopia_policy_eval "$cpath" "$kind" "$(kopia_want_ignores "$kind" "$share")" "$(kopia_want_retention "$kind" "$share")"; then
+        if kopia_policy_eval "$cpath" "$kind" "$(kopia_want_ignores "$kind" "$share")" "$(kopia_want_retention "$kind" "$share")" "$(kopia_never_tol "$kind")"; then
             ok_as policy_ok "$cpath" path "$cpath"
         else
             say "  ${C_Y}change${C_0} $cpath"; printf '%s' "$KP_DIFF" | while IFS= read -r l; do say "    $l"; done

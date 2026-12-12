@@ -134,9 +134,14 @@ function fanboyDriversLoad(): array
  * At the agent's start, before the control steers: what helped on this board, loaded again (when not loaded). $mods: the
  * night shift after a boot, before the array started (2026-11-22) — the modules the copy of his mirror on the flash
  * names for this board (fanboyMirrorFromFlash(): his store in the data folder isn't there yet); only modules he knows.
+ * At the agent's start only while he is hired: let go, he loads nothing on his own (what he loaded stays remembered —
+ * hired again, the next start loads it); the night shift's copy exists only while he is hired. $hired: the tests'.
  */
-function fanboyDriversBoot(?array $mods = null): array
+function fanboyDriversBoot(?array $mods = null, ?bool $hired = null): array
 {
+    if ($mods === null && !($hired ?? deskHired('fanboy'))) {
+        return [];
+    }
     $bin = fanboyModprobe();
     $board = fanboyBoard(fanboyPaths(fanboySysRoot() ?: null)['dmi']);
     $mods = $mods !== null ? array_values(array_filter($mods, fn ($m) => is_string($m) && in_array($m, FANBOY_DRIVERS, true)))

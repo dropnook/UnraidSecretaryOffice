@@ -101,6 +101,31 @@ function moverelliUnraidBack(?array $moverHost = null, string $dir = MOVERELLI_D
     return ['back' => true, 'was' => $was];
 }
 
+/**
+ * Her clearing away (agent/lib/letgo.php — her let-go, the Team Lead's sweep, the migration step) and Unraid's own mover
+ * schedule (1.99.7, the owner's final rules: everything of hers goes, her note too): her let-go dialog put it back
+ * already (the note is gone then). When it couldn't — failed, or skipped (the agent away, a let-go without her dialog) —
+ * it is tried once more here (moverelliUnraidBack()); fails that too, the office's log keeps what it was and where to
+ * switch it on, and the note goes with her folder all the same. What it says for the clearing's log line.
+ * $moverHost: jackMoverHost()'s (the tests').
+ *
+ * @return list<string>
+ */
+function moverelliLetGoUnraid(string $dir = MOVERELLI_DATA, ?array $moverHost = null): array
+{
+    $note = moverelliUnraidNote($dir);
+    if ($note === null) {
+        return [];
+    }
+    try {
+        $r = moverelliUnraidBack($moverHost, $dir);
+    } catch (Throwable $e) {
+        $why = $e instanceof Problem ? (string) ($e->params['detail'] ?? $e->key) : $e->getMessage();
+        return ["Unraid's mover schedule couldn't be switched back on ($why) — it was «{$note['was']}» before her: switch it on under Settings > Scheduler > Mover Settings"];
+    }
+    return isset($r['back']) ? ["Unraid's mover schedule back on («{$r['was']}»)"] : [];
+}
+
 /** moverelli.letgo_look — what letting her go does: Jack Emby still hired (then she can't go), her schedule, Unraid's schedule back */
 function moverelliLetGoLook(?array $h = null): array
 {

@@ -2970,7 +2970,7 @@ function letGoPart(box) {
 function letGoView(j) {
   if (!j || !j.ok) return [['callout warn', Office.errorText((j && j.error) || { key: 'internal' }, ID)]];
   if (j.jack) return [['callout warn', T('letgo.jack')]];
-  const out = [['', T(j.schedule ? 'letgo.sched_off' : 'letgo.sched_none')]];
+  const out = [];     // her schedule goes with everything of hers (the dialog's own line says so): only Unraid's here
   const u = j.unraid || {};
   if (!u.off) out.push(['role', T('letgo.unraid_on')]);
   else if (u.back) out.push(['', T('letgo.unraid_back', { schedule: fmt.cron(u.back) })]);

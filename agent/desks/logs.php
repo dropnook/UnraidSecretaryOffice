@@ -191,6 +191,14 @@ desk('logs', [
                   'logs-flood-catch' => fn (array $args) => logsFloodCatchRun()],
     'checks'  => fn (): array => array_merge(logsChecks(), logsFloodChecks()),
     'metrics' => fn (): array => logsMetrics(),
+    // let go (agent/lib/letgo.php): her rules and hide words, her filters, her last tour, her schedule's record (every
+    // logs-* file in the data folder, the copies the updates kept too: LETGO_DATA) and her marks in RAM — not while a tour
+    // of hers goes
+    'letgo'   => [
+        'busy'  => fn (): ?string => !empty($GLOBALS['logsTour']) || !empty($GLOBALS['logsTourOrphan']) ? 'logs_tour_running' : null,
+        'files' => fn (): array => [logsMineFile(), logsFiltersFile(), logsTourFile(), logsScheduleFile(), RUN_DIR . '/' . LOGS_TOUR_DUE, RUN_DIR . '/logs-tour.err',
+                                    logsFloodFile(), logsFloodCatchFile()],
+    ],
 ]);
 
 /**

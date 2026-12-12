@@ -98,6 +98,9 @@ VAR_INI="${CONSOLIDATE_VAR_INI:-/var/local/emhttp/var.ini}"
 SYNC_MAX="${CONSOLIDATE_SYNC_MAX:-1800}"
 SYNC_SIGNAL="${CONSOLIDATE_SYNC_SIGNAL:-KILL}"
 COPY_NAME=".uso-gather-copy"         # so heisst eine Kopie, bis sie sicher auf ihrer Disk liegt (execute_move)
+# USO (1.99.8, interaction review 9): Jack Streamers Kopien unter vorläufigem Namen (und rsyncs eigene davon) - nie indexiert, also
+# nie verschoben (auch mit --include-cache nicht), nie als Duplikat gelöscht: dieselbe Regel wie NEVER_MOVE des Smart Movers
+NEVER_INDEX=(! -name "$COPY_NAME" ! -name '.uso-jack-copy-*' ! -name '..uso-jack-copy-*')
 HALT=false                           # nichts Neues mehr: das Array stoppt, oder ein sync kam nicht zurück
 SYNC_PID=""; SYNC_SAID=""            # das sync, das läuft (oder nicht zurückkam); warum es nicht bestätigt hat
 COPY_TMP=""; COPY_SRC=""; COPY_DEST=""
@@ -358,7 +361,7 @@ build_index() {
                 fi
                 IDX["$rel"]+="$path"$'\n'
                 ((n++))
-            done < <(find "$target" -type f ! -name "$COPY_NAME" -printf '%s\t%p\0' 2>/dev/null)
+            done < <(find "$target" -type f "${NEVER_INDEX[@]}" -printf '%s\t%p\0' 2>/dev/null)
             SZ_BYTES["$sk"]=$sb; SZ_FILES["$sk"]=$sf
         done
     done

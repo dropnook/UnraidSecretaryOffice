@@ -1081,7 +1081,8 @@ SH);
         // at the agent's start: loaded again when it isn't
         exec('rm -rf ' . escapeshellarg("$root/sys/module/it87"));
         rename("$root/sys/class/hwmon/hwmon10", "$root/staged-hwmon10");
-        same('fanboy drivers: at the agent\'s start what helped is loaded again', [['it87' => true], 6], [fanboyDriversBoot(), fanboyDetect()['counts']['outputs']]);
+        same('fanboy drivers: at the agent\'s start, let go — nothing loaded on his own', [[], false], [fanboyDriversBoot(null, false), is_dir("$root/sys/module/it87")]);
+        same('fanboy drivers: at the agent\'s start what helped is loaded again', [['it87' => true], 6], [fanboyDriversBoot(null, true), fanboyDetect()['counts']['outputs']]);
         // undo: refused while he steers; else unloaded and forgotten
         file_put_contents(fanboyRunDir() . '/control.pid', getmypid() . ' ' . fanboyProcStart(getmypid()));
         try {

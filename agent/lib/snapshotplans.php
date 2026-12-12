@@ -32,6 +32,7 @@ declare(strict_types=1);
  */
 
 const SNAPPLAN_CRON    = '*/5 * * * *';
+const SNAPPLAN_EVERY   = 300;                 // seconds between two rounds of SNAPPLAN_CRON
 const SNAPPLAN_MAX     = 20;
 const SNAPPLAN_KEEP    = 1000;
 const SNAPPLAN_ID      = '/^[a-z0-9][a-z0-9-]{0,23}$/D';
@@ -505,15 +506,29 @@ function snapPlanRunner(): void
 
 // ===================================================================== running
 
-/** "php agent.php job snapshot-plans": every plan that is due, one after the other */
-function snapPlansRunDue(): int
+/**
+ * "php agent.php job snapshot-plans": every plan that is due, one after the other. Ms. Snapshotini let go (or never hired):
+ * nothing runs, nothing caught up, her plans' state untouched — her line in the cron file stays with her plans (hired again,
+ * they are there); one line in the log per plan whose time came within the last round (SNAPPLAN_EVERY), never every five
+ * minutes. $hired, $now, $run (snapPlanRun()): the tests' stand-ins.
+ */
+function snapPlansRunDue(?bool $hired = null, ?int $now = null, ?callable $run = null): int
 {
+    $now ??= time();
+    if (!($hired ?? deskHired('snapshot'))) {
+        foreach (snapPlans() as $p) {
+            $due = $p['enabled'] ? cronPrevious($p['cron'], $now) : null;
+            if ($due !== null && $due > $now - SNAPPLAN_EVERY) {
+                logLine("Ms. Snapshotini: plan {$p['id']} not started — she isn't hired (a schedule left behind does nothing)");
+            }
+        }
+        return 0;
+    }
     @mkdir(RUN_DIR, 0700, true);
     $lock = fopen(RUN_DIR . '/snapshot-plans.lock', 'c');
     if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
         return 0;                              // the last round is still at work
     }
-    $now = time();
     foreach (snapPlans() as $p) {
         if (!$p['enabled']) {
             continue;
@@ -521,7 +536,7 @@ function snapPlansRunDue(): int
         $last = (int) (snapPlanStates()[$p['id']]['last_run'] ?? 0);
         $due = cronPrevious($p['cron'], $now);
         if ($due !== null && $due > $last) {
-            snapPlanRun($p, $now);
+            ($run ?? 'snapPlanRun')($p, $now);
         }
     }
     flock($lock, LOCK_UN);

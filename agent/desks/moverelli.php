@@ -108,6 +108,16 @@ desk('moverelli', [
         moverelliTick();
         moverelliSilentTick();        // a real run of hers gone silent: the page's sentence, a hint, one warning
     },
+    // let go (agent/lib/letgo.php): her whole folder — Smart Mover's ini, her lists, her runs and the joint run's, her
+    // note of Unraid's mover schedule — not while a run of hers or the joint run goes. Unraid's own schedule: back on
+    // before, if her let-go dialog couldn't (moverelliLetGoUnraid(); else the log says what it was). What she moved stays
+    // where it is; what an interrupted run left in her shares (agent/lib/leftovers.php) is looked for first — her
+    // settings name them
+    'letgo'   => [
+        'busy'  => fn (): ?string => moverelliBusy() ? 'moverelli_running' : (nightRunning(MOVERELLI_DATA) ? 'night_running' : null),
+        'clear' => fn (): array => [...officeLeftoversLetGo('moverelli'), ...moverelliLetGoUnraid()],
+        'files' => fn (): array => [MOVERELLI_DATA, RUN_DIR . '/moverelli-silent.json'],
+    ],
 ]);
 
 /** Where she reads and writes, what she asks — the tests' stand-ins in $GLOBALS['moverelliHost'] */
@@ -131,6 +141,12 @@ function moverelliHost(): array
         'proc'          => $h['proc'] ?? '/proc',
         'jack_busy'     => $h['jack_busy'] ?? fn (): bool => jackAnyRunning(),
         'jack_desk'          => $h['jack_desk'] ?? fn (): ?array => moverelliJackLists(),
+        // Jack Streamer not hired, or not set up: nothing of his to keep on the pool — a missing list of his is an empty one
+        'jack_free'          => $h['jack_free'] ?? fn (): bool => moverelliJackLists() === null || !jackConfigured(jackReadSettings()),
+        // Jack Streamer let go: a staff list read cleanly without him (1.99.8 — a list of his gone with him is taken out of
+        // her ini: moverelliJackDrop()); the folders his lists lie in (MediaCache's; EmbyCache's before 1.65)
+        'jack_let_go'        => $h['jack_let_go'] ?? fn (): bool => ($s = letGoStaffHired()) !== null && !in_array('jack', $s, true),
+        'jack_list_dirs'     => $h['jack_list_dirs'] ?? [JACK_DATA, DATA_DIR . '/embycache'],
         'scheduled'     => $h['scheduled'] ?? fn (): bool => officeJobSchedule('moverelli', $h['cron_file'] ?? OFFICE_CRON)['enabled'],
         'gate'          => $h['gate'] ?? [],         // jackRunGate()'s options (the tests: sleep, now, array, max)
         'look_every'    => $h['look_every'] ?? JACK_MOVER_LOOK,     // during a real run: is Unraid's mover at work? every … s
@@ -194,6 +210,7 @@ function moverelliTick(?array $h = null, ?float $now = null): ?array
     }
     $last = $now;
     $h ??= moverelliHost();
+    moverelliJackLetGoTick($h);         // Jack Streamer let go: his gone lists out of her settings at once
     $GLOBALS['moverelliSharesMemo'] ??= [];
     if (!officeSharesDue($GLOBALS['moverelliSharesMemo'], officeSharesStamp($h['shares_dir'], $h['shares_ini']), $now)) {
         return null;
@@ -957,7 +974,8 @@ function moverelliJackRan(string $dir): bool
  */
 function moverelliJackListPending(array $h): ?string
 {
-    if (!moverelliConfigured($h['dir'])) {
+    // Jack Streamer let go (1.99.8): there is no first run of his to wait for — a list of his gone counts as empty
+    if (!moverelliConfigured($h['dir']) || (isset($h['jack_let_go']) && ($h['jack_let_go'])())) {
         return null;
     }
     $look = moverelliExcludeFrom($h['dir']);
@@ -974,6 +992,119 @@ function moverelliJackListPending(array $h): ?string
         }
     }
     return ($h['jack_ran'])() ? null : $hit[0];
+}
+
+// the names of Jack Streamer's exclude list (MediaCache's; EmbyCache's before 1.65)
+const MOVERELLI_JACK_LIST_NAMES = ['mediacache_exclude.txt', 'embycache_exclude.txt'];
+
+/**
+ * Jack Streamer let go (`jack_let_go`): the lists of his her ini names (`global_excludes`, a share's `excludes`) that are
+ * gone — his by exactly his path (`jack_lists`: MediaCache's list, both forms), or his list's name in one of his folders
+ * (`jack_list_dirs`, as the agent reaches them or through the share: EmbyCache's data/embycache/ of before 1.65, which
+ * his let-go deletes too). Hired (or the staff list unreadable): none — a list of his gone stays Smart Mover's safe stop.
+ *
+ * @return list<string>
+ */
+function moverelliJackGone(array $h): array
+{
+    if (!moverelliConfigured($h['dir']) || !isset($h['jack_let_go']) || !($h['jack_let_go'])()) {
+        return [];
+    }
+    $dirs = [];
+    foreach ((array) ($h['jack_list_dirs'] ?? []) as $d) {
+        array_push($dirs, (string) $d, dataPathUser((string) $d));
+    }
+    $exact = isset($h['jack_lists']) ? array_values(array_filter((array) ($h['jack_lists'])(), 'is_string')) : [];
+    $look = moverelliExcludeFrom($h['dir']);
+    $named = array_merge((array) $look['global'], ...array_map(fn ($s) => (array) ($s['excludes'] ?? []), array_values((array) $look['shares'])));
+    $out = [];
+    foreach (array_values(array_unique($named)) as $f) {
+        clearstatcache(true, $f);
+        if ((in_array($f, $exact, true) || (in_array(basename($f), MOVERELLI_JACK_LIST_NAMES, true) && in_array(dirname($f), $dirs, true)))
+            && !file_exists($f) && !is_link($f)) {
+            $out[] = $f;
+        }
+    }
+    return $out;
+}
+
+/**
+ * Jack Streamer let go (1.99.8, the owner: else the shares her ini keeps his list for never moved again — Smart Mover skips
+ * a share whose list is gone): his gone lists (moverelliJackGone()) taken out of her ini — only those paths, from
+ * `global_excludes` and every `excludes`, a key left empty taken out, every other byte as it was (a new file + rename).
+ * With her run's lock: $locked (her job holds it), else taken here — a run of hers holding it: nothing now, her next run
+ * does it (and Smart Mover counts such a list as empty meanwhile: CUSTOMMOVER_EXCLUDES_GONE_OK). One line in the office's
+ * log — said once: then it is out. What went out.
+ *
+ * @return list<string>
+ */
+function moverelliJackDrop(array $h, bool $locked = false): array
+{
+    $gone = moverelliJackGone($h);
+    if (!$gone) {
+        return [];
+    }
+    $dir = $h['dir'];
+    $lock = null;
+    if (!$locked) {
+        $lock = @fopen("$dir/office-run.lock", 'c');
+        if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
+            $lock && fclose($lock);
+            return [];
+        }
+    }
+    try {
+        $ini = "$dir/smart_mover.ini";
+        clearstatcache(true, $ini);
+        if (!is_file($ini) || is_link($ini)) {
+            return [];
+        }
+        $text = (string) @file_get_contents($ini, false, null, 0, 1 << 20);
+        $out = [];
+        foreach (explode("\n", $text) as $line) {
+            if (preg_match('/^(\s*(?:global_excludes|excludes)\s*=)(.*?)(\r?)$/D', $line, $m)) {
+                $keep = array_values(array_filter(array_map('trim', explode(',', $m[2])), fn ($f) => $f !== '' && !in_array($f, $gone, true)));
+                if (!$keep) {
+                    continue;                   // nothing left in it: the key goes
+                }
+                $line = $m[1] . implode(',', $keep) . $m[3];
+            }
+            $out[] = $line;
+        }
+        $next = implode("\n", $out);
+        if ($next === $text) {
+            return [];
+        }
+        writeAtomic($ini, $next, 0600, 0, 0);
+    } finally {
+        if ($lock) {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+        }
+    }
+    foreach ($gone as $f) {
+        logLine("Ms. Moverelli: Jack Streamer's list $f went with his let-go — taken out of her settings (what it kept on the pool moves again)");
+    }
+    return $gone;
+}
+
+/**
+ * Her tick: the staff list changed (one stat) — Jack Streamer let go: his gone lists out of her ini at once
+ * (moverelliJackDrop(); a run of hers at it: her next run does it). Only while she is hired. What went out. $staff: the tests'.
+ *
+ * @return list<string>
+ */
+function moverelliJackLetGoTick(array $h, ?string $staff = null): array
+{
+    $staff ??= $GLOBALS['agentStaffFile'] ?? DATA_DIR . '/office/staff.json';
+    clearstatcache(true, $staff);
+    $st = @stat($staff);
+    $stamp = $st === false ? 'none' : "{$st['ino']}:{$st['mtime']}:{$st['size']}";
+    if (($GLOBALS['moverelliStaffStamp'] ?? null) === $stamp) {
+        return [];
+    }
+    $GLOBALS['moverelliStaffStamp'] = $stamp;
+    return ($h['hired'])() ? moverelliJackDrop($h) : [];
 }
 
 /** Smart Mover's version (its header: «Smart Mover for Unraid (custommover_run.sh) – V7») */
@@ -1611,6 +1742,7 @@ function moverelliJob(array $args, ?array $h = null): int
         jackWaitEnd($wait, $h['waitdir'], 'moverelli');
         return $refused('moverelli_running');
     }
+    moverelliJackDrop($h, true);        // Jack Streamer let go: his gone lists out of her ini before Smart Mover reads it
     $started = time();
     $run = ['mode' => $mode, 'by' => $by, 'started' => $started, 'pid' => getmypid(), 'boot' => moverelliBootId()];
     writeAtomic("$dir/office-run.json", jsonEncode($run), 0600, 0, 0);
@@ -1631,6 +1763,9 @@ function moverelliJob(array $args, ?array $h = null): int
          // a real run: a list that is gone skips its share; a share whose array disks sleep says it wakes them (her log)
          // … and every file it moves to the array, every array disk it moves from (Jack Streamer's sleep after the joint run)
          + ($real ? ['CUSTOMMOVER_EXCLUDES_REQUIRED' => '1', 'CUSTOMMOVER_DISKS_INI' => disksIniFile(), 'CUSTOMMOVER_MOVED' => "$dir/" . MOVERELLI_MOVED] : [])
+         // Jack Streamer's list while he isn't hired or set up (1.99.7: his let-go deletes it): missing counts as empty —
+         // nothing of his kept on the pool any more, her ini may still name it (her setup's «Add Jack Streamer's list»)
+         + (isset($h['jack_free'], $h['jack_lists']) && ($h['jack_free'])() ? ['CUSTOMMOVER_EXCLUDES_GONE_OK' => implode("\n", ($h['jack_lists'])())] : [])
          // the night run: Jack Emby's GB first — her fill makes room for his fetch below X (only on his pool)
          + ($room !== null && $roomPool !== null ? ['CUSTOMMOVER_FILL_UNTIL_BYTES' => $room, 'CUSTOMMOVER_FILL_UNTIL_POOL' => $roomPool] : [])
          + $h['env']

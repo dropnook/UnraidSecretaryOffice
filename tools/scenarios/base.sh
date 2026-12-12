@@ -380,6 +380,11 @@ fi
 # ------------------------------------------------------------------------------------------------- 1a. the office down
 step() { echo; log "--- $*"; }
 step "1 the office"
+# the harness's own flash files a killed run kept aside for a plugin remove and never put back (states-install.sh
+# office_remove; a remove since 1.99.7 deletes the flash folder): put back before anything reads scenarios.env
+if real_fn _st_harness_back && [[ -f ${ST_HARNESS_ASIDE:-/nonexistent}/flash.tar ]]; then
+    act "put back the harness's own flash files a killed run kept aside ($ST_HARNESS_ASIDE)" _st_harness_back
+fi
 act "stop the agent" agent_stop
 # the engine's mounts (keep_mounts=no: none should be there), deepest first
 mounts=$(findmnt -rn -o TARGET | grep -E '^/mnt/addons/UnraidSecretaryOffice/(snapshots|btrfs-snap)/' | sort -r)

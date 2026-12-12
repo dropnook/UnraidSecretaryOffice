@@ -243,7 +243,7 @@ quota; time zone, a set clock; the office's plugin/code/flash/authorized_keys/in
 | TM-YEAR-ROLL [year] | clock 2026-12-31 23:58 local · CLOCK_SET | T |
 | **J. Version and install** | | |
 | OS-73 / OS-74 | looks only (Unraid's version) · UNRAID | OS-74 T; OS-73 needs 73 |
-| IN-FRESH [latest\|vX.Y.Z] | plugin removed, data folder aside, flash folder emptied (scenarios.env stays), installed anew · FRESH | T |
+| IN-FRESH [latest\|vX.Y.Z] | plugin removed (since 1.99.7 the remove deletes the data folder and the flash folder itself; an older remove's leftovers swept), installed anew: a fresh office; the harness's own flash files (scenarios.env, scenarios-\*) kept aside and put back (office_remove) · FRESH | T |
 | IN-UPDATE-PREV [previous] | the release before the newest installed on today's data folder · PLG, OFFICE, FROM, SOURCE | T |
 | IN-DOWNGRADE [previous] | the same install (older on a newer's data folder) · PLG, OFFICE, FROM, SOURCE | T |
 | IN-UPDATE-OLD [1.60] | v1.60.0 installed with the 1.60 fixture as data folder · FIXTURE | T |
