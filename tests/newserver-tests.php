@@ -308,6 +308,50 @@ function testNewServerFirstLook(): void
     }
     same('first look: Mr. Backupsy set up, or only his settings gone - nothing is looked at, not one file', array_fill_keys(array_keys($off), [['stamp' => 0, 'scan' => 0, 'hired' => 0], false]), $off);
 
+    // … and once Mr. Backupsy is set up (2026-12-12, the VM replay on test4: VM Manager on, his VM page said «off» for minutes)
+    $sv = ['staff' => "$tmp/staff.json", 'services' => function () use (&$n, &$vms) { $n['stamp']++; return $vms; },
+           'hired' => $h['hired'], 'scan' => $h['scan']];
+    $svTick = function (float $from, float $to) use ($sv): array { $out = []; for ($t = $from; $t <= $to; $t += 0.5) { if (rsServicesTick($t, $sv) !== null) { $out[] = $t; } } return $out; };
+    $svFresh = function (?array $st) use (&$n): void { $n = ['stamp' => 0, 'scan' => 0, 'hired' => 0]; unset($GLOBALS['rs']['services']); $GLOBALS['rs']['state'] = $st; };
+    $hired = true;
+    $vms = '-';
+    $svFresh($state(true));
+    same('services: set up, nothing changes - no look, the stamp every 3 s, the staff file read once', [[], 11, 1], [$svTick(1000, 1030), $n['stamp'], $n['hired']]);
+    $vms = 'vms';
+    $at = $svTick(1030.5, 1060);
+    check('services: the VM service switched on - looked at once it was calm, within 7 s, and only once', count($at) === 1 && $at[0] <= 1037, json_encode($at));
+    $vms = '-';
+    same('services: … and off again: the same', 1, count($svTick(1060.5, 1090)));
+    $looks = 0;
+    for ($t = 1090.5; $t < 1150; $t += 0.5) {                    // containers that come and go every 5 s
+        $vms = 'c' . intdiv((int) $t, 5);
+        $looks += rsServicesTick($t, $sv) !== null ? 1 : 0;
+    }
+    check('services: changes for a minute - never more than a look every 10 s', $looks <= 6, "$looks");
+    $svFresh($state(true));
+    $hired = false;
+    file_put_contents("$tmp/staff.json", '{"x":1}');
+    $vms = 'a';
+    $svTick(1200, 1210);
+    $vms = 'b';
+    same('services: not hired - no stamp, no look', [[], 0], [$svTick(1210.5, 1240), $n['stamp']]);
+    $hired = true;
+    $off = [];
+    foreach (['never set up (rsFirstTick\'s)' => $state(false), '… found in the office\'s share' => $state(false, 'packages'), 'no look yet' => null] as $what => $st) {
+        $svFresh($st);
+        $vms = 'x';
+        $svTick(1300, 1310);
+        $vms = 'y';
+        $svTick(1310.5, 1330);
+        $off[$what] = [$n, isset($GLOBALS['rs']['services'])];
+    }
+    same('services: never set up, or no look yet - nothing, rsFirstTick() watches', array_fill_keys(array_keys($off), [['stamp' => 0, 'scan' => 0, 'hired' => 0], false]), $off);
+    $svFresh($state(false, 'last_run'));
+    $vms = 'x';
+    $svTick(1400, 1410);
+    $vms = 'y';
+    same('services: only his settings gone (the last runs\' place) - watched too', 1, count($svTick(1410.5, 1430)));
+
     // Mr. Backupsy's page: «bring back first» within seconds too
     unlink("$tmp/ub/settings.ini");
     file_put_contents("$tmp/backup.json", '{}');
@@ -328,6 +372,7 @@ function testNewServerFirstLook(): void
     same('first look: … a backup ran here once: nothing', array_fill(0, 4, null), $run(false, 900.0));
     $tickOf = fn (string $desk): string => preg_match("/'tick'\s*=> function \(\): void \{.*?\n    \}/s", (string) file_get_contents(OFFICE_DIR . "/agent/desks/$desk.php"), $m) ? $m[0] : '';
     check('first look: both are in their desk\'s tick', (bool) preg_match('/^\s+rsFirstTick\(\);/m', $tickOf('restore')) && (bool) preg_match('/^\s+backupFirstTick\(\);/m', $tickOf('backup')));
+    check('services: in his tick, right after rsFirstTick()', (bool) preg_match('/^\s+rsFirstTick\(\);[^\n]*\n\s+rsServicesTick\(\);/m', $tickOf('restore')));
     [$GLOBALS['rs'], $GLOBALS['backup'], $GLOBALS['disksIni']] = $was;
     if ($was[2] === null) { unset($GLOBALS['disksIni']); }
     unset($GLOBALS['backupFirstMemo']);

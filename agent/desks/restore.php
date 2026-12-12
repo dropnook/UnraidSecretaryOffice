@@ -146,6 +146,7 @@ desk('restore', [
     'tick'    => function (): void {
         rsSharesTick();         // a share changed in Unraid (its cfg on the flash, shares.ini): his state looked at again at once
         rsFirstTick();          // Mr. Backupsy never set up here: packages that come are seen within seconds
+        rsServicesTick();       // … set up: the VM service or a container that came or went, seen within seconds too
         rsDockerBackTick();     // his look said Docker was silent and it answers again: his state looked at again at once
         rsRunTick();            // a backup run ended or the setup was applied: his page looks anew when it is opened
         rsDuTick();
@@ -2157,6 +2158,49 @@ function rsFirstTick(?float $now = null, ?array $h = null): ?array
     }
     logLine('Mr. Restori: never set up here, and the packages, the containers or the VM service changed - his look taken anew');
     return $scan();
+}
+
+/**
+ * The VM service or the containers changed, Mr. Backupsy set up here (2026-12-12, the VM replay on test4: rsFirstTick()
+ * watches them only while he was never set up; once he is, VM Manager switched on left his VM page saying «The VM service
+ * is off» and a container that came or went «gone» or not, until refresh_after's 5 min). The same stamp (rsServicesStamp():
+ * Docker's pid and socket, the containers' folder, libvirt's socket — RAM only — and the folders his last look missed, on
+ * the awake disks), every RS_FIRST_EVERY while he is hired; calm for OFFICE_SHARES_CALM → his look anew, then a pause of
+ * RS_FIRST_PAUSE. Never set up (rsFirstTick()'s case) or no look yet: nothing. $now, $h (staff, hired, services, scan) for
+ * the tests; the new state or null.
+ */
+function rsServicesTick(?float $now = null, ?array $h = null): ?array
+{
+    $s = $GLOBALS['rs']['state'] ?? null;
+    if (!is_array($s) || (($s['engine']['settings'] ?? null) === false && in_array($s['place']['from'] ?? null, ['settings', 'packages'], true))) {
+        unset($GLOBALS['rs']['services']);                  // rsFirstTick() watches: his own memo starts anew afterwards
+        return null;
+    }
+    $now ??= hrtime(true) / 1e9;
+    $GLOBALS['rs']['services'] ??= ['next' => 0.0, 'staff' => null, 'hired' => false, 'due' => []];
+    $m = &$GLOBALS['rs']['services'];
+    if ($now < $m['next']) {
+        return null;
+    }
+    $m['next'] = $now + RS_FIRST_EVERY;
+    $file = $h['staff'] ?? $GLOBALS['agentStaffFile'] ?? DATA_DIR . '/office/staff.json';
+    clearstatcache(true, $file);
+    $st = @stat($file);
+    $staff = $st ? $st['mtime'] . ':' . $st['size'] . ':' . $st['ino'] : '-';
+    if ($staff !== $m['staff']) {
+        $m['staff'] = $staff;
+        $m['hired'] = ($h['hired'] ?? fn (): bool => in_array('restore', staffHired($file), true))();
+    }
+    if (!$m['hired']) {
+        $m['due'] = [];                                     // hired again: his first look is new anyway
+        return null;
+    }
+    if (!officeSharesDue($m['due'], ($h['services'] ?? 'rsServicesStamp')(), $now)) {
+        return null;
+    }
+    $m['next'] = $now + RS_FIRST_PAUSE;
+    logLine('Mr. Restori: the VM service, the containers or a missing folder changed - his look taken anew');
+    return ($h['scan'] ?? 'rsDockerBackScan')();
 }
 
 /**
