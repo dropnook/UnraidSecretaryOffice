@@ -67,8 +67,14 @@ function testNewServerOffsite(): void
     $h = ['containers' => ['web' => ['name' => 'web', 'image' => 'nginx', 'running' => true], 'kopia' => ['name' => 'kopia', 'image' => 'ghcr.io/imagegenius/kopia', 'running' => true]],
         'inspect' => ['Mounts' => [$bind('/mnt/user/appdata/kopia', '/config'), $bind('/mnt/user/appdata', '/restore/appdata'), $bind('/mnt/user/Fotos Ärger', '/zurück'), $bind('/mnt/user/media', '/media', false), $bind('/mnt/user', '/all')]]];
     same('new server: Kopia\'s container and the shares it may write into - never a read-only path, a folder in a share or /mnt/user as a whole',
-        ['container' => 'kopia', 'running' => true, 'maps' => ['appdata' => '/restore/appdata', 'Fotos Ärger' => '/zurück']], rsOffsiteContainer($h));
-    same('new server: … no Kopia yet; Docker didn\'t answer', [['container' => null, 'running' => false, 'maps' => []], null], [rsOffsiteContainer(['containers' => []]), rsOffsiteContainer(['containers' => null])]);
+        ['container' => 'kopia', 'running' => true, 'maps' => ['appdata' => '/restore/appdata', 'Fotos Ärger' => '/zurück'], 'whole' => '/all'], rsOffsiteContainer($h));
+    same('new server: … no Kopia yet; Docker didn\'t answer', [['container' => null, 'running' => false, 'maps' => [], 'whole' => null], null], [rsOffsiteContainer(['containers' => []]), rsOffsiteContainer(['containers' => null])]);
+    // the tester of 1.99.8 (reproduced on Tower, 7.4.0): /mnt/user as a whole - an exclusive share is only a link there, Kopia
+    // stops with «mkdir …: file exists»; the shares Unraid lists as exclusive are named; read-only /mnt/user is no «whole»
+    $lk = rsOffsite([], [], ['root' => null], ['base' => null], null, [], ['shares_ini' => ['appdata' => ['exclusive' => 'yes'], 'media' => ['exclusive' => 'no'], 'Fotos Ärger' => [], "bad\nname" => ['exclusive' => 'yes']]] + ['fs' => []], $h);
+    $ro = $h;
+    $ro['inspect']['Mounts'] = [$bind('/mnt/user/', '/all', false)];
+    same('new server: Kopia with /mnt/user as a whole - its path and the exclusive shares; read-only - none', [['/all', ['appdata']], null], [[$lk['whole'], $lk['linked']], rsOffsiteContainer($ro)['whole'] ?? 'missing']);
 
     // all of it, as the page gets it
     $ctx = ['fs' => ['cache' => 'zfs'], 'shares_ini' => ['appdata' => [], 'isos' => []]];
@@ -611,8 +617,10 @@ function testNewServerTried(): void
     $needed = $new;                                             // an app has a folder in one of them: step 2 creates it
     $needed['apps'][1]['folders'][0]['share'] = 'Fotos Ärger';
     $s3 = array_replace_recursive($new, ['offsite' => ['repo' => ['type' => 's3', 'connected' => true]]]);
+    // Kopia here maps /mnt/user as a whole, two shares of the list are exclusive (only links there), one Unraid lists isn't asked for
+    $wholeSt = array_replace_recursive($new, ['offsite' => ['whole' => '/mnt/user', 'linked' => ['UnraidSecretaryOffice', 'one', 'notasked']]]);
     foreach (['de', 'it', 'fr', 'es', 'en'] as $lang) {
-        $r = newServerNode($tmp, ['states' => ['new' => $new, 'plain' => $plain, 'needed' => $needed, 's3' => $s3], 'sheets' => [['server' => 'T', 'time' => 1, 'storage' => 's3', 'provider' => 's3', 'bucket' => 'b', 'client' => 'root@tower', 'lock' => null]]], $lang);
+        $r = newServerNode($tmp, ['states' => ['new' => $new, 'plain' => $plain, 'needed' => $needed, 's3' => $s3, 'whole' => $wholeSt], 'sheets' => [['server' => 'T', 'time' => 1, 'storage' => 's3', 'provider' => 's3', 'bucket' => 'b', 'client' => 'root@tower', 'lock' => null]]], $lang);
         if ($r === null) {
             return;
         }
@@ -663,6 +671,17 @@ function testNewServerTried(): void
         // the tester of 1.99.8: /mnt/user mapped whole, a cache-only share only a link there - Kopia's «mkdir …: file exists»
         check("tried ($lang): Kopia's «file exists» for a share that is only a link under /mnt/user is folded beside the fetch",
             str_contains($o['kback.e_exists'], 'file exists') && str_contains($o['kback.e_exists'], '/mnt/user') && in_array('> ' . $o['kback.e_exists'], $s['new']['move'], true));
+        $re = '/^' . str_replace(['\\{path\\}', '\\{shares\\}'], [preg_quote('/mnt/user', '/'), '(.+?)'], preg_quote($o['kback.b_whole'], '/')) . '$/u';
+        $names = [];
+        foreach ($s['whole']['move'] as $l) {
+            if (preg_match($re, $l, $x)) {
+                $names[] = explode(', ', $x[1]);
+            }
+        }
+        same("tried ($lang): Kopia with /mnt/user as a whole - the shares of the list that are only links there named once at b), the backup place's first, never one not asked for; instead of the general «not as a whole», which stays without it",
+            [1, 'UnraidSecretaryOffice', false, false, true, false],
+            [count($names), $names[0][0] ?? null, in_array('notasked', $names[0] ?? [], true), in_array($o['kback.b_not_all'], $s['whole']['move'], true), in_array($o['kback.b_not_all'], $s['new']['move'], true),
+             (bool) preg_grep($re, $s['new']['move'])]);
         check("tried ($lang): the placeholder for a folder is the one its sentence names", str_contains($w['ob.share_part'], $w['ob.ph_folder']) && substr_count($txt(preg_grep('/^\$/', $s['new']['shares']['one'])), $w['ob.ph_folder']) === 2);
     }
     $guide = (string) file_get_contents(OFFICE_DIR . '/docs/GUIDE.md');

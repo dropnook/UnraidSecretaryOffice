@@ -989,7 +989,8 @@ Office.kopiaBack = {
   /**
    * The five parts a) to e): Kopia installed, a path per share, connected, the source found, the backup place fetched.
    * f: client, root, repo, last, container, place {share, dir, split, parts, known: false = only the office's usual one}, shares (the ones that need a path, each
-   * once), maps, fold. What isn't known is a placeholder, with an example beside it.
+   * once), maps, fold; whole (Kopia's ⟦Container Path⟧ of /mnt/user as a whole) and linked (the shares only a link there):
+   * the ones of the list said by name. What isn't known is a placeholder, with an example beside it.
    */
   parts(f) {
     const p = (key, params) => el('p', 'role', t(`kback.${key}`, params));
@@ -1006,9 +1007,13 @@ Office.kopiaBack = {
     const cmd = this.command(back);
     // a repository in a folder needs a path too; what it is isn't known: asked
     const repo = !f.repo || !f.repo.type ? p('b_repo_ask') : f.repo.type === 'filesystem' && f.repo.path ? p('b_repo', { path: f.repo.path }) : null;
+    // Kopia here has /mnt/user as a whole: the shares of the list that are only a link there (Unraid's exclusive ones) by name -
+    // Kopia stops at them with «mkdir …: file exists» (Unraid 7, reproduced on 7.4.0); a path of their own works
+    const linked = f.whole ? f.shares.filter((s) => (f.linked || []).includes(s) && !(f.maps && f.maps[s])) : [];
+    const whole = linked.length ? el('p', 'callout warn', t('kback.b_whole', { path: f.whole, shares: linked.join(', ') })) : null;
     return [
       part('a', p('a_text'), list(t('kback.a_name'), t('kback.a_source'), t('kback.a_cache'), t('kback.a_password'), t('kback.a_appdata'), t('kback.a_root'))),
-      part('b', p('b_text'), paths, p('b_not_all'), p('b_first'), repo, p('b_apply')),
+      part('b', p('b_text'), paths, whole || p('b_not_all'), p('b_first'), repo, p('b_apply')),
       part('c', p('c_text'), f.client ? p('c_client', { client: f.client }) : null, p('c_go'), this.trouble(f.fold, 'c', t('kback.c_new'), repo ? t('kback.c_no_dir') : null)),
       part('d', p('d_text'), this.code(this.list()), p('d_look', { share: place.share }), el('pre', 'code', `${ex.client}:${ex.root}/${place.share}`),
         p('d_read', { root: ex.root, share: place.share }), place.known === false ? p('d_other') : null, p('d_own'), p('d_broken')),

@@ -535,6 +535,7 @@
   "kback.b_container": "⟦Container Path⟧",
   "kback.b_host": "⟦Host Path⟧",
   "kback.b_not_all": "Non prendere /mnt/user tutto intero. Alcune condivisioni lì sono solo collegamenti e Kopia non le trova.",
+  "kback.b_whole": "Il tuo Kopia ha /mnt/user tutto intero (⟦Container Path⟧ {path}). Queste condivisioni lì sono solo collegamenti e Kopia non può scriverci — si ferma con «mkdir …: file exists»: {shares}. Aggiungi per loro un percorso proprio, come nella tabella.",
   "kback.b_first": "La condivisione deve esistere prima di aggiungere il suo percorso.",
   "kback.b_repo": "Il tuo repository è in una cartella. Kopia ha bisogno di un percorso anche per quella, con questo ⟦Container Path⟧: {path}",
   "kback.b_repo_ask": "Il tuo repository è in una cartella e non presso un fornitore di spazio? Allora Kopia ha bisogno di un percorso anche verso quella cartella.",

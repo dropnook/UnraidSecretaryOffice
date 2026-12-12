@@ -529,6 +529,7 @@
   "kback.b_container": "⟦Container Path⟧",
   "kback.b_host": "⟦Host Path⟧",
   "kback.b_not_all": "Don't take /mnt/user as a whole. Some shares are only links there, and Kopia can't find them.",
+  "kback.b_whole": "Your Kopia has /mnt/user as a whole (⟦Container Path⟧ {path}). These shares are only links there, and Kopia can't write into them — it stops with «mkdir …: file exists»: {shares}. Add a path of their own for them, as in the table.",
   "kback.b_first": "The share must exist before you add its path.",
   "kback.b_repo": "Your repository is in a folder. Kopia needs a path for it too, with this ⟦Container Path⟧: {path}",
   "kback.b_repo_ask": "Is your repository in a folder and not with a storage provider? Then Kopia needs a path to that folder too.",

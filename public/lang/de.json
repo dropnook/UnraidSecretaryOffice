@@ -529,6 +529,7 @@
   "kback.b_container": "⟦Container Path⟧",
   "kback.b_host": "⟦Host Path⟧",
   "kback.b_not_all": "Nimm nicht /mnt/user als Ganzes. Manche Shares sind dort nur Verweise, und Kopia findet sie nicht.",
+  "kback.b_whole": "Dein Kopia hat /mnt/user als Ganzes (⟦Container Path⟧ {path}). Diese Shares sind dort nur Verweise, und Kopia kann nicht hineinschreiben — es hält mit «mkdir …: file exists» an: {shares}. Füg für sie einen eigenen Pfad hinzu, wie in der Tabelle.",
   "kback.b_first": "Den Share muss es schon geben, bevor du seinen Pfad hinzufügst.",
   "kback.b_repo": "Dein Repository liegt in einem Ordner. Kopia braucht auch dafür einen Pfad, mit diesem ⟦Container Path⟧: {path}",
   "kback.b_repo_ask": "Liegt dein Repository in einem Ordner und nicht bei einem Speicher-Anbieter? Dann braucht Kopia auch zu diesem Ordner einen Pfad.",

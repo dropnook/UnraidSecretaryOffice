@@ -535,6 +535,7 @@
   "kback.b_container": "⟦Container Path⟧",
   "kback.b_host": "⟦Host Path⟧",
   "kback.b_not_all": "No uses /mnt/user entero. Algunos recursos compartidos son ahí solo enlaces y Kopia no los encuentra.",
+  "kback.b_whole": "Tu Kopia tiene /mnt/user entero (⟦Container Path⟧ {path}). Estos recursos compartidos son ahí solo enlaces y Kopia no puede escribir en ellos — se detiene con «mkdir …: file exists»: {shares}. Añádeles una ruta propia, como en la tabla.",
   "kback.b_first": "El recurso compartido tiene que existir antes de añadir su ruta.",
   "kback.b_repo": "Tu repositorio está en una carpeta. Kopia también necesita una ruta para ella, con esta ⟦Container Path⟧: {path}",
   "kback.b_repo_ask": "¿Tu repositorio está en una carpeta y no en un proveedor de almacenamiento? Entonces Kopia también necesita una ruta a esa carpeta.",

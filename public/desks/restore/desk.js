@@ -2551,6 +2551,7 @@ const offsite = () => (state && state.offsite) || { from: null, place: {}, share
 const kopiaBackFacts = () => {
   const o = offsite();
   return { client: o.client || null, root: o.root || null, repo: o.repo || null, maps: o.maps || {}, container: o.container || 'kopia',
+    whole: typeof o.whole === 'string' ? o.whole : null, linked: Array.isArray(o.linked) ? o.linked : [],
     place: { share: 'UnraidSecretaryOffice', dir: 'backup', split: false, parts: [], known: !!o.from, ...o.place }, last: (o.place || {}).last || null, fold };
 };
 

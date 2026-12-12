@@ -116,8 +116,11 @@ function rsOffsiteIds(?array $pk): array
 /**
  * The Kopia container of a server where Mr. Backupsy isn't set up, and which shares it may write to: ⟦Host Path⟧
  * /mnt/user/<share>, writable → its ⟦Container Path⟧ («Onto a new server», step 3 b). $h: the tests' containers and inspect.
+ * `whole`: the ⟦Container Path⟧ of /mnt/user as a whole, writable, or null (2026-12-12, the tester of 1.99.8: there a share
+ * that is only a link under /mnt/user - an exclusive one - can't be written to, Kopia stops with «mkdir …: file exists»;
+ * reproduced on Tower, Unraid 7.4.0; a path of its own works).
  *
- * @return array{container: ?string, running: bool, maps: array<string, string>}|null  null: Docker didn't answer
+ * @return array{container: ?string, running: bool, maps: array<string, string>, whole: ?string}|null  null: Docker didn't answer
  */
 function rsOffsiteContainer(?array $h = null): ?array
 {
@@ -130,16 +133,21 @@ function rsOffsiteContainer(?array $h = null): ?array
             continue;
         }
         $maps = [];
+        $whole = null;
         foreach ((array) (($h !== null ? ($h['inspect'] ?? []) : houseInspect($c['name']))['Mounts'] ?? []) as $m) {
             $dest = rtrim((string) ($m['Destination'] ?? ''), '/');
-            if (!empty($m['RW']) && ($m['Type'] ?? '') === 'bind' && preg_match('#^/mnt/user/([^/]+)/?$#D', (string) ($m['Source'] ?? ''), $x)
-                && preg_match(RS_SHARE_NAME, $x[1]) && preg_match('#^/[^\x00-\x1f\x7f]{1,200}$#D', $dest)) {
+            if (empty($m['RW']) || ($m['Type'] ?? '') !== 'bind' || !preg_match('#^/[^\x00-\x1f\x7f]{1,200}$#D', $dest)) {
+                continue;
+            }
+            if (preg_match('#^/mnt/user/([^/]+)/?$#D', (string) ($m['Source'] ?? ''), $x) && preg_match(RS_SHARE_NAME, $x[1])) {
                 $maps[$x[1]] = $dest;
+            } elseif (rtrim((string) ($m['Source'] ?? ''), '/') === '/mnt/user') {
+                $whole = $dest;
             }
         }
-        return ['container' => (string) $c['name'], 'running' => !empty($c['running']), 'maps' => $maps];
+        return ['container' => (string) $c['name'], 'running' => !empty($c['running']), 'maps' => $maps, 'whole' => $whole];
     }
-    return ['container' => null, 'running' => false, 'maps' => []];
+    return ['container' => null, 'running' => false, 'maps' => [], 'whole' => null];
 }
 
 /**
@@ -148,7 +156,10 @@ function rsOffsiteContainer(?array $h = null): ?array
  * the backup place stands offsite: ok | off (Kopia switched off) | local (its share doesn't go there) | never (set, no copy
  * yet - only told here: the packages don't say what Kopia did) | null (not known).
  *
- * @return array{from: ?string, enabled: bool, client: ?string, root: ?string, repo: ?array, container: ?string, running: bool, maps: array<string, string>,
+ * `linked`: the shares Unraid lists as exclusive (shares.ini) - only a link under /mnt/user, so never written to through a
+ * `whole` mapping of it (rsOffsiteContainer()).
+ *
+ * @return array{from: ?string, enabled: bool, client: ?string, root: ?string, repo: ?array, container: ?string, running: bool, maps: array<string, string>, whole: ?string, linked: list<string>,
  *   place: array{share: string, dir: string, how: ?string, last: ?int, split: bool, parts: list<string>}, shares: list<array{name: string, primary: ?string, secondary: ?string, on: list<string>}>, flash: ?string}
  */
 function rsOffsite(array $settings, array $engine, array $kopia, array $place, ?array $pk, array $kopiaLast, array $ctx, ?array $h = null): array
@@ -156,12 +167,17 @@ function rsOffsite(array $settings, array $engine, array $kopia, array $place, ?
     $here = $settings !== [];
     $set = $here ? $settings : ($pk !== null ? rsOldSettings($place['base']) : []);
     $out = ['from' => $here ? 'here' : ($set ? 'packages' : null), 'enabled' => rsKopiaOn($set), 'client' => null, 'root' => null, 'repo' => null,
-            'container' => null, 'running' => false, 'maps' => [],
+            'container' => null, 'running' => false, 'maps' => [], 'whole' => null, 'linked' => [],
             'place' => ['share' => BACKUP_OFFICE_SHARE, 'dir' => BACKUP_DESK_DIR, 'how' => null, 'last' => null, 'split' => false, 'parts' => []],
             'shares' => [], 'flash' => null];
     if (!$here) {
         $c = rsOffsiteContainer($h);
         $out = [...$out, ...$c ?? []];
+        foreach (is_array($ctx['shares_ini'] ?? null) ? $ctx['shares_ini'] : [] as $n => $ini) {
+            if (is_array($ini) && ($ini['exclusive'] ?? '') === 'yes' && preg_match(RS_SHARE_NAME, (string) $n)) {
+                $out['linked'][] = (string) $n;
+            }
+        }
     }
     if (!$set) {
         return $out;
