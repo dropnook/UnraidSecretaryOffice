@@ -17772,7 +17772,10 @@ function testBackupFutureFiles(): void
     $at('Familienfilme/eben.mp4', $now + 7200);                     // two hours ahead: a clock a little off, no warning
     touch("$tmp/src/Familienfilme", $now + 86400 * 40);              // a folder dated ahead: not a file
     $lib = escapeshellarg(OFFICE_DIR . '/backup/lib/common.sh');
-    $sh = fn (string $script): string => trim((string) shell_exec('bash -c ' . escapeshellarg("PATH=$tmp/bin:\$PATH UB_DATA=$tmp/data;"
+    // the engine's files in /tmp (${TMPDIR:-/tmp}) in a folder of this test's own: «no file left» counts only its own, never
+    // one of an engine run beside it (another test of --jobs, another suite on the server: red under load, 2026-12-11)
+    @mkdir("$tmp/tt", 0700, true);
+    $sh = fn (string $script): string => trim((string) shell_exec('bash -c ' . escapeshellarg("PATH=$tmp/bin:\$PATH UB_DATA=$tmp/data TMPDIR=$tmp/tt;"
         . " source $lib >/dev/null 2>&1; LOG_FILE=''; $script") . ' 2>&1'));
     $items = 'printf "%s\n" "${WARN_ITEMS[@]}" | tr "\037" "|"; echo "w=$WARNINGS"';
     $out = $sh("future_look Familienfotos $tmp/src >/dev/null; $items");
@@ -17800,7 +17803,7 @@ function testBackupFutureFiles(): void
     $out = $sh("UB_VAR_INI=$tmp/var.ini; trap 'tmp_files_stop; echo \"stopped pid=\$FUTURE_PID tmp=\$FUTURE_TMP\" >&2; exit 143' TERM;"
         . " ( sleep 1; kill -TERM \$\$ ) & future_look a $tmp/src >/dev/null; echo not-stopped");
     usleep(500000);
-    $left = trim((string) shell_exec("ls -A \${TMPDIR:-/tmp} | grep -c '^\\.uso-future\\.' || true"));
+    $left = trim((string) shell_exec('ls -A ' . escapeshellarg("$tmp/tt") . " | grep -c '^\\.uso-future\\.' || true"));
     $finds = trim((string) shell_exec("pgrep -f " . escapeshellarg("^/bin/bash $tmp/bin/find") . " | wc -l"));
     same('future files 2.85: a SIGTERM while find runs — the find killed, no file left, the pid and name forgotten, within seconds',
         ['stopped pid= tmp=', '0', '0', true], [$out, $left, $finds, microtime(true) - $t < 10]);
