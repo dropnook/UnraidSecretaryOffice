@@ -95,9 +95,14 @@ desk('snapshot', [
     'metrics' => fn (): array => snapshotMetrics(),
     // let go (agent/lib/letgo.php): her plans, their state, their line and her folder in the data folder (her record of what
     // she removed: LETGO_DATA — the night watchman reads it, without it he knows of nothing) go — not while a round of them
-    // takes snapshots. Every snapshot stays (hers and anyone's)
+    // takes snapshots, and not while her job deletes several (it ends before its next piece once she is let go; the piece
+    // at hand still writes its lines into her record — cleared under it, the Night Watchman would read a record begun
+    // anew and call what that piece deleted «gone»). Every snapshot stays (hers and anyone's)
     'letgo'   => [
         'busy'  => function (): ?string {
+            if (snapshotBulkLocked()) {
+                return 'bulk_running';
+            }
             $h = @fopen(RUN_DIR . '/snapshot-plans.lock', 'c');
             $free = $h && flock($h, LOCK_EX | LOCK_NB);
             if ($h) {
@@ -1679,6 +1684,8 @@ function snapshotCreate(array $r, bool $made = false): array
             throw new Problem('unknown_target', ['target' => $id]);
         }
     }
+    // never a name of the engine's shape: it would count as Mr. Backupsy's (snapshot-lanes.php)
+    snapshotRefuseEngineName($name, array_merge($zfsPerPool ? ['zfs'] : [], $btrfsTargets ? ['btrfs'] : []));
 
     $zfs = bin('zfs');
     $created = [];
@@ -1834,8 +1841,10 @@ function snapshotDelete(array $ids, bool $unmount = false, bool $wake = false, b
                 $arg = "$ds@" . implode(',', $batch);
                 snapshotRecord(['do' => 'deleting', 'fs' => 'zfs', 'ds' => $ds, 'names' => array_values($batch)]);
                 [$exit, , $err] = run([$zfs, 'destroy', $arg], 600);
-                if ($exit !== 0) {
-                    snapshotRecord(['do' => 'kept', 'fs' => 'zfs', 'ds' => $ds, 'names' => array_values($batch)]);     // all or nothing: none went
+                if ($exit !== 0 && ($stayed = snapshotStillThere($zfs, $ds, $batch))) {
+                    // «kept» only for those still there: one somebody else destroyed meanwhile (a plan's retention and
+                    // the job on the same snapshot) is gone all the same — its «deleted» fact stands
+                    snapshotRecord(['do' => 'kept', 'fs' => 'zfs', 'ds' => $ds, 'names' => $stayed]);
                 }
                 if ($exit === 0) {
                     snapshotRecord(['do' => 'deleted', 'fs' => 'zfs', 'ds' => $ds, 'names' => array_values($batch)]);
@@ -1868,7 +1877,10 @@ function snapshotDelete(array $ids, bool $unmount = false, bool $wake = false, b
         snapshotRecord(['do' => 'deleting', 'fs' => 'btrfs', 'path' => $path]);
         [$exit, , $err] = run([bin('btrfs'), 'subvolume', 'delete', $path], 300);
         if ($exit !== 0) {
-            snapshotRecord(['do' => 'kept', 'fs' => 'btrfs', 'path' => $path]);
+            clearstatcache(true, $path);
+            if (file_exists($path) || is_link($path)) {     // still there (its disk is awake: the delete just ran on it)
+                snapshotRecord(['do' => 'kept', 'fs' => 'btrfs', 'path' => $path]);
+            }
             $failures[] = ['key' => 'command_failed', 'params' => ['detail' => "$path: " . trim($err)]];
             logLine("Ms. Snapshotini: delete failed: $path — " . trim($err));
         } else {
@@ -2000,6 +2012,7 @@ function snapshotRename(string $id, string $new, bool $wake = false): array
     if ($s['name'] === $new) {
         throw new Problem('same_name');
     }
+    snapshotRefuseEngineName($new, [(string) $s['fs']]);       // … and none of hers ever takes one of his names
     if ($fixed = snapshotFixedMounts($s)) {
         throw new Problem('rename_mounted', ['paths' => implode(', ', $fixed)]);
     }
@@ -2087,7 +2100,8 @@ function snapshotHold(string $id, bool $on, bool $wake = false): array
  *   {"t": <time>, "do": "deleted", "fs": "btrfs", "path": "<snapshot folder>"}
  *   {"t": <time>, "do": "deleting", …}   the same two shapes, written BEFORE the destroy: what is about to go — a snapshot
  *                                         gone after it is hers even when nothing could write «deleted» any more (a job killed)
- *   {"t": <time>, "do": "kept", …}       the same two shapes, after a destroy that failed: those stayed, the line before is void
+ *   {"t": <time>, "do": "kept", …}       the same two shapes, after a destroy that failed: those stayed (only what is still
+ *                                         listed — one gone meanwhile by another's hand is not «kept»), the line before is void
  *   {"t": <time>, "do": "released", "ds": "<dataset>", "name": "<snapshot>"}
  *   {"t": <time>, "do": "renamed", "where": "<dataset or disk>", "from": "<old>", "to": "<new>"}
  *   {"t": <time>, "do": "freed", "ds": "<dataset>", "name": "<snapshot>", "where": "host|container|process", "container": <name|null>,
@@ -2096,6 +2110,29 @@ function snapshotHold(string $id, bool $on, bool $wake = false): array
 const SNAPSHOT_RECORD_MAX = 1024 * 1024;
 
 /** Her record (tests point it elsewhere) */
+/**
+ * Those of $names still listed on $ds after a destroy that failed (one `zfs list` of the dataset's own snapshots). The
+ * list can't be had: all of them — «kept» is the cautious word (the Night Watchman then excuses none of them).
+ *
+ * @param  list<string> $names
+ * @return list<string>
+ */
+function snapshotStillThere(string $zfs, string $ds, array $names): array
+{
+    [$exit, $out] = run([$zfs, 'list', '-H', '-t', 'snapshot', '-o', 'name', '-d', '1', $ds], 120);
+    if ($exit !== 0) {
+        return array_values($names);
+    }
+    $there = [];
+    foreach (explode("\n", $out) as $line) {
+        $full = explode("\t", $line)[0];
+        if (str_starts_with($full, "$ds@")) {
+            $there[substr($full, strlen($ds) + 1)] = true;
+        }
+    }
+    return array_values(array_filter($names, fn (string $n): bool => isset($there[$n])));
+}
+
 function snapshotRecordFile(): string
 {
     return $GLOBALS['snapshotRecordFile'] ?? DATA_DIR . '/snapshot/deletes.jsonl';
@@ -2157,6 +2194,11 @@ function snapshotRecordReady(?string $file = null): bool
 /** One line in her record (see above); a record that can't be written is said in the log, the deletion stands */
 function snapshotRecord(array $entry): void
 {
+    // her job for several at once asks first (snapshotBulkJob()): let go meanwhile, her folder is cleared away and never
+    // made anew — what that piece still deletes is in her log lines, as the Night Watchman reads a let-go
+    if (isset($GLOBALS['snapshotRecordHired']) && !($GLOBALS['snapshotRecordHired'])()) {
+        return;
+    }
     $file = snapshotRecordFile();
     if (!snapshotRecordReady($file)) {
         logLine("Ms. Snapshotini: could not write her record $file");

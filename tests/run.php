@@ -42369,6 +42369,16 @@ function testDashboardJobs(): void
     same('dash jobs: the lock held — her plans at work', [['desk' => 'snapshot', 'kind' => 'plans']], officeJobsSnapshot($lock));
     flock($fh, LOCK_UN);
     fclose($fh);
+    // … and her job deleting several of her snapshots (its own lock)
+    $bulkLock = "$tmp/snapshot-bulk.lock";
+    $bh = fopen($bulkLock, 'c');
+    same('dash jobs: her bulk lock there, free — no line', [], officeJobsSnapshot($lock, $bulkLock));
+    flock($bh, LOCK_EX);
+    same('dash jobs: her bulk lock held — she is deleting several', [['desk' => 'snapshot', 'kind' => 'bulk']], officeJobsSnapshot($lock, $bulkLock));
+    flock($bh, LOCK_UN);
+    fclose($bh);
+    check('dash jobs: the agent looks at both of her locks', str_contains((string) file_get_contents(OFFICE_DIR . '/agent/lib/jobs.php'),
+        "officeJobsSnapshot(RUN_DIR . '/snapshot-plans.lock', RUN_DIR . '/snapshot-bulk.lock')"));
 
     // Jack Streamer: a real run with its live panel (percent by bytes, the file it is on), a dry run, the gather
     $prog = ['phase' => 'fill', 'total' => ['files' => 4, 'done_files' => 1, 'bytes' => 4000, 'done_bytes' => 1450],
@@ -42430,6 +42440,7 @@ function testDashboardJobs(): void
         ['desk' => 'future', 'kind' => 'thing'],
         ['desk' => 'moverelli', 'kind' => 'night', 'mode' => 'run', 'phase' => 'free', 'share' => null, 'moved' => null, 'who' => 'jack', 'with_jack' => true],
         ['desk' => 'moverelli', 'kind' => 'night', 'mode' => 'run', 'phase' => 'free', 'share' => null, 'moved' => null, 'who' => 'her', 'with_jack' => true],
+        ['desk' => 'snapshot', 'kind' => 'bulk'],
     ];
     // the plugin's layout: src/ beside the web files
     @mkdir("$tmp/plugin/src", 0700, true);
@@ -42464,7 +42475,9 @@ function testDashboardJobs(): void
         ['moverelli', 'avatar.svg', 'Ms. Moverelli', '1 file moved', 'Looking around'],
         null,
         ['moverelli', 'avatar.svg', 'Ms. Moverelli', 'At work', 'Joint run · Jack Streamer gives back'],
-        ['moverelli', 'avatar.svg', 'Ms. Moverelli', 'At work', 'Joint run · Ms. Moverelli makes room']], $o['en'] ?? $raw);
+        ['moverelli', 'avatar.svg', 'Ms. Moverelli', 'At work', 'Joint run · Ms. Moverelli makes room'],
+        ['snapshot', 'avatar.svg', 'Ms. Snapshotini', 'Deleting snapshots', '']], $o['en'] ?? $raw);
+    same('dash jobs: German — her deleting of several', 'Löscht Snapshots', $o['de'][13][3] ?? null);
     same('dash jobs: German', ['Sichert gerade', 'Schritt 2 von 5', '12 Dateien verschoben', 'Holt Sommer am See.mkv'],
         [$o['de'][0][3] ?? null, $o['de'][1][4] ?? null, $o['de'][7][3] ?? null, $o['de'][4][4] ?? null]);
     $quiet = (string) ($o['quiet'] ?? '');
@@ -42473,7 +42486,7 @@ function testDashboardJobs(): void
         str_contains($quiet, 'Backed up') && !str_contains($quiet, 'right now') && !str_contains($quiet, 'Ms. Snapshotini'), $quiet);
     check('dash jobs: the agent\'s word unknown — the state file as before', str_contains((string) ($o['unknown'] ?? ''), 'Backing up right now'), (string) ($o['unknown'] ?? ''));
     check('dash jobs: at work — the messenger and a line each, linked to the desk, the quiet backup row gone',
-        substr_count($busy, 'class="sso-dash-row"') === 13 && (bool) preg_match('~#/jack"><img class="sso-dash-icon" src="[^"]*desks/jack/avatar\.svg~', $busy)
+        substr_count($busy, 'class="sso-dash-row"') === 14 && str_contains($busy, 'Deleting snapshots') && (bool) preg_match('~#/jack"><img class="sso-dash-icon" src="[^"]*desks/jack/avatar\.svg~', $busy)
         && str_contains($busy, '#/restore/drill"') && str_contains($busy, 'Offsite · 2 of 3') && !str_contains($busy, 'Backed up'), $busy);
     hardeningRm($tmp);
 }
@@ -53420,7 +53433,7 @@ exit(0);'),
     $engineBefore = $GLOBALS['snapshotEngine'] ?? null;
     $GLOBALS['snapshotEngine'] = ['hired' => false, 'running' => false, 'settings' => []];
     if (!testsOffLinux() && snapshotRecordReady()) {
-        writeAtomic(snapshotMadeFile(), jsonEncode(['v' => 1, 'zfs' => array_fill_keys(array_map('strval', range(20, 30)), ['t' => 1, 'pool' => 'tank']), 'btrfs' => (object) []]), 0600, 0, 0);
+        writeAtomic(snapshotMadeFile(), jsonEncode(['v' => 1, 'zfs' => array_fill_keys(array_map('strval', range(20, 30)), ['t' => 1, 'pool' => 'tank', 'ds' => 'tank/appdata']), 'btrfs' => (object) []]), 0600, 0, 0);
     }
     $id = fn (string $n): string => "zfs:tank/appdata@$n";
     $calls = function () use ($tmp): array {
@@ -57142,6 +57155,9 @@ function testPlgGuard(): void
     same('plg guard: the update and the remove wait with the same pattern', 2, substr_count($plg, 'jobs="' . $line . '"'));
     same('plg guard: the Team Lead\'s fallback for a .plg he can\'t read is that pattern', $line, CT_AU_JOBS_FALLBACK);
     same('plg guard: these don\'t', array_fill(0, count($free), false), array_map($hit, $free));
+    same('plg guard: the busy message names Ms. Snapshotini\'s job too, in the update and the remove', 2, substr_count($plg, "or Ms. Moverelli's, or Ms. Snapshotini deleting several snapshots.\""));
+    same('plg guard: the scenarios\' base waits with the same pattern', 1,
+        substr_count((string) file_get_contents(OFFICE_DIR . '/tools/scenarios/base.sh'), 'JOBS="' . str_replace('$dir', '$P', $line) . '"'));
     $guard = strpos($plg, 'pgrep -f "$jobs"');
     check('plg guard: before the agent is stopped and the folder replaced', $guard !== false && $guard < strpos($plg, 'scripts/agent.sh" stop') && $guard < strpos($plg, 'rm -rf "$dir"'));
     // the install: unpacked beside and checked before the agent is stopped, then the swap — two renames

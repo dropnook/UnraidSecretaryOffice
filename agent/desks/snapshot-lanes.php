@@ -9,16 +9,21 @@ declare(strict_types=1);
  *   lane      how she knows                                                    delete            bulk  rename  hold
  *   hers      uso-plan-<plan>-… / auto-<plan>-… of a living plan               yes               yes   yes     yes
  *             (snapPlanOwns()), or made on her page (her record of what she
- *             made, snapshotMade*(): ZFS by guid, btrfs by path + time)
+ *             made, snapshotMade*(): ZFS by guid AND dataset — a copy of it
+ *             another tool sent elsewhere keeps the guid and is not hers —,
+ *             btrfs by path + time)
  *   backup    the engine's names (uso-backup-…, unraidbackup-…, a prefix of    one at a time —   no    no      no
- *             the user's, btrfs YYYYMMDD-HHMM): Mr. Backupsy's                 never while a run
- *                                                                              holds the engine's
- *                                                                              lock; never his
- *                                                                              newest on that
- *                                                                              dataset or disk
+ *             the user's; btrfs YYYYMMDD-HHMM, only in the folders he keeps    never while his
+ *             them in: <disk>/.btrfs-snap and his btrfs_snap_dir, as the       lock is held;
+ *             Night Watchman reads them): Mr. Backupsy's. She never gives      never his newest
+ *             such a name herself (create, rename: engine_name)                (by creation time,
+ *                                                                              as his retention
+ *                                                                              counts) on that
+ *                                                                              dataset or folder
  *                                                                              while he is hired
- *                                                                              and still backs
- *                                                                              it up
+ *                                                                              and it is not
+ *                                                                              switched off in
+ *                                                                              his settings
  *   tool      autosnap_ (Sanoid), syncoid_ (Syncoid), zfs-auto-snap            one at a time     no    no      yes
  *   unknown   every other name — also hand-made ones from before her record    one at a time     no    no      yes
  *   partner   a partner office's copy (the door's): locked while the pair      no (leftover of   no    no      no
@@ -68,7 +73,7 @@ function snapshotSource(array $s, array $ctx): array
         return ['lane' => 'partner', 'by' => 'partner'];     // its uso-backup-… names are the partner's engine's, not ours
     }
     // the engine's first: what matches its names is never a plan's, whatever it looks like (snapPlanDoomed() says the same)
-    if (backupIsEngineSnap($name, (array) ($ctx['prefixes'] ?? []), $fs)) {
+    if (snapshotEngineMade($s, $ctx)) {
         return ['lane' => 'backup', 'by' => 'backup'];
     }
     foreach ((array) ($ctx['plans'] ?? []) as $p) {
@@ -76,7 +81,9 @@ function snapshotSource(array $s, array $ctx): array
             return ['lane' => 'hers', 'by' => 'plan', 'plan' => $p['id']];
         }
     }
-    if ($fs === 'zfs' ? isset($ctx['made']['zfs'][(string) ($s['guid'] ?? '')])
+    // ZFS: the guid AND the dataset it was made on — a copy another tool sent elsewhere (zfs send, Syncoid) keeps the guid
+    $made = $ctx['made']['zfs'][(string) ($s['guid'] ?? '')] ?? null;
+    if ($fs === 'zfs' ? (is_array($made) && is_string($made['ds'] ?? null) && $made['ds'] !== '' && $made['ds'] === ($s['ds'] ?? null))
                       : (isset($ctx['made']['btrfs'][(string) ($s['path'] ?? '')]) && $ctx['made']['btrfs'][(string) $s['path']] === ($s['t'] ?? null))) {
         return ['lane' => 'hers', 'by' => 'made'];
     }
@@ -89,19 +96,62 @@ function snapshotSource(array $s, array $ctx): array
 }
 
 /**
+ * One of the engine's by its name — and, on btrfs, by where it lies: only a folder directly in one of his snapshot
+ * folders on the disk (<disk>/.btrfs-snap or his btrfs_snap_dir — `snap_dirs`), as the Night Watchman reads them
+ * (watchmanSnaps()). A folder YYYYMMDD-HHMM anywhere else is somebody else's.
+ */
+function snapshotEngineMade(array $s, array $ctx): bool
+{
+    $fs = (string) ($s['fs'] ?? 'zfs');
+    if (!backupIsEngineSnap((string) ($s['name'] ?? ''), (array) ($ctx['prefixes'] ?? []), $fs)) {
+        return false;
+    }
+    if ($fs !== 'btrfs') {
+        return true;
+    }
+    $dir = dirname((string) ($s['path'] ?? ''));
+    return dirname($dir) === rtrim((string) ($s['ds'] ?? ''), '/') && in_array(basename($dir), (array) ($ctx['snap_dirs'] ?? [SNAPSHOT_BTRFS_DIR]), true);
+}
+
+/** The engine's prefixes on this server and the defaults: what was ever the engine's stays his */
+function snapshotEnginePrefixes(?array $settings = null): array
+{
+    $settings ??= array_key_exists('settings', $GLOBALS['snapshotEngine'] ?? []) ? (array) $GLOBALS['snapshotEngine']['settings'] : backupReadSettings(BACKUP_DATA_DIR . '/settings.ini');
+    return array_values(array_unique(array_merge(backupSnapPrefixes(backupSetting($settings, 'general', 'snap_prefix')), backupSnapPrefixes(null))));
+}
+
+/**
+ * A name she never gives (create, rename): one of the engine's shape — ZFS <prefix>YYYYMMDD-HHMM, btrfs that and the bare
+ * YYYYMMDD-HHMM. Such a snapshot would count as Mr. Backupsy's, and with a later time as his newest — his real newest
+ * would be free to go. $fs: the filesystems the name is for.
+ *
+ * @param list<string> $fs
+ */
+function snapshotRefuseEngineName(string $name, array $fs): void
+{
+    $prefixes = snapshotEnginePrefixes();
+    foreach ($fs as $one) {
+        if (backupIsEngineSnap($name, $prefixes, $one)) {
+            throw new Problem('engine_name', ['name' => $name, 'detail' => "$name — a name of the kind Mr. Backupsy gives his snapshots: Ms. Snapshotini doesn't give it"]);
+        }
+    }
+}
+
+/**
  * What the table needs to know, read once per scan or action: the engine's prefixes (its settings.ini and the defaults —
  * what was ever the engine's stays his), her plans, her record of what she made, and Mr. Backupsy: hired, what he backs
- * up (settings.ini), whether a run holds the engine's lock right now, his newest snapshot per dataset / btrfs folder
- * (the stamp at the end of the name, as his retention and the Night Watchman read it). $all: the snapshots of the scan.
+ * up (settings.ini), whether his lock is held right now, his newest snapshot per dataset / btrfs folder (by creation
+ * time, as his retention counts: `zfs list -s creation` — never by the stamp in the name, which a clock set back or a
+ * name given by hand would turn round). $all: the snapshots of the scan.
  * Tests: `$GLOBALS['snapshotEngine']` = [hired, settings, running].
  */
 function snapshotLaneCtx(array $all): array
 {
     $t = $GLOBALS['snapshotEngine'] ?? [];
     $settings = array_key_exists('settings', $t) ? (array) $t['settings'] : backupReadSettings(BACKUP_DATA_DIR . '/settings.ini');
-    $prefixes = array_values(array_unique(array_merge(backupSnapPrefixes(backupSetting($settings, 'general', 'snap_prefix')), backupSnapPrefixes(null))));
     $ctx = [
-        'prefixes' => $prefixes,
+        'prefixes' => snapshotEnginePrefixes($settings),
+        'snap_dirs' => array_values(array_unique([SNAPSHOT_BTRFS_DIR, basename((string) backupSetting($settings, 'general', 'btrfs_snap_dir', SNAPSHOT_BTRFS_DIR))])),
         'plans'    => snapPlans(),
         'made'     => snapshotMadeRead(),
         'hired'    => array_key_exists('hired', $t) ? (bool) $t['hired'] : deskHired('backup'),
@@ -112,13 +162,16 @@ function snapshotLaneCtx(array $all): array
     foreach ($all as $s) {
         if (is_array($s) && snapshotSource($s, $ctx)['lane'] === 'backup') {
             $key = snapshotEngineKey($s);
-            $stamp = substr((string) $s['name'], -13);
-            if (strcmp($stamp, $ctx['newest'][$key] ?? '') > 0) {
-                $ctx['newest'][$key] = $stamp;
-            }
+            $ctx['newest'][$key] = max($ctx['newest'][$key] ?? 0, snapshotMadeAt($s));
         }
     }
     return $ctx;
+}
+
+/** When a snapshot was made (its creation time; 0: not known — then it counts as old as can be) */
+function snapshotMadeAt(array $s): int
+{
+    return is_int($s['t'] ?? null) ? max(0, $s['t']) : 0;
 }
 
 /** Where one of the engine's snapshots counts as «the newest»: its dataset (ZFS), the folder it lies in (btrfs) */
@@ -128,30 +181,45 @@ function snapshotEngineKey(array $s): string
 }
 
 /**
- * Does Mr. Backupsy still back up what this snapshot of his holds? He is hired, and settings.ini names its share with a
- * mode other than off — the share by Unraid's layout: <pool>/<share>[/…] (ZFS). A pool's own dataset and a btrfs disk hold
- * every share on them: his while he backs up any share at all (the office never looks at the disk to know more — the
- * cautious side: his newest stays). No settings, not hired: free.
+ * Does Mr. Backupsy's newest here still stay? He is hired and has settings — and his settings don't say he left it:
+ *   - ZFS <pool>/<share>[/…] (Unraid's layout): free only when settings.ini has that share with mode off; below a share
+ *     he backs up, a VM's own dataset <pool>/<share>/<vm> is free when settings.ini has that VM with mode off (the engine
+ *     leaves such a dataset out). A second part his settings don't name — the flash's dataset on a ZFS boot pool, a
+ *     dataset that is no share — stays: the office can't know he left it;
+ *   - a pool's own dataset and a btrfs disk hold every share on them: his while he backs up any share at all, or the
+ *     flash by snapshot (the office never looks at the disk to know more — the cautious side: his newest stays).
+ * No settings, not hired: free.
  */
 function snapshotEngineHolds(array $s, array $ctx): bool
 {
     if (empty($ctx['hired']) || empty($ctx['settings'])) {
         return false;
     }
-    $active = [];
-    foreach ((array) $ctx['settings'] as $section => $_) {
-        if (preg_match('/^share\|(.+)$/sD', (string) $section, $m) && !in_array(backupSetting($ctx['settings'], (string) $section, 'mode', 'off'), ['off', ''], true)) {
-            $active[$m[1]] = true;
+    $settings = (array) $ctx['settings'];
+    $off = fn (string $section): bool => in_array(backupSetting($settings, $section, 'mode', 'off'), ['off', ''], true);
+    $parts = ($s['fs'] ?? '') === 'zfs' ? explode('/', (string) ($s['ds'] ?? '')) : [];
+    if (isset($parts[1])) {
+        if (!isset($settings["share|$parts[1]"])) {
+            return true;                    // not a share his settings know: never «he left it»
+        }
+        if ($off("share|$parts[1]")) {
+            return false;
+        }
+        return !(isset($parts[2]) && isset($settings["vm|$parts[2]"]) && backupSetting($settings, "vm|$parts[2]", 'mode', 'snapshot') === 'off');
+    }
+    foreach ($settings as $section => $_) {
+        if (str_starts_with((string) $section, 'share|') && !$off((string) $section)) {
+            return true;
         }
     }
-    $parts = ($s['fs'] ?? '') === 'zfs' ? explode('/', (string) ($s['ds'] ?? '')) : [];
-    return isset($parts[1]) ? isset($active[$parts[1]]) : (bool) $active;
+    return backupSetting($settings, 'flash', 'mode') === 'snapshot';
 }
 
 /** One of his snapshots that stays: his newest on its dataset or disk, while he still backs that up */
 function snapshotEngineNewest(array $s, array $ctx): bool
 {
-    return snapshotEngineHolds($s, $ctx) && substr((string) ($s['name'] ?? ''), -13) === ($ctx['newest'][snapshotEngineKey($s)] ?? null);
+    $newest = $ctx['newest'][snapshotEngineKey($s)] ?? null;
+    return is_int($newest) && snapshotMadeAt($s) >= $newest && snapshotEngineHolds($s, $ctx);
 }
 
 /**
@@ -205,10 +273,11 @@ function snapshotLaneRefusal(array $s, string $what, array &$ctx): ?array
     if ($what === 'hold') {
         return ['key' => 'engine_owns', 'params' => ['name' => $short, 'detail' => "$short — it is Mr. Backupsy's: not renamed, not held here"]];
     }
-    // delete, one of his: never while a run holds the engine's lock, never his newest while he still backs that up
+    // delete, one of his: never while his lock is held (a backup, a restore, a drill, a setup — she doesn't say which:
+    // that is his to tell), never his newest while he still backs that up
     $ctx['running'] ??= backupScriptState()['running'];
     if ($ctx['running']) {
-        return ['key' => 'engine_running', 'params' => ['name' => $short, 'detail' => "$short — a backup is running: none of Mr. Backupsy's snapshots is deleted meanwhile"]];
+        return ['key' => 'engine_running', 'params' => ['name' => $short, 'detail' => "$short — Mr. Backupsy is at work: none of his snapshots is deleted meanwhile"]];
     }
     if (snapshotEngineNewest($s, $ctx)) {
         return ['key' => 'engine_newest', 'params' => ['name' => $short, 'detail' => "$short — Mr. Backupsy's newest here: it stays"]];
@@ -220,8 +289,10 @@ function snapshotLaneRefusal(array $s, string $what, array &$ctx): ?array
 
 /*
  * data/snapshot/made.json (the folder of root's own her deletions' record lies in): what was made on her page —
- *   {"v": 1, "zfs": {"<guid>": {"t": <when noted>, "pool": "<pool>"}}, "btrfs": {"<snapshot folder>": <its creation time>}}
- * ZFS by guid (a rename keeps it), btrfs by path and creation time (a rename of hers moves the entry). Only entries in
+ *   {"v": 1, "zfs": {"<guid>": {"t": <when noted>, "pool": "<pool>", "ds": "<dataset>"}}, "btrfs": {"<snapshot folder>": <its creation time>}}
+ * ZFS by guid (a rename keeps it) and the dataset it was made on (a copy sent to another dataset or pool keeps the guid:
+ * that one is the other tool's — snapshotSource(); an entry without `ds` proves nothing), btrfs by path and creation
+ * time (a rename of hers moves the entry). Only entries in
  * exactly this shape count; a file she can't read is «nothing made» — those snapshots are then «unknown» and go one at a
  * time, never the other way round. A plan's snapshot she renames is noted too: it was hers and stays hers.
  */
@@ -230,7 +301,7 @@ function snapshotMadeFile(): string
     return dirname(snapshotRecordFile()) . '/made.json';
 }
 
-/** @return array{zfs: array<string, array{t: int, pool: string}>, btrfs: array<string, int>} */
+/** @return array{zfs: array<string, array{t: int, pool: string, ds?: string}>, btrfs: array<string, int>} */
 function snapshotMadeRead(): array
 {
     $out = ['zfs' => [], 'btrfs' => []];
@@ -245,7 +316,7 @@ function snapshotMadeRead(): array
     }
     foreach ((array) ($j['zfs'] ?? []) as $guid => $e) {
         if (preg_match('/^\d{1,20}$/D', (string) $guid) && is_array($e) && is_int($e['t'] ?? null) && is_string($e['pool'] ?? null)) {
-            $out['zfs'][(string) $guid] = ['t' => $e['t'], 'pool' => $e['pool']];
+            $out['zfs'][(string) $guid] = ['t' => $e['t'], 'pool' => $e['pool']] + (is_string($e['ds'] ?? null) ? ['ds' => $e['ds']] : []);
         }
     }
     foreach ((array) ($j['btrfs'] ?? []) as $path => $t) {
@@ -278,7 +349,7 @@ function snapshotMadeNote(array $ids, array $state, array $moved = []): void
             continue;
         }
         if ($s['fs'] === 'zfs' && preg_match('/^\d{1,20}$/D', (string) ($s['guid'] ?? ''))) {
-            $made['zfs'][(string) $s['guid']] = ['t' => $now, 'pool' => (string) $s['pool']];
+            $made['zfs'][(string) $s['guid']] = ['t' => $now, 'pool' => (string) $s['pool'], 'ds' => (string) $s['ds']];
         } elseif ($s['fs'] === 'btrfs' && is_int($s['t'] ?? null) && $s['t'] > 0) {
             $made['btrfs'][(string) $s['path']] = $s['t'];
         }
@@ -291,9 +362,10 @@ function snapshotMadeNote(array $ids, array $state, array $moved = []): void
     }
     $there = [];
     foreach ((array) ($state['zfs']['snapshots'] ?? []) as $s) {
-        $there[(string) ($s['guid'] ?? '')] = true;
+        $there[(string) ($s['guid'] ?? '')][(string) ($s['ds'] ?? '')] = true;
     }
-    $made['zfs'] = array_filter($made['zfs'], fn (array $e, int|string $guid): bool => !isset($awake[$e['pool']]) || isset($there[(string) $guid]), ARRAY_FILTER_USE_BOTH);
+    $made['zfs'] = array_filter($made['zfs'], fn (array $e, int|string $guid): bool => !isset($awake[$e['pool']])
+        || (isset($e['ds']) ? isset($there[(string) $guid][$e['ds']]) : isset($there[(string) $guid])), ARRAY_FILTER_USE_BOTH);
     uasort($made['zfs'], fn (array $a, array $b): int => $b['t'] <=> $a['t']);
     $made['zfs'] = array_slice($made['zfs'], 0, SNAPSHOT_MADE_MAX, true);
     arsort($made['btrfs']);
@@ -359,19 +431,14 @@ function snapshotBulkWrite(array $job): void
     writeAtomic(snapshotBulkFile(), jsonEncode($job), 0600, 0, 0);
 }
 
-/** Does a job hold its lock right now? (The lock is in RAM: nothing of it keeps a pool busy.) */
+/**
+ * Does a job hold its lock right now? Looked up in the kernel's list (flockHeld()), never by taking the lock: the job
+ * tries it once when atd starts it — a probe holding it that instant would make the job give up. (The lock is in RAM:
+ * nothing of it keeps a pool busy.)
+ */
 function snapshotBulkLocked(): bool
 {
-    $h = @fopen(snapshotBulkLock(), 'c');
-    if (!$h) {
-        return false;
-    }
-    $free = flock($h, LOCK_EX | LOCK_NB);
-    if ($free) {
-        flock($h, LOCK_UN);
-    }
-    fclose($h);
-    return !$free;
+    return is_file(snapshotBulkLock()) && flockHeld(snapshotBulkLock());
 }
 
 /**
@@ -487,7 +554,7 @@ function snapshotBulkStop(): array
  * `php agent.php job snapshot-bulk`: the job. One at a time (its lock); in pieces — before each: is she still hired, does
  * the array still run, was «Stop» asked on the page (else it ends there: stopped, the rest stays); each piece through snapshotDelete() as a bulk (her
  * own only, checked again against a fresh scan; the intent line before every destroy). $host: the tests' stand-ins —
- * hired(), array(), delete(array $ids, bool $wake).
+ * hired(), array(), delete(array $ids, bool $wake), now (the time it starts at).
  */
 function snapshotBulkJob(?array $host = null): int
 {
@@ -501,6 +568,13 @@ function snapshotBulkJob(?array $host = null): int
         flock($lock, LOCK_UN);
         return 0;
     }
+    // started too late (atd was away, the queue handed over again after a restart): her page has said «interrupted — what
+    // it didn't reach stays» since then (snapshotBulkPublic()), so nothing is deleted any more. The file stays as it is
+    if ($job['state'] === 'queued' && ($host['now'] ?? time()) - $job['started'] > SNAPSHOT_BULK_QUEUED) {
+        logLine("Ms. Snapshotini: the job {$job['id']} was started too late — nothing deleted, what it names stays");
+        flock($lock, LOCK_UN);
+        return 0;
+    }
     $hired = $host['hired'] ?? fn (): bool => deskHired('snapshot');
     $array = $host['array'] ?? fn (): bool => arrayRunning();
     $letGo = fn (): bool => !$hired();     // asked again after every piece (a let-go takes her folder away meanwhile)
@@ -509,6 +583,9 @@ function snapshotBulkJob(?array $host = null): int
         $GLOBALS['snapshot'] = $old;        // a job of its own: what she last saw of the sleeping pools stays as it was
         $GLOBALS['dockerParent'] = $old['zfs']['docker_parent'] ?? null;
     }
+    // her record takes a line only while she is hired: let go during a piece, her folder is cleared away — a destroy still
+    // to come in that piece never makes it anew (snapshotRecord())
+    $GLOBALS['snapshotRecordHired'] = $hired;
     $job['state'] = 'running';
     $job['pid'] = getmypid();
     $save = function () use (&$job): bool {
@@ -562,6 +639,7 @@ function snapshotBulkJob(?array $host = null): int
     if ($why === 'let_go') {
         // she was let go: her folder is cleared away with her — nothing written into it any more
         logLine("Ms. Snapshotini: the job {$job['id']} ends — she isn't hired any more ({$job['done']} of " . count($job['ids']) . ' looked at)');
+        unset($GLOBALS['snapshotRecordHired']);
         flock($lock, LOCK_UN);
         return 0;
     }
@@ -583,6 +661,7 @@ function snapshotBulkJob(?array $host = null): int
             logLine('Ms. Snapshotini: the look after the job: ' . $e->getMessage());
         }
     }
+    unset($GLOBALS['snapshotRecordHired']);
     flock($lock, LOCK_UN);
     return 0;
 }

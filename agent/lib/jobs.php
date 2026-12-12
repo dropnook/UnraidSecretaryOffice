@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 /*
  * What the office is doing right now, for the tile on Unraid's Dashboard (`office.jobs`, src/dashboard.php): one entry
- * per running job of a hired desk — Mr. Backupsy's run, Mr. Restori's restore and drill, Ms. Snapshotini's plans,
+ * per running job of a hired desk — Mr. Backupsy's run, Mr. Restori's restore and drill, Ms. Snapshotini's plans and her deleting of several snapshots,
  * Jack Streamer's runs, Ms. Moverelli's run and the night run. Read from what the jobs already write (their run markers,
  * status files, the progress in RAM) and the processes behind them — nothing written, no disk asked: every file lies in
  * the data folder or in RAM, the same the desks' own polls read. A desk whose look fails is left out (logged).
@@ -18,7 +18,7 @@ function officeJobs(?array $hired = null): array
     $parts = [
         'backup'    => fn () => officeJobsBackup(BACKUP_DATA_DIR),
         'restore'   => fn () => officeJobsRestore(),
-        'snapshot'  => fn () => officeJobsSnapshot(RUN_DIR . '/snapshot-plans.lock'),
+        'snapshot'  => fn () => officeJobsSnapshot(RUN_DIR . '/snapshot-plans.lock', RUN_DIR . '/snapshot-bulk.lock'),
         'jack'      => fn () => officeJobsJack(),
         'moverelli' => fn () => defined('MOVERELLI_DATA') ? officeJobsMoverelli(MOVERELLI_DATA) : [],
     ];
@@ -82,10 +82,14 @@ function officeJobsRestore(): array
     return $out;
 }
 
-/** Ms. Snapshotini's plans at work (their round holds its lock in RAM while it takes the due ones) */
-function officeJobsSnapshot(string $lock): array
+/**
+ * Ms. Snapshotini's plans at work (their round holds its lock in RAM while it takes the due ones), and her job deleting
+ * several of her snapshots (its lock, $bulk — snapshotBulkLock())
+ */
+function officeJobsSnapshot(string $lock, ?string $bulk = null): array
 {
-    return is_file($lock) && flockHeld($lock) ? [['desk' => 'snapshot', 'kind' => 'plans']] : [];
+    return array_merge(is_file($lock) && flockHeld($lock) ? [['desk' => 'snapshot', 'kind' => 'plans']] : [],
+        $bulk !== null && is_file($bulk) && flockHeld($bulk) ? [['desk' => 'snapshot', 'kind' => 'bulk']] : []);
 }
 
 /**

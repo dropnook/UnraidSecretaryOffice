@@ -408,6 +408,7 @@
   "dash.job_percent": "{pct} %",
   "dash.job_drill": "Simulacro en curso",
   "dash.job_snapshots": "Tomando instantáneas",
+  "dash.job_snapshots_delete": "Borrando instantáneas",
   "dash.job_fetch": "Trae {file}",
   "dash.job_give_back": "Devuelve: {file}",
   "dash.job_plan": "Calcula qué va dónde",

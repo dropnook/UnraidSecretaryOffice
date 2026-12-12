@@ -664,21 +664,26 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   `nsenter --mount=/proc/<pid>/ns/mnt umount`, the pid the reader's, the mount looked up again right before
   (`container_gone`; a process that ended is no failure); plain umount, never -f/-l; recorded (`freed`).
   **Whose a snapshot is** is ONE table, `snapshotSource()` (agent/desks/snapshot-lanes.php): hers (a living plan's names, or
-  made on her page — her record `data/snapshot/made.json`, ZFS by guid, btrfs by path + time) · backup (the engine's names) ·
+  made on her page — her record `data/snapshot/made.json`, ZFS by guid and dataset (a copy sent elsewhere keeps the guid and is not hers), btrfs
+  by path + time) · backup (the engine's names; btrfs only in `<disk>/.btrfs-snap` and his `btrfs_snap_dir`) ·
   tool (Sanoid, Syncoid, zfs-auto-snapshot) · unknown · partner · vm · docker. Her state carries it (`src` on every snapshot,
   `newest` on one of Mr. Backupsy's that stays); the page offers by it (an older agent's state: by the names, as before) and
   **every action asks it again** (`snapshotLaneRefusal()` — a request straight to the agent is refused the same):
-  several at once only her own (`bulk_not_mine`); Mr. Backupsy's one at a time, never while a run holds the engine's lock
-  (`engine_running`), never his newest per dataset / btrfs disk while he is hired and still backs that share up
-  (`engine_newest`; not hired or the share off in settings.ini: free), never renamed or held by her (`engine_owns`; a hold she
-  put there before is still released); another tool's and unknown ones one at a time, never renamed (`foreign_tool`). Every
+  several at once only her own (`bulk_not_mine`); Mr. Backupsy's one at a time, never while the engine's lock is held
+  (`engine_running`), never his newest — by creation time, as his retention counts — per dataset / btrfs folder while he is
+  hired (`engine_newest`; free only where he isn't hired or settings.ini says so: the share with mode off, a VM's own
+  dataset with that VM off; a dataset his settings don't name as a share, the flash's included, stays), never renamed or held
+  by her (`engine_owns`; a hold she put there before is still released), and she never gives a snapshot one of his names
+  (create, rename: `engine_name`); another tool's and unknown ones one at a time, never renamed (`foreign_tool`). Every
   such key carries an English `detail` (an older page shows it through `errors.unknown`). **Several at once = a job**
   (`snapshot.bulk_delete` → atd → `job snapshot-bulk`; at most `SNAPSHOT_BULK_MAX`, one at a time, pieces of
-  `SNAPSHOT_BULK_CHUNK`; ends at once when the array stops or she is let go; `data/snapshot/bulk.json`, her state's `bulk`,
-  `snapshot.bulk_status` without a scan, `bulk_clear` puts the result away; «interrupted» = the file says running and
-  nobody holds `snapshot-bulk.lock`; **«Stop»** = `snapshot.bulk_stop` writes the job's id into `data/snapshot/bulk.stop`,
+  `SNAPSHOT_BULK_CHUNK`; ends at once when the array stops or she is let go — her let-go's clearing waits for its lock
+  (`bulk_running`), and during the job her record takes a line only while she is hired; `data/snapshot/bulk.json`, her
+  state's `bulk`, `snapshot.bulk_status` without a scan, `bulk_clear` puts the result away; «interrupted» = the file says
+  running and nobody holds `snapshot-bulk.lock` — looked up with `flockHeld()`, never by taking the lock — or queued for
+  more than `SNAPSHOT_BULK_QUEUED`: a job atd starts later than that deletes nothing; **«Stop»** = `snapshot.bulk_stop` writes the job's id into `data/snapshot/bulk.stop`,
   the job looks before every piece and ends `stopped` with `why: user`; the .plg's update/remove guard knows
-  `job snapshot-bulk`). The page says how much deleting frees only when it is known (`sizeKnown()`), else no line at all. **Her record says «deleting» before every destroy** and «kept» after one that failed
+  `job snapshot-bulk`). The page says how much deleting frees only when it is known (`sizeKnown()`), else no line at all. **Her record says «deleting» before every destroy** and «kept» after one that failed — only for what is still listed
   (single deletes, her plans' retention, the job): the Night Watchman counts «deleting» like «deleted»
   (`watchmanSnapRecord()`), so a job killed halfway never makes him report `snap_gone`. A ZFS snapshot's path under `.zfs`
   is offered nowhere on her page (a look into it mounts it). `testSnapshotLanes`, `testSnapshotBulkJob`,

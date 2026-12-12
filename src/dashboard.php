@@ -292,6 +292,8 @@ function officeDashJobLine(array $s, array $job): ?array
             return $line('restore/drill', officeDashT($s, 'dash.job_drill'), $steps($job));
         case 'snapshot/plans':
             return $line('snapshot', officeDashT($s, 'dash.job_snapshots'));
+        case 'snapshot/bulk':
+            return $line('snapshot', officeDashT($s, 'dash.job_snapshots_delete'));
         case 'jack/embycache':
             $mode = $str($job['mode'] ?? '');
             if (!in_array($mode, ['run', 'release'], true)) {
