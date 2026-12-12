@@ -2021,9 +2021,11 @@ function fanboyZonesCheck(mixed $zones, array $scan, array $settings): array
         if (!in_array($react, FANBOY_REACTS, true)) {
             throw new Problem('fanboy_bad_zones', ['field' => 'react']);
         }
-        // 2026-12-11: the run-on («Nachlauf») in minutes — absent 0 (off: an older page), else exactly an integer
-        // 0–FANBOY_RUNON_MAX; anything else refused, never taken as «off»
-        $runon = array_key_exists('runon', $z) ? $z['runon'] : 0;
+        // 2026-12-11: the run-on («Nachlauf») in minutes — exactly an integer 0–FANBOY_RUNON_MAX; anything else refused,
+        // never taken as «off». Absent (an older page, not reloaded after the update): what this zone has stored
+        // (2026-12-12, the review: a missing key never turns a setting off), a new zone 0
+        $stored = array_values(array_filter(is_array($settings['zones'] ?? null) ? $settings['zones'] : [], fn ($x) => is_array($x) && ($x['id'] ?? null) === $z['id']));
+        $runon = array_key_exists('runon', $z) ? $z['runon'] : ($stored ? fanboyRunonMinutes($stored[0]) : 0);
         if (!is_int($runon) || $runon < 0 || $runon > FANBOY_RUNON_MAX) {
             throw new Problem('fanboy_bad_zones', ['field' => 'runon']);
         }

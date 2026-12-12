@@ -139,9 +139,11 @@ function fanboyRunonMinutes(array $zone): int
 
 /**
  * A fan that would stand now by the settings: its percentage this round with the run-on — 0 (stands as before) or the
- * level it turned at the round before (at least its floor) while its zone's minutes run. Keeps `runon_at` {since (the
- * rounds' clock), pct, over} on the fan — `over` until it would turn again, so an ended run-on never starts anew at the
- * same stop; a fan already standing (or the first round) starts none.
+ * level its own zone gave it the round before (`own_pct`: never what the net or an alarm lifted it to — 2026-12-12, the
+ * review: a fan standing by its curve while an alarm held it at 100 % started a run-on at 100 %), at least its floor,
+ * while its zone's minutes run. Keeps `runon_at` {since (the rounds' clock), pct, over} on the fan — `over` until it
+ * would turn again, so an ended run-on never starts anew at the same stop; a fan already standing by its own zone (or the
+ * first round) starts none.
  */
 function fanboyRunonFan(array &$f, int $minutes, float $now): float
 {
@@ -151,7 +153,7 @@ function fanboyRunonFan(array &$f, int $minutes, float $now): float
         return 0.0;
     }
     if ($ro === null) {
-        $was = $f['pct'] ?? null;           // the round before
+        $was = $f['own_pct'] ?? null;       // its own zone's level the round before (not the net's, not an alarm's)
         if (!is_int($was) || $was <= 0) {
             return 0.0;
         }
@@ -794,8 +796,9 @@ function fanboyControlNew(array $settings, string $boardKey, array $owner): arra
                 'foreign_seen' => null,
                 // round 12: standing on purpose — since when (wall clock), a CPU cooler's cool time and «ab» (°C)
                 'standing' => false, 'stand_since' => null, 'cool_since' => null, 'stand_at' => null,
-                // 2026-12-11: its run-on before a stop — {since, pct, over} (in memory only, fanboyRunonFan())
-                'runon_at' => null,
+                // 2026-12-11: its run-on before a stop — {since, pct, over} (in memory only, fanboyRunonFan()) and its level by
+                // its own zone alone, before the net or an alarm (2026-12-12)
+                'runon_at' => null, 'own_pct' => null,
             ];
             $ids[] = $id;
         }
@@ -1451,6 +1454,9 @@ function fanboyZoneRound(array &$c, string $zid, float $now, array &$reasons): v
         // round 12: standing on purpose since when (the page says it)
         $c['fans'][$id]['stand_since'] = $pct === 0.0 ? ($c['fans'][$id]['stand_since'] ?? time()) : null;
         $c['fans'][$id]['pct'] = (int) round($pct);
+        // 2026-12-12 (review): its level by its own zone alone — before the net or an alarm lift `pct` (after this round);
+        // the run-on starts only from this (fanboyRunonFan())
+        $c['fans'][$id]['own_pct'] = $c['fans'][$id]['pct'];
         // it stands though it should turn: every one of its tach inputs counted (one fan of two on a hub too). The clock runs
         // ACROSS kicks (2026-11-15: a floor under the start value kicked a blocked fan for ever, each kick resetting the
         // clock — no alarm); it stops only when the fan turns, and then the kicks are counted from nought again
@@ -2642,7 +2648,7 @@ function fanboyControlReload(array &$c, array $settings, string $key, array $own
             continue;               // not held now: taken by the next round as at a start
         }
         foreach (['device', 'address_now', 'hwmon', 'auto', 'taken', 'value', 'changed', 'pct', 'kick_until', 'kicks', 'rpm', 'rpms', 'zero_since',
-                  'standing', 'stand_since', 'cool_since', 'stand_at', 'refused', 'trim', 'drift_since', 'cpu_hist', 'foreign_seen', 'runon_at'] as $k) {
+                  'standing', 'stand_since', 'cool_since', 'stand_at', 'refused', 'trim', 'drift_since', 'cpu_hist', 'foreign_seen', 'runon_at', 'own_pct'] as $k) {
             if (array_key_exists($k, $f)) {
                 $new['fans'][$id][$k] = $f[$k];
             }

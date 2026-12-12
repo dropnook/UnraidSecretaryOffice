@@ -1381,7 +1381,7 @@ function jackSleepWoke(?array $asleep, array $now): array
  * After a fetch that is done (the playing file and the rest): `live_sleep` off (or the switch off) → off; the playback
  * still reading the array copy → busy (array_playback), nothing looked at; else jackLiveSleep() for the disks read from
  * (the fetch's `disks`, else the playing file's) and parity — logged in one line. $h: jackLiveSleepHost()'s stand-ins.
- * $start (jackLiveSleepStart(), taken when the fetch began): with reconstruct write then or now (jackLiveTurbo()) the data
+ * $start (jackLiveSleepStart(), taken when the fetch began): with reconstruct write then (jackLiveTurbo()) the data
  * disks asleep at the start and awake now go with them (`woke`) — the same checks; without it nothing more (2026-12-11).
  */
 function jackLiveSleepAfter(array $ask, array $got, array $switched, array $live, ?array $settings, string $dir, string $runDir, array $h = [], ?array $start = null): array
@@ -1402,7 +1402,8 @@ function jackLiveSleepAfter(array $ask, array $got, array $switched, array $live
     ]);
     // reconstruct write: the deletes read every other data disk — the ones asleep when the fetch began and awake now go too
     $woke = [];
-    if (is_array($start['asleep'] ?? null) && (($start['turbo'] ?? null) === true || jackLiveTurbo(($host['var'])()))) {
+    // only as set when the fetch began: switched on meanwhile, the deletes didn't wake them — someone else did (review 2026-12-12)
+    if (is_array($start['asleep'] ?? null) && ($start['turbo'] ?? null) === true) {
         $woke = array_values(array_diff(jackSleepWoke($start['asleep'], jackLiveSleepIni(($host['disks'])())), $read));
     }
     if ($woke) {

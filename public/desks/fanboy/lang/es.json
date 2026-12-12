@@ -1409,10 +1409,10 @@
   "errors.fanboy_aside_in_zone": "{source} ahora es una fuente de calor de {zones} — vuelve a mirar y confirma que salga de ahí.",
   "errors.fanboy_aside_last": "{source} es la única fuente de calor de «{zone}» — añade primero otra a esa zona.",
   "errors.fanboy_aside_max": "Se pueden ignorar como máximo {max} fuentes de calor.",
-  "react.runon": "Marcha posterior",
-  "react.runon_tip": "Cuando los ventiladores de esta zona se pararían, siguen girando estos minutos. Se aplica con «Guardar las zonas».",
+  "react.runon": "Post-ventilación",
+  "react.runon_tip": "Si los ventiladores de esta zona fueran a pararse, siguen girando estos minutos. Se aplica con «Guardar las zonas».",
   "react.runon_minutes": {"one": "{n} minuto", "other": "{n} minutos"},
-  "react.runon_line": {"one": "Marcha posterior: cuando los ventiladores se pararían, siguen girando {n} minuto más y solo entonces se paran. Si antes una fuente de calor vuelve a pedir más, Fanboy regula enseguida con normalidad.", "other": "Marcha posterior: cuando los ventiladores se pararían, siguen girando {n} minutos más y solo entonces se paran. Si antes una fuente de calor vuelve a pedir más, Fanboy regula enseguida con normalidad."},
+  "react.runon_line": {"one": "Post-ventilación: si los ventiladores fueran a pararse, siguen girando {n} minuto más y solo entonces se paran. Si antes una fuente de calor vuelve a pedir más, Fanboy regula de inmediato con normalidad.", "other": "Post-ventilación: si los ventiladores fueran a pararse, siguen girando {n} minutos más y solo entonces se paran. Si antes una fuente de calor vuelve a pedir más, Fanboy regula de inmediato con normalidad."},
   "src.usb": "USB",
   "src.usb_title": "Conectado al servidor por USB — probablemente un disco USB externo u otro dispositivo USB.",
   "zones.uncovered_usb": {"one": "{list} está conectado al servidor por USB — probablemente un disco USB externo.", "other": "{list} están conectados al servidor por USB — probablemente discos USB externos."}
