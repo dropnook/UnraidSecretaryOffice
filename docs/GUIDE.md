@@ -81,6 +81,15 @@ The steps, as Mr. Backupsy's page shows them:
 - A new app, VM or share, or a folder of none, stays local and waits in the setup, marked «new».
 - A new container keeps running during the run; a new VM is not held.
 
+**An app at «local + offsite»** gets a Kopia source of its own. Its folder in appdata goes into that source with it;
+appdata itself stays where it is, unless you choose offsite for the whole share.
+
+**On a new server with an old repository.** Until the first Apply, his setup shows on each share, app, VM and the flash
+that had a source in Kopia before what Apply does with it: «Continues the old source …», with its last copy and, for a
+share or VM, the size here — «not back yet?» when far less is here than in that copy; or «Offsite on <server> …» while it
+stays local, with *As before* to choose offsite again. Nothing goes offsite before you choose it. A source that goes on
+keeps its old copies only as long as its retention says.
+
 **Stopping.** *Stop the run* ends a run cleanly. Its card says what it still waits for.
 Stopping the array ends it cleanly too. What it stopped comes back right after the array starts.
 
@@ -198,9 +207,9 @@ on it, they belong in your password manager. This is the same way with example v
    template, then the first start. Then the VMs, first the disks, then the definition. Mr. Restori's rows have the commands.
    Never bring `appdata` back as a whole: the new folders of Kopia and the office are in there too.
 6. **Only now the backup.** Give Kopia its old path to read from again, with the same *Container Path* as before
-   (`/uso` ← `/mnt/addons/UnraidSecretaryOffice/snapshots`, *Read Only - Slave*). Then Mr. Backupsy → *Set up…*. Choose
-   offsite only for what is back: whatever goes offsite before that loses its old copies over time. With a ZFS boot pool he
-   proposes the flash offsite himself. His first backup here moves the packages it finds aside, whole, into a folder
+   (`/uso` ← `/mnt/addons/UnraidSecretaryOffice/snapshots`, *Read Only - Slave*). Is something you still need not back
+   yet? Bring it back first. Then Mr. Backupsy → *Set up…* ([his setup on a new server](#the-scheduled-backup)). His
+   first backup here moves the packages it finds aside, whole, into a folder
    `found-<day>` in the backup place — nothing of them is overwritten or deleted. From there Mr. Restori offers their
    apps and VMs; the old flash archive, the VMs' configuration (`server/libvirt.tar.gz`) and the list of shares lie there
    without being offered: take what you need of them before, or from that folder. One exception: if his data folder came

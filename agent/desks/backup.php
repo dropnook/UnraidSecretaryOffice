@@ -2391,7 +2391,9 @@ function backupPackagesRead(string $base): array
             'run' => $last ?: null, 'time' => $last ? $time($last) : null, 'result' => $server['result'] ?? null,
             'apps' => [], 'vms' => [], 'flash' => null, 'server' => null, 'old_runs' => 0,
             // 1.99.8 (F1): what the engine's first run here found and moved aside whole (found-<day>/) - Mr. Restori offers it
-            'found_aside' => array_map(fn ($n) => "$base/$n", backupFoundSets($base))];
+            'found_aside' => array_map(fn ($n) => "$base/$n", backupFoundSets($base)),
+            // the server that wrote them (run.json's host): on a new server the setup names it beside its old sources
+            'host' => is_string($server['host'] ?? null) && preg_match('/^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/D', $server['host']) ? $server['host'] : null];
     // stale: written by a run before the last one that wrote packages
     $stale = fn (string $run) => $last !== '' && $run !== '' && strcmp($run, $last) < 0;
     foreach (['apps', 'vms'] as $sub) {

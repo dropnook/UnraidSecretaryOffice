@@ -3887,7 +3887,7 @@ function presetNotes(kind, kst, measure, newOnly) {
     }
     note(T('setup.preset.kopia_repo'));
     if (kst.why === 'problem') {
-      const problem = T('setup.k_problem.' + kst.problem, { name: plan.kopia.container || 'kopia', root: plan.mount_root });
+      const problem = kopiaProblemText(kst.problem, plan.kopia.container || 'kopia', plan);
       note(T('setup.preset.kopia_not_ready', { problem }), 'warn').append(' ', kopiaHelpLink());
     }
     if (newOnly && dget('kopia|enabled') !== 'yes') {
@@ -3907,6 +3907,50 @@ function presetNotes(kind, kst, measure, newOnly) {
     }
   }
   return out;
+}
+
+/**
+ * The ⟦Container Path⟧ the repository's sources of this identity were made under (2026-12-12, the tester of 1.99.8: on a new
+ * server the setup asked for /mnt/addons/… → /mnt/addons/…, which would start every old source anew). From the plan's
+ * sources of the same user@host: a unit's path without its last part (and .apps/.vms), the most common one; null when
+ * there are none, or the repository has no such sources. Only a proposal on the page — the engine's checks stay its own.
+ */
+function kopiaOldRoot(plan) {
+  const k = plan && plan.kopia;
+  if (!k || !k.identity || !Array.isArray(k.sources)) return null;
+  const count = new Map();
+  k.sources.forEach((o) => {
+    const src = typeof o.source === 'string' ? o.source : '';
+    if (!src.startsWith(k.identity + ':/') || o.state === 'foreign' || o.state === 'own') return;
+    const parts = src.slice(k.identity.length + 1).split('/').filter(Boolean);
+    if (parts.length < 2) return;
+    parts.pop();
+    if (['.apps', '.vms'].includes(parts[parts.length - 1])) parts.pop();
+    if (!parts.length) return;
+    const root = '/' + parts.join('/');
+    count.set(root, (count.get(root) || 0) + 1);
+  });
+  let best = null;
+  count.forEach((n, root) => { if (!best || n > count.get(best)) best = root; });
+  return best;
+}
+/** A Kopia problem in words; no mapping on a server whose repository has old sources: their ⟦Container Path⟧ proposed */
+function kopiaProblemText(problem, name, plan) {
+  const old = problem === 'no_mapping' ? kopiaOldRoot(plan) : null;
+  if (old && old !== plan.mount_root) return T('setup.k_problem.no_mapping_old', { name, root: plan.mount_root, old });
+  return T('setup.k_problem.' + problem, { name, root: plan.mount_root });
+}
+/**
+ * The mapping there, under another ⟦Container Path⟧ than the repository's old sources of this identity (a server never set
+ * up here): Apply would start every source anew beside the old ones — said with the path to take, never changed for him
+ */
+function kopiaRootMismatch(plan) {
+  const k = plan && plan.kopia;
+  const main = k && (k.mappings || []).find((m) => m.main);
+  const old = kopiaOldRoot(plan);
+  if (!main || !old || plan.have_settings) return null;
+  const now = String(main.target || '').replace(/\/+$/, '');
+  return now && now !== old ? { now, old, host: main.source } : null;
 }
 
 /** The shares Unraid names as the place for app configs and VMs (engine 2.37, the plan's app_share) - joined as words */
@@ -4495,6 +4539,55 @@ function sourceTakenOver(o) {
   if (o.kind === 'flash') return dget('flash|mode') === 'snapshot';
   return false;
 }
+/**
+ * A server never set up here, its Kopia connected to an old repository (a move, a new server): a unit's old source of the
+ * office's under the same path (plan.kopia.sources, an orphan of its kind and name) — what Apply would continue, or what
+ * stays as it is. Said on its row (oldLine()), never chosen for the user: «As before» is his click. Only while there are
+ * no settings here; after the first Apply the old sources are the delete dialog's.
+ */
+function oldSourceOf(kind, name) {
+  const plan = setup.plan;
+  if (!plan || plan.have_settings || !plan.kopia || !Array.isArray(plan.kopia.sources)) return null;
+  return plan.kopia.sources.find((o) => o.state === 'orphan' && o.kind === kind && o.name === name && typeof o.source === 'string') || null;
+}
+/** The old server's name, from the packages found here (server/run.json), or null */
+const oldServerName = () => { const pk = packages(); return pk && pk.from === 'packages' && typeof pk.host === 'string' && pk.host ? pk.host : null; };
+/**
+ * The line under a unit with an old source: going on («Continues the old source …, last copy …; here …», «not back yet?»
+ * when far less is here than in its last copy, when both sizes are known), or staying local («Offsite on <server> …» and
+ * «As before»). `here` bytes or null; `asBefore` the click (null: none offered, e.g. a share fixed by its apps).
+ */
+function oldLine(kind, name, here, asBefore) {
+  const o = oldSourceOf(kind, name);
+  if (!o) return null;
+  const line = el('div', 'row-meta bk-old');
+  const when = kopiaWhen(o.newest);
+  const was = Number.isInteger(o.bytes) && o.bytes >= 0 ? o.bytes : null;
+  if (sourceTakenOver(o)) {
+    line.appendChild(el('span', '', T(was === null ? 'setup.old.goes_on' : 'setup.old.goes_on_size', { source: o.source, when, size: fmt.size(was || 0) })
+      + (here === null ? '' : ' ' + T('setup.old.here', { size: fmt.size(here) }))));
+    if (was !== null && here !== null && here * 2 < was) {
+      line.append(' ', chip(T('setup.old.not_back'), 'warn', T('setup.old.not_back_hint', { here: fmt.size(here), was: fmt.size(was) })));
+    }
+    return line;
+  }
+  const server = oldServerName();
+  line.appendChild(el('span', '', T(server ? 'setup.old.was' : 'setup.old.was_unknown', { server: server || '', source: o.source, when })));
+  if (asBefore && dget('kopia|enabled') === 'yes') {
+    const b = button(T('setup.old.as_before'), 'small plain', () => { asBefore(); setupDerive(); Office.keepInPlace(line, () => renderSetup()); });
+    b.title = T('setup.old.as_before_hint');
+    b.disabled = live();
+    line.append(' ', b);
+  }
+  return line;
+}
+/** «As before» for an app or VM: offsite, as a level click there (an app's config folder goes along, depsHold()) */
+function oldRaise(key) {
+  depsHold(key, 2);
+  setup.levels[key] = 2;
+  setup.viaShare.delete(key);
+}
+
 /** An old source that isn't the office's (another path, KopiaUI's own): the user's schedule there */
 const foreignSource = (o) => o.state === 'gone' || (o.state === 'orphan' && (o.why === 'other' || !oldUnit(o)));
 /**
@@ -4865,8 +4958,12 @@ function setupKopia(plan) {
   const basics = el('div', 'bk-form');
   basics.appendChild(Office.place('setup.ds_label', dumpsShareField(plan)));
   const flashOpts = plan.flash.dataset ? ['snapshot', 'tar', 'off'] : ['tar', 'off'];
-  basics.appendChild(Office.place('setup.g_flash', field(flashLabel(plan), selectInput('flash|mode', flashOpts, (o) => T('setup.flash.' + o)),
-    plan.flash.dataset ? T('setup.g_flash_zfs', { ds: plan.flash.dataset }) : T('setup.g_flash_other', { fs: plan.flash.fs || '?' }))));
+  const flashField = field(flashLabel(plan), selectInput('flash|mode', flashOpts, (o) => T('setup.flash.' + o)),
+    plan.flash.dataset ? T('setup.g_flash_zfs', { ds: plan.flash.dataset }) : T('setup.g_flash_other', { fs: plan.flash.fs || '?' }));
+  // a new server with a ZFS boot pool: the flash's old source (_flash) goes on at «snapshot» with Kopia on (oldLine())
+  const oldF = plan.flash.dataset ? oldLine('flash', '_flash', null, () => dset('flash|mode', 'snapshot')) : null;
+  if (oldF) flashField.appendChild(oldF);
+  basics.appendChild(Office.place('setup.g_flash', flashField));
   const asleep = asleepChoice(plan);
   if (asleep) basics.appendChild(asleep);
   s.appendChild(basics);
@@ -4917,7 +5014,7 @@ function setupKopia(plan) {
   if (k.server_uid !== '') fact(T('setup.k_uid'), k.server_uid === '0' ? 'root' : `UID ${k.server_uid}`, k.server_uid !== '0');
   s.appendChild(facts);
   if (k.problem && k.problem !== 'off') {
-    const p = el('p', 'callout warn', T('setup.k_problem.' + k.problem, { name: k.container || 'kopia', root: plan.mount_root }));
+    const p = el('p', 'callout warn', kopiaProblemText(k.problem, k.container || 'kopia', plan));
     if (Office.desks.has('caretaker')) {
       const a = el('a', '', T('setup.k_caretaker'));
       a.href = '#/caretaker';
@@ -4926,6 +5023,8 @@ function setupKopia(plan) {
     s.appendChild(p);
   }
   if (k.host_is_container_id) s.appendChild(el('p', 'callout warn', T('setup.k_hostid', { name: k.container })));
+  const mis = kopiaRootMismatch(plan);
+  if (mis) s.appendChild(el('p', 'callout warn', T('setup.k_root_old', { name: k.container || 'kopia', now: mis.now, old: mis.old, host: mis.host })));
   return s;
 }
 
@@ -5108,7 +5207,7 @@ function setupShares(plan) {
     const atLeast = lock && lock.min ? LV.slice(lock.lv).filter((o) => kopiaOn || o !== 'kopia').reverse() : null;
     if (sh.exists && atLeast && atLeast.length > 1) {
       const sel = modeSelect(sh, atLeast, pKey);
-      sel.title = T('setup.lock_place_hint');
+      sel.title = T(isPlace ? 'setup.lock_place_hint' : 'setup.lock_min_hint');
       modeCell.appendChild(sel);
     } else if (sh.exists && lock) {
       // fixed by the VMs and apps above (or the backup place) — the partner part stays the user's
@@ -5142,6 +5241,10 @@ function setupShares(plan) {
       if (m === 'snapshot') modeCell.append(' ', chip(T('setup.no_snap'), 'warn', T(kopiaOn ? 'setup.no_snap_hint' : 'setup.no_snap_hint_nokopia')));
       else if (m === 'kopia') modeCell.append(' ', chip(T('live'), '', T('live_hint')));
     }
+    // a new server: the share's old offsite source, going on or staying as it is (oldLine())
+    const old = sh.exists ? oldLine('share', sh.name, sh.gb === null || sh.gb < 0 ? null : sh.gb * 1073741824,
+      lock && !lock.min ? null : () => dset(`share|${sh.name}|mode`, 'kopia')) : null;
+    if (old) modeCell.appendChild(old);
     tr.appendChild(modeCell);
     const why = el('td', 'bk-why', lock ? T('setup.lock', { list: lock.why.join(', ') }) : shareWhy(sh));
     if (sh.notes.length) why.title = sh.notes.join('\n');
@@ -5473,6 +5576,7 @@ function setupDerive() {
     if (!n.why.includes(who)) n.why.push(who);
     need.set(share, n);
   };
+  const mins = new Map();
   // apps: not backed up = keeps running; backed up = stopped, its databases dumped
   const inApps = new Set(m.apps.flatMap((a) => a.members));
   const was = dget('docker|no_stop', []) || [];
@@ -5493,8 +5597,9 @@ function setupDerive() {
       dset(k, l > 0 ? (dget(k) || n.preexisting || 'abort') : undefined);
     }));
     a.folders.forEach((f) => want(f.share, l, a.name));
-    // its config folder in its own source: the share only as far as local (its snapshot is what Kopia reads), never offsite
-    appOwnCfg(a).forEach((f) => want(f.share, Math.min(l, 1), a.name));
+    // its config folder in its own source: the share at least local (its snapshot is what Kopia reads), never raised
+    // offsite for it — offsite stays the user's choice in step 3 (a lock with `min`, like the backup place's)
+    appOwnCfg(a).forEach((f) => { const n = mins.get(f.share) || []; if (!n.includes(a.name)) n.push(a.name); mins.set(f.share, n); });
     // a share ticked to follow the app is raised to it, never lowered (it may go further than the app on its own)
     a.deps.forEach((d) => { if (setup.deps.has(`${a.id}|${d.share}`)) want(d.share, Math.max(l, LV.indexOf(dget(`share|${d.share}|mode`, 'off'))), a.name); });
   });
@@ -5515,6 +5620,11 @@ function setupDerive() {
   need.forEach((n, share) => {
     setup.locks[share] = n;
     dset(`share|${share}|mode`, LV[n.lv]);
+  });
+  mins.forEach((who, share) => {
+    if (setup.locks[share]) return;
+    setup.locks[share] = { lv: 1, why: who, min: true };
+    if (LV.indexOf(dget(`share|${share}|mode`, 'off')) < 1) dset(`share|${share}|mode`, 'snapshot');
   });
   // whatever goes to Kopia needs its templates, dumps and VM configurations there too: the backup share follows
   const ds = dget('general|dumps_share', '');
@@ -6261,6 +6371,8 @@ function setupVms(plan) {
         T('setup.vm_upload_hint', { size: fmt.size(v.apparent), used: fmt.size(v.bytes || 0) })));
     }
     main.appendChild(meta);
+    const oldV = oldLine('vm', v.name, Number.isInteger(v.bytes) ? v.bytes : null, () => oldRaise('vm:' + v.name));
+    if (oldV) main.appendChild(oldV);
     const pc = partnerChoice(k('partner'), !!v.partner_ok, v.partner_why, l === 0);
     if (pc) main.appendChild(pc);
     // 1.60.1: why it can't go to a partner alone - and «Make it a dataset of its own…» for its folder
@@ -6347,6 +6459,8 @@ function setupApps(plan) {
       meta.appendChild(chip(T('setup.app_nodata'), flashOff ? 'warn' : '', T(l > 0 ? 'setup.app_nodata_hint' : flashOff ? 'setup.app_nodata_noflash' : 'setup.app_nodata_off')));
     }
     main.appendChild(meta);
+    const oldA = oldLine('app', a.name, null, () => oldRaise('app:' + a.id));
+    if (oldA) main.appendChild(oldA);
     // its folders in a share no snapshot is possible in (XFS, an array disk): «local» keeps nothing of it, stopping it changes nothing (T08)
     const noSnap = l > 0 ? appNoSnap(a, plan) : [];
     if (noSnap.length) {
@@ -7631,7 +7745,7 @@ if (globalThis.OFFICE_DESK_TESTS) {
     letGoPart, letGoLines, letGoDoneLines, letGoResult, setLetGoClock: (c) => { letGoClock = c; }, setupUnfold, UNFOLD_OWN, setupDecisions, setupApplyChanges, changeLabel, valueText, valueChange, setupSplit, setupDecline,
     warnLines, unheldNames, unheldAccept, unheldUndo, protectionDetail, notices, bubbleText, setupBarSpec, setupNoPlace, setupPlaceStart, bubblePlace, placeFirst, placeFirstNeeded, setupSearchItems, brakeLine, brakeGaps, snapSeconds,
     oldSourceWords, oldUnit, orphansPick, goneCallout, unknownKey, droppedKey, engineKnows, goneShares, goneShareKey,
-    oldSources, sourceTakenOver, itemChip, orphansOffered, depsHold,
+    oldSources, sourceTakenOver, itemChip, orphansOffered, depsHold, oldSourceOf, oldLine, oldRaise, appCfgFolders, kopiaOldRoot, kopiaProblemText, kopiaRootMismatch,
   };
 }
 })();

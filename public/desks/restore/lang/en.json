@@ -403,7 +403,7 @@
   "move.s6": "6. Only now: the backup",
   "move.s6_path": "Is everything back and running? Then give Kopia its old path to read from again: ⟦Container Path⟧ {root}, ⟦Host Path⟧ {host}, ⟦Access Mode⟧ «⟦Read Only - Slave⟧».",
   "move.s6_root": "The ⟦Container Path⟧ must be the same as before, or every source starts anew. You can remove the /restore/… paths.",
-  "move.s6_go": "Then Mr. Backupsy → «Set up…». Choose offsite only for what is back: whatever goes offsite before that loses its old copies over time. With a ZFS boot pool he proposes the flash offsite himself.",
+  "move.s6_go": "Then Mr. Backupsy → «Set up…». Is something you still need not back yet? Bring it back first.",
   "move.s6_go_only": "Is everything back and running? Then Mr. Backupsy → «Set up…».",
   "move.s7": "7. What does not come back",
   "move.s7_shares": "There is no copy of these shares outside {name}. On a new server they are empty:",

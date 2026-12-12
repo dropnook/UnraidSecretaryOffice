@@ -529,9 +529,11 @@ function testNewServerPage(): void
         check('new server page: the order - shares, the place, the office, the data, only then the backup', $pos('2. Docker') < $pos('e) Fetch') && $pos('e) Fetch') < $pos('4. Install the office') && $pos('4. Install the office') < $pos('5. Bring') && $pos('5. Bring') < $pos('6. Only now'));
         check('new server page: plain HTTP to the storage is on the storage line, with the KopiaUI\'s tick; not otherwise',
             $has('http', 'Use HTTP connection (insecure)') && !$has('old', 'Use HTTP connection'));
-        check('new server page: step 6 says only what is so - offsite only for what is back, the flash on a ZFS boot pool proposed offsite; no «nothing goes offsite until chosen»',
-            $has('old', 'Choose offsite only for what is back: whatever goes offsite before that loses its old copies over time.') && $has('old', 'With a ZFS boot pool he proposes the flash offsite himself.')
-            && !$has('old', 'Nothing goes offsite') && !$has('old', 'He proposes'));
+        // the lane rule (2026-12-12): Mr. Restori says his part - bring back first - never how Mr. Backupsy's offsite copies age
+        // or what his setup proposes (his setup says it on its rows, setup.old.*)
+        check('new server page: step 6 says only Mr. Restori\'s part - bring back first; nothing of Mr. Backupsy\'s copies, retention or proposals',
+            $has('old', 'Is something you still need not back yet? Bring it back first.')
+            && !$has('old', 'old copies') && !$has('old', 'proposes') && !$has('old', 'Nothing goes offsite'));
         check('new server page: what goes wrong is folded, the straight way isn\'t', (bool) preg_grep('/^> .*non-empty directory/', $en['old']['move']) && !preg_grep('/^> .*Connect To Repository/', $en['old']['move']));
     }
     // on paper: every fold of a guide open, no command cut off
@@ -849,6 +851,43 @@ out.dialogNone = pickWith({ first_run: null, first_run_all: true }, 2);
 // a history longer than the engine keeps: older than its oldest run kept, said so; a newer one as before
 out.dialogKept = pickWith({ first_run: first, first_run_all: false }, 3);
 Date.parse = parse;
+// a new server's rows (round 2 of the move page): the old source going on, with its last copy and the size here, «not back
+// yet?» under half; one left local «Offsite on <server> …» with «As before», never chosen unasked
+S.plan = read(4);
+S.plan.have_settings = false;
+b.setupDraftFromPlan();
+const text = (n) => (n ? [n.textContent, ...(n.children || []).filter((c) => typeof c === 'object').map(text)].join(' ') : '');
+const kids = (n) => (n ? n.children.filter((c) => typeof c === 'object').map((c) => c.className + ':' + c.textContent.split(' ')[0]) : null);
+b.setState({ packages: { found: true, from: 'packages', apps: [{}], vms: [], host: 'Tower' } });
+out.rows = [text(b.oldLine('app', 'db', null, () => {})), kids(b.oldLine('share', 'Media', 1, () => {}))];
+const webSrc = S.plan.kopia.sources.find((o) => o.name === 'web');
+webSrc.bytes = 4000;
+out.rowWeb = kids(b.oldLine('app', 'web', 1000, () => {}));
+out.rowWebBack = kids(b.oldLine('app', 'web', 3000, () => {}));
+webSrc.bytes = undefined;
+const appSrc = S.plan.kopia.sources.find((o) => o.name === 'appdata');
+out.rowShare = kids(b.oldLine('share', 'appdata', 5, () => {}));
+b.oldRaise('app:ct:web');
+b.setupDerive();
+out.asBefore = [S.levels['app:ct:web'], S.draft['app|web|kopia'] ?? null, S.draft['app|web|folder'] ?? [], S.draft['share|appdata|mode'], b.sourceTakenOver(webSrc)];
+out.rowWebOn = text(b.oldLine('app', 'web', null, () => {}));
+webSrc.bytes = 4000;
+out.notBack = [kids(b.oldLine('app', 'web', 1000, () => {})), kids(b.oldLine('app', 'web', 3000, () => {})), kids(b.oldLine('app', 'web', null, () => {}))];
+webSrc.bytes = undefined;
+out.noSettings = [b.oldSourceOf('share', 'appdata') === appSrc];
+// Kopia's container path on a new server (the tester of 1.99.8): the old sources' one proposed, never mount_root → mount_root
+const kp = JSON.parse(JSON.stringify(read(4)));
+kp.kopia.sources.push({ state: 'foreign', source: 'anna@laptop:/home/anna/Bilder' }, { state: 'gone', source: 'root@kopia:/uso/.vms/Win 11' });
+const main = (target) => [{ source: '/mnt/addons/UnraidSecretaryOffice/snapshots', target, rw: false, propagation: 'rslave', main: true }];
+kp.kopia.mappings = main('/mnt/addons/UnraidSecretaryOffice/snapshots');
+out.kroot = [b.kopiaOldRoot(kp), b.kopiaProblemText('no_mapping', 'kopia', kp), b.kopiaRootMismatch(kp)];
+kp.kopia.mappings = main('/uso/');
+out.kroot.push(b.kopiaRootMismatch(kp));
+kp.kopia.mappings = main('/mnt/addons/UnraidSecretaryOffice/snapshots');
+kp.have_settings = true;
+out.kroot.push(b.kopiaRootMismatch(kp), b.kopiaProblemText('propagation', 'kopia', kp));
+kp.kopia.sources = [{ state: 'foreign', source: 'anna@laptop:/home/anna/Bilder' }];
+out.kroot.push(b.kopiaOldRoot(kp), b.kopiaProblemText('no_mapping', 'kopia', kp));
 // an app's own source without a folder: its package goes offsite, never «offsite» as if its data did
 out.chips = [b.itemChip({ kind: 'app', name: 'db', folders: [], last: { ok: true, time: 5 } }), b.itemChip({ kind: 'app', name: 'db', folders: ['appdata/db'], last: { ok: true, time: 5 } }),
   b.itemChip({ kind: 'app', name: 'db', folders: [], last: null }), b.itemChip({ kind: 'vm', name: 'v', folders: [], last: { ok: true, time: 5 } })].map((c) => [c.textContent, c.title]);
@@ -871,6 +910,22 @@ JS);
         [true, false, 'snapshot', 'snapshot', ['appdata/web'], []], $r['setRaised']);
     same('set up with a folder line saved: opened, no proposal of mine - the folder stays in its own source, appdata as it was; lowered to «local», the line goes',
         [[[], ['appdata/db'], 'snapshot', true], [[], null, 'snapshot']], [$r['lined'], $r['linedLow']]);
+    same('new server rows: an app with no old source - no line; a share without one - none; the app web left local: «Offsite on Tower», its source and last copy, «As before»',
+        ['', null], $r['rows']);
+    same('new server rows: … its old copy far bigger than what is here: still only «Offsite on …» while it stays local (the warning is for one going on)',
+        [':setup.old.was', 'btn small plain:setup.old.as_before'], [$r['rowWeb'][0] ?? null, $r['rowWeb'][1] ?? null]);
+    same('new server rows: the share appdata left local - «Offsite on Tower» with «As before»', [':setup.old.was', 'btn small plain:setup.old.as_before'], [$r['rowShare'][0] ?? null, $r['rowShare'][1] ?? null]);
+    same('new server rows: «As before» at the app web - offsite, its own source with its folder (never appdata whole), going on under the old source',
+        [2, 'yes', ['appdata/web'], 'snapshot', true], $r['asBefore']);
+    check('new server rows: … then the row says it continues the old source, with its last copy', str_starts_with($r['rowWebOn'], ' setup.old.goes_on {"source":"root@kopia:/uso/.apps/web","when":"D'), $r['rowWebOn']);
+    same('new server rows: going on with far less here than in its last copy - «not back yet?»; half or more, or the size here unknown - none',
+        [[':setup.old.goes_on_size', 'chip warn:setup.old.not_back'], [':setup.old.goes_on_size'], [':setup.old.goes_on_size']], $r['notBack']);
+    same('new server rows: only while there are no settings here', [true], $r['noSettings']);
+    $mr = '/mnt/addons/UnraidSecretaryOffice/snapshots';
+    same('Kopia\'s container path: the old sources\' (/uso) proposed for a missing mapping; a mapping under another one said on a server never set up, '
+        . 'not under the same (a trailing slash is the same) nor once set up here; another identity\'s sources never count',
+        ['/uso', 'setup.k_problem.no_mapping_old {"name":"kopia","root":"' . $mr . '","old":"/uso"}', ['now' => $mr, 'old' => '/uso', 'host' => $mr], null, null,
+         'setup.k_problem.propagation {"name":"kopia","root":"' . $mr . '"}', null, 'setup.k_problem.no_mapping {"name":"kopia","root":"' . $mr . '"}'], $r['kroot']);
     same('old sources: the old appdata source is no longer continued by one app (old, apart, never offered before the first Apply); the app web left local is old too',
         [['web', 'appdata'], false], [$r['old'], $r['offered']]);
     same('old sources: appdata chosen offsite by hand goes on under its old source - never old', ['web'], $r['oldTaken']);

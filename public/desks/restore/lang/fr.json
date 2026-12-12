@@ -403,7 +403,7 @@
   "move.s6": "6. Seulement maintenant : la sauvegarde",
   "move.s6_path": "Tout est revenu et fonctionne ? Alors redonne à Kopia son ancien chemin de lecture : ⟦Container Path⟧ {root}, ⟦Host Path⟧ {host}, ⟦Access Mode⟧ « ⟦Read Only - Slave⟧ ».",
   "move.s6_root": "Le ⟦Container Path⟧ doit être le même qu'avant, sinon chaque source recommence à zéro. Tu peux enlever les chemins /restore/….",
-  "move.s6_go": "Ensuite Monsieur Backupsi → « Configurer… ». Ne choisis hors site que ce qui est revenu : ce qui part hors site avant perd peu à peu ses anciennes copies. Avec un pool de démarrage ZFS, il propose lui-même la flash hors site.",
+  "move.s6_go": "Ensuite Monsieur Backupsi → « Configurer… ». Il manque encore quelque chose dont tu as besoin ? Ramène-le d'abord.",
   "move.s6_go_only": "Tout est revenu et fonctionne ? Alors Monsieur Backupsi → « Configurer… ».",
   "move.s7": "7. Ce qui ne revient pas",
   "move.s7_shares": "Il n'y a aucune copie de ces partages hors de {name}. Sur un nouveau serveur, ils sont vides :",

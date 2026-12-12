@@ -403,7 +403,7 @@
   "move.s6": "6. Solo ahora: la copia de seguridad",
   "move.s6_path": "¿Ha vuelto todo y funciona? Entonces dale otra vez a Kopia su antigua ruta de lectura: ⟦Container Path⟧ {root}, ⟦Host Path⟧ {host}, ⟦Access Mode⟧ «⟦Read Only - Slave⟧».",
   "move.s6_root": "La ⟦Container Path⟧ tiene que ser la misma que antes; si no, cada fuente empieza de cero. Las rutas /restore/… las puedes quitar.",
-  "move.s6_go": "Después el señor Backupsi → «Configurar…». Elige fuera de casa solo para lo que ha vuelto: lo que vaya fuera de casa antes pierde con el tiempo sus copias antiguas. Con un pool de arranque ZFS, él mismo propone el flash fuera de casa.",
+  "move.s6_go": "Después el señor Backupsi → «Configurar…». ¿Falta aún algo que necesitas? Recupéralo primero.",
   "move.s6_go_only": "¿Ha vuelto todo y funciona? Entonces el señor Backupsi → «Configurar…».",
   "move.s7": "7. Lo que no vuelve",
   "move.s7_shares": "De estos recursos compartidos no hay ninguna copia fuera de {name}. En un servidor nuevo están vacíos:",

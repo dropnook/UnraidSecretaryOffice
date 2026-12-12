@@ -403,7 +403,7 @@
   "move.s6": "6. Solo adesso: il backup",
   "move.s6_path": "È tornato tutto e funziona? Allora ridai a Kopia il vecchio percorso da cui leggere: ⟦Container Path⟧ {root}, ⟦Host Path⟧ {host}, ⟦Access Mode⟧ «⟦Read Only - Slave⟧».",
   "move.s6_root": "Il ⟦Container Path⟧ deve essere lo stesso di prima, altrimenti ogni sorgente ricomincia da capo. I percorsi /restore/… li puoi togliere.",
-  "move.s6_go": "Poi il signor Backupsi → «Configura…». Scegli fuori sede solo per ciò che è tornato: ciò che va fuori sede prima perde col tempo le sue vecchie copie. Con un pool di avvio ZFS propone lui stesso l'unità flash fuori sede.",
+  "move.s6_go": "Poi il signor Backupsi → «Configura…». Manca ancora qualcosa che ti serve? Riportalo indietro prima.",
   "move.s6_go_only": "È tornato tutto e funziona? Allora il signor Backupsi → «Configura…».",
   "move.s7": "7. Cosa non torna",
   "move.s7_shares": "Di queste condivisioni non c'è nessuna copia fuori da {name}. Su un nuovo server sono vuote:",

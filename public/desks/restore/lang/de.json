@@ -403,7 +403,7 @@
   "move.s6": "6. Erst jetzt: das Backup",
   "move.s6_path": "Ist alles zurück und läuft? Dann gib Kopia wieder den alten Pfad zum Lesen: ⟦Container Path⟧ {root}, ⟦Host Path⟧ {host}, ⟦Access Mode⟧ «⟦Read Only - Slave⟧».",
   "move.s6_root": "Der ⟦Container Path⟧ muss derselbe sein wie früher, sonst fängt jede Quelle neu an. Die Pfade /restore/… kannst du entfernen.",
-  "move.s6_go": "Dann Herr Backupsi → «Einrichten…». Wähl «ausser Haus» nur für das, was zurück ist: Was vorher ausser Haus geht, verliert mit der Zeit seine alten Kopien. Mit einem ZFS-Boot-Pool schlägt er den Flash selbst ausser Haus vor.",
+  "move.s6_go": "Dann Herr Backupsi → «Einrichten…». Fehlt noch etwas, das du brauchst? Hol es zuerst zurück.",
   "move.s6_go_only": "Ist alles zurück und läuft? Dann Herr Backupsi → «Einrichten…».",
   "move.s7": "7. Was nicht zurückkommt",
   "move.s7_shares": "Von diesen Shares gibt es keine Kopie ausserhalb von {name}. Auf einem neuen Server sind sie leer:",
