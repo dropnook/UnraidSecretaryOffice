@@ -172,7 +172,10 @@ When a server is gone or replaced, Mr. Restori's *Onto a new server* lists the s
      Mr. Backupsy is set up with that share as his backup place.
 4. **Then the normal way.** Everything else comes back through Mr. Restori's rows. As long as Mr. Backupsy isn't set up
    here, data from offsite comes back in Kopia itself. His first backup here moves the packages it finds aside, whole,
-   into a folder `found-<day>` in the backup place — nothing of them is overwritten or deleted. From there Mr. Restori
+   into a folder `found-<day>` in the backup place — nothing of them is overwritten or deleted. One exception: if his
+   data folder came back with appdata and the old server never ran version 1.99.8, those packages count as this
+   server's own, and his first run replaces the ones of the same apps and VMs — bring back what you need before you set
+   him up. From there Mr. Restori
    offers their apps and VMs; the old flash archive, the VMs' configuration (`server/libvirt.tar.gz`) and the list of
    shares lie there without being offered: take what you need of them before, or from that folder.
 5. **What does not come back:** a share or VM with only local snapshots comes back empty. The section names them.
