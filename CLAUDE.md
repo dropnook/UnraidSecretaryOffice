@@ -204,8 +204,9 @@ only through shared libraries (`backupProtection()`, `finding()`, `partnerlook.p
   settings.ini and records (Mr. Restori finds the backups by them); snapshots, backup copies stay; nothing of a let-go desk
   stays in the data folder (`LETGO_DATA`). Ms. Dustdevil's let-go deletes her storerooms, Mr. Restori's his set-aside places,
   his ordinary set-asides named in journals of restores that went through (an aside dataset carrying backup snapshots stays)
-  and then his journals, for good — except the journals naming what stays (only copy, backup snapshots, a hold), so that
-  hired again he offers «Put back» for it (lib/leftovers.php, the remove's code, each only its own names). **Supporter key:** nothing ever locked, never a modal. **Reports:** never a request without the user's click on «Send», `reportScrub()` over all.
+  and then his journals, for good — except the journals naming what stays (only copy, backup snapshots, a hold) and those
+  of restores that didn't finish, so that a later let-go and the remove still know what stays («Put back» only while
+  everything a journal names is still there) (lib/leftovers.php, the remove's code, each only its own names). **Supporter key:** nothing ever locked, never a modal. **Reports:** never a request without the user's click on «Send», `reportScrub()` over all.
 * **Characters and names:** each desk's `name` key; **always «Jack Streamer», never just «Jack»**; chatty bubbles may carry
   character, warnings and errors stay plain; the desks speak for themselves (tool names only in thanks, import, log titles).
 
