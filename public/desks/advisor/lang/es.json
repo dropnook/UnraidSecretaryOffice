@@ -66,7 +66,7 @@
   "lost.1": "Esto es para un servidor nuevo cuyo antecesor ya no está. Primero traes de Kopia el antiguo lugar de las copias. Contiene las plantillas, los volcados de las bases de datos y las definiciones de las VM.",
   "lost.2": "Crea primero los recursos compartidos UnraidSecretaryOffice y appdata, y domains si tenías VM: ⟦Shares⟧ → ⟦Add Share⟧. Docker tiene que estar activado.",
   "lost.3": "¿El servidor viejo todavía funciona? Entonces imprime allí «A un servidor nuevo» en el señor Restori. Cada comando lleva ya sus propios valores.",
-  "lost.after": "Después contrata al señor Restori. Encuentra los paquetes y muestra cómo vuelven las apps, las VM y los datos. Configura al señor Backupsi solo cuando todo haya vuelto: su primera copia puede sobrescribir los paquetes.",
+  "lost.after": "Después contrata al señor Restori. Encuentra los paquetes y muestra cómo vuelven las apps, las VM y los datos, y cuándo llega el señor Backupsi.",
   "lost.go": "Señor Restori: «A un servidor nuevo» →",
   "ext.streamviewer.name": "Stream Viewer",
   "ext.streamviewer.what": "Un plugin de Lazaros Chalkidis: quién está viendo qué en tu {media} ahora mismo, como mosaico en el Dashboard, más un historial con estadísticas. Importante: activa «Enable watch history» en sus ajustes, si no las estadísticas quedan vacías.",

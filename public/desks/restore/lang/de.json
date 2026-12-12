@@ -389,7 +389,7 @@
   "move.s3_rest": "Kopia einrichten für das, was in Schritt 5 daraus zurückkommt",
   "move.s4": "4. Das Sekretariat installieren",
   "move.s4_text": "⟦Apps⟧ → «Unraid Secretary Office». Stell beim Teamchef Herrn Restori ein. Er sucht die Pakete selbst. Siehst du sie nicht, klick bei ihm auf «Jetzt nochmals nachschauen».",
-  "move.s4_not_yet": "Richte Herrn Backupsi noch nicht ein: Sein erstes Backup kann die Pakete überschreiben.",
+  "move.s4_not_yet": "Herr Backupsi kommt erst in Schritt 6, wenn alles zurück ist.",
   "move.s5": "5. Alles Weitere zurückholen",
   "move.s5_shares": "Zuerst die übrigen Shares: Leg sie an wie in Schritt 2. So waren sie früher eingestellt:",
   "move.s5_shares_none": "Zuerst die übrigen Shares: Leg sie an wie in Schritt 2. Wie sie früher eingestellt waren, weiss ich nicht:",

@@ -389,7 +389,7 @@
   "move.s3_rest": "Configurer Kopia pour ce qui en revient à l'étape 5",
   "move.s4": "4. Installer le secrétariat",
   "move.s4_text": "⟦Apps⟧ → « Unraid Secretary Office ». Chez le chef d'équipe, embauche Monsieur Restori. Il cherche lui-même les paquets. Si tu ne les vois pas, clique chez lui sur « Regarder à nouveau maintenant ».",
-  "move.s4_not_yet": "Ne configure pas encore Monsieur Backupsi : sa première sauvegarde peut écraser les paquets.",
+  "move.s4_not_yet": "Monsieur Backupsi ne vient qu'à l'étape 6, quand tout est revenu.",
   "move.s5": "5. Ramener tout le reste",
   "move.s5_shares": "D'abord les autres partages : crée-les comme à l'étape 2. Voici comment ils étaient réglés avant :",
   "move.s5_shares_none": "D'abord les autres partages : crée-les comme à l'étape 2. Comment ils étaient réglés avant, je ne le sais pas :",

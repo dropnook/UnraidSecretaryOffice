@@ -389,7 +389,7 @@
   "move.s3_rest": "Configurar Kopia para lo que vuelve de él en el paso 5",
   "move.s4": "4. Instalar la secretaría",
   "move.s4_text": "⟦Apps⟧ → «Unraid Secretary Office». En el jefe de equipo contrata al señor Restori. Él busca los paquetes. Si no los ves, haz clic en su página en «Mirar otra vez ahora».",
-  "move.s4_not_yet": "No configures todavía al señor Backupsi: su primera copia puede sobrescribir los paquetes.",
+  "move.s4_not_yet": "El señor Backupsi llega solo en el paso 6, cuando todo haya vuelto.",
   "move.s5": "5. Traer de vuelta todo lo demás",
   "move.s5_shares": "Primero los demás recursos compartidos: créalos como en el paso 2. Así estaban configurados antes:",
   "move.s5_shares_none": "Primero los demás recursos compartidos: créalos como en el paso 2. Cómo estaban configurados antes no lo sé:",

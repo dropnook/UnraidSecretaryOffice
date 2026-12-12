@@ -66,7 +66,7 @@
   "lost.1": "Ceci est pour un nouveau serveur dont le prédécesseur n'est plus là. Tu récupères d'abord l'ancien emplacement des sauvegardes depuis Kopia. Il contient les modèles, les dumps des bases de données et les définitions des VM.",
   "lost.2": "Crée d'abord les partages UnraidSecretaryOffice et appdata, et domains si tu avais des VM : ⟦Shares⟧ → ⟦Add Share⟧. Docker doit être activé.",
   "lost.3": "L'ancien serveur tourne encore ? Alors imprime là-bas « Sur un nouveau serveur » chez Monsieur Restori. Ses propres valeurs y sont dans chaque commande.",
-  "lost.after": "Ensuite, embauche Monsieur Restori. Il trouve les paquets et montre comment reviennent les applis, les VM et les données. Ne configure Monsieur Backupsi que quand tout est revenu : sa première sauvegarde peut écraser les paquets.",
+  "lost.after": "Ensuite, embauche Monsieur Restori. Il trouve les paquets et montre comment reviennent les applis, les VM et les données, et quand Monsieur Backupsi arrive.",
   "lost.go": "Monsieur Restori : « Sur un nouveau serveur » →",
   "ext.streamviewer.name": "Stream Viewer",
   "ext.streamviewer.what": "Un plugin de Lazaros Chalkidis : qui regarde quoi sur ton {media} en ce moment, en tuile sur le Tableau de bord, plus un historique avec des statistiques. Important : active « Enable watch history » dans ses réglages, sinon les statistiques restent vides.",

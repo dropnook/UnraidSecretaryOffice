@@ -389,7 +389,7 @@
   "move.s3_rest": "Configurare Kopia per ciò che ne torna nel passo 5",
   "move.s4": "4. Installa la segreteria",
   "move.s4_text": "⟦Apps⟧ → «Unraid Secretary Office». Dal capoufficio assumi il signor Restori. Cerca lui i pacchetti. Se non li vedi, clicca da lui su «Guarda di nuovo adesso».",
-  "move.s4_not_yet": "Non configurare ancora il signor Backupsi: il suo primo backup può sovrascrivere i pacchetti.",
+  "move.s4_not_yet": "Il signor Backupsi arriva solo al passo 6, quando è tornato tutto.",
   "move.s5": "5. Riporta tutto il resto",
   "move.s5_shares": "Prima le altre condivisioni: creale come nel passo 2. Prima erano impostate così:",
   "move.s5_shares_none": "Prima le altre condivisioni: creale come nel passo 2. Com'erano impostate prima non lo so:",

@@ -66,7 +66,7 @@
   "lost.1": "Das ist für einen neuen Server, dessen Vorgänger weg ist. Du holst zuerst die alte Backup-Ablage aus Kopia. Darin liegen die Templates, die Datenbank-Dumps und die Definitionen der VMs.",
   "lost.2": "Leg zuerst die Shares UnraidSecretaryOffice und appdata an, und domains, wenn du VMs hattest: ⟦Shares⟧ → ⟦Add Share⟧. Docker muss eingeschaltet sein.",
   "lost.3": "Läuft der alte Server noch? Dann druck dort bei Herrn Restori «Auf einen neuen Server» aus. Da stehen seine eigenen Werte in jedem Befehl.",
-  "lost.after": "Stell danach Herrn Restori ein. Er findet die Pakete und zeigt, wie Apps, VMs und Daten zurückkommen. Richte Herrn Backupsi erst ein, wenn alles zurück ist: Sein erstes Backup kann die Pakete überschreiben.",
+  "lost.after": "Stell danach Herrn Restori ein. Er findet die Pakete und zeigt, wie Apps, VMs und Daten zurückkommen und wann Herr Backupsi dazukommt.",
   "lost.go": "Herr Restori: «Auf einen neuen Server» →",
   "ext.streamviewer.name": "Stream Viewer",
   "ext.streamviewer.what": "Ein Plugin von Lazaros Chalkidis: wer gerade was auf deinem {media} schaut, als Kachel im Dashboard, dazu ein Verlauf mit Statistik. Wichtig: In seinen Einstellungen «Enable watch history» einschalten, sonst bleibt die Statistik leer.",

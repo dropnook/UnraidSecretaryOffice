@@ -66,7 +66,7 @@
   "lost.1": "This is for a new server whose old one is gone. You fetch the old backup place out of Kopia first. It holds the templates, the database dumps and the VMs' definitions.",
   "lost.2": "Create the shares UnraidSecretaryOffice and appdata first, and domains if you had VMs: ⟦Shares⟧ → ⟦Add Share⟧. Docker must be switched on.",
   "lost.3": "Is the old server still running? Then print «Onto a new server» at Mr. Restori's there. It has its own values in every command.",
-  "lost.after": "Then hire Mr. Restori. He finds the packages and shows how the apps, VMs and data come back. Set up Mr. Backupsy only once everything is back: his first backup can overwrite the packages.",
+  "lost.after": "Then hire Mr. Restori. He finds the packages and shows how the apps, VMs and data come back, and when Mr. Backupsy comes.",
   "lost.go": "Mr. Restori: «Onto a new server» →",
   "ext.streamviewer.name": "Stream Viewer",
   "ext.streamviewer.what": "A plugin by Lazaros Chalkidis: who is watching what on your {media} right now, as a tile on the Dashboard, plus a history with statistics. Important: switch on «Enable watch history» in its settings, or the statistics stay empty.",

@@ -389,7 +389,7 @@
   "move.s3_rest": "Set up Kopia for what comes out of it in step 5",
   "move.s4": "4. Install the office",
   "move.s4_text": "⟦Apps⟧ → «Unraid Secretary Office». Hire Mr. Restori at the Team Lead's. He looks for the packages himself. If you don't see them, click «Look again now» on his page.",
-  "move.s4_not_yet": "Don't set up Mr. Backupsy yet: his first backup can overwrite the packages.",
+  "move.s4_not_yet": "Mr. Backupsy comes only in step 6, once everything is back.",
   "move.s5": "5. Bring everything else back",
   "move.s5_shares": "First the other shares: create them as in step 2. This is how they were set before:",
   "move.s5_shares_none": "First the other shares: create them as in step 2. How they were set before I don't know:",
