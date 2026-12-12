@@ -78,9 +78,10 @@ if (getenv('OFFICE_TESTS_GUARD') === false && PHP_OS_FAMILY === 'Linux' && funct
 }
 
 define('AGENT_LIBRARY_ONLY', 1);
-// the repository, not the plugin's folder: the web files in public/, a data folder of its own (never the plugin's DATA_DIR)
+// the repository, not the plugin's folder: the web files in public/, a data folder of its own (never the plugin's DATA_DIR) —
+// the repository's data/, or a worker's own of --jobs (OFFICE_TESTS_DATA: tests side by side never share one)
 define('OFFICE_WEB', dirname(__DIR__) . '/public');
-putenv('OFFICE_DATA_DIR=' . dirname(__DIR__) . '/data');
+putenv('OFFICE_DATA_DIR=' . (getenv('OFFICE_TESTS_DATA') ?: dirname(__DIR__) . '/data'));
 // a RAM folder of the tests' own (removed at the end of the run)
 define('TESTS_RUN_DIR', sys_get_temp_dir() . '/office-tests-run-' . getmypid());
 @mkdir(TESTS_RUN_DIR, 0700, true);
@@ -45430,6 +45431,7 @@ function testSizeSwitch(): void
  * The runner itself: `php tests/run.php <a> <b> …` runs every named test and part (each once), one sum at the end, exit 1
  * on a failure; a name nobody knows is said, exit 2, nothing run; no name still runs everything (not tried here — that is
  * this very run). Each child ends with testLiveRunUntouched(), so a sum is the tests' checks plus its own (`$live`).
+ * `--jobs 2` gives the sum `--jobs 1` gives; `--jobs` without a number is refused like an unknown name.
  */
 function testRunnerNames(): void
 {
@@ -45453,6 +45455,13 @@ function testRunnerNames(): void
     check('runner: an unknown name — said, exit 2, nothing run', $none === null && $code === 2 && str_contains($text, 'testNoSuchThing') && !str_contains($text, 'passed'));
     [$part] = $run('strings');
     check('runner: a part by its name still runs its tests', $part !== null && $part[0] > 1000 && $part[1] === 0);
+    // --jobs (2026-12-12): side by side in worker processes or all in one — the same tests, the same sum
+    [$par, $parCode, $parText] = $run('--jobs', '2', 'testCron', 'testRetention', 'testSnapshotNames');
+    [$one, $oneCode] = $run('--jobs=1', 'testCron', 'testRetention', 'testSnapshotNames');
+    check('runner: --jobs 2 and --jobs 1 — the same sum, exit 0 (two processes said)', $par !== null && $par === $one && $parCode === 0 && $oneCode === 0
+        && str_contains($parText, 'in 2 processes') && !str_contains($parText . $run('--jobs', '1', 'testCron', 'testRetention')[2], 'in 1 processes'), $parText);
+    [$bad, $badCode, $badText] = $run('--jobs', '0', 'testCron');
+    check('runner: --jobs without a number of processes — said, exit 2, nothing run', $bad === null && $badCode === 2 && str_contains($badText, '--jobs needs') && !str_contains($badText, 'passed'));
 }
 
 function testLiveRunUntouched(): void
@@ -82710,6 +82719,35 @@ function testSkipPlaces(): void
     }
 }
 
+// What the slow tests took on Tower in one process (seconds, 2026-12-12, 4 s and more): --jobs starts the longest first when
+// there is no tests/.timing.json yet (testsTimingHint(); release.sh's fresh copy). Only the order depends on it — a new slow
+// test missing here still runs, only later than it could.
+const TESTS_SLOW = [
+    'testPartsWhole' => 477, 'testBackupPartnerPhase' => 381, 'testPartsLoss' => 345, 'testPartsInstead' => 272,
+    'testPartsFortyNights' => 199, 'testPartsFaults' => 189, 'testPartsTaken' => 158, 'testPartsNotStopped' => 147,
+    'testPartsCover' => 142, 'testBackupPlaceLike1992' => 138, 'testPartsDoubt' => 136, 'testPartsCopy' => 135,
+    'testPartsYesKept' => 103, 'testBackupAsleep' => 100, 'testPartsKept' => 93, 'testBackupArrayStop' => 91,
+    'testPartsAccept' => 84, 'testPartsEmpty' => 70, 'testPartsCopyStays' => 67, 'testPartsSleep' => 65,
+    'testPartsVmOff' => 57, 'testJackRun' => 55, 'testMoverelliFill' => 54, 'testPartsNet' => 53, 'testGatherSync' => 51,
+    'testBackupNewLocal' => 41, 'testPartsRoot' => 40, 'testBackupInside' => 32, 'testBackupVmOrder' => 31,
+    'testPartsSetup' => 30, 'testDockerGuard' => 28, 'testBackupLayoutRules' => 26, 'testDockerSilent' => 22,
+    'testBackupUnheldVms' => 22, 'testBackupPausedStopped' => 22, 'testAlwaysOnThroughStop' => 21,
+    'testBackupFoundAside' => 21, 'testNotifyCenter' => 19, 'testPartnerStart' => 18, 'testBackupKopiaItems' => 17,
+    'testAgentRestarted' => 16, 'testRestorePartner' => 15, 'testWatchman' => 15, 'testKopiaHang' => 14, 'testNotify' => 13,
+    'testRestoreArrayStopWhy' => 13, 'testFanboyProcesses' => 13, 'testBackupUnheld' => 12, 'testSetupStoppedKept' => 12,
+    'testFanboyHistoryCurves' => 11, 'testFanboyDriveMain' => 11, 'testWatchmanRoundWait' => 10, 'testAgentBackupHooks' => 10,
+    'testPartnerTicket' => 10, 'testNightRun' => 10, 'testJackLive' => 9, 'testMoverelliRun' => 9,
+    'testAlwaysOnSaveReachesControl' => 8, 'testJobStale' => 8, 'testSetupBom' => 7, 'testMoverelliStop' => 6,
+    'testMoverelliArrayStop' => 6, 'testHouseDockerSilent' => 6, 'testMoverelliCardFile' => 6, 'testNotifyLayout' => 6,
+    'testWatchmanSched' => 6, 'testFanboyR10Notify' => 6, 'testPartnerAddress' => 6, 'testBackupEpipe' => 6,
+    'testSetupGoneApp' => 6, 'testPartnerRelease' => 6, 'testPartnerDoor' => 5, 'testDockerBackLook' => 5,
+    'testPartnerPairing' => 5, 'testWatchmanKnown' => 5, 'testAlwaysOnReleaseSteps' => 5, 'testBackupRecoverNotes' => 5,
+    'testSetupDupKey' => 5, 'testRestoreGapsSwap' => 4, 'testParityWhy' => 4, 'testBackupBatchH' => 4,
+    'testSetupKopiaGone' => 4, 'testDoorbell' => 4, 'testFanboyAside' => 4, 'testNoWallWaits' => 4, 'testFanboyAlarms' => 4,
+    'testPartnerRepair' => 4
+];
+// The tests --jobs runs with nothing beside them (testsParallel()): each one, why
+const TESTS_ALONE = [];
 $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlansTolerant', 'testSnapPlanIdNeverReused', 'testSleepingPools', 'testSnapshotNames', 'testJack', 'testJackPlan', 'testJackNoPython', 'testJackRun', 'testJackNoWake', 'testJackStructure', 'testJackLive', 'testJackReserveSleep', 'testJackLiveGdb', 'testJackWatch', 'testGatherSync', 'testJackSizes', 'testJackShareDataset', 'testJackPool', 'testJackImport', 'testJackForeign', 'testOfficeCron', 'testCaretakerCronLook', 'testMenuName', 'testSetupListDiff', 'testNoScriptNames', 'testPhpVarNames', 'testDetailsKept', 'testSetupDiscard', 'testWhereArrayZfs', 'testEstimates', 'testBackupFirstUpload', 'testBackupRough', 'testNotify', 'testNotifyLayout', 'testNotifyCenter', 'testCaretakerAcks', 'testAckContent', 'testCaretakerAckDrift', 'testJackLetGo', 'testJackMover', 'testJackGatherCache', 'testJackRsync', 'testJackTidyDisks', 'testJackUpstream', 'testJackPersons', 'testJackNotInBudget', 'testJackProgress', 'testJackReadyShares',
                       'testLogsFlood',
                       'testWatchmanHandMore',
@@ -82734,13 +82772,27 @@ $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlan
 // --only a,b (or --only=a,b): of those, only the tests whose name holds one of the words (any case: «letgo» → testJackLetGo…);
 // a word that matches none: said, exit 2, nothing run — never a green run of zero tests. --list: the names it would run, one
 // per line, and nothing run. Each test's wall time: the 15 slowest before the sum, all of them in tests/.timing.json.
+// --jobs N (or --jobs=N): the tests in N worker processes side by side (see testsParallel()) — default: as many as the server
+// has CPUs; --jobs 1: all in this one process, test after test. Either way the same tests, the same checks and one sum.
 $only = [];
 $words = null;
 $listOnly = false;
+$jobs = null;
+$workerDir = null;
 for ($i = 1; $i < count($argv); $i++) {
     $a = (string) $argv[$i];
     if ($a === '--list') {
         $listOnly = true;
+    } elseif ($a === '--worker') {         // testsParallel()'s own call: tests from its queue, never named by hand
+        $workerDir = (string) ($argv[++$i] ?? '');
+    } elseif ($a === '--jobs' || str_starts_with($a, '--jobs=')) {
+        $j = $a === '--jobs' ? (string) ($argv[++$i] ?? '') : substr($a, 7);
+        if (!preg_match('/^[1-9][0-9]{0,2}$/D', $j)) {
+            fwrite(STDERR, "--jobs needs a number of processes, e.g. --jobs 4 (--jobs 1: one process, test after test)\n");
+            exec('rm -rf ' . escapeshellarg(TESTS_RUN_DIR));
+            exit(2);
+        }
+        $jobs = (int) $j;
     } elseif ($a === '--only' || str_starts_with($a, '--only=')) {
         $w = $a === '--only' ? (string) ($argv[++$i] ?? '') : substr($a, 7);
         $w = array_values(array_filter(array_map(fn ($x) => strtolower(trim($x)), explode(',', $w)), fn ($x) => $x !== ''));
@@ -82796,7 +82848,8 @@ if ($listOnly) {
 }
 /**
  * Each test's wall time into tests/.timing.json (ignored by git): merged under a lock with what is there, so runs side by
- * side (parts in several processes, a child run of testRunnerNames) each add theirs — per test the newest measurement.
+ * side (parts in several processes, a child run of testRunnerNames) each add theirs — per test the newest measurement, with
+ * its checks passed and failed (two runs compared test by test: `--jobs 1` against `--jobs N`).
  *
  * @param array<string, float> $times
  */
@@ -82815,7 +82868,8 @@ function testsTimingSave(array $times): void
     $all = is_array($old) && is_array($old['tests'] ?? null) ? $old['tests'] : [];
     $at = date('c');
     foreach ($times as $t => $s) {
-        $all[$t] = ['seconds' => round($s, 3), 'at' => $at, 'pid' => getmypid()];
+        $all[$t] = ['seconds' => round($s, 3), 'at' => $at, 'pid' => getmypid()]
+            + (isset($GLOBALS['testsChecks'][$t]) ? ['passed' => $GLOBALS['testsChecks'][$t][0], 'failed' => $GLOBALS['testsChecks'][$t][1]] : []);
     }
     uasort($all, fn ($a, $b) => ($b['seconds'] ?? 0) <=> ($a['seconds'] ?? 0));
     ftruncate($h, 0);
@@ -82828,16 +82882,23 @@ function testsTimingSave(array $times): void
 $GLOBALS['testsTimes'] = [];
 $GLOBALS['testsStarted'] = hrtime(true);
 // A test that throws is red and the run goes on; a run that ends anyway (a fatal error, an exit()) says where and what it
-// had — Unraid's PHP shows no errors (display_errors=0, they go to /var/log/phplog), so before it ended in silence
+// had — Unraid's PHP shows no errors (display_errors=0, they go to /var/log/phplog), so before it ended in silence. A worker
+// of --jobs hands what it had of that test, the reason added, to testsParallel(), which counts it and goes on without it
 register_shutdown_function(function (): void {
     if (isset($GLOBALS['testsDone'])) {
         return;
     }
     $e = error_get_last();
     $e = $e && in_array($e['type'], [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR, E_USER_ERROR, E_RECOVERABLE_ERROR], true) ? $e : null;
-    fwrite(STDERR, 'The run ended early, in ' . ($GLOBALS['testsNow'] ?? '(no test yet)')
-        . ($e ? ": {$e['message']} ({$e['file']}:{$e['line']})" : ' (an exit() or a signal)') . "\n");
+    $why = 'The run ended early, in ' . ($GLOBALS['testsNow'] ?? '(no test yet)') . ($e ? ": {$e['message']} ({$e['file']}:{$e['line']})" : ' (an exit() or a signal)');
+    fwrite(STDERR, "$why\n");
     testsTmpGone();
+    if (isset($GLOBALS['testsWorker'])) {
+        if (isset($GLOBALS['testsStart'], $GLOBALS['testsNow'], $GLOBALS['testsWorker']['before'])) {
+            testsWorkerSay(testsWorkerDone($GLOBALS['testsNow'], $GLOBALS['testsWorker']['before'], [$why]));
+        }
+        return;
+    }
     foreach ($GLOBALS['results']['fail'] as $f) {
         fwrite(STDERR, "FAIL  $f\n");
     }
@@ -82847,10 +82908,14 @@ register_shutdown_function(function (): void {
     }
     testsTimingSave($GLOBALS['testsTimes'] ?? []);
 });
-foreach ($chosen as $t) {
+
+/** One test, as every run runs it (one process or a worker of --jobs): red when it throws, its temp folders gone after it */
+function testsRunOne(string $t): void
+{
     $GLOBALS['testsNow'] = $t;
     $GLOBALS['testsStart'] = hrtime(true);
     $notifyBin = getenv('OFFICE_NOTIFY_BIN');       // a test's stand-in notify (Ms. Moverelli's fixture's) ends with it
+    [$pass, $fail] = [$GLOBALS['results']['pass'], count($GLOBALS['results']['fail'])];
     try {
         $t();
     } catch (Throwable $e) {
@@ -82859,22 +82924,222 @@ foreach ($chosen as $t) {
         testsTmpGone();         // its temp folders, whatever happened
     }
     $GLOBALS['testsTimes'][$t] = (hrtime(true) - $GLOBALS['testsStart']) / 1e9;
+    $GLOBALS['testsChecks'][$t] = [$GLOBALS['results']['pass'] - $pass, count($GLOBALS['results']['fail']) - $fail];
     foreach (array_diff(testsTmpLeft(), array_keys($GLOBALS['testsTmpLeft'] ?? [])) as $dir) {
         $GLOBALS['testsTmpLeft'][$dir] = $t;         // made around hardeningTmp(), or not removable: said at the end
     }
     putenv($notifyBin === false ? 'OFFICE_NOTIFY_BIN' : "OFFICE_NOTIFY_BIN=$notifyBin");
 }
+
+/** The CPUs of this server (nproc), at least 1: --jobs without a number */
+function testsCpus(): int
+{
+    $n = (int) trim((string) @shell_exec('nproc 2>/dev/null'));
+    return max(1, $n ?: count(preg_grep('/^processor\s*:/', @file('/proc/cpuinfo') ?: [])));
+}
+
+/**
+ * What each test took last time, to start the long ones first: tests/.timing.json where there is one, else (a fresh copy:
+ * release.sh's) TESTS_SLOW — a test known to neither counts as quick
+ *
+ * @return array<string, float>
+ */
+function testsTimingHint(): array
+{
+    $hint = array_map('floatval', TESTS_SLOW);
+    $j = json_decode((string) @file_get_contents(__DIR__ . '/.timing.json'), true);
+    foreach (is_array($j['tests'] ?? null) ? $j['tests'] : [] as $t => $v) {
+        if (is_array($v) && is_numeric($v['seconds'] ?? null)) {
+            $hint[$t] = (float) $v['seconds'];
+        }
+    }
+    return $hint;
+}
+
+/** A worker's line for testsParallel(): {"start": test} before a test, testsWorkerDone()'s after it */
+function testsWorkerSay(array $line): void
+{
+    file_put_contents($GLOBALS['testsWorker']['out'], json_encode($line, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) . "\n",
+        FILE_APPEND | LOCK_EX);
+}
+
+/**
+ * What one test gave in this worker (its checks passed, its failures and skips, its time, its temp folders left)
+ *
+ * @param array{pass: int, fail: int, skip: array<string, string>, left: list<string>} $before the results before it
+ * @param list<string> $more failures to add (a run that ended in it)
+ * @return array<string, mixed>
+ */
+function testsWorkerDone(string $t, array $before, array $more = []): array
+{
+    $r = $GLOBALS['results'];
+    return ['t' => $t, 'pass' => $r['pass'] - $before['pass'], 'fail' => array_merge(array_slice($r['fail'], $before['fail']), $more),
+            'skip' => array_diff_key($r['skip'], $before['skip']), 's' => $GLOBALS['testsTimes'][$t] ?? (hrtime(true) - $GLOBALS['testsStart']) / 1e9,
+            'left' => array_values(array_diff(array_keys($GLOBALS['testsTmpLeft'] ?? []), $before['left']))];
+}
+
+/** The next test of testsParallel()'s queue (null: none left) — one at a time for all its workers, under a lock */
+function testsWorkerNext(string $dir, array $order): ?string
+{
+    $h = fopen("$dir/next", 'c+');
+    if ($h === false || !flock($h, LOCK_EX)) {
+        return null;
+    }
+    $i = (int) stream_get_contents($h);
+    if ($i < count($order)) {
+        ftruncate($h, 0);
+        rewind($h);
+        fwrite($h, (string) ($i + 1));
+        fflush($h);
+    }
+    flock($h, LOCK_UN);
+    fclose($h);
+    return isset($order[$i]) ? (string) $order[$i] : null;
+}
+
+/**
+ * A worker of --jobs (`run.php --worker <folder>`, started by testsParallel() only): takes the next test from the queue,
+ * runs it as one process would (testsRunOne()) and writes what it gave into its own file there, until the queue is empty
+ * — or its runner is gone (then it stops after the test it is in)
+ */
+function testsWorker(string $dir): void
+{
+    $order = json_decode((string) @file_get_contents("$dir/order.json"), true);
+    if (!is_array($order)) {
+        fwrite(STDERR, "--worker: no queue in $dir (only testsParallel() starts a worker)\n");
+        exit(2);
+    }
+    $runner = posix_getppid();
+    $GLOBALS['testsWorker'] = ['out' => "$dir/w-" . getmypid() . '.jsonl'];
+    while (posix_getppid() === $runner && ($t = testsWorkerNext($dir, $order)) !== null) {
+        $before = ['pass' => $GLOBALS['results']['pass'], 'fail' => count($GLOBALS['results']['fail']), 'skip' => $GLOBALS['results']['skip'],
+                   'left' => array_keys($GLOBALS['testsTmpLeft'] ?? [])];
+        $GLOBALS['testsWorker']['before'] = $before;
+        testsWorkerSay(['start' => $t]);
+        testsRunOne($t);
+        testsWorkerSay(testsWorkerDone($t, $before));
+    }
+    $GLOBALS['testsDone'] = true;
+    exec('rm -rf ' . escapeshellarg(TESTS_RUN_DIR));
+}
+
+/**
+ * --jobs N: the tests in N worker processes side by side (on a server that waits more than it computes — the engine's runs
+ * of many short processes, stand-ins that take their time — the run takes a fraction of one process's time). One queue,
+ * the longest tests first (testsTimingHint()); each worker its own temp folder (TMPDIR: sys_get_temp_dir(), mktemp, its RAM
+ * and home folders below it) and its own data folder (OFFICE_TESTS_DATA), so tests side by side never meet in a fixed name;
+ * the tests in TESTS_ALONE afterwards in this process, with nothing beside them. The results come together here in the
+ * order the tests were chosen — the same sum and the same failures, in the same order, as one process gives. A worker
+ * that ended in a test (a fatal error, an exit()) is replaced and that test red; the run goes on. Everything below one
+ * folder of this run, removed at its end (never through a mount a test left).
+ *
+ * @param list<string> $tests
+ */
+function testsParallel(array $tests, int $jobs): void
+{
+    $root = sys_get_temp_dir() . '/office-tests-jobs-' . getmypid();
+    exec('rm -rf --one-file-system ' . escapeshellarg($root));
+    @mkdir($root, 0700, true);
+    $alone = array_values(array_intersect($tests, TESTS_ALONE));
+    $hint = testsTimingHint();
+    $order = array_values(array_diff($tests, $alone));
+    usort($order, fn (string $a, string $b): int => ($hint[$b] ?? 0.0) <=> ($hint[$a] ?? 0.0));     // stable: the chosen order among equals
+    file_put_contents("$root/order.json", json_encode($order));
+    file_put_contents("$root/next", '0');
+    $env = getenv();
+    $start = function (int $k) use ($root, $env) {
+        foreach (["$root/w$k/tmp", "$root/w$k/data"] as $d) {
+            @mkdir($d, 0700, true);
+        }
+        return proc_open([PHP_BINARY, __FILE__, '--worker', $root], [0 => ['file', '/dev/null', 'r'], 1 => STDOUT, 2 => STDERR], $pipes, null,
+            ['TMPDIR' => "$root/w$k/tmp", 'OFFICE_TESTS_DATA' => "$root/w$k/data"] + $env);
+    };
+    $workers = [];
+    for ($k = 1; $k <= min($jobs, count($order)); $k++) {
+        $workers[$k] = $start($k);
+    }
+    $restarts = 0;
+    while ($workers) {
+        usleep(200000);
+        foreach ($workers as $k => $p) {
+            $s = is_resource($p) ? proc_get_status($p) : ['running' => false];
+            if ($s['running']) {
+                continue;
+            }
+            if (is_resource($p)) {
+                proc_close($p);
+            }
+            unset($workers[$k]);
+            // a worker ends on its own only with the queue empty: one that ended before is replaced (its test is red below)
+            if ((int) @file_get_contents("$root/next") < count($order) && $restarts++ < 50) {
+                $workers[$k] = $start($k);
+            }
+        }
+    }
+    $done = $started = [];
+    foreach (glob("$root/w-*.jsonl") ?: [] as $f) {
+        foreach (@file($f, FILE_IGNORE_NEW_LINES) ?: [] as $line) {
+            $r = json_decode($line, true);
+            if (is_array($r) && isset($r['start'])) {
+                $started[(string) $r['start']] = true;
+            } elseif (is_array($r) && isset($r['t'])) {
+                $done[(string) $r['t']] = $r;
+            }
+        }
+    }
+    foreach ($tests as $t) {
+        if (in_array($t, $alone, true)) {
+            continue;
+        }
+        $r = $done[$t] ?? null;
+        if ($r === null) {
+            check(isset($started[$t]) ? "$t: its worker ended in it without a word (its output above)" : "$t: not run — its workers ended before it (their output above)", false);
+            continue;
+        }
+        $GLOBALS['results']['pass'] += (int) ($r['pass'] ?? 0);
+        foreach ((array) ($r['fail'] ?? []) as $x) {
+            $GLOBALS['results']['fail'][] = (string) $x;
+        }
+        foreach ((array) ($r['skip'] ?? []) as $k => $why) {
+            $GLOBALS['results']['skip'][$k] = (string) $why;
+        }
+        $GLOBALS['testsTimes'][$t] = (float) ($r['s'] ?? 0);
+        $GLOBALS['testsChecks'][$t] = [(int) ($r['pass'] ?? 0), count((array) ($r['fail'] ?? []))];
+        foreach ((array) ($r['left'] ?? []) as $d) {
+            $GLOBALS['testsTmpLeftJobs'][] = basename((string) $d) . " ($t)";
+        }
+    }
+    exec('rm -rf --one-file-system ' . escapeshellarg($root));
+    foreach ($alone as $t) {
+        testsRunOne($t);
+    }
+}
+
+if ($workerDir !== null) {
+    testsWorker($workerDir);
+    exit(0);
+}
+$jobs ??= testsCpus();
+if ($jobs > 1 && count($chosen) > 1) {
+    testsParallel($chosen, $jobs);
+} else {
+    foreach ($chosen as $t) {
+        testsRunOne($t);
+    }
+}
 $GLOBALS['testsNow'] = 'testLiveRunUntouched';
 $GLOBALS['testsStart'] = hrtime(true);
+[$pass, $fail] = [$GLOBALS['results']['pass'], count($GLOBALS['results']['fail'])];
 testLiveRunUntouched();         // last: nothing of all the above reached the live agent's RAM folder
 testsTmpGone();
 $GLOBALS['testsTimes']['testLiveRunUntouched'] = (hrtime(true) - $GLOBALS['testsStart']) / 1e9;
+$GLOBALS['testsChecks']['testLiveRunUntouched'] = [$GLOBALS['results']['pass'] - $pass, count($GLOBALS['results']['fail']) - $fail];
 $GLOBALS['testsDone'] = true;
 testsTimingSave($GLOBALS['testsTimes']);
 $times = $GLOBALS['testsTimes'];
 arsort($times);
-printf("Slowest tests (%d of %d; the run %.1f s, all of them in tests/.timing.json):\n", min(15, count($times)), count($times),
-    (hrtime(true) - $GLOBALS['testsStarted']) / 1e9);
+printf("Slowest tests (%d of %d; the run %.1f s%s, all of them in tests/.timing.json):\n", min(15, count($times)), count($times),
+    (hrtime(true) - $GLOBALS['testsStarted']) / 1e9, $jobs > 1 && count($chosen) > 1 ? " in $jobs processes" : '');
 foreach (array_slice($times, 0, 15, true) as $t => $s) {
     printf("  %8.2f s  %s\n", $s, $t);
 }
@@ -82888,8 +83153,9 @@ foreach ($skip as $t => $why) {
     echo "SKIP  $t ($why)\n";
 }
 $left = testsTmpLeft();         // only this run's (its pid): another suite running beside it keeps its own
-if ($left) {
-    echo 'WARN  temp folders of this run left: ' . implode(', ', array_map(fn ($d) => basename($d) . (isset($GLOBALS['testsTmpLeft'][$d]) ? " ({$GLOBALS['testsTmpLeft'][$d]})" : ''), $left)) . "\n";
+if ($left || !empty($GLOBALS['testsTmpLeftJobs'])) {         // … and its workers' (removed with their folder by now)
+    echo 'WARN  temp folders of this run left: ' . implode(', ', array_merge(array_map(fn ($d) => basename($d) . (isset($GLOBALS['testsTmpLeft'][$d]) ? " ({$GLOBALS['testsTmpLeft'][$d]})" : ''), $left),
+        $GLOBALS['testsTmpLeftJobs'] ?? [])) . "\n";
 }
 // a skipped test (none since 1.95.6: python3 was the one reason) — tools/release.sh takes «N passed, 0 failed» alone, so never a release from one
 printf("%d passed, %d failed%s\n", $GLOBALS['results']['pass'], count($fail),
