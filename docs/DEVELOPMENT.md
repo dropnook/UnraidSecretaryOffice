@@ -663,6 +663,24 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   only in the log. `free_mounts` unmounts only automounts (`<something>/.zfs/snapshot/<name>`) — inside a container or process
   `nsenter --mount=/proc/<pid>/ns/mnt umount`, the pid the reader's, the mount looked up again right before
   (`container_gone`; a process that ended is no failure); plain umount, never -f/-l; recorded (`freed`).
+  **Whose a snapshot is** is ONE table, `snapshotSource()` (agent/desks/snapshot-lanes.php): hers (a living plan's names, or
+  made on her page — her record `data/snapshot/made.json`, ZFS by guid, btrfs by path + time) · backup (the engine's names) ·
+  tool (Sanoid, Syncoid, zfs-auto-snapshot) · unknown · partner · vm · docker. Her state carries it (`src` on every snapshot,
+  `newest` on one of Mr. Backupsy's that stays); the page offers by it (an older agent's state: by the names, as before) and
+  **every action asks it again** (`snapshotLaneRefusal()` — a request straight to the agent is refused the same):
+  several at once only her own (`bulk_not_mine`); Mr. Backupsy's one at a time, never while a run holds the engine's lock
+  (`engine_running`), never his newest per dataset / btrfs disk while he is hired and still backs that share up
+  (`engine_newest`; not hired or the share off in settings.ini: free), never renamed or held by her (`engine_owns`; a hold she
+  put there before is still released); another tool's and unknown ones one at a time, never renamed (`foreign_tool`). Every
+  such key carries an English `detail` (an older page shows it through `errors.unknown`). **Several at once = a job**
+  (`snapshot.bulk_delete` → atd → `job snapshot-bulk`; at most `SNAPSHOT_BULK_MAX`, one at a time, pieces of
+  `SNAPSHOT_BULK_CHUNK`; ends at once when the array stops or she is let go; `data/snapshot/bulk.json`, her state's `bulk`,
+  `snapshot.bulk_status` without a scan, `bulk_clear` puts the result away; «interrupted» = the file says running and
+  nobody holds `snapshot-bulk.lock`). **Her record says «deleting» before every destroy** and «kept» after one that failed
+  (single deletes, her plans' retention, the job): the Night Watchman counts «deleting» like «deleted»
+  (`watchmanSnapRecord()`), so a job killed halfway never makes him report `snap_gone`. A ZFS snapshot's path under `.zfs`
+  is offered nowhere on her page (a look into it mounts it). `testSnapshotLanes`, `testSnapshotBulkJob`,
+  `testWatchmanSnapIntent`, tests/snaplanes.js.
 * **`backup` — Mr. Backupsy.** The engine through its interface only. A real backup asked within the minute of the last is
   queued for the next; a tour, dry run or setup never waits. **Setup:** a level per share/VM/app (off · local · local + partner
   · local + offsite · local + partner + offsite; partner levels only with a pair and a dataset of its own); an app's further

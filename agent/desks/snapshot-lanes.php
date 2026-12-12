@@ -1,0 +1,548 @@
+<?php
+declare(strict_types=1);
+
+/*
+ * Ms. Snapshotini's lanes (round 2 of her page's concept, 2026-12-12): whose a snapshot is, and what she does to it.
+ * ONE table, here — the page reads it from her state (`src` on every snapshot), every action asks it again against a
+ * fresh scan, so a refusal holds for a request sent straight to the agent too.
+ *
+ *   lane      how she knows                                                    delete            bulk  rename  hold
+ *   hers      uso-plan-<plan>-… / auto-<plan>-… of a living plan               yes               yes   yes     yes
+ *             (snapPlanOwns()), or made on her page (her record of what she
+ *             made, snapshotMade*(): ZFS by guid, btrfs by path + time)
+ *   backup    the engine's names (uso-backup-…, unraidbackup-…, a prefix of    one at a time —   no    no      no
+ *             the user's, btrfs YYYYMMDD-HHMM): Mr. Backupsy's                 never while a run
+ *                                                                              holds the engine's
+ *                                                                              lock; never his
+ *                                                                              newest on that
+ *                                                                              dataset or disk
+ *                                                                              while he is hired
+ *                                                                              and still backs
+ *                                                                              it up
+ *   tool      autosnap_ (Sanoid), syncoid_ (Syncoid), zfs-auto-snap            one at a time     no    no      yes
+ *   unknown   every other name — also hand-made ones from before her record    one at a time     no    no      yes
+ *   partner   a partner office's copy (the door's): locked while the pair      no (leftover of   no    no      no
+ *             exists (snapshotPartnerLocked(), as before)                      an ended pair:
+ *                                                                              one at a time)
+ *   vm, docker  Unraid's list, Docker's layers: never hers (as before)
+ *
+ * Her plans' retention goes through snapshotDelete() like the page: what it thins is always `hers` (a plan's own names,
+ * the older auto-<plan>-… too), so it passes as before.
+ *
+ * Several at once = a background job (atd, like every job that must outlive the agent): snapshot.bulk_delete takes her
+ * own only, at most SNAPSHOT_BULK_MAX (the Night Watchman remembers WATCH_SNAP_OFFICE_N removals), writes the job
+ * (data/snapshot/bulk.json, root only like her record) and hands `php agent.php job snapshot-bulk` to atd. The job
+ * deletes in pieces of SNAPSHOT_BULK_CHUNK through snapshotDelete() — each `zfs destroy` after a line in her record that
+ * says what is about to go ({"do": "deleting", …}: a job killed between the destroy and its «deleted» line never makes
+ * the watchman report a snapshot as gone) — and ends at once when the array stops or she is let go. Its progress is in
+ * the job file; her state carries the short form (`bulk`), snapshot.bulk_status answers it without a scan.
+ */
+
+const SNAPSHOT_BULK_MAX      = 1000;
+const SNAPSHOT_BULK_CHUNK    = 25;        // snapshots per piece: progress and an array stop are looked at between two
+const SNAPSHOT_BULK_FAILURES = 50;        // failures kept in the job file (all are counted)
+const SNAPSHOT_BULK_QUEUED   = 120;       // seconds a job may wait for atd before it counts as never started
+const SNAPSHOT_MADE_MAX      = 5000;      // snapshots she remembers having made (the oldest forgotten first)
+const SNAPSHOT_TOOLS         = ['sanoid' => 'autosnap_', 'syncoid' => 'syncoid_', 'zas' => 'zfs-auto-snap'];
+const SNAPSHOT_TOOL_NAMES    = ['sanoid' => 'Sanoid', 'syncoid' => 'Syncoid', 'zas' => 'zfs-auto-snapshot'];
+
+// ===================================================================== whose it is
+
+/**
+ * Whose a snapshot is (the table above). $ctx: snapshotLaneCtx().
+ *
+ * @return array{lane: string, by: string, plan?: string}  lane: hers | backup | tool | unknown | partner | vm | docker;
+ *         by: plan | made | backup | sanoid | syncoid | zas | partner | vm | docker | '' (unknown)
+ */
+function snapshotSource(array $s, array $ctx): array
+{
+    $name = (string) ($s['name'] ?? '');
+    $fs = (string) ($s['fs'] ?? 'zfs');
+    if (!empty($s['docker'])) {
+        return ['lane' => 'docker', 'by' => 'docker'];
+    }
+    if ($fs === 'vm') {
+        return ['lane' => 'vm', 'by' => 'vm'];
+    }
+    if (is_array($s['partner'] ?? null)) {
+        return ['lane' => 'partner', 'by' => 'partner'];     // its uso-backup-… names are the partner's engine's, not ours
+    }
+    // the engine's first: what matches its names is never a plan's, whatever it looks like (snapPlanDoomed() says the same)
+    if (backupIsEngineSnap($name, (array) ($ctx['prefixes'] ?? []), $fs)) {
+        return ['lane' => 'backup', 'by' => 'backup'];
+    }
+    foreach ((array) ($ctx['plans'] ?? []) as $p) {
+        if (is_array($p) && is_string($p['id'] ?? null) && snapPlanOwns($p, $name)) {
+            return ['lane' => 'hers', 'by' => 'plan', 'plan' => $p['id']];
+        }
+    }
+    if ($fs === 'zfs' ? isset($ctx['made']['zfs'][(string) ($s['guid'] ?? '')])
+                      : (isset($ctx['made']['btrfs'][(string) ($s['path'] ?? '')]) && $ctx['made']['btrfs'][(string) $s['path']] === ($s['t'] ?? null))) {
+        return ['lane' => 'hers', 'by' => 'made'];
+    }
+    foreach (SNAPSHOT_TOOLS as $tool => $prefix) {
+        if (str_starts_with($name, $prefix)) {
+            return ['lane' => 'tool', 'by' => $tool];
+        }
+    }
+    return ['lane' => 'unknown', 'by' => ''];
+}
+
+/**
+ * What the table needs to know, read once per scan or action: the engine's prefixes (its settings.ini and the defaults —
+ * what was ever the engine's stays his), her plans, her record of what she made, and Mr. Backupsy: hired, what he backs
+ * up (settings.ini), whether a run holds the engine's lock right now, his newest snapshot per dataset / btrfs folder
+ * (the stamp at the end of the name, as his retention and the Night Watchman read it). $all: the snapshots of the scan.
+ * Tests: `$GLOBALS['snapshotEngine']` = [hired, settings, running].
+ */
+function snapshotLaneCtx(array $all): array
+{
+    $t = $GLOBALS['snapshotEngine'] ?? [];
+    $settings = array_key_exists('settings', $t) ? (array) $t['settings'] : backupReadSettings(BACKUP_DATA_DIR . '/settings.ini');
+    $prefixes = array_values(array_unique(array_merge(backupSnapPrefixes(backupSetting($settings, 'general', 'snap_prefix')), backupSnapPrefixes(null))));
+    $ctx = [
+        'prefixes' => $prefixes,
+        'plans'    => snapPlans(),
+        'made'     => snapshotMadeRead(),
+        'hired'    => array_key_exists('hired', $t) ? (bool) $t['hired'] : deskHired('backup'),
+        'settings' => $settings,
+        'running'  => array_key_exists('running', $t) ? (bool) $t['running'] : null,      // null: looked up when an action asks
+        'newest'   => [],
+    ];
+    foreach ($all as $s) {
+        if (is_array($s) && snapshotSource($s, $ctx)['lane'] === 'backup') {
+            $key = snapshotEngineKey($s);
+            $stamp = substr((string) $s['name'], -13);
+            if (strcmp($stamp, $ctx['newest'][$key] ?? '') > 0) {
+                $ctx['newest'][$key] = $stamp;
+            }
+        }
+    }
+    return $ctx;
+}
+
+/** Where one of the engine's snapshots counts as «the newest»: its dataset (ZFS), the folder it lies in (btrfs) */
+function snapshotEngineKey(array $s): string
+{
+    return ($s['fs'] ?? '') === 'btrfs' ? 'btrfs:' . dirname((string) ($s['path'] ?? '')) : 'zfs:' . (string) ($s['ds'] ?? '');
+}
+
+/**
+ * Does Mr. Backupsy still back up what this snapshot of his holds? He is hired, and settings.ini names its share with a
+ * mode other than off — the share by Unraid's layout: <pool>/<share>[/…] (ZFS). A pool's own dataset and a btrfs disk hold
+ * every share on them: his while he backs up any share at all (the office never looks at the disk to know more — the
+ * cautious side: his newest stays). No settings, not hired: free.
+ */
+function snapshotEngineHolds(array $s, array $ctx): bool
+{
+    if (empty($ctx['hired']) || empty($ctx['settings'])) {
+        return false;
+    }
+    $active = [];
+    foreach ((array) $ctx['settings'] as $section => $_) {
+        if (preg_match('/^share\|(.+)$/sD', (string) $section, $m) && !in_array(backupSetting($ctx['settings'], (string) $section, 'mode', 'off'), ['off', ''], true)) {
+            $active[$m[1]] = true;
+        }
+    }
+    $parts = ($s['fs'] ?? '') === 'zfs' ? explode('/', (string) ($s['ds'] ?? '')) : [];
+    return isset($parts[1]) ? isset($active[$parts[1]]) : (bool) $active;
+}
+
+/** One of his snapshots that stays: his newest on its dataset or disk, while he still backs that up */
+function snapshotEngineNewest(array $s, array $ctx): bool
+{
+    return snapshotEngineHolds($s, $ctx) && substr((string) ($s['name'] ?? ''), -13) === ($ctx['newest'][snapshotEngineKey($s)] ?? null);
+}
+
+/**
+ * Every snapshot of a scan with whose it is: `src` = {lane, by, plan?} and, on one of Mr. Backupsy's that stays as his
+ * newest, `newest` true. The page shows and offers by these — an older page ignores them, a state without them (an
+ * older agent's) makes the page fall back on its own reading of the names.
+ */
+function snapshotLaneMark(array $state): array
+{
+    $ctx = snapshotLaneCtx(snapshotAll($state));
+    foreach (['zfs', 'btrfs', 'vm'] as $fs) {
+        foreach ((array) ($state[$fs]['snapshots'] ?? []) as $i => $s) {
+            if (!is_array($s)) {
+                continue;
+            }
+            $src = snapshotSource($s, $ctx);
+            $state[$fs]['snapshots'][$i]['src'] = $src + ($src['lane'] === 'backup' && snapshotEngineNewest($s, $ctx) ? ['newest' => true] : []);
+        }
+    }
+    return $state;
+}
+
+/**
+ * Why she doesn't do $what (delete | bulk | rename | hold) to this snapshot — a failure {key, params}, or null: she does.
+ * Docker's layers, VM entries, a partner's locked copies, holds, clones and mounts are refused by the actions themselves,
+ * as before. Every new key carries `detail`: an older page (which has no text for the key) shows it through
+ * errors.unknown.
+ *
+ * @return array{key: string, params: array<string, string>}|null
+ */
+function snapshotLaneRefusal(array $s, string $what, array &$ctx): ?array
+{
+    $src = snapshotSource($s, $ctx);
+    $short = snapshotShortId((string) ($s['id'] ?? ''));
+    $lane = $src['lane'];
+    if ($what === 'bulk') {
+        return $lane === 'hers' ? null
+            : ['key' => 'bulk_not_mine', 'params' => ['name' => $short, 'detail' => "$short — not one of Ms. Snapshotini's own: several at once are only hers, this one goes one at a time"]];
+    }
+    if ($what === 'rename') {
+        if ($lane === 'backup') {
+            return ['key' => 'engine_owns', 'params' => ['name' => $short, 'detail' => "$short — it is Mr. Backupsy's: not renamed, not held here"]];
+        }
+        return $lane === 'hers' ? null
+            : ['key' => 'foreign_tool', 'params' => ['name' => $short, 'tool' => SNAPSHOT_TOOL_NAMES[$src['by']] ?? '',
+                                                     'detail' => "$short — not made by Ms. Snapshotini: she doesn't rename it"]];
+    }
+    if ($lane !== 'backup') {
+        return null;                    // delete, hold: hers, another tool's, unknown — one at a time
+    }
+    if ($what === 'hold') {
+        return ['key' => 'engine_owns', 'params' => ['name' => $short, 'detail' => "$short — it is Mr. Backupsy's: not renamed, not held here"]];
+    }
+    // delete, one of his: never while a run holds the engine's lock, never his newest while he still backs that up
+    $ctx['running'] ??= backupScriptState()['running'];
+    if ($ctx['running']) {
+        return ['key' => 'engine_running', 'params' => ['name' => $short, 'detail' => "$short — a backup is running: none of Mr. Backupsy's snapshots is deleted meanwhile"]];
+    }
+    if (snapshotEngineNewest($s, $ctx)) {
+        return ['key' => 'engine_newest', 'params' => ['name' => $short, 'detail' => "$short — Mr. Backupsy's newest here: it stays"]];
+    }
+    return null;
+}
+
+// ===================================================================== her record of what she made
+
+/*
+ * data/snapshot/made.json (the folder of root's own her deletions' record lies in): what was made on her page —
+ *   {"v": 1, "zfs": {"<guid>": {"t": <when noted>, "pool": "<pool>"}}, "btrfs": {"<snapshot folder>": <its creation time>}}
+ * ZFS by guid (a rename keeps it), btrfs by path and creation time (a rename of hers moves the entry). Only entries in
+ * exactly this shape count; a file she can't read is «nothing made» — those snapshots are then «unknown» and go one at a
+ * time, never the other way round. A plan's snapshot she renames is noted too: it was hers and stays hers.
+ */
+function snapshotMadeFile(): string
+{
+    return dirname(snapshotRecordFile()) . '/made.json';
+}
+
+/** @return array{zfs: array<string, array{t: int, pool: string}>, btrfs: array<string, int>} */
+function snapshotMadeRead(): array
+{
+    $out = ['zfs' => [], 'btrfs' => []];
+    $file = snapshotMadeFile();
+    $st = @lstat($file);
+    if (!$st || ($st['mode'] & 0170000) !== 0100000 || $st['uid'] !== 0 || ($st['mode'] & 0077)) {
+        return $out;                        // none, or one others could have written: nothing made
+    }
+    $j = readJson($file);
+    if (!is_array($j) || ($j['v'] ?? null) !== 1) {
+        return $out;
+    }
+    foreach ((array) ($j['zfs'] ?? []) as $guid => $e) {
+        if (preg_match('/^\d{1,20}$/D', (string) $guid) && is_array($e) && is_int($e['t'] ?? null) && is_string($e['pool'] ?? null)) {
+            $out['zfs'][(string) $guid] = ['t' => $e['t'], 'pool' => $e['pool']];
+        }
+    }
+    foreach ((array) ($j['btrfs'] ?? []) as $path => $t) {
+        if (is_string($path) && str_starts_with($path, '/mnt/') && is_int($t)) {
+            $out['btrfs'][$path] = $t;
+        }
+    }
+    return $out;
+}
+
+/**
+ * Notes snapshots as made by her ($ids, looked up in $state — the scan right after), and forgets with it: a btrfs path
+ * given in $moved (old path => new path, her rename), ZFS entries whose pool this scan listed awake without that guid
+ * (deleted), and the oldest beyond SNAPSHOT_MADE_MAX. Can't be written: said in the log — those snapshots are «unknown».
+ *
+ * @param list<string>          $ids
+ * @param array<string, string> $moved
+ */
+function snapshotMadeNote(array $ids, array $state, array $moved = []): void
+{
+    $index = snapshotIndex($state);
+    $made = snapshotMadeRead();
+    foreach ($moved as $from => $to) {
+        unset($made['btrfs'][$from]);
+    }
+    $now = time();
+    foreach ($ids as $id) {
+        $s = $index[$id] ?? null;
+        if (!is_array($s)) {
+            continue;
+        }
+        if ($s['fs'] === 'zfs' && preg_match('/^\d{1,20}$/D', (string) ($s['guid'] ?? ''))) {
+            $made['zfs'][(string) $s['guid']] = ['t' => $now, 'pool' => (string) $s['pool']];
+        } elseif ($s['fs'] === 'btrfs' && is_int($s['t'] ?? null) && $s['t'] > 0) {
+            $made['btrfs'][(string) $s['path']] = $s['t'];
+        }
+    }
+    $awake = [];
+    foreach ((array) ($state['zfs']['pools'] ?? []) as $p) {
+        if (is_array($p) && empty($p['asleep'])) {
+            $awake[(string) ($p['name'] ?? '')] = true;
+        }
+    }
+    $there = [];
+    foreach ((array) ($state['zfs']['snapshots'] ?? []) as $s) {
+        $there[(string) ($s['guid'] ?? '')] = true;
+    }
+    $made['zfs'] = array_filter($made['zfs'], fn (array $e, int|string $guid): bool => !isset($awake[$e['pool']]) || isset($there[(string) $guid]), ARRAY_FILTER_USE_BOTH);
+    uasort($made['zfs'], fn (array $a, array $b): int => $b['t'] <=> $a['t']);
+    $made['zfs'] = array_slice($made['zfs'], 0, SNAPSHOT_MADE_MAX, true);
+    arsort($made['btrfs']);
+    $made['btrfs'] = array_slice($made['btrfs'], 0, SNAPSHOT_MADE_MAX, true);
+    if (!snapshotRecordReady()) {
+        logLine('Ms. Snapshotini: could not note what she made in ' . snapshotMadeFile());
+        return;
+    }
+    try {
+        writeAtomic(snapshotMadeFile(), jsonEncode(['v' => 1, 'zfs' => (object) $made['zfs'], 'btrfs' => (object) $made['btrfs']]), 0600, 0, 0);
+    } catch (Throwable $e) {
+        logLine('Ms. Snapshotini: could not note what she made in ' . snapshotMadeFile());
+    }
+}
+
+// ===================================================================== several at once: the job
+
+function snapshotBulkFile(): string
+{
+    return dirname(snapshotRecordFile()) . '/bulk.json';
+}
+
+function snapshotBulkLock(): string
+{
+    return RUN_DIR . '/snapshot-bulk.lock';
+}
+
+/** The job as its file has it — null: none, or not one in exactly her shape */
+function snapshotBulkRead(): ?array
+{
+    $j = readJson(snapshotBulkFile());
+    if (!is_array($j) || ($j['v'] ?? null) !== 1 || !is_string($j['id'] ?? null) || !is_array($j['ids'] ?? null) || !is_int($j['started'] ?? null)
+        || !in_array($j['state'] ?? null, ['queued', 'running', 'done', 'stopped'], true) || !is_int($j['done'] ?? null) || !is_int($j['deleted'] ?? null)) {
+        return null;
+    }
+    foreach ($j['ids'] as $id) {
+        if (!is_string($id) || !snapshotIdOk($id)) {
+            return null;
+        }
+    }
+    $j['ids'] = array_values($j['ids']);
+    return $j;
+}
+
+function snapshotBulkWrite(array $job): void
+{
+    if (!snapshotRecordReady()) {
+        throw new Problem('command_failed', ['detail' => 'cannot write ' . snapshotBulkFile()]);
+    }
+    writeAtomic(snapshotBulkFile(), jsonEncode($job), 0600, 0, 0);
+}
+
+/** Does a job hold its lock right now? (The lock is in RAM: nothing of it keeps a pool busy.) */
+function snapshotBulkLocked(): bool
+{
+    $h = @fopen(snapshotBulkLock(), 'c');
+    if (!$h) {
+        return false;
+    }
+    $free = flock($h, LOCK_EX | LOCK_NB);
+    if ($free) {
+        flock($h, LOCK_UN);
+    }
+    fclose($h);
+    return !$free;
+}
+
+/**
+ * The job for the page, without its list: state queued | running | done | stopped (why: array | let_go) | interrupted
+ * (its file says queued or running and nothing holds the lock: killed, the server restarted, atd never started it — what
+ * it had not reached stays), how far it is, what it could not delete. Null: none.
+ */
+function snapshotBulkPublic(?int $now = null): ?array
+{
+    $j = snapshotBulkRead();
+    if ($j === null) {
+        return null;
+    }
+    $state = $j['state'];
+    if (in_array($state, ['queued', 'running'], true) && !snapshotBulkLocked()
+        && ($state === 'running' || ($now ?? time()) - $j['started'] > SNAPSHOT_BULK_QUEUED)) {
+        $state = 'interrupted';
+    }
+    $failures = array_values(array_filter((array) ($j['failures'] ?? []), fn ($f) => is_array($f) && is_string($f['key'] ?? null)));
+    return [
+        'id'       => $j['id'],
+        'state'    => $state,
+        'running'  => in_array($state, ['queued', 'running'], true),
+        'total'    => count($j['ids']),
+        'done'     => min($j['done'], count($j['ids'])),
+        'deleted'  => $j['deleted'],
+        'failed'   => is_int($j['failed'] ?? null) ? $j['failed'] : count($failures),
+        'failures' => array_slice($failures, 0, 20),
+        'started'  => $j['started'],
+        'finished' => is_int($j['finished'] ?? null) ? $j['finished'] : null,
+        'why'      => is_string($j['why'] ?? null) ? $j['why'] : null,
+    ];
+}
+
+/**
+ * snapshot.bulk_delete: several of her own, as a job. Refused as a whole — nothing queued — when one of them isn't hers
+ * (bulk_not_mine: the first one named, `n` how many), when there are more than SNAPSHOT_BULK_MAX (bulk_too_many) or a
+ * job is still at work (bulk_running). What is gone meanwhile or sleeps is the job's to say. $wake: the sleeping pools
+ * too (asked for on the page); without it those stay and are named in the result.
+ */
+function snapshotBulkStart(array $ids, bool $wake): array
+{
+    if (count($ids) > SNAPSHOT_BULK_MAX) {
+        throw new Problem('bulk_too_many', ['n' => count($ids), 'max' => SNAPSHOT_BULK_MAX,
+            'detail' => count($ids) . ' snapshots at once — at most ' . SNAPSHOT_BULK_MAX . ' in one go']);
+    }
+    $now = snapshotBulkPublic();
+    if ($now !== null && $now['running']) {
+        throw new Problem('bulk_running', ['detail' => 'a deletion of several snapshots is still at work']);
+    }
+    $state = snapshotScan(false);
+    $all = snapshotAll($state);
+    $ctx = snapshotLaneCtx($all);
+    $index = snapshotIndex($state);
+    $foreign = [];
+    foreach ($ids as $id) {
+        if (isset($index[$id]) && ($f = snapshotLaneRefusal($index[$id], 'bulk', $ctx)) !== null) {
+            $foreign[] = $f;
+        }
+    }
+    if ($foreign) {
+        throw new Problem('bulk_not_mine', ['n' => count($foreign)] + $foreign[0]['params']);
+    }
+    $job = ['v' => 1, 'id' => date('Ymd-His') . '-' . bin2hex(random_bytes(3)), 'started' => time(), 'wake' => $wake, 'ids' => array_values($ids),
+            'state' => 'queued', 'done' => 0, 'deleted' => 0, 'failed' => 0, 'failures' => []];
+    snapshotBulkWrite($job);
+    try {
+        ($GLOBALS['snapshotBulkLaunch'] ?? fn () => hostLaunch('snapshot-bulk', [PHP_BINARY, OFFICE_DIR . '/agent/agent.php', 'job', 'snapshot-bulk']))();
+    } catch (Throwable $e) {
+        @unlink(snapshotBulkFile());        // never a job that says «queued» and nothing to start it
+        throw $e;
+    }
+    logLine('Ms. Snapshotini: ' . count($ids) . ' of her snapshots to delete, handed over as a job (' . $job['id'] . ')');
+    $state['bulk'] = snapshotBulkPublic();
+    return ['ok' => true, 'bulk' => $state['bulk'], 'state' => $state];
+}
+
+/** snapshot.bulk_clear: the result of a job that ended, read and put away (never one still at work) */
+function snapshotBulkClear(): array
+{
+    $now = snapshotBulkPublic();
+    if ($now !== null && $now['running']) {
+        throw new Problem('bulk_running', ['detail' => 'a deletion of several snapshots is still at work']);
+    }
+    if (is_file(snapshotBulkFile()) && !is_link(snapshotBulkFile())) {
+        @unlink(snapshotBulkFile());
+    }
+    return ['ok' => true, 'state' => snapshotScan(false)];
+}
+
+/**
+ * `php agent.php job snapshot-bulk`: the job. One at a time (its lock); in pieces — before each: is she still hired, does
+ * the array still run (else it ends there: stopped, the rest stays); each piece through snapshotDelete() as a bulk (her
+ * own only, checked again against a fresh scan; the intent line before every destroy). $host: the tests' stand-ins —
+ * hired(), array(), delete(array $ids, bool $wake).
+ */
+function snapshotBulkJob(?array $host = null): int
+{
+    @mkdir(RUN_DIR, 0700, true);
+    $lock = @fopen(snapshotBulkLock(), 'c');
+    if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
+        return 0;                           // one is at work
+    }
+    $job = snapshotBulkRead();
+    if ($job === null || !in_array($job['state'], ['queued', 'running'], true)) {
+        flock($lock, LOCK_UN);
+        return 0;
+    }
+    $hired = $host['hired'] ?? fn (): bool => deskHired('snapshot');
+    $array = $host['array'] ?? fn (): bool => arrayRunning();
+    $letGo = fn (): bool => !$hired();     // asked again after every piece (a let-go takes her folder away meanwhile)
+    $delete = $host['delete'] ?? fn (array $ids, bool $wake): array => snapshotDelete($ids, false, $wake, false, true);
+    if ($GLOBALS['snapshot'] === null && is_array($old = readJson(deskFile('snapshot')))) {
+        $GLOBALS['snapshot'] = $old;        // a job of its own: what she last saw of the sleeping pools stays as it was
+        $GLOBALS['dockerParent'] = $old['zfs']['docker_parent'] ?? null;
+    }
+    $job['state'] = 'running';
+    $job['pid'] = getmypid();
+    $save = function () use (&$job): bool {
+        try {
+            snapshotBulkWrite($job);
+            return true;
+        } catch (Throwable $e) {
+            return false;                   // the data folder went away (the array stops): nothing more to say there
+        }
+    };
+    $save();
+    $wake = !empty($job['wake']);
+    $why = null;
+    foreach (array_chunk(array_slice($job['ids'], $job['done']), SNAPSHOT_BULK_CHUNK) as $chunk) {
+        if (!$hired()) {
+            $why = 'let_go';
+            break;
+        }
+        if (!$array()) {
+            $why = 'array';
+            break;
+        }
+        try {
+            $r = $delete($chunk, $wake);
+        } catch (Problem $p) {
+            $r = ['deleted' => [], 'failures' => [['key' => $p->key, 'params' => $p->params]]];
+        } catch (Throwable $e) {
+            $r = ['deleted' => [], 'failures' => [['key' => 'command_failed', 'params' => ['detail' => $e->getMessage()]]]];
+        }
+        $job['done'] += count($chunk);
+        $job['deleted'] += count((array) ($r['deleted'] ?? []));
+        foreach ((array) ($r['failures'] ?? []) as $f) {
+            $job['failed']++;
+            if (count($job['failures']) < SNAPSHOT_BULK_FAILURES && is_array($f) && is_string($f['key'] ?? null)) {
+                $job['failures'][] = ['key' => $f['key'], 'params' => array_filter((array) ($f['params'] ?? []), 'is_scalar')];
+            }
+        }
+        if ($letGo()) {
+            $why = 'let_go';                // let go during this piece: her folder is gone — never written anew
+            break;
+        }
+        if (!$save()) {
+            $why = 'array';
+            break;
+        }
+    }
+    if ($why === 'let_go') {
+        // she was let go: her folder is cleared away with her — nothing written into it any more
+        logLine("Ms. Snapshotini: the job {$job['id']} ends — she isn't hired any more ({$job['done']} of " . count($job['ids']) . ' looked at)');
+        flock($lock, LOCK_UN);
+        return 0;
+    }
+    $job['state'] = $why === null ? 'done' : 'stopped';
+    $job['finished'] = time();
+    if ($why !== null) {
+        $job['why'] = $why;
+    }
+    unset($job['pid']);
+    $save();
+    logLine(sprintf('Ms. Snapshotini: the job %s %s — %d of %d deleted%s', $job['id'], $why === null ? 'is done' : 'stopped (the array stops)',
+        $job['deleted'], count($job['ids']), $job['failed'] ? ", {$job['failed']} not" : ''));
+    if ($why === null) {
+        try {
+            snapshotScan(false);            // her state with the result, for a page opened later
+        } catch (Throwable $e) {
+            logLine('Ms. Snapshotini: the look after the job: ' . $e->getMessage());
+        }
+    }
+    flock($lock, LOCK_UN);
+    return 0;
+}

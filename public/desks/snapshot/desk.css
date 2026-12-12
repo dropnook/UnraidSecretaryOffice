@@ -32,4 +32,8 @@
 .sp-wake{display:inline-flex; flex-direction:column; align-items:flex-start; gap:4px}
 .sp-wake-note{display:flex; flex-wrap:wrap; align-items:center; gap:6px; font-size:12px; color:var(--muted); max-width:300px}
 .sp-wake-note[hidden]{display:none}
+/* several of hers deleted at once: the job's line above the list — the wave and «12 of 23», or how it ended */
+.sp-bulk{display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px}
+.sp-bulk small{flex-basis:100%; color:var(--muted)}
+.sp-bulk-acts{display:inline-flex; gap:6px; margin-left:auto}
 }

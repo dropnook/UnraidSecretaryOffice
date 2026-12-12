@@ -304,6 +304,10 @@ List, dry run and real run from her page or on her own schedule. She takes over 
 Every ZFS, btrfs and VM snapshot on the server, in one place.
 
 - Create, rename, hold, and delete with an estimate of the space freed.
+- She knows whose a snapshot is. Her own (her schedules', and those made on her page) she deletes several at once, in
+  the background — you may close the page. Mr. Backupsy's go one at a time, never his newest and never while a backup
+  runs; she doesn't rename or hold them. Other tools' (Sanoid, Syncoid …) and unknown ones go one at a time and keep
+  their names.
 - Before a ZFS rename she unmounts its snapshot mounts. If something still holds one, she says what and leaves the
   name as it is (on Unraid 7.4 a rename then could stop the server).
 - Schedules with a simple retention that only ever clears away her own snapshots.
