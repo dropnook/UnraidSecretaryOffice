@@ -163,6 +163,7 @@ const WATCH_CODE_HOSTS   = ['github.com', 'raw.githubusercontent.com', 'gitlab.c
 const WATCH_OFFICE_PLUGIN = 900;             // a plugin he installed: its link in /var/log/plugins (and a cron.d file of its name) this soon after his job started
 const WATCH_OFFICE_FORM   = 7200;            // a container from Unraid's form he prepared: created this soon after
 const WATCH_OFFICE_KEEP   = 7 * 86400;       // his records older than this are left out
+const WATCH_OFFICE_KEPT   = 200;             // his record's entries remembered at most (the newest)
 // Mr. Restori's drill (its record, watchmanDrillRecord()): a throwaway of exactly the recorded name, label uso.drill=<its
 // drill> and image, created this soon after the record, no rights — the office's own
 const WATCH_DRILL_NAME    = '/^uso-drill-(\d{8}-\d{6}-[0-9a-f]{4})-\d{1,3}$/D';
@@ -484,6 +485,7 @@ function watchmanPaths(): array
         'update_helper' => WATCH_UPDATE_HELPER,                    // ich777's Plugin-Update-Helper, as his plugins put it there (watchmanUpdateHelper())
         'emhttpd'    => '/proc',                                    // is emhttpd up — at boot: the plugins installed (watchmanBootPluginsDone())
         'office_installs' => DATA_DIR . '/advisor/installs.json',    // the consultant's record of what he installed (root only)
+        'staff'      => DATA_DIR . '/office/staff.json',             // who is hired: a let-go desk's record gone is «nothing known» (watchmanLetGo())
         'drill_record' => DATA_DIR . '/restore-drill/record.json',  // Mr. Restori's drill: the throwaways it made (root only)
         'agents'     => '/boot/config/plugins/dynamix/notifications/agents',
         'var_ini'    => '/var/local/emhttp/var.ini',
@@ -494,6 +496,8 @@ function watchmanPaths(): array
         'mnt'        => '/mnt',
         'agent_log'  => AGENT_LOG,
         'snap_record' => DATA_DIR . '/snapshot/deletes.jsonl',     // Ms. Snapshotini's own record (root only)
+        'letgo_record' => DATA_DIR . '/office/letgo/deletes.jsonl',  // what Mr. Restori's let-go deleted (root only, officeLetGoRecord())
+        'letgo_lock' => RUN_DIR . '/letgo-asides.lock',             // … held exclusively while its job runs (officeLetGoLock(), watchmanLetGoBusy())
         'engine'     => BACKUP_DATA_DIR,
         // the office's own moving (watchmanFlowOfficeRuns()): Jack Streamer's and the gather's run records, Ms. Moverelli's
         // run record and her night (night.json), Unraid's mover's pid file
@@ -1015,7 +1019,7 @@ const WATCH_MERGE_COUNTS = ['unknown', 'held'];      // the numbers in an entry'
 function watchmanNightPaths(): array
 {
     // libvirt is left alone too (while the array stops it shuts the VMs down; his VM count for a posture tip keeps the day's word)
-    return array_diff_key(watchmanPaths(), array_flip(['office_installs', 'drill_record', 'zfs', 'zpool', 'mnt', 'agent_log', 'snap_record', 'engine',
+    return array_diff_key(watchmanPaths(), array_flip(['office_installs', 'staff', 'drill_record', 'zfs', 'zpool', 'mnt', 'agent_log', 'snap_record', 'letgo_record', 'engine',
         'sec', 'sec_nfs', 'share_cfg', 'libvirt_sock', 'virsh', 'partner_pairs', 'partner_tickets', 'partner_data',
         'rsyslog_cfg', 'shares_ini', 'parity_log', 'parity_cron', 'pct_dir', 'boot_logs', 'domain_cfg', 'docker_cfg',
         'docker_autostart', 'compose_cfg', 'compose_projects', 'office_runs', 'jack_settings', 'gather_settings', 'mover_pid',
@@ -1644,7 +1648,7 @@ function watchmanRound(array $paths, string $dir, int $hired, ?int $now = null, 
     }
     // the server's own router and DNS (agent/lib/watchnet.php): no router log needed — the night shift too
     $seen['lan'] = watchnetGateway($paths);
-    $office = watchmanOfficeLook($paths, $now);
+    $office = watchmanOfficeLook($paths, $now, is_array($snap['state']['office_installs'] ?? null) ? $snap['state']['office_installs'] : []);
     $facts = watchmanPostureLook($paths);
     // known vulnerabilities: switched on, the day's rounds (the night has no lists) — the lists against what is here
     $vulnOn = ($snap['state']['vuln_on'] ?? false) === true && isset($paths['unraid_version']);
@@ -1913,6 +1917,7 @@ function watchmanRound(array $paths, string $dir, int $hired, ?int $now = null, 
             $book = watchmanJournalMove($dir, $book, $st, $now);
         }
         $st['hired'] = $hired;
+        $st['office_installs'] = $office['installs'];      // the consultant's record as last read (watchmanOfficeLook())
         $st['syslog'] = $pos;
         $st['open'] = watchmanOpenCounts($book);
         $st['round'] = ['time' => $now, 'duration_ms' => (int) round((microtime(true) - $t0) * 1000), 'failed' => false,
@@ -2747,8 +2752,14 @@ function watchmanOfficeInstalls(?string $file, int $now): array
     if (!$own(dirname($file), true) || !$own($file, false)) {
         return [];
     }
+    return watchmanOfficeEntries((array) ((readJson($file) ?? [])['installs'] ?? []), $now);
+}
+
+/** The consultant's record's entries in exactly the shape he writes, none older than WATCH_OFFICE_KEEP */
+function watchmanOfficeEntries(array $list, int $now): array
+{
     $out = [];
-    foreach ((array) ((readJson($file) ?? [])['installs'] ?? []) as $r) {
+    foreach ($list as $r) {
         if (!is_array($r) || !in_array($r['kind'] ?? null, ['plugin', 'container'], true) || !is_string($r['name'] ?? null)
             || !preg_match('/^[A-Za-z0-9._+-]{1,100}$/D', $r['name']) || !is_int($r['t'] ?? null) || $r['t'] > $now + 60 || $r['t'] < $now - WATCH_OFFICE_KEEP
             || ($r['kind'] === 'container' && (!is_string($r['image'] ?? null) || $r['image'] === ''))) {
@@ -2756,21 +2767,55 @@ function watchmanOfficeInstalls(?string $file, int $now): array
         }
         $out[] = ['kind' => $r['kind'], 'name' => $r['name'], 't' => $r['t']] + ($r['kind'] === 'container' ? ['image' => $r['image']] : []);
     }
-    return $out;
+    return array_slice($out, -WATCH_OFFICE_KEPT);
+}
+
+/**
+ * A desk let go — the staff list ($paths['staff']) read cleanly and the desk not on it (letGoStaffHired()): its records
+ * went with it (letGoClear(): LETGO_DATA), so a record of it that is gone says nothing new — never «not the office's».
+ * No staff list among the paths (the night shift), or one that can't be read: false.
+ */
+function watchmanLetGo(array $paths, string $desk): bool
+{
+    return isset($paths['staff']) && ($h = letGoStaffHired((string) $paths['staff'])) !== null && !in_array($desk, $h, true);
+}
+
+/**
+ * The consultant's record as this round counts it (1.99.8): read — and remembered in his state (office_installs) — while
+ * it is there; gone while the consultant is let go (his let-go deletes it): what was read of it before still counts
+ * (nothing new known — a container from his form made before he went is still the office's), the old ones leaving after
+ * WATCH_OFFICE_KEEP. Gone while he is hired, or not a record (open to others, a link): nothing, as before. No record among
+ * the paths (the night shift): what was remembered, kept as it is.
+ *
+ * @return list<array{kind: string, name: string, t: int, image?: string}>
+ */
+function watchmanOfficeRecord(array $paths, int $now, array $kept): array
+{
+    $file = $paths['office_installs'] ?? null;
+    if ($file === null) {
+        return watchmanOfficeEntries($kept, $now);
+    }
+    clearstatcache();
+    if (!file_exists($file) && !is_link($file) && watchmanLetGo($paths, 'advisor')) {
+        return watchmanOfficeEntries($kept, $now);
+    }
+    return watchmanOfficeInstalls($file, $now);
 }
 
 /**
  * What of this round's look the office installed itself: plugins the consultant installed (exactly
  * that name, its link in /var/log/plugins made within WATCH_OFFICE_PLUGIN after his job started) and
  * the /etc/cron.d file of that plugin's name made then too; the containers whose form he prepared
- * (matched in watchmanOfficeContainer()).
+ * (matched in watchmanOfficeContainer()); Mr. Restori's drill's throwaways; `installs`: the consultant's record as counted
+ * (watchmanOfficeRecord() — $kept: what the last round remembered of it).
  *
- * @return array{plugins: array<string,int>, cron_d: array<string,int>, containers: array<string, list<array{image: string, t: int}>>}
+ * @return array{plugins: array<string,int>, cron_d: array<string,int>, containers: array<string, list<array{image: string, t: int}>>, drills: array, installs: list<array>}
  */
-function watchmanOfficeLook(array $paths, int $now): array
+function watchmanOfficeLook(array $paths, int $now, array $kept = []): array
 {
-    $out = ['plugins' => [], 'cron_d' => [], 'containers' => [], 'drills' => watchmanDrillRecord($paths['drill_record'] ?? null, $now)];
-    foreach (watchmanOfficeInstalls($paths['office_installs'] ?? null, $now) as $r) {
+    $installs = watchmanOfficeRecord($paths, $now, $kept);
+    $out = ['plugins' => [], 'cron_d' => [], 'containers' => [], 'drills' => watchmanDrillRecord($paths['drill_record'] ?? null, $now), 'installs' => $installs];
+    foreach ($installs as $r) {
         if ($r['kind'] === 'container') {
             $out['containers'][$r['name']][] = ['image' => $r['image'], 't' => $r['t']];
             continue;
@@ -6191,6 +6236,7 @@ const WATCH_FLOW_MIN      = 2 * 1024 ** 3;      // … and at least this much in
 const WATCH_FLOW_NEW      = 50 * 1024 ** 3;     // still learning: one round over this (50 GB) …
 const WATCH_FLOW_PART     = 0.2;                // … or into a share over this part of its size,
 const WATCH_FLOW_WRITE    = 1024 ** 3;          //     at least this much (1 GB)
+const WATCH_FLOW_LETGO    = 3600;               // what Mr. Restori's let-go named and no round saw vanish yet: kept while its job runs, then this long
 const WATCH_FLOW_TINY     = 1024 ** 2;          // a past hour under this (1 MB) isn't kept
 const WATCH_FLOW_GOING    = 2 * WATCH_EVERY + 120;   // rounds this close: the same pull going on
 const WATCH_FLOW_TRICKLE  = 16;                 // … unless a round brings under 1/16 of the floor per hour (128 MB, 125 files): a trickle ends it
@@ -6344,7 +6390,10 @@ function watchmanFlowLook(array $paths, ?array $containers): array
             'where' => fn (string $disk, int $gen): ?array => watchmanBtrfsWhere(rtrim($paths['mnt'] ?? '/mnt', '/') . "/$disk", $gen), 'moving' => watchmanFlowMovers($paths['proc'] ?? '/proc'),
             'runs' => watchmanFlowOfficeRuns($paths), 'move_shares' => watchmanFlowMoveShares($paths) + watchmanFlowMoverShares($paths['proc'] ?? '/proc'),
             'store_disks' => watchmanFlowStoreDisks($paths['proc'] ?? '/proc'), 'moved_off' => watchmanFlowMovedOff($paths),
-            'partner' => watchmanFlowPartner($paths, $holder['holder'] ?? null)];
+            'partner' => watchmanFlowPartner($paths, $holder['holder'] ?? null),
+            'letgo' => isset($paths['letgo_record']) ? fn (?array $pos, bool $fresh): ?array
+                => watchmanLetGoDeletes((string) $paths['letgo_record'], $pos, $fresh, (string) ($paths['mnt'] ?? '/mnt')) : null,
+            'letgo_busy' => isset($paths['letgo_lock']) && watchmanLetGoBusy((string) $paths['letgo_lock'])];
 }
 
 /**
@@ -7996,6 +8045,36 @@ function watchmanFlowCompare(?array &$bf, array $flow, ?array $prev, array $look
     $pl = is_array($look['partner'] ?? null) ? $look['partner'] : [];
     $door = !empty($pl['door']) || !empty($prev['door']) || ($prevTime !== null && (int) ($pl['received'] ?? 0) >= $prevTime - 60);
     $pairIps = $door || !empty($pl['sending']) ? array_flip(array_map('strval', (array) ($pl['ips'] ?? []))) : [];
+    // what Mr. Restori's let-go deleted (its root-only record, 1.99.8 — watchmanLetGoDeletes()): no loss, but only as much as
+    // it names, per share (ZFS) or disk (XFS/btrfs) — anything beyond, or elsewhere, is still told; what it named and no
+    // round saw vanish yet waits for the next rounds while its job runs (its lock held: a large folder may take hours —
+    // the second reviews' N5), then at most WATCH_FLOW_LETGO more
+    $lg = is_callable($look['letgo'] ?? null) ? ($look['letgo'])(is_array($prev['letgo'] ?? null) ? $prev['letgo'] : null, $prev === null) : null;
+    $next['letgo'] = $lg !== null ? $lg[2] : ($prev['letgo'] ?? null);
+    $letgoBusy = !empty($look['letgo_busy']);
+    $letgo = [];
+    foreach (is_array($prev['letgo_left'] ?? null) ? $prev['letgo_left'] : [] as $k => $v) {
+        if (is_array($v) && count($v) === 3 && ($letgoBusy || (int) $v[2] >= $now - WATCH_FLOW_LETGO)) {
+            $letgo[(string) $k] = [(int) $v[0], (int) $v[1], (int) $v[2]];
+        }
+    }
+    foreach ($lg[1] ?? [] as $k => $v) {
+        $g = $letgo[$k] ?? [0, 0, 0];
+        $letgo[(string) $k] = [$g[0] + (int) $v[0], $g[1] + (int) $v[1], max($g[2], (int) $v[2])];
+    }
+    foreach ($letgoBusy ? array_keys($letgo) : [] as $k) {
+        $letgo[$k][2] = max($letgo[$k][2], $now);      // its job still at it: the time after it counts from this round
+    }
+    // … taken off a loss (bytes, a filesystem's own count a little above: 10 % and 1 GB) or files deleted (1 % and 100)
+    $letgoTake = function (string $key, int $amount, int $i) use (&$letgo): int {
+        if ($amount <= 0 || !isset($letgo[$key]) || $letgo[$key][$i] <= 0) {
+            return 0;
+        }
+        $have = $letgo[$key][$i];
+        $take = min($amount, $i === 0 ? $have + intdiv($have, 10) + WATCH_FLOW_WRITE : $have + intdiv($have, 100) + 100);
+        $letgo[$key][$i] = max(0, $have - $take);
+        return $take;
+    };
     $active = null;                 // who moved data over SMB, NFS or SSH this round (for what vanished), null: can't be told
 
     // SMB: users, machines, the hours they start sessions
@@ -8304,7 +8383,7 @@ function watchmanFlowCompare(?array &$bf, array $flow, ?array $prev, array $look
     // $limit: a disk with a folder of a moved share — at most this much of its loss is the movers' (null: all of it)
     $gone = function (string $key, int $loss, int $size, array $who, ?int $limit = null) use (&$flow, &$added, &$book, $now, $prevTime, $fromOf, $expected, $whoNow, $ack, $door,
                                                                                          $moved, $look, $set, $ruleFor, $hit, $judgeBy, $mustOf, $goneMin, $dataFactor, $office,
-                                                                                         $officeShares, $storeDisks): int {
+                                                                                         $officeShares, $storeDisks, $letgoTake): int {
         if (!isset($flow['gone'][$key]) && count($flow['gone']) >= WATCH_FLOW_SHARES) {
             return 0;
         }
@@ -8316,6 +8395,7 @@ function watchmanFlowCompare(?array &$bf, array $flow, ?array $prev, array $look
         // a disk with a folder of one (the array side of a move back to the pool): as much as the movers moved
         $byFolder = !$expected && array_intersect_key($moved, array_flip((array) ($who['shares'] ?? [])));
         $excused = $expected ? $loss : ($byFolder ? ($limit === null ? $loss : min($loss, $limit)) : 0);
+        $excused += $letgoTake($key, $loss - $excused, 0);     // what Mr. Restori's let-go deleted there, as its record says
         $s = is_array($flow['gone'][$key] ?? null) ? $flow['gone'][$key] : watchmanFlowSeries($now);
         $s = $who + $s;
         $s['size'] = $size;
@@ -8500,7 +8580,7 @@ function watchmanFlowCompare(?array &$bf, array $flow, ?array $prev, array $look
         }
         foreach ($per as $sh => $n) {
             $sh = (string) $sh;
-            $files("share:$sh", $n, ['share' => $sh, 'disk' => null, 'shares' => []],
+            $files("share:$sh", $n - $letgoTake("share:$sh", $n, 1), ['share' => $sh, 'disk' => null, 'shares' => []],
                 isset($moved[$sh]) || ($office && ($restore || isset($officeShares[$sh]))));
         }
     }
@@ -8526,7 +8606,8 @@ function watchmanFlowCompare(?array &$bf, array $flow, ?array $prev, array $look
             $who = ['share' => $name, 'disk' => $name, 'fs' => (string) $d['fs'], 'shares' => array_slice($diskShares, 0, WATCH_LIST_MAX)];
             $mine = $officeDisk($diskShares) || $movedDisk($diskShares);
             if ($d['rm'] !== null && $p[0] !== null && (int) $d['rm'] >= (int) $p[0]) {
-                $files("disk:$name", (int) $d['rm'] - (int) $p[0], $who + ['renames' => true], $mine || isset($storeDisks[$name]));
+                $rm = (int) $d['rm'] - (int) $p[0];
+                $files("disk:$name", $rm - $letgoTake("disk:$name", $rm, 1), $who + ['renames' => true], $mine || isset($storeDisks[$name]));
             }
             if ($d['w'] === null || $p[1] === null || (int) $d['w'] < (int) $p[1] || !empty($d['busy'])) {
                 continue;                   // no figure, counted anew (remounted, rebooted), or btrfs/parity at work
@@ -8575,6 +8656,7 @@ function watchmanFlowCompare(?array &$bf, array $flow, ?array $prev, array $look
                     'moving' => $movers === null && !$officeMoved ? null : array_values(array_unique(array_merge($movers ?? [], $officeMoved))),
                     'office' => $office ? (string) $look['holder'] : null];
     watchmanFlowTidy($bf, $flow, $now);
+    $next['letgo_left'] = array_slice(array_filter($letgo, fn (array $v): bool => $v[0] > 0 || $v[1] > 0), 0, WATCH_FLOW_SHARES, true);
     return [array_values(array_filter($added)), $flow, $next];
 }
 
@@ -8850,6 +8932,9 @@ function watchmanFlowSummary(?array $bf, ?array $flow, int $now, ?array $set = n
  *   renamed          a ZFS snapshot whose guid is still there under another name (Ms. Snapshotini's
  *                    rename, Mr. Restori and Ms. Dustdevil renaming datasets aside)
  *   the storeroom    datasets in Ms. Dustdevil's storeroom (put away, and emptied when you ask her)
+ *   a let-go         what Mr. Restori's let-go destroyed of what he set aside (1.99.8): its own record, which only root
+ *                    can write (data/office/letgo/deletes.jsonl, officeLetGoRecord(); watchmanLetGoDeletes()), read by
+ *                    offset like the partner door's — only the snapshots it names
  *   learned          «I know, thanks» on an entry: snapshots named like those (their series: the name
  *                    with its numbers as #) may go — while a newer one of the same series stays on that
  *                    dataset, like a retention of yours does
@@ -8892,11 +8977,22 @@ function watchmanSnaps(array $paths, ?array $known, array $series, int $now): ar
     $hadRecord = is_array($known['record'] ?? null);
     $record = isset($paths['snap_record']) ? watchmanSnapRecord($paths['snap_record'], $hadRecord ? $known['record'] : null, $known === null) : null;
     $recPos = $hadRecord ? $known['record'] : null;
+    $recLetGo = false;
     if ($record !== null) {
         [$recEvents, $recPos] = $record;
         $events = $hadRecord ? $recEvents : watchmanSnapEventsAdd($events, $recEvents);
     } elseif ($hadRecord) {
-        $events = ['d' => [], 'r' => [], 'm' => []];
+        // her record gone with her let-go (1.99.8: letGoClear() deletes data/snapshot — what she did since his last round is
+        // in no record any more): nothing known of her, never «not the office's» — the one round it went, her log lines of
+        // that time count, as before she kept a record; after it (still gone) they prove nothing again. Gone while she is
+        // hired, or not a record any more (open to others): her lines prove nothing at once
+        $file = (string) $paths['snap_record'];
+        clearstatcache();
+        $gone = !file_exists($file) && !is_link($file) && !file_exists("$file.1") && !is_link("$file.1");
+        $recLetGo = !empty($known['record_letgo']) || ($gone && watchmanLetGo($paths, 'snapshot'));
+        if (!$gone || !empty($known['record_letgo']) || !$recLetGo) {
+            $events = ['d' => [], 'r' => [], 'm' => []];
+        }
     }
     $office = watchmanSnapOfficeMerge((array) ($known['office'] ?? []), $events, $now);
     // what the partner door's retention destroyed of the copies it keeps (data/partner/deletes.jsonl, root only)
@@ -8906,6 +9002,13 @@ function watchmanSnaps(array $paths, ?array $known, array $series, int $now): ar
         [$partnerEvents, $partnerPos] = $partner;
     }
     $office['p'] = watchmanSnapPartnerMerge((array) ($known['office']['p'] ?? []), $partnerEvents ?? [], $now);
+    // what Mr. Restori's let-go destroyed of what he set aside (data/office/letgo/deletes.jsonl, root only — 1.99.8)
+    $letgoPos = is_array($known['letgo'] ?? null) ? $known['letgo'] : null;
+    $letgo = isset($paths['letgo_record']) ? watchmanLetGoDeletes((string) $paths['letgo_record'], $letgoPos, $known === null) : null;
+    if ($letgo !== null) {
+        $letgoPos = $letgo[2];
+    }
+    $office['l'] = watchmanSnapPartnerMerge((array) ($known['office']['l'] ?? []), $letgo[0] ?? [], $now);
     $runs = isset($paths['engine']) ? watchmanEngineRuns($paths['engine']) : [];
     $diff = watchmanSnapDiff($known, $look, $office, $runs, $prefixes, $now);
     $office = $diff['office'];
@@ -8920,7 +9023,7 @@ function watchmanSnaps(array $paths, ?array $known, array $series, int $now): ar
     foreach ($diff['released'] as $g) {
         $released[] = $g + watchmanSnapEvidence($paths, $g, $now, 'release|destroy');
     }
-    $diff['known'] += ['office' => $office, 'log' => $pos, 'record' => $recPos, 'partner' => $partnerPos];
+    $diff['known'] += ['office' => $office, 'log' => $pos, 'record' => $recPos, 'partner' => $partnerPos, 'letgo' => $letgoPos] + ($recLetGo ? ['record_letgo' => true] : []);
     $count = fn (array $lists) => array_map('count', $lists);
     return ['known' => $diff['known'], 'gone' => $gone, 'released' => $released, 'summary' => [
         'time'     => $now,
@@ -9258,6 +9361,110 @@ function watchmanPartnerDeletes(string $file, ?array $pos, bool $fresh): ?array
     return [$ev, ['ino' => (int) $st['ino'], 'size' => $end]];
 }
 
+/**
+ * Is Mr. Restori's let-go job at work — its lock held EXCLUSIVELY (officeLetGoLock())? A «Put back» holds the same file
+ * shared while it runs (officeLetGoWait()) and doesn't count (the third review's F3): a shared probe fails only while a
+ * writer holds it. Nothing created: no file, not at work.
+ */
+function watchmanLetGoBusy(string $lock): bool
+{
+    clearstatcache(true, $lock);
+    if (is_link($lock) || !is_file($lock)) {
+        return false;
+    }
+    $h = @fopen($lock, 'r');
+    if (!$h) {
+        return false;
+    }
+    $free = flock($h, LOCK_SH | LOCK_NB);
+    $free && flock($h, LOCK_UN);
+    fclose($h);
+    return !$free;
+}
+
+/**
+ * What Mr. Restori's let-go deleted of what he had set aside (1.99.8 — data/office/letgo/deletes.jsonl: officeLetGoRecord()
+ * appends a line BEFORE each deletion: `{t, do: destroyed, ds, snaps: [<dataset>@<name>], bytes}` for a dataset with its
+ * snapshots, `{t, do: deleted, path, fs, files, bytes}` for a file or folder; .1 beyond 1 MB): trusted only while its folder
+ * and the file are root's own and closed to others (the partner door's rule), read by offset (inode); his first look
+ * starts at its end. [the snapshots it names ("<dataset>@<name>" => time), what vanished by it per data-flow key —
+ * "share:<share>" (a ZFS dataset, or a folder on a ZFS pool) or "disk:<disk>" (a folder on an XFS/btrfs disk or pool) =>
+ * [bytes, files, time] —, the position]; null: not trusted (nothing of it counts).
+ *
+ * @return array{0: array<string, int>, 1: array<string, array{0: int, 1: int, 2: int}>, 2: ?array}|null
+ */
+function watchmanLetGoDeletes(string $file, ?array $pos, bool $fresh, string $mnt = '/mnt'): ?array
+{
+    $own = function (string $path, bool $dir): ?array {
+        $st = @lstat($path);
+        return $st && ($st['mode'] & 0170000) === ($dir ? 0040000 : 0100000) && $st['uid'] === 0 && !($st['mode'] & 0077)
+            && ($dir || $st['nlink'] === 1) ? $st : null;
+    };
+    clearstatcache();
+    if ($own(dirname($file), true) === null) {
+        return file_exists(dirname($file)) || is_link(dirname($file)) ? null : [[], [], $pos];       // nothing deleted so far
+    }
+    $st = $own($file, false);
+    if ($st === null) {
+        return file_exists($file) || is_link($file) ? null : [[], [], $pos];
+    }
+    $snaps = $gone = [];
+    $mnt = rtrim($mnt, '/');
+    $add = function (string $key, int $bytes, int $files, int $t) use (&$gone): void {
+        $g = $gone[$key] ?? [0, 0, $t];
+        $gone[$key] = [$g[0] + max(0, $bytes), $g[1] + max(0, $files), max($g[2], $t)];
+    };
+    $read = function (string $path, int $from) use (&$snaps, $add, $mnt): int {
+        $h = @fopen($path, 'r');
+        if (!$h) {
+            return $from;
+        }
+        $size = (int) (fstat($h)['size'] ?? 0);
+        $start = max($from, $size - WATCH_SNAP_LOG_MAX);
+        fseek($h, $start);
+        if ($start > $from && $start > 0) {
+            fgets($h);
+        }
+        $at = (int) ftell($h);
+        while (($line = fgets($h)) !== false && str_ends_with($line, "\n")) {
+            $at += strlen($line);
+            $e = json_decode($line, true);
+            if (!is_array($e) || !is_int($e['t'] ?? null)) {
+                continue;
+            }
+            $t = $e['t'];
+            $int = fn (string $k): int => is_int($e[$k] ?? null) ? $e[$k] : 0;
+            if (($e['do'] ?? '') === 'destroyed' && is_string($e['ds'] ?? null) && preg_match(WATCH_DATASET, $e['ds']) && str_contains($e['ds'], '/')) {
+                foreach (is_array($e['snaps'] ?? null) ? $e['snaps'] : [] as $n) {
+                    if (is_string($n) && preg_match(WATCH_SNAP_NAME, $n) && (str_starts_with($n, $e['ds'] . '@') || str_starts_with($n, $e['ds'] . '/'))) {
+                        $snaps[$n] = $t;
+                    }
+                }
+                if (($sh = watchmanGoneShare($e['ds'])) !== null) {
+                    $add("share:$sh", $int('bytes'), 0, $t);
+                }
+            } elseif (($e['do'] ?? '') === 'deleted' && is_string($e['path'] ?? null) && !preg_match('/[\x00-\x1F]/', $e['path'])
+                      && preg_match('#^' . preg_quote($mnt, '#') . '/([A-Za-z0-9_.-]{1,64})/([^/]+)/#', $e['path'], $m)) {
+                $add(($e['fs'] ?? '') === 'zfs' ? "share:$m[2]" : "disk:$m[1]", $int('bytes'), $int('files'), $t);
+            }
+        }
+        fclose($h);
+        return $at;
+    };
+    if ($pos === null && $fresh) {
+        return [[], [], ['ino' => (int) $st['ino'], 'size' => (int) $st['size']]];
+    }
+    $from = 0;
+    if ($pos !== null && (int) ($pos['ino'] ?? -1) === (int) $st['ino'] && (int) ($pos['size'] ?? PHP_INT_MAX) <= (int) $st['size']) {
+        $from = (int) $pos['size'];
+    } elseif ($pos !== null && ($old = $own("$file.1", false)) !== null && (int) $old['ino'] === (int) ($pos['ino'] ?? -1)
+              && (int) ($pos['size'] ?? PHP_INT_MAX) <= (int) $old['size']) {
+        $read("$file.1", (int) $pos['size']);
+    }
+    $end = $read($file, $from);
+    return [$snaps, $gone, ['ino' => (int) $st['ino'], 'size' => $end]];
+}
+
 /** What the partner door destroyed, remembered like the office's own removals (WATCH_SNAP_OFFICE, at most WATCH_SNAP_OFFICE_N) */
 function watchmanSnapPartnerMerge(array $old, array $new, int $now): array
 {
@@ -9458,6 +9665,9 @@ function watchmanSnapWhy(string $fs, string $id, string $ds, string $name, array
     }
     if (isset($office['p'][$id])) {
         return 'partner';               // the partner door's retention on a partner's copies
+    }
+    if (isset($office['l'][$id])) {
+        return 'letgo';                 // Mr. Restori's let-go: what he had set aside (his record)
     }
     if (storeroomIn($ds)) {
         return 'storeroom';

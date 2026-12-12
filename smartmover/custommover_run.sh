@@ -104,6 +104,11 @@
 #   share's own folder on the source side goes to the move binary too once nothing below it is held — a pool's (a ZFS
 #   dataset: the binary destroys it, one with snapshots stays) as well as a disk's, in every direction, as Unraid's mover
 #   hands it over; after the fill too. Never in a dry run, never after a stop.
+# USO «never moved» (1.99.8, the real lab on Tower: a fill copy of Jack Streamer's left under its temporary name by a hard
+#   kill, moved to the array as a hidden duplicate for good): a name in NEVER_MOVE never goes to the move binary, is never
+#   counted as something to move and holds its folder (as an excluded file does) — with --force-all too. Jack Streamer's
+#   copy under its temporary name (.uso-jack-copy-<hex>) and rsync's own temporary file of one (..uso-jack-copy-<hex>.XXXXXX):
+#   only he knows whether it is whole; his runs remove it where its real name lies beside it.
 #
 # Exclude files: one entry per line, comments (#) and blank lines ignored, CRLF tolerated.
 #   /abs/path/dir          protects the directory and everything below it
@@ -123,6 +128,7 @@ MNT="${CUSTOMMOVER_MNT:-/mnt}"
 LOCK_FILE="${CUSTOMMOVER_LOCK:-$SCRIPT_DIR/.custommover.lock}"
 MOVER_PIDFILE="/var/run/mover.pid"
 ZFS_BIN="${CUSTOMMOVER_ZFS:-zfs}"
+NEVER_MOVE=(-name '.uso-jack-copy-*' -o -name '..uso-jack-copy-*')   # USO «never moved»: find tests, the start of every EXCL_ARGS
 DF_BIN="${CUSTOMMOVER_DF:-df}"
 LOG_LEVEL="${CUSTOMMOVER_LOG_LEVEL:-INFO}"
 
@@ -436,7 +442,7 @@ find_literal() {  # path -> FIND_LITERAL (no subshell: an EmbyCache list has man
 # such a pattern then stands for each of them
 build_excludes() {  # share_name source_root(s) exclude_files(comma list)...
     local share="$1" src="$2"; shift 2
-    EXCL_ARGS=(-false)
+    EXCL_ARGS=(-false -o "${NEVER_MOVE[@]}")         # USO «never moved»
     EXCL_COUNT=0
     EXCL_MISSING=""
     local f line one root
@@ -1499,7 +1505,7 @@ process_share() {  # name mode pool pool2
     fi
 
     # Excludes
-    EXCL_ARGS=(-false); EXCL_COUNT=0
+    EXCL_ARGS=(-false -o "${NEVER_MOVE[@]}"); EXCL_COUNT=0      # USO «never moved»: with --force-all too
     if [[ "$FORCE_ALL" == true ]]; then
         log WARN "  FORCE-ALL: exclude lists ignored"
     else
