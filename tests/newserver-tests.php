@@ -74,7 +74,7 @@ function testNewServerOffsite(): void
     $lk = rsOffsite([], [], ['root' => null], ['base' => null], null, [], ['shares_ini' => ['appdata' => ['exclusive' => 'yes'], 'media' => ['exclusive' => 'no'], 'Fotos Ärger' => [], "bad\nname" => ['exclusive' => 'yes']]] + ['fs' => []], $h);
     $ro = $h;
     $ro['inspect']['Mounts'] = [$bind('/mnt/user/', '/all', false)];
-    same('new server: Kopia with /mnt/user as a whole - its path and the exclusive shares; read-only - none', [['/all', ['appdata']], null], [[$lk['whole'], $lk['linked']], rsOffsiteContainer($ro)['whole'] ?? 'missing']);
+    same('new server: Kopia with /mnt/user as a whole - its path and the exclusive shares; read-only - none', [['/all', ['appdata']], null], [[$lk['whole'], $lk['linked']], array_key_exists('whole', $c = rsOffsiteContainer($ro) ?? []) ? $c['whole'] : 'missing']);
 
     // all of it, as the page gets it
     $ctx = ['fs' => ['cache' => 'zfs'], 'shares_ini' => ['appdata' => [], 'isos' => []]];
