@@ -2624,6 +2624,46 @@ function testUsbWriteClamped(): void
     $w->close('usb write: times the disk can\'t hold');
 }
 
+/**
+ * 2.94: what never goes to Kopia never goes to an unencrypted disk either - Jack Streamer's copies under their temporary name (exactly the two
+ * names of lib/common.sh KOPIA_NEVER, at any depth, also in a share with rules of its own) - and the packages another server left in the backup
+ * place (found-<day>/, moved aside by the first run) stay off the disk and are never touched
+ */
+function testUsbWriteNever(): void
+{
+    if (($no = usbWriteNeeds()) !== '') {
+        check("usb write: what never goes to a disk - not run here ($no)", true);
+        return;
+    }
+    $w = new UsbWrite('never', 400, [], "[share \"Fotos\"]\nmode = kopia\n[share \"Zwei\"]\nmode = kopia\nkopia_ignore = *.tmp\n[share \"UnraidSecretaryOffice\"]\nmode = snapshot\n");
+    $all = 'Fotos|maple|single Zwei|maple|single UnraidSecretaryOffice|maple|single';
+    $names = ['.uso-jack-copy-0123456789ab', '..uso-jack-copy-0123456789ab.Ab12Cd', 'film.mkv', '.uso-gather-copy', 'uso-jack-copy-x', 'Urlaub.uso-jack-copy-2024.mkv', '.uso-jack-copy-notes',
+              '.uso-jack-copy-0123456789abc', '.uso-jack-copy-0123456789AB', '..uso-jack-copy-0123456789ab.Ab12C', 'x.uso-jack-copy-0123456789ab'];
+    $mk = 'mkdir -p deep/er; for d in . deep/er; do for n in ' . implode(' ', array_map('escapeshellarg', $names)) . '; do echo "$n" >"$d/$n"; done; done; echo t >skip.tmp';
+    $w->src($mk);
+    $w->src($mk, 'maple/Zwei');
+    $w->src('mkdir -p backup/apps/mine backup/found-20261101/apps/theirs backup/found-20261101-0300-1/flash backup/found; echo "{}" >backup/apps/mine/manifest.json; echo "{}" >backup/found-20261101/apps/theirs/manifest.json; '
+        . 'echo f >backup/found-20261101-0300-1/flash/flash.tar.gz; echo k >backup/found/keep; echo k >backup/found-notes.txt; echo k >found-20261101', 'maple/UnraidSecretaryOffice');
+    $before = trim($w->src('find . -printf "%P %s %T@\n" | LC_ALL=C sort | sha256sum', 'maple/UnraidSecretaryOffice'));
+    $n1 = $w->night('', [], $all);
+    $ls = fn (string $unit) => array_values(array_filter(explode("\n", trim($w->disk("cd 'Test/$unit/{$n1['state']}' && find . -type f -printf '%P\\n' | LC_ALL=C sort")))));
+    $kept = array_values(array_diff($names, array_slice($names, 0, 2)));
+    $want = array_merge($kept, array_map(fn ($n) => "deep/er/$n", $kept));
+    sort($want, SORT_STRING);
+    same('usb write: Jack Streamer\'s copies under their temporary name stay off the disk - exactly his two names, at any depth; a name that only looks alike is copied', [
+        'ok', $want], [$n1['result'], array_values(array_diff($ls('Shares/Fotos'), ['skip.tmp']))], $w->log);
+    same('usb write: ... also in a share with rules of its own (in Kopia they would not hold there), beside its own rule', $want, $ls('Shares/Zwei'), $w->log);
+    same('usb write: the packages another server left in the backup place (found-<day>/) stay off the disk - this server\'s place, and what only looks alike, are on it', [
+        'backup/apps/mine/manifest.json', 'backup/found-notes.txt', 'backup/found/keep', 'found-20261101'], $ls('Shares/UnraidSecretaryOffice'), $w->log);
+    same('usb write: ... and nothing in the backup place was touched', $before, trim($w->src('find . -printf "%P %s %T@\n" | LC_ALL=C sort | sha256sum', 'maple/UnraidSecretaryOffice')));
+    // a second night (a clone of the first state, the rules read again): the same, the first state as it was
+    $old = $w->sums();
+    $n2 = $w->night('', [], $all);
+    same('usb write: ... the next night the same', ['ok', $want], [$n2['result'], array_values(array_filter(explode("\n", trim($w->disk("cd 'Test/Shares/Zwei/{$n2['state']}' && find . -type f -printf '%P\\n' | LC_ALL=C sort")))))], $w->log);
+    $w->same('usb write: ... what never goes to a disk', $old);
+    $w->close('usb write: what never goes to a disk');
+}
+
 /** M6: two disks that are copies of each other (cloned block by block), used in turn - each has an id of its own, and the doubt of the one in the drawer is never dropped */
 function testUsbWriteTwins(): void
 {

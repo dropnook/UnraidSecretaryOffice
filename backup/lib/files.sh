@@ -525,6 +525,9 @@ files_rules() {
     local kind="$1" n="$2" f="$FL_TMP/rules" t in nf sh rel x b
     local -a own=()
     : >"$f"; FU_RULE=""
+    # (2.94) what never goes to Kopia (lib/common.sh KOPIA_NEVER: a copy of Jack Streamer's under its temporary name, maybe cut short) never goes
+    # here either - exactly those two names, at any depth, first in the list. Other than in Kopia they hold in a unit with rules of its own too
+    for x in "${KOPIA_NEVER[@]}"; do printf -- '- %s\0' "$x" >>"$f"; done
     files_rules_user "$f" "$kind" "$n" "${KOPIA_IGNORE[@]}" || return 1
     if [[ "$kind" == "flash" ]]; then
         files_rules_user "$f" flash "" "${FLASH_KOPIA_IGNORE[@]}" || return 1
@@ -542,7 +545,8 @@ files_rules() {
         if [[ "${SHARE_MOUNTED[$n]:-}" == "split" ]]; then x="${x#*/}"; fi
         printf -- '- /%s\0' "$x" >>"$f"
     done <<<"${NEW_RULES[$n]:-}"$'\n'"${KEPT_RULES[$n]:-}"
-    while IFS= read -r x; do [[ -n "$x" ]] && printf -- '- %s\0' "$x" >>"$f"; done < <(kopia_place_rules "$n")
+    # the place's working data, and (2.94) the found packages of another server (found-<day>/): never on a USB disk
+    while IFS= read -r x; do [[ -n "$x" ]] && printf -- '- %s\0' "$x" >>"$f"; done < <(kopia_place_rules "$n"; place_found_rules "$n")
     # the folders of apps and VMs with a unit of their own - never their packages: the place holds them all
     while IFS='|' read -r t in nf; do
         [[ -n "$t" ]] || continue
@@ -2161,8 +2165,9 @@ files_holes() {
     done <"$FL_TMP/holes.l"
     return 0
 }
-# files_left_out <dataset> <exclude_dataset ...> - nobody misses it: as plan_build and parts_look have it (a VM set to off, a copy made with zfs send, one at
-# whose place the original is mounted, the storeroom, a partner's copy)
+# files_left_out <dataset> <exclude_dataset ...> - nobody misses it: as plan_build and parts_look have it (a VM set to off, what Mr. Restori put aside, one
+# that held no file when it was noted, one at whose place the original is mounted, the storeroom, a partner's copy). 2.94: a copy made with zfs send is no
+# longer guessed (parts.sh 2.87.3) - with the engine's snapshots on it it holds the unit until the click (files_part), then files_away leaves it out
 files_left_out() { [[ -n "$1" ]] && { [[ -n "${PLAN_EXCL[$1]:-}${PARTS_OUT[$1]:-}${PARTS_LEFT[$1]:-}" ]] || in_list "$@" || _parent_excluded "$@" || ! ub_prune_own "$1"; }; }
 # files_sub_off <pool or disk> <share/folder> - the folder is that of a VM set to off, and of no other (as unheld_scan has it)
 files_sub_off() {
