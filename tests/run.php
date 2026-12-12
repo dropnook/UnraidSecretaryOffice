@@ -57964,7 +57964,7 @@ function testPlgRemove(): void
         !preg_match('/sleeping|asleep|Kept, they have snapshots/', $out) && !str_contains($script, 'spundown'), $out);
     check('plg remove: what the job says of the backup targets\' Kopia connections is passed on - deleted, left, not looked for (2.0.0)',
         str_contains($script, "grep -c '^target '") && str_contains($script, "grep -q '^target-left '") && str_contains($script, "grep -q '^target-unlooked$'")
-        && str_contains($script, "What is on a\"\necho \" target's disk or in its repository is untouched"));
+        && str_contains($script, "What is on a\"\n    echo \" target's disk or in its repository is untouched"));
     check('plg remove: no word of schedules put aside or coming back', !str_contains($out, 'put aside') && !str_contains($out, 'puts them back'), $out);
 
     // the data folder with something that isn't the office's: only the office's entries go, the rest named; Unraid's mover on:
