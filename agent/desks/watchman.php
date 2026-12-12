@@ -497,7 +497,7 @@ function watchmanPaths(): array
         'agent_log'  => AGENT_LOG,
         'snap_record' => DATA_DIR . '/snapshot/deletes.jsonl',     // Ms. Snapshotini's own record (root only)
         'letgo_record' => DATA_DIR . '/office/letgo/deletes.jsonl',  // what Mr. Restori's let-go deleted (root only, officeLetGoRecord())
-        'letgo_lock' => RUN_DIR . '/letgo-asides.lock',             // … held while its job runs (officeLetGoLock())
+        'letgo_lock' => RUN_DIR . '/letgo-asides.lock',             // … held exclusively while its job runs (officeLetGoLock(), watchmanLetGoBusy())
         'engine'     => BACKUP_DATA_DIR,
         // the office's own moving (watchmanFlowOfficeRuns()): Jack Streamer's and the gather's run records, Ms. Moverelli's
         // run record and her night (night.json), Unraid's mover's pid file
@@ -6393,7 +6393,7 @@ function watchmanFlowLook(array $paths, ?array $containers): array
             'partner' => watchmanFlowPartner($paths, $holder['holder'] ?? null),
             'letgo' => isset($paths['letgo_record']) ? fn (?array $pos, bool $fresh): ?array
                 => watchmanLetGoDeletes((string) $paths['letgo_record'], $pos, $fresh, (string) ($paths['mnt'] ?? '/mnt')) : null,
-            'letgo_busy' => isset($paths['letgo_lock']) && flockHeld((string) $paths['letgo_lock'])];
+            'letgo_busy' => isset($paths['letgo_lock']) && watchmanLetGoBusy((string) $paths['letgo_lock'])];
 }
 
 /**
@@ -9359,6 +9359,27 @@ function watchmanPartnerDeletes(string $file, ?array $pos, bool $fresh): ?array
     }
     $end = $read($file, $from);
     return [$ev, ['ino' => (int) $st['ino'], 'size' => $end]];
+}
+
+/**
+ * Is Mr. Restori's let-go job at work — its lock held EXCLUSIVELY (officeLetGoLock())? A «Put back» holds the same file
+ * shared while it runs (officeLetGoWait()) and doesn't count (the third review's F3): a shared probe fails only while a
+ * writer holds it. Nothing created: no file, not at work.
+ */
+function watchmanLetGoBusy(string $lock): bool
+{
+    clearstatcache(true, $lock);
+    if (is_link($lock) || !is_file($lock)) {
+        return false;
+    }
+    $h = @fopen($lock, 'r');
+    if (!$h) {
+        return false;
+    }
+    $free = flock($h, LOCK_SH | LOCK_NB);
+    $free && flock($h, LOCK_UN);
+    fclose($h);
+    return !$free;
 }
 
 /**
