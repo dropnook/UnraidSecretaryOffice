@@ -419,8 +419,14 @@ function testUsbPartsLeftOut(): void
         . ' zfs unmount $OAK/Fotos/.UnraidSecretaryOffice-trash-20261208-0300-x/in; zfs list -r -o name,mounted,mountpoint $OAK');
     $f->night();
     same('usb parts: ... its datasets not mounted: the same', [['ok', null, null], 'winon/vdisk1.img', []], [$f->last('Shares/domains'), $f->has('Shares/domains'), $miss('Shares/domains')], $made . $f->out);
-    same('usb parts: an unmounted copy of the share\'s dataset with its mount point, one of a dataset in it, one Mr. Restori put aside, something in the storeroom - no hole: the share is copied, nothing is missed', [['ok', null, null], 'big kid/k', []],
-        [$f->last('Shares/Fotos'), $f->has('Shares/Fotos'), $miss('Shares/Fotos')], $made . $f->out);
+    // 2.94 (main's rule, 2.87.3: no guess that a dataset is a copy): the copy of a dataset in the share, with the engine's snapshots on it, holds its
+    // share - for the disk too - until the user says it is meant to stay out; the copy beside the share, Mr. Restori's and the storeroom hold nothing
+    same('usb parts: an unmounted copy of a dataset in the share (zfs send) - no guess: the share waits for the user\'s word, the disk keeps what it has; the copy beside the share, one Mr. Restori put aside, the storeroom: nothing held for them',
+        [['held', 'part_missing', "{$f->oak}/Fotos/kidcopy"], true], [$f->last('Shares/Fotos'), !preg_match('~part_missing[^\n]*(save|aside|trash)~', $f->out)], $made . $f->out);
+    $yes = $f->click('--part-accept=' . $f->key("{$f->oak}/Fotos/kidcopy"))['ok'] ?? null;
+    $f->night();
+    same('usb parts: ... «That\'s intended» for the copy - no hole: the share is copied, nothing is missed', [true, ['ok', null, null], 'big kid/k', []],
+        [$yes, $f->last('Shares/Fotos'), $f->has('Shares/Fotos'), $miss('Shares/Fotos')], $made . $f->out);
     // ... and one of another pool that belongs into the share and was never there is named
     $made = $f->sh('zfs create -u -o mountpoint=$M/oak/Fotos/away $ELM/away && zfs mount $ELM/away; head -c 400000 /dev/urandom >$M/oak/Fotos/away/a; zfs unmount $ELM/away; ls -d $M/oak/Fotos/away');
     $f->night();

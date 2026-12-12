@@ -636,26 +636,29 @@ same('history: a word fits its rows only', h.filter((x) => Office.fits(W('warnin
     ['targets.current {"n":2,"m":4}', 4, 'targets.line {"name":"Seagate","what":"targets.problem.no_repo"}', true, 'tile.kopia']);
   same('tile «Targets»: a file mode and a folder have their own words', [B.targetKind({ kind: 'usb', mode: 'files' }), B.targetKind({ kind: 'folder' }), B.targetKind({})],
     ['usb_files', 'folder', 'main']);
-  // what arrived on a USB disk raises a row to «USB disk», never to offsite; offsite stays offsite
+  // the levels are the agent's (1.99.8 F2, backupProtectionRows() with the targets in it - tests/run.php testTargetLevels): the page
+  // shows the row it is given, «USB disk» too, and reckons nothing from the targets itself
   st.targets = [T1];
   st.truth = { targets: [{ id: T1.id, name: 'WD', level: 'usb', good: { media: NOW - 3500, appdata: NOW - 3500 } }] };
+  st.protection = { ...(st.protection || {}), 'share:media': { level: 'usb', set: 'local', why: [], since: null }, 'share:appdata': { level: 'offsite', set: 'offsite', why: [], since: null },
+    'share:Écoles': { level: 'local', set: 'local', why: [], since: null } };
   B.setState(st);
   const pr = B.protRows();
-  same('levels: the backup place on a USB disk → usb; a share offsite stays offsite', [rowOf(pr, 'share', 'media').level, rowOf(pr, 'share', 'appdata').level, rowOf(pr, 'share', 'Écoles').level],
+  same('levels: the agent\'s row - a share on a USB disk → usb; a share offsite stays offsite', [rowOf(pr, 'share', 'media').level, rowOf(pr, 'share', 'appdata').level, rowOf(pr, 'share', 'Écoles').level],
     ['usb', 'offsite', 'local']);
   same('levels: their rank (usb between local and offsite)', B.LEVEL_RANK, { none: 0, local: 1, usb: 2, offsite: 3 });
   // S1 / Q2: «main» where it lies - a folder on a USB disk is «USB disk» for its row and what it holds, never offsite
   const mainRow = () => B.targetRows().find((r) => r.id === 'main');
-  const lvOf = (main) => { st.truth = { main, targets: [] }; B.setState(st); return [mainRow().level, rowOf(B.protRows(), 'share', 'appdata').level]; };
-  same('S1: «main» on a USB disk / on this server / in S3 / not told yet (a folder: only local; S3: offsite as before)',
+  const lvOf = (main) => { st.truth = { main, targets: [] }; B.setState(st); return mainRow().level; };
+  same('S1: «main»\'s own row - on a USB disk / on this server / in S3 / not told yet (what it holds: the agent\'s rows)',
     [lvOf({ level: 'usb', storage: 'filesystem' }), lvOf({ level: 'local', storage: 'filesystem' }), lvOf({ level: 'offsite', storage: 's3' }),
       lvOf({ level: null, storage: 'filesystem' }), lvOf({ level: null, storage: 's3' }), lvOf(undefined)],
-    [['usb', 'usb'], ['local', 'local'], ['offsite', 'offsite'], ['unknown', 'local'], ['unknown', 'offsite'], ['unknown', 'offsite']]);
+    ['usb', 'local', 'offsite', 'unknown', 'unknown', 'unknown']);
   // S5: a target's copy older than the newest run's start still counts - and says so, with that copy's time
-  const s5 = (lastStart) => { st.truth = { main: { level: 'offsite', storage: 's3' }, last_start: lastStart, targets: [{ id: T1.id, name: 'WD', level: 'usb', good: { media: NOW - 3500 } }] };
+  const s5 = (why, since) => { st.protection['share:media'] = { level: 'usb', set: 'local', why, since };
     B.setState(st); const r = rowOf(B.protRows(), 'share', 'media'); return [r.level, r.why, r.since]; };
-  same('S5: the backup place\'s copy on the USB disk from before the newest run - usb, target_old since then; from that run - usb, nothing said',
-    [s5(NOW - 1000), s5(NOW - 5000)], [['usb', ['target_old'], NOW - 3500], ['usb', [], null]]);
+  same('S5: the agent\'s row says the USB disk\'s copy is from before the newest run (target_old, since then) - shown as given; nothing said, nothing shown',
+    [s5(['target_old'], NOW - 3500), s5([], null)], [['usb', ['target_old'], NOW - 3500], ['usb', [], null]]);
   // B2: the Kopia targets that take copies - whole, or waiting for their repository; an invalid one or a files-mode disk not
   st.targets = [T1, T2, { ...T1, id: '0badc0de', ok: false, problem: 'invalid' }, { ...T1, id: '0ddba11a', mode: 'files' }];
   B.setState(st);

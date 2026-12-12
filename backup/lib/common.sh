@@ -3213,10 +3213,18 @@ rule_takes_file() {
 }
 # place_archives_out  -> lines "flash|libvirt<US>rule": the archives that go to Kopia with the backup place and a rule leaves out
 place_archives_out() {
-    local s="${DUMPS_SHARE:-}" a f r b
+    local s="${DUMPS_SHARE:-}" a f r b own
     local -a rules=() paths=()
     [[ -n "$s" ]] && is_yes "${KOPIA_ENABLED:-no}" && [[ "$(share_mode "$s")" == "kopia" ]] || return 0
     mapfile -t rules < <(kopia_want_ignores share "$s")
+    # (2.94) the engine's own rules for the place's working data (kopia_place_own, 2.90) are no list of the user's: where they
+    # are all the list has and Kopia's paths are not known here (kopia_place_above could not ask what holds from above -
+    # the check before Kopia was looked at), the global rules count as they did without them
+    own="$(while IFS= read -r r; do [[ -n "$r" ]] && rule_for_layout "$s" "$r"; done < <(kopia_place_own "$s"))"
+    if [[ -n "$own" && -z "$(printf '%s\n' "${rules[@]}" | grep -v '^$' | grep -Fxv -f <(printf '%s\n' "$own"))" ]] \
+        && ! k_path "$MOUNT_ROOT/$s" >/dev/null 2>&1; then
+        rules+=( "${KOPIA_IGNORE[@]}" )
+    fi
     (( ${#rules[@]} )) || rules=( "${KOPIA_IGNORE[@]}" )
     for a in flash libvirt; do
         if [[ "$a" == flash ]]; then [[ "${PLAN_FLASH:-}" == "tar" ]] || continue; f="$(dumps_rel)/flash/flash.tar.gz"

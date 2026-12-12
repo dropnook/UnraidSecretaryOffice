@@ -10846,7 +10846,7 @@ function testBackupPlaceArchives(): void
         && str_contains($o, "WARNING: Kopia: the rule *.gz also leaves the flash's archive (flash.tar.gz) out of the offsite copy of the backup place 'UnraidSecretaryOffice'"), $o);
     check('place archives: the check and the run say it (drift_check_new_local, the run before its first upload)',
         (bool) preg_match('/\n    place_archives_say drift[^\n]*\n    return 0\n\}/', (string) file_get_contents(OFFICE_DIR . '/backup/lib/common.sh'))
-        && str_contains((string) file_get_contents(OFFICE_DIR . '/backup/backup.sh'), "    kopia_mountinfo_load\n    place_archives_say warn"));
+        && str_contains((string) file_get_contents(OFFICE_DIR . '/backup/backup.sh'), "        kopia_mountinfo_load\n        place_archives_say warn"));
 
     // the page: the truth from drift.json; /boot and /etc/libvirt then never offsite
     @mkdir("$tmp/data/state", 0700, true);
