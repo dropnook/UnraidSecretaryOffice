@@ -1015,7 +1015,7 @@ Office.kopiaBack = {
       part('e', p(known ? 'e_text' : 'e_text_unknown'), cmd ? this.code(cmd) : null,
         ...(place.split ? [p('e_split', { share: place.share, dir: place.dir, parts: place.parts.join(', ') }), p('spread')] : []),
         p('e_wait'), this.code('ls /mnt/user/UnraidSecretaryOffice/backup'), p('e_there'),
-        this.trouble(f.fold, 'e', t('kback.e_not_empty'), t('kback.e_nothing'), t('kback.e_no_data'), t('kback.e_no_entry', { dir: place.dir }), place.split ? null : t('kback.spread'))),
+        this.trouble(f.fold, 'e', t('kback.e_not_empty'), t('kback.e_exists'), t('kback.e_nothing'), t('kback.e_no_data'), t('kback.e_no_entry', { dir: place.dir }), place.split ? null : t('kback.spread'))),
     ];
   },
   /** «What you need for it»: what this server knows, never a secret; null when it knows nothing */

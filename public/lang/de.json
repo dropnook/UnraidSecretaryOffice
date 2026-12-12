@@ -554,6 +554,7 @@
   "kback.e_wait": "Warte, bis Kopia «Restored» meldet. Schau dann nach, ob es wirklich auf dem Server liegt:",
   "kback.e_there": "Da muss «server» stehen, und «apps» und «vms», wenn du Apps und VMs hattest.",
   "kback.e_not_empty": "Meldet Kopia «non-empty directory already exists»? Dann liegt in diesem Ordner schon etwas, und der Befehl hat angehalten. Schau zuerst nach, was es ist. Stammt es von einem abgebrochenen Versuch, gib dem Ordner einen anderen Namen und führ den Befehl nochmals aus.",
+  "kback.e_exists": "Sagt Kopia «mkdir …: file exists»? Dann hat Kopia /mnt/user als Ganzes, und dieser Share ist dort nur ein Verweis. Füg wie in b) für jeden Share einen Pfad hinzu und hol es noch einmal.",
   "kback.e_nothing": "Liegt nichts auf dem Server, obwohl Kopia fertig ist? Dann fehlt wahrscheinlich der Pfad aus b), und die Dateien liegen nur im Container. Füg den Pfad hinzu und hol sie noch einmal.",
   "kback.e_no_data": "Meldet Kopia «no snapshots contain data»? Dann kennt es diese Quelle nicht. Vergleich den Befehl mit deiner Zeile aus d).",
   "kback.e_no_entry": "Meldet Kopia «entry not found»? Dann lag der Share wahrscheinlich auf mehreren Pools. Setz den Namen des Pools davor, zum Beispiel /cache/{dir} statt des ersten /{dir}."

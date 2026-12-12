@@ -560,6 +560,7 @@
   "kback.e_wait": "Attends que Kopia dise « Restored ». Regarde ensuite si c'est vraiment sur le serveur :",
   "kback.e_there": "Il doit y avoir « server », et « apps » et « vms » si tu avais des applis et des VM.",
   "kback.e_not_empty": "Kopia dit « non-empty directory already exists » ? Alors il y a déjà quelque chose dans ce dossier, et la commande s'est arrêtée. Regarde d'abord ce que c'est. Si cela vient d'un essai interrompu, donne un autre nom au dossier et relance la commande.",
+  "kback.e_exists": "Kopia dit « mkdir …: file exists » ? Alors Kopia a /mnt/user en entier, et ce partage n'y est qu'un lien. Ajoute un chemin pour chaque partage comme en b) et récupère-le encore une fois.",
   "kback.e_nothing": "Il n'y a rien sur le serveur alors que Kopia a terminé ? Alors le chemin de b) manque probablement, et les fichiers ne sont que dans le conteneur. Ajoute le chemin et récupère-les encore une fois.",
   "kback.e_no_data": "Kopia dit « no snapshots contain data » ? Alors il ne connaît pas cette source. Compare la commande avec ta ligne de d).",
   "kback.e_no_entry": "Kopia dit « entry not found » ? Alors le partage était probablement sur plusieurs pools. Mets le nom du pool devant, par exemple /cache/{dir} au lieu du premier /{dir}."

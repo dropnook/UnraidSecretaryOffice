@@ -554,6 +554,7 @@
   "kback.e_wait": "Wait until Kopia says «Restored». Then look whether it's really on the server:",
   "kback.e_there": "«server» must be there, and «apps» and «vms» if you had apps and VMs.",
   "kback.e_not_empty": "Does Kopia say «non-empty directory already exists»? Then something is already in that folder, and the command stopped. First look what it is. If it's from an attempt that broke off, give the folder another name and run the command again.",
+  "kback.e_exists": "Does Kopia say «mkdir …: file exists»? Then Kopia has /mnt/user as a whole, and that share is only a link there. Add a path for each share as in b) and fetch it again.",
   "kback.e_nothing": "Is nothing on the server although Kopia has finished? Then the path from b) is probably missing, and the files are only in the container. Add the path and fetch them again.",
   "kback.e_no_data": "Does Kopia say «no snapshots contain data»? Then it doesn't know that source. Compare the command with your line from d).",
   "kback.e_no_entry": "Does Kopia say «entry not found»? Then the share was probably on several pools. Put the pool's name in front, for example /cache/{dir} instead of the first /{dir}."

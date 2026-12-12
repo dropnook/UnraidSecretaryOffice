@@ -660,6 +660,9 @@ function testNewServerTried(): void
         check("tried ($lang): Kopia's own words for a source and for a folder that isn't there", str_contains($w['ob.no_data'], 'no snapshots contain data') && str_contains($w['ob.no_data'], 'entry not found') && str_contains($o['kback.e_no_data'], 'no snapshots contain data') && str_contains($o['kback.e_no_entry'], 'entry not found')
             && in_array('> ' . $fill($o['kback.e_no_entry'], ['dir' => 'backup']), $s['new']['move'], true) && in_array('> ' . $o['kback.e_no_data'], $s['new']['move'], true)
             && array_filter([$s['new']['apps']['own'], $s['new']['shares']['one'], $s['new']['shares']['big'], $s['new']['kopia']], fn ($l) => !in_array('> ' . $w['ob.no_data'], $l, true)) === []);
+        // the tester of 1.99.8: /mnt/user mapped whole, a cache-only share only a link there - Kopia's «mkdir …: file exists»
+        check("tried ($lang): Kopia's «file exists» for a share that is only a link under /mnt/user is folded beside the fetch",
+            str_contains($o['kback.e_exists'], 'file exists') && str_contains($o['kback.e_exists'], '/mnt/user') && in_array('> ' . $o['kback.e_exists'], $s['new']['move'], true));
         check("tried ($lang): the placeholder for a folder is the one its sentence names", str_contains($w['ob.share_part'], $w['ob.ph_folder']) && substr_count($txt(preg_grep('/^\$/', $s['new']['shares']['one'])), $w['ob.ph_folder']) === 2);
     }
     $guide = (string) file_get_contents(OFFICE_DIR . '/docs/GUIDE.md');
