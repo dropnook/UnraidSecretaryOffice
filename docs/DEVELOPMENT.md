@@ -351,7 +351,9 @@ active, `backup/` is left alone.
 * **Tests:** on an Unraid host, `php tests/run.php` in a copy of the clone — must end with 0 failed. Parts `logic`,
   `strings`, `hardening`, or single tests by name (`php tests/run.php testStrings`). They use the clone's `data/` and
   `public/`, a RAM folder of their own and stand-ins for zfs, docker, ssh and Kopia — never the plugin's data folder,
-  never the live agent. PHP syntax with `php -l`, shell with `bash -n`; JS syntax goes through `osascript -l JavaScript`
+  never the live agent. Several tests run side by side in as many worker processes as the host has CPUs (`--jobs N`;
+  `--jobs 1`: one process, test after test, as before): each worker its own temp folder (TMPDIR) and data folder, the
+  longest tests first, one sum; a test that must not share the host goes into `TESTS_ALONE` (with why). PHP syntax with `php -l`, shell with `bash -n`; JS syntax goes through `osascript -l JavaScript`
   (CLAUDE.md, «Checklist for a change») — Node is needed only for the browser tools below.
 * **PHPStan:** `bash tools/phpstan.sh` on the Mac (bash, curl, php 8.4; ≈ 1 min, then seconds from its cache; not on an
   Unraid host — its PHP lacks the phar and tokenizer extensions) — static analysis of
@@ -834,6 +836,9 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   the fetch checks the whole budget (`jackLiveRoom()`, the run's `fetchLive()`). The joint run keeps making room for the
   whole budget (the reserve needs pool room too). A fetched film counts on his list until the next real run keeps it (it
   plays, or the plan wants it — inside the run's share then) or gives it back: the reserve never fills for good.
+  With reconstruct write when his fetch began (⟦Tunable (md_write_method)⟧ 1, `jackLiveTurbo()`; «auto» is read/modify/write) the live fetch's sleep
+  also puts to sleep the data disks that were asleep when his fetch began and woke since (`jackLiveSleepStart()`, `woke`), with the
+  same checks; one awake before the fetch is never touched.
   **After the run, the disks back to sleep** (`run_sleep`, on unless a real false; 1.97.4): after a real run (exit 0, result
   ok) that moved something, the disks it read from or wrote to (the run's result `array`) and parity go through
   `jackLiveSleep()` with every guard of the live sleep, plus a live fetch at work or starting (`jackRunSleep()`); his own run
@@ -1347,6 +1352,18 @@ the last 60 history lines only for a source the file has none for. **The file
   disks.ini value counts +1 °C per started 10 minutes (≤ +3, `fanboyPollAllowance()`) in the zone logic, the measuring's
   «too warm» and the watch. IPMI thresholds and NVIDIA temperatures stay out (the owner, 2026-11-15: until a user asks).
   Tests: tests/fanboy-r6-tests.php.
+  **Run-on and USB** (2026-12-11, the owner, corrected twice the same day): per zone `runon` minutes (0 off, the default;
+  1–`FANBOY_RUNON_MAX` 20; zones_save reads it strictly, the control takes only 1–20, an older store none = off). It slows
+  nothing down: Langsam/Schnell as before until a fan that may stand (`off_ok` in effect, a CPU cooler too) would stop by the
+  settings (its zone at 0, a CPU cooler by its own rule); then it keeps turning at its level of the round before (at least its floor) for N minutes, then stops
+  (`fanboyRunonFan()`, the fan's `runon_at`, memory only — carried over a zones save, ended by a new control). A rise ends
+  it at once; a curve starting above 0 or a fan with a floor: never one. The status says `runon` / `runon_left` per zone.
+  The page: a box «Nachlauf» and its minutes under «Wie er reagiert», only where a fan of the zone may stand
+  (`zoneMayStand()`, `runonPart()`, `RUNON_MAX` = the agent's), the line under the buttons while ticked.
+  A disk on USB (`fanboyDevUsb()`: `/sys/block/<dev>/device` resolving through a
+  `usbN` segment — never a name or Unraid's `transport`) carries `usb` on the disk and the source; the page marks it
+  «USB» with «probably an external USB disk» (zone chips, sensors, the line for heat sources in no zone, the take-over
+  dialog). Tests: tests/fanboy-runon-tests.php.
   **Round 7** (the owner's Z890, it87): a fixed full that reads back «full on» (enable 0) obeys (`fanboyObeys()`, every
   read-back); outputs left on a fixed value someone left: «nobody steers» (who `nobody`, why `fixed`); a controller only by
   its own program and only while its plugin is installed (`fanboyProgram()`). **Round 8:** the test holds full for

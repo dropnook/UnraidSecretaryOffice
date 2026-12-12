@@ -115,6 +115,59 @@ function fanboyDownProfile(string $kind, string $react): array
     $p = FANBOY_DOWN_PROFILES[$kind] ?? FANBOY_DOWN_PROFILES['other'];
     return $p[in_array($react, FANBOY_REACTS, true) ? $react : 'balanced'];
 }
+/*
+ * The run-on («Nachlauf», 2026-12-11, the owner — a user's idea, corrected twice the same day): per zone `runon`, minutes
+ * 1–FANBOY_RUNON_MAX, 0 = off (the default; a zone stored without it is off). It slows nothing down: Langsam/Schnell work
+ * exactly as before until the moment a fan would stop by the settings — ONE rule for every fan that may stand (`off_ok`
+ * in effect): its zone at 0, or for a CPU cooler its own rule by the CPU (fanboyCpuStand()). Only then, instead of stopping, the fan keeps
+ * turning at the level it had the round before — at least its floor, so it really turns — for N minutes, then it stops
+ * as before. A curve starting above 0 or a fan with a floor never stops: no run-on. A heat source asking for more meanwhile
+ * (the fan would turn again by the curve) ends it at once — normal control; a later stop starts a new one. A disk of
+ * unknown temperature lets no fan stand (FANBOY_UNKNOWN_HOLD): no run-on then. Alarms, the net and the guard act after it
+ * as before. It lives only in this control's memory (the fan's `runon_at`, never on file): whatever starts the control
+ * anew (the agent stopped, an update, a boot) ends it — the new control starts on the curve as before. An agent restarting
+ * in place doesn't touch the control (its own session), so neither the run-on; a zones save keeps it (fanboyControlReload()).
+ */
+const FANBOY_RUNON_MAX = 20;            // minutes at most (the page's select 1 … RUNON_MAX in desk.js — a test compares)
+
+/** A stored zone's run-on in minutes: exactly an integer 1–FANBOY_RUNON_MAX, anything else (none, older, out of shape) 0 = off */
+function fanboyRunonMinutes(array $zone): int
+{
+    $m = $zone['runon'] ?? null;
+    return is_int($m) && $m >= 1 && $m <= FANBOY_RUNON_MAX ? $m : 0;
+}
+
+/**
+ * A fan that would stand now by the settings: its percentage this round with the run-on — 0 (stands as before) or the
+ * level its own zone gave it the round before (`own_pct`: never what the net or an alarm lifted it to — 2026-12-12, the
+ * review: a fan standing by its curve while an alarm held it at 100 % started a run-on at 100 %), at least its floor,
+ * while its zone's minutes run. Keeps `runon_at` {since (the rounds' clock), pct, over} on the fan — `over` until it
+ * would turn again, so an ended run-on never starts anew at the same stop; a fan already standing by its own zone (or the
+ * first round) starts none.
+ */
+function fanboyRunonFan(array &$f, int $minutes, float $now): float
+{
+    $ro = $f['runon_at'] ?? null;
+    if ($minutes <= 0) {
+        $f['runon_at'] = null;
+        return 0.0;
+    }
+    if ($ro === null) {
+        $was = $f['own_pct'] ?? null;       // its own zone's level the round before (not the net's, not an alarm's)
+        if (!is_int($was) || $was <= 0) {
+            return 0.0;
+        }
+        $ro = $f['runon_at'] = ['since' => $now, 'pct' => (float) max($was, (int) $f['floor']), 'over' => false];
+    }
+    if ($ro['over']) {
+        return 0.0;
+    }
+    if ($now - $ro['since'] >= 60.0 * $minutes) {
+        $f['runon_at']['over'] = true;
+        return 0.0;
+    }
+    return $ro['pct'];
+}
 const FANBOY_DISK_KINDS = ['disk', 'ssd'];                      // sources from Unraid's disks.ini (never asked, never woken)
 const FANBOY_ROLES_BIOS = ['cpu', 'pump', 'unknown'];           // stay with the BIOS: never written again (a CPU cooler only with the owner's opt-in, below)
 const FANBOY_ROLES_OURS = ['case', 'disks', 'ram', 'nvme', 'other'];
@@ -667,7 +720,9 @@ function fanboySources(array $scan): array
                   'c' => $d['temp'], 'asleep' => $d['asleep']]
             // round 13b: a disk outside array and pools (devs.ini) — its own group on the page, the Unassigned Devices
             // plugin's name for it (or none: the page says «not assigned · size»), in use without a temperature
-            + (($d['type'] ?? '') === 'unassigned' ? ['group' => 'unassigned', 'name' => $d['label'] ?? null, 'size' => $d['size'] ?? 0, 'in_use' => $d['in_use'] ?? false] : []);
+            + (($d['type'] ?? '') === 'unassigned' ? ['group' => 'unassigned', 'name' => $d['label'] ?? null, 'size' => $d['size'] ?? 0, 'in_use' => $d['in_use'] ?? false] : [])
+            // 2026-12-11: attached over USB (fanboyDevUsb()) — still a heat source, the page says it is probably an external disk
+            + (($d['usb'] ?? false) === true ? ['usb' => true] : []);
     }
     foreach ($scan['chips'] ?? [] as $c) {
         if ($c['kind'] === 'disk') {
@@ -741,6 +796,9 @@ function fanboyControlNew(array $settings, string $boardKey, array $owner): arra
                 'foreign_seen' => null,
                 // round 12: standing on purpose — since when (wall clock), a CPU cooler's cool time and «ab» (°C)
                 'standing' => false, 'stand_since' => null, 'cool_since' => null, 'stand_at' => null,
+                // 2026-12-11: its run-on before a stop — {since, pct, over} (in memory only, fanboyRunonFan()) and its level by
+                // its own zone alone, before the net or an alarm (2026-12-12)
+                'runon_at' => null, 'own_pct' => null,
             ];
             $ids[] = $id;
         }
@@ -758,6 +816,8 @@ function fanboyControlNew(array $settings, string $boardKey, array $owner): arra
                 'by_kind' => [], 'leader' => null,
                 'cur' => null, 'hold_t' => null, 'warmest' => null, 'level' => null, 'state' => [], 'unknown_since' => null,
                 'react' => in_array($z['react'] ?? null, FANBOY_REACTS, true) ? $z['react'] : 'balanced', 'below_since' => null,
+                // 2026-12-11: the run-on before a stop — minutes (0 off), the seconds left of one going (the fans hold it)
+                'runon' => fanboyRunonMinutes($z), 'runon_left' => null,
             ];
         }
     }
@@ -1377,15 +1437,26 @@ function fanboyZoneRound(array &$c, string $zid, float $now, array &$reasons): v
         if ($f['off_ok'] && $f['cpu']) {
             // round 12: a CPU cooler that may stand — by the CPU itself, read every round, never by the curve's way down
             // (2026-11-22: never while a disk of its zone is of unknown temperature — as every fan below)
-            $pct = !$unknown && fanboyCpuStand($c, $z, $id, $now, isset($c['full_since'][$zid])) ? 0.0 : max($pct, (float) $f['floor']);
+            // (2026-12-11: the run-on as for every fan — it would stop now: its last level for the zone's minutes first)
+            if (!$unknown && fanboyCpuStand($c, $z, $id, $now, isset($c['full_since'][$zid]))) {
+                $pct = fanboyRunonFan($c['fans'][$id], $z['runon'] ?? 0, $now);
+            } else {
+                $pct = max($pct, (float) $f['floor']);
+                $c['fans'][$id]['runon_at'] = null;
+            }
         } elseif ($pct < 0.5 && $f['off_ok'] && !$unknown) {
-            $pct = 0.0;
+            // 2026-12-11: it would stop now — with a run-on it keeps turning at its last level for the zone's minutes first
+            $pct = fanboyRunonFan($c['fans'][$id], $z['runon'] ?? 0, $now);
         } else {
             $pct = max($pct, (float) $f['floor']);
+            $c['fans'][$id]['runon_at'] = null;         // turning by the curve: a run-on ends (a rise), none to keep
         }
         // round 12: standing on purpose since when (the page says it)
         $c['fans'][$id]['stand_since'] = $pct === 0.0 ? ($c['fans'][$id]['stand_since'] ?? time()) : null;
         $c['fans'][$id]['pct'] = (int) round($pct);
+        // 2026-12-12 (review): its level by its own zone alone — before the net or an alarm lift `pct` (after this round);
+        // the run-on starts only from this (fanboyRunonFan())
+        $c['fans'][$id]['own_pct'] = $c['fans'][$id]['pct'];
         // it stands though it should turn: every one of its tach inputs counted (one fan of two on a hub too). The clock runs
         // ACROSS kicks (2026-11-15: a floor under the start value kicked a blocked fan for ever, each kick resetting the
         // clock — no alarm); it stops only when the fan turns, and then the kicks are counted from nought again
@@ -1401,6 +1472,15 @@ function fanboyZoneRound(array &$c, string $zid, float $now, array &$reasons): v
             $c['full_since'][$zid] = $now;
         }
     }
+    // 2026-12-11: the seconds left of a run-on going on in this zone (the status; null: none)
+    $left = null;
+    foreach ($z['fans'] as $id) {
+        $ro = $c['fans'][$id]['runon_at'] ?? null;
+        if ($c['fans'][$id]['taken'] && is_array($ro) && !$ro['over']) {
+            $left = max($left ?? 0, (int) ceil(60.0 * ($z['runon'] ?? 0) - ($now - $ro['since'])));
+        }
+    }
+    $c['zones'][$zid]['runon_left'] = $left;
 }
 
 const FANBOY_HUB_MARGIN = 10;           // round 14: several fans on one connector, not the same model — the floor and start this much higher
@@ -2044,6 +2124,8 @@ function fanboyStatus(array $c, ?string $exitWhy = null): array
         $zones[] = ['id' => $z['id'], 'name' => $z['name'], 'unit' => $z['unit'], 'level' => $z['cur'] === null ? null : round($z['cur'], 1),
             'full' => isset($c['full_since'][$z['id']]),         // round 4: this zone at 100 % for an alarm
             'react' => $z['react'], 'down' => fanboyDownProfile($z['warmest']['kind'] ?? ($z['sources'][0]['kind'] ?? 'disk'), $z['react']),
+            // 2026-12-11: the run-on's minutes (0 off) and, while one goes on before a stop, its seconds left (null: none)
+            'runon' => $z['runon'] ?? 0, 'runon_left' => $z['runon_left'] ?? null,
             'warmest' => $z['warmest'], 'asleep' => count(array_filter($z['state'], fn ($s) => $s === 'asleep')),
             'in_use' => array_keys(array_filter($z['state'], fn ($s) => $s === 'in_use')),        // round 13b: in use, temperature unknown
             // 2026-11-22: its disks whose temperature nobody knows now (how many), and until when it keeps its level for them (monotonic; null: as long as it lasts, or none)
@@ -2566,7 +2648,7 @@ function fanboyControlReload(array &$c, array $settings, string $key, array $own
             continue;               // not held now: taken by the next round as at a start
         }
         foreach (['device', 'address_now', 'hwmon', 'auto', 'taken', 'value', 'changed', 'pct', 'kick_until', 'kicks', 'rpm', 'rpms', 'zero_since',
-                  'standing', 'stand_since', 'cool_since', 'stand_at', 'refused', 'trim', 'drift_since', 'cpu_hist', 'foreign_seen'] as $k) {
+                  'standing', 'stand_since', 'cool_since', 'stand_at', 'refused', 'trim', 'drift_since', 'cpu_hist', 'foreign_seen', 'runon_at', 'own_pct'] as $k) {
             if (array_key_exists($k, $f)) {
                 $new['fans'][$id][$k] = $f[$k];
             }
@@ -2578,7 +2660,7 @@ function fanboyControlReload(array &$c, array $settings, string $key, array $own
         if ($o === null || $o['unit'] !== $z['unit']) {
             continue;
         }
-        foreach (['cur', 'hold_t', 'hold_src', 'hold_pos', 'below_since', 'hot_since', 'warmest', 'leader', 'by_kind', 'state', 'unknown_since'] as $k) {
+        foreach (['cur', 'hold_t', 'hold_src', 'hold_pos', 'below_since', 'hot_since', 'warmest', 'leader', 'by_kind', 'state', 'unknown_since', 'runon_left'] as $k) {
             if (array_key_exists($k, $o)) {
                 $new['zones'][$zid][$k] = $o[$k];
             }

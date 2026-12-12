@@ -257,7 +257,8 @@ He looks after helmi1987's MediaCache for Emby, Jellyfin and Plex, several serve
     release onto the flash. The player then reads the pool copy and no longer the array – the disks can sleep; it plays
     on without a break. Without it the playback reads the array to its end, and until then the disks can't sleep.
   - *Afterwards put the disk and parity to sleep* (under the switch, on by default): once everything is fetched and the
-    playback reads the pool, he spins down the disks he read from and parity, as Unraid's spin-down button does – only
+    playback reads the pool, he spins down the disks he read from and parity (with *reconstruct write* also the other data
+    disks his fetch woke), as Unraid's spin-down button does – only
     when they stayed still for 30 seconds in a row (he waits up to 3 minutes for that), no file on them is open, no other playback reads them, nothing else runs (a
     backup, a run, the mover, a parity check) and their spin-down delay isn't *Never*. His list says what he did.
   - Before the download he checks the flash's free space. *Remove gdb from the flash* takes it off again while the
@@ -488,6 +489,12 @@ His fans' biggest fan: he steers the fans on the mainboard's fan connectors by w
   *Count again* undoes it, and so does putting it into a zone and saving the zones.
 - **How he reacts:** *React slowly* (up a little every 2 s, down only once it is 3 °C cooler and after 30 s) or *React
   quickly* (up at once, down soon).
+- **Run-on** (per zone, off by default, 1–20 minutes; offered only where a fan of the zone may stand): it slows nothing
+  down. When a fan would stop by your settings, it keeps turning at the level it had just before (at least its lowest
+  steady speed) for that many minutes, then stops. A heat source asking for more meanwhile: normal control at once.
+  Restarting his steering (stopping or updating the office, a reboot) ends a run-on.
+- **Disks on USB** stay heat sources he offers, marked *USB*: probably an external USB disk (found by the port the disk
+  hangs on, never by its name).
 - **Take over** hands the fans to him. The CPU cooler and pumps stay with the BIOS, unless you give him the cooler at
   your own risk.
 - Too warm during a test or the measuring: everything goes back at once. *Start anyway* (a tick) runs the next step

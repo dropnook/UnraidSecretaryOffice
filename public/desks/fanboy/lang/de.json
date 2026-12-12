@@ -1408,5 +1408,12 @@
   "errors.fanboy_aside_gone": "{source} ist gerade nicht auf diesem Server.",
   "errors.fanboy_aside_in_zone": "{source} ist inzwischen eine Wärmequelle von {zones} — schau nochmals und bestätige, dass sie dort herauskommt.",
   "errors.fanboy_aside_last": "{source} ist die einzige Wärmequelle von «{zone}» — nimm zuerst eine andere in diese Zone auf.",
-  "errors.fanboy_aside_max": "Höchstens {max} Wärmequellen lassen sich nicht beachten."
+  "errors.fanboy_aside_max": "Höchstens {max} Wärmequellen lassen sich nicht beachten.",
+  "react.runon": "Nachlauf",
+  "react.runon_tip": "Würden die Lüfter dieser Zone stehen bleiben, drehen sie noch so viele Minuten weiter. Gilt erst mit «Zonen speichern».",
+  "react.runon_minutes": {"one": "{n} Minute", "other": "{n} Minuten"},
+  "react.runon_line": {"one": "Nachlauf: Würden die Lüfter stehen bleiben, drehen sie noch {n} Minute weiter und bleiben erst dann stehen. Verlangt eine Wärmequelle vorher wieder mehr, regelt Fanboy sofort normal.", "other": "Nachlauf: Würden die Lüfter stehen bleiben, drehen sie noch {n} Minuten weiter und bleiben erst dann stehen. Verlangt eine Wärmequelle vorher wieder mehr, regelt Fanboy sofort normal."},
+  "src.usb": "USB",
+  "src.usb_title": "Hängt über USB am Server — vermutlich eine externe USB-Festplatte oder ein anderes USB-Gerät.",
+  "zones.uncovered_usb": {"one": "{list} hängt über USB am Server — vermutlich eine externe USB-Festplatte.", "other": "{list} hängen über USB am Server — vermutlich externe USB-Festplatten."}
 }

@@ -373,7 +373,7 @@
   "setup.live_switch": "Switch the running playback in Unraid (loads the helper program gdb, {size}, onto the flash)",
   "setup.live_switch_hint": "The array disk can sleep afterwards.",
   "setup.live_sleep": "Afterwards put the disk and parity to sleep",
-  "setup.live_sleep_hint": "As soon as nothing else needs them — like the spin-down button in Unraid.",
+  "setup.live_sleep_hint": "As soon as nothing else needs them — like the spin-down button in Unraid. With ⟦reconstruct write⟧ also the other data disks the fetch woke.",
   "setup.live_reserve": "Room in the budget for playback (%)",
   "setup.live_reserve_size": "{pct} % · {size}",
   "setup.live_reserve_hint": "This much of the budget every run leaves free, scheduled or started by hand, for films that are playing.",

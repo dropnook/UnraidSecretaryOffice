@@ -2021,8 +2021,16 @@ function fanboyZonesCheck(mixed $zones, array $scan, array $settings): array
         if (!in_array($react, FANBOY_REACTS, true)) {
             throw new Problem('fanboy_bad_zones', ['field' => 'react']);
         }
+        // 2026-12-11: the run-on («Nachlauf») in minutes — exactly an integer 0–FANBOY_RUNON_MAX; anything else refused,
+        // never taken as «off». Absent (an older page, not reloaded after the update): what this zone has stored
+        // (2026-12-12, the review: a missing key never turns a setting off), a new zone 0
+        $stored = array_values(array_filter(is_array($settings['zones'] ?? null) ? $settings['zones'] : [], fn ($x) => is_array($x) && ($x['id'] ?? null) === $z['id']));
+        $runon = array_key_exists('runon', $z) ? $z['runon'] : ($stored ? fanboyRunonMinutes($stored[0]) : 0);
+        if (!is_int($runon) || $runon < 0 || $runon > FANBOY_RUNON_MAX) {
+            throw new Problem('fanboy_bad_zones', ['field' => 'runon']);
+        }
         $out[$z['id']] = ['id' => $z['id'], 'name' => $name, 'fans' => $z['fans'], 'sources' => array_values($sources),
-            'target' => $target, 'unit' => $unit, 'low' => null, 'high' => null, 'react' => $react,
+            'target' => $target, 'unit' => $unit, 'low' => null, 'high' => null, 'react' => $react, 'runon' => $runon,
             'kinds' => new stdClass(), 'curves' => $curves ?: new stdClass()];
     }
     return array_values($out);
@@ -2228,7 +2236,8 @@ function fanboyUncovered(array $scan, ?array $settings): array
         // (2026-11-27: a drive's further sensor and one set aside are no heat sources the net watches — fanboyDriveMain(),
         // fanboyAsideIds())
         if (!isset($in[$src['id']]) && in_array($src['kind'], FANBOY_NET_KINDS, true) && empty($src['further']) && !isset($aside[$src['id']])) {
-            $out[] = ['kind' => $src['kind'], 'id' => $src['id'], 'name' => $names[$src['id']] ?? $src['id'], 'c' => $src['c'], 'asleep' => $src['asleep']];
+            $out[] = ['kind' => $src['kind'], 'id' => $src['id'], 'name' => $names[$src['id']] ?? $src['id'], 'c' => $src['c'], 'asleep' => $src['asleep']]
+                + (($src['usb'] ?? false) === true ? ['usb' => true] : []);         // 2026-12-11: probably an external USB disk
         }
     }
     return $out;

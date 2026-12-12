@@ -1176,7 +1176,7 @@ function sensorRows() {
     out.push({ id: sid, name: sid ? srcLabel(s) : x.label || T('sensors.row', { n: x.n }), label: x.label, chip: c, kind: c.kind, c: x.c,
       key: `${c.address}:${x.n}`, feature: `temp${x.n}`, further: s.further === true, main: main ? srcLabel(main) : '', aside: !!sid && aside.has(sid) });
   }));
-  (S().disks || []).forEach((d) => out.push({ id: d.name, name: srcLabel({ kind: 'disk', id: d.name }), chip: null, kind: 'disk', c: d.temp, asleep: d.asleep, in_use: d.in_use === true, key: `disk:${d.name}`, disk: d.name,
+  (S().disks || []).forEach((d) => out.push({ id: d.name, name: srcLabel({ kind: 'disk', id: d.name }), chip: null, kind: 'disk', c: d.temp, asleep: d.asleep, in_use: d.in_use === true, usb: d.usb === true, key: `disk:${d.name}`, disk: d.name,
     rot: d.rotational !== false, warn: num(d.warn), crit: num(d.crit), aside: aside.has(d.name) }));
   out.forEach((x) => { x.zones = x.id ? (setup().zones || []).filter((z) => (z.sources || []).some((y) => y.id === x.id)) : []; });
   return out;
@@ -1204,6 +1204,7 @@ function sensorRow(x, place) {
   const n = x.chip ? nameOf(x.chip, x.feature) : null;
   if (n && n.label) meta.appendChild(chipOfText('quiet', `«${n.label}»`, T('hints.names')));
   if (n && n.ignore) meta.appendChild(chipOfText('quiet', T('hints.names_hidden'), T('hints.names')));
+  if (x.usb) meta.appendChild(chipOfText('quiet', T('src.usb'), T('src.usb_title')));        // 2026-12-11: probably an external USB disk
   if (x.in_use) meta.appendChild(chipOfText('warn', T('src.in_use'), T('src.in_use_title')));
   else if (x.asleep) meta.appendChild(chipOfText('quiet', T('sensors.asleep'), T('sensors.asleep_title')));
   else if (x.c === null || x.c === undefined) meta.appendChild(chipOfText('quiet', T('sensors.no_value'), T('sensors.no_value_title')));
@@ -3996,7 +3997,7 @@ function zoneHold(z) {
 const NET_KINDS = ['disk', 'ssd', 'nvme'];
 function uncoveredNow(zones) {
   const all = setup().sources || [];
-  if (!zdraft || !zones) return (setup().uncovered || []).map((u) => all.find((x) => x.id === u.id) || { id: u.id, kind: u.kind, label: u.name, c: u.c, asleep: u.asleep });
+  if (!zdraft || !zones) return (setup().uncovered || []).map((u) => all.find((x) => x.id === u.id) || { id: u.id, kind: u.kind, label: u.name, c: u.c, asleep: u.asleep, usb: u.usb === true });
   const inZones = new Set(zones.flatMap((z) => (z.sources || []).map((x) => x.id)));
   const aside = asideIds();
   return all.filter((x) => NET_KINDS.includes(x.kind) && !inZones.has(x.id) && x.further !== true && !aside.has(x.id));      // (never a drive's further sensor, never one set aside)
@@ -4013,6 +4014,9 @@ function uncoveredBox(loose, ...more) {
   text.dataset.nums = JSON.stringify([...loose.filter((x) => num(x.c) !== null).map((x) => ({ v: Math.round(x.c), from: ['setup', 'sources', `=${x.id}`, 'c'], via: 'round' })),
     ...(pct === null ? [] : [{ v: pct, from: ['setup', 'times', 'net', 'warm_pct'] }])]);
   p.appendChild(text);
+  // 2026-12-11: a new one on USB — still offered, but said: probably an external USB disk
+  const usb = usbSay(loose);
+  if (usb) p.appendChild(el('p', 'fb-uncovered-usb', usb));
   const acts = more.filter(Boolean);
   if (acts.length) p.appendChild(bar(...acts));
   return p;
@@ -4039,6 +4043,7 @@ function cleanZone(z) {
   });
   if (Object.keys(curves2).length) out.curves = curves2;
   out.react = z.react === 'quick' ? 'quick' : 'balanced';
+  out.runon = runonOf(z);
   return out;
 }
 /**
@@ -4301,7 +4306,8 @@ function zoneSources(z, i) {
     }
     list.forEach((s) => {
       const on = inZone.has(s.id);
-      const b2 = el('button', 'fb-src' + (on ? ' on' : ''), [label(s), srcReads(s)].filter(Boolean).join(' · '));
+      // 2026-12-11: a disk on USB says so — «USB» on it, the hint in its title
+      const b2 = el('button', 'fb-src' + (on ? ' on' : ''), [label(s), s.usb === true ? T('src.usb') : '', srcReads(s)].filter(Boolean).join(' · '));
       b2.type = 'button';
       b2.setAttribute('aria-pressed', on ? 'true' : 'false');
       b2.dataset.own = '1';
@@ -4309,6 +4315,7 @@ function zoneSources(z, i) {
       // 2026-11-22: AMD's two CPU values told apart (k10temp)
       if (s.chip === 'k10temp' && ['Tctl', 'Tdie'].includes(s.label)) b2.title += ` — ${T(s.label === 'Tctl' ? 'src.tctl' : 'src.tdie')}`;
       if (s.further === true) b2.title += ` — ${T('sensors.further_title')}`;      // 2026-11-27: a drive's further sensor
+      if (s.usb === true) b2.title += ` — ${T('src.usb_title')}`;                   // 2026-12-11: probably an external USB disk
       if (aside.has(s.id)) { b2.classList.add('fb-src-aside'); b2.title += ` — ${T('zones.src_aside_tip')}`; }      // … one set aside
       b2.onclick = () => changeZones((all) => {
         const has2 = all[i].sources.some((x) => x.id === s.id);
@@ -4397,13 +4404,77 @@ function reactPart(z, i) {
     seg.appendChild(b);
   });
   box.appendChild(seg);
+  // the run-on only where a fan of the zone may stand (the owner: else they keep turning anyway — no box at all)
+  const stands = zoneMayStand(z);
+  if (stands) box.appendChild(runonPart(z, i));
   // one line per way: kinds with the same profile share it («NVMe, RAM: …»)
   const ways = new Map();
   zoneKinds(z).forEach((k) => { const w = downWords(k, cur); ways.set(w, [...(ways.get(w) || []), T(`kind.${k}`)]); });
   ways.forEach((names, w) => box.appendChild(el('p', 'fb-hint-text', `${names.join(', ')}: ${w}`)));
+  // 2026-12-11: the run-on said under them while ticked, with its minutes
+  const ro = stands ? runonLine(z) : '';
+  if (ro) box.appendChild(el('p', 'fb-hint-text fb-runon-line', ro));
   // how often he looks, under the reaction it belongs to (2026-11-22, the owner: it hung in the air below the panel)
   box.appendChild(el('p', 'fb-hint-text', howOften()));
   return box;
+}
+/**
+ * The run-on («Nachlauf», 2026-12-11, the owner): per zone, off by default; ticked, a fan that would stop keeps turning at
+ * its last level that many minutes first (agent: fanboyRunonFan()). Stored `runon` minutes, 0 off. Only where a fan of
+ * the zone may stand (zoneMayStand()) — fans with a floor or a curve starting above 0 keep turning anyway.
+ */
+const RUNON_DEFAULT = 5;        // the minutes when ticked
+const RUNON_MAX = 20;           // the agent's FANBOY_RUNON_MAX (a test compares)
+/** A zone's run-on in minutes as the agent takes it (fanboyRunonMinutes()): a whole number 1 … RUNON_MAX, else 0 (off) */
+function runonOf(z) {
+  const m = z ? z.runon : null;
+  return Number.isInteger(m) && m >= 1 && m <= RUNON_MAX ? m : 0;
+}
+/**
+ * May a fan of this zone stand (the run-on acts only then — every fan, a CPU cooler too)? As the agent says it
+ * (`may_stand`) — or, its «darf stehen» changed on this page and not saved yet, the box with nothing against it (standWhy())
+ */
+function zoneMayStand(z) {
+  return (z.fans || []).some((id) => {
+    const s = setupFan(id);
+    if (!s) return false;
+    const d = zfans ? zfans[id] : null;
+    return d && d.off_ok !== undefined ? d.off_ok === true && standWhy(zfanNow(s)) === '' : s.may_stand === true;
+  });
+}
+/** The line under the buttons while ticked — '' when off */
+function runonLine(z) {
+  const n = runonOf(z);
+  return n ? T('react.runon_line', { n }) : '';
+}
+/** The box «Nachlauf» and, ticked, its minutes (a change goes into the zones' draft, kept with «Save zones») */
+function runonPart(z, i) {
+  const row = el('div', 'fb-runon');
+  const cur = runonOf(z);
+  const l = el('label', 'fb-check');
+  const c = el('input');
+  c.type = 'checkbox';
+  c.dataset.own = '1';
+  c.checked = cur > 0;
+  c.onchange = () => changeZones((all) => { all[i].runon = c.checked ? RUNON_DEFAULT : 0; });
+  l.append(c, el('span', '', T('react.runon')));
+  l.title = T('react.runon_tip');
+  row.appendChild(l);
+  if (cur > 0) {
+    const sel = inputEl('select');
+    for (let n = 1; n <= RUNON_MAX; n++) sel.appendChild(new Option(T('react.runon_minutes', { n }), String(n)));
+    sel.value = String(cur);
+    sel.title = T('react.runon_tip');
+    sel.setAttribute('aria-label', T('react.runon'));
+    sel.onchange = () => changeZones((all) => { all[i].runon = Number(sel.value); });
+    row.appendChild(sel);
+  }
+  return row;
+}
+/** «Disk 3 hängt über USB am Server — vermutlich eine externe USB-Festplatte» for the sources on USB in $list ('' none) */
+function usbSay(list) {
+  const usb = (list || []).filter((x) => x && x.usb === true);
+  return usb.length ? T('zones.uncovered_usb', { list: usb.map((x) => srcLabel(x)).join(', '), n: usb.length }) : '';
 }
 /** «He looks every 2 s; the disks' temperatures as fresh as Unraid polls them» (+ a slow poll said) */
 function howOften() {
@@ -4893,7 +4964,8 @@ function takeStep() {
     const sure = loose.length && standing.length;
     Office.dialog({
       title: T('take.confirm_title'),
-      body: sure ? T('take.uncovered_confirm', { sources: loose.map((x) => srcLabel(x)).join(', '), fans: standing.map((f) => fanSay(f.id)).join(', ') }) : T('take.confirm', { n: (su.zones || []).length }),
+      body: sure ? [T('take.uncovered_confirm', { sources: loose.map((x) => srcLabel(x)).join(', '), fans: standing.map((f) => fanSay(f.id)).join(', ') }), usbSay(loose)].filter(Boolean).join(' ')
+        : T('take.confirm', { n: (su.zones || []).length }),
       buttons: [{ text: t('common.cancel') }, { text: T(sure ? 'take.uncovered_go' : 'take.go'), kind: '', act: async () => {
         // zone changes not saved yet: kept first — «Übernehmen» takes what the page shows (2026-11-24)
         if (zonesPending() && !(await zonesSave(b2))) return true;
