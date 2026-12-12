@@ -373,7 +373,7 @@
   "setup.live_switch": "Cambia la riproduzione in corso in Unraid (carica il programma ausiliario gdb, {size}, sull'unità flash)",
   "setup.live_switch_hint": "Il disco dell'array può poi dormire.",
   "setup.live_sleep": "Poi metti a dormire il disco e la parità",
-  "setup.live_sleep_hint": "Appena nient'altro ne ha bisogno — come il pulsante di spin-down in Unraid.",
+  "setup.live_sleep_hint": "Appena nient'altro ne ha bisogno — come il pulsante di spin-down in Unraid. Con ⟦reconstruct write⟧ anche gli altri dischi dati che il prelievo ha svegliato.",
   "setup.live_reserve": "Spazio nel budget per la riproduzione (%)",
   "setup.live_reserve_size": "{pct} % · {size}",
   "setup.live_reserve_hint": "Questa parte del budget la lascia libera ogni esecuzione, pianificata o avviata a mano, per i film in riproduzione.",

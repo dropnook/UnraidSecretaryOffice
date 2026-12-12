@@ -3656,6 +3656,9 @@ function testJackLive(): void
         [['result' => 'slept', 'disks' => ['disk5', 'parity']], ['disk5', 'parity']], [$r, $em]);
     [$r] = $tw(['var' => ['mdState' => 'STARTED', 'spindownDelay' => '15', 'md_write_method' => '0'], 'turbo' => true]);
     same('live sleep, turbo write when the fetch began, switched off since — the disks it woke go to sleep all the same', ['disk1', 'disk2', 'disk3', 'disk4'], $r['woke'] ?? null);
+    [$r, $em] = $tw(['turbo' => false]);
+    same('live sleep, read/modify/write when the fetch began, reconstruct write switched on since — its deletes woke nobody: unchanged, disks 1–4 left as they are',
+        [['result' => 'slept', 'disks' => ['disk5', 'parity']], ['disk5', 'parity']], [$r, $em]);
     [$r] = $tw(['var' => ['mdState' => 'STARTED', 'spindownDelay' => '15', 'md_write_method' => 'auto', 'md_write_method_default' => 'auto', 'md_write_method_status' => 'default'], 'turbo' => false]);
     same('live sleep, «Auto» (Unraid\'s default — its help: auto selects read/modify/write): not turbo — unchanged, the disks woken meanwhile left to Unraid\'s timer', [['disk5', 'parity'], null], [$r['disks'], $r['woke'] ?? null]);
     [$r, $em] = $tw(['start' => ['asleep' => null, 'turbo' => true]]);

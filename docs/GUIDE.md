@@ -250,7 +250,8 @@ He looks after helmi1987's MediaCache for Emby, Jellyfin and Plex, several serve
     release onto the flash. The player then reads the pool copy and no longer the array – the disks can sleep; it plays
     on without a break. Without it the playback reads the array to its end, and until then the disks can't sleep.
   - *Afterwards put the disk and parity to sleep* (under the switch, on by default): once everything is fetched and the
-    playback reads the pool, he spins down the disks he read from and parity, as Unraid's spin-down button does – only
+    playback reads the pool, he spins down the disks he read from and parity (with *reconstruct write* also the other data
+    disks his fetch woke), as Unraid's spin-down button does – only
     when they stayed still for 30 seconds in a row (he waits up to 3 minutes for that), no file on them is open, no other playback reads them, nothing else runs (a
     backup, a run, the mover, a parity check) and their spin-down delay isn't *Never*. His list says what he did.
   - Before the download he checks the flash's free space. *Remove gdb from the flash* takes it off again while the

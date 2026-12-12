@@ -373,7 +373,7 @@
   "setup.live_switch": "Basculer la lecture en cours dans Unraid (charge le programme auxiliaire gdb, {size}, sur la flash)",
   "setup.live_switch_hint": "Le disque de l'array peut ensuite dormir.",
   "setup.live_sleep": "Ensuite mettre le disque et la parité en veille",
-  "setup.live_sleep_hint": "Dès que rien d'autre n'en a besoin — comme le bouton de mise en veille dans Unraid.",
+  "setup.live_sleep_hint": "Dès que rien d'autre n'en a besoin — comme le bouton de mise en veille dans Unraid. Avec ⟦reconstruct write⟧, aussi les autres disques de données que la récupération a réveillés.",
   "setup.live_reserve": "Place dans le budget pour la lecture (%)",
   "setup.live_reserve_size": "{pct} % · {size}",
   "setup.live_reserve_hint": "Cette part du budget, chaque exécution la laisse libre, planifiée ou lancée à la main, pour les films en cours de lecture.",
