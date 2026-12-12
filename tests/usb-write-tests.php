@@ -2620,7 +2620,7 @@ function testUsbWriteClamped(): void
     same('usb write: ... a third file of 1601 beside two already noted: noted the night after its first copy too, and taken as it was from then on', [
         'ok', 'ok', ['far', 'third', 'win'], 'ok', true, ''],
         [$n8['result'], $n9['result'], array_column($rec($n9)['clamped']['files'] ?? [], 'path'), $n10['result'], str_contains($w->log, '3 file(s) with a time the disk can\'t hold'),
-         trim((string) preg_replace('/^\.f\.\.t\.{6} (far|win|third)$/m', '', $w->diff("Shares/Fotos/{$n10['state']}", 'maple/Fotos')))], $w->log);
+         trim((string) preg_replace('/^(\.f\.\.t\.{6} (far|win|third)|>f\+{9} skip\.tmp)$/m', '', $w->diff("Shares/Fotos/{$n10['state']}", 'maple/Fotos')))], $w->log);        // skip.tmp: left out by the rule above
     $w->close('usb write: times the disk can\'t hold');
 }
 
