@@ -676,7 +676,9 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   (`snapshot.bulk_delete` → atd → `job snapshot-bulk`; at most `SNAPSHOT_BULK_MAX`, one at a time, pieces of
   `SNAPSHOT_BULK_CHUNK`; ends at once when the array stops or she is let go; `data/snapshot/bulk.json`, her state's `bulk`,
   `snapshot.bulk_status` without a scan, `bulk_clear` puts the result away; «interrupted» = the file says running and
-  nobody holds `snapshot-bulk.lock`). **Her record says «deleting» before every destroy** and «kept» after one that failed
+  nobody holds `snapshot-bulk.lock`; **«Stop»** = `snapshot.bulk_stop` writes the job's id into `data/snapshot/bulk.stop`,
+  the job looks before every piece and ends `stopped` with `why: user`; the .plg's update/remove guard knows
+  `job snapshot-bulk`). The page says how much deleting frees only when it is known (`sizeKnown()`), else no line at all. **Her record says «deleting» before every destroy** and «kept» after one that failed
   (single deletes, her plans' retention, the job): the Night Watchman counts «deleting» like «deleted»
   (`watchmanSnapRecord()`), so a job killed halfway never makes him report `snap_gone`. A ZFS snapshot's path under `.zfs`
   is offered nowhere on her page (a look into it mounts it). `testSnapshotLanes`, `testSnapshotBulkJob`,

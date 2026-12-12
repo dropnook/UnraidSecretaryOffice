@@ -1314,12 +1314,17 @@ async function estimateBar(sub) {
   const no = ++estimateNo;
   const j = await estimate([...selection]);
   if (no !== estimateNo) return;
-  sub.textContent = j ? reclaimText(j) : '';
+  sub.textContent = sizeKnown(j, selection.size) ? reclaimText(j) : '';      // not known: no line at all, never «frees about –»
 }
 
 async function estimate(ids) {
   const j = await Office.api.post(`${ID}.estimate`, { ids });
   return j.ok ? j : null;
+}
+
+/** Does the estimate say a size at all? (No answer, no number, or none of the n could be estimated: no.) */
+function sizeKnown(j, n) {
+  return !!j && typeof j.bytes === 'number' && Number.isFinite(j.bytes) && ((j.unknown || 0) + (j.asleep || 0) + (j.failed || 0)) < n;
 }
 
 function reclaimText(j) {
@@ -1546,7 +1551,7 @@ async function askDelete(ids) {
 
   estimate(list.map((s) => s.id)).then((j) => {
     reclaim.innerHTML = '';
-    if (!j) { reclaim.append(el('span', '', T('delete.no_estimate'))); return; }
+    if (!sizeKnown(j, list.length)) { reclaim.remove(); return; }      // not known: the line is left out
     reclaim.append(T('delete.frees_before'), ' ', el('b', '', fmt.size(j.bytes)), ' ', T('delete.frees_after'));
     if (j.unknown) reclaim.append(el('span', '', ' — ' + T('delete.btrfs_unknown', { n: j.unknown })));
     if (j.asleep) reclaim.append(el('span', '', ' — ' + T('delete.asleep_unknown', { n: j.asleep })));
@@ -1588,13 +1593,26 @@ function renderBulk() {
   const total = b.total || 0;
   const c = el('div', 'callout sp-bulk' + (b.running ? ' running' : b.state === 'done' && !b.failed ? '' : ' warn'));
   if (b.running) {
-    c.append(el('span', 'spin'), el('span', '', T('bulk.running', { n: total, done: b.done || 0 })), el('small', '', T('bulk.running_note')));
+    c.append(el('span', 'spin'), el('span', '', T('bulk.running', { n: total, done: b.done || 0 })));
+    // the way out: it ends before its next piece — what it had done is said then
+    const stop = el('button', 'btn plain small', T(b.stopping ? 'bulk.stopping' : 'bulk.stop'));
+    stop.type = 'button';
+    stop.disabled = !!b.stopping || !Office.agent.running;
+    stop.onclick = async () => {
+      stop.disabled = true;
+      const j = await Office.api.post(`${ID}.bulk_stop`, {});
+      if (!j.ok) { failed(j); stop.disabled = false; return; }
+      if (state && j.bulk !== undefined) { state.bulk = j.bulk; renderBulk(); }
+    };
+    const acts = el('span', 'sp-bulk-acts');
+    acts.appendChild(stop);
+    c.append(acts, el('small', '', T('bulk.running_note')));
     view.bulk.appendChild(c);
     return;
   }
   const text = b.state === 'done'
     ? (b.failed ? T('bulk.done_partly', { n: total, deleted: b.deleted || 0, failed: b.failed }) : T('bulk.done', { n: b.deleted || 0 }))
-    : T(b.state === 'stopped' ? 'bulk.stopped' : 'bulk.interrupted', { n: total, done: b.done || 0, deleted: b.deleted || 0 });
+    : T(b.state === 'stopped' ? (b.why === 'user' ? 'bulk.stopped_user' : 'bulk.stopped') : 'bulk.interrupted', { n: total, done: b.done || 0, deleted: b.deleted || 0 });
   c.appendChild(el('span', '', text));
   const acts = el('span', 'sp-bulk-acts');
   if ((b.failures || []).length) {
@@ -2337,7 +2355,7 @@ Office.placesFrom(ID, (s) => {
 });
 
 if (globalThis.OFFICE_DESK_TESTS) {
-  globalThis.OFFICE_DESK_TESTS.snapshot = { setState, poolSplit, splitLines, source, sourceByName, laneOf, deletable, bulkable, rowMenu, sw, build, render, hiddenCounts, filtered, listed, snapsCard, plansSchedule, bubbleText, planRow,
+  globalThis.OFFICE_DESK_TESTS.snapshot = { setState, poolSplit, splitLines, source, sourceByName, laneOf, deletable, bulkable, rowMenu, sizeKnown, sw, build, render, hiddenCounts, filtered, listed, snapsCard, plansSchedule, bubbleText, planRow,
     setView: (v) => { view = v; }, view: () => view, pickPending, poolFilter, diskCards };
 }
 })();

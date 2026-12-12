@@ -316,6 +316,19 @@ function snapshotBulkFile(): string
     return dirname(snapshotRecordFile()) . '/bulk.json';
 }
 
+/** «Stop» asked on the page: the id of the job it is for, beside the job's file — the job looks before every piece */
+function snapshotBulkStopFile(): string
+{
+    return dirname(snapshotRecordFile()) . '/bulk.stop';
+}
+
+/** Was this job asked to stop? (Only a plain file naming exactly its id counts.) */
+function snapshotBulkStopAsked(string $id): bool
+{
+    $file = snapshotBulkStopFile();
+    return is_file($file) && !is_link($file) && trim((string) @file_get_contents($file, false, null, 0, 200)) === $id;
+}
+
 function snapshotBulkLock(): string
 {
     return RUN_DIR . '/snapshot-bulk.lock';
@@ -362,7 +375,7 @@ function snapshotBulkLocked(): bool
 }
 
 /**
- * The job for the page, without its list: state queued | running | done | stopped (why: array | let_go) | interrupted
+ * The job for the page, without its list: state queued | running | done | stopped (why: array | user) | interrupted
  * (its file says queued or running and nothing holds the lock: killed, the server restarted, atd never started it — what
  * it had not reached stays), how far it is, what it could not delete. Null: none.
  */
@@ -382,6 +395,7 @@ function snapshotBulkPublic(?int $now = null): ?array
         'id'       => $j['id'],
         'state'    => $state,
         'running'  => in_array($state, ['queued', 'running'], true),
+        'stopping' => in_array($state, ['queued', 'running'], true) && snapshotBulkStopAsked($j['id']),     // «Stop» asked: it ends before its next piece
         'total'    => count($j['ids']),
         'done'     => min($j['done'], count($j['ids'])),
         'deleted'  => $j['deleted'],
@@ -424,6 +438,7 @@ function snapshotBulkStart(array $ids, bool $wake): array
     }
     $job = ['v' => 1, 'id' => date('Ymd-His') . '-' . bin2hex(random_bytes(3)), 'started' => time(), 'wake' => $wake, 'ids' => array_values($ids),
             'state' => 'queued', 'done' => 0, 'deleted' => 0, 'failed' => 0, 'failures' => []];
+    @unlink(snapshotBulkStopFile());        // an older job's «Stop» is not this one's
     snapshotBulkWrite($job);
     try {
         ($GLOBALS['snapshotBulkLaunch'] ?? fn () => hostLaunch('snapshot-bulk', [PHP_BINARY, OFFICE_DIR . '/agent/agent.php', 'job', 'snapshot-bulk']))();
@@ -446,12 +461,31 @@ function snapshotBulkClear(): array
     if (is_file(snapshotBulkFile()) && !is_link(snapshotBulkFile())) {
         @unlink(snapshotBulkFile());
     }
+    @unlink(snapshotBulkStopFile());
     return ['ok' => true, 'state' => snapshotScan(false)];
 }
 
 /**
+ * snapshot.bulk_stop: the job at work ends before its next piece (the piece at hand is finished — a destroy is never cut
+ * off): «stopped by you», with what it had done. No job at work: nothing to stop, said as it is (`bulk` as it is now).
+ */
+function snapshotBulkStop(): array
+{
+    $now = snapshotBulkPublic();
+    if ($now !== null && $now['running']) {
+        if (!snapshotRecordReady()) {
+            throw new Problem('command_failed', ['detail' => 'cannot write ' . snapshotBulkStopFile()]);
+        }
+        writeAtomic(snapshotBulkStopFile(), $now['id'] . "\n", 0600, 0, 0);
+        logLine("Ms. Snapshotini: the job {$now['id']} was asked to stop");
+        $now = snapshotBulkPublic();
+    }
+    return ['ok' => true, 'bulk' => $now];
+}
+
+/**
  * `php agent.php job snapshot-bulk`: the job. One at a time (its lock); in pieces — before each: is she still hired, does
- * the array still run (else it ends there: stopped, the rest stays); each piece through snapshotDelete() as a bulk (her
+ * the array still run, was «Stop» asked on the page (else it ends there: stopped, the rest stays); each piece through snapshotDelete() as a bulk (her
  * own only, checked again against a fresh scan; the intent line before every destroy). $host: the tests' stand-ins —
  * hired(), array(), delete(array $ids, bool $wake).
  */
@@ -497,6 +531,10 @@ function snapshotBulkJob(?array $host = null): int
             $why = 'array';
             break;
         }
+        if (snapshotBulkStopAsked($job['id'])) {
+            $why = 'user';
+            break;
+        }
         try {
             $r = $delete($chunk, $wake);
         } catch (Problem $p) {
@@ -534,7 +572,9 @@ function snapshotBulkJob(?array $host = null): int
     }
     unset($job['pid']);
     $save();
-    logLine(sprintf('Ms. Snapshotini: the job %s %s — %d of %d deleted%s', $job['id'], $why === null ? 'is done' : 'stopped (the array stops)',
+    @unlink(snapshotBulkStopFile());
+    logLine(sprintf('Ms. Snapshotini: the job %s %s — %d of %d deleted%s', $job['id'],
+        $why === null ? 'is done' : ($why === 'user' ? 'stopped (asked on the page)' : 'stopped (the array stops)'),
         $job['deleted'], count($job['ids']), $job['failed'] ? ", {$job['failed']} not" : ''));
     if ($why === null) {
         try {

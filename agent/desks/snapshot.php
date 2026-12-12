@@ -77,6 +77,7 @@ desk('snapshot', [
         'bulk_delete' => fn (array $r) => snapshotBulkStart(snapshotIdList($r, 'ids'), boolField($r, 'wake')),
         'bulk_status' => fn (array $r) => ['ok' => true, 'bulk' => snapshotBulkPublic()],
         'bulk_clear'  => fn (array $r) => snapshotBulkClear(),
+        'bulk_stop'   => fn (array $r) => snapshotBulkStop(),
         'rename'   => fn (array $r) => snapshotRename(snapshotIdField($r, 'id'), textField($r, 'name'), boolField($r, 'wake')),
         'hold'     => fn (array $r) => snapshotHold(snapshotIdField($r, 'id'), true, boolField($r, 'wake')),
         'release'  => fn (array $r) => snapshotHold(snapshotIdField($r, 'id'), false, boolField($r, 'wake')),

@@ -57117,6 +57117,7 @@ function testPlgGuard(): void
         "php $dir/agent/agent.php job gather",
         "/usr/bin/php $dir/agent/agent.php job moverelli dry --office",        // Ms. Moverelli's Smart Mover (hostLaunch)
         "php $dir/agent/agent.php job moverelli",                               // cron (job.sh's exec)
+        "/usr/bin/php $dir/agent/agent.php job snapshot-bulk",                  // Ms. Snapshotini deleting several of hers (hostLaunch)
     ];
     $free = [
         "php $dir/agent/agent.php run",
@@ -57131,6 +57132,8 @@ function testPlgGuard(): void
         "bash /tmp/uso-upgrade/backup/backup.sh",
     ];
     same('plg guard: these hold the update up', array_fill(0, count($busy), true), array_map($hit, $busy));
+    same('plg guard: the update and the remove wait with the same pattern', 2, substr_count($plg, 'jobs="' . $line . '"'));
+    same('plg guard: the Team Lead\'s fallback for a .plg he can\'t read is that pattern', $line, CT_AU_JOBS_FALLBACK);
     same('plg guard: these don\'t', array_fill(0, count($free), false), array_map($hit, $free));
     $guard = strpos($plg, 'pgrep -f "$jobs"');
     check('plg guard: before the agent is stopped and the folder replaced', $guard !== false && $guard < strpos($plg, 'scripts/agent.sh" stop') && $guard < strpos($plg, 'rm -rf "$dir"'));

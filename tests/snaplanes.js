@@ -68,4 +68,10 @@ same('a backup runs: none of his is deletable, the menu says why; hers still is'
   [false, ['why.engine_running'], true]);
 state({});
 
+// how much deleting frees: said only when known — no answer, no number, or nothing of it estimated: no line at all
+same('size known: a number for at least one of them', [S.sizeKnown({ bytes: 0 }, 1), S.sizeKnown({ bytes: 5000, unknown: 1 }, 3), S.sizeKnown({ bytes: 1, asleep: 1, failed: 1 }, 3)], [true, true, true]);
+same('size not known: no answer, no number, none of them estimated (all btrfs, all asleep, all failed)',
+  [S.sizeKnown(null, 1), S.sizeKnown({}, 2), S.sizeKnown({ bytes: null }, 2), S.sizeKnown({ bytes: 0, unknown: 2 }, 2), S.sizeKnown({ bytes: 0, asleep: 1, failed: 1 }, 2)],
+  [false, false, false, false, false]);
+
 process.stdout.write(JSON.stringify(out) + '\n');

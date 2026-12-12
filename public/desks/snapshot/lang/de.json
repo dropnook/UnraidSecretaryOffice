@@ -193,7 +193,6 @@
   },
   "delete.more": "… und {n} weitere",
   "delete.estimating": "Rechne aus, wie viel Platz frei wird…",
-  "delete.no_estimate": "Wie viel frei wird, liess sich nicht ausrechnen.",
   "delete.frees_before": "Gibt ca.",
   "delete.frees_after": "frei",
   "delete.btrfs_unknown": {"one": "dazu {n} btrfs-Snapshot, dort zeigt btrfs das nicht an", "other": "dazu {n} btrfs-Snapshots, dort zeigt btrfs das nicht an"},
@@ -613,5 +612,8 @@
   "errors.foreign_tool": "{name}: nicht von mir gemacht — ich benenne ihn nicht um.",
   "errors.bulk_not_mine": "{name}: nicht von mir — mehrere auf einmal sind nur meine eigenen; dieser geht einzeln.",
   "errors.bulk_too_many": "{n} auf einmal sind zu viele — höchstens {max}.",
-  "errors.bulk_running": "Ich lösche gerade noch mehrere Snapshots — ein Auftrag nach dem anderen."
+  "errors.bulk_running": "Ich lösche gerade noch mehrere Snapshots — ein Auftrag nach dem anderen.",
+  "bulk.stop": "Anhalten",
+  "bulk.stopping": "Hält an …",
+  "bulk.stopped_user": "Von dir angehalten bei {done} von {n}. {deleted} gelöscht, der Rest bleibt."
 }

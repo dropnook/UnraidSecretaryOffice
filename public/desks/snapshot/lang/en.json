@@ -193,7 +193,6 @@
   },
   "delete.more": "… and {n} more",
   "delete.estimating": "Working out how much space will be freed…",
-  "delete.no_estimate": "Could not work out how much would be freed.",
   "delete.frees_before": "Frees about",
   "delete.frees_after": "",
   "delete.btrfs_unknown": {"one": "plus {n} btrfs snapshot, btrfs doesn't tell", "other": "plus {n} btrfs snapshots, btrfs doesn't tell"},
@@ -613,5 +612,8 @@
   "errors.foreign_tool": "{name}: not made by me — I don't rename it.",
   "errors.bulk_not_mine": "{name}: not one of mine — several at once are only my own; this one goes one at a time.",
   "errors.bulk_too_many": "{n} at once are too many — at most {max}.",
-  "errors.bulk_running": "I'm still deleting several snapshots — one job at a time."
+  "errors.bulk_running": "I'm still deleting several snapshots — one job at a time.",
+  "bulk.stop": "Stop",
+  "bulk.stopping": "Stopping …",
+  "bulk.stopped_user": "Stopped by you at {done} of {n}. {deleted} deleted, the rest stays."
 }

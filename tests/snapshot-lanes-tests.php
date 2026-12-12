@@ -339,6 +339,9 @@ function testSnapshotLanes(): void
         && !str_contains($js, 'p.path_hint') && !str_contains($js, 'keep_prefix'));
     check('page: several at once go to the job; an agent that doesn\'t know it deletes as before', str_contains($js, "if (bulk && state && state.bulk !== undefined) bulkStart(")
         && str_contains($js, '`${ID}.bulk_delete`') && str_contains($js, '`${ID}.bulk_status`') && str_contains($js, '`${ID}.bulk_clear`'));
+    check('page: a size that isn\'t known is left out — in the selection bar and in the dialog, never a dash',
+        str_contains($js, "sub.textContent = sizeKnown(j, selection.size) ? reclaimText(j) : '';") && str_contains($js, 'if (!sizeKnown(j, list.length)) { reclaim.remove(); return; }')
+        && !str_contains($js, 'delete.no_estimate'));
     same('page: its cap is the agent\'s', 1, preg_match('/const BULK_MAX = ' . SNAPSHOT_BULK_MAX . ';/', $js));
     foreach (['en', 'de', 'it', 'fr', 'es'] as $lang) {
         $t = (array) json_decode((string) file_get_contents(OFFICE_WEB . "/desks/snapshot/lang/$lang.json"), true);
@@ -460,6 +463,43 @@ function testSnapshotBulkJob(): void
         snapshotBulkClear();
         file_put_contents($fx['tmp'] . '/fail.txt', '');
 
+        // «Stop» on the page: the job ends before its next piece — «stopped by you», with what it had done
+        $fresh = array_fill_keys($fx['names'](), 0);
+        foreach (array_keys($fresh) as $i => $n) {
+            $fresh[$n] = 900 + $i;
+        }
+        for ($i = 1; $i <= 60; $i++) {
+            $fresh[sprintf('tank/films@uso-plan-hourly-202611%02d-%02d00', 1 + intdiv($i, 24), $i % 24)] = 300 + $i;
+        }
+        $fx['set']($fresh);
+        $mine = array_map(fn ($n) => "zfs:$n", array_values(array_filter(array_keys($fresh), fn ($n) => str_contains($n, '@uso-plan-hourly-'))));
+        $rest = $mine;
+        same('bulk: «Stop» with no job at work — nothing to stop, nothing written', [true, null, false], [snapshotBulkStop()['ok'], snapshotBulkStop()['bulk'], is_file(snapshotBulkStopFile())]);
+        $try($rest);
+        $before = count($fx['names']());
+        $pieces = 0;
+        $GLOBALS['snapshot'] = null;
+        snapshotBulkJob(['hired' => fn (): bool => true, 'array' => function () use (&$pieces): bool {
+            if (++$pieces === 2) {
+                $GLOBALS['snapLanesStop'] = snapshotBulkStop()['bulk'];        // asked while the job works: before its second piece
+            }
+            return true;
+        }]);
+        $b = snapshotBulkPublic();
+        $asked = $GLOBALS['snapLanesStop'] ?? [];
+        unset($GLOBALS['snapLanesStop']);
+        same('bulk: «Stop» asked while it works — said as «stopping» at once; the job ends before its next piece: stopped by the user, one piece done, the rest stays',
+            [true, true, 'stopped', 'user', false, false, min(SNAPSHOT_BULK_CHUNK, count($rest)), $before - min(SNAPSHOT_BULK_CHUNK, count($rest)), false],
+            [$asked['running'] ?? null, $asked['stopping'] ?? null, $b['state'], $b['why'], $b['running'], $b['stopping'], $b['deleted'], count($fx['names']()), is_file(snapshotBulkStopFile())]);
+        snapshotBulkClear();
+        // a «Stop» left behind for another job is not the next one's
+        @mkdir(dirname(snapshotBulkStopFile()), 0700, true);
+        file_put_contents(snapshotBulkStopFile(), "20200101-000000-abcdef\n");
+        $rest = array_values(array_filter($mine, fn ($i) => in_array(substr($i, 4), $fx['names'](), true)));
+        [, $r] = $try(array_slice($rest, 0, 2));
+        same('bulk: an older job\'s «Stop» is not the next one\'s', [false, false], [$r['bulk']['stopping'] ?? null, is_file(snapshotBulkStopFile())]);
+        @unlink(snapshotBulkFile());
+
         // killed halfway: the file says «running», nobody holds the lock
         $rest = array_values(array_filter($mine, fn ($i) => in_array(substr($i, 4), $fx['names'](), true)));
         $try($rest);
@@ -506,6 +546,8 @@ function testSnapshotBulkJob(): void
 
     // wiring: the action, the job's name, its lock's line in the RAM folder's list
     $desk = (string) file_get_contents(OFFICE_DIR . '/agent/desks/snapshot.php');
+    check('bulk: «Stop» is the desk\'s action, and the page\'s button', str_contains($desk, "'bulk_stop'   => fn (array \$r) => snapshotBulkStop(),")
+        && str_contains((string) file_get_contents(OFFICE_WEB . '/desks/snapshot/desk.js'), '`${ID}.bulk_stop`'));
     check('bulk: the actions and the job are the desk\'s', str_contains($desk, "'bulk_delete' => fn (array \$r) => snapshotBulkStart(snapshotIdList(\$r, 'ids'), boolField(\$r, 'wake')),")
         && str_contains($desk, "'jobs'    => ['snapshot-bulk' => fn (array \$args) => snapshotBulkJob()],"));
     $lanes = (string) file_get_contents(OFFICE_DIR . '/agent/desks/snapshot-lanes.php');

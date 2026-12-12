@@ -193,7 +193,6 @@
   },
   "delete.more": "… y {n} más",
   "delete.estimating": "Calculando cuánto espacio se liberará…",
-  "delete.no_estimate": "No se pudo calcular cuánto se liberaría.",
   "delete.frees_before": "Libera unos",
   "delete.frees_after": "",
   "delete.btrfs_unknown": {"one": "más {n} instantánea btrfs, btrfs no lo dice", "other": "más {n} instantáneas btrfs, btrfs no lo dice"},
@@ -613,5 +612,8 @@
   "errors.foreign_tool": "{name}: no la hice yo — no la renombro.",
   "errors.bulk_not_mine": "{name}: no es mía — varias a la vez solo las mías; esta se borra sola.",
   "errors.bulk_too_many": "{n} a la vez son demasiadas — como mucho {max}.",
-  "errors.bulk_running": "Aún estoy borrando varias instantáneas — un trabajo cada vez."
+  "errors.bulk_running": "Aún estoy borrando varias instantáneas — un trabajo cada vez.",
+  "bulk.stop": "Parar",
+  "bulk.stopping": "Parando …",
+  "bulk.stopped_user": "Parado por ti en {done} de {n}. {deleted} borradas, el resto se queda."
 }
