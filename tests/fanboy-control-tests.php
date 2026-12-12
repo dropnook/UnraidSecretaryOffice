@@ -886,6 +886,36 @@ function fanboyTWait(callable $ok, float $seconds): bool
     return $ok();
 }
 
+/**
+ * Stops a holder (SIGSTOP) — «hung» for the tests — at a moment it holds nothing of the journal: stopped for real (state T:
+ * a beat it was writing in that moment is written by then, never after the test's old one), then the journal's write lock tried; held (it was writing an output just then): let go on (SIGCONT) and tried again a
+ * moment later, at most $seconds. A holder stopped inside that lock keeps every give-back out — the guard waits 5 s for the
+ * lock and ends (2026-12-12, test4 with four tests side by side: phplog «Fanboy: the write lock is held too long» from the
+ * guard's watch and every release after it, the rest of testFanboyProcesses red); that case is not what «hung» here proves.
+ */
+function fanboyTStopOutsideLock(int $pid, float $seconds = 10.0): bool
+{
+    $until = hrtime(true) + $seconds * 1e9;
+    do {
+        posix_kill($pid, SIGSTOP);
+        fanboyTWait(fn () => (bool) preg_match('/\) T /', (string) @file_get_contents("/proc/$pid/stat")), 5);
+        $h = @fopen(fanboyRunDir() . '/write.lock', 'c');
+        $free = $h !== false && flock($h, LOCK_EX | LOCK_NB);
+        if ($h !== false) {
+            if ($free) {
+                flock($h, LOCK_UN);
+            }
+            fclose($h);
+        }
+        if ($free) {
+            return true;
+        }
+        posix_kill($pid, SIGCONT);
+        usleep(50000);
+    } while (hrtime(true) < $until);
+    return false;
+}
+
 /** The guard as agent.sh and the cron line run it */
 function fanboyTGuard(array $t, string $data, string $cmd, string ...$more): string
 {
@@ -914,7 +944,10 @@ function testFanboyProcesses(): void
         $start = function () use ($t, $data, &$procs): ?int {
             @unlink(fanboyRunDir() . '/control.pid');
             $procs[] = fanboyTProc($t, 'fanboyControlMain()', $data);
-            $ok = fanboyTWait(fn () => fanboyControlPid() !== null && fanboyTOut($t, 4)[0] === 77 && count(fanboyHeld()) === 3, 15);
+            // steering: all three taken AND written (each with its value read back) — under load the disk fan's 77 and three
+            // holders were there while the third value was still being written (2026-12-12, test4)
+            $ok = fanboyTWait(fn () => fanboyControlPid() !== null && fanboyTOut($t, 4)[0] === 77 && count(fanboyHeld()) === 3
+                && count(array_filter(fanboyJournal()['outputs'], fn ($o) => is_array($o['owner'] ?? null) && is_array($o['expect'] ?? null))) === 3, 15);
             return $ok ? fanboyControlPid() : null;
         };
         // 1. killed hard — the guard's cron look gives everything back (the agent gone too)
@@ -945,10 +978,7 @@ function testFanboyProcesses(): void
         same('fanboy procs: killed hard — the agent\'s tick gives it back the same way', [3, [128, 1], []], [count($w), fanboyTOut($t, 4), fanboyHeld()]);
         // 3. hung: there, but no beat for 40 s — ended for good, then given back
         $pid = $start();
-        posix_kill((int) $pid, SIGSTOP);
-        // stopped for real first (state T): a beat it was writing in that moment is written by then, never after the old one
-        // below (2026-12-12: once with four tests side by side the control's own beat came after it — «alive», not hung)
-        fanboyTWait(fn () => (bool) preg_match('/\) T /', (string) @file_get_contents("/proc/$pid/stat")), 5);
+        fanboyTStopOutsideLock((int) $pid);
         file_put_contents(fanboyRunDir() . "/beat-$pid", (string) (hrtime(true) - 40_000_000_000));     // an integer (see above)
         fanboyTGuard($t, $data, 'watch');
         $gone = fanboyTWait(fn () => !is_dir("/proc/$pid") || str_contains((string) @file_get_contents("/proc/$pid/stat"), ') Z'), 5);
