@@ -159,6 +159,132 @@ function testFanboyRunonCpu(): void
 }
 
 /**
+ * 2026-12-12 (the review): the run-on holds the level the fan's OWN zone gave it the round before — above its floor where
+ * that was higher (an implementation always holding the floor fails here), never a level the net or an alarm lifted it
+ * to; a fan standing by its curve under an alarm or the net starts none and stands again the moment they end; a disk going
+ * unknown during a run-on ends it (the fan at its floor, as for every unknown disk) and, known again, a new run-on starts
+ * from there.
+ */
+function testFanboyRunonOwnLevel(): void
+{
+    // the rule itself: own_pct 55 over a floor of 30 → 55; 10 → the floor; 0 (standing by its zone) → none, even with pct
+    // 100 (an alarm's) the round before; the first round (nothing before) → none
+    $f = fn (?int $own, ?int $pct) => ['own_pct' => $own, 'pct' => $pct, 'floor' => 30, 'runon_at' => null];
+    $hold = function (array $x): array {
+        $v = fanboyRunonFan($x, 5, 1000.0);
+        return [$v, $x['runon_at']['pct'] ?? null];
+    };
+    same('fanboy run-on own level: from its own zone\'s level the round before — 55 held (over the floor 30), 10 → the floor 30, 0 under an alarm\'s 100 → none, the first round → none',
+        [[55.0, 55.0], [30.0, 30.0], [0.0, null], [0.0, null]], [$hold($f(55, 55)), $hold($f(10, 30)), $hold($f(0, 100)), $hold($f(null, null))]);
+
+    // a CPU cooler that may stand, its zone coming down from a warm disk: it stops by the CPU while the zone is still well
+    // over its floor (15 %) — held at exactly that last own level for the minute
+    $t = fanboyT('runon-own-cpu');
+    try {
+        $spec = fanboyR12Spec();
+        fanboyTDisks($t, 60, null, 30);
+        fanboyR12CpuTemp($t, 30);
+        fanboyR12CpuControl($t, $spec);
+        $s = fanboyBoardRaw();
+        $s['zones'][0]['runon'] = 1;
+        fanboyTStore($s);
+        $c = fanboyControlNew($s, FANBOY_T_KEY, fanboyMe('control'));
+        $now = 1000.0;
+        fanboyTRounds($c, $now, $t, $spec, 30);              // the parity at 60 °C: the zone well up
+        $up = $c['fans'][fanboyTId(2)]['own_pct'];
+        fanboyTDisks($t, null, null, 30);                     // the parity asleep: the zone comes down (Langsam), the CPU cool
+        $before = null;
+        $start = null;
+        for ($i = 0; $i < 120 && $start === null; $i++) {
+            $before = $c['fans'][fanboyTId(2)]['own_pct'];
+            fanboyTRounds($c, $now, $t, $spec, 1);
+            $start = $c['fans'][fanboyTId(2)]['runon_at'];
+        }
+        fanboyTRounds($c, $now, $t, $spec, 10);
+        $held = fanboyTOut($t, 2)[0];
+        check('fanboy run-on own level: the CPU cooler stops by the CPU while its zone is still at ' . json_encode($before) . ' % (up at ' . json_encode($up) . ' %, floor 15 %) — held at exactly that level, '
+            . json_encode($held) . ' written, not the floor (38)',
+            is_array($start) && is_int($before) && $before > 15 && $start['pct'] === (float) $before && $held === (int) round($before * 2.55));
+        fanboyLetGo($c, 'end');
+    } finally {
+        fanboyTEnd();
+    }
+
+    // alarm and net around a fan standing by its curve: none starts; it stands again the moment they end
+    $t = fanboyT('runon-around');
+    try {
+        $disks = fn (int $cache) => file_put_contents("{$t['root']}/var/local/emhttp/disks.ini", implode('', array_map(fn ($d) =>
+            "[{$d[0]}]\nname=\"{$d[0]}\"\ntype=\"{$d[1]}\"\ndevice=\"{$d[2]}\"\nid=\"EXAMPLE_HDD_" . strtoupper($d[0]) . "\"\ntemp=\"*\"\nspundown=\"1\"\nrotational=\"1\"\nstatus=\"DISK_OK\"\n",
+            [['parity', 'Parity', 'sdb'], ['disk1', 'Data', 'sdc'], ['disk2', 'Data', 'sdd']]))
+            . "[cache]\nname=\"cache\"\ntype=\"Cache\"\ndevice=\"nvme0n1\"\nid=\"EXAMPLE_NVME\"\ntemp=\"$cache\"\nspundown=\"0\"\nrotational=\"0\"\nstatus=\"DISK_OK\"\n");
+        $disks(40);
+        $s = fanboyRunonSettings(5);
+        fanboyTStore($s);
+        $spec = fanboyTSpec();
+        fanboyTSettle($t, $spec);
+        fanboyBeat();
+        $c = fanboyControlNew($s, FANBOY_T_KEY, fanboyMe('control'));
+        $now = 1000.0;
+        $look = function () use (&$c, $t): array {           // (by reference: the control as it is now)
+            return ['value' => fanboyTOut($t, 4)[0], 'runon' => $c['fans'][fanboyTId(4)]['runon_at'] !== null, 'left' => fanboyStatus($c)['zones'][0]['runon_left'] ?? null];
+        };
+        $out = [];
+        fanboyTRounds($c, $now, $t, $spec, 10);
+        $out['standing'] = $look();
+        $c['full_since']['disks'] = $now;                    // an alarm of the zone (a fan stands, a sensor silent): 100 % for 120 s
+        fanboyTRounds($c, $now, $t, $spec, 10);
+        $out['alarm'] = $look();
+        fanboyTRounds($c, $now, $t, $spec, 56);              // 132 s after it began: over
+        $out['alarm over'] = $look();
+        $disks(72);                                           // the SSD pool in no zone at 72 °C (its «volle Drehzahl bei» 70): the net, 60 %
+        fanboyTRounds($c, $now, $t, $spec, 10);
+        $out['net'] = $look();
+        $disks(40);                                           // calm again: the net ends after 120 s
+        fanboyTRounds($c, $now, $t, $spec, 70);
+        $out['net over'] = $look();
+        same('fanboy run-on own level: a fan standing by its curve — an alarm (100 %: 255) and the net (60 %: 153) lift it, no run-on starts; the moment each ends it stands again (0)',
+            ['standing' => ['value' => 0, 'runon' => false, 'left' => null], 'alarm' => ['value' => 255, 'runon' => false, 'left' => null], 'alarm over' => ['value' => 0, 'runon' => false, 'left' => null],
+             'net' => ['value' => 153, 'runon' => false, 'left' => null], 'net over' => ['value' => 0, 'runon' => false, 'left' => null]], $out);
+        fanboyLetGo($c, 'end');
+    } finally {
+        fanboyTEnd();
+    }
+
+    // a disk going unknown during a run-on (disks.ini not rewritten for two hours: emhttp hangs) — the run-on ends, the fan
+    // at its floor (77) as for every unknown disk; known again: it would stop — a new run-on from the floor, 5 minutes
+    $t = fanboyT('runon-unknown');
+    try {
+        fanboyTDisks($t, 35, null, 47);
+        $s = fanboyRunonSettings(5);
+        fanboyTStore($s);
+        $spec = fanboyTSpec();
+        fanboyTSettle($t, $spec);
+        fanboyBeat();
+        $c = fanboyControlNew($s, FANBOY_T_KEY, fanboyMe('control'));
+        $now = 1000.0;
+        $look = function () use (&$c, $t): array {           // (by reference: the control as it is now)
+            return ['value' => fanboyTOut($t, 4)[0], 'left' => fanboyStatus($c)['zones'][0]['runon_left'] ?? null];
+        };
+        $out = [];
+        fanboyTRounds($c, $now, $t, $spec, 10);
+        fanboyTDisks($t, null, null, null);
+        fanboyTRounds($c, $now, $t, $spec, 40);              // the stop at 1070, the run-on since: at 1098 272 s left
+        $out[] = $look();
+        touch("{$t['root']}/var/local/emhttp/disks.ini", time() - 7200);
+        fanboyTRounds($c, $now, $t, $spec, 5);               // read at 1100: unknown
+        $out[] = $look();
+        fanboyTDisks($t, null, null, null);                   // rewritten: known again (read at 1110)
+        fanboyTRounds($c, $now, $t, $spec, 10);
+        $out[] = $look();
+        same('fanboy run-on own level: a disk unknown during the run-on — it ends (the fan at its floor 77, no seconds left); known again, a new run-on from the floor (77, 282 s left at 1128)',
+            [['value' => 77, 'left' => 272], ['value' => 77, 'left' => null], ['value' => 77, 'left' => 282]], $out);
+        fanboyLetGo($c, 'end');
+    } finally {
+        fanboyTEnd();
+    }
+}
+
+/**
  * 2026-12-11: the run-on saved and loaded per zone — zones_save reads `runon` strictly (absent: 0 = off; 1–20; anything
  * else refused, never taken as off), the store keeps it, the control reads it (an older store without it, or a value out
  * of shape: off), a save of the zones keeps a run-on going (unticked: it ends at the next round), a new control starts
@@ -176,6 +302,13 @@ function testFanboyRunonSaved(): void
         $z = ['id' => 'disks', 'name' => 'Disks', 'fans' => [fanboyTId(4)], 'sources' => [['id' => 'parity'], ['id' => 'disk2']], 'unit' => 'pct', 'target' => ['preset' => 'quiet']];
         $checked = fn (array $zz) => fanboyZonesCheck([$zz], $scan, $settings)[0]['runon'] ?? 'absent';
         same('fanboy run-on saved: absent → 0 (off), 7, 1, 20 kept', [0, 7, 1, 20], [$checked($z), $checked($z + ['runon' => 7]), $checked($z + ['runon' => 1]), $checked($z + ['runon' => 20])]);
+        // 2026-12-12 (the review): absent from a page that doesn't know it (not reloaded after the update) — the stored value
+        // stays (a missing key never turns a setting off); a new zone without it: 0
+        $kept = $settings;
+        $kept['zones'][0]['runon'] = 7;
+        same('fanboy run-on saved: absent — the zone\'s stored 7 kept; a new zone 0; sent as 0 — off (said explicitly)', [7, 0, 0],
+            [fanboyZonesCheck([$z], $scan, $kept)[0]['runon'] ?? 'absent', fanboyZonesCheck([['id' => 'other'] + $z], $scan, $kept)[0]['runon'] ?? 'absent',
+             fanboyZonesCheck([$z + ['runon' => 0]], $scan, $kept)[0]['runon'] ?? 'absent']);
         $why = [];
         foreach (['21' => 21, '-1' => -1, 'text' => '5', 'float' => 5.0, 'true' => true, 'null' => null] as $k => $v) {
             try {
