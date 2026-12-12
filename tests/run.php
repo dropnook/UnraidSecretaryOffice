@@ -1706,6 +1706,7 @@ function testJackNoWake(): void
             JackFileSpy::off();
         }
         fclose($out);
+        JackPlanServer::$say = null;       // its log's voice (a static: jack-run.php runs here in this process) goes with its output
         $reads = [];
         foreach (JackFileSpy::$seen as $path) {
             $hit = [];
@@ -1948,6 +1949,7 @@ function testJackRun(): void
         $argv = array_merge(['jack-run.php'], $args, $tape !== null ? ['--tape', "$t/side/tape.jsonl", '--plan-out', "$t/side/plan.json"] : []);
         $exit = jackRunMain($argv, $env, $live, $out);
         fclose($out);
+        JackPlanServer::$say = null;       // its log's voice (a static: jack-run.php runs here in this process) goes with its output
         return [$exit, readJson("$t/side/status.json"), readJson("$t/side/progress.json"), @file_get_contents("$t/data/mediacache_exclude.txt"),
                 (string) file_get_contents("$t/side/out.txt"), $tree("$t/pool"), $tree("$t/user0")];
     };
@@ -3015,6 +3017,7 @@ function testJackLive(): void
         @unlink("$w/side/status.json");
         $exit = jackRunMain(array_merge(['jack-run.php'], $args), $env, null, $out);
         fclose($out);
+        JackPlanServer::$say = null;       // its log's voice (a static: jack-run.php runs here in this process) goes with its output
         return [$exit, readJson("$w/side/status.json") ?? [], (string) file_get_contents("$w/data/mediacache_exclude.txt"), (string) file_get_contents("$w/side/out.txt")];
     };
     $env = $liveWorld();
@@ -3358,6 +3361,7 @@ function testJackLive(): void
         $out = fopen("$w/side/out.txt", 'w+');
         $exit2 = jackRunMain(['jack-run.php', '--run', '--tape', "$w/side/tape.jsonl"], $env, null, $out);
         fclose($out);
+        JackPlanServer::$say = null;       // its log's voice (a static: jack-run.php runs here in this process) goes with its output
         return [$st['live']['done'] ?? null, $exit2, is_file("$w/pool/Filme/A/a.mkv"), str_contains((string) file_get_contents("$w/data/mediacache_exclude.txt"), "$w/pool/Filme/A/a.mkv"),
                 is_file("$w/user0/Filme/A/a.mkv"), (string) file_get_contents("$w/side/out.txt")];
     };
