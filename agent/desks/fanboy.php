@@ -15,7 +15,8 @@ declare(strict_types=1);
  *
  * Who gives the fans back (the safety design, docs: fanboy-control-notes in the hand-over):
  *   · the control or a setup step itself — every way it ends (TERM, done, stop, the page gone, a hold), read back
- *   · the agent's tick every 5 s — a holder gone (killed hard) or hung (no beat for 30 s, ended for good first)
+ *   · the agent's tick every 5 s — a holder gone (killed hard) or hung (no beat for 30 s, ended for good first — before
+ *     the journal's write lock is taken, so one hung inside that lock keeps nothing out: fanboyEndHung(), 1.99.10)
  *   · the guard's cron line every minute — the same, for when the agent is gone too
  *   · scripts/agent.sh stop (stop, restart, update) and release (removal) — every output, read back
  *   · the array stopping (2026-11-22, «always on»): the control steers on — agent.sh ends only what works in the data

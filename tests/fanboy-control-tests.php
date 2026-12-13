@@ -922,7 +922,7 @@ function fanboyTGuard(array $t, string $data, string $cmd, string ...$more): str
     $p = proc_open([PHP_BINARY, OFFICE_DIR . '/agent/fanboy-guard.php', $cmd, ...$more], [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, '/',
         ['OFFICE_DATA_DIR' => $data, 'OFFICE_RUN_DIR' => TESTS_RUN_DIR, 'OFFICE_FANBOY_ROOT' => $t['root'], 'PATH' => (string) getenv('PATH')]);
     $out = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
-    proc_close($p);
+    $GLOBALS['fanboyTGuardExit'] = proc_close($p);
     return (string) $out;
 }
 
@@ -1044,6 +1044,169 @@ function testFanboyProcesses(): void
                 }
                 proc_close($p);
             }
+        }
+        @touch("{$t['root']}/responder.stop");
+        if (is_resource($responder)) {
+            proc_close($responder);
+        }
+        fanboyTEnd();
+    }
+}
+
+/**
+ * 1.99.10: catches the control INSIDE the journal's write lock, for real and every time. Output 2 is held by another live
+ * holder ($other); the control's take of it reads that holder's beat under the lock — a FIFO here, so the read blocks as a
+ * hwmon access stuck in the kernel would, with the lock held and outputs 4 and 5 already taken. Then SIGSTOP (the probe
+ * of 2026-12-12) and the other's beat a plain, fresh file again: a SIGCONT lets the control go on (its open is made anew).
+ */
+function fanboyTStuckInLock(int $pid, int $other, float $seconds = 15.0): bool
+{
+    $beat = fanboyRunDir() . "/beat-$other";
+    @unlink($beat);
+    posix_mkfifo($beat, 0600);
+    $stuck = fanboyTWait(function () use ($pid): bool {
+        if (fanboyWriteLockHolder() !== $pid) {
+            return false;
+        }
+        usleep(300000);                 // still the holder 0.3 s later: blocked there, not a write passing by
+        return fanboyWriteLockHolder() === $pid;
+    }, $seconds);
+    if ($stuck) {
+        posix_kill($pid, SIGSTOP);
+        $stuck = fanboyTWait(fn () => (bool) preg_match('/\) T /', (string) @file_get_contents("/proc/$pid/stat")), 5);
+    }
+    fanboyBeat($other);                 // a plain file again (written by rename over the FIFO), fresh
+    return $stuck && fanboyWriteLockHolder() === $pid;
+}
+
+/** The control's (or anyone's) beat set $ago seconds into the past */
+function fanboyTBeatAgo(int $pid, int $ago): void
+{
+    file_put_contents(fanboyRunDir() . "/beat-$pid", (string) (hrtime(true) - $ago * 1_000_000_000));
+}
+
+function testFanboyGuardHungLock(): void
+{
+    $t = fanboyT('hunglock');
+    $responder = $sleeper = null;
+    $procs = [];
+    try {
+        fanboyTDisks($t, 35, null, 33);
+        $data = "{$t['tmp']}/data";
+        @mkdir("$data/fanboy", 0700, true);
+        @mkdir("$data/office", 0700, true);
+        file_put_contents("$data/office/staff.json", json_encode(['hired' => ['fanboy' => ['at' => 1]]]));
+        file_put_contents("$data/fanboy/settings.json", json_encode(['v' => 1, 'boards' => [FANBOY_T_KEY => fanboyTSettings()]], JSON_UNESCAPED_SLASHES));
+        file_put_contents("{$t['tmp']}/spec.json", json_encode(fanboyTSpec()));
+        $responder = proc_open([PHP_BINARY, OFFICE_DIR . '/tests/fanboy-responder.php', $t['root'], "{$t['tmp']}/spec.json"], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
+        // the other holder of output 2: a process that is not the office's php (a plain sleep) — named in the journal as a step
+        $sleep = function (): array {
+            $p = proc_open(['sleep', '600'], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
+            $pid = (int) proc_get_status($p)['pid'];
+            fanboyTWait(fn () => fanboyProcStart($pid) !== null && str_contains((string) @file_get_contents("/proc/$pid/cmdline"), 'sleep'), 5);
+            return [$p, $pid, ['kind' => 'step', 'pid' => $pid, 'start' => fanboyProcStart($pid), 'since' => time()]];
+        };
+        [$sleeper, $spid, $other] = $sleep();
+        $takeOther = function () use (&$other, &$spid): void {
+            fanboyTake(['id' => fanboyTId(2), 'chip' => FANBOY_T_CHIP, 'address' => FANBOY_T_ADDR, 'device' => 'platform/' . FANBOY_T_ADDR, 'output' => 2], $other, FANBOY_T_KEY);
+            fanboyBeat($spid);
+        };
+        $takeOther();
+        $start = function () use ($t, $data, &$procs): ?int {
+            @unlink(fanboyRunDir() . '/control.pid');
+            $procs[] = fanboyTProc($t, 'fanboyControlMain()', $data);
+            return fanboyTWait(fn () => fanboyControlPid() !== null, 15) ? fanboyControlPid() : null;
+        };
+        $held = fn () => array_map(fn ($n) => fanboyJournal()['outputs'][fanboyTId($n)]['owner']['pid'] ?? null, [4 => 4, 5 => 5, 2 => 2]);
+        $gone = fn (int $pid) => fanboyTWait(fn () => !is_dir("/proc/$pid") || str_contains((string) @file_get_contents("/proc/$pid/stat"), ') Z'), 5);
+
+        // 1. the control caught inside the lock with a FRESH beat (it beat a moment ago): nobody ends it
+        $pid = $start();
+        $stuck = $pid !== null && fanboyTStuckInLock($pid, $spid);
+        check('fanboy hung lock: the control caught inside the write lock (stopped, 4 and 5 taken)' . ($stuck ? '' : ': ' . @file_get_contents("{$t['tmp']}/proc.out")),
+            $stuck && $held() === [4 => $pid, 5 => $pid, 2 => $spid]);
+        same('fanboy hung lock: … a holder in the lock whose beat is fresh is never ended (the look before the lock leaves it alone)',
+            [[], 'alive'], [fanboyEndHung(), fanboyOwnerState(['pid' => (int) $pid, 'start' => fanboyProcStart((int) $pid)])]);
+        posix_kill($pid, SIGCONT);
+        $on = fanboyTWait(fn () => fanboyWriteLockHolder() === null && fanboyTOut($t, 4)[0] === 77, 15);
+        same('fanboy hung lock: … let go on, it steers as ever (77 on the disk fan) — the tick touches nothing, the control the same process',
+            [true, [], $pid, [4 => $pid, 5 => $pid, 2 => $spid]], [$on, fanboyWatch(), fanboyControlPid(), $held()]);
+
+        // 2. caught there again, now hung: its beat 40 s old — the guard's cron look ends it and gives everything back
+        $stuck = fanboyTStuckInLock($pid, $spid);
+        check('fanboy hung lock: the control caught inside the write lock again', $stuck);
+        fanboyTBeatAgo($pid, 40);
+        fanboyTBeatAgo($spid, 40);      // the other holder hung too — but it is no php of the office: given back, never ended
+        $t0 = hrtime(true);
+        $out = fanboyTGuard($t, $data, 'watch');
+        $secs = (hrtime(true) - $t0) / 1e9;
+        same('fanboy hung lock: hung inside the write lock — the guard\'s watch ends the control for good and gives every output back, read back, at once',
+            [0, true, [128, 1], [128, 1], [128, 1], [], true],
+            [$GLOBALS['fanboyTGuardExit'], $gone($pid), fanboyTOut($t, 4), fanboyTOut($t, 5), fanboyTOut($t, 2), fanboyHeld(), $secs < 10]);
+        same('fanboy hung lock: … the other holder (a plain sleep) is still there — only the office\'s own php is ever ended', $other['start'], fanboyProcStart($spid));
+        same('fanboy hung lock: … the status says why: the BIOS, the control stopped unexpectedly', ['bios', 'crashed', 'ended'],
+            [readJson(fanboyStatusFile())['who'] ?? null, readJson(fanboyStatusFile())['why'] ?? null, readJson(fanboyStatusFile())['phase'] ?? null]);
+        check("fanboy hung lock: … the agent's log says who was ended: the control, hung ($out)",
+            str_contains((string) @file_get_contents("$data/agent.log"), "control PID $pid hung"));
+
+        // 2b. caught there with a beat that is not old yet (22 s): the watch's first tries leave it alone, and it gives everything
+        //     back in the same run, as soon as the beat counts as old — never «in the next minute»
+        $takeOther();
+        $pid = $start();
+        $stuck = $pid !== null && fanboyTStuckInLock($pid, $spid);
+        fanboyTBeatAgo((int) $pid, 22);
+        $t0 = hrtime(true);
+        $out = fanboyTGuard($t, $data, 'watch');
+        $secs = (hrtime(true) - $t0) / 1e9;
+        fanboyTBeatAgo($spid, 0);
+        check('fanboy hung lock: stuck in the lock, its beat 22 s old — not ended before 30 s, then ended and given back in the same look (' . round($secs, 1) . " s; $out)",
+            $stuck && $GLOBALS['fanboyTGuardExit'] === 0 && $gone((int) $pid) && $secs >= 7 && $secs < 45
+            && [fanboyTOut($t, 4), fanboyTOut($t, 5)] === [[128, 1], [128, 1]] && !in_array($pid, $held(), true));
+
+        // 2c. the agent's tick and the array's stop (release-steps): the same — hung in the lock, ended, given back
+        foreach (['tick', 'release-steps'] as $how) {
+            $takeOther();
+            $pid = $start();
+            $stuck = $pid !== null && fanboyTStuckInLock($pid, $spid);
+            fanboyTBeatAgo((int) $pid, 40);
+            $out = $how === 'tick' ? json_encode(array_column(fanboyWatch(), 'holder')) : fanboyTGuard($t, $data, $how);
+            same("fanboy hung lock: hung inside the write lock, the look of: $how — the control ended, its outputs back ($out)", [true, true, [128, 1], [128, 1], false],
+                [$stuck, $gone((int) $pid), fanboyTOut($t, 4), fanboyTOut($t, 5), in_array($pid, $held(), true)]);
+            if ($how === 'release-steps') {     // the array's stop asks every step to end: the sleep is gone, a new one for what follows
+                proc_close($sleeper);
+                [$sleeper, $spid, $other] = $sleep();
+            }
+        }
+
+        // 3. agent.sh stop|release while the control sits stopped inside the lock with a fresh beat: asked to end (TERM),
+        //    it can't; still holding the lock after a whole wait it is ended for good, and every output goes back
+        $takeOther();
+        $pid = $start();
+        $stuck = $pid !== null && fanboyTStuckInLock($pid, $spid);
+        check('fanboy hung lock: a new control caught inside the write lock', $stuck);
+        $t0 = hrtime(true);
+        $out = fanboyTGuard($t, $data, 'release');
+        $secs = (hrtime(true) - $t0) / 1e9;
+        same('fanboy hung lock: released while the control is stuck in the lock — ended for good, every output back, within agent.sh\'s 15 s',
+            [0, true, [128, 1], [128, 1], [128, 1], [], 'bios', 'released', true],
+            [$GLOBALS['fanboyTGuardExit'], $gone($pid), fanboyTOut($t, 4), fanboyTOut($t, 5), fanboyTOut($t, 2), fanboyHeld(),
+             readJson(fanboyStatusFile())['who'] ?? null, readJson(fanboyStatusFile())['why'] ?? null, $secs < 14]);
+        check("fanboy hung lock: … said for agent.sh's log and the agent's ($out)", str_contains($out, 'released — 3 outputs back with the BIOS')
+            && str_contains((string) @file_get_contents("$data/agent.log"), "the control (PID $pid) was asked to end and kept the write lock — ended for good"));
+    } finally {
+        foreach ($procs as $p) {
+            if (is_resource($p)) {
+                $s = proc_get_status($p);
+                if ($s['running']) {
+                    posix_kill($s['pid'], SIGCONT);
+                    posix_kill($s['pid'], 9);
+                }
+                proc_close($p);
+            }
+        }
+        if (is_resource($sleeper)) {
+            proc_terminate($sleeper, 9);
+            proc_close($sleeper);
         }
         @touch("{$t['root']}/responder.stop");
         if (is_resource($responder)) {
