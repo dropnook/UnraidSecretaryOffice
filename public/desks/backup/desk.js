@@ -4577,10 +4577,15 @@ const oldSources = (plan) => ((plan.kopia && plan.kopia.sources) || []).filter((
  * byte but A-Z a-z 0-9 . _ - becomes «_» (an umlaut is two bytes), a dot at the start too. «Windows 11», Unraid's own
  * default name, is `Windows_11` there (review 4: the page compared the two and never found the VM back).
  */
+const safeNames = new Map();      // remembered: oldPlan() asks for every app and VM again on each of its trials (measured: 0.6 s with 100 apps)
 function safeName(name) {
+  const known = safeNames.get(name);
+  if (known !== undefined) return known;
   let out = '';
   new TextEncoder().encode(String(name)).forEach((b) => { const c = String.fromCharCode(b); out += b < 128 && /[A-Za-z0-9._-]/.test(c) ? c : '_'; });
-  return out.replace(/^\./, '_') || '_';
+  out = out.replace(/^\./, '_') || '_';
+  safeNames.set(name, out);
+  return out;
 }
 /** Is the old source `o` the one of this unit? An app or a VM by its safe name, a share and the flash by their own */
 const oldIsOf = (o, kind, name) => o.kind === kind && typeof o.name === 'string' && !!o.name && o.name === (kind === 'app' || kind === 'vm' ? safeName(name) : name);
@@ -4665,6 +4670,26 @@ function oldList(list, count) {
     count && apps.length > 6 ? T('setup.oldbox.apps_n', { n: apps.length }) : T('setup.oldbox.apps_list', { list: names })].join(', ');
 }
 /**
+ * What is here of a share that its old source can hold: that one left out the folders of every app and VM with a source of
+ * its own (kopia_derived_ignores(), lib/common.sh), so those back here say nothing about the rest (review 5-6: the apps'
+ * 50 GB «proved» 3 GB of loose folders back). Only such folders here → 0, else the size without the VMs' disks in them (an
+ * app's folders have no size in the plan). null: not known
+ */
+function shareHereOwn(sh) {
+  const m = setup.model;
+  const here = shareHere(sh);
+  if (!m) return here;
+  const sources = (setup.plan.kopia && setup.plan.kopia.sources) || [];
+  const own = (kind) => (x) => x.folders.some((f) => f.share === sh.name) && sources.some((o) => oldIsOf(o, kind, x.name));
+  const vms = m.vms.filter(own('vm'));
+  const dirs = new Set([...vms, ...m.apps.filter(own('app'))].flatMap((x) => x.folders).filter((f) => f.share === sh.name).map((f) => f.dir));
+  if (!dirs.size) return here;
+  if (Array.isArray(sh.top) && sh.top.length && !sh.top_many && !(sh.top_asleep || []).length && sh.top.every((d) => dirs.has(d))) return 0;
+  if (here === null) return null;
+  const disks = vms.flatMap((x) => (x.v.disks || []).filter((d) => d.share === sh.name)).reduce((n, d) => n + (d.apparent > 0 ? d.apparent : d.bytes > 0 ? d.bytes : 0), 0);
+  return Math.max(0, here - disks);
+}
+/**
  * Is what an old source holds back here? {back, here, was, measure}: `back` «yes» only when it surely is — its size known
  * here and in its last copy, and at least half of it here; «no» when both are known and less is here, or the unit isn't on
  * this server at all; «unknown» else, and unknown isn't back (review 4: a share on array disks is never measured by itself,
@@ -4680,7 +4705,7 @@ function oldState(o) {
   if (o.kind === 'share') {
     const sh = (setup.plan.shares || []).find((x) => x.name === o.name && x.exists !== false);
     if (!sh) return { back: 'no', here: null, was, measure: false };
-    here = shareHere(sh);
+    here = shareHereOwn(sh);
     measure = here === null && shareBytes(sh) === null;
   } else {
     const units = oldUnitsHere(o);

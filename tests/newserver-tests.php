@@ -1558,7 +1558,7 @@ function testNewServerSurelyBack(): void
     // the server after the fire: the apps are installed again, appdata and data are still copying; Photos lies on array disks
     $plan = ['time' => 1000, 'have_settings' => false, 'mount_root' => '/mnt/addons/UnraidSecretaryOffice/snapshots', 'P' => $P, 'O' => [],
         'shares' => [
-            $sh('appdata', $apps, 1 * $gib, ['app_share' => ['docker'], 'folders' => array_map(fn ($a) => ['dir' => $a, 'container' => $a], $apps)]),
+            $sh('appdata', [...$apps, 'scripts'], 1 * $gib, ['app_share' => ['docker'], 'folders' => array_map(fn ($a) => ['dir' => $a, 'container' => $a], $apps)]),
             $sh('domains', ['Windows 11', 'isos'], 60 * $gib, ['app_share' => ['vm']]),
             $sh('data', ['tv'], 40 * $gib),
             $sh('Photos', ['2025'], null, ['method' => 'live']),
@@ -1780,6 +1780,27 @@ out.existing = [{ first_run: t('2026-01-01T00:00:00Z'), first_run_all: true }, {
   const rows = [b.oldLine('share', 'data', 5, () => {}), b.oldLine('vm', 'Windows 11', 5, () => {}), b.oldLine('app', 'sonarr', null, () => {})];
   return [b.oldServerBox(), b.oldApplyLines().length, rows.every((r) => r === null), b.oldSources(S.plan).length, d === JSON.stringify(S.draft)];
 });
+
+// a share's old source left out what has a source of its own: the apps' and VMs' folders here don't prove the rest back
+const bare = (p, by) => { by.share('appdata').top = ['sonarr', 'radarr', 'qbit', 'plex']; by.share('appdata').bytes = by.share('appdata').logical = 50 * G; by.src('appdata').bytes = 3 * G; };
+const seen = (name) => { const s = b.oldState(S.plan.kopia.sources.find((o) => o.name === name && o.kind === 'share')); return [s.back, s.here === null ? null : s.here / G]; };
+out.own = {};
+open(bare);
+out.own.apps = [seen('appdata'), planOf().apps, planOf().away.includes('appdata'), clickApps()];
+open((p, by) => { bare(p, by); by.share('appdata').top.push('scripts'); });
+out.own.loose = [seen('appdata'), planOf().appsWith.includes('appdata')];
+open((p, by) => { bare(p, by); by.share('appdata').bytes = by.share('appdata').logical = by.share('appdata').gb = null; });
+out.own.unmeasured = seen('appdata');
+open((p, by) => { bare(p, by); p.kopia.sources = p.kopia.sources.filter((o) => o.kind !== 'app'); });
+out.own.noSources = seen('appdata');
+const dom = (top, bytes) => (p, by) => { by.share('domains').top = top; by.share('domains').bytes = by.share('domains').logical = bytes * G;
+  p.kopia.sources.push({ ...by.src('data'), name: 'domains', source: 'root@kopia:/uso/domains', path: '/uso/domains', bytes: 30 * G }); };
+open(dom(['Windows 11'], 80));
+out.own.vm = [seen('domains'), planOf().on.includes('domains'), planOf().on.includes('Windows_11')];
+open(dom(['Windows 11', 'isos'], 70));
+out.own.vmLess = seen('domains');
+open(dom(['Windows 11', 'isos'], 90));
+out.own.vmBack = [seen('domains'), planOf().on.includes('domains'), planOf().on.includes('Windows_11')];
 console.log(JSON.stringify(out));
 JS);
     $raw = (string) shell_exec(escapeshellarg($node) . ' ' . escapeshellarg("$tmp/t.js") . ' ' . escapeshellarg(OFFICE_WEB . '/desks/backup/desk.js') . ' '
@@ -1849,7 +1870,7 @@ JS);
         [['sonarr', 'appdata', 'UnraidSecretaryOffice'], $win, ['common.cancel', 'setup.apply_go']], [$r['level']['on'], $r['level']['window'], $r['level']['go']]);
     same('… the same window after the row\'s «As before»; and none of it where everything that goes on is surely back', [$win, []],
         [$a['window'], array_values(array_filter($r['levelFine'], fn ($x) => str_contains($x[1], 'sizes') || str_contains($x[1], 'risk')))]);
-    same('… after the first Apply: red for what this Apply turns on', ['sizes {"what":"share domains","here":"60 GB","was":"500 GB"}. risk {"n":1}'], $r['laterRed']);
+    same('… after the first Apply: red for what this Apply turns on', ['sizes {"what":"share domains","here":"0 B","was":"500 GB"}. risk {"n":1}'], $r['laterRed']);      // 60 GB there are the VM's own
     // finding 2
     same('«Windows 11» (Windows_11 in Kopia): back, its row knows its old source, «All as before» raises the VM itself, it goes on - and is called by its real name',
         ['yes', true, false, 'setup.old.was', 'yes', null, true, 'setup.old.goes_on_size', ['vm Windows 11']], [...$r['win'], $r['winLater']]);
@@ -1889,6 +1910,10 @@ JS);
     same('twenty apps: both buttons, in either order, end the same - and take along nothing neither named (stacks stays, the three and the one not here stay)',
         [true, 22, 'snapshot', true, ['apps_go {"n":17}'], [$had27(false), 'goes {"list":"vm Windows 11, share appdata, share data, share Photos, place, ' . $l17 . '"}', 'away {"list":"app ghost, share stacks"}', $st3, 'rule']],
         [$t['thenMain'], count($ab['on']), $ab['modes']['stacks'], $t['sameEnd'], $t['afterMain']['buttons'], $ab['box']]);
+    same('only the apps\' folders are back in appdata (50 GB), the 3 GB beside them in its old source are not: not back, whether measured or not - the apps wait for it; another folder there, or apps without a source of their own: the size counts',
+        [[['no', 0], [], true, false], [['yes', 50], true], ['no', 0], ['yes', 50]], [$r['own']['apps'], $r['own']['loose'], $r['own']['unmeasured'], $r['own']['noSources']]);
+    same('only the VM is back in domains (80 GB), the 30 GB beside it are not: neither goes on; beside another folder the VM\'s disks come off the size (70 - 60 of 30 GB: no, 90 - 60: yes, both go on)',
+        [[['no', 0], false, false], ['no', 10], [['yes', 30], true, true]], [$r['own']['vm'], $r['own']['vmLess'], $r['own']['vmBack']]);
     same('twenty apps, appdata itself half back: every app would take it along - no apps button, they wait for it in one line; the newest copy fresh: no button at all; everything taken: the button says «All as before»',
         [[], ['appdata'], false, true, [], [true, ['all']]],
         [$r['twentyHalf']['apps'], $r['twentyHalf']['waits'], $r['twentyHalf']['offered'], str_starts_with((string) $r['twentyHalf']['line'], 'waits_for {"n":20,'), $r['twentyRecent'], $r['wholeLabel']]);
