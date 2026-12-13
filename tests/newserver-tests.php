@@ -1883,8 +1883,8 @@ JS);
     same('twenty apps: «These apps as before» - the 17 with appdata and the backup place, not the three, not stacks; the other button counts from what is left',
         [true, 19, false, false, 'takes {"list":"vm Windows 11, share data, share Photos"}', ['these'], []],
         [$t['appsClicked'], count($aa['on']), in_array('stacks', $aa['on'], true), (bool) array_intersect(['stack-a', 'stack-b', 'stack-c', 'ghost'], $aa['on']), $aa['box'][2] ?? null, $aa['buttons'], $aa['plan']['apps']], json_encode($aa['box']));
-    same('twenty apps: the window after it - nothing red about sizes; that nobody knows the apps\' size is said once, calmly, all names in one line; «no longer offsite» in red as ever',
-        [['', 'goes {"list":"share appdata, place, ' . $l17 . '"}'], ['', 'unsure {"list":"' . $l17 . '"}'], ['red', 'stops {"list":"vm Windows 11, share data, share Photos, apps_list {"list":"stack-c, stack-b, stack-a"}"}'], ['', 'waits {"list":"app ghost, share stacks"}']], $aa['window']);
+    same('twenty apps: the window after it - nothing red about sizes; that nobody knows the apps\' size is said once, calmly, all names in one line (what goes on only counts them, the list above names them); «no longer offsite» in red as ever',
+        [['', 'goes {"list":"share appdata, place, apps_n {"n":17}"}'], ['', 'unsure {"list":"' . $l17 . '"}'], ['red', 'stops {"list":"vm Windows 11, share data, share Photos, apps_list {"list":"stack-c, stack-b, stack-a"}"}'], ['', 'waits {"list":"app ghost, share stacks"}']], $aa['window']);
     $ab = $t['afterBoth'];
     same('twenty apps: both buttons, in either order, end the same - and take along nothing neither named (stacks stays, the three and the one not here stay)',
         [true, 22, 'snapshot', true, ['apps_go {"n":17}'], [$had27(false), 'goes {"list":"vm Windows 11, share appdata, share data, share Photos, place, ' . $l17 . '"}', 'away {"list":"app ghost, share stacks"}', $st3, 'rule']],

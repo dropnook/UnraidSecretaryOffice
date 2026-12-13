@@ -4914,7 +4914,7 @@ function oldApplyLines() {
   const mine = (o) => !now || now.includes(`goes|${o.source}`);
   const risk = goes.filter((o) => back(o) === 'no' && mine(o));            // less is really here: red, with the sizes
   const unsure = goes.filter((o) => back(o) === 'unknown' && mine(o));     // nobody knows: the same fact once, calmly
-  return [...(goes.length && !plan.have_settings ? [el('p', '', T('setup.oldbox.goes', { list: oldList(goes) }))] : []),
+  return [...(goes.length && !plan.have_settings ? [el('p', '', T('setup.oldbox.goes', { list: oldList(goes, true) }))] : []),      // many apps as a number: the list above names them
     ...(risk.length ? [el('p', 'callout warn', `${risk.map(oldSizes).join('. ')}. ${T('setup.oldbox.risk', { n: risk.length })}`)] : []),
     ...(unsure.length ? [el('p', '', T('setup.oldbox.unsure', { list: oldList(unsure) }))] : []),
     ...(stops.length ? [el('p', 'callout warn', T('setup.oldbox.stops', { list: oldList(stops) }))] : []),
