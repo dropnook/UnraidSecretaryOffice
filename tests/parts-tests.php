@@ -1369,12 +1369,41 @@ function testPartsNet(): void
     same('net (2.87.4): the state before no run of this server\'s made (history.jsonl doesn\'t name it, no run here is older) - its own words: the drop and the empty one; never «source_shrank»',
         [[['source_shrank_other', 'uso-dead-db', '219', '3'], ['source_empty_other', 'docs', null, null]], [], 'warnings', true],
         [$other(), $shrank(), $errs()[0], str_contains($out, 'The one before is not one of this server\'s backups')], $out);
-    // the data folder came back from the old server first (its history.jsonl): the run named there, with the old server's identity
+    // the data folder came back from the old server first (its history.jsonl): the run named there, with the old server's identity,
+    // and none of the pools and disks its notes name is here
+    $notes = "{$f['data']}/state/parts.json";
+    $storage = function (bool $here) use ($notes): void {
+        $j = readJson($notes) ?? [];
+        foreach ($j['shares'] ?? [] as $sh => $v) {
+            foreach ($v['on'] ?? [] as $b => $on) {
+                $j['shares'][$sh]['on'][$b]['id'] = $here ? $on['id'] : 'old-' . $b;
+            }
+        }
+        file_put_contents($notes, json_encode($j));
+    };
+    $storage(false);
     $hist(['/uso/.apps/uso-dead-db' => [[219, 162 * $mib], [219, 162 * $mib], [3, 54 * 1024]]], false);
     $whose(['20260101-0300' => ['0123456789abcdef'], '20260102-0300' => ['0123456789abcdef']]);
     [, $out] = $run();
     same('net (2.87.4): … the state before is a run of the old server\'s in the history that came back - its own words',
         [['source_shrank_other', 'uso-dead-db', '219', '3']], $other(), $out);
+    // a new stick (review 3, F4): both GUIDs changed, so every earlier run carries another identity - the pools and disks are the
+    // same, so is the server: a real shrink keeps its words; also when the state before is of a run that died before its line
+    foreach (['named' => '20260102-0300', 'not named, a run before it is' => '20251201-0300'] as $why => $id) {
+        file_put_contents($hl, '');
+        $hist(['/uso/.apps/uso-dead-db' => [[219, 162 * $mib], [219, 162 * $mib], [3, 54 * 1024]]], false);
+        $whose([$id => ['0123456789abcdef']]);
+        $storage(true);
+        [, $out] = $run();
+        same("net (2.87.4): a new stick - the state before of another identity ($why), the same pools and disks: «source_shrank» as before", [[], [['uso-dead-db', '219', '3', '162MB', '54KB']]], [$other(), $shrank()], $out);
+    }
+    // another identity and no note which pools and disks there were: not known, as before
+    file_put_contents($hl, '');
+    $hist(['/uso/.apps/uso-dead-db' => [[219, 162 * $mib], [219, 162 * $mib], [3, 54 * 1024]]], false);
+    $whose(['20260102-0300' => ['0123456789abcdef']]);
+    unlink($notes);
+    [, $out] = $run();
+    same('net (2.87.4): … another identity, no notes - not known, «source_shrank» as before', [[], [['uso-dead-db', '219', '3', '162MB', '54KB']]], [$other(), $shrank()], $out);
     // this server's own: a real shrink warns as before - its run named with this server's identity, or none (an engine before
     // 2.87.3), or not named but a run of this server's is older (one died before its line)
     foreach (['its identity' => fn () => $whose(['20260102-0300' => ['-']]), 'none noted' => fn () => $whose(['20260102-0300' => null]),
@@ -1390,6 +1419,14 @@ function testPartsNet(): void
     $hist(['/uso/.apps/uso-dead-db' => [[219, 162 * $mib], [219, 162 * $mib], [3, 54 * 1024]]], false);
     [, $out] = $run();
     same('net (2.87.4): a full history that begins after the state before - not known, «source_shrank» as before', [[], [['uso-dead-db', '219', '3', '162MB', '54KB']]], [$other(), $shrank()], $out);
+    // … full with the runs that were skipped (review 3, F4: they push runs out too): five of the 200, and all of them
+    foreach ([5, 200] as $n) {
+        file_put_contents($hl, implode('', array_map(fn ($i) => json_encode($i > 200 - $n ? ['run' => sprintf('20260301-%04d', $i), 'result' => 'skipped']
+            : ['run' => sprintf('20260301-%04d', $i), 'result' => 'ok', 'packages' => ['server' => ['-']]]) . "\n", range(1, 200))));
+        $hist(['/uso/.apps/uso-dead-db' => [[219, 162 * $mib], [219, 162 * $mib], [3, 54 * 1024]]], false);
+        [, $out] = $run();
+        same("net (2.87.4): … a full history, $n of its lines skipped runs - the same", [[], [['uso-dead-db', '219', '3', '162MB', '54KB']]], [$other(), $shrank()], $out);
+    }
     exec('rm -rf ' . escapeshellarg($f['tmp']));
 }
 

@@ -64898,21 +64898,45 @@ function testDriftCodes(): void
     same('drift codes (bash): no drift = an empty list', [], $empty['items'] ?? null);
     // engine 2.87.4 (the move page; the tester of 1.99.8): no mapping of the snapshots, the repository's sources of this identity
     // made under another Container Path (a new server, the old repository) - that one proposed, never mount_root → mount_root
-    $nomap = function (string $sources) use ($tmp, $lib): array {
+    // $sources: [path, description ('' none), user@host] per source; $more: shell code before the check, $show: what is echoed after it
+    $nomap = function (array $sources, string $more = '', string $show = '') use ($tmp, $lib) {
+        $js = json_encode(array_map(function ($s) { [$u, $h] = explode('@', $s[2] ?? 'root@kopia'); return ['source' => ['userName' => $u, 'host' => $h, 'path' => $s[0]], 'description' => $s[1] ?? '']; }, $sources));
         $sh = "UB_DATA=$tmp/data3; source $lib >/dev/null 2>&1; cfg_load $tmp/s.ini; cfg_validate >/dev/null; apply_settings;"
             . ' CT_NAMES=(kopia); KOPIA_CONTAINER=kopia; DOCKER_SERVICE=yes; PLAN_KOPIA=(appdata);'
             . ' kopia_mounts_load() { KM_SRC=(/mnt/user/appdata); KM_DST=(/config); KM_RW=(true); KM_PROP=(rprivate); };'
             . ' kopia_status_load() { KOPIA_CONNECTED=yes; KOPIA_USER=root; KOPIA_HOST=kopia; KOPIA_ID=root@kopia; };'
-            . ' kopia_sources() { printf "%b" ' . escapeshellarg($sources) . '; };'
-            . " drift_check_kopia; UB_STATE=$tmp/state3; rm -rf \$UB_STATE; mkdir -p \$UB_STATE; KP_CHECKED=no; drift_json_write; cat \$UB_STATE/drift.json";
+            . ' kopia_x() { printf "%s" ' . escapeshellarg((string) $js) . '; };'
+            . " UB_STATE=$tmp/state3; rm -rf \$UB_STATE; mkdir -p \$UB_STATE; $more drift_check_kopia; KP_CHECKED=no; drift_json_write; " . ($show !== '' ? $show : 'cat $UB_STATE/drift.json');
+        if ($show !== '') {
+            return trim((string) shell_exec('bash -c ' . escapeshellarg($sh) . ' 2>&1'));
+        }
         $j = json_decode((string) shell_exec('bash -c ' . escapeshellarg($sh) . ' 2>&1'), true);
         return array_map(fn ($i) => [$i['code'] ?? null, $i['params'] ?? null], $j['items'] ?? [['?', null]]);
     };
     $mr = '/mnt/addons/UnraidSecretaryOffice/snapshots';
+    $run = 'uso-backup 20261001-0300';
+    $none = [['kopia_no_mount', ['path' => $mr]]];
+    $at = fn (string $root) => [['kopia_no_mount_old', ['path' => $mr, 'container' => $root]]];
     same('drift codes (bash, 2.87.4): no mapping - the old sources\' Container Path (/uso: three of its sources, one of another identity, one of another path); none, or the same as mount_root: as before',
-        [[['kopia_no_mount_old', ['path' => $mr, 'container' => '/uso']]], [['kopia_no_mount', ['path' => $mr]]], [['kopia_no_mount', ['path' => $mr]]]],
-        [$nomap('root@kopia:/uso/appdata\nroot@kopia:/uso/.apps/web\nroot@kopia:/uso/.vms/Win 11\nanna@laptop:/home/anna/Bilder\nroot@kopia:/data/mine\n'),
-         $nomap(''), $nomap("root@kopia:$mr/appdata\n")]);
+        [$at('/uso'), $none, $none],
+        [$nomap([['/uso/appdata', $run], ['/uso/.apps/web', $run], ['/uso/.vms/Win 11', $run], ['/home/anna/Bilder', $run, 'anna@laptop'], ['/data/mine', '']]), $nomap([]), $nomap([["$mr/appdata", $run]])]);
+    // only what is provably the office's counts (review 3, F1): the user's own sources made «/source» or «/data» the advice
+    same('drift codes (bash, 2.87.4): … the user\'s own sources (KopiaUI\'s /source/photos) are no advice at all; three of them beside two of the office\'s: the office\'s',
+        [$none, $at('/uso')],
+        [$nomap([['/source/photos', ''], ['/source/docs', 'my own'], ['/source/music', '']]),
+         $nomap([['/data/a', ''], ['/data/b', ''], ['/data/c', 'nightly uso-backup'], ['/uso/appdata', $run], ['/uso/docs', $run]])]);
+    same('drift codes (bash, 2.87.4): … an office source made under /source or any other path is found - by what its run wrote (also before 2.20), or by its path (.apps, .vms, _flash)',
+        [$at('/source'), $at('/mnt/x/y'), $at('/uso'), $at('/k'), $at('/f')],
+        [$nomap([['/source/photos', $run]]), $nomap([['/mnt/x/y/docs', 'unraid-backup 20260101-0300']]), $nomap([['/uso/.apps/web', '']]), $nomap([['/k/.vms/Win 11', '']]), $nomap([['/f/_flash', '']])]);
+    // … and the question is a short one that leaves nothing behind (F6): Kopia hangs - three steps of the check asked after it
+    $hang = 'unset -f kopia_status_load kopia_x; source ' . $lib . ' >/dev/null 2>&1; cfg_load ' . $tmp . '/s.ini; apply_settings; UB_STATE=' . $tmp . '/state3; CT_NAMES=(kopia); KOPIA_CONTAINER=kopia; PLAN_KOPIA=(appdata);'
+        . ' kopia_mounts_load() { KM_SRC=(/mnt/user/appdata); KM_DST=(/config); KM_RW=(true); KM_PROP=(rprivate); }; KOPIA_ID=before@check; KOPIA_VERSION=7;'
+        . ' timeout() { while [[ "$1" == -* ]]; do shift 2; done; echo "$1 ${*:3}" >>' . $tmp . '/asked; case "$*" in *inspect*) echo true ;; *" top "*) echo "1 0 /usr/bin/kopia server" ;; *) SECONDS=$((SECONDS + $1)); return 124 ;; esac; };';
+    @unlink("$tmp/asked");
+    $out = $nomap([], $hang, 'echo "$KOPIA_ID|$KOPIA_VERSION|$KOPIA_CONNECTED|${DRIFT_CODE[*]:-}"; kopia_silent && echo silent; ls -A ' . $tmp . '/state3');
+    $asked = array_values(array_filter(file("$tmp/asked", FILE_IGNORE_NEW_LINES) ?: [], fn ($l) => str_contains($l, 'kopia --no-progress')));
+    same('drift codes (bash, 2.87.4): … Kopia hangs - asked once, 20 s at most, then the plain advice; this check\'s KOPIA_* as they were, no mark that Kopia is silent',
+        [1, '20', 'before@check|7|no', false, false], [count($asked), strtok($asked[0] ?? '', ' '), implode('|', array_slice(explode('|', strtok($out, "\n") ?: ''), 0, 3)), str_contains($out, 'silent'), str_contains($out, '.look')], $out);
 
     // --- under node: the desk's words
     $node = testsNode();
@@ -65360,7 +65384,7 @@ SH);
     file_put_contents("$tmp/fake/repo.json", json_encode(['configFile' => '/config/repository.config', 'storage' => ['type' => 'filesystem'], 'clientOptions' => ['username' => 'root', 'hostname' => 'kopia']]));
     // Kopia's sources: one of a share it backs up, one under its root that is no share any more, one whose path is gone
     // from the container, one of another identity
-    $src = fn ($u, $h, $p) => ['source' => ['userName' => $u, 'host' => $h, 'path' => $p], 'startTime' => '2026-10-01T02:00:00Z', 'stats' => ['totalSize' => 1]];
+    $src = fn ($u, $h, $p) => ['source' => ['userName' => $u, 'host' => $h, 'path' => $p], 'description' => 'uso-backup 20261001-0400', 'startTime' => '2026-10-01T02:00:00Z', 'stats' => ['totalSize' => 1]];
     // 2.87.4: the old source's newest complete snapshot (9000 bytes, 40 files) - a newer one that broke off doesn't count, an
     // older one is no newest
     file_put_contents("$tmp/fake/snaps.json", json_encode([$src('root', 'kopia', '/uso/appdata'),
@@ -65405,11 +65429,12 @@ SH);
         [[['path' => '/uso/oldshare', 'source' => 'root@kopia:/uso/oldshare']], [['path' => '/backup-snapshots/olddata', 'source' => 'root@kopia:/backup-snapshots/olddata']], [['source' => 'admin@laptop:/home/x']]],
         [$by('source_orphan'), $by('source_gone'), $by('source_foreign')]);
     $ks = is_array($plan['kopia']['sources'] ?? null) ? $plan['kopia']['sources'] : [];
-    same('setup messages (engine): 2.59 the plan\'s old source under its root says what it is - kind, name, why, its snapshots and the newest; 2.87.4 the newest complete one\'s size and files (the page\'s «not back yet?»); the others only state and source',
+    same('setup messages (engine): 2.59 the plan\'s old source under its root says what it is - kind, name, why, its snapshots and the newest; 2.87.4 the newest complete one\'s size and files (the page\'s «not back yet?»); an active one its kind, name and newest copy (what goes on is said on its row); the others only state and source',
         [[['state' => 'orphan', 'source' => 'root@kopia:/uso/oldshare', 'kind' => 'share', 'name' => 'oldshare', 'why' => 'gone', 'snapshots' => 3, 'newest' => '2026-10-01T02:00:00Z', 'bytes' => 9000, 'files' => 40]],
-         [['source', 'state'], ['source', 'state'], ['source', 'state']]],
-        [array_values(array_filter($ks, fn ($x) => ($x['state'] ?? '') === 'orphan')),
-         array_values(array_map(function ($x) { $k = array_keys($x); sort($k); return $k; }, array_filter($ks, fn ($x) => ($x['state'] ?? '') !== 'orphan')))]);
+         [['state' => 'active', 'source' => 'root@kopia:/uso/appdata', 'kind' => 'share', 'name' => 'appdata', 'newest' => '2026-10-01T02:00:00Z', 'bytes' => 1]],
+         [['source', 'state'], ['source', 'state']]],
+        [array_values(array_filter($ks, fn ($x) => ($x['state'] ?? '') === 'orphan')), array_values(array_filter($ks, fn ($x) => ($x['state'] ?? '') === 'active')),
+         array_values(array_map(function ($x) { $k = array_keys($x); sort($k); return $k; }, array_filter($ks, fn ($x) => !in_array($x['state'] ?? '', ['orphan', 'active'], true))))]);
     same('setup messages (engine): the live test that couldn\'t mount - coded with the root', [['root' => $root]], $by('kopia_probe_failed'));
     // 2.87.4 (the tester of 1.99.8: «/boot is vfat - an archive» beside «the flash as a snapshot … «_flash»»): what a snapshot of
     // the flash does only where there can be one - /boot on ZFS

@@ -2,8 +2,9 @@
 ###############################################################################
 # unraid-backup - setup.sh                      Version 2.87.4 - 2026-12-12
 #   2.87.4 The plan's old sources carry the size and files of their newest complete snapshot (bytes, files) and the plan the
-#        Container Path the repository's sources of this identity were made under (kopia.old_root) - also without a mapping,
-#        whose help in the terminal proposes it; what a snapshot of the flash does is said only when /boot is on ZFS
+#        Container Path the repository's sources of this identity were made under (kopia.old_root, only by sources provably
+#        the office's) - also without a mapping, whose help in the terminal proposes it; a source that
+#        goes on its newest one too; what a snapshot of the flash does is said only when /boot is on ZFS
 #   2.87.3 Parts (lib/parts.sh) as backup.sh; the check and Apply leave the rules for what never goes to Kopia on <mount_root>
 #   2.87.2 A dataset the notes know with another one mounted on top of it is missing (part_covered, lib/parts.sh); a rule is read
 #        from the share's top only (lib/common.sh rule_for_layout); «ZFS did not name all datasets» names the pool zfs names, else
@@ -2826,7 +2827,8 @@ apply_kopia_policies() {
     done
 }
 declare -A KPA=()
-declare -a KOPIA_SOURCES=()   # "state<US>source" - active foreign orphan own gone; an orphan also "<US>kind<US>name<US>why<US>snapshots<US>newest<US>bytes<US>files"
+declare -a KOPIA_SOURCES=()   # "state<US>source" - active foreign orphan own gone; an orphan also "<US>kind<US>name<US>why<US>snapshots<US>newest<US>bytes<US>files",
+                              # an active one too (2.87.4; why and snapshots empty)
 SOURCES_UNITS="no"; SOURCES_COUNTED=0
 
 # sources_old_unit <path> <source>  -> "kind<US>name<US>why<US>snapshots<US>newest<US>bytes<US>files" of an old source under the
@@ -2852,13 +2854,13 @@ sources_old_unit() {
                   kopia --no-progress snapshot list "$src" --json 2>>"$LOG_FILE")"
         if jq -e 'type == "array"' >/dev/null 2>&1 <<<"$js"; then
             # (the size as --orphans counts it: Kopia's stats, else the root's summary; - when none is complete)
-            IFS=$'\t' read -r n t b f <<<"$(jq -r --arg p "$p" --arg u "$KOPIA_USER" --arg h "$KOPIA_HOST" '[.[]? | select(.source.path == $p
+            IFS=$'\x1f' read -r n t b f <<<"$(jq -r --arg p "$p" --arg u "$KOPIA_USER" --arg h "$KOPIA_HOST" '[.[]? | select(.source.path == $p
                 and .source.userName == $u and .source.host == $h)]
                 | ((map(select((.incompleteReason // "") == "")) | max_by(.startTime // "")) // null) as $c
                 | def num: if type == "number" and . >= 0 then floor | tostring else "-" end;
                   [length, (map(.startTime // "") | max // ""),
                    (if $c == null then "-" else ($c.stats.totalSize // $c.rootEntry.summ.size) | num end),
-                   (if $c == null then "-" else ($c.stats.fileCount // $c.rootEntry.summ.files) | num end)] | @tsv' <<<"$js" 2>/dev/null)"
+                   (if $c == null then "-" else ($c.stats.fileCount // $c.rootEntry.summ.files) | num end)] | map(tostring) | join("\u001f")' <<<"$js" 2>/dev/null)"
             [[ "$n" =~ ^[0-9]+$ ]] || { n=0; t=""; }
             [[ "$b" =~ ^[0-9]+$ ]] || b=""
             [[ "$f" =~ ^[0-9]+$ ]] || f=""
@@ -2880,15 +2882,23 @@ step_kopia_sources() {
     done < <(kopia_targets; parts_targets | while IFS= read -r share; do printf 'share|%s|%s\n' "$(share_kopia_hostpath "$share")" "$share"; done)   # 2.87: the held ones too
     local croot; croot="$(k_path "$MOUNT_ROOT")"
     local -a retire=()
-    local list; list="$(kopia_sources)"
+    local js list; js="$(kopia_sources_json)"; list="$(kopia_sources <<<"$js")"
     # 2.87.4: the Container Path of this identity's sources so far (the plan's old_root; the page holds the mapping against it)
-    KOPIA_OLD_ROOT="$(kopia_old_root <<<"$list")"; KOPIA_OLD_ROOT_LOADED="yes"
+    KOPIA_OLD_ROOT="$(kopia_old_root <<<"$js")"; KOPIA_OLD_ROOT_LOADED="yes"
+    # 2.87.4: what an active source is and its newest copy: one an older server made is said on the page before it goes on
+    local -A last=(); local n t b f
+    while IFS=$'\x1f' read -r p t b f; do [[ -n "$p" ]] && last[$p]="$t"$'\x1f'"$b"$'\x1f'"$f"; done < <(kopia_sources_newest <<<"$js")
+    ORPH_ROOT="$croot"
     KOPIA_SOURCES=()
     while IFS= read -r src; do
         [[ -z "$src" ]] && continue
         u="${src%%@*}"; h="${src#*@}"; h="${h%%:*}"; p="${src#*:}"
         if [[ "$u@$h" != "$KOPIA_ID" ]]; then hint_as source_foreign "foreign   $src (another identity)" source "$src"; KOPIA_SOURCES+=( "foreign"$'\x1f'"$src" ); continue; fi
-        if grep -Fxq -- "$p" <<<"$want_paths"; then ok_as source_active "active    $p" path "$p"; KOPIA_SOURCES+=( "active"$'\x1f'"$src" ); continue; fi
+        if grep -Fxq -- "$p" <<<"$want_paths"; then
+            ok_as source_active "active    $p" path "$p"
+            kind=""; n=""; IFS=$'\t' read -r kind n t <<<"$(orphans_unit "$p")"
+            KOPIA_SOURCES+=( "active"$'\x1f'"$src"$'\x1f'"$kind"$'\x1f'"$n"$'\x1f\x1f\x1f'"${last[$p]:-}" ); continue
+        fi
         if [[ "$p" == "$croot" || "$p" == "$croot/"* ]]; then
             wrn_as source_orphan "orphaned  $p (under $croot, but no longer a share)" path "$p" source "$src"; retire+=( "$src" )
             KOPIA_SOURCES+=( "orphan"$'\x1f'"$src"$'\x1f'"$(sources_old_unit "$p" "$src")" ); continue
@@ -3332,11 +3342,11 @@ plan_write() {
     ncs="$(printf '%s\n' "${NC_ROWS[@]}" | us_json members occ preexisting running \
          | jq 'map(select(.members != "") | .members = (.members | split(" ")) | .running = (.running != "false"))')"
     bases="$(for b in "${INV_BASES[@]}"; do printf '%s\x1f%s\x1f%s\n' "$b" "${INV_BASE_FS[$b]:-}" "${INV_BASE_KIND[$b]:-}"; done | us_json name fs kind)"
-    # (2.87.4: bytes and files of the newest complete snapshot, only when counted)
+    # (2.87.4: bytes and files of the newest complete snapshot, only when counted; an active one too, without why and snapshots)
     srcs="$(printf '%s\n' "${KOPIA_SOURCES[@]}" | us_json state source kind name why snapshots newest bytes files \
-         | jq 'map(select(.source != "") | if .state == "orphan" then .snapshots = ((.snapshots | tonumber?) // 0)
+         | jq 'map(select(.source != "") | if .state == "orphan" or (.state == "active" and .kind != "") then .snapshots = ((.snapshots | tonumber?) // 0)
                                                 | .bytes = ((.bytes | tonumber?) // null) | .files = ((.files | tonumber?) // null)
-                                                | with_entries(select(.value != null))
+                                                | with_entries(select(.value != null)) | (if .state == "active" then del(.why, .snapshots) else . end)
                                            else del(.kind, .name, .why, .snapshots, .newest, .bytes, .files) end)')"
     maps="$(for k in "${!KM_SRC[@]}"; do printf '%s\x1f' "${KM_SRC[$k]}" "${KM_DST[$k]}" "${KM_RW[$k]}" "${KM_PROP[$k]:-}" "$([[ $k -eq $KOPIA_MAIN ]] && echo 1)"; echo; done \
          | us_json source target rw propagation main | jq 'map(select(.source != "") | .rw = (.rw == "true") | .main = (.main == "1"))')"

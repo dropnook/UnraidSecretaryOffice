@@ -3262,33 +3262,62 @@ kopia_targets() {
     return 0
 }
 
-# All sources in the repository (user@host:path), one line each
-kopia_sources() {
-    kopia_x snapshot list --all --json -n 1 2>/dev/null \
-        | jq -r '.[]? | "\(.source.userName)@\(.source.host):\(.source.path)"' 2>/dev/null | LC_ALL=C sort -u
+# Kopia's newest snapshot of every source in the repository, as its JSON (one question; what reads it below reads it on stdin)
+kopia_sources_json() { kopia_x snapshot list --all --json -n 1 2>/dev/null; }
+# kopia_sources (stdin: kopia_sources_json)  - all sources (user@host:path), one line each
+kopia_sources() { jq -r '.[]? | "\(.source.userName)@\(.source.host):\(.source.path)"' 2>/dev/null | LC_ALL=C sort -u; }
+# kopia_sources_newest (stdin: kopia_sources_json)  - "path<US>start<US>bytes<US>files" of this identity's sources: the newest
+#   snapshot (bytes and files empty while it is one that broke off or still goes on)
+kopia_sources_newest() {
+    [[ -n "${KOPIA_ID:-}" ]] || return 0
+    jq -r --arg id "$KOPIA_ID" 'def num: if type == "number" and . >= 0 then floor | tostring else "" end;
+        [.[]? | select("\(.source.userName)@\(.source.host)" == $id and (.source.path | type) == "string")]
+        | group_by(.source.path)[] | max_by(.startTime // "") | ((.incompleteReason // "") == "") as $whole
+        | [.source.path, (.startTime // ""), (if $whole then (.stats.totalSize // .rootEntry.summ.size) | num else "" end),
+           (if $whole then (.stats.fileCount // .rootEntry.summ.files) | num else "" end)]
+        | select(all(.[]; test("[\u0000-\u001f]") | not)) | join("\u001f")' 2>/dev/null
 }
-# kopia_old_root (stdin: kopia_sources' lines)  - (2.87.4, the move page) the Container Path this identity's sources were made
-#   under: of each path of KOPIA_ID with two parts or more the part before its last (before .apps / .vms for an app's or VM's
-#   own source), the most common one (the first by name of equals); nothing when there is none. A new server whose Kopia goes
-#   on with the old repository maps the snapshots there - under another Container Path every source would start anew
+# kopia_old_root (stdin: kopia_sources_json)  - (2.87.4, the move page) the Container Path this identity's sources were made
+#   under. Only sources that are provably the engine's count: the description its runs write (UB_KOPIA_DESC and the run), or a
+#   path only it makes (<root>/.apps/<app>, <root>/.vms/<vm>, <root>/_flash) - the user's own ones (KopiaUI's /source/photos)
+#   say nothing about it. Of each the part before its last (before .apps / .vms), the most common one (the first by name of
+#   equals); nothing when there is none. A new server whose Kopia goes on with the old repository maps the snapshots there -
+#   under another Container Path every source would start anew
 kopia_old_root() {
     local r
     [[ -n "${KOPIA_ID:-}" ]] || return 0
-    r="$(jq -Rnr --arg id "$KOPIA_ID" '[inputs | select(startswith($id + ":/")) | .[($id | length) + 1:]
-            | select(test("[\u0000-\u001f\\\\]") | not) | split("/") | map(select(length > 0)) | select(length >= 2) | .[:-1]
-            | (if (.[-1] | IN(".apps", ".vms")) then .[:-1] else . end) | select(length > 0) | "/" + join("/")]
-        | group_by(.) | map({r: .[0], n: length}) | sort_by(-.n, .r) | (.[0].r // "")' 2>/dev/null)" || r=""
+    r="$(jq -r --arg id "$KOPIA_ID" --arg desc "$UB_KOPIA_DESC" '
+        [.[]? | select("\(.source.userName)@\(.source.host)" == $id) | {p: .source.path, d: (.description // "")}
+            | select((.p | type) == "string" and (.p | startswith("/")) and (.p | test("[\u0000-\u001f\\\\]") | not))
+            | .s = (.p | split("/") | map(select(length > 0))) | select((.s | length) >= 2)
+            | (.s[-2] | IN(".apps", ".vms")) as $unit
+            | select($unit or .s[-1] == "_flash" or ((.d | type) == "string" and (.d | test("^(" + $desc + "|unraid-backup) [0-9]{8}-[0-9]{4}"))))
+            | {p, r: (if $unit then .s[:-2] else .s[:-1] end)} | select((.r | length) > 0) | .r |= "/" + join("/")]
+        | unique_by(.p) | group_by(.r) | map({r: .[0].r, n: length}) | sort_by(-.n, .r) | (.[0].r // "")' 2>/dev/null)" || r=""
     [[ "$r" =~ ^/[^[:cntrl:]]{1,200}$ ]] && printf '%s\n' "$r"
     return 0
 }
-# kopia_old_root_load  - KOPIA_OLD_ROOT (once): Kopia asked for its repository first when that wasn't done yet (a mapping
-#   missing is found before it). Empty when Kopia doesn't answer or has no source of this identity
+# kopia_old_root_load [check]  - KOPIA_OLD_ROOT (once): Kopia asked for its repository first when that wasn't done yet (a
+#   mapping missing is found before it). Empty when Kopia doesn't answer or has no source of this identity. check (backup.sh's
+#   drift check: the advice is worth a question, not the night): at most UB_KOPIA_LOOK_TIMEOUT s a call, and nothing of it
+#   stays - the KOPIA_* of this check as they were, Kopia not marked as silent for the steps after it
+UB_KOPIA_LOOK_TIMEOUT="${UB_KOPIA_LOOK_TIMEOUT:-20}"
 KOPIA_OLD_ROOT=""; KOPIA_OLD_ROOT_LOADED="no"
 kopia_old_root_load() {
     [[ "$KOPIA_OLD_ROOT_LOADED" == "yes" ]] && return 0
     KOPIA_OLD_ROOT_LOADED="yes"; KOPIA_OLD_ROOT=""
+    if [[ "${1:-}" == "check" ]]; then
+        kopia_silent && return 0
+        KOPIA_OLD_ROOT="$(
+            UB_KOPIA_TIMEOUT="$UB_KOPIA_LOOK_TIMEOUT"; UB_DOCKER_EXEC_TIMEOUT="$UB_KOPIA_LOOK_TIMEOUT"
+            kopia_silent_file() { printf '%s/.kopia-silent.%s.look' "$UB_STATE" "$$"; }      # its own mark: its further calls stop
+            [[ "${KOPIA_CONNECTED:-no}" == "yes" ]] || kopia_status_load >/dev/null && kopia_sources_json | kopia_old_root
+            rm -f "$(kopia_silent_file)"
+        )"
+        return 0
+    fi
     [[ "${KOPIA_CONNECTED:-no}" == "yes" ]] || kopia_status_load || return 0
-    KOPIA_OLD_ROOT="$(kopia_sources | kopia_old_root)"
+    KOPIA_OLD_ROOT="$(kopia_sources_json | kopia_old_root)"
     return 0
 }
 
@@ -4099,7 +4128,7 @@ drift_check_kopia() {
     if ! k_map "$MOUNT_ROOT"; then
         # 2.87.4: the repository's sources of this identity were made under another Container Path (a new server, the old
         # repository): that one, never $MOUNT_ROOT -> $MOUNT_ROOT, which would start every source anew
-        kopia_old_root_load
+        kopia_old_root_load check
         if [[ -n "$KOPIA_OLD_ROOT" && "$KOPIA_OLD_ROOT" != "$MOUNT_ROOT" ]]; then
             drift_add error "The Kopia container does not map $MOUNT_ROOT (expected: $MOUNT_ROOT -> $KOPIA_OLD_ROOT, the Container Path of its sources so far, Read Only - Slave)" \
                 kopia_no_mount_old "" path="$MOUNT_ROOT" container="$KOPIA_OLD_ROOT"; return 1
