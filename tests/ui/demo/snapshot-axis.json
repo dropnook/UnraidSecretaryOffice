@@ -1,0 +1,982 @@
+{
+ "time": 1797166810,
+ "duration_ms": 68,
+ "host": "FamilienServer",
+ "agent": "1.52.0",
+ "zfs": {
+  "available": true,
+  "pools": [
+   {
+    "name": "daten",
+    "size": 266287972352,
+    "alloc": 2511396864,
+    "free": 263776575488,
+    "cap": 0,
+    "health": "ONLINE",
+    "frag": 0,
+    "used": 2511360000,
+    "avail": 255522222080,
+    "snapused": 725123072,
+    "count": 147,
+    "docker": 0,
+    "asleep": false,
+    "looked": 1797166810,
+    "array": false
+   },
+   {
+    "name": "cache",
+    "size": 16642998272,
+    "alloc": 5480361984,
+    "free": 11162636288,
+    "cap": 32,
+    "health": "ONLINE",
+    "frag": 12,
+    "used": 5610373120,
+    "avail": 10642571264,
+    "snapused": 9945088,
+    "count": 91,
+    "docker": 60,
+    "asleep": false,
+    "looked": 1797166810,
+    "array": false
+   },
+   {
+    "name": "disk2",
+    "size": 25232932864,
+    "alloc": 1130496,
+    "free": 25231802368,
+    "cap": 0,
+    "health": "ONLINE",
+    "frag": 1,
+    "used": 1130496,
+    "avail": 24443273216,
+    "snapused": 49152,
+    "count": 6,
+    "docker": 0,
+    "asleep": true,
+    "looked": 1797148810,
+    "array": true
+   }
+  ],
+  "asleep": [
+   "disk2"
+  ],
+  "volumes": [
+   {"id":"zfs:daten","fs":"zfs","pool":"daten","name":"daten","type":"filesystem","used":2511360000,"avail":255522222080,"refer":122880,"snapused":0,"mount":"/mnt/daten","children":6,"written":0},
+   {"id":"zfs:daten/UnraidSecretaryOffice","fs":"zfs","pool":"daten","name":"daten/UnraidSecretaryOffice","type":"filesystem","used":867065856,"avail":255522222080,"refer":151420928,"snapused":0,"mount":"/mnt/daten/UnraidSecretaryOffice","children":0,"written":0},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners","fs":"zfs","pool":"daten","name":"daten/UnraidSecretaryOffice-partners","type":"filesystem","used":170369024,"avail":255522222080,"refer":98304,"snapused":0,"mount":null,"children":1,"partner":{"id":null,"name":null,"gone":false,"place":true},"written":0},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd","fs":"zfs","pool":"daten","name":"daten/UnraidSecretaryOffice-partners/2ec7accd","type":"filesystem","used":170270720,"avail":255522222080,"refer":98304,"snapused":0,"mount":null,"children":2,"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false},"written":0},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place","fs":"zfs","pool":"daten","name":"daten/UnraidSecretaryOffice-partners/2ec7accd/place","type":"filesystem","used":12664832,"avail":255522222080,"refer":3186688,"snapused":6316032,"mount":null,"children":0,"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false},"written":0},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","fs":"zfs","pool":"daten","name":"daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","type":"filesystem","used":157507584,"avail":255522222080,"refer":157507584,"snapused":0,"mount":null,"children":0,"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false},"written":0},
+   {"id":"zfs:daten/Familienvideos","fs":"zfs","pool":"daten","name":"daten/Familienvideos","type":"filesystem","used":1303355392,"avail":255522222080,"refer":1303355392,"snapused":0,"mount":"/mnt/daten/Familienvideos","children":0,"files":true,"written":0},
+   {"id":"zfs:daten/Dokumente","fs":"zfs","pool":"daten","name":"daten/Dokumente","type":"filesystem","used":98304,"avail":255522222080,"refer":98304,"snapused":264241152,"mount":"/mnt/daten/Dokumente","children":0,"files":true,"written":4194304},
+   {"id":"zfs:daten/Familienfotos","fs":"zfs","pool":"daten","name":"daten/Familienfotos","type":"filesystem","used":167837696,"avail":255522222080,"refer":167837696,"snapused":44040192,"mount":"/mnt/daten/Familienfotos","children":0,"files":true,"written":125829120},
+   {"id":"zfs:daten/syslog","fs":"zfs","pool":"daten","name":"daten/syslog","type":"filesystem","used":397312,"avail":255522222080,"refer":397312,"snapused":0,"mount":"/mnt/daten/syslog","children":0,"files":true,"written":0},
+   {"id":"zfs:cache","fs":"zfs","pool":"cache","name":"cache","type":"filesystem","used":5610373120,"avail":10642571264,"refer":106496,"snapused":6291456,"mount":"/mnt/cache","children":4,"files":["Familienfotos"],"written":98304},
+   {"id":"zfs:cache/appdata","fs":"zfs","pool":"cache","name":"cache/appdata","type":"filesystem","used":1007284224,"avail":10642571264,"refer":997494784,"snapused":0,"mount":"/mnt/cache/appdata","children":3,"files":true,"written":32505856},
+   {"id":"zfs:cache/domains","fs":"zfs","pool":"cache","name":"cache/domains","type":"filesystem","used":358981632,"avail":10642571264,"refer":358899712,"snapused":9663676416,"mount":"/mnt/cache/domains","children":2,"files":true,"written":2362232013},
+   {"id":"zfs:cache/Dokumente","fs":"zfs","pool":"cache","name":"cache/Dokumente","type":"filesystem","used":65736704,"avail":10642571264,"refer":65736704,"snapused":0,"mount":"/mnt/cache/Dokumente","children":0,"files":true,"written":0},
+   {"id":"zfs:cache/system","fs":"zfs","pool":"cache","name":"cache/system","type":"filesystem","used":4170461184,"avail":10642571264,"refer":4170461184,"snapused":0,"mount":"/mnt/cache/system","children":0,"files":true,"written":0},
+   {"id":"zfs:disk2","fs":"zfs","pool":"disk2","name":"disk2","type":"filesystem","used":1130496,"avail":24443273216,"refer":98304,"snapused":0,"mount":"/mnt/disk2","children":1,"files":["Schule"],"written":0,"asleep":true},
+   {"id":"zfs:disk2/Hoerbuecher","fs":"zfs","pool":"disk2","name":"disk2/Hoerbuecher","type":"filesystem","used":1032192,"avail":24443273216,"refer":983040,"snapused":0,"mount":"/mnt/disk2/Hoerbuecher","children":0,"files":true,"written":0,"asleep":true},
+   {"id":"zfs:cache/appdata/nextcloud","fs":"zfs","pool":"cache","name":"cache/appdata/nextcloud","type":"filesystem","used":52428800,"avail":10642571264,"refer":52428800,"snapused":0,"mount":"/mnt/cache/appdata/nextcloud","children":0,"files":true,"written":671088640},
+   {"id":"zfs:cache/appdata/jellyfin","fs":"zfs","pool":"cache","name":"cache/appdata/jellyfin","type":"filesystem","used":52428800,"avail":10642571264,"refer":52428800,"snapused":0,"mount":"/mnt/cache/appdata/jellyfin","children":0,"files":true,"written":12582912},
+   {"id":"zfs:cache/appdata/paperless","fs":"zfs","pool":"cache","name":"cache/appdata/paperless","type":"filesystem","used":52428800,"avail":10642571264,"refer":52428800,"snapused":0,"mount":"/mnt/cache/appdata/paperless","children":0,"files":true,"written":2097152},
+   {"id":"zfs:cache/domains/Windows-Spiele","fs":"zfs","pool":"cache","name":"cache/domains/Windows-Spiele","type":"filesystem","used":52428800,"avail":10642571264,"refer":52428800,"snapused":0,"mount":"/mnt/cache/domains/Windows-Spiele","children":0,"files":true,"written":0},
+   {"id":"zfs:cache/domains/HomeAssistant","fs":"zfs","pool":"cache","name":"cache/domains/HomeAssistant","type":"filesystem","used":52428800,"avail":10642571264,"refer":52428800,"snapused":0,"mount":"/mnt/cache/domains/HomeAssistant","children":0,"files":true,"written":0}
+  ],
+  "snapshots": [
+   {"id":"zfs:cache@autosnap_2026-11-16_09:00:00_daily","fs":"zfs","pool":"cache","vol":"zfs:cache","ds":"cache","name":"autosnap_2026-11-16_09:00:00_daily","t":1794816000,"used":3831132,"refer":106496,"written":6385220,"holds":[],"clones":[],"guid":"7000000000000000234","path":null,"docker":false,"mounts":[],"src":{"lane":"tool","by":"sanoid"}},
+   {"id":"zfs:cache@autosnap_2026-11-19_09:00:00_daily","fs":"zfs","pool":"cache","vol":"zfs:cache","ds":"cache","name":"autosnap_2026-11-19_09:00:00_daily","t":1795075200,"used":3429248,"refer":106496,"written":5715413,"holds":[],"clones":[],"guid":"7000000000000000233","path":null,"docker":false,"mounts":[],"src":{"lane":"tool","by":"sanoid"}},
+   {"id":"zfs:cache@autosnap_2026-11-22_09:00:00_daily","fs":"zfs","pool":"cache","vol":"zfs:cache","ds":"cache","name":"autosnap_2026-11-22_09:00:00_daily","t":1795334400,"used":3805093,"refer":106496,"written":6341822,"holds":[],"clones":[],"guid":"7000000000000000232","path":null,"docker":false,"mounts":[],"src":{"lane":"tool","by":"sanoid"}},
+   {"id":"zfs:cache@autosnap_2026-11-25_09:00:00_daily","fs":"zfs","pool":"cache","vol":"zfs:cache","ds":"cache","name":"autosnap_2026-11-25_09:00:00_daily","t":1795593600,"used":3952627,"refer":106496,"written":6587711,"holds":[],"clones":[],"guid":"7000000000000000231","path":null,"docker":false,"mounts":[],"src":{"lane":"tool","by":"sanoid"}},
+   {"id":"zfs:cache@autosnap_2026-11-28_09:00:00_daily","fs":"zfs","pool":"cache","vol":"zfs:cache","ds":"cache","name":"autosnap_2026-11-28_09:00:00_daily","t":1795852800,"used":1811527,"refer":106496,"written":3019212,"holds":[],"clones":[],"guid":"7000000000000000230","path":null,"docker":false,"mounts":[],"src":{"lane":"tool","by":"sanoid"}},
+   {"id":"zfs:cache@autosnap_2026-12-01_09:00:00_daily","fs":"zfs","pool":"cache","vol":"zfs:cache","ds":"cache","name":"autosnap_2026-12-01_09:00:00_daily","t":1796112000,"used":1634126,"refer":106496,"written":2723544,"holds":[],"clones":[],"guid":"7000000000000000229","path":null,"docker":false,"mounts":[],"src":{"lane":"tool","by":"sanoid"}},
+   {"id":"zfs:cache@autosnap_2026-12-04_09:00:00_daily","fs":"zfs","pool":"cache","vol":"zfs:cache","ds":"cache","name":"autosnap_2026-12-04_09:00:00_daily","t":1796371200,"used":5559275,"refer":106496,"written":9265458,"holds":[],"clones":[],"guid":"7000000000000000228","path":null,"docker":false,"mounts":[],"src":{"lane":"tool","by":"sanoid"}},
+   {"id":"zfs:cache@autosnap_2026-12-07_09:00:00_daily","fs":"zfs","pool":"cache","vol":"zfs:cache","ds":"cache","name":"autosnap_2026-12-07_09:00:00_daily","t":1796630400,"used":833501,"refer":106496,"written":1389168,"holds":[],"clones":[],"guid":"7000000000000000227","path":null,"docker":false,"mounts":[],"src":{"lane":"tool","by":"sanoid"}},
+   {"id":"zfs:cache@autosnap_2026-12-10_09:00:00_daily","fs":"zfs","pool":"cache","vol":"zfs:cache","ds":"cache","name":"autosnap_2026-12-10_09:00:00_daily","t":1796889600,"used":2032106,"refer":106496,"written":3386844,"holds":[],"clones":[],"guid":"7000000000000000226","path":null,"docker":false,"mounts":[],"src":{"lane":"tool","by":"sanoid"}},
+   {"id":"zfs:cache@autosnap_2026-12-13_09:00:00_daily","fs":"zfs","pool":"cache","vol":"zfs:cache","ds":"cache","name":"autosnap_2026-12-13_09:00:00_daily","t":1797148800,"used":3781080,"refer":106496,"written":6301800,"holds":[],"clones":[],"guid":"7000000000000000225","path":null,"docker":false,"mounts":[],"src":{"lane":"tool","by":"sanoid"}},
+   {"id":"zfs:cache/00a000a000a000a000a000a000a000a000a000a000a000a000a000a000a000a0@11000","fs":"zfs","pool":"cache","vol":"zfs:cache/00a000a000a000a000a000a000a000a000a000a000a000a000a000a000a000a0","ds":"cache/00a000a000a000a000a000a000a000a000a000a000a000a000a000a000a000a0","name":"11000","t":1796907610,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000241","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00a100a100a100a100a100a100a100a100a100a100a100a100a100a100a100a1@11001","fs":"zfs","pool":"cache","vol":"zfs:cache/00a100a100a100a100a100a100a100a100a100a100a100a100a100a100a100a1","ds":"cache/00a100a100a100a100a100a100a100a100a100a100a100a100a100a100a100a1","name":"11001","t":1796821210,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000242","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00a200a200a200a200a200a200a200a200a200a200a200a200a200a200a200a2@11002","fs":"zfs","pool":"cache","vol":"zfs:cache/00a200a200a200a200a200a200a200a200a200a200a200a200a200a200a200a2","ds":"cache/00a200a200a200a200a200a200a200a200a200a200a200a200a200a200a200a2","name":"11002","t":1796562010,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000243","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00a300a300a300a300a300a300a300a300a300a300a300a300a300a300a300a3@11003","fs":"zfs","pool":"cache","vol":"zfs:cache/00a300a300a300a300a300a300a300a300a300a300a300a300a300a300a300a3","ds":"cache/00a300a300a300a300a300a300a300a300a300a300a300a300a300a300a300a3","name":"11003","t":1796130010,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000244","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00a400a400a400a400a400a400a400a400a400a400a400a400a400a400a400a4@11004","fs":"zfs","pool":"cache","vol":"zfs:cache/00a400a400a400a400a400a400a400a400a400a400a400a400a400a400a400a4","ds":"cache/00a400a400a400a400a400a400a400a400a400a400a400a400a400a400a400a4","name":"11004","t":1795525210,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000245","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00a500a500a500a500a500a500a500a500a500a500a500a500a500a500a500a5@11005","fs":"zfs","pool":"cache","vol":"zfs:cache/00a500a500a500a500a500a500a500a500a500a500a500a500a500a500a500a5","ds":"cache/00a500a500a500a500a500a500a500a500a500a500a500a500a500a500a500a5","name":"11005","t":1794747610,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000246","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00a600a600a600a600a600a600a600a600a600a600a600a600a600a600a600a6@11006","fs":"zfs","pool":"cache","vol":"zfs:cache/00a600a600a600a600a600a600a600a600a600a600a600a600a600a600a600a6","ds":"cache/00a600a600a600a600a600a600a600a600a600a600a600a600a600a600a600a6","name":"11006","t":1793797210,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000247","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00a700a700a700a700a700a700a700a700a700a700a700a700a700a700a700a7@11007","fs":"zfs","pool":"cache","vol":"zfs:cache/00a700a700a700a700a700a700a700a700a700a700a700a700a700a700a700a7","ds":"cache/00a700a700a700a700a700a700a700a700a700a700a700a700a700a700a700a7","name":"11007","t":1792674010,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000248","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00a800a800a800a800a800a800a800a800a800a800a800a800a800a800a800a8@11008","fs":"zfs","pool":"cache","vol":"zfs:cache/00a800a800a800a800a800a800a800a800a800a800a800a800a800a800a800a8","ds":"cache/00a800a800a800a800a800a800a800a800a800a800a800a800a800a800a800a8","name":"11008","t":1791378010,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000249","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00a900a900a900a900a900a900a900a900a900a900a900a900a900a900a900a9@11009","fs":"zfs","pool":"cache","vol":"zfs:cache/00a900a900a900a900a900a900a900a900a900a900a900a900a900a900a900a9","ds":"cache/00a900a900a900a900a900a900a900a900a900a900a900a900a900a900a900a9","name":"11009","t":1789909210,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000250","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00aa00aa00aa00aa00aa00aa00aa00aa00aa00aa00aa00aa00aa00aa00aa00aa@11010","fs":"zfs","pool":"cache","vol":"zfs:cache/00aa00aa00aa00aa00aa00aa00aa00aa00aa00aa00aa00aa00aa00aa00aa00aa","ds":"cache/00aa00aa00aa00aa00aa00aa00aa00aa00aa00aa00aa00aa00aa00aa00aa00aa","name":"11010","t":1788267610,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000251","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00ab00ab00ab00ab00ab00ab00ab00ab00ab00ab00ab00ab00ab00ab00ab00ab@11011","fs":"zfs","pool":"cache","vol":"zfs:cache/00ab00ab00ab00ab00ab00ab00ab00ab00ab00ab00ab00ab00ab00ab00ab00ab","ds":"cache/00ab00ab00ab00ab00ab00ab00ab00ab00ab00ab00ab00ab00ab00ab00ab00ab","name":"11011","t":1786453210,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000252","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00ac00ac00ac00ac00ac00ac00ac00ac00ac00ac00ac00ac00ac00ac00ac00ac@11012","fs":"zfs","pool":"cache","vol":"zfs:cache/00ac00ac00ac00ac00ac00ac00ac00ac00ac00ac00ac00ac00ac00ac00ac00ac","ds":"cache/00ac00ac00ac00ac00ac00ac00ac00ac00ac00ac00ac00ac00ac00ac00ac00ac","name":"11012","t":1784466010,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000253","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00ad00ad00ad00ad00ad00ad00ad00ad00ad00ad00ad00ad00ad00ad00ad00ad@11013","fs":"zfs","pool":"cache","vol":"zfs:cache/00ad00ad00ad00ad00ad00ad00ad00ad00ad00ad00ad00ad00ad00ad00ad00ad","ds":"cache/00ad00ad00ad00ad00ad00ad00ad00ad00ad00ad00ad00ad00ad00ad00ad00ad","name":"11013","t":1782306010,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000254","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00ae00ae00ae00ae00ae00ae00ae00ae00ae00ae00ae00ae00ae00ae00ae00ae@11014","fs":"zfs","pool":"cache","vol":"zfs:cache/00ae00ae00ae00ae00ae00ae00ae00ae00ae00ae00ae00ae00ae00ae00ae00ae","ds":"cache/00ae00ae00ae00ae00ae00ae00ae00ae00ae00ae00ae00ae00ae00ae00ae00ae","name":"11014","t":1795525210,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000255","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00af00af00af00af00af00af00af00af00af00af00af00af00af00af00af00af@11015","fs":"zfs","pool":"cache","vol":"zfs:cache/00af00af00af00af00af00af00af00af00af00af00af00af00af00af00af00af","ds":"cache/00af00af00af00af00af00af00af00af00af00af00af00af00af00af00af00af","name":"11015","t":1793019610,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000256","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00b000b000b000b000b000b000b000b000b000b000b000b000b000b000b000b0@11016","fs":"zfs","pool":"cache","vol":"zfs:cache/00b000b000b000b000b000b000b000b000b000b000b000b000b000b000b000b0","ds":"cache/00b000b000b000b000b000b000b000b000b000b000b000b000b000b000b000b0","name":"11016","t":1790341210,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000257","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00b100b100b100b100b100b100b100b100b100b100b100b100b100b100b100b1@11017","fs":"zfs","pool":"cache","vol":"zfs:cache/00b100b100b100b100b100b100b100b100b100b100b100b100b100b100b100b1","ds":"cache/00b100b100b100b100b100b100b100b100b100b100b100b100b100b100b100b1","name":"11017","t":1787490010,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000258","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00b200b200b200b200b200b200b200b200b200b200b200b200b200b200b200b2@11018","fs":"zfs","pool":"cache","vol":"zfs:cache/00b200b200b200b200b200b200b200b200b200b200b200b200b200b200b200b2","ds":"cache/00b200b200b200b200b200b200b200b200b200b200b200b200b200b200b200b2","name":"11018","t":1784466010,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000259","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00b300b300b300b300b300b300b300b300b300b300b300b300b300b300b300b3@11019","fs":"zfs","pool":"cache","vol":"zfs:cache/00b300b300b300b300b300b300b300b300b300b300b300b300b300b300b300b3","ds":"cache/00b300b300b300b300b300b300b300b300b300b300b300b300b300b300b300b3","name":"11019","t":1796821210,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000260","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00b400b400b400b400b400b400b400b400b400b400b400b400b400b400b400b4@11020","fs":"zfs","pool":"cache","vol":"zfs:cache/00b400b400b400b400b400b400b400b400b400b400b400b400b400b400b400b4","ds":"cache/00b400b400b400b400b400b400b400b400b400b400b400b400b400b400b400b4","name":"11020","t":1793451610,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000261","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00b500b500b500b500b500b500b500b500b500b500b500b500b500b500b500b5@11021","fs":"zfs","pool":"cache","vol":"zfs:cache/00b500b500b500b500b500b500b500b500b500b500b500b500b500b500b500b5","ds":"cache/00b500b500b500b500b500b500b500b500b500b500b500b500b500b500b500b5","name":"11021","t":1789909210,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000262","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00b600b600b600b600b600b600b600b600b600b600b600b600b600b600b600b6@11022","fs":"zfs","pool":"cache","vol":"zfs:cache/00b600b600b600b600b600b600b600b600b600b600b600b600b600b600b600b6","ds":"cache/00b600b600b600b600b600b600b600b600b600b600b600b600b600b600b600b6","name":"11022","t":1786194010,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000263","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00b700b700b700b700b700b700b700b700b700b700b700b700b700b700b700b7@11023","fs":"zfs","pool":"cache","vol":"zfs:cache/00b700b700b700b700b700b700b700b700b700b700b700b700b700b700b700b7","ds":"cache/00b700b700b700b700b700b700b700b700b700b700b700b700b700b700b700b7","name":"11023","t":1782306010,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000264","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00b800b800b800b800b800b800b800b800b800b800b800b800b800b800b800b8@11024","fs":"zfs","pool":"cache","vol":"zfs:cache/00b800b800b800b800b800b800b800b800b800b800b800b800b800b800b800b8","ds":"cache/00b800b800b800b800b800b800b800b800b800b800b800b800b800b800b800b8","name":"11024","t":1793797210,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000265","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00b900b900b900b900b900b900b900b900b900b900b900b900b900b900b900b9@11025","fs":"zfs","pool":"cache","vol":"zfs:cache/00b900b900b900b900b900b900b900b900b900b900b900b900b900b900b900b9","ds":"cache/00b900b900b900b900b900b900b900b900b900b900b900b900b900b900b900b9","name":"11025","t":1789563610,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000266","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00ba00ba00ba00ba00ba00ba00ba00ba00ba00ba00ba00ba00ba00ba00ba00ba@11026","fs":"zfs","pool":"cache","vol":"zfs:cache/00ba00ba00ba00ba00ba00ba00ba00ba00ba00ba00ba00ba00ba00ba00ba00ba","ds":"cache/00ba00ba00ba00ba00ba00ba00ba00ba00ba00ba00ba00ba00ba00ba00ba00ba","name":"11026","t":1785157210,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000267","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00bb00bb00bb00bb00bb00bb00bb00bb00bb00bb00bb00bb00bb00bb00bb00bb@11027","fs":"zfs","pool":"cache","vol":"zfs:cache/00bb00bb00bb00bb00bb00bb00bb00bb00bb00bb00bb00bb00bb00bb00bb00bb","ds":"cache/00bb00bb00bb00bb00bb00bb00bb00bb00bb00bb00bb00bb00bb00bb00bb00bb","name":"11027","t":1796130010,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000268","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00bc00bc00bc00bc00bc00bc00bc00bc00bc00bc00bc00bc00bc00bc00bc00bc@11028","fs":"zfs","pool":"cache","vol":"zfs:cache/00bc00bc00bc00bc00bc00bc00bc00bc00bc00bc00bc00bc00bc00bc00bc00bc","ds":"cache/00bc00bc00bc00bc00bc00bc00bc00bc00bc00bc00bc00bc00bc00bc00bc00bc","name":"11028","t":1791378010,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000269","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00bd00bd00bd00bd00bd00bd00bd00bd00bd00bd00bd00bd00bd00bd00bd00bd@11029","fs":"zfs","pool":"cache","vol":"zfs:cache/00bd00bd00bd00bd00bd00bd00bd00bd00bd00bd00bd00bd00bd00bd00bd00bd","ds":"cache/00bd00bd00bd00bd00bd00bd00bd00bd00bd00bd00bd00bd00bd00bd00bd00bd","name":"11029","t":1786453210,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000270","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00be00be00be00be00be00be00be00be00be00be00be00be00be00be00be00be@11030","fs":"zfs","pool":"cache","vol":"zfs:cache/00be00be00be00be00be00be00be00be00be00be00be00be00be00be00be00be","ds":"cache/00be00be00be00be00be00be00be00be00be00be00be00be00be00be00be00be","name":"11030","t":1796907610,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000271","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00bf00bf00bf00bf00bf00bf00bf00bf00bf00bf00bf00bf00bf00bf00bf00bf@11031","fs":"zfs","pool":"cache","vol":"zfs:cache/00bf00bf00bf00bf00bf00bf00bf00bf00bf00bf00bf00bf00bf00bf00bf00bf","ds":"cache/00bf00bf00bf00bf00bf00bf00bf00bf00bf00bf00bf00bf00bf00bf00bf00bf","name":"11031","t":1791637210,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000272","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00c000c000c000c000c000c000c000c000c000c000c000c000c000c000c000c0@11032","fs":"zfs","pool":"cache","vol":"zfs:cache/00c000c000c000c000c000c000c000c000c000c000c000c000c000c000c000c0","ds":"cache/00c000c000c000c000c000c000c000c000c000c000c000c000c000c000c000c0","name":"11032","t":1786194010,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000273","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00c100c100c100c100c100c100c100c100c100c100c100c100c100c100c100c1@11033","fs":"zfs","pool":"cache","vol":"zfs:cache/00c100c100c100c100c100c100c100c100c100c100c100c100c100c100c100c1","ds":"cache/00c100c100c100c100c100c100c100c100c100c100c100c100c100c100c100c1","name":"11033","t":1796130010,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000274","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00c200c200c200c200c200c200c200c200c200c200c200c200c200c200c200c2@11034","fs":"zfs","pool":"cache","vol":"zfs:cache/00c200c200c200c200c200c200c200c200c200c200c200c200c200c200c200c2","ds":"cache/00c200c200c200c200c200c200c200c200c200c200c200c200c200c200c200c2","name":"11034","t":1790341210,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000275","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00c300c300c300c300c300c300c300c300c300c300c300c300c300c300c300c3@11035","fs":"zfs","pool":"cache","vol":"zfs:cache/00c300c300c300c300c300c300c300c300c300c300c300c300c300c300c300c3","ds":"cache/00c300c300c300c300c300c300c300c300c300c300c300c300c300c300c300c3","name":"11035","t":1784379610,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000276","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00c400c400c400c400c400c400c400c400c400c400c400c400c400c400c400c4@11036","fs":"zfs","pool":"cache","vol":"zfs:cache/00c400c400c400c400c400c400c400c400c400c400c400c400c400c400c400c4","ds":"cache/00c400c400c400c400c400c400c400c400c400c400c400c400c400c400c400c4","name":"11036","t":1793797210,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000277","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00c500c500c500c500c500c500c500c500c500c500c500c500c500c500c500c5@11037","fs":"zfs","pool":"cache","vol":"zfs:cache/00c500c500c500c500c500c500c500c500c500c500c500c500c500c500c500c5","ds":"cache/00c500c500c500c500c500c500c500c500c500c500c500c500c500c500c500c5","name":"11037","t":1787490010,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000278","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00c600c600c600c600c600c600c600c600c600c600c600c600c600c600c600c6@11038","fs":"zfs","pool":"cache","vol":"zfs:cache/00c600c600c600c600c600c600c600c600c600c600c600c600c600c600c600c6","ds":"cache/00c600c600c600c600c600c600c600c600c600c600c600c600c600c600c600c6","name":"11038","t":1796562010,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000279","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00c700c700c700c700c700c700c700c700c700c700c700c700c700c700c700c7@11039","fs":"zfs","pool":"cache","vol":"zfs:cache/00c700c700c700c700c700c700c700c700c700c700c700c700c700c700c700c7","ds":"cache/00c700c700c700c700c700c700c700c700c700c700c700c700c700c700c700c7","name":"11039","t":1789909210,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000280","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00c800c800c800c800c800c800c800c800c800c800c800c800c800c800c800c8@11040","fs":"zfs","pool":"cache","vol":"zfs:cache/00c800c800c800c800c800c800c800c800c800c800c800c800c800c800c800c8","ds":"cache/00c800c800c800c800c800c800c800c800c800c800c800c800c800c800c800c8","name":"11040","t":1783083610,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000281","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00c900c900c900c900c900c900c900c900c900c900c900c900c900c900c900c9@11041","fs":"zfs","pool":"cache","vol":"zfs:cache/00c900c900c900c900c900c900c900c900c900c900c900c900c900c900c900c9","ds":"cache/00c900c900c900c900c900c900c900c900c900c900c900c900c900c900c900c9","name":"11041","t":1791637210,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000282","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00ca00ca00ca00ca00ca00ca00ca00ca00ca00ca00ca00ca00ca00ca00ca00ca@11042","fs":"zfs","pool":"cache","vol":"zfs:cache/00ca00ca00ca00ca00ca00ca00ca00ca00ca00ca00ca00ca00ca00ca00ca00ca","ds":"cache/00ca00ca00ca00ca00ca00ca00ca00ca00ca00ca00ca00ca00ca00ca00ca00ca","name":"11042","t":1784466010,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000283","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00cb00cb00cb00cb00cb00cb00cb00cb00cb00cb00cb00cb00cb00cb00cb00cb@11043","fs":"zfs","pool":"cache","vol":"zfs:cache/00cb00cb00cb00cb00cb00cb00cb00cb00cb00cb00cb00cb00cb00cb00cb00cb","ds":"cache/00cb00cb00cb00cb00cb00cb00cb00cb00cb00cb00cb00cb00cb00cb00cb00cb","name":"11043","t":1792674010,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000284","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00cc00cc00cc00cc00cc00cc00cc00cc00cc00cc00cc00cc00cc00cc00cc00cc@11044","fs":"zfs","pool":"cache","vol":"zfs:cache/00cc00cc00cc00cc00cc00cc00cc00cc00cc00cc00cc00cc00cc00cc00cc00cc","ds":"cache/00cc00cc00cc00cc00cc00cc00cc00cc00cc00cc00cc00cc00cc00cc00cc00cc","name":"11044","t":1785157210,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000285","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00cd00cd00cd00cd00cd00cd00cd00cd00cd00cd00cd00cd00cd00cd00cd00cd@11045","fs":"zfs","pool":"cache","vol":"zfs:cache/00cd00cd00cd00cd00cd00cd00cd00cd00cd00cd00cd00cd00cd00cd00cd00cd","ds":"cache/00cd00cd00cd00cd00cd00cd00cd00cd00cd00cd00cd00cd00cd00cd00cd00cd","name":"11045","t":1793019610,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000286","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00ce00ce00ce00ce00ce00ce00ce00ce00ce00ce00ce00ce00ce00ce00ce00ce@11046","fs":"zfs","pool":"cache","vol":"zfs:cache/00ce00ce00ce00ce00ce00ce00ce00ce00ce00ce00ce00ce00ce00ce00ce00ce","ds":"cache/00ce00ce00ce00ce00ce00ce00ce00ce00ce00ce00ce00ce00ce00ce00ce00ce","name":"11046","t":1785157210,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000287","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00cf00cf00cf00cf00cf00cf00cf00cf00cf00cf00cf00cf00cf00cf00cf00cf@11047","fs":"zfs","pool":"cache","vol":"zfs:cache/00cf00cf00cf00cf00cf00cf00cf00cf00cf00cf00cf00cf00cf00cf00cf00cf","ds":"cache/00cf00cf00cf00cf00cf00cf00cf00cf00cf00cf00cf00cf00cf00cf00cf00cf","name":"11047","t":1792674010,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000288","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00d000d000d000d000d000d000d000d000d000d000d000d000d000d000d000d0@11048","fs":"zfs","pool":"cache","vol":"zfs:cache/00d000d000d000d000d000d000d000d000d000d000d000d000d000d000d000d0","ds":"cache/00d000d000d000d000d000d000d000d000d000d000d000d000d000d000d000d0","name":"11048","t":1784466010,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000289","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00d100d100d100d100d100d100d100d100d100d100d100d100d100d100d100d1@11049","fs":"zfs","pool":"cache","vol":"zfs:cache/00d100d100d100d100d100d100d100d100d100d100d100d100d100d100d100d1","ds":"cache/00d100d100d100d100d100d100d100d100d100d100d100d100d100d100d100d1","name":"11049","t":1791637210,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000290","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00d200d200d200d200d200d200d200d200d200d200d200d200d200d200d200d2@11050","fs":"zfs","pool":"cache","vol":"zfs:cache/00d200d200d200d200d200d200d200d200d200d200d200d200d200d200d200d2","ds":"cache/00d200d200d200d200d200d200d200d200d200d200d200d200d200d200d200d2","name":"11050","t":1783083610,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000291","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00d300d300d300d300d300d300d300d300d300d300d300d300d300d300d300d3@11051","fs":"zfs","pool":"cache","vol":"zfs:cache/00d300d300d300d300d300d300d300d300d300d300d300d300d300d300d300d3","ds":"cache/00d300d300d300d300d300d300d300d300d300d300d300d300d300d300d300d3","name":"11051","t":1789909210,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000292","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00d400d400d400d400d400d400d400d400d400d400d400d400d400d400d400d4@11052","fs":"zfs","pool":"cache","vol":"zfs:cache/00d400d400d400d400d400d400d400d400d400d400d400d400d400d400d400d4","ds":"cache/00d400d400d400d400d400d400d400d400d400d400d400d400d400d400d400d4","name":"11052","t":1796562010,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000293","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00d500d500d500d500d500d500d500d500d500d500d500d500d500d500d500d5@11053","fs":"zfs","pool":"cache","vol":"zfs:cache/00d500d500d500d500d500d500d500d500d500d500d500d500d500d500d500d5","ds":"cache/00d500d500d500d500d500d500d500d500d500d500d500d500d500d500d500d5","name":"11053","t":1787490010,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000294","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00d600d600d600d600d600d600d600d600d600d600d600d600d600d600d600d6@11054","fs":"zfs","pool":"cache","vol":"zfs:cache/00d600d600d600d600d600d600d600d600d600d600d600d600d600d600d600d6","ds":"cache/00d600d600d600d600d600d600d600d600d600d600d600d600d600d600d600d6","name":"11054","t":1793797210,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000295","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00d700d700d700d700d700d700d700d700d700d700d700d700d700d700d700d7@11055","fs":"zfs","pool":"cache","vol":"zfs:cache/00d700d700d700d700d700d700d700d700d700d700d700d700d700d700d700d7","ds":"cache/00d700d700d700d700d700d700d700d700d700d700d700d700d700d700d700d7","name":"11055","t":1784379610,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000296","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00d800d800d800d800d800d800d800d800d800d800d800d800d800d800d800d8@11056","fs":"zfs","pool":"cache","vol":"zfs:cache/00d800d800d800d800d800d800d800d800d800d800d800d800d800d800d800d8","ds":"cache/00d800d800d800d800d800d800d800d800d800d800d800d800d800d800d800d8","name":"11056","t":1790341210,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000297","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00d900d900d900d900d900d900d900d900d900d900d900d900d900d900d900d9@11057","fs":"zfs","pool":"cache","vol":"zfs:cache/00d900d900d900d900d900d900d900d900d900d900d900d900d900d900d900d9","ds":"cache/00d900d900d900d900d900d900d900d900d900d900d900d900d900d900d900d9","name":"11057","t":1796130010,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000298","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00da00da00da00da00da00da00da00da00da00da00da00da00da00da00da00da@11058","fs":"zfs","pool":"cache","vol":"zfs:cache/00da00da00da00da00da00da00da00da00da00da00da00da00da00da00da00da","ds":"cache/00da00da00da00da00da00da00da00da00da00da00da00da00da00da00da00da","name":"11058","t":1786194010,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000299","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/00db00db00db00db00db00db00db00db00db00db00db00db00db00db00db00db@11059","fs":"zfs","pool":"cache","vol":"zfs:cache/00db00db00db00db00db00db00db00db00db00db00db00db00db00db00db00db","ds":"cache/00db00db00db00db00db00db00db00db00db00db00db00db00db00db00db00db","name":"11059","t":1791637210,"used":5033165,"refer":41943040,"written":8388608,"holds":[],"clones":[],"guid":"7000000000000000300","path":null,"docker":true,"mounts":[],"src":{"lane":"docker","by":"docker"}},
+   {"id":"zfs:cache/appdata@uso-backup-20261130-0200","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata","ds":"cache/appdata","name":"uso-backup-20261130-0200","t":1796000400,"used":2396527,"refer":997494784,"written":3994212,"holds":[],"clones":[],"guid":"7000000000000000144","path":null,"docker":false,"mounts":[],"src":{"lane":"backup","by":"backup"}},
+   {"id":"zfs:cache/appdata@uso-plan-app-20261130-0300","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata","ds":"cache/appdata","name":"uso-plan-app-20261130-0300","t":1796004000,"used":470010,"refer":997494784,"written":783350,"holds":[],"clones":[],"guid":"7000000000000000137","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"app"},"goes":{"t":1797213600,"by":"keep"}},
+   {"id":"zfs:cache/appdata@uso-backup-20261201-0200","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata","ds":"cache/appdata","name":"uso-backup-20261201-0200","t":1796086800,"used":211915,"refer":997494784,"written":353192,"holds":[],"clones":[],"guid":"7000000000000000136","path":null,"docker":false,"mounts":[],"src":{"lane":"backup","by":"backup"}},
+   {"id":"zfs:cache/appdata@uso-plan-app-20261201-0300","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata","ds":"cache/appdata","name":"uso-plan-app-20261201-0300","t":1796090400,"used":2996414,"refer":997494784,"written":4994024,"holds":[],"clones":[],"guid":"7000000000000000129","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"app"},"goes":{"t":1797300000,"by":"keep"}},
+   {"id":"zfs:cache/appdata@uso-backup-20261202-0200","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata","ds":"cache/appdata","name":"uso-backup-20261202-0200","t":1796173200,"used":134171950,"refer":997494784,"written":223619917,"holds":[],"clones":[],"guid":"7000000000000000128","path":null,"docker":false,"mounts":[],"src":{"lane":"backup","by":"backup"}},
+   {"id":"zfs:cache/appdata@uso-plan-app-20261202-0300","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata","ds":"cache/appdata","name":"uso-plan-app-20261202-0300","t":1796176800,"used":336088,"refer":997494784,"written":560147,"holds":[],"clones":[],"guid":"7000000000000000121","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"app"},"goes":{"t":1797386400,"by":"keep"}},
+   {"id":"zfs:cache/appdata@uso-backup-20261203-0200","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata","ds":"cache/appdata","name":"uso-backup-20261203-0200","t":1796259600,"used":149590570,"refer":997494784,"written":249317617,"holds":[],"clones":[],"guid":"7000000000000000120","path":null,"docker":false,"mounts":[],"src":{"lane":"backup","by":"backup"}},
+   {"id":"zfs:cache/appdata@uso-plan-app-20261203-0300","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata","ds":"cache/appdata","name":"uso-plan-app-20261203-0300","t":1796263200,"used":865010,"refer":997494784,"written":1441683,"holds":[],"clones":[],"guid":"7000000000000000113","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"app"},"goes":{"t":1797472800,"by":"keep"}},
+   {"id":"zfs:cache/appdata@uso-backup-20261204-0200","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata","ds":"cache/appdata","name":"uso-backup-20261204-0200","t":1796346000,"used":198791747,"refer":997494784,"written":331319579,"holds":[],"clones":[],"guid":"7000000000000000112","path":null,"docker":false,"mounts":[],"src":{"lane":"backup","by":"backup"}},
+   {"id":"zfs:cache/appdata@uso-plan-app-20261204-0300","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata","ds":"cache/appdata","name":"uso-plan-app-20261204-0300","t":1796349600,"used":619022,"refer":997494784,"written":1031703,"holds":[],"clones":[],"guid":"7000000000000000105","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"app"},"goes":{"t":1797559200,"by":"keep"}},
+   {"id":"zfs:cache/appdata@uso-backup-20261205-0200","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata","ds":"cache/appdata","name":"uso-backup-20261205-0200","t":1796432400,"used":699366,"refer":997494784,"written":1165610,"holds":[],"clones":[],"guid":"7000000000000000104","path":null,"docker":false,"mounts":[],"src":{"lane":"backup","by":"backup"}},
+   {"id":"zfs:cache/appdata@uso-plan-app-20261205-0300","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata","ds":"cache/appdata","name":"uso-plan-app-20261205-0300","t":1796436000,"used":156520852,"refer":997494784,"written":260868086,"holds":[],"clones":[],"guid":"7000000000000000096","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"app"},"goes":{"t":1797645600,"by":"keep"}},
+   {"id":"zfs:cache/appdata@uso-backup-20261206-0200","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata","ds":"cache/appdata","name":"uso-backup-20261206-0200","t":1796518800,"used":53909567,"refer":997494784,"written":89849279,"holds":[],"clones":[],"guid":"7000000000000000095","path":null,"docker":false,"mounts":[],"src":{"lane":"backup","by":"backup"}},
+   {"id":"zfs:cache/appdata@uso-plan-app-20261206-0300","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata","ds":"cache/appdata","name":"uso-plan-app-20261206-0300","t":1796522400,"used":122913647,"refer":997494784,"written":204856079,"holds":[],"clones":[],"guid":"7000000000000000087","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"app"},"goes":{"t":1797732000,"by":"keep"}},
+   {"id":"zfs:cache/appdata@uso-backup-20261207-0200","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata","ds":"cache/appdata","name":"uso-backup-20261207-0200","t":1796605200,"used":5563709,"refer":997494784,"written":9272849,"holds":[],"clones":[],"guid":"7000000000000000086","path":null,"docker":false,"mounts":[],"src":{"lane":"backup","by":"backup"}},
+   {"id":"zfs:cache/appdata@uso-plan-app-20261207-0300","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata","ds":"cache/appdata","name":"uso-plan-app-20261207-0300","t":1796608800,"used":674116,"refer":997494784,"written":1123526,"holds":[],"clones":[],"guid":"7000000000000000078","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"app"},"goes":{"t":1797818400,"by":"keep"}},
+   {"id":"zfs:cache/appdata@uso-backup-20261208-0200","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata","ds":"cache/appdata","name":"uso-backup-20261208-0200","t":1796691600,"used":1387963,"refer":997494784,"written":2313272,"holds":[],"clones":[],"guid":"7000000000000000077","path":null,"docker":false,"mounts":[],"src":{"lane":"backup","by":"backup"}},
+   {"id":"zfs:cache/appdata@uso-plan-app-20261208-0300","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata","ds":"cache/appdata","name":"uso-plan-app-20261208-0300","t":1796695200,"used":1392187,"refer":997494784,"written":2320312,"holds":[],"clones":[],"guid":"7000000000000000070","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"app"},"goes":{"t":1797904800,"by":"keep"}},
+   {"id":"zfs:cache/appdata@uso-backup-20261209-0200","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata","ds":"cache/appdata","name":"uso-backup-20261209-0200","t":1796778000,"used":4949950,"refer":997494784,"written":8249916,"holds":[],"clones":[],"guid":"7000000000000000069","path":null,"docker":false,"mounts":[],"src":{"lane":"backup","by":"backup"}},
+   {"id":"zfs:cache/appdata@uso-plan-app-20261209-0300","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata","ds":"cache/appdata","name":"uso-plan-app-20261209-0300","t":1796781600,"used":1283974,"refer":997494784,"written":2139957,"holds":[],"clones":[],"guid":"7000000000000000061","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"app"},"goes":{"t":1797991200,"by":"keep"}},
+   {"id":"zfs:cache/appdata@uso-backup-20261210-0200","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata","ds":"cache/appdata","name":"uso-backup-20261210-0200","t":1796864400,"used":5517596,"refer":997494784,"written":9195993,"holds":[],"clones":[],"guid":"7000000000000000060","path":null,"docker":false,"mounts":[],"src":{"lane":"backup","by":"backup"}},
+   {"id":"zfs:cache/appdata@uso-plan-app-20261210-0300","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata","ds":"cache/appdata","name":"uso-plan-app-20261210-0300","t":1796868000,"used":1631675,"refer":997494784,"written":2719458,"holds":[],"clones":[],"guid":"7000000000000000052","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"app"},"goes":{"t":1798077600,"by":"keep"}},
+   {"id":"zfs:cache/appdata@uso-backup-20261211-0200","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata","ds":"cache/appdata","name":"uso-backup-20261211-0200","t":1796950800,"used":986179,"refer":997494784,"written":1643631,"holds":[],"clones":[],"guid":"7000000000000000051","path":null,"docker":false,"mounts":[],"src":{"lane":"backup","by":"backup"}},
+   {"id":"zfs:cache/appdata@uso-plan-app-20261211-0300","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata","ds":"cache/appdata","name":"uso-plan-app-20261211-0300","t":1796954400,"used":4399291,"refer":997494784,"written":7332152,"holds":[],"clones":[],"guid":"7000000000000000043","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"app"},"goes":{"t":1798164000,"by":"keep"}},
+   {"id":"zfs:cache/appdata@uso-backup-20261212-0200","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata","ds":"cache/appdata","name":"uso-backup-20261212-0200","t":1797037200,"used":2045,"refer":997494784,"written":3409,"holds":[],"clones":[],"guid":"7000000000000000042","path":null,"docker":false,"mounts":[],"src":{"lane":"backup","by":"backup"}},
+   {"id":"zfs:cache/appdata@uso-plan-app-20261212-0300","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata","ds":"cache/appdata","name":"uso-plan-app-20261212-0300","t":1797040800,"used":1145793,"refer":997494784,"written":1909655,"holds":[],"clones":[],"guid":"7000000000000000034","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"app"},"goes":{"t":1798250400,"by":"keep"}},
+   {"id":"zfs:cache/appdata@uso-backup-20261213-0200","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata","ds":"cache/appdata","name":"uso-backup-20261213-0200","t":1797123600,"used":450989,"refer":997494784,"written":751649,"holds":[],"clones":[],"guid":"7000000000000000033","path":null,"docker":false,"mounts":[],"src":{"lane":"backup","by":"backup"}},
+   {"id":"zfs:cache/appdata@uso-plan-app-20261213-0300","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata","ds":"cache/appdata","name":"uso-plan-app-20261213-0300","t":1797127200,"used":2350533,"refer":997494784,"written":3917555,"holds":[],"clones":[],"guid":"7000000000000000025","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"app"},"goes":{"t":1798336800,"by":"keep"}},
+   {"id":"zfs:cache/appdata/jellyfin@uso-plan-app-20261205-0300","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata/jellyfin","ds":"cache/appdata/jellyfin","name":"uso-plan-app-20261205-0300","t":1796436000,"used":3273941,"refer":52428800,"written":5456568,"holds":[],"clones":[],"guid":"7000000000000000098","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"app"},"goes":{"t":1797645600,"by":"keep"}},
+   {"id":"zfs:cache/appdata/jellyfin@uso-plan-app-20261206-0300","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata/jellyfin","ds":"cache/appdata/jellyfin","name":"uso-plan-app-20261206-0300","t":1796522400,"used":4342004,"refer":52428800,"written":7236673,"holds":[],"clones":[],"guid":"7000000000000000089","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"app"},"goes":{"t":1797732000,"by":"keep"}},
+   {"id":"zfs:cache/appdata/jellyfin@uso-plan-app-20261207-0300","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata/jellyfin","ds":"cache/appdata/jellyfin","name":"uso-plan-app-20261207-0300","t":1796608800,"used":3926030,"refer":52428800,"written":6543384,"holds":[],"clones":[],"guid":"7000000000000000080","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"app"},"goes":{"t":1797818400,"by":"keep"}},
+   {"id":"zfs:cache/appdata/jellyfin@uso-plan-app-20261208-0300","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata/jellyfin","ds":"cache/appdata/jellyfin","name":"uso-plan-app-20261208-0300","t":1796695200,"used":137449756,"refer":52428800,"written":229082926,"holds":[],"clones":[],"guid":"7000000000000000072","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"app"},"goes":{"t":1797904800,"by":"keep"}},
+   {"id":"zfs:cache/appdata/jellyfin@uso-plan-app-20261209-0300","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata/jellyfin","ds":"cache/appdata/jellyfin","name":"uso-plan-app-20261209-0300","t":1796781600,"used":2868433,"refer":52428800,"written":4780722,"holds":[],"clones":[],"guid":"7000000000000000063","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"app"},"goes":{"t":1797991200,"by":"keep"}},
+   {"id":"zfs:cache/appdata/jellyfin@uso-plan-app-20261210-0300","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata/jellyfin","ds":"cache/appdata/jellyfin","name":"uso-plan-app-20261210-0300","t":1796868000,"used":2061298,"refer":52428800,"written":3435497,"holds":[],"clones":[],"guid":"7000000000000000054","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"app"},"goes":{"t":1798077600,"by":"keep"}},
+   {"id":"zfs:cache/appdata/jellyfin@uso-plan-app-20261211-0300","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata/jellyfin","ds":"cache/appdata/jellyfin","name":"uso-plan-app-20261211-0300","t":1796954400,"used":2446649,"refer":52428800,"written":4077749,"holds":[],"clones":[],"guid":"7000000000000000045","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"app"},"goes":{"t":1798164000,"by":"keep"}},
+   {"id":"zfs:cache/appdata/jellyfin@uso-plan-app-20261212-0300","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata/jellyfin","ds":"cache/appdata/jellyfin","name":"uso-plan-app-20261212-0300","t":1797040800,"used":3496867,"refer":52428800,"written":5828112,"holds":[],"clones":[],"guid":"7000000000000000036","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"app"},"goes":{"t":1798250400,"by":"keep"}},
+   {"id":"zfs:cache/appdata/jellyfin@uso-plan-app-20261213-0300","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata/jellyfin","ds":"cache/appdata/jellyfin","name":"uso-plan-app-20261213-0300","t":1797127200,"used":2000300,"refer":52428800,"written":3333833,"holds":[],"clones":[],"guid":"7000000000000000027","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"app"},"goes":{"t":1798336800,"by":"keep"}},
+   {"id":"zfs:cache/appdata/nextcloud@uso-plan-app-20261130-0300","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata/nextcloud","ds":"cache/appdata/nextcloud","name":"uso-plan-app-20261130-0300","t":1796004000,"used":198122,"refer":52428800,"written":330203,"holds":[],"clones":[],"guid":"7000000000000000138","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"app"},"goes":{"t":1797213600,"by":"keep"}},
+   {"id":"zfs:cache/appdata/nextcloud@uso-plan-app-20261201-0300","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata/nextcloud","ds":"cache/appdata/nextcloud","name":"uso-plan-app-20261201-0300","t":1796090400,"used":5587378,"refer":52428800,"written":9312296,"holds":[],"clones":[],"guid":"7000000000000000130","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"app"},"goes":{"t":1797300000,"by":"keep"}},
+   {"id":"zfs:cache/appdata/nextcloud@uso-plan-app-20261202-0300","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata/nextcloud","ds":"cache/appdata/nextcloud","name":"uso-plan-app-20261202-0300","t":1796176800,"used":72742141,"refer":52428800,"written":121236901,"holds":[],"clones":[],"guid":"7000000000000000122","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"app"},"goes":{"t":1797386400,"by":"keep"}},
+   {"id":"zfs:cache/appdata/nextcloud@uso-plan-app-20261203-0300","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata/nextcloud","ds":"cache/appdata/nextcloud","name":"uso-plan-app-20261203-0300","t":1796263200,"used":1831304,"refer":52428800,"written":3052174,"holds":[],"clones":[],"guid":"7000000000000000114","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"app"},"goes":{"t":1797472800,"by":"keep"}},
+   {"id":"zfs:cache/appdata/nextcloud@uso-plan-app-20261204-0300","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata/nextcloud","ds":"cache/appdata/nextcloud","name":"uso-plan-app-20261204-0300","t":1796349600,"used":792083,"refer":52428800,"written":1320138,"holds":[],"clones":[],"guid":"7000000000000000106","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"app"},"goes":{"t":1797559200,"by":"keep"}},
+   {"id":"zfs:cache/appdata/nextcloud@uso-plan-app-20261205-0300","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata/nextcloud","ds":"cache/appdata/nextcloud","name":"uso-plan-app-20261205-0300","t":1796436000,"used":1546188227,"refer":52428800,"written":2576980378,"holds":[],"clones":[],"guid":"7000000000000000097","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"app"},"goes":{"t":1797645600,"by":"keep"}},
+   {"id":"zfs:cache/appdata/nextcloud@uso-plan-app-20261206-0300","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata/nextcloud","ds":"cache/appdata/nextcloud","name":"uso-plan-app-20261206-0300","t":1796522400,"used":921523,"refer":52428800,"written":1535871,"holds":[],"clones":[],"guid":"7000000000000000088","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"app"},"goes":{"t":1797732000,"by":"keep"}},
+   {"id":"zfs:cache/appdata/nextcloud@uso-plan-app-20261207-0300","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata/nextcloud","ds":"cache/appdata/nextcloud","name":"uso-plan-app-20261207-0300","t":1796608800,"used":1893746,"refer":52428800,"written":3156243,"holds":[],"clones":[],"guid":"7000000000000000079","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"app"},"goes":{"t":1797818400,"by":"keep"}},
+   {"id":"zfs:cache/appdata/nextcloud@uso-plan-app-20261208-0300","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata/nextcloud","ds":"cache/appdata/nextcloud","name":"uso-plan-app-20261208-0300","t":1796695200,"used":279327,"refer":52428800,"written":465545,"holds":[],"clones":[],"guid":"7000000000000000071","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"app"},"goes":{"t":1797904800,"by":"keep"}},
+   {"id":"zfs:cache/appdata/nextcloud@uso-plan-app-20261209-0300","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata/nextcloud","ds":"cache/appdata/nextcloud","name":"uso-plan-app-20261209-0300","t":1796781600,"used":2232729,"refer":52428800,"written":3721215,"holds":[],"clones":[],"guid":"7000000000000000062","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"app"},"goes":{"t":1797991200,"by":"keep"}},
+   {"id":"zfs:cache/appdata/nextcloud@uso-plan-app-20261210-0300","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata/nextcloud","ds":"cache/appdata/nextcloud","name":"uso-plan-app-20261210-0300","t":1796868000,"used":2577085,"refer":52428800,"written":4295142,"holds":[],"clones":[],"guid":"7000000000000000053","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"app"},"goes":{"t":1798077600,"by":"keep"}},
+   {"id":"zfs:cache/appdata/nextcloud@uso-plan-app-20261211-0300","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata/nextcloud","ds":"cache/appdata/nextcloud","name":"uso-plan-app-20261211-0300","t":1796954400,"used":1546188227,"refer":52428800,"written":2576980378,"holds":[],"clones":[],"guid":"7000000000000000044","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"app"},"goes":{"t":1798164000,"by":"keep"}},
+   {"id":"zfs:cache/appdata/nextcloud@uso-plan-app-20261212-0300","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata/nextcloud","ds":"cache/appdata/nextcloud","name":"uso-plan-app-20261212-0300","t":1797040800,"used":173048288,"refer":52428800,"written":288413814,"holds":[],"clones":[],"guid":"7000000000000000035","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"app"},"goes":{"t":1798250400,"by":"keep"}},
+   {"id":"zfs:cache/appdata/nextcloud@uso-plan-app-20261213-0300","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata/nextcloud","ds":"cache/appdata/nextcloud","name":"uso-plan-app-20261213-0300","t":1797127200,"used":4757848,"refer":52428800,"written":7929746,"holds":[],"clones":[],"guid":"7000000000000000026","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"app"},"goes":{"t":1798336800,"by":"keep"}},
+   {"id":"zfs:cache/appdata/paperless@uso-plan-app-20261130-0300","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata/paperless","ds":"cache/appdata/paperless","name":"uso-plan-app-20261130-0300","t":1796004000,"used":68918,"refer":52428800,"written":114864,"holds":[],"clones":[],"guid":"7000000000000000139","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"app"},"goes":{"t":1797213600,"by":"keep"}},
+   {"id":"zfs:cache/appdata/paperless@uso-plan-app-20261201-0300","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata/paperless","ds":"cache/appdata/paperless","name":"uso-plan-app-20261201-0300","t":1796090400,"used":3901195,"refer":52428800,"written":6501992,"holds":[],"clones":[],"guid":"7000000000000000131","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"app"},"goes":{"t":1797300000,"by":"keep"}},
+   {"id":"zfs:cache/appdata/paperless@uso-plan-app-20261202-0300","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata/paperless","ds":"cache/appdata/paperless","name":"uso-plan-app-20261202-0300","t":1796176800,"used":1474370,"refer":52428800,"written":2457283,"holds":[],"clones":[],"guid":"7000000000000000123","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"app"},"goes":{"t":1797386400,"by":"keep"}},
+   {"id":"zfs:cache/appdata/paperless@uso-plan-app-20261203-0300","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata/paperless","ds":"cache/appdata/paperless","name":"uso-plan-app-20261203-0300","t":1796263200,"used":2906387,"refer":52428800,"written":4843979,"holds":[],"clones":[],"guid":"7000000000000000115","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"app"},"goes":{"t":1797472800,"by":"keep"}},
+   {"id":"zfs:cache/appdata/paperless@uso-plan-app-20261204-0300","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata/paperless","ds":"cache/appdata/paperless","name":"uso-plan-app-20261204-0300","t":1796349600,"used":508126,"refer":52428800,"written":846876,"holds":[],"clones":[],"guid":"7000000000000000107","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"app"},"goes":{"t":1797559200,"by":"keep"}},
+   {"id":"zfs:cache/appdata/paperless@uso-plan-app-20261205-0300","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata/paperless","ds":"cache/appdata/paperless","name":"uso-plan-app-20261205-0300","t":1796436000,"used":89355145,"refer":52428800,"written":148925241,"holds":[],"clones":[],"guid":"7000000000000000099","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"app"},"goes":{"t":1797645600,"by":"keep"}},
+   {"id":"zfs:cache/appdata/paperless@uso-plan-app-20261206-0300","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata/paperless","ds":"cache/appdata/paperless","name":"uso-plan-app-20261206-0300","t":1796522400,"used":290805,"refer":52428800,"written":484675,"holds":[],"clones":[],"guid":"7000000000000000090","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"app"},"goes":{"t":1797732000,"by":"keep"}},
+   {"id":"zfs:cache/appdata/paperless@vor-update-20261206-1020","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata/paperless","ds":"cache/appdata/paperless","name":"vor-update-20261206-1020","t":1796547600,"used":760903,"refer":52428800,"written":1268171,"holds":[],"clones":[],"guid":"7000000000000000302","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"made"},"note":"vor dem Update von Paperless"},
+   {"id":"zfs:cache/appdata/paperless@uso-plan-app-20261207-0300","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata/paperless","ds":"cache/appdata/paperless","name":"uso-plan-app-20261207-0300","t":1796608800,"used":172015330,"refer":52428800,"written":286692217,"holds":[],"clones":[],"guid":"7000000000000000081","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"app"},"goes":{"t":1797818400,"by":"keep"}},
+   {"id":"zfs:cache/appdata/paperless@uso-plan-app-20261208-0300","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata/paperless","ds":"cache/appdata/paperless","name":"uso-plan-app-20261208-0300","t":1796695200,"used":1333557,"refer":52428800,"written":2222595,"holds":[],"clones":[],"guid":"7000000000000000073","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"app"},"goes":{"t":1797904800,"by":"keep"}},
+   {"id":"zfs:cache/appdata/paperless@uso-plan-app-20261209-0300","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata/paperless","ds":"cache/appdata/paperless","name":"uso-plan-app-20261209-0300","t":1796781600,"used":4409566,"refer":52428800,"written":7349277,"holds":[],"clones":[],"guid":"7000000000000000064","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"app"},"goes":{"t":1797991200,"by":"keep"}},
+   {"id":"zfs:cache/appdata/paperless@uso-plan-app-20261210-0300","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata/paperless","ds":"cache/appdata/paperless","name":"uso-plan-app-20261210-0300","t":1796868000,"used":92068195,"refer":52428800,"written":153446991,"holds":[],"clones":[],"guid":"7000000000000000055","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"app"},"goes":{"t":1798077600,"by":"keep"}},
+   {"id":"zfs:cache/appdata/paperless@uso-plan-app-20261211-0300","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata/paperless","ds":"cache/appdata/paperless","name":"uso-plan-app-20261211-0300","t":1796954400,"used":2883693,"refer":52428800,"written":4806155,"holds":[],"clones":[],"guid":"7000000000000000046","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"app"},"goes":{"t":1798164000,"by":"keep"}},
+   {"id":"zfs:cache/appdata/paperless@uso-plan-app-20261212-0300","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata/paperless","ds":"cache/appdata/paperless","name":"uso-plan-app-20261212-0300","t":1797040800,"used":1408169,"refer":52428800,"written":2346948,"holds":[],"clones":[],"guid":"7000000000000000037","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"app"},"goes":{"t":1798250400,"by":"keep"}},
+   {"id":"zfs:cache/appdata/paperless@uso-plan-app-20261213-0300","fs":"zfs","pool":"cache","vol":"zfs:cache/appdata/paperless","ds":"cache/appdata/paperless","name":"uso-plan-app-20261213-0300","t":1797127200,"used":3323035,"refer":52428800,"written":5538392,"holds":[],"clones":[],"guid":"7000000000000000028","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"app"},"goes":{"t":1798336800,"by":"keep"}},
+   {"id":"zfs:cache/domains@vor-win11","fs":"zfs","pool":"cache","vol":"zfs:cache/domains","ds":"cache/domains","name":"vor-win11","t":1793710810,"used":5798205850,"refer":358899712,"written":9663676416,"holds":[],"clones":[],"guid":"7000000000000000304","path":null,"docker":false,"mounts":[],"src":{"lane":"unknown","by":""}},
+   {"id":"zfs:cache/domains@uso-plan-vms-20261130-0330","fs":"zfs","pool":"cache","vol":"zfs:cache/domains","ds":"cache/domains","name":"uso-plan-vms-20261130-0330","t":1796005800,"used":4768787,"refer":358899712,"written":7947978,"holds":[],"clones":[],"guid":"7000000000000000140","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"vms"}},
+   {"id":"zfs:cache/domains@uso-plan-vms-20261201-0330","fs":"zfs","pool":"cache","vol":"zfs:cache/domains","ds":"cache/domains","name":"uso-plan-vms-20261201-0330","t":1796092200,"used":1852824,"refer":358899712,"written":3088040,"holds":[],"clones":[],"guid":"7000000000000000132","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"vms"}},
+   {"id":"zfs:cache/domains@uso-plan-vms-20261202-0330","fs":"zfs","pool":"cache","vol":"zfs:cache/domains","ds":"cache/domains","name":"uso-plan-vms-20261202-0330","t":1796178600,"used":3929895076,"refer":358899712,"written":6549825126,"holds":[],"clones":[],"guid":"7000000000000000124","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"vms"}},
+   {"id":"zfs:cache/domains@uso-plan-vms-20261203-0330","fs":"zfs","pool":"cache","vol":"zfs:cache/domains","ds":"cache/domains","name":"uso-plan-vms-20261203-0330","t":1796265000,"used":4020193,"refer":358899712,"written":6700322,"holds":[],"clones":[],"guid":"7000000000000000116","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"vms"}},
+   {"id":"zfs:cache/domains@uso-plan-vms-20261204-0330","fs":"zfs","pool":"cache","vol":"zfs:cache/domains","ds":"cache/domains","name":"uso-plan-vms-20261204-0330","t":1796351400,"used":2476439,"refer":358899712,"written":4127398,"holds":[],"clones":[],"guid":"7000000000000000108","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"vms"}},
+   {"id":"zfs:cache/domains@uso-plan-vms-20261205-0330","fs":"zfs","pool":"cache","vol":"zfs:cache/domains","ds":"cache/domains","name":"uso-plan-vms-20261205-0330","t":1796437800,"used":2514307,"refer":358899712,"written":4190511,"holds":[],"clones":[],"guid":"7000000000000000100","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"vms"}},
+   {"id":"zfs:cache/domains@uso-plan-vms-20261206-0330","fs":"zfs","pool":"cache","vol":"zfs:cache/domains","ds":"cache/domains","name":"uso-plan-vms-20261206-0330","t":1796524200,"used":2693704,"refer":358899712,"written":4489507,"holds":[],"clones":[],"guid":"7000000000000000091","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"vms"}},
+   {"id":"zfs:cache/domains@uso-plan-vms-20261207-0330","fs":"zfs","pool":"cache","vol":"zfs:cache/domains","ds":"cache/domains","name":"uso-plan-vms-20261207-0330","t":1796610600,"used":3929895076,"refer":358899712,"written":6549825126,"holds":[],"clones":[],"guid":"7000000000000000082","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"vms"}},
+   {"id":"zfs:cache/domains@uso-plan-vms-20261208-0330","fs":"zfs","pool":"cache","vol":"zfs:cache/domains","ds":"cache/domains","name":"uso-plan-vms-20261208-0330","t":1796697000,"used":1616254,"refer":358899712,"written":2693757,"holds":[],"clones":[],"guid":"7000000000000000074","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"vms"}},
+   {"id":"zfs:cache/domains@uso-plan-vms-20261209-0330","fs":"zfs","pool":"cache","vol":"zfs:cache/domains","ds":"cache/domains","name":"uso-plan-vms-20261209-0330","t":1796783400,"used":5181696,"refer":358899712,"written":8636160,"holds":[],"clones":[],"guid":"7000000000000000065","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"vms"}},
+   {"id":"zfs:cache/domains@uso-plan-vms-20261210-0330","fs":"zfs","pool":"cache","vol":"zfs:cache/domains","ds":"cache/domains","name":"uso-plan-vms-20261210-0330","t":1796869800,"used":199537837,"refer":358899712,"written":332563061,"holds":[],"clones":[],"guid":"7000000000000000056","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"vms"}},
+   {"id":"zfs:cache/domains@uso-plan-vms-20261211-0330","fs":"zfs","pool":"cache","vol":"zfs:cache/domains","ds":"cache/domains","name":"uso-plan-vms-20261211-0330","t":1796956200,"used":1655549,"refer":358899712,"written":2759249,"holds":[],"clones":[],"guid":"7000000000000000047","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"vms"}},
+   {"id":"zfs:cache/domains@uso-plan-vms-20261212-0330","fs":"zfs","pool":"cache","vol":"zfs:cache/domains","ds":"cache/domains","name":"uso-plan-vms-20261212-0330","t":1797042600,"used":3929895076,"refer":358899712,"written":6549825126,"holds":[],"clones":[],"guid":"7000000000000000038","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"vms"}},
+   {"id":"zfs:cache/domains@uso-plan-vms-20261213-0330","fs":"zfs","pool":"cache","vol":"zfs:cache/domains","ds":"cache/domains","name":"uso-plan-vms-20261213-0330","t":1797129000,"used":3248639,"refer":358899712,"written":5414399,"holds":[],"clones":[],"guid":"7000000000000000029","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"vms"}},
+   {"id":"zfs:daten/Dokumente@manuell-20261124-1810","fs":"zfs","pool":"daten","vol":"zfs:daten/Dokumente","ds":"daten/Dokumente","name":"manuell-20261124-1810","t":1795539600,"used":75497472,"refer":98304,"written":125829120,"holds":["unraid-secretary-office"],"clones":[],"guid":"7000000000000000301","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"made"},"note":"letzter Stand vor der Steuererklärung"},
+   {"id":"zfs:daten/Dokumente@uso-backup-20261130-0200","fs":"zfs","pool":"daten","vol":"zfs:daten/Dokumente","ds":"daten/Dokumente","name":"uso-backup-20261130-0200","t":1796000400,"used":110040407,"refer":98304,"written":183400679,"holds":[],"clones":[],"guid":"7000000000000000142","path":null,"docker":false,"mounts":[],"src":{"lane":"backup","by":"backup"}},
+   {"id":"zfs:daten/Dokumente@uso-backup-20261201-0200","fs":"zfs","pool":"daten","vol":"zfs:daten/Dokumente","ds":"daten/Dokumente","name":"uso-backup-20261201-0200","t":1796086800,"used":5428402,"refer":98304,"written":9047336,"holds":[],"clones":[],"guid":"7000000000000000134","path":null,"docker":false,"mounts":[],"src":{"lane":"backup","by":"backup"}},
+   {"id":"zfs:daten/Dokumente@uso-backup-20261202-0200","fs":"zfs","pool":"daten","vol":"zfs:daten/Dokumente","ds":"daten/Dokumente","name":"uso-backup-20261202-0200","t":1796173200,"used":3061609,"refer":98304,"written":5102682,"holds":[],"clones":[],"guid":"7000000000000000126","path":null,"docker":false,"mounts":[],"src":{"lane":"backup","by":"backup"}},
+   {"id":"zfs:daten/Dokumente@uso-backup-20261203-0200","fs":"zfs","pool":"daten","vol":"zfs:daten/Dokumente","ds":"daten/Dokumente","name":"uso-backup-20261203-0200","t":1796259600,"used":4492280,"refer":98304,"written":7487133,"holds":[],"clones":[],"guid":"7000000000000000118","path":null,"docker":false,"mounts":[],"src":{"lane":"backup","by":"backup"}},
+   {"id":"zfs:daten/Dokumente@uso-backup-20261204-0200","fs":"zfs","pool":"daten","vol":"zfs:daten/Dokumente","ds":"daten/Dokumente","name":"uso-backup-20261204-0200","t":1796346000,"used":12669166,"refer":98304,"written":21115276,"holds":[],"clones":[],"guid":"7000000000000000110","path":null,"docker":false,"mounts":[],"src":{"lane":"backup","by":"backup"}},
+   {"id":"zfs:daten/Dokumente@uso-backup-20261205-0200","fs":"zfs","pool":"daten","vol":"zfs:daten/Dokumente","ds":"daten/Dokumente","name":"uso-backup-20261205-0200","t":1796432400,"used":3389305,"refer":98304,"written":5648842,"holds":[],"clones":[],"guid":"7000000000000000102","path":null,"docker":false,"mounts":[],"src":{"lane":"backup","by":"backup"}},
+   {"id":"zfs:daten/Dokumente@uso-backup-20261206-0200","fs":"zfs","pool":"daten","vol":"zfs:daten/Dokumente","ds":"daten/Dokumente","name":"uso-backup-20261206-0200","t":1796518800,"used":891454,"refer":98304,"written":1485757,"holds":[],"clones":[],"guid":"7000000000000000093","path":null,"docker":false,"mounts":[],"src":{"lane":"backup","by":"backup"}},
+   {"id":"zfs:daten/Dokumente@uso-backup-20261207-0200","fs":"zfs","pool":"daten","vol":"zfs:daten/Dokumente","ds":"daten/Dokumente","name":"uso-backup-20261207-0200","t":1796605200,"used":2679245,"refer":98304,"written":4465409,"holds":[],"clones":[],"guid":"7000000000000000084","path":null,"docker":false,"mounts":[],"src":{"lane":"backup","by":"backup"}},
+   {"id":"zfs:daten/Dokumente@uso-backup-20261208-0200","fs":"zfs","pool":"daten","vol":"zfs:daten/Dokumente","ds":"daten/Dokumente","name":"uso-backup-20261208-0200","t":1796691600,"used":3404449,"refer":98304,"written":5674081,"holds":[],"clones":[],"guid":"7000000000000000075","path":null,"docker":false,"mounts":[],"src":{"lane":"backup","by":"backup"}},
+   {"id":"zfs:daten/Dokumente@uso-backup-20261209-0200","fs":"zfs","pool":"daten","vol":"zfs:daten/Dokumente","ds":"daten/Dokumente","name":"uso-backup-20261209-0200","t":1796778000,"used":2617679,"refer":98304,"written":4362798,"holds":[],"clones":[],"guid":"7000000000000000067","path":null,"docker":false,"mounts":[],"src":{"lane":"backup","by":"backup"}},
+   {"id":"zfs:daten/Dokumente@uso-backup-20261210-0200","fs":"zfs","pool":"daten","vol":"zfs:daten/Dokumente","ds":"daten/Dokumente","name":"uso-backup-20261210-0200","t":1796864400,"used":3261735,"refer":98304,"written":5436225,"holds":[],"clones":[],"guid":"7000000000000000058","path":null,"docker":false,"mounts":[],"src":{"lane":"backup","by":"backup"}},
+   {"id":"zfs:daten/Dokumente@uso-backup-20261211-0200","fs":"zfs","pool":"daten","vol":"zfs:daten/Dokumente","ds":"daten/Dokumente","name":"uso-backup-20261211-0200","t":1796950800,"used":333262,"refer":98304,"written":555437,"holds":[],"clones":[],"guid":"7000000000000000049","path":null,"docker":false,"mounts":[],"src":{"lane":"backup","by":"backup"}},
+   {"id":"zfs:daten/Dokumente@uso-backup-20261212-0200","fs":"zfs","pool":"daten","vol":"zfs:daten/Dokumente","ds":"daten/Dokumente","name":"uso-backup-20261212-0200","t":1797037200,"used":3851604,"refer":98304,"written":6419340,"holds":[],"clones":[],"guid":"7000000000000000040","path":null,"docker":false,"mounts":[],"src":{"lane":"backup","by":"backup"}},
+   {"id":"zfs:daten/Dokumente@uso-plan-dok-20261212-1500","fs":"zfs","pool":"daten","vol":"zfs:daten/Dokumente","ds":"daten/Dokumente","name":"uso-plan-dok-20261212-1500","t":1797084000,"used":2616019,"refer":98304,"written":4360032,"holds":[],"clones":[],"guid":"7000000000000000024","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"dok"},"goes":{"t":1797170400,"by":"keep"}},
+   {"id":"zfs:daten/Dokumente@uso-plan-dok-20261212-1600","fs":"zfs","pool":"daten","vol":"zfs:daten/Dokumente","ds":"daten/Dokumente","name":"uso-plan-dok-20261212-1600","t":1797087600,"used":3160058,"refer":98304,"written":5266764,"holds":[],"clones":[],"guid":"7000000000000000023","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"dok"},"goes":{"t":1797174000,"by":"keep"}},
+   {"id":"zfs:daten/Dokumente@uso-plan-dok-20261212-1700","fs":"zfs","pool":"daten","vol":"zfs:daten/Dokumente","ds":"daten/Dokumente","name":"uso-plan-dok-20261212-1700","t":1797091200,"used":1771675,"refer":98304,"written":2952792,"holds":[],"clones":[],"guid":"7000000000000000022","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"dok"},"goes":{"t":1797177600,"by":"keep"}},
+   {"id":"zfs:daten/Dokumente@uso-plan-dok-20261212-1800","fs":"zfs","pool":"daten","vol":"zfs:daten/Dokumente","ds":"daten/Dokumente","name":"uso-plan-dok-20261212-1800","t":1797094800,"used":1695362,"refer":98304,"written":2825604,"holds":[],"clones":[],"guid":"7000000000000000021","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"dok"},"goes":{"t":1797181200,"by":"keep"}},
+   {"id":"zfs:daten/Dokumente@uso-plan-dok-20261212-1900","fs":"zfs","pool":"daten","vol":"zfs:daten/Dokumente","ds":"daten/Dokumente","name":"uso-plan-dok-20261212-1900","t":1797098400,"used":3730639,"refer":98304,"written":6217732,"holds":[],"clones":[],"guid":"7000000000000000020","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"dok"},"goes":{"t":1797184800,"by":"keep"}},
+   {"id":"zfs:daten/Dokumente@uso-plan-dok-20261212-2000","fs":"zfs","pool":"daten","vol":"zfs:daten/Dokumente","ds":"daten/Dokumente","name":"uso-plan-dok-20261212-2000","t":1797102000,"used":76568822,"refer":98304,"written":127614704,"holds":[],"clones":[],"guid":"7000000000000000019","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"dok"},"goes":{"t":1797188400,"by":"keep"}},
+   {"id":"zfs:daten/Dokumente@uso-plan-dok-20261212-2100","fs":"zfs","pool":"daten","vol":"zfs:daten/Dokumente","ds":"daten/Dokumente","name":"uso-plan-dok-20261212-2100","t":1797105600,"used":4204306,"refer":98304,"written":7007177,"holds":[],"clones":[],"guid":"7000000000000000018","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"dok"},"goes":{"t":1797192000,"by":"keep"}},
+   {"id":"zfs:daten/Dokumente@uso-plan-dok-20261212-2200","fs":"zfs","pool":"daten","vol":"zfs:daten/Dokumente","ds":"daten/Dokumente","name":"uso-plan-dok-20261212-2200","t":1797109200,"used":4629621,"refer":98304,"written":7716035,"holds":[],"clones":[],"guid":"7000000000000000017","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"dok"},"goes":{"t":1797195600,"by":"keep"}},
+   {"id":"zfs:daten/Dokumente@uso-plan-dok-20261212-2300","fs":"zfs","pool":"daten","vol":"zfs:daten/Dokumente","ds":"daten/Dokumente","name":"uso-plan-dok-20261212-2300","t":1797112800,"used":4183246,"refer":98304,"written":6972077,"holds":[],"clones":[],"guid":"7000000000000000016","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"dok"},"goes":{"t":1797199200,"by":"keep"}},
+   {"id":"zfs:daten/Dokumente@uso-plan-dok-20261213-0000","fs":"zfs","pool":"daten","vol":"zfs:daten/Dokumente","ds":"daten/Dokumente","name":"uso-plan-dok-20261213-0000","t":1797116400,"used":17717777,"refer":98304,"written":29529629,"holds":[],"clones":[],"guid":"7000000000000000015","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"dok"},"goes":{"t":1797202800,"by":"keep"}},
+   {"id":"zfs:daten/Dokumente@uso-plan-dok-20261213-0100","fs":"zfs","pool":"daten","vol":"zfs:daten/Dokumente","ds":"daten/Dokumente","name":"uso-plan-dok-20261213-0100","t":1797120000,"used":164093620,"refer":98304,"written":273489367,"holds":[],"clones":[],"guid":"7000000000000000014","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"dok"},"goes":{"t":1797206400,"by":"keep"}},
+   {"id":"zfs:daten/Dokumente@uso-plan-dok-20261213-0200","fs":"zfs","pool":"daten","vol":"zfs:daten/Dokumente","ds":"daten/Dokumente","name":"uso-plan-dok-20261213-0200","t":1797123600,"used":5052587,"refer":98304,"written":8420979,"holds":[],"clones":[],"guid":"7000000000000000013","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"dok"},"goes":{"t":1797210000,"by":"keep"}},
+   {"id":"zfs:daten/Dokumente@uso-backup-20261213-0200","fs":"zfs","pool":"daten","vol":"zfs:daten/Dokumente","ds":"daten/Dokumente","name":"uso-backup-20261213-0200","t":1797123600,"used":2973092,"refer":98304,"written":4955153,"holds":[],"clones":[],"guid":"7000000000000000031","path":null,"docker":false,"mounts":[],"src":{"lane":"backup","by":"backup"}},
+   {"id":"zfs:daten/Dokumente@uso-plan-dok-20261213-0300","fs":"zfs","pool":"daten","vol":"zfs:daten/Dokumente","ds":"daten/Dokumente","name":"uso-plan-dok-20261213-0300","t":1797127200,"used":2808271,"refer":98304,"written":4680452,"holds":[],"clones":[],"guid":"7000000000000000012","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"dok"},"goes":{"t":1797213600,"by":"keep"}},
+   {"id":"zfs:daten/Dokumente@uso-plan-dok-20261213-0400","fs":"zfs","pool":"daten","vol":"zfs:daten/Dokumente","ds":"daten/Dokumente","name":"uso-plan-dok-20261213-0400","t":1797130800,"used":360763,"refer":98304,"written":601271,"holds":[],"clones":[],"guid":"7000000000000000011","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"dok"},"goes":{"t":1797217200,"by":"keep"}},
+   {"id":"zfs:daten/Dokumente@uso-plan-dok-20261213-0500","fs":"zfs","pool":"daten","vol":"zfs:daten/Dokumente","ds":"daten/Dokumente","name":"uso-plan-dok-20261213-0500","t":1797134400,"used":4584086,"refer":98304,"written":7640144,"holds":[],"clones":[],"guid":"7000000000000000010","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"dok"},"goes":{"t":1797220800,"by":"keep"}},
+   {"id":"zfs:daten/Dokumente@uso-plan-dok-20261213-0600","fs":"zfs","pool":"daten","vol":"zfs:daten/Dokumente","ds":"daten/Dokumente","name":"uso-plan-dok-20261213-0600","t":1797138000,"used":139736557,"refer":98304,"written":232894262,"holds":[],"clones":[],"guid":"7000000000000000009","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"dok"},"goes":{"t":1797224400,"by":"keep"}},
+   {"id":"zfs:daten/Dokumente@uso-plan-dok-20261213-0700","fs":"zfs","pool":"daten","vol":"zfs:daten/Dokumente","ds":"daten/Dokumente","name":"uso-plan-dok-20261213-0700","t":1797141600,"used":171305,"refer":98304,"written":285508,"holds":[],"clones":[],"guid":"7000000000000000008","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"dok"},"goes":{"t":1797228000,"by":"keep"}},
+   {"id":"zfs:daten/Dokumente@uso-plan-dok-20261213-0800","fs":"zfs","pool":"daten","vol":"zfs:daten/Dokumente","ds":"daten/Dokumente","name":"uso-plan-dok-20261213-0800","t":1797145200,"used":334270,"refer":98304,"written":557116,"holds":[],"clones":[],"guid":"7000000000000000007","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"dok"},"goes":{"t":1797231600,"by":"keep"}},
+   {"id":"zfs:daten/Dokumente@uso-plan-dok-20261213-0900","fs":"zfs","pool":"daten","vol":"zfs:daten/Dokumente","ds":"daten/Dokumente","name":"uso-plan-dok-20261213-0900","t":1797148800,"used":1094834,"refer":98304,"written":1824723,"holds":[],"clones":[],"guid":"7000000000000000006","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"dok"},"goes":{"t":1797235200,"by":"keep"}},
+   {"id":"zfs:daten/Dokumente@uso-plan-dok-20261213-1000","fs":"zfs","pool":"daten","vol":"zfs:daten/Dokumente","ds":"daten/Dokumente","name":"uso-plan-dok-20261213-1000","t":1797152400,"used":200830787,"refer":98304,"written":334717979,"holds":[],"clones":[],"guid":"7000000000000000005","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"dok"},"goes":{"t":1797238800,"by":"keep"}},
+   {"id":"zfs:daten/Dokumente@uso-plan-dok-20261213-1100","fs":"zfs","pool":"daten","vol":"zfs:daten/Dokumente","ds":"daten/Dokumente","name":"uso-plan-dok-20261213-1100","t":1797156000,"used":5182864,"refer":98304,"written":8638106,"holds":[],"clones":[],"guid":"7000000000000000004","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"dok"},"goes":{"t":1797242400,"by":"keep"}},
+   {"id":"zfs:daten/Dokumente@uso-plan-dok-20261213-1200","fs":"zfs","pool":"daten","vol":"zfs:daten/Dokumente","ds":"daten/Dokumente","name":"uso-plan-dok-20261213-1200","t":1797159600,"used":2996512,"refer":98304,"written":4994186,"holds":[],"clones":[],"guid":"7000000000000000003","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"dok"},"goes":{"t":1797246000,"by":"keep"}},
+   {"id":"zfs:daten/Dokumente@uso-plan-dok-20261213-1300","fs":"zfs","pool":"daten","vol":"zfs:daten/Dokumente","ds":"daten/Dokumente","name":"uso-plan-dok-20261213-1300","t":1797163200,"used":5589221,"refer":98304,"written":9315368,"holds":[],"clones":[],"guid":"7000000000000000002","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"dok"},"goes":{"t":1797249600,"by":"keep"}},
+   {"id":"zfs:daten/Dokumente@uso-plan-dok-20261213-1400","fs":"zfs","pool":"daten","vol":"zfs:daten/Dokumente","ds":"daten/Dokumente","name":"uso-plan-dok-20261213-1400","t":1797166800,"used":1694530,"refer":98304,"written":2824217,"holds":[],"clones":[],"guid":"7000000000000000001","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"dok"},"goes":{"t":1797253200,"by":"keep"}},
+   {"id":"zfs:daten/Familienfotos@umzug","fs":"zfs","pool":"daten","vol":"zfs:daten/Familienfotos","ds":"daten/Familienfotos","name":"umzug","t":1795028400,"used":9019431322,"refer":167837696,"written":15032385536,"holds":["unraid-secretary-office"],"clones":[],"guid":"7000000000000000303","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"made"}},
+   {"id":"zfs:daten/Familienfotos@uso-backup-20261130-0200","fs":"zfs","pool":"daten","vol":"zfs:daten/Familienfotos","ds":"daten/Familienfotos","name":"uso-backup-20261130-0200","t":1796000400,"used":77143585,"refer":167837696,"written":128572642,"holds":[],"clones":[],"guid":"7000000000000000143","path":null,"docker":false,"mounts":[],"src":{"lane":"backup","by":"backup"}},
+   {"id":"zfs:daten/Familienfotos@uso-plan-fotos-20261130-0400","fs":"zfs","pool":"daten","vol":"zfs:daten/Familienfotos","ds":"daten/Familienfotos","name":"uso-plan-fotos-20261130-0400","t":1796007600,"used":95312650,"refer":167837696,"written":158854417,"holds":[],"clones":[],"guid":"7000000000000000141","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"fotos"}},
+   {"id":"zfs:daten/Familienfotos@uso-backup-20261201-0200","fs":"zfs","pool":"daten","vol":"zfs:daten/Familienfotos","ds":"daten/Familienfotos","name":"uso-backup-20261201-0200","t":1796086800,"used":4903435,"refer":167837696,"written":8172392,"holds":[],"clones":[],"guid":"7000000000000000135","path":null,"docker":false,"mounts":[],"src":{"lane":"backup","by":"backup"}},
+   {"id":"zfs:daten/Familienfotos@uso-plan-fotos-20261201-0400","fs":"zfs","pool":"daten","vol":"zfs:daten/Familienfotos","ds":"daten/Familienfotos","name":"uso-plan-fotos-20261201-0400","t":1796094000,"used":2826379,"refer":167837696,"written":4710632,"holds":[],"clones":[],"guid":"7000000000000000133","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"fotos"}},
+   {"id":"zfs:daten/Familienfotos@uso-backup-20261202-0200","fs":"zfs","pool":"daten","vol":"zfs:daten/Familienfotos","ds":"daten/Familienfotos","name":"uso-backup-20261202-0200","t":1796173200,"used":2873889,"refer":167837696,"written":4789815,"holds":[],"clones":[],"guid":"7000000000000000127","path":null,"docker":false,"mounts":[],"src":{"lane":"backup","by":"backup"}},
+   {"id":"zfs:daten/Familienfotos@uso-plan-fotos-20261202-0400","fs":"zfs","pool":"daten","vol":"zfs:daten/Familienfotos","ds":"daten/Familienfotos","name":"uso-plan-fotos-20261202-0400","t":1796180400,"used":3152950,"refer":167837696,"written":5254917,"holds":[],"clones":[],"guid":"7000000000000000125","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"fotos"}},
+   {"id":"zfs:daten/Familienfotos@uso-backup-20261203-0200","fs":"zfs","pool":"daten","vol":"zfs:daten/Familienfotos","ds":"daten/Familienfotos","name":"uso-backup-20261203-0200","t":1796259600,"used":2819128,"refer":167837696,"written":4698546,"holds":[],"clones":[],"guid":"7000000000000000119","path":null,"docker":false,"mounts":[],"src":{"lane":"backup","by":"backup"}},
+   {"id":"zfs:daten/Familienfotos@uso-plan-fotos-20261203-0400","fs":"zfs","pool":"daten","vol":"zfs:daten/Familienfotos","ds":"daten/Familienfotos","name":"uso-plan-fotos-20261203-0400","t":1796266800,"used":893453,"refer":167837696,"written":1489088,"holds":[],"clones":[],"guid":"7000000000000000117","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"fotos"}},
+   {"id":"zfs:daten/Familienfotos@uso-backup-20261204-0200","fs":"zfs","pool":"daten","vol":"zfs:daten/Familienfotos","ds":"daten/Familienfotos","name":"uso-backup-20261204-0200","t":1796346000,"used":105615102,"refer":167837696,"written":176025170,"holds":[],"clones":[],"guid":"7000000000000000111","path":null,"docker":false,"mounts":[],"src":{"lane":"backup","by":"backup"}},
+   {"id":"zfs:daten/Familienfotos@uso-plan-fotos-20261204-0400","fs":"zfs","pool":"daten","vol":"zfs:daten/Familienfotos","ds":"daten/Familienfotos","name":"uso-plan-fotos-20261204-0400","t":1796353200,"used":179203,"refer":167837696,"written":298672,"holds":[],"clones":[],"guid":"7000000000000000109","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"fotos"}},
+   {"id":"zfs:daten/Familienfotos@uso-backup-20261205-0200","fs":"zfs","pool":"daten","vol":"zfs:daten/Familienfotos","ds":"daten/Familienfotos","name":"uso-backup-20261205-0200","t":1796432400,"used":1763479,"refer":167837696,"written":2939132,"holds":[],"clones":[],"guid":"7000000000000000103","path":null,"docker":false,"mounts":[],"src":{"lane":"backup","by":"backup"}},
+   {"id":"zfs:daten/Familienfotos@uso-plan-fotos-20261205-0400","fs":"zfs","pool":"daten","vol":"zfs:daten/Familienfotos","ds":"daten/Familienfotos","name":"uso-plan-fotos-20261205-0400","t":1796439600,"used":1247138,"refer":167837696,"written":2078563,"holds":[],"clones":[],"guid":"7000000000000000101","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"fotos"}},
+   {"id":"zfs:daten/Familienfotos@uso-backup-20261206-0200","fs":"zfs","pool":"daten","vol":"zfs:daten/Familienfotos","ds":"daten/Familienfotos","name":"uso-backup-20261206-0200","t":1796518800,"used":1839373,"refer":167837696,"written":3065621,"holds":[],"clones":[],"guid":"7000000000000000094","path":null,"docker":false,"mounts":[],"src":{"lane":"backup","by":"backup"}},
+   {"id":"zfs:daten/Familienfotos@uso-plan-fotos-20261206-0400","fs":"zfs","pool":"daten","vol":"zfs:daten/Familienfotos","ds":"daten/Familienfotos","name":"uso-plan-fotos-20261206-0400","t":1796526000,"used":4674948,"refer":167837696,"written":7791580,"holds":[],"clones":[],"guid":"7000000000000000092","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"fotos"}},
+   {"id":"zfs:daten/Familienfotos@uso-backup-20261207-0200","fs":"zfs","pool":"daten","vol":"zfs:daten/Familienfotos","ds":"daten/Familienfotos","name":"uso-backup-20261207-0200","t":1796605200,"used":5276991,"refer":167837696,"written":8794985,"holds":[],"clones":[],"guid":"7000000000000000085","path":null,"docker":false,"mounts":[],"src":{"lane":"backup","by":"backup"}},
+   {"id":"zfs:daten/Familienfotos@uso-plan-fotos-20261207-0400","fs":"zfs","pool":"daten","vol":"zfs:daten/Familienfotos","ds":"daten/Familienfotos","name":"uso-plan-fotos-20261207-0400","t":1796612400,"used":1561013,"refer":167837696,"written":2601689,"holds":[],"clones":[],"guid":"7000000000000000083","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"fotos"}},
+   {"id":"zfs:daten/Familienfotos@uso-backup-20261208-0200","fs":"zfs","pool":"daten","vol":"zfs:daten/Familienfotos","ds":"daten/Familienfotos","name":"uso-backup-20261208-0200","t":1796691600,"used":5193808,"refer":167837696,"written":8656346,"holds":[],"clones":[],"guid":"7000000000000000076","path":null,"docker":false,"mounts":[],"src":{"lane":"backup","by":"backup"}},
+   {"id":"zfs:daten/Familienfotos@uso-backup-20261209-0200","fs":"zfs","pool":"daten","vol":"zfs:daten/Familienfotos","ds":"daten/Familienfotos","name":"uso-backup-20261209-0200","t":1796778000,"used":4213244,"refer":167837696,"written":7022073,"holds":[],"clones":[],"guid":"7000000000000000068","path":null,"docker":false,"mounts":[],"src":{"lane":"backup","by":"backup"}},
+   {"id":"zfs:daten/Familienfotos@uso-plan-fotos-20261209-0400","fs":"zfs","pool":"daten","vol":"zfs:daten/Familienfotos","ds":"daten/Familienfotos","name":"uso-plan-fotos-20261209-0400","t":1796785200,"used":3308560,"refer":167837696,"written":5514267,"holds":[],"clones":[],"guid":"7000000000000000066","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"fotos"}},
+   {"id":"zfs:daten/Familienfotos@uso-backup-20261210-0200","fs":"zfs","pool":"daten","vol":"zfs:daten/Familienfotos","ds":"daten/Familienfotos","name":"uso-backup-20261210-0200","t":1796864400,"used":5088901,"refer":167837696,"written":8481501,"holds":[],"clones":[],"guid":"7000000000000000059","path":null,"docker":false,"mounts":[],"src":{"lane":"backup","by":"backup"}},
+   {"id":"zfs:daten/Familienfotos@uso-plan-fotos-20261210-0400","fs":"zfs","pool":"daten","vol":"zfs:daten/Familienfotos","ds":"daten/Familienfotos","name":"uso-plan-fotos-20261210-0400","t":1796871600,"used":1932735283,"refer":167837696,"written":3221225472,"holds":[],"clones":[],"guid":"7000000000000000057","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"fotos"}},
+   {"id":"zfs:daten/Familienfotos@uso-backup-20261211-0200","fs":"zfs","pool":"daten","vol":"zfs:daten/Familienfotos","ds":"daten/Familienfotos","name":"uso-backup-20261211-0200","t":1796950800,"used":3890660,"refer":167837696,"written":6484434,"holds":[],"clones":[],"guid":"7000000000000000050","path":null,"docker":false,"mounts":[],"src":{"lane":"backup","by":"backup"}},
+   {"id":"zfs:daten/Familienfotos@uso-plan-fotos-20261211-0400","fs":"zfs","pool":"daten","vol":"zfs:daten/Familienfotos","ds":"daten/Familienfotos","name":"uso-plan-fotos-20261211-0400","t":1796958000,"used":1600977,"refer":167837696,"written":2668295,"holds":[],"clones":[],"guid":"7000000000000000048","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"fotos"}},
+   {"id":"zfs:daten/Familienfotos@uso-backup-20261212-0200","fs":"zfs","pool":"daten","vol":"zfs:daten/Familienfotos","ds":"daten/Familienfotos","name":"uso-backup-20261212-0200","t":1797037200,"used":1087430,"refer":167837696,"written":1812384,"holds":[],"clones":[],"guid":"7000000000000000041","path":null,"docker":false,"mounts":[],"src":{"lane":"backup","by":"backup"}},
+   {"id":"zfs:daten/Familienfotos@uso-plan-fotos-20261212-0400","fs":"zfs","pool":"daten","vol":"zfs:daten/Familienfotos","ds":"daten/Familienfotos","name":"uso-plan-fotos-20261212-0400","t":1797044400,"used":2228213,"refer":167837696,"written":3713688,"holds":[],"clones":[],"guid":"7000000000000000039","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"fotos"}},
+   {"id":"zfs:daten/Familienfotos@uso-backup-20261213-0200","fs":"zfs","pool":"daten","vol":"zfs:daten/Familienfotos","ds":"daten/Familienfotos","name":"uso-backup-20261213-0200","t":1797123600,"used":1670396,"refer":167837696,"written":2783993,"holds":[],"clones":[],"guid":"7000000000000000032","path":null,"docker":false,"mounts":[],"src":{"lane":"backup","by":"backup"}},
+   {"id":"zfs:daten/Familienfotos@uso-plan-fotos-20261213-0400","fs":"zfs","pool":"daten","vol":"zfs:daten/Familienfotos","ds":"daten/Familienfotos","name":"uso-plan-fotos-20261213-0400","t":1797130800,"used":488370,"refer":167837696,"written":813950,"holds":[],"clones":[],"guid":"7000000000000000030","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"fotos"}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place@uso-backup-20261104-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/place","name":"uso-backup-20261104-0130","t":1793752200,"used":2720390,"refer":3186688,"written":4533984,"holds":[],"clones":[],"guid":"7000000000000000223","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place@uso-backup-20261105-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/place","name":"uso-backup-20261105-0130","t":1793838600,"used":1056090,"refer":3186688,"written":1760150,"holds":[],"clones":[],"guid":"7000000000000000221","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place@uso-backup-20261106-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/place","name":"uso-backup-20261106-0130","t":1793925000,"used":4275370,"refer":3186688,"written":7125617,"holds":[],"clones":[],"guid":"7000000000000000219","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place@uso-backup-20261107-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/place","name":"uso-backup-20261107-0130","t":1794011400,"used":868588,"refer":3186688,"written":1447646,"holds":[],"clones":[],"guid":"7000000000000000217","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place@uso-backup-20261108-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/place","name":"uso-backup-20261108-0130","t":1794097800,"used":623159,"refer":3186688,"written":1038598,"holds":[],"clones":[],"guid":"7000000000000000215","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place@uso-backup-20261109-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/place","name":"uso-backup-20261109-0130","t":1794184200,"used":32697209,"refer":3186688,"written":54495348,"holds":[],"clones":[],"guid":"7000000000000000213","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place@uso-backup-20261110-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/place","name":"uso-backup-20261110-0130","t":1794270600,"used":3187109,"refer":3186688,"written":5311848,"holds":[],"clones":[],"guid":"7000000000000000211","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place@uso-backup-20261111-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/place","name":"uso-backup-20261111-0130","t":1794357000,"used":369031,"refer":3186688,"written":615051,"holds":[],"clones":[],"guid":"7000000000000000209","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place@uso-backup-20261112-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/place","name":"uso-backup-20261112-0130","t":1794443400,"used":2599777,"refer":3186688,"written":4332962,"holds":[],"clones":[],"guid":"7000000000000000207","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place@uso-backup-20261113-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/place","name":"uso-backup-20261113-0130","t":1794529800,"used":3724655,"refer":3186688,"written":6207758,"holds":[],"clones":[],"guid":"7000000000000000205","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place@uso-backup-20261114-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/place","name":"uso-backup-20261114-0130","t":1794616200,"used":28960262,"refer":3186688,"written":48267104,"holds":[],"clones":[],"guid":"7000000000000000203","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place@uso-backup-20261115-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/place","name":"uso-backup-20261115-0130","t":1794702600,"used":2596020,"refer":3186688,"written":4326700,"holds":[],"clones":[],"guid":"7000000000000000201","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place@uso-backup-20261116-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/place","name":"uso-backup-20261116-0130","t":1794789000,"used":5340517,"refer":3186688,"written":8900861,"holds":[],"clones":[],"guid":"7000000000000000199","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place@uso-backup-20261117-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/place","name":"uso-backup-20261117-0130","t":1794875400,"used":171771818,"refer":3186688,"written":286286364,"holds":[],"clones":[],"guid":"7000000000000000197","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place@uso-backup-20261118-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/place","name":"uso-backup-20261118-0130","t":1794961800,"used":3761211,"refer":3186688,"written":6268685,"holds":[],"clones":[],"guid":"7000000000000000195","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place@uso-backup-20261119-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/place","name":"uso-backup-20261119-0130","t":1795048200,"used":892750,"refer":3186688,"written":1487917,"holds":[],"clones":[],"guid":"7000000000000000193","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place@uso-backup-20261120-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/place","name":"uso-backup-20261120-0130","t":1795134600,"used":713090,"refer":3186688,"written":1188484,"holds":[],"clones":[],"guid":"7000000000000000191","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place@uso-backup-20261121-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/place","name":"uso-backup-20261121-0130","t":1795221000,"used":20542652,"refer":3186688,"written":34237754,"holds":[],"clones":[],"guid":"7000000000000000189","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place@uso-backup-20261122-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/place","name":"uso-backup-20261122-0130","t":1795307400,"used":2930034,"refer":3186688,"written":4883390,"holds":[],"clones":[],"guid":"7000000000000000187","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place@uso-backup-20261123-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/place","name":"uso-backup-20261123-0130","t":1795393800,"used":5630034,"refer":3186688,"written":9383390,"holds":[],"clones":[],"guid":"7000000000000000185","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place@uso-backup-20261124-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/place","name":"uso-backup-20261124-0130","t":1795480200,"used":3720119,"refer":3186688,"written":6200199,"holds":[],"clones":[],"guid":"7000000000000000183","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place@uso-backup-20261125-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/place","name":"uso-backup-20261125-0130","t":1795566600,"used":65665457,"refer":3186688,"written":109442429,"holds":[],"clones":[],"guid":"7000000000000000181","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place@uso-backup-20261126-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/place","name":"uso-backup-20261126-0130","t":1795653000,"used":3098990,"refer":3186688,"written":5164983,"holds":[],"clones":[],"guid":"7000000000000000179","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place@uso-backup-20261127-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/place","name":"uso-backup-20261127-0130","t":1795739400,"used":3880435,"refer":3186688,"written":6467391,"holds":[],"clones":[],"guid":"7000000000000000177","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place@uso-backup-20261128-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/place","name":"uso-backup-20261128-0130","t":1795825800,"used":3859396,"refer":3186688,"written":6432327,"holds":[],"clones":[],"guid":"7000000000000000175","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place@uso-backup-20261129-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/place","name":"uso-backup-20261129-0130","t":1795912200,"used":1794200,"refer":3186688,"written":2990334,"holds":[],"clones":[],"guid":"7000000000000000173","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place@uso-backup-20261130-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/place","name":"uso-backup-20261130-0130","t":1795998600,"used":644884,"refer":3186688,"written":1074807,"holds":[],"clones":[],"guid":"7000000000000000171","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place@uso-backup-20261201-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/place","name":"uso-backup-20261201-0130","t":1796085000,"used":86823940,"refer":3186688,"written":144706567,"holds":[],"clones":[],"guid":"7000000000000000169","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place@uso-backup-20261202-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/place","name":"uso-backup-20261202-0130","t":1796171400,"used":74796,"refer":3186688,"written":124660,"holds":[],"clones":[],"guid":"7000000000000000167","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place@uso-backup-20261203-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/place","name":"uso-backup-20261203-0130","t":1796257800,"used":2532404,"refer":3186688,"written":4220674,"holds":[],"clones":[],"guid":"7000000000000000165","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place@uso-backup-20261204-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/place","name":"uso-backup-20261204-0130","t":1796344200,"used":231185,"refer":3186688,"written":385308,"holds":[],"clones":[],"guid":"7000000000000000163","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place@uso-backup-20261205-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/place","name":"uso-backup-20261205-0130","t":1796430600,"used":4444006,"refer":3186688,"written":7406676,"holds":[],"clones":[],"guid":"7000000000000000161","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place@uso-backup-20261206-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/place","name":"uso-backup-20261206-0130","t":1796517000,"used":3681304,"refer":3186688,"written":6135507,"holds":[],"clones":[],"guid":"7000000000000000159","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place@uso-backup-20261207-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/place","name":"uso-backup-20261207-0130","t":1796603400,"used":496768,"refer":3186688,"written":827946,"holds":[],"clones":[],"guid":"7000000000000000157","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place@uso-backup-20261208-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/place","name":"uso-backup-20261208-0130","t":1796689800,"used":5276545,"refer":3186688,"written":8794242,"holds":[],"clones":[],"guid":"7000000000000000155","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place@uso-backup-20261209-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/place","name":"uso-backup-20261209-0130","t":1796776200,"used":5578834,"refer":3186688,"written":9298056,"holds":[],"clones":[],"guid":"7000000000000000153","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place@uso-backup-20261210-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/place","name":"uso-backup-20261210-0130","t":1796862600,"used":44477185,"refer":3186688,"written":74128641,"holds":[],"clones":[],"guid":"7000000000000000151","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place@uso-backup-20261211-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/place","name":"uso-backup-20261211-0130","t":1796949000,"used":2982650,"refer":3186688,"written":4971083,"holds":[],"clones":[],"guid":"7000000000000000149","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place@uso-backup-20261212-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/place","name":"uso-backup-20261212-0130","t":1797035400,"used":3069496,"refer":3186688,"written":5115826,"holds":[],"clones":[],"guid":"7000000000000000147","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place@uso-backup-20261213-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/place","name":"uso-backup-20261213-0130","t":1797121800,"used":4408901,"refer":3186688,"written":7348168,"holds":[],"clones":[],"guid":"7000000000000000145","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern@uso-backup-20261104-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","name":"uso-backup-20261104-0130","t":1793752200,"used":3441420,"refer":157507584,"written":5735700,"holds":[],"clones":[],"guid":"7000000000000000224","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern@uso-backup-20261105-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","name":"uso-backup-20261105-0130","t":1793838600,"used":5240277,"refer":157507584,"written":8733795,"holds":[],"clones":[],"guid":"7000000000000000222","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern@uso-backup-20261106-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","name":"uso-backup-20261106-0130","t":1793925000,"used":95998742,"refer":157507584,"written":159997903,"holds":[],"clones":[],"guid":"7000000000000000220","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern@uso-backup-20261107-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","name":"uso-backup-20261107-0130","t":1794011400,"used":626858,"refer":157507584,"written":1044764,"holds":[],"clones":[],"guid":"7000000000000000218","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern@uso-backup-20261108-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","name":"uso-backup-20261108-0130","t":1794097800,"used":207992,"refer":157507584,"written":346654,"holds":[],"clones":[],"guid":"7000000000000000216","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern@uso-backup-20261109-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","name":"uso-backup-20261109-0130","t":1794184200,"used":18703502,"refer":157507584,"written":31172503,"holds":[],"clones":[],"guid":"7000000000000000214","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern@uso-backup-20261110-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","name":"uso-backup-20261110-0130","t":1794270600,"used":55287625,"refer":157507584,"written":92146042,"holds":[],"clones":[],"guid":"7000000000000000212","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern@uso-backup-20261111-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","name":"uso-backup-20261111-0130","t":1794357000,"used":4850422,"refer":157507584,"written":8084037,"holds":[],"clones":[],"guid":"7000000000000000210","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern@uso-backup-20261112-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","name":"uso-backup-20261112-0130","t":1794443400,"used":739316,"refer":157507584,"written":1232193,"holds":[],"clones":[],"guid":"7000000000000000208","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern@uso-backup-20261113-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","name":"uso-backup-20261113-0130","t":1794529800,"used":335869,"refer":157507584,"written":559781,"holds":[],"clones":[],"guid":"7000000000000000206","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern@uso-backup-20261114-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","name":"uso-backup-20261114-0130","t":1794616200,"used":957344,"refer":157507584,"written":1595573,"holds":[],"clones":[],"guid":"7000000000000000204","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern@uso-backup-20261115-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","name":"uso-backup-20261115-0130","t":1794702600,"used":3360632,"refer":157507584,"written":5601053,"holds":[],"clones":[],"guid":"7000000000000000202","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern@uso-backup-20261116-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","name":"uso-backup-20261116-0130","t":1794789000,"used":5432489,"refer":157507584,"written":9054149,"holds":[],"clones":[],"guid":"7000000000000000200","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern@uso-backup-20261117-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","name":"uso-backup-20261117-0130","t":1794875400,"used":4791315,"refer":157507584,"written":7985525,"holds":[],"clones":[],"guid":"7000000000000000198","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern@uso-backup-20261118-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","name":"uso-backup-20261118-0130","t":1794961800,"used":807583,"refer":157507584,"written":1345971,"holds":[],"clones":[],"guid":"7000000000000000196","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern@uso-backup-20261119-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","name":"uso-backup-20261119-0130","t":1795048200,"used":2108163,"refer":157507584,"written":3513605,"holds":[],"clones":[],"guid":"7000000000000000194","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern@uso-backup-20261120-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","name":"uso-backup-20261120-0130","t":1795134600,"used":3430010,"refer":157507584,"written":5716684,"holds":[],"clones":[],"guid":"7000000000000000192","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern@uso-backup-20261121-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","name":"uso-backup-20261121-0130","t":1795221000,"used":3896669,"refer":157507584,"written":6494449,"holds":[],"clones":[],"guid":"7000000000000000190","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern@uso-backup-20261122-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","name":"uso-backup-20261122-0130","t":1795307400,"used":4268365,"refer":157507584,"written":7113941,"holds":[],"clones":[],"guid":"7000000000000000188","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern@uso-backup-20261123-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","name":"uso-backup-20261123-0130","t":1795393800,"used":1127453,"refer":157507584,"written":1879088,"holds":[],"clones":[],"guid":"7000000000000000186","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern@uso-backup-20261124-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","name":"uso-backup-20261124-0130","t":1795480200,"used":137815937,"refer":157507584,"written":229693229,"holds":[],"clones":[],"guid":"7000000000000000184","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern@uso-backup-20261125-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","name":"uso-backup-20261125-0130","t":1795566600,"used":4881616,"refer":157507584,"written":8136027,"holds":[],"clones":[],"guid":"7000000000000000182","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern@uso-backup-20261126-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","name":"uso-backup-20261126-0130","t":1795653000,"used":2902927,"refer":157507584,"written":4838211,"holds":[],"clones":[],"guid":"7000000000000000180","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern@uso-backup-20261127-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","name":"uso-backup-20261127-0130","t":1795739400,"used":4731194,"refer":157507584,"written":7885323,"holds":[],"clones":[],"guid":"7000000000000000178","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern@uso-backup-20261128-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","name":"uso-backup-20261128-0130","t":1795825800,"used":5463909,"refer":157507584,"written":9106515,"holds":[],"clones":[],"guid":"7000000000000000176","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern@uso-backup-20261129-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","name":"uso-backup-20261129-0130","t":1795912200,"used":5558060,"refer":157507584,"written":9263433,"holds":[],"clones":[],"guid":"7000000000000000174","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern@uso-backup-20261130-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","name":"uso-backup-20261130-0130","t":1795998600,"used":626392,"refer":157507584,"written":1043986,"holds":[],"clones":[],"guid":"7000000000000000172","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern@uso-backup-20261201-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","name":"uso-backup-20261201-0130","t":1796085000,"used":4358983,"refer":157507584,"written":7264971,"holds":[],"clones":[],"guid":"7000000000000000170","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern@uso-backup-20261202-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","name":"uso-backup-20261202-0130","t":1796171400,"used":5315464,"refer":157507584,"written":8859106,"holds":[],"clones":[],"guid":"7000000000000000168","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern@uso-backup-20261203-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","name":"uso-backup-20261203-0130","t":1796257800,"used":1311194,"refer":157507584,"written":2185324,"holds":[],"clones":[],"guid":"7000000000000000166","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern@uso-backup-20261204-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","name":"uso-backup-20261204-0130","t":1796344200,"used":3794188,"refer":157507584,"written":6323647,"holds":[],"clones":[],"guid":"7000000000000000164","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern@uso-backup-20261205-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","name":"uso-backup-20261205-0130","t":1796430600,"used":4476773,"refer":157507584,"written":7461288,"holds":[],"clones":[],"guid":"7000000000000000162","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern@uso-backup-20261206-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","name":"uso-backup-20261206-0130","t":1796517000,"used":48780017,"refer":157507584,"written":81300028,"holds":[],"clones":[],"guid":"7000000000000000160","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern@uso-backup-20261207-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","name":"uso-backup-20261207-0130","t":1796603400,"used":2677630,"refer":157507584,"written":4462717,"holds":[],"clones":[],"guid":"7000000000000000158","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern@uso-backup-20261208-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","name":"uso-backup-20261208-0130","t":1796689800,"used":3170999,"refer":157507584,"written":5284998,"holds":[],"clones":[],"guid":"7000000000000000156","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern@uso-backup-20261209-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","name":"uso-backup-20261209-0130","t":1796776200,"used":3284140,"refer":157507584,"written":5473566,"holds":[],"clones":[],"guid":"7000000000000000154","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern@uso-backup-20261210-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","name":"uso-backup-20261210-0130","t":1796862600,"used":1727753,"refer":157507584,"written":2879589,"holds":[],"clones":[],"guid":"7000000000000000152","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern@uso-backup-20261211-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","name":"uso-backup-20261211-0130","t":1796949000,"used":63561527,"refer":157507584,"written":105935879,"holds":[],"clones":[],"guid":"7000000000000000150","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern@uso-backup-20261212-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","name":"uso-backup-20261212-0130","t":1797035400,"used":722920,"refer":157507584,"written":1204867,"holds":[],"clones":[],"guid":"7000000000000000148","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern@uso-backup-20261213-0130","fs":"zfs","pool":"daten","vol":"zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","ds":"daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern","name":"uso-backup-20261213-0130","t":1797121800,"used":2053253,"refer":157507584,"written":3422089,"holds":[],"clones":[],"guid":"7000000000000000146","path":null,"docker":false,"mounts":[],"src":{"lane":"partner","by":"partner"},"partner":{"id":"2ec7accd","name":"Grosseltern","gone":false,"place":false}},
+   {"id":"zfs:disk2/Hoerbuecher@uso-plan-array-20261102-0500","fs":"zfs","pool":"disk2","vol":"zfs:disk2/Hoerbuecher","ds":"disk2/Hoerbuecher","name":"uso-plan-array-20261102-0500","t":1793592000,"used":1258291,"refer":983040,"written":2097152,"holds":[],"clones":[],"guid":"7000000000000000240","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"array"},"asleep":true},
+   {"id":"zfs:disk2/Hoerbuecher@uso-plan-array-20261109-0500","fs":"zfs","pool":"disk2","vol":"zfs:disk2/Hoerbuecher","ds":"disk2/Hoerbuecher","name":"uso-plan-array-20261109-0500","t":1794196800,"used":1258291,"refer":983040,"written":2097152,"holds":[],"clones":[],"guid":"7000000000000000239","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"array"},"asleep":true},
+   {"id":"zfs:disk2/Hoerbuecher@uso-plan-array-20261116-0500","fs":"zfs","pool":"disk2","vol":"zfs:disk2/Hoerbuecher","ds":"disk2/Hoerbuecher","name":"uso-plan-array-20261116-0500","t":1794801600,"used":1258291,"refer":983040,"written":2097152,"holds":[],"clones":[],"guid":"7000000000000000238","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"array"},"asleep":true},
+   {"id":"zfs:disk2/Hoerbuecher@uso-plan-array-20261123-0500","fs":"zfs","pool":"disk2","vol":"zfs:disk2/Hoerbuecher","ds":"disk2/Hoerbuecher","name":"uso-plan-array-20261123-0500","t":1795406400,"used":566231040,"refer":983040,"written":943718400,"holds":[],"clones":[],"guid":"7000000000000000237","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"array"},"asleep":true},
+   {"id":"zfs:disk2/Hoerbuecher@uso-plan-array-20261130-0500","fs":"zfs","pool":"disk2","vol":"zfs:disk2/Hoerbuecher","ds":"disk2/Hoerbuecher","name":"uso-plan-array-20261130-0500","t":1796011200,"used":1258291,"refer":983040,"written":2097152,"holds":[],"clones":[],"guid":"7000000000000000236","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"array"},"asleep":true},
+   {"id":"zfs:disk2/Hoerbuecher@uso-plan-array-20261207-0500","fs":"zfs","pool":"disk2","vol":"zfs:disk2/Hoerbuecher","ds":"disk2/Hoerbuecher","name":"uso-plan-array-20261207-0500","t":1796616000,"used":1258291,"refer":983040,"written":2097152,"holds":[],"clones":[],"guid":"7000000000000000235","path":null,"docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"array"},"asleep":true}
+  ],
+  "docker_parent": null,
+  "docker_datasets": 60
+ },
+ "btrfs": {
+  "available": true,
+  "devices": [
+   {
+    "mount": "/mnt/disk1",
+    "name": "disk1",
+    "size": 34359705600,
+    "free": 33230077952,
+    "asleep": false,
+    "scanned": 1797166810,
+    "error": null,
+    "array": true,
+    "subs": {}
+   }
+  ],
+  "snapshots": [
+   {"id":"btrfs:/mnt/disk1/.btrfs-snap/uso-plan-array-20261211-0400","fs":"btrfs","pool":"disk1","vol":"btrfs:/mnt/disk1","ds":"/mnt/disk1","name":"uso-plan-array-20261211-0400","rel":".btrfs-snap/uso-plan-array-20261211-0400","t":1796958000,"used":null,"refer":null,"written":null,"holds":[],"clones":[],"readonly":true,"path":"/mnt/disk1/.btrfs-snap/uso-plan-array-20261211-0400","docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"array"},"goes":{"t":1801796400,"by":"keep"},"without":{"n":1,"names":["domains/Win11"]},"files":true},
+   {"id":"btrfs:/mnt/disk1/.btrfs-snap/uso-plan-array-20261204-0400","fs":"btrfs","pool":"disk1","vol":"btrfs:/mnt/disk1","ds":"/mnt/disk1","name":"uso-plan-array-20261204-0400","rel":".btrfs-snap/uso-plan-array-20261204-0400","t":1796353200,"used":null,"refer":null,"written":null,"holds":[],"clones":[],"readonly":true,"path":"/mnt/disk1/.btrfs-snap/uso-plan-array-20261204-0400","docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"array"},"goes":{"t":1801191600,"by":"keep"},"without":{"n":1,"names":["domains/Win11"]},"files":true},
+   {"id":"btrfs:/mnt/disk1/.btrfs-snap/uso-plan-array-20261127-0400","fs":"btrfs","pool":"disk1","vol":"btrfs:/mnt/disk1","ds":"/mnt/disk1","name":"uso-plan-array-20261127-0400","rel":".btrfs-snap/uso-plan-array-20261127-0400","t":1795748400,"used":null,"refer":null,"written":null,"holds":[],"clones":[],"readonly":true,"path":"/mnt/disk1/.btrfs-snap/uso-plan-array-20261127-0400","docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"array"},"goes":{"t":1800586800,"by":"keep"},"without":{"n":1,"names":["domains/Win11"]},"files":true},
+   {"id":"btrfs:/mnt/disk1/.btrfs-snap/uso-plan-array-20261120-0400","fs":"btrfs","pool":"disk1","vol":"btrfs:/mnt/disk1","ds":"/mnt/disk1","name":"uso-plan-array-20261120-0400","rel":".btrfs-snap/uso-plan-array-20261120-0400","t":1795143600,"used":null,"refer":null,"written":null,"holds":[],"clones":[],"readonly":true,"path":"/mnt/disk1/.btrfs-snap/uso-plan-array-20261120-0400","docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"array"},"goes":{"t":1799982000,"by":"keep"},"without":{"n":1,"names":["domains/Win11"]},"files":true},
+   {"id":"btrfs:/mnt/disk1/.btrfs-snap/uso-plan-array-20261113-0400","fs":"btrfs","pool":"disk1","vol":"btrfs:/mnt/disk1","ds":"/mnt/disk1","name":"uso-plan-array-20261113-0400","rel":".btrfs-snap/uso-plan-array-20261113-0400","t":1794538800,"used":null,"refer":null,"written":null,"holds":[],"clones":[],"readonly":true,"path":"/mnt/disk1/.btrfs-snap/uso-plan-array-20261113-0400","docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"array"},"goes":{"t":1799377200,"by":"keep"},"without":{"n":1,"names":["domains/Win11"]},"files":true},
+   {"id":"btrfs:/mnt/disk1/.btrfs-snap/uso-plan-array-20261106-0400","fs":"btrfs","pool":"disk1","vol":"btrfs:/mnt/disk1","ds":"/mnt/disk1","name":"uso-plan-array-20261106-0400","rel":".btrfs-snap/uso-plan-array-20261106-0400","t":1793934000,"used":null,"refer":null,"written":null,"holds":[],"clones":[],"readonly":true,"path":"/mnt/disk1/.btrfs-snap/uso-plan-array-20261106-0400","docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"array"},"goes":{"t":1798772400,"by":"keep"},"without":{"n":1,"names":["domains/Win11"]},"files":true},
+   {"id":"btrfs:/mnt/disk1/.btrfs-snap/uso-plan-array-20261030-0400","fs":"btrfs","pool":"disk1","vol":"btrfs:/mnt/disk1","ds":"/mnt/disk1","name":"uso-plan-array-20261030-0400","rel":".btrfs-snap/uso-plan-array-20261030-0400","t":1793329200,"used":null,"refer":null,"written":null,"holds":[],"clones":[],"readonly":true,"path":"/mnt/disk1/.btrfs-snap/uso-plan-array-20261030-0400","docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"array"},"goes":{"t":1798167600,"by":"keep"},"without":{"n":1,"names":["domains/Win11"]},"files":true},
+   {"id":"btrfs:/mnt/disk1/.btrfs-snap/uso-plan-array-20261023-0400","fs":"btrfs","pool":"disk1","vol":"btrfs:/mnt/disk1","ds":"/mnt/disk1","name":"uso-plan-array-20261023-0400","rel":".btrfs-snap/uso-plan-array-20261023-0400","t":1792724400,"used":null,"refer":null,"written":null,"holds":[],"clones":[],"readonly":true,"path":"/mnt/disk1/.btrfs-snap/uso-plan-array-20261023-0400","docker":false,"mounts":[],"src":{"lane":"hers","by":"plan","plan":"array"},"goes":{"t":1797562800,"by":"keep"},"without":{"n":1,"names":["domains/Win11"]},"files":true}
+  ]
+ },
+ "vm": {
+  "available": true,
+  "domains": [
+   "Home-Assistant"
+  ],
+  "snapshots": [
+   {
+    "id": "vm:Home-Assistant/S20261001",
+    "fs": "vm",
+    "pool": "VMs",
+    "vol": "vm:Home-Assistant",
+    "ds": "Home-Assistant",
+    "name": "S20261001",
+    "t": 1796475610,
+    "used": null,
+    "refer": null,
+    "written": null,
+    "holds": [],
+    "clones": [],
+    "docker": false,
+    "mounts": [],
+    "overlay": 3221225472,
+    "src": {
+     "lane": "vm",
+     "by": "vm"
+    },
+    "method": "QEMU",
+    "description": "vor dem Update",
+    "active": true
+   },
+   {
+    "id": "vm:Windows-Alt/S20260801",
+    "fs": "vm",
+    "pool": "VMs",
+    "vol": "vm:Windows-Alt",
+    "ds": "Windows-Alt",
+    "name": "S20260801",
+    "t": 1791118810,
+    "used": null,
+    "refer": null,
+    "written": null,
+    "holds": [],
+    "clones": [],
+    "docker": false,
+    "mounts": [],
+    "overlay": null,
+    "src": {
+     "lane": "vm",
+     "by": "vm"
+    },
+    "method": "QEMU",
+    "description": "",
+    "active": false,
+    "orphaned": true,
+    "unlistable": true,
+    "left": []
+   }
+  ],
+  "folders": [
+   {
+    "vm": "Windows-Alt",
+    "orphan": true,
+    "entries": 1,
+    "left": []
+   }
+  ],
+  "away": []
+ },
+ "backup": {
+  "found": true,
+  "running": false,
+  "since": null,
+  "step": null,
+  "prefix": "uso-backup-",
+  "prefixes": [
+   "uso-backup-",
+   "unraidbackup-"
+  ],
+  "mount_root": "/mnt/addons/UnraidSecretaryOffice/snapshots",
+  "keep_mounts": false,
+  "dir": "/usr/local/emhttp/plugins/unraid-secretary-office/backup"
+ },
+ "plans": {
+  "plans": [
+   {
+    "id": "dok",
+    "label": "Dokumente stündlich",
+    "targets": [
+     "zfs:daten/Dokumente"
+    ],
+    "recursive": false,
+    "cron": "0 * * * *",
+    "keep": 24,
+    "max_days": 0,
+    "skip_asleep": true,
+    "enabled": true,
+    "since": 1793710810,
+    "next": 1797168310,
+    "last_run": 1797164710,
+    "result": "ok",
+    "detail": [],
+    "created": 2,
+    "deleted": 2,
+    "skipped": [],
+    "gone": {},
+    "count": 4,
+    "bytes": 0
+   },
+   {
+    "id": "app",
+    "label": "appdata täglich",
+    "targets": [
+     "zfs:cache/appdata"
+    ],
+    "recursive": true,
+    "cron": "0 3 * * *",
+    "keep": 14,
+    "max_days": 0,
+    "skip_asleep": true,
+    "enabled": true,
+    "since": 1793710810,
+    "next": 1797168310,
+    "last_run": 1797136810,
+    "result": "ok",
+    "detail": [],
+    "created": 1,
+    "deleted": 1,
+    "skipped": [],
+    "gone": {},
+    "count": 2,
+    "bytes": 0
+   },
+   {
+    "id": "vms",
+    "label": "VMs täglich",
+    "targets": [
+     "zfs:cache/domains"
+    ],
+    "recursive": false,
+    "cron": "30 3 * * *",
+    "keep": 14,
+    "max_days": 0,
+    "skip_asleep": true,
+    "enabled": true,
+    "since": 1793710810,
+    "next": 1797168310,
+    "last_run": 1797138810,
+    "result": "ok",
+    "detail": [],
+    "created": 1,
+    "deleted": 1,
+    "skipped": [],
+    "gone": {},
+    "count": 1,
+    "bytes": 0
+   },
+   {
+    "id": "fotos",
+    "label": "Fotos täglich",
+    "targets": [
+     "zfs:daten/Familienfotos"
+    ],
+    "recursive": false,
+    "cron": "0 4 * * *",
+    "keep": 30,
+    "max_days": 14,
+    "skip_asleep": true,
+    "enabled": true,
+    "since": 1793710810,
+    "next": 1797168310,
+    "last_run": 1797140810,
+    "result": "ok",
+    "detail": [],
+    "created": 1,
+    "deleted": 1,
+    "skipped": [],
+    "gone": {},
+    "count": 1,
+    "bytes": 0
+   },
+   {
+    "id": "array",
+    "label": "Array wöchentlich",
+    "targets": [
+     "btrfs:/mnt/disk1",
+     "zfs:disk2/Hoerbuecher"
+    ],
+    "recursive": false,
+    "cron": "0 5 * * 0",
+    "keep": 8,
+    "max_days": 0,
+    "skip_asleep": true,
+    "enabled": true,
+    "since": 1793710810,
+    "next": 1797168310,
+    "last_run": 1796966810,
+    "result": "ok",
+    "detail": [],
+    "created": 2,
+    "deleted": 2,
+    "skipped": [
+     "zfs:disk2/Hoerbuecher"
+    ],
+    "gone": {},
+    "count": 0,
+    "bytes": 0
+   }
+  ],
+  "runner": {
+   "script": true,
+   "frequency": "custom",
+   "custom": "*/5 * * * *",
+   "enabled": true
+  }
+ },
+ "cover": {
+  "time": 1797166810,
+  "names": [
+   "appdata",
+   "Archiv",
+   "Dokumente",
+   "domains",
+   "Familienfotos",
+   "Familienvideos",
+   "Hoerbuecher",
+   "Schule",
+   "syslog",
+   "system",
+   "UnraidSecretaryOffice"
+  ],
+  "places": {
+   "disk1": {
+    "fs": "btrfs",
+    "array": true,
+    "asleep": false,
+    "looked": 1797166810,
+    "shares": [
+     "Hoerbuecher"
+    ]
+   },
+   "disk2": {
+    "fs": "zfs",
+    "array": true,
+    "asleep": false,
+    "looked": 1797166810,
+    "shares": [
+     "Hoerbuecher",
+     "Schule"
+    ]
+   },
+   "disk3": {
+    "fs": "xfs",
+    "array": true,
+    "asleep": true,
+    "looked": 1797145210,
+    "shares": [
+     "Archiv",
+     "Dokumente"
+    ]
+   },
+   "daten": {
+    "fs": "zfs",
+    "array": false,
+    "asleep": false,
+    "looked": 1797166810,
+    "shares": [
+     "Dokumente",
+     "Familienfotos",
+     "Familienvideos",
+     "syslog"
+    ]
+   },
+   "cache": {
+    "fs": "zfs",
+    "array": false,
+    "asleep": false,
+    "looked": 1797166810,
+    "shares": [
+     "appdata",
+     "Dokumente",
+     "domains",
+     "Familienfotos",
+     "system"
+    ]
+   }
+  },
+  "shares": [
+   {
+    "name": "appdata",
+    "state": "yes",
+    "gap": null,
+    "use": "only",
+    "pool": "cache",
+    "pool2": "",
+    "places": [
+     {
+      "kind": "dataset",
+      "ds": "cache/appdata",
+      "inside": 3,
+      "newest": 1797136810,
+      "state": "yes",
+      "plans": [
+       "app"
+      ],
+      "place": "cache",
+      "fs": "zfs"
+     }
+    ]
+   },
+   {
+    "name": "Archiv",
+    "state": "nofs",
+    "gap": null,
+    "use": "no",
+    "pool": "",
+    "pool2": "",
+    "places": [
+     {
+      "state": "nofs",
+      "place": "disk3",
+      "fs": "xfs",
+      "kind": "disk",
+      "plans": [],
+      "newest": null,
+      "asleep": true,
+      "looked": 1797145210
+     }
+    ]
+   },
+   {
+    "name": "Dokumente",
+    "state": "part",
+    "gap": null,
+    "use": "prefer",
+    "pool": "cache",
+    "pool2": "daten",
+    "places": [
+     {
+      "state": "nofs",
+      "place": "disk3",
+      "fs": "xfs",
+      "kind": "disk",
+      "plans": [],
+      "newest": null,
+      "asleep": true,
+      "looked": 1797145210
+     },
+     {
+      "kind": "dataset",
+      "ds": "daten/Dokumente",
+      "inside": 0,
+      "newest": 1797164710,
+      "state": "yes",
+      "plans": [
+       "dok"
+      ],
+      "place": "daten",
+      "fs": "zfs"
+     },
+     {
+      "kind": "dataset",
+      "ds": "cache/Dokumente",
+      "inside": 0,
+      "newest": 1797164710,
+      "state": "yes",
+      "plans": [
+       "dok"
+      ],
+      "place": "cache",
+      "fs": "zfs"
+     }
+    ]
+   },
+   {
+    "name": "domains",
+    "state": "part",
+    "gap": "part",
+    "use": "only",
+    "pool": "cache",
+    "pool2": "",
+    "places": [
+     {
+      "kind": "dataset",
+      "ds": "cache/domains",
+      "inside": 2,
+      "newest": 1797138810,
+      "state": "part",
+      "plans": [
+       "vms"
+      ],
+      "without": [
+       "Windows-Spiele",
+       "HomeAssistant"
+      ],
+      "without_n": 2,
+      "place": "cache",
+      "fs": "zfs"
+     }
+    ]
+   },
+   {
+    "name": "Familienfotos",
+    "state": "part",
+    "gap": "part",
+    "use": "yes",
+    "pool": "cache",
+    "pool2": "daten",
+    "places": [
+     {
+      "kind": "dataset",
+      "ds": "daten/Familienfotos",
+      "inside": 0,
+      "newest": 1797140810,
+      "state": "yes",
+      "plans": [
+       "fotos"
+      ],
+      "place": "daten",
+      "fs": "zfs"
+     },
+     {
+      "kind": "folder",
+      "ds": "cache",
+      "state": "plain",
+      "plans": [],
+      "newest": null,
+      "place": "cache",
+      "fs": "zfs",
+      "way": "mover"
+     }
+    ]
+   },
+   {
+    "name": "Familienvideos",
+    "state": "no",
+    "gap": null,
+    "use": "yes",
+    "pool": "daten",
+    "pool2": "",
+    "places": [
+     {
+      "kind": "dataset",
+      "ds": "daten/Familienvideos",
+      "inside": 0,
+      "newest": null,
+      "state": "no",
+      "place": "daten",
+      "fs": "zfs",
+      "plans": []
+     }
+    ]
+   },
+   {
+    "name": "Hoerbuecher",
+    "state": "part",
+    "gap": "wait",
+    "use": "no",
+    "pool": "",
+    "pool2": "",
+    "places": [
+     {
+      "ds": "/mnt/disk1",
+      "plans": [
+       "array"
+      ],
+      "newest": null,
+      "state": "wait",
+      "place": "disk1",
+      "fs": "btrfs",
+      "kind": "disk"
+     },
+     {
+      "kind": "dataset",
+      "ds": "disk2/Hoerbuecher",
+      "inside": 0,
+      "newest": null,
+      "state": "wait",
+      "plans": [
+       "array"
+      ],
+      "place": "disk2",
+      "fs": "zfs"
+     }
+    ]
+   },
+   {
+    "name": "Schule",
+    "state": "no",
+    "gap": null,
+    "use": "no",
+    "pool": "",
+    "pool2": "",
+    "places": [
+     {
+      "kind": "folder",
+      "ds": "disk2",
+      "state": "plain",
+      "plans": [],
+      "newest": null,
+      "place": "disk2",
+      "fs": "zfs",
+      "way": "mover"
+     }
+    ]
+   },
+   {
+    "name": "syslog",
+    "state": "no",
+    "gap": null,
+    "use": "only",
+    "pool": "daten",
+    "pool2": "",
+    "places": [
+     {
+      "kind": "dataset",
+      "ds": "daten/syslog",
+      "inside": 0,
+      "newest": null,
+      "state": "no",
+      "place": "daten",
+      "fs": "zfs",
+      "plans": []
+     }
+    ]
+   },
+   {
+    "name": "system",
+    "state": "no",
+    "gap": null,
+    "use": "only",
+    "pool": "cache",
+    "pool2": "",
+    "places": [
+     {
+      "kind": "dataset",
+      "ds": "cache/system",
+      "inside": 0,
+      "newest": null,
+      "state": "no",
+      "place": "cache",
+      "fs": "zfs",
+      "plans": []
+     }
+    ]
+   }
+  ],
+  "plain": {
+   "cache": [
+    "Familienfotos"
+   ],
+   "disk2": [
+    "Schule"
+   ]
+  },
+  "n": 1,
+  "far": 1,
+  "of": 10,
+  "newest": 1797164710
+ }
+}

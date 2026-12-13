@@ -75134,14 +75134,14 @@ function testTilesMediaPages(): void
     same('jack page: kept per browser only the choices — the pool\'s library (its old key taken over); the tile is the switcher\'s (jack.tile), the runs\' bar has no select',
         ['jack.pool.pick', 'jack.pool_lib', 'jack.runs.pick'], $keys($jackSrc));
     check('jack page: the runs\' bar has no select (its <key>.pick never written)', !preg_match("/key:\\s*'jack\\.runs',[^}]*select:/", $jackSrc));
-    same('snapshot page: kept per browser only the choices — grouping, folds, the three switches, the pool, the source (the tile is the switcher\'s: snapshot.tile)',
-        ['snapshot.', 'snapshot.docker', 'snapshot.folded', 'snapshot.grouping', 'snapshot.list.pick', 'snapshot.pool'], $keys($snap));
+    same('snapshot page: kept per browser only the choices — grouping, the time axis\'s step, folds, the three switches, the pool, the source (the tile is the switcher\'s: snapshot.tile)',
+        ['snapshot.', 'snapshot.docker', 'snapshot.folded', 'snapshot.grouping', 'snapshot.list.pick', 'snapshot.pool', 'snapshot.zoom'], $keys($snap));
     check('pages: the old open/closed keys are gone (jack.plans_open, jack.pool_open, snapshot.plans_open)', !preg_match('/plans_open|pool_open/', $jackSrc . $snap));
     check('pages: no role="button" on a tile (her group heads fold, a snapshot\'s row unfolds by its name — the only two)', !str_contains($jackSrc, "'role', 'button'") && substr_count($snap, "'role', 'button'") === 2
         && str_contains($snap, "const name = el('div', 'row-name link', label);\n  name.tabIndex = 0;\n  name.setAttribute('role', 'button');")
         && str_contains($snap, "const head = el('div', 'group-head');\n  head.tabIndex = 0;\n  head.setAttribute('role', 'button');"));
-    check('pages: no scrollIntoView for a tile (Jack\'s: a dialog\'s error line; and the media card\'s jump to its server row; hers: the panel left open for the way to the Team Lead — marked /* reveal */)',
-        substr_count($snap, 'scrollIntoView') === 1 && str_contains($snap, "if (at) at.scrollIntoView({ block: 'center' });     /* reveal */") && substr_count($jackSrc, 'scrollIntoView') === 3
+    check('pages: no scrollIntoView for a tile (Jack\'s: a dialog\'s error line; and the media card\'s jump to its server row; hers: the panel left open for the way to the Team Lead, a lane\'s name on the time axis to its dataset in the list — marked /* reveal */)',
+        substr_count($snap, 'scrollIntoView') === 2 && str_contains($snap, "    head.scrollIntoView({ block: 'center' });          /* reveal */") && str_contains($snap, "if (at) at.scrollIntoView({ block: 'center' });     /* reveal */") && substr_count($jackSrc, 'scrollIntoView') === 3
         && str_contains($jackSrc, "if (box.scrollIntoView) box.scrollIntoView({ block: 'center', behavior: 'smooth' });   /* reveal */")
         && str_contains($jackSrc, "box.style.display = '';\n  box.scrollIntoView({ block: 'nearest' });"));
     check('pages: nothing hidden — no section, list or tile switched off with hidden', !preg_match('/\b(s|section|plans|pool|dom\.\w+)\.hidden\s*=/', $jackSrc . $snap));

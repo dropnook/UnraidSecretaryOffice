@@ -616,6 +616,14 @@ function testSnapshotBulkJob(): void
         $b = snapshotBulkPublic();
         same('bulk: killed halfway — «interrupted» with how far it had got, no longer at work; a new job may start, the result may be put away',
             ['interrupted', false, 1, count($rest)], [$b['state'], $b['running'], $b['done'], $b['total']]);
+        // … and atd starts it anew (the server is up again): the page has said «what it didn't reach stays» — nothing goes any more
+        $fx['calls']();
+        $left = count($fx['names']());
+        $was = (string) file_get_contents(snapshotBulkFile());
+        $GLOBALS['snapshot'] = null;
+        snapshotBulkJob(['hired' => fn (): bool => true, 'array' => fn (): bool => true]);
+        same('bulk: a job killed while running and started anew ends there — nothing more deleted, its file as it was, still «interrupted»',
+            [[], $left, true, 'interrupted'], [$fx['calls'](), count($fx['names']()), (string) file_get_contents(snapshotBulkFile()) === $was, snapshotBulkPublic()['state'] ?? null]);
         same('bulk: … put away', null, snapshotBulkClear()['state']['bulk']);
 
         // review round 2, finding 8: started too late — her page has said «interrupted, what it didn't reach stays» since:
@@ -660,7 +668,9 @@ function testSnapshotBulkJob(): void
         $after = (array) json_decode((string) file_get_contents(snapshotBulkFile()), true);
         same('bulk: she is let go — the job ends at once: nothing destroyed, nothing more than «running» written', [[], 'running', 0],
             [$fx['calls'](), $after['state'] ?? null, $after['done'] ?? null]);
-        // … let go during a piece: that piece is done, nothing written after it
+        // … let go during a piece (a job of its own: the one above is never taken up again): that piece is done, nothing written after it
+        $try($rest);
+        $fx['calls']();
         $asked = 0;
         $GLOBALS['snapshot'] = null;
         snapshotBulkJob(['hired' => function () use (&$asked): bool {

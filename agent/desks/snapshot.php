@@ -460,7 +460,7 @@ function snapshotReadZfs(?array $old = null, bool $wake = false, ?array $host = 
     $r = ['ds' => [0, '', ''], 'snaps' => [0, '', '']];
     if ($look) {
         $r = runAll([
-            'ds'    => [$zfs, 'list', '-Hp', '-t', 'filesystem,volume', '-o', 'name,type,used,avail,refer,usedbysnapshots,mountpoint,creation', '-r', ...$look],
+            'ds'    => [$zfs, 'list', '-Hp', '-t', 'filesystem,volume', '-o', 'name,type,used,avail,refer,usedbysnapshots,mountpoint,creation,written', '-r', ...$look],
             'snaps' => [$zfs, 'list', '-Hp', '-t', 'snapshot', '-o', 'name,guid,creation,used,refer,written,userrefs,clones', '-r', ...$look],
         ], 90);
         foreach ($r as $part => [$exit, , $err]) {
@@ -499,6 +499,7 @@ function snapshotReadZfs(?array $old = null, bool $wake = false, ?array $host = 
             'mount'    => str_starts_with($mountpoint, '/') ? $mountpoint : null,
             'children' => 0,
             'born'     => isset($f[7]) && ctype_digit($f[7]) ? (int) $f[7] : null,      // what a snapshot above it can leave out (snapshot-panel.php)
+            'written'  => isset($f[8]) && ctype_digit($f[8]) ? (int) $f[8] : null,   // new in it since its newest snapshot, whoever made that one
         ];
     }
     foreach ($volumes as $name => $_) {

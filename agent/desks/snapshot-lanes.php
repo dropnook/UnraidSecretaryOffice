@@ -571,9 +571,16 @@ function snapshotBulkJob(?array $host = null): int
         flock($lock, LOCK_UN);
         return 0;
     }
+    // «running», and its lock was free: that job was killed (the server went down) and atd starts it anew — her page has said
+    // «interrupted — what it didn't reach stays» since then (snapshotBulkPublic()), so it ends here. The file stays as it is
+    if ($job['state'] === 'running') {
+        logLine("Ms. Snapshotini: the job {$job['id']} was interrupted ({$job['done']} of " . count($job['ids']) . ' looked at) — started anew it deletes nothing, the rest stays');
+        flock($lock, LOCK_UN);
+        return 0;
+    }
     // started too late (atd was away, the queue handed over again after a restart): her page has said «interrupted — what
     // it didn't reach stays» since then (snapshotBulkPublic()), so nothing is deleted any more. The file stays as it is
-    if ($job['state'] === 'queued' && ($host['now'] ?? time()) - $job['started'] > SNAPSHOT_BULK_QUEUED) {
+    if (($host['now'] ?? time()) - $job['started'] > SNAPSHOT_BULK_QUEUED) {
         logLine("Ms. Snapshotini: the job {$job['id']} was started too late — nothing deleted, what it names stays");
         flock($lock, LOCK_UN);
         return 0;

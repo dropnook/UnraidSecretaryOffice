@@ -532,12 +532,13 @@ function testSnapshotPanelScan(): void
     $tmp = $fx['tmp'];
     try {
         $ds = (string) file_get_contents("$tmp/zfs-ds.txt");
-        file_put_contents("$tmp/zfs-ds.txt", preg_replace('/$/m', "\t1600000000", trim($ds)) . "\n");
+        file_put_contents("$tmp/zfs-ds.txt", preg_replace('/$/m', "\t1600000000\t5242880", trim($ds)) . "\n");
         $fx['set'](['tank@by-hand' => '21', 'tank/photos@uso-plan-hourly-20261212-1200' => '22']);
         $s = snapshotIndex(snapshotScan(false));
         same('panel: a pool\'s snapshot alone — without the three datasets in it', ['n' => 3, 'names' => ['photos', 'films', 'appdata']], $s['zfs:tank@by-hand']['without'] ?? null);
+        same('panel: what is new in a dataset since its newest snapshot comes with it (the time axis says it)', 5242880, array_column($GLOBALS['snapshot']['zfs']['volumes'] ?? [], 'written', 'name')['tank/photos'] ?? null);
         $asked = array_values(array_filter(array_map(fn ($l) => implode(' ', (array) json_decode($l, true)), file("$tmp/calls.log")), fn ($c) => str_contains($c, 'filesystem,volume')));
-        check('panel: … zfs is asked for «creation» in the list it makes anyway, no command more', count($asked) === 1 && str_contains($asked[0], ',mountpoint,creation'), json_encode($asked));
+        check('panel: … zfs is asked for «creation» and «written» in the list it makes anyway, no command more', count($asked) === 1 && str_contains($asked[0], ',mountpoint,creation,written'), json_encode($asked));
     } finally {
         $fx['done']();
     }

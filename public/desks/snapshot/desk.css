@@ -72,4 +72,46 @@
 .sp-slot[hidden]{display:none}
 .sp-panel-head{display:flex; align-items:center; gap:8px; margin-bottom:4px}
 .sp-panel-head .mono{flex:1 1 auto; min-width:0; color:var(--ink)}
+/* the list on a time axis (round 6): a lane per dataset — its name, its marks, what is new in it; on a phone the marks under the name */
+.sp-axis{font-size:12.5px}
+.sp-axis-tools{display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; padding:9px 12px}
+.sp-axis-nav{display:inline-flex; align-items:center; gap:8px; margin-left:auto}
+.sp-axis-days{color:var(--ink2); font-variant-numeric:tabular-nums; text-align:center}
+.sp-lane{display:grid; grid-template-columns:190px minmax(0,1fr) 102px; align-items:center; gap:0 12px; padding:0 12px; border-top:1px solid var(--line)}
+.sp-lane-dates{border-top:0}
+.sp-lane-name{font:600 12.5px/1.3 var(--font); color:var(--ink); background:none; border:0; padding:5px 0; margin:0; min-width:0; text-align:left; cursor:pointer}
+.sp-lane-words{display:flex; white-space:nowrap}
+.sp-lane-words > span{overflow:hidden; text-overflow:ellipsis; flex:0 1 auto; min-width:0}
+.sp-lane-words > span:nth-child(2){flex-shrink:0; max-width:80%}
+.sp-lane-name:hover{color:var(--accent)}
+.sp-lane-name small{display:block; font-weight:400; font-size:11px; color:var(--muted)}
+.sp-lane-new{color:var(--muted); font-size:11.5px; text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums}
+.sp-track{position:relative; height:30px; user-select:none; background:linear-gradient(90deg, var(--line) 1px, transparent 1px) right top / var(--sp-line) 100% repeat-x}
+.sp-dates{height:18px; font-size:11px; color:var(--muted)}
+.sp-dates span{position:absolute; padding-left:4px; white-space:nowrap}
+.sp-mark{position:absolute; top:0; bottom:0; padding:0; margin:0; border:0; border-radius:var(--radius); background:none; color:inherit; font:inherit; cursor:pointer; display:flex; align-items:center; justify-content:center}
+.sp-mark:hover, .sp-mark-on{background:var(--surface2)}
+.sp-mark-on{box-shadow:inset 0 -2px 0 var(--ink)}
+.sp-mark-picked, .sp-mark-picked:hover{background:var(--accent-soft); box-shadow:inset 0 0 0 1px var(--accent)}
+.sp-mark:focus-visible{outline:2px solid var(--accent); outline-offset:-2px; z-index:1}
+.sp-dot{display:inline-block; flex:none; width:9px; height:9px; border-radius:50%; background:var(--accent)}
+.sp-dot-small{width:6px; height:6px}
+.sp-dot-big{width:13px; height:13px}
+.sp-dot.sp-dot-other{box-sizing:border-box; background:none; border:1.5px solid var(--muted)}
+.sp-lock{font-size:11px; line-height:1}
+.sp-n{flex:none; min-width:15px; padding:0 3px; box-sizing:border-box; border-radius:8px; background:var(--accent-soft); color:var(--ink); font-size:10.5px; line-height:16px; text-align:center; font-variant-numeric:tabular-nums}
+.sp-n.sp-dot-other{background:var(--surface2); color:var(--muted)}
+.sp-before{position:absolute; left:4px; top:50%; transform:translateY(-50%); padding:2px 4px; border:0; background:var(--surface); font:inherit; font-size:11.5px; color:var(--muted)}
+button.sp-before{cursor:pointer}
+button.sp-before:hover{color:var(--accent)}
+.sp-lane-asleep .sp-track, .sp-lane-asleep .sp-lane-new{opacity:.55}
+.sp-lane > .sp-slot{grid-column:1 / -1; margin:0 -12px}
+.sp-slot-rows{padding:0}
+.sp-slot-rows > .sp-panel-head{margin:0; padding:6px 12px}
+.sp-axis-legend{display:flex; flex-wrap:wrap; gap:4px 16px; margin:0; padding:8px 12px; border-top:1px solid var(--line); color:var(--muted); font-size:11.5px}
+.sp-axis-legend > span{display:inline-flex; align-items:center; gap:5px}
+.sp-axis-narrow .sp-axis-nav{margin:0; flex:1 1 auto; justify-content:space-between}
+.sp-axis-narrow .sp-lane{grid-template-columns:minmax(0,1fr) auto}
+.sp-axis-narrow .sp-track{grid-column:1 / -1; grid-row:2; height:34px}
+.sp-axis-narrow .sp-dates{grid-row:1; height:18px}
 }

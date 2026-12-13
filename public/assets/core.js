@@ -154,11 +154,17 @@ async function loadStrings(code) {
 }
 
 // ------------------------------------------------------------------ formatting
-const intl = (make, fallback) => { try { return make(Office.locale); } catch (e) { return make(fallback || 'en'); } };
+const intl = (kind, options) => {
+  const key = `${Office.locale} ${zone()} ${kind} ${JSON.stringify(options)}`;
+  if (!formats.has(key)) formats.set(key, (() => { try { return new Intl[kind](Office.locale, options); } catch (e) { return new Intl[kind]('en', options); } })());
+  return formats.get(key);
+};
+const zone = () => [0, 6].map((m) => new Date(2026, m, 1).getTimezoneOffset()).join();      // a laptop on the move: its time zone changes while the page is open
+const formats = new Map();          // each made once: making one takes far longer than using it, a list of 2,000 dates uses thousands
 
 Office.fmt = {
   number(n, digits) {
-    return intl((l) => new Intl.NumberFormat(l, { maximumFractionDigits: digits ?? 0 })).format(n);
+    return intl('NumberFormat', { maximumFractionDigits: digits ?? 0 }).format(n);
   },
   /** a transfer's rate as the engine measures it, in Mbit/s: «468 Mbit/s», from 1000 on «3.5 Gbit/s» */
   bitrate(mbit) {
@@ -177,20 +183,20 @@ Office.fmt = {
   date(seconds, withWeekday) {
     if (!seconds) return '–';
     const d = new Date(seconds * 1000);
-    const day = intl((l) => new Intl.DateTimeFormat(l, withWeekday
+    const day = intl('DateTimeFormat', withWeekday
       ? { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' }
-      : { day: '2-digit', month: '2-digit', year: 'numeric' })).format(d);
+      : { day: '2-digit', month: '2-digit', year: 'numeric' }).format(d);
     return `${day} ${Office.fmt.time(seconds)}`;
   },
   time(seconds) {
-    return intl((l) => new Intl.DateTimeFormat(l, { hour: '2-digit', minute: '2-digit' })).format(new Date(seconds * 1000));
+    return intl('DateTimeFormat', { hour: '2-digit', minute: '2-digit' }).format(new Date(seconds * 1000));
   },
   /** "3 hours ago", "vor 3 Stunden", … from the browser itself */
   relative(seconds) {
     if (!seconds) return '–';
     const diff = seconds - Date.now() / 1000;
     const abs = Math.abs(diff);
-    const rtf = intl((l) => new Intl.RelativeTimeFormat(l, { numeric: 'auto' }));
+    const rtf = intl('RelativeTimeFormat', { numeric: 'auto' });
     if (abs < 50) return t('time.just_now');
     if (abs < 3600) return rtf.format(Math.round(diff / 60), 'minute');
     if (abs < 86400) return rtf.format(Math.round(diff / 3600), 'hour');
@@ -207,10 +213,10 @@ Office.fmt = {
     const date = new Date(y, m - 1, d);
     const days = Math.round((date - new Date(new Date().toDateString())) / 86400000);
     if (days >= -1 && days <= 0) {
-      const s = intl((l) => new Intl.RelativeTimeFormat(l, { numeric: 'auto' })).format(days, 'day');
+      const s = intl('RelativeTimeFormat', { numeric: 'auto' }).format(days, 'day');
       return s.charAt(0).toUpperCase() + s.slice(1);
     }
-    return intl((l) => new Intl.DateTimeFormat(l, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })).format(date);
+    return intl('DateTimeFormat', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(date);
   },
   duration(seconds) {
     const s = Math.max(0, Math.round(seconds));
@@ -234,7 +240,7 @@ Office.fmt = {
     if (num(min) && /^\*\/\d+$/.test(hour) && dom === '*' && mon === '*' && dow === '*') return t('cron.every_hours', { n: Number(hour.slice(2)), m: Number(min) });
     if (num(min) && num(hour) && dom === '*' && mon === '*' && dow === '*') return t('cron.daily_at', { time: at() });
     if (num(min) && num(hour) && dom === '*' && mon === '*' && /^[0-7]$/.test(dow)) {
-      const day = intl((l) => new Intl.DateTimeFormat(l, { weekday: 'long' })).format(new Date(2024, 0, 7 + (Number(dow) % 7)));
+      const day = intl('DateTimeFormat', { weekday: 'long' }).format(new Date(2024, 0, 7 + (Number(dow) % 7)));
       return t('cron.weekly_at', { day, time: at() });
     }
     if (num(min) && num(hour) && num(dom) && mon === '*' && dow === '*') return t('cron.monthly_at', { day: Number(dom), time: at() });
@@ -2275,6 +2281,9 @@ Office.sections = function sections(opts) {
     const fn = typeof shared[name] === 'function' ? shared[name] : own ? own.section : null;
     const node = fn ? fn() : null;
     if (!node || !node.nodeType) return null;
+    // a section its desk keeps and hands over again (Ms. Snapshotini's list): without what stickyHead() gave it last time
+    node.querySelectorAll('.section-all').forEach((n) => n.remove());
+    node.querySelectorAll('.sticky').forEach((n) => n.classList.remove('sticky'));
     if (!node.id) node.id = `${desk}-s-${name}`;
     ids.set(name, node.id);
     node.dataset.section = name;
@@ -2469,7 +2478,7 @@ Office.scheduleWhen = function scheduleWhen(at, now = Date.now() / 1000) {
   if (days === 0) return time;
   if (days === 1) return t('office.schedule.tomorrow', { time });
   if (days > 1 && days < 7) {
-    const wd = intl((l) => new Intl.DateTimeFormat(l, { weekday: 'long' })).format(new Date(at * 1000));
+    const wd = intl('DateTimeFormat', { weekday: 'long' }).format(new Date(at * 1000));
     return t('office.schedule.on_day', { day: wd, time });
   }
   return Office.fmt.date(at);
@@ -2769,7 +2778,7 @@ function supporterChanged(info) {
 }
 const keyDay = (iso) => {
   const d = new Date(`${iso}T12:00:00`);
-  return isNaN(d) ? iso : intl((l) => new Intl.DateTimeFormat(l, { day: '2-digit', month: '2-digit', year: 'numeric' })).format(d);
+  return isNaN(d) ? iso : intl('DateTimeFormat', { day: '2-digit', month: '2-digit', year: 'numeric' }).format(d);
 };
 Office.fmt.day = keyDay;
 
