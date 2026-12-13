@@ -2104,6 +2104,7 @@ The same thing has the same word on every desk and text; grammar follows the wor
     `tokens` first, then written into the marker, then `tokens` = only the new one). A marker whose token is not in its disk's `tokens` is a block-by-block copy of
     that disk, or the server's notes were set back (the data folder restored, rolled back): it gets an id of its own, its newest states are in doubt, the other disk's entry is not touched
     (warning `target_files_twin {id, name, disk, was, why}`). `opens` (marker and notes, both optional) counts the openings and tells the two apart: the marker's lower = `why` `copy`, higher = `set_back`, equal or missing = `unknown` (the text then names both).
+    A disk the notes don't know gets its entry in `disks` (and the warning is said) only once its marker could be written: on a full one no new id is noted night after night.
     A disk without `disk_id` while another disk of the target has one: in doubt the same way. The top level is the last disk's (an older engine reads only that).
     `told.json` (when a loss was last said; again after a week). `states.json` also has `oldest: {unit, time}`: of the units still backed up, the one
     whose newest state is oldest, `time` its `source_time` (0 = no state there yet). **A files target's «last copy»**: `disk.json` `last_copy` moves only

@@ -2749,6 +2749,22 @@ function testUsbWriteTwins(): void
     $w->disk('jq -c "del(.opens)" ' . TARGET_MARKER . ' >m && mv -f m ' . TARGET_MARKER);
     $n8 = $w->night();
     same('usb write: ... not to be told apart: both are named', ['ok', 'unknown', [true, true]], [$n8['result'], $why($n8), $says($n8)], $w->log);
+    // F5: a disk the notes don't know, and its marker can't be written (full): no new id is noted night after night
+    $old = (string) file_get_contents($f);
+    $w->night();
+    file_put_contents($f, $old);
+    $had = $w->json('session.json')['disks'] ?? [];
+    $no = 'eval "$(declare -f files_write | sed "1s/.*/real_write()/")"; files_write() { [[ "${3:-}" != */' . TARGET_MARKER . ' ]] || { echo "No space left on device" >"$FL_TMP/do"; return 1; }; real_write "$@"; }';
+    $got = [];
+    for ($i = 1; $i <= 3; $i++) {
+        $w->src("echo $i >a/full");
+        $n = $w->night($no);
+        $got[] = [$n['result'], $why($n), str_contains($n['out'], 'could not be given an id of its own yet'), ($w->json('session.json')['disks'] ?? []) === $had, $w->diff("Shares/Fotos/{$n['state']}", 'maple/Fotos')];
+    }
+    same('usb write: a marker that can\'t be written, three nights: no disk is added to the notes, the others\' entries as they were, nothing said but in the log, the states are the share', array_fill(0, 3, ['ok', null, true, true, '']), $got, $w->log);
+    $n9 = $w->night();
+    $se = $w->json('session.json')['disks'] ?? [];
+    same('usb write: ... once it can be written: one entry, the disk\'s own, and said', ['ok', 'set_back', 1, true], [$n9['result'], $why($n9), count($se) - count($had), isset($se[$marker()['disk_id'] ?? '-'])], $w->log);
     $w->close('usb write: two disks, copies of each other');
 }
 

@@ -74,6 +74,7 @@ declare -ga FL_LAYERS=() FL_RS=()                          # rsync's sources of 
 FL_CONFIRM='{}'; FL_UNCLEAN='[]'; FL_NORECORD=false; FL_SESSION=""   # confirm.json; session.json (files_session_read); 1: ours is open
 FL_DISK=""; FL_DISK_WAS=""; FL_DISK_OLD=""; FL_TOKEN=""                # which disk this is (files_session_read): its id, same|new|legacy|clone, a clone's old id, the marker's token
 FL_DISK_WHY=""; FL_OPENS=0                                 # a clone's token: copy|set_back|unknown; how often this disk was opened
+FL_DISK_NEW=""                                             # 1: the notes have no entry for this disk yet, its marker doesn't carry FL_DISK and the token
 FL_CP_NEW=0; FL_CP_MOVES=""; FL_CP_AT=0                    # the time of the checkpoint going on; what the disk had done, and when that last changed
 FL_KEPT=""                                                 # the first unit something old of which could not be deleted
 FL_FORGET=""; FL_DOING=""; FL_UNSURE=""                    # 1: target_forget, no run; the short thing going on; 1: a sync was ended, nobody heard its answer
@@ -865,6 +866,8 @@ files_prune() {
 # per disk id. A disk whose token is not the one noted is a copy of that disk: it gets an id of its own, the newest state of each
 # of its units is compared, and the other disk's entry stays as it is. A disk without an id once another disk of the target has
 # one: the same doubt. The top-level fields are the last disk's (an older engine reads only those). At most 16 disks are kept.
+# A disk these notes don't know gets its entry only once its marker could be written (FL_DISK_NEW): on a full one each night would note a new id
+# that never got there, and push the other disks' entries out. Until then the top-level fields have its session, and it is compared anew each time
 # WHY THE TOKEN IS NOT THE ONE NOTED: a copy - or these notes were set back (the office's data restored or rolled back: its newest backup is from
 # before that run opened the disk). Both count the openings (`opens`): the disk's marker behind the notes = a copy, the notes behind the marker =
 # set back; the same, or a marker without it: not to be told, both are said
@@ -877,9 +880,9 @@ files_session_write() { # files_session_write <open true|false> <unclean> [<toke
     [[ -f "$d/session.json" && ! -L "$d/session.json" ]] && old="$(files_session_disks "$d/session.json")"
     [[ -n "$old" ]] || old='{}'
     if jq -nc --arg u "${TGT[$FL_ID|fs_uuid]:-}" --arg run "$TS" --argjson open "$1" --argjson unclean "$2" --argjson old "$old" --arg disk "$FL_DISK" \
-            --argjson tok "${3:-null}" --argjson n "$FL_OPENS" --argjson now "$(date +%s)" --argjson max "$UB_FILES_DISKS" \
+            --argjson tok "${3:-null}" --argjson n "$FL_OPENS" --argjson new "$([[ -n "$FL_DISK_NEW" ]] && echo true || echo false)" --argjson now "$(date +%s)" --argjson max "$UB_FILES_DISKS" \
             '{v: 1, fs_uuid: $u, run: $run, open: $open, unclean: $unclean,
-              disks: ($old + {($disk): {run: $run, open: $open, unclean: $unclean, tokens: ($tok // $old[$disk].tokens // []), opens: $n, seen: $now}}
+              disks: ($old + if $new then {} else {($disk): {run: $run, open: $open, unclean: $unclean, tokens: ($tok // $old[$disk].tokens // []), opens: $n, seen: $now}} end
                       | to_entries | sort_by(-.value.seen) | .[0:$max] | from_entries)}' >"$tmp" 2>/dev/null; then
         chmod 600 "$tmp"; timeout 60 sync -- "$tmp"; mv -fT -- "$tmp" "$d/session.json" && { timeout 60 sync -- "$d"; return 0; }
     fi
@@ -894,7 +897,7 @@ files_session_disks() {
 }
 files_session_read() { # -> FL_UNCLEAN, FL_NORECORD, FL_DISK, FL_DISK_WAS, FL_DISK_OLD, FL_DISK_WHY, FL_TOKEN, FL_OPENS (the marker read into $FL_TMP/marker)
     local f="$UB_STATE/target-$FL_ID/session.json" s="" mid="" mtok="" mn=0 m='{}' was no why n
-    FL_UNCLEAN='[]'; FL_NORECORD=true; FL_DISK=""; FL_DISK_WAS="new"; FL_DISK_OLD=""; FL_DISK_WHY=""; FL_TOKEN=""; FL_OPENS=0
+    FL_UNCLEAN='[]'; FL_NORECORD=true; FL_DISK=""; FL_DISK_WAS="new"; FL_DISK_OLD=""; FL_DISK_WHY=""; FL_DISK_NEW=""; FL_TOKEN=""; FL_OPENS=0
     read -r mid mtok mn <<<"$(jq -r 'def n: if type == "number" and . > 0 and . < 1e12 and . == floor then . else 0 end;
         select(type == "object") | "\(.disk_id // "-" | strings) \(.token // "-" | strings) \(.opens | n)"' "$FL_TMP/marker" 2>/dev/null)"
     [[ "$mid" =~ ^[0-9a-f]{16}$ ]] || mid=""
@@ -918,6 +921,7 @@ files_session_read() { # -> FL_UNCLEAN, FL_NORECORD, FL_DISK, FL_DISK_WAS, FL_DI
             [[ "$was" != "clone" ]] || FL_DISK_WHY="$why"
         fi
     fi
+    [[ "$FL_DISK_WAS" == "same" ]] || FL_DISK_NEW=1
     case "$FL_DISK_WAS" in
         same)  FL_DISK="$mid" ;;
         clone) FL_DISK_OLD="$mid"; FL_DISK="$(files_rand)" ;;
@@ -926,7 +930,7 @@ files_session_read() { # -> FL_UNCLEAN, FL_NORECORD, FL_DISK, FL_DISK_WAS, FL_DI
     [[ "$FL_DISK" =~ ^[0-9a-f]{16}$ ]]
 }
 # files_session_open - after the first look at the disk (files_look): the runs in doubt kept, this one entered, the disk's new
-# token noted on the server and then written into its marker. 1 = not noted on the server, 2 = the marker could not be written
+# token noted on the server (of a disk the notes know) and then written into its marker. 1 = not noted on the server, 2 = the marker could not be written
 files_session_open() {
     local tok old="[]"
     FL_UNCLEAN="$(jq -c --argjson old "$FL_UNCLEAN" --argjson no "$FL_NORECORD" \
@@ -941,11 +945,12 @@ files_session_open() {
         && (( $(stat -c %s -- "$FL_TMP/marker.new") <= 4096 )) || return 1
     if ! files_write _fl_put "$FL_TMP/marker.new" "$FL_MP/$UB_TGT_MARKER"; then
         [[ -z "$FL_GIVE" ]] || return 2
-        # a full disk (the reserve is for deleting): the old token stays good beside the new one - told apart again once it is written
+        # a full disk (the reserve is for deleting): the old token stays good beside the new one; a disk the notes don't know stays one
         log "  (the disk's marker could not be renewed: $(head -c 200 "$FL_TMP/do" | tr '\n' ' ') - it keeps its token for now)"
         rm -f "$FL_TMP/marker.new"                      # a .tmp it left on the disk goes with the next write (_fl_put)
         return 0
     fi
+    FL_DISK_NEW=""
     files_session_write true "$FL_UNCLEAN" "[\"$tok\"]" || return 1
     return 0
 }
@@ -2883,7 +2888,7 @@ files_order_plan() {
 # files_open <id> - the target taken, its disk open, everything on it read and judged. 1: nothing may be written there (said, TGT_OK)
 files_open() {
     local id="$1" name="${TGT[$1|name]:-$1}" l
-    FL_GIVE=""; FL_PID=""; FL_CP_PID=""; FL_PHASE=""; FL_SESSION=""; FL_DOING=""; FL_UNSURE=""; FL_KEPT=""; FL_SIZE=0; FL_AVAIL=0; FL_SAID=(); FL_ODD=(); FL_DISK=""; FL_DISK_WAS=""; FL_DISK_OLD=""; FL_DISK_WHY=""; FL_TOKEN=""; FL_OPENS=0
+    FL_GIVE=""; FL_PID=""; FL_CP_PID=""; FL_PHASE=""; FL_SESSION=""; FL_DOING=""; FL_UNSURE=""; FL_KEPT=""; FL_SIZE=0; FL_AVAIL=0; FL_SAID=(); FL_ODD=(); FL_DISK=""; FL_DISK_WAS=""; FL_DISK_OLD=""; FL_DISK_WHY=""; FL_DISK_NEW=""; FL_TOKEN=""; FL_OPENS=0
     FL_TMP="$(mktemp -d /tmp/uso-files.XXXXXX)" || { FL_TMP=""; TGT_OK[$id]="disk_error"; err "Target '$name': no folder in /tmp - nothing goes there"; return 1; }
     FL_ID="$id"
     if ! files_lock "$id"; then
@@ -2913,8 +2918,9 @@ files_open() {
                     set_back) l="this disk was used here after this server's notes about it end - the notes were set back (the office's data restored or rolled back, say)" ;;
                     *)        l="this disk and this server's notes about it don't match - it is a copy of another disk of this target, or the notes were set back (the office's data restored or rolled back, say)" ;;
                 esac
-                warn_code target_files_twin "Target '$name': $l. From now on it has an id of its own, and in this run the newest state of each unit on it is compared with the server" \
-                    id="$id" name="$name" disk="$FL_DISK" was="$FL_DISK_OLD" why="$FL_DISK_WHY" ;;
+                if [[ -n "$FL_DISK_NEW" ]]; then log "  ($l. It could not be given an id of its own yet: the newest state of each unit on it is compared with the server)"
+                else warn_code target_files_twin "Target '$name': $l. From now on it has an id of its own, and in this run the newest state of each unit on it is compared with the server" \
+                    id="$id" name="$name" disk="$FL_DISK" was="$FL_DISK_OLD" why="$FL_DISK_WHY"; fi ;;
         legacy) [[ "$FL_NORECORD" != true ]] || log "  (this disk had no id of its own yet, another disk of this target has one: the newest state of each unit on it is compared with the server)" ;;
     esac
     return 0
