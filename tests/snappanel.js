@@ -1,7 +1,7 @@
 /*
  * The panel of one snapshot on Ms. Snapshotini's page (public/desks/snapshot/desk.js under node, with her real texts and
  * a small stand-in for the browser's elements): its lines and buttons by whose the snapshot is, the strip's marks, the
- * note's field — and that opening one, by the row or by a mark, posts nothing and asks for no new look.
+ * time axis (its cells, its marks, what Shift+click selects), the note's field — and that opening one, by the row or by a mark, posts nothing and asks for no new look.
  * tests/snapshot-panel-tests.php testSnapshotPanelPage runs it per language.
  *
  *   node tests/snappanel.js public/desks/snapshot/desk.js public/desks/snapshot/lang/<code>.json <code>
@@ -25,7 +25,7 @@ const T = (key, p) => {
 // ---- elements: only what a row, its panel and the strip use
 class Node {
   constructor(tag, cls = '', text) {
-    this.tag = tag; this.kids = []; this.attrs = {}; this.dataset = {}; this.style = {}; this.on = {}; this.parent = null;
+    this.tag = tag; this.kids = []; this.attrs = {}; this.dataset = {}; this.style = { setProperty() {} }; this.on = {}; this.parent = null;
     this.className = cls;
     if (text !== undefined && text !== null) this.append(String(text));
   }
@@ -36,6 +36,7 @@ class Node {
   }
   append(...n) { n.forEach((x) => { if (x instanceof Node) x.parent = this; this.kids.push(x); }); }
   appendChild(n) { this.append(n); return n; }
+  replaceChildren(...n) { this.kids = []; this.append(...n); }
   remove() { if (this.parent) this.parent.kids = this.parent.kids.filter((x) => x !== this); }
   get textContent() { return this.kids.map((k) => (k instanceof Node ? k.textContent : k)).join(''); }
   set textContent(t) { this.kids = [String(t)]; }
@@ -58,17 +59,18 @@ const kept = new Map();           // the browser's session storage
 globalThis.sessionStorage = { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v), removeItem: (k) => kept.delete(k) };
 const went = [];                  // where Office.go() led
 const dialogs = [];
+const toasts = [];
 const asked = [];
 const sent = [];
 const hit = (what) => (...a) => { if (what === 'post') sent.push(a); asked.push(what + ' ' + a.map((x) => (typeof x === 'string' ? x : '')).join(' ')); return Promise.resolve({ ok: true, state: {} }); };
 globalThis.OFFICE_DESK_TESTS = {};
 globalThis.Office = {
   scope: () => T, t: (k) => k, el: (t, c, x) => new Node(t, c, x), storeJson: () => null, desk: () => {}, places: () => {}, placesFrom: () => {},
-  placesTook: () => {}, agent: { running: true }, lang: code, fits: () => true, store: () => null, keepInPlace: (n, f) => f(), desks: new Map([['backup', { hired: true }], ['restore', { hired: true }]]),
+  placesTook: () => {}, agent: { running: true }, lang: code, fits: () => true, store: () => null, keepInPlace: (n, f) => f(), selbar: () => ({}), desks: new Map([['backup', { hired: true }], ['restore', { hired: true }]]),
   go: (hash) => went.push(hash), dialog: (o) => { const d = { ...o, open: true, close() { d.open = false; } }; dialogs.push(d); return d; },
-  api: { post: hit('post'), get: hit('get') }, state: hit('state'), freshState: hit('freshState'), busy: () => {}, toast: () => {}, menu: () => {},
+  api: { post: hit('post'), get: hit('get') }, state: hit('state'), freshState: hit('freshState'), busy: () => {}, toast: (t) => toasts.push(t), menu: () => {},
   tile: (o) => o, scheduleTile: () => ({}), sections: () => ({ active: () => '', places: () => [], mount: () => false, render() {}, clear() {}, pick() {}, note: () => ({ tile: '' }) }),
-  fmt: { size: (b) => `${b}B`, number: (n) => String(n), date: (t) => `D${t}`, relative: (t) => `R${t}`, time: (t) => `H${t}` },
+  fmt: { size: (b) => `${b}B`, number: (n) => String(n), date: (t) => `D${t}`, relative: (t) => `R${t}`, time: (t) => `H${t}`, day: (d) => d },
 };
 (0, eval)(fs.readFileSync(process.argv[2], 'utf8'));
 const S = OFFICE_DESK_TESTS.snapshot;
@@ -189,6 +191,76 @@ picked = null;
 at(75);
 same('… beside every mark: nothing picked, nothing folded', [picked, stopped], [null, 2]);
 same('opening asks the server nothing: no post, no new look', asked, []);
+
+// ---- the time axis: a lane per dataset, a cell per day (a month on a page 1000 px wide), the newest on the right
+{
+  const DAY = 86400;
+  const noon = new Date(); noon.setHours(12, 0, 0, 0);
+  const now = noon.getTime() / 1000;
+  const ago = (d, h = 0) => { const x = new Date(noon); x.setDate(x.getDate() - d); x.setHours(12 + h); return x.getTime() / 1000; };      // by the calendar: a clock change in between bends nothing
+  const list = [
+    z('uso-plan-p-a', plan, { t: ago(0), guid: '10', written: 5 }), z('uso-plan-p-b', plan, { t: ago(1), guid: '11', written: 2e9 }),
+    z('uso-backup-20261212-0300', { lane: 'backup', by: 'backup' }, { t: ago(1, 2), guid: '12' }), z('uso-plan-p-held', plan, { t: ago(2), guid: '13', holds: ['unraid-secretary-office'] }),
+    z('autosnap_x', { lane: 'tool', by: 'sanoid' }, { t: ago(3), guid: '14', written: 1 }), z('by-hand', { lane: 'hers', by: 'made' }, { t: ago(4), guid: '15', written: 2e7 }),
+    z('old', { lane: 'hers', by: 'made' }, { t: ago(200), guid: '16' }), z('no-time', { lane: 'hers', by: 'made' }, { t: 0, guid: '17' }),
+  ];
+  const b = base();
+  b.zfs.snapshots = list;
+  b.zfs.volumes[1].written = 77;
+  S.setState(b);
+  S.setGrouping('axis');
+  asked.length = 0;
+  const group = () => S.makeGroups(list);
+  let a = S.axisSpan();
+  same('axis: 30 days, today the last, a cell a day', [a.days, a.cell, a.to - a.from, a.narrow], [30, 1, 30, false]);
+  const cells = S.axisCells(group()[0].items, a);
+  same('axis: a cell per day, the oldest first, the newest at the right end — one older than the axis and one without a time stay out',
+    cells.map(([i, l]) => [i, l.map((s) => s.name)]), [[25, ['by-hand']], [26, ['autosnap_x']], [27, ['uso-plan-p-held']], [28, ['uso-backup-20261212-0300', 'uso-plan-p-b']], [29, ['uso-plan-p-a']]]);
+  same('axis: one dated ahead of the clock stands at the end', S.axisCells([z('ahead', plan, { t: now + 3 * DAY })], a).map(([i]) => i), [29]);
+  let box = S.axisBox(group());
+  const marksOf = () => box.all((n) => n.classes.includes('sp-mark'));
+  const looks = (m) => m.kids[0].className + '|' + m.textContent;
+  same('axis: hers a dot, held a lock, another\'s a ring, several their number; three sizes by what was new', marksOf().map(looks),
+    ['sp-dot|', 'sp-dot sp-dot-other sp-dot-small|', 'sp-lock|🔒', 'sp-n|2', 'sp-dot sp-dot-small|']);
+  same('axis: … one of the keyboard\'s stops per lane, the newest', marksOf().map((m) => m.tabIndex), [-1, -1, -1, -1, 0]);
+  same('axis: what is new in it since the newest snapshot', box.querySelector('.sp-lane-new').textContent === '' ? '' : box.all((n) => n.classes.includes('sp-lane-new')).map((n) => n.textContent), [T('axis.new', { size: '77B' })]);
+  const click = (i, more = {}) => { const m = marksOf()[i]; box.all((n) => n.classes.includes('sp-track') && n.onclick)[0].onclick({ target: { closest: () => m }, ...more }); };
+  const slot = () => box.querySelector('.sp-slot');
+  click(0);
+  same('axis: a dot opens that snapshot\'s panel under its lane', [slot().hidden, slot().all((n) => n.classes.includes('sp-panel')).map((n) => n.dataset.id), marksOf().map((m) => m.classes.includes('sp-mark-on'))],
+    [false, ['zfs:tank/photos@by-hand'], [true, false, false, false, false]]);
+  click(0);
+  same('axis: … a second click closes it', slot().hidden, true);
+  same('axis: opening it, a mark, its panel: the server is asked nothing', asked, []);
+  click(0);
+  click(4, { shiftKey: true });
+  same('axis: Shift+click from the mark clicked last to this one selects hers alone — never Mr. Backupsy\'s, another tool\'s, a held one',
+    S.selected().sort(), ['zfs:tank/photos@by-hand', 'zfs:tank/photos@uso-plan-p-a', 'zfs:tank/photos@uso-plan-p-b']);
+  click(4, { shiftKey: true });
+  same('axis: … once more: no longer', S.selected(), []);
+  S.axis.from = null;
+  toasts.length = 0;
+  click(1, { shiftKey: true });
+  same('axis: … on another tool\'s alone: nothing selected, said why', [S.selected(), toasts], [[], [T('axis.single')]]);
+  S.axis.zoom = 'year';
+  a = S.axisSpan();
+  same('axis: a year: cells of weeks, 364 days', [a.days, a.cell >= 7, S.axisCells(group()[0].items, a).reduce((n, [, l]) => n + l.length, 0)], [364, true, 7]);
+  S.axis.width = 375;
+  a = S.axisSpan();
+  same('axis: on a phone 14 days, a cell a day, whatever the step', [a.days, a.cell, a.narrow], [14, 1, true]);
+  box = S.axisBox(group());
+  same('axis: … and no steps there', box.all((n) => String(n.dataset.act || '').startsWith('step:')).length, 0);
+  S.axis.width = 0;
+  S.axis.zoom = 'month';
+  S.axis.back = 40;
+  box = S.axisBox(group());
+  same('axis: nothing in view, its newest older: said, the way there', box.all((n) => n.dataset.act === 'before').map((n) => n.textContent), [`‹ R${ago(200)}`]);
+  S.axis.back = 0;
+  for (const k of ['axis.sub', 'axis.sub_shift', 'axis.week', 'axis.month', 'axis.year', 'axis.older', 'axis.newer', 'axis.to_list', 'axis.new_title', 'axis.mine', 'axis.other', 'axis.size', 'group.axis', 'group.axis_title']) T(k);
+  S.setGrouping('dataset');
+  S.setState(base());
+  asked.length = 0;
+}
 
 // ---- the note: text, never markup
 const noted = S.panelBox({ ...made, note: '<img src=x>' });

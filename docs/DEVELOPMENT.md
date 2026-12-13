@@ -717,6 +717,14 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   backup place, a dataset that isn't mounted, a zvol, a partner's copy. btrfs: one line without a link, for those his page lists.
   He isn't hired: two lines and the way to the Team Lead; the panel opens again when her page is shown next (session storage,
   `remember()`/`reopen()`, once). `testSnapshotFilesMark`, tests/snappanel.js.
+  **The time axis** (`axis…()` in desk.js) is the list's fourth grouping: the list's filters, switches and tiles act on it, a
+  lane per dataset or disk, and all of it comes from her state — opening it, a step (week, month, year), an arrow or a mark asks
+  nothing. A cell of a lane with one snapshot is a dot (hers filled, anyone else's a ring, held a lock; three sizes by
+  `written`), with more their number: a click goes to the closest step that takes it apart, else it opens their rows. A dot's
+  panel stands under its lane and only together with its mark. Shift+click selects from the mark clicked last in that lane and
+  in view to this one, only `bulkable()` ones. «120 MB new» = the dataset's own `written`, a column of the `zfs list` she runs
+  anyway (none from an older agent: no number). Narrower than 560 px: the marks under the name, 14 days, no steps.
+  tests/snappanel.js, the click test's «snap axis» (2,000 snapshots on a slow phone included).
   **Whose a snapshot is** is ONE table, `snapshotSource()` (agent/desks/snapshot-lanes.php): hers (a living plan's names, or
   made on her page — her record `data/snapshot/made.json`, ZFS by guid and dataset (a copy sent elsewhere keeps the guid and is not hers), btrfs
   by path + time) · backup (the engine's names; btrfs only in `<disk>/.btrfs-snap` and his `btrfs_snap_dir`) ·
@@ -735,7 +743,7 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   (`bulk_running`), and during the job her record takes a line only while she is hired; `data/snapshot/bulk.json`, her
   state's `bulk`, `snapshot.bulk_status` without a scan, `bulk_clear` puts the result away; «interrupted» = the file says
   running and nobody holds `snapshot-bulk.lock` — looked up with `flockHeld()`, never by taking the lock — or queued for
-  more than `SNAPSHOT_BULK_QUEUED`: a job atd starts later than that deletes nothing; **«Stop»** = `snapshot.bulk_stop` writes the job's id into `data/snapshot/bulk.stop`,
+  more than `SNAPSHOT_BULK_QUEUED`: a job atd starts later than that, or starts anew after it was killed while «running», deletes nothing; **«Stop»** = `snapshot.bulk_stop` writes the job's id into `data/snapshot/bulk.stop`,
   the job looks before every piece and ends `stopped` with `why: user`; the .plg's update/remove guard knows
   `job snapshot-bulk`). The page says how much deleting frees only when it is known (`sizeKnown()`), else no line at all. **Her record says «deleting» before every destroy** and «kept» after one that failed — only for what is still listed
   (single deletes, her plans' retention, the job): the Night Watchman counts «deleting» like «deleted»
