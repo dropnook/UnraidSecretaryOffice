@@ -88,7 +88,11 @@ appdata itself stays where it is, unless you choose offsite for the whole share.
 flash that had a source in Kopia before what Apply does with it: «Continues the old source …», with its last copy and,
 for a share or VM, the size here — «not back yet?» when far less is here than in that copy; or «Offsite on <server> …»
 while it stays local, with *As before* to choose offsite again. Nothing goes offsite before you choose it. A source that
-goes on keeps its old copies only as long as its retention says.
+goes on keeps its old copies only as long as its retention says. So *All as before* in the box above continues only what
+is surely back: its size is known here and in its last copy, and at least half of it is here. What isn't back, what waits
+for a share that isn't, and what nobody knows the size of (an app; a share on array disks until *Measure sizes*) stays out
+and is named; a row's *As before* asks first when it would take such a share along, and *Apply the settings?* names in
+red what goes on all the same.
 
 **Stopping.** *Stop the run* ends a run cleanly. Its card says what it still waits for.
 Stopping the array ends it cleanly too. What it stopped comes back right after the array starts.

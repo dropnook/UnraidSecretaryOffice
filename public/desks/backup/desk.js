@@ -2756,7 +2756,7 @@ const dget = (k, d) => (setup.draft[k] !== undefined ? setup.draft[k] : d);
 function dset(k, v) {
   if (v === undefined || v === null) delete setup.draft[k];
   else setup.draft[k] = v;
-  setupBar();
+  if (!setup.trial) setupBar();
 }
 
 /**
@@ -2773,7 +2773,10 @@ const shareBytes = (sh) => (Number.isInteger(sh.bytes) ? sh.bytes : sh.gb === nu
 /** … in words: '' not measured */
 const shareSize = (sh) => { const b = shareBytes(sh); return b === null ? '' : b < 0 ? '> ?' : fmt.size(b); };
 /** What is here of a share to hold against its copy in Kopia: its files uncompressed (`logical`), null when it wasn't really measured */
-const shareHere = (sh) => (Number.isInteger(sh.logical) ? sh.logical : Number.isInteger(sh.bytes) ? sh.bytes : sh.gb > 0 ? sh.gb * 1073741824 : null);
+const shareHere = (sh) => {
+  const b = Number.isInteger(sh.logical) ? sh.logical : Number.isInteger(sh.bytes) ? sh.bytes : sh.gb > 0 ? sh.gb * 1073741824 : null;
+  return b !== null && b < 0 ? null : b;           // measuring ran out of time (-1): not known
+};
 /** … of a VM: its disk files whole, a sparse one's holes too, as Kopia counts them */
 const vmHere = (v) => (v.apparent > 0 ? v.apparent : Number.isInteger(v.bytes) ? v.bytes : null);
 const shareLocal = (name) => (shareNoSnap(((setup.plan && setup.plan.shares) || []).find((sh) => sh.name === name)) ? 'off' : 'snapshot');
@@ -3050,9 +3053,12 @@ function setupChangeItems() {
   const goes = new Map();
   if (noRunYet()) {
     oldServerSources(setup.plan).filter(sourceTakenOver).forEach((o) => {
-      const on = o.kind === 'share' ? `share|${o.name}|mode` : o.kind === 'flash' ? 'flash|mode' : `${o.kind}|${o.name}|kopia`;
-      if (!touched.has(on) || !keys.includes(on)) return;
-      [on, ...(on.endsWith('|kopia') ? [`${o.kind}|${o.name}|folder`] : [])].forEach((k) => goes.set(k, o));
+      // an app or VM by its real name here (its source carries the engine's safe one, safeName())
+      const names = oldUnitsHere(o).map((x) => x.name);
+      const ons = o.kind === 'share' ? [`share|${o.name}|mode`] : o.kind === 'flash' ? ['flash|mode'] : (names.length ? names : [o.name]).map((n) => `${o.kind}|${n}|kopia`);
+      ons.filter((on) => touched.has(on) && keys.includes(on)).forEach((on) => {
+        [on, ...(on.endsWith('|kopia') ? [on.replace(/kopia$/, 'folder')] : [])].forEach((k) => goes.set(k, o));
+      });
     });
   }
   keys.forEach((k) => {
@@ -4567,6 +4573,24 @@ function setupSwitcher() {
 }
 const oldSources = (plan) => ((plan.kopia && plan.kopia.sources) || []).filter((s) => (s.state === 'orphan' && !sourceTakenOver(s)) || s.state === 'gone');
 /**
+ * An app's or VM's name as the engine writes it into its Kopia source and its package (pkg_folder(), lib/common.sh): every
+ * byte but A-Z a-z 0-9 . _ - becomes «_» (an umlaut is two bytes), a dot at the start too. «Windows 11», Unraid's own
+ * default name, is `Windows_11` there (review 4: the page compared the two and never found the VM back).
+ */
+function safeName(name) {
+  let out = '';
+  new TextEncoder().encode(String(name)).forEach((b) => { const c = String.fromCharCode(b); out += b < 128 && /[A-Za-z0-9._-]/.test(c) ? c : '_'; });
+  return out.replace(/^\./, '_') || '_';
+}
+/** Is the old source `o` the one of this unit? An app or a VM by its safe name, a share and the flash by their own */
+const oldIsOf = (o, kind, name) => o.kind === kind && typeof o.name === 'string' && !!o.name && o.name === (kind === 'app' || kind === 'vm' ? safeName(name) : name);
+/** The apps or VMs of this server an old source is of ([] for a share, the flash, one that isn't here) */
+function oldUnitsHere(o) {
+  const m = setup.model;
+  if (!m || (o.kind !== 'app' && o.kind !== 'vm')) return [];
+  return (o.kind === 'app' ? m.apps : m.vms).filter((x) => oldIsOf(o, o.kind, x.name));
+}
+/**
  * An old source of the office's (engine 2.59: kind, name) that the draft sends offsite again under the same path: it goes on
  * at Apply (the engine counts it active then), so it is never «no longer offsite», never set to «manual», never offered for
  * deleting (2026-12-09, the restore tester: on a new server the sources he had just restored from were all three, and stayed
@@ -4575,7 +4599,10 @@ const oldSources = (plan) => ((plan.kopia && plan.kopia.sources) || []).filter((
 function sourceTakenOver(o) {
   if (!setup.draft || dget('kopia|enabled') !== 'yes' || typeof o.name !== 'string' || !o.name) return false;
   if (o.kind === 'share') return dget(`share|${o.name}|mode`) === 'kopia';
-  if (o.kind === 'app' || o.kind === 'vm') return dget(`${o.kind}|${o.name}|kopia`) === 'yes';
+  if (o.kind === 'app' || o.kind === 'vm') {
+    const here = oldUnitsHere(o).map((x) => x.name);
+    return (here.length ? here : [o.name]).some((n) => dget(`${o.kind}|${n}|kopia`) === 'yes');
+  }
   if (o.kind === 'flash') return dget('flash|mode') === 'snapshot';
   return false;
 }
@@ -4589,16 +4616,19 @@ const copyBeforeHere = (newest) => { const at = kopiaMs(newest); return isNaN(at
  * Kopia connected to an old repository (a move, a new server): a unit's old source of the office's under the same path
  * (plan.kopia.sources: an orphan of its kind and name, or one this plan would continue, «active») — what Apply would
  * continue, or what stays as it is. Said on its row (oldLine()), never chosen for the user: «As before» is his click. After the
- * first Apply too, as long as its newest copy is older than this server's first run: the next run goes on with it.
+ * first Apply too, as long as its newest copy is older than this server's first run (fromOldServer()'s rule: a server whose
+ * history dropped its oldest runs sees no such row): the next run goes on with it.
  */
 function oldSourceOf(kind, name) {
   const plan = setup.plan;
   if (!plan || !plan.kopia || !Array.isArray(plan.kopia.sources)) return null;
-  return plan.kopia.sources.find((o) => (o.state === 'orphan' || o.state === 'active') && o.kind === kind && o.name === name && typeof o.source === 'string'
-    && (!plan.have_settings || copyBeforeHere(o.newest))) || null;
+  return plan.kopia.sources.find((o) => (o.state === 'orphan' || o.state === 'active') && oldIsOf(o, kind, name) && typeof o.source === 'string'
+    && (!plan.have_settings || fromOldServer(o))) || null;
 }
 /** The old server's name, from the packages found here (server/run.json), or null */
 const oldServerName = () => { const pk = packages(); return pk && pk.from === 'packages' && typeof pk.host === 'string' && pk.host ? pk.host : null; };
+/** A text that names «your old server», in neutral words (key + `_unknown`) where no other server's name is known */
+const oldKey = (key) => (oldServerName() ? key : key + '_unknown');
 /** No backup has run on this server yet — only when the agent says so (an older one says nothing) */
 const noRunYet = () => !!state && state.first_run === null;
 /** … and the very first one is going: the tiles don't call «not protected» what it is just backing up */
@@ -4617,67 +4647,191 @@ function fromOldServer(o) {
 /** The old server's sources this server could go on with: apps, VMs, shares, the flash where it boots from a ZFS pool */
 const oldServerSources = (plan) => ['app', 'vm', 'share', 'flash'].flatMap((kind) => ((plan.kopia && plan.kopia.sources) || [])
   .filter((o) => o.kind === kind && fromOldServer(o) && (kind !== 'flash' || !!(plan.flash && plan.flash.dataset))));
-/** Such a source in words: the backup place by its name on this page, else as oldUnit() */
-const oldWhat = (o) => (o.kind === 'share' && o.name === dget('general|dumps_share', '') ? T('setup.oldbox.place') : oldUnit(o));
+/** Such a source in words: the backup place by its name on this page, an app or VM that is here by its real name, else as oldUnit() */
+function oldWhat(o) {
+  if (o.kind === 'share' && o.name === dget('general|dumps_share', '')) return T('setup.oldbox.place');
+  const here = oldUnitsHere(o);
+  return here.length ? T('setup.orphans.kind_' + o.kind, { name: here[0].name }) : oldUnit(o);
+}
 const oldList = (list) => list.map(oldWhat).join(', ');
 /**
- * Is what an old source holds back here? A size on both sides: at least half of it (as «not back yet?», oldLine()); else the
- * folders that should be there. An app by its folders, a VM by its disks; one this server doesn't have isn't back.
+ * Is what an old source holds back here? {back, here, was, measure}: `back` «yes» only when it surely is — its size known
+ * here and in its last copy, and at least half of it here; «no» when both are known and less is here, or the unit isn't on
+ * this server at all; «unknown» else, and unknown isn't back (review 4: a share on array disks is never measured by itself,
+ * one folder was enough; an app freshly installed counted as back against a 90 GB source). `measure`: «Measure sizes» can
+ * find its size out (a share never measured). The plan has no size of an app's folders: an app is «unknown», its row's «As
+ * before» is the owner's who knows. The flash has nothing to hold against it.
  */
-function oldUnitBack(o) {
-  const was = Number.isInteger(o.bytes) && o.bytes > 0 ? o.bytes : null;
-  const shareOf = (name) => (setup.plan.shares || []).find((x) => x.name === name && x.exists !== false) || null;
-  const unread = (sh) => !Array.isArray(sh.top) || !!sh.top_many || (sh.top_asleep || []).length > 0;
-  const there = (folders) => folders.every((f) => { const sh = shareOf(f.share); return !!sh && (unread(sh) || sh.top.includes(f.dir)); });
-  if (o.kind === 'flash') return true;
+function oldState(o) {
+  const was = Number.isInteger(o.bytes) && o.bytes >= 0 ? o.bytes : null;
+  if (o.kind === 'flash') return { back: 'yes', here: null, was, measure: false };
+  let here = null;
+  let measure = false;
   if (o.kind === 'share') {
-    const sh = shareOf(o.name);
-    const here = sh && shareHere(sh);
-    return !!sh && (was !== null && here !== null ? here * 2 >= was : unread(sh) || sh.top.length > 0);
+    const sh = (setup.plan.shares || []).find((x) => x.name === o.name && x.exists !== false);
+    if (!sh) return { back: 'no', here: null, was, measure: false };
+    here = shareHere(sh);
+    measure = here === null && shareBytes(sh) === null;
+  } else {
+    const units = oldUnitsHere(o);
+    if (!units.length) return { back: 'no', here: null, was, measure: false };
+    here = o.kind === 'vm' ? vmHere(units[0].v) : null;
   }
-  if (o.kind === 'app') {
-    const a = setup.model.apps.find((x) => x.name === o.name);
-    return !!a && there([...a.folders, ...appCfgFolders(a)]);
-  }
-  const x = setup.model.vms.find((y) => y.name === o.name);
-  const here = x ? vmHere(x.v) : null;
-  return !!x && (was !== null && here !== null ? here * 2 >= was : x.folders.length > 0 && there(x.folders));
+  if (here === null || was === null) return { back: 'unknown', here, was, measure };
+  return { back: here * 2 >= was ? 'yes' : 'no', here, was, measure: false };
 }
-/** Can the click set it? A share its apps and VMs fix goes with them */
-const oldCanRaise = (o) => o.kind !== 'share' || !setup.locks[o.name] || !!setup.locks[o.name].min;
-/** «All as before»: everything that is back here to its old level, each as its row's «As before» — what isn't back stays out */
-function oldRaiseAll() {
-  const list = oldServerSources(setup.plan).filter((o) => !sourceTakenOver(o) && oldUnitBack(o));
+/** An old source with the sizes on both sides, as far as known: «Share data: here 40 GB, old copy 8 TB» */
+function oldSizes(o) {
+  const s = oldState(o);
+  return T('setup.oldbox.sizes' + (s.here === null && s.was === null ? '_unknown' : s.here === null ? '_here_unknown' : s.was === null ? '_was_unknown' : ''),
+    { what: oldWhat(o), here: fmt.size(s.here || 0), was: fmt.size(s.was || 0) });
+}
+/** Old sources to their old level in the draft, each as its row's «As before»; a share its apps and VMs fix stays with them */
+function oldRaiseList(list) {
   dset('kopia|enabled', 'yes');
   list.forEach((o) => {
-    if (o.kind === 'app') oldRaise('app:' + setup.model.apps.find((a) => a.name === o.name).id);
-    else if (o.kind === 'vm') oldRaise('vm:' + o.name);
+    if (o.kind === 'app') oldUnitsHere(o).slice(0, 1).forEach((a) => oldRaise('app:' + a.id));
+    else if (o.kind === 'vm') oldUnitsHere(o).slice(0, 1).forEach((x) => oldRaise('vm:' + x.name));
     else if (o.kind === 'flash') dset('flash|mode', 'snapshot');
   });
   setupDerive();
-  list.filter((o) => o.kind === 'share' && oldCanRaise(o)).forEach((o) => dset(`share|${o.name}|mode`, 'kopia'));
+  list.filter((o) => o.kind === 'share').forEach((o) => dset(`share|${o.name}|mode`, 'kopia'));
   setupDerive();
 }
 /**
+ * What a change would do, tried on a copy of the draft and the levels with setupDerive() — the real ones are untouched:
+ * {taken: the old server's sources that would go on, kopia: the shares at offsite, empty: those of them whose own source
+ * would hold nothing (ownSourceEmpty())}
+ */
+function setupTrial(change) {
+  const real = ['draft', 'levels', 'viaShare', 'deps', 'ownCfg', 'locks', 'itemKeep'].map((k) => [k, setup[k]]);
+  setup.trial = true;                    // dset() leaves the bar alone
+  try {
+    setup.draft = JSON.parse(JSON.stringify(setup.draft));
+    setup.levels = { ...setup.levels };
+    setup.viaShare = new Set(setup.viaShare);
+    setup.deps = new Set(setup.deps);
+    setup.ownCfg = new Set(setup.ownCfg);
+    setup.itemKeep = JSON.parse(JSON.stringify(setup.itemKeep || {}));
+    change();
+    setupDerive();
+    return { taken: oldServerSources(setup.plan).filter(sourceTakenOver),
+      kopia: (setup.plan.shares || []).map((sh) => sh.name).filter((n) => dget('kopia|enabled') === 'yes' && dget(`share|${n}|mode`) === 'kopia'),
+      empty: (setup.plan.shares || []).filter(ownSourceEmpty).map((sh) => sh.name) };
+  } finally {
+    real.forEach(([k, v]) => { setup[k] = v; });
+    setup.trial = false;
+  }
+}
+/** The newest copy among old sources younger than this: a server still running may be writing there (review 4, finding 5) */
+const OLD_RECENT_HOURS = 36;
+/**
+ * THE answer to «what would All as before do?» — the box, its button and the window «Apply the settings?» all read this one
+ * result, none decides on its own (review 4: the box said «not included», the button's setupDerive() took it along, and its
+ * full old copies would have expired). Worked out on a copy of the draft (setupTrial()):
+ *   all     the old server's sources; goes: those the draft continues already
+ *   on      what the click would continue: only what is surely back (oldState()), with the shares and the backup place it
+ *           pulls along — an app, VM or share that would pull along an old source that isn't surely back stays out too
+ *   first   shares that would go offsite for the first time with them (no old source of their own; not one whose own
+ *           source would stay empty, everything in it going in its VMs' and apps')
+ *   away    not back; unknown: size not known (measure: «Measure sizes» can help); waits: [{o, on}] kept out because of
+ *           `on`; held: shares that are back but go with their apps and VMs
+ *   newest  the newest copy (ms, NaN none); recent: so young that another server may still be writing: no button for all
+ */
+function oldPlan() {
+  const plan = setup.plan;
+  const all = oldServerSources(plan);
+  const st = new Map(all.map((o) => [o, oldState(o)]));
+  const sure = (o) => st.get(o).back === 'yes';
+  const base = setupTrial(() => {});
+  const goes = all.filter((o) => base.taken.includes(o));
+  const rest = all.filter((o) => !goes.includes(o));
+  const unsure = (t) => t.taken.filter((o) => !goes.includes(o) && !sure(o));
+  let pick = rest.filter(sure);
+  const waits = [];
+  let after = setupTrial(() => oldRaiseList(pick));
+  for (let turn = 0; unsure(after).length && pick.length && turn < 20; turn++) {
+    // who pulls it along? each alone; if none does alone, nobody goes
+    const alone = pick.map((o) => ({ o, on: unsure(setupTrial(() => oldRaiseList([o])))[0] })).filter((w) => w.on);
+    const drop = alone.length ? alone : pick.map((o) => ({ o, on: unsure(after)[0] }));
+    waits.push(...drop);
+    pick = pick.filter((o) => !drop.some((w) => w.o === o));
+    after = setupTrial(() => oldRaiseList(pick));
+  }
+  if (unsure(after).length) { waits.push(...pick.map((o) => ({ o, on: unsure(after)[0] }))); pick = []; after = base; }
+  const on = after.taken.filter((o) => !goes.includes(o));
+  const known = (name) => ((plan.kopia && plan.kopia.sources) || []).some((o) => o.kind === 'share' && o.name === name && (o.state === 'orphan' || o.state === 'active'));
+  const out = rest.filter((o) => !on.includes(o));
+  const times = all.map((o) => kopiaMs(o.newest)).filter((x) => !isNaN(x));
+  const newest = times.length ? Math.max(...times) : NaN;
+  return { all, goes, pick, on,
+    first: after.kopia.filter((n) => !base.kopia.includes(n) && !known(n) && !after.empty.includes(n)),
+    away: out.filter((o) => st.get(o).back === 'no'),
+    unknown: out.filter((o) => st.get(o).back === 'unknown'),
+    measure: out.some((o) => st.get(o).back === 'unknown' && st.get(o).measure),
+    waits,
+    held: out.filter((o) => sure(o) && !waits.some((w) => w.o === o)),
+    newest, recent: !plan.have_settings && !isNaN(newest) && Date.now() - newest < OLD_RECENT_HOURS * 3600000 };
+}
+/** «All as before»: what oldPlan() says the click continues, and nothing else */
+function oldRaiseAll() {
+  const p = oldPlan();
+  if (p.recent || !p.on.length) return;
+  oldRaiseList(p.pick);
+}
+/**
+ * A row's «As before» (and what it pulls along, as a level click there): when that takes along another old source that
+ * isn't surely back — the share the app lies in, the backup place — it asks first, in one sentence; else it just does it
+ */
+function oldAsk(o, raise, done) {
+  const go = () => { raise(); setupDerive(); done(); };
+  const base = setupTrial(() => {});
+  const pulled = setupTrial(raise).taken.filter((x) => x !== o && !base.taken.includes(x) && oldState(x).back !== 'yes');
+  if (!pulled.length) { go(); return; }
+  Office.dialog({
+    title: T('setup.old.pull_title'),
+    body: el('p', '', T('setup.old.pull', { what: oldWhat(o), items: pulled.map(oldSizes).join('; ') })),
+    buttons: [{ text: Office.t('common.cancel') }, { text: T('setup.old.as_before'), kind: '', act: () => { go(); return true; } }],
+  });
+}
+/**
  * Before the first Apply on a new server: what the old one sent offsite, and whether it goes on (the tester of 1.99.9: the
- * proposal is local, so a trusting Apply ended every offsite copy without a word). It says the draft as it stands.
+ * proposal is local, so a trusting Apply ended every offsite copy without a word). It says the draft as it stands and what
+ * the button would do (oldPlan()); short: a person after a fire reads it.
  */
 function oldServerBox() {
   const plan = setup.plan;
   if (!plan || plan.have_settings || !setup.draft || !setup.model) return null;
-  const all = oldServerSources(plan);
-  if (!all.length) return null;
-  const goes = all.filter(sourceTakenOver);
-  const rest = all.filter((o) => !sourceTakenOver(o));
-  const can = rest.filter((o) => oldUnitBack(o) && oldCanRaise(o));
-  const away = rest.filter((o) => !oldUnitBack(o));
+  if (!oldServerSources(plan).length) return null;
+  const p = oldPlan();
+  const offer = p.on.length > 0 && !p.recent;
   const box = el('div', 'callout bk-oldbox');
   const server = oldServerName();
-  box.appendChild(el('p', '', [T(server ? 'setup.oldbox.had' : 'setup.oldbox.had_unknown', { server: server || '', n: all.length, list: oldList(all) }),
-    can.length ? T('setup.oldbox.ask', { n: all.length }) : ''].filter(Boolean).join(' ')));
-  if (goes.length) box.appendChild(el('p', '', T('setup.oldbox.goes', { list: oldList(goes) })));
-  if (away.length) box.appendChild(el('p', '', T('setup.oldbox.away', { list: oldList(away) })));
-  if (can.length) {
+  box.appendChild(el('p', '', [T(oldKey('setup.oldbox.had'), { server: server || '', n: p.all.length, list: oldList(p.all) }),
+    isNaN(p.newest) || p.recent ? '' : T('setup.oldbox.last', { when: fmt.date(Math.round(p.newest / 1000)) }),
+    offer ? T('setup.oldbox.ask', { n: p.all.length }) : ''].filter(Boolean).join(' ')));
+  if (p.recent) box.appendChild(el('p', '', T('setup.oldbox.recent', { when: fmt.date(Math.round(p.newest / 1000)) })));
+  if (p.goes.length) box.appendChild(el('p', '', T('setup.oldbox.goes', { list: oldList(p.goes) })));
+  const rest = p.all.length - p.goes.length;
+  if (offer && (p.on.length < rest || p.on.some((o) => !p.pick.includes(o)))) box.appendChild(el('p', '', T('setup.oldbox.takes', { list: oldList(p.on) })));
+  if (offer && p.first.length) box.appendChild(el('p', '', T('setup.oldbox.first', { list: p.first.map((name) => T('setup.orphans.kind_share', { name })).join(', ') })));
+  if (p.away.length) box.appendChild(el('p', '', T('setup.oldbox.away', { list: oldList(p.away) })));
+  [...new Set(p.waits.map((w) => w.on))].forEach((on) => {
+    const list = p.waits.filter((w) => w.on === on).map((w) => w.o);
+    box.appendChild(el('p', '', T('setup.oldbox.waits_for', { n: list.length, list: oldList(list), what: oldWhat(on) })));
+  });
+  if (p.unknown.length) {
+    const line = el('p', '', T('setup.oldbox.unknown', { list: oldList(p.unknown) }));
+    if (p.measure) {
+      const m = button(T('setup.measure'), 'small plain', () => setupPlan(true));
+      m.title = T('setup.measure_hint');
+      m.disabled = live() || !canPlan() || !!(setup.status && setup.status.running);
+      line.append(' ', m);
+    }
+    box.appendChild(line);
+  }
+  if (p.held.length) box.appendChild(el('p', '', T('setup.oldbox.held', { n: p.held.length, list: oldList(p.held) })));
+  if (offer) {
     const b = button(T('setup.oldbox.all'), 'small', () => { oldRaiseAll(); Office.keepInPlace(box, () => renderSetup()); });
     b.disabled = live() || !!(setup.status && setup.status.running);
     box.appendChild(b);
@@ -4687,7 +4841,10 @@ function oldServerBox() {
 }
 /**
  * The same in «Apply the settings?» until a backup ran here: what of the old server's doesn't go offsite any more, what
- * waits for its data, what goes on (in the list of changes it has its own row, setupChangeItems()), and a share whose own source would stay empty.
+ * waits for its data, what goes on (in the list of changes it has its own row, setupChangeItems()), and a share whose own
+ * source would stay empty. In red: every old source that goes on though its data isn't surely back (oldState()), with the
+ * sizes — raised by its level, a row's «As before» or pulled along; before the first Apply each of them, after it those this
+ * Apply turns on. No block: it is the owner's decision.
  */
 function oldApplyLines() {
   const plan = setup.plan;
@@ -4695,9 +4852,13 @@ function oldApplyLines() {
   const all = oldServerSources(plan);
   const goes = all.filter(sourceTakenOver);
   const rest = all.filter((o) => !sourceTakenOver(o));
-  const stops = rest.filter(oldUnitBack);              // back here and left out: the owner's to see; what isn't back only waits
-  const waits = rest.filter((o) => !oldUnitBack(o));
+  const back = (o) => oldState(o).back;
+  const stops = rest.filter((o) => back(o) !== 'no');       // back here, or nobody knows, and left out: the owner's to see; what isn't back only waits
+  const waits = rest.filter((o) => back(o) === 'no');
+  const now = plan.have_settings ? setupChangeItems().items.filter((x) => x.kind === 'goes_on').map((x) => x.id) : null;
+  const risk = goes.filter((o) => back(o) !== 'yes' && (!now || now.includes(`goes|${o.source}`)));
   return [...(goes.length && !plan.have_settings ? [el('p', '', T('setup.oldbox.goes', { list: oldList(goes) }))] : []),
+    ...(risk.length ? [el('p', 'callout warn', `${risk.map(oldSizes).join('. ')}. ${T('setup.oldbox.risk', { n: risk.length })}`)] : []),
     ...(stops.length ? [el('p', 'callout warn', T('setup.oldbox.stops', { list: oldList(stops) }))] : []),
     ...(waits.length ? [el('p', '', T('setup.oldbox.waits', { list: oldList(waits) }))] : []),
     ...(plan.shares || []).filter(ownSourceEmpty).map((sh) => el('p', 'role', T('setup.old.own_empty', { share: sh.name })))];
@@ -4735,7 +4896,7 @@ function oldServerNotes(notes, plan) {
     if (g.code === 'source_orphan') {
       const old = items.filter((it) => { const o = of(it); return o ? fromOldServer(o) : noRunYet(); });
       const says = old.filter((it) => { const o = of(it); return !o || !sourceTakenOver(o); });
-      if (says.length) out.push({ level: 'hint', step: g.step, code: 'source_old_server', items: says.map((it) => ({ ...it, params: { what: of(it) ? oldWhat(of(it)) : par(it).path } })) });
+      if (says.length) out.push({ level: 'hint', step: g.step, code: oldKey('source_old_server'), items: says.map((it) => ({ ...it, params: { what: of(it) ? oldWhat(of(it)) : par(it).path } })) });
       const mine = items.filter((it) => !old.includes(it));
       if (mine.length) out.push({ ...g, items: mine });
       return;
@@ -4771,7 +4932,7 @@ function oldLine(kind, name, here, asBefore) {
   const server = oldServerName();
   line.appendChild(el('span', '', T(server ? 'setup.old.was' : 'setup.old.was_unknown', { server: server || '', source: o.source, when })));
   if (asBefore && dget('kopia|enabled') === 'yes') {
-    const b = button(T('setup.old.as_before'), 'small plain', () => { asBefore(); setupDerive(); Office.keepInPlace(line, () => renderSetup()); });
+    const b = button(T('setup.old.as_before'), 'small plain', () => oldAsk(o, asBefore, () => Office.keepInPlace(line, () => renderSetup())));
     b.title = T('setup.old.as_before_hint');
     b.disabled = live();
     line.append(' ', b);
@@ -4946,7 +5107,7 @@ function appliedCard(run) {
     b.disabled = !Office.agent.running;
     box.append(' ', T('schedule.after_setup'), ' ', b);
   }
-  const bad = pageNotes(run).filter((g) => g.level === 'error' || g.level === 'warn' || g.code === 'source_old_server');
+  const bad = pageNotes(run).filter((g) => g.level === 'error' || g.level === 'warn' || /^source_old_server(_unknown)?$/.test(g.code));
   if (bad.length) {
     const ul = el('ul', 'bk-msgs');
     bad.forEach((g) => setupNoteItems(g, false).forEach((li) => ul.appendChild(li)));
@@ -7233,7 +7394,7 @@ function oldSourceWords(o) {
   if (o.state === 'gone') return other();
   if (o.state !== 'orphan' || typeof o.why !== 'string') return o.source;
   if (fromOldServer(o)) {
-    return o.snapshots > 0 ? T('setup.sources.row_old_server', { what: oldWhat(o), snapshots: T('setup.orphans.snapshots', { n: o.snapshots }), when: kopiaWhen(o.newest) }) : oldWhat(o);
+    return o.snapshots > 0 ? T(oldKey('setup.sources.row_old_server'), { what: oldWhat(o), snapshots: T('setup.orphans.snapshots', { n: o.snapshots }), when: kopiaWhen(o.newest) }) : oldWhat(o);
   }
   const what = oldUnit(o);
   if (!what || o.why === 'other') return other();
@@ -7245,7 +7406,7 @@ function oldSourceWords(o) {
 }
 
 function setupSources(old) {
-  const s = Office.place('setup.sources', setupSection(T('setup.sources'), T(retireAsked(old) ? 'setup.sources_sub' : 'setup.sources.old_server')));
+  const s = Office.place('setup.sources', setupSection(T('setup.sources'), T(retireAsked(old) ? 'setup.sources_sub' : oldKey('setup.sources.old_server'))));
   const ul = el('ul', 'shortlist bk-oldsrc');         // words, not paths: the page's own type (the path is each row's title)
   old.forEach((o) => {
     const words = oldSourceWords(o);
@@ -7256,7 +7417,7 @@ function setupSources(old) {
   });
   s.appendChild(ul);
   // the old server's copies among others of this server's: what they are, below the list (only those: the section's own line)
-  if (retireAsked(old) && old.some(fromOldServer)) s.appendChild(el('p', 'role', T('setup.sources.old_server_some')));
+  if (retireAsked(old) && old.some(fromOldServer)) s.appendChild(el('p', 'role', T(oldKey('setup.sources.old_server_some'))));
   // a one-time order for the next Apply (setup.sh --apply _retire_sources), no setting of settings.ini: said so on the row
   // (2026-10-17, silent controls: unticked, a reload ticked it again without a word)
   if (retireAsked(old)) {
@@ -7958,7 +8119,7 @@ if (globalThis.OFFICE_DESK_TESTS) {
     letGoPart, letGoLines, letGoDoneLines, letGoResult, setLetGoClock: (c) => { letGoClock = c; }, setupUnfold, UNFOLD_OWN, setupDecisions, setupApplyChanges, changeLabel, valueText, valueChange, setupSplit, setupDecline,
     warnLines, unheldNames, unheldAccept, unheldUndo, protectionDetail, notices, bubbleText, setupBarSpec, setupNoPlace, setupPlaceStart, bubblePlace, placeFirst, placeFirstNeeded, setupSearchItems, brakeLine, brakeGaps, snapSeconds,
     oldSourceWords, oldUnit, orphansPick, goneCallout, unknownKey, droppedKey, engineKnows, goneShares, goneShareKey,
-    oldSources, sourceTakenOver, fromOldServer, oldServerBox, oldRaiseAll, oldUnitBack, oldApplyLines, ownSourceEmpty, pageNotes, setupSources, setupApply, appliedCard, shareBytes, shareHere, scheduleDialog, itemChip, orphansOffered, depsHold, oldSourceOf, oldLine, oldRaise, appCfgFolders, kopiaOldRoot, kopiaProblemText, kopiaRootMismatch,
+    oldSources, sourceTakenOver, fromOldServer, oldServerBox, oldRaiseAll, oldState, oldPlan, oldAsk, oldSizes, safeName, setupTrial, oldApplyLines, ownSourceEmpty, pageNotes, setupSources, setupApply, appliedCard, shareBytes, shareHere, scheduleDialog, itemChip, orphansOffered, depsHold, oldSourceOf, oldLine, oldRaise, appCfgFolders, kopiaOldRoot, kopiaProblemText, kopiaRootMismatch,
   };
 }
 })();
