@@ -289,6 +289,20 @@ function sections() {
   sw.render();
   sw.render();
   same('render(): the choice stays (every answer of the agent draws anew)', [sw.active(), drawn(), pressed()], ['sched', 'sched', ['sched']]);
+  // a section its desk keeps and hands over again each time (Ms. Snapshotini's list)
+  const kept = O.el('section', 'section');
+  kept.appendChild(O.sectionHead('KEPT', 'sub'));
+  const own = O.sections({ id: 'keeps', tiles: () => [{ id: 'list', tile: (a) => O.tile({ name: 'List', ...a }), section: () => kept }], default: 'list' });
+  own.mount('');
+  own.render();
+  own.render();
+  own.render();
+  const marks = () => [kept.querySelectorAll('.section-all').length, kept.querySelectorAll('.sticky').length];
+  same('a section kept by its desk, drawn three times: one «◂ All»', marks(), [1, 1]);
+  own.pick('');
+  own.clear();
+  same('… nothing active: none, the head not sticky', marks(), [0, 0]);
+
   const key2 = O.sections({ id: 'shelf', key: 'shelf.section', tiles, default: '' });
   stored['office.shelf.section'] = 'apps';
   same('key: a key kept before (restore.section …)', [key2.mount(''), key2.active()], [false, 'apps']);
