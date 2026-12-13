@@ -38,7 +38,6 @@
   "common.copy_failed": "La copia non è riuscita",
   "common.copy": "Copia",
   "common.copy_path": "Copia percorso",
-  "common.properties": "Proprietà",
   "common.filter": "Filtra…",
   "common.filter_hits": {"one": "{n} su {total} corrisponde", "other": "{n} su {total} corrispondono"},
   "common.filter_only": "L'elenco mostra solo:",

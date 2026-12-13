@@ -45,6 +45,10 @@ export const DEMO_NAMES_EN = [['Liste von Vater', 'Dad\'s list'], ['Windows-Spie
   ['Sommerferien', 'Summer holidays'], ['Ausflug Bergsee', 'Mountain lake trip'], ['Rohschnitt', 'Rough cut'], ['Sandburg', 'Sandcastle'],
   ['Strand am Abend', 'Beach at dusk'], ['Titelmusik', 'Title music'], ['neuester Schnitt', 'latest cut'], ['Fassung', 'Version'],
   ['vor-dem-umzug', 'before-the-move'],
+  // the user's own notes and names on Ms. Snapshotini's snapshots (demo/snapshot-panel.json)
+  ['letzter Stand vor der Steuererklärung', 'last state before the tax return'], ['vor dem Update von Paperless', 'before the Paperless update'],
+  ['vor-update', 'before-update'], ['vor-umbau', 'before-rebuild'], ['manuell', 'manual'], ['altes-archiv', 'old-archive'], ['vor-win11', 'before-win11'],
+  ['umzug', 'move'], ['Windows-Alt', 'Windows-Old'], ['vor dem Update', 'before the update'],
   // the USO network's node names (demo/caretaker-usonet.json) and the servers' local names
   ['familienserver', 'familyserver'], ['grosseltern', 'grandparents'], ['onkel', 'uncle'], ['tochter', 'daughter'],
   // Fanboy's fans and zones (tests/ui/demo/fanboy*.json, tools/fanboy/demo-states.mjs)
@@ -121,7 +125,7 @@ const TIME_KEYS = new Set(['time', 'queued', 'started', 'finished', 'since', 'li
   'published', 'measured_at', 'cache_at', 'strays_at', 'flash_at', 'ca_at', 'plan_time', 'state_time', 'last_heard', 'last_try',
   'libvirt_time', 'mtime', 'abort_asked', 'from', 'to', 'ts', 'date', 'modified', 'expires', 'ack', 'noted', 'told', 'local', 'kopia',
   'kopia_played', 'good', 'paired', 'status_time', 'deadline', 'dump_time', 'newest', 'oldest', 'birth', 'start', 'end', 'stamp',
-  'smart', 'due', 'collecting', 'silent_until', 'gone']);
+  'smart', 'due', 'collecting', 'silent_until', 'gone', 't']);
 function moveTimes(v, delta) {
   if (Array.isArray(v)) return v.map((x) => moveTimes(x, delta));
   if (!v || typeof v !== 'object') return v;

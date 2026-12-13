@@ -28,6 +28,10 @@ let view = null;                   // DOM of the mounted desk
 const BULK_MAX = 1000;             // several of hers at once: the agent's SNAPSHOT_BULK_MAX
 const BULK_LOOK_MS = 2000;         // … its status asked this often while it is at work
 let bulkTimer = null;
+const NOTE_MAX = 200;              // characters of a note: the agent's SNAPSHOT_NOTE_LEN
+let opened = new Set();            // rows unfolded: snapshot ids
+let marked = new Map();            // a group's strip: its key → the snapshot whose mark was clicked
+let drafts = new Map();            // notes typed and not saved yet: snapshot id → text (a redraw keeps them)
 
 // ------------------------------------------------------------------ loading
 /** Her state: as kept at once, a new look following on her page (core.js Office.loadState()); refresh waits for a new look */
@@ -54,6 +58,11 @@ function setState(s) {
   for (const id of [...selection]) {
     const x = index.get(id);
     if (!x || !bulkable(x)) selection.delete(id);
+  }
+  if (s) {                           // a panel goes with its snapshot
+    for (const id of [...opened]) if (!index.has(id)) opened.delete(id);
+    for (const [key, id] of [...marked]) if (!index.has(id)) marked.delete(key);
+    for (const id of [...drafts.keys()]) if (!index.has(id)) drafts.delete(id);
   }
   pickPending();                     // a kept pool: its tile on once its state is there
   const kept = Office.store('snapshot.pool');
@@ -206,13 +215,6 @@ function whyNot(s) {
 
 function mountText(m) {
   return m.path + (m.kind === 'overlay' ? `  (${T('mount.overlay')})` : m.kind === 'auto' ? `  (${T('mount.auto')})` : '');
-}
-
-function kindText(s) {
-  if (s.docker) return T('kind.docker');
-  if (s.fs === 'zfs') return T('kind.zfs');
-  if (s.fs === 'btrfs') return s.readonly === null || s.readonly === undefined ? T('kind.btrfs') : s.readonly ? T('kind.btrfs_ro') : T('kind.btrfs_rw');
-  return T('kind.vm');
 }
 
 /** Same run: same name — or same source with the same timestamp
@@ -485,6 +487,7 @@ function buttons() {
   view.scanBtn.disabled = off;
   view.wakeSync();
   view.newBtn.disabled = off || !state;
+  view.list?.querySelectorAll?.('.sp-panel button[data-act]').forEach((b) => { b.disabled = off; });
 }
 
 // ------------------------------------------------------------------ the tiles (tiles v2)
@@ -1175,8 +1178,8 @@ function matching() {
   const pool = poolFilter();
   return listed().filter((s) => (!pool || s.pool === pool) && (!f.pick || source(s).key === f.pick) && coverFits(s) && Office.fits(f.words, snapHay(s)));
 }
-/** A snapshot's words for the filter: dataset@name, its source, «mounted», a VM snapshot's description */
-const snapHay = (s) => [`${s.ds}@${s.name}`, source(s).label, fixedMounts(s).length ? T('mounted') : '', s.description || ''];
+/** A snapshot's words for the filter: dataset@name, its source, «mounted», a VM snapshot's description, its note */
+const snapHay = (s) => [`${s.ds}@${s.name}`, source(s).label, fixedMounts(s).length ? T('mounted') : '', s.description || '', s.note || ''];
 function filtered() { return matching().filter((s) => !hiddenBySwitch(s)); }
 
 // ------------------------------------------------------------------ groups
@@ -1210,8 +1213,19 @@ function isFolded(g) { return g.key in folded ? folded[g.key] : g.kind === 'dock
 function setFolded(g, value) { folded[g.key] = value; Office.storeJson('snapshot.folded', folded); }
 
 // ------------------------------------------------------------------ list
+/** Her list, drawn anew — a note being typed keeps its field, its text (drafts) and the cursor */
 function renderList() {
   if (!view) return;
+  const at = globalThis.document?.activeElement;
+  const typing = at && at.dataset && at.dataset.note ? { id: at.dataset.note, from: at.selectionStart, to: at.selectionEnd } : null;
+  drawList();
+  const field = typing && [...view.list.querySelectorAll('input[data-note]')].find((x) => x.dataset.note === typing.id);
+  if (field && field !== at) {
+    field.focus({ preventScroll: true });
+    field.setSelectionRange(typing.from, typing.to);
+  }
+}
+function drawList() {
   const list = view.list;
   const empty = view.empty;
   list.innerHTML = '';
@@ -1344,8 +1358,23 @@ function buildGroup(g) {
     b.onclick = (e) => { e.stopPropagation(); askUnlist(g.title); };
     head.appendChild(b);
   }
+  const rows = el('div', 'group-rows');
+  const slot = el('div', 'sp-slot');             // the panel of the strip's mark, between head and rows — there when the group is folded too
+  slot.hidden = true;
   if (grouping === 'dataset' && g.kind !== 'docker' && g.kind !== 'vm') {
-    head.appendChild(timeline(g.items));
+    const strip = timeline(g.items, (s) => {
+      if (marked.get(g.key) === s.id) marked.delete(g.key); else marked.set(g.key, s.id);
+      const row = opened.delete(s.id) && [...rows.children].find((x) => x.dataset.id === s.id);      // one panel per snapshot: here now
+      Office.keepInPlace(head, () => { draw(); if (row) row.replaceWith(buildRow(s)); });
+    });
+    const draw = () => {
+      const s = g.items.find((x) => x.id === marked.get(g.key));
+      slot.replaceChildren(...(s ? [panelBox(s, () => { marked.delete(g.key); Office.keepInPlace(head, draw); })] : []));
+      slot.hidden = !s;
+      strip.mark(s ? s.id : null);
+    };
+    draw();
+    head.appendChild(strip.svg);
     const plus = el('button', 'group-plus', '+');
     plus.type = 'button';
     const vol = (state.zfs.volumes || []).find((x) => x.id === g.vol);
@@ -1355,7 +1384,6 @@ function buildGroup(g) {
     head.appendChild(plus);
   }
 
-  const rows = el('div', 'group-rows');
   const fill = () => { rows.innerHTML = ''; g.items.forEach((s) => rows.appendChild(buildRow(s))); };
   if (!isFolded(g) || g.items.length <= ROWS_AT_ONCE) fill();
 
@@ -1369,13 +1397,16 @@ function buildGroup(g) {
   head.onclick = (e) => { Office.keepInPlace(head, toggle); if (e.detail > 0) head.blur(); };
   head.onkeydown = (e) => { if (e.target === head && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); Office.keepInPlace(head, toggle); } };
 
-  box.append(head, rows);
+  box.append(head, slot, rows);
   groupRefs.push({ key: g.key, cb, removable });
   return box;
 }
 
-/** Tiny time axis: when the snapshots of a group were taken */
-function timeline(items) {
+/**
+ * Tiny time axis: when the snapshots of a group were taken. A click on a mark (the nearest one) opens that snapshot's
+ * panel — the group stays as it is (the head's own click folds it). {svg, mark(id)}: the one whose panel is open stands out.
+ */
+function timeline(items, pick) {
   const NS = 'http://www.w3.org/2000/svg';
   const W = 150, H = 20, PAD = 5;
   const now = Date.now() / 1000;
@@ -1384,6 +1415,7 @@ function timeline(items) {
   const svg = document.createElementNS(NS, 'svg');
   svg.setAttribute('class', 'timeline');
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  const marks = [];
   const title = document.createElementNS(NS, 'title');
   title.textContent = T('timeline_title', { n: Math.round(span / 86400) });
   svg.appendChild(title);
@@ -1406,13 +1438,228 @@ function timeline(items) {
     c.setAttribute('cy', H / 2);
     c.setAttribute('r', '4');
     if (s.holds && s.holds.length) c.setAttribute('class', 'held');
+    const tip = document.createElementNS(NS, 'title');
+    tip.textContent = fmt.date(s.t, true) + (s.note ? ` — ${s.note}` : '');
+    c.appendChild(tip);
     svg.appendChild(c);
+    marks.push({ s, x, c });
   }
-  return svg;
+  svg.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const box = svg.getBoundingClientRect();
+    const at = (e.clientX - box.left) / (box.width || W) * W;
+    const near = marks.reduce((a, b) => (a && Math.abs(a.x - at) < Math.abs(b.x - at) ? a : b), null);
+    if (near && Math.abs(near.x - at) <= 8) pick(near.s);
+  });
+  return { svg, mark: (id) => marks.forEach((m) => m.c.classList.toggle('on', m.s.id === id)) };
+}
+
+// ------------------------------------------------------------------ the panel of one snapshot
+/*
+ * Round 3 of her page's concept: a click on a row, or on a mark of the strip, unfolds it. Everything in it is in her
+ * state already — opening one asks the server nothing (no look, no command, no disk). A line that has nothing to say
+ * isn't there; instead of a missing button one line says why.
+ */
+
+/** When it goes, in words — the agent's `goes` (snapshot-panel.php); '' where that isn't known or is past */
+function goesText(s) {
+  if (ourHold(s)) return T('panel.held');
+  const g = s.goes;
+  if (!g || !Number.isFinite(g.t) || g.t * 1000 <= Date.now() || (s.holds || []).length) return '';
+  const p = (state?.plans?.plans || []).find((x) => x.id === (s.src && s.src.plan));
+  if (!p) return '';
+  return g.by === 'days' ? T('panel.goes_days', { when: fmt.date(g.t), n: p.max_days }) : T('panel.goes_keep', { when: fmt.date(g.t), n: p.keep });
+}
+
+/** Who made it, in her words */
+function fromText(s) {
+  const src = source(s);
+  const lane = laneOf(s);
+  if (lane === 'hers') return src.plan ? T('panel.from_plan', { name: src.plan.label }) : T('panel.from_made');
+  if (lane === 'backup') return Office.t('backup.name');
+  if (lane === 'vm') return 'Unraid';
+  if (lane === 'unknown') return T('panel.from_unknown');
+  return src.label;                   // Docker, a tool by its name, a partner
+}
+
+/** What it is of: a share by its name, a whole pool, a disk, else the dataset */
+function ofText(s) {
+  if (s.fs === 'vm' || s.docker) return '';
+  if (s.fs === 'btrfs') {
+    const d = (state?.btrfs?.devices || []).find((x) => x.mount === s.ds);
+    return !d || d.array ? s.pool : T('panel.pool', { name: s.pool });
+  }
+  if (!s.ds.includes('/')) return T('panel.pool', { name: s.ds });
+  const v = (state?.zfs?.volumes || []).find((x) => x.id === s.vol);
+  const m = /^\/mnt\/[^/]+\/([^/]+)$/.exec((v && v.mount) || '');
+  return m && (coverShares() || []).some((x) => x.name === m[1]) ? T('panel.share', { name: m[1] }) : s.ds;
+}
+
+/** «ohne das Subvolume domains/Win11»: what lies inside and isn't in it (the agent's `without`) */
+function withoutText(s) {
+  const w = s.without;
+  if (!w || !(w.n > 0) || !Array.isArray(w.names)) return '';
+  return T(s.fs === 'btrfs' ? 'panel.without_sub' : 'panel.without_ds', { n: w.n, names: w.names.join(', ') + (w.n > w.names.length ? ' …' : '') });
+}
+
+/** Can a note be put on it: not on Mr. Backupsy's, a partner's, Docker's or Unraid's */
+function notable(s) { return ['hers', 'tool', 'unknown'].includes(laneOf(s)) || (laneOf(s) === 'partner' && !partnerLocked(s)); }
+
+/**
+ * What its panel says and offers, by whose it is (the lanes of round 2):
+ * {from, goes, parts: [[text, tip]], without, note, why: [text | 'backup'], acts: [now|hold|release|rename|unlist|delete]}
+ */
+function panelOf(s) {
+  const lane = laneOf(s);
+  const has = (n) => n !== null && n !== undefined;
+  const fixed = fixedMounts(s);
+  const parts = [[ofText(s), '']];
+  if (has(s.refer)) parts.push([fmt.size(s.refer), T('panel.data_hint')]);
+  if (has(s.written)) parts.push([T('panel.written', { size: fmt.size(s.written) }), T('panel.written_hint')]);
+  if (has(s.used)) parts.push([T('panel.used', { size: fmt.size(s.used) }), T('panel.used_hint') + (s.written > s.used ? '\n' + T('panel.used_less') : '')]);
+  if (has(s.overlay)) parts.push([T('overlay') + ' ' + fmt.size(s.overlay), T('overlay_title')]);
+
+  const why = [];
+  if (s.docker || s.fs === 'vm' || partnerLocked(s)) { if (!s.unlistable) why.push(whyNot(s)); }      // a gone VM's entry: its chips and the button say it
+  else {
+    if (lane === 'backup') why.push('backup');
+    if (usedByBackup(s)) why.push(T('panel.reading'));
+    else if (engineStays(s)) why.push(backupRunning() ? T('why.engine_running') : T('panel.newest'));
+    if ((s.holds || []).length && !ourHold(s)) why.push(T('held_by', { holds: s.holds.join(', ') }));
+    if ((s.clones || []).length) why.push(T('why.clones', { clones: s.clones.join(', ') }));
+    if (lane === 'hers' && fixed.length && !usedByBackup(s)) why.push(T('panel.mounted', { paths: fixed.map((m) => m.path).join(', ') }));
+    if (lane === 'tool' || lane === 'unknown') why.push(T('lane.foreign'));
+  }
+
+  const acts = [];
+  if (['hers', 'backup', 'tool', 'unknown'].includes(lane) && targets().some((v) => v.id === s.vol)) acts.push('now');
+  if (s.fs === 'zfs' && !s.docker && !partnerLocked(s)) {
+    if (ourHold(s)) acts.push('release');
+    else if (!(s.holds || []).length && lane !== 'backup') acts.push('hold');
+  }
+  if (lane === 'hers' && !fixed.length) acts.push('rename');
+  if (s.unlistable) acts.push('unlist');
+  if (deletable(s)) acts.push('delete');
+  return { from: fromText(s), goes: goesText(s), parts: parts.filter(([t]) => t), without: withoutText(s), note: notable(s), why, acts };
+}
+
+const PANEL_ACTS = {
+  now: ['panel.now', '', (s) => createDialog([s.vol], T('panel.now_prefix'))],
+  hold: ['hold', '', (s) => hold(s, true)],
+  release: ['release', '', (s) => hold(s, false)],
+  rename: ['rename', '…', (s) => renameDialog(s)],
+  unlist: ['unlist', '…', (s) => askUnlist(s.ds)],
+  delete: ['delete', '…', (s) => askDelete([s.id])],
+};
+
+/** Its panel: in a row (the row is its head), or under a group's head with a head of its own — then with `close` */
+function panelBox(s, close) {
+  const p = panelOf(s);
+  const box = el('div', 'sp-panel' + (close ? '' : ' row-detail'));
+  if (close) {
+    const head = el('div', 'sp-panel-head');
+    const x = el('button', 'more', '✕');
+    x.type = 'button';
+    x.setAttribute('aria-label', Office.t('common.close'));
+    x.onclick = close;
+    head.append(el('span', 'mono', `${s.ds}@${s.name}`), x);
+    box.appendChild(head);
+  }
+  const dl = el('dl', 'kv');
+  const line = (key, ...nodes) => { const dd = el('dd'); dd.append(...nodes); dl.append(el('dt', '', T(key)), dd); return dd; };
+  // the row says when it was made; under the strip the panel does
+  line('panel.from', p.from + (close && s.t ? ` · ${fmt.date(s.t)} · ${fmt.relative(s.t)}` : ''));
+  if (p.goes) line('panel.goes', p.goes);
+  if (p.parts.length) {
+    const dd = line('panel.in');
+    p.parts.forEach(([text, tip], i) => {
+      const x = el('span', '', text);
+      if (tip) x.title = tip;
+      dd.append(...(i ? [' · '] : []), x);
+    });
+    if (p.without) dd.appendChild(el('div', 'sp-without', p.without));
+  }
+  if (p.note) line('panel.note', noteField(s));
+  box.appendChild(dl);
+
+  if (p.why.length) {
+    const l = el('p', 'sp-panel-why');
+    p.why.forEach((w, i) => {
+      if (i) l.append(' · ');
+      if (w !== 'backup') { l.append(w); return; }
+      const there = Office.desks?.get?.('backup')?.hired;
+      const a = el(there ? 'a' : 'span', '', T('panel.backup'));
+      if (there) a.href = '#/backup';
+      l.appendChild(a);
+    });
+    box.appendChild(l);
+  }
+  if (p.acts.length) {
+    const row = el('div', 'sp-panel-acts');
+    p.acts.forEach((key) => {
+      const [text, dots, act] = PANEL_ACTS[key];
+      const b = el('button', 'btn small plain' + (key === 'delete' ? ' danger' : ''), T(text) + dots);
+      b.type = 'button';
+      b.dataset.act = key;
+      b.disabled = !Office.agent.running || busy;
+      b.onclick = () => act(s);
+      row.appendChild(b);
+    });
+    box.appendChild(row);
+  }
+  return box;
+}
+
+/** The note: one line of the user's own words. «Save» comes with the first change, Enter saves, Escape takes it back */
+function noteField(s) {
+  const box = el('div', 'sp-note');
+  const input = el('input', 'input');
+  input.type = 'text';
+  input.maxLength = NOTE_MAX;
+  input.value = drafts.has(s.id) ? drafts.get(s.id) : s.note || '';
+  input.placeholder = T('panel.note_hint');
+  input.autocomplete = 'off';
+  input.dataset.note = s.id;
+  input.setAttribute('aria-label', T('panel.note'));
+  const save = el('button', 'btn small', T('panel.note_save'));
+  save.type = 'button';
+  save.dataset.act = 'note';
+  save.disabled = !Office.agent.running || busy;
+  const sync = () => {
+    const changed = input.value !== (s.note || '');
+    if (changed) drafts.set(s.id, input.value); else drafts.delete(s.id);
+    save.hidden = !changed;
+  };
+  input.oninput = sync;
+  input.onkeydown = (e) => {
+    if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); if (!save.hidden && !save.disabled) { input.blur(); save.click(); } }
+    if (e.key === 'Escape' && !save.hidden) { e.stopPropagation(); input.value = s.note || ''; sync(); }
+  };
+  save.onclick = () => saveNote(s, input.value);
+  sync();
+  box.append(input, save);
+  return box;
+}
+
+async function saveNote(s, text) {
+  setBusy(true);
+  const j = await Office.api.post(`${ID}.note`, { id: s.id, text });
+  setBusy(false);
+  if (!j.ok) { failed(j); return; }
+  if (drafts.get(s.id) === text) drafts.delete(s.id);      // typed on meanwhile: that stays in the field
+  setState(j.state);
+  Office.toast(T(text.trim() ? 'panel.note_saved' : 'panel.note_gone'));
+}
+
+/** A renamed snapshot keeps its open panel and what was typed */
+function panelMoves(from, to) {
+  if (opened.delete(from)) opened.add(to);
+  for (const [key, id] of marked) if (id === from) marked.set(key, to);
+  if (drafts.has(from)) { drafts.set(to, drafts.get(from)); drafts.delete(from); }
 }
 
 function buildRow(s) {
-  const row = el('div', 'row' + (selection.has(s.id) ? ' selected' : '') + (fresh.has(s.id) ? ' new' : ''));
+  const row = el('div', 'row unfolds' + (selection.has(s.id) ? ' selected' : '') + (fresh.has(s.id) ? ' new' : '') + (opened.has(s.id) ? ' open' : ''));
   row.dataset.id = s.id;
 
   const cb = el('input');
@@ -1430,8 +1677,9 @@ function buildRow(s) {
   const main = el('div', 'row-main');
   const label = grouping === 'run' ? s.ds : s.name;
   const name = el('div', 'row-name link', label);
-  name.title = Office.t('common.properties');
-  name.onclick = () => properties(s);
+  name.tabIndex = 0;
+  name.setAttribute('role', 'button');
+  name.setAttribute('aria-expanded', String(opened.has(s.id)));
   main.appendChild(name);
 
   const meta = el('div', 'row-meta');
@@ -1490,6 +1738,7 @@ function buildRow(s) {
       }
     }
   }
+  if (s.note) meta.appendChild(el('span', 'note', `«${s.note}»`));
   if (s.used !== null && s.used !== undefined) meta.appendChild(el('span', 'narrow-only', T('used_short', { size: fmt.size(s.used) })));
   main.appendChild(meta);
 
@@ -1507,16 +1756,38 @@ function buildRow(s) {
   const more = el('button', 'more', '⋯');
   more.type = 'button';
   more.setAttribute('aria-label', T('actions'));
+  more.disabled = !rowMenu(s).length;      // Docker's layers, a VM's entry: the row itself says all there is
   more.onclick = (e) => { e.stopPropagation(); Office.menu(e, rowMenu(s)); };
-  row.oncontextmenu = (e) => { e.preventDefault(); Office.menu(e, rowMenu(s)); };
+  row.oncontextmenu = (e) => {
+    if (more.disabled || e.target.closest('.sp-panel')) return;
+    e.preventDefault();
+    Office.menu(e, rowMenu(s));
+  };
 
   row.append(cb, main, figures, more);
+  if (opened.has(s.id)) row.appendChild(panelBox(s));
+  // a click anywhere on the row — but on its own controls — unfolds its panel
+  const toggle = () => Office.keepInPlace(row, () => {
+    const on = !opened.has(s.id);
+    if (on) opened.add(s.id); else opened.delete(s.id);
+    const strip = on && [...marked].find(([, id]) => id === s.id);
+    if (strip) { marked.delete(strip[0]); renderList(); return; }      // it was open under the strip: here now
+    row.classList.toggle('open', on);
+    name.setAttribute('aria-expanded', String(on));
+    if (on) row.appendChild(panelBox(s)); else row.querySelector('.sp-panel')?.remove();
+  });
+  row.onclick = (e) => {
+    if (e.target.closest('button, a, input, select, textarea, label, .sp-panel, [data-own]')) return;
+    if (String(window.getSelection ? window.getSelection() : '').length) return;      // selecting text
+    toggle();
+  };
+  name.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } };
   return row;
 }
 
 function rowMenu(s) {
   const on = Office.agent.running && !busy;
-  const items = [{ text: Office.t('common.properties'), act: () => properties(s) }];
+  const items = [];
   if (bulkable(s)) {
     items.push({ text: selection.has(s.id) ? T('deselect') : T('select'), act: () => {
       if (selection.has(s.id)) selection.delete(s.id); else selection.add(s.id);
@@ -1726,7 +1997,7 @@ async function renameDialog(s, suggestion) {
         const j = await Office.api.post(`${ID}.rename`, { id: s.id, name, wake: !!(wakeBox && wakeBox.input.checked) });
         setBusy(false);
         if (!j.ok) { failed(j); return false; }
-        if (j.id) fresh = new Set([j.id]);
+        if (j.id) { fresh = new Set([j.id]); panelMoves(s.id, j.id); }
         setState(j.state);
         setTimeout(() => fresh.clear(), 4000);
         Office.toast(T('rename.done', { name }));
@@ -2414,7 +2685,8 @@ function targetPicker(chosen, recursive, onCount) {
   return { field: targetField, draw, byId };
 }
 
-async function createDialog(preselected) {
+/** preselected: the datasets and disks ticked; prefix: how its name begins — then the cursor stands right after it */
+async function createDialog(preselected, prefix) {
   if (!(await Office.freshState(ID))) return;      // her picker shows what is there now
   if (!state) return;
   const chosen = new Set(preselected || []);
@@ -2425,7 +2697,7 @@ async function createDialog(preselected) {
   const name = el('input', 'input mono');
   name.id = 'snapshot-new-name';
   nameLabel.htmlFor = name.id;
-  name.value = T('default_prefix') + stamp();
+  name.value = (prefix || T('default_prefix')) + stamp();
   name.autocomplete = 'off';
   name.spellcheck = false;
   const nameHint = el('small', '', T('create.name_hint'));
@@ -2477,6 +2749,7 @@ async function createDialog(preselected) {
   });
   draw();
   name.focus();
+  if (prefix) name.setSelectionRange(prefix.length, prefix.length);      // what it is taken before goes there
 }
 
 function check(text, small) {
@@ -2594,84 +2867,6 @@ function renderVmAway() {
   box.appendChild(c);
 }
 
-// ------------------------------------------------------------------ properties
-function properties(s) {
-  const box = el('div');
-  const dl = el('dl', 'props');
-  const line = (k, v, small, mono) => {
-    dl.appendChild(el('dt', '', k));
-    const dd = el('dd', mono ? 'mono' : '', v);
-    if (small) dd.appendChild(el('small', '', small));
-    dl.appendChild(dd);
-    return dd;
-  };
-  line(T('p.name'), s.name, null, true);
-  line(s.fs === 'btrfs' ? T('p.disk') : s.fs === 'vm' ? 'VM' : T('p.dataset'), s.ds, null, true);
-  line(T('p.kind'), kindText(s));
-  line(T('p.source'), source(s).label);
-  if (s.t) line(T('p.created'), fmt.date(s.t, true), fmt.relative(s.t));
-  if (s.detected === 'mount') line(T('p.detected'), T('p.detected_value'), T('p.detected_hint'));
-  if (s.asleep) {
-    const p = poolOf(s.pool);
-    line(T('p.pool_asleep'), p && p.looked ? T('p.pool_asleep_value', { when: fmt.date(p.looked, true) }) : T('asleep'), T('p.pool_asleep_hint'));
-  }
-  if (s.used !== null && s.used !== undefined) line(T('p.used'), fmt.size(s.used), T('p.used_hint'));
-  if (s.refer !== null && s.refer !== undefined) line(T('p.data'), fmt.size(s.refer), T('p.data_hint'));
-  if (s.written !== null && s.written !== undefined) {
-    const dd = line(T('p.written'), fmt.size(s.written), T('p.written_hint'));
-    if (s.used !== null && s.used !== undefined && s.written > s.used) {   // 3.6 GB new but 88 KB used: why (inbox #13)
-      // unfolds under the chip, in the dialog's flow (2026-10-12: as a tip it covered the path below and left a piece
-      // of it peeking out at the right)
-      const why = el('button', 'chip sp-why', T('p.written_why'));
-      const text = el('small', 'sp-why-text', T('p.written_why_tip'));
-      text.id = 'sp-why-text';
-      text.hidden = true;
-      why.type = 'button';
-      why.setAttribute('aria-expanded', 'false');
-      why.setAttribute('aria-controls', text.id);
-      why.onclick = () => {
-        text.hidden = !text.hidden;
-        why.setAttribute('aria-expanded', String(!text.hidden));
-      };
-      dd.append(why, text);
-    }
-  }
-  if (s.fs === 'zfs') line(T('p.held'), s.holds && s.holds.length ? Office.t('common.yes') + ' — ' + s.holds.join(', ') : Office.t('common.no'));
-  if ((s.mounts || []).length) {
-    const dd = line(T('p.mounted'), s.mounts.map(mountText).join('\n'),
-      usedByBackup(s) ? T('p.mounted_backup') : fixedMounts(s).length ? T('p.mounted_fixed') : T('p.mounted_auto'), true);
-    dd.style.whiteSpace = 'pre-line';
-  }
-  if (s.clones && s.clones.length) line(T('p.clones'), s.clones.join(', '), null, true);
-  if (s.fs === 'vm') {
-    if (s.description) line(T('p.description'), s.description);
-    if (s.state) line(T('p.vm_state'), s.state);
-    if (s.method) line(T('p.method'), s.method === 'QEMU' ? T('p.method_qemu') : s.method === 'ZFS' ? T('kind.zfs') : s.method);
-    if (s.parent) line(T('p.parent'), s.parent, null, true);
-    if (s.overlay !== null && s.overlay !== undefined) line(T('p.overlay'), fmt.size(s.overlay), T('p.overlay_hint'));
-    if ((s.files || []).length) line(T('p.files'), s.files.join('\n'), s.active ? T('vm_current_title') : null, true).style.whiteSpace = 'pre-line';
-    if (s.orphaned) line('VM', T('vm_gone'), T('vm_gone_title'));
-    if ((s.left || []).length) line(T('p.left'), s.left.map((x) => x.zfs || x.file).join('\n'), T('p.left_hint'), true).style.whiteSpace = 'pre-line';
-  }
-  if (s.fs === 'btrfs' && s.path) {         // a plain folder; a ZFS snapshot's .zfs path is never offered (see the ⋯ menu)
-    const dd = line(T('p.path'), s.path, null, true);
-    const b = el('button', 'btn plain small', Office.t('common.copy'));
-    b.type = 'button';
-    b.style.marginTop = '5px';
-    b.onclick = () => Office.copy(s.path);
-    dd.appendChild(b);
-  }
-  if (s.guid) line('GUID', s.guid, null, true);
-  if (s.unlistable) line(T('p.unraid_list'), T('p.unlist_possible'), whyNot(s));
-  else if (!deletable(s)) line(T('delete'), T('p.not_possible'), whyNot(s));
-  box.appendChild(dl);
-
-  const buttons = [{ text: Office.t('common.close') }];
-  if (deletable(s) && Office.agent.running) buttons.unshift({ text: T('delete') + '…', kind: 'danger plain', act: () => { setTimeout(() => askDelete([s.id]), 0); } });
-  if (s.unlistable && Office.agent.running) buttons.unshift({ text: T('unlist') + '…', kind: 'danger plain', act: () => { setTimeout(() => askUnlist(s.ds), 0); } });
-  Office.dialog({ title: s.docker ? T('kind.docker') : T('p.title'), body: box, buttons });
-}
-
 // her places for the search (core.js «places and the search»; places.json beside desk.json lists the same keys)
 // (each section by the route of its tile: a section stands under the row only while its tile is chosen)
 Office.places(ID, [
@@ -2706,7 +2901,7 @@ Office.placesFrom(ID, (s) => {
 });
 
 if (globalThis.OFFICE_DESK_TESTS) {
-  globalThis.OFFICE_DESK_TESTS.snapshot = { setState, poolSplit, splitLines, source, sourceByName, laneOf, deletable, bulkable, rowMenu, sizeKnown, sw, build, render, hiddenCounts, filtered, listed, snapsCard, plansSchedule, bubbleText, planRow,
+  globalThis.OFFICE_DESK_TESTS.snapshot = { setState, poolSplit, splitLines, source, sourceByName, laneOf, deletable, bulkable, rowMenu, panelOf, panelBox, buildRow, timeline, sizeKnown, sw, build, render, hiddenCounts, filtered, listed, snapsCard, plansSchedule, bubbleText, planRow,
     setView: (v) => { view = v; }, view: () => view, pickPending, poolFilter, diskCards,
     coverText, coverMark, coverTitle, coverCard, coverHowParts, coverHolders, coverGaps, coverView, presetName };
 }
