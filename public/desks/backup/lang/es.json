@@ -1372,6 +1372,7 @@
   "setup.old.goes_on": "Continúa la fuente antigua {source}, última copia {when}.",
   "setup.old.goes_on_size": "Continúa la fuente antigua {source}, última copia {when}, {size}.",
   "setup.old.here": "Aquí: {size}.",
+  "setup.old.here_unknown": "Tamaño aquí: desconocido.",
   "setup.old.not_back": "¿aún no ha vuelto?",
   "setup.old.not_back_hint": "Aquí hay mucho menos ({here}) que en su última copia ({was}). En cuanto continúe, sus copias antiguas caducan según su retención — elige fuera de casa cuando haya vuelto, o déjalo local por ahora.",
   "setup.old.was": "Fuera de casa en {server}: {source}, última copia {when}. Ahora no continúa: sus copias antiguas se quedan como están.",

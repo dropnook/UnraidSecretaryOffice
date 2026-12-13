@@ -1354,6 +1354,7 @@
   "setup.old.goes_on": "Setzt die alte Quelle {source} fort, letzte Kopie {when}.",
   "setup.old.goes_on_size": "Setzt die alte Quelle {source} fort, letzte Kopie {when}, {size}.",
   "setup.old.here": "Hier: {size}.",
+  "setup.old.here_unknown": "Grösse hier: nicht bekannt.",
   "setup.old.not_back": "noch nicht zurück?",
   "setup.old.not_back_hint": "Hier ist viel weniger ({here}) als in der letzten Kopie ({was}). Geht es weiter, verfallen die alten Kopien nach ihrer Aufbewahrung — wähl «ausser Haus», wenn es zurück ist, oder lass es vorerst lokal.",
   "setup.old.was": "Auf {server} ausser Haus: {source}, letzte Kopie {when}. Jetzt nicht fortgesetzt: Die alten Kopien bleiben, wie sie sind.",

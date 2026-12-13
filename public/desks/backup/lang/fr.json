@@ -1372,6 +1372,7 @@
   "setup.old.goes_on": "Continue l'ancienne source {source}, dernière copie {when}.",
   "setup.old.goes_on_size": "Continue l'ancienne source {source}, dernière copie {when}, {size}.",
   "setup.old.here": "Ici : {size}.",
+  "setup.old.here_unknown": "Taille ici : inconnue.",
   "setup.old.not_back": "pas encore revenu ?",
   "setup.old.not_back_hint": "Bien moins ici ({here}) que dans sa dernière copie ({was}). Dès que ça continue, ses anciennes copies expirent selon leur rétention — choisis hors site une fois revenu, ou laisse-le en local pour l'instant.",
   "setup.old.was": "Hors site sur {server} : {source}, dernière copie {when}. Pas continuée maintenant : ses anciennes copies restent telles quelles.",

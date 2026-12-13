@@ -1000,6 +1000,31 @@ webSrc.bytes = 4000;
 out.notBack = [kids(b.oldLine('app', 'web', 1000, () => {})), kids(b.oldLine('app', 'web', 3000, () => {})), kids(b.oldLine('app', 'web', null, () => {}))];
 webSrc.bytes = undefined;
 out.noSettings = [b.oldSourceOf('share', 'appdata') === appSrc];
+// after the first Apply (review 3, F2): said as long as the source's newest copy is older than this server's first run
+S.plan.have_settings = true;
+const said = (st) => { b.setState(st); return [!!b.oldSourceOf('app', 'web'), !!b.oldSourceOf('share', 'appdata')]; };
+out.applied = [said({ first_run: null }), said({ first_run: first, first_run_all: true }), said({ first_run: Date.parse('2026-12-01T00:00:00Z') / 1000, first_run_all: true }), said(null)];
+b.setState({ first_run: null });
+webSrc.bytes = 4000;
+out.appliedRow = [text(b.oldLine('app', 'web', null, () => {})), kids(b.oldLine('app', 'web', 1000, () => {}))];
+webSrc.bytes = undefined;
+// an «active» one (the engine's proposal for a new server already has the share at offsite): said the same
+appSrc.state = 'active';
+out.active = [b.oldSourceOf('share', 'appdata') === appSrc, kids(b.oldLine('share', 'appdata', 5, () => {}))];
+// the flash (F3): nothing set up here and an old _flash - the draft starts at the archive, «As before» takes the snapshot
+const fl = read(4);
+fl.P['flash|mode'] = 'snapshot';
+fl.flash = { dataset: 'boot/flash', fs: 'zfs' };
+const flashAt = (state, more) => {
+  S.plan = JSON.parse(JSON.stringify({ ...fl, ...more }));
+  if (state) S.plan.kopia.sources.push({ state, source: 'root@kopia:/uso/_flash', kind: 'flash', name: '_flash', newest: '2026-12-08T02:14:07Z', bytes: 9 });
+  b.setupDraftFromPlan();
+  return [S.draft['flash|mode'], kids(b.oldLine('flash', '_flash', undefined, () => {}))];
+};
+out.flash = [flashAt('active'), flashAt('orphan'), flashAt(null), flashAt('active', { have_settings: true })];
+S.draft['flash|mode'] = 'snapshot';
+out.flashOn = text(b.oldLine('flash', '_flash', undefined, () => {}));
+S.plan = read(4);
 // Kopia's container path on a new server (the tester of 1.99.8): the old sources' one proposed, never mount_root → mount_root
 const kp = JSON.parse(JSON.stringify(read(4)));
 kp.kopia.sources.push({ state: 'foreign', source: 'anna@laptop:/home/anna/Bilder' }, { state: 'gone', source: 'root@kopia:/uso/.vms/Win 11' });
@@ -1011,6 +1036,11 @@ out.kroot.push(b.kopiaRootMismatch(kp));
 kp.kopia.mappings = main('/mnt/addons/UnraidSecretaryOffice/snapshots');
 kp.have_settings = true;
 out.kroot.push(b.kopiaRootMismatch(kp), b.kopiaProblemText('propagation', 'kopia', kp));
+// the user's own sources say nothing about it (review 3, F1), however many
+kp.kopia.sources.push(...['photos', 'docs', 'music', 'x'].map((n) => ({ state: 'orphan', source: 'root@kopia:/source/' + n })));
+out.kroot3 = [b.kopiaOldRoot(kp)];
+kp.kopia.sources = kp.kopia.sources.filter((o) => o.source.includes(':/source/'));
+out.kroot3.push(b.kopiaOldRoot(kp), b.kopiaProblemText('no_mapping', 'kopia', kp));
 kp.kopia.sources = [{ state: 'foreign', source: 'anna@laptop:/home/anna/Bilder' }];
 out.kroot.push(b.kopiaOldRoot(kp), b.kopiaProblemText('no_mapping', 'kopia', kp));
 // engine 2.87.4: the plan says the old sources' path itself - a missing mapping lists no sources (the engine asks Kopia anyway)
@@ -1019,6 +1049,10 @@ kp.kopia.sources = [];
 kp.kopia.old_root = '/old root';
 out.kroot2 = [b.kopiaOldRoot(kp), b.kopiaProblemText('no_mapping', 'kopia', kp), b.kopiaRootMismatch(kp)];
 kp.kopia.old_root = 'not/a path';
+out.kroot2.push(b.kopiaOldRoot(kp));
+// the engine looked and found none that is the office's: final, whatever the list shows
+kp.kopia.old_root = null;
+kp.kopia.sources = [{ state: 'orphan', source: 'root@kopia:/uso/.apps/web' }];
 out.kroot2.push(b.kopiaOldRoot(kp));
 // an app's own source without a folder: its package goes offsite, never «offsite» as if its data did
 out.chips = [b.itemChip({ kind: 'app', name: 'db', folders: [], last: { ok: true, time: 5 } }), b.itemChip({ kind: 'app', name: 'db', folders: ['appdata/db'], last: { ok: true, time: 5 } }),
@@ -1052,14 +1086,25 @@ JS);
     check('new server rows: … then the row says it continues the old source, with its last copy', str_starts_with($r['rowWebOn'], ' setup.old.goes_on {"source":"root@kopia:/uso/.apps/web","when":"D'), $r['rowWebOn']);
     same('new server rows: going on with far less here than in its last copy - «not back yet?»; half or more, or the size here unknown - none',
         [[':setup.old.goes_on_size', 'chip warn:setup.old.not_back'], [':setup.old.goes_on_size'], [':setup.old.goes_on_size']], $r['notBack']);
-    same('new server rows: only while there are no settings here', [true], $r['noSettings']);
+    check('new server rows: … the app\'s size here is not known: said', str_ends_with(trim($r['rowWebOn']), 'setup.old.here_unknown'), $r['rowWebOn']);
+    same('new server rows: no settings here - every old source', [true], $r['noSettings']);
+    same('new server rows: after the first Apply (F2) - as long as the newest copy is older than this server\'s first run: no run yet both, then the app\'s alone (the share has a copy of this server), a server older than both none; an agent that doesn\'t say: both',
+        [[true, true], [true, false], [false, false], [true, true]], $r['applied'] ?? null);
+    same('new server rows: … in the same words, «not back yet?» too', [true, [':setup.old.goes_on_size', 'chip warn:setup.old.not_back']],
+        [str_starts_with(trim($r['appliedRow'][0] ?? ''), 'setup.old.goes_on_size {"source":"root@kopia:/uso/.apps/web"'), $r['appliedRow'][1] ?? null], json_encode($r['appliedRow'] ?? null));
+    same('new server rows: a source the engine\'s proposal already continues («active», a fresh plan\'s offsite share) - said the same', [true, [':setup.old.was_unknown', 'btn small plain:setup.old.as_before']], $r['active'] ?? null);
+    same('new server rows: the flash with an old _flash (F3) - nothing set up: the draft starts at the archive, «As before» offered; without one the snapshot as proposed; set up: as saved',
+        [['tar', [':setup.old.was_unknown', 'btn small plain:setup.old.as_before']], ['tar', [':setup.old.was_unknown', 'btn small plain:setup.old.as_before']], ['snapshot', null], ['snapshot', [':setup.old.goes_on_size']]], $r['flash'] ?? null);
+    check('new server rows: … taken, it says what goes on (no word of a size here)', str_starts_with(trim($r['flashOn'] ?? ''), 'setup.old.goes_on_size') && !str_contains($r['flashOn'] ?? '', 'setup.old.here'), $r['flashOn'] ?? '');
     $mr = '/mnt/addons/UnraidSecretaryOffice/snapshots';
+    same('new server: Kopia\'s container path (F1) - the user\'s own sources (four under /source) never count, alone: no advice',
+        ['/uso', null, 'setup.k_problem.no_mapping {"name":"kopia","root":"' . $mr . '"}'], $r['kroot3'] ?? null);
     same('Kopia\'s container path: the old sources\' (/uso) proposed for a missing mapping; a mapping under another one said on a server never set up, '
         . 'not under the same (a trailing slash is the same) nor once set up here; another identity\'s sources never count',
         ['/uso', 'setup.k_problem.no_mapping_old {"name":"kopia","root":"' . $mr . '","old":"/uso"}', ['now' => $mr, 'old' => '/uso', 'host' => $mr], null, null,
          'setup.k_problem.propagation {"name":"kopia","root":"' . $mr . '"}', null, 'setup.k_problem.no_mapping {"name":"kopia","root":"' . $mr . '"}'], $r['kroot']);
     same('Kopia\'s container path (engine 2.87.4): the plan\'s old_root counts without any source listed - proposed for a missing mapping, said against another; one that is no path is none',
-        ['/old root', 'setup.k_problem.no_mapping_old {"name":"kopia","root":"' . $mr . '","old":"/old root"}', ['now' => $mr, 'old' => '/old root', 'host' => $mr], null], $r['kroot2'] ?? null);
+        ['/old root', 'setup.k_problem.no_mapping_old {"name":"kopia","root":"' . $mr . '","old":"/old root"}', ['now' => $mr, 'old' => '/old root', 'host' => $mr], null, null], $r['kroot2'] ?? null);
     same('old sources: the old appdata source is no longer continued by one app (old, apart, never offered before the first Apply); the app web left local is old too',
         [['web', 'appdata'], false], [$r['old'], $r['offered']]);
     same('old sources: appdata chosen offsite by hand goes on under its old source - never old', ['web'], $r['oldTaken']);

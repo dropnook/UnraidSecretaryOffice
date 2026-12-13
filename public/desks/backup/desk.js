@@ -2773,6 +2773,8 @@ function setupDraftFromPlan() {
   if (!setup.plan.have_settings) {
     // a new setup sends nothing to Kopia unasked: every share starts local, the user picks what goes to Kopia
     Object.keys(setup.draft).forEach((k) => { if (/^share\|.+\|mode$/.test(k) && setup.draft[k] === 'kopia') setup.draft[k] = shareLocal(k.slice(6, -5)); });
+    // … and the flash: its snapshot would go on with an old server's source (_flash), the new stick over the old one's copies
+    if (setup.draft['flash|mode'] === 'snapshot' && oldSourceOf('flash', '_flash')) setup.draft['flash|mode'] = 'tar';
   } else {
     // a share new since the last setup goes to Kopia only when asked, like a new app or VM (the engine proposes «new»
     // as kopia): unasked, the backup place followed it to Kopia too (setupDerive()) - two changes nobody chose
@@ -3915,23 +3917,23 @@ function presetNotes(kind, kst, measure, newOnly) {
 
 /**
  * The ⟦Container Path⟧ the repository's sources of this identity were made under (2026-12-12, the tester of 1.99.8: on a new
- * server the setup asked for /mnt/addons/… → /mnt/addons/…, which would start every old source anew). From the plan's
- * sources of the same user@host: a unit's path without its last part (and .apps/.vms), the most common one; null when
- * there are none, or the repository has no such sources. Engine 2.87.4 says it itself (`kopia.old_root`), also when no
- * mapping is there yet and the plan lists no sources: that one first.
+ * server the setup asked for /mnt/addons/… → /mnt/addons/…, which would start every old source anew). Engine 2.87.4 says
+ * it (`kopia.old_root`, null: none that is provably the office's). An older plan: from the sources of the same user@host whose
+ * path only the office makes (<root>/.apps/…, <root>/.vms/…, <root>/_flash), the most common one — the user's own
+ * (/source/photos) say nothing about it; null when there are none.
  */
 function kopiaOldRoot(plan) {
   const k = plan && plan.kopia;
-  if (k && typeof k.old_root === 'string' && /^\/[^\u0000-\u001f\u007f]{1,200}$/.test(k.old_root)) return k.old_root;
+  if (k && k.old_root !== undefined) return typeof k.old_root === 'string' && /^\/[^\u0000-\u001f\u007f]{1,200}$/.test(k.old_root) ? k.old_root : null;
   if (!k || !k.identity || !Array.isArray(k.sources)) return null;
   const count = new Map();
   k.sources.forEach((o) => {
     const src = typeof o.source === 'string' ? o.source : '';
     if (!src.startsWith(k.identity + ':/') || o.state === 'foreign' || o.state === 'own') return;
     const parts = src.slice(k.identity.length + 1).split('/').filter(Boolean);
-    if (parts.length < 2) return;
-    parts.pop();
+    const last = parts.pop();
     if (['.apps', '.vms'].includes(parts[parts.length - 1])) parts.pop();
+    else if (last !== '_flash') return;
     if (!parts.length) return;
     const root = '/' + parts.join('/');
     count.set(root, (count.get(root) || 0) + 1);
@@ -4546,22 +4548,30 @@ function sourceTakenOver(o) {
   return false;
 }
 /**
- * A server never set up here, its Kopia connected to an old repository (a move, a new server): a unit's old source of the
- * office's under the same path (plan.kopia.sources, an orphan of its kind and name) — what Apply would continue, or what
- * stays as it is. Said on its row (oldLine()), never chosen for the user: «As before» is his click. Only while there are
- * no settings here; after the first Apply the old sources are the delete dialog's.
+ * This server's first backup run (state.first_run), Infinity while none ran here: a source whose newest copy is older holds an
+ * old server's copies. In doubt older: a copy without a time, an agent that doesn't say
+ */
+const firstRunHere = () => (state && Number.isInteger(state.first_run) ? state.first_run : Infinity);
+const copyBeforeHere = (newest) => { const at = kopiaMs(newest); return isNaN(at) || at / 1000 < firstRunHere(); };
+/**
+ * Kopia connected to an old repository (a move, a new server): a unit's old source of the office's under the same path
+ * (plan.kopia.sources: an orphan of its kind and name, or one this plan would continue, «active») — what Apply would
+ * continue, or what stays as it is. Said on its row (oldLine()), never chosen for the user: «As before» is his click. After the
+ * first Apply too, as long as its newest copy is older than this server's first run: the next run goes on with it.
  */
 function oldSourceOf(kind, name) {
   const plan = setup.plan;
-  if (!plan || plan.have_settings || !plan.kopia || !Array.isArray(plan.kopia.sources)) return null;
-  return plan.kopia.sources.find((o) => o.state === 'orphan' && o.kind === kind && o.name === name && typeof o.source === 'string') || null;
+  if (!plan || !plan.kopia || !Array.isArray(plan.kopia.sources)) return null;
+  return plan.kopia.sources.find((o) => (o.state === 'orphan' || o.state === 'active') && o.kind === kind && o.name === name && typeof o.source === 'string'
+    && (!plan.have_settings || copyBeforeHere(o.newest))) || null;
 }
 /** The old server's name, from the packages found here (server/run.json), or null */
 const oldServerName = () => { const pk = packages(); return pk && pk.from === 'packages' && typeof pk.host === 'string' && pk.host ? pk.host : null; };
 /**
  * The line under a unit with an old source: going on («Continues the old source …, last copy …; here …», «not back yet?»
- * when far less is here than in its last copy, when both sizes are known), or staying local («Offsite on <server> …» and
- * «As before»). `here` bytes or null; `asBefore` the click (null: none offered, e.g. a share fixed by its apps).
+ * when far less is here than in its last copy, when both sizes are known; a size not known here is said), or staying local
+ * («Offsite on <server> …» and «As before»). `here` bytes, null (not known, e.g. an app's folders) or undefined (the flash:
+ * nothing to hold against it); `asBefore` the click (null: none offered, e.g. a share fixed by its apps).
  */
 function oldLine(kind, name, here, asBefore) {
   const o = oldSourceOf(kind, name);
@@ -4571,8 +4581,8 @@ function oldLine(kind, name, here, asBefore) {
   const was = Number.isInteger(o.bytes) && o.bytes >= 0 ? o.bytes : null;
   if (sourceTakenOver(o)) {
     line.appendChild(el('span', '', T(was === null ? 'setup.old.goes_on' : 'setup.old.goes_on_size', { source: o.source, when, size: fmt.size(was || 0) })
-      + (here === null ? '' : ' ' + T('setup.old.here', { size: fmt.size(here) }))));
-    if (was !== null && here !== null && here * 2 < was) {
+      + (here === undefined ? '' : ' ' + (here === null ? T('setup.old.here_unknown') : T('setup.old.here', { size: fmt.size(here) })))));
+    if (was !== null && Number.isFinite(here) && here * 2 < was) {
       line.append(' ', chip(T('setup.old.not_back'), 'warn', T('setup.old.not_back_hint', { here: fmt.size(here), was: fmt.size(was) })));
     }
     return line;
@@ -4967,7 +4977,7 @@ function setupKopia(plan) {
   const flashField = field(flashLabel(plan), selectInput('flash|mode', flashOpts, (o) => T('setup.flash.' + o)),
     plan.flash.dataset ? T('setup.g_flash_zfs', { ds: plan.flash.dataset }) : T('setup.g_flash_other', { fs: plan.flash.fs || '?' }));
   // a new server with a ZFS boot pool: the flash's old source (_flash) goes on at «snapshot» with Kopia on (oldLine())
-  const oldF = plan.flash.dataset ? oldLine('flash', '_flash', null, () => dset('flash|mode', 'snapshot')) : null;
+  const oldF = plan.flash.dataset ? oldLine('flash', '_flash', undefined, () => dset('flash|mode', 'snapshot')) : null;
   if (oldF) flashField.appendChild(oldF);
   basics.appendChild(Office.place('setup.g_flash', flashField));
   const asleep = asleepChoice(plan);
@@ -7150,9 +7160,8 @@ function orphansPick(o) {
   // of what isn't back here yet (the review of 2026-12-09, L6): apart, said plainly. In doubt older, never this server's
   // own (the second review, N2): no run here yet (or an agent that doesn't say) → every copy; a copy without a time too;
   // a history longer than the engine keeps (first_run_all false) → older than its oldest run kept, said so
-  const first = state && Number.isInteger(state.first_run) ? state.first_run : Infinity;
-  const before = (x) => { const at = kopiaMs(x.newest); return isNaN(at) || at / 1000 < first; };
-  const beforeHead = state && state.first_run_all === false && first !== Infinity ? 'setup.orphans.before_head_kept' : 'setup.orphans.before_head';
+  const before = (x) => copyBeforeHere(x.newest);
+  const beforeHead = state && state.first_run_all === false && firstRunHere() !== Infinity ? 'setup.orphans.before_head_kept' : 'setup.orphans.before_head';
   const part = (why, head, warn) => {
     const xs = o.sources.filter((x) => (why === 'before' ? before(x) : !before(x) && (x.why || 'gone') === why));
     if (!xs.length) return;
