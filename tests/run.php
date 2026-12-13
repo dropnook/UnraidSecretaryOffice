@@ -82897,7 +82897,7 @@ const TESTS_SLOW = [
     'testPartsAccept' => 84, 'testPartsEmpty' => 70, 'testPartsCopyStays' => 67, 'testPartsSleep' => 65,
     'testPartsVmOff' => 57, 'testJackRun' => 55, 'testMoverelliFill' => 54, 'testPartsNet' => 53, 'testGatherSync' => 51,
     'testBackupNewLocal' => 41, 'testPartsRoot' => 40, 'testBackupInside' => 32, 'testBackupVmOrder' => 31,
-    'testPartsSetup' => 30, 'testDockerGuard' => 28, 'testBackupLayoutRules' => 26, 'testDockerSilent' => 22,
+    'testPartsSetup' => 30, 'testFanboyGuardHungLock' => 30, 'testDockerGuard' => 28, 'testBackupLayoutRules' => 26, 'testDockerSilent' => 22,
     'testBackupUnheldVms' => 22, 'testBackupPausedStopped' => 22, 'testAlwaysOnThroughStop' => 21,
     'testBackupFoundAside' => 21, 'testNotifyCenter' => 19, 'testPartnerStart' => 18, 'testBackupKopiaItems' => 17,
     'testAgentRestarted' => 16, 'testRestorePartner' => 15, 'testWatchman' => 15, 'testKopiaHang' => 14, 'testNotify' => 13,
