@@ -1252,8 +1252,9 @@ the last 60 history lines only for a source the file has none for. **Onto a new 
   written last; `fanboyGiveBack()` puts exactly the state before back and reads it back. **Who gives back:** the holder itself
   (every way it ends); the agent's tick every 5 s and the guard's cron line every minute (`agent/fanboy-guard.php watch`,
   in its own `fanboy-guard.cron` on the flash — there only while he is armed: written at «Take over», gone at «Hand back», put right at every agent start (`fanboyGuardCron()`); only when the journal names a holder — it needs only util.php and the write helper) for a holder
-  gone or hung; `agent.sh stop` (stop, restart, update) and `release` (removal) through
-  `fanboy_release` → `fanboy-guard.php release`; at the array's stop only `release-steps` (the control steers on: «Always
+  gone or hung — a hung one is looked for and ended before the journal's write lock is taken (`fanboyEndHung()`: pid, start
+  time and beat read without it; flock lets go at its death), so one hung inside that lock keeps no give-back out;
+  `agent.sh stop` (stop, restart, update) and `release` (removal) through `fanboy_release` → `fanboy-guard.php release`; at the array's stop only `release-steps` (the control steers on: «Always
   on» below). The control (`php agent.php ramjob fanboy-control`, `fanboy-control.php`) runs
   in a session of its own (`setsid -f`): an agent restarting in place never touches it. It steers while
   he is hired, shown, set up and armed («take over») — whatever the array does —, and no known controller runs (FanCtrl Plus, its fork,
