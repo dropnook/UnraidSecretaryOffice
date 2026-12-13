@@ -1003,7 +1003,7 @@ out.noSettings = [b.oldSourceOf('share', 'appdata') === appSrc];
 // after the first Apply (review 3, F2): said as long as the source's newest copy is older than this server's first run
 S.plan.have_settings = true;
 const said = (st) => { b.setState(st); return [!!b.oldSourceOf('app', 'web'), !!b.oldSourceOf('share', 'appdata')]; };
-out.applied = [said({ first_run: null }), said({ first_run: first, first_run_all: true }), said({ first_run: Date.parse('2026-12-01T00:00:00Z') / 1000, first_run_all: true }), said(null)];
+out.applied = [said({ first_run: null }), said({ first_run: first, first_run_all: true }), said({ first_run: Date.parse('2026-12-01T00:00:00Z') / 1000, first_run_all: true }), said(null), said({ first_run: first, first_run_all: false })];
 b.setState({ first_run: null });
 webSrc.bytes = 4000;
 out.appliedRow = [text(b.oldLine('app', 'web', null, () => {})), kids(b.oldLine('app', 'web', 1000, () => {}))];
@@ -1088,8 +1088,8 @@ JS);
         [[':setup.old.goes_on_size', 'chip warn:setup.old.not_back'], [':setup.old.goes_on_size'], [':setup.old.goes_on_size']], $r['notBack']);
     check('new server rows: … the app\'s size here is not known: said', str_ends_with(trim($r['rowWebOn']), 'setup.old.here_unknown'), $r['rowWebOn']);
     same('new server rows: no settings here - every old source', [true], $r['noSettings']);
-    same('new server rows: after the first Apply (F2) - as long as the newest copy is older than this server\'s first run: no run yet both, then the app\'s alone (the share has a copy of this server), a server older than both none; an agent that doesn\'t say: both',
-        [[true, true], [true, false], [false, false], [true, true]], $r['applied'] ?? null);
+    same('new server rows: after the first Apply (F2) - as long as the newest copy is older than this server\'s first run: no run yet both, then the app\'s alone (the share has a copy of this server), a server older than both none; in doubt none, by the rule of fromOldServer() (review 4, finding 6) - an agent that doesn\'t say, a history that dropped its oldest runs',
+        [[true, true], [true, false], [false, false], [false, false], [false, false]], $r['applied'] ?? null);
     same('new server rows: … in the same words, «not back yet?» too', [true, [':setup.old.goes_on_size', 'chip warn:setup.old.not_back']],
         [str_starts_with(trim($r['appliedRow'][0] ?? ''), 'setup.old.goes_on_size {"source":"root@kopia:/uso/.apps/web"'), $r['appliedRow'][1] ?? null], json_encode($r['appliedRow'] ?? null));
     same('new server rows: a source the engine\'s proposal already continues («active», a fresh plan\'s offsite share) - said the same', [true, [':setup.old.was_unknown', 'btn small plain:setup.old.as_before']], $r['active'] ?? null);
