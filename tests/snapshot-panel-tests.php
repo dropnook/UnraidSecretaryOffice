@@ -100,7 +100,7 @@ function testSnapshotGoes(): void
             foreach ($marked['zfs']['snapshots'] as $s) {
                 $t = $s['goes']['t'] ?? null;
                 $said += $t === null ? 0 : 1;
-                if (($gone[$s['id']] ?? null) !== $t && !($t > $now + $days * 86400 && !isset($gone[$s['id']]))) {
+                if ($t !== null && ($gone[$s['id']] ?? null) !== $t && !($t > $now + $days * 86400 && !isset($gone[$s['id']]))) {
                     $wrong[] = $s['name'] . ': said ' . ($t ? date('Y-m-d H:i', $t) : '-') . ', went ' . (isset($gone[$s['id']]) ? date('Y-m-d H:i', $gone[$s['id']]) : '-');
                 }
             }
@@ -118,10 +118,9 @@ function testSnapshotGoes(): void
             'weekly, 30 days'                               => [['cron' => '0 4 * * 0', 'keep' => 50, 'max_days' => 30], $series('2026-11-22 04:00', 7 * 86400, 4), '2026-12-13 12:20', 45],
             'hourly, into the hour that comes twice'        => [['cron' => '0 * * * *', 'keep' => 6], $series('2026-10-24 20:00', 3600, 4), '2026-10-24 23:20', 2],
             'hourly, in the hour that comes twice, the first time' => [['cron' => '0 * * * *', 'keep' => 3], $series('2026-10-25 00:00', 3600, 3), '2026-10-25 02:20 CEST', 1],
-            '… the second time, the run of it missed'       => [['cron' => '0 * * * *', 'keep' => 3], $series('2026-10-25 00:00', 3600, 3), '2026-10-25 02:20 CET', 1],
+            '… the second time, its run done (it took none)' => [['cron' => '0 * * * *', 'keep' => 3, 'last_run' => (int) strtotime('2026-10-25 02:00 CET') + 1], $series('2026-10-25 00:00', 3600, 3), '2026-10-25 02:20 CET', 1],
             'daily at 2:30, the night without it (spring)'  => [['cron' => '30 2 * * *', 'keep' => 4], [(int) strtotime('2027-03-26 02:30'), (int) strtotime('2027-03-27 02:30')], '2027-03-27 12:00', 8],
             'daily at 3, 2 days over the spring night'      => [['cron' => '0 3 * * *', 'keep' => 9, 'max_days' => 2], [(int) strtotime('2027-03-26 03:00'), (int) strtotime('2027-03-27 03:00')], '2027-03-27 12:00', 8],
-            'a run missed while the server was off'         => [['cron' => '0 3 * * *', 'keep' => 3], $series('2026-12-09 03:00', 86400, 3), '2026-12-13 12:20', 5],
         ] as $what => [$plan, $made, $now, $days]) {
             [$said, $wrong] = $play($plan, $made, $at($now), $days);
             same("goes: $what — each goes when it is said to", [count($made), []], [$said, $wrong]);
@@ -135,6 +134,13 @@ function testSnapshotGoes(): void
             snapPanelGoes(snapPanelState($hourly, $five), $now));
         same('goes: max_days — the first run that finds it older', [['2026-12-20 08:00', 'days'], ['2026-12-20 09:00', 'days']],
             array_slice(snapPanelGoes(snapPanelState(['cron' => '0 * * * *', 'keep' => 999, 'max_days' => 7], $five), $now), 0, 2));
+
+        // a run at work: for that moment nobody knows whether it is or was missed (seen live, 2026-12-13: «15:50» for one that went at 15:45:03)
+        same('goes: its run is due this minute, or was missed while the server was off — none until the next round', [array_fill(0, 5, null), array_fill(0, 5, null)],
+            [snapPanelGoes(snapPanelState($hourly, $five), $at('2026-12-13 13:00:02')), snapPanelGoes(snapPanelState($hourly, $five), $at('2026-12-13 15:02'))]);
+        $six = [...$five, $at('2026-12-13 13:00:01')];
+        same('goes: … the run\'s snapshot is there, the schedule\'s own note of it not yet — right at once, and none for the one it is removing', [null, ['2026-12-13 14:00', 'keep'], ['2026-12-13 15:00', 'keep']],
+            array_slice(snapPanelGoes(snapPanelState(['last_run' => max($five)] + $hourly, $six), $at('2026-12-13 13:00:03')), 0, 3));
 
         // ---- in doubt: none
         $none = array_fill(0, 5, null);

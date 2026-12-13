@@ -60,7 +60,8 @@ function snapshotRound(int $t): int
 
 /**
  * The runs ahead of a plan as snapPlansRunDue() will start them: `at`(n) the n-th from now (1: the next), `from`(t) the
- * first at or after t. $last: its last run; a time that has come since then is taken up at the next round.
+ * first at or after t. $last: its last run. A time that came since then and whose round has begun already: that run may be at
+ * work this minute or may have been missed (the server was off) — until the next round nobody knows, and none is said.
  */
 final class SnapshotRuns
 {
@@ -76,7 +77,8 @@ final class SnapshotRuns
     {
         // cronPrevious() looks 40 days back: what came before that isn't due any more
         $due = snapshotCronAfter($cron, max($last, $newest, $now - 40 * 86400));
-        $this->first = $due === null ? null : ($due <= $now ? snapshotRound($now + 1) : snapshotRound($due));
+        $round = $due === null ? null : snapshotRound($due);
+        $this->first = $round !== null && $round > $now ? $round : null;
     }
 
     public function at(int $n): ?int
@@ -125,6 +127,7 @@ function snapshotNameTime(string $name): ?int
  *   - the plan is paused, its line in the cron file is missing or another, the place is no target of the plan any more;
  *   - the plan passes a sleeping place by and this one has a disk that can sleep;
  *   - the plan's last run had problems, or the disk was never read or couldn't be;
+ *   - a run is due this very minute (SnapshotRuns);
  *   - the snapshot is held, mounted for good, or clones hang on it.
  * $rotational: disk name => has a motor (disks.ini; tests).
  */
@@ -178,9 +181,12 @@ function snapshotGoesMark(array $state, int $now, ?array $rotational = null): ar
                 continue;                       // the clock was set back: nothing is known about what comes next
             }
             $runs = new SnapshotRuns($cron, (int) ($p['last_run'] ?? 0), $newest, substr($list[0][2], -13), $now);
+            // the newest is there, the schedule's own word of that run not yet: it is at work, and what is over goes right now
+            $working = (int) $list[0][3] > (int) ($p['last_run'] ?? 0);
             foreach ($list as $at => [, $i, , $made]) {
                 $s = $state[$fs]['snapshots'][$i];
-                if (!empty($s['holds']) || !empty($s['clones']) || snapshotFixedMounts($s)) {
+                if (!empty($s['holds']) || !empty($s['clones']) || snapshotFixedMounts($s)
+                    || ($working && ($at >= (int) $p['keep'] || (!empty($p['max_days']) && $made < $now - (int) $p['max_days'] * 86400)))) {
                     continue;
                 }
                 $keep = $runs->at(max(1, (int) $p['keep'] - $at));
