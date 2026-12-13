@@ -722,7 +722,8 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   nothing. A cell of a lane with one snapshot is a dot (hers filled, anyone else's a ring, held a lock; three sizes by
   `written`), with more their number: a click goes to the closest step that takes it apart, else it opens their rows. A dot's
   panel stands under its lane and only together with its mark. Shift+click selects from the mark clicked last in that lane and
-  in view to this one, only `bulkable()` ones. «120 MB new» = the dataset's own `written`, a column of the `zfs list` she runs
+  in view to this one, only `bulkable()` ones. Only what is drawn is ever selected (`onPage()`): «All» takes the time shown, a step,
+  an arrow or a narrower window drops what goes out of it. «120 MB new» = the dataset's own `written`, a column of the `zfs list` she runs
   anyway (none from an older agent: no number). Narrower than 560 px: the marks under the name, 14 days, no steps.
   tests/snappanel.js, the click test's «snap axis» (2,000 snapshots on a slow phone included).
   **Whose a snapshot is** is ONE table, `snapshotSource()` (agent/desks/snapshot-lanes.php): hers (a living plan's names, or

@@ -2208,6 +2208,46 @@ async function snapAxis(browser) {
         const hers = await page.evaluate(() => document.querySelectorAll('.sp-mark-picked').length);
         want(v.picked.startsWith('5 ') && hers === 5, `Shift+click over five days with Mr. Backupsy's in them: not just her five (${hers} marks)`, v);
         await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.textContent === 'Clear')?.click());
+        // only what is drawn is ever selected: «All», then another step, an arrow, a narrower window (review of round 6, F2)
+        const sel = () => page.evaluate(() => {
+          const n = (s) => Number(/^\d+/.exec(s || '')?.[0] || 0);
+          const bar = document.querySelector('.selbar, #sso-selbar');
+          return { picked: n(document.querySelector('.check-all span').textContent), bar: bar && bar.offsetHeight ? n(bar.textContent.trim()) : 0, title: document.querySelector('.check-all').title,
+            marks: [...document.querySelectorAll('.sp-mark-picked')].reduce((sum, m) => sum + (Number(m.querySelector('.sp-n')?.textContent) || 1), 0) };
+        });
+        const seen = (s) => s.picked === s.bar && s.picked <= s.marks;
+        await page.click('.check-all input');
+        let s = await sel();
+        want(s.picked > 5 && seen(s) && s.title === 'All in the time shown', '«All» on the time axis selects more than it shows, or doesn\'t say so', s);
+        const full = s.picked;
+        if (width > 820) {
+          await page.click('[data-act="step:week"]');
+          s = await sel();
+          want(s.picked > 0 && s.picked < full && seen(s), 'a closer step leaves selected what isn\'t drawn any more', s);
+          await page.click('[data-act="step:month"]');
+          await page.click('.check-all input');
+          await page.setViewportSize({ width: 375, height: 900 });
+          await page.waitForTimeout(400);
+          s = await sel();
+          want(s.picked > 0 && s.picked < full && seen(s), 'a narrower window leaves selected what isn\'t drawn any more', s);
+          await page.setViewportSize({ width, height: 900 });
+          await page.waitForTimeout(400);
+        }
+        await page.click('[data-act="older"]');
+        s = await sel();
+        want(s.picked === 0 && s.bar === 0, 'an arrow leaves selected what isn\'t drawn any more', s);
+        await page.click('[data-act="newer"]');
+        // in a list it stays as it was: all of it, and the axis then drops what it doesn't show
+        await page.click('.seg button[data-g="time"]');
+        await page.click('.check-all input');
+        s = await sel();
+        want(s.picked > full && s.bar === s.picked && s.title === '', '«All» in a list isn\'t the whole list any more', s);
+        await page.click('.seg button[data-g="axis"]');
+        s = await sel();
+        want(s.picked === full && seen(s), 'from a list to the axis: selected isn\'t just what it shows', s);
+        await page.click('.check-all input');
+        s = await sel();
+        want(s.picked === 0, '«All» once more doesn\'t clear it', s);
         // a pool's tile
         await page.evaluate(() => [...document.querySelectorAll('.sp-tiles .card')].find((c) => c.querySelector('.card-name')?.textContent.startsWith('cache')).click());
         await page.waitForTimeout(300);

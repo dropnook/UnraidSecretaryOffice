@@ -155,10 +155,11 @@ async function loadStrings(code) {
 
 // ------------------------------------------------------------------ formatting
 const intl = (kind, options) => {
-  const key = `${Office.locale} ${kind} ${JSON.stringify(options)}`;
+  const key = `${Office.locale} ${zone()} ${kind} ${JSON.stringify(options)}`;
   if (!formats.has(key)) formats.set(key, (() => { try { return new Intl[kind](Office.locale, options); } catch (e) { return new Intl[kind]('en', options); } })());
   return formats.get(key);
 };
+const zone = () => [0, 6].map((m) => new Date(2026, m, 1).getTimezoneOffset()).join();      // a laptop on the move: its time zone changes while the page is open
 const formats = new Map();          // each made once: making one takes far longer than using it, a list of 2,000 dates uses thousands
 
 Office.fmt = {

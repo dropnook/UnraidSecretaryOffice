@@ -80,6 +80,7 @@
   "group.axis_title": "A line per dataset or disk, the newest on the right",
   "axis.sub": "Dot = open · number = several snapshots · name = to the list",
   "axis.sub_shift": "Shift+click = select (for deleting)",
+  "axis.all_title": "All in the time shown",
   "axis.week": "Week",
   "axis.month": "Month",
   "axis.year": "Year",

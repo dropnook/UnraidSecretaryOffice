@@ -80,6 +80,7 @@
   "group.axis_title": "Eine Zeile pro Dataset oder Disk, das Neuste rechts",
   "axis.sub": "Punkt = öffnen · Zahl = mehrere Snapshots · Name = zur Liste",
   "axis.sub_shift": "Shift+Klick = auswählen (zum Löschen)",
+  "axis.all_title": "Alle im gezeigten Zeitraum",
   "axis.week": "Woche",
   "axis.month": "Monat",
   "axis.year": "Jahr",
