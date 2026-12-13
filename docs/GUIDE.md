@@ -352,6 +352,8 @@ Every ZFS, btrfs and VM snapshot on the server, in one place.
   the background — you may close the page. Mr. Backupsy's go one at a time, never his newest and never while a backup
   runs; she doesn't rename or hold them. Other tools' (Sanoid, Syncoid …) and unknown ones go one at a time and keep
   their names.
+- Click a snapshot to unfold it: whose it is, when its schedule removes it, what it contains — and which datasets or
+  subvolumes inside aren't in it — with room for a note of your own.
 - Before a ZFS rename she unmounts its snapshot mounts. If something still holds one, she says what and leaves the
   name as it is (on Unraid 7.4 a rename then could stop the server).
 - Schedules with a simple retention that only ever clears away her own snapshots.
