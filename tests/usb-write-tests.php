@@ -2727,6 +2727,28 @@ function testUsbWriteTwins(): void
     $w->same('usb write: ... the copy', $sb);
     $use($a);
     exec('losetup -d ' . escapeshellarg($b));
+    // F4: the same token that isn't the one noted, when the server's notes were set back (the data folder restored from before that run)
+    $why = fn (array $n) => preg_match('/^item target_files_twin .* why=(\w+)$/m', $n['out'], $m) ? $m[1] : null;
+    $says = fn (array $n) => [str_contains($n['out'], 'is a copy of another disk'), str_contains($n['out'], 'notes were set back')];
+    same('usb write: a copy plugged in is called one, nothing else', ['copy', [true, false]], [$why($n3), $says($n3)], $n3['out']);
+    $w->night();
+    $old = (string) file_get_contents($f);
+    $w->src('echo d >a/d');
+    $w->night();
+    file_put_contents($f, $old);
+    $w->src('echo e >a/e');
+    $n6 = $w->night();
+    same('usb write: the server\'s notes set back behind the disk - said as that, no word of a copy; its newest state compared, the new one is the share', ['ok', 'set_back', [false, true], true, ''],
+        [$n6['result'], $why($n6), $says($n6), in_array('target_files_twin', $n6['codes'], true), $w->diff("Shares/Fotos/{$n6['state']}", 'maple/Fotos')], $w->log);
+    $n7 = $w->night();
+    same('usb write: ... once: the next night knows the disk', ['ok', null], [$n7['result'], $why($n7)], $w->log);
+    // a marker that doesn't count its openings (the office wrote it anew, an engine before this one): both causes are named
+    $old = (string) file_get_contents($f);
+    $w->night();
+    file_put_contents($f, $old);
+    $w->disk('jq -c "del(.opens)" ' . TARGET_MARKER . ' >m && mv -f m ' . TARGET_MARKER);
+    $n8 = $w->night();
+    same('usb write: ... not to be told apart: both are named', ['ok', 'unknown', [true, true]], [$n8['result'], $why($n8), $says($n8)], $w->log);
     $w->close('usb write: two disks, copies of each other');
 }
 
