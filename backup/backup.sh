@@ -1,6 +1,10 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - backup.sh                     Version 2.87.4 - 2026-12-12
+# unraid-backup - backup.sh                     Version 2.87.5 - 2026-12-14
+#   2.87.5 Partners (pu_send): the base of an incremental send is the partner's newest snapshot - here by name (and guid, where
+#        its door says it), else the bookmark of the last one sent when it is that very one, else the snapshot goes whole.
+#        Up to 2.87.4 the newest both had: once the last one sent was gone here while an older one stayed on both sides,
+#        every run sent from the older one and the partner could not receive it (recv_failed)
 #   2.87.4 A new server (lib/parts.sh parts_net): a source far smaller or empty while the state before isn't one of this server's
 #        (the old server's, its sources going on under the same names, or from before this server's records - history.jsonl)
 #        is said in words of its own (source_shrank_other, source_empty_other). The drift check without a mapping of the
@@ -3804,9 +3808,9 @@ pool_room_check() {
 # first, then the shares and VMs by size, the smallest first (ZFS's referenced: what zfs send moves - a sparse vdisk's
 # holes are no blocks) - each as this run's snapshot of its dataset through the partner's door:
 #   resume <unit>  a transfer an array stop or a lost link interrupted continues first (zfs send -t <token>)
-#   list <unit>    what the partner holds -> the newest uso-backup-* both have = the base of an incremental send; gone
-#                  here (the retention) but bookmarked (<dataset>#uso-partner-<id>, the last one sent) -> -i <bookmark>;
-#                  none -> a full send (said in the status: "from": null)
+#   list <unit>    what the partner holds -> its newest uso-backup-* = the base of an incremental send (2.87.5; before:
+#                  the newest both have); gone here (the retention, a deletion) but bookmarked (<dataset>#uso-partner-<id>,
+#                  the last one sent, the same guid) -> -i <bookmark>; neither -> a full send (the status: "from": null)
 #   recv <unit> <snap> [<from>]  zfs send -L -c [-i <base>] <ds>@<snap> | mbuffer | pv | ssh - the door answers one JSON
 #                  line on stderr before it reads (admitted or refused: refused_window, refused_quota, refused_asleep,
 #                  need_full -> a full send, ...) and one after (bytes, seconds, or recv_failed)
@@ -3965,7 +3969,7 @@ ps_start() {
     if [[ -n "$token" ]]; then log "  $u -> $name: continuing the interrupted transfer of $snap"
     elif [[ "$base" == *"#"* ]]; then log "  $u -> $name: $snap, incremental from $from (by the bookmark ${base#*#} - $from is gone here)"
     elif [[ -n "$from" ]]; then log "  $u -> $name: $snap, incremental from $from"
-    else log "  $u -> $name: $snap, whole (the partner has no snapshot in common with it)"; fi
+    else log "  $u -> $name: $snap, whole (the partner has no snapshot to build on)"; fi
     # 2.42: what the stream will be (zfs send -nP's size line), for the office's «1.2 of ~4.3 GB» - not for a resumed one
     SL_EST[$k]=0
     if [[ -z "$token" ]]; then
@@ -4111,8 +4115,13 @@ pu_begin() {
 
 # pu_send <slot> <id> <unit> <dataset>: what the partner holds of it - the base of an incremental send - and this run's
 # snapshot on its way (whole, should the partner have no base for it)
+# 2.87.5: the base is the partner's NEWEST snapshot (ZFS takes an incremental stream only onto the receiver's most recent
+# one) - that snapshot here (by name, and by guid where the door says it), else the bookmark when it is that very one
+# (by guid; a door that says none: by the name partner-sent.json recorded), else whole. Up to 2.87.4 «the newest both
+# have»: with the last one sent gone here (deleted by hand, or the retention while an older weekly stayed) every run sent
+# from an older one the partner had something newer than - recv_failed, night after night
 pu_send() {
-    local k="$1" id="$2" u="$3" ds="$4" name common="" from="" base="" r recorded s
+    local k="$1" id="$2" u="$3" ds="$4" name from="" base="" r recorded s g rn="" rg="" bm here=0
     local -a ours=()
     local -A have=()
     name="$(partner_name "$id")"
@@ -4125,23 +4134,32 @@ pu_send() {
         log "    $name: no list of $u ($(partner_why_ok "$(jq -r '.why // ""' <<<"$PA_JSON" 2>/dev/null)")) - nothing in common"
         PA_JSON=""
     fi
-    while IFS= read -r s; do [[ "$s" =~ $UB_PARTNER_SNAP_RE ]] && have[$s]=1; done < <(jq -r '(.snaps // .snapshots // [])[]
-        | (if type == "object" then (.name // "") else . end) | tostring | sub("^.*@"; "")' <<<"$PA_JSON" 2>/dev/null)
+    # oldest first, as the door lists them (by their creation where every entry says it): the last one is its newest
+    while IFS=$'\t' read -r s g; do [[ "$s" =~ $UB_PARTNER_SNAP_RE ]] && { have[$s]=1; rn="$s"; rg="$g"; }; done < <(jq -r '(.snaps // .snapshots // [])
+        | (if all(.[]; type == "object" and (.creation | type) == "number") then sort_by(.creation) else . end) | .[]
+        | [((if type == "object" then (.name // "") else . end) | tostring | sub("^.*@"; "")),
+           (if type == "object" then ((.guid // "") | tostring) else "" end)] | @tsv' <<<"$PA_JSON" 2>/dev/null)
+    [[ "$rg" =~ ^[0-9]{1,20}$ ]] || rg=""
     if [[ -n "${have[$SNAP_NAME]:-}" ]]; then
         log "  $u -> $name: $SNAP_NAME is there already"
         ST_PARTNER_DONE+=( "$id|$u|$SNAP_NAME|$SNAP_NAME|0|0|0" ); partner_bookmark "$id" "$ds" "$SNAP_NAME"; status_write; return 0
     fi
-    mapfile -t ours < <(zfs list -H -o name -t snapshot -s createtxg -d 1 "$ds" 2>/dev/null | sed -n "s|^$(printf '%s' "$ds" | sed 's/[]\/$*.^[]/\\&/g')@||p")
-    for s in "${ours[@]}"; do
-        [[ "$s" =~ $UB_PARTNER_SNAP_RE && "$s" != "$SNAP_NAME" && -n "${have[$s]:-}" ]] && common="$s"
-    done
-    if [[ -n "$common" ]]; then from="$common"; base="$ds@$common"
-    else
-        # gone here (the retention), but the partner still has the last one sent and its bookmark is here
-        recorded="$(partner_state_get partner-sent.json ".[\"$id\"][\"$u\"].snap")"
-        if [[ -n "$recorded" && -n "${have[$recorded]:-}" ]] && zfs list -H -o name -t bookmark "$ds#$UB_PARTNER_BOOKMARK$id" >/dev/null 2>&1; then
-            from="$recorded"; base="$ds#$UB_PARTNER_BOOKMARK$id"
+    if [[ -n "$rn" ]]; then
+        mapfile -t ours < <(zfs list -H -o name -t snapshot -s createtxg -d 1 "$ds" 2>/dev/null | sed -n "s|^$(printf '%s' "$ds" | sed 's/[]\/$*.^[]/\\&/g')@||p")
+        for s in "${ours[@]}"; do [[ "$s" == "$rn" ]] && here=1; done
+        bm="$ds#$UB_PARTNER_BOOKMARK$id"
+        if (( here )) && { [[ -z "$rg" ]] || [[ "$(zfs get -H -p -o value guid "$ds@$rn" 2>/dev/null)" == "$rg" ]]; }; then
+            from="$rn"; base="$ds@$rn"
+        elif zfs list -H -o name -t bookmark "$bm" >/dev/null 2>&1; then
+            # gone here (the retention, a deletion), but the bookmark of the last one sent is that very snapshot
+            if [[ -n "$rg" ]]; then
+                [[ "$(zfs get -H -p -o value guid "$bm" 2>/dev/null)" == "$rg" ]] && { from="$rn"; base="$bm"; }
+            else
+                recorded="$(partner_state_get partner-sent.json ".[\"$id\"][\"$u\"].snap")"
+                [[ -n "$recorded" && "$recorded" == "$rn" ]] && { from="$rn"; base="$bm"; }
+            fi
         fi
+        [[ -n "$base" ]] || log "    $name's newest of $u is $rn - not here any more, and the bookmark isn't that one: nothing to build on"
     fi
     SL_STAGE[$k]="send"
     ps_start "$k" "$id" "$u" "$ds" "$SNAP_NAME" "$from" "$base"

@@ -11191,7 +11191,7 @@ SH);
     $mark = fn () => json_decode((string) @file_get_contents("$tmp/data/unraid-backup/state/layout-rules.json"), true) ?: [];
     $m = $mark();
     same('layout rules (M2): the first look finds the user\'s rules in another layout\'s shape only - a lasting mark: the source, the rules as written, when; the source counts as looked at',
-        [['share:domains'], [['share:domains', 'share', 'domains', ['/USO-Test-Server/', '/Unraid-Test-3/', '/lost+found/'], '20261207-0100', true]], '2.87.4'],
+        [['share:domains'], [['share:domains', 'share', 'domains', ['/USO-Test-Server/', '/Unraid-Test-3/', '/lost+found/'], '20261207-0100', true]], '2.87.5'],
         [$m['seen'] ?? null, array_map(fn ($x) => [$x['source'], $x['kind'], $x['name'], $x['rules'], $x['run'], is_int($x['time'] ?? null)], $m['not_in_force'] ?? []), $m['version'] ?? null]);
     check('layout rules (M2): … and one warning in plain words, with a code the office says (the share, the rules)',
         substr_count($out, 'WARNING:') === 1 && str_contains($out, "WARNING: Kopia: the rules that leave folders of 'domains' out were not in force for how it is put together now (/USO-Test-Server/ /Unraid-Test-3/ /lost+found/)")
@@ -12159,7 +12159,7 @@ SH);
     $st = json_decode((string) @file_get_contents("$st0/new-local.json"), true);
     $ks = json_decode((string) @file_get_contents("$st0/kept-local.json"), true);
     same('kept (2.38): state - new-local.json only the new app\'s folder; kept-local.json the local app\'s two with their rules',
-        [[['appdata', 'newappdir']], [['appdata', 'locnew', ['/locnew/']], ['appdata', 'locold', ['/locold/']]], '2.87.4'],
+        [[['appdata', 'newappdir']], [['appdata', 'locnew', ['/locnew/']], ['appdata', 'locold', ['/locold/']]], '2.87.5'],
         [array_map(fn ($f) => [$f['share'], $f['folder']], $st['folders'] ?? []), array_map(fn ($f) => [$f['share'], $f['folder'], $f['rules']], $ks['folders'] ?? []), $ks['version'] ?? null]);
     $notes = (string) @file_get_contents("$tmp/fake/notify.log");
     check('kept (2.38): one notification - only the new app\'s folder', substr_count($notes, "\n") === 1 && str_contains($notes, 'appdata/newappdir') && !str_contains($notes, 'locnew') && !str_contains($notes, 'locold'), $notes);
@@ -12269,7 +12269,7 @@ SH);
     $sh("$runK CFG[app|loc|kopia]=yes; drift_check_new_local; new_local_run");
     $hj = json_decode((string) @file_get_contents("$st0/new-healed.json"), true);
     same('healing (2.86.1): the rules an earlier run left behind on folders that go to Kopia are taken away - only those; the share noted, the log says which',
-        ['exec -u 0 kopia kopia --no-progress policy set root@kopia:/uso/appdata --remove-ignore /b/ --remove-ignore /locold/', ['appdata'], '2.87.4', 1],
+        ['exec -u 0 kopia kopia --no-progress policy set root@kopia:/uso/appdata --remove-ignore /b/ --remove-ignore /locold/', ['appdata'], '2.87.5', 1],
         [$calls(), $hj['shares'] ?? null, $hj['version'] ?? null,
          preg_match('#an earlier run left behind.*: /b/ /locold/$#m', (string) @file_get_contents("$tmp/run.log"))], (string) @file_get_contents("$tmp/run.log"));
     $sh("$runK CFG[app|loc|kopia]=yes; drift_check_new_local; new_local_run");
@@ -14414,9 +14414,9 @@ function testDataTrust(): void
         [$e1, $e2, str_contains($err1, "REFUSED: $tmp/nobody is not root's own"), str_contains($err2, 'REFUSED'),
          array_values(array_diff(scandir("$tmp/nobody"), ['.', '..'])), str_contains((string) @file_get_contents("$tmp/notified"), 'alert')]);
     $ver = fn (string $f) => preg_match('/Version (\d+(?:\.\d+)+)/', (string) file_get_contents(OFFICE_DIR . "/backup/$f"), $m) ? $m[1] : null;
-    same('data trust: the engine\'s version 2.87.4 everywhere it is named', ['2.87.4', '2.87.4', true, true],
-        [$ver('backup.sh'), $ver('setup.sh'), str_contains((string) file_get_contents($lib), 'UB_VERSION="2.87.4"'),
-         str_contains((string) file_get_contents(OFFICE_DIR . '/backup/README.md'), '- **2.87.4** –')]);
+    same('data trust: the engine\'s version 2.87.5 everywhere it is named', ['2.87.5', '2.87.5', true, true],
+        [$ver('backup.sh'), $ver('setup.sh'), str_contains((string) file_get_contents($lib), 'UB_VERSION="2.87.5"'),
+         str_contains((string) file_get_contents(OFFICE_DIR . '/backup/README.md'), '- **2.87.5** –')]);
     // 2.81 (B42): a run with settings.ini gone ends with a code the office says in its own words - never the script's name
     $gone = $mk('nosettings', 0700);
     @unlink("$tmp/notified");
@@ -15810,6 +15810,7 @@ case "$1" in
     fi ;;
   snapshot) shift; printf '%s\n' "$@" >>"$FAKE/snaps.txt"; ev "zfs snapshot" ;;
   bookmark) echo "$3" >>"$FAKE/bookmarks.txt"; ev "zfs bookmark $2 $3" ;;
+  get) [[ "$*" == *" guid "* && -s "$FAKE/guid.here" ]] && cat "$FAKE/guid.here" ;;      # 2.87.5: a snapshot's or bookmark's guid, when the test says one
   destroy) if [[ "$2" == *#* ]]; then f=bookmarks; else f=snaps; fi
            grep -vxF -- "$2" "$FAKE/$f.txt" >"$FAKE/$f.new" 2>/dev/null; mv "$FAKE/$f.new" "$FAKE/$f.txt"; ev "zfs destroy $2" ;;
   send)
@@ -15872,6 +15873,7 @@ case "$verb" in
         [[ -s "$FAKE/door.streams" ]] && echo ",\"streams\":$(cat "$FAKE/door.streams")")}" ;;
   resume) if [[ -s "$FAKE/token.$u" ]]; then echo "{\"ok\":true,\"token\":\"$(cat "$FAKE/token.$u")\"}"; else echo '{"ok":true,"token":null}'; fi ;;
   list) if [[ -e "$FAKE/listrefuse" ]]; then echo '{"ok":false,"why":"unknown_unit"}'; exit 1
+        elif [[ -s "$FAKE/recv/$u" && -s "$FAKE/guid.door" ]]; then jq -c -Rn --arg g "$(cat "$FAKE/guid.door")" '{ok: true, snaps: [inputs | select(length > 0) | {name: ., used: 1, referenced: 2, creation: 3, guid: $g}]}' <"$FAKE/recv/$u"
         elif [[ -s "$FAKE/recv/$u" ]]; then jq -c -Rn '{ok: true, snaps: [inputs | select(length > 0) | {name: ., used: 1, referenced: 2, creation: 3}]}' <"$FAKE/recv/$u"
         else echo '{"ok":true,"snaps":[]}'; fi ;;
   recv)
@@ -16021,6 +16023,44 @@ SH);
     check('partner phase: a rate - pv -L in bytes/s (8 Mbit/s = 1000000)', in_array('pv -n -b -i 2 -L 1000000', $n, true), json_encode($n));
     $d = $byUnit($status()['partner']['done'] ?? []);
     same('partner phase: done - from the snapshot both had, from the bookmark\'s snapshot, whole', [$old1, $old2, null], [$d['share:appdata']['from'] ?? null, $d['share:docs']['from'] ?? null, $v($d['place'] ?? null, 'from')]);
+
+    // --- 2.87.5: the base is the partner's NEWEST snapshot. An older one both have is never taken (ZFS receives an incremental
+    // stream only onto the receiver's most recent snapshot: up to 2.87.4 such a run failed, recv_failed, every time): the
+    // newest gone here - the bookmark when it is that one (the name partner-sent.json recorded), else whole
+    $settings();
+    file_put_contents("$data/state/partner-sent.json", json_encode([$id => ['share:docs' => ['snap' => $old2, 'dataset' => 'maple/docs', 'time' => 1],
+        'vm:vm1' => ['snap' => $old1, 'dataset' => 'maple/domains/vm1', 'time' => 1]]]));
+    $night(['share:appdata' => [$old1, $old2], 'share:docs' => [$old1, $old2], 'vm:vm1' => [$old1, $old2]], ["maple/appdata@$old1", "maple/docs@$old1", "maple/domains/vm1@$old1"],
+        ["maple/docs#uso-partner-$id", "maple/domains/vm1#uso-partner-$id"]);
+    [$rc, $out] = $run();
+    $n = $names();
+    $recv = fn (string $u) => array_values(preg_grep('/^ssh recv ' . preg_quote($u, '/') . ' /', $names()));
+    same('partner phase 2.87.5: the partner\'s newest isn\'t here, an older one both have is - never from the older one: whole (no bookmark)',
+        ["ssh recv share:appdata $snap"], $recv('share:appdata'), json_encode($n) . $out);
+    same('partner phase 2.87.5: … the bookmark is the partner\'s newest (the name recorded): from the bookmark',
+        [["ssh recv share:docs $snap $old2"], true], [$recv('share:docs'), in_array("zfs send -L -c -i maple/docs#uso-partner-$id maple/docs@$snap", $n, true)], json_encode($n));
+    same('partner phase 2.87.5: … a bookmark of an older one sent (the record names another than the partner\'s newest): whole',
+        ["ssh recv vm:vm1 $snap"], $recv('vm:vm1'), json_encode($n));
+    check('partner phase 2.87.5: … the log says why nothing was to build on', str_contains($log(), "vault's newest of share:appdata is $old2 - not here any more"), $log());
+    // a door that says each snapshot's guid: the same name with another guid is not the same snapshot - the bookmark by its guid
+    $settings();
+    file_put_contents("$data/state/partner-sent.json", json_encode([$id => ['share:docs' => ['snap' => $old1, 'dataset' => 'maple/docs', 'time' => 1]]]));
+    $night(['share:appdata' => [$old1], 'share:docs' => [$old2]], ["maple/appdata@$old1"], ["maple/docs#uso-partner-$id"]);
+    file_put_contents("$fake/guid.door", '4711');
+    file_put_contents("$fake/guid.here", "4711\n");
+    $run();
+    $n = $names();
+    same('partner phase 2.87.5: the door says guids - the same one here: from it; the bookmark by its guid, whatever name the record has',
+        [["ssh recv share:appdata $snap $old1"], ["ssh recv share:docs $snap $old2"]], [$recv('share:appdata'), $recv('share:docs')], json_encode($n));
+    $night(['share:appdata' => [$old1], 'share:docs' => [$old2]], ["maple/appdata@$old1"], ["maple/docs#uso-partner-$id"]);
+    file_put_contents("$fake/guid.door", '4711');
+    file_put_contents("$fake/guid.here", "815\n");
+    $run();
+    $n = $names();
+    same('partner phase 2.87.5: … another guid under the same name, a bookmark of another snapshot: both whole',
+        [["ssh recv share:appdata $snap"], ["ssh recv share:docs $snap"]], [$recv('share:appdata'), $recv('share:docs')], json_encode($n));
+    @unlink("$fake/guid.door");
+    @unlink("$fake/guid.here");
 
     // --- need_full: the partner has no base for it - sent whole right after
     $settings();
@@ -16481,7 +16521,7 @@ SH);
 
     // --- --about keeps interface 1
     $about = json_decode((string) shell_exec('bash -c ' . escapeshellarg("$env; bash " . escapeshellarg(OFFICE_DIR . '/backup/backup.sh') . ' --about')), true) ?: [];
-    same('partner phase: --about - interface 1, version 2.87.4', [1, '2.87.4'], [$about['interface'] ?? null, $about['version'] ?? null]);
+    same('partner phase: --about - interface 1, version 2.87.5', [1, '2.87.5'], [$about['interface'] ?? null, $about['version'] ?? null]);
 
     // --- setup.sh: the plan lists the partners (from the Team Lead's pairs; never connects) and per unit whether it can travel
     $settings(0);
@@ -17421,7 +17461,7 @@ SH);
         [['UnraidSecretaryOffice' => 'ok:', 'app:c2' => 'skipped:asleep', 'appdata' => 'ok:', 'media' => 'skipped:asleep'], ['share:appdata' => 'skipped:unreachable', 'share:media' => 'skipped:asleep']],
         [$kr, $pr], json_encode($res));
     same('asleep skip 2.80: results.json - v 1, the engine, this run; a good upload\'s good is its time, a skipped one has none yet',
-        [1, '2.87.4', $s['run'] ?? null, $res['kopia']['appdata']['time'] ?? -1, 0],
+        [1, '2.87.5', $s['run'] ?? null, $res['kopia']['appdata']['time'] ?? -1, 0],
         [$res['v'] ?? null, $res['engine'] ?? null, $res['run'] ?? null, $res['kopia']['appdata']['good'] ?? null, $res['kopia']['media']['good'] ?? null]);
     check('asleep skip: the log - one line for the pool', str_contains($l, 'ZFS hazel: asleep - left out this run (asleep_pools = skip)') && substr_count($l, 'ZFS hazel: asleep - left out') === 1, $l);
     check('asleep skip: last-run asleep=4, history asleep.units 4', str_contains((string) @file_get_contents("$data/state/last-run"), "asleep=4\n") && ($lastHistory()['asleep']['units'] ?? null) === 4);
@@ -17498,7 +17538,7 @@ SH);
 
     // --- --about keeps interface 1
     $about = json_decode((string) shell_exec('bash -c ' . escapeshellarg("$env; bash " . escapeshellarg(OFFICE_DIR . '/backup/backup.sh') . ' --about')), true) ?: [];
-    same('asleep: --about - interface 1, version 2.87.4', [1, '2.87.4'], [$about['interface'] ?? null, $about['version'] ?? null]);
+    same('asleep: --about - interface 1, version 2.87.5', [1, '2.87.5'], [$about['interface'] ?? null, $about['version'] ?? null]);
 
     // --- setup.sh: the plan carries the key and what sleeps right now; Apply writes the key
     $setup = fn (string $args) => (string) shell_exec('bash -c ' . escapeshellarg("$env UB_SIZE_TIMEOUT=0 UB_EXPLAIN=0; bash " . escapeshellarg(OFFICE_DIR . '/backup/setup.sh') . " $args </dev/null") . ' 2>&1');
@@ -77712,7 +77752,7 @@ function testBackupResults(): void
     $local = json_encode([['key' => 'share:appdata', 'result' => 'ok', 'code' => ''], ['key' => 'share:media', 'result' => 'skipped', 'code' => 'asleep']]);
     [$out, $r] = $run($c, $local);
     $pick = fn (?array $e) => $e === null ? null : [$e['result'], $e['code'], $e['time'], $e['good']];
-    same('results 2.80: written - v 1, the engine, the run that wrote it', ['rc=0', 1, '2.87.4', '20261003-0100', true], [$out, $r['v'] ?? null, $r['engine'] ?? null, $r['run'] ?? null, is_int($r['updated'] ?? null)]);
+    same('results 2.80: written - v 1, the engine, the run that wrote it', ['rc=0', 1, '2.87.5', '20261003-0100', true], [$out, $r['v'] ?? null, $r['engine'] ?? null, $r['run'] ?? null, is_int($r['updated'] ?? null)]);
     same('results 2.80: none yet - the history folded in first: appdata\'s Kopia failed in B, its newest good copy A\'s; the skipped run nothing',
         [['failed', '', 1990, 990], ['ok', '', 995, 995]], [$pick($r['kopia']['appdata'] ?? null), $pick($r['kopia']['app:Emby'] ?? null)]);
     same('results 2.80: this run - docs uploaded, media skipped asleep, films skipped by the array stop (no why)',
