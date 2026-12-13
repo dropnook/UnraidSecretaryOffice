@@ -1263,7 +1263,7 @@ function testUsbWriteLow(): void
     $w->env = ['UB_FILES_ROOM' => 10000000, 'UB_TGT_MIN_FREE_PCT' => 50];
     $low = fn () => $w->json('told.json')['low'] ?? null;
     $free = fn (int $mb) => $w->disk('touch fill; for ((i = 0; i < 60; i++)); do sync -f .; d=$(( $(stat -f -c "%a*%S" .) - ' . $mb . '000000 )); (( d < -500000 || d > 500000 )) || break; '
-        . 'n=$(( $(stat -c %s fill) + d )); if (( d > 0 )); then fallocate -l $n fill; else truncate -s $n fill; fi; sleep 0.2; done; echo "free $(( $(stat -f -c "%a*%S" .) ))"');      // XFS gives room back in the background
+        . 'n=$(stat -c %s fill); if (( d > 0 )); then fallocate -o $n -l $d fill; else truncate -s $(( n + d )) fill; fi; sleep 0.2; done; echo "free $(( $(stat -f -c "%a*%S" .) ))"');      // XFS gives room back in the background
     $i = 0;
     $night = function () use ($w, &$i): array {
         $w->src('echo ' . ++$i . ' >a/night');
