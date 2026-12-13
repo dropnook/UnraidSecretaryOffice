@@ -87038,24 +87038,23 @@ const TESTS_SLOW = [
     'testPartnerPairing' => 5, 'testWatchmanKnown' => 5, 'testAlwaysOnReleaseSteps' => 5, 'testBackupRecoverNotes' => 5,
     'testSetupDupKey' => 5, 'testRestoreGapsSwap' => 4, 'testParityWhy' => 4, 'testBackupBatchH' => 4,
     'testSetupKopiaGone' => 4, 'testDoorbell' => 4, 'testFanboyAside' => 4, 'testNoWallWaits' => 4, 'testFanboyAlarms' => 4,
-    'testPartnerRepair' => 4
+    'testPartnerRepair' => 4,
+    // the USB line (Tower, 2026-12-13)
+    'testUsbPartsHeld' => 477, 'testUsbWriteRefused' => 424, 'testUsbWriteHoles' => 378, 'testUsbPartsGone' => 371, 'testBackupTargets' => 326,
+    'testUsbPartsPoolGone' => 318, 'testUsbWriteFull' => 295, 'testUsbWriteMeant' => 281, 'testUsbWriteStops' => 263, 'testUsbPartsLeftOut' => 258,
+    'testUsbWriteMissed' => 246, 'testUsbWriteCuts' => 208, 'testUsbWriteSeen' => 200, 'testUsbWriteGuards' => 198, 'testUsbWriteRun' => 161,
+    'testUsbWriteTooBig' => 155, 'testUsbWriteCutDeletes' => 145, 'testUsbPartsOffMeanwhile' => 144, 'testUsbWriteNewDisk' => 138,
+    'testUsbWriteSecondLines' => 132, 'testUsbWriteLinks' => 122, 'testUsbWriteReserve' => 110, 'testUsbWriteLoss' => 110, 'testUsbWriteUnlisted' => 107,
+    'testUsbPartsUnmounted' => 106, 'testUsbPartsMeantOver' => 101, 'testTargetFormat' => 96, 'testUsbWriteClamped' => 96, 'testUsbWriteTimes' => 85,
+    'testUsbWriteDoubt' => 84, 'testUsbPartsNotMounted' => 82, 'testUsbWriteFuzz' => 81, 'testUsbFilesStalled' => 73, 'testUsbPartsSubvolumes' => 64,
+    'testUsbPartsRoot' => 62, 'testUsbWriteVmLive' => 59, 'testUsbWriteForget' => 57, 'testUsbWriteOldest' => 53, 'testUsbWriteTwins' => 43,
+    'testUsbWriteOverlay' => 38, 'testUsbPartsPlace' => 34, 'testUsbWriteNever' => 33, 'testUsbWriteNights' => 29, 'testUsbWriteHidden' => 25,
+    'testUsbFilesRun' => 21, 'testUsbWriteRules' => 20, 'testUsbFilesOffice' => 18, 'testLeftRun' => 18, 'testUsbFilesSeam' => 10, 'testUsbPartsLook' => 9,
+    'testSetupUsbOnly' => 8, 'testTargetDisk' => 7, 'testUsbFilesFormat' => 5, 'testRestoreTargetsFlows' => 4
 ];
 // The tests --jobs runs with nothing beside them (testsParallel()): each one, why
-const TESTS_ALONE = [
-    // The USB tests that mount filesystems of their own (loop devices, device mapper, ZFS pools in files) and count on an unmount
-    // letting them go: every engine run of a test beside them begins with unshare -m, which copies all mounts of the server -
-    // theirs too. Unmounted here, the filesystem then lives on in that other namespace with its page cache: the «bad sectors»
-    // loaded afterwards are never read from the device (a state where none may be), dm devices, loops and pools stay busy.
-    // Seen on Tower, 2026-12-13, the first suite of this line with --jobs: 120 red, each of them green alone.
-    'testUsbFilesSeam', 'testUsbFilesStalled', 'testUsbFilesFormat',
-    'testUsbPartsHeld', 'testUsbPartsPlace', 'testUsbPartsUnmounted', 'testUsbPartsLeftOut', 'testUsbPartsSubvolumes', 'testUsbPartsLook', 'testUsbPartsGone',
-    'testUsbPartsPoolGone', 'testUsbPartsMeantOver', 'testUsbPartsOffMeanwhile', 'testUsbPartsNotMounted', 'testUsbPartsRoot',
-    'testUsbWriteNights', 'testUsbWriteCuts', 'testUsbWriteCutDeletes', 'testUsbWriteRefused', 'testUsbWriteFull', 'testUsbWriteReserve', 'testUsbWriteStops',
-    'testUsbWriteMissed', 'testUsbWriteLoss', 'testUsbWriteHoles', 'testUsbWriteGuards', 'testUsbWriteRules', 'testUsbWriteTimes', 'testUsbWriteForget',
-    'testUsbWriteDoubt', 'testUsbWriteLinks', 'testUsbWriteUnlisted', 'testUsbWriteNewDisk', 'testUsbWriteSeen', 'testUsbWriteTooBig', 'testUsbWriteMeant',
-    'testUsbWriteVmLive', 'testUsbWriteSecondLines', 'testUsbWriteOverlay', 'testUsbWriteFuzz', 'testUsbWriteRun', 'testUsbWriteHidden', 'testUsbWriteClamped',
-    'testUsbWriteNever', 'testUsbWriteTwins', 'testUsbWriteOldest',
-];
+// (The USB tests that mount filesystems of their own are none of them: each worker has a mount namespace of its own - testsParallel())
+const TESTS_ALONE = [];
 $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlansTolerant', 'testSnapPlanIdNeverReused', 'testSleepingPools', 'testSnapshotNames', 'testJack', 'testJackPlan', 'testJackNoPython', 'testJackRun', 'testJackNoWake', 'testJackStructure', 'testJackLive', 'testJackReserveSleep', 'testJackLiveGdb', 'testJackWatch', 'testGatherSync', 'testJackSizes', 'testJackShareDataset', 'testJackPool', 'testJackImport', 'testJackForeign', 'testOfficeCron', 'testCaretakerCronLook', 'testMenuName', 'testSetupListDiff', 'testNoScriptNames', 'testPhpVarNames', 'testDetailsKept', 'testSetupDiscard', 'testWhereArrayZfs', 'testEstimates', 'testBackupFirstUpload', 'testBackupRough', 'testNotify', 'testNotifyLayout', 'testNotifyCenter', 'testCaretakerAcks', 'testAckContent', 'testCaretakerAckDrift', 'testJackLetGo', 'testJackMover', 'testJackGatherCache', 'testJackRsync', 'testJackTidyDisks', 'testJackUpstream', 'testJackPersons', 'testJackNotInBudget', 'testJackProgress', 'testJackReadyShares',
                       'testLogsFlood',
                       'testWatchmanHandMore',
@@ -87368,7 +87367,17 @@ function testsParallel(array $tests, int $jobs): void
         foreach (["$root/w$k/tmp", "$root/w$k/data"] as $d) {
             @mkdir($d, 0700, true);
         }
-        return proc_open([PHP_BINARY, __FILE__, '--worker', $root], [0 => ['file', '/dev/null', 'r'], 1 => STDOUT, 2 => STDERR], $pipes, null,
+        // Each worker in a mount namespace of its own (inside the run's, where the guard is - top of this file): what a test mounts
+        // (a loop device, a device mapper's, a ZFS pool in a file) no other worker ever sees, so no `unshare -m` of a test beside it
+        // (every engine night of the USB tests begins with one) takes a copy of the mount along. Such a copy keeps a filesystem
+        // alive that its own test has unmounted - with its page cache: «bad sectors» loaded afterwards were never read from the
+        // device, dm devices, loops and pools stayed busy (Tower, 2026-12-13: 120 red side by side, each green alone).
+        // unshare only execs: the worker keeps the pid proc_get_status() watches
+        $cmd = [PHP_BINARY, __FILE__, '--worker', $root];
+        if (getenv('OFFICE_TESTS_GUARD') !== false && is_executable('/usr/bin/unshare')) {
+            $cmd = ['/usr/bin/unshare', '--mount', '--propagation', 'private', '--', ...$cmd];
+        }
+        return proc_open($cmd, [0 => ['file', '/dev/null', 'r'], 1 => STDOUT, 2 => STDERR], $pipes, null,
             ['TMPDIR' => "$root/w$k/tmp", 'OFFICE_TESTS_DATA' => "$root/w$k/data"] + $env);
     };
     $workers = [];
