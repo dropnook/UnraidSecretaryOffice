@@ -641,6 +641,10 @@
     "other": "{n} weitere so weit es geht"
   },
   "cover.none": "Unraid listet gerade keine Shares.",
+  "cover.none_n": {
+    "one": "{n} Share in keinem meiner Zeitpläne",
+    "other": "{n} Shares in keinem meiner Zeitpläne"
+  },
   "cover.paused": "Alle meine Zeitpläne sind pausiert: Es kommen keine neuen Snapshots dazu.",
   "cover.plan": "«{name}»",
   "cover.state.yes": "In meinen Zeitplänen",

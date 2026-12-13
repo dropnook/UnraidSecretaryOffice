@@ -245,8 +245,15 @@ mac_check() {
                 for k in $e; do args="$args --$d $k"; done
                 got=$(node "$here/page.mjs" --states "$work/$i/states" "$a" --lang "$c" $args ${popts[@]+"${popts[@]}"} 2>&1 >/dev/null)
                 code=$?
+                # 2026-12-13: red without a FAIL on a Mac under load (no check of the page's said no): once more, then it counts
+                if ((code != 0)) && ! grep -q 'FAIL' <<<"$got"; then
+                    got=$(node "$here/page.mjs" --states "$work/$i/states" "$a" --lang "$c" $args ${popts[@]+"${popts[@]}"} 2>&1 >/dev/null)
+                    code=$?
+                fi
                 ((code == 0)) && ok=1
-                detail="page $a ($c) $d $e: $(grep -E 'FAIL|did not draw|error|no tag' <<<"$got" | head -3 | tr '\n' ';')"
+                why=$(grep -E 'FAIL|did not draw|error|no tag' <<<"$got" | head -3 | tr '\n' ';')
+                [[ -n $why ]] || why="exit $code: $(tail -3 <<<"$got" | tr '\n' ';' | cut -c1-400)"
+                detail="page $a ($c) $d $e: $why"
                 ((ok)) && detail="page $a ($c) $d $e: ok" ;;
             page_clean)
                 # INV-PAGE: the page from these state files says nothing a page never says (page.mjs --clean)

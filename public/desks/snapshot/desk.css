@@ -45,6 +45,8 @@
 .sp-cover-no{color:var(--muted)}   /* in no schedule: the owner's choice, no fault */
 .sp-cover-text{overflow-wrap:anywhere}
 .sp-cover-acts{display:flex; flex-wrap:wrap; gap:6px; margin-left:auto; align-items:center}
+.sp-cover-none{margin-top:10px}
+.sp-cover-none>summary{cursor:pointer; color:var(--accent); padding:6px 0; width:max-content; max-width:100%}
 .sp-cover-gap{margin:10px 0 0}
 .sp-plain-line{color:var(--warn-ink)}
 /* the picker: a share that is a plain folder (no target), and what a pool itself holds */

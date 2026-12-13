@@ -254,7 +254,7 @@ function bubbleText() {
   for (const p of state.zfs?.pools || []) space += p.snapused || 0;
   for (const s of state.btrfs?.snapshots || []) space += s.used || 0;
   parts.push(T('bubble.count', { n: real.length, size: fmt.size(space) }));
-  const cov = coverCount();
+  const cov = coverOn() ? coverCount() : null;
   if (cov) parts.push(T('bubble.covered', { have: cov.n, n: cov.of }) + (cov.far ? ' ' + T((coverShares() || []).map(coverCalm).some((x) => coverFar(x) && !coverNofs(x)) ? 'bubble.covered_far_else' : 'bubble.covered_far', { n: cov.far }) : ''));
   // «Tutto a posto» only when it is: a schedule whose last run failed or went only partly, or schedules without their
   // cron line, are said instead
@@ -263,7 +263,7 @@ function bubbleText() {
   if (plansPaused()) parts.push(T('cover.paused'));
   if (trouble.length) parts.push(T('bubble.plans_trouble', { n: trouble.length, names: trouble.map((p) => p.label).join(', ') }));
   // … nor while something of a share is open that the owner can change, or a plain folder's ⚠ shows
-  const open = (coverShares() || []).some((x) => coverGap(x)) || Object.keys(state.cover?.plain || {}).some((k) => plainOpen(k).length);
+  const open = (coverOn() && coverShares().some((x) => coverGap(x))) || Object.keys(state.cover?.plain || {}).some((k) => plainOpen(k).length);
   if (!runnerOff() && !plansPaused() && !trouble.length && !open) parts[parts.length - 1] += ' ' + T('bubble.all_well');
   const mounted = real.filter((s) => fixedMounts(s).length).length;
   if (backupRunning()) {
@@ -507,8 +507,8 @@ const sw = Office.sections({
     ...diskCards().flatMap((g) => [{ id: g.id, section: 'list', tile: () => diskCard(g) },
       ...g.disks.map((x) => ({ id: POOL + x.name, place: `pool:${x.name}`, section: 'list', filters: x.name, tile: (a) => diskRow(x, a) }))]),
     ...(state?.vm?.available ? [{ id: POOL + 'VMs', place: 'pool:VMs', section: 'list', filters: 'VMs', tile: (a) => vmCard(state.vm, a) }] : []),
-    // «Covered?»: which shares her schedules take (state.cover — an older agent's state has none: no tile)
-    ...(coverShares() ? [{ id: 'covered', key: 'cover.tile', section: () => coverSection(), tile: (a) => coverCard(a) }] : []),
+    // «Covered?»: which shares her schedules take (no schedule, or an older agent's state without `cover`: no tile)
+    ...(coverOn() ? [{ id: 'covered', key: 'cover.tile', section: () => coverSection(), tile: (a) => coverCard(a) }] : []),
     Office.scheduleTile(ID, plansSchedule()),             // «Schedules»: the office's schedule tile, her plans as a whole
     { id: 'snapshots', key: 'snapshots', place: 'tile.snapshots', section: 'list', tile: (a) => snapsCard(a) },
   ],
@@ -861,6 +861,8 @@ function listSection() {
  * no `cover`: no tile, no lines.
  */
 function coverShares() { const c = state?.cover; return c && Array.isArray(c.shares) ? c.shares : null; }
+/** She has a schedule at all: without one every share is in none — nothing to say, no tile, no line (nostromo: 23 times the same) */
+function coverOn() { return !!coverShares() && (state?.plans?.plans || []).length > 0; }
 function coverCount() {
   const c = state?.cover;
   return coverShares() && Number.isInteger(c.n) && Number.isInteger(c.of) && c.of > 0 ? { n: c.n, of: c.of, far: Number.isInteger(c.far) ? c.far : 0 } : null;
@@ -883,9 +885,9 @@ function coverCalm(s) {
 }
 /** She has schedules, and every one of them is paused */
 function plansPaused() { const l = state?.plans?.plans || []; return l.length > 0 && l.every((p) => !p.enabled); }
-/** A place's plain folders that no plan of hers holds — empty while a plan takes the place's root dataset */
+/** A place's plain folders that no plan of hers holds — empty while a plan takes the place's root dataset, or while she has none */
 function plainOpen(place) {
-  const list = state?.cover?.plain?.[place];
+  const list = coverOn() ? state?.cover?.plain?.[place] : null;
   return Array.isArray(list) ? list.filter((x) => typeof x === 'string') : [];
 }
 /** Every share that is a plain folder on this ZFS place, held or not (the picker's greyed rows) */
@@ -945,15 +947,16 @@ function coverText(s) {
   const unseen = coverUnseenText(s);
   if (!places.length) return unseen.length ? unseen.join(' · ') : T(coverState(s) === 'unknown' ? 'cover.unknown' : 'cover.nowhere');
   const none = places.every((e) => e.state === 'no' && !e.whole_sub);      // (a plain folder nobody holds says so itself)
+  if (none && s.state === 'no') return T('cover.no');      // the owner's choice: where else it may lie changes nothing
   return [...(none ? [T('cover.no')] : places.map((e) => coverPlaceText(e, places.length > 1 || unseen.length > 0, s.name))), ...unseen].join(' · ');
 }
 
-/** «Covered?» in her row: how many shares her schedules take, and the first they don't take whole (not those where nothing is left to change) */
+/** «Covered?» in her row: how many shares her schedules take, and the first they take only partly (not those where nothing is left to change, nor those in none: the owner's choice) */
 function coverCard(a) {
   const c = coverCount();
   const lines = [c ? T('cover.tile_n', { have: c.n, n: c.of }) : T('cover.none')];
   if (c && c.far) lines.push(T('cover.tile_far', { n: c.far }));
-  const open = (coverShares() || []).map(coverCalm).filter((s) => s.state !== 'yes' && s.state !== 'nofs' && !(['part', 'unknown'].includes(s.state) && coverGap(s) === null));
+  const open = (coverShares() || []).map(coverCalm).filter((s) => !['yes', 'no', 'nofs'].includes(s.state) && !(['part', 'unknown'].includes(s.state) && coverGap(s) === null));
   if (open.length) lines.push(open.slice(0, 3).map((s) => `${coverMark(s)} ${s.name}`).join(' · ') + (open.length > 3 ? ' …' : ''));
   return Office.tile({ name: T('cover.tile'), icon: '☂', lines, ...a });
 }
@@ -1058,6 +1061,19 @@ function coverGaps() {
   return out;
 }
 
+const COVER_FOLD = 3;              // so many shares in no schedule stand as rows; more are folded
+const folds = new Map();
+/** A <details> the owner opened or closed stays so while the page is drawn anew — for this page's life */
+function keepFold(det, key, open) {
+  det.open = folds.has(key) ? folds.get(key) : open;
+  let shown = det.open;
+  det.addEventListener('toggle', () => {
+    if (det.open === shown) return;          // the page setting it
+    shown = det.open;
+    folds.set(key, det.open);
+  });
+  return det;
+}
 /** «Covered?» as a section: a row per share */
 function coverSection() {
   if (!view.cover) {
@@ -1072,12 +1088,26 @@ function coverSection() {
     box.appendChild(el('p', 'empty', T('cover.none')));
     return box;
   }
-  const list = el('div', 'box');
-  shares.forEach((s) => list.appendChild(coverRow(s)));
-  box.appendChild(list);
+  // those in no schedule are the owner's choice: more than a few of them stand folded behind one line
+  const none = shares.filter((s) => s.state === 'no');
+  const folded = none.length > COVER_FOLD ? none : [];
+  const rows = shares.filter((s) => !folded.includes(s));
+  if (rows.length) {
+    const list = el('div', 'box');
+    rows.forEach((s) => list.appendChild(coverRow(s)));
+    box.appendChild(list);
+  }
+  if (folded.length) {
+    const det = keepFold(el('details', 'sp-cover-none'), 'cover-none', false);
+    det.appendChild(el('summary', '', T('cover.none_n', { n: folded.length })));
+    const list = el('div', 'box');
+    folded.forEach((s) => list.appendChild(coverRow(s)));
+    det.appendChild(list);
+    box.appendChild(det);
+  }
   if (plansPaused()) box.appendChild(el('p', 'callout sp-cover-gap', T('cover.paused')));
   // the tour's tick helps only where snapshots can be (the others are looked at when they are awake anyway)
-  const tick = [...new Set(shares.flatMap((s) => s.unseen || []))].filter((x) => coverPlace(x).asleep && ['zfs', 'btrfs'].includes(coverPlace(x).fs));
+  const tick = [...new Set(shares.filter((s) => s.state !== 'no').flatMap((s) => s.unseen || []))].filter((x) => coverPlace(x).asleep && ['zfs', 'btrfs'].includes(coverPlace(x).fs));
   if (tick.length) box.appendChild(el('p', 'callout sp-cover-gap', T('cover.unseen_tour', { n: tick.length, places: tick.join(', ') })));
   coverGaps().forEach((g) => box.appendChild(el('p', 'callout sp-cover-gap', g)));
   return box;
@@ -2708,6 +2738,6 @@ Office.placesFrom(ID, (s) => {
 if (globalThis.OFFICE_DESK_TESTS) {
   globalThis.OFFICE_DESK_TESTS.snapshot = { setState, poolSplit, splitLines, source, sourceByName, laneOf, deletable, bulkable, rowMenu, sizeKnown, sw, build, render, hiddenCounts, filtered, listed, snapsCard, plansSchedule, bubbleText, planRow,
     setView: (v) => { view = v; }, view: () => view, pickPending, poolFilter, diskCards,
-    coverText, coverMark, coverTitle, coverCard, coverHowParts, coverHolders, coverGaps, coverView, presetName };
+    coverText, coverOn, coverSection, coverMark, coverTitle, coverCard, coverHowParts, coverHolders, coverGaps, coverView, presetName };
 }
 })();
