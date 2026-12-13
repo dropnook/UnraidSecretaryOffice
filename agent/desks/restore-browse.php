@@ -262,16 +262,16 @@ function rsNamedChain(array $named, string $sub): array
 
 /**
  * The one moment of a named snapshot, in the shape of rsBrowseMoments() — by its name: the others aren't listed, none is
- * looked into, only its own pool — and that of a dataset mounted inside, on the way to $subs — may be «asleep» (with «wake»
+ * looked into, only its own pool and that of the datasets on the way to $subs (never none) may be «asleep» (with «wake»
  * woken first; asked before ZFS is). Gone, or another one under the same name by now (its guid isn't the link's): refused.
  *
  * @return array{moments: list<array>, moment: ?array, asleep: list<string>, woken: list<string>, share: string, failed: list<string>}
  */
-function rsNamedMoment(array $from, bool $wake, array &$ctx, array $subs = []): array
+function rsNamedMoment(array $from, bool $wake, array &$ctx, array $subs): array
 {
     $n = $from['named'];
     $woke = ['woken' => [], 'failed' => []];
-    $pools = [$n['base'], rsSnapPool($n['snapshot'])];
+    $pools = [$n['base']];
     foreach ($subs as $sub) {
         array_push($pools, ...array_map('rsSnapPool', array_values(rsNamedChain($n, $sub === '' ? '' : "/$sub"))));
     }
