@@ -6,7 +6,19 @@
 'use strict';
 
 const ID = 'backup';
-const T = Office.scope(ID);
+/**
+ * His words. Those of the setup that say «offsite» for the level with Kopia have a twin «<key>_usb» for a server whose only
+ * Kopia targets are USB disks (onlyUsb()): nothing leaves the house there, and «local + USB disk» is what it is
+ */
+const words = Office.scope(ID);
+const T = (key, vars) => words(USB_WORDS.has(key) && onlyUsb() ? key + '_usb' : key, vars);
+const USB_WORDS = new Set([
+  'setup.sum_level.2', 'setup.tile.ret_offsite', 'setup.msg.place_not_kopia', 'setup.app_dep_own', 'setup.app_dep_own_hint', 'setup.level.2',
+  'setup.level.partner_kopia', 'setup.level_hint.2', 'setup.level_hint.partner_kopia', 'setup.lock_pkg', 'setup.ds_kopia', 'setup.retention_sub',
+  'setup.r_exceptions', 'setup.vm_upload_hint', 'setup.lock_place_hint', 'setup.lock_min_hint', 'setup.items', 'setup.items_sub',
+  'setup.new_chip_hint_kopia', 'setup.waiting_kopia', 'setup.waiting_kopia_hint', 'setup.preset.kopia', 'setup.preset.kopia_partner',
+  'setup.preset.kopia_text', 'setup.preset.kopia_size', 'setup.preset.kopia_new_text', 'setup.preset.kopia_new_none', 'partner.where_offsite',
+  'partner.where_both', 'partner.via_own_source', 'partner.with_share_offsite', 'partner.with_share_both', 'partner.via_share_offsite']);
 /** «{n} <noun>» from the lang key count.<what> — its one/other forms (several counts in one text are composed of these) */
 const nOf = (what, n) => T('count.' + what, { n: Number(n) || 0 });
 const { el, fmt } = Office;
@@ -8069,6 +8081,12 @@ const kopiaTargets = () => extraTargets().filter((t) => t.mode === 'kopia' && (t
  * level «local + Kopia» go by this; what is «main»'s alone (its container, its policies, old sources) by the switch
  */
 const kopiaCopies = () => dget('kopia|enabled') === 'yes' || kopiaTargets().length > 0;
+/** Every Kopia target that takes copies is a USB disk, «main» too while it is on (as set in the draft, else as saved). One not told yet: no */
+function onlyUsb() {
+  const main = setup.draft ? dget('kopia|enabled') === 'yes' : !!(state && state.settings && state.settings.kopia_enabled);
+  const levels = [...(main ? [mainLevel()] : []), ...kopiaTargets().map((t) => t.level)];
+  return levels.length > 0 && levels.every((l) => l === 'usb');
+}
 /** «main»'s last copy: the newest backup run that got as far as Kopia → {finished, result} or null */
 function mainLast() {
   const r = ((state && state.history) || []).find((x) => (x.kopia || []).length);

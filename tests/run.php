@@ -20325,8 +20325,8 @@ b.presetChoose('local');
 out.freshSyslog.push(routerlogs(), b.presetKeptList().filter((x) => x.includes('routerlogs')));
 // review B2: what takes Kopia copies - «main» and/or a USB disk target (state.targets). A level «local + Kopia» picked by hand, «main» as given
 const usb = { id: 'a1b2c3d4', name: 'WD', kind: 'usb', mode: 'kopia', ok: true, level: 'usb' };
-const server = (main, targets) => {
-  b.setState({ targets, settings: {}, shares: [], history: [] });
+const server = (main, targets, level) => {
+  b.setState({ targets, settings: {}, shares: [], history: [], truth: { main: { level: level || null } } });
   S.plan = read(3);
   S.plan.P['kopia|enabled'] = main;
   b.presetForget();
@@ -20338,6 +20338,11 @@ const server = (main, targets) => {
 out.servers = [server('no', [usb]), server('no', [{ ...usb, ok: false, problem: 'no_repo' }]), server('no', [{ ...usb, ok: false, problem: 'invalid' }]), server('yes', [usb]), server('no', []), server('yes', [])];
 // the start «local + Kopia»: a USB disk takes it, «main» is never switched on unasked; without one it is, as before
 const start = (kind, targets) => { server('no', targets); b.presetChoose(kind); return [S.draft['kopia|enabled'], S.draft['share|appdata|mode'], S.draft['app|c1|kopia'] ?? null]; };
+// the level's words: with nothing but USB disks for Kopia (as the draft has «main») it isn't «offsite»
+const said = (...a) => { server(...a); return [b.levelWord('app:ct:c1', null), b.viaText('app:ct:c1', 'appdata', '', true).split(' ').pop()]; };
+const s3 = { ...usb, id: '00c0ffee', kind: 's3', level: 'offsite' };
+out.usbWords = [said('no', [usb]), said('no', [usb, { ...usb, id: 'deadbeef' }]), said('yes', [usb], 'usb'), said('yes', [], 'usb')];
+out.offsiteWords = [said('yes', [usb], 'offsite'), said('yes', [usb]), said('no', [usb, s3]), said('yes', [])];
 out.starts = [start('kopia', [usb]), start('kopia', []), start('local', [usb])];
 console.log(JSON.stringify(out));
 JS;
@@ -20352,6 +20357,22 @@ JS;
     }
     same('B2: «local + Kopia» by hand - «main» off + a USB target (whole, or waiting for its repository): apps and VMs reach it, the VM with its own source, «main» stays off; an invalid target: none; «main» on + USB; neither; «main» alone',
         [[2, 2, 'yes', 'no'], [2, 2, 'yes', 'no'], [1, 1, null, 'no'], [2, 2, 'yes', 'yes'], [1, 1, null, 'no'], [2, 2, 'yes', 'yes']], $r['servers']);
+    same('words: nothing but USB disks take Kopia copies (one, two, «main» on one too) - the level and what travels with a share say USB disk', array_fill(0, 4, ['setup.level.2_usb', 'partner.via_own_source_usb']), $r['usbWords']);
+    same('words: … «main» elsewhere or not told yet, an S3 target beside the disk - offsite as ever', array_fill(0, 4, ['setup.level.2', 'partner.via_own_source']), $r['offsiteWords']);
+    preg_match('/const USB_WORDS = new Set\(\[(.*?)\]\);/s', (string) file_get_contents(OFFICE_WEB . '/desks/backup/desk.js'), $m);
+    preg_match_all("/'([^']+)'/", $m[1] ?? '', $m);
+    $bad = [];
+    foreach (['en' => '/off-?site/i', 'de' => '/ausser Haus/i', 'it' => '/fuori sede/i', 'fr' => '/hors site/i', 'es' => '/fuera de casa/i'] as $l => $away) {
+        $lang = json_decode((string) file_get_contents(OFFICE_WEB . "/desks/backup/lang/$l.json"), true);
+        foreach ($m[1] as $k) {
+            $twin = json_encode($lang["{$k}_usb"] ?? null, JSON_UNESCAPED_UNICODE);
+            $holes = fn ($x) => preg_match_all('/\{\w+\}/', (string) json_encode($x), $h) ? array_count_values($h[0]) : [];
+            if (!isset($lang[$k]) || !str_contains($twin, 'USB') || preg_match($away, $twin) || $holes($lang[$k]) != $holes($lang["{$k}_usb"] ?? null)) {
+                $bad[] = "$l $k";
+            }
+        }
+    }
+    same('words: every twin for a USB disk is there in five languages, says USB, never «offsite», with the same holes', [true, []], [count($m[1]) > 30, $bad]);
     same('B2: the start «local + Kopia» with a USB target never switches «main» on; without one it does; «local» takes everything off Kopia',
         [['no', 'kopia', 'yes'], ['yes', 'kopia', 'yes'], ['no', 'snapshot', null]], $r['starts']);
     same('presets: «Automatic» is the plan as today, nothing changed by hand', [true, false, 'setup.preset.start {"name":"setup.preset.auto"}'], $r['auto']);

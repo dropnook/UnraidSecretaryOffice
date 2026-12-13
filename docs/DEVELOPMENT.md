@@ -1988,6 +1988,8 @@ The same thing has the same word on every desk and text; grammar follows the wor
     minute; the seen list `data/backup/devs-seen.json` — the first look takes everything as seen), `format`: the newest
     formatting's `view` or null. `reading` (targetBeingRead()): Mr. Restori's shared hold of the target's busy lock,
     seen as a READ flock in /proc/locks — never by taking the lock (his page: «being read»).
+  * **«local + USB disk» in the setup:** while every Kopia target that takes copies is a USB disk, «main» too (`onlyUsb()`), the keys of `USB_WORDS` (desk.js) are read from
+    their twin `<key>_usb`: the level's name wherever it is picked or quoted, its hints, what travels with a share. A new text with «offsite» for that level gets a twin and its line there.
   * **Levels from what arrived (2.0.0):** `backupTargetLevel()` — `usb` for a USB disk (both modes) and a folder under
     `/mnt/disks/`, `offsite` for S3 and a folder under `/mnt/remotes/`, else `local`; `backupTruth()['targets'][id] =
     {name, level, good: {source: time}}` from the history's `targets[].done`; `backupProtectionInfo()` lists `targets`
