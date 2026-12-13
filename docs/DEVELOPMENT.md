@@ -539,7 +539,7 @@ new dataset beside the original, mounted read-only for his restores; an interrup
 pulled…* destroys exactly that dataset. **When a server is gone**, a new one starts at the Team Lead with *Start from
 a partner's copy…*; the partner answers with a **ticket** — a door line for 7 days that only lists and sends back the
 gone server's copies — and Mr. Restori's *Onto a new server* pulls the backup place first, then the shares and VMs.
-The Night Watchman knows the door's line and its refusals, Ms. Snapshotini keeps her hands off a partner's copies, Ms.
+The Night Watchman knows the door's line and its refusals, Ms. Snapshotini deletes single snapshots of a partner's copies only on the user's tick and never renames or holds them, Ms.
 Dustdevil puts away what an ended partnership left, Ms. Protocolli reads the door's log. The security of the door:
 [HARDENING.md](../HARDENING.md).
 
@@ -661,7 +661,7 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   only; **an action on a sleeping pool refuses unless the request carries `wake`** (the page asks). The tour's «wake» switch
   *reads* the sleeping ones too («can wake them» — ZFS often answers from memory, a btrfs read spins the disk up); the answer's
   `slept` says per pool/disk whether it still sleeps (disks.ini after the read), one still asleep stays marked so. A partner's
-  copies are never a target, never deleted/renamed/held while the pair exists. Ids only in her scans' shape. **«dataset is
+  copies are never a target, never renamed or held while the pair exists; deleted only one at a time (below, «Partners»). Ids only in her scans' shape. **«dataset is
   busy»:** where a ZFS snapshot is mounted comes from `snapshotMountsEverywhere()` (lib/mounts.php: /proc/1, each running
   container's main process, then every other mount namespace in /proc — `SNAPSHOT_WALK_PIDS` pids at most, /proc only); one
   inside a container or another process's namespace is named before `zfs destroy` (`busy_in_container`, `busy_in_process` with
@@ -756,6 +756,20 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   (`watchmanSnapRecord()`), so a job killed halfway never makes him report `snap_gone`. A ZFS snapshot's path under `.zfs`
   is offered nowhere on her page (a look into it mounts it). `testSnapshotLanes`, `testSnapshotBulkJob`,
   `testWatchmanSnapIntent`, tests/snaplanes.js.
+  **Partners** (snapshot-lanes.php): a partner's copy here (its pair still there) goes one at a time and only with the
+  request's `partner_ok` (the dialog's tick «Delete it anyway»; without it `partner_copy`) — never the last snapshot of its
+  dataset (`partner_last`: a copy without one takes no transfer, the next comes whole and the emptied dataset is put
+  aside, which the Team Lead's «Let go…» doesn't take), never while a transfer of that unit runs or waits to go on
+  (`partner_transfer`: she takes the door's own locks without waiting — the unit's alone, the pair's shared — and asks for
+  a resume token, right before the destroy; the locks are held through it), never held, cloned or mounted (a mount is
+  never taken off by her); the newest goes too — the door puts the copy back to the one before at the next receive
+  (`doorHeadBack()`). Her state says `src.del` (ok | last) and `newest`. **The one a partner's next transfer builds on**
+  among Mr. Backupsy's is read from the engine's `state/partner-sent.json` for the partners and units settings.ini still
+  sends (`snapshotSharedRead()` — the partner is never asked, no pool touched): `src.shared` (the partners' names), a chip
+  and a line in its panel, never in bulk (it is his), deleted only with `partner_ok` (else `partner_base`); the dialog asks
+  `snapshot.base` first — one `zfs get guid <ds>#uso-partner-<id>` per partner on an awake pool — and says what follows:
+  the bookmark is that snapshot (the transfer goes on), it isn't (everything anew), or not checked (the pool sleeps).
+  `testSnapshotPartnerCopies`, tests/snaplanes.js, the click test's «snap partner».
 * **`backup` — Mr. Backupsy.** The engine through its interface only. A real backup asked within the minute of the last is
   queued for the next; a tour, dry run or setup never waits. **Setup:** a level per share/VM/app (off · local · local + partner
   · local + offsite · local + partner + offsite; partner levels only with a pair and a dataset of its own); an app's further

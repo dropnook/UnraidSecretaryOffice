@@ -2302,6 +2302,152 @@ async function snapAxis(browser) {
   return res;
 }
 
+// ------------------------------------------------------------------ a partner's copies and a partner's base (2026-12-14)
+// Ms. Snapshotini's page: a partner's copy goes one at a time — never a tick box, «Delete…» with its note and a tick that
+// arms the button, the request says partner_ok; the last one of a dataset offers no «Delete». The one of Mr. Backupsy's
+// a partner's next transfer builds on: its chip and its line, the dialog asks the agent what follows and says it.
+async function snapPartner(browser) {
+  const res = { route: 'snap partner', theme: 'both', width: 1440, tested: 0, skipped: 0, capped: 0, hidden: 0, sections: 0, fails: [], ms: 0 };
+  const t0 = Date.now();
+  const fail = (what) => res.fails.push(what);
+  const state = () => JSON.parse(fs.readFileSync(path.join(REPO, 'tests', 'ui', 'demo', 'snapshot-panel.json'), 'utf8'));
+  const list = state().zfs.snapshots;
+  const copy = list.find((s) => s.src && s.src.lane === 'partner' && s.src.del === 'ok' && !s.src.newest);
+  const newest = list.find((s) => s.src && s.src.lane === 'partner' && s.src.del === 'ok' && s.src.newest);
+  const last = list.find((s) => s.src && s.src.lane === 'partner' && s.src.del === 'last');
+  const base = list.find((s) => s.src && s.src.lane === 'backup' && (s.src.shared || []).length);
+  const h = await startHarness({ demo: true, alias: { snapshot: 'snapshot-panel' } });
+  let mark = true;
+  h.setPost('snapshot.base', () => ({ partners: [{ name: base.src.shared[0], bookmark: mark }] }));
+  h.setPost('snapshot.estimate', () => ({ bytes: 3000000, unknown: 0, failed: 0, asleep: 0 }));
+  h.setPost('snapshot.delete', (j) => {
+    const st = state();
+    st.zfs.snapshots = st.zfs.snapshots.filter((s) => !j.ids.includes(s.id));
+    return { deleted: j.ids, failures: [], state: st };
+  });
+  const said = (a) => h.posts.filter((x) => x.action === a).map((x) => x.data);
+  try {
+    if (!copy || !newest || !last || !base) throw new Error('the demo state has no partner copy that goes, no newest, no last one or no base');
+    for (const [theme, width] of [['dark', 1440], ['light', 375]]) {
+      const at = `${theme} ${width}`;
+      const ctx = await browser.newContext({ viewport: { width, height: 900 }, locale: 'en-US' });
+      await ctx.addInitScript((t) => { try { localStorage.setItem('office.theme', t); } catch (e) { /* none */ } }, theme);
+      const page = await ctx.newPage();
+      const errors = [];
+      page.on('pageerror', (e) => errors.push(`page error: ${String(e.message).slice(0, 160)}`));
+      page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text().slice(0, 160)); });
+      const open = async (s) => {
+        await page.goto('about:blank');             // a dialog left open goes with it
+        await page.goto(`${h.url}#/snapshot/snapshots`, { waitUntil: 'load' });
+        await page.waitForSelector('.row[data-id]', { timeout: 15000 });
+        await page.waitForTimeout(500);
+        const sel = `.row[data-id="${s.id}"]`;
+        // a partner's copies and Mr. Backupsy's are hidden until their switch is on
+        for (const text of ['Partner copies', "Mr. Backupsy's snapshots"]) {
+          if (await page.$(sel)) break;
+          await page.click(`label:has-text("${text}") input`, { timeout: 5000 });
+          await page.waitForTimeout(300);
+        }
+        await page.waitForSelector(sel, { timeout: 5000 });
+        if (!(await page.$(`${sel} .sp-panel`))) await page.click(`${sel} .row-name`);
+        await page.waitForSelector(`${sel} .sp-panel`, { timeout: 5000 });
+        return sel;
+      };
+      const panel = (sel) => page.evaluate((q) => {
+        const r = document.querySelector(q);
+        return { acts: [...r.querySelectorAll('.sp-panel-acts button')].map((b) => b.dataset.act).join(), text: r.querySelector('.sp-panel').textContent,
+          tick: r.querySelector('input[data-act="pick"]').disabled, chips: [...r.querySelectorAll('.row-meta .chip')].map((c) => c.textContent).join('|') };
+      }, sel);
+      const dialog = () => page.evaluate(() => ({ text: document.querySelector('#sso-dialog-body').textContent,
+        armed: !document.querySelector('#sso-dialog-foot button.danger').disabled, tick: !!document.querySelector('#sso-dialog-body .callout.warn input[type=checkbox]'),
+        wide: document.documentElement.scrollWidth > window.innerWidth + 1 }));
+
+      // ---- a partner's copy that goes: no tick box, «Delete» in its panel, the note, the tick arms the button
+      for (const s of [copy, newest]) {
+        h.posts.length = 0;
+        const sel = await open(s);
+        const p = await panel(sel);
+        res.tested++;
+        if (p.acts !== 'delete' || !p.tick) fail(`${at}: a partner's copy that goes doesn't offer exactly «Delete», or it can be ticked (${JSON.stringify(p)})`);
+        if (!p.text.includes("A partner's copy — not renamed or held here")) fail(`${at}: its panel doesn't say whose it is (${p.text.slice(0, 200)})`);
+        await page.click(`${sel} .sp-panel [data-act="delete"]`);
+        await page.waitForSelector('#sso-dialog-body .callout.warn input[type=checkbox]', { timeout: 5000 });
+        let d = await dialog();
+        res.tested++;
+        if (d.armed) fail(`${at}: «Delete» is armed before the tick`);
+        if (!d.text.includes(`A copy of partner ${s.partner.name}. This state is then gone from its copy here, for good.`)) fail(`${at}: the dialog doesn't say what goes (${d.text.slice(0, 300)})`);
+        if (d.text.includes('It is the newest') !== (s === newest)) fail(`${at}: «it is the newest» said for the wrong one (${s.name})`);
+        if (d.text.includes('The files in the running system')) fail(`${at}: the dialog speaks of a running system's files for a partner's copy`);
+        if (d.wide) fail(`${at}: the page scrolls sideways under the dialog`);
+        await page.click('#sso-dialog-body .callout.warn input[type=checkbox]');
+        d = await dialog();
+        if (!d.armed) fail(`${at}: the tick doesn't arm «Delete»`);
+        await page.click('#sso-dialog-foot button.danger');
+        await page.waitForTimeout(500);
+        const sent = said('snapshot.delete');
+        res.tested++;
+        if (sent.length !== 1 || JSON.stringify(sent[0].ids) !== JSON.stringify([s.id]) || sent[0].partner_ok !== true || sent[0].seen[s.id] !== s.guid || sent[0].unmount !== false) {
+          fail(`${at}: not exactly this one with partner_ok and its guid was asked to go (${JSON.stringify(sent)})`);
+        }
+        if (await page.$(sel)) fail(`${at}: the deleted copy is still listed`);
+      }
+      // ---- the last one of its dataset: no «Delete», the panel says why, no tick box
+      {
+        const sel = await open(last);
+        const p = await panel(sel);
+        res.tested++;
+        if (p.acts !== '' || !p.tick || !p.text.includes(`The last snapshot of this copy of partner ${last.partner.name} — it stays`)) fail(`${at}: the last one of a partner's copy is offered or not explained (${JSON.stringify(p)})`);
+      }
+      // ---- the one a partner builds on: chip, line, the dialog asks and says what follows — with and without the bookmark
+      for (const m of [true, false, null]) {
+        mark = m;
+        h.posts.length = 0;
+        const sel = await open(base);
+        const p = await panel(sel);
+        res.tested++;
+        if (!p.chips.includes("partner's base") || !p.text.includes(`The next transfer to ${base.src.shared[0]} builds on this one`) || !p.tick || !p.acts.split(',').includes('delete')) {
+          fail(`${at}: the one a partner builds on isn't marked, can be ticked or has no «Delete» (${JSON.stringify(p)})`);
+        }
+        await page.click(`${sel} .sp-panel [data-act="delete"]`);
+        await page.waitForSelector('#sso-dialog-foot button.danger', { timeout: 5000 });
+        await page.waitForTimeout(300);
+        const d = await dialog();
+        const want = m === true ? 'A ZFS bookmark of it stays: the transfer goes on without it.' : m === false ? 'Without it the next transfer sends everything anew.' : "Whether it goes on without it wasn't checked right now.";
+        res.tested++;
+        if (!d.text.includes(`The next transfer to ${base.src.shared[0]} builds on this snapshot. ${want}`)) fail(`${at}: bookmark ${m}: the dialog doesn't say what follows (${d.text.slice(0, 400)})`);
+        if (d.tick || !d.armed) fail(`${at}: the one a partner builds on needs no tick — the note and «Delete» (${JSON.stringify(d)})`);
+        if (JSON.stringify(said('snapshot.base').map((x) => [x.id, x.seen])) !== JSON.stringify([[base.id, { [base.id]: base.guid }]])) fail(`${at}: what follows wasn't asked of exactly this snapshot (${JSON.stringify(said('snapshot.base'))})`);
+        if (m === true) {
+          await page.click('#sso-dialog-foot button.danger');
+          await page.waitForTimeout(500);
+          const sent = said('snapshot.delete');
+          if (sent.length !== 1 || JSON.stringify(sent[0].ids) !== JSON.stringify([base.id]) || sent[0].partner_ok !== true) fail(`${at}: the base wasn't asked to go alone with partner_ok (${JSON.stringify(sent)})`);
+        }
+      }
+      // ---- one of her own says nothing of partners
+      {
+        h.posts.length = 0;
+        const own = list.find((s) => s.src && s.src.by === 'made' && !s.mounts.length && s.ds.includes('/'));
+        const sel = await open(own);
+        await page.click(`${sel} .sp-panel [data-act="delete"]`);
+        await page.waitForSelector('#sso-dialog-foot button.danger', { timeout: 5000 });
+        await page.click('#sso-dialog-foot button.danger');
+        await page.waitForTimeout(400);
+        const sent = said('snapshot.delete');
+        res.tested++;
+        if (sent.length !== 1 || 'partner_ok' in sent[0] || said('snapshot.base').length) fail(`${at}: one of her own is sent with partner_ok or asks for a base (${JSON.stringify(sent)})`);
+      }
+      if (errors.length) fail(`${at}: ${errors.join(' · ')}`);
+      await ctx.close();
+    }
+  } catch (e) {
+    fail(String(e.message || e).split('\n')[0].slice(0, 200));
+  }
+  await h.close();
+  res.ms = Date.now() - t0;
+  return res;
+}
+
 // ------------------------------------------------------------------ single files out of a ZFS snapshot (2026-12-13)
 // Ms. Snapshotini's panel → Mr. Restori's browser on exactly that snapshot: he asks before he looks; every folder and the
 // pick carry the snapshot's name and guid (and a root dataset's plain folder, asked for first). He isn't hired: to the Team
@@ -2823,6 +2969,7 @@ if (!opt.states && (!opt.only || routes.includes('snapshot'))) results.push(awai
 if (!opt.states && (!opt.only || routes.includes('snapshot'))) results.push(await snapPanel(browser));
 if (!opt.states && (!opt.only || routes.includes('snapshot'))) results.push(await snapAxis(browser));
 if (!opt.states && (!opt.only || routes.includes('snapshot'))) results.push(await snapFiles(browser));
+if (!opt.states && (!opt.only || routes.includes('snapshot'))) results.push(await snapPartner(browser));
 if (!opt.states && (!opt.only || routes.includes('fanboy'))) results.push(await reportDesk(browser));
 if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await staleJob(browser));
 if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await keptFilter(browser));
@@ -2835,7 +2982,7 @@ await harness.close();
 // UC_FORCE_FAIL=<route>: one page of that route (the first in the table's order) gets a failure of its own - how
 // tools/release.sh shows its retry of a red page (USO_RELEASE_FLAKY there). Never set in a real run.
 const ONLY_OF = { 'cleanup map': 'cleanup/where', 'dialog stack': 'jack/setup', 'jack structure': 'jack', 'jack gdb flash': 'jack/setup', 'first start': 'caretaker',
-  'USO network card': 'caretaker', 'pair address': 'caretaker', 'partner streams': 'backup', 'busy mark': 'snapshot', 'snap panel': 'snapshot', 'snap axis': 'snapshot', 'snap files': 'snapshot', 'report desk': 'fanboy' };
+  'USO network card': 'caretaker', 'pair address': 'caretaker', 'partner streams': 'backup', 'busy mark': 'snapshot', 'snap panel': 'snapshot', 'snap axis': 'snapshot', 'snap files': 'snapshot', 'snap partner': 'snapshot', 'report desk': 'fanboy' };
 // the --only route that runs a result's page again (a route walk, a special check: its desk's route)
 const onlyOf = (r) => ONLY_OF[r.route] || (r.route.endsWith(' routes') ? r.route.slice(0, -' routes'.length) : r.route);
 

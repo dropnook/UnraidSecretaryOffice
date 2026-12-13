@@ -175,7 +175,8 @@ only through shared libraries (`backupProtection()`, `finding()`, `partnerlook.p
 `poollevel.php`) and links (`#/<desk>`) — each must work on its own. The hardest rules:
 
 * **`snapshot` Ms. Snapshotini:** retention touches only her plans' `uso-plan-…`, never the engine's; an action on a sleeping
-  pool refuses without `wake`; a partner's copies are never a target.
+  pool refuses without `wake`; a partner's copies are never a target, never renamed or held — deleted only one at a time
+  with the page's tick (`partner_ok`), never the last of a dataset, never during a transfer of that unit.
 * **`backup` Mr. Backupsy:** the engine through its interface only; setup levels per share/VM/app; no place → the setup
   is that one step; **the office never makes the share** but UnraidSecretaryOffice on its button; Apply sends only what was
   chosen; never starts Kopia.
@@ -195,6 +196,7 @@ only through shared libraries (`backupProtection()`, `finding()`, `partnerlook.p
 * **Partner offices:** only `uso-partner:`/`uso-ticket:` lines in authorized_keys are touched; the door receives with
   `zfs recv -s -u`, never `-F`; several units of a pair at once, never one unit twice; nothing destroyed — the one exception is the
   Team Lead's confirmed «Let go…» of the door's own earlier copies (`<unit>.old-<stamp>`, name and ZFS shape checked; HARDENING.md).
+  The user's own «Delete…» of single snapshots of a copy is Ms. Snapshotini's (above).
   An incremental stream builds on the receiver's newest snapshot only (engine `pu_send`; the door: `base_not_newest`); a copy
   whose newest was deleted here is put back to the newest it has (`doorHeadBack()`: read-only copies only, never `-r`/`-R`).
 * **USO network** (the office's own Tailscale node, agent/lib/usonet.php, scripts/usonet.sh): only the network underneath —

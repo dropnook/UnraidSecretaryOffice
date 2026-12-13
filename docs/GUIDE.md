@@ -239,7 +239,8 @@ Two Unraid servers with the office — yours and a friend's or family member's �
 - The level **local + partner** per share and VM in Mr. Backupsy's setup says what goes.
 - With every backup, their ZFS snapshots go to the partner through SSH. After the first time, only what changed.
 - Over a slow path several shares go at once, but only while that makes the copy faster.
-- The partner's door takes them up to the quota and keeps them by its own retention. You can't delete them there.
+- The partner's door takes them up to the quota and keeps them by its own retention. You can't delete them there;
+  the partner can, one at a time on Ms. Snapshotini's page.
 - What really arrived shows as «+ partner» on Mr. Backupsy's page.
 - Only ZFS datasets of their own travel. ZFS only, on both sides.
 - The partner can read the copies. Kopia to the partner's server is the encrypted way.
@@ -353,6 +354,9 @@ Every ZFS, btrfs and VM snapshot on the server, in one place.
   the background — you may close the page. Mr. Backupsy's go one at a time, never his newest and never while a backup
   runs; she doesn't rename or hold them. Other tools' (Sanoid, Syncoid …) and unknown ones go one at a time and keep
   their names.
+- A partner office's copies she doesn't rename or hold. She deletes one at a time after you tick it, never the last
+  one of a copy and never while a transfer for it runs. The snapshot a partner's next transfer builds on is marked;
+  before it goes she says whether the transfer goes on without it.
 - Click a snapshot to unfold it: whose it is, when its schedule removes it, what it contains — and which datasets or
   subvolumes inside aren't in it — with room for a note of your own.
 - Before a ZFS rename she unmounts its snapshot mounts. If something still holds one, she says what and leaves the

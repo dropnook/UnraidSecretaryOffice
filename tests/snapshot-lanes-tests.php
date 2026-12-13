@@ -53,6 +53,7 @@ if ($a[0] === "list") {
     foreach ($rows as $r) { [$n, $g, $c] = explode("\t", $r); echo "$n\t$g\t$c\t10\t400\t5\t0\t-\n"; }
     exit(0);
 }
+if ($a[0] === "get") { echo is_file("$d/get.txt") ? file_get_contents("$d/get.txt") : "-\n"; exit(0); }      // one value, as the test says (a token, a guid)
 if ($a[0] === "destroy") {
     [$ds, $list] = explode("@", $a[1], 2);
     $names = explode(",", $list);
