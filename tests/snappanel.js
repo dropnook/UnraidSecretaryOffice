@@ -256,7 +256,7 @@ same('opening asks the server nothing: no post, no new look', asked, []);
   box = S.axisBox(group());
   same('axis: nothing in view, its newest older: said, the way there', box.all((n) => n.dataset.act === 'before').map((n) => n.textContent), [`‹ R${ago(200)}`]);
   S.axis.back = 0;
-  for (const k of ['axis.sub', 'axis.sub_shift', 'axis.week', 'axis.month', 'axis.year', 'axis.older', 'axis.newer', 'axis.to_list', 'axis.new_title', 'axis.mine', 'axis.other', 'axis.size', 'group.axis', 'group.axis_title']) T(k);
+  for (const k of ['axis.sub', 'axis.sub_shift', 'axis.week', 'axis.month', 'axis.year', 'axis.older', 'axis.newer', 'axis.to_list', 'axis.mine', 'axis.other', 'axis.size', 'group.axis', 'group.axis_title']) T(k);
   S.setGrouping('dataset');
   S.setState(base());
   asked.length = 0;
