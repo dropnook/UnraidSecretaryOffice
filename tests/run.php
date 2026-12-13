@@ -83258,6 +83258,7 @@ function testsRunOne(string $t): void
         check("$t: ended by an uncaught " . get_class($e) . ': ' . $e->getMessage() . ' (' . $e->getFile() . ':' . $e->getLine() . ')', false);
     } finally {
         testsTmpGone();         // its temp folders, whatever happened
+        $GLOBALS['drillPulse'] = null;      // a drill job ends with its process, here it doesn't: never a beat into a folder that is gone
     }
     $GLOBALS['testsTimes'][$t] = (hrtime(true) - $GLOBALS['testsStart']) / 1e9;
     $GLOBALS['testsChecks'][$t] = [$GLOBALS['results']['pass'] - $pass, count($GLOBALS['results']['fail']) - $fail];
