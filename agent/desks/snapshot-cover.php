@@ -199,7 +199,7 @@ function snapshotCoverMay(array $share, string $place, bool $array): bool
  * when its answer is older than SNAPSHOT_COVER_EVERY (or from a later time: the clock was set back).
  *
  * What a kept answer doesn't cover goes with it, while there is any:
- *   unasked  shares Unraid didn't list at that look
+ *   unasked  shares Unraid didn't list at that look and whose settings let them write there
  *   since    shares not there at that look that may have come since: the place sleeps, its counter isn't the one of the
  *            look any more (or is missing), and Unraid's settings let the share write there — stays until the next look
  *   fresh    shares that came since she knows the place: the time of the last look before (a snapshot from then or
@@ -237,6 +237,7 @@ function snapshotCoverLook(array $places, array $shares, ?array $old, array $asl
         $wasSets = is_string($was['sets'] ?? null) ? $was['sets'] : '';
         $wasWrites = is_int($was['writes'] ?? null) ? $was['writes'] : null;
         $unasked = $wasShares === null ? [] : array_values(array_diff($names, array_diff($knew, $strings($was['unasked'] ?? null))));
+        $unasked = array_values(array_filter($unasked, fn ($n) => in_array($n, $strings($was['unasked'] ?? null), true) || snapshotCoverMay($shares[$n], $place, $p['array'])));
         $since = $wasShares === null ? [] : $strings($was['since'] ?? null);
         $fresh = $wasShares === null || !is_array($was['fresh'] ?? null) ? [] : array_filter($was['fresh'], 'is_int');
         $asleepNow = empty($p['away']) && baseAsleep($place, $asleep);

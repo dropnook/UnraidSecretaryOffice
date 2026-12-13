@@ -450,6 +450,10 @@ function testSnapshotCoverKept(): void
         $c2 = $scan($disks('130', false), ['films' => $share(), 'old' => $share()], $c, $t0 + 1300);
         same('kept 1: … the disk awake again: a light look inside the half hour asks and finds it', ['part', null, ['cache', 'disk1'], 1],
             [$row($c2)['state'], $row($c2)['gap'], array_column($row($c2)['places'], 'place'), $c2['far']]);
+        $there = ['/mnt/cache/films'];
+        $c = $scan($disks('130'), ['films' => $share('only'), 'old' => $share()], $first, $t0 + 600);
+        same('kept 1: a new share that may not write to the sleeping disk (pool only) has its ✓ at once, and in the next scan', [['yes', null, [], []], ['yes', null, [], []]],
+            [$brief($c), $brief($scan($disks('140'), ['films' => $share('only'), 'old' => $share()], $c, $t0 + 1200))]);
         $there = ['/mnt/disk1/neu'];
         same('kept 1: a new share only on the sleeping disk — not known, never «found nowhere»', ['unknown', null, ['disk1'], []], $brief($scan($disks('130'), ['neu' => $share(), 'old' => $share()], $first, $t0 + 600), 'neu'));
         $c = $scan($disks(), ['old' => $share()], $scan($disks(down: false), ['films' => $share(), 'old' => $share()], null, $t0, true), $t0 + 60);
