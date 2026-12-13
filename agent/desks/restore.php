@@ -56,6 +56,7 @@ const RS_DU_PARALLEL  = 2;
 // a share's parts and moments (several pools or disks, snapshots taken on all at once — or only on some)
 const RS_SHARES_INI   = '/var/local/emhttp/shares.ini';   // emhttp's shares: which exist, exclusive or not
 const RS_DISKS_INI    = '/var/local/emhttp/disks.ini';    // free space per pool and disk, read without touching a disk
+const RS_SAME_RUN     = 60;          // seconds between two datasets' snapshots of one run (one command each): the same moment
 const RS_MOMENTS_MAX  = 80;          // moments offered for one folder or share
 const RS_HOLDS_CHECK  = 24;          // moments looked into (does it hold the folder?) — each look mounts a ZFS snapshot
 const RS_HOLDS_KEEP   = 50000;       // answers of rsHoldsIn() remembered in holds.json at most (snapshot@path => holds it)
@@ -4918,14 +4919,15 @@ function rsStep(array &$j, int $i): array
         rsSnapReadRelease('job');
         return rsFail('gone', ['path' => $gone]);
     }
-    // a snapshot named by the user (`guids`): mounted now, so it can't be destroyed and made anew any more — still the same one?
+    // the snapshots named by the plan (`guids`): mounted now — that very one, not another dataset's on the same mountpoint —,
+    // so it can't be destroyed and made anew any more: still the same one?
     foreach ((array) ($planned['guids'] ?? []) as $snapshot => $guid) {
         try {
             $is = rsNamedLook((string) $snapshot)['guid'] ?? null;
         } catch (Problem) {
             $is = null;
         }
-        if ($is !== $guid) {
+        if ($is !== $guid || !isset(rsSnapReadMine()[$snapshot]['tags']['job'])) {
             $j['steps'][$i] = $planned;
             rsSnapReadRelease('job');
             return rsFail('snapshot_other', ['snapshot' => (string) $snapshot]);

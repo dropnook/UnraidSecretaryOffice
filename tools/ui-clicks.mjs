@@ -2141,7 +2141,7 @@ async function snapFiles(browser) {
     const m = { id: `name:${name}`, name, time: 1797000000, ours: false, kopia: false, aside: null, partner: null, bases: ['cache'] };
     const entry = (n, type) => ({ name: n, type, bytes: type === 'f' ? 1234 : null, time: 1796000000, link: null, bases: ['cache'] });
     return { from: 'local', root: `/mnt/user/${j.share || j.zsnap.split('@')[0].split('/')[1]}`, share: 'x', owner: { kind: 'share', name: 'x' }, rel: j.rel, q: '', moments: [m], snap: m.id, moment: m, asleep: [], woken: [],
-      failed: [], at_partner: [], pulled: 0, here: true, link: false, entries: j.rel ? [entry('bill.pdf', 'f')] : [entry('2026', 'd')], total: 1, offset: 0, more: 0, cut: false, left: [] };
+      failed: [], at_partner: [], pulled: 0, here: j.rel !== 'inner', link: false, own_dataset: j.rel === 'inner' ? 'x/inner' : null, entries: j.rel ? [entry('bill.pdf', 'f')] : [entry('2026', 'd'), entry('inner', 'd')], total: 1, offset: 0, more: 0, cut: false, left: [] };
   });
   const said = (a) => h.posts.filter((x) => x.action === a).map((x) => x.data);
   try {
@@ -2180,6 +2180,14 @@ async function snapFiles(browser) {
         await page.click('#sso-dialog-body button');
         await page.waitForSelector('.rs-fb-row', { timeout: 5000 });
         const line = await page.textContent('.rs-fb-named');
+        // a dataset of its own inside: said where its files would be listed, the way back stays
+        await page.click('.rs-fb-row:nth-of-type(2) .row-name a');
+        await page.waitForSelector('.rs-fb-list-wrap .callout', { timeout: 5000 });
+        res.tested++;
+        const own = await page.textContent('.rs-fb-list-wrap');
+        if (!own.includes('x/inner is a dataset of its own')) fail(`${at}: a dataset inside isn't called one (${own})`);
+        await page.click('.rs-fb-crumbs a');
+        await page.waitForSelector('.rs-fb-row', { timeout: 5000 });
         await page.click('.rs-fb-row .row-name a');
         await page.waitForSelector('.rs-fb-row input', { timeout: 5000 });
         await page.waitForFunction(() => /bill/.test(document.querySelector('.rs-fb-row').textContent), null, { timeout: 5000 });
@@ -2190,7 +2198,7 @@ async function snapFiles(browser) {
         const asked = [...said('restore.browse'), ...said('restore.preview')];
         res.tested++;
         if (!line.includes(`${s.ds}@${s.name}`)) fail(`${at}: his browser doesn't name the snapshot (${line})`);
-        if (asked.length !== 3 || asked.some((j) => JSON.stringify(which(j)) !== JSON.stringify([`${s.ds}@${s.name}`, share, s.guid, undefined])) || JSON.stringify(asked[2].items) !== '["2026/bill.pdf"]') {
+        if (asked.length !== 5 || asked.some((j) => JSON.stringify(which(j)) !== JSON.stringify([`${s.ds}@${s.name}`, share, s.guid, undefined])) || JSON.stringify(asked[4].items) !== '["2026/bill.pdf"]') {
           fail(`${at}: not every folder and the pick are asked of exactly ${s.id} (${JSON.stringify(asked)})`);
         }
         if (await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)) fail(`${at}: the page scrolls sideways under his browser`);

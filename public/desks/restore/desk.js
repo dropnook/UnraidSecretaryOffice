@@ -3488,6 +3488,7 @@ async function browseDialog(from, title) {
 
   function list(wrap, j, crumb) {
     if (j.link) { wrap.appendChild(el('p', 'callout warn', T('fb.link_dir'))); return; }
+    if (j.own_dataset) { wrap.appendChild(el('p', 'callout warn', T('errors.restore_browse_own_dataset', { share: j.own_dataset }))); return; }
     if (!j.here) { wrap.appendChild(el('p', 'empty', T(named ? 'fb.not_here_named' : 'fb.not_here'))); return; }
     if (!(j.entries || []).length) { wrap.appendChild(el('p', 'empty', q ? T('fb.empty_search', { q }) : T('fb.empty'))); return; }
     const sub = (e) => (rel ? `${rel}/${e.name}` : e.name);
@@ -3599,7 +3600,7 @@ function pickOptions(box, plan, ask, change, sleepers) {
   } else box.appendChild(el('p', 'role', T('rd.way_folder_only')));
   if ((o.items || []).length) {
     // a partner's kept copy goes only into the restore folder: whether something is «there» here says nothing
-    box.appendChild(listBlock(T('rd.picked'), o.items.map((i) => `${i.rel}${i.kind === 'dir' ? '/' : ''}`
+    box.appendChild(listBlock(T('rd.picked'), o.items.map((i) => `${i.rel}${i.kind === 'dir' ? '/' : ''}${i.time ? ` (${date(i.time)})` : ''}`
       // … nor is it known while a part of the share sleeps
       + (o.partner || (i.found && i.there === null) ? '' : ` — ${T(!i.found ? 'rd.item_not_in' : i.there ? 'rd.item_there' : 'rd.item_not_there')}`))));
   }

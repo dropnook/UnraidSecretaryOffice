@@ -40,12 +40,12 @@ function restoreEntryServer(string $tmp): void
     @mkdir("$tmp/data", 0700, true);
     $known = '';
     for ($i = 1; $i <= 300; $i++) {
-        $known .= sprintf("cache/docs@s%03d\t%d\t%d\n", $i, 7000 + $i, 1790000000 + $i * 3600);
+        $known .= sprintf("cache/docs@s%03d\t%d\t%d\t%d\n", $i, 7000 + $i, 1790000000 + $i * 3600, 100 + $i);
     }
     for ($i = 1; $i <= 130; $i++) {
-        $known .= sprintf("cache@p%03d\t%d\t%d\n", $i, 9000 + $i, 1790000000 + $i * 3600);
+        $known .= sprintf("cache@p%03d\t%d\t%d\t%d\n", $i, 9000 + $i, 1790000000 + $i * 3600, 100 + $i);
     }
-    file_put_contents("$tmp/zfs", $known . "cache/docs/inner@s001\t8001\t1790003600\nsleepy/arch@a\t5001\t1790000000\n");
+    file_put_contents("$tmp/zfs", $known . "cache/docs/inner@s001\t8001\t1790003600\t101\nsleepy/arch@a\t5001\t1790000000\t7\n");
     foreach (['cache_docs_s001' => 'the oldest', 'cache_docs_s240' => 'the 61st', 'cache_docs_s300' => 'the newest'] as $snap => $text) {
         $put("$tmp/src/$snap/2026/bill.pdf", $text);
         @mkdir("$tmp/src/$snap/inner", 0755, true);                // a dataset inside: only its empty folder
@@ -120,7 +120,7 @@ function withRestoreEntry(string $name, callable $test): void
 function testRestoreEntryBrowse(): void
 {
     withRestoreEntry('rs-entry', function (string $tmp, callable $calls, callable $left, callable $key): void {
-        $list = 'zfs list -Hp -t snapshot -o name,guid,creation ';
+        $list = 'zfs list -Hp -t snapshot -o name,guid,creation,createtxg ';
         $names = fn (array $b): array => array_column($b['entries'], 'name');
         // ---- by its name: no cap, no round over the others, one mount per request, only its own place
         $all = array_column(rsBrowse(['path' => '/mnt/user/docs', 'snap' => 'name:s001'])['moments'], 'id');
@@ -138,7 +138,7 @@ function testRestoreEntryBrowse(): void
         same('entry: a folder it doesn\'t hold — said so; a link out of it never followed', [[false, false], [false, true], []], [[$b['here'], $b['link']], [$o['here'], $o['link']], $left()]);
         $calls();
         $b = rsBrowse(['zsnap' => 'cache/docs@s001', 'rel' => 'inner']);
-        same('entry: a dataset inside — its own snapshot of the same name, that one alone', [['x.txt'], [$list . 'cache/docs@s001', 'mount cache/docs/inner@s001', 'umount']], [$names($b), $calls()]);
+        same('entry: a dataset inside — its own snapshot of the same name, that one alone', [['x.txt'], [$list . 'cache/docs@s001', $list . 'cache/docs/inner@s001', 'mount cache/docs/inner@s001', 'umount']], [$names($b), $calls()]);
 
         // ---- a plain folder of a root dataset
         $b = rsBrowse(['zsnap' => 'cache@p001', 'share' => 'Musik', 'guid' => '9001']);
@@ -233,6 +233,148 @@ function testRestoreEntryPick(): void
         $r = $run();
         clearstatcache();
         same('entry: … and copied', ['ok', 'old inner'], [$r['state'], (string) @file_get_contents(($p['steps'][0]['to'] ?? '') . '/x.txt')]);
+    });
+}
+
+/**
+ * A dataset mounted inside the one a moment is of (the review of round 4): its snapshot of the same name is that moment only
+ * when it was taken with it — F1; none of that moment: the folder as it lay in the snapshot itself — F2; a pool asleep is
+ * never asked, also that of a dataset mounted inside another pool — F3; two datasets on one mountpoint.
+ */
+function testRestoreEntryInner(): void
+{
+    withRestoreEntry('rs-inner', function (string $tmp, callable $calls, callable $left, callable $key): void {
+        $mnt = "$tmp/mnt";
+        $known = (string) file_get_contents("$tmp/zfs");
+        $inner = fn (string $line) => file_put_contents("$tmp/zfs", str_replace("cache/docs/inner@s001\t8001\t1790003600\t101\n", $line, $known));
+        $ask = ['zsnap' => 'cache/docs@s001', 'guid' => '7001'];
+        $pick = ['kind' => 'pick', 'items' => ['inner/x.txt'], 'mode' => 'folder'] + $ask;
+        $usual = ['path' => '/mnt/user/docs', 'snap' => 'name:s001'];
+        $names = fn (array $b): array => array_column($b['entries'], 'name');
+        $GLOBALS['rs']['ctx']['snaps']['cache/docs'] = [['name' => 's001', 'time' => 1790003600]];
+        $GLOBALS['rs']['ctx']['snaps']['cache/docs/inner'] = [['name' => 's001', 'time' => 1790003600]];
+
+        // ---- taken with it, by one command or one after the other: the same moment, its own time, its guid in the step
+        foreach (['one command (the same txg), its time an hour on' => ["1790007200\t101", 1790007200], 'one after the other, 60 s' => ["1790003660\t140", 1790003660]] as $how => [$at, $time]) {
+            $inner("cache/docs/inner@s001\t8001\t$at\n");
+            $b = rsBrowse(['rel' => 'inner'] + $ask);
+            same("inner: $how — its files, its own time", [['x.txt'], $time, $time, null], [$names($b), $b['moment']['time'], $b['moments'][0]['time'], $b['own_dataset']]);
+            $p = rsPlan($pick);
+            same("inner: $how — its own guid in the step, its own time in the preview", [[], ['cache/docs/inner@s001' => '8001'], $time], [$p['blockers'], $p['steps'][0]['guids'] ?? null, $p['moment']['time']]);
+            $b = rsBrowse(['rel' => 'inner'] + $usual);
+            same("inner, his usual browser: $how — its files, its own time", [['x.txt'], $time, null], [$names($b), $b['moment']['time'], $b['own_dataset']]);
+            $p = rsPlan(['kind' => 'pick', 'items' => ['inner/x.txt'], 'mode' => 'folder', 'wake' => true] + $usual);
+            same("inner, his usual browser: $how — its guid in the step", [[], ['cache/docs/inner@s001' => '8001']], [$p['blockers'], $p['steps'][0]['guids'] ?? null]);
+        }
+        $p = rsPlan(['items' => ['2026/bill.pdf', 'inner/x.txt']] + $pick);
+        same('inner: picked together with a file beside it — each its own guid, the other time said at its line', [['7001', '8001'], 1790003600, [null, 1790003660]],
+            [array_map(fn ($s) => array_values($s['guids'] ?? [])[0] ?? null, $p['steps']), $p['moment']['time'], array_map(fn ($i) => $i['time'] ?? null, $p['options']['items'])]);
+
+        // ---- the engine's own run: known by its stamp, however long it took from one pool to the next
+        $run = 'uso-backup-20260920-0100';
+        file_put_contents("$tmp/zfs", "cache/docs@$run\t7900\t1789858800\t60\ncache/docs/inner@$run\t8900\t1789859400\t90\n", FILE_APPEND);
+        mkdir("$tmp/src/cache_docs_inner_$run", 0755, true);
+        file_put_contents("$tmp/src/cache_docs_inner_$run/x.txt", 'run');
+        $b = rsBrowse(['zsnap' => "cache/docs@$run", 'rel' => 'inner']);
+        same("inner: the engine's run, ten minutes on — by its stamp the same", [['x.txt'], 1789859400], [$names($b), $b['moment']['time']]);
+
+        // ---- the same name, another moment: never shown as this one
+        $inner("cache/docs/inner@s001\t8001\t1790003661\t140\n");
+        $calls();
+        $b = rsBrowse(['rel' => 'inner'] + $ask);
+        same('inner: the same name 61 s later, an empty folder in the snapshot itself — a dataset of its own, nothing of it shown', [false, [], 'docs/inner', ['mount cache/docs@s001']],
+            [$b['here'], $names($b), $b['own_dataset'], array_values(preg_grep('/^mount/', $calls()))]);
+        same('inner: … a pick of it refused, said once', [[['key' => 'restore_browse_own_dataset', 'params' => ['share' => 'docs/inner']]], []], (function () use ($pick): array {
+            $p = rsPlan(['items' => ['inner/x.txt', 'inner/y.txt']] + $pick);
+            return [$p['blockers'], $p['steps']];
+        })());
+        $b = rsBrowse(['rel' => 'inner'] + $usual);
+        same('inner, his usual browser: another moment under the name — the same', [false, [], 'docs/inner'], [$b['here'], $names($b), $b['own_dataset']]);
+        $p = rsPlan(['kind' => 'pick', 'items' => ['inner/x.txt'], 'mode' => 'folder', 'wake' => true] + $usual);
+        same('inner, his usual browser: … a pick of it refused', [['restore_browse_own_dataset'], []], [array_column($p['blockers'], 'key'), $p['steps']]);
+
+        // ---- no snapshot of that moment: the folder as it lay in the snapshot itself
+        $inner('');
+        same('inner: none of that name, an empty folder — a dataset of its own, not «not in it»', 'docs/inner', rsBrowse(['rel' => 'inner'] + $ask)['own_dataset']);
+        mkdir("$tmp/src/cache_docs_s001/inner/sub", 0755, true);
+        file_put_contents("$tmp/src/cache_docs_s001/inner/plain.txt", 'as it lay there');
+        $b = rsBrowse(['rel' => 'inner'] + $ask);
+        same('inner: a plain folder then, a dataset since — its files out of the snapshot itself', [['sub', 'plain.txt'], null, 1790003600], [$names($b), $b['own_dataset'], $b['moment']['time']]);
+        $p = rsPlan(['items' => ['inner/plain.txt']] + $pick);
+        same('inner: … and picked from it, by its guid', [[], ['cache/docs@s001' => '7001'], ["$mnt/cache/docs/.zfs/snapshot/s001/inner/plain.txt"]], [$p['blockers'], $p['steps'][0]['guids'] ?? null, $p['steps'][0]['sources'] ?? null]);
+        $inner("cache/docs/inner@s001\t8001\t1790090000\t900\n");
+        same('inner: … the same with a later snapshot of that name on the new dataset', ['sub', 'plain.txt'], $names(rsBrowse(['rel' => 'inner'] + $ask)));
+        hardeningRm("$tmp/src/cache_docs_s001/inner");
+        $b = rsBrowse(['rel' => 'inner'] + $ask);
+        same('inner: not there at all then — not in this snapshot', [false, null], [$b['here'], $b['own_dataset']]);
+        mkdir("$tmp/src/cache_docs_s001/inner", 0755, true);
+        $inner("cache/docs/inner@s001\t8001\t1790003600\t101\n");
+
+        // ---- his usual browser: a dataset inside ticked whole is refused as ever
+        $p = rsPlan(['kind' => 'pick', 'items' => ['inner'], 'mode' => 'folder', 'wake' => true] + $usual);
+        same('inner, his usual browser: ticked whole — refused as before', [['restore_browse_link'], false, []], [array_column($p['blockers'], 'key'), $p['options']['items'][0]['found'], $p['steps']]);
+
+        // ---- a dataset of a pool asleep, mounted inside an awake one: that pool named, never asked; woken on the click
+        mkdir("$mnt/cache/docs/far", 0755, true);
+        file_put_contents("$tmp/mounts", "sleepy/far $mnt/cache/docs/far zfs rw 0 0\n", FILE_APPEND);
+        file_put_contents("$tmp/zfs", "sleepy/far@s001\t5002\t1790003600\t55\n", FILE_APPEND);
+        mkdir("$tmp/src/sleepy_far_s001", 0755, true);
+        file_put_contents("$tmp/src/sleepy_far_s001/f.txt", 'far');
+        $calls();
+        foreach (['named itself' => ['zsnap' => 'sleepy/far@s001'], 'inside the one named' => ['rel' => 'far'] + $ask] as $how => $r) {
+            $GLOBALS['rs']['ctx']['asleep']['sleepy'] = true;
+            $b = rsBrowse($r);
+            same("inner: a sleeping pool's dataset inside an awake pool, $how — its pool named, nothing asked", [['sleepy'], null, []], [$b['asleep'], $b['moment'], $calls()]);
+            $b = rsBrowse($r + ['wake' => true]);
+            same("inner: … $how, woken on the click", [['sleepy'], [], ['f.txt']], [$b['woken'], $b['asleep'], $names($b)]);
+            $calls();
+        }
+
+        // ---- two datasets on one mountpoint: the one mounted is the one named, or nothing
+        file_put_contents("$tmp/mounts", "cache/over $mnt/cache/docs zfs rw 0 0\n", FILE_APPEND);
+        file_put_contents("$tmp/zfs", "cache/over@s001\t6001\t1790003600\t101\n", FILE_APPEND);
+        $calls();
+        same('inner: two datasets on one mountpoint — refused, neither read', ['restore_browse_not_share', 'restore_browse_not_share', []],
+            [$key(fn () => rsBrowse(['zsnap' => 'cache/over@s001'])), $key(fn () => rsBrowse($ask)), array_values(preg_grep('/^mount/', $calls()))]);
+        same('inner: nothing left mounted', [], $left());
+    });
+}
+
+/** The copy of a file in a dataset inside: another snapshot under its name since the preview, or another dataset there — stopped */
+function testRestoreEntryInnerCopy(): void
+{
+    withRestoreEntry('rs-inner-copy', function (string $tmp, callable $calls, callable $left): void {
+        $GLOBALS['rs']['ctx']['snaps']['cache/docs/inner'] = [['name' => 's001', 'time' => 1790003600]];
+        $GLOBALS['rs']['ctx']['snaps']['cache/docs'] = [['name' => 's001', 'time' => 1790003600]];
+        $known = (string) file_get_contents("$tmp/zfs");
+        $mounts = (string) file_get_contents("$tmp/mounts");
+        mkdir("$tmp/src/cache_other_s001", 0755, true);
+        file_put_contents("$tmp/src/cache_other_s001/x.txt", 'another dataset');
+        $n = 0;
+        foreach (['named' => ['zsnap' => 'cache/docs@s001', 'guid' => '7001'], 'his usual browser' => ['path' => '/mnt/user/docs', 'snap' => 'name:s001', 'wake' => true]] as $how => $from) {
+            $p = rsPlan(['kind' => 'pick', 'items' => ['inner/x.txt'], 'mode' => 'folder'] + $from);
+            rsSnapReadRelease();                            // a look's, let go by the tick
+            $run = function () use (&$p, &$n): array {
+                $id = '20261213-13000' . ++$n . '-aa00';
+                rsPrivateDir(rsData());
+                rsPrivateDir(rsDir($id));
+                $j = rsJournalNew($id, $p);
+                $r = rsStep($j, 0);
+                hardeningRm(rsDir($id));
+                hardeningRm($GLOBALS['rs']['job_file']);
+                clearstatcache();
+                return [$r['state'], $r['note'] ?? null, (string) @file_get_contents($p['steps'][0]['to'])];
+            };
+            file_put_contents("$tmp/zfs", str_replace("inner@s001\t8001", "inner@s001\t8999", $known));
+            same("inner copy, $how: another snapshot of the dataset inside since the preview — stopped, nothing copied", [['failed', 'snapshot_other', ''], []], [$run(), $left()]);
+            file_put_contents("$tmp/zfs", $known . "cache/other@s001\t8001\t1790003600\t101\n");
+            file_put_contents("$tmp/mounts", "cache/other $tmp/mnt/cache/docs/inner zfs rw 0 0\n$mounts");
+            same("inner copy, $how: another dataset on that mountpoint since — stopped, nothing copied", [['failed', 'snapshot_other', ''], []], [$run(), $left()]);
+            file_put_contents("$tmp/zfs", $known);
+            file_put_contents("$tmp/mounts", $mounts);
+            same("inner copy, $how: the file as it was then", [['ok', null, 'old inner'], []], [$run(), $left()]);
+            hardeningRm($p['steps'][0]['to']);
+        }
     });
 }
 

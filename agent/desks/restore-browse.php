@@ -176,7 +176,7 @@ function rsZfsMounted(): array
  * — nothing above it, it isn't in this snapshot. Only a dataset mounted in a share of his list on one of Unraid's pools and
  * disks (never the office's share or the backup place). No disk is touched, no snapshot looked at.
  *
- * @return array{root:string, owner:array, snap:string, named:array{snapshot:string, name:string, guid:string, base:string, mp:string, live:string}}
+ * @return array{root:string, owner:array, snap:string, named:array{snapshot:string, name:string, guid:string, base:string, mp:string, live:string, at:string}}
  */
 function rsNamedFrom(string $z, array $r, array $state, array $ctx): array
 {
@@ -204,19 +204,19 @@ function rsNamedFrom(string $z, array $r, array $state, array $ctx): array
         $owner = (isset($parts[1]) ? rsUnitOwner($state, "$root/$parts[1]") : null) ?? rsUnitOwner($state, $root) ?? rsShareOwner($state, $root);
         if ($owner && rsCleanPath("/mnt/user/$below")) {
             return ['root' => "/mnt/user/$below", 'owner' => $owner, 'snap' => rsMomentKey(['name' => $m[2], 'ours' => backupIsEngineSnap($m[2], $ctx['prefixes'] ?? [])]),
-                    'named' => ['snapshot' => $z, 'name' => $m[2], 'guid' => $guid, 'base' => $x[1], 'mp' => $mp, 'live' => "$mnt/$x[1]/$below"]];
+                    'named' => ['snapshot' => $z, 'name' => $m[2], 'guid' => $guid, 'base' => $x[1], 'mp' => $mp, 'live' => "$mnt/$x[1]/$below", 'at' => "$mnt/$x[1]/"]];
         }
     }
     throw new Problem('restore_browse_not_share', ['snapshot' => $z]);
 }
 
-/** A snapshot asked by its name alone: {guid, time}; null: there is none of that name (any other failure is a Problem) */
+/** A snapshot asked by its name alone: {guid, time, txg}; null: there is none of that name (any other failure is a Problem) */
 function rsNamedLook(string $snapshot): ?array
 {
-    [$exit, $out, $err] = run([$GLOBALS['rs']['zfs_bin'] ?? rspZfs(), 'list', '-Hp', '-t', 'snapshot', '-o', 'name,guid,creation', $snapshot], 60);
+    [$exit, $out, $err] = run([$GLOBALS['rs']['zfs_bin'] ?? rspZfs(), 'list', '-Hp', '-t', 'snapshot', '-o', 'name,guid,creation,createtxg', $snapshot], 60);
     foreach ($exit === 0 ? rows($out) : [] as $f) {
-        if (count($f) >= 3 && $f[0] === $snapshot) {
-            return ['guid' => $f[1], 'time' => num($f[2])];
+        if (count($f) >= 4 && $f[0] === $snapshot) {
+            return ['guid' => $f[1], 'time' => num($f[2]), 'txg' => $f[3]];
         }
     }
     if ($exit !== 0 && !str_contains($err, 'does not exist')) {
@@ -226,26 +226,68 @@ function rsNamedLook(string $snapshot): ?array
 }
 
 /**
+ * Were two snapshots of the same name — a dataset's and that of one mounted inside it — taken together? A name alone says
+ * nothing (`manual` on each, days apart). The office's engine and Ms. Snapshotini take all of a pool in one command: the
+ * same transaction (createtxg, comparable only within one pool). One command per dataset or pool (Sanoid's
+ * `recursive = yes`): at most RS_SAME_RUN apart. The engine's own, one command per pool, are known by their run's stamp (`ours`).
+ *
+ * @param array{time:int, txg:string} $a  rsNamedLook() of $snapA
+ * @param array{time:int, txg:string} $b  … of $snapB
+ */
+function rsSameMoment(string $snapA, array $a, string $snapB, array $b): bool
+{
+    return (rsSnapPool($snapA) === rsSnapPool($snapB) && $a['txg'] === $b['txg']) || abs($a['time'] - $b['time']) <= RS_SAME_RUN;
+}
+
+/** The pool of a dataset or snapshot */
+function rsSnapPool(string $name): string
+{
+    return (string) preg_replace('#[/@].*$#s', '', $name);
+}
+
+/**
+ * The datasets the folder $sub (below the start) lies in by what is mounted now, the innermost first, the named one last:
+ * mountpoint => dataset
+ *
+ * @return array<string, string>
+ */
+function rsNamedChain(array $named, string $sub): array
+{
+    $live = $named['live'] . $sub;
+    $in = array_filter(rsZfsMounted(), fn ($at) => strlen((string) $at) > strlen($named['mp']) && $at !== $named['live']
+        && under((string) $at, $named['live']) && under($live, (string) $at), ARRAY_FILTER_USE_KEY);
+    uksort($in, fn ($a, $b) => strlen((string) $b) <=> strlen((string) $a));
+    return $in + [$named['mp'] => explode('@', $named['snapshot'], 2)[0]];
+}
+
+/**
  * The one moment of a named snapshot, in the shape of rsBrowseMoments() — by its name: the others aren't listed, none is
- * looked into, only its own pool may be «asleep» (with «wake» woken first). Gone, or another one under the same name by now
- * (its guid isn't the link's): refused.
+ * looked into, only its own pool — and that of a dataset mounted inside, on the way to $subs — may be «asleep» (with «wake»
+ * woken first; asked before ZFS is). Gone, or another one under the same name by now (its guid isn't the link's): refused.
  *
  * @return array{moments: list<array>, moment: ?array, asleep: list<string>, woken: list<string>, share: string, failed: list<string>}
  */
-function rsNamedMoment(array $from, bool $wake, array &$ctx): array
+function rsNamedMoment(array $from, bool $wake, array &$ctx, array $subs = []): array
 {
     $n = $from['named'];
     $woke = ['woken' => [], 'failed' => []];
-    if ($wake && baseAsleep($n['base'], $ctx['asleep'] ?? [])) {
-        $woke = rsWake([$n['base']], $ctx);
+    $pools = [$n['base'], rsSnapPool($n['snapshot'])];
+    foreach ($subs as $sub) {
+        array_push($pools, ...array_map('rsSnapPool', array_values(rsNamedChain($n, $sub === '' ? '' : "/$sub"))));
+    }
+    $sleeping = function () use ($pools, &$ctx): array {         // by reference: asked again after the waking
+        return array_values(array_filter(array_unique($pools), fn ($p) => baseAsleep($p, $ctx['asleep'] ?? [])));
+    };
+    if ($wake && $sleeping()) {
+        $woke = rsWake($sleeping(), $ctx);
         if ($woke['woken'] && !empty($ctx['zfs_kept'])) {
             rsContextZfs($ctx, $woke['woken']);         // a plan's look at the server: its datasets too
         }
         $ctx['now'] = [];
     }
     $out = ['moments' => [], 'moment' => null, 'asleep' => [], 'woken' => $woke['woken'], 'share' => explode('/', $from['root'])[3], 'failed' => $woke['failed']];
-    if (baseAsleep($n['base'], $ctx['asleep'] ?? [])) {
-        return ['asleep' => [$n['base']]] + $out;
+    if ($sleeping()) {
+        return ['asleep' => $sleeping()] + $out;
     }
     $is = rsNamedLook($n['snapshot']);
     if ($is === null) {
@@ -257,29 +299,51 @@ function rsNamedMoment(array $from, bool $wake, array &$ctx): array
     $top = "$n[mp]/.zfs/snapshot/$n[name]";
     $moment = ['id' => $from['snap'], 'key' => $from['snap'], 'name' => $n['name'], 'time' => $is['time'], 'ours' => str_starts_with($from['snap'], 'run:'), 'kopia' => false, 'aside' => null,
                'parts' => [$n['base'] => ['path' => $top . substr($n['live'], strlen($n['mp'])), 'snap' => $n['snapshot'], 'name' => $n['name'], 'time' => $is['time'], 'top' => $top]],
-               'named' => ['guid' => $is['guid']] + $n];
+               'named' => ['guid' => $is['guid'], 'time' => $is['time'], 'txg' => $is['txg'], 'ours' => str_starts_with($from['snap'], 'run:')] + $n];
     return ['moments' => [$moment], 'moment' => $moment] + $out;
 }
 
 /**
- * Where the folder (or item) $sub lies in a named snapshot: in the snapshot itself, or — for a dataset mounted inside — in
- * that dataset's snapshot of the same name (the other holds only its empty folder). One snapshot either way.
+ * Where the folder (or item) $sub lies in a named snapshot: for a dataset mounted inside, in that dataset's snapshot of the
+ * same name when it was taken with it (rsSameMoment()) — its own time and guid go along; else in the named snapshot itself,
+ * as it lay there then (`stub`: where that dataset is mounted now — an empty folder there says nothing about its files).
+ * One snapshot either way.
  *
- * @return list<array{base:string, path:string, snap:string, top:string}>
+ * @return list<array{base:string, path:string, snap:string, top:string, guid:string, time:int, stub:?string, own:string}>
  */
 function rsNamedItem(array $named, string $sub): array
 {
     $live = $named['live'] . $sub;
-    $mp = $named['mp'];
-    $ds = explode('@', $named['snapshot'], 2)[0];
-    foreach (rsZfsMounted() as $at => $d) {
-        $at = (string) $at;
-        if (strlen($at) > strlen($mp) && $at !== $named['live'] && under($at, $named['live']) && under($live, $at)) {
-            [$mp, $ds] = [$at, $d];
+    $stub = null;
+    foreach (rsNamedChain($named, $sub) as $mp => $ds) {
+        $mp = (string) $mp;
+        $snap = "$ds@$named[name]";
+        $is = $mp === $named['mp'] ? $named : rsNamedLook($snap);
+        if ($is !== null && ($named['ours'] || rsSameMoment($snap, $is, $named['snapshot'], $named))) {
+            $top = "$mp/.zfs/snapshot/$named[name]";
+            return [['base' => $named['base'], 'path' => $top . substr($live, strlen($mp)), 'snap' => $snap, 'top' => $top, 'guid' => $is['guid'], 'time' => $is['time'],
+                     'stub' => $stub === null ? null : $top . substr($stub, strlen($mp)), 'own' => $stub === null ? '' : substr($stub, strlen($named['at']))]];
+        }
+        $stub = $mp;
+    }
+    return [];
+}
+
+/**
+ * His usual browser, a dataset inside: its snapshot of the moment's name with its own time and guid — null when there is
+ * none any more, false when it is another moment's (a `name:` moment only: the engine's carry their run's minute)
+ */
+function rsInnerSource(array $s, array $moment, array $asleep): array|false|null
+{
+    $is = rsNamedLook((string) $s['snap']);
+    $of = (string) (($moment['parts'][$s['base']] ?? array_values($moment['parts'])[0] ?? [])['snap'] ?? '');
+    if ($is !== null && str_starts_with((string) $moment['key'], 'name:') && $of !== $s['snap']) {
+        $was = str_contains($of, '@') && !baseAsleep(rsSnapPool($of), $asleep) ? rsNamedLook($of) : null;
+        if ($was === null || !rsSameMoment((string) $s['snap'], $is, $of, $was)) {
+            return false;
         }
     }
-    $top = "$mp/.zfs/snapshot/$named[name]";
-    return [['base' => $named['base'], 'path' => $top . substr($live, strlen($mp)), 'snap' => "$ds@$named[name]", 'top' => $top]];
+    return $is === null ? null : ['guid' => $is['guid'], 'time' => $is['time']] + $s;
 }
 
 /** A moment as the page lists it */
@@ -293,17 +357,22 @@ function rsBrowseMoment(array $m): array
  * The folder (or item) $rel below $root in a moment, in each part holding it: the chosen moment's parts plus the path
  * below (located for the start already — no other snapshot touched, review 1.81.0, S2); only a dataset of its own inside
  * $root is looked up in its own snapshots (rsLocate of the deep path), what Kopia or a partner brought back by the path
- * inside it; a snapshot named in the link in itself alone (rsNamedItem()). Never through a link — from the moment's top down (rsLinkBelow(), S1).
+ * inside it; a snapshot named in the link in itself alone (rsNamedItem()). A dataset inside whose snapshot of that name is
+ * another moment's (or whose folder lay empty in the snapshot): refused, `restore_browse_own_dataset`. Never through a
+ * link — from the moment's top down (rsLinkBelow(), S1).
  *
- * @return array{0: list<array{base:string, path:string, snap:?string, top:?string}>, 1: bool}  [where, a link was in the way]
+ * @return array{0: list<array{base:string, path:string, snap:?string, top:?string, guid?:string, time?:int}>, 1: bool}  [where, a link was in the way]
  */
 function rsBrowseSources(array $moment, string $root, string $rel, array &$ctx, bool $item = false, string $tag = 'browse'): array
 {
     $sub = $rel === '' ? '' : "/$rel";
-    if (isset($moment['named'])) {
+    $named = isset($moment['named']);
+    $inner = false;
+    if ($named) {
         $src = rsNamedItem($moment['named'], $sub);
     } elseif (!$moment['kopia'] && $rel !== '' && rsBrowseInner($root, "$root/$rel", $ctx)) {
         [$src] = rsItemSources($moment, rsLocate("$root/$rel", $ctx), $sub);
+        $inner = true;
     } else {
         $src = rsMomentItem($moment, $sub);
     }
@@ -319,6 +388,10 @@ function rsBrowseSources(array $moment, string $root, string $rel, array &$ctx, 
         // a ZFS snapshot under a mount of the office's own, never its automount (restore-mounts.php): the paths given
         // back are that mount's, held for $tag (the browse: rsBrowse() lets go; a plan: rsPlan() names them back)
         if (under((string) $s['path'], $top)) {
+            $which = $named ? rsSnapReadWhich($top, $ctx['asleep'] ?? null) : null;
+            if (is_array($which) && $which['snapshot'] !== $s['snap']) {
+                throw new Problem('restore_browse_not_share', ['snapshot' => $s['snap']]);      // two datasets on one mountpoint: never the other one
+            }
             $real = rsSnapReal($top, $tag, $ctx['asleep'] ?? null);
             if ($real === null) {
                 if (($s['snap'] ?? null) === ($moment['named']['snapshot'] ?? false)) {
@@ -328,11 +401,23 @@ function rsBrowseSources(array $moment, string $root, string $rel, array &$ctx, 
             }
             $s['path'] = $real . substr((string) $s['path'], strlen($top));
             $s['top'] = $real;
+            $stub = isset($s['stub']) ? $real . substr((string) $s['stub'], strlen($top)) : null;
+            if ($stub !== null && is_dir($stub) && !rsLinkBelow($real, $stub) && count(@scandir($stub) ?: []) === 2) {
+                throw new Problem('restore_browse_own_dataset', ['share' => $s['own']]);
+            }
         }
-        if (rsLinkBelow((string) $s['top'], $item && $s['path'] !== $s['top'] ? dirname((string) $s['path']) : (string) $s['path'])) {
+        // a named snapshot's dataset inside may be taken whole (its top); his usual browser refuses that
+        if (rsLinkBelow((string) $s['top'], $item && !($named && $s['path'] === $s['top']) ? dirname((string) $s['path']) : (string) $s['path'])) {
             $link = true;
-        } elseif ($item ? rsThere((string) $s['path']) : is_dir($s['path'])) {
-            $ok[] = $s;
+        } else {
+            $is = $inner && str_contains((string) $s['snap'], '@') ? rsInnerSource($s, $moment, $ctx['asleep'] ?? []) : $s;
+            if ($is === false) {
+                $at = rtrim((string) ($ctx['mnt'] ?? '/mnt'), '/') . "/$s[base]/";
+                throw new Problem('restore_browse_own_dataset', ['share' => substr((string) preg_replace('#/\.zfs/snapshot/.*$#sD', '', $top), strlen($at))]);
+            }
+            if ($is !== null && ($item ? rsThere((string) $s['path']) : is_dir($s['path']))) {
+                $ok[] = $is;
+            }
         }
     }
     return [$ok, $link];
@@ -500,14 +585,14 @@ function rsBrowse(array $r): array
     $state = $GLOBALS['rs']['state'] ?? (readJson(deskFile('restore')) ?: rsScan());
     $from = rsBrowseFrom($r, $state, $ctx);
     $named = isset($from['named']);
-    $mo = $named ? rsNamedMoment($from, $wake, $ctx) : rsBrowseMoments($from['root'], $from['snap'], $wake, $ctx);
+    $mo = $named ? rsNamedMoment($from, $wake, $ctx, [$rel]) : rsBrowseMoments($from['root'], $from['snap'], $wake, $ctx);
     $out = ['ok' => true, 'from' => 'local', 'root' => $from['root'], 'share' => $mo['share'], 'owner' => ['kind' => $from['owner']['kind'], 'name' => $from['owner']['name']],
             'rel' => $rel, 'q' => $q, 'moments' => array_map('rsBrowseMoment', $mo['moments']), 'snap' => $mo['moment']['id'] ?? null,
             'moment' => $mo['moment'] ? rsBrowseMoment($mo['moment']) : null, 'asleep' => $mo['asleep'], 'woken' => $mo['woken'], 'failed' => $mo['failed'],
             // my copies at a partner holding it: the share's unit, or the app's or VM's own (pulled first, then a moment here)
             'at_partner' => $named ? [] : rspChips((array) ($state['partners'] ?? []), [$mo['share']], $from['owner']['kind'] === 'vm' ? $from['owner']['name'] : null,
                 $from['owner']['kind'] === 'app' ? $from['owner']['name'] : null), 'pulled' => $named ? 0 : count(rspRestored($from['root'])),
-            'live' => $rel === '' ? $from['root'] : "{$from['root']}/$rel", 'here' => false, 'link' => false,
+            'live' => $rel === '' ? $from['root'] : "{$from['root']}/$rel", 'here' => false, 'link' => false, 'own_dataset' => null,
             'entries' => [], 'total' => 0, 'offset' => 0, 'more' => 0, 'cut' => false, 'left' => []];
     if (!$mo['moment']) {
         return $out;
@@ -516,7 +601,20 @@ function rsBrowse(array $r): array
         [$dirs, $link] = rsBrowseSources($mo['moment'], $from['root'], $rel, $ctx);
         $out['link'] = $link;
         $out['here'] = (bool) $dirs;
+        $times = array_column($dirs, 'time');
+        if ($times && max($times) !== $out['moment']['time']) {       // a dataset inside: its own snapshot's time
+            $out['moment']['time'] = max($times);
+            foreach ($out['moments'] as $i => $m) {
+                $m['id'] === $out['snap'] && $out['moments'][$i]['time'] = max($times);
+            }
+        }
         return array_merge($out, $dirs ? rsBrowseList($dirs, $q, $offset) : []);
+    } catch (Problem $p) {
+        if ($p->key !== 'restore_browse_own_dataset') {
+            throw $p;
+        }
+        $out['own_dataset'] = $p->params['share'];          // said in the list's place: the way back up stays
+        return $out;
     } finally {
         rsSnapReadRelease('browse');        // the snapshot mounts of this one folder's look
         rsSnapReadRelease();
@@ -671,7 +769,7 @@ function rsPlanPickFor(string $root, array $owner, string $snap, array $items, s
     $plan = rsPlanBase('files', rsPickWhat($label, $items), ['path' => $root, 'snap' => $snap, 'mode' => $mode, 'wake' => $wake,
                                                               'owner' => $owner['kind'], 'id' => $owner['id'], 'items' => $items, 'pick' => true]);
     $plan['pick'] = true;
-    $mo = $named ? rsNamedMoment($named, $wake, $ctx) : rsBrowseMoments($root, $snap, $wake, $ctx);
+    $mo = $named ? rsNamedMoment($named, $wake, $ctx, $items) : rsBrowseMoments($root, $snap, $wake, $ctx);
     $share = $mo['share'];
     // a named snapshot is read on its own place alone — but what goes into the share may touch every part of it: those asleep
     // are said (and woken on the tick) unless it only goes into the restore folder
@@ -708,7 +806,15 @@ function rsPlanPickFor(string $root, array $owner, string $snap, array $items, s
     $infos = [];
     $sleeping = $mo['asleep'];      // where it is read
     foreach ($items as $rel) {
-        [$src, $link] = rsBrowseSources($moment, $root, $rel, $ctx, true, 'plan');
+        $own = null;
+        try {
+            [$src, $link] = rsBrowseSources($moment, $root, $rel, $ctx, true, 'plan');
+        } catch (Problem $p) {
+            if ($p->key !== 'restore_browse_own_dataset') {
+                throw $p;
+            }
+            [$src, $link, $own] = [[], false, $p];
+        }
         $T = $user . substr("$root/$rel", strlen('/mnt/user'));
         clearstatcache(true, $T);
         $there = !$dark && (file_exists($T) || is_link($T));
@@ -716,11 +822,23 @@ function rsPlanPickFor(string $root, array $owner, string $snap, array $items, s
         $infos[$rel] = ['src' => $src, 'link' => $link, 'T' => $T, 'there' => $there, 'file' => $file,
                         'content' => $there && (!is_dir($T) || is_link($T) || rsDirHasEntries($T))];
         $plan['options']['items'][] = ['rel' => $rel, 'kind' => $file ? 'file' : 'dir', 'there' => $dark ? null : $infos[$rel]['content'], 'found' => (bool) $src];
-        if ($link) {
+        if ($own) {
+            $b = ['key' => $own->key, 'params' => $own->params];         // said once, however many are from there
+            in_array($b, $plan['blockers'], true) || $plan['blockers'][] = $b;
+        } elseif ($link) {
             $plan['blockers'][] = ['key' => 'restore_browse_link', 'params' => ['path' => $rel]];
         } elseif (!$src) {
             $plan['blockers'][] = $sleeping ? ['key' => $wake ? 'restore_wake_failed' : 'restore_asleep', 'params' => ['base' => implode(', ', $sleeping)]]
                 : ['key' => 'restore_not_in_snapshot', 'params' => ['path' => "$root/$rel"]];
+        }
+    }
+    // a dataset inside: its own snapshot's time — the moment's when all is from there, else said at its line
+    $times = array_map(fn ($i) => max([0, ...array_column($i['src'], 'time')]) ?: $moment['time'], array_values($infos));
+    if (count(array_unique($times)) === 1) {
+        $plan['moment']['time'] = $times[0];
+    } else {
+        foreach ($times as $i => $at) {
+            $at !== $moment['time'] && $plan['options']['items'][$i]['time'] = $at;
         }
     }
     $nothingLive = !array_filter($infos, fn ($i) => $i['content']);
@@ -789,7 +907,7 @@ function rsPlanPickFor(string $root, array $owner, string $snap, array $items, s
         $steps[] = ['do' => 'copy', 'from' => implode(' + ', $src), 'sources' => $src, 'to' => $to, 'dataset' => null, 'tops' => array_map(fn ($x) => $x['top'] ?? null, $from),
                     'like' => $src[0] === ($from[0]['top'] ?? null) ? '' : dirname($src[0]), 'like_depth' => count(explode('/', $rel)) - 1] + ($it['file'] ? ['file' => true] : [])
                     + ['within' => $mode === 'folder' ? $user . '/' . BACKUP_OFFICE_SHARE : "$user/$share"]
-                    + ($named && in_array($moment['named']['snapshot'], array_column($from, 'snap'), true) ? ['guids' => [$moment['named']['snapshot'] => $moment['named']['guid']]] : []);
+                    + (array_column($from, 'guid') ? ['guids' => array_column($from, 'guid', 'snap')] : []);
         array_push($paths, ...$src);
         $restored[] = $to;
         $targets[] = $it['T'];

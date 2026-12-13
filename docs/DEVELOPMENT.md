@@ -1258,10 +1258,15 @@ the last 60 history lines only for a source the file has none for. **Onto a new 
   moment mounted read-only in RAM (`restore-peek-*`, unmounted at the job's end in any case) and only into that folder; my
   copy at a partner comes over whole first (the door sends units, never a path). **One named ZFS snapshot** (`zsnap`,
   `share`, `guid`: Ms. Snapshotini's link; `rsNamedFrom()`, `rsNamedMoment()`): asked by its name alone — none of the caps
-  (`RS_SNAPS_MAX` …), no look into the others, one mount per request, only its own place (a pool asleep: that one named); where
+  (`RS_SNAPS_MAX` …), no look into the others, one mount per request, only its own place (a pool asleep, also a dataset's mounted inside: that one named, before ZFS is asked); where
   its dataset lies says the mount table. Every folder and the pick carry the link's three fields; another guid under the name is
   `restore_snapshot_other`, and the copy step asks once more under its mount (`guids` → `sn.snapshot_other`). A pick into the
-  share still says its other parts asleep: writing may touch them. His page never offers a `.zfs/snapshot` path to copy (said as
+  share still says its other parts asleep: writing may touch them. **A dataset mounted inside** (here and in the usual browser's
+  `name:` moments): its snapshot of the same name counts only when it was taken with the other one (`rsSameMoment()`: the same
+  `createtxg` in one pool, or at most `RS_SAME_RUN` = 60 s apart — Sanoid's `recursive = yes` takes one dataset after the other;
+  the engine's by their run's stamp), and then its own time is shown and its own guid goes into the step. Else the folder as it
+  lay in the named snapshot; only the empty mountpoint there, or another moment's: `own_dataset`
+  (`restore_browse_own_dataset`). Two datasets on one mountpoint: refused. His page never offers a `.zfs/snapshot` path to copy (said as
   `<folder>@<snapshot>/…`, `snapAt()`). `testRestoreEntry*`. **The matrix's gaps 6–12**
   (agent/desks/restore-partner.php, restore-libvirt.php, task/restore-gaps): an app's or VM's row pulls the unit holding it
   (said first: the whole unit) and then opens step 4 on it (the page chains them; the journal of a pull or a staged Kopia
