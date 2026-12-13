@@ -255,7 +255,7 @@ function bubbleText() {
   for (const s of state.btrfs?.snapshots || []) space += s.used || 0;
   parts.push(T('bubble.count', { n: real.length, size: fmt.size(space) }));
   const cov = coverCount();
-  if (cov) parts.push(T('bubble.covered', { have: cov.n, n: cov.of }) + (cov.far ? ' ' + T((coverShares() || []).some((x) => coverFar(x) && !coverNofs(x)) ? 'bubble.covered_far_else' : 'bubble.covered_far', { n: cov.far }) : ''));
+  if (cov) parts.push(T('bubble.covered', { have: cov.n, n: cov.of }) + (cov.far ? ' ' + T((coverShares() || []).map(coverCalm).some((x) => coverFar(x) && !coverNofs(x)) ? 'bubble.covered_far_else' : 'bubble.covered_far', { n: cov.far }) : ''));
   // «Tutto a posto» only when it is: a schedule whose last run failed or went only partly, or schedules without their
   // cron line, are said instead
   const trouble = (state.plans?.plans || []).filter((p) => p.enabled && (p.result === 'failed' || p.result === 'partly'));
@@ -871,6 +871,16 @@ function coverGap(s) { return s.gap !== undefined ? s.gap : s.state === 'part' ?
 function coverFar(s) { return s.state === 'part' && coverGap(s) === null; }
 /** … and really all of the rest lies on disks without snapshots (not in subvolumes, not somewhere she doesn't know of) */
 function coverNofs(s) { return coverFar(s) && ![...(s.unseen || []), ...(s.since || [])].length && (s.places || []).every((e) => e.state === 'yes' || e.state === 'nofs'); }
+/**
+ * A share as it counts for what she says and for the tile: without `since` (a sleeping disk was written to after her
+ * look) — that comes with every night of the mover, and nothing there may change by it. Its own row says it.
+ */
+function coverCalm(s) {
+  if (!(s.since || []).length) return s;
+  const places = s.places || [], calm = { ...s, since: [] };
+  if (!(s.unseen || []).length) calm.state = !places.length ? 'none' : places.every((e) => e.state === 'yes') ? 'yes' : s.state;
+  return calm;
+}
 /** She has schedules, and every one of them is paused */
 function plansPaused() { const l = state?.plans?.plans || []; return l.length > 0 && l.every((p) => !p.enabled); }
 /** A place's plain folders that no plan of hers holds — empty while a plan takes the place's root dataset */
@@ -943,7 +953,7 @@ function coverCard(a) {
   const c = coverCount();
   const lines = [c ? T('cover.tile_n', { have: c.n, n: c.of }) : T('cover.none')];
   if (c && c.far) lines.push(T('cover.tile_far', { n: c.far }));
-  const open = (coverShares() || []).filter((s) => s.state !== 'yes' && s.state !== 'nofs' && !(['part', 'unknown'].includes(s.state) && coverGap(s) === null));
+  const open = (coverShares() || []).map(coverCalm).filter((s) => s.state !== 'yes' && s.state !== 'nofs' && !(['part', 'unknown'].includes(s.state) && coverGap(s) === null));
   if (open.length) lines.push(open.slice(0, 3).map((s) => `${coverMark(s)} ${s.name}`).join(' · ') + (open.length > 3 ? ' …' : ''));
   return Office.tile({ name: T('cover.tile'), icon: '☂', lines, ...a });
 }

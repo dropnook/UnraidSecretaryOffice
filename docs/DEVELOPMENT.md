@@ -676,7 +676,9 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   included: the owner's choice, shown grey, never named on the Dashboard. `gap` says what of it the owner can change (part,
   wait, look); null for one whose rest lies on disks without snapshots (the usual server: ZFS pool, XFS array), in btrfs
   subvolumes (a VM's folder: her plans can't take those) or maybe on a sleeping disk written to since her look — counted as
-  `far`, never named and no reason against «Tutto a posto». **A plain folder** (a share's folder on ZFS without a dataset) is
+  `far`, never named and no reason against «Tutto a posto»; with nothing open but that last one (`since`) it still counts
+  as held in all three places (Dashboard, greeting, tile) — else every night of the mover would change them; only its row
+  says it. **A plain folder** (a share's folder on ZFS without a dataset) is
   «yes» only while a plan takes the place's root dataset, else «plain»: `cover.plain` per place — empty for a place whose
   root a plan takes, so the pool card's ⚠, the Team Lead's hint `plain_folder` (`snapshotCoverFindings()`, from her state
   file alone) and the Dashboard's line (`officeDashSnapshot()`, state only) all fall silent together. **The look**
@@ -687,8 +689,10 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   **What a kept answer is worth:** it speaks only of the shares asked for (`unasked`: the others, «unseen» there), only of
   the file system it was given for, and «not there» on a sleeping place holds only while `writes` (numWrites of disks.ini,
   RAM; 7.4: counts writes, not reads, kept up to date every few seconds, no page open) is the look's, or Unraid's settings
-  keep the share off it (`snapshotCoverMay()`); else the place is in the share's `since`: no ✓. A counter missing or 0
-  counts as changed. `fresh`: a share newer than a whole place's newest snapshot waits for the next one. Every scan starts from what was known before
+  keep the share off it (`snapshotCoverMay()`) and its `/boot/config/shares/<name>.cfg` is older than the last scan (what it
+  was in between nobody knows); else the place is in the share's `since`: no ✓ in its row. A counter missing or 0 counts as
+  changed; a place not mounted now is judged the same. A new share that may not write there is trusted only while no share that
+  was there has gone from Unraid's list (renamed). `fresh`: a new share waits for a snapshot later than the look that found it. Every scan starts from what was known before
   (`snapshotKept()`: memory or the state file, the later) — her schedules and the bulk deletion run in processes of their
   own. The office's own share and the backup place aren't listed (his). The fix she names (`way`, `snapshotCoverWay()`) is
   Unraid's mover, the share away from the place and back — proved on 7.4 for a pool and for a ZFS array disk (there

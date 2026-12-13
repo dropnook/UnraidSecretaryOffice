@@ -459,7 +459,8 @@ function officeDashRows(string $lang, ?array $jobs = null): string
  * take as [key, params], the tone] — all schedules paused first, then the plain folders nobody holds, the shares only
  * partly in a schedule, those waiting for their first snapshot, else «9 of 11 shares in a schedule». Only what the
  * owner can change is named (each share's `gap`, agent/desks/snapshot-cover.php): a share simply in no schedule is the
- * owner's choice, and one whose rest lies on a disk without snapshots is held as far as it goes (counted as such).
+ * owner's choice, and one whose rest lies on a disk without snapshots is held as far as it goes (counted as such); one
+ * with nothing open but a sleeping disk written to since her look (`since`) counts as held, as before that night.
  * From her state as she wrote it (its `cover` and `plans`), nothing asked; null: no schedule yet, or a state without
  * `cover` (an older agent's).
  *
@@ -479,7 +480,8 @@ function officeDashSnapshot(?array $state): ?array
             continue;
         }
         $all++;
-        if (($share['state'] ?? '') === 'yes') {
+        $held = !empty($share['since']) && empty($share['unseen']) && array_unique(array_column((array) ($share['places'] ?? []), 'state')) === ['yes'];
+        if (($share['state'] ?? '') === 'yes' || $held) {
             $yes++;
         } elseif (($share['state'] ?? '') === 'part') {
             $gap = array_key_exists('gap', $share) ? $share['gap'] : 'part';

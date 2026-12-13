@@ -87,15 +87,21 @@ has('a plan that hasn\'t run yet: waiting for the first snapshot', S.coverText(s
 same('… the title too, not «only partly»', S.coverTitle(s), T('cover.state.wait'));
 
 // ---- the tile: what is open, and what goes as far as it can
-state([share({ name: 'a', state: 'yes', gap: null }), share({ name: 'b', gap: null }), share({ name: 'c' }), share({ name: 'd', state: 'nofs', gap: null }), share({ name: 'e', state: 'unknown', gap: null, places: [], since: ['disk1'] })], { n: 1, far: 1 });
+const nightly = [share({ name: 'a', state: 'yes', gap: null }), share({ name: 'b', gap: null, places: [ds(), nofs] }), share({ name: 'c', places: [ds({ state: 'part', without: ['x'], without_n: 1 })] }), share({ name: 'd', state: 'none', gap: null, places: [] }), share({ name: 'e', gap: null, unseen: ['disk3'] })];
+const dawn = nightly.map((x) => ({ ...x, since: ['disk1', 'disk3'], state: x.state === 'yes' ? 'part' : x.state === 'none' ? 'unknown' : x.state }));
+const shown = (list) => [list.slice(0, 4), list].map((l) => { state(l, { n: 1, far: l.length - 3 }); return [S.coverCard({}).lines, S.bubbleText()]; });
+same('a night of the mover (every sleeping disk written to): the tile and the greeting stay word for word', shown(dawn), shown(nightly));
+same('… only the rows say it', dawn.map((x) => [S.coverMark(x), S.coverText(x).includes(T('cover.since', { n: 2, place: 'disk1' }))]), [['◐', true], ['◐', true], ['◐', true], ['💤', true], ['◐', true]]);
+state([share({ name: 'a', state: 'yes', gap: null }), share({ name: 'b', gap: null, unseen: ['disk3'] }), share({ name: 'c' }), share({ name: 'd', state: 'nofs', gap: null }), share({ name: 'e', state: 'unknown', gap: null, places: [], unseen: ['disk3'] })], { n: 1, far: 1 });
 same('the tile: the far one counted, only the open one named (never one on disks without snapshots)', S.coverCard({}).lines, [T('cover.tile_n', { have: 1, n: 5 }), T('cover.tile_far', { n: 1 }), '◐ c']);
 
 // ---- what she says: «Tutto a posto» only when nothing is open that the owner can change
 const says = (shares, extra) => { state(shares, extra); return S.bubbleText().join(' '); };
 has('bubble: only disks without snapshots are left — all well', says([share({ gap: null, places: [ds(), nofs] })], { far: 1 }), T('bubble.all_well'), T('bubble.covered_far', { n: 1 }));
-const since = says([share({ gap: null, since: ['disk1'] })], { far: 1 });
-has('bubble: a disk written to since her look is nothing to fix — all well', since, T('bubble.all_well'), T('bubble.covered_far_else', { n: 1 }));
-hasnt('bubble: … without saying where the rest lies', since, T('bubble.covered_far', { n: 1 }));
+has('bubble: a disk written to since her look is nothing to fix — all well', says([share({ gap: null, since: ['disk1'] })], { n: 1 }), T('bubble.all_well'), T('bubble.covered', { have: 1, n: 1 }));
+const else1 = says([share({ gap: null, places: [vms] })], { far: 1 });
+has('bubble: subvolumes inside are nothing to fix — all well', else1, T('bubble.all_well'), T('bubble.covered_far_else', { n: 1 }));
+hasnt('bubble: … without saying where the rest lies', else1, T('bubble.covered_far', { n: 1 }));
 hasnt('bubble: … not while a share waits, is open, or was never looked at', ['part', 'wait', 'look'].map((g) => says([share({ gap: g })])).join(' '), T('bubble.all_well'));
 const paused = { state: { plans: { plans: [{ id: 'p', label: 'x', enabled: false }] } } };
 has('bubble: every schedule paused is said', says([share({ state: 'no', gap: null })], paused), T('cover.paused'));

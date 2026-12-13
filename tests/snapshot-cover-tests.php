@@ -415,12 +415,17 @@ function testSnapshotCoverKept(): void
     $before = $GLOBALS['snapshotCoverHost'] ?? null;
     $there = [];
     $asked = 0;
-    $GLOBALS['snapshotCoverHost'] = ['mnt' => '/mnt', 'skip' => [], 'is_dir' => function (string $p) use (&$there, &$asked): bool {
+    $cfg = hardeningTmp('snap-cover-cfg');
+    $GLOBALS['snapshotCoverHost'] = ['mnt' => '/mnt', 'shares_cfg' => $cfg, 'skip' => [], 'is_dir' => function (string $p) use (&$there, &$asked): bool {
         $asked++;
         return in_array($p, $there, true);
     }] + (array) $before;
     try {
         $t0 = 1700000000;
+        $set = fn (string $n, int $t): bool => touch("$cfg/$n.cfg", $t);            // Unraid saves a share's settings
+        foreach (['films', 'old', 'neu'] as $n) {
+            $set($n, $t0 - 9000);
+        }
         $share = fn (string $use = 'yes', array $x = []): array => $x + ['use' => $use, 'pool' => 'cache', 'pool2' => ''];
         $films = [['id' => 'p', 'label' => 'P', 'targets' => ['zfs:cache/films', 'zfs:cache'], 'recursive' => true, 'enabled' => true]];
         $vol = fn (string $n): array => ['name' => $n, 'mount' => "/mnt/$n"];
@@ -464,7 +469,7 @@ function testSnapshotCoverKept(): void
         $look = $scan($disks(down: false), ['films' => $share()], null, $t0, true);
         same('kept 2: looked at, not there, nothing written since — ✓ stays while the disk sleeps', ['yes', null, [], []], $brief($scan($disks(), ['films' => $share()], $look, $t0 + 90000)));
         $c = $scan($disks('108'), ['films' => $share()], $look, $t0 + 90000);
-        same('kept 2: written to since: no ✓, no gap of the owner\'s, as far as it goes', ['part', null, [], ['disk1'], 1], [...$brief($c), $c['far']]);
+        same('kept 2: written to since: no ✓, no gap of the owner\'s — still counted as held', ['part', null, [], ['disk1'], 1, 0], [...$brief($c), $c['n'], $c['far']]);
         foreach (['99' => 'smaller (reset)', '0' => '0 (reset)', '' => 'missing'] as $w => $what) {
             same("kept 2: a counter that is $what counts as changed", ['disk1'], $row($scan($disks((string) $w), ['films' => $share()], $look, $t0 + 90000))['since'] ?? null);
         }
@@ -480,6 +485,33 @@ function testSnapshotCoverKept(): void
             [$no, $no, $no, $no, $no, $no], [$may($share('yes')), $may($share('prefer')), $may($share('no')), $may($share('yes', ['only' => ['disk1']])), $may($share('yes', ['never' => ['disk11']])), $may($share('odd'))]);
         $later = $scan($disks('108'), ['films' => $share('only')], $c, $t0 + 90100);
         same('kept 2: … settings changed only afterwards don\'t bring the ✓ back', ['disk1'], $row($later)['since'] ?? null);
+        // … and what the settings were in between nobody knows
+        $set('films', $t0 + 500);
+        same('kept 4: pool only now, saved after the last scan (it was «yes» meanwhile, or there and back): only the counter counts', [$no, $yes], [$may($share('only')), $brief($scan($disks(), ['films' => $share('only')], $look, $t0 + 900))]);
+        $c2 = $scan($disks(), ['films' => $share('only')], $look, $t0 + 900);
+        same('kept 4: … a scan has seen them so since: they count again', $yes, $brief($scan($disks('108'), ['films' => $share('only')], $c2, $t0 + 1800)));
+        unlink("$cfg/films.cfg");
+        same('kept 4: … no settings file: only the counter counts', $no, $may($share('only')));
+        $set('films', $t0 - 9000);
+        same('kept 4: … the last scan\'s time unknown, or later than now (the clock set back): the same', [$no, $no],
+            array_map(fn ($t) => $brief($scan($disks('108'), ['films' => $share('only')], ['time' => $t] + $look, $t0 + 900)), [null, $t0 + 5000]));
+        $there = ['/mnt/cache/old', '/mnt/disk1/old'];
+        $ren = $scan($disks(down: false), ['old' => $share('only')], null, $t0, true);
+        $there = ['/mnt/cache/films', '/mnt/disk1/films'];
+        $c2 = $scan($disks('104'), ['films' => $share('only')], $ren, $t0 + 600);
+        same('kept 4: a share renamed, files of it on the sleeping disk: unseen there, in the next scans too — no ✓', [['part', null, ['disk1'], []], ['part', null, ['disk1'], []]],
+            [$brief($c2), $brief($scan($disks('104'), ['films' => $share('only')], $c2, $t0 + 1200, true))]);
+        $there = ['/mnt/cache/old'];
+        $ren = $scan($disks('108'), ['old' => $share()], $scan($disks(down: false), ['old' => $share()], null, $t0, true), $t0 + 300);
+        $there = ['/mnt/cache/films', '/mnt/disk1/films'];
+        same('kept 4: … the same when its files came there after the look', ['part', null, ['disk1'], []], $brief($scan($disks('108'), ['films' => $share('only')], $ren, $t0 + 600)));
+        $there = ['/mnt/cache/films'];
+
+        // a disk that isn't mounted any more: its counter speaks too
+        $off = fn (string $w): array => $cache() + ['disk1' => ['fsStatus' => 'Unmountable: wrong or no file system', 'status' => 'DISK_OK'] + $ini('xfs', $w)];
+        same('kept 5: not mounted now — written to since her look: no ✓; nothing written: ✓ stays', [$no, $yes],
+            [$brief($scan($off('108'), ['films' => $share()], $look, $t0 + 900)), $brief($scan($off('100'), ['films' => $share()], $look, $t0 + 900))]);
+
         $state['plans']['plans'] = [];
         same('kept 2: a share in no schedule isn\'t bothered with it', ['no', null, [], []], $brief($scan($disks('108'), ['films' => $share()], $look, $t0 + 90000)));
         $state['plans']['plans'] = $films;
@@ -512,6 +544,15 @@ function testSnapshotCoverKept(): void
         $first = $scan($disks('100', false, 'btrfs'), ['old' => $share()], null, $t0, true);
         $there = ['/mnt/disk1/neu', '/mnt/disk1/old'];
         $both = ['neu' => $share(), 'old' => $share()];
+        $state['btrfs']['snapshots'] = [$snap('/mnt/disk1', $t0 + 1)];        // her plan's run: it looks, then makes the snapshot
+        same('fresh: a share made after the run, found by the next look: the run\'s snapshot doesn\'t hold it', ['part', 'wait', [], []], $brief($scan($disks('120', false, 'btrfs'), $both, $first, $t0 + 60), 'neu'));
+        $isDir = $GLOBALS['snapshotCoverHost']['is_dir'];
+        $GLOBALS['snapshotCoverHost']['is_dir'] = fn (string $p): bool => in_array($p, ['/mnt/cache/neu', '/mnt/cache/old'], true);
+        $state['zfs']['snapshots'] = [$snap('cache', $t0 + 1)];
+        same('fresh: … a folder on a whole pool the same, whatever its settings say', [['part', 'wait', [], []], ['part', 'wait', [], []]],
+            array_map(fn ($u) => $brief($scan($cache('60'), ['neu' => $share($u), 'old' => $share()], $scan($cache(), ['old' => $share()], null, $t0, true), $t0 + 60), 'neu'), ['yes', 'no']));
+        $GLOBALS['snapshotCoverHost']['is_dir'] = $isDir;
+        $state['btrfs']['snapshots'] = [$snap('/mnt/disk1', $t0 - 60)];
         $c = $scan($disks('120', false, 'btrfs'), $both, $first, $t0 + 60);
         same('fresh: a share that came after the newest snapshot of the whole disk waits; one that was there before doesn\'t', [['part', 'wait', [], []], 'wait', null, 'yes'],
             [$brief($c, 'neu'), $row($c, 'neu')['places'][0]['state'], $row($c, 'neu')['places'][0]['newest'], $row($c, 'old')['state']]);
@@ -519,8 +560,35 @@ function testSnapshotCoverKept(): void
         same('fresh: … still, at a later look', 'wait', $row($c, 'neu')['gap']);
         $state['btrfs']['snapshots'][] = $snap('/mnt/disk1', $t0 + 7300);
         same('fresh: … ✓ with the next run\'s snapshot', ['yes', null, [], []], $brief($scan($disks('130', true, 'btrfs'), $both, $c, $t0 + 7400), 'neu'));
+
+        // ---- a usual server after a night of the mover: 24 xfs disks asleep, all written to, 8 shares
+        $names = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+        $two = ['e', 'f', 'g'];                                         // … that lie on a disk too
+        $state['btrfs'] = ['devices' => [], 'snapshots' => []];
+        $state['zfs'] = ['volumes' => array_map(fn ($n) => $vol("cache/$n"), $names), 'snapshots' => array_map(fn ($n) => $snap("cache/$n", $t0 - 60), array_diff($names, ['h']))];
+        $state['plans']['plans'] = [['id' => 'p', 'label' => 'P', 'targets' => array_map(fn ($n) => "zfs:cache/$n", array_diff($names, ['h'])), 'recursive' => true, 'enabled' => true]];
+        $there = [...array_map(fn ($n) => "/mnt/cache/$n", $names), ...array_map(fn ($n) => "/mnt/disk3/$n", $two)];
+        $many = function (string $w, bool $down) use ($cache, $ini): array {
+            $d = $cache();
+            for ($i = 1; $i <= 24; $i++) {
+                $d["disk$i"] = $ini('xfs', $w, $down);
+            }
+            return $d;
+        };
+        $all = array_fill_keys($names, $share('prefer'));
+        $eve = $scan($many('100', false), $all, null, $t0, true);
+        $dawn = $scan($many('900', true), $all, $eve, $t0 + 30000);
+        $dash = function (array $c) use ($state): ?array {
+            require_once OFFICE_DIR . '/src/dashboard.php';
+            return officeDashSnapshot(['cover' => $c] + $state);
+        };
+        same('night: 24 sleeping disks written to — her counts and the Dashboard\'s line as in the evening', [4, 3, ['snapshot.dash_cover_far', ['have' => 4, 'n' => 8, 'far' => 3]], [4, 3, $dash($eve)]],
+            [$eve['n'], $eve['far'], $dash($eve)[1] ?? null, [$dawn['n'], $dawn['far'], $dash($dawn)]]);
+        same('night: … the rows alone say it: ◐, every disk the share isn\'t on, nothing to fix', [['part', null, 24], ['part', null, 23]],
+            array_map(fn ($n) => [$row($dawn, $n)['state'], $row($dawn, $n)['gap'], count($row($dawn, $n)['since'] ?? [])], ['a', 'e']));
     } finally {
         $GLOBALS['snapshotCoverHost'] = $before;
+        hardeningRm($cfg);
     }
 
     // ---- M1: Docker's layers (zfs driver, its folder in the share) are no datasets inside
@@ -575,7 +643,7 @@ function testSnapshotCoverScan(): void
             . "[\"disk9\"]\nname=\"disk9\"\ntype=\"Data\"\nfsType=\"xfs\"\nfsStatus=\"Mounted\"\nspundown=\"1\"\nrotational=\"1\"\nnumWrites=\"9\"\n");
         file_put_contents("$tmp/shares.ini", "[\"photos\"]\nuseCache=\"no\"\n[\"notes\"]\nuseCache=\"no\"\n[\"UnraidSecretaryOffice\"]\nuseCache=\"no\"\n");
         $asked = [];
-        $GLOBALS['snapshotCoverHost'] = ['mnt' => "$tmp/mnt", 'shares_ini' => "$tmp/shares.ini", 'var_ini' => "$tmp/none.ini", 'skip' => ['UnraidSecretaryOffice'], 'images' => ['system'],
+        $GLOBALS['snapshotCoverHost'] = ['mnt' => "$tmp/mnt", 'shares_ini' => "$tmp/shares.ini", 'shares_cfg' => "$tmp/none", 'var_ini' => "$tmp/none.ini", 'skip' => ['UnraidSecretaryOffice'], 'images' => ['system'],
             'mounts' => ['/mnt/tank' => 'tank', '/mnt/tank/photos' => 'tank/photos', '/mnt/tank/films' => 'tank/films', '/mnt/tank/appdata' => 'tank/appdata'], 'is_dir' => function (string $p) use (&$asked): bool {
             $asked[] = $p;
             return is_dir($p);
@@ -629,8 +697,8 @@ function testSnapshotCoverScan(): void
         $s8 = snapshotScan(false);
         $brief = fn (array $s): array => array_map(fn ($x) => [$x['name'], $x['state'], array_column($x['places'], 'place'), $x['unseen'] ?? [], $x['since'] ?? []], $s['cover']['shares'] ?? []);
         same('scan: no shares listed for a moment — none shown, the sleeping disk\'s answer and the shares as before in the next scan',
-            [[], 0, $s6['cover']['places']['disk9']['looked'] ?? 0, [['notes', 'yes', ['tank'], [], []], ['photos', 'part', ['tank', 'disk9'], [], []]]],
-            [$s7['cover']['shares'] ?? null, $s7['cover']['of'] ?? null, $s8['cover']['places']['disk9']['looked'] ?? null, $brief($s8)]);
+            [[], 0, $s6['cover']['time'] ?? 0, $s6['cover']['places']['disk9']['looked'] ?? 0, [['notes', 'yes', ['tank'], [], []], ['photos', 'part', ['tank', 'disk9'], [], []]]],
+            [$s7['cover']['shares'] ?? null, $s7['cover']['of'] ?? null, $s7['cover']['time'] ?? null, $s8['cover']['places']['disk9']['looked'] ?? null, $brief($s8)]);
 
         // her schedules run in a process of their own (php agent.php job snapshot-plans): it knows nothing but her state file
         $GLOBALS['snapshot'] = $GLOBALS['dockerParent'] = null;

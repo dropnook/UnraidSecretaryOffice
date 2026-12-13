@@ -46,7 +46,9 @@ declare(strict_types=1);
  *                                              «wait» (only a first snapshot is missing), «look» (only a tour or a
  *                                              mount) — null when only disks without snapshots, subvolumes (her plans
  *                                              can't take those) or a disk written to since her look are left: that
- *                                              counts as `far` (as far as it goes) and is never named as a gap
+ *                                              counts as `far` (as far as it goes) and is never named as a gap — with
+ *                                              nothing but `since` open it still counts as held (`n`): after every
+ *                                              night of the mover the numbers would change else; its row says it
  *
  * Not listed: the office's own share and Mr. Backupsy's backup place (his).
  * In her state as `cover` (additive: an older page ignores it, a state without it shows no tile); the Team Lead's hint
@@ -56,10 +58,10 @@ declare(strict_types=1);
 const SNAPSHOT_COVER_EVERY = 1800;      // seconds a place's answer holds on a light scan
 const SNAPSHOT_COVER_NAMES = 20;        // datasets named per «without» (all are counted)
 
-/** Where she reads from — tests: `$GLOBALS['snapshotCoverHost']` (mnt, shares_ini, var_ini, is_dir, skip, mounts, images) */
+/** Where she reads from — tests: `$GLOBALS['snapshotCoverHost']` (mnt, shares_ini, shares_cfg, var_ini, is_dir, skip, mounts, images) */
 function snapshotCoverHost(): array
 {
-    return (array) ($GLOBALS['snapshotCoverHost'] ?? []) + ['mnt' => '/mnt', 'shares_ini' => OFFICE_SHARES_INI, 'var_ini' => '/var/local/emhttp/var.ini', 'is_dir' => 'is_dir', 'skip' => null,
+    return (array) ($GLOBALS['snapshotCoverHost'] ?? []) + ['mnt' => '/mnt', 'shares_ini' => OFFICE_SHARES_INI, 'shares_cfg' => '/boot/config/shares', 'var_ini' => '/var/local/emhttp/var.ini', 'is_dir' => 'is_dir', 'skip' => null,
         'mounts' => null, 'images' => null];
 }
 
@@ -135,7 +137,7 @@ function snapshotCoverPlaces(?array $ini = null): array
             $out[$name] = ['fs' => $fs, 'array' => $d['type'] === 'Data'] + $writes($name, $d['type'] === 'Data');
         } elseif (($d['status'] ?? '') !== 'DISK_NP'
             && !($d['type'] === 'Cache' && preg_match('/^(.*\D)\d+$/D', $name, $m) && isset($ini[$m[1]]))) {     // … cache2: cache says it
-            $out[$name] = ['fs' => $fs, 'array' => $d['type'] === 'Data', 'away' => true];
+            $out[$name] = ['fs' => $fs, 'array' => $d['type'] === 'Data', 'away' => true] + $writes($name, $d['type'] === 'Data');
         }
     }
     return $out;
@@ -199,11 +201,13 @@ function snapshotCoverMay(array $share, string $place, bool $array): bool
  * when its answer is older than SNAPSHOT_COVER_EVERY (or from a later time: the clock was set back).
  *
  * What a kept answer doesn't cover goes with it, while there is any:
- *   unasked  shares Unraid didn't list at that look and whose settings let them write there
- *   since    shares not there at that look that may have come since: the place sleeps, its counter isn't the one of the
- *            look any more (or is missing), and Unraid's settings let the share write there — stays until the next look
- *   fresh    shares that came since she knows the place: the time of the last look before (a snapshot from then or
- *            earlier can't hold them)
+ *   unasked  shares Unraid didn't list at that look and whose settings let them write there — or any, once a share that
+ *            was or may have been there has gone from Unraid's list: it may be that one, renamed
+ *   since    shares not there at that look that may have come since: the place sleeps or isn't mounted, its counter isn't
+ *            the one of the look any more (or is missing), and Unraid's settings let the share write there, or were
+ *            changed since the last scan (nobody knows what they were in between) — stays until the next look
+ *   fresh    shares that came since she knows the place: the time of the look that found them (a snapshot from then or
+ *            earlier may not hold them)
  * An answer given for another file system (the disk was replaced) is none.
  *
  * @param array<string, array{fs: string, array: bool, away?: true, writes?: int}> $places  snapshotCoverPlaces()
@@ -220,6 +224,15 @@ function snapshotCoverLook(array $places, array $shares, ?array $old, array $asl
     $names = array_map('strval', array_keys($shares));
     $strings = fn (mixed $v): array => is_array($v) ? array_values(array_filter($v, 'is_string')) : [];
     $knew = $strings($old['names'] ?? null);
+    $new = array_values(array_diff($names, $knew));
+    // whose settings are the last scan's: their file is older than that (a minute off: the flash keeps times by 2 seconds, the
+    // counter follows a write some seconds late). Every scan judges the time since the one before it; `since` keeps the rest
+    $last = is_int($old['time'] ?? null) && $old['time'] <= $now ? $old['time'] - 60 : 0;
+    $same = array_filter(array_diff($names, $new), function (string $n) use ($h, $last): bool {
+        $file = "{$h['shares_cfg']}/$n.cfg";
+        clearstatcache(true, $file);
+        return is_file($file) && (int) filemtime($file) < $last;
+    });
     $out = [];
     foreach ($places as $place => $p) {
         $place = (string) $place;
@@ -236,13 +249,15 @@ function snapshotCoverLook(array $places, array $shares, ?array $old, array $asl
         }
         $wasSets = is_string($was['sets'] ?? null) ? $was['sets'] : '';
         $wasWrites = is_int($was['writes'] ?? null) ? $was['writes'] : null;
-        $unasked = $wasShares === null ? [] : array_values(array_diff($names, array_diff($knew, $strings($was['unasked'] ?? null))));
-        $unasked = array_values(array_filter($unasked, fn ($n) => in_array($n, $strings($was['unasked'] ?? null), true) || snapshotCoverMay($shares[$n], $place, $p['array'])));
+        $unasked = $wasShares === null ? [] : $strings($was['unasked'] ?? null);
         $since = $wasShares === null ? [] : $strings($was['since'] ?? null);
+        $gone = array_diff([...($wasShares ?? []), ...$unasked, ...$since], $names);
+        $may = fn (string $n): bool => snapshotCoverMay($shares[$n], $place, $p['array']);
+        $unasked = array_values(array_filter($names, fn ($n) => in_array($n, $unasked, true) || ($wasShares !== null && in_array($n, $new, true) && ($gone || $may($n)))));
         $fresh = $wasShares === null || !is_array($was['fresh'] ?? null) ? [] : array_filter($was['fresh'], 'is_int');
         $asleepNow = empty($p['away']) && baseAsleep($place, $asleep);
-        if ($asleepNow && $wasShares !== null && ($writes === null || $writes !== $wasWrites)) {
-            array_push($since, ...array_filter($names, fn ($n) => !in_array($n, $wasShares, true) && snapshotCoverMay($shares[$n], $place, $p['array'])));
+        if (($asleepNow || !empty($p['away'])) && $wasShares !== null && ($writes === null || $writes !== $wasWrites)) {
+            array_push($since, ...array_filter(array_diff($names, $new, $wasShares), fn ($n) => $may($n) || !in_array($n, $same, true)));
         }
         $since = array_values(array_diff(array_intersect($names, $since), $unasked));
         $kept = ['looked' => $wasLooked, 'shares' => $wasShares ?? []] + ($wasSets !== '' ? ['sets' => $wasSets] : []) + ($wasWrites !== null ? ['writes' => $wasWrites] : [])
@@ -266,7 +281,7 @@ function snapshotCoverLook(array $places, array $shares, ?array $old, array $asl
             sort($sets);
         }
         $sets = $p['fs'] === 'zfs' ? md5(implode("\n", $sets)) : '';
-        if (!$full && $wasShares !== null && !$unasked && !$since && empty($was['away']) && $wasSets === $sets && $wasWrites === $writes
+        if (!$full && $wasShares !== null && !$new && !$unasked && !$since && empty($was['away']) && $wasSets === $sets && $wasWrites === $writes
             && $now >= $wasLooked && $now - $wasLooked < SNAPSHOT_COVER_EVERY) {
             $out[$place] = $p + ['asleep' => false] + $kept;
             continue;
@@ -277,7 +292,7 @@ function snapshotCoverLook(array $places, array $shares, ?array $old, array $asl
                 $there[] = $n;
             }
         }
-        $fresh = array_intersect_key($fresh, array_flip($there)) + array_fill_keys(array_intersect($unasked, $there), $wasLooked);
+        $fresh = array_fill_keys($wasShares === null ? [] : array_intersect($there, [...$unasked, ...$new]), $now) + array_intersect_key($fresh, array_flip($there));
         $out[$place] = $p + ['asleep' => false, 'looked' => $now, 'shares' => $there] + ($sets !== '' ? ['sets' => $sets] : []) + ($writes !== null ? ['writes' => $writes] : [])
             + ($fresh ? ['fresh' => $fresh] : []);
     }
@@ -582,8 +597,9 @@ function snapshotCover(array $state, array $look, array $shares, array $skip = [
             $lookable = array_filter($unseen, fn ($u) => !empty($look[$u]['away']) || snapshotCoverCan((string) ($look[$u]['fs'] ?? '')));
             $gap = in_array('part', $open, true) ? 'part' : (in_array('wait', $open, true) ? 'wait' : ($lookable || in_array('look', $open, true) ? 'look' : null));
         }
-        $n += $state1 === 'yes' ? 1 : 0;
-        $far += $state1 === 'part' && $gap === null ? 1 : 0;
+        $held = $states === ['yes'] && !$unseen;        // … but for `since`
+        $n += $held ? 1 : 0;
+        $far += $state1 === 'part' && $gap === null && !$held ? 1 : 0;
         foreach ($places as $e) {
             $top = max((int) $top, (int) $e['newest']) ?: $top;
         }
@@ -596,7 +612,7 @@ function snapshotCover(array $state, array $look, array $shares, array $skip = [
         'places' => $look,
         'shares' => $rows,
         'plain'  => $plain,           // per ZFS place the plain folders no plan holds (none when a plan takes its root)
-        'n'      => $n,
+        'n'      => $n,               // held whole, as far as she knows (those with only `since` open too)
         'far'    => $far,             // held as far as it goes: nothing left the owner can change
         'of'     => count($rows),
         'newest' => $top,
@@ -613,7 +629,7 @@ function snapshotCoverScan(array $state, ?array $old, bool $full, bool $wake): ?
     try {
         $shares = snapshotCoverShares();
         if (!$shares && !empty($old['names'])) {        // Unraid lists none just now (the array starting …): what she knew stays for the next scan
-            return array_intersect_key($old, ['names' => 1, 'places' => 1]) + snapshotCover($state, [], []);
+            return array_intersect_key($old, ['time' => 1, 'names' => 1, 'places' => 1]) + snapshotCover($state, [], []);
         }
         $mounts = snapshotCoverMounts();
         $look = snapshotCoverLook(snapshotCoverPlaces(), $shares, $old, sleepingDisks(), $full, $wake, null, $mounts);
