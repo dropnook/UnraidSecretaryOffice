@@ -12,11 +12,12 @@ declare(strict_types=1);
  *   note     the user's own words on it, from notes.json (below).
  *
  * The notes: data/snapshot/notes.json, root's only like her record of what she made —
- *   {"v": 1, "zfs": {"<guid>": {"pool": "<pool>", "text": "…", "at": <when>}},
+ *   {"v": 1, "zfs": {"<guid>": {"pools": ["<pool>", …], "text": "…", "at": <when>}},
  *            "btrfs": {"<snapshot folder>": {"t": <its creation time, 0: not read yet>, "text": "…", "at": <when>}}}
  * ZFS by guid (a rename keeps it), btrfs by path and creation time (her rename moves the entry in the same breath). Keys
- * she doesn't know stay in the file (one of a later `v` she leaves alone). An entry goes with its snapshot: only once a look begun after it was written has read
- * its pool or disk and the snapshot wasn't there — a sleeping, missing or unreadable place keeps its notes.
+ * she doesn't know stay in the file (one of a later `v` she leaves alone). An entry goes with its snapshot: only once a look
+ * begun after it was written has read its disk, or every pool it was ever seen in (a copy sent elsewhere keeps the guid), and
+ * the snapshot wasn't there — a sleeping, missing or unreadable place keeps its notes.
  */
 
 const SNAPSHOT_NOTE_LEN  = 200;       // characters of one note
@@ -59,26 +60,32 @@ function snapshotRound(int $t): int
 }
 
 /**
- * The runs ahead of a plan as snapPlansRunDue() will start them: `at`(n) the n-th from now (1: the next), `from`(t) the
- * first at or after t. $last: its last run. A time that came since then and whose round has begun already: that run may be at
- * work this minute or may have been missed (the server was off) — until the next round nobody knows, and none is said.
+ * The next run of a plan, or null. $last: its last run; $newest: when the series' newest snapshot was made (its run may be at
+ * work, not in the plan's state yet). A time that came since then and whose round has begun already: that run may be at work
+ * this minute or may have been missed (the server was off) — until the next round nobody knows, and none is said.
+ */
+function snapshotNextRun(array $cron, int $last, int $newest, int $now): ?int
+{
+    // cronPrevious() looks 40 days back: what came before that isn't due any more
+    $due = snapshotCronAfter($cron, max($last, $newest, $now - 40 * 86400));
+    $round = $due === null ? null : snapshotRound($due);
+    return $round !== null && $round > $now ? $round : null;
+}
+
+/**
+ * The runs ahead of a plan as snapPlansRunDue() will start them, from $first (snapshotNextRun()) on: `at`(n) the n-th from now
+ * (1: the next), `from`(t) the first at or after t. Each is worked out once: the datasets of a plan share one.
  */
 final class SnapshotRuns
 {
     /** @var list<int>  the runs that take a snapshot, as far as they were asked for */
     private array $runs = [];
-    private ?int $first;
+    /** @var array<int, ?int>  from(), as far as it was asked for */
+    private array $from = [];
 
-    /**
-     * @param int    $newest  when the series' newest snapshot was made: its run may be at work, not in the plan's state yet
-     * @param string $stamp   the «Ymd-Hi» in its name
-     */
-    public function __construct(private array $cron, int $last, int $newest, private string $stamp, int $now)
+    /** @param string $stamp  the «Ymd-Hi» in the newest snapshot's name */
+    public function __construct(private array $cron, private ?int $first, private string $stamp)
     {
-        // cronPrevious() looks 40 days back: what came before that isn't due any more
-        $due = snapshotCronAfter($cron, max($last, $newest, $now - 40 * 86400));
-        $round = $due === null ? null : snapshotRound($due);
-        $this->first = $round !== null && $round > $now ? $round : null;
     }
 
     public function at(int $n): ?int
@@ -103,7 +110,8 @@ final class SnapshotRuns
         if ($this->first === null || $t <= $this->first) {
             return $this->first;
         }
-        return $this->after(snapshotRound($t) - SNAPPLAN_EVERY);
+        $t = snapshotRound($t) - SNAPPLAN_EVERY;
+        return $this->from[$t] ??= $this->after($t);
     }
 
     private function after(int $run): ?int
@@ -166,6 +174,7 @@ function snapshotGoesMark(array $state, int $now, ?array $rotational = null): ar
             $series[$id]["$fs:$ds"][] = [$fs, $i, (string) $s['name'], snapshotNameTime((string) $s['name']), (int) $s['t']];
         }
     }
+    $walks = [];
     foreach ($series as $id => $places) {
         ['plan' => $p, 'cron' => $cron, 'targets' => $targets] = $plans[$id];
         foreach ($places as $place => $list) {
@@ -180,7 +189,9 @@ function snapshotGoesMark(array $state, int $now, ?array $rotational = null): ar
             if ($newest > $now) {
                 continue;                       // the clock was set back: nothing is known about what comes next
             }
-            $runs = new SnapshotRuns($cron, (int) ($p['last_run'] ?? 0), $newest, substr($list[0][2], -13), $now);
+            $first = snapshotNextRun($cron, (int) ($p['last_run'] ?? 0), $newest, $now);
+            $stamp = substr($list[0][2], -13);
+            $runs = $walks["$id $first $stamp"] ??= new SnapshotRuns($cron, $first, $stamp);
             // the newest is there, the schedule's own word of that run not yet: it is at work, and what is over goes right now
             $working = (int) $list[0][3] > (int) ($p['last_run'] ?? 0);
             foreach ($list as $at => [, $i, , $made]) {
@@ -288,7 +299,10 @@ function snapshotNotesFile(): string
     return dirname(snapshotRecordFile()) . '/notes.json';
 }
 
-/** The file as it is, its two lists there; null: one she can't read or others could have written — nothing is built on it */
+/**
+ * The file as it is, its two lists there; null: one she can't read. Opened to others (Unraid's «New Permissions»): hers alone
+ * again and read on — a note decides nothing and is only ever shown as text (snapshotNoteOf()); never through a link.
+ */
 function snapshotNotesRead(): ?array
 {
     $file = snapshotNotesFile();
@@ -297,7 +311,15 @@ function snapshotNotesRead(): ?array
     if (!$st) {
         return ['v' => 1, 'zfs' => [], 'btrfs' => []];
     }
-    $j = ($st['mode'] & 0170000) === 0100000 && $st['uid'] === 0 && !($st['mode'] & 0077) ? readJson($file) : null;
+    $mine = fn (array|false $st): bool => $st && ($st['mode'] & 0170000) === 0100000 && $st['uid'] === 0 && !($st['mode'] & 0077);
+    if (!$mine($st) && snapshotRecordReady() && ($st = @lstat($file)) && ($st['mode'] & 0170000) === 0100000 && $st['nlink'] === 1) {
+        @chown($file, 0);                   // her folder is root's alone again: nobody swaps the file for a link now
+        @chgrp($file, 0);
+        @chmod($file, 0600);
+        clearstatcache(true, $file);
+        $st = @lstat($file);
+    }
+    $j = $mine($st) ? readJson($file) : null;
     if ($j === null || ($j['v'] ?? null) !== 1 || !is_array($j['zfs'] ?? []) || !is_array($j['btrfs'] ?? [])) {
         return null;
     }
@@ -355,6 +377,18 @@ function snapshotNoteKey(array $s): ?array
     return $s['fs'] === 'btrfs' && is_string($s['path'] ?? null) ? ['btrfs', $s['path']] : null;
 }
 
+/**
+ * The pools of a note: where its guid is seen now ($seen, by name), and those it was seen in that this look says nothing of
+ *
+ * @return list<string>
+ */
+function snapshotNotePools(array $seen, mixed $was): array
+{
+    $pools = array_keys($seen + array_fill_keys(array_filter((array) $was, 'is_string'), true));
+    sort($pools);
+    return $pools;
+}
+
 /** The note an entry of the file gives this snapshot, or null: a btrfs folder of the same path made later is another one */
 function snapshotNoteOf(array $notes, array $s): ?string
 {
@@ -364,7 +398,8 @@ function snapshotNoteOf(array $notes, array $s): ?string
         return null;
     }
     $same = $s['fs'] === 'zfs' || ($e['t'] ?? 0) === 0 || !empty($s['detected']) || $e['t'] === ($s['t'] ?? null);
-    return $same ? $e['text'] : null;
+    $text = $same ? snapshotNoteText($e['text']) : '';
+    return $text === '' ? null : $text;
 }
 
 /** Puts the notes on the snapshots of her state */
@@ -385,9 +420,10 @@ function snapshotNotesMark(array $state): array
 }
 
 /**
- * Forgets the notes of snapshots that are gone, by a look begun at $since: ZFS when its pool was listed, btrfs when its
- * disk was read in this very look. Only what was written before the look began. A btrfs note made before the disk was read
- * (the snapshot known from a mount only) takes on the creation time read now.
+ * Forgets the notes of snapshots that are gone, by a look begun at $since: btrfs when its disk was read in this very look;
+ * ZFS takes on every pool its guid is seen in, strikes out one listed without it, and goes with the last of them. Only what
+ * was written before the look began. A btrfs note made before the disk was read (the snapshot known from a mount only)
+ * takes on the creation time read now.
  */
 function snapshotNotesSweep(array $state, int $since): void
 {
@@ -402,7 +438,7 @@ function snapshotNotesSweep(array $state, int $since): void
         }
     }
     foreach ((array) ($state['zfs']['snapshots'] ?? []) as $s) {
-        $guids[(string) ($s['guid'] ?? '')] = true;
+        $guids[(string) ($s['guid'] ?? '')][(string) ($s['pool'] ?? '')] = true;
     }
     foreach ((array) ($state['btrfs']['devices'] ?? []) as $d) {
         if (empty($d['error']) && (int) ($d['scanned'] ?? 0) >= $since) {
@@ -415,8 +451,15 @@ function snapshotNotesSweep(array $state, int $since): void
     $sweep = function (array &$notes) use ($since, $listed, $guids, $read, $made): void {
         $old = fn (mixed $e): bool => is_array($e) && is_int($e['at'] ?? null) && $e['at'] < $since;
         foreach ($notes['zfs'] as $guid => $e) {
-            if ($old($e) && isset($listed[(string) ($e['pool'] ?? '')]) && !isset($guids[(string) $guid])) {
+            if (!is_array($e) || !is_array($e['pools'] ?? null)) {
+                continue;
+            }
+            $there = $guids[(string) $guid] ?? [];
+            $pools = snapshotNotePools($there, $old($e) ? array_filter($e['pools'], fn (mixed $p): bool => is_string($p) && !isset($listed[$p])) : $e['pools']);
+            if (!$pools) {
                 unset($notes['zfs'][$guid]);
+            } elseif ($pools !== $e['pools']) {
+                $notes['zfs'][$guid]['pools'] = $pools;
             }
         }
         foreach ($notes['btrfs'] as $path => $e) {
@@ -443,7 +486,7 @@ function snapshotNotesSweep(array $state, int $since): void
  * snapshot.note: the user's words on one snapshot (an empty text takes them away). From her state alone — no look, no
  * command, no disk: the note of a snapshot on a sleeping pool wakes nothing.
  */
-function snapshotNote(string $id, string $text): array
+function snapshotNote(string $id, string $text, array $seen = []): array
 {
     $text = snapshotNoteText($text);
     $state = snapshotKept();
@@ -451,6 +494,7 @@ function snapshotNote(string $id, string $text): array
     if (!$s) {
         throw new Problem('snapshot_gone', ['name' => snapshotShortId($id)]);
     }
+    snapshotRefuseOther($s, $seen);
     snapshotRefusePartner($s);
     if (($s['src']['lane'] ?? '') === 'backup') {
         throw new Problem('engine_owns', ['name' => snapshotShortId($id)]);
@@ -459,7 +503,13 @@ function snapshotNote(string $id, string $text): array
     if ($key === null) {
         throw new Problem('bad_request');
     }
-    snapshotNotesChange(function (array &$notes) use ($key, $s, $text): void {
+    $pools = [];                                        // a copy sent elsewhere keeps the guid: the same note
+    foreach ((array) ($state['zfs']['snapshots'] ?? []) as $x) {
+        if (snapshotNoteKey($x) === $key) {
+            $pools[(string) $x['pool']] = true;
+        }
+    }
+    snapshotNotesChange(function (array &$notes) use ($key, $s, $text, $pools): void {
         [$list, $k] = $key;
         if ($text === '') {
             unset($notes[$list][$k]);
@@ -468,9 +518,9 @@ function snapshotNote(string $id, string $text): array
         if (!isset($notes[$list][$k]) && count($notes['zfs']) + count($notes['btrfs']) >= SNAPSHOT_NOTES_MAX) {
             throw new Problem('note_failed', ['detail' => SNAPSHOT_NOTES_MAX . ' notes are kept at most']);
         }
+        $was = (array) ($notes[$list][$k] ?? []);
         $notes[$list][$k] = ['text' => $text, 'at' => time()]
-            + ($list === 'zfs' ? ['pool' => (string) $s['pool']] : ['t' => empty($s['detected']) ? (int) $s['t'] : 0])
-            + (array) ($notes[$list][$k] ?? []);
+            + ($list === 'zfs' ? ['pools' => snapshotNotePools($pools, $was['pools'] ?? [])] : ['t' => empty($s['detected']) ? (int) $s['t'] : 0]) + $was;
     });
     foreach (['zfs', 'btrfs'] as $fs) {                 // a copy sent elsewhere keeps the guid: the same note
         foreach ((array) ($state[$fs]['snapshots'] ?? []) as $i => $x) {

@@ -706,8 +706,11 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   disk that can sleep, a held, cloned or mounted one. `without` `{n, names ≤ 3}` = what lay inside already and isn't in it: ZFS
   by the datasets' `creation` (`born`) and a snapshot of the same name, btrfs (hers only) by generations (`subs_at`, `cgen`).
   `note` = the user's words, `snapshot.note` → `data/snapshot/notes.json` (root's, at most `SNAPSHOT_NOTES_MAX`), ZFS by guid,
-  btrfs by path + time; unknown keys stay, a file of another `v` is left alone; an entry goes only once its pool or disk was
-  read and the snapshot wasn't there. `testSnapshotGoes`, `testSnapshotWithout`, `testSnapshotNotes`, `testSnapshotPanel*`.
+  btrfs by path + time; unknown keys stay, a file of another `v` is left alone; opened by «New Permissions» it is made hers
+  again and read on. An entry goes only once its disk, or every pool its guid was seen in (`pools`: a copy keeps the guid), was
+  read and the snapshot wasn't there. **`seen`** `{id: guid | btrfs creation time}` goes with every action on a snapshot: another
+  one under the same name (a script's `@latest`) is refused, `snapshot_other` (`snapshotIsOther()`; none sent: by the name, as
+  older pages do). `testSnapshotOther`, `testSnapshotGoes`, `testSnapshotWithout`, `testSnapshotNotes`, `testSnapshotPanel*`.
   **Whose a snapshot is** is ONE table, `snapshotSource()` (agent/desks/snapshot-lanes.php): hers (a living plan's names, or
   made on her page — her record `data/snapshot/made.json`, ZFS by guid and dataset (a copy sent elsewhere keeps the guid and is not hers), btrfs
   by path + time) · backup (the engine's names; btrfs only in `<disk>/.btrfs-snap` and his `btrfs_snap_dir`) ·

@@ -420,6 +420,7 @@ function snapshotBulkRead(): ?array
         }
     }
     $j['ids'] = array_values($j['ids']);
+    $j['seen'] = array_filter((array) ($j['seen'] ?? []), 'is_string');
     return $j;
 }
 
@@ -478,9 +479,10 @@ function snapshotBulkPublic(?int $now = null): ?array
  * snapshot.bulk_delete: several of her own, as a job. Refused as a whole — nothing queued — when one of them isn't hers
  * (bulk_not_mine: the first one named, `n` how many), when there are more than SNAPSHOT_BULK_MAX (bulk_too_many) or a
  * job is still at work (bulk_running). What is gone meanwhile or sleeps is the job's to say. $wake: the sleeping pools
- * too (asked for on the page); without it those stay and are named in the result.
+ * too (asked for on the page); without it those stay and are named in the result. $seen (snapshotSeen()) goes into the
+ * job's file: each piece asks it again.
  */
-function snapshotBulkStart(array $ids, bool $wake): array
+function snapshotBulkStart(array $ids, bool $wake, array $seen = []): array
 {
     if (count($ids) > SNAPSHOT_BULK_MAX) {
         throw new Problem('bulk_too_many', ['n' => count($ids), 'max' => SNAPSHOT_BULK_MAX,
@@ -504,6 +506,7 @@ function snapshotBulkStart(array $ids, bool $wake): array
         throw new Problem('bulk_not_mine', ['n' => count($foreign)] + $foreign[0]['params']);
     }
     $job = ['v' => 1, 'id' => date('Ymd-His') . '-' . bin2hex(random_bytes(3)), 'started' => time(), 'wake' => $wake, 'ids' => array_values($ids),
+            'seen' => (object) array_intersect_key($seen, array_flip($ids)),
             'state' => 'queued', 'done' => 0, 'deleted' => 0, 'failed' => 0, 'failures' => []];
     @unlink(snapshotBulkStopFile());        // an older job's «Stop» is not this one's
     snapshotBulkWrite($job);
@@ -554,7 +557,7 @@ function snapshotBulkStop(): array
  * `php agent.php job snapshot-bulk`: the job. One at a time (its lock); in pieces — before each: is she still hired, does
  * the array still run, was «Stop» asked on the page (else it ends there: stopped, the rest stays); each piece through snapshotDelete() as a bulk (her
  * own only, checked again against a fresh scan; the intent line before every destroy). $host: the tests' stand-ins —
- * hired(), array(), delete(array $ids, bool $wake), now (the time it starts at).
+ * hired(), array(), delete(array $ids, bool $wake, array $seen), now (the time it starts at).
  */
 function snapshotBulkJob(?array $host = null): int
 {
@@ -578,7 +581,7 @@ function snapshotBulkJob(?array $host = null): int
     $hired = $host['hired'] ?? fn (): bool => deskHired('snapshot');
     $array = $host['array'] ?? fn (): bool => arrayRunning();
     $letGo = fn (): bool => !$hired();     // asked again after every piece (a let-go takes her folder away meanwhile)
-    $delete = $host['delete'] ?? fn (array $ids, bool $wake): array => snapshotDelete($ids, false, $wake, false, true);
+    $delete = $host['delete'] ?? fn (array $ids, bool $wake, array $seen): array => snapshotDelete($ids, false, $wake, false, true, $seen);
     snapshotKept();                          // a job of its own: what she last saw of the sleeping pools stays as it was
     // her record takes a line only while she is hired: let go during a piece, her folder is cleared away — a destroy still
     // to come in that piece never makes it anew (snapshotRecord())
@@ -610,7 +613,7 @@ function snapshotBulkJob(?array $host = null): int
             break;
         }
         try {
-            $r = $delete($chunk, $wake);
+            $r = $delete($chunk, $wake, $job['seen']);
         } catch (Problem $p) {
             $r = ['deleted' => [], 'failures' => [['key' => $p->key, 'params' => $p->params]]];
         } catch (Throwable $e) {

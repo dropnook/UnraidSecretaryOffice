@@ -2002,6 +2002,11 @@ async function snapPanel(browser) {
     for (const s of st.zfs.snapshots) if (s.id === j.id) s.note = j.text;
     return { state: st };
   });
+  h.setPost('snapshot.hold', (j) => {
+    const st = state();
+    for (const s of st.zfs.snapshots) if (s.id === j.id) s.holds = ['unraid-secretary-office'];
+    return { state: st };
+  });
   try {
     for (const theme of ['dark', 'light']) {
       for (const width of [1440, 375]) {
@@ -2026,6 +2031,12 @@ async function snapPanel(browser) {
             slot: seen(g && g.querySelector('.sp-slot .sp-panel')), closed: !!g && g.classList.contains('closed'), on: g ? g.querySelectorAll('.timeline circle.on').length : 0,
             acts: r ? [...r.querySelectorAll('.sp-panel-acts button')].map((b) => b.dataset.act).join() : '', wide: document.documentElement.scrollWidth > window.innerWidth + 1 };
         }, sel);
+        // her page's own look, as every minute: the list is drawn anew — said so when it isn't (then the checks below say nothing)
+        const anew = async () => {
+          await page.evaluate((q) => { document.querySelector(q).dataset.old = '1'; return Office.desks.get('snapshot').poll(); }, sel);
+          await page.waitForTimeout(200);
+          if (await page.evaluate((q) => !!document.querySelector(q).dataset.old, sel)) fail(`${at}: the list wasn't drawn anew — nothing checked`);
+        };
         // the row
         asked.length = 0;
         await page.click(`${sel} .row-name`);
@@ -2037,8 +2048,7 @@ async function snapPanel(browser) {
         if (v.wide) fail(`${at}: the page scrolls sideways with the panel open`);
         // the note: typed, the desk drawn anew (the messenger's word), saved
         await page.fill(`${sel} [data-note]`, words);
-        await page.evaluate(() => Office.setAgent({ ...Office.agent }));
-        await page.waitForTimeout(150);
+        await anew();
         const typed = await page.evaluate((q) => { const i = document.querySelector(`${q} [data-note]`); return i && { value: i.value, focus: document.activeElement === i }; }, sel);
         res.tested++;
         if (!typed || typed.value !== words || !typed.focus) fail(`${at}: what was typed is lost once the desk draws itself anew (${JSON.stringify(typed)})`);
@@ -2048,8 +2058,29 @@ async function snapPanel(browser) {
         const sent = h.posts.slice(before).filter((p) => p.action === 'snapshot.note');
         const said = await page.evaluate((q) => { const r = document.querySelector(q); const n = r.querySelector('.row-meta .note'); return { text: n && n.textContent, html: !!(n && n.querySelector('b')), open: r.classList.contains('open'), save: !r.querySelector('.sp-note button').hidden }; }, sel);
         res.tested++;
-        if (sent.length !== 1 || sent[0].data.id !== one.id || sent[0].data.text !== words) fail(`${at}: «Save» doesn't send the note once (${JSON.stringify(sent.map((p) => p.data))})`);
+        if (sent.length !== 1 || sent[0].data.id !== one.id || sent[0].data.text !== words || (sent[0].data.seen || {})[one.id] !== one.guid) fail(`${at}: «Save» doesn't send the note once (${JSON.stringify(sent.map((p) => p.data))})`);
         if (said.text !== `«${words}»` || said.html || !said.open || said.save) fail(`${at}: the saved note isn't in the row as text, the panel still open (${JSON.stringify(said)})`);
+        // the keyboard: on the same control once the desk drew itself anew, and after an action began there
+        const where = () => page.evaluate(() => { const n = document.activeElement; return n && n.closest('.row') ? `${n.closest('.row').dataset.id} ${n.dataset.note ? 'note' : n.classList[0] === 'row-name' ? 'name' : n.classList[0] === 'more' ? 'more' : n.type === 'checkbox' ? 'box' : n.dataset.act}` : n ? `${n.tagName}.${n.className}` : ''; });
+        for (const [q, what] of [['.row-name', 'name'], ['.sp-panel [data-act="hold"]', 'hold'], ['.more', 'more'], ['input[type="checkbox"]', 'box']]) {
+          await page.focus(`${sel} ${q}`);
+          await anew();
+          const now = await where();
+          res.tested++;
+          if (now !== `${one.id} ${what}`) fail(`${at}: the keyboard was on «${what}» and isn't after the desk drew itself anew (${now})`);
+        }
+        await page.fill(`${sel} [data-note]`, `${words}!`);
+        await page.keyboard.press('Enter');
+        await page.waitForTimeout(400);
+        let key = await where();
+        res.tested++;
+        if (key !== `${one.id} note`) fail(`${at}: a note saved with Enter: the keyboard isn't in its field any more (${key})`);
+        await page.focus(`${sel} .sp-panel [data-act="hold"]`);
+        await page.keyboard.press('Enter');
+        await page.waitForTimeout(500);
+        key = await where();
+        res.tested++;
+        if (key !== `${one.id} release`) fail(`${at}: held by the keyboard: it isn't on «Release», in the same place (${key})`);
         // closed again
         await page.click(`${sel} .row-name`);
         await page.waitForTimeout(150);
@@ -2071,11 +2102,15 @@ async function snapPanel(browser) {
           res.tested++;
           if (!v.slot || v.closed || v.on !== 1) fail(`${at}: a click on a mark doesn't open its panel under the head, the group as it was (${JSON.stringify(v)})`);
           if (asked.length) fail(`${at}: opening it by the mark asked the server: ${asked.join(' · ')}`);
-          await page.evaluate((q) => document.querySelector(q).closest('.group').querySelector('.sp-panel-head button').click(), sel);
+          await page.evaluate((q) => document.querySelector(q).closest('.group').querySelector('.sp-panel-head button').focus(), sel);
+          await page.keyboard.press('Enter');
           await page.waitForTimeout(150);
           v = await look();
           res.tested++;
           if (v.slot || v.closed || v.on) fail(`${at}: ✕ doesn't close the panel under the head (${JSON.stringify(v)})`);
+          key = await page.evaluate((q) => document.activeElement === document.querySelector(q).closest('.group').querySelector('.group-head'), sel);
+          res.tested++;
+          if (!key) fail(`${at}: … and the keyboard isn't on the group's head then`);
         }
         for (const e of [...new Set(errors)]) fail(`${at}: ${e}`);
         await ctx.close();

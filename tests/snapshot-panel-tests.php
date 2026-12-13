@@ -174,6 +174,103 @@ function testSnapshotGoes(): void
     }
 }
 
+/**
+ * A recursive schedule over many datasets: its runs are walked once, not per dataset (the review of 2026-12-13: keep 365 on
+ * 100 datasets took 1.4 s of every scan) — and each dataset is told what it would be told alone.
+ */
+function testSnapshotGoesMany(): void
+{
+    $zone = date_default_timezone_get();
+    date_default_timezone_set('Europe/Zurich');
+    try {
+        $now = (int) strtotime('2026-12-13 12:20');
+        $made = array_map(fn (int $i): int => (int) strtotime("2026-12-13 03:00 -$i days"), range(0, 19));
+        foreach ([365, 1000] as $keep) {
+            $one = snapPanelState(['cron' => '0 3 * * *', 'keep' => $keep, 'max_days' => 400, 'targets' => ['zfs:tank'], 'recursive' => true], $made);
+            $many = $one;
+            $many['zfs']['snapshots'] = [];
+            for ($d = 0; $d < 100; $d++) {
+                foreach ($one['zfs']['snapshots'] as $s) {
+                    $many['zfs']['snapshots'][] = ['ds' => "tank/d$d", 'id' => "zfs:tank/d$d@{$s['name']}"] + $s;
+                }
+            }
+            $best = INF;
+            for ($i = 0; $i < 3; $i++) {
+                $t = hrtime(true);
+                $got = snapPanelGoes($many, $now);
+                $best = min($best, (hrtime(true) - $t) / 1e6);
+            }
+            same("goes: 100 datasets, keep $keep — each is told what it would be alone", array_merge(...array_fill(0, 100, snapPanelGoes($one, $now))), $got);
+            check("goes: … 2000 snapshots in under 300 ms (keep $keep)", $best < 300, round($best) . ' ms');
+        }
+    } finally {
+        date_default_timezone_set($zone);
+    }
+}
+
+/**
+ * Another snapshot under the same name (a script's `@latest`, destroyed and made anew): what the page meant for the one it
+ * showed — by `seen`, its guid or a btrfs one's creation time — is never done to that. Nothing sent: by the name, as before.
+ */
+function testSnapshotOther(): void
+{
+    $btrfs = fn (int $t, array $x = []): array => $x + ['id' => 'btrfs:/mnt/disk1/s/a', 'fs' => 'btrfs', 't' => $t];
+    same('other: btrfs — by its creation time; one not read yet (on either side) is taken by its name', [false, true, false, false],
+        [snapshotIsOther($btrfs(7000), ['btrfs:/mnt/disk1/s/a' => '7000']), snapshotIsOther($btrfs(8000), ['btrfs:/mnt/disk1/s/a' => '7000']),
+         snapshotIsOther($btrfs(0, ['detected' => 'mount']), ['btrfs:/mnt/disk1/s/a' => '7000']), snapshotIsOther($btrfs(8000), [])]);
+    if (testsOffLinux('other: the actions')) {
+        return;
+    }
+    $fx = snapLanesFixture('other');
+    $kept = @file_get_contents(deskFile('snapshot'));        // her state file: put back at the end
+    try {
+        $id = 'zfs:tank/photos@latest';
+        $two = 'zfs:tank/photos@uso-plan-hourly-20261212-1200';
+        $three = 'zfs:tank/photos@uso-plan-hourly-20261212-1300';
+        $ask = function (string $action, array $r): string {
+            try {
+                $a = desks()['snapshot']['actions'][$action]($r + ['wake' => false, 'unmount' => false]);
+                return ($a['failures'] ?? []) ? implode(',', array_column($a['failures'], 'key')) : 'ok';
+            } catch (Problem $p) {
+                return $p->key;
+            }
+        };
+        $fx['set']([substr($id, 4) => '21', substr($two, 4) => '31', substr($three, 4) => '32']);
+        snapshotMadeNote([$id], snapshotScan(false));       // hers: so a rename is offered at all
+        $seen = [$id => '21'];
+        // the script's next round: the same name, another snapshot (hers as well — only the guid tells)
+        $fx['set']([substr($id, 4) => '22', substr($two, 4) => '31', substr($three, 4) => '32']);
+        snapshotMadeNote([$id], snapshotScan(false));
+        $fx['calls']();
+        $all = fn (array $s): array => [$ask('note', ['id' => $id, 'text' => 'x'] + $s), $ask('hold', ['id' => $id] + $s), $ask('release', ['id' => $id] + $s), $ask('rename', ['id' => $id, 'name' => 'new'] + $s),
+            $ask('unmount', ['id' => $id] + $s), $ask('delete', ['ids' => [$id]] + $s), $ask('free_mounts', ['ids' => [$id]] + $s)];
+        same('other: note, hold, release, rename, unmount, delete, free and delete — all refused', array_fill(0, 7, 'snapshot_other'), $all(['seen' => $seen]));
+        same('other: … nothing ran, nothing was written, it is still there', [[], null, 3], [$fx['calls'](), snapshotIndex(snapshotKept() ?? [])[$id]['note'] ?? null, count($fx['names']())]);
+        same('other: something else than an identity — bad_request', array_fill(0, 4, 'bad_request'),
+            array_map(fn (mixed $s): string => $ask('hold', ['id' => $id, 'seen' => $s]), ['21', [$id => 21], [$id => 'x'], [$id => ['21']]]));
+
+        // several: the one that is another stays, the rest goes — asked again in the job, not only when it was handed over
+        $GLOBALS['snapshotBulkLaunch'] = function (): void {
+        };
+        same('other: several — handed over', 'ok', $ask('bulk_delete', ['ids' => [$two, $three], 'seen' => [$two => '31', $three => '32']]));
+        $fx['set']([substr($id, 4) => '22', substr($two, 4) => '31', substr($three, 4) => '99']);
+        $GLOBALS['snapshot'] = null;
+        snapshotBulkJob(['hired' => fn (): bool => true, 'array' => fn (): bool => true]);
+        $b = snapshotBulkPublic();
+        same('other: … made anew before the job came to it: that one stays and is said, the other goes', ['done', 1, [['key' => 'snapshot_other', 'params' => ['name' => substr($three, 4)]]], [substr($id, 4), substr($three, 4)]],
+            [$b['state'], $b['deleted'], $b['failures'], $fx['names']()]);
+        snapshotBulkClear();
+
+        // the right one, and an older page that sends none (hold and rename would reach the server's own zfs here)
+        same('other: the one the page showed — goes through', ['ok', 'ok', [substr($id, 4)]], [$ask('note', ['id' => $id, 'text' => 'x', 'seen' => [$id => '22']]), $ask('delete', ['ids' => [$three], 'seen' => [$three => '99']]), $fx['names']()]);
+        same('other: an older page sends nothing — by the name, as before', ['ok', 'ok', []], [$ask('note', ['id' => $id, 'text' => 'y']), $ask('delete', ['ids' => [$id]]), $fx['names']()]);
+    } finally {
+        $kept === false ? @unlink(deskFile('snapshot')) : writeAtomic(deskFile('snapshot'), $kept);
+        @unlink(RUN_DIR . '/snapshot-notes.lock');
+        $fx['done']();
+    }
+}
+
 /** What lies inside and isn't in it: ZFS by the datasets' creation and a snapshot of the same name, btrfs by generations */
 function testSnapshotWithout(): void
 {
@@ -251,7 +348,7 @@ function testSnapshotNotes(): void
         $r = snapshotNote("zfs:$mine", " before the\nPaperless update ");
         same('note: kept, in her state and in the answer', ['before the Paperless update', 'before the Paperless update'], [$note($mine), snapshotIndex($r['state'])["zfs:$mine"]['note'] ?? null]);
         same('note: … and no command ran for it', [], @file("$tmp/calls.log") ?: []);
-        same('note: … by guid, root\'s own file', [['12'], 'tank', 0600], [array_map('strval', array_keys($read()['zfs'] ?? [])), $read()['zfs']['12']['pool'] ?? null, fileperms($file) & 0777]);
+        same('note: … by guid, root\'s own file', [['12'], ['tank'], 0600], [array_map('strval', array_keys($read()['zfs'] ?? [])), $read()['zfs']['12']['pools'] ?? null, fileperms($file) & 0777]);
         snapshotScan(false);
         same('note: outlives a look', 'before the Paperless update', $note($mine));
 
@@ -299,6 +396,41 @@ function testSnapshotNotes(): void
         snapshotNote("zfs:$a", '  ');
         same('note: an empty text takes it away', [null, []], [$note($a), $read()['zfs'] ?? null]);
 
+        $GLOBALS['snapshot'] = null;
+        snapshotNote("zfs:$a", 'stays');
+        $act = fn (array $r): string => $problem(fn () => desks()['snapshot']['actions']['note']($r));
+        same('note: a request without the text (or with none) is an error, never a deletion', ['missing_field', 'missing_field', 'stays'],
+            [$act(['id' => "zfs:$a"]), $act(['id' => "zfs:$a", 'text' => null]), $note($a)]);
+        same('note: … an empty text that was sent takes it away', ['went through', null], [$act(['id' => "zfs:$a", 'text' => '']), $note($a)]);
+
+        // ---- a copy sent elsewhere: the same guid, the same note — it goes with the last of them
+        $z = fn (string ...$pools): array => array_map(fn (string $p): array => ['id' => "zfs:$p/photos@before", 'fs' => 'zfs', 'pool' => $p, 'ds' => "$p/photos", 'name' => 'before', 'guid' => '77', 'src' => ['lane' => 'tool']], $pools);
+        $look = function (array $there, array $listed, array $asleep = []) use ($z): void {
+            snapshotNotesSweep(['zfs' => ['pools' => array_map(fn (string $p): array => ['name' => $p, 'asleep' => in_array($p, $asleep, true)], $listed), 'snapshots' => $z(...$there)]], time() + 60);
+        };
+        $left = fn (): bool => isset($read()['zfs']['77']);
+        foreach (['the original' => ['tank', 'vault'], 'the copy' => ['vault', 'tank']] as $what => [$on, $other]) {
+            $GLOBALS['snapshot'] = ['time' => time() + 60, 'zfs' => ['pools' => [], 'snapshots' => $z('tank', 'vault')], 'btrfs' => ['snapshots' => []]];
+            snapshotNote("zfs:$on/photos@before", 'both');
+            $look([], [$on]);                               // $other exported, the noted one deleted
+            $kept1 = $left();
+            $look([$other], [$on, $other]);                 // … and back
+            $kept2 = $left();
+            $look([], [$on, $other], [$other]);             // asleep: no word on it
+            $kept3 = $left();
+            $look([], [$on, $other]);
+            same("note: written on $what, the other one's pool away, that one deleted — it stays for the other, and goes with that", [true, true, true, false], [$kept1, $kept2, $kept3, $left()]);
+        }
+        $GLOBALS['snapshot'] = ['time' => time() + 60, 'zfs' => ['pools' => [], 'snapshots' => $z('tank')], 'btrfs' => ['snapshots' => []]];
+        snapshotNote('zfs:tank/photos@before', 'alone');
+        $look(['tank', 'vault'], ['tank', 'vault']);        // sent after the note was written: a look finds the copy
+        $look([], ['tank']);
+        same('note: … a copy made later counts too', true, $left());
+        $look([], ['tank', 'vault']);
+        same('note: … gone from both — gone', false, $left());
+        $GLOBALS['snapshot'] = null;
+        snapshotScan(false);
+
         // ---- not on everything
         same('note: Mr. Backupsy\'s — refused', 'engine_owns', $problem(fn () => snapshotNote("zfs:$his", 'x')));
         same('note: one that isn\'t there — said', 'snapshot_gone', $problem(fn () => snapshotNote('zfs:tank/photos@nope', 'x')));
@@ -316,15 +448,45 @@ function testSnapshotNotes(): void
         writeAtomic($file, '{"v":2,"zfs":{"11":{"words":["new"]}}}', 0600, 0, 0);
         same('note: a later version\'s file — not read, not written over', [null, 'note_failed', '{"v":2,"zfs":{"11":{"words":["new"]}}}'],
             [snapshotNotesRead(), $problem(fn () => snapshotNote("zfs:$a", 'x')), file_get_contents($file)]);
-        writeAtomic($file, '{"v":1,"zfs":{"11":{"pool":"tank","text":"someone","at":1}}}', 0666, 0, 0);
-        chmod($file, 0666);
-        same('note: a file others could have written — nothing is taken from it', null, snapshotNotesRead());
+        unlink($file);
+        // Unraid's «New Permissions»: all of appdata nobody's and open
+        $open = function () use ($file): void {
+            foreach ([dirname($file) => 0777, $file => 0666] as $f => $mode) {
+                chmod($f, $mode);
+                chown($f, 99);
+                chgrp($f, 100);
+            }
+            clearstatcache();
+        };
+        $own = function () use ($file): array {
+            clearstatcache();
+            return [fileowner($file), filegroup($file), fileperms($file) & 0777, fileowner(dirname($file)), fileperms(dirname($file)) & 0777];
+        };
+        snapshotNote("zfs:$a", 'mine');
+        $open();
+        snapshotScan(false);
+        same('note: after «New Permissions» — still there at the next look, the file hers alone again', ['mine', [0, 0, 0600, 0, 0700]], [$note($a), $own()]);
+        $open();
+        same('note: … and one is saved as ever', ['went through', 'new words', [0, 0, 0600, 0, 0700]], [$problem(fn () => snapshotNote("zfs:$a", 'new words')), $note($a), $own()]);
+        writeAtomic($file, jsonEncode(['v' => 1, 'zfs' => ['11' => ['pools' => ['tank'], 'text' => "x\u{202E}\n" . str_repeat('y', 5000), 'at' => 1]]]), 0666, 99, 100);
+        $GLOBALS['snapshot'] = null;
+        snapshotScan(false);
+        same('note: … what somebody wrote into it meanwhile is cut like any other', 'x ' . str_repeat('y', SNAPSHOT_NOTE_LEN - 2), $note($a));
+        unlink($file);
+        file_put_contents("$tmp/elsewhere", '{"v":1}');
+        chown("$tmp/elsewhere", 99);
+        symlink("$tmp/elsewhere", $file);
+        same('note: … never through a link: nothing read, nothing changed where it points', [null, 99], [snapshotNotesRead(), fileowner("$tmp/elsewhere")]);
+        unlink($file);
+        link("$tmp/elsewhere", $file);
+        clearstatcache();
+        same('note: … nor for a file with a second name', [null, 99], [snapshotNotesRead(), fileowner("$tmp/elsewhere")]);
         unlink($file);
 
         // ---- the cap
         $many = [];
         for ($i = 0; $i < SNAPSHOT_NOTES_MAX; $i++) {
-            $many[(string) (1000 + $i)] = ['pool' => 'vault', 'text' => 'x', 'at' => 1];
+            $many[(string) (1000 + $i)] = ['pools' => ['vault'], 'text' => 'x', 'at' => 1];
         }
         writeAtomic($file, jsonEncode(['v' => 1, 'zfs' => (object) $many]), 0600, 0, 0);
         same('note: the file is full — said, nothing lost', ['note_failed', SNAPSHOT_NOTES_MAX], [$problem(fn () => snapshotNote("zfs:$a", 'x')), count($read()['zfs'])]);

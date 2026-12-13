@@ -292,6 +292,7 @@
   "errors.invalid_name": "Nom : seulement des lettres, des chiffres et _ . : + - (80 au plus, sans commencer par un symbole).",
   "errors.note_failed": "La note n'a pas pu être enregistrée ({detail}).",
   "errors.snapshot_gone": "{name} : n'existe plus",
+  "errors.snapshot_other": "{name} n'existe plus. Un autre snapshot porte maintenant ce nom.",
   "errors.docker_layer": "{name} : appartient à Docker, reste",
   "errors.vm_managed_by_unraid": "{name} : supprime les snapshots de VM dans la vue VM d'Unraid",
   "vm_nothing_left": "plus rien sur le disque",

@@ -52,7 +52,8 @@ globalThis.document = { createElementNS: (ns, t) => new Node(t) };
 globalThis.window = { getSelection: () => '' };
 
 const asked = [];
-const hit = (what) => (...a) => { asked.push(what + ' ' + a.map((x) => (typeof x === 'string' ? x : '')).join(' ')); return Promise.resolve({ ok: true, state: {} }); };
+const sent = [];
+const hit = (what) => (...a) => { if (what === 'post') sent.push(a); asked.push(what + ' ' + a.map((x) => (typeof x === 'string' ? x : '')).join(' ')); return Promise.resolve({ ok: true, state: {} }); };
 globalThis.OFFICE_DESK_TESTS = {};
 globalThis.Office = {
   scope: () => T, t: (k) => k, el: (t, c, x) => new Node(t, c, x), storeJson: () => null, desk: () => {}, places: () => {}, placesFrom: () => {},
@@ -164,7 +165,36 @@ same('… back as it was: gone again', save.hidden, true);
 same('… in the row as text', S.buildRow({ ...made, note: '<b>x</b>' }).querySelector('.note').kids, ['«<b>x</b>»']);
 same('typing alone saves nothing', asked, []);
 
-for (const k of ['panel.note', 'panel.note_save', 'panel.note_saved', 'panel.note_gone', 'panel.now', 'panel.now_prefix', 'panel.reading', 'panel.used_less', 'panel.pool', 'errors.note_failed']) T(k, { detail: 'x', name: 'y' });
+// ---- another snapshot under the same name (a script's `@latest`): nothing typed or opened for the first carries over to it
+const latest = (guid, x = {}) => z('latest', { lane: 'hers', by: 'made' }, { guid, ...x });
+const put = (...list) => { const b = base(); b.zfs.snapshots = list; S.setState(b); };
+const field = (s) => S.panelBox(s).all((n) => n.dataset.note)[0];
+put(latest('7'));
+let f = field(latest('7'));
+f.value = 'for the first';
+f.oninput();
+S.buildRow(latest('7')).onclick({ target: new Node('div') });
+put(latest('7', { used: 5 }));
+same('drawn anew: the same snapshot keeps its panel and what was typed', [field(latest('7')).value, S.buildRow(latest('7')).classes.includes('open')], ['for the first', true]);
+put(latest('8'));
+same('another one under its name: closed, the field empty', [field(latest('8')).value, S.buildRow(latest('8')).classes.includes('open')], ['', false]);
+put(latest('8'));
+f = field(latest('8'));
+f.value = 'y';
+f.oninput();
+put(latest('8'), bt);
+sent.length = 0;
+for (const s of [latest('8'), bt]) {
+  const b = S.panelBox(s);
+  const i = b.all((n) => n.dataset.note)[0];
+  i.value = 'words';
+  i.oninput();
+  b.all((n) => n.dataset.act === 'note')[0].onclick();
+}
+same('what is sent says which one was shown: its guid, a btrfs one\'s time', sent.map(([, d]) => d.seen), [{ 'zfs:tank/photos@latest': '8' }, { 'btrfs:/mnt/disk1/.btrfs-snap/a': '1000' }]);
+S.setState(base());
+
+for (const k of ['errors.snapshot_other', 'panel.note', 'panel.note_save', 'panel.note_saved', 'panel.note_gone', 'panel.now', 'panel.now_prefix', 'panel.reading', 'panel.used_less', 'panel.pool', 'errors.note_failed']) T(k, { detail: 'x', name: 'y' });
 same('the name «Take one now» begins with is one ZFS takes', /^[a-z]+-$/.test(T('panel.now_prefix')), true);
 same('every text is there, with all it names', [...missing], []);
 console.log(JSON.stringify(out));

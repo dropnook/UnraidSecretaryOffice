@@ -31,6 +31,7 @@ let bulkTimer = null;
 const NOTE_MAX = 200;              // characters of a note: the agent's SNAPSHOT_NOTE_LEN
 let opened = new Set();            // rows unfolded: snapshot ids
 let marked = new Map();            // a group's strip: its key → the snapshot whose mark was clicked
+let focusWas = null;               // where the keyboard was in her list when an action began
 let drafts = new Map();            // notes typed and not saved yet: snapshot id → text (a redraw keeps them)
 
 // ------------------------------------------------------------------ loading
@@ -44,8 +45,17 @@ async function load(refresh) {
  * never a stale list) — the snapshot or plan as it is now, null when it is gone (her list shows that already).
  */
 async function freshSnap(s) {
-  return (await Office.freshState(ID)) ? index.get(s.id) || null : null;
+  if (!(await Office.freshState(ID))) return null;
+  const now = index.get(s.id) || null;
+  if (!now || !isOther(now, s)) return now;
+  failed({ error: { key: 'snapshot_other', params: { name: `${s.ds}@${s.name}` } } });
+  return null;
 }
+/** Which one it is beyond its name, which another can have by now (a script's `@latest`): its guid, a btrfs one's time — '': not known */
+function who(s) { return s.fs === 'zfs' ? s.guid || '' : s.fs === 'btrfs' && !s.detected && s.t ? String(s.t) : ''; }
+function isOther(a, b) { return !!who(a) && !!who(b) && who(a) !== who(b); }
+/** … said with every action: what the page showed under each id, the agent refuses another one */
+function seen(list) { return Object.fromEntries(list.filter(who).map((s) => [s.id, who(s)])); }
 async function freshPlan(p) {
   if (!(await Office.freshState(ID))) return null;
   return p ? (state?.plans?.plans || []).find((x) => x.id === p.id) || null : undefined;
@@ -53,16 +63,18 @@ async function freshPlan(p) {
 
 function setState(s) {
   state = s;
+  const was = index;
   snaps = s ? [...(s.zfs?.snapshots || []), ...(s.btrfs?.snapshots || []), ...(s.vm?.snapshots || [])] : [];
   index = new Map(snaps.map((x) => [x.id, x]));
   for (const id of [...selection]) {
     const x = index.get(id);
-    if (!x || !bulkable(x)) selection.delete(id);
+    if (!x || !bulkable(x) || isOther(x, was.get(id) || x)) selection.delete(id);
   }
-  if (s) {                           // a panel goes with its snapshot
-    for (const id of [...opened]) if (!index.has(id)) opened.delete(id);
-    for (const [key, id] of [...marked]) if (!index.has(id)) marked.delete(key);
-    for (const id of [...drafts.keys()]) if (!index.has(id)) drafts.delete(id);
+  if (s) {                           // a panel goes with its snapshot — also when another one has its name now
+    const gone = (id) => !index.has(id) || isOther(index.get(id), was.get(id) || index.get(id));
+    for (const id of [...opened]) if (gone(id)) opened.delete(id);
+    for (const [key, id] of [...marked]) if (gone(id)) marked.delete(key);
+    for (const id of [...drafts.keys()]) if (gone(id)) drafts.delete(id);
   }
   pickPending();                     // a kept pool: its tile on once its state is there
   const kept = Office.store('snapshot.pool');
@@ -487,7 +499,7 @@ function buttons() {
   view.scanBtn.disabled = off;
   view.wakeSync();
   view.newBtn.disabled = off || !state;
-  view.list?.querySelectorAll?.('.sp-panel button[data-act]').forEach((b) => { b.disabled = off; });
+  view.list?.querySelectorAll?.('.sp-panel button[data-act]:not([data-act="close"])').forEach((b) => { b.disabled = off; });
 }
 
 // ------------------------------------------------------------------ the tiles (tiles v2)
@@ -559,8 +571,10 @@ function pickPending() {
 function drawTiles() {
   const f = document.activeElement;
   const had = f && view && sw.grid.contains(f) && f.dataset ? f.dataset.tile : null;
+  const at = focusAt();              // the list is taken out of the page while the section is put in anew
   sw.render();
   refocus(had);
+  focusBack(at);
 }
 function refocus(tile) {
   if (!tile || !view) return;
@@ -1243,16 +1257,30 @@ function isFolded(g) { return g.key in folded ? folded[g.key] : g.kind === 'dock
 function setFolded(g, value) { folded[g.key] = value; Office.storeJson('snapshot.folded', folded); }
 
 // ------------------------------------------------------------------ list
-/** Her list, drawn anew — a note being typed keeps its field, its text (drafts) and the cursor */
+/** Her list, drawn anew — the keyboard stays on its control, a note being typed keeps its text (drafts) and the cursor */
 function renderList() {
   if (!view) return;
-  const at = globalThis.document?.activeElement;
-  const typing = at && at.dataset && at.dataset.note ? { id: at.dataset.note, from: at.selectionStart, to: at.selectionEnd } : null;
+  const at = focusAt() || focusWas;
   drawList();
-  const field = typing && [...view.list.querySelectorAll('input[data-note]')].find((x) => x.dataset.note === typing.id);
-  if (field && field !== at) {
-    field.focus({ preventScroll: true });
-    field.setSelectionRange(typing.from, typing.to);
+  focusBack(at);
+}
+/** Where the keyboard is in her list: the snapshot or group (data-id) and the control there (data-act) — null: elsewhere */
+function focusAt() {
+  const n = globalThis.document?.activeElement;
+  const box = n?.dataset?.act && view?.list?.contains?.(n) ? n.closest('[data-id]') : null;
+  return box && { id: box.dataset.id, act: n.dataset.act, from: n.selectionStart, to: n.selectionEnd };
+}
+/** … and back there, unless it is somewhere else by now; a control that went (hold → release, «Save»): the one in its place, else the name */
+function focusBack(at) {
+  const now = globalThis.document?.activeElement;
+  if (!at || (now && now !== document.body)) return;
+  const there = [...view.list.querySelectorAll('[data-act]')].filter((x) => x.closest('[data-id]').dataset.id === at.id && !x.disabled && !x.hidden);
+  for (const act of [at.act, { hold: 'release', release: 'hold' }[at.act], 'open', 'close', 'head']) {
+    const n = there.find((x) => x.dataset.act === act);
+    if (!n) continue;
+    n.focus({ preventScroll: true });
+    if (act === 'text') n.setSelectionRange(at.from, at.to);
+    return;
   }
 }
 function drawList() {
@@ -1326,13 +1354,16 @@ function foldAll() {
 
 function buildGroup(g) {
   const box = Office.place(g.vol ? `ds:${g.vol}` : null, el('div', 'group' + (isFolded(g) ? ' closed' : '')));
+  box.dataset.id = g.key;
   const head = el('div', 'group-head');
   head.tabIndex = 0;
   head.setAttribute('role', 'button');
+  head.dataset.act = 'head';
 
   const removable = g.items.filter(bulkable);
   const cb = el('input');
   cb.type = 'checkbox';
+  cb.dataset.act = 'group';
   cb.disabled = !removable.length;
   cb.title = removable.length ? T('select_group') : T('nothing_deletable');
   cb.onclick = (e) => {
@@ -1384,6 +1415,7 @@ function buildGroup(g) {
     // a deleted VM's entries with nothing left on disk: out of Unraid's list, all at once
     const b = el('button', 'btn plain small', T('unlist') + '…');
     b.type = 'button';
+    b.dataset.act = 'unlist';
     b.disabled = !Office.agent.running || busy;
     b.onclick = (e) => { e.stopPropagation(); askUnlist(g.title); };
     head.appendChild(b);
@@ -1399,7 +1431,7 @@ function buildGroup(g) {
     });
     const draw = () => {
       const s = g.items.find((x) => x.id === marked.get(g.key));
-      slot.replaceChildren(...(s ? [panelBox(s, () => { marked.delete(g.key); Office.keepInPlace(head, draw); })] : []));
+      slot.replaceChildren(...(s ? [panelBox(s, (e) => { marked.delete(g.key); Office.keepInPlace(head, draw); if (!e.detail) head.focus({ preventScroll: true }); })] : []));
       slot.hidden = !s;
       strip.mark(s ? s.id : null);
     };
@@ -1407,6 +1439,7 @@ function buildGroup(g) {
     head.appendChild(strip.svg);
     const plus = el('button', 'group-plus', '+');
     plus.type = 'button';
+    plus.dataset.act = 'new';
     const vol = (state.zfs.volumes || []).find((x) => x.id === g.vol);
     plus.title = partnerLocked(vol) ? T('partner.no_target') : T('new_from_here');
     plus.disabled = !Office.agent.running || partnerLocked(vol);
@@ -1579,7 +1612,7 @@ const PANEL_ACTS = {
   release: ['release', '', (s) => hold(s, false)],
   rename: ['rename', '…', (s) => renameDialog(s)],
   unlist: ['unlist', '…', (s) => askUnlist(s.ds)],
-  delete: ['delete', '…', (s) => askDelete([s.id])],
+  delete: ['delete', '…', (s) => askDelete([s])],
 };
 
 /** Its panel: in a row (the row is its head), or under a group's head with a head of its own — then with `close` */
@@ -1587,9 +1620,11 @@ function panelBox(s, close) {
   const p = panelOf(s);
   const box = el('div', 'sp-panel' + (close ? '' : ' row-detail'));
   if (close) {
+    box.dataset.id = s.id;
     const head = el('div', 'sp-panel-head');
     const x = el('button', 'more', '✕');
     x.type = 'button';
+    x.dataset.act = 'close';
     x.setAttribute('aria-label', Office.t('common.close'));
     x.onclick = close;
     head.append(el('span', 'mono', `${s.ds}@${s.name}`), x);
@@ -1650,6 +1685,7 @@ function noteField(s) {
   input.placeholder = T('panel.note_hint');
   input.autocomplete = 'off';
   input.dataset.note = s.id;
+  input.dataset.act = 'text';
   input.setAttribute('aria-label', T('panel.note'));
   const save = el('button', 'btn small', T('panel.note_save'));
   save.type = 'button';
@@ -1662,7 +1698,7 @@ function noteField(s) {
   };
   input.oninput = sync;
   input.onkeydown = (e) => {
-    if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); if (!save.hidden && !save.disabled) { input.blur(); save.click(); } }
+    if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); if (!save.hidden && !save.disabled) save.click(); }
     if (e.key === 'Escape' && !save.hidden) { e.stopPropagation(); input.value = s.note || ''; sync(); }
   };
   save.onclick = () => saveNote(s, input.value);
@@ -1673,7 +1709,7 @@ function noteField(s) {
 
 async function saveNote(s, text) {
   setBusy(true);
-  const j = await Office.api.post(`${ID}.note`, { id: s.id, text });
+  const j = await Office.api.post(`${ID}.note`, { id: s.id, text, seen: seen([s]) });
   setBusy(false);
   if (!j.ok) { failed(j); return; }
   if (drafts.get(s.id) === text) drafts.delete(s.id);      // typed on meanwhile: that stays in the field
@@ -1694,6 +1730,7 @@ function buildRow(s) {
 
   const cb = el('input');
   cb.type = 'checkbox';
+  cb.dataset.act = 'pick';
   cb.checked = selection.has(s.id);
   cb.disabled = !bulkable(s);
   cb.title = !cb.disabled ? T('select') : deletable(s) ? T('why.single') : whyNot(s);
@@ -1708,6 +1745,7 @@ function buildRow(s) {
   const label = grouping === 'run' ? s.ds : s.name;
   const name = el('div', 'row-name link', label);
   name.tabIndex = 0;
+  name.dataset.act = 'open';
   name.setAttribute('role', 'button');
   name.setAttribute('aria-expanded', String(opened.has(s.id)));
   main.appendChild(name);
@@ -1786,6 +1824,7 @@ function buildRow(s) {
   const more = el('button', 'more', '⋯');
   more.type = 'button';
   more.setAttribute('aria-label', T('actions'));
+  more.dataset.act = 'more';
   more.disabled = !rowMenu(s).length;      // Docker's layers, a VM's entry: the row itself says all there is
   more.onclick = (e) => { e.stopPropagation(); Office.menu(e, rowMenu(s)); };
   row.oncontextmenu = (e) => {
@@ -1857,7 +1896,7 @@ function rowMenu(s) {
   else if ((lane === 'tool' || lane === 'unknown' || lane === 'partner') && !s.docker) items.push({ text: T('lane.foreign'), disabled: true });
   if (deletable(s)) {
     items.push({ separator: true });
-    items.push({ text: T('delete') + '…', kind: 'danger', act: () => askDelete([s.id]), disabled: !on });
+    items.push({ text: T('delete') + '…', kind: 'danger', act: () => askDelete([s]), disabled: !on });
   } else if (engineStays(s)) {
     items.push({ separator: true });
     items.push({ text: whyNot(s), disabled: true });
@@ -1886,7 +1925,7 @@ function selectionChanged() {
     sub: Office.agent.running ? T('estimating') : '',
     buttons: [
       { text: T('clear'), kind: 'plain', act: () => { selection.clear(); renderList(); } },
-      { text: T('delete'), kind: 'danger', act: () => askDelete([...selection]), disabled: !Office.agent.running || busy },
+      { text: T('delete'), kind: 'danger', act: () => askDelete([...selection].map((id) => index.get(id))), disabled: !Office.agent.running || busy },
     ],
   });
   if (Office.agent.running) estimateTimer = setTimeout(() => estimateBar(bar.sub), 300);
@@ -1918,9 +1957,11 @@ function reclaimText(j) {
 
 // ------------------------------------------------------------------ actions
 function setBusy(on, button) {
+  if (on) focusWas = focusAt();      // a control switched off meanwhile loses the keyboard: back to it afterwards
   busy = on;
   if (button) button.classList.toggle('running', on);
   buttons();
+  if (!on) { focusBack(focusWas); focusWas = null; }
 }
 
 function failed(j) { Office.toast(Office.errorText(j.error, ID), true); }
@@ -1980,7 +2021,7 @@ async function hold(s, on, wake) {
   if (!s) return;
   if (s.asleep && !wake) { askWakeFor(s, on ? T('hold') : T('release'), () => hold(s, on, true)); return; }
   setBusy(true);
-  const j = await Office.api.post(`${ID}.${on ? 'hold' : 'release'}`, { id: s.id, wake: !!wake });
+  const j = await Office.api.post(`${ID}.${on ? 'hold' : 'release'}`, { id: s.id, wake: !!wake, seen: seen([s]) });
   setBusy(false);
   if (!j.ok) { failed(j); return; }
   setState(j.state);
@@ -2024,7 +2065,7 @@ async function renameDialog(s, suggestion) {
         if (name === s.name) return true;
         if (wakeBox && !wakeBox.input.checked) return false;
         setBusy(true);
-        const j = await Office.api.post(`${ID}.rename`, { id: s.id, name, wake: !!(wakeBox && wakeBox.input.checked) });
+        const j = await Office.api.post(`${ID}.rename`, { id: s.id, name, wake: !!(wakeBox && wakeBox.input.checked), seen: seen([s]) });
         setBusy(false);
         if (!j.ok) { failed(j); return false; }
         if (j.id) { fresh = new Set([j.id]); panelMoves(s.id, j.id); }
@@ -2046,10 +2087,11 @@ async function renameDialog(s, suggestion) {
  * job in the background (the agent's snapshot.bulk_delete; at most BULK_MAX) — what isn't hers or is mounted is left out
  * and counted, it goes one at a time.
  */
-async function askDelete(ids) {
-  if (!(await Office.freshState(ID))) return;
-  const all = ids.map((id) => index.get(id)).filter(Boolean);
-  const bulk = ids.length > 1;
+async function askDelete(picked) {
+  const bulk = picked.length > 1;
+  const now = bulk ? (await Office.freshState(ID)) && picked.map((s) => index.get(s.id)) : [await freshSnap(picked[0])];
+  if (!now) return;
+  const all = now.filter((s, i) => s && !isOther(s, picked[i]));
   const list = bulk ? all.filter((s) => bulkable(s) && !fixedMounts(s).length) : all.filter(deletable);
   const left = all.length - list.length;
   if (!list.length) { if (left) Office.toast(T('delete.none_mine'), true); return; }
@@ -2118,8 +2160,8 @@ async function askDelete(ids) {
           if (!l.length || (bulk && l.length > BULK_MAX)) return false;
           const wake = !!(wakeBox && wakeBox.input.checked);
           // several: the job — an agent that doesn't know it yet (its state carries no `bulk`) deletes them as before
-          if (bulk && state && state.bulk !== undefined) bulkStart(l.map((s) => s.id), wake);
-          else remove(l.map((s) => s.id), mounted.length > 0, wake);
+          if (bulk && state && state.bulk !== undefined) bulkStart(l, wake);
+          else remove(l.map((s) => s.id), mounted.length > 0, wake, false, seen(l));
           return true;
         } },
     ],
@@ -2141,14 +2183,14 @@ async function askDelete(ids) {
 }
 
 // ------------------------------------------------------------------ several at once: the job
-async function bulkStart(ids, wake) {
+async function bulkStart(list, wake) {
   setBusy(true);
-  const j = await Office.api.post(`${ID}.bulk_delete`, { ids, wake: !!wake });
+  const j = await Office.api.post(`${ID}.bulk_delete`, { ids: list.map((s) => s.id), wake: !!wake, seen: seen(list) });
   setBusy(false);
   if (!j.ok) { failed(j); return; }
   selection.clear();
   setState(j.state);
-  Office.toast(T('bulk.started', { n: ids.length }));
+  Office.toast(T('bulk.started', { n: list.length }));
 }
 
 /** While her state says a job is at work: its status asked every two seconds (no scan), the line drawn anew; ended → a fresh look */
@@ -2218,11 +2260,11 @@ function renderBulk() {
   view.bulk.appendChild(c);
 }
 
-async function remove(ids, unmount, wake, free) {
+async function remove(ids, unmount, wake, free, shown) {
   setBusy(true);
   Office.toast(T('deleting', { n: ids.length }));
   // free: the automounts ZFS can't drop itself (inside a container or process, or one it called busy) are unmounted first
-  const j = await Office.api.post(free ? `${ID}.free_mounts` : `${ID}.delete`, free ? { ids, wake: !!wake } : { ids, unmount: !!unmount, wake: !!wake });
+  const j = await Office.api.post(free ? `${ID}.free_mounts` : `${ID}.delete`, { ids, wake: !!wake, seen: shown, ...(free ? {} : { unmount: !!unmount }) });
   setBusy(false);
   if (!j.ok) { failed(j); return; }
   (j.deleted || []).forEach((id) => selection.delete(id));
@@ -2244,13 +2286,13 @@ async function remove(ids, unmount, wake, free) {
     body: box,
     buttons: [
       { text: Office.t('common.close') },
-      { text: T('free.button'), kind: 'danger', act: () => { askFree(freeable, wake); return true; } },
+      { text: T('free.button'), kind: 'danger', act: () => { askFree(freeable, wake, shown); return true; } },
     ],
   });
 }
 
 /** «Free and delete…»: names where each one hangs and what happens, then deletes them with free_mounts */
-async function askFree(freeable, wake) {
+async function askFree(freeable, wake, shown) {
   if (!(await Office.freshState(ID))) return;
   const list = freeable.filter((f) => index.has(f.id));
   if (!list.length) return;
@@ -2272,7 +2314,7 @@ async function askFree(freeable, wake) {
     body: box,
     buttons: [
       { text: Office.t('common.cancel') },
-      { text: T('free.confirm', { n }), kind: 'danger', act: () => { remove(list.map((f) => f.id), false, wake, true); return true; } },
+      { text: T('free.confirm', { n }), kind: 'danger', act: () => { remove(list.map((f) => f.id), false, wake, true, shown); return true; } },
     ],
   });
   d.buttons[0].focus();   // safe default: Enter cancels
@@ -2299,7 +2341,7 @@ async function askUnmount(s) {
       { text: Office.t('common.cancel') },
       { text: s.asleep ? T('unmount.wake') : T('unmount'), kind: '', act: async () => {
         setBusy(true);
-        const j = await Office.api.post(`${ID}.unmount`, { id: s.id, wake: !!s.asleep });
+        const j = await Office.api.post(`${ID}.unmount`, { id: s.id, wake: !!s.asleep, seen: seen([s]) });
         setBusy(false);
         if (!j.ok) { failed(j); return false; }
         setState(j.state);

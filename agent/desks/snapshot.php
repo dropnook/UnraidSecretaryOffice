@@ -68,19 +68,21 @@ desk('snapshot', [
         'estimate' => fn (array $r) => ['ok' => true] + snapshotEstimate(snapshotIdList($r, 'ids')),
         'create'   => fn (array $r) => snapshotCreate($r, true),      // made on her page: noted as hers (snapshotMadeNote())
         // on a sleeping pool only with `wake` (the page asks for it explicitly) — never woken on her own
-        'delete'   => fn (array $r) => snapshotDelete(snapshotIdList($r, 'ids'), boolField($r, 'unmount'), boolField($r, 'wake')),
+        'delete'   => fn (array $r) => snapshotDelete(snapshotIdList($r, 'ids'), boolField($r, 'unmount'), boolField($r, 'wake'), seen: snapshotSeen($r)),
         // the same, the automounts of those snapshots ZFS can't drop unmounted first (in a container or process: through its namespace)
-        'free_mounts' => fn (array $r) => snapshotDelete(snapshotIdList($r, 'ids'), false, boolField($r, 'wake'), true),
+        'free_mounts' => fn (array $r) => snapshotDelete(snapshotIdList($r, 'ids'), false, boolField($r, 'wake'), true, seen: snapshotSeen($r)),
         // several of her own at once: a job through atd, its status in her state (snapshot-lanes.php)
-        'bulk_delete' => fn (array $r) => snapshotBulkStart(snapshotIdList($r, 'ids'), boolField($r, 'wake')),
+        'bulk_delete' => fn (array $r) => snapshotBulkStart(snapshotIdList($r, 'ids'), boolField($r, 'wake'), snapshotSeen($r)),
         'bulk_status' => fn (array $r) => ['ok' => true, 'bulk' => snapshotBulkPublic()],
         'bulk_clear'  => fn (array $r) => snapshotBulkClear(),
         'bulk_stop'   => fn (array $r) => snapshotBulkStop(),
-        'rename'   => fn (array $r) => snapshotRename(snapshotIdField($r, 'id'), textField($r, 'name'), boolField($r, 'wake')),
-        'hold'     => fn (array $r) => snapshotHold(snapshotIdField($r, 'id'), true, boolField($r, 'wake')),
-        'release'  => fn (array $r) => snapshotHold(snapshotIdField($r, 'id'), false, boolField($r, 'wake')),
-        'note'     => fn (array $r) => snapshotNote(snapshotIdField($r, 'id'), optText($r, 'text')),      // the user's words on one (snapshot-panel.php)
-        'unmount'  => fn (array $r) => snapshotUnmountRequest(snapshotIdField($r, 'id'), boolField($r, 'wake')),
+        'rename'   => fn (array $r) => snapshotRename(snapshotIdField($r, 'id'), textField($r, 'name'), boolField($r, 'wake'), snapshotSeen($r)),
+        'hold'     => fn (array $r) => snapshotHold(snapshotIdField($r, 'id'), true, boolField($r, 'wake'), snapshotSeen($r)),
+        'release'  => fn (array $r) => snapshotHold(snapshotIdField($r, 'id'), false, boolField($r, 'wake'), snapshotSeen($r)),
+        // the user's words on one (snapshot-panel.php): only an empty text that was sent takes them away, never a missing one
+        'note'     => fn (array $r) => is_string($r['text'] ?? null) ? snapshotNote(snapshotIdField($r, 'id'), optText($r, 'text'), snapshotSeen($r))
+            : throw new Problem('missing_field', ['field' => 'text']),
+        'unmount'  => fn (array $r) => snapshotUnmountRequest(snapshotIdField($r, 'id'), boolField($r, 'wake'), snapshotSeen($r)),
         // the entries a deleted VM left in Unraid's snapshot list (only those with nothing left on disk) — and back (issue #3)
         'vm_unlist' => fn (array $r) => snapshotVmUnlist(snapshotVmField($r, 'vm')),
         'vm_relist' => fn (array $r) => snapshotVmRelist(textField($r, 'id')),
@@ -1536,12 +1538,13 @@ function snapshotUnmount(array $s): array
     return $done;
 }
 
-function snapshotUnmountRequest(string $id, bool $wake = false): array
+function snapshotUnmountRequest(string $id, bool $wake = false, array $seen = []): array
 {
     $s = snapshotIndex(snapshotScan(false, $wake))[$id] ?? null;
     if (!$s) {
         throw new Problem('snapshot_gone', ['name' => snapshotShortId($id)]);
     }
+    snapshotRefuseOther($s, $seen);
     snapshotRefuseAsleep($s);
     $done = snapshotUnmount($s);
     if (!$done) {
@@ -1653,6 +1656,36 @@ function snapshotIdList(array $r, string $field): array
         }
     }
     return $ids;
+}
+
+/**
+ * Which snapshot the page showed under each id (`seen`: {id: its guid, a btrfs one's creation time}): a script may have put
+ * another one under the same name since (`@latest`), and nothing meant for the first is done to that. An id without an
+ * entry (an older page, a time never read) is taken by its name.
+ *
+ * @return array<string, string>
+ */
+function snapshotSeen(array $r): array
+{
+    $seen = $r['seen'] ?? [];
+    if (!is_array($seen) || count($seen) > 10000 || array_filter($seen, fn (mixed $is): bool => !is_string($is) || !preg_match('/^\d{1,20}$/D', $is))) {
+        throw new Problem('bad_request');
+    }
+    return $seen;
+}
+
+/** Is it another one than the page showed under its id? */
+function snapshotIsOther(array $s, array $seen): bool
+{
+    $is = (string) ($s['fs'] === 'zfs' ? $s['guid'] ?? '' : ($s['fs'] === 'btrfs' && empty($s['detected']) && !empty($s['t']) ? $s['t'] : ''));
+    return $is !== '' && isset($seen[$s['id']]) && $seen[$s['id']] !== $is;
+}
+
+function snapshotRefuseOther(array $s, array $seen): void
+{
+    if (snapshotIsOther($s, $seen)) {
+        throw new Problem('snapshot_other', ['name' => snapshotShortId((string) $s['id'])]);
+    }
 }
 
 function snapshotCheckName(string $name): void
@@ -1835,9 +1868,9 @@ function snapshotCreate(array $r, bool $made = false): array
  * id) are only her own (`bulk_not_mine` for each that isn't); one of Mr. Backupsy's never while a backup runs
  * (`engine_running`), never his newest where he still backs up (`engine_newest`). Before every destroy a line in her
  * record says what is about to go («deleting»), and «kept» what then stayed: whoever is killed in between leaves no
- * snapshot the Night Watchman would call gone.
+ * snapshot the Night Watchman would call gone. $seen: snapshotSeen() — another one under the same name stays.
  */
-function snapshotDelete(array $ids, bool $unmount = false, bool $wake = false, bool $free = false, ?bool $bulk = null): array
+function snapshotDelete(array $ids, bool $unmount = false, bool $wake = false, bool $free = false, ?bool $bulk = null, array $seen = []): array
 {
     // read btrfs targets fresh, so only what really exists gets deleted
     $mounts = snapshotBtrfsMountsOf($ids);
@@ -1855,6 +1888,8 @@ function snapshotDelete(array $ids, bool $unmount = false, bool $wake = false, b
         $short = snapshotShortId($id);
         if (!$s) {
             $failures[] = ['key' => 'snapshot_gone', 'params' => ['name' => $short]];
+        } elseif (snapshotIsOther($s, $seen)) {
+            $failures[] = ['key' => 'snapshot_other', 'params' => ['name' => $short]];
         } elseif (!empty($s['asleep'])) {
             $failures[] = ['key' => 'pool_asleep', 'params' => ['name' => $short, 'pool' => (string) $s['pool']]];
         } elseif ($s['docker']) {
@@ -2077,7 +2112,7 @@ function snapshotFreeMount(array $m): void
         + ($m['where'] === 'process' ? ['comm' => $comm, 'pid' => (int) $m['pid']] : []));
 }
 
-function snapshotRename(string $id, string $new, bool $wake = false): array
+function snapshotRename(string $id, string $new, bool $wake = false, array $seen = []): array
 {
     snapshotCheckName($new);
     $mounts = snapshotBtrfsMountsOf([$id]);
@@ -2085,6 +2120,7 @@ function snapshotRename(string $id, string $new, bool $wake = false): array
     if (!$s) {
         throw new Problem('snapshot_gone', ['name' => snapshotShortId($id)]);
     }
+    snapshotRefuseOther($s, $seen);
     snapshotRefuseAsleep($s);
     snapshotRefusePartner($s);
     if ($s['docker'] || $s['fs'] === 'vm') {
@@ -2132,12 +2168,13 @@ function snapshotRename(string $id, string $new, bool $wake = false): array
     return ['ok' => true, 'id' => $newId, 'state' => snapshotScan(false, $wake, $mounts)];
 }
 
-function snapshotHold(string $id, bool $on, bool $wake = false): array
+function snapshotHold(string $id, bool $on, bool $wake = false, array $seen = []): array
 {
     $s = snapshotIndex(snapshotScan(false, $wake))[$id] ?? null;
     if (!$s || $s['fs'] !== 'zfs' || $s['docker']) {
         throw new Problem('hold_zfs_only');
     }
+    snapshotRefuseOther($s, $seen);
     snapshotRefuseAsleep($s);
     snapshotRefusePartner($s);
     // never a hold of hers on one of Mr. Backupsy's: his retention would fail on it every run. One she put there before

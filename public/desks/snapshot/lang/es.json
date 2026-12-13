@@ -292,6 +292,7 @@
   "errors.invalid_name": "Nombre: solo letras, cifras y _ . : + - (como mucho 80, sin empezar por un símbolo).",
   "errors.note_failed": "No se pudo guardar la nota ({detail}).",
   "errors.snapshot_gone": "{name}: ya no existe",
+  "errors.snapshot_other": "{name} ya no existe. Ahora hay otra instantánea con ese nombre.",
   "errors.docker_layer": "{name}: pertenece a Docker, se queda",
   "errors.vm_managed_by_unraid": "{name}: borra las instantáneas de VM en la vista de VMs de Unraid",
   "vm_nothing_left": "ya nada en el disco",
