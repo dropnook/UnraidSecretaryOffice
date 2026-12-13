@@ -4653,7 +4653,17 @@ function oldWhat(o) {
   const here = oldUnitsHere(o);
   return here.length ? T('setup.orphans.kind_' + o.kind, { name: here[0].name }) : oldUnit(o);
 }
-const oldList = (list) => list.map(oldWhat).join(', ');
+/**
+ * Old sources as a list. Two and more apps stand together at its end by their names («…, Apps Grafana, Nextcloud»), with
+ * `count` and more than six of them only as a number («20 apps») — twenty names read as one, the box stays short
+ */
+function oldList(list, count) {
+  const apps = list.filter((o) => o.kind === 'app');
+  if (apps.length < 2) return list.map(oldWhat).join(', ');
+  const names = apps.map((o) => { const here = oldUnitsHere(o); return here.length ? here[0].name : o.name; }).join(', ');
+  return [...list.filter((o) => o.kind !== 'app').map(oldWhat),
+    count && apps.length > 6 ? T('setup.oldbox.apps_n', { n: apps.length }) : T('setup.oldbox.apps_list', { list: names })].join(', ');
+}
 /**
  * Is what an old source holds back here? {back, here, was, measure}: `back` «yes» only when it surely is — its size known
  * here and in its last copy, and at least half of it here; «no» when both are known and less is here, or the unit isn't on
@@ -4734,8 +4744,15 @@ const OLD_RECENT_HOURS = 36;
  *           pulls along — an app, VM or share that would pull along an old source that isn't surely back stays out too
  *   first   shares that would go offsite for the first time with them (no old source of their own; not one whose own
  *           source would stay empty, everything in it going in its VMs' and apps')
- *   away    not back; unknown: size not known (measure: «Measure sizes» can help); waits: [{o, on}] kept out because of
- *           `on`; held: shares that are back but go with their apps and VMs
+ *   whole   the click takes all of the old server's, none goes on yet («All as before»; else «These as before»,
+ *           beside the list of what it continues)
+ *   apps    the apps of this server whose size nobody knows, for the second button («These apps as before», the owner's
+ *           yes): those that take along nothing unsure; appsWith: the old sources they pull along (surely back);
+ *           appsFirst: shares offsite for the first time with them. Counted on the draft as it stands, so after the
+ *           first button from what that left; both together take along nothing either wouldn't name
+ *   away    not back (an app not installed here too); unknown: size not known, not an app of the second button
+ *           (measure: «Measure sizes» can help); waits: [{o, on}] kept out because of `on`; held: shares that are back
+ *           but go with their apps and VMs
  *   newest  the newest copy (ms, NaN none); recent: so young that another server may still be writing: no button for all
  */
 function oldPlan() {
@@ -4746,38 +4763,62 @@ function oldPlan() {
   const base = setupTrial(() => {});
   const goes = all.filter((o) => base.taken.includes(o));
   const rest = all.filter((o) => !goes.includes(o));
-  const unsure = (t) => t.taken.filter((o) => !goes.includes(o) && !sure(o));
-  let pick = rest.filter(sure);
-  const waits = [];
-  let after = setupTrial(() => oldRaiseList(pick));
-  for (let turn = 0; unsure(after).length && pick.length && turn < 20; turn++) {
-    // who pulls it along? each alone; if none does alone, nobody goes
-    const alone = pick.map((o) => ({ o, on: unsure(setupTrial(() => oldRaiseList([o])))[0] })).filter((w) => w.on);
-    const drop = alone.length ? alone : pick.map((o) => ({ o, on: unsure(after)[0] }));
-    waits.push(...drop);
-    pick = pick.filter((o) => !drop.some((w) => w.o === o));
-    after = setupTrial(() => oldRaiseList(pick));
-  }
-  if (unsure(after).length) { waits.push(...pick.map((o) => ({ o, on: unsure(after)[0] }))); pick = []; after = base; }
-  const on = after.taken.filter((o) => !goes.includes(o));
+  // from the candidates: those that go on without taking along an old source the owner's click doesn't stand for (`ok`)
+  const settle = (cands, ok) => {
+    const unsure = (t) => t.taken.filter((o) => !goes.includes(o) && !ok(o));
+    let pick = cands;
+    const waits = [];
+    let after = setupTrial(() => oldRaiseList(pick));
+    for (let turn = 0; unsure(after).length && pick.length && turn < 20; turn++) {
+      // who pulls it along? each alone; if none does alone, nobody goes
+      const alone = pick.map((o) => ({ o, on: unsure(setupTrial(() => oldRaiseList([o])))[0] })).filter((w) => w.on);
+      const drop = alone.length ? alone : pick.map((o) => ({ o, on: unsure(after)[0] }));
+      waits.push(...drop);
+      pick = pick.filter((o) => !drop.some((w) => w.o === o));
+      after = setupTrial(() => oldRaiseList(pick));
+    }
+    if (unsure(after).length) { waits.push(...pick.map((o) => ({ o, on: unsure(after)[0] }))); pick = []; after = base; }
+    return { pick, waits, after, unsure };
+  };
   const known = (name) => ((plan.kopia && plan.kopia.sources) || []).some((o) => o.kind === 'share' && o.name === name && (o.state === 'orphan' || o.state === 'active'));
+  const firstOf = (t) => t.kopia.filter((n) => !base.kopia.includes(n) && !known(n) && !t.empty.includes(n));
+  const main = settle(rest.filter(sure), sure);
+  const on = main.after.taken.filter((o) => !goes.includes(o));
+  // the apps of this server whose size nobody knows: the second button is the owner's yes for them, and for nothing else
+  const appish = rest.filter((o) => o.kind === 'app' && st.get(o).back === 'unknown' && oldUnitsHere(o).length > 0);
+  const yes = (o) => sure(o) || appish.includes(o);
+  let apps = settle(appish, yes);
+  // both buttons, in either order, take along nothing either of them wouldn't
+  if (apps.pick.length && apps.unsure(setupTrial(() => oldRaiseList([...main.pick, ...apps.pick]))).length) {
+    apps = { ...apps, waits: [...apps.waits, ...apps.pick.map((o) => ({ o, on: apps.unsure(setupTrial(() => oldRaiseList([...main.pick, ...apps.pick])))[0] }))], pick: [], after: base };
+  }
+  const waits = [...main.waits, ...apps.waits];
   const out = rest.filter((o) => !on.includes(o));
+  const appsWith = apps.pick.length ? apps.after.taken.filter((o) => !goes.includes(o) && !apps.pick.includes(o)) : [];
   const times = all.map((o) => kopiaMs(o.newest)).filter((x) => !isNaN(x));
   const newest = times.length ? Math.max(...times) : NaN;
-  return { all, goes, pick, on,
-    first: after.kopia.filter((n) => !base.kopia.includes(n) && !known(n) && !after.empty.includes(n)),
+  const quiet = (o) => apps.pick.includes(o) || waits.some((w) => w.o === o);
+  return { all, goes, pick: main.pick, on, whole: on.length === all.length,
+    first: firstOf(main.after),
+    apps: apps.pick, appsWith, appsFirst: apps.pick.length ? firstOf(apps.after) : [],
     away: out.filter((o) => st.get(o).back === 'no'),
-    unknown: out.filter((o) => st.get(o).back === 'unknown'),
+    unknown: out.filter((o) => st.get(o).back === 'unknown' && !quiet(o)),
     measure: out.some((o) => st.get(o).back === 'unknown' && st.get(o).measure),
     waits,
-    held: out.filter((o) => sure(o) && !waits.some((w) => w.o === o)),
+    held: out.filter((o) => sure(o) && !waits.some((w) => w.o === o) && !appsWith.includes(o)),
     newest, recent: !plan.have_settings && !isNaN(newest) && Date.now() - newest < OLD_RECENT_HOURS * 3600000 };
 }
-/** «All as before»: what oldPlan() says the click continues, and nothing else */
+/** «All as before» / «These as before»: what oldPlan() says the click continues, and nothing else */
 function oldRaiseAll() {
   const p = oldPlan();
   if (p.recent || !p.on.length) return;
   oldRaiseList(p.pick);
+}
+/** «These apps as before»: the owner's yes for the apps oldPlan() names, with what it says they take along */
+function oldRaiseApps() {
+  const p = oldPlan();
+  if (p.recent || !p.apps.length) return;
+  oldRaiseList(p.apps);
 }
 /**
  * A row's «As before» (and what it pulls along, as a level click there): when that takes along another old source that
@@ -4805,16 +4846,33 @@ function oldServerBox() {
   if (!oldServerSources(plan).length) return null;
   const p = oldPlan();
   const offer = p.on.length > 0 && !p.recent;
+  const offerApps = p.apps.length > 0 && !p.recent;
+  const busy = live() || !!(setup.status && setup.status.running);
   const box = el('div', 'callout bk-oldbox');
   const server = oldServerName();
-  box.appendChild(el('p', '', [T(oldKey('setup.oldbox.had'), { server: server || '', n: p.all.length, list: oldList(p.all) }),
+  const go = (text, raise) => { const b = button(text, 'small', () => { raise(); Office.keepInPlace(box, () => renderSetup()); }); b.disabled = busy; return b; };
+  const shares = (list) => list.map((name) => T('setup.orphans.kind_share', { name })).join(', ');
+  box.appendChild(el('p', '', [T(oldKey('setup.oldbox.had'), { server: server || '', n: p.all.length, list: oldList(p.all, true) }),
     isNaN(p.newest) || p.recent ? '' : T('setup.oldbox.last', { when: fmt.date(Math.round(p.newest / 1000)) }),
-    offer ? T('setup.oldbox.ask', { n: p.all.length }) : ''].filter(Boolean).join(' ')));
+    offer || offerApps ? T('setup.oldbox.ask', { n: p.all.length }) : ''].filter(Boolean).join(' ')));
   if (p.recent) box.appendChild(el('p', '', T('setup.oldbox.recent', { when: fmt.date(Math.round(p.newest / 1000)) })));
   if (p.goes.length) box.appendChild(el('p', '', T('setup.oldbox.goes', { list: oldList(p.goes) })));
-  const rest = p.all.length - p.goes.length;
-  if (offer && (p.on.length < rest || p.on.some((o) => !p.pick.includes(o)))) box.appendChild(el('p', '', T('setup.oldbox.takes', { list: oldList(p.on) })));
-  if (offer && p.first.length) box.appendChild(el('p', '', T('setup.oldbox.first', { list: p.first.map((name) => T('setup.orphans.kind_share', { name })).join(', ') })));
+  // the button takes all: «All as before» below; else «These as before» beside what it continues
+  if (offer && !p.whole) {
+    const line = el('p', '', T('setup.oldbox.takes', { list: oldList(p.on) }));
+    line.append(' ', go(T('setup.oldbox.these'), oldRaiseAll));
+    box.appendChild(line);
+  }
+  if (offer && p.first.length) box.appendChild(el('p', '', T('setup.oldbox.first', { list: shares(p.first) })));
+  // the apps here: nobody knows their size, so they are the owner's to say - one click for all of them
+  if (offerApps) {
+    const names = p.apps.map((o) => oldUnitsHere(o)[0].name).join(', ');
+    const line = el('p', '', T('setup.oldbox.apps', { n: p.apps.length, list: names }));
+    line.append(' ', go(T('setup.oldbox.apps_go', { n: p.apps.length }), oldRaiseApps));
+    box.appendChild(line);
+    const more = [p.appsWith.length ? T('setup.oldbox.apps_with', { n: p.apps.length, list: oldList(p.appsWith) }) : '', p.appsFirst.length ? T('setup.oldbox.first', { list: shares(p.appsFirst) }) : ''].filter(Boolean);
+    if (more.length) box.appendChild(el('p', '', more.join(' ')));
+  }
   if (p.away.length) box.appendChild(el('p', '', T('setup.oldbox.away', { list: oldList(p.away) })));
   [...new Set(p.waits.map((w) => w.on))].forEach((on) => {
     const list = p.waits.filter((w) => w.on === on).map((w) => w.o);
@@ -4825,26 +4883,23 @@ function oldServerBox() {
     if (p.measure) {
       const m = button(T('setup.measure'), 'small plain', () => setupPlan(true));
       m.title = T('setup.measure_hint');
-      m.disabled = live() || !canPlan() || !!(setup.status && setup.status.running);
+      m.disabled = busy || !canPlan();
       line.append(' ', m);
     }
     box.appendChild(line);
   }
   if (p.held.length) box.appendChild(el('p', '', T('setup.oldbox.held', { n: p.held.length, list: oldList(p.held) })));
-  if (offer) {
-    const b = button(T('setup.oldbox.all'), 'small', () => { oldRaiseAll(); Office.keepInPlace(box, () => renderSetup()); });
-    b.disabled = live() || !!(setup.status && setup.status.running);
-    box.appendChild(b);
-  }
+  if (offer && p.whole) box.appendChild(go(T('setup.oldbox.all'), oldRaiseAll));
   box.appendChild(el('p', 'role', T('setup.oldbox.rule')));
   return box;
 }
 /**
  * The same in «Apply the settings?» until a backup ran here: what of the old server's doesn't go offsite any more, what
  * waits for its data, what goes on (in the list of changes it has its own row, setupChangeItems()), and a share whose own
- * source would stay empty. In red: every old source that goes on though its data isn't surely back (oldState()), with the
- * sizes — raised by its level, a row's «As before» or pulled along; before the first Apply each of them, after it those this
- * Apply turns on. No block: it is the owner's decision.
+ * source would stay empty. In red: every old source that goes on though less is really here than in its last copy
+ * (oldState() «no»), with the sizes — raised by its level, a row's «As before» or pulled along; where the size is only not
+ * known (the apps the owner said yes for) the same fact once, in calm words, all names in one line. Before the first Apply
+ * each of them, after it those this Apply turns on. No block: it is the owner's decision.
  */
 function oldApplyLines() {
   const plan = setup.plan;
@@ -4856,9 +4911,12 @@ function oldApplyLines() {
   const stops = rest.filter((o) => back(o) !== 'no');       // back here, or nobody knows, and left out: the owner's to see; what isn't back only waits
   const waits = rest.filter((o) => back(o) === 'no');
   const now = plan.have_settings ? setupChangeItems().items.filter((x) => x.kind === 'goes_on').map((x) => x.id) : null;
-  const risk = goes.filter((o) => back(o) !== 'yes' && (!now || now.includes(`goes|${o.source}`)));
+  const mine = (o) => !now || now.includes(`goes|${o.source}`);
+  const risk = goes.filter((o) => back(o) === 'no' && mine(o));            // less is really here: red, with the sizes
+  const unsure = goes.filter((o) => back(o) === 'unknown' && mine(o));     // nobody knows: the same fact once, calmly
   return [...(goes.length && !plan.have_settings ? [el('p', '', T('setup.oldbox.goes', { list: oldList(goes) }))] : []),
     ...(risk.length ? [el('p', 'callout warn', `${risk.map(oldSizes).join('. ')}. ${T('setup.oldbox.risk', { n: risk.length })}`)] : []),
+    ...(unsure.length ? [el('p', '', T('setup.oldbox.unsure', { list: oldList(unsure) }))] : []),
     ...(stops.length ? [el('p', 'callout warn', T('setup.oldbox.stops', { list: oldList(stops) }))] : []),
     ...(waits.length ? [el('p', '', T('setup.oldbox.waits', { list: oldList(waits) }))] : []),
     ...(plan.shares || []).filter(ownSourceEmpty).map((sh) => el('p', 'role', T('setup.old.own_empty', { share: sh.name })))];
@@ -8119,7 +8177,7 @@ if (globalThis.OFFICE_DESK_TESTS) {
     letGoPart, letGoLines, letGoDoneLines, letGoResult, setLetGoClock: (c) => { letGoClock = c; }, setupUnfold, UNFOLD_OWN, setupDecisions, setupApplyChanges, changeLabel, valueText, valueChange, setupSplit, setupDecline,
     warnLines, unheldNames, unheldAccept, unheldUndo, protectionDetail, notices, bubbleText, setupBarSpec, setupNoPlace, setupPlaceStart, bubblePlace, placeFirst, placeFirstNeeded, setupSearchItems, brakeLine, brakeGaps, snapSeconds,
     oldSourceWords, oldUnit, orphansPick, goneCallout, unknownKey, droppedKey, engineKnows, goneShares, goneShareKey,
-    oldSources, sourceTakenOver, fromOldServer, oldServerBox, oldRaiseAll, oldState, oldPlan, oldAsk, oldSizes, safeName, setupTrial, oldApplyLines, ownSourceEmpty, pageNotes, setupSources, setupApply, appliedCard, shareBytes, shareHere, scheduleDialog, itemChip, orphansOffered, depsHold, oldSourceOf, oldLine, oldRaise, appCfgFolders, kopiaOldRoot, kopiaProblemText, kopiaRootMismatch,
+    oldSources, sourceTakenOver, fromOldServer, oldServerBox, oldRaiseAll, oldRaiseApps, oldState, oldPlan, oldAsk, oldSizes, safeName, setupTrial, oldApplyLines, ownSourceEmpty, pageNotes, setupSources, setupApply, appliedCard, shareBytes, shareHere, scheduleDialog, itemChip, orphansOffered, depsHold, oldSourceOf, oldLine, oldRaise, appCfgFolders, kopiaOldRoot, kopiaProblemText, kopiaRootMismatch,
   };
 }
 })();

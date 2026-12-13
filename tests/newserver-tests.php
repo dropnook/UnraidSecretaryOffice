@@ -1389,7 +1389,7 @@ out.sources = sources();
 out.retire = b.retireOn(S.plan);
 out.back = S.plan.kopia.sources.filter((o) => o.kind).map((o) => [o.name, b.oldState(o).back]);
 // «All as before»
-find(b.oldServerBox(), 'setup.oldbox.all').onclick();
+nodes(b.oldServerBox()).find((x) => x.tag === 'button' && /^setup\.oldbox\.(all|these)$/.test(x.textContent)).onclick();
 out.raised = [S.levels['app:ct:db'], S.draft['app|db|kopia'], S.draft['app|db|folder'], S.levels['vm:vm1'], S.draft['vm|vm1|kopia'], S.draft['share|UnraidSecretaryOffice|mode'],
   S.draft['share|Media|mode'], S.draft['share|appdata|mode'], S.draft['app|web|kopia'] ?? null];
 out.boxAfter = said(b.oldServerBox());
@@ -1477,16 +1477,17 @@ JS);
     $med = 'setup.orphans.kind_share {"name":"Media"}';
     $place = 'setup.oldbox.place';
     $j = fn (array $l) => json_encode(['list' => implode(', ', $l)]);
-    $all = [$app, $lost, $vm1, $place, $med];
+    $all = [$vm1, $place, $med, 'setup.oldbox.apps_list {"list":"db, lost"}'];       // two apps and more: together, at the end, by name
+    $one = ['setup.oldbox.apps {"n":1,"list":"db"}', 'setup.oldbox.apps_go {"n":1}'];         // the app here whose size nobody knows: the owner's own button
     $had = fn (string $k, array $p) => "setup.oldbox.$k " . json_encode($p + ['n' => 5, 'list' => implode(', ', $all)]) . ' setup.oldbox.last {"when":"D"} setup.oldbox.ask {"n":5}';
     same('the box: what the old server Tower backed up offsite, the last copy, the question, what the button continues, what isn\'t back yet, what nobody knows the size of, «All as before», one sentence on the old copies - and nothing chosen by it',
-        [[$had('had', ['server' => 'Tower']), 'setup.oldbox.takes ' . $j([$vm1, $place]), 'setup.oldbox.away ' . $j([$lost, $med]), 'setup.oldbox.unknown ' . $j([$app]), 'setup.oldbox.all', 'setup.oldbox.rule'], true], [$r['box'], $r['boxChooses']]);
+        [[$had('had', ['server' => 'Tower']), 'setup.oldbox.takes ' . $j([$vm1, $place]), 'setup.oldbox.these', ...$one, 'setup.oldbox.away ' . $j([$lost, $med]), 'setup.oldbox.rule'], true], [$r['box'], $r['boxChooses']]);
     same('the box: surely back here - the VM and a share by their size; an app\'s size nobody knows; one that isn\'t here, a share with far less', [['db', 'unknown'], ['vm1', 'yes'], ['UnraidSecretaryOffice', 'yes'], ['Media', 'no'], ['lost', 'no']], $r['back']);
     same('the box: … the server\'s name not known', $had('had_unknown', ['server' => '']), $r['boxBare']);
     same('«All as before»: the VM and the backup place offsite; the app db (its size not known) not, Media (not back) and the app web (never offsite) not, appdata never whole',
         [1, null, null, 2, 'yes', 'kopia', 'snapshot', 'snapshot', null], $r['raised']);
-    same('the box after it: what goes on, what isn\'t back, what isn\'t known, no button and no question left',
-        ['setup.oldbox.had ' . json_encode(['server' => 'Tower', 'n' => 5, 'list' => implode(', ', $all)]) . ' setup.oldbox.last {"when":"D"}', 'setup.oldbox.goes ' . $j([$vm1, $place]), 'setup.oldbox.away ' . $j([$lost, $med]), 'setup.oldbox.unknown ' . $j([$app]), 'setup.oldbox.rule'], $r['boxAfter']);
+    same('the box after it: what goes on, what isn\'t back, the app\'s own question and button left',
+        ['setup.oldbox.had ' . json_encode(['server' => 'Tower', 'n' => 5, 'list' => implode(', ', $all)]) . ' setup.oldbox.last {"when":"D"} setup.oldbox.ask {"n":5}', 'setup.oldbox.goes ' . $j([$vm1, $place]), ...$one, 'setup.oldbox.away ' . $j([$lost, $med]), 'setup.oldbox.rule'], $r['boxAfter']);
     same('the Apply window: nothing chosen - «no longer offsite» in red names what is back here or may be, what isn\'t only waits; after «All as before» what goes on, what was left out and what waits',
         [['setup.oldbox.stops ' . $j([$app, $vm1, $place]), 'setup.oldbox.waits ' . $j([$lost, $med])], ['setup.oldbox.goes ' . $j([$vm1, $place]), 'setup.oldbox.stops ' . $j([$app]), 'setup.oldbox.waits ' . $j([$lost, $med]), 'setup.old.own_empty {"share":"domains"}']], [$r['window'], $r['windowAfter']]);
     same('the Apply window: red only for what is left out though it is back or may be', [['setup.oldbox.stops'], ['setup.oldbox.stops']], $r['red']);
@@ -1610,11 +1611,13 @@ const open = (edit, state = moved) => {
   return by;
 };
 const box = () => said(b.oldServerBox()).map(short);
-const click = () => { const all = find(b.oldServerBox(), 'setup.oldbox.all'); if (!all) return false; all.onclick(); return true; };
+const btn = (re) => nodes(b.oldServerBox()).find((x) => x.tag === 'button' && re.test(x.textContent));
+const click = () => { const all = btn(/^setup\.oldbox\.(all|these)$/); if (!all) return false; all.onclick(); return true; };
+const clickApps = () => { const a = btn(/^setup\.oldbox\.apps_go /); if (!a) return false; a.onclick(); return true; };
 const modes = () => Object.fromEntries(S.plan.shares.map((s) => [s.name, S.draft[`share|${s.name}|mode`]]));
 const on = () => S.plan.kopia.sources.filter(b.sourceTakenOver).map((o) => o.name);
 const names = (l) => l.map((o) => o.name);
-const planOf = () => { const p = b.oldPlan(); return { goes: names(p.goes), on: names(p.on), first: p.first, away: names(p.away), unknown: names(p.unknown), measure: p.measure,
+const planOf = () => { const p = b.oldPlan(); return { goes: names(p.goes), on: names(p.on), whole: p.whole, apps: names(p.apps), appsWith: names(p.appsWith), appsFirst: p.appsFirst, first: p.first, away: names(p.away), unknown: names(p.unknown), measure: p.measure,
   waits: p.waits.map((w) => `${w.o.name}>${w.on.name}`), held: names(p.held), recent: p.recent }; };
 const window_ = () => { b.setupApply(); return nodes(dialog.body).filter((x) => /oldbox/.test(x.textContent) && x.tag === 'p').map((x) => [/warn/.test(x.className) ? 'red' : '', short(x.textContent)]); };
 const out = {};
@@ -1715,13 +1718,58 @@ out.heldOnly = box();
 open((p) => { p.kopia.sources[4].newest = new Date(Date.now() - 3600000).toISOString(); });
 out.recent = { plan: planOf().recent, box: box(), clicked: click(), rows: !!row('vm', 'Windows 11', () => b.oldRaise('vm:Windows 11')) };
 open((p) => { p.kopia.sources.forEach((o) => { o.newest = new Date(Date.now() - 3 * 86400000).toISOString(); }); });
-out.notRecent = [planOf().recent, !!find(b.oldServerBox(), 'setup.oldbox.all')];
+out.notRecent = [planOf().recent, !!btn(/^setup\.oldbox\.these$/)];
 
 // finding 7: no other server's name known - neutral words in the box, the list and the checks
 open((p) => { p.notes = [{ level: 'warn', step: 'kopia', code: 'source_orphan', items: p.kopia.sources.slice(0, 2).map((o) => ({ text: 'x', params: { path: o.path, source: o.source } })) }]; }, { ...moved, packages: null });
 out.neutral = [box()[0].split(' ')[0], said(b.setupSources(b.oldSources(S.plan)))[0].split(' | ')[1], said(b.setupSources(b.oldSources(S.plan)))[1].split(' ')[0], b.pageNotes(S.plan).map((g) => g.code)];
 open((p) => { p.notes = [{ level: 'warn', step: 'kopia', code: 'source_orphan', items: p.kopia.sources.slice(0, 2).map((o) => ({ text: 'x', params: { path: o.path, source: o.source } })) }]; });
 out.named = [box()[0].split(' ')[0], said(b.setupSources(b.oldSources(S.plan)))[0].split(' | ')[1], said(b.setupSources(b.oldSources(S.plan)))[1].split(' ')[0], b.pageNotes(S.plan).map((g) => g.code)];
+
+// round 6: twenty apps. Seventeen in appdata (back), three more also in the share stacks (half back: they wait for it), one
+// of the old server's not installed here; data back, Photos measured
+const twenty = (edit) => open((p, by) => {
+  const more = ['bazarr', 'prowlarr', 'jellyfin', 'immich', 'paperless', 'vaultwarden', 'grafana', 'influx', 'mosquitto', 'zigbee2mqtt', 'nodered', 'gitea', 'pihole'];
+  const st = ['stack-a', 'stack-b', 'stack-c'];
+  const ct = (n, binds) => ({ ...p.containers[3], name: n, image: 'some/' + n, binds: binds.map((x) => ({ share: x.split('/')[0], path: x.split('/')[1], rw: true })) });
+  const src = (n) => ({ ...by.src('qbit'), name: n, source: 'root@kopia:/uso/.apps/' + n, path: '/uso/.apps/' + n });
+  more.forEach((n) => { p.containers.push(ct(n, ['appdata/' + n])); p.kopia.sources.unshift(src(n)); by.share('appdata').folders.push({ dir: n, container: n }); by.share('appdata').top.push(n); });
+  p.shares.push({ ...by.share('data'), name: 'stacks', top: st, folders: st.map((n) => ({ dir: n, container: n })), bytes: 2 * G, logical: 2 * G, gb: 2 });
+  p.P['share|stacks|mode'] = 'snapshot';
+  st.forEach((n) => { p.containers.push(ct(n, ['appdata/' + n, 'stacks/' + n])); p.kopia.sources.unshift(src(n)); by.share('appdata').folders.push({ dir: n, container: n }); });
+  p.kopia.sources.push({ ...by.src('data'), name: 'stacks', source: 'root@kopia:/uso/stacks', path: '/uso/stacks', bytes: 30 * G });
+  p.kopia.sources.unshift(src('ghost'));
+  by.share('appdata').bytes = by.share('appdata').logical = 190 * G;
+  by.share('data').bytes = by.share('data').logical = 8000 * G;
+  by.share('Photos').bytes = by.share('Photos').logical = 480 * G;
+  if (edit) edit(p, by);
+});
+const sorted = () => on().sort();
+twenty();
+out.twenty = { plan: planOf(), box: box(), buttons: nodes(b.oldServerBox()).filter((x) => x.tag === 'button').map((x) => short(x.textContent)) };
+const d20 = JSON.stringify(S.draft);
+out.twenty.untouched = d20 === JSON.stringify(S.draft);
+// the apps button first, then the other
+out.twenty.appsClicked = clickApps();
+out.twenty.afterApps = { on: sorted(), plan: planOf(), box: box(), window: window_(), buttons: nodes(b.oldServerBox()).filter((x) => x.tag === 'button').map((x) => short(x.textContent)) };
+out.twenty.thenMain = click();
+const order1 = sorted();
+out.twenty.afterBoth = { on: order1, box: box(), window: window_(), modes: modes() };
+// the other order: the same end
+twenty();
+click();
+out.twenty.afterMain = { on: sorted(), plan: planOf(), buttons: nodes(b.oldServerBox()).filter((x) => x.tag === 'button').map((x) => short(x.textContent)) };
+clickApps();
+out.twenty.sameEnd = JSON.stringify(sorted()) === JSON.stringify(order1);
+// appdata itself half back: every app would take it along - none is offered, each waits for it
+twenty((p, by) => { by.share('appdata').bytes = by.share('appdata').logical = 1 * G; });
+out.twentyHalf = { apps: planOf().apps, waits: [...new Set(planOf().waits.map((w) => w.split('>')[1]))], offered: !!btn(/apps_go/), line: box().find((x) => /^waits_for .*appdata/.test(x)) || null };
+// the newest copy fresh: no button at all
+twenty((p) => { p.kopia.sources[0].newest = new Date(Date.now() - 3600000).toISOString(); });
+out.twentyRecent = nodes(b.oldServerBox()).filter((x) => x.tag === 'button').map((x) => short(x.textContent));
+// everything back and no app in it: the one button says «All»
+open((p, by) => { p.kopia.sources = p.kopia.sources.filter((o) => ['Windows_11', 'UnraidSecretaryOffice'].includes(o.name)); });
+out.wholeLabel = [planOf().whole, nodes(b.oldServerBox()).filter((x) => x.tag === 'button').map((x) => short(x.textContent))];
 
 // existing servers: set up and running for long (whatever the agent says of its first run) - no box, no line in the
 // window, no row about an old source, and working the answer out changes nothing
@@ -1743,43 +1791,44 @@ JS);
         return;
     }
     same('surely back: an app\'s or VM\'s name as the engine writes it (pkg_folder()) - a space, an umlaut (two bytes), a dot in front', [$engine, ['Windows_11', 'B__cher_VM', '_hidden']], [$r['safe'], array_slice($r['safe'], 0, 3)]);
-    $apps4 = 'app sonarr, app radarr, app qbit, app plex';
-    $all = "$apps4, vm Windows 11, share appdata, share data, share Photos, place";
-    $j = fn (array $p) => json_encode($p, JSON_UNESCAPED_SLASHES);
+    $apps4 = 'apps_list {"list":"sonarr, radarr, qbit, plex"}';
+    $all = "vm Windows 11, share appdata, share data, share Photos, place, $apps4";
+    $j = fn (array $p) => str_replace('\\"', '"', (string) json_encode($p, JSON_UNESCAPED_SLASHES));
     $had = fn (int $n, string $list, bool $ask) => 'had ' . $j(['server' => 'Tower', 'n' => $n, 'list' => $list]) . ' last {"when":"D"}' . ($ask ? ' ask ' . $j(['n' => $n]) : '');
     // rules 1 and 2: the usual move
     $f = $r['fire'];
     same('the fire: back is only what is surely back - both sizes known and enough here; an app (no size in the plan) and a share never measured are not known',
         [['sonarr', 'unknown'], ['radarr', 'unknown'], ['qbit', 'unknown'], ['plex', 'unknown'], ['Windows_11', 'yes'], ['appdata', 'no'], ['data', 'no'], ['Photos', 'unknown'], ['UnraidSecretaryOffice', 'yes']], $f['state']);
-    same('the fire: the one answer - the VM and the backup place go on, domains comes along new; appdata and data aren\'t back, the apps and Photos not known',
-        ['goes' => [], 'on' => ['Windows_11', 'UnraidSecretaryOffice'], 'first' => ['domains'], 'away' => ['appdata', 'data'], 'unknown' => ['sonarr', 'radarr', 'qbit', 'plex', 'Photos'], 'measure' => true, 'waits' => [], 'held' => [], 'recent' => false], $f['plan']);
+    same('the fire: the one answer - the VM and the backup place go on, domains comes along new; appdata and data aren\'t back, so the apps (they would take appdata along) wait for it; Photos not known',
+        ['goes' => [], 'on' => ['Windows_11', 'UnraidSecretaryOffice'], 'whole' => false, 'apps' => [], 'appsWith' => [], 'appsFirst' => [], 'first' => ['domains'], 'away' => ['appdata', 'data'], 'unknown' => ['Photos'], 'measure' => true,
+            'waits' => ['sonarr>appdata', 'radarr>appdata', 'qbit>appdata', 'plex>appdata'], 'held' => [], 'recent' => false], $f['plan']);
     same('the fire: the box says exactly that before the click - what the button continues, what goes offsite for the first time, what stays out and why, the last copy\'s date',
-        [$had(9, $all, true), 'takes {"list":"vm Windows 11, place"}', 'first {"list":"share domains"}', 'away {"list":"share appdata, share data"}', 'unknown ' . $j(['list' => "$apps4, share Photos"]), 'setup.measure', 'all', 'rule'], $f['box']);
+        [$had(9, $all, true), 'takes {"list":"vm Windows 11, place"}', 'these', 'first {"list":"share domains"}', 'away {"list":"share appdata, share data"}', 'waits_for ' . $j(['n' => 4, 'list' => $apps4, 'what' => 'share appdata']), 'unknown {"list":"share Photos"}', 'setup.measure', 'rule'], $f['box']);
     same('the fire: working it out touches neither the draft nor the levels nor the bar', [true, true, 0], $f['untouched']);
     same('the fire: the click does what the box said - no app, so appdata (1 of 200 GB) and data stay as they are',
         [true, ['Windows_11', 'UnraidSecretaryOffice'], ['appdata' => 'snapshot', 'domains' => 'kopia', 'data' => 'off', 'Photos' => 'off', 'UnraidSecretaryOffice' => 'kopia'], ['vm:Windows 11']],
         [$f['clicked'], $f['on'], $f['modes'], $f['levels']]);
     same('the fire: the box after the click - what goes on, what stays out, no button and no question',
-        [$had(9, $all, false), 'goes {"list":"vm Windows 11, place"}', 'away {"list":"share appdata, share data"}', 'unknown ' . $j(['list' => "$apps4, share Photos"]), 'setup.measure', 'rule'], $f['after']);
+        [$had(9, $all, false), 'goes {"list":"vm Windows 11, place"}', 'away {"list":"share appdata, share data"}', 'waits_for ' . $j(['n' => 4, 'list' => $apps4, 'what' => 'share appdata']), 'unknown {"list":"share Photos"}', 'setup.measure', 'rule'], $f['after']);
     same('the fire: the window after the click - nothing red about sizes; what was left out though it may be back is said, what isn\'t back waits',
-        [['', 'goes {"list":"vm Windows 11, place"}'], ['red', 'stops ' . $j(['list' => "$apps4, share Photos"])], ['', 'waits {"list":"share appdata, share data"}']], $f['window']);
+        [['', 'goes {"list":"vm Windows 11, place"}'], ['red', 'stops ' . $j(['list' => "share Photos, $apps4"])], ['', 'waits {"list":"share appdata, share data"}']], $f['window']);
     // rule 3
     $v = $r['vmWaits'];
     same('a VM whose share domains is half back: it would take domains along, so it stays out, named with the reason - the click leaves both',
         [['Windows_11>domains'], ['UnraidSecretaryOffice'], 'waits_for {"n":1,"list":"vm Windows 11","what":"share domains"}', true, ['UnraidSecretaryOffice'], 'snapshot'],
-        [$v['plan']['waits'], $v['plan']['on'], $v['box'][3], $v['clicked'], $v['on'], $v['modes']['domains']], json_encode($v['box']));
+        [array_values(preg_grep('/>domains$/', $v['plan']['waits'])), $v['plan']['on'], array_values(preg_grep('/^waits_for .*domains/', $v['box']))[0] ?? null, $v['clicked'], $v['on'], $v['modes']['domains']], json_encode($v['box']));
     $h = $r['placeHalf'];
     same('half a backup place (20 kB of 2 GB): whatever would take it along waits for it - the VM, the share data; nothing left for the button, so none',
         [['Windows_11>UnraidSecretaryOffice', 'data>UnraidSecretaryOffice'], [], [$had(9, $all, false), 'away {"list":"share appdata, place"}', 'waits_for {"n":2,"list":"vm Windows 11, share data","what":"place"}',
-            'unknown ' . $j(['list' => "$apps4, share Photos"]), 'setup.measure', 'rule'], false, [], 'snapshot'],
-        [$h['plan']['waits'], $h['plan']['on'], $h['box'], $h['clicked'], $h['on'], $h['modes']['UnraidSecretaryOffice']]);
+            'waits_for ' . $j(['n' => 4, 'list' => $apps4, 'what' => 'share appdata']), 'unknown {"list":"share Photos"}', 'setup.measure', 'rule'], false, [], 'snapshot'],
+        [array_values(preg_grep('/>UnraidSecretaryOffice$/', $h['plan']['waits'])), $h['plan']['on'], $h['box'], $h['clicked'], $h['on'], $h['modes']['UnraidSecretaryOffice']]);
     // rule 4
     $u = $r['unknown'];
     same('size not known: Photos on array disks (never measured, one year back here) and plex freshly installed against 90 GB are not «back» - their own line, «Measure sizes» for the share; the click leaves them',
-        [[['Photos', 'unknown', true], ['plex', 'unknown', false], ['data', 'yes', false]], 'unknown ' . $j(['list' => "$apps4, share Photos"]), [true, 'setup.measure_hint', false], ['Windows_11', 'data', 'UnraidSecretaryOffice']],
-        [$u['state'], $u['box'][4], $u['button'], $u['on']], json_encode($u['box']));
-    same('size not known: measured (480 of 500 GB) - worked out again, Photos goes on; no button left for the apps',
-        [['Windows_11', 'data', 'Photos', 'UnraidSecretaryOffice'], ['sonarr', 'radarr', 'qbit', 'plex'], false, true, ['Windows_11', 'data', 'Photos', 'UnraidSecretaryOffice']],
+        [[['Photos', 'unknown', true], ['plex', 'unknown', false], ['data', 'yes', false]], 'unknown {"list":"share Photos"}', [true, 'setup.measure_hint', false], ['Windows_11', 'data', 'UnraidSecretaryOffice']],
+        [$u['state'], array_values(preg_grep('/^unknown /', $u['box']))[0] ?? null, $u['button'], $u['on']], json_encode($u['box']));
+    same('size not known: measured (480 of 500 GB) - worked out again, Photos goes on, nothing unknown left',
+        [['Windows_11', 'data', 'Photos', 'UnraidSecretaryOffice'], [], false, true, ['Windows_11', 'data', 'Photos', 'UnraidSecretaryOffice']],
         [$r['measured']['plan']['on'], $r['measured']['plan']['unknown'], $r['measured']['plan']['measure'], $r['measured']['clicked'], $r['measured']['on']]);
     same('size not known: measuring ran out of time (-1) - still not known, never «-1 B», no button again; an old copy without a size - not known either',
         [['unknown', false, null, false], 'unknown'], [$r['timeout'], $r['wasUnknown'][0]]);
@@ -1794,9 +1843,9 @@ JS);
         [false, ['sonarr', 'appdata', 'UnraidSecretaryOffice'], true, 'setup.old.pull {"what":"share data","items":"sizes {"what":"place","here":"20000 B","was":"2 GB"}"}', []],
         [$r['rowPlain']['asked'], $r['rowPlain']['on'], $r['rowShare']['asked'], $r['rowShare']['text'], $r['rowShare']['on']]);
     // rule 7
-    $red = 'sizes_here_unknown {"what":"app sonarr","here":"0 B","was":"2 GB"}. sizes {"what":"share appdata","here":"1 GB","was":"200 GB"}. risk {"n":2}';
-    $win = [['', 'goes {"list":"app sonarr, share appdata, place"}'], ['red', $red], ['red', 'stops {"list":"app radarr, app qbit, app plex, vm Windows 11, share Photos"}'], ['', 'waits {"list":"share data"}']];
-    same('raised by the level switch before the first Apply: «Apply the settings?» names in red, with sizes, every old source that goes on though it isn\'t surely back - and still applies',
+    $red = 'sizes {"what":"share appdata","here":"1 GB","was":"200 GB"}. risk {"n":1}';
+    $win = [['', 'goes {"list":"app sonarr, share appdata, place"}'], ['red', $red], ['', 'unsure {"list":"app sonarr"}'], ['red', 'stops {"list":"vm Windows 11, share Photos, apps_list {"list":"radarr, qbit, plex"}"}'], ['', 'waits {"list":"share data"}']];
+    same('raised by the level switch before the first Apply: «Apply the settings?» names in red, with sizes, what goes on though less is really here; the app whose size is only not known in calm words - and still applies',
         [['sonarr', 'appdata', 'UnraidSecretaryOffice'], $win, ['common.cancel', 'setup.apply_go']], [$r['level']['on'], $r['level']['window'], $r['level']['go']]);
     same('… the same window after the row\'s «As before»; and none of it where everything that goes on is surely back', [$win, []],
         [$a['window'], array_values(array_filter($r['levelFine'], fn ($x) => str_contains($x[1], 'sizes') || str_contains($x[1], 'risk')))]);
@@ -1808,7 +1857,7 @@ JS);
     $hd = $r['held'];
     same('the old server sent the whole appdata offsite: it goes with its apps - one line says what to do, before and after the click; alone: no button, but the line',
         [['appdata'], 'held {"n":1,"list":"share appdata"}', ['Windows_11', 'UnraidSecretaryOffice'], true, ['had {"server":"Tower","n":1,"list":"share appdata"} last {"when":"D"}', 'held {"n":1,"list":"share appdata"}', 'rule']],
-        [$hd['plan']['held'], $hd['box'][6] ?? null, $hd['on'], in_array('held {"n":1,"list":"share appdata"}', $hd['after'], true), $r['heldOnly']], json_encode($hd['box']));
+        [$hd['plan']['held'], array_values(preg_grep('/^held /', $hd['box']))[0] ?? null, $hd['on'], in_array('held {"n":1,"list":"share appdata"}', $hd['after'], true), $r['heldOnly']], json_encode($hd['box']));
     // finding 5
     $rc = $r['recent'];
     same('the newest copy an hour old, this server never set up: a server still running may be writing there - said in one sentence, no button for all, the rows keep theirs; three days old: as ever',
@@ -1818,6 +1867,31 @@ JS);
     same('no other server\'s name known: neutral words in the box, the old sources and the checks; with a name as before',
         [['had_unknown', 'setup.sources.old_server_unknown', 'setup.sources.row_old_server_unknown', ['source_old_server_unknown']], ['had', 'setup.sources.old_server', 'setup.sources.row_old_server', ['source_old_server']]],
         [$r['neutral'], $r['named']]);
+    // round 6: twenty apps
+    $t = $r['twenty'];
+    $a17 = 'pihole, gitea, nodered, zigbee2mqtt, mosquitto, influx, grafana, vaultwarden, paperless, immich, jellyfin, prowlarr, bazarr, sonarr, radarr, qbit, plex';
+    $l17 = 'apps_list {"list":"' . $a17 . '"}';
+    $st3 = 'waits_for {"n":3,"list":"apps_list {"list":"stack-c, stack-b, stack-a"}","what":"share stacks"}';
+    $had27 = fn (bool $ask) => 'had {"server":"Tower","n":27,"list":"vm Windows 11, share appdata, share data, share Photos, place, share stacks, apps_n {"n":21}"} last {"when":"D"}' . ($ask ? ' ask {"n":27}' : '');
+    same('twenty apps: the answer - the apps here whose size nobody knows are the second button\'s (17), with what they take along (appdata, the backup place, both surely back); three would take the half share stacks along and wait for it; one isn\'t installed here: not back',
+        [explode(', ', $a17), ['appdata', 'UnraidSecretaryOffice'], [], ['stack-c>stacks', 'stack-b>stacks', 'stack-a>stacks'], ['ghost', 'stacks'], [], false, ['Windows_11', 'data', 'Photos', 'UnraidSecretaryOffice']],
+        [$t['plan']['apps'], $t['plan']['appsWith'], $t['plan']['appsFirst'], $t['plan']['waits'], $t['plan']['away'], $t['plan']['unknown'], $t['plan']['whole'], $t['plan']['on']]);
+    same('twenty apps: the box - a number in the first sentence, «These as before» beside what it continues (it doesn\'t take all), the apps in one line with their own question and button, what goes on with them, nothing chosen',
+        [[$had27(true), 'takes {"list":"vm Windows 11, share data, share Photos, place"}', 'these', 'first {"list":"share domains"}', 'apps {"n":17,"list":"' . $a17 . '"}', 'apps_go {"n":17}', 'apps_with {"n":17,"list":"share appdata, place"}',
+            'away {"list":"app ghost, share stacks"}', $st3, 'rule'], ['these', 'apps_go {"n":17}'], true], [$t['box'], $t['buttons'], $t['untouched']]);
+    $aa = $t['afterApps'];
+    same('twenty apps: «These apps as before» - the 17 with appdata and the backup place, not the three, not stacks; the other button counts from what is left',
+        [true, 19, false, false, 'takes {"list":"vm Windows 11, share data, share Photos"}', ['these'], []],
+        [$t['appsClicked'], count($aa['on']), in_array('stacks', $aa['on'], true), (bool) array_intersect(['stack-a', 'stack-b', 'stack-c', 'ghost'], $aa['on']), $aa['box'][2] ?? null, $aa['buttons'], $aa['plan']['apps']], json_encode($aa['box']));
+    same('twenty apps: the window after it - nothing red about sizes; that nobody knows the apps\' size is said once, calmly, all names in one line; «no longer offsite» in red as ever',
+        [['', 'goes {"list":"share appdata, place, ' . $l17 . '"}'], ['', 'unsure {"list":"' . $l17 . '"}'], ['red', 'stops {"list":"vm Windows 11, share data, share Photos, apps_list {"list":"stack-c, stack-b, stack-a"}"}'], ['', 'waits {"list":"app ghost, share stacks"}']], $aa['window']);
+    $ab = $t['afterBoth'];
+    same('twenty apps: both buttons, in either order, end the same - and take along nothing neither named (stacks stays, the three and the one not here stay)',
+        [true, 22, 'snapshot', true, ['apps_go {"n":17}'], [$had27(false), 'goes {"list":"vm Windows 11, share appdata, share data, share Photos, place, ' . $l17 . '"}', 'away {"list":"app ghost, share stacks"}', $st3, 'rule']],
+        [$t['thenMain'], count($ab['on']), $ab['modes']['stacks'], $t['sameEnd'], $t['afterMain']['buttons'], $ab['box']]);
+    same('twenty apps, appdata itself half back: every app would take it along - no apps button, they wait for it in one line; the newest copy fresh: no button at all; everything taken: the button says «All as before»',
+        [[], ['appdata'], false, true, [], [true, ['all']]],
+        [$r['twentyHalf']['apps'], $r['twentyHalf']['waits'], $r['twentyHalf']['offered'], str_starts_with((string) $r['twentyHalf']['line'], 'waits_for {"n":20,'), $r['twentyRecent'], $r['wholeLabel']]);
     // existing servers
     $none = [null, 0, true, 9, true];
     same('a server set up and running for long, whatever its agent says of its first run (a history that dropped runs too - finding 6): no box, no line in the window, no row about an old source, nothing changed', [$none, $none, $none], $r['existing']);
@@ -1825,7 +1899,7 @@ JS);
     $bad = [];
     foreach (['en', 'de', 'it', 'fr', 'es'] as $code) {
         $l = json_decode((string) file_get_contents(OFFICE_WEB . "/desks/backup/lang/$code.json"), true) ?: [];
-        foreach (['setup.oldbox.takes', 'setup.oldbox.first', 'setup.oldbox.waits_for', 'setup.oldbox.unknown', 'setup.oldbox.held', 'setup.oldbox.risk', 'setup.oldbox.recent', 'setup.oldbox.last', 'setup.old.pull', 'setup.oldbox.had_unknown',
+        foreach (['setup.oldbox.these', 'setup.oldbox.apps', 'setup.oldbox.apps_go', 'setup.oldbox.apps_with', 'setup.oldbox.apps_list', 'setup.oldbox.apps_n', 'setup.oldbox.unsure', 'setup.oldbox.takes', 'setup.oldbox.first', 'setup.oldbox.waits_for', 'setup.oldbox.unknown', 'setup.oldbox.held', 'setup.oldbox.risk', 'setup.oldbox.recent', 'setup.oldbox.last', 'setup.old.pull', 'setup.oldbox.had_unknown',
             'setup.sources.old_server_unknown', 'setup.sources.old_server_some_unknown', 'setup.sources.row_old_server_unknown', 'setup.msg.source_old_server_unknown', 'setup.msg.source_old_server_unknown_group'] as $k) {
             $text = json_encode($l[$k] ?? null, JSON_UNESCAPED_UNICODE);
             if (!isset($l[$k]) || preg_match('/delet|lösch|elimin|supprim|borr|ß|1\. /iu', $text)) { $bad[] = "$code $k"; }
@@ -1834,6 +1908,9 @@ JS);
     }
     same('the words in five languages: there, no word of deleting, no ß, neutral where no server is known', [], $bad);
     $de = json_decode((string) file_get_contents(OFFICE_WEB . '/desks/backup/lang/de.json'), true) ?: [];
+    same('… German, round 6', ['Diese wie vorher', 'Diese Apps wie vorher', 'Apps: {list}. Wie gross ihre Daten hier sind, weiss ich nicht. Laufen sie hier wieder mit ihren alten Daten?',
+        'Grösse nicht bekannt: {list}. Fehlt hier etwas, verfallen die vollständigen alten Kopien mit der Zeit.'],
+        [$de['setup.oldbox.these'] ?? null, $de['setup.oldbox.apps_go']['other'] ?? null, $de['setup.oldbox.apps']['other'] ?? null, $de['setup.oldbox.unsure'] ?? null]);
     same('… German', ['{list} wartet auf {what}.', '{what}: hier {here}, alte Kopie {was}', 'Läuft sie weiter, verfallen die vollständigen alten Kopien mit der Zeit.', 'Letzte Kopie {when}.'],
         [$de['setup.oldbox.waits_for']['one'] ?? null, $de['setup.oldbox.sizes'] ?? null, $de['setup.oldbox.risk']['one'] ?? null, $de['setup.oldbox.last'] ?? null]);
 }
