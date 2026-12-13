@@ -10,6 +10,8 @@ declare(strict_types=1);
  *   without  what lies inside its dataset or disk and isn't in it: {"n": <how many>, "names": [up to three]} — only what was
  *            there when the snapshot was made (a dataset's `creation`, a btrfs subvolume's generation), see snapshotWithoutMark().
  *   note     the user's own words on it, from notes.json (below).
+ *   files    (a ZFS volume's) can single files come back out of its snapshots: true, or a root dataset's plain folders, one of
+ *            which is asked for; missing: no. A btrfs snapshot's own `files`: Mr. Restori's page has it — see snapshotFilesMark().
  *
  * The notes: data/snapshot/notes.json, root's only like her record of what she made —
  *   {"v": 1, "zfs": {"<guid>": {"pools": ["<pool>", …], "text": "…", "at": <when>}},
@@ -23,6 +25,8 @@ declare(strict_types=1);
 const SNAPSHOT_NOTE_LEN  = 200;       // characters of one note
 const SNAPSHOT_NOTES_MAX = 5000;      // notes in the file
 const SNAPSHOT_GOES_FAR  = 5 * 366 * 86400;    // a run further off than this is no date worth saying
+const SNAPSHOT_FILES_SHARE = '/^[\w .-]{1,64}$/uD';     // the share names Mr. Restori's page takes (his RS_SHARE_NAME)
+const SNAPSHOT_FILES_LAST  = 60;      // the snapshots of a btrfs disk his page lists (his RS_SNAPS_MAX)
 
 // ===================================================================== when it goes
 
@@ -287,6 +291,60 @@ function snapshotWithoutMark(array $state): array
         $names = array_map('strval', array_keys(array_filter($inside[$s['ds']] ?? [], fn (mixed $gen): bool => is_int($gen) && $gen < $s['cgen'])));
         if ($names) {
             $state['btrfs']['snapshots'][$i]['without'] = ['n' => count($names), 'names' => array_slice($names, 0, 3)];
+        }
+    }
+    return $state;
+}
+
+// ===================================================================== single files out of it
+
+/**
+ * Puts `files` on the ZFS datasets whose snapshots single files can be taken from (Mr. Restori's file browser — the page
+ * links there and never reads one itself): a dataset mounted in a share of a pool or array disk — true; one mounted as the
+ * place itself holds shares as plain folders — their names. Not the office's share and the backup place, a dataset that
+ * isn't mounted, a zvol, a partner's copy. And on a btrfs snapshot his page lists: in the snapshot folder of the settings,
+ * among the newest of its disk (he goes by the name). From the mount table and her state: no disk is asked.
+ * $mounts: snapshotCoverMounts(), $skip: snapshotCoverSkip(), $dir: the engine's btrfs_snap_dir.
+ *
+ * @param array<string, string> $mounts
+ * @param list<string> $skip
+ */
+function snapshotFilesMark(array $state, array $mounts, array $skip, string $dir): array
+{
+    $places = (array) ($state['cover']['places'] ?? []);
+    $known = fn (string $share): bool => in_array($share, (array) ($state['cover']['names'] ?? []), true) && !in_array($share, $skip, true)
+        && $share[0] !== '.' && preg_match(SNAPSHOT_FILES_SHARE, $share) === 1;
+    $files = [];
+    foreach ($mounts as $at => $ds) {
+        if (preg_match('#^/mnt/([^/]+)/([^/]+)#', (string) $at, $m) && isset($places[$m[1]]) && $known($m[2])) {
+            $files[$ds] = true;
+        }
+    }
+    foreach ((array) ($state['cover']['shares'] ?? []) as $s) {
+        foreach ((array) ($s['places'] ?? []) as $p) {
+            $ds = (string) ($p['ds'] ?? '');
+            if (($p['kind'] ?? '') === 'folder' && ($mounts["/mnt/$p[place]"] ?? null) === $ds && $known((string) $s['name']) && ($files[$ds] ?? null) !== true) {
+                $files[$ds][] = (string) $s['name'];
+            }
+        }
+    }
+    foreach ((array) ($state['zfs']['volumes'] ?? []) as $i => $v) {
+        unset($state['zfs']['volumes'][$i]['files']);          // a sleeping pool keeps its last list: what is mounted is known all the same
+        if (empty($v['partner']) && isset($files[$v['name']])) {
+            $state['zfs']['volumes'][$i]['files'] = $files[$v['name']];
+        }
+    }
+    $of = [];
+    foreach ((array) ($state['btrfs']['snapshots'] ?? []) as $i => $s) {
+        unset($state['btrfs']['snapshots'][$i]['files']);
+        if (is_string($s['path'] ?? null) && dirname($s['path']) === rtrim((string) $s['ds'], '/') . "/$dir") {
+            $of[$s['ds']][$i] = basename($s['path']);
+        }
+    }
+    foreach ($of as $names) {
+        arsort($names, SORT_STRING);
+        foreach (array_slice($names, 0, SNAPSHOT_FILES_LAST, true) as $i => $_) {
+            $state['btrfs']['snapshots'][$i]['files'] = true;
         }
     }
     return $state;

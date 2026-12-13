@@ -32,6 +32,7 @@ const NOTE_MAX = 200;              // characters of a note: the agent's SNAPSHOT
 let opened = new Set();            // rows unfolded: snapshot ids
 let marked = new Map();            // a group's strip: its key → the snapshot whose mark was clicked
 let focusWas = null;               // where the keyboard was in her list when an action began
+let comeBack = null;               // a panel to open again: she is shown next after a way to the Team Lead (remember())
 let drafts = new Map();            // notes typed and not saved yet: snapshot id → text (a redraw keeps them)
 
 // ------------------------------------------------------------------ loading
@@ -80,6 +81,7 @@ function setState(s) {
   const kept = Office.store('snapshot.pool');
   if (s && kept && !filterPools().has(kept)) Office.store('snapshot.pool', null);      // the pool went: forgotten
   if (view) render();
+  reopen();
   bulkWatch();                       // a deletion of several at work: its line follows it
 }
 
@@ -314,7 +316,9 @@ Office.desk({
     pendingPool = kept || null;
     if (sub === 'datasets') view.bar.set({ pick: '' });
     pickPending();                    // her state known already (an earlier visit): at once
+    comeBack = remembered();
     render();
+    reopen();
     bulkWatch();                      // a job at work when she was last seen: followed from here
     load(false);
   },
@@ -1570,7 +1574,8 @@ function notable(s) { return ['hers', 'tool', 'unknown'].includes(laneOf(s)) || 
 
 /**
  * What its panel says and offers, by whose it is (the lanes of round 2):
- * {from, goes, parts: [[text, tip]], without, note, why: [text | 'backup'], acts: [now|hold|release|rename|unlist|delete]}
+ * {from, goes, parts: [[text, tip]], without, note, why: [text | 'backup'], files (btrfs: who brings single files back),
+ * acts: [files|now|hold|release|rename|unlist|delete]}
  */
 function panelOf(s) {
   const lane = laneOf(s);
@@ -1595,6 +1600,7 @@ function panelOf(s) {
   }
 
   const acts = [];
+  if (filesOf(s)) acts.push('files');
   if (['hers', 'backup', 'tool', 'unknown'].includes(lane) && targets().some((v) => v.id === s.vol)) acts.push('now');
   if (s.fs === 'zfs' && !s.docker && !partnerLocked(s)) {
     if (ourHold(s)) acts.push('release');
@@ -1603,10 +1609,78 @@ function panelOf(s) {
   if (lane === 'hers' && !fixed.length) acts.push('rename');
   if (s.unlistable) acts.push('unlist');
   if (deletable(s)) acts.push('delete');
-  return { from: fromText(s), goes: goesText(s), parts: parts.filter(([t]) => t), without: withoutText(s), note: notable(s), why, acts };
+  return { from: fromText(s), goes: goesText(s), parts: parts.filter(([t]) => t), without: withoutText(s), note: notable(s), why, files: s.fs === 'btrfs' && s.files && restoriHere() ? T('panel.files_btrfs') : '', acts };
+}
+
+// ---- single files out of a ZFS snapshot: Mr. Restori's file browser (a link — the desks know each other only so)
+/** The agent's `files` on its dataset: true, or a root dataset's plain folders; null: none from this one (none is offered) */
+function filesOf(s) {
+  if (s.fs !== 'zfs' || s.docker || partnerLocked(s)) return null;
+  const f = ((state?.zfs?.volumes || []).find((v) => v.id === s.vol) || {}).files;
+  return f === true || (Array.isArray(f) && f.length) ? f : null;
+}
+const restoriHere = () => !!Office.desks?.get?.('restore')?.hired;
+
+/** To his browser on exactly this snapshot (its guid goes along); a root dataset: first which plain folder */
+function filesBack(s) {
+  const folders = filesOf(s);
+  if (!folders) return;
+  const title = T('files_back');
+  if (!restoriHere()) {
+    const body = el('div');
+    body.append(el('p', '', T('files.who')), el('p', 'role', T('files.then')));
+    Office.dialog({ title, body, buttons: [{ text: Office.t('common.cancel') },
+      { text: T('files.to_lead'), kind: '', act: () => { remember(s); Office.go('#/caretaker/team'); } }] });
+    return;
+  }
+  const go = (share) => Office.go('#/restore/browse?zsnap=' + encodeURIComponent(`${s.ds}@${s.name}`)
+    + (share ? '&share=' + encodeURIComponent(share) : '') + (s.guid ? '&guid=' + encodeURIComponent(s.guid) : ''));
+  if (folders === true) { go(''); return; }
+  const body = el('div');
+  body.appendChild(el('p', '', T('files.which')));
+  const list = el('div', 'sp-folders');
+  body.appendChild(list);
+  const d = Office.dialog({ title, body, buttons: [{ text: Office.t('common.cancel') }] });
+  folders.forEach((name) => {
+    const b = el('button', 'btn small plain', name);
+    b.type = 'button';
+    b.onclick = () => { d.close(); go(name); };
+    list.appendChild(b);
+  });
+}
+
+/** For this visit (the browser's session storage): the snapshot whose panel opens again when she is shown next, once */
+const COME_BACK = 'office.snapshot.open';
+function remember(s) {
+  const strip = [...marked].find(([, id]) => id === s.id);
+  try { sessionStorage.setItem(COME_BACK, JSON.stringify({ id: s.id, who: who(s), strip: strip ? strip[0] : '' })); } catch (e) { /* blocked storage */ }
+}
+function remembered() {
+  try {
+    const was = JSON.parse(sessionStorage.getItem(COME_BACK));
+    sessionStorage.removeItem(COME_BACK);
+    return was && typeof was.id === 'string' ? was : null;
+  } catch (e) { return null; }
+}
+function reopen() {
+  if (!comeBack || !state || !view) return;
+  const was = comeBack;
+  comeBack = null;
+  const s = index.get(was.id);
+  if (!s || (was.who && who(s) && who(s) !== was.who)) return;
+  const strip = grouping === 'dataset' && !!was.strip;
+  if (strip) marked.set(was.strip, s.id);
+  else {
+    opened.add(s.id);
+    makeGroups(filtered()).filter((g) => isFolded(g) && g.items.includes(s)).forEach((g) => setFolded(g, false));
+  }
+  renderList();
+  const at = [...view.list.querySelectorAll('[data-id]')].find((n) => n.dataset.id === s.id && (!strip || n.classList.contains('sp-panel')));
+  if (at) at.scrollIntoView({ block: 'center' });     /* reveal */ // the panel left open for the way to the Team Lead
 }
 
 const PANEL_ACTS = {
+  files: ['files_back', '…', (s) => filesBack(s)],
   now: ['panel.now', '', (s) => createDialog([s.vol], T('panel.now_prefix'))],
   hold: ['hold', '', (s) => hold(s, true)],
   release: ['release', '', (s) => hold(s, false)],
@@ -1659,6 +1733,7 @@ function panelBox(s, close) {
     });
     box.appendChild(l);
   }
+  if (p.files) box.appendChild(el('p', 'sp-panel-why', p.files));
   if (p.acts.length) {
     const row = el('div', 'sp-panel-acts');
     p.acts.forEach((key) => {
@@ -1870,10 +1945,7 @@ function rowMenu(s) {
     items.push({ text: T('partner.hands_off'), disabled: true });       // the door's retention keeps these
     return items;
   }
-  // single files and folders out of it: Mr. Restori's file browser on this moment (a link — the desks know each other only so)
-  if (s.fs === 'zfs' && !s.docker && s.path) {
-    items.push({ text: T('files_back') + '…', act: () => Office.go('#/restore/browse?zsnap=' + encodeURIComponent(`${s.ds}@${s.name}`)) });
-  }
+  if (filesOf(s)) items.push({ text: T('files_back') + '…', act: () => filesBack(s) });
   const lane = laneOf(s);
   if (s.fs === 'zfs' && !s.docker) {
     if (ourHold(s)) items.push({ text: T('release'), act: () => hold(s, false), disabled: !on });
@@ -2973,7 +3045,7 @@ Office.placesFrom(ID, (s) => {
 });
 
 if (globalThis.OFFICE_DESK_TESTS) {
-  globalThis.OFFICE_DESK_TESTS.snapshot = { setState, poolSplit, splitLines, source, sourceByName, laneOf, deletable, bulkable, rowMenu, panelOf, panelBox, buildRow, timeline, sizeKnown, sw, build, render, hiddenCounts, filtered, listed, snapsCard, plansSchedule, bubbleText, planRow,
+  globalThis.OFFICE_DESK_TESTS.snapshot = { setState, poolSplit, splitLines, source, sourceByName, laneOf, deletable, bulkable, rowMenu, panelOf, panelBox, filesOf, filesBack, remembered, buildRow, timeline, sizeKnown, sw, build, render, hiddenCounts, filtered, listed, snapsCard, plansSchedule, bubbleText, planRow,
     setView: (v) => { view = v; }, view: () => view, pickPending, poolFilter, diskCards,
     coverText, coverOn, coverSection, coverMark, coverTitle, coverCard, coverHowParts, coverHolders, coverGaps, coverView, presetName };
 }

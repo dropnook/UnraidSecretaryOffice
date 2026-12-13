@@ -173,7 +173,8 @@
     "refer": 1303355392,
     "snapused": 0,
     "mount": "/mnt/daten/Familienvideos",
-    "children": 0
+    "children": 0,
+    "files": true
    },
    {
     "id": "zfs:daten/Dokumente",
@@ -186,7 +187,8 @@
     "refer": 98304,
     "snapused": 264241152,
     "mount": "/mnt/daten/Dokumente",
-    "children": 0
+    "children": 0,
+    "files": true
    },
    {
     "id": "zfs:daten/Familienfotos",
@@ -199,7 +201,8 @@
     "refer": 167837696,
     "snapused": 44040192,
     "mount": "/mnt/daten/Familienfotos",
-    "children": 0
+    "children": 0,
+    "files": true
    },
    {
     "id": "zfs:daten/syslog",
@@ -212,7 +215,8 @@
     "refer": 397312,
     "snapused": 0,
     "mount": "/mnt/daten/syslog",
-    "children": 0
+    "children": 0,
+    "files": true
    },
    {
     "id": "zfs:cache",
@@ -225,7 +229,10 @@
     "refer": 106496,
     "snapused": 6291456,
     "mount": "/mnt/cache",
-    "children": 4
+    "children": 4,
+    "files": [
+     "Familienfotos"
+    ]
    },
    {
     "id": "zfs:cache/appdata",
@@ -238,7 +245,8 @@
     "refer": 997494784,
     "snapused": 0,
     "mount": "/mnt/cache/appdata",
-    "children": 3
+    "children": 3,
+    "files": true
    },
    {
     "id": "zfs:cache/domains",
@@ -251,7 +259,8 @@
     "refer": 358899712,
     "snapused": 9663676416,
     "mount": "/mnt/cache/domains",
-    "children": 2
+    "children": 2,
+    "files": true
    },
    {
     "id": "zfs:cache/Dokumente",
@@ -264,7 +273,8 @@
     "refer": 65736704,
     "snapused": 0,
     "mount": "/mnt/cache/Dokumente",
-    "children": 0
+    "children": 0,
+    "files": true
    },
    {
     "id": "zfs:cache/system",
@@ -277,7 +287,8 @@
     "refer": 4170461184,
     "snapused": 0,
     "mount": "/mnt/cache/system",
-    "children": 0
+    "children": 0,
+    "files": true
    },
    {
     "id": "zfs:disk2",
@@ -290,7 +301,10 @@
     "refer": 98304,
     "snapused": 0,
     "mount": "/mnt/disk2",
-    "children": 1
+    "children": 1,
+    "files": [
+     "Schule"
+    ]
    },
    {
     "id": "zfs:disk2/Hoerbuecher",
@@ -303,7 +317,8 @@
     "refer": 983040,
     "snapused": 0,
     "mount": "/mnt/disk2/Hoerbuecher",
-    "children": 0
+    "children": 0,
+    "files": true
    },
    {
     "id": "zfs:cache/appdata/nextcloud",
@@ -316,7 +331,8 @@
     "refer": 52428800,
     "snapused": 0,
     "mount": "/mnt/cache/appdata/nextcloud",
-    "children": 0
+    "children": 0,
+    "files": true
    },
    {
     "id": "zfs:cache/appdata/jellyfin",
@@ -329,7 +345,8 @@
     "refer": 52428800,
     "snapused": 0,
     "mount": "/mnt/cache/appdata/jellyfin",
-    "children": 0
+    "children": 0,
+    "files": true
    },
    {
     "id": "zfs:cache/appdata/paperless",
@@ -342,7 +359,8 @@
     "refer": 52428800,
     "snapused": 0,
     "mount": "/mnt/cache/appdata/paperless",
-    "children": 0
+    "children": 0,
+    "files": true
    },
    {
     "id": "zfs:cache/domains/Windows-Spiele",
@@ -355,7 +373,8 @@
     "refer": 52428800,
     "snapused": 0,
     "mount": "/mnt/cache/domains/Windows-Spiele",
-    "children": 0
+    "children": 0,
+    "files": true
    },
    {
     "id": "zfs:cache/domains/HomeAssistant",
@@ -368,7 +387,8 @@
     "refer": 52428800,
     "snapused": 0,
     "mount": "/mnt/cache/domains/HomeAssistant",
-    "children": 0
+    "children": 0,
+    "files": true
    }
   ],
   "snapshots": [
@@ -968,7 +988,8 @@
      "names": [
       "domains/Win11"
      ]
-    }
+    },
+    "files": true
    },
    {
     "id": "btrfs:/mnt/disk1/.btrfs-snap/uso-plan-array-20261204-0400",
@@ -1002,7 +1023,8 @@
      "names": [
       "domains/Win11"
      ]
-    }
+    },
+    "files": true
    },
    {
     "id": "btrfs:/mnt/disk1/.btrfs-snap/uso-plan-array-20261127-0400",
@@ -1036,7 +1058,8 @@
      "names": [
       "domains/Win11"
      ]
-    }
+    },
+    "files": true
    }
   ]
  },

@@ -125,6 +125,7 @@ The sources: its package, the local snapshots, the offsite copy (Kopia), a partn
 - **A share** no app uses comes back whole (what is there goes aside first) or folder by folder.
 - **Single files and folders:** *Files in it…* browses a local snapshot, a Kopia snapshot or a partner's copy.
   What you pick comes back next to what is there, swapped in, or into a restore folder.
+  Ms. Snapshotini's page leads to it too, from any ZFS snapshot of a share, however old.
 - **From a partner:** a row pulls the copy that holds it. A pulled whole share can be *swapped in* as the share.
 - **All VM definitions:** *Everything back into libvirt.img*, once the VM service is off. The old image stays aside.
 

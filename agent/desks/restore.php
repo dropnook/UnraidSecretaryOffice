@@ -56,6 +56,7 @@ const RS_DU_PARALLEL  = 2;
 // a share's parts and moments (several pools or disks, snapshots taken on all at once — or only on some)
 const RS_SHARES_INI   = '/var/local/emhttp/shares.ini';   // emhttp's shares: which exist, exclusive or not
 const RS_DISKS_INI    = '/var/local/emhttp/disks.ini';    // free space per pool and disk, read without touching a disk
+const RS_SAME_RUN     = 60;          // seconds between two datasets' snapshots of one run (one command each): the same moment
 const RS_MOMENTS_MAX  = 80;          // moments offered for one folder or share
 const RS_HOLDS_CHECK  = 24;          // moments looked into (does it hold the folder?) — each look mounts a ZFS snapshot
 const RS_HOLDS_KEEP   = 50000;       // answers of rsHoldsIn() remembered in holds.json at most (snapshot@path => holds it)
@@ -201,9 +202,10 @@ desk('restore', [
 
 /**
  * What every look needs: the file system of each pool and disk, the ZFS datasets with their
- * mountpoints and snapshots (the awake pools only — rsContextZfs()), which disks sleep, the engine's settings.
+ * mountpoints and snapshots (the awake pools only — rsContextZfs(); $zfs false: not asked, for a look at one named
+ * snapshot), which disks sleep, the engine's settings.
  */
-function rsContext(array $settings): array
+function rsContext(array $settings, bool $zfs = true): array
 {
     $fs = $GLOBALS['rs']['fs'] ?? null;             // tests name the bases themselves
     if ($fs === null) {
@@ -232,7 +234,9 @@ function rsContext(array $settings): array
         'old_shares' => null,                   // <backup place>/server/shares: the shares' settings as the last run found them
         'now'       => [],                      // rsShareNow() per share, once per look
     ];
-    rsContextZfs($ctx);
+    if ($zfs) {
+        rsContextZfs($ctx);
+    }
     return $ctx;
 }
 
@@ -4915,6 +4919,20 @@ function rsStep(array &$j, int $i): array
         rsSnapReadRelease('job');
         return rsFail('gone', ['path' => $gone]);
     }
+    // the snapshots named by the plan (`guids`): mounted now — that very one, not another dataset's on the same mountpoint —,
+    // so it can't be destroyed and made anew any more: still the same one?
+    foreach ((array) ($planned['guids'] ?? []) as $snapshot => $guid) {
+        try {
+            $is = rsNamedLook((string) $snapshot)['guid'] ?? null;
+        } catch (Problem) {
+            $is = null;
+        }
+        if ($is !== $guid || !isset(rsSnapReadMine()[$snapshot]['tags']['job'])) {
+            $j['steps'][$i] = $planned;
+            rsSnapReadRelease('job');
+            return rsFail('snapshot_other', ['snapshot' => (string) $snapshot]);
+        }
+    }
     try {
         $res = rsStepDo($j, $i);
     } finally {
@@ -5940,7 +5958,7 @@ function rsDoCopy(array &$j, int $i): array
     // pull's mount, a kept moment's; review 1.81.0, S1), looked at again right before the copy
     foreach ($sources as $k => $from) {
         $top = $s['tops'][$k] ?? null;
-        if (is_string($top) && $top !== '' && rsLinkBelow($top, dirname($from))) {
+        if (is_string($top) && $top !== '' && $from !== rtrim($top, '/') && rsLinkBelow($top, dirname($from))) {
             return rsFail('path_link', ['path' => $to, 'link' => $from]);
         }
     }

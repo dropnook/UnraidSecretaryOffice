@@ -270,6 +270,8 @@ function snapshotScan(bool $readBtrfs, bool $wake = false, array $btrfsOnly = []
     // «Am I covered?» (snapshot-cover.php): where the shares' folders lie — awake places only, a sleeping one keeps its
     // answer — and which of her plans take them; null: not looked at yet
     $state['cover'] = snapshotCoverScan($state, is_array($old['cover'] ?? null) ? $old['cover'] : null, $readBtrfs && !$btrfsOnly, $wake);
+    $state = snapshotFilesMark($state, snapshotCoverMounts(), snapshotCoverSkip(),
+        (string) backupSetting(backupReadSettings(BACKUP_DATA_DIR . '/settings.ini'), 'general', 'btrfs_snap_dir', SNAPSHOT_BTRFS_DIR));
     $GLOBALS['snapshot'] = $state;
     writeAtomic(deskFile('snapshot'), jsonEncode($state));
     return $state;

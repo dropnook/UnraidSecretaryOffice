@@ -167,6 +167,14 @@ function copyCode(text) {
   return c;
 }
 
+/**
+ * A path inside a ZFS snapshot as «/mnt/cache/Fotos@<name>/…»: said, never as the .zfs/snapshot path — whoever opens that
+ * one makes ZFS mount the snapshot by itself (restore-mounts.php); he reads it under a mount of his own
+ */
+const snapAt = (text) => String(text).replace(/\/\.zfs\/snapshot\//g, '@');
+const inZfs = (path) => snapAt(path) !== String(path);
+const pathCode = (path) => (inZfs(path) ? el('code', '', snapAt(path)) : copyCode(path));
+
 /** A numbered step of a guide: title, text, commands to copy */
 function rstep(title, text, cmd) {
   const s = el('div', 'rs-step');
@@ -1355,7 +1363,7 @@ function unitPart(f, owner) {
     if (p.own_dataset && !f.whole) line.appendChild(chip(T('snaps.own_ds'), 'quiet', T('snaps.own_ds_hint')));
     if ((p.inner || []).length) line.appendChild(chip(T('snaps.inner', { n: p.inner.length }), 'warn', T('snaps.inner_hint', { list: p.inner.join(', ') })));
     part.appendChild(line);
-    if (p.latest) {
+    if (p.latest && !inZfs(p.latest.path)) {
       const look = el('div', 'role rs-look');
       look.append(T('snaps.look'), ' ', copyCode(p.latest.path));
       part.appendChild(look);
@@ -1995,7 +2003,7 @@ function earlierDbPart(a, x) {
       const main = el('div', 'row-main');
       main.appendChild(el('div', 'row-name text', T(x.kind === 'db' ? 'dbs.earlier_dump' : 'dbs.earlier_copies', { when: date(e.time) })));
       const meta = el('div', 'row-meta');
-      meta.append(el('span', '', fmt.size(e.bytes)), el('span', '', T('earlier.snap', { when: date(e.snap_time) })), copyCode(e.path));
+      meta.append(el('span', '', fmt.size(e.bytes)), el('span', '', T('earlier.snap', { when: date(e.snap_time) })), pathCode(e.path));
       main.appendChild(meta);
       row.appendChild(main);
       const right = el('div', 'rs-right');
@@ -2701,12 +2709,12 @@ function nice(params) {
   const out = {};
   Object.entries(params || {}).forEach(([k, v]) => {
     if (v === null || v === undefined) out[k] = '';
-    else if (Array.isArray(v)) out[k] = v.join(', ');
+    else if (Array.isArray(v)) out[k] = snapAt(v.join(', '));
     else if (typeof v === 'object') return;
     else if (['need', 'free', 'bytes'].includes(k) && typeof v === 'number') out[k] = fmt.size(v);
     else if (['when', 'time'].includes(k) && typeof v === 'number') out[k] = fmt.date(v);
     else if (k === 'why') out[k] = T('why.' + v);
-    else out[k] = v;
+    else out[k] = typeof v === 'string' ? snapAt(v) : v;
   });
   return out;
 }
@@ -2794,7 +2802,7 @@ function momentView(m) {
     if (x.asleep) li.append(T('rd.part_asleep'));
     else if (!x.covered) li.append(T(x.content ? 'rd.part_uncovered_content' : 'rd.part_uncovered'));
     else if (!x.holds) li.append(T('rd.part_empty'));
-    else li.append(copyCode(x.path));
+    else li.append(pathCode(x.path));
     ul.appendChild(li);
   });
   wrap.appendChild(ul);
@@ -3369,6 +3377,8 @@ function browseButton(from, title) {
  * Kopia or a partner brought back — or one moment of a partner's copy kept here), one folder per request (the agent lists
  * it, paged, with a search over the whole folder), a tick per file and folder across folders, then «Restore…» with the
  * three ways. A link is shown as one (its text), never opened; a sleeping disk is said, with «wake».
+ * from.zsnap (Ms. Snapshotini's link, with its guid and a root dataset's plain folder `share`): exactly that snapshot —
+ * named, no list to choose from; every folder and the pick are asked by it.
  */
 async function browseDialog(from, title) {
   if (!(await Office.freshState(ID))) return;
@@ -3377,7 +3387,8 @@ async function browseDialog(from, title) {
   const d = Office.dialog({ title, body, wide: true, buttons: [{ text: Office.t('common.cancel') }, go] });
   const goBtn = d.buttons[1];
   const kept = !!from.kept;
-  let at = { ...from };          // what is asked: the start (a zsnap becomes its unit and moment once answered), the moment
+  const named = from.zsnap || '';
+  let at = { ...from };          // what is asked: the start and its moment
   let rel = '';
   let q = '';
   let offset = 0;
@@ -3398,9 +3409,8 @@ async function browseDialog(from, title) {
     if (mine !== seq || !Office.dialogOpen()) return;
     wake = false;
     if (!j.ok) { body.innerHTML = ''; body.appendChild(el('p', 'callout warn', problemText(j.error || { key: 'unknown' }))); return; }
-    if (at.zsnap && j.root) {
-      // from Ms. Snapshotini's snapshot: its unit and moment from now on, the title naming it
-      at = { path: j.root, snap: j.snap || '' };
+    if (named && j.root) {
+      // the title: the folder it is about (the snapshot is named below it)
       const head = body.closest('#sso-dialog') && body.closest('#sso-dialog').querySelector('#sso-dialog-title');
       if (head) head.textContent = T('fb.title', { what: j.root.replace(/^\/mnt\/user\//, '') });
     }
@@ -3416,8 +3426,9 @@ async function browseDialog(from, title) {
     if (typing) q = was.value;
     body.innerHTML = '';
     if (kept) body.appendChild(el('p', 'callout', T('fb.kept_note', { name: j.partner || '' })));
-    // which moment (local): newest first, the one shown chosen
-    if (!kept && (j.moments || []).length) {
+    // which moment (local): the one named in the link, else newest first, the one shown chosen
+    if (named) body.appendChild(el('p', 'role rs-fb-named', T('fb.named', { name: named }) + (j.moment ? ' · ' + date(j.moment.time) : '')));
+    else if (!kept && (j.moments || []).length) {
       const f = el('div', 'field');
       const label = el('label', '', T('rd.snap'));
       const sel = el('select', 'input');
@@ -3445,6 +3456,7 @@ async function browseDialog(from, title) {
       if (!j.pulled) p.appendChild(button(T('fb.partner_go', { name: c.name }), 'small plain', () => { d.close(); sw.pick('partner:' + c.id, 'route'); render(); }));
       body.appendChild(p);
     });
+    if (named && !j.moment) return;               // its pool asleep: said above, with «wake»
     if (!kept && !j.snap) { body.appendChild(el('p', 'empty', T((j.asleep || []).length ? 'fb.none_awake' : 'fb.no_moment'))); return; }
     // where: the start and each folder a way back up
     const crumbs = el('div', 'rs-kb-crumbs rs-fb-crumbs');
@@ -3476,7 +3488,8 @@ async function browseDialog(from, title) {
 
   function list(wrap, j, crumb) {
     if (j.link) { wrap.appendChild(el('p', 'callout warn', T('fb.link_dir'))); return; }
-    if (!j.here) { wrap.appendChild(el('p', 'empty', T('fb.not_here'))); return; }
+    if (j.own_dataset) { wrap.appendChild(el('p', 'callout warn', T('errors.restore_browse_own_dataset', { share: j.own_dataset }))); return; }
+    if (!j.here) { wrap.appendChild(el('p', 'empty', T(named ? 'fb.not_here_named' : 'fb.not_here'))); return; }
     if (!(j.entries || []).length) { wrap.appendChild(el('p', 'empty', q ? T('fb.empty_search', { q }) : T('fb.empty'))); return; }
     const sub = (e) => (rel ? `${rel}/${e.name}` : e.name);
     const box = el('div', 'box rs-fb-list');
@@ -3539,14 +3552,14 @@ async function browseDialog(from, title) {
     const when = date(kept ? last.time : (last.moment || {}).time);
     const what = items.length === 1 ? items[0].split('/').pop() : T('fb.n_items', { n: items.length });
     const req = kept ? { kind: 'pick', kept: at.kept, unit: at.unit, ksnap: at.ksnap, items, mode: 'folder' }
-      : { kind: 'pick', path: at.path, snap: last.snap, items };
+      : named ? { kind: 'pick', ...at, items } : { kind: 'pick', path: at.path, snap: last.snap, items };
     restoreDialog(req, T('rd.title.pick', { what, when }));
     return true;
   }
 
   if (from.ask) {
-    // a link from outside the office's page (#/restore/browse?zsnap=…): the look — an automount of that snapshot — only
-    // after a click here (review 1.81.0, N12)
+    // a link (#/restore/browse?zsnap=…) may come from outside the office's page: the look — a mount of that snapshot —
+    // only after a click here (review 1.81.0, N12)
     delete at.ask;
     body.innerHTML = '';
     body.appendChild(el('p', '', T('fb.ask', { what: from.zsnap || '' })));
@@ -3587,8 +3600,9 @@ function pickOptions(box, plan, ask, change, sleepers) {
   } else box.appendChild(el('p', 'role', T('rd.way_folder_only')));
   if ((o.items || []).length) {
     // a partner's kept copy goes only into the restore folder: whether something is «there» here says nothing
-    box.appendChild(listBlock(T('rd.picked'), o.items.map((i) => `${i.rel}${i.kind === 'dir' ? '/' : ''}`
-      + (o.partner ? '' : ` — ${T(!i.found ? 'rd.item_not_in' : i.there ? 'rd.item_there' : 'rd.item_not_there')}`))));
+    box.appendChild(listBlock(T('rd.picked'), o.items.map((i) => `${i.rel}${i.kind === 'dir' ? '/' : ''}${i.time ? ` (${date(i.time)})` : ''}`
+      // … nor is it known while a part of the share sleeps
+      + (o.partner || (i.found && i.there === null) ? '' : ` — ${T(!i.found ? 'rd.item_not_in' : i.there ? 'rd.item_there' : 'rd.item_not_there')}`))));
   }
   if ((o.asleep || []).length || ask.wake) {
     const l = el('label', 'check');
@@ -4025,16 +4039,21 @@ Office.desk({
   async mount(root, sub) {
     view = root;
     listBars.forEach((b) => b.reset());     // a new visit (or the search's way to a row): the whole lists
-    // #/restore/browse?zsnap=<dataset>@<name>: Ms. Snapshotini's «Restore files…» — the page, then the browser on it
-    const browse = /^browse\?/.test(sub || '') ? new URLSearchParams(sub.slice(7)).get('zsnap') : null;
-    if (browse !== null) { sub = ''; Office.subroute(''); }
+    // #/restore/browse?zsnap=<dataset>@<name>[&share=<plain folder of a root dataset>][&guid=<the snapshot's>]: Ms.
+    // Snapshotini's «Restore files…» — the page, then the browser on exactly that snapshot
+    const asked = /^browse\?/.test(sub || '') ? new URLSearchParams(sub.slice(7)) : null;
+    const browse = asked && asked.get('zsnap');
+    if (asked) { sub = ''; Office.subroute(''); }
     sw.mount(sub);
     render();
     if (sw.active() === 'drill' && Office.restoreDrill) Office.restoreDrill.refresh();
     else if (Office.restoreDrill) Office.restoreDrill.settings();       // the drill tile's frequency
     await load(false);
     pollJob();             // a restore started elsewhere shows at once
-    if (browse && view === root) browseDialog({ zsnap: browse, ask: true }, T('fb.title', { what: browse }));
+    if (browse && view === root) {
+      const more = Object.fromEntries(['share', 'guid'].map((k) => [k, asked.get(k)]).filter(([, v]) => v));
+      browseDialog({ zsnap: browse, ...more, ask: true }, T('fb.title', { what: more.share || browse }));
+    }
   },
   unmount() { view = null; clearTimeout(jobTimer); jobTimer = null; clearTimeout(firstTimer); firstTimer = null; if (Office.restoreDrill) Office.restoreDrill.stop(); },
   poll() { load(false); },
