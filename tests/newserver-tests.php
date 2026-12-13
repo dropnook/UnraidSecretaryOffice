@@ -1275,3 +1275,223 @@ function testNewServerKopiaPath(): void
     same('Kopia path (words ×5): the check\'s «how» proposes the path it was given, never «e.g. /uso»; the drift without a mapping names the old sources\' path', [], $bad);
     exec('rm -rf ' . escapeshellarg($tmp));
 }
+
+/**
+ * Setting up the next backups on a new server (2026-12-13, the tester who played the owner after the fire: a trusting Apply
+ * ended every offsite copy without a word, and the clearest text about Kopia told how to delete the old server's only copies):
+ * the box before the first Apply and «All as before», the Apply window, the old server's copies in words of their own, sizes
+ * under 1 GB, the share whose own source stays empty, the tiles during the very first run — and a server that never moved
+ * sees nothing of it
+ */
+function testNewServerNext(): void
+{
+    $langs = [];
+    $bad = [];
+    foreach (['en', 'de', 'it', 'fr', 'es'] as $code) {
+        $l = $langs[$code] = json_decode((string) file_get_contents(OFFICE_WEB . "/desks/backup/lang/$code.json"), true) ?: [];
+        $r = $langs["r$code"] = json_decode((string) file_get_contents(OFFICE_WEB . "/desks/restore/lang/$code.json"), true) ?: [];
+        // a file's name only where the user wrote the line, or must mend the file himself
+        foreach ($l as $k => $v) {
+            if (str_contains(json_encode($v, JSON_UNESCAPED_UNICODE), 'settings.ini') && !in_array($k, ['setup.key_unknown_tip', 'drift_code.settings_error'], true)) { $bad[] = "$code $k: settings.ini"; }
+        }
+        // the old server's copies: no word of deleting, anywhere they are named
+        foreach (['setup.msg.source_old_server', 'setup.msg.source_old_server_group', 'setup.sources.old_server', 'setup.sources.old_server_some', 'setup.sources.row_old_server', 'setup.oldbox.stops', 'setup.oldbox.rule'] as $k) {
+            if (!isset($l[$k]) || preg_match('/delet|lösch|elimin|supprim|borr|1\. /iu', $l[$k])) { $bad[] = "$code $k"; }
+        }
+        if (isset($l['setup.msg.source_old_server_why'])) { $bad[] = "$code a recipe"; }
+        // Mr. Restori: where Kopia's path is added; the shares the apps and VMs need first; nothing of Mr. Backupsy's levels
+        if (!str_contains((string) ($r['move.s6_path'] ?? ''), '⟦Docker⟧ → kopia → ⟦Edit⟧') || !str_contains($r['move.s6_path'], '⟦Add another Path, Port, Variable, Label or Device⟧')) { $bad[] = "$code s6_path"; }
+        foreach (['move.s6_path', 'move.s6_root', 'move.s6_go', 'move.s6_go_only'] as $k) {
+            if (preg_match('/retention|aufbewahr|conservaz|rétention|retenci|local \+|lokal \+|as before»/iu', (string) ($r[$k] ?? ''))) { $bad[] = "$code $k: not his"; }
+        }
+    }
+    same('next backups: the words in five languages - no settings.ini, no recipe for deleting the old server\'s copies, Restori\'s step 6 says where', [], $bad);
+    $de = $langs['de'];
+    same('next backups: … German', ['Dein alter Server {server} sicherte {n} Sachen ausser Haus: {list}.', 'Sollen sie weiterlaufen?', 'Alle wie vorher', 'Nicht mehr ausser Haus: {list}. Die alten Kopien bleiben, wie sie sind.',
+        'Das sind die Kopien deines alten Servers. Behalte sie, bis alles zurück ist.', 'läuft ausser Haus weiter'],
+        [$de['setup.oldbox.had']['other'] ?? null, $de['setup.oldbox.ask']['other'] ?? null, $de['setup.oldbox.all'] ?? null, $de['setup.oldbox.stops'] ?? null, $de['setup.sources.old_server'] ?? null, $de['setup.oldbox.row'] ?? null]);
+    check('next backups: Restori\'s step 5 - the shares the apps and VMs need first, the others later', str_contains((string) $langs['rde']['move.s5_shares'], 'die deine Apps und VMs brauchen')
+        && str_contains((string) $langs['rde']['move.s5_shares'], 'später') && str_contains((string) $langs['ren']['move.s5_shares_none'], 'can also come later'));
+    check('next backups: the handbook - the old-source hints stay until the first backup here', str_contains((string) file_get_contents(OFFICE_DIR . '/docs/GUIDE.md'), 'Until the first backup here, his setup shows'));
+    $node = testsNode();
+    if ($node === '') {
+        check('next backups: node is missing here - skipped', true);
+        return;
+    }
+    $tmp = hardeningTmp('nsnext');
+    $gib = 1073741824;
+    $sh = fn (string $name, array $top, ?int $bytes, array $more = []) => $more + ['name' => $name, 'exists' => true, 'why' => 'previous', 'method' => 'snap', 'gb' => $bytes === null ? null : intdiv($bytes, $gib), 'bytes' => $bytes,
+        'logical' => $bytes, 'folders' => [], 'waiting' => [], 'notes' => [], 'children' => [], 'top' => $top, 'top_asleep' => [], 'top_many' => false];
+    $ct = fn (string $name, array $binds) => ['name' => $name, 'image' => "some/$name", 'why' => 'writes', 'previous' => true, 'running' => true, 'media' => '', 'kopia' => false, 'volumes' => [],
+        'binds' => array_map(fn ($b) => ['share' => explode('/', $b, 2)[0], 'path' => explode('/', $b, 2)[1] ?? '', 'rw' => true], $binds)];
+    $vm = fn (string $name, int $size) => ['name' => $name, 'state' => 'running', 'agent' => 'yes', 'tpm' => false, 'hostdev' => 0, 'snap' => 'yes', 'own' => [], 'why' => 'previous', 'partner' => [],
+        'disks' => [['share' => 'domains', 'source' => "/mnt/user/domains/$name/vdisk1.img", 'bytes' => 1000, 'apparent' => $size]], 'bytes' => 1000, 'apparent' => $size];
+    $src = fn (string $kind, string $name, string $path, int $bytes, string $state = 'orphan') => ['state' => $state, 'source' => "root@kopia:/uso/$path", 'path' => "/uso/$path",
+        'kind' => $kind, 'name' => $name, 'why' => 'not_offsite', 'snapshots' => 3, 'bytes' => $bytes, 'newest' => '2026-12-08T02:14:07.512839104Z'];
+    $P = ['kopia|enabled' => 'yes', 'kopia|container' => 'kopia', 'general|dumps_share' => 'UnraidSecretaryOffice', 'flash|mode' => 'tar', 'zfs|retention' => '7 4 3', 'docker|no_stop' => [], 'docker|skip' => [],
+        'share|appdata|mode' => 'snapshot', 'share|domains|mode' => 'snapshot', 'share|Media|mode' => 'snapshot', 'share|UnraidSecretaryOffice|mode' => 'snapshot'];
+    $note = fn (string $level, string $code, array $items) => ['level' => $level, 'step' => 'kopia', 'code' => $code, 'items' => array_map(fn ($p) => ['text' => 'engine text', 'params' => $p], $items)];
+    $sources = [$src('app', 'db', '.apps/db', 10), $src('vm', 'vm1', '.vms/vm1', 5000), $src('share', 'UnraidSecretaryOffice', 'UnraidSecretaryOffice', 900), $src('share', 'Media', 'Media', 8000 * $gib),
+        $src('app', 'lost', '.apps/lost', 10), ['state' => 'foreign', 'source' => 'anna@laptop:/home']];
+    $orph = fn (array $l) => array_map(fn ($s) => ['path' => $s['path'], 'source' => $s['source']], $l);
+    $fresh = ['time' => 1000, 'have_settings' => false, 'mount_root' => '/mnt/addons/UnraidSecretaryOffice/snapshots', 'P' => $P, 'O' => [],
+        'shares' => [$sh('appdata', ['db', 'web'], 600000, ['app_share' => ['docker'], 'folders' => [['dir' => 'db', 'container' => 'db'], ['dir' => 'web', 'container' => 'web']]]), $sh('domains', ['vm1'], 5000), $sh('Media', [], 0), $sh('UnraidSecretaryOffice', ['backup'], 700), $sh('Later', ['x'], null)],
+        'containers' => [$ct('db', ['appdata/db']), $ct('web', ['appdata/web'])], 'vms' => [$vm('vm1', 5000)],
+        'databases' => [], 'nextcloud' => [], 'missing_databases' => [], 'bases' => [['name' => 'cache', 'fs' => 'zfs', 'kind' => 'pool']], 'flash' => ['dataset' => '', 'fs' => 'vfat'],
+        'kopia' => ['container' => 'kopia', 'candidates' => ['kopia'], 'problem' => null, 'identity' => 'root@kopia', 'mappings' => [], 'sources' => $sources],
+        'notes' => [$note('warn', 'source_orphan', $orph(array_slice($sources, 0, 5))), $note('ok', 'source_active', [['path' => '/uso/UnraidSecretaryOffice'], ['path' => '/uso']]),
+            $note('info', 'share_recorded', [['share' => 'appdata', 'n' => 2]]), $note('warn', 'source_gone', [['path' => '/old', 'source' => 'root@kopia:/old']])]];
+    // a server set up and running for long: sources of units it had itself once; the same plan, saved
+    $own = $fresh;
+    $own['have_settings'] = true;
+    $own['O'] = $own['P'] = $P + ['app|db|kopia' => 'yes', 'docker|known' => ['db', 'web']];
+    file_put_contents("$tmp/fresh.json", json_encode($fresh));
+    file_put_contents("$tmp/own.json", json_encode($own));
+    file_put_contents("$tmp/t.js", <<<'JS'
+const fs = require('fs');
+globalThis.OFFICE_DESK_TESTS = {};
+globalThis.document = { createTextNode: (x) => ({ textContent: x, children: [] }) };
+const T = (k, p) => k + (p ? ' ' + JSON.stringify(p) : '');
+const el = (tag, cls, text) => ({ tag, className: cls || '', textContent: text == null ? '' : String(text), children: [], dataset: {}, style: {}, title: '',
+  get lastChild() { return this.children[this.children.length - 1]; }, get firstChild() { return this.children[0]; },
+  appendChild(c) { this.children.push(c); return c; }, append(...c) { this.children.push(...c); }, setAttribute() {}, focus() {}, addEventListener() {} });
+let dialog = null;
+globalThis.Office = { scope: () => T, t: T, el, fmt: { size: (b) => b + ' B', relative: () => 'now', date: () => 'D', duration: (s) => s + ' s' }, config: {},
+  desk: () => {}, places: () => {}, placesFrom: () => {}, placesTook: () => {}, selbar: () => {}, has: (k) => /source_(old_server|orphan)(_group|_item)?$/.test(k), store: () => null, storeJson: () => null, agent: { running: true },
+  place: (a, n) => n, sectionHead: (t, sub) => el('head', '', t + ' | ' + sub), fits: () => true, filterBar: () => ({ read: () => ({ words: [], only: false }), reset() {}, done() {} }),
+  keepInPlace: () => {}, dialog: (o) => { dialog = { ...o, buttons: (o.buttons || []).map((x) => ({ ...x, textContent: x.text, focus() {} })) }; return dialog; } };
+(0, eval)(fs.readFileSync(process.argv[2], 'utf8'));
+const b = OFFICE_DESK_TESTS.backup;
+const S = b.setup;
+const read = (i) => JSON.parse(fs.readFileSync(process.argv[i], 'utf8'));
+const nodes = (n) => (n && n.children ? [n, ...n.children.filter((c) => typeof c === 'object').flatMap(nodes)] : []);
+const said = (n) => nodes(n).filter((x) => x.textContent).map((x) => x.textContent);
+const find = (n, t) => nodes(n).find((x) => x.textContent === t);
+const out = {};
+const open = (i, state, more) => { S.plan = { ...read(i), ...more }; S.retire = null; b.setState(state); b.setupDraftFromPlan(); };
+const moved = { first_run: null, first_run_all: true, packages: { found: true, from: 'packages', apps: [{}], vms: [], host: 'Tower' }, partners: [] };
+const items = (gs) => gs.map((g) => [g.level, g.code, g.items.map((i) => i.params.what || i.params.path || i.params.share)]);
+const window_ = () => { b.setupApply(); return said(dialog.body).filter((x) => /oldbox|own_empty|apply_text|apply_sources_manual|goes_on|\|kopia|diff/.test(x)); };
+const sources = () => { const s = b.setupSources(b.oldSources(S.plan)); return [said(s).filter((x) => !/orphans\.button/.test(x)), !!find(s, 'setup.sources_manual')]; };
+
+// the new server, before the first Apply: nothing chosen yet
+open(3, moved);
+const before = JSON.stringify(S.draft);
+out.box = said(b.oldServerBox());
+out.boxChooses = before === JSON.stringify(S.draft);
+out.window = window_();
+out.notes = items(b.pageNotes(S.plan));
+out.sources = sources();
+out.retire = b.retireOn(S.plan);
+out.back = S.plan.kopia.sources.filter((o) => o.kind).map((o) => [o.name, b.oldUnitBack(o)]);
+// «All as before»
+find(b.oldServerBox(), 'setup.oldbox.all').onclick();
+out.raised = [S.levels['app:ct:db'], S.draft['app|db|kopia'], S.draft['app|db|folder'], S.levels['vm:vm1'], S.draft['vm|vm1|kopia'], S.draft['share|UnraidSecretaryOffice|mode'],
+  S.draft['share|Media|mode'], S.draft['share|appdata|mode'], S.draft['app|web|kopia'] ?? null];
+out.boxAfter = said(b.oldServerBox());
+out.windowAfter = window_();
+out.notesAfter = items(b.pageNotes(S.plan));
+out.empty = S.plan.shares.map((s) => [s.name, S.draft[`share|${s.name}|mode`], b.ownSourceEmpty(s)]);
+// a file or another folder at the top of domains: its own source holds something; one that is there already: it goes on
+const dom = S.plan.shares.find((s) => s.name === 'domains');
+dom.top = ['vm1', 'iso.img'];
+out.emptyNot = [b.ownSourceEmpty(dom)];
+dom.top = ['vm1'];
+S.plan.kopia.sources.push({ state: 'active', source: 'root@kopia:/uso/domains', kind: 'share', name: 'domains' });
+out.emptyNot.push(b.ownSourceEmpty(dom));
+// a share not back, its size not measured: by what lies in it; without a name of the old server
+open(3, { ...moved, packages: null });
+out.boxBare = said(b.oldServerBox())[0];
+const media = S.plan.shares.find((s) => s.name === 'Media');
+media.bytes = media.logical = media.gb = null;
+const mediaSrc = S.plan.kopia.sources.find((o) => o.name === 'Media');
+out.unmeasured = [b.oldUnitBack(mediaSrc)];
+media.top = ['Movies'];
+out.unmeasured.push(b.oldUnitBack(mediaSrc));
+// an older plan's whole GB: 0 is not «0 B»; what is in a compressed share counts uncompressed
+out.here = [{ gb: 0 }, { gb: null }, { gb: -1 }, { gb: 3 }, { gb: 0, bytes: 7, logical: 20 }, { gb: 0, bytes: 0, logical: 0 }].map(b.shareHere);
+out.bytes = [{ gb: 0, bytes: 600000 }, { gb: 2 }, { gb: null }, { gb: -1, bytes: -1 }].map(b.shareBytes);
+media.gb = 0;
+S.draft['share|Media|mode'] = 'kopia';
+out.lineGb0 = said(b.oldLine('share', 'Media', b.shareHere(media), () => {}));
+
+// after the first Apply, before the first run: what is added goes on in one line, what was left is said once more
+open(4, moved);
+b.oldRaise('vm:vm1');
+b.setupDerive();
+S.draft['vm|vm1|kopia'] = 'yes';
+out.later = window_();
+out.laterBox = b.oldServerBox();
+out.card = said(b.appliedCard({ ...read(3), result: 'ok', written: true })).filter((x) => /source_/.test(x));
+// after it: the old server's still named as such, this server's own leftover as ever
+const t = (s) => Date.parse(s) / 1000;
+open(4, { ...moved, first_run: t('2026-12-09T05:05:00Z') });
+S.plan.kopia.sources.find((o) => o.name === 'lost').newest = '2026-12-11T02:00:00Z';
+out.afterRun = [items(b.pageNotes(S.plan)), sources(), b.retireOn(S.plan), window_().filter((x) => /oldbox|own_empty/.test(x))];
+
+// a server that never moved: a first run long before every copy; an agent that says nothing of it; runs dropped from its history
+const plain = (st) => { open(4, st); const old = b.oldSources(S.plan);
+  return [b.oldServerBox(), JSON.stringify(b.pageNotes(S.plan)) === JSON.stringify(S.plan.notes), b.oldApplyLines().length, sources()[0].some((x) => /old_server/.test(x)), sources()[1], old.some(b.fromOldServer),
+    S.plan.shares.some(b.ownSourceEmpty), b.setupChangeItems().items.some((x) => x.kind === 'goes_on')]; };
+out.never = [plain({ first_run: t('2026-01-01T00:00:00Z'), first_run_all: true }), plain({}), plain({ first_run: t('2026-12-10T00:00:00Z'), first_run_all: false })];
+// … and one never set up whose Kopia holds nothing of the office's: no box either
+open(3, { first_run: null, first_run_all: true });
+S.plan.kopia.sources = [{ state: 'foreign', source: 'anna@laptop:/home' }, { state: 'gone', source: 'root@kopia:/data' }, { state: 'own', source: 'root@kopia:/mine' }];
+out.newUser = [b.oldServerBox(), b.oldApplyLines().length, b.retireOn(S.plan)];
+console.log(JSON.stringify(out));
+JS);
+    $raw = (string) shell_exec(escapeshellarg($node) . ' ' . escapeshellarg("$tmp/t.js") . ' ' . escapeshellarg(OFFICE_WEB . '/desks/backup/desk.js') . ' '
+        . escapeshellarg("$tmp/fresh.json") . ' ' . escapeshellarg("$tmp/own.json") . ' 2>&1');
+    $r = json_decode($raw, true);
+    exec('rm -rf ' . escapeshellarg($tmp));
+    check('next backups: ran under node', is_array($r), substr($raw, 0, 1500));
+    if (!is_array($r)) {
+        return;
+    }
+    $app = 'setup.orphans.kind_app {"name":"db"}';
+    $lost = 'setup.orphans.kind_app {"name":"lost"}';
+    $vm1 = 'setup.orphans.kind_vm {"name":"vm1"}';
+    $med = 'setup.orphans.kind_share {"name":"Media"}';
+    $place = 'setup.oldbox.place';
+    $j = fn (array $l) => json_encode(['list' => implode(', ', $l)]);
+    $all = [$app, $lost, $vm1, $place, $med];
+    $had = fn (string $k, array $p) => "setup.oldbox.$k " . json_encode($p + ['n' => 5, 'list' => implode(', ', $all)]) . ' setup.oldbox.ask {"n":5}';
+    same('the box: what the old server Tower backed up offsite, the question, what isn\'t back yet, «All as before», one sentence on the old copies - and nothing chosen by it',
+        [[$had('had', ['server' => 'Tower']), 'setup.oldbox.away ' . $j([$lost, $med]), 'setup.oldbox.all', 'setup.oldbox.rule'], true], [$r['box'], $r['boxChooses']]);
+    same('the box: back here - the app by its folders, the VM and a share by their size', [['db', true], ['vm1', true], ['UnraidSecretaryOffice', true], ['Media', false], ['lost', false]], $r['back']);
+    same('the box: … the server\'s name not known', $had('had_unknown', ['server' => '']), $r['boxBare']);
+    same('«All as before»: the app with its folder, the VM and the backup place offsite; Media (not back) and the app web (never offsite) not, appdata never whole',
+        [2, 'yes', ['appdata/db'], 2, 'yes', 'kopia', 'snapshot', 'snapshot', null], $r['raised']);
+    same('the box after it: what goes on, what isn\'t back, no button and no question left',
+        ['setup.oldbox.had ' . json_encode(['server' => 'Tower', 'n' => 5, 'list' => implode(', ', $all)]), 'setup.oldbox.goes ' . $j([$app, $vm1, $place]), 'setup.oldbox.away ' . $j([$lost, $med]), 'setup.oldbox.rule'], $r['boxAfter']);
+    same('the Apply window: nothing chosen - «no longer offsite» names all five; after «All as before» what goes on and what stops',
+        [['setup.oldbox.stops ' . $j($all)], ['setup.oldbox.goes ' . $j([$app, $vm1, $place]), 'setup.oldbox.stops ' . $j([$lost, $med]), 'setup.old.own_empty {"share":"domains"}']], [$r['window'], $r['windowAfter']]);
+    same('the Apply window after the first Apply: the VM goes on in one line, never «own Kopia source none → yes»; what doesn\'t is said once more',
+        [true, false, true, true], [in_array('setup.oldbox.row', $r['later'], true), (bool) preg_grep('/kopia(_own)?$|\|kopia|no_value/', $r['later']), (bool) preg_grep('/^setup\.oldbox\.stops .*lost/', $r['later']), $r['laterBox'] === null], json_encode($r['later']));
+    same('the checks: the old server\'s copies in words of their own, as a hint; nothing «in use» and no folder «goes offsite» that the rows keep local; the user\'s own lost source as ever',
+        [['hint', 'source_old_server', [$app, $vm1, $place, $med, $lost]], ['ok', 'source_active', ['/uso']], ['warn', 'source_gone', ['/old']]], $r['notes']);
+    same('the checks after «All as before»: only what doesn\'t go on', [['hint', 'source_old_server', [$med, $lost]], ['ok', 'source_active', ['/uso/UnraidSecretaryOffice', '/uso']], ['warn', 'source_gone', ['/old']]], $r['notesAfter']);
+    same('«Old Kopia sources»: the old server\'s copies, a VM called a VM; no «Set them to manual» where there are only those', [true, 5, false, false],
+        [str_ends_with($r['sources'][0][0], '| setup.sources.old_server'), count(preg_grep('/^setup\.sources\.row_old_server /', $r['sources'][0])), $r['sources'][1], $r['retire']], json_encode($r['sources']));
+    check('the card after Apply: the old server\'s copies are to keep, no recipe', (bool) preg_grep('/source_old_server/', $r['card']) && !preg_grep('/source_orphan/', $r['card']), json_encode($r['card']));
+    same('after the first run here: an older copy stays the old server\'s, a newer one is this server\'s own leftover as ever (said, its steps, «Set them to manual» unticked)',
+        [[['hint', 'source_old_server', [$vm1, $place, $med]], ['warn', 'source_orphan', ['/uso/.apps/lost']], ['ok', 'source_active', ['/uso/UnraidSecretaryOffice', '/uso']], ['info', 'share_recorded', ['appdata']], ['warn', 'source_gone', ['/old']]], true, false, []],
+        [$r['afterRun'][0], $r['afterRun'][1][1], $r['afterRun'][2], $r['afterRun'][3]]);
+    check('after the first run here: the list says whose copies some of them are', in_array('setup.sources.old_server_some', $r['afterRun'][1][0], true) && (bool) preg_grep('/^setup\.sources\.row_not_offsite/', $r['afterRun'][1][0]), json_encode($r['afterRun'][1]));
+    same('the share domains: raised offsite by its VM, everything in it in the VM\'s own source - its own would stay empty, said; not with something else in it, nor where its source is there already',
+        [['appdata', 'snapshot', false], ['domains', 'kopia', true], ['Media', 'snapshot', false], ['UnraidSecretaryOffice', 'kopia', false]], array_values(array_filter($r['empty'], fn ($x) => $x[0] !== 'Later')));
+    same('… ', [false, false], $r['emptyNot']);
+    same('sizes: a share under 1 GB has its bytes; whole GB of an older engine - 0 is not known, never «0 B»; not measured says nothing; compressed data counts uncompressed',
+        [[null, null, null, 3 * $gib, 20, 0], [600000, 2 * $gib, null, -1]], [$r['here'], $r['bytes']]);
+    same('sizes: not measured - no «not back yet?», the size here not known; back by what lies in the share', [false, true, false, true],
+        [...$r['unmeasured'], (bool) preg_grep('/not_back/', $r['lineGb0']), (bool) preg_grep('/here_unknown/', $r['lineGb0'])], json_encode($r['lineGb0']));
+    $nothing = [null, true, 0, false, true, false, false, false];
+    same('a server that never moved: no box, the checks and the window as ever, its own sources as ever - whatever the agent says of its first run', [$nothing, $nothing, $nothing], $r['never']);
+    same('a server never set up whose Kopia holds nothing of the office\'s: no box, nothing in the window, «Set them to manual» as before', [null, 0, false], $r['newUser']);
+    // Mr. Restori's word on packages found here: no alarm, and the guide one click away
+    $rjs = (string) file_get_contents(OFFICE_WEB . '/desks/restore/desk.js');
+    check('next backups: Mr. Restori\'s banner about found packages is no alarm and opens the guide',
+        (bool) preg_match("/state\\.place\\.from === 'packages'\\) \\{\\n    const p = el\\('p', 'callout', T\\('notice\\.found_new'.*\\n    p\\.append\\(' ', button\\(T\\('move\\.title'\\)/", $rjs));
+    $bjs = (string) file_get_contents(OFFICE_WEB . '/desks/backup/desk.js');
+    check('next backups: the schedule saved - the setup is drawn anew («no backup is scheduled» goes)', str_contains($bjs, "if (view && page === 'main') render();\n        else if (view && page === 'setup') renderSetup();"));
+}

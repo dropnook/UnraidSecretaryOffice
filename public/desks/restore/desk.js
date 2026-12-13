@@ -475,8 +475,13 @@ function notices() {
   else if (!state.place.found) callout(T('notice.no_packages', { path: state.place.base }), false);
   // B42: Mr. Backupsy's settings are gone — the place as his last runs had it (agent: rsPlaceShare())
   // never set up here, only packages in the office's share (a new server, fetched back from offsite): that — nothing is «gone»
-  if (e.found && state.place.base && state.place.from === 'packages') callout(T('notice.found_new', { path: state.place.base }), true);
-  else if (e.found && state.place.base && state.place.from && state.place.from !== 'settings') callout(T('notice.settings_gone', { path: state.place.base }), true);
+  // (no alarm: it names the next step, and the guide opens there)
+  if (e.found && state.place.base && state.place.from === 'packages') {
+    const p = el('p', 'callout', T('notice.found_new', { path: state.place.base }));
+    p.append(' ', button(T('move.title'), 'small', () => openSection('move')));
+    out.push(p);
+  }
+  if (e.found && state.place.base && state.place.from && !['settings', 'packages'].includes(state.place.from)) callout(T('notice.settings_gone', { path: state.place.base }), true);
   if (state.place.partner) callout(T('notice.place_partner', { name: state.place.partner.name, when: date(state.place.partner.time), path: state.place.base }), false);
   // a restore going on: no banner — its run card stands in the row's place (placeRunCard())
   if (!runningJob() && otherHolder()) callout(T('notice.busy_' + otherHolder()), true);
