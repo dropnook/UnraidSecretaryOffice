@@ -711,6 +711,12 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   read and the snapshot wasn't there. **`seen`** `{id: guid | btrfs creation time}` goes with every action on a snapshot: another
   one under the same name (a script's `@latest`) is refused, `snapshot_other` (`snapshotIsOther()`; none sent: by the name, as
   older pages do). `testSnapshotOther`, `testSnapshotGoes`, `testSnapshotWithout`, `testSnapshotNotes`, `testSnapshotPanel*`.
+  **Single files out of it** are Mr. Restori's: the panel and the ⋯ menu link to `#/restore/browse?zsnap=<ds>@<name>&guid=<guid>`
+  (`filesBack()`), a root dataset with `&share=<plain folder>`, asked for first. Offered by the dataset's `files`
+  (`snapshotFilesMark()`, from the mount table: `true`, or a root dataset's plain folders): none for the office's share, the
+  backup place, a dataset that isn't mounted, a zvol, a partner's copy. btrfs: one line without a link, for those his page lists.
+  He isn't hired: two lines and the way to the Team Lead; the panel opens again when her page is shown next (session storage,
+  `remember()`/`reopen()`, once). `testSnapshotFilesMark`, tests/snappanel.js.
   **Whose a snapshot is** is ONE table, `snapshotSource()` (agent/desks/snapshot-lanes.php): hers (a living plan's names, or
   made on her page — her record `data/snapshot/made.json`, ZFS by guid and dataset (a copy sent elsewhere keeps the guid and is not hers), btrfs
   by path + time) · backup (the engine's names; btrfs only in `<disk>/.btrfs-snap` and his `btrfs_snap_dir`) ·
@@ -1250,7 +1256,13 @@ the last 60 history lines only for a source the file has none for. **Onto a new 
   paged, searched; a link shown, never followed (no folder of the path may be one); a sleeping disk said, with «wake»; picks
   next to it, swapped in or into `UnraidSecretaryOffice/restore/files/<…>-<time>` (the share never made here); a partner's kept
   moment mounted read-only in RAM (`restore-peek-*`, unmounted at the job's end in any case) and only into that folder; my
-  copy at a partner comes over whole first (the door sends units, never a path). **The matrix's gaps 6–12**
+  copy at a partner comes over whole first (the door sends units, never a path). **One named ZFS snapshot** (`zsnap`,
+  `share`, `guid`: Ms. Snapshotini's link; `rsNamedFrom()`, `rsNamedMoment()`): asked by its name alone — none of the caps
+  (`RS_SNAPS_MAX` …), no look into the others, one mount per request, only its own place (a pool asleep: that one named); where
+  its dataset lies says the mount table. Every folder and the pick carry the link's three fields; another guid under the name is
+  `restore_snapshot_other`, and the copy step asks once more under its mount (`guids` → `sn.snapshot_other`). A pick into the
+  share still says its other parts asleep: writing may touch them. His page never offers a `.zfs/snapshot` path to copy (said as
+  `<folder>@<snapshot>/…`, `snapAt()`). `testRestoreEntry*`. **The matrix's gaps 6–12**
   (agent/desks/restore-partner.php, restore-libvirt.php, task/restore-gaps): an app's or VM's row pulls the unit holding it
   (said first: the whole unit) and then opens step 4 on it (the page chains them; the journal of a pull or a staged Kopia
   restore offers «Now to its place…» too); a pulled whole share is swapped in (`partner_swap`: the share's dataset aside

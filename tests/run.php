@@ -23676,11 +23676,7 @@ function testRestoreBrowse(): void
     $b = rsBrowse(['path' => '/mnt/user/appdata/nc', 'rel' => '']);
     same('restore browse: an app\'s folder — its own unit at a partner named (pulled first, then a moment here)', [['app:nc']], [array_column($b['at_partner'], 'unit')]);
     $GLOBALS['rs']['state'] = $state;
-    $b = rsBrowse(['zsnap' => 'hazel/appdata/nc@manual-1']);
-    same('restore browse: from Ms. Snapshotini\'s snapshot — its dataset\'s folder (the app\'s unit), its moment', ['/mnt/user/appdata/nc', 'app', 'name:manual-1', ['config.php']],
-        [$b['root'], $b['owner']['kind'], $b['snap'], array_column($b['entries'], 'name')]);
-    same('restore browse: a pool\'s own top or a dataset no share has is not browsed here', ['restore_browse_not_share', 'restore_browse_not_share'],
-        [$key(fn () => rsBrowse(['zsnap' => 'hazel@x'])), $key(fn () => rsBrowse(['zsnap' => 'hazel/nothere@manual-1']))]);
+    // (Ms. Snapshotini's link, one ZFS snapshot by its name: testRestoreEntryBrowse)
     $b = rsBrowse(['path' => '/mnt/user/zzarr', 'rel' => '']);
     same('restore browse: a sleeping disk is named, never read — nothing listed, no moment', [['disk1'], null, []], [$b['asleep'], $b['snap'], $b['entries']]);
 
@@ -23907,12 +23903,14 @@ function testRestoreBrowse(): void
     check('restore browse (page): the browser asks one folder per request, ticks, a search, «Restore…» with the three ways; reached from shares, app folders and kept moments',
         str_contains($js, "Office.api.post(`\${ID}.browse`,") && str_contains($js, "kind: 'pick'") && str_contains($js, "if (plan.options && req.kind === 'pick') pickOptions(")
         && str_contains($js, 'browseButton({ path: x.path }') && str_contains($js, 'browseButton({ path: f.path }') && str_contains($js, 'browseButton({ kept: p.id')
-        && str_contains($js, "new URLSearchParams(sub.slice(7)).get('zsnap')"));
+        && str_contains($js, "new URLSearchParams(sub.slice(7))") && str_contains($js, "{ kind: 'pick', ...at, items }"));
     check('restore browse (page) N12: a link from outside (#/restore/browse?zsnap=…) opens the browser with a question — the agent asked (an automount) only after a click',
-        str_contains($js, "browseDialog({ zsnap: browse, ask: true }") && str_contains($js, "if (from.ask) {") && str_contains($js, "body.appendChild(button(T('fb.ask_go'), '', () => look()));")
+        str_contains($js, "browseDialog({ zsnap: browse, ...more, ask: true }") && str_contains($js, "if (from.ask) {") && str_contains($js, "body.appendChild(button(T('fb.ask_go'), '', () => look()));")
         && ($b = strpos($js, "if (from.ask) {")) !== false && strpos($js, "    delete at.ask;", $b) < strpos($js, "  } else {\n    look();\n  }\n}", $b));
     $snap = (string) file_get_contents(OFFICE_WEB . '/desks/snapshot/desk.js');
-    check('restore browse (page): Ms. Snapshotini\'s moment menu leads to his browser', str_contains($snap, "Office.go('#/restore/browse?zsnap=' + encodeURIComponent("));
+    check('restore browse (page): Ms. Snapshotini\'s panel and menu lead to his browser, with the snapshot\'s guid', str_contains($snap, "Office.go('#/restore/browse?zsnap=' + encodeURIComponent(") && str_contains($snap, "'&guid=' + encodeURIComponent(s.guid)"));
+    check('restore browse (page): no path under .zfs/snapshot offered to copy — such a path is said as <folder>@<snapshot>',
+        str_contains($js, "const pathCode = (path) => (inZfs(path) ? el('code', '', snapAt(path)) : copyCode(path));") && str_contains($js, 'if (p.latest && !inZfs(p.latest.path)) {') && !str_contains($js, 'copyCode(e.path)'));
 
     $GLOBALS['rs'] = $saved;
     exec('rm -rf ' . escapeshellarg($tmp));
@@ -80527,6 +80525,7 @@ require __DIR__ . '/always-on-tests.php';       // «always on» (2026-11-22): i
 require __DIR__ . '/snapshot-lanes-tests.php';   // Ms. Snapshotini's lanes, the job for several at once, the watchman's reader (2026-12-12)
 require __DIR__ . '/snapshot-cover-tests.php';   // Ms. Snapshotini's «Am I covered?»: the look (awake places only), the rules, the hint, the Dashboard's line (2026-12-13)
 require __DIR__ . '/snapshot-panel-tests.php';   // Ms. Snapshotini's panel of one snapshot: when it goes, what isn't in it, the notes (2026-12-13)
+require __DIR__ . '/restore-entry-tests.php';    // from a snapshot's panel to its files: the snapshot a link names, the mark it is offered by (2026-12-13)
 
 /**
  * 2026-11-16 (the owner lets him out): Fanboy is a desk like the others — listed, hireable, not hired by default, steering
