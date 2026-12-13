@@ -1295,7 +1295,7 @@ function testNewServerNext(): void
             if (str_contains(json_encode($v, JSON_UNESCAPED_UNICODE), 'settings.ini') && !in_array($k, ['setup.key_unknown_tip', 'drift_code.settings_error'], true)) { $bad[] = "$code $k: settings.ini"; }
         }
         // the old server's copies: no word of deleting, anywhere they are named
-        foreach (['setup.msg.source_old_server', 'setup.msg.source_old_server_group', 'setup.sources.old_server', 'setup.sources.old_server_some', 'setup.sources.row_old_server', 'setup.oldbox.stops', 'setup.oldbox.rule'] as $k) {
+        foreach (['setup.msg.source_old_server', 'setup.msg.source_old_server_group', 'setup.sources.old_server', 'setup.sources.old_server_some', 'setup.sources.row_old_server', 'setup.oldbox.stops', 'setup.oldbox.waits', 'setup.oldbox.rule'] as $k) {
             if (!isset($l[$k]) || preg_match('/delet|lösch|elimin|supprim|borr|1\. /iu', $l[$k])) { $bad[] = "$code $k"; }
         }
         if (isset($l['setup.msg.source_old_server_why'])) { $bad[] = "$code a recipe"; }
@@ -1308,8 +1308,10 @@ function testNewServerNext(): void
     same('next backups: the words in five languages - no settings.ini, no recipe for deleting the old server\'s copies, Restori\'s step 6 says where', [], $bad);
     $de = $langs['de'];
     same('next backups: … German', ['Dein alter Server {server} sicherte {n} Sachen ausser Haus: {list}.', 'Sollen sie weiterlaufen?', 'Alle wie vorher', 'Nicht mehr ausser Haus: {list}. Die alten Kopien bleiben, wie sie sind.',
-        'Das sind die Kopien deines alten Servers. Behalte sie, bis alles zurück ist.', 'läuft ausser Haus weiter'],
-        [$de['setup.oldbox.had']['other'] ?? null, $de['setup.oldbox.ask']['other'] ?? null, $de['setup.oldbox.all'] ?? null, $de['setup.oldbox.stops'] ?? null, $de['setup.sources.old_server'] ?? null, $de['setup.oldbox.row'] ?? null]);
+        'Das sind die Kopien deines alten Servers. Behalte sie, bis alles zurück ist.', 'läuft ausser Haus weiter', 'Noch nicht zurück, darum vorerst nicht dabei: {list}.',
+        'Noch nicht zurück, darum noch nicht ausser Haus: {list}. Die alten Kopien bleiben, wie sie sind.', '(wird nicht gestoppt)'],
+        [$de['setup.oldbox.had']['other'] ?? null, $de['setup.oldbox.ask']['other'] ?? null, $de['setup.oldbox.all'] ?? null, $de['setup.oldbox.stops'] ?? null, $de['setup.sources.old_server'] ?? null, $de['setup.oldbox.row'] ?? null,
+            $de['setup.oldbox.away'] ?? null, $de['setup.oldbox.waits'] ?? null, $de['setup.sum_running'] ?? null]);
     check('next backups: Restori\'s step 5 - the shares the apps and VMs need first, the others later', str_contains((string) $langs['rde']['move.s5_shares'], 'die deine Apps und VMs brauchen')
         && str_contains((string) $langs['rde']['move.s5_shares'], 'später') && str_contains((string) $langs['ren']['move.s5_shares_none'], 'can also come later'));
     check('next backups: the handbook - the old-source hints stay until the first backup here', str_contains((string) file_get_contents(OFFICE_DIR . '/docs/GUIDE.md'), 'Until the first backup here, his setup shows'));
@@ -1380,6 +1382,8 @@ const before = JSON.stringify(S.draft);
 out.box = said(b.oldServerBox());
 out.boxChooses = before === JSON.stringify(S.draft);
 out.window = window_();
+const red = () => nodes(dialog.body).filter((x) => /warn/.test(x.className) && /oldbox/.test(x.textContent)).map((x) => x.textContent.split(' ')[0]);
+out.red = [red()];
 out.notes = items(b.pageNotes(S.plan));
 out.sources = sources();
 out.retire = b.retireOn(S.plan);
@@ -1390,6 +1394,7 @@ out.raised = [S.levels['app:ct:db'], S.draft['app|db|kopia'], S.draft['app|db|fo
   S.draft['share|Media|mode'], S.draft['share|appdata|mode'], S.draft['app|web|kopia'] ?? null];
 out.boxAfter = said(b.oldServerBox());
 out.windowAfter = window_();
+out.red.push(red());
 out.notesAfter = items(b.pageNotes(S.plan));
 out.empty = S.plan.shares.map((s) => [s.name, S.draft[`share|${s.name}|mode`], b.ownSourceEmpty(s)]);
 // a file or another folder at the top of domains: its own source holds something; one that is there already: it goes on
@@ -1422,6 +1427,24 @@ b.setupDerive();
 S.draft['vm|vm1|kopia'] = 'yes';
 out.later = window_();
 out.laterBox = b.oldServerBox();
+// Media's data comes back only after the first Apply, or after the first backups: its row's «As before» still lets it go on
+out.late = [null, Date.parse('2026-12-09T05:05:00Z') / 1000].map((first) => {
+  open(4, { ...moved, first_run: first });
+  const m = S.plan.shares.find((s) => s.name === 'Media');
+  m.bytes = m.logical = 8000 * 1073741824;
+  m.top = ['Movies'];
+  const row = () => b.oldLine('share', 'Media', b.shareHere(m), () => { S.draft['share|Media|mode'] = 'kopia'; });
+  const was = row();
+  const at = find(was, 'setup.old.as_before');
+  const offered = [said(was)[0].split(' ')[0], !!at && !at.disabled];
+  at.onclick();
+  const l = said(row());
+  return [...offered, l.length, l[0].split(' ')[0], window_().includes('setup.oldbox.row')];
+});
+open(4, moved);
+b.oldRaise('vm:vm1');
+b.setupDerive();
+S.draft['vm|vm1|kopia'] = 'yes';
 out.card = said(b.appliedCard({ ...read(3), result: 'ok', written: true })).filter((x) => /source_/.test(x));
 // after it: the old server's still named as such, this server's own leftover as ever
 const t = (s) => Date.parse(s) / 1000;
@@ -1464,10 +1487,13 @@ JS);
         [2, 'yes', ['appdata/db'], 2, 'yes', 'kopia', 'snapshot', 'snapshot', null], $r['raised']);
     same('the box after it: what goes on, what isn\'t back, no button and no question left',
         ['setup.oldbox.had ' . json_encode(['server' => 'Tower', 'n' => 5, 'list' => implode(', ', $all)]), 'setup.oldbox.goes ' . $j([$app, $vm1, $place]), 'setup.oldbox.away ' . $j([$lost, $med]), 'setup.oldbox.rule'], $r['boxAfter']);
-    same('the Apply window: nothing chosen - «no longer offsite» names all five; after «All as before» what goes on and what stops',
-        [['setup.oldbox.stops ' . $j($all)], ['setup.oldbox.goes ' . $j([$app, $vm1, $place]), 'setup.oldbox.stops ' . $j([$lost, $med]), 'setup.old.own_empty {"share":"domains"}']], [$r['window'], $r['windowAfter']]);
+    same('the Apply window: nothing chosen - «no longer offsite» in red names what is back here, what isn\'t only waits; after «All as before» what goes on and what waits, nothing red',
+        [['setup.oldbox.stops ' . $j([$app, $vm1, $place]), 'setup.oldbox.waits ' . $j([$lost, $med])], ['setup.oldbox.goes ' . $j([$app, $vm1, $place]), 'setup.oldbox.waits ' . $j([$lost, $med]), 'setup.old.own_empty {"share":"domains"}']], [$r['window'], $r['windowAfter']]);
+    same('the Apply window: red only for what is back and left out', [['setup.oldbox.stops'], []], $r['red']);
     same('the Apply window after the first Apply: the VM goes on in one line, never «own Kopia source none → yes»; what doesn\'t is said once more',
-        [true, false, true, true], [in_array('setup.oldbox.row', $r['later'], true), (bool) preg_grep('/kopia(_own)?$|\|kopia|no_value/', $r['later']), (bool) preg_grep('/^setup\.oldbox\.stops .*lost/', $r['later']), $r['laterBox'] === null], json_encode($r['later']));
+        [true, false, true, true], [in_array('setup.oldbox.row', $r['later'], true), (bool) preg_grep('/kopia(_own)?$|\|kopia|no_value/', $r['later']), (bool) preg_grep('/^setup\.oldbox\.waits .*lost/', $r['later']), $r['laterBox'] === null], json_encode($r['later']));
+    $late = fn (bool $row) => ['setup.old.was', true, 1, 'setup.old.goes_on_size', $row];       // $row: «goes on offsite» in the window; after the first run the share's level changes as any other
+    same('a share whose data comes back after the first Apply, or after the first backups here: «As before» in its row, then it goes on, no «not back yet?»', [$late(true), $late(false)], $r['late']);
     same('the checks: the old server\'s copies in words of their own, as a hint; nothing «in use» and no folder «goes offsite» that the rows keep local; the user\'s own lost source as ever',
         [['hint', 'source_old_server', [$app, $vm1, $place, $med, $lost]], ['ok', 'source_active', ['/uso']], ['warn', 'source_gone', ['/old']]], $r['notes']);
     same('the checks after «All as before»: only what doesn\'t go on', [['hint', 'source_old_server', [$med, $lost]], ['ok', 'source_active', ['/uso/UnraidSecretaryOffice', '/uso']], ['warn', 'source_gone', ['/old']]], $r['notesAfter']);

@@ -23505,7 +23505,7 @@ function testRestorePaths(): void
     same('restore paths: … rsPlace says where and that the settings didn\'t name it', ['UnraidSecretaryOffice', '/mnt/user/UnraidSecretaryOffice/backup', 'last_run'],
         [$pl['share'], $pl['base'], $pl['from']]);
     check('restore paths (page): … and says the settings are gone, with the place it looks in',
-        str_contains((string) file_get_contents(OFFICE_WEB . '/desks/restore/desk.js'), "state.place.from !== 'settings') callout(T('notice.settings_gone', { path: state.place.base }), true)")
+        str_contains((string) file_get_contents(OFFICE_WEB . '/desks/restore/desk.js'), "state.place.from && !['settings', 'packages'].includes(state.place.from)) callout(T('notice.settings_gone', { path: state.place.base }), true)")
         && str_contains((string) langFile(OFFICE_WEB . '/desks/restore/lang/en.json')['notice.settings_gone'], '{path}'));
     foreach (['status.json', 'last-run.json', 'history.jsonl'] as $f) {
         @unlink("$st/$f");
@@ -79353,7 +79353,8 @@ JS;
     $desk = (string) file_get_contents(OFFICE_WEB . '/desks/backup/desk.js');
     check('place verdict: on the place card (yellow or grey, never red), in the apply dialog, in the messages and their count, after an apply',
         str_contains($desk, "l.warn ? 'bk-place-warn' : 'bk-place-info', l.text") && str_contains($desk, "placeLines(placeRow()).forEach((l) => box.appendChild(el('p', l.warn ? 'callout warn' : 'role', l.text)));")
-        && str_contains($desk, 'setupMessages(placeNotes(setupNotes(plan)))') && str_contains($desk, 'placeNotes(setupNotes(plan)).forEach') && str_contains($desk, 'placeNotes(setupNotes(run))'));
+        && str_contains($desk, 'const pageNotes = (o) => oldServerNotes(placeNotes(setupNotes(o)), setup.plan);') && str_contains($desk, 'setupMessages(pageNotes(plan))')
+        && str_contains($desk, 'pageNotes(plan).forEach') && str_contains($desk, 'pageNotes(run).filter'));
     check('place verdict: only in the setup - no finding of it', !preg_match("/finding\\('place_/", (string) file_get_contents(OFFICE_DIR . '/agent/desks/backup.php')));
 }
 

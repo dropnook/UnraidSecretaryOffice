@@ -4686,17 +4686,20 @@ function oldServerBox() {
   return box;
 }
 /**
- * The same in «Apply the settings?» until a backup ran here: what of the old server's doesn't go offsite any more, what goes
- * on (in the list of changes it has its own row, setupChangeItems()), and a share whose own source would stay empty.
+ * The same in «Apply the settings?» until a backup ran here: what of the old server's doesn't go offsite any more, what
+ * waits for its data, what goes on (in the list of changes it has its own row, setupChangeItems()), and a share whose own source would stay empty.
  */
 function oldApplyLines() {
   const plan = setup.plan;
   if (plan.have_settings && !noRunYet()) return [];
   const all = oldServerSources(plan);
   const goes = all.filter(sourceTakenOver);
-  const stops = all.filter((o) => !sourceTakenOver(o));
+  const rest = all.filter((o) => !sourceTakenOver(o));
+  const stops = rest.filter(oldUnitBack);              // back here and left out: the owner's to see; what isn't back only waits
+  const waits = rest.filter((o) => !oldUnitBack(o));
   return [...(goes.length && !plan.have_settings ? [el('p', '', T('setup.oldbox.goes', { list: oldList(goes) }))] : []),
     ...(stops.length ? [el('p', 'callout warn', T('setup.oldbox.stops', { list: oldList(stops) }))] : []),
+    ...(waits.length ? [el('p', '', T('setup.oldbox.waits', { list: oldList(waits) }))] : []),
     ...(plan.shares || []).filter(ownSourceEmpty).map((sh) => el('p', 'role', T('setup.old.own_empty', { share: sh.name })))];
 }
 /**
