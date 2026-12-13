@@ -87,7 +87,7 @@ CFG=/boot/config/plugins/unraid-secretary-office/unraid-secretary-office.cfg
 CRON=/boot/config/plugins/unraid-secretary-office/unraid-secretary-office.cron
 FLASH_ASIDE=/boot/config/plugins/unraid-secretary-office/scenarios-aside
 LOCK=/tmp/uso-scenarios.lock
-JOBS="^((/usr)?(/bin/)?bash $P/backup/(backup|setup)\.sh|([^ ]*/)?php $P/agent/agent\.php job (restore|restore-drill|embycache|gather|moverelli)( |\$))"
+JOBS="^((/usr)?(/bin/)?bash $P/backup/(backup|setup)\.sh|([^ ]*/)?php $P/agent/agent\.php job (restore|restore-drill|embycache|gather|moverelli|snapshot-bulk)( |\$))"
 
 [[ $(id -u) == 0 ]] || { echo "base: runs as root on the test VM" >&2; exit 2; }
 addrs=$(ip -4 -o addr show | awk '{print $4}' | cut -d/ -f1)

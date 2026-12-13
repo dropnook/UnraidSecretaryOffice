@@ -402,6 +402,7 @@
   "dash.job_percent": "{pct} %",
   "dash.job_drill": "Übung läuft",
   "dash.job_snapshots": "Macht Snapshots",
+  "dash.job_snapshots_delete": "Löscht Snapshots",
   "dash.job_fetch": "Holt {file}",
   "dash.job_give_back": "Gibt zurück: {file}",
   "dash.job_plan": "Rechnet aus, was wohin kommt",

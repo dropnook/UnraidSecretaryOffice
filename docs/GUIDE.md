@@ -348,9 +348,23 @@ List, dry run and real run from her page or on her own schedule. She takes over 
 Every ZFS, btrfs and VM snapshot on the server, in one place.
 
 - Create, rename, hold, and delete with an estimate of the space freed.
+- She knows whose a snapshot is. Her own (her schedules', and those made on her page) she deletes several at once, in
+  the background — you may close the page. Mr. Backupsy's go one at a time, never his newest and never while a backup
+  runs; she doesn't rename or hold them. Other tools' (Sanoid, Syncoid …) and unknown ones go one at a time and keep
+  their names.
 - Before a ZFS rename she unmounts its snapshot mounts. If something still holds one, she says what and leaves the
   name as it is (on Unraid 7.4 a rename then could stop the server).
 - Schedules with a simple retention that only ever clears away her own snapshots.
+- *Covered?* lists every share and says whether her schedules hold it: all of it, partly (datasets or subvolumes inside
+  left out, a disk or pool of it not taken, asleep and never looked at or written to since, or not mounted) or not at all. ✓ only
+  when every place has a snapshot of hers. Where nothing is left you could change (the rest lies on disks without
+  snapshots, say), it goes as far as it can and is no gap.
+  Only her own schedules count. A new schedule offers a good start to pick, and says when the mover takes files
+  away from what it snapshots.
+- A share that is a plain folder on a ZFS pool (no dataset of its own) is in no snapshot of that share. She says so —
+  on the pool's card, in *Covered?* and to the Team Lead — and how Unraid's mover makes it a dataset, where that
+  works; else the whole pool goes into a schedule. Not while one of her schedules takes the pool itself: then the
+  folder is held.
 - Her tour never wakes a disk. *Tour, reading them too* reads sleeping disks as well and says whether they woke.
 - Entries a deleted VM leaves in Unraid's snapshot list go into the storeroom once nothing of them is left on disk.
 - A snapshot ZFS calls «busy»: she says where it hangs. *Free and delete…* unmounts it there and deletes it;

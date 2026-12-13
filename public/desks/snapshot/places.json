@@ -1,5 +1,6 @@
 {
   "keys": [
+    "cover.tile",
     "disk_asleep",
     "docker_layers",
     "held",
@@ -21,6 +22,7 @@
   "texts": [
     "help.asleep",
     "help.backup",
+    "help.cover",
     "help.docker",
     "help.group_text",
     "help.held",

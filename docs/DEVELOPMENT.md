@@ -665,6 +665,65 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   only in the log. `free_mounts` unmounts only automounts (`<something>/.zfs/snapshot/<name>`) — inside a container or process
   `nsenter --mount=/proc/<pid>/ns/mnt umount`, the pid the reader's, the mount looked up again right before
   (`container_gone`; a process that ended is no failure); plain umount, never -f/-l; recorded (`freed`).
+  **«Am I covered?»** (agent/desks/snapshot-cover.php, her state's `cover`): per user share and per place its folder lies
+  on, whether her ENABLED plans hold it. **✓ is a promise:** only when every place is known, mounted, taken by a plan and
+  has a snapshot of hers — a place never looked at (`unseen`) or not mounted now (`away`) keeps the share from it. A ZFS
+  dataset counts by where it is mounted (the mount table), never by its name, and every dataset inside needs a snapshot of
+  its own (`without`: no plan takes it, `waits`: no snapshot yet); btrfs snapshots are whole disks, without the subvolumes
+  inside (`subs`, the device's list from her scan, kept while it sleeps; `subs_unread`: not known), any other file system is
+  «nofs». A place taken by a plan that has made no snapshot there yet is «wait», never «yes». A share is «yes» only when
+  every place is, «part» when a plan takes some of it, else «no» — nothing of hers holds it, a plain folder nobody holds
+  included: the owner's choice, shown grey, never named on the Dashboard. `gap` says what of it the owner can change (part,
+  wait, look); null for one whose rest lies on disks without snapshots (the usual server: ZFS pool, XFS array), in btrfs
+  subvolumes (a VM's folder: her plans can't take those) or maybe on a sleeping disk written to since her look — counted as
+  `far`, never named and no reason against «Tutto a posto»; with nothing open but that last one (`since`) it still counts
+  as held in all three places (Dashboard, greeting, tile) — else every night of the mover would change them; only its row
+  says it. **A plain folder** (a share's folder on ZFS without a dataset) is
+  «yes» only while a plan takes the place's root dataset, else «plain»: `cover.plain` per place — empty for a place whose
+  root a plan takes, so the pool card's ⚠, the Team Lead's hint `plain_folder` (`snapshotCoverFindings()`, from her state
+  file alone) and the Dashboard's line (`officeDashSnapshot()`, state only) all fall silent together. **The look**
+  (`snapshotCoverLook()`: one `is_dir()` per share of shares.ini and place of disks.ini) runs in her scan only, never in the
+  tick and **never on a sleeping place** (it keeps its answer with `looked`): only the tour the person ticked wakes for it,
+  and never a disk that can't have snapshots; a light scan asks again only when there is a share she never asked for there,
+  when a place's mounted datasets or its write counter changed (the mover was there) or after `SNAPSHOT_COVER_EVERY`.
+  **What a kept answer is worth:** it speaks only of the shares asked for (`unasked`: the others, «unseen» there), only of
+  the file system it was given for, and «not there» on a sleeping place holds only while `writes` (numWrites of disks.ini,
+  RAM; 7.4: counts writes, not reads, kept up to date every few seconds, no page open) is the look's, or Unraid's settings
+  keep the share off it (`snapshotCoverMay()`) and its `/boot/config/shares/<name>.cfg` is older than the last scan (what it
+  was in between nobody knows); else the place is in the share's `since`: no ✓ in its row. A counter missing or 0 counts as
+  changed; a place not mounted now is judged the same. A new share that may not write there is trusted only while no share that
+  was there has gone from Unraid's list (renamed). `fresh`: a new share waits for a snapshot later than the look that found it. Every scan starts from what was known before
+  (`snapshotKept()`: memory or the state file, the later) — her schedules and the bulk deletion run in processes of their
+  own. The office's own share and the backup place aren't listed (his). The fix she names (`way`, `snapshotCoverWay()`) is
+  Unraid's mover, the share away from the place and back — proved on 7.4 for a pool and for a ZFS array disk (there
+  ⟦Included disk(s)⟧ must name the ZFS disks first, else Unraid may put the share on an XFS one) — or only the
+  whole place in a schedule: a name ZFS doesn't take, Docker's and libvirt's images, no array or no pool for the other
+  side. `testSnapshotCover*`.
+  **Whose a snapshot is** is ONE table, `snapshotSource()` (agent/desks/snapshot-lanes.php): hers (a living plan's names, or
+  made on her page — her record `data/snapshot/made.json`, ZFS by guid and dataset (a copy sent elsewhere keeps the guid and is not hers), btrfs
+  by path + time) · backup (the engine's names; btrfs only in `<disk>/.btrfs-snap` and his `btrfs_snap_dir`) ·
+  tool (Sanoid, Syncoid, zfs-auto-snapshot) · unknown · partner · vm · docker. Her state carries it (`src` on every snapshot,
+  `newest` on one of Mr. Backupsy's that stays); the page offers by it (an older agent's state: by the names, as before) and
+  **every action asks it again** (`snapshotLaneRefusal()` — a request straight to the agent is refused the same):
+  several at once only her own (`bulk_not_mine`); Mr. Backupsy's one at a time, never while the engine's lock is held
+  (`engine_running`), never his newest — by creation time, as his retention counts — per dataset / btrfs folder while he is
+  hired (`engine_newest`; free only where he isn't hired or settings.ini says so: the share with mode off, a VM's own
+  dataset with that VM off; a dataset his settings don't name as a share, the flash's included, stays), never renamed or held
+  by her (`engine_owns`; a hold she put there before is still released), and she never gives a snapshot one of his names
+  (create, rename: `engine_name`); another tool's and unknown ones one at a time, never renamed (`foreign_tool`). Every
+  such key carries an English `detail` (an older page shows it through `errors.unknown`). **Several at once = a job**
+  (`snapshot.bulk_delete` → atd → `job snapshot-bulk`; at most `SNAPSHOT_BULK_MAX`, one at a time, pieces of
+  `SNAPSHOT_BULK_CHUNK`; ends at once when the array stops or she is let go — her let-go's clearing waits for its lock
+  (`bulk_running`), and during the job her record takes a line only while she is hired; `data/snapshot/bulk.json`, her
+  state's `bulk`, `snapshot.bulk_status` without a scan, `bulk_clear` puts the result away; «interrupted» = the file says
+  running and nobody holds `snapshot-bulk.lock` — looked up with `flockHeld()`, never by taking the lock — or queued for
+  more than `SNAPSHOT_BULK_QUEUED`: a job atd starts later than that deletes nothing; **«Stop»** = `snapshot.bulk_stop` writes the job's id into `data/snapshot/bulk.stop`,
+  the job looks before every piece and ends `stopped` with `why: user`; the .plg's update/remove guard knows
+  `job snapshot-bulk`). The page says how much deleting frees only when it is known (`sizeKnown()`), else no line at all. **Her record says «deleting» before every destroy** and «kept» after one that failed — only for what is still listed
+  (single deletes, her plans' retention, the job): the Night Watchman counts «deleting» like «deleted»
+  (`watchmanSnapRecord()`), so a job killed halfway never makes him report `snap_gone`. A ZFS snapshot's path under `.zfs`
+  is offered nowhere on her page (a look into it mounts it). `testSnapshotLanes`, `testSnapshotBulkJob`,
+  `testWatchmanSnapIntent`, tests/snaplanes.js.
 * **`backup` — Mr. Backupsy.** The engine through its interface only. A real backup asked within the minute of the last is
   queued for the next; a tour, dry run or setup never waits. **Setup:** a level per share/VM/app (off · local · local + partner
   · local + offsite · local + partner + offsite; partner levels only with a pair and a dataset of its own); an app's further
