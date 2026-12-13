@@ -1203,7 +1203,8 @@
     "asleep": false,
     "scanned": 1791551074,
     "error": null,
-    "array": true
+    "array": true,
+    "subs": {}
    }
   ],
   "snapshots": [
@@ -1489,134 +1490,150 @@
    {
     "name": "appdata",
     "state": "no",
+    "gap": null,
     "use": "only",
     "pool": "cache",
     "pool2": "",
     "places": [
      {
+      "kind": "dataset",
+      "ds": "cache/appdata",
+      "inside": 0,
+      "newest": null,
+      "state": "no",
       "place": "cache",
       "fs": "zfs",
-      "kind": "dataset",
-      "state": "no",
-      "plans": [],
-      "newest": null,
-      "inside": 0
+      "plans": []
      }
     ]
    },
    {
     "name": "domains",
     "state": "no",
+    "gap": null,
     "use": "only",
     "pool": "cache",
     "pool2": "",
     "places": [
      {
+      "kind": "dataset",
+      "ds": "cache/domains",
+      "inside": 0,
+      "newest": null,
+      "state": "no",
       "place": "cache",
       "fs": "zfs",
-      "kind": "dataset",
-      "state": "no",
-      "plans": [],
-      "newest": null,
-      "inside": 0
+      "plans": []
      }
     ]
    },
    {
     "name": "media",
     "state": "no",
+    "gap": null,
     "use": "yes",
     "pool": "cache",
     "pool2": "",
     "places": [
      {
+      "kind": "dataset",
+      "ds": "big/media",
+      "inside": 0,
+      "newest": null,
+      "state": "no",
       "place": "big",
       "fs": "zfs",
-      "kind": "dataset",
-      "state": "no",
-      "plans": [],
-      "newest": null,
-      "inside": 0
+      "plans": []
      }
     ]
    },
    {
     "name": "nextcloud",
     "state": "no",
+    "gap": null,
     "use": "yes",
     "pool": "cache",
     "pool2": "big",
     "places": [
      {
+      "kind": "dataset",
+      "ds": "big/nextcloud",
+      "inside": 0,
+      "newest": null,
+      "state": "no",
       "place": "big",
       "fs": "zfs",
-      "kind": "dataset",
-      "state": "no",
-      "plans": [],
-      "newest": null,
-      "inside": 0
+      "plans": []
      },
      {
+      "kind": "dataset",
+      "ds": "cache/nextcloud",
+      "inside": 0,
+      "newest": null,
+      "state": "no",
       "place": "cache",
       "fs": "zfs",
-      "kind": "dataset",
-      "state": "no",
-      "plans": [],
-      "newest": null,
-      "inside": 0
+      "plans": []
      }
     ]
    },
    {
     "name": "photos",
     "state": "no",
+    "gap": null,
     "use": "no",
     "pool": "",
     "pool2": "",
     "places": [
      {
+      "kind": "dataset",
+      "ds": "big/photos",
+      "inside": 0,
+      "newest": null,
+      "state": "no",
       "place": "big",
       "fs": "zfs",
-      "kind": "dataset",
-      "state": "no",
-      "plans": [],
-      "newest": null,
-      "inside": 0
+      "plans": []
      }
     ]
    },
    {
     "name": "scans",
     "state": "no",
+    "gap": null,
     "use": "only",
     "pool": "cache",
     "pool2": "",
     "places": [
      {
-      "place": "cache",
-      "fs": "zfs",
       "kind": "folder",
+      "ds": "cache",
       "state": "plain",
       "plans": [],
-      "newest": null
+      "newest": null,
+      "place": "cache",
+      "fs": "zfs",
+      "way": "mover"
      }
     ]
    },
    {
     "name": "system",
     "state": "no",
+    "gap": null,
     "use": "only",
     "pool": "cache",
     "pool2": "",
     "places": [
      {
+      "kind": "dataset",
+      "ds": "cache/system",
+      "inside": 0,
+      "newest": null,
+      "state": "no",
       "place": "cache",
       "fs": "zfs",
-      "kind": "dataset",
-      "state": "no",
-      "plans": [],
-      "newest": null,
-      "inside": 0
+      "plans": []
      }
     ]
    }
@@ -1627,6 +1644,7 @@
    ]
   },
   "n": 0,
+  "far": 0,
   "of": 7,
   "newest": null
  }

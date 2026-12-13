@@ -621,21 +621,32 @@
     "one": "{have} de {n} recurso compartido está en mis programaciones.",
     "other": "{have} de {n} recursos compartidos están en mis programaciones."
   },
-  "help.cover": "«¿Cubierto?» lista cada recurso compartido y dice si mis programaciones lo toman: ✓ entero, ◐ en parte, ✗ nada. Solo cuentan mis propias programaciones. Un recurso compartido en varios discos o pools es ✓ solo cuando cada uno está tomado. Un disco en reposo conserva lo que vi la última vez.",
+  "bubble.covered_far": {
+    "one": "Con {n} más llego hasta donde se puede: el resto está en discos sin instantáneas.",
+    "other": "Con {n} más llego hasta donde se puede: el resto está en discos sin instantáneas."
+  },
+  "help.cover": "«¿Cubierto?» lista cada recurso compartido y dice si mis programaciones lo guardan: ✓ entero, ◐ en parte, ✗ nada. ✓ solo cuando todo aquello donde está se encuentra en una programación mía y tiene de verdad una instantánea. Solo cuentan mis propias programaciones. Lo que está en reposo conserva lo que vi la última vez.",
   "cover.tile": "¿Cubierto?",
   "cover.sub": "En mis programaciones — una fila por recurso compartido",
   "cover.tile_n": {
     "one": "{have} de {n} recurso compartido",
     "other": "{have} de {n} recursos compartidos"
   },
+  "cover.tile_far": {
+    "one": "{n} más hasta donde se puede",
+    "other": "{n} más hasta donde se puede"
+  },
   "cover.none": "Unraid no lista recursos compartidos ahora mismo.",
+  "cover.paused": "Todas mis programaciones están en pausa: no llegan instantáneas nuevas.",
   "cover.plan": "«{name}»",
   "cover.state.yes": "En mis programaciones",
   "cover.state.part": "Solo en parte en mis programaciones",
+  "cover.state.far": "En mis programaciones hasta donde se puede: el resto está en discos sin instantáneas",
+  "cover.state.wait": "En mis programaciones, a la espera de la primera instantánea",
   "cover.state.no": "En ninguna de mis programaciones",
-  "cover.state.nofs": "En un disco sin instantáneas",
+  "cover.state.nofs": "Donde está no hay instantáneas",
   "cover.state.none": "No se encontró ninguna carpeta",
-  "cover.state.unknown": "No se sabe: su disco está en reposo",
+  "cover.state.unknown": "Aún no se sabe",
   "cover.with_inside": {
     "one": "con el dataset que contiene",
     "other": "con los {n} datasets que contiene"
@@ -648,37 +659,68 @@
     "one": "solo un dataset de dentro ({plans}), no los archivos propios del recurso compartido",
     "other": "solo {n} datasets de dentro ({plans}), no los archivos propios del recurso compartido"
   },
+  "cover.waits": "todavía sin instantánea: {names}",
+  "cover.subs": {
+    "one": "sin el subvolumen que contiene: {names}",
+    "other": "sin {n} subvolúmenes que contiene: {names}"
+  },
+  "cover.sub_self": "{share} es un subvolumen propio: una instantánea de {place} no lo contiene",
+  "cover.subs_unread": "todavía no he mirado si contiene subvolúmenes",
+  "cover.unmounted": "el dataset {name} no está montado ahora",
   "cover.root": "{plans} con todo {place}",
   "cover.plain": "carpeta normal — en ninguna instantánea",
   "cover.nofs": "allí no hay instantáneas",
   "cover.no": "en ninguna de mis programaciones",
   "cover.newest": "la más reciente {when}",
-  "cover.newest_none": "todavía ninguna instantánea",
+  "cover.newest_none": "a la espera de la primera instantánea",
   "cover.at": "{place}: {what}",
   "cover.asleep": "{place} está en reposo · estado del {when}: {what}",
-  "cover.unknown": "Su disco está en reposo y allí todavía no he mirado. La «Ronda» con «Leer también los discos en reposo» mira.",
+  "cover.away": "{place} no está montado ahora",
+  "cover.unseen": {
+    "one": "{places} está en reposo, aún sin mirar",
+    "other": "{places} están en reposo, aún sin mirar"
+  },
+  "cover.unseen_tour": {
+    "one": "En {places} nunca he mirado. La «Ronda» con «Leer también los discos en reposo» mira.",
+    "other": "En {places} nunca he mirado. La «Ronda» con «Leer también los discos en reposo» mira."
+  },
+  "cover.unknown": "Todavía no sé dónde está.",
   "cover.nowhere": "No encontré su carpeta en ningún disco ni pool.",
   "cover.btn.how": "Cómo se hace",
   "cover.btn.view": "Mostrar",
   "cover.btn.plan": "Programación…",
+  "cover.only_share": "recurso {name}",
   "cover.card_plain": {
     "one": "{n} carpeta normal",
     "other": "{n} carpetas normales"
   },
   "cover.card_plain_title": "En {place}, sin dataset propio y en ninguna de mis instantáneas: {names}. «¿Cubierto?» dice cómo se hace.",
-  "cover.gap.asleep": "{plan} dejó fuera {targets} en la última ejecución ({when}) porque el disco estaba en reposo.",
+  "cover.gap.asleep": {
+    "one": "{plan} dejó fuera {targets} en la última ejecución ({when}) porque {places} estaba en reposo.",
+    "other": "{plan} dejó fuera {targets} en la última ejecución ({when}) porque {places} estaban en reposo."
+  },
   "cover.gap.failed": "{plan}: la última ejecución ({when}) falló.",
   "cover.gap.partly": "{plan}: la última ejecución ({when}) salió solo en parte.",
   "cover.how.title": "{share} en {place}: una carpeta normal",
   "cover.how.what": "{share} en {place} es una carpeta normal, no un dataset propio. Mis instantáneas de un recurso compartido no la contienen. Solo una instantánea de todo {place} la contiene.",
   "cover.how.fix": "El mover de Unraid la convierte en un dataset: se lleva el recurso compartido de {place} una vez y lo trae de vuelta.",
+  "cover.how.room_pool": "Antes: el array necesita sitio para todo el recurso compartido. ⟦Move now⟧ mueve cada recurso compartido que tenga algo por mover, no solo {share}.",
+  "cover.how.room_array": "Antes: el mover se lleva {share} de todos los discos del array, no solo de {place}. El pool necesita sitio para todo el recurso compartido. ⟦Move now⟧ mueve cada recurso compartido que tenga algo por mover, no solo {share}.",
+  "cover.how.twice": "{place} ya tiene instantáneas. Conservan la copia antigua: allí {share} ocupa el doble hasta que desaparezcan.",
   "cover.how.s1": "Detén las apps y las VM que usan {share}. El mover deja los archivos abiertos donde están.",
-  "cover.how.s2_pool": "⟦Shares⟧ → {share}: ⟦Secondary storage⟧ «Array», ⟦Mover action⟧ {place} → Array. Inicia el mover (⟦Move now⟧) y espera a que {share} haya desaparecido de {place}.",
-  "cover.how.s3_pool": "Invierte ⟦Mover action⟧: Array → {place}. Inicia el mover otra vez. {share} vuelve como dataset.",
-  "cover.how.s2_array": "⟦Shares⟧ → {share}: ⟦Primary storage⟧ un pool, ⟦Secondary storage⟧ «Array», ⟦Mover action⟧ Array → pool. Inicia el mover (⟦Move now⟧) y espera a que {share} haya desaparecido de {place}.",
-  "cover.how.s3_array": "Invierte ⟦Mover action⟧: pool → Array. Inicia el mover otra vez. {share} vuelve al array — en un disco ZFS como dataset.",
-  "cover.how.s4": "Deja el recurso compartido como estaba y vuelve a iniciar las apps.",
-  "cover.how.note": "Mientras tanto, el otro lado necesita sitio para todo {share}. Un contenedor que monta /mnt/{place}/{share} directamente necesita después un reinicio. Si el array tiene discos ZFS, en uno puede quedar un dataset {share} vacío.",
+  "cover.how.s2_pool": "⟦Shares⟧ → {share}: ⟦Primary storage⟧ {place}, ⟦Secondary storage⟧ «Array», ⟦Mover action⟧ {place} → Array. Luego ⟦Move now⟧. Espera a que el mover haya terminado y {share} haya desaparecido de {place}.",
+  "cover.how.s3_pool": "Invierte ⟦Mover action⟧: Array → {place}. Otra vez ⟦Move now⟧. Espera a que el mover haya terminado y {share} haya desaparecido del array. En {place} ahora es un dataset.",
+  "cover.how.s3_once": "{share} está también en el array y se queda allí. El próximo archivo que vaya a {place} crea el dataset.",
+  "cover.how.s2_array": "⟦Shares⟧ → {share}: ⟦Primary storage⟧ un pool, ⟦Secondary storage⟧ «Array», ⟦Mover action⟧ Array → pool. Luego ⟦Move now⟧. Espera a que el mover haya terminado y {share} haya desaparecido del array.",
+  "cover.how.s3_disks": "⟦Included disk(s)⟧: solo {disks}, con sitio para todo el recurso compartido. Si no, Unraid puede ponerlo en un disco sin instantáneas.",
+  "cover.how.s3_array": "Invierte ⟦Mover action⟧: pool → Array. Otra vez ⟦Move now⟧. Espera a que el mover haya terminado y {share} haya desaparecido del pool. En un disco ZFS ahora es un dataset.",
+  "cover.how.s4": "Deja el recurso compartido como estaba. Solo ahora vuelve a iniciar las apps.",
+  "cover.how.left": "En un disco ZFS del array puede quedar un dataset {share} vacío. El mover ha terminado igualmente. Ponlo también en la programación.",
+  "cover.how.no_name": "ZFS no acepta este nombre para un dataset.",
+  "cover.how.no_system": "En {share} está la imagen de Docker o de libvirt. Siempre está en uso, así que el mover la deja allí.",
+  "cover.how.no_none": "Para que el mover lo convierta en un dataset hacen falta un pool y un array. Aquí falta uno.",
+  "cover.how.no_unmounted": "Ya hay un dataset con ese nombre, pero no está montado.",
+  "cover.how.whole": "Pon todo {place} en una programación.",
   "plan.new_title_share": "Nueva programación — recurso compartido {share}",
   "plan.preset.label": "Un buen comienzo",
   "plan.preset.often": "Cambia a menudo (documentos, appdata): cada hora, 24 guardadas — y a diario, 14 guardadas",
@@ -700,13 +742,19 @@
     "other": "↳ contiene también las carpetas normales del primer nivel: {names}"
   },
   "check.plain_folder": "Carpetas normales en {pool}, en ninguna instantánea de la señora Snapshotini: {folders}",
-  "check.plain_folder_how": "Las instantáneas de un recurso compartido de la señora Snapshotini no contienen una carpeta normal. En «¿Cubierto?» dice cómo el mover de Unraid la convierte en un dataset. O pon el propio {pool} en una de sus programaciones.",
+  "check.plain_folder_how": "Pon el propio {pool} en una de las programaciones de la señora Snapshotini. O convierte la carpeta en un dataset, donde se pueda: en «¿Cubierto?» lo dice para cada recurso compartido.",
   "dash_newest": "Instantánea más reciente: {when}",
   "dash_no_snap": "Todavía ninguna instantánea de una programación",
   "dash_cover": {
     "one": "{have} de {n} recurso compartido en una programación",
     "other": "{have} de {n} recursos compartidos en una programación"
   },
+  "dash_cover_far": {
+    "one": "{have} de {n} recurso compartido en una programación, {far} más hasta donde se puede",
+    "other": "{have} de {n} recursos compartidos en una programación, {far} más hasta donde se puede"
+  },
   "dash_plain": "Carpetas normales en ninguna instantánea: {names}",
-  "dash_part": "Solo en parte en una programación: {names}"
+  "dash_part": "Solo en parte en una programación: {names}",
+  "dash_paused": "Todas las programaciones están en pausa",
+  "dash_wait": "A la espera de la primera instantánea: {names}"
 }

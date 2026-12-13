@@ -1485,6 +1485,52 @@
      "by": "plan",
      "plan": "fotos"
     }
+   },
+   {
+    "id": "zfs:cache/appdata/jellyfin@uso-plan-app-20261009-0444",
+    "fs": "zfs",
+    "pool": "cache",
+    "vol": "zfs:cache/appdata/jellyfin",
+    "ds": "cache/appdata/jellyfin",
+    "name": "uso-plan-app-20261009-0444",
+    "t": 1791521074,
+    "used": 349525,
+    "refer": 17476266,
+    "written": 1398101,
+    "holds": [],
+    "clones": [],
+    "guid": "63357",
+    "path": "/mnt/cache/appdata/jellyfin/.zfs/snapshot/uso-plan-app-20261009-0444",
+    "docker": false,
+    "mounts": [],
+    "src": {
+     "lane": "hers",
+     "by": "plan",
+     "plan": "app"
+    }
+   },
+   {
+    "id": "zfs:cache/appdata/paperless@uso-plan-app-20261009-0444",
+    "fs": "zfs",
+    "pool": "cache",
+    "vol": "zfs:cache/appdata/paperless",
+    "ds": "cache/appdata/paperless",
+    "name": "uso-plan-app-20261009-0444",
+    "t": 1791521074,
+    "used": 349525,
+    "refer": 17476266,
+    "written": 1398101,
+    "holds": [],
+    "clones": [],
+    "guid": "71276",
+    "path": "/mnt/cache/appdata/paperless/.zfs/snapshot/uso-plan-app-20261009-0444",
+    "docker": false,
+    "mounts": [],
+    "src": {
+     "lane": "hers",
+     "by": "plan",
+     "plan": "app"
+    }
    }
   ],
   "docker_parent": null,
@@ -1501,7 +1547,8 @@
     "asleep": false,
     "scanned": 1791551074,
     "error": null,
-    "array": true
+    "array": true,
+    "subs": {}
    }
   ],
   "snapshots": [
@@ -1895,7 +1942,8 @@
     "asleep": true,
     "looked": 1791529474,
     "shares": [
-     "Archiv"
+     "Archiv",
+     "Dokumente"
     ]
    },
    "daten": {
@@ -1928,35 +1976,38 @@
    {
     "name": "appdata",
     "state": "yes",
+    "gap": null,
     "use": "only",
     "pool": "cache",
     "pool2": "",
     "places": [
      {
-      "place": "cache",
-      "fs": "zfs",
       "kind": "dataset",
+      "ds": "cache/appdata",
+      "inside": 3,
+      "newest": 1791521074,
       "state": "yes",
       "plans": [
        "app"
       ],
-      "newest": 1791521074,
-      "inside": 3
+      "place": "cache",
+      "fs": "zfs"
      }
     ]
    },
    {
     "name": "Archiv",
     "state": "nofs",
+    "gap": null,
     "use": "no",
     "pool": "",
     "pool2": "",
     "places": [
      {
+      "state": "nofs",
       "place": "disk3",
       "fs": "xfs",
       "kind": "disk",
-      "state": "nofs",
       "plans": [],
       "newest": null,
       "asleep": true,
@@ -1966,186 +2017,217 @@
    },
    {
     "name": "Dokumente",
-    "state": "yes",
+    "state": "part",
+    "gap": null,
     "use": "prefer",
     "pool": "cache",
     "pool2": "daten",
     "places": [
      {
-      "place": "daten",
-      "fs": "zfs",
-      "kind": "dataset",
-      "state": "yes",
-      "plans": [
-       "dok"
-      ],
-      "newest": 1791548974,
-      "inside": 0
+      "state": "nofs",
+      "place": "disk3",
+      "fs": "xfs",
+      "kind": "disk",
+      "plans": [],
+      "newest": null,
+      "asleep": true,
+      "looked": 1791529474
      },
      {
-      "place": "cache",
-      "fs": "zfs",
       "kind": "dataset",
+      "ds": "daten/Dokumente",
+      "inside": 0,
+      "newest": 1791548974,
       "state": "yes",
       "plans": [
        "dok"
       ],
+      "place": "daten",
+      "fs": "zfs"
+     },
+     {
+      "kind": "dataset",
+      "ds": "cache/Dokumente",
+      "inside": 0,
       "newest": 1791548974,
-      "inside": 0
+      "state": "yes",
+      "plans": [
+       "dok"
+      ],
+      "place": "cache",
+      "fs": "zfs"
      }
     ]
    },
    {
     "name": "domains",
     "state": "part",
+    "gap": "part",
     "use": "only",
     "pool": "cache",
     "pool2": "",
     "places": [
      {
-      "place": "cache",
-      "fs": "zfs",
       "kind": "dataset",
+      "ds": "cache/domains",
+      "inside": 2,
+      "newest": 1791523074,
       "state": "part",
       "plans": [
        "vms"
       ],
-      "newest": 1791523074,
-      "inside": 2,
       "without": [
        "Windows-Spiele",
        "HomeAssistant"
       ],
-      "without_n": 2
+      "without_n": 2,
+      "place": "cache",
+      "fs": "zfs"
      }
     ]
    },
    {
     "name": "Familienfotos",
     "state": "part",
+    "gap": "part",
     "use": "yes",
     "pool": "cache",
     "pool2": "daten",
     "places": [
      {
-      "place": "daten",
-      "fs": "zfs",
       "kind": "dataset",
+      "ds": "daten/Familienfotos",
+      "inside": 0,
+      "newest": 1791525074,
       "state": "yes",
       "plans": [
        "fotos"
       ],
-      "newest": 1791525074,
-      "inside": 0
+      "place": "daten",
+      "fs": "zfs"
      },
      {
-      "place": "cache",
-      "fs": "zfs",
       "kind": "folder",
+      "ds": "cache",
       "state": "plain",
       "plans": [],
-      "newest": null
+      "newest": null,
+      "place": "cache",
+      "fs": "zfs",
+      "way": "mover"
      }
     ]
    },
    {
     "name": "Familienvideos",
     "state": "no",
+    "gap": null,
     "use": "yes",
     "pool": "daten",
     "pool2": "",
     "places": [
      {
+      "kind": "dataset",
+      "ds": "daten/Familienvideos",
+      "inside": 0,
+      "newest": null,
+      "state": "no",
       "place": "daten",
       "fs": "zfs",
-      "kind": "dataset",
-      "state": "no",
-      "plans": [],
-      "newest": null,
-      "inside": 0
+      "plans": []
      }
     ]
    },
    {
     "name": "Hoerbuecher",
     "state": "part",
+    "gap": "wait",
     "use": "no",
     "pool": "",
     "pool2": "",
     "places": [
      {
-      "place": "disk1",
-      "fs": "btrfs",
-      "kind": "disk",
-      "state": "wait",
-      "plans": [
-       "array"
-      ],
-      "newest": null
-     },
-     {
-      "place": "disk2",
-      "fs": "zfs",
-      "kind": "dataset",
-      "state": "wait",
+      "ds": "/mnt/disk1",
       "plans": [
        "array"
       ],
       "newest": null,
-      "inside": 0
+      "state": "wait",
+      "place": "disk1",
+      "fs": "btrfs",
+      "kind": "disk"
+     },
+     {
+      "kind": "dataset",
+      "ds": "disk2/Hoerbuecher",
+      "inside": 0,
+      "newest": null,
+      "state": "wait",
+      "plans": [
+       "array"
+      ],
+      "place": "disk2",
+      "fs": "zfs"
      }
     ]
    },
    {
     "name": "Schule",
     "state": "no",
+    "gap": null,
     "use": "no",
     "pool": "",
     "pool2": "",
     "places": [
      {
-      "place": "disk2",
-      "fs": "zfs",
       "kind": "folder",
+      "ds": "disk2",
       "state": "plain",
       "plans": [],
-      "newest": null
+      "newest": null,
+      "place": "disk2",
+      "fs": "zfs",
+      "way": "mover"
      }
     ]
    },
    {
     "name": "syslog",
     "state": "no",
+    "gap": null,
     "use": "only",
     "pool": "daten",
     "pool2": "",
     "places": [
      {
+      "kind": "dataset",
+      "ds": "daten/syslog",
+      "inside": 0,
+      "newest": null,
+      "state": "no",
       "place": "daten",
       "fs": "zfs",
-      "kind": "dataset",
-      "state": "no",
-      "plans": [],
-      "newest": null,
-      "inside": 0
+      "plans": []
      }
     ]
    },
    {
     "name": "system",
     "state": "no",
+    "gap": null,
     "use": "only",
     "pool": "cache",
     "pool2": "",
     "places": [
      {
+      "kind": "dataset",
+      "ds": "cache/system",
+      "inside": 0,
+      "newest": null,
+      "state": "no",
       "place": "cache",
       "fs": "zfs",
-      "kind": "dataset",
-      "state": "no",
-      "plans": [],
-      "newest": null,
-      "inside": 0
+      "plans": []
      }
     ]
    }
@@ -2158,7 +2240,8 @@
     "Schule"
    ]
   },
-  "n": 2,
+  "n": 1,
+  "far": 1,
   "of": 10,
   "newest": 1791548974
  }

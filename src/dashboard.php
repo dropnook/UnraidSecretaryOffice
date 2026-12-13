@@ -430,7 +430,7 @@ function officeDashRows(string $lang, ?array $jobs = null): string
     if ($snap) {
         $out .= $row('snapshot/covered', officeDashAsset('desks/snapshot/avatar.svg'), officeDashT($s, 'snapshot.name'),
             $snap[0] !== null ? officeDashT($s, 'snapshot.dash_newest', ['when' => officeDashWhen($s, $snap[0], $lang)]) : officeDashT($s, 'snapshot.dash_no_snap'),
-            'green', officeDashT($s, $snap[1][0], $snap[1][1]));
+            $snap[2], officeDashT($s, $snap[1][0], $snap[1][1]));
     }
 
     // the others at work right now: Ms. Snapshotini's plans, Jack Streamer's runs, Ms. Moverelli's run or the night run
@@ -456,12 +456,14 @@ function officeDashRows(string $lang, ?array $jobs = null): string
 
 /**
  * Ms. Snapshotini's line: [when her schedules' newest snapshot was made (null: none yet), the text of the shares they
- * take as [key, params]] — the plain folders nobody holds first, then the shares only partly in a schedule, else
- * «9 of 11 shares in a schedule». A share simply in no schedule is never named: that is the owner's choice (media
- * shares would stand there for good). From her state as she wrote it (its `cover` and `plans`), nothing asked; null:
- * no schedule yet, or a state without `cover` (an older agent's).
+ * take as [key, params], the tone] — all schedules paused first, then the plain folders nobody holds, the shares only
+ * partly in a schedule, those waiting for their first snapshot, else «9 of 11 shares in a schedule». Only what the
+ * owner can change is named (each share's `gap`, agent/desks/snapshot-cover.php): a share simply in no schedule is the
+ * owner's choice, and one whose rest lies on a disk without snapshots is held as far as it goes (counted as such).
+ * From her state as she wrote it (its `cover` and `plans`), nothing asked; null: no schedule yet, or a state without
+ * `cover` (an older agent's).
  *
- * @return array{0: ?int, 1: array{0: string, 1: array<string, mixed>}}|null
+ * @return array{0: ?int, 1: array{0: string, 1: array<string, mixed>}, 2: string}|null
  */
 function officeDashSnapshot(?array $state): ?array
 {
@@ -470,8 +472,8 @@ function officeDashSnapshot(?array $state): ?array
     if ($cover === null || !is_array($plans) || !$plans || !is_array($cover['shares'] ?? null) || !$cover['shares']) {
         return null;
     }
-    $yes = $all = 0;
-    $part = [];
+    $yes = $all = $far = 0;
+    $part = $wait = [];
     foreach ($cover['shares'] as $share) {
         if (!is_array($share) || !is_string($share['name'] ?? null)) {
             continue;
@@ -480,7 +482,14 @@ function officeDashSnapshot(?array $state): ?array
         if (($share['state'] ?? '') === 'yes') {
             $yes++;
         } elseif (($share['state'] ?? '') === 'part') {
-            $part[] = $share['name'];
+            $gap = array_key_exists('gap', $share) ? $share['gap'] : 'part';
+            if ($gap === 'part') {
+                $part[] = $share['name'];
+            } elseif ($gap === 'wait') {
+                $wait[] = $share['name'];
+            } elseif ($gap === null) {
+                $far++;
+            }
         }
     }
     $plain = [];
@@ -492,11 +501,16 @@ function officeDashSnapshot(?array $state): ?array
         }
     }
     $names = static fn (array $list): string => implode(', ', array_slice($list, 0, 3)) . (count($list) > 3 ? ' …' : '');
-    return [
-        is_int($cover['newest'] ?? null) && $cover['newest'] > 0 ? $cover['newest'] : null,
-        $plain ? ['snapshot.dash_plain', ['names' => $names($plain)]]
-            : ($part ? ['snapshot.dash_part', ['names' => $names($part)]] : ['snapshot.dash_cover', ['have' => $yes, 'n' => $all]]),
-    ];
+    $paused = !array_filter($plans, static fn ($p): bool => !is_array($p) || ($p['enabled'] ?? true) !== false);
+    $line = match (true) {
+        $paused     => ['snapshot.dash_paused', []],
+        (bool) $plain => ['snapshot.dash_plain', ['names' => $names($plain)]],
+        (bool) $part  => ['snapshot.dash_part', ['names' => $names($part)]],
+        (bool) $wait  => ['snapshot.dash_wait', ['names' => $names($wait)]],
+        $far > 0    => ['snapshot.dash_cover_far', ['have' => $yes, 'n' => $all, 'far' => $far]],
+        default     => ['snapshot.dash_cover', ['have' => $yes, 'n' => $all]],
+    };
+    return [is_int($cover['newest'] ?? null) && $cover['newest'] > 0 ? $cover['newest'] : null, $line, $paused ? 'orange' : 'green'];
 }
 
 /** The whole tile for Unraid's Dashboard ($mytiles in SecretaryOfficeDashboard.page) */

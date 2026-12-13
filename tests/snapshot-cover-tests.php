@@ -8,7 +8,7 @@ declare(strict_types=1);
  */
 
 // every other test's scans: no shares to look for, nothing of the server asked (her own tests set their stand-ins)
-$GLOBALS['snapshotCoverHost'] ??= ['shares_ini' => '/nonexistent/shares.ini', 'skip' => []];
+$GLOBALS['snapshotCoverHost'] ??= ['shares_ini' => '/nonexistent/shares.ini', 'skip' => [], 'mounts' => [], 'images' => ['system']];
 
 /** A state as her scan hands it to the rules: pool tank, the ZFS array disk disk2, the btrfs disk disk1 */
 function snapCoverState(array $plans, array $snaps = [], array $moreVols = []): array
@@ -17,7 +17,7 @@ function snapCoverState(array $plans, array $snaps = [], array $moreVols = []): 
     return [
         'zfs' => ['volumes' => array_merge([$vol('tank'), $vol('tank/photos'), $vol('tank/films'), $vol('tank/appdata'), $vol('tank/appdata/db'), $vol('tank/appdata/web'),
             $vol('disk2'), $vol('disk2/films')], array_map($vol, $moreVols)), 'snapshots' => $snaps],
-        'btrfs' => ['devices' => [['name' => 'disk1', 'mount' => '/mnt/disk1', 'asleep' => false]], 'snapshots' => []],
+        'btrfs' => ['devices' => [['name' => 'disk1', 'mount' => '/mnt/disk1', 'asleep' => false, 'subs' => []]], 'snapshots' => []],
         'plans' => ['plans' => $plans],
     ];
 }
@@ -174,8 +174,9 @@ function testSnapshotCoverLook(): void
         'cache' => ['name' => 'cache', 'type' => 'Cache', 'fsType' => 'zfs', 'fsStatus' => 'Mounted'], 'cache2' => ['name' => 'cache2', 'type' => 'Cache'],
         'flash' => ['name' => 'flash', 'type' => 'Flash', 'fsType' => 'vfat', 'fsStatus' => 'Mounted']];
     $places = snapshotCoverPlaces($ini);
-    same('look: the places — array disks and pools with a mounted file system; no parity, no flash, no second device of a pool, nothing unmountable',
-        ['disk1' => ['fs' => 'xfs', 'array' => true], 'disk2' => ['fs' => 'zfs', 'array' => true], 'disk3' => ['fs' => 'btrfs', 'array' => true], 'cache' => ['fs' => 'zfs', 'array' => false]], $places);
+    same('look: the places — array disks and pools with a mounted file system; no parity, no flash, no second device of a pool; a listed one that isn\'t mounted is «away»',
+        ['disk1' => ['fs' => 'xfs', 'array' => true], 'disk2' => ['fs' => 'zfs', 'array' => true], 'disk3' => ['fs' => 'btrfs', 'array' => true],
+            'disk4' => ['fs' => 'xfs', 'array' => true, 'away' => true], 'cache' => ['fs' => 'zfs', 'array' => false]], $places);
 
     $before = $GLOBALS['snapshotCoverHost'] ?? null;
     $asked = [];
@@ -216,7 +217,7 @@ function testSnapshotCoverLook(): void
             [$l['disk3']['shares'], $l['disk3']['looked'], $l['disk3']['asleep'], count(array_filter($asked, fn ($p) => str_starts_with($p, '/mnt/disk3/')))]);
 
         // a light scan (the page's refresh)
-        $fresh = ['names' => $names, 'places' => array_map(fn ($p) => ['looked' => 1700000000, 'shares' => $p['shares']], $l)];
+        $fresh = ['names' => $names, 'places' => array_map(fn ($p) => array_intersect_key(['looked' => 1700000000] + $p, ['looked' => 1, 'shares' => 1, 'sets' => 1]), $l)];
         $asked = [];
         $l2 = snapshotCoverLook($places, $names, $fresh, $sleeping, false, false, 1700000000 + SNAPSHOT_COVER_EVERY - 1);
         same('look: a light scan with a fresh answer asks nothing and keeps it', [[], ['notes', 'photos'], 1700000000], [$asked, $l2['cache']['shares'], $l2['cache']['looked']]);
@@ -229,6 +230,38 @@ function testSnapshotCoverLook(): void
         snapshotCoverLook($places, $names, $fresh, $sleeping, false, false, 1699990000);
         same('look: … and an answer from a later time (the clock set back)', 9, count($asked));
 
+        // a disk that can't have snapshots is never woken for this, not by the tick either
+        $asked = [];
+        $xfs = snapshotCoverLook($places, $names, $old, ['disk1' => true] + $sleeping, true, true, 1700000000);
+        same('look 5: «wake» never asks a sleeping xfs disk', [[], true, null], [array_values(array_filter($asked, fn ($p) => str_starts_with($p, '/mnt/disk1/'))), $xfs['disk1']['asleep'], $xfs['disk1']['looked']]);
+        // … and only the tour the person ticked wakes the others
+        $asked = [];
+        snapshotCoverLook($places, $names, $old, $sleeping, false, true, 1700000000);
+        same('look 4: waking without the person\'s full tour (a plan, «wake and hold») asks no sleeping disk', [], array_values(array_filter($asked, fn ($p) => str_starts_with($p, '/mnt/disk3/'))));
+        // a place that isn't mounted now: kept as she last saw it, never asked; gone from Unraid's list: gone here
+        $asked = [];
+        $was = ['names' => $names, 'places' => ['disk4' => ['fs' => 'zfs', 'looked' => 1699000000, 'shares' => ['films']], 'disk7' => ['looked' => 1699000000, 'shares' => ['films']]]];
+        $l3 = snapshotCoverLook(['disk4' => ['fs' => '', 'array' => true, 'away' => true]] + $places, $names, $was, $sleeping, true, true, 1700000000);
+        same('look 3: not mounted now — its last answer and file system kept, never asked; one Unraid no longer lists goes', [true, 'zfs', 1699000000, ['films'], [], false],
+            [$l3['disk4']['away'] ?? null, $l3['disk4']['fs'], $l3['disk4']['looked'], $l3['disk4']['shares'], array_values(array_filter($asked, fn ($p) => str_starts_with($p, '/mnt/disk4/'))), isset($l3['disk7'])]);
+        $asked = [];
+        snapshotCoverLook(['cache' => $places['cache']], $names, ['names' => $names, 'places' => ['cache' => ['away' => true] + $fresh['places']['cache']]], $sleeping, false, false, 1700000001);
+        same('look 3: … back again: asked at once, in a light scan too', 3, count($asked));
+        same('look 3: an empty slot is no place; a missing or unmountable disk is one, away; a pool\'s further device isn\'t',
+            ['disk6' => ['fs' => '', 'array' => true, 'away' => true], 'fast' => ['fs' => 'zfs', 'array' => false, 'away' => true]],
+            snapshotCoverPlaces(['disk5' => ['name' => 'disk5', 'type' => 'Data', 'status' => 'DISK_NP', 'fsStatus' => '-'], 'disk6' => ['name' => 'disk6', 'type' => 'Data', 'status' => 'DISK_NP_MISSING', 'fsType' => 'auto', 'fsStatus' => '-'],
+                'fast' => ['name' => 'fast', 'type' => 'Cache', 'status' => 'DISK_OK', 'fsType' => 'zfs', 'fsStatus' => 'Unmountable: wrong or no file system'], 'fast2' => ['name' => 'fast2', 'type' => 'Cache', 'status' => 'DISK_OK']]));
+        // the mover was there: the datasets of a place changed
+        $asked = [];
+        $m1 = ['/mnt/cache' => 'cache', '/mnt/cache/photos' => 'cache/photos'];
+        $first = snapshotCoverLook($places, $names, null, $sleeping, true, false, 1700000000, $m1);
+        $asked = [];
+        $kept = ['names' => $names, 'places' => $first];
+        snapshotCoverLook($places, $names, $kept, $sleeping, false, false, 1700000001, $m1);
+        $quiet = count($asked);
+        snapshotCoverLook($places, $names, $kept, $sleeping, false, false, 1700000001, ['/mnt/cache' => 'cache', '/mnt/cache/notes' => 'cache/notes']);
+        same('look 12: a light scan looks again where the datasets changed — that place only', [0, 3, 0], [$quiet, count($asked), count(array_filter($asked, fn ($p) => !str_starts_with($p, '/mnt/cache/')))]);
+
         // the shares as Unraid lists them
         $tmp = hardeningTmp('snap-cover-ini');
         file_put_contents("$tmp/shares.ini", "[\"films\"]\nname=\"films\"\nuseCache=\"yes\"\ncachePool=\"cache\"\ncachePool2=\"\"\n[\"Zeta\"]\nuseCache=\"only\"\ncachePool=\"cache\"\n[\"appdata\"]\nuseCache=\"prefer\"\ncachePool=\"cache\"\ncachePool2=\"slow\"\n");
@@ -239,6 +272,147 @@ function testSnapshotCoverLook(): void
         hardeningRm($tmp);
     } finally {
         $GLOBALS['snapshotCoverHost'] = $before;
+    }
+}
+
+/**
+ * «✓ is a promise» (the review of round 1, 2026-12-13): nothing unknown, unmounted, held only in part or without a snapshot
+ * of its own is ever ✓ — and what the owner can change is told apart from what nobody can.
+ */
+function testSnapshotCoverPromise(): void
+{
+    $plan = fn (string $id, array $targets, bool $recursive = false): array => ['id' => $id, 'label' => $id, 'targets' => $targets, 'recursive' => $recursive, 'enabled' => true];
+    $snap = fn (string $ds, int $t = 1700000000, string $plan = 'p'): array => ['id' => "x:$ds@$t", 'fs' => $ds[0] === '/' ? 'btrfs' : 'zfs', 'ds' => $ds, 'name' => "x$t", 't' => $t, 'src' => ['lane' => 'hers', 'by' => 'plan', 'plan' => $plan]];
+    $place = fn (string $fs, array $shares, array $x = []): array => $x + ['fs' => $fs, 'array' => false, 'asleep' => false, 'looked' => 1700000000, 'shares' => $shares];
+    $never = ['asleep' => true, 'looked' => null, 'array' => true];
+    $ini = fn (string $use = 'no'): array => ['use' => $use, 'pool' => '', 'pool2' => ''];
+    $one = function (array $plans, array $snaps, array $look, string $name = 'photos', ?array $mounts = null, ?callable $state = null, string $use = 'no') use ($ini): array {
+        $s = snapCoverState($plans, $snaps);
+        $c = snapshotCover($state ? $state($s) : $s, $look, [$name => $ini($use)], [], 1700000100, $mounts);
+        return $c['shares'][0] + ['n' => $c['n'], 'far' => $c['far']];
+    };
+    $brief = fn (array $r): array => [$r['state'], $r['gap'], $r['n']];
+    $held = [[$plan('p', ['zfs:tank/photos'])], [$snap('tank/photos')]];
+    $tank = ['tank' => $place('zfs', ['photos'])];
+    same('promise: everything known and held — ✓', ['yes', null, 1], $brief($one(...$held, look: $tank)));
+
+    // ---- 2: a place never looked at
+    $r = $one(...$held, look: $tank + ['disk1' => $place('btrfs', [], $never)]);
+    same('promise 2: a sleeping disk she never looked at keeps the share from ✓ — the tour helps', ['part', 'look', 0, ['disk1']], [...$brief($r), $r['unseen'] ?? null]);
+    $r = $one(...$held, look: $tank + ['disk3' => $place('xfs', [], $never)]);
+    same('promise 2: … one without snapshots too, but the owner can change nothing: no gap', ['part', null, 0, ['disk3'], 1], [...$brief($r), $r['unseen'] ?? null, $r['far']]);
+    same('promise 2: … in no schedule at all it stays «no», no gap', ['no', null, 0], $brief($one([], [], $tank + ['disk1' => $place('btrfs', [], $never)])));
+
+    // ---- 3: a place that isn't mounted now
+    $r = $one(...$held, look: $tank + ['disk2' => $place('zfs', ['photos'], ['away' => true, 'array' => true])]);
+    same('promise 3: the share lies on a disk that isn\'t mounted now — no ✓, the place named', ['part', 'look', 0, 'away'], [...$brief($r), $r['places'][1]['state'] ?? null]);
+    $r = $one(...$held, look: $tank + ['disk2' => $place('', [], ['away' => true, 'looked' => null, 'array' => true])]);
+    same('promise 3: … a disk away she never looked at', ['part', 'look', 0, ['disk2']], [...$brief($r), $r['unseen'] ?? null]);
+    same('promise 3: … away, but looked at and without the share: ✓ stays', ['yes', null, 1], $brief($one(...$held, look: $tank + ['disk2' => $place('zfs', ['films'], ['away' => true])])));
+    same('promise 3: the share only on a disk that is away — not known', 'unknown', $one(...$held, look: ['disk2' => $place('zfs', ['photos'], ['away' => true])])['state']);
+
+    // ---- the usual server: a ZFS pool held, the rest on xfs
+    $r = $one(...$held, look: $tank + ['disk3' => $place('xfs', ['photos'], ['array' => true])]);
+    same('promise: the rest on an xfs disk — ◐, as far as it goes, no gap of the owner\'s', ['part', null, 0, 1], [...$brief($r), $r['far']]);
+    $r = $one(...$held, look: $tank + ['disk2' => $place('zfs', ['photos'], ['array' => true]), 'disk3' => $place('xfs', ['photos'], ['array' => true])]);
+    same('promise: … with a ZFS disk beside it that no plan takes it is one', ['part', 'part', 0], $brief($r));
+    same('promise: a plan that hasn\'t run yet — «wait», not «part»', ['part', 'wait', 0], $brief($one($held[0], [], $tank)));
+
+    // ---- 8: a subvolume inside a btrfs share
+    $disk = ['disk1' => $place('btrfs', ['films'], ['array' => true])];
+    $subs = fn (mixed $v): callable => function (array $s) use ($v): array {
+        $s['btrfs']['devices'][0]['subs'] = $v;
+        return $s;
+    };
+    $b = fn (mixed $v): array => $one([$plan('p', ['btrfs:/mnt/disk1'])], [$snap('/mnt/disk1')], $disk, 'films', null, $subs($v));
+    same('promise 8: btrfs without subvolumes inside — ✓', ['yes', null, 1], $brief($b(['other' => ['n' => 1, 'names' => ['x']]])));
+    $r = $b(['films' => ['n' => 2, 'names' => ['a', 'b c']]]);
+    same('promise 8: subvolumes inside — ◐, named', ['part', 'part', 0, ['a', 'b c'], 2], [...$brief($r), $r['places'][0]['subs'] ?? null, $r['places'][0]['subs_n'] ?? null]);
+    $r = $b(['films' => ['n' => 1, 'names' => ['']]]);
+    same('promise 8: the share is a subvolume itself — in none of her snapshots', ['no', true, 0], [$r['state'], $r['places'][0]['whole_sub'] ?? null, $r['n']]);
+    $r = $b(null);
+    same('promise 8: not known whether there are any (an older state, never read) — no ✓', ['part', 'look', 0, true], [...$brief($r), $r['places'][0]['subs_unread'] ?? null]);
+    $all = "ID 256 gen 9 top level 5 path films/a\nID 257 gen 9 top level 256 path films/a/deep\nID 258 gen 9 top level 5 path films/b c\nID 259 gen 9 top level 5 path .btrfs-snap/20261201-0300\n"
+        . "ID 260 gen 9 top level 5 path vms/copy\nID 261 gen 9 top level 5 path system/docker/btrfs/subvolumes/" . str_repeat('a', 64) . "\nID 262 gen 9 top level 5 path whole\nID 263 gen 9 top level 262 path whole/in\n"
+        . "ID 264 gen 9 top level 5 path appdata/.UnraidSecretaryOffice-trash/20261207-old\nID 265 gen 9 top level 5 path domains/Debian.aside-20261207-120000\nID 266 gen 9 top level 5 path domains/Debian\n";
+    same('promise 8: from btrfs\' list — the uppermost per top folder; no snapshots, no Docker layers, nothing the office put away; '
+        . "'' = the folder itself", ['domains' => ['n' => 1, 'names' => ['Debian']], 'films' => ['n' => 2, 'names' => ['a', 'b c']], 'whole' => ['n' => 1, 'names' => ['']]],
+        snapshotBtrfsSubs($all, "ID 259 gen 9 top level 5 path .btrfs-snap/20261201-0300\nID 260 gen 9 top level 5 path vms/copy\n"));
+    same('promise 8: … no subvolume at all: known to have none', [], snapshotBtrfsSubs('', ''));
+
+    // ---- 9, 10: the datasets inside need a snapshot each, and the newest is theirs too
+    $app = ['tank' => $place('zfs', ['appdata'])];
+    $rec = [$plan('p', ['zfs:tank/appdata'], true)];
+    same('promise 9: every dataset inside with its own snapshot — ✓, the newest of them all', ['yes', null, 1, 1700000090],
+        [...$brief($r = $one($rec, [$snap('tank/appdata'), $snap('tank/appdata/db', 1700000090), $snap('tank/appdata/web')], $app, 'appdata')), $r['places'][0]['newest']]);
+    $r = $one($rec, [$snap('tank/appdata'), $snap('tank/appdata/db')], $app, 'appdata');
+    same('promise 9: one inside still without — ◐, named', ['part', 'part', 0, ['web'], 1], [...$brief($r), $r['places'][0]['waits'] ?? null, $r['places'][0]['waits_n'] ?? null]);
+    $r = $one($rec, [$snap('tank/appdata/db', 1700000090), $snap('tank/appdata/web')], $app, 'appdata');
+    same('promise 9: … the share\'s own files without — named by the share, the newest still said', ['part', ['appdata'], 1700000090], [$r['state'], $r['places'][0]['waits'] ?? null, $r['places'][0]['newest']]);
+    same('promise 9: none at all yet — waits', ['part', 'wait', 0], $brief($one($rec, [], $app, 'appdata')));
+    $r = $one([$plan('p', ['zfs:tank/appdata/db'])], [$snap('tank/appdata/db', 1700000090)], $app, 'appdata');
+    same('promise 10: only a dataset inside taken — its newest is said', [1, 1700000090], [$r['places'][0]['only'] ?? null, $r['places'][0]['newest']]);
+
+    // ---- 13: where a dataset is mounted, not what it is called
+    $else = fn (string $ds, string $at): callable => function (array $s) use ($ds, $at): array {
+        $s['zfs']['volumes'][] = ['id' => "zfs:$ds", 'fs' => 'zfs', 'pool' => 'tank', 'name' => $ds, 'type' => 'filesystem', 'mount' => $at];
+        return $s;
+    };
+    $root = ['/mnt/tank' => 'tank'];
+    $r = $one([$plan('p', ['zfs:tank/data/pics'])], [$snap('tank/data/pics')], ['tank' => $place('zfs', ['pics'])], 'pics', $root + ['/mnt/tank/pics' => 'tank/data/pics'], $else('tank/data/pics', '/mnt/tank/pics'));
+    same('promise 13: a dataset with another name mounted as the share — it is the share\'s', ['yes', 'dataset', 'tank/data/pics'], [$r['state'], $r['places'][0]['kind'], $r['places'][0]['ds'] ?? null]);
+    $r = $one(...$held, look: $tank, mounts: $root);
+    same('promise 13: the share\'s dataset isn\'t mounted: the folder there is in no snapshot of it — plain, no mover', ['no', 'plain', 'tank/photos', 'unmounted'],
+        [$r['state'], $r['places'][0]['state'], $r['places'][0]['unmounted'] ?? null, $r['places'][0]['way'] ?? null]);
+    $r = $one([$plan('p', ['zfs:tank'])], [$snap('tank')], $tank, mounts: $root);
+    same('promise 13: … nor ✓ while a plan takes the whole pool: what is in the dataset nobody sees', ['part', 0], [$r['state'], $r['n']]);
+    $r = $one($rec, [$snap('tank/appdata'), $snap('tank/appdata/db'), $snap('tank/appdata/web')], $app, 'appdata', $root + ['/mnt/tank/appdata' => 'tank/appdata', '/mnt/tank/appdata/x' => 'tank/films']);
+    same('promise 13: a dataset from elsewhere mounted inside the share counts as inside', ['part', ['x']], [$r['state'], $r['places'][0]['without'] ?? null]);
+    same('promise 13: the mount table — ZFS under /mnt only, the last one on a path, no snapshot\'s automount', ['/mnt/tank' => 'tank', '/mnt/tank/b' => 'tank/b2'],
+        snapshotCoverMounts([['mount' => '/', 'fs' => 'zfs', 'source' => 'boot/root'], ['mount' => '/mnt/tank', 'fs' => 'zfs', 'source' => 'tank'], ['mount' => '/mnt/tank/b', 'fs' => 'zfs', 'source' => 'tank/b'],
+            ['mount' => '/mnt/tank/b', 'fs' => 'zfs', 'source' => 'tank/b2'], ['mount' => '/mnt/disk1', 'fs' => 'xfs', 'source' => '/dev/md1p1'], ['mount' => '/mnt/tank/over', 'fs' => 'zfs', 'source' => 'tank/over'],
+            ['mount' => '/mnt/tank/over', 'fs' => 'tmpfs', 'source' => 'tmpfs'], ['mount' => '/mnt/tank/b/.zfs/snapshot/x', 'fs' => 'zfs', 'source' => 'tank/b@x']]));
+
+    // ---- 6, 7, 14: where the mover helps
+    $way = fn (string $share, array $look, string $use = 'no', string $at = 'tank'): string => snapshotCoverWay($share, $at, $look, array_keys(array_filter($look, fn ($p) => in_array($share, $p['shares'], true))), $use, ['system', 'vms']);
+    $array = ['disk3' => $place('xfs', [], ['array' => true])];
+    $pool = fn (string $n): array => ['tank' => $place('zfs', [$n])];
+    same('way: a pool and an array — the mover, there and back', ['mover', 'mover'], [$way('notes', $pool('notes') + $array), $way('My notes_1.0:b', $pool('My notes_1.0:b') + $array)]);
+    same('way 6: a name ZFS doesn\'t take — only the whole pool', ['name', 'name', 'name', 'name'], array_map(fn ($n) => $way($n, $pool($n) + $array), ['Fotos Ärger', 'a+b', 'x@y', 'R&D']));
+    same('way 14: Docker\'s and libvirt\'s image — only the whole pool', ['system', 'system'], [$way('system', $pool('system') + $array), $way('vms', $pool('vms') + $array)]);
+    same('way 14: no array, or it isn\'t mounted — only the whole pool', ['none', 'none'], [$way('notes', $pool('notes')), $way('notes', $pool('notes') + ['disk3' => $place('xfs', [], ['array' => true, 'away' => true])])]);
+    $d2 = ['disk2' => $place('zfs', ['notes'], ['array' => true])];
+    same('way 14: a ZFS array disk needs a pool', ['mover', 'none'], [$way('notes', $d2 + ['tank' => $place('zfs', [])], 'no', 'disk2'), $way('notes', $d2 + $array, 'no', 'disk2')]);
+    $both = $pool('notes') + ['disk3' => $place('xfs', ['notes'], ['array' => true])];
+    same('way 7: the share\'s files belong on the array too — away only, else the way back would bring them all to the pool', ['once', 'once', 'mover', 'mover'],
+        [$way('notes', $both, 'yes'), $way('notes', $both, 'no'), $way('notes', $both, 'prefer'), $way('notes', $both, 'only')]);
+    $src = (string) file_get_contents(OFFICE_DIR . '/agent/desks/snapshot-cover.php');
+    check('way: the images\' shares come from docker.cfg and domain.cfg', str_contains($src, "['DOCKER_IMAGE_FILE']") && str_contains($src, "['IMAGE_FILE']"));
+    $GLOBALS['testsCoverHost'] = $GLOBALS['snapshotCoverHost'] ?? null;
+    $GLOBALS['snapshotCoverHost'] = ['images' => null] + (array) $GLOBALS['testsCoverHost'];
+    check('way: … Unraid\'s own «system» always', in_array('system', snapshotCoverImages(), true));
+    $GLOBALS['snapshotCoverHost'] = $GLOBALS['testsCoverHost'];
+}
+
+/**
+ * The same on the page (tests/snapcover.js: desk.js under node): what a row says, its buttons, the mover's steps, «View»,
+ * the presets' names.
+ */
+function testSnapshotCoverPage(): void
+{
+    $node = testsNode();
+    if ($node === '') {
+        check('cover: node is missing here - the page\'s side skipped', true);
+        return;
+    }
+    foreach (['en', 'de', 'it', 'fr', 'es'] as $l) {
+        $raw = (string) shell_exec(escapeshellarg($node) . ' ' . escapeshellarg(OFFICE_DIR . '/tests/snapcover.js') . ' ' . escapeshellarg(OFFICE_WEB . '/desks/snapshot/desk.js')
+            . ' ' . escapeshellarg(OFFICE_WEB . "/desks/snapshot/lang/$l.json") . " $l 2>&1");
+        $j = json_decode(trim($raw), true);
+        check("cover: the page's side ran in $l (tests/snapcover.js)", is_array($j) && ($j['pass'] ?? 0) >= 20, substr($raw, 0, 600));
+        foreach ((array) ($j['fail'] ?? []) as $f) {
+            check("cover (page, $l): " . (string) ($f[0] ?? '?'), false, 'got ' . json_encode($f[1] ?? null, JSON_UNESCAPED_UNICODE) . ', expected ' . json_encode($f[2] ?? null, JSON_UNESCAPED_UNICODE));
+        }
     }
 }
 
@@ -259,7 +433,8 @@ function testSnapshotCoverScan(): void
             . "[\"disk9\"]\nname=\"disk9\"\ntype=\"Data\"\nfsType=\"xfs\"\nfsStatus=\"Mounted\"\nspundown=\"1\"\nrotational=\"1\"\n");
         file_put_contents("$tmp/shares.ini", "[\"photos\"]\nuseCache=\"no\"\n[\"notes\"]\nuseCache=\"no\"\n[\"UnraidSecretaryOffice\"]\nuseCache=\"no\"\n");
         $asked = [];
-        $GLOBALS['snapshotCoverHost'] = ['mnt' => "$tmp/mnt", 'shares_ini' => "$tmp/shares.ini", 'skip' => ['UnraidSecretaryOffice'], 'is_dir' => function (string $p) use (&$asked): bool {
+        $GLOBALS['snapshotCoverHost'] = ['mnt' => "$tmp/mnt", 'shares_ini' => "$tmp/shares.ini", 'skip' => ['UnraidSecretaryOffice'], 'images' => ['system'],
+            'mounts' => ['/mnt/tank' => 'tank', '/mnt/tank/photos' => 'tank/photos', '/mnt/tank/films' => 'tank/films', '/mnt/tank/appdata' => 'tank/appdata'], 'is_dir' => function (string $p) use (&$asked): bool {
             $asked[] = $p;
             return is_dir($p);
         }];
@@ -272,8 +447,10 @@ function testSnapshotCoverScan(): void
         $photos = $c['shares'][1]['places'][0] ?? [];
         same('scan: the share with a dataset in her plan — yes, the plan, its newest snapshot', ['dataset', 'yes', ['hourly'], true],
             [$photos['kind'] ?? null, $photos['state'] ?? null, $photos['plans'] ?? null, ($photos['newest'] ?? 0) > 0]);
-        same('scan: the folder without a dataset — plain, the pool\'s ⚠, the share in nothing of hers', [['tank' => ['notes']], 1, 2, 'no'],
-            [$c['plain'] ?? null, $c['n'] ?? null, $c['of'] ?? null, $c['shares'][0]['state'] ?? null]);
+        same('scan: the folder without a dataset — plain, the pool\'s ⚠, the share in nothing of hers', [['tank' => ['notes']], 2, 'no'],
+            [$c['plain'] ?? null, $c['of'] ?? null, $c['shares'][0]['state'] ?? null]);
+        same('scan: … photos itself is no ✓: the sleeping xfs disk was never looked at — as far as it goes, the owner can change nothing', ['part', null, ['disk9'], 0, 1],
+            [$c['shares'][1]['state'] ?? 0, $c['shares'][1]['gap'] ?? null, $c['shares'][1]['unseen'] ?? null, $c['n'] ?? null, $c['far'] ?? null]);
         same('scan: … and the Team Lead\'s hint from the state file she wrote', ['tank'], array_map(fn ($f) => $f['params']['pool'], snapshotCoverFindings(readJson(deskFile('snapshot')))));
 
         // a light scan right after: nothing asked again, the answer kept
@@ -284,8 +461,41 @@ function testSnapshotCoverScan(): void
         // the root in a plan: silenced, by the rules alone (no new look needed)
         file_put_contents("$tmp/plans.json", json_encode(['plans' => [['id' => 'hourly', 'label' => 'Hourly', 'enabled' => true, 'cron' => '0 * * * *', 'targets' => ['zfs:tank/photos', 'zfs:tank'], 'keep' => 2]]]));
         $s3 = snapshotScan(false);
-        same('scan: a plan takes the pool\'s root — no plain folder left to warn of, no hint, both shares taken', [[], [], 2],
-            [$s3['cover']['plain'] ?? null, snapshotCoverFindings(readJson(deskFile('snapshot'))), $s3['cover']['n'] ?? null]);
+        same('scan: a plan takes the pool\'s root — no plain folder left to warn of, no hint, both shares taken', [[], [], ['yes', 'yes']],
+            [$s3['cover']['plain'] ?? null, snapshotCoverFindings(readJson(deskFile('snapshot'))), array_map(fn ($x) => $x['places'][0]['state'] ?? null, $s3['cover']['shares'] ?? [])]);
+
+        // the person's tour with the tick wakes nothing that can't have snapshots (disk9: xfs) …
+        $asked = [];
+        $s5 = snapshotScan(true, true);
+        same('scan: the ticked tour never asks a sleeping xfs disk', [[], true], [array_values(array_filter($asked, fn ($p) => str_contains($p, '/disk9/'))), $s5['cover']['places']['disk9']['asleep'] ?? null]);
+        // … and a scan that only wakes its pool (a plan, «wake and hold») asks no other disk, not even a ZFS one
+        file_put_contents("$tmp/disks.ini", str_replace('fsType="xfs"', 'fsType="zfs"', (string) file_get_contents("$tmp/disks.ini")));
+        $asked = [];
+        snapshotScan(false, true);
+        snapshotScan(true, true, ['/mnt/none']);
+        same('scan: waking for a plan or a hold asks no sleeping disk for this', [], array_values(array_filter($asked, fn ($p) => str_contains($p, '/disk9/'))));
+        $asked = [];
+        $s6 = snapshotScan(true, true);
+        same('scan: … the ticked tour does, where snapshots can be: photos lies there too', [3, ['tank', 'disk9']],
+            [count(array_filter($asked, fn ($p) => str_contains($p, '/disk9/'))), array_column($s6['cover']['shares'][1]['places'] ?? [], 'place')]);
+
+        // her schedules run in a process of their own (php agent.php job snapshot-plans): it knows nothing but her state file
+        $GLOBALS['snapshot'] = $GLOBALS['dockerParent'] = null;
+        $asked = [];
+        $seen = null;
+        snapPlansRunDue(true, time(), function (array $p, int $now) use (&$seen): array {
+            $seen = snapshotScan(false);
+            return [];
+        });
+        same('cron: the run starts from what she knew — the sleeping disk keeps its answer, and its shares their places',
+            [$s6['cover']['places']['disk9']['looked'] ?? 0, ['notes', 'photos'], []],
+            [$seen['cover']['places']['disk9']['looked'] ?? null, ['notes', $seen['cover']['shares'][1]['places'][1]['place'] ?? '' ? 'photos' : ''], array_values(array_filter($asked, fn ($p) => str_contains($p, '/disk9/')))]);
+        // … and the agent takes over what such a process saw later than itself
+        $mem = $s3;
+        $mem['time'] = time() - 600;
+        $GLOBALS['snapshot'] = $mem;
+        same('cron: … the agent\'s next scan starts from the later of memory and file', $seen['cover']['places']['disk9']['looked'] ?? 0, snapshotScan(false)['cover']['places']['disk9']['looked'] ?? null);
+        $s3 = snapshotScan(false);
 
         // the look fails: the scan stands, her last answer kept
         $GLOBALS['snapshotCoverHost']['is_dir'] = function (string $p): bool {
@@ -305,7 +515,7 @@ function testSnapshotCoverDash(): void
     require_once OFFICE_DIR . '/src/dashboard.php';
     $sh = fn (string $n, string $st): array => ['name' => $n, 'state' => $st, 'places' => []];
     $state = fn (array $shares, ?int $newest = null, array $plans = [['id' => 'p']]): array => ['plans' => ['plans' => $plans], 'cover' => ['shares' => $shares, 'newest' => $newest]];
-    same('dash: everything taken — when the newest snapshot was made, «2 of 2 shares»', [1700000000, ['snapshot.dash_cover', ['have' => 2, 'n' => 2]]],
+    same('dash: everything taken — when the newest snapshot was made, «2 of 2 shares»', [1700000000, ['snapshot.dash_cover', ['have' => 2, 'n' => 2]], 'green'],
         officeDashSnapshot($state([$sh('a', 'yes'), $sh('b', 'yes')], 1700000000)));
     same('dash: shares simply in no schedule are never named — only counted', ['snapshot.dash_cover', ['have' => 1, 'n' => 4]],
         officeDashSnapshot($state([$sh('a', 'yes'), $sh('b', 'no'), $sh('d', 'nofs'), $sh('e', 'none')]))[1] ?? null);
@@ -316,6 +526,17 @@ function testSnapshotCoverDash(): void
     $withPlain['cover']['plain'] = [];
     same('dash: … a plan holds their root (none listed): back to the partly ones', ['snapshot.dash_part', ['names' => 'c']], officeDashSnapshot($withPlain)[1] ?? null);
     same('dash: more than three names — three and «…»', 'a, b, c …', officeDashSnapshot($state([$sh('a', 'part'), $sh('b', 'part'), $sh('c', 'part'), $sh('d', 'part')]))[1][1]['names'] ?? null);
+    $gap = fn (string $n, ?string $g): array => ['gap' => $g] + $sh($n, 'part');
+    same('dash: a share whose rest lies on disks without snapshots is never named — counted as far as it goes', ['snapshot.dash_cover_far', ['have' => 1, 'n' => 4, 'far' => 2]],
+        officeDashSnapshot($state([$sh('a', 'yes'), $gap('b', null), $gap('c', null), $sh('d', 'no')]))[1] ?? null);
+    same('dash: … one she only never looked at isn\'t named either', ['snapshot.dash_cover', ['have' => 1, 'n' => 2]], officeDashSnapshot($state([$sh('a', 'yes'), $gap('b', 'look')]))[1] ?? null);
+    same('dash: a fresh schedule without its first run — «waiting», not «only partly»; a real gap goes first',
+        [['snapshot.dash_wait', ['names' => 'b']], ['snapshot.dash_part', ['names' => 'c']]],
+        [officeDashSnapshot($state([$sh('a', 'yes'), $gap('b', 'wait')]))[1] ?? null, officeDashSnapshot($state([$gap('b', 'wait'), $gap('c', 'part')]))[1] ?? null]);
+    $off = fn (bool ...$on): array => array_map(fn ($x) => ['id' => 'p', 'enabled' => $x], $on);
+    same('dash: every schedule paused — said, and not green; one of two paused isn\'t', [['snapshot.dash_paused', []], 'orange', 'green'],
+        [officeDashSnapshot($state([$sh('a', 'no')], 1700000000, $off(false, false)))[1] ?? null, officeDashSnapshot($state([$sh('a', 'no')], null, $off(false, false)))[2] ?? null,
+            officeDashSnapshot($state([$sh('a', 'no')], null, $off(false, true)))[2] ?? null]);
     same('dash: no snapshot of a schedule yet — no time', [null], array_slice(officeDashSnapshot($state([$sh('a', 'yes')])) ?? [0], 0, 1));
     same('dash: no schedule, no state, an older agent\'s state without «cover», no shares — no line', [null, null, null, null],
         [officeDashSnapshot($state([$sh('a', 'no')], null, [])), officeDashSnapshot(null), officeDashSnapshot(['plans' => ['plans' => [['id' => 'p']]]]), officeDashSnapshot($state([]))]);
@@ -324,7 +545,8 @@ function testSnapshotCoverDash(): void
     same('dash: entries not in her shape are left out', ['snapshot.dash_cover', ['have' => 1, 'n' => 1]], officeDashSnapshot($odd)[1] ?? null);
     foreach (['en', 'de', 'it', 'fr', 'es'] as $l) {
         $t = json_decode((string) file_get_contents(OFFICE_WEB . "/desks/snapshot/lang/$l.json"), true);
-        check("dash: its texts in $l", is_string($t['dash_newest'] ?? null) && is_string($t['dash_no_snap'] ?? null) && is_string($t['dash_plain'] ?? null) && is_string($t['dash_part'] ?? null) && is_array($t['dash_cover'] ?? null));
+        check("dash: its texts in $l", is_string($t['dash_newest'] ?? null) && is_string($t['dash_no_snap'] ?? null) && is_string($t['dash_plain'] ?? null) && is_string($t['dash_part'] ?? null) && is_string($t['dash_paused'] ?? null)
+            && is_string($t['dash_wait'] ?? null) && is_array($t['dash_cover'] ?? null) && is_array($t['dash_cover_far'] ?? null));
     }
     $src = (string) file_get_contents(OFFICE_DIR . '/src/dashboard.php');
     $from = (int) strpos($src, 'function officeDashSnapshot');

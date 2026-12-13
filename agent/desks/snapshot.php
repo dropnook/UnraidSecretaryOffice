@@ -50,11 +50,7 @@ desk('snapshot', [
         if (!snapshotRecordReady()) {          // her record of what she removes, for the night watchman (root only)
             logLine('Ms. Snapshotini: could not set up her record ' . snapshotRecordFile());
         }
-        $old = readJson(deskFile('snapshot'));
-        if ($old) {
-            $GLOBALS['snapshot'] = $old;
-            $GLOBALS['dockerParent'] = $old['zfs']['docker_parent'] ?? null;
-        }
+        snapshotKept();
         snapshotScan(true);
         try {
             if (snapPlans()) {
@@ -209,6 +205,23 @@ function snapshotMetricsPools(?array $s): ?array
 // ===================================================================== scanning
 
 /**
+ * What she knew before this look, the later of two: in memory, or in her state file — her schedules and a bulk deletion
+ * run in processes of their own (php agent.php job …) that know nothing yet, and write the file behind the agent's back.
+ * Without it their scan would forget what she last saw of the places that sleep now. Every scan starts here.
+ */
+function snapshotKept(): ?array
+{
+    $mem = $GLOBALS['snapshot'] ?? null;
+    $file = readJson(deskFile('snapshot'));
+    $t = (int) ($file['time'] ?? 0);
+    if (is_array($file) && (!is_array($mem) || ($t > (int) ($mem['time'] ?? 0) && $t <= time()))) {
+        $GLOBALS['snapshot'] = $file;
+        $GLOBALS['dockerParent'] = $file['zfs']['docker_parent'] ?? $GLOBALS['dockerParent'] ?? null;
+    }
+    return $GLOBALS['snapshot'] ?? null;
+}
+
+/**
  * Reads ZFS (the awake pools — a sleeping pool keeps its last list) and VMs every time. btrfs only when
  * asked: the disks have to be read for that, and sleeping array disks would wake up. $wake: the sleeping
  * pools and disks too — only ever because the user asked for it.
@@ -218,7 +231,7 @@ function snapshotMetricsPools(?array $s): ?array
 function snapshotScan(bool $readBtrfs, bool $wake = false, array $btrfsOnly = []): array
 {
     $t0 = microtime(true);
-    $old = $GLOBALS['snapshot'];
+    $old = snapshotKept();
 
     $zfs = snapshotPartnerMark(snapshotReadZfs($old, $wake));
     $vm = snapshotReadVms($zfs);
@@ -673,6 +686,7 @@ function snapshotBtrfsPart(?array $old, bool $read, bool $wake, array $only): ar
             'asleep'  => $asleep[$name] ?? false,
             'scanned' => $oldDevices[$mount]['scanned'] ?? null,
             'error'   => $oldDevices[$mount]['error'] ?? null,
+            'subs'    => $oldDevices[$mount]['subs'] ?? null,     // subvolumes inside its folders (snapshotBtrfsSubs()); null: not known
             'array'   => isset($arrayDisks[$name]),     // an array disk, else a pool of its own (cache …) or an unassigned disk
         ];
         $snaps = $oldSnaps[$mount] ?? [];
@@ -681,6 +695,7 @@ function snapshotBtrfsPart(?array $old, bool $read, bool $wake, array $only): ar
             if ($d['error'] === null) {
                 $d['scanned'] = time();
                 $d['asleep'] = false;
+                $d['subs'] = $fresh[$mount]['subs'];
                 $snaps = $fresh[$mount]['snapshots'];
             }
         }
@@ -690,7 +705,43 @@ function snapshotBtrfsPart(?array $old, bool $read, bool $wake, array $only): ar
     return $out;
 }
 
-/** @param list<string> $mounts  @return array<string, array{snapshots: list<array>, error: ?array}> */
+/**
+ * The subvolumes inside a btrfs disk's top folders: a snapshot of the disk holds only an empty folder in their place
+ * (Unraid's VM manager makes a new VM's folder one). $all, $readonly: `btrfs subvolume list [-r]`. The uppermost of each
+ * only, '' = the top folder is one itself. Not the read-only ones (snapshots), nor Docker's layers and what the office
+ * put away — the same as Mr. Backupsy leaves out (btrfs_subvols(), backup/lib/common.sh).
+ *
+ * @return array<string, array{n: int, names: list<string>}>
+ */
+function snapshotBtrfsSubs(string $all, string $readonly): array
+{
+    $line = '/^ID (\d+) gen \d+ top level \d+ path (.+)$/m';
+    $ro = preg_match_all($line, $readonly, $m) ? array_flip($m[1]) : [];
+    $paths = [];
+    foreach (preg_match_all($line, $all, $m, PREG_SET_ORDER) ? $m : [] as [, $id, $path]) {
+        if (!isset($ro[$id]) && $path[0] !== '.'
+            && !preg_match('#/(btrfs/subvolumes|io\.containerd\.snapshotter\.v1\.btrfs|\.UnraidSecretaryOffice-trash)/|\.(aside|putback)-\d{8}-\d{6}/#', "/$path/")) {
+            $paths[] = $path;
+        }
+    }
+    sort($paths, SORT_STRING);
+    $out = $got = [];
+    foreach ($paths as $path) {
+        for ($up = $path; ($cut = strrpos($up, '/')) !== false;) {
+            $up = substr($up, 0, $cut);
+            if (isset($got[$up])) {
+                continue 2;                 // inside one already named
+            }
+        }
+        $got[$path] = true;
+        [$top, $in] = explode('/', $path, 2) + [1 => ''];
+        $out[$top]['n'] = ($out[$top]['n'] ?? 0) + 1;
+        $out[$top]['names'] = array_slice([...$out[$top]['names'] ?? [], $in], 0, 20);
+    }
+    return $out;
+}
+
+/** @param list<string> $mounts  @return array<string, array{snapshots: list<array>, subs: ?array, error: ?array}> */
 function snapshotReadBtrfs(array $mounts): array
 {
     $btrfs = bin('btrfs');
@@ -704,6 +755,8 @@ function snapshotReadBtrfs(array $mounts): array
     foreach ($mounts as $i => $mount) {
         $commands["ro$i"] = [$btrfs, 'subvolume', 'list', '-s', '-r', $mount];
         $commands["q$i"] = [$btrfs, 'qgroup', 'show', '--raw', $mount];
+        $commands["all$i"] = [$btrfs, 'subvolume', 'list', $mount];
+        $commands["allro$i"] = [$btrfs, 'subvolume', 'list', '-r', $mount];
     }
     $more = runAll($commands, 60);
 
@@ -711,7 +764,7 @@ function snapshotReadBtrfs(array $mounts): array
     foreach ($mounts as $i => $mount) {
         [$exit, $out, $err] = $lists[$i];
         if ($exit !== 0) {
-            $result[$mount] = ['snapshots' => [], 'error' => ['key' => 'command_failed', 'params' => ['detail' => trim($err) ?: "btrfs exit $exit"]]];
+            $result[$mount] = ['snapshots' => [], 'subs' => null, 'error' => ['key' => 'command_failed', 'params' => ['detail' => trim($err) ?: "btrfs exit $exit"]]];
             continue;
         }
         $readonly = [];
@@ -754,7 +807,8 @@ function snapshotReadBtrfs(array $mounts): array
                 'docker'   => false,
             ];
         }
-        $result[$mount] = ['snapshots' => $list, 'error' => null];
+        $subs = $more["all$i"][0] === 0 && $more["allro$i"][0] === 0 ? snapshotBtrfsSubs($more["all$i"][1], $more["allro$i"][1]) : null;
+        $result[$mount] = ['snapshots' => $list, 'subs' => $subs, 'error' => null];
     }
     return $result;
 }

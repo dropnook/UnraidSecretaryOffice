@@ -666,19 +666,29 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   `nsenter --mount=/proc/<pid>/ns/mnt umount`, the pid the reader's, the mount looked up again right before
   (`container_gone`; a process that ended is no failure); plain umount, never -f/-l; recorded (`freed`).
   **«Am I covered?»** (agent/desks/snapshot-cover.php, her state's `cover`): per user share and per place its folder lies
-  on, whether her ENABLED plans take it — the share's dataset itself or one above it recursively (datasets inside that no
-  plan takes: «part», `without`), a btrfs disk as a whole, any other file system «nofs»; a place taken by a plan that
-  has made no snapshot there yet is «wait», never «yes» (a disk that always sleeps must not look covered). A share is
-  «yes» only when every place is, «part» when a plan takes some of it, else «no» — nothing of hers holds it, a plain
-  folder nobody holds included: the owner's choice, shown grey, never named on the Dashboard. **A plain folder** (a share's folder on ZFS without a dataset) is «yes» only while a plan takes the place's
-  root dataset, else «plain»: `cover.plain` per place — empty for a place whose root a plan takes, so the pool card's ⚠, the
-  Team Lead's hint `plain_folder` (`snapshotCoverFindings()`, from her state file alone) and the Dashboard's line
-  (`officeDashSnapshot()`, state only) all fall silent together. **The look** (`snapshotCoverLook()`: one `is_dir()` per
-  share of shares.ini and place of disks.ini) runs in her scan only, never in the tick and **never on a sleeping place**
-  (it keeps its answer with `looked`; never looked at = not known); a light scan asks again only when the shares changed
-  or after `SNAPSHOT_COVER_EVERY`. The office's own share and the backup place aren't listed (his). The fix she names is
-  Unraid's mover (the share away from the place and back: it returns as a dataset — proved on 7.4.0 for a pool and for a
-  ZFS array disk; a container that binds the pool path directly needs a restart). `testSnapshotCover*`.
+  on, whether her ENABLED plans hold it. **✓ is a promise:** only when every place is known, mounted, taken by a plan and
+  has a snapshot of hers — a place never looked at (`unseen`) or not mounted now (`away`) keeps the share from it. A ZFS
+  dataset counts by where it is mounted (the mount table), never by its name, and every dataset inside needs a snapshot of
+  its own (`without`: no plan takes it, `waits`: no snapshot yet); btrfs snapshots are whole disks, without the subvolumes
+  inside (`subs`, the device's list from her scan, kept while it sleeps; `subs_unread`: not known), any other file system is
+  «nofs». A place taken by a plan that has made no snapshot there yet is «wait», never «yes». A share is «yes» only when
+  every place is, «part» when a plan takes some of it, else «no» — nothing of hers holds it, a plain folder nobody holds
+  included: the owner's choice, shown grey, never named on the Dashboard. `gap` says what of it the owner can change (part,
+  wait, look); null for one whose rest lies on disks without snapshots (the usual server: ZFS pool, XFS array) — counted as
+  `far`, never named and no reason against «Tutto a posto». **A plain folder** (a share's folder on ZFS without a dataset) is
+  «yes» only while a plan takes the place's root dataset, else «plain»: `cover.plain` per place — empty for a place whose
+  root a plan takes, so the pool card's ⚠, the Team Lead's hint `plain_folder` (`snapshotCoverFindings()`, from her state
+  file alone) and the Dashboard's line (`officeDashSnapshot()`, state only) all fall silent together. **The look**
+  (`snapshotCoverLook()`: one `is_dir()` per share of shares.ini and place of disks.ini) runs in her scan only, never in the
+  tick and **never on a sleeping place** (it keeps its answer with `looked`): only the tour the person ticked wakes for it,
+  and never a disk that can't have snapshots; a light scan asks again only when the shares or a place's mounted datasets
+  changed (the mover was there) or after `SNAPSHOT_COVER_EVERY`. Every scan starts from what was known before
+  (`snapshotKept()`: memory or the state file, the later) — her schedules and the bulk deletion run in processes of their
+  own. The office's own share and the backup place aren't listed (his). The fix she names (`way`, `snapshotCoverWay()`) is
+  Unraid's mover, the share away from the place and back — proved on 7.4 for a pool and for a ZFS array disk (there
+  ⟦Included disk(s)⟧ must name the ZFS disks first, else Unraid may put the share on an XFS one) — or only the
+  whole place in a schedule: a name ZFS doesn't take, Docker's and libvirt's images, no array or no pool for the other
+  side. `testSnapshotCover*`.
   **Whose a snapshot is** is ONE table, `snapshotSource()` (agent/desks/snapshot-lanes.php): hers (a living plan's names, or
   made on her page — her record `data/snapshot/made.json`, ZFS by guid and dataset (a copy sent elsewhere keeps the guid and is not hers), btrfs
   by path + time) · backup (the engine's names; btrfs only in `<disk>/.btrfs-snap` and his `btrfs_snap_dir`) ·

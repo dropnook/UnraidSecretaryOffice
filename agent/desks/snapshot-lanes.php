@@ -579,10 +579,7 @@ function snapshotBulkJob(?array $host = null): int
     $array = $host['array'] ?? fn (): bool => arrayRunning();
     $letGo = fn (): bool => !$hired();     // asked again after every piece (a let-go takes her folder away meanwhile)
     $delete = $host['delete'] ?? fn (array $ids, bool $wake): array => snapshotDelete($ids, false, $wake, false, true);
-    if ($GLOBALS['snapshot'] === null && is_array($old = readJson(deskFile('snapshot')))) {
-        $GLOBALS['snapshot'] = $old;        // a job of its own: what she last saw of the sleeping pools stays as it was
-        $GLOBALS['dockerParent'] = $old['zfs']['docker_parent'] ?? null;
-    }
+    snapshotKept();                          // a job of its own: what she last saw of the sleeping pools stays as it was
     // her record takes a line only while she is hired: let go during a piece, her folder is cleared away — a destroy still
     // to come in that piece never makes it anew (snapshotRecord())
     $GLOBALS['snapshotRecordHired'] = $hired;

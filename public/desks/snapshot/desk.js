@@ -255,15 +255,16 @@ function bubbleText() {
   for (const s of state.btrfs?.snapshots || []) space += s.used || 0;
   parts.push(T('bubble.count', { n: real.length, size: fmt.size(space) }));
   const cov = coverCount();
-  if (cov) parts.push(T('bubble.covered', { have: cov.n, n: cov.of }));
+  if (cov) parts.push(T('bubble.covered', { have: cov.n, n: cov.of }) + (cov.far ? ' ' + T('bubble.covered_far', { n: cov.far }) : ''));
   // «Tutto a posto» only when it is: a schedule whose last run failed or went only partly, or schedules without their
   // cron line, are said instead
   const trouble = (state.plans?.plans || []).filter((p) => p.enabled && (p.result === 'failed' || p.result === 'partly'));
   if (runnerOff()) parts.push(T('bubble.runner_off'));
+  if (plansPaused()) parts.push(T('cover.paused'));
   if (trouble.length) parts.push(T('bubble.plans_trouble', { n: trouble.length, names: trouble.map((p) => p.label).join(', ') }));
-  // … nor while a share is only partly in her schedules or a plain folder's ⚠ shows
-  const open = (coverShares() || []).some((x) => x.state === 'part') || Object.keys(state.cover?.plain || {}).some((k) => plainOpen(k).length);
-  if (!runnerOff() && !trouble.length && !open) parts[parts.length - 1] += ' ' + T('bubble.all_well');
+  // … nor while something of a share is open that the owner can change, or a plain folder's ⚠ shows
+  const open = (coverShares() || []).some((x) => coverGap(x)) || Object.keys(state.cover?.plain || {}).some((k) => plainOpen(k).length);
+  if (!runnerOff() && !plansPaused() && !trouble.length && !open) parts[parts.length - 1] += ' ' + T('bubble.all_well');
   const mounted = real.filter((s) => fixedMounts(s).length).length;
   if (backupRunning()) {
     parts.push(T('bubble.backup', { since: fmt.time(state.backup.since), step: state.backup.step || '…' }));
@@ -289,6 +290,7 @@ Office.desk({
    */
   mount(root, sub) {
     const kept = sub ? null : Office.store('snapshot.pool');
+    coverOnlyEnd();
     if (sub === 'datasets') {
       grouping = 'dataset';
       Office.store('snapshot.grouping', grouping);
@@ -515,6 +517,7 @@ const sw = Office.sections({
   onPick(id, how) {
     if (how === 'store') return;               // a new visit: the kept pool comes back with her state (mount())
     pendingPool = null;
+    coverOnlyEnd();                            // a tile picked: her whole list again
     Office.store('snapshot.pool', String(id).startsWith(POOL) ? id.slice(POOL.length) : null);
   },
 });
@@ -860,8 +863,14 @@ function listSection() {
 function coverShares() { const c = state?.cover; return c && Array.isArray(c.shares) ? c.shares : null; }
 function coverCount() {
   const c = state?.cover;
-  return coverShares() && Number.isInteger(c.n) && Number.isInteger(c.of) && c.of > 0 ? { n: c.n, of: c.of } : null;
+  return coverShares() && Number.isInteger(c.n) && Number.isInteger(c.of) && c.of > 0 ? { n: c.n, of: c.of, far: Number.isInteger(c.far) ? c.far : 0 } : null;
 }
+/** What of a share the owner can still change: part | wait | look, or null — an older agent's state says it by «part» alone */
+function coverGap(s) { return s.gap !== undefined ? s.gap : s.state === 'part' ? 'part' : null; }
+/** Held as far as it goes: what is left lies on disks without snapshots */
+function coverFar(s) { return s.state === 'part' && coverGap(s) === null; }
+/** She has schedules, and every one of them is paused */
+function plansPaused() { const l = state?.plans?.plans || []; return l.length > 0 && l.every((p) => !p.enabled); }
 /** A place's plain folders that no plan of hers holds — empty while a plan takes the place's root dataset */
 function plainOpen(place) {
   const list = state?.cover?.plain?.[place];
@@ -875,52 +884,77 @@ function planNames(ids) {
   const all = state?.plans?.plans || [];
   return (ids || []).map((id) => T('cover.plan', { name: (all.find((p) => p.id === id) || {}).label || id })).join(', ');
 }
-const COVER_MARK = { yes: '✓', part: '◐', no: '✗', nofs: '✗', none: '✗', unknown: '💤' };
-const COVER_CLS = { yes: 'sp-cover-yes', part: 'sp-cover-part', no: 'sp-cover-no', nofs: 'sp-cover-no', none: 'sp-cover-no', unknown: 'sp-cover-no' };
+const COVER_MARK = { yes: '✓', part: '◐', no: '✗', nofs: '✗', none: '✗', unknown: '?' };
 const coverState = (s) => (Object.hasOwn(COVER_MARK, s.state) ? s.state : 'unknown');
+const coverPlace = (name) => state?.cover?.places?.[name] || {};
+const coverMark = (s) => (coverState(s) === 'unknown' && (s.unseen || []).some((x) => coverPlace(x).asleep) ? '💤' : COVER_MARK[coverState(s)]);
+const coverCls = (s) => (s.state === 'yes' ? 'sp-cover-yes' : coverGap(s) ? 'sp-cover-part' : 'sp-cover-no');
+const coverTitle = (s) => T('cover.state.' + (coverFar(s) ? 'far' : s.state === 'part' && coverGap(s) === 'wait' ? 'wait' : coverState(s)));
+/** A list of names as far as it fits a line; n: how many there are in all */
+const coverNames = (list, n, max = 20) => (list || []).slice(0, max).join(', ') + ((n ?? list.length) > Math.min(max, (list || []).length) ? ' …' : '');
 
 /** One place of a share in words; multi: the share lies on several places — each named */
-function coverPlaceText(e, multi) {
+function coverPlaceText(e, multi, share) {
+  const place = e.fs && e.fs !== 'zfs' ? `${e.place} (${e.fs})` : e.place;
+  if (e.state === 'away' && !e.unmounted) return T('cover.away', { place: e.place });
   const by = planNames(e.plans);
   const held = e.state === 'yes' || e.state === 'wait';        // wait: in a plan, no snapshot of it yet (said after it)
   let what;
-  if (e.kind === 'dataset') {
-    if (held) what = by + (e.inside ? ' ' + T('cover.with_inside', { n: e.inside }) : '');
-    else if (e.without_n) what = `${by} ${T('cover.without', { n: e.without_n, names: (e.without || []).join(', ') + (e.without_n > (e.without || []).length ? ' …' : '') })}`;
-    else if (e.only) what = T('cover.only_inside', { n: e.only, plans: by });
+  if (e.unmounted) what = T('cover.unmounted', { name: e.unmounted });
+  else if (e.whole_sub) what = T('cover.sub_self', { share, place: e.place });
+  else if (e.kind === 'dataset') {
+    if (e.only) what = T('cover.only_inside', { n: e.only, plans: by });
+    else if (e.without_n) what = `${by} ${T('cover.without', { n: e.without_n, names: coverNames(e.without, e.without_n) })}`;
+    else if (held || e.waits_n) what = by + (e.inside ? ' ' + T('cover.with_inside', { n: e.inside }) : '');
     else what = T('cover.no');
+    if (e.waits_n) what += ' · ' + T('cover.waits', { names: coverNames(e.waits, e.waits_n) });
   } else if (e.kind === 'folder') what = held ? T('cover.root', { plans: by, place: e.place }) : T('cover.plain');
   else if (e.state === 'nofs') what = T('cover.nofs');
-  else what = held ? by : T('cover.no');
-  if (e.plans && e.plans.length) what += ' · ' + (e.newest ? T('cover.newest', { when: fmt.relative(e.newest) }) : T('cover.newest_none'));
-  const place = e.fs && e.fs !== 'zfs' ? `${e.place} (${e.fs})` : e.place;
+  else if (e.subs_n) what = `${by} ${T('cover.subs', { n: e.subs_n, names: coverNames(e.subs, e.subs_n) })}`;
+  else what = e.plans && e.plans.length ? by + (e.subs_unread && e.state === 'part' ? ' · ' + T('cover.subs_unread') : '') : T('cover.no');
+  if (e.plans && e.plans.length && !e.whole_sub) what += ' · ' + (e.newest ? T('cover.newest', { when: fmt.relative(e.newest) }) : T('cover.newest_none'));
   if (e.asleep) return '💤 ' + T('cover.asleep', { place, when: e.looked ? fmt.date(e.looked, true) : '–', what });
-  return multi || e.kind === 'folder' || e.state === 'nofs' ? T('cover.at', { place, what }) : what;
+  return multi || e.kind === 'folder' || e.unmounted || e.state === 'nofs' ? T('cover.at', { place, what }) : what;
 }
 
-/** «Covered?» in her row: how many shares her schedules take, and the first that they don't take whole */
+/** Why a share can't be ✓ yet: the places she never looked at — asleep, or not mounted now */
+function coverUnseenText(s) {
+  const all = s.unseen || [];
+  const away = all.filter((x) => coverPlace(x).away);
+  const asleep = all.filter((x) => !coverPlace(x).away);
+  return [...(asleep.length ? [T('cover.unseen', { n: asleep.length, places: coverNames(asleep, asleep.length, 5) })] : []),
+    ...(away.length ? [T('cover.away', { place: coverNames(away, away.length, 5) })] : [])];
+}
+
+/** A share's line: each place, then what she doesn't know */
+function coverText(s) {
+  const places = s.places || [];
+  const unseen = coverUnseenText(s);
+  if (!places.length) return unseen.length ? unseen.join(' · ') : T(coverState(s) === 'unknown' ? 'cover.unknown' : 'cover.nowhere');
+  const none = places.every((e) => e.state === 'no' && !e.whole_sub);      // (a plain folder nobody holds says so itself)
+  return [...(none ? [T('cover.no')] : places.map((e) => coverPlaceText(e, places.length > 1 || unseen.length > 0, s.name))), ...unseen].join(' · ');
+}
+
+/** «Covered?» in her row: how many shares her schedules take, and the first they don't take whole (not those only on disks without snapshots: nothing to change there) */
 function coverCard(a) {
   const c = coverCount();
   const lines = [c ? T('cover.tile_n', { have: c.n, n: c.of }) : T('cover.none')];
-  const open = (coverShares() || []).filter((s) => s.state !== 'yes');
-  if (open.length) lines.push(open.slice(0, 3).map((s) => `${COVER_MARK[coverState(s)]} ${s.name}`).join(' · ') + (open.length > 3 ? ' …' : ''));
+  if (c && c.far) lines.push(T('cover.tile_far', { n: c.far }));
+  const open = (coverShares() || []).filter((s) => s.state !== 'yes' && s.state !== 'nofs' && !coverFar(s));
+  if (open.length) lines.push(open.slice(0, 3).map((s) => `${coverMark(s)} ${s.name}`).join(' · ') + (open.length > 3 ? ' …' : ''));
   return Office.tile({ name: T('cover.tile'), icon: '☂', lines, ...a });
 }
 
 function coverRow(s) {
-  const st = coverState(s);
   const row = Office.place(`share:${s.name}`, el('div', 'row nocheck sp-cover'));
   const main = el('div', 'row-main');
   const name = el('div', 'row-name text');
-  const mark = el('span', 'sp-cover-mark ' + COVER_CLS[st], COVER_MARK[st]);
-  mark.title = T('cover.state.' + st);
+  const mark = el('span', 'sp-cover-mark ' + coverCls(s), coverMark(s));
+  mark.title = coverTitle(s);
   name.append(mark, ' ' + s.name);
   main.appendChild(name);
   const places = s.places || [];
-  const text = !places.length ? T(st === 'unknown' ? 'cover.unknown' : 'cover.nowhere')
-    : places.every((e) => e.state === 'no') ? T('cover.no')        // (a plain folder nobody holds says so itself)
-      : places.map((e) => coverPlaceText(e, places.length > 1)).join(' · ');
-  main.appendChild(el('div', 'row-meta sp-cover-text', text));
+  main.appendChild(el('div', 'row-meta sp-cover-text', coverText(s)));
   row.appendChild(main);
   const acts = el('div', 'sp-cover-acts');
   const btn = (key, act) => {
@@ -932,38 +966,68 @@ function coverRow(s) {
   };
   const plain = places.find((e) => e.state === 'plain');
   if (plain) btn('cover.btn.how', () => coverHow(s, plain));
-  if (places.some((e) => (e.plans || []).length)) btn('cover.btn.view', () => coverView(s));
-  if (places.some((e) => e.state === 'no' || e.without_n || e.only)) btn('cover.btn.plan', () => planDialog(null, coverPlanPre(s))).disabled = !Office.agent.running;
+  if (coverHolders(s).length) btn('cover.btn.view', () => coverView(s));
+  if (places.some((e) => (e.state === 'no' && !e.whole_sub) || e.without_n || e.only)) btn('cover.btn.plan', () => planDialog(null, coverPlanPre(s))).disabled = !Office.agent.running;
   row.appendChild(acts);
   return row;
 }
 
-/** The share's snapshots: her list, grouped by dataset, the share's name as the filter's words */
+/** What really holds the share, of what her schedules' snapshots are there: [{ds, inside}] — its dataset with those inside, the whole pool, the whole disk */
+function coverHolders(s) {
+  return (s.places || []).filter((e) => e.newest && e.ds).map((e) => ({ ds: e.ds, inside: e.kind === 'dataset' }));
+}
+let coverOnly = null;              // «View» of a share: {name, list: coverHolders()} — her list shows these alone, until the chip goes
+const coverFits = (s) => !coverOnly || coverOnly.list.some((h) => s.ds === h.ds || (h.inside && String(s.ds).startsWith(h.ds + '/')));
+
+function coverOnlyEnd() {
+  if (!coverOnly) return;
+  coverOnly = null;
+  grouping = Office.store('snapshot.grouping') || 'dataset';
+}
+
+/** The share's snapshots: her list by dataset, only what holds the share (the kept grouping stays what it was) */
 function coverView(s) {
+  view.bar.set({ text: '', pick: '' });
+  sw.pick('snapshots', 'click');             // (ends an earlier one)
+  coverOnly = { name: s.name, list: coverHolders(s) };
   grouping = 'dataset';
-  Office.store('snapshot.grouping', grouping);
-  view.bar.set({ text: s.name });
-  sw.pick('snapshots', 'click');
+  renderList();
 }
 
 /** A new schedule for a share: its dataset on each ZFS place and each btrfs disk it lies on, preselected */
 function coverPlanPre(s) {
   const mounts = new Map((state?.btrfs?.devices || []).map((d) => [d.name, d.mount]));
-  const ids = (s.places || []).map((e) => (e.kind === 'dataset' ? `zfs:${e.place}/${s.name}` : e.fs === 'btrfs' && mounts.has(e.place) ? `btrfs:${mounts.get(e.place)}` : null));
+  const ids = (s.places || []).map((e) => (e.kind === 'dataset' ? `zfs:${e.ds || `${e.place}/${s.name}`}` : e.fs === 'btrfs' && mounts.has(e.place) ? `btrfs:${mounts.get(e.place)}` : null));
   return { label: s.name.slice(0, 40), targets: ids.filter(Boolean), share: s.name };
 }
 
-/** A plain folder: what it means for her snapshots, and how Unraid's mover makes it a dataset (proved on Unraid 7.4.0) */
+/**
+ * A plain folder: what it means for her snapshots, and what helps — [{kind: p | callout | li, key}]. Unraid's mover makes it a
+ * dataset where that works (`way`, agent/desks/snapshot-cover.php snapshotCoverWay()); else the
+ * whole place in a schedule. What to know comes before the first step.
+ */
+function coverHowParts(s, e) {
+  const way = e.way || 'mover';
+  if (way !== 'mover' && way !== 'once') return [['p', 'no_' + way], ['p', 'whole']];
+  const onArray = !!coverPlace(e.place).array;
+  const twice = !onArray && snaps.some((x) => x.ds === (e.ds || e.place) && !x.docker);       // its snapshots keep the old copy
+  const loose = onArray && Object.values(state?.cover?.places || {}).some((p) => p.array && !['zfs', 'btrfs'].includes(p.fs));   // … Unraid picks the disk
+  return [['p', 'what'], ['p', 'fix'], ['callout', onArray ? 'room_array' : 'room_pool'], ...(twice ? [['callout', 'twice']] : []),
+    ['li', 's1'], ['li', onArray ? 's2_array' : 's2_pool'], ...(loose ? [['li', 's3_disks']] : []), ['li', onArray ? 's3_array' : way === 'once' ? 's3_once' : 's3_pool'], ['li', 's4'],
+    ...(!onArray && Object.values(state?.cover?.places || {}).some((p) => p.array && p.fs === 'zfs') ? [['p', 'left']] : [])];
+}
+
 function coverHow(s, e) {
-  const onArray = !!state?.cover?.places?.[e.place]?.array;
-  const p = { share: s.name, place: e.place };
+  const zfs = Object.entries(state?.cover?.places || {}).filter(([, d]) => d.array && d.fs === 'zfs').map(([name]) => name);
+  const p = { share: s.name, place: e.place, disks: zfs.join(', ') };
   const box = el('div', 'sp-how');
-  box.appendChild(el('p', '', T('cover.how.what', p)));
-  box.appendChild(el('p', '', T('cover.how.fix', p)));
-  const ol = el('ol');
-  ['s1', onArray ? 's2_array' : 's2_pool', onArray ? 's3_array' : 's3_pool', 's4'].forEach((k) => ol.appendChild(el('li', '', T('cover.how.' + k, p))));
-  box.appendChild(ol);
-  box.appendChild(el('p', 'callout', T('cover.how.note', p)));
+  let ol = null;
+  for (const [kind, key] of coverHowParts(s, e)) {
+    const n = el(kind === 'li' ? 'li' : 'p', kind === 'callout' ? 'callout' : '', T('cover.how.' + key, p));
+    if (kind !== 'li') { box.appendChild(n); continue; }
+    if (!ol) box.appendChild(ol = el('ol'));
+    ol.appendChild(n);
+  }
   Office.dialog({ title: T('cover.how.title', p), body: box, wide: true, buttons: [{ text: Office.t('common.close') }] });
 }
 
@@ -974,7 +1038,8 @@ function coverGaps() {
     if (!p.enabled || !p.last_run) continue;
     const q = { plan: T('cover.plan', { name: p.label }), when: fmt.date(p.last_run, true) };
     const skipped = (p.skipped || []).map((t) => String(t).replace(/^(zfs|btrfs):/, ''));
-    if (skipped.length) out.push(T('cover.gap.asleep', { ...q, targets: skipped.join(', '), n: skipped.length }));
+    const places = [...new Set(skipped.map((t) => (t.startsWith('/') ? t.split('/').pop() : t.split('/')[0])))];
+    if (skipped.length) out.push(T('cover.gap.asleep', { ...q, targets: skipped.join(', '), places: places.join(', '), n: places.length }));
     if (p.result === 'failed' || p.result === 'partly') out.push(T('cover.gap.' + p.result, q));
   }
   return out;
@@ -997,8 +1062,18 @@ function coverSection() {
   const list = el('div', 'box');
   shares.forEach((s) => list.appendChild(coverRow(s)));
   box.appendChild(list);
+  if (plansPaused()) box.appendChild(el('p', 'callout sp-cover-gap', T('cover.paused')));
+  // the tour's tick helps only where snapshots can be (the others are looked at when they are awake anyway)
+  const tick = [...new Set(shares.flatMap((s) => s.unseen || []))].filter((x) => coverPlace(x).asleep && ['zfs', 'btrfs'].includes(coverPlace(x).fs));
+  if (tick.length) box.appendChild(el('p', 'callout sp-cover-gap', T('cover.unseen_tour', { n: tick.length, places: tick.join(', ') })));
   coverGaps().forEach((g) => box.appendChild(el('p', 'callout sp-cover-gap', g)));
   return box;
+}
+
+/** A preset's schedule named after the label: at most 40 characters (snapPlanSave()), the ending always whole — else the two read the same */
+function presetName(key, name) {
+  const room = 40 - [...T('plan.preset.' + key, { name: '' })].length;
+  return T('plan.preset.' + key, { name: [...name].slice(0, Math.max(1, room)).join('').trim() });
 }
 
 /**
@@ -1016,7 +1091,7 @@ function moverHeld(chosen, recursive) {
       const from = s.use === 'yes' ? e.place === s.pool : (s.pool2 ? e.place === s.pool2 : !!places[e.place]?.array);
       if (!from) continue;
       const taken = e.fs === 'btrfs' ? chosen.has(`btrfs:${mounts.get(e.place)}`)
-        : e.fs === 'zfs' && (chosen.has(`zfs:${e.place}/${s.name}`) || (chosen.has(`zfs:${e.place}`) && (recursive || e.kind === 'folder')));
+        : e.fs === 'zfs' && (chosen.has(`zfs:${e.ds || `${e.place}/${s.name}`}`) || (chosen.has(`zfs:${e.place}`) && (recursive || e.kind === 'folder')));
       if (!taken) continue;
       const to = s.use === 'yes' ? (s.pool2 || T('array')) : s.pool;
       const key = `${e.place}\n${to}`;
@@ -1085,7 +1160,7 @@ function listed() { return snaps.filter((s) => !s.docker || view.dockerBox.check
 function matching() {
   const f = view.bar.read();
   const pool = poolFilter();
-  return listed().filter((s) => (!pool || s.pool === pool) && (!f.pick || source(s).key === f.pick) && Office.fits(f.words, snapHay(s)));
+  return listed().filter((s) => (!pool || s.pool === pool) && (!f.pick || source(s).key === f.pick) && coverFits(s) && Office.fits(f.words, snapHay(s)));
 }
 /** A snapshot's words for the filter: dataset@name, its source, «mounted», a VM snapshot's description */
 const snapHay = (s) => [`${s.ds}@${s.name}`, source(s).label, fixedMounts(s).length ? T('mounted') : '', s.description || ''];
@@ -1174,7 +1249,7 @@ function renderList() {
 }
 /** The bar after drawing: «n of m fit» (m = her whole list — what the switches hide counts, the empty list says so), the pool tile's note line */
 function barDone(n) {
-  view.bar.done(n, state ? listed().length : 0, sw.note('list'));
+  view.bar.done(n, state ? listed().length : 0, { ...sw.note('list'), parts: coverOnly ? [[T('cover.only_share', { name: coverOnly.name }), coverOnlyEnd]] : [] });
 }
 
 function foldButton() {
@@ -2203,8 +2278,8 @@ async function planDialog(p, pre) {
         const base = { id: p ? p.id : '', targets: [...chosen], recursive: recursive.input.checked, skip_asleep: asleep.input.checked };
         const name = label.value.trim();
         // a preset's schedules: hourly at the full hour keeping 24, daily at 03:00 keeping 14 — named after the label
-        const hourly = { ...base, label: T('plan.preset.hourly_name', { name: name.slice(0, 28) }).slice(0, 40), cron: '0 * * * *', keep: 24, max_days: 0 };
-        const daily = { ...base, label: T('plan.preset.daily_name', { name: name.slice(0, 28) }).slice(0, 40), cron: '0 3 * * *', keep: 14, max_days: 0 };
+        const hourly = { ...base, label: presetName('hourly_name', name), cron: '0 * * * *', keep: 24, max_days: 0 };
+        const daily = { ...base, label: presetName('daily_name', name), cron: '0 3 * * *', keep: 14, max_days: 0 };
         const plans = preset === 'often' ? [hourly, daily] : preset === 'rare' ? [daily]
           : [{ ...base, label: name, cron: cronOf(), keep: +keep.value, max_days: +days.value || 0 }];
         let saved = 0;
@@ -2619,6 +2694,7 @@ Office.placesFrom(ID, (s) => {
 
 if (globalThis.OFFICE_DESK_TESTS) {
   globalThis.OFFICE_DESK_TESTS.snapshot = { setState, poolSplit, splitLines, source, sourceByName, laneOf, deletable, bulkable, rowMenu, sizeKnown, sw, build, render, hiddenCounts, filtered, listed, snapsCard, plansSchedule, bubbleText, planRow,
-    setView: (v) => { view = v; }, view: () => view, pickPending, poolFilter, diskCards };
+    setView: (v) => { view = v; }, view: () => view, pickPending, poolFilter, diskCards,
+    coverText, coverMark, coverTitle, coverCard, coverHowParts, coverHolders, coverGaps, coverView, presetName };
 }
 })();
