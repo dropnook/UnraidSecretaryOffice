@@ -431,9 +431,10 @@ function build(root) {
   v.allBox = el('input');
   v.allBox.type = 'checkbox';
   v.allLabel = el('span', '', Office.t('common.all'));
+  v.all = all;
   all.append(v.allBox, v.allLabel);
   v.allBox.onchange = () => {
-    const vis = filtered().filter(bulkable);
+    const vis = onPage(filtered()).filter(bulkable);
     const every = vis.length > 0 && vis.every((s) => selection.has(s.id));
     vis.forEach((s) => (every ? selection.delete(s.id) : selection.add(s.id)));
     renderList();
@@ -1233,6 +1234,8 @@ function matching() {
 /** A snapshot's words for the filter: dataset@name, its source, «mounted», a VM snapshot's description, its note */
 const snapHay = (s) => [`${s.ds}@${s.name}`, source(s).label, fixedMounts(s).length ? T('mounted') : '', s.description || '', s.note || ''];
 function filtered() { return matching().filter((s) => !hiddenBySwitch(s)); }
+/** Of these, what the page shows — selecting means deleting, so only that can be selected: on the time axis what stands in the time drawn, in a list every row */
+const onPage = (list) => (grouping === 'axis' && axis.span ? axisCells(list, axis.span).flatMap(([, at]) => at) : list);
 
 // ------------------------------------------------------------------ groups
 /** A group is a dataset or disk: in the list by dataset, and as a lane of the time axis */
@@ -1323,8 +1326,9 @@ function drawList() {
     return;
   }
   const shown = filtered();
-  // selecting means deleting: what the filter hides is not selected (only the rows drawn can be)
-  const ids = new Set(shown.map((s) => s.id));
+  // selecting means deleting: what the filter hides is not selected (only what is drawn can be, onPage())
+  axis.span = grouping === 'axis' ? axisSpan() : null;
+  const ids = new Set(onPage(shown).map((s) => s.id));
   for (const id of [...selection]) if (!ids.has(id)) selection.delete(id);
   barDone(shown.length);
   if (!shown.length) {
@@ -1342,7 +1346,7 @@ function drawList() {
     return;
   }
   empty.hidden = true;
-  if (grouping === 'axis') list.appendChild(axisBox(makeGroups(shown)));
+  if (grouping === 'axis') list.appendChild(axisBox(makeGroups(shown), axis.span));
   else for (const g of makeGroups(shown)) list.appendChild(buildGroup(g));
   selectionChanged();
   foldButton();
@@ -1552,8 +1556,8 @@ const AXIS_SIDES = 316;            // px beside the marks: the lane's name and w
 const AXIS_SMALL = 10 * 1048576;   // new in a snapshot (`written`): less is a small dot …
 const AXIS_BIG = 1073741824;       // … from here on a big one
 /** zoom: the step (kept) · back: so many days before today the axis ends · many: {key, ids} a number's rows, open ·
-    from: {key, lo, hi} the mark clicked last, where Shift+click counts from · drawn: what axisFit() compares · lanes: {key, paint(): its marks' state, draw(): what is open under it} */
-const axis = { zoom: AXIS[Office.store('snapshot.zoom')] && Office.store('snapshot.zoom') !== 'phone' ? Office.store('snapshot.zoom') : 'month', back: 0, many: null, from: null, width: 0, drawn: '', lanes: [] };
+    from: {key, lo, hi} the mark clicked last, where Shift+click counts from · span: the time drawn, axisSpan() then · drawn: what axisFit() compares · lanes: {key, paint(): its marks' state, draw(): what is open under it} */
+const axis = { zoom: AXIS[Office.store('snapshot.zoom')] && Office.store('snapshot.zoom') !== 'phone' ? Office.store('snapshot.zoom') : 'month', back: 0, many: null, from: null, width: 0, span: null, drawn: '', lanes: [] };
 
 const axisWidth = () => axis.width || 1000;
 const axisNarrow = () => axisWidth() < 560;
@@ -1627,13 +1631,15 @@ function axisCloser(list) {
 /** Shift+click on a mark: hers from the mark clicked last in this lane up to here are selected — only what may go several at once; all of them already: no longer */
 function axisPick(g, list) {
   const own = { key: g.key, lo: list[list.length - 1].t, hi: list[0].t };
-  const from = axis.from && axis.from.key === g.key ? axis.from : own;
+  const there = onPage(g.items);
+  const from = axis.from && axis.from.key === g.key && there.some((s) => s.t >= axis.from.lo && s.t <= axis.from.hi) ? axis.from : own;      // never from a mark out of sight
   const lo = Math.min(own.lo, from.lo), hi = Math.max(own.hi, from.hi);
-  const may = g.items.filter((s) => s.t >= lo && s.t <= hi && bulkable(s));
+  const may = there.filter((s) => s.t >= lo && s.t <= hi && bulkable(s));
   axis.from = from;
   if (!may.length) { Office.toast(whyNot(list[0]) || T('axis.single')); return; }
   const every = may.every((s) => selection.has(s.id));
   may.forEach((s) => (every ? selection.delete(s.id) : selection.add(s.id)));
+  if (axis.many?.key === g.key) axis.lanes.find((l) => l.key === g.key)?.draw();      // the rows open under a number: their ticks too
   selectionChanged();
 }
 
@@ -1714,7 +1720,7 @@ function axisLane(g, a) {
 
   const focusMark = (m) => { marks.forEach((x) => { x.b.tabIndex = x === m ? 0 : -1; }); };
   if (marks.length) focusMark(marks[marks.length - 1]);
-  const open = () => marks.find((m) => (axis.many?.key === g.key ? axis.many.ids.includes(m.list[0].id) : m.list.some((s) => s.id === marked.get(g.key))));
+  const open = () => marks.find((m) => (axis.many?.key === g.key ? m.list.some((s) => axis.many.ids.includes(s.id)) : m.list.some((s) => s.id === marked.get(g.key))));
   const paint = () => {
     const on = slot.hidden ? null : open();
     marks.forEach((m) => {
@@ -1730,7 +1736,7 @@ function axisLane(g, a) {
     if (!e.detail) (m ? m.b : name).focus({ preventScroll: true });
   };
   const draw = () => {
-    const rows = axis.many?.key === g.key ? g.items.filter((s) => axis.many.ids.includes(s.id)) : [];
+    const rows = axis.many?.key === g.key ? g.items.filter((s) => axis.many.ids.includes(s.id) && marks.some((m) => m.list.includes(s))) : [];
     const s = rows.length || !open() ? null : g.items.find((x) => x.id === marked.get(g.key));      // out of sight with its mark
     if (rows.length) {
       const head = el('div', 'sp-panel-head');
@@ -1780,8 +1786,8 @@ function axisLane(g, a) {
 }
 
 /** The time axis: the steps and the arrows, the dates, a lane per group, what the marks mean */
-function axisBox(groups) {
-  const a = axisSpan();
+function axisBox(groups, a = axisSpan()) {
+  axis.span = a;
   const box = el('div', 'sp-axis' + (a.narrow ? ' sp-axis-narrow' : ''));
   axis.drawn = `${a.narrow} ${a.cell}`;
   const tools = el('div', 'sp-axis-tools');
@@ -2311,8 +2317,9 @@ function rowMenu(s) {
 // ------------------------------------------------------------------ selection
 function selectionChanged() {
   if (!view) return;
-  const vis = filtered().filter(bulkable);
+  const vis = onPage(filtered()).filter(bulkable);
   const n = selection.size;
+  view.all.title = grouping === 'axis' ? T('axis.all_title') : '';
   view.allLabel.textContent = n === 0 ? Office.t('common.all') : T('selected', { n });
   view.allBox.disabled = !vis.length;
   view.allBox.checked = vis.length > 0 && vis.every((s) => selection.has(s.id));

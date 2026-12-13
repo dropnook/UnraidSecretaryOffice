@@ -80,6 +80,7 @@
   "group.axis_title": "Une ligne par dataset ou disque, le plus récent à droite",
   "axis.sub": "Point = ouvrir · nombre = plusieurs snapshots · nom = vers la liste",
   "axis.sub_shift": "Maj+clic = sélectionner (pour supprimer)",
+  "axis.all_title": "Tous dans la période affichée",
   "axis.week": "Semaine",
   "axis.month": "Mois",
   "axis.year": "Année",

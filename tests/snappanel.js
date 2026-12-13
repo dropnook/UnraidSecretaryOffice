@@ -256,7 +256,31 @@ same('opening asks the server nothing: no post, no new look', asked, []);
   box = S.axisBox(group());
   same('axis: nothing in view, its newest older: said, the way there', box.all((n) => n.dataset.act === 'before').map((n) => n.textContent), [`‹ R${ago(200)}`]);
   S.axis.back = 0;
-  for (const k of ['axis.sub', 'axis.sub_shift', 'axis.week', 'axis.month', 'axis.year', 'axis.older', 'axis.newer', 'axis.to_list', 'axis.mine', 'axis.other', 'axis.size', 'group.axis', 'group.axis_title']) T(k);
+
+  // review of round 6, F1: the rows open under a number show what is selected, whichever way it was
+  const trio = ['x', 'y', 'w'].map((n, i) => z(n, { lane: 'hers', by: 'made' }, { t: ago(1) + i, guid: '2' + i }));
+  const lane = (l) => { b.zfs.snapshots = l; S.setState(b); S.axis.lanes = []; box = S.axisBox(S.makeGroups(l)); };
+  const ticks = () => slot().all((n) => n.tag === 'input' && n.type === 'checkbox').map((n) => n.checked);
+  lane(trio);
+  click(0);
+  same('axis: a number no step takes apart opens its rows, none ticked', ticks(), [false, false, false]);
+  click(0, { shiftKey: true });
+  same('axis: Shift+click on it: selected, and its rows ticked', [S.selected().length, ticks()], [3, [true, true, true]]);
+  click(0, { shiftKey: true });
+  same('axis: … once more: none, its rows not ticked any more', [S.selected().length, ticks()], [0, [false, false, false]]);
+  click(0);
+
+  // F3: the mark clicked last went out of sight (the window is narrow now): Shift+click doesn't count from it
+  lane([0, 5, 20].map((d, i) => z('d' + d, { lane: 'hers', by: 'made' }, { t: ago(d), guid: '3' + i })));
+  click(0);
+  S.axis.width = 375;
+  S.axis.lanes = [];
+  box = S.axisBox(S.makeGroups(b.zfs.snapshots));
+  click(1, { shiftKey: true });
+  same('axis: Shift+click never counts from a mark out of sight', S.selected(), ['zfs:tank/photos@d0']);
+  click(1, { shiftKey: true });
+  S.axis.width = 0;
+  for (const k of ['axis.all_title', 'axis.sub', 'axis.sub_shift', 'axis.week', 'axis.month', 'axis.year', 'axis.older', 'axis.newer', 'axis.to_list', 'axis.mine', 'axis.other', 'axis.size', 'group.axis', 'group.axis_title']) T(k);
   S.setGrouping('dataset');
   S.setState(base());
   asked.length = 0;
