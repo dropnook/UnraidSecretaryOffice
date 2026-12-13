@@ -288,6 +288,9 @@
   .fb-zone-side{display:flex; flex-direction:column; gap:10px; min-width:0}
   .fb-zone{gap:6px}
   .fb-react .seg, .fb-cpu .seg{align-self:flex-start}
+  .fb-runon{display:flex; flex-wrap:wrap; gap:8px; align-items:center}
+  .fb-runon select{width:auto}
+  .fb-uncovered-usb{margin-top:6px}
   .fb-zone-head .fb-input{flex:1 1 auto; font-size:14px; font-weight:600}
   .fb-zone-start{align-items:flex-start; gap:8px}
   /* «take over»: what he would set right now — a compact table, the zone's name once with its warmest source under it */

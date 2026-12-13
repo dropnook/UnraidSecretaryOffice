@@ -373,7 +373,7 @@
   "setup.live_switch": "Cambiar la reproducción en curso en Unraid (carga el programa auxiliar gdb, {size}, en el flash)",
   "setup.live_switch_hint": "El disco del array puede dormir después.",
   "setup.live_sleep": "Después poner a dormir el disco y la paridad",
-  "setup.live_sleep_hint": "En cuanto nada más los necesite — como el botón de spin-down en Unraid.",
+  "setup.live_sleep_hint": "En cuanto nada más los necesite — como el botón de spin-down en Unraid. Con ⟦reconstruct write⟧, también los otros discos de datos que el traslado despertó.",
   "setup.live_reserve": "Espacio en el presupuesto para la reproducción (%)",
   "setup.live_reserve_size": "{pct} % · {size}",
   "setup.live_reserve_hint": "Esta parte del presupuesto la deja libre cada ejecución, programada o iniciada a mano, para las películas que se están reproduciendo.",
