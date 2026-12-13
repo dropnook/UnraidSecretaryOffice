@@ -2136,7 +2136,7 @@ The same thing has the same word on every desk and text; grammar follows the wor
     kept when it writes the marker again for the same target, else by the first run of this engine) and `token` (16 hex, new each time a run opens the disk: noted in
     `tokens` first, then written into the marker, then `tokens` = only the new one). A marker whose token is not in its disk's `tokens` is a block-by-block copy of
     that disk, or the server's notes were set back (the data folder restored, rolled back): it gets an id of its own, its newest states are in doubt, the other disk's entry is not touched
-    (warning `target_files_twin {id, name, disk, was, why}`). `opens` (marker and notes, both optional) counts the openings and tells the two apart: the marker's lower = `why` `copy`, higher = `set_back`, equal or missing = `unknown` (the text then names both).
+    (warning `target_files_twin {id, name, disk, was, why}`). `opens` (marker and notes, both optional) counts the openings and tells the two apart: the marker's lower = `why` `copy`, higher = `set_back`, equal or missing = `unknown` (the text then names both). An engine before it leaves the marker's count and drops the notes': the next one counts on from whichever has it.
     A disk the notes don't know gets its entry in `disks` (and the warning is said) only once its marker could be written: on a full one no new id is noted night after night.
     A disk without `disk_id` while another disk of the target has one: in doubt the same way. The top level is the last disk's (an older engine reads only that).
     `told.json` (when a loss was last said; again after a week; `low`: `{<disk id>: since}`, below). `states.json` also has `oldest: {unit, time}`: of the units still backed up, the one

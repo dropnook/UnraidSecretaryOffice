@@ -2885,6 +2885,17 @@ function testUsbWriteTwins(): void
     $n9 = $w->night();
     $se = $w->json('session.json')['disks'] ?? [];
     same('usb write: ... once it can be written: one entry, the disk\'s own, and said', ['ok', 'set_back', 1, true], [$n9['result'], $why($n9), count($se) - count($had), isset($se[$marker()['disk_id'] ?? '-'])], $w->log);
+    // an engine before the count opened the disk: it leaves the marker's as it is and writes its notes without one. Counted on, not from 1 - a copy made
+    // before that would look like notes that were set back; the other way round (the office wrote the marker) the notes' counts
+    $n = (int) ($marker()['opens'] ?? 0);
+    $strip = fn (string $file, string $jq) => exec("jq -c '$jq' $file >{$w->t}/strip && cat {$w->t}/strip >$file");
+    $strip($f, 'del(.disks[].opens)');
+    $r1 = $w->night();
+    $a = [$n > 0, $r1['result'], $r1['codes'], ($marker()['opens'] ?? 0) - $n, $w->json('session.json')['disks'][$marker()['disk_id'] ?? '-']['opens'] ?? null];
+    $w->disk('jq -c "del(.opens)" ' . TARGET_MARKER . ' >strip && cat strip >' . TARGET_MARKER . '; rm strip');
+    $r2 = $w->night();
+    same('usb write: the count is missing in the notes or on the disk: nothing is said, it goes on from the one that has it', [[true, 'ok', [], 1, $n + 1], ['ok', [], $n + 2]],
+        [$a, [$r2['result'], $r2['codes'], $marker()['opens'] ?? null]], $w->log);
     $w->close('usb write: two disks, copies of each other');
 }
 

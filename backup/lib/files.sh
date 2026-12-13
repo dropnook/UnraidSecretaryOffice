@@ -917,10 +917,14 @@ files_session_read() { # -> FL_UNCLEAN, FL_NORECORD, FL_DISK, FL_DISK_WAS, FL_DI
             | "\(.was) \(.no) \(if $mn == 0 or $sn == 0 or $mn == $sn then "unknown" elif $mn < $sn then "copy" else "set_back" end) \($sn) \(.u | unique | tojson)"' "$f" 2>/dev/null)"
         if [[ -n "$s" ]]; then
             read -r was no why n FL_UNCLEAN <<<"$s"; FL_DISK_WAS="$was"; FL_NORECORD="$no"
-            [[ "$was" != "same" ]] || FL_OPENS="$n"
+            FL_OPENS="$n"
             [[ "$was" != "clone" ]] || FL_DISK_WHY="$why"
         fi
     fi
+    # the disk and the notes count on from whichever knows more: an engine before this count, or the office, wrote one of them without it. A copy's
+    # new id begins at 0
+    (( FL_OPENS >= ${mn:-0} )) || FL_OPENS="$mn"
+    [[ "$FL_DISK_WAS" != "clone" ]] || FL_OPENS=0
     [[ "$FL_DISK_WAS" == "same" ]] || FL_DISK_NEW=1
     case "$FL_DISK_WAS" in
         same)  FL_DISK="$mid" ;;
