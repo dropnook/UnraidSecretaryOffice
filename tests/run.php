@@ -3857,7 +3857,14 @@ function testJackLive(): void
     $restore = jackLiveOfficeJob("$t/sproc", 99);
     $cmd(12, '/bin/bash /usr/local/emhttp/plugins/unraid-secretary-office/backup/backup.sh --scheduled');
     $backup = jackLiveOfficeJob("$t/sproc", 99);
-    same('live sleep: the office\'s long jobs — a live fetch and the look are none; a restore, a backup run are', [false, true, true], [$quiet, $restore, $backup]);
+    $cmd(12, '/usr/bin/php /usr/local/emhttp/plugins/unraid-secretary-office/agent/agent.php job snapshot-bulk');
+    $bulk = jackLiveOfficeJob("$t/sproc", 99);
+    $cmd(12, '/usr/bin/php /usr/local/emhttp/plugins/unraid-secretary-office/agent/agent.php job snapshot-plans');
+    $plans = jackLiveOfficeJob("$t/sproc", 99);
+    same('live sleep: the office\'s long jobs — a live fetch, the look and Ms. Snapshotini\'s plans are none; a restore, a backup run, her deleting several at once are',
+        [false, true, true, true, false], [$quiet, $restore, $backup, $bulk, $plans]);
+    $plgJobs = preg_match('/^jobs="[^"\n]*agent\\\\\.php job \(([^)]+)\)/m', (string) file_get_contents(OFFICE_DIR . '/plugin/unraid-secretary-office.plg'), $mj) ? $mj[1] : '';
+    check('live sleep: his list of the office\'s long jobs is the update guard\'s', $plgJobs !== '' && str_contains(JACK_LIVE_SLEEP_JOBS, "job (?:$plgJobs)(?: |\$)"));
     // the page: the setting under the switch, the lines on his list, the texts ×5
     $js = (string) file_get_contents(OFFICE_WEB . '/desks/jack/desk.js');
     check('live sleep page: the setting under the switch (shown only while it is ticked), a line per outcome on his list',
@@ -40271,6 +40278,9 @@ function testStrings(): void
         $sources[basename($file, '.php')][] = $file;
     }
     $sources['snapshot'][] = OFFICE_DIR . '/agent/lib/snapshotplans.php';
+    // Ms. Snapshotini's «Am I covered?» lives in a file of its own beside her desk (agent/desks/snapshot-cover.php)
+    $sources['snapshot'] = array_merge($sources['snapshot'], $sources['snapshot-cover'] ?? []);
+    unset($sources['snapshot-cover']);
     // Mr. Restori's drill lives in a file of its own beside his desk (agent/desks/restore-drill.php)
     $sources['restore'] = array_merge($sources['restore'] ?? [], $sources['restore-drill'] ?? []);
     unset($sources['restore-drill']);
@@ -42531,6 +42541,16 @@ function testDashboardJobs(): void
     same('dash jobs: the lock held — her plans at work', [['desk' => 'snapshot', 'kind' => 'plans']], officeJobsSnapshot($lock));
     flock($fh, LOCK_UN);
     fclose($fh);
+    // … and her job deleting several of her snapshots (its own lock)
+    $bulkLock = "$tmp/snapshot-bulk.lock";
+    $bh = fopen($bulkLock, 'c');
+    same('dash jobs: her bulk lock there, free — no line', [], officeJobsSnapshot($lock, $bulkLock));
+    flock($bh, LOCK_EX);
+    same('dash jobs: her bulk lock held — she is deleting several', [['desk' => 'snapshot', 'kind' => 'bulk']], officeJobsSnapshot($lock, $bulkLock));
+    flock($bh, LOCK_UN);
+    fclose($bh);
+    check('dash jobs: the agent looks at both of her locks', str_contains((string) file_get_contents(OFFICE_DIR . '/agent/lib/jobs.php'),
+        "officeJobsSnapshot(RUN_DIR . '/snapshot-plans.lock', RUN_DIR . '/snapshot-bulk.lock')"));
 
     // Jack Streamer: a real run with its live panel (percent by bytes, the file it is on), a dry run, the gather
     $prog = ['phase' => 'fill', 'total' => ['files' => 4, 'done_files' => 1, 'bytes' => 4000, 'done_bytes' => 1450],
@@ -42592,6 +42612,7 @@ function testDashboardJobs(): void
         ['desk' => 'future', 'kind' => 'thing'],
         ['desk' => 'moverelli', 'kind' => 'night', 'mode' => 'run', 'phase' => 'free', 'share' => null, 'moved' => null, 'who' => 'jack', 'with_jack' => true],
         ['desk' => 'moverelli', 'kind' => 'night', 'mode' => 'run', 'phase' => 'free', 'share' => null, 'moved' => null, 'who' => 'her', 'with_jack' => true],
+        ['desk' => 'snapshot', 'kind' => 'bulk'],
     ];
     // the plugin's layout: src/ beside the web files
     @mkdir("$tmp/plugin/src", 0700, true);
@@ -42626,7 +42647,9 @@ function testDashboardJobs(): void
         ['moverelli', 'avatar.svg', 'Ms. Moverelli', '1 file moved', 'Looking around'],
         null,
         ['moverelli', 'avatar.svg', 'Ms. Moverelli', 'At work', 'Joint run · Jack Streamer gives back'],
-        ['moverelli', 'avatar.svg', 'Ms. Moverelli', 'At work', 'Joint run · Ms. Moverelli makes room']], $o['en'] ?? $raw);
+        ['moverelli', 'avatar.svg', 'Ms. Moverelli', 'At work', 'Joint run · Ms. Moverelli makes room'],
+        ['snapshot', 'avatar.svg', 'Ms. Snapshotini', 'Deleting snapshots', '']], $o['en'] ?? $raw);
+    same('dash jobs: German — her deleting of several', 'Löscht Snapshots', $o['de'][13][3] ?? null);
     same('dash jobs: German', ['Sichert gerade', 'Schritt 2 von 5', '12 Dateien verschoben', 'Holt Sommer am See.mkv'],
         [$o['de'][0][3] ?? null, $o['de'][1][4] ?? null, $o['de'][7][3] ?? null, $o['de'][4][4] ?? null]);
     $quiet = (string) ($o['quiet'] ?? '');
@@ -42635,7 +42658,7 @@ function testDashboardJobs(): void
         str_contains($quiet, 'Backed up') && !str_contains($quiet, 'right now') && !str_contains($quiet, 'Ms. Snapshotini'), $quiet);
     check('dash jobs: the agent\'s word unknown — the state file as before', str_contains((string) ($o['unknown'] ?? ''), 'Backing up right now'), (string) ($o['unknown'] ?? ''));
     check('dash jobs: at work — the messenger and a line each, linked to the desk, the quiet backup row gone',
-        substr_count($busy, 'class="sso-dash-row"') === 13 && (bool) preg_match('~#/jack"><img class="sso-dash-icon" src="[^"]*desks/jack/avatar\.svg~', $busy)
+        substr_count($busy, 'class="sso-dash-row"') === 14 && str_contains($busy, 'Deleting snapshots') && (bool) preg_match('~#/jack"><img class="sso-dash-icon" src="[^"]*desks/jack/avatar\.svg~', $busy)
         && str_contains($busy, '#/restore/drill"') && str_contains($busy, 'Offsite · 2 of 3') && !str_contains($busy, 'Backed up'), $busy);
     hardeningRm($tmp);
 }
@@ -53586,6 +53609,12 @@ exit(0);'),
     $GLOBALS['snapshotPartnerPairs'] = "$tmp/pairs.json";
     $GLOBALS['snapshotRecordFile'] = "$tmp/record/deletes.jsonl";
     $GLOBALS['snapshot'] = null;
+    // several at once are only her own (snapshot-lanes.php): these are — made on her page, by her record (the stand-in's guids)
+    $engineBefore = $GLOBALS['snapshotEngine'] ?? null;
+    $GLOBALS['snapshotEngine'] = ['hired' => false, 'running' => false, 'settings' => []];
+    if (!testsOffLinux() && snapshotRecordReady()) {
+        writeAtomic(snapshotMadeFile(), jsonEncode(['v' => 1, 'zfs' => array_fill_keys(array_map('strval', range(20, 30)), ['t' => 1, 'pool' => 'tank', 'ds' => 'tank/appdata']), 'btrfs' => (object) []]), 0600, 0, 0);
+    }
     $id = fn (string $n): string => "zfs:tank/appdata@$n";
     $calls = function () use ($tmp): array {
         $out = array_map(fn ($l) => implode(' ', json_decode($l, true)), file("$tmp/calls.log", FILE_IGNORE_NEW_LINES) ?: []);
@@ -53612,7 +53641,9 @@ exit(0);'),
             [$r['deleted'], array_column($r['failures'], 'key'), $calls()]);
         // her record is written only into a folder root's alone (snapshotRecordReady())
         if (!testsOffLinux('busy: her record, root\'s folder')) {
-            $rec = array_map(fn ($l) => array_diff_key(json_decode($l, true), ['t' => 1]), file("$tmp/record/deletes.jsonl", FILE_IGNORE_NEW_LINES));
+            // (what she was about to delete and what a failed destroy kept — «deleting», «kept» — is testSnapshotLanes')
+            $rec = array_values(array_filter(array_map(fn ($l) => array_diff_key(json_decode($l, true), ['t' => 1]), file("$tmp/record/deletes.jsonl", FILE_IGNORE_NEW_LINES)),
+                fn ($e) => !in_array($e['do'], ['deleting', 'kept'], true)));
             same('busy: … her record says what was freed and deleted', [
                 ['do' => 'deleted', 'fs' => 'zfs', 'ds' => 'tank/appdata', 'names' => ['s1']],
                 ['do' => 'freed', 'ds' => 'tank/appdata', 'name' => 's2', 'where' => 'container', 'container' => 'minio', 'path' => '/data/.zfs/snapshot/s2'],
@@ -53700,7 +53731,7 @@ exit(0);'),
     } finally {
         $GLOBALS['snapshot'] = null;
         unset($GLOBALS['snapshotHost'], $GLOBALS['snapshotPartnerPairs']);
-        foreach (['disksIni' => $iniBefore, 'snapshotRecordFile' => $recordBefore] as $k => $v) {
+        foreach (['disksIni' => $iniBefore, 'snapshotRecordFile' => $recordBefore, 'snapshotEngine' => $engineBefore] as $k => $v) {
             if ($v === null) {
                 unset($GLOBALS[$k]);
             } else {
@@ -57286,6 +57317,7 @@ function testPlgGuard(): void
         "php $dir/agent/agent.php job gather",
         "/usr/bin/php $dir/agent/agent.php job moverelli dry --office",        // Ms. Moverelli's Smart Mover (hostLaunch)
         "php $dir/agent/agent.php job moverelli",                               // cron (job.sh's exec)
+        "/usr/bin/php $dir/agent/agent.php job snapshot-bulk",                  // Ms. Snapshotini deleting several of hers (hostLaunch)
     ];
     $free = [
         "php $dir/agent/agent.php run",
@@ -57300,7 +57332,12 @@ function testPlgGuard(): void
         "bash /tmp/uso-upgrade/backup/backup.sh",
     ];
     same('plg guard: these hold the update up', array_fill(0, count($busy), true), array_map($hit, $busy));
+    same('plg guard: the update and the remove wait with the same pattern', 2, substr_count($plg, 'jobs="' . $line . '"'));
+    same('plg guard: the Team Lead\'s fallback for a .plg he can\'t read is that pattern', $line, CT_AU_JOBS_FALLBACK);
     same('plg guard: these don\'t', array_fill(0, count($free), false), array_map($hit, $free));
+    same('plg guard: the busy message names Ms. Snapshotini\'s job too, in the update and the remove', 2, substr_count($plg, "or Ms. Moverelli's, or Ms. Snapshotini deleting several snapshots.\""));
+    same('plg guard: the scenarios\' base waits with the same pattern', 1,
+        substr_count((string) file_get_contents(OFFICE_DIR . '/tools/scenarios/base.sh'), 'JOBS="' . str_replace('$dir', '$P', $line) . '"'));
     $guard = strpos($plg, 'pgrep -f "$jobs"');
     check('plg guard: before the agent is stopped and the folder replaced', $guard !== false && $guard < strpos($plg, 'scripts/agent.sh" stop') && $guard < strpos($plg, 'rm -rf "$dir"'));
     // the install: unpacked beside and checked before the agent is stopped, then the swap — two renames
@@ -75070,7 +75107,7 @@ function testTilesMediaPages(): void
         && str_contains($snap, "el('span', 'tag', x.kind === 'zfs' ? 'ZFS' : 'btrfs')") && str_contains($snap, "card.removeAttribute('aria-pressed');")
         && str_contains($snap, "row.classList.add('tile-on');") && str_contains($snap, "node.setAttribute('aria-pressed', a.pressed ? 'true' : 'false');"));
     check('snapshot page: «Snapshots» card — how many and what they take, what the switches hide; the empty list counts the hidden ones (never «0 of 0»)',
-        str_contains($snap, "lines.push(T('snaps_tile.hidden', { what: what.join(', ') }));") && str_contains($snap, "view.bar.done(n, state ? listed().length : 0, sw.note('list'));")
+        str_contains($snap, "lines.push(T('snaps_tile.hidden', { what: what.join(', ') }));") && str_contains($snap, "view.bar.done(n, state ? listed().length : 0, { ...sw.note('list'), parts: coverOnly ? [[T('cover.only_share', { name: coverOnly.name }), coverOnlyEnd]] : [] });")
         && str_contains($snap, "T('empty.switched', { n: hid.backup + hid.partner })"));
     check('snapshot page: the search field is Office.filterBar — words folded (Office.fits), the source its select, the switches beside; deleting sees only the rows shown',
         str_contains($snap, "Office.filterBar({ key: 'snapshot.list'") && str_contains($snap, 'Office.fits(f.words, snapHay(s))')
@@ -80364,6 +80401,8 @@ require __DIR__ . '/caretaker-newcomer-tests.php';
 require __DIR__ . '/parts-tests.php';               // engine 2.87: a part of a source that isn't there tonight
 require __DIR__ . '/office-update-tests.php';       // «The office» panel: the release's day, the last releases' notes (2026-12-06)
 require __DIR__ . '/always-on-tests.php';       // «always on» (2026-11-22): its part `alwayson`
+require __DIR__ . '/snapshot-lanes-tests.php';   // Ms. Snapshotini's lanes, the job for several at once, the watchman's reader (2026-12-12)
+require __DIR__ . '/snapshot-cover-tests.php';   // Ms. Snapshotini's «Am I covered?»: the look (awake places only), the rules, the hint, the Dashboard's line (2026-12-13)
 
 /**
  * 2026-11-16 (the owner lets him out): Fanboy is a desk like the others — listed, hireable, not hired by default, steering
@@ -82919,7 +82958,7 @@ $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlan
                       'testLogsFlood',
                       'testWatchmanHandMore',
                       'testMoverelliFit', 'testMoverelliIni', 'testMoverelliIniTolerant', 'testMoverelliMoveBin', 'testMoverelliRun', 'testMoverelliGates', 'testMoverelliForeign', 'testMoverelliPage', 'testRefusedRowWords', 'testMoverelliImport', 'testNightPlan', 'testNightRun', 'testJackChaos', 'testNightOrder', 'testLetGoStartsNothing', 'testLetGoClears', 'testNightHerPool', 'testNightPicture', 'testMoverelliRunPicture', 'testNightJackCard', 'testNightJackInHerCard', 'testNightSteps', 'testNightReserve', 'testNightSnaps', 'testPoolJackOutside', 'testPoolNonZfs', 'testMoverelliSharesGone', 'testMoverelliTiles', 'testMoverelliSuggestJack', 'testMoverelliUnraid', 'testMoverelliUnraidProgress', 'testMoverelliStop', 'testMoverelliArrayStop', 'testMoverelliPowerCut', 'testMoverelliNothingMoved', 'testMoverelliCardLag', 'testMoverelliCardFile', 'testMoverelliLeftWhy', 'testMoverelliSyncMoved', 'testMoverelliTwins', 'testMoverelliNeverMoves', 'testMoverelliEta', 'testMoverelliPreferDisks', 'testMoverelliTidy', 'testMoverelliShareRoot', 'testMoverelliTrailingSpace', 'testMoverelliFuture', 'testMoverelliLeftCodesPage', 'testOfficeFmtSize', 'testMoverelliIdleRules', 'testMoverelliPageTruth', 'testMoverJackTruthRest', 'testGreetTruth', 'testMoverelliFill', 'testPoolLevel', 'testPoolBytes', 'testStreamerTab', 'testJackRemoveServer', 'testJackSaveReconnect', 'testJackConnectNoChange', 'testJackByWords', 'testStreamerBudget', 'testStreamerReset', 'testStreamerFix3', 'testDialogSeen', 'testStreamerShares', 'testJackYield',
-                      'testBackupPackages', 'testBackupFoundAside', 'testBackupKopiaItems', 'testBackupKopiaSplitTags', 'testBackupLayoutRules', 'testBackupPlaceArchives', 'testBackupBaseNamedRules', 'testBackupUnheld', 'testBackupUnheldVms', 'testBackupPlaceLike1992', 'testBackupKopiaWord', 'testBackupNewLocal', 'testBackupNewLocalOffice', 'testBackupPlace', 'testSetupUnfold', 'testSetupFilter', 'testSetupTiles', 'testSetupFirstPlace', 'testBackupPlaceOffer', 'testSetupAsleepKept', 'testSetupGoneApp', 'testSetupStoppedKept', 'testSetupNoDocker', 'testSetupBom', 'testSetupDupKey', 'testSetupUntrusted', 'testSetupKopiaGone', 'testSetupDockerOffKeeps', 'testSetupOldUserScript', 'testSetupPoolGone', 'testBackupPresets', 'testBackupSkip', 'testBackupVmOrder', 'testBackupVmWarn', 'testBackupBtrfsBrake', 'testPartnerAtOnce', 'testBackupArrayStop', 'testBackupPruneOwn', 'testBackupKopiaAutostart', 'testBackupKopiaOrder', 'testAgentBackupHooks', 'testBackupRecoverNotes', 'testDataTrust', 'testBackupScheduledUnset', 'testBackupNotifyLang', 'testBackupNotifyItems', 'testNotifyPlain', 'testJackStreamerName', 'testRetentionPartner', 'testOfficeHome', 'testBackupEpipe', 'testBackupPartnerPhase', 'testBackupMountNames', 'testBackupInside', 'testBackupPartnerOffice', 'testBackupReview172', 'testBackupFlashNever', 'testBackupKopiaNever', 'testPartnerEnded', 'testBackupAnewChoice', 'testPartnerStaleName', 'testBackupAsleep', 'testBackupAsleepOffice', 'testIcons', 'testIconSquare', 'testRestore', 'testRestoreJobs', 'testRestoreRunCard', 'testJobStale', 'testJobSilentRuns', 'testNoWallWaits', 'testRestoreVmFit', 'testRestoreVmForeign', 'testRestoreStack', 'testSetupMakeDataset', 'testSetupMakeFolder', 'testRestoreShares', 'testRestoreSnapsHold', 'testRestoreSubvolGap', 'testRestoreTwoParts', 'testRestorePaths', 'testRestoreBrowse', 'testRestoreNextcloud', 'testRestoreFindings', 'testRestoreDatabases', 'testRestoreDbStopped', 'testRestoreNames', 'testRestoreInUse', 'testRestoreSettled', 'testRestoreUnfinished', 'testRestoreAcls', 'testRestoreArrayStopWhy', 'testRestoreMeasuring', 'testRestorePutbackDb', 'testRestoreConfigNoTemplate', 'testRestoreDrill', 'testDrillSqliteAppIndex', 'testDrillShareFile', 'testDrillImageData', 'testSnapRead', 'testDrillSnapRead', 'testRenameFree', 'testRestorePartner', 'testRestoreMoveGuide', 'testPartnerTicket', 'testPartnerDoorDocs', 'testPartnerRepair', 'testPartnerStart', 'testWatchmanTicket', 'testPartnerSendBack', 'testWatchmanPartner', 'testWatchmanNet', 'testWatchmanNetIpsFamilies', 'testWatchmanNetMikrotik', 'testSnapshotPartner', 'testSnapshotBusy', 'testVmOrphans', 'testCleanupPartner', 'testLogsPartner', 'testAdvisor', 'testAdvisorDockerOff', 'testAdvisorInstall', 'testAdvisorOldTemplate', 'testAdvisorRecord', 'testAdvisorObjectLock', 'testAdvisorPartnerGuide', 'testLogsTour', 'testTruthLogsWatch', 'testLogsRules', 'testLogsPlugins', 'testLogsMine', 'testLogsFilters', 'testLogsFiltersPage', 'testWatchWakesPage', 'testWatchmanWakes', 'testWatchmanWakeExpected', 'testWatchmanWakeTrail', 'testMetrics', 'testWatchmanCats', 'testWatchmanTiles', 'testWatchmanScope', 'testWatchmanGreet', 'testWatchmanRules', 'testWatchmanKnown', 'testWatchmanSettings', 'testWatchmanRules6a', 'testWatchmanRules6b', 'testWatchmanRules6c', 'testWatchmanRules6d', 'testWatchmanRules6e', 'testWatchmanRules6f', 'testWatchmanRules6g', 'testWatchmanFrom195', 'testWatchmanRelearn', 'testWatchmanStandRender', 'testWatchmanPageBars', 'testWatchmanRulesNew', 'testWatchmanJournal', 'testWatchmanBookMore', 'testWatchmanVuln', 'testWatchmanVulnRanges', 'testWatchmanVulnPhp', 'testWatchmanVulnNvd', 'testWatchmanVulnBackoff', 'testWatchmanVulnRouters', 'testWatchmanVulnSoftware', 'testWatchmanVulnHonest', 'testWatchmanVulnLetters', 'testWatchmanVulnLook', 'testWatchmanVulnHome', 'testWatchmanVulnAdvisories', 'testWatchmanVulnAdvisoryLines', 'testWatchmanVulnPacing', 'testWatchmanVulnCredits', 'testWatchmanHot', 'testLogsigns', 'testWatchmanSigns', 'testWatchmanHw', 'testWatchmanCpuFaults', 'testWatchmanWear', 'testWatchmanHwBookMore', 'testWatchman', 'testWatchmanGone', 'testWatchmanSerious', 'testWatchmanTeamLeadOne', 'testWatchmanSeriousUndo', 'testWatchmanAtUserScript', 'testWatchmanSched', 'testWatchmanOffice', 'testWatchmanOwnCron', 'testWatchmanFlow', 'testWatchmanFlowPull', 'testWatchmanFlowGone', 'testWatchmanFlowFiles', 'testWatchmanPosture', 'testWatchmanPrivilegedStopped', 'testWatchmanSnaps', 'testWatchmanHost', 'testWatchmanStartFiles', 'testWatchmanGateway', 'testWatchmanNight', 'testWatchmanBoot', 'testNightUi', 'testJobGuard', 'testComposeBuilds', 'testUnraidPath', 'testExclusive', 'testWatchmanGoLines', 'testWatchmanFlowSources', 'testWatchmanNetMikrotikBook', 'testAdvisorMikrotikGuide', 'testDashboardJobs', 'testBackupKopiaOrphans', 'testBackupOldSourcesPage', 'testKopiaEmptied', 'testKopiaEmptiedCache', 'testBackupFutureFiles', 'testKopiaLockGuard', 'testBackup74Polish', 'testBackupAppShare', 'testSetupLeftUnsaved', 'testTipNeverKept', 'testSilentControlsMore', 'testBackupAsleepNoMust', 'testSetupUnknownKey', 'testBackupVolumeCache', 'testBackupGonePackage', 'testBackupMovedPackage', 'testSetupApplyHonest', 'testSetupViaShare', 'testSetupTravelPicture', 'testBackupTruthProtection', 'testBackupProtectionRows', 'testBackupTruthShares', 'testBackupResults', 'testRestoreTruthChips', 'testSetupOwnDatasetApply', 'testBackupNcOpen', 'testBackupPausedStopped', 'testSetupSearch', 'testBackupPlaceVerdict', 'testWatchmanFlowGuess', 'testWatchmanGuessMore', 'testBackupLastRunEnded', 'testOffsiteReach', 'testDockerSilent', 'testKopiaHang', 'testKopiaWatch', 'testWatchmanHold', 'testBackupBatchH', 'testBackupRetention',
+                      'testBackupPackages', 'testBackupFoundAside', 'testBackupKopiaItems', 'testBackupKopiaSplitTags', 'testBackupLayoutRules', 'testBackupPlaceArchives', 'testBackupBaseNamedRules', 'testBackupUnheld', 'testBackupUnheldVms', 'testBackupPlaceLike1992', 'testBackupKopiaWord', 'testBackupNewLocal', 'testBackupNewLocalOffice', 'testBackupPlace', 'testSetupUnfold', 'testSetupFilter', 'testSetupTiles', 'testSetupFirstPlace', 'testBackupPlaceOffer', 'testSetupAsleepKept', 'testSetupGoneApp', 'testSetupStoppedKept', 'testSetupNoDocker', 'testSetupBom', 'testSetupDupKey', 'testSetupUntrusted', 'testSetupKopiaGone', 'testSetupDockerOffKeeps', 'testSetupOldUserScript', 'testSetupPoolGone', 'testBackupPresets', 'testBackupSkip', 'testBackupVmOrder', 'testBackupVmWarn', 'testBackupBtrfsBrake', 'testPartnerAtOnce', 'testBackupArrayStop', 'testBackupPruneOwn', 'testBackupKopiaAutostart', 'testBackupKopiaOrder', 'testAgentBackupHooks', 'testBackupRecoverNotes', 'testDataTrust', 'testBackupScheduledUnset', 'testBackupNotifyLang', 'testBackupNotifyItems', 'testNotifyPlain', 'testJackStreamerName', 'testRetentionPartner', 'testOfficeHome', 'testBackupEpipe', 'testBackupPartnerPhase', 'testBackupMountNames', 'testBackupInside', 'testBackupPartnerOffice', 'testBackupReview172', 'testBackupFlashNever', 'testBackupKopiaNever', 'testPartnerEnded', 'testBackupAnewChoice', 'testPartnerStaleName', 'testBackupAsleep', 'testBackupAsleepOffice', 'testIcons', 'testIconSquare', 'testRestore', 'testRestoreJobs', 'testRestoreRunCard', 'testJobStale', 'testJobSilentRuns', 'testNoWallWaits', 'testRestoreVmFit', 'testRestoreVmForeign', 'testRestoreStack', 'testSetupMakeDataset', 'testSetupMakeFolder', 'testRestoreShares', 'testRestoreSnapsHold', 'testRestoreSubvolGap', 'testRestoreTwoParts', 'testRestorePaths', 'testRestoreBrowse', 'testRestoreNextcloud', 'testRestoreFindings', 'testRestoreDatabases', 'testRestoreDbStopped', 'testRestoreNames', 'testRestoreInUse', 'testRestoreSettled', 'testRestoreUnfinished', 'testRestoreAcls', 'testRestoreArrayStopWhy', 'testRestoreMeasuring', 'testRestorePutbackDb', 'testRestoreConfigNoTemplate', 'testRestoreDrill', 'testDrillSqliteAppIndex', 'testDrillShareFile', 'testDrillImageData', 'testSnapRead', 'testDrillSnapRead', 'testRenameFree', 'testRestorePartner', 'testRestoreMoveGuide', 'testPartnerTicket', 'testPartnerDoorDocs', 'testPartnerRepair', 'testPartnerStart', 'testWatchmanTicket', 'testPartnerSendBack', 'testWatchmanPartner', 'testWatchmanNet', 'testWatchmanNetIpsFamilies', 'testWatchmanNetMikrotik', 'testSnapshotPartner', 'testSnapshotBusy', 'testSnapshotLanes', 'testSnapshotBulkJob', 'testWatchmanSnapIntent', 'testSnapshotCover', 'testSnapshotCoverPromise', 'testSnapshotCoverKept', 'testSnapshotCoverLook', 'testSnapshotCoverScan', 'testSnapshotCoverDash', 'testSnapshotCoverPage', 'testVmOrphans', 'testCleanupPartner', 'testLogsPartner', 'testAdvisor', 'testAdvisorDockerOff', 'testAdvisorInstall', 'testAdvisorOldTemplate', 'testAdvisorRecord', 'testAdvisorObjectLock', 'testAdvisorPartnerGuide', 'testLogsTour', 'testTruthLogsWatch', 'testLogsRules', 'testLogsPlugins', 'testLogsMine', 'testLogsFilters', 'testLogsFiltersPage', 'testWatchWakesPage', 'testWatchmanWakes', 'testWatchmanWakeExpected', 'testWatchmanWakeTrail', 'testMetrics', 'testWatchmanCats', 'testWatchmanTiles', 'testWatchmanScope', 'testWatchmanGreet', 'testWatchmanRules', 'testWatchmanKnown', 'testWatchmanSettings', 'testWatchmanRules6a', 'testWatchmanRules6b', 'testWatchmanRules6c', 'testWatchmanRules6d', 'testWatchmanRules6e', 'testWatchmanRules6f', 'testWatchmanRules6g', 'testWatchmanFrom195', 'testWatchmanRelearn', 'testWatchmanStandRender', 'testWatchmanPageBars', 'testWatchmanRulesNew', 'testWatchmanJournal', 'testWatchmanBookMore', 'testWatchmanVuln', 'testWatchmanVulnRanges', 'testWatchmanVulnPhp', 'testWatchmanVulnNvd', 'testWatchmanVulnBackoff', 'testWatchmanVulnRouters', 'testWatchmanVulnSoftware', 'testWatchmanVulnHonest', 'testWatchmanVulnLetters', 'testWatchmanVulnLook', 'testWatchmanVulnHome', 'testWatchmanVulnAdvisories', 'testWatchmanVulnAdvisoryLines', 'testWatchmanVulnPacing', 'testWatchmanVulnCredits', 'testWatchmanHot', 'testLogsigns', 'testWatchmanSigns', 'testWatchmanHw', 'testWatchmanCpuFaults', 'testWatchmanWear', 'testWatchmanHwBookMore', 'testWatchman', 'testWatchmanGone', 'testWatchmanSerious', 'testWatchmanTeamLeadOne', 'testWatchmanSeriousUndo', 'testWatchmanAtUserScript', 'testWatchmanSched', 'testWatchmanOffice', 'testWatchmanOwnCron', 'testWatchmanFlow', 'testWatchmanFlowPull', 'testWatchmanFlowGone', 'testWatchmanFlowFiles', 'testWatchmanPosture', 'testWatchmanPrivilegedStopped', 'testWatchmanSnaps', 'testWatchmanHost', 'testWatchmanStartFiles', 'testWatchmanGateway', 'testWatchmanNight', 'testWatchmanBoot', 'testNightUi', 'testJobGuard', 'testComposeBuilds', 'testUnraidPath', 'testExclusive', 'testWatchmanGoLines', 'testWatchmanFlowSources', 'testWatchmanNetMikrotikBook', 'testAdvisorMikrotikGuide', 'testDashboardJobs', 'testBackupKopiaOrphans', 'testBackupOldSourcesPage', 'testKopiaEmptied', 'testKopiaEmptiedCache', 'testBackupFutureFiles', 'testKopiaLockGuard', 'testBackup74Polish', 'testBackupAppShare', 'testSetupLeftUnsaved', 'testTipNeverKept', 'testSilentControlsMore', 'testBackupAsleepNoMust', 'testSetupUnknownKey', 'testBackupVolumeCache', 'testBackupGonePackage', 'testBackupMovedPackage', 'testSetupApplyHonest', 'testSetupViaShare', 'testSetupTravelPicture', 'testBackupTruthProtection', 'testBackupProtectionRows', 'testBackupTruthShares', 'testBackupResults', 'testRestoreTruthChips', 'testSetupOwnDatasetApply', 'testBackupNcOpen', 'testBackupPausedStopped', 'testSetupSearch', 'testBackupPlaceVerdict', 'testWatchmanFlowGuess', 'testWatchmanGuessMore', 'testBackupLastRunEnded', 'testOffsiteReach', 'testDockerSilent', 'testKopiaHang', 'testKopiaWatch', 'testWatchmanHold', 'testBackupBatchH', 'testBackupRetention',
                       'testWhereAfterWatchman', 'testWhereVmStop', 'testWhereVmMigratable', 'testWhereTunables', 'testBackupSparse', 'testWhereTakeOver', 'testWhereDesk', 'testWhereProtectionTruth', 'testWhereCronTruth', 'testWhereMoverAdvice', 'testSpace', 'testWhereMap', 'testCleanupSizesUnknown', 'testArrayStoppedDataDir', 'testWhereBuilding', 'testCleanupTick', 'testCleanupJobCap', 'testCleanupJobSameResult', 'testStaffMerged', 'testStaffOrder', 'testHireWith', 'testHireNeeds', 'testMovedDesk', 'testMigrateJackId', 'testMigrateMediaCache', 'testMigrateWakes', 'testSupporter', 'testLeftovers', 'testOfficeLanguage', 'testThemeSwitch', 'testSizeSwitch', 'testApiLook', 'testLookPage', 'testLookOldRun', 'testUpdateNotice', 'testReportDialog', 'testSearchPlaces', 'testSearchItems', 'testSearchGuides', 'testApiGzip', 'testFlashDownload', 'testWatchmanApiDoor', 'testCaretakerApi', 'testCaretakerNetworks', 'testSetupMessages', 'testDriftCodes', 'testIconStacks', 'testPartnerPairing', 'testPartnerUsonetSimple', 'testPartnerAddress', 'testPartnerWatch', 'testPartnerGone', 'testPartnerRelease', 'testPartnerUnits', 'testPartnerTolerant', 'testMigrate', 'testBackupReplan', 'testBackupPairsReplan', 'testUnraidTested', 'testCronBack', 'testPlgGuard', 'testCleanEnv', 'testPlgInstall', 'testWatchmanRoundWait', 'testPlgRemove', 'testRemoveLeftovers', 'testLeftoversJackCopy', 'testLeftoversLetGo', 'testRemoveHidden', 'testStoreroomsLetGo', 'testAsidesLetGo', 'testRestoreAsidesLetGo', 'testAsidesRetry', 'testRestoreAsidesLetGoUnfinished', 'testRestoreAsidesLetGoBackups', 'testRestoreAsidesLetGoOlder', 'testAsidesRetryEnds', 'testWatchmanLetGoAsides', 'testRestoreAsidesPutbackWaits', 'testRestoreAsidesLetGoRecord', 'testRestoreAsidesLetGoClick', 'testWatchmanLetGoBusy', 'testRestoreAsidesLetGoKeepUnfinished', 'testWatchmanLetGoExclusive', 'testAsidesRetryNotFound', 'testMoverelliJackGone', 'testWatchmanLetGoRecords', 'testLetGoData', 'testDataKnown', 'testBackupLetGo', 'testBackupAbortAsked', 'testJackSetupFresh', 'testApiGetOffline', 'testSupporterList', 'testReportDialogImages', 'testReportDialogDiagnostics', 'testReportDialogOwnWords', 'testReportDialogDesk',
                       'testRestoreReviewPaths', 'testRestoreSharesTick', 'testBackupSharesTick', 'testBackupRunEnded', 'testRestoreGapsPage', 'testRestoreGapsAgent', 'testRestoreGapsSwap', 'testRestoreShareUnlisted', 'testRestoreGapsLibvirt', 'testRestoreReviewJob', 'testRestoreReviewForeign', 'testRestoreReviewPeek',
                       'testFlockShfs', 'testBackupOneMinute', 'testStrictSettings', 'testRestoreClientEcho', 'testWatchBookView', 'testWatchFilter', 'testWatchBookNoteSome', 'testWatchmanAtPlugin', 'testWatchmanAtLeft', 'testWatchmanBootNoise', 'testWatchmanAtOnce', 'testWatchmanAtTold', 'testWatchmanAtWhat', 'testParityWhy', 'testCleanupVolumes', 'testHiddenStoreroom', 'testFilterWords', 'testFilterBar', 'testOfficeJobScheduleNext', 'testBackupTiles', 'testBackupPartnerEta', 'testJackLastRunDuringRun', 'testJackListLost', 'testJackPoolTileBudget', 'testJackThemes', 'testSnapPoolSplit', 'testTruthRestPages', 'testSnapArrayDisks', 'testTilesMediaPages', 'testCleanupInUseLocked', 'testCleanupOrphanDatasets', 'testPlaceReadersNoSettings', 'testPlaceNewServer', 'testCleanupSnapOnly', 'testCleanupSnapKept', 'testCleanupDrillCopies', 'testStaleShares', 'testSkipPlaces', 'testCleanupSkipGreeting', 'testCleanupTiles', 'testRestoreTiles', 'testTilesConvention', 'testSections', 'testLights', 'testDeskPages', 'testScheduleTile', 'testTourSchedules', 'testUsoNetPin', 'testUsoNetRule', 'testUsoNetStatus', 'testFanboyLook'],

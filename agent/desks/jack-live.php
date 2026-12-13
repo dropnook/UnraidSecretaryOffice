@@ -973,7 +973,7 @@ const JACK_LIVE_SLEEP_SETTLE = 15;         // s Unraid gets to show it spun down
 const JACK_LIVE_SLEEP_FDS    = 200000;     // open files looked at, at most (more: «a file is open», nothing put to sleep)
 const JACK_LIVE_SLEEP_WHYS   = ['array_playback', 'array', 'parity_check', 'mover', 'run', 'playback', 'open', 'io', 'data_busy', 'never', 'emcmd'];
 // the office's long jobs (the plugin-update guard's pattern, plugin/unraid-secretary-office.plg) — the live fetch itself left out
-const JACK_LIVE_SLEEP_JOBS   = '#^(?:(?:/usr)?(?:/bin/)?bash \S*/backup/(?:backup|setup)\.sh|(?:\S*/)?php \S*/agent/agent\.php job (?:restore|restore-drill|embycache|gather|moverelli)(?: |$))#';
+const JACK_LIVE_SLEEP_JOBS   = '#^(?:(?:/usr)?(?:/bin/)?bash \S*/backup/(?:backup|setup)\.sh|(?:\S*/)?php \S*/agent/agent\.php job (?:restore|restore-drill|embycache|gather|moverelli|snapshot-bulk)(?: |$))#';
 
 /** One block device's counters: [reads, writes, in flight] from /sys/block/<dev>/stat — null when not there */
 function jackLiveDevStat(string $dev, string $sys = '/sys/block'): ?array

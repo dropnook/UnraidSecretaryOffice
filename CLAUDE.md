@@ -159,7 +159,7 @@ key, file, path, cron command, door path, snapshot prefix, Kopia source path or 
 exact-shape files (pairs.json, the watchman's mirror, the drill's certificate, storeroom manifests) change only with a new
 `v`/`interface`; engine defaults for settings.ini keys don't change. **Tolerant writers:** readers use only entries in exactly
 their shape, writers keep entries they don't know (`testPartnerTolerant`). **Install swaps** (`testPlgInstall`): unpacked
-beside, checked first; update/remove refused while a run, setup, restore, drill or Jack Streamer's/Ms. Moverelli's run is active
+beside, checked first; update/remove refused while a run, setup, restore, drill, Jack Streamer's/Ms. Moverelli's run or Ms. Snapshotini's bulk delete is active
 (one `pgrep -f` pattern, `testPlgGuard`); remove deletes the cron files and the office's waiting atd jobs first, runs
 `agent.sh release`, sweeps interrupted moves' leftovers, releases the office's snapshot holds, deletes storerooms and set-aside
 folders (lib/leftovers.php: only Unraid's own disks and pools, a sleeping one too; only the office's own — never a received

@@ -292,6 +292,8 @@ function officeDashJobLine(array $s, array $job): ?array
             return $line('restore/drill', officeDashT($s, 'dash.job_drill'), $steps($job));
         case 'snapshot/plans':
             return $line('snapshot', officeDashT($s, 'dash.job_snapshots'));
+        case 'snapshot/bulk':
+            return $line('snapshot', officeDashT($s, 'dash.job_snapshots_delete'));
         case 'jack/embycache':
             $mode = $str($job['mode'] ?? '');
             if (!in_array($mode, ['run', 'release'], true)) {
@@ -422,6 +424,15 @@ function officeDashRows(string $lang, ?array $jobs = null): string
         $out .= $row('backup', officeDashAsset('desks/backup/avatar.svg'), officeDashT($s, 'backup.name'), $state, $tone, $sub);
     }
 
+    // Ms. Snapshotini while none of her jobs runs: her schedules' newest snapshot and how many shares they take — from her
+    // state file alone (`cover`, written by her scans), only once she has a schedule
+    $snap = isset($hired['snapshot']) && !isset($byDesk['snapshot']) ? officeDashSnapshot(officeReadJson(OFFICE_DATA . '/snapshot.json')) : null;
+    if ($snap) {
+        $out .= $row('snapshot/covered', officeDashAsset('desks/snapshot/avatar.svg'), officeDashT($s, 'snapshot.name'),
+            $snap[0] !== null ? officeDashT($s, 'snapshot.dash_newest', ['when' => officeDashWhen($s, $snap[0], $lang)]) : officeDashT($s, 'snapshot.dash_no_snap'),
+            $snap[2], officeDashT($s, $snap[1][0], $snap[1][1]));
+    }
+
     // the others at work right now: Ms. Snapshotini's plans, Jack Streamer's runs, Ms. Moverelli's run or the night run
     foreach (['snapshot', 'jack', 'moverelli'] as $desk) {
         $out .= $jobRows($desk);
@@ -441,6 +452,67 @@ function officeDashRows(string $lang, ?array $jobs = null): string
             officeDashT($s, $drill[0], ['when' => officeDashWhen($s, $drill[2], $lang)]), $drill[1]);
     }
     return $out;
+}
+
+/**
+ * Ms. Snapshotini's line: [when her schedules' newest snapshot was made (null: none yet), the text of the shares they
+ * take as [key, params], the tone] — all schedules paused first, then the plain folders nobody holds, the shares only
+ * partly in a schedule, those waiting for their first snapshot, else «9 of 11 shares in a schedule». Only what the
+ * owner can change is named (each share's `gap`, agent/desks/snapshot-cover.php): a share simply in no schedule is the
+ * owner's choice, and one whose rest lies on a disk without snapshots is held as far as it goes (counted as such); one
+ * with nothing open but a sleeping disk written to since her look (`since`) counts as held, as before that night.
+ * From her state as she wrote it (its `cover` and `plans`), nothing asked; null: no schedule yet, or a state without
+ * `cover` (an older agent's).
+ *
+ * @return array{0: ?int, 1: array{0: string, 1: array<string, mixed>}, 2: string}|null
+ */
+function officeDashSnapshot(?array $state): ?array
+{
+    $cover = is_array($state['cover'] ?? null) ? $state['cover'] : null;
+    $plans = $state['plans']['plans'] ?? null;
+    if ($cover === null || !is_array($plans) || !$plans || !is_array($cover['shares'] ?? null) || !$cover['shares']) {
+        return null;
+    }
+    $yes = $all = $far = 0;
+    $part = $wait = [];
+    foreach ($cover['shares'] as $share) {
+        if (!is_array($share) || !is_string($share['name'] ?? null)) {
+            continue;
+        }
+        $all++;
+        $held = !empty($share['since']) && empty($share['unseen']) && array_unique(array_column((array) ($share['places'] ?? []), 'state')) === ['yes'];
+        if (($share['state'] ?? '') === 'yes' || $held) {
+            $yes++;
+        } elseif (($share['state'] ?? '') === 'part') {
+            $gap = array_key_exists('gap', $share) ? $share['gap'] : 'part';
+            if ($gap === 'part') {
+                $part[] = $share['name'];
+            } elseif ($gap === 'wait') {
+                $wait[] = $share['name'];
+            } elseif ($gap === null) {
+                $far++;
+            }
+        }
+    }
+    $plain = [];
+    foreach (is_array($cover['plain'] ?? null) ? $cover['plain'] : [] as $names) {
+        foreach (is_array($names) ? $names : [] as $name) {
+            if (is_string($name) && $name !== '' && !in_array($name, $plain, true)) {
+                $plain[] = $name;
+            }
+        }
+    }
+    $names = static fn (array $list): string => implode(', ', array_slice($list, 0, 3)) . (count($list) > 3 ? ' …' : '');
+    $paused = !array_filter($plans, static fn ($p): bool => !is_array($p) || ($p['enabled'] ?? true) !== false);
+    $line = match (true) {
+        $paused     => ['snapshot.dash_paused', []],
+        (bool) $plain => ['snapshot.dash_plain', ['names' => $names($plain)]],
+        (bool) $part  => ['snapshot.dash_part', ['names' => $names($part)]],
+        (bool) $wait  => ['snapshot.dash_wait', ['names' => $names($wait)]],
+        $far > 0    => ['snapshot.dash_cover_far', ['have' => $yes, 'n' => $all, 'far' => $far]],
+        default     => ['snapshot.dash_cover', ['have' => $yes, 'n' => $all]],
+    };
+    return [is_int($cover['newest'] ?? null) && $cover['newest'] > 0 ? $cover['newest'] : null, $line, $paused ? 'orange' : 'green'];
 }
 
 /** The whole tile for Unraid's Dashboard ($mytiles in SecretaryOfficeDashboard.page) */
