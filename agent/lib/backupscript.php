@@ -24,6 +24,9 @@ const BACKUP_UNHELD_KEY = '/^sub:[A-Za-z0-9._-]{1,64}:[0-9a-f][0-9a-f-]{31,35}$/
 // the engine's ZFS snapshots: <snap_prefix>YYYYMMDD-HHMM (lib/common.sh UB_SNAP_PREFIX, section 10)
 const BACKUP_SNAP_PREFIX        = 'uso-backup-';      // the default since engine 2.20
 const BACKUP_SNAP_PREFIX_LEGACY = 'unraidbackup-';    // the default of engines 2.9-2.19: still the engine's
+// reserved for the USB targets' own snapshots (engine 2.87: cfg_validate and snap_prefix_ok refuse it as a snap_prefix) - whatever
+// carries it is Mr. Backupsy's, never a name another desk gives (Ms. Snapshotini's lanes)
+const BACKUP_SNAP_PREFIX_USB    = 'uso-usb-';
 
 /**
  * Is the backup script running right now? It holds an flock on state/lock for

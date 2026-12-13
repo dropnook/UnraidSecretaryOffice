@@ -701,7 +701,8 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   side. `testSnapshotCover*`.
   **Whose a snapshot is** is ONE table, `snapshotSource()` (agent/desks/snapshot-lanes.php): hers (a living plan's names, or
   made on her page — her record `data/snapshot/made.json`, ZFS by guid and dataset (a copy sent elsewhere keeps the guid and is not hers), btrfs
-  by path + time) · backup (the engine's names; btrfs only in `<disk>/.btrfs-snap` and his `btrfs_snap_dir`) ·
+  by path + time) · backup (the engine's names; btrfs only in `<disk>/.btrfs-snap` and his `btrfs_snap_dir`; every ZFS name with
+  the prefix reserved for the USB targets' own snapshots, `uso-usb-`, on a USB disk's pool too — `BACKUP_SNAP_PREFIX_USB`) ·
   tool (Sanoid, Syncoid, zfs-auto-snapshot) · unknown · partner · vm · docker. Her state carries it (`src` on every snapshot,
   `newest` on one of Mr. Backupsy's that stays); the page offers by it (an older agent's state: by the names, as before) and
   **every action asks it again** (`snapshotLaneRefusal()` — a request straight to the agent is refused the same):

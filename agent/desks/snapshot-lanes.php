@@ -15,10 +15,10 @@ declare(strict_types=1);
  *   backup    the engine's names (uso-backup-…, unraidbackup-…, a prefix of    one at a time —   no    no      no
  *             the user's; btrfs YYYYMMDD-HHMM, only in the folders he keeps    never while his
  *             them in: <disk>/.btrfs-snap and his btrfs_snap_dir, as the       lock is held;
- *             Night Watchman reads them): Mr. Backupsy's. She never gives      never his newest
- *             such a name herself (create, rename: engine_name)                (by creation time,
- *                                                                              as his retention
- *                                                                              counts) on that
+ *             Night Watchman reads them), and every ZFS name that begins       never his newest
+ *             with uso-usb- (reserved for his USB targets' own snapshots,      (by creation time,
+ *             2.0.0), on a USB disk's pool too: Mr. Backupsy's. She never      as his retention
+ *             gives such a name herself (create, rename: engine_name)          counts) on that
  *                                                                              dataset or folder
  *                                                                              while he is hired
  *                                                                              and it is not
@@ -103,6 +103,10 @@ function snapshotSource(array $s, array $ctx): array
 function snapshotEngineMade(array $s, array $ctx): bool
 {
     $fs = (string) ($s['fs'] ?? 'zfs');
+    // the USB targets' own snapshots (2.0.0, the reserved prefix): his on whatever pool they lie - a USB disk's too
+    if ($fs === 'zfs' && str_starts_with((string) ($s['name'] ?? ''), BACKUP_SNAP_PREFIX_USB)) {
+        return true;
+    }
     if (!backupIsEngineSnap((string) ($s['name'] ?? ''), (array) ($ctx['prefixes'] ?? []), $fs)) {
         return false;
     }
@@ -131,7 +135,7 @@ function snapshotRefuseEngineName(string $name, array $fs): void
 {
     $prefixes = snapshotEnginePrefixes();
     foreach ($fs as $one) {
-        if (backupIsEngineSnap($name, $prefixes, $one)) {
+        if (backupIsEngineSnap($name, $prefixes, $one) || str_starts_with($name, BACKUP_SNAP_PREFIX_USB)) {
             throw new Problem('engine_name', ['name' => $name, 'detail' => "$name — a name of the kind Mr. Backupsy gives his snapshots: Ms. Snapshotini doesn't give it"]);
         }
     }

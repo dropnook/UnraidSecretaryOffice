@@ -138,6 +138,10 @@ function testSnapshotLanes(): void
         'the engine\'s name'                       => [$z('uso-backup-20261210-0300'), 'backup', 'backup'],
         'the engine\'s older name'                 => [$z('unraidbackup-20250101-0300'), 'backup', 'backup'],
         'the engine\'s name with a tail: not his'  => [$z('uso-backup-20261210-0300-x'), 'unknown', ''],
+        // 2.0.0: the prefix reserved for the USB targets' own snapshots - his whatever follows, on a USB disk's pool too
+        'the USB targets\' reserved name'          => [$z('uso-usb-20261210-0300'), 'backup', 'backup'],
+        '… on a USB disk\'s pool, any tail'         => [$z('uso-usb-3c1d9a70-x', ['id' => 'zfs:usbdisk/photos@uso-usb-3c1d9a70-x', 'pool' => 'usbdisk', 'ds' => 'usbdisk/photos']), 'backup', 'backup'],
+        'btrfs: that prefix is no engine name there' => [$b('uso-usb-20261210-0300'), 'unknown', ''],
         'btrfs: the engine\'s stamp'               => [$b('20261210-0300'), 'backup', 'backup'],
         'ZFS: a bare stamp is not the engine\'s'   => [$z('20261210-0300'), 'unknown', ''],
         'a living plan\'s'                         => [$z('uso-plan-hourly-20261210-0300'), 'hers', 'plan'],
@@ -233,6 +237,16 @@ function testSnapshotLanes(): void
     }
     same('names: she never gives one of his — ZFS his prefixes with a stamp, btrfs the bare stamp too; a bare stamp on ZFS and any other name pass',
         ['engine_name', 'engine_name', null, 'engine_name', 'engine_name', 'engine_name', null, null], $names);
+    $usb = [];
+    foreach (['uso-usb-20991231-2359', 'uso-usb-mine', 'uso-usbx'] as $name) {
+        try {
+            snapshotRefuseEngineName($name, ['zfs', 'btrfs']);
+            $usb[] = null;
+        } catch (Problem $p) {
+            $usb[] = $p->key;
+        }
+    }
+    same('names (2.0.0): nor one with the prefix reserved for the USB targets\' snapshots, whatever follows it', ['engine_name', 'engine_name', null], $usb);
     if ($engineBefore === null) {
         unset($GLOBALS['snapshotEngine']);
     } else {
