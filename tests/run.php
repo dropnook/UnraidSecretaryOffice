@@ -80525,6 +80525,7 @@ require __DIR__ . '/office-update-tests.php';       // «The office» panel: the
 require __DIR__ . '/always-on-tests.php';       // «always on» (2026-11-22): its part `alwayson`
 require __DIR__ . '/snapshot-lanes-tests.php';   // Ms. Snapshotini's lanes, the job for several at once, the watchman's reader (2026-12-12)
 require __DIR__ . '/snapshot-cover-tests.php';   // Ms. Snapshotini's «Am I covered?»: the look (awake places only), the rules, the hint, the Dashboard's line (2026-12-13)
+require __DIR__ . '/snapshot-panel-tests.php';   // Ms. Snapshotini's panel of one snapshot: when it goes, what isn't in it, the notes (2026-12-13)
 
 /**
  * 2026-11-16 (the owner lets him out): Fanboy is a desk like the others — listed, hireable, not hired by default, steering
