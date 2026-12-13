@@ -33,6 +33,13 @@ declare(strict_types=1);
  *                                  the outputs of a holder that is gone (killed hard) or hung (no beat for 30 s; ended
  *                                  for good first) given back. The agent's tick does the same every 5 s while it runs —
  *                                  this one is there for when the agent is gone too.
+ *
+ * A holder stuck INSIDE the journal's write lock (1.99.10: a hwmon write hung in the kernel, a SIGSTOP at that moment) can
+ * keep no give-back out any more: every give-back for all holders (the agent's tick, watch, release, release-steps) first
+ * reads the journal and the holders' beats without the lock and ends a hung one for good (fanboyEndHung(): only the
+ * control or a setup step of the office, pid and start time as the journal names them) — flock lets go at its death.
+ * watch tries again within its minute while a holder that still beats keeps the lock (it counts as hung once its beat is
+ * old); release ends a holder that was asked to end and still holds the lock after a whole wait for it (fanboyGuardGive()).
  */
 
 if (PHP_SAPI !== 'cli') {
@@ -205,12 +212,15 @@ function fanboyGuardReleaseSteps(): array
         }
     }
     $bad = fn (array $r) => ($b = array_keys(array_filter($r, fn ($x) => !$x['ok'] && $x['why'] !== 'gone'))) ? ', NOT read back as before: ' . implode(', ', $b) : '';
-    $back = fanboyGuardSelfGiven(fanboyGiveBack(null, 'release', null, false, 'control'), $j, $t0, 'control');
+    // (1.99.10: a lock kept by a control that still beats — one try, said, and on: what follows must be looked at all the
+    // same; the cron line gives its outputs back once it counts as hung)
+    $given = fanboyGuardGive(fn () => fanboyGiveBack(null, 'release', null, false, 'control'), -INF, $asked, $say);
+    $back = fanboyGuardSelfGiven($given ?? [], $j, $t0, 'control');
     if ($back) {
         $say('the array stops — ' . count($back) . ' outputs of a setup step back with the BIOS' . $bad($back));
     }
     // 2. a holder gone or hung — the control too: its outputs back, as the cron look would within the minute
-    $gone = fanboyGiveBack(null, 'holder_gone', null, true);
+    $gone = $given === null ? [] : (fanboyGuardGive(fn () => fanboyGiveBack(null, 'holder_gone', null, true), -INF, [], $say) ?? []);
     if ($gone) {
         $say('the array stops — a holder was gone: ' . count($gone) . ' outputs back with the BIOS' . $bad($gone));
     }
@@ -239,9 +249,59 @@ function fanboyGuardReleaseSteps(): array
     while (fanboyMono() < $until && fanboyGuardControl() !== null) {
         usleep(100000);
     }
-    $all = fanboyGuardSelfGiven(fanboyGiveBack(null, 'release'), $j, $t1);
+    $last = fanboyGuardGive(fn () => fanboyGiveBack(null, 'release'), -INF, [$control['pid'] => $control + ['kind' => 'control']], $say);
+    if ($last === null) {
+        return $back;
+    }
+    $all = fanboyGuardSelfGiven($last, $j, $t1);
     fanboyGuardSay('released', $all, 'holds', false);
     return $back + $all;
+}
+
+const FANBOY_GUARD_WATCH_FOR = 45;     // 1.99.10: watch — seconds it keeps trying a give-back while the write lock stays held (its cron minute)
+const FANBOY_GUARD_RELEASE_FOR = 9;    // … release — seconds from its start (agent.sh gives it 15 in all: 3 for the TERM, a try, one more)
+
+/**
+ * A give-back of the guard's past a holder stuck inside the journal's write lock (1.99.10). fanboyGiveBack() ends a hung
+ * holder (no beat) for good before it takes the lock — one stuck in the lock included, and flock lets go at its death. A
+ * holder that still beats keeps the lock: tried again until $until (monotonic) — its beat ages meanwhile, so one stopped
+ * in the lock is ended as soon as it counts as hung. $asked (release): the holders asked to end (TERM) — one of them that
+ * still holds the lock after a whole wait for it (5 s, after the TERM's 3 s) is ended for good at once: the office is
+ * going, nobody else gives back. $until -INF: one try. Null: not given back (the lock never came free) — said ($say:
+ * release-steps' own lines, else the agent's log).
+ */
+function fanboyGuardGive(callable $give, float $until, array $asked = [], ?callable $say = null): ?array
+{
+    $say ??= fn (string $line) => fanboyGuardLog("Fanboy: $line");
+    $ended = [];
+    while (true) {
+        try {
+            return $give();
+        } catch (RuntimeException $e) {
+            $pid = fanboyWriteLockHolder();
+            $w = $pid !== null && !isset($ended[$pid]) ? ($asked[$pid] ?? null) : null;
+            if (is_array($w) && fanboyOwnerState($w) !== 'dead' && fanboyKillHung($w)) {
+                $ended[$pid] = true;            // once: one that can't die (stuck in the kernel) isn't killed again and again
+                $say("the {$w['kind']} (PID $pid) was asked to end and kept the write lock — ended for good");
+                $gone = fanboyMono() + 2;
+                while (fanboyOwnerState($w) !== 'dead' && fanboyMono() < $gone) {
+                    usleep(20000);
+                }
+                continue;
+            }
+            if (fanboyMono() >= $until) {
+                $say(preg_replace('/^Fanboy: /', '', $e->getMessage()) . ($pid !== null ? " (PID $pid)" : '') . ' — nothing given back now, the next look tries again');
+                return null;
+            }
+            usleep(500000);
+        }
+    }
+}
+
+/** «a holder was gone»: who, as the agent's tick says it (fanboyWatch()) — the control PID 123 hung, a step PID 456 dead */
+function fanboyGuardWho(array $back): string
+{
+    return implode(', ', array_values(array_unique(array_map(fn ($x) => ($x['owner']['kind'] ?? '?') . ' PID ' . ($x['owner']['pid'] ?? '?') . ' ' . ($x['holder'] ?? ''), $back))));
 }
 
 const FANBOY_GUARD_LOOKS = 3;          // round 12: looks per cron run while an output stands at 0 (0, 20 and 40 s) …
@@ -261,19 +321,26 @@ function fanboyGuardMain(string $cmd, string $reason = ''): int
         return 0;
     }
     if ($cmd === 'watch') {
-        // round 5: a give-back the mainboard didn't take: full speed (the agent tells it when it is there)
-        foreach (fanboyGivenCheck() as $id => $x) {
-            fanboyGuardLog("Fanboy: $id not taken back by the mainboard ({$x['rpm']} rpm, {$x['before']} before Fanboy) — set to full speed (the guard's look)");
-        }
         // round 12: while an output stands at 0 (a CPU cooler may) the guard looks again every FANBOY_GUARD_AGAIN s within
         // its minute — with the agent gone too, a dead or hung holder's standing fan is back within about 20 s, not 60
+        $until = fanboyMono() + FANBOY_GUARD_WATCH_FOR;
         for ($look = 0; ; $look++) {
+            $back = fanboyHeld() ? fanboyGuardGive(fn () => fanboyGiveBack(null, 'holder_gone', null, true), $until) : [];
+            if ($back === null) {
+                return 1;
+            }
+            if ($back) {
+                fanboyGuardSay('a holder was gone (the guard\'s look: ' . fanboyGuardWho($back) . ')', $back);
+            }
+            if ($look === 0) {
+                // round 5: an earlier give-back the mainboard didn't take: full speed (the agent tells it when it is there) —
+                // after the give-back (1.99.10): this look takes the write lock too, a holder stuck in it is ended by now
+                foreach (fanboyGuardGive(fn () => fanboyGivenCheck(), $until) ?? [] as $id => $x) {
+                    fanboyGuardLog("Fanboy: $id not taken back by the mainboard ({$x['rpm']} rpm, {$x['before']} before Fanboy) — set to full speed (the guard's look)");
+                }
+            }
             if (!fanboyHeld()) {
                 return 0;
-            }
-            $back = fanboyGiveBack(null, 'holder_gone', null, true);
-            if ($back) {
-                fanboyGuardSay('a holder was gone (the guard\'s look)', $back);
             }
             if ($look >= FANBOY_GUARD_LOOKS - 1 || !fanboyStandingHeld()) {
                 return 0;
@@ -282,11 +349,16 @@ function fanboyGuardMain(string $cmd, string $reason = ''): int
         }
     }
     if ($cmd === 'release') {
+        $until = fanboyMono() + FANBOY_GUARD_RELEASE_FOR;
         $j = fanboyJournal();
         $t0 = time();
-        fanboyGuardAskToEnd(null);
+        $asked = fanboyGuardAskToEnd(null);
         // every output still held given back; what the holders gave back themselves on the TERM counts too (read back by them)
-        $back = fanboyGuardSelfGiven(fanboyGiveBack(null, 'release'), $j, $t0);
+        $given = fanboyGuardGive(fn () => fanboyGiveBack(null, 'release'), $until, $asked);
+        if ($given === null) {
+            return 1;
+        }
+        $back = fanboyGuardSelfGiven($given, $j, $t0);
         fanboyGuardSay('released', $back, $reason === 'array_stopping' ? 'array_stopped' : null);
         return 0;
     }
