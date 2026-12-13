@@ -75135,7 +75135,8 @@ function testTilesMediaPages(): void
     same('snapshot page: kept per browser only the choices — grouping, folds, the three switches, the pool, the source (the tile is the switcher\'s: snapshot.tile)',
         ['snapshot.', 'snapshot.docker', 'snapshot.folded', 'snapshot.grouping', 'snapshot.list.pick', 'snapshot.pool'], $keys($snap));
     check('pages: the old open/closed keys are gone (jack.plans_open, jack.pool_open, snapshot.plans_open)', !preg_match('/plans_open|pool_open/', $jackSrc . $snap));
-    check('pages: no role="button" on a tile (her group heads fold — the only one)', !str_contains($jackSrc, "'role', 'button'") && substr_count($snap, "'role', 'button'") === 1
+    check('pages: no role="button" on a tile (her group heads fold, a snapshot\'s row unfolds by its name — the only two)', !str_contains($jackSrc, "'role', 'button'") && substr_count($snap, "'role', 'button'") === 2
+        && str_contains($snap, "const name = el('div', 'row-name link', label);\n  name.tabIndex = 0;\n  name.setAttribute('role', 'button');")
         && str_contains($snap, "const head = el('div', 'group-head');\n  head.tabIndex = 0;\n  head.setAttribute('role', 'button');"));
     check('pages: no scrollIntoView for a tile (Jack\'s: a dialog\'s error line; and the media card\'s jump to its server row, marked /* reveal */)', !str_contains($snap, 'scrollIntoView') && substr_count($jackSrc, 'scrollIntoView') === 3
         && str_contains($jackSrc, "if (box.scrollIntoView) box.scrollIntoView({ block: 'center', behavior: 'smooth' });   /* reveal */")
