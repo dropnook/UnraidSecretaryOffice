@@ -76,7 +76,8 @@ function fillCopy(array $plan, string $id): array
         $j['steps'][$i]['state'] = 'ok';
         if ($s['do'] === 'copy') {
             $j['steps'][$i]['state'] = 'running';
-            $j['steps'][$i] = array_merge($j['steps'][$i], rsStep($j, $i));
+            $res = rsStep($j, $i);                     // as the job does: the step's own notes first, then its result
+            $j['steps'][$i] = array_merge($j['steps'][$i], $res);
             $j['result'] = ['ok' => 'ok', 'warning' => 'warnings', 'failed' => 'failed'][$j['steps'][$i]['state']];
         }
     }
@@ -128,7 +129,7 @@ function testRestoreFillPlan(): void
         same('fill: 900 entries into an empty share - one copy, what uses it stopped around it, nothing aside, no blocker',
             [[], ['stop', 'copy', 'start'], [], ['zz-app'], true], [$p['blockers'], array_column($p['steps'], 'do'), $p['aside'], $p['stops'], $p['fill'] ?? null]);
         same('fill: the share\'s own top folder of that moment, straight into the share; his and Ms. Dustdevil\'s leftovers stay out',
-            [[$w['snap']], $w['user'], [OFFICE_STOREROOM, 'old*.aside-20261201-120000'], false], [$s['sources'] ?? null, $s['to'] ?? null, $s['exclude'] ?? null, isset($s['names'])]);
+            [[$w['snap']], $w['user'], ['old*.aside-20261201-120000', OFFICE_STOREROOM], false], [$s['sources'] ?? null, $s['to'] ?? null, $s['exclude'] ?? null, isset($s['names'])]);
         check('fill: said - the entries, no «Put back», where it goes', !array_diff(['note.files_share_empty', 'note.fill', 'note.fill_no_putback', 'note.files_place'], $keys($p))
             && array_column($p['notes'], 'params', 'key')['note.fill']['n'] === 902, json_encode($p['notes']));
         same('fill: no list of 900 ticks, the size of the whole folder measured first', [null, null, true, [$w['snap']], true],
@@ -160,7 +161,8 @@ function testRestoreFillPlan(): void
         // it runs
         $want = fillTree($w['snap']);
         $want = array_filter($want, fn ($k) => !str_starts_with((string) $k, OFFICE_STOREROOM) && !str_starts_with((string) $k, 'old*'), ARRAY_FILTER_USE_KEY);
-        $j = fillCopy(fillPlan($w, '20261213-160000', 'swap'), '20261213-160000-aa01');
+        $was = fillPlan($w, '20261213-160000', 'swap');
+        $j = fillCopy($was, '20261213-160000-aa01');
         same('fill: every entry is there, also one with a line break, nothing else', [902 + 2, $want], [count($want), fillTree($w['live'])]);
         same('fill: ended well; the share\'s own top folder keeps its mode (the copied one is root\'s alone)', ['ok', '777', '750'],
             [fillStep($j)['state'], decoct(fileperms($w['live']) & 07777), decoct(fileperms($w['live'] . '/deep/er') & 07777)], json_encode(fillStep($j)));
@@ -168,7 +170,7 @@ function testRestoreFillPlan(): void
         same('fill: nothing left open, no «Put back»', [null, false], [$row['fill'], $row['can_putback']]);
         // the share holds something now: a second one is no fill any more
         same('fill: a share that isn\'t empty - never all of it at once', ['restore_too_many'], array_column(fillPlan($w, '20261213-170000', 'swap')['blockers'], 'key'));
-        $j = fillCopy(array_replace(fillPlan($w, '20261213-170000', 'swap'), ['steps' => $j['steps'], 'blockers' => []]), '20261213-170000-aa02');
+        $j = fillCopy($was, '20261213-170000-aa02');
         same('fill: not empty any more when the copy starts - nothing written, nothing to continue', ['failed', 'exists', null], [fillStep($j)['state'], fillStep($j)['note'], rsJournalRow($j)['fill']]);
     } finally {
         $w['stop']();
@@ -243,8 +245,9 @@ function testRestoreFillContinue(): void
     $snap = $w['snap'];
     $sh = fn (string $c): string => (string) shell_exec("{ $c\n} 2>&1");
     $q = escapeshellarg(...);
-    $broken = function (string $id, array $begun, array $step = []) use ($w): array {
-        $p = fillPlan($w, substr($id, 0, 15), 'swap');
+    $first = fillPlan($w, '20261213-150000', 'swap');                  // made while the share was empty
+    $broken = function (string $id, array $begun) use ($first): array {
+        $p = $first;
         $p['sizes'] = ['need' => 4000000, 'apparent' => 4000000, 'measuring' => false, 'free' => null];
         $j = fillJournal($p, $id);
         $j['result'] = 'running';
@@ -252,15 +255,15 @@ function testRestoreFillContinue(): void
         foreach ($j['steps'] as $i => $s) {
             $j['steps'][$i]['state'] = $s['do'] === 'copy' ? 'running' : ($s['do'] === 'stop' ? 'ok' : 'pending');
             if ($s['do'] === 'copy') {
-                $j['steps'][$i] = $step + ['begun' => $begun] + $j['steps'][$i];
+                $j['steps'][$i]['begun'] = $begun;
                 // the paths of a mount only the killed job had, as rsSnapReadStep() leaves them in its journal
                 $j['steps'][$i]['sources'] = ['/mnt/addons/UnraidSecretaryOffice/snapread/p999999999-0000000000000000'];
             } elseif ($s['do'] === 'stop') {
                 $j['steps'][$i]['stopped'] = $j['stopped'] = ['zz-app'];
             }
         }
-        $j['heartbeat'] = time();
-        writeAtomic(rsDir($id) . '/journal.json', jsonEncode($j), 0600, 0, 0);
+        rsJournalWrite($j);
+        $id === '20261213-150000-cc01' || rsJournals();              // the list settles it (the first one is asked below)
         return $j;
     };
     try {
@@ -397,7 +400,8 @@ function testRestoreFillKilled(): void
         $ino = fileinode("{$w['live']}/$first");
         $GLOBALS['rs']['fill_sync'] = RS_FILL_SYNC;
         $j = fillCopy(rsPlanContinue(['id' => $id], '20261213-161000'), '20261213-161000-dd02');
-        same('fill killed: continued - every file once and whole, what was there not again', ['ok', true, $ino], [fillStep($j)['state'], $want === fillTree($w['live']), fileinode("{$w['live']}/$first")], json_encode(fillStep($j)));
+        same('fill killed: continued - every file once and whole, what was there not again', ['ok', true, $ino], [fillStep($j)['state'], $want === ($now = fillTree($w['live'])), fileinode("{$w['live']}/$first")],
+            json_encode([array_slice(array_diff_assoc($now, $want), 0, 5), array_slice(array_diff_assoc($want, $now), 0, 5), substr((string) @file_get_contents(rsDir($j['id']) . '/log.txt'), 0, 1500)]));
     } finally {
         $w['stop']();
     }

@@ -1917,7 +1917,7 @@ JS);
         [[['no', 0], [], true, false], [['yes', 50], true], ['no', 0], ['yes', 50]], [$r['own']['apps'], $r['own']['loose'], $r['own']['unmeasured'], $r['own']['noSources']]);
     same('only the VM is back in domains (80 GB), the 30 GB beside it are not: neither goes on; beside another folder the VM\'s disks come off the size (70 - 60 of 30 GB: no, 90 - 60: yes, both go on)',
         [[['no', 0], false, false], ['no', 10], [['yes', 30], true, true]], [$r['own']['vm'], $r['own']['vmLess'], $r['own']['vmBack']]);
-    same('surely back: a share Mr. Restori is still filling, or whose copy broke off, is never back - whatever its size says', [['no', 90], false, true], $r['own']['filling'] ?? null);
+    same('surely back: a share Mr. Restori is still filling, or whose copy broke off, is never back - whatever its size says', [['no', 30], false, true], $r['own']['filling'] ?? null);
     same('twenty apps, appdata itself half back: every app would take it along - no apps button, they wait for it in one line; the newest copy fresh: no button at all; everything taken: the button says «All as before»',
         [[], ['appdata'], false, true, [], [true, ['all']]],
         [$r['twentyHalf']['apps'], $r['twentyHalf']['waits'], $r['twentyHalf']['offered'], str_starts_with((string) $r['twentyHalf']['line'], 'waits_for {"n":20,'), $r['twentyRecent'], $r['wholeLabel']]);

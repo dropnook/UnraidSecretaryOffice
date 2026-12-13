@@ -123,6 +123,8 @@ function rsLook(array &$j, array $opts, array $args, ?int &$exit, ?int &$said): 
             }
             if (preg_match('/^([<>ch][fdLDS][^ ]{9}) (.+)$/sD', rtrim($l, "\n"), $m)) {
                 yield [$m[1], rtrim(rsUnescape($m[2]), '/')];
+            } elseif (preg_match('/^cannot delete non-empty directory: (.+)$/sD', rtrim($l, "\n"), $m)) {
+                yield ['*folder', rsUnescape($m[1])];                  // a folder with something in it where a file should go: not itemized
             }
         }
         if ($h) {
@@ -704,7 +706,7 @@ function rsFillTick(array &$j, int $i, string $dest, bool $rest): callable
 function rsFillFind(array &$j, string $dest, array $what): ?array
 {
     $out = rsDir($j['id']) . '/look.txt';
-    $exit = rsIntoFile($j, array_merge(['find', $dest, '-xdev', '-type', 'f'], $what, ['-printf', '%P\0']), $out);
+    $exit = rsIntoFile($j, array_merge(['find', "$dest/", '-xdev', '-type', 'f'], $what, ['-printf', '%P\0']), $out);
     $all = array_values(array_filter(explode("\0", (string) @file_get_contents($out)), fn ($x) => $x !== ''));
     @unlink($out);
     return $exit === 0 ? $all : null;
@@ -807,5 +809,6 @@ function rsFillTheirs(array &$j, array $opts, array $from, string $dest): ?array
             $out[] = $rel;
         }
     }
+    sort($out, SORT_STRING);
     return in_array($exit, [0, 23, 24], true) && empty($GLOBALS['rsStop']) ? $out : null;
 }
