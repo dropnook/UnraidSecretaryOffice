@@ -76910,7 +76910,9 @@ JS;
  * nothing destroyed; a share with its config, one with something in it or one without snapshots is none. H4 — a pool with
  * almost no room under the folders of an app stopped for the snapshot (pool_low: below 2 %, 1..10 GiB): the plan and the
  * run warn pool_low_space, the app is still stopped. H6 — Kopia's own container with anonymous volumes: the plan warns
- * kopia_volumes with the paths; bound paths and named volumes say nothing.
+ * kopia_volumes with the paths (2.87.4: only where its own files lie in them — its config, a repository; /source or an empty
+ * /backups is no reason: the tester of 1.99.9 bound folders for nothing); bound paths and named volumes say nothing.
+ * 2.87.4 too: each share of the plan with its size in bytes, uncompressed as well — in whole GB one under 1 GB was 0
  */
 function testBackupBatchH(): void
 {
@@ -76948,6 +76950,7 @@ function testBackupBatchH(): void
 #!/bin/bash
 if [[ "$1" == list ]]; then
   if [[ "$*" == *'-t snapshot'* ]]; then grep "^${@: -1}@" "$FAKE/snaps.txt"
+  elif [[ "$*" == *'logicalreferenced'* ]]; then cat "$FAKE/logical.txt" 2>/dev/null
   elif [[ "$*" == *'-t filesystem'* ]]; then cat "$FAKE/zfs.txt"
   elif [[ "$*" == *'used,available'* ]]; then awk -F'\t' -v d="${@: -1}" '$1 == d {print $2 "\t" $3}' "$FAKE/room.txt"; fi
 fi
@@ -77005,10 +77008,12 @@ case "$1" in
       case "$2" in
         *State.Running*) echo true ;;
         *Mounts*) printf '%s\x1e/uso\x1efalse\x1erslave\n' "$FAKE_ROOT" ;;
+        *Config.Env*) cat "$FAKE/env.txt" 2>/dev/null ;;
       esac
       exit 0
     fi
     cat "$FAKE/inspect.json"; exit 0 ;;
+  volume) echo "$FAKE/vol/${@: -1}"; exit 0 ;;
   exec)
     shift
     while [[ "$1" == -* ]]; do case "$1" in -u|-e) shift 2 ;; *) shift ;; esac; done
@@ -77039,11 +77044,12 @@ SH);
         'State' => ['Running' => true], 'HostConfig' => ['NetworkMode' => 'bridge'], 'Mounts' => $mounts];
     $bind = fn ($s, $d) => ['Type' => 'bind', 'Source' => $s, 'Destination' => $d, 'RW' => true];
     $vol = fn ($nm, $d) => ['Type' => 'volume', 'Name' => $nm, 'Source' => "/var/lib/docker/volumes/$nm/_data", 'Destination' => $d, 'RW' => true];
-    $kopiaMounts = fn (bool $bound) => array_merge([$bind("$mnt/user/appdata/kopia/config", '/app/config'), $bind($root, '/uso'), $vol('kopia-cache', '/app/cache')],
+    // $cfgAt: the config's anonymous volume at this path, else it is bound
+    $kopiaMounts = fn (bool $bound, ?string $cfgAt) => array_merge([$cfgAt === null ? $bind("$mnt/user/appdata/kopia/config", '/app/config') : $vol(str_repeat('ef56', 16), $cfgAt), $bind($root, '/uso'), $vol('kopia-cache', '/app/cache')],
         $bound ? [$bind("$mnt/user/appdata/kopia/backups", '/backups'), $bind("$mnt/user/appdata/kopia/source", '/source')]
                : [$vol($hex, '/backups'), $vol(str_repeat('cd34', 16), '/source')]);
-    $plan = function (bool $bound) use ($tmp, $env, $data, $ct, $bind, $kopiaMounts, $mnt, $root) {
-        file_put_contents("$tmp/fake/inspect.json", json_encode([$ct('kopia', 'kopia/kopia', $kopiaMounts($bound)), $ct('web', 'nginx', [$bind("$mnt/user/appdata/web", '/config')])]));
+    $plan = function (bool $bound, ?string $cfgAt = null) use ($tmp, $env, $data, $ct, $bind, $kopiaMounts, $mnt, $root) {
+        file_put_contents("$tmp/fake/inspect.json", json_encode([$ct('kopia', 'kopia/kopia', $kopiaMounts($bound, $cfgAt)), $ct('web', 'nginx', [$bind("$mnt/user/appdata/web", '/config')])]));
         file_put_contents("$data/settings.ini", "[general]\nserver = Test\nmount_root = $root\nsnap_prefix = uso-backup-\ndumps_share = UnraidSecretaryOffice\n[docker]\nstop = all\nknown = kopia\nknown = web\n"
             . "[flash]\nmode = off\n[kopia]\nenabled = yes\ncontainer = kopia\nidentity = root@kopia\n[share \"appdata\"]\nmode = snapshot\n[share \"UnraidSecretaryOffice\"]\nmode = snapshot\n[share \"gone1\"]\nmode = snapshot\n");
         @unlink("$data/state/setup-plan.json");
@@ -77054,12 +77060,37 @@ SH);
     [$msgs, $out, $p] = $plan(false);
     check('batch H (setup): the plan was written', $msgs !== [], $out);
     $by = fn (array $ms, string $c) => array_values(array_map(fn ($m) => $m['params'] ?? null, array_filter($ms, fn ($m) => ($m['code'] ?? '') === $c && ($m['level'] ?? '') === 'warn')));
-    same('batch H6 (setup): Kopia\'s anonymous volumes said with their paths (a named one, /app/cache, and the bound ones not)',
-        [['app' => 'kopia', 'paths' => '/backups, /source', 'n' => '2']], $by($msgs, 'kopia_volumes'));
+    same('batch H6 (setup, 2.87.4): anonymous /backups and /source with nothing of Kopia\'s own in them - nothing said', [], $by($msgs, 'kopia_volumes'));
+    $vols = [];
+    foreach ([['/app/config', '', false], ['/config', "KOPIA_PASSWORD=x\nKOPIA_CONFIG_PATH=/config/repository.config\n", false], ['/app/config', "KOPIA_CONFIG_PATH=/elsewhere/repository.config\n", false], [null, '', true]] as [$cfgAt, $envs, $repo]) {
+        file_put_contents("$tmp/fake/env.txt", $envs);
+        exec('rm -rf ' . escapeshellarg("$tmp/fake/vol"));
+        @mkdir("$tmp/fake/vol/$hex/data", 0700, true);
+        @mkdir("$tmp/fake/vol/" . str_repeat('cd34', 16), 0700, true);
+        touch("$tmp/fake/vol/" . str_repeat('cd34', 16) . '/kopia.repository');        // a cache's copy (the real image, test4) is none
+        if ($repo) { touch("$tmp/fake/vol/$hex/data/kopia.repository.f"); }
+        $vols[] = $by($plan(false, $cfgAt)[0], 'kopia_volumes');
+    }
+    same('batch H6 (setup): said with the path where its own files lie in one - its config (the usual place, or where KOPIA_CONFIG_PATH says), a repository; one it doesn\'t use none',
+        [[['app' => 'kopia', 'paths' => '/app/config', 'n' => '1']], [['app' => 'kopia', 'paths' => '/config', 'n' => '1']], [], [['app' => 'kopia', 'paths' => '/backups', 'n' => '1']]], $vols);
     same('batch H6 (setup): … still never as an app\'s docker_volumes', [], array_values(array_filter($by($msgs, 'docker_volumes'), fn ($x) => ($x['app'] ?? '') === 'kopia')));
     same('batch H3 (setup): the deleted share said with its dataset and snapshots', [['share' => 'gone1', 'datasets' => 'fast/gone1', 'snapshots' => '1']], $by($msgs, 'share_deleted_snapshots'));
     $shp = array_column(is_array($p['shares'] ?? null) ? $p['shares'] : [], null, 'name');
     same('batch H3 (setup): … its setting left as it was (nothing changed of it)', 'snapshot', $shp['gone1']['mode'] ?? null);
+    $size = fn (array $p) => array_map(fn ($x) => [$x['gb'] ?? null, $x['bytes'] ?? null, $x['logical'] ?? null], array_intersect_key(array_column($p['shares'] ?? [], null, 'name'), ['appdata' => 1, 'media' => 1]));
+    file_put_contents("$tmp/fake/logical.txt", "fast/appdata\t12000\nroomy/media\t-\n");
+    $logical = $size($plan(false)[2]);
+    unlink("$tmp/fake/logical.txt");
+    ksort($logical);
+    $unsaid = $size($p);
+    ksort($unsaid);
+    same('plan 2.87.4: a share under 1 GB has its bytes, and its files uncompressed where ZFS says (else the same bytes); gb as before',
+        [['appdata' => [0, 5000, 12000], 'media' => [0, 7000000, 7000000]], ['appdata' => [0, 5000, 5000], 'media' => [0, 7000000, 7000000]]], [$logical, $unsaid]);
+    @mkdir("$roomy/zz", 0700, true);
+    file_put_contents("$roomy/zz/f", str_repeat('x', 600000));
+    same('plan 2.87.4: measured file by file (a share no ZFS dataset holds) - bytes too, -1 when time ran out', ['yes', '-1'],
+        [$sh('INV_LOCS[zz]="roomy|x"; INV_BASE_PATH[roomy]=' . $roomy . '; b=$(inv_measure zz 20); (( b >= 600000 && b < 1000000 )) && printf yes'),
+         trim($sh('timeout() { return 124; }; INV_LOCS[zz]="roomy|x"; inv_measure zz 1'))]);
     $low = $by($msgs, 'pool_low_space');
     same('batch H4 (setup): the pool under the app stopped for the snapshot - web on fast; Kopia (never stopped) not named',
         [['fast', 'web', '1']], array_map(fn ($x) => [$x['pool'] ?? null, $x['apps'] ?? null, $x['n'] ?? null], $low));

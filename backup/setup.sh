@@ -4,7 +4,9 @@
 #   2.87.4 The plan's old sources carry the size and files of their newest complete snapshot (bytes, files) and the plan the
 #        Container Path the repository's sources of this identity were made under (kopia.old_root, only by sources provably
 #        the office's) - also without a mapping, whose help in the terminal proposes it; a source that
-#        goes on its newest one too; what a snapshot of the flash does is said only when /boot is on ZFS
+#        goes on its newest one too; what a snapshot of the flash does is said only when /boot is on ZFS. Each share's size in
+#        bytes (shares[].bytes, .logical - uncompressed; gb stays): under 1 GB it was 0. kopia_volumes only where Kopia's own
+#        files (its config, a repository) lie in an anonymous volume
 #   2.87.3 Parts (lib/parts.sh) as backup.sh; the check and Apply leave the rules for what never goes to Kopia on <mount_root>
 #   2.87.2 A dataset the notes know with another one mounted on top of it is missing (part_covered, lib/parts.sh); a rule is read
 #        from the share's top only (lib/common.sh rule_for_layout); «ZFS did not name all datasets» names the pool zfs names, else
@@ -932,7 +934,7 @@ TXT
 # Step 4: shares
 ##############################################################################
 declare -a SH=()     # order shown
-declare -A SH_GB=()
+declare -A SH_GB=() SH_BYTES=()
 
 # The share Unraid's syslog server writes into (rsyslog.cfg: local_server on, server_folder /mnt/user/<share>):
 # the routers' lines, not the user's - proposed not backed up (why code syslog). Prints the share's name.
@@ -1162,10 +1164,11 @@ TXT
         fi
     fi
     for s in "${INV_SHARES[@]}"; do
-        if [[ -n "${INV_GB[$s]}" ]]; then SH_GB[$s]="${INV_GB[$s]}"
+        if [[ -n "${INV_GB[$s]}" ]]; then SH_GB[$s]="${INV_GB[$s]}"; SH_BYTES[$s]="${INV_BYTES[$s]:-}"
         elif [[ "$measure" == "yes" && "${INV_METHOD[$s]}" != "none" ]]; then
             interactive && printf '  measuring %-40s\r' "$s" >/dev/tty
-            SH_GB[$s]="$(inv_measure "$s" "$SIZE_TIMEOUT")"
+            SH_BYTES[$s]="$(inv_measure "$s" "$SIZE_TIMEOUT")"
+            if is_uint "${SH_BYTES[$s]}"; then SH_GB[$s]="$(to_gb "${SH_BYTES[$s]}")"; else SH_GB[$s]=-1; SH_BYTES[$s]=""; fi
         fi
     done
     interactive && printf '%-60s\r' "" >/dev/tty
@@ -1576,16 +1579,13 @@ TXT
             apps "${lowapps[$b]}" n "$(tr ',' '\n' <<<"${lowapps[$b]}" | grep -c .)"
     done
 
-    # 2.69: Kopia's own container - paths it keeps in ANONYMOUS volumes (its image declares /app/config, /app/cache,
-    # /app/logs, /backups, /source ...; a template that doesn't bind one leaves it to Docker): every re-made container
-    # (an update, a template edit) gets new empty ones, what was there is gone from Kopia - its connection, a local
-    # repository in /backups. Named volumes stay over a re-make (as before: not said for Kopia); bound paths say nothing
-    local kv kpaths="" vn vd
-    if [[ -n "$KOPIA_CONTAINER" && -n "${CT_VOLUMES[$KOPIA_CONTAINER]:-}" ]]; then
-        while IFS='|' read -r vn vd; do
-            [[ "$vn" =~ ^[0-9a-f]{64}$ && -n "$vd" ]] && kpaths+="${kpaths:+, }$vd"
-        done <<<"${CT_VOLUMES[$KOPIA_CONTAINER]}"
-    fi
+    # 2.69: Kopia's own container - what it keeps in ANONYMOUS volumes (a template that doesn't bind a path its image declares
+    # leaves it to Docker): every re-made container (an update, a template edit) gets new empty ones. 2.87.4: said only where
+    # Kopia's own files lie in them - its config (the connection) or a repository -, not for /source, an empty /backups, the
+    # cache or the logs (kopia_own_volumes, lib/common.sh). Named volumes stay over a re-make; bound paths say nothing
+    local kv kpaths="" vd
+    [[ -n "$KOPIA_CONTAINER" && -n "${CT_VOLUMES[$KOPIA_CONTAINER]:-}" ]] \
+        && while IFS= read -r vd; do [[ -n "$vd" ]] && kpaths+="${kpaths:+, }$vd"; done < <(kopia_own_volumes "$KOPIA_CONTAINER")
     if [[ -n "$kpaths" ]]; then
         kv="$(tr ',' '\n' <<<"$kpaths" | grep -c .)"
         wrn_as kopia_volumes "Kopia's container '$KOPIA_CONTAINER' keeps $kpaths in anonymous Docker volumes - a re-made container (an update, a template edit) gets new empty ones and what was there is gone from Kopia (its connection in /app/config, a local repository in /backups). In its template map each of them to a folder in appdata" \
@@ -3239,6 +3239,8 @@ plan_write() {
     local pending="[]"
     [[ "$HAVE_SETTINGS" == "yes" ]] && pending="$(settings_pending)"
     local syslog_sh=""
+    local -A logical=()                              # 2.87.4: the share's files uncompressed, as Kopia counts them
+    while IFS='|' read -r s n; do [[ -n "$s" ]] && logical[$s]="$n"; done < <(inv_logical)
     syslog_sh="$(syslog_share)" || syslog_sh=""      # 2.32: the share Unraid's syslog server writes into, flagged in every plan
     shares="$(for s in "${SH[@]}"; do
         local kids="" sug=""
@@ -3247,10 +3249,11 @@ plan_write() {
         printf '%s\x1f' "$s" "$(pget "share|$s|mode")" "${WHY_CODE[$s]:-}" "${WHY_ARG[$s]:-}" "${WHY[$s]:-}" \
             "$(inv_locnames "$s" 2>/dev/null)" "$(inv_locnames_short "$s" 2>/dev/null)" "${INV_METHOD[$s]:-}" "${INV_LAYOUT[$s]:-}" \
             "${SH_GB[$s]:-}" "$(printf '%s' "${INV_NOTE[$s]:-}" | tr '\n' $'\x1e')" "$(inv_has_share "$s" && echo 1)" "$kids" "$sug" \
-            "$([[ -n "$syslog_sh" && "$s" == "$syslog_sh" ]] && echo 1)"
+            "$([[ -n "$syslog_sh" && "$s" == "$syslog_sh" ]] && echo 1)" "${SH_BYTES[$s]:-}" "${logical[$s]:-${SH_BYTES[$s]:-}}"
         echo
-    done | us_json name mode why why_arg why_text locations where method layout gb notes exists children folders syslog \
+    done | us_json name mode why why_arg why_text locations where method layout gb notes exists children folders syslog bytes logical \
          | jq 'map(.exists = (.exists == "1") | .syslog = (.syslog == "1") | .gb = (if .gb == "" then null else (.gb | tonumber) end)
+                   | .bytes = (if .bytes == "" then null else (.bytes | tonumber) end) | .logical = (if .logical == "" then null else (.logical | tonumber) end)
                    | .notes = (.notes | split("\u001e") | map(select(length > 0)))
                    | .children = (.children | split("\u001e") | map(select(length > 0)))
                    | .folders = (.folders | split("\u001e") | map(select(length > 0) | split("|") | {dir: .[0], container: .[1]})))')"

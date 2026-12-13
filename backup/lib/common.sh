@@ -1120,7 +1120,7 @@ inv_locnames_short() {
 
 inv_has_share() { [[ -n "${INV_METHOD[$1]+x}" ]]; }
 
-# inv_measure <share> <timeout>  -> GB, -1 when time ran out
+# inv_measure <share> <timeout>  -> bytes (2.87.4, before: whole GB - a share under 1 GB looked empty), -1 when time ran out
 inv_measure() {
     local s="$1" to="${2:-600}" l b p bytes total=0
     while IFS='|' read -r b _; do
@@ -1130,7 +1130,30 @@ inv_measure() {
         [[ -z "$bytes" ]] && { echo "-1"; return; }
         total=$(( total + bytes ))
     done <<<"${INV_LOCS[$s]:-}"
-    to_gb "$total"
+    printf '%s' "$total"
+}
+# inv_logical  (2.87.4, one zfs call) -> lines "share|bytes": what the files of a share ZFS knows the size of are uncompressed -
+# what Kopia counts too; INV_BYTES is what they take on the pool. A dataset zfs gives no number for: the share isn't in it
+inv_logical() {
+    local s b m layer sub ds n v sum ok
+    local -A logical=()
+    [[ "$HAVE_ZFS" == "yes" ]] || return 0
+    while IFS=$'\t' read -r n v; do is_uint "$v" && logical[$n]="$v"; done < <(timeout 30 zfs list -H -p -t filesystem -o name,logicalreferenced 2>/dev/null)
+    (( ${#logical[@]} )) || return 0
+    for s in "${INV_SHARES[@]}"; do
+        [[ -n "${INV_BYTES[$s]:-}" ]] || continue
+        sum=0; ok=1
+        while IFS='|' read -r b m layer sub; do
+            [[ -n "$b" ]] || continue
+            [[ -n "${logical[$layer]:-}" ]] && sum=$(( sum + logical[$layer] )) || ok=0
+        done <<<"${INV_LOCS[$s]:-}"
+        while IFS='|' read -r b ds _; do
+            [[ -n "$b" ]] || continue
+            [[ -n "${logical[$ds]:-}" ]] && sum=$(( sum + logical[$ds] )) || ok=0
+        done <<<"${INV_CHILDREN[$s]:-}"
+        (( ok )) && printf '%s|%s\n' "$s" "$sum"
+    done
+    return 0
 }
 
 # --- The btrfs emergency brake (2.23) ---------------------------------------
@@ -1266,6 +1289,23 @@ docker_load() {
             (.Config.Labels["com.docker.compose.service"] // ""),
             ((.State.Paused // false)|tostring)
         ] | map(gsub("[\n\u001e]"; " ")) | join("\u001e")')
+}
+
+# kopia_own_volumes <Kopia's container>  (2.87.4) -> the paths (one per line) it keeps its own files under in ANONYMOUS volumes:
+#   its config (KOPIA_CONFIG_PATH, the connection) or a repository. What its image only declares for data (/source, an empty
+#   /backups) or fills itself again (/cache, /logs) is none: nothing is lost with it
+#   (the cache keeps a copy named kopia.repository, without the .f of a repository on disk)
+kopia_own_volumes() {
+    local vn vd cfg="" mp
+    while IFS='|' read -r vn vd; do
+        [[ "$vn" =~ ^[0-9a-f]{64}$ && -n "$vd" ]] || continue
+        [[ -n "$cfg" ]] || cfg="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$1" 2>/dev/null | sed -n 's/^KOPIA_CONFIG_PATH=//p' | head -1)"
+        [[ "$cfg" == /* ]] || cfg=/app/config/repository.config
+        if [[ "$cfg" == "${vd%/}/"* ]]; then printf '%s\n' "$vd"; continue; fi
+        mp="$(docker volume inspect -f '{{.Mountpoint}}' "$vn" 2>/dev/null)"
+        [[ "$mp" == /* && -n "$(timeout 20 find "$mp" -maxdepth 2 -name kopia.repository.f -print -quit 2>/dev/null)" ]] && printf '%s\n' "$vd"
+    done <<<"${CT_VOLUMES[$1]:-}"
+    return 0
 }
 
 # Name of a container for an id or a name
