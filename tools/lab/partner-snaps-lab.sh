@@ -5,6 +5,7 @@
 # starts the door as sshd's forced command would. Never in the package.
 #
 #   [ENG=old|new] [DOOR=old|new] bash partner-snaps-lab.sh matrix          every case in a row, each said as it went
+#   bash partner-snaps-lab.sh hers                                         the same through Ms. Snapshotini's own actions
 #   bash partner-snaps-lab.sh setup | run [label] | show | door <words> | as_office '<php>' | settings "<d w m>" | clock <when> | day | teardown
 #
 # Sender: cache/uso-lab-ps/maple/{docs,pics,UnraidSecretaryOffice}, mounted under /tmp/uso-ps-lab/mnt (never under /mnt).
@@ -231,4 +232,55 @@ matrix() {
     grep -E 'put back|aside|base_not_newest|copy_changed|aborted' $L/office/data/partner/door.log | cut -c1-230 | sed 's/^/   /'
     say "unsupported date calls: $(cat $L/clock.unsupported 2>/dev/null | wc -l)"
 }
-case "$cmd" in setup|run|show|teardown|door|as_office|settings|clock|day|matrix|rsn|ssn|rdel|sdel|asides) "$cmd" "$@" ;; *) echo "setup | run [label] | show | door <words> | as_office <php> | settings <ret> | clock <when> | day [n] | matrix | teardown   (ENG=old|new DOOR=old|new)"; exit 2 ;; esac
+# her <action> <dataset@snapshot> [true]: Ms. Snapshotini's own action of this branch on the lab's office (delete with or
+# without partner_ok, base) - a real scan of this server's pools (read only), the lab's pairs, settings and records
+her() {
+    local act=$1 full=$2 ok=${3:-false}
+    as_office '$GLOBALS["snapshotEngine"] = ["hired" => true];
+        $id = "zfs:'"$full"'";
+        $r = $GLOBALS["desks"]["snapshot"]["actions"]["'"$act"'"]('"$([[ $act == base ]] && echo '["id" => $id]' || echo '["ids" => [$id], "unmount" => false, "wake" => false, "partner_ok" => '"$ok"']')"');
+        return array_diff_key($r, ["state" => 1]);' | jq -c '{deleted, failures: [(.failures // [])[] | .key], partners, problem} | with_entries(select(.value != null))' | sed 's/^/   her: /'
+}
+# what the page's words promise, on the real thing: her refusals and what each deletion does to the next transfer
+hers() {
+    local a n
+    setup >/dev/null || exit 1
+    clock "2027-03-01 03:00"
+    say "base: four runs"
+    for a in 1 2 3 4; do run base$a >/dev/null; day; done
+    echo "   pics: sender [$(ssn pics)] receiver [$(rsn pics)]"
+    say "A a partner's copy, its newest: without the tick, with it - then a run"
+    n=$(last "$(rsn pics)")
+    her delete "$RP/$ID/share-pics@uso-backup-$n"
+    her delete "$RP/$ID/share-pics@uso-backup-$n" true
+    run A; day
+    say "B a partner's copy down to its last one"
+    for n in $(rsn docs); do her delete "$RP/$ID/share-docs@uso-backup-$n" true; done
+    echo "   docs at the receiver: [$(rsn docs)]"
+    run B; day
+    say "C an interrupted transfer waits on the copy (pics): nothing of it goes; after the next run it does"
+    head -c 3000000 /dev/urandom > $L/mnt/maple/pics/big.bin
+    echo "share:pics 100000" > $L/door.cut
+    run C-cut; day
+    her delete "$RP/$ID/share-pics@uso-backup-$(last "$(rsn pics)" 2)" true
+    run C-resume; day
+    her delete "$RP/$ID/share-pics@uso-backup-$(last "$(rsn pics)" 3)" true
+    say "D the one a partner builds on (docs; the door away for one run): the look, without the note, with it - then a run"
+    touch $L/door.down; run D-down >/dev/null; rm -f $L/door.down; day
+    n=$(jq -r ".[\"$ID\"][\"share:docs\"].snap" "$DATA/state/partner-sent.json")
+    her base "$SP/maple/docs@$n"
+    her delete "$SP/maple/docs@$n"
+    her delete "$SP/maple/docs@$n" true
+    run D; day
+    say "E the same without the engine's bookmark (destroyed by hand): the look says so - then a run"
+    touch $L/door.down; run E-down >/dev/null; rm -f $L/door.down; day
+    n=$(jq -r ".[\"$ID\"][\"share:docs\"].snap" "$DATA/state/partner-sent.json")
+    zfs destroy "$SP/maple/docs#uso-partner-$ID" && echo "   the bookmark destroyed by hand"
+    her base "$SP/maple/docs@$n"
+    her delete "$SP/maple/docs@$n" true
+    run E; day
+    asides
+    say "the door's log"
+    grep -E 'put back|aside|base_not|copy_changed|aborted|refused' $L/office/data/partner/door.log | cut -c1-230 | sed 's/^/   /'
+}
+case "$cmd" in setup|run|show|teardown|door|as_office|settings|clock|day|matrix|rsn|ssn|rdel|sdel|asides|her|hers) "$cmd" "$@" ;; *) echo "setup | run [label] | show | door <words> | as_office <php> | settings <ret> | clock <when> | day [n] | matrix | teardown   (ENG=old|new DOOR=old|new)"; exit 2 ;; esac
