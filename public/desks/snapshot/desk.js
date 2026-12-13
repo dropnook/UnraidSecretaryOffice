@@ -1745,8 +1745,8 @@ function buildRow(s) {
   const label = grouping === 'run' ? s.ds : s.name;
   const name = el('div', 'row-name link', label);
   name.tabIndex = 0;
-  name.dataset.act = 'open';
   name.setAttribute('role', 'button');
+  name.dataset.act = 'open';
   name.setAttribute('aria-expanded', String(opened.has(s.id)));
   main.appendChild(name);
 
