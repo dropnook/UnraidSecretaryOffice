@@ -11819,7 +11819,7 @@ function testBackupTargetGlobalRule(): void
     $tmp = sys_get_temp_dir() . '/office-tests-globalrule-' . getmypid();
     @mkdir("$tmp/data/state", 0700, true);
     $script = 'export UB_DATA=' . escapeshellarg("$tmp/data") . ' TMP=' . escapeshellarg($tmp) . '; source ' . escapeshellarg(OFFICE_DIR . '/backup/lib/common.sh') . " >/dev/null 2>&1\n"
-        . 'eval "$(awk \'index($0, "target_policies_align()") == 1 { on = 1 } on { print } on && /^}/ { exit }\' ' . escapeshellarg((getenv('GLOBAL_RULE_ENGINE') ?: OFFICE_DIR . '/backup') . '/backup.sh') . ")\"\n" . <<<'SH'
+        . 'eval "$(awk \'index($0, "target_policies_align()") == 1 { on = 1 } on { print } on && /^}/ { exit }\' ' . escapeshellarg(OFFICE_DIR . '/backup/backup.sh') . ")\"\n" . <<<'SH'
 LOG_FILE=/dev/null; KOPIA_USER=root; KOPIA_HOST=k; KOPIA_ID=root@k; INV_BASES=(maple); KOPIA_TGT=1a2b3c4d; KOPIA_LABEL="Kopia → Disk"; PLAN_FLASH=off
 k_path() { printf '%s' "${1/#"$MOUNT_ROOT"//uso}"; }
 log() { :; }; log_file() { :; }; layout_state_load() { :; }; layout_state_note() { :; }; warn_code() { :; }; item_pkg_say() { :; }; err() { echo "err $*"; }; warn() { echo "warn $*"; }
