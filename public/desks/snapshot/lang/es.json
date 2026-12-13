@@ -666,10 +666,7 @@
     "other": "{n} carpetas normales"
   },
   "cover.card_plain_title": "En {place}, sin dataset propio y en ninguna de mis instantáneas: {names}. «¿Cubierto?» dice cómo se hace.",
-  "cover.gap.asleep": {
-    "one": "{plan} dejó fuera {targets} en la última ejecución ({when}): estaba en reposo.",
-    "other": "{plan} dejó fuera {targets} en la última ejecución ({when}): estaban en reposo."
-  },
+  "cover.gap.asleep": "{plan} dejó fuera {targets} en la última ejecución ({when}) porque el disco estaba en reposo.",
   "cover.gap.failed": "{plan}: la última ejecución ({when}) falló.",
   "cover.gap.partly": "{plan}: la última ejecución ({when}) salió solo en parte.",
   "cover.how.title": "{share} en {place}: una carpeta normal",
@@ -710,6 +707,6 @@
     "one": "{have} de {n} recurso compartido en una programación",
     "other": "{have} de {n} recursos compartidos en una programación"
   },
-  "dash_missing": "En ninguna programación: {names}",
+  "dash_plain": "Carpetas normales en ninguna instantánea: {names}",
   "dash_part": "Solo en parte en una programación: {names}"
 }

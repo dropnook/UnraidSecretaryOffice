@@ -666,10 +666,7 @@
     "other": "{n} plain folders"
   },
   "cover.card_plain_title": "On {place}, no dataset of their own and in none of my snapshots: {names}. «Covered?» says how to fix it.",
-  "cover.gap.asleep": {
-    "one": "{plan} left {targets} out at its last run ({when}): it slept.",
-    "other": "{plan} left {targets} out at its last run ({when}): they slept."
-  },
+  "cover.gap.asleep": "{plan} left {targets} out at its last run ({when}) because the disk slept.",
   "cover.gap.failed": "{plan}: the last run ({when}) failed.",
   "cover.gap.partly": "{plan}: the last run ({when}) went only partly.",
   "cover.how.title": "{share} on {place}: a plain folder",
@@ -710,6 +707,6 @@
     "one": "{have} of {n} share in a schedule",
     "other": "{have} of {n} shares in a schedule"
   },
-  "dash_missing": "In no schedule: {names}",
+  "dash_plain": "Plain folders in no snapshot: {names}",
   "dash_part": "Only partly in a schedule: {names}"
 }

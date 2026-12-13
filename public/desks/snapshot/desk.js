@@ -261,7 +261,9 @@ function bubbleText() {
   const trouble = (state.plans?.plans || []).filter((p) => p.enabled && (p.result === 'failed' || p.result === 'partly'));
   if (runnerOff()) parts.push(T('bubble.runner_off'));
   if (trouble.length) parts.push(T('bubble.plans_trouble', { n: trouble.length, names: trouble.map((p) => p.label).join(', ') }));
-  if (!runnerOff() && !trouble.length) parts[parts.length - 1] += ' ' + T('bubble.all_well');
+  // … nor while a share is only partly in her schedules or a plain folder's ⚠ shows
+  const open = (coverShares() || []).some((x) => x.state === 'part') || Object.keys(state.cover?.plain || {}).some((k) => plainOpen(k).length);
+  if (!runnerOff() && !trouble.length && !open) parts[parts.length - 1] += ' ' + T('bubble.all_well');
   const mounted = real.filter((s) => fixedMounts(s).length).length;
   if (backupRunning()) {
     parts.push(T('bubble.backup', { since: fmt.time(state.backup.since), step: state.backup.step || '…' }));
@@ -874,21 +876,22 @@ function planNames(ids) {
   return (ids || []).map((id) => T('cover.plan', { name: (all.find((p) => p.id === id) || {}).label || id })).join(', ');
 }
 const COVER_MARK = { yes: '✓', part: '◐', no: '✗', nofs: '✗', none: '✗', unknown: '💤' };
-const COVER_CLS = { yes: 'sp-cover-yes', part: 'sp-cover-part', no: 'sp-cover-no', nofs: 'sp-cover-no', none: 'sp-cover-no', unknown: 'sp-cover-part' };
+const COVER_CLS = { yes: 'sp-cover-yes', part: 'sp-cover-part', no: 'sp-cover-no', nofs: 'sp-cover-no', none: 'sp-cover-no', unknown: 'sp-cover-no' };
 const coverState = (s) => (Object.hasOwn(COVER_MARK, s.state) ? s.state : 'unknown');
 
 /** One place of a share in words; multi: the share lies on several places — each named */
 function coverPlaceText(e, multi) {
   const by = planNames(e.plans);
+  const held = e.state === 'yes' || e.state === 'wait';        // wait: in a plan, no snapshot of it yet (said after it)
   let what;
   if (e.kind === 'dataset') {
-    if (e.state === 'yes') what = by + (e.inside ? ' ' + T('cover.with_inside', { n: e.inside }) : '');
+    if (held) what = by + (e.inside ? ' ' + T('cover.with_inside', { n: e.inside }) : '');
     else if (e.without_n) what = `${by} ${T('cover.without', { n: e.without_n, names: (e.without || []).join(', ') + (e.without_n > (e.without || []).length ? ' …' : '') })}`;
     else if (e.only) what = T('cover.only_inside', { n: e.only, plans: by });
     else what = T('cover.no');
-  } else if (e.kind === 'folder') what = e.state === 'yes' ? T('cover.root', { plans: by, place: e.place }) : T('cover.plain');
+  } else if (e.kind === 'folder') what = held ? T('cover.root', { plans: by, place: e.place }) : T('cover.plain');
   else if (e.state === 'nofs') what = T('cover.nofs');
-  else what = e.state === 'yes' ? by : T('cover.no');
+  else what = held ? by : T('cover.no');
   if (e.plans && e.plans.length) what += ' · ' + (e.newest ? T('cover.newest', { when: fmt.relative(e.newest) }) : T('cover.newest_none'));
   const place = e.fs && e.fs !== 'zfs' ? `${e.place} (${e.fs})` : e.place;
   if (e.asleep) return '💤 ' + T('cover.asleep', { place, when: e.looked ? fmt.date(e.looked, true) : '–', what });
@@ -915,7 +918,7 @@ function coverRow(s) {
   main.appendChild(name);
   const places = s.places || [];
   const text = !places.length ? T(st === 'unknown' ? 'cover.unknown' : 'cover.nowhere')
-    : places.every((e) => e.state === 'no') ? T('cover.no')
+    : places.every((e) => e.state === 'no') ? T('cover.no')        // (a plain folder nobody holds says so itself)
       : places.map((e) => coverPlaceText(e, places.length > 1)).join(' · ');
   main.appendChild(el('div', 'row-meta sp-cover-text', text));
   row.appendChild(main);
@@ -2168,7 +2171,7 @@ async function planDialog(p, pre) {
   const moverBox = el('div', 'sp-mover-warn');
   const moverSync = () => {
     moverBox.innerHTML = '';
-    moverHeld(chosen, recursive.input.checked).forEach((m) => moverBox.appendChild(el('p', 'callout warn',
+    moverHeld(chosen, recursive.input.checked).forEach((m) => moverBox.appendChild(el('p', 'callout',
       T('plan.mover_warn', { n: m.shares.length, shares: m.shares.join(', '), from: m.from, to: m.to }))));
   };
   const picker = targetPicker(chosen, recursive.input, moverSync);

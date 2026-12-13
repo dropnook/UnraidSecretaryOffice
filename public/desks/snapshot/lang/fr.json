@@ -666,10 +666,7 @@
     "other": "{n} dossiers ordinaires"
   },
   "cover.card_plain_title": "Sur {place}, sans dataset propre et dans aucun de mes snapshots : {names}. « Couvert ? » dit comment faire.",
-  "cover.gap.asleep": {
-    "one": "{plan} a laissé {targets} de côté à la dernière exécution ({when}) : il dormait.",
-    "other": "{plan} a laissé {targets} de côté à la dernière exécution ({when}) : ils dormaient."
-  },
+  "cover.gap.asleep": "{plan} a laissé {targets} de côté à la dernière exécution ({when}) parce que le disque dormait.",
   "cover.gap.failed": "{plan} : la dernière exécution ({when}) a échoué.",
   "cover.gap.partly": "{plan} : la dernière exécution ({when}) n'a réussi qu'en partie.",
   "cover.how.title": "{share} sur {place} : un dossier ordinaire",
@@ -710,6 +707,6 @@
     "one": "{have} sur {n} partage dans une planification",
     "other": "{have} sur {n} partages dans une planification"
   },
-  "dash_missing": "Dans aucune planification : {names}",
+  "dash_plain": "Dossiers ordinaires dans aucun snapshot : {names}",
   "dash_part": "En partie seulement dans une planification : {names}"
 }

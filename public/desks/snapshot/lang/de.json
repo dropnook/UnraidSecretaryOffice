@@ -666,10 +666,7 @@
     "other": "{n} gewöhnliche Ordner"
   },
   "cover.card_plain_title": "Auf {place} ohne eigenes Dataset und in keinem meiner Snapshots: {names}. «Abgedeckt?» sagt, wie es geht.",
-  "cover.gap.asleep": {
-    "one": "{plan} liess {targets} beim letzten Lauf ({when}) aus: es schlief.",
-    "other": "{plan} liess {targets} beim letzten Lauf ({when}) aus: sie schliefen."
-  },
+  "cover.gap.asleep": "{plan} liess {targets} beim letzten Lauf ({when}) aus, weil die Disk schlief.",
   "cover.gap.failed": "{plan}: der letzte Lauf ({when}) schlug fehl.",
   "cover.gap.partly": "{plan}: der letzte Lauf ({when}) gelang nur teilweise.",
   "cover.how.title": "{share} auf {place}: ein gewöhnlicher Ordner",
@@ -710,6 +707,6 @@
     "one": "{have} von {n} Share in einem Zeitplan",
     "other": "{have} von {n} Shares in einem Zeitplan"
   },
-  "dash_missing": "In keinem Zeitplan: {names}",
+  "dash_plain": "Gewöhnliche Ordner in keinem Snapshot: {names}",
   "dash_part": "Nur teilweise in einem Zeitplan: {names}"
 }

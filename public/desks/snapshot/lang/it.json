@@ -666,10 +666,7 @@
     "other": "{n} cartelle normali"
   },
   "cover.card_plain_title": "Su {place} senza un dataset proprio e in nessuno dei miei snapshot: {names}. «Coperto?» dice come si fa.",
-  "cover.gap.asleep": {
-    "one": "{plan} ha saltato {targets} nell'ultima esecuzione ({when}): era in standby.",
-    "other": "{plan} ha saltato {targets} nell'ultima esecuzione ({when}): erano in standby."
-  },
+  "cover.gap.asleep": "{plan} ha saltato {targets} nell'ultima esecuzione ({when}) perché il disco era in standby.",
   "cover.gap.failed": "{plan}: l'ultima esecuzione ({when}) è fallita.",
   "cover.gap.partly": "{plan}: l'ultima esecuzione ({when}) è riuscita solo in parte.",
   "cover.how.title": "{share} su {place}: una cartella normale",
@@ -710,6 +707,6 @@
     "one": "{have} su {n} condivisione in una pianificazione",
     "other": "{have} su {n} condivisioni in una pianificazione"
   },
-  "dash_missing": "In nessuna pianificazione: {names}",
+  "dash_plain": "Cartelle normali in nessuno snapshot: {names}",
   "dash_part": "Solo in parte in una pianificazione: {names}"
 }

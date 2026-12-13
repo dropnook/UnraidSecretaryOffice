@@ -42,7 +42,7 @@
 .sp-cover-mark{display:inline-block; width:1.3em; text-align:center; font-weight:700}
 .sp-cover-yes{color:var(--good)}
 .sp-cover-part{color:var(--warn)}
-.sp-cover-no{color:var(--danger)}
+.sp-cover-no{color:var(--muted)}   /* in no schedule: the owner's choice, no fault */
 .sp-cover-text{overflow-wrap:anywhere}
 .sp-cover-acts{display:flex; flex-wrap:wrap; gap:6px; margin-left:auto; align-items:center}
 .sp-cover-gap{margin:10px 0 0}

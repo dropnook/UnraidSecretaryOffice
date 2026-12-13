@@ -21,7 +21,10 @@ declare(strict_types=1);
  *   ZFS, a plain folder                        yes only when a plan takes the place's root dataset, else «plain»
  *   btrfs                                      yes when a plan takes that disk (her btrfs snapshots are whole disks)
  *   any other file system                      «nofs»: no snapshots there
- *   a share on several places                  yes only when every place holding its folder is yes
+ *   taken by a plan, no snapshot of it yet     «wait», never yes: yes means a snapshot of her plans is really there
+ *   the share                                  yes only when every place holding its folder is yes; «part» when a plan
+ *                                              takes some of it; else «no» — nothing of hers holds it, a plain folder
+ *                                              nobody holds included (the owner's choice, no fault)
  *
  * Not listed: the office's own share and Mr. Backupsy's backup place (his).
  * In her state as `cover` (additive: an older page ignores it, a state without it shows no tile); the Team Lead's hint
@@ -281,11 +284,19 @@ function snapshotCover(array $state, array $look, array $shares, array $skip = [
                 $e['plans'] = $ids;
                 $e['newest'] = $mount !== null ? $newestOf($mount, $ids) : null;
             }
+            // «yes» only once a snapshot of those plans is really there: taken by a plan that never made one (a disk that
+            // always sleeps and is skipped) is «wait» — in a plan, nothing held yet
+            if ($e['state'] === 'yes' && $e['newest'] === null) {
+                $e['state'] = 'wait';
+            }
             $places[] = $e;
         }
+        // the share: «yes» when every place is; «part» when a plan takes some of it (held, held in part, or waiting for
+        // its first snapshot); else nothing of hers holds it — «no» (a plain folder nobody holds too), «nofs» when no
+        // place can have snapshots at all
         $states = array_values(array_unique(array_column($places, 'state')));
         $state1 = !$places ? ($neverLooked ? 'unknown' : 'none')
-            : ($states === ['yes'] ? 'yes' : (array_diff($states, ['no', 'nofs']) ? 'part' : (in_array('no', $states, true) ? 'no' : 'nofs')));
+            : ($states === ['yes'] ? 'yes' : (array_intersect($states, ['yes', 'part', 'wait']) ? 'part' : ($states === ['nofs'] ? 'nofs' : 'no')));
         $n += $state1 === 'yes' ? 1 : 0;
         foreach ($places as $e) {
             $top = max((int) $top, (int) $e['newest']) ?: $top;

@@ -2068,7 +2068,7 @@
    },
    {
     "name": "Hoerbuecher",
-    "state": "yes",
+    "state": "part",
     "use": "no",
     "pool": "",
     "pool2": "",
@@ -2077,7 +2077,7 @@
       "place": "disk1",
       "fs": "btrfs",
       "kind": "disk",
-      "state": "yes",
+      "state": "wait",
       "plans": [
        "array"
       ],
@@ -2087,7 +2087,7 @@
       "place": "disk2",
       "fs": "zfs",
       "kind": "dataset",
-      "state": "yes",
+      "state": "wait",
       "plans": [
        "array"
       ],
@@ -2098,7 +2098,7 @@
    },
    {
     "name": "Schule",
-    "state": "part",
+    "state": "no",
     "use": "no",
     "pool": "",
     "pool2": "",
@@ -2158,7 +2158,7 @@
     "Schule"
    ]
   },
-  "n": 3,
+  "n": 2,
   "of": 10,
   "newest": 1791548974
  }

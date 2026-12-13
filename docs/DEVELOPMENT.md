@@ -667,8 +667,10 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   (`container_gone`; a process that ended is no failure); plain umount, never -f/-l; recorded (`freed`).
   **«Am I covered?»** (agent/desks/snapshot-cover.php, her state's `cover`): per user share and per place its folder lies
   on, whether her ENABLED plans take it — the share's dataset itself or one above it recursively (datasets inside that no
-  plan takes: «part», `without`), a btrfs disk as a whole, any other file system «nofs»; a share is «yes» only when every
-  place is. **A plain folder** (a share's folder on ZFS without a dataset) is «yes» only while a plan takes the place's
+  plan takes: «part», `without`), a btrfs disk as a whole, any other file system «nofs»; a place taken by a plan that
+  has made no snapshot there yet is «wait», never «yes» (a disk that always sleeps must not look covered). A share is
+  «yes» only when every place is, «part» when a plan takes some of it, else «no» — nothing of hers holds it, a plain
+  folder nobody holds included: the owner's choice, shown grey, never named on the Dashboard. **A plain folder** (a share's folder on ZFS without a dataset) is «yes» only while a plan takes the place's
   root dataset, else «plain»: `cover.plain` per place — empty for a place whose root a plan takes, so the pool card's ⚠, the
   Team Lead's hint `plain_folder` (`snapshotCoverFindings()`, from her state file alone) and the Dashboard's line
   (`officeDashSnapshot()`, state only) all fall silent together. **The look** (`snapshotCoverLook()`: one `is_dir()` per

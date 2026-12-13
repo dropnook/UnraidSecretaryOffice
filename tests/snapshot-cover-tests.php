@@ -36,7 +36,17 @@ function testSnapshotCover(): void
     $ini = ['use' => 'no', 'pool' => '', 'pool2' => ''];
     $shares = ['appdata' => $ini, 'films' => ['use' => 'yes', 'pool' => 'tank', 'pool2' => ''], 'music' => $ini, 'notes' => $ini, 'photos' => $ini, 'scans' => $ini,
         'UnraidSecretaryOffice' => $ini];
-    $cover = fn (array $plans, array $snaps = [], ?array $l = null) => snapshotCover(snapCoverState($plans, $snaps), $l ?? $look, $shares, ['UnraidSecretaryOffice'], 1700000100);
+    // $snaps null: every plan has made a snapshot of everything there is (what it doesn't take is never asked for)
+    $made = function (array $plans): array {
+        $out = [];
+        foreach ($plans as $p) {
+            foreach (['tank', 'tank/photos', 'tank/films', 'tank/appdata', 'tank/appdata/db', 'tank/appdata/web', 'disk2', 'disk2/films', '/mnt/disk1'] as $ds) {
+                $out[] = ['id' => "x:$ds@{$p['id']}", 'fs' => $ds[0] === '/' ? 'btrfs' : 'zfs', 'ds' => $ds, 'name' => 'x', 't' => 1700000000, 'src' => ['lane' => 'hers', 'by' => 'plan', 'plan' => $p['id']]];
+            }
+        }
+        return $out;
+    };
+    $cover = fn (array $plans, ?array $snaps = null, ?array $l = null) => snapshotCover(snapCoverState($plans, $snaps ?? $made($plans)), $l ?? $look, $shares, ['UnraidSecretaryOffice'], 1700000100);
     $row = function (array $c, string $name): array {
         foreach ($c['shares'] as $s) {
             if ($s['name'] === $name) {
@@ -60,7 +70,8 @@ function testSnapshotCover(): void
     same('cover: no plan — nothing of 6 is taken', [0, 6], [$c['n'], $c['of']]);
     same('cover: plain vs dataset — a share with a dataset is «no», a folder without one «plain»',
         ['dataset', 'no', 'folder', 'plain'], [$at($row($c, 'photos'), 'tank')['kind'], $row($c, 'photos')['state'], $at($row($c, 'notes'), 'tank')['kind'], $at($row($c, 'notes'), 'tank')['state']]);
-    same('cover: a share whose one place is a plain folder is «part», never «no»', 'part', $row($c, 'notes')['state']);
+    same('cover: a share nothing of hers holds — its one place a plain folder nobody holds — is «no», not «part»; the place still says «plain»',
+        ['no', 'plain', 'no', 'plain'], [$row($c, 'notes')['state'], $at($row($c, 'notes'), 'tank')['state'], $row($c, 'scans')['state'], $at($row($c, 'scans'), 'disk2')['state']]);
     same('cover: the plain folders per place — the pool\'s and the ZFS array disk\'s', ['tank' => ['notes'], 'disk2' => ['scans']], $c['plain']);
     same('cover: a share only on a disk without snapshots (xfs): «nofs»', ['nofs', 'nofs'], [$row($c, 'music')['state'], $at($row($c, 'music'), 'disk3')['state']]);
     same('cover: a share keeps what the mover does with it (for the dialog\'s note)', ['yes', 'tank'], [$row($c, 'films')['use'], $row($c, 'films')['pool']]);
@@ -99,7 +110,22 @@ function testSnapshotCover(): void
     same('cover: … every place taken (the btrfs disk as a whole) — yes', ['yes', ['d']], [$row($c, 'films')['state'], $at($row($c, 'films'), 'disk1')['plans']]);
     $withXfs = $look;
     $withXfs['disk3']['shares'][] = 'films';
-    same('cover: … and a place without snapshots keeps it «part»', 'part', $row($cover([$plan('f', ['zfs:tank/films', 'zfs:disk2/films']), $plan('d', ['btrfs:/mnt/disk1'])], [], $withXfs), 'films')['state']);
+    same('cover: … and a place without snapshots keeps it «part»', 'part', $row($cover([$plan('f', ['zfs:tank/films', 'zfs:disk2/films']), $plan('d', ['btrfs:/mnt/disk1'])], null, $withXfs), 'films')['state']);
+
+    // ---- «part» only when some part is held or planned; «yes» only once a snapshot of her plans is really there
+    $c = $cover([$plan('f', ['zfs:tank/films'])]);
+    same('cover: one place of three taken, a plain folder nowhere held: the first «part», the second «no»', ['part', 'no'], [$row($c, 'films')['state'], $row($c, 'notes')['state']]);
+    $c = $cover([$plan('p', ['zfs:tank/photos']), $plan('d', ['btrfs:/mnt/disk1']), $plan('root', ['zfs:tank'])], []);
+    same('cover: in a plan but no snapshot of it yet — the place «wait», the share «part», never «yes» (dataset, btrfs disk, plain folder under a root plan)',
+        [['wait', 'part'], 'wait', ['wait', 'part'], 0],
+        [[$at($row($c, 'photos'), 'tank')['state'], $row($c, 'photos')['state']], $at($row($c, 'films'), 'disk1')['state'], [$at($row($c, 'notes'), 'tank')['state'], $row($c, 'notes')['state']], $c['n']]);
+    same('cover: … the root plan still silences the plain folder\'s ⚠ (it is in a plan)', false, isset($c['plain']['tank']));
+    $one = [['id' => 'zfs:tank/photos@a', 'fs' => 'zfs', 'ds' => 'tank/photos', 'name' => 'a', 't' => 1700000001, 'src' => ['lane' => 'hers', 'by' => 'plan', 'plan' => 'p']]];
+    $c = $cover([$plan('p', ['zfs:tank/photos', 'zfs:tank/films'])], $one);
+    same('cover: … with its first snapshot there the place is «yes»; the plan\'s other dataset still waits', ['yes', 'yes', 'wait', 1],
+        [$row($c, 'photos')['state'], $at($row($c, 'photos'), 'tank')['state'], $at($row($c, 'films'), 'tank')['state'], $c['n']]);
+    $his = [['id' => 'zfs:tank/photos@b', 'fs' => 'zfs', 'ds' => 'tank/photos', 'name' => 'b', 't' => 1700000001, 'src' => ['lane' => 'backup', 'by' => 'backup']]];
+    same('cover: … Mr. Backupsy\'s snapshot there doesn\'t make it hers', 'wait', $at($row($cover([$plan('p', ['zfs:tank/photos'])], $his), 'photos'), 'tank')['state']);
 
     // ---- only her plans' snapshots count for «newest»
     $snap = fn (string $ds, int $t, array $src): array => ['id' => "zfs:$ds@x$t", 'fs' => 'zfs', 'ds' => $ds, 'name' => "x$t", 't' => $t, 'src' => $src];
@@ -116,10 +142,10 @@ function testSnapshotCover(): void
     // ---- sleeping places in the rules: the kept answer, marked; never looked at: «unknown», not «none»
     $asleep = $look;
     $asleep['disk3'] = $place('xfs', ['music'], true, ['asleep' => true, 'looked' => 1699990000]);
-    $e = $at($row($cover([], [], $asleep), 'music'), 'disk3');
+    $e = $at($row($cover([], null, $asleep), 'music'), 'disk3');
     same('cover: a sleeping place — its kept answer, marked asleep with the time of that look', [true, 1699990000], [$e['asleep'] ?? null, $e['looked'] ?? null]);
     $asleep['disk3'] = $place('xfs', [], true, ['asleep' => true, 'looked' => null]);
-    same('cover: a share only on a place never looked at — «unknown»', ['unknown', []], [$row($cover([], [], $asleep), 'music')['state'], $row($cover([], [], $asleep), 'music')['places']]);
+    same('cover: a share only on a place never looked at — «unknown»', ['unknown', []], [$row($cover([], null, $asleep), 'music')['state'], $row($cover([], null, $asleep), 'music')['places']]);
 
     // ---- the Team Lead's hint: from the state alone, only without a root plan
     $f = snapshotCoverFindings(['cover' => $cover([])]);
@@ -237,7 +263,7 @@ function testSnapshotCoverScan(): void
             $asked[] = $p;
             return is_dir($p);
         }];
-        $fx['set'](['tank/photos@uso-plan-hourly-20261212-1300' => '11']);
+        $fx['set'](['tank/photos@uso-plan-hourly-20261212-1300' => '11', 'tank@uso-plan-hourly-20261212-1300' => '12']);
         $s = snapshotScan(true);
         $c = $s['cover'] ?? null;
         same('scan: her state carries «cover» — the shares, without the office\'s own', ['notes', 'photos'], array_column($c['shares'] ?? [], 'name'));
@@ -246,7 +272,8 @@ function testSnapshotCoverScan(): void
         $photos = $c['shares'][1]['places'][0] ?? [];
         same('scan: the share with a dataset in her plan — yes, the plan, its newest snapshot', ['dataset', 'yes', ['hourly'], true],
             [$photos['kind'] ?? null, $photos['state'] ?? null, $photos['plans'] ?? null, ($photos['newest'] ?? 0) > 0]);
-        same('scan: the folder without a dataset — plain, the pool\'s ⚠', [['tank' => ['notes']], 1, 2], [$c['plain'] ?? null, $c['n'] ?? null, $c['of'] ?? null]);
+        same('scan: the folder without a dataset — plain, the pool\'s ⚠, the share in nothing of hers', [['tank' => ['notes']], 1, 2, 'no'],
+            [$c['plain'] ?? null, $c['n'] ?? null, $c['of'] ?? null, $c['shares'][0]['state'] ?? null]);
         same('scan: … and the Team Lead\'s hint from the state file she wrote', ['tank'], array_map(fn ($f) => $f['params']['pool'], snapshotCoverFindings(readJson(deskFile('snapshot')))));
 
         // a light scan right after: nothing asked again, the answer kept
@@ -280,17 +307,24 @@ function testSnapshotCoverDash(): void
     $state = fn (array $shares, ?int $newest = null, array $plans = [['id' => 'p']]): array => ['plans' => ['plans' => $plans], 'cover' => ['shares' => $shares, 'newest' => $newest]];
     same('dash: everything taken — when the newest snapshot was made, «2 of 2 shares»', [1700000000, ['snapshot.dash_cover', ['have' => 2, 'n' => 2]]],
         officeDashSnapshot($state([$sh('a', 'yes'), $sh('b', 'yes')], 1700000000)));
-    same('dash: shares in no schedule are named first', ['snapshot.dash_missing', ['names' => 'b, d']], officeDashSnapshot($state([$sh('a', 'yes'), $sh('b', 'no'), $sh('c', 'part'), $sh('d', 'nofs')]))[1] ?? null);
-    same('dash: … then those only partly in one', ['snapshot.dash_part', ['names' => 'c']], officeDashSnapshot($state([$sh('a', 'yes'), $sh('c', 'part')]))[1] ?? null);
-    same('dash: more than three names — three and «…»', 'a, b, c …', officeDashSnapshot($state([$sh('a', 'no'), $sh('b', 'no'), $sh('c', 'no'), $sh('d', 'no')]))[1][1]['names'] ?? null);
+    same('dash: shares simply in no schedule are never named — only counted', ['snapshot.dash_cover', ['have' => 1, 'n' => 4]],
+        officeDashSnapshot($state([$sh('a', 'yes'), $sh('b', 'no'), $sh('d', 'nofs'), $sh('e', 'none')]))[1] ?? null);
+    same('dash: the shares only partly in a schedule are named', ['snapshot.dash_part', ['names' => 'c']], officeDashSnapshot($state([$sh('a', 'yes'), $sh('b', 'no'), $sh('c', 'part')]))[1] ?? null);
+    $withPlain = $state([$sh('a', 'yes'), $sh('b', 'no'), $sh('c', 'part'), $sh('notes', 'no')]);
+    $withPlain['cover']['plain'] = ['tank' => ['notes'], 'disk2' => ['scans', 'notes']];
+    same('dash: the plain folders nobody holds come first, each once', ['snapshot.dash_plain', ['names' => 'notes, scans']], officeDashSnapshot($withPlain)[1] ?? null);
+    $withPlain['cover']['plain'] = [];
+    same('dash: … a plan holds their root (none listed): back to the partly ones', ['snapshot.dash_part', ['names' => 'c']], officeDashSnapshot($withPlain)[1] ?? null);
+    same('dash: more than three names — three and «…»', 'a, b, c …', officeDashSnapshot($state([$sh('a', 'part'), $sh('b', 'part'), $sh('c', 'part'), $sh('d', 'part')]))[1][1]['names'] ?? null);
     same('dash: no snapshot of a schedule yet — no time', [null], array_slice(officeDashSnapshot($state([$sh('a', 'yes')])) ?? [0], 0, 1));
-    same('dash: a share whose disk sleeps unread counts neither way', ['snapshot.dash_cover', ['have' => 1, 'n' => 1]], officeDashSnapshot($state([$sh('a', 'yes'), $sh('z', 'unknown')]))[1] ?? null);
     same('dash: no schedule, no state, an older agent\'s state without «cover», no shares — no line', [null, null, null, null],
         [officeDashSnapshot($state([$sh('a', 'no')], null, [])), officeDashSnapshot(null), officeDashSnapshot(['plans' => ['plans' => [['id' => 'p']]]]), officeDashSnapshot($state([]))]);
-    same('dash: entries not in her shape are left out', ['snapshot.dash_cover', ['have' => 1, 'n' => 1]], officeDashSnapshot($state([$sh('a', 'yes'), 'x', ['state' => 'no']]))[1] ?? null);
+    $odd = $state([$sh('a', 'yes'), 'x', ['state' => 'part']]);
+    $odd['cover']['plain'] = ['tank' => 'x', 'disk2' => [7, '']];
+    same('dash: entries not in her shape are left out', ['snapshot.dash_cover', ['have' => 1, 'n' => 1]], officeDashSnapshot($odd)[1] ?? null);
     foreach (['en', 'de', 'it', 'fr', 'es'] as $l) {
         $t = json_decode((string) file_get_contents(OFFICE_WEB . "/desks/snapshot/lang/$l.json"), true);
-        check("dash: its texts in $l", is_string($t['dash_newest'] ?? null) && is_string($t['dash_no_snap'] ?? null) && is_string($t['dash_missing'] ?? null) && is_string($t['dash_part'] ?? null) && is_array($t['dash_cover'] ?? null));
+        check("dash: its texts in $l", is_string($t['dash_newest'] ?? null) && is_string($t['dash_no_snap'] ?? null) && is_string($t['dash_plain'] ?? null) && is_string($t['dash_part'] ?? null) && is_array($t['dash_cover'] ?? null));
     }
     $src = (string) file_get_contents(OFFICE_DIR . '/src/dashboard.php');
     $from = (int) strpos($src, 'function officeDashSnapshot');

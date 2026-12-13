@@ -456,9 +456,10 @@ function officeDashRows(string $lang, ?array $jobs = null): string
 
 /**
  * Ms. Snapshotini's line: [when her schedules' newest snapshot was made (null: none yet), the text of the shares they
- * take as [key, params]] — «In no schedule: …» first, then «Only partly …», else «9 of 9 shares in a schedule». From
- * her state as she wrote it (its `cover` and `plans`), nothing asked; null: no schedule yet, or a state without `cover`
- * (an older agent's).
+ * take as [key, params]] — the plain folders nobody holds first, then the shares only partly in a schedule, else
+ * «9 of 11 shares in a schedule». A share simply in no schedule is never named: that is the owner's choice (media
+ * shares would stand there for good). From her state as she wrote it (its `cover` and `plans`), nothing asked; null:
+ * no schedule yet, or a state without `cover` (an older agent's).
  *
  * @return array{0: ?int, 1: array{0: string, 1: array<string, mixed>}}|null
  */
@@ -469,24 +470,32 @@ function officeDashSnapshot(?array $state): ?array
     if ($cover === null || !is_array($plans) || !$plans || !is_array($cover['shares'] ?? null) || !$cover['shares']) {
         return null;
     }
-    $yes = 0;
-    $no = $part = [];
+    $yes = $all = 0;
+    $part = [];
     foreach ($cover['shares'] as $share) {
         if (!is_array($share) || !is_string($share['name'] ?? null)) {
             continue;
         }
-        match ($share['state'] ?? '') {
-            'yes'                => $yes++,
-            'no', 'nofs', 'none' => $no[] = $share['name'],
-            'part'               => $part[] = $share['name'],
-            default              => null,
-        };
+        $all++;
+        if (($share['state'] ?? '') === 'yes') {
+            $yes++;
+        } elseif (($share['state'] ?? '') === 'part') {
+            $part[] = $share['name'];
+        }
+    }
+    $plain = [];
+    foreach (is_array($cover['plain'] ?? null) ? $cover['plain'] : [] as $names) {
+        foreach (is_array($names) ? $names : [] as $name) {
+            if (is_string($name) && $name !== '' && !in_array($name, $plain, true)) {
+                $plain[] = $name;
+            }
+        }
     }
     $names = static fn (array $list): string => implode(', ', array_slice($list, 0, 3)) . (count($list) > 3 ? ' …' : '');
     return [
         is_int($cover['newest'] ?? null) && $cover['newest'] > 0 ? $cover['newest'] : null,
-        $no ? ['snapshot.dash_missing', ['names' => $names($no)]]
-            : ($part ? ['snapshot.dash_part', ['names' => $names($part)]] : ['snapshot.dash_cover', ['have' => $yes, 'n' => $yes + count($part)]]),
+        $plain ? ['snapshot.dash_plain', ['names' => $names($plain)]]
+            : ($part ? ['snapshot.dash_part', ['names' => $names($part)]] : ['snapshot.dash_cover', ['have' => $yes, 'n' => $all]]),
     ];
 }
 

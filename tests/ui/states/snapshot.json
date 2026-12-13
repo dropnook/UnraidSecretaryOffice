@@ -1587,7 +1587,7 @@
    },
    {
     "name": "scans",
-    "state": "part",
+    "state": "no",
     "use": "only",
     "pool": "cache",
     "pool2": "",
