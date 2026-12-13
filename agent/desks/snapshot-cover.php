@@ -226,8 +226,8 @@ function snapshotCoverLook(array $places, array $shares, ?array $old, array $asl
         $writes = $p['writes'] ?? null;             // before the look: what is written during it counts as later
         unset($p['writes']);
         $was = is_array($old['places'][$place] ?? null) ? $old['places'][$place] : null;
-        if ($p['fs'] !== '' && is_string($was['fs'] ?? null) && $was['fs'] !== '' && $was['fs'] !== $p['fs']) {
-            $was = null;
+        if (!$knew || ($p['fs'] !== '' && is_string($was['fs'] ?? null) && $was['fs'] !== '' && $was['fs'] !== $p['fs'])) {
+            $was = null;                            // a look without a single share to ask for says nothing either
         }
         $wasShares = is_array($was['shares'] ?? null) ? $strings($was['shares']) : null;
         $wasLooked = $was !== null && is_int($was['looked'] ?? null) && $was['looked'] > 0 ? $was['looked'] : null;
@@ -611,6 +611,9 @@ function snapshotCoverScan(array $state, ?array $old, bool $full, bool $wake): ?
 {
     try {
         $shares = snapshotCoverShares();
+        if (!$shares && !empty($old['names'])) {        // Unraid lists none just now (the array starting …): what she knew stays for the next scan
+            return array_intersect_key($old, ['names' => 1, 'places' => 1]) + snapshotCover($state, [], []);
+        }
         $mounts = snapshotCoverMounts();
         $look = snapshotCoverLook(snapshotCoverPlaces(), $shares, $old, sleepingDisks(), $full, $wake, null, $mounts);
         return snapshotCover($state, $look, $shares, snapshotCoverSkip(), null, $mounts, snapshotCoverImages());

@@ -498,6 +498,10 @@ function testSnapshotCoverKept(): void
         $c = $scan($disks('100', true, 'zfs'), ['films' => $share()], $look, $t0 + 60);
         same('kept 3: an answer for another file system is none — never looked at, the tour helps', [['part', 'look', ['disk1'], []], null], [$brief($c), $c['places']['disk1']['looked']]);
 
+        $none = ['names' => [], 'shares' => []] + $look;
+        same('kept: a look from when Unraid listed no shares is none — every share isn\'t «new» after it', [['part', null, ['disk1'], []], false],
+            [$brief($c = $scan($disks(), ['films' => $share()], $none, $t0 + 60)), isset($c['places']['cache']['fresh'])]);
+
         // ---- L2: a whole place in a schedule, the share newer than its newest snapshot
         $state['btrfs'] = ['devices' => [['name' => 'disk1', 'mount' => '/mnt/disk1', 'subs' => []]], 'snapshots' => [$snap('/mnt/disk1', $t0 - 60)]];
         $state['plans']['plans'][0]['targets'][] = 'btrfs:/mnt/disk1';
@@ -564,7 +568,7 @@ function testSnapshotCoverScan(): void
             mkdir("$tmp/$d", 0755, true);
         }
         file_put_contents("$tmp/disks.ini", "[\"tank\"]\nname=\"tank\"\ntype=\"Cache\"\nfsType=\"zfs\"\nfsStatus=\"Mounted\"\nspundown=\"0\"\n"
-            . "[\"disk9\"]\nname=\"disk9\"\ntype=\"Data\"\nfsType=\"xfs\"\nfsStatus=\"Mounted\"\nspundown=\"1\"\nrotational=\"1\"\n");
+            . "[\"disk9\"]\nname=\"disk9\"\ntype=\"Data\"\nfsType=\"xfs\"\nfsStatus=\"Mounted\"\nspundown=\"1\"\nrotational=\"1\"\nnumWrites=\"9\"\n");
         file_put_contents("$tmp/shares.ini", "[\"photos\"]\nuseCache=\"no\"\n[\"notes\"]\nuseCache=\"no\"\n[\"UnraidSecretaryOffice\"]\nuseCache=\"no\"\n");
         $asked = [];
         $GLOBALS['snapshotCoverHost'] = ['mnt' => "$tmp/mnt", 'shares_ini' => "$tmp/shares.ini", 'var_ini' => "$tmp/none.ini", 'skip' => ['UnraidSecretaryOffice'], 'images' => ['system'],
@@ -612,6 +616,17 @@ function testSnapshotCoverScan(): void
         $s6 = snapshotScan(true, true);
         same('scan: … the ticked tour does, where snapshots can be: photos lies there too', [3, ['tank', 'disk9']],
             [count(array_filter($asked, fn ($p) => str_contains($p, '/disk9/'))), array_column($s6['cover']['shares'][1]['places'] ?? [], 'place')]);
+
+        // Unraid lists no shares for a moment (the array starting): nothing to show, but what she knew stays
+        $ini = (string) file_get_contents("$tmp/shares.ini");
+        file_put_contents("$tmp/shares.ini", '');
+        $s7 = snapshotScan(false);
+        file_put_contents("$tmp/shares.ini", $ini);
+        $s8 = snapshotScan(false);
+        $brief = fn (array $s): array => array_map(fn ($x) => [$x['name'], $x['state'], array_column($x['places'], 'place'), $x['unseen'] ?? [], $x['since'] ?? []], $s['cover']['shares'] ?? []);
+        same('scan: no shares listed for a moment — none shown, the sleeping disk\'s answer and the shares as before in the next scan',
+            [[], 0, $s6['cover']['places']['disk9']['looked'] ?? 0, [['notes', 'yes', ['tank'], [], []], ['photos', 'part', ['tank', 'disk9'], [], []]]],
+            [$s7['cover']['shares'] ?? null, $s7['cover']['of'] ?? null, $s8['cover']['places']['disk9']['looked'] ?? null, $brief($s8)]);
 
         // her schedules run in a process of their own (php agent.php job snapshot-plans): it knows nothing but her state file
         $GLOBALS['snapshot'] = $GLOBALS['dockerParent'] = null;
