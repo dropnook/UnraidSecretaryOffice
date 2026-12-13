@@ -641,6 +641,10 @@
     "other": "altre {n} fin dove si può"
   },
   "cover.none": "Unraid non elenca condivisioni in questo momento.",
+  "cover.none_n": {
+    "one": "{n} condivisione in nessuna delle mie pianificazioni",
+    "other": "{n} condivisioni in nessuna delle mie pianificazioni"
+  },
   "cover.paused": "Tutte le mie pianificazioni sono in pausa: non arrivano nuovi snapshot.",
   "cover.plan": "«{name}»",
   "cover.state.yes": "Nelle mie pianificazioni",

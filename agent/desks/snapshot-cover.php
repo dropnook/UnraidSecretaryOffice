@@ -642,7 +642,7 @@ function snapshotCoverScan(array $state, ?array $old, bool $full, bool $wake): ?
 
 /**
  * The Team Lead's hint `plain_folder`, from her state file alone (no disk, no pool asked): one per ZFS place with
- * plain folders that no plan of hers holds — `plain` is empty for a place whose root dataset a plan takes. The file
+ * plain folders that no plan of hers holds, while she has one — `plain` is empty for a place whose root dataset a plan takes. The file
  * lies on the pool: only entries in exactly her shape count.
  *
  * @return list<array>
@@ -650,6 +650,9 @@ function snapshotCoverScan(array $state, ?array $old, bool $full, bool $wake): ?
 function snapshotCoverFindings(?array $state): array
 {
     $out = [];
+    if (!is_array($state['plans']['plans'] ?? null) || !$state['plans']['plans']) {
+        return [];           // no schedule: she snapshots nothing on her own, so nothing is missing in it
+    }
     foreach (is_array($state['cover']['plain'] ?? null) ? $state['cover']['plain'] : [] as $place => $names) {
         $names = is_array($names) ? array_values(array_filter($names, fn ($n) => is_string($n) && $n !== '' && !str_contains($n, '/'))) : [];
         if ($names && preg_match('/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/D', (string) $place)) {
