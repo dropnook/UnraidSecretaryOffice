@@ -1062,7 +1062,18 @@ function coverGaps() {
 }
 
 const COVER_FOLD = 3;              // so many shares in no schedule stand as rows; more are folded
-let coverNoneOpen = false;         // … and opened by the owner, for this page's life
+const folds = new Map();
+/** A <details> the owner opened or closed stays so while the page is drawn anew — for this page's life */
+function keepFold(det, key, open) {
+  det.open = folds.has(key) ? folds.get(key) : open;
+  let shown = det.open;
+  det.addEventListener('toggle', () => {
+    if (det.open === shown) return;          // the page setting it
+    shown = det.open;
+    folds.set(key, det.open);
+  });
+  return det;
+}
 /** «Covered?» as a section: a row per share */
 function coverSection() {
   if (!view.cover) {
@@ -1087,9 +1098,7 @@ function coverSection() {
     box.appendChild(list);
   }
   if (folded.length) {
-    const det = el('details', 'sp-cover-none');
-    det.open = coverNoneOpen;
-    det.addEventListener('toggle', () => { coverNoneOpen = det.open; });
+    const det = keepFold(el('details', 'sp-cover-none'), 'cover-none', false);
     det.appendChild(el('summary', '', T('cover.none_n', { n: folded.length })));
     const list = el('div', 'box');
     folded.forEach((s) => list.appendChild(coverRow(s)));
