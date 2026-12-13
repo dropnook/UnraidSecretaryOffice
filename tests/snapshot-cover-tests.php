@@ -148,14 +148,16 @@ function testSnapshotCover(): void
     same('cover: a share only on a place never looked at — «unknown»', ['unknown', []], [$row($cover([], null, $asleep), 'music')['state'], $row($cover([], null, $asleep), 'music')['places']]);
 
     // ---- the Team Lead's hint: from the state alone, only without a root plan
-    $f = snapshotCoverFindings(['cover' => $cover([])]);
+    $has = ['plans' => ['plans' => [['id' => 'p']]]];
+    $f = snapshotCoverFindings($has + ['cover' => $cover([])]);
+    same('hint: no schedule at all — none (nothing of hers would hold anything)', [[], []], [snapshotCoverFindings(['cover' => $cover([])]), snapshotCoverFindings(['plans' => ['plans' => []], 'cover' => $cover([])])]);
     same('hint: plain folders without a root plan — one hint per place, a hint, linked to her section',
         [['plain_folder', 'hint', false, 'tank', 'notes', '#/snapshot/covered'], ['plain_folder', 'hint', false, 'disk2', 'scans', '#/snapshot/covered']],
         array_map(fn ($x) => [$x['id'], $x['level'], $x['ok'], $x['params']['pool'], $x['params']['folders'], $x['link']], $f));
-    same('hint: a plan holds the root — no hint for that pool', ['disk2'], array_map(fn ($x) => $x['params']['pool'], snapshotCoverFindings(['cover' => $cover([$plan('root', ['zfs:tank'])])])));
-    same('hint: both roots held — none', [], snapshotCoverFindings(['cover' => $cover([$plan('root', ['zfs:tank', 'zfs:disk2'])])]));
+    same('hint: a plan holds the root — no hint for that pool', ['disk2'], array_map(fn ($x) => $x['params']['pool'], snapshotCoverFindings($has + ['cover' => $cover([$plan('root', ['zfs:tank'])])])));
+    same('hint: both roots held — none', [], snapshotCoverFindings($has + ['cover' => $cover([$plan('root', ['zfs:tank', 'zfs:disk2'])])]));
     same('hint: no state, an older agent\'s state, a broken one — none', [[], [], [], []],
-        [snapshotCoverFindings(null), snapshotCoverFindings(['zfs' => []]), snapshotCoverFindings(['cover' => ['plain' => 'x']]), snapshotCoverFindings(['cover' => ['plain' => ['../x' => ['a'], 'tank' => [7, 'a/b', '']]]])]);
+        [snapshotCoverFindings(null), snapshotCoverFindings(['zfs' => []]), snapshotCoverFindings($has + ['cover' => ['plain' => 'x']]), snapshotCoverFindings($has + ['cover' => ['plain' => ['../x' => ['a'], 'tank' => [7, 'a/b', '']]]])]);
     $desk = (string) file_get_contents(OFFICE_DIR . '/agent/desks/snapshot.php');
     check('hint: her checks read it from her state file', str_contains($desk, "snapshotCoverFindings(readJson(deskFile('snapshot')))"));
     $body = (string) preg_replace('~/\*.*?\*/|//[^\n]*~s', '', substr($src = (string) file_get_contents(OFFICE_DIR . '/agent/desks/snapshot-cover.php'), (int) strpos($src, 'function snapshotCoverFindings')));

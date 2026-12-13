@@ -625,6 +625,10 @@
     "other": "{n} autres aussi loin que possible"
   },
   "cover.none": "Unraid ne liste aucun partage en ce moment.",
+  "cover.none_n": {
+    "one": "{n} partage dans aucune de mes planifications",
+    "other": "{n} partages dans aucune de mes planifications"
+  },
   "cover.paused": "Toutes mes planifications sont en pause : aucun nouveau snapshot n'arrive.",
   "cover.plan": "« {name} »",
   "cover.state.yes": "Dans mes planifications",

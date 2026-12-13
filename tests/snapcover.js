@@ -21,9 +21,15 @@ const T = (key, p) => {
   return text;
 };
 
+let drawn = [];                    // every element made, for what a section drew
+const node = (tag, cls, text) => {
+  const n = { tag, cls: cls || '', text: text === undefined ? '' : String(text), appendChild: (c) => c, append() {}, addEventListener() {} };
+  drawn.push(n);
+  return n;
+};
 globalThis.OFFICE_DESK_TESTS = {};
 globalThis.Office = {
-  scope: () => T, t: (k) => k, el: () => ({}), storeJson: () => null, desk: () => {}, places: () => {}, placesFrom: () => {},
+  scope: () => T, t: (k) => k, el: node, place: (a, n) => n, sectionHead: () => node('div'), storeJson: () => null, desk: () => {}, places: () => {}, placesFrom: () => {},
   placesTook: () => {}, agent: { running: true }, lang: code, fits: () => true, store: () => null,
   tile: (o) => o, scheduleTile: () => ({}), sections: () => ({ active: () => '', places: () => [], mount: () => false, render() {}, clear() {}, pick() {}, note: () => ({ tile: '' }) }),
   fmt: { size: (b) => `${b}B`, number: (n) => String(n), date: (t) => `D${t}`, relative: (t) => `R${t}`, time: (t) => `H${t}` },
@@ -94,6 +100,23 @@ same('a night of the mover (every sleeping disk written to): the tile and the gr
 same('… only the rows say it', dawn.map((x) => [S.coverMark(x), S.coverText(x).includes(T('cover.since', { n: 2, place: 'disk1' }))]), [['◐', true], ['◐', true], ['◐', true], ['💤', true], ['◐', true]]);
 state([share({ name: 'a', state: 'yes', gap: null }), share({ name: 'b', gap: null, unseen: ['disk3'] }), share({ name: 'c' }), share({ name: 'd', state: 'nofs', gap: null }), share({ name: 'e', state: 'unknown', gap: null, places: [], unseen: ['disk3'] })], { n: 1, far: 1 });
 same('the tile: the far one counted, only the open one named (never one on disks without snapshots)', S.coverCard({}).lines, [T('cover.tile_n', { have: 1, n: 5 }), T('cover.tile_far', { n: 1 }), '◐ c']);
+
+// ---- no schedule at all: every share would read the same — no tile, no section, no word of it, no ⚠ (2026-12-13, 23 rows)
+const free = share({ name: 'x', state: 'no', gap: null, places: [ds({ state: 'no', plans: [], newest: null })], unseen: ['disk3'] });
+const bare = { state: { plans: { plans: [] }, cover: { places, shares: [free], plain: { tank: ['x'] }, n: 0, of: 1, far: 0 } } };
+state([free], bare);
+same('no schedule: the overview is off', S.coverOn(), false);
+hasnt('no schedule: her greeting says nothing of it', S.bubbleText().join(' '), T('bubble.covered', { have: 0, n: 1 }));
+state([free]);
+same('a share in no schedule says only that, not which disks sleep; the tile doesn\'t name it', [S.coverOn(), S.coverText(free), S.coverCard({}).lines], [true, T('cover.no'), [T('cover.tile_n', { have: 0, n: 1 })]]);
+same('… more than three of them stand folded behind one line, the others as rows; three stay rows', [3, 4].map((n) => {
+  state([share({ name: 'a', state: 'yes', gap: null }), ...Array.from({ length: n }, (_, i) => ({ ...free, name: 'n' + i }))], { n: 1 });
+  drawn = [];
+  S.setView({});
+  S.coverSection();
+  S.setView(null);
+  return [drawn.filter((x) => /(^| )sp-cover( |$)/.test(x.cls)).length, drawn.filter((x) => x.tag === 'summary').map((x) => x.text), drawn.some((x) => x.tag === 'p')];
+}), [[4, [], false], [5, [T('cover.none_n', { n: 4 })], false]]);
 
 // ---- what she says: «Tutto a posto» only when nothing is open that the owner can change
 const says = (shares, extra) => { state(shares, extra); return S.bubbleText().join(' '); };

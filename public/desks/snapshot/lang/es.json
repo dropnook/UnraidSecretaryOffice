@@ -625,6 +625,10 @@
     "other": "{n} más hasta donde se puede"
   },
   "cover.none": "Unraid no lista recursos compartidos ahora mismo.",
+  "cover.none_n": {
+    "one": "{n} recurso compartido en ninguna de mis programaciones",
+    "other": "{n} recursos compartidos en ninguna de mis programaciones"
+  },
   "cover.paused": "Todas mis programaciones están en pausa: no llegan instantáneas nuevas.",
   "cover.plan": "«{name}»",
   "cover.state.yes": "En mis programaciones",
