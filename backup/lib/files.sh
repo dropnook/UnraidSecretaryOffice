@@ -1300,7 +1300,7 @@ files_base_only() {
     return 0
 }
 # files_meant_say <accept|undo> <key> - the click (behind the engine's lock, after inv_scan and parts_look): one line of JSON, as parts_accept. Only for what
-# is so now: a share or folder a disk's last run held because it was empty or gone, and that still is; a disk or pool that is assigned and not
+# is so now: a share or folder the last run that reached it held because it was empty or gone, and that still is; a disk or pool that is assigned and not
 # mounted, or that parts.sh misses, with something that lay there alone
 files_meant_say() {
     local how="$1" key="$2" p="${2#*:}" f ok="" x
@@ -2472,21 +2472,26 @@ files_old_units() { # -> «Shares/Alt, Apps/weg»: units with states on the disk
 # state/target-<id>/states.json {v: 1, id, fs_uuid, folder, server_id, run, time, size, free, keep, units: [...], odd, others: [folders of other servers]};
 # a unit: dir, kind, name, place, current (still backed up), newest, confirmed, states (newest first: state, seq, run, finished,
 # source_time, files, bytes, missed (number), vanished, live, suspect, open, frozen, doubt), missed (the newest state's, in full),
-# unclear (dated folders without a valid record: never used, offered or deleted), unfinished {since, tries}, last {run, result: ok|held|failed|left_out, code, value}
+# unclear (dated folders without a valid record: never used, offered or deleted), unfinished {since, tries}, last {run, result: ok|held|failed|left_out, code, value}:
+# what became of it in the last run that reached it (its «run») - one that ended before its turn (the disk full or pulled), left its pool asleep or only
+# deleted something (target_forget) says nothing about it, and «That's intended…» goes by it (files_meant_say). Not for a unit nobody copies any more
 files_states_write() {
-    local d="$UB_STATE/target-$FL_ID" tmp k said="" others="[]"
+    local d="$UB_STATE/target-$FL_ID" tmp k said="" others="[]" was=""
     [[ -s "$FL_TMP/units.json" ]] || return 0
     tmp="$d/.states.json.$$"
+    [[ -f "$d/states.json" && ! -L "$d/states.json" ]] && was="$(jq -c --arg uuid "${TGT[$FL_ID|fs_uuid]:-}" --arg folder "${TGT[$FL_ID|folder]:-}" '
+        select(type == "object" and .v == 1 and .fs_uuid == $uuid and .folder == $folder)
+        | [.units[]? | select(type == "object" and (.dir | type) == "string" and (.last | type) == "object") | {key: .dir, value: .last}] | from_entries' "$d/states.json" 2>/dev/null)"
     said="$(for k in "${!FL_SAID[@]}"; do jq -nc --arg k "$k" --argjson v "${FL_SAID[$k]}" '{key: $k, value: $v}'; done | jq -sc from_entries)"
     [[ -s "$FL_TMP/others" ]] && others="$(jq -nRc '[inputs | select(length > 0)]' "$FL_TMP/others")"
     if jq -c --arg id "$FL_ID" --arg uuid "${TGT[$FL_ID|fs_uuid]:-}" --arg folder "${TGT[$FL_ID|folder]:-}" --arg server "$FL_SERVER" --arg run "$TS" --argjson time "$(date +%s)" \
             --argjson size "$FL_SIZE" --argjson free "$FL_AVAIL" --arg keep "${TGT[$FL_ID|keep]:-$UB_TGT_KEEP}" --arg conf "$(files_configured)" \
-            --argjson said "${said:-{\}}" --argjson odd "$(cat "$FL_TMP/odd" 2>/dev/null || echo 0)" --argjson others "$others" '
+            --argjson said "${said:-{\}}" --argjson was "${was:-{\}}" --argjson odd "$(cat "$FL_TMP/odd" 2>/dev/null || echo 0)" --argjson others "$others" '
         ($conf | split("\n")) as $c
         | . as $u | ([$c[] | select(length > 0) | . as $d | {unit: $d, time: ([$u[] | select(.dir == $d) | .states[0].source_time // 0][0] // 0)}] | sort_by(.time, .unit) | .[0]) as $oldest
         | {v: 1, id: $id, fs_uuid: $uuid, folder: $folder, server_id: $server, run: $run, time: $time, size: $size, free: $free, keep: $keep, odd: $odd, others: $others, oldest: $oldest,
            units: [.[] | .dir as $d | {dir, kind, name, place, current: any($c[]; . == $d), newest, confirmed, missed: (.states[0].missed // []), hidden: (.states[0].hidden // []), unclear,
-               unfinished: (if .neu == null then null else {since: .neu.started, tries: .neu.tries} end), last: $said[$d],
+               unfinished: (if .neu == null then null else {since: .neu.started, tries: .neu.tries} end), last: ($said[$d] // (if any($c[]; . == $d) then $was[$d] else null end)),
                states: [.states[] | {state, seq, run, finished, source_time, files, bytes, missed: (.missed | length), hidden: (.hidden // [] | length), vanished, live, suspect, open, frozen, doubt}]}]}' \
             "$FL_TMP/units.json" >"$tmp" 2>>"${LOG_FILE:-/dev/null}" && [[ -s "$tmp" ]]; then
         chmod 600 "$tmp"; mv -fT -- "$tmp" "$d/states.json"

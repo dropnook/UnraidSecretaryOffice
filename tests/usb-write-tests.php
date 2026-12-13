@@ -2778,3 +2778,49 @@ function testUsbWriteOldest(): void
         [$n4['result'], $d4['oldest_copy'] ?? null, $d4['oldest_unit'] ?? null, str_contains($n4['out'], 'Shares/Drei has no copy on it yet')], $w->log);
     $w->close('usb write: the oldest copy on the disk');
 }
+
+/** F3: why a unit was held stands in states.json until a run reaches it again - the page's reason, and what «That's intended…» goes by */
+function testUsbWriteKeptReason(): void
+{
+    if (($no = usbWriteNeeds()) !== '') {
+        check("usb write: the reason of a unit the run didn't reach - not run here ($no)", true);
+        return;
+    }
+    $set = fn (string ...$s) => implode('', array_map(fn ($x) => "[share \"$x\"]\nmode = kopia\n", $s));
+    $w = new UsbWrite('kept', 400, [], $set('Alt', 'Fotos', 'Zwei'));
+    foreach (['Alt', 'Fotos', 'Zwei'] as $s) {
+        $w->src('echo a >a', "maple/$s");
+    }
+    $all = 'Alt|maple|single Fotos|maple|single Zwei|maple|single';
+    $two = 'Fotos|maple|single Zwei|maple|single';
+    $last = fn (string $u = 'Shares/Fotos') => (fn ($l) => [$l['result'] ?? null, $l['code'] ?? null, $l['value'] ?? null, $l['run'] ?? null])(array_column($w->json('states.json')['units'] ?? [], 'last', 'dir')[$u] ?? []);
+    $say = fn (string $p) => json_decode((string) strtok((string) preg_replace('/^(?!\{).*\n/m', '', $w->night('', ['MODE' => 'meant', 'HOW' => 'accept', 'UNIT' => "empty:$p"], $two, 0)['out']), "\n"), true) ?: [];
+    $w->night('', [], $all);
+    $w->settings($set('Fotos', 'Zwei'));
+    $w->src('rm a');
+    $h = $w->night('', [], $two);
+    $held = ['held', 'empty', 'Fotos', $h['run']];
+    same('usb write: an empty share is held, and states.json says why and since which run', [$held, [null, null, null, null]], [$last(), $last('Shares/Alt')], $w->log);
+    $r1 = $w->night('INV_LOCS[Fotos]="maple|zfs||"$\'\n\'', [], 'Zwei|maple|single');
+    same('usb write: ... its pool left asleep the night after: the reason stays, the other one\'s is tonight\'s', [$held, ['ok', null, null, $r1['run']], $r1['run']], [$last(), $last('Shares/Zwei'), $w->json('states.json')['run'] ?? null], $w->log);
+    $r2 = $w->night('', ['UB_FILES_ROOM' => 1000000000], $two);
+    same('usb write: ... the disk full before its turn: the same', ['full', $held, $r2['run']], [$r2['why'], $last(), $w->json('states.json')['run'] ?? null], $w->log);
+    $f = $w->night('', ['MODE' => 'forget', 'UNIT' => 'Shares/Alt'], $two);
+    same('usb write: ... another unit\'s states deleted by hand: the same', [true, $held], [str_contains($f['out'], 'forget rc=0'), $last()], $w->log);
+    same('usb write: ... so «That\'s intended…» is taken, and the next run that reaches it says its own', [true, ['ok', null, null]], [$say('Fotos')['ok'] ?? null, $w->night('', [], $two) ? array_slice($last(), 0, 3) : null], $w->log);
+    // what a reason is about is this disk, formatted once: nothing of it goes onto another one; nor does it outlive the unit's setup
+    $w->src('echo b >b');
+    $w->night('', [], $two);
+    $w->src('rm b');
+    $w->night('', [], $two);
+    $j = $w->json('states.json');
+    $f = "{$w->t}/data/state/target-" . UsbWrite::ID . '/states.json';
+    file_put_contents($f, json_encode(['fs_uuid' => 'bbbb-0002'] + $j));
+    $w->night('INV_LOCS[Fotos]="maple|zfs||"$\'\n\'', [], 'Zwei|maple|single');
+    $a = $last();
+    file_put_contents($f, json_encode($j));
+    $w->settings($set('Zwei'));
+    $w->night('', [], 'Zwei|maple|single');
+    same('usb write: ... not a reason from another filesystem, nor one of a unit nobody copies any more', ['held', [null, null, null, null], [null, null, null, null]], [array_column($j['units'], 'last', 'dir')['Shares/Fotos']['result'] ?? null, $a, $last()], $w->log);
+    $w->close('usb write: the reason stays');
+}
