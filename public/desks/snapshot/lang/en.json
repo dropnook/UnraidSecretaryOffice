@@ -625,6 +625,10 @@
     "one": "With {n} more it goes as far as it can: the rest lies on disks without snapshots.",
     "other": "With {n} more it goes as far as it can: the rest lies on disks without snapshots."
   },
+  "bubble.covered_far_else": {
+    "one": "With {n} more it goes as far as it can.",
+    "other": "With {n} more it goes as far as it can."
+  },
   "help.cover": "«Covered?» lists every share and says whether my schedules hold it: ✓ all of it, ◐ partly, ✗ not at all. ✓ only when everything that holds the share is in a schedule of mine and really has a snapshot. Only my own schedules count. What sleeps keeps what I last saw.",
   "cover.tile": "Covered?",
   "cover.sub": "In my schedules — one row per share",
@@ -642,6 +646,7 @@
   "cover.state.yes": "In my schedules",
   "cover.state.part": "Only partly in my schedules",
   "cover.state.far": "In my schedules as far as it goes: the rest lies on disks without snapshots",
+  "cover.state.far_else": "In my schedules as far as it goes",
   "cover.state.wait": "In my schedules, waiting for the first snapshot",
   "cover.state.no": "In none of my schedules",
   "cover.state.nofs": "Where it lies there are no snapshots",
@@ -680,9 +685,13 @@
     "one": "{places} sleeps, never looked at yet",
     "other": "{places} sleep, never looked at yet"
   },
+  "cover.since": {
+    "one": "{place} sleeps; it was written to since the last look",
+    "other": "{n} disks sleep; they were written to since the last look"
+  },
   "cover.unseen_tour": {
-    "one": "I have never looked at {places}. «Tour» with «Read sleeping disks too» looks.",
-    "other": "I have never looked at {places}. «Tour» with «Read sleeping disks too» looks."
+    "one": "On {places} I haven't seen everything yet. «Tour» with «Read sleeping disks too» looks.",
+    "other": "On {places} I haven't seen everything yet. «Tour» with «Read sleeping disks too» looks."
   },
   "cover.unknown": "I don't know yet where it lies.",
   "cover.nowhere": "I found its folder on no disk or pool.",

@@ -625,6 +625,10 @@
     "one": "Bei {n} weiteren geht es so weit wie möglich: Der Rest liegt auf Disks ohne Snapshots.",
     "other": "Bei {n} weiteren geht es so weit wie möglich: Der Rest liegt auf Disks ohne Snapshots."
   },
+  "bubble.covered_far_else": {
+    "one": "Bei {n} weiteren geht es so weit wie möglich.",
+    "other": "Bei {n} weiteren geht es so weit wie möglich."
+  },
   "help.cover": "«Abgedeckt?» listet jeden Share und sagt, ob meine Zeitpläne ihn halten: ✓ ganz, ◐ teilweise, ✗ gar nicht. ✓ erst, wenn alles, worauf er liegt, in einem meiner Zeitpläne ist und wirklich einen Snapshot hat. Es zählen nur meine eigenen Zeitpläne. Was schläft, behält, was ich zuletzt sah.",
   "cover.tile": "Abgedeckt?",
   "cover.sub": "In meinen Zeitplänen — eine Zeile pro Share",
@@ -642,6 +646,7 @@
   "cover.state.yes": "In meinen Zeitplänen",
   "cover.state.part": "Nur teilweise in meinen Zeitplänen",
   "cover.state.far": "So weit es geht in meinen Zeitplänen: Der Rest liegt auf Disks ohne Snapshots",
+  "cover.state.far_else": "So weit es geht in meinen Zeitplänen",
   "cover.state.wait": "In meinen Zeitplänen, wartet auf den ersten Snapshot",
   "cover.state.no": "In keinem meiner Zeitpläne",
   "cover.state.nofs": "Wo er liegt, gibt es keine Snapshots",
@@ -680,9 +685,13 @@
     "one": "{places} schläft, noch nie nachgesehen",
     "other": "{places} schlafen, noch nie nachgesehen"
   },
+  "cover.since": {
+    "one": "{place} schläft, seit dem letzten Blick wurde darauf geschrieben",
+    "other": "{n} Disks schlafen, seit dem letzten Blick wurde darauf geschrieben"
+  },
   "cover.unseen_tour": {
-    "one": "Auf {places} habe ich noch nie nachgesehen. Der «Rundgang» mit «Schlafende Disks mitlesen» sieht nach.",
-    "other": "Auf {places} habe ich noch nie nachgesehen. Der «Rundgang» mit «Schlafende Disks mitlesen» sieht nach."
+    "one": "Auf {places} habe ich noch nicht alles gesehen. Der «Rundgang» mit «Schlafende Disks mitlesen» sieht nach.",
+    "other": "Auf {places} habe ich noch nicht alles gesehen. Der «Rundgang» mit «Schlafende Disks mitlesen» sieht nach."
   },
   "cover.unknown": "Ich weiss noch nicht, wo er liegt.",
   "cover.nowhere": "Ich fand seinen Ordner auf keiner Disk und keinem Pool.",

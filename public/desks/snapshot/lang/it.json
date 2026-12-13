@@ -625,6 +625,10 @@
     "one": "Per un'altra vale fin dove si può ({n}): il resto è su dischi senza snapshot.",
     "other": "Per altre {n} vale fin dove si può: il resto è su dischi senza snapshot."
   },
+  "bubble.covered_far_else": {
+    "one": "Per un'altra vale fin dove si può ({n}).",
+    "other": "Per altre {n} vale fin dove si può."
+  },
   "help.cover": "«Coperto?» elenca ogni condivisione e dice se le mie pianificazioni la tengono: ✓ tutta, ◐ in parte, ✗ per niente. ✓ solo quando tutto ciò su cui si trova è in una mia pianificazione e ha davvero uno snapshot. Contano solo le mie pianificazioni. Ciò che è in standby conserva quello che ho visto l'ultima volta.",
   "cover.tile": "Coperto?",
   "cover.sub": "Nelle mie pianificazioni — una riga per condivisione",
@@ -642,6 +646,7 @@
   "cover.state.yes": "Nelle mie pianificazioni",
   "cover.state.part": "Solo in parte nelle mie pianificazioni",
   "cover.state.far": "Nelle mie pianificazioni fin dove si può: il resto è su dischi senza snapshot",
+  "cover.state.far_else": "Nelle mie pianificazioni fin dove si può",
   "cover.state.wait": "Nelle mie pianificazioni, in attesa del primo snapshot",
   "cover.state.no": "In nessuna delle mie pianificazioni",
   "cover.state.nofs": "Dove si trova non ci sono snapshot",
@@ -680,9 +685,13 @@
     "one": "{places} è in standby, mai guardato finora",
     "other": "{places} sono in standby, mai guardati finora"
   },
+  "cover.since": {
+    "one": "{place} è in standby, ma dall'ultima occhiata ci è stato scritto qualcosa",
+    "other": "{n} dischi sono in standby, ma dall'ultima occhiata ci è stato scritto qualcosa"
+  },
   "cover.unseen_tour": {
-    "one": "Su {places} non ho mai guardato. Il «Giro» con «Leggi anche i dischi in standby» guarda.",
-    "other": "Su {places} non ho mai guardato. Il «Giro» con «Leggi anche i dischi in standby» guarda."
+    "one": "Su {places} non ho ancora visto tutto. Il «Giro» con «Leggi anche i dischi in standby» guarda.",
+    "other": "Su {places} non ho ancora visto tutto. Il «Giro» con «Leggi anche i dischi in standby» guarda."
   },
   "cover.unknown": "Non so ancora dove si trova.",
   "cover.nowhere": "Non ho trovato la sua cartella su nessun disco o pool.",

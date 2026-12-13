@@ -625,6 +625,10 @@
     "one": "Con {n} más llego hasta donde se puede: el resto está en discos sin instantáneas.",
     "other": "Con {n} más llego hasta donde se puede: el resto está en discos sin instantáneas."
   },
+  "bubble.covered_far_else": {
+    "one": "Con {n} más llego hasta donde se puede.",
+    "other": "Con {n} más llego hasta donde se puede."
+  },
   "help.cover": "«¿Cubierto?» lista cada recurso compartido y dice si mis programaciones lo guardan: ✓ entero, ◐ en parte, ✗ nada. ✓ solo cuando todo aquello donde está se encuentra en una programación mía y tiene de verdad una instantánea. Solo cuentan mis propias programaciones. Lo que está en reposo conserva lo que vi la última vez.",
   "cover.tile": "¿Cubierto?",
   "cover.sub": "En mis programaciones — una fila por recurso compartido",
@@ -642,6 +646,7 @@
   "cover.state.yes": "En mis programaciones",
   "cover.state.part": "Solo en parte en mis programaciones",
   "cover.state.far": "En mis programaciones hasta donde se puede: el resto está en discos sin instantáneas",
+  "cover.state.far_else": "En mis programaciones hasta donde se puede",
   "cover.state.wait": "En mis programaciones, a la espera de la primera instantánea",
   "cover.state.no": "En ninguna de mis programaciones",
   "cover.state.nofs": "Donde está no hay instantáneas",
@@ -680,9 +685,13 @@
     "one": "{places} está en reposo, aún sin mirar",
     "other": "{places} están en reposo, aún sin mirar"
   },
+  "cover.since": {
+    "one": "{place} está en reposo; desde la última mirada se escribió en él",
+    "other": "{n} discos están en reposo; desde la última mirada se escribió en ellos"
+  },
   "cover.unseen_tour": {
-    "one": "En {places} nunca he mirado. La «Ronda» con «Leer también los discos en reposo» mira.",
-    "other": "En {places} nunca he mirado. La «Ronda» con «Leer también los discos en reposo» mira."
+    "one": "En {places} aún no lo he visto todo. La «Ronda» con «Leer también los discos en reposo» mira.",
+    "other": "En {places} aún no lo he visto todo. La «Ronda» con «Leer también los discos en reposo» mira."
   },
   "cover.unknown": "Todavía no sé dónde está.",
   "cover.nowhere": "No encontré su carpeta en ningún disco ni pool.",

@@ -255,7 +255,7 @@ function bubbleText() {
   for (const s of state.btrfs?.snapshots || []) space += s.used || 0;
   parts.push(T('bubble.count', { n: real.length, size: fmt.size(space) }));
   const cov = coverCount();
-  if (cov) parts.push(T('bubble.covered', { have: cov.n, n: cov.of }) + (cov.far ? ' ' + T('bubble.covered_far', { n: cov.far }) : ''));
+  if (cov) parts.push(T('bubble.covered', { have: cov.n, n: cov.of }) + (cov.far ? ' ' + T((coverShares() || []).some((x) => coverFar(x) && !coverNofs(x)) ? 'bubble.covered_far_else' : 'bubble.covered_far', { n: cov.far }) : ''));
   // «Tutto a posto» only when it is: a schedule whose last run failed or went only partly, or schedules without their
   // cron line, are said instead
   const trouble = (state.plans?.plans || []).filter((p) => p.enabled && (p.result === 'failed' || p.result === 'partly'));
@@ -867,8 +867,10 @@ function coverCount() {
 }
 /** What of a share the owner can still change: part | wait | look, or null — an older agent's state says it by «part» alone */
 function coverGap(s) { return s.gap !== undefined ? s.gap : s.state === 'part' ? 'part' : null; }
-/** Held as far as it goes: what is left lies on disks without snapshots */
+/** Held as far as it goes: nothing left the owner can change */
 function coverFar(s) { return s.state === 'part' && coverGap(s) === null; }
+/** … and really all of the rest lies on disks without snapshots (not in subvolumes, not somewhere she doesn't know of) */
+function coverNofs(s) { return coverFar(s) && ![...(s.unseen || []), ...(s.since || [])].length && (s.places || []).every((e) => e.state === 'yes' || e.state === 'nofs'); }
 /** She has schedules, and every one of them is paused */
 function plansPaused() { const l = state?.plans?.plans || []; return l.length > 0 && l.every((p) => !p.enabled); }
 /** A place's plain folders that no plan of hers holds — empty while a plan takes the place's root dataset */
@@ -887,9 +889,9 @@ function planNames(ids) {
 const COVER_MARK = { yes: '✓', part: '◐', no: '✗', nofs: '✗', none: '✗', unknown: '?' };
 const coverState = (s) => (Object.hasOwn(COVER_MARK, s.state) ? s.state : 'unknown');
 const coverPlace = (name) => state?.cover?.places?.[name] || {};
-const coverMark = (s) => (coverState(s) === 'unknown' && (s.unseen || []).some((x) => coverPlace(x).asleep) ? '💤' : COVER_MARK[coverState(s)]);
+const coverMark = (s) => (coverState(s) === 'unknown' && [...(s.unseen || []), ...(s.since || [])].some((x) => coverPlace(x).asleep) ? '💤' : COVER_MARK[coverState(s)]);
 const coverCls = (s) => (s.state === 'yes' ? 'sp-cover-yes' : coverGap(s) ? 'sp-cover-part' : 'sp-cover-no');
-const coverTitle = (s) => T('cover.state.' + (coverFar(s) ? 'far' : s.state === 'part' && coverGap(s) === 'wait' ? 'wait' : coverState(s)));
+const coverTitle = (s) => T('cover.state.' + (coverFar(s) ? (coverNofs(s) ? 'far' : 'far_else') : s.state === 'part' && coverGap(s) === 'wait' ? 'wait' : coverState(s)));
 /** A list of names as far as it fits a line; n: how many there are in all */
 const coverNames = (list, n, max = 20) => (list || []).slice(0, max).join(', ') + ((n ?? list.length) > Math.min(max, (list || []).length) ? ' …' : '');
 
@@ -917,12 +919,13 @@ function coverPlaceText(e, multi, share) {
   return multi || e.kind === 'folder' || e.unmounted || e.state === 'nofs' ? T('cover.at', { place, what }) : what;
 }
 
-/** Why a share can't be ✓ yet: the places she never looked at — asleep, or not mounted now */
+/** Why a share can't be ✓ yet: the places she never looked at for it, those written to since her look — asleep, or not mounted now */
 function coverUnseenText(s) {
-  const all = s.unseen || [];
-  const away = all.filter((x) => coverPlace(x).away);
-  const asleep = all.filter((x) => !coverPlace(x).away);
+  const away = [...(s.unseen || []), ...(s.since || [])].filter((x) => coverPlace(x).away);
+  const asleep = (s.unseen || []).filter((x) => !coverPlace(x).away);
+  const since = (s.since || []).filter((x) => !coverPlace(x).away);
   return [...(asleep.length ? [T('cover.unseen', { n: asleep.length, places: coverNames(asleep, asleep.length, 5) })] : []),
+    ...(since.length ? [T('cover.since', { n: since.length, place: since[0] })] : []),
     ...(away.length ? [T('cover.away', { place: coverNames(away, away.length, 5) })] : [])];
 }
 
@@ -935,12 +938,12 @@ function coverText(s) {
   return [...(none ? [T('cover.no')] : places.map((e) => coverPlaceText(e, places.length > 1 || unseen.length > 0, s.name))), ...unseen].join(' · ');
 }
 
-/** «Covered?» in her row: how many shares her schedules take, and the first they don't take whole (not those only on disks without snapshots: nothing to change there) */
+/** «Covered?» in her row: how many shares her schedules take, and the first they don't take whole (not those where nothing is left to change) */
 function coverCard(a) {
   const c = coverCount();
   const lines = [c ? T('cover.tile_n', { have: c.n, n: c.of }) : T('cover.none')];
   if (c && c.far) lines.push(T('cover.tile_far', { n: c.far }));
-  const open = (coverShares() || []).filter((s) => s.state !== 'yes' && s.state !== 'nofs' && !coverFar(s));
+  const open = (coverShares() || []).filter((s) => s.state !== 'yes' && s.state !== 'nofs' && !(['part', 'unknown'].includes(s.state) && coverGap(s) === null));
   if (open.length) lines.push(open.slice(0, 3).map((s) => `${coverMark(s)} ${s.name}`).join(' · ') + (open.length > 3 ? ' …' : ''));
   return Office.tile({ name: T('cover.tile'), icon: '☂', lines, ...a });
 }

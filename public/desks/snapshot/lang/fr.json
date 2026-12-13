@@ -625,6 +625,10 @@
     "one": "Pour {n} autre, c'est aussi loin que possible : le reste est sur des disques sans snapshots.",
     "other": "Pour {n} autres, c'est aussi loin que possible : le reste est sur des disques sans snapshots."
   },
+  "bubble.covered_far_else": {
+    "one": "Pour {n} autre, c'est aussi loin que possible.",
+    "other": "Pour {n} autres, c'est aussi loin que possible."
+  },
   "help.cover": "« Couvert ? » liste chaque partage et dit si mes planifications le tiennent : ✓ en entier, ◐ en partie, ✗ pas du tout. ✓ seulement quand tout ce qui le porte est dans une de mes planifications et a vraiment un snapshot. Seules mes propres planifications comptent. Ce qui dort garde ce que j'ai vu en dernier.",
   "cover.tile": "Couvert ?",
   "cover.sub": "Dans mes planifications — une ligne par partage",
@@ -642,6 +646,7 @@
   "cover.state.yes": "Dans mes planifications",
   "cover.state.part": "En partie seulement dans mes planifications",
   "cover.state.far": "Dans mes planifications aussi loin que possible : le reste est sur des disques sans snapshots",
+  "cover.state.far_else": "Dans mes planifications aussi loin que possible",
   "cover.state.wait": "Dans mes planifications, en attente du premier snapshot",
   "cover.state.no": "Dans aucune de mes planifications",
   "cover.state.nofs": "Là où il se trouve, il n'y a pas de snapshots",
@@ -680,9 +685,13 @@
     "one": "{places} dort, jamais regardé jusqu'ici",
     "other": "{places} dorment, jamais regardés jusqu'ici"
   },
+  "cover.since": {
+    "one": "{place} dort, on y a écrit depuis le dernier coup d'œil",
+    "other": "{n} disques dorment, on y a écrit depuis le dernier coup d'œil"
+  },
   "cover.unseen_tour": {
-    "one": "Je n'ai jamais regardé sur {places}. La « Tournée » avec « Lire aussi les disques endormis » regarde.",
-    "other": "Je n'ai jamais regardé sur {places}. La « Tournée » avec « Lire aussi les disques endormis » regarde."
+    "one": "Sur {places}, je n'ai pas encore tout vu. La « Tournée » avec « Lire aussi les disques endormis » regarde.",
+    "other": "Sur {places}, je n'ai pas encore tout vu. La « Tournée » avec « Lire aussi les disques endormis » regarde."
   },
   "cover.unknown": "Je ne sais pas encore où il se trouve.",
   "cover.nowhere": "Je n'ai trouvé son dossier sur aucun disque ni pool.",

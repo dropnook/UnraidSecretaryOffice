@@ -313,8 +313,9 @@ Every ZFS, btrfs and VM snapshot on the server, in one place.
   name as it is (on Unraid 7.4 a rename then could stop the server).
 - Schedules with a simple retention that only ever clears away her own snapshots.
 - *Covered?* lists every share and says whether her schedules hold it: all of it, partly (datasets or subvolumes inside
-  left out, a disk or pool of it not taken, asleep and never looked at, or not mounted) or not at all. ✓ only when every
-  place has a snapshot of hers. Where the rest lies on disks without snapshots, it goes as far as it can and is no gap.
+  left out, a disk or pool of it not taken, asleep and never looked at or written to since, or not mounted) or not at all. ✓ only
+  when every place has a snapshot of hers. Where nothing is left you could change (the rest lies on disks without
+  snapshots, say), it goes as far as it can and is no gap.
   Only her own schedules count. A new schedule offers a good start to pick, and says when the mover takes files
   away from what it snapshots.
 - A share that is a plain folder on a ZFS pool (no dataset of its own) is in no snapshot of that share. She says so —

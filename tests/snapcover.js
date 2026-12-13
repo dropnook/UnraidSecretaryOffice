@@ -54,7 +54,20 @@ const share = (x) => ({ name: 'photos', state: 'part', gap: 'part', use: 'no', p
 let s = share({ gap: null, unseen: ['disk3'] });
 state([s]);
 has('a disk never looked at is named with the reason', S.coverText(s), T('cover.unseen', { n: 1, places: 'disk3' }));
-same('… held as far as it goes: the mark ◐, the title says so', [S.coverMark(s), S.coverTitle(s)], ['◐', T('cover.state.far')]);
+same('… held as far as it goes: the mark ◐, the title says so — not that the rest lies on disks without snapshots, she doesn\'t know', [S.coverMark(s), S.coverTitle(s)], ['◐', T('cover.state.far_else')]);
+const nofs = { place: 'disk3', fs: 'xfs', kind: 'disk', state: 'nofs', plans: [], newest: null };
+const vms = { place: 'disk1', fs: 'btrfs', kind: 'disk', ds: '/mnt/disk1', state: 'part', plans: ['p'], newest: 5, subs: ['vm 1'], subs_n: 1 };
+same('title: «the rest lies on disks without snapshots» only when that is so — not with an unknown place or subvolumes beside it',
+  [[ds(), nofs], [ds(), nofs, vms], [vms]].map((x) => S.coverTitle(share({ gap: null, places: x }))).concat(S.coverTitle(share({ gap: null, places: [ds(), nofs], since: ['disk1'] }))),
+  [T('cover.state.far'), T('cover.state.far_else'), T('cover.state.far_else'), T('cover.state.far_else')]);
+s = share({ gap: null, since: ['disk1'] });
+has('a sleeping disk written to since her look is said', S.coverText(s), T('cover.since', { n: 1, place: 'disk1' }));
+s = share({ gap: null, since: ['disk1', 'disk3', 'disk5'] });
+has('… several: one short sentence', S.coverText(s), T('cover.since', { n: 3, place: 'disk1' }));
+hasnt('… without their names', S.coverText(s), 'disk3', 'disk5');
+s = share({ state: 'unknown', gap: null, places: [], since: ['disk1'] });
+same('a share found nowhere, but a sleeping disk was written to since: that is said, never «on no disk»', [S.coverMark(s), S.coverText(s)], ['💤', T('cover.since', { n: 1, place: 'disk1' })]);
+s = share({ gap: null, unseen: ['disk3'] });
 hasnt('… without pointing to the tick (an xfs disk isn\'t woken for it)', S.coverText(s), '«' + T('scan') + '»');
 s = share({ gap: 'look', unseen: ['disk1', 'disk4'] });
 has('a place that isn\'t mounted is said as such, not as asleep', S.coverText(s), T('cover.away', { place: 'disk4' }), T('cover.unseen', { n: 1, places: 'disk1' }));
@@ -74,12 +87,15 @@ has('a plan that hasn\'t run yet: waiting for the first snapshot', S.coverText(s
 same('… the title too, not «only partly»', S.coverTitle(s), T('cover.state.wait'));
 
 // ---- the tile: what is open, and what goes as far as it can
-state([share({ name: 'a', state: 'yes', gap: null }), share({ name: 'b', gap: null }), share({ name: 'c' }), share({ name: 'd', state: 'nofs', gap: null })], { n: 1, far: 1 });
-same('the tile: the far one counted, only the open one named (never one on disks without snapshots)', S.coverCard({}).lines, [T('cover.tile_n', { have: 1, n: 4 }), T('cover.tile_far', { n: 1 }), '◐ c']);
+state([share({ name: 'a', state: 'yes', gap: null }), share({ name: 'b', gap: null }), share({ name: 'c' }), share({ name: 'd', state: 'nofs', gap: null }), share({ name: 'e', state: 'unknown', gap: null, places: [], since: ['disk1'] })], { n: 1, far: 1 });
+same('the tile: the far one counted, only the open one named (never one on disks without snapshots)', S.coverCard({}).lines, [T('cover.tile_n', { have: 1, n: 5 }), T('cover.tile_far', { n: 1 }), '◐ c']);
 
 // ---- what she says: «Tutto a posto» only when nothing is open that the owner can change
 const says = (shares, extra) => { state(shares, extra); return S.bubbleText().join(' '); };
-has('bubble: only disks without snapshots are left — all well', says([share({ gap: null })], { far: 1 }), T('bubble.all_well'), T('bubble.covered_far', { n: 1 }));
+has('bubble: only disks without snapshots are left — all well', says([share({ gap: null, places: [ds(), nofs] })], { far: 1 }), T('bubble.all_well'), T('bubble.covered_far', { n: 1 }));
+const since = says([share({ gap: null, since: ['disk1'] })], { far: 1 });
+has('bubble: a disk written to since her look is nothing to fix — all well', since, T('bubble.all_well'), T('bubble.covered_far_else', { n: 1 }));
+hasnt('bubble: … without saying where the rest lies', since, T('bubble.covered_far', { n: 1 }));
 hasnt('bubble: … not while a share waits, is open, or was never looked at', ['part', 'wait', 'look'].map((g) => says([share({ gap: g })])).join(' '), T('bubble.all_well'));
 const paused = { state: { plans: { plans: [{ id: 'p', label: 'x', enabled: false }] } } };
 has('bubble: every schedule paused is said', says([share({ state: 'no', gap: null })], paused), T('cover.paused'));

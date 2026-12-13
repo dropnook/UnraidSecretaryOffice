@@ -674,15 +674,21 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   «nofs». A place taken by a plan that has made no snapshot there yet is «wait», never «yes». A share is «yes» only when
   every place is, «part» when a plan takes some of it, else «no» — nothing of hers holds it, a plain folder nobody holds
   included: the owner's choice, shown grey, never named on the Dashboard. `gap` says what of it the owner can change (part,
-  wait, look); null for one whose rest lies on disks without snapshots (the usual server: ZFS pool, XFS array) — counted as
+  wait, look); null for one whose rest lies on disks without snapshots (the usual server: ZFS pool, XFS array), in btrfs
+  subvolumes (a VM's folder: her plans can't take those) or maybe on a sleeping disk written to since her look — counted as
   `far`, never named and no reason against «Tutto a posto». **A plain folder** (a share's folder on ZFS without a dataset) is
   «yes» only while a plan takes the place's root dataset, else «plain»: `cover.plain` per place — empty for a place whose
   root a plan takes, so the pool card's ⚠, the Team Lead's hint `plain_folder` (`snapshotCoverFindings()`, from her state
   file alone) and the Dashboard's line (`officeDashSnapshot()`, state only) all fall silent together. **The look**
   (`snapshotCoverLook()`: one `is_dir()` per share of shares.ini and place of disks.ini) runs in her scan only, never in the
   tick and **never on a sleeping place** (it keeps its answer with `looked`): only the tour the person ticked wakes for it,
-  and never a disk that can't have snapshots; a light scan asks again only when the shares or a place's mounted datasets
-  changed (the mover was there) or after `SNAPSHOT_COVER_EVERY`. Every scan starts from what was known before
+  and never a disk that can't have snapshots; a light scan asks again only when there is a share she never asked for there,
+  when a place's mounted datasets or its write counter changed (the mover was there) or after `SNAPSHOT_COVER_EVERY`.
+  **What a kept answer is worth:** it speaks only of the shares asked for (`unasked`: the others, «unseen» there), only of
+  the file system it was given for, and «not there» on a sleeping place holds only while `writes` (numWrites of disks.ini,
+  RAM; 7.4: counts writes, not reads, kept up to date every few seconds, no page open) is the look's, or Unraid's settings
+  keep the share off it (`snapshotCoverMay()`); else the place is in the share's `since`: no ✓. A counter missing or 0
+  counts as changed. `fresh`: a share newer than a whole place's newest snapshot waits for the next one. Every scan starts from what was known before
   (`snapshotKept()`: memory or the state file, the later) — her schedules and the bulk deletion run in processes of their
   own. The office's own share and the backup place aren't listed (his). The fix she names (`way`, `snapshotCoverWay()`) is
   Unraid's mover, the share away from the place and back — proved on 7.4 for a pool and for a ZFS array disk (there
