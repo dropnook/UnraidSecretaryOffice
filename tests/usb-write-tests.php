@@ -1262,7 +1262,8 @@ function testUsbWriteLow(): void
     $w = new UsbWrite('low', 400, ['keep' => '30 0 0']);
     $w->env = ['UB_FILES_ROOM' => 10000000, 'UB_TGT_MIN_FREE_PCT' => 50];
     $low = fn () => $w->json('told.json')['low'] ?? null;
-    $free = fn (int $mb) => $w->disk('rm -f fill; sync -f .; n=$(( $(stat -f -c "%a*%S" .) - ' . $mb . '000000 )); fallocate -l $n fill; stat -f -c "free %a*%S" .');
+    $free = fn (int $mb) => $w->disk('touch fill; for ((i = 0; i < 60; i++)); do sync -f .; d=$(( $(stat -f -c "%a*%S" .) - ' . $mb . '000000 )); (( d < -500000 || d > 500000 )) || break; '
+        . 'n=$(( $(stat -c %s fill) + d )); if (( d > 0 )); then fallocate -l $n fill; else truncate -s $n fill; fi; sleep 0.2; done; echo "free $(( $(stat -f -c "%a*%S" .) ))"');      // XFS gives room back in the background
     $i = 0;
     $night = function () use ($w, &$i): array {
         $w->src('echo ' . ++$i . ' >a/night');
@@ -1286,6 +1287,24 @@ function testUsbWriteLow(): void
     same('usb write: ... room again: forgotten', [['ok', 'yes', [], true], null], [$four($r), $low()], $w->log);
     $said = $free(100);
     same('usb write: ... low once more: said once more', ['ok', 'yes', ['target_files_low'], true], $four($night()), $said . $w->log);
+    // a copy that ends at the line it stops at: its unfinished part goes, every state stays whole, and neither this night nor the next is «full»
+    $w->settings("[share \"Fotos\"]\nmode = kopia\n[share \"Klein\"]\nmode = kopia\n");
+    $two = 'Fotos|maple|single Klein|maple|single';
+    $w->src('echo 1 >k', 'maple/Klein');
+    $w->night('', [], $two);
+    $s = $w->sums();
+    $w->src('head -c 150000000 /dev/urandom >big; echo big >a/night');
+    $w->src('echo 2 >k', 'maple/Klein');
+    $r = $w->night('rsync() { command rsync --bwlimit=60000 "$@"; }', [], $two);
+    same('usb write: low, and a copy runs to the line it stops at: ended, named, nothing of it left, the other one copied, the disk not called full', [['target_files_no_room'], 'yes', [], '', false],
+        [$r['codes'], $r['why'], $w->unit('Shares/Fotos')['rest'], $w->diff("Shares/Klein/{$r['state']}", 'maple/Klein'), in_array($r['state'], $w->unit('Shares/Fotos')['states'], true)], $w->log);
+    $w->same('usb write: ... low, stopped', $s);
+    $w->src('rm big; echo again >a/night');
+    $w->src('echo 3 >k', 'maple/Klein');
+    $r = $w->night('', [], $two);
+    same('usb write: ... the night after: not full, both copied and whole', ['ok', 'yes', [], '', ''],
+        [$r['result'], $r['why'], $r['codes'], $w->diff("Shares/Fotos/{$r['state']}", 'maple/Fotos'), $w->diff("Shares/Klein/{$r['state']}", 'maple/Klein')], $w->log);
+    $w->settings("[share \"Fotos\"]\nmode = kopia\n");
     $s = $w->sums();
     $said = $free(15);
     $r = $night();
