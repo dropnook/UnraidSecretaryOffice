@@ -1752,7 +1752,7 @@ The same thing has the same word on every desk and text; grammar follows the wor
   `kopia_want_ignores` (`rule_for_layout`: one per base when the share is one subfolder per base) — never `cfg_list
   … kopia_ignore` as written; the run sets them right before each upload (`layout_policy_align`) and never uploads a source
   whose rules Kopia refused (`testBackupLayoutRules`) — for every target: an extra target's policies are loaded again
-  after `target_policies_align` changed them, the mark `layout-rules.json` is «main»'s alone. **What the engine itself
+  after `target_policies_align` changed them (the root's before the sources below it are looked at: a global rule changed counts the same night, `testBackupTargetGlobalRule`), the mark `layout-rules.json` is «main»'s alone. **What the engine itself
   leaves out of a share** (parts of apps and VMs with a source of their own, the backup place's working data —
   `kopia_engine_ignores`, `kopia_place_rules`) is part of `kopia_layout_ignores`: the drift check does not report it
   missing, the run sets it; a new folder the office writes into the backup place's share that is not for a new

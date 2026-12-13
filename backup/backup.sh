@@ -5440,6 +5440,9 @@ target_policies_align() {
             log "  $KOPIA_LABEL policy $cpath: ${KP_ARGS[*]}"
             [[ "$kind" == "flash" ]] && FLASH_NEVER_OK="yes"
             changed=1
+            # what a source below it takes from above (kopia_place_above) is the new global list, not the one before this change:
+            # read from the old one the place kept the old rule and went without the new one
+            [[ "$kind" != "root" ]] || kopia_policies_load
             continue
         fi
         if [[ "$kind" == "root" ]]; then
