@@ -1,0 +1,1625 @@
+{
+ "time": 1797166810,
+ "duration_ms": 68,
+ "host": "FamilienServer",
+ "agent": "1.52.0",
+ "zfs": {
+  "available": true,
+  "pools": [
+   {
+    "name": "daten",
+    "size": 266287972352,
+    "alloc": 2511396864,
+    "free": 263776575488,
+    "cap": 0,
+    "health": "ONLINE",
+    "frag": 0,
+    "used": 2511360000,
+    "avail": 255522222080,
+    "snapused": 725123072,
+    "count": 28,
+    "docker": 0,
+    "asleep": false,
+    "looked": 1797166810,
+    "array": false
+   },
+   {
+    "name": "cache",
+    "size": 16642998272,
+    "alloc": 5480361984,
+    "free": 11162636288,
+    "cap": 32,
+    "health": "ONLINE",
+    "frag": 12,
+    "used": 5610373120,
+    "avail": 10642571264,
+    "snapused": 9945088,
+    "count": 27,
+    "docker": 0,
+    "asleep": false,
+    "looked": 1797166810,
+    "array": false
+   },
+   {
+    "name": "disk2",
+    "size": 25232932864,
+    "alloc": 1130496,
+    "free": 25231802368,
+    "cap": 0,
+    "health": "ONLINE",
+    "frag": 1,
+    "used": 1130496,
+    "avail": 24443273216,
+    "snapused": 49152,
+    "count": 2,
+    "docker": 0,
+    "asleep": false,
+    "looked": 1797166810,
+    "array": true
+   }
+  ],
+  "asleep": [],
+  "volumes": [
+   {
+    "id": "zfs:daten",
+    "fs": "zfs",
+    "pool": "daten",
+    "name": "daten",
+    "type": "filesystem",
+    "used": 2511360000,
+    "avail": 255522222080,
+    "refer": 122880,
+    "snapused": 0,
+    "mount": "/mnt/daten",
+    "children": 6
+   },
+   {
+    "id": "zfs:daten/UnraidSecretaryOffice",
+    "fs": "zfs",
+    "pool": "daten",
+    "name": "daten/UnraidSecretaryOffice",
+    "type": "filesystem",
+    "used": 867065856,
+    "avail": 255522222080,
+    "refer": 151420928,
+    "snapused": 0,
+    "mount": "/mnt/daten/UnraidSecretaryOffice",
+    "children": 0
+   },
+   {
+    "id": "zfs:daten/UnraidSecretaryOffice-partners",
+    "fs": "zfs",
+    "pool": "daten",
+    "name": "daten/UnraidSecretaryOffice-partners",
+    "type": "filesystem",
+    "used": 170369024,
+    "avail": 255522222080,
+    "refer": 98304,
+    "snapused": 0,
+    "mount": null,
+    "children": 1,
+    "partner": {
+     "id": null,
+     "name": null,
+     "gone": false,
+     "place": true
+    }
+   },
+   {
+    "id": "zfs:daten/UnraidSecretaryOffice-partners/2ec7accd",
+    "fs": "zfs",
+    "pool": "daten",
+    "name": "daten/UnraidSecretaryOffice-partners/2ec7accd",
+    "type": "filesystem",
+    "used": 170270720,
+    "avail": 255522222080,
+    "refer": 98304,
+    "snapused": 0,
+    "mount": null,
+    "children": 2,
+    "partner": {
+     "id": "2ec7accd",
+     "name": "Grosseltern",
+     "gone": false,
+     "place": false
+    }
+   },
+   {
+    "id": "zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place",
+    "fs": "zfs",
+    "pool": "daten",
+    "name": "daten/UnraidSecretaryOffice-partners/2ec7accd/place",
+    "type": "filesystem",
+    "used": 12664832,
+    "avail": 255522222080,
+    "refer": 3186688,
+    "snapused": 6316032,
+    "mount": null,
+    "children": 0,
+    "partner": {
+     "id": "2ec7accd",
+     "name": "Grosseltern",
+     "gone": false,
+     "place": false
+    }
+   },
+   {
+    "id": "zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern",
+    "fs": "zfs",
+    "pool": "daten",
+    "name": "daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern",
+    "type": "filesystem",
+    "used": 157507584,
+    "avail": 255522222080,
+    "refer": 157507584,
+    "snapused": 0,
+    "mount": null,
+    "children": 0,
+    "partner": {
+     "id": "2ec7accd",
+     "name": "Grosseltern",
+     "gone": false,
+     "place": false
+    }
+   },
+   {
+    "id": "zfs:daten/Familienvideos",
+    "fs": "zfs",
+    "pool": "daten",
+    "name": "daten/Familienvideos",
+    "type": "filesystem",
+    "used": 1303355392,
+    "avail": 255522222080,
+    "refer": 1303355392,
+    "snapused": 0,
+    "mount": "/mnt/daten/Familienvideos",
+    "children": 0,
+    "files": true
+   },
+   {
+    "id": "zfs:daten/Dokumente",
+    "fs": "zfs",
+    "pool": "daten",
+    "name": "daten/Dokumente",
+    "type": "filesystem",
+    "used": 98304,
+    "avail": 255522222080,
+    "refer": 98304,
+    "snapused": 264241152,
+    "mount": "/mnt/daten/Dokumente",
+    "children": 0,
+    "files": true
+   },
+   {
+    "id": "zfs:daten/Familienfotos",
+    "fs": "zfs",
+    "pool": "daten",
+    "name": "daten/Familienfotos",
+    "type": "filesystem",
+    "used": 167837696,
+    "avail": 255522222080,
+    "refer": 167837696,
+    "snapused": 44040192,
+    "mount": "/mnt/daten/Familienfotos",
+    "children": 0,
+    "files": true
+   },
+   {
+    "id": "zfs:daten/syslog",
+    "fs": "zfs",
+    "pool": "daten",
+    "name": "daten/syslog",
+    "type": "filesystem",
+    "used": 397312,
+    "avail": 255522222080,
+    "refer": 397312,
+    "snapused": 0,
+    "mount": "/mnt/daten/syslog",
+    "children": 0,
+    "files": true
+   },
+   {
+    "id": "zfs:cache",
+    "fs": "zfs",
+    "pool": "cache",
+    "name": "cache",
+    "type": "filesystem",
+    "used": 5610373120,
+    "avail": 10642571264,
+    "refer": 106496,
+    "snapused": 6291456,
+    "mount": "/mnt/cache",
+    "children": 4,
+    "files": [
+     "Familienfotos"
+    ]
+   },
+   {
+    "id": "zfs:cache/appdata",
+    "fs": "zfs",
+    "pool": "cache",
+    "name": "cache/appdata",
+    "type": "filesystem",
+    "used": 1007284224,
+    "avail": 10642571264,
+    "refer": 997494784,
+    "snapused": 0,
+    "mount": "/mnt/cache/appdata",
+    "children": 3,
+    "files": true
+   },
+   {
+    "id": "zfs:cache/domains",
+    "fs": "zfs",
+    "pool": "cache",
+    "name": "cache/domains",
+    "type": "filesystem",
+    "used": 358981632,
+    "avail": 10642571264,
+    "refer": 358899712,
+    "snapused": 9663676416,
+    "mount": "/mnt/cache/domains",
+    "children": 2,
+    "files": true
+   },
+   {
+    "id": "zfs:cache/Dokumente",
+    "fs": "zfs",
+    "pool": "cache",
+    "name": "cache/Dokumente",
+    "type": "filesystem",
+    "used": 65736704,
+    "avail": 10642571264,
+    "refer": 65736704,
+    "snapused": 0,
+    "mount": "/mnt/cache/Dokumente",
+    "children": 0,
+    "files": true
+   },
+   {
+    "id": "zfs:cache/system",
+    "fs": "zfs",
+    "pool": "cache",
+    "name": "cache/system",
+    "type": "filesystem",
+    "used": 4170461184,
+    "avail": 10642571264,
+    "refer": 4170461184,
+    "snapused": 0,
+    "mount": "/mnt/cache/system",
+    "children": 0,
+    "files": true
+   },
+   {
+    "id": "zfs:disk2",
+    "fs": "zfs",
+    "pool": "disk2",
+    "name": "disk2",
+    "type": "filesystem",
+    "used": 1130496,
+    "avail": 24443273216,
+    "refer": 98304,
+    "snapused": 0,
+    "mount": "/mnt/disk2",
+    "children": 1,
+    "files": [
+     "Schule"
+    ]
+   },
+   {
+    "id": "zfs:disk2/Hoerbuecher",
+    "fs": "zfs",
+    "pool": "disk2",
+    "name": "disk2/Hoerbuecher",
+    "type": "filesystem",
+    "used": 1032192,
+    "avail": 24443273216,
+    "refer": 983040,
+    "snapused": 0,
+    "mount": "/mnt/disk2/Hoerbuecher",
+    "children": 0,
+    "files": true
+   },
+   {
+    "id": "zfs:cache/appdata/nextcloud",
+    "fs": "zfs",
+    "pool": "cache",
+    "name": "cache/appdata/nextcloud",
+    "type": "filesystem",
+    "used": 52428800,
+    "avail": 10642571264,
+    "refer": 52428800,
+    "snapused": 0,
+    "mount": "/mnt/cache/appdata/nextcloud",
+    "children": 0,
+    "files": true
+   },
+   {
+    "id": "zfs:cache/appdata/jellyfin",
+    "fs": "zfs",
+    "pool": "cache",
+    "name": "cache/appdata/jellyfin",
+    "type": "filesystem",
+    "used": 52428800,
+    "avail": 10642571264,
+    "refer": 52428800,
+    "snapused": 0,
+    "mount": "/mnt/cache/appdata/jellyfin",
+    "children": 0,
+    "files": true
+   },
+   {
+    "id": "zfs:cache/appdata/paperless",
+    "fs": "zfs",
+    "pool": "cache",
+    "name": "cache/appdata/paperless",
+    "type": "filesystem",
+    "used": 52428800,
+    "avail": 10642571264,
+    "refer": 52428800,
+    "snapused": 0,
+    "mount": "/mnt/cache/appdata/paperless",
+    "children": 0,
+    "files": true
+   },
+   {
+    "id": "zfs:cache/domains/Windows-Spiele",
+    "fs": "zfs",
+    "pool": "cache",
+    "name": "cache/domains/Windows-Spiele",
+    "type": "filesystem",
+    "used": 52428800,
+    "avail": 10642571264,
+    "refer": 52428800,
+    "snapused": 0,
+    "mount": "/mnt/cache/domains/Windows-Spiele",
+    "children": 0,
+    "files": true
+   },
+   {
+    "id": "zfs:cache/domains/HomeAssistant",
+    "fs": "zfs",
+    "pool": "cache",
+    "name": "cache/domains/HomeAssistant",
+    "type": "filesystem",
+    "used": 52428800,
+    "avail": 10642571264,
+    "refer": 52428800,
+    "snapused": 0,
+    "mount": "/mnt/cache/domains/HomeAssistant",
+    "children": 0,
+    "files": true
+   }
+  ],
+  "snapshots": [
+   {
+    "id": "zfs:daten/Dokumente@uso-plan-dok-20261213-1350",
+    "fs": "zfs",
+    "pool": "daten",
+    "vol": "zfs:daten/Dokumente",
+    "ds": "daten/Dokumente",
+    "name": "uso-plan-dok-20261213-1350",
+    "t": 1797166200,
+    "used": 6291456,
+    "refer": 19327352832,
+    "written": 9437184,
+    "holds": [],
+    "clones": [],
+    "guid": "9000000000000000001",
+    "path": "/mnt/daten/Dokumente/.zfs/snapshot/uso-plan-dok-20261213-1350",
+    "docker": false,
+    "mounts": [],
+    "src": {
+     "lane": "hers",
+     "by": "plan",
+     "plan": "dok"
+    },
+    "goes": {
+     "t": 1797252600,
+     "by": "keep"
+    }
+   },
+   {
+    "id": "zfs:daten/Dokumente@uso-plan-dok-20261213-1250",
+    "fs": "zfs",
+    "pool": "daten",
+    "vol": "zfs:daten/Dokumente",
+    "ds": "daten/Dokumente",
+    "name": "uso-plan-dok-20261213-1250",
+    "t": 1797162600,
+    "used": 6291456,
+    "refer": 19327352832,
+    "written": 9437184,
+    "holds": [],
+    "clones": [],
+    "guid": "9000000000000000002",
+    "path": "/mnt/daten/Dokumente/.zfs/snapshot/uso-plan-dok-20261213-1250",
+    "docker": false,
+    "mounts": [],
+    "src": {
+     "lane": "hers",
+     "by": "plan",
+     "plan": "dok"
+    },
+    "goes": {
+     "t": 1797249000,
+     "by": "keep"
+    },
+    "note": "letzter Stand vor der Steuererklärung"
+   },
+   {
+    "id": "zfs:daten/Dokumente@uso-plan-dok-20261213-1150",
+    "fs": "zfs",
+    "pool": "daten",
+    "vol": "zfs:daten/Dokumente",
+    "ds": "daten/Dokumente",
+    "name": "uso-plan-dok-20261213-1150",
+    "t": 1797159000,
+    "used": 6291456,
+    "refer": 19327352832,
+    "written": 9437184,
+    "holds": [],
+    "clones": [],
+    "guid": "9000000000000000003",
+    "path": "/mnt/daten/Dokumente/.zfs/snapshot/uso-plan-dok-20261213-1150",
+    "docker": false,
+    "mounts": [],
+    "src": {
+     "lane": "hers",
+     "by": "plan",
+     "plan": "dok"
+    },
+    "goes": {
+     "t": 1797245400,
+     "by": "keep"
+    }
+   },
+   {
+    "id": "zfs:daten/Dokumente@uso-plan-dok-20261213-1050",
+    "fs": "zfs",
+    "pool": "daten",
+    "vol": "zfs:daten/Dokumente",
+    "ds": "daten/Dokumente",
+    "name": "uso-plan-dok-20261213-1050",
+    "t": 1797155400,
+    "used": 6291456,
+    "refer": 19327352832,
+    "written": 9437184,
+    "holds": [
+     "unraid-secretary-office"
+    ],
+    "clones": [],
+    "guid": "9000000000000000004",
+    "path": "/mnt/daten/Dokumente/.zfs/snapshot/uso-plan-dok-20261213-1050",
+    "docker": false,
+    "mounts": [],
+    "src": {
+     "lane": "hers",
+     "by": "plan",
+     "plan": "dok"
+    }
+   },
+   {
+    "id": "zfs:daten/Dokumente@uso-plan-dok-20261213-0950",
+    "fs": "zfs",
+    "pool": "daten",
+    "vol": "zfs:daten/Dokumente",
+    "ds": "daten/Dokumente",
+    "name": "uso-plan-dok-20261213-0950",
+    "t": 1797151800,
+    "used": 6291456,
+    "refer": 19327352832,
+    "written": 9437184,
+    "holds": [],
+    "clones": [],
+    "guid": "9000000000000000005",
+    "path": "/mnt/daten/Dokumente/.zfs/snapshot/uso-plan-dok-20261213-0950",
+    "docker": false,
+    "mounts": [],
+    "src": {
+     "lane": "hers",
+     "by": "plan",
+     "plan": "dok"
+    },
+    "goes": {
+     "t": 1797238200,
+     "by": "keep"
+    }
+   },
+   {
+    "id": "zfs:daten/Dokumente@uso-plan-dok-20261213-0850",
+    "fs": "zfs",
+    "pool": "daten",
+    "vol": "zfs:daten/Dokumente",
+    "ds": "daten/Dokumente",
+    "name": "uso-plan-dok-20261213-0850",
+    "t": 1797148200,
+    "used": 6291456,
+    "refer": 19327352832,
+    "written": 9437184,
+    "holds": [],
+    "clones": [],
+    "guid": "9000000000000000006",
+    "path": "/mnt/daten/Dokumente/.zfs/snapshot/uso-plan-dok-20261213-0850",
+    "docker": false,
+    "mounts": [],
+    "src": {
+     "lane": "hers",
+     "by": "plan",
+     "plan": "dok"
+    },
+    "goes": {
+     "t": 1797234600,
+     "by": "keep"
+    }
+   },
+   {
+    "id": "zfs:daten/Dokumente@vor-update-20261210-1400",
+    "fs": "zfs",
+    "pool": "daten",
+    "vol": "zfs:daten/Dokumente",
+    "ds": "daten/Dokumente",
+    "name": "vor-update-20261210-1400",
+    "t": 1796907610,
+    "used": 220200960,
+    "refer": 19327352832,
+    "written": 671088640,
+    "holds": [],
+    "clones": [],
+    "guid": "9000000000000000007",
+    "path": "/mnt/daten/Dokumente/.zfs/snapshot/vor-update-20261210-1400",
+    "docker": false,
+    "mounts": [],
+    "src": {
+     "lane": "hers",
+     "by": "made"
+    },
+    "note": "vor dem Update von Paperless"
+   },
+   {
+    "id": "zfs:daten/Dokumente@manuell-20261204-1400",
+    "fs": "zfs",
+    "pool": "daten",
+    "vol": "zfs:daten/Dokumente",
+    "ds": "daten/Dokumente",
+    "name": "manuell-20261204-1400",
+    "t": 1796389210,
+    "used": 6291456,
+    "refer": 19327352832,
+    "written": 9437184,
+    "holds": [],
+    "clones": [],
+    "guid": "9000000000000000008",
+    "path": "/mnt/daten/Dokumente/.zfs/snapshot/manuell-20261204-1400",
+    "docker": false,
+    "mounts": [
+     {
+      "path": "/mnt/addons/altes-archiv",
+      "kind": "fixed",
+      "backup": false
+     }
+    ],
+    "src": {
+     "lane": "hers",
+     "by": "made"
+    }
+   },
+   {
+    "id": "zfs:daten/Familienfotos@uso-plan-fotos-20261213-0300",
+    "fs": "zfs",
+    "pool": "daten",
+    "vol": "zfs:daten/Familienfotos",
+    "ds": "daten/Familienfotos",
+    "name": "uso-plan-fotos-20261213-0300",
+    "t": 1797127200,
+    "used": 12582912,
+    "refer": 440234147840,
+    "written": 2147483648,
+    "holds": [],
+    "clones": [],
+    "guid": "9000000000000000009",
+    "path": "/mnt/daten/Familienfotos/.zfs/snapshot/uso-plan-fotos-20261213-0300",
+    "docker": false,
+    "mounts": [],
+    "src": {
+     "lane": "hers",
+     "by": "plan",
+     "plan": "fotos"
+    },
+    "goes": {
+     "t": 1798336800,
+     "by": "days"
+    }
+   },
+   {
+    "id": "zfs:daten/Familienfotos@uso-plan-fotos-20261212-0300",
+    "fs": "zfs",
+    "pool": "daten",
+    "vol": "zfs:daten/Familienfotos",
+    "ds": "daten/Familienfotos",
+    "name": "uso-plan-fotos-20261212-0300",
+    "t": 1797040800,
+    "used": 12582912,
+    "refer": 440234147840,
+    "written": 2147483648,
+    "holds": [],
+    "clones": [],
+    "guid": "9000000000000000010",
+    "path": "/mnt/daten/Familienfotos/.zfs/snapshot/uso-plan-fotos-20261212-0300",
+    "docker": false,
+    "mounts": [],
+    "src": {
+     "lane": "hers",
+     "by": "plan",
+     "plan": "fotos"
+    },
+    "goes": {
+     "t": 1798250400,
+     "by": "days"
+    }
+   },
+   {
+    "id": "zfs:daten/Familienfotos@uso-plan-fotos-20261211-0300",
+    "fs": "zfs",
+    "pool": "daten",
+    "vol": "zfs:daten/Familienfotos",
+    "ds": "daten/Familienfotos",
+    "name": "uso-plan-fotos-20261211-0300",
+    "t": 1796954400,
+    "used": 12582912,
+    "refer": 440234147840,
+    "written": 2147483648,
+    "holds": [],
+    "clones": [],
+    "guid": "9000000000000000011",
+    "path": "/mnt/daten/Familienfotos/.zfs/snapshot/uso-plan-fotos-20261211-0300",
+    "docker": false,
+    "mounts": [],
+    "src": {
+     "lane": "hers",
+     "by": "plan",
+     "plan": "fotos"
+    },
+    "goes": {
+     "t": 1798164000,
+     "by": "days"
+    }
+   },
+   {
+    "id": "zfs:daten/Familienfotos@uso-backup-20261212-1200",
+    "fs": "zfs",
+    "pool": "daten",
+    "vol": "zfs:daten/Familienfotos",
+    "ds": "daten/Familienfotos",
+    "name": "uso-backup-20261212-1200",
+    "t": 1797073210,
+    "used": 6291456,
+    "refer": 440234147840,
+    "written": 9437184,
+    "holds": [],
+    "clones": [],
+    "guid": "9000000000000000012",
+    "path": "/mnt/daten/Familienfotos/.zfs/snapshot/uso-backup-20261212-1200",
+    "docker": false,
+    "mounts": [],
+    "src": {
+     "lane": "backup",
+     "by": "backup"
+    }
+   },
+   {
+    "id": "zfs:daten/Familienfotos@uso-backup-20261213-1200",
+    "fs": "zfs",
+    "pool": "daten",
+    "vol": "zfs:daten/Familienfotos",
+    "ds": "daten/Familienfotos",
+    "name": "uso-backup-20261213-1200",
+    "t": 1797159610,
+    "used": 0,
+    "refer": 440234147840,
+    "written": 9437184,
+    "holds": [],
+    "clones": [],
+    "guid": "9000000000000000013",
+    "path": "/mnt/daten/Familienfotos/.zfs/snapshot/uso-backup-20261213-1200",
+    "docker": false,
+    "mounts": [],
+    "src": {
+     "lane": "backup",
+     "by": "backup",
+     "newest": true
+    }
+   },
+   {
+    "id": "zfs:cache@vor-umbau-20261211-1400",
+    "fs": "zfs",
+    "pool": "cache",
+    "vol": "zfs:cache",
+    "ds": "cache",
+    "name": "vor-umbau-20261211-1400",
+    "t": 1796994010,
+    "used": 0,
+    "refer": 3145728,
+    "written": 1048576,
+    "holds": [],
+    "clones": [],
+    "guid": "9000000000000000014",
+    "path": "/mnt/cache/.zfs/snapshot/vor-umbau-20261211-1400",
+    "docker": false,
+    "mounts": [],
+    "src": {
+     "lane": "hers",
+     "by": "made"
+    },
+    "without": {
+     "n": 14,
+     "names": [
+      "appdata",
+      "appdata/jellyfin",
+      "appdata/nextcloud"
+     ]
+    }
+   },
+   {
+    "id": "zfs:cache@autosnap_2026-12-13_09:00:10_daily",
+    "fs": "zfs",
+    "pool": "cache",
+    "vol": "zfs:cache",
+    "ds": "cache",
+    "name": "autosnap_2026-12-13_09:00:10_daily",
+    "t": 1797148810,
+    "used": 0,
+    "refer": 3145728,
+    "written": 9437184,
+    "holds": [],
+    "clones": [],
+    "guid": "9000000000000000015",
+    "path": "/mnt/cache/.zfs/snapshot/autosnap_2026-12-13_09:00:10_daily",
+    "docker": false,
+    "mounts": [],
+    "src": {
+     "lane": "tool",
+     "by": "sanoid"
+    },
+    "without": {
+     "n": 1,
+     "names": [
+      "appdata/nextcloud"
+     ]
+    }
+   },
+   {
+    "id": "zfs:cache@alt-2025",
+    "fs": "zfs",
+    "pool": "cache",
+    "vol": "zfs:cache",
+    "ds": "cache",
+    "name": "alt-2025",
+    "t": 1779886810,
+    "used": 6291456,
+    "refer": 3145728,
+    "written": 9437184,
+    "holds": [
+     "umzug"
+    ],
+    "clones": [],
+    "guid": "9000000000000000016",
+    "path": "/mnt/cache/.zfs/snapshot/alt-2025",
+    "docker": false,
+    "mounts": [],
+    "src": {
+     "lane": "unknown",
+     "by": ""
+    }
+   },
+   {
+    "id": "zfs:cache/domains@vor-win11",
+    "fs": "zfs",
+    "pool": "cache",
+    "vol": "zfs:cache/domains",
+    "ds": "cache/domains",
+    "name": "vor-win11",
+    "t": 1793710810,
+    "used": 9663676416,
+    "refer": 68719476736,
+    "written": 9437184,
+    "holds": [],
+    "clones": [
+     "cache/Win11-Test"
+    ],
+    "guid": "9000000000000000017",
+    "path": "/mnt/cache/domains/.zfs/snapshot/vor-win11",
+    "docker": false,
+    "mounts": [],
+    "src": {
+     "lane": "unknown",
+     "by": ""
+    }
+   },
+   {
+    "id": "zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place@uso-backup-20261008-1026",
+    "fs": "zfs",
+    "pool": "daten",
+    "vol": "zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place",
+    "ds": "daten/UnraidSecretaryOffice-partners/2ec7accd/place",
+    "name": "uso-backup-20261008-1026",
+    "t": 1797070940,
+    "used": 3162112,
+    "refer": 3194880,
+    "written": 3194880,
+    "holds": [],
+    "clones": [],
+    "guid": "17603108603487256124",
+    "path": null,
+    "docker": false,
+    "partner": {
+     "id": "2ec7accd",
+     "name": "Grosseltern",
+     "gone": false,
+     "place": false
+    },
+    "mounts": [],
+    "src": {
+     "lane": "partner",
+     "by": "partner"
+    }
+   },
+   {
+    "id": "zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place@uso-backup-20261008-1544",
+    "fs": "zfs",
+    "pool": "daten",
+    "vol": "zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/place",
+    "ds": "daten/UnraidSecretaryOffice-partners/2ec7accd/place",
+    "name": "uso-backup-20261008-1544",
+    "t": 1797082828,
+    "used": 3153920,
+    "refer": 3186688,
+    "written": 3153920,
+    "holds": [],
+    "clones": [],
+    "guid": "13987413407837755188",
+    "path": null,
+    "docker": false,
+    "partner": {
+     "id": "2ec7accd",
+     "name": "Grosseltern",
+     "gone": false,
+     "place": false
+    },
+    "mounts": [],
+    "src": {
+     "lane": "partner",
+     "by": "partner"
+    }
+   },
+   {
+    "id": "zfs:cache/ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab121000@12340",
+    "fs": "zfs",
+    "pool": "cache",
+    "vol": "zfs:cache/ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab121000",
+    "ds": "cache/ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab121000",
+    "name": "12340",
+    "t": 1795438810,
+    "used": 6291456,
+    "refer": 19327352832,
+    "written": 9437184,
+    "holds": [],
+    "clones": [],
+    "guid": "9000000000000000018",
+    "path": null,
+    "docker": true,
+    "mounts": [],
+    "src": {
+     "lane": "docker",
+     "by": "docker"
+    }
+   },
+   {
+    "id": "zfs:cache/ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab121001@12341",
+    "fs": "zfs",
+    "pool": "cache",
+    "vol": "zfs:cache/ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab121001",
+    "ds": "cache/ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab121001",
+    "name": "12341",
+    "t": 1795438810,
+    "used": 6291456,
+    "refer": 19327352832,
+    "written": 9437184,
+    "holds": [],
+    "clones": [],
+    "guid": "9000000000000000019",
+    "path": null,
+    "docker": true,
+    "mounts": [],
+    "src": {
+     "lane": "docker",
+     "by": "docker"
+    }
+   }
+  ],
+  "docker_parent": null,
+  "docker_datasets": 0
+ },
+ "btrfs": {
+  "available": true,
+  "devices": [
+   {
+    "mount": "/mnt/disk1",
+    "name": "disk1",
+    "size": 34359705600,
+    "free": 33230077952,
+    "asleep": false,
+    "scanned": 1797166810,
+    "error": null,
+    "array": true,
+    "subs": {}
+   }
+  ],
+  "snapshots": [
+   {
+    "id": "btrfs:/mnt/disk1/.btrfs-snap/uso-plan-array-20261211-0400",
+    "fs": "btrfs",
+    "pool": "disk1",
+    "vol": "btrfs:/mnt/disk1",
+    "ds": "/mnt/disk1",
+    "name": "uso-plan-array-20261211-0400",
+    "rel": ".btrfs-snap/uso-plan-array-20261211-0400",
+    "t": 1796958000,
+    "used": null,
+    "refer": null,
+    "written": null,
+    "holds": [],
+    "clones": [],
+    "readonly": true,
+    "path": "/mnt/disk1/.btrfs-snap/uso-plan-array-20261211-0400",
+    "docker": false,
+    "mounts": [],
+    "src": {
+     "lane": "hers",
+     "by": "plan",
+     "plan": "array"
+    },
+    "goes": {
+     "t": 1801796400,
+     "by": "keep"
+    },
+    "without": {
+     "n": 1,
+     "names": [
+      "domains/Win11"
+     ]
+    },
+    "files": true
+   },
+   {
+    "id": "btrfs:/mnt/disk1/.btrfs-snap/uso-plan-array-20261204-0400",
+    "fs": "btrfs",
+    "pool": "disk1",
+    "vol": "btrfs:/mnt/disk1",
+    "ds": "/mnt/disk1",
+    "name": "uso-plan-array-20261204-0400",
+    "rel": ".btrfs-snap/uso-plan-array-20261204-0400",
+    "t": 1796353200,
+    "used": null,
+    "refer": null,
+    "written": null,
+    "holds": [],
+    "clones": [],
+    "readonly": true,
+    "path": "/mnt/disk1/.btrfs-snap/uso-plan-array-20261204-0400",
+    "docker": false,
+    "mounts": [],
+    "src": {
+     "lane": "hers",
+     "by": "plan",
+     "plan": "array"
+    },
+    "goes": {
+     "t": 1800586800,
+     "by": "keep"
+    },
+    "without": {
+     "n": 1,
+     "names": [
+      "domains/Win11"
+     ]
+    },
+    "files": true
+   },
+   {
+    "id": "btrfs:/mnt/disk1/.btrfs-snap/uso-plan-array-20261127-0400",
+    "fs": "btrfs",
+    "pool": "disk1",
+    "vol": "btrfs:/mnt/disk1",
+    "ds": "/mnt/disk1",
+    "name": "uso-plan-array-20261127-0400",
+    "rel": ".btrfs-snap/uso-plan-array-20261127-0400",
+    "t": 1795748400,
+    "used": null,
+    "refer": null,
+    "written": null,
+    "holds": [],
+    "clones": [],
+    "readonly": true,
+    "path": "/mnt/disk1/.btrfs-snap/uso-plan-array-20261127-0400",
+    "docker": false,
+    "mounts": [],
+    "src": {
+     "lane": "hers",
+     "by": "plan",
+     "plan": "array"
+    },
+    "goes": {
+     "t": 1799377200,
+     "by": "keep"
+    },
+    "without": {
+     "n": 1,
+     "names": [
+      "domains/Win11"
+     ]
+    },
+    "files": true
+   }
+  ]
+ },
+ "vm": {
+  "available": true,
+  "domains": [
+   "Home-Assistant"
+  ],
+  "snapshots": [
+   {
+    "id": "vm:Home-Assistant/S20261001",
+    "fs": "vm",
+    "pool": "VMs",
+    "vol": "vm:Home-Assistant",
+    "ds": "Home-Assistant",
+    "name": "S20261001",
+    "t": 1796475610,
+    "used": null,
+    "refer": null,
+    "written": null,
+    "holds": [],
+    "clones": [],
+    "docker": false,
+    "mounts": [],
+    "overlay": 3221225472,
+    "src": {
+     "lane": "vm",
+     "by": "vm"
+    },
+    "method": "QEMU",
+    "description": "vor dem Update",
+    "active": true
+   },
+   {
+    "id": "vm:Windows-Alt/S20260801",
+    "fs": "vm",
+    "pool": "VMs",
+    "vol": "vm:Windows-Alt",
+    "ds": "Windows-Alt",
+    "name": "S20260801",
+    "t": 1791118810,
+    "used": null,
+    "refer": null,
+    "written": null,
+    "holds": [],
+    "clones": [],
+    "docker": false,
+    "mounts": [],
+    "overlay": null,
+    "src": {
+     "lane": "vm",
+     "by": "vm"
+    },
+    "method": "QEMU",
+    "description": "",
+    "active": false,
+    "orphaned": true,
+    "unlistable": true,
+    "left": []
+   }
+  ],
+  "folders": [
+   {
+    "vm": "Windows-Alt",
+    "orphan": true,
+    "entries": 1,
+    "left": []
+   }
+  ],
+  "away": []
+ },
+ "backup": {
+  "found": true,
+  "running": false,
+  "since": null,
+  "step": null,
+  "prefix": "uso-backup-",
+  "prefixes": [
+   "uso-backup-",
+   "unraidbackup-"
+  ],
+  "mount_root": "/mnt/addons/UnraidSecretaryOffice/snapshots",
+  "keep_mounts": false,
+  "dir": "/usr/local/emhttp/plugins/unraid-secretary-office/backup"
+ },
+ "plans": {
+  "plans": [
+   {
+    "id": "dok",
+    "label": "Dokumente stündlich",
+    "targets": [
+     "zfs:daten/Dokumente"
+    ],
+    "recursive": false,
+    "cron": "0 * * * *",
+    "keep": 24,
+    "max_days": 0,
+    "skip_asleep": true,
+    "enabled": true,
+    "since": 1793710810,
+    "next": 1797168310,
+    "last_run": 1797164710,
+    "result": "ok",
+    "detail": [],
+    "created": 2,
+    "deleted": 2,
+    "skipped": [],
+    "gone": {},
+    "count": 4,
+    "bytes": 0
+   },
+   {
+    "id": "app",
+    "label": "appdata täglich",
+    "targets": [
+     "zfs:cache/appdata"
+    ],
+    "recursive": true,
+    "cron": "0 3 * * *",
+    "keep": 14,
+    "max_days": 0,
+    "skip_asleep": true,
+    "enabled": true,
+    "since": 1793710810,
+    "next": 1797168310,
+    "last_run": 1797136810,
+    "result": "ok",
+    "detail": [],
+    "created": 1,
+    "deleted": 1,
+    "skipped": [],
+    "gone": {},
+    "count": 2,
+    "bytes": 0
+   },
+   {
+    "id": "vms",
+    "label": "VMs täglich",
+    "targets": [
+     "zfs:cache/domains"
+    ],
+    "recursive": false,
+    "cron": "30 3 * * *",
+    "keep": 14,
+    "max_days": 0,
+    "skip_asleep": true,
+    "enabled": true,
+    "since": 1793710810,
+    "next": 1797168310,
+    "last_run": 1797138810,
+    "result": "ok",
+    "detail": [],
+    "created": 1,
+    "deleted": 1,
+    "skipped": [],
+    "gone": {},
+    "count": 1,
+    "bytes": 0
+   },
+   {
+    "id": "fotos",
+    "label": "Fotos täglich",
+    "targets": [
+     "zfs:daten/Familienfotos"
+    ],
+    "recursive": false,
+    "cron": "0 4 * * *",
+    "keep": 30,
+    "max_days": 14,
+    "skip_asleep": true,
+    "enabled": true,
+    "since": 1793710810,
+    "next": 1797168310,
+    "last_run": 1797140810,
+    "result": "ok",
+    "detail": [],
+    "created": 1,
+    "deleted": 1,
+    "skipped": [],
+    "gone": {},
+    "count": 1,
+    "bytes": 0
+   },
+   {
+    "id": "array",
+    "label": "Array wöchentlich",
+    "targets": [
+     "btrfs:/mnt/disk1",
+     "zfs:disk2/Hoerbuecher"
+    ],
+    "recursive": false,
+    "cron": "0 5 * * 0",
+    "keep": 8,
+    "max_days": 0,
+    "skip_asleep": true,
+    "enabled": true,
+    "since": 1793710810,
+    "next": 1797168310,
+    "last_run": 1796966810,
+    "result": "ok",
+    "detail": [],
+    "created": 2,
+    "deleted": 2,
+    "skipped": [
+     "zfs:disk2/Hoerbuecher"
+    ],
+    "gone": {},
+    "count": 0,
+    "bytes": 0
+   }
+  ],
+  "runner": {
+   "script": true,
+   "frequency": "custom",
+   "custom": "*/5 * * * *",
+   "enabled": true
+  }
+ },
+ "cover": {
+  "time": 1797166810,
+  "names": [
+   "appdata",
+   "Archiv",
+   "Dokumente",
+   "domains",
+   "Familienfotos",
+   "Familienvideos",
+   "Hoerbuecher",
+   "Schule",
+   "syslog",
+   "system",
+   "UnraidSecretaryOffice"
+  ],
+  "places": {
+   "disk1": {
+    "fs": "btrfs",
+    "array": true,
+    "asleep": false,
+    "looked": 1797166810,
+    "shares": [
+     "Hoerbuecher"
+    ]
+   },
+   "disk2": {
+    "fs": "zfs",
+    "array": true,
+    "asleep": false,
+    "looked": 1797166810,
+    "shares": [
+     "Hoerbuecher",
+     "Schule"
+    ]
+   },
+   "disk3": {
+    "fs": "xfs",
+    "array": true,
+    "asleep": true,
+    "looked": 1797145210,
+    "shares": [
+     "Archiv",
+     "Dokumente"
+    ]
+   },
+   "daten": {
+    "fs": "zfs",
+    "array": false,
+    "asleep": false,
+    "looked": 1797166810,
+    "shares": [
+     "Dokumente",
+     "Familienfotos",
+     "Familienvideos",
+     "syslog"
+    ]
+   },
+   "cache": {
+    "fs": "zfs",
+    "array": false,
+    "asleep": false,
+    "looked": 1797166810,
+    "shares": [
+     "appdata",
+     "Dokumente",
+     "domains",
+     "Familienfotos",
+     "system"
+    ]
+   }
+  },
+  "shares": [
+   {
+    "name": "appdata",
+    "state": "yes",
+    "gap": null,
+    "use": "only",
+    "pool": "cache",
+    "pool2": "",
+    "places": [
+     {
+      "kind": "dataset",
+      "ds": "cache/appdata",
+      "inside": 3,
+      "newest": 1797136810,
+      "state": "yes",
+      "plans": [
+       "app"
+      ],
+      "place": "cache",
+      "fs": "zfs"
+     }
+    ]
+   },
+   {
+    "name": "Archiv",
+    "state": "nofs",
+    "gap": null,
+    "use": "no",
+    "pool": "",
+    "pool2": "",
+    "places": [
+     {
+      "state": "nofs",
+      "place": "disk3",
+      "fs": "xfs",
+      "kind": "disk",
+      "plans": [],
+      "newest": null,
+      "asleep": true,
+      "looked": 1797145210
+     }
+    ]
+   },
+   {
+    "name": "Dokumente",
+    "state": "part",
+    "gap": null,
+    "use": "prefer",
+    "pool": "cache",
+    "pool2": "daten",
+    "places": [
+     {
+      "state": "nofs",
+      "place": "disk3",
+      "fs": "xfs",
+      "kind": "disk",
+      "plans": [],
+      "newest": null,
+      "asleep": true,
+      "looked": 1797145210
+     },
+     {
+      "kind": "dataset",
+      "ds": "daten/Dokumente",
+      "inside": 0,
+      "newest": 1797164710,
+      "state": "yes",
+      "plans": [
+       "dok"
+      ],
+      "place": "daten",
+      "fs": "zfs"
+     },
+     {
+      "kind": "dataset",
+      "ds": "cache/Dokumente",
+      "inside": 0,
+      "newest": 1797164710,
+      "state": "yes",
+      "plans": [
+       "dok"
+      ],
+      "place": "cache",
+      "fs": "zfs"
+     }
+    ]
+   },
+   {
+    "name": "domains",
+    "state": "part",
+    "gap": "part",
+    "use": "only",
+    "pool": "cache",
+    "pool2": "",
+    "places": [
+     {
+      "kind": "dataset",
+      "ds": "cache/domains",
+      "inside": 2,
+      "newest": 1797138810,
+      "state": "part",
+      "plans": [
+       "vms"
+      ],
+      "without": [
+       "Windows-Spiele",
+       "HomeAssistant"
+      ],
+      "without_n": 2,
+      "place": "cache",
+      "fs": "zfs"
+     }
+    ]
+   },
+   {
+    "name": "Familienfotos",
+    "state": "part",
+    "gap": "part",
+    "use": "yes",
+    "pool": "cache",
+    "pool2": "daten",
+    "places": [
+     {
+      "kind": "dataset",
+      "ds": "daten/Familienfotos",
+      "inside": 0,
+      "newest": 1797140810,
+      "state": "yes",
+      "plans": [
+       "fotos"
+      ],
+      "place": "daten",
+      "fs": "zfs"
+     },
+     {
+      "kind": "folder",
+      "ds": "cache",
+      "state": "plain",
+      "plans": [],
+      "newest": null,
+      "place": "cache",
+      "fs": "zfs",
+      "way": "mover"
+     }
+    ]
+   },
+   {
+    "name": "Familienvideos",
+    "state": "no",
+    "gap": null,
+    "use": "yes",
+    "pool": "daten",
+    "pool2": "",
+    "places": [
+     {
+      "kind": "dataset",
+      "ds": "daten/Familienvideos",
+      "inside": 0,
+      "newest": null,
+      "state": "no",
+      "place": "daten",
+      "fs": "zfs",
+      "plans": []
+     }
+    ]
+   },
+   {
+    "name": "Hoerbuecher",
+    "state": "part",
+    "gap": "wait",
+    "use": "no",
+    "pool": "",
+    "pool2": "",
+    "places": [
+     {
+      "ds": "/mnt/disk1",
+      "plans": [
+       "array"
+      ],
+      "newest": null,
+      "state": "wait",
+      "place": "disk1",
+      "fs": "btrfs",
+      "kind": "disk"
+     },
+     {
+      "kind": "dataset",
+      "ds": "disk2/Hoerbuecher",
+      "inside": 0,
+      "newest": null,
+      "state": "wait",
+      "plans": [
+       "array"
+      ],
+      "place": "disk2",
+      "fs": "zfs"
+     }
+    ]
+   },
+   {
+    "name": "Schule",
+    "state": "no",
+    "gap": null,
+    "use": "no",
+    "pool": "",
+    "pool2": "",
+    "places": [
+     {
+      "kind": "folder",
+      "ds": "disk2",
+      "state": "plain",
+      "plans": [],
+      "newest": null,
+      "place": "disk2",
+      "fs": "zfs",
+      "way": "mover"
+     }
+    ]
+   },
+   {
+    "name": "syslog",
+    "state": "no",
+    "gap": null,
+    "use": "only",
+    "pool": "daten",
+    "pool2": "",
+    "places": [
+     {
+      "kind": "dataset",
+      "ds": "daten/syslog",
+      "inside": 0,
+      "newest": null,
+      "state": "no",
+      "place": "daten",
+      "fs": "zfs",
+      "plans": []
+     }
+    ]
+   },
+   {
+    "name": "system",
+    "state": "no",
+    "gap": null,
+    "use": "only",
+    "pool": "cache",
+    "pool2": "",
+    "places": [
+     {
+      "kind": "dataset",
+      "ds": "cache/system",
+      "inside": 0,
+      "newest": null,
+      "state": "no",
+      "place": "cache",
+      "fs": "zfs",
+      "plans": []
+     }
+    ]
+   }
+  ],
+  "plain": {
+   "cache": [
+    "Familienfotos"
+   ],
+   "disk2": [
+    "Schule"
+   ]
+  },
+  "n": 1,
+  "far": 1,
+  "of": 10,
+  "newest": 1797164710
+ }
+}

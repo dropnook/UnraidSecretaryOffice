@@ -720,7 +720,7 @@ function testSnapshotBulkJob(): void
     $desk = (string) file_get_contents(OFFICE_DIR . '/agent/desks/snapshot.php');
     check('bulk: «Stop» is the desk\'s action, and the page\'s button', str_contains($desk, "'bulk_stop'   => fn (array \$r) => snapshotBulkStop(),")
         && str_contains((string) file_get_contents(OFFICE_WEB . '/desks/snapshot/desk.js'), '`${ID}.bulk_stop`'));
-    check('bulk: the actions and the job are the desk\'s', str_contains($desk, "'bulk_delete' => fn (array \$r) => snapshotBulkStart(snapshotIdList(\$r, 'ids'), boolField(\$r, 'wake')),")
+    check('bulk: the actions and the job are the desk\'s', str_contains($desk, "'bulk_delete' => fn (array \$r) => snapshotBulkStart(snapshotIdList(\$r, 'ids'), boolField(\$r, 'wake'), snapshotSeen(\$r)),")
         && str_contains($desk, "'jobs'    => ['snapshot-bulk' => fn (array \$args) => snapshotBulkJob()],"));
     $lanes = (string) file_get_contents(OFFICE_DIR . '/agent/desks/snapshot-lanes.php');
     check('bulk: started through atd (it outlives the agent), never as the agent\'s child', str_contains($lanes, "hostLaunch('snapshot-bulk', [PHP_BINARY, OFFICE_DIR . '/agent/agent.php', 'job', 'snapshot-bulk'])"));

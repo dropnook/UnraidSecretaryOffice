@@ -38,7 +38,6 @@
   "common.copy_failed": "Kopieren ging nicht",
   "common.copy": "Kopieren",
   "common.copy_path": "Pfad kopieren",
-  "common.properties": "Eigenschaften",
   "common.filter": "Filtern…",
   "common.filter_hits": {"one": "{n} von {total} passt", "other": "{n} von {total} passen"},
   "common.filter_only": "Die Liste zeigt nur:",

@@ -125,6 +125,7 @@ The sources: its package, the local snapshots, the offsite copy (Kopia), a partn
 - **A share** no app uses comes back whole (what is there goes aside first) or folder by folder.
 - **Single files and folders:** *Files in it…* browses a local snapshot, a Kopia snapshot or a partner's copy.
   What you pick comes back next to what is there, swapped in, or into a restore folder.
+  Ms. Snapshotini's page leads to it too, from any ZFS snapshot of a share, however old.
 - **From a partner:** a row pulls the copy that holds it. A pulled whole share can be *swapped in* as the share.
 - **All VM definitions:** *Everything back into libvirt.img*, once the VM service is off. The old image stays aside.
 
@@ -357,6 +358,8 @@ Every ZFS, btrfs and VM snapshot on the server, in one place.
   the background — you may close the page. Mr. Backupsy's go one at a time, never his newest and never while a backup
   runs; she doesn't rename or hold them. Other tools' (Sanoid, Syncoid …) and unknown ones go one at a time and keep
   their names.
+- Click a snapshot to unfold it: whose it is, when its schedule removes it, what it contains — and which datasets or
+  subvolumes inside aren't in it — with room for a note of your own.
 - Before a ZFS rename she unmounts its snapshot mounts. If something still holds one, she says what and leaves the
   name as it is (on Unraid 7.4 a rename then could stop the server).
 - Schedules with a simple retention that only ever clears away her own snapshots.

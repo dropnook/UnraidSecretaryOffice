@@ -5,11 +5,6 @@
 .sp-when{display:flex; flex-wrap:wrap; gap:0 16px}
 .sp-when > .field{flex:1 1 180px; min-width:0}
 .sp-plans-empty{margin:0}
-/* «Why so different?» in a snapshot's properties: a chip that unfolds its explanation under it, in the dialog's flow */
-& button.chip.sp-why{font:inherit; font-size:12px; cursor:pointer; margin-top:4px}
-& button.chip.sp-why:hover, & button.chip.sp-why[aria-expanded=true]{border-color:var(--accent)}
-.dialog-body .props dd small.sp-why-text{margin-top:6px; padding:6px 9px; border-left:2px solid var(--accent); background:var(--surface2); border-radius:0 4px 4px 0; color:var(--ink2); white-space:pre-line; overflow-wrap:normal; word-break:normal}
-.dialog-body .props dd small.sp-why-text[hidden]{display:none}
 .card.asleep .card-name, .card.asleep .card-line{color:var(--muted)}   /* a ZFS pool asleep: shown as she last saw it */
 /* a pool's snapshots by where they come from (poolSplit): «All» first, a line per source under it */
 .sp-split{display:flex; flex-direction:column; gap:1px; min-width:0}
@@ -57,4 +52,24 @@
 .sp-presets > label.sp-preset input{flex:none; margin:2px 0 0; accent-color:var(--accent)}
 .sp-how ol{margin:0 0 12px; padding-left:22px}
 .sp-how li{margin:4px 0}
+.timeline{cursor:pointer}
+.timeline circle.on{stroke:var(--ink); stroke-width:2}
+/* the panel of one snapshot: in its row under the name's column, or under a group's head (the strip's mark) */
+.sp-panel{cursor:default}
+.sp-panel .kv{grid-template-columns:max-content minmax(0,1fr); margin:2px 0 0; gap:4px 14px; align-items:baseline}
+.sp-panel .kv dd{margin:0}
+.sp-panel .kv dd > [title]{white-space:nowrap}
+.sp-panel .kv dd [title]{text-decoration:underline dotted var(--line2); text-underline-offset:3px}
+.sp-without{color:var(--warn-ink)}
+.sp-note{display:flex; gap:6px; max-width:460px}
+.sp-note .input{flex:1 1 auto; min-width:0; width:auto; padding:3px 8px; font-size:12.5px}
+.sp-note .btn{flex:none}
+.sp-panel-why{margin:6px 0 0; color:var(--muted)}
+.sp-panel-acts{display:flex; flex-wrap:wrap; gap:6px; margin-top:8px}
+.sp-panel-acts .danger{margin-left:auto}
+.sp-folders{display:flex; flex-wrap:wrap; gap:6px}
+.sp-slot{border-top:1px solid var(--line); padding:8px 12px 10px; font-size:12.5px; color:var(--ink2); overflow-wrap:anywhere}
+.sp-slot[hidden]{display:none}
+.sp-panel-head{display:flex; align-items:center; gap:8px; margin-bottom:4px}
+.sp-panel-head .mono{flex:1 1 auto; min-width:0; color:var(--ink)}
 }
