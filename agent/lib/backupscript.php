@@ -267,25 +267,108 @@ function backupPlaceShare(array $settings, string $data = BACKUP_DATA_DIR): arra
  */
 function backupPlaceHere(): bool
 {
-    $mnt = getenv('OFFICE_PLACE_MNT') ?: '/mnt';
-    $asleep = sleepingDisks();
-    $unseen = false;
-    foreach (mountTable() as $m) {
-        $base = dirname($m['mount']) === $mnt ? basename($m['mount']) : '';
-        if ($base === '' || in_array($base, ['user', 'user0', 'disks', 'remotes', 'addons', 'rootshare'], true)) {
-            continue;
-        }
-        if (baseAsleep($base, $asleep)) {
-            $unseen = true;
-            continue;
-        }
-        $run = readJson("$mnt/$base/" . BACKUP_OFFICE_SHARE . '/' . BACKUP_DESK_DIR . '/server/run.json');
+    ['awake' => $awake, 'asleep' => $unseen] = backupPlaceSpots();
+    foreach ($awake as $dir) {
+        $run = readJson("$dir/server/run.json");
         if (($run['interface'] ?? null) === 1 && ($run['kind'] ?? null) === 'server' && is_string($run['engine'] ?? null)
             && is_string($run['run'] ?? null) && preg_match('/^\d{8}-\d{4}$/D', $run['run'])) {
             return true;
         }
     }
     return $unseen && in_array('packages', [readJson(deskFile('restore'))['place']['from'] ?? null, readJson(deskFile('backup'))['packages']['from'] ?? null], true);
+}
+
+/**
+ * Where an engine's packages could lie in the office's own share: the place's folder on each awake pool and disk
+ * (name => path, there or not), and the names of those asleep, which nobody looks into.
+ * $mounts: the tests' mount table.
+ *
+ * @return array{awake: array<string, string>, asleep: list<string>}
+ */
+function backupPlaceSpots(?array $mounts = null): array
+{
+    $mnt = getenv('OFFICE_PLACE_MNT') ?: '/mnt';
+    $asleep = sleepingDisks();
+    $out = ['awake' => [], 'asleep' => []];
+    foreach ($mounts ?? mountTable() as $m) {
+        $base = dirname($m['mount']) === $mnt ? basename($m['mount']) : '';
+        if ($base === '' || in_array($base, ['user', 'user0', 'disks', 'remotes', 'addons', 'rootshare'], true)) {
+            continue;
+        }
+        if (baseAsleep($base, $asleep)) {
+            $out['asleep'][] = $base;
+        } else {
+            $out['awake'][$base] = "$mnt/$base/" . BACKUP_OFFICE_SHARE . '/' . BACKUP_DESK_DIR;
+        }
+    }
+    sort($out['asleep'], SORT_NATURAL);
+    return $out;
+}
+
+/**
+ * What lies in a backup place, as a stamp: changes when a package comes, goes or is written anew, also one whose folder was
+ * there before its manifest (a copy from offsite that is still running). Only names, times and sizes; no file is read.
+ */
+function backupPackagesStamp(string $base): string
+{
+    clearstatcache();
+    $at = function (string $p): string {
+        $st = @stat($p);
+        return $st ? $st['mtime'] . ':' . $st['size'] : '-';
+    };
+    $parts = array_map(fn ($p) => $at("$base/$p"), ['', 'apps', 'vms', 'flash', 'flash/manifest.json', 'flash/flash.tar.gz', 'server', 'server/run.json', 'server/settings.ini']);
+    foreach (['apps', 'vms'] as $sub) {
+        foreach (is_dir("$base/$sub") ? (@scandir("$base/$sub") ?: []) : [] as $n) {
+            if ($n[0] !== '.') {
+                $parts[] = "$sub/$n:" . $at("$base/$sub/$n") . ':' . $at("$base/$sub/$n/manifest.json");
+            }
+        }
+    }
+    return md5(implode('|', $parts));
+}
+
+/**
+ * The stamp of the office's own share on this server's awake pools and disks, for the two desks that wait for packages
+ * while Mr. Backupsy was never set up here. A pool or disk asleep is only named, never touched.
+ */
+function backupPlaceStamp(?array $mounts = null): string
+{
+    ['awake' => $awake, 'asleep' => $asleep] = backupPlaceSpots($mounts);
+    $parts = ['asleep:' . implode(',', $asleep)];
+    foreach ($awake as $base => $dir) {
+        if (is_dir($dir)) {
+            $parts[] = "$base:" . backupPackagesStamp($dir);
+        }
+    }
+    return implode('|', $parts);
+}
+
+/** Was an engine ever set up or run here? Its settings, or a run's traces (two or three stats). */
+function backupEverSet(string $data = BACKUP_DATA_DIR): bool
+{
+    clearstatcache();
+    return is_file("$data/settings.ini") || is_file("$data/state/history.jsonl") || is_file("$data/state/last-run.json");
+}
+
+/** The non-secret facts of a Kopia repository.config, ['connected' => false] without one — the Consultant and Mr. Restori show them */
+function kopiaRepoFacts(string $file): array
+{
+    clearstatcache(true, $file);
+    if (!is_file($file)) {
+        return ['connected' => false];
+    }
+    $j = json_decode((string) @file_get_contents($file, false, null, 0, 1 << 16), true);
+    $s = is_array($j['storage']['config'] ?? null) ? $j['storage']['config'] : [];
+    $str = fn ($v) => is_string($v) && $v !== '' && strlen($v) <= 512 && !preg_match('/[\x00-\x1f\x7f]/', $v) ? $v : null;
+    $user = $str($j['username'] ?? null);
+    $host = $str($j['hostname'] ?? null);
+    return ['connected' => true, 'type' => $str($j['storage']['type'] ?? null)] + array_filter([
+        'bucket' => $str($s['bucket'] ?? null), 'endpoint' => $str($s['endpoint'] ?? null), 'region' => $str($s['region'] ?? null),
+        'prefix' => $str($s['prefix'] ?? null), 'path' => $str($s['path'] ?? null),
+        'client' => $user !== null && $host !== null ? "$user@$host" : null,
+        // plain HTTP to the storage (S3 «doNotUseTLS»): the KopiaUI needs its tick for it when connecting again
+        'http' => ($s['doNotUseTLS'] ?? null) === true ? true : null,
+    ], fn ($v) => $v !== null);
 }
 
 /** Where the backup script mounts things */

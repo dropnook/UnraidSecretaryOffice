@@ -1979,5 +1979,29 @@
    ],
    "missed": []
   }
+ },
+ "offsite": {
+  "from": "here",
+  "enabled": false,
+  "client": null,
+  "root": null,
+  "repo": null,
+  "container": null,
+  "running": false,
+  "maps": {},
+  "place": {"share": "UnraidSecretaryOffice", "dir": "backup", "how": "off", "last": null, "split": false, "parts": []},
+  "shares": [
+   {"name": "appdata", "primary": "cache", "secondary": null, "on": []},
+   {"name": "domains", "primary": "cache", "secondary": null, "on": []},
+   {"name": "Familienfilme", "primary": "big", "secondary": null, "on": []},
+   {"name": "isos", "primary": "big", "secondary": null, "on": []},
+   {"name": "media", "primary": "big", "secondary": null, "on": []},
+   {"name": "nextcloud", "primary": "cache", "secondary": "big", "on": []},
+   {"name": "photos", "primary": "big", "secondary": null, "on": []},
+   {"name": "speedtest", "primary": "cache", "secondary": null, "on": []},
+   {"name": "system", "primary": "cache", "secondary": null, "on": []},
+   {"name": "UnraidSecretaryOffice", "primary": "cache", "secondary": null, "on": []}
+  ],
+  "flash": "tar"
  }
 }

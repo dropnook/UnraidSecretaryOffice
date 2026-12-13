@@ -81,6 +81,20 @@ The steps, as Mr. Backupsy's page shows them:
 - A new app, VM or share, or a folder of none, stays local and waits in the setup, marked «new».
 - A new container keeps running during the run; a new VM is not held.
 
+**An app at «local + offsite»** gets a Kopia source of its own. Its folder in appdata goes into that source with it;
+appdata itself stays where it is, unless you choose offsite for the whole share.
+
+**On a new server with an old repository.** Until the first backup here, his setup shows on each share, app, VM and the
+flash that had a source in Kopia before what Apply does with it: «Continues the old source …», with its last copy and,
+for a share or VM, the size here — «not back yet?» when far less is here than in that copy; or «Offsite on <server> …»
+while it stays local, with *As before* to choose offsite again. Nothing goes offsite before you choose it. A source that
+goes on keeps its old copies only as long as its retention says. So *All as before* in the box above continues only what
+is surely back: its size is known here and in its last copy, and at least half of it is here. What isn't back, what waits
+for a share that isn't, and what nobody knows the size of (an app; a share on array disks until *Measure sizes*) stays out
+and is named; a row's *As before* asks first when it would take such a share along, and *Apply the settings?* names in
+red what goes on although less is here. The apps installed here again have a button of their own, *These apps as before*:
+nobody can measure their data, so that click is your yes for them.
+
 **Stopping.** *Stop the run* ends a run cleanly. Its card says what it still waits for.
 Stopping the array ends it cleanly too. What it stopped comes back right after the array starts.
 
@@ -157,28 +171,57 @@ The drill proves that what Mr. Backupsy keeps really comes back.
 <a name="new-server"></a>
 ### Onto a new server
 
-When a server is gone or replaced, Mr. Restori's *Onto a new server* lists the steps. Read them while you still can:
+When a server is gone or replaced, Mr. Restori's *Onto a new server* is the whole way.
+**Print it on the old server while it still runs:** it has your own values in every command. Passwords and keys aren't
+on it, they belong in your password manager. This is the same way with example values:
 
 1. **Unraid and the licence** — Unraid's own job. From the flash archive take only single pieces
    (a plugin's settings, the go file, User Scripts), never super.dat, the licence key or network.cfg blindly.
-2. **Create the shares under the same names first** (*Shares → Add Share*). The office never makes a share.
-   Their old settings are in the backup place (`server/shares/`).
-3. **Get the backup place back.** Its packages hold the templates, dumps, VM configurations and the flash archive.
-   - From a partner: install the office, the Team Lead's *Start from a partner's copy…*, the partner answers with a
-     restore ticket. Mr. Restori pulls the backup place first.
-   - From offsite: install Kopia with the same *Container Path*, connect it to the same repository (its password from
-     your password manager), restore the backup place's share, then install the office. Mr. Restori finds the packages
-     in the share `UnraidSecretaryOffice` (folder `backup`) without any setup. In another share he finds them only once
-     Mr. Backupsy is set up with that share as his backup place.
-4. **Then the normal way.** Everything else comes back through Mr. Restori's rows. As long as Mr. Backupsy isn't set up
-   here, data from offsite comes back in Kopia itself. His first backup here moves the packages it finds aside, whole,
-   into a folder `found-<day>` in the backup place — nothing of them is overwritten or deleted. One exception: if his
-   data folder came back with appdata and the old server never ran version 1.99.8, those packages count as this
-   server's own, and his first run replaces the ones of the same apps and VMs — bring back what you need before you set
-   him up. From there Mr. Restori
-   offers their apps and VMs; the old flash archive, the VMs' configuration (`server/libvirt.tar.gz`) and the list of
-   shares lie there without being offered: take what you need of them before, or from that folder.
-5. **What does not come back:** a share or VM with only local snapshots comes back empty. The section names them.
+2. **Docker and the first shares.** Create `UnraidSecretaryOffice`, `appdata` and, if you had VMs, `domains` under *Shares →
+   Add Share*, spelled exactly like this. Then switch Docker on.
+3. **Get the backup place back.** It holds your apps' templates and database dumps, your VMs' definitions and your shares'
+   settings. From a partner office you install the office first, then at the Team Lead's *Start from a partner's copy…*.
+   From Kopia you fetch it before you install the office:
+   - **a) Install Kopia:** *Apps* → «kopia» by imagegenius. Leave the name `kopia`, *Remove* «Path: /source», give it
+     a PASSWORD of your own. Under *Show more settings* set PUID and PGID to 0.
+   - **b) A path for each share:** *Container Path* `/restore/appdata`, *Host Path* `/mnt/user/appdata`, *Access Mode*
+     *Read/Write*, and the same for the other shares. Don't take `/mnt/user` as a whole. Is your repository in a folder
+     and not with a storage provider? Then Kopia needs a path to that folder too.
+   - **c) Connect to the old repository** in the KopiaUI. Its user name is `kopia`, the password is your PASSWORD. Choose
+     the same storage, enter its keys and the repository password. Does it offer «Create New Repository»?
+     Then don't go on: Kopia found no repository there.
+   - **d) Find the source** in Unraid's terminal. Look for the line that ends in `/UnraidSecretaryOffice`, for example
+     `root@kopia:/uso/UnraidSecretaryOffice`:
+
+     ```
+     docker exec kopia kopia snapshot list --all --max-results 1
+     ```
+
+     No copy under a line? Then the last one broke off. The commands take the last whole one.
+   - **e) Fetch the backup place,** with what your line says before `/UnraidSecretaryOffice`. The command overwrites
+     nothing and deletes nothing:
+
+     ```
+     docker exec kopia kopia snapshot restore --mode=local --no-overwrite-directories --no-overwrite-files --no-overwrite-symlinks "$(docker exec kopia kopia snapshot list --json 'root@kopia:/uso/UnraidSecretaryOffice' | jq -r 'map(select(.incomplete | not))[-1].id')"'/backup' '/restore/UnraidSecretaryOffice/backup'
+     ```
+
+     Was the backup place in another share? Then write `/<share>` instead of the first `/UnraidSecretaryOffice`, and
+     `/unraid-backup` instead of the first `/backup`. The last part stays.
+4. **Install the office** and hire Mr. Restori. He looks for the packages himself. Mr. Backupsy comes only in step 6.
+5. **Bring everything else back.** First the other shares. Then the apps, for each one first the data folder, then the
+   template, then the first start. Then the VMs, first the disks, then the definition. Mr. Restori's rows have the commands.
+   Never bring `appdata` back as a whole: the new folders of Kopia and the office are in there too.
+6. **Only now the backup.** Give Kopia its old path to read from again, with the same *Container Path* as before
+   (`/uso` ← `/mnt/addons/UnraidSecretaryOffice/snapshots`, *Read Only - Slave*). Is something you still need not back
+   yet? Bring it back first. Then Mr. Backupsy → *Set up…* ([his setup on a new server](#the-scheduled-backup)). His
+   first backup here moves the packages it finds aside, whole, into a folder
+   `found-<day>` in the backup place — nothing of them is overwritten or deleted. From there Mr. Restori offers their
+   apps and VMs; the old flash archive, the VMs' configuration (`server/libvirt.tar.gz`) and the list of shares lie there
+   without being offered: take what you need of them before, or from that folder. One exception: if his data folder came
+   back with appdata and the old server never ran version 1.99.8, those packages count as this server's own, and his
+   first run replaces the ones of the same apps and VMs.
+7. **What does not come back:** a share or VM with only local snapshots comes back empty. The section names them.
+   ACLs and extended attributes aren't in Kopia. Did you set some yourself? Then set them again.
 
 ## Partner offices
 

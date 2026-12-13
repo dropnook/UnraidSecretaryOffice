@@ -42,10 +42,12 @@ const BACKUP_MODES       = ['backup' => [], 'nokopia' => ['--no-kopia'], 'dryrun
 const BACKUP_LOG_NAME    = '/^(?:(run|check|dryrun|setup)-(\d{8})-(\d{4}|\d{6})\.log|unmount\.log)$/';    // engine 2.45: tours, dry runs, setups by the second
 const BACKUP_LOG_BYTES   = 512 * 1024;
 const BACKUP_HISTORY     = 60;           // runs shown
+const BACKUP_HISTORY_KEPT = 200;        // lines history.jsonl keeps (the engine's UB_HISTORY_MAX): with fewer, it holds the first run
 const BACKUP_UPLOAD_LOOK = 180;          // a first upload's rate: from looks at least this far apart (seconds) …
 const BACKUP_UPLOAD_KEEP = 900;          // … within the last 15 minutes; before that, the average since it started
 const BACKUP_OFFICE_SHARE = 'UnraidSecretaryOffice';     // the office's own share - the backup place he offers to create (the engine's UB_OFFICE_SHARE)
 const BACKUP_ASLEEP_NIGHTS = 7;          // engine 2.28: a share left out asleep so many nights in a row - the engine warned (UB_ASLEEP_NIGHTS)
+const BACKUP_FIRST_EVERY  = 3.0;         // s: … looks for packages while he was never set up here (backupFirstTick())
 const BACKUP_SHARES_EVERY = 1.0;         // s: how often the tick compares the share files' stamp (officeSharesStamp(), lib/house.php)
 
 $GLOBALS['backup'] = null;
@@ -123,6 +125,7 @@ desk('backup', [
         backupLockTick();             // engine 2.56: Object Lock and Kopia's maintenance, asked a few times a day
         backupWatchTick();            // engine 2.68: the Kopia server's log - does the offsite storage still take writes?
         backupSharesTick();           // a share made, changed or removed in Unraid: his state looked at again at once
+        backupFirstTick();            // never set up here: packages that come (fetched from offsite) are on his page at once
         backupPartsTick();            // engine 2.87: a part that was missing is back - the page says so without a run
         backupSilentTick();           // a run gone silent: the page's sentence, a hint, one warning
     },
@@ -229,6 +232,20 @@ function backupMetrics(?string $state = null): array
             [[['mode' => $word($skipped['mode'] ?? null), 'reason' => $word($skipped['reason'] ?? null)], $skipped['time']]]);
     }
     return $out;
+}
+
+/**
+ * The ⟦Container Path⟧ the check's «how» proposes for the snapshots (2026-12-12, the tester of 1.99.8: «e.g. /uso» on a new
+ * server whose repository's sources were made under another path - every source would start anew): the mapping's there (only
+ * its access mode is wrong), else the one the repository's sources of this identity were made under (the setup's plan,
+ * engine 2.87.4 `kopia.old_root`), else /uso
+ *
+ * @param array<mixed>|null $mapping
+ */
+function backupKopiaContainerPath(?array $mapping, string $data): string
+{
+    $ok = fn ($p) => is_string($p) && preg_match('#^/[^\x00-\x1f\x7f]{1,200}$#D', $p) ? (rtrim($p, '/') ?: '/') : null;
+    return $ok($mapping['Destination'] ?? null) ?? $ok(readJson("$data/state/setup-plan.json")['kopia']['old_root'] ?? null) ?? '/uso';
 }
 
 /** The end of the newest real backup run in history.jsonl that went well (ok or with warnings), 0 when there is none */
@@ -407,6 +424,8 @@ function backupScan(): array
 
     $logs = backupLogs();
     $history = backupHistory($logs, $running ? ($status['run'] ?? null) : null, $skips);
+    $firstAll = true;
+    $firstRun = backupFirstRun("$data/state/history.jsonl", $firstAll);
 
     $state += [
         'version'    => $about['version'] ?? null,
@@ -427,6 +446,8 @@ function backupScan(): array
         // a run the array stop ended leaves what it stopped noted for the next run (engine 2.24)
         'left'       => !$running && ($status['result'] ?? '') === 'aborted' && ($status['message'] ?? '') === 'array_stopping' ? backupPaused($data) : null,
         'history'    => $history,
+        'first_run'  => $firstRun,
+        'first_run_all' => $firstAll,
         'skips'      => $skips,
         // a backup waits for a live fetch of Jack Streamer (jack-live.php: the backup's hold is held only while it waits)
         'live_wait'  => function_exists('jackLiveHolds') && jackLiveHolds('backup'),
@@ -507,6 +528,35 @@ function backupSharesTick(?float $now = null, ?array $h = null): ?array
         return null;
     }
     logLine('Backup: the shares changed in Unraid - his look taken anew');
+    return ($h['scan'] ?? 'backupScan')();
+}
+
+/**
+ * Never set up here and packages come into the office's share (a new server, fetched back from offsite): his page says
+ * «bring back first» before anybody starts the setup. Only while his last look says «not set up» and no engine ran here;
+ * after that one array read per round. Awake disks only (backupPlaceStamp()). $now, $h (data, stamp, hired, state_file,
+ * scan) for the tests; the new state or null.
+ */
+function backupFirstTick(?float $now = null, ?array $h = null): ?array
+{
+    static $last = 0.0;
+    if (($GLOBALS['backup']['settings_found'] ?? null) !== false) {
+        return null;
+    }
+    $now ??= hrtime(true) / 1e9;
+    if ($h === null && $now - $last < BACKUP_FIRST_EVERY) {
+        return null;
+    }
+    $last = $now;
+    $hired = $h['hired'] ?? fn (): bool => in_array('backup', staffHired($GLOBALS['agentStaffFile'] ?? null), true);
+    if (backupEverSet($h['data'] ?? BACKUP_DATA_DIR) || !$hired() || !is_file($h['state_file'] ?? deskFile('backup'))) {
+        return null;
+    }
+    $GLOBALS['backupFirstMemo'] ??= [];
+    if (!officeSharesDue($GLOBALS['backupFirstMemo'], ($h['stamp'] ?? 'backupPlaceStamp')(), $now)) {
+        return null;
+    }
+    logLine('Backup: never set up here, and the packages in the office\'s share changed - his look taken anew');
     return ($h['scan'] ?? 'backupScan')();
 }
 
@@ -1325,6 +1375,37 @@ function backupKopiaLastWord(string $file): ?string
  * older versions (or before 2.5) read from their logs. Runs skipped because
  * the lock was busy (engine 2.20) are no runs: they go to $skips (newest first).
  */
+/**
+ * When the oldest backup run history.jsonl knows started (a skipped attempt is no run): older Kopia copies than that may be
+ * another server's, e.g. the old one's before a move (the delete dialog of old sources says so, desk.js orphansPick()).
+ * $all: the history still has every line (fewer than the engine's UB_HISTORY_MAX = 200), so that run is this server's first;
+ * else it is only the oldest one kept. Null: no run of this server yet (between the first Apply and the end of the first run)
+ * — every copy is then older (the second review, N2: the dialog lost its warning exactly then). The whole history is read only
+ * when the file changed (a run adds a line): he looks often, a run ends once a night.
+ */
+function backupFirstRun(string $file, bool &$all = false): ?int
+{
+    static $memo = [];
+    clearstatcache(true, $file);
+    $st = @stat($file);
+    $is = $st ? "$file:{$st['mtime']}:{$st['size']}:{$st['ino']}" : '-';
+    if (($memo['is'] ?? null) === $is) {
+        $all = $memo['all'];
+        return $memo['first'];
+    }
+    $lines = @file($file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [];
+    $all = count($lines) < BACKUP_HISTORY_KEPT;
+    $first = null;
+    foreach ($lines as $line) {
+        $j = json_decode($line, true);
+        if (is_array($j) && ($j['result'] ?? '') !== 'skipped' && !empty($j['run']) && (int) ($j['started'] ?? 0) > 0) {
+            $first = min($first ?? PHP_INT_MAX, (int) $j['started']);
+        }
+    }
+    $memo = ['is' => $is, 'all' => $all, 'first' => $first];
+    return $first;
+}
+
 function backupHistory(array $logs, ?string $runningRun, ?array &$skips = null, ?string $file = null): array
 {
     $file ??= BACKUP_DATA_DIR . '/state/history.jsonl';
@@ -2311,7 +2392,8 @@ function backupPackages(array $settings, ?string $data = null): array
     if (backupPlaceAsleep($settings, $share)) {
         return ['asleep' => true, 'from' => $from] + ($GLOBALS['backup']['packages'] ?? $empty);
     }
-    $stamp = implode(':', array_map(fn ($p) => (int) @filemtime("$base/$p"), ['', 'apps', 'vms', 'flash', 'server', 'server/run.json']));
+    $stamp = $from === 'packages' ? backupPackagesStamp($base)
+        : implode(':', array_map(fn ($p) => (int) @filemtime("$base/$p"), ['', 'apps', 'vms', 'flash', 'server', 'server/run.json']));
     if (($cache[$base][0] ?? null) !== $stamp) {
         $cache = [$base => [$stamp, backupPackagesRead($base)]];
     }
@@ -2333,7 +2415,9 @@ function backupPackagesRead(string $base): array
             'run' => $last ?: null, 'time' => $last ? $time($last) : null, 'result' => $server['result'] ?? null,
             'apps' => [], 'vms' => [], 'flash' => null, 'server' => null, 'old_runs' => 0,
             // 1.99.8 (F1): what the engine's first run here found and moved aside whole (found-<day>/) - Mr. Restori offers it
-            'found_aside' => array_map(fn ($n) => "$base/$n", backupFoundSets($base))];
+            'found_aside' => array_map(fn ($n) => "$base/$n", backupFoundSets($base)),
+            // the server that wrote them (run.json's host): on a new server the setup names it beside its old sources
+            'host' => is_string($server['host'] ?? null) && preg_match('/^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/D', $server['host']) ? $server['host'] : null];
     // stale: written by a run before the last one that wrote packages
     $stale = fn (string $run) => $last !== '' && $run !== '' && strcmp($run, $last) < 0;
     foreach (['apps', 'vms'] as $sub) {
@@ -3084,7 +3168,11 @@ function backupChecks(): array
     }
 
     // its way is his «Set up…» (B42: the setup's script named on the Team Lead's page was a script name there)
-    $out[] = finding('setup', 'required', is_file("$data/settings.ini"), [], '#/backup/setup');
+    if (!is_file("$data/settings.ini") && backupPlaceShare([], $data)['from'] === 'packages') {
+        $out[] = finding('setup_after', 'required', false, [], '#/restore');       // an earlier backup's packages lie here: back first
+    } else {
+        $out[] = finding('setup', 'required', is_file("$data/settings.ini"), [], '#/backup/setup');
+    }
     // the engine (2.49) refuses a folder or settings.ini that isn't root's alone (ub_data_trusted) - said here, the command shown
     // no folder yet (nothing set up): nothing to trust or distrust, no «couldn't check» with an empty path (7.4 test 2026-10-16)
     $trust = backupEngineTrust($data);
@@ -3139,7 +3227,7 @@ function backupChecks(): array
                 }
             }
             $ok = $mapping && empty($mapping['RW']) && in_array($mapping['Propagation'] ?? '', ['slave', 'rslave'], true);
-            $out[] = finding('kopia_mapping', $level, $ok, ['name' => $name, 'path' => $root,
+            $out[] = finding('kopia_mapping', $level, $ok, ['name' => $name, 'path' => $root, 'container' => backupKopiaContainerPath($mapping, $data),
                 'now' => $mapping ? (($mapping['RW'] ? 'rw' : 'ro') . ',' . ($mapping['Propagation'] ?: 'private')) : '–'], 'docker');
             $auto = backupKopiaAutostart($summary, $name, $inspect);
             if ($auto !== null) {

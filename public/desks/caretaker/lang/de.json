@@ -606,6 +606,7 @@
   "partner.self_silent": "Mit sich selbst verbunden, aber die Tür antwortet nicht: {why}",
   "partner.t_start": "Von der Kopie eines Partners starten…",
   "partner.t_start_title": "Ein neuer Server: die Kopien eines verlorenen Servers von seinem Partner-Sekretariat holen",
+  "partner.kopia_way": "Dein alter Server ist weg und seine Backups liegen in Kopia? Herr Restori zeigt den Weg: «Auf einen neuen Server» →",
   "partner.t_start_text": "Neuer Server, der alte ist weg? Sein Partner hat die Kopien noch. Ich mache einen Block; füge ihn beim Partner ein, auf der Karte des alten Servers unter «Kopien … an einen neuen Server übergeben…».",
   "partner.t_start_after": "Im Block reist kein Geheimnis — nur der öffentliche Schlüssel dieses Servers. Der Partner antwortet mit einem Ticket (7 Tage gültig) und einem Sicherheitscode.",
   "partner.t_block_n_title": "Deine Anfrage für ein Ticket",

@@ -741,6 +741,30 @@
 .reclaim b{font-size:21px; font-weight:650; color:var(--ink); font-variant-numeric:tabular-nums}
 & pre.code{margin:0; max-height:60vh; overflow:auto; background:var(--surface2); border:1px solid var(--line); border-radius:4px; padding:10px 12px; font:12px/1.55 var(--mono); color:var(--ink); white-space:pre-wrap; word-break:break-word}
 
+/* ---------------------------------------------------------------- out of Kopia by hand (core.js Office.kopiaBack), printing */
+.kback-part{margin:12px 0}
+.kback-title{font-size:13px; font-weight:650; color:var(--ink)}
+.kback-part p{margin:6px 0; overflow-wrap:anywhere}
+.kback-code{display:flex; gap:8px; align-items:flex-start; margin:6px 0}
+.kback-code pre{flex:1; min-width:0}
+.kback-list{margin:6px 0; padding-left:20px; font-size:13px; color:var(--ink2); overflow-wrap:anywhere}
+.kback-list li{margin:3px 0}
+.kback-table{border-collapse:collapse; margin:6px 0; font-size:12.5px}
+.kback-table th, .kback-table td{padding:4px 14px 4px 0; border-bottom:1px solid var(--line); text-align:left; vertical-align:top; overflow-wrap:anywhere}
+.kback-table th{font-weight:600; color:var(--muted)}
+.kback-table td{font-family:var(--mono); color:var(--ink)}
+.kback-trouble summary{cursor:pointer; font-size:13px; font-weight:600; color:var(--accent)}
+@media (max-width:767px){
+  .kback-code{flex-direction:column; align-items:stretch}
+}
+/* a guide is printed while the old server still runs: no command cut off, the folds open (core.js, beforeprint) */
+@media print{
+  & pre.code{max-height:none; overflow:visible; white-space:pre-wrap; overflow-wrap:anywhere; break-inside:avoid}
+  .kback-code .btn, .toasts, .selbar{display:none}
+  .kback-title{break-after:avoid}
+  .kback-table tr, .kback-list li{break-inside:avoid}
+}
+
 /* ---------------------------------------------------------------- toasts */
 .toasts{position:fixed; left:50%; transform:translateX(-50%); bottom:calc(20px + var(--under)); z-index:10040; display:flex; flex-direction:column; gap:8px; align-items:center; pointer-events:none; width:min(520px, calc(100% - 32px)); transition:bottom .18s}
 &.with-selbar .toasts{bottom:calc(96px + var(--under) + env(safe-area-inset-bottom))}

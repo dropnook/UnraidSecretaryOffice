@@ -65,7 +65,15 @@ const RS_OWN_LEFTOVER = '/\.(restored|aside|putback)-\d{8}-\d{6}$/D';   // what 
 const RS_NAME_MAX     = 255;         // bytes a file's name may have (NAME_MAX): what he leaves beside is cut to it (rsBeside())
 const RS_WAKE_TIMEOUT = 90;          // seconds a sleeping disk gets to spin up when «wake» is ticked
 const RS_STALE_EVERY = 60;            // s: how often his tick looks whether a job went silent (rsStaleTell())
+const RS_FIRST_EVERY  = 3.0;         // s: while Mr. Backupsy was never set up here, how often his tick looks for packages (hired) …
+const RS_FIRST_SLOW   = 60.0;        // s: … and not hired (the Team Lead's sentence about him)
+const RS_FIRST_PAUSE  = 10.0;        // s: between two looks of that tick (a long copy from offsite changes the place all the time)
+const RS_SERVICES_PAUSE = 60.0;      // s: … once he is set up: between two looks for that, and how long a container must be there or gone to count
+const RS_SERVICES_HELD  = 30.0;      // s: … how often a look that waits for the engine's lock or a sleeping disk asks again
+const RS_DOCKER_DIR   = '/var/lib/docker/containers';        // a folder per container: its time changes when one comes or goes
+const RS_LIBVIRT_SOCK = '/var/run/libvirt/libvirt-sock';     // there while the VM service runs (RAM)
 const RS_SHARES_EVERY = 1.0;         // s: how often his tick compares the share files' stamp (officeSharesStamp(), lib/house.php)
+const RS_RUN_EVERY    = 30.0;        // s: how often his tick looks whether a backup run ended or the setup was applied (rsRunTick())
 
 define('RS_DATA', DATA_DIR . '/restore');
 define('RS_JOB_FILE', DATA_DIR . '/restore-job.json');       // the running (or last) restore, polled by the page (api part "job")
@@ -81,6 +89,7 @@ require_once __DIR__ . '/restore-dataset.php';      // «Make it a dataset of it
 require_once __DIR__ . '/restore-paths.php';        // 1.72: every share, one path out of Kopia, Kopia's packages as earlier versions
 require_once __DIR__ . '/restore-browse.php';       // files and folders at any depth of a moment, local or kept for a partner (matrix gap 4)
 require_once __DIR__ . '/restore-libvirt.php';      // all of libvirt.img back from its archive, the VM service off (matrix gap 7)
+require_once __DIR__ . '/restore-offsite.php';      // what «Onto a new server» knows of Kopia: from this server's settings or the old one's packages
 require_once __DIR__ . '/restore-mounts.php';       // a ZFS snapshot read through a mount of the office's own, never .zfs (the 7.4.0 panic)
 
 function rsSizesFile(): string
@@ -138,7 +147,10 @@ desk('restore', [
     },
     'tick'    => function (): void {
         rsSharesTick();         // a share changed in Unraid (its cfg on the flash, shares.ini): his state looked at again at once
+        rsFirstTick();          // Mr. Backupsy never set up here: packages that come are seen within seconds
+        rsServicesTick();       // … set up: the VM service or a container that came or went, seen within seconds too
         rsDockerBackTick();     // his look said Docker was silent and it answers again: his state looked at again at once
+        rsRunTick();            // a backup run ended or the setup was applied: his page looks anew when it is opened
         rsDuTick();
         drillTick();
         rspTick();
@@ -345,7 +357,7 @@ function rsKeptLook(string $live, string $base, array $ctx): ?array
  */
 function rsShareSettings(array $cfg, array $ctx): array
 {
-    $word = fn (string $k, string $re = '/^[\w.-]{1,64}$/D'): string => preg_match($re, (string) ($cfg[$k] ?? '')) ? (string) $cfg[$k] : '';
+    $word = fn (string $k, string $re = '/^[\w.-]{1,64}$/D'): string => preg_match($re, (string) ($cfg[$k] ?? '')) ? (string) ($cfg[$k] ?? '') : '';
     $p1 = $word('shareCachePool') ?: 'cache';
     $p2 = $word('shareCachePool2') ?: 'array';
     [$primary, $secondary, $mover] = match ($word('shareUseCache')) {
@@ -377,7 +389,7 @@ function rsShareSettings(array $cfg, array $ctx): array
 function rsShareOld(string $share, array $ctx): ?array
 {
     $dir = $ctx['old_shares'] ?? null;
-    if (!is_string($dir) || !preg_match('/^[\w .-]+$/D', $share)) {
+    if (!is_string($dir) || !preg_match(RS_SHARE_NAME, $share)) {
         return null;
     }
     $file = "$dir/$share.cfg";
@@ -578,6 +590,23 @@ function rsSharePath(string $path, array $ctx): ?array
         return null;
     }
     return [$m[2], $rel, in_array($m[1], ['user', 'user0'], true) ? null : $m[1]];
+}
+
+/**
+ * As rsSharePath(), for a path out of another server's package ($ctx old_bases): a pool that server had and this one
+ * doesn't is a pool all the same - without it an app bound to /mnt/<pool>/appdata/<app> would seem to keep no data. The
+ * fourth value names that pool. Only to say where the data belongs, never to write there.
+ *
+ * @return array{0: string, 1: string, 2: ?string, 3?: string}|null
+ */
+function rsOldSharePath(string $path, array $ctx): ?array
+{
+    $sp = rsSharePath($path, $ctx);
+    if ($sp || empty($ctx['old_bases']) || !preg_match('#^/mnt/([A-Za-z][\w.-]{0,62})/#D', $path, $m) || in_array($m[1], RS_NOT_BASES, true)) {
+        return $sp;
+    }
+    $sp = rsSharePath($path, ['fs' => [$m[1] => '']]);
+    return $sp ? [$sp[0], $sp[1], null, $m[1]] : null;
 }
 
 /**
@@ -1192,7 +1221,7 @@ function rsKopiaLast(): array
  */
 function rsKopia(array $engine, array $settings): array
 {
-    $out = ['enabled' => $engine['kopia'], 'container' => null, 'running' => false, 'root' => null, 'restore' => null];
+    $out = ['enabled' => $engine['kopia'], 'container' => null, 'running' => false, 'root' => null, 'restore' => null, 'repo' => null];
     if (!$engine['kopia']) {
         return $out;
     }
@@ -1226,6 +1255,9 @@ function rsKopia(array $engine, array $settings): array
     foreach ((array) ($inspect['Mounts'] ?? []) as $m) {
         $src = rtrim((string) ($m['Source'] ?? ''), '/');
         $dst = rtrim((string) ($m['Destination'] ?? ''), '/');
+        if ($dst === '/config' && $out['running']) {
+            $out['repo'] = kopiaRepoFacts("$src/repository.config");        // its storage without the secrets, for the printed «Onto a new server»;
+        }                                                                   // only while it runs: then its folder is awake (it writes its log there)
         if ($src === rtrim($engine['mount_root'], '/')) {
             $out['root'] ??= $dst;
         } elseif (!empty($m['RW']) && ($m['Type'] ?? '') === 'bind' && str_starts_with($src, '/mnt/')
@@ -1339,11 +1371,13 @@ function rsVmDisksGo(array $packages, string $name, array $folders, array $rules
  * containers with the folders they bind, files, dumps with the credentials' variable names,
  * templates, compose files; per VM its XML, NVRAM, TPM state and disks. Cached by mtimes.
  */
-function rsPackages(string $base, bool $found = false): array
+function rsPackages(string $base, bool $found = false, bool $coming = false): array
 {
     static $cache = [];
     $sets = $found ? backupFoundSets($base) : [];
-    $stamp = implode(':', array_map(fn ($p) => (int) @filemtime("$base/$p"), ['', 'apps', 'vms', 'server', 'server/run.json', 'flash',
+    // $coming: packages found, never written here - a copy from offsite may still be running (backupPackagesStamp())
+    $stamp = ($coming ? backupPackagesStamp($base) . '#' : '')
+        . implode(':', array_map(fn ($p) => (int) @filemtime("$base/$p"), ['', 'apps', 'vms', 'server', 'server/run.json', 'flash',
         ...array_merge(...array_map(fn ($n) => [$n, "$n/apps", "$n/vms", "$n/server/run.json"], $sets))])) . '|' . implode(',', $sets);
     if (($cache["$base|$found"][0] ?? null) === $stamp) {
         return $cache["$base|$found"][1];
@@ -1673,33 +1707,40 @@ function rsAppFolders(array $app, array &$ctx): array
 {
     $units = [];
     $shares = [];
+    $pools = [];            // path => the old server's pools a container looks for it on, which this server doesn't have
+    $gone = function (array $on): array {
+        $g = array_values(array_filter(array_map('strval', array_keys($on))));
+        return $g ? ['old_pools' => $g] : [];
+    };
     $placeShare = rsPlaceShare($ctx['settings'])['share'];
     foreach ($app['containers'] as $c) {
         foreach ($c['binds'] as $b) {
-            $sp = rsSharePath($b['source'], $ctx);
+            $sp = rsOldSharePath($b['source'], $ctx);
             if (!$sp || $sp[0] === $placeShare || $sp[0] === BACKUP_OFFICE_SHARE) {
                 continue;                           // not in a share, or the backup place's / the office's own share
             }
             [$share, $rel] = $sp;
             if ($rel === '') {
                 $shares[$share][$c['name']] = true;
+                $pools["/mnt/user/$share"][$sp[3] ?? ''] = true;
                 continue;
             }
             $first = explode('/', $rel)[0];
             $key = "/mnt/user/$share/$first";
             $units[$key] ??= ['path' => $key, 'share' => $share, 'rel' => $first, 'containers' => []];
             $units[$key]['containers'][$c['name']] = true;
+            $pools[$key][$sp[3] ?? ''] = true;
         }
     }
     $out = [];
     foreach ($units as $u) {
-        $out[] = rsFolder($u['path'], array_keys($u['containers']), $ctx) + ['share' => $u['share'], 'whole' => false];
+        $out[] = rsFolder($u['path'], array_keys($u['containers']), $ctx) + ['share' => $u['share'], 'whole' => false] + $gone($pools[$u['path']] ?? []);
     }
     usort($out, fn ($a, $b) => strnatcasecmp($a['path'], $b['path']));
     $whole = [];
     ksort($shares, SORT_NATURAL | SORT_FLAG_CASE);
     foreach ($shares as $share => $cts) {
-        $whole[] = rsFolder("/mnt/user/$share", array_keys($cts), $ctx) + ['share' => (string) $share, 'whole' => true];
+        $whole[] = rsFolder("/mnt/user/$share", array_keys($cts), $ctx) + ['share' => (string) $share, 'whole' => true] + $gone($pools["/mnt/user/$share"] ?? []);
     }
     return [$out, $whole];
 }
@@ -1821,6 +1862,8 @@ function rsScan(): array
                        'from' => $place['from'] ?? 'settings',      // B42: not «settings» — the settings are gone, the place as the last runs had it;
                                                                     // «packages»: never set up here, found in the office's share
                        'snaps' => array_sum(array_map(fn ($p) => count($p['snaps']), $place['places']))],
+        'unseen'   => !$engine['settings'] && in_array($place['from'] ?? 'settings', ['settings', 'packages'], true)     // never set up here: the
+                      ? backupPlaceSpots()['asleep'] : [],                                                                  // disks he didn't look into
         'kopia'    => rsKopia($engine, $settings),
         'compose_root' => rsComposeRoot(),
         'templates_dir' => RS_TEMPLATES,
@@ -1829,6 +1872,7 @@ function rsScan(): array
         'pools_asleep' => $ctx['pools_asleep'], // ZFS pools asleep (never asked) => when he last looked at them (null: not since the agent started)
         'shares'   => [],
         'shares_back' => [],                   // every share that can come back (rsSharesBack) — his «Shares» tile
+        'offsite'  => null,                    // Kopia and the shares for «Onto a new server» (rsOffsite)
         'apps'     => [],
         'vms'      => [],
         'server'   => null,
@@ -1845,13 +1889,14 @@ function rsScan(): array
     ];
     if ($place['asleep']) {
         // the backup place's disk sleeps: what was read before
-        foreach (['apps', 'vms', 'server', 'flash', 'run', 'run_time', 'shares', 'shares_back'] as $k) {
+        foreach (['apps', 'vms', 'server', 'flash', 'run', 'run_time', 'shares', 'shares_back', 'offsite'] as $k) {
             $state[$k] = $old[$k] ?? $state[$k];
         }
         return rsWrite($state);
     }
-    $pk = $place['found'] ? rsPackages($place['base'], true) : null;
+    $pk = $place['found'] ? rsPackages($place['base'], true, ($place['from'] ?? '') === 'packages') : null;
     $ctx['old_shares'] = $pk['server']['shares'] ?? null;
+    $ctx['old_bases'] = ($place['from'] ?? '') === 'packages';         // another server's packages: its pools may be gone (rsOldSharePath)
     $kopiaLast = rsKopiaLast();
     $known = houseContainersKnown();          // null: Docker didn't answer — an app is «unknown», never «gone» (T12)
     $containers = $known ?? [];
@@ -1864,18 +1909,26 @@ function rsScan(): array
      * it (its folders and its package); otherwise its data goes with the shares of the folders Kopia takes
      * (a folder Kopia leaves out stays only local), and its package with the backup place's share.
      */
-    $sourcesOf = function (string $kind, string $name, string $id, array $folders, array $whole) use ($own, $kopiaShare, $kopiaLast, $place): array {
-        if ($own($kind, $name)) {
-            return [['source' => ".{$kind}s/$id", 'own' => true, 'covers' => 'all', 'last' => $kopiaLast["$kind:$name"] ?? null]];
-        }
+    $sourcesOf = function (string $kind, string $name, string $id, array $folders, array $whole) use ($own, $kopiaShare, $kopiaLast, $place, $settings): array {
         $sources = [];
+        if ($own($kind, $name)) {
+            // what its own source holds (2026-12-09, the restore tester: an app's source of its package alone was «its folders
+            // and its package»): all its folders, some (Plex: appdata/plex, not the media bind), or only the package; the
+            // folders it leaves out go by their shares
+            ['covers' => $covers, 'holds' => $holds, 'left' => $left] = rsOwnCovers($folders, (array) ($settings["$kind|$name"]['folder'] ?? []));
+            $sources[] = ['source' => ".{$kind}s/$id", 'own' => true, 'covers' => $covers, 'holds' => $holds, 'last' => $kopiaLast["$kind:$name"] ?? null];
+            if (!$left) {
+                return $sources;
+            }
+            $folders = $left;
+        }
         $data = array_merge(array_map(fn ($f) => $f['protection'] === 'offsite' ? (explode('/', $f['path'])[3] ?? '') : '', $folders), array_column($whole, 'share'));
         foreach (array_unique(array_filter($data)) as $share) {
             if ($kopiaShare($share)) {
                 $sources[] = ['source' => $share, 'own' => false, 'covers' => 'data', 'last' => $kopiaLast[$share] ?? null];
             }
         }
-        if ($place['share'] !== '' && $kopiaShare($place['share'])) {
+        if ($place['share'] !== '' && $kopiaShare($place['share']) && !$own($kind, $name)) {      // its own source has its package
             $sources[] = ['source' => $place['share'], 'own' => false, 'covers' => 'package', 'last' => $kopiaLast[$place['share']] ?? null];
         }
         return $sources;
@@ -1925,13 +1978,14 @@ function rsScan(): array
     foreach ($pk['vms'] ?? [] as $v) {
         $units = [];
         foreach ($v['disks'] as $d) {
-            $sp = rsSharePath($d['source'], $ctx);
+            $sp = rsOldSharePath($d['source'], $ctx);
             if ($sp && $sp[1] !== '') {
                 $first = explode('/', $sp[1])[0];
-                $units["/mnt/user/{$sp[0]}/$first"] = true;
+                $units["/mnt/user/{$sp[0]}/$first"][$sp[3] ?? ''] = true;
             }
         }
-        $v['folders'] = rsVmNoSnap(array_map(fn ($p) => rsFolder($p, [], $ctx) + ['share' => explode('/', $p)[3], 'whole' => false], array_keys($units)),
+        $v['folders'] = rsVmNoSnap(array_map(fn ($p) => rsFolder($p, [], $ctx) + ['share' => explode('/', $p)[3], 'whole' => false]
+                + (($g = array_values(array_filter(array_map('strval', array_keys($units[$p]))))) ? ['old_pools' => $g] : []), array_keys($units)),
             $vmSnap[$v['name']] ?? null);
         $v['needs'] = rsNeeds($v['folders'], [], $ctx);
         $v['state'] = $vmStates === null ? null : ($vmStates[$v['name']] ?? 'missing');
@@ -1955,9 +2009,42 @@ function rsScan(): array
         $state['shares'][] = ['name' => '_flash', 'mode' => 'kopia', 'last' => $kopiaLast['flash'] ?? null, 'flash' => true];
     }
     usort($state['shares'], fn ($a, $b) => strnatcasecmp($a['name'], $b['name']));
-    $state['shares_back'] = rsSharesBack($state, $ctx, $settings, $engine, $kopiaLast);
+    $state['offsite'] = rsOffsite($settings, $engine, $state['kopia'], $place, $pk, $kopiaLast, $ctx);
+    $oldSet = $state['offsite']['from'] === 'packages' ? rsOldSettings($place['base']) : [];
+    // the shares the old server had offsite are rows too, also while they aren't here yet
+    $oldShares = array_values(array_filter(array_column($state['offsite']['shares'], 'name'), fn ($n) => $oldSet && rsOffsiteParts($n, '', $oldSet, []) !== []));
+    $state['shares_back'] = rsSharesBack($state, $ctx, $settings, $engine, $kopiaLast, $oldShares);
+    if ($oldSet) {
+        $state = rsOffsiteMark($state, $oldSet, $pk);
+    }
     rsKeptWrite($ctx['zfs_kept']);          // again, with what held each folder he located (rsLocate: `held`)
     return rsWrite($state);
+}
+
+/**
+ * The folders of an app or VM that its own Kopia source doesn't hold: none of its folder lines ([app|vm] folder =
+ * <share>/<folder>) is the folder or lies above it. $folders: his ({path: /mnt/user/…}).
+ */
+function rsOwnLeftOut(array $folders, array $lines): array
+{
+    $lines = array_map(fn ($f) => '/mnt/user/' . trim((string) $f, '/'), $lines);
+    return array_values(array_filter($folders, fn ($f) => !array_filter($lines,
+        fn ($l) => rtrim((string) ($f['path'] ?? ''), '/') === $l || str_starts_with((string) ($f['path'] ?? ''), "$l/"))));
+}
+
+/**
+ * What an app's or VM's own Kopia source holds of it: `all` its folders (and its package), `some` of them (Plex: its
+ * appdata folder, not the media it binds) or only its `package` (no folder line holds one — the restore tester's
+ * source, 2026-12-09); `holds` the folders it has (<share>/<folder>), `left` those it leaves to their shares.
+ *
+ * @return array{covers: string, holds: list<string>, left: list<array>}
+ */
+function rsOwnCovers(array $folders, array $lines): array
+{
+    $left = rsOwnLeftOut($folders, $lines);
+    $held = array_values(array_filter($folders, fn ($f) => !in_array($f, $left, true)));
+    return ['covers' => !$left ? 'all' : ($held ? 'some' : 'package'), 'left' => $left,
+            'holds' => array_values(array_map(fn ($f) => (string) preg_replace('#^/mnt/user/#', '', (string) ($f['path'] ?? '')), $held))];
 }
 
 /**
@@ -2017,6 +2104,236 @@ function rsSharesTick(?float $now = null, ?array $h = null): ?array
         return null;
     }
     return ($h['scan'] ?? 'rsScan')();
+}
+
+/**
+ * A new server: Mr. Backupsy was never set up here, the packages may come at any moment (fetched from offsite by hand).
+ * Looked for on the awake disks every few seconds (backupPlaceStamp(): names and times, nothing read, no disk woken); calm
+ * for OFFICE_SHARES_CALM → his look taken anew. The same for a container that came or went and for the VM service, so a row
+ * doesn't say «gone» or «off» for minutes (the tester's finding n). Hired a moment ago: a look at once. Not hired: only the
+ * packages, once a minute. Once Mr. Backupsy is set up his state says so and this is one array read. $now, $h (data, staff,
+ * stamp, services, hired, scan) for the tests; the new state or null.
+ */
+function rsFirstTick(?float $now = null, ?array $h = null): ?array
+{
+    $s = $GLOBALS['rs']['state'] ?? null;
+    if (!is_array($s) || ($s['engine']['settings'] ?? null) !== false || !in_array($s['place']['from'] ?? null, ['settings', 'packages'], true)) {
+        return null;
+    }
+    $now ??= hrtime(true) / 1e9;
+    $GLOBALS['rs']['first'] ??= ['next' => 0.0, 'staff' => null, 'hired' => null, 'due' => []];
+    $m = &$GLOBALS['rs']['first'];
+    if ($now < $m['next']) {
+        return null;
+    }
+    $m['next'] = $now + RS_FIRST_EVERY;
+    $scan = function () use (&$m, $now, $h): array {
+        $m['next'] = $now + RS_FIRST_PAUSE;
+        return ($h['scan'] ?? 'rsDockerBackScan')();        // the containers asked anew, not the list of up to 20 s ago
+    };
+    $file = $h['staff'] ?? $GLOBALS['agentStaffFile'] ?? DATA_DIR . '/office/staff.json';
+    clearstatcache(true, $file);
+    $st = @stat($file);
+    $staff = $st ? $st['mtime'] . ':' . $st['size'] . ':' . $st['ino'] : '-';
+    $was = $m['hired'];
+    if ($staff !== $m['staff']) {
+        $m['staff'] = $staff;
+        $m['hired'] = ($h['hired'] ?? fn (): bool => in_array('restore', staffHired($file), true))();
+    }
+    if (backupEverSet($h['data'] ?? rsUbData())) {          // set up a moment ago: his state says so from now on
+        return $scan();
+    }
+    if (!$m['hired']) {
+        $slow = ($m['slow'] ?? 0.0) + RS_FIRST_SLOW;
+        if ($was === false && $now < $slow) {
+            return null;
+        }
+        $m['slow'] = $now;
+    }
+    $stamp = ($h['stamp'] ?? 'backupPlaceStamp')() . ($m['hired'] ? '|' . ($h['services'] ?? 'rsServicesStamp')() : '');
+    if ($m['hired'] && $was === false) {                    // hired a moment ago
+        $m['due'] = ['stamp' => $stamp, 'since' => $now, 'looked' => $stamp];
+        return $scan();
+    }
+    if (!officeSharesDue($m['due'], $stamp, $now)) {
+        return null;
+    }
+    logLine('Mr. Restori: never set up here, and the packages, the containers or the VM service changed - his look taken anew');
+    return $scan();
+}
+
+/**
+ * The VM service or the containers changed, Mr. Backupsy set up here (2026-12-12, the VM replay on test4: rsFirstTick()
+ * watches them only while he was never set up; once he is, VM Manager switched on left his VM page saying «The VM service
+ * is off» and a container that came or went «gone» or not, until refresh_after's 5 min). Every RS_FIRST_EVERY while he is
+ * hired, RAM and one stat: the VM service and Docker itself (rsVmsStamp(), calm for OFFICE_SHARES_CALM) and which containers
+ * there are (rsContainersStamp(), the same ones for RS_SERVICES_PAUSE: a job's container that comes and goes is none) → his
+ * look anew, then nothing for RS_SERVICES_PAUSE. Never while the engine's lock is held (a run or the setup at work) nor while
+ * its data folder lies on a sleeping disk: the look waits. What his last look missed isn't looked for here (review 3, F5:
+ * folders gone for good cost a stat each every 3 s, and the one that came back a second look). Never set up (rsFirstTick()'s
+ * case) or no look yet: nothing. $now, $h (data, staff, hired, vms, containers, asleep, held, scan) for the tests; the new
+ * state or null.
+ */
+function rsServicesTick(?float $now = null, ?array $h = null): ?array
+{
+    $s = $GLOBALS['rs']['state'] ?? null;
+    if (!is_array($s) || (($s['engine']['settings'] ?? null) === false && in_array($s['place']['from'] ?? null, ['settings', 'packages'], true))) {
+        unset($GLOBALS['rs']['services']);                  // rsFirstTick() watches: his own memo starts anew afterwards
+        return null;
+    }
+    $now ??= hrtime(true) / 1e9;
+    $GLOBALS['rs']['services'] ??= ['next' => 0.0, 'staff' => null, 'hired' => false, 'vms' => [], 'containers' => [], 'waits' => false];
+    $m = &$GLOBALS['rs']['services'];
+    if ($now < $m['next']) {
+        return null;
+    }
+    $m['next'] = $now + RS_FIRST_EVERY;
+    $file = $h['staff'] ?? $GLOBALS['agentStaffFile'] ?? DATA_DIR . '/office/staff.json';
+    clearstatcache(true, $file);
+    $st = @stat($file);
+    $staff = $st ? $st['mtime'] . ':' . $st['size'] . ':' . $st['ino'] : '-';
+    if ($staff !== $m['staff']) {
+        $m['staff'] = $staff;
+        $m['hired'] = ($h['hired'] ?? fn (): bool => in_array('restore', staffHired($file), true))();
+    }
+    if (!$m['hired']) {
+        [$m['vms'], $m['containers'], $m['waits']] = [[], [], false];       // hired again: his first look is new anyway
+        return null;
+    }
+    $vms = officeSharesDue($m['vms'], ($h['vms'] ?? 'rsVmsStamp')(), $now);
+    $containers = officeSharesDue($m['containers'], ($h['containers'] ?? 'rsContainersStamp')(), $now, RS_SERVICES_PAUSE);
+    $m['waits'] = $m['waits'] || $vms || $containers;
+    if (!$m['waits']) {
+        return null;
+    }
+    $data = $h['data'] ?? rsUbData();
+    if (($h['asleep'] ?? fn (): bool => function_exists('backupHomeAsleep') && backupHomeAsleep($data))()
+        || ($h['held'] ?? fn (): bool => flockHeld("$data/state/lock"))()) {
+        $m['next'] = $now + RS_SERVICES_HELD;
+        return null;
+    }
+    $m['waits'] = false;
+    $m['vms']['looked'] = $m['vms']['stamp'];               // this look sees both
+    $m['containers']['looked'] = $m['containers']['stamp'];
+    $m['next'] = $now + RS_SERVICES_PAUSE;
+    logLine('Mr. Restori: the VM service or the containers changed - his look taken anew');
+    return ($h['scan'] ?? 'rsDockerBackScan')();
+}
+
+/**
+ * A backup run ended or the setup was applied (2026-12-09, the restore tester: «Onto a new server» — the page to print for
+ * the next fire — still had the copies of the run before, a share gone offsite since missing from its path table and named
+ * as lost, also after a reload, since his look was younger than refresh_after). Every RS_RUN_EVERY, only while he is hired
+ * (staff.json's stat, read again only when it changed) and never while the engine's data folder lies on a sleeping disk:
+ * the times of the engine's settings.ini and last-run.json. Changed and the engine's lock free → his state is marked
+ * `outdated`: the page's next look takes his look anew (src/api.php apiLook()), never this tick. The first call only notes
+ * the stamp. $now, $h (data, staff, hired, asleep, held, state_file) for the tests; true when it marked his state.
+ */
+function rsRunTick(?float $now = null, ?array $h = null): bool
+{
+    $GLOBALS['rs']['run_memo'] ??= ['next' => 0.0, 'stamp' => null, 'staff' => null, 'hired' => false];
+    $m = &$GLOBALS['rs']['run_memo'];
+    $now ??= hrtime(true) / 1e9;
+    if ($now < $m['next']) {
+        return false;
+    }
+    $m['next'] = $now + RS_RUN_EVERY;
+    $staffFile = $h['staff'] ?? $GLOBALS['agentStaffFile'] ?? DATA_DIR . '/office/staff.json';
+    clearstatcache(true, $staffFile);
+    $st = @stat($staffFile);
+    $staff = $st ? $st['mtime'] . ':' . $st['size'] . ':' . $st['ino'] : '-';
+    if ($staff !== $m['staff']) {
+        $m['staff'] = $staff;
+        $m['hired'] = ($h['hired'] ?? fn (): bool => in_array('restore', staffHired($staffFile), true))();
+    }
+    if (!$m['hired']) {
+        $m['stamp'] = null;                             // hired again: his first look is new anyway, this one only notes
+        return false;
+    }
+    $data = $h['data'] ?? rsUbData();
+    if (($h['asleep'] ?? fn (): bool => function_exists('backupHomeAsleep') && backupHomeAsleep($data))()) {
+        return false;                                   // never a stat on a sleeping disk: once it is awake, against the old stamp
+    }
+    $parts = [];
+    foreach (["$data/settings.ini", "$data/state/last-run.json"] as $f) {
+        clearstatcache(true, $f);
+        $s = @stat($f);
+        $parts[] = $s ? $s['mtime'] . ':' . $s['size'] . ':' . $s['ino'] : '-';
+    }
+    $stamp = implode('|', $parts);
+    if ($m['stamp'] === null || $m['stamp'] === $stamp) {
+        $m['stamp'] = $stamp;
+        return false;
+    }
+    if (($h['held'] ?? fn (): bool => flockHeld("$data/state/lock"))()) {
+        return false;                                   // a run or the setup still at work: once it ends
+    }
+    $m['stamp'] = $stamp;
+    $file = $h['state_file'] ?? deskFile('restore');
+    $state = $GLOBALS['rs']['state'] ?? null;
+    if (!is_array($state) || !is_file($file) || !empty($state['outdated'])) {
+        return false;
+    }
+    $state['outdated'] = true;
+    $GLOBALS['rs']['state'] = $state;
+    writeAtomic($file, jsonEncode($state));
+    logLine('Mr. Restori: a backup run ended or the setup was applied - his page looks anew when it is opened');
+    return true;
+}
+
+/** Whether the VM service runs, and which Docker (its pid and socket), as a stamp: RAM only */
+function rsVmsStamp(): string
+{
+    clearstatcache(true, RS_LIBVIRT_SOCK);
+    return houseDockerGeneration() . '|' . (file_exists(RS_LIBVIRT_SOCK) ? 'vms' : '-');
+}
+
+/** Which containers there are, as a stamp: their folders' names (the ids), read again only when the folder's time changed */
+function rsContainersStamp(string $dir = RS_DOCKER_DIR): string
+{
+    static $memo = [];
+    clearstatcache(true, $dir);
+    $at = (int) @filemtime($dir);
+    if (($memo[$dir]['at'] ?? null) !== $at || $at >= time() - 2) {        // just changed: the second may hold another change
+        $memo[$dir] = ['at' => $at, 'stamp' => md5(implode('|', @scandir($dir) ?: []))];
+    }
+    return $memo[$dir]['stamp'];
+}
+
+/**
+ * While never set up (rsFirstTick()): which containers there are, whether the VM service runs and which folders his last look
+ * missed are back, as a stamp: one read and three stats, nothing asked, and rsBackStamp()'s
+ */
+function rsServicesStamp(): string
+{
+    clearstatcache();
+    return houseDockerGeneration() . '|' . (int) @filemtime(RS_DOCKER_DIR) . '|' . (file_exists(RS_LIBVIRT_SOCK) ? 'vms' : '-') . '|' . rsBackStamp($GLOBALS['rs']['state'] ?? []);
+}
+
+/**
+ * The folders of apps and VMs his last look didn't find: which are here by now (fetched from Kopia by hand), as a stamp - a
+ * stat each on the awake pools and disks, so the row says so without a click. $spots: the tests' (backupPlaceSpots()).
+ */
+function rsBackStamp(array $state, ?array $spots = null): string
+{
+    $want = [];
+    foreach ([...$state['apps'] ?? [], ...$state['vms'] ?? []] as $x) {
+        foreach ([...$x['folders'] ?? [], ...$x['shares'] ?? []] as $f) {
+            if (empty($f['exists']) && preg_match('#^/mnt/user/(.+)$#Ds', (string) ($f['path'] ?? ''), $m)) {
+                $want[$m[1]] = true;
+            }
+        }
+    }
+    $here = [];
+    foreach ($want ? ($spots ?? backupPlaceSpots())['awake'] : [] as $dir) {
+        foreach (array_keys($want) as $rel) {
+            if (is_dir(dirname($dir, 2) . "/$rel")) {
+                $here[$rel] = true;
+            }
+        }
+    }
+    ksort($here);
+    return md5(implode('|', array_keys($here)));
 }
 
 /**
@@ -3872,12 +4189,17 @@ function rsConfigItems(array $pkg, string $composeRoot, string $templates): arra
  */
 function rsPlanConfig(array $r, string $stamp): array
 {
-    [, , , $app, $pkg, $version] = rsPlanApp($r);
-    return rsPlanConfigFor($app, $pkg, $version, rsConfigItems($pkg, rsComposeRoot(), RS_TEMPLATES), $stamp);
+    [, $ctx, $place, $app, $pkg, $version] = rsPlanApp($r);
+    $ctx['old_bases'] = ($place['from'] ?? '') === 'packages';
+    $missing = array_column(array_filter(array_merge(...rsAppFolders($app, $ctx)), fn ($f) => !$f['exists'] && !$f['asleep']), 'path');
+    return rsPlanConfigFor($app, $pkg, $version, rsConfigItems($pkg, rsComposeRoot(), RS_TEMPLATES), $stamp, missing: $missing);
 }
 
-/** The plan for the files of a package (rsConfigItems()); on the flash what he replaces goes to $flashRoot */
-function rsPlanConfigFor(array $app, array $pkg, ?array $version, array $items, string $stamp, string $flashRoot = RS_FLASH_ASIDE): array
+/**
+ * The plan for the files of a package (rsConfigItems()); on the flash what he replaces goes to $flashRoot. $missing: the app's
+ * folders that aren't here - said before the first start of an app that is gone, or it would begin empty
+ */
+function rsPlanConfigFor(array $app, array $pkg, ?array $version, array $items, string $stamp, string $flashRoot = RS_FLASH_ASIDE, array $missing = []): array
 {
     $plan = rsPlanBase('config', $app['name'], ['app' => $app['id'], 'version' => $version['snap'] ?? null]);
     if (!$items) {          // nothing of the kind in this package (a renamed container's has no template): never «the same»
@@ -3919,6 +4241,9 @@ function rsPlanConfigFor(array $app, array $pkg, ?array $version, array $items, 
         $plan['blockers'][] = ['key' => 'restore_config_same', 'params' => []];
     }
     $now = rsContainersNow() ?? [];       // Docker off: a template still goes back; the hint as for a container not there yet
+    if ($missing && !array_intersect_key($now, array_flip(array_column($pkg['containers'], 'name')))) {
+        $plan['after'][] = ['key' => 'after.data_first', 'params' => ['paths' => implode(', ', $missing)]];
+    }
     foreach ($pkg['containers'] as $c) {
         if ($c['template'] !== '' && array_filter($items, fn ($it) => $it['what'] === 'template' && basename($it['to']) === $c['template'] && $it['now'] !== 'same')) {
             $plan['after'][] = isset($now[$c['name']]) ? ['key' => 'after.tpl_apply', 'params' => ['container' => $c['name']]]
@@ -6248,12 +6573,12 @@ function rsSizesSave(array $changed): void
  * it — last-run.json), Mr. Backupsy set up but no packages yet, or nothing yet where ZFS/btrfs lets Mr. Backupsy work
  * (worth hiring together with him). Without packages his page has nothing to show — snapshots alone are no reason.
  */
-function rsFit(?array $state = null, ?array $lastRun = null, ?array $settings = null, ?array $fs = null): array
+function rsFit(?array $state = null, ?array $lastRun = null, ?array $settings = null, ?array $fs = null, ?array $place = null): array
 {
     $settings ??= backupReadSettings(rsUbData() . '/settings.ini');
     $state ??= $GLOBALS['rs']['state'] ?? null;
     $lastRun ??= readJson(rsUbData() . '/state/last-run.json');
-    ['share' => $share, 'from' => $from] = rsPlaceShare($settings);
+    ['share' => $share, 'from' => $from] = $place ?? rsPlaceShare($settings);
     $base = backupDumpsPath($share);
     $n = count($state['apps'] ?? []) + count($state['vms'] ?? []);
     // he looks at the agent's start and when asked: a real run that wrote packages since then counts too
@@ -6262,7 +6587,15 @@ function rsFit(?array $state = null, ?array $lastRun = null, ?array $settings = 
         $n = max($n, (int) ($pk['apps'] ?? 0) + (int) ($pk['vms'] ?? 0));
     }
     if ($base !== null && ($n || $from !== 'packages')) {        // never set up, no app or VM in what lies there: never «he is set up»
-        return $n ? fit(true, 'packages', ['n' => $n]) : fit(true, 'no_packages');
+        // never set up here (the packages fetched from offsite): he comes alone — Mr. Backupsy only once all is back
+        return $n ? fit(true, 'packages', ['n' => $n] + ($from === 'packages' ? ['alone' => true] : [])) : fit(true, 'no_packages');
+    }
+    // never set up here, but an engine's packages lie in the office's share (fetched from offsite, backupPlaceHere()): his
+    // look may not have run yet (not hired) — they are there all the same, and he comes alone (2026-12-09, the restore
+    // tester: «no packages yet» and only «Hire together with Mr. Backupsy», against the page's «don't set him up yet»);
+    // looked and none of them an app or VM: never «he is set up» (below)
+    if ($from === 'packages' && !isset($state['time'])) {
+        return fit(true, 'found', ['alone' => true]);
     }
     // a new server with a restore ticket: a gone server's copies wait at its partner — he pulls them
     if (partnerTicketPairs()) {

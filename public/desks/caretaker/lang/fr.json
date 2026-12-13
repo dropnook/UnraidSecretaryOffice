@@ -606,6 +606,7 @@
   "partner.self_silent": "Appairé avec lui-même, mais la porte ne répond pas : {why}",
   "partner.t_start": "Partir de la copie d'un partenaire…",
   "partner.t_start_title": "Un nouveau serveur : rapatrier les copies d'un serveur perdu depuis son secrétariat partenaire",
+  "partner.kopia_way": "Ton ancien serveur n'est plus là et ses sauvegardes sont dans Kopia ? Monsieur Restori montre le chemin : « Sur un nouveau serveur » →",
   "partner.t_start_text": "Nouveau serveur, l'ancien a disparu ? Son partenaire a encore les copies. Je crée un bloc ; colle-le chez le partenaire, sur la carte de l'ancien serveur sous « Remettre les copies de … à un nouveau serveur… ».",
   "partner.t_start_after": "Aucun secret ne voyage dans le bloc — seulement la clé publique de ce serveur. Le partenaire répond avec un ticket (valable 7 jours) et un code de sécurité.",
   "partner.t_block_n_title": "Votre demande de ticket",

@@ -571,11 +571,11 @@ function officeSharesStamp(string $sharesDir = OFFICE_SHARES_CFG_DIR, string $sh
 /**
  * Look again now? Pure but for $memo (the last stamp seen, since when, the last look's — one per desk): the first stamp is
  * only remembered (the desk's start looked already); a new one is looked at once it stayed the same OFFICE_SHARES_CALM
- * seconds — never twice for the same stamp.
+ * ($calm) seconds — never twice for the same stamp.
  *
  * @param array{stamp?: string, since?: float, looked?: string} $memo
  */
-function officeSharesDue(array &$memo, string $stamp, float $now): bool
+function officeSharesDue(array &$memo, string $stamp, float $now, float $calm = OFFICE_SHARES_CALM): bool
 {
     if (!isset($memo['stamp'])) {
         $memo = ['stamp' => $stamp, 'since' => $now, 'looked' => $stamp];
@@ -586,7 +586,7 @@ function officeSharesDue(array &$memo, string $stamp, float $now): bool
         $memo['since'] = $now;
         return false;
     }
-    if ($memo['looked'] === $stamp || $now - $memo['since'] < OFFICE_SHARES_CALM) {
+    if ($memo['looked'] === $stamp || $now - $memo['since'] < $calm) {
         return false;
     }
     $memo['looked'] = $stamp;
