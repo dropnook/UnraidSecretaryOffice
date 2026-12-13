@@ -201,9 +201,10 @@ desk('restore', [
 
 /**
  * What every look needs: the file system of each pool and disk, the ZFS datasets with their
- * mountpoints and snapshots (the awake pools only — rsContextZfs()), which disks sleep, the engine's settings.
+ * mountpoints and snapshots (the awake pools only — rsContextZfs(); $zfs false: not asked, for a look at one named
+ * snapshot), which disks sleep, the engine's settings.
  */
-function rsContext(array $settings): array
+function rsContext(array $settings, bool $zfs = true): array
 {
     $fs = $GLOBALS['rs']['fs'] ?? null;             // tests name the bases themselves
     if ($fs === null) {
@@ -232,7 +233,9 @@ function rsContext(array $settings): array
         'old_shares' => null,                   // <backup place>/server/shares: the shares' settings as the last run found them
         'now'       => [],                      // rsShareNow() per share, once per look
     ];
-    rsContextZfs($ctx);
+    if ($zfs) {
+        rsContextZfs($ctx);
+    }
     return $ctx;
 }
 
@@ -4915,6 +4918,19 @@ function rsStep(array &$j, int $i): array
         rsSnapReadRelease('job');
         return rsFail('gone', ['path' => $gone]);
     }
+    // a snapshot named by the user (`guids`): mounted now, so it can't be destroyed and made anew any more — still the same one?
+    foreach ((array) ($planned['guids'] ?? []) as $snapshot => $guid) {
+        try {
+            $is = rsNamedLook((string) $snapshot)['guid'] ?? null;
+        } catch (Problem) {
+            $is = null;
+        }
+        if ($is !== $guid) {
+            $j['steps'][$i] = $planned;
+            rsSnapReadRelease('job');
+            return rsFail('snapshot_other', ['snapshot' => (string) $snapshot]);
+        }
+    }
     try {
         $res = rsStepDo($j, $i);
     } finally {
@@ -5940,7 +5956,7 @@ function rsDoCopy(array &$j, int $i): array
     // pull's mount, a kept moment's; review 1.81.0, S1), looked at again right before the copy
     foreach ($sources as $k => $from) {
         $top = $s['tops'][$k] ?? null;
-        if (is_string($top) && $top !== '' && rsLinkBelow($top, dirname($from))) {
+        if (is_string($top) && $top !== '' && $from !== rtrim($top, '/') && rsLinkBelow($top, dirname($from))) {
             return rsFail('path_link', ['path' => $to, 'link' => $from]);
         }
     }
