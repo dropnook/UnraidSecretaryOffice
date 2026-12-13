@@ -67,6 +67,7 @@
 .sp-panel-why{margin:6px 0 0; color:var(--muted)}
 .sp-panel-acts{display:flex; flex-wrap:wrap; gap:6px; margin-top:8px}
 .sp-panel-acts .danger{margin-left:auto}
+.sp-folders{display:flex; flex-wrap:wrap; gap:6px}
 .sp-slot{border-top:1px solid var(--line); padding:8px 12px 10px; font-size:12.5px; color:var(--ink2); overflow-wrap:anywhere}
 .sp-slot[hidden]{display:none}
 .sp-panel-head{display:flex; align-items:center; gap:8px; margin-bottom:4px}

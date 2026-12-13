@@ -2043,7 +2043,7 @@ async function snapPanel(browser) {
         await page.waitForTimeout(700);
         let v = await look();
         res.tested++;
-        if (!v.row || v.said !== 'true' || !v.panel || v.acts !== 'now,hold,rename,delete' || v.closed) fail(`${at}: a click on the row doesn't unfold its panel with its four buttons (${JSON.stringify(v)})`);
+        if (!v.row || v.said !== 'true' || !v.panel || v.acts !== 'files,now,hold,rename,delete' || v.closed) fail(`${at}: a click on the row doesn't unfold its panel with its five buttons (${JSON.stringify(v)})`);
         if (asked.length) fail(`${at}: opening the panel asked the server: ${asked.join(' · ')}`);
         if (v.wide) fail(`${at}: the page scrolls sideways with the panel open`);
         // the note: typed, the desk drawn anew (the messenger's word), saved
@@ -2115,6 +2115,111 @@ async function snapPanel(browser) {
         for (const e of [...new Set(errors)]) fail(`${at}: ${e}`);
         await ctx.close();
       }
+    }
+  } catch (e) {
+    fail(String(e.message || e).split('\n')[0].slice(0, 200));
+  }
+  await h.close();
+  res.ms = Date.now() - t0;
+  return res;
+}
+// ------------------------------------------------------------------ single files out of a ZFS snapshot (2026-12-13)
+// Ms. Snapshotini's panel → Mr. Restori's browser on exactly that snapshot: he asks before he looks; every folder and the
+// pick carry the snapshot's name and guid (and a root dataset's plain folder, asked for first). He isn't hired: to the Team
+// Lead, and her page opens the panel again once — also after the page was loaded anew.
+async function snapFiles(browser) {
+  const res = { route: 'snap files', theme: 'both', width: 1440, tested: 0, skipped: 0, capped: 0, hidden: 0, sections: 0, fails: [], ms: 0 };
+  const t0 = Date.now();
+  const fail = (what) => res.fails.push(what);
+  const state = JSON.parse(fs.readFileSync(path.join(REPO, 'tests', 'ui', 'demo', 'snapshot-panel.json'), 'utf8'));
+  const list = state.zfs.snapshots;
+  const one = list.find((s) => s.src && s.src.by === 'made' && s.ds.includes('/'));
+  const root = list.find((s) => s.ds === 'cache' && s.src && s.src.by === 'made');
+  const h = await startHarness({ demo: true, alias: { snapshot: 'snapshot-panel' } });
+  h.setPost('restore.browse', (j) => {
+    const name = j.zsnap.split('@')[1];
+    const m = { id: `name:${name}`, name, time: 1797000000, ours: false, kopia: false, aside: null, partner: null, bases: ['cache'] };
+    const entry = (n, type) => ({ name: n, type, bytes: type === 'f' ? 1234 : null, time: 1796000000, link: null, bases: ['cache'] });
+    return { from: 'local', root: `/mnt/user/${j.share || j.zsnap.split('@')[0].split('/')[1]}`, share: 'x', owner: { kind: 'share', name: 'x' }, rel: j.rel, q: '', moments: [m], snap: m.id, moment: m, asleep: [], woken: [],
+      failed: [], at_partner: [], pulled: 0, here: true, link: false, entries: j.rel ? [entry('bill.pdf', 'f')] : [entry('2026', 'd')], total: 1, offset: 0, more: 0, cut: false, left: [] };
+  });
+  const said = (a) => h.posts.filter((x) => x.action === a).map((x) => x.data);
+  try {
+    for (const [theme, width] of [['dark', 1440], ['light', 375]]) {
+      const at = `${theme} ${width}`;
+      const ctx = await browser.newContext({ viewport: { width, height: 900 }, locale: 'en-US' });
+      await ctx.addInitScript((t) => { try { localStorage.setItem('office.theme', t); } catch (e) { /* none */ } }, theme);
+      const page = await ctx.newPage();
+      const errors = [];
+      page.on('pageerror', (e) => errors.push(`page error: ${String(e.message).slice(0, 160)}`));
+      page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text().slice(0, 160)); });
+      const hash = () => page.evaluate(() => location.hash);
+      const open = async (s) => {
+        await page.goto('about:blank');             // a dialog left open goes with it
+        await page.goto(`${h.url}#/snapshot/snapshots`, { waitUntil: 'load' });
+        const sel = `.row[data-id="${s.id}"]`;
+        await page.waitForSelector(sel, { timeout: 15000 });
+        await page.waitForTimeout(600);
+        if (!(await page.$(`${sel} .sp-panel`))) await page.click(`${sel} .row-name`);
+        return sel;
+      };
+      const foot = (text) => page.click(`#sso-dialog-foot button:has-text("${text}")`, { timeout: 5000 });
+      for (const s of [one, root]) {
+        h.posts.length = 0;
+        const sel = await open(s);
+        await page.click(`${sel} .sp-panel [data-act="files"]`);
+        let share = '';
+        if (s === root) {
+          await page.waitForSelector('.sp-folders button', { timeout: 5000 });
+          share = await page.textContent('.sp-folders button');
+          await page.click('.sp-folders button');
+        }
+        await page.waitForFunction(() => location.hash === '#/restore' && !document.querySelector('#sso-dialog-backdrop').hidden, null, { timeout: 8000 });
+        res.tested++;
+        if (said('restore.browse').length) fail(`${at}: he looked into ${s.id} before he was told to`);
+        await page.click('#sso-dialog-body button');
+        await page.waitForSelector('.rs-fb-row', { timeout: 5000 });
+        const line = await page.textContent('.rs-fb-named');
+        await page.click('.rs-fb-row .row-name a');
+        await page.waitForSelector('.rs-fb-row input', { timeout: 5000 });
+        await page.waitForFunction(() => /bill/.test(document.querySelector('.rs-fb-row').textContent), null, { timeout: 5000 });
+        await page.click('.rs-fb-row input');
+        await foot('Restore');
+        await page.waitForTimeout(400);
+        const which = (j) => [j.zsnap, j.share || '', j.guid, j.path];
+        const asked = [...said('restore.browse'), ...said('restore.preview')];
+        res.tested++;
+        if (!line.includes(`${s.ds}@${s.name}`)) fail(`${at}: his browser doesn't name the snapshot (${line})`);
+        if (asked.length !== 3 || asked.some((j) => JSON.stringify(which(j)) !== JSON.stringify([`${s.ds}@${s.name}`, share, s.guid, undefined])) || JSON.stringify(asked[2].items) !== '["2026/bill.pdf"]') {
+          fail(`${at}: not every folder and the pick are asked of exactly ${s.id} (${JSON.stringify(asked)})`);
+        }
+        if (await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)) fail(`${at}: the page scrolls sideways under his browser`);
+      }
+      // he isn't hired: to the Team Lead, then back — the page loaded anew in between
+      const sel = await open(one);
+      await page.evaluate(() => { Office.desks.get('restore').hired = false; });
+      await page.click(`${sel} .sp-panel [data-act="files"]`);
+      await foot('To the Team Lead');
+      await page.waitForTimeout(400);
+      res.tested++;
+      if (!(await hash()).startsWith('#/caretaker')) fail(`${at}: «To the Team Lead» leads to ${await hash()}`);
+      await page.reload({ waitUntil: 'load' });
+      await page.waitForTimeout(500);
+      const back = async () => {
+        await page.evaluate(() => { location.hash = '#/snapshot'; });
+        await page.waitForSelector(sel, { timeout: 8000 });
+        await page.waitForTimeout(500);
+        return page.evaluate((q) => { const n = document.querySelector(`${q} .sp-panel`); const r = n && n.getBoundingClientRect(); return !!r && r.top >= 0 && r.bottom <= window.innerHeight; }, sel);
+      };
+      res.tested++;
+      if (!(await back())) fail(`${at}: back on her page the panel isn't open and in sight`);
+      await page.reload({ waitUntil: 'load' });
+      await page.waitForSelector(sel, { timeout: 8000 });
+      await page.waitForTimeout(500);
+      res.tested++;
+      if (await page.$(`${sel} .sp-panel`)) fail(`${at}: … and it opens again at every visit`);
+      for (const e of [...new Set(errors)]) fail(`${at}: ${e}`);
+      await ctx.close();
     }
   } catch (e) {
     fail(String(e.message || e).split('\n')[0].slice(0, 200));
@@ -2529,6 +2634,7 @@ if (!opt.states && (!opt.only || routes.includes('caretaker'))) results.push(awa
 if (!opt.states && (!opt.only || routes.includes('backup'))) results.push(await partnerStreams(browser));
 if (!opt.states && (!opt.only || routes.includes('snapshot'))) results.push(await busyMark(browser));
 if (!opt.states && (!opt.only || routes.includes('snapshot'))) results.push(await snapPanel(browser));
+if (!opt.states && (!opt.only || routes.includes('snapshot'))) results.push(await snapFiles(browser));
 if (!opt.states && (!opt.only || routes.includes('fanboy'))) results.push(await reportDesk(browser));
 if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await staleJob(browser));
 if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await keptFilter(browser));
@@ -2541,7 +2647,7 @@ await harness.close();
 // UC_FORCE_FAIL=<route>: one page of that route (the first in the table's order) gets a failure of its own - how
 // tools/release.sh shows its retry of a red page (USO_RELEASE_FLAKY there). Never set in a real run.
 const ONLY_OF = { 'cleanup map': 'cleanup/where', 'dialog stack': 'jack/setup', 'jack structure': 'jack', 'jack gdb flash': 'jack/setup', 'first start': 'caretaker',
-  'USO network card': 'caretaker', 'pair address': 'caretaker', 'partner streams': 'backup', 'busy mark': 'snapshot', 'snap panel': 'snapshot', 'report desk': 'fanboy' };
+  'USO network card': 'caretaker', 'pair address': 'caretaker', 'partner streams': 'backup', 'busy mark': 'snapshot', 'snap panel': 'snapshot', 'snap files': 'snapshot', 'report desk': 'fanboy' };
 // the --only route that runs a result's page again (a route walk, a special check: its desk's route)
 const onlyOf = (r) => ONLY_OF[r.route] || (r.route.endsWith(' routes') ? r.route.slice(0, -' routes'.length) : r.route);
 
