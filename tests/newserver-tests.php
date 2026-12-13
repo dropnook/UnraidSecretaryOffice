@@ -75,6 +75,11 @@ function testNewServerOffsite(): void
     $ro = $h;
     $ro['inspect']['Mounts'] = [$bind('/mnt/user/', '/all', false)];
     same('new server: Kopia with /mnt/user as a whole - its path and the exclusive shares; read-only - none', [['/all', ['appdata']], null], [[$lk['whole'], $lk['linked']], array_key_exists('whole', $c = rsOffsiteContainer($ro) ?? []) ? $c['whole'] : 'missing']);
+    // review 3, F7: /mnt as a whole holds it too (below `user`), unless it is mapped at /mnt itself (the links work there) or read-only;
+    // a mapping of /mnt/user itself wins, whichever comes first
+    $wh = function (array ...$m) use ($h): mixed { $h['inspect']['Mounts'] = $m; return rsOffsiteContainer($h)['whole'] ?? null; };
+    same('new server: Kopia with /mnt as a whole - the same with its `user`; at /mnt itself or read-only - none; /mnt/user of its own wins', ['/all/user', '/all/user', null, null, '/u', '/u'],
+        [$wh($bind('/mnt', '/all')), $wh($bind('/mnt/', '/all/')), $wh($bind('/mnt', '/mnt')), $wh($bind('/mnt', '/all', false)), $wh($bind('/mnt', '/all'), $bind('/mnt/user', '/u')), $wh($bind('/mnt/user', '/u'), $bind('/mnt', '/all'))]);
 
     // all of it, as the page gets it
     $ctx = ['fs' => ['cache' => 'zfs'], 'shares_ini' => ['appdata' => [], 'isos' => []]];
@@ -309,8 +314,10 @@ function testNewServerFirstLook(): void
     same('first look: Mr. Backupsy set up, or only his settings gone - nothing is looked at, not one file', array_fill_keys(array_keys($off), [['stamp' => 0, 'scan' => 0, 'hired' => 0], false]), $off);
 
     // … and once Mr. Backupsy is set up (2026-12-12, the VM replay on test4: VM Manager on, his VM page said «off» for minutes)
-    $sv = ['staff' => "$tmp/staff.json", 'services' => function () use (&$n, &$vms) { $n['stamp']++; return $vms; },
-           'hired' => $h['hired'], 'scan' => $h['scan']];
+    $cts = 'c';
+    $busy = $asleep = false;
+    $sv = ['staff' => "$tmp/staff.json", 'vms' => function () use (&$n, &$vms) { $n['stamp']++; return $vms; }, 'containers' => function () use (&$cts) { return $cts; },
+           'held' => function () use (&$busy) { return $busy; }, 'asleep' => function () use (&$asleep) { return $asleep; }, 'hired' => $h['hired'], 'scan' => $h['scan']];
     $svTick = function (float $from, float $to) use ($sv): array { $out = []; for ($t = $from; $t <= $to; $t += 0.5) { if (rsServicesTick($t, $sv) !== null) { $out[] = $t; } } return $out; };
     $svFresh = function (?array $st) use (&$n): void { $n = ['stamp' => 0, 'scan' => 0, 'hired' => 0]; unset($GLOBALS['rs']['services']); $GLOBALS['rs']['state'] = $st; };
     $hired = true;
@@ -318,39 +325,70 @@ function testNewServerFirstLook(): void
     $svFresh($state(true));
     same('services: set up, nothing changes - no look, the stamp every 3 s, the staff file read once', [[], 11, 1], [$svTick(1000, 1030), $n['stamp'], $n['hired']]);
     $vms = 'vms';
-    $at = $svTick(1030.5, 1060);
+    $at = $svTick(1030.5, 1200);
     check('services: the VM service switched on - looked at once it was calm, within 7 s, and only once', count($at) === 1 && $at[0] <= 1037, json_encode($at));
     $vms = '-';
-    same('services: … and off again: the same', 1, count($svTick(1060.5, 1090)));
-    $looks = 0;
-    for ($t = 1090.5; $t < 1150; $t += 0.5) {                    // containers that come and go every 5 s
-        $vms = 'c' . intdiv((int) $t, 5);
-        $looks += rsServicesTick($t, $sv) !== null ? 1 : 0;
+    same('services: … and off again: the same', 1, count($svTick(1200.5, 1300)));
+    // review 3, F5: a look at most once a minute, a job's container is none, nothing while the engine works, no disk kept awake
+    $cts = 'c d';
+    $at = $svTick(1300.5, 1500);
+    check('services: a container that came - looked at once it was there for a minute, and only once', count($at) === 1 && $at[0] >= 1360 && $at[0] <= 1367, json_encode($at));
+    $looks = [];
+    for ($t = 1500.5; $t < 2400; $t += 0.5) {                    // a job every minute, its container there for 20 s
+        $cts = fmod($t, 60) < 20 ? 'c d job' . intdiv((int) $t, 60) : 'c d';
+        if (rsServicesTick($t, $sv) !== null) { $looks[] = $t; }
     }
-    check('services: changes for a minute - never more than a look every 10 s', $looks <= 6, "$looks");
+    same('services: containers of a job every minute - no look at all', [], $looks);
+    for ($t = 2400.5; $t < 3000; $t += 0.5) {                    // the VM service flaps every 10 s
+        $vms = 'v' . intdiv((int) $t, 10);
+        if (rsServicesTick($t, $sv) !== null) { $looks[] = $t; }
+    }
+    check('services: changes for ten minutes - never two looks within a minute', count($looks) >= 5 && min(array_map(fn ($i) => $looks[$i] - $looks[$i - 1], range(1, count($looks) - 1))) >= 60, json_encode($looks));
+    foreach (['held' => &$busy, 'asleep' => &$asleep] as $what => &$on) {
+        $svFresh($state(true));
+        $vms = '-';
+        $svTick(3000, 3010);
+        $on = true;
+        $vms = 'vms';
+        $during = $svTick(3010.5, 3600);
+        $on = false;
+        $at = $svTick(3600.5, 3700);
+        check("services: the engine's lock or its sleeping disk ($what) - no look meanwhile, one after it", $during === [] && count($at) === 1 && $at[0] <= 3631, json_encode([$during, $at]));
+    }
+    unset($on);
+    @mkdir("$tmp/ct/aaa", 0700, true);
+    $s = [rsContainersStamp("$tmp/ct")];
+    mkdir("$tmp/ct/job");
+    $s[] = rsContainersStamp("$tmp/ct");
+    rmdir("$tmp/ct/job");
+    $s[] = rsContainersStamp("$tmp/ct");
+    check('services: the containers\' stamp is which ones there are - one that came and went leaves it as it was', $s[0] === $s[2] && $s[0] !== $s[1], json_encode($s));
+    // … and what his last look missed for good costs him nothing: not one stat of it
+    $tickSrc = preg_match('/^function rsServicesTick.*?^}/ms', (string) file_get_contents(OFFICE_DIR . '/agent/desks/restore.php'), $x) ? $x[0] : '';
+    check('services: … set up, he never looks for the folders his last look missed', $tickSrc !== '' && !str_contains($tickSrc, 'rsServicesStamp') && !str_contains($tickSrc, 'rsBackStamp'));
     $svFresh($state(true));
     $hired = false;
     file_put_contents("$tmp/staff.json", '{"x":1}');
     $vms = 'a';
-    $svTick(1200, 1210);
+    $svTick(4000, 4010);
     $vms = 'b';
-    same('services: not hired - no stamp, no look', [[], 0], [$svTick(1210.5, 1240), $n['stamp']]);
+    same('services: not hired - no stamp, no look', [[], 0], [$svTick(4010.5, 4040), $n['stamp']]);
     $hired = true;
     $off = [];
     foreach (['never set up (rsFirstTick\'s)' => $state(false), '… found in the office\'s share' => $state(false, 'packages'), 'no look yet' => null] as $what => $st) {
         $svFresh($st);
         $vms = 'x';
-        $svTick(1300, 1310);
+        $svTick(4300, 4310);
         $vms = 'y';
-        $svTick(1310.5, 1330);
+        $svTick(4310.5, 4330);
         $off[$what] = [$n, isset($GLOBALS['rs']['services'])];
     }
     same('services: never set up, or no look yet - nothing, rsFirstTick() watches', array_fill_keys(array_keys($off), [['stamp' => 0, 'scan' => 0, 'hired' => 0], false]), $off);
     $svFresh($state(false, 'last_run'));
     $vms = 'x';
-    $svTick(1400, 1410);
+    $svTick(4400, 4410);
     $vms = 'y';
-    same('services: only his settings gone (the last runs\' place) - watched too', 1, count($svTick(1410.5, 1430)));
+    same('services: only his settings gone (the last runs\' place) - watched too', 1, count($svTick(4410.5, 4430)));
 
     // Mr. Backupsy's page: «bring back first» within seconds too
     unlink("$tmp/ub/settings.ini");
@@ -815,6 +853,15 @@ function testNewServerSetup(): void
     $first = function (string $f): array { $all = true; return [backupFirstRun($f, $all), $all]; };
     same('first run: the oldest run of the history, a skipped attempt never counts; a full history its oldest kept (not all); none: null',
         [[200, true], [300, false], [null, true]], [$first("$tmp/h.jsonl"), $first("$tmp/full.jsonl"), $first("$tmp/none.jsonl")]);
+    // review 3: not the whole history on every look, only when the file changed (same time, size and inode: not read again)
+    $was = (int) filemtime("$tmp/h.jsonl");
+    $read = [$first("$tmp/h.jsonl")];
+    file_put_contents("$tmp/h.jsonl", str_replace('"started":200', '"started":250', (string) file_get_contents("$tmp/h.jsonl")));
+    touch("$tmp/h.jsonl", $was);
+    $read[] = $first("$tmp/h.jsonl");
+    touch("$tmp/h.jsonl", $was + 60);
+    $read[] = $first("$tmp/h.jsonl");
+    same('first run: an unchanged history isn\'t read again, a changed one is', [[200, true], [200, true], [250, true]], $read);
     check('first run: the lines the engine keeps are the agent\'s (UB_HISTORY_MAX)', str_contains((string) file_get_contents(OFFICE_DIR . '/backup/lib/common.sh'), 'UB_HISTORY_MAX=' . BACKUP_HISTORY_KEPT . "\n"));
     $node = testsNode();
     if ($node === '') {

@@ -118,7 +118,8 @@ function rsOffsiteIds(?array $pk): array
  * /mnt/user/<share>, writable → its ⟦Container Path⟧ («Onto a new server», step 3 b). $h: the tests' containers and inspect.
  * `whole`: the ⟦Container Path⟧ of /mnt/user as a whole, writable, or null (2026-12-12, the tester of 1.99.8: there a share
  * that is only a link under /mnt/user - an exclusive one - can't be written to, Kopia stops with «mkdir …: file exists»;
- * reproduced on Tower, Unraid 7.4.0; a path of its own works).
+ * reproduced on Tower, Unraid 7.4.0; a path of its own works). A writable /mnt holds it too, its `user` below (the links point to
+ * /mnt/<pool>, so under another name than /mnt they break the same way; at /mnt itself they work: none).
  *
  * @return array{container: ?string, running: bool, maps: array<string, string>, whole: ?string}|null  null: Docker didn't answer
  */
@@ -143,6 +144,8 @@ function rsOffsiteContainer(?array $h = null): ?array
                 $maps[$x[1]] = $dest;
             } elseif (rtrim((string) ($m['Source'] ?? ''), '/') === '/mnt/user') {
                 $whole = $dest;
+            } elseif (rtrim((string) ($m['Source'] ?? ''), '/') === '/mnt' && $dest !== '/mnt') {
+                $whole ??= "$dest/user";
             }
         }
         return ['container' => (string) $c['name'], 'running' => !empty($c['running']), 'maps' => $maps, 'whole' => $whole];

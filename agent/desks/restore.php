@@ -68,6 +68,8 @@ const RS_STALE_EVERY = 60;            // s: how often his tick looks whether a j
 const RS_FIRST_EVERY  = 3.0;         // s: while Mr. Backupsy was never set up here, how often his tick looks for packages (hired) …
 const RS_FIRST_SLOW   = 60.0;        // s: … and not hired (the Team Lead's sentence about him)
 const RS_FIRST_PAUSE  = 10.0;        // s: between two looks of that tick (a long copy from offsite changes the place all the time)
+const RS_SERVICES_PAUSE = 60.0;      // s: … once he is set up: between two looks for that, and how long a container must be there or gone to count
+const RS_SERVICES_HELD  = 30.0;      // s: … how often a look that waits for the engine's lock or a sleeping disk asks again
 const RS_DOCKER_DIR   = '/var/lib/docker/containers';        // a folder per container: its time changes when one comes or goes
 const RS_LIBVIRT_SOCK = '/var/run/libvirt/libvirt-sock';     // there while the VM service runs (RAM)
 const RS_SHARES_EVERY = 1.0;         // s: how often his tick compares the share files' stamp (officeSharesStamp(), lib/house.php)
@@ -2163,11 +2165,14 @@ function rsFirstTick(?float $now = null, ?array $h = null): ?array
 /**
  * The VM service or the containers changed, Mr. Backupsy set up here (2026-12-12, the VM replay on test4: rsFirstTick()
  * watches them only while he was never set up; once he is, VM Manager switched on left his VM page saying «The VM service
- * is off» and a container that came or went «gone» or not, until refresh_after's 5 min). The same stamp (rsServicesStamp():
- * Docker's pid and socket, the containers' folder, libvirt's socket — RAM only — and the folders his last look missed, on
- * the awake disks), every RS_FIRST_EVERY while he is hired; calm for OFFICE_SHARES_CALM → his look anew, then a pause of
- * RS_FIRST_PAUSE. Never set up (rsFirstTick()'s case) or no look yet: nothing. $now, $h (staff, hired, services, scan) for
- * the tests; the new state or null.
+ * is off» and a container that came or went «gone» or not, until refresh_after's 5 min). Every RS_FIRST_EVERY while he is
+ * hired, RAM and one stat: the VM service and Docker itself (rsVmsStamp(), calm for OFFICE_SHARES_CALM) and which containers
+ * there are (rsContainersStamp(), the same ones for RS_SERVICES_PAUSE: a job's container that comes and goes is none) → his
+ * look anew, then nothing for RS_SERVICES_PAUSE. Never while the engine's lock is held (a run or the setup at work) nor while
+ * its data folder lies on a sleeping disk: the look waits. What his last look missed isn't looked for here (review 3, F5:
+ * folders gone for good cost a stat each every 3 s, and the one that came back a second look). Never set up (rsFirstTick()'s
+ * case) or no look yet: nothing. $now, $h (data, staff, hired, vms, containers, asleep, held, scan) for the tests; the new
+ * state or null.
  */
 function rsServicesTick(?float $now = null, ?array $h = null): ?array
 {
@@ -2177,7 +2182,7 @@ function rsServicesTick(?float $now = null, ?array $h = null): ?array
         return null;
     }
     $now ??= hrtime(true) / 1e9;
-    $GLOBALS['rs']['services'] ??= ['next' => 0.0, 'staff' => null, 'hired' => false, 'due' => []];
+    $GLOBALS['rs']['services'] ??= ['next' => 0.0, 'staff' => null, 'hired' => false, 'vms' => [], 'containers' => [], 'waits' => false];
     $m = &$GLOBALS['rs']['services'];
     if ($now < $m['next']) {
         return null;
@@ -2192,14 +2197,26 @@ function rsServicesTick(?float $now = null, ?array $h = null): ?array
         $m['hired'] = ($h['hired'] ?? fn (): bool => in_array('restore', staffHired($file), true))();
     }
     if (!$m['hired']) {
-        $m['due'] = [];                                     // hired again: his first look is new anyway
+        [$m['vms'], $m['containers'], $m['waits']] = [[], [], false];       // hired again: his first look is new anyway
         return null;
     }
-    if (!officeSharesDue($m['due'], ($h['services'] ?? 'rsServicesStamp')(), $now)) {
+    $vms = officeSharesDue($m['vms'], ($h['vms'] ?? 'rsVmsStamp')(), $now);
+    $containers = officeSharesDue($m['containers'], ($h['containers'] ?? 'rsContainersStamp')(), $now, RS_SERVICES_PAUSE);
+    $m['waits'] = $m['waits'] || $vms || $containers;
+    if (!$m['waits']) {
         return null;
     }
-    $m['next'] = $now + RS_FIRST_PAUSE;
-    logLine('Mr. Restori: the VM service, the containers or a missing folder changed - his look taken anew');
+    $data = $h['data'] ?? rsUbData();
+    if (($h['asleep'] ?? fn (): bool => function_exists('backupHomeAsleep') && backupHomeAsleep($data))()
+        || ($h['held'] ?? fn (): bool => flockHeld("$data/state/lock"))()) {
+        $m['next'] = $now + RS_SERVICES_HELD;
+        return null;
+    }
+    $m['waits'] = false;
+    $m['vms']['looked'] = $m['vms']['stamp'];               // this look sees both
+    $m['containers']['looked'] = $m['containers']['stamp'];
+    $m['next'] = $now + RS_SERVICES_PAUSE;
+    logLine('Mr. Restori: the VM service or the containers changed - his look taken anew');
     return ($h['scan'] ?? 'rsDockerBackScan')();
 }
 
@@ -2264,7 +2281,29 @@ function rsRunTick(?float $now = null, ?array $h = null): bool
     return true;
 }
 
-/** Which containers there are and whether the VM service runs, as a stamp: one read and three stats, nothing asked */
+/** Whether the VM service runs, and which Docker (its pid and socket), as a stamp: RAM only */
+function rsVmsStamp(): string
+{
+    clearstatcache(true, RS_LIBVIRT_SOCK);
+    return houseDockerGeneration() . '|' . (file_exists(RS_LIBVIRT_SOCK) ? 'vms' : '-');
+}
+
+/** Which containers there are, as a stamp: their folders' names (the ids), read again only when the folder's time changed */
+function rsContainersStamp(string $dir = RS_DOCKER_DIR): string
+{
+    static $memo = [];
+    clearstatcache(true, $dir);
+    $at = (int) @filemtime($dir);
+    if (($memo[$dir]['at'] ?? null) !== $at || $at >= time() - 2) {        // just changed: the second may hold another change
+        $memo[$dir] = ['at' => $at, 'stamp' => md5(implode('|', @scandir($dir) ?: []))];
+    }
+    return $memo[$dir]['stamp'];
+}
+
+/**
+ * While never set up (rsFirstTick()): which containers there are, whether the VM service runs and which folders his last look
+ * missed are back, as a stamp: one read and three stats, nothing asked, and rsBackStamp()'s
+ */
 function rsServicesStamp(): string
 {
     clearstatcache();

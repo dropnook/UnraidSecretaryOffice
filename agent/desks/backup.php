@@ -1380,10 +1380,19 @@ function backupKopiaLastWord(string $file): ?string
  * another server's, e.g. the old one's before a move (the delete dialog of old sources says so, desk.js orphansPick()).
  * $all: the history still has every line (fewer than the engine's UB_HISTORY_MAX = 200), so that run is this server's first;
  * else it is only the oldest one kept. Null: no run of this server yet (between the first Apply and the end of the first run)
- * — every copy is then older (the second review, N2: the dialog lost its warning exactly then).
+ * — every copy is then older (the second review, N2: the dialog lost its warning exactly then). The whole history is read only
+ * when the file changed (a run adds a line): he looks often, a run ends once a night.
  */
 function backupFirstRun(string $file, bool &$all = false): ?int
 {
+    static $memo = [];
+    clearstatcache(true, $file);
+    $st = @stat($file);
+    $is = $st ? "$file:{$st['mtime']}:{$st['size']}:{$st['ino']}" : '-';
+    if (($memo['is'] ?? null) === $is) {
+        $all = $memo['all'];
+        return $memo['first'];
+    }
     $lines = @file($file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [];
     $all = count($lines) < BACKUP_HISTORY_KEPT;
     $first = null;
@@ -1393,6 +1402,7 @@ function backupFirstRun(string $file, bool &$all = false): ?int
             $first = min($first ?? PHP_INT_MAX, (int) $j['started']);
         }
     }
+    $memo = ['is' => $is, 'all' => $all, 'first' => $first];
     return $first;
 }
 
