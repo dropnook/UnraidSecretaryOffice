@@ -2115,11 +2115,37 @@ files_keep() {
 # else mounted in a share: in the snapshot each is an empty folder, and rsync copies an empty folder without a word - from the first night
 # on nothing looks like a loss, later the good copy would be deleted and age out. Whatever the inventory mounts itself (child
 # datasets of the plan) is there and no hole; what the user leaves out (exclude_dataset, an ignore rule) is none either.
+# files_zfs <pool ...> -> FZ: «mounted<TAB>canmount<TAB>dataset<TAB>mount point» for every dataset - of every pool: one can belong into another's share -;
+# 1: zfs did not say. A pool that sleeps is asked nothing: what the run's inventory knows of it, and the mount table, say the same. The pools given
+# (those the copy was just read from) are always asked
+FZ=""
+files_zfs() {
+    local d="${UB_ZFS_KSTAT:-}" i n
+    local -A all=()
+    local -a ask=()
+    FZ=""
+    [[ -z "$d" && "$UB_MNT" == /mnt ]] && d=/proc/spl/kstat/zfs
+    if [[ -n "$d" && -d "$d" ]]; then for i in "$d"/*/; do [[ ! -d "$i" ]] || { i="${i%/}"; all[${i##*/}]=1; }; done
+    else
+        for i in "${!MT_TARGET[@]}"; do [[ "${MT_FSTYPE[$i]}" != "zfs" ]] || all[${MT_SOURCE[$i]%%[/@]*}]=1; done
+        for i in "${!ZDS_MP[@]}"; do all[${i%%/*}]=1; done
+    fi
+    for n in "$@"; do [[ -z "$n" ]] || all[$n]=1; done
+    for n in "${!all[@]}"; do
+        if in_list "$n" "$@" || ! ub_base_asleep "$n"; then ask+=( "$n" ); continue; fi
+        for i in "${!ZDS_MP[@]}"; do
+            [[ "${i%%/*}" != "$n" ]] || FZ+="$(mounted_at "$i" "${ZDS_MP[$i]}" && echo yes || echo no)"$'\t'"${ZDS_CAN[$i]}"$'\t'"$i"$'\t'"${ZDS_MP[$i]}"$'\n'
+        done
+    done
+    (( ${#ask[@]} )) || return 0
+    i="$(timeout 60 zfs list -H -p -r -t filesystem -o mounted,canmount,name,mountpoint "${ask[@]}" 2>/dev/null)" || return 1
+    FZ+="$i"
+}
 # files_holes -> FU_HOLES: path below the unit => subvolume | dataset | mount («.»: the unit as a whole). 1: not to be told
 declare -gA FU_HOLES=()
 files_holes() {
-    local s b layer p at t i x rel mnt can key ref name q docker
-    local -a excl=()
+    local s b layer p at t i x rel mnt can name q docker zfs=""
+    local -a excl=() pools=()
     local -A got=()
     FU_HOLES=()
     [[ "$FU_KIND" != "flash" ]] || return 0
@@ -2128,6 +2154,7 @@ files_holes() {
     docker="$(sed -n 's/^DOCKER_IMAGE_FILE="\{0,1\}\([^"]*\).*/\1/p' "$UB_BOOT/config/docker.cfg" 2>/dev/null | tail -n 1)"
     docker="${docker#"$UB_MNT"/*/}"; docker="${docker%/}"
     mounts_load
+    while IFS= read -r b; do [[ "${INV_BASE_FS[$b]:-}" != "zfs" ]] || pools+=( "${INV_BASE_SRC[$b]%%/*}" ); done < <(for s in "${FU_SHARES[@]}"; do share_bases "$s"; done)
     for s in "${FU_SHARES[@]}"; do
         mapfile -t excl < <(cfg_list "share|$s|exclude_dataset")
         while IFS='|' read -r b _ layer _; do
@@ -2145,14 +2172,14 @@ files_holes() {
                         [[ "$rel" == "$s/"* ]] && ! files_away "$s" "${rel#"$s"/}" "$b" && ! files_sub_off "$b" "$rel" && files_hole "$s" "$at" "$p" "${rel#"$s"/}" && got[$rel]=subvolume
                     done <<<"$x" ;;
                 zfs)
-                    x="$(timeout 60 zfs list -H -p -t filesystem -o mounted,canmount,keystatus,referenced,name,mountpoint 2>/dev/null)" || return 1        # of every pool: one can belong into another's share
-                    while IFS=$'\t' read -r mnt can key ref name q; do
+                    [[ -n "$zfs" ]] || { files_zfs "${pools[@]}" || return 1; zfs=1; }
+                    while IFS=$'\t' read -r mnt can name q; do
+                        # however small it is: what lies in it can't be seen while it is not mounted
                         [[ "$mnt" == "no" && "$can" == "on" && ( "$q" == "$p" || "$q" == "$p/"* ) ]] && ! files_left_out "$name" "${excl[@]}" || continue
-                        [[ "$key" == "unavailable" ]] || { is_uint "$ref" && (( ref > 262144 )); } || continue        # nothing in it but its own root
                         rel="${q#"$p"}"; rel="${rel#/}"
                         ! files_away "$s" "$rel" "$b" || continue
                         if [[ -z "$rel" ]] || ! mountpoint -q "$at/$rel" 2>/dev/null; then got[$s${rel:+/$rel}]=dataset; fi
-                    done <<<"$x" ;;
+                    done <<<"$FZ" ;;
             esac
         done <<<"${INV_LOCS[$s]:-}"
     done

@@ -1252,6 +1252,51 @@ function testUsbWriteHoles(): void
     $w->close('usb write: locked datasets');
 }
 
+/** A dataset that isn't mounted is a hole however small (L3a) - and one on another pool, asleep, is known without a question to that pool (F6) */
+function testUsbWriteSleepingPool(): void
+{
+    if (($no = usbWriteNeeds('zpool', 'zfs')) !== '' || !is_dir('/sys/module/zfs')) {
+        check("usb write: a sleeping ZFS pool - not run here ($no)", true);
+        return;
+    }
+    $z = 'usow' . getmypid();
+    $y = 'usoy' . getmypid();
+    $w = new UsbWrite('sleeping', 400, [], "[share \"Fotos\"]\nmode = kopia\n[app \"db\"]\nkopia = yes\nfolder = appdata/db\n");
+    $sh = fn (string $c) => (string) shell_exec("cd {$w->t} && { $c\n} 2>&1");
+    $made = $sh("truncate -s 300M z.img y.img; mkdir src/oak src/rowan; zpool create -f -o cachefile=none -O mountpoint={$w->t}/src/oak $z {$w->t}/z.img && zpool create -f -o cachefile=none -O mountpoint={$w->t}/src/rowan $y {$w->t}/y.img"
+        . " && zfs create $z/Fotos && zfs create $z/Fotos/tiny && zfs create $z/appdata && zfs create $z/appdata/db && zfs create $z/appdata/db/wal && zfs create -o mountpoint={$w->t}/src/oak/Fotos/far $y/far");
+    $w->src('echo a >a; echo t >tiny/t; echo f >far/f', 'oak/Fotos');
+    $w->src('echo d >db/d; echo w >db/wal/w', 'oak/appdata');
+    $made .= $sh("zfs unmount $z/Fotos/tiny && zfs unmount $y/far && zfs unmount $z/appdata/db/wal && mkdir -p src/oak/Fotos/tiny src/oak/Fotos/far src/oak/appdata/db/wal");
+    $real = trim((string) shell_exec('command -v zfs'));
+    file_put_contents("{$w->t}/bin/zfs", "#!/bin/bash\necho \"\$*\" >>{$w->t}/asked\nexec $real \"\$@\"\n");
+    chmod("{$w->t}/bin/zfs", 0755);
+    // the inventory, as a run makes it at its start; whoever asks zfs from then on is noted
+    $pre = 'mounts_load; zfs_load; rm -f "$T/asked"';
+    $asked = fn () => array_values(array_filter(file("{$w->t}/asked", FILE_IGNORE_NEW_LINES) ?: []));
+    $miss = fn (array $n) => array_map(fn ($m) => $m['why'] ?? null, array_column($w->record('Shares/Fotos', $n['state'])['missed'] ?? [], null, 'path'));
+    $both = 'Fotos|oak|single appdata|oak|single';
+    $w->disks(['oak' => 'Mounted', $z => 'Mounted', $y => ['fsStatus' => 'Mounted', 'spundown' => '1']]);
+    $r = $w->night($pre, [], $both);
+    $a = $asked();
+    $got = $miss($r);
+    ksort($got);
+    same('usb write: datasets of a few bytes that are not mounted are named, from the first night on - also one of another pool that sleeps', ['far' => 'dataset', 'tiny' => 'dataset'], $got, $made . $w->log);
+    same('usb write: ... an app with one: no state without it', [['failed', 'not_in_snapshot'], []],
+        [(fn ($l) => [$l['result'] ?? null, $l['code'] ?? null])(array_column($w->json('states.json')['units'] ?? [], 'last', 'dir')['Apps/db'] ?? []), $w->unit('Apps/db')['states']], $w->log);
+    same('usb write: ... the pool that sleeps was asked nothing: every question names its pools, never that one', [true, [], []],
+        [count($a) > 0, array_values(preg_grep("/\\b$y\\b/", $a) ?: []), array_values(preg_grep("/\\b$z\\b/", $a, PREG_GREP_INVERT) ?: [])], implode("\n", $a) . $w->log);
+    $w->disks(['oak' => 'Mounted', $z => ['fsStatus' => 'Mounted', 'spundown' => '1'], $y => 'Mounted']);
+    $w->src('echo b >a', 'oak/Fotos');
+    $r = $w->night($pre, [], $both);
+    $a = $asked();
+    same('usb write: ... awake it is asked; so is the share\'s own pool, whatever Unraid last noted of it (it was just read)', [true, true, 'dataset', 'dataset'],
+        [(bool) preg_grep("/\\b$y\\b/", $a), (bool) preg_grep("/\\b$z\\b/", $a), $miss($r)['far'] ?? null, $miss($r)['tiny'] ?? null], implode("\n", $a) . $w->log);
+    $sh("zpool destroy -f $z; zpool destroy -f $y");
+    check('usb write: the test\'s pools are gone again', !preg_match("/\\b($z|$y)\\b/", (string) shell_exec('zpool list -H -o name')));
+    $w->close('usb write: a sleeping ZFS pool');
+}
+
 /** The source: not mounted, empty, a disk missing, gone while it is copied; split shares, an app on one of three bases; empty folders */
 function testUsbWriteGuards(): void
 {
