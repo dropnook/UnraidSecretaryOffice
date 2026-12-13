@@ -2132,7 +2132,10 @@ async function snapAxis(browser) {
   const t0 = Date.now();
   const fail = (what) => res.fails.push(what);
   const state = JSON.parse(fs.readFileSync(path.join(REPO, 'tests', 'ui', 'demo', 'snapshot-axis.json'), 'utf8'));
-  const h = await startHarness({ demo: true, alias: { snapshot: 'snapshot-axis' } });
+  // always at ten in the evening: the axis counts in days, the demo's times move with the clock (a run over midnight was red)
+  const ahead = new Date().setHours(22, 0, 0, 0) - Date.now();
+  const h = await startHarness({ demo: true, alias: { snapshot: 'snapshot-axis' }, ahead });
+  const evening = (ms) => { const D = Date; globalThis.Date = class extends D { constructor(...a) { if (a.length) super(...a); else super(D.now() + ms); } static now() { return D.now() + ms; } }; };
   const lane = (ds) => `.sp-lane[data-id="vol|zfs:${ds}"]`;
   try {
     for (const theme of ['dark', 'light']) {
@@ -2140,6 +2143,7 @@ async function snapAxis(browser) {
         const at = `${theme} ${width}`;
         const ctx = await browser.newContext({ viewport: { width, height: 900 }, locale: 'en-US' });
         await ctx.addInitScript((t) => { try { localStorage.setItem('office.theme', t); localStorage.setItem('office.snapshot.backup', '1'); } catch (e) { /* none */ } }, theme);
+        await ctx.addInitScript(evening, ahead);
         const page = await ctx.newPage();
         const errors = [];
         page.on('pageerror', (e) => errors.push(`page error: ${String(e.message).slice(0, 160)}`));
@@ -2270,6 +2274,7 @@ async function snapAxis(browser) {
     many.zfs.snapshots = Array.from({ length: 2000 }, (_, i) => ({ ...one, id: `zfs:cache/d${i % 60}@s${i}`, vol: `zfs:cache/d${i % 60}`, ds: `cache/d${i % 60}`, name: `s${i}`, guid: String(i + 1), t: many.time - Math.floor(i / 60) * 43200 - i }));
     h.setState('snapshot', many);
     const ctx = await browser.newContext({ viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2, locale: 'en-US' });
+    await ctx.addInitScript(evening, ahead);
     const page = await ctx.newPage();
     await page.goto(`${h.url}#/snapshot/snapshots`, { waitUntil: 'load' });
     await page.waitForSelector('.group', { timeout: 15000 });
