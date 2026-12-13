@@ -161,6 +161,7 @@ function partnerLocked(x) { return !!(x && x.partner && !x.partner.gone); }
 function fromBackup(s) {
   const name = s.name || '';
   if (s.fs === 'btrfs' && /^\d{8}-\d{4}$/.test(name)) return true;
+  if ((s.fs || 'zfs') === 'zfs' && name.startsWith('uso-usb-')) return true;      // 2.0.0: reserved for his USB targets' own snapshots (the agent's snapshotEngineMade())
   const list = state?.backup?.prefixes || (state?.backup?.prefix ? [state.backup.prefix] : []);
   return list.some((p) => p && name.startsWith(p) && /^\d{8}-\d{4}$/.test(name.slice(p.length)));
 }
