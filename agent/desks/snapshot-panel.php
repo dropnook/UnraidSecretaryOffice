@@ -68,8 +68,11 @@ final class SnapshotRuns
     private array $runs = [];
     private ?int $first;
 
-    /** @param int $newest  the time in the name of the series' newest snapshot: its run may be at work, not in the plan's state yet */
-    public function __construct(private array $cron, int $last, private int $newest, int $now)
+    /**
+     * @param int    $newest  when the series' newest snapshot was made: its run may be at work, not in the plan's state yet
+     * @param string $stamp   the «Ymd-Hi» in its name
+     */
+    public function __construct(private array $cron, int $last, int $newest, private string $stamp, int $now)
     {
         // cronPrevious() looks 40 days back: what came before that isn't due any more
         $due = snapshotCronAfter($cron, max($last, $newest, $now - 40 * 86400));
@@ -82,7 +85,7 @@ final class SnapshotRuns
             $prev = $this->runs ? $this->runs[count($this->runs) - 1] : null;
             $t = $prev === null ? $this->first : $this->after($prev);
             // the hour that comes twice in autumn gives a name that is already there: that run takes none
-            while ($t !== null && date('Ymd-Hi', $t) <= date('Ymd-Hi', $prev ?? $this->newest)) {
+            while ($t !== null && date('Ymd-Hi', $t) <= ($prev === null ? $this->stamp : date('Ymd-Hi', $prev))) {
                 $t = $this->after($t);
             }
             if ($t === null || ($this->first !== null && $t > $this->first + SNAPSHOT_GOES_FAR)) {
@@ -157,7 +160,7 @@ function snapshotGoesMark(array $state, int $now, ?array $rotational = null): ar
             if (!empty($s['detected'])) {
                 $unread[$ds] = true;
             }
-            $series[$id]["$fs:$ds"][] = [$fs, $i, (string) $s['name'], snapshotNameTime((string) $s['name'])];
+            $series[$id]["$fs:$ds"][] = [$fs, $i, (string) $s['name'], snapshotNameTime((string) $s['name']), (int) $s['t']];
         }
     }
     foreach ($series as $id => $places) {
@@ -169,11 +172,12 @@ function snapshotGoesMark(array $state, int $now, ?array $rotational = null): ar
                 continue;
             }
             usort($list, fn (array $a, array $b): int => strcmp(substr($b[2], -13), substr($a[2], -13)));
-            $newest = (int) $list[0][3];
+            // by its creation, not by its name: in the autumn hour that comes twice a name means two times
+            $newest = $list[0][4];
             if ($newest > $now) {
-                continue;                       // the clock was set back: the names say nothing about what comes next
+                continue;                       // the clock was set back: nothing is known about what comes next
             }
-            $runs = new SnapshotRuns($cron, (int) ($p['last_run'] ?? 0), $newest, $now);
+            $runs = new SnapshotRuns($cron, (int) ($p['last_run'] ?? 0), $newest, substr($list[0][2], -13), $now);
             foreach ($list as $at => [, $i, , $made]) {
                 $s = $state[$fs]['snapshots'][$i];
                 if (!empty($s['holds']) || !empty($s['clones']) || snapshotFixedMounts($s)) {
