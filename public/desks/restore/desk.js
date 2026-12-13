@@ -2645,7 +2645,7 @@ function moveSection() {
   const flash = () => {
     const mode = o.from ? o.flash : (here && engine().flash) || null;
     if (mode === 'tar') return onlyHere || (isBack && !state.flash) ? null : role('move.s1_flash_tar', { path: state.flash && isBack ? state.flash.path : '/mnt/user/UnraidSecretaryOffice/backup/flash/flash.tar.gz' });
-    if (mode === 'snapshot') return role(f.kopia ? 'move.s1_flash_snapshot' : 'move.s1_flash_local');
+    if (mode === 'snapshot' && f.kopia) return role('move.s1_flash_snapshot');
     return role(mode === null ? 'move.s1_flash_unknown' : 'move.s1_flash_off');
   };
   step(T('move.s1'), role('move.s1_text'), flash());
@@ -2664,7 +2664,7 @@ function moveSection() {
     state.place.partner ? role('move.s3_partner_done', { name: state.place.partner.name, when: date(state.place.partner.time) })
       : placeAt.length ? role('move.s3_partner', { names: andList(placeAt) }) : !f.known ? role('move.s3_partner_ask') : null,
     here && placeMaybe.length && !placeAt.length ? role('move.s3_partner_unsure', { names: andList(placeMaybe) }) : null,
-    how === 'local' && !isBack ? (placeAt.length || placeMaybe.length ? role('move.s3_local_partner') : el('p', 'callout warn', T('move.s3_local', { place: kb.place.share }))) : null,
+    how === 'local' && !isBack ? (placeAt.length || placeMaybe.length ? role('move.s3_local_partner') : el('p', 'callout warn', T('move.s3_only_here'))) : null,
     how === 'never' ? el('p', 'callout warn', T('move.s3_never')) : null,
     off, guide ? parts() : how === 'off' ? folded('s3_earlier', ...parts()) : null,
     others.length ? folded('s3_rest', Office.kopiaBack.need({ ...kb, root: null, last: null }), ...Office.kopiaBack.parts({ ...kb, shares: others }).slice(0, 3)) : null);
