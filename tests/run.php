@@ -75136,7 +75136,8 @@ function testTilesMediaPages(): void
     check('pages: no role="button" on a tile (her group heads fold, a snapshot\'s row unfolds by its name — the only two)', !str_contains($jackSrc, "'role', 'button'") && substr_count($snap, "'role', 'button'") === 2
         && str_contains($snap, "const name = el('div', 'row-name link', label);\n  name.tabIndex = 0;\n  name.setAttribute('role', 'button');")
         && str_contains($snap, "const head = el('div', 'group-head');\n  head.tabIndex = 0;\n  head.setAttribute('role', 'button');"));
-    check('pages: no scrollIntoView for a tile (Jack\'s: a dialog\'s error line; and the media card\'s jump to its server row, marked /* reveal */)', !str_contains($snap, 'scrollIntoView') && substr_count($jackSrc, 'scrollIntoView') === 3
+    check('pages: no scrollIntoView for a tile (Jack\'s: a dialog\'s error line; and the media card\'s jump to its server row; hers: the panel left open for the way to the Team Lead — marked /* reveal */)',
+        substr_count($snap, 'scrollIntoView') === 1 && str_contains($snap, "if (at) at.scrollIntoView({ block: 'center' });     /* reveal */") && substr_count($jackSrc, 'scrollIntoView') === 3
         && str_contains($jackSrc, "if (box.scrollIntoView) box.scrollIntoView({ block: 'center', behavior: 'smooth' });   /* reveal */")
         && str_contains($jackSrc, "box.style.display = '';\n  box.scrollIntoView({ block: 'nearest' });"));
     check('pages: nothing hidden — no section, list or tile switched off with hidden', !preg_match('/\b(s|section|plans|pool|dom\.\w+)\.hidden\s*=/', $jackSrc . $snap));
