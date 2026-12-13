@@ -37,6 +37,7 @@ function restoreEntryServer(string $tmp): void
     foreach (['docs', 'Musik', 'appdata', 'UnraidSecretaryOffice'] as $s) {
         symlink("$mnt/cache/$s", "$mnt/user/$s");
     }
+    @mkdir("$tmp/data", 0700, true);
     $known = '';
     for ($i = 1; $i <= 300; $i++) {
         $known .= sprintf("cache/docs@s%03d\t%d\t%d\n", $i, 7000 + $i, 1790000000 + $i * 3600);
@@ -122,7 +123,8 @@ function testRestoreEntryBrowse(): void
         $list = 'zfs list -Hp -t snapshot -o name,guid,creation ';
         $names = fn (array $b): array => array_column($b['entries'], 'name');
         // ---- by its name: no cap, no round over the others, one mount per request, only its own place
-        same('entry: the share\'s list stops at 60 — its oldest of 300 isn\'t there by that way', 'unknown_target', $key(fn () => rsBrowse(['path' => '/mnt/user/docs', 'snap' => 'name:s001'])));
+        $all = array_column(rsBrowse(['path' => '/mnt/user/docs', 'snap' => 'name:s001'])['moments'], 'id');
+        same('entry: the share\'s list stops at 60 — its oldest of 300 isn\'t there by that way', [RS_SNAPS_MAX, 'name:s300', false], [count($all), $all[0] ?? null, in_array('name:s001', $all, true)]);
         $calls();
         $b = rsBrowse(['zsnap' => 'cache/docs@s001', 'guid' => '7001']);
         same('entry: the 300th of 300 opens by its name — asked for alone, mounted once, unmounted again', [true, ['2026', 'inner', 'out'], [$list . 'cache/docs@s001', 'mount cache/docs@s001', 'umount'], []],
@@ -196,12 +198,15 @@ function testRestoreEntryPick(): void
         same('entry: a pick of another snapshot under the name, of one that is gone — refused', ['restore_snapshot_other', 'restore_snapshot_gone'],
             [$key(fn () => rsPlan(['mode' => 'copy', 'guid' => '7002'] + $ask)), $key(fn () => rsPlan(['mode' => 'copy', 'zsnap' => 'cache/docs@gone'] + $ask))]);
         $n = 0;
-        $run = function () use ($p, &$n): array {
+        $run = function () use (&$p, &$n): array {
             $id = "20261213-12000" . ++$n . '-aa00';
             rsPrivateDir(rsData());
             rsPrivateDir(rsDir($id));
             $j = rsJournalNew($id, $p);
-            return rsStep($j, 0);
+            $r = rsStep($j, 0);
+            hardeningRm(rsDir($id));                // only the step is run: no unfinished restore left behind
+            hardeningRm($GLOBALS['rs']['job_file']);
+            return $r;
         };
         $known = (string) file_get_contents("$tmp/zfs");
         file_put_contents("$tmp/zfs", str_replace("cache/docs@s001\t7001", "cache/docs@s001\t7999", $known));
