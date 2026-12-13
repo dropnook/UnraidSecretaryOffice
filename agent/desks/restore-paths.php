@@ -73,6 +73,7 @@ function rsSharesBack(array $state, array &$ctx, array $settings, array $engine,
         }
     }
     $out = [];
+    $fills = officeOpenFills(rsData());
     foreach (array_keys($names) as $n) {
         $n = (string) $n;
         if (!preg_match(RS_SHARE_NAME, $n) || $n[0] === '.') {
@@ -89,6 +90,7 @@ function rsSharesBack(array $state, array &$ctx, array $settings, array $engine,
             'kopia' => $engine['kopia'] && $mode === 'kopia' ? ['source' => $n, 'last' => $kopiaLast[$n] ?? null] : null,
             'at_partner' => rspChips((array) ($state['partners'] ?? []), [$n]),
             'pulled' => count(rspRestored("/mnt/user/$n")),
+            'fill' => $fills[$n] ?? null,                  // a copy of all of it broke off: what is here isn't complete
             'whole_of' => array_values(array_map('strval', array_keys(array_filter($users[$n] ?? [], fn ($w) => $w === 'whole')))),
             'folders_of' => array_values(array_map('strval', array_keys(array_filter($users[$n] ?? [], fn ($w) => $w === 'folder')))),
             'vms' => array_values(array_unique($vms[$n] ?? [])),

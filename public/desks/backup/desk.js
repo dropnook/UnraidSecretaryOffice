@@ -4739,6 +4739,7 @@ function oldState(o) {
     const sh = (setup.plan.shares || []).find((x) => x.name === o.name && x.exists !== false);
     if (!sh) return { back: 'no', here: null, was, measure: false };
     here = shareHereOwn(sh);
+    if (sh.filling) return { back: 'no', here, was, measure: false };       // Mr. Restori's copy of it is still running or broke off
     measure = here === null && shareBytes(sh) === null;
   } else {
     const units = oldUnitsHere(o);

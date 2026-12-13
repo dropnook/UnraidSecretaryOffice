@@ -3981,8 +3981,10 @@ function backupSetupGet(): array
     if (is_array($plan['shares'] ?? null)) {
         $asleep = sleepingDisks();
         $place = backupPlaceFacts($plan['shares']);
+        $half = officeOpenFills(DATA_DIR . '/restore', true);      // a whole share's restore under way or broken off: half of it isn't «back»
         foreach ($plan['shares'] as &$share) {
             $share += backupShareTop($share, $asleep);
+            $share['filling'] = isset($half[(string) ($share['name'] ?? '')]);
             $share['place'] = $place[(string) ($share['name'] ?? '')] ?? [];
         }
         unset($share);

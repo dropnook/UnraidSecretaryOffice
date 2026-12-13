@@ -93,6 +93,7 @@ require_once __DIR__ . '/restore-libvirt.php';      // all of libvirt.img back f
 require_once __DIR__ . '/restore-offsite.php';      // what «Onto a new server» knows of Kopia: from this server's settings or the old one's packages
 require_once __DIR__ . '/restore-mounts.php';       // a ZFS snapshot read through a mount of the office's own, never .zfs (the 7.4.0 panic)
 require_once __DIR__ . '/restore-targets.php';      // 2.0.0: the backup targets read from themselves, connect for restore only, take over
+require_once __DIR__ . '/restore-fill.php';         // a whole share into an empty share, continued after a break; rsync's exit 23 read by name
 
 function rsSizesFile(): string
 {
@@ -481,32 +482,35 @@ function rsShareSpace(string $share, array &$ctx): array
 {
     $set = rsShareSettings(rsShareCfg($share, $ctx), $ctx);
     $now = rsShareNow($share, $ctx);
-    $floor = $set['floor'] ?? 0;
-    $free = function (string $name) use ($ctx, $set, $floor): ?int {
-        $names = [$name];
-        if ($name === 'array') {
-            $names = [];
-            foreach ($ctx['disks'] ?? [] as $sec => $d) {
-                $n = (string) ($d['name'] ?? $sec);
-                if (preg_match('/^disk\d+$/D', $n) && (!$set['include'] || in_array($n, $set['include'], true)) && !in_array($n, $set['exclude'], true)) {
-                    $names[] = $n;
-                }
-            }
-        }
-        $sum = null;
-        foreach ($names as $n) {
-            $kb = $ctx['disks'][$n]['fsFree'] ?? null;
-            if (is_string($kb) && ctype_digit($kb)) {
-                $sum = ($sum ?? 0) + max(0, (int) $kb * 1024 - $floor);
-            }
-        }
-        return $sum;
-    };
+    $free = fn (string $name): ?int => ($d = rsShareFrees($name, $set, $ctx)) ? array_sum($d) : null;
     $secondary = $now['exclusive'] ? null : $set['secondary'];
     $a1 = $free($set['primary']);
     $a2 = $secondary !== null ? $free($secondary) : null;
     return ['primary' => $set['primary'], 'secondary' => $secondary, 'primary_free' => $a1, 'secondary_free' => $a2,
             'free' => $a1 === null && $a2 === null ? null : (int) ($a1 ?? 0) + (int) ($a2 ?? 0)];
+}
+
+/** The room a share has on a pool — or on each array disk it may use («array») —, less its minimum free space: name => bytes */
+function rsShareFrees(string $name, array $set, array $ctx): array
+{
+    $names = [$name];
+    if ($name === 'array') {
+        $names = [];
+        foreach ($ctx['disks'] ?? [] as $sec => $d) {
+            $n = (string) ($d['name'] ?? $sec);
+            if (preg_match('/^disk\d+$/D', $n) && (!$set['include'] || in_array($n, $set['include'], true)) && !in_array($n, $set['exclude'], true)) {
+                $names[] = $n;
+            }
+        }
+    }
+    $out = [];
+    foreach ($names as $n) {
+        $kb = $ctx['disks'][$n]['fsFree'] ?? null;
+        if (is_string($kb) && ctype_digit($kb)) {
+            $out[$n] = max(0, (int) $kb * 1024 - ($set['floor'] ?? 0));
+        }
+    }
+    return $out;
 }
 
 /** Unraid's settings of a share (on the flash) */
@@ -995,18 +999,22 @@ function rsMomentHolds(array &$moments, bool $whole): void
  * what he left next to folders himself left out), name => {kind, bases}; count = how many there are in all. A name
  * with a tab comes back like any other; one with another control character (a line break …) is not offered — it
  * would break the lines of his log and journal — but named in `left` (escaped, as `ls -b` shows it), never dropped
- * unsaid (scenario batch C, R1). A btrfs subvolume's empty place (rsSubvolGap()) isn't offered either, but named in `gaps` — unless
+ * unsaid (scenario batch C, R1); `own`: the names of his and Ms. Dustdevil's left out. A btrfs subvolume's empty place (rsSubvolGap()) isn't offered either, but named in `gaps` — unless
  * another part has the name: then that comes back, and what is missing is named in `gaps_part` as «name (pool)».
  */
 function rsMomentEntries(array $moment, array $roots = [], array $guard = []): array
 {
-    $names = $left = $office = $gaps = [];
+    $names = $left = $office = $gaps = $seen = $own = [];
     $count = 0;
     foreach ($moment['parts'] as $base => $part) {
         // a ZFS snapshot read under a mount of the office's own (restore-mounts.php), let go after this part
         $real = rsSnapReal((string) $part['path'], 'entries');
         foreach ($real !== null ? (@scandir($real, SCANDIR_SORT_ASCENDING) ?: []) : [] as $n) {
-            if ($n === '.' || $n === '..' || $n === '.zfs' || $n === RS_STOREROOM || $n === OFFICE_STOREROOM_OLD || preg_match(RS_OWN_LEFTOVER, $n)) {
+            if ($n === '.' || $n === '..') {
+                continue;
+            }
+            if ($n === '.zfs' || $n === RS_STOREROOM || $n === OFFICE_STOREROOM_OLD || preg_match(RS_OWN_LEFTOVER, $n)) {
+                $own[$n] = true;
                 continue;
             }
             if (preg_match('/[\x00-\x08\x0a-\x1f\x7f]/', $n)) {
@@ -1026,7 +1034,8 @@ function rsMomentEntries(array $moment, array $roots = [], array $guard = []): a
                 continue;
             }
             unset($office[$n]);
-            if (!isset($names[$n])) {
+            if (!isset($seen[$n])) {
+                $seen[$n] = true;                  // a name on two parts is one, also beyond those listed
                 $count++;
                 if (count($names) >= RS_ENTRIES_MAX * 4) {
                     continue;                      // counted, not listed
@@ -1048,7 +1057,7 @@ function rsMomentEntries(array $moment, array $roots = [], array $guard = []): a
     ksort($part, SORT_STRING);
     $gaps = array_map('strval', array_keys(array_diff_key($gaps, $names)));
     sort($gaps, SORT_STRING);
-    return ['names' => $names, 'count' => $count, 'left' => $left, 'office' => $office, 'gaps' => $gaps,
+    return ['names' => $names, 'count' => $count, 'left' => $left, 'office' => $office, 'gaps' => $gaps, 'own' => array_map('strval', array_keys($own)),
             'gaps_part' => array_map(fn ($n, $bases) => "$n (" . implode(', ', $bases) . ')', array_keys($part), $part)];
 }
 
@@ -2794,6 +2803,10 @@ function rsJournalRow(array $j): array
         // a copy cut midway, not removed yet: said on the page, «Put back» removes it
         'unfinished' => in_array($j['result'] ?? '', ['failed', 'interrupted'], true) && !in_array($j['putback']['result'] ?? '', ['ok', 'warnings'], true)
             ? array_column(rsUnfinishedOf((array) ($j['steps'] ?? [])), 'path') : [],
+        // a whole share's copy that broke off: not complete, «Continue copying…» — or continued by that restore
+        'fill'       => officeFillOpen($j),
+        'continue_of' => $j['continue_of'] ?? null,
+        'continued'  => is_array($j['continued'] ?? null) ? $j['continued'] : null,
     ];
 }
 
@@ -2828,6 +2841,9 @@ function rsCanPutback(array $j): bool
     if (($j['kind'] ?? '') === 'putback' || $kopiaAll || !in_array($j['result'] ?? '', ['ok', 'warnings', 'failed', 'interrupted'], true)) {
         return false;
     }
+    if (is_array($j['continued'] ?? null) && ($j['continued']['result'] ?? '') !== 'refused') {
+        return false;                       // continued by another restore: that one's «Put back» has all of it
+    }
     // a swap's put back that failed (its set-aside dataset busy) leaves the swap standing: offered again (review H2)
     $again = ($j['kind'] ?? '') === 'partner_swap' && in_array($j['putback']['result'] ?? '', ['failed', 'interrupted'], true);
     if (is_array($j['putback'] ?? null) && !in_array($j['putback']['result'] ?? '', ['refused'], true) && !$again) {
@@ -2844,8 +2860,13 @@ function rsCanPutback(array $j): bool
  */
 function rsLeftStopped(array $j): array
 {
-    $left = [];
+    $left = $before = [];
     foreach ((array) ($j['steps'] ?? []) as $s) {
+        // a broken-off copy continued and broken off again: what the one before had left stopped still is
+        foreach (is_array($s) && !in_array($s['state'] ?? '', ['ok', 'warning'], true) ? (array) ($s['continue']['left'] ?? []) : [] as $c) {
+            $before[] = (string) $c;
+            $left[(string) $c] = true;
+        }
         if (!is_array($s) || !in_array($s['state'] ?? '', ['ok', 'warning', 'failed'], true)) {
             continue;
         }
@@ -2856,7 +2877,7 @@ function rsLeftStopped(array $j): array
             unset($left[(string) $c]);
         }
     }
-    return array_values(array_intersect(array_map('strval', (array) ($j['stopped'] ?? [])), array_keys($left)));
+    return array_values(array_unique(array_intersect(array_merge($before, array_map('strval', (array) ($j['stopped'] ?? []))), array_map('strval', array_keys($left)))));
 }
 
 /**
@@ -2959,7 +2980,7 @@ function rsPlanBase(string $kind, string $what, array $target): array
 {
     return ['kind' => $kind, 'what' => $what, 'target' => $target, 'method' => null, 'steps' => [], 'blockers' => [], 'notes' => [],
             'after' => [], 'aside' => [], 'stops' => [], 'downtime' => null, 'sizes' => null, 'options' => null,
-            'putback_pre' => [], 'putback_post' => [], 'putback_of' => null];
+            'putback_pre' => [], 'putback_post' => [], 'putback_of' => null, 'continue_of' => null];
 }
 
 /**
@@ -2993,6 +3014,7 @@ function rsPlanKind(string $kind, array $r, string $stamp): array
         'kopia'   => rsPlanKopia($r, $stamp),
         'pick'    => rsPlanPick($r, $stamp),
         'putback' => rsPlanPutback($r, $stamp),
+        'continue' => rsPlanContinue($r, $stamp),
         'partner' => rsPlanPartner($r, $stamp),
         'partner_start' => rsPlanPartnerStart($r, $stamp),
         'partner_swap' => rsPlanPartnerSwap($r, $stamp),
@@ -3470,6 +3492,7 @@ function rsPlanFilesFor(string $path, string $momentId, string $mode, bool $wake
     }
     $plan['share_now'] = $now;
     $plan['woke'] = $woke;
+    $plan['fill_open'] = officeOpenFills(rsData())[$share] ?? null;      // a copy into this share broke off and wasn't continued: said
     $places = rsLocate($path, $ctx);
     $asleep = array_values(array_map(fn ($p) => $p['base'], array_filter($places, fn ($p) => $p['asleep'])));
     // a part still asleep: tick «wake» — or, ticked, it didn't answer
@@ -3544,7 +3567,9 @@ function rsPlanFilesFor(string $path, string $momentId, string $mode, bool $wake
             $plan['notes'][] = ['key' => 'note.files_office_left', 'warn' => true,
                                 'params' => ['names' => implode(', ', array_keys($e['office'])), 'office' => implode(', ', array_unique($e['office']))]];
         }
-        if ($e['count'] > RS_ENTRIES_MAX) {
+        $fill = $now['state'] === 'empty' && $mode !== 'copy';       // straight into the empty share, as one copy (rsPlanFill())
+        $many = $e['count'] > RS_ENTRIES_MAX;
+        if ($many && (!$fill || $items !== null || $asleep)) {
             $plan['blockers'][] = ['key' => 'restore_too_many', 'params' => ['n' => $e['count'], 'max' => RS_ENTRIES_MAX]];
             return $plan;
         }
@@ -3555,11 +3580,15 @@ function rsPlanFilesFor(string $path, string $momentId, string $mode, bool $wake
         if ($e['gaps_part']) {
             $plan['notes'][] = ['key' => 'note.files_gaps_part', 'warn' => true, 'params' => ['names' => implode(', ', $e['gaps_part'])]];
         }
+        if ($many) {
+            return rsPlanFill($plan, $moment, $places, $e, $owner, $ctx);
+        }
         if ($e['left']) {
             $plan['notes'][] = ['key' => 'note.files_names_left', 'warn' => true, 'params' => ['n' => count($e['left']), 'names' => implode(', ', $e['left'])]];
         }
     } else {
         $names = [$rel];
+        $fill = false;
     }
     $sizes = rsSizes();
     $infos = [];
@@ -3595,6 +3624,14 @@ function rsPlanFilesFor(string $path, string $momentId, string $mode, bool $wake
         if (!$chosen) {
             $plan['blockers'][] = ['key' => 'restore_nothing_chosen', 'params' => []];
             return $plan;
+        }
+        if ($fill && !$asleep && count($chosen) === count($names)) {
+            foreach ($plan['options']['entries'] as $x) {
+                foreach ($x['bytes'] === null ? $x['paths'] : [] as $p) {
+                    rsDuQueue($p);                // each entry's size, for the page's choice
+                }
+            }
+            return rsPlanFill($plan, $moment, $places, $e, $owner, $ctx);
         }
     } else {
         $chosen = [$rel];
@@ -4706,9 +4743,7 @@ function rsLaunch(array $plan, bool $run = true): string
     writeAtomic(rsDir($id) . '/plan.json', jsonEncode($plan), 0600, 0, 0);
     $j = rsJournalNew($id, $plan);
     rsJournalWrite($j);
-    if ($plan['putback_of']) {
-        rsMarkPutback($plan['putback_of'], $id, 'queued');
-    }
+    rsMarkOthers($plan, $id, 'queued');
     if (!$run) {
         return $id;
     }
@@ -4719,9 +4754,7 @@ function rsLaunch(array $plan, bool $run = true): string
         $j['reason'] = $p->key;
         $j['finished'] = time();
         rsJournalWrite($j);
-        if ($plan['putback_of']) {
-            rsMarkPutback($plan['putback_of'], $id, 'refused');
-        }
+        rsMarkOthers($plan, $id, 'refused');
         throw $p;
     }
     logLine("Mr. Restori: started $id ({$plan['kind']}: {$plan['what']}) via at");
@@ -4748,20 +4781,33 @@ function rsJournalNew(string $id, array $plan): array
         'stopped'    => [],
         'safety'     => [],
         'sizes'      => $plan['sizes'],
+        'sizes_all'  => $plan['sizes_all'] ?? null,
         'downtime'   => $plan['downtime'],
         'after'      => $plan['after'],
         'putback_of' => $plan['putback_of'],
         'putback'    => null,
+        'continue_of' => $plan['continue_of'] ?? null,
+        'continued'  => null,
     ];
 }
 
-/** Notes on a restore that a put back of it started, and how that went */
-function rsMarkPutback(string $of, string $id, string $result): void
+/** Notes on a restore that a put back of it started, and how that went ($mark `continued`: another one that goes on with it) */
+function rsMarkPutback(string $of, string $id, string $result, string $mark = 'putback'): void
 {
     $j = rsJournal($of);
     if ($j) {
-        $j['putback'] = ['id' => $id, 'result' => $result];
+        $j[$mark] = ['id' => $id, 'result' => $result];
         rsJournalWrite($j, false);
+    }
+}
+
+/** The same on every restore this one ($x: its plan or journal) is about: what it puts back, what it continues */
+function rsMarkOthers(array $x, string $id, string $result): void
+{
+    foreach (['putback_of' => 'putback', 'continue_of' => 'continued'] as $of => $mark) {
+        if (is_string($x[$of] ?? null) && $x[$of] !== '') {
+            rsMarkPutback($x[$of], $id, $result, $mark);
+        }
     }
 }
 
@@ -4793,9 +4839,7 @@ function rsJob(array $args): int
         $j['reason_params'] = ['what' => (string) ($lock['what'] ?? ''), 'run' => (string) ($lock['run'] ?? '')];
         $j['finished'] = time();
         rsJournalWrite($j);
-        if ($j['putback_of']) {
-            rsMarkPutback($j['putback_of'], $id, 'refused');
-        }
+        rsMarkOthers($j, $id, 'refused');
         rsLog($id, "Refused: the engine's lock is held ({$j['reason']})");
         return 75;
     }
@@ -4814,9 +4858,7 @@ function rsJob(array $args): int
     $j['started'] = time();
     $j['pid'] = getmypid();
     rsJournalWrite($j);
-    if ($j['putback_of']) {
-        rsMarkPutback($j['putback_of'], $id, 'running');
-    }
+    rsMarkOthers($j, $id, 'running');
     rsLog($id, "Restore $id ({$j['kind']}: {$j['what']}), " . count($j['steps']) . ' steps');
     $failed = $warn = false;
     // a put back waits while his let-go's job deletes what his journals name (1.99.8, the code review's F5: let go, hired
@@ -4891,11 +4933,9 @@ function rsJob(array $args): int
                 logLine("Mr. Restori: $id - could not start its containers again: " . $e->getMessage());
             }
         }
-        if ($j['putback_of']) {
-            try {
-                rsMarkPutback($j['putback_of'], $id, $j['result']);
-            } catch (Throwable) {
-            }
+        try {
+            rsMarkOthers($j, $id, $j['result']);
+        } catch (Throwable) {
         }
         rsLockRelease($lock);
         if (is_resource($letgo)) {
@@ -4990,7 +5030,7 @@ function rsStepDo(array &$j, int $i): array
         'aside'     => rsDoAside($j, $s),
         'move'      => rsDoMove($j, $s),
         'fresh'     => rsDoFresh($j, $s),
-        'copy'      => rsDoCopy($j, $i),
+        'copy'      => !empty($s['fill']) ? rsDoFill($j, $i) : rsDoCopy($j, $i),
         'put'       => rsDoPut($j, $s),
         'dumpxml'   => rsDoDumpXml($j, $s),
         'define'    => rsDoDefine($j, $s),
@@ -5964,6 +6004,51 @@ function rsAclRefused(string $log, int $from): bool
 }
 
 /**
+ * rsync of a copy step, its progress in the journal: [exit, the log's size before its last words, the ACL options it ended
+ * with]. $tick: asked with the progress a few times a second (a fill's checkpoints)
+ *
+ * @return array{0: int, 1: int, 2: list<string>}
+ */
+function rsRsync(array &$j, int $i, array $acl, array $opts, array $args, ?int $total, ?callable $tick = null): array
+{
+    $log = rsDir($j['id']) . '/log.txt';
+    do {
+        clearstatcache(true, $log);
+        $said = (int) @filesize($log);
+        $p = proc_open(array_merge(['rsync', '-aHX', '--sparse', '--numeric-ids', '--info=progress2', '--no-inc-recursive'], $acl, $opts, $args),
+            [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['file', $log, 'a']], $pipes, '/', rsEnv());
+        if (!is_resource($p)) {
+            return [-1, $said, $acl];
+        }
+        stream_set_blocking($pipes[1], false);
+        $prog = ['done' => 0, 'total' => $total, 'percent' => null];
+        $buf = '';
+        $read = function () use ($pipes, &$buf, &$prog, $tick): array {
+            $chunk = is_resource($pipes[1]) ? (string) @fread($pipes[1], 65536) : '';
+            if ($chunk !== '') {
+                $buf = substr($buf . $chunk, -4096);
+                $parts = preg_split('/[\r\n]+/', trim($buf)) ?: [];
+                if (preg_match('/^\s*([\d,.]+)\s+(\d+)%/', (string) end($parts), $m)) {
+                    $prog['done'] = (int) str_replace([',', '.'], '', $m[1]);
+                    $prog['percent'] = (int) $m[2];
+                }
+            }
+            return $tick !== null ? $tick($prog) : $prog;
+        };
+        $exit = rsWait($j, [$p], $i, $read)[0];
+        // some part of the place took no ACLs after all (a share over several disks): once more without -A — the files are
+        // there, only what else failed counts; the filters stay, so the ACLs already set do too. Any other 23: as it is
+        $again = $exit === 23 && ($acl[0] ?? '') === '-A' && rsAclRefused($log, $said);
+        if ($again) {
+            rsLog($j['id'], '  rsync exit 23 with ACLs - once more without them');
+            array_shift($acl);
+        }
+    } while ($again);
+    $j['steps'][$i]['progress'] = $prog;
+    return [$exit, $said, $acl];
+}
+
+/**
  * Copies a folder (a snapshot's state, a package's TPM state) to a new place with rsync — owners, modes,
  * times, hard links, extended attributes and (where the place takes them, rsAclArgs()) ACLs kept; its progress
  * in the journal. Several sources (the parts of a share on its pools and disks) are put together into one:
@@ -6033,7 +6118,6 @@ function rsDoCopy(array &$j, int $i): array
         $j['steps'][$i]['unfinished'] = ['path' => $to, 'dataset' => $ds];
         rsJournalWrite($j);
     }
-    $log = rsDir($j['id']) . '/log.txt';
     // rsync 3.5.1 (Unraid 7.3.3) refuses a path through a symlink another user owns («refusing to follow a symlink owned by
     // an untrusted user», exit 3, 2026-10-11 on a large server): /mnt/user/<share> of an exclusive share is Unraid's link
     // to its pool, owned by nobody — so rsync gets the pool path (officeUnraidPath(), the same place), the journal keeps
@@ -6051,45 +6135,20 @@ function rsDoCopy(array &$j, int $i): array
     $foreign = !empty($s['foreign']) || array_filter($sources, fn ($x) => rsForeignPath((string) $x));
     $acl = rsAclArgs($file ? dirname($rsTo) : $rsTo);
     $total = (int) ($j['sizes']['need'] ?? 0) ?: null;
-    do {
-        clearstatcache(true, $log);
-        $said = (int) @filesize($log);
-        $p = proc_open(array_merge(['rsync', '-aHX', '--sparse', '--numeric-ids', '--info=progress2', '--no-inc-recursive'], $acl, $foreign ? ['--no-D', '--chmod=ug-s'] : [], $skip, $args),
-            [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['file', $log, 'a']], $pipes, '/', rsEnv());
-        if (!is_resource($p)) {
-            return rsFail('copy_failed', ['path' => $to]);
-        }
-        stream_set_blocking($pipes[1], false);
-        $prog = ['done' => 0, 'total' => $total, 'percent' => null];
-        $buf = '';
-        $read = function () use ($pipes, &$buf, &$prog): array {
-            $chunk = is_resource($pipes[1]) ? (string) @fread($pipes[1], 65536) : '';
-            if ($chunk !== '') {
-                $buf = substr($buf . $chunk, -4096);
-                $parts = preg_split('/[\r\n]+/', trim($buf)) ?: [];
-                if (preg_match('/^\s*([\d,.]+)\s+(\d+)%/', (string) end($parts), $m)) {
-                    $prog['done'] = (int) str_replace([',', '.'], '', $m[1]);
-                    $prog['percent'] = (int) $m[2];
-                }
-            }
-            return $prog;
-        };
-        $exit = rsWait($j, [$p], $i, $read)[0];
-        // some part of the place took no ACLs after all (a share over several disks): once more without -A — the files are
-        // there, only what else failed counts; the filters stay, so the ACLs already set do too. Any other 23: as it is
-        $again = $exit === 23 && ($acl[0] ?? '') === '-A' && rsAclRefused($log, $said);
-        if ($again) {
-            rsLog($j['id'], '  rsync exit 23 with ACLs - once more without them');
-            array_shift($acl);
-        }
-    } while ($again);
-    $j['steps'][$i]['progress'] = $prog;
+    $opts = array_merge($foreign ? ['--no-D', '--chmod=ug-s'] : [], $skip);
+    [$exit, $said, $acl] = rsRsync($j, $i, $acl, $opts, $args, $total);
     $undo = rsWithinUndo(!empty($s['replaces']) && !rsAsideOf($j, $to)
         ? [['do' => 'aside', 'path' => $to, 'to' => ($s['putback_to'] ?? '') !== '' ? $s['putback_to'] : rsBeside($to, 'putback-{T}'), 'optional' => true]] : [], $s);
-    if ($exit !== 0 && $exit !== 24) {
+    // 23 from a backup target (`target`: a disk with a bad sector): ended, with the files it names missing — when that is
+    // surely all (rsMissed()). From anything else 23 is a failed copy, as ever
+    $missed = $exit === 23 && !empty($s['target']) && !$file ? rsMissed($j, $i, array_merge($acl, $opts), $rsFrom, $rsTo, $said) : null;
+    if ($exit !== 0 && $exit !== 24 && $missed === null) {
         return rsFail('copy_failed', ['path' => $to, 'exit' => $exit], 'rsync exit ' . $exit) + ['undo' => $undo];
     }
     unset($j['steps'][$i]['unfinished']);
+    if ($missed !== null) {
+        return rsMissedResult($j, $i, $missed) + ['undo' => $undo];
+    }
     $gaps = $file ? [] : rsSubvolGaps($sources);
     if ($gaps === null) {
         return ['state' => 'warning', 'note' => 'copy_gaps_unknown', 'undo' => $undo];
@@ -6270,6 +6329,9 @@ function rsDoDefine(array &$j, array $s): array
         if (!@file_put_contents($xml, $text)) {
             return rsFail('copy_failed', ['path' => $xml]);
         }
+    }
+    if (($lost = rsMissedDisk($j, $xml)) !== null) {
+        return rsFail('vm_disk_missed', ['name' => $name, 'path' => $lost]);      // a disk of it could not be read: never defined onto a hole
     }
     $res = rsDoVirsh($j, ['define', $xml]);
     if ($adapted && $res['state'] === 'ok') {

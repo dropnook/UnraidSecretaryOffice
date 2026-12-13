@@ -1727,6 +1727,7 @@ function sharesSection() {
 function shareMeta(x) {
   const meta = el('div', 'row-meta');
   if (!x.exists) meta.appendChild(chip(T('sh.missing_chip'), 'danger', T('sh.missing_hint', { share: x.name })));
+  if (x.fill) meta.appendChild(chip(T('sh.fill_chip'), 'danger', T('j.fill_open', { path: x.fill.path })));
   const snaps = snapsChip([x]);
   if (snaps && x.exists) meta.appendChild(snaps);
   const kc = x.kopia ? kopiaChip([{ ...x.kopia, covers: 'data' }], ['data']) : null;
@@ -1772,6 +1773,7 @@ function shareDetail(x) {
     box.appendChild(el('p', 'role', [users.length ? T('sh.used_by', { names: users.join(', ') }) : '', (x.vms || []).length ? T('sh.vms', { names: x.vms.join(', ') }) : '']
       .filter(Boolean).join(' ')));
   }
+  if (x.fill) box.appendChild(fillOpenNote(x.fill));
   if (firstBack()) box.appendChild(shareFirst(x));
   // local: the whole share, or folders at its top (step 4's dialog, the share its owner)
   const b = block(T('from_snapshots'), x.snaps ? T('sh.snaps_text') : x.asleep ? T('sh.snaps_asleep') : x.pulled || shareFromKopia(x) ? T('sh.snaps_other') : T('sh.snaps_none'));
@@ -2968,6 +2970,7 @@ function stepText(s) {
   if (s.do === 'aside' && s.optional) key = 'aside_optional';
   if (s.do === 'pull' && s.resume) key = 'pull_resume';
   if (s.do === 'kopia' && s.path) key = 'kopia_path';
+  if (s.do === 'copy' && s.continue) key = 'copy_continue';
   if (s.do === 'pull' || s.do === 'pull_local') return T('step.' + key, { ...nice(s), unit: unitLabel(s.unit) });
   // a VM not defined (said why in the plan), one app's folder (2026-11-20): their own words; an older step as before
   if (s.do === 'start_from') return T('step.start_from_' + (s.kind === 'vm' ? (s.define === false ? 'vm_keep' : 'vm') : s.kind === 'look' ? 'look' : s.kind === 'app' && s.to ? 'app' : 'share'), nice(s));
@@ -3007,7 +3010,7 @@ function previewView(p, sizes) {
   }
   box.appendChild((p.aside || []).length ? listBlock(T('rd.aside'), p.aside.map((a) => T('aside.' + a.what, nice(a))))
     : el('p', 'role', T('rd.aside_none')));
-  box.appendChild(el('p', 'role', (p.stops || []).length ? T('rd.stops', { names: p.stops.join(', '), time: fmt.duration(Math.max(60, p.downtime || 0)) }) : T('rd.no_stops')));
+  box.appendChild(el('p', 'role', (p.stops || []).length ? p.fill ? T('rd.stops_fill', { names: p.stops.join(', ') }) : T('rd.stops', { names: p.stops.join(', '), time: fmt.duration(Math.max(60, p.downtime || 0)) }) : T('rd.no_stops')));
   const sz = sizes || p.sizes;
   if (sz) {
     if (sz.measuring) box.appendChild(el('p', 'role rs-measuring', T('rd.measuring')));
@@ -3022,7 +3025,7 @@ function previewView(p, sizes) {
     }
   }
   if ((p.after || []).length) box.appendChild(listBlock(T('rd.after'), p.after.map((a) => T(a.key, nice(a.params)))));
-  if (p.kind !== 'config' && p.kind !== 'kopia') box.appendChild(el('p', 'role', T('rd.failstop')));
+  if (p.kind !== 'config' && p.kind !== 'kopia') box.appendChild(el('p', 'role', T(p.fill ? 'rd.failstop_fill' : 'rd.failstop')));
   return box;
 }
 
@@ -3078,7 +3081,7 @@ async function restoreDialog(req, title, how = {}) {
     onClose: () => clearTimeout(timer),
     buttons: [
       { text: Office.t('common.cancel') },
-      { text: T(req.kind === 'putback' ? 'rd.go_putback' : req.kind === 'partner_start' ? 'rd.go_start' : req.kind === 'partner_swap' ? 'rd.go_swap' : 'rd.go'), kind: 'danger', act: start },
+      { text: T(req.kind === 'putback' ? 'rd.go_putback' : req.kind === 'partner_start' ? 'rd.go_start' : req.kind === 'partner_swap' ? 'rd.go_swap' : req.kind === 'continue' ? 'rd.go_continue' : 'rd.go'), kind: 'danger', act: start },
     ],
   });
   const go = d.buttons[1];
@@ -3093,6 +3096,7 @@ async function restoreDialog(req, title, how = {}) {
   const options = () => {
     entrySig = JSON.stringify(((plan && plan.options && plan.options.entries) || []).map((e) => entryBytes(e, sizeMap)));
     filesOptions(opts, plan, ask, onChange, sizeMap, sleepers);
+    if (plan.fill_open) opts.prepend(fillOpenNote(plan.fill_open, d.close));
   };
 
   async function preview() {
@@ -3115,6 +3119,7 @@ async function restoreDialog(req, title, how = {}) {
     sizes = plan.sizes;
     if (plan.options) sleepers = [...new Set([...sleepers, ...(plan.options.asleep || []), ...(plan.options.woken || [])])];
     if (plan.options && req.kind === 'files') options();
+    if (plan.options && req.kind === 'continue') { opts.innerHTML = ''; wakeOption(opts, plan.options, ask, onChange, sleepers); }
     if (plan.options && req.kind === 'kopia') kopiaOptions(opts, plan, ask, onChange, sleepers);
     if (plan.options && req.kind === 'pick') pickOptions(opts, plan, ask, onChange, sleepers);
     if (plan.options && req.kind === 'partner') partnerOptions(opts, plan, ask, onChange);
@@ -3168,6 +3173,16 @@ async function restoreDialog(req, title, how = {}) {
   preview();
 }
 
+/** A copy of all of this share broke off: said before anything else, with the way on ($close: the dialog it stands in) */
+function fillOpenNote(f, close = null) {
+  const p = el('p', 'callout warn');
+  const go = button(T('j.fill_continue'), 'small', () => { if (close) close(); restoreDialog({ kind: 'continue', id: f.id }, T('rd.title.continue', { share: f.share })); });
+  go.dataset.own = '1';
+  go.disabled = !canRestore();
+  p.append(T('rd.fill_open', { share: f.share, when: date(f.created) }), ' ', go);
+  return p;
+}
+
 /**
  * Step 4's options: which moment (newest first, with the parts of the share it covers), a whole share's entries
  * (with their sizes), copy next to it or swap it in (put it in place, when nothing is there), wake a sleeping disk
@@ -3200,7 +3215,8 @@ function filesOptions(box, plan, ask, change, sizeMap, sleepers) {
   if (o.whole && (o.entries || []).length) box.appendChild(entriesField(o.entries, plan, change, sizeMap));
   const way = el('div', 'field');
   way.appendChild(el('div', 'field-title', T('rd.way')));
-  ['copy', 'swap'].forEach((m) => {
+  // all of it into an empty share, more entries than he handles one by one: only straight in
+  if (!o.fill || (o.entries || []).length) ['copy', 'swap'].forEach((m) => {
     const l = el('label', 'check');
     const r = el('input');
     r.type = 'radio';
@@ -3209,11 +3225,16 @@ function filesOptions(box, plan, ask, change, sizeMap, sleepers) {
     r.onchange = () => change((now) => ({ mode: m, snap: now.snap || plan.target.snap || '' }));
     const key = m === 'swap' && o.nothing_live ? 'rd.way_place' : 'rd.way_' + m;
     const text = el('span', '', T(key));
-    text.appendChild(el('small', '', T(key + '_hint')));
+    text.appendChild(el('small', '', T(m === 'swap' && o.fill ? 'rd.way_fill_hint' : key + '_hint')));
     l.append(r, text);
     way.appendChild(l);
   });
-  box.appendChild(way);
+  if (way.children.length > 1) box.appendChild(way);
+  wakeOption(box, o, ask, change, sleepers);
+}
+
+/** «Wake»: only while a part of the share sleeps (or was woken for this preview) */
+function wakeOption(box, o, ask, change, sleepers) {
   if ((o.asleep || []).length || ask.wake) {
     const l = el('label', 'check');
     const c = el('input');
@@ -4067,6 +4088,7 @@ function journalOne(r) {
 function journalTitle(r) {
   const one = journalOne(r);
   if (one) return T(one.kind === 'vm' ? 'jk.partner_start_vm' : 'jk.partner_start_app', { name: one.name, partner: (r.target || {}).partner || '' });
+  if (r.continue_of) return T('jk.continue', { what: r.what });
   if (r.kind === 'files' && r.target && r.target.pick) return T('jk.pick', { what: r.what });        // files and folders picked in a moment
   return r.kind === 'putback' ? T('jk.putback', { what: r.what }) : T('jk.' + r.kind, { what: r.what });
 }
@@ -4081,6 +4103,8 @@ function journalRow(r) {
   meta.appendChild(el('span', '', date(r.started || r.created)));
   if (r.finished && r.started) meta.appendChild(el('span', '', fmt.duration(Math.max(60, r.finished - r.started))));
   if (r.putback) meta.appendChild(chip(T('j.put_back', { result: T('jr.' + r.putback.result) }), 'quiet', T('j.put_back_hint')));
+  if (r.fill) meta.appendChild(chip(T('sh.fill_chip'), 'danger', T('j.fill_open', { path: r.fill.path })));
+  if (r.continued && r.continued.result !== 'refused') meta.appendChild(chip(T('j.continued_chip'), 'quiet', T('j.continued')));
   if (r.failed) meta.appendChild(el('span', 'role', T('j.failed_at', { n: r.failed.n })));
   if (r.unlisted) meta.appendChild(chip(T('j.unlisted_chip'), 'warn', T('j.unlisted_chip_tip', { share: r.unlisted.share })));
   const one = journalOne(r);
@@ -4100,6 +4124,17 @@ function journalDetail(r) {
     // a copy an array stop or a power cut cut midway: never a finished restore — «Remove the unfinished copy…» below
     const left = r.unfinished || [];
     if (left.length) box.appendChild(el('p', 'callout warn', T('j.unfinished', { paths: left.join(', ') })));
+    // a whole share's copy that broke off: not complete, and the way on; continued: which entry went on with it
+    if (r.fill && !live) {
+      box.appendChild(el('p', 'callout warn', T('j.fill_open', { path: r.fill.path })));
+      const p = el('div', 'rs-act');
+      p.append(restoreButton(T('j.fill_continue'), { kind: 'continue', id: r.id }, T('rd.title.continue', { share: r.fill.share })), ' ', el('span', 'role', T('j.fill_continue_hint')));
+      box.appendChild(p);
+    } else if (r.continued && r.continued.result !== 'refused') {
+      const p = el('p', 'role');
+      p.append(T('j.continued'), ' ', entryLink(r.continued.id, 'j.continued_entry'));
+      box.appendChild(p);
+    }
     const ol = el('ol', 'rs-pv-steps rs-j-steps');
     (j.steps || []).forEach((s) => {
       const li = el('li', 'rs-j-' + (s.state || 'pending'));
@@ -4115,6 +4150,9 @@ function journalDetail(r) {
       }
       if (s.note && s.state !== 'running') li.appendChild(el('div', 'role', T('sn.' + s.note, nice(s.params))));
       if (s.state !== 'running') { const a = adaptedList(s, j.id || r.id); if (a) li.appendChild(a); }
+      [['missed', 'j.missed'], ['kept', 'j.kept']].forEach(([k, title]) => {
+        if ((s[k] || []).length > 5) li.appendChild(fold(`${k}:${r.id}`, T(title), el('pre', 'code rs-j-log', s[k].join('\n'))));      // the sentence names five
+      });
       if (s.detail) li.appendChild(el('pre', 'code rs-j-detail', String(s.detail)));
       ol.appendChild(li);
     });
@@ -4230,14 +4268,19 @@ function putBackView(pb) {
     pb.aside.forEach((a) => { const li = el('li'); li.append(copyCode(a.to), ' ← ', String(a.from).replace(/^(db|vm):/, '')); ul.appendChild(li); });
     part.appendChild(ul);
   } else part.appendChild(el('div', 'role', T('j.undone_nothing')));
-  const go = el('a', '', T('j.undone_entry'));
-  go.href = '#/restore';
-  go.dataset.own = '1';
-  go.onclick = (e) => { e.preventDefault(); openJournal(pb.id); };
   const p = el('p', 'role');
-  p.appendChild(go);
+  p.appendChild(entryLink(pb.id));
   part.appendChild(p);
   return part;
+}
+
+/** The way to another restore's own entry in the journal */
+function entryLink(id, key = 'j.undone_entry') {
+  const go = el('a', '', T(key));
+  go.href = '#/restore';
+  go.dataset.own = '1';
+  go.onclick = (e) => { e.preventDefault(); openJournal(id); };
+  return go;
 }
 
 /** «Journal» with one entry unfolded and in view */
@@ -4362,6 +4405,6 @@ Office.placesFrom(ID, (s, part) => {
 if (globalThis.OFFICE_DESK_TESTS) {
   globalThis.OFFICE_DESK_TESTS.restore = { setState: (s) => { state = s; }, greetOk, shareFromKopia, kopiaFetched, dbGroups, dbName, dbRequest, earlierOf, tileLine, sizesDone,
     noPackagesText, noPackages, bootSnapsPart, placesBack, placesPart, swapPart, swappable, vmAllFold, putbackHint, kopiaBlock, partnerPart, fetchLead, atPartnerChip, ownerPlaces, setJob: (j) => { job = j; }, appMeta, vmMeta, setLooking: (x) => { looking = x; }, runCardData, runCard, shortStep, liveJob, runCardShort, bubbleText, snapsChip, moveFacts, silentMinutes, drillHelpers,
-    moveSection, notices, kopiaSection, appDetail, vmDetail, shareDetail };
+    moveSection, notices, kopiaSection, appDetail, vmDetail, shareDetail, previewView, stepText };
 }
 })();

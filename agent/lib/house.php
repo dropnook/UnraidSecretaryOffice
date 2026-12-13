@@ -1280,3 +1280,41 @@ function houseSnapshotFilesystems(): array
     }
     return ['zfs' => array_keys($found['zfs']), 'btrfs' => array_keys($found['btrfs'])];
 }
+
+/**
+ * A whole share copied into the empty share (Mr. Restori's fill) that isn't complete: what its journal says of it —
+ * {id, share, path, created}, or null. It broke off (failed, or the server went down under it) and no other restore went
+ * on with it or put it back; with $running also one still at work. Read by Mr. Restori and by Mr. Backupsy's setup, where
+ * half a share must never count as «back».
+ */
+function officeFillOpen(array $j, bool $running = false): ?array
+{
+    $went = fn (string $k): bool => is_array($j[$k] ?? null) && ($j[$k]['result'] ?? '') !== 'refused';
+    $result = $j['result'] ?? '';
+    if ($went('putback') || $went('continued') || !in_array($result, $running ? ['failed', 'interrupted', 'running', 'queued'] : ['failed', 'interrupted'], true)) {
+        return null;
+    }
+    foreach ((array) ($j['steps'] ?? []) as $s) {
+        if (!is_array($s) || empty($s['fill']) || in_array($s['state'] ?? '', ['ok', 'warning'], true) || !is_string($s['share'] ?? null)) {
+            continue;
+        }
+        // nothing of it was copied yet (stopped before, or the share wasn't empty any more): the share is as it was
+        return is_array($s['begun'] ?? $s['continue'] ?? null) || ($running && in_array($result, ['running', 'queued'], true))
+            ? ['id' => (string) ($j['id'] ?? ''), 'share' => $s['share'], 'path' => (string) ($s['to'] ?? ''), 'created' => (int) ($j['created'] ?? 0)] : null;
+    }
+    return null;
+}
+
+/** The shares such a copy left incomplete (officeFillOpen()), by his newest journals: share => what broke off last */
+function officeOpenFills(string $dir, bool $running = false): array
+{
+    $out = [];
+    $ids = array_values(array_filter(@scandir($dir, SCANDIR_SORT_DESCENDING) ?: [], fn ($n) => preg_match('/^\d{8}-\d{6}-[0-9a-f]{4}$/D', $n) === 1));
+    foreach (array_slice($ids, 0, 60) as $id) {
+        $f = officeFillOpen((array) readJson("$dir/$id/journal.json"), $running);
+        if ($f) {
+            $out[$f['share']] ??= $f;
+        }
+    }
+    return $out;
+}
