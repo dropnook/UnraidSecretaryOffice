@@ -1704,7 +1704,11 @@ function axisLane(g, a) {
     track.appendChild(b);
   } else if (!g.items.some((s) => s.t)) track.appendChild(el('span', 'sp-before', T('time_unknown')));
   const fresh = el('span', 'sp-lane-new', typeof vol?.written === 'number' ? T('axis.new', { size: fmt.size(vol.written) }) : '');
-  if (typeof vol?.written === 'number') fresh.title = T('axis.new_title');
+  if (typeof vol?.written === 'number') {
+    fresh.title = T('axis.new_title', { size: fmt.size(vol.written) });
+    fresh.setAttribute('role', 'note');
+    fresh.setAttribute('aria-label', fresh.title);
+  }
   const slot = el('div', 'sp-slot');
   box.append(name, track, fresh, slot);
 

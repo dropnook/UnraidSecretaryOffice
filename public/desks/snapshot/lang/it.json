@@ -87,7 +87,7 @@
   "axis.newer": "Dopo",
   "axis.to_list": "Mostra nell'elenco",
   "axis.new": "{size} nuovi",
-  "axis.new_title": "Scritto dopo lo snapshot più recente qui, di chiunque sia.",
+  "axis.new_title": "{size} nuovi dall'ultimo snapshot",
   "axis.mine": "miei",
   "axis.other": "di altri",
   "axis.size": "punto più grande = più dati nuovi",

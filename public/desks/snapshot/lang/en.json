@@ -87,7 +87,7 @@
   "axis.newer": "Later",
   "axis.to_list": "Show in the list",
   "axis.new": "{size} new",
-  "axis.new_title": "Written since the newest snapshot here, whoever made it.",
+  "axis.new_title": "{size} new since the last snapshot",
   "axis.mine": "mine",
   "axis.other": "someone else's",
   "axis.size": "bigger dot = more new data",

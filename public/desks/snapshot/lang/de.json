@@ -87,7 +87,7 @@
   "axis.newer": "Später",
   "axis.to_list": "In der Liste zeigen",
   "axis.new": "{size} neu",
-  "axis.new_title": "Geschrieben seit dem neusten Snapshot hier, egal von wem er ist.",
+  "axis.new_title": "{size} neu seit dem letzten Snapshot",
   "axis.mine": "meine",
   "axis.other": "von anderen",
   "axis.size": "grösserer Punkt = mehr Neues",

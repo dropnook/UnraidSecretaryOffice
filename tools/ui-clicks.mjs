@@ -2152,6 +2152,7 @@ async function snapAxis(browser) {
         const look = (ds) => page.evaluate((q) => {
           const l = document.querySelector(q);
           return { lanes: document.querySelectorAll('.sp-lane[data-id]').length, marks: l ? l.querySelectorAll('.sp-mark').length : -1, on: l ? l.querySelectorAll('.sp-mark-on').length : -1, panel: !!(l && l.querySelector('.sp-slot:not([hidden]) .sp-panel')),
+            chips: [...document.querySelectorAll('#sso .section-all')].filter((x) => x.offsetWidth).length, fresh: l?.querySelector('.sp-lane-new')?.title || '',
             steps: document.querySelectorAll('[data-act^="step:"]').length, wide: document.documentElement.scrollWidth > window.innerWidth + 1, picked: document.querySelector('.check-all span').textContent,
             all: [...document.querySelectorAll('.sp-lane[data-id]')].map((x) => x.dataset.id) };
         }, lane(ds));
@@ -2161,6 +2162,8 @@ async function snapAxis(browser) {
         const app = 'cache/appdata';
         let v = await look(app);
         want(v.lanes > 8 && v.marks === 14 && !v.wide && v.steps === (width > 820 ? 3 : 0), 'the time axis: a lane per dataset, a mark per day, no sideways scroll', v);
+        want(v.chips === (width > 820 ? 0 : 1), 'the section\'s head: «All» not once on a phone, or there on a desktop', v);
+        want(v.fresh.endsWith('new since the last snapshot'), 'what is new in a lane doesn\'t say since when', v);
         await page.locator(`${lane('cache/domains')} .sp-mark`).last().click();
         v = await look('cache/domains');
         want(v.panel && v.on === 1 && !v.wide, 'a click on a dot doesn\'t open its panel under the lane', v);

@@ -87,7 +87,7 @@
   "axis.newer": "Después",
   "axis.to_list": "Mostrar en la lista",
   "axis.new": "{size} nuevos",
-  "axis.new_title": "Escrito desde la instantánea más reciente de aquí, sea de quien sea.",
+  "axis.new_title": "{size} nuevos desde la última instantánea",
   "axis.mine": "mías",
   "axis.other": "de otros",
   "axis.size": "punto más grande = más datos nuevos",
