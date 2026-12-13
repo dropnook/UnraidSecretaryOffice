@@ -254,6 +254,8 @@ function bubbleText() {
   for (const p of state.zfs?.pools || []) space += p.snapused || 0;
   for (const s of state.btrfs?.snapshots || []) space += s.used || 0;
   parts.push(T('bubble.count', { n: real.length, size: fmt.size(space) }));
+  const cov = coverCount();
+  if (cov) parts.push(T('bubble.covered', { have: cov.n, n: cov.of }));
   // «Tutto a posto» only when it is: a schedule whose last run failed or went only partly, or schedules without their
   // cron line, are said instead
   const trouble = (state.plans?.plans || []).filter((p) => p.enabled && (p.result === 'failed' || p.result === 'partly'));
@@ -373,6 +375,7 @@ function build(root) {
     [el('span', 'chip outline', T('partner.chip')), T('help.partner')],
     [el('span', 'chip warn', T('vm_gone')), T('help.vm_gone')],
     [T('plans'), T('help.plans')],
+    [T('cover.tile'), T('help.cover')],
     [T('help.sources'), T('help.sources_text')],
     [T('docker_layers'), T('help.docker')],
     [T('help.scan'), T('help.scan_text')],
@@ -500,10 +503,13 @@ const sw = Office.sections({
     ...diskCards().flatMap((g) => [{ id: g.id, section: 'list', tile: () => diskCard(g) },
       ...g.disks.map((x) => ({ id: POOL + x.name, place: `pool:${x.name}`, section: 'list', filters: x.name, tile: (a) => diskRow(x, a) }))]),
     ...(state?.vm?.available ? [{ id: POOL + 'VMs', place: 'pool:VMs', section: 'list', filters: 'VMs', tile: (a) => vmCard(state.vm, a) }] : []),
+    // «Covered?»: which shares her schedules take (state.cover — an older agent's state has none: no tile)
+    ...(coverShares() ? [{ id: 'covered', key: 'cover.tile', section: () => coverSection(), tile: (a) => coverCard(a) }] : []),
     Office.scheduleTile(ID, plansSchedule()),             // «Schedules»: the office's schedule tile, her plans as a whole
     { id: 'snapshots', key: 'snapshots', place: 'tile.snapshots', section: 'list', tile: (a) => snapsCard(a) },
   ],
   sections: { list: () => listSection() },
+  wants: (sub) => sub === 'covered',          // «Covered?» comes with her state (an older agent's has none)
   onPick(id, how) {
     if (how === 'store') return;               // a new visit: the kept pool comes back with her state (mount())
     pendingPool = null;
@@ -638,6 +644,12 @@ function zfsCard(p, a) {
   if (sp.n || sp.lines.length) card.appendChild(splitBox(sp));
   else card.appendChild(el('div', 'card-line', p.asleep && !p.looked ? T('never_read') : T('none')));
   if (p.asleep && p.looked) card.appendChild(el('div', 'card-line quiet', `💤 ${T('as_of', { when: fmt.relative(p.looked) })}`));
+  const plain = plainOpen(p.name);      // plain folders no plan of hers holds (none while a plan takes the pool itself)
+  if (plain.length) {
+    const line = el('div', 'card-line sp-plain-line', '⚠ ' + T('cover.card_plain', { n: plain.length }));
+    line.title = T('cover.card_plain_title', { names: plain.join(', '), place: p.name });
+    card.appendChild(line);
+  }
   return card;
 }
 
@@ -731,7 +743,10 @@ function diskRow(x, a) {
   if (f.asleep) info = '💤 ' + info;
   if (f.bad) info = '⚠ ' + f.bad;
   if (f.error) info = '⚠ ' + T('error');
+  const plain = x.kind === 'zfs' ? plainOpen(x.name) : [];      // a ZFS array disk: its plain folders no plan holds
+  if (plain.length && !f.bad && !f.error) info = '⚠ ' + info;
   row.title = [
+    plain.length ? T('cover.card_plain_title', { names: plain.join(', '), place: x.name }) : '',
     T('disk_used', { mount: f.mount, used: fmt.size(f.used), total: fmt.size(f.total) }),
     f.read ? T('last_read', { when: fmt.date(f.read) }) : T('never_searched'),
     f.asleep ? T('asleep_hint') : '',
@@ -832,6 +847,181 @@ function listSection() {
   }
   renderList();
   return view.listSection;
+}
+
+// ------------------------------------------------------------------ «Am I covered?» (agent/desks/snapshot-cover.php)
+/*
+ * state.cover: per share whether her schedules take it, per place its folder lies on — and the shares that are a
+ * plain folder on ZFS. All of it from her state: nothing is asked while the page draws. An older agent's state has
+ * no `cover`: no tile, no lines.
+ */
+function coverShares() { const c = state?.cover; return c && Array.isArray(c.shares) ? c.shares : null; }
+function coverCount() {
+  const c = state?.cover;
+  return coverShares() && Number.isInteger(c.n) && Number.isInteger(c.of) && c.of > 0 ? { n: c.n, of: c.of } : null;
+}
+/** A place's plain folders that no plan of hers holds — empty while a plan takes the place's root dataset */
+function plainOpen(place) {
+  const list = state?.cover?.plain?.[place];
+  return Array.isArray(list) ? list.filter((x) => typeof x === 'string') : [];
+}
+/** Every share that is a plain folder on this ZFS place, held or not (the picker's greyed rows) */
+function plainOn(place) {
+  return (coverShares() || []).filter((s) => (s.places || []).some((e) => e.place === place && e.kind === 'folder')).map((s) => s.name);
+}
+function planNames(ids) {
+  const all = state?.plans?.plans || [];
+  return (ids || []).map((id) => T('cover.plan', { name: (all.find((p) => p.id === id) || {}).label || id })).join(', ');
+}
+const COVER_MARK = { yes: '✓', part: '◐', no: '✗', nofs: '✗', none: '✗', unknown: '💤' };
+const COVER_CLS = { yes: 'sp-cover-yes', part: 'sp-cover-part', no: 'sp-cover-no', nofs: 'sp-cover-no', none: 'sp-cover-no', unknown: 'sp-cover-part' };
+const coverState = (s) => (Object.hasOwn(COVER_MARK, s.state) ? s.state : 'unknown');
+
+/** One place of a share in words; multi: the share lies on several places — each named */
+function coverPlaceText(e, multi) {
+  const by = planNames(e.plans);
+  let what;
+  if (e.kind === 'dataset') {
+    if (e.state === 'yes') what = by + (e.inside ? ' ' + T('cover.with_inside', { n: e.inside }) : '');
+    else if (e.without_n) what = `${by} ${T('cover.without', { n: e.without_n, names: (e.without || []).join(', ') + (e.without_n > (e.without || []).length ? ' …' : '') })}`;
+    else if (e.only) what = T('cover.only_inside', { n: e.only, plans: by });
+    else what = T('cover.no');
+  } else if (e.kind === 'folder') what = e.state === 'yes' ? T('cover.root', { plans: by, place: e.place }) : T('cover.plain');
+  else if (e.state === 'nofs') what = T('cover.nofs');
+  else what = e.state === 'yes' ? by : T('cover.no');
+  if (e.plans && e.plans.length) what += ' · ' + (e.newest ? T('cover.newest', { when: fmt.relative(e.newest) }) : T('cover.newest_none'));
+  const place = e.fs && e.fs !== 'zfs' ? `${e.place} (${e.fs})` : e.place;
+  if (e.asleep) return '💤 ' + T('cover.asleep', { place, when: e.looked ? fmt.date(e.looked, true) : '–', what });
+  return multi || e.kind === 'folder' || e.state === 'nofs' ? T('cover.at', { place, what }) : what;
+}
+
+/** «Covered?» in her row: how many shares her schedules take, and the first that they don't take whole */
+function coverCard(a) {
+  const c = coverCount();
+  const lines = [c ? T('cover.tile_n', { have: c.n, n: c.of }) : T('cover.none')];
+  const open = (coverShares() || []).filter((s) => s.state !== 'yes');
+  if (open.length) lines.push(open.slice(0, 3).map((s) => `${COVER_MARK[coverState(s)]} ${s.name}`).join(' · ') + (open.length > 3 ? ' …' : ''));
+  return Office.tile({ name: T('cover.tile'), icon: '☂', lines, ...a });
+}
+
+function coverRow(s) {
+  const st = coverState(s);
+  const row = Office.place(`share:${s.name}`, el('div', 'row nocheck sp-cover'));
+  const main = el('div', 'row-main');
+  const name = el('div', 'row-name text');
+  const mark = el('span', 'sp-cover-mark ' + COVER_CLS[st], COVER_MARK[st]);
+  mark.title = T('cover.state.' + st);
+  name.append(mark, ' ' + s.name);
+  main.appendChild(name);
+  const places = s.places || [];
+  const text = !places.length ? T(st === 'unknown' ? 'cover.unknown' : 'cover.nowhere')
+    : places.every((e) => e.state === 'no') ? T('cover.no')
+      : places.map((e) => coverPlaceText(e, places.length > 1)).join(' · ');
+  main.appendChild(el('div', 'row-meta sp-cover-text', text));
+  row.appendChild(main);
+  const acts = el('div', 'sp-cover-acts');
+  const btn = (key, act) => {
+    const b = el('button', 'btn plain small', T(key));
+    b.type = 'button';
+    b.onclick = act;
+    acts.appendChild(b);
+    return b;
+  };
+  const plain = places.find((e) => e.state === 'plain');
+  if (plain) btn('cover.btn.how', () => coverHow(s, plain));
+  if (places.some((e) => (e.plans || []).length)) btn('cover.btn.view', () => coverView(s));
+  if (places.some((e) => e.state === 'no' || e.without_n || e.only)) btn('cover.btn.plan', () => planDialog(null, coverPlanPre(s))).disabled = !Office.agent.running;
+  row.appendChild(acts);
+  return row;
+}
+
+/** The share's snapshots: her list, grouped by dataset, the share's name as the filter's words */
+function coverView(s) {
+  grouping = 'dataset';
+  Office.store('snapshot.grouping', grouping);
+  view.bar.set({ text: s.name });
+  sw.pick('snapshots', 'click');
+}
+
+/** A new schedule for a share: its dataset on each ZFS place and each btrfs disk it lies on, preselected */
+function coverPlanPre(s) {
+  const mounts = new Map((state?.btrfs?.devices || []).map((d) => [d.name, d.mount]));
+  const ids = (s.places || []).map((e) => (e.kind === 'dataset' ? `zfs:${e.place}/${s.name}` : e.fs === 'btrfs' && mounts.has(e.place) ? `btrfs:${mounts.get(e.place)}` : null));
+  return { label: s.name.slice(0, 40), targets: ids.filter(Boolean), share: s.name };
+}
+
+/** A plain folder: what it means for her snapshots, and how Unraid's mover makes it a dataset (proved on Unraid 7.4.0) */
+function coverHow(s, e) {
+  const onArray = !!state?.cover?.places?.[e.place]?.array;
+  const p = { share: s.name, place: e.place };
+  const box = el('div', 'sp-how');
+  box.appendChild(el('p', '', T('cover.how.what', p)));
+  box.appendChild(el('p', '', T('cover.how.fix', p)));
+  const ol = el('ol');
+  ['s1', onArray ? 's2_array' : 's2_pool', onArray ? 's3_array' : 's3_pool', 's4'].forEach((k) => ol.appendChild(el('li', '', T('cover.how.' + k, p))));
+  box.appendChild(ol);
+  box.appendChild(el('p', 'callout', T('cover.how.note', p)));
+  Office.dialog({ title: T('cover.how.title', p), body: box, wide: true, buttons: [{ text: Office.t('common.close') }] });
+}
+
+/** Her schedules' last runs that left something out, each with its reason (her plans' states) */
+function coverGaps() {
+  const out = [];
+  for (const p of state?.plans?.plans || []) {
+    if (!p.enabled || !p.last_run) continue;
+    const q = { plan: T('cover.plan', { name: p.label }), when: fmt.date(p.last_run, true) };
+    const skipped = (p.skipped || []).map((t) => String(t).replace(/^(zfs|btrfs):/, ''));
+    if (skipped.length) out.push(T('cover.gap.asleep', { ...q, targets: skipped.join(', '), n: skipped.length }));
+    if (p.result === 'failed' || p.result === 'partly') out.push(T('cover.gap.' + p.result, q));
+  }
+  return out;
+}
+
+/** «Covered?» as a section: a row per share */
+function coverSection() {
+  if (!view.cover) {
+    view.cover = el('section', 'section');
+    view.cover.id = 'sp-cover';
+  }
+  const box = view.cover;
+  box.innerHTML = '';
+  box.appendChild(Office.sectionHead(T('cover.tile'), T('cover.sub'), { place: 'cover.tile' }));
+  const shares = coverShares() || [];
+  if (!shares.length) {
+    box.appendChild(el('p', 'empty', T('cover.none')));
+    return box;
+  }
+  const list = el('div', 'box');
+  shares.forEach((s) => list.appendChild(coverRow(s)));
+  box.appendChild(list);
+  coverGaps().forEach((g) => box.appendChild(el('p', 'callout sp-cover-gap', g)));
+  return box;
+}
+
+/**
+ * The shares the mover takes away from a place the chosen targets snapshot: [{from, to, shares}] — her snapshots there
+ * keep what the mover moved away until they go. chosen: the picker's ids; recursive: datasets below come along.
+ */
+function moverHeld(chosen, recursive) {
+  const places = state?.cover?.places || {};
+  const mounts = new Map((state?.btrfs?.devices || []).map((d) => [d.name, d.mount]));
+  const out = new Map();
+  for (const s of coverShares() || []) {
+    if ((s.use !== 'yes' && s.use !== 'prefer') || !s.pool) continue;
+    for (const e of s.places || []) {
+      // the mover's source: «yes» the pool, «prefer» the other side (the second pool, else the array)
+      const from = s.use === 'yes' ? e.place === s.pool : (s.pool2 ? e.place === s.pool2 : !!places[e.place]?.array);
+      if (!from) continue;
+      const taken = e.fs === 'btrfs' ? chosen.has(`btrfs:${mounts.get(e.place)}`)
+        : e.fs === 'zfs' && (chosen.has(`zfs:${e.place}/${s.name}`) || (chosen.has(`zfs:${e.place}`) && (recursive || e.kind === 'folder')));
+      if (!taken) continue;
+      const to = s.use === 'yes' ? (s.pool2 || T('array')) : s.pool;
+      const key = `${e.place}\n${to}`;
+      if (!out.has(key)) out.set(key, { from: e.place, to, shares: [] });
+      if (!out.get(key).shares.includes(s.name)) out.get(key).shares.push(s.name);
+    }
+  }
+  return [...out.values()];
 }
 
 // ------------------------------------------------------------------ filters
@@ -1897,6 +2087,28 @@ async function planDialog(p, pre) {
   label.maxLength = 40;
   box.appendChild(field(T('plan.label'), label, T('plan.label_hint')));
 
+  // a new schedule: a good start to pick — «often» is two schedules (hourly and daily), «rarely» one; «own»: the fields below
+  let preset = 'own';
+  const presetNote = el('p', 'callout sp-preset-note');
+  let presetSync = () => {};
+  if (!p) {
+    const f = el('div', 'field sp-presets');
+    f.setAttribute('role', 'radiogroup');
+    f.appendChild(el('label', '', T('plan.preset.label')));
+    ['often', 'rare', 'own'].forEach((k) => {
+      const l = el('label', 'sp-preset');
+      const r = el('input');
+      r.type = 'radio';
+      r.name = 'sp-preset';
+      r.value = k;
+      r.checked = k === preset;
+      r.onchange = () => { preset = k; presetSync(); };
+      l.append(r, el('span', '', T('plan.preset.' + k)));
+      f.appendChild(l);
+    });
+    box.appendChild(f);
+  }
+
   // when
   const every = planEvery(p ? p.cron : '0 * * * *');
   const kind = el('select', 'picker');
@@ -1941,12 +2153,27 @@ async function planDialog(p, pre) {
   days.max = 3650;
   keepRow.append(field(T('plan.keep'), keep, T('plan.keep_hint')), field(T('plan.days'), days, T('plan.days_hint')));
   box.appendChild(keepRow);
+  box.appendChild(presetNote);
+  presetSync = () => {
+    whenRow.hidden = keepRow.hidden = preset !== 'own';
+    presetNote.hidden = preset === 'own';
+    presetNote.textContent = preset === 'own' ? '' : T('plan.preset.' + preset + '_note');
+  };
+  presetSync();
 
   // what
   const recursive = check(T('create.recursive'), T('plan.recursive_hint'));
   recursive.input.checked = p ? !!p.recursive : true;
-  const picker = targetPicker(chosen, recursive.input, () => {});
+  // the mover takes files away from what these targets snapshot: said while it is so (the share's own settings)
+  const moverBox = el('div', 'sp-mover-warn');
+  const moverSync = () => {
+    moverBox.innerHTML = '';
+    moverHeld(chosen, recursive.input.checked).forEach((m) => moverBox.appendChild(el('p', 'callout warn',
+      T('plan.mover_warn', { n: m.shares.length, shares: m.shares.join(', '), from: m.from, to: m.to }))));
+  };
+  const picker = targetPicker(chosen, recursive.input, moverSync);
   box.appendChild(picker.field);
+  box.appendChild(moverBox);
   if (gone.length) box.appendChild(el('p', 'callout warn', T('plan.gone_left_out', { targets: gone.map((t) => t.replace(/^(zfs|btrfs):/, '')).join(', ') })));
   const asleep = check(T('plan.skip_asleep'), T('plan.skip_asleep_hint'));
   asleep.input.checked = p ? !!p.skip_asleep : true;
@@ -1962,7 +2189,7 @@ async function planDialog(p, pre) {
   };
 
   Office.dialog({
-    title: p ? T('plan.edit_title', { name: p.label }) : T('plan.new_title'),
+    title: p ? T('plan.edit_title', { name: p.label }) : pre && pre.share ? T('plan.new_title_share', { share: pre.share }) : T('plan.new_title'),
     body: box,
     wide: true,
     buttons: [
@@ -1970,14 +2197,25 @@ async function planDialog(p, pre) {
       { text: T('plan.save'), kind: '', act: async () => {
         if (!chosen.size) { Office.toast(T('plan.need_targets'), true); return false; }
         if (!label.value.trim()) { Office.toast(T('plan.need_label'), true); label.focus(); return false; }
-        const plan = {
-          id: p ? p.id : '', label: label.value.trim(), targets: [...chosen], recursive: recursive.input.checked,
-          cron: cronOf(), keep: +keep.value, max_days: +days.value || 0, skip_asleep: asleep.input.checked,
-        };
-        const j = await Office.api.post(`${ID}.plan_save`, { plan });
-        if (!j.ok) { failed(j); return false; }
-        setState(j.state);
-        Office.toast(T('plan.saved', { when: fmt.cron(plan.cron) }));
+        const base = { id: p ? p.id : '', targets: [...chosen], recursive: recursive.input.checked, skip_asleep: asleep.input.checked };
+        const name = label.value.trim();
+        // a preset's schedules: hourly at the full hour keeping 24, daily at 03:00 keeping 14 — named after the label
+        const hourly = { ...base, label: T('plan.preset.hourly_name', { name: name.slice(0, 28) }).slice(0, 40), cron: '0 * * * *', keep: 24, max_days: 0 };
+        const daily = { ...base, label: T('plan.preset.daily_name', { name: name.slice(0, 28) }).slice(0, 40), cron: '0 3 * * *', keep: 14, max_days: 0 };
+        const plans = preset === 'often' ? [hourly, daily] : preset === 'rare' ? [daily]
+          : [{ ...base, label: name, cron: cronOf(), keep: +keep.value, max_days: +days.value || 0 }];
+        let saved = 0;
+        for (const plan of plans) {
+          const j = await Office.api.post(`${ID}.plan_save`, { plan });
+          if (!j.ok) {
+            failed(j);
+            if (saved) Office.toast(T('plan.preset.partly', { name: plans[0].label }), true);
+            return saved > 0;            // the first one stands: the dialog closes, her list shows it
+          }
+          saved++;
+          setState(j.state);
+        }
+        Office.toast(T('plan.saved', { when: plans.map((x) => fmt.cron(x.cron)).join(', ') }));
         return true;
       } },
     ],
@@ -2054,6 +2292,25 @@ function targetPicker(chosen, recursive, onCount) {
         if (along.has(v.id) && !chosen.has(v.id)) info = T('create.comes_along') + ' · ' + info;
         row.append(cb, n, el('small', '', info));
         list.appendChild(row);
+        // a pool itself: it holds the plain folders at its top too — said with their names
+        const folders = v.fs === 'zfs' && v.name === v.pool ? plainOn(v.pool) : [];
+        if (folders.length) list.appendChild(el('div', 'sp-target-note', T('plan.root_holds', { names: folders.join(', '), n: folders.length })));
+      }
+      // shares that are a plain folder on this pool: no dataset, so no target — listed greyed, with why
+      if (items[0].fs === 'zfs') {
+        for (const name of plainOn(pool)) {
+          if (q && !`${pool}/${name}`.toLowerCase().includes(q)) continue;
+          const row = el('label', 'target sp-target-plain');
+          const cb = el('input');
+          cb.type = 'checkbox';
+          cb.disabled = true;
+          const n = el('span', 'ds-name');
+          n.style.paddingLeft = '14px';
+          n.append(el('i', '', pool + '/'), name);
+          row.append(cb, n, el('small', '', T('plan.plain_row')));
+          row.title = T('plan.plain_row_title', { share: name, place: pool });
+          list.appendChild(row);
+        }
       }
     }
     if (!pools.size) list.appendChild(el('p', 'empty', T('create.nothing_found')));
@@ -2329,6 +2586,7 @@ function properties(s) {
 Office.places(ID, [
   { kind: 'section', key: 'plans', route: '#/snapshot/schedule' },
   { kind: 'section', key: 'snapshots', route: '#/snapshot/snapshots' },
+  { kind: 'help', key: 'cover.tile', text: 'help.cover' },
   ...sw.places(),                     // «Schedules», «Snapshots» (the pools' tiles are found as her items: pool:<name>)
   ...[['held', 'help.held'], ['mounted', 'help.mounted'], ['used_by_backup', 'help.backup'], ['disk_asleep', 'help.asleep'],
     ['pool_asleep_chip', 'help.pool_asleep'], ['partner.chip', 'help.partner'], ['vm_gone', 'help.vm_gone'], ['plans', 'help.plans'], ['docker_layers', 'help.docker']]

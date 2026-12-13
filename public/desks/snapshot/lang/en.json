@@ -616,5 +616,100 @@
   "errors.bulk_running": "I'm still deleting several snapshots — one job at a time.",
   "bulk.stop": "Stop",
   "bulk.stopping": "Stopping …",
-  "bulk.stopped_user": "Stopped by you at {done} of {n}. {deleted} deleted, the rest stays."
+  "bulk.stopped_user": "Stopped by you at {done} of {n}. {deleted} deleted, the rest stays.",
+  "bubble.covered": {
+    "one": "{have} of {n} share is in my schedules.",
+    "other": "{have} of {n} shares are in my schedules."
+  },
+  "help.cover": "«Covered?» lists every share and says whether my schedules take it: ✓ all of it, ◐ partly, ✗ not at all. Only my own schedules count. A share on several disks or pools is ✓ only when each of them is taken. A sleeping disk keeps what I last saw.",
+  "cover.tile": "Covered?",
+  "cover.sub": "In my schedules — one row per share",
+  "cover.tile_n": {
+    "one": "{have} of {n} share",
+    "other": "{have} of {n} shares"
+  },
+  "cover.none": "Unraid lists no shares right now.",
+  "cover.plan": "\"{name}\"",
+  "cover.state.yes": "In my schedules",
+  "cover.state.part": "Only partly in my schedules",
+  "cover.state.no": "In none of my schedules",
+  "cover.state.nofs": "On a disk without snapshots",
+  "cover.state.none": "No folder found",
+  "cover.state.unknown": "Not known: its disk sleeps",
+  "cover.with_inside": {
+    "one": "with the dataset inside",
+    "other": "with the {n} datasets inside"
+  },
+  "cover.without": {
+    "one": "without the dataset inside: {names}",
+    "other": "without {n} datasets inside: {names}"
+  },
+  "cover.only_inside": {
+    "one": "only one dataset inside ({plans}), not the share's own files",
+    "other": "only {n} datasets inside ({plans}), not the share's own files"
+  },
+  "cover.root": "{plans} with the whole of {place}",
+  "cover.plain": "plain folder — in no snapshot",
+  "cover.nofs": "no snapshots there",
+  "cover.no": "in none of my schedules",
+  "cover.newest": "newest {when}",
+  "cover.newest_none": "no snapshot yet",
+  "cover.at": "{place}: {what}",
+  "cover.asleep": "{place} sleeps · as of {when}: {what}",
+  "cover.unknown": "Its disk sleeps and I haven't looked there yet. «Tour» with «Read sleeping disks too» looks.",
+  "cover.nowhere": "I found its folder on no disk or pool.",
+  "cover.btn.how": "How to fix",
+  "cover.btn.view": "Show",
+  "cover.btn.plan": "Schedule…",
+  "cover.card_plain": {
+    "one": "{n} plain folder",
+    "other": "{n} plain folders"
+  },
+  "cover.card_plain_title": "On {place}, no dataset of their own and in none of my snapshots: {names}. «Covered?» says how to fix it.",
+  "cover.gap.asleep": {
+    "one": "{plan} left {targets} out at its last run ({when}): it slept.",
+    "other": "{plan} left {targets} out at its last run ({when}): they slept."
+  },
+  "cover.gap.failed": "{plan}: the last run ({when}) failed.",
+  "cover.gap.partly": "{plan}: the last run ({when}) went only partly.",
+  "cover.how.title": "{share} on {place}: a plain folder",
+  "cover.how.what": "{share} on {place} is a plain folder, not a dataset of its own. My snapshots of a share don't hold it. Only a snapshot of the whole of {place} does.",
+  "cover.how.fix": "Unraid's mover makes it a dataset: it takes the share away from {place} once and brings it back.",
+  "cover.how.s1": "Stop the apps and VMs that use {share}. The mover leaves open files where they are.",
+  "cover.how.s2_pool": "⟦Shares⟧ → {share}: ⟦Secondary storage⟧ «Array», ⟦Mover action⟧ {place} → Array. Start the mover (⟦Move now⟧) and wait until {share} is gone from {place}.",
+  "cover.how.s3_pool": "Turn ⟦Mover action⟧ round: Array → {place}. Start the mover again. {share} comes back as a dataset.",
+  "cover.how.s2_array": "⟦Shares⟧ → {share}: ⟦Primary storage⟧ a pool, ⟦Secondary storage⟧ «Array», ⟦Mover action⟧ Array → pool. Start the mover (⟦Move now⟧) and wait until {share} is gone from {place}.",
+  "cover.how.s3_array": "Turn ⟦Mover action⟧ round: pool → Array. Start the mover again. {share} comes back to the array — on a ZFS disk as a dataset.",
+  "cover.how.s4": "Set the share back as it was and start the apps again.",
+  "cover.how.note": "The other side needs room for all of {share} meanwhile. A container that binds /mnt/{place}/{share} directly needs a restart afterwards. If the array has ZFS disks, an empty dataset {share} can stay on one of them.",
+  "plan.new_title_share": "New schedule — share {share}",
+  "plan.preset.label": "A good start",
+  "plan.preset.often": "Changes often (documents, appdata): hourly, 24 kept — and daily, 14 kept",
+  "plan.preset.rare": "Changes rarely: daily, 14 kept",
+  "plan.preset.own": "My own …",
+  "plan.preset.often_note": "I set up two schedules: one at every full hour that keeps 24, one daily at 03:00 that keeps 14.",
+  "plan.preset.rare_note": "One schedule: daily at 03:00, it keeps 14.",
+  "plan.preset.hourly_name": "{name} hourly",
+  "plan.preset.daily_name": "{name} daily",
+  "plan.preset.partly": "Only \"{name}\" was saved.",
+  "plan.mover_warn": {
+    "one": "{shares} uses the mover ({from} → {to}). My snapshots on {from} keep what the mover takes away, until they go. So {from} fills faster.",
+    "other": "{shares} use the mover ({from} → {to}). My snapshots on {from} keep what the mover takes away, until they go. So {from} fills faster."
+  },
+  "plan.plain_row": "plain folder — no target",
+  "plan.plain_row_title": "{share} on {place} is a plain folder, not a dataset. Only a snapshot of {place} itself holds it.",
+  "plan.root_holds": {
+    "one": "↳ also holds the plain folder at its top: {names}",
+    "other": "↳ also holds the plain folders at its top: {names}"
+  },
+  "check.plain_folder": "Plain folders on {pool}, in none of Ms. Snapshotini's snapshots: {folders}",
+  "check.plain_folder_how": "Ms. Snapshotini's snapshots of a share don't hold a plain folder. Her «Covered?» says how Unraid's mover makes it a dataset. Or take {pool} itself into one of her schedules.",
+  "dash_newest": "Newest snapshot: {when}",
+  "dash_no_snap": "No snapshot from a schedule yet",
+  "dash_cover": {
+    "one": "{have} of {n} share in a schedule",
+    "other": "{have} of {n} shares in a schedule"
+  },
+  "dash_missing": "In no schedule: {names}",
+  "dash_part": "Only partly in a schedule: {names}"
 }

@@ -24,6 +24,7 @@ declare(strict_types=1);
  *
  * Whose a snapshot is and what she does to it — hers, Mr. Backupsy's, another tool's, unknown — is ONE table:
  * snapshot-lanes.php (with her record of what she made and the job that deletes several of hers at once).
+ * «Am I covered?» — which shares her schedules take, and the shares that are a plain folder on ZFS — is snapshot-cover.php.
  */
 
 require_once __DIR__ . '/../lib/partnerlook.php';
@@ -91,7 +92,8 @@ desk('snapshot', [
         'plan_run'    => fn (array $r) => snapPlanRunNow(textField($r, 'id')),
     ],
     'jobs'    => ['snapshot-bulk' => fn (array $args) => snapshotBulkJob()],
-    'checks'  => fn () => snapPlanChecks(),
+    // … and the plain folders no plan holds, from her state file alone (snapshot-cover.php)
+    'checks'  => fn () => array_merge(snapPlanChecks(), snapshotCoverFindings(readJson(deskFile('snapshot')))),
     'metrics' => fn (): array => snapshotMetrics(),
     // let go (agent/lib/letgo.php): her plans, their state, their line and her folder in the data folder (her record of what
     // she removed: LETGO_DATA — the night watchman reads it, without it he knows of nothing) go — not while a round of them
@@ -244,6 +246,9 @@ function snapshotScan(bool $readBtrfs, bool $wake = false, array $btrfsOnly = []
     $state['plans'] = snapPlansPublic($state);
     $state = snapshotLaneMark($state);          // whose each one is (`src`): the page offers by it, the actions ask it again
     $state['bulk'] = snapshotBulkPublic();      // a deletion of several of hers, at work or ended (null: none)
+    // «Am I covered?» (snapshot-cover.php): where the shares' folders lie — awake places only, a sleeping one keeps its
+    // answer — and which of her plans take them; null: not looked at yet
+    $state['cover'] = snapshotCoverScan($state, is_array($old['cover'] ?? null) ? $old['cover'] : null, $readBtrfs && !$btrfsOnly, $wake);
     $GLOBALS['snapshot'] = $state;
     writeAtomic(deskFile('snapshot'), jsonEncode($state));
     return $state;

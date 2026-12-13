@@ -1432,5 +1432,202 @@
    "custom": null,
    "enabled": false
   }
+ },
+ "cover": {
+  "time": 1791551074,
+  "names": [
+   "appdata",
+   "domains",
+   "media",
+   "nextcloud",
+   "photos",
+   "scans",
+   "system",
+   "UnraidSecretaryOffice"
+  ],
+  "places": {
+   "disk1": {
+    "fs": "btrfs",
+    "array": true,
+    "asleep": false,
+    "looked": 1791551074,
+    "shares": []
+   },
+   "disk2": {
+    "fs": "zfs",
+    "array": true,
+    "asleep": false,
+    "looked": 1791551074,
+    "shares": []
+   },
+   "big": {
+    "fs": "zfs",
+    "array": false,
+    "asleep": false,
+    "looked": 1791551074,
+    "shares": [
+     "media",
+     "nextcloud",
+     "photos"
+    ]
+   },
+   "cache": {
+    "fs": "zfs",
+    "array": false,
+    "asleep": false,
+    "looked": 1791551074,
+    "shares": [
+     "appdata",
+     "domains",
+     "nextcloud",
+     "scans",
+     "system"
+    ]
+   }
+  },
+  "shares": [
+   {
+    "name": "appdata",
+    "state": "no",
+    "use": "only",
+    "pool": "cache",
+    "pool2": "",
+    "places": [
+     {
+      "place": "cache",
+      "fs": "zfs",
+      "kind": "dataset",
+      "state": "no",
+      "plans": [],
+      "newest": null,
+      "inside": 0
+     }
+    ]
+   },
+   {
+    "name": "domains",
+    "state": "no",
+    "use": "only",
+    "pool": "cache",
+    "pool2": "",
+    "places": [
+     {
+      "place": "cache",
+      "fs": "zfs",
+      "kind": "dataset",
+      "state": "no",
+      "plans": [],
+      "newest": null,
+      "inside": 0
+     }
+    ]
+   },
+   {
+    "name": "media",
+    "state": "no",
+    "use": "yes",
+    "pool": "cache",
+    "pool2": "",
+    "places": [
+     {
+      "place": "big",
+      "fs": "zfs",
+      "kind": "dataset",
+      "state": "no",
+      "plans": [],
+      "newest": null,
+      "inside": 0
+     }
+    ]
+   },
+   {
+    "name": "nextcloud",
+    "state": "no",
+    "use": "yes",
+    "pool": "cache",
+    "pool2": "big",
+    "places": [
+     {
+      "place": "big",
+      "fs": "zfs",
+      "kind": "dataset",
+      "state": "no",
+      "plans": [],
+      "newest": null,
+      "inside": 0
+     },
+     {
+      "place": "cache",
+      "fs": "zfs",
+      "kind": "dataset",
+      "state": "no",
+      "plans": [],
+      "newest": null,
+      "inside": 0
+     }
+    ]
+   },
+   {
+    "name": "photos",
+    "state": "no",
+    "use": "no",
+    "pool": "",
+    "pool2": "",
+    "places": [
+     {
+      "place": "big",
+      "fs": "zfs",
+      "kind": "dataset",
+      "state": "no",
+      "plans": [],
+      "newest": null,
+      "inside": 0
+     }
+    ]
+   },
+   {
+    "name": "scans",
+    "state": "part",
+    "use": "only",
+    "pool": "cache",
+    "pool2": "",
+    "places": [
+     {
+      "place": "cache",
+      "fs": "zfs",
+      "kind": "folder",
+      "state": "plain",
+      "plans": [],
+      "newest": null
+     }
+    ]
+   },
+   {
+    "name": "system",
+    "state": "no",
+    "use": "only",
+    "pool": "cache",
+    "pool2": "",
+    "places": [
+     {
+      "place": "cache",
+      "fs": "zfs",
+      "kind": "dataset",
+      "state": "no",
+      "plans": [],
+      "newest": null,
+      "inside": 0
+     }
+    ]
+   }
+  ],
+  "plain": {
+   "cache": [
+    "scans"
+   ]
+  },
+  "n": 0,
+  "of": 7,
+  "newest": null
  }
 }

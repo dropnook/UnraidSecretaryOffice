@@ -616,5 +616,100 @@
   "errors.bulk_running": "Sto ancora eliminando più snapshot — un lavoro alla volta.",
   "bulk.stop": "Ferma",
   "bulk.stopping": "Si ferma …",
-  "bulk.stopped_user": "Fermato da te a {done} di {n}. {deleted} eliminati, il resto rimane."
+  "bulk.stopped_user": "Fermato da te a {done} di {n}. {deleted} eliminati, il resto rimane.",
+  "bubble.covered": {
+    "one": "{have} condivisione su {n} è nelle mie pianificazioni.",
+    "other": "{have} condivisioni su {n} sono nelle mie pianificazioni."
+  },
+  "help.cover": "«Coperto?» elenca ogni condivisione e dice se le mie pianificazioni la prendono: ✓ tutta, ◐ in parte, ✗ per niente. Contano solo le mie pianificazioni. Una condivisione su più dischi o pool è ✓ solo quando ognuno è preso. Un disco in standby conserva ciò che ho visto l'ultima volta.",
+  "cover.tile": "Coperto?",
+  "cover.sub": "Nelle mie pianificazioni — una riga per condivisione",
+  "cover.tile_n": {
+    "one": "{have} su {n} condivisione",
+    "other": "{have} su {n} condivisioni"
+  },
+  "cover.none": "Unraid non elenca condivisioni in questo momento.",
+  "cover.plan": "«{name}»",
+  "cover.state.yes": "Nelle mie pianificazioni",
+  "cover.state.part": "Solo in parte nelle mie pianificazioni",
+  "cover.state.no": "In nessuna delle mie pianificazioni",
+  "cover.state.nofs": "Su un disco senza snapshot",
+  "cover.state.none": "Nessuna cartella trovata",
+  "cover.state.unknown": "Non noto: il suo disco è in standby",
+  "cover.with_inside": {
+    "one": "con il dataset al suo interno",
+    "other": "con i {n} dataset al suo interno"
+  },
+  "cover.without": {
+    "one": "senza il dataset al suo interno: {names}",
+    "other": "senza {n} dataset al suo interno: {names}"
+  },
+  "cover.only_inside": {
+    "one": "solo un dataset al suo interno ({plans}), non i file propri della condivisione",
+    "other": "solo {n} dataset al suo interno ({plans}), non i file propri della condivisione"
+  },
+  "cover.root": "{plans} con tutto {place}",
+  "cover.plain": "cartella normale — in nessuno snapshot",
+  "cover.nofs": "lì non ci sono snapshot",
+  "cover.no": "in nessuna delle mie pianificazioni",
+  "cover.newest": "il più recente {when}",
+  "cover.newest_none": "ancora nessuno snapshot",
+  "cover.at": "{place}: {what}",
+  "cover.asleep": "{place} è in standby · stato del {when}: {what}",
+  "cover.unknown": "Il suo disco è in standby e lì non ho ancora guardato. Il «Giro» con «Leggi anche i dischi in standby» guarda.",
+  "cover.nowhere": "Non ho trovato la sua cartella su nessun disco o pool.",
+  "cover.btn.how": "Come si fa",
+  "cover.btn.view": "Mostra",
+  "cover.btn.plan": "Pianificazione…",
+  "cover.card_plain": {
+    "one": "{n} cartella normale",
+    "other": "{n} cartelle normali"
+  },
+  "cover.card_plain_title": "Su {place} senza un dataset proprio e in nessuno dei miei snapshot: {names}. «Coperto?» dice come si fa.",
+  "cover.gap.asleep": {
+    "one": "{plan} ha saltato {targets} nell'ultima esecuzione ({when}): era in standby.",
+    "other": "{plan} ha saltato {targets} nell'ultima esecuzione ({when}): erano in standby."
+  },
+  "cover.gap.failed": "{plan}: l'ultima esecuzione ({when}) è fallita.",
+  "cover.gap.partly": "{plan}: l'ultima esecuzione ({when}) è riuscita solo in parte.",
+  "cover.how.title": "{share} su {place}: una cartella normale",
+  "cover.how.what": "{share} su {place} è una cartella normale, non un dataset proprio. I miei snapshot di una condivisione non la contengono. Solo uno snapshot di tutto {place} la contiene.",
+  "cover.how.fix": "Il mover di Unraid ne fa un dataset: porta la condivisione via da {place} una volta e la riporta indietro.",
+  "cover.how.s1": "Ferma le app e le VM che usano {share}. Il mover lascia dove sono i file aperti.",
+  "cover.how.s2_pool": "⟦Shares⟧ → {share}: ⟦Secondary storage⟧ «Array», ⟦Mover action⟧ {place} → Array. Avvia il mover (⟦Move now⟧) e aspetta che {share} sia sparita da {place}.",
+  "cover.how.s3_pool": "Inverti ⟦Mover action⟧: Array → {place}. Avvia di nuovo il mover. {share} torna come dataset.",
+  "cover.how.s2_array": "⟦Shares⟧ → {share}: ⟦Primary storage⟧ un pool, ⟦Secondary storage⟧ «Array», ⟦Mover action⟧ Array → pool. Avvia il mover (⟦Move now⟧) e aspetta che {share} sia sparita da {place}.",
+  "cover.how.s3_array": "Inverti ⟦Mover action⟧: pool → Array. Avvia di nuovo il mover. {share} torna sull'array — su un disco ZFS come dataset.",
+  "cover.how.s4": "Rimetti la condivisione com'era e riavvia le app.",
+  "cover.how.note": "Nel frattempo l'altro lato deve avere spazio per tutta {share}. Un container che monta direttamente /mnt/{place}/{share} va poi riavviato. Se l'array ha dischi ZFS, su uno può restare un dataset {share} vuoto.",
+  "plan.new_title_share": "Nuova pianificazione — condivisione {share}",
+  "plan.preset.label": "Un buon inizio",
+  "plan.preset.often": "Cambia spesso (documenti, appdata): ogni ora, 24 tenuti — e ogni giorno, 14 tenuti",
+  "plan.preset.rare": "Cambia di rado: ogni giorno, 14 tenuti",
+  "plan.preset.own": "La mia …",
+  "plan.preset.often_note": "Creo due pianificazioni: una a ogni ora piena che ne tiene 24, una ogni giorno alle 03:00 che ne tiene 14.",
+  "plan.preset.rare_note": "Una pianificazione: ogni giorno alle 03:00, ne tiene 14.",
+  "plan.preset.hourly_name": "{name} ogni ora",
+  "plan.preset.daily_name": "{name} ogni giorno",
+  "plan.preset.partly": "Solo «{name}» è stata salvata.",
+  "plan.mover_warn": {
+    "one": "{shares} usa il mover ({from} → {to}). I miei snapshot su {from} conservano ciò che il mover porta via, finché non se ne vanno. Così {from} si riempie più in fretta.",
+    "other": "{shares} usano il mover ({from} → {to}). I miei snapshot su {from} conservano ciò che il mover porta via, finché non se ne vanno. Così {from} si riempie più in fretta."
+  },
+  "plan.plain_row": "cartella normale — nessuna destinazione",
+  "plan.plain_row_title": "{share} su {place} è una cartella normale, non un dataset. Solo uno snapshot di {place} stesso la contiene.",
+  "plan.root_holds": {
+    "one": "↳ contiene anche la cartella normale al primo livello: {names}",
+    "other": "↳ contiene anche le cartelle normali al primo livello: {names}"
+  },
+  "check.plain_folder": "Cartelle normali su {pool}, in nessuno snapshot della signora Snapshotini: {folders}",
+  "check.plain_folder_how": "Gli snapshot di una condivisione della signora Snapshotini non contengono una cartella normale. In «Coperto?» dice come il mover di Unraid ne fa un dataset. Oppure metti {pool} stesso in una delle sue pianificazioni.",
+  "dash_newest": "Snapshot più recente: {when}",
+  "dash_no_snap": "Ancora nessuno snapshot da una pianificazione",
+  "dash_cover": {
+    "one": "{have} su {n} condivisione in una pianificazione",
+    "other": "{have} su {n} condivisioni in una pianificazione"
+  },
+  "dash_missing": "In nessuna pianificazione: {names}",
+  "dash_part": "Solo in parte in una pianificazione: {names}"
 }

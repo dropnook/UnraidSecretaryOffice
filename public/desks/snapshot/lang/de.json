@@ -616,5 +616,100 @@
   "errors.bulk_running": "Ich lösche gerade noch mehrere Snapshots — ein Auftrag nach dem anderen.",
   "bulk.stop": "Anhalten",
   "bulk.stopping": "Hält an …",
-  "bulk.stopped_user": "Von dir angehalten bei {done} von {n}. {deleted} gelöscht, der Rest bleibt."
+  "bulk.stopped_user": "Von dir angehalten bei {done} von {n}. {deleted} gelöscht, der Rest bleibt.",
+  "bubble.covered": {
+    "one": "{have} von {n} Share ist in meinen Zeitplänen.",
+    "other": "{have} von {n} Shares sind in meinen Zeitplänen."
+  },
+  "help.cover": "«Abgedeckt?» listet jeden Share und sagt, ob meine Zeitpläne ihn nehmen: ✓ ganz, ◐ teilweise, ✗ gar nicht. Es zählen nur meine eigenen Zeitpläne. Ein Share auf mehreren Disks oder Pools ist erst ✓, wenn jeder davon genommen wird. Eine schlafende Disk behält, was ich zuletzt sah.",
+  "cover.tile": "Abgedeckt?",
+  "cover.sub": "In meinen Zeitplänen — eine Zeile pro Share",
+  "cover.tile_n": {
+    "one": "{have} von {n} Share",
+    "other": "{have} von {n} Shares"
+  },
+  "cover.none": "Unraid listet gerade keine Shares.",
+  "cover.plan": "«{name}»",
+  "cover.state.yes": "In meinen Zeitplänen",
+  "cover.state.part": "Nur teilweise in meinen Zeitplänen",
+  "cover.state.no": "In keinem meiner Zeitpläne",
+  "cover.state.nofs": "Auf einer Disk ohne Snapshots",
+  "cover.state.none": "Kein Ordner gefunden",
+  "cover.state.unknown": "Nicht bekannt: seine Disk schläft",
+  "cover.with_inside": {
+    "one": "mit dem Dataset darin",
+    "other": "mit den {n} Datasets darin"
+  },
+  "cover.without": {
+    "one": "ohne das Dataset darin: {names}",
+    "other": "ohne {n} Datasets darin: {names}"
+  },
+  "cover.only_inside": {
+    "one": "nur ein Dataset darin ({plans}), nicht die eigenen Dateien des Shares",
+    "other": "nur {n} Datasets darin ({plans}), nicht die eigenen Dateien des Shares"
+  },
+  "cover.root": "{plans} mit ganz {place}",
+  "cover.plain": "gewöhnlicher Ordner — in keinem Snapshot",
+  "cover.nofs": "dort gibt es keine Snapshots",
+  "cover.no": "in keinem meiner Zeitpläne",
+  "cover.newest": "neuster {when}",
+  "cover.newest_none": "noch kein Snapshot",
+  "cover.at": "{place}: {what}",
+  "cover.asleep": "{place} schläft · Stand {when}: {what}",
+  "cover.unknown": "Seine Disk schläft, und ich habe dort noch nicht nachgesehen. Der «Rundgang» mit «Schlafende Disks mitlesen» sieht nach.",
+  "cover.nowhere": "Ich fand seinen Ordner auf keiner Disk und keinem Pool.",
+  "cover.btn.how": "So geht es",
+  "cover.btn.view": "Ansehen",
+  "cover.btn.plan": "Zeitplan…",
+  "cover.card_plain": {
+    "one": "{n} gewöhnlicher Ordner",
+    "other": "{n} gewöhnliche Ordner"
+  },
+  "cover.card_plain_title": "Auf {place} ohne eigenes Dataset und in keinem meiner Snapshots: {names}. «Abgedeckt?» sagt, wie es geht.",
+  "cover.gap.asleep": {
+    "one": "{plan} liess {targets} beim letzten Lauf ({when}) aus: es schlief.",
+    "other": "{plan} liess {targets} beim letzten Lauf ({when}) aus: sie schliefen."
+  },
+  "cover.gap.failed": "{plan}: der letzte Lauf ({when}) schlug fehl.",
+  "cover.gap.partly": "{plan}: der letzte Lauf ({when}) gelang nur teilweise.",
+  "cover.how.title": "{share} auf {place}: ein gewöhnlicher Ordner",
+  "cover.how.what": "{share} auf {place} ist ein gewöhnlicher Ordner, kein eigenes Dataset. Meine Snapshots eines Shares enthalten ihn nicht. Nur ein Snapshot von ganz {place} enthält ihn.",
+  "cover.how.fix": "Unraids Mover macht daraus ein Dataset: Er bringt den Share einmal von {place} weg und wieder zurück.",
+  "cover.how.s1": "Stoppe die Apps und VMs, die {share} benutzen. Offene Dateien lässt der Mover liegen.",
+  "cover.how.s2_pool": "⟦Shares⟧ → {share}: ⟦Secondary storage⟧ «Array», ⟦Mover action⟧ {place} → Array. Starte den Mover (⟦Move now⟧) und warte, bis {share} auf {place} weg ist.",
+  "cover.how.s3_pool": "Dreh ⟦Mover action⟧ um: Array → {place}. Starte den Mover noch einmal. {share} kommt als Dataset zurück.",
+  "cover.how.s2_array": "⟦Shares⟧ → {share}: ⟦Primary storage⟧ ein Pool, ⟦Secondary storage⟧ «Array», ⟦Mover action⟧ Array → Pool. Starte den Mover (⟦Move now⟧) und warte, bis {share} auf {place} weg ist.",
+  "cover.how.s3_array": "Dreh ⟦Mover action⟧ um: Pool → Array. Starte den Mover noch einmal. {share} kommt aufs Array zurück — auf einer ZFS-Disk als Dataset.",
+  "cover.how.s4": "Stell den Share wieder ein wie vorher und starte die Apps.",
+  "cover.how.note": "Die andere Seite braucht so lange Platz für den ganzen Share {share}. Ein Container, der /mnt/{place}/{share} direkt einbindet, braucht danach einen Neustart. Hat das Array ZFS-Disks, kann auf einer ein leeres Dataset {share} zurückbleiben.",
+  "plan.new_title_share": "Neuer Zeitplan — Share {share}",
+  "plan.preset.label": "Ein guter Start",
+  "plan.preset.often": "Ändert sich oft (Dokumente, appdata): stündlich, 24 behalten — und täglich, 14 behalten",
+  "plan.preset.rare": "Selten geändert: täglich, 14 behalten",
+  "plan.preset.own": "Eigener …",
+  "plan.preset.often_note": "Ich lege zwei Zeitpläne an: einen zu jeder vollen Stunde, der 24 behält, und einen täglich um 03:00, der 14 behält.",
+  "plan.preset.rare_note": "Ein Zeitplan: täglich um 03:00, er behält 14.",
+  "plan.preset.hourly_name": "{name} stündlich",
+  "plan.preset.daily_name": "{name} täglich",
+  "plan.preset.partly": "Nur «{name}» wurde gespeichert.",
+  "plan.mover_warn": {
+    "one": "{shares} nutzt den Mover ({from} → {to}). Meine Snapshots auf {from} behalten, was der Mover wegbringt, bis sie gehen. {from} füllt sich so schneller.",
+    "other": "{shares} nutzen den Mover ({from} → {to}). Meine Snapshots auf {from} behalten, was der Mover wegbringt, bis sie gehen. {from} füllt sich so schneller."
+  },
+  "plan.plain_row": "gewöhnlicher Ordner — kein Ziel",
+  "plan.plain_row_title": "{share} auf {place} ist ein gewöhnlicher Ordner, kein Dataset. Nur ein Snapshot von {place} selbst enthält ihn.",
+  "plan.root_holds": {
+    "one": "↳ enthält auch den gewöhnlichen Ordner zuoberst: {names}",
+    "other": "↳ enthält auch die gewöhnlichen Ordner zuoberst: {names}"
+  },
+  "check.plain_folder": "Gewöhnliche Ordner auf {pool}, in keinem Snapshot von Frau Snapshotini: {folders}",
+  "check.plain_folder_how": "Frau Snapshotinis Snapshots eines Shares enthalten einen gewöhnlichen Ordner nicht. Unter «Abgedeckt?» sagt sie, wie Unraids Mover daraus ein Dataset macht. Oder nimm {pool} selbst in einen ihrer Zeitpläne.",
+  "dash_newest": "Neuster Snapshot: {when}",
+  "dash_no_snap": "Noch kein Snapshot aus einem Zeitplan",
+  "dash_cover": {
+    "one": "{have} von {n} Share in einem Zeitplan",
+    "other": "{have} von {n} Shares in einem Zeitplan"
+  },
+  "dash_missing": "In keinem Zeitplan: {names}",
+  "dash_part": "Nur teilweise in einem Zeitplan: {names}"
 }

@@ -665,6 +665,18 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   only in the log. `free_mounts` unmounts only automounts (`<something>/.zfs/snapshot/<name>`) — inside a container or process
   `nsenter --mount=/proc/<pid>/ns/mnt umount`, the pid the reader's, the mount looked up again right before
   (`container_gone`; a process that ended is no failure); plain umount, never -f/-l; recorded (`freed`).
+  **«Am I covered?»** (agent/desks/snapshot-cover.php, her state's `cover`): per user share and per place its folder lies
+  on, whether her ENABLED plans take it — the share's dataset itself or one above it recursively (datasets inside that no
+  plan takes: «part», `without`), a btrfs disk as a whole, any other file system «nofs»; a share is «yes» only when every
+  place is. **A plain folder** (a share's folder on ZFS without a dataset) is «yes» only while a plan takes the place's
+  root dataset, else «plain»: `cover.plain` per place — empty for a place whose root a plan takes, so the pool card's ⚠, the
+  Team Lead's hint `plain_folder` (`snapshotCoverFindings()`, from her state file alone) and the Dashboard's line
+  (`officeDashSnapshot()`, state only) all fall silent together. **The look** (`snapshotCoverLook()`: one `is_dir()` per
+  share of shares.ini and place of disks.ini) runs in her scan only, never in the tick and **never on a sleeping place**
+  (it keeps its answer with `looked`; never looked at = not known); a light scan asks again only when the shares changed
+  or after `SNAPSHOT_COVER_EVERY`. The office's own share and the backup place aren't listed (his). The fix she names is
+  Unraid's mover (the share away from the place and back: it returns as a dataset — proved on 7.4.0 for a pool and for a
+  ZFS array disk; a container that binds the pool path directly needs a restart). `testSnapshotCover*`.
   **Whose a snapshot is** is ONE table, `snapshotSource()` (agent/desks/snapshot-lanes.php): hers (a living plan's names, or
   made on her page — her record `data/snapshot/made.json`, ZFS by guid and dataset (a copy sent elsewhere keeps the guid and is not hers), btrfs
   by path + time) · backup (the engine's names; btrfs only in `<disk>/.btrfs-snap` and his `btrfs_snap_dir`) ·

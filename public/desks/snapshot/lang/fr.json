@@ -616,5 +616,100 @@
   "errors.bulk_running": "Je supprime encore plusieurs snapshots — une tâche à la fois.",
   "bulk.stop": "Arrêter",
   "bulk.stopping": "Arrêt en cours …",
-  "bulk.stopped_user": "Arrêté par toi à {done} sur {n}. {deleted} supprimés, le reste demeure."
+  "bulk.stopped_user": "Arrêté par toi à {done} sur {n}. {deleted} supprimés, le reste demeure.",
+  "bubble.covered": {
+    "one": "{have} partage sur {n} est dans mes planifications.",
+    "other": "{have} partages sur {n} sont dans mes planifications."
+  },
+  "help.cover": "« Couvert ? » liste chaque partage et dit si mes planifications le prennent : ✓ en entier, ◐ en partie, ✗ pas du tout. Seules mes propres planifications comptent. Un partage sur plusieurs disques ou pools n'est ✓ que si chacun est pris. Un disque endormi garde ce que j'ai vu en dernier.",
+  "cover.tile": "Couvert ?",
+  "cover.sub": "Dans mes planifications — une ligne par partage",
+  "cover.tile_n": {
+    "one": "{have} sur {n} partage",
+    "other": "{have} sur {n} partages"
+  },
+  "cover.none": "Unraid ne liste aucun partage en ce moment.",
+  "cover.plan": "« {name} »",
+  "cover.state.yes": "Dans mes planifications",
+  "cover.state.part": "En partie seulement dans mes planifications",
+  "cover.state.no": "Dans aucune de mes planifications",
+  "cover.state.nofs": "Sur un disque sans snapshots",
+  "cover.state.none": "Aucun dossier trouvé",
+  "cover.state.unknown": "Inconnu : son disque dort",
+  "cover.with_inside": {
+    "one": "avec {n} dataset à l'intérieur",
+    "other": "avec les {n} datasets à l'intérieur"
+  },
+  "cover.without": {
+    "one": "sans {n} dataset à l'intérieur : {names}",
+    "other": "sans {n} datasets à l'intérieur : {names}"
+  },
+  "cover.only_inside": {
+    "one": "seulement {n} dataset à l'intérieur ({plans}), pas les fichiers propres du partage",
+    "other": "seulement {n} datasets à l'intérieur ({plans}), pas les fichiers propres du partage"
+  },
+  "cover.root": "{plans} avec tout {place}",
+  "cover.plain": "dossier ordinaire — dans aucun snapshot",
+  "cover.nofs": "pas de snapshots là",
+  "cover.no": "dans aucune de mes planifications",
+  "cover.newest": "le plus récent {when}",
+  "cover.newest_none": "pas encore de snapshot",
+  "cover.at": "{place} : {what}",
+  "cover.asleep": "{place} dort · état du {when} : {what}",
+  "cover.unknown": "Son disque dort et je n'y ai pas encore regardé. La « Tournée » avec « Lire aussi les disques endormis » regarde.",
+  "cover.nowhere": "Je n'ai trouvé son dossier sur aucun disque ni pool.",
+  "cover.btn.how": "Comment faire",
+  "cover.btn.view": "Afficher",
+  "cover.btn.plan": "Planification…",
+  "cover.card_plain": {
+    "one": "{n} dossier ordinaire",
+    "other": "{n} dossiers ordinaires"
+  },
+  "cover.card_plain_title": "Sur {place}, sans dataset propre et dans aucun de mes snapshots : {names}. « Couvert ? » dit comment faire.",
+  "cover.gap.asleep": {
+    "one": "{plan} a laissé {targets} de côté à la dernière exécution ({when}) : il dormait.",
+    "other": "{plan} a laissé {targets} de côté à la dernière exécution ({when}) : ils dormaient."
+  },
+  "cover.gap.failed": "{plan} : la dernière exécution ({when}) a échoué.",
+  "cover.gap.partly": "{plan} : la dernière exécution ({when}) n'a réussi qu'en partie.",
+  "cover.how.title": "{share} sur {place} : un dossier ordinaire",
+  "cover.how.what": "{share} sur {place} est un dossier ordinaire, pas un dataset à part. Mes snapshots d'un partage ne le contiennent pas. Seul un snapshot de tout {place} le contient.",
+  "cover.how.fix": "Le mover d'Unraid en fait un dataset : il emmène le partage hors de {place} une fois et le ramène.",
+  "cover.how.s1": "Arrête les apps et les VM qui utilisent {share}. Le mover laisse les fichiers ouverts où ils sont.",
+  "cover.how.s2_pool": "⟦Shares⟧ → {share} : ⟦Secondary storage⟧ « Array », ⟦Mover action⟧ {place} → Array. Lance le mover (⟦Move now⟧) et attends que {share} ait disparu de {place}.",
+  "cover.how.s3_pool": "Inverse ⟦Mover action⟧ : Array → {place}. Lance le mover encore une fois. {share} revient comme dataset.",
+  "cover.how.s2_array": "⟦Shares⟧ → {share} : ⟦Primary storage⟧ un pool, ⟦Secondary storage⟧ « Array », ⟦Mover action⟧ Array → pool. Lance le mover (⟦Move now⟧) et attends que {share} ait disparu de {place}.",
+  "cover.how.s3_array": "Inverse ⟦Mover action⟧ : pool → Array. Lance le mover encore une fois. {share} revient sur l'array — sur un disque ZFS comme dataset.",
+  "cover.how.s4": "Remets le partage comme avant et relance les apps.",
+  "cover.how.note": "Pendant ce temps, l'autre côté doit avoir la place pour tout {share}. Un conteneur qui monte /mnt/{place}/{share} directement doit ensuite être redémarré. Si l'array a des disques ZFS, un dataset {share} vide peut rester sur l'un d'eux.",
+  "plan.new_title_share": "Nouvelle planification — partage {share}",
+  "plan.preset.label": "Un bon début",
+  "plan.preset.often": "Change souvent (documents, appdata) : toutes les heures, 24 gardés — et tous les jours, 14 gardés",
+  "plan.preset.rare": "Change rarement : tous les jours, 14 gardés",
+  "plan.preset.own": "La mienne …",
+  "plan.preset.often_note": "Je crée deux planifications : une à chaque heure pleine qui en garde 24, une tous les jours à 03:00 qui en garde 14.",
+  "plan.preset.rare_note": "Une planification : tous les jours à 03:00, elle en garde 14.",
+  "plan.preset.hourly_name": "{name} toutes les heures",
+  "plan.preset.daily_name": "{name} tous les jours",
+  "plan.preset.partly": "Seule « {name} » a été enregistrée.",
+  "plan.mover_warn": {
+    "one": "{shares} utilise le mover ({from} → {to}). Mes snapshots sur {from} gardent ce que le mover emporte, jusqu'à ce qu'ils partent. {from} se remplit donc plus vite.",
+    "other": "{shares} utilisent le mover ({from} → {to}). Mes snapshots sur {from} gardent ce que le mover emporte, jusqu'à ce qu'ils partent. {from} se remplit donc plus vite."
+  },
+  "plan.plain_row": "dossier ordinaire — pas une cible",
+  "plan.plain_row_title": "{share} sur {place} est un dossier ordinaire, pas un dataset. Seul un snapshot de {place} lui-même le contient.",
+  "plan.root_holds": {
+    "one": "↳ contient aussi le dossier ordinaire au premier niveau : {names}",
+    "other": "↳ contient aussi les dossiers ordinaires au premier niveau : {names}"
+  },
+  "check.plain_folder": "Dossiers ordinaires sur {pool}, dans aucun snapshot de Madame Snapshotini : {folders}",
+  "check.plain_folder_how": "Les snapshots d'un partage de Madame Snapshotini ne contiennent pas un dossier ordinaire. Sous « Couvert ? », elle dit comment le mover d'Unraid en fait un dataset. Ou mets {pool} lui-même dans une de ses planifications.",
+  "dash_newest": "Snapshot le plus récent : {when}",
+  "dash_no_snap": "Pas encore de snapshot d'une planification",
+  "dash_cover": {
+    "one": "{have} sur {n} partage dans une planification",
+    "other": "{have} sur {n} partages dans une planification"
+  },
+  "dash_missing": "Dans aucune planification : {names}",
+  "dash_part": "En partie seulement dans une planification : {names}"
 }
