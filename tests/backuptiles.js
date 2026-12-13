@@ -122,6 +122,17 @@ same('protection: the rows not protected as its value, the levels in its line, a
 same('restore: without Mr. Restori\'s certificate his name and where the backups lie', [byKey('restore').value, byKey('restore').sub, byKey('restore').alert],
   ['restore.name', ['stat.restore_where'], false]);
 
+// the very first run on a server going (2026-12-13, the tester of 1.99.9: «18 not protected», «1 not backed up» while it was
+// just backing them up): no alarm of what isn't there yet; a later run, a tour and an agent that doesn't say as ever
+const during = (more) => { const s = base(); s.protection['vm:win'] = P('none'); s.vms = [vm('win')]; B.setState({ ...s, ...more }); const of = (k) => B.overviewTiles().find((t) => t.key === k);
+  return [of('prot').value, of('prot').alert || false, of('vms').sub[0].includes('vm_unsafe')]; };
+const ever = during({});
+same('first run going: «Protection» says so, no alert, no VM «not backed up»', during({ running: true, first_run: null, holder: { holder: 'backup' } }), ['stat.prot_first', false, false]);
+same('… a later run, a tour before the first run, an agent that says nothing of it, nothing running: as ever',
+  [during({ running: true, first_run: NOW - 90000, holder: { holder: 'backup' } }), during({ running: true, first_run: null, holder: { holder: 'check' } }), during({ running: true, holder: { holder: 'backup' } }), during({ first_run: null })],
+  [ever, ever, ever, ever]);
+same('… as ever is with its alarms', [ever[0].startsWith('stat.prot_off'), ever[1], ever[2]], [true, true, true]);
+
 // the tour: the last backup's third line, only when it finished after the last backup
 let s = base();
 s.status = { mode: 'check', finished: NOW - 60, result: 'ok' };

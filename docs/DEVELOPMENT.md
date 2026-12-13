@@ -351,7 +351,9 @@ active, `backup/` is left alone.
 * **Tests:** on an Unraid host, `php tests/run.php` in a copy of the clone — must end with 0 failed. Parts `logic`,
   `strings`, `hardening`, or single tests by name (`php tests/run.php testStrings`). They use the clone's `data/` and
   `public/`, a RAM folder of their own and stand-ins for zfs, docker, ssh and Kopia — never the plugin's data folder,
-  never the live agent. PHP syntax with `php -l`, shell with `bash -n`; JS syntax goes through `osascript -l JavaScript`
+  never the live agent. Several tests run side by side in as many worker processes as the host has CPUs (`--jobs N`;
+  `--jobs 1`: one process, test after test, as before): each worker its own temp folder (TMPDIR) and data folder, the
+  longest tests first, one sum; a test that must not share the host goes into `TESTS_ALONE` (with why). PHP syntax with `php -l`, shell with `bash -n`; JS syntax goes through `osascript -l JavaScript`
   (CLAUDE.md, «Checklist for a change») — Node is needed only for the browser tools below.
 * **PHPStan:** `bash tools/phpstan.sh` on the Mac (bash, curl, php 8.4; ≈ 1 min, then seconds from its cache; not on an
   Unraid host — its PHP lacks the phar and tokenizer extensions) — static analysis of
@@ -663,6 +665,65 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   only in the log. `free_mounts` unmounts only automounts (`<something>/.zfs/snapshot/<name>`) — inside a container or process
   `nsenter --mount=/proc/<pid>/ns/mnt umount`, the pid the reader's, the mount looked up again right before
   (`container_gone`; a process that ended is no failure); plain umount, never -f/-l; recorded (`freed`).
+  **«Am I covered?»** (agent/desks/snapshot-cover.php, her state's `cover`): per user share and per place its folder lies
+  on, whether her ENABLED plans hold it. **✓ is a promise:** only when every place is known, mounted, taken by a plan and
+  has a snapshot of hers — a place never looked at (`unseen`) or not mounted now (`away`) keeps the share from it. A ZFS
+  dataset counts by where it is mounted (the mount table), never by its name, and every dataset inside needs a snapshot of
+  its own (`without`: no plan takes it, `waits`: no snapshot yet); btrfs snapshots are whole disks, without the subvolumes
+  inside (`subs`, the device's list from her scan, kept while it sleeps; `subs_unread`: not known), any other file system is
+  «nofs». A place taken by a plan that has made no snapshot there yet is «wait», never «yes». A share is «yes» only when
+  every place is, «part» when a plan takes some of it, else «no» — nothing of hers holds it, a plain folder nobody holds
+  included: the owner's choice, shown grey, never named on the Dashboard. `gap` says what of it the owner can change (part,
+  wait, look); null for one whose rest lies on disks without snapshots (the usual server: ZFS pool, XFS array), in btrfs
+  subvolumes (a VM's folder: her plans can't take those) or maybe on a sleeping disk written to since her look — counted as
+  `far`, never named and no reason against «Tutto a posto»; with nothing open but that last one (`since`) it still counts
+  as held in all three places (Dashboard, greeting, tile) — else every night of the mover would change them; only its row
+  says it. **A plain folder** (a share's folder on ZFS without a dataset) is
+  «yes» only while a plan takes the place's root dataset, else «plain»: `cover.plain` per place — empty for a place whose
+  root a plan takes, so the pool card's ⚠, the Team Lead's hint `plain_folder` (`snapshotCoverFindings()`, from her state
+  file alone) and the Dashboard's line (`officeDashSnapshot()`, state only) all fall silent together. **The look**
+  (`snapshotCoverLook()`: one `is_dir()` per share of shares.ini and place of disks.ini) runs in her scan only, never in the
+  tick and **never on a sleeping place** (it keeps its answer with `looked`): only the tour the person ticked wakes for it,
+  and never a disk that can't have snapshots; a light scan asks again only when there is a share she never asked for there,
+  when a place's mounted datasets or its write counter changed (the mover was there) or after `SNAPSHOT_COVER_EVERY`.
+  **What a kept answer is worth:** it speaks only of the shares asked for (`unasked`: the others, «unseen» there), only of
+  the file system it was given for, and «not there» on a sleeping place holds only while `writes` (numWrites of disks.ini,
+  RAM; 7.4: counts writes, not reads, kept up to date every few seconds, no page open) is the look's, or Unraid's settings
+  keep the share off it (`snapshotCoverMay()`) and its `/boot/config/shares/<name>.cfg` is older than the last scan (what it
+  was in between nobody knows); else the place is in the share's `since`: no ✓ in its row. A counter missing or 0 counts as
+  changed; a place not mounted now is judged the same. A new share that may not write there is trusted only while no share that
+  was there has gone from Unraid's list (renamed). `fresh`: a new share waits for a snapshot later than the look that found it. Every scan starts from what was known before
+  (`snapshotKept()`: memory or the state file, the later) — her schedules and the bulk deletion run in processes of their
+  own. The office's own share and the backup place aren't listed (his). The fix she names (`way`, `snapshotCoverWay()`) is
+  Unraid's mover, the share away from the place and back — proved on 7.4 for a pool and for a ZFS array disk (there
+  ⟦Included disk(s)⟧ must name the ZFS disks first, else Unraid may put the share on an XFS one) — or only the
+  whole place in a schedule: a name ZFS doesn't take, Docker's and libvirt's images, no array or no pool for the other
+  side. `testSnapshotCover*`.
+  **Whose a snapshot is** is ONE table, `snapshotSource()` (agent/desks/snapshot-lanes.php): hers (a living plan's names, or
+  made on her page — her record `data/snapshot/made.json`, ZFS by guid and dataset (a copy sent elsewhere keeps the guid and is not hers), btrfs
+  by path + time) · backup (the engine's names; btrfs only in `<disk>/.btrfs-snap` and his `btrfs_snap_dir`) ·
+  tool (Sanoid, Syncoid, zfs-auto-snapshot) · unknown · partner · vm · docker. Her state carries it (`src` on every snapshot,
+  `newest` on one of Mr. Backupsy's that stays); the page offers by it (an older agent's state: by the names, as before) and
+  **every action asks it again** (`snapshotLaneRefusal()` — a request straight to the agent is refused the same):
+  several at once only her own (`bulk_not_mine`); Mr. Backupsy's one at a time, never while the engine's lock is held
+  (`engine_running`), never his newest — by creation time, as his retention counts — per dataset / btrfs folder while he is
+  hired (`engine_newest`; free only where he isn't hired or settings.ini says so: the share with mode off, a VM's own
+  dataset with that VM off; a dataset his settings don't name as a share, the flash's included, stays), never renamed or held
+  by her (`engine_owns`; a hold she put there before is still released), and she never gives a snapshot one of his names
+  (create, rename: `engine_name`); another tool's and unknown ones one at a time, never renamed (`foreign_tool`). Every
+  such key carries an English `detail` (an older page shows it through `errors.unknown`). **Several at once = a job**
+  (`snapshot.bulk_delete` → atd → `job snapshot-bulk`; at most `SNAPSHOT_BULK_MAX`, one at a time, pieces of
+  `SNAPSHOT_BULK_CHUNK`; ends at once when the array stops or she is let go — her let-go's clearing waits for its lock
+  (`bulk_running`), and during the job her record takes a line only while she is hired; `data/snapshot/bulk.json`, her
+  state's `bulk`, `snapshot.bulk_status` without a scan, `bulk_clear` puts the result away; «interrupted» = the file says
+  running and nobody holds `snapshot-bulk.lock` — looked up with `flockHeld()`, never by taking the lock — or queued for
+  more than `SNAPSHOT_BULK_QUEUED`: a job atd starts later than that deletes nothing; **«Stop»** = `snapshot.bulk_stop` writes the job's id into `data/snapshot/bulk.stop`,
+  the job looks before every piece and ends `stopped` with `why: user`; the .plg's update/remove guard knows
+  `job snapshot-bulk`). The page says how much deleting frees only when it is known (`sizeKnown()`), else no line at all. **Her record says «deleting» before every destroy** and «kept» after one that failed — only for what is still listed
+  (single deletes, her plans' retention, the job): the Night Watchman counts «deleting» like «deleted»
+  (`watchmanSnapRecord()`), so a job killed halfway never makes him report `snap_gone`. A ZFS snapshot's path under `.zfs`
+  is offered nowhere on her page (a look into it mounts it). `testSnapshotLanes`, `testSnapshotBulkJob`,
+  `testWatchmanSnapIntent`, tests/snaplanes.js.
 * **`backup` — Mr. Backupsy.** The engine through its interface only. A real backup asked within the minute of the last is
   queued for the next; a tour, dry run or setup never waits. **Setup:** a level per share/VM/app (off · local · local + partner
   · local + offsite · local + partner + offsite; partner levels only with a pair and a dataset of its own); an app's further
@@ -834,6 +895,9 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   the fetch checks the whole budget (`jackLiveRoom()`, the run's `fetchLive()`). The joint run keeps making room for the
   whole budget (the reserve needs pool room too). A fetched film counts on his list until the next real run keeps it (it
   plays, or the plan wants it — inside the run's share then) or gives it back: the reserve never fills for good.
+  With reconstruct write when his fetch began (⟦Tunable (md_write_method)⟧ 1, `jackLiveTurbo()`; «auto» is read/modify/write) the live fetch's sleep
+  also puts to sleep the data disks that were asleep when his fetch began and woke since (`jackLiveSleepStart()`, `woke`), with the
+  same checks; one awake before the fetch is never touched.
   **After the run, the disks back to sleep** (`run_sleep`, on unless a real false; 1.97.4): after a real run (exit 0, result
   ok) that moved something, the disks it read from or wrote to (the run's result `array`) and parity go through
   `jackLiveSleep()` with every guard of the live sleep, plus a live fetch at work or starting (`jackRunSleep()`); his own run
@@ -1131,7 +1195,9 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   `my-<Name>.xml` without its container: «Use the old one» (the form from it, `xmlTemplate=user:`, only his external's image)
   or «Prepare anew» (that file into Ms. Dustdevil's storeroom first, her manifest entry) — never written over. Object Lock
   probe HTTPS only. Kopia secrets only after explicit confirmation, through RAM to `docker exec -i` stdin; recovery sheet only
-  in the browser. **Never logs into a web UI or HTTP API.** Network settings he explains, never changes.
+  in the browser, its steps in the order of «Onto a new server» (the old read-only path last). «After a total loss» in his
+  Kopia guide (`lostGuide()`) is core.js's `Office.kopiaBack` with placeholders: this Kopia's own values would be the new
+  server's. **Never logs into a web UI or HTTP API.** Network settings he explains, never changes.
 * **`restore` — Mr. Restori.** **Never over something still there without asking; everything replaced is put aside first, never
   deleted.** Planned against a fresh look, confirmed with the plan's token, run by atd under the engine's lock, journaled, stops
   at the first failed step; «Put back» = the recorded undo only — a copy he started and never finished (an array stop, a
@@ -1153,7 +1219,28 @@ not** he reads from the snapshot's tags (engine 2.80, `rsKopiaLayout()`): `tag:u
 `tag:uso-split` (those shares as `<share>/<part>/…`); only an untagged, older snapshot is guessed from the folder names at
 its top — then never swapped in (`restore_kopia_split_guess`); the drill finds a package and its local file the same way.
 «When a Kopia source last went well» (`rsKopiaLast()`) comes from the engine's result file (`backupResults()`, its `good`),
-the last 60 history lines only for a source the file has none for. **The file
+the last 60 history lines only for a source the file has none for. **Onto a new server**
+  (agent/desks/restore-offsite.php, state `offsite`): not set up here, he fetches nothing from Kopia himself — the page has
+  ready commands. Their values come from this server's settings, on the new one from the old settings.ini and packages in the
+  backup place (what was set, never what Kopia really copied); not known = a placeholder, never a guess, never a secret. Set up here with Kopia off,
+  its parts are only a question to unfold (no partner either: the place is lost with the server, said so); open where a copy
+  lies there or nothing is known. **A backup disk (USB, Kopia mode) is the one thing he reads himself there** (2.0.0, «Backup
+  targets» in the Offsite tile, `targetsBlock()`; `kg.unset_disk` says the exception): like the partner's way, the office comes
+  first (`move.s3_target`, by this server's own USB targets that got a copy — `state.targets.rows`, `rstLastCopy()`; nothing known:
+  `move.s3_target_ask`). A copy on such a disk means the backup place is never «only here» (`onlyHere`, `s3_local_usb`,
+  `s3_never_usb`), and a share or VM whose only copy outside is on a USB disk is never «no copy outside»: `moveFacts()` names
+  them apart (`usbShares`, `usbVms`, `move.s7_usb` — here by the level «USB disk» a run made, on a new server by the old
+  settings: mode kopia while «main» was off and the old `server/targets.ini` names a USB target, `rsPackageSettings()` `targets`;
+  an offsite target there keeps them like «main»). An unencrypted disk (files mode) is not read by him yet. The
+  words and commands are one block for his page and the Consultant (`Office.kopiaBack`, strings `kback.*`): every word quoted,
+  `--mode=local` and the three `--no-overwrite-…` flags always, nothing that deletes; docs/GUIDE.md says the same way with
+  example values. Tried with Kopia 0.23.1 on Unraid 7.4.1: a folder inside a source goes by the ID of the newest whole snapshot (by the
+  source's name that folder itself comes as root, r-xr-xr-x, 1970; `list --json` also has the ones that broke off), a VM's disk gets `--write-sparse-files` only on XFS and Btrfs
+  (`keepsHoles()`: on ZFS's 128 KiB blocks Kopia panics and leaves an empty disk). Data before the first start: `firstBack()`, `appFirst()`, the plan's `after.data_first`; never `appdata` as a
+  whole, never the Kopia app. `rsFirstTick()` (every 3 s hired, 60 s not) and Mr. Backupsy's `backupFirstTick()` look for
+  packages that come, on awake pools and disks only (`backupPlaceStamp()`), and end once he is set up; with packages here he says
+  `setup_after` (to Mr. Restori) instead of `setup`. On paper `data-print-open` opens a fold (core.js, beforeprint). Tests:
+  tests/newserver-tests.php, tests/newserver.js. **The file
   browser** (agent/desks/restore-browse.php, the restore matrix's gap 4): one folder of a moment per request (never in the tick),
   paged, searched; a link shown, never followed (no folder of the path may be one); a sleeping disk said, with «wake»; picks
   next to it, swapped in or into `UnraidSecretaryOffice/restore/files/<…>-<time>` (the share never made here); a partner's kept
@@ -1231,8 +1318,9 @@ the last 60 history lines only for a source the file has none for. **The file
   written last; `fanboyGiveBack()` puts exactly the state before back and reads it back. **Who gives back:** the holder itself
   (every way it ends); the agent's tick every 5 s and the guard's cron line every minute (`agent/fanboy-guard.php watch`,
   in its own `fanboy-guard.cron` on the flash — there only while he is armed: written at «Take over», gone at «Hand back», put right at every agent start (`fanboyGuardCron()`); only when the journal names a holder — it needs only util.php and the write helper) for a holder
-  gone or hung; `agent.sh stop` (stop, restart, update) and `release` (removal) through
-  `fanboy_release` → `fanboy-guard.php release`; at the array's stop only `release-steps` (the control steers on: «Always
+  gone or hung — a hung one is looked for and ended before the journal's write lock is taken (`fanboyEndHung()`: pid, start
+  time and beat read without it; flock lets go at its death), so one hung inside that lock keeps no give-back out;
+  `agent.sh stop` (stop, restart, update) and `release` (removal) through `fanboy_release` → `fanboy-guard.php release`; at the array's stop only `release-steps` (the control steers on: «Always
   on» below). The control (`php agent.php ramjob fanboy-control`, `fanboy-control.php`) runs
   in a session of its own (`setsid -f`): an agent restarting in place never touches it. It steers while
   he is hired, shown, set up and armed («take over») — whatever the array does —, and no known controller runs (FanCtrl Plus, its fork,
@@ -1347,6 +1435,18 @@ the last 60 history lines only for a source the file has none for. **The file
   disks.ini value counts +1 °C per started 10 minutes (≤ +3, `fanboyPollAllowance()`) in the zone logic, the measuring's
   «too warm» and the watch. IPMI thresholds and NVIDIA temperatures stay out (the owner, 2026-11-15: until a user asks).
   Tests: tests/fanboy-r6-tests.php.
+  **Run-on and USB** (2026-12-11, the owner, corrected twice the same day): per zone `runon` minutes (0 off, the default;
+  1–`FANBOY_RUNON_MAX` 20; zones_save reads it strictly, the control takes only 1–20, an older store none = off). It slows
+  nothing down: Langsam/Schnell as before until a fan that may stand (`off_ok` in effect, a CPU cooler too) would stop by the
+  settings (its zone at 0, a CPU cooler by its own rule); then it keeps turning at its level of the round before (at least its floor) for N minutes, then stops
+  (`fanboyRunonFan()`, the fan's `runon_at`, memory only — carried over a zones save, ended by a new control). A rise ends
+  it at once; a curve starting above 0 or a fan with a floor: never one. The status says `runon` / `runon_left` per zone.
+  The page: a box «Nachlauf» and its minutes under «Wie er reagiert», only where a fan of the zone may stand
+  (`zoneMayStand()`, `runonPart()`, `RUNON_MAX` = the agent's), the line under the buttons while ticked.
+  A disk on USB (`fanboyDevUsb()`: `/sys/block/<dev>/device` resolving through a
+  `usbN` segment — never a name or Unraid's `transport`) carries `usb` on the disk and the source; the page marks it
+  «USB» with «probably an external USB disk» (zone chips, sensors, the line for heat sources in no zone, the take-over
+  dialog). Tests: tests/fanboy-runon-tests.php.
   **Round 7** (the owner's Z890, it87): a fixed full that reads back «full on» (enable 0) obeys (`fanboyObeys()`, every
   read-back); outputs left on a fixed value someone left: «nobody steers» (who `nobody`, why `fixed`); a controller only by
   its own program and only while its plugin is installed (`fanboyProgram()`). **Round 8:** the test holds full for

@@ -9217,9 +9217,11 @@ function watchmanSnapOfficeLog(string $log, ?array $pos, int $now): array
  * folder of root's, closed to others, and in it a plain file of root's, closed to others, one link —
  * else null (not a record). Rotated meanwhile (deletes.jsonl.1, found by its inode): its rest first.
  * Without a position: from now on when the watch is taken over anew ($fresh), else from its beginning
- * (the round it first appears). Only whole lines, at most WATCH_SNAP_LOG_MAX of a file.
+ * (the round it first appears). Only whole lines, at most WATCH_SNAP_LOG_MAX of a file. `d`: deleted, or about to be
+ * (her «deleting» line before every destroy — a job killed halfway leaves no snapshot «gone»); `k`: those a failed destroy
+ * kept after such a line (they void it, also one an earlier round remembered: watchmanSnapOfficeMerge()).
  *
- * @return array{0: array{d: array<string, int>, r: array<string, int>, m: list<array{0: string, 1: string, 2: string, 3: int}>}, 1: array}|null
+ * @return array{0: array{d: array<string, int>, r: array<string, int>, m: list<array{0: string, 1: string, 2: string, 3: int}>, k: array<string, int>}, 1: array}|null
  */
 function watchmanSnapRecord(string $file, ?array $pos, bool $fresh): ?array
 {
@@ -9237,7 +9239,7 @@ function watchmanSnapRecord(string $file, ?array $pos, bool $fresh): ?array
     if ($st === null && (file_exists($file) || is_link($file) || $old === null)) {
         return null;                        // missing for a moment while she starts a new one: only .1 then
     }
-    $ev = ['d' => [], 'r' => [], 'm' => []];
+    $ev = ['d' => [], 'r' => [], 'm' => [], 'k' => []];
     $read = function (string $path, int $from) use (&$ev): int {
         $h = @fopen($path, 'r');
         if (!$h) {
@@ -9258,14 +9260,27 @@ function watchmanSnapRecord(string $file, ?array $pos, bool $fresh): ?array
                 continue;
             }
             $t = $e['t'];
-            if (($e['do'] ?? '') === 'deleted' && ($e['fs'] ?? '') === 'zfs' && $str('ds') !== null && is_array($e['names'] ?? null)) {
+            // «deleting»: what she is about to destroy, written before it — gone after that line is hers, even when nothing
+            // wrote «deleted» any more (a job killed in between); «kept»: that destroy failed, the line before is void
+            $do = (string) (is_string($e['do'] ?? null) ? $e['do'] : '');
+            $goes = $do === 'deleted' || $do === 'deleting';
+            $mark = function (string $id) use (&$ev, $goes, $t): void {
+                if ($goes) {
+                    $ev['d'][$id] = $t;
+                    unset($ev['k'][$id]);
+                } else {
+                    unset($ev['d'][$id]);
+                    $ev['k'][$id] = $t;
+                }
+            };
+            if (($goes || $do === 'kept') && ($e['fs'] ?? '') === 'zfs' && $str('ds') !== null && is_array($e['names'] ?? null)) {
                 foreach ($e['names'] as $n) {
                     if (is_string($n) && $n !== '' && !preg_match('/[\x00-\x1F@,]/', $n)) {
-                        $ev['d'][$e['ds'] . "@$n"] = $t;
+                        $mark($e['ds'] . "@$n");
                     }
                 }
-            } elseif (($e['do'] ?? '') === 'deleted' && ($e['fs'] ?? '') === 'btrfs' && $str('path') !== null) {
-                $ev['d'][$e['path']] = $t;
+            } elseif (($goes || $do === 'kept') && ($e['fs'] ?? '') === 'btrfs' && $str('path') !== null) {
+                $mark($e['path']);
             } elseif (($e['do'] ?? '') === 'released' && $str('ds') !== null && $str('name') !== null) {
                 $ev['r'][$e['ds'] . '@' . $e['name']] = $t;
             } elseif (($e['do'] ?? '') === 'renamed' && $str('where') !== null && $str('from') !== null && $str('to') !== null) {
@@ -9476,13 +9491,18 @@ function watchmanSnapPartnerMerge(array $old, array $new, int $now): array
 /** Two rounds' worth of what the office removed, as one */
 function watchmanSnapEventsAdd(array $a, array $b): array
 {
-    return ['d' => $b['d'] + $a['d'], 'r' => $b['r'] + $a['r'], 'm' => array_merge($a['m'], $b['m'])];
+    // what $b says stayed after all («kept», her record) voids an earlier «about to go» of $a
+    return ['d' => $b['d'] + array_diff_key($a['d'], (array) ($b['k'] ?? [])), 'r' => $b['r'] + $a['r'], 'm' => array_merge($a['m'], $b['m']),
+            'k' => (array) ($b['k'] ?? []) + (array) ($a['k'] ?? [])];
 }
 
 /** What the office removed: the remembered and this round's, those older than WATCH_SNAP_OFFICE out, at most WATCH_SNAP_OFFICE_N */
 function watchmanSnapOfficeMerge(array $old, array $new, int $now): array
 {
     $out = [];
+    // her «kept» lines of this round (a destroy that failed after its «deleting» line): what an earlier round remembered
+    // as about to go stays no longer excused
+    $old['d'] = array_diff_key((array) ($old['d'] ?? []), (array) ($new['k'] ?? []));
     foreach (['d', 'r'] as $k) {
         $list = array_filter((array) ($old[$k] ?? []) + (array) ($new[$k] ?? []), fn ($t) => is_int($t) && $t >= $now - WATCH_SNAP_OFFICE);
         foreach ((array) ($new[$k] ?? []) as $name => $t) {

@@ -816,27 +816,8 @@ function advisorKopiaInfo(array $found, array $inspect): array
         'targets_waiting' => array_values(array_map(fn ($id, $t) => ['id' => (string) $id, 'name' => (string) ($t['name'] ?? $id), 'kind' => (string) ($t['kind'] ?? '')],
             array_keys($waiting), $waiting)),
         'root'    => ($env['PUID'] ?? '0') === '0',
-        'repo'    => $found['running'] && $config !== null ? advisorKopiaRepoFacts("$config/repository.config") : null,
+        'repo'    => $found['running'] && $config !== null ? kopiaRepoFacts("$config/repository.config") : null,
     ];
-}
-
-/** The non-secret facts of a Kopia repository.config, ['connected' => false] without one */
-function advisorKopiaRepoFacts(string $file): array
-{
-    clearstatcache(true, $file);
-    if (!is_file($file)) {
-        return ['connected' => false];
-    }
-    $j = json_decode((string) @file_get_contents($file, false, null, 0, 1 << 16), true);
-    $s = is_array($j['storage']['config'] ?? null) ? $j['storage']['config'] : [];
-    $str = fn ($v) => is_string($v) && $v !== '' && strlen($v) <= 512 && !preg_match('/[\x00-\x1f\x7f]/', $v) ? $v : null;
-    $user = $str($j['username'] ?? null);
-    $host = $str($j['hostname'] ?? null);
-    return ['connected' => true, 'type' => $str($j['storage']['type'] ?? null)] + array_filter([
-        'bucket' => $str($s['bucket'] ?? null), 'endpoint' => $str($s['endpoint'] ?? null), 'region' => $str($s['region'] ?? null),
-        'prefix' => $str($s['prefix'] ?? null), 'path' => $str($s['path'] ?? null),
-        'client' => $user !== null && $host !== null ? "$user@$host" : null,
-    ], fn ($v) => $v !== null);
 }
 
 /**
@@ -1611,7 +1592,7 @@ function advisorKopiaRepo(array $r, ?string $inbox = null, ?array $target = null
         // the Kopia server serves «main» alone: a restart for it only (an extra target's config is the engine's, no server's)
         $restarted = $tid === null ? houseDocker(['restart', '-t', '30', $k['name']], 90, $docker)[0] : null;
         $repo = $k['info']['config'] !== null
-            ? advisorKopiaRepoFacts($k['info']['config'] . '/' . ($tid !== null ? "uso-$tid.config" : 'repository.config')) : ['connected' => true];
+            ? kopiaRepoFacts($k['info']['config'] . '/' . ($tid !== null ? "uso-$tid.config" : 'repository.config')) : ['connected' => true];
         $facts = [
             'server' => hostname(), 'time' => time(), 'container' => $k['name'], 'image' => $k['image'], 'version' => $version,
             'mode' => $spec['mode'], 'storage' => $spec['storage'], 'provider' => $spec['provider'],

@@ -117,13 +117,6 @@
             },
             {
                 "level": "hint",
-                "step": "general",
-                "text": "snapshot = local ZFS snapshot only (Kopia is off); tar = archive in the backup place",
-                "code": "flash_snapshot_local",
-                "params": []
-            },
-            {
-                "level": "hint",
                 "step": "kopia",
                 "text": "Kopia is off - skipped. To switch it on: setup.sh again, step 3.",
                 "code": "kopia_off",
@@ -277,17 +270,6 @@
                 "items": [
                     {
                         "text": "Backup place: /mnt/user/UnraidSecretaryOffice/backup"
-                    }
-                ]
-            },
-            {
-                "level": "hint",
-                "step": "general",
-                "code": "flash_snapshot_local",
-                "items": [
-                    {
-                        "text": "snapshot = local ZFS snapshot only (Kopia is off); tar = archive in the backup place",
-                        "params": []
                     }
                 ]
             },
@@ -651,13 +633,6 @@
             },
             {
                 "level": "hint",
-                "step": "general",
-                "text": "snapshot = local ZFS snapshot only (Kopia is off); tar = archive in the backup place",
-                "code": "flash_snapshot_local",
-                "params": []
-            },
-            {
-                "level": "hint",
                 "step": "kopia",
                 "text": "Kopia is off - skipped. To switch it on: setup.sh again, step 3.",
                 "code": "kopia_off",
@@ -806,17 +781,6 @@
                 "items": [
                     {
                         "text": "Backup place: /mnt/user/UnraidSecretaryOffice/backup"
-                    }
-                ]
-            },
-            {
-                "level": "hint",
-                "step": "general",
-                "code": "flash_snapshot_local",
-                "items": [
-                    {
-                        "text": "snapshot = local ZFS snapshot only (Kopia is off); tar = archive in the backup place",
-                        "params": []
                     }
                 ]
             },

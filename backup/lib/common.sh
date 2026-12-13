@@ -26,7 +26,7 @@
 
 # shellcheck disable=SC2034   # many variables are only used in the scripts
 
-UB_VERSION="2.94"
+UB_VERSION="2.95"
 UB_NAME="unraid-backup"
 UB_USER_SCRIPT="unraid-secretary-office_backup"   # the User Scripts entry setup.sh offers outside the plugin (was unraid-backup)
 # What the office creates in numbers is named uso-... (Unraid Secretary Office); places keep the long
@@ -1246,7 +1246,7 @@ inv_locnames_short() {
 
 inv_has_share() { [[ -n "${INV_METHOD[$1]+x}" ]]; }
 
-# inv_measure <share> <timeout>  -> GB, -1 when time ran out
+# inv_measure <share> <timeout>  -> bytes (2.87.4, before: whole GB - a share under 1 GB looked empty), -1 when time ran out
 inv_measure() {
     local s="$1" to="${2:-600}" l b p bytes total=0
     while IFS='|' read -r b _; do
@@ -1256,7 +1256,30 @@ inv_measure() {
         [[ -z "$bytes" ]] && { echo "-1"; return; }
         total=$(( total + bytes ))
     done <<<"${INV_LOCS[$s]:-}"
-    to_gb "$total"
+    printf '%s' "$total"
+}
+# inv_logical  (2.87.4, one zfs call) -> lines "share|bytes": what the files of a share ZFS knows the size of are uncompressed -
+# what Kopia counts too; INV_BYTES is what they take on the pool. A dataset zfs gives no number for: the share isn't in it
+inv_logical() {
+    local s b m layer sub ds n v sum ok
+    local -A logical=()
+    [[ "$HAVE_ZFS" == "yes" ]] || return 0
+    while IFS=$'\t' read -r n v; do is_uint "$v" && logical[$n]="$v"; done < <(timeout 30 zfs list -H -p -t filesystem -o name,logicalreferenced 2>/dev/null)
+    (( ${#logical[@]} )) || return 0
+    for s in "${INV_SHARES[@]}"; do
+        [[ -n "${INV_BYTES[$s]:-}" ]] || continue
+        sum=0; ok=1
+        while IFS='|' read -r b m layer sub; do
+            [[ -n "$b" ]] || continue
+            [[ -n "${logical[$layer]:-}" ]] && sum=$(( sum + logical[$layer] )) || ok=0
+        done <<<"${INV_LOCS[$s]:-}"
+        while IFS='|' read -r b ds _; do
+            [[ -n "$b" ]] || continue
+            [[ -n "${logical[$ds]:-}" ]] && sum=$(( sum + logical[$ds] )) || ok=0
+        done <<<"${INV_CHILDREN[$s]:-}"
+        (( ok )) && printf '%s|%s\n' "$s" "$sum"
+    done
+    return 0
 }
 
 # --- The btrfs emergency brake (2.23) ---------------------------------------
@@ -1392,6 +1415,23 @@ docker_load() {
             (.Config.Labels["com.docker.compose.service"] // ""),
             ((.State.Paused // false)|tostring)
         ] | map(gsub("[\n\u001e]"; " ")) | join("\u001e")')
+}
+
+# kopia_own_volumes <Kopia's container>  (2.87.4) -> the paths (one per line) it keeps its own files under in ANONYMOUS volumes:
+#   its config (KOPIA_CONFIG_PATH, the connection) or a repository. What its image only declares for data (/source, an empty
+#   /backups) or fills itself again (/cache, /logs) is none: nothing is lost with it
+#   (the cache keeps a copy named kopia.repository, without the .f of a repository on disk)
+kopia_own_volumes() {
+    local vn vd cfg="" mp
+    while IFS='|' read -r vn vd; do
+        [[ "$vn" =~ ^[0-9a-f]{64}$ && -n "$vd" ]] || continue
+        [[ -n "$cfg" ]] || cfg="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$1" 2>/dev/null | sed -n 's/^KOPIA_CONFIG_PATH=//p' | head -1)"
+        [[ "$cfg" == /* ]] || cfg=/app/config/repository.config
+        if [[ "$cfg" == "${vd%/}/"* ]]; then printf '%s\n' "$vd"; continue; fi
+        mp="$(docker volume inspect -f '{{.Mountpoint}}' "$vn" 2>/dev/null)"
+        [[ "$mp" == /* && -n "$(timeout 20 find "$mp" -maxdepth 2 -name kopia.repository.f -print -quit 2>/dev/null)" ]] && printf '%s\n' "$vd"
+    done <<<"${CT_VOLUMES[$1]:-}"
+    return 0
 }
 
 # Name of a container for an id or a name
@@ -3547,10 +3587,63 @@ kopia_targets() {
     return 0
 }
 
-# All sources in the repository (user@host:path), one line each
-kopia_sources() {
-    kopia_x snapshot list --all --json -n 1 2>/dev/null \
-        | jq -r '.[]? | "\(.source.userName)@\(.source.host):\(.source.path)"' 2>/dev/null | LC_ALL=C sort -u
+# Kopia's newest snapshot of every source in the repository, as its JSON (one question; what reads it below reads it on stdin)
+kopia_sources_json() { kopia_x snapshot list --all --json -n 1 2>/dev/null; }
+# kopia_sources (stdin: kopia_sources_json)  - all sources (user@host:path), one line each
+kopia_sources() { jq -r '.[]? | "\(.source.userName)@\(.source.host):\(.source.path)"' 2>/dev/null | LC_ALL=C sort -u; }
+# kopia_sources_newest (stdin: kopia_sources_json)  - "path<US>start<US>bytes<US>files" of this identity's sources: the newest
+#   snapshot (bytes and files empty while it is one that broke off or still goes on)
+kopia_sources_newest() {
+    [[ -n "${KOPIA_ID:-}" ]] || return 0
+    jq -r --arg id "$KOPIA_ID" 'def num: if type == "number" and . >= 0 then floor | tostring else "" end;
+        [.[]? | select("\(.source.userName)@\(.source.host)" == $id and (.source.path | type) == "string")]
+        | group_by(.source.path)[] | max_by(.startTime // "") | ((.incompleteReason // "") == "") as $whole
+        | [.source.path, (.startTime // ""), (if $whole then (.stats.totalSize // .rootEntry.summ.size) | num else "" end),
+           (if $whole then (.stats.fileCount // .rootEntry.summ.files) | num else "" end)]
+        | select(all(.[]; test("[\u0000-\u001f]") | not)) | join("\u001f")' 2>/dev/null
+}
+# kopia_old_root (stdin: kopia_sources_json)  - (2.87.4, the move page) the Container Path this identity's sources were made
+#   under. Only sources that are provably the engine's count: the description its runs write (UB_KOPIA_DESC and the run), or a
+#   path only it makes (<root>/.apps/<app>, <root>/.vms/<vm>, <root>/_flash) - the user's own ones (KopiaUI's /source/photos)
+#   say nothing about it. Of each the part before its last (before .apps / .vms), the most common one (the first by name of
+#   equals); nothing when there is none. A new server whose Kopia goes on with the old repository maps the snapshots there -
+#   under another Container Path every source would start anew
+kopia_old_root() {
+    local r
+    [[ -n "${KOPIA_ID:-}" ]] || return 0
+    r="$(jq -r --arg id "$KOPIA_ID" --arg desc "$UB_KOPIA_DESC" '
+        [.[]? | select("\(.source.userName)@\(.source.host)" == $id) | {p: .source.path, d: (.description // "")}
+            | select((.p | type) == "string" and (.p | startswith("/")) and (.p | test("[\u0000-\u001f\\\\]") | not))
+            | .s = (.p | split("/") | map(select(length > 0))) | select((.s | length) >= 2)
+            | (.s[-2] | IN(".apps", ".vms")) as $unit
+            | select($unit or .s[-1] == "_flash" or ((.d | type) == "string" and (.d | test("^(" + $desc + "|unraid-backup) [0-9]{8}-[0-9]{4}"))))
+            | {p, r: (if $unit then .s[:-2] else .s[:-1] end)} | select((.r | length) > 0) | .r |= "/" + join("/")]
+        | unique_by(.p) | group_by(.r) | map({r: .[0].r, n: length}) | sort_by(-.n, .r) | (.[0].r // "")' 2>/dev/null)" || r=""
+    [[ "$r" =~ ^/[^[:cntrl:]]{1,200}$ ]] && printf '%s\n' "$r"
+    return 0
+}
+# kopia_old_root_load [check]  - KOPIA_OLD_ROOT (once): Kopia asked for its repository first when that wasn't done yet (a
+#   mapping missing is found before it). Empty when Kopia doesn't answer or has no source of this identity. check (backup.sh's
+#   drift check: the advice is worth a question, not the night): at most UB_KOPIA_LOOK_TIMEOUT s a call, and nothing of it
+#   stays - the KOPIA_* of this check as they were, Kopia not marked as silent for the steps after it
+UB_KOPIA_LOOK_TIMEOUT="${UB_KOPIA_LOOK_TIMEOUT:-20}"
+KOPIA_OLD_ROOT=""; KOPIA_OLD_ROOT_LOADED="no"
+kopia_old_root_load() {
+    [[ "$KOPIA_OLD_ROOT_LOADED" == "yes" ]] && return 0
+    KOPIA_OLD_ROOT_LOADED="yes"; KOPIA_OLD_ROOT=""
+    if [[ "${1:-}" == "check" ]]; then
+        kopia_silent && return 0
+        KOPIA_OLD_ROOT="$(
+            UB_KOPIA_TIMEOUT="$UB_KOPIA_LOOK_TIMEOUT"; UB_DOCKER_EXEC_TIMEOUT="$UB_KOPIA_LOOK_TIMEOUT"
+            kopia_silent_file() { printf '%s/.kopia-silent.%s.look' "$UB_STATE" "$$"; }      # its own mark: its further calls stop
+            [[ "${KOPIA_CONNECTED:-no}" == "yes" ]] || kopia_status_load >/dev/null && kopia_sources_json | kopia_old_root
+            rm -f "$(kopia_silent_file)"
+        )"
+        return 0
+    fi
+    [[ "${KOPIA_CONNECTED:-no}" == "yes" ]] || kopia_status_load || return 0
+    KOPIA_OLD_ROOT="$(kopia_sources_json | kopia_old_root)"
+    return 0
 }
 
 # Mountinfo inside the container -> KMI[path]=options
@@ -4360,6 +4453,13 @@ drift_check_kopia() {
     fi
     kopia_mounts_load
     if ! k_map "$MOUNT_ROOT"; then
+        # 2.87.4: the repository's sources of this identity were made under another Container Path (a new server, the old
+        # repository): that one, never $MOUNT_ROOT -> $MOUNT_ROOT, which would start every source anew
+        kopia_old_root_load check
+        if [[ -n "$KOPIA_OLD_ROOT" && "$KOPIA_OLD_ROOT" != "$MOUNT_ROOT" ]]; then
+            drift_add error "The Kopia container does not map $MOUNT_ROOT (expected: $MOUNT_ROOT -> $KOPIA_OLD_ROOT, the Container Path of its sources so far, Read Only - Slave)" \
+                kopia_no_mount_old "" path="$MOUNT_ROOT" container="$KOPIA_OLD_ROOT"; return 1
+        fi
         drift_add error "The Kopia container does not map $MOUNT_ROOT (expected: $MOUNT_ROOT -> $MOUNT_ROOT, Read Only - Slave)" \
             kopia_no_mount "" path="$MOUNT_ROOT"; return 1
     fi

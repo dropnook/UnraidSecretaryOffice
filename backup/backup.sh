@@ -1,6 +1,10 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - backup.sh                       Version 2.94 - 2026-12-12
+# unraid-backup - backup.sh                       Version 2.95 - 2026-12-13
+#   2.95 The engine of several targets (2.94 below) with 1.99.9's 2.87.4 in it: on a new server a source far smaller or empty
+#        while the state before isn't one of this server's is said in its own words (source_shrank_other, source_empty_other)
+#        once a run, by the first Kopia target that shows it (lib/parts.sh parts_net, PARTS_NET_SAID). The drift check's old
+#        Container Path (kopia_no_mount_old) is «main»'s repository's alone - an extra target's sources are not asked for it
 #   2.94 The engine of several targets (2.87 to 2.93 below, never released) on 1.99.8's 2.87.3: parts are read main's way (no copy
 #        guess: a zfs-send copy is held until the click, for an unencrypted USB disk too; a dataset noted empty and away is nobody's
 #        loss there either). The user's «emptied on purpose» (empty:) stays in state/meant-empty.json alone - parts.json's own
@@ -67,7 +71,14 @@
 #        target_gone; its maintenance owned and checked (target_maintenance: target_maint_owner, target_maint_stale,
 #        never --safety=none). «main» not running: its new-folder notes are carried over unchanged (new_main_runs).
 #        The backup place on an extra target is tagged uso-place:1.
-#   (2.87 to 2.93 above were never released: engines of the branch that led to 2.94. The 2.87.x from here on are 1.99.4's to 1.99.8's)
+#   (2.87 to 2.94 above were never released: engines of the branch that led to 2.95. The 2.87.x from here on are 1.99.4's to 1.99.9's)
+#   2.87.4 A new server (lib/parts.sh parts_net): a source far smaller or empty while the state before isn't one of this server's
+#        (the old server's, its sources going on under the same names, or from before this server's records - history.jsonl)
+#        is said in words of its own (source_shrank_other, source_empty_other). The drift check without a mapping of the
+#        snapshots names the Container Path the repository's sources were made under (kopia_no_mount_old, lib/common.sh
+#        kopia_old_root) instead of mount_root -> mount_root, which would start every source anew;
+#        only sources provably the office's count, and the check waits 20 s at most for Kopia's list. A new stick on the
+#        same pools is the same server (lib/parts.sh parts_store_look)
 #   2.87.3 Parts (lib/parts.sh): no copy guess - a zfs-send copy is held until the click (1.99.7's «copies» taken as clicked once),
 #        a dataset that held no file and is away is a warning, the net below relative. Found packages: what a new server finds in
 #        its backup place is moved aside whole into found-<day>/ before the first run writes there; whose the place is goes by

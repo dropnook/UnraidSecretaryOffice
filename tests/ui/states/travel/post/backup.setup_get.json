@@ -182,13 +182,6 @@
    {
     "level": "hint",
     "step": "general",
-    "text": "snapshot = local ZFS snapshot only (Kopia is off); tar = archive in the backup place",
-    "code": "flash_snapshot_local",
-    "params": {}
-   },
-   {
-    "level": "hint",
-    "step": "general",
     "text": "tar = its contents every night as a whole in the backup place (server/libvirt.tar.gz); each VM's own configuration goes to its package either way",
     "code": "libvirt_tar",
     "params": {}
@@ -426,17 +419,6 @@
     "items": [
      {
       "text": "Backup place: /mnt/user/UnraidSecretaryOffice/backup"
-     }
-    ]
-   },
-   {
-    "level": "hint",
-    "step": "general",
-    "code": "flash_snapshot_local",
-    "items": [
-     {
-      "text": "snapshot = local ZFS snapshot only (Kopia is off); tar = archive in the backup place",
-      "params": []
      }
     ]
    },
@@ -1834,13 +1816,6 @@
    {
     "level": "hint",
     "step": "general",
-    "text": "snapshot = local ZFS snapshot only (Kopia is off); tar = archive in the backup place",
-    "code": "flash_snapshot_local",
-    "params": {}
-   },
-   {
-    "level": "hint",
-    "step": "general",
     "text": "tar = its contents every night as a whole in the backup place (server/libvirt.tar.gz); each VM's own configuration goes to its package either way",
     "code": "libvirt_tar",
     "params": {}
@@ -2073,17 +2048,6 @@
     "items": [
      {
       "text": "Backup place: /mnt/user/UnraidSecretaryOffice/backup"
-     }
-    ]
-   },
-   {
-    "level": "hint",
-    "step": "general",
-    "code": "flash_snapshot_local",
-    "items": [
-     {
-      "text": "snapshot = local ZFS snapshot only (Kopia is off); tar = archive in the backup place",
-      "params": []
      }
     ]
    },

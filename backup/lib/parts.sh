@@ -808,11 +808,30 @@ _parts_some() { # <folder> <how many> <level>
 #   end when a disk slept the first time and Kopia has read it since). The kernel's table is read anew: a pool, disk or dataset
 #   that dropped out since the inventory keeps its note, like what is held, what sleeps and what gives an error
 declare -gA PARTS_SLEPT=()
+# PARTS_STORE (2.87.4, parts_prev_other; once per run, before the notes are written anew): does a pool or disk the last run's
+#   notes name lie here now, by its id - yes: the server that ran before is this one (a new stick, a new licence, new hardware
+#   around the same disks); no: none of them (the data folder came back on another server); '' not known (no id noted, one sleeps)
+parts_store_look() {
+    local k b id x known="" sleeps=""
+    [[ -z "${PARTS_STORE+x}" ]] || return 0
+    PARTS_STORE=""
+    for k in "${!PM_ID[@]}"; do
+        id="${PM_ID[$k]}"; [[ -n "$id" ]] || continue
+        known=1
+        for b in "${INV_BASES[@]}"; do
+            if [[ "${INV_BASE_FS[$b]:-}" != "zfs" ]] && ub_base_asleep "$b"; then sleeps=1; continue; fi
+            parts_id "$b"; [[ "$PID" == "$id" ]] && { PARTS_STORE="yes"; return 0; }
+        done
+    done
+    [[ -n "$known" && -z "$sleeps" ]] && PARTS_STORE="no"
+    return 0
+}
 parts_remember() {
     local s b m ds sub k c l g mp src r x t n f on rc tmp="$UB_STATE/.parts.json.$$"
     local -A slept=() held=() path=() old=() here=() mnt=() loc=() have=()
     local -a lines=()
     parts_load
+    parts_store_look
     mounts_load
     for x in "${!MT_SOURCE[@]}"; do [[ "${MT_FSTYPE[$x]}" == "zfs" ]] && mnt[${MT_SOURCE[$x]}]=1; done
     for b in "${INV_BASES[@]}"; do
@@ -978,9 +997,11 @@ parts_remember() {
 #   numbers - not for a small one (before: under 20 files and under 100 MiB), and once: said again only after the source was back
 #   at the files or bytes it had before the drop last said (a new high), so an inbox emptied every night is said seldom. None at all
 #   while every state before had some keeps its own words, once. Only a warning: nothing is held, deleted or kept for it - a share
-#   its user emptied looks the same
+#   its user emptied looks the same. 2.87.4 (the move page): when the state before isn't one of this server's (parts_prev_other:
+#   the old server's, its sources going on under the same names after a move, or from before this server's records), the drop
+#   has words of its own (source_shrank_other, source_empty_other) - what isn't back here yet isn't in this backup
 parts_net() {
-    local l t n fw fn sw sn out=""
+    local l t n fw fn sw sn pr out="" other=""
     [[ -n "${TS:-}" ]] || return 0
     l="$(jq -r --arg u "$KOPIA_USER" --arg h "$KOPIA_HOST" --arg run "$TS" '
         def size: .size? | if type == "number" then . else 0 end;
@@ -998,19 +1019,55 @@ parts_net() {
         | group_by(.source.path)[] | sort_by(.startTime // "") | select(length > 1 and (.[-1].description // "" | tostring | endswith($run)))
         | (.[-1].source.path | split("/")[-1]) as $n | select($n | test("[\u0000-\u001f]") | not)
         | [.[].rootEntry.summ | {files, size: size}] as $st | $st[-1] as $is | $st[-2] as $was
-        | if $is.files == 0 then select(all(.[:-1][]; .rootEntry.summ.files > 0)) | ["E", $n]
-          elif ($st | said) then ["S", $n, $was.files, $is.files, $was.size, $is.size]
+        | (.[-2].description // "" | tostring | split(" ") | .[-1]) as $prev
+        | if $is.files == 0 then select(all(.[:-1][]; .rootEntry.summ.files > 0)) | ["E", $n, 0, 0, 0, 0, $prev]
+          elif ($st | said) then ["S", $n, $was.files, $is.files, $was.size, $is.size, $prev]
           else empty end | map(tostring) | join("\u001f")' 2>/dev/null)" || l=""
-    while IFS=$'\x1f' read -r t n fw fn sw sn; do
+    while IFS=$'\x1f' read -r t n fw fn sw sn pr; do
         case "$t" in
-            E) [[ -n "${PARTS_NET_SAID[$n]:-}" ]] || { PARTS_NET_SAID[$n]=1; out+="${out:+, }$n"; } ;;     # 2.94: the same source is empty on every Kopia target - said once a run
+            E) [[ -n "${PARTS_NET_SAID[$n]:-}" ]] && continue; PARTS_NET_SAID[$n]=1       # 2.94: the same source is empty on every Kopia target - said once a run
+               if parts_prev_other "$pr"; then other+="${other:+, }$n"; else out+="${out:+, }$n"; fi ;;
             S) [[ -z "${PARTS_NET_SAID[S:$n]:-}" ]] || continue; PARTS_NET_SAID[S:$n]=1
-               warn_code source_shrank "Far fewer files or bytes in this backup than in the one before: $n - files $fw -> $fn, size $(human "$sw") -> $(human "$sn"). Meant so: nothing to do; else look where they are, the earlier backups still have them" \
-                   source="$n" files_was="$fw" files="$fn" size_was="$(human "$sw")" size="$(human "$sn")" ;;
+               if parts_prev_other "$pr"; then
+                   warn_code source_shrank_other "Far fewer files or bytes in this backup than in the one before: $n - files $fw -> $fn, size $(human "$sw") -> $(human "$sn"). The one before is not one of this server's backups (another server's - a move - or from before this server's records): what is not back on this server yet is not in this one, the earlier backups still have it" \
+                       source="$n" files_was="$fw" files="$fn" size_was="$(human "$sw")" size="$(human "$sn")"
+               else
+                   warn_code source_shrank "Far fewer files or bytes in this backup than in the one before: $n - files $fw -> $fn, size $(human "$sw") -> $(human "$sn"). Meant so: nothing to do; else look where they are, the earlier backups still have them" \
+                       source="$n" files_was="$fw" files="$fn" size_was="$(human "$sw")" size="$(human "$sn")"
+               fi ;;
         esac
     done <<<"$l"
     [[ -n "$out" ]] && warn_code source_now_empty "Without a single file in this backup, the one before had some: $out - meant so: nothing to do; else look where the files are, the earlier backups still have them" sources="$out"
+    [[ -n "$other" ]] && warn_code source_empty_other "Without a single file in this backup: $other - the one before is not one of this server's backups (another server's - a move - or from before this server's records): what is not back on this server yet is not in this one, the earlier backups still have it" sources="$other"
     return 0
+}
+
+# parts_prev_other <run>  - (2.87.4, the move page) yes when the state before of a source was made by no run of this server's:
+#   the old server's (a new server whose Kopia goes on with the old sources under the same names) or one from before this
+#   server's records. <run> is the id in that state's description («uso-backup <run>»). By history.jsonl's real runs (a skipped
+#   one is none): a run with that id counts by its identity (packages.server: this server's - place_server_ids -, or none
+#   noted, an engine before 2.87.3: this server's). Another identity alone is no other server (a new stick changes it too):
+#   only when none of the last run's pools and disks is here either (PARTS_STORE no). An id the history doesn't have is
+#   another's - unless a run of this server's is older (then one of its own died before its line) or the history is full
+#   (skipped lines count, they push runs out too) and its runs begin after it (not known). Not known is never another's: a
+#   description in another shape, a history that can't be read - the warning stays as before
+parts_prev_other() {
+    local r="$1" ids v f="$UB_STATE/history.jsonl"
+    [[ "$r" =~ ^[0-9]{8}-[0-9]{4}$ ]] || return 1
+    ids="${PLACE_IDS:-}"
+    [[ -n "$ids" ]] || { declare -F place_server_ids >/dev/null && ids="$(place_server_ids)"; }
+    [[ -n "$ids" ]] || return 1
+    [[ -e "$f" ]] || return 0                # no record of a run here at all: the state before is another's
+    v="$(jq -nRr --arg r "$r" --arg i "$ids" --argjson max "${UB_HISTORY_MAX:-200}" --arg store "${PARTS_STORE:-}" '($i | split(",")) as $mine
+        | [inputs] as $lines | [$lines[] | fromjson? | select(type == "object" and (.run | type) == "string" and .result != "skipped")
+           | {run, own: ((.packages | if type == "object" then .server else null end) as $s
+                         | if ($s | type) == "array" then $store != "no" or ([$s[] | strings] as $x | ($x - ($x - $mine)) | length) > 0 else true end)}] as $h
+        | ($h | map(select(.run == $r))) as $hit
+        | if ($hit | length) > 0 then (if $hit[0].own then "here" else "other" end)
+          elif any($h[]; .own and .run < $r) then "here"
+          elif ($lines | length) >= $max and all($h[]; .run > $r) then "here"
+          else "other" end' "$f" 2>/dev/null)" || return 1
+    [[ "$v" == "other" ]]
 }
 
 # parts_accept <key> (backup.sh --part-accept, behind the lock): «that's intended» - only for a part that is missing now.

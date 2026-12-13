@@ -529,6 +529,7 @@ function snapPlansRunDue(?bool $hired = null, ?int $now = null, ?callable $run =
     if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
         return 0;                              // the last round is still at work
     }
+    snapshotKept();                            // a process of its own: what she last saw of the sleeping places stays known
     foreach (snapPlans() as $p) {
         if (!$p['enabled']) {
             continue;

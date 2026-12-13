@@ -1827,5 +1827,28 @@
    ],
    "missed": []
   }
+ },
+ "offsite": {
+  "from": "here",
+  "enabled": false,
+  "client": null,
+  "root": null,
+  "repo": null,
+  "container": null,
+  "running": false,
+  "maps": {},
+  "place": {"share": "UnraidSecretaryOffice", "dir": "backup", "how": "off", "last": null, "split": false, "parts": []},
+  "shares": [
+   {"name": "appdata", "primary": "cache", "secondary": null, "on": []},
+   {"name": "Dokumente", "primary": "cache", "secondary": "daten", "on": []},
+   {"name": "domains", "primary": "cache", "secondary": null, "on": []},
+   {"name": "Familienfotos", "primary": "daten", "secondary": null, "on": []},
+   {"name": "Familienvideos", "primary": "daten", "secondary": null, "on": []},
+   {"name": "isos", "primary": "array", "secondary": null, "on": []},
+   {"name": "paperless", "primary": "cache", "secondary": null, "on": []},
+   {"name": "system", "primary": "cache", "secondary": null, "on": []},
+   {"name": "UnraidSecretaryOffice", "primary": "daten", "secondary": null, "on": []}
+  ],
+  "flash": "tar"
  }
 }

@@ -21,6 +21,10 @@ declare(strict_types=1);
  * agent/lib/partnerlook.php) carry `partner` {id, name, gone}: shown as «partner's copy», never a target of hers
  * (create, schedules: partner_dataset), never deleted, renamed, held or released (partner_copy) — the door's own
  * retention keeps them — unless the pair is gone from the pairs (then they are leftovers, Ms. Dustdevil's room).
+ *
+ * Whose a snapshot is and what she does to it — hers, Mr. Backupsy's, another tool's, unknown — is ONE table:
+ * snapshot-lanes.php (with her record of what she made and the job that deletes several of hers at once).
+ * «Am I covered?» — which shares her schedules take, and the shares that are a plain folder on ZFS — is snapshot-cover.php.
  */
 
 require_once __DIR__ . '/../lib/partnerlook.php';
@@ -46,11 +50,7 @@ desk('snapshot', [
         if (!snapshotRecordReady()) {          // her record of what she removes, for the night watchman (root only)
             logLine('Ms. Snapshotini: could not set up her record ' . snapshotRecordFile());
         }
-        $old = readJson(deskFile('snapshot'));
-        if ($old) {
-            $GLOBALS['snapshot'] = $old;
-            $GLOBALS['dockerParent'] = $old['zfs']['docker_parent'] ?? null;
-        }
+        snapshotKept();
         snapshotScan(true);
         try {
             if (snapPlans()) {
@@ -65,11 +65,16 @@ desk('snapshot', [
         'scan'     => fn (array $r) => snapshotScanRequest(boolField($r, 'wake')),
         // a snapshot's id has the shape her scans give it (snapshotCheckId()) — anything else is no id at all: bad_request
         'estimate' => fn (array $r) => ['ok' => true] + snapshotEstimate(snapshotIdList($r, 'ids')),
-        'create'   => fn (array $r) => snapshotCreate($r),
+        'create'   => fn (array $r) => snapshotCreate($r, true),      // made on her page: noted as hers (snapshotMadeNote())
         // on a sleeping pool only with `wake` (the page asks for it explicitly) — never woken on her own
         'delete'   => fn (array $r) => snapshotDelete(snapshotIdList($r, 'ids'), boolField($r, 'unmount'), boolField($r, 'wake')),
         // the same, the automounts of those snapshots ZFS can't drop unmounted first (in a container or process: through its namespace)
         'free_mounts' => fn (array $r) => snapshotDelete(snapshotIdList($r, 'ids'), false, boolField($r, 'wake'), true),
+        // several of her own at once: a job through atd, its status in her state (snapshot-lanes.php)
+        'bulk_delete' => fn (array $r) => snapshotBulkStart(snapshotIdList($r, 'ids'), boolField($r, 'wake')),
+        'bulk_status' => fn (array $r) => ['ok' => true, 'bulk' => snapshotBulkPublic()],
+        'bulk_clear'  => fn (array $r) => snapshotBulkClear(),
+        'bulk_stop'   => fn (array $r) => snapshotBulkStop(),
         'rename'   => fn (array $r) => snapshotRename(snapshotIdField($r, 'id'), textField($r, 'name'), boolField($r, 'wake')),
         'hold'     => fn (array $r) => snapshotHold(snapshotIdField($r, 'id'), true, boolField($r, 'wake')),
         'release'  => fn (array $r) => snapshotHold(snapshotIdField($r, 'id'), false, boolField($r, 'wake')),
@@ -82,13 +87,20 @@ desk('snapshot', [
         'plan_delete' => fn (array $r) => snapPlanDelete(textField($r, 'id')),
         'plan_run'    => fn (array $r) => snapPlanRunNow(textField($r, 'id')),
     ],
-    'checks'  => fn () => snapPlanChecks(),
+    'jobs'    => ['snapshot-bulk' => fn (array $args) => snapshotBulkJob()],
+    // … and the plain folders no plan holds, from her state file alone (snapshot-cover.php)
+    'checks'  => fn () => array_merge(snapPlanChecks(), snapshotCoverFindings(readJson(deskFile('snapshot')))),
     'metrics' => fn (): array => snapshotMetrics(),
     // let go (agent/lib/letgo.php): her plans, their state, their line and her folder in the data folder (her record of what
     // she removed: LETGO_DATA — the night watchman reads it, without it he knows of nothing) go — not while a round of them
-    // takes snapshots. Every snapshot stays (hers and anyone's)
+    // takes snapshots, and not while her job deletes several (it ends before its next piece once she is let go; the piece
+    // at hand still writes its lines into her record — cleared under it, the Night Watchman would read a record begun
+    // anew and call what that piece deleted «gone»). Every snapshot stays (hers and anyone's)
     'letgo'   => [
         'busy'  => function (): ?string {
+            if (snapshotBulkLocked()) {
+                return 'bulk_running';
+            }
             $h = @fopen(RUN_DIR . '/snapshot-plans.lock', 'c');
             $free = $h && flock($h, LOCK_EX | LOCK_NB);
             if ($h) {
@@ -193,6 +205,23 @@ function snapshotMetricsPools(?array $s): ?array
 // ===================================================================== scanning
 
 /**
+ * What she knew before this look, the later of two: in memory, or in her state file — her schedules and a bulk deletion
+ * run in processes of their own (php agent.php job …) that know nothing yet, and write the file behind the agent's back.
+ * Without it their scan would forget what she last saw of the places that sleep now. Every scan starts here.
+ */
+function snapshotKept(): ?array
+{
+    $mem = $GLOBALS['snapshot'] ?? null;
+    $file = readJson(deskFile('snapshot'));
+    $t = (int) ($file['time'] ?? 0);
+    if (is_array($file) && (!is_array($mem) || ($t > (int) ($mem['time'] ?? 0) && $t <= time()))) {
+        $GLOBALS['snapshot'] = $file;
+        $GLOBALS['dockerParent'] = $file['zfs']['docker_parent'] ?? $GLOBALS['dockerParent'] ?? null;
+    }
+    return $GLOBALS['snapshot'] ?? null;
+}
+
+/**
  * Reads ZFS (the awake pools — a sleeping pool keeps its last list) and VMs every time. btrfs only when
  * asked: the disks have to be read for that, and sleeping array disks would wake up. $wake: the sleeping
  * pools and disks too — only ever because the user asked for it.
@@ -202,7 +231,7 @@ function snapshotMetricsPools(?array $s): ?array
 function snapshotScan(bool $readBtrfs, bool $wake = false, array $btrfsOnly = []): array
 {
     $t0 = microtime(true);
-    $old = $GLOBALS['snapshot'];
+    $old = snapshotKept();
 
     $zfs = snapshotPartnerMark(snapshotReadZfs($old, $wake));
     $vm = snapshotReadVms($zfs);
@@ -228,6 +257,11 @@ function snapshotScan(bool $readBtrfs, bool $wake = false, array $btrfsOnly = []
         'backup'      => $backup,
     ];
     $state['plans'] = snapPlansPublic($state);
+    $state = snapshotLaneMark($state);          // whose each one is (`src`): the page offers by it, the actions ask it again
+    $state['bulk'] = snapshotBulkPublic();      // a deletion of several of hers, at work or ended (null: none)
+    // «Am I covered?» (snapshot-cover.php): where the shares' folders lie — awake places only, a sleeping one keeps its
+    // answer — and which of her plans take them; null: not looked at yet
+    $state['cover'] = snapshotCoverScan($state, is_array($old['cover'] ?? null) ? $old['cover'] : null, $readBtrfs && !$btrfsOnly, $wake);
     $GLOBALS['snapshot'] = $state;
     writeAtomic(deskFile('snapshot'), jsonEncode($state));
     return $state;
@@ -652,6 +686,7 @@ function snapshotBtrfsPart(?array $old, bool $read, bool $wake, array $only): ar
             'asleep'  => $asleep[$name] ?? false,
             'scanned' => $oldDevices[$mount]['scanned'] ?? null,
             'error'   => $oldDevices[$mount]['error'] ?? null,
+            'subs'    => $oldDevices[$mount]['subs'] ?? null,     // subvolumes inside its folders (snapshotBtrfsSubs()); null: not known
             'array'   => isset($arrayDisks[$name]),     // an array disk, else a pool of its own (cache …) or an unassigned disk
         ];
         $snaps = $oldSnaps[$mount] ?? [];
@@ -660,6 +695,7 @@ function snapshotBtrfsPart(?array $old, bool $read, bool $wake, array $only): ar
             if ($d['error'] === null) {
                 $d['scanned'] = time();
                 $d['asleep'] = false;
+                $d['subs'] = $fresh[$mount]['subs'];
                 $snaps = $fresh[$mount]['snapshots'];
             }
         }
@@ -669,7 +705,43 @@ function snapshotBtrfsPart(?array $old, bool $read, bool $wake, array $only): ar
     return $out;
 }
 
-/** @param list<string> $mounts  @return array<string, array{snapshots: list<array>, error: ?array}> */
+/**
+ * The subvolumes inside a btrfs disk's top folders: a snapshot of the disk holds only an empty folder in their place
+ * (Unraid's VM manager makes a new VM's folder one). $all, $readonly: `btrfs subvolume list [-r]`. The uppermost of each
+ * only, '' = the top folder is one itself. Not the read-only ones (snapshots), nor Docker's layers and what the office
+ * put away — the same as Mr. Backupsy leaves out (btrfs_subvols(), backup/lib/common.sh).
+ *
+ * @return array<string, array{n: int, names: list<string>}>
+ */
+function snapshotBtrfsSubs(string $all, string $readonly): array
+{
+    $line = '/^ID (\d+) gen \d+ top level \d+ path (.+)$/m';
+    $ro = preg_match_all($line, $readonly, $m) ? array_flip($m[1]) : [];
+    $paths = [];
+    foreach (preg_match_all($line, $all, $m, PREG_SET_ORDER) ? $m : [] as [, $id, $path]) {
+        if (!isset($ro[$id]) && $path[0] !== '.'
+            && !preg_match('#/(btrfs/subvolumes|io\.containerd\.snapshotter\.v1\.btrfs|\.UnraidSecretaryOffice-trash)/|\.(aside|putback)-\d{8}-\d{6}/#', "/$path/")) {
+            $paths[] = $path;
+        }
+    }
+    sort($paths, SORT_STRING);
+    $out = $got = [];
+    foreach ($paths as $path) {
+        for ($up = $path; ($cut = strrpos($up, '/')) !== false;) {
+            $up = substr($up, 0, $cut);
+            if (isset($got[$up])) {
+                continue 2;                 // inside one already named
+            }
+        }
+        $got[$path] = true;
+        [$top, $in] = explode('/', $path, 2) + [1 => ''];
+        $out[$top]['n'] = ($out[$top]['n'] ?? 0) + 1;
+        $out[$top]['names'] = array_slice([...$out[$top]['names'] ?? [], $in], 0, 20);
+    }
+    return $out;
+}
+
+/** @param list<string> $mounts  @return array<string, array{snapshots: list<array>, subs: ?array, error: ?array}> */
 function snapshotReadBtrfs(array $mounts): array
 {
     $btrfs = bin('btrfs');
@@ -683,6 +755,8 @@ function snapshotReadBtrfs(array $mounts): array
     foreach ($mounts as $i => $mount) {
         $commands["ro$i"] = [$btrfs, 'subvolume', 'list', '-s', '-r', $mount];
         $commands["q$i"] = [$btrfs, 'qgroup', 'show', '--raw', $mount];
+        $commands["all$i"] = [$btrfs, 'subvolume', 'list', $mount];
+        $commands["allro$i"] = [$btrfs, 'subvolume', 'list', '-r', $mount];
     }
     $more = runAll($commands, 60);
 
@@ -690,7 +764,7 @@ function snapshotReadBtrfs(array $mounts): array
     foreach ($mounts as $i => $mount) {
         [$exit, $out, $err] = $lists[$i];
         if ($exit !== 0) {
-            $result[$mount] = ['snapshots' => [], 'error' => ['key' => 'command_failed', 'params' => ['detail' => trim($err) ?: "btrfs exit $exit"]]];
+            $result[$mount] = ['snapshots' => [], 'subs' => null, 'error' => ['key' => 'command_failed', 'params' => ['detail' => trim($err) ?: "btrfs exit $exit"]]];
             continue;
         }
         $readonly = [];
@@ -733,7 +807,8 @@ function snapshotReadBtrfs(array $mounts): array
                 'docker'   => false,
             ];
         }
-        $result[$mount] = ['snapshots' => $list, 'error' => null];
+        $subs = $more["all$i"][0] === 0 && $more["allro$i"][0] === 0 ? snapshotBtrfsSubs($more["all$i"][1], $more["allro$i"][1]) : null;
+        $result[$mount] = ['snapshots' => $list, 'subs' => $subs, 'error' => null];
     }
     return $result;
 }
@@ -1625,7 +1700,8 @@ function snapshotEstimate(array $ids): array
     return ['bytes' => $bytes, 'unknown' => $unknown, 'failed' => $failed, 'asleep' => $asleep];
 }
 
-function snapshotCreate(array $r): array
+/** $made: asked for on her page — what it creates is noted as hers (a plan's are hers by their names) */
+function snapshotCreate(array $r, bool $made = false): array
 {
     $name = textField($r, 'name');
     snapshotCheckName($name);
@@ -1667,6 +1743,8 @@ function snapshotCreate(array $r): array
             throw new Problem('unknown_target', ['target' => $id]);
         }
     }
+    // never a name of the engine's shape: it would count as Mr. Backupsy's (snapshot-lanes.php)
+    snapshotRefuseEngineName($name, array_merge($zfsPerPool ? ['zfs'] : [], $btrfsTargets ? ['btrfs'] : []));
 
     $zfs = bin('zfs');
     $created = [];
@@ -1712,6 +1790,10 @@ function snapshotCreate(array $r): array
     }
 
     $state = snapshotScan(false, $wake, $btrfsTargets);
+    if ($made && $created) {
+        snapshotMadeNote($created, $state);
+        $state = snapshotScan(false, $wake);        // … and shown as hers at once
+    }
     return ['ok' => true, 'created' => $created, 'failures' => $failures, 'state' => $state];
 }
 
@@ -1722,12 +1804,20 @@ function snapshotCreate(array $r): array
  * (`busy_in_container`, `busy_in_process`, `busy_on_host`, `busy_unknown`: snapshotMountsEverywhere()); the raw answer goes
  * to the log only. $free (the page's «Free and delete…», `snapshot.free_mounts`): those automounts are unmounted first —
  * inside a container or process through its namespace, never anything else (snapshotFreeMount()).
+ * Whose it is decides too (snapshot-lanes.php, asked against this scan): several at once ($bulk — default: more than one
+ * id) are only her own (`bulk_not_mine` for each that isn't); one of Mr. Backupsy's never while a backup runs
+ * (`engine_running`), never his newest where he still backs up (`engine_newest`). Before every destroy a line in her
+ * record says what is about to go («deleting»), and «kept» what then stayed: whoever is killed in between leaves no
+ * snapshot the Night Watchman would call gone.
  */
-function snapshotDelete(array $ids, bool $unmount = false, bool $wake = false, bool $free = false): array
+function snapshotDelete(array $ids, bool $unmount = false, bool $wake = false, bool $free = false, ?bool $bulk = null): array
 {
     // read btrfs targets fresh, so only what really exists gets deleted
     $mounts = snapshotBtrfsMountsOf($ids);
-    $index = snapshotIndex(snapshotScan(false, $wake, $mounts));
+    $scan = snapshotScan(false, $wake, $mounts);
+    $index = snapshotIndex($scan);
+    $lanes = snapshotLaneCtx(snapshotAll($scan));
+    $what = ($bulk ?? count($ids) > 1) ? 'bulk' : 'delete';
 
     $failures = [];
     $perDataset = [];
@@ -1746,6 +1836,8 @@ function snapshotDelete(array $ids, bool $unmount = false, bool $wake = false, b
             $failures[] = ['key' => 'vm_managed_by_unraid', 'params' => ['name' => $short]];
         } elseif (snapshotPartnerLocked($s)) {
             $failures[] = ['key' => 'partner_copy', 'params' => ['name' => $short, 'partner' => (string) ($s['partner']['name'] ?? $s['partner']['id'] ?? PARTNER_PARENT)]];
+        } elseif (($refused = snapshotLaneRefusal($s, $what, $lanes)) !== null) {
+            $failures[] = $refused + ['id' => $id];
         } elseif ($s['holds']) {
             $failures[] = ['key' => 'held', 'params' => ['name' => $short, 'holds' => implode(', ', $s['holds'])]];
         } elseif ($s['clones']) {
@@ -1806,7 +1898,13 @@ function snapshotDelete(array $ids, bool $unmount = false, bool $wake = false, b
             $said = false;
             for ($try = 0; $batch && $try < SNAPSHOT_DESTROY_TRIES; $try++) {
                 $arg = "$ds@" . implode(',', $batch);
+                snapshotRecord(['do' => 'deleting', 'fs' => 'zfs', 'ds' => $ds, 'names' => array_values($batch)]);
                 [$exit, , $err] = run([$zfs, 'destroy', $arg], 600);
+                if ($exit !== 0 && ($stayed = snapshotStillThere($zfs, $ds, $batch))) {
+                    // «kept» only for those still there: one somebody else destroyed meanwhile (a plan's retention and
+                    // the job on the same snapshot) is gone all the same — its «deleted» fact stands
+                    snapshotRecord(['do' => 'kept', 'fs' => 'zfs', 'ds' => $ds, 'names' => $stayed]);
+                }
                 if ($exit === 0) {
                     snapshotRecord(['do' => 'deleted', 'fs' => 'zfs', 'ds' => $ds, 'names' => array_values($batch)]);
                     logLine("Deleted: $arg");
@@ -1835,8 +1933,13 @@ function snapshotDelete(array $ids, bool $unmount = false, bool $wake = false, b
         }
     }
     foreach ($btrfsPaths as $path) {
+        snapshotRecord(['do' => 'deleting', 'fs' => 'btrfs', 'path' => $path]);
         [$exit, , $err] = run([bin('btrfs'), 'subvolume', 'delete', $path], 300);
         if ($exit !== 0) {
+            clearstatcache(true, $path);
+            if (file_exists($path) || is_link($path)) {     // still there (its disk is awake: the delete just ran on it)
+                snapshotRecord(['do' => 'kept', 'fs' => 'btrfs', 'path' => $path]);
+            }
             $failures[] = ['key' => 'command_failed', 'params' => ['detail' => "$path: " . trim($err)]];
             logLine("Ms. Snapshotini: delete failed: $path — " . trim($err));
         } else {
@@ -1960,9 +2063,15 @@ function snapshotRename(string $id, string $new, bool $wake = false): array
     if ($s['docker'] || $s['fs'] === 'vm') {
         throw new Problem('cannot_rename');
     }
+    // only her own: Mr. Backupsy's and another tool's keep their names (their retention and their next copy go by them)
+    $lanes = snapshotLaneCtx([]);
+    if (($refused = snapshotLaneRefusal($s, 'rename', $lanes)) !== null) {
+        throw new Problem($refused['key'], $refused['params']);
+    }
     if ($s['name'] === $new) {
         throw new Problem('same_name');
     }
+    snapshotRefuseEngineName($new, [(string) $s['fs']]);       // … and none of hers ever takes one of his names
     if ($fixed = snapshotFixedMounts($s)) {
         throw new Problem('rename_mounted', ['paths' => implode(', ', $fixed)]);
     }
@@ -1991,6 +2100,8 @@ function snapshotRename(string $id, string $new, bool $wake = false): array
     }
     snapshotRecord(['do' => 'renamed', 'where' => $s['ds'], 'from' => $s['name'], 'to' => $new]);
     logLine("Renamed: {$s['ds']} {$s['name']} → $new");
+    // it was hers and stays hers under the new name (a plan's own no longer reads as the plan's: noted as made here)
+    snapshotMadeNote([$newId], snapshotScan(false, $wake, $mounts), $s['fs'] === 'btrfs' ? [(string) $s['path'] => substr($newId, 6)] : []);
     return ['ok' => true, 'id' => $newId, 'state' => snapshotScan(false, $wake, $mounts)];
 }
 
@@ -2002,6 +2113,12 @@ function snapshotHold(string $id, bool $on, bool $wake = false): array
     }
     snapshotRefuseAsleep($s);
     snapshotRefusePartner($s);
+    // never a hold of hers on one of Mr. Backupsy's: his retention would fail on it every run. One she put there before
+    // is still released here
+    $lanes = snapshotLaneCtx([]);
+    if ($on && ($refused = snapshotLaneRefusal($s, 'hold', $lanes)) !== null) {
+        throw new Problem($refused['key'], $refused['params']);
+    }
     $full = "{$s['ds']}@{$s['name']}";
     $ours = array_values(array_intersect($s['holds'], SNAPSHOT_HOLD_TAGS));
     if ($on && $ours) {
@@ -2040,6 +2157,10 @@ function snapshotHold(string $id, bool $on, bool $wake = false): array
  * and a new one begins — the watchman never reads that one.
  *   {"t": <time>, "do": "deleted", "fs": "zfs", "ds": "<dataset>", "names": ["<snapshot>", …]}
  *   {"t": <time>, "do": "deleted", "fs": "btrfs", "path": "<snapshot folder>"}
+ *   {"t": <time>, "do": "deleting", …}   the same two shapes, written BEFORE the destroy: what is about to go — a snapshot
+ *                                         gone after it is hers even when nothing could write «deleted» any more (a job killed)
+ *   {"t": <time>, "do": "kept", …}       the same two shapes, after a destroy that failed: those stayed (only what is still
+ *                                         listed — one gone meanwhile by another's hand is not «kept»), the line before is void
  *   {"t": <time>, "do": "released", "ds": "<dataset>", "name": "<snapshot>"}
  *   {"t": <time>, "do": "renamed", "where": "<dataset or disk>", "from": "<old>", "to": "<new>"}
  *   {"t": <time>, "do": "freed", "ds": "<dataset>", "name": "<snapshot>", "where": "host|container|process", "container": <name|null>,
@@ -2048,6 +2169,29 @@ function snapshotHold(string $id, bool $on, bool $wake = false): array
 const SNAPSHOT_RECORD_MAX = 1024 * 1024;
 
 /** Her record (tests point it elsewhere) */
+/**
+ * Those of $names still listed on $ds after a destroy that failed (one `zfs list` of the dataset's own snapshots). The
+ * list can't be had: all of them — «kept» is the cautious word (the Night Watchman then excuses none of them).
+ *
+ * @param  list<string> $names
+ * @return list<string>
+ */
+function snapshotStillThere(string $zfs, string $ds, array $names): array
+{
+    [$exit, $out] = run([$zfs, 'list', '-H', '-t', 'snapshot', '-o', 'name', '-d', '1', $ds], 120);
+    if ($exit !== 0) {
+        return array_values($names);
+    }
+    $there = [];
+    foreach (explode("\n", $out) as $line) {
+        $full = explode("\t", $line)[0];
+        if (str_starts_with($full, "$ds@")) {
+            $there[substr($full, strlen($ds) + 1)] = true;
+        }
+    }
+    return array_values(array_filter($names, fn (string $n): bool => isset($there[$n])));
+}
+
 function snapshotRecordFile(): string
 {
     return $GLOBALS['snapshotRecordFile'] ?? DATA_DIR . '/snapshot/deletes.jsonl';
@@ -2109,6 +2253,11 @@ function snapshotRecordReady(?string $file = null): bool
 /** One line in her record (see above); a record that can't be written is said in the log, the deletion stands */
 function snapshotRecord(array $entry): void
 {
+    // her job for several at once asks first (snapshotBulkJob()): let go meanwhile, her folder is cleared away and never
+    // made anew — what that piece still deletes is in her log lines, as the Night Watchman reads a let-go
+    if (isset($GLOBALS['snapshotRecordHired']) && !($GLOBALS['snapshotRecordHired'])()) {
+        return;
+    }
     $file = snapshotRecordFile();
     if (!snapshotRecordReady($file)) {
         logLine("Ms. Snapshotini: could not write her record $file");

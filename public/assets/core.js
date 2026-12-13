@@ -493,6 +493,7 @@ async function postOnce(action, data) {
  * background; the page then asks once more (`wait`) and shows the new state when it is there. Who asks how:
  *   the desk whose page is shown   at once, the new look follows (its mount, its poll)
  *   anyone else                    as kept, never a look (the reception's cards, the badges every page shows)
+ *   stored                         as kept on the page shown too (Mr. Restori's, while the agent looks for packages itself)
  *   fresh                          wait for a new look (the Tour / «Look again» buttons, live views)
  * The same question while one is on its way gets the same answer (the reception and started() ask together: each desk
  * once). took(j, later) gets every answer worth showing — j as from Office.api.get (j.state, or j.part); later = the
@@ -540,14 +541,14 @@ function noteLook(look, j) {
 }
 
 Office.loadState = async function loadState(desk, opts, took) {
-  const { fresh, part } = opts || {};
+  const { fresh, part, stored } = opts || {};
   const key = lookKey(desk, part);
   const look = looks.get(key) || {};
   looks.set(key, look);
-  look.took = took;
+  if (!stored) look.took = took;          // stored: the page only asks whether the agent looked meanwhile, never for a look
   look.part = part || null;
   const base = part ? { a: 'part', desk, part } : { a: 'state', desk };
-  const how = fresh ? 'fresh' : Office.current && Office.current.id === desk ? '' : 'stored';
+  const how = fresh ? 'fresh' : stored ? 'stored' : Office.current && Office.current.id === desk ? '' : 'stored';
   const j = await getOnce(how ? { ...base, [how]: 1 } : base);
   const seen = noteLook(look, j);
   // the very state the page has, and the new look on its way: nothing to draw now. A render that throws (a kept
@@ -934,6 +935,124 @@ Office.copy = function copy(text) {
   ta.remove();
   Office.toast(ok ? t('common.copied') : t('common.copy_failed'), !ok);
 };
+
+// ------------------------------------------------------------------ out of Kopia by hand (a new server)
+/**
+ * The way back out of Kopia while Mr. Backupsy isn't set up — one set of words and commands for Mr. Restori's «Onto a new
+ * server» and the Consultant's Kopia guide (office strings `kback.*`; docs/GUIDE.md has the same with example values).
+ *
+ * command(o): one line that brings a folder back; o: client, root (null: a placeholder in angle brackets), source (below the
+ * root), path (inside the source, '' = all of it), to (<share>/<path>), container, maps (share → its ⟦Container Path⟧,
+ * default /restore/<share>), sparse (a VM's disk). A folder inside a source is fetched by the snapshot's ID: by the source's
+ * name Kopia gives that folder itself root, r-xr-xr-x and 1970 instead of its own (0.23.1, tried on Unraid 7.4.1) - an app
+ * that isn't root couldn't write into its data folder. Unraid's own jq reads the ID, the newest snapshot's that is whole:
+ * `list --json` also has those that broke off (`incomplete`), the last one of a server that died in a backup; by a name
+ * Kopia leaves them out itself. It never overwrites and never deletes: Kopia's own flags make it stop when the target
+ * folder has something in it (0.23.1, snapshot/restore/local_fs_output.go createDirectory()). Every name is one quoted word for the shell; one with a
+ * control character (no share or folder of Unraid's has one) gives null — then no command is shown.
+ */
+const kbQuote = (s) => `'${String(s).replace(/'/g, "'\\''")}'`;
+const kbName = (s) => (/^[\w.-]+$/.test(s) ? s : kbQuote(s));          // a container's name needs no quotes
+const kbTarget = (to, maps) => {
+  const [share, ...rest] = String(to).split('/');
+  return [(maps && maps[share]) || `/restore/${share}`, ...rest].join('/');
+};
+Office.kopiaBack = {
+  quote: kbQuote,
+  target: kbTarget,
+  source: (o, path) => `${o.client || t('kback.ph_client')}:${o.root === null || o.root === undefined ? t('kback.ph_root') : o.root}/${path}`,
+  list: (container) => `docker exec ${kbName(container || 'kopia')} kopia snapshot list --all --max-results 1`,
+  command(o) {
+    const words = [o.container || 'kopia', this.source(o, o.source), kbTarget(o.to, o.maps), o.path || ''];
+    // eslint-disable-next-line no-control-regex
+    if (words.some((w) => /[\x00-\x1f\x7f]/.test(w)) || /(^|\/)\.\.(\/|$)/.test(`${o.source}/${words[3]}/${o.to}`)) return null;
+    const kopia = `docker exec ${kbName(words[0])} kopia snapshot`;
+    const from = words[3] ? `"$(${kopia} list --json ${kbQuote(words[1])} | jq -r 'map(select(.incomplete | not))[-1].id')"${kbQuote(`/${words[3]}`)}` : kbQuote(words[1]);
+    return `${kopia} restore --mode=local --no-overwrite-directories --no-overwrite-files --no-overwrite-symlinks${o.sparse ? ' --write-sparse-files' : ''} ${from} ${kbQuote(words[2])}`;
+  },
+  /** A command with its copy button; printed, it wraps */
+  code(text) {
+    const wrap = el('div', 'kback-code');
+    const b = el('button', 'btn small plain', t('common.copy'));
+    b.type = 'button';
+    b.onclick = () => Office.copy(text);
+    wrap.append(el('pre', 'code', text), b);
+    return wrap;
+  },
+  /** «Something doesn't work?»: what goes wrong at a step, folded, open on paper (data-print-open). fold(key, title, …kids): the desk's own, it keeps what the user chose */
+  trouble(fold, key, ...texts) {
+    const kids = texts.filter(Boolean).map((x) => el('p', 'role', x));
+    const d = fold(`kback:${key}`, t('kback.trouble'), ...kids);
+    d.dataset.printOpen = '1';
+    return d;
+  },
+  /**
+   * The five parts a) to e): Kopia installed, a path per share, connected, the source found, the backup place fetched.
+   * f: client, root, repo, last, container, place {share, dir, split, parts, known: false = only the office's usual one}, shares (the ones that need a path, each
+   * once), maps, fold; whole (Kopia's ⟦Container Path⟧ of /mnt/user as a whole) and linked (the shares only a link there):
+   * the ones of the list said by name. What isn't known is a placeholder, with an example beside it.
+   */
+  parts(f) {
+    const p = (key, params) => el('p', 'role', t(`kback.${key}`, params));
+    const list = (...items) => { const u = el('ul', 'kback-list'); items.filter(Boolean).forEach((x) => u.appendChild(typeof x === 'string' ? el('li', '', x) : x)); return u; };
+    const part = (key, ...kids) => { const b = el('div', 'kback-part'); b.append(el('div', 'kback-title', t(`kback.${key}`)), ...kids.filter(Boolean)); return b; };
+    const place = f.place;
+    const known = !!(f.client && f.root !== null && f.root !== undefined);
+    const ex = { client: f.client || 'root@kopia', root: f.root || '/uso' };
+    const paths = el('table', 'kback-table');
+    const row = (tag, a, b) => { const r = el('tr'); r.append(el(tag, '', a), el(tag, '', b)); paths.appendChild(r); };
+    row('th', t('kback.b_container'), t('kback.b_host'));
+    f.shares.forEach((s) => row('td', `/restore/${s}`, `/mnt/user/${s}`));
+    const back = { client: f.client, root: f.root, maps: f.maps, source: place.share, path: place.dir, to: 'UnraidSecretaryOffice/backup' };
+    const cmd = this.command(back);
+    // a repository in a folder needs a path too; what it is isn't known: asked
+    const repo = !f.repo || !f.repo.type ? p('b_repo_ask') : f.repo.type === 'filesystem' && f.repo.path ? p('b_repo', { path: f.repo.path }) : null;
+    // Kopia here has /mnt/user as a whole: the shares of the list that are only a link there (Unraid's exclusive ones) by name -
+    // Kopia stops at them with «mkdir …: file exists» (Unraid 7, reproduced on 7.4.0); a path of their own works
+    const linked = f.whole ? f.shares.filter((s) => (f.linked || []).includes(s) && !(f.maps && f.maps[s])) : [];
+    const whole = linked.length ? el('p', 'callout warn', t('kback.b_whole', { path: f.whole, shares: linked.join(', ') })) : null;
+    return [
+      part('a', p('a_text'), list(t('kback.a_name'), t('kback.a_source'), t('kback.a_cache'), t('kback.a_password'), t('kback.a_appdata'), t('kback.a_root'))),
+      part('b', p('b_text'), paths, whole || p('b_not_all'), p('b_first'), repo, p('b_apply')),
+      part('c', p('c_text'), f.client ? p('c_client', { client: f.client }) : null, p('c_go'), this.trouble(f.fold, 'c', t('kback.c_new'), repo ? t('kback.c_no_dir') : null)),
+      part('d', p('d_text'), this.code(this.list()), p('d_look', { share: place.share }), el('pre', 'code', `${ex.client}:${ex.root}/${place.share}`),
+        p('d_read', { root: ex.root, share: place.share }), place.known === false ? p('d_other') : null, p('d_own'), p('d_broken')),
+      part('e', p(known ? 'e_text' : 'e_text_unknown'), cmd ? this.code(cmd) : null,
+        ...(place.split ? [p('e_split', { share: place.share, dir: place.dir, parts: place.parts.join(', ') }), p('spread')] : []),
+        p('e_wait'), this.code('ls /mnt/user/UnraidSecretaryOffice/backup'), p('e_there'),
+        this.trouble(f.fold, 'e', t('kback.e_not_empty'), t('kback.e_exists'), t('kback.e_nothing'), t('kback.e_no_data'), t('kback.e_no_entry', { dir: place.dir }), place.split ? null : t('kback.spread'))),
+    ];
+  },
+  /** «What you need for it»: what this server knows, never a secret; null when it knows nothing */
+  need(f) {
+    if (!f.client && !f.repo && !f.last) return null;
+    const r = f.repo && f.repo.connected !== false ? f.repo : null;
+    const dl = el('dl', 'kv');
+    const add = (key, value) => { if (value) dl.append(el('dt', '', t(`kback.${key}`)), el('dd', '', value)); };
+    if (f.client && f.root !== null && f.root !== undefined) add('n_source', `${f.client}:${f.root}/${f.place.share}`);
+    add('n_client', f.client);
+    if (r && r.type) add('n_storage', [r.type, ...['endpoint', 'region', 'bucket', 'prefix', 'path'].map((k) => (r[k] ? t(`kback.st_${k}`, { value: r[k] }) : '')),
+      r.http === true ? t('kback.st_http') : ''].filter(Boolean).join(' · '));
+    add('n_last', f.last ? Office.fmt.date(f.last) : '');
+    add('n_secret', t('kback.n_secret_text'));
+    const b = el('div', 'kback-part');
+    b.append(el('div', 'kback-title', t('kback.need')), dl);
+    return b;
+  },
+};
+
+// on paper every fold of a guide is open (data-print-open), afterwards as it was
+let printFolds = [];
+if (typeof window !== 'undefined' && window.addEventListener) {
+  window.addEventListener('beforeprint', () => {
+    printFolds = [...printFolds, ...document.querySelectorAll('#sso details[data-print-open]:not([open])')];      // twice in a row: the first ones stay known
+    printFolds.forEach((d) => { d.open = true; });
+  });
+  window.addEventListener('afterprint', () => {
+    printFolds.forEach((d) => { d.open = false; });
+    printFolds = [];
+  });
+}
 
 // ------------------------------------------------------------------ dialog
 let closeDialog = null;

@@ -254,6 +254,27 @@ function fanboyLocked(callable $fn, float $wait = 5.0): mixed
     }
 }
 
+/**
+ * The holder of the journal's write lock now, from /proc/locks (the lock file's device and inode; a waiter's line «->» is
+ * no holder) — its pid, or null when nobody holds it or it can't be read
+ */
+function fanboyWriteLockHolder(): ?int
+{
+    $st = @stat(fanboyRunDir() . '/write.lock');
+    $locks = @file_get_contents('/proc/locks', false, null, 0, 1 << 20);
+    if ($st === false || !is_string($locks)) {
+        return null;
+    }
+    $dev = (int) $st['dev'];
+    $want = sprintf('%02x:%02x:%d', ($dev >> 8) & 0xfff, ($dev & 0xff) | (($dev >> 12) & 0xfff00), (int) $st['ino']);
+    foreach (explode("\n", $locks) as $line) {
+        if (preg_match('/^\d+:\s+FLOCK\s+\S+\s+WRITE\s+(\d+)\s+([0-9a-f]+:[0-9a-f]+:\d+)\s/', $line, $m) && $m[2] === $want) {
+            return (int) $m[1];
+        }
+    }
+    return null;
+}
+
 /** The journal as kept — another boot's or a broken one: an empty one of this boot */
 function fanboyJournal(): array
 {
@@ -529,7 +550,10 @@ function fanboySet(string $id, int $value, array $owner): ?array
  */
 function fanboyGiveBack(?array $ids, string $why, ?array $only = null, bool $dead = false, ?string $spare = null): array
 {
-    return fanboyLocked(function (array $j) use ($ids, $why, $only, $dead, $spare): array {
+    // 1.99.10: a give-back for every holder (the agent's tick, the guard) first ends a hung holder for good WITHOUT the
+    // lock — one hung while it held the lock would keep this give-back out for ever (fanboyEndHung())
+    $ended = $only === null ? fanboyEndHung() : [];
+    return fanboyLocked(function (array $j) use ($ids, $why, $only, $dead, $spare, $ended): array {
         $out = [];
         $mono = fanboyMono();
         foreach ($j['outputs'] as $id => $o) {
@@ -551,7 +575,8 @@ function fanboyGiveBack(?array $ids, string $why, ?array $only = null, bool $dea
             $j['outputs'][$id]['expect'] = null;
             $j['outputs'][$id]['given'] = ['at' => time(), 'why' => $why, 'ok' => $r['ok'],
                 'rpm' => fanboyTachNow($o['device'], is_array($o['tachs'] ?? null) ? $o['tachs'] : [])];
-            $out[$id] = $r + ['owner' => $o['owner'], 'holder' => $state];
+            $hung = isset($ended[$o['owner']['pid'] ?? 0]) && fanboySameOwner($ended[$o['owner']['pid']], $o['owner']);
+            $out[$id] = $r + ['owner' => $o['owner'], 'holder' => $hung ? 'hung' : $state];
         }
         return [$out ? $j : null, $out];
     });
@@ -559,15 +584,55 @@ function fanboyGiveBack(?array $ids, string $why, ?array $only = null, bool $dea
 
 /**
  * A holder that is there but beats no more (hung — it could wake and write again): ended for good before its outputs
- * are given back — only when it is the office's own php (agent.php in its command line)
+ * are given back — only when it is the office's own php (agent.php in its command line) and exactly the process the
+ * journal names (pid and start time). True: SIGKILL sent.
  */
-function fanboyKillHung(array $owner): void
+function fanboyKillHung(array $owner): bool
 {
     $pid = (int) ($owner['pid'] ?? 0);
     $cmd = (string) @file_get_contents("/proc/$pid/cmdline", false, null, 0, 4096);
-    if ($pid > 1 && $pid !== getmypid() && str_contains($cmd, 'agent.php') && ($owner['start'] ?? null) === fanboyProcStart($pid)) {
-        @posix_kill($pid, 9);
+    if ($pid > 1 && $pid !== getmypid() && in_array($owner['kind'] ?? null, FANBOY_OWNER_KINDS, true) && str_contains($cmd, 'agent.php')
+        && is_string($owner['start'] ?? null) && $owner['start'] === fanboyProcStart($pid)) {
+        return @posix_kill($pid, 9);
     }
+    return false;
+}
+
+/**
+ * 1.99.10 (found 2026-12-12): a holder hung WHILE it held the journal's write lock (a hwmon write stuck in the kernel, a
+ * SIGSTOP at that moment) kept every give-back out — fanboyLocked() gave up after 5 s, and the fans stayed where it
+ * left them. So before a give-back takes the lock, the journal (written whole by rename: one consistent picture) and
+ * each holder's process and beat are read WITHOUT it: a holder hung by the same rule as the give-back's (no beat for
+ * FANBOY_OWNER_STALE s, sooner while it holds an output standing) is ended for good — fanboyKillHung(): only the control
+ * or a setup step of the office, exactly the process the journal names. Then at most $wait s until it is gone: flock
+ * lets go at a process's death, so the give-back gets the lock. A holder that beats is never touched here, whatever it
+ * holds. Returns [pid => owner] of the holders ended.
+ */
+function fanboyEndHung(float $wait = 2.0): array
+{
+    if (!is_file(fanboyRunDir() . '/journal.json')) {
+        return [];
+    }
+    $mono = fanboyMono();
+    $ended = [];
+    $state = [];
+    foreach (fanboyJournal()['outputs'] as $o) {
+        $w = $o['owner'];
+        $pid = is_array($w) && is_int($w['pid'] ?? null) ? $w['pid'] : 0;
+        if ($pid <= 1 || isset($ended[$pid])) {
+            continue;
+        }
+        $state[$pid] ??= fanboyOwnerState($w, $mono);
+        $stale = fanboyStanding($o) ? FANBOY_OWNER_STALE_STANDING : FANBOY_OWNER_STALE;
+        if (($state[$pid] === 'hung' || ($stale < FANBOY_OWNER_STALE && fanboyOwnerState($w, $mono, $stale) === 'hung')) && fanboyKillHung($w)) {
+            $ended[$pid] = $w;
+        }
+    }
+    $until = fanboyMono() + $wait;
+    while ($ended && fanboyMono() < $until && array_filter($ended, fn ($w) => fanboyOwnerState($w) !== 'dead')) {
+        usleep(20000);
+    }
+    return $ended;
 }
 
 /**

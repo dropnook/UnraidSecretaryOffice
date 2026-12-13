@@ -25,6 +25,9 @@ let estimateNo = 0;
 let estimateTimer = null;
 let groupRefs = [];
 let view = null;                   // DOM of the mounted desk
+const BULK_MAX = 1000;             // several of hers at once: the agent's SNAPSHOT_BULK_MAX
+const BULK_LOOK_MS = 2000;         // … its status asked this often while it is at work
+let bulkTimer = null;
 
 // ------------------------------------------------------------------ loading
 /** Her state: as kept at once, a new look following on her page (core.js Office.loadState()); refresh waits for a new look */
@@ -50,12 +53,13 @@ function setState(s) {
   index = new Map(snaps.map((x) => [x.id, x]));
   for (const id of [...selection]) {
     const x = index.get(id);
-    if (!x || !deletable(x)) selection.delete(id);
+    if (!x || !bulkable(x)) selection.delete(id);
   }
   pickPending();                     // a kept pool: its tile on once its state is there
   const kept = Office.store('snapshot.pool');
   if (s && kept && !filterPools().has(kept)) Office.store('snapshot.pool', null);      // the pool went: forgotten
   if (view) render();
+  bulkWatch();                       // a deletion of several at work: its line follows it
 }
 
 function filterPools() {
@@ -82,8 +86,39 @@ function asleepTitle(s) {
 }
 
 // ------------------------------------------------------------------ understanding snapshots
-/** Where a snapshot comes from — known tools first, then the prefix of its name */
+/**
+ * Where a snapshot comes from. The agent says whose it is (`src` = {lane, by, plan} on every snapshot — ONE table,
+ * agent/desks/snapshot-lanes.php snapshotSource()): hers by a schedule or made on this page, Mr. Backupsy's, a tool known
+ * by its names, or unknown — then the label is the prefix of its name. A state of an older agent has no `src`: read from
+ * the names alone, as before (sourceByName(); tests/snaplanes.js compares the two for the known names).
+ */
 function source(s) {
+  const src = s.src;
+  if (!src || typeof src.lane !== 'string') return sourceByName(s);
+  if (src.lane === 'docker') return { key: 'docker', label: T('source.docker') };
+  if (src.lane === 'vm') return { key: 'vm', label: T('source.vm') };
+  if (src.lane === 'partner' && s.partner) return { key: 'partner:' + (s.partner.id || ''), label: partnerLabel(s.partner), partner: true };
+  if (src.lane === 'backup') return { key: 'backup', label: T('source.backup') };
+  if (src.lane === 'hers') {
+    const plan = src.by === 'plan' ? (state?.plans?.plans || []).find((x) => x.id === src.plan) || null : null;
+    return plan ? { key: 'plan:' + plan.id, label: '⏱ ' + plan.label, plan } : { key: 'manual', label: T('source.manual') };
+  }
+  return nameSource(s);               // another tool's, or unknown: never «by hand here» — that is only what her record names
+}
+
+/** Whose it is: hers | backup | tool | unknown | partner | vm | docker — the agent's word, else (an older agent) by the name */
+function laneOf(s) {
+  if (s.src && typeof s.src.lane === 'string') return s.src.lane;
+  const k = sourceByName(s).key;
+  if (k === 'docker' || k === 'vm' || k === 'backup') return k;
+  if (k.startsWith('partner:')) return 'partner';
+  if (k.startsWith('plan:') || k === 'manual') return 'hers';
+  return ['sanoid', 'syncoid', 'zas'].includes(k) ? 'tool' : 'unknown';
+}
+function mine(s) { return laneOf(s) === 'hers'; }
+
+/** By the name alone — what the page did before the agent said whose a snapshot is */
+function sourceByName(s) {
   if (s.docker) return { key: 'docker', label: T('source.docker') };
   if (s.fs === 'vm') return { key: 'vm', label: T('source.vm') };
   // a partner office's copy (received by the door) — its uso-backup-* names are the partner's engine's, not ours
@@ -93,6 +128,11 @@ function source(s) {
   const plan = planOf(s);
   if (plan) return { key: 'plan:' + plan.id, label: '⏱ ' + plan.label, plan };
   if (/^(manual|manuell)-/i.test(s.name) || s.name.startsWith(T('default_prefix'))) return { key: 'manual', label: T('source.manual') };
+  return nameSource(s);
+}
+
+/** A tool known by its names, else the prefix of the name */
+function nameSource(s) {
   if (s.name.startsWith('autosnap_')) return { key: 'sanoid', label: 'Sanoid' };
   if (s.name.startsWith('syncoid_')) return { key: 'syncoid', label: 'Syncoid' };
   if (s.name.startsWith('zfs-auto-snap')) return { key: 'zas', label: 'zfs-auto-snapshot' };
@@ -141,15 +181,24 @@ function backupRunning() { return !!state?.backup?.running; }
 function usedByBackup(s) { return backupRunning() && (s.mounts || []).some((m) => m.backup && m.kind !== 'auto'); }
 function ourHold(s) { return (s.holds || []).some((h) => OUR_HOLDS.includes(h)); }
 
+/** One of Mr. Backupsy's that stays: while a backup runs none of his goes, and never his newest where he still backs up (the agent's `newest`) */
+function engineStays(s) { return laneOf(s) === 'backup' && (backupRunning() || !!(s.src && s.src.newest)); }
+
+/** One at a time, with its dialog */
 function deletable(s) {
-  return s.fs !== 'vm' && !s.docker && !(s.holds && s.holds.length) && !(s.clones && s.clones.length) && !usedByBackup(s) && !partnerLocked(s);
+  return s.fs !== 'vm' && !s.docker && !(s.holds && s.holds.length) && !(s.clones && s.clones.length) && !usedByBackup(s) && !partnerLocked(s)
+    && !engineStays(s);
 }
+/** Several at once (the tick boxes): only her own — Mr. Backupsy's and other tools' go one at a time (the agent refuses the rest: bulk_not_mine) */
+function bulkable(s) { return deletable(s) && mine(s); }
 
 function whyNot(s) {
   if (s.docker) return T('why.docker');
   if (s.fs === 'vm') return vmWhy(s);
   if (partnerLocked(s)) return T('why.partner', { name: s.partner.name || s.partner.id || '' });
   if (usedByBackup(s)) return T('why.backup');
+  if (laneOf(s) === 'backup' && backupRunning()) return T('why.engine_running');
+  if (engineStays(s)) return T('why.engine_newest');
   if (s.holds && s.holds.length) return T('why.held');
   if (s.clones && s.clones.length) return T('why.clones', { clones: s.clones.join(', ') });
   return '';
@@ -205,12 +254,17 @@ function bubbleText() {
   for (const p of state.zfs?.pools || []) space += p.snapused || 0;
   for (const s of state.btrfs?.snapshots || []) space += s.used || 0;
   parts.push(T('bubble.count', { n: real.length, size: fmt.size(space) }));
+  const cov = coverCount();
+  if (cov) parts.push(T('bubble.covered', { have: cov.n, n: cov.of }) + (cov.far ? ' ' + T((coverShares() || []).map(coverCalm).some((x) => coverFar(x) && !coverNofs(x)) ? 'bubble.covered_far_else' : 'bubble.covered_far', { n: cov.far }) : ''));
   // «Tutto a posto» only when it is: a schedule whose last run failed or went only partly, or schedules without their
   // cron line, are said instead
   const trouble = (state.plans?.plans || []).filter((p) => p.enabled && (p.result === 'failed' || p.result === 'partly'));
   if (runnerOff()) parts.push(T('bubble.runner_off'));
+  if (plansPaused()) parts.push(T('cover.paused'));
   if (trouble.length) parts.push(T('bubble.plans_trouble', { n: trouble.length, names: trouble.map((p) => p.label).join(', ') }));
-  if (!runnerOff() && !trouble.length) parts[parts.length - 1] += ' ' + T('bubble.all_well');
+  // … nor while something of a share is open that the owner can change, or a plain folder's ⚠ shows
+  const open = (coverShares() || []).some((x) => coverGap(x)) || Object.keys(state.cover?.plain || {}).some((k) => plainOpen(k).length);
+  if (!runnerOff() && !plansPaused() && !trouble.length && !open) parts[parts.length - 1] += ' ' + T('bubble.all_well');
   const mounted = real.filter((s) => fixedMounts(s).length).length;
   if (backupRunning()) {
     parts.push(T('bubble.backup', { since: fmt.time(state.backup.since), step: state.backup.step || '…' }));
@@ -236,6 +290,7 @@ Office.desk({
    */
   mount(root, sub) {
     const kept = sub ? null : Office.store('snapshot.pool');
+    coverOnlyEnd();
     if (sub === 'datasets') {
       grouping = 'dataset';
       Office.store('snapshot.grouping', grouping);
@@ -246,11 +301,14 @@ Office.desk({
     if (sub === 'datasets') view.bar.set({ pick: '' });
     pickPending();                    // her state known already (an earlier visit): at once
     render();
+    bulkWatch();                      // a job at work when she was last seen: followed from here
     load(false);
   },
 
   unmount() {
     view = null;
+    clearTimeout(bulkTimer);
+    bulkTimer = null;
     Office.selbar(null);
   },
 
@@ -321,6 +379,7 @@ function build(root) {
     [el('span', 'chip outline', T('partner.chip')), T('help.partner')],
     [el('span', 'chip warn', T('vm_gone')), T('help.vm_gone')],
     [T('plans'), T('help.plans')],
+    [T('cover.tile'), T('help.cover')],
     [T('help.sources'), T('help.sources_text')],
     [T('docker_layers'), T('help.docker')],
     [T('help.scan'), T('help.scan_text')],
@@ -352,7 +411,7 @@ function build(root) {
   v.allLabel = el('span', '', Office.t('common.all'));
   all.append(v.allBox, v.allLabel);
   v.allBox.onchange = () => {
-    const vis = filtered().filter(deletable);
+    const vis = filtered().filter(bulkable);
     const every = vis.length > 0 && vis.every((s) => selection.has(s.id));
     vis.forEach((s) => (every ? selection.delete(s.id) : selection.add(s.id)));
     renderList();
@@ -388,12 +447,14 @@ function build(root) {
     onChange: () => renderList() });
   v.bar.el.insertBefore(all, v.bar.el.firstChild);
 
+  v.bulk = el('div');                // a deletion of several of hers: at work, or how it ended
+  v.bulk.hidden = true;
   v.list = el('div');
   v.empty = el('p', 'empty');
   v.vmAway = el('div');              // a deleted VM's entries taken out of Unraid's list, in the storeroom (issue #3)
   const box = el('div', 'box');
   box.append(v.list, v.empty);
-  list.append(v.bar.el, v.vmAway, box);              // its head comes with its first drawing by the switcher
+  list.append(v.bulk, v.bar.el, v.vmAway, box);              // its head comes with its first drawing by the switcher
   v.listSection = list;
   return v;
 }
@@ -446,13 +507,17 @@ const sw = Office.sections({
     ...diskCards().flatMap((g) => [{ id: g.id, section: 'list', tile: () => diskCard(g) },
       ...g.disks.map((x) => ({ id: POOL + x.name, place: `pool:${x.name}`, section: 'list', filters: x.name, tile: (a) => diskRow(x, a) }))]),
     ...(state?.vm?.available ? [{ id: POOL + 'VMs', place: 'pool:VMs', section: 'list', filters: 'VMs', tile: (a) => vmCard(state.vm, a) }] : []),
+    // «Covered?»: which shares her schedules take (state.cover — an older agent's state has none: no tile)
+    ...(coverShares() ? [{ id: 'covered', key: 'cover.tile', section: () => coverSection(), tile: (a) => coverCard(a) }] : []),
     Office.scheduleTile(ID, plansSchedule()),             // «Schedules»: the office's schedule tile, her plans as a whole
     { id: 'snapshots', key: 'snapshots', place: 'tile.snapshots', section: 'list', tile: (a) => snapsCard(a) },
   ],
   sections: { list: () => listSection() },
+  wants: (sub) => sub === 'covered',          // «Covered?» comes with her state (an older agent's has none)
   onPick(id, how) {
     if (how === 'store') return;               // a new visit: the kept pool comes back with her state (mount())
     pendingPool = null;
+    coverOnlyEnd();                            // a tile picked: her whole list again
     Office.store('snapshot.pool', String(id).startsWith(POOL) ? id.slice(POOL.length) : null);
   },
 });
@@ -584,6 +649,12 @@ function zfsCard(p, a) {
   if (sp.n || sp.lines.length) card.appendChild(splitBox(sp));
   else card.appendChild(el('div', 'card-line', p.asleep && !p.looked ? T('never_read') : T('none')));
   if (p.asleep && p.looked) card.appendChild(el('div', 'card-line quiet', `💤 ${T('as_of', { when: fmt.relative(p.looked) })}`));
+  const plain = plainOpen(p.name);      // plain folders no plan of hers holds (none while a plan takes the pool itself)
+  if (plain.length) {
+    const line = el('div', 'card-line sp-plain-line', '⚠ ' + T('cover.card_plain', { n: plain.length }));
+    line.title = T('cover.card_plain_title', { names: plain.join(', '), place: p.name });
+    card.appendChild(line);
+  }
   return card;
 }
 
@@ -677,7 +748,10 @@ function diskRow(x, a) {
   if (f.asleep) info = '💤 ' + info;
   if (f.bad) info = '⚠ ' + f.bad;
   if (f.error) info = '⚠ ' + T('error');
+  const plain = x.kind === 'zfs' ? plainOpen(x.name) : [];      // a ZFS array disk: its plain folders no plan holds
+  if (plain.length && !f.bad && !f.error) info = '⚠ ' + info;
   row.title = [
+    plain.length ? T('cover.card_plain_title', { names: plain.join(', '), place: x.name }) : '',
     T('disk_used', { mount: f.mount, used: fmt.size(f.used), total: fmt.size(f.total) }),
     f.read ? T('last_read', { when: fmt.date(f.read) }) : T('never_searched'),
     f.asleep ? T('asleep_hint') : '',
@@ -780,6 +854,267 @@ function listSection() {
   return view.listSection;
 }
 
+// ------------------------------------------------------------------ «Am I covered?» (agent/desks/snapshot-cover.php)
+/*
+ * state.cover: per share whether her schedules take it, per place its folder lies on — and the shares that are a
+ * plain folder on ZFS. All of it from her state: nothing is asked while the page draws. An older agent's state has
+ * no `cover`: no tile, no lines.
+ */
+function coverShares() { const c = state?.cover; return c && Array.isArray(c.shares) ? c.shares : null; }
+function coverCount() {
+  const c = state?.cover;
+  return coverShares() && Number.isInteger(c.n) && Number.isInteger(c.of) && c.of > 0 ? { n: c.n, of: c.of, far: Number.isInteger(c.far) ? c.far : 0 } : null;
+}
+/** What of a share the owner can still change: part | wait | look, or null — an older agent's state says it by «part» alone */
+function coverGap(s) { return s.gap !== undefined ? s.gap : s.state === 'part' ? 'part' : null; }
+/** Held as far as it goes: nothing left the owner can change */
+function coverFar(s) { return s.state === 'part' && coverGap(s) === null; }
+/** … and really all of the rest lies on disks without snapshots (not in subvolumes, not somewhere she doesn't know of) */
+function coverNofs(s) { return coverFar(s) && ![...(s.unseen || []), ...(s.since || [])].length && (s.places || []).every((e) => e.state === 'yes' || e.state === 'nofs'); }
+/**
+ * A share as it counts for what she says and for the tile: without `since` (a sleeping disk was written to after her
+ * look) — that comes with every night of the mover, and nothing there may change by it. Its own row says it.
+ */
+function coverCalm(s) {
+  if (!(s.since || []).length) return s;
+  const places = s.places || [], calm = { ...s, since: [] };
+  if (!(s.unseen || []).length) calm.state = !places.length ? 'none' : places.every((e) => e.state === 'yes') ? 'yes' : s.state;
+  return calm;
+}
+/** She has schedules, and every one of them is paused */
+function plansPaused() { const l = state?.plans?.plans || []; return l.length > 0 && l.every((p) => !p.enabled); }
+/** A place's plain folders that no plan of hers holds — empty while a plan takes the place's root dataset */
+function plainOpen(place) {
+  const list = state?.cover?.plain?.[place];
+  return Array.isArray(list) ? list.filter((x) => typeof x === 'string') : [];
+}
+/** Every share that is a plain folder on this ZFS place, held or not (the picker's greyed rows) */
+function plainOn(place) {
+  return (coverShares() || []).filter((s) => (s.places || []).some((e) => e.place === place && e.kind === 'folder')).map((s) => s.name);
+}
+function planNames(ids) {
+  const all = state?.plans?.plans || [];
+  return (ids || []).map((id) => T('cover.plan', { name: (all.find((p) => p.id === id) || {}).label || id })).join(', ');
+}
+const COVER_MARK = { yes: '✓', part: '◐', no: '✗', nofs: '✗', none: '✗', unknown: '?' };
+const coverState = (s) => (Object.hasOwn(COVER_MARK, s.state) ? s.state : 'unknown');
+const coverPlace = (name) => state?.cover?.places?.[name] || {};
+const coverMark = (s) => (coverState(s) === 'unknown' && [...(s.unseen || []), ...(s.since || [])].some((x) => coverPlace(x).asleep) ? '💤' : COVER_MARK[coverState(s)]);
+const coverCls = (s) => (s.state === 'yes' ? 'sp-cover-yes' : coverGap(s) ? 'sp-cover-part' : 'sp-cover-no');
+const coverTitle = (s) => T('cover.state.' + (coverFar(s) ? (coverNofs(s) ? 'far' : 'far_else') : s.state === 'part' && coverGap(s) === 'wait' ? 'wait' : coverState(s)));
+/** A list of names as far as it fits a line; n: how many there are in all */
+const coverNames = (list, n, max = 20) => (list || []).slice(0, max).join(', ') + ((n ?? list.length) > Math.min(max, (list || []).length) ? ' …' : '');
+
+/** One place of a share in words; multi: the share lies on several places — each named */
+function coverPlaceText(e, multi, share) {
+  const place = e.fs && e.fs !== 'zfs' ? `${e.place} (${e.fs})` : e.place;
+  if (e.state === 'away' && !e.unmounted) return T('cover.away', { place: e.place });
+  const by = planNames(e.plans);
+  const held = e.state === 'yes' || e.state === 'wait';        // wait: in a plan, no snapshot of it yet (said after it)
+  let what;
+  if (e.unmounted) what = T('cover.unmounted', { name: e.unmounted });
+  else if (e.whole_sub) what = T('cover.sub_self', { share, place: e.place });
+  else if (e.kind === 'dataset') {
+    if (e.only) what = T('cover.only_inside', { n: e.only, plans: by });
+    else if (e.without_n) what = `${by} ${T('cover.without', { n: e.without_n, names: coverNames(e.without, e.without_n) })}`;
+    else if (held || e.waits_n) what = by + (e.inside ? ' ' + T('cover.with_inside', { n: e.inside }) : '');
+    else what = T('cover.no');
+    if (e.waits_n) what += ' · ' + T('cover.waits', { names: coverNames(e.waits, e.waits_n) });
+  } else if (e.kind === 'folder') what = held ? T('cover.root', { plans: by, place: e.place }) : T('cover.plain');
+  else if (e.state === 'nofs') what = T('cover.nofs');
+  else if (e.subs_n) what = `${by} ${T('cover.subs', { n: e.subs_n, names: coverNames(e.subs, e.subs_n) })}`;
+  else what = e.plans && e.plans.length ? by + (e.subs_unread && e.state === 'part' ? ' · ' + T('cover.subs_unread') : '') : T('cover.no');
+  if (e.plans && e.plans.length && !e.whole_sub) what += ' · ' + (e.newest ? T('cover.newest', { when: fmt.relative(e.newest) }) : T('cover.newest_none'));
+  if (e.asleep) return '💤 ' + T('cover.asleep', { place, when: e.looked ? fmt.date(e.looked, true) : '–', what });
+  return multi || e.kind === 'folder' || e.unmounted || e.state === 'nofs' ? T('cover.at', { place, what }) : what;
+}
+
+/** Why a share can't be ✓ yet: the places she never looked at for it, those written to since her look — asleep, or not mounted now */
+function coverUnseenText(s) {
+  const away = [...(s.unseen || []), ...(s.since || [])].filter((x) => coverPlace(x).away);
+  const asleep = (s.unseen || []).filter((x) => !coverPlace(x).away);
+  const since = (s.since || []).filter((x) => !coverPlace(x).away);
+  return [...(asleep.length ? [T('cover.unseen', { n: asleep.length, places: coverNames(asleep, asleep.length, 5) })] : []),
+    ...(since.length ? [T('cover.since', { n: since.length, place: since[0] })] : []),
+    ...(away.length ? [T('cover.away', { place: coverNames(away, away.length, 5) })] : [])];
+}
+
+/** A share's line: each place, then what she doesn't know */
+function coverText(s) {
+  const places = s.places || [];
+  const unseen = coverUnseenText(s);
+  if (!places.length) return unseen.length ? unseen.join(' · ') : T(coverState(s) === 'unknown' ? 'cover.unknown' : 'cover.nowhere');
+  const none = places.every((e) => e.state === 'no' && !e.whole_sub);      // (a plain folder nobody holds says so itself)
+  return [...(none ? [T('cover.no')] : places.map((e) => coverPlaceText(e, places.length > 1 || unseen.length > 0, s.name))), ...unseen].join(' · ');
+}
+
+/** «Covered?» in her row: how many shares her schedules take, and the first they don't take whole (not those where nothing is left to change) */
+function coverCard(a) {
+  const c = coverCount();
+  const lines = [c ? T('cover.tile_n', { have: c.n, n: c.of }) : T('cover.none')];
+  if (c && c.far) lines.push(T('cover.tile_far', { n: c.far }));
+  const open = (coverShares() || []).map(coverCalm).filter((s) => s.state !== 'yes' && s.state !== 'nofs' && !(['part', 'unknown'].includes(s.state) && coverGap(s) === null));
+  if (open.length) lines.push(open.slice(0, 3).map((s) => `${coverMark(s)} ${s.name}`).join(' · ') + (open.length > 3 ? ' …' : ''));
+  return Office.tile({ name: T('cover.tile'), icon: '☂', lines, ...a });
+}
+
+function coverRow(s) {
+  const row = Office.place(`share:${s.name}`, el('div', 'row nocheck sp-cover'));
+  const main = el('div', 'row-main');
+  const name = el('div', 'row-name text');
+  const mark = el('span', 'sp-cover-mark ' + coverCls(s), coverMark(s));
+  mark.title = coverTitle(s);
+  name.append(mark, ' ' + s.name);
+  main.appendChild(name);
+  const places = s.places || [];
+  main.appendChild(el('div', 'row-meta sp-cover-text', coverText(s)));
+  row.appendChild(main);
+  const acts = el('div', 'sp-cover-acts');
+  const btn = (key, act) => {
+    const b = el('button', 'btn plain small', T(key));
+    b.type = 'button';
+    b.onclick = act;
+    acts.appendChild(b);
+    return b;
+  };
+  const plain = places.find((e) => e.state === 'plain');
+  if (plain) btn('cover.btn.how', () => coverHow(s, plain));
+  if (coverHolders(s).length) btn('cover.btn.view', () => coverView(s));
+  if (places.some((e) => (e.state === 'no' && !e.whole_sub) || e.without_n || e.only)) btn('cover.btn.plan', () => planDialog(null, coverPlanPre(s))).disabled = !Office.agent.running;
+  row.appendChild(acts);
+  return row;
+}
+
+/** What really holds the share, of what her schedules' snapshots are there: [{ds, inside}] — its dataset with those inside, the whole pool, the whole disk */
+function coverHolders(s) {
+  return (s.places || []).filter((e) => e.newest && e.ds).map((e) => ({ ds: e.ds, inside: e.kind === 'dataset' }));
+}
+let coverOnly = null;              // «View» of a share: {name, list: coverHolders()} — her list shows these alone, until the chip goes
+const coverFits = (s) => !coverOnly || coverOnly.list.some((h) => s.ds === h.ds || (h.inside && String(s.ds).startsWith(h.ds + '/')));
+
+function coverOnlyEnd() {
+  if (!coverOnly) return;
+  coverOnly = null;
+  grouping = Office.store('snapshot.grouping') || 'dataset';
+}
+
+/** The share's snapshots: her list by dataset, only what holds the share (the kept grouping stays what it was) */
+function coverView(s) {
+  view.bar.set({ text: '', pick: '' });
+  sw.pick('snapshots', 'click');             // (ends an earlier one)
+  coverOnly = { name: s.name, list: coverHolders(s) };
+  grouping = 'dataset';
+  renderList();
+}
+
+/** A new schedule for a share: its dataset on each ZFS place and each btrfs disk it lies on, preselected */
+function coverPlanPre(s) {
+  const mounts = new Map((state?.btrfs?.devices || []).map((d) => [d.name, d.mount]));
+  const ids = (s.places || []).map((e) => (e.kind === 'dataset' ? `zfs:${e.ds || `${e.place}/${s.name}`}` : e.fs === 'btrfs' && mounts.has(e.place) ? `btrfs:${mounts.get(e.place)}` : null));
+  return { label: s.name.slice(0, 40), targets: ids.filter(Boolean), share: s.name };
+}
+
+/**
+ * A plain folder: what it means for her snapshots, and what helps — [{kind: p | callout | li, key}]. Unraid's mover makes it a
+ * dataset where that works (`way`, agent/desks/snapshot-cover.php snapshotCoverWay()); else the
+ * whole place in a schedule. What to know comes before the first step.
+ */
+function coverHowParts(s, e) {
+  const way = e.way || 'mover';
+  if (way !== 'mover' && way !== 'once') return [['p', 'no_' + way], ['p', 'whole']];
+  const onArray = !!coverPlace(e.place).array;
+  const twice = !onArray && snaps.some((x) => x.ds === (e.ds || e.place) && !x.docker);       // its snapshots keep the old copy
+  const loose = onArray && Object.values(state?.cover?.places || {}).some((p) => p.array && !['zfs', 'btrfs'].includes(p.fs));   // … Unraid picks the disk
+  return [['p', 'what'], ['p', 'fix'], ['callout', onArray ? 'room_array' : 'room_pool'], ...(twice ? [['callout', 'twice']] : []),
+    ['li', 's1'], ['li', onArray ? 's2_array' : 's2_pool'], ...(loose ? [['li', 's3_disks']] : []), ['li', onArray ? 's3_array' : way === 'once' ? 's3_once' : 's3_pool'], ['li', 's4'],
+    ...(!onArray && Object.values(state?.cover?.places || {}).some((p) => p.array && p.fs === 'zfs') ? [['p', 'left']] : [])];
+}
+
+function coverHow(s, e) {
+  const zfs = Object.entries(state?.cover?.places || {}).filter(([, d]) => d.array && d.fs === 'zfs').map(([name]) => name);
+  const p = { share: s.name, place: e.place, disks: zfs.join(', ') };
+  const box = el('div', 'sp-how');
+  let ol = null;
+  for (const [kind, key] of coverHowParts(s, e)) {
+    const n = el(kind === 'li' ? 'li' : 'p', kind === 'callout' ? 'callout' : '', T('cover.how.' + key, p));
+    if (kind !== 'li') { box.appendChild(n); continue; }
+    if (!ol) box.appendChild(ol = el('ol'));
+    ol.appendChild(n);
+  }
+  Office.dialog({ title: T('cover.how.title', p), body: box, wide: true, buttons: [{ text: Office.t('common.close') }] });
+}
+
+/** Her schedules' last runs that left something out, each with its reason (her plans' states) */
+function coverGaps() {
+  const out = [];
+  for (const p of state?.plans?.plans || []) {
+    if (!p.enabled || !p.last_run) continue;
+    const q = { plan: T('cover.plan', { name: p.label }), when: fmt.date(p.last_run, true) };
+    const skipped = (p.skipped || []).map((t) => String(t).replace(/^(zfs|btrfs):/, ''));
+    const places = [...new Set(skipped.map((t) => (t.startsWith('/') ? t.split('/').pop() : t.split('/')[0])))];
+    if (skipped.length) out.push(T('cover.gap.asleep', { ...q, targets: skipped.join(', '), places: places.join(', '), n: places.length }));
+    if (p.result === 'failed' || p.result === 'partly') out.push(T('cover.gap.' + p.result, q));
+  }
+  return out;
+}
+
+/** «Covered?» as a section: a row per share */
+function coverSection() {
+  if (!view.cover) {
+    view.cover = el('section', 'section');
+    view.cover.id = 'sp-cover';
+  }
+  const box = view.cover;
+  box.innerHTML = '';
+  box.appendChild(Office.sectionHead(T('cover.tile'), T('cover.sub'), { place: 'cover.tile' }));
+  const shares = coverShares() || [];
+  if (!shares.length) {
+    box.appendChild(el('p', 'empty', T('cover.none')));
+    return box;
+  }
+  const list = el('div', 'box');
+  shares.forEach((s) => list.appendChild(coverRow(s)));
+  box.appendChild(list);
+  if (plansPaused()) box.appendChild(el('p', 'callout sp-cover-gap', T('cover.paused')));
+  // the tour's tick helps only where snapshots can be (the others are looked at when they are awake anyway)
+  const tick = [...new Set(shares.flatMap((s) => s.unseen || []))].filter((x) => coverPlace(x).asleep && ['zfs', 'btrfs'].includes(coverPlace(x).fs));
+  if (tick.length) box.appendChild(el('p', 'callout sp-cover-gap', T('cover.unseen_tour', { n: tick.length, places: tick.join(', ') })));
+  coverGaps().forEach((g) => box.appendChild(el('p', 'callout sp-cover-gap', g)));
+  return box;
+}
+
+/** A preset's schedule named after the label: at most 40 characters (snapPlanSave()), the ending always whole — else the two read the same */
+function presetName(key, name) {
+  const room = 40 - [...T('plan.preset.' + key, { name: '' })].length;
+  return T('plan.preset.' + key, { name: [...name].slice(0, Math.max(1, room)).join('').trim() });
+}
+
+/**
+ * The shares the mover takes away from a place the chosen targets snapshot: [{from, to, shares}] — her snapshots there
+ * keep what the mover moved away until they go. chosen: the picker's ids; recursive: datasets below come along.
+ */
+function moverHeld(chosen, recursive) {
+  const places = state?.cover?.places || {};
+  const mounts = new Map((state?.btrfs?.devices || []).map((d) => [d.name, d.mount]));
+  const out = new Map();
+  for (const s of coverShares() || []) {
+    if ((s.use !== 'yes' && s.use !== 'prefer') || !s.pool) continue;
+    for (const e of s.places || []) {
+      // the mover's source: «yes» the pool, «prefer» the other side (the second pool, else the array)
+      const from = s.use === 'yes' ? e.place === s.pool : (s.pool2 ? e.place === s.pool2 : !!places[e.place]?.array);
+      if (!from) continue;
+      const taken = e.fs === 'btrfs' ? chosen.has(`btrfs:${mounts.get(e.place)}`)
+        : e.fs === 'zfs' && (chosen.has(`zfs:${e.ds || `${e.place}/${s.name}`}`) || (chosen.has(`zfs:${e.place}`) && (recursive || e.kind === 'folder')));
+      if (!taken) continue;
+      const to = s.use === 'yes' ? (s.pool2 || T('array')) : s.pool;
+      const key = `${e.place}\n${to}`;
+      if (!out.has(key)) out.set(key, { from: e.place, to, shares: [] });
+      if (!out.get(key).shares.includes(s.name)) out.get(key).shares.push(s.name);
+    }
+  }
+  return [...out.values()];
+}
+
 // ------------------------------------------------------------------ filters
 function dockerParent() { return state?.zfs?.docker_parent || 'cache/system'; }
 
@@ -838,7 +1173,7 @@ function listed() { return snaps.filter((s) => !s.docker || view.dockerBox.check
 function matching() {
   const f = view.bar.read();
   const pool = poolFilter();
-  return listed().filter((s) => (!pool || s.pool === pool) && (!f.pick || source(s).key === f.pick) && Office.fits(f.words, snapHay(s)));
+  return listed().filter((s) => (!pool || s.pool === pool) && (!f.pick || source(s).key === f.pick) && coverFits(s) && Office.fits(f.words, snapHay(s)));
 }
 /** A snapshot's words for the filter: dataset@name, its source, «mounted», a VM snapshot's description */
 const snapHay = (s) => [`${s.ds}@${s.name}`, source(s).label, fixedMounts(s).length ? T('mounted') : '', s.description || ''];
@@ -881,6 +1216,7 @@ function renderList() {
   const empty = view.empty;
   list.innerHTML = '';
   groupRefs = [];
+  renderBulk();
   view.seg.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.g === grouping)));
 
   if (!state) {
@@ -926,7 +1262,7 @@ function renderList() {
 }
 /** The bar after drawing: «n of m fit» (m = her whole list — what the switches hide counts, the empty list says so), the pool tile's note line */
 function barDone(n) {
-  view.bar.done(n, state ? listed().length : 0, sw.note('list'));
+  view.bar.done(n, state ? listed().length : 0, { ...sw.note('list'), parts: coverOnly ? [[T('cover.only_share', { name: coverOnly.name }), coverOnlyEnd]] : [] });
 }
 
 function foldButton() {
@@ -950,7 +1286,7 @@ function buildGroup(g) {
   head.tabIndex = 0;
   head.setAttribute('role', 'button');
 
-  const removable = g.items.filter(deletable);
+  const removable = g.items.filter(bulkable);
   const cb = el('input');
   cb.type = 'checkbox';
   cb.disabled = !removable.length;
@@ -1082,8 +1418,8 @@ function buildRow(s) {
   const cb = el('input');
   cb.type = 'checkbox';
   cb.checked = selection.has(s.id);
-  cb.disabled = !deletable(s);
-  cb.title = cb.disabled ? whyNot(s) : T('select');
+  cb.disabled = !bulkable(s);
+  cb.title = !cb.disabled ? T('select') : deletable(s) ? T('why.single') : whyNot(s);
   cb.setAttribute('aria-label', T('select_one', { name: `${s.ds}@${s.name}` }));
   cb.onchange = () => {
     if (cb.checked) selection.add(s.id); else selection.delete(s.id);
@@ -1181,13 +1517,15 @@ function buildRow(s) {
 function rowMenu(s) {
   const on = Office.agent.running && !busy;
   const items = [{ text: Office.t('common.properties'), act: () => properties(s) }];
-  if (deletable(s)) {
+  if (bulkable(s)) {
     items.push({ text: selection.has(s.id) ? T('deselect') : T('select'), act: () => {
       if (selection.has(s.id)) selection.delete(s.id); else selection.add(s.id);
       renderList();
     } });
   }
-  if (s.path) items.push({ text: Office.t('common.copy_path'), act: () => Office.copy(s.path) });
+  // a btrfs snapshot is a plain folder: its path may be copied. A ZFS snapshot's path under .zfs is never offered — every
+  // look into it mounts the snapshot (and that mount is what a later rename trips over); files come back with Mr. Restori
+  if (s.fs === 'btrfs' && s.path) items.push({ text: Office.t('common.copy_path'), act: () => Office.copy(s.path) });
   if (partnerLocked(s)) {
     items.push({ text: T('partner.hands_off'), disabled: true });       // the door's retention keeps these
     return items;
@@ -1196,10 +1534,11 @@ function rowMenu(s) {
   if (s.fs === 'zfs' && !s.docker && s.path) {
     items.push({ text: T('files_back') + '…', act: () => Office.go('#/restore/browse?zsnap=' + encodeURIComponent(`${s.ds}@${s.name}`)) });
   }
+  const lane = laneOf(s);
   if (s.fs === 'zfs' && !s.docker) {
     if (ourHold(s)) items.push({ text: T('release'), act: () => hold(s, false), disabled: !on });
     else if (s.holds && s.holds.length) items.push({ text: T('held_by', { holds: s.holds.join(', ') }), disabled: true });
-    else items.push({ text: T('hold'), act: () => askHold(s), disabled: !on });
+    else if (lane !== 'backup') items.push({ text: T('hold'), act: () => hold(s, true), disabled: !on });      // never a hold of hers on one of his
   }
   if (fixedMounts(s).length) {
     const locked = usedByBackup(s);
@@ -1209,13 +1548,18 @@ function rowMenu(s) {
     items.push({ separator: true });
     items.push({ text: T('unlist') + '…', act: () => askUnlist(s.ds), disabled: !on });
   }
-  if ((s.fs === 'zfs' || s.fs === 'btrfs') && !s.docker) {
+  if ((s.fs === 'zfs' || s.fs === 'btrfs') && !s.docker && lane === 'hers') {      // only her own are renamed
     const mounted = fixedMounts(s).length > 0;
     items.push({ text: mounted ? T('rename_mounted') : T('rename') + '…', act: () => renameDialog(s), disabled: !on || mounted });
   }
+  if (lane === 'backup') items.push({ text: T('lane.backup'), disabled: true });
+  else if ((lane === 'tool' || lane === 'unknown' || lane === 'partner') && !s.docker) items.push({ text: T('lane.foreign'), disabled: true });
   if (deletable(s)) {
     items.push({ separator: true });
     items.push({ text: T('delete') + '…', kind: 'danger', act: () => askDelete([s.id]), disabled: !on });
+  } else if (engineStays(s)) {
+    items.push({ separator: true });
+    items.push({ text: whyNot(s), disabled: true });
   }
   return items;
 }
@@ -1223,7 +1567,7 @@ function rowMenu(s) {
 // ------------------------------------------------------------------ selection
 function selectionChanged() {
   if (!view) return;
-  const vis = filtered().filter(deletable);
+  const vis = filtered().filter(bulkable);
   const n = selection.size;
   view.allLabel.textContent = n === 0 ? Office.t('common.all') : T('selected', { n });
   view.allBox.disabled = !vis.length;
@@ -1251,12 +1595,17 @@ async function estimateBar(sub) {
   const no = ++estimateNo;
   const j = await estimate([...selection]);
   if (no !== estimateNo) return;
-  sub.textContent = j ? reclaimText(j) : '';
+  sub.textContent = sizeKnown(j, selection.size) ? reclaimText(j) : '';      // not known: no line at all, never «frees about –»
 }
 
 async function estimate(ids) {
   const j = await Office.api.post(`${ID}.estimate`, { ids });
   return j.ok ? j : null;
+}
+
+/** Does the estimate say a size at all? (No answer, no number, or none of the n could be estimated: no.) */
+function sizeKnown(j, n) {
+  return !!j && typeof j.bytes === 'number' && Number.isFinite(j.bytes) && ((j.unknown || 0) + (j.asleep || 0) + (j.failed || 0)) < n;
 }
 
 function reclaimText(j) {
@@ -1337,42 +1686,6 @@ async function hold(s, on, wake) {
   Office.toast(on ? T('held_done', { name: s.name }) : T('released_done', { name: s.name }));
 }
 
-/** Name under which the backup script leaves one of its snapshots alone */
-function keepName(s) {
-  const m = s.name.match(/(\d{8}-\d{4})$/);
-  return T('keep_prefix') + (m ? m[1] : s.name.replace(/^[^A-Za-z0-9]+/, ''));
-}
-
-/**
- * A hold on a backup snapshot works, but the backup script then tries to
- * delete it every night and logs an error each time. Renaming takes it out
- * of the script's clean-up quietly.
- */
-async function askHold(s) {
-  s = await freshSnap(s);
-  if (!s) return;
-  if (source(s).key !== 'backup') { hold(s, true); return; }
-  const suggestion = keepName(s);
-  const mounted = fixedMounts(s).length > 0;
-  const box = el('div');
-  box.appendChild(el('p', '', T('keep.text1')));
-  box.appendChild(el('p', '', T('keep.text2')));
-  const c = el('p', 'callout');
-  c.append(T('keep.better_before'), ' ', el('code', '', suggestion), ' ', T('keep.better_after'));
-  box.appendChild(c);
-  if (mounted) box.appendChild(el('p', 'callout warn', usedByBackup(s) ? T('keep.after_backup') : T('keep.after_unmount')));
-  const d = Office.dialog({
-    title: T('keep.title'),
-    body: box,
-    buttons: [
-      { text: Office.t('common.cancel') },
-      { text: T('keep.hold_anyway'), act: () => { hold(s, true); } },
-      { text: T('rename') + '…', kind: '', act: () => { setTimeout(() => renameDialog(s, suggestion), 0); } },
-    ],
-  });
-  if (mounted) d.buttons[2].disabled = true;
-}
-
 async function renameDialog(s, suggestion) {
   s = await freshSnap(s);
   if (!s) return;
@@ -1388,7 +1701,8 @@ async function renameDialog(s, suggestion) {
   const hint = el('small', '', T('rename.hint', { ds: s.ds }));
   field.append(label, input, hint);
   box.appendChild(field);
-  if (source(s).key === 'backup') box.appendChild(el('p', 'callout', T('rename.backup_note')));
+  // one of a schedule's: under another name the schedule no longer counts it — and never thins it out
+  if (s.src && s.src.by === 'plan') box.appendChild(el('p', 'callout', T('rename.plan_note')));
   // on a sleeping pool: renaming wakes it — only with the box ticked (never on her own)
   let wakeBox = null;
   if (s.asleep) {
@@ -1426,10 +1740,18 @@ async function renameDialog(s, suggestion) {
   }
 }
 
+/**
+ * One snapshot: deleted at once, as before — with a line saying whose it is when it isn't hers. Several: only her own, as a
+ * job in the background (the agent's snapshot.bulk_delete; at most BULK_MAX) — what isn't hers or is mounted is left out
+ * and counted, it goes one at a time.
+ */
 async function askDelete(ids) {
   if (!(await Office.freshState(ID))) return;
-  const list = ids.map((id) => index.get(id)).filter((s) => s && deletable(s));
-  if (!list.length) return;
+  const all = ids.map((id) => index.get(id)).filter(Boolean);
+  const bulk = ids.length > 1;
+  const list = bulk ? all.filter((s) => bulkable(s) && !fixedMounts(s).length) : all.filter(deletable);
+  const left = all.length - list.length;
+  if (!list.length) { if (left) Office.toast(T('delete.none_mine'), true); return; }
   const n = list.length;
   const box = el('div');
   box.appendChild(el('p', '', T('delete.intro', { n })));
@@ -1445,6 +1767,18 @@ async function askDelete(ids) {
   const reclaim = el('p', 'reclaim');
   reclaim.append(el('span', '', T('delete.estimating')));
   box.appendChild(reclaim);
+
+  if (!bulk) {
+    // whose it is, said once and plainly — her own need no line
+    const lane = laneOf(list[0]);
+    if (lane === 'backup') box.appendChild(el('p', 'callout warn', T('delete.backup_line')));
+    else if (lane === 'tool') box.appendChild(el('p', 'callout warn', T('delete.tool_line', { tool: source(list[0]).label })));
+    else if (lane !== 'hers') box.appendChild(el('p', 'callout warn', T('delete.unknown_line')));
+  } else {
+    if (left) box.appendChild(el('p', 'callout', T('delete.bulk_left', { n: left })));
+    if (n > BULK_MAX) box.appendChild(el('p', 'callout warn', T('delete.bulk_max', { max: BULK_MAX })));
+    else box.appendChild(el('p', 'callout', T('delete.bulk_note')));
+  }
 
   const mounted = list.filter((s) => fixedMounts(s).length);
   if (mounted.length) {
@@ -1478,22 +1812,109 @@ async function askDelete(ids) {
     buttons: [
       { text: Office.t('common.cancel') },
       { text: label(), kind: 'danger',
-        act: () => { const l = chosen(); if (!l.length) return false; remove(l.map((s) => s.id), mounted.length > 0, !!(wakeBox && wakeBox.input.checked)); return true; } },
+        act: () => {
+          const l = chosen();
+          if (!l.length || (bulk && l.length > BULK_MAX)) return false;
+          const wake = !!(wakeBox && wakeBox.input.checked);
+          // several: the job — an agent that doesn't know it yet (its state carries no `bulk`) deletes them as before
+          if (bulk && state && state.bulk !== undefined) bulkStart(l.map((s) => s.id), wake);
+          else remove(l.map((s) => s.id), mounted.length > 0, wake);
+          return true;
+        } },
     ],
   });
   d.buttons[0].focus();   // safe default: Enter cancels
+  const usable = () => chosen().length > 0 && !(bulk && chosen().length > BULK_MAX);
+  d.buttons[1].disabled = !usable();
   if (wakeBox) {
-    d.buttons[1].disabled = !chosen().length;
-    wakeBox.input.onchange = () => { d.buttons[1].textContent = label(); d.buttons[1].disabled = !chosen().length; };
+    wakeBox.input.onchange = () => { d.buttons[1].textContent = label(); d.buttons[1].disabled = !usable(); };
   }
 
   estimate(list.map((s) => s.id)).then((j) => {
     reclaim.innerHTML = '';
-    if (!j) { reclaim.append(el('span', '', T('delete.no_estimate'))); return; }
+    if (!sizeKnown(j, list.length)) { reclaim.remove(); return; }      // not known: the line is left out
     reclaim.append(T('delete.frees_before'), ' ', el('b', '', fmt.size(j.bytes)), ' ', T('delete.frees_after'));
     if (j.unknown) reclaim.append(el('span', '', ' — ' + T('delete.btrfs_unknown', { n: j.unknown })));
     if (j.asleep) reclaim.append(el('span', '', ' — ' + T('delete.asleep_unknown', { n: j.asleep })));
   });
+}
+
+// ------------------------------------------------------------------ several at once: the job
+async function bulkStart(ids, wake) {
+  setBusy(true);
+  const j = await Office.api.post(`${ID}.bulk_delete`, { ids, wake: !!wake });
+  setBusy(false);
+  if (!j.ok) { failed(j); return; }
+  selection.clear();
+  setState(j.state);
+  Office.toast(T('bulk.started', { n: ids.length }));
+}
+
+/** While her state says a job is at work: its status asked every two seconds (no scan), the line drawn anew; ended → a fresh look */
+function bulkWatch() {
+  if (bulkTimer || !view || !state || !state.bulk || !state.bulk.running) return;
+  bulkTimer = setTimeout(async () => {
+    bulkTimer = null;
+    if (!view || !state) return;
+    const j = await Office.api.post(`${ID}.bulk_status`, {});
+    if (!view || !state) return;
+    if (j.ok && j.bulk && j.bulk.running) { state.bulk = j.bulk; renderBulk(); bulkWatch(); return; }
+    if (j.ok) { await load(true); return; }                    // ended: her list as it is now, with the result
+    bulkWatch();                                               // the messenger away for a moment: asked again
+  }, BULK_LOOK_MS);
+}
+
+/** The job's line above her list: at work («12 of 23», the wave), or how it ended — with what stayed and «OK» to put it away */
+function renderBulk() {
+  if (!view) return;
+  const b = state && state.bulk;
+  view.bulk.innerHTML = '';
+  view.bulk.hidden = !b;
+  if (!b) return;
+  const total = b.total || 0;
+  // a stop the user asked for is no trouble: plain, like «done» — the warning is for «interrupted», the array stopping, and what couldn't be deleted
+  const calm = !b.failed && (b.state === 'done' || (b.state === 'stopped' && b.why === 'user'));
+  const c = el('div', 'callout sp-bulk' + (b.running ? ' running' : calm ? '' : ' warn'));
+  if (b.running) {
+    c.append(el('span', 'spin'), el('span', '', T('bulk.running', { n: total, done: b.done || 0 })));
+    // the way out: it ends before its next piece — what it had done is said then
+    const stop = el('button', 'btn plain small', T(b.stopping ? 'bulk.stopping' : 'bulk.stop'));
+    stop.type = 'button';
+    stop.disabled = !!b.stopping || !Office.agent.running;
+    stop.onclick = async () => {
+      stop.disabled = true;
+      const j = await Office.api.post(`${ID}.bulk_stop`, {});
+      if (!j.ok) { failed(j); stop.disabled = false; return; }
+      if (state && j.bulk !== undefined) { state.bulk = j.bulk; renderBulk(); }
+    };
+    const acts = el('span', 'sp-bulk-acts');
+    acts.appendChild(stop);
+    c.append(acts, el('small', '', T('bulk.running_note')));
+    view.bulk.appendChild(c);
+    return;
+  }
+  const text = b.state === 'done'
+    ? (b.failed ? T('bulk.done_partly', { n: total, deleted: b.deleted || 0, failed: b.failed }) : T('bulk.done', { n: b.deleted || 0 }))
+    : T(b.state === 'stopped' ? (b.why === 'user' ? 'bulk.stopped_user' : 'bulk.stopped') : 'bulk.interrupted', { n: total, done: b.done || 0, deleted: b.deleted || 0 });
+  c.appendChild(el('span', '', text));
+  const acts = el('span', 'sp-bulk-acts');
+  if ((b.failures || []).length) {
+    const why = el('button', 'btn plain small', T('bulk.why'));
+    why.type = 'button';
+    why.onclick = () => Office.showErrors(T('delete.partly'), b.failures, ID);
+    acts.appendChild(why);
+  }
+  const ok = el('button', 'btn plain small', T('bulk.ok'));
+  ok.type = 'button';
+  ok.disabled = !Office.agent.running || busy;
+  ok.onclick = async () => {
+    const j = await Office.api.post(`${ID}.bulk_clear`, {});
+    if (!j.ok) { failed(j); return; }
+    setState(j.state);
+  };
+  acts.appendChild(ok);
+  c.appendChild(acts);
+  view.bulk.appendChild(c);
 }
 
 async function remove(ids, unmount, wake, free) {
@@ -1757,6 +2178,28 @@ async function planDialog(p, pre) {
   label.maxLength = 40;
   box.appendChild(field(T('plan.label'), label, T('plan.label_hint')));
 
+  // a new schedule: a good start to pick — «often» is two schedules (hourly and daily), «rarely» one; «own»: the fields below
+  let preset = 'own';
+  const presetNote = el('p', 'callout sp-preset-note');
+  let presetSync = () => {};
+  if (!p) {
+    const f = el('div', 'field sp-presets');
+    f.setAttribute('role', 'radiogroup');
+    f.appendChild(el('label', '', T('plan.preset.label')));
+    ['often', 'rare', 'own'].forEach((k) => {
+      const l = el('label', 'sp-preset');
+      const r = el('input');
+      r.type = 'radio';
+      r.name = 'sp-preset';
+      r.value = k;
+      r.checked = k === preset;
+      r.onchange = () => { preset = k; presetSync(); };
+      l.append(r, el('span', '', T('plan.preset.' + k)));
+      f.appendChild(l);
+    });
+    box.appendChild(f);
+  }
+
   // when
   const every = planEvery(p ? p.cron : '0 * * * *');
   const kind = el('select', 'picker');
@@ -1801,12 +2244,27 @@ async function planDialog(p, pre) {
   days.max = 3650;
   keepRow.append(field(T('plan.keep'), keep, T('plan.keep_hint')), field(T('plan.days'), days, T('plan.days_hint')));
   box.appendChild(keepRow);
+  box.appendChild(presetNote);
+  presetSync = () => {
+    whenRow.hidden = keepRow.hidden = preset !== 'own';
+    presetNote.hidden = preset === 'own';
+    presetNote.textContent = preset === 'own' ? '' : T('plan.preset.' + preset + '_note');
+  };
+  presetSync();
 
   // what
   const recursive = check(T('create.recursive'), T('plan.recursive_hint'));
   recursive.input.checked = p ? !!p.recursive : true;
-  const picker = targetPicker(chosen, recursive.input, () => {});
+  // the mover takes files away from what these targets snapshot: said while it is so (the share's own settings)
+  const moverBox = el('div', 'sp-mover-warn');
+  const moverSync = () => {
+    moverBox.innerHTML = '';
+    moverHeld(chosen, recursive.input.checked).forEach((m) => moverBox.appendChild(el('p', 'callout',
+      T('plan.mover_warn', { n: m.shares.length, shares: m.shares.join(', '), from: m.from, to: m.to }))));
+  };
+  const picker = targetPicker(chosen, recursive.input, moverSync);
   box.appendChild(picker.field);
+  box.appendChild(moverBox);
   if (gone.length) box.appendChild(el('p', 'callout warn', T('plan.gone_left_out', { targets: gone.map((t) => t.replace(/^(zfs|btrfs):/, '')).join(', ') })));
   const asleep = check(T('plan.skip_asleep'), T('plan.skip_asleep_hint'));
   asleep.input.checked = p ? !!p.skip_asleep : true;
@@ -1822,7 +2280,7 @@ async function planDialog(p, pre) {
   };
 
   Office.dialog({
-    title: p ? T('plan.edit_title', { name: p.label }) : T('plan.new_title'),
+    title: p ? T('plan.edit_title', { name: p.label }) : pre && pre.share ? T('plan.new_title_share', { share: pre.share }) : T('plan.new_title'),
     body: box,
     wide: true,
     buttons: [
@@ -1830,14 +2288,25 @@ async function planDialog(p, pre) {
       { text: T('plan.save'), kind: '', act: async () => {
         if (!chosen.size) { Office.toast(T('plan.need_targets'), true); return false; }
         if (!label.value.trim()) { Office.toast(T('plan.need_label'), true); label.focus(); return false; }
-        const plan = {
-          id: p ? p.id : '', label: label.value.trim(), targets: [...chosen], recursive: recursive.input.checked,
-          cron: cronOf(), keep: +keep.value, max_days: +days.value || 0, skip_asleep: asleep.input.checked,
-        };
-        const j = await Office.api.post(`${ID}.plan_save`, { plan });
-        if (!j.ok) { failed(j); return false; }
-        setState(j.state);
-        Office.toast(T('plan.saved', { when: fmt.cron(plan.cron) }));
+        const base = { id: p ? p.id : '', targets: [...chosen], recursive: recursive.input.checked, skip_asleep: asleep.input.checked };
+        const name = label.value.trim();
+        // a preset's schedules: hourly at the full hour keeping 24, daily at 03:00 keeping 14 — named after the label
+        const hourly = { ...base, label: presetName('hourly_name', name), cron: '0 * * * *', keep: 24, max_days: 0 };
+        const daily = { ...base, label: presetName('daily_name', name), cron: '0 3 * * *', keep: 14, max_days: 0 };
+        const plans = preset === 'often' ? [hourly, daily] : preset === 'rare' ? [daily]
+          : [{ ...base, label: name, cron: cronOf(), keep: +keep.value, max_days: +days.value || 0 }];
+        let saved = 0;
+        for (const plan of plans) {
+          const j = await Office.api.post(`${ID}.plan_save`, { plan });
+          if (!j.ok) {
+            failed(j);
+            if (saved) Office.toast(T('plan.preset.partly', { name: plans[0].label }), true);
+            return saved > 0;            // the first one stands: the dialog closes, her list shows it
+          }
+          saved++;
+          setState(j.state);
+        }
+        Office.toast(T('plan.saved', { when: plans.map((x) => fmt.cron(x.cron)).join(', ') }));
         return true;
       } },
     ],
@@ -1914,6 +2383,25 @@ function targetPicker(chosen, recursive, onCount) {
         if (along.has(v.id) && !chosen.has(v.id)) info = T('create.comes_along') + ' · ' + info;
         row.append(cb, n, el('small', '', info));
         list.appendChild(row);
+        // a pool itself: it holds the plain folders at its top too — said with their names
+        const folders = v.fs === 'zfs' && v.name === v.pool ? plainOn(v.pool) : [];
+        if (folders.length) list.appendChild(el('div', 'sp-target-note', T('plan.root_holds', { names: folders.join(', '), n: folders.length })));
+      }
+      // shares that are a plain folder on this pool: no dataset, so no target — listed greyed, with why
+      if (items[0].fs === 'zfs') {
+        for (const name of plainOn(pool)) {
+          if (q && !`${pool}/${name}`.toLowerCase().includes(q)) continue;
+          const row = el('label', 'target sp-target-plain');
+          const cb = el('input');
+          cb.type = 'checkbox';
+          cb.disabled = true;
+          const n = el('span', 'ds-name');
+          n.style.paddingLeft = '14px';
+          n.append(el('i', '', pool + '/'), name);
+          row.append(cb, n, el('small', '', T('plan.plain_row')));
+          row.title = T('plan.plain_row_title', { share: name, place: pool });
+          list.appendChild(row);
+        }
       }
     }
     if (!pools.size) list.appendChild(el('p', 'empty', T('create.nothing_found')));
@@ -2165,8 +2653,8 @@ function properties(s) {
     if (s.orphaned) line('VM', T('vm_gone'), T('vm_gone_title'));
     if ((s.left || []).length) line(T('p.left'), s.left.map((x) => x.zfs || x.file).join('\n'), T('p.left_hint'), true).style.whiteSpace = 'pre-line';
   }
-  if (s.path) {
-    const dd = line(T('p.path'), s.path, T('p.path_hint'), true);
+  if (s.fs === 'btrfs' && s.path) {         // a plain folder; a ZFS snapshot's .zfs path is never offered (see the ⋯ menu)
+    const dd = line(T('p.path'), s.path, null, true);
     const b = el('button', 'btn plain small', Office.t('common.copy'));
     b.type = 'button';
     b.style.marginTop = '5px';
@@ -2189,6 +2677,7 @@ function properties(s) {
 Office.places(ID, [
   { kind: 'section', key: 'plans', route: '#/snapshot/schedule' },
   { kind: 'section', key: 'snapshots', route: '#/snapshot/snapshots' },
+  { kind: 'help', key: 'cover.tile', text: 'help.cover' },
   ...sw.places(),                     // «Schedules», «Snapshots» (the pools' tiles are found as her items: pool:<name>)
   ...[['held', 'help.held'], ['mounted', 'help.mounted'], ['used_by_backup', 'help.backup'], ['disk_asleep', 'help.asleep'],
     ['pool_asleep_chip', 'help.pool_asleep'], ['partner.chip', 'help.partner'], ['vm_gone', 'help.vm_gone'], ['plans', 'help.plans'], ['docker_layers', 'help.docker']]
@@ -2217,7 +2706,8 @@ Office.placesFrom(ID, (s) => {
 });
 
 if (globalThis.OFFICE_DESK_TESTS) {
-  globalThis.OFFICE_DESK_TESTS.snapshot = { setState, poolSplit, splitLines, source, sw, build, render, hiddenCounts, filtered, listed, snapsCard, plansSchedule, bubbleText, planRow,
-    setView: (v) => { view = v; }, view: () => view, pickPending, poolFilter, diskCards };
+  globalThis.OFFICE_DESK_TESTS.snapshot = { setState, poolSplit, splitLines, source, sourceByName, laneOf, deletable, bulkable, rowMenu, sizeKnown, sw, build, render, hiddenCounts, filtered, listed, snapsCard, plansSchedule, bubbleText, planRow,
+    setView: (v) => { view = v; }, view: () => view, pickPending, poolFilter, diskCards,
+    coverText, coverMark, coverTitle, coverCard, coverHowParts, coverHolders, coverGaps, coverView, presetName };
 }
 })();

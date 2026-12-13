@@ -606,6 +606,7 @@
   "partner.self_silent": "Paired with itself, but the door doesn't answer: {why}",
   "partner.t_start": "Start from a partner's copy…",
   "partner.t_start_title": "A new server: pull a gone server's copies from its partner office",
+  "partner.kopia_way": "Your old server is gone and its backups are in Kopia? Mr. Restori shows the way: «Onto a new server» →",
   "partner.t_start_text": "New server, the old one gone? Its partner still has the copies. I make a block; paste it at the partner, on the old server's card under «Hand … copies to a new server…».",
   "partner.t_start_after": "No secret travels in the block — only this server's public key. The partner answers with a ticket (valid for 7 days) and a safety code.",
   "partner.t_block_n_title": "Your request for a ticket",

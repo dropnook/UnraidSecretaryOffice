@@ -78,9 +78,10 @@ if (getenv('OFFICE_TESTS_GUARD') === false && PHP_OS_FAMILY === 'Linux' && funct
 }
 
 define('AGENT_LIBRARY_ONLY', 1);
-// the repository, not the plugin's folder: the web files in public/, a data folder of its own (never the plugin's DATA_DIR)
+// the repository, not the plugin's folder: the web files in public/, a data folder of its own (never the plugin's DATA_DIR) —
+// the repository's data/, or a worker's own of --jobs (OFFICE_TESTS_DATA: tests side by side never share one)
 define('OFFICE_WEB', dirname(__DIR__) . '/public');
-putenv('OFFICE_DATA_DIR=' . dirname(__DIR__) . '/data');
+putenv('OFFICE_DATA_DIR=' . (getenv('OFFICE_TESTS_DATA') ?: dirname(__DIR__) . '/data'));
 // the Consultant's note «a repository's password not yet said to be kept»: every test's repository stand-in writes it - never into the copy's data
 $GLOBALS['advisorKopiaSavedFile'] = $GLOBALS['advisorKopiaSavedTests'] = sys_get_temp_dir() . '/uso-tests-kopia-unsaved-' . getmypid() . '/kopia-unsaved.json';
 register_shutdown_function(fn () => exec('rm -rf ' . escapeshellarg(dirname($GLOBALS['advisorKopiaSavedTests']))));
@@ -1710,6 +1711,7 @@ function testJackNoWake(): void
             JackFileSpy::off();
         }
         fclose($out);
+        JackPlanServer::$say = null;       // its log's voice (a static: jack-run.php runs here in this process) goes with its output
         $reads = [];
         foreach (JackFileSpy::$seen as $path) {
             $hit = [];
@@ -1952,6 +1954,7 @@ function testJackRun(): void
         $argv = array_merge(['jack-run.php'], $args, $tape !== null ? ['--tape', "$t/side/tape.jsonl", '--plan-out', "$t/side/plan.json"] : []);
         $exit = jackRunMain($argv, $env, $live, $out);
         fclose($out);
+        JackPlanServer::$say = null;       // its log's voice (a static: jack-run.php runs here in this process) goes with its output
         return [$exit, readJson("$t/side/status.json"), readJson("$t/side/progress.json"), @file_get_contents("$t/data/mediacache_exclude.txt"),
                 (string) file_get_contents("$t/side/out.txt"), $tree("$t/pool"), $tree("$t/user0")];
     };
@@ -2664,7 +2667,10 @@ function testJackRun(): void
         [$exit, $pool, $array, $st['fill']['done'] ?? null, $list]);
     [$t, $env, $tape] = $world(['disks' => ['disk1' => ['Filme/A/a.mkv' => 1000, 'Filme/A/a.srt' => 10, 'Serien/S/S01/e1.mkv' => 300], 'disk2' => ['Filme/B/b.mkv' => 2000, 'Serien/S/S01/e2.mkv' => 310, 'Serien/S/S01/e3.mkv' => 320]],
         'env' => ['MEDIACACHE_PARALLEL_TOTAL' => '2']]);
-    $fakeRsync($t, "touch $t/side/stop.json; sleep 0.3; exec /usr/bin/rsync \"\$@\"");
+    // the stop once two copies are in flight (each waits up to 5 s for the other) — never before the second has begun, however
+    // busy the server (2026-12-12: eight tests side by side, the stop seen before the second copy began)
+    $fakeRsync($t, "touch $t/side/copying.\$\$; for i in {1..100}; do (( \$(ls $t/side/ | grep -c '^copying\\.') >= 2 )) && break; sleep 0.05; done;"
+        . " touch $t/side/stop.json; sleep 0.3; exec /usr/bin/rsync \"\$@\"");
     [$exit, $st, , , $out, $pool] = $run($t, $env, $tape);
     putenv("PATH=$pathBefore");
     same('run: a stop asked during parallel copies — the two in flight end, no new one begins; stopped', [3, 'stopped', 2], [$exit, $st['result'] ?? null, count($pool)], $out);
@@ -3019,6 +3025,7 @@ function testJackLive(): void
         @unlink("$w/side/status.json");
         $exit = jackRunMain(array_merge(['jack-run.php'], $args), $env, null, $out);
         fclose($out);
+        JackPlanServer::$say = null;       // its log's voice (a static: jack-run.php runs here in this process) goes with its output
         return [$exit, readJson("$w/side/status.json") ?? [], (string) file_get_contents("$w/data/mediacache_exclude.txt"), (string) file_get_contents("$w/side/out.txt")];
     };
     $env = $liveWorld();
@@ -3313,6 +3320,29 @@ function testJackLive(): void
         [[['Filme/A/a.mkv', true], 'switch', ['sleep', 'unraid', true, true]], ['result' => 'unraid', 'fds' => 1, 'ms' => 40, 'plays' => 'pool'], ['result' => 'slept', 'disks' => ['disk2', 'parity']], false],
         [$calls, jackLiveEntries("$t/data")[0]['switch'] ?? null, jackLiveEntries("$t/data")[0]['sleep'] ?? null, is_file("$t/ram/" . JACK_LIVE_RUN)]);
     check('live job: no players list any more (round 8) — nothing written beside live.json', !is_file("$t/data/live-players.json"));
+    // 2026-12-11 (turbo write): the array as the fetch finds it — noted before the fetch copies, handed to the sleep afterwards
+    // (his list and the tried marks put back afterwards: the counts below go on from here)
+    $kept = array_map(fn (string $f): ?string => is_file($f) ? (string) file_get_contents($f) : null, ['log' => "$t/data/" . JACK_LIVE_LOG, 'tried' => "$t/ram/" . JACK_LIVE_TRIED]);
+    $order = [];
+    file_put_contents($askFile, json_encode($askOf(4990)));
+    $job(['start' => function () use (&$order): array { $order[] = 'start'; return ['asleep' => ['disk1', 'disk3'], 'turbo' => true]; },
+        'fetch' => function (array $a) use (&$order): array { $order[] = 'fetch'; return [0, ['live' => ['done' => true]]]; },
+        'sleep' => function (array $a, array $g, array $sw, array $lv, ?array $st = null) use (&$order): array { $order[] = ['sleep', $st]; return ['result' => 'slept', 'disks' => []]; }]);
+    same('live job (turbo write): the data disks asleep and the write method noted before the fetch, handed to the sleep afterwards',
+        ['start', 'fetch', ['sleep', ['asleep' => ['disk1', 'disk3'], 'turbo' => true]]], $order);
+    $order = [];
+    $settings['live_sleep'] = false;
+    file_put_contents("$t/data/mediacache_settings.json", json_encode($settings, JSON_UNESCAPED_SLASHES));
+    file_put_contents($askFile, json_encode($askOf(4990)));
+    $job(['start' => function () use (&$order): array { $order[] = 'start'; return ['asleep' => [], 'turbo' => false]; },
+        'fetch' => function (array $a) use (&$order): array { $order[] = 'fetch'; return [0, ['live' => ['done' => true]]]; },
+        'sleep' => function (array $a, array $g, array $sw, array $lv, ?array $st = null) use (&$order): array { $order[] = ['sleep', $st]; return ['result' => 'off', 'disks' => []]; }]);
+    same('live job (turbo write): «afterwards put to sleep» off — nothing noted at the start', ['fetch', ['sleep', null]], $order);
+    unset($settings['live_sleep']);
+    file_put_contents("$t/data/mediacache_settings.json", json_encode($settings, JSON_UNESCAPED_SLASHES));
+    foreach (['log' => "$t/data/" . JACK_LIVE_LOG, 'tried' => "$t/ram/" . JACK_LIVE_TRIED] as $k => $f) {
+        $kept[$k] === null ? @unlink($f) : file_put_contents($f, $kept[$k]);
+    }
     // round 6: the fetch says the playing file is on the pool (its callback) — the switch then, while the rest still copies
     $calls = [];
     file_put_contents($askFile, json_encode($askOf(4990)));
@@ -3362,6 +3392,7 @@ function testJackLive(): void
         $out = fopen("$w/side/out.txt", 'w+');
         $exit2 = jackRunMain(['jack-run.php', '--run', '--tape', "$w/side/tape.jsonl"], $env, null, $out);
         fclose($out);
+        JackPlanServer::$say = null;       // its log's voice (a static: jack-run.php runs here in this process) goes with its output
         return [$st['live']['done'] ?? null, $exit2, is_file("$w/pool/Filme/A/a.mkv"), str_contains((string) file_get_contents("$w/data/mediacache_exclude.txt"), "$w/pool/Filme/A/a.mkv"),
                 is_file("$w/user0/Filme/A/a.mkv"), (string) file_get_contents("$w/side/out.txt")];
     };
@@ -3692,6 +3723,121 @@ function testJackLive(): void
         'live — disk2 and parity left awake: another playback reads it'],
         [jackLiveSleepLog(['result' => 'slept', 'disks' => ['disk2', 'parity']]), jackLiveSleepLog(['result' => 'partly', 'disks' => ['disk2'], 'left' => ['parity' => 'io']]),
          jackLiveSleepLog(['result' => 'busy', 'disks' => [], 'left' => ['disk2' => 'playback', 'parity' => 'playback']])]);
+    // (15) 2026-12-11 (the owner's nostromo): reconstruct write («Turbo Write», var.ini md_write_method 1) — the fetch's deletes
+    // on disk5 read disks 1–4 to compute parity, so they all spin up. The data disks asleep when the fetch began and awake now go
+    // to sleep with disk5 and parity, under every check of the source disk; one awake before the fetch is never touched.
+    $tw = function (array $over = []) use ($askJ, $settings, $t): array {
+        $d = fn (string $n, string $dev, string $type = 'Data'): array => ['name' => $n, 'device' => $dev, 'type' => $type, 'status' => 'DISK_OK', 'rotational' => '1', 'spundown' => '0', 'spindownDelay' => '-1'];
+        $w = ['ini' => ['parity' => $d('parity', 'sda', 'Parity'), 'disk1' => $d('disk1', 'sdb'), 'disk2' => $d('disk2', 'sdc'), 'disk3' => $d('disk3', 'sdd'),
+                'disk4' => $d('disk4', 'sde'), 'disk5' => $d('disk5', 'sdf'), 'cache' => ['name' => 'cache', 'device' => 'nvme0n1', 'type' => 'Cache', 'rotational' => '0', 'spundown' => '0']],
+              'var' => ['mdState' => 'STARTED', 'spindownDelay' => '15', 'mdResync' => '0', 'mdResyncPos' => '0', 'md_write_method' => '1', 'md_write_method_status' => 'user-set'],
+              'asleep' => ['disk1', 'disk2', 'disk3', 'disk4'], 'turbo' => true, 'moving' => [], 'open' => [], 'plays' => [], 'busy' => null, 'calls' => [], 'clock' => 0];
+        foreach ($over as $k => $v) {
+            if ($k === 'ini') {
+                foreach ($v as $n => $vals) {
+                    $w['ini'][$n] = $vals + $w['ini'][$n];
+                }
+            } else {
+                $w[$k] = $v;
+            }
+        }
+        // what the fetch noted when it began (jackLiveSleepStart()): disks.ini then, var.ini then
+        $start = array_key_exists('start', $w) ? $w['start'] : ['asleep' => $w['asleep'], 'turbo' => $w['turbo']];
+        $h = [
+            // `late` {name: s}: a disk still asleep right after the fetch that Unraid shows awake from that second on (its
+            // delete written out under reconstruct write — 5 to 12 s later on the owner's server, 2026-12-12)
+            'disks'    => function () use (&$w): array { foreach ($w['late'] ?? [] as $n => $at) { if ($w['clock'] >= $at) { $w['ini'][$n]['spundown'] = '0'; unset($w['late'][$n]); } } return $w['ini']; },
+            'var'      => function () use (&$w): array { return $w['var']; },
+            'stat'     => function (string $dev) use (&$w): array { return [100 + (in_array($dev, $w['moving'], true) ? $w['clock'] : 0), 50, 0]; },
+            'open'     => function (array $m) use (&$w): array { return $w['open'] + array_fill_keys(array_keys($m), 0); },
+            'busy'     => function () use (&$w): ?string { return $w['busy']; },
+            'plays'    => function () use (&$w): ?array { return $w['plays']; },
+            'sync'     => function (string $m) use (&$w): int { $w['calls'][] = ['sync', $m]; return 0; },
+            'spindown' => function (string $name) use (&$w): int { $w['calls'][] = ['emcmd', $name]; $w['ini'][$name]['spundown'] = '1'; return 0; },
+            'sleep'    => function (int $s) use (&$w): void { $w['clock'] += $s; },
+            'mono'     => function () use (&$w): int { return $w['clock']; },
+            'stop'     => fn (): bool => false,
+        ];
+        $r = jackLiveSleepAfter($askJ, ['done' => true, 'disks' => ['disk5']], ['result' => 'unraid', 'plays' => 'pool'], ['sleep' => true], $settings, "$t/data", "$t/ram", $h, $start);
+        unset($r['asked']);
+        return [$r, array_column(array_filter($w['calls'], fn ($c) => $c[0] === 'emcmd'), 1), $w];
+    };
+    [$r, $em, $w] = $tw();
+    same('live sleep, turbo write: disks 1–4 asleep when the fetch began, woken by the deletes — put to sleep with disk5 and parity (data disks first), the same wait, said as «woke»',
+        [['result' => 'slept', 'disks' => ['disk1', 'disk2', 'disk3', 'disk4', 'disk5', 'parity'], 'woke' => ['disk1', 'disk2', 'disk3', 'disk4']],
+         ['disk1', 'disk2', 'disk3', 'disk4', 'disk5', 'parity'], ['/mnt/disk1', '/mnt/disk2', '/mnt/disk3', '/mnt/disk4', '/mnt/disk5'], true],
+        [$r, $em, array_column(array_filter($w['calls'], fn ($c) => $c[0] === 'sync'), 1), $w['clock'] >= JACK_LIVE_SLEEP_QUIET]);
+    [$r, $em] = $tw(['asleep' => ['disk1', 'disk2', 'disk4']]);
+    same('live sleep, turbo write: disk3 was awake before the fetch (someone else uses it) — never touched: not put to sleep, not named, no emcmd',
+        [['disk1', 'disk2', 'disk4', 'disk5', 'parity'], ['disk1', 'disk2', 'disk4'], null, false], [$r['disks'], $r['woke'] ?? null, $r['left'] ?? null, in_array('disk3', $em, true)]);
+    [$r, $em] = $tw(['ini' => ['disk2' => ['spundown' => '1'], 'disk4' => ['spundown' => '1']]]);
+    same('live sleep, turbo write: disks asleep before and still asleep (not woken) — nothing to do for them', [['disk1', 'disk3', 'disk5', 'parity'], ['disk1', 'disk3']], [$r['disks'], $r['woke'] ?? null]);
+    [$r, $em] = $tw(['var' => ['mdState' => 'STARTED', 'spindownDelay' => '15', 'md_write_method' => '0', 'md_write_method_status' => 'user-set'], 'turbo' => false]);
+    same('live sleep, read/modify/write (md_write_method 0, then and now): unchanged — only the disk read and parity, disks 1–4 as they are',
+        [['result' => 'slept', 'disks' => ['disk5', 'parity']], ['disk5', 'parity']], [$r, $em]);
+    [$r] = $tw(['var' => ['mdState' => 'STARTED', 'spindownDelay' => '15', 'md_write_method' => '0'], 'turbo' => true]);
+    same('live sleep, turbo write when the fetch began, switched off since — the disks it woke go to sleep all the same', ['disk1', 'disk2', 'disk3', 'disk4'], $r['woke'] ?? null);
+    [$r, $em] = $tw(['turbo' => false]);
+    same('live sleep, read/modify/write when the fetch began, reconstruct write switched on since — its deletes woke nobody: unchanged, disks 1–4 left as they are',
+        [['result' => 'slept', 'disks' => ['disk5', 'parity']], ['disk5', 'parity']], [$r, $em]);
+    [$r] = $tw(['var' => ['mdState' => 'STARTED', 'spindownDelay' => '15', 'md_write_method' => 'auto', 'md_write_method_default' => 'auto', 'md_write_method_status' => 'default'], 'turbo' => false]);
+    same('live sleep, «Auto» (Unraid\'s default — its help: auto selects read/modify/write): not turbo — unchanged, the disks woken meanwhile left to Unraid\'s timer', [['disk5', 'parity'], null], [$r['disks'], $r['woke'] ?? null]);
+    [$r, $em] = $tw(['start' => ['asleep' => null, 'turbo' => true]]);
+    same('live sleep, turbo write: disks.ini not readable when the fetch began — nothing added', [['disk5', 'parity'], null], [$r['disks'], $r['woke'] ?? null]);
+    [$r, $em] = $tw(['start' => null]);
+    same('live sleep, turbo write: no start noted (an older caller) — unchanged', [['disk5', 'parity'], null], [$r['disks'], $r['woke'] ?? null]);
+    [$r, $em] = $tw(['open' => ['disk2' => 1], 'plays' => ['disk3']]);
+    same('live sleep, turbo write: a file open on disk2, another playback from disk3 — both left with their reason, parity with them (a data disk in use); disks 1, 4, 5 sleep',
+        [['result' => 'partly', 'disks' => ['disk1', 'disk4', 'disk5'], 'why' => 'open', 'left' => ['disk2' => 'open', 'disk3' => 'playback', 'parity' => 'data_busy'], 'woke' => ['disk1', 'disk2', 'disk3', 'disk4']],
+         ['disk1', 'disk4', 'disk5']], [$r, $em]);
+    [$r, $em] = $tw(['moving' => ['sdc']]);
+    same('live sleep, turbo write: disk2 read or written in the window (in use) — left (io), parity with it', [['disk2' => 'io', 'parity' => 'data_busy'], false], [$r['left'] ?? null, in_array('disk2', $em, true)]);
+    [$r, $em] = $tw(['ini' => ['disk4' => ['spindownDelay' => '0'], 'disk1' => ['rotational' => '0']]]);
+    same('live sleep, turbo write: disk4\'s spin-down delay «Never» — left (never); an SSD in the array — never put to sleep', [['disk2', 'disk3', 'disk5', 'parity'], ['disk4' => 'never']],
+        [$r['disks'], $r['left'] ?? null]);
+    [$r, $em] = $tw(['busy' => 'mover']);
+    same('live sleep, turbo write: Unraid\'s mover (or a run of the office) at work — every disk left, no emcmd', [['disk1' => 'mover', 'disk2' => 'mover', 'disk3' => 'mover', 'disk4' => 'mover', 'disk5' => 'mover', 'parity' => 'mover'], []],
+        [$r['left'] ?? null, $em]);
+    [$r, $em] = $tw(['var' => ['mdState' => 'STARTED', 'spindownDelay' => '15', 'mdResync' => '1', 'mdResyncPos' => '99', 'md_write_method' => '1']]);
+    same('live sleep, turbo write: a parity check running — nothing', ['parity_check', []], [$r['why'] ?? null, $em]);
+    // (16) 2026-12-12 (the owner's nostromo, 13:35): disks 1–4 and parity were still asleep when the fetch of disk5 ended and woke
+    // 5–12 s later (the delete written out under reconstruct write) — the look right after the fetch missed them, they stayed
+    // awake. Looked at again through the window, up to the spin-down: the ones woken by then go to sleep with the rest
+    $late = ['ini' => ['disk1' => ['spundown' => '1'], 'disk2' => ['spundown' => '1'], 'disk3' => ['spundown' => '1'], 'disk4' => ['spundown' => '1'], 'parity' => ['spundown' => '1']],
+        'late' => ['disk1' => 10, 'disk2' => 10, 'disk3' => 10, 'disk4' => 10, 'parity' => 10]];
+    [$r, $em, $w] = $tw($late);
+    same('live sleep, turbo write, woken late: disks 1–4 and parity asleep right after the fetch, awake 10 s later — put to sleep with disk5 (data disks first), named as «woke», 30 s still after they woke',
+        [['result' => 'slept', 'disks' => ['disk1', 'disk2', 'disk3', 'disk4', 'disk5', 'parity'], 'woke' => ['disk1', 'disk2', 'disk3', 'disk4']],
+         ['disk1', 'disk2', 'disk3', 'disk4', 'disk5', 'parity'], true],
+        [$r, $em, $w['clock'] >= 10 + JACK_LIVE_SLEEP_QUIET]);
+    $logged = jackLiveSleepLog($r) . ' (reconstruct write: ' . jackLiveSleepNames($r['woke'] ?? []) . ' asleep when the fetch began, woken since)';
+    same('live sleep, turbo write, woken late: the log line names them', 'live — disk1, disk2, disk3, disk4, disk5 and parity put to sleep (reconstruct write: disk1, disk2, disk3 and disk4 asleep when the fetch began, woken since)', $logged);
+    [$r, $em] = $tw(['asleep' => ['disk1', 'disk2', 'disk4'], 'ini' => ['disk1' => ['spundown' => '1'], 'disk2' => ['spundown' => '1'], 'disk4' => ['spundown' => '1']],
+        'late' => ['disk1' => 10, 'disk2' => 10, 'disk4' => 10]]);
+    same('live sleep, turbo write, woken late: disk3 awake before the fetch — still never touched; disks 1, 2, 4 woken late go',
+        [['disk1', 'disk2', 'disk4', 'disk5', 'parity'], ['disk1', 'disk2', 'disk4'], null, false], [$r['disks'], $r['woke'] ?? null, $r['left'] ?? null, in_array('disk3', $em, true)]);
+    [$r, $em] = $tw(['turbo' => false] + $late);
+    same('live sleep, read/modify/write when the fetch began, disks woken late: unchanged — only disk5 and parity, disks 1–4 left to Unraid\'s timer',
+        [['result' => 'slept', 'disks' => ['disk5', 'parity']], ['disk5', 'parity']], [$r, $em]);
+    [$r, $em, $w] = $tw(['late' => ['disk1' => 25, 'disk2' => 10, 'disk3' => 10, 'disk4' => 10, 'parity' => 10]] + $late);
+    same('live sleep, turbo write, woken late: disk1 wakes only after 25 s — the window waits until it too was still 30 s, then all sleep',
+        [['disk1', 'disk2', 'disk3', 'disk4', 'disk5', 'parity'], true], [$r['disks'], $w['clock'] >= 25 + JACK_LIVE_SLEEP_QUIET]);
+    [$r, $em] = $tw(['open' => ['disk2' => 1], 'moving' => ['sde']] + $late);
+    same('live sleep, turbo write, woken late: the same checks — a file open on disk2, disk4 not still: both left, parity with them; disks 1, 3, 5 sleep',
+        [['disk1', 'disk3', 'disk5'], ['disk2' => 'open', 'disk4' => 'io', 'parity' => 'data_busy'], ['disk1', 'disk2', 'disk3', 'disk4']], [$r['disks'], $r['left'] ?? null, $r['woke'] ?? null]);
+    [$r, $em] = $tw(['ini' => ['disk3' => ['spundown' => '1', 'spindownDelay' => '0']] + $late['ini'], 'late' => $late['late']]);
+    same('live sleep, turbo write, woken late: disk3\'s spin-down delay «Never» — left (never)', [['disk1', 'disk2', 'disk4', 'disk5', 'parity'], ['disk3' => 'never']], [$r['disks'], $r['left'] ?? null]);
+    [$r, $em] = $tw(['late' => ['disk1' => JACK_LIVE_SLEEP_MAX + 60]] + $late);
+    same('live sleep, turbo write: a disk still asleep at the spin-down — nothing to do for it, not named', [['disk5'], null], [$r['disks'], $r['woke'] ?? null]);
+    // the pieces: Unraid's tunable read, the start noted from disks.ini and var.ini
+    same('live sleep: md_write_method — only 1 (reconstruct write) is turbo; 0, «auto», empty or missing are not',
+        [true, false, false, false, false, false], [jackLiveTurbo(['md_write_method' => '1']), jackLiveTurbo(['md_write_method' => '0']), jackLiveTurbo(['md_write_method' => ' 0 ']),
+         jackLiveTurbo(['md_write_method' => 'auto']), jackLiveTurbo([]), jackLiveTurbo(['md_write_method' => ''])]);
+    $ini0 = ['"disk1"' => ['name' => 'disk1', 'type' => 'Data', 'spundown' => '1'], '"disk2"' => ['name' => 'disk2', 'type' => 'Data', 'spundown' => '0'],
+        '"disk10"' => ['name' => 'disk10', 'type' => 'Data', 'spundown' => '1'], '"parity"' => ['name' => 'parity', 'type' => 'Parity', 'spundown' => '1'], '"cache"' => ['name' => 'cache', 'type' => 'Cache', 'spundown' => '1']];
+    same('live sleep: the start noted — the array data disks asleep (no parity, no pool), and the write method; disks.ini empty: null',
+        [['asleep' => ['disk1', 'disk10'], 'turbo' => true], ['asleep' => null, 'turbo' => false]],
+        [jackLiveSleepStart(fn (): array => $ini0, fn (): array => ['md_write_method' => '1']), jackLiveSleepStart(fn (): array => [], fn (): array => ['md_write_method' => '0'])]);
     // the pieces that read the host: a device's counters, the open files, the office's jobs — in a stand-in /sys and /proc
     @mkdir("$t/sys/sdc", 0777, true);
     file_put_contents("$t/sys/sdc/stat", "    3803    20778   204272     1690     6331    24566   244368     1532        0     2156     4066        0        0        0        0      351      843\n");
@@ -3716,7 +3862,14 @@ function testJackLive(): void
     $restore = jackLiveOfficeJob("$t/sproc", 99);
     $cmd(12, '/bin/bash /usr/local/emhttp/plugins/unraid-secretary-office/backup/backup.sh --scheduled');
     $backup = jackLiveOfficeJob("$t/sproc", 99);
-    same('live sleep: the office\'s long jobs — a live fetch and the look are none; a restore, a backup run are', [false, true, true], [$quiet, $restore, $backup]);
+    $cmd(12, '/usr/bin/php /usr/local/emhttp/plugins/unraid-secretary-office/agent/agent.php job snapshot-bulk');
+    $bulk = jackLiveOfficeJob("$t/sproc", 99);
+    $cmd(12, '/usr/bin/php /usr/local/emhttp/plugins/unraid-secretary-office/agent/agent.php job snapshot-plans');
+    $plans = jackLiveOfficeJob("$t/sproc", 99);
+    same('live sleep: the office\'s long jobs — a live fetch, the look and Ms. Snapshotini\'s plans are none; a restore, a backup run, her deleting several at once are',
+        [false, true, true, true, false], [$quiet, $restore, $backup, $bulk, $plans]);
+    $plgJobs = preg_match('/^jobs="[^"\n]*agent\\\\\.php job \(([^)]+)\)/m', (string) file_get_contents(OFFICE_DIR . '/plugin/unraid-secretary-office.plg'), $mj) ? $mj[1] : '';
+    check('live sleep: his list of the office\'s long jobs is the update guard\'s', $plgJobs !== '' && str_contains(JACK_LIVE_SLEEP_JOBS, "job (?:$plgJobs)(?: |\$)"));
     // the page: the setting under the switch, the lines on his list, the texts ×5
     $js = (string) file_get_contents(OFFICE_WEB . '/desks/jack/desk.js');
     check('live sleep page: the setting under the switch (shown only while it is ticked), a line per outcome on his list',
@@ -3913,7 +4066,7 @@ function testJackReserveSleep(): void
     $live = (string) file_get_contents(OFFICE_DIR . '/agent/desks/jack-live.php');
     check('run sleep: no second copy — jackRunSleep() hands over to jackLiveSleep(), emcmd only in jackLiveSleepHost()',
         str_contains($live, "\$host = jackLiveSleepHost(['busy' => fn (): ?string => \$fetch() ? 'run' : \$busy(),")
-        && str_contains($live, "\$r = jackLiveSleep(array_values(\$read), \$due['parity'], \$host);") && substr_count($live, '"cmdSpindown=$name"') === 1);
+        && str_contains($live, "\$r = jackLiveSleep(array_values(\$read), \$due['parity'], \$host, \$asleep);") && substr_count($live, '"cmdSpindown=$name"') === 1);
 
     // (G5) the joint run (seen on the owner's server, 2026-12-05): Ms. Moverelli's Smart Mover gave back 34 files to disk1,
     // disk2 and disk4, his step only knew disk2 — only disk2 and parity went to sleep. Her moves are in her moved list
@@ -4005,6 +4158,26 @@ function testJackReserveSleep(): void
     $r = jackRunSleep(['disks' => ['disk2'], 'parity' => true, 'unknown' => false, 'asleep' => ['disk1']], [], "$t/data", "$t/ram", $host());
     same('run sleep, woken: the guards hold for it too — its spin-down delay «Never»: left', ['never', ['disk2', 'parity']], [$r['left']['disk1'] ?? null, $w['calls']]);
     $w['ini']['disk1']['spindownDelay'] = '-1';
+    // (G6b) 2026-12-12: a disk the run woke may show awake only seconds after the run ended (its deletes written out under
+    // reconstruct write) — looked at again through the window, up to the spin-down
+    $w['calls'] = [];
+    $w['ini']['disk1']['spundown'] = '1';
+    $w['ini']['disk2']['spundown'] = $w['ini']['parity']['spundown'] = '0';
+    $lateDisks = function () use (&$w): array { if ($w['clock'] >= 10 && empty($w['woken'])) { $w['ini']['disk1']['spundown'] = '0'; $w['woken'] = true; } return $w['ini']; };
+    $w['clock'] = 0;
+    $w['woken'] = false;
+    $r = jackRunSleep(['disks' => ['disk2'], 'parity' => true, 'unknown' => false, 'asleep' => ['disk1']], [], "$t/data", "$t/ram", $host(['disks' => $lateDisks]));
+    same('run sleep, woken late: disk1 asleep at the start and right after the run, awake 10 s later — put to sleep with disk2 and parity (data disks first); his entry\'s shape as before',
+        [['result' => 'slept', 'disks' => ['disk1', 'disk2', 'parity'], 'asked' => ['disk1', 'disk2', 'parity']], ['disk1', 'disk2', 'parity'], true],
+        [$r, $w['calls'], ($host()['mono'])() >= 10 + JACK_LIVE_SLEEP_QUIET]);
+    $w['calls'] = [];
+    $w['ini']['disk1']['spundown'] = '1';
+    $w['ini']['disk2']['spundown'] = $w['ini']['parity']['spundown'] = $w['ini']['disk4']['spundown'] = '0';
+    $w['clock'] = 0;
+    $w['woken'] = false;
+    $r = jackRunSleep(['disks' => ['disk2'], 'parity' => true, 'unknown' => false, 'asleep' => []], [], "$t/data", "$t/ram", $host(['disks' => $lateDisks]));
+    same('run sleep, woken late: disk1 awake (late) but not asleep at the start\'s look, disk4 awake before — neither touched', [['disk2', 'parity'], ['disk2', 'parity']], [$r['disks'], $w['calls']]);
+    $w['ini']['disk1']['spundown'] = '0';
     // the start's look reaches the sleep: his own run (jackJob() hands it over), the joint run (its start)
     $calls = [];
     $GLOBALS['jackRunSleepDue'] = ['due' => ['disks' => ['disk2'], 'parity' => true, 'unknown' => false], 'entry' => ['tool' => 'embycache', 'mode' => 'run', 'started' => 1000]];
@@ -11105,7 +11278,7 @@ SH);
     $mark = fn () => json_decode((string) @file_get_contents("$tmp/data/unraid-backup/state/layout-rules.json"), true) ?: [];
     $m = $mark();
     same('layout rules (M2): the first look finds the user\'s rules in another layout\'s shape only - a lasting mark: the source, the rules as written, when; the source counts as looked at',
-        [['share:domains'], [['share:domains', 'share', 'domains', ['/USO-Test-Server/', '/Unraid-Test-3/', '/lost+found/'], '20261207-0100', true]], '2.94'],
+        [['share:domains'], [['share:domains', 'share', 'domains', ['/USO-Test-Server/', '/Unraid-Test-3/', '/lost+found/'], '20261207-0100', true]], '2.95'],
         [$m['seen'] ?? null, array_map(fn ($x) => [$x['source'], $x['kind'], $x['name'], $x['rules'], $x['run'], is_int($x['time'] ?? null)], $m['not_in_force'] ?? []), $m['version'] ?? null]);
     check('layout rules (M2): … and one warning in plain words, with a code the office says (the share, the rules)',
         substr_count($out, 'WARNING:') === 1 && str_contains($out, "WARNING: Kopia: the rules that leave folders of 'domains' out were not in force for how it is put together now (/USO-Test-Server/ /Unraid-Test-3/ /lost+found/)")
@@ -12131,7 +12304,7 @@ SH);
     $st = json_decode((string) @file_get_contents("$st0/new-local.json"), true);
     $ks = json_decode((string) @file_get_contents("$st0/kept-local.json"), true);
     same('kept (2.38): state - new-local.json only the new app\'s folder; kept-local.json the local app\'s two with their rules',
-        [[['appdata', 'newappdir']], [['appdata', 'locnew', ['/locnew/']], ['appdata', 'locold', ['/locold/']]], '2.94'],
+        [[['appdata', 'newappdir']], [['appdata', 'locnew', ['/locnew/']], ['appdata', 'locold', ['/locold/']]], '2.95'],
         [array_map(fn ($f) => [$f['share'], $f['folder']], $st['folders'] ?? []), array_map(fn ($f) => [$f['share'], $f['folder'], $f['rules']], $ks['folders'] ?? []), $ks['version'] ?? null]);
     $notes = (string) @file_get_contents("$tmp/fake/notify.log");
     check('kept (2.38): one notification - only the new app\'s folder', substr_count($notes, "\n") === 1 && str_contains($notes, 'appdata/newappdir') && !str_contains($notes, 'locnew') && !str_contains($notes, 'locold'), $notes);
@@ -12241,7 +12414,7 @@ SH);
     $sh("$runK CFG[app|loc|kopia]=yes; drift_check_new_local; new_local_run");
     $hj = json_decode((string) @file_get_contents("$st0/new-healed.json"), true);
     same('healing (2.86.1): the rules an earlier run left behind on folders that go to Kopia are taken away - only those; the share noted, the log says which',
-        ['exec -u 0 kopia kopia --no-progress policy set root@kopia:/uso/appdata --remove-ignore /b/ --remove-ignore /locold/', ['appdata'], '2.94', 1],
+        ['exec -u 0 kopia kopia --no-progress policy set root@kopia:/uso/appdata --remove-ignore /b/ --remove-ignore /locold/', ['appdata'], '2.95', 1],
         [$calls(), $hj['shares'] ?? null, $hj['version'] ?? null,
          preg_match('#an earlier run left behind.*: /b/ /locold/$#m', (string) @file_get_contents("$tmp/run.log"))], (string) @file_get_contents("$tmp/run.log"));
     $sh("$runK CFG[app|loc|kopia]=yes; drift_check_new_local; new_local_run");
@@ -12879,6 +13052,12 @@ out.lines = b.warnLines(run);
 // a code unknown here, a sentence missing its parameter, an older run: nothing said (the count stays)
 out.unknown = b.warnLines({ warning_items: [{ code: 'vm_new_thing', params: { name: 'x' } }, { code: 'vm_not_frozen', params: {} }] });
 out.none = b.warnLines({});
+// engine 2.87.4 on a new server: a source shrank and one is empty, the one before not this server's - why is said once
+const shrank = { code: 'source_shrank_other', params: { source: 'uso-dead-db', files_was: '219', files: '3', size_was: '9 MB', size: '1 MB' } };
+const empty = { code: 'source_empty_other', params: { sources: 'docs' } };
+out.moved = b.warnLines({ warning_items: [shrank, empty] });
+out.movedBack = b.warnLines({ warning_items: [empty, shrank, shrank] });
+out.movedOne = b.warnLines({ warning_items: [{ code: 'source_shrank_other', params: { source: 'x' } }, empty] });
 console.log(JSON.stringify(out));
 JS);
     $raw = (string) shell_exec(escapeshellarg($node) . ' ' . escapeshellarg("$tmp/t.js") . ' ' . escapeshellarg(OFFICE_WEB . '/desks/backup/desk.js') . ' '
@@ -12894,6 +13073,17 @@ JS);
         array_slice($r['bubble'] ?? [], 0, 2));
     same('vm warn: the run\'s line', [$want], $r['lines'] ?? null);
     same('vm warn: an unknown code, a missing parameter, an older run — nothing said', [[], []], [$r['unknown'] ?? null, $r['none'] ?? null]);
+    $de = json_decode((string) file_get_contents(OFFICE_WEB . '/desks/backup/lang/de.json'), true);
+    $tl = substr((string) $de['warn_code.source_empty_other'], -60);      // the why, the same at the end of both
+    check('moved: the long why is the same sentence in both codes (said once below)', str_ends_with((string) $de['warn_code.source_shrank_other'], $tl), $tl);
+    $m = $r['moved'] ?? [];
+    check('moved: shrink and empty together - the why once, the second line short', count($m) === 2 && str_ends_with($m[0], $tl) && !str_contains($m[1], $tl)
+        && str_contains($m[1], 'docs') && str_contains($m[1], 'auch nicht von diesem Server'), json_encode($m));
+    $mb = $r['movedBack'] ?? [];
+    check('moved: whichever comes first says why, every later one short', count($mb) === 3 && str_ends_with($mb[0], $tl) && !str_contains($mb[1] . $mb[2], $tl)
+        && str_contains($mb[1], '219 → 3'), json_encode($mb));
+    $mo = $r['movedOne'] ?? [];
+    check('moved: a line left out (a parameter missing) does not count as said', count($mo) === 1 && str_ends_with($mo[0], $tl), json_encode($mo));
 }
 
 /**
@@ -14381,9 +14571,9 @@ function testDataTrust(): void
         [$e1, $e2, str_contains($err1, "REFUSED: $tmp/nobody is not root's own"), str_contains($err2, 'REFUSED'),
          array_values(array_diff(scandir("$tmp/nobody"), ['.', '..'])), str_contains((string) @file_get_contents("$tmp/notified"), 'alert')]);
     $ver = fn (string $f) => preg_match('/Version (\d+(?:\.\d+)+)/', (string) file_get_contents(OFFICE_DIR . "/backup/$f"), $m) ? $m[1] : null;
-    same('data trust: the engine\'s version 2.94 everywhere it is named', ['2.94', '2.94', true, true],
-        [$ver('backup.sh'), $ver('setup.sh'), str_contains((string) file_get_contents($lib), 'UB_VERSION="2.94"'),
-         str_contains((string) file_get_contents(OFFICE_DIR . '/backup/README.md'), '- **2.94** –')]);
+    same('data trust: the engine\'s version 2.95 everywhere it is named', ['2.95', '2.95', true, true],
+        [$ver('backup.sh'), $ver('setup.sh'), str_contains((string) file_get_contents($lib), 'UB_VERSION="2.95"'),
+         str_contains((string) file_get_contents(OFFICE_DIR . '/backup/README.md'), '- **2.95** –')]);
     // 2.81 (B42): a run with settings.ini gone ends with a code the office says in its own words - never the script's name
     $gone = $mk('nosettings', 0700);
     @unlink("$tmp/notified");
@@ -16448,7 +16638,7 @@ SH);
 
     // --- --about keeps interface 1
     $about = json_decode((string) shell_exec('bash -c ' . escapeshellarg("$env; bash " . escapeshellarg(OFFICE_DIR . '/backup/backup.sh') . ' --about')), true) ?: [];
-    same('partner phase: --about - interface 1, version 2.94', [1, '2.94'], [$about['interface'] ?? null, $about['version'] ?? null]);
+    same('partner phase: --about - interface 1, version 2.95', [1, '2.95'], [$about['interface'] ?? null, $about['version'] ?? null]);
 
     // --- setup.sh: the plan lists the partners (from the Team Lead's pairs; never connects) and per unit whether it can travel
     $settings(0);
@@ -17388,7 +17578,7 @@ SH);
         [['UnraidSecretaryOffice' => 'ok:', 'app:c2' => 'skipped:asleep', 'appdata' => 'ok:', 'media' => 'skipped:asleep'], ['share:appdata' => 'skipped:unreachable', 'share:media' => 'skipped:asleep']],
         [$kr, $pr], json_encode($res));
     same('asleep skip 2.80: results.json - v 1, the engine, this run; a good upload\'s good is its time, a skipped one has none yet',
-        [1, '2.94', $s['run'] ?? null, $res['kopia']['appdata']['time'] ?? -1, 0],
+        [1, '2.95', $s['run'] ?? null, $res['kopia']['appdata']['time'] ?? -1, 0],
         [$res['v'] ?? null, $res['engine'] ?? null, $res['run'] ?? null, $res['kopia']['appdata']['good'] ?? null, $res['kopia']['media']['good'] ?? null]);
     check('asleep skip: the log - one line for the pool', str_contains($l, 'ZFS hazel: asleep - left out this run (asleep_pools = skip)') && substr_count($l, 'ZFS hazel: asleep - left out') === 1, $l);
     check('asleep skip: last-run asleep=4, history asleep.units 4', str_contains((string) @file_get_contents("$data/state/last-run"), "asleep=4\n") && ($lastHistory()['asleep']['units'] ?? null) === 4);
@@ -17465,7 +17655,7 @@ SH);
 
     // --- --about keeps interface 1
     $about = json_decode((string) shell_exec('bash -c ' . escapeshellarg("$env; bash " . escapeshellarg(OFFICE_DIR . '/backup/backup.sh') . ' --about')), true) ?: [];
-    same('asleep: --about - interface 1, version 2.94', [1, '2.94'], [$about['interface'] ?? null, $about['version'] ?? null]);
+    same('asleep: --about - interface 1, version 2.95', [1, '2.95'], [$about['interface'] ?? null, $about['version'] ?? null]);
 
     // --- setup.sh: the plan carries the key and what sleeps right now; Apply writes the key
     $setup = fn (string $args) => (string) shell_exec('bash -c ' . escapeshellarg("$env UB_SIZE_TIMEOUT=0 UB_EXPLAIN=0; bash " . escapeshellarg(OFFICE_DIR . '/backup/setup.sh') . " $args </dev/null") . ' 2>&1');
@@ -17929,7 +18119,10 @@ function testBackupFutureFiles(): void
     $at('Familienfilme/eben.mp4', $now + 7200);                     // two hours ahead: a clock a little off, no warning
     touch("$tmp/src/Familienfilme", $now + 86400 * 40);              // a folder dated ahead: not a file
     $lib = escapeshellarg(OFFICE_DIR . '/backup/lib/common.sh');
-    $sh = fn (string $script): string => trim((string) shell_exec('bash -c ' . escapeshellarg("PATH=$tmp/bin:\$PATH UB_DATA=$tmp/data;"
+    // the engine's files in /tmp (${TMPDIR:-/tmp}) in a folder of this test's own: «no file left» counts only its own, never
+    // one of an engine run beside it (another test of --jobs, another suite on the server: red under load, 2026-12-11)
+    @mkdir("$tmp/tt", 0700, true);
+    $sh = fn (string $script): string => trim((string) shell_exec('bash -c ' . escapeshellarg("PATH=$tmp/bin:\$PATH UB_DATA=$tmp/data TMPDIR=$tmp/tt;"
         . " source $lib >/dev/null 2>&1; LOG_FILE=''; $script") . ' 2>&1'));
     $items = 'printf "%s\n" "${WARN_ITEMS[@]}" | tr "\037" "|"; echo "w=$WARNINGS"';
     $out = $sh("future_look Familienfotos $tmp/src >/dev/null; $items");
@@ -17962,7 +18155,7 @@ function testBackupFutureFiles(): void
     $out = $sh("UB_VAR_INI=$tmp/var.ini; trap 'tmp_files_stop; echo \"stopped pid=\$FUTURE_PID tmp=\$FUTURE_TMP\" >&2; exit 143' TERM;"
         . " ( sleep 1; kill -TERM \$\$ ) & future_look a $tmp/src >/dev/null; echo not-stopped");
     usleep(500000);
-    $left = trim((string) shell_exec("ls -A \${TMPDIR:-/tmp} | grep -c '^\\.uso-future\\.' || true"));
+    $left = trim((string) shell_exec('ls -A ' . escapeshellarg("$tmp/tt") . " | grep -c '^\\.uso-future\\.' || true"));
     $finds = trim((string) shell_exec("pgrep -f " . escapeshellarg("^/bin/bash $tmp/bin/find") . " | wc -l"));
     same('future files 2.85: a SIGTERM while find runs — the find killed, no file left, the pid and name forgotten, within seconds',
         ['stopped pid= tmp=', '0', '0', true], [$out, $left, $finds, microtime(true) - $t < 10]);
@@ -18305,7 +18498,8 @@ SH);
     $had === null ? @unlink($mine) : file_put_contents($mine, $had);
     $js = (string) file_get_contents(OFFICE_DIR . '/public/desks/backup/desk.js');
     check('kopia orphans: the page offers it only for the office\'s own old sources («orphan»), never «gone» ones',
-        str_contains($js, "if (old.some((o) => o.state === 'orphan') && dget('kopia|enabled') === 'yes') {"));
+        str_contains($js, "const orphansOffered = (old) => old.some((o) => o.state === 'orphan' && !(noRunYet() && fromOldServer(o))) && dget('kopia|enabled') === 'yes' && !!setup.plan.have_settings;")
+        && str_contains($js, 'if (orphansOffered(old)) {'));
     exec('rm -rf ' . escapeshellarg($tmp));
 }
 
@@ -18353,6 +18547,8 @@ globalThis.Office = { scope: () => T, t: T, el, fmt: { size: (b) => b + ' B', da
 const b = OFFICE_DESK_TESTS.backup;
 b.setup.draft = { 'flash|mode': 'tar' };
 b.setup.retire = false;          // «Set them to manual» unticked: not the office's «stays as it is» (ticked: tests/backuptiles.js T27)
+// a server whose first backup run came before these copies (no run known at all: every copy older, newserver-tests.php)
+b.setState({ first_run: Date.parse('2026-08-01T00:00:00Z') / 1000, first_run_all: true });
 const o = (x) => ({ state: 'orphan', source: 'root@kopia:/uso/x', ...x });
 const out = {};
 out.rows = [
@@ -19158,7 +19354,7 @@ function testSetupFilter(): void
     preg_match_all('/return setup(\w+)\(/', $f[1] ?? '', $m);
     same('setup filter: every step goes through it (0 basics … 4 retention, the rest, old sources)', ['Kopia', 'Targets', 'Vms', 'Apps', 'Shares', 'Retention', 'General', 'Sources'], $m[1]);
     check('setup filter: … each step a section of the switcher through fitStep, the first starts the count, the last tells the bar',
-        str_contains($js, "if (id === shown[0]) fitStart();\n  const s = id === 'messages' ? setupMessages(placeNotes(setupNotes(plan))) : fitStep(() => setupStepNode(id, plan));\n  if (id === shown[shown.length - 1]) setupFilterDone();"));
+        str_contains($js, "if (id === shown[0]) fitStart();\n  const s = id === 'messages' ? setupMessages(pageNotes(plan)) : fitStep(() => setupStepNode(id, plan));\n  if (id === shown[shown.length - 1]) setupFilterDone();"));
     check('setup filter: only hides - no dset() and no setup.open change in its code', (bool) preg_match('/function setupFits\(.*?\n\}\n/s', $js, $f)
         && !str_contains($f[0], 'dset(') && !str_contains(substr($js, strpos($js, 'function fitStep('), 400), 'setup.open'));
     check('setup filter: a new visit starts without words, «Decide…» is revealed like the search', str_contains($js, "setupFilterReset();                  // a new visit")
@@ -23500,7 +23696,7 @@ function testRestorePaths(): void
     same('restore paths: … rsPlace says where and that the settings didn\'t name it', ['UnraidSecretaryOffice', '/mnt/user/UnraidSecretaryOffice/backup', 'last_run'],
         [$pl['share'], $pl['base'], $pl['from']]);
     check('restore paths (page): … and says the settings are gone, with the place it looks in',
-        str_contains((string) file_get_contents(OFFICE_WEB . '/desks/restore/desk.js'), "state.place.from !== 'settings') callout(T('notice.settings_gone', { path: state.place.base }), true)")
+        str_contains((string) file_get_contents(OFFICE_WEB . '/desks/restore/desk.js'), "state.place.from && !['settings', 'packages'].includes(state.place.from)) callout(T('notice.settings_gone', { path: state.place.base }), true)")
         && str_contains((string) langFile(OFFICE_WEB . '/desks/restore/lang/en.json')['notice.settings_gone'], '{path}'));
     foreach (['status.json', 'last-run.json', 'history.jsonl'] as $f) {
         @unlink("$st/$f");
@@ -40286,6 +40482,9 @@ function testStrings(): void
         $sources[basename($file, '.php')][] = $file;
     }
     $sources['snapshot'][] = OFFICE_DIR . '/agent/lib/snapshotplans.php';
+    // Ms. Snapshotini's «Am I covered?» lives in a file of its own beside her desk (agent/desks/snapshot-cover.php)
+    $sources['snapshot'] = array_merge($sources['snapshot'], $sources['snapshot-cover'] ?? []);
+    unset($sources['snapshot-cover']);
     // Mr. Restori's drill lives in a file of its own beside his desk (agent/desks/restore-drill.php)
     $sources['restore'] = array_merge($sources['restore'] ?? [], $sources['restore-drill'] ?? []);
     unset($sources['restore-drill']);
@@ -42546,6 +42745,16 @@ function testDashboardJobs(): void
     same('dash jobs: the lock held — her plans at work', [['desk' => 'snapshot', 'kind' => 'plans']], officeJobsSnapshot($lock));
     flock($fh, LOCK_UN);
     fclose($fh);
+    // … and her job deleting several of her snapshots (its own lock)
+    $bulkLock = "$tmp/snapshot-bulk.lock";
+    $bh = fopen($bulkLock, 'c');
+    same('dash jobs: her bulk lock there, free — no line', [], officeJobsSnapshot($lock, $bulkLock));
+    flock($bh, LOCK_EX);
+    same('dash jobs: her bulk lock held — she is deleting several', [['desk' => 'snapshot', 'kind' => 'bulk']], officeJobsSnapshot($lock, $bulkLock));
+    flock($bh, LOCK_UN);
+    fclose($bh);
+    check('dash jobs: the agent looks at both of her locks', str_contains((string) file_get_contents(OFFICE_DIR . '/agent/lib/jobs.php'),
+        "officeJobsSnapshot(RUN_DIR . '/snapshot-plans.lock', RUN_DIR . '/snapshot-bulk.lock')"));
 
     // Jack Streamer: a real run with its live panel (percent by bytes, the file it is on), a dry run, the gather
     $prog = ['phase' => 'fill', 'total' => ['files' => 4, 'done_files' => 1, 'bytes' => 4000, 'done_bytes' => 1450],
@@ -42607,6 +42816,7 @@ function testDashboardJobs(): void
         ['desk' => 'future', 'kind' => 'thing'],
         ['desk' => 'moverelli', 'kind' => 'night', 'mode' => 'run', 'phase' => 'free', 'share' => null, 'moved' => null, 'who' => 'jack', 'with_jack' => true],
         ['desk' => 'moverelli', 'kind' => 'night', 'mode' => 'run', 'phase' => 'free', 'share' => null, 'moved' => null, 'who' => 'her', 'with_jack' => true],
+        ['desk' => 'snapshot', 'kind' => 'bulk'],
     ];
     // the plugin's layout: src/ beside the web files
     @mkdir("$tmp/plugin/src", 0700, true);
@@ -42641,7 +42851,9 @@ function testDashboardJobs(): void
         ['moverelli', 'avatar.svg', 'Ms. Moverelli', '1 file moved', 'Looking around'],
         null,
         ['moverelli', 'avatar.svg', 'Ms. Moverelli', 'At work', 'Joint run · Jack Streamer gives back'],
-        ['moverelli', 'avatar.svg', 'Ms. Moverelli', 'At work', 'Joint run · Ms. Moverelli makes room']], $o['en'] ?? $raw);
+        ['moverelli', 'avatar.svg', 'Ms. Moverelli', 'At work', 'Joint run · Ms. Moverelli makes room'],
+        ['snapshot', 'avatar.svg', 'Ms. Snapshotini', 'Deleting snapshots', '']], $o['en'] ?? $raw);
+    same('dash jobs: German — her deleting of several', 'Löscht Snapshots', $o['de'][13][3] ?? null);
     same('dash jobs: German', ['Sichert gerade', 'Schritt 2 von 5', '12 Dateien verschoben', 'Holt Sommer am See.mkv'],
         [$o['de'][0][3] ?? null, $o['de'][1][4] ?? null, $o['de'][7][3] ?? null, $o['de'][4][4] ?? null]);
     $quiet = (string) ($o['quiet'] ?? '');
@@ -42650,7 +42862,7 @@ function testDashboardJobs(): void
         str_contains($quiet, 'Backed up') && !str_contains($quiet, 'right now') && !str_contains($quiet, 'Ms. Snapshotini'), $quiet);
     check('dash jobs: the agent\'s word unknown — the state file as before', str_contains((string) ($o['unknown'] ?? ''), 'Backing up right now'), (string) ($o['unknown'] ?? ''));
     check('dash jobs: at work — the messenger and a line each, linked to the desk, the quiet backup row gone',
-        substr_count($busy, 'class="sso-dash-row"') === 13 && (bool) preg_match('~#/jack"><img class="sso-dash-icon" src="[^"]*desks/jack/avatar\.svg~', $busy)
+        substr_count($busy, 'class="sso-dash-row"') === 14 && str_contains($busy, 'Deleting snapshots') && (bool) preg_match('~#/jack"><img class="sso-dash-icon" src="[^"]*desks/jack/avatar\.svg~', $busy)
         && str_contains($busy, '#/restore/drill"') && str_contains($busy, 'Offsite · 2 of 3') && !str_contains($busy, 'Backed up'), $busy);
     hardeningRm($tmp);
 }
@@ -45611,6 +45823,7 @@ function testSizeSwitch(): void
  * The runner itself: `php tests/run.php <a> <b> …` runs every named test and part (each once), one sum at the end, exit 1
  * on a failure; a name nobody knows is said, exit 2, nothing run; no name still runs everything (not tried here — that is
  * this very run). Each child ends with testLiveRunUntouched(), so a sum is the tests' checks plus its own (`$live`).
+ * `--jobs 2` gives the sum `--jobs 1` gives; `--jobs` without a number is refused like an unknown name.
  */
 function testRunnerNames(): void
 {
@@ -45634,6 +45847,13 @@ function testRunnerNames(): void
     check('runner: an unknown name — said, exit 2, nothing run', $none === null && $code === 2 && str_contains($text, 'testNoSuchThing') && !str_contains($text, 'passed'));
     [$part] = $run('strings');
     check('runner: a part by its name still runs its tests', $part !== null && $part[0] > 1000 && $part[1] === 0);
+    // --jobs (2026-12-12): side by side in worker processes or all in one — the same tests, the same sum
+    [$par, $parCode, $parText] = $run('--jobs', '2', 'testCron', 'testRetention', 'testSnapshotNames');
+    [$one, $oneCode] = $run('--jobs=1', 'testCron', 'testRetention', 'testSnapshotNames');
+    check('runner: --jobs 2 and --jobs 1 — the same sum, exit 0 (two processes said)', $par !== null && $par === $one && $parCode === 0 && $oneCode === 0
+        && str_contains($parText, 'in 2 processes') && !str_contains($parText . $run('--jobs', '1', 'testCron', 'testRetention')[2], 'in 1 processes'), $parText);
+    [$bad, $badCode, $badText] = $run('--jobs', '0', 'testCron');
+    check('runner: --jobs without a number of processes — said, exit 2, nothing run', $bad === null && $badCode === 2 && str_contains($badText, '--jobs needs') && !str_contains($badText, 'passed'));
 }
 
 function testLiveRunUntouched(): void
@@ -45819,7 +46039,7 @@ function testApiLook(): void
     // the page: only the desk shown looks, everyone else (the reception's cards, the badges) reads as stored
     $core = (string) file_get_contents(OFFICE_WEB . '/assets/core.js');
     check('api look: core.js asks stored unless the desk is shown, fresh when asked',
-        str_contains($core, "const how = fresh ? 'fresh' : Office.current && Office.current.id === desk ? '' : 'stored';"));
+        str_contains($core, "const how = fresh ? 'fresh' : stored ? 'stored' : Office.current && Office.current.id === desk ? '' : 'stored';"));
     $direct = [];
     foreach (glob(OFFICE_WEB . '/desks/*/desk.js') ?: [] as $f) {
         if (preg_match("/a: 'state'/", (string) file_get_contents($f))) {
@@ -50829,7 +51049,17 @@ function testRestoreMoveGuide(): void
             ['name' => 'appdata', 'mode' => 'snapshot', 'partner' => true], ['name' => 'domains', 'mode' => 'snapshot', 'partner' => false],
             ['name' => 'Filme', 'mode' => 'off', 'partner' => false], ['name' => 'Fotos Ärger', 'mode' => 'off', 'partner' => false],
             ['name' => 'nextcloud', 'mode' => 'kopia', 'partner' => false], ['name' => 'odd', 'mode' => 'off', 'partner' => false]],
-         'vm_partner' => ['uso-vm-agent'], 'vm_kopia' => ['Win 11']], $set);
+         'vm_partner' => ['uso-vm-agent'], 'vm_kopia' => ['Win 11'], 'targets' => []], $set);
+    // 2.0.0: the gone server's extra targets (its server/targets.ini) - where each one's copies lie; one that isn't whole, a link, another section: none
+    file_put_contents("$tmp/server/targets.ini", "[target \"3c1d9a70\"]\nkind = usb\nmode = kopia\nname = USB USO-3c1d\nconfig = /config/uso-3c1d9a70.config\nrepo = " . str_repeat('ab', 32) . "\nfs_uuid = 0f3a6c1e-52b7-4d19-9a3e-7c1b2d4e5f60\n"
+        . "[target \"51aa07c2\"]\nkind = usb\nmode = kopia\nname = half\n[other]\nkind = s3\n");
+    $tg = rsPackageSettings("$tmp/server", $vmp)['targets'];
+    same('move guide (2.0.0): the gone server\'s backup targets from its targets.ini - only whole ones, each with its level and mode',
+        [['name' => 'USB USO-3c1d', 'level' => 'usb', 'mode' => 'kopia']], $tg);
+    rename("$tmp/server/targets.ini", "$tmp/server/targets.real");
+    symlink("$tmp/server/targets.real", "$tmp/server/targets.ini");
+    same('move guide (2.0.0): … never through a link', [], rsPackageSettings("$tmp/server", $vmp)['targets']);
+    unlink("$tmp/server/targets.ini");
     file_put_contents("$tmp/server/settings.ini", str_replace('enabled = yes', 'enabled = no', (string) file_get_contents("$tmp/server/settings.ini")));
     same('move guide: Kopia switched off there - no VM\'s own source counts', [false, []], [rsPackageSettings("$tmp/server", $vmp)['kopia'], rsPackageSettings("$tmp/server", $vmp)['vm_kopia']]);
     // an offsite source without the disk brings an empty VM back: a disk in a folder that isn't in it, a rule that could fit one
@@ -50859,23 +51089,22 @@ function testRestoreMoveGuide(): void
          rsPackageSettings("$tmp/server")['kopia'], rsPackageSettings("$tmp/server")['place']]);
     exec('rm -rf ' . escapeshellarg($tmp));
 
-    // the page: five steps, nothing of the old command block, the database and VM details (his own rows carry them)
+    // the page: seven steps, nothing of the old command block, the database and VM details (his own rows carry them)
     $js = (string) file_get_contents(OFFICE_WEB . '/desks/restore/desk.js');
     $from = strpos($js, 'function moveFacts(');
     $sec = $from === false ? '' : substr($js, $from, (int) strpos($js, '// ------------------------------------------------------------------ restoring', $from) - $from);
     check('move guide: moveFacts() and moveSection() there', $sec !== '' && str_contains($sec, 'function moveSection('));
-    check('move guide: no cp/mkdir block, no compose root, no VM detail in the section', !preg_match('/cp -n|mkdir -p|compose_root|move\.s[6-8]|hostdev|tpm/', $sec));
+    check('move guide: no cp/mkdir block, no compose root, no VM detail in the section', !preg_match('/cp -n|mkdir -p|compose_root|move\.s[89]|hostdev|tpm/', $sec));
     preg_match_all("/T\\('(move\\.[a-z0-9_]+)'/", $sec, $m);
     preg_match_all("/'(move\\.[a-z0-9_]+)'/", $sec, $m2);
     $en = json_decode((string) file_get_contents(OFFICE_WEB . '/desks/restore/lang/en.json'), true);
     same('move guide: every text the section names is there', [], array_values(array_diff(array_unique(array_merge($m[1], $m2[1])), array_keys($en))));
-    same('move guide: the steps 1–5, none after', ['move.s1', 'move.s2', 'move.s3', 'move.s4', 'move.s5'],
+    same('move guide: the steps 1–7, none after', ['move.s1', 'move.s2', 'move.s3', 'move.s4', 'move.s5', 'move.s6', 'move.s7'],
         array_values(array_filter(array_keys($en), fn ($k) => (bool) preg_match('/^move\.s\d$/', $k))));
     check('move guide: Unraid 7.3.2 (the .plg\'s min), never only «7.3»', str_contains($en['move.s1_text'], '7.3.2')
         && str_contains((string) file_get_contents(OFFICE_DIR . '/plugin/unraid-secretary-office.plg'), 'min="7.3.2"'));
-    check('move guide: the Kopia password from the password manager, not the server', str_contains($en['move.s3_kopia'], 'password manager'));
-    check('move guide: «comes back empty» by name — the server named (2026-10-28: a raw {name} on the page)', str_contains($en['move.s5_text'], 'come back empty')
-        && str_contains($sec, "T(lost ? 'move.s5_text' : 'move.s5_none', { name: "));
+    $office = json_decode((string) file_get_contents(OFFICE_WEB . '/lang/en.json'), true);
+    check('move guide: the Kopia password from the password manager, not the server', str_contains($office['kback.n_secret'], 'password manager') && str_contains($en['move.sub'], 'password manager'));
     check('move guide: the short version in docs/GUIDE.md', str_contains((string) file_get_contents(OFFICE_DIR . '/docs/GUIDE.md'), "### Onto a new server\n"));
 
     // what comes back empty, under node: on the server itself from what its backups made; on a new server from the
@@ -50907,7 +51136,20 @@ function testRestoreMoveGuide(): void
                   ['name' => 'own', 'folders' => [['share' => 'domains']]]]];
     $old = $new;                                       // a state from an office that doesn't know vm_kopia yet
     unset($old['server']['set']['vm_kopia']);
-    file_put_contents("$tmp/in.json", json_encode(['here' => $here, 'new' => $new, 'old' => $old]));
+    // 2.0.0: a copy on a USB disk alone - here by what a run made (the level «USB disk»), on a new server by the gone one's settings
+    // (mode kopia with «main» off and a USB target in its targets.ini): never «no copy outside», named apart
+    $usbHere = $here;
+    $usbHere['shares_back'][3] = ['name' => 'uso-only', 'protection' => 'usb', 'protection_note' => ['partners' => []], 'at_partner' => []];
+    $usbHere['vms'][1]['folders'] = [['share' => 'domains', 'protection' => 'usb', 'protection_note' => ['partners' => []], 'at_partner' => []]];
+    $usbNew = $new;
+    $usbNew['server']['set']['kopia'] = false;
+    $usbNew['server']['set']['vm_kopia'] = [];
+    $usbNew['server']['set']['targets'] = [['name' => 'USB USO-3c1d', 'level' => 'usb', 'mode' => 'kopia']];
+    $offNew = $usbNew;                                 // … and with an offsite target beside it: kept like «main» keeps it
+    $offNew['server']['set']['targets'][] = ['name' => 'S3', 'level' => 'offsite', 'mode' => 'kopia'];
+    $noNew = $usbNew;                                  // … no target at all: mode kopia with «main» off keeps nothing
+    $noNew['server']['set']['targets'] = [];
+    file_put_contents("$tmp/in.json", json_encode(['here' => $here, 'new' => $new, 'old' => $old, 'usbHere' => $usbHere, 'usbNew' => $usbNew, 'offNew' => $offNew, 'noNew' => $noNew]));
     file_put_contents("$tmp/t.js", <<<'JS'
 const fs = require('fs');
 globalThis.OFFICE_DESK_TESTS = {};
@@ -50918,7 +51160,7 @@ globalThis.Office = { scope: () => T, t: T, el: () => ({}), store: () => null, d
 const r = OFFICE_DESK_TESTS.restore;
 const input = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
 const out = {};
-for (const k of ['here', 'new', 'old']) { r.setState(input[k]); out[k] = r.moveFacts(); }
+for (const k of Object.keys(input)) { r.setState(input[k]); out[k] = r.moveFacts(); }
 console.log(JSON.stringify(out));
 JS);
     $raw = (string) shell_exec(escapeshellarg($node) . ' ' . escapeshellarg("$tmp/t.js") . ' ' . escapeshellarg(OFFICE_WEB . '/desks/restore/desk.js') . ' ' . escapeshellarg("$tmp/in.json") . ' 2>&1');
@@ -50928,13 +51170,22 @@ JS);
         check('move guide page: ran under node', false, $raw);
         return;
     }
+    $names = fn (array $f): array => [...$f, 'shares' => array_column($f['shares'], 'name')];
     same('move guide page: here — the shares to create (never the flash), what has no copy outside (Kopia set but never copied counts as none; the backup place never listed), the VMs without one',
-        ['shares' => ['appdata', 'Filme', 'nextcloud', 'uso-only', 'UnraidSecretaryOffice'], 'kopia' => true, 'asSet' => null, 'lostShares' => ['Filme', 'uso-only'], 'lostVms' => ['plain']], $r['here']);
-    same('move guide page: a new server with the gone one\'s place — its shares as set there, Kopia and a partner kept, a ticket\'s unit kept, «as set» with its host and time',
-        ['shares' => ['appdata', 'domains', 'Filme', 'nextcloud', 'media', 'UnraidSecretaryOffice'], 'kopia' => true, 'asSet' => ['name' => 'Tower', 'when' => 1793191117],
-         'lostShares' => ['domains', 'Filme'], 'lostVms' => ['plain']], $r['new']);
+        ['known' => true, 'shares' => ['appdata', 'Filme', 'nextcloud', 'uso-only', 'UnraidSecretaryOffice'], 'first' => ['UnraidSecretaryOffice', 'appdata', 'domains'], 'paths' => ['UnraidSecretaryOffice'],
+         'kopia' => true, 'asSet' => null, 'lostShares' => ['Filme', 'uso-only'], 'partShares' => [], 'lostVms' => ['plain'], 'usbShares' => [], 'usbVms' => []], $names($r['here']));
+    same('move guide page: a new server with the gone one\'s place — its shares as set there, Kopia and a partner kept, a ticket\'s unit kept, «as set» with its host and time; a share of which only VMs went out isn\'t «empty»',
+        ['known' => true, 'shares' => ['appdata', 'domains', 'Filme', 'nextcloud', 'media', 'UnraidSecretaryOffice'], 'first' => ['UnraidSecretaryOffice', 'appdata', 'domains', 'nextcloud'],
+         'paths' => ['UnraidSecretaryOffice'], 'kopia' => true, 'asSet' => ['name' => 'Tower', 'when' => 1793191117],
+         'lostShares' => ['Filme'], 'partShares' => [['name' => 'domains', 'units' => ['agent', 'own']]], 'lostVms' => ['plain'], 'usbShares' => [], 'usbVms' => []], $names($r['new']));
     same('move guide page: … a VM with an offsite source of its own in a share that is only local is not lost, a plain one is (a state without the list: both, as before)',
         [['plain'], ['plain', 'own']], [$r['new']['lostVms'], $r['old']['lostVms']]);
+    $usb = fn (array $f): array => [$f['lostShares'], $f['lostVms'], $f['usbShares'], $f['usbVms']];
+    same('move guide page (2.0.0): here — a share and a VM whose only copy outside is on a USB disk are never «no copy outside»: named apart',
+        [['Filme'], [], ['uso-only'], ['plain']], $usb($r['usbHere']));
+    same('move guide page (2.0.0): a new server — «main» was off, a USB target was set up: what was in mode kopia is on the disk, its VMs too; with an offsite target beside it it is kept; with none it is lost',
+        [[['Filme'], ['plain', 'own'], ['nextcloud'], ['nc']], [['Filme'], ['plain', 'own'], [], []], [['Filme', 'nextcloud'], ['plain', 'nc', 'own'], [], []]],
+        [$usb($r['usbNew']), $usb($r['offNew']), $usb($r['noNew'])]);
 }
 
 /** Restore tickets: BLOCK-N and BLOCK-T, the code, the ticket pair, the cards — and a new server's pull through the ticket */
@@ -53593,6 +53844,12 @@ exit(0);'),
     $GLOBALS['snapshotPartnerPairs'] = "$tmp/pairs.json";
     $GLOBALS['snapshotRecordFile'] = "$tmp/record/deletes.jsonl";
     $GLOBALS['snapshot'] = null;
+    // several at once are only her own (snapshot-lanes.php): these are — made on her page, by her record (the stand-in's guids)
+    $engineBefore = $GLOBALS['snapshotEngine'] ?? null;
+    $GLOBALS['snapshotEngine'] = ['hired' => false, 'running' => false, 'settings' => []];
+    if (!testsOffLinux() && snapshotRecordReady()) {
+        writeAtomic(snapshotMadeFile(), jsonEncode(['v' => 1, 'zfs' => array_fill_keys(array_map('strval', range(20, 30)), ['t' => 1, 'pool' => 'tank', 'ds' => 'tank/appdata']), 'btrfs' => (object) []]), 0600, 0, 0);
+    }
     $id = fn (string $n): string => "zfs:tank/appdata@$n";
     $calls = function () use ($tmp): array {
         $out = array_map(fn ($l) => implode(' ', json_decode($l, true)), file("$tmp/calls.log", FILE_IGNORE_NEW_LINES) ?: []);
@@ -53619,7 +53876,9 @@ exit(0);'),
             [$r['deleted'], array_column($r['failures'], 'key'), $calls()]);
         // her record is written only into a folder root's alone (snapshotRecordReady())
         if (!testsOffLinux('busy: her record, root\'s folder')) {
-            $rec = array_map(fn ($l) => array_diff_key(json_decode($l, true), ['t' => 1]), file("$tmp/record/deletes.jsonl", FILE_IGNORE_NEW_LINES));
+            // (what she was about to delete and what a failed destroy kept — «deleting», «kept» — is testSnapshotLanes')
+            $rec = array_values(array_filter(array_map(fn ($l) => array_diff_key(json_decode($l, true), ['t' => 1]), file("$tmp/record/deletes.jsonl", FILE_IGNORE_NEW_LINES)),
+                fn ($e) => !in_array($e['do'], ['deleting', 'kept'], true)));
             same('busy: … her record says what was freed and deleted', [
                 ['do' => 'deleted', 'fs' => 'zfs', 'ds' => 'tank/appdata', 'names' => ['s1']],
                 ['do' => 'freed', 'ds' => 'tank/appdata', 'name' => 's2', 'where' => 'container', 'container' => 'minio', 'path' => '/data/.zfs/snapshot/s2'],
@@ -53707,7 +53966,7 @@ exit(0);'),
     } finally {
         $GLOBALS['snapshot'] = null;
         unset($GLOBALS['snapshotHost'], $GLOBALS['snapshotPartnerPairs']);
-        foreach (['disksIni' => $iniBefore, 'snapshotRecordFile' => $recordBefore] as $k => $v) {
+        foreach (['disksIni' => $iniBefore, 'snapshotRecordFile' => $recordBefore, 'snapshotEngine' => $engineBefore] as $k => $v) {
             if ($v === null) {
                 unset($GLOBALS[$k]);
             } else {
@@ -57293,6 +57552,8 @@ function testPlgGuard(): void
         "php $dir/agent/agent.php job gather",
         "/usr/bin/php $dir/agent/agent.php job moverelli dry --office",        // Ms. Moverelli's Smart Mover (hostLaunch)
         "php $dir/agent/agent.php job moverelli",                               // cron (job.sh's exec)
+        "/usr/bin/php $dir/agent/agent.php job snapshot-bulk",                  // Ms. Snapshotini deleting several of hers (hostLaunch)
+        "/usr/bin/php $dir/agent/agent.php job backup-format 3c1d9a70",         // Mr. Backupsy formatting a new target's disk (hostLaunch, backup-format.php)
     ];
     $free = [
         "php $dir/agent/agent.php run",
@@ -57307,7 +57568,12 @@ function testPlgGuard(): void
         "bash /tmp/uso-upgrade/backup/backup.sh",
     ];
     same('plg guard: these hold the update up', array_fill(0, count($busy), true), array_map($hit, $busy));
+    same('plg guard: the update and the remove wait with the same pattern', 2, substr_count($plg, 'jobs="' . $line . '"'));
+    same('plg guard: the Team Lead\'s fallback for a .plg he can\'t read is that pattern', $line, CT_AU_JOBS_FALLBACK);
     same('plg guard: these don\'t', array_fill(0, count($free), false), array_map($hit, $free));
+    same('plg guard: the busy message names Ms. Snapshotini\'s job and the formatting of a backup disk too, in the update and the remove', 2, substr_count($plg, "or Ms. Moverelli's, Ms. Snapshotini deleting several snapshots, or Mr. Backupsy formatting a backup disk.\""));
+    same('plg guard: the scenarios\' base waits with the same pattern', 1,
+        substr_count((string) file_get_contents(OFFICE_DIR . '/tools/scenarios/base.sh'), 'JOBS="' . str_replace('$dir', '$P', $line) . '"'));
     $guard = strpos($plg, 'pgrep -f "$jobs"');
     check('plg guard: before the agent is stopped and the folder replaced', $guard !== false && $guard < strpos($plg, 'scripts/agent.sh" stop') && $guard < strpos($plg, 'rm -rf "$dir"'));
     // the install: unpacked beside and checked before the agent is stopped, then the swap — two renames
@@ -64916,6 +65182,47 @@ function testDriftCodes(): void
     $empty = json_decode((string) shell_exec('bash -c ' . escapeshellarg("source $lib >/dev/null 2>&1; UB_STATE=$tmp/state2; mkdir -p \$UB_STATE; KP_CHECKED=no;"
         . ' drift_json_write; cat $UB_STATE/drift.json') . ' 2>&1'), true);
     same('drift codes (bash): no drift = an empty list', [], $empty['items'] ?? null);
+    // engine 2.87.4 (the move page; the tester of 1.99.8): no mapping of the snapshots, the repository's sources of this identity
+    // made under another Container Path (a new server, the old repository) - that one proposed, never mount_root → mount_root
+    // $sources: [path, description ('' none), user@host] per source; $more: shell code before the check, $show: what is echoed after it
+    $nomap = function (array $sources, string $more = '', string $show = '') use ($tmp, $lib) {
+        $js = json_encode(array_map(function ($s) { [$u, $h] = explode('@', $s[2] ?? 'root@kopia'); return ['source' => ['userName' => $u, 'host' => $h, 'path' => $s[0]], 'description' => $s[1] ?? '']; }, $sources));
+        $sh = "UB_DATA=$tmp/data3; source $lib >/dev/null 2>&1; cfg_load $tmp/s.ini; cfg_validate >/dev/null; apply_settings;"
+            . ' CT_NAMES=(kopia); KOPIA_CONTAINER=kopia; DOCKER_SERVICE=yes; PLAN_KOPIA=(appdata);'
+            . ' kopia_mounts_load() { KM_SRC=(/mnt/user/appdata); KM_DST=(/config); KM_RW=(true); KM_PROP=(rprivate); };'
+            . ' kopia_status_load() { KOPIA_CONNECTED=yes; KOPIA_USER=root; KOPIA_HOST=kopia; KOPIA_ID=root@kopia; };'
+            . ' kopia_x() { printf "%s" ' . escapeshellarg((string) $js) . '; };'
+            . " UB_STATE=$tmp/state3; rm -rf \$UB_STATE; mkdir -p \$UB_STATE; $more drift_check_kopia; KP_CHECKED=no; drift_json_write; " . ($show !== '' ? $show : 'cat $UB_STATE/drift.json');
+        if ($show !== '') {
+            return trim((string) shell_exec('bash -c ' . escapeshellarg($sh) . ' 2>&1'));
+        }
+        $j = json_decode((string) shell_exec('bash -c ' . escapeshellarg($sh) . ' 2>&1'), true);
+        return array_map(fn ($i) => [$i['code'] ?? null, $i['params'] ?? null], $j['items'] ?? [['?', null]]);
+    };
+    $mr = '/mnt/addons/UnraidSecretaryOffice/snapshots';
+    $run = 'uso-backup 20261001-0300';
+    $none = [['kopia_no_mount', ['path' => $mr]]];
+    $at = fn (string $root) => [['kopia_no_mount_old', ['path' => $mr, 'container' => $root]]];
+    same('drift codes (bash, 2.87.4): no mapping - the old sources\' Container Path (/uso: three of its sources, one of another identity, one of another path); none, or the same as mount_root: as before',
+        [$at('/uso'), $none, $none],
+        [$nomap([['/uso/appdata', $run], ['/uso/.apps/web', $run], ['/uso/.vms/Win 11', $run], ['/home/anna/Bilder', $run, 'anna@laptop'], ['/data/mine', '']]), $nomap([]), $nomap([["$mr/appdata", $run]])]);
+    // only what is provably the office's counts (review 3, F1): the user's own sources made «/source» or «/data» the advice
+    same('drift codes (bash, 2.87.4): … the user\'s own sources (KopiaUI\'s /source/photos) are no advice at all; three of them beside two of the office\'s: the office\'s',
+        [$none, $at('/uso')],
+        [$nomap([['/source/photos', ''], ['/source/docs', 'my own'], ['/source/music', '']]),
+         $nomap([['/data/a', ''], ['/data/b', ''], ['/data/c', 'nightly uso-backup'], ['/uso/appdata', $run], ['/uso/docs', $run]])]);
+    same('drift codes (bash, 2.87.4): … an office source made under /source or any other path is found - by what its run wrote (also before 2.20), or by its path (.apps, .vms, _flash)',
+        [$at('/source'), $at('/mnt/x/y'), $at('/uso'), $at('/k'), $at('/f')],
+        [$nomap([['/source/photos', $run]]), $nomap([['/mnt/x/y/docs', 'unraid-backup 20260101-0300']]), $nomap([['/uso/.apps/web', '']]), $nomap([['/k/.vms/Win 11', '']]), $nomap([['/f/_flash', '']])]);
+    // … and the question is a short one that leaves nothing behind (F6): Kopia hangs - three steps of the check asked after it
+    $hang = 'unset -f kopia_status_load kopia_x; source ' . $lib . ' >/dev/null 2>&1; cfg_load ' . $tmp . '/s.ini; apply_settings; UB_STATE=' . $tmp . '/state3; CT_NAMES=(kopia); KOPIA_CONTAINER=kopia; PLAN_KOPIA=(appdata);'
+        . ' kopia_mounts_load() { KM_SRC=(/mnt/user/appdata); KM_DST=(/config); KM_RW=(true); KM_PROP=(rprivate); }; KOPIA_ID=before@check; KOPIA_VERSION=7;'
+        . ' timeout() { while [[ "$1" == -* ]]; do shift 2; done; echo "$1 ${*:3}" >>' . $tmp . '/asked; case "$*" in *inspect*) echo true ;; *" top "*) echo "1 0 /usr/bin/kopia server" ;; *) SECONDS=$((SECONDS + $1)); return 124 ;; esac; };';
+    @unlink("$tmp/asked");
+    $out = $nomap([], $hang, 'echo "$KOPIA_ID|$KOPIA_VERSION|$KOPIA_CONNECTED|${DRIFT_CODE[*]:-}"; kopia_silent && echo silent; ls -A ' . $tmp . '/state3');
+    $asked = array_values(array_filter(file("$tmp/asked", FILE_IGNORE_NEW_LINES) ?: [], fn ($l) => str_contains($l, 'kopia --no-progress')));
+    same('drift codes (bash, 2.87.4): … Kopia hangs - asked once, 20 s at most, then the plain advice; this check\'s KOPIA_* as they were, no mark that Kopia is silent',
+        [1, '20', 'before@check|7|no', false, false], [count($asked), strtok($asked[0] ?? '', ' '), implode('|', array_slice(explode('|', strtok($out, "\n") ?: ''), 0, 3)), str_contains($out, 'silent'), str_contains($out, '.look')], $out);
 
     // --- under node: the desk's words
     $node = testsNode();
@@ -65215,7 +65522,7 @@ function testSetupMessages(): void
     same('setup messages: every step a message can come from has its name', [], array_values(array_filter(array_unique($st[1]), fn ($s) => !isset($en["setup.step.$s"]))));
     $js = (string) file_get_contents(OFFICE_WEB . '/desks/backup/desk.js');
     check('setup messages: the page renders the grouped notes (setup_get\'s notes) and falls back to the engine\'s text',
-        str_contains($js, 'function setupNoteItems(g, withStep)') && str_contains($js, "setupMessages(placeNotes(setupNotes(plan)))") && str_contains($js, '[it.text, ...(it.more || [])]'));
+        str_contains($js, 'function setupNoteItems(g, withStep)') && str_contains($js, "setupMessages(pageNotes(plan))") && str_contains($js, "const pageNotes = (o) => oldServerNotes(placeNotes(setupNotes(o)), setup.plan);") && str_contains($js, '[it.text, ...(it.more || [])]'));
     check('setup messages: setup_get answers the notes beside plan and run', str_contains((string) file_get_contents(OFFICE_DIR . '/agent/desks/backup.php'), "\$plan['notes'] = backupSetupNotes("));
     check('setup messages: an error the page knows in its own words, else the engine\'s text (the plan that failed)',
         str_contains($js, "m.code && Office.has(`\${ID}.setup.msg.\${m.code}`) ? T('setup.msg.' + m.code, setupMsgParams(m.params)) : m.text"));
@@ -65322,7 +65629,7 @@ case "$1" in
     if [[ "$1" == -f ]]; then
       case "$2" in
         *State.Running*) echo true ;;
-        *Mounts*) printf '%s\x1e/uso\x1efalse\x1erslave\n' "$FAKE_ROOT" ;;
+        *Mounts*) [[ -e "$FAKE/nomap" ]] || printf '%s\x1e/uso\x1efalse\x1erslave\n' "$FAKE_ROOT" ;;
       esac
       exit 0
     fi
@@ -65363,8 +65670,13 @@ SH);
     file_put_contents("$tmp/fake/repo.json", json_encode(['configFile' => '/config/repository.config', 'storage' => ['type' => 'filesystem'], 'clientOptions' => ['username' => 'root', 'hostname' => 'kopia']]));
     // Kopia's sources: one of a share it backs up, one under its root that is no share any more, one whose path is gone
     // from the container, one of another identity
-    $src = fn ($u, $h, $p) => ['source' => ['userName' => $u, 'host' => $h, 'path' => $p], 'startTime' => '2026-10-01T02:00:00Z', 'stats' => ['totalSize' => 1]];
-    file_put_contents("$tmp/fake/snaps.json", json_encode([$src('root', 'kopia', '/uso/appdata'), $src('root', 'kopia', '/uso/oldshare'),
+    $src = fn ($u, $h, $p) => ['source' => ['userName' => $u, 'host' => $h, 'path' => $p], 'description' => 'uso-backup 20261001-0400', 'startTime' => '2026-10-01T02:00:00Z', 'stats' => ['totalSize' => 1]];
+    // 2.87.4: the old source's newest complete snapshot (9000 bytes, 40 files) - a newer one that broke off doesn't count, an
+    // older one is no newest
+    file_put_contents("$tmp/fake/snaps.json", json_encode([$src('root', 'kopia', '/uso/appdata'),
+        ['startTime' => '2026-09-01T02:00:00Z', 'stats' => ['totalSize' => 500]] + $src('root', 'kopia', '/uso/oldshare'),
+        ['startTime' => '2026-09-30T02:00:00Z', 'stats' => ['totalSize' => 9000], 'rootEntry' => ['summ' => ['files' => 40, 'size' => 9000]]] + $src('root', 'kopia', '/uso/oldshare'),
+        ['startTime' => '2026-10-01T02:00:00Z', 'stats' => ['totalSize' => 20], 'incompleteReason' => 'checkpoint'] + $src('root', 'kopia', '/uso/oldshare'),
         $src('root', 'kopia', '/backup-snapshots/olddata'), $src('admin', 'laptop', '/home/x')]));
     $hex = str_repeat('ab12', 16);
     $ct = fn ($name, $img, $mounts) => ['Name' => "/$name", 'Id' => "id-$name", 'Config' => ['Image' => $img, 'Env' => [], 'Labels' => new stdClass()],
@@ -65403,12 +65715,17 @@ SH);
         [[['path' => '/uso/oldshare', 'source' => 'root@kopia:/uso/oldshare']], [['path' => '/backup-snapshots/olddata', 'source' => 'root@kopia:/backup-snapshots/olddata']], [['source' => 'admin@laptop:/home/x']]],
         [$by('source_orphan'), $by('source_gone'), $by('source_foreign')]);
     $ks = is_array($plan['kopia']['sources'] ?? null) ? $plan['kopia']['sources'] : [];
-    same('setup messages (engine): 2.59 the plan\'s old source under its root says what it is - kind, name, why, its snapshots and the newest; the others only state and source',
-        [[['state' => 'orphan', 'source' => 'root@kopia:/uso/oldshare', 'kind' => 'share', 'name' => 'oldshare', 'why' => 'gone', 'snapshots' => 1, 'newest' => '2026-10-01T02:00:00Z']],
-         [['source', 'state'], ['source', 'state'], ['source', 'state']]],
-        [array_values(array_filter($ks, fn ($x) => ($x['state'] ?? '') === 'orphan')),
-         array_values(array_map(function ($x) { $k = array_keys($x); sort($k); return $k; }, array_filter($ks, fn ($x) => ($x['state'] ?? '') !== 'orphan')))]);
+    same('setup messages (engine): 2.59 the plan\'s old source under its root says what it is - kind, name, why, its snapshots and the newest; 2.87.4 the newest complete one\'s size and files (the page\'s «not back yet?»); an active one its kind, name and newest copy (what goes on is said on its row); the others only state and source',
+        [[['state' => 'orphan', 'source' => 'root@kopia:/uso/oldshare', 'kind' => 'share', 'name' => 'oldshare', 'why' => 'gone', 'snapshots' => 3, 'newest' => '2026-10-01T02:00:00Z', 'bytes' => 9000, 'files' => 40]],
+         [['state' => 'active', 'source' => 'root@kopia:/uso/appdata', 'kind' => 'share', 'name' => 'appdata', 'newest' => '2026-10-01T02:00:00Z', 'bytes' => 1]],
+         [['source', 'state'], ['source', 'state']]],
+        [array_values(array_filter($ks, fn ($x) => ($x['state'] ?? '') === 'orphan')), array_values(array_filter($ks, fn ($x) => ($x['state'] ?? '') === 'active')),
+         array_values(array_map(function ($x) { $k = array_keys($x); sort($k); return $k; }, array_filter($ks, fn ($x) => !in_array($x['state'] ?? '', ['orphan', 'active'], true))))]);
     same('setup messages (engine): the live test that couldn\'t mount - coded with the root', [['root' => $root]], $by('kopia_probe_failed'));
+    // 2.87.4 (the tester of 1.99.8: «/boot is vfat - an archive» beside «the flash as a snapshot … «_flash»»): what a snapshot of
+    // the flash does only where there can be one - /boot on ZFS
+    $flashHints = fn (array $msgs) => array_values(array_map(fn ($m) => $m['code'], array_filter($msgs, fn ($m) => str_starts_with((string) ($m['code'] ?? ''), 'flash_snapshot'))));
+    same('setup messages (engine): /boot not on ZFS - no word of a snapshot of the flash; the plan says what it is', [[], ''], [$flashHints($msgs), $plan['flash']['dataset'] ?? null]);
     $shp = array_column(is_array($plan['shares'] ?? null) ? $plan['shares'] : [], null, 'name');
     same('setup messages (engine): a config Unraid no longer lists is no share — never offered (2.65); one it lists is still empty; one saved is gone',
         [false, ['kopia', 'empty'], ['gone', false]],
@@ -65423,6 +65740,22 @@ SH);
     $notes = array_column(array_filter(backupSetupNotes($msgs), fn ($g) => isset($g['code'])), null, 'code');
     same('setup messages (engine): grouped for the page - ml a cache, pg data; two gone paths would be one entry',
         [['ml'], ['pg']], [array_column(array_column($notes['volumes_cache']['items'] ?? [], 'params'), 'app'), array_column(array_column($notes['volumes_data']['items'] ?? [], 'params'), 'app')]);
+    // /boot on ZFS: the snapshot's words (offsite as «_flash», Kopia is on)
+    file_put_contents("$tmp/fake/mounts", "boot/flash $tmp/boot zfs rw 0 0\n", FILE_APPEND);
+    $out = (string) shell_exec('bash -c ' . escapeshellarg("$env UB_SIZE_TIMEOUT=0 UB_EXPLAIN=0; bash " . escapeshellarg(OFFICE_DIR . '/backup/setup.sh') . ' --plan </dev/null') . ' 2>&1');
+    $plan = json_decode((string) @file_get_contents("$data/state/setup-plan.json"), true) ?: [];
+    $msgs = is_array($plan['messages'] ?? null) ? $plan['messages'] : [];
+    same('setup messages (engine): /boot on ZFS - the snapshot of the flash in words, once', [['flash_snapshot_kopia'], 'boot/flash'], [$flashHints($msgs), $plan['flash']['dataset'] ?? null], $out);
+    same('setup messages (engine, 2.87.4): the plan says the Container Path of this identity\'s sources so far', '/uso', $plan['kopia']['old_root'] ?? null);
+    // no mapping of the snapshots (a new server, the old repository): the repository is asked anyway - the plan names the old
+    // sources' Container Path for the page, the terminal's help proposes it (never «any path»)
+    touch("$tmp/fake/nomap");
+    $out = (string) shell_exec('bash -c ' . escapeshellarg("$env UB_SIZE_TIMEOUT=0 UB_EXPLAIN=0; bash " . escapeshellarg(OFFICE_DIR . '/backup/setup.sh') . ' --plan </dev/null') . ' 2>&1');
+    $plan = json_decode((string) @file_get_contents("$data/state/setup-plan.json"), true) ?: [];
+    same('setup messages (engine, 2.87.4): no mapping - the problem, the old sources\' Container Path in the plan and in the help, the repository named',
+        ['no_mapping', '/uso', true, false, 'root@kopia'],
+        [$plan['kopia']['problem'] ?? null, $plan['kopia']['old_root'] ?? null, str_contains($out, 'Container Path:  /uso   (the sources in your repository were made under it'),
+         str_contains($out, 'any path - Kopia names'), $plan['kopia']['identity'] ?? null], $out);
     exec('rm -rf ' . escapeshellarg($tmp));
 }
 
@@ -75112,7 +75445,7 @@ function testTilesMediaPages(): void
         && str_contains($snap, "el('span', 'tag', x.kind === 'zfs' ? 'ZFS' : 'btrfs')") && str_contains($snap, "card.removeAttribute('aria-pressed');")
         && str_contains($snap, "row.classList.add('tile-on');") && str_contains($snap, "node.setAttribute('aria-pressed', a.pressed ? 'true' : 'false');"));
     check('snapshot page: «Snapshots» card — how many and what they take, what the switches hide; the empty list counts the hidden ones (never «0 of 0»)',
-        str_contains($snap, "lines.push(T('snaps_tile.hidden', { what: what.join(', ') }));") && str_contains($snap, "view.bar.done(n, state ? listed().length : 0, sw.note('list'));")
+        str_contains($snap, "lines.push(T('snaps_tile.hidden', { what: what.join(', ') }));") && str_contains($snap, "view.bar.done(n, state ? listed().length : 0, { ...sw.note('list'), parts: coverOnly ? [[T('cover.only_share', { name: coverOnly.name }), coverOnlyEnd]] : [] });")
         && str_contains($snap, "T('empty.switched', { n: hid.backup + hid.partner })"));
     check('snapshot page: the search field is Office.filterBar — words folded (Office.fits), the source its select, the switches beside; deleting sees only the rows shown',
         str_contains($snap, "Office.filterBar({ key: 'snapshot.list'") && str_contains($snap, 'Office.fits(f.words, snapHay(s))')
@@ -75292,10 +75625,10 @@ PHP);
     // the pages: never «the settings are gone» on a server that never had any
     $rjs = (string) file_get_contents(OFFICE_WEB . '/desks/restore/desk.js');
     $bjs = (string) file_get_contents(OFFICE_WEB . '/desks/backup/desk.js');
-    check('new server (page): both desks say it in words of its own; the Offsite tile and step 4 say he can\'t look into Kopia yet; the flash archive shown',
-        str_contains($rjs, "state.place.from === 'packages') callout(T('notice.found_new', { path: state.place.base }), true);\n  else if (")
-        && str_contains($bjs, "pk.from === 'packages' ? T('pk.found_new', { path: pk.base })") && str_contains($rjs, "T(engine().settings === false ? 'kg.unset' : 'kg.off')")
-        && str_contains($rjs, "e.settings === false && f.kopia ? role('kg.unset') : null") && str_contains($rjs, "(state.place || {}).from === 'packages' ? 'tar'"));
+    check('new server (page): both desks say it in words of its own; the Offsite tile has its own way there; the flash archive shown',
+        str_contains($rjs, "T('notice.found_new', { path: state.place.base })") && str_contains($rjs, "!['settings', 'packages'].includes(state.place.from)) callout(T('notice.settings_gone'")
+        && str_contains($bjs, "pk.from === 'packages' ? T('pk.found_new', { path: pk.base })") && str_contains($rjs, "engine().settings === false ? kopiaUnset() : [el('p', 'callout', T('kg.off'))")
+        && str_contains($rjs, "(state.place || {}).from === 'packages' ? 'tar'"));
     check('new server (page): Mr. Backupsy says it at the top of his page, before «Set up…» - bring back first',
         (bool) preg_match("/if \\(bringFirst\\) callout\\(T\\('pk\\.found_new'.*\\n  if \\(!state\\.settings_found\\) callout\\(T\\('notice\\.no_settings'\\), !bringFirst/", $bjs));
     hardeningRm($tmp);
@@ -76863,7 +77196,9 @@ JS;
  * nothing destroyed; a share with its config, one with something in it or one without snapshots is none. H4 — a pool with
  * almost no room under the folders of an app stopped for the snapshot (pool_low: below 2 %, 1..10 GiB): the plan and the
  * run warn pool_low_space, the app is still stopped. H6 — Kopia's own container with anonymous volumes: the plan warns
- * kopia_volumes with the paths; bound paths and named volumes say nothing.
+ * kopia_volumes with the paths (2.87.4: only where its own files lie in them — its config, a repository; /source or an empty
+ * /backups is no reason: the tester of 1.99.9 bound folders for nothing); bound paths and named volumes say nothing.
+ * 2.87.4 too: each share of the plan with its size in bytes, uncompressed as well — in whole GB one under 1 GB was 0
  */
 function testBackupBatchH(): void
 {
@@ -76901,6 +77236,7 @@ function testBackupBatchH(): void
 #!/bin/bash
 if [[ "$1" == list ]]; then
   if [[ "$*" == *'-t snapshot'* ]]; then grep "^${@: -1}@" "$FAKE/snaps.txt"
+  elif [[ "$*" == *'logicalreferenced'* ]]; then cat "$FAKE/logical.txt" 2>/dev/null
   elif [[ "$*" == *'-t filesystem'* ]]; then cat "$FAKE/zfs.txt"
   elif [[ "$*" == *'used,available'* ]]; then awk -F'\t' -v d="${@: -1}" '$1 == d {print $2 "\t" $3}' "$FAKE/room.txt"; fi
 fi
@@ -76958,10 +77294,12 @@ case "$1" in
       case "$2" in
         *State.Running*) echo true ;;
         *Mounts*) printf '%s\x1e/uso\x1efalse\x1erslave\n' "$FAKE_ROOT" ;;
+        *Config.Env*) cat "$FAKE/env.txt" 2>/dev/null ;;
       esac
       exit 0
     fi
     cat "$FAKE/inspect.json"; exit 0 ;;
+  volume) echo "$FAKE/vol/${@: -1}"; exit 0 ;;
   exec)
     shift
     while [[ "$1" == -* ]]; do case "$1" in -u|-e) shift 2 ;; *) shift ;; esac; done
@@ -76992,11 +77330,12 @@ SH);
         'State' => ['Running' => true], 'HostConfig' => ['NetworkMode' => 'bridge'], 'Mounts' => $mounts];
     $bind = fn ($s, $d) => ['Type' => 'bind', 'Source' => $s, 'Destination' => $d, 'RW' => true];
     $vol = fn ($nm, $d) => ['Type' => 'volume', 'Name' => $nm, 'Source' => "/var/lib/docker/volumes/$nm/_data", 'Destination' => $d, 'RW' => true];
-    $kopiaMounts = fn (bool $bound) => array_merge([$bind("$mnt/user/appdata/kopia/config", '/app/config'), $bind($root, '/uso'), $vol('kopia-cache', '/app/cache')],
+    // $cfgAt: the config's anonymous volume at this path, else it is bound
+    $kopiaMounts = fn (bool $bound, ?string $cfgAt) => array_merge([$cfgAt === null ? $bind("$mnt/user/appdata/kopia/config", '/app/config') : $vol(str_repeat('ef56', 16), $cfgAt), $bind($root, '/uso'), $vol('kopia-cache', '/app/cache')],
         $bound ? [$bind("$mnt/user/appdata/kopia/backups", '/backups'), $bind("$mnt/user/appdata/kopia/source", '/source')]
                : [$vol($hex, '/backups'), $vol(str_repeat('cd34', 16), '/source')]);
-    $plan = function (bool $bound) use ($tmp, $env, $data, $ct, $bind, $kopiaMounts, $mnt, $root) {
-        file_put_contents("$tmp/fake/inspect.json", json_encode([$ct('kopia', 'kopia/kopia', $kopiaMounts($bound)), $ct('web', 'nginx', [$bind("$mnt/user/appdata/web", '/config')])]));
+    $plan = function (bool $bound, ?string $cfgAt = null) use ($tmp, $env, $data, $ct, $bind, $kopiaMounts, $mnt, $root) {
+        file_put_contents("$tmp/fake/inspect.json", json_encode([$ct('kopia', 'kopia/kopia', $kopiaMounts($bound, $cfgAt)), $ct('web', 'nginx', [$bind("$mnt/user/appdata/web", '/config')])]));
         file_put_contents("$data/settings.ini", "[general]\nserver = Test\nmount_root = $root\nsnap_prefix = uso-backup-\ndumps_share = UnraidSecretaryOffice\n[docker]\nstop = all\nknown = kopia\nknown = web\n"
             . "[flash]\nmode = off\n[kopia]\nenabled = yes\ncontainer = kopia\nidentity = root@kopia\n[share \"appdata\"]\nmode = snapshot\n[share \"UnraidSecretaryOffice\"]\nmode = snapshot\n[share \"gone1\"]\nmode = snapshot\n");
         @unlink("$data/state/setup-plan.json");
@@ -77007,12 +77346,37 @@ SH);
     [$msgs, $out, $p] = $plan(false);
     check('batch H (setup): the plan was written', $msgs !== [], $out);
     $by = fn (array $ms, string $c) => array_values(array_map(fn ($m) => $m['params'] ?? null, array_filter($ms, fn ($m) => ($m['code'] ?? '') === $c && ($m['level'] ?? '') === 'warn')));
-    same('batch H6 (setup): Kopia\'s anonymous volumes said with their paths (a named one, /app/cache, and the bound ones not)',
-        [['app' => 'kopia', 'paths' => '/backups, /source', 'n' => '2']], $by($msgs, 'kopia_volumes'));
+    same('batch H6 (setup, 2.87.4): anonymous /backups and /source with nothing of Kopia\'s own in them - nothing said', [], $by($msgs, 'kopia_volumes'));
+    $vols = [];
+    foreach ([['/app/config', '', false], ['/config', "KOPIA_PASSWORD=x\nKOPIA_CONFIG_PATH=/config/repository.config\n", false], ['/app/config', "KOPIA_CONFIG_PATH=/elsewhere/repository.config\n", false], [null, '', true]] as [$cfgAt, $envs, $repo]) {
+        file_put_contents("$tmp/fake/env.txt", $envs);
+        exec('rm -rf ' . escapeshellarg("$tmp/fake/vol"));
+        @mkdir("$tmp/fake/vol/$hex/data", 0700, true);
+        @mkdir("$tmp/fake/vol/" . str_repeat('cd34', 16), 0700, true);
+        touch("$tmp/fake/vol/" . str_repeat('cd34', 16) . '/kopia.repository');        // a cache's copy (the real image, test4) is none
+        if ($repo) { touch("$tmp/fake/vol/$hex/data/kopia.repository.f"); }
+        $vols[] = $by($plan(false, $cfgAt)[0], 'kopia_volumes');
+    }
+    same('batch H6 (setup): said with the path where its own files lie in one - its config (the usual place, or where KOPIA_CONFIG_PATH says), a repository; one it doesn\'t use none',
+        [[['app' => 'kopia', 'paths' => '/app/config', 'n' => '1']], [['app' => 'kopia', 'paths' => '/config', 'n' => '1']], [], [['app' => 'kopia', 'paths' => '/backups', 'n' => '1']]], $vols);
     same('batch H6 (setup): … still never as an app\'s docker_volumes', [], array_values(array_filter($by($msgs, 'docker_volumes'), fn ($x) => ($x['app'] ?? '') === 'kopia')));
     same('batch H3 (setup): the deleted share said with its dataset and snapshots', [['share' => 'gone1', 'datasets' => 'fast/gone1', 'snapshots' => '1']], $by($msgs, 'share_deleted_snapshots'));
     $shp = array_column(is_array($p['shares'] ?? null) ? $p['shares'] : [], null, 'name');
     same('batch H3 (setup): … its setting left as it was (nothing changed of it)', 'snapshot', $shp['gone1']['mode'] ?? null);
+    $size = fn (array $p) => array_map(fn ($x) => [$x['gb'] ?? null, $x['bytes'] ?? null, $x['logical'] ?? null], array_intersect_key(array_column($p['shares'] ?? [], null, 'name'), ['appdata' => 1, 'media' => 1]));
+    file_put_contents("$tmp/fake/logical.txt", "fast/appdata\t12000\nroomy/media\t-\n");
+    $logical = $size($plan(false)[2]);
+    unlink("$tmp/fake/logical.txt");
+    ksort($logical);
+    $unsaid = $size($p);
+    ksort($unsaid);
+    same('plan 2.87.4: a share under 1 GB has its bytes, and its files uncompressed where ZFS says (else the same bytes); gb as before',
+        [['appdata' => [0, 5000, 12000], 'media' => [0, 7000000, 7000000]], ['appdata' => [0, 5000, 5000], 'media' => [0, 7000000, 7000000]]], [$logical, $unsaid]);
+    @mkdir("$roomy/zz", 0700, true);
+    file_put_contents("$roomy/zz/f", str_repeat('x', 600000));
+    same('plan 2.87.4: measured file by file (a share no ZFS dataset holds) - bytes too, -1 when time ran out', ['yes', '-1'],
+        [$sh('INV_LOCS[zz]="roomy|x"; INV_BASE_PATH[roomy]=' . $roomy . '; b=$(inv_measure zz 20); (( b >= 600000 && b < 1000000 )) && printf yes'),
+         trim($sh('timeout() { return 124; }; INV_LOCS[zz]="roomy|x"; inv_measure zz 1'))]);
     $low = $by($msgs, 'pool_low_space');
     same('batch H4 (setup): the pool under the app stopped for the snapshot - web on fast; Kopia (never stopped) not named',
         [['fast', 'web', '1']], array_map(fn ($x) => [$x['pool'] ?? null, $x['apps'] ?? null, $x['n'] ?? null], $low));
@@ -77593,7 +77957,7 @@ function testBackupResults(): void
     $local = json_encode([['key' => 'share:appdata', 'result' => 'ok', 'code' => ''], ['key' => 'share:media', 'result' => 'skipped', 'code' => 'asleep']]);
     [$out, $r] = $run($c, $local);
     $pick = fn (?array $e) => $e === null ? null : [$e['result'], $e['code'], $e['time'], $e['good']];
-    same('results 2.80: written - v 1, the engine, the run that wrote it', ['rc=0', 1, '2.94', '20261003-0100', true], [$out, $r['v'] ?? null, $r['engine'] ?? null, $r['run'] ?? null, is_int($r['updated'] ?? null)]);
+    same('results 2.80: written - v 1, the engine, the run that wrote it', ['rc=0', 1, '2.95', '20261003-0100', true], [$out, $r['v'] ?? null, $r['engine'] ?? null, $r['run'] ?? null, is_int($r['updated'] ?? null)]);
     same('results 2.80: none yet - the history folded in first: appdata\'s Kopia failed in B, its newest good copy A\'s; the skipped run nothing',
         [['failed', '', 1990, 990], ['ok', '', 995, 995]], [$pick($r['kopia']['appdata'] ?? null), $pick($r['kopia']['app:Emby'] ?? null)]);
     same('results 2.80: this run - docs uploaded, media skipped asleep, films skipped by the array stop (no why)',
@@ -79374,7 +79738,8 @@ JS;
     $desk = (string) file_get_contents(OFFICE_WEB . '/desks/backup/desk.js');
     check('place verdict: on the place card (yellow or grey, never red), in the apply dialog, in the messages and their count, after an apply',
         str_contains($desk, "l.warn ? 'bk-place-warn' : 'bk-place-info', l.text") && str_contains($desk, "placeLines(placeRow()).forEach((l) => box.appendChild(el('p', l.warn ? 'callout warn' : 'role', l.text)));")
-        && str_contains($desk, 'setupMessages(placeNotes(setupNotes(plan)))') && str_contains($desk, 'placeNotes(setupNotes(plan)).forEach') && str_contains($desk, 'placeNotes(setupNotes(run))'));
+        && str_contains($desk, 'const pageNotes = (o) => oldServerNotes(placeNotes(setupNotes(o)), setup.plan);') && str_contains($desk, 'setupMessages(pageNotes(plan))')
+        && str_contains($desk, 'pageNotes(plan).forEach') && str_contains($desk, 'pageNotes(run).filter'));
     check('place verdict: only in the setup - no finding of it', !preg_match("/finding\\('place_/", (string) file_get_contents(OFFICE_DIR . '/agent/desks/backup.php')));
 }
 
@@ -80500,13 +80865,17 @@ require __DIR__ . '/fanboy-r6-tests.php';
 require __DIR__ . '/fanboy-chipid-tests.php';
 require __DIR__ . '/fanboy-doctor-tests.php';
 require __DIR__ . '/fanboy-look-tests.php';
+require __DIR__ . '/fanboy-runon-tests.php';     // 2026-12-11: the run-on before a stop, disks on USB
 require __DIR__ . '/caretaker-newcomer-tests.php';
 require __DIR__ . '/parts-tests.php';               // engine 2.87: a part of a source that isn't there tonight
+require __DIR__ . '/newserver-tests.php';           // the old server gone, its backups in Kopia: what «Onto a new server» knows, says and has ready
 require __DIR__ . '/office-update-tests.php';       // «The office» panel: the release's day, the last releases' notes (2026-12-06)
 require __DIR__ . '/usb-files-tests.php';       // the unencrypted USB disk (engine 2.92): its part `usbfiles`
 require __DIR__ . '/usb-write-tests.php';       // ... and its copies, on a real XFS in a loop file (engine 2.93, backup/lib/files.sh)
 require __DIR__ . '/usb-parts-tests.php';       // ... and a part of a source that isn't there tonight: whole runs on real pools
 require __DIR__ . '/always-on-tests.php';       // «always on» (2026-11-22): its part `alwayson`
+require __DIR__ . '/snapshot-lanes-tests.php';   // Ms. Snapshotini's lanes, the job for several at once, the watchman's reader (2026-12-12)
+require __DIR__ . '/snapshot-cover-tests.php';   // Ms. Snapshotini's «Am I covered?»: the look (awake places only), the rules, the hint, the Dashboard's line (2026-12-13)
 
 /**
  * 2026-11-16 (the owner lets him out): Fanboy is a desk like the others — listed, hireable, not hired by default, steering
@@ -81298,6 +81667,7 @@ JS);
             'hub_size' => 0.3, 'struts' => 4, 'reverse' => true, 'hub_kind' => 'metal', 'accent' => null]],
         $o['look'] ?? null);
 }
+
 
 /**
  * tools/release.sh's state file and its inputs (tools/release-lib.sh, 2026-11-14): a green step of an earlier run of the
@@ -86574,7 +86944,7 @@ SH);
         [true, true, true, true, true, true, 2],
         [isset($desk['actions']['target_disks']), isset($desk['actions']['target_format']), isset($desk['actions']['target_format_job']) && isset($desk['actions']['target_remove']), isset($desk['jobs']['backup-format']),
          str_contains($sh, '"$RUN/format.open"'), (bool) array_filter(array_keys(RUNDIR_FILES), fn ($k) => str_contains((string) $k, 'format\.open')),
-         substr_count($plg, 'moverelli|backup-format)( |')]);
+         substr_count($plg, 'moverelli|snapshot-bulk|backup-format)( |')]);
     $src = (string) file_get_contents(OFFICE_DIR . '/agent/desks/backup-format.php') . file_get_contents(OFFICE_DIR . '/agent/lib/targetdisk.php');
     same('format: no writing tool is called but through the job\'s one door (backupFormatTool: the device checked against the handle first), and none in the library',
         [0, 0], [preg_match_all('/run\(\[[^\]]*(wipefs\', \'-a|sgdisk|mkfs)/', $src), preg_match_all('/(sgdisk|mkfs\.|\'-a\')/', (string) file_get_contents(OFFICE_DIR . '/agent/lib/targetdisk.php'))]);
@@ -86629,11 +86999,40 @@ function testWatchmanTargetExpected(): void
     exec('rm -rf ' . escapeshellarg($tmp));
 }
 
+// What the slow tests took on Tower in one process (seconds, 2026-12-12, 4 s and more): --jobs starts the longest first when
+// there is no tests/.timing.json yet (testsTimingHint(); release.sh's fresh copy). Only the order depends on it — a new slow
+// test missing here still runs, only later than it could.
+const TESTS_SLOW = [
+    'testPartsWhole' => 477, 'testBackupPartnerPhase' => 381, 'testPartsLoss' => 345, 'testPartsInstead' => 272,
+    'testPartsFortyNights' => 199, 'testPartsFaults' => 189, 'testPartsTaken' => 158, 'testPartsNotStopped' => 147,
+    'testPartsCover' => 142, 'testBackupPlaceLike1992' => 138, 'testPartsDoubt' => 136, 'testPartsCopy' => 135,
+    'testPartsYesKept' => 103, 'testBackupAsleep' => 100, 'testPartsKept' => 93, 'testBackupArrayStop' => 91,
+    'testPartsAccept' => 84, 'testPartsEmpty' => 70, 'testPartsCopyStays' => 67, 'testPartsSleep' => 65,
+    'testPartsVmOff' => 57, 'testJackRun' => 55, 'testMoverelliFill' => 54, 'testPartsNet' => 53, 'testGatherSync' => 51,
+    'testBackupNewLocal' => 41, 'testPartsRoot' => 40, 'testBackupInside' => 32, 'testBackupVmOrder' => 31,
+    'testPartsSetup' => 30, 'testFanboyGuardHungLock' => 30, 'testDockerGuard' => 28, 'testBackupLayoutRules' => 26, 'testDockerSilent' => 22,
+    'testBackupUnheldVms' => 22, 'testBackupPausedStopped' => 22, 'testAlwaysOnThroughStop' => 21,
+    'testBackupFoundAside' => 21, 'testNotifyCenter' => 19, 'testPartnerStart' => 18, 'testBackupKopiaItems' => 17,
+    'testAgentRestarted' => 16, 'testRestorePartner' => 15, 'testWatchman' => 15, 'testKopiaHang' => 14, 'testNotify' => 13,
+    'testRestoreArrayStopWhy' => 13, 'testFanboyProcesses' => 13, 'testBackupUnheld' => 12, 'testSetupStoppedKept' => 12,
+    'testFanboyHistoryCurves' => 11, 'testFanboyDriveMain' => 11, 'testWatchmanRoundWait' => 10, 'testAgentBackupHooks' => 10,
+    'testPartnerTicket' => 10, 'testNightRun' => 10, 'testJackLive' => 9, 'testMoverelliRun' => 9,
+    'testAlwaysOnSaveReachesControl' => 8, 'testJobStale' => 8, 'testSetupBom' => 7, 'testMoverelliStop' => 6,
+    'testMoverelliArrayStop' => 6, 'testHouseDockerSilent' => 6, 'testMoverelliCardFile' => 6, 'testNotifyLayout' => 6,
+    'testWatchmanSched' => 6, 'testFanboyR10Notify' => 6, 'testPartnerAddress' => 6, 'testBackupEpipe' => 6,
+    'testSetupGoneApp' => 6, 'testPartnerRelease' => 6, 'testPartnerDoor' => 5, 'testDockerBackLook' => 5,
+    'testPartnerPairing' => 5, 'testWatchmanKnown' => 5, 'testAlwaysOnReleaseSteps' => 5, 'testBackupRecoverNotes' => 5,
+    'testSetupDupKey' => 5, 'testRestoreGapsSwap' => 4, 'testParityWhy' => 4, 'testBackupBatchH' => 4,
+    'testSetupKopiaGone' => 4, 'testDoorbell' => 4, 'testFanboyAside' => 4, 'testNoWallWaits' => 4, 'testFanboyAlarms' => 4,
+    'testPartnerRepair' => 4
+];
+// The tests --jobs runs with nothing beside them (testsParallel()): each one, why
+const TESTS_ALONE = [];
 $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlansTolerant', 'testSnapPlanIdNeverReused', 'testSleepingPools', 'testSnapshotNames', 'testJack', 'testJackPlan', 'testJackNoPython', 'testJackRun', 'testJackNoWake', 'testJackStructure', 'testJackLive', 'testJackReserveSleep', 'testJackLiveGdb', 'testJackWatch', 'testGatherSync', 'testJackSizes', 'testJackShareDataset', 'testJackPool', 'testJackImport', 'testJackForeign', 'testOfficeCron', 'testCaretakerCronLook', 'testMenuName', 'testSetupListDiff', 'testNoScriptNames', 'testPhpVarNames', 'testDetailsKept', 'testSetupDiscard', 'testWhereArrayZfs', 'testEstimates', 'testBackupFirstUpload', 'testBackupRough', 'testNotify', 'testNotifyLayout', 'testNotifyCenter', 'testCaretakerAcks', 'testAckContent', 'testCaretakerAckDrift', 'testJackLetGo', 'testJackMover', 'testJackGatherCache', 'testJackRsync', 'testJackTidyDisks', 'testJackUpstream', 'testJackPersons', 'testJackNotInBudget', 'testJackProgress', 'testJackReadyShares',
                       'testLogsFlood',
                       'testWatchmanHandMore',
                       'testMoverelliFit', 'testMoverelliIni', 'testMoverelliIniTolerant', 'testMoverelliMoveBin', 'testMoverelliRun', 'testMoverelliGates', 'testMoverelliForeign', 'testMoverelliPage', 'testRefusedRowWords', 'testMoverelliImport', 'testNightPlan', 'testNightRun', 'testJackChaos', 'testNightOrder', 'testLetGoStartsNothing', 'testLetGoClears', 'testNightHerPool', 'testNightPicture', 'testMoverelliRunPicture', 'testNightJackCard', 'testNightJackInHerCard', 'testNightSteps', 'testNightReserve', 'testNightSnaps', 'testPoolJackOutside', 'testPoolNonZfs', 'testMoverelliSharesGone', 'testMoverelliTiles', 'testMoverelliSuggestJack', 'testMoverelliUnraid', 'testMoverelliUnraidProgress', 'testMoverelliStop', 'testMoverelliArrayStop', 'testMoverelliPowerCut', 'testMoverelliNothingMoved', 'testMoverelliCardLag', 'testMoverelliCardFile', 'testMoverelliLeftWhy', 'testMoverelliSyncMoved', 'testMoverelliTwins', 'testMoverelliNeverMoves', 'testMoverelliEta', 'testMoverelliPreferDisks', 'testMoverelliTidy', 'testMoverelliShareRoot', 'testMoverelliTrailingSpace', 'testMoverelliFuture', 'testMoverelliLeftCodesPage', 'testOfficeFmtSize', 'testMoverelliIdleRules', 'testMoverelliPageTruth', 'testMoverJackTruthRest', 'testGreetTruth', 'testMoverelliFill', 'testPoolLevel', 'testPoolBytes', 'testStreamerTab', 'testJackRemoveServer', 'testJackSaveReconnect', 'testJackConnectNoChange', 'testJackByWords', 'testStreamerBudget', 'testStreamerReset', 'testStreamerFix3', 'testDialogSeen', 'testStreamerShares', 'testJackYield',
-                      'testBackupPackages', 'testBackupFoundAside', 'testBackupKopiaItems', 'testBackupKopiaSplitTags', 'testBackupLayoutRules', 'testBackupPlaceArchives', 'testBackupBaseNamedRules', 'testBackupUnheld', 'testBackupUnheldVms', 'testBackupPlaceLike1992', 'testBackupKopiaWord', 'testBackupNewLocal', 'testBackupNewLocalOffice', 'testBackupPlace', 'testSetupUnfold', 'testSetupFilter', 'testSetupTiles', 'testSetupFirstPlace', 'testBackupPlaceOffer', 'testSetupAsleepKept', 'testSetupGoneApp', 'testSetupStoppedKept', 'testSetupNoDocker', 'testSetupBom', 'testSetupDupKey', 'testSetupUntrusted', 'testSetupKopiaGone', 'testSetupUsbOnly', 'testSetupDockerOffKeeps', 'testSetupOldUserScript', 'testSetupPoolGone', 'testBackupPresets', 'testBackupSkip', 'testBackupVmOrder', 'testBackupVmWarn', 'testBackupBtrfsBrake', 'testPartnerAtOnce', 'testBackupArrayStop', 'testBackupPruneOwn', 'testBackupKopiaAutostart', 'testBackupKopiaOrder', 'testTargetsIni', 'testTargetsKopiaCalls', 'testBackupTargets', 'testAdvisorTarget', 'testTargetDisk', 'testRestoreTargets', 'testRestoreTargetsFlows', 'testTargetFormat', 'testWatchmanTargetExpected', 'testAgentBackupHooks', 'testBackupRecoverNotes', 'testDataTrust', 'testBackupScheduledUnset', 'testBackupNotifyLang', 'testBackupNotifyItems', 'testNotifyPlain', 'testJackStreamerName', 'testRetentionPartner', 'testOfficeHome', 'testBackupEpipe', 'testBackupPartnerPhase', 'testBackupMountNames', 'testBackupInside', 'testBackupPartnerOffice', 'testBackupReview172', 'testBackupFlashNever', 'testBackupKopiaNever', 'testPartnerEnded', 'testBackupAnewChoice', 'testPartnerStaleName', 'testBackupAsleep', 'testBackupAsleepOffice', 'testIcons', 'testIconSquare', 'testRestore', 'testRestoreJobs', 'testRestoreRunCard', 'testJobStale', 'testJobSilentRuns', 'testNoWallWaits', 'testRestoreVmFit', 'testRestoreVmForeign', 'testRestoreStack', 'testSetupMakeDataset', 'testSetupMakeFolder', 'testRestoreShares', 'testRestoreSnapsHold', 'testRestoreSubvolGap', 'testRestoreTwoParts', 'testRestorePaths', 'testRestoreBrowse', 'testRestoreNextcloud', 'testRestoreFindings', 'testRestoreDatabases', 'testRestoreDbStopped', 'testRestoreNames', 'testRestoreInUse', 'testRestoreSettled', 'testRestoreUnfinished', 'testRestoreAcls', 'testRestoreArrayStopWhy', 'testRestoreMeasuring', 'testRestorePutbackDb', 'testRestoreConfigNoTemplate', 'testRestoreDrill', 'testDrillSqliteAppIndex', 'testDrillShareFile', 'testDrillImageData', 'testSnapRead', 'testDrillSnapRead', 'testRenameFree', 'testRestorePartner', 'testRestoreMoveGuide', 'testPartnerTicket', 'testPartnerDoorDocs', 'testPartnerRepair', 'testPartnerStart', 'testWatchmanTicket', 'testPartnerSendBack', 'testWatchmanPartner', 'testWatchmanNet', 'testWatchmanNetIpsFamilies', 'testWatchmanNetMikrotik', 'testSnapshotPartner', 'testSnapshotBusy', 'testVmOrphans', 'testCleanupPartner', 'testLogsPartner', 'testAdvisor', 'testAdvisorDockerOff', 'testAdvisorInstall', 'testAdvisorOldTemplate', 'testAdvisorRecord', 'testAdvisorObjectLock', 'testAdvisorPartnerGuide', 'testLogsTour', 'testTruthLogsWatch', 'testLogsRules', 'testLogsPlugins', 'testLogsMine', 'testLogsFilters', 'testLogsFiltersPage', 'testWatchWakesPage', 'testWatchmanWakes', 'testWatchmanWakeExpected', 'testWatchmanWakeTrail', 'testMetrics', 'testWatchmanCats', 'testWatchmanTiles', 'testWatchmanScope', 'testWatchmanGreet', 'testWatchmanRules', 'testWatchmanKnown', 'testWatchmanSettings', 'testWatchmanRules6a', 'testWatchmanRules6b', 'testWatchmanRules6c', 'testWatchmanRules6d', 'testWatchmanRules6e', 'testWatchmanRules6f', 'testWatchmanRules6g', 'testWatchmanFrom195', 'testWatchmanRelearn', 'testWatchmanStandRender', 'testWatchmanPageBars', 'testWatchmanRulesNew', 'testWatchmanJournal', 'testWatchmanBookMore', 'testWatchmanVuln', 'testWatchmanVulnRanges', 'testWatchmanVulnPhp', 'testWatchmanVulnNvd', 'testWatchmanVulnBackoff', 'testWatchmanVulnRouters', 'testWatchmanVulnSoftware', 'testWatchmanVulnHonest', 'testWatchmanVulnLetters', 'testWatchmanVulnLook', 'testWatchmanVulnHome', 'testWatchmanVulnAdvisories', 'testWatchmanVulnAdvisoryLines', 'testWatchmanVulnPacing', 'testWatchmanVulnCredits', 'testWatchmanHot', 'testLogsigns', 'testWatchmanSigns', 'testWatchmanHw', 'testWatchmanCpuFaults', 'testWatchmanWear', 'testWatchmanHwBookMore', 'testWatchman', 'testWatchmanGone', 'testWatchmanSerious', 'testWatchmanTeamLeadOne', 'testWatchmanSeriousUndo', 'testWatchmanAtUserScript', 'testWatchmanSched', 'testWatchmanOffice', 'testWatchmanOwnCron', 'testWatchmanFlow', 'testWatchmanFlowPull', 'testWatchmanFlowGone', 'testWatchmanFlowFiles', 'testWatchmanPosture', 'testWatchmanPrivilegedStopped', 'testWatchmanSnaps', 'testWatchmanHost', 'testWatchmanStartFiles', 'testWatchmanGateway', 'testWatchmanNight', 'testWatchmanBoot', 'testNightUi', 'testJobGuard', 'testComposeBuilds', 'testUnraidPath', 'testExclusive', 'testWatchmanGoLines', 'testWatchmanFlowSources', 'testWatchmanNetMikrotikBook', 'testAdvisorMikrotikGuide', 'testDashboardJobs', 'testBackupKopiaOrphans', 'testBackupOldSourcesPage', 'testKopiaEmptied', 'testKopiaEmptiedCache', 'testBackupFutureFiles', 'testKopiaLockGuard', 'testBackup74Polish', 'testBackupAppShare', 'testSetupLeftUnsaved', 'testTipNeverKept', 'testSilentControlsMore', 'testBackupAsleepNoMust', 'testSetupUnknownKey', 'testBackupVolumeCache', 'testBackupGonePackage', 'testBackupMovedPackage', 'testSetupApplyHonest', 'testSetupViaShare', 'testSetupTravelPicture', 'testBackupTruthProtection', 'testTargetLevels', 'testBackupProtectionRows', 'testBackupTruthShares', 'testBackupResults', 'testRestoreTruthChips', 'testSetupOwnDatasetApply', 'testBackupNcOpen', 'testBackupPausedStopped', 'testSetupSearch', 'testBackupPlaceVerdict', 'testWatchmanFlowGuess', 'testWatchmanGuessMore', 'testBackupLastRunEnded', 'testOffsiteReach', 'testDockerSilent', 'testKopiaHang', 'testKopiaWatch', 'testWatchmanHold', 'testBackupBatchH', 'testBackupRetention',
+                      'testBackupPackages', 'testBackupFoundAside', 'testBackupKopiaItems', 'testBackupKopiaSplitTags', 'testBackupLayoutRules', 'testBackupPlaceArchives', 'testBackupBaseNamedRules', 'testBackupUnheld', 'testBackupUnheldVms', 'testBackupPlaceLike1992', 'testBackupKopiaWord', 'testBackupNewLocal', 'testBackupNewLocalOffice', 'testBackupPlace', 'testSetupUnfold', 'testSetupFilter', 'testSetupTiles', 'testSetupFirstPlace', 'testBackupPlaceOffer', 'testSetupAsleepKept', 'testSetupGoneApp', 'testSetupStoppedKept', 'testSetupNoDocker', 'testSetupBom', 'testSetupDupKey', 'testSetupUntrusted', 'testSetupKopiaGone', 'testSetupUsbOnly', 'testSetupDockerOffKeeps', 'testSetupOldUserScript', 'testSetupPoolGone', 'testBackupPresets', 'testBackupSkip', 'testBackupVmOrder', 'testBackupVmWarn', 'testBackupBtrfsBrake', 'testPartnerAtOnce', 'testBackupArrayStop', 'testBackupPruneOwn', 'testBackupKopiaAutostart', 'testBackupKopiaOrder', 'testTargetsIni', 'testTargetsKopiaCalls', 'testBackupTargets', 'testAdvisorTarget', 'testTargetDisk', 'testRestoreTargets', 'testRestoreTargetsFlows', 'testTargetFormat', 'testWatchmanTargetExpected', 'testAgentBackupHooks', 'testBackupRecoverNotes', 'testDataTrust', 'testBackupScheduledUnset', 'testBackupNotifyLang', 'testBackupNotifyItems', 'testNotifyPlain', 'testJackStreamerName', 'testRetentionPartner', 'testOfficeHome', 'testBackupEpipe', 'testBackupPartnerPhase', 'testBackupMountNames', 'testBackupInside', 'testBackupPartnerOffice', 'testBackupReview172', 'testBackupFlashNever', 'testBackupKopiaNever', 'testPartnerEnded', 'testBackupAnewChoice', 'testPartnerStaleName', 'testBackupAsleep', 'testBackupAsleepOffice', 'testIcons', 'testIconSquare', 'testRestore', 'testRestoreJobs', 'testRestoreRunCard', 'testJobStale', 'testJobSilentRuns', 'testNoWallWaits', 'testRestoreVmFit', 'testRestoreVmForeign', 'testRestoreStack', 'testSetupMakeDataset', 'testSetupMakeFolder', 'testRestoreShares', 'testRestoreSnapsHold', 'testRestoreSubvolGap', 'testRestoreTwoParts', 'testRestorePaths', 'testRestoreBrowse', 'testRestoreNextcloud', 'testRestoreFindings', 'testRestoreDatabases', 'testRestoreDbStopped', 'testRestoreNames', 'testRestoreInUse', 'testRestoreSettled', 'testRestoreUnfinished', 'testRestoreAcls', 'testRestoreArrayStopWhy', 'testRestoreMeasuring', 'testRestorePutbackDb', 'testRestoreConfigNoTemplate', 'testRestoreDrill', 'testDrillSqliteAppIndex', 'testDrillShareFile', 'testDrillImageData', 'testSnapRead', 'testDrillSnapRead', 'testRenameFree', 'testRestorePartner', 'testRestoreMoveGuide', 'testNewServerOffsite', 'testNewServerCommands', 'testNewServerPage', 'testNewServerFirstLook', 'testNewServerWords', 'testNewServerDataFirst', 'testNewServerConsultant', 'testNewServerWays', 'testNewServerSetup', 'testNewServerKopiaPath', 'testNewServerAfterRun', 'testNewServerNext', 'testNewServerSurelyBack', 'testNewServerTried', 'testPartnerTicket', 'testPartnerDoorDocs', 'testPartnerRepair', 'testPartnerStart', 'testWatchmanTicket', 'testPartnerSendBack', 'testWatchmanPartner', 'testWatchmanNet', 'testWatchmanNetIpsFamilies', 'testWatchmanNetMikrotik', 'testSnapshotPartner', 'testSnapshotBusy', 'testSnapshotLanes', 'testSnapshotBulkJob', 'testWatchmanSnapIntent', 'testSnapshotCover', 'testSnapshotCoverPromise', 'testSnapshotCoverKept', 'testSnapshotCoverLook', 'testSnapshotCoverScan', 'testSnapshotCoverDash', 'testSnapshotCoverPage', 'testVmOrphans', 'testCleanupPartner', 'testLogsPartner', 'testAdvisor', 'testAdvisorDockerOff', 'testAdvisorInstall', 'testAdvisorOldTemplate', 'testAdvisorRecord', 'testAdvisorObjectLock', 'testAdvisorPartnerGuide', 'testLogsTour', 'testTruthLogsWatch', 'testLogsRules', 'testLogsPlugins', 'testLogsMine', 'testLogsFilters', 'testLogsFiltersPage', 'testWatchWakesPage', 'testWatchmanWakes', 'testWatchmanWakeExpected', 'testWatchmanWakeTrail', 'testMetrics', 'testWatchmanCats', 'testWatchmanTiles', 'testWatchmanScope', 'testWatchmanGreet', 'testWatchmanRules', 'testWatchmanKnown', 'testWatchmanSettings', 'testWatchmanRules6a', 'testWatchmanRules6b', 'testWatchmanRules6c', 'testWatchmanRules6d', 'testWatchmanRules6e', 'testWatchmanRules6f', 'testWatchmanRules6g', 'testWatchmanFrom195', 'testWatchmanRelearn', 'testWatchmanStandRender', 'testWatchmanPageBars', 'testWatchmanRulesNew', 'testWatchmanJournal', 'testWatchmanBookMore', 'testWatchmanVuln', 'testWatchmanVulnRanges', 'testWatchmanVulnPhp', 'testWatchmanVulnNvd', 'testWatchmanVulnBackoff', 'testWatchmanVulnRouters', 'testWatchmanVulnSoftware', 'testWatchmanVulnHonest', 'testWatchmanVulnLetters', 'testWatchmanVulnLook', 'testWatchmanVulnHome', 'testWatchmanVulnAdvisories', 'testWatchmanVulnAdvisoryLines', 'testWatchmanVulnPacing', 'testWatchmanVulnCredits', 'testWatchmanHot', 'testLogsigns', 'testWatchmanSigns', 'testWatchmanHw', 'testWatchmanCpuFaults', 'testWatchmanWear', 'testWatchmanHwBookMore', 'testWatchman', 'testWatchmanGone', 'testWatchmanSerious', 'testWatchmanTeamLeadOne', 'testWatchmanSeriousUndo', 'testWatchmanAtUserScript', 'testWatchmanSched', 'testWatchmanOffice', 'testWatchmanOwnCron', 'testWatchmanFlow', 'testWatchmanFlowPull', 'testWatchmanFlowGone', 'testWatchmanFlowFiles', 'testWatchmanPosture', 'testWatchmanPrivilegedStopped', 'testWatchmanSnaps', 'testWatchmanHost', 'testWatchmanStartFiles', 'testWatchmanGateway', 'testWatchmanNight', 'testWatchmanBoot', 'testNightUi', 'testJobGuard', 'testComposeBuilds', 'testUnraidPath', 'testExclusive', 'testWatchmanGoLines', 'testWatchmanFlowSources', 'testWatchmanNetMikrotikBook', 'testAdvisorMikrotikGuide', 'testDashboardJobs', 'testBackupKopiaOrphans', 'testBackupOldSourcesPage', 'testKopiaEmptied', 'testKopiaEmptiedCache', 'testBackupFutureFiles', 'testKopiaLockGuard', 'testBackup74Polish', 'testBackupAppShare', 'testSetupLeftUnsaved', 'testTipNeverKept', 'testSilentControlsMore', 'testBackupAsleepNoMust', 'testSetupUnknownKey', 'testBackupVolumeCache', 'testBackupGonePackage', 'testBackupMovedPackage', 'testSetupApplyHonest', 'testSetupViaShare', 'testSetupTravelPicture', 'testBackupTruthProtection', 'testTargetLevels', 'testBackupProtectionRows', 'testBackupTruthShares', 'testBackupResults', 'testRestoreTruthChips', 'testSetupOwnDatasetApply', 'testBackupNcOpen', 'testBackupPausedStopped', 'testSetupSearch', 'testBackupPlaceVerdict', 'testWatchmanFlowGuess', 'testWatchmanGuessMore', 'testBackupLastRunEnded', 'testOffsiteReach', 'testDockerSilent', 'testKopiaHang', 'testKopiaWatch', 'testWatchmanHold', 'testBackupBatchH', 'testBackupRetention',
                       'testWhereAfterWatchman', 'testWhereVmStop', 'testWhereVmMigratable', 'testWhereTunables', 'testBackupSparse', 'testWhereTakeOver', 'testWhereDesk', 'testWhereProtectionTruth', 'testWhereCronTruth', 'testWhereMoverAdvice', 'testSpace', 'testWhereMap', 'testCleanupSizesUnknown', 'testArrayStoppedDataDir', 'testWhereBuilding', 'testCleanupTick', 'testCleanupJobCap', 'testCleanupJobSameResult', 'testStaffMerged', 'testStaffOrder', 'testHireWith', 'testHireNeeds', 'testMovedDesk', 'testMigrateJackId', 'testMigrateMediaCache', 'testMigrateWakes', 'testSupporter', 'testLeftovers', 'testOfficeLanguage', 'testThemeSwitch', 'testSizeSwitch', 'testApiLook', 'testLookPage', 'testLookOldRun', 'testUpdateNotice', 'testReportDialog', 'testSearchPlaces', 'testSearchItems', 'testSearchGuides', 'testApiGzip', 'testFlashDownload', 'testWatchmanApiDoor', 'testCaretakerApi', 'testCaretakerNetworks', 'testSetupMessages', 'testDriftCodes', 'testIconStacks', 'testPartnerPairing', 'testPartnerUsonetSimple', 'testPartnerAddress', 'testPartnerWatch', 'testPartnerGone', 'testPartnerRelease', 'testPartnerUnits', 'testPartnerTolerant', 'testMigrate', 'testBackupReplan', 'testBackupPairsReplan', 'testUnraidTested', 'testCronBack', 'testPlgGuard', 'testCleanEnv', 'testPlgInstall', 'testWatchmanRoundWait', 'testPlgRemove', 'testRemoveLeftovers', 'testLeftoversJackCopy', 'testLeftoversLetGo', 'testRemoveHidden', 'testStoreroomsLetGo', 'testAsidesLetGo', 'testRestoreAsidesLetGo', 'testAsidesRetry', 'testRestoreAsidesLetGoUnfinished', 'testRestoreAsidesLetGoBackups', 'testRestoreAsidesLetGoOlder', 'testAsidesRetryEnds', 'testWatchmanLetGoAsides', 'testRestoreAsidesPutbackWaits', 'testRestoreAsidesLetGoRecord', 'testRestoreAsidesLetGoClick', 'testWatchmanLetGoBusy', 'testRestoreAsidesLetGoKeepUnfinished', 'testWatchmanLetGoExclusive', 'testAsidesRetryNotFound', 'testMoverelliJackGone', 'testWatchmanLetGoRecords', 'testLetGoData', 'testDataKnown', 'testBackupLetGo', 'testBackupAbortAsked', 'testJackSetupFresh', 'testApiGetOffline', 'testSupporterList', 'testReportDialogImages', 'testReportDialogDiagnostics', 'testReportDialogOwnWords', 'testReportDialogDesk',
                       'testRestoreReviewPaths', 'testRestoreSharesTick', 'testBackupSharesTick', 'testBackupRunEnded', 'testRestoreGapsPage', 'testRestoreGapsAgent', 'testRestoreGapsSwap', 'testRestoreShareUnlisted', 'testRestoreGapsLibvirt', 'testRestoreReviewJob', 'testRestoreReviewForeign', 'testRestoreReviewPeek',
                       'testFlockShfs', 'testBackupOneMinute', 'testStrictSettings', 'testRestoreClientEcho', 'testWatchBookView', 'testWatchFilter', 'testWatchBookNoteSome', 'testWatchmanAtPlugin', 'testWatchmanAtLeft', 'testWatchmanBootNoise', 'testWatchmanAtOnce', 'testWatchmanAtTold', 'testWatchmanAtWhat', 'testParityWhy', 'testCleanupVolumes', 'testHiddenStoreroom', 'testFilterWords', 'testFilterBar', 'testOfficeJobScheduleNext', 'testBackupTiles', 'testBackupPartnerEta', 'testJackLastRunDuringRun', 'testJackListLost', 'testJackPoolTileBudget', 'testJackThemes', 'testSnapPoolSplit', 'testTruthRestPages', 'testSnapArrayDisks', 'testTilesMediaPages', 'testCleanupInUseLocked', 'testCleanupOrphanDatasets', 'testPlaceReadersNoSettings', 'testPlaceNewServer', 'testCleanupSnapOnly', 'testCleanupSnapKept', 'testCleanupDrillCopies', 'testStaleShares', 'testSkipPlaces', 'testCleanupSkipGreeting', 'testCleanupTiles', 'testRestoreTiles', 'testTilesConvention', 'testSections', 'testLights', 'testDeskPages', 'testScheduleTile', 'testTourSchedules', 'testUsoNetPin', 'testUsoNetRule', 'testUsoNetStatus', 'testFanboyLook'],
@@ -86641,10 +87040,10 @@ $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlan
           'strings' => ['testStrings', 'testUnraidWords', 'testNoNightWords', 'testNothingDeadly'],
           'fanboy' => ['testFanboyPublic', 'testFanboyMetrics', 'testCaretakerNewcomers', 'testFanboyNoWrite', 'testFanboyDetect', 'testFanboySituations', 'testFanboyIdentity', 'testFanboyReport', 'testFanboyHints', 'testFanboyPage',
                        'testFanboyWrite', 'testFanboyControl', 'testFanboyReadCadence', 'testFanboyAlarms', 'testFanboyForeignConfirm', 'testFanboyChipMissing', 'testFanboyBoards', 'testFanboySteps', 'testFanboyZones',
-                       'testFanboyProcesses', 'testFanboyDrivers', 'testFanboyStopScripts', 'testFanboyState',
+                       'testFanboyProcesses', 'testFanboyGuardHungLock', 'testFanboyDrivers', 'testFanboyStopScripts', 'testFanboyState',
                        'testFanboyBack', 'testFanboyGuardCron', 'testFanboyWaz', 'testFanboyHistoryPart', 'testFanboyMeasureProgress', 'testFanboyFanLook', 'testFanboyDesk', 'testFanboyUx', 'testFanboyOverview', 'testFanboyHistoryLeads', 'testFanboyHistoryCurves', 'testFanboyDeskWords', 'testFanboyHistoryThin', 'testFanboyAvatar', 'testFanboyCount', 'testFanboyHottestKinds', 'testFanboyRound3Words', 'testFanboyStandsKick', 'testFanboyNvmeWarm', 'testFanboyProposeKinds', 'testFanboyReact', 'testFanboyTemps', 'testFanboyCpuOwn', 'testFanboyPresetsMirror', 'testFanboyR5Subjects', 'testFanboyR5GuardZone', 'testFanboyR5TrimHeld', 'testFanboyR5Names', 'testFanboyR5ChipGone', 'testFanboyR5Moved', 'testFanboyR5NoDriftAtFull', 'testFanboyR5Obeys', 'testFanboyR5GiveBackSafe', 'testFanboyR5Sane', 'testFanboyR5Refused', 'testFanboyR5Detect', 'testFanboyR5DisksAsleep', 'testFanboyR5TwoChips', 'testFanboyR6WatchLearn', 'testFanboyR6WatchRules', 'testFanboyR6WarmNow', 'testFanboyR6ShowStep', 'testFanboyR6ShowRefused', 'testFanboyR6ShowControl', 'testFanboyR6OldDisks', 'testFanboyR7FullOnObeys', 'testFanboyR7ControlFullOn', 'testFanboyR7Fixed', 'testFanboyR7NotAController', 'testFanboyR7CardsKeepSize', 'testFanboyR7TestLongEnough', 'testFanboyR8IgnoredLate', 'testFanboyR8FullLongEnough', 'testFanboyR8Quiet', 'testFanboyR8QuietGuards', 'testFanboyR8QuietSafety', 'testFanboyR8FoundNext', 'testFanboyR8Assign', 'testFanboyR9Kick', 'testFanboyR9Safety', 'testFanboyR9Now', 'testFanboyR9CpuOwn', 'testFanboyR10Notify', 'testFanboyR11Heard', 'testFanboyR11StopVerdict', 'testFanboyR11StaleNext', 'testFanboyR11ProgressNext', 'testFanboyR12Standstill', 'testFanboyR12Warm', 'testFanboyR12Control', 'testFanboyR12CpuRole', 'testFanboyR12CpuMeasure', 'testFanboyR12CpuControl', 'testFanboyR12CpuGone', 'testFanboyR12FixSpikes', 'testFanboyR12FixControl', 'testFanboyR12FixConfirm', 'testFanboyNetDrift', 'testFanboyProposeSaves', 'testFanboyZonesWords', 'testFanboyFourPoints', 'testFanboyLookKeeps', 'testFanboyKickStartSecs', 'testFanboyReloadDrift', 'testFanboyNet', 'testFanboyNetTakeOver', 'testFanboyDriveMain', 'testFanboyAside', 'testFanboyAsideControl', 'testFanboyR12Curve', 'testFanboyR12CurveEffective', 'testFanboyR12AutoSeen', 'testFanboyR12Look', 'testFanboyR13Compat', 'testFanboyR13Curves', 'testFanboyR13Refused', 'testFanboyR13Devs', 'testFanboyR13DevsControl', 'testFanboyR14Plan', 'testFanboyR14Look', 'testFanboySetupFanPlan', 'testFanboyDashHours', 'testFanboyTimes', 'testFanboySsdSleeps', 'testFanboyCpuFloorCurve',
                        'testFanboyDashTile', 'testFanboyDashSource', 'testFanboyDashSetting', 'testFanboyDashHistory', 'testFanboyDashFans', 'testFanboyDashCards', 'testFanboyDashAsleep', 'testFanboyDashSplitter', 'testFanboyDashDefault', 'testFanboyDashCpuRest', 'testFanboyZoneSources', 'testFanboyCpuOwnWheel', 'testFanboySetupWaits', 'testFanboySetupPlaces', 'testFanboyArtClipped', 'testFanboySetupFlow', 'testFanboyEmptyOutput', 'testFanboyZonesDraft', 'testFanboyWarmOverride', 'testFanboyStartWait', 'testFanboyKindGoal',
-                       'testFanboyLookReverse', 'testFanboyLookDash', 'testFanboyLookKeys', 'testFanboyLookGap', 'testFanboyLookTipAir', 'testFanboyZoneStacks', 'testFanboyChipTable', 'testFanboyChipRead', 'testFanboyChipState', 'testFanboyChipReport', 'testFanboyChipRisk', 'testFanboyNoFanChip', 'testFanboyTempsMissing', 'testFanboyDoctor', 'testFanboyUsbStick', 'testFanboyCurveFloorKinds', 'testFanboyCurvePush'],
+                       'testFanboyLookReverse', 'testFanboyLookDash', 'testFanboyLookKeys', 'testFanboyLookGap', 'testFanboyLookTipAir', 'testFanboyZoneStacks', 'testFanboyChipTable', 'testFanboyChipRead', 'testFanboyChipState', 'testFanboyChipReport', 'testFanboyChipRisk', 'testFanboyNoFanChip', 'testFanboyTempsMissing', 'testFanboyDoctor', 'testFanboyUsbStick', 'testFanboyCurveFloorKinds', 'testFanboyCurvePush', 'testFanboyRunonControl', 'testFanboyRunonCpu', 'testFanboyRunonOwnLevel', 'testFanboyRunonSaved', 'testFanboyRunonPage', 'testFanboyUsbDisk'],
           'alwayson' => ['testAlwaysOnStopWhy', 'testAlwaysOnBackCheck', 'testAlwaysOnMissedRuns', 'testAlwaysOnHoldBarred', 'testAlwaysOnHoldJudge', 'testAlwaysOnHoldLook', 'testAlwaysOnMirror', 'testAlwaysOnAgentKeeps', 'testAlwaysOnRamJob', 'testAlwaysOnControlRam', 'testAlwaysOnControlProc', 'testAlwaysOnSaveReachesControl', 'testAlwaysOnLaunch', 'testAlwaysOnReleaseSteps', 'testAlwaysOnNight', 'testAlwaysOnHandBack', 'testAlwaysOnUnknown', 'testAlwaysOnThroughStop', 'testAlwaysOnBoot', 'testAlwaysOnStoppedView'],
           'usbfiles' => ['testLeftRun', 'testUsbFilesIni', 'testUsbFilesMounts', 'testUsbFilesMarker', 'testUsbFilesSeam', 'testUsbFilesStalled', 'testUsbFilesOffice', 'testUsbFilesRun', 'testUsbFilesLook', 'testUsbFilesFormat'],
           'usbwrite' => ['testUsbWriteJudge', 'testUsbWriteNights', 'testUsbWriteCuts', 'testUsbWriteCutDeletes', 'testUsbWriteRefused', 'testUsbWriteFull', 'testUsbWriteReserve', 'testUsbWriteStops', 'testUsbWriteMissed', 'testUsbWriteLoss', 'testUsbWriteGuards', 'testUsbWriteHoles', 'testUsbWriteRules', 'testUsbWriteTimes', 'testUsbWriteForget',
@@ -86658,13 +87057,27 @@ $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlan
 // --only a,b (or --only=a,b): of those, only the tests whose name holds one of the words (any case: «letgo» → testJackLetGo…);
 // a word that matches none: said, exit 2, nothing run — never a green run of zero tests. --list: the names it would run, one
 // per line, and nothing run. Each test's wall time: the 15 slowest before the sum, all of them in tests/.timing.json.
+// --jobs N (or --jobs=N): the tests in N worker processes side by side (see testsParallel()) — default: as many as the server
+// has CPUs; --jobs 1: all in this one process, test after test. Either way the same tests, the same checks and one sum.
 $only = [];
 $words = null;
 $listOnly = false;
+$jobs = null;
+$workerDir = null;
 for ($i = 1; $i < count($argv); $i++) {
     $a = (string) $argv[$i];
     if ($a === '--list') {
         $listOnly = true;
+    } elseif ($a === '--worker') {         // testsParallel()'s own call: tests from its queue, never named by hand
+        $workerDir = (string) ($argv[++$i] ?? '');
+    } elseif ($a === '--jobs' || str_starts_with($a, '--jobs=')) {
+        $j = $a === '--jobs' ? (string) ($argv[++$i] ?? '') : substr($a, 7);
+        if (!preg_match('/^[1-9][0-9]{0,2}$/D', $j)) {
+            fwrite(STDERR, "--jobs needs a number of processes, e.g. --jobs 4 (--jobs 1: one process, test after test)\n");
+            exec('rm -rf ' . escapeshellarg(TESTS_RUN_DIR));
+            exit(2);
+        }
+        $jobs = (int) $j;
     } elseif ($a === '--only' || str_starts_with($a, '--only=')) {
         $w = $a === '--only' ? (string) ($argv[++$i] ?? '') : substr($a, 7);
         $w = array_values(array_filter(array_map(fn ($x) => strtolower(trim($x)), explode(',', $w)), fn ($x) => $x !== ''));
@@ -86720,7 +87133,9 @@ if ($listOnly) {
 }
 /**
  * Each test's wall time into tests/.timing.json (ignored by git): merged under a lock with what is there, so runs side by
- * side (parts in several processes, a child run of testRunnerNames) each add theirs — per test the newest measurement.
+ * side (parts in several processes, a child run of testRunnerNames) each add theirs — per test the newest measurement, with
+ * its checks passed and failed (two runs compared test by test: `--jobs 1` against `--jobs N`) and, of --jobs, its worker
+ * (pid) and the how-manyth test there it was (what ran before it in the same process: a test red only side by side).
  *
  * @param array<string, float> $times
  */
@@ -86739,7 +87154,9 @@ function testsTimingSave(array $times): void
     $all = is_array($old) && is_array($old['tests'] ?? null) ? $old['tests'] : [];
     $at = date('c');
     foreach ($times as $t => $s) {
-        $all[$t] = ['seconds' => round($s, 3), 'at' => $at, 'pid' => getmypid()];
+        $all[$t] = ['seconds' => round($s, 3), 'at' => $at, 'pid' => getmypid()]
+            + (isset($GLOBALS['testsChecks'][$t]) ? ['passed' => $GLOBALS['testsChecks'][$t][0], 'failed' => $GLOBALS['testsChecks'][$t][1]] : [])
+            + (isset($GLOBALS['testsWhere'][$t]) ? ['worker' => $GLOBALS['testsWhere'][$t][0], 'nth' => $GLOBALS['testsWhere'][$t][1]] : []);
     }
     uasort($all, fn ($a, $b) => ($b['seconds'] ?? 0) <=> ($a['seconds'] ?? 0));
     ftruncate($h, 0);
@@ -86752,16 +87169,23 @@ function testsTimingSave(array $times): void
 $GLOBALS['testsTimes'] = [];
 $GLOBALS['testsStarted'] = hrtime(true);
 // A test that throws is red and the run goes on; a run that ends anyway (a fatal error, an exit()) says where and what it
-// had — Unraid's PHP shows no errors (display_errors=0, they go to /var/log/phplog), so before it ended in silence
+// had — Unraid's PHP shows no errors (display_errors=0, they go to /var/log/phplog), so before it ended in silence. A worker
+// of --jobs hands what it had of that test, the reason added, to testsParallel(), which counts it and goes on without it
 register_shutdown_function(function (): void {
     if (isset($GLOBALS['testsDone'])) {
         return;
     }
     $e = error_get_last();
     $e = $e && in_array($e['type'], [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR, E_USER_ERROR, E_RECOVERABLE_ERROR], true) ? $e : null;
-    fwrite(STDERR, 'The run ended early, in ' . ($GLOBALS['testsNow'] ?? '(no test yet)')
-        . ($e ? ": {$e['message']} ({$e['file']}:{$e['line']})" : ' (an exit() or a signal)') . "\n");
+    $why = 'The run ended early, in ' . ($GLOBALS['testsNow'] ?? '(no test yet)') . ($e ? ": {$e['message']} ({$e['file']}:{$e['line']})" : ' (an exit() or a signal)');
+    fwrite(STDERR, "$why\n");
     testsTmpGone();
+    if (isset($GLOBALS['testsWorker'])) {
+        if (isset($GLOBALS['testsStart'], $GLOBALS['testsNow'], $GLOBALS['testsWorker']['before'])) {
+            testsWorkerSay(testsWorkerDone($GLOBALS['testsNow'], $GLOBALS['testsWorker']['before'], [$why]));
+        }
+        return;
+    }
     foreach ($GLOBALS['results']['fail'] as $f) {
         fwrite(STDERR, "FAIL  $f\n");
     }
@@ -86771,10 +87195,14 @@ register_shutdown_function(function (): void {
     }
     testsTimingSave($GLOBALS['testsTimes'] ?? []);
 });
-foreach ($chosen as $t) {
+
+/** One test, as every run runs it (one process or a worker of --jobs): red when it throws, its temp folders gone after it */
+function testsRunOne(string $t): void
+{
     $GLOBALS['testsNow'] = $t;
     $GLOBALS['testsStart'] = hrtime(true);
     $notifyBin = getenv('OFFICE_NOTIFY_BIN');       // a test's stand-in notify (Ms. Moverelli's fixture's) ends with it
+    [$pass, $fail] = [$GLOBALS['results']['pass'], count($GLOBALS['results']['fail'])];
     try {
         $t();
     } catch (Throwable $e) {
@@ -86783,22 +87211,225 @@ foreach ($chosen as $t) {
         testsTmpGone();         // its temp folders, whatever happened
     }
     $GLOBALS['testsTimes'][$t] = (hrtime(true) - $GLOBALS['testsStart']) / 1e9;
+    $GLOBALS['testsChecks'][$t] = [$GLOBALS['results']['pass'] - $pass, count($GLOBALS['results']['fail']) - $fail];
     foreach (array_diff(testsTmpLeft(), array_keys($GLOBALS['testsTmpLeft'] ?? [])) as $dir) {
         $GLOBALS['testsTmpLeft'][$dir] = $t;         // made around hardeningTmp(), or not removable: said at the end
     }
     putenv($notifyBin === false ? 'OFFICE_NOTIFY_BIN' : "OFFICE_NOTIFY_BIN=$notifyBin");
 }
+
+/** The CPUs of this server (nproc), at least 1: --jobs without a number */
+function testsCpus(): int
+{
+    $n = (int) trim((string) @shell_exec('nproc 2>/dev/null'));
+    return max(1, $n ?: count(preg_grep('/^processor\s*:/', @file('/proc/cpuinfo') ?: [])));
+}
+
+/**
+ * What each test took last time, to start the long ones first: tests/.timing.json where there is one, else (a fresh copy:
+ * release.sh's) TESTS_SLOW — a test known to neither counts as quick
+ *
+ * @return array<string, float>
+ */
+function testsTimingHint(): array
+{
+    $hint = array_map('floatval', TESTS_SLOW);
+    $j = json_decode((string) @file_get_contents(__DIR__ . '/.timing.json'), true);
+    foreach (is_array($j['tests'] ?? null) ? $j['tests'] : [] as $t => $v) {
+        if (is_array($v) && is_numeric($v['seconds'] ?? null)) {
+            $hint[$t] = (float) $v['seconds'];
+        }
+    }
+    return $hint;
+}
+
+/** A worker's line for testsParallel(): {"start": test} before a test, testsWorkerDone()'s after it */
+function testsWorkerSay(array $line): void
+{
+    file_put_contents($GLOBALS['testsWorker']['out'], json_encode($line, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) . "\n",
+        FILE_APPEND | LOCK_EX);
+}
+
+/**
+ * What one test gave in this worker (its checks passed, its failures and skips, its time, its temp folders left)
+ *
+ * @param array{pass: int, fail: int, skip: array<string, string>, left: list<string>} $before the results before it
+ * @param list<string> $more failures to add (a run that ended in it)
+ * @return array<string, mixed>
+ */
+function testsWorkerDone(string $t, array $before, array $more = []): array
+{
+    $r = $GLOBALS['results'];
+    return ['t' => $t, 'pass' => $r['pass'] - $before['pass'], 'fail' => array_merge(array_slice($r['fail'], $before['fail']), $more),
+            'skip' => array_diff_key($r['skip'], $before['skip']), 's' => $GLOBALS['testsTimes'][$t] ?? (hrtime(true) - $GLOBALS['testsStart']) / 1e9,
+            'w' => getmypid(), 'n' => $GLOBALS['testsWorker']['n'] ?? 0,
+            'left' => array_values(array_diff(array_keys($GLOBALS['testsTmpLeft'] ?? []), $before['left']))];
+}
+
+/** The next test of testsParallel()'s queue (null: none left) — one at a time for all its workers, under a lock */
+function testsWorkerNext(string $dir, array $order): ?string
+{
+    $h = fopen("$dir/next", 'c+');
+    if ($h === false || !flock($h, LOCK_EX)) {
+        return null;
+    }
+    $i = (int) stream_get_contents($h);
+    if ($i < count($order)) {
+        ftruncate($h, 0);
+        rewind($h);
+        fwrite($h, (string) ($i + 1));
+        fflush($h);
+    }
+    flock($h, LOCK_UN);
+    fclose($h);
+    return isset($order[$i]) ? (string) $order[$i] : null;
+}
+
+/**
+ * A worker of --jobs (`run.php --worker <folder>`, started by testsParallel() only): takes the next test from the queue,
+ * runs it as one process would (testsRunOne()) and writes what it gave into its own file there, until the queue is empty
+ * — or its runner is gone (then it stops after the test it is in)
+ */
+function testsWorker(string $dir): void
+{
+    $order = json_decode((string) @file_get_contents("$dir/order.json"), true);
+    if (!is_array($order)) {
+        fwrite(STDERR, "--worker: no queue in $dir (only testsParallel() starts a worker)\n");
+        exit(2);
+    }
+    $runner = posix_getppid();
+    $GLOBALS['testsWorker'] = ['out' => "$dir/w-" . getmypid() . '.jsonl'];
+    while (posix_getppid() === $runner && ($t = testsWorkerNext($dir, $order)) !== null) {
+        $before = ['pass' => $GLOBALS['results']['pass'], 'fail' => count($GLOBALS['results']['fail']), 'skip' => $GLOBALS['results']['skip'],
+                   'left' => array_keys($GLOBALS['testsTmpLeft'] ?? [])];
+        $GLOBALS['testsWorker']['before'] = $before;
+        $GLOBALS['testsWorker']['n'] = ($GLOBALS['testsWorker']['n'] ?? 0) + 1;
+        testsWorkerSay(['start' => $t]);
+        testsRunOne($t);
+        testsWorkerSay(testsWorkerDone($t, $before));
+    }
+    $GLOBALS['testsDone'] = true;
+    exec('rm -rf ' . escapeshellarg(TESTS_RUN_DIR));
+}
+
+/**
+ * --jobs N: the tests in N worker processes side by side (on a server that waits more than it computes — the engine's runs
+ * of many short processes, stand-ins that take their time — the run takes a fraction of one process's time). One queue,
+ * the longest tests first (testsTimingHint()); each worker its own temp folder (TMPDIR: sys_get_temp_dir(), mktemp, its RAM
+ * and home folders below it) and its own data folder (OFFICE_TESTS_DATA), so tests side by side never meet in a fixed name;
+ * the tests in TESTS_ALONE afterwards in this process, with nothing beside them. The results come together here in the
+ * order the tests were chosen — the same sum and the same failures, in the same order, as one process gives. A worker
+ * that ended in a test (a fatal error, an exit()) is replaced and that test red; the run goes on. Everything below one
+ * folder of this run, removed at its end (never through a mount a test left).
+ *
+ * @param list<string> $tests
+ */
+function testsParallel(array $tests, int $jobs): void
+{
+    $root = sys_get_temp_dir() . '/office-tests-jobs-' . getmypid();
+    exec('rm -rf --one-file-system ' . escapeshellarg($root));
+    @mkdir($root, 0700, true);
+    $alone = array_values(array_intersect($tests, TESTS_ALONE));
+    $hint = testsTimingHint();
+    $order = array_values(array_diff($tests, $alone));
+    usort($order, fn (string $a, string $b): int => ($hint[$b] ?? 0.0) <=> ($hint[$a] ?? 0.0));     // stable: the chosen order among equals
+    file_put_contents("$root/order.json", json_encode($order));
+    file_put_contents("$root/next", '0');
+    $env = getenv();
+    $start = function (int $k) use ($root, $env) {
+        foreach (["$root/w$k/tmp", "$root/w$k/data"] as $d) {
+            @mkdir($d, 0700, true);
+        }
+        return proc_open([PHP_BINARY, __FILE__, '--worker', $root], [0 => ['file', '/dev/null', 'r'], 1 => STDOUT, 2 => STDERR], $pipes, null,
+            ['TMPDIR' => "$root/w$k/tmp", 'OFFICE_TESTS_DATA' => "$root/w$k/data"] + $env);
+    };
+    $workers = [];
+    for ($k = 1; $k <= min($jobs, count($order)); $k++) {
+        $workers[$k] = $start($k);
+    }
+    $restarts = 0;
+    while ($workers) {
+        usleep(200000);
+        foreach ($workers as $k => $p) {
+            $s = is_resource($p) ? proc_get_status($p) : ['running' => false];
+            if ($s['running']) {
+                continue;
+            }
+            if (is_resource($p)) {
+                proc_close($p);
+            }
+            unset($workers[$k]);
+            // a worker ends on its own only with the queue empty: one that ended before is replaced (its test is red below)
+            if ((int) @file_get_contents("$root/next") < count($order) && $restarts++ < 50) {
+                $workers[$k] = $start($k);
+            }
+        }
+    }
+    $done = $started = [];
+    foreach (glob("$root/w-*.jsonl") ?: [] as $f) {
+        foreach (@file($f, FILE_IGNORE_NEW_LINES) ?: [] as $line) {
+            $r = json_decode($line, true);
+            if (is_array($r) && isset($r['start'])) {
+                $started[(string) $r['start']] = true;
+            } elseif (is_array($r) && isset($r['t'])) {
+                $done[(string) $r['t']] = $r;
+            }
+        }
+    }
+    foreach ($tests as $t) {
+        if (in_array($t, $alone, true)) {
+            continue;
+        }
+        $r = $done[$t] ?? null;
+        if ($r === null) {
+            check(isset($started[$t]) ? "$t: its worker ended in it without a word (its output above)" : "$t: not run — its workers ended before it (their output above)", false);
+            continue;
+        }
+        $GLOBALS['results']['pass'] += (int) ($r['pass'] ?? 0);
+        foreach ((array) ($r['fail'] ?? []) as $x) {
+            $GLOBALS['results']['fail'][] = (string) $x;
+        }
+        foreach ((array) ($r['skip'] ?? []) as $k => $why) {
+            $GLOBALS['results']['skip'][$k] = (string) $why;
+        }
+        $GLOBALS['testsTimes'][$t] = (float) ($r['s'] ?? 0);
+        $GLOBALS['testsChecks'][$t] = [(int) ($r['pass'] ?? 0), count((array) ($r['fail'] ?? []))];
+        $GLOBALS['testsWhere'][$t] = [(int) ($r['w'] ?? 0), (int) ($r['n'] ?? 0)];
+        foreach ((array) ($r['left'] ?? []) as $d) {
+            $GLOBALS['testsTmpLeftJobs'][] = basename((string) $d) . " ($t)";
+        }
+    }
+    exec('rm -rf --one-file-system ' . escapeshellarg($root));
+    foreach ($alone as $t) {
+        testsRunOne($t);
+    }
+}
+
+if ($workerDir !== null) {
+    testsWorker($workerDir);
+    exit(0);
+}
+$jobs ??= testsCpus();
+if ($jobs > 1 && count($chosen) > 1) {
+    testsParallel($chosen, $jobs);
+} else {
+    foreach ($chosen as $t) {
+        testsRunOne($t);
+    }
+}
 $GLOBALS['testsNow'] = 'testLiveRunUntouched';
 $GLOBALS['testsStart'] = hrtime(true);
+[$pass, $fail] = [$GLOBALS['results']['pass'], count($GLOBALS['results']['fail'])];
 testLiveRunUntouched();         // last: nothing of all the above reached the live agent's RAM folder
 testsTmpGone();
 $GLOBALS['testsTimes']['testLiveRunUntouched'] = (hrtime(true) - $GLOBALS['testsStart']) / 1e9;
+$GLOBALS['testsChecks']['testLiveRunUntouched'] = [$GLOBALS['results']['pass'] - $pass, count($GLOBALS['results']['fail']) - $fail];
 $GLOBALS['testsDone'] = true;
 testsTimingSave($GLOBALS['testsTimes']);
 $times = $GLOBALS['testsTimes'];
 arsort($times);
-printf("Slowest tests (%d of %d; the run %.1f s, all of them in tests/.timing.json):\n", min(15, count($times)), count($times),
-    (hrtime(true) - $GLOBALS['testsStarted']) / 1e9);
+printf("Slowest tests (%d of %d; the run %.1f s%s, all of them in tests/.timing.json):\n", min(15, count($times)), count($times),
+    (hrtime(true) - $GLOBALS['testsStarted']) / 1e9, $jobs > 1 && count($chosen) > 1 ? " in $jobs processes" : '');
 foreach (array_slice($times, 0, 15, true) as $t => $s) {
     printf("  %8.2f s  %s\n", $s, $t);
 }
@@ -86812,8 +87443,9 @@ foreach ($skip as $t => $why) {
     echo "SKIP  $t ($why)\n";
 }
 $left = testsTmpLeft();         // only this run's (its pid): another suite running beside it keeps its own
-if ($left) {
-    echo 'WARN  temp folders of this run left: ' . implode(', ', array_map(fn ($d) => basename($d) . (isset($GLOBALS['testsTmpLeft'][$d]) ? " ({$GLOBALS['testsTmpLeft'][$d]})" : ''), $left)) . "\n";
+if ($left || !empty($GLOBALS['testsTmpLeftJobs'])) {         // … and its workers' (removed with their folder by now)
+    echo 'WARN  temp folders of this run left: ' . implode(', ', array_merge(array_map(fn ($d) => basename($d) . (isset($GLOBALS['testsTmpLeft'][$d]) ? " ({$GLOBALS['testsTmpLeft'][$d]})" : ''), $left),
+        $GLOBALS['testsTmpLeftJobs'] ?? [])) . "\n";
 }
 // a skipped test (none since 1.95.6: python3 was the one reason) — tools/release.sh takes «N passed, 0 failed» alone, so never a release from one
 printf("%d passed, %d failed%s\n", $GLOBALS['results']['pass'], count($fail),

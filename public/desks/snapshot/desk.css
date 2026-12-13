@@ -32,4 +32,27 @@
 .sp-wake{display:inline-flex; flex-direction:column; align-items:flex-start; gap:4px}
 .sp-wake-note{display:flex; flex-wrap:wrap; align-items:center; gap:6px; font-size:12px; color:var(--muted); max-width:300px}
 .sp-wake-note[hidden]{display:none}
+/* several of hers deleted at once: the job's line above the list — the wave and «12 of 23», or how it ended */
+.sp-bulk{display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px}
+.sp-bulk small{flex-basis:100%; color:var(--muted)}
+.sp-bulk-acts{display:inline-flex; gap:6px; margin-left:auto}
+/* «Covered?» (round 1 of her page's concept): a row per share — its mark, what takes it, what to do */
+.sp-when[hidden], .sp-preset-note[hidden]{display:none}
+.sp-cover{flex-wrap:wrap}
+.sp-cover-mark{display:inline-block; width:1.3em; text-align:center; font-weight:700}
+.sp-cover-yes{color:var(--good)}
+.sp-cover-part{color:var(--warn)}
+.sp-cover-no{color:var(--muted)}   /* in no schedule: the owner's choice, no fault */
+.sp-cover-text{overflow-wrap:anywhere}
+.sp-cover-acts{display:flex; flex-wrap:wrap; gap:6px; margin-left:auto; align-items:center}
+.sp-cover-gap{margin:10px 0 0}
+.sp-plain-line{color:var(--warn-ink)}
+/* the picker: a share that is a plain folder (no target), and what a pool itself holds */
+.target.sp-target-plain{cursor:default; color:var(--muted)}
+.target.sp-target-plain small{white-space:normal; text-align:right}
+.sp-target-note{padding:2px 10px 6px 34px; font-size:12px; color:var(--muted); border-top:0}
+.sp-presets > label.sp-preset{display:flex; align-items:flex-start; justify-content:flex-start; gap:8px; margin:4px 0; font-weight:400; cursor:pointer}
+.sp-presets > label.sp-preset input{flex:none; margin:2px 0 0; accent-color:var(--accent)}
+.sp-how ol{margin:0 0 12px; padding-left:22px}
+.sp-how li{margin:4px 0}
 }

@@ -81,6 +81,20 @@ The steps, as Mr. Backupsy's page shows them:
 - A new app, VM or share, or a folder of none, stays local and waits in the setup, marked «new».
 - A new container keeps running during the run; a new VM is not held.
 
+**An app at «local + offsite»** gets a Kopia source of its own. Its folder in appdata goes into that source with it;
+appdata itself stays where it is, unless you choose offsite for the whole share.
+
+**On a new server with an old repository.** Until the first backup here, his setup shows on each share, app, VM and the
+flash that had a source in Kopia before what Apply does with it: «Continues the old source …», with its last copy and,
+for a share or VM, the size here — «not back yet?» when far less is here than in that copy; or «Offsite on <server> …»
+while it stays local, with *As before* to choose offsite again. Nothing goes offsite before you choose it. A source that
+goes on keeps its old copies only as long as its retention says. So *All as before* in the box above continues only what
+is surely back: its size is known here and in its last copy, and at least half of it is here. What isn't back, what waits
+for a share that isn't, and what nobody knows the size of (an app; a share on array disks until *Measure sizes*) stays out
+and is named; a row's *As before* asks first when it would take such a share along, and *Apply the settings?* names in
+red what goes on although less is here. The apps installed here again have a button of their own, *These apps as before*:
+nobody can measure their data, so that click is your yes for them.
+
 **Stopping.** *Stop the run* ends a run cleanly. Its card says what it still waits for.
 Stopping the array ends it cleanly too. What it stopped comes back right after the array starts.
 
@@ -157,33 +171,62 @@ The drill proves that what Mr. Backupsy keeps really comes back.
 <a name="new-server"></a>
 ### Onto a new server
 
-When a server is gone or replaced, Mr. Restori's *Onto a new server* lists the steps. Read them while you still can:
+When a server is gone or replaced, Mr. Restori's *Onto a new server* is the whole way.
+**Print it on the old server while it still runs:** it has your own values in every command. Passwords and keys aren't
+on it, they belong in your password manager. This is the same way with example values:
 
 1. **Unraid and the licence** — Unraid's own job. From the flash archive take only single pieces
    (a plugin's settings, the go file, User Scripts), never super.dat, the licence key or network.cfg blindly.
-2. **Create the shares under the same names first** (*Shares → Add Share*). The office never makes a share.
-   Their old settings are in the backup place (`server/shares/`).
-3. **Get the backup place back.** Its packages hold the templates, dumps, VM configurations and the flash archive.
-   - From a partner: install the office, the Team Lead's *Start from a partner's copy…*, the partner answers with a
-     restore ticket. Mr. Restori pulls the backup place first.
-   - From offsite: install Kopia with the same *Container Path*, connect it to the same repository (its password from
-     your password manager), restore the backup place's share, then install the office. Mr. Restori finds the packages
-     in the share `UnraidSecretaryOffice` (folder `backup`) without any setup. In another share he finds them only once
-     Mr. Backupsy is set up with that share as his backup place.
-   - From a backup disk (USB): install the office and Kopia (the Consultant's template maps the disks' folder), plug the
-     disk in, Mr. Restori's *Offsite (Kopia)* → *Backup targets* → *Look for backup disks* → *Connect for restore…* with the
-     password from the disk's recovery sheet. The disk is only read. *Fetch the backup place…* first, then the shares.
-     While its row says *being read*, leave the disk plugged in.
-     *Take over…* is a separate step for when this server shall write to the disk from now on.
-4. **Then the normal way.** Everything else comes back through Mr. Restori's rows. As long as Mr. Backupsy isn't set up
-   here, data from offsite comes back in Kopia itself. His first backup here moves the packages it finds aside, whole,
-   into a folder `found-<day>` in the backup place — nothing of them is overwritten or deleted. One exception: if his
-   data folder came back with appdata and the old server never ran version 1.99.8, those packages count as this
-   server's own, and his first run replaces the ones of the same apps and VMs — bring back what you need before you set
-   him up. From there Mr. Restori
-   offers their apps and VMs; the old flash archive, the VMs' configuration (`server/libvirt.tar.gz`) and the list of
-   shares lie there without being offered: take what you need of them before, or from that folder.
-5. **What does not come back:** a share or VM with only local snapshots comes back empty. The section names them.
+2. **Docker and the first shares.** Create `UnraidSecretaryOffice`, `appdata` and, if you had VMs, `domains` under *Shares →
+   Add Share*, spelled exactly like this. Then switch Docker on.
+3. **Get the backup place back.** It holds your apps' templates and database dumps, your VMs' definitions and your shares'
+   settings. From a partner office you install the office first, then at the Team Lead's *Start from a partner's copy…*.
+   From Kopia you fetch it before you install the office:
+   - **a) Install Kopia:** *Apps* → «kopia» by imagegenius. Leave the name `kopia`, *Remove* «Path: /source», give it
+     a PASSWORD of your own. Under *Show more settings* set PUID and PGID to 0.
+   - **b) A path for each share:** *Container Path* `/restore/appdata`, *Host Path* `/mnt/user/appdata`, *Access Mode*
+     *Read/Write*, and the same for the other shares. Don't take `/mnt/user` as a whole. Is your repository in a folder
+     and not with a storage provider? Then Kopia needs a path to that folder too.
+   - **c) Connect to the old repository** in the KopiaUI. Its user name is `kopia`, the password is your PASSWORD. Choose
+     the same storage, enter its keys and the repository password. Does it offer «Create New Repository»?
+     Then don't go on: Kopia found no repository there.
+   - **d) Find the source** in Unraid's terminal. Look for the line that ends in `/UnraidSecretaryOffice`, for example
+     `root@kopia:/uso/UnraidSecretaryOffice`:
+
+     ```
+     docker exec kopia kopia snapshot list --all --max-results 1
+     ```
+
+     No copy under a line? Then the last one broke off. The commands take the last whole one.
+   - **e) Fetch the backup place,** with what your line says before `/UnraidSecretaryOffice`. The command overwrites
+     nothing and deletes nothing:
+
+     ```
+     docker exec kopia kopia snapshot restore --mode=local --no-overwrite-directories --no-overwrite-files --no-overwrite-symlinks "$(docker exec kopia kopia snapshot list --json 'root@kopia:/uso/UnraidSecretaryOffice' | jq -r 'map(select(.incomplete | not))[-1].id')"'/backup' '/restore/UnraidSecretaryOffice/backup'
+     ```
+
+     Was the backup place in another share? Then write `/<share>` instead of the first `/UnraidSecretaryOffice`, and
+     `/unraid-backup` instead of the first `/backup`. The last part stays.
+   From a backup disk (USB) you install the office and Kopia first (step 4; the Consultant's template maps the disks'
+   folder). Plug the disk in, then Mr. Restori's *Offsite (Kopia)* → *Backup targets* → *Look for backup disks* →
+   *Connect for restore…* with the password from the disk's recovery sheet. The disk is only read. *Fetch the backup
+   place…* first, then the shares. While its row says *being read*, leave the disk plugged in. *Take over…* is a
+   separate step for when this server shall write to the disk from now on.
+4. **Install the office** and hire Mr. Restori. He looks for the packages himself. Mr. Backupsy comes only in step 6.
+5. **Bring everything else back.** First the other shares. Then the apps, for each one first the data folder, then the
+   template, then the first start. Then the VMs, first the disks, then the definition. Mr. Restori's rows have the commands.
+   Never bring `appdata` back as a whole: the new folders of Kopia and the office are in there too.
+6. **Only now the backup.** Give Kopia its old path to read from again, with the same *Container Path* as before
+   (`/uso` ← `/mnt/addons/UnraidSecretaryOffice/snapshots`, *Read Only - Slave*). Is something you still need not back
+   yet? Bring it back first. Then Mr. Backupsy → *Set up…* ([his setup on a new server](#the-scheduled-backup)). His
+   first backup here moves the packages it finds aside, whole, into a folder
+   `found-<day>` in the backup place — nothing of them is overwritten or deleted. From there Mr. Restori offers their
+   apps and VMs; the old flash archive, the VMs' configuration (`server/libvirt.tar.gz`) and the list of shares lie there
+   without being offered: take what you need of them before, or from that folder. One exception: if his data folder came
+   back with appdata and the old server never ran version 1.99.8, those packages count as this server's own, and his
+   first run replaces the ones of the same apps and VMs.
+7. **What does not come back:** a share or VM with only local snapshots comes back empty. The section names them.
+   ACLs and extended attributes aren't in Kopia. Did you set some yourself? Then set them again.
 
 ## Partner offices
 
@@ -262,7 +305,8 @@ He looks after helmi1987's MediaCache for Emby, Jellyfin and Plex, several serve
     release onto the flash. The player then reads the pool copy and no longer the array – the disks can sleep; it plays
     on without a break. Without it the playback reads the array to its end, and until then the disks can't sleep.
   - *Afterwards put the disk and parity to sleep* (under the switch, on by default): once everything is fetched and the
-    playback reads the pool, he spins down the disks he read from and parity, as Unraid's spin-down button does – only
+    playback reads the pool, he spins down the disks he read from and parity (with *reconstruct write* also the other data
+    disks his fetch woke), as Unraid's spin-down button does – only
     when they stayed still for 30 seconds in a row (he waits up to 3 minutes for that), no file on them is open, no other playback reads them, nothing else runs (a
     backup, a run, the mover, a parity check) and their spin-down delay isn't *Never*. His list says what he did.
   - Before the download he checks the flash's free space. *Remove gdb from the flash* takes it off again while the
@@ -309,9 +353,23 @@ List, dry run and real run from her page or on her own schedule. She takes over 
 Every ZFS, btrfs and VM snapshot on the server, in one place.
 
 - Create, rename, hold, and delete with an estimate of the space freed.
+- She knows whose a snapshot is. Her own (her schedules', and those made on her page) she deletes several at once, in
+  the background — you may close the page. Mr. Backupsy's go one at a time, never his newest and never while a backup
+  runs; she doesn't rename or hold them. Other tools' (Sanoid, Syncoid …) and unknown ones go one at a time and keep
+  their names.
 - Before a ZFS rename she unmounts its snapshot mounts. If something still holds one, she says what and leaves the
   name as it is (on Unraid 7.4 a rename then could stop the server).
 - Schedules with a simple retention that only ever clears away her own snapshots.
+- *Covered?* lists every share and says whether her schedules hold it: all of it, partly (datasets or subvolumes inside
+  left out, a disk or pool of it not taken, asleep and never looked at or written to since, or not mounted) or not at all. ✓ only
+  when every place has a snapshot of hers. Where nothing is left you could change (the rest lies on disks without
+  snapshots, say), it goes as far as it can and is no gap.
+  Only her own schedules count. A new schedule offers a good start to pick, and says when the mover takes files
+  away from what it snapshots.
+- A share that is a plain folder on a ZFS pool (no dataset of its own) is in no snapshot of that share. She says so —
+  on the pool's card, in *Covered?* and to the Team Lead — and how Unraid's mover makes it a dataset, where that
+  works; else the whole pool goes into a schedule. Not while one of her schedules takes the pool itself: then the
+  folder is held.
 - Her tour never wakes a disk. *Tour, reading them too* reads sleeping disks as well and says whether they woke.
 - Entries a deleted VM leaves in Unraid's snapshot list go into the storeroom once nothing of them is left on disk.
 - A snapshot ZFS calls «busy»: she says where it hangs. *Free and delete…* unmounts it there and deletes it;
@@ -493,6 +551,12 @@ His fans' biggest fan: he steers the fans on the mainboard's fan connectors by w
   *Count again* undoes it, and so does putting it into a zone and saving the zones.
 - **How he reacts:** *React slowly* (up a little every 2 s, down only once it is 3 °C cooler and after 30 s) or *React
   quickly* (up at once, down soon).
+- **Run-on** (per zone, off by default, 1–20 minutes; offered only where a fan of the zone may stand): it slows nothing
+  down. When a fan would stop by your settings, it keeps turning at the level it had just before (at least its lowest
+  steady speed) for that many minutes, then stops. A heat source asking for more meanwhile: normal control at once.
+  Restarting his steering (stopping or updating the office, a reboot) ends a run-on.
+- **Disks on USB** stay heat sources he offers, marked *USB*: probably an external USB disk (found by the port the disk
+  hangs on, never by its name).
 - **Take over** hands the fans to him. The CPU cooler and pumps stay with the BIOS, unless you give him the cooler at
   your own risk.
 - Too warm during a test or the measuring: everything goes back at once. *Start anyway* (a tick) runs the next step

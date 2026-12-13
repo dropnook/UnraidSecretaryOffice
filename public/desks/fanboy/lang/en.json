@@ -1408,5 +1408,12 @@
   "errors.fanboy_aside_gone": "{source} is not on this server right now.",
   "errors.fanboy_aside_in_zone": "{source} is a heat source of {zones} now — look again and confirm that it leaves them.",
   "errors.fanboy_aside_last": "{source} is the only heat source of «{zone}» — put another one into that zone first.",
-  "errors.fanboy_aside_max": "At most {max} heat sources can be ignored."
+  "errors.fanboy_aside_max": "At most {max} heat sources can be ignored.",
+  "react.runon": "Run-on",
+  "react.runon_tip": "When the fans of this zone would stand still, they keep turning for this many minutes. Takes effect with «Save the zones».",
+  "react.runon_minutes": {"one": "{n} minute", "other": "{n} minutes"},
+  "react.runon_line": {"one": "Run-on: when the fans would stand still, they keep turning for {n} more minute and only then stop. If a heat source asks for more before that, Fanboy steers normally at once.", "other": "Run-on: when the fans would stand still, they keep turning for {n} more minutes and only then stop. If a heat source asks for more before that, Fanboy steers normally at once."},
+  "src.usb": "USB",
+  "src.usb_title": "Attached to the server over USB — probably an external USB disk or another USB device.",
+  "zones.uncovered_usb": {"one": "{list} is attached to the server over USB — probably an external USB disk.", "other": "{list} are attached to the server over USB — probably external USB disks."}
 }

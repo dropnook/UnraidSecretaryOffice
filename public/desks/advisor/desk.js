@@ -443,6 +443,7 @@ function howto(id, x) {
   const values = copies(id);
   const det = keepFold(el('details', 'ad-howto'), `howto:${id}`, startsOpen(x));
   det.appendChild(el('summary', '', T('howto')));
+  if (id === 'kopia') det.appendChild(callout(T('lost.first')));
   const ol = el('ol', 'ad-steps');
   const params = { ...values, ip: serverIp() || '<server-ip>', dir: state.metrics_dir || '', media: state.media || 'Emby' };
   for (let i = 1; Office.has(`${ID}.install.${id}.${i}`); i++) ol.appendChild(Office.place(`install.${id}.${i}`, el('li', '', T(`install.${id}.${i}`, params))));
@@ -461,7 +462,7 @@ function howto(id, x) {
   });
   if (Object.values(values).some((v) => v.includes('<server-ip>'))) box.appendChild(el('div', 'ad-note', T('ip_unknown')));
   det.appendChild(box);
-  if (id === 'kopia') det.append(lockGuide(), partnerGuide());
+  if (id === 'kopia') det.append(lostGuide(), lockGuide(), partnerGuide());
   return det;
 }
 
@@ -500,6 +501,28 @@ function copyLines(copies, prefix) {
   });
   return box;
 }
+/**
+ * Kopia on a new server, the old one gone: the same five parts as Mr. Restori's «Onto a new server» (core.js
+ * Office.kopiaBack), with placeholders - this Kopia's own values would be the new server's, not the gone one's
+ */
+function lostGuide() {
+  const box = el('div', 'ad-lock-guide');
+  box.appendChild(Office.place('lost.title', el('div', 'field-title', T('lost.title'))));
+  paragraphs(box, 'lost');
+  const fold = (key, title, ...kids) => { const d = keepFold(el('details', 'kback-trouble'), key, false); d.append(el('summary', '', title), ...kids); return d; };
+  box.append(...Office.kopiaBack.parts({ client: null, root: null, repo: null, maps: {}, fold, shares: ['UnraidSecretaryOffice', 'appdata', 'domains'],
+    place: { share: 'UnraidSecretaryOffice', dir: 'backup', split: false, parts: [], known: false } }));
+  box.appendChild(el('p', 'ad-lock-p', T('lost.after')));
+  if ((Office.desks.get('restore') || {}).hired) {
+    const a = el('a', '', T('lost.go'));
+    a.href = '#/restore/move';
+    const p = el('p', 'ad-lock-p');
+    p.appendChild(a);
+    box.appendChild(p);
+  }
+  return box;
+}
+
 function lockGuide() {
   const box = el('div', 'ad-lock-guide');
   box.appendChild(Office.place('lock.title', el('div', 'field-title', T('lock.title'))));
@@ -1507,10 +1530,15 @@ function sheetInto(w, form, f) {
   const ol = mk('ol');
   const target = (f.sources && f.sources.target) || '/uso';
   const hostPath = (f.sources && f.sources.host) || '/mnt/addons/UnraidSecretaryOffice/snapshots';
-  [T('sheet.step1', { image: f.image || 'ghcr.io/imagegenius/kopia' }), T('sheet.step2', { target, host: hostPath }),
+  // the backup place before the office: with this server's own source, into the path from step 2
+  const place = mk('li', '', T('sheet.step4'));
+  place.append(mk('pre', '', Office.kopiaBack.command({ client: f.client || 'root@kopia', root: target, source: 'UnraidSecretaryOffice', path: 'backup', to: 'UnraidSecretaryOffice/backup' }) || ''),
+    mk('p', '', T('sheet.step4_other')));
+  // a repository on a USB disk: Mr. Restori reads the disk himself once the office is there (step 5) - said where the folder's step stands
+  [T('sheet.step1'), T('sheet.step2', { image: f.image || 'ghcr.io/imagegenius/kopia' }),
    !s3 && (usb ? T('sheet.step_usb', { label: usb.label || '—', path: f.path, folder: usb.folder || 'kopia' }) : T('sheet.step_fs', { path: f.path, host: f.path_host })),
-   T('sheet.step3', { client: f.client || 'root@kopia' }), T('sheet.step4'),
-   s3 && f.lock && f.lock.mode && T('sheet.step_lock', { days: f.lock.days, n: Number(f.lock.days) })].filter(Boolean).forEach((x) => ol.appendChild(mk('li', '', x)));
+   T('sheet.step3', { client: f.client || 'root@kopia' }), place, T('sheet.step5'), T('sheet.step6', { target, host: hostPath }),
+   s3 && f.lock && f.lock.mode && T('sheet.step_lock', { days: f.lock.days, n: Number(f.lock.days) })].filter(Boolean).forEach((x) => ol.appendChild(typeof x === 'string' ? mk('li', '', x) : x));
   main.appendChild(ol);
   main.appendChild(mk('p', '', T('sheet.cli')));
   const cli = s3
@@ -1538,6 +1566,7 @@ dd{margin:0;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation M
 dd.secret{font-size:15px;font-weight:700;letter-spacing:.03em}
 ol{padding-left:22px;margin:0 0 10px}
 li{margin:0 0 7px}
+li pre,li p{margin:5px 0}
 pre{margin:0;white-space:pre-wrap;word-break:break-all;background:#f2f2f2;border:1px solid #ddd;padding:8px 10px;font:12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 .foot{margin-top:22px;color:#555;font-size:12px}
 .bar{margin:0 0 14px}
@@ -1594,6 +1623,7 @@ Office.places(ID, [
   ...Object.keys(EXTERNALS).map((id) => ({ kind: 'guide', key: `ext.${id}.name`, anchor: `ext.${id}`,
     text: { syslogserver: 'net.syslog.what', unifi: 'net.unifi.what', mikrotik: 'net.mikrotik.what', neighbours: 'net.neighbours.what' }[id] || `ext.${id}.what`,
     paras: GUIDE_PARAS[id] || `install.${id}`, shown: () => !state || !!(state.externals || {})[id] })),
+  { kind: 'guide', key: 'lost.title', paras: 'lost', part: 'ext.kopia' },
   { kind: 'guide', key: 'lock.title', paras: 'lock', part: 'ext.kopia' },
   { kind: 'guide', key: 'lock.vgw_title', paras: 'lock.vgw', part: 'ext.kopia' },
   { kind: 'guide', key: 'partner.title', paras: 'partner', part: 'ext.kopia' },
@@ -1614,6 +1644,6 @@ Office.placesFrom(ID, (s) => Object.entries(s.externals || {}).filter(([id, x]) 
 
 // tests/run.php runs this under node (Unraid's own) - never set in a browser
 if (globalThis.OFFICE_DESK_TESTS) {
-  globalThis.OFFICE_DESK_TESTS.advisor = { setState: (s) => { state = s; }, textfileChip, bubbleText, external };
+  globalThis.OFFICE_DESK_TESTS.advisor = { setState: (s) => { state = s; }, textfileChip, bubbleText, external, lostGuide, howto, sheetInto };
 }
 })();
