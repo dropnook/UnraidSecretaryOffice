@@ -769,7 +769,7 @@ function testUsbWriteFull(): void
         $w->same("usb write: ... no record ($says)", $s);
     }
     // the room is short before the step: nothing is begun - and with fewer states the same run frees it and goes on
-    $short = ['UB_FILES_ROOM' => 230000000, 'UB_TGT_MIN_FREE_PCT' => 1];
+    $short = ['UB_FILES_ROOM' => 115000000, 'UB_TGT_MIN_FREE_PCT' => 1];
     $w->src('head -c 30000000 /dev/urandom >big');
     $r = $w->night('', $short, 'Fotos|maple|single');
     same('usb write: no room before the step - nothing copied, nothing deleted', ['failed', 'full', count($s)], [$r['result'], $r['why'], count($w->sums())], $w->log);
@@ -1250,6 +1250,48 @@ function testUsbWriteHoles(): void
     $sh("zpool destroy -f $z");
     check('usb write: the test\'s pool is gone again', !str_contains((string) shell_exec('zpool list -H -o name'), $z));
     $w->close('usb write: locked datasets');
+}
+
+/** Below 5 % (here 50 %) the disk is low: said once, the copies go on. Full, nothing new begun, only below twice the room a copy stops at (F8) */
+function testUsbWriteLow(): void
+{
+    if (($no = usbWriteNeeds()) !== '') {
+        check("usb write: low - not run here ($no)", true);
+        return;
+    }
+    $w = new UsbWrite('low', 400, ['keep' => '30 0 0']);
+    $w->env = ['UB_FILES_ROOM' => 10000000, 'UB_TGT_MIN_FREE_PCT' => 50];
+    $low = fn () => $w->json('told.json')['low'] ?? null;
+    $free = fn (int $mb) => $w->disk('rm -f fill; sync -f .; n=$(( $(stat -f -c "%a*%S" .) - ' . $mb . '000000 )); fallocate -l $n fill; stat -f -c "free %a*%S" .');
+    $i = 0;
+    $night = function () use ($w, &$i): array {
+        $w->src('echo ' . ++$i . ' >a/night');
+        $r = $w->night();
+        $at = $r['state'] ?? '';
+        return [$r['result'], $r['why'], $r['codes'], $at !== '' && $w->diff("Shares/Fotos/$at", 'maple/Fotos') === '', $r['out']];
+    };
+    $four = fn (array $r) => array_slice($r, 0, 4);
+    $r = $night();
+    same('usb write: room enough: nothing is said', [['ok', 'yes', [], true], null], [$four($r), $low()], $w->log);
+    $said = $free(100);
+    $r = $night();
+    $id = json_decode($w->disk('cat ' . TARGET_MARKER), true)['disk_id'] ?? '-';
+    same('usb write: the disk is low: its state is made, the result is ok, one warning says so', ['ok', 'yes', ['target_files_low'], true], $four($r), $said . $w->log);
+    check('usb write: ... with what is free, its size, and where it ends', (bool) preg_match('/item target_files_low .*free=\d{8,9} size=\d{9} full=20000000 /', $r[4]) && str_contains($r[4], 'The copies go on') && array_keys((array) $low()) === [$id], $r[4] . json_encode($low()));
+    same('usb write: ... the next nights: not said again, the copies go on', [['ok', 'yes', [], true], ['ok', 'yes', [], true]], [$four($night()), $four($night())], $w->log);
+    $said = $free(30);
+    same('usb write: ... 30 MB free, a copy stops at 10: still copied', ['ok', 'yes', [], true], $four($night()), $said . $w->log);
+    $w->disk('rm fill');
+    $r = $night();
+    same('usb write: ... room again: forgotten', [['ok', 'yes', [], true], null], [$four($r), $low()], $w->log);
+    $said = $free(100);
+    same('usb write: ... low once more: said once more', ['ok', 'yes', ['target_files_low'], true], $four($night()), $said . $w->log);
+    $s = $w->sums();
+    $said = $free(15);
+    $r = $night();
+    same('usb write: below twice the line a copy stops at: full, nothing new is begun', ['failed', 'full', ['target_full'], count($s)], [$r[0], $r[1], $r[2], count($w->sums())], $said . $w->log);
+    $w->same('usb write: ... full', $s);
+    $w->close('usb write: low');
 }
 
 /** A dataset that isn't mounted is a hole however small (L3a) - and one on another pool, asleep, is known without a question to that pool (F6) */

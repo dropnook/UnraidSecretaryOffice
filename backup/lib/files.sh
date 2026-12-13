@@ -41,7 +41,7 @@
 # that can't be ended is remembered (target_left): with one alive nothing says «may be unplugged» (target_storage_close). A child cut off from its engine (killed) stops at its next step (_fl_alive).
 #
 # ON THE SERVER, state/target-<id>/: writer (the writers' lock, files_lock), session.json (above), states.json (what is on the disk - the pages read it, the disk lies
-# in a drawer), confirm.json (the office writes it: «that loss is right», unit -> seq), told.json (when a loss was last said),
+# in a drawer), confirm.json (the office writes it: «that loss is right», unit -> seq), told.json (when a loss was last said, and since when the disk is low),
 # forget.json (target_forget), noroom.json (the units that did not fit: what they needed, what was free, when they were last tried).
 # state/meant-empty.json: the user's «That's intended…», state/disks-seen.json: which disks and pools were ever mounted here (files_meant, files_seen_look).
 
@@ -2376,26 +2376,53 @@ files_unit_copy() {
 }
 
 # --- Room ------------------------------------------------------------------------------------------------------------------
-# files_low - less room than the engine wants before it writes there: target_free_low's numbers, the disk asked with a limit
+# THREE LINES. A copy going on ends below UB_FILES_ROOM. Below twice that the disk is FULL: nothing new is begun - what starts there would
+# run into the limit at once. Below 5 % of its size (at most 50 GB: target_free_low's numbers) it is LOW: said once, the copies go on.
+# [general] min_free_gb is the backup place's, not this disk's
+# files_full - so little room that nothing new is begun; not to be had: never «full»
+files_full() { files_free && (( FL_SIZE > 0 && FL_AVAIL < 2 * UB_FILES_ROOM )); }
+# files_low - FL_LOW: the line
+FL_LOW=0
 files_low() {
-    local want
-    files_free || return 1                                 # not to be had: never «full»
-    (( FL_SIZE > 0 )) || return 1
-    want=$(( FL_SIZE / 100 * UB_TGT_MIN_FREE_PCT ))
-    (( want > UB_TGT_MIN_FREE_CAP_GB * 1073741824 )) && want=$(( UB_TGT_MIN_FREE_CAP_GB * 1073741824 ))
-    (( FL_AVAIL < want || FL_AVAIL < UB_FILES_ROOM )) && return 0
-    is_uint "${MIN_FREE_GB:-}" && (( FL_AVAIL < MIN_FREE_GB * 1073741824 )) && return 0
-    return 1
+    FL_LOW=0
+    files_free && (( FL_SIZE > 0 )) || return 1
+    FL_LOW=$(( FL_SIZE / 100 * UB_TGT_MIN_FREE_PCT ))
+    (( FL_LOW <= UB_TGT_MIN_FREE_CAP_GB * 1073741824 )) || FL_LOW=$(( UB_TGT_MIN_FREE_CAP_GB * 1073741824 ))
+    (( FL_AVAIL < FL_LOW ))
 }
-# files_low_still - the same after something was deleted: XFS gives the room back in the background, asked again as long as it grows
-files_low_still() {
+# files_still <files_full|files_low> - the same after something was deleted: XFS gives the room back in the background, asked again as long as it grows
+files_still() {
     local i was=-1
     for (( i = 0; i < 60; i++ )); do
-        files_low || return 1
+        "$1" || return 1
         (( i < 3 || FL_AVAIL > was )) || return 0
         was="$FL_AVAIL"
         sleep 1 7>&- 8>&- 9>&-
     done
+    return 0
+}
+# files_low_say - at the end of a step that got through: the disk is low. Once for each disk (told.json, «low»: {<disk id>: since}), again only after it
+# had a tenth more than the line in between
+files_low_say() {
+    local f="$UB_STATE/target-$FL_ID/told.json" name="${TGT[$FL_ID|name]:-$FL_ID}" old="" new="" gone frozen t="" t2
+    [[ -z "$FL_DISK_NEW" ]] || return 0                    # its id isn't on the disk yet
+    [[ -f "$f" && ! -L "$f" ]] && old="$(jq -c 'if type == "object" then . else {} end' "$f" 2>/dev/null)"
+    [[ -n "$old" ]] || old='{}'
+    if files_still files_low; then
+        jq -e --arg d "$FL_DISK" '(.low | type) == "object" and .low[$d] != null' <<<"$old" >/dev/null 2>&1 && return 0
+        new="$(jq -c --arg d "$FL_DISK" --argjson now "$(date +%s)" '.low = ((.low | if type == "object" then . else {} end) + {($d): $now})' <<<"$old")"
+        gone="$(files_old_units)"; frozen="$(files_frozen_units)"
+        [[ -z "$gone" ]] || t+=" No longer backed up and still on it: $gone."
+        [[ -z "$frozen" ]] || t+=" Kept because of a loss nobody confirmed: the older states of $frozen."
+        t2="The copies go on; below $(human "$(( 2 * UB_FILES_ROOM ))") nothing new is begun."
+        (( FL_AVAIL >= 2 * UB_FILES_ROOM )) || t2="This run's copies are on it; the next run begins nothing new unless the states that go by then free room."
+        warn_code target_files_low "The USB disk '$name' is getting full: $(human "$FL_AVAIL") of $(human "$FL_SIZE") are free. $t2$t More room: fewer states (its days, weeks and months) or a bigger disk (said once)" \
+            id="$FL_ID" name="$name" free="$FL_AVAIL" size="$FL_SIZE" full="$(( 2 * UB_FILES_ROOM ))" gone="$gone" frozen="$frozen"
+    elif (( FL_LOW > 0 && FL_AVAIL > FL_LOW + FL_LOW / 10 )); then
+        new="$(jq -c --arg d "$FL_DISK" 'if (.low | type) == "object" then del(.low[$d]) | if .low == {} then del(.low) else . end else . end' <<<"$old")"
+    fi
+    [[ -n "$new" && "$new" != "$old" ]] || return 0
+    printf '%s\n' "$new" >"$f.$$" 2>/dev/null && mv -fT -- "$f.$$" "$f"
     return 0
 }
 # A UNIT THAT DOES NOT FIT NEVER STOPS THE ONES BEHIND IT. Its copy ran into the limit (UB_FILES_ROOM): its unfinished copy goes, the room is back,
@@ -2444,7 +2471,7 @@ files_no_room() {
     if [[ "$FL_GIVE" == "full" ]]; then
         FL_GIVE=""; files_look "$FU_DIR"; FL_GIVE="${FL_GIVE:-full}"
         if files_unfinished_drop "$FU_DIR"; then FL_GIVE=""; files_look "$FU_DIR"; FL_GIVE="${FL_GIVE:-full}"; fi
-        if [[ "$FL_GIVE" == "full" ]]; then FL_GIVE=""; if files_low_still; then FL_GIVE="${FL_GIVE:-full}"; fi; fi
+        if [[ "$FL_GIVE" == "full" ]]; then FL_GIVE=""; if files_still files_full; then FL_GIVE="${FL_GIVE:-full}"; fi; fi
         [[ -z "$FL_GIVE" || "$FL_GIVE" == "full" ]] || { FU_FAIL=""; files_failed; return 1; }
         [[ -z "$FU_NEED" ]] || files_noroom_note "$FU_NEED" "$FL_AVAIL"
     else files_free; fi
@@ -2554,12 +2581,13 @@ files_confirm_read() {
     [[ -f "$f" && ! -L "$f" ]] && FL_CONFIRM="$(jq -c 'select(type == "object" and .v == 1 and (.units | type) == "object") | .units' "$f" 2>/dev/null)"
     [[ -n "$FL_CONFIRM" ]] || FL_CONFIRM='{}'
 }
-# files_suspects_say - every open loss, on its first night and then once a week (told.json {<unit>: {seq, at}})
+# files_suspects_say - every open loss, on its first night and then once a week (told.json {<unit>: {seq, at}}; its «low» is files_low_say's)
 files_suspects_say() {
     local f="$UB_STATE/target-$FL_ID/told.json" old='{}' now new='{}' dir seq state was of nf ob nb n line name="${TGT[$FL_ID|name]:-$FL_ID}"
     now="$(date +%s)"
     [[ -f "$f" && ! -L "$f" ]] && old="$(jq -c 'if type == "object" then . else {} end' "$f" 2>/dev/null)"
     [[ -n "$old" ]] || old='{}'
+    new="$(jq -c '{low} | select(.low != null) // {}' <<<"$old")"
     while IFS= read -r line; do
         [[ -n "$line" ]] || continue
         IFS=$'\t' read -r seq state was of nf ob nb n dir <<<"$line"
@@ -2977,9 +3005,9 @@ target_files_phase() {
         # what earlier runs left, then the retention, and only then the room: fewer states must free room on a full disk too
         files_prune; [[ -n "$FL_GIVE" ]] || files_look || files_open_failed
         mapfile -t order < <(files_order); FL_UNITS="$(files_order_plan | LC_ALL=C sort -u | grep -c .)"
-        if [[ -z "$FL_GIVE" ]] && files_low_still; then
+        if [[ -z "$FL_GIVE" ]] && files_still files_full; then
             files_unfinished_drop && files_look
-            [[ -n "$FL_GIVE" ]] || ! files_low_still || full=1
+            [[ -n "$FL_GIVE" ]] || ! files_still files_full || full=1
         fi
         if [[ -n "$full" ]]; then FL_GIVE="full"
         elif [[ -z "$FL_GIVE" ]]; then
@@ -3018,7 +3046,7 @@ target_files_phase() {
             warn "The backup place '$DUMPS_SHARE' did not go to $name tonight - a new server could not be set up from it"
             [[ "${TGT_RESULT[$id]}" == "ok" ]] && TGT_RESULT[$id]="warnings"
         fi
-        files_free
+        if [[ -z "$FL_GIVE" ]]; then files_low_say; else files_free; fi
         (( nf == 0 )) && [[ -z "$FL_GIVE" ]] && files_whole && TGT_DISK[$id|whole]=1
         files_states_write
         l="${TGT_DISK[$id|oldest]:-}"

@@ -2063,6 +2063,8 @@ The same thing has the same word on every desk and text; grammar follows the wor
   * **A unit that doesn't fit never stops the ones behind it** (`files_no_room`): its unfinished copy goes (a first one only when there are other units), the room is asked again, the next unit follows. `target_files_no_room`
     names it, what it needs (an upper bound: the changed files in full) and what is free. `state/target-<id>/noroom.json` `{<unit>: {need, free, at}}`: tried again when it needs less, with a tenth more room, or after a week
     (`UB_FILES_RETRY`) — not filled to the limit every night. Only a disk that is short without it ends the step (`TGT_OK = full`, `target_full`).
+  * **Three lines on the disk**, after the retention: a copy stops below `UB_FILES_ROOM` (2 GB); below twice that the disk is **full**: nothing new is begun (`files_full`); below 5 % of its size, at most 50 GB, it is **low** (`files_low`):
+    `target_files_low {id, name, free, size, full, gone, frozen}`, a warning said once for each disk — again only after it had a tenth more than the line —, the copies go on and the target's result stays `ok`. `[general] min_free_gb` is the backup place's and says nothing about this disk. A Kopia disk keeps its one line (`target_free_low`).
     rsync's «No space left» can be lost on a full disk (3.5.2 then only says «Broken pipe»): an rsync that broke off with less than `UB_FILES_ROOM` or 16 MB free did not fit. No room for the copy's record: the same; «no space» from a `sync` is a lost write (`target_files_sync`).
   * **«That's intended…»:** `backup.sh --part-accept=<key>` (`--part-undo=<key>` takes it back), the same option as for `parts.sh`'s keys; one line of JSON, `{ok: true, key, name}` or `{ok: false, why}` (`key`, `busy`, `no_settings`, `not_missing`, `write`).
     `empty:<share or share/folder>`: emptied or deleted on purpose. Only for what the last run that reached it held as `empty` or `gone` (the path is `last.value` in `states.json`) and that still has nothing in it. `gone`: nowhere any more, and nobody said so — the share when nothing of it is left on any pool or disk (one yes for its own copy and for all that lay in it), else the app's or VM's folder. An app goes on without it, a share that is nowhere gets no state (`left_out`); out of the setup, nobody asks. Of `empty` the empty state is then made; of a share it carries `confirmed` with its own `seq`, so the older states age as ever. Over once
@@ -2106,7 +2108,7 @@ The same thing has the same word on every desk and text; grammar follows the wor
     (warning `target_files_twin {id, name, disk, was, why}`). `opens` (marker and notes, both optional) counts the openings and tells the two apart: the marker's lower = `why` `copy`, higher = `set_back`, equal or missing = `unknown` (the text then names both).
     A disk the notes don't know gets its entry in `disks` (and the warning is said) only once its marker could be written: on a full one no new id is noted night after night.
     A disk without `disk_id` while another disk of the target has one: in doubt the same way. The top level is the last disk's (an older engine reads only that).
-    `told.json` (when a loss was last said; again after a week). `states.json` also has `oldest: {unit, time}`: of the units still backed up, the one
+    `told.json` (when a loss was last said; again after a week; `low`: `{<disk id>: since}`, below). `states.json` also has `oldest: {unit, time}`: of the units still backed up, the one
     whose newest state is oldest, `time` its `source_time` (0 = no state there yet). **A files target's «last copy»**: `disk.json` `last_copy` moves only
     when every unit got its state (not when one unit was copied and others were held or failed), and carries `oldest_copy`, `oldest_unit` (the same as `oldest`);
     `result.json` carries `whole: bool`, `oldest_copy`, `oldest_unit` for a files target. **The page should read `disk.json` `oldest_copy` / `oldest_unit` beside
@@ -2122,7 +2124,8 @@ The same thing has the same word on every desk and text; grammar follows the wor
     `sync`, `stuck`, `unreadable`, `unreadable_many`, `hidden_many`, `hidden`, `not_in_snapshot`, `not_deleted`, `vanished`, `room`, `rsync`, `disk`, `compare`, `clone`, `drop`, `folder`, `record`, `mark`, `links`, `putback`, `name`, `commit`
     (in `states.json`'s `last.code` also `yanked`, said once for the disk by `target_yanked`, and `no_room`);
     `target_files_no_room {id, name, unit, need, free, room, gone, frozen}` (bytes; `gone`, `frozen`: units that could go); `target_files_sync {id, name}`. Warnings `target_files_missed {id, name, unit, state, n, path}`, `target_files_hidden {id, name, unit, state, n, path}` (folders behind a file, `hidden` above), `target_files_suspect {id, name, unit, state, was, files_before, files,
-    bytes_before, bytes, frozen}`, `target_files_undeleted {id, name, unit}` (something old can't be deleted), `target_full` with `mode=files` and `gone`, `frozen` (what could go).
+    bytes_before, bytes, frozen}`, `target_files_undeleted {id, name, unit}` (something old can't be deleted), `target_full` with `mode=files` and `gone`, `frozen` (what could go),
+    `target_files_low {id, name, free, size, full, gone, frozen}` (said once; `full`: below that nothing new is begun).
   * **A slow, stalled, cloned or still used disk** (both modes; engine `ub_left_wait`, `target_unmount`, `target_released`, `target_twins`; office
     `targetRunMoving()`, `targetUnmount()`, `targetReleased()`, `targetTwins()`; `testUsbFilesStalled`, `testUsbFilesOffice`):
     * **«Moves»** = another value in the COMPLETED counters of the partition's and its disk's `/sys/class/block/<x>/stat`: requests and sectors read, written,
@@ -2141,7 +2144,7 @@ The same thing has the same word on every desk and text; grammar follows the wor
       `target_storage_there` fails, the disk is synced and unmounted.
   * `target_begin <id>` → 0: the target is held (fd 8), the disk mounted read/write at `target_mount_point <id>` with its options, the marker
     checked; `${TGT[$id|folder]}` is the server's folder there and a real one (made anew when it is missing; a file or a link: refused). 1: nothing may be written, `TGT_OK` says why (said). **The room is not
-    looked at** — the writer prunes first, then looks (`files_low`). `target_end <id>` syncs, unmounts, writes
+    looked at** — the writer prunes first, then looks (`files_full`). `target_end <id>` syncs, unmounts, writes
     `disk.json`, lets go; `targets_finish` calls it on a stop. **It knows only Kopia's processes:** the writer ends its own (rsync, cp, rm) before `target_end`, also
     in the run's `cleanup` — a disk is never detached under a writer. After `target_end` `TGT_RESULT` may have become `failed` (the last sync).
   * `target_storage_there <id>` → 0: still the same partition, mounted only there, options in force, the marker unchanged, the folder a real one. Silent (but for a disk that does
