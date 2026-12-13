@@ -276,6 +276,8 @@ function testSnapshotNotes(): void
         $fx['set']([$a => '11']);
         snapshotScan(false);
         same('note: … a sleeping pool isn\'t listed — its notes stay', ['12'], array_map('strval', array_keys($read()['zfs'] ?? [])));
+        snapshotNotesSweep(['zfs' => ['pools' => [['name' => 'tank', 'asleep' => true]], 'snapshots' => []]], time());
+        same('note: … also with no list of it at all (her state began anew while it slept)', ['12'], array_map('strval', array_keys($read()['zfs'] ?? [])));
         snapshotNotesSweep(['zfs' => ['pools' => [['name' => 'vault', 'asleep' => false]], 'snapshots' => []]], time());
         same('note: … a pool that isn\'t there — its notes stay', ['12'], array_map('strval', array_keys($read()['zfs'] ?? [])));
         file_put_contents("$tmp/disks.ini", "[\"tank\"]\nname=\"tank\"\ntype=\"Cache\"\nfsType=\"zfs\"\nspundown=\"0\"\n");
