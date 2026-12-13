@@ -668,7 +668,9 @@ function testSnapshotBulkJob(): void
         $after = (array) json_decode((string) file_get_contents(snapshotBulkFile()), true);
         same('bulk: she is let go — the job ends at once: nothing destroyed, nothing more than «running» written', [[], 'running', 0],
             [$fx['calls'](), $after['state'] ?? null, $after['done'] ?? null]);
-        // … let go during a piece: that piece is done, nothing written after it
+        // … let go during a piece (a job of its own: the one above is never taken up again): that piece is done, nothing written after it
+        $try($rest);
+        $fx['calls']();
         $asked = 0;
         $GLOBALS['snapshot'] = null;
         snapshotBulkJob(['hired' => function () use (&$asked): bool {
