@@ -1015,7 +1015,8 @@ files_disks() { local r; r="$(files_ini)" || return 1; awk -F'\037' 'NF && $3 !=
 # the disk itself, if it is awake. Without an id the name alone counts.
 # WITHOUT THIS FILE (the first time) what Unraid shows must do: mounted, or formatted once (by: status). Never formatted is only what says «no file
 # system», has no uuid and whose device (deviceSb) was read and is blank. Its fsType says nothing then: that is what the user chose for it, also before
-# formatting. An array disk without a deviceSb can't be told; a pool without one is new if no type was chosen either. In doubt: formatted once
+# formatting. An array disk without a deviceSb can't be told; a pool without one is new if no type was chosen either. One that sleeps is not
+# woken for it. In doubt: formatted once
 UB_FILES_SEEN="$UB_STATE/disks-seen.json"
 UB_DEV="${UB_DEV:-/dev}"; UB_UDEV_DATA="${UB_UDEV_DATA:-/run/udev/data}"
 # files_state_edit <file in state/> <jq program> [jq options] - {v: 1, …} changed in place: one at a time (the office's look has no engine's lock), written beside
@@ -1083,7 +1084,7 @@ files_fs_id() {
     return 1
 }
 # files_seen_look -> FL_SEEN, the memory brought up to date; the user's yes for a disk ends once it is mounted. 1: it could not be noted.
-# A sleeping disk is asked nothing (but the first time, one that is not mounted)
+# A sleeping disk is asked nothing
 files_seen_look() {
     local rows n t st ft id dev asleep mem=1 settled=1 how add="" new="" x rc=0
     local -a over=()
@@ -1111,7 +1112,8 @@ files_seen_look() {
                     [[ -n "$id" || -z "$dev" ]] || { files_udev_id "$UB_DEV/$dev" || [[ "$asleep" == "1" ]] || files_fs_id "$UB_DEV/$dev"; id="$FI"; }
                     [[ -n "$id" && " ${FL_SEEN[*]} " == *" $id "* ]] || continue
                 elif [[ "${st,,}" == *"no file system"* && -z "$id" ]]; then
-                    if [[ -n "$dev" ]]; then files_fs_id "$UB_DEV/$dev"; (( $? != 2 )) || continue; id="$FI"
+                    if [[ -n "$dev" && "$asleep" == "1" ]]; then files_udev_id "$UB_DEV/$dev"; id="$FI"       # never woken to look: in doubt
+                    elif [[ -n "$dev" ]]; then files_fs_id "$UB_DEV/$dev"; (( $? != 2 )) || continue; id="$FI"
                     elif [[ "$t" == "Cache" && ( -z "$ft" || "$ft" == "auto" ) ]]; then continue; fi
                 fi ;;
             *)                                             # being started, mounted or formatted: nobody knows yet

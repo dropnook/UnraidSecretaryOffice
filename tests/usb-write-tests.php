@@ -1987,6 +1987,20 @@ function testUsbWriteSeen(): void
     $w->disks(['disk6' => $new]);
     $w->night();
     same('usb write: ... once Unraid is through: a new disk', ['ok', null, null], $last(), $w->log);
+    // F7: the very first look, and the disk sleeps: not read - the doubt, also once it is awake (its name is noted)
+    @unlink($file);
+    @unlink("{$w->t}/asked");
+    $w->md('md6p1', null, $blank);
+    $w->disks(['disk6' => ['spundown' => '1'] + $new]);
+    $ask .= '; head() { [[ "${*: -1}" != "$T/dev/"* ]] || echo "head $*" >>"$T/asked"; command head "$@"; }';
+    $w->night($ask, ['MODE' => 'seen']);
+    $a = [$seen(), file_exists("{$w->t}/asked")];
+    $w->night($ask);
+    same('usb write: no memory yet, an unformatted disk that sleeps: not read, held as one that may have been formatted once', [[['disk6', 'maple'], false], ['held', 'disk_missing', 'disk6'], false], [$a, $last(), file_exists("{$w->t}/asked")], $w->log);
+    @unlink($file);
+    $w->disks(['disk6' => $new]);
+    $w->night($ask, ['MODE' => 'seen']);
+    same('usb write: ... awake it is read, and blank: a new one', [['maple'], true], [$seen(), file_exists("{$w->t}/asked")], $w->log);
     // a file nobody can read is no memory; one that can't be written ends nothing
     file_put_contents($file, '{"v":1,"disks":');
     $w->md('md6p1', null, $dirty);
