@@ -253,6 +253,7 @@
     "one": "Snapshot créé",
     "other": "{n} snapshots créés"
   },
+  "fire_note": "Tes notes sur les snapshots sont rangées aussi.",
   "panel.from": "De",
   "panel.goes": "Part",
   "panel.in": "Contient",

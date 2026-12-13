@@ -253,6 +253,7 @@
     "one": "Snapshot erstellt",
     "other": "{n} Snapshots erstellt"
   },
+  "fire_note": "Deine Notizen zu den Snapshots werden mit weggeräumt.",
   "panel.from": "Von",
   "panel.goes": "Geht",
   "panel.in": "Darin",

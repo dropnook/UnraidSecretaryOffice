@@ -253,6 +253,7 @@
     "one": "Snapshot creato",
     "other": "{n} snapshot creati"
   },
+  "fire_note": "Anche le tue note sugli snapshot vengono tolte.",
   "panel.from": "Da",
   "panel.goes": "Va via",
   "panel.in": "Contiene",

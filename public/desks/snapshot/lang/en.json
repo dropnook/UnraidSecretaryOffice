@@ -253,6 +253,7 @@
     "one": "Snapshot created",
     "other": "{n} snapshots created"
   },
+  "fire_note": "Your notes on the snapshots are cleared away too.",
   "panel.from": "From",
   "panel.goes": "Goes",
   "panel.in": "Contains",

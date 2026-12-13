@@ -253,6 +253,7 @@
     "one": "Instantánea creada",
     "other": "{n} instantáneas creadas"
   },
+  "fire_note": "Tus notas sobre las instantáneas también se retiran.",
   "panel.from": "De",
   "panel.goes": "Se va",
   "panel.in": "Contiene",
