@@ -84765,9 +84765,23 @@ SH);
         [['2026-01-01T03:00:00Z', '20260101-0300', 5], ['2026-01-02T03:00:00Z', $stamp, 0]]));
     $knob('snaps-main.json', $snaps);
     $knob("snaps-uso-$tid.json", $snaps);
+    // 2.95 (2.87.4's rule in the engine of several targets): the state before is of a run this server's history doesn't have - another
+    // server's, in its own words; a run of this server's (its line in history.jsonl, no identity noted: an engine before 2.87.3) - as before.
+    // Either way once, whichever target shows it first
+    $empty = fn (): array => array_values(array_map(fn ($w) => ['code' => $w['code'], 'params' => $w['params'] ?? null],
+        array_filter($status()['warning_items'] ?? [], fn ($w) => in_array($w['code'], ['source_now_empty', 'source_empty_other'], true))));
+    [, $out] = $run();
+    same('targets: a source without a single file, on «main» and on a target, the state before not this server\'s - said once, in the new server\'s words',
+        [['code' => 'source_empty_other', 'params' => ['sources' => 'appdata']]], $empty(), $out . $log());
+    file_put_contents("$data/state/history.jsonl", json_encode(['run' => '20260101-0300', 'result' => 'ok', 'packages' => ['base' => '/x']]) . "\n", FILE_APPEND);
+    $stamp = date('Ymd-Hi', intdiv(testsClockNow($clock), 60) * 60 + 60);
+    $snaps = json_encode(array_map(fn ($x) => ['source' => ['host' => 'kopia', 'userName' => 'root', 'path' => '/uso/appdata'], 'description' => "run $x[1]", 'startTime' => $x[0], 'rootEntry' => ['summ' => ['files' => $x[2]]]],
+        [['2026-01-01T03:00:00Z', '20260101-0300', 5], ['2026-01-02T03:00:00Z', $stamp, 0]]));
+    $knob('snaps-main.json', $snaps);
+    $knob("snaps-uso-$tid.json", $snaps);
     [, $out] = $run();
     same('targets: a source without a single file, on «main» and on a target - said once', [['code' => 'source_now_empty', 'params' => ['sources' => 'appdata']]],
-        array_values(array_filter($status()['warning_items'] ?? [], fn ($w) => $w['code'] === 'source_now_empty')), $out . $log());
+        $empty(), $out . $log());
     $knob('snaps-main.json', null);
     $knob("snaps-uso-$tid.json", null);
     same('targets: every date call one the tests\' clock knows', '', testsClockUnsupported($clock));
@@ -87027,7 +87041,21 @@ const TESTS_SLOW = [
     'testPartnerRepair' => 4
 ];
 // The tests --jobs runs with nothing beside them (testsParallel()): each one, why
-const TESTS_ALONE = [];
+const TESTS_ALONE = [
+    // The USB tests that mount filesystems of their own (loop devices, device mapper, ZFS pools in files) and count on an unmount
+    // letting them go: every engine run of a test beside them begins with unshare -m, which copies all mounts of the server -
+    // theirs too. Unmounted here, the filesystem then lives on in that other namespace with its page cache: the «bad sectors»
+    // loaded afterwards are never read from the device (a state where none may be), dm devices, loops and pools stay busy.
+    // Seen on Tower, 2026-12-13, the first suite of this line with --jobs: 120 red, each of them green alone.
+    'testUsbFilesSeam', 'testUsbFilesStalled', 'testUsbFilesFormat',
+    'testUsbPartsHeld', 'testUsbPartsPlace', 'testUsbPartsUnmounted', 'testUsbPartsLeftOut', 'testUsbPartsSubvolumes', 'testUsbPartsLook', 'testUsbPartsGone',
+    'testUsbPartsPoolGone', 'testUsbPartsMeantOver', 'testUsbPartsOffMeanwhile', 'testUsbPartsNotMounted', 'testUsbPartsRoot',
+    'testUsbWriteNights', 'testUsbWriteCuts', 'testUsbWriteCutDeletes', 'testUsbWriteRefused', 'testUsbWriteFull', 'testUsbWriteReserve', 'testUsbWriteStops',
+    'testUsbWriteMissed', 'testUsbWriteLoss', 'testUsbWriteHoles', 'testUsbWriteGuards', 'testUsbWriteRules', 'testUsbWriteTimes', 'testUsbWriteForget',
+    'testUsbWriteDoubt', 'testUsbWriteLinks', 'testUsbWriteUnlisted', 'testUsbWriteNewDisk', 'testUsbWriteSeen', 'testUsbWriteTooBig', 'testUsbWriteMeant',
+    'testUsbWriteVmLive', 'testUsbWriteSecondLines', 'testUsbWriteOverlay', 'testUsbWriteFuzz', 'testUsbWriteRun', 'testUsbWriteHidden', 'testUsbWriteClamped',
+    'testUsbWriteNever', 'testUsbWriteTwins', 'testUsbWriteOldest',
+];
 $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlansTolerant', 'testSnapPlanIdNeverReused', 'testSleepingPools', 'testSnapshotNames', 'testJack', 'testJackPlan', 'testJackNoPython', 'testJackRun', 'testJackNoWake', 'testJackStructure', 'testJackLive', 'testJackReserveSleep', 'testJackLiveGdb', 'testJackWatch', 'testGatherSync', 'testJackSizes', 'testJackShareDataset', 'testJackPool', 'testJackImport', 'testJackForeign', 'testOfficeCron', 'testCaretakerCronLook', 'testMenuName', 'testSetupListDiff', 'testNoScriptNames', 'testPhpVarNames', 'testDetailsKept', 'testSetupDiscard', 'testWhereArrayZfs', 'testEstimates', 'testBackupFirstUpload', 'testBackupRough', 'testNotify', 'testNotifyLayout', 'testNotifyCenter', 'testCaretakerAcks', 'testAckContent', 'testCaretakerAckDrift', 'testJackLetGo', 'testJackMover', 'testJackGatherCache', 'testJackRsync', 'testJackTidyDisks', 'testJackUpstream', 'testJackPersons', 'testJackNotInBudget', 'testJackProgress', 'testJackReadyShares',
                       'testLogsFlood',
                       'testWatchmanHandMore',
