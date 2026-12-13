@@ -1985,6 +1985,144 @@ async function busyMark(browser) {
   res.ms = Date.now() - t0;
   return res;
 }
+// ------------------------------------------------------------------ the panel of one snapshot (round 3 of her page, 2026-12-13)
+// Ms. Snapshotini's list: a click on a row unfolds its panel, a click on a mark of the strip opens one under the group's
+// head and leaves the group as it is - and neither asks the server anything (no look, no command, no disk). The note: what
+// is typed stays through a redraw, «Save» posts it once, the row shows it as text. Both themes, both widths.
+async function snapPanel(browser) {
+  const res = { route: 'snap panel', theme: 'both', width: 1440, tested: 0, skipped: 0, capped: 0, hidden: 0, sections: 0, fails: [], ms: 0 };
+  const t0 = Date.now();
+  const fail = (what) => res.fails.push(what);
+  const state = () => JSON.parse(fs.readFileSync(path.join(REPO, 'tests', 'ui', 'demo', 'snapshot-panel.json'), 'utf8'));
+  const h = await startHarness({ demo: true, alias: { snapshot: 'snapshot-panel' } });
+  const one = state().zfs.snapshots.find((s) => s.src && s.src.by === 'made' && !s.mounts.length && s.ds.includes('/'));
+  const words = '<b>before</b> the update';
+  h.setPost('snapshot.note', (j) => {
+    const st = state();
+    for (const s of st.zfs.snapshots) if (s.id === j.id) s.note = j.text;
+    return { state: st };
+  });
+  h.setPost('snapshot.hold', (j) => {
+    const st = state();
+    for (const s of st.zfs.snapshots) if (s.id === j.id) s.holds = ['unraid-secretary-office'];
+    return { state: st };
+  });
+  try {
+    for (const theme of ['dark', 'light']) {
+      for (const width of [1440, 375]) {
+        const at = `${theme} ${width}`;
+        const ctx = await browser.newContext({ viewport: { width, height: 900 }, locale: 'en-US' });
+        await ctx.addInitScript((t) => { try { localStorage.setItem('office.theme', t); } catch (e) { /* none */ } }, theme);
+        const page = await ctx.newPage();
+        const errors = [];
+        page.on('pageerror', (e) => errors.push(`page error: ${String(e.message).slice(0, 160)}`));
+        page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text().slice(0, 160)); });
+        const asked = [];
+        page.on('request', (r) => { if (r.url().includes('api.php')) asked.push(r.method() === 'POST' ? `POST ${(r.postData() || '').slice(0, 80)}` : r.url().split('?')[1]); });
+        await page.goto(`${h.url}#/snapshot/snapshots`, { waitUntil: 'load' });
+        const sel = `.row[data-id="${one.id}"]`;
+        await page.waitForSelector(sel, { timeout: 15000 });
+        await page.waitForTimeout(800);
+        const look = () => page.evaluate((q) => {
+          const r = document.querySelector(q);
+          const g = r && r.closest('.group');
+          const seen = (n) => !!n && n.getBoundingClientRect().height > 0;
+          return { row: !!r && r.classList.contains('open'), said: r && r.querySelector('.row-name').getAttribute('aria-expanded'), panel: seen(r && r.querySelector('.sp-panel')),
+            slot: seen(g && g.querySelector('.sp-slot .sp-panel')), closed: !!g && g.classList.contains('closed'), on: g ? g.querySelectorAll('.timeline circle.on').length : 0,
+            acts: r ? [...r.querySelectorAll('.sp-panel-acts button')].map((b) => b.dataset.act).join() : '', wide: document.documentElement.scrollWidth > window.innerWidth + 1 };
+        }, sel);
+        // her page's own look, as every minute: the list is drawn anew — said so when it isn't (then the checks below say nothing)
+        const anew = async () => {
+          await page.evaluate((q) => { document.querySelector(q).dataset.old = '1'; return Office.desks.get('snapshot').poll(); }, sel);
+          await page.waitForTimeout(200);
+          if (await page.evaluate((q) => !!document.querySelector(q).dataset.old, sel)) fail(`${at}: the list wasn't drawn anew — nothing checked`);
+        };
+        // the row
+        asked.length = 0;
+        await page.click(`${sel} .row-name`);
+        await page.waitForTimeout(700);
+        let v = await look();
+        res.tested++;
+        if (!v.row || v.said !== 'true' || !v.panel || v.acts !== 'now,hold,rename,delete' || v.closed) fail(`${at}: a click on the row doesn't unfold its panel with its four buttons (${JSON.stringify(v)})`);
+        if (asked.length) fail(`${at}: opening the panel asked the server: ${asked.join(' · ')}`);
+        if (v.wide) fail(`${at}: the page scrolls sideways with the panel open`);
+        // the note: typed, the desk drawn anew (the messenger's word), saved
+        await page.fill(`${sel} [data-note]`, words);
+        await anew();
+        const typed = await page.evaluate((q) => { const i = document.querySelector(`${q} [data-note]`); return i && { value: i.value, focus: document.activeElement === i }; }, sel);
+        res.tested++;
+        if (!typed || typed.value !== words || !typed.focus) fail(`${at}: what was typed is lost once the desk draws itself anew (${JSON.stringify(typed)})`);
+        const before = h.posts.length;
+        await page.click(`${sel} .sp-note button`);
+        await page.waitForTimeout(500);
+        const sent = h.posts.slice(before).filter((p) => p.action === 'snapshot.note');
+        const said = await page.evaluate((q) => { const r = document.querySelector(q); const n = r.querySelector('.row-meta .note'); return { text: n && n.textContent, html: !!(n && n.querySelector('b')), open: r.classList.contains('open'), save: !r.querySelector('.sp-note button').hidden }; }, sel);
+        res.tested++;
+        if (sent.length !== 1 || sent[0].data.id !== one.id || sent[0].data.text !== words || (sent[0].data.seen || {})[one.id] !== one.guid) fail(`${at}: «Save» doesn't send the note once (${JSON.stringify(sent.map((p) => p.data))})`);
+        if (said.text !== `«${words}»` || said.html || !said.open || said.save) fail(`${at}: the saved note isn't in the row as text, the panel still open (${JSON.stringify(said)})`);
+        // the keyboard: on the same control once the desk drew itself anew, and after an action began there
+        const where = () => page.evaluate(() => { const n = document.activeElement; return n && n.closest('.row') ? `${n.closest('.row').dataset.id} ${n.dataset.note ? 'note' : n.classList[0] === 'row-name' ? 'name' : n.classList[0] === 'more' ? 'more' : n.type === 'checkbox' ? 'box' : n.dataset.act}` : n ? `${n.tagName}.${n.className}` : ''; });
+        for (const [q, what] of [['.row-name', 'name'], ['.sp-panel [data-act="hold"]', 'hold'], ['.more', 'more'], ['input[type="checkbox"]', 'box']]) {
+          await page.focus(`${sel} ${q}`);
+          await anew();
+          const now = await where();
+          res.tested++;
+          if (now !== `${one.id} ${what}`) fail(`${at}: the keyboard was on «${what}» and isn't after the desk drew itself anew (${now})`);
+        }
+        await page.fill(`${sel} [data-note]`, `${words}!`);
+        await page.keyboard.press('Enter');
+        await page.waitForTimeout(400);
+        let key = await where();
+        res.tested++;
+        if (key !== `${one.id} note`) fail(`${at}: a note saved with Enter: the keyboard isn't in its field any more (${key})`);
+        await page.focus(`${sel} .sp-panel [data-act="hold"]`);
+        await page.keyboard.press('Enter');
+        await page.waitForTimeout(500);
+        key = await where();
+        res.tested++;
+        if (key !== `${one.id} release`) fail(`${at}: held by the keyboard: it isn't on «Release», in the same place (${key})`);
+        // closed again
+        await page.click(`${sel} .row-name`);
+        await page.waitForTimeout(150);
+        v = await look();
+        res.tested++;
+        if (v.row || v.panel || v.said !== 'false') fail(`${at}: the second click doesn't fold it (${JSON.stringify(v)})`);
+        // the strip (a phone has none): a mark opens its panel under the head, the group stays; ✕ closes it
+        if (width > 820) {
+          const mark = await page.evaluate((q) => {
+            const svg = document.querySelector(q).closest('.group').querySelector('.timeline');
+            svg.scrollIntoView({ block: 'center' });
+            const b = svg.querySelector('circle').getBoundingClientRect();
+            return { x: b.left + b.width / 2, y: b.top + b.height / 2 };
+          }, sel);
+          asked.length = 0;
+          await page.mouse.click(mark.x, mark.y);
+          await page.waitForTimeout(700);
+          v = await look();
+          res.tested++;
+          if (!v.slot || v.closed || v.on !== 1) fail(`${at}: a click on a mark doesn't open its panel under the head, the group as it was (${JSON.stringify(v)})`);
+          if (asked.length) fail(`${at}: opening it by the mark asked the server: ${asked.join(' · ')}`);
+          await page.evaluate((q) => document.querySelector(q).closest('.group').querySelector('.sp-panel-head button').focus(), sel);
+          await page.keyboard.press('Enter');
+          await page.waitForTimeout(150);
+          v = await look();
+          res.tested++;
+          if (v.slot || v.closed || v.on) fail(`${at}: ✕ doesn't close the panel under the head (${JSON.stringify(v)})`);
+          key = await page.evaluate((q) => document.activeElement === document.querySelector(q).closest('.group').querySelector('.group-head'), sel);
+          res.tested++;
+          if (!key) fail(`${at}: … and the keyboard isn't on the group's head then`);
+        }
+        for (const e of [...new Set(errors)]) fail(`${at}: ${e}`);
+        await ctx.close();
+      }
+    }
+  } catch (e) {
+    fail(String(e.message || e).split('\n')[0].slice(0, 200));
+  }
+  await h.close();
+  res.ms = Date.now() - t0;
+  return res;
+}
 // ------------------------------------------------------------------ a job gone silent (OFFICE_JOB_STALE, 2026-11-07)
 // A restore and a drill whose heartbeat stopped: the agent's word in the state → the sentence on the card, the wave stays,
 // «running» gone, no new button; the heartbeat moving on in the job file → the sentence goes at once. Both themes, both widths.
@@ -2390,6 +2528,7 @@ if (!opt.states && (!opt.only || routes.includes('caretaker'))) results.push(awa
 if (!opt.states && (!opt.only || routes.includes('caretaker'))) results.push(await pairAddress(browser));
 if (!opt.states && (!opt.only || routes.includes('backup'))) results.push(await partnerStreams(browser));
 if (!opt.states && (!opt.only || routes.includes('snapshot'))) results.push(await busyMark(browser));
+if (!opt.states && (!opt.only || routes.includes('snapshot'))) results.push(await snapPanel(browser));
 if (!opt.states && (!opt.only || routes.includes('fanboy'))) results.push(await reportDesk(browser));
 if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await staleJob(browser));
 if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await keptFilter(browser));
@@ -2402,7 +2541,7 @@ await harness.close();
 // UC_FORCE_FAIL=<route>: one page of that route (the first in the table's order) gets a failure of its own - how
 // tools/release.sh shows its retry of a red page (USO_RELEASE_FLAKY there). Never set in a real run.
 const ONLY_OF = { 'cleanup map': 'cleanup/where', 'dialog stack': 'jack/setup', 'jack structure': 'jack', 'jack gdb flash': 'jack/setup', 'first start': 'caretaker',
-  'USO network card': 'caretaker', 'pair address': 'caretaker', 'partner streams': 'backup', 'busy mark': 'snapshot', 'report desk': 'fanboy' };
+  'USO network card': 'caretaker', 'pair address': 'caretaker', 'partner streams': 'backup', 'busy mark': 'snapshot', 'snap panel': 'snapshot', 'report desk': 'fanboy' };
 // the --only route that runs a result's page again (a route walk, a special check: its desk's route)
 const onlyOf = (r) => ONLY_OF[r.route] || (r.route.endsWith(' routes') ? r.route.slice(0, -' routes'.length) : r.route);
 

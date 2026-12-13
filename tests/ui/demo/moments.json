@@ -227,31 +227,20 @@
   "nr": 5,
   "desk": "snapshot",
   "moment": "why",
-  "title": "Frau Snapshotini - ein Snapshot im Detail, «Warum so verschieden?» erklärt",
-  "route": "snapshot",
+  "title": "Frau Snapshotini - ein Snapshot aufgeklappt: von wem, was darin ist, die eigene Notiz",
+  "route": "snapshot/snapshots",
+  "states": {
+   "snapshot": "snapshot-panel"
+  },
   "prepare": [
    {
-    "js": "[...document.querySelectorAll(\"label\")].find((n) => n.textContent.startsWith(Office.t(\"snapshot.show_backup\"))).querySelector(\"input\").click()",
+    "click": "[data-id=\"zfs:daten/Dokumente@vor-update-20261210-1400\"] .row-name",
     "pause": 500
-   },
-   {
-    "click": "[data-id=\"zfs:daten/Familienfotos@uso-backup-20261009-0430\"] .row-name",
-    "pause": 500
-   },
-   {
-    "click": "#sso-dialog .sp-why",
-    "pause": 400
-   },
-   {
-    "js": "const d = document.getElementById('sso-dialog'); if (d) d.style.maxHeight = 'none'",
-    "pause": 300
    }
   ],
   "clip": [
-   "#sso-dialog"
-  ],
-  "viewport": true,
-  "height": 1300
+   "[data-id=\"zfs:daten/Dokumente@vor-update-20261210-1400\"]"
+  ]
  },
  {
   "nr": 6,

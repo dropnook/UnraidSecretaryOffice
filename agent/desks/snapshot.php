@@ -24,6 +24,7 @@ declare(strict_types=1);
  *
  * Whose a snapshot is and what she does to it — hers, Mr. Backupsy's, another tool's, unknown — is ONE table:
  * snapshot-lanes.php (with her record of what she made and the job that deletes several of hers at once).
+ * The panel of one snapshot — when it goes, what isn't in it, the user's note — is snapshot-panel.php.
  * «Am I covered?» — which shares her schedules take, and the shares that are a plain folder on ZFS — is snapshot-cover.php.
  */
 
@@ -67,18 +68,21 @@ desk('snapshot', [
         'estimate' => fn (array $r) => ['ok' => true] + snapshotEstimate(snapshotIdList($r, 'ids')),
         'create'   => fn (array $r) => snapshotCreate($r, true),      // made on her page: noted as hers (snapshotMadeNote())
         // on a sleeping pool only with `wake` (the page asks for it explicitly) — never woken on her own
-        'delete'   => fn (array $r) => snapshotDelete(snapshotIdList($r, 'ids'), boolField($r, 'unmount'), boolField($r, 'wake')),
+        'delete'   => fn (array $r) => snapshotDelete(snapshotIdList($r, 'ids'), boolField($r, 'unmount'), boolField($r, 'wake'), seen: snapshotSeen($r)),
         // the same, the automounts of those snapshots ZFS can't drop unmounted first (in a container or process: through its namespace)
-        'free_mounts' => fn (array $r) => snapshotDelete(snapshotIdList($r, 'ids'), false, boolField($r, 'wake'), true),
+        'free_mounts' => fn (array $r) => snapshotDelete(snapshotIdList($r, 'ids'), false, boolField($r, 'wake'), true, seen: snapshotSeen($r)),
         // several of her own at once: a job through atd, its status in her state (snapshot-lanes.php)
-        'bulk_delete' => fn (array $r) => snapshotBulkStart(snapshotIdList($r, 'ids'), boolField($r, 'wake')),
+        'bulk_delete' => fn (array $r) => snapshotBulkStart(snapshotIdList($r, 'ids'), boolField($r, 'wake'), snapshotSeen($r)),
         'bulk_status' => fn (array $r) => ['ok' => true, 'bulk' => snapshotBulkPublic()],
         'bulk_clear'  => fn (array $r) => snapshotBulkClear(),
         'bulk_stop'   => fn (array $r) => snapshotBulkStop(),
-        'rename'   => fn (array $r) => snapshotRename(snapshotIdField($r, 'id'), textField($r, 'name'), boolField($r, 'wake')),
-        'hold'     => fn (array $r) => snapshotHold(snapshotIdField($r, 'id'), true, boolField($r, 'wake')),
-        'release'  => fn (array $r) => snapshotHold(snapshotIdField($r, 'id'), false, boolField($r, 'wake')),
-        'unmount'  => fn (array $r) => snapshotUnmountRequest(snapshotIdField($r, 'id'), boolField($r, 'wake')),
+        'rename'   => fn (array $r) => snapshotRename(snapshotIdField($r, 'id'), textField($r, 'name'), boolField($r, 'wake'), snapshotSeen($r)),
+        'hold'     => fn (array $r) => snapshotHold(snapshotIdField($r, 'id'), true, boolField($r, 'wake'), snapshotSeen($r)),
+        'release'  => fn (array $r) => snapshotHold(snapshotIdField($r, 'id'), false, boolField($r, 'wake'), snapshotSeen($r)),
+        // the user's words on one (snapshot-panel.php): only an empty text that was sent takes them away, never a missing one
+        'note'     => fn (array $r) => is_string($r['text'] ?? null) ? snapshotNote(snapshotIdField($r, 'id'), optText($r, 'text'), snapshotSeen($r))
+            : throw new Problem('missing_field', ['field' => 'text']),
+        'unmount'  => fn (array $r) => snapshotUnmountRequest(snapshotIdField($r, 'id'), boolField($r, 'wake'), snapshotSeen($r)),
         // the entries a deleted VM left in Unraid's snapshot list (only those with nothing left on disk) — and back (issue #3)
         'vm_unlist' => fn (array $r) => snapshotVmUnlist(snapshotVmField($r, 'vm')),
         'vm_relist' => fn (array $r) => snapshotVmRelist(textField($r, 'id')),
@@ -258,6 +262,10 @@ function snapshotScan(bool $readBtrfs, bool $wake = false, array $btrfsOnly = []
     ];
     $state['plans'] = snapPlansPublic($state);
     $state = snapshotLaneMark($state);          // whose each one is (`src`): the page offers by it, the actions ask it again
+    // the panel of one snapshot (snapshot-panel.php): when it goes, what isn't in it, the user's note on it
+    $state = snapshotWithoutMark(snapshotGoesMark($state, time()));
+    snapshotNotesSweep($state, (int) $t0);
+    $state = snapshotNotesMark($state);
     $state['bulk'] = snapshotBulkPublic();      // a deletion of several of hers, at work or ended (null: none)
     // «Am I covered?» (snapshot-cover.php): where the shares' folders lie — awake places only, a sleeping one keeps its
     // answer — and which of her plans take them; null: not looked at yet
@@ -450,7 +458,7 @@ function snapshotReadZfs(?array $old = null, bool $wake = false, ?array $host = 
     $r = ['ds' => [0, '', ''], 'snaps' => [0, '', '']];
     if ($look) {
         $r = runAll([
-            'ds'    => [$zfs, 'list', '-Hp', '-t', 'filesystem,volume', '-o', 'name,type,used,avail,refer,usedbysnapshots,mountpoint', '-r', ...$look],
+            'ds'    => [$zfs, 'list', '-Hp', '-t', 'filesystem,volume', '-o', 'name,type,used,avail,refer,usedbysnapshots,mountpoint,creation', '-r', ...$look],
             'snaps' => [$zfs, 'list', '-Hp', '-t', 'snapshot', '-o', 'name,guid,creation,used,refer,written,userrefs,clones', '-r', ...$look],
         ], 90);
         foreach ($r as $part => [$exit, , $err]) {
@@ -488,6 +496,7 @@ function snapshotReadZfs(?array $old = null, bool $wake = false, ?array $host = 
             'snapused' => num($snapused),
             'mount'    => str_starts_with($mountpoint, '/') ? $mountpoint : null,
             'children' => 0,
+            'born'     => isset($f[7]) && ctype_digit($f[7]) ? (int) $f[7] : null,      // what a snapshot above it can leave out (snapshot-panel.php)
         ];
     }
     foreach ($volumes as $name => $_) {
@@ -687,6 +696,7 @@ function snapshotBtrfsPart(?array $old, bool $read, bool $wake, array $only): ar
             'scanned' => $oldDevices[$mount]['scanned'] ?? null,
             'error'   => $oldDevices[$mount]['error'] ?? null,
             'subs'    => $oldDevices[$mount]['subs'] ?? null,     // subvolumes inside its folders (snapshotBtrfsSubs()); null: not known
+            'subs_at' => $oldDevices[$mount]['subs_at'] ?? null,  // the same by path => the generation they came with (snapshotBtrfsSubsAt())
             'array'   => isset($arrayDisks[$name]),     // an array disk, else a pool of its own (cache …) or an unassigned disk
         ];
         $snaps = $oldSnaps[$mount] ?? [];
@@ -696,6 +706,7 @@ function snapshotBtrfsPart(?array $old, bool $read, bool $wake, array $only): ar
                 $d['scanned'] = time();
                 $d['asleep'] = false;
                 $d['subs'] = $fresh[$mount]['subs'];
+                $d['subs_at'] = $fresh[$mount]['subs_at'];
                 $snaps = $fresh[$mount]['snapshots'];
             }
         }
@@ -715,33 +726,47 @@ function snapshotBtrfsPart(?array $old, bool $read, bool $wake, array $only): ar
  */
 function snapshotBtrfsSubs(string $all, string $readonly): array
 {
-    $line = '/^ID (\d+) gen \d+ top level \d+ path (.+)$/m';
-    $ro = preg_match_all($line, $readonly, $m) ? array_flip($m[1]) : [];
-    $paths = [];
-    foreach (preg_match_all($line, $all, $m, PREG_SET_ORDER) ? $m : [] as [, $id, $path]) {
-        if (!isset($ro[$id]) && $path[0] !== '.'
-            && !preg_match('#/(btrfs/subvolumes|io\.containerd\.snapshotter\.v1\.btrfs|\.UnraidSecretaryOffice-trash)/|\.(aside|putback)-\d{8}-\d{6}/#', "/$path/")) {
-            $paths[] = $path;
-        }
-    }
-    sort($paths, SORT_STRING);
-    $out = $got = [];
-    foreach ($paths as $path) {
-        for ($up = $path; ($cut = strrpos($up, '/')) !== false;) {
-            $up = substr($up, 0, $cut);
-            if (isset($got[$up])) {
-                continue 2;                 // inside one already named
-            }
-        }
-        $got[$path] = true;
-        [$top, $in] = explode('/', $path, 2) + [1 => ''];
+    $out = [];
+    foreach (array_keys(snapshotBtrfsSubsAt($all, $readonly)) as $path) {
+        [$top, $in] = explode('/', (string) $path, 2) + [1 => ''];
         $out[$top]['n'] = ($out[$top]['n'] ?? 0) + 1;
         $out[$top]['names'] = array_slice([...$out[$top]['names'] ?? [], $in], 0, 20);
     }
     return $out;
 }
 
-/** @param list<string> $mounts  @return array<string, array{snapshots: list<array>, subs: ?array, error: ?array}> */
+/**
+ * The same subvolumes by path => the generation each came with (`subvolume list -c`; null: the list doesn't say): a
+ * snapshot of a later one leaves it out, one made before it existed leaves out nothing (snapshotWithoutMark()).
+ *
+ * @return array<string, ?int>
+ */
+function snapshotBtrfsSubsAt(string $all, string $readonly): array
+{
+    $line = '/^ID (\d+) gen \d+ (?:cgen (\d+) )?top level \d+ path (.+)$/m';
+    $ro = preg_match_all($line, $readonly, $m) ? array_flip($m[1]) : [];
+    $paths = [];
+    foreach (preg_match_all($line, $all, $m, PREG_SET_ORDER) ? $m : [] as [, $id, $gen, $path]) {
+        if (!isset($ro[$id]) && $path[0] !== '.'
+            && !preg_match('#/(btrfs/subvolumes|io\.containerd\.snapshotter\.v1\.btrfs|\.UnraidSecretaryOffice-trash)/|\.(aside|putback)-\d{8}-\d{6}/#', "/$path/")) {
+            $paths[$path] = $gen === '' ? null : (int) $gen;
+        }
+    }
+    ksort($paths, SORT_STRING);
+    $got = [];
+    foreach ($paths as $path => $gen) {
+        for ($up = (string) $path; ($cut = strrpos($up, '/')) !== false;) {
+            $up = substr($up, 0, $cut);
+            if (array_key_exists($up, $got)) {
+                continue 2;                 // inside one already named
+            }
+        }
+        $got[$path] = $gen;
+    }
+    return $got;
+}
+
+/** @param list<string> $mounts  @return array<string, array{snapshots: list<array>, subs: ?array, subs_at: ?array, error: ?array}> */
 function snapshotReadBtrfs(array $mounts): array
 {
     $btrfs = bin('btrfs');
@@ -755,7 +780,7 @@ function snapshotReadBtrfs(array $mounts): array
     foreach ($mounts as $i => $mount) {
         $commands["ro$i"] = [$btrfs, 'subvolume', 'list', '-s', '-r', $mount];
         $commands["q$i"] = [$btrfs, 'qgroup', 'show', '--raw', $mount];
-        $commands["all$i"] = [$btrfs, 'subvolume', 'list', $mount];
+        $commands["all$i"] = [$btrfs, 'subvolume', 'list', '-c', $mount];       // -c: the generation each came with
         $commands["allro$i"] = [$btrfs, 'subvolume', 'list', '-r', $mount];
     }
     $more = runAll($commands, 60);
@@ -764,7 +789,7 @@ function snapshotReadBtrfs(array $mounts): array
     foreach ($mounts as $i => $mount) {
         [$exit, $out, $err] = $lists[$i];
         if ($exit !== 0) {
-            $result[$mount] = ['snapshots' => [], 'subs' => null, 'error' => ['key' => 'command_failed', 'params' => ['detail' => trim($err) ?: "btrfs exit $exit"]]];
+            $result[$mount] = ['snapshots' => [], 'subs' => null, 'subs_at' => null, 'error' => ['key' => 'command_failed', 'params' => ['detail' => trim($err) ?: "btrfs exit $exit"]]];
             continue;
         }
         $readonly = [];
@@ -787,6 +812,7 @@ function snapshotReadBtrfs(array $mounts): array
                 continue;
             }
             [, $sid, $otime, $rel] = $m;
+            $cgen = preg_match('/^ID \d+ gen \d+ cgen (\d+) /', $line, $g) ? (int) $g[1] : null;
             $path = rtrim($mount, '/') . '/' . ltrim($rel, '/');
             $list[] = [
                 'id'       => "btrfs:$path",
@@ -805,10 +831,13 @@ function snapshotReadBtrfs(array $mounts): array
                 'readonly' => isset($readonly[$sid]),
                 'path'     => $path,
                 'docker'   => false,
+                'cgen'     => $cgen,
             ];
         }
-        $subs = $more["all$i"][0] === 0 && $more["allro$i"][0] === 0 ? snapshotBtrfsSubs($more["all$i"][1], $more["allro$i"][1]) : null;
-        $result[$mount] = ['snapshots' => $list, 'subs' => $subs, 'error' => null];
+        $known = $more["all$i"][0] === 0 && $more["allro$i"][0] === 0;
+        $result[$mount] = ['snapshots' => $list, 'error' => null,
+            'subs'    => $known ? snapshotBtrfsSubs($more["all$i"][1], $more["allro$i"][1]) : null,
+            'subs_at' => $known ? array_slice(snapshotBtrfsSubsAt($more["all$i"][1], $more["allro$i"][1]), 0, 200, true) : null];
     }
     return $result;
 }
@@ -1509,12 +1538,13 @@ function snapshotUnmount(array $s): array
     return $done;
 }
 
-function snapshotUnmountRequest(string $id, bool $wake = false): array
+function snapshotUnmountRequest(string $id, bool $wake = false, array $seen = []): array
 {
     $s = snapshotIndex(snapshotScan(false, $wake))[$id] ?? null;
     if (!$s) {
         throw new Problem('snapshot_gone', ['name' => snapshotShortId($id)]);
     }
+    snapshotRefuseOther($s, $seen);
     snapshotRefuseAsleep($s);
     $done = snapshotUnmount($s);
     if (!$done) {
@@ -1626,6 +1656,36 @@ function snapshotIdList(array $r, string $field): array
         }
     }
     return $ids;
+}
+
+/**
+ * Which snapshot the page showed under each id (`seen`: {id: its guid, a btrfs one's creation time}): a script may have put
+ * another one under the same name since (`@latest`), and nothing meant for the first is done to that. An id without an
+ * entry (an older page, a time never read) is taken by its name.
+ *
+ * @return array<string, string>
+ */
+function snapshotSeen(array $r): array
+{
+    $seen = $r['seen'] ?? [];
+    if (!is_array($seen) || count($seen) > 10000 || array_filter($seen, fn (mixed $is): bool => !is_string($is) || !preg_match('/^\d{1,20}$/D', $is))) {
+        throw new Problem('bad_request');
+    }
+    return $seen;
+}
+
+/** Is it another one than the page showed under its id? */
+function snapshotIsOther(array $s, array $seen): bool
+{
+    $is = (string) ($s['fs'] === 'zfs' ? $s['guid'] ?? '' : ($s['fs'] === 'btrfs' && empty($s['detected']) && !empty($s['t']) ? $s['t'] : ''));
+    return $is !== '' && isset($seen[$s['id']]) && $seen[$s['id']] !== $is;
+}
+
+function snapshotRefuseOther(array $s, array $seen): void
+{
+    if (snapshotIsOther($s, $seen)) {
+        throw new Problem('snapshot_other', ['name' => snapshotShortId((string) $s['id'])]);
+    }
 }
 
 function snapshotCheckName(string $name): void
@@ -1808,9 +1868,9 @@ function snapshotCreate(array $r, bool $made = false): array
  * id) are only her own (`bulk_not_mine` for each that isn't); one of Mr. Backupsy's never while a backup runs
  * (`engine_running`), never his newest where he still backs up (`engine_newest`). Before every destroy a line in her
  * record says what is about to go («deleting»), and «kept» what then stayed: whoever is killed in between leaves no
- * snapshot the Night Watchman would call gone.
+ * snapshot the Night Watchman would call gone. $seen: snapshotSeen() — another one under the same name stays.
  */
-function snapshotDelete(array $ids, bool $unmount = false, bool $wake = false, bool $free = false, ?bool $bulk = null): array
+function snapshotDelete(array $ids, bool $unmount = false, bool $wake = false, bool $free = false, ?bool $bulk = null, array $seen = []): array
 {
     // read btrfs targets fresh, so only what really exists gets deleted
     $mounts = snapshotBtrfsMountsOf($ids);
@@ -1828,6 +1888,8 @@ function snapshotDelete(array $ids, bool $unmount = false, bool $wake = false, b
         $short = snapshotShortId($id);
         if (!$s) {
             $failures[] = ['key' => 'snapshot_gone', 'params' => ['name' => $short]];
+        } elseif (snapshotIsOther($s, $seen)) {
+            $failures[] = ['key' => 'snapshot_other', 'params' => ['name' => $short]];
         } elseif (!empty($s['asleep'])) {
             $failures[] = ['key' => 'pool_asleep', 'params' => ['name' => $short, 'pool' => (string) $s['pool']]];
         } elseif ($s['docker']) {
@@ -2050,7 +2112,7 @@ function snapshotFreeMount(array $m): void
         + ($m['where'] === 'process' ? ['comm' => $comm, 'pid' => (int) $m['pid']] : []));
 }
 
-function snapshotRename(string $id, string $new, bool $wake = false): array
+function snapshotRename(string $id, string $new, bool $wake = false, array $seen = []): array
 {
     snapshotCheckName($new);
     $mounts = snapshotBtrfsMountsOf([$id]);
@@ -2058,6 +2120,7 @@ function snapshotRename(string $id, string $new, bool $wake = false): array
     if (!$s) {
         throw new Problem('snapshot_gone', ['name' => snapshotShortId($id)]);
     }
+    snapshotRefuseOther($s, $seen);
     snapshotRefuseAsleep($s);
     snapshotRefusePartner($s);
     if ($s['docker'] || $s['fs'] === 'vm') {
@@ -2093,7 +2156,7 @@ function snapshotRename(string $id, string $new, bool $wake = false): array
         if (file_exists($target)) {
             throw new Problem('name_exists', ['name' => $new, 'target' => $s['ds']]);
         }
-        if (!@rename($s['path'], $target)) {
+        if (!snapshotNoteRename((string) $s['path'], $target)) {      // its note goes by the path: both in one
             throw new Problem('rename_failed');
         }
         $newId = "btrfs:$target";
@@ -2105,12 +2168,13 @@ function snapshotRename(string $id, string $new, bool $wake = false): array
     return ['ok' => true, 'id' => $newId, 'state' => snapshotScan(false, $wake, $mounts)];
 }
 
-function snapshotHold(string $id, bool $on, bool $wake = false): array
+function snapshotHold(string $id, bool $on, bool $wake = false, array $seen = []): array
 {
     $s = snapshotIndex(snapshotScan(false, $wake))[$id] ?? null;
     if (!$s || $s['fs'] !== 'zfs' || $s['docker']) {
         throw new Problem('hold_zfs_only');
     }
+    snapshotRefuseOther($s, $seen);
     snapshotRefuseAsleep($s);
     snapshotRefusePartner($s);
     // never a hold of hers on one of Mr. Backupsy's: his retention would fail on it every run. One she put there before
