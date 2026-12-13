@@ -4342,6 +4342,7 @@ partner_why_text() {
         not_snapshotted) echo "no snapshot" ;; array_stopping) echo "array stop" ;; signal) echo "run stopped" ;;
         recv_failed) echo "receive failed" ;; send_failed) echo "send failed" ;; link_lost) echo "link lost" ;;
         no_answer) echo "no answer" ;; need_full) echo "no common snapshot" ;; refused) echo "refused" ;;
+        base_not_newest) echo "sent from a snapshot that isn't its newest" ;; copy_changed) echo "its copy was changed there" ;;
         *) echo "$1" ;;
     esac
 }
@@ -4381,6 +4382,7 @@ partner_missed_hint() {
         refused_window) echo " - outside its receiving window (an older office there; update it)" ;;
         not_agreed)     echo " - an older office there keeps only what its Team Lead agreed to; update it there" ;;
         link_lost)      echo " - the next run continues it" ;;
+        copy_changed)   echo " - its door's log says what; there the copy can be let go and sent anew" ;;
         *)              echo "" ;;
     esac
 }

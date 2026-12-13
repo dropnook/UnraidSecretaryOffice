@@ -17155,7 +17155,7 @@ function testBackupPartnerOffice(): void
     // every text the desk names for a partner's reason exists in English (the engine's codes)
     $en = json_decode((string) file_get_contents(OFFICE_DIR . '/public/desks/backup/lang/en.json'), true);
     $codes = ['unreachable', 'refused_quota', 'refused_window', 'refused_asleep', 'array_stopped', 'ended', 'no_key', 'no_ssh', 'snap_prefix', 'not_dataset', 'split', 'no_dataset',
-              'children', 'name', 'not_snapshotted', 'array_stopping', 'signal', 'recv_failed', 'send_failed', 'link_lost', 'no_answer', 'need_full', 'refused'];
+              'children', 'name', 'not_snapshotted', 'array_stopping', 'signal', 'recv_failed', 'send_failed', 'link_lost', 'no_answer', 'need_full', 'refused', 'base_not_newest', 'copy_changed'];
     same('partner office: a short text for every reason the engine gives', [], array_values(array_filter($codes, fn ($c) => !isset($en["partner.why_short.$c"]))));
     same('partner office: a long text for every reason a unit can\'t travel', [], array_values(array_filter(['not_dataset', 'split', 'no_dataset', 'children', 'name'], fn ($c) => !isset($en["partner.why.$c"]))));
     $engine = (string) file_get_contents(OFFICE_DIR . '/backup/backup.sh') . file_get_contents(OFFICE_DIR . '/backup/lib/common.sh');
@@ -47859,7 +47859,7 @@ switch ($cmd) {
             if (!isset($st['ds'][$ds])) { $no($ds); }
             $rows = [];
             foreach ($st['snaps'] as $n => $s) {
-                if (str_starts_with($n, "$ds@")) { $rows[] = [$s['creation'], "$n\t{$s['userrefs']}\t{$s['used']}\t{$s['used']}\t{$s['creation']}"]; }
+                if (str_starts_with($n, "$ds@")) { $rows[] = [$s['creation'], "$n\t{$s['userrefs']}\t{$s['used']}\t{$s['used']}\t{$s['creation']}\t" . ($s['guid'] ?? abs(crc32($n)))]; }
             }
             sort($rows);
             foreach ($rows as $r) { echo $r[1] . "\n"; }
@@ -47894,7 +47894,10 @@ switch ($cmd) {
                 'quota' => $st['ds'][$target]['quota'] ?? 0,
                 'receive_resume_token' => $st['ds'][$target]['token'] ?? '-',
                 'available' => $st['avail'][$target] ?? 1000000000000,
-                'written' => $snap ? $st['snaps'][$target]['written'] : 0,
+                'written' => $snap ? $st['snaps'][$target]['written'] : (int) ($st['ds'][$target]['written'] ?? 0),
+                // as the last `-o readonly=…` of its first receive or `zfs set` left it
+                'readonly' => $snap ? '-' : (($ro = array_values(preg_grep('/^readonly=/', (array) ($st['ds'][$target]['props'] ?? []))))
+                    ? substr((string) end($ro), 9) : 'off'),
                 'referenced' => $snap ? $st['snaps'][$target]['used'] : $used($target),
                 'mountpoint' => $st['ds'][$target]['mountpoint'] ?? '-',
                 'guid' => $st['ds'][$target]['guid'] ?? (string) abs(crc32($target)),
@@ -47937,7 +47940,23 @@ switch ($cmd) {
         }
         if (!isset($st['snaps'][$t])) { $no($t); }
         if ($st['snaps'][$t]['userrefs'] > 0) { fwrite(STDERR, "cannot destroy snapshot $t: dataset is busy\n"); exit(1); }
+        // the newest one destroyed: what it brought stays the dataset's own state (zfs: «written» since the one before)
+        $of = explode('@', $t)[0];
+        $later = array_filter($st['snaps'], fn ($x, $n) => str_starts_with($n, "$of@") && $x['creation'] > $st['snaps'][$t]['creation'], ARRAY_FILTER_USE_BOTH);
+        if (!$later && isset($st['ds'][$of])) { $st['ds'][$of]['written'] = (int) ($st['ds'][$of]['written'] ?? 0) + (int) $st['snaps'][$t]['written']; }
         unset($st['snaps'][$t]);
+        $save();
+        exit(0);
+    case 'rollback':
+        // without -r: only to the most recent snapshot of its dataset
+        $t = $rest[0];
+        if (!isset($st['snaps'][$t])) { $no($t); }
+        $of = explode('@', $t)[0];
+        foreach ($st['snaps'] as $n => $x) {
+            if (str_starts_with($n, "$of@") && $x['creation'] > $st['snaps'][$t]['creation']) { fwrite(STDERR, "cannot rollback to '$t': more recent snapshots or bookmarks exist\n"); exit(1); }
+        }
+        if (!empty($st['rollback_fail'])) { fwrite(STDERR, "cannot rollback '$of': dataset is busy\n"); exit(1); }
+        $st['ds'][$of]['written'] = 0;
         $save();
         exit(0);
     case 'rename':
@@ -48559,7 +48578,7 @@ function testPartnerDoor(): void
     $r = partnerTestDoor($B, 'list share:appdata');
     same('door: list — the engine\'s snapshots kept of that unit', ['uso-backup-20260901-0200', 'uso-backup-20261002-0200', 'uso-backup-20261003-0200'],
         array_column($r['out'][0]['snaps'] ?? [], 'name'));
-    same('door: list — the shape the engine reads (snaps[].name …)', [['ok', 'unit', 'snaps'], 'share:appdata', ['name', 'used', 'referenced', 'creation']],
+    same('door: list — the shape the engine reads (snaps[].name …)', [['ok', 'unit', 'snaps'], 'share:appdata', ['name', 'used', 'referenced', 'creation', 'guid']],
         [array_keys($r['out'][0] ?? []), $r['out'][0]['unit'] ?? null, array_keys($r['out'][0]['snaps'][0] ?? [])]);
     same('door: list of a unit not received yet', [0, []], [partnerTestDoor($B, 'list vm:Debian_VM')['exit'], partnerTestDoor($B, 'list vm:Debian_VM')['out'][0]['snaps'] ?? null]);
     same('door: resume — no token', ['ok' => true, 'token' => null], partnerTestDoor($B, 'resume share:appdata')['out'][0] ?? null);
@@ -48850,6 +48869,97 @@ function testPartnerDoor(): void
     } catch (Problem $e) {
         same('authorized_keys: a linked folder refused', 'partner_authkeys_link', $e->key);
     }
+    hardeningRm($tmp);
+}
+
+/**
+ * The door after a deletion here (task partner-snaps, 2026-12-14; the lab on USOTest4: a partner's copy whose newest snapshot
+ * was deleted took no stream any more — «destination has been modified since most recent snapshot», recv_failed run
+ * after run): `list` says each snapshot's guid; an incremental stream must build on the newest one here (else
+ * base_not_newest, before a byte is read); a head that is no longer its newest snapshot is put back to it (zfs
+ * rollback, never -r/-R) only while the copy is read-only and no interrupted transfer waits on it — else copy_changed.
+ */
+function testPartnerDoorHead(): void
+{
+    if (posix_geteuid() !== 0) {
+        check('partner door head: root only — not run here', true);
+        return;
+    }
+    $tmp = hardeningTmp('partner-door-head');
+    exec('rm -rf ' . escapeshellarg($tmp) . '/*');
+    $B = partnerTestOffice("$tmp/B");
+    $id = 'a1b2c3d4';
+    partnerTestBin($B['bin'], ['pools' => ['tank'], 'ds' => ['tank' => ['used' => 0]]]);
+    partnerPairsWrite([partnerTestPair($id, ['receive' => ['pool' => 'tank', 'quota_gb' => 10, 'retention' => '7 4 6', 'wake' => false]])], "$B[data]/partner/pairs.json");
+    $zfs = fn () => json_decode((string) file_get_contents("$B[bin]/zfs.json"), true);
+    $put = function (callable $change) use ($B, $zfs): void {
+        $st = $zfs();
+        $change($st);
+        file_put_contents("$B[bin]/zfs.json", json_encode($st));
+    };
+    $ds = 'tank/' . PARTNER_PARENT . "/$id/share-docs";
+    $log = fn () => (string) @file_get_contents("$B[data]/partner/door.log");
+    $did = fn () => array_values(array_map(fn ($c) => implode(' ', array_slice($c, 1)), array_filter(partnerTestCalls($B['bin']), fn ($c) => $c[0] === 'zfs' && in_array($c[1] ?? '', ['recv', 'rollback', 'destroy'], true))));
+    $s = fn (int $day) => sprintf('uso-backup-202610%02d-0200', $day);
+    same('door head: three receives', [0, 0, 0], [partnerTestDoor($B, "recv share:docs {$s(1)}", 'one')['exit'], partnerTestDoor($B, "recv share:docs {$s(2)} {$s(1)}", 'two')['exit'],
+        partnerTestDoor($B, "recv share:docs {$s(3)} {$s(2)}", 'three')['exit']]);
+    partnerTestCalls($B['bin']);
+
+    // ---- list: the guid of each, oldest first
+    $l = partnerTestDoor($B, 'list share:docs')['out'][0] ?? [];
+    same('door head: list — each snapshot with its guid (a string of digits), the newest last', [[$s(1), $s(2), $s(3)], true],
+        [array_column($l['snaps'] ?? [], 'name'), !array_filter($l['snaps'] ?? [], fn ($x) => !is_string($x['guid'] ?? null) || !preg_match('/^\d{1,20}$/D', $x['guid']))], json_encode($l));
+    same('door head: list — asked in the order the snapshots came into being here (createtxg)', true,
+        (bool) array_filter(partnerTestCalls($B['bin']), fn ($c) => ($c[1] ?? '') === 'list' && in_array('createtxg', $c, true) && in_array('name,userrefs,used,referenced,creation,guid', $c, true)));
+
+    // ---- an incremental stream from one that is not the newest here: said before a byte is read
+    $r = partnerTestDoor($B, "recv share:docs {$s(4)} {$s(2)}", 'x');
+    same('door head: from an older one — base_not_newest with the newest, exit 1, zfs never asked to receive',
+        [1, ['ok' => false, 'why' => 'base_not_newest', 'newest' => $s(3)], []], [$r['exit'], $r['err'][0] ?? null, $did()]);
+    check('door head: … logged as a refusal', str_contains($log(), 'refused base_not_newest'));
+
+    // ---- the head as the last receive left it: nothing put back
+    same('door head: an untouched copy — received, no rollback', [0, ["recv -s -u -x mountpoint -x canmount -x sharesmb -x sharenfs $ds@{$s(4)}"]],
+        [partnerTestDoor($B, "recv share:docs {$s(4)} {$s(3)}", 'four')['exit'], $did()]);
+
+    // ---- the newest deleted here: the head still holds what it brought — put back to the one before, then received
+    $put(function (array &$st) use ($ds, $s): void {
+        $st['ds'][$ds]['written'] = $st['snaps']["$ds@{$s(4)}"]['written'];
+        unset($st['snaps']["$ds@{$s(4)}"]);
+    });
+    $r = partnerTestDoor($B, "recv share:docs {$s(5)} {$s(3)}", 'five');
+    same('door head: the newest was deleted here — zfs rollback to the newest now (no -r, no -R, no -f), then the receive',
+        [0, ["rollback $ds@{$s(3)}", "recv -s -u -x mountpoint -x canmount -x sharesmb -x sharenfs $ds@{$s(5)}"]], [$r['exit'], $did()], $r['raw']);
+    check('door head: … said in the door\'s log', str_contains($log(), "the newest snapshot of $ds was deleted here - the copy put back to {$s(3)}"), $log());
+    same('door head: … no snapshot destroyed by it', [$s(1), $s(2), $s(3), $s(5)], array_column(partnerTestDoor($B, 'list share:docs')['out'][0]['snaps'] ?? [], 'name'));
+    partnerTestCalls($B['bin']);
+
+    // ---- not read-only any more: somebody may have written there — left as it is, refused with a cause
+    $put(function (array &$st) use ($ds): void {
+        $st['ds'][$ds]['written'] = 4096;
+        $st['ds'][$ds]['props'][] = 'readonly=off';
+    });
+    $r = partnerTestDoor($B, "recv share:docs {$s(6)} {$s(5)}", 'six');
+    same('door head: changed and not read-only — copy_changed, nothing put back, nothing received',
+        [1, 'copy_changed', 'the copy was changed after its newest snapshot and is not read-only', []], [$r['exit'], $r['err'][0]['why'] ?? null, $r['err'][0]['detail'] ?? null, $did()]);
+    check('door head: … its log says how much and why it stays', str_contains($log(), "$ds holds 4096 bytes beyond its newest snapshot {$s(5)} and is not read-only"));
+
+    // ---- read-only, but zfs won't roll back (mounted somewhere, busy): refused with a cause, the stream never read
+    $put(function (array &$st) use ($ds): void {
+        $st['ds'][$ds]['props'][] = 'readonly=on';
+        $st['rollback_fail'] = true;
+    });
+    $r = partnerTestDoor($B, "recv share:docs {$s(6)} {$s(5)}", 'six');
+    same('door head: zfs refuses the rollback — copy_changed, nothing received',
+        [1, 'copy_changed', 'the copy could not be put back to its newest snapshot', ["rollback $ds@{$s(5)}"]], [$r['exit'], $r['err'][0]['why'] ?? null, $r['err'][0]['detail'] ?? null, $did()]);
+
+    // ---- a whole stream and a resumed one never roll back (a whole one puts the copy aside, as before)
+    $put(function (array &$st): void {
+        unset($st['rollback_fail']);
+    });
+    $r = partnerTestDoor($B, "recv share:docs {$s(6)}", 'whole');
+    same('door head: a whole stream onto a changed copy — aside as before, no rollback', [0, []], [$r['exit'], array_values(preg_grep('/^rollback/', $did()))]);
+    check('door head: … the changed copy is the one aside', (bool) preg_grep('/^' . preg_quote("$ds.old-", '/') . '/', array_keys($zfs()['ds'])));
     hardeningRm($tmp);
 }
 
@@ -83130,7 +83240,7 @@ $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlan
                       'testWhereAfterWatchman', 'testWhereVmStop', 'testWhereVmMigratable', 'testWhereTunables', 'testBackupSparse', 'testWhereTakeOver', 'testWhereDesk', 'testWhereProtectionTruth', 'testWhereCronTruth', 'testWhereMoverAdvice', 'testSpace', 'testWhereMap', 'testCleanupSizesUnknown', 'testArrayStoppedDataDir', 'testWhereBuilding', 'testCleanupTick', 'testCleanupJobCap', 'testCleanupJobSameResult', 'testStaffMerged', 'testStaffOrder', 'testHireWith', 'testHireNeeds', 'testMovedDesk', 'testMigrateJackId', 'testMigrateMediaCache', 'testMigrateWakes', 'testSupporter', 'testLeftovers', 'testOfficeLanguage', 'testThemeSwitch', 'testSizeSwitch', 'testApiLook', 'testLookPage', 'testLookOldRun', 'testUpdateNotice', 'testReportDialog', 'testSearchPlaces', 'testSearchItems', 'testSearchGuides', 'testApiGzip', 'testFlashDownload', 'testWatchmanApiDoor', 'testCaretakerApi', 'testCaretakerNetworks', 'testSetupMessages', 'testDriftCodes', 'testIconStacks', 'testPartnerPairing', 'testPartnerUsonetSimple', 'testPartnerAddress', 'testPartnerWatch', 'testPartnerGone', 'testPartnerRelease', 'testPartnerUnits', 'testPartnerTolerant', 'testMigrate', 'testBackupReplan', 'testBackupPairsReplan', 'testUnraidTested', 'testCronBack', 'testPlgGuard', 'testCleanEnv', 'testPlgInstall', 'testWatchmanRoundWait', 'testPlgRemove', 'testRemoveLeftovers', 'testLeftoversJackCopy', 'testLeftoversLetGo', 'testRemoveHidden', 'testStoreroomsLetGo', 'testAsidesLetGo', 'testRestoreAsidesLetGo', 'testAsidesRetry', 'testRestoreAsidesLetGoUnfinished', 'testRestoreAsidesLetGoBackups', 'testRestoreAsidesLetGoOlder', 'testAsidesRetryEnds', 'testWatchmanLetGoAsides', 'testRestoreAsidesPutbackWaits', 'testRestoreAsidesLetGoRecord', 'testRestoreAsidesLetGoClick', 'testWatchmanLetGoBusy', 'testRestoreAsidesLetGoKeepUnfinished', 'testWatchmanLetGoExclusive', 'testAsidesRetryNotFound', 'testMoverelliJackGone', 'testWatchmanLetGoRecords', 'testLetGoData', 'testDataKnown', 'testBackupLetGo', 'testBackupAbortAsked', 'testJackSetupFresh', 'testApiGetOffline', 'testSupporterList', 'testReportDialogImages', 'testReportDialogDiagnostics', 'testReportDialogOwnWords', 'testReportDialogDesk',
                       'testRestoreReviewPaths', 'testRestoreSharesTick', 'testBackupSharesTick', 'testBackupRunEnded', 'testRestoreGapsPage', 'testRestoreGapsAgent', 'testRestoreGapsSwap', 'testRestoreShareUnlisted', 'testRestoreGapsLibvirt', 'testRestoreReviewJob', 'testRestoreReviewForeign', 'testRestoreReviewPeek',
                       'testFlockShfs', 'testBackupOneMinute', 'testStrictSettings', 'testRestoreClientEcho', 'testWatchBookView', 'testWatchFilter', 'testWatchBookNoteSome', 'testWatchmanAtPlugin', 'testWatchmanAtLeft', 'testWatchmanBootNoise', 'testWatchmanAtOnce', 'testWatchmanAtTold', 'testWatchmanAtWhat', 'testParityWhy', 'testCleanupVolumes', 'testHiddenStoreroom', 'testFilterWords', 'testFilterBar', 'testOfficeJobScheduleNext', 'testBackupTiles', 'testBackupPartnerEta', 'testJackLastRunDuringRun', 'testJackListLost', 'testJackPoolTileBudget', 'testJackThemes', 'testSnapPoolSplit', 'testTruthRestPages', 'testSnapArrayDisks', 'testTilesMediaPages', 'testCleanupInUseLocked', 'testCleanupOrphanDatasets', 'testPlaceReadersNoSettings', 'testPlaceNewServer', 'testCleanupSnapOnly', 'testCleanupSnapKept', 'testCleanupDrillCopies', 'testStaleShares', 'testSkipPlaces', 'testCleanupSkipGreeting', 'testCleanupTiles', 'testRestoreTiles', 'testTilesConvention', 'testSections', 'testLights', 'testDeskPages', 'testScheduleTile', 'testTourSchedules', 'testUsoNetPin', 'testUsoNetRule', 'testUsoNetStatus', 'testFanboyLook'],
-          'hardening' => ['testRequestTypes', 'testRunDirLeftovers', 'testRunDirCrashLoop', 'testRunDirLink', 'testRunDirBudget', 'testDeskLoadOrder', 'testRunDirAudit', 'testRunDirRunCap', 'testRunDirReport', 'testFirstHome', 'testSafeWrites', 'testAgentRestarted', 'testHeartbeat', 'testDoorbell', 'testAgentClock', 'testAgentZone', 'testAgentZoneChange', 'testHostAtRequeue', 'testHouseDockerSilent', 'testDockerBackLook', 'testDockerGeneration', 'testDockerOffSaid', 'testBackupTruthRest', 'testUncheckedIsNeither', 'testDoneOnlyWhenDone', 'testStaleSaid', 'testDockerGuard', 'testNotifyToldLately', 'testHostLaunchAtd', 'testCleanupStoreroomDisks', 'testCleanupPurgeEnds', 'testSnapshotRecord', 'testTrashManifest', 'testJackPaths', 'testAnchors', 'testUpdateClean', 'testOfficeReleaseNotes', 'testOfficeAutoUpdate', 'testAdvisorSecrets', 'testSupporterKeys', 'testPartnerDoor', 'testPartnerQuota', 'testPartnerAside', 'testReport', 'testReportImages', 'testReportDiagnostics', 'testReportSlots', 'testReportDiagScrub', 'testReportStatus', 'testReportWatch', 'testReportInbox', 'testRunnerNames', 'testSnapshotIds', 'testAgentHired', 'testSupporterClaim', 'testUsoNetKeys', 'testUsoNetScript', 'testUsoNetJoin', 'testHostShell', 'testOnlyOfficeCron'],
+          'hardening' => ['testRequestTypes', 'testRunDirLeftovers', 'testRunDirCrashLoop', 'testRunDirLink', 'testRunDirBudget', 'testDeskLoadOrder', 'testRunDirAudit', 'testRunDirRunCap', 'testRunDirReport', 'testFirstHome', 'testSafeWrites', 'testAgentRestarted', 'testHeartbeat', 'testDoorbell', 'testAgentClock', 'testAgentZone', 'testAgentZoneChange', 'testHostAtRequeue', 'testHouseDockerSilent', 'testDockerBackLook', 'testDockerGeneration', 'testDockerOffSaid', 'testBackupTruthRest', 'testUncheckedIsNeither', 'testDoneOnlyWhenDone', 'testStaleSaid', 'testDockerGuard', 'testNotifyToldLately', 'testHostLaunchAtd', 'testCleanupStoreroomDisks', 'testCleanupPurgeEnds', 'testSnapshotRecord', 'testTrashManifest', 'testJackPaths', 'testAnchors', 'testUpdateClean', 'testOfficeReleaseNotes', 'testOfficeAutoUpdate', 'testAdvisorSecrets', 'testSupporterKeys', 'testPartnerDoor', 'testPartnerDoorHead', 'testPartnerQuota', 'testPartnerAside', 'testReport', 'testReportImages', 'testReportDiagnostics', 'testReportSlots', 'testReportDiagScrub', 'testReportStatus', 'testReportWatch', 'testReportInbox', 'testRunnerNames', 'testSnapshotIds', 'testAgentHired', 'testSupporterClaim', 'testUsoNetKeys', 'testUsoNetScript', 'testUsoNetJoin', 'testHostShell', 'testOnlyOfficeCron'],
           'strings' => ['testStrings', 'testUnraidWords', 'testNoNightWords', 'testNothingDeadly'],
           'fanboy' => ['testFanboyPublic', 'testFanboyMetrics', 'testCaretakerNewcomers', 'testFanboyNoWrite', 'testFanboyDetect', 'testFanboySituations', 'testFanboyIdentity', 'testFanboyReport', 'testFanboyHints', 'testFanboyPage',
                        'testFanboyWrite', 'testFanboyControl', 'testFanboyReadCadence', 'testFanboyAlarms', 'testFanboyForeignConfirm', 'testFanboyChipMissing', 'testFanboyBoards', 'testFanboySteps', 'testFanboyZones',

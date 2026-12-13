@@ -528,7 +528,12 @@ run may send several datasets of one partner side by side, but only while that c
 while the total rate rises by more than 15 %, up to 4 and what the partner's door says it takes (`ping` → `streams`; an
 older door says nothing: one). The door receives up to `DOOR_RECV_STREAMS` units of a pair at once — the pair's lock
 shared (a send-back takes it alone), each unit's lock alone (never one unit twice), a slot each; the parents, the count
-of units (the ones on their way included) and `received/<id>.json` under the pair's write lock. **Bringing it back:** Mr.
+of units (the ones on their way included) and `received/<id>.json` under the pair's write lock. **The base** of an
+incremental stream is the receiver's newest snapshot, nothing else (ZFS takes no other): the engine asks `list` (oldest
+first, each with its `guid`) and builds on the last one — here by name and guid, else the bookmark of the last one sent
+when it is that one, else whole (the door then puts its copy aside); the door refuses another base before a byte is read
+(`base_not_newest`), and a copy whose newest snapshot was deleted here it puts back to the newest it has now before it
+receives (`doorHeadBack()`: `zfs rollback` without `-r`/`-R`, only a read-only copy, else `copy_changed`). **Bringing it back:** Mr.
 Restori's tile *At <partner>* lists per unit the partner's snapshots; *Bring back…* pulls one through the door into a
 new dataset beside the original, mounted read-only for his restores; an interrupted pull continues; *Remove what was
 pulled…* destroys exactly that dataset. **When a server is gone**, a new one starts at the Team Lead with *Start from

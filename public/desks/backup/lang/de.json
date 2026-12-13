@@ -1901,6 +1901,8 @@
   "partner.why_short.link_lost": "Verbindung verloren",
   "partner.why_short.no_answer": "keine Antwort",
   "partner.why_short.need_full": "kein gemeinsamer Snapshot",
+  "partner.why_short.base_not_newest": "von einem Snapshot gesendet, der dort nicht der neuste ist",
+  "partner.why_short.copy_changed": "die Kopie dort wurde verändert",
   "partner.why_short.refused": "abgelehnt",
   "partner.why_short.not_agreed": "dort nicht zugesagt (ältere Version)",
   "partner.why_short.unit_not_agreed": "dort nicht vereinbart",
