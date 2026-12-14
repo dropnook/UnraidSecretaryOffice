@@ -41,7 +41,7 @@ function snapLanesFixture(string $tag): array
         chmod("$tmp/$name", 0755);
         return "$tmp/$name";
     };
-    $keys = ['snapshotHost', 'disksIni', 'snapshotPartnerPairs', 'snapshotRecordFile', 'snapPlanFile', 'snapshotEngine', 'snapshotBulkLaunch', 'snapshot'];
+    $keys = ['snapshotHost', 'disksIni', 'snapshotPartnerPairs', 'snapshotPartnerTickets', 'snapshotRecordFile', 'snapPlanFile', 'snapshotEngine', 'snapshotBulkLaunch', 'snapshot'];
     $before = [];
     foreach ($keys as $k) {
         $before[$k] = array_key_exists($k, $GLOBALS) ? [$GLOBALS[$k]] : null;
@@ -51,6 +51,19 @@ function snapLanesFixture(string $tag): array
 if ($a[0] === "list") {
     if (in_array("filesystem,volume", $a, true)) { echo file_get_contents("$d/zfs-ds.txt"); exit(0); }
     foreach ($rows as $r) { [$n, $g, $c] = explode("\t", $r); echo "$n\t$g\t$c\t10\t400\t5\t0\t-\n"; }
+    exit(0);
+}
+// props.json {"<dataset>": {"<property>": ["<value>", "<source>"]}}: asked with -o property,value,source (her note for the partners\' door)
+if ($a[0] === "get" && in_array("property,value,source", $a, true)) {
+    $p = json_decode((string) @file_get_contents("$d/props.json"), true) ?: [];
+    foreach (explode(",", $a[count($a) - 2]) as $k) { $v = $p[end($a)][$k] ?? ["-", "-"]; echo "$k\t$v[0]\t$v[1]\n"; }
+    exit(0);
+}
+if ($a[0] === "set") {
+    $p = json_decode((string) @file_get_contents("$d/props.json"), true) ?: [];
+    [$k, $v] = explode("=", $a[1], 2);
+    $p[$a[2]][$k] = [$v, "local"];
+    file_put_contents("$d/props.json", json_encode($p));
     exit(0);
 }
 if ($a[0] === "get") { echo is_file("$d/get.txt") ? file_get_contents("$d/get.txt") : "-\n"; exit(0); }      // one value, as the test says (a token, a guid)

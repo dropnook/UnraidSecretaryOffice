@@ -248,7 +248,7 @@ function snapshotScan(bool $readBtrfs, bool $wake = false, array $btrfsOnly = []
 
     // what is mounted where (cheap: /proc only)
     $backup = backupScriptState();
-    $table = mountTable();
+    $table = $GLOBALS['snapshotHost']['table'] ?? mountTable();       // tests: the mounts as the test says them
     $roots = backupScriptRoots($backup);
     $btrfs['snapshots'] = array_merge($btrfs['snapshots'], snapshotBtrfsFromMounts($btrfs['snapshots'], $table));
     $zfs['snapshots'] = snapshotAttachMounts($zfs['snapshots'], $table, $roots);
@@ -1794,7 +1794,8 @@ function snapshotCreate(array $r, bool $made = false): array
         if (isset($volumes[$id])) {
             $v = $volumes[$id];
             if (snapshotPartnerLocked($v)) {
-                // a snapshot of her own on a partner's copy would stop the next receive (zfs recv refuses a target changed since)
+                // a partner's copy is the door's: no snapshot of hers there (it would stop no receive — zfs takes a stream onto a copy
+                // unchanged since its base — but once the engine's newest there is deleted, hers after it leaves no way but a whole send)
                 throw new Problem('partner_dataset', ['target' => $v['name'], 'partner' => (string) ($v['partner']['name'] ?? $v['partner']['id'] ?? PARTNER_PARENT)]);
             }
             $zfsPerPool[$v['pool']][$v['name']] = true;
@@ -1970,12 +1971,22 @@ function snapshotDelete(array $ids, bool $unmount = false, bool $wake = false, b
     foreach ($perDataset as $ds => $names) {
         // a partner's copy: only behind the door's gate — no receive, no send-back, no interrupted transfer of that unit
         $gate = null;
+        if (isset($gated[$ds]) && ($ticket = snapshotPartnerTicket((string) $ds)) !== null) {
+            foreach ($names as $name) {
+                $failures[] = ['key' => 'partner_ticket', 'id' => "zfs:$ds@$name", 'params' => ['name' => "$ds@$name", 'partner' => $gated[$ds], 'server' => $ticket['name'], 'until' => $ticket['until'],
+                    'detail' => "$ds@$name — a restore ticket hands the copies of partner {$gated[$ds]} to the new server {$ticket['name']} until {$ticket['until']}: nothing of them is deleted meanwhile"]];
+            }
+            continue;
+        }
         if (isset($gated[$ds]) && ($gate = snapshotPartnerGate((string) $ds, (string) $zfs)) === null) {
             foreach ($names as $name) {
                 $failures[] = ['key' => 'partner_transfer', 'id' => "zfs:$ds@$name", 'params' => ['name' => "$ds@$name", 'partner' => $gated[$ds],
                     'detail' => "$ds@$name — a transfer of partner {$gated[$ds]} for this copy runs or waits to go on: nothing of it is deleted meanwhile"]];
             }
             continue;
+        }
+        if ($gate !== null && count($names) === 1) {
+            snapshotPartnerHeadNote((string) $ds, (string) $names[0], (string) $zfs);      // its most recent one: the door's note first
         }
         foreach (array_chunk($names, 100) as $batch) {
             // one `zfs destroy ds@a,b,c` is all or nothing: the busy ones are named and taken out, the rest asked again —

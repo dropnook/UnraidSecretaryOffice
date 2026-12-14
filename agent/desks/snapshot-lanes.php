@@ -35,7 +35,9 @@ declare(strict_types=1);
  *                                                                              dataset, never
  *                                                                              while a transfer of
  *                                                                              that unit runs or
- *                                                                              waits to go on
+ *                                                                              waits to go on, or
+ *                                                                              a restore ticket
+ *                                                                              for the pair is open
  *
  * One of Mr. Backupsy's a partner's next transfer builds on (the last one that partner got: the engine's
  * state/partner-sent.json, read — never the partner asked) carries `shared` in her state: not in bulk like all of his,
@@ -169,7 +171,7 @@ function snapshotLaneCtx(array $all): array
         'settings' => $settings,
         'running'  => array_key_exists('running', $t) ? (bool) $t['running'] : null,      // null: looked up when an action asks
         'newest'   => [],
-        'copies'   => [],       // a partner's copies here, per dataset: how many snapshots, the id of the newest
+        'copies'   => [],       // a partner's copies here, per dataset: how many of the engine's snapshots (others' never count), the id of the newest of them
         'partner_ok' => false,  // the request carries the page's confirmation for a partner's copy or base (snapshotDelete())
     ];
     $ctx['shared'] = $ctx['hired'] ? snapshotSharedRead($settings) : [];
@@ -181,8 +183,10 @@ function snapshotLaneCtx(array $all): array
             $key = snapshotEngineKey($s);
             $ctx['newest'][$key] = max($ctx['newest'][$key] ?? 0, snapshotMadeAt($s));
         }
-        if (snapshotPartnerLocked($s) && ($s['fs'] ?? '') === 'zfs') {
-            // ZFS lists a dataset's snapshots in the order they came into being: the last one is its newest
+        if (snapshotPartnerLocked($s) && ($s['fs'] ?? '') === 'zfs' && preg_match(PARTNER_SNAP_RE, (string) ($s['name'] ?? ''))) {
+            // ZFS lists a dataset's snapshots in the order they came into being: the last one is its newest. Only the
+            // engine's own names count — the door lists no other to the sender, a transfer builds on no other: a copy
+            // left with only another tool's snapshot (autosnap_…) would be sent whole
             $ds = (string) ($s['ds'] ?? '');
             $ctx['copies'][$ds] = ['n' => ($ctx['copies'][$ds]['n'] ?? 0) + 1, 'newest' => (string) ($s['id'] ?? '')];
         }
@@ -247,7 +251,7 @@ function snapshotPartnerRefusal(array $s, string $what, array $ctx): ?array
     if (($s['fs'] ?? '') !== 'zfs' || !empty($s['partner']['place']) || empty($ctx['partner_ok'])) {
         return ['key' => 'partner_copy', 'params' => ['name' => $short, 'partner' => $partner]];
     }
-    if (($ctx['copies'][(string) ($s['ds'] ?? '')]['n'] ?? 0) < 2) {
+    if (preg_match(PARTNER_SNAP_RE, (string) ($s['name'] ?? '')) && ($ctx['copies'][(string) ($s['ds'] ?? '')]['n'] ?? 0) < 2) {
         return ['key' => 'partner_last', 'params' => ['name' => $short, 'partner' => $partner,
             'detail' => "$short — the last snapshot of this copy of partner $partner: it stays"]];
     }
@@ -257,9 +261,11 @@ function snapshotPartnerRefusal(array $s, string $what, array $ctx): ?array
 /**
  * The door's gate for one of a pair's unit datasets, taken before a snapshot of it is destroyed: the unit's lock alone
  * (a receive holds it — never one unit twice) and the pair's lock shared (a send-back holds that one alone), both
- * without waiting, and no interrupted transfer waiting on the dataset (its receive_resume_token: the partial state
- * builds on the newest snapshot). The handles are kept until snapshotPartnerGateFree(); a door that knocks meanwhile
- * answers «busy» and the sender comes again. Null: a transfer runs or waits — nothing is deleted.
+ * without waiting, no living door process on this dataset whoever it serves (a restore ticket's send-back holds the
+ * TICKET's lock, not the pair's: the door's own record of it, door-<pid>.json), and no interrupted transfer waiting on
+ * the dataset (its receive_resume_token: the partial state builds on the newest snapshot). The handles are kept until
+ * snapshotPartnerGateFree(); a door that knocks meanwhile answers «busy» and the sender comes again. Null: a transfer
+ * runs or waits — nothing is deleted.
  *
  * @return list<resource>|null
  */
@@ -285,6 +291,12 @@ function snapshotPartnerGate(string $ds, string $zfs): ?array
         }
         $held[] = $h;
     }
+    foreach (partnerLookDoors($dir) as $door) {
+        if ($door['dataset'] === $ds) {
+            snapshotPartnerGateFree($held);
+            return null;
+        }
+    }
     [$exit, $out] = run([$zfs, 'get', '-H', '-p', '-o', 'value', 'receive_resume_token', $ds], 60);
     if ($exit !== 0 || !in_array(trim((string) $out), ['-', ''], true)) {
         snapshotPartnerGateFree($held);
@@ -299,6 +311,69 @@ function snapshotPartnerGateFree(array $held): void
     foreach ($held as $h) {
         flock($h, LOCK_UN);
         fclose($h);
+    }
+}
+
+/**
+ * A restore ticket that hands this pair's copies to a new server and hasn't ended (tickets.json: its 7 days not over,
+ * not taken back on the gone server's card): the new server pulls unit after unit, snapshot after snapshot, and between
+ * two of its requests nothing holds a lock — so while the ticket is open, nothing of these copies is deleted. Null: none.
+ * Tests: `$GLOBALS['snapshotPartnerTickets']` (the tickets file).
+ *
+ * @return array{name: string, until: string}|null  the new server's name, when the ticket ends (local time)
+ */
+function snapshotPartnerTicket(string $ds, ?int $now = null): ?array
+{
+    $d = partnerLookDataset($ds);
+    $now ??= time();
+    foreach ($d !== null && $d['id'] !== null ? partnerLookTickets($GLOBALS['snapshotPartnerTickets'] ?? partnerDir() . '/tickets.json') : [] as $t) {
+        if ($t['of'] === $d['id'] && $t['expires'] > $now) {
+            return ['name' => $t['name'], 'until' => date('Y-m-d H:i', $t['expires'])];
+        }
+    }
+    return null;
+}
+
+/**
+ * Right before the most recent snapshot of a partner's copy is destroyed (behind the gate): the note for the door
+ * (PARTNER_HEAD_NOTE, partner.php) — which one goes, which is the most recent then, how much the dataset holds beyond
+ * that one. Written only while the copy is clean: nothing beyond its most recent snapshot, or exactly what an earlier
+ * note of hers says (the one before was deleted the same way). A copy somebody wrote into gets none — the door then
+ * leaves it as it is. Not the most recent one: the dataset's head doesn't change, nothing to note.
+ */
+function snapshotPartnerHeadNote(string $ds, string $name, string $zfs): void
+{
+    [$exit, $out] = run([$zfs, 'list', '-H', '-p', '-t', 'snapshot', '-o', 'name,guid', '-s', 'createtxg', '-d', '1', $ds], 60);
+    $snaps = [];
+    foreach ($exit === 0 ? rows($out) : [] as $r) {
+        if (str_starts_with($r[0], "$ds@") && preg_match('/^\d{1,20}$/D', (string) ($r[1] ?? ''))) {
+            $snaps[] = ['name' => substr($r[0], strlen($ds) + 1), 'guid' => $r[1]];
+        }
+    }
+    $n = count($snaps);
+    if ($n < 2 || $snaps[$n - 1]['name'] !== $name) {
+        return;
+    }
+    [$gone, $onto] = [$snaps[$n - 1], $snaps[$n - 2]];
+    $since = 'written@' . $onto['name'];
+    [$exit, $out] = run([$zfs, 'get', '-H', '-p', '-o', 'property,value,source', "written,$since," . PARTNER_HEAD_NOTE, $ds], 60);
+    $got = [];
+    foreach ($exit === 0 ? rows($out) : [] as $r) {
+        $got[$r[0]] = [(string) ($r[1] ?? ''), (string) ($r[2] ?? '')];
+    }
+    if (!ctype_digit($got['written'][0] ?? '') || !ctype_digit($got[$since][0] ?? '')) {
+        logLine("Ms. Snapshotini: $ds could not be read before its most recent snapshot $name goes - no note for the partners' door");
+        return;
+    }
+    $written = (int) $got['written'][0];
+    $before = partnerHeadNote($got[PARTNER_HEAD_NOTE][0] ?? '', $got[PARTNER_HEAD_NOTE][1] ?? '');
+    if ($written !== 0 && ($before === null || !partnerHeadNoteFits($before, $snaps, $written))) {
+        logLine("Ms. Snapshotini: $ds holds $written bytes beyond its most recent snapshot $name that no deletion of mine left - no note for the partners' door: it will leave the copy as it is");
+        return;
+    }
+    $text = partnerHeadNoteText($gone['name'], $gone['guid'], $onto['name'], $onto['guid'], (int) $got[$since][0], time());
+    if (run([$zfs, 'set', PARTNER_HEAD_NOTE . '=' . $text, $ds], 60)[0] !== 0) {
+        logLine("Ms. Snapshotini: the note for the partners' door could not be set on $ds");
     }
 }
 
@@ -411,9 +486,9 @@ function snapshotLaneMark(array $state): array
                 $more['shared'] = array_values(array_unique(array_column($for, 'name')));      // a partner's next transfer builds on it
             }
             if ($src['lane'] === 'partner' && $fs === 'zfs' && snapshotPartnerLocked($s) && empty($s['partner']['place'])) {
-                // a partner's copy: `del` — it goes one at a time (ok) or is the last of its dataset (last); its newest said too
+                // a partner's copy: `del` — it goes one at a time (ok) or is the last of the engine's in its dataset (last); the newest of them said too
                 $of = $ctx['copies'][(string) ($s['ds'] ?? '')] ?? ['n' => 0, 'newest' => ''];
-                $more['del'] = $of['n'] > 1 ? 'ok' : 'last';
+                $more['del'] = $of['n'] > 1 || !preg_match(PARTNER_SNAP_RE, (string) ($s['name'] ?? '')) ? 'ok' : 'last';
                 $more += $of['newest'] === ($s['id'] ?? null) ? ['newest' => true] : [];
             }
             $state[$fs]['snapshots'][$i]['src'] = $src + $more;

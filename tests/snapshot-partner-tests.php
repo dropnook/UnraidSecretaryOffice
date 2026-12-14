@@ -86,8 +86,38 @@ function testSnapshotPartnerCopies(): void
     same('partner copies: receives of other units go on (the pair\'s lock shared), but an interrupted transfer waits on this copy (its resume token) — partner_transfer',
         [['partner_transfer'], []], [$keys($one("$docs@{$s(1)}", ['partner_ok' => true])), $destroys()]);
     @unlink("$tmp/get.txt");
+    @unlink("$tmp/get.txt");
+    flock($h, LOCK_UN);
+    // a door at work on this dataset for somebody else — a restore ticket's send-back holds the TICKET's lock, neither the
+    // unit's nor the pair's (the second reader's F4): the door's own record of a living process is enough
+    $door = "$run/door-" . getmypid() . '.json';
+    file_put_contents($door, json_encode(['pid' => getmypid(), 'pair' => '0a0b0c0d', 'unit' => 'share:docs', 'snap' => $s(2), 'dataset' => $docs, 'since' => 1, 'children' => [], 'send_back' => true]));
+    chmod($door, 0600);
+    same('partner copies: a ticket\'s send-back of this copy under way (a living door process on the dataset, no lock of the pair) — partner_transfer, nothing destroyed',
+        [['partner_transfer'], []], [$keys($one("$docs@{$s(1)}", ['partner_ok' => true])), $destroys()]);
+    file_put_contents($door, json_encode(['pid' => getmypid(), 'pair' => '0a0b0c0d', 'unit' => 'share:pics', 'snap' => $s(3), 'dataset' => $pics, 'since' => 1, 'children' => [], 'send_back' => true]));
+    $GLOBALS['snapshotPartnerTickets'] = "$tmp/tickets.json";
+    $ticket = fn (int $expires) => ['id' => '0a0b0c0d', 'of' => $id, 'name' => 'NewTower', 'address' => '192.168.77.9', 'from' => '192.168.77.9', 'key' => 'SHA256:' . str_repeat('E', 43),
+        'created' => $expires - 7 * 86400, 'expires' => $expires, 'units' => ['share:pics']];
+    $ends = time() + 3 * 86400;
+    partnerWritePrivate("$tmp/tickets.json", ['v' => 1, 'tickets' => [$ticket($ends)]]);
+    $r = $one("$docs@{$s(1)}", ['partner_ok' => true]);
+    same('partner copies: a restore ticket for this pair is open (between two requests of its pull nothing holds a lock) — partner_ticket with the new server and its end, whatever unit it was given for',
+        [['partner_ticket'], 'vault', 'NewTower', date('Y-m-d H:i', $ends), []],
+        [$keys($r), $r['failures'][0]['params']['partner'] ?? null, $r['failures'][0]['params']['server'] ?? null, $r['failures'][0]['params']['until'] ?? null, $destroys()]);
+    partnerWritePrivate("$tmp/tickets.json", ['v' => 1, 'tickets' => [['of' => 'ffff0000'] + $ticket($ends)]]);
+    same('partner copies: … a ticket for another pair\'s copies is none of this copy\'s (a door at work on ANOTHER dataset neither)', [], $keys($one("$docs@{$s(1)}", ['partner_ok' => true]) + ['failures' => []]));
+    $fx['set']($all);
+    partnerWritePrivate("$tmp/tickets.json", ['v' => 1, 'tickets' => [$ticket(time() - 60)]]);
+    same('partner copies: … a ticket that ended is none', [], $keys($one("$docs@{$s(1)}", ['partner_ok' => true]) + ['failures' => []]));
+    $fx['set']($all);
+    @unlink($door);
+    @unlink("$tmp/tickets.json");
+    $h = fopen("$run/$id.lock", 'c');
+    flock($h, LOCK_SH);
     same('partner copies: all of them still there', count($all), count($fx['names']()));
     $fx['record']();
+    $fx['calls']();
 
     // ---- and then it goes: an old one, the newest too — one at a time, behind the door's gate, in her record
     $r = $one("$docs@{$s(1)}", ['partner_ok' => true]);
@@ -101,10 +131,60 @@ function testSnapshotPartnerCopies(): void
     same('partner copies: … the door\'s locks are free again afterwards', true, flock($free, LOCK_EX | LOCK_NB));
     flock($free, LOCK_UN);
     fclose($free);
+    // ---- the most recent one: her note for the partners' door first (a ZFS user property of the copy), only for a copy nobody wrote into
+    $props = fn (): array => json_decode((string) @file_get_contents("$tmp/props.json"), true) ?: [];
+    $note = fn (string $ds): ?array => isset($props()[$ds][PARTNER_HEAD_NOTE]) ? partnerHeadNote(...$props()[$ds][PARTNER_HEAD_NOTE]) : null;
+    same('partner copies: an older one went — no note (the copy\'s head is as it was)', null, $note($docs));
+    file_put_contents("$tmp/props.json", json_encode([$docs => ['written' => ['4096', '-'], "written@{$s(2)}" => ['8192', '-']]]));
+    $fx['set'](["$docs@autosnap_9" => '109'] + $all);
     $r = $one("$docs@{$s(3)}", ['partner_ok' => true]);
-    same('partner copies: the newest of a dataset goes too (the page said what it costs)', [["zfs:$docs@{$s(3)}"], []], [$r['deleted'] ?? null, $keys($r)]);
+    same('partner copies: the newest goes, but the copy holds bytes beyond it no deletion of hers left (written into by somebody) — deleted, and NO note: the door will leave that copy as it is',
+        [["zfs:$docs@{$s(3)}"], null], [$r['deleted'] ?? null, $note($docs)]);
+    $fx['set'](array_diff_key($all, ["$docs@{$s(1)}" => 1]));
+    file_put_contents("$tmp/props.json", json_encode([$docs => ['written' => ['0', '-'], "written@{$s(2)}" => ['8192', '-']]]));
+    $fx['calls']();
+    $r = $one("$docs@{$s(3)}", ['partner_ok' => true]);
+    $n = $note($docs);
+    same('partner copies: the newest of a clean copy goes too — the note first: which one goes, which is the most recent then (both with their guid), what the dataset holds beyond that one',
+        [["zfs:$docs@{$s(3)}"], [], [$s(3), '103', $s(2), '102', 8192]],
+        [$r['deleted'] ?? null, $keys($r), $n === null ? null : [$n['gone'], $n['gone_guid'], $n['onto'], $n['onto_guid'], $n['written']]]);
+    $c = $fx['calls']();
+    same('partner copies: … the note is set before the destroy', true,
+        ($i = array_key_first(preg_grep('/^zfs set ' . preg_quote(PARTNER_HEAD_NOTE, '/') . '=/', $c))) !== null && $i < array_key_first(preg_grep('/^zfs destroy /', $c)), json_encode($c));
+    // the one before it deleted the same way: the head holds exactly what her note says — a note again
+    $fx['set'](["$docs@{$s(1)}" => '101', "$docs@{$s(2)}" => '102'] + array_diff_key($all, ["$docs@{$s(3)}" => 1]));
+    file_put_contents("$tmp/props.json", json_encode([$docs => ['written' => ['8192', '-'], "written@{$s(1)}" => ['12288', '-']] + $props()[$docs]]));
+    $r = $one("$docs@{$s(2)}", ['partner_ok' => true]);
+    $n = $note($docs);
+    same('partner copies: … and the one before it after that (the head holds exactly what her note says): a note again', [["zfs:$docs@{$s(2)}"], [$s(2), $s(1), 12288]],
+        [$r['deleted'] ?? null, $n === null ? null : [$n['gone'], $n['onto'], $n['written']]]);
+    @unlink("$tmp/props.json");
+    $fx['set'](array_diff_key($all, ["$docs@{$s(1)}" => 1, "$docs@{$s(3)}" => 1]));
     same('partner copies: … and now the one left is the last: partner_last', ['partner_last'], $keys($one("$docs@{$s(2)}", ['partner_ok' => true])));
     $fx['calls']();
+
+    // ---- another tool's snapshot on the copy never counts (the second reader's F7): the door lists only the engine's to the sender
+    $fx['set'](["$pics@autosnap_2026-12-04_daily" => '204'] + array_diff_key($all, ["$docs@{$s(1)}" => 1, "$docs@{$s(3)}" => 1]));
+    $src = array_column(array_map(fn ($x) => ['id' => substr($x['id'], 4), 'src' => $x['src'] ?? []], snapshotScan(false)['zfs']['snapshots']), 'src', 'id');
+    same('partner copies: the engine\'s only one beside another tool\'s snapshot — still the last (and the newest of the engine\'s); the other tool\'s goes one at a time',
+        [['last', true], ['ok', null]], [[$src["$pics@{$s(3)}"]['del'] ?? null, $src["$pics@{$s(3)}"]['newest'] ?? null],
+            [$src["$pics@autosnap_2026-12-04_daily"]['del'] ?? null, $src["$pics@autosnap_2026-12-04_daily"]['newest'] ?? null]]);
+    same('partner copies: … partner_last for the engine\'s only one, whatever else lies there', ['partner_last'], $keys($one("$pics@{$s(3)}", ['partner_ok' => true])));
+    $fx['set'](array_diff_key($all, ["$docs@{$s(1)}" => 1, "$docs@{$s(3)}" => 1]));
+
+    // ---- a copy somebody mounted (a look into it by hand): never unmounted by her, whatever the request says
+    $fx['set']($all);
+    $GLOBALS['snapshotHost']['table'] = mountInfoParse("20 1 0:2 / / rw - rootfs rootfs rw\n36 20 0:50 / /mnt/addons/look ro - zfs $docs@{$s(1)} ro\n");
+    $state = snapshotScan(false);
+    $mounts = array_column($state['zfs']['snapshots'], 'mounts', 'id')["zfs:$docs@{$s(1)}"] ?? [];
+    same('partner copies: a mounted one — her state knows the mount', ['/mnt/addons/look'], array_column($mounts, 'path'));
+    $fx['calls']();
+    $r = $act('delete', ['ids' => ["zfs:$docs@{$s(1)}"], 'unmount' => true, 'wake' => false, 'partner_ok' => true]);
+    same('partner copies: … «unmount and delete» sent straight to the agent — mounted, nothing unmounted, nothing destroyed',
+        [['mounted'], [], []], [$keys($r), $destroys(), array_values(preg_grep('/^(umount|nsenter) /', $fx['calls']()))]);
+    unset($GLOBALS['snapshotHost']['table']);
+    $fx['set'](array_diff_key($all, ["$docs@{$s(1)}" => 1, "$docs@{$s(3)}" => 1]));
+    snapshotScan(false);
 
     // ---- everything else on a partner's copy stays refused; a leftover of an ended pair goes as before
     same('partner copies: renamed, held, released, noted — partner_copy as before', ['partner_copy', 'partner_copy', 'partner_copy'],
@@ -152,7 +232,7 @@ function testSnapshotPartnerCopies(): void
 
     // ---- every new refusal has its words in all five languages, with the placeholders of the English one
     $en = json_decode((string) file_get_contents(OFFICE_WEB . '/desks/snapshot/lang/en.json'), true);
-    foreach (['partner_copy', 'partner_last', 'partner_transfer', 'partner_base'] as $k) {
+    foreach (['partner_copy', 'partner_last', 'partner_transfer', 'partner_base', 'partner_ticket'] as $k) {
         check("partner copies: errors.$k has its text", is_string($en["errors.$k"] ?? null) && str_contains($en["errors.$k"], '{name}') && str_contains($en["errors.$k"], '{partner}'));
     }
     $fx['done']();

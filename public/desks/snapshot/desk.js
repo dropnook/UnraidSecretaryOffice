@@ -15,6 +15,7 @@ const FS_ORDER = { zfs: 0, btrfs: 1, vm: 2 };
 let state = null;                  // last scan from the agent
 let snaps = [];
 let index = new Map();
+let firstOfDs = new Set();        // ids: the oldest snapshot of each ZFS dataset (setState())
 let selection = new Set();
 let fresh = new Set();             // highlighted for a moment
 let grouping = Office.store('snapshot.grouping') || 'dataset';
@@ -67,6 +68,15 @@ function setState(s) {
   const was = index;
   snaps = s ? [...(s.zfs?.snapshots || []), ...(s.btrfs?.snapshots || []), ...(s.vm?.snapshots || [])] : [];
   index = new Map(snaps.map((x) => [x.id, x]));
+  // the oldest snapshot of each dataset, among ALL of them (whoever made them, whatever the list shows now): ZFS's
+  // `written` of one with none before it is everything in it — not «new back then»
+  const oldest = new Map();
+  for (const x of (s && s.zfs?.snapshots) || []) {
+    if (typeof x.ds !== 'string') continue;
+    const o = oldest.get(x.ds);
+    if (!o || (x.t || 0) < (o.t || 0)) oldest.set(x.ds, x);
+  }
+  firstOfDs = new Set([...oldest.values()].map((x) => x.id));
   for (const id of [...selection]) {
     const x = index.get(id);
     if (!x || !bulkable(x) || isOther(x, was.get(id) || x)) selection.delete(id);
@@ -84,6 +94,9 @@ function setState(s) {
   reopen();
   bulkWatch();                       // a deletion of several at work: its line follows it
 }
+
+/** New in a snapshot since the one before it in its dataset (ZFS's `written`) — null: not known, or there is none before it */
+function newThen(s) { return typeof s.written === 'number' && !firstOfDs.has(s.id) ? s.written : null; }
 
 function filterPools() {
   const r = new Set();
@@ -1666,9 +1679,10 @@ function axisMark([i, list], a) {
     b.title = `${T('count', { n: list.length })}\n${fmt.date(list[list.length - 1].t)} – ${fmt.date(s.t)}`;
   } else {
     const held = (s.holds || []).length > 0;
-    const size = typeof s.written !== 'number' ? '' : s.written < AXIS_SMALL ? ' sp-dot-small' : s.written >= AXIS_BIG ? ' sp-dot-big' : '';
+    const wrote = newThen(s);       // the oldest of its dataset: the ordinary mark, no «new back then»
+    const size = wrote === null ? '' : wrote < AXIS_SMALL ? ' sp-dot-small' : wrote >= AXIS_BIG ? ' sp-dot-big' : '';
     b.append(el('span', held ? 'sp-lock' : 'sp-dot' + (mine(s) ? '' : ' sp-dot-other') + size, held ? '🔒' : ''));
-    b.title = [fmt.date(s.t, true), [source(s).label, held ? T('held') : '', typeof s.written === 'number' ? T('panel.written', { size: fmt.size(s.written) }) : ''].filter(Boolean).join(' · '), s.note ? `«${s.note}»` : ''].filter(Boolean).join('\n');
+    b.title = [fmt.date(s.t, true), [source(s).label, held ? T('held') : '', wrote !== null ? T('panel.written', { size: fmt.size(wrote) }) : ''].filter(Boolean).join(' · '), s.note ? `«${s.note}»` : ''].filter(Boolean).join('\n');
   }
   b.setAttribute('aria-label', b.title.replace(/\n/g, ' · '));
   return b;
@@ -1925,7 +1939,7 @@ function panelOf(s) {
   const fixed = fixedMounts(s);
   const parts = [[ofText(s), '']];
   if (has(s.refer)) parts.push([fmt.size(s.refer), T('panel.data_hint')]);
-  if (has(s.written)) parts.push([T('panel.written', { size: fmt.size(s.written) }), T('panel.written_hint')]);
+  if (newThen(s) !== null) parts.push([T('panel.written', { size: fmt.size(s.written) }), T('panel.written_hint')]);
   if (has(s.used)) parts.push([T('panel.used', { size: fmt.size(s.used) }), T('panel.used_hint') + (s.written > s.used ? '\n' + T('panel.used_less') : '')]);
   if (has(s.overlay)) parts.push([T('overlay') + ' ' + fmt.size(s.overlay), T('overlay_title')]);
 
@@ -2568,13 +2582,17 @@ async function askDelete(picked) {
       // asked of this server alone (the engine's bookmark of it): never of the partner, never of a sleeping pool
       const j = await Office.api.post(`${ID}.base`, { id: list[0].id, seen: seen(list) });
       const said = new Map(((j.ok && j.partners) || []).map((x) => [x.name, x.bookmark]));
-      const c = el('div', 'callout warn');
+      // with the bookmark nothing follows for that partner: a plain line. Red only for «everything anew» and «not checked»
+      const calm = [];
+      const warn = el('div', 'callout warn');
       shared.forEach((name) => {
         const mark = said.has(name) ? said.get(name) : null;
-        c.appendChild(el('p', '', T('delete.shared_line', { name }) + ' '
-          + T(mark === true ? 'delete.shared_mark' : mark === false ? 'delete.shared_anew' : 'delete.shared_unknown')));
+        const text = T('delete.shared_line', { name }) + ' ' + T(mark === true ? 'delete.shared_mark' : mark === false ? 'delete.shared_anew' : 'delete.shared_unknown');
+        if (mark === true) calm.push(el('p', 'callout', text));
+        else warn.appendChild(el('p', '', text));
       });
-      box.appendChild(c);
+      if (warn.firstChild) box.appendChild(warn);
+      calm.forEach((c) => box.appendChild(c));
       partnerOk = true;
     }
     if (lane === 'backup') box.appendChild(el('p', 'callout warn', T('delete.backup_line')));

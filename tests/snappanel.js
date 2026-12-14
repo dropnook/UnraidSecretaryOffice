@@ -103,6 +103,24 @@ same('a schedule\'s: everything', [acts(p), whys(p), S.panelOf(p).note], ['files
 same('… from whom, when it goes', [S.panelOf(p).from, S.panelOf(p).goes], [T('panel.from_plan', { name: 'Nightly' }), T('panel.goes_keep', { when: `D${soon}`, n: 24 })]);
 same('… by its days', S.panelOf({ ...p, goes: { t: soon, by: 'days' } }).goes, T('panel.goes_days', { when: `D${soon}`, n: 14 }));
 same('… of which share, its sizes', S.panelOf(p).parts.map(([t]) => t), [T('panel.share', { name: 'photos' }), '18B', T('panel.written', { size: '6B' }), T('panel.used', { size: '4B' })]);
+// the oldest snapshot of a dataset (found on a real server, 2026-12-14: «new back then 1.3 TB» on every dataset's first one):
+// ZFS's `written` of one with none before it is everything in it — no such line; the next one keeps its number, whoever
+// made the one before it and whether the list shows that one or not
+{
+  const first = z('uso-plan-p-first', plan, { t: 500, guid: '31', written: 18 });
+  const others = z('autosnap_between', { lane: 'tool', by: 'sanoid' }, { t: 700, guid: '32', written: 3 });
+  const next = z('uso-plan-p-next', plan, { t: 900, guid: '33', written: 6 });
+  const elsewhere = { ...z('uso-plan-p-first', plan, { t: 800, guid: '34', written: 9 }), id: 'zfs:tank/office@uso-plan-p-first', vol: 'zfs:tank/office', ds: 'tank/office' };
+  const b = base();
+  b.zfs.snapshots = [next, others, first, elsewhere];
+  S.setState(b);
+  const sizes = (x) => S.panelOf(x).parts.map(([t]) => t).slice(1);
+  same('the oldest of its dataset: no «new back then» (nothing before it to compare with)', sizes(first), ['18B', T('panel.used', { size: '4B' })]);
+  same('… the ones after it keep theirs — another tool\'s, and hers after another tool\'s', [sizes(others), sizes(next)],
+    [['18B', T('panel.written', { size: '3B' }), T('panel.used', { size: '4B' })], ['18B', T('panel.written', { size: '6B' }), T('panel.used', { size: '4B' })]]);
+  same('… each dataset has its own oldest', sizes(elsewhere), ['18B', T('panel.used', { size: '4B' })]);
+  S.setState(base());
+}
 same('when it goes: not known — no line', S.panelOf(z('uso-plan-p-1', plan)).goes, '');
 same('… a date that has passed — no line', S.panelOf({ ...p, goes: { t: 1000, by: 'keep' } }).goes, '');
 same('… a schedule that is gone — no line', S.panelOf({ ...p, src: { lane: 'hers', by: 'plan', plan: 'q' } }).goes, '');
@@ -223,6 +241,18 @@ same('opening asks the server nothing: no post, no new look', asked, []);
   same('axis: hers a dot, held a lock, another\'s a ring, several their number; three sizes by what was new', marksOf().map(looks),
     ['sp-dot|', 'sp-dot sp-dot-other sp-dot-small|', 'sp-lock|🔒', 'sp-n|2', 'sp-dot sp-dot-small|']);
   same('axis: … one of the keyboard\'s stops per lane, the newest', marksOf().map((m) => m.tabIndex), [-1, -1, -1, -1, 0]);
+  {
+    // the oldest of its dataset, however much it holds: the ordinary mark, its title without «new back then»
+    const one = z('uso-plan-p-o1', plan, { t: ago(3), guid: '21', written: 2e9 }), two = z('uso-plan-p-o2', plan, { t: ago(1), guid: '22', written: 2e9 });
+    const o = base();
+    o.zfs.snapshots = [two, one];
+    S.setState(o);
+    const om = S.axisBox(S.makeGroups([two, one])).all((n) => n.classes.includes('sp-mark'));
+    same('axis: the oldest snapshot of its dataset — the ordinary mark and no «new back then» in its title; the next one big, with it',
+      om.map((m) => [m.kids[0].className, String(m.title).includes(T('panel.written', { size: '2000000000B' }))]), [['sp-dot', false], ['sp-dot sp-dot-big', true]]);
+    S.setState(b);
+    box = S.axisBox(group());
+  }
   same('axis: what is new in it since the newest snapshot', box.querySelector('.sp-lane-new').textContent === '' ? '' : box.all((n) => n.classes.includes('sp-lane-new')).map((n) => n.textContent), [T('axis.new', { size: '77B' })]);
   const click = (i, more = {}) => { const m = marksOf()[i]; box.all((n) => n.classes.includes('sp-track') && n.onclick)[0].onclick({ target: { closest: () => m }, ...more }); };
   const slot = () => box.querySelector('.sp-slot');

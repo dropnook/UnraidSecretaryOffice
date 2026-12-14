@@ -2364,6 +2364,7 @@ async function snapPartner(browser) {
           tick: r.querySelector('input[data-act="pick"]').disabled, chips: [...r.querySelectorAll('.row-meta .chip')].map((c) => c.textContent).join('|') };
       }, sel);
       const dialog = () => page.evaluate(() => ({ text: document.querySelector('#sso-dialog-body').textContent,
+        red: [...document.querySelectorAll('#sso-dialog-body .callout.warn')].map((c) => c.textContent).join(' | '),
         armed: !document.querySelector('#sso-dialog-foot button.danger').disabled, tick: !!document.querySelector('#sso-dialog-body .callout.warn input[type=checkbox]'),
         wide: document.documentElement.scrollWidth > window.innerWidth + 1 }));
 
@@ -2382,6 +2383,10 @@ async function snapPartner(browser) {
         if (d.armed) fail(`${at}: «Delete» is armed before the tick`);
         if (!d.text.includes(`A copy of partner ${s.partner.name}. This state is then gone from its copy here, for good.`)) fail(`${at}: the dialog doesn't say what goes (${d.text.slice(0, 300)})`);
         if (d.text.includes('It is the newest') !== (s === newest)) fail(`${at}: «it is the newest» said for the wrong one (${s.name})`);
+        // both things that can follow, as they are: larger — or whole anew with this copy put aside (which of them depends on what the sender still has)
+        if (s === newest && !d.text.includes(`${s.partner.name}'s next transfer will be larger — or comes whole anew if the snapshot before it is gone there; this copy is then put aside and takes space as well.`)) {
+          fail(`${at}: the newest one's dialog doesn't say both things that can follow (${d.text.slice(0, 400)})`);
+        }
         if (d.text.includes('The files in the running system')) fail(`${at}: the dialog speaks of a running system's files for a partner's copy`);
         if (d.wide) fail(`${at}: the page scrolls sideways under the dialog`);
         await page.click('#sso-dialog-body .callout.warn input[type=checkbox]');
@@ -2421,6 +2426,8 @@ async function snapPartner(browser) {
         res.tested++;
         if (!d.text.includes(`The next transfer to ${base.src.shared[0]} builds on this snapshot. ${want}`)) fail(`${at}: bookmark ${m}: the dialog doesn't say what follows (${d.text.slice(0, 400)})`);
         if (d.tick || !d.armed) fail(`${at}: the one a partner builds on needs no tick — the note and «Delete» (${JSON.stringify(d)})`);
+        // with the bookmark nothing follows: a plain line. Red only for «everything anew» and «not checked»
+        if (d.red.includes('The next transfer to') !== (m !== true)) fail(`${at}: bookmark ${m}: the line about the partner's transfer is ${m === true ? 'red although nothing follows' : 'not red'} (${d.red.slice(0, 300)})`);
         if (JSON.stringify(said('snapshot.base').map((x) => [x.id, x.seen])) !== JSON.stringify([[base.id, { [base.id]: base.guid }]])) fail(`${at}: what follows wasn't asked of exactly this snapshot (${JSON.stringify(said('snapshot.base'))})`);
         if (m === true) {
           await page.click('#sso-dialog-foot button.danger');
