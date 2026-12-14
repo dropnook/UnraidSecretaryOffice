@@ -123,6 +123,8 @@ The sources: its package, the local snapshots, the offsite copy (Kopia), a partn
 
 - **A database, the templates, a VM's configuration:** he first shows exactly what will happen, step by step.
 - **A share** no app uses comes back whole (what is there goes aside first) or folder by folder.
+  Into an empty share everything goes straight in, in one copy; what uses the share stops until it is done. If the copy
+  breaks off, the share is marked *not complete* and *Continue copying…* copies only the rest.
 - **Single files and folders:** *Files in it…* browses a local snapshot, a Kopia snapshot or a partner's copy.
   What you pick comes back next to what is there, swapped in, or into a restore folder.
   Ms. Snapshotini's page leads to it too, from any ZFS snapshot of a share, however old.
@@ -132,7 +134,8 @@ The sources: its package, the local snapshots, the offsite copy (Kopia), a partn
 How he works:
 
 - He starts only when you confirm. One restore at a time, never during a backup.
-- What he replaces goes aside, never deleted. *Put back* in «Restored» undoes a restore, also a failed one. «Restored» has a
+- What he replaces goes aside, never deleted. *Put back* in «Restored» undoes a restore, also a failed one. Only a copy of more
+  than 60 entries into an empty share has none; he says so before. «Restored» has a
   filter bar like every list: words, the kind of restore, how it ended (done, failed, put back …).
 - He never starts or recreates a container. He says what to click.
 - A restore with no sign of life for 30 minutes is said to hang. He never ends it himself.

@@ -332,6 +332,15 @@ function testRestoreFillContinue(): void
         $j = fillCopy(rsPlanContinue(['id' => '20261213-180000-cc05'], '20261213-181000'), '20261213-181000-cc06');
         same('fill continue: a comparing that broke off itself is made again', ['ok', 'f2', false], [fillStep($j)['state'], @file_get_contents("$live/f2"), fillStep($j)['begun']['doubt'] ?? null], json_encode(fillStep($j)));
 
+        // the array stops in the middle (a plugin update is refused while he copies): failed, not complete, and it goes on
+        $sh('rm -rf ' . $q("$live/d") . ' ' . $q($live) . '/f*');
+        $GLOBALS['rsStop'] = true;
+        $j = fillCopy($first, '20261213-183000-cc08');
+        $GLOBALS['rsStop'] = false;
+        $open = rsJournalRow($j)['fill']['share'] ?? null;
+        $j = fillCopy(rsPlanContinue(['id' => '20261213-183000-cc08'], '20261213-184000'), '20261213-184000-cc09');
+        same('fill continue: ended by the array stop - not complete; gone on with: all there', ['zzfill', 'ok', $before], [$open, fillStep($j)['state'], array_diff_key(fillTree($live), ['' => 1])], json_encode(fillStep($j)));
+
         // the source gone, the share gone, its disk asleep: said, nothing done
         $broken('20261213-190000-cc07', ['since' => $since, 'check' => $since, 'boot' => 'boot-1', 'done' => 0, 'doubt' => false, 'root' => [0777, 99, 100]]);
         $ask = fn (): array => array_column(rsPlanContinue(['id' => '20261213-190000-cc07'], '20261213-191000')['blockers'], 'key');

@@ -722,7 +722,7 @@
   "note.files_parents": "Estos contenedores ven una carpeta por encima y siguen funcionando: {names}.",
   "note.files_vms_off": "{names} tienen aquí sus discos y están apagadas — déjalas apagadas hasta que termine la restauración; justo antes de reemplazar algo vuelvo a mirar.",
   "note.files_share_empty": "El recurso compartido {share} está y vacío — entra directamente; nada tiene que apartarse.",
-  "note.fill": {"one": "La única entrada del primer nivel va directamente al recurso compartido.", "other": "Las {n} entradas del primer nivel van directamente al recurso compartido, en una sola copia."},
+  "note.fill": {"one": "Hay 1 entrada en el primer nivel.", "other": "Las {n} entradas del primer nivel llegan en una sola copia."},
   "note.fill_no_putback": "Para esto no hay «Devolver a su sitio»: para volver a vaciar el recurso compartido, borras tú mismo lo que contiene.",
   "note.fill_disks": "En el array el espacio libre se reparte entre {n} discos, como máximo {free} en uno — un solo archivo tiene que caber en un disco.",
   "note.fill_continue": "Sigue con la copia que se interrumpió el {when}. Lo que hay se queda, también los archivos que cambiaste desde entonces; solo se copia el resto.",

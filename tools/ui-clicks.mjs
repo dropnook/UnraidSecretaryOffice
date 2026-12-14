@@ -2714,6 +2714,141 @@ async function keptFilter(browser) {
   res.ms = Date.now() - t0;
   return res;
 }
+// A whole share into an empty one (2026-12-14): its dialog - no list of 900 ticks, no choice of a way, what stops stops until
+// the copy is done -; a copy that broke off: said in its entry, on the share and in a new restore's dialog, each with
+// «Continue copying…», which asks the agent for exactly that one; the files that could not be read, all of them.
+// Both themes, both widths; USO_FILL_SHOTS=<folder>: pictures (USO_FILL_LANG, else en).
+async function fillFlow(browser) {
+  const res = { route: 'restore', theme: 'whole share', width: 0, tested: 0, skipped: 0, capped: 0, hidden: 0, sections: 0, fails: [], ms: 0 };
+  const t0 = Date.now();
+  const h = await startHarness({});
+  const now = Math.floor(Date.now() / 1000);
+  const shots = process.env.USO_FILL_SHOTS || '';
+  const lang = process.env.USO_FILL_LANG || 'en';
+  const words = JSON.parse(fs.readFileSync(path.join(REPO, 'public', 'desks', 'restore', 'lang', `${lang}.json`), 'utf8'));
+  const base = JSON.parse(fs.readFileSync(path.join(REPO, 'tests', 'ui', 'states', 'restore.json'), 'utf8'));
+  const sid = '20261213-200000-ab01';
+  const mid = '20261213-230000-ab02';
+  const open = { id: sid, share: 'photos', path: '/mnt/user/photos', created: now - 7200 };
+  const rec = (id, result, more) => ({ id, kind: 'files', what: 'photos', method: 'swap', target: { path: '/mnt/user/photos', snap: 's', mode: 'swap', wake: false, owner: 'share', id: 'photos', items: null },
+    created: now - 7200, started: now - 7200, finished: now - 3600, result, reason: null, reason_params: [], failed: null, aside: [], putback_of: null, putback: null, can_putback: false, after: [],
+    fill: null, continue_of: null, continued: null, ...more });
+  const snap = '/mnt/cache/photos/.zfs/snapshot/uso-backup-20261213-0430';
+  const copy = { do: 'copy', fill: true, share: 'photos', from: snap, sources: [snap], to: '/mnt/user/photos' };
+  const missed = Array.from({ length: 7 }, (x, n) => `2019/Beach/IMG_${4711 + n}.jpg`);
+  const journals = {
+    [sid]: { id: sid, kind: 'files', what: 'photos', result: 'interrupted', aside: [], after: [], steps: [{ do: 'stop', containers: ['photoalbum'], state: 'ok' }, { ...copy, state: 'interrupted' }, { do: 'start', containers: ['photoalbum'], only_stopped: true, state: 'skipped' }] },
+    [mid]: { id: mid, kind: 'files', what: 'photos', result: 'warnings', aside: [], after: [], steps: [{ ...copy, continue: { left: [] }, state: 'warning', note: 'copy_missed', params: { n: 90, names: missed.slice(0, 5).join(', ') + ' + 85' }, missed }] } };
+  const plan = (more) => ({ stamp: 'x', token: 't', kind: 'files', what: 'photos', target: { path: '/mnt/user/photos', snap: 'm1', mode: 'swap', items: null }, blockers: [], aside: [], stops: ['photoalbum'], downtime: 0,
+    sizes: { need: 412e9, logical: 412e9, apparent: 412e9, measuring: false, free: 2.4e12 }, after: [{ key: 'after.files_place', params: { path: '/mnt/user/photos' } }],
+    steps: [{ do: 'stop', containers: ['photoalbum'] }, copy, { do: 'start', containers: ['photoalbum'], only_stopped: true }], ...more });
+  const full = plan({ fill: true, fill_open: null, moment: { name: 'uso-backup-20261213-0430', time: now - 72000, parts: [{ base: 'cache', covered: true, holds: true, path: snap }] },
+    options: { whole: true, fill: true, nothing_live: true, entries: null, asleep: [], woken: [], moments: [{ id: 'm1', name: 'uso-backup-20261213-0430', time: now - 72000, covers: ['cache'], parts: 1 }] },
+    notes: [{ key: 'note.files_share_empty', params: { share: 'photos' } }, { key: 'note.fill', params: { n: 912 } }, { key: 'note.fill_no_putback', params: {} }, { key: 'note.files_place2', params: { path: '/mnt/user/photos', primary: 'cache', secondary: 'array' } },
+      { key: 'note.fill_disks', params: { n: 4, free: 1.1e12 } }] });
+  const half = { ...full, fill: false, fill_open: open, notes: [], stops: [], steps: [{ ...copy, fill: false, to: '/mnt/user/photos.restored-x' }], options: { ...full.options, fill: false, nothing_live: false } };
+  const on = plan({ fill: true, continue_of: sid, options: { fill: true, entries: null, asleep: [], woken: [] }, steps: [{ ...copy, continue: { left: [] } }, { do: 'start', containers: ['photoalbum'], also: ['photoalbum'], only_stopped: true }], stops: [],
+    sizes: { need: 180e9, measuring: false, free: 2.1e12 }, notes: [{ key: 'note.fill_continue', params: { when: now - 7200 } }, { key: 'note.fill_no_putback', params: {} }, { key: 'note.files_place2', params: { path: '/mnt/user/photos', primary: 'cache', secondary: 'array' } }] });
+  let broken = false;
+  h.setPost('restore.journal', (j) => ({ ok: true, journal: journals[j.id], log: ['…'] }));
+  h.setPost('restore.preview', (j) => ({ ok: true, preview: j.kind === 'continue' ? on : broken ? half : full }));
+  try {
+    for (const theme of ['dark', 'light']) {
+      for (const width of [1280, 375]) {
+        const at = `${theme} ${width}`;
+        const fail = (what) => res.fails.push(`${at}: ${what}`);
+        const ok = (yes, what) => { res.tested++; if (!yes) fail(what); };
+        const ctx = await browser.newContext({ viewport: { width, height: width === 375 ? 812 : 1000 }, locale: lang === 'de' ? 'de-CH' : 'en-US' });
+        await ctx.addInitScript(([t, l]) => { try { localStorage.setItem('office.theme', t); localStorage.setItem('office.lang', l); } catch (e) { /* none */ } }, [theme, lang]);
+        const page = await ctx.newPage();
+        const errors = [];
+        page.on('pageerror', (e) => errors.push(`page error: ${String(e.message).slice(0, 160)}`));
+        const shot = async (name) => { if (shots && theme === 'dark') await page.screenshot({ path: path.join(shots, `${name}-${lang}-${width}.png`) }); };
+        const put = (restores, fill) => h.setState('restore', { ...base, running: null, restores, shares_back: base.shares_back.map((x) => (x.name === 'photos' ? { ...x, fill } : x)) });
+        const dlg = '#sso-dialog-backdrop:not([hidden])';
+        const asked = () => h.posts.filter((x) => x.action === 'restore.preview').pop()?.data || {};
+        const dialog = async () => { await page.waitForSelector(`${dlg} .rs-preview`, { timeout: 8000 }).catch(() => fail('no preview')); await page.waitForTimeout(150); return page.evaluate((s) => document.querySelector(s)?.innerText || '', dlg); };
+        const close = async () => { await page.keyboard.press('Escape'); await page.waitForTimeout(250); };
+        const unfold = async (key) => { const r = `[data-key="${key}"] .row-name`; await page.waitForSelector(r, { timeout: 15000 }).catch(() => fail(`no row ${key}`)); await page.locator(r).first().click(); await page.waitForTimeout(300); };
+        const wide = () => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+        const has = (text, key) => text.includes(String(words[key]).split('{')[0].trim());
+
+        // the share empty: the plan of all of it
+        broken = false;
+        put([], null);
+        await page.goto(`${h.url}#/restore/shares`, { waitUntil: 'load' });
+        await unfold('share:photos');
+        const whole = `button:has-text("${words['sh.whole']}")`;
+        if (!(await page.waitForSelector(whole, { timeout: 15000 }).then(() => true, () => false))) { fail('no «whole share» button'); await ctx.close(); continue; }
+        await page.locator(whole).first().click();
+        let text = await dialog();
+        ok(has(text, 'rd.stops_fill') && has(text, 'rd.failstop_fill') && has(text, 'note.fill_no_putback'), `the empty share's dialog (${text.slice(0, 300)})`);
+        ok((await page.locator(`${dlg} input[name="rs-way"]`).count()) === 0, 'a choice of a way for 900 entries');
+        await shot('1-empty-share');
+        if (shots && theme === 'dark') { await page.evaluate((s) => { document.querySelector(`${s} .rs-confirm`).scrollIntoView(); }, dlg); await shot('1b-empty-share-end'); }
+        await close();
+
+        // it broke off: the share's row, a new restore's dialog, its own entry
+        broken = true;
+        put([rec(sid, 'interrupted', { fill: open })], open);
+        await page.goto('about:blank');
+        await page.goto(`${h.url}#/restore/shares`, { waitUntil: 'load' });
+        await unfold('share:photos');
+        await page.waitForSelector(whole, { timeout: 15000 }).catch(() => fail('no «whole share» button (broken off)'));
+        text = await page.evaluate(() => document.querySelector('#sso').innerText);
+        ok(has(text, 'rd.fill_open') && text.includes(words['sh.fill_chip']), 'the share doesn\'t say it isn\'t complete');
+        ok((await wide()) <= 0, 'the share scrolls sideways');
+        await shot('2-share-not-complete');
+        await page.locator(whole).first().click();
+        text = await dialog();
+        ok(has(text, 'rd.fill_open'), 'a new restore\'s dialog doesn\'t say a copy broke off');
+        await shot('3-new-restore');
+        await page.locator(`${dlg} button:has-text("${words['j.fill_continue']}")`).first().click();
+        await page.waitForTimeout(300);
+        text = await dialog();
+        ok(asked().kind === 'continue' && asked().id === sid && text.includes(words['rd.go_continue']) && has(text, 'note.fill_continue'), `«Continue copying…» (${JSON.stringify(asked())})`);
+        await shot('4-continue');
+        await close();
+        await page.goto('about:blank');
+        await page.goto(`${h.url}#/restore/journal`, { waitUntil: 'load' });
+        const row = (id) => `[data-key="j:${id}"]`;
+        await page.waitForSelector(row(sid), { timeout: 15000 }).catch(() => fail('no entry'));
+        await page.locator(`${row(sid)} .row-name`).first().click();
+        await page.waitForSelector(`button:has-text("${words['j.fill_continue']}")`, { timeout: 8000 }).catch(() => fail('no «Continue copying…» in the entry'));
+        await page.waitForTimeout(300);
+        ok((await wide()) <= 0, 'the entry scrolls sideways');
+        await shot('5-entry-broken-off');
+        await page.locator(`button:has-text("${words['j.fill_continue']}")`).first().click();
+        await dialog();
+        ok(asked().kind === 'continue' && asked().id === sid, 'the entry\'s «Continue copying…»');
+        await close();
+
+        // continued elsewhere, with files that could not be read
+        put([rec(mid, 'warnings', { continue_of: sid }), rec(sid, 'interrupted', { continued: { id: mid, result: 'warnings' } })], null);
+        await page.goto('about:blank');
+        await page.goto(`${h.url}#/restore/journal`, { waitUntil: 'load' });
+        await page.waitForSelector(row(mid), { timeout: 15000 }).catch(() => fail('no entry of the second one'));
+        await page.locator(`${row(sid)} .row-name`).first().click();
+        await page.waitForTimeout(300);
+        await page.locator(`${row(mid)} .row-name`).first().click();
+        await page.waitForTimeout(300);
+        await page.locator(`${row(mid)} details summary`).first().click();
+        await page.locator(row(mid)).first().scrollIntoViewIfNeeded();
+        text = await page.evaluate(() => document.querySelector('#sso').innerText);
+        ok(missed.every((m) => text.includes(m)) && text.includes('… + 83'), 'the files that could not be read: each named, and how many more');
+        ok(has(text, 'j.continued') && !text.includes(words['j.fill_continue']), 'the entry that went on elsewhere');
+        ok((await wide()) <= 0, 'the missing files scroll sideways');
+        await shot('6-files-missing');
+        errors.forEach(fail);
+        await ctx.close();
+      }
+    }
+  } catch (e) { res.fails.push(String(e.message).slice(0, 300)); }
+  await h.close();
+  res.ms = Date.now() - t0;
+  return res;
+}
+
 // ------------------------------------------------------------------ the bars over «Restored» and «At <partner>» (2026-11-20)
 // Twelve records of several kinds and outcomes: the bar over «Restored» like every list — a word, the kind's pick, the
 // state's pick (said in the note line, its × and «Show all» take it away); one VM started from its own row reads
@@ -2962,6 +3097,7 @@ if (!opt.states && (!opt.only || routes.includes('snapshot'))) results.push(awai
 if (!opt.states && (!opt.only || routes.includes('fanboy'))) results.push(await reportDesk(browser));
 if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await staleJob(browser));
 if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await keptFilter(browser));
+if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await fillFlow(browser));
 if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await journalFilter(browser));
 if (!opt.states && (!opt.only || routes.includes('watchman') || routes.includes('watchman/setup'))) results.push(await handDialog(browser));
 await browser.close();

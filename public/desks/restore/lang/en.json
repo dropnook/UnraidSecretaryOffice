@@ -722,7 +722,7 @@
   "note.files_parents": "These containers see a folder above it and keep running: {names}.",
   "note.files_vms_off": "{names} keep their disks here and are shut off — leave them off until the restore is done; right before anything is replaced I look again.",
   "note.files_share_empty": "The share {share} is there and empty — it goes straight in; nothing needs to go aside.",
-  "note.fill": {"one": "Its one entry at the top goes straight into the share.", "other": "All {n} entries at its top go straight into the share, in one copy."},
+  "note.fill": {"one": "There is 1 entry at its top.", "other": "All {n} entries at its top come in one single copy."},
   "note.fill_no_putback": "There is no «Put back» for this one: to empty the share again, you delete what is in it yourself.",
   "note.fill_disks": "On the array the free space is spread over {n} disks, at most {free} on one — a single file has to fit on one disk.",
   "note.fill_continue": "Goes on with the copy that broke off on {when}. What is there stays, also files you changed since; only the rest is copied.",

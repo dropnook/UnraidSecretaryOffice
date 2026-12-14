@@ -722,7 +722,7 @@
   "note.files_parents": "Questi contenitori vedono una cartella sopra e continuano a girare: {names}.",
   "note.files_vms_off": "{names} hanno qui i loro dischi e sono spente — lasciale spente finché il ripristino non è finito; poco prima di sostituire qualcosa controllo di nuovo.",
   "note.files_share_empty": "La condivisione {share} c'è ed è vuota — va dritto dentro; niente deve andare da parte.",
-  "note.fill": {"one": "L'unica voce al primo livello va direttamente nella condivisione.", "other": "Tutte le {n} voci al primo livello vanno direttamente nella condivisione, in un'unica copia."},
+  "note.fill": {"one": "Al primo livello c'è 1 voce.", "other": "Tutte le {n} voci al primo livello arrivano in un'unica copia."},
   "note.fill_no_putback": "Per questo non c'è «Rimetti a posto»: per svuotare di nuovo la condivisione elimini tu ciò che contiene.",
   "note.fill_disks": "Sull'array lo spazio libero è distribuito su {n} dischi, al massimo {free} su uno — un singolo file deve stare su un solo disco.",
   "note.fill_continue": "Prosegue la copia interrotta il {when}. Ciò che c'è resta, anche i file che hai modificato da allora; si copia solo il resto.",

@@ -1228,7 +1228,21 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   place's latest and the dialog's moments come from that one list; a sleeping ZFS pool shows what held the folder at his
   last look (`held` in his file), never a look now. A missing share blocks; never a
   folder holding a running VM's disks; never starts containers; credentials only as variable names; partner pulls into a NEW
-  dataset beside, never a `zfs clone`. **Shares and Kopia paths** (agent/desks/restore-paths.php): every share is a row (never
+  dataset beside, never a `zfs clone`. **A whole share into an empty share** (agent/desks/restore-fill.php, USB piece F3): one
+  copy step `fill` from the moment's top straight into the share, any number of entries (`RS_ENTRIES_MAX` holds only where
+  each entry is moved, beside or from a choice); his own and Ms. Dustdevil's leftovers stay out, the share's root keeps its mode
+  and owner, what uses the share stops until the copy is done, the room is asked before (per disk: the most on one). «Put back»
+  only up to 60 entries — said in the plan. **Broken off** (killed, array stop, power cut) it is never «back»: `officeFillOpen()`
+  (agent/lib/house.php) is the one answer for his journal, the share's row, a new plan (`fill_open`) and Mr. Backupsy's setup
+  (`filling`). «Continue copying…» = kind `continue`, a new journal (`continue_of`, the old one `continued`), its step from the old `plan.json`
+  (the journal names a mount that is gone), refused while the old rsync still writes or its source is gone — never from another
+  moment. rsync names a file only once it is whole, so what is there counts; its half files (`.<name>.XXXXXX`) go first; after
+  **another boot** everything since the last checkpoint (`begun.check`, every 2 min a `sync -f` in the background) is compared by
+  content (`--sparse` leaves a file with the right size and time and nothing in it); what the user changed since stays and is
+  named (`copy_kept`). **rsync's exit 23** is a failed copy — except for a step with `target: true` (a copy that lies on a backup target; nobody sets it
+  before piece F4): then the copy ended with the files it names (`rsMissed()`: every error line a read error rsync names, the source still there, a
+  second dry run finds nothing else missing), note `copy_missed`, the list in `missed-<step>`; a VM whose disk is among them is not
+  defined. Tests: tests/restore-fill-tests.php. **Shares and Kopia paths** (agent/desks/restore-paths.php): every share is a row (never
   the office's share or the backup place), step 4 with the share as owner; one path out of Kopia goes into a folder of its own
   in the restore folder first (`kopia show <root>/<path>` to browse, one directory per request, never in the tick; only
   `snapshot list`, `show`, `snapshot restore` — never `maintenance` or a policy), then beside or swapped like step 4; what lies

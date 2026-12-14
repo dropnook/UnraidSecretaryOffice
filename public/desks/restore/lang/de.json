@@ -722,7 +722,7 @@
   "note.files_parents": "Diese Container sehen einen Ordner darüber und laufen weiter: {names}.",
   "note.files_vms_off": "{names} haben ihre Disks hier und sind ausgeschaltet — lass sie aus, bis die Rückholung fertig ist; kurz bevor etwas ersetzt wird, schaue ich nochmals nach.",
   "note.files_share_empty": "Der Share {share} ist da und leer — es geht direkt hinein; nichts muss beiseite.",
-  "note.fill": {"one": "Der eine Eintrag zuoberst geht direkt in den Share.", "other": "Alle {n} Einträge zuoberst gehen direkt in den Share, in einer Kopie."},
+  "note.fill": {"one": "Zuoberst liegt 1 Eintrag.", "other": "Alle {n} Einträge zuoberst kommen in einer einzigen Kopie."},
   "note.fill_no_putback": "Dafür gibt es kein «Zurücklegen»: Soll der Share wieder leer werden, löschst du selbst, was darin liegt.",
   "note.fill_disks": "Auf dem Array verteilt sich der freie Platz auf {n} Disks, höchstens {free} auf einer — eine einzelne Datei muss auf eine Disk passen.",
   "note.fill_continue": "Macht mit der Kopie weiter, die am {when} abbrach. Was da ist, bleibt, auch Dateien, die du seither geändert hast; kopiert wird nur der Rest.",

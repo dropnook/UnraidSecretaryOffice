@@ -722,7 +722,7 @@
   "note.files_parents": "Ces conteneurs voient un dossier au-dessus et continuent de tourner : {names}.",
   "note.files_vms_off": "{names} ont leurs disques ici et sont éteintes — laisse-les éteintes jusqu'à la fin de la restauration ; juste avant de remplacer quoi que ce soit, je vérifie encore.",
   "note.files_share_empty": "Le partage {share} est là et vide — cela y va directement ; rien ne doit être mis de côté.",
-  "note.fill": {"one": "{n} entrée du premier niveau va directement dans le partage.", "other": "Les {n} entrées du premier niveau vont directement dans le partage, en une seule copie."},
+  "note.fill": {"one": "{n} entrée au premier niveau.", "other": "Les {n} entrées du premier niveau arrivent en une seule copie."},
   "note.fill_no_putback": "Il n'y a pas de « Remettre en place » pour cela : pour vider à nouveau le partage, tu supprimes toi-même ce qu'il contient.",
   "note.fill_disks": "Sur l'array, la place libre est répartie sur {n} disques, au plus {free} sur un seul — un fichier doit tenir sur un disque.",
   "note.fill_continue": "Reprend la copie interrompue le {when}. Ce qui est là reste, aussi les fichiers que tu as modifiés depuis ; seul le reste est copié.",

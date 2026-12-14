@@ -4151,7 +4151,10 @@ function journalDetail(r) {
       if (s.note && s.state !== 'running') li.appendChild(el('div', 'role', T('sn.' + s.note, nice(s.params))));
       if (s.state !== 'running') { const a = adaptedList(s, j.id || r.id); if (a) li.appendChild(a); }
       [['missed', 'j.missed'], ['kept', 'j.kept']].forEach(([k, title]) => {
-        if ((s[k] || []).length > 5) li.appendChild(fold(`${k}:${r.id}`, T(title), el('pre', 'code rs-j-log', s[k].join('\n'))));      // the sentence names five
+        const list = s[k] || [];
+        if (list.length <= 5) return;                 // the sentence names them; more than the journal keeps: how many, all are in the log
+        const more = s.note === 'copy_' + k ? (s.params || {}).n - list.length : 0;
+        li.appendChild(fold(`${k}:${r.id}`, T(title), el('pre', 'code rs-j-log', list.join('\n') + (more > 0 ? `\n… + ${more}` : ''))));
       });
       if (s.detail) li.appendChild(el('pre', 'code rs-j-detail', String(s.detail)));
       ol.appendChild(li);
