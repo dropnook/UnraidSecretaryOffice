@@ -475,6 +475,21 @@ function rsFillWriter(string $to): bool
 }
 
 /**
+ * Ended really? An rsync that was told to end is gone before its receiver is: it still finishes its file. Waited for, half a
+ * minute at the most — nothing is tidied up, and nobody told that the copy ended, under a file being written.
+ */
+function rsFillQuiet(string $to): bool
+{
+    for ($n = 0; $n < 300; $n++) {
+        if (!rsFillWriter($to)) {
+            return true;
+        }
+        usleep(100000);
+    }
+    return false;
+}
+
+/**
  * «Continue copying…» ({id}: the restore whose copy broke off): the same copy out of the same moment goes on. A restore of
  * its own, so that each has its journal; the one before says who went on with it.
  */
@@ -870,6 +885,10 @@ function rsFillTemps(array &$j, array $from, string $dest, int $since, bool $dou
 function rsFillBack(array &$j, array $from, string $dest, string $side): array
 {
     $root = "$dest/$side";
+    if (!rsFillQuiet($dest)) {
+        rsLog($j['id'], "  rsync still writes - what it moved to $side comes back with «Continue copying…»");
+        return [];
+    }
     if (!str_starts_with($side, '.uso-saved-') || !rsCleanPath("/$side") || is_link($root) || !is_dir($root)) {
         return [];
     }
