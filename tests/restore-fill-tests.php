@@ -537,6 +537,7 @@ function testRestoreMissed(): void
     $tmp = sys_get_temp_dir() . '/office-tests-rsbad-' . getmypid();
     $w = fillServer($tmp, fn (string $s) => file_put_contents("$s/a", 'a'));
     $dm = 'usofill' . getmypid();
+    $down = testsDmGuard($tmp, $dm);
     $sh = fn (string $c): string => (string) shell_exec("cd $tmp && { $c\n} 2>&1");
     try {
         $sh("truncate -s 400M src.img; mkfs.xfs -q -f src.img; L=\$(losetup -f --show src.img); echo \$L >src.loop; echo \"0 \$(blockdev --getsz \$L) linear \$L 0\" | dmsetup create $dm; mkdir src; mount -o noatime /dev/mapper/$dm src");
@@ -603,7 +604,8 @@ function testRestoreMissed(): void
         file_put_contents($log, "rsync: [sender] read errors mapping \"$tmp/gone/a\": Input/output error (5)\n", FILE_APPEND);
         same('restore missed: the source isn\'t there any more - a failed copy', null, rsMissed($j, 0, [], ["$tmp/gone"], "$tmp/mnt/hazel/zzbad", $said));
     } finally {
-        $sh("umount src; dmsetup remove $dm; losetup -d \$(cat src.loop)");
+        $left = $down();
+        check('restore missed: the test\'s own disk is let go', $left === '', $left);
         $w['stop']();
     }
 }

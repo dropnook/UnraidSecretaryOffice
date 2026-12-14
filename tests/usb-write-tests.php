@@ -23,6 +23,51 @@ function usbWriteNeeds(string ...$more): string
     return '';
 }
 
+/**
+ * A test's own device-mapper disk is never left on the server: everything mounted below $tmp, the loop devices on top of the
+ * table $dm, the table and the loop devices of files in $tmp. The returned function takes it all down ('' = gone, else what is
+ * left): again for up to 20 s, because blkid or udev may hold a device for a moment (a table that was busy then stayed on Tower
+ * on 2026-12-14). Should this process end without it (a killed test, a stopped run), a shell of its own does the same then;
+ * it goes by itself when $tmp is gone. $tmp: a folder only this test uses.
+ */
+function testsDmGuard(string $tmp, string $dm): Closure
+{
+    $sh = <<<'SH'
+        cd / || exit 1
+        left() {
+            awk -v t="$T/" 'index($2, t) == 1 { print "mounted: " $2 }' /proc/mounts
+            losetup -n -O NAME,BACK-FILE | awk -v t="$T/" -v d="/dev/mapper/$DM" -v n="$(readlink -f "/dev/mapper/$DM")" '$2 == d || $2 == n || index($2, t) == 1 { print "loop: " $1 " " $2 }'
+            ! dmsetup info "$DM" >/dev/null 2>&1 || echo "table: $DM"
+        }
+        down() {
+            local i l
+            for ((i = 0; i < 100; i++)); do
+                l=$(left)
+                [[ -n "$l" ]] || return 0
+                while read -r what a b; do
+                    case "$what" in
+                        mounted:) umount "$a" ;;
+                        loop:) [[ "$b" == "$T/"* && "$l" == *"table: "* ]] || losetup -d "$a" ;;       # a file's loop device under the table: after the table
+                        table:) dmsetup remove "$a" ;;
+                    esac
+                done <<<"$l" >/dev/null 2>&1
+                sleep 0.2
+            done
+            left
+        }
+        if [[ "$1" == wait ]]; then
+            while kill -0 "$OF" 2>/dev/null; do
+                [[ -d "$T" ]] && (( SECONDS < 10800 )) || exit 0
+                sleep 1
+            done
+        fi
+        down
+        SH;
+    $cmd = 'T=' . escapeshellarg((string) realpath($tmp)) . ' DM=' . escapeshellarg($dm) . ' OF=' . getmypid();
+    exec("$cmd setsid bash -c " . escapeshellarg($sh) . ' dmguard wait </dev/null >/dev/null 2>&1 &');
+    return fn (): string => trim((string) shell_exec("$cmd bash -c " . escapeshellarg($sh) . ' dmguard now 2>&1'));
+}
+
 final class UsbWrite
 {
     public const ID = 'a0000001';
@@ -964,6 +1009,7 @@ function testUsbWriteMissed(): void
     $w = new UsbWrite('missed', 400, ['keep' => '60 0 0'], "[share \"Fotos\"]\nmode = kopia\n[share \"UnraidSecretaryOffice\"]\nmode = snapshot\n[app \"db\"]\nkopia = yes\nfolder = appdata/db\n[vm \"win\"]\nkopia = yes\nfolder = domains/win\n");
     $t = $w->t;
     $dm = 'usowrite' . getmypid();
+    testsDmGuard($t, $dm);
     $sh = fn (string $c) => (string) shell_exec("cd $t && { $c\n} 2>&1");
     $sh("truncate -s 400M src.img; mkfs.xfs -q -f src.img; L=\$(losetup -f --show src.img); echo \$L >src.loop; echo \"0 \$(blockdev --getsz \$L) linear \$L 0\" | dmsetup create $dm; rm -rf src/maple; mkdir src/maple; mount -o noatime /dev/mapper/$dm src/maple");
     $all = 'Fotos|maple|single UnraidSecretaryOffice|maple|single appdata|maple|single domains|maple|single';
@@ -1628,6 +1674,7 @@ final class UsbBadSource
     public function __construct(private UsbWrite $w, int $mb = 300)
     {
         $this->dm = 'usobad' . getmypid();
+        testsDmGuard($w->t, $this->dm);
         $o = $this->sh("truncate -s {$mb}M src.img; mkfs.xfs -q -f src.img; L=\$(losetup -f --show src.img); echo \$L >src.loop; echo \"0 \$(blockdev --getsz \$L) linear \$L 0\" | dmsetup create {$this->dm}; rm -rf src/maple; mkdir src/maple; mount -o noatime /dev/mapper/{$this->dm} src/maple");
         check('usb write: the source\'s own disk is there', trim($o) === '', $o);
     }
