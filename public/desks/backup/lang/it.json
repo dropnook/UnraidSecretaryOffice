@@ -2580,5 +2580,17 @@
   "tw.done": "«{name}» è pronto — l'etichetta sul disco: {label}.",
   "tw.repo_next": "Ora il consulente vi crea il repository di Kopia — tu scegli la sua password e ricevi il foglio di emergenza. Fino ad allora lì non si copia nulla.",
   "tw.repo_no_advisor": "Il consulente non è assunto — lo assume il capoufficio. Finché il repository non esiste, lì non si copia nulla.",
-  "tw.later": "Più tardi"
+  "tw.later": "Più tardi",
+  "targets.oldest": "il più indietro: {unit}, {when}",
+  "targets.oldest_none": "{unit} non ha ancora uno stato lì",
+  "targets.unit.share": "condivisione {name}",
+  "targets.unit.app": "app {name}",
+  "targets.unit.vm": "VM {name}",
+  "targets.unit.flash": "flash",
+  "targets.held.empty": "Nessun nuovo stato di {unit}: {value} è vuoto e prima non lo era.",
+  "targets.held.gone": "Nessun nuovo stato di {unit}: {value} non c'è più.",
+  "targets.held.disk_missing": "Nessun nuovo stato di {unit}: {value} non è montato, e una parte potrebbe trovarsi lì.",
+  "targets.meant_title": "«{name}» è voluto così?",
+  "targets.meant_text_empty": "Sì, se «{name}» è stato svuotato o eliminato di proposito. Il prossimo backup crea allora uno stato senza ({unit}). In caso di dubbio: Annulla.",
+  "targets.meant_text_base": "Sì, se «{name}» non tornerà o nulla di {unit} si trovava lì. Il backup allora non lo aspetta più. In caso di dubbio: Annulla."
 }

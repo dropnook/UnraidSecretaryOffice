@@ -2133,6 +2133,7 @@ function targetsBlock(s) {
   };
   const act = (text, kind, fn, on = true) => { const b = button(text, kind, fn); b.disabled = !Office.agent.running || !on; return b; };
   tg.rows.forEach((x) => {
+    if (x.mode === 'files') { filesTargetLine(x, line, act); return; }
     const last = x.own ? x.last && x.last.time : x.newest;
     line(x.name || x.id, [
       x.own ? null : chip(T('tg.readonly'), 'quiet', T('tg.readonly_hint')),
@@ -2152,8 +2153,10 @@ function targetsBlock(s) {
     line(f.label, [
       el('span', '', [f.model, f.size ? fmt.size(f.size) : ''].filter(Boolean).join(' · ')),
       el('span', '', whose),
-      f.mode === 'files' ? chip(T('tg.files_mode'), 'quiet', T('tg.files_mode_hint')) : null,
+      f.mode === 'files' ? chip(T('tg.files_mode'), 'quiet', T(tg.files ? 'uf.mode_hint' : 'tg.files_mode_hint')) : null,
     ], [
+      // a disk of plain files: read without Kopia and without a password (only where the unencrypted disk is switched on)
+      f.id && f.mode === 'files' && tg.files && f.whose !== 'none' ? act(T('tg.connect'), 'small', () => filesConnectDialog(f)) : null,
       f.id && f.mode === 'kopia' ? act(T('tg.connect'), 'small', () => connectDialog(f), ready) : null,
       f.id && f.mode === 'kopia' ? act(T('tg.adopt'), 'small plain', () => adoptDialog(f), ready) : null,
     ], f.fs_uuid ? 'tg:found:' + f.fs_uuid : null);
@@ -2172,6 +2175,146 @@ function targetsBlock(s) {
   if (tg.looked) foot.append(' ', T('tg.looked_at', { when: date(tg.looked) }));
   box.appendChild(foot);
   s.appendChild(box);
+}
+
+/** A USB disk of plain files in the list: its states are known with nothing mounted; plugged in or not, asleep, being read */
+function filesTargetLine(x, line, act) {
+  const l = x.list;
+  line(x.name || x.label || x.id, [
+    chip(T('tg.files_mode'), 'quiet', T('uf.mode_hint')),
+    x.own ? null : chip(T('tg.readonly'), 'quiet', T('uf.readonly_hint')),
+    !x.own && x.server ? el('span', '', T('tg.of_server', { name: x.server })) : null,
+    l && l.newest ? chip(T('uf.newest', { when: fmt.relative(l.newest) }), 'ok', fmt.date(l.newest)) : chip(T('uf.no_state'), 'warn', T('uf.no_state_hint')),
+    l && l.oldest && l.oldest.time !== l.newest ? el('span', '', T('uf.oldest', { unit: usbUnitLabel(l.oldest.unit), when: date(l.oldest.time) })) : null,
+    l && l.suspect ? chip(T('uf.suspect'), 'warn', T('uf.suspect_hint')) : null,
+    l && l.unfinished ? chip(T('uf.unfinished'), 'warn', T('uf.unfinished_hint')) : null,
+    x.present === false ? chip(T('tg.unplugged'), 'warn', T('uf.plug_hint')) : x.asleep ? chip(T('uf.asleep'), 'quiet', T('uf.asleep_hint')) : null,
+    x.reading ? chip(T('tg.reading'), 'warn', T('tg.reading_hint')) : null,
+  ], [
+    act(T('uf.states'), 'small', () => filesStatesDialog(x.key)),
+    x.own ? null : act(T('tg.disconnect'), 'small plain', () => targetDisconnect(x, 'uf.disconnect_text')),
+  ], 'tg:' + x.key);
+}
+
+/** A unit's folder on the disk in words: «Share Fotos», «App nextcloud», «VM Windows 11», «Flash» */
+function usbUnitLabel(dir) {
+  const [kind, ...rest] = String(dir || '').split('/');
+  const k = { Shares: 'share', Apps: 'app', VMs: 'vm', Flash: 'flash' }[kind];
+  return k ? [T('tg.kind.' + k), rest.join('/')].filter(Boolean).join(' ') : String(dir || '');
+}
+
+/**
+ * «States…»: the units and states of a USB disk of plain files, as known with nothing mounted (the engine's list, or my
+ * own look) — «Read anew» looks at the disk itself. Unfinished copies and dated folders without a valid record are
+ * shown as what they are, never offered. A share that is here: «Restore…» opens its dialog on that state.
+ */
+async function filesStatesDialog(key, how = {}) {
+  const body = el('div', 'rs-kb');
+  const row = targets().rows.find((x) => x.key === key);
+  const d = Office.dialog({ title: T('uf.dialog', { name: (row && (row.name || row.label)) || key }), body, wide: true, buttons: [{ text: Office.t('common.close') }] });
+  const draw = (j) => {
+    body.innerHTML = '';
+    if (!j.ok) { body.appendChild(el('p', 'callout warn', Office.errorText(j.error, ID))); }
+    const read = (wake) => button(T(wake ? 'uf.wake_read' : 'uf.read'), 'small plain', () => ask({ read: true, wake }));
+    const l = j.ok ? j.list : null;
+    if (j.ok) {
+      const head = el('p', l && j.present !== false ? 'role' : 'callout');
+      if (j.present === false) head.append(T(l ? 'uf.plug' : 'uf.plug_none'), ' ');
+      else if (j.asleep) head.append(T('uf.asleep_text'), ' ');
+      if (l && l.time) head.append(T(l.source === 'run' ? 'uf.known_run' : 'uf.known_look', { when: date(l.time) }), ' ');
+      if (j.present !== false) { const b = read(!!j.asleep); b.disabled = !Office.agent.running; head.appendChild(b); }
+      body.appendChild(head);
+    } else {
+      const b = read(j.error && j.error.key === 'restore_files_asleep');
+      b.disabled = !Office.agent.running;
+      body.appendChild(el('p', 'rs-act', '')).appendChild(b);
+    }
+    if (!l) return;
+    if (!l.units.length) { body.appendChild(el('p', 'empty', T('uf.empty'))); }
+    let kind = null;
+    let box = null;
+    l.units.forEach((u) => {
+      if (u.kind !== kind) {
+        kind = u.kind;
+        body.appendChild(el('div', 'rs-subhead', T('uf.kind.' + u.kind)));
+        box = el('div', 'box');
+        body.appendChild(box);
+      }
+      const det = el('details', 'rs-uf-unit');
+      const sum = el('summary', 'row nocheck');
+      const main = el('div', 'row-main');
+      main.appendChild(el('div', 'row-name text', u.kind === 'flash' ? T('tg.kind.flash') : u.name + (u.name !== u.dir.split('/').slice(1).join('/') ? ` (${u.dir.split('/').slice(1).join('/')})` : '')));
+      const meta = el('div', 'row-meta');
+      meta.appendChild(el('span', '', T('uf.states_n', { n: u.states.length })));
+      if (u.place) meta.appendChild(chip(T('tg.kind.place'), 'quiet', T('uf.place_hint')));
+      if (u.states.length) meta.appendChild(chip(T('uf.newest', { when: fmt.relative(u.states[0].time) }), 'ok', fmt.date(u.states[0].time)));
+      if (u.current === false) meta.appendChild(chip(T('uf.not_current'), 'quiet', T('uf.not_current_hint')));
+      if (u.unfinished) meta.appendChild(chip(T('uf.unfinished'), 'warn', T('uf.unfinished_hint')));
+      if ((u.unclear || []).length) meta.appendChild(chip(T('uf.unclear', { n: u.unclear.length }), 'warn', T('uf.unclear_hint', { names: u.unclear.slice(0, 5).join(', ') })));
+      if (u.states.some((x) => x.suspect)) meta.appendChild(chip(T('uf.suspect'), 'warn', T('uf.suspect_hint')));
+      main.appendChild(meta);
+      sum.appendChild(main);
+      det.appendChild(sum);
+      const share = u.kind === 'share' ? (state.shares || []).find((x) => x.name === u.name && x.exists) : null;
+      u.states.forEach((x) => {
+        const r = el('div', 'row nocheck rs-uf-state');
+        const m = el('div', 'row-main');
+        m.appendChild(el('div', 'row-name', date(x.time)));
+        const mm = el('div', 'row-meta');
+        mm.append(el('span', '', T('uf.files_n', { n: x.files })), el('span', '', fmt.size(x.bytes)));
+        if (x.missed) mm.appendChild(chip(T('uf.missed', { n: x.missed }), 'warn', T('uf.missed_hint')));
+        if (x.live) mm.appendChild(chip(T('uf.live'), 'warn', T('uf.live_hint')));
+        if (x.suspect) mm.appendChild(chip(T('uf.suspect'), 'warn', T('uf.suspect_hint')));
+        if (x.doubt) mm.appendChild(chip(T('uf.doubt'), 'warn', T('uf.doubt_hint')));
+        m.appendChild(mm);
+        r.appendChild(m);
+        const right = el('div', 'rs-right');
+        if (share) {
+          const snap = `usb:${key}:s:${x.state}`;
+          const b = button(T('uf.restore'), 'small plain', () => { d.close(); restoreDialog({ kind: 'files', path: share.path, snap }, T('uf.title_share', { share: share.name })); });
+          b.disabled = !canRestore();
+          right.appendChild(b);
+        }
+        r.appendChild(right);
+        det.appendChild(r);
+      });
+      keepFold(det, `uf:${key}:${u.dir}`);
+      box.appendChild(det);
+    });
+    if (l.more) body.appendChild(el('p', 'role', T('kb.more', { n: l.more })));
+    if (l.odd) body.appendChild(el('p', 'role', T('uf.odd', { n: l.odd })));
+    if (l.cut) body.appendChild(el('p', 'callout warn', T('uf.cut')));
+  };
+  const ask = async (more) => {
+    body.innerHTML = '';
+    const wait = el('p', 'role running');
+    wait.append(el('span', 'spin'), ' ', T(more && more.read ? 'uf.reading' : 'tg.loading'));
+    body.appendChild(wait);
+    const j = await Office.api.post(`${ID}.target_states`, { target: key, ...(more || {}) });
+    if (!Office.dialogOpen()) return;
+    draw(j);
+    if (more && more.read && j.ok) load(true);
+  };
+  await ask(how.read ? { read: true } : null);
+}
+
+/** «Connect for restore…» for a disk of plain files: read-only, no password — nothing on it changes */
+function filesConnectDialog(f) {
+  Office.dialog({
+    title: T('tg.connect_title', { label: f.label }),
+    body: el('p', '', T('uf.connect_text', { label: f.label, name: f.server_name || '?' })),
+    buttons: [
+      { text: Office.t('common.cancel') },
+      { text: T('tg.connect_go'), kind: '', act: async () => {
+        const j = await Office.api.post(`${ID}.files_connect`, { disk: f.fs_uuid });
+        if (!j.ok) { Office.toast(Office.errorText(j.error, ID), true); return false; }
+        Office.toast(T('tg.connected', { label: f.label }));
+        await load(true);
+        setTimeout(() => filesStatesDialog(j.target), 0);
+        return true;
+      } },
+    ],
+  });
 }
 
 /** What a target holds, asked of the target itself: its sources by who made them, each with «Restore…» */
@@ -2294,10 +2437,10 @@ function adoptDialog(f) {
   });
 }
 
-function targetDisconnect(x) {
+function targetDisconnect(x, text = 'tg.disconnect_text') {
   Office.dialog({
     title: T('tg.disconnect_title', { name: x.name }),
-    body: el('p', '', T('tg.disconnect_text')),
+    body: el('p', '', T(text)),
     buttons: [
       { text: Office.t('common.cancel') },
       { text: T('tg.disconnect'), kind: '', act: async () => {
@@ -3034,7 +3177,7 @@ function previewView(p, sizes) {
 function momentView(m) {
   const wrap = el('div', 'rs-pv-part');
   const src = el('p', 'role rs-pv-src');
-  src.append(T('rd.from'), ' ', el('strong', '', m.kept ? T('rd.snap_kept', { name: m.kept, snap: m.name }) : m.partner ? T('rd.snap_partner', { name: m.partner }) : m.kopia ? T('rd.snap_kopia', { name: m.name }) : m.name), ' · ', date(m.time));
+  src.append(T('rd.from'), ' ', el('strong', '', m.kept ? T('rd.snap_kept', { name: m.kept, snap: m.name }) : m.partner ? T('rd.snap_partner', { name: m.partner }) : m.usb ? T('rd.snap_usb', { name: m.usb.name }) : m.kopia ? T('rd.snap_kopia', { name: m.name }) : m.name), ' · ', date(m.time));
   if (m.aside) src.append(' · ', T('rd.m_aside', { name: m.aside.split('/').pop() }));
   wrap.appendChild(src);
   const ul = el('ul', 'rs-pv-list');
@@ -3414,9 +3557,16 @@ function foundField(found, change, into) {
   return f;
 }
 
+/** What is to know of a state on a USB disk of plain files, in words: not plugged in, files not read, copied while running, a loss, in doubt */
+function usbStateWords(u) {
+  return [u.present === false ? T('tg.unplugged') : null, u.missed ? T('uf.missed', { n: u.missed }) : null, u.live ? T('uf.live') : null,
+    u.suspect ? T('uf.suspect') : null, u.doubt ? T('uf.doubt') : null].filter(Boolean);
+}
+
 /** A moment in the list: when, its name, whose, which parts of the share it covers, whether it holds anything of it */
 function momentLabel(m, o) {
   if (m.partner) return `${date(m.time)} — ${T('rd.snap_partner', { name: m.partner })}`;
+  if (m.usb) return [`${date(m.time)} — ${T('rd.snap_usb', { name: m.usb.name })}`, ...usbStateWords(m.usb)].join(' · ');
   if (m.kopia) return `${date(m.time)} — ${T('rd.snap_kopia', { name: m.name })}`;
   const bits = [`${date(m.time)} — ${m.name}`];
   if (m.aside) bits.push(T('rd.m_aside', { name: m.aside.split('/').pop() }));
@@ -3728,6 +3878,14 @@ async function browseDialog(from, title) {
     });
     if (named && !j.moment) return;               // its pool asleep: said above, with «wake»
     if (!kept && !j.snap) { body.appendChild(el('p', 'empty', T((j.asleep || []).length ? 'fb.none_awake' : 'fb.no_moment'))); return; }
+    // a state on a USB disk: not plugged in, asleep (never woken by a look), not as listed any more - said in the list's place
+    if (j.usb_no) {
+      const p = el('p', 'callout warn', problemText(j.usb_no) + ' ');
+      if (j.usb_no.key === 'restore_files_asleep') p.appendChild(button(T('fb.wake'), 'small', () => { wake = true; look(); }));
+      body.appendChild(p);
+      return;
+    }
+    (j.usb_notes || []).filter((n) => n.warn).forEach((n) => body.appendChild(el('p', 'callout warn', T(n.key, nice(n.params)))));
     // where: the start and each folder a way back up
     const crumbs = el('div', 'rs-kb-crumbs rs-fb-crumbs');
     const crumb = (text, act) => { const a = el('a', '', text); a.href = '#'; a.onclick = (e) => { e.preventDefault(); act(); }; return a; };

@@ -1,0 +1,584 @@
+<?php
+declare(strict_types=1);
+
+/*
+ * Mr. Restori reads a USB disk of plain files (agent/desks/restore-files.php, USB piece F4). The disk is a folder that the
+ * tests' mount moves to the mount point (with its line in the mounts file, the options as asked); the device links, sysfs,
+ * lsblk and devs.ini are the tests' own. No real disk, no Kopia, no Docker.
+ */
+
+const UF_ID = '7e57f11e';
+const UF_UUID = 'cccc-dddd';
+
+/**
+ * A server with one USB disk of plain files: $tmp/disk is the disk (marker: this server's, folder Tower), plugged in.
+ * $own: the disk is this server's target (targets.ini); else nobody knows it yet (a foreign server's, `server` its id).
+ * Returns {ctx, mounted(), log(), try(), tree(), stop()}.
+ */
+function ufWorld(string $tmp, bool $own = true): array
+{
+    foreach (["$tmp/sbin", "$tmp/root", "$tmp/disk/Tower", "$tmp/uuid", "$tmp/state", "$tmp/data/restore", "$tmp/devdisk/by-label", "$tmp/devdisk/by-uuid", "$tmp/sys",
+              "$tmp/devices/pci0/usb2/2-1/block/sdx/dev-sdx1", "$tmp/server"] as $d) {
+        @mkdir($d, 0700, true);
+    }
+    // mounted = moved to the mount point, with its line in the mounts file: the options exactly as asked ($tmp/mount-opts: others)
+    file_put_contents("$tmp/sbin/mount", "#!/bin/bash\necho \"mount \$4\" >> '$tmp/disk.txt'\n[[ -f '$tmp/mount-fails' ]] && exit 32\nrmdir \"\$6\" && mv '$tmp/disk' \"\$6\" || exit 1\n"
+        . "o=\"\$4\"; [[ -f '$tmp/mount-opts' ]] && o=\$(cat '$tmp/mount-opts')\necho \"\$5 \$6 xfs \$o 0 0\" >> '$tmp/mounts'\n");
+    file_put_contents("$tmp/sbin/umount", "#!/bin/bash\nl=''; [[ \"\$1\" == -l ]] && { l=' -l'; shift; }\necho \"umount\$l\" >> '$tmp/disk.txt'\n"
+        . "grep -v \" \$1 xfs \" '$tmp/mounts' > '$tmp/mounts.new'; mv '$tmp/mounts.new' '$tmp/mounts'\nmv \"\$1\" '$tmp/disk' && mkdir \"\$1\"\n");
+    file_put_contents("$tmp/sbin/sync", "#!/bin/bash\necho sync >> '$tmp/disk.txt'\n");
+    foreach (['mount', 'umount', 'sync'] as $b) {
+        chmod("$tmp/sbin/$b", 0755);
+    }
+    touch("$tmp/dev-sdx1");
+    symlink("$tmp/dev-sdx1", "$tmp/uuid/" . UF_UUID);
+    symlink("$tmp/dev-sdx1", "$tmp/devdisk/by-label/USO-7e57");
+    symlink("$tmp/dev-sdx1", "$tmp/devdisk/by-uuid/" . UF_UUID);
+    symlink("$tmp/devices/pci0/usb2/2-1/block/sdx/dev-sdx1", "$tmp/sys/dev-sdx1");
+    file_put_contents("$tmp/mounts", "rootfs / rootfs rw 0 0\n");
+    file_put_contents("$tmp/var.ini", "regGUID=\"1234-5678-abcd-0123456789AB\"\n");
+    file_put_contents("$tmp/disks.ini", '');
+    file_put_contents("$tmp/devs.ini", "[\"dev1\"]\ndevice=\"sdx\"\nspundown=\"0\"\n");
+    file_put_contents("$tmp/server/secret.txt", 'the server\'s own');
+    $lsblk = (string) json_encode(['blockdevices' => [['name' => 'sdx', 'path' => '/dev/sdx', 'type' => 'disk', 'tran' => 'usb', 'size' => 4000000000000, 'rm' => false, 'model' => 'Elements',
+        'serial' => 'S9', 'children' => [['name' => 'dev-sdx1', 'path' => '/dev/sdx1', 'type' => 'part', 'fstype' => 'xfs', 'label' => 'USO-7e57', 'uuid' => UF_UUID, 'mountpoint' => null]]]]]);
+    $ctx = ['root' => "$tmp/root", 'uuid_dir' => "$tmp/uuid", 'mounts' => "$tmp/mounts", 'var_ini' => "$tmp/var.ini", 'state' => "$tmp/state", 'bin' => "$tmp/sbin",
+            'dev_disk' => "$tmp/devdisk", 'sys_block' => "$tmp/sys", 'lsblk' => $lsblk, 'disks_ini' => "$tmp/disks.ini", 'devs_ini' => "$tmp/devs.ini", 'markers' => [UF_UUID => "$tmp/disk"]];
+    $server = $own ? (string) targetServerId($ctx) : str_repeat('f', 16);
+    file_put_contents("$tmp/disk/" . TARGET_MARKER, (string) json_encode(['v' => 1, 'id' => UF_ID, 'mode' => 'files', 'server_id' => $server, 'server_name' => $own ? 'Tower' : 'OldBox',
+        'created' => '2026-11-30T10:00', 'folder' => 'Tower', 'disk_id' => str_repeat('a1', 8)]));
+    file_put_contents("$tmp/targets.ini", $own ? "[target \"" . UF_ID . "\"]\nkind = usb\nmode = files\nname = USB Wohnzimmer\nfs_uuid = " . UF_UUID . "\nfolder = Tower\nkeep = 7 4 6\n" : '');
+    $saved = $GLOBALS['rs'];
+    $GLOBALS['rs']['data'] = "$tmp/data/restore";
+    $GLOBALS['rs']['job_file'] = "$tmp/data/restore-job.json";
+    $GLOBALS['rs']['targets_file'] = "$tmp/targets.ini";
+    $GLOBALS['rs']['target_ctx'] = $ctx;
+    $GLOBALS['rs']['files_switch'] = true;
+    unset($GLOBALS['rs']['target_open'], $GLOBALS['rs']['target_keep'], $GLOBALS['rs']['files_held'], $GLOBALS['rs']['files_seen'], $GLOBALS['rs']['files_req']);
+    return ['ctx' => $ctx, 'server' => $server,
+        'mounted' => fn (): ?string => preg_match('#^\S+ ' . preg_quote("$tmp/root/" . UF_ID, '#') . ' xfs (\S+) #m', (string) file_get_contents("$tmp/mounts"), $m) ? $m[1] : null,
+        'log' => function () use ($tmp): array {
+            $l = @file("$tmp/disk.txt", FILE_IGNORE_NEW_LINES) ?: [];
+            @unlink("$tmp/disk.txt");
+            return $l;
+        },
+        'try' => function (callable $f): mixed {
+            try {
+                return $f();
+            } catch (Problem $p) {
+                return $p->key;
+            } finally {
+                rsfReleaseAll();
+            }
+        },
+        // everything below a folder as it is: type, mode, size, time, a link's text - never following a link
+        'tree' => fn (string $dir): string => (string) shell_exec('cd ' . escapeshellarg($dir) . ' && find . -printf "%y %m %s %T@ %l %p\\0" 2>&1 | sort -z | md5sum'),
+        'stop' => function () use ($tmp, $saved): void {
+            rsfReleaseAll();
+            $GLOBALS['rs'] = $saved;
+            exec('chmod -R u+rwX ' . escapeshellarg($tmp) . ' 2>/dev/null; rm -rf ' . escapeshellarg($tmp));
+        }];
+}
+
+/** A state's record in the engine's shape (backup/lib/files.sh files_commit) */
+function ufRecord(string $dir, string $state, int $seq, string $server, array $more = []): array
+{
+    $kind = RSF_KINDS[explode('/', $dir)[0]];
+    $t = (int) strtotime(substr($state, 0, 10) . ' ' . substr($state, 11, 2) . ':' . substr($state, 13, 2));
+    return array_replace(['v' => 1, 'state' => $state, 'seq' => $seq, 'unit' => ['kind' => $kind, 'name' => $kind === 'flash' ? 'flash' : explode('/', $dir)[1], 'place' => false],
+        'run' => date('Ymd-Hi', $t), 'started' => $t, 'copy_from' => $t, 'finished' => $t + 600, 'source_time' => $t, 'engine' => '2.93', 'base' => null, 'files' => 2, 'bytes' => 2000,
+        'parts' => [], 'empty' => [], 'bases' => ['cache'], 'missed' => [], 'hidden' => [], 'clamped' => null, 'vanished' => 0, 'live' => [], 'suspect' => null, 'confirmed' => null,
+        'server_id' => $server, 'complete' => true], $more);
+}
+
+/** A state on the disk: its dated folder with $files (rel => content) and its record ($record: the text instead - a broken one) */
+function ufState(string $root, string $dir, string $state, int $seq, string $server, array $files = [], array $more = [], ?string $record = null): void
+{
+    $u = "$root/$dir";
+    @mkdir("$u/.uso", 0755, true);
+    @mkdir("$u/$state", 0755, true);
+    foreach ($files as $rel => $content) {
+        @mkdir(dirname("$u/$state/$rel"), 0755, true);
+        file_put_contents("$u/$state/$rel", $content);
+    }
+    file_put_contents("$u/.uso/$state.json", $record ?? json_encode(ufRecord($dir, $state, $seq, $server, $more)) . "\n");
+}
+
+/**
+ * Point 1 of F4: a disk of plain files opened to be read - without Kopia, without a password. The engine's lock shared, a
+ * read-only mount with the office's options, the marker the recorded one; asleep or not plugged in is said and nothing is
+ * mounted; let go at the end, and kept only by the agent for the next click.
+ */
+function testUsbFilesRestoreOpen(): void
+{
+    $tmp = (string) realpath(sys_get_temp_dir()) . '/office-tests-ufopen-' . getmypid();
+    exec('rm -rf ' . escapeshellarg($tmp));
+    $w = ufWorld($tmp);
+    try {
+        $ctx = $w['ctx'];
+        $marker = fn (): string => "$tmp/disk/" . TARGET_MARKER;          // written only while the disk is let go
+        $good = (string) file_get_contents($marker());
+        ufState("$tmp/disk/Tower", 'Shares/Fotos', '2026-12-01_0300', 1, $w['server'], ['a.jpg' => 'a']);
+
+        same('usb files open: this server\'s target of plain files is known by its id; a Kopia context for it there is none', ['files', 'Tower', false, 'target_unknown'],
+            [rsfCtx(UF_ID)['mode'], rsfCtx(UF_ID)['folder'], rsfCtx(UF_ID)['ro'], $w['try'](fn () => rstCtx(UF_ID))]);
+        [$mount, $root] = rsfHold(UF_ID);
+        same('usb files open: mounted by the office, read-only, with every option of a target\'s mount - no link on it is followed',
+            ["$tmp/root/" . UF_ID, "$tmp/root/" . UF_ID . '/Tower', TARGET_MOUNT_OPTS . ',ro', true], [$mount, $root, $w['mounted'](), str_contains(TARGET_MOUNT_OPTS, 'nosymfollow')]);
+        same('usb files open: … and the engine finds its lock held meanwhile (a reader: shared)', [null, true], [targetBusyTake(UF_ID, $ctx), targetBeingRead(UF_ID, $ctx)]);
+        rsfHold(UF_ID);
+        same('usb files open: opened once for one request, however often it is asked', ['mount ' . TARGET_MOUNT_OPTS . ',ro'], $w['log']());
+        rsfReleaseAll();
+        same('usb files open: let go at the end - unmounted (never a sync on a read-only mount), the lock free', [null, ['umount'], true],
+            [$w['mounted'](), $w['log'](), is_resource($h = targetBusyTake(UF_ID, $ctx)) && (targetBusyFree($h) ?? true)]);
+
+        // the agent keeps it for the next click, and lets it go by its tick
+        $GLOBALS['rs']['target_keep'] = RST_KEEP;
+        $GLOBALS['rs']['target_backup_runs'] = false;
+        rsfHold(UF_ID);
+        rsfReleaseAll();
+        $kept = $w['mounted']();
+        rsfHold(UF_ID);
+        rsfReleaseAll();
+        $again = $w['log']();
+        rstIdleTick(hrtime(true) / 1e9 + RST_KEEP + 1);
+        same('usb files open: in the agent kept open for the next click (no second mount), let go by the tick', [TARGET_MOUNT_OPTS . ',ro', ['mount ' . TARGET_MOUNT_OPTS . ',ro'], null],
+            [$kept, $again, $w['mounted']()]);
+        unset($GLOBALS['rs']['target_keep'], $GLOBALS['rs']['target_backup_runs']);
+        $w['log']();
+
+        // not plugged in, asleep: said - and nothing mounted
+        unlink("$tmp/uuid/" . UF_UUID);
+        same('usb files open: not plugged in - said, nothing mounted', ['restore_files_absent', []], [$w['try'](fn () => rsfHold(UF_ID)), $w['log']()]);
+        symlink("$tmp/dev-sdx1", "$tmp/uuid/" . UF_UUID);
+        file_put_contents("$tmp/devs.ini", "[\"dev1\"]\ndevice=\"sdx\"\nspundown=\"1\"\n");
+        same('usb files open: asleep - said, never woken by a look (no mount)', [true, 'restore_files_asleep', []], [rsfAsleep(UF_UUID, $ctx), $w['try'](fn () => rsfHold(UF_ID)), $w['log']()]);
+        same('usb files open: … with the user\'s «wake» it is read', ["$tmp/root/" . UF_ID, ['mount ' . TARGET_MOUNT_OPTS . ',ro', 'umount']], [$w['try'](fn () => rsfHold(UF_ID, true)[0]), $w['log']()]);
+        file_put_contents("$tmp/devs.ini", "[\"dev1\"]\ndevice=\"sdx\"\nspundown=\"0\"\n");
+
+        // the engine writes there: never beside it
+        $engine = targetBusyTake(UF_ID, $ctx);
+        same('usb files open: while a backup writes to the disk - busy, nothing mounted', ['restore_target_busy', []], [$w['try'](fn () => rsfHold(UF_ID)), $w['log']()]);
+        targetBusyFree($engine);
+
+        // a mount that is not the office's read-only one with every option: not believed
+        file_put_contents("$tmp/mount-opts", 'ro,noatime,nodev,nosuid,noexec');
+        same('usb files open: mounted without nosymfollow - not read', 'restore_files_unsafe', $w['try'](fn () => rsfHold(UF_ID)));
+        unlink("$tmp/mount-opts");
+        $w['log']();
+
+        // the marker: exactly the recorded one - id, mode, folder, server; a plain file of at most 4096 bytes, never a link
+        $lies = [
+            'another id' => fn (array $m): array => ['id' => '7e57f11f'] + $m,
+            'Kopia mode' => fn (array $m): array => ['mode' => 'kopia'] + $m,
+            'another folder' => fn (array $m): array => ['folder' => 'Other'] + $m,
+            'a folder that is a way out' => fn (array $m): array => ['folder' => '../server'] + $m,
+            'another server' => fn (array $m): array => ['server_id' => str_repeat('e', 16)] + $m,
+            'no JSON' => fn (array $m): string => '{"v":1,',
+            'too big' => fn (array $m): string => (string) json_encode($m + ['pad' => str_repeat('x', 8000)]),
+        ];
+        $said = [];
+        foreach ($lies as $what => $lie) {
+            $new = $lie((array) json_decode($good, true));
+            file_put_contents($marker(), is_string($new) ? $new : json_encode($new));
+            $said[$what] = $w['try'](fn () => rsfHold(UF_ID));
+        }
+        unlink($marker());
+        symlink("$tmp/server/secret.txt", "$tmp/disk/" . TARGET_MARKER);
+        $said['a link'] = $w['try'](fn () => rsfHold(UF_ID));
+        unlink("$tmp/disk/" . TARGET_MARKER);
+        $said['none'] = $w['try'](fn () => rsfHold(UF_ID));
+        file_put_contents("$tmp/disk/" . TARGET_MARKER, $good);
+        same('usb files open: a marker that lies (id, mode, folder, server), is no JSON, too big, a link or gone - not read', array_fill_keys(array_keys($said), 'restore_files_marker'), $said);
+        same('usb files open: … and the disk is let go each time', null, $w['mounted']());
+
+        // the server's folder on it must be a real folder of that disk
+        rename("$tmp/disk/Tower", "$tmp/disk/Tower.real");
+        symlink("$tmp/server", "$tmp/disk/Tower");
+        same('usb files open: the server\'s folder a link out of the disk - not read', 'restore_files_marker', $w['try'](fn () => rsfHold(UF_ID)));
+        unlink("$tmp/disk/Tower");
+        same('usb files open: the server\'s folder not made yet (a fresh disk) - open, nothing on it', "$tmp/root/" . UF_ID, $w['try'](fn () => rsfHold(UF_ID)[0]));
+        rename("$tmp/disk/Tower.real", "$tmp/disk/Tower");
+
+        // on other hardware (the data folder restored there): this server's id is another one - the disk is not «ours»
+        file_put_contents("$tmp/var.ini", "regGUID=\"9999-0000-abcd-0123456789AB\"\n");
+        same('usb files open: this server\'s id is computed each time - a disk written by other hardware is not read as this server\'s', 'restore_files_marker', $w['try'](fn () => rsfHold(UF_ID)));
+        file_put_contents("$tmp/var.ini", "regGUID=\"1234-5678-abcd-0123456789AB\"\n");
+
+        // rstState: the row, from state files and links alone
+        $w['log']();
+        $row = array_values(array_filter(rstState(['enabled' => false], [], [])['rows'], fn ($r) => $r['key'] === UF_ID))[0] ?? [];
+        same('usb files open: his page\'s row - plain files, plugged in, not asleep, nothing mounted for it, no Kopia asked', ['files', true, true, false, false, []],
+            [$row['mode'] ?? null, $row['own'] ?? null, $row['present'] ?? null, $row['asleep'] ?? null, $row['reading'] ?? null, $w['log']()]);
+        same('usb files open: … and with only such disks here nothing is said about a Kopia container', null, rstState(['enabled' => false], [], [])['kopia']);
+        same('usb files open: a path on a target\'s disk is another server\'s word (no devices, no set-uid bits, XML and compose files checked)', [true, false, [UF_ID, 'Tower/Shares/Fotos']],
+            [rsForeignPath("$tmp/root/" . UF_ID . '/Tower/Shares/Fotos/2026-12-01_0300/a.jpg'), rsForeignPath("$tmp/server/secret.txt"), rsfUnder("$tmp/root/" . UF_ID . '/Tower/Shares/Fotos')]);
+    } finally {
+        $w['stop']();
+    }
+}
+
+/**
+ * Point 2 of F4: states as moments. What is on a disk is listed from the folders, every record judged like the engine does;
+ * a hand-made hostile disk (links out of it, a lying record, a JSON of 100 MB, names with line breaks) is listed as what it
+ * is and changes nothing on the server or on itself. The list is known with nothing mounted; a state picked is read again.
+ */
+function testUsbFilesRestoreStates(): void
+{
+    $tmp = (string) realpath(sys_get_temp_dir()) . '/office-tests-ufstates-' . getmypid();
+    exec('rm -rf ' . escapeshellarg($tmp));
+    $w = ufWorld($tmp);
+    try {
+        $ctx = $w['ctx'];
+        $me = $w['server'];
+        $root = "$tmp/disk/Tower";
+        $fotos = "$root/Shares/Fotos";
+        ufState($root, 'Shares/Fotos', '2026-12-01_0300', 1, $me, ['a.jpg' => 'a', 'album/b.jpg' => 'b'], ['bytes' => 2]);
+        ufState($root, 'Shares/Fotos', '2026-12-09_0300', 9, $me, ['a.jpg' => 'a2', 'album/c.jpg' => 'c'], ['bytes' => 3, 'suspect' => ['why' => ['files'], 'against' => '2026-12-01_0300', 'files' => [2, 1], 'bytes' => [2, 2], 'disks' => []],
+            'missed' => [['path' => 'album/b.jpg', 'from' => null], ['path' => 'a.jpg', 'from' => '2026-12-01_0300']], 'live' => ['album']]);
+        // … and what a stranger may have put there
+        ufState($root, 'Shares/Fotos', '2026-12-02_0300', 2, $me, [], [], '{}');
+        $h = fopen("$fotos/.uso/2026-12-02_0300.json", 'w');
+        ftruncate($h, 100 << 20);                                       // a record of 100 MB
+        fclose($h);
+        ufState($root, 'Shares/Fotos', '2026-12-03_0300', 3, $me, [], [], '{"v":1,');
+        symlink("$fotos/2026-12-01_0300", "$fotos/2026-12-04_0300");       // a dated «folder» that is a link
+        ufState($root, 'Shares/Fotos', '2026-12-05_0300', 5, str_repeat('e', 16));              // another server's record
+        ufState($root, 'Shares/Fotos', '2026-12-06_0300', 6, $me, [], ['parts' => ['../../etc']]);
+        ufState($root, 'Shares/Fotos', '2026-12-07_0300', 7, $me);
+        unlink("$fotos/.uso/2026-12-07_0300.json");
+        symlink("$fotos/.uso/2026-12-01_0300.json", "$fotos/.uso/2026-12-07_0300.json");        // a record that is a link
+        ufState($root, 'Shares/Fotos', '2026-12-08_0300', 8, $me, [], ['unit' => ['kind' => 'share', 'name' => 'Other', 'place' => false]]);
+        ufState($root, 'Shares/Fotos', '2026-12-10_0300', 10, $me, [], ['missed' => [['path' => '/etc/passwd', 'from' => null]]]);
+        ufState($root, 'Shares/Fotos', '2026-12-11_0300', 11, $me, [], ['state' => '2026-12-01_0300']);                  // the record of another state
+        mkdir("$fotos/.uso/neu");                                                                // a copy that did not end
+        symlink("$tmp/server", "$root/Shares/evil-link");                                        // a unit that is a link out of the disk
+        ufState($root, "Shares/new\nline", '2026-12-01_0300', 1, $me);                           // a name with a line break
+        ufState($root, 'Apps/nextcloud', '2026-12-09_0300', 4, $me, ['appdata/nextcloud/config.php' => '<?php'],
+            ['unit' => ['kind' => 'app', 'name' => 'Nextcloud', 'place' => false], 'parts' => ['appdata/nextcloud'], 'live' => ['appdata/nextcloud']]);
+        ufState($root, 'Flash', '2026-12-09_0300', 2, $me, ['config/ident.cfg' => 'NAME="Tower"']);
+        symlink('/etc/passwd', "$fotos/2026-12-01_0300/passwd");                                 // content: links, a set-uid file
+        chmod("$fotos/2026-12-01_0300/a.jpg", 04755);
+        $before = [$w['tree']("$tmp/disk"), $w['tree']("$tmp/server")];
+
+        // judged one by one
+        $rec = fn (array $more, string $dir = 'Shares/Fotos', string $state = '2026-12-01_0300'): bool => rsfRecord((string) json_encode(ufRecord($dir, $state, 1, $me, $more)), $dir, $state, [$me]) !== null;
+        same('usb files states: a record counts only in exactly the engine\'s shape, for this folder, this state and this server',
+            [true, false, false, false, false, false, false, false, false, false, false, false, true],
+            [$rec([]), $rec(['complete' => false]), $rec(['v' => 2]), $rec(['seq' => 0]), $rec(['seq' => '1']), $rec(['server_id' => str_repeat('e', 16)]), $rec(['parts' => ['a/../b']]),
+             $rec(['live' => ["a\nb"]]), $rec(['missed' => [['path' => 'a', 'from' => 'yesterday']]]), $rec(['run' => "x\0y"]), $rec(['unit' => ['kind' => 'app', 'name' => 'Fotos']]),
+             $rec(['bytes' => -1]), $rec(['unit' => ['kind' => 'app', 'name' => 'Any Name', 'place' => false]], 'Apps/nextcloud')]);
+        same('usb files states: a state\'s name is a date that exists', [true, false, false, false], [rsfStateName('2026-12-01_0300'), rsfStateName('2026-13-01_0300'), rsfStateName('2026-12-01_2460'), rsfStateName("2026-12-01_0300\n")]);
+
+        // nothing known yet, nothing mounted: the list is empty, the row says so
+        same('usb files states: before any look or backup nothing is known - and nothing is mounted to find out', [null, []], [rsfList(rsfCtx(UF_ID)), $w['log']()]);
+
+        // the look
+        $list = rsfLook(UF_ID);
+        rsfReleaseAll();
+        $units = array_column($list['units'], null, 'dir');
+        same('usb files states: the units come from the folders - the share, the app, the flash; a link out of the disk and a name with a line break are none',
+            ['Shares/Fotos', 'Apps/nextcloud', 'Flash'], array_keys($units), json_encode($list));
+        same('usb files states: of ten dated folders two are states (by their running number); the others are shown as «without a valid record», the copy that did not end as unfinished',
+            [['2026-12-09_0300', '2026-12-01_0300'], ['2026-12-11_0300', '2026-12-10_0300', '2026-12-08_0300', '2026-12-07_0300', '2026-12-06_0300', '2026-12-05_0300', '2026-12-03_0300', '2026-12-02_0300'], true],
+            [array_column($units['Shares/Fotos']['states'], 'state'), $units['Shares/Fotos']['unclear'], $units['Shares/Fotos']['unfinished']]);
+        same('usb files states: what nobody here made is counted, never read: the unit that is a link, the name with a line break, the dated link', 3, $list['odd']);
+        $s9 = $units['Shares/Fotos']['states'][0];
+        same('usb files states: a suspicious state, files not read, parts copied while running - shown as such', [true, 2, true, false], [$s9['suspect'], $s9['missed'], $s9['live'], $units['Shares/Fotos']['states'][1]['suspect']]);
+        same('usb files states: an app\'s unit by its package folder, with its name and parts', ['Nextcloud', 'app', ['appdata/nextcloud']], [$units['Apps/nextcloud']['name'], $units['Apps/nextcloud']['kind'], $units['Apps/nextcloud']['parts']]);
+        $c = ['fs' => ['cache' => 'xfs']];
+        $am = rsFilesStates('/mnt/user/appdata/nextcloud', ['kind' => 'app', 'name' => 'Nextcloud', 'id' => 'nextcloud'], $c);
+        same('usb files states: an app\'s folder - the state of the app\'s own unit, the folder below its share in it', [['usb:' . UF_ID . ':a:2026-12-09_0300'], "$tmp/root/" . UF_ID . '/Tower/Apps/nextcloud/2026-12-09_0300/appdata/nextcloud'],
+            [array_column($am, 'id'), $am[0]['path'] ?? null]);
+        same('usb files states: the look changed nothing - not on the disk, not on the server; the disk is let go', [$before, null], [[$w['tree']("$tmp/disk"), $w['tree']("$tmp/server")], $w['mounted']()]);
+        same('usb files states: his own list is root\'s alone, in his data folder', 0600, fileperms(rsfListFile(UF_ID)) & 0777);
+        $w['log']();
+
+        // the engine's list (the disk in a drawer): shown with nothing mounted, in the same shape
+        unlink(rsfListFile(UF_ID));
+        @mkdir("$tmp/state/target-" . UF_ID, 0700, true);
+        $engine = ['v' => 1, 'id' => UF_ID, 'fs_uuid' => UF_UUID, 'folder' => 'Tower', 'server_id' => $me, 'run' => '20261209-0300', 'time' => 1765245600, 'size' => 4000000000000, 'free' => 3000000000000,
+            'keep' => '7 4 6', 'odd' => 3, 'others' => [], 'oldest' => ['unit' => 'Shares/Fotos', 'time' => 1765245600],
+            'units' => [['dir' => 'Shares/Fotos', 'kind' => 'share', 'name' => 'Fotos', 'place' => false, 'current' => true, 'newest' => '2026-12-09_0300', 'confirmed' => 0, 'missed' => [['path' => 'album/b.jpg', 'from' => null]],
+                'hidden' => [], 'unclear' => ['2026-12-03_0300', '../x'], 'unfinished' => ['since' => 1765245000, 'tries' => 1], 'last' => ['run' => '20261209-0300', 'result' => 'ok'],
+                'states' => [['state' => '2026-12-09_0300', 'seq' => 9, 'run' => '20261209-0300', 'finished' => 1765246200, 'source_time' => 1765245600, 'files' => 1, 'bytes' => 2, 'missed' => 2, 'hidden' => 0, 'vanished' => 0,
+                              'live' => ['album'], 'suspect' => ['why' => ['files']], 'open' => true, 'frozen' => false, 'doubt' => true],
+                             ['state' => '2026-12-01_0300', 'seq' => 1, 'run' => '20261201-0300', 'finished' => 1764554400, 'source_time' => 1764554400, 'files' => 2, 'bytes' => 2, 'missed' => 0, 'hidden' => 0, 'vanished' => 0,
+                              'live' => [], 'suspect' => ['why' => ['files']], 'open' => false, 'frozen' => false, 'doubt' => false],
+                             ['state' => 'not a state', 'seq' => 3]]],
+                ['dir' => '../../etc', 'kind' => 'share', 'name' => 'etc', 'states' => []], ['dir' => "Shares/a\nb", 'kind' => 'share', 'name' => 'x', 'states' => []]]];
+        file_put_contents("$tmp/state/target-" . UF_ID . '/states.json', json_encode($engine));
+        unlink("$tmp/uuid/" . UF_UUID);                                  // the disk lies in a drawer
+        $l = rsfList(rsfCtx(UF_ID));
+        same('usb files states: the engine\'s list read in his one shape - only units and states of the right form, a loss nobody confirmed is «suspicious», a confirmed one not',
+            ['run', ['Shares/Fotos'], ['2026-12-09_0300', '2026-12-01_0300'], [true, false], [true, false], ['2026-12-03_0300'], true],
+            [$l['source'] ?? null, array_column($l['units'] ?? [], 'dir'), array_column($l['units'][0]['states'] ?? [], 'state'), array_column($l['units'][0]['states'] ?? [], 'suspect'),
+             array_column($l['units'][0]['states'] ?? [], 'doubt'), $l['units'][0]['unclear'] ?? null, $l['units'][0]['unfinished'] ?? null]);
+        $row = array_values(array_filter(rstState(['enabled' => false], [], [])['rows'], fn ($r) => $r['key'] === UF_ID))[0] ?? [];
+        same('usb files states: the row of a disk that is not plugged in - its states all the same, the newest, the suspicious and the unfinished ones counted; nothing mounted',
+            [false, 1, 2, 1765245600, 1, 1, []], [$row['present'] ?? null, $row['list']['units'] ?? null, $row['list']['states'] ?? null, $row['list']['newest'] ?? null, $row['list']['suspect'] ?? null,
+             $row['list']['unfinished'] ?? null, $w['log']()]);
+        $st = rsfStates(['target' => UF_ID]);
+        same('usb files states: «States…» with nothing mounted', [true, false, 1, []], [$st['ok'], $st['present'], count($st['list']['units'] ?? []), $w['log']()]);
+        same('usb files states: «Read anew» without the disk - plug it in', 'restore_files_absent', $w['try'](fn () => rsfStates(['target' => UF_ID, 'read' => true])));
+        // another disk's list under this id (the target formatted anew), a list that is a link: not his
+        file_put_contents("$tmp/state/target-" . UF_ID . '/states.json', json_encode(['fs_uuid' => 'aaaa-bbbb'] + $engine));
+        $other = rsfList(rsfCtx(UF_ID));
+        unlink("$tmp/state/target-" . UF_ID . '/states.json');
+        file_put_contents("$tmp/elsewhere.json", json_encode($engine));
+        symlink("$tmp/elsewhere.json", "$tmp/state/target-" . UF_ID . '/states.json');
+        same('usb files states: a list of another disk, a list that is a link - not believed', [null, null], [$other, rsfList(rsfCtx(UF_ID))]);
+        unlink("$tmp/state/target-" . UF_ID . '/states.json');
+        file_put_contents("$tmp/state/target-" . UF_ID . '/states.json', json_encode($engine));
+
+        // moments: from the list, nothing mounted; looked into only once picked
+        $ms = rsFilesStates('/mnt/user/Fotos/album', null, $c);
+        same('usb files states: a share\'s folder - its states as moments, each with where it would lie on the disk, with nothing mounted',
+            [["usb:" . UF_ID . ':s:2026-12-09_0300', "usb:" . UF_ID . ':s:2026-12-01_0300'], "$tmp/root/" . UF_ID . '/Tower/Shares/Fotos/2026-12-09_0300/album', "$tmp/root/" . UF_ID . '/Tower/Shares/Fotos/2026-12-09_0300', false, []],
+            [array_column($ms, 'id'), $ms[0]['path'] ?? null, $ms[0]['top'] ?? null, $ms[0]['usb']['present'] ?? null, $w['log']()]);
+        $all = rsMoments([], $ms);
+        same('usb files states: among his moments they carry what the page says of them, and are not looked into while the disk isn\'t open', [true, 'album', null],
+            [$all[0]['usb']['suspect'] ?? null, $all[0]['usb']['sub'] ?? null, rsfMomentHolds($all[0], false)]);
+        same('usb files states: picked while the disk is not plugged in - «plug in the USB disk», nothing else', 'restore_files_absent', rsfMomentOpen($all[0], false)['key'] ?? null);
+        rsfReleaseAll();
+
+        // plugged in: the state read again - folder and record, the running number the list showed
+        symlink("$tmp/dev-sdx1", "$tmp/uuid/" . UF_UUID);
+        $no = rsfMomentOpen($all[0], false, $notes);
+        same('usb files states: picked - opened, read again, and the plan is told what the record says of this folder: one file not read, a part copied while running, the loss, the doubt',
+            [null, ['note.usb_from', 'note.usb_missed', 'note.usb_live', 'note.usb_suspect', 'note.usb_doubt'], 1, 'album/b.jpg', ['kopia']],
+            [$no, array_column($notes, 'key'), $notes[1]['params']['n'] ?? null, $notes[1]['params']['names'] ?? null, rsfMomentHolds($all[0], false)], json_encode($notes));
+        rsfReleaseAll();
+        $old = rsMoments([], rsFilesStates('/mnt/user/Fotos', null, $c))[0];
+        rsfMomentOpen($old, false, $notes);
+        same('usb files states: the whole share from that state - both files not read are named, one of them is here from an earlier state', ['note.usb_missed', 2], [$notes[1]['key'] ?? null, $notes[1]['params']['n'] ?? null]);
+        rsfReleaseAll();
+        // the list lied about the running number, the record changed since, the folder gone: not as listed
+        $lied = $all[0];
+        $lied['usb']['seq'] = 8;
+        $gone = $all[0];
+        $gone['usb']['state'] = '2026-12-03_0300';
+        $out = $all[0];
+        $out['usb']['unit'] = 'Shares/evil-link';
+        $up = $all[0];
+        $up['usb']['unit'] = 'Shares/..';
+        same('usb files states: what counts is the folder and its record on the disk - another running number, a state without a valid record, a unit that is a link or a way out: refused',
+            ['restore_files_state', 'restore_files_state', 'restore_files_state', 'restore_files_state'],
+            array_map(function ($m) { $r = rsfMomentOpen($m, false)['key'] ?? null; rsfReleaseAll(); return $r; }, [$lied, $gone, $out, $up]));
+        same('usb files states: after all of it the disk and the server are as they were, the disk let go', [$before, null], [[$w['tree']("$tmp/disk"), $w['tree']("$tmp/server")], $w['mounted']()]);
+    } finally {
+        $w['stop']();
+    }
+}
+
+/**
+ * A plan from a state: the whole share into the empty share (F3's copy with `target` set). The disk's own two steps stand
+ * around the copy; the job looks at the state once more; what a stranger's disk carries (a link out of it, a set-uid
+ * file, a device, a FIFO, a name with a line break) arrives as harmless content or not at all, and the disk is never written.
+ */
+function testUsbFilesRestorePlan(): void
+{
+    if (posix_geteuid() !== 0) {
+        check('usb files plan: root only - not looked at here', true);
+        return;
+    }
+    $tmp = sys_get_temp_dir() . '/office-tests-ufplan-' . getmypid();
+    $w = fillServer($tmp, function (string $s): void {
+        file_put_contents("$s/local.txt", 'from the local snapshot');
+    });
+    $tmp = (string) realpath($tmp);
+    $u = ufWorld("$tmp/usb");
+    try {
+        $GLOBALS['rs']['users'] = fn (array $paths, array $roots): array => [[], []];
+        $me = $u['server'];
+        $disk = "$tmp/usb/disk";
+        $state = '2026-12-10_0300';
+        $files = ['a.txt' => 'a from the disk', 'd/b.txt' => 'b from the disk', "new\nline.txt" => 'a name with a line break', 'suid' => "#!/bin/sh\n"];
+        ufState("$disk/Tower", 'Shares/zzfill', $state, 3, $me, $files, ['files' => 4, 'bytes' => 77]);
+        $top = "$disk/Tower/Shares/zzfill/$state";
+        chmod("$top/suid", 04755);
+        symlink('/etc/passwd', "$top/passwd");
+        posix_mkfifo("$top/fifo", 0600);
+        posix_mknod("$top/null", POSIX_S_IFCHR | 0666, 1, 3);
+        $live = $w['live'];
+        $id = "usb:" . UF_ID . ":s:$state";
+        $plan = function (bool $wake = false) use ($w, $id): array {
+            $c = $w['ctx'];
+            try {
+                return rsPlanSeal(rsfPlanWrap(rsPlanFilesFor('/mnt/user/zzfill', $id, 'swap', $wake, $w['owner'], '20261214-170000', $c)), '20261214-170000');
+            } finally {
+                rsfReleaseAll();
+            }
+        };
+        same('usb files plan: nothing known of the disk yet - no such moment', 'unknown_target', $u['try'](fn () => $plan()['kind']));
+        rsfLook(UF_ID);
+        rsfReleaseAll();
+        $before = [$u['tree']($disk), $u['tree']("$tmp/usb/server")];
+        $u['log']();
+
+        // asleep, not plugged in: said in the plan, nothing mounted, nothing planned
+        file_put_contents("$tmp/usb/devs.ini", "[\"dev1\"]\ndevice=\"sdx\"\nspundown=\"1\"\n");
+        $p = $plan();
+        same('usb files plan: the disk asleep - said, «wake» offered, never woken by the preview', [['restore_files_asleep'], ['USB Wohnzimmer'], [], []],
+            [array_column($p['blockers'], 'key'), $p['options']['asleep'] ?? null, $p['steps'], $u['log']()]);
+        same('usb files plan: … with «wake» ticked it is read', [], array_column($plan(true)['blockers'], 'key'));
+        file_put_contents("$tmp/usb/devs.ini", "[\"dev1\"]\ndevice=\"sdx\"\nspundown=\"0\"\n");
+        unlink("$tmp/usb/uuid/" . UF_UUID);
+        $u['log']();
+        $p = $plan();
+        same('usb files plan: not plugged in - «plug in the USB disk»', [['restore_files_absent'], 'USB Wohnzimmer', []], [array_column($p['blockers'], 'key'), $p['blockers'][0]['params']['name'] ?? null, $u['log']()]);
+        symlink("$tmp/usb/dev-sdx1", "$tmp/usb/uuid/" . UF_UUID);
+
+        $p = $plan();
+        $src = "$tmp/usb/root/" . UF_ID . "/Tower/Shares/zzfill/$state";
+        $copy = array_values(array_filter($p['steps'], fn ($s) => $s['do'] === 'copy'))[0] ?? [];
+        same('usb files plan: the whole share into the empty share - the disk\'s own steps around the one copy, the state named with its running number',
+            [[], ['files_open', 'copy', 'files_close'], [['unit' => 'Shares/zzfill', 'state' => $state, 'seq' => 3]], UF_ID], [$p['blockers'], array_column($p['steps'], 'do'), $p['steps'][0]['states'] ?? null, $p['steps'][0]['target'] ?? null], json_encode($p));
+        same('usb files plan: the copy reads the state\'s folder, as a backup target\'s (exit 23 by name) and as another server\'s word', [true, [$src], UF_ID, true, $w['user']],
+            [!empty($copy['fill']), $copy['sources'] ?? null, $copy['target'] ?? null, $copy['foreign'] ?? null, $copy['to'] ?? null]);
+        same('usb files plan: the room is known without a du on the disk; the plan says where it comes from', [false, true, true],
+            [$p['sizes']['measuring'] ?? null, (int) ($p['sizes']['need'] ?? 0) > 0, in_array('note.usb_from', array_column($p['notes'], 'key'), true)], json_encode($p['sizes']));
+        same('usb files plan: the preview let the disk go again, and nothing is queued to be measured there', [null, []], [$u['mounted'](), array_values(array_filter($GLOBALS['rs']['du']['queue'] ?? [], fn ($q) => str_contains((string) $q, '/usb/')))]);
+        same('usb files plan: the row says «being read» only while it is', false, rstReading(UF_ID));
+
+        // the job
+        $run = function (array $p, string $jid): array {
+            $j = fillJournal($p, $jid);
+            foreach (array_keys($j['steps']) as $i) {
+                $j['steps'][$i]['state'] = 'running';
+                $res = rsStep($j, $i);
+                $j['steps'][$i] = array_merge($j['steps'][$i], $res);
+                if ($res['state'] === 'failed') {
+                    break;
+                }
+            }
+            rsfReleaseAll();                                    // as the job's end does
+            rsJournalWrite($j);
+            return $j;
+        };
+        // the state is another one by now (its record rewritten): the job's own look refuses, nothing copied
+        $json = "$disk/Tower/Shares/zzfill/.uso/$state.json";
+        $good = (string) file_get_contents($json);
+        file_put_contents($json, json_encode(ufRecord('Shares/zzfill', $state, 4, $me)));
+        $j = $run($p, '20261214-170000-f401');
+        same('usb files plan: the state changed since the preview - the job stops at its first step, the share stays empty, the disk is let go',
+            ['failed', 'files_state_changed', 'pending', false, null], [$j['steps'][0]['state'], $j['steps'][0]['note'] ?? null, $j['steps'][1]['state'], rsDirHasEntries($live), $u['mounted']()]);
+        file_put_contents($json, $good);
+        unlink("$tmp/usb/uuid/" . UF_UUID);
+        $j = $run($p, '20261214-170000-f402');
+        same('usb files plan: the disk pulled before the job began - not ready, nothing copied', ['failed', 'target_not_ready', false], [$j['steps'][0]['state'], $j['steps'][0]['note'] ?? null, rsDirHasEntries($live)]);
+        symlink("$tmp/usb/dev-sdx1", "$tmp/usb/uuid/" . UF_UUID);
+        $before = [$u['tree']($disk), $u['tree']("$tmp/usb/server")];
+
+        $j = $run($p, '20261214-170000-f403');
+        $log = (string) @file_get_contents(rsDir($j['id']) . '/log.txt');
+        clearstatcache();
+        same('usb files plan: the job - opened, copied, let go', ['ok', true, 'ok', null], [$j['steps'][0]['state'], in_array($j['steps'][1]['state'], ['ok', 'warning'], true), $j['steps'][2]['state'], $u['mounted']()], $log . json_encode($j['steps'][1]));
+        same('usb files plan: the files are there, the name with a line break too', ['a from the disk', 'b from the disk', 'a name with a line break'],
+            [@file_get_contents("$live/a.txt"), @file_get_contents("$live/d/b.txt"), @file_get_contents("$live/new\nline.txt")], $log);
+        same('usb files plan: a link comes as the link it is and is never followed; the set-uid bit is gone; no device and no FIFO arrive',
+            [true, '/etc/passwd', 0755, false, false], [is_link("$live/passwd"), @readlink("$live/passwd"), @fileperms("$live/suid") & 07777, file_exists("$live/null"), file_exists("$live/fifo")], $log);
+        same('usb files plan: nothing on the disk changed, nothing beside the share on the server', $before, [$u['tree']($disk), $u['tree']("$tmp/usb/server")]);
+        same('usb files plan: what the engine\'s lock says afterwards - free', true, is_resource($h = targetBusyTake(UF_ID, $u['ctx'])) && (targetBusyFree($h) ?? true));
+    } finally {
+        $u['stop']();
+        $w['stop']();
+    }
+}
+
+/**
+ * A disk this server does not know (a foreign or a new server): connected for restore without a password - read-only, noted
+ * in his own data folder, never in targets.ini; two disks with one id are never read side by side; disconnected, nothing stays.
+ */
+function testUsbFilesRestoreConnect(): void
+{
+    $tmp = (string) realpath(sys_get_temp_dir()) . '/office-tests-ufconn-' . getmypid();
+    exec('rm -rf ' . escapeshellarg($tmp));
+    $w = ufWorld($tmp, false);
+    try {
+        $old = $w['server'];
+        ufState("$tmp/disk/Tower", 'Shares/Fotos', '2026-12-01_0300', 1, $old, ['a.jpg' => 'a']);
+        ufState("$tmp/disk/Tower", 'Shares/UnraidSecretaryOffice', '2026-12-01_0300', 1, $old, ['backup/server/run.json' => '{}'], ['unit' => ['kind' => 'share', 'name' => 'UnraidSecretaryOffice', 'place' => true]]);
+        ufState("$tmp/disk/Tower", 'Shares/Mine', '2026-12-01_0300', 1, (string) targetServerId($w['ctx']));        // a record of THIS server on the old one's disk: not the old server's word
+        $before = [$w['tree']("$tmp/disk"), $w['tree']("$tmp/server"), (string) file_get_contents("$tmp/targets.ini")];
+        $GLOBALS['rs']['files_switch'] = false;
+        same('usb files connect: without the tester\'s switch nothing of it is offered or done', [false, false, 'restore_target_mode', []],
+            [rsfOn(), rstState(['enabled' => false], [], [])['files'], $w['try'](fn () => rsfConnect(['disk' => UF_UUID])), rsfConnections()]);
+        $GLOBALS['rs']['files_switch'] = true;
+        $w['log']();
+        $r = rsfConnect(['disk' => UF_UUID]);
+        $c = rsfConnections()[UF_ID] ?? [];
+        same('usb files connect: connected for restore - no password, what the marker says noted in his own file (root\'s alone)',
+            ['ro-' . UF_ID, UF_UUID, 'Tower', $old, 'OldBox', 0600], [$r['target'] ?? null, $c['fs_uuid'] ?? null, $c['folder'] ?? null, $c['server_id'] ?? null, $c['server_name'] ?? null, fileperms(rsfFile()) & 0777]);
+        same('usb files connect: the disk was mounted read-only for it and let go; nothing on it, in targets.ini or on the server changed',
+            [['mount ' . TARGET_MOUNT_OPTS . ',ro', 'umount'], null, $before], [$w['log'](), $w['mounted'](), [$w['tree']("$tmp/disk"), $w['tree']("$tmp/server"), (string) file_get_contents("$tmp/targets.ini")]]);
+        $row = array_values(array_filter(rstState(['enabled' => false], [], [])['rows'], fn ($x) => $x['key'] === 'ro-' . UF_ID))[0] ?? [];
+        $l = rsfList(rsfCtx('ro-' . UF_ID));
+        same('usb files connect: on his page - read-only, of the old server, its states listed (only records of the server the marker names), the backup place among them',
+            ['files', false, 'OldBox', 2, 2, ['Shares/Fotos', 'Shares/Mine', 'Shares/UnraidSecretaryOffice'], [1, 0, 1], true],
+            [$row['mode'] ?? null, $row['own'] ?? null, $row['server'] ?? null, $row['list']['states'] ?? null, count(array_filter($l['units'] ?? [], fn ($u) => (bool) $u['states'])),
+             array_column($l['units'] ?? [], 'dir'), array_map(fn ($u) => count($u['states']), $l['units'] ?? []), $l['units'][2]['place'] ?? null], json_encode($l));
+        same('usb files connect: a second connect of the same disk - said', 'restore_target_connected', $w['try'](fn () => rsfConnect(['disk' => UF_UUID])));
+
+        // the marker changed since (another folder): the connection reads nothing any more
+        $m = (array) json_decode((string) file_get_contents("$tmp/disk/" . TARGET_MARKER), true);
+        file_put_contents("$tmp/disk/" . TARGET_MARKER, json_encode(['folder' => 'Other'] + $m));
+        same('usb files connect: the marker another one than when it was connected - not read', 'restore_files_marker', $w['try'](fn () => rsfLook('ro-' . UF_ID)));
+        file_put_contents("$tmp/disk/" . TARGET_MARKER, json_encode($m));
+        $before[0] = $w['tree']("$tmp/disk");
+
+        // while a restore reads it: not disconnected; then: nothing of it stays
+        rsfHold('ro-' . UF_ID);
+        same('usb files connect: held open by a request - «Disconnect» waits', 'restore_target_busy', (function () { try { return rsfDisconnect('ro-' . UF_ID); } catch (Problem $p) { return $p->key; } })());
+        rsfReleaseAll();
+        same('usb files connect: «Disconnect» - his note and his list gone, the disk untouched', [true, [], false, $before[0]],
+            [rstDisconnect('ro-' . UF_ID)['ok'] ?? null, rsfConnections(), file_exists(rsfListFile('ro-' . UF_ID)), $w['tree']("$tmp/disk")]);
+
+        // two disks with one id: the one that is this server's target, and a stranger carrying the same id
+        file_put_contents("$tmp/targets.ini", "[target \"" . UF_ID . "\"]\nkind = usb\nmode = files\nname = Mine\nfs_uuid = aaaa-bbbb\nfolder = Tower\n");
+        same('usb files connect: a disk with the id of one of this server\'s targets, but another disk - never both under one id', 'restore_files_twin', $w['try'](fn () => rsfConnect(['disk' => UF_UUID])));
+        file_put_contents("$tmp/targets.ini", '');
+        // a disk that names a folder which is a link out of it: connected never
+        rename("$tmp/disk/Tower", "$tmp/disk/Tower.real");
+        symlink("$tmp/server", "$tmp/disk/Tower");
+        same('usb files connect: the marker\'s folder is a link out of the disk - refused, and no note of it kept', ['restore_files_marker', []], [$w['try'](fn () => rsfConnect(['disk' => UF_UUID])), rsfConnections()]);
+        same('usb files connect: after all of it the server is as it was', $before[1], $w['tree']("$tmp/server"));
+    } finally {
+        $w['stop']();
+    }
+}
+
+/**
+ * Mr. Backupsy's page items the engine writes already (F4, point 2): the unit whose newest state lies furthest back, and
+ * what the last run held until someone says «That's intended…» - the engine's keys for it, only from exact shapes.
+ */
+function testUsbFilesPageItems(): void
+{
+    $tmp = (string) realpath(sys_get_temp_dir()) . '/office-tests-ufitems-' . getmypid();
+    exec('rm -rf ' . escapeshellarg($tmp));
+    @mkdir("$tmp/state/target-" . UF_ID, 0700, true);
+    try {
+        $t = ['kind' => 'usb', 'mode' => 'files', 'fs_uuid' => UF_UUID, 'folder' => 'Tower', 'ok' => true];
+        $res = ['v' => 1, 'id' => UF_ID, 'result' => 'warnings', 'whole' => false, 'oldest_copy' => 1764554400, 'oldest_unit' => 'Apps/notes'];
+        $last = fn (string $code, string $value, string $result = 'held'): array => ['run' => '20261209-0300', 'result' => $result, 'code' => $code, 'value' => $value];
+        $unit = fn (string $dir, array $last, bool $current = true): array => ['dir' => $dir, 'kind' => 'share', 'name' => 'x', 'current' => $current, 'last' => $last, 'states' => []];
+        $write = fn (array $units, array $more = []) => file_put_contents("$tmp/state/target-" . UF_ID . '/states.json',
+            json_encode($more + ['v' => 1, 'id' => UF_ID, 'fs_uuid' => UF_UUID, 'folder' => 'Tower', 'units' => $units]));
+        $ask = fn (): array => backupTargetFiles(UF_ID, $t, $res, ['state' => "$tmp/state"]);
+        same('usb files items: no list of the disk yet - the last step\'s word alone', ['oldest_copy' => 1764554400, 'oldest_unit' => 'Apps/notes', 'whole' => false, 'held' => []], $ask());
+        $write([$unit('Shares/Fotos', $last('empty', 'Fotos')), $unit('Apps/notes', $last('gone', 'appdata/notes')), $unit('Shares/Media', $last('disk_missing', 'disk3,cache2')),
+                $unit('Shares/Ok', $last('', '', 'ok')), $unit('Shares/Old', $last('empty', 'Old'), false), $unit('Shares/Odd', $last('odd', 'Shares/Odd')),
+                $unit('Shares/Up', $last('empty', '../etc')), $unit('Shares/Abs', $last('gone', '/etc')), $unit('Shares/Nl', $last('empty', "a\nb")), $unit('../x', $last('empty', 'x')),
+                $unit('Shares/Disk', $last('disk_missing', 'disk1; rm -rf /,cache'))]);
+        same('usb files items: held for a word of the user\'s - an empty or a gone folder by `empty:`, a disk or pool by `base:`; nothing for a unit nobody backs up, a reason no word answers, a path that leads out, a name that is none',
+            [['unit' => 'Shares/Fotos', 'code' => 'empty', 'value' => 'Fotos', 'keys' => ['empty:Fotos']], ['unit' => 'Apps/notes', 'code' => 'gone', 'value' => 'appdata/notes', 'keys' => ['empty:appdata/notes']],
+             ['unit' => 'Shares/Media', 'code' => 'disk_missing', 'value' => 'disk3,cache2', 'keys' => ['base:disk3', 'base:cache2']],
+             ['unit' => 'Shares/Disk', 'code' => 'disk_missing', 'value' => 'disk1; rm -rf /,cache', 'keys' => ['base:cache']]], $ask()['held']);
+        $write([$unit('Shares/Fotos', $last('empty', 'Fotos'))], ['fs_uuid' => 'aaaa-bbbb']);
+        same('usb files items: the list of another disk under this id says nothing', [], $ask()['held']);
+        $res = ['oldest_copy' => -5, 'oldest_unit' => "Shares/a\nb", 'whole' => 'yes'];
+        same('usb files items: a step\'s word in another shape is not shown', [null, null, false], [$ask()['oldest_copy'], $ask()['oldest_unit'], $ask()['whole']]);
+    } finally {
+        exec('rm -rf ' . escapeshellarg($tmp));
+    }
+}

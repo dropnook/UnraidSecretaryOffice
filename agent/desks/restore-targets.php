@@ -166,17 +166,22 @@ function rstState(array $kopia, array $engine, array $settings): array
                    'present' => targetPartition($c['fs_uuid'], $ctx) !== null, 'server' => $c['server_name'], 'connected' => $c['connected'], 'last' => null,
                    'newest' => $c['newest'] ?: null, 'label' => $c['label'], 'fs_uuid' => $c['fs_uuid'], 'reading' => rstReading("ro-$id")];
     }
+    foreach (rsfOn() ? rsfRows() : [] as $row) {            // disks of plain files (restore-files.php): no Kopia, their states known with nothing mounted
+        $uuids[$row['fs_uuid']] = true;
+        $rows[] = $row;
+    }
     $plugged = targetPlugged($ctx);                // device links only - never lsblk, never a look at a disk (review piece 3, S8)
     $found = array_values(array_filter($mine['found'], fn ($f) => !isset($uuids[$f['fs_uuid']]) && isset($plugged[$f['fs_uuid']])));
     $unknown = count(array_diff_key($plugged, $uuids, array_column($found, 'fs_uuid', 'fs_uuid')));
     $k = null;
-    if ($rows || $found || $unknown) {
+    // what the Kopia container offers: asked only where something here needs it (never for disks of plain files alone)
+    if (array_filter($rows, fn ($x) => ($x['mode'] ?? 'kopia') !== 'files') || array_filter($found, fn ($f) => $f['mode'] !== 'files') || $unknown) {
         $kk = $kopia['enabled'] ? $kopia : rsKopia(['kopia' => true] + $engine, $settings);
         $k = ['container' => $kk['container'], 'running' => $kk['running'], 'docker' => $kk['docker'] ?? null, 'restore' => !empty($kk['restore']),
               'mapping' => isset($kk['targets']) ? ['slave' => $kk['targets']['slave'], 'ok' => $kk['targets']['ok']] : null,
               'want' => ['host' => TARGET_ROOT, 'target' => TARGET_INSIDE]];
     }
-    return ['rows' => $rows, 'found' => $found, 'unknown' => $unknown, 'looked' => $mine['looked'] ?: null, 'kopia' => $k];
+    return ['rows' => $rows, 'found' => $found, 'unknown' => $unknown, 'looked' => $mine['looked'] ?: null, 'kopia' => $k, 'files' => rsfSwitch()];
 }
 
 /** Whether a target is being read right now: held open here (a page's request, kept for a moment), or by the restore going on */
@@ -264,6 +269,12 @@ function rstOpen(array $k): void
     $docker = $GLOBALS['rs']['docker'] ?? 'docker';
     $lock = targetBusyShare($id, $ctx) ?? throw new Problem('restore_target_busy', ['name' => (string) $k['name']]);
     try {
+        if (($k['mode'] ?? '') === 'files') {
+            // a disk of plain files: no container, no repository - its own checks (restore-files.php), the same lock
+            rsfOpenChecks($k, $lock, $ctx);
+            $GLOBALS['rs']['target_open'][$id] = ['n' => 1, 'lock' => $lock, 'key' => (string) $k['target'], 'idle' => null];
+            return;
+        }
         if ($k['usb'] !== null) {
             $map = $k['targets'] ?? null;
             if (!is_array($map) || !$map['slave']) {
@@ -587,6 +598,9 @@ function rstDisconnect(string $key): array
         throw new Problem('target_unknown');
     }
     $id = $m[1];
+    if (isset(rsfConnections()[$id])) {
+        return rsfDisconnect($key);             // a disk of plain files: his note of it alone
+    }
     $s = rstRead();
     if (!isset($s['connections'][$id])) {
         throw new Problem('target_unknown');
@@ -752,7 +766,7 @@ function rsTargetPlaces(): array
  */
 function rsForeignPath(string $path): bool
 {
-    if (str_starts_with($path, rspMountRoot() . '/')) {
+    if (str_starts_with($path, rspMountRoot() . '/') || rsfUnder($path) !== null) {       // … or on a USB disk of plain files: whoever's it is, a stranger's
         return true;
     }
     foreach (rstRead()['places'] as $p) {

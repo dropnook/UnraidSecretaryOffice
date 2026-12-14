@@ -2574,5 +2574,17 @@
   "tw.done": "«{name}» ist bereit — das Etikett auf der Disk: {label}.",
   "tw.repo_next": "Als Nächstes legt der Berater darauf Kopias Repository an — du wählst sein Passwort und bekommst das Notfallblatt. Bis dahin wird nichts dorthin kopiert.",
   "tw.repo_no_advisor": "Der Berater ist nicht eingestellt — das macht der Teamchef. Bis das Repository steht, wird nichts dorthin kopiert.",
-  "tw.later": "Später"
+  "tw.later": "Später",
+  "targets.oldest": "am weitesten zurück: {unit}, {when}",
+  "targets.oldest_none": "{unit} hat darauf noch keinen Stand",
+  "targets.unit.share": "Share {name}",
+  "targets.unit.app": "App {name}",
+  "targets.unit.vm": "VM {name}",
+  "targets.unit.flash": "Flash",
+  "targets.held.empty": "Kein neuer Stand von {unit}: {value} ist leer und war es vorher nicht.",
+  "targets.held.gone": "Kein neuer Stand von {unit}: {value} ist nicht mehr da.",
+  "targets.held.disk_missing": "Kein neuer Stand von {unit}: {value} ist nicht eingehängt, und ein Teil davon liegt vielleicht dort.",
+  "targets.meant_title": "Ist «{name}» so gewollt?",
+  "targets.meant_text_empty": "Ja, wenn «{name}» mit Absicht geleert oder gelöscht wurde. Das nächste Backup macht dann einen Stand ohne es ({unit}). Im Zweifel: Abbrechen.",
+  "targets.meant_text_base": "Ja, wenn «{name}» nicht zurückkommt oder nichts von {unit} dort lag. Das Backup wartet dann nicht mehr darauf. Im Zweifel: Abbrechen."
 }

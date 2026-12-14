@@ -1276,7 +1276,7 @@ the last 60 history lines only for a source the file has none for. **Onto a new 
   `s3_never_usb`), and a share or VM whose only copy outside is on a USB disk is never «no copy outside»: `moveFacts()` names
   them apart (`usbShares`, `usbVms`, `move.s7_usb` — here by the level «USB disk» a run made, on a new server by the old
   settings: mode kopia while «main» was off and the old `server/targets.ini` names a USB target, `rsPackageSettings()` `targets`;
-  an offsite target there keeps them like «main»). An unencrypted disk (files mode) is not read by him yet. The
+  an offsite target there keeps them like «main»). An unencrypted disk (files mode): «Mr. Restori reads a USB disk of plain files» below. The
   words and commands are one block for his page and the Consultant (`Office.kopiaBack`, strings `kback.*`): every word quoted,
   `--mode=local` and the three `--no-overwrite-…` flags always, nothing that deletes; docs/GUIDE.md says the same way with
   example values. Tried with Kopia 0.23.1 on Unraid 7.4.1: a folder inside a source goes by the ID of the newest whole snapshot (by the
@@ -1928,6 +1928,44 @@ The same thing has the same word on every desk and text; grammar follows the wor
   disks (`OFFICE_DEV_DISK`); `$ctx['bin']` names stand-ins for mount/umount/sync. `testRestoreTargets`,
   `testRestoreTargetsFlows` (a disk that comes and goes: each take-over failure and what it leaves, the stopped
   restore, the fetched place, the kept-open target).
+* **Mr. Restori reads a USB disk of plain files** (2.0.0, USB piece F4; `agent/desks/restore-files.php`; behind the tester's
+  switch like the formatting: `rsfOn()` = `backupFormatModes()` has `files`, or a files target stands in targets.ini, or a disk
+  is connected). **A disk is a stranger's**: nothing on it is believed before it was checked. **Opening** is `rstOpen()` with
+  the files branch `rsfOpenChecks()` — the same shared lock, «kept open between clicks» and letting go as for Kopia targets
+  (so: at the job's end, by the tick, at the array stop through `agent.sh targets_release`, at a let-go and the remove with
+  the agent's end), but no container and no password: plugged in (`restore_files_absent`), not asleep unless `wake` or a
+  job the user started (`rsfAsleep()`: devs.ini `spundown`, a state file — never a look; `restore_files_asleep`), mounted
+  read-only by the office with every option of `TARGET_MOUNT_OPTS` and the mounts file saying so of exactly its partition
+  (`restore_files_unsafe`), the marker the recorded one — id, `mode: files`, `folder`, `server_id` (this server's own id
+  computed each time; a connection's as noted at the connecting) — and the server's folder a real folder of that disk
+  (`restore_files_marker`). **Names come from listing folders, never from a JSON**; only real folders on the disk's device;
+  a state = a dated folder and its record, a plain file ≤ 1 MiB in exactly the engine's shape for this folder, this state and
+  this server (`rsfRecord()` = `UB_FILES_JUDGE`'s `good`). **Lists only show**: this server's target by the engine's
+  `state/target-<id>/states.json` (or his own look when newer), a connected disk by his own look
+  (`data/restore/files-<key>.json`, root only; `rsfLook()`, «Read anew») — both read through one bounded shape
+  (`rsfListUnits()`), shown with nothing mounted (`targets.rows[].list`, action `target_states`). **What counts is read again
+  when a state is picked** (`rsfStateOpen()`: folder, record, the running number the list showed) and once more by the job
+  (`files_open`). **States are moments** «brought back elsewhere» (`rsFilesStates()`, beside `rsKopiaRestored()` and
+  `rspRestored()`; id `usb:<key>:<s|a|v>:<state>`, `usb` carried through `rsMoments()`): the share's unit, and for an app's
+  or VM's folder its own unit by package folder; `holds` is null while the disk isn't open — never mounted for a list. Picked
+  (`rsfMomentOpen()`): the blocker («plug in the USB disk», asleep with «wake» offered, not as listed) or the plan's notes —
+  `note.usb_from`, the files the backup could not read (`missed`, below this folder; `_old` when all are there from an earlier
+  state), parts copied while running (`live`), a loss nobody confirmed, a run that did not end cleanly. **A plan that reads
+  the disk** (`rsfPlanWrap()` in `rsPlan()`, by the steps' sources below a target's mount): those steps carry `target` = the
+  key (so rsync's exit 23 names the missing files, and the row says «being read») and `foreign`, and the disk's own steps
+  stand around all others: `files_open` (held for the whole job, each state looked at again; another running number =
+  `files_state_changed`, nothing touched) and `files_close`; `rsJob()`'s end lets go in any case (`rsfReleaseAll()`).
+  **Never a du on the disk**: `rsSizeOf()` asks `rsfSizeOf()` — the record's count for a whole state, a bounded walk inside
+  (lstat only), else the whole state's size once as an upper bound (`note.usb_size_upper`, never an entry's own size);
+  `rsDuQueue()` skips such paths. **Another server's word**: `rsForeignPath()` is true for every path on a target's mount
+  (no device nodes, no set-uid bits, VM XML and compose files as from a partner). **Connect for restore** (`files_connect`,
+  `rsfConnect()`): no password; noted in `data/restore/files-targets.json` (his alone, root only — never targets.ini, never
+  targets.json, whose older readers would drop it); refused for this server's own target, a connected one, and a disk
+  carrying the id of one of this server's targets (`restore_files_twin`: one id is one mount point and one lock).
+  **Mr. Backupsy's page** shows of such a target what the engine notes (`backupTargetFiles()`): the unit whose newest state
+  lies furthest back (`oldest_copy`, `oldest_unit`), and per unit the last run held for the user's word its «That's
+  intended…» with the engine's key (`empty:<folder>` for `empty`/`gone`, `base:<disk>` for `disk_missing`;
+  `backupPartAccept()` takes exactly those). Tests: tests/usb-files-restore-tests.php.
 * **A new target on a USB disk: who is offered, what is empty, the formatting** (2.0.0 piece 4; `agent/lib/targetdisk.php`
   from `targetLsblk()` on, `agent/desks/backup-format.php`; `testTargetFormat`). **Never listed:** not `TRAN=usb`, size 0,
   the boot stick, a device of disks.ini. **Listed with `why`, never offered** (`targetDiskExcluded()`): `stick` (removable,

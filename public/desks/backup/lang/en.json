@@ -2574,5 +2574,17 @@
   "tw.done": "«{name}» is ready — the label on the disk: {label}.",
   "tw.repo_next": "Next: the Consultant creates Kopia's repository on it — you choose its password and get the recovery sheet. Until then nothing is copied there.",
   "tw.repo_no_advisor": "The Consultant isn't hired — the Team Lead hires him. Until the repository exists nothing is copied there.",
-  "tw.later": "Later"
+  "tw.later": "Later",
+  "targets.oldest": "furthest back: {unit}, {when}",
+  "targets.oldest_none": "{unit} has no state on it yet",
+  "targets.unit.share": "share {name}",
+  "targets.unit.app": "app {name}",
+  "targets.unit.vm": "VM {name}",
+  "targets.unit.flash": "flash",
+  "targets.held.empty": "No new state of {unit}: {value} is empty and was not before.",
+  "targets.held.gone": "No new state of {unit}: {value} is not there any more.",
+  "targets.held.disk_missing": "No new state of {unit}: {value} is not mounted, and a part of it may lie there.",
+  "targets.meant_title": "Is «{name}» intended?",
+  "targets.meant_text_empty": "Yes, if «{name}» was emptied or deleted on purpose. The next backup then makes a state without it ({unit}). When in doubt: Cancel.",
+  "targets.meant_text_base": "Yes, if «{name}» will not come back or nothing of {unit} lay there. The backup then no longer waits for it. When in doubt: Cancel."
 }

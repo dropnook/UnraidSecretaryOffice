@@ -2595,5 +2595,17 @@
   "tw.done": "«{name}» est prêt — l'étiquette sur le disque : {label}.",
   "tw.repo_next": "Ensuite, le consultant y crée le dépôt de Kopia — tu choisis son mot de passe et reçois la fiche de secours. D'ici là, rien n'y est copié.",
   "tw.repo_no_advisor": "Le consultant n'est pas engagé — c'est le chef d'équipe qui l'engage. Tant que le dépôt n'existe pas, rien n'y est copié.",
-  "tw.later": "Plus tard"
+  "tw.later": "Plus tard",
+  "targets.oldest": "le plus ancien : {unit}, {when}",
+  "targets.oldest_none": "{unit} n'y a pas encore d'état",
+  "targets.unit.share": "partage {name}",
+  "targets.unit.app": "app {name}",
+  "targets.unit.vm": "VM {name}",
+  "targets.unit.flash": "flash",
+  "targets.held.empty": "Pas de nouvel état de {unit} : {value} est vide et ne l'était pas avant.",
+  "targets.held.gone": "Pas de nouvel état de {unit} : {value} n'est plus là.",
+  "targets.held.disk_missing": "Pas de nouvel état de {unit} : {value} n'est pas monté, et une partie s'y trouve peut-être.",
+  "targets.meant_title": "« {name} » est-il voulu ainsi ?",
+  "targets.meant_text_empty": "Oui, si « {name} » a été vidé ou supprimé exprès. La prochaine sauvegarde crée alors un état sans lui ({unit}). En cas de doute : Annuler.",
+  "targets.meant_text_base": "Oui, si « {name} » ne reviendra pas ou si rien de {unit} ne s'y trouvait. La sauvegarde ne l'attend alors plus. En cas de doute : Annuler."
 }

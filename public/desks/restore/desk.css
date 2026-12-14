@@ -134,4 +134,8 @@
 .rs-flash-where{margin-top:4px; font-size:.92em; color:var(--muted); overflow-wrap:anywhere}
 .rs-how > p.role, .rs-step .role, .rs-flash-boot p{overflow-wrap:anywhere}     /* a long path in a guide's text wraps (375 px) */
 .rs-kept-pkg .row-name::before{content:'↳ '; color:var(--muted)}
+/* a USB disk of plain files: its units fold open to their states (the «States…» dialog) */
+.rs-uf-unit > summary{cursor:pointer}
+.rs-uf-unit > .rs-uf-state{padding-left:26px}
+.rs-uf-state .row-name{font-weight:500}
 }

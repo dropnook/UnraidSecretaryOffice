@@ -250,6 +250,7 @@ td.bk-filter-none{padding:6px 10px; font-weight:400; white-space:normal}
 /* 2.0.0: the backup targets - a row each (setup «Targets», the overview's section), «Add target…», the USB wizard */
 .bk-targets{margin:8px 0 6px}
 .bk-target-acts{display:flex; flex-wrap:wrap; gap:6px; justify-content:flex-end}
+.bk-target-held{margin-top:4px; align-items:center; overflow-wrap:anywhere}      /* an unencrypted disk: what its backup waits for, with «That's intended…» */
 .bk-target-add-line{margin:10px 0 0}
 .bk-note{margin:4px 0 8px 25px; font-size:12.5px; color:var(--ink2)}
 .bk-target-add{display:flex; flex-direction:column; gap:8px}

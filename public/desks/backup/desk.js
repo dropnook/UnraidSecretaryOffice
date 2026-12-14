@@ -8168,7 +8168,21 @@ function targetRowNode(r, opts = {}) {
   else if (r.last && !['ok', 'warnings'].includes(r.last.result)) meta.appendChild(chip(T('result.' + r.last.result), RESULT_CHIP[r.last.result] || 'warn'));
   meta.appendChild(el('span', '', targetLastText(r)));
   if (r.t && r.t.label) meta.appendChild(el('span', 'mono', r.t.label));
+  // an unencrypted disk: which unit's newest state lies furthest back (or has none yet)
+  const f = r.t && r.t.files && typeof r.t.files === 'object' ? r.t.files : null;
+  if (f && f.oldest_unit) meta.appendChild(el('span', '', f.oldest_copy ? T('targets.oldest', { unit: filesUnit(f.oldest_unit), when: fmt.date(f.oldest_copy) }) : T('targets.oldest_none', { unit: filesUnit(f.oldest_unit) })));
   main.appendChild(meta);
+  // … and what its last backup left without a new state until someone says «That's intended…»
+  (f && Array.isArray(f.held) ? f.held : []).forEach((h) => {
+    const line = el('div', 'row-meta bk-target-held');
+    line.appendChild(el('span', '', T('targets.held.' + (['empty', 'gone', 'disk_missing'].includes(h.code) ? h.code : 'empty'), { unit: filesUnit(h.unit), value: h.code === 'disk_missing' ? String(h.value).split(',').join(', ') : h.value })));
+    (Array.isArray(h.keys) ? h.keys : []).forEach((key) => {
+      const b = button(h.keys.length > 1 ? `${T('parts.accept')} (${key.replace(/^base:/, '')})` : T('parts.accept'), 'small plain', () => filesMeant(r.id, key));
+      b.disabled = !canAct() || live();
+      line.appendChild(b);
+    });
+    main.appendChild(line);
+  });
   row.appendChild(main);
   if (!opts.setup || r.id === 'main') return row;
   const acts = el('div', 'bk-target-acts');
@@ -8190,6 +8204,38 @@ function targetRowNode(r, opts = {}) {
   acts.appendChild(rm);
   row.appendChild(acts);
   return row;
+}
+
+/** A unit of an unencrypted disk in words: «Share Fotos», «App nextcloud», «VM Windows 11», «Flash» */
+function filesUnit(dir) {
+  const [kind, ...rest] = String(dir || '').split('/');
+  const k = { Shares: 'share', Apps: 'app', VMs: 'vm', Flash: 'flash' }[kind];
+  return k ? T('targets.unit.' + k, { name: rest.join('/') }) : String(dir || '');
+}
+
+/** «That's intended…» for what an unencrypted disk's backup waits for: asked once more, the safe default «Cancel»; only what the page still shows */
+async function filesMeant(id, key) {
+  if (!(await Office.freshState(ID))) return;
+  const t = extraTargets().find((x) => x.id === id);
+  const h = t && t.files && Array.isArray(t.files.held) ? t.files.held.find((x) => Array.isArray(x.keys) && x.keys.includes(key)) : null;
+  if (!h) { renderAny(); return; }
+  const name = key.replace(/^(empty|base):/, '');
+  const d = Office.dialog({
+    title: T('targets.meant_title', { name }),
+    body: el('p', '', T(key.startsWith('base:') ? 'targets.meant_text_base' : 'targets.meant_text_empty', { name, unit: filesUnit(h.unit) })),
+    buttons: [
+      { text: Office.t('common.cancel') },
+      { text: T('parts.accept_go'), kind: 'danger', act: async () => {
+        const j = await Office.api.post(`${ID}.part_accept`, { key });
+        if (!j.ok) { Office.toast(Office.errorText(j.error, ID), true); if (j.error && j.error.key === 'part_stale') load(true); return true; }
+        if (j.state) state = j.state;
+        Office.toast(T(j.back ? 'parts.back' : 'parts.accepted', { name }));
+        renderAny();
+        return true;
+      } },
+    ],
+  });
+  d.buttons[0].focus();           // safe default: Enter cancels
 }
 
 /**

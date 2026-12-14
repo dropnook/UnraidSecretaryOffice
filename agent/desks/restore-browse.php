@@ -350,7 +350,7 @@ function rsInnerSource(array $s, array $moment, array $asleep): array|false|null
 function rsBrowseMoment(array $m): array
 {
     return ['id' => $m['id'], 'name' => $m['name'], 'time' => $m['time'], 'ours' => $m['ours'], 'kopia' => $m['kopia'], 'aside' => $m['aside'] ?? null,
-            'partner' => $m['partner'] ?? null, 'bases' => array_map('strval', array_keys($m['parts']))];
+            'partner' => $m['partner'] ?? null, 'usb' => $m['usb'] ?? null, 'bases' => array_map('strval', array_keys($m['parts']))];
 }
 
 /**
@@ -452,7 +452,7 @@ function rsBrowseInner(string $root, string $deep, array &$ctx): bool
  *
  * @return array{moments: list<array>, moment: ?array, asleep: list<string>, woken: list<string>, share: string, failed: list<string>}
  */
-function rsBrowseMoments(string $root, string $snap, bool $wake, array &$ctx): array
+function rsBrowseMoments(string $root, string $snap, bool $wake, array &$ctx, ?array $owner = null): array
 {
     $sp = rsSharePath($root, $ctx);
     if (!$sp || $sp[2] !== null) {
@@ -473,7 +473,7 @@ function rsBrowseMoments(string $root, string $snap, bool $wake, array &$ctx): a
     }
     $places = rsLocate($root, $ctx);
     $asleep = array_values(array_map(fn ($p) => (string) $p['base'], array_filter($places, fn ($p) => $p['asleep'])));
-    $moments = rsMoments($places, array_merge(rsKopiaRestored($root, $ctx), rspRestored($root)));
+    $moments = rsMoments($places, array_merge(rsKopiaRestored($root, $ctx), rspRestored($root), rsFilesStates($root, $owner, $ctx)));
     $moment = null;
     foreach ($moments as $m) {
         if ($snap !== '' ? $m['id'] === $snap : (bool) rsItemSources($m, $places)[0]) {
@@ -585,19 +585,25 @@ function rsBrowse(array $r): array
     $state = $GLOBALS['rs']['state'] ?? (readJson(deskFile('restore')) ?: rsScan());
     $from = rsBrowseFrom($r, $state, $ctx);
     $named = isset($from['named']);
-    $mo = $named ? rsNamedMoment($from, $wake, $ctx, [$rel]) : rsBrowseMoments($from['root'], $from['snap'], $wake, $ctx);
+    $mo = $named ? rsNamedMoment($from, $wake, $ctx, [$rel]) : rsBrowseMoments($from['root'], $from['snap'], $wake, $ctx, $from['owner']);
     $out = ['ok' => true, 'from' => 'local', 'root' => $from['root'], 'share' => $mo['share'], 'owner' => ['kind' => $from['owner']['kind'], 'name' => $from['owner']['name']],
             'rel' => $rel, 'q' => $q, 'moments' => array_map('rsBrowseMoment', $mo['moments']), 'snap' => $mo['moment']['id'] ?? null,
             'moment' => $mo['moment'] ? rsBrowseMoment($mo['moment']) : null, 'asleep' => $mo['asleep'], 'woken' => $mo['woken'], 'failed' => $mo['failed'],
             // my copies at a partner holding it: the share's unit, or the app's or VM's own (pulled first, then a moment here)
             'at_partner' => $named ? [] : rspChips((array) ($state['partners'] ?? []), [$mo['share']], $from['owner']['kind'] === 'vm' ? $from['owner']['name'] : null,
                 $from['owner']['kind'] === 'app' ? $from['owner']['name'] : null), 'pulled' => $named ? 0 : count(rspRestored($from['root'])),
-            'live' => $rel === '' ? $from['root'] : "{$from['root']}/$rel", 'here' => false, 'link' => false, 'own_dataset' => null,
+            'live' => $rel === '' ? $from['root'] : "{$from['root']}/$rel", 'here' => false, 'link' => false, 'own_dataset' => null, 'usb_no' => null,
             'entries' => [], 'total' => 0, 'offset' => 0, 'more' => 0, 'cut' => false, 'left' => []];
     if (!$mo['moment']) {
         return $out;
     }
     try {
+        // a state on a USB disk of plain files: the disk opened for this look (not plugged in, asleep: said in the list's place)
+        if (isset($mo['moment']['usb']) && ($no = rsfMomentOpen($mo['moment'], $wake, $usbNotes)) !== null) {
+            $out['usb_no'] = $no;
+            return $out;
+        }
+        $out['usb_notes'] = $usbNotes ?? [];
         [$dirs, $link] = rsBrowseSources($mo['moment'], $from['root'], $rel, $ctx);
         $out['link'] = $link;
         $out['here'] = (bool) $dirs;
@@ -618,6 +624,7 @@ function rsBrowse(array $r): array
     } finally {
         rsSnapReadRelease('browse');        // the snapshot mounts of this one folder's look
         rsSnapReadRelease();
+        rsfReleaseAll();                    // a USB disk opened for it (the agent keeps it a moment: the next folder costs no mount)
     }
 }
 
@@ -769,7 +776,7 @@ function rsPlanPickFor(string $root, array $owner, string $snap, array $items, s
     $plan = rsPlanBase('files', rsPickWhat($label, $items), ['path' => $root, 'snap' => $snap, 'mode' => $mode, 'wake' => $wake,
                                                               'owner' => $owner['kind'], 'id' => $owner['id'], 'items' => $items, 'pick' => true]);
     $plan['pick'] = true;
-    $mo = $named ? rsNamedMoment($named, $wake, $ctx, $items) : rsBrowseMoments($root, $snap, $wake, $ctx);
+    $mo = $named ? rsNamedMoment($named, $wake, $ctx, $items) : rsBrowseMoments($root, $snap, $wake, $ctx, $owner);
     $share = $mo['share'];
     // a named snapshot is read on its own place alone — but what goes into the share may touch every part of it: those asleep
     // are said (and woken on the tick) unless it only goes into the restore folder
@@ -798,8 +805,17 @@ function rsPlanPickFor(string $root, array $owner, string $snap, array $items, s
     }
     $plan['target']['snap'] = $moment['id'];
     $named && $plan['target']['zsnap'] = $moment['named']['snapshot'];
+    if (isset($moment['usb'])) {            // a state on a USB disk of plain files: opened now, its folder and record read again
+        $no = rsfMomentOpen($moment, $wake, $usbNotes);
+        if ($no !== null) {
+            $plan['blockers'][] = $no;
+            $plan['options']['asleep'] = $no['key'] === 'restore_files_asleep' ? [(string) $moment['usb']['name']] : $plan['options']['asleep'];    // «wake» offered
+            return $plan;
+        }
+        array_push($plan['notes'], ...$usbNotes);
+    }
     $plan['moment'] = ['id' => $moment['id'], 'name' => $moment['name'], 'time' => $moment['time'], 'ours' => $moment['ours'], 'kopia' => $moment['kopia'],
-                       'aside' => $moment['aside'] ?? null, 'partner' => $moment['partner'] ?? null, 'parts' => []];
+                       'aside' => $moment['aside'] ?? null, 'partner' => $moment['partner'] ?? null, 'usb' => $moment['usb'] ?? null, 'parts' => []];
     $folder = rsPickFolder($label, $stamp, $ctx);
 
     // per item: where it lies in the moment (never through a link), whether something is there now

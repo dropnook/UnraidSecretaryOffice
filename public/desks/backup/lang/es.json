@@ -2595,5 +2595,17 @@
   "tw.done": "«{name}» está listo — la etiqueta en el disco: {label}.",
   "tw.repo_next": "Ahora el consultor crea en él el repositorio de Kopia — tú eliges su contraseña y recibes la hoja de emergencia. Hasta entonces no se copia nada allí.",
   "tw.repo_no_advisor": "El consultor no está contratado — lo contrata el jefe de equipo. Mientras no exista el repositorio, no se copia nada allí.",
-  "tw.later": "Más tarde"
+  "tw.later": "Más tarde",
+  "targets.oldest": "el más atrasado: {unit}, {when}",
+  "targets.oldest_none": "{unit} aún no tiene un estado allí",
+  "targets.unit.share": "recurso compartido {name}",
+  "targets.unit.app": "app {name}",
+  "targets.unit.vm": "VM {name}",
+  "targets.unit.flash": "flash",
+  "targets.held.empty": "Ningún estado nuevo de {unit}: {value} está vacío y antes no lo estaba.",
+  "targets.held.gone": "Ningún estado nuevo de {unit}: {value} ya no está.",
+  "targets.held.disk_missing": "Ningún estado nuevo de {unit}: {value} no está montado, y una parte puede estar allí.",
+  "targets.meant_title": "¿«{name}» es intencionado?",
+  "targets.meant_text_empty": "Sí, si «{name}» se vació o eliminó a propósito. La próxima copia crea entonces un estado sin ello ({unit}). En caso de duda: Cancelar.",
+  "targets.meant_text_base": "Sí, si «{name}» no volverá o nada de {unit} estaba allí. La copia entonces ya no lo espera. En caso de duda: Cancelar."
 }

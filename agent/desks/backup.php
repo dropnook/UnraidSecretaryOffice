@@ -3695,6 +3695,15 @@ function backupPartAccept(string $key): array
 {
     $dir = backupCheckReady();
     $held = preg_match(BACKUP_PART_KEY, $key) ? array_values(array_filter(backupPartsHeld(), fn ($p) => $p['key'] === $key && $p['accept'])) : [];
+    // an unencrypted USB disk's step waits for it alone (engine 2.93, files.sh): a folder that is empty or gone on purpose
+    // (`empty:<folder>`), a disk or pool nobody waits for (`base:`) - only what its last run held and his page showed
+    foreach ($held ? [] : backupTargetsState() as $t) {
+        foreach ((array) ($t['files']['held'] ?? []) as $h) {
+            if (in_array($key, $h['keys'], true)) {
+                $held[] = ['name' => str_starts_with($key, 'base:') ? substr($key, 5) : $h['value'], 'sources' => [$h['unit']]];
+            }
+        }
+    }
     if (!$held) {
         throw new Problem('part_stale');
     }

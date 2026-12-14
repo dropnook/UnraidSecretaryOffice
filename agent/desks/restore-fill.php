@@ -572,8 +572,21 @@ function rsPlanContinue(array $r, string $stamp): array
         $plan['blockers'][] = ['key' => $wake ? 'restore_wake_failed' : 'restore_asleep', 'params' => ['base' => implode(', ', $asleep)]];
         return $plan;
     }
-    // the very same source: that snapshot (never another one of the name), or the folder brought back elsewhere
+    // the very same source: that snapshot (never another one of the name), or the folder brought back elsewhere - on a USB
+    // disk of plain files: the disk opened first (not plugged in, asleep: said), the state looked at again by the plan's wrap
     foreach ((array) $step['sources'] as $s) {
+        $at = rsfUnder((string) $s);
+        foreach ($at === null ? [] : rsfKeys() as $key => $k) {
+            if ($k['tid'] === $at[0]) {
+                try {
+                    rsfHold((string) $key, $wake);
+                } catch (Problem $p) {
+                    $plan['blockers'][] = ['key' => $p->key, 'params' => $p->params + ['name' => (string) $k['name']]];
+                    $plan['options']['asleep'] = $p->key === 'restore_files_asleep' ? [(string) $k['name']] : $plan['options']['asleep'];       // «wake» offered
+                    return $plan;
+                }
+            }
+        }
         $real = rsSnapReal((string) $s, 'plan');
         if ($real === null || !is_dir($real)) {
             $plan['blockers'][] = ['key' => 'restore_continue_gone', 'params' => ['path' => (string) $s]];

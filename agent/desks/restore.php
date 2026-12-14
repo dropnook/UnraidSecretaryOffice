@@ -94,6 +94,7 @@ require_once __DIR__ . '/restore-offsite.php';      // what «Onto a new server�
 require_once __DIR__ . '/restore-mounts.php';       // a ZFS snapshot read through a mount of the office's own, never .zfs (the 7.4.0 panic)
 require_once __DIR__ . '/restore-targets.php';      // 2.0.0: the backup targets read from themselves, connect for restore only, take over
 require_once __DIR__ . '/restore-fill.php';         // a whole share into an empty share, continued after a break; rsync's exit 23 read by name
+require_once __DIR__ . '/restore-files.php';        // 2.0.0, USB piece F4: a USB disk of plain files read - no Kopia, no password; its states as moments
 
 function rsSizesFile(): string
 {
@@ -177,6 +178,10 @@ desk('restore', [
         'target_sources'    => fn (array $r) => rstSources(textField($r, 'target')),
         'target_connect'    => fn (array $r) => rstConnect($r) + ['state' => rsScan()],
         'target_disconnect' => fn (array $r) => rstDisconnect(textField($r, 'target')) + ['state' => rsScan()],
+        // ... a disk of plain files (restore-files.php): its units and states as known with nothing mounted (`read`: looked at anew),
+        // and such a disk of another server connected for restore - read-only, no password, his own note
+        'target_states'     => fn (array $r) => rsfStates($r),
+        'files_connect'     => fn (array $r) => rsfConnect($r) + ['state' => rsScan()],
         'target_adopt'      => fn (array $r) => rstAdopt($r) + ['state' => rsScan()],
         'kopia_ls'   => fn (array $r) => rsKopiaLs($r),
         'browse'     => fn (array $r) => rsBrowse($r),
@@ -959,7 +964,7 @@ function rsMoments(array $places, array $kopia = []): array
     foreach ($kopia as $k) {
         // a folder brought back elsewhere — by Kopia, or pulled from a partner office (`partner`: its name)
         $m[$k['id']] = ['id' => $k['id'], 'key' => $k['id'], 'name' => $k['name'], 'time' => (int) $k['time'], 'ours' => false, 'kopia' => true, 'aside' => null,
-                        'partner' => $k['partner'] ?? null,
+                        'partner' => $k['partner'] ?? null, 'usb' => $k['usb'] ?? null,        // usb: a state on a disk of plain files (rsFilesStates())
                         'parts' => ['kopia' => ['path' => $k['path'], 'snap' => $k['id'], 'name' => $k['name'], 'time' => (int) $k['time'], 'top' => $k['top'] ?? null]]];
     }
     $m = array_values($m);
@@ -974,6 +979,10 @@ function rsMoments(array $places, array $kopia = []): array
 function rsMomentHolds(array &$moments, bool $whole): void
 {
     foreach ($moments as $i => &$mo) {
+        if (isset($mo['usb'])) {
+            $mo['holds'] = rsfMomentHolds($mo, $whole);         // a state on a USB disk: looked into only while the disk is open, never mounted for a list
+            continue;
+        }
         if ($i >= RS_HOLDS_CHECK) {
             $mo['holds'] = null;
             continue;
@@ -3013,8 +3022,10 @@ function rsPlan(array $r): array
     try {
         $plan = rsPlanKind($kind, $r, $stamp);
         $plan = rsSnapReadBack($plan, rsSnapReadBackMap());
+        $plan = rsfPlanWrap($plan);        // steps that read a USB disk of plain files: the disk's own two steps around them
     } finally {
         rsSnapReadRelease('plan');
+        rsfReleaseAll();                   // a disk opened for the plan: let go (the agent keeps it a moment for the next click)
     }
     return rsPlanSeal($plan, $stamp);
 }
@@ -3513,11 +3524,12 @@ function rsPlanFilesFor(string $path, string $momentId, string $mode, bool $wake
     $asleep = array_values(array_map(fn ($p) => $p['base'], array_filter($places, fn ($p) => $p['asleep'])));
     // a part still asleep: tick «wake» — or, ticked, it didn't answer
     $sleepy = fn (): array => ['key' => $wake ? 'restore_wake_failed' : 'restore_asleep', 'params' => ['base' => implode(', ', $asleep)]];
-    $moments = rsMoments($places, array_merge(rsKopiaRestored($path, $ctx), rspRestored($path)));
+    $moments = rsMoments($places, array_merge(rsKopiaRestored($path, $ctx), rspRestored($path), rsFilesStates($path, $owner, $ctx)));
     rsMomentHolds($moments, $whole);
     $plan['options'] = [
         'moments' => array_map(fn ($m) => ['id' => $m['id'], 'name' => $m['name'], 'time' => $m['time'], 'ours' => $m['ours'], 'kopia' => $m['kopia'],
-                                           'aside' => $m['aside'] ?? null, 'partner' => $m['partner'] ?? null, 'bases' => array_map('strval', array_keys($m['parts'])), 'holds' => $m['holds']], $moments),
+                                           'aside' => $m['aside'] ?? null, 'partner' => $m['partner'] ?? null, 'usb' => $m['usb'] ?? null,
+                                           'bases' => array_map('strval', array_keys($m['parts'])), 'holds' => $m['holds']], $moments),
         'parts'   => array_values(array_map(fn ($p) => $p['base'], $places)),
         'asleep'  => $asleep, 'woken' => $woke['woken'] ?? [], 'vm' => $owner['kind'] === 'vm', 'whole' => $whole, 'share' => $share,
         'entries' => null, 'nothing_live' => false,
@@ -3558,6 +3570,18 @@ function rsPlanFilesFor(string $path, string $momentId, string $mode, bool $wake
             : ($momentId === '' && $moments ? ['key' => 'restore_not_in_snapshot', 'params' => ['path' => $path]] : ['key' => 'restore_no_snapshot', 'params' => []]);
         return $plan;
     }
+    // a state on a USB disk of plain files: the disk opened now (plugged in? asleep?), the state's folder and record read again
+    if (isset($moment['usb'])) {
+        $plan['target']['snap'] = $moment['id'];
+        $no = rsfMomentOpen($moment, $wake, $usbNotes);
+        if ($no !== null) {
+            $plan['blockers'][] = $no;
+            $plan['options']['asleep'] = $no['key'] === 'restore_files_asleep' ? [(string) $moment['usb']['name']] : $plan['options']['asleep'];    // «wake» offered
+            return $plan;
+        }
+        array_push($plan['notes'], ...$usbNotes);
+        $moment['holds'] = null;
+    }
     if ($moment['holds'] === null) {
         $one = [$moment];
         rsMomentHolds($one, $whole);
@@ -3565,7 +3589,7 @@ function rsPlanFilesFor(string $path, string $momentId, string $mode, bool $wake
     }
     $plan['target']['snap'] = $moment['id'];
     $plan['moment'] = ['id' => $moment['id'], 'name' => $moment['name'], 'time' => $moment['time'], 'ours' => $moment['ours'], 'kopia' => $moment['kopia'],
-                       'aside' => $moment['aside'] ?? null, 'partner' => $moment['partner'] ?? null, 'parts' => []];
+                       'aside' => $moment['aside'] ?? null, 'partner' => $moment['partner'] ?? null, 'usb' => $moment['usb'] ?? null, 'parts' => []];
     foreach ($moment['kopia'] ? [] : $places as $p) {
         $b = (string) $p['base'];
         $plan['moment']['parts'][] = ['base' => $b, 'asleep' => $p['asleep'], 'covered' => isset($moment['parts'][$b]), 'holds' => in_array($b, $moment['holds'], true),
@@ -3619,7 +3643,8 @@ function rsPlanFilesFor(string $path, string $momentId, string $mode, bool $wake
         $bytes = 0;
         $known = (bool) $src;
         foreach ($src as $s) {
-            $b = rsSizeOf($sizes, $s['path'])['bytes'] ?? null;
+            $sz = rsSizeOf($sizes, $s['path']);
+            $b = $sz === null || !empty($sz['upper']) ? null : $sz['bytes'];        // `upper`: not this entry's own size (a USB disk: the whole state's)
             $known = $known && $b !== null;
             $bytes += (int) $b;
         }
@@ -3902,6 +3927,9 @@ function rsPlanFilesFor(string $path, string $momentId, string $mode, bool $wake
  */
 function rsSizeOf(array $sizes, string $path): ?array
 {
+    if (rsfUnder($path) !== null) {
+        return rsfSizeOf($path);            // on a USB disk of plain files: its record's count or a bounded walk, never a du there
+    }
     $s = $sizes[(string) rsSnapReadBack($path, rsSnapReadBackMap())] ?? null;      // measured by the snapshot's own path
     return is_array($s) && array_key_exists('apparent', $s) && is_int($s['bytes'] ?? null) ? $s : null;
 }
@@ -4935,6 +4963,7 @@ function rsJob(array $args): int
         }
     } finally {
         rsPeekRelease($j);                // a partner's kept moment mounted for the copies: never left mounted
+        rsfReleaseAll();                  // a USB disk of plain files held for the copies: let go, however the job ended
         $stopped = $GLOBALS['rsStop'];
         $j['result'] = $failed || $stopped ? 'failed' : ($warn ? 'warnings' : 'ok');
         if ($stopped) {
@@ -5064,6 +5093,8 @@ function rsStepDo(array &$j, int $i): array
         'drop'      => rsDoDrop($j, $s),
         'peek_mount' => rsDoPeekMount($j, $s),
         'peek_umount' => rsDoPeekUmount($j, $s),
+        'files_open'  => rsfDoOpen($j, $s),
+        'files_close' => rsfDoClose($j, $s),
         'pull_local' => rsDoPullLocal($j, $i),
         'start_from' => rsDoStartFrom($j, $i),
         'pull_umount' => rsDoPullUmount($j, $s),
@@ -6697,6 +6728,9 @@ function rsSizes(): array
 /** Measures a path in the background (du in the agent's tick) — only paths a plan checked */
 function rsDuQueue(string $path): void
 {
+    if (rsfUnder($path) !== null) {
+        return;                            // never a background du on a backup target's disk: it is let go between two clicks
+    }
     $path = (string) rsSnapReadBack($path, rsSnapReadBackMap());     // a snapshot's path as his lists name it
     $du = &$GLOBALS['rs']['du'];
     if (isset($du['running'][$path]) || in_array($path, $du['queue'], true)) {

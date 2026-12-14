@@ -1005,9 +1005,51 @@ function backupTargetsState(?array $ctx = null): array
                    'present' => $usb ? targetPartition((string) ($t['fs_uuid'] ?? ''), $ctx) !== null : null,
                    'disk' => $usb ? targetDiskState($id, $ctx) : null,
                    'last' => $res === null ? null : ['result' => (string) ($res['result'] ?? ''), 'why' => is_string($res['why'] ?? null) ? $res['why'] : null,
-                                                     'finished' => (int) ($res['finished'] ?? 0), 'first_done' => ($res['first_done'] ?? null) === true]];
+                                                     'finished' => (int) ($res['finished'] ?? 0), 'first_done' => ($res['first_done'] ?? null) === true],
+                   // an unencrypted disk: how far back its least recent unit's newest state lies, and what the last run held for a word of the user's
+                   'files' => $t['ok'] && ($t['mode'] ?? '') === 'files' ? backupTargetFiles($id, $t, $res, $ctx) : null];
     }
     return $rows;
+}
+
+/**
+ * What the engine's last step said of an unencrypted disk's units, for his page - its state files alone (result.json,
+ * states.json; exact shapes, every text checked): `oldest_unit`/`oldest_copy` - the unit whose newest state is the least
+ * recent (0: one that has none yet); `held` - units the last run that reached them left without a new state for a reason
+ * the user can answer with «That's intended…»: {unit, code: empty | gone | disk_missing, value, keys: the engine's keys
+ * for that answer (`empty:<folder>`, `base:<disk or pool>`)}.
+ *
+ * @return array{oldest_copy: ?int, oldest_unit: ?string, whole: bool, held: list<array{unit: string, code: string, value: string, keys: list<string>}>}
+ */
+function backupTargetFiles(string $id, array $t, ?array $res, array $ctx = []): array
+{
+    $unit = fn ($v): bool => is_string($v) && preg_match('#^(Shares|Apps|VMs)/[^/\x00-\x1f\x7f]{1,255}$|^Flash$#D', $v) && !preg_match('#/\.\.?$#D', $v);
+    $out = ['oldest_copy' => is_int($res['oldest_copy'] ?? null) && $res['oldest_copy'] >= 0 ? $res['oldest_copy'] : null,
+            'oldest_unit' => $unit($res['oldest_unit'] ?? null) ? $res['oldest_unit'] : null, 'whole' => ($res['whole'] ?? null) === true, 'held' => []];
+    $file = ($ctx['state'] ?? BACKUP_DATA_DIR . '/state') . "/target-$id/states.json";
+    clearstatcache(true, $file);
+    $j = is_file($file) && !is_link($file) && (int) @filesize($file) < (8 << 20) ? readJson($file) : null;
+    if (!is_array($j) || ($j['v'] ?? null) !== 1 || ($j['id'] ?? null) !== $id || !is_string($j['fs_uuid'] ?? null) || strcasecmp($j['fs_uuid'], (string) ($t['fs_uuid'] ?? '')) !== 0
+        || ($j['folder'] ?? null) !== ($t['folder'] ?? '')) {
+        return $out;
+    }
+    foreach (is_array($j['units'] ?? null) ? $j['units'] : [] as $u) {
+        $last = is_array($u) && ($u['current'] ?? null) === true && is_array($u['last'] ?? null) ? $u['last'] : null;
+        $v = is_string($last['value'] ?? null) ? $last['value'] : '';
+        if ($last === null || ($last['result'] ?? null) !== 'held' || !$unit($u['dir'] ?? null) || $v === '' || strlen($v) > 500 || preg_match('/[\x00-\x1f\x7f]/', $v) || count($out['held']) >= 50) {
+            continue;
+        }
+        $keys = match ($last['code'] ?? null) {
+            // a folder: a clean relative path (the engine names the share, or share/folder)
+            'empty', 'gone' => $v[0] !== '/' && !array_filter(explode('/', $v), fn ($p) => $p === '' || $p === '.' || $p === '..') ? ["empty:$v"] : [],
+            'disk_missing' => array_values(array_filter(array_map(fn ($d) => 'base:' . trim($d), explode(',', $v)), fn ($k) => (bool) preg_match('/^base:[A-Za-z0-9._-]{1,64}$/D', $k))),
+            default => [],
+        };
+        if ($keys) {
+            $out['held'][] = ['unit' => $u['dir'], 'code' => (string) $last['code'], 'value' => $v, 'keys' => $keys];
+        }
+    }
+    return $out;
 }
 
 /** The «seen» list of plugged USB disks (concept §8.11: in the data folder, never RAM - else every reboot made every disk new) */

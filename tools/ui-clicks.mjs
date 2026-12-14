@@ -2635,6 +2635,135 @@ async function staleJob(browser) {
   res.ms = Date.now() - t0;
   return res;
 }
+// ------------------------------------------------------------------ a USB disk of plain files in Mr. Restori's targets (USB piece F4)
+// Behind the tester's switch: a state without such a disk shows nothing of it (a found disk of plain files has no button).
+// With one: its row (plain files, newest state, not plugged in), «States…» → the dialog from the list alone («plug in the
+// disk», no «Read anew»), units folded open to their states with their chips (suspicious, files not read, copied while
+// running, in doubt; an unfinished copy and folders without a valid record on the unit), «Restore…» only for a share that
+// is here; plugged in: «Read anew» asks with `read`. A found disk of plain files: «Connect for restore…» without a password.
+async function usbFiles(browser) {
+  const res = { route: 'restore', theme: 'usb files', width: 0, tested: 0, skipped: 0, capped: 0, hidden: 0, sections: 0, fails: [], ms: 0 };
+  const t0 = Date.now();
+  const fail = (what) => res.fails.push(what);
+  const h = await startHarness({});
+  const base = JSON.parse(fs.readFileSync(path.join(REPO, 'tests', 'ui', 'states', 'restore.json'), 'utf8'));
+  const now = Math.floor(Date.now() / 1000);
+  const share = (base.shares || []).find((x) => x.exists !== false) || { name: 'photos' };
+  const found = { fs_uuid: '7a1b2c3d-0000-4000-8000-00000000f11e', label: 'USO-77aa', model: 'Portable HDD', size: 2000398934016, id: '77aa07c2', mode: 'files', server_name: 'Keller', created: '2026-11-02', whose: 'other_server' };
+  const row = (present) => ({ key: '5e1f00d5', id: '5e1f00d5', name: 'USB Wohnzimmer', kind: 'usb', mode: 'files', own: true, ok: true, present, asleep: false, server: null, connected: null,
+    last: { time: now - 86400, result: 'ok', finished: now - 86400, first_done: true }, newest: null, label: 'USO-5e1f', fs_uuid: '5e1f00d5-0000-4000-8000-000000000001', reading: false,
+    list: { time: now - 86400, source: 'run', units: 3, states: 4, newest: now - 86400, oldest: { unit: 'Apps/notes', time: now - 9 * 86400 }, suspect: 1, unfinished: 1, odd: 2, cut: false } });
+  const st = (state, time, more = {}) => ({ state, seq: 1, time, finished: time + 600, files: 1200, bytes: 52428800, missed: 0, live: false, suspect: false, doubt: false, ...more });
+  const list = { time: now - 86400, source: 'run', size: 4e12, free: 3e12, odd: 2, cut: false, more: 0, units: [
+    { dir: `Shares/${share.name}`, kind: 'share', name: share.name, place: false, current: true, unfinished: true, unclear: ['2026-12-03_0300'], parts: [],
+      states: [st('2026-12-13_0300', now - 86400, { suspect: true, missed: 2, live: true, doubt: true }), st('2026-12-12_0300', now - 2 * 86400)] },
+    { dir: 'Shares/Altes', kind: 'share', name: 'Altes', place: false, current: false, unfinished: false, unclear: [], parts: [], states: [st('2026-12-01_0300', now - 13 * 86400)] },
+    { dir: 'Apps/notes', kind: 'app', name: 'Notes', place: false, current: true, unfinished: false, unclear: [], parts: ['appdata/notes'], states: [st('2026-12-05_0300', now - 9 * 86400)] }] };
+  const withTargets = (rows, more = {}) => ({ ...base, targets: { ...base.targets, rows: [...base.targets.rows, ...rows], ...more } });
+  try {
+    for (const theme of ['dark', 'light']) {
+      for (const width of [1440, 375]) {
+        const at = `${theme} ${width}`;
+        const ctx = await browser.newContext({ viewport: { width, height: 900 }, locale: 'en-US' });
+        await ctx.addInitScript((t) => { try { localStorage.setItem('office.theme', t); } catch (e) { /* none */ } }, theme);
+        const page = await ctx.newPage();
+        const errors = [];
+        page.on('pageerror', (e) => errors.push(`page error: ${String(e.message).slice(0, 160)}`));
+        const posted = (a) => h.posts.filter((x) => x.action === a || x.a === a);
+        const waitDlg = (re, ms = 8000) => page.waitForFunction((src) => new RegExp(src).test((document.querySelector('#sso-dialog-backdrop:not([hidden]) #sso-dialog') || {}).innerText || ''), re.source, { timeout: ms }).then(() => true, () => false);
+        const rowOf = (name) => page.evaluate((n) => { const r = [...document.querySelectorAll('#sso-desk .row')].find((x) => (x.querySelector('.row-name') || {}).textContent === n); return r && { text: r.innerText, buttons: [...r.querySelectorAll('button')].map((b) => b.textContent) }; }, name);
+        // no switch, no such target: a found disk of plain files is only named - nothing new for a user of a release
+        h.setState('restore', withTargets([], { found: [...base.targets.found, found] }));
+        await page.goto(`${h.url}#/restore/kopia`, { waitUntil: 'load' });
+        await page.waitForFunction(() => /USO-77aa/.test((document.querySelector('#sso-desk') || {}).innerText || ''), null, { timeout: 15000 }).catch(() => {});
+        let r = await rowOf('USO-77aa');
+        res.tested++;
+        if (!r || !/plain files/.test(r.text) || r.buttons.length) fail(`${at}: without the switch a found disk of plain files has a button or no chip (${JSON.stringify(r)})`);
+        res.tested++;
+        if (await page.evaluate(() => /States…/.test(document.querySelector('#sso-desk').innerText))) fail(`${at}: «States…» on a page without a disk of plain files`);
+        // with the switch: «Connect for restore…», no password asked
+        h.setState('restore', withTargets([], { found: [...base.targets.found, found], files: true }));
+        h.setPost('restore.files_connect', () => ({ ok: true, target: 'ro-77aa07c2' }));
+        h.setPost('restore.target_states', () => ({ ok: true, target: 'ro-77aa07c2', name: 'USO-77aa', own: false, present: true, asleep: false, list: { ...list, source: 'look' } }));
+        await page.reload({ waitUntil: 'load' });
+        await page.waitForFunction(() => [...document.querySelectorAll('#sso-desk .row')].some((x) => /USO-77aa/.test(x.innerText) && x.querySelector('button')), null, { timeout: 15000 }).catch(() => {});
+        r = await rowOf('USO-77aa');
+        res.tested++;
+        if (!r || r.buttons.join() !== 'Connect for restore…') fail(`${at}: the found disk of plain files with the switch (${JSON.stringify(r)})`);
+        else {
+          await page.evaluate(() => [...document.querySelectorAll('#sso-desk .row')].find((x) => /USO-77aa/.test(x.innerText)).querySelector('button').click());
+          const dlg = await waitDlg(/plain files, no password/);
+          res.tested++;
+          if (!dlg) fail(`${at}: the connect dialog of a disk of plain files`);
+          else if (await page.$('#sso-dialog input[type=password]')) fail(`${at}: a password is asked for a disk of plain files`);
+          await page.click('#sso-dialog-backdrop button:has-text("Connect read-only")').catch(() => {});
+          const after = await waitDlg(/States on/);
+          res.tested++;
+          const sent = posted('restore.files_connect').pop();
+          if (!after || !sent || (sent.disk || (sent.data || {}).disk) !== found.fs_uuid) fail(`${at}: connecting sends the disk and opens its states (${JSON.stringify(sent)})`);
+          await page.keyboard.press('Escape');
+        }
+        // this server's own disk, in a drawer: the row, and its states from the list alone
+        h.setPost('restore.target_states', (d) => ({ ok: true, target: '5e1f00d5', name: 'USB Wohnzimmer', own: true, present: false, asleep: false, list }));
+        h.setState('restore', withTargets([row(false)]));
+        await page.goto(`${h.url}#/restore/kopia`, { waitUntil: 'load' });
+        await page.reload({ waitUntil: 'load' });
+        await page.waitForFunction(() => /USB Wohnzimmer/.test((document.querySelector('#sso-desk') || {}).innerText || ''), null, { timeout: 15000 }).catch(() => {});
+        r = await rowOf('USB Wohnzimmer');
+        res.tested++;
+        if (!r || !/plain files/.test(r.text) || !/newest state/.test(r.text) || !/not plugged in/.test(r.text) || !/suspicious loss/.test(r.text) || !/unfinished copy/.test(r.text) || r.buttons.join() !== 'States…') {
+          fail(`${at}: the row of a disk of plain files (${JSON.stringify(r)})`);
+        } else {
+          await page.evaluate(() => [...document.querySelectorAll('#sso-desk .row')].find((x) => /USB Wohnzimmer/.test(x.innerText)).querySelector('button').click());
+          const dlg = await waitDlg(/not plugged in/);
+          res.tested++;
+          const d = await page.evaluate(() => { const b = document.querySelector('#sso-dialog'); return { text: b.innerText, units: b.querySelectorAll('details.rs-uf-unit').length, read: [...b.querySelectorAll('button')].some((x) => /Read anew/.test(x.textContent)) }; });
+          if (!dlg || d.units !== 3 || d.read || !/plug in the disk/.test(d.text) || !/no longer backed up/.test(d.text) || !/without a valid record/.test(d.text) || !/2 things on the disk/.test(d.text)) fail(`${at}: the states dialog with the disk in a drawer (${JSON.stringify(d).slice(0, 400)})`);
+          // a unit folds open to its states: the chips, and «Restore…» for the share that is here
+          await page.evaluate(() => document.querySelector('#sso-dialog details.rs-uf-unit summary').click());
+          const open = await page.evaluate(() => { const u = document.querySelector('#sso-dialog details.rs-uf-unit'); return { open: u.open, rows: [...u.querySelectorAll('.rs-uf-state')].map((x) => ({ text: x.innerText, buttons: [...x.querySelectorAll('button')].map((b) => b.textContent) })) }; });
+          res.tested++;
+          if (!open.open || open.rows.length !== 2 || !/2 files not read/.test(open.rows[0].text) || !/copied while running/.test(open.rows[0].text) || !/in doubt/.test(open.rows[0].text) || open.rows[0].buttons.join() !== 'Restore…') fail(`${at}: a unit's states (${JSON.stringify(open).slice(0, 400)})`);
+          const sideways = await page.evaluate(() => { const b = document.querySelector('#sso-dialog'); return b.scrollWidth > b.clientWidth + 1; });
+          res.tested++;
+          if (sideways) fail(`${at}: the states dialog scrolls sideways`);
+          if (process.env.USO_USB_SHOTS && theme === 'light') await page.screenshot({ path: path.join(process.env.USO_USB_SHOTS, `states-${width}.png`) });
+          await page.keyboard.press('Escape');
+        }
+        // plugged in: «Read anew» looks at the disk itself
+        h.setPost('restore.target_states', (d) => ({ ok: true, target: '5e1f00d5', name: 'USB Wohnzimmer', own: true, present: true, asleep: false, list: d.read ? { ...list, source: 'look', time: now } : list }));
+        h.setState('restore', withTargets([row(true)]));
+        await page.reload({ waitUntil: 'load' });
+        await page.waitForFunction(() => [...document.querySelectorAll('#sso-desk .row')].some((x) => /USB Wohnzimmer/.test(x.innerText) && x.querySelector('button')), null, { timeout: 15000 }).catch(() => {});
+        await page.evaluate(() => { const x = [...document.querySelectorAll('#sso-desk .row')].find((y) => /USB Wohnzimmer/.test(y.innerText)); if (x) x.querySelector('button').click(); });
+        const plugged = await waitDlg(/last backup that wrote to it/);
+        res.tested++;
+        if (!plugged) fail(`${at}: the states dialog of a plugged disk`);
+        else {
+          await page.click('#sso-dialog button:has-text("Read anew")').catch(() => {});
+          const looked = await waitDlg(/my last look at the disk/);
+          res.tested++;
+          const asked = posted('restore.target_states').pop();
+          if (!looked || !asked || (asked.read ?? (asked.data || {}).read) !== true) fail(`${at}: «Read anew» asks with read (${JSON.stringify(asked)})`);
+          await page.keyboard.press('Escape');
+        }
+        const wide = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+        res.tested++;
+        if (wide) fail(`${at}: the page scrolls sideways`);
+        if (process.env.USO_USB_SHOTS && theme === 'light') await page.screenshot({ path: path.join(process.env.USO_USB_SHOTS, `row-${width}.png`), fullPage: true });
+        for (const e of [...new Set(errors)]) fail(`${at}: ${e}`);
+        h.setPost('restore.target_states', null);
+        h.setPost('restore.files_connect', null);
+        await ctx.close();
+      }
+    }
+  } catch (e) {
+    fail(String(e.message || e).split('\n')[0].slice(0, 200));
+  }
+  await h.close();
+  res.ms = Date.now() - t0;
+  return res;
+}
 // ------------------------------------------------------------------ the bar over «Kept for <partner>» (2026-11-20)
 // A partner whose copies this office keeps, twelve units: the bar stands over its list like over Apps, VMs and Databases;
 // nothing chosen = every unit; a word narrows (a VM inside a share's copy: the share stays with only that row under it);
@@ -3131,6 +3260,7 @@ if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await
 if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await keptFilter(browser));
 if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await fillFlow(browser));
 if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await journalFilter(browser));
+if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await usbFiles(browser));
 if (!opt.states && (!opt.only || routes.includes('watchman') || routes.includes('watchman/setup'))) results.push(await handDialog(browser));
 await browser.close();
 await harness.close();
