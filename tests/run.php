@@ -16178,13 +16178,16 @@ SH);
     $size('');
     $run();
     same('partner phase 2.87.5: a door that does not say what its newest snapshot takes there - no number to go by: whole as up to 2.87.4', [["ssh recv share:appdata $snap"], null], [$whole(), $why()], $log());
-    // an interrupted transfer's rest is in what is used there, and the door lets it go first: no number to go by (the
+    // an interrupted transfer's rest is in what is used there, and the door lets it go first: only the copy itself counts (the
     // token names another dataset - the share moved to another pool since)
-    $size('6000000', '4300000');
-    file_put_contents("$fake/token.share-appdata", '1-0123abcd-token');
-    file_put_contents("$fake/token.toname", "oak/appdata@$old2");
-    $run();
-    same('partner phase 2.87.5: an interrupted transfer of it waits there - never refused for room: whole as up to 2.87.4', [["ssh recv share:appdata $snap"], null], [$whole(), $why()], $log());
+    foreach ([['2400000', [["ssh recv share:appdata \$snap"], null], 'its rest may be what fills the quota: whole as up to 2.87.4'],
+              ['2600000', [[], 'no_room'], 'a second copy beside this one does not fit even with that rest gone (2600000 twice in 5000000): not sent, the copy stays']] as [$there, $want, $say]) {
+        $size($there, '4300000');
+        file_put_contents("$fake/token.share-appdata", '1-0123abcd-token');
+        file_put_contents("$fake/token.toname", "oak/appdata@$old2");
+        $run();
+        same("partner phase 2.87.5: an interrupted transfer of it waits there - $say", [str_replace('$snap', $snap, $want[0]), $want[1]], [$whole(), $why()], $log());
+    }
     // a unit the partner holds nothing of: nothing is put aside - never asked, sent whole
     $night([], []);
     file_put_contents("$fake/door.quota", '{"ok":true,"bytes":5000000,"used_bytes":3000000}' . "\n");

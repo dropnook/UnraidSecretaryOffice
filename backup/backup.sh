@@ -4242,10 +4242,11 @@ pu_send() {
 # copy there stays where it is - the unit skipped (no_room) and a warning with what it needs, what is free there and
 # whose quota it is. Before, the transfer began, the door put the good copy aside (where neither its list nor a restore
 # ticket sees it) and the stream broke off at the quota: nothing usable under the unit's name, run after run.
-# In doubt it is sent, as up to 2.87.4: a door or zfs that gives no number, an interrupted transfer waiting there.
+# In doubt it is sent, as up to 2.87.4: a door or zfs that gives no number; an interrupted transfer waiting there, unless
+# it can't fit even with that one's rest gone.
 # Returns 0 go, 1 not sent (said)
 pu_whole_room() {
-    local id="$1" u="$2" ds="$3" name need here there q used free
+    local id="$1" u="$2" ds="$3" name need here there q used held free rest=""
     name="$(partner_name "$id")"
     need="$(zfs send -nP -L -c "$ds@$SNAP_NAME" 2>/dev/null | awk '$1 == "size" { print $2; exit }')"
     is_uint "$need" || return 0
@@ -4253,8 +4254,8 @@ pu_whole_room() {
     # it takes here says so), uncompressed data less (what its newest snapshot takes there does) - the larger, capped
     here="$(zfs get -H -p -o value referenced "$ds@$SNAP_NAME" 2>/dev/null)"
     if is_uint "$here" && (( here > need )); then need="$here"; fi
-    # an interrupted transfer's rest counts as used there, and its door lets it go before it receives anew
-    partner_ask "$id" resume "$u" && jq -e '.ok == true and .token == null' <<<"$PA_JSON" >/dev/null 2>&1 || return 0
+    partner_ask "$id" resume "$u" && jq -e '.ok == true and has("token")' <<<"$PA_JSON" >/dev/null 2>&1 || return 0
+    if jq -e '.token != null' <<<"$PA_JSON" >/dev/null 2>&1; then rest=1; fi
     partner_ask "$id" list "$u" || return 0
     there="$(jq -r '(.snaps // .snapshots // []) | last | .referenced? // empty' <<<"$PA_JSON" 2>/dev/null)"
     is_uint "$there" && (( there > 0 )) || return 0
@@ -4262,7 +4263,10 @@ pu_whole_room() {
     partner_ask "$id" quota || return 0
     q="$(jq -r '.bytes // empty' <<<"$PA_JSON" 2>/dev/null)"; used="$(jq -r '.used_bytes // empty' <<<"$PA_JSON" 2>/dev/null)"
     is_uint "$q" && is_uint "$used" && (( q > 0 )) || return 0
-    (( used + need > q )) || return 0
+    # an interrupted transfer's rest is in what is used there, and the door lets it go before it receives anew: how much it
+    # is no door says, so only what surely stays is counted then - the copy's newest snapshot
+    held="$used"; if [[ -n "$rest" ]] && (( there < held )); then held="$there"; fi
+    (( held + need > q )) || return 0
     free=0; (( q > used )) && free=$(( q - used ))
     log "    $name: $u would have to go whole (about $(human "$need")) beside the copy it has - its quota for this server leaves $(human "$free"): nothing sent, its copy stays as it is"
     PS_UNIT="$u"; partner_skip "$id" "$u" no_room
