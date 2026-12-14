@@ -1239,7 +1239,11 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   (the journal names a mount that is gone), refused while the old rsync still writes or its source is gone — never from another
   moment. **Nothing anyone saves there meanwhile is written over or left out without its name**: rsync never touches a name that is
   there (`--ignore-existing`, every run). It looks at all names first and gets to them later, so a file saved in between would
-  still be replaced: `--backup-dir=.uso-saved-<journal>` in the share, and `rsFillBack()` puts it back. rsync names a file only
+  still be replaced: `--backup-dir=.uso-saved-<journal>` in the share, and `rsFillBack()` puts it back. Only the copy's own rsync is
+  waited for before that (`rsFillWriter()`: the one with this `--backup-dir`, never somebody's own rsync into the share); whatever still lies in
+  that folder when the step ends is named (`rsFillSide()`) and the step is never `ok` with it; after a server that went down the open fill names
+  it (`officeFillOpen()` `saved`) and «Continue copying…» brings it back. **Emptied by hand, a broken-off fill is over** (`officeFillLook()`: every
+  place of the share awake, listed and without an entry; asleep or unreadable = still open, never woken to find out). rsync names a file only
   once it is whole, so what is there counts; its half files (`.<name>.XXXXXX`) go first, but only when they hold nothing but the
   beginning of `<name>` (`rsFillPart()`: the name alone proves nothing). After **another boot** (`begun.doubt`) everything since
   the last checkpoint (`begun.check`, every 2 min a `sync -f` in the background, none while in doubt) is compared by content
